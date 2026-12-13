@@ -188,11 +188,10 @@ func TestCompanionBuiltinsShared(t *testing.T) {
 	if !slices.Contains(builtins["scenarios"], "celebrate_done") || !slices.Contains(builtins["fx"], "sparkle") {
 		t.Fatalf("builtins: %v", builtins)
 	}
-	// The shell bundle installs the shared layout scheduler first so the
-	// companion scripts find its globals, then runs the same builtins asset
-	// before any other companion script.
-	if len(companionScriptFiles) < 2 || companionScriptFiles[0] != "wb/layout-phase.js" || companionScriptFiles[1] != "dashboard-companion-builtins.js" {
-		t.Fatalf("the companion bundle does not start with the scheduler then the builtins: %v", companionScriptFiles)
+	// Shared lifecycle adapters precede the companion's own assets.
+	wantPrefix := []string{"wb/layout-phase.js", "wb/residency-ledger.js", "wb/activity-lease.js", "dashboard-companion-builtins.js"}
+	if len(companionScriptFiles) < len(wantPrefix) || !slices.Equal(companionScriptFiles[:len(wantPrefix)], wantPrefix) {
+		t.Fatalf("the companion bundle does not install lifecycle adapters before the shared builtins: %v", companionScriptFiles)
 	}
 }
 

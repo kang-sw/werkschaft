@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { installDocumentFragments } = require("./document-fragments.cjs");
 
 const assetsDir = path.resolve(__dirname, "../assets");
 const motionSource = fs.readFileSync(path.join(assetsDir, "dashboard-conv-motion.js"), "utf8");
@@ -867,9 +868,12 @@ for (const from of ["thinking", "tool", "idle"]) {
 }
 
 test("companion relay resets typing, timers and observers across warm swaps and keeps gate preference", () => {
-  const resets = [], boots = [], timers = new Map(), frames = new Map(), signals = [], observers = [];
+  const resets = [], boots = [], timers = new Map(), frames = new Map(), signals = [], observers = [], microtasks = [];
   let seq = 0, phase = "thinking";
+  // Signal-bound listeners abort on dispose; activity-lease geometry listeners
+  // carry no signal and detach through removeEventListener.
   const listeners = new Map(), messages = [];
+  let leased = 0;
   class Observer {
     constructor() { this.active = false; observers.push(this); }
     observe() { this.active = true; }
@@ -884,7 +888,11 @@ test("companion relay resets typing, timers and observers across warm swaps and 
     querySelector(sel) {
       return sel === "#r-convlive .clive[data-phase]" ? { dataset: { phase } } : null;
     },
-    addEventListener(type, fn, opt) { listeners.set(type, { fn, signal: opt.signal }); }
+    addEventListener(type, fn, opt) {
+      if (opt?.signal) listeners.set(type, { fn, signal: opt.signal });
+      else leased++;
+    },
+    removeEventListener() { leased--; }
   };
   const ctx = vm.createContext({
     companionRelay: null, companionStreamReady: true, boardLatest: null, lead: { st: null },
@@ -898,9 +906,14 @@ test("companion relay resets typing, timers and observers across warm swaps and 
     clearTimeout: id => timers.delete(id),
     requestAnimationFrame(fn) { const id = ++seq; frames.set(id, fn); return id; },
     cancelAnimationFrame: id => frames.delete(id),
+    queueMicrotask: fn => microtasks.push(fn),
     shPost: (kind, payload) => messages.push({ kind, payload })
   });
-  const flush = map => { const fns = [...map.values()]; map.clear(); fns.forEach(fn => fn()); };
+  const flush = map => {
+    while (microtasks.length) microtasks.shift()();
+    const fns = [...map.values()]; map.clear(); fns.forEach(fn => fn());
+  };
+  installDocumentFragments(ctx);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, "dashboard-companion-relay.js"), "utf8"), ctx);
   ctx.companionRelayGate(true);
   flush(frames); flush(timers);
@@ -913,6 +926,7 @@ test("companion relay resets typing, timers and observers across warm swaps and 
   assert.equal(timers.size, 0);
   assert.equal(frames.size, 0);
   assert.ok(signals.every(signal => signal.aborted));
+  assert.equal(leased, 0, "lease-managed geometry listeners detach on reset");
   assert.ok(observers.every(observer => !observer.active));
   ctx.companionRelayGate(true); // shell gate arriving during fragment fetch
   assert.equal(ctx.companionRelay, null);

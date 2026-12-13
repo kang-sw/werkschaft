@@ -540,9 +540,9 @@ func (m *model) inspectCall(call *ast.CallExpression, c *context, active map[ast
 	if phaseAPI == "read" || phaseAPI == "post" {
 		prop = "readPhase"
 	}
-	if prop == "addEventListener" && len(args) >= 2 && m.constant(args[0], c, map[ast.Expression]bool{}) == "scroll" {
+	if fnArg, ok := m.scrollListenerHandler(prop, args, c); ok {
 		m.emit("scroll-listener", call)
-		if f := m.fn(args[1], c); f != nil {
+		if f := m.fn(fnArg, c); f != nil {
 			m.effect(f.body, m.invocation(f, nil, c), "scroll", map[ast.Expression]bool{})
 		}
 	}
@@ -679,6 +679,22 @@ func (m *model) mutatingProperty(e ast.Expression, c *context) bool {
 		}
 	}
 	return false
+}
+
+func (m *model) scrollListenerHandler(prop string, args []ast.Expression, c *context) (ast.Expression, bool) {
+	eventIdx, fnIdx := -1, -1
+	switch prop {
+	case "addEventListener":
+		eventIdx, fnIdx = 0, 1
+	case "addListener":
+		eventIdx, fnIdx = 1, 2
+	default:
+		return nil, false
+	}
+	if len(args) <= fnIdx || m.constant(args[eventIdx], c, map[ast.Expression]bool{}) != "scroll" {
+		return nil, false
+	}
+	return args[fnIdx], true
 }
 
 func (m *model) hasScrollArg(args []ast.Expression, c *context) bool {

@@ -362,7 +362,7 @@ func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 	note := h.opts.Sessions.StopNote(row.Owner)
 	var outcome string
 	if origin == OriginUser {
-		text := userStopReceipt(row, j.out, note)
+		text := h.userStopReceipt(row, j, note)
 		if err := h.opts.Sessions.Hand(row.Owner, row.Gen, row.ID, text); err != nil {
 			h.logf("stop receipt of %s: %v", row.ID, err)
 			outcome = StopNoticeFailed
@@ -370,7 +370,7 @@ func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 			outcome = StopNoticeSent
 		}
 	} else {
-		text := stopNoticeText(row, j.out, note)
+		text := h.stopNoticeText(row, j, note)
 		out, err := h.opts.Sessions.Notify(row.Owner, row.Gen, "exec:"+row.ID+":stopped-by-user", text)
 		switch {
 		case err != nil:
@@ -405,19 +405,19 @@ func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 // notice's own format (head, command, output tail, exec.tail pointer) with
 // a stopped-by-user line after the command carrying the working directory,
 // runtime and output size, then note.
-func stopNoticeText(row HostedJobRow, out *JobOutput, note string) string {
-	return noticeBody(fmt.Sprintf("[ws exec] %s %s", row.ID, endText(row)), row, out, note)
+func (h *Hosted) stopNoticeText(row HostedJobRow, j *hostedJob, note string) string {
+	return h.noticeBody(fmt.Sprintf("[ws exec] %s %s", row.ID, endText(row)), row, j, note)
 }
 
 // userStopReceipt is the receipt of the user's own `!` job that the user
 // stopped, for the lead's next turn.
-func userStopReceipt(row HostedJobRow, out *JobOutput, note string) string {
-	return noticeBody(fmt.Sprintf("[user ran from the dashboard] exec_id %s was stopped by the user", row.ID), row, out, note)
+func (h *Hosted) userStopReceipt(row HostedJobRow, j *hostedJob, note string) string {
+	return h.noticeBody(fmt.Sprintf("[user ran from the dashboard] exec_id %s was stopped by the user", row.ID), row, j, note)
 }
 
 // noticeBody renders head, the runtime, the command, the stopped-by-user
 // line, the output tail and the exec.tail pointer.
-func noticeBody(head string, row HostedJobRow, out *JobOutput, note string) string {
+func (h *Hosted) noticeBody(head string, row HostedJobRow, j *hostedJob, note string) string {
 	var b strings.Builder
 	b.WriteString(head)
 	var runtime string
@@ -433,8 +433,8 @@ func noticeBody(head string, row HostedJobRow, out *JobOutput, note string) stri
 	if runtime != "" {
 		fmt.Fprintf(&b, "; ran %s", runtime)
 	}
-	fmt.Fprintf(&b, "; %d bytes of output. %s\n", out.Written(StreamCombined), note)
-	writeOutputTail(&b, out)
+	fmt.Fprintf(&b, "; %d bytes of output. %s\n", j.out.Written(StreamCombined), note)
+	h.writeOutputTail(&b, j)
 	fmt.Fprintf(&b, "Read more with exec.tail (exec_id %s).", row.ID)
 	return b.String()
 }

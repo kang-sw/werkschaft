@@ -162,5 +162,28 @@
     "Name": "aliased read phase",
     "Source": "function wsReadPhase(fn){} const read=wsReadPhase; read(()=>{el.style.top='1px';});",
     "Rule": "read-phase-write"
+  },
+  {
+    "Name": "lease scroll listener",
+    "Source": "lease.addListener(document, 'scroll', () => {}, true);",
+    "Rule": "scroll-listener"
+  },
+  {
+    "Name": "lease scroll read",
+    "Source": "lease.addListener(document, 'scroll', () => el.scrollTop, { passive: true, capture: true });",
+    "Rule": "scroll-listener-read"
+  },
+  {
+    "Name": "lease bound scroll listener",
+    "Source": "const listen = lease.addListener.bind(lease, document, 'scr' + 'oll'); listen(() => {});",
+    "Rule": "scroll-listener"
+  },
+  {
+    "Name": "lease non-scroll listener",
+    "Source": "lease.addListener(document, 'pointermove', () => el.getBoundingClientRect());"
+  },
+  {
+    "Name": "mql legacy addListener",
+    "Source": "mql.addListener(() => el.scrollTop);"
   }
 ]

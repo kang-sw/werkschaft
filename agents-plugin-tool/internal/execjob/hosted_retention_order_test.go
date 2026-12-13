@@ -57,25 +57,28 @@ func TestHostedRetentionAccountsEveryRowField(t *testing.T) {
 	}
 }
 
-// A deliberately simple quadratic reference checks that the owner heap keeps
+// A deliberately simple quadratic reference checks that owner selection keeps
 // the established share/age ordering, including its switch to the hard budget.
 func TestHostedRetentionOwnerHeapOrder(t *testing.T) {
 	for _, mode := range []string{"ordinary", "bytes", "count"} {
 		t.Run(mode, func(t *testing.T) {
 			fx := newHostedFixture(t, time.Second)
 			fx.h.opts.MinOwnerRetained = 2
+			fx.h.opts.HistoryTTL = 100 * 365 * 24 * time.Hour
 			fx.h.opts.MaxHistoryJobs = 21
 			for owner, count := range []int{3, 9, 17, 25, 40} {
 				for i := 0; i < count; i++ {
 					id := fmt.Sprintf("%d-%02d", owner, i)
-					j := &hostedJob{row: HostedJobRow{ID: id, Owner: fmt.Sprint(owner), State: HostedExited, EndedAt: int64(i % 7), StartedAt: int64((i*3 + owner) % 5)}, out: fx.h.rings.NewJob()}
+					j := &hostedJob{row: HostedJobRow{ID: id, Owner: fmt.Sprint(owner), State: HostedExited, EndedAt: int64(i % 7), StartedAt: int64((i*3 + owner) % 5)}, out: fx.h.rings.NewJob("")}
 					if i == 0 {
 						j.row.Notice = NoticePending
 					}
 					fx.h.jobs[id] = j
+					fx.h.retentionRefreshLocked(j)
 				}
 			}
-			fx.h.jobs["running"] = &hostedJob{row: HostedJobRow{ID: "running", Owner: "0", State: HostedRunning}, out: fx.h.rings.NewJob()}
+			fx.h.jobs["running"] = &hostedJob{row: HostedJobRow{ID: "running", Owner: "0", State: HostedRunning}, out: fx.h.rings.NewJob("")}
+			fx.h.retentionRefreshLocked(fx.h.jobs["running"])
 			if mode == "count" {
 				fx.h.opts.MaxHistoryJobs = 8
 			}

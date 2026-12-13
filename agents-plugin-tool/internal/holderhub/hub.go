@@ -20,9 +20,15 @@ import (
 )
 
 type Options struct {
-	Legacy             *wsholder.Manager
-	Core               *core.Manager
-	PTY                *core.Manager
+	Legacy *wsholder.Manager
+	Core   *core.Manager
+	PTY    *core.Manager
+	// LegacyCore and LegacyPTY are optional drain-only managers over a
+	// pre-cutover Go holder namespace. Their generations are discovered,
+	// adopted, stopped and retired like other-hash generations, but every new
+	// generation is selected only through Core/PTY.
+	LegacyCore         *core.Manager
+	LegacyPTY          *core.Manager
 	OnExit             func(wsholder.Descriptor, wsholder.Exit) error
 	InitialScanTimeout time.Duration
 	// Log receives displacement and orphan-reclaim transitions; nil is silent.
@@ -43,6 +49,9 @@ type Hub struct {
 	attachGeneration func(context.Context, core.Record) (*core.Client, error)
 	dialRole         func(context.Context, core.Endpoint) (*core.Client, error)
 	generations      map[string]*generation
+	// drainOnly marks generation record IDs discovered through LegacyCore or
+	// LegacyPTY; protected by mu and dropped with the generation.
+	drainOnly        map[string]bool
 	entries          map[string]*entry
 	rawIDs           map[string]string
 	sinks            []wsholder.Sink
@@ -150,7 +159,7 @@ type entry struct {
 
 func New(o Options) *Hub {
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &Hub{opts: o, retireWake: make(chan struct{}, 1), generations: map[string]*generation{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	h := &Hub{opts: o, retireWake: make(chan struct{}, 1), generations: map[string]*generation{}, drainOnly: map[string]bool{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	h.drained = sync.NewCond(&h.mu)
 	h.wg.Add(1)
 	go h.retirementWorker()
@@ -272,6 +281,12 @@ func (h *Hub) Close() {
 	}
 	if h.opts.PTY != nil {
 		_ = h.opts.PTY.Close()
+	}
+	if h.opts.LegacyCore != nil {
+		_ = h.opts.LegacyCore.Close()
+	}
+	if h.opts.LegacyPTY != nil {
+		_ = h.opts.LegacyPTY.Close()
 	}
 	// Cancellation and the closed clients abort in-flight admission RPCs; join
 	// them here (the former opMu barrier position) rather than before cancel,
@@ -642,6 +657,7 @@ func childStatus(st core.Status) wsholder.ChildStatus {
 		v.Signal = signalNumber(st.Exit.Signal)
 		v.Reason = st.Exit.Reason
 		v.Detail = st.Exit.Detail
+		v.StoppedAt = st.Exit.StoppedAt
 	}
 	return v
 }

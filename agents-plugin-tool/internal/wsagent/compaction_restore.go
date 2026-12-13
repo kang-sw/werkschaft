@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
@@ -19,6 +20,7 @@ func (c *conv) renderPendingNote(note string) (rendered string) {
 		state, err := c.r.opts.LeadSessionState(rec.Backend, rec.workDir(), rec.WSKey)
 		if err != nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: first-turn session state: %v\n", c.rec.ReplyID, err)
+			// Only startLead queues this marker, so the reader is a hosted lead.
 			state = LeadStartState{Text: "The hosted session state could not be rendered for this turn. Call workflow_state with your existing key before continuing."}
 		}
 		c.pendingNoteDelivered = state.Delivered
@@ -52,7 +54,11 @@ func (c *conv) renderPendingNote(note string) (rendered string) {
 	}
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: restore bundle: %v\n", rec.ReplyID, err)
-		bundle = fmt.Sprintf("<ws-restore cause=\"%s\" status=\"error\">\nYour ws session key is `%s`. The hosted session-state restore bundle could not be rendered after %s: %s. Call workflow_state with this same key before continuing.\n</ws-restore>\n", wscompact.EscapeXMLAttr(string(cause)), wscompact.EscapeFramingCloseTags(rec.WSKey), wscompact.EscapeFramingCloseTags(string(cause)), wscompact.EscapeFramingCloseTags(err.Error()))
+		recovery := "Call workflow_state with this same key before continuing."
+		if !rec.Lead {
+			recovery = c.workerStateRecoveryHint()
+		}
+		bundle = fmt.Sprintf("<ws-restore cause=\"%s\" status=\"error\">\nYour ws session key is `%s`. The hosted session-state restore bundle could not be rendered after %s: %s. %s\n</ws-restore>\n", wscompact.EscapeXMLAttr(string(cause)), wscompact.EscapeFramingCloseTags(rec.WSKey), wscompact.EscapeFramingCloseTags(string(cause)), wscompact.EscapeFramingCloseTags(err.Error()), recovery)
 	}
 	if cause == RestoreCompaction && c.installedCatalogHash != "" {
 		bundle = wscompact.DedupToolCatalog(bundle, c.installedCatalogHash)
@@ -74,6 +80,34 @@ func (c *conv) renderPendingNote(note string) (rendered string) {
 		bundle = strings.TrimSpace(bundle) + "\n\n" + strings.TrimSpace(tail)
 	}
 	return new(wscompact.MailProjection).ProjectRestore(bundle, string(cause))
+}
+
+// workerStateRecoveryHint tells a hosted worker how to re-read its carried
+// session state when no restore bundle was rendered. workflow_state is
+// lead-only, and a worker's allowlist (a read-only child's in particular) may
+// lack any state reader, so the hint names only the readers its own
+// allowlist grants.
+func (c *conv) workerStateRecoveryHint() string {
+	var readers []string
+	if slices.Contains(c.workerAllowedTools, "agenda.list") {
+		readers = append(readers, "agenda.list (pass key, or full: true, for complete values)")
+	}
+	var todo []string
+	for _, name := range []string{"todo.list", "todo.read"} {
+		if slices.Contains(c.workerAllowedTools, name) {
+			todo = append(todo, name)
+		}
+	}
+	if len(todo) > 0 {
+		readers = append(readers, strings.Join(todo, " or "))
+	}
+	if slices.Contains(c.workerAllowedTools, "note.query") {
+		readers = append(readers, "note.query")
+	}
+	if len(readers) == 0 {
+		return "This session cannot re-read its carried state; continue from your task context and report to your lead if something you need is missing."
+	}
+	return "Re-read your carried state with " + strings.Join(readers, "; ") + ", using this same key, before continuing."
 }
 
 const heldMailRestoreByteBudget = 4 * 1024

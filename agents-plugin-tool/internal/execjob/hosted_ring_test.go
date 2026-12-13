@@ -40,8 +40,8 @@ func TestParseStream(t *testing.T) {
 }
 
 func TestOutputRingsInterleavedOffsets(t *testing.T) {
-	r := NewOutputRings(0, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("out1\n"))
 	r.Append(j, StreamStderr, []byte("err1\n"))
 	r.Append(j, StreamStdout, []byte("out2\n"))
@@ -78,51 +78,24 @@ func TestOutputRingsInterleavedOffsets(t *testing.T) {
 	}
 }
 
-func TestOutputRingsPerJobEvictionTrimsFrontRecord(t *testing.T) {
-	r := NewOutputRings(10, 0)
-	j := r.NewJob()
-	r.Append(j, StreamStdout, []byte("AAAAAA")) // combined [0,6), stdout [0,6)
-	r.Append(j, StreamStderr, []byte("BBBB"))   // combined [6,10), stderr [0,4)
-	r.Append(j, StreamStdout, []byte("CCC"))    // combined [10,13), stdout [6,9): evict 3 of A
-
-	if got := j.Evicted(StreamCombined); got != 3 {
-		t.Fatalf("combined Evicted = %d, want 3", got)
+func TestOutputRingsPerJobHeadTailRetention(t *testing.T) {
+	r := NewOutputRings(RingOptions{ChunkBytes: 4, HeadChunks: 1, TailChunks: 2, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("")
+	r.Append(j, StreamStdout, []byte("HEADmiddle!!TAILlast"))
+	if got := j.Read(StreamCombined, 0, 100); string(got.Data) != "HEAD" || got.End != 4 {
+		t.Fatalf("head %+v", got)
 	}
-	if got := j.Evicted(StreamStdout); got != 3 {
-		t.Fatalf("stdout Evicted = %d, want 3", got)
+	if got := j.Read(StreamCombined, 4, 100); string(got.Data) != "TAILlast" || got.Start != 12 || !got.Below {
+		t.Fatalf("tail %+v", got)
 	}
-	if got := j.Evicted(StreamStderr); got != 0 {
-		t.Fatalf("stderr Evicted = %d, want 0", got)
-	}
-	if sl := j.Read(StreamCombined, 0, 0); string(sl.Data) != "AAABBBBCCC" || sl.Start != 3 || sl.Evicted != 3 || sl.Written != 13 {
-		t.Fatalf("combined Read = %+v", sl)
-	}
-	if sl := j.Read(StreamStdout, 0, 0); string(sl.Data) != "AAACCC" || sl.Start != 3 || sl.End != 9 {
-		t.Fatalf("stdout Read = %+v", sl)
-	}
-
-	// Dropping the rest of A and part of B moves stderr's mark too.
-	r.Append(j, StreamStdout, []byte("DDDDD"))
-	if got := j.Evicted(StreamCombined); got != 8 {
-		t.Fatalf("combined Evicted = %d, want 8", got)
-	}
-	if got := j.Evicted(StreamStdout); got != 6 {
-		t.Fatalf("stdout Evicted = %d, want 6", got)
-	}
-	if got := j.Evicted(StreamStderr); got != 2 {
-		t.Fatalf("stderr Evicted = %d, want 2", got)
-	}
-	if sl := j.Read(StreamStderr, 0, 0); string(sl.Data) != "BB" || sl.Start != 2 {
-		t.Fatalf("stderr Read = %+v", sl)
-	}
-	if r.Used() != 10 {
-		t.Fatalf("Used = %d, want 10", r.Used())
+	if r.Used() != 12 {
+		t.Fatalf("Used=%d", r.Used())
 	}
 }
 
 func TestOutputRingsOversizedAppendKeepsOnlyTail(t *testing.T) {
-	r := NewOutputRings(4, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 1, HeadChunks: 64, TailChunks: 192, RAMBytes: 4, IdleTTL: -1})
+	j := r.NewJob("")
 	r.Append(j, StreamStderr, []byte("ee"))
 	r.Append(j, StreamStdout, []byte("a\nb\ncdef"))
 	if sl := j.Read(StreamCombined, 0, 0); string(sl.Data) != "cdef" || sl.Start != 6 || sl.Evicted != 6 || sl.Written != 10 {
@@ -141,9 +114,9 @@ func TestOutputRingsOversizedAppendKeepsOnlyTail(t *testing.T) {
 }
 
 func TestOutputRingsAggregateEvictionAndRelease(t *testing.T) {
-	r := NewOutputRings(100, 10)
-	a := r.NewJob()
-	b := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 1, HeadChunks: 64, TailChunks: 192, RAMBytes: 10, IdleTTL: -1})
+	a := r.NewJob("")
+	b := r.NewJob("")
 	r.Append(a, StreamStdout, []byte("aaaaaa")) // oldest
 	r.Append(b, StreamStdout, []byte("bbbb"))
 	r.Append(b, StreamStderr, []byte("BBB")) // total 13: evict 3 of a's oldest bytes
@@ -187,10 +160,10 @@ func TestOutputRingsAggregateEvictionAndRelease(t *testing.T) {
 // TestOutputRingsAppendAtKeepsAbsoluteOffsets: records placed at a
 // holder's offsets keep absolute offsets after a replay that starts past
 // evicted bytes; a gap in one stream leaves the other's retained bytes,
-// and a later gap drops only what came before it.
+// and a later gap preserves separate runs on both sides.
 func TestOutputRingsAppendAtKeepsAbsoluteOffsets(t *testing.T) {
-	r := NewOutputRings(1<<20, 1<<20)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: 1048576, IdleTTL: -1})
+	j := r.NewJob("")
 	// The replay's first record: 100 stdout bytes and 50 stderr bytes left
 	// the holder's ring before it.
 	r.AppendAt(j, StreamStdout, []byte("out-a\n"), 100, 150)
@@ -209,13 +182,19 @@ func TestOutputRingsAppendAtKeepsAbsoluteOffsets(t *testing.T) {
 		t.Fatalf("combined after the replay = %+v (%q)", got, got.Data)
 	}
 	// A reader that fell behind missed stdout and combined bytes: what came
-	// before the gap goes, the offsets stay absolute.
+	// before the gap stays in a separate run, with absolute offsets.
 	r.AppendAt(j, StreamStdout, []byte("out-c\n"), 200, 300)
-	if got := j.Read(StreamStdout, 0, 100); got.Start != 200 || got.Evicted != 200 || string(got.Data) != "out-c\n" {
+	if got := j.Read(StreamStdout, 0, 100); got.Start != 100 || got.Evicted != 100 || got.End != 112 || string(got.Data) != "out-a\nout-b\n" {
 		t.Fatalf("stdout after a gap = %+v (%q)", got, got.Data)
 	}
-	if got := j.Read(StreamCombined, 0, 100); got.Start != 300 || got.Written != 306 || string(got.Data) != "out-c\n" {
+	if got := j.Read(StreamCombined, 0, 100); got.Start != 150 || got.End != 168 || got.Written != 306 || string(got.Data) != "out-a\nerr-a\nout-b\n" {
 		t.Fatalf("combined after a gap = %+v (%q)", got, got.Data)
+	}
+	if got := j.Read(StreamStdout, 112, 100); got.Start != 200 || got.End != 206 || !got.Below || string(got.Data) != "out-c\n" {
+		t.Fatalf("stdout post-gap = %+v", got)
+	}
+	if got := j.Read(StreamCombined, 168, 100); got.Start != 300 || got.End != 306 || !got.Below || string(got.Data) != "out-c\n" {
+		t.Fatalf("combined post-gap = %+v", got)
 	}
 	// Offsets already written append as Append does.
 	r.AppendAt(j, StreamStdout, []byte("out-d\n"), 206, 306)
@@ -228,8 +207,8 @@ func TestOutputRingsAppendAtKeepsAbsoluteOffsets(t *testing.T) {
 // the other stream's offset from the combined one, so a saved cursor of a
 // stream whose bytes all left the holder's ring reports the gap.
 func TestOutputRingsAppendAtSetsTheSilentStream(t *testing.T) {
-	r := NewOutputRings(1<<20, 1<<20)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: 1048576, IdleTTL: -1})
+	j := r.NewJob("")
 	// 40 stderr and 100 stdout bytes left the holder's ring; the replay
 	// holds stdout only.
 	r.AppendAt(j, StreamStdout, []byte("out-a\n"), 100, 140)
@@ -250,8 +229,8 @@ func TestOutputRingsAppendAtSetsTheSilentStream(t *testing.T) {
 }
 
 func TestOutputRingsReadBounds(t *testing.T) {
-	r := NewOutputRings(8, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 1, HeadChunks: 64, TailChunks: 192, RAMBytes: 8, IdleTTL: -1})
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("0123456789ab"))
 	cases := []struct {
 		name          string
@@ -274,8 +253,8 @@ func TestOutputRingsReadBounds(t *testing.T) {
 }
 
 func TestOutputRingsReadLimitCap(t *testing.T) {
-	r := NewOutputRings(0, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, bytes.Repeat([]byte("x"), textreader.MaxReadLimit+100))
 	if sl := j.Read(StreamStdout, 0, textreader.MaxReadLimit+50); len(sl.Data) != textreader.MaxReadLimit {
 		t.Fatalf("capped Read len = %d", len(sl.Data))
@@ -286,8 +265,8 @@ func TestOutputRingsReadLimitCap(t *testing.T) {
 }
 
 func TestOutputRingsTailRuneBoundary(t *testing.T) {
-	r := NewOutputRings(0, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("")
 	// "가" is 3 bytes (ea b0 80); "😀" is 4 bytes.
 	r.Append(j, StreamStdout, []byte("ab가c😀"))
 	cases := []struct {
@@ -312,8 +291,8 @@ func TestOutputRingsTailRuneBoundary(t *testing.T) {
 }
 
 func TestOutputRingsTailRuneBoundaryAfterEviction(t *testing.T) {
-	r := NewOutputRings(5, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 1, HeadChunks: 64, TailChunks: 192, RAMBytes: 5, IdleTTL: -1})
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("x가yz")) // x ea b0 80 y z; "x" is never stored
 	r.Append(j, StreamStdout, []byte("w"))    // evicts ea; retained b0 80 y z w
 	sl := j.Tail(StreamStdout, 10)
@@ -321,8 +300,8 @@ func TestOutputRingsTailRuneBoundaryAfterEviction(t *testing.T) {
 		t.Fatalf("Tail after eviction = %q start=%d evicted=%d", sl.Data, sl.Start, sl.Evicted)
 	}
 	// Raw invalid bytes that are not a cut rune stay.
-	r2 := NewOutputRings(0, 0)
-	j2 := r2.NewJob()
+	r2 := NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	j2 := r2.NewJob("")
 	r2.Append(j2, StreamStdout, []byte{0xb0, 0xa1, 'k'})
 	if sl := j2.Tail(StreamStdout, 10); !bytes.Equal(sl.Data, []byte{0xb0, 0xa1, 'k'}) || sl.Start != 0 {
 		t.Fatalf("Tail of raw bytes = %v start=%d", sl.Data, sl.Start)
@@ -352,8 +331,8 @@ func TestDecodeText(t *testing.T) {
 	}
 
 	// Raw bytes stay raw in the ring.
-	r := NewOutputRings(0, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("")
 	raw := []byte{0xc7, 0xd1, '\n', 0xff}
 	r.Append(j, StreamStderr, raw)
 	sl := j.Tail(StreamStderr, 0)
@@ -366,8 +345,8 @@ func TestDecodeText(t *testing.T) {
 }
 
 func TestOutputRingsGrepAbsoluteLinesAfterEviction(t *testing.T) {
-	r := NewOutputRings(20, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 1, HeadChunks: 64, TailChunks: 192, RAMBytes: 20, IdleTTL: -1})
+	j := r.NewJob("")
 	for i := 1; i <= 10; i++ {
 		r.Append(j, StreamStdout, []byte(fmt.Sprintf("line%d\n", i)))
 		if i%3 == 0 {
@@ -400,8 +379,8 @@ func TestOutputRingsGrepAbsoluteLinesAfterEviction(t *testing.T) {
 func TestOutputRingsTailLinesMatchesTextreader(t *testing.T) {
 	inputs := []string{"", "a", "a\nb", "a\r\nb\r\n", "\n\n", "x\ny\nz\n"}
 	for _, in := range inputs {
-		r := NewOutputRings(0, 0)
-		j := r.NewJob()
+		r := NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+		j := r.NewJob("")
 		// Split across records to exercise the multi-part reader.
 		for i := 0; i < len(in); i++ {
 			s := StreamStdout
@@ -419,8 +398,8 @@ func TestOutputRingsTailLinesMatchesTextreader(t *testing.T) {
 }
 
 func TestOutputRingsRestoreKeepsOffsets(t *testing.T) {
-	r := NewOutputRings(64, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 1, HeadChunks: 64, TailChunks: 192, RAMBytes: 64, IdleTTL: -1})
+	j := r.NewJob("")
 	r.Restore(j, [3]int64{1000, 700, 300}, []byte("out-tail"), []byte("err"), []byte("combined-tail"))
 
 	cases := []struct {
@@ -455,8 +434,8 @@ func TestOutputRingsRestoreKeepsOffsets(t *testing.T) {
 }
 
 func TestOutputRingsConcurrentAppendRead(t *testing.T) {
-	r := NewOutputRings(4096, 6000)
-	jobs := []*JobOutput{r.NewJob(), r.NewJob()}
+	r := NewOutputRings(RingOptions{ChunkBytes: 1, HeadChunks: 64, TailChunks: 192, RAMBytes: 4096, IdleTTL: -1})
+	jobs := []*JobOutput{r.NewJob(""), r.NewJob("")}
 	var wg sync.WaitGroup
 	for ji, j := range jobs {
 		wg.Add(1)
@@ -498,8 +477,8 @@ func TestOutputRingsConcurrentAppendRead(t *testing.T) {
 		if got := j.Written(StreamCombined); got != j.Written(StreamStdout)+j.Written(StreamStderr) {
 			t.Fatalf("combined Written %d != stdout+stderr", got)
 		}
-		if sl := j.Read(StreamCombined, 0, 0); sl.Start != sl.Evicted || sl.Evicted == 0 {
-			t.Fatalf("expected eviction, got %+v", sl)
+		if sl := j.Read(StreamCombined, 0, 0); sl.Start != sl.Evicted || sl.End >= sl.Written {
+			t.Fatalf("expected retained head before omitted middle, got %+v", sl)
 		}
 	}
 }
@@ -517,8 +496,8 @@ func flatten(segs []Segment) string {
 // the combined bytes in arrival order, each run on the stream it came from,
 // contiguous with the next read's start.
 func TestReadSegmentsKeepsStreamAndContiguousOffsets(t *testing.T) {
-	r := NewOutputRings(0, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("out1\n"))
 	r.Append(j, StreamStderr, []byte("err1\n"))
 	r.Append(j, StreamStdout, []byte("out2\n"))
@@ -546,8 +525,8 @@ func TestReadSegmentsKeepsStreamAndContiguousOffsets(t *testing.T) {
 // TestReadSegmentsGapAndClamp: an offset below the retained start begins at
 // Evicted; one past Written clamps and returns nothing.
 func TestReadSegmentsGapAndClamp(t *testing.T) {
-	r := NewOutputRings(8, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 1, HeadChunks: 64, TailChunks: 192, RAMBytes: 8, IdleTTL: -1})
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("0123456789ABCDEF"))
 	got := j.ReadSegments(0, 100, false)
 	if got.Evicted == 0 || got.Start != got.Evicted || got.End != 16 || flatten(got.Segments) != "89ABCDEF"[8-int(16-got.Evicted):] {
@@ -564,13 +543,13 @@ func TestReadSegmentsGapAndClamp(t *testing.T) {
 // (or the end of a still-running job's output inside one) is left for the
 // next read.
 func TestReadSegmentsLimitAndPartialRune(t *testing.T) {
-	r := NewOutputRings(0, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, bytes.Repeat([]byte("x"), textreader.MaxReadLimit*2))
 	if got := j.ReadSegments(0, 1<<30, false); got.End-got.Start != textreader.MaxReadLimit || len(flatten(got.Segments)) != textreader.MaxReadLimit {
 		t.Fatalf("read = %d bytes", got.End-got.Start)
 	}
-	k := r.NewJob()
+	k := r.NewJob("")
 	r.Append(k, StreamStdout, []byte("ab\u20ac\u20ac")) // two 3-byte runes
 	cut := k.ReadSegments(0, 4, false)
 	if flatten(cut.Segments) != "ab" || cut.End != 2 {
@@ -593,8 +572,8 @@ func TestReadSegmentsLimitAndPartialRune(t *testing.T) {
 // TestReadSegmentsRestoredPreviewIsUntinted: a preview restored after a
 // restart is combined-only, so its run carries no stream.
 func TestReadSegmentsRestoredPreviewIsUntinted(t *testing.T) {
-	r := NewOutputRings(0, 0)
-	j := r.NewJob()
+	r := NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("")
 	r.Restore(j, [3]int64{10, 6, 4}, []byte("out1\n\n"), []byte("err1"), []byte("0123456789"))
 	got := j.ReadSegments(0, 100, false)
 	if len(got.Segments) != 1 || got.Segments[0].Stream != StreamCombined || flatten(got.Segments) != "0123456789" {

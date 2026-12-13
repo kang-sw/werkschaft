@@ -26,6 +26,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
       }, unregister() {}, dispose() {}})};
     });
     await page.addScriptTag({path:path.resolve(__dirname,'../../wswhiteboard/assets/layout-phase.js')});
+    await page.addScriptTag({path:path.resolve(__dirname,'../../wswhiteboard/assets/activity-lease.js')});
     await page.addScriptTag({path:path.resolve(__dirname,'../assets/gal-launch.js')});
     await page.evaluate(async () => {
       window.ui = WsGalLaunch.attach({host:document.getElementById('anchor'),t:x=>x,icon:()=>'',tools:[],loadScenery:()=>({})});

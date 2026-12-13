@@ -298,7 +298,9 @@ export class ExecHudModel {
     for (const row of rows) {
       this.cost.visits++;
       if (!row || !row.id) continue;
-      if (this.scope === "subtree" && row.origin !== "agent") { this.remove(row.id, out); continue; }
+      // Each scope holds one origin: the owner strip shows only the user's own
+      // `!` jobs; agent jobs (sync or async) belong to the subtree monitor.
+      if (row.origin !== (this.scope === "subtree" ? "agent" : "user")) { this.remove(row.id, out); continue; }
       // Detect reuse before either the old view or a read overlay can supply
       // terminal state, counters, dismissal or stop state to the replacement.
       const prior = previous?.get(row.id) ?? this.entries.get(row.id);
@@ -493,17 +495,19 @@ export class ExecHudModel {
     const eligible = !this.dismissed.has(j.id) && !skipSyncAgent(j, e.stopping);
     if (eligible) this.orders.peek.set(this.item(e, 0, start));
     else this.orders.peek.delete(j.id);
-    const attn = attention(j, e.stopping), age = now - end;
-    const visible = eligible && (!ended || attn || age < FADE_MS);
+    // Strip: running jobs always lead (rank 0, oldest start first), so no
+    // finished job can fold a live one away; ended attention jobs follow
+    // (rank 1, newest end first) until dismissed. A normally ended job leaves
+    // the strip at once: no pin, no fade, no quiet "ended N" history.
+    const attn = attention(j, e.stopping);
+    const visible = eligible && (!ended || attn);
     if (visible) {
-      const rank = attn || (ended && age < PIN_MS) ? 0 : !ended ? 1 : 2;
-      this.orders.strip.set(this.item(e, rank, rank === 1 ? start : -end));
+      const rank = ended ? 1 : 0;
+      this.orders.strip.set(this.item(e, rank, rank === 0 ? start : -end));
     } else this.orders.strip.delete(j.id);
-    if (eligible && !visible) this.orders.quiet.set(this.item(e, 0, -(j.ended_at ?? 0)));
-    else this.orders.quiet.delete(j.id);
-    e.deadline = eligible && ended && !attn && age < FADE_MS ? end + (age < PIN_MS ? PIN_MS : FADE_MS) : 0;
-    if (e.deadline) this.deadlines.set(this.item(e, 0, e.deadline));
-    else this.deadlines.delete(j.id);
+    this.orders.quiet.delete(j.id);
+    e.deadline = 0;
+    this.deadlines.delete(j.id);
   }
   setStopping(id: string, stopping: boolean): string[] {
     const e = this.entries.get(id);

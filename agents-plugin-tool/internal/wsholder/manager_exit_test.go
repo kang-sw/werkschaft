@@ -6,6 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestExitCleanupScanAndStop(t *testing.T) {
@@ -82,5 +85,57 @@ func TestExitCleanupWithoutExitFile(t *testing.T) {
 	m.Scan()
 	if _, err := os.Stat(holderDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("directory remains: %v", err)
+	}
+}
+
+type exitCollectorSink struct {
+	ch chan Event
+}
+
+func (s exitCollectorSink) HolderEvent(_ string, ev Event) {
+	if ev.Event == "exit" {
+		s.ch <- ev
+	}
+}
+
+func TestSyntheticExitPreservesStoppedAtFromExitFile(t *testing.T) {
+	dir := t.TempDir()
+	desc := Descriptor{ID: "abrupt1", PID: 42, Port: 1234, Token: "token"}
+	holderDir := filepath.Join(dir, desc.ID)
+	if err := os.Mkdir(holderDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(desc)
+	if err := os.WriteFile(filepath.Join(holderDir, descriptorName), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wantStopped := "2026-01-01T00:00:05.500Z"
+	if err := os.WriteFile(filepath.Join(holderDir, "exit.json"), []byte(`{"exit_code":0,"reason":"child_exit","stopped_at":"`+wantStopped+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan Event, 1)
+	m := New(Options{Dir: dir, alive: func(int) bool { return false }})
+	m.AddSink(exitCollectorSink{ch: events})
+	defer m.Close()
+	e := &entry{desc: desc, everAttached: true}
+	m.mu.Lock()
+	m.entries[desc.ID] = e
+	m.mu.Unlock()
+	if err := m.cleanupEntry(e, desc, "unknown"); err != nil {
+		t.Fatal(err)
+	}
+	if e.child.StoppedAt != wantStopped {
+		t.Fatalf("child.StoppedAt = %q, want %q", e.child.StoppedAt, wantStopped)
+	}
+	var ev Event
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	defer timer.Stop()
+	select {
+	case ev = <-events:
+	case <-timer.C:
+		t.Fatal("timed out waiting for synthetic exit event")
+	}
+	if ev.StoppedAt != wantStopped {
+		t.Fatalf("synthetic Event.StoppedAt = %q, want %q", ev.StoppedAt, wantStopped)
 	}
 }

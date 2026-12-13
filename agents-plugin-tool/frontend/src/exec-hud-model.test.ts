@@ -6,6 +6,8 @@ import { groupJobs, nextCrossingMs } from "./hud-exec-badges.ts";
 
 const NOW = 1_000_000_000;
 const ids = (jobs: readonly Job[]) => jobs.map(j => j.id);
+// Each scope admits one origin: the owner strip holds user jobs, the subtree agent jobs.
+const originOf = (scope: Scope) => scope === "owner" ? "user" : "agent";
 function row(id: string, patch: Partial<Job> = {}): Job {
   return { id, state: "running", origin: "agent", async: true, started_at: NOW - 90_000,
     owner_id: "lead", owner_depth: 0, written: 0, ...patch };
@@ -30,7 +32,7 @@ function push(m: ExecHudModel, jobs: Job[], patch: Partial<Changes> = {}) {
 
 // Deliberately simple full-scan oracle: no production eligibility or ordering helpers.
 function reference(rows: readonly Job[], scope: Scope, now: number, dismissed: Set<string>, stopping: Set<string>) {
-  const all = rows.filter(j => scope === "owner" || j.origin === "agent");
+  const all = rows.filter(j => j.origin === originOf(scope));
   const attention = (j: Job) => j.state === "lost" || j.state === "failed" || j.state === "timed_out" ||
     (j.state === "exited" && (j.exit_code !== 0 || j.signal != null)) ||
     (j.state === "running" && stopping.has(j.id)) ||
@@ -41,15 +43,19 @@ function reference(rows: readonly Job[], scope: Scope, now: number, dismissed: S
   const list = [...all].sort((a, b) => Number(a.state !== "running") - Number(b.state !== "running") ||
     (b.state === "running" ? b.started_at! - a.started_at! : (b.ended_at ?? 0) - (a.ended_at ?? 0)) || tie(a, b));
   const peek = [...eligible].sort((a, b) => a.started_at! - b.started_at! || tie(a, b));
-  const visible = eligible.filter(j => j.state === "running" || attention(j) || now - j.ended_at! < 12_000);
-  const rank = (j: Job) => attention(j) || (j.state !== "running" && now - j.ended_at! < 10_000) ? 0 : j.state === "running" ? 1 : 2;
+  // Running first (oldest start first), then ended attention (newest end
+  // first); a normal end leaves the strip at once, so there is no quiet history.
+  const visible = eligible.filter(j => j.state === "running" || attention(j));
+  const rank = (j: Job) => j.state === "running" ? 0 : 1;
   const strip = visible.sort((a, b) => rank(a) - rank(b) ||
-    (rank(a) === 1 ? a.started_at! - b.started_at! : (b.ended_at ?? 0) - (a.ended_at ?? 0)) || tie(a, b));
-  const quiet = eligible.filter(j => !visible.includes(j)).sort((a, b) => (b.ended_at ?? 0) - (a.ended_at ?? 0) || tie(a, b));
+    (rank(a) === 0 ? a.started_at! - b.started_at! : (b.ended_at ?? 0) - (a.ended_at ?? 0)) || tie(a, b));
+  const quiet: Job[] = [];
   return { all, list, peek, strip, quiet, attention };
 }
 
+const baseRow = row;
 for (const scope of ["owner", "subtree"] as const) {
+  const row = (id: string, patch: Partial<Job> = {}): Job => baseRow(id, { origin: originOf(scope), ...patch });
   test(`${scope}: independent cursor URLs, scope counts and depth/control-only projection`, () => {
     const owner = createModel({ scope: "owner" }), tree = createModel({ scope: "subtree" });
     for (const m of [owner, tree]) {
@@ -143,51 +149,73 @@ for (const scope of ["owner", "subtree"] as const) {
     }
   });
 
-  test(`${scope}: dismissal, pin/fade deadlines and ticking transition independently`, () => {
-    let now = NOW;
+  test(`${scope}: running jobs lead the strip, attention follows, normal ends leave at once`, () => {
     const m = seed(scope, [
-      row("live", { started_at: NOW - 50_000 }),
-      row("recent", { state: "exited", exit_code: 0, ended_at: NOW - 9_999 }),
+      row("late", { started_at: NOW - 10_000 }),
+      row("early", { started_at: NOW - 50_000 }),
+      row("recent", { state: "exited", exit_code: 0, ended_at: NOW - 1 }),
       row("cold", { state: "exited", exit_code: 0, ended_at: NOW - 100_000 }),
       row("failure", { state: "exited", exit_code: 1, ended_at: NOW - 200_000 }),
-    ], () => now);
-    assert.deepEqual(ids(m.strip().jobs), ["recent", "failure", "live"]);
-    assert.equal(m.nextDeadline(), NOW + 1);
-    m.dismiss("failure");
-    assert.equal(m.isDismissed("failure"), true);
-    now++;
-    assert.deepEqual(m.advance(), ["recent"]);
-    assert.deepEqual(ids(m.strip().jobs), ["live", "recent"]);
-    assert.equal(m.nextDeadline(), NOW + 2_001);
-    now = NOW + 2_001;
-    assert.deepEqual(m.advance(), ["recent"]);
-    assert.deepEqual(ids(m.strip().jobs), ["live"]);
-    assert.equal(m.strip().quiet, 2);
+      row("lost", { state: "lost", ended_at: NOW - 5 }),
+    ]);
+    const first = m.strip();
+    assert.deepEqual(ids(first.jobs), ["early", "late", "lost", "failure"]);
+    assert.equal(first.total, 4);
+    assert.equal(first.quiet, 0);
+    assert.equal(first.attention, 2);
+    assert.equal(first.ticking, true);
     assert.equal(m.nextDeadline(), 0);
-    assert.equal(m.strip().ticking, true);
-    m.setStopping("live", true);
+    // A fold after one chip still starts at the second running job.
+    assert.equal(m.strip(NOW, 0, 1).first!.id, "late");
+    push(m, [row("late", { started_at: NOW - 10_000, state: "exited", exit_code: 0, ended_at: NOW })]);
+    assert.deepEqual(ids(m.strip().jobs), ["early", "lost", "failure"]);
+    assert.equal(m.strip().quiet, 0);
+    // A stop in flight is attention, yet the job is still running and leads.
+    m.setStopping("early", true);
+    assert.deepEqual(ids(m.strip().jobs), ["early", "lost", "failure"]);
     assert.equal(m.strip().ticking, false);
-    assert.equal(m.strip().attention, 1);
-    m.dismiss("live");
-    const quiet = m.strip();
-    assert.equal(quiet.total, 0);
-    assert.equal(quiet.first!.id, "recent");
-    assert.deepEqual(ids(m.foldedJobs()), ["recent", "cold"]);
+    assert.equal(m.strip().attention, 3);
+    m.dismiss("early"); m.dismiss("lost"); m.dismiss("failure");
+    assert.equal(m.isDismissed("failure"), true);
+    const empty = m.strip();
+    assert.equal(empty.total, 0);
+    assert.equal(empty.quiet, 0);
+    assert.equal(empty.first, undefined);
+    assert.deepEqual(ids(m.foldedJobs()), []);
     m.dismiss("failure", false);
     assert.deepEqual(ids(m.strip().jobs), ["failure"]);
     assert.equal(m.strip().nextDeadline, 0);
   });
 
+  test(`${scope}: a dozen ended attention jobs never fold a running job away`, () => {
+    const failures = Array.from({ length: 14 }, (_, i) => row("f" + String(i).padStart(2, "0"), {
+      state: "exited", exit_code: 1, ended_at: NOW - i, started_at: NOW - 60_000 }));
+    const m = seed(scope, [...failures, row("live", { started_at: NOW - 1_000 })]);
+    const strip = m.strip(NOW, 12, 0);
+    assert.equal(strip.total, 15);
+    assert.equal(strip.jobs[0]!.id, "live");
+    assert.equal(strip.jobs.length, 12);
+    // Measured down to one chip, the drawn chip is the live one.
+    assert.equal(m.strip(NOW, 1, 0).jobs[0]!.id, "live");
+    assert.equal(m.strip(NOW, 0, 1).first!.id, "f00");
+  });
+
   test(`${scope}: full live badge subset includes subminute jobs and mixed lock/owner groups`, () => {
     const jobs = [
-      row("young", { started_at: NOW - 59_999, tool: "exec.shell" }),
-      row("old", { started_at: NOW - 90_000, tool: "exec.run" }),
-      row("queued", { owner_id: "child", owner_depth: 1, tool: "exec.locked", lock_state: "queued" }),
-      row("remote", { owner_id: "child", owner_depth: 1, tool: "exec.locked", lock_profile: "gpu" }),
-      row("user", { origin: "user", tool: "exec.shell" }),
-      row("done", { state: "exited", exit_code: 0, ended_at: NOW - 20_000, tool: "exec.shell" }),
+      baseRow("young", { started_at: NOW - 59_999, tool: "exec.shell" }),
+      baseRow("old", { started_at: NOW - 90_000, tool: "exec.run" }),
+      baseRow("queued", { owner_id: "child", owner_depth: 1, tool: "exec.locked", lock_state: "queued" }),
+      baseRow("remote", { owner_id: "child", owner_depth: 1, tool: "exec.locked", lock_profile: "gpu" }),
+      baseRow("user", { origin: "user", tool: "exec.shell" }),
+      baseRow("done", { state: "exited", exit_code: 0, ended_at: NOW - 20_000, tool: "exec.shell" }),
     ];
     const m = seed(scope, jobs);
+    if (scope === "owner") {
+      // Agent jobs never enter the owner scope; only the user's own job does.
+      assert.deepEqual(m.keys(), ["user"]);
+      assert.deepEqual(m.liveAgentJobs(), []);
+      return;
+    }
     assert.deepEqual(ids(m.liveAgentJobs()), ["young", "old", "queued", "remote"]);
     assert.equal(nextCrossingMs(m.liveAgentJobs(), NOW), 1);
     assert.deepEqual(groupJobs(m.liveAgentJobs(), NOW).map(g => [g.id, g.ids, g.state]), [
@@ -197,7 +225,7 @@ for (const scope of ["owner", "subtree"] as const) {
     assert.deepEqual(groupJobs(m.liveAgentJobs(), NOW + 1).find(g => g.id === "x:lead|shell")!.ids, ["young", "old"]);
     assert.equal(m.applyList(m.issueList(), 304).stable, true);
     assert.deepEqual(ids(m.liveAgentJobs()), ["young", "old", "queued", "remote"]);
-    assert.equal(m.size, scope === "owner" ? 6 : 5);
+    assert.equal(m.size, 5);
   });
 
   test(`${scope}: deterministic delta transitions match a full-scan reference`, () => {
@@ -221,14 +249,14 @@ for (const scope of ["owner", "subtree"] as const) {
         const j = { ...old, state: "exited", exit_code: next() % 2, ended_at: now - next() % 20_000 };
         rows.set(id, j); stopping.delete(id); changed = [j];
       } else if (action === 3) {
-        if (scope === "owner" || old.origin === "agent") { dismissed.add(id); m.dismiss(id); }
+        if (old.origin === originOf(scope)) { dismissed.add(id); m.dismiss(id); }
       } else if (action === 4) {
-        if (old.state === "running" && (scope === "owner" || old.origin === "agent")) { stopping.add(id); m.setStopping(id, true); }
+        if (old.state === "running" && old.origin === originOf(scope)) { stopping.add(id); m.setStopping(id, true); }
       } else {
         const j = { ...old, written: (old.written ?? 0) + 1, owner_depth: next() % 3, owner_path: ["renamed", id] };
         rows.set(id, j); changed = [j];
       }
-      const scoped = [...rows.values()].filter(j => scope === "owner" || j.origin === "agent");
+      const scoped = [...rows.values()].filter(j => j.origin === originOf(scope));
       push(m, changed, { removed, ...totals(scoped), can_control: step % 2 === 0 });
       now += 379;
       m.advance(now);
@@ -268,20 +296,21 @@ for (const scope of ["owner", "subtree"] as const) {
         assert.equal(m.neighbor("active3", 1, "list"), "active2");
         assert.equal(m.neighbor("active3", 1, "peek"), "active4");
         assert.equal(m.get("active3")!.written! > 0, true);
-        assert.deepEqual(ids(m.liveAgentJobs()), ids([...active].reverse()));
+        assert.deepEqual(ids(m.liveAgentJobs()), scope === "owner" ? [] : ids([...active].reverse()));
         const first = m.strip(NOW, 12, 0);
         assert.equal(first.total, history === "quiet" ? 8 : 4104);
-        assert.equal(first.quiet, history === "quiet" ? 4096 : 0);
+        assert.equal(first.quiet, 0);
         assert.equal(first.jobs.length, history === "quiet" ? 8 : 12);
+        assert.deepEqual(ids(first.jobs.slice(0, 8)), ids(active));
         // xhVisible -> xhRefold: exact current second summary and lazy tooltip paths.
         const folded = m.strip(NOW, 0, 5);
         assert.equal(folded.folded, first.total - 5);
         assert.equal(folded.worst, history === "quiet" ? null : "fail");
-        assert.equal(folded.attention, history === "quiet" ? 0 : 4091);
-        assert.equal(folded.first!.id, history === "quiet" ? "active5" : "cold0005");
-        assert.equal(folded.lead!.id, folded.first!.id);
+        assert.equal(folded.attention, history === "quiet" ? 0 : 4096);
+        assert.equal(folded.first!.id, "active5");
+        assert.equal(folded.lead!.id, history === "quiet" ? "active5" : "cold0000");
         assert.deepEqual(ids(m.foldedJobs(5, 6)), history === "quiet" ?
-          ["active5", "active6", "active7"] : ["cold0005", "cold0006", "cold0007", "cold0008", "cold0009", "cold0010"]);
+          ["active5", "active6", "active7"] : ["active5", "active6", "active7", "cold0000", "cold0001", "cold0002"]);
       };
       for (let n = 1; n <= 10; n++) {
         m.stats(true);
@@ -318,35 +347,47 @@ for (const scope of ["owner", "subtree"] as const) {
   }
 }
 
-test("folded severity excludes drawn failures and prefers attention then live over first click row", () => {
+test("folded severity excludes drawn failures and prefers attention over the first click row", () => {
   const m = seed("owner", [
-    row("fail", { state: "exited", exit_code: 1, ended_at: NOW - 1 }),
-    row("warn", { state: "lost", ended_at: NOW - 2 }),
-    row("pin", { state: "exited", exit_code: 0, ended_at: NOW - 3 }),
-    row("live"),
+    row("fail", { origin: "user", state: "exited", exit_code: 1, ended_at: NOW - 1 }),
+    row("warn", { origin: "user", state: "lost", ended_at: NOW - 2 }),
+    row("done", { origin: "user", state: "exited", exit_code: 0, ended_at: NOW - 3 }),
+    row("liveA", { origin: "user", started_at: NOW - 9_000 }),
+    row("liveB", { origin: "user", started_at: NOW - 8_000 }),
   ]);
-  assert.deepEqual(ids(m.strip().jobs), ["fail", "warn", "pin", "live"]);
-  const remainder = m.strip(NOW, 0, 1);
-  assert.equal(remainder.worst, "warn");
-  assert.equal(remainder.first!.id, "warn");
-  assert.equal(remainder.lead!.id, "warn");
-  const liveLead = m.strip(NOW, 0, 2);
-  assert.equal(liveLead.first!.id, "pin");
-  assert.equal(liveLead.lead!.id, "live");
-  assert.equal(liveLead.worst, null);
+  assert.deepEqual(ids(m.strip().jobs), ["liveA", "liveB", "fail", "warn"]);
+  const pastOne = m.strip(NOW, 0, 1);
+  assert.equal(pastOne.first!.id, "liveB");
+  assert.equal(pastOne.lead!.id, "fail");
+  assert.equal(pastOne.worst, "fail");
+  const pastFail = m.strip(NOW, 0, 3);
+  assert.equal(pastFail.worst, "warn");
+  assert.equal(pastFail.first!.id, "warn");
+  assert.equal(pastFail.lead!.id, "warn");
+});
+
+test("owner scope admits only user jobs; agent jobs, sync or async, stay in the subtree", () => {
+  const jobs = [row("u", { origin: "user" }), row("a", { origin: "agent", async: true }), row("s", { origin: "agent", async: false })];
+  const owner = seed("owner", jobs), tree = seed("subtree", jobs);
+  assert.deepEqual(owner.keys(), ["u"]);
+  assert.deepEqual(ids(owner.strip().jobs), ["u"]);
+  assert.deepEqual([...tree.keys()].sort(), ["a", "s"]);
+  const flipped = push(owner, [row("u", { origin: "agent" })]);
+  assert.deepEqual(flipped.removed, ["u"]);
+  assert.equal(owner.size, 0);
 });
 
 test("timed_out is its own attention-worthy display state and folds as a failure, not a warning", () => {
-  const timedOut = row("t", { state: "timed_out", ended_at: NOW - 1, error: "timed out after timeout_sec=30" });
+  const timedOut = row("t", { origin: "user", state: "timed_out", ended_at: NOW - 1, error: "timed out after timeout_sec=30" });
   assert.equal(displayState(timedOut), "timed_out");
   assert.equal(attentionOf(timedOut), true);
   assert.equal(seed("owner", [timedOut]).strip(NOW, 0, 0).worst, "fail");
-  const lost = row("l", { state: "lost", ended_at: NOW - 1 });
+  const lost = row("l", { origin: "user", state: "lost", ended_at: NOW - 1 });
   assert.equal(seed("owner", [lost]).strip(NOW, 0, 0).worst, "warn");
 });
 
 test("peek exposes selected sync completion without admitting it to ordinary order or strip", () => {
-  const m = seed("owner", [
+  const m = seed("subtree", [
     row("before", { started_at: 1 }),
     row("sync", { started_at: 2, async: false, state: "exited", exit_code: 0, ended_at: NOW - 1 }),
     row("after", { started_at: 3 }),

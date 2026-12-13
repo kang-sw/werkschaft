@@ -16,7 +16,7 @@ func TestSwapLayoutPhaseContracts(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed; run testdata/session-swap-layout.test.cjs locally")
 	}
-	out, err := exec.Command(node, "--test", "testdata/session-swap-layout.test.cjs", "testdata/layout-phase.test.cjs").CombinedOutput()
+	out, err := exec.Command(node, "--test", "testdata/session-swap-layout.test.cjs", "testdata/layout-phase.test.cjs", "testdata/activity-lease.test.cjs", "testdata/companion-visibility-lifecycle.test.cjs").CombinedOutput()
 	if err != nil {
 		t.Fatalf("swap layout phase cases failed: %v\n%s", err, out)
 	}

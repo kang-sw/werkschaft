@@ -66,6 +66,7 @@ func TestArchivePhase1Measurements(t *testing.T) {
 func TestArchivePhase1ChurnMeasurements(t *testing.T) {
 	a, _ := archiveMigrationFixture(t, 540)
 	ctx := context.Background()
+	archiveCatalogHotForTest(t, a)
 	n, err := a.evictPass(ctx)
 	shadowOK(t, err)
 	if n != 32 {
@@ -113,4 +114,51 @@ func TestArchivePhase1ReadMoveMeasurements(t *testing.T) {
 	shadowOK(t, b.archiveGroup(context.Background(), h))
 	after = wsstate.FileIOCounters()
 	t.Logf("archive_group members=%d renames=%d wrapper_ops=%d stat=%d (raw os.Stat and SQLite syscalls excluded)", len(g.Members), renames, after["file_io_total"]-before["file_io_total"], after["file_io_stat"]-before["file_io_stat"])
+}
+
+// (3792)=a evidence at the 7,515-session fixture: the one-shot backfill cost,
+// then per-pass eviction costs over target and the O(1) pass at target.
+func TestArchivePhase1EvictCostMeasurements(t *testing.T) {
+	a, _ := archiveMigrationFixture(t, 7515)
+	ctx := context.Background()
+	started := time.Now()
+	batches := 0
+	marshals := archiveRowMarshals.Load()
+	for {
+		done, err := a.backfillStep(ctx)
+		shadowOK(t, err)
+		batches++
+		if done {
+			break
+		}
+	}
+	t.Logf("backfill sessions=7515 batches=%d facts=%d catalog_writes=%d marshals=%d wall=%s", batches, a.factsCollected.Load(), a.catalogWrites.Load(), archiveRowMarshals.Load()-marshals, time.Since(started))
+	var worst archiveCostCounters
+	passes, moved := 0, 0
+	var passWall, worstWall time.Duration
+	for a.hotCount() > archiveHotTarget {
+		before := archiveCosts(a)
+		step := time.Now()
+		n, err := a.evictPass(ctx)
+		shadowOK(t, err)
+		wall := time.Since(step)
+		passWall += wall
+		worstWall = max(worstWall, wall)
+		d := archiveCosts(a).since(before)
+		worst = archiveCostCounters{max(worst.facts, d.facts), max(worst.candidates, d.candidates), max(worst.writes, d.writes), max(worst.marshals, d.marshals)}
+		passes++
+		moved += n
+		if passes == 1 {
+			t.Logf("first_pass hot=7515 moved=%d facts=%d candidate_rows=%d marshals=%d upkeep_writes=%d wall=%s", n, d.facts, d.candidates, d.marshals, d.writes, wall)
+		}
+		if n == 0 {
+			t.Fatalf("pass %d made no progress", passes)
+		}
+	}
+	t.Logf("drain hot=7515->%d passes=%d groups=%d worst_pass facts=%d candidate_rows=%d marshals=%d upkeep_writes=%d mean_wall=%s worst_wall=%s", a.hotCount(), passes, moved, worst.facts, worst.candidates, worst.marshals, worst.writes, passWall/time.Duration(passes), worstWall)
+	before := archiveCosts(a)
+	step := time.Now()
+	n, err := a.evictPass(ctx)
+	shadowOK(t, err)
+	t.Logf("at_target hot=%d moved=%d costs=%+v wall=%s", a.hotCount(), n, archiveCosts(a).since(before), time.Since(step))
 }

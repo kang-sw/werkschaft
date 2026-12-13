@@ -68,9 +68,11 @@ func convertScriptFragments(in []ScriptFragment) []ScriptPart {
 	return out
 }
 
-func docFrameScriptParts(layout, shortcut, svgView, ago, chg, code, panelDiff, docFrame string) []ScriptFragment {
+func docFrameScriptParts(layout, lease, shortcut, svgView, ago, chg, code, panelDiff, docFrame string) []ScriptFragment {
 	return []ScriptFragment{
 		{File: "layout-phase.js", Body: layout},
+		{Body: "\n"},
+		{File: "activity-lease.js", Body: lease},
 		{Body: "\n"},
 		{Body: shortcut, Generated: true},
 		{Body: "\n;\n"},
@@ -117,6 +119,10 @@ func embeddedDocFrameParts() ([]ScriptFragment, error) {
 	if err != nil {
 		return nil, err
 	}
+	lease, err := get("activity-lease.js")
+	if err != nil {
+		return nil, err
+	}
 	svg, err := get("svg-view.js")
 	if err != nil {
 		return nil, err
@@ -141,7 +147,7 @@ func embeddedDocFrameParts() ([]ScriptFragment, error) {
 	if err != nil {
 		return nil, err
 	}
-	return docFrameScriptParts(layout, "", svg, ago, chg, code, panel, doc), nil
+	return docFrameScriptParts(layout, lease, "", svg, ago, chg, code, panel, doc), nil
 }
 
 func namedScriptParts(names []string, sep string) ([]ScriptPart, error) {

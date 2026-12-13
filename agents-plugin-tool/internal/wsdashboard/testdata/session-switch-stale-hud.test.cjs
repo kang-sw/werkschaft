@@ -219,7 +219,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   assert.ok(loading.querySelector('.spin').style.animationDelay, 'loading .spin runs syncSpinnerPhases');
   assert.equal(ibadge.hidden, true, 'stale interrupt badge hidden on reset');
   assert.equal(bgbadge.classList.contains('has-exec'), false, 'stale bg execution cleared on reset');
-  assert.equal(bgbadge.querySelector('.blabel').textContent, 'js.bgtasks:0', 'reset shows the idle bg count');
+  assert.equal(bgbadge.querySelector('.blabel').textContent, '0', 'reset shows the idle bg count');
   assert.equal(monbadge.hidden, true, 'stale monitor badge hidden on reset');
   assert.equal(steerAllBtn.hidden, true, 'stale steer-all button hidden on reset');
   assert.equal(sbadge.querySelector('.slabel').textContent, '0', 'sbadge resets to 0 during switch');

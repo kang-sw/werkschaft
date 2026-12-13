@@ -116,6 +116,7 @@
     var paused = docHidden() || shHidden;
     if (root.hasAttribute("data-animation-paused") !== paused) root.toggleAttribute("data-animation-paused", paused);
     if (typeof railAttention !== "undefined" && railAttention && railAttention.setPaused) railAttention.setPaused(paused);
+    if (window.wsActivityLease && typeof window.wsActivityLease.setDocumentActive === "function") window.wsActivityLease.setDocumentActive(!paused, "visibility");
     // Shell visibility can change while the browser tab is already hidden.
     doc.dispatchEvent(new CustomEvent("ws-page-visibility"));
   }

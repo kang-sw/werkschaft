@@ -38,7 +38,7 @@ var geometryProperties = words(`
 // is known. Iterator callbacks below are synchronous and must be followed.
 var deferred = words(`
  wsReadPhase wsWritePhase readPhase writePhase wsPostWriteRead postWriteRead requestAnimationFrame requestIdleCallback
- setTimeout setInterval queueMicrotask then catch finally addEventListener
+ setTimeout setInterval queueMicrotask then catch finally addEventListener addListener
 `)
 var synchronousIterators = words(`forEach map filter reduce reduceRight some every find findIndex findLast findLastIndex flatMap sort from`)
 var safeBuiltins = words(`

@@ -313,12 +313,17 @@ function relayFixture() {
     AbortController, MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
     performance: {now: () => now}, Date: class extends Date { static now() { return now; } },
     setTimeout(fn) { timers.set(++timer, fn); return timer; }, clearTimeout(id) { timers.delete(id); },
+    queueMicrotask(fn) { timers.set(++timer, fn); },
     rid: "lead", lead: {}, boardLatest: null, TL_ASK: "ask", companionStreamReady: true,
     q: selector => selector.startsWith("#r-convlive .permwait") ? permissions : selector.startsWith("#r-tree .agent") ? treeAgents : [], boardQ: () => asks, region: () => ({}), hudReadData: () => ({roots: children, completed}),
     entriesBox: () => ({children: rows}), $: () => null, pageHidden: () => hidden,
     showRegions: () => { while (held.length) held.shift()(); }, shPost: (_, payload) => posts.push(payload),
     innerHeight: 1000, innerWidth: 1000
   });
+  context.window.document = doc;
+  context.window.performance = context.performance;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../wswhiteboard/assets/layout-phase.js"), "utf8") +
+    fs.readFileSync(path.join(__dirname, "../wswhiteboard/assets/activity-lease.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-relay.js"), "utf8") + "\nthis.relay = startCompanionRelay();", context);
   function flush() { const work = [...timers.values()]; timers.clear(); work.forEach(fn => fn()); }
   function update() { now += 300; listeners.change.forEach(fn => fn()); flush(); }
@@ -470,10 +475,10 @@ test("relay classifies peer mail and compaction without nudge or background-exit
   f.dispose();
 });
 
-test("relay applies held regions before visibility baseline", () => {
+test("relay delivers held semantic regions on wake without resetting event history", () => {
   const f = relayFixture(); f.visibility(true);
   f.visibility(false, () => { f.rows = [relayRow("01", "mailline recv")]; });
-  assert.equal(f.events().filter(e => e.kind === "mail.recv").length, 0);
+  assert.equal(f.events().filter(e => e.kind === "mail.recv").length, 1);
   f.rows = [relayRow("01", "mailline recv"), relayRow("02", "mailline recv")]; f.update();
   assert.equal(f.events().filter(e => e.kind === "mail.recv").length, 1);
   f.dispose();

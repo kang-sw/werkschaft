@@ -9,8 +9,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -25,6 +27,7 @@ import (
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
 	scriptRemove    func(string) error // Unexported test seam; nil uses os.Remove.
+	outputHook      func()             // Test seam: after an append releases outputMu, before h.mu.
 	remoteCleanupMu sync.Mutex         // Serializes cleanup-proof persistence and retry.
 	hudLockMu       sync.Mutex         // Serializes source reconciliation, never lifecycle tracking.
 	hudLockRevision uint64
@@ -42,6 +45,7 @@ type Hosted struct {
 	closeErr    error
 	mu          sync.Mutex
 	endSeq      uint64
+	retention   retentionIndex
 	jobs        map[string]*hostedJob
 	evicted     map[string]hostedEviction // Evicted ID to owner and cause; protected by mu.
 	evictedIDs  [hostedEvictedCap]string
@@ -59,10 +63,13 @@ type Hosted struct {
 	// ended job): the holder may still write the exit copy at that id's
 	// path, so the id is not drawn, its ended job not pruned, and both count
 	// toward the job cap until the stop is confirmed (retireOld).
-	retiring map[string]int
-	started  bool
-	closed   bool
-	retry    *time.Timer
+	retiring        map[string]int
+	started         bool
+	closed          bool
+	retry           *time.Timer
+	cancelSweep     func() bool
+	lastColdGC      time.Time
+	lastColdGCBytes int64
 	// quit closes with Close: it ends the retried holder stops
 	// (retryRetire).
 	quit         chan struct{}
@@ -88,8 +95,11 @@ type tombstone struct {
 // HostedOptions configures Hosted. Holders, Store and Sessions are
 // required.
 type HostedOptions struct {
-	// Resident history policy overrides; zero selects the defaults.
-	MaxResidentBytes                 int64
+	// Metadata history policy overrides; zero selects the defaults.
+	// MaxResidentBytes excludes output RAM, which is governed by Ring.
+	MaxResidentBytes int64
+	// HistoryTTL bounds finished metadata age independently of output residency.
+	HistoryTTL                       time.Duration
 	MaxHistoryJobs, MinOwnerRetained int
 	// LockBinary is the native controller executable. LockRoot and
 	// LockProfileFile optionally isolate the shared lock root and lane profile.
@@ -104,7 +114,9 @@ type HostedOptions struct {
 	LockFinished func(LockFinish)
 	Holders      HostedHolders
 	Store        HostedStore
-	Sessions     HostedSessions
+	// ColdStore is optional; Hosted owns and closes it after draining output.
+	ColdStore ColdOutputStore
+	Sessions  HostedSessions
 	// ExitDir holds each job holder's exit copy (wsholder.LaunchSpec.ExitCopy),
 	// one file per job, named by its exec id.
 	ExitDir string
@@ -113,7 +125,9 @@ type HostedOptions struct {
 	// Window replaces HostedWindow (a test seam); Now replaces time.Now.
 	Window time.Duration
 	Now    func() time.Time
-	// JobBytes and TotalBytes replace the ring bounds (a test seam).
+	// Ring replaces RAM geometry; JobBytes bounds the stderr parse tail.
+	Ring RingOptions
+	// TotalBytes is a legacy RAM budget test seam.
 	JobBytes, TotalBytes int64
 	// RetireRetryMin and RetireRetryMax replace the bounds of the delay
 	// between retried holder stops and reconcile scans (a test seam; zero
@@ -145,11 +159,13 @@ type stopAttempt struct {
 type hostedJob struct {
 	// outputMu fences accepted appends against snapshots. Never acquire h.mu
 	// while holding it: ingestion releases outputMu before updating the HUD.
-	outputMu       sync.Mutex
-	outputPending  int
-	scriptCleaning bool
-	hudSummary     *HostedSummary // Last indexed base summary; protected by h.mu.
-	callReason     string         // Live-only call description; never part of the durable row.
+	outputMu                        sync.Mutex
+	outputPending                   int
+	scriptCleaning                  bool
+	metadataBytes                   int64
+	retentionGlobal, retentionOwner retentionLink
+	hudSummary                      *HostedSummary // Last indexed base summary; protected by h.mu.
+	callReason                      string         // Live-only call description; never part of the durable row.
 
 	remoteCleanupPending bool // Proof is census-ineligible until a terminal store write succeeds.
 
@@ -158,9 +174,15 @@ type hostedJob struct {
 	// endSeq is the order the jobs ended in this daemon (0 for a restored
 	// row), the tie-break of equal EndedAt.
 	endSeq uint64
-	row    HostedJobRow
-	out    *JobOutput
-	done   chan struct{}
+	// restoredTerminal is immutable: metadata retries preserve its durable previews.
+	restoredTerminal bool
+	// previewStored records that terminal previews are persisted in Store (set
+	// under saveMu after a successful terminal Put with tails; restoredTerminal
+	// implies true).
+	previewStored atomic.Bool
+	row           HostedJobRow
+	out           *JobOutput
+	done          chan struct{}
 	// real holds the resolved root and working directory of a running row
 	// an older daemon stored without them (restoredPlaces at restore, a
 	// fallback the row does not persist). Read under h.mu by the worktree
@@ -184,8 +206,9 @@ type hostedJob struct {
 	stopping bool
 	// lockStopOutcome captures queued/running before stop changes the state.
 	lockStopOutcome string
-	// origin is who launched the job (OriginUser, or "" for an agent's); in
-	// memory only, set at admission.
+	// origin is who launched the job (OriginUser, or "" for an agent's),
+	// set at admission; rowLocked stores it as HostedJobRow.Origin and a
+	// restart restores it from there.
 	origin string
 	// scriptPath is a spilled Bash script; Start restores it from the script directory.
 	scriptPath string
@@ -253,6 +276,9 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	if opts.MaxResidentBytes <= 0 {
 		opts.MaxResidentBytes = HostedMaxResidentBytes
 	}
+	if opts.HistoryTTL <= 0 {
+		opts.HistoryTTL = hostedHistoryTTL
+	}
 	if opts.MaxHistoryJobs <= 0 {
 		opts.MaxHistoryJobs = HostedMaxHistoryJobs
 	}
@@ -282,22 +308,54 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	if opts.JobBytes <= 0 {
 		opts.JobBytes = hostedJobBytes
 	}
-	if opts.TotalBytes <= 0 {
-		opts.TotalBytes = hostedTotalBytes
+	if opts.Ring.Now == nil {
+		opts.Ring.Now = opts.Now
 	}
-	h := &Hosted{opts: opts, rings: NewOutputRings(opts.JobBytes, opts.TotalBytes), jobs: map[string]*hostedJob{}, byHolder: map[string]*hostedJob{}, deleting: map[string]*tombstone{}, retiring: map[string]int{}, quit: make(chan struct{})}
+	if opts.Ring.RAMBytes == 0 && opts.TotalBytes > 0 {
+		opts.Ring.RAMBytes = opts.TotalBytes
+	}
+	opts.Ring.Cold = opts.ColdStore
+	opts.Ring.Logf = func(format string, args ...any) { fmt.Fprintf(opts.Log, "exec: "+format+"\n", args...) }
+	opts.Ring.Hydrate = hostedHydrator(opts)
+	h := &Hosted{opts: opts, rings: NewOutputRings(opts.Ring), jobs: map[string]*hostedJob{}, byHolder: map[string]*hostedJob{}, deleting: map[string]*tombstone{}, retiring: map[string]int{}, quit: make(chan struct{})}
 	h.initHUD()
 	if _, err := rand.Read(h.hud.secret[:]); err != nil {
+		h.rings.CloseCold()
 		return nil, fmt.Errorf("initialize exec HUD cursor: %w", err)
 	}
-	rows, err := opts.Store.Load()
+	var rows []HostedJobRow
+	var err error
+	lazy, isLazy := opts.Store.(LazyHostedStore)
+	if isLazy {
+		rows, err = lazy.LoadMeta()
+	} else {
+		rows, err = opts.Store.Load()
+	}
 	if err != nil {
+		h.rings.CloseCold()
 		return nil, fmt.Errorf("load hosted exec jobs: %w", err)
 	}
+	slices.SortFunc(rows, func(a, b HostedJobRow) int { return compareRetentionAge(&hostedJob{row: a}, &hostedJob{row: b}) })
 	for _, row := range rows {
-		j := &hostedJob{row: row, out: h.rings.NewJob(), done: make(chan struct{}), endStored: row.Terminal(), restored: !row.Terminal()}
+		j := &hostedJob{row: row, done: make(chan struct{}), endStored: row.Terminal(), restored: !row.Terminal(), restoredTerminal: row.Terminal()}
+		// Only OriginUser is kept: an empty (older daemon's) or unknown
+		// stored origin reads as an agent's job. j.origin is the one copy.
+		if row.Origin == OriginUser {
+			j.origin = OriginUser
+		}
+		j.row.Origin = ""
 		if row.Terminal() {
-			h.rings.Restore(j.out, row.Written, row.Tails[StreamStdout], row.Tails[StreamStderr], row.Tails[StreamCombined])
+			j.previewStored.Store(true)
+		}
+		if row.Terminal() {
+			j.out = h.rings.NewRestoredJob(row.ID, row.Written)
+		} else {
+			j.out = h.resumeOutput(row)
+		}
+		if row.Terminal() {
+			if !isLazy {
+				h.rings.Restore(j.out, row.Written, row.Tails[StreamStdout], row.Tails[StreamStderr], row.Tails[StreamCombined])
+			}
 			close(j.done)
 		} else if row.HolderID != "" {
 			// stdin waits for the live holder's report (Start, or a later
@@ -316,8 +374,16 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 			j.real = restoredPlaces(row.Root, row.Cwd)
 		}
 		h.jobs[row.ID] = j
+		h.retentionRefreshLocked(j)
 		h.hudTouchLocked(j)
 	}
+	if opts.ColdStore != nil {
+		if _, err := h.rings.GCNow(h.coldPolicy(true)); err != nil {
+			h.logf("startup cold output GC: %v", err)
+		}
+		h.lastColdGC = opts.Now()
+	}
+	h.armOutputSweep()
 	if registrar, ok := opts.Holders.(interface {
 		SetDomainSurvivors(func() []wsholder.StopFailure)
 	}); ok {
@@ -628,7 +694,11 @@ func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
 	// A complete census can settle a vanished Core generation even when
 	// recovery never attached. No subsequent exit callback must remain gated.
 	j.recovering, j.recoveryStarted, j.recoveryExit = false, false, nil
-	defer h.finishScriptCleanup(h.endLocked(j))
+	stoppedAt := ""
+	if err == nil {
+		stoppedAt = exit.StoppedAt
+	}
+	defer h.finishScriptCleanup(h.endAtLocked(j, stoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -713,7 +783,7 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 	} else if exit.ExitCode == nil && exit.Signal == nil && !j.stopping && j.row.State != HostedTimedOut {
 		j.row.State, j.row.Error = HostedLost, "exec job worker is no longer active: its holder ended ("+exit.Reason+") with no exit status"
 	}
-	defer h.finishScriptCleanup(h.endLocked(j))
+	defer h.finishScriptCleanup(h.endAtLocked(j, exit.StoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -784,6 +854,10 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		// snapshots may wait for outputMu, whose owner never needs h.mu.
 		j.outputMu.Lock()
 		j.outputPending++
+		// Terminal never reverts. Late output must be re-sealed inside the
+		// fence, before any row snapshot counts it, so the holder Ack's
+		// Flush (HolderGoneDurable) commits the reopened final chunk.
+		late := j.row.Terminal()
 		h.mu.Unlock()
 		if ev.Offset != nil && ev.CombinedOffset != nil {
 			// A rejoin replays the holder's ring from its oldest record:
@@ -793,7 +867,16 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		} else {
 			h.rings.Append(j.out, stream, ev.Data)
 		}
+		if late {
+			// The late bytes reopened the sealed chunk: re-seal so it is
+			// re-snapshotted and the ring's terminal state is restored
+			// (lock order outputMu -> rings.mu).
+			h.rings.Seal(j.out)
+		}
 		j.outputMu.Unlock()
+		if h.outputHook != nil {
+			h.outputHook()
+		}
 		h.mu.Lock()
 		j.outputPending--
 		if !j.row.Terminal() {
@@ -804,6 +887,7 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 			h.hudTouchLocked(j)
 		}
 		h.mu.Unlock()
+		h.rings.WaitSpillRoom()
 		return
 	}
 	if j.row.Terminal() {
@@ -827,7 +911,7 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		// error even though the exit carries an (invalid) -1 code.
 		j.row.Error = launchFailedError(ev.Detail)
 	}
-	defer h.finishScriptCleanup(h.endLocked(j))
+	defer h.finishScriptCleanup(h.endAtLocked(j, ev.StoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -954,10 +1038,37 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 	}
 }
 
+// resolveEndedAt parses an optional holder-recorded RFC3339/RFC3339Nano exit
+// timestamp into epoch milliseconds, falling back to now when unset or invalid,
+// and clamping defensively so EndedAt is never before StartedAt.
+func (h *Hosted) resolveEndedAt(startedAt int64, stoppedAt string) int64 {
+	var endedAt int64
+	if stoppedAt != "" {
+		if t, err := time.Parse(time.RFC3339Nano, stoppedAt); err == nil {
+			if ms := t.UnixMilli(); ms > 0 {
+				endedAt = ms
+			}
+		}
+	}
+	if endedAt <= 0 {
+		endedAt = h.opts.Now().UnixMilli()
+	}
+	if startedAt > 0 && endedAt < startedAt {
+		endedAt = startedAt
+	}
+	return endedAt
+}
+
 // endLocked marks j ended now and opens its waiters; a job that owes a
 // notice owes it from now. h.mu is held. The caller must finish the returned
 // cleanup token after releasing its entire h.mu section.
 func (h *Hosted) endLocked(j *hostedJob) *scriptCleanup {
+	return h.endAtLocked(j, "")
+}
+
+// endAtLocked is endLocked using an optional holder-recorded exit timestamp
+// (falling back to h.opts.Now when unset or invalid). h.mu is held.
+func (h *Hosted) endAtLocked(j *hostedJob, stoppedAt string) *scriptCleanup {
 	h.cancelDeadlineLocked(j)
 	if j.starting && j.row.LockProfile != "" {
 		j.row.RemoteCleanupState = RemoteCleanupNeverStarted
@@ -968,9 +1079,15 @@ func (h *Hosted) endLocked(j *hostedJob) *scriptCleanup {
 		j.remoteCleanupPending = true
 	}
 	h.settleProbeLocked(j)
+	// An accepted in-flight append (HolderEvent) holds outputMu without h.mu.
+	// Waiting for it keeps its bytes inside the terminal seal and visible to
+	// the lock-result parse (lock order h.mu -> outputMu -> rings.mu).
+	j.outputMu.Lock()
 	h.settleLockOutcomeLocked(j)
+	h.rings.Seal(j.out)
+	j.outputMu.Unlock()
 	cleanup := h.claimScriptLocked(j)
-	j.row.EndedAt = h.opts.Now().UnixMilli()
+	j.row.EndedAt = h.resolveEndedAt(j.row.StartedAt, stoppedAt)
 	// EndedAt is milliseconds: jobs that end in one tick keep their order by
 	// this sequence (the job cap drops the longest-ended first).
 	h.endSeq++
@@ -989,23 +1106,27 @@ func (h *Hosted) endLocked(j *hostedJob) *scriptCleanup {
 	default:
 		close(j.done)
 	}
+	h.retentionRefreshLocked(j)
 	h.hudTouchLocked(j)
 	return cleanup
 }
 
-// rowLocked is j's row with its current output totals and, once ended, its
-// output preview. h.mu is held.
+// rowLocked snapshots metadata only. Payload reads belong outside h.mu.
+// outputMu waits for an accepted in-flight append, so the totals include it.
 func (h *Hosted) rowLocked(j *hostedJob) HostedJobRow {
 	j.outputMu.Lock()
 	defer j.outputMu.Unlock()
 	row := j.row
-	row.Written, row.Tails = j.out.rowSnapshot(row.Terminal())
+	row.Written = j.out.writtenSnapshot()
+	row.Tails = [streamCount][]byte{}
+	row.Origin = j.origin
 	return row
 }
 
 // snapLocked is j's row for the store, numbered after every earlier
 // snapshot. h.mu is held.
 func (h *Hosted) snapLocked(j *hostedJob) (HostedJobRow, uint64) {
+	h.retentionRefreshLocked(j)
 	h.hudTouchLocked(j)
 	j.rev++
 	row := h.rowLocked(j)
@@ -1040,10 +1161,49 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 		return j.saveErr
 	}
 	j.saved = rev
-	if err := h.opts.Store.Put(row); err != nil {
+	if row.Terminal() && !j.restoredTerminal {
+		h.rings.Flush()
+	}
+	var err error
+	wroteTails := false
+	if lazy, isLazy := h.opts.Store.(LazyHostedStore); row.Terminal() {
+		if j.restoredTerminal && isLazy {
+			err = lazy.PutMeta(row)
+		} else {
+			var tails [3][]byte
+			covered := true
+			for s := range tails {
+				sl := j.out.TailResident(Stream(s), HostedPreviewBytes)
+				if !previewCovered(sl) {
+					covered = false
+					break
+				}
+				tails[s] = sl.Data
+			}
+			if covered {
+				row.Tails = tails
+				wroteTails = true
+				err = h.opts.Store.Put(row)
+			} else if isLazy && j.previewStored.Load() {
+				err = lazy.PutMeta(row)
+			} else {
+				for s := range row.Tails {
+					row.Tails[s] = j.out.Tail(Stream(s), HostedPreviewBytes).Data
+				}
+				wroteTails = true
+				err = h.opts.Store.Put(row)
+			}
+		}
+	} else {
+		err = h.opts.Store.Put(row)
+	}
+	if err != nil {
 		j.saveErr = err
 		h.logf("store job %s: %v", row.ID, err)
 		return err
+	}
+	if wroteTails {
+		j.previewStored.Store(true)
 	}
 	j.saveErr = nil
 	if row.RemoteCleanupProven() {
@@ -1072,6 +1232,9 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 		}
 	}
 	prune = row.Terminal()
+	if row.Terminal() {
+		h.scheduleColdGC()
+	}
 	return nil
 }
 
@@ -1170,6 +1333,7 @@ func (h *Hosted) forget(dropped []*hostedJob, ids []string, claim uint64) {
 		h.logf("drop finished jobs: %v", err)
 		return
 	}
+	h.rings.DeleteCold(ids...)
 	// Still claimed, so still reserved: no job under these ids can own
 	// the copies yet.
 	for _, id := range ids {
@@ -1254,6 +1418,10 @@ type HostedLaunch struct {
 	CurrentReach func() Reach
 	// requestedPrograms preserves bare names before executable resolution.
 	requestedPrograms []string
+	// admittedPaths are a read-only launch's resolved path operands and
+	// the rule that admitted each (confineOperands); the spawn-lock
+	// re-check holds the read-root ones to CurrentReach.
+	admittedPaths []admittedPath
 	// OnConvert runs once when a still-running job converts to async, before
 	// the job owes its completion notice, so a caller can make the exec id
 	// visible ahead of the first notice admission: the job is not eligible for
@@ -1335,6 +1503,9 @@ func (h *Hosted) Close() error {
 			h.cancelReplay()
 		}
 		h.closed = true
+		if h.cancelSweep != nil {
+			h.cancelSweep()
+		}
 		for _, j := range h.jobs {
 			h.cancelDeadlineLocked(j)
 		}
@@ -1347,7 +1518,12 @@ func (h *Hosted) Close() error {
 		if closer, ok := h.opts.Locks.(io.Closer); ok {
 			lockErr = closer.Close()
 		}
-		h.closeErr = errors.Join(h.opts.Store.Close(), lockErr)
+		h.rings.CloseCold()
+		var coldErr error
+		if h.opts.ColdStore != nil {
+			coldErr = h.opts.ColdStore.Close()
+		}
+		h.closeErr = errors.Join(coldErr, h.opts.Store.Close(), lockErr)
 	})
 	return h.closeErr
 }

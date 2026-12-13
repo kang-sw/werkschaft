@@ -14,7 +14,7 @@ const dictionary = JSON.parse(fs.readFileSync(path.join(root, '../wsi18n/tables/
 const css = readAssetSource('wswhiteboard', 'page.css') + readAssetSource('wsdashboard', 'dashboard.css') +
   readAssetSource('wsdashboard', 'tracker.css') + read('ext-chat-drawer.css');
 const script = 'window.wsT=(k,...a)=>(' + JSON.stringify(dictionary) + '[k]||k).replace(/\\{(\\d+)\\}/g,(_,i)=>a[+i]??"");window.wsTn=wsT;' +
-  readAssetSource('wswhiteboard', 'layout-phase.js') + readAssetSource('wsdashboard', 'tracker.js') +
+  readAssetSource('wswhiteboard', 'layout-phase.js') + readAssetSource('wswhiteboard', 'activity-lease.js') + readAssetSource('wsdashboard', 'tracker.js') +
   // sessionAuxiliaryReady (dashboard-session-scope.js) admits tracker reads after
   // the first session paint; this fixture starts post-admission, so it always admits.
   '\nvar doc=document, compact=false;function shStage(fn){fn()}function shHolding(){return false}function sessionAuxiliaryReady(){return true}\n' + read('dashboard-animation.js') +

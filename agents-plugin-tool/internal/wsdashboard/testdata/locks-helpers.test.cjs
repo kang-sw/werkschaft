@@ -106,7 +106,8 @@ test('span clamps to 2 min .. 7 d and presets stay inside', () => {
   assert.equal(ctx.lkClampSpan(1e15), 168 * H);
   assert.equal(ctx.lkClampSpan(168 * H), 168 * H);
   assert.equal(ctx.lkClampSpan(169 * H), 168 * H);
-  assert.equal(ctx.lkClampSpan(NaN), 9 * H);
+  assert.equal(ctx.lkClampSpan(NaN), 1 * H);
+  assert.equal(ctx.lkClampSpan(), 1 * H);
   assert.equal(ctx.lkView(NOW, 5, true, 0).span, 2 * MIN);
   assert.equal(ctx.lkView(NOW, 1e15, true, 0).span, 168 * H);
   assert.deepEqual(Array.from(ctx.LK_PRESETS), [0.25, 1, 3, 9, 24, 48, 168]);
@@ -1150,6 +1151,11 @@ function telemetryEnv() {
   env.lkMetricsLoad = scope => requests.push(scope);
   return { env, load, timers, requests, Element, advance(ms) { now += ms; } };
 }
+
+test('initial lock timeline span defaults to 1h', () => {
+  const { env } = telemetryEnv();
+  assert.equal(env.lk.span, 1 * H);
+});
 
 test('telemetry cadence: visible closed pill at 2s, open modal at 1.5s, hidden page at zero', () => {
   const { env, timers, requests } = telemetryEnv();

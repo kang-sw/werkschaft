@@ -38,7 +38,7 @@ func hudChangesFixture(t *testing.T, locks LockProjector, wake func()) *Hosted {
 
 func hudChangesJob(t *testing.T, h *Hosted, owner, id, origin, domain string, terminal bool) *hostedJob {
 	t.Helper()
-	j := &hostedJob{row: HostedJobRow{ID: id, Owner: owner, Gen: 1, State: HostedRunning, StartedAt: 1, Command: "build", LockDomain: domain, LockLane: "build"}, origin: origin, out: h.rings.NewJob(), done: make(chan struct{})}
+	j := &hostedJob{row: HostedJobRow{ID: id, Owner: owner, Gen: 1, State: HostedRunning, StartedAt: 1, Command: "build", LockDomain: domain, LockLane: "build"}, origin: origin, out: h.rings.NewJob(""), done: make(chan struct{})}
 	if err := h.admit(j); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestHostedHUDChangesScopeEvictionsRetryAndReuse(t *testing.T) {
 		hudChangesApply(t, h, s, models[i], d)
 		cursors[i] = d.Cursor
 	}
-	duplicate := &hostedJob{row: HostedJobRow{ID: "job-00", Owner: "lead", State: HostedRunning}, out: h.rings.NewJob(), done: make(chan struct{})}
+	duplicate := &hostedJob{row: HostedJobRow{ID: "job-00", Owner: "lead", State: HostedRunning}, out: h.rings.NewJob(""), done: make(chan struct{})}
 	if err := h.admit(duplicate); !errors.Is(err, errIDTaken) {
 		t.Fatalf("failed delete lost reservation: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestHostedHUDChangesScopeEvictionsRetryAndReuse(t *testing.T) {
 		}
 	}
 	// Reuse an evicted ID for another owner. Old readers see removal, new ones see the replacement.
-	if err := h.admit(&hostedJob{row: HostedJobRow{ID: "job-00", Owner: "peer", State: HostedRunning}, out: h.rings.NewJob(), done: make(chan struct{})}); err != nil {
+	if err := h.admit(&hostedJob{row: HostedJobRow{ID: "job-00", Owner: "peer", State: HostedRunning}, out: h.rings.NewJob(""), done: make(chan struct{})}); err != nil {
 		t.Fatal(err)
 	}
 	for i, s := range scopes {
@@ -291,7 +291,7 @@ func TestHostedHUDChangesScopeEvictionsRetryAndReuse(t *testing.T) {
 		hudChangesApply(t, h, s, models[i], d)
 	}
 	h.mu.Lock()
-	old := &hostedJob{row: HostedJobRow{ID: "job-00", Owner: "lead", State: HostedRunning}, out: h.rings.NewJob()}
+	old := &hostedJob{row: HostedJobRow{ID: "job-00", Owner: "lead", State: HostedRunning}, out: h.rings.NewJob("")}
 	seq := h.hud.seq
 	if h.hudTouchLocked(old) || seq != h.hud.seq {
 		t.Error("retired pointer resurrected an index")
@@ -450,7 +450,7 @@ func TestHostedHUDChangesRejectedAdmissionPrunesAndUnwinds(t *testing.T) {
 	h.opts.MaxHistoryJobs = 2
 	h.mu.Unlock()
 	n := wakes.Load()
-	j := &hostedJob{row: HostedJobRow{ID: "rejected", Owner: "lead", State: HostedRunning}, out: h.rings.NewJob(), done: make(chan struct{})}
+	j := &hostedJob{row: HostedJobRow{ID: "rejected", Owner: "lead", State: HostedRunning}, out: h.rings.NewJob(""), done: make(chan struct{})}
 	h.pruneBeforeAdmit() // Launch performs this before attempting admission.
 	if err := h.admit(j); err == nil {
 		t.Fatal("active cap must reject")
@@ -471,7 +471,7 @@ func TestHostedHUDChangesRejectedAdmissionPrunesAndUnwinds(t *testing.T) {
 	h2.mu.Lock()
 	h2.opts.MaxHistoryJobs = 1
 	h2.mu.Unlock()
-	reject := &hostedJob{row: HostedJobRow{ID: "rollback", Owner: "lead", State: HostedRunning}, out: h2.rings.NewJob(), done: make(chan struct{})}
+	reject := &hostedJob{row: HostedJobRow{ID: "rollback", Owner: "lead", State: HostedRunning}, out: h2.rings.NewJob(""), done: make(chan struct{})}
 	if err := h2.admit(reject); err == nil {
 		t.Fatal("protected history must refuse admission")
 	}

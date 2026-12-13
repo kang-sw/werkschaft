@@ -54,7 +54,7 @@
   }
   function lkClampSpan(span) {
     span = +span;
-    return Math.min(LK_MAX_SPAN, Math.max(LK_MIN_SPAN, isFinite(span) ? span : 9 * 3600000));
+    return Math.min(LK_MAX_SPAN, Math.max(LK_MIN_SPAN, isFinite(span) ? span : 1 * 3600000));
   }
   // The newest viewStart is the live one (NOW at LK_NOW_FRAC, the runway ends
   // the track); the oldest keeps the full 7 d of history plus a runway in view.
@@ -515,7 +515,7 @@
   // view: the last full read (modal); pill: the last history-free read (pill);
   // live: whichever landed last. folds: host id -> true while its retired
   // slot fold is expanded (collapsed by default).
-  var lk = { view: null, pill: null, live: null, folds: Object.create(null), rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", det: false, origin: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
+  var lk = { view: null, pill: null, live: null, folds: Object.create(null), rev: -1, busy: false, again: false, open: false, E: null, span: 1 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", det: false, origin: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
     metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0, mWindow: "", mAgain: false,
     analyzeBusy: false, traceModUrl: "", traceModPromise: null };
 

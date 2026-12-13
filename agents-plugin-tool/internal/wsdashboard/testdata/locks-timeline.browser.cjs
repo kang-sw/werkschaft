@@ -184,6 +184,8 @@ async function checkModalFit(page, vp, tag) {
 
 // NOW at 75% of every track, the future zone the last quarter, per window.
 async function checkWindows(page, tag) {
+  const initialPressed = await page.evaluate(() => [...document.querySelectorAll('.lk-seg-btn[aria-pressed="true"]')].map(b => b.dataset.windowHours));
+  assert.deepEqual(initialPressed, ['1'], `${tag}: modal initially opens with 1h active`);
   const labels = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.lk-seg-btn[data-window-hours]')].map(b => [b.dataset.windowHours, b.textContent.trim()])));
   assert.deepEqual([labels['48'], labels['168']], ['48h', '7d'], `${tag}: the 48h and 7d presets (${JSON.stringify(labels)})`);
   for (const h of [1, 3, 9, 24, 48, 168]) {
@@ -205,7 +207,7 @@ async function checkWindows(page, tag) {
     assert.deepEqual(g.pressed, [String(h)], `${tag} ${h}h: one pressed window`);
     assert.ok(g.pill, `${tag} ${h}h: the NOW pill shows`);
   }
-  await page.locator('.lk-seg-btn[data-window-hours="9"]').click();
+  await page.locator('.lk-seg-btn[data-window-hours="1"]').click();
 }
 
 async function checkShortcut(page) {
@@ -405,9 +407,14 @@ async function liveRun(browser) {
     // Opening always reads the full view, even at an unchanged revision.
     const q0 = readQ.length;
     await openModal(page);
+    assert.deepEqual(
+      await page.evaluate(() => [...document.querySelectorAll('.lk-seg-btn[aria-pressed="true"]')].map(b => b.dataset.windowHours)),
+      ['1'],
+      `${tag}: modal initially opens with 1h active`,
+    );
     for (let i = 0; i < 250 && !readQ.slice(q0).includes(''); i++) await sleep(20);
     assert.ok(readQ.slice(q0).includes(''), `${tag}: opening issues a full read (${JSON.stringify(readQ.slice(q0))})`);
-    await page.waitForFunction(() => document.querySelectorAll('.lk-bar.is-hist').length > 0);
+    await page.waitForFunction(() => document.querySelectorAll('.lk-retired-fold').length > 0);
     assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 1, `${tag}: one 1s timer while open`);
     await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
     assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 0, `${tag}: no timer while the page is hidden`);
@@ -433,7 +440,7 @@ async function liveRun(browser) {
     const geo = await page.evaluate(async run => {
       const v = await (await fetch('/api/locks')).json(), a = v.active.find(x => x.attempt_id === run);
       const bar = document.querySelector(`.lk-bar.is-running[data-lk-id="${run}"]`), tr = bar.parentElement, r = tr.getBoundingClientRect(), b = bar.getBoundingClientRect();
-      const now = Date.now(), total = 9 * 3600000, start = now - 0.75 * total;
+      const now = Date.now(), total = 1 * 3600000, start = now - 0.75 * total;
       const now0 = tr.querySelector('.lk-now-line').getBoundingClientRect().x;
       return { want: (a.started_at - start) / total * 100, left: parseFloat(bar.style.left), px: (b.x - r.x) / r.width * 100, right: b.right, now: now0, content: bar.querySelector('.lk-run-content').getBoundingClientRect().right, addr: bar.querySelector('.lk-run-addr').textContent };
     }, ids.run);
@@ -567,6 +574,9 @@ async function liveRun(browser) {
     assert.deepEqual([fp.length, fp[1].status, (await step('calls')).fenced], [2, 204, 2], `${tag}: the hold fenced once more`);
 
     // The timeout history detail: exit 124, localized outcome and limit, fetch_status.
+    // Switch from the 1h default to 9h so the seeded 3h/4h history bars are in view.
+    await page.locator('.lk-seg-btn[data-window-hours="9"]').click();
+    await page.locator('.lk-bar.is-hist.out-timeout').waitFor();
     await page.locator('.lk-bar.is-hist.out-timeout').click();
     const insp = await page.evaluate(() => ({
       chip: document.querySelector('.lk-detail .lk-exit-chip').textContent, is124: document.querySelector('.lk-detail .lk-exit-chip').classList.contains('is-124'),
@@ -689,7 +699,7 @@ async function liveRun(browser) {
     }));
     console.log('HISTBARS 7d ' + JSON.stringify(seven));
     assert.ok(seven.bars >= 1 && seven.bars <= seven.history, `${tag}: at most one bar per history record at 7d ${JSON.stringify(seven)}`);
-    await page.locator('.lk-seg-btn[data-window-hours="9"]').click();
+    await page.locator('.lk-seg-btn[data-window-hours="1"]').click();
     assert.equal(posts.filter(p => p.path === '/api/locks/history/clear').length, 0, `${tag}: nothing posts a history clear`);
 
     // Wave 2a: multi-slot non-overlapping tracks, capacity-1 parity, user/exclusive badges, and notice surfaces.
@@ -793,6 +803,9 @@ async function liveRun(browser) {
     assert.equal(await page.locator('#lk-modal').getAttribute('data-detail'), 'closed', `${tag}: Escape folds the detail`);
     assert.equal(await page.locator('#lk-modal').isVisible(), true, `${tag}: the modal survives the detail's Escape`);
     await detailChecks(page, w2, tag);
+    // Clear the pointer off the bar clicked in detailChecks so a layout-collapse or
+    // 1s-tick hover cannot reopen #lk-tip and intercept Escape in closeModal.
+    await page.mouse.move(2, 2);
 
     await closeModal(page);
     assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 0, `${tag}: closing stops the timer`);
@@ -1006,9 +1019,13 @@ async function telemetryRun(browser, theme) {
     assert.equal(await host.locator('.lk-m-mem .lk-m-v').textContent(), '53%');
     assert.equal(await host.locator('.lk-m-mem em').textContent(), 'RAM', 'German telemetry uses the registered locale table');
     assert.match(await host.locator('.lk-host-tele').getAttribute('title'), /Datenträger/);
+    assert.equal(await page.locator('.lk-seg-btn[data-window-hours="1"][aria-pressed="true"]').count(), 1, 'telemetry modal initially opens with 1h active');
     const oldPath = await host.locator('.lk-graph-cpu').getAttribute('d');
-    await page.locator('.lk-seg-btn[data-window-hours="1"]').click();
+    await page.locator('.lk-seg-btn[data-window-hours="9"]').click();
     await page.waitForFunction(old => document.querySelector('.lk-host-group[data-host="local"] .lk-graph-cpu').getAttribute('d') !== old, oldPath);
+    const path9h = await host.locator('.lk-graph-cpu').getAttribute('d');
+    await page.locator('.lk-seg-btn[data-window-hours="1"]').click();
+    await page.waitForFunction(old => document.querySelector('.lk-host-group[data-host="local"] .lk-graph-cpu').getAttribute('d') !== old, path9h);
     const track = host.locator('.lk-host-graph-track');
     await track.hover({ position: { x: (await track.boundingBox()).width / 2, y: 20 } });
     await page.waitForFunction(() => document.querySelector('.lk-graph-tip:not([hidden])')?.textContent.includes('Datenträger'));

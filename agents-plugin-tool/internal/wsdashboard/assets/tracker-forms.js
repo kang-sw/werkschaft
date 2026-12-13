@@ -182,6 +182,7 @@
     var same = MP && MP.ch === tok.ch && MP.start === tok.start && MP.q === tok.q;
     MP = { box: box.id, ch: tok.ch, start: tok.start, q: tok.q, idx: same ? MP.idx : 0, ids: tok.ch === '#' ? refMatches(tok.q) : mentionMatches(tok.q) };
     if (MP.idx >= MP.ids.length) MP.idx = 0;
+    trackerActivity();
     mentionDraw(box); mentionPlace(box);
   }
   function mentionDraw(box) {
@@ -243,6 +244,7 @@
     if (!MP) return;
     var box = $(MP.box);
     MP = null; $('tkmpop').hidden = true;
+    trackerActivity();
     if (box) { box.setAttribute('aria-expanded', 'false'); box.removeAttribute('aria-activedescendant'); }
   }
   // Picking replaces the @query token with "@<id> " at the caret and records the id for the

@@ -253,14 +253,15 @@ func (m *Manager) cleanupEntry(expected *entry, desc Descriptor, fallback string
 		if !m.closed && cur.everAttached && !cur.exitDelivered {
 			cur.exitDelivered = true
 			cur.child.State, cur.child.ExitCode, cur.child.Signal = "exited", exit.ExitCode, exit.Signal
-			cur.child.Reason, cur.child.Detail = exit.Reason, exit.Detail
+			cur.child.Reason, cur.child.Detail, cur.child.StoppedAt = exit.Reason, exit.Detail, exit.StoppedAt
 			sinks = m.sinks
 			ev = Event{
-				Event:    "exit",
-				ExitCode: exit.ExitCode,
-				Signal:   exit.Signal,
-				Reason:   exit.Reason,
-				Detail:   exit.Detail,
+				Event:     "exit",
+				ExitCode:  exit.ExitCode,
+				Signal:    exit.Signal,
+				Reason:    exit.Reason,
+				Detail:    exit.Detail,
+				StoppedAt: exit.StoppedAt,
 			}
 			emitExit = true
 		}

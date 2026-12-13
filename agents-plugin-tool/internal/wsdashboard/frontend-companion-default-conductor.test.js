@@ -47,6 +47,16 @@ async function fixture(t, options = {}) {
     addEventListener(_name, fn) { channelHandler = fn; }
     postMessage(message) { channels.push(plain(message)); }
   };
+  // capture: the real frontend capture ring wraps this context's console, as on the dashboard shell.
+  const warnings = [];
+  if (options.capture) {
+    const quiet = { warn: (...args) => warnings.push(args.join(" ")), error() {}, debug() {}, log() {} };
+    context.console = quiet;
+    context.window.console = quiet;
+    context.window.addEventListener = () => {};
+    context.document = { addEventListener() {}, visibilityState: "visible", hasFocus: () => true };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-frontend-capture.js"), "utf8"), context);
+  }
   function sandbox() {
     let diagnostic, mixer, swap, spec, disposed = false, tickStopped = false;
     const events = [];
@@ -128,7 +138,7 @@ async function fixture(t, options = {}) {
   }
   attach();
   await settled();
-  return { C, S, pack, hosts, requests, reports, channels, flags, applied, classic, spawns, breakouts,
+  return { C, S, pack, hosts, requests, reports, channels, flags, applied, classic, spawns, breakouts, warnings, context,
     attach, settled, advance, timerCount: () => fakeTimers.size, get resets() { return resets; },
     get retryMixerCalls() { return retryMixerCalls; },
     script: etag => channelHandler({ data: { type: "script", packId: pack.id, etag } }),
@@ -166,9 +176,7 @@ for (const options of [
 test("non-recoverable default-conductor failure leaves one static fallback and never retries", async t => {
   const f = await fixture(t, { missing: true, manualTimers: true, ...options });
   assert.equal(f.reports.filter(r => r.status === "fallback").length, 1);
-  assert.equal(f.S.mixerState.base, null);
-  assert.equal(f.S.mixerState.expression, "idle");
-  assert.equal(f.C.stateMachine.isUpdateActive(), true, "the failed conductor retains update authority");
+  assertStaticStage(f);
   const count = f.hosts.length;
   f.C.stateMachine.retry("pack");
   f.S.runner.fire("session.error", 10);
@@ -176,7 +184,98 @@ test("non-recoverable default-conductor failure leaves one static fallback and n
   assert.equal(f.hosts.length, count);
   assert.equal(f.reports.filter(r => r.status === "fallback").length, 1);
   assert.equal(f.timerCount(), 0);
-  assert.deepEqual(f.classic, []);
+  assert.deepEqual(f.classic, ["session.error"], "the classic runner plays scenarios while static");
+  assertStaticStage(f);
+});
+
+// assertStaticStage: a static fallback yields the stage. No mixer state may
+// remain on the stage or the rig (a null base would still read as
+// script-owned in the avatar and suppress the idle sentinel and legacy VRMA).
+function assertStaticStage(f) {
+  const sm = f.C.stateMachine;
+  assert.equal(f.S.mixerState, null, "stage mixer state is cleared");
+  assert.equal(f.applied.at(-1), null, "rig mixer state is cleared");
+  assert.equal(f.flags.at(-1), false, "rig update path is inactive");
+  assert.equal(sm.isUpdateActive(), false, "update authority is yielded");
+  assert.equal(sm.scriptOwnsBase(f.S, null), false);
+  const passive = { expression: "happy", pose: "lean" };
+  assert.equal(sm.composeBeat(f.S, passive, null), passive, "classic beats pass through untouched");
+  assert.equal(sm.diagnostics().attachment.mode, "static");
+  assert.equal(sm.diagnostics().attachment.updateAuthority, false);
+}
+
+test("static fallback after exhausted recovery yields the stage, warns into the capture ring, and a restart reclaims it", async t => {
+  let loads = 0;
+  const f = await fixture(t, {
+    missing: true, manualTimers: true, capture: true,
+    defaultLoadFail: () => (++loads <= 3 ? { status: "fallback", reason: "startup timeout", recoverable: true } : false),
+  });
+  const sm = f.C.stateMachine;
+  assertStaticStage(f);
+  assert.equal(sm.diagnostics().attachment.recoveryPending, true);
+  await f.advance(1000);
+  await f.advance(4000);
+  assert.equal(f.hosts.length, 3);
+  assert.equal(f.timerCount(), 0, "recovery budget exhausted");
+  assertStaticStage(f);
+  const diag = sm.diagnostics();
+  assert.equal(diag.attachment.recoveryCount, 2);
+  assert.equal(diag.attachment.recoveryPending, false);
+  assert.equal(diag.attachment.defaultFailed, true);
+  assert.equal(diag.attachment.failureReason, "startup timeout");
+  assert.match(diag.lastFault.kind, /recovery exhausted/);
+  assert.equal(diag.lastFault.message, "startup timeout");
+  f.S.runner.fire("ask.open", 10);
+  assert.deepEqual(f.classic, ["ask.open"]);
+
+  // Every fallback step reached console.warn, so the capture ring records it for console.json.
+  const ring = f.context.window.WsFrontendLog.snapshot().entries.filter(e => e.kind === "console.warn");
+  assert.equal(ring.length, f.warnings.length);
+  assert.match(ring[0].msg, /static fallback, retry 1\/2: startup timeout/);
+  assert.match(ring[1].msg, /static fallback, retry 2\/2: startup timeout/);
+  assert.match(ring.at(-1).msg, /static fallback, recovery exhausted: startup timeout/);
+
+  // The dump collector snapshots the same status and diagnostics without throwing.
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-frontend-dump-collect.js"), "utf8"), f.context);
+  const dumped = plain(f.context.window.WsDumpCollect.companionOf(f.context.window));
+  assert.equal(dumped.status.status, "fallback");
+  assert.equal(dumped.updateActive, false);
+  assert.equal(dumped.diagnostics.attachment.mode, "static");
+  assert.equal(dumped.diagnostics.attachment.recoveryCount, 2);
+  assert.match(dumped.diagnostics.lastFault.kind, /recovery exhausted/);
+
+  // A manual retry of a transient failure restarts the conductor and reclaims the stage.
+  sm.retry("pack");
+  await f.settled();
+  assert.equal(f.hosts.length, 4);
+  assert.equal(sm.isUpdateActive(), true, "restart re-enables update authority");
+  assert.equal(f.flags.at(-1), true);
+  f.hosts.at(-1).diagnostic({ kind: "strike", message: "update ran 40 ms (strike 1/3)" });
+  assert.match(f.warnings.at(-1), /strike: update ran 40 ms/);
+  f.hosts.at(-1).emit({ base: null, expression: "relaxed" });
+  assert.equal(f.S.mixerState.expression, "relaxed");
+  assert.equal(sm.scriptOwnsBase(f.S, null), true);
+  f.S.runner.fire("ask.open", 10);
+  assert.deepEqual(f.classic, ["ask.open"], "the restarted conductor owns runner events again");
+  assert.equal(f.hosts.at(-1).events.at(-1).kind, "lead:permission_wait");
+});
+
+test("re-attaching a pack whose script failed starts a fresh attachment that retries the pack", async t => {
+  const f = await fixture(t, { manualTimers: true,
+    packLoadFail: { status: "fallback", reason: "syntax error", recoverable: false } });
+  const sm = f.C.stateMachine;
+  assert.equal(sm.diagnostics().attachment.packFailed, true);
+  assert.equal(sm.diagnostics().attachment.mode, "default");
+  const packFetches = () => f.requests.filter(u => !u.includes("/default-pack/")).length;
+  const before = packFetches();
+  f.attach({ ...f.pack });
+  await f.settled();
+  assert.equal(packFetches(), before + 1, "a fresh attachment fetches the pack script again");
+  assert.equal(sm.diagnostics().attachment.packFailed, true, "the same broken script fails again");
+  f.attach({ ...f.pack, id: "other" });
+  await f.settled();
+  assert.equal(sm.diagnostics().attachment.packId, "other");
+  assert.equal(sm.isUpdateActive(), true);
 });
 
 test("rejected default fetch is evicted so recovery retry or subsequent attach re-fetches and recovers", async t => {
@@ -238,11 +337,13 @@ test("recoverable default-conductor failures run bounded 1s/4s two recovery retr
   assert.equal(f2.hosts.length, 1);
   f2.hosts[0].diagnostic({ kind: "fallback", message: "the state machine stalled for 250 ms", recoverable: true });
   await f2.settled();
-  assert.equal(f2.S.mixerState.expression, "idle");
+  assertStaticStage(f2);
   await f2.advance(1000);
   assert.equal(f2.hosts.length, 2, "1s retry attempted and failed recoverably");
+  assertStaticStage(f2);
   await f2.advance(4000);
   assert.equal(f2.hosts.length, 3, "4s retry succeeded");
+  assert.equal(f2.C.stateMachine.isUpdateActive(), true, "a recovered conductor reclaims update authority");
   f2.hosts.at(-1).emit({ base: null, expression: "relaxed" });
   assert.equal(f2.S.mixerState.expression, "relaxed");
 
@@ -493,13 +594,17 @@ test("diagnostic fallback uses the conductor and its own fallback is static once
   fallback.emit({ fallback: true });
   fallback.emit({ fallback: true });
   assert.equal(fallback.disposed, true);
-  assert.equal(f.S.mixerState.base, null);
+  assertStaticStage(f);
   assert.equal(f.reports.filter(r => r.status === "fallback").length, 1);
+  fallback.emit({ base: null, expression: "cry" });
+  assertStaticStage(f);
   f.hosts[0].emit({ base: null, expression: "happy" });
+  assert.equal(f.S.mixerState.expression, "happy", "the primary returns and reclaims the stage");
+  assert.equal(f.C.stateMachine.isUpdateActive(), true);
   f.hosts[0].emit({ fallback: true });
   await f.settled();
   assert.equal(f.hosts.length, 2, "a failed default conductor is never recreated automatically");
-  assert.equal(f.S.mixerState.expression, "idle");
+  assertStaticStage(f);
 });
 
 test("dormant missing-script attachment accepts Studio script publication", async t => {

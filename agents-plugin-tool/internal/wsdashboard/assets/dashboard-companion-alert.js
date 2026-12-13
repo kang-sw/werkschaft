@@ -15,6 +15,8 @@
   const TOOLTIP_MAX = 120;
   const PAD = 8;
   const GAP = 6;
+  const DEFAULT_WIDTH = 140;
+  const DEFAULT_HEIGHT = 24;
   const DEFAULT_BOTTOM = 32;
   const REASONS = {
     approval: ["js.companion.alert.approval", "Approval"],
@@ -82,7 +84,42 @@
 
   function create(parentNode, doc) {
     let el = null, titleEl = null, reasonEl = null, current = null;
-    let width = 0, height = 24, bottom = DEFAULT_BOTTOM, bottomVh = -1, lastLeft = NaN, lastTop = NaN;
+    let width = 0, height = DEFAULT_HEIGHT, bottom = DEFAULT_BOTTOM, bottomVh = -1, pendingBottomVh = -1;
+    let sizeDirty = false, measureJob = null;
+    let lastLeft = NaN, lastTop = NaN;
+
+    let measureLease = null;
+
+    function cancelMeasure() {
+      measureJob?.cancel?.(); measureJob = null;
+      measureLease?.setResources({ raf: 0 });
+    }
+
+    function runMeasure() {
+      measureJob = null;
+      measureLease?.setResources({ raf: 0 });
+      if (!el || el.hidden) return;
+      if (sizeDirty || !width) {
+        width = el.offsetWidth || DEFAULT_WIDTH;
+        height = el.offsetHeight || DEFAULT_HEIGHT;
+        sizeDirty = false;
+      }
+      if (pendingBottomVh > 0 && bottomVh !== pendingBottomVh) {
+        bottom = measureBottom(doc);
+        bottomVh = pendingBottomVh;
+      }
+    }
+
+    function scheduleMeasure() {
+      if (doc?.hidden || (measureLease && !measureLease.isActive())) return;
+      if (typeof window.wsReadPhase !== "function") {
+        runMeasure();
+        return;
+      }
+      if (measureJob) return;
+      measureJob = window.wsReadPhase(runMeasure, { owner: "companion-alert", key: "measure" });
+      measureLease?.setResources({ raf: measureJob?.queued ? 1 : 0 });
+    }
 
     function onClick(event) {
       if (!current) return;
@@ -141,15 +178,22 @@
       node.hidden = false;
       node.dataset.open = "1";
       if (changed) {
-        width = node.offsetWidth || 0;
-        height = node.offsetHeight || 24;
+        sizeDirty = true;
         bottomVh = -1;
+        if (typeof window.wsReadPhase === "function") {
+          scheduleMeasure();
+        } else {
+          width = node.offsetWidth || 0;
+          height = node.offsetHeight || DEFAULT_HEIGHT;
+          sizeDirty = false;
+        }
       }
       return true;
     }
 
     function hide() {
       current = null;
+      cancelMeasure();
       if (!el) return;
       el.dataset.open = "0";
       el.hidden = true;
@@ -163,8 +207,29 @@
     function position(ctx) {
       if (!el || el.hidden || !ctx) return null;
       const vw = ctx.vw > 0 ? ctx.vw : 1280, vh = ctx.vh > 0 ? ctx.vh : 800;
-      if (!width) { width = el.offsetWidth || 140; height = el.offsetHeight || 24; }
-      if (bottomVh !== vh) { bottom = measureBottom(doc); bottomVh = vh; }
+      if (typeof window.wsReadPhase === "function") {
+        if (sizeDirty || !width) scheduleMeasure();
+      } else if (!width) {
+        width = el.offsetWidth || DEFAULT_WIDTH;
+        height = el.offsetHeight || DEFAULT_HEIGHT;
+        sizeDirty = false;
+      }
+      const w = width || DEFAULT_WIDTH, h = height || DEFAULT_HEIGHT;
+      let bottomReserve;
+      if (Number.isFinite(ctx.bottomInset)) {
+        bottomReserve = ctx.bottomInset;
+      } else {
+        if (bottomVh !== vh) {
+          pendingBottomVh = vh;
+          if (typeof window.wsReadPhase === "function") {
+            scheduleMeasure();
+          } else {
+            bottom = measureBottom(doc);
+            bottomVh = vh;
+          }
+        }
+        bottomReserve = bottom;
+      }
       const ha = ctx.headAnchor, pb = ctx.projectedBounds, bb = ctx.bodyBox;
       let x = Number.isFinite(ctx.position?.x) ? ctx.position.x : vw / 2, top = (ctx.position?.y || 120) - (ctx.vrmHeight || 160);
       if (ha && Number.isFinite(ha.viewportX) && Number.isFinite(ha.viewportY)) {
@@ -177,28 +242,51 @@
         x = bb.x + (bb.width || 0) / 2;
         top = bb.y;
       }
-      let rawTop = top - height - GAP;
-      if (Number.isFinite(ctx.above)) rawTop = Math.min(rawTop, ctx.above - height - GAP);
-      const left = snapPx(clamp(x - width / 2, PAD, vw - width - PAD));
-      const y = snapPx(clamp(rawTop, PAD, vh - bottom - height - PAD));
+      let rawTop = top - h - GAP;
+      if (Number.isFinite(ctx.above)) rawTop = Math.min(rawTop, ctx.above - h - GAP);
+      const left = snapPx(clamp(x - w / 2, PAD, vw - w - PAD));
+      const y = snapPx(clamp(rawTop, PAD, vh - bottomReserve - h - PAD));
       if (left !== lastLeft || y !== lastTop) {
         lastLeft = left;
         lastTop = y;
         el.style.transform = "translate3d(" + left + "px," + y + "px,0)";
       }
-      return { left, top: y, width, height };
+      return { left, top: y, width: w, height: h };
     }
 
     function dispose() {
+      measureLease?.dispose();
       current = null;
+      cancelMeasure();
+      width = 0;
+      height = DEFAULT_HEIGHT;
+      bottom = DEFAULT_BOTTOM;
+      bottomVh = -1;
+      pendingBottomVh = -1;
+      sizeDirty = false;
       if (el) {
         el.removeEventListener?.("click", onClick);
         el.remove?.();
         el = null;
       }
+      titleEl = null;
+      reasonEl = null;
     }
 
+    measureLease = window.wsActivityLease?.register({
+      owner: "companion-alert", surface: "bubble-geometry",
+      releaseCondition: "document or character hidden, rail inactive, or disposed",
+      active: true, deferSync: true,
+      onSuspend: cancelMeasure,
+      onActive() {
+        sizeDirty = true;
+        if (el && !el.hidden) scheduleMeasure();
+      }
+    }) || null;
+    measureLease?.sync();
+
     return {
+      setActive(active) { measureLease?.setActive(active); if (!active) cancelMeasure(); },
       show,
       hide,
       position,

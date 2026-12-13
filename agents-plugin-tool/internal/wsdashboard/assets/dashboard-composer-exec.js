@@ -846,8 +846,9 @@
     histBadge.title = wsT("js.cexec.hist.badge.title");
     histBadge.setAttribute("aria-haspopup", "listbox");
     histBadge.setAttribute("aria-expanded", "false");
-    histBadge.innerHTML = '<svg class="hico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.4-3.5L3 6"/><path d="M3 3v3h3"/><path d="M8 5.2v3l2 1.2"/></svg><span></span>';
-    histBadge.lastChild.textContent = wsT("js.cexec.hist.badge");
+    histBadge.innerHTML = '<svg class="hico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.4-3.5L3 6"/><path d="M3 3v3h3"/><path d="M8 5.2v3l2 1.2"/></svg>';
+    // The amber icon alone reads the badge; its words are the accessible name.
+    histBadge.setAttribute("aria-label", wsT("js.cexec.hist.badge"));
     histBadge.addEventListener("click", function () {
       if (histOpen) bangHistClose(true);
       else bangHistOpenManual();
