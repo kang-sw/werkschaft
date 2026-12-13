@@ -28,6 +28,7 @@ const convProseParamValueMax = 256
 // from idx, prose-first per req's omissions.
 func convReadIndexed(ctx context.Context, idx *wsconvidx.Store, sessionID, entryID, aroundID string, req ConvReadRequest) (ConvReadResponse, error) {
 	transform, omitted := convProseTransform(req)
+	opts := wsconvidx.ReadOptions{Transform: transform, MaxBytesCeiling: req.MaxBytesCeiling}
 	if aroundID != "" {
 		before := wsconvidx.DefaultWindowBefore
 		if req.HasBefore {
@@ -37,7 +38,7 @@ func convReadIndexed(ctx context.Context, idx *wsconvidx.Store, sessionID, entry
 		if req.HasAfter {
 			after = req.ContextAfter
 		}
-		res, err := idx.ReadWindowTransformed(ctx, sessionID, aroundID, before, after, req.MaxBytes, transform)
+		res, err := idx.ReadWindowTransformed(ctx, sessionID, aroundID, before, after, req.MaxBytes, opts)
 		if err != nil {
 			return ConvReadResponse{}, err
 		}
@@ -51,7 +52,7 @@ func convReadIndexed(ctx context.Context, idx *wsconvidx.Store, sessionID, entry
 			OmittedBytes:  convProseOmitted(omitted, res.Entries...),
 		}, nil
 	}
-	res, err := idx.ReadEntryTransformed(ctx, sessionID, entryID, req.ByteOffset, req.MaxBytes, transform)
+	res, err := idx.ReadEntryTransformed(ctx, sessionID, entryID, req.ByteOffset, req.MaxBytes, opts)
 	if err != nil {
 		return ConvReadResponse{}, err
 	}

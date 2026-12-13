@@ -549,9 +549,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "whiteboard.update":
 		return s.handleWhiteboardUpdate(req.ID, params.Arguments, sublead)
 	case "whiteboard.query":
-		return s.handleWhiteboardQuery(req.ID, params.Arguments, sublead)
+		return s.handleWhiteboardQuery(ctx, req.ID, params.Arguments, sublead)
 	case whiteboardReadReferencedTool:
-		return s.handleWhiteboardReadReferenced(req.ID, params.Arguments, sublead)
+		return s.handleWhiteboardReadReferenced(ctx, req.ID, params.Arguments, sublead)
 	case whiteboardLoadTool:
 		return s.handleWhiteboardLoad(req.ID, params.Arguments)
 	case "tracker.update":
