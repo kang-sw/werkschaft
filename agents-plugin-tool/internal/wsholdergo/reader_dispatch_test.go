@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -16,6 +17,18 @@ import (
 type dispatchProcess struct{ Process }
 
 func (*dispatchProcess) SignalTree(string) error { return nil }
+
+// routedSignal is a signal name the Core (pipe) holder admits on this host.
+// Windows pipe children support KILL only: Service.signal validates the name
+// through signalInput/platformSignal (process_windows.go) before any
+// ownership or queueing work, so INT would be refused before reaching the
+// path under test. Fixture processes never act on the name.
+func routedSignal() string {
+	if runtime.GOOS == "windows" {
+		return "KILL"
+	}
+	return "INT"
+}
 
 type readerFixture struct {
 	s      *Service
@@ -98,7 +111,7 @@ func TestReaderSlowDispatchDoesNotBlockLaterFrames(t *testing.T) {
 			// Registered after fixture cleanup so even a failed assertion releases
 			// the handler before the fixture joins run().
 			t.Cleanup(unblock)
-			f.write(t, request{Op: op, RequestID: 1, ChildID: "a", AttachmentEpoch: 1, Text: "note", Signal: "INT", Rows: 24, Cols: 80})
+			f.write(t, request{Op: op, RequestID: 1, ChildID: "a", AttachmentEpoch: 1, Text: "note", Signal: routedSignal(), Rows: 24, Cols: 80})
 			wstestutil.WaitSignal(t, "slow handler entered", entered)
 			f.write(t, request{Op: "status", RequestID: 2, ChildID: "b"})
 			f.reply(t, 2, true)
@@ -133,7 +146,7 @@ func TestReaderInputSignalFIFO(t *testing.T) {
 	t.Cleanup(unblock)
 	f.write(t, request{Op: "stdin", RequestID: 1, ChildID: "a", AttachmentEpoch: 1, Data: []byte("a")})
 	wstestutil.WaitSignal(t, "first stdin held", entered)
-	f.write(t, request{Op: "signal", RequestID: 2, ChildID: "a", AttachmentEpoch: 1, Signal: "INT"})
+	f.write(t, request{Op: "signal", RequestID: 2, ChildID: "a", AttachmentEpoch: 1, Signal: routedSignal()})
 	f.write(t, request{Op: "stdin", RequestID: 3, ChildID: "a", AttachmentEpoch: 1, Data: []byte("b")})
 	f.write(t, request{Op: "status", RequestID: 4, ChildID: "b"})
 	f.reply(t, 4, true) // Reader has processed every preceding frame.
@@ -229,7 +242,7 @@ func TestReaderInputQueueSharesPendingLimit(t *testing.T) {
 	t.Cleanup(unblock)
 	f.write(t, request{Op: "stdin", RequestID: 1, ChildID: "a", AttachmentEpoch: 1})
 	wstestutil.WaitSignal(t, "head held", entered)
-	f.write(t, request{Op: "signal", RequestID: 2, ChildID: "a", AttachmentEpoch: 1, Signal: "INT"})
+	f.write(t, request{Op: "signal", RequestID: 2, ChildID: "a", AttachmentEpoch: 1, Signal: routedSignal()})
 	f.write(t, request{Op: "stdin", RequestID: 3, ChildID: "a", AttachmentEpoch: 1})
 	f.write(t, request{Op: "status", RequestID: 4, ChildID: "b"})
 	code(t, f.reply(t, 4, false).Error, "capacity")
@@ -266,7 +279,7 @@ func testReaderInputBeforeChange(t *testing.T, input, change string) {
 		}
 	})
 	t.Cleanup(unblock)
-	f.write(t, request{Op: input, RequestID: 1, ChildID: "a", AttachmentEpoch: 1, Data: []byte("ordered"), Signal: "INT"})
+	f.write(t, request{Op: input, RequestID: 1, ChildID: "a", AttachmentEpoch: 1, Data: []byte("ordered"), Signal: routedSignal()})
 	wstestutil.WaitSignal(t, "input parked", entered)
 	f.write(t, request{Op: change, RequestID: 2, ChildID: "a", AttachmentEpoch: 1})
 	f.write(t, request{Op: "status", RequestID: 3, ChildID: "b"})

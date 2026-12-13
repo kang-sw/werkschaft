@@ -15,14 +15,15 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// signalKeepAliveProcess wraps fakeProcess so non-fatal signals (e.g. INT)
-// record delivery without terminating the child while TERM/KILL finish it.
+// signalKeepAliveProcess wraps fakeProcess so the routed signal (INT, or KILL
+// on Windows where pipe children admit nothing else; see routedSignal) records
+// delivery without terminating the fixture child while other signals finish it.
 type signalKeepAliveProcess struct {
 	*fakeProcess
 }
 
 func (p *signalKeepAliveProcess) SignalTree(sig string) error {
-	if sig == "INT" {
+	if sig == routedSignal() {
 		p.mu.Lock()
 		p.signals = append(p.signals, sig)
 		err := p.signalErr
@@ -116,7 +117,7 @@ func TestAttachOrphanClaimSemanticsAndOwnReattach(t *testing.T) {
 	if _, err = a.Stdin(ctx, id, epochE, []byte("from-a"), false); err != nil {
 		t.Fatalf("A Stdin after B refusal failed: %v", err)
 	}
-	if err = a.Signal(ctx, id, epochE, "INT"); err != nil {
+	if err = a.Signal(ctx, id, epochE, routedSignal()); err != nil {
 		t.Fatalf("A Signal after B refusal failed: %v", err)
 	}
 
@@ -165,7 +166,7 @@ func TestAttachOrphanClaimSemanticsAndOwnReattach(t *testing.T) {
 	if _, err = b.Stdin(ctx, id, f1.AttachmentEpoch, []byte("-b1"), false); err != nil {
 		t.Fatalf("B Stdin with new epoch failed: %v", err)
 	}
-	if err = b.Signal(ctx, id, f1.AttachmentEpoch, "INT"); err != nil {
+	if err = b.Signal(ctx, id, f1.AttachmentEpoch, routedSignal()); err != nil {
 		t.Fatalf("B Signal with new epoch failed: %v", err)
 	}
 	_, err = b.Stdin(ctx, id, epochE, []byte("stale"), false)

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -365,13 +366,36 @@ func TestInProcessCoreHolderTERMKILLSOnlyTarget(t *testing.T) {
 	second, _, _ := f.spawn(t, "kill")
 	f.waitText(t, first, "READY")
 	f.waitText(t, second, "READY")
-	f.signal(t, first, "TERM")
-	firstDone := f.waitState(t, first, "exited")
-	if firstDone.Exit == nil || firstDone.Exit.Code == 0 || firstDone.Exit.Signal != "" {
-		t.Fatalf("TERM status=%+v", firstDone.Exit)
+	if runtime.GOOS == "windows" {
+		// The Core service admits only KILL on Windows: Service.signal validates
+		// the name (wsholdergo platformSignal, process_windows.go) before routing
+		// to any child, so TERM is refused without touching either child and
+		// KILL is the only per-target signal to prove sibling isolation with.
+		st := f.status(t, first)
+		ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+		err := f.client.Signal(ctx, first, st.AttachmentEpoch, "TERM")
+		cancel()
+		var refused *core.Error
+		if !errors.As(err, &refused) || refused.Code != "unsupported_signal" {
+			t.Fatalf("Windows TERM=%v, want unsupported_signal refusal", err)
+		}
+		if got := f.status(t, first); got.State != "running" {
+			t.Fatalf("refused TERM stopped target: %+v", got)
+		}
+		f.signal(t, first, "KILL")
+		firstDone := f.waitState(t, first, "exited")
+		if firstDone.Exit == nil || firstDone.Exit.Code != 1 || firstDone.Exit.Signal != "" {
+			t.Fatalf("Windows first KILL status=%+v", firstDone.Exit)
+		}
+	} else {
+		f.signal(t, first, "TERM")
+		firstDone := f.waitState(t, first, "exited")
+		if firstDone.Exit == nil || firstDone.Exit.Code == 0 || firstDone.Exit.Signal != "" {
+			t.Fatalf("TERM status=%+v", firstDone.Exit)
+		}
 	}
 	if got := f.status(t, second); got.State != "running" {
-		t.Fatalf("TERM stopped sibling: %+v", got)
+		t.Fatalf("signal stopped sibling: %+v", got)
 	}
 	f.signal(t, second, "KILL")
 	secondDone := f.waitState(t, second, "exited")
