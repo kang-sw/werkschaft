@@ -86,3 +86,46 @@ test('question state consumes scalar metadata without retaining DOM', () => {
   assert.equal(state.state,'sent'); assert.equal(state.cls,'policy');
   assert.equal(JSON.stringify(meta).includes('nodeType'),false);
 });
+test('board and whiteboard surface totals reconcile without double-counting history rows', () => {
+  const sec = makeTopic('hist');
+  const host = makeEl('div', { class: 'wb-history', 'data-history': 'hist' });
+  const live = makeEl('div', { class: 'history-live' });
+  const row1 = makeEl('article', { class: 'timeline-row', 'data-row': 'e1' }, [makeEl('div', { class: 'row-body' }, [makeEl('span')])]);
+  const row2 = makeEl('div', { class: 'wb-history-spacer', 'data-row': 'e2' });
+  const gap = makeEl('div', { class: 'history-gap' }, [makeEl('span', { class: 'gap-label' })]);
+  live.appendChild(row1);
+  live.appendChild(row2);
+  live.appendChild(gap);
+  host.appendChild(live);
+  sec.appendChild(host);
+
+  const origMatches = (n, sel) => sel.split(',').some(s => s.trim().slice(1).split('.').every(c => n.classList.contains(c)));
+  [row1, row2, gap].forEach(n => { n.matches = sel => origMatches(n, sel); });
+  const origSecQSA = sec.querySelectorAll.bind(sec);
+  sec.querySelectorAll = sel => sel === '.wb-history' ? [host] : origSecQSA(sel);
+  host.querySelector = sel => sel === '.history-live' ? live : null;
+
+  const { ctx } = world([sec]);
+  const ledger = ctx.wsResidencyLedger;
+  const actual = ledger.countDomNodes(sec);
+
+  // Before stream.js initializes the host, whiteboard reports 0 and board owns the full topic.
+  ctx.virtualDescribeNode(sec);
+  let snap = ledger.snapshot();
+  assert.equal(snap.connectedNodes.whiteboard, 0);
+  assert.equal(snap.connectedNodes.board, actual);
+  assert.equal(snap.connectedNodes.board + snap.connectedNodes.whiteboard, actual);
+
+  // Once stream.js tracks the host, whiteboard reports row1 + row2; board excludes them while leases keep full residency.
+  host._wbRollingOwner = 'history-host:1';
+  const wbCount = ledger.countDomNodes(row1) + ledger.countDomNodes(row2);
+  ledger.setSurfaceItemNodes('whiteboard', host._wbRollingOwner, wbCount);
+  sec.setAttribute('data-test-docked', '1');
+  ctx.virtualDescribeNode(sec);
+
+  snap = ledger.snapshot();
+  assert.equal(snap.connectedNodes.whiteboard, wbCount);
+  assert.equal(snap.connectedNodes.board, actual - wbCount);
+  assert.equal(snap.connectedNodes.board + snap.connectedNodes.whiteboard, actual);
+  assert.equal(snap.protectedResidency.nodes, actual, 'topic protection lease retains full topic residency');
+});

@@ -83,8 +83,8 @@
   // connected without srcdoc commits about:blank at once. data-srcdoc stays
   // for comparisons.
   var mountTimer = 0, mountGen = 0;
-  function mountFrame(p) {
-    if (shHidden || doc.hidden || (typeof shStaged !== "undefined" && shStaged) || !frameCapCanMount(p)) return p;
+  function mountFrame(p, opts) {
+    if (shHidden || doc.hidden || (typeof shStaged !== "undefined" && shStaged) || !frameCapCanMount(p, opts)) return p;
     if (p.hasAttribute("data-mockup-src") && p.wbMockupVisible === false) {
       if (p.isConnected) {
         if (p.wbMockupDetached) {
@@ -100,7 +100,7 @@
       var f = doc.createElement("iframe");
       f.wbScrollCard = p.wbScrollCard;
       var isMockup = p.getAttribute("data-mockup-src") != null;
-      Array.prototype.forEach.call(p.attributes, function (a) { if (a.name !== "data-sandbox") f.setAttribute(a.name, a.value); });
+      Array.prototype.forEach.call(p.attributes, function (a) { if (a.name !== "data-sandbox" && a.name !== "data-wb-residency-paused") f.setAttribute(a.name, a.value); });
       f.setAttribute("sandbox", p.getAttribute("data-sandbox") || "");
       if (isMockup) {
         f.setAttribute("src", p.getAttribute("data-mockup-src") || "");
@@ -139,10 +139,10 @@
       if (jTok) WsJank.end(jTok);
     }
   }
-  function mountFrames(el) {
+  function mountFrames(el, opts) {
     if (shHidden || (typeof shStaged !== "undefined" && shStaged)) return;
     q("div.doc-frame[data-srcdoc], div.doc-frame[data-mockup-src]", el).forEach(function (p) {
-      if (frameShown(p) && frameNear(p)) mountFrame(p);
+      if (frameShown(p) && frameNear(p)) mountFrame(p, opts);
     });
   }
   // mountFramesPaced is mountFrames over a large part of the board (the

@@ -8,8 +8,8 @@ function func(name) {
   assert.ok(match, name);
   return match[0];
 }
-function harness(noIO = false) {
-  const listeners = {}, boots = [], raf = [], observers = [], mutations = [], lifecycle = [];
+function harness(noIO = false, opts = {}) {
+  const listeners = {}, boots = [], resets = [], raf = [], observers = [], mutations = [], lifecycle = [];
   class El {
     constructor(tag, attrs = {}) { this.tagName = tag.toUpperCase(); this.attrs = { ...attrs }; this.nodeType = 1; this.children = []; this.style = {}; this.open = true; this.contentWindow = {}; }
     addEventListener(name, fn, options) { (this.events ||= new Map()).set(name, { fn, once: options?.once }); }
@@ -26,7 +26,9 @@ function harness(noIO = false) {
     closest(sel) { for (let n = this; n; n = n.parentNode) if (n.matches(sel)) return n; return null; }
     contains(n) { return n === this || this.children.some(c => c.contains(n)); }
     appendChild(n) { n.parentNode = this; this.children.push(n); return n; }
+    removeChild(n) { const i = this.children.indexOf(n); if (i >= 0) { this.children.splice(i, 1); n.parentNode = null; } return n; }
     replaceChild(n, old) { this.children[this.children.indexOf(old)] = n; n.parentNode = this; old.parentNode = null; }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
     querySelectorAll(sel) { return this.children.flatMap(n => [...(n.matches(sel) ? [n] : []), ...n.querySelectorAll(sel)]); }
   }
   const body = new El('body');
@@ -42,7 +44,9 @@ function harness(noIO = false) {
   }
   class MO { constructor(fn) { this.fn = fn; mutations.push(this); } observe() {} disconnect() {} }
   const c = { console, doc, document: doc, IntersectionObserver: noIO ? null : IO, MutationObserver: MO,
-    requestAnimationFrame: fn => { raf.push(fn); return raf.length; }, onSessionBoot: fn => boots.push(fn),
+    requestAnimationFrame: fn => { raf.push(fn); return raf.length; }, cancelAnimationFrame: () => {},
+    wsWritePhase: fn => fn(),
+    onSessionBoot: fn => boots.push(fn), onSessionReset: fn => resets.push(fn),
     addEventListener: doc.addEventListener, innerHeight: 800, innerWidth: 1000,
     q: (s, n = body) => n.querySelectorAll(s), $: id => id === 'convo' ? scroller : null,
     entriesBox: () => box, swapBoot: false, shHidden: false, frameWins: new Map(), frameSizes: new Map(),
@@ -50,15 +54,17 @@ function harness(noIO = false) {
     WsPanelCard: { frameLifecycle(f, unmount) { lifecycle.push([f, unmount]); } },
     anchorOwner: f => f?.closest('section[data-topic]'), anchorId: n => n ? 't:' + n.getAttribute('data-topic') : null,
     isMockupFrame: f => f.hasAttribute('data-mockup-src'), mockupObserver: null,
-    trackMockup() {}, wakeFrames() {}, frameNear: () => true, mountFramesPaced: n => n.querySelectorAll('div.doc-frame').forEach(c.mountFrame),
+    trackMockup() {}, wakeFrames() {}, frameNear: () => true, mountFramesPaced: n => n.querySelectorAll('div.doc-frame').forEach(p => c.mountFrame(p)),
   };
   c.window = c;
   vm.createContext(c);
-  vm.runInContext(read('dashboard-frame-cap.js') + read('dashboard-conversation-frames.js') + ['frameShown', 'mountFrame', 'unmountFrame'].map(func).join(''), c);
+  const ledgerSrc = opts.ledger ? read('wb/residency-ledger.js') : '';
+  vm.runInContext(ledgerSrc + read('dashboard-frame-cap.js') + read('dashboard-conversation-frames.js') + ['frameShown', 'mountFrame', 'unmountFrame'].map(func).join(''), c);
   function flush() { let left = 100; while (raf.length) { assert.ok(left--, 'no recurring idle frame'); raf.shift()(); } }
-  function frame(parent = body) { return c.mountFrame(parent.appendChild(new El('div', { class: 'doc-frame', 'data-srcdoc': '<p>hello</p>', 'data-doc': 'd', 'data-sandbox': '' }))); }
+  function frame(parent = body, frameOpts) { return c.mountFrame(parent.appendChild(new El('div', { class: 'doc-frame', 'data-srcdoc': '<p>hello</p>', 'data-doc': 'd', 'data-sandbox': '' })), frameOpts); }
   const viewport = observers[0];
-  return { c, body, box, frame, flush, viewport, lifecycle, mutations, observers, boots,
+  return { c, El, body, box, frame, flush, viewport, lifecycle, mutations, observers, boots,
+    reset: () => resets.slice().forEach(fn => fn()),
     event: name => (listeners[name] || []).forEach(fn => fn()),
     report(f, visible) { viewport.report(f, visible); flush(); },
     mounted: () => body.querySelectorAll('iframe.doc-frame'),
@@ -259,4 +265,111 @@ for (const release of ['error', 'measured', 'end']) test('landing release resume
   assert.equal(h.mounted().length, 15, 'release does not reclaim synchronously');
   h.flush();
   assert.equal(h.mounted().length, 12, 'queued reclaim needs no further input or IO event');
+});
+
+test('ledger counts mounted frames, respects configured ceiling, and clears on unmount and session reset', () => {
+  const h = harness(false, { ledger: true });
+  const ledger = h.c.wsResidencyLedger;
+  ledger.configure({ frames: 3 });
+  const fs = Array.from({ length: 5 }, () => h.frame());
+  assert.equal(ledger.snapshot().frames.mounted, 5);
+  assert.equal(ledger.snapshot().frames.limit, 3);
+  fs.forEach(f => h.viewport.report(f, false));
+  h.flush();
+  assert.equal(h.mounted().length, 3);
+  assert.equal(ledger.snapshot().frames.mounted, 3);
+  h.c.unmountFrame(fs[2]);
+  assert.equal(ledger.snapshot().frames.mounted, 2);
+  h.reset();
+  assert.equal(ledger.snapshot().frames.mounted, 0);
+  assert.equal(ledger.snapshot().protectedResidency.leaseCount, 0);
+});
+
+test('ledger syncs reasoned protection leases and releases them on unpin/unmount', () => {
+  const h = harness(false, { ledger: true });
+  h.boots[0]();
+  const ledger = h.c.wsResidencyLedger;
+  const dockedGroup = h.group({ 'data-docked': '' });
+  const panelGroup = h.group({ class: 'bcard', 'data-kind': 'panel' });
+  const activeGroup = h.group({ class: 'bcard', 'data-active': '' });
+  h.c.WsCards = { list: () => [{ el: panelGroup, pinned: 1 }] };
+
+  const fDocked = h.frame(dockedGroup);
+  const fPinned = h.frame(panelGroup);
+  const fActive = h.frame(activeGroup);
+  const fSel = h.frame();
+  fSel.wbHoldSelection = true;
+  const fFocus = h.frame();
+  h.c.doc.activeElement = fFocus;
+  const fVis = h.frame();
+  [fDocked, fPinned, fActive, fSel, fFocus].forEach(f => h.viewport.report(f, false));
+  h.viewport.report(fVis, true);
+  h.flush();
+
+  let snap = ledger.snapshot();
+  assert.equal(snap.frames.mounted, 6);
+  assert.equal(snap.frames.protected, 6);
+  assert.equal(snap.protectedResidency.byReason.docked.leases, 2);
+  assert.equal(snap.protectedResidency.byReason.selection.leases, 2);
+  assert.equal(snap.protectedResidency.byReason['focus-ime'].leases, 1);
+  assert.equal(snap.protectedResidency.byReason['nav-transaction'].leases, 1);
+
+  panelGroup.attrs = {};
+  h.c.WsCards = { list: () => [] };
+  h.mutations[0].fn([{ type: 'attributes', target: panelGroup }]);
+  fSel.wbHoldSelection = false;
+  h.event('selectionchange');
+  h.c.doc.activeElement = null;
+  h.event('focusout');
+  h.viewport.report(fVis, false);
+  h.flush();
+
+  snap = ledger.snapshot();
+  assert.equal(snap.frames.protected, 2, 'only docked and active remain protected');
+  assert.equal(snap.protectedResidency.byReason.docked.leases, 1);
+  assert.equal(snap.protectedResidency.byReason.selection.leases, 1);
+  assert.equal(snap.protectedResidency.byReason['focus-ime'], undefined);
+  assert.equal(snap.protectedResidency.byReason['nav-transaction'], undefined);
+
+  h.c.unmountFrame(fDocked);
+  h.c.unmountFrame(fActive);
+  snap = ledger.snapshot();
+  assert.equal(snap.frames.protected, 0);
+  assert.equal(snap.protectedResidency.leaseCount, 0);
+});
+
+test('protected exhaustion pauses optional mounts while allowing explicit user mount and resuming on release', () => {
+  const h = harness(false, { ledger: true });
+  h.boots[0]();
+  const ledger = h.c.wsResidencyLedger;
+  ledger.configure({ frames: 2 });
+
+  const docked = h.group({ 'data-docked': '' });
+  const f1 = h.frame(docked);
+  const f2 = h.frame(docked);
+  [f1, f2].forEach(f => h.viewport.report(f, false));
+  h.flush();
+  assert.equal(ledger.isProtectedExhausted('frames'), true);
+
+  const optHolder = h.body.appendChild(new h.El('div', { class: 'doc-frame', 'data-srcdoc': '<p>opt</p>', 'data-doc': 'opt', 'data-sandbox': '' }));
+  const res = h.c.mountFrame(optHolder);
+  assert.equal(res, optHolder, 'optional mount is paused when protected frames exhaust ceiling');
+  assert.equal(optHolder.getAttribute('data-wb-residency-paused'), '1');
+  assert.equal(h.mounted().length, 2);
+
+  const explicitHolder = h.body.appendChild(new h.El('div', { class: 'doc-frame', 'data-srcdoc': '<p>exp</p>', 'data-doc': 'exp', 'data-sandbox': '' }));
+  const explicitFrame = h.c.mountFrame(explicitHolder, { manual: true });
+  assert.equal(explicitFrame.tagName, 'IFRAME', 'explicit manual mount stays allowed under exhaustion');
+  h.viewport.report(explicitFrame, false);
+  h.flush();
+  // Explicit frame is unprotected while docked frames are protected, so docked frames stay mounted.
+  assert.ok(f1.isConnected && f2.isConnected, 'protected docked frames are never evicted');
+
+  // Unmount or undock a protected frame -> exhaustion clears and paused optional placeholder auto-mounts.
+  docked.attrs = {};
+  h.mutations[0].fn([{ type: 'attributes', target: docked }]);
+  h.flush();
+  assert.equal(ledger.isProtectedExhausted('frames'), false);
+  assert.equal(optHolder.isConnected, false, 'paused optional placeholder replaced by mounted iframe on exhaustion release');
+  assert.equal(h.mounted().length, 2);
 });
