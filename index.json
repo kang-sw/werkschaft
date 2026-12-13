@@ -384,7 +384,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-13T11:18:16Z"
+        "touched_at": "2026-12-13T11:18:31Z",
+        "impl": {
+          "branch": "impl/develop/flap-kabob-heap"
+        }
       }
     },
     "261213-epic-frontend-structural-perf-and-authoring-contract": {
