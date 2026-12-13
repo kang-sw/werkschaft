@@ -255,6 +255,13 @@ func (c *conv) cancelSummaryRotation(cause ...error) {
 // summaryPrompt only formats the captured inputs; reread contents are not
 // included. Project after budgets so mail references always have a survivor.
 func (c *conv) summaryPrompt(in externalRotationInput, share int) (string, *wscompact.OmittedRange) {
+	return c.summaryPromptWithHint(in, wscompact.HintSection(in.hint, in.rec.WSKey), share)
+}
+
+// summaryPromptWithHint renders one pass with a pre-framed hint section. The
+// ladder renders the (unbounded, caller-sized) hint once per rotation: its
+// scrub is a full regex scan, so repeating it per pass multiplies the cost.
+func (c *conv) summaryPromptWithHint(in externalRotationInput, hintSection string, share int) (string, *wscompact.OmittedRange) {
 	task, state, transcript, held, omitted := summaryPromptFields(in, share)
 	var priorSnap *wscompact.SummarySnapshot
 	if in.priorSummary != nil {
@@ -266,7 +273,7 @@ func (c *conv) summaryPrompt(in externalRotationInput, share int) (string, *wsco
 		State        string                     `json:"state"`
 		HeldMail     string                     `json:"held_mail"`
 		RereadPaths  []string                   `json:"reread_paths"`
-	}{priorSnap, task, state, held, []string{}}, wscompact.HintSection(in.hint, in.rec.WSKey), transcript), omitted
+	}{priorSnap, task, state, held, []string{}}, hintSection, transcript), omitted
 }
 
 func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool) {
@@ -536,11 +543,14 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		// The ladder-wide budget only bounds the LLM passes. Expiry is not an
 		// abort: the rotation below still lands on the deterministic fallback
 		// prepared before the ladder; aborts follow the outer ctx only.
+		hintSection := wscompact.HintSection(in.hint, in.rec.WSKey)
 		ladderCtx, cancelLadder := context.WithTimeout(ctx, summaryLadderBudget(responseBudget, inferenceBudget))
 		result := runSummaryLadder(ladderCtx, summaryLadder{
 			Primary: primary, Large: large,
 			Prior: in.priorSummary, Log: log,
-			Render: func(share int) (string, *wscompact.OmittedRange) { return c.summaryPrompt(in, share) },
+			Render: func(share int) (string, *wscompact.OmittedRange) {
+				return c.summaryPromptWithHint(in, hintSection, share)
+			},
 			Attempt: func(ctx context.Context, target AcquireSpec, prompt, role string) (string, error) {
 				tier := summaryTier
 				if role == summaryRoleLarge {

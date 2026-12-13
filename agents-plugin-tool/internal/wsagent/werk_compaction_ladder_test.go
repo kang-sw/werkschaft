@@ -15,10 +15,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 )
 
-// The Werk compact watchdog spans the whole ladder-wide budget plus the native
-// command timeout, so it can never fire while the ladder is legitimately inside
-// its budget, and the deterministic fallback keeps its own headroom. Other
-// backends keep the plain command timeout.
+// The Werk compact watchdog spans the span capture (drain + full-window read
+// cap), the whole ladder-wide budget and the native command timeout, so it can
+// never fire while the read or the ladder is legitimately inside its budget,
+// and the deterministic fallback keeps its own headroom. Other backends keep
+// the plain command timeout.
 func TestWerkCompactWatchdogCoversSummaryLadder(t *testing.T) {
 	t.Parallel()
 	ladder := werkSummaryLadderBudget()
@@ -26,8 +27,12 @@ func TestWerkCompactWatchdogCoversSummaryLadder(t *testing.T) {
 		ladder < 5*summaryLadderAttemptsPerPass*(werkPooledSummaryResponseStartBudget+werkPooledSummaryInferenceBudget) {
 		t.Fatalf("ladder budget=%v want %v", ladder, want)
 	}
-	if got := werkCompactWatchdogTimeout(); got != ladder+compactCommandTimeout || got <= ladder || compactCommandTimeout <= 0 {
-		t.Fatalf("watchdog=%v ladder=%v command=%v", got, ladder, compactCommandTimeout)
+	span := werkSummarySpanBudget()
+	if span != compactionCaptureDrainBudget+compactionAuditReadTimeout || compactionAuditReadTimeout <= compactionCaptureDrainBudget {
+		t.Fatalf("span budget=%v drain=%v read=%v", span, compactionCaptureDrainBudget, compactionAuditReadTimeout)
+	}
+	if got := werkCompactWatchdogTimeout(); got != span+ladder+compactCommandTimeout || got <= span+ladder || compactCommandTimeout <= 0 {
+		t.Fatalf("watchdog=%v span=%v ladder=%v command=%v", got, span, ladder, compactCommandTimeout)
 	}
 	for _, tc := range []struct {
 		backend string

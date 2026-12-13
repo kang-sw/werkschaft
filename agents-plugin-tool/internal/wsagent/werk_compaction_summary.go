@@ -31,13 +31,20 @@ func werkSummaryLadderBudget() time.Duration {
 	return summaryLadderBudget(werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget)
 }
 
+// werkSummarySpanBudget bounds werkSummarySpan, which runs inside the
+// dispatched compaction before the ladder starts: the audit-tap drain plus the
+// full-window read's own time cap.
+func werkSummarySpanBudget() time.Duration {
+	return compactionCaptureDrainBudget + compactionAuditReadTimeout
+}
+
 // werkCompactWatchdogTimeout bounds a dispatched Werk compaction. Invariant: it
-// exceeds the ladder-wide budget by the whole native command timeout, so the
-// watchdog never fires while the ladder is still inside its budget, and
-// evidence capture, the deterministic fallback and the checkpoint commit keep
-// the headroom they had before the ladder existed.
+// exceeds the span capture plus the ladder-wide budget by the whole native
+// command timeout, so the watchdog never fires while the span read or the
+// ladder is still inside its budget, and the deterministic fallback and the
+// checkpoint commit keep the headroom they had before the ladder existed.
 func werkCompactWatchdogTimeout() time.Duration {
-	return werkSummaryLadderBudget() + compactCommandTimeout
+	return werkSummarySpanBudget() + werkSummaryLadderBudget() + compactCommandTimeout
 }
 
 // compactWatchdogTimeout is the compact-command watchdog for this session.
@@ -57,7 +64,7 @@ func (c *conv) werkCompactionSummarizer() compactionSummaryFunc {
 	return func(ctx context.Context, req werk.CompactionSummaryRequest, flush func(context.Context) error) (werk.CompactionSummaryResult, error) {
 		rec := c.record()
 		// Capture once: every pass renders from this immutable span.
-		span := c.r.werkSummarySpan(rec, ringDir, flush)
+		span := c.r.werkSummarySpan(ctx, rec, ringDir, flush)
 		res := werk.CompactionSummaryResult{Link: werk.CompactionCutLink{PrevCutID: span.PriorCutID()}}
 		snap := c.summarySnapshot.Load()
 		w := c.r.compactionSummaryWiring()
@@ -94,12 +101,13 @@ func (c *conv) werkCompactionSummarizer() compactionSummaryFunc {
 			state = wscompact.Scrub(w.State(rec.WSKey), rec.WSKey)
 		}
 		responseStart, inference := werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget
+		hintSection := wscompact.HintSection(req.Hint, rec.WSKey) // Scrubbed once, not per pass.
 		ladderCtx, cancel := context.WithTimeout(ctx, summaryLadderBudget(responseStart, inference))
 		defer cancel()
 		result := runSummaryLadder(ladderCtx, summaryLadder{
 			Primary: primary, Large: large, Prior: req.PriorSummary,
 			Render: func(share int) (string, *wscompact.OmittedRange) {
-				return werkSummaryPrompt(req, span, state, rec.WSKey, share)
+				return werkSummaryPromptWithHint(req, span, state, rec.WSKey, hintSection, share)
 			},
 			Log: func(step, class string) {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: werk compaction summary: %s: %s\n", rec.ReplyID, step, class)
@@ -143,16 +151,21 @@ func werkAttemptError(ladder, attempt context.Context, err error) error {
 // the external rotation flattens it: drain the loop's audit tap, then read the
 // current audit window and the persisted ring (which dashboards also read
 // concurrently). Failures degrade evidence, never the compaction.
-func (r *Runner) werkSummarySpan(rec Record, ringDir string, flush func(context.Context) error) *wscompact.FlatSpan {
+//
+// Only the drain shares compactionCaptureDrainBudget. The full-window read has
+// the external rotation's own bounds: compactionAuditReadBudget bytes (partial
+// beyond it) and compactionAuditReadTimeout under the summarizer's ctx, so a
+// large window stays whole and a cancelled compaction stops reading.
+func (r *Runner) werkSummarySpan(ctx context.Context, rec Record, ringDir string, flush func(context.Context) error) *wscompact.FlatSpan {
 	var flushErr error
 	if flush != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
-		flushErr = flush(ctx)
+		drainCtx, cancel := context.WithTimeout(ctx, compactionCaptureDrainBudget)
+		flushErr = flush(drainCtx)
 		cancel()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
+	readCtx, cancel := context.WithTimeout(ctx, compactionAuditReadTimeout)
 	defer cancel()
-	audit := r.compactionRotationAudit(ctx, rec.ReplyID)
+	audit := r.compactionRotationAudit(readCtx, rec.ReplyID)
 	if flushErr != nil {
 		audit.tools.Status, audit.tools.Reason = wscompact.EvidencePartial, "capture-drain-timeout"
 	}
@@ -172,6 +185,12 @@ func (r *Runner) werkSummarySpan(rec Record, ringDir string, flush func(context.
 // pure formatting: the callback runs off the conversation actor and must not
 // resolve actor-owned tuples or reread config, audit, ring or worktree files.
 func werkSummaryPrompt(req werk.CompactionSummaryRequest, span *wscompact.FlatSpan, state, secret string, share int) (string, *wscompact.OmittedRange) {
+	return werkSummaryPromptWithHint(req, span, state, secret, wscompact.HintSection(req.Hint, secret), share)
+}
+
+// werkSummaryPromptWithHint is werkSummaryPrompt with a pre-framed hint section,
+// so the ladder scrubs a caller-sized hint once per compaction, not per pass.
+func werkSummaryPromptWithHint(req werk.CompactionSummaryRequest, span *wscompact.FlatSpan, state, secret, hintSection string, share int) (string, *wscompact.OmittedRange) {
 	var priorSnap *wscompact.SummarySnapshot
 	if req.PriorSummary != nil {
 		priorSnap = wscompact.SnapshotFromSummary(&wscompact.LeadSummary{Prose: req.PriorSummary.Prose}, secret)
@@ -186,7 +205,7 @@ func werkSummaryPrompt(req werk.CompactionSummaryRequest, span *wscompact.FlatSp
 		Task:        werkSummaryTask{wscompact.Scrub(req.Ticket, secret), wscompact.Scrub(req.Phase, secret), wscompact.Scrub(req.Playbook, secret)},
 		State:       new(wscompact.MailProjection).Project(wscompact.EscapeFramingCloseTags(wscompact.Scrub(state, secret))),
 		RereadPaths: []string{},
-	}, wscompact.HintSection(req.Hint, secret), transcript), omitted
+	}, hintSection, transcript), omitted
 }
 
 // werkSummaryStream is the unified flattened delta (prior compaction output,

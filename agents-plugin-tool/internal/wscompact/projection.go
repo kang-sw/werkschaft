@@ -44,7 +44,30 @@ var (
 	envelopeRE    = regexp.MustCompile(`(?m)^(?:\([^\n()]+\) )?mail from ([^\n]+?)(?: \(([^\n()]+)\))?:(?: \[body-sha=([a-f0-9]{64})\])?\n`)
 	bodyLabelRE   = regexp.MustCompile(`^\[mail-body ([a-f0-9]{16}) at [^\]\n]+\]\n`)
 	referenceRE   = regexp.MustCompile(`\[mail-ref ([a-f0-9]{16}) at [^\]\n]+\]`)
+
+	// Whole-payload scans: each returns exactly what its ^-anchored regex
+	// above (or protectedTagPattern) returns, but skips to literal candidates.
+	mailBlockScan     = newLineScan(`(?ms)`, `<mail\b([^>]*?)>\n(.*?)\n</mail>`, "<mail")
+	wakeBlockScan     = newLineScan(`(?ms)`, `<wake\b([^>]*?)>\n(.*?)\n</wake>`, "<wake")
+	recentEntryScan   = newLineScan(`(?m)`, `- id=([^\n ]+) from=([^\n ]+) at=([^\n ]+)(?: body-sha=([a-f0-9]{64}))?\n((?:  [^\n]*\n)*)`, "- id=")
+	envelopeScan      = newLineScan(`(?m)`, `(?:\([^\n()]+\) )?mail from ([^\n]+?)(?: \(([^\n()]+)\))?:(?: \[body-sha=([a-f0-9]{64})\])?\n`, "mail from ")
+	protectedTagScans = func() []lineScan {
+		var scans []lineScan
+		for _, tag := range protectedTags {
+			scans = append(scans, newLineScan(`(?ms)`, protectedTagPattern(tag), "<"+tag))
+		}
+		return scans
+	}()
+	recentMailSectionRE = regexp.MustCompile(`(?ms)^<recent-mail>\n.*?^</recent-mail>\n?`)
 )
+
+// protectedTags frame bodies that are never scanned for triggering mail.
+var protectedTags = []string{"dialog", "transcript", "failed-tools", "session-state", "rereads", "task", "lead-summary", "worker-summary", "tool-catalog"}
+
+// protectedTagPattern is a protected block, without its leading ^ anchor.
+func protectedTagPattern(tag string) string {
+	return `<` + tag + `\b[^>]*>.*?^</` + tag + `>`
+}
 
 // MailBodyIdentity is derived before a renderer bounds a body. It travels only
 // in existing recovery text metadata, never in raw ring/mail records or stores.
@@ -128,7 +151,7 @@ func (p *MailProjection) project(payload string, inlineDialog bool) string {
 	// Framed dialog bodies are already escaped and bounded. Never scan user or
 	// assistant text for mail-shaped prose, only actual mail wakes and input.
 	var protected [][2]int
-	for _, m := range mailBlockRE.FindAllStringSubmatchIndex(payload, -1) {
+	for _, m := range mailBlockScan.findAll(payload) {
 		a := attrsOf(payload[m[2]:m[3]])
 		source := "dialog-mail"
 		if a["title"] == "mailbox.send" {
@@ -136,19 +159,18 @@ func (p *MailProjection) project(payload string, inlineDialog bool) string {
 		}
 		all = append(all, mailOccurrence{start: m[4], end: m[5], key: mailKey(a["history-key"]), peer: a["peer"], direction: a["direction"], stamp: stampKey(a["timestamp"]), body: payload[m[4]:m[5]], source: source, identity: a["body-sha"]})
 	}
-	for _, m := range wakeBlockRE.FindAllStringSubmatchIndex(payload, -1) {
+	for _, m := range wakeBlockScan.findAll(payload) {
 		a := attrsOf(payload[m[2]:m[3]])
 		if a["cause"] == "mail" {
 			all = append(all, envelopeOccurrences(payload, m[4], m[5], "dialog-wake", mailKey(a["mail-id"]), stampKey(a["timestamp"]))...)
 		}
 	}
-	for _, tag := range []string{"dialog", "transcript", "failed-tools", "session-state", "rereads", "task", "lead-summary", "worker-summary", "tool-catalog"} {
-		re := regexp.MustCompile(`(?ms)^<` + tag + `\b[^>]*>.*?^</` + tag + `>`)
-		for _, m := range re.FindAllStringIndex(payload, -1) {
+	for _, scan := range protectedTagScans {
+		for _, m := range scan.findAll(payload) {
 			protected = append(protected, [2]int{m[0], m[1]})
 		}
 	}
-	for _, m := range recentEntryRE.FindAllStringSubmatchIndex(payload, -1) {
+	for _, m := range recentEntryScan.findAll(payload) {
 		// Recognize only the renderer-owned recent-mail section.
 		before := payload[:m[0]]
 		if strings.LastIndex(before, "<recent-mail>") <= strings.LastIndex(before, "</recent-mail>") {
@@ -275,9 +297,8 @@ func (p *MailProjection) project(payload string, inlineDialog bool) string {
 		}
 		return ref
 	})
-	if inlineDialog {
-		re := regexp.MustCompile(`(?ms)^<recent-mail>\n.*?^</recent-mail>\n?`)
-		result = re.ReplaceAllStringFunc(result, func(section string) string {
+	if inlineDialog && strings.Contains(result, "<recent-mail>") {
+		result = recentMailSectionRE.ReplaceAllStringFunc(result, func(section string) string {
 			if !recentEntryRE.MatchString(section) {
 				return ""
 			}
@@ -289,7 +310,7 @@ func (p *MailProjection) project(payload string, inlineDialog bool) string {
 
 func envelopeOccurrences(payload string, start, end int, source, key, ringAt string) []mailOccurrence {
 	text := payload[start:end]
-	matches := envelopeRE.FindAllStringSubmatchIndex(text, -1)
+	matches := envelopeScan.findAll(text)
 	var out []mailOccurrence
 	if len(matches) != 1 {
 		key = ""
