@@ -18,10 +18,16 @@
     "[data-bpc-exempt]"
   ].join(", ");
 
+  // Typing persists to WsBoardNotes at once; the wb:note-change fan-out
+  // (composer capsules, image homes, drafts) waits for this idle gap, matching
+  // the composer's own draft debounce. Presence flips, apply, blur and close
+  // flush immediately.
+  var NOTE_IDLE_MS = 400;
+
   var EN_DEFAULTS = {
-    "wb.topic.reply.placeholder": "Reply to this topic\u2026",
-    "wb.topic.reply.title": "Write a reply or note for this topic",
-    "entry.whiteboard.topic.mention": "Mention this topic in the message",
+    "js.wb.treply.placeholder": "Reply to this topic\u2026",
+    "js.wb.treply.title": "Write a reply or note for this topic",
+    "js.wb.treply.mention": "Mention this topic in the message",
     "js.wb.treply.apply": "Apply",
     "js.wb.treply.apply.title": "Stage note & collapse (\u2318/Ctrl+Enter)",
     "js.wb.treply.send": "Send",
@@ -110,7 +116,7 @@
     return this._store || global.WsBoardNotes || null;
   };
 
-  TopicReplyController.prototype._t = function (key, fallback) {
+  TopicReplyController.prototype._lookup = function (key) {
     var fn = this._hooks.t;
     if (typeof fn === "function") {
       var res = fn(key);
@@ -120,8 +126,20 @@
       var wres = this._win.wsT(key);
       if (wres !== undefined && wres !== null && wres !== "" && wres !== key) return String(wres);
     }
+    return "";
+  };
+
+  TopicReplyController.prototype._t = function (key, fallback) {
+    var res = this._lookup(key);
+    if (res) return res;
     if (hasOwn(EN_DEFAULTS, key)) return EN_DEFAULTS[key];
     return fallback !== undefined ? String(fallback) : key;
+  };
+
+  // The collapsed bar is server-rendered in the page language; its strings
+  // outrank the English defaults when the page has no client table.
+  TopicReplyController.prototype._tLocal = function (key, localized) {
+    return this._lookup(key) || (localized ? String(localized) : "") || this._t(key);
   };
 
   TopicReplyController.prototype.setHooks = function (opts) {
@@ -188,6 +206,9 @@
     if (ACTIVE_VOICE_STATES[act.voiceState]) return;
     var t = e && e.target;
     if (t && act.bar && act.bar.contains && act.bar.contains(t)) return;
+    // Outside presses may not move focus (preventDefault'd buttons such as
+    // #csend), so flush the deferred note-change before their click runs.
+    this._flushNoteChange(act);
     if (t && matchesSelector(t, POPUP_ALLOW_SELECTOR)) return;
     // Let click handlers (e.g. .tnote-toggle opening bpc-pop, or @ button)
     // coordinate explicitly; otherwise schedule a blur-collapse check.
@@ -283,7 +304,7 @@
     if (bar.getAttribute("data-treply-has-draft") !== (hasDraft ? "1" : "0")) bar.setAttribute("data-treply-has-draft", hasDraft ? "1" : "0");
     var previewEl = bar.querySelector ? bar.querySelector(".wb-treply-preview") : null;
     if (previewEl) {
-      var placeholder = previewEl.getAttribute("data-placeholder") || this._t("wb.topic.reply.placeholder");
+      var placeholder = previewEl.getAttribute("data-placeholder") || this._t("js.wb.treply.placeholder");
       if (hasDraft) {
         if (previewEl.textContent !== previewText) previewEl.textContent = previewText;
         if (previewEl.getAttribute("title") !== previewText) previewEl.setAttribute("title", previewText);
@@ -327,6 +348,10 @@
     return null;
   };
 
+  // One row: the well (mic + editor) on the left, a compact icon cluster on
+  // the right. The primary slot shows @ while empty and the ✓ apply button
+  // once there is content (data-has-text, CSS-driven). Attachments and the
+  // voice status pill wrap onto their own row only when present.
   TopicReplyController.prototype._buildEditorDom = function (topic, label) {
     var doc = this._doc;
     var panel = doc.createElement("div");
@@ -356,23 +381,23 @@
 
     var ta = doc.createElement("textarea");
     ta.className = "wb-treply-input";
-    ta.setAttribute("rows", "2");
-    ta.setAttribute("placeholder", this._t("wb.topic.reply.placeholder"));
-    ta.setAttribute("aria-label", this._t("wb.topic.reply.title"));
+    ta.setAttribute("rows", "1");
+    ta.setAttribute("placeholder", this._t("js.wb.treply.placeholder"));
+    ta.setAttribute("aria-label", this._t("js.wb.treply.title"));
     flow.appendChild(ta);
 
     well.appendChild(flow);
     panel.appendChild(well);
 
-    var imgs = doc.createElement("div");
-    imgs.className = "bpc-imgs wb-treply-imgs";
-    panel.appendChild(imgs);
-
     var foot = doc.createElement("div");
     foot.className = "wb-treply-foot";
 
-    var status = doc.createElement("div");
-    status.className = "wb-treply-status";
+    var clearBtn = doc.createElement("button");
+    clearBtn.setAttribute("type", "button");
+    clearBtn.className = "wb-treply-btn wb-treply-clear";
+    clearBtn.hidden = true;
+    clearBtn.appendChild(createSvgIcon(doc, "i-trash"));
+    foot.appendChild(clearBtn);
 
     var mentionBtn = doc.createElement("button");
     mentionBtn.setAttribute("type", "button");
@@ -380,7 +405,23 @@
     mentionBtn.setAttribute("data-wb-mention-topic", topic);
     mentionBtn.setAttribute("data-wb-mention-label", label);
     mentionBtn.textContent = "@";
-    status.appendChild(mentionBtn);
+    foot.appendChild(mentionBtn);
+
+    var applyBtn = doc.createElement("button");
+    applyBtn.setAttribute("type", "button");
+    applyBtn.className = "wb-treply-btn wb-treply-apply";
+    applyBtn.appendChild(createSvgIcon(doc, "i-check"));
+    foot.appendChild(applyBtn);
+
+    // Same paper-plane symbol as the main composer's #csend.
+    var sendBtn = doc.createElement("button");
+    sendBtn.setAttribute("type", "button");
+    sendBtn.className = "wb-treply-btn wb-treply-send";
+    sendBtn.disabled = true;
+    sendBtn.appendChild(createSvgIcon(doc, "i-send"));
+    foot.appendChild(sendBtn);
+
+    panel.appendChild(foot);
 
     var voicePill = doc.createElement("span");
     voicePill.className = "bpc-voice-pill wb-treply-voice-pill";
@@ -391,38 +432,11 @@
     voicePill.appendChild(vdot);
     var voicePillText = doc.createElement("span");
     voicePill.appendChild(voicePillText);
-    status.appendChild(voicePill);
+    panel.appendChild(voicePill);
 
-    foot.appendChild(status);
-
-    var acts = doc.createElement("div");
-    acts.className = "wb-treply-acts";
-
-    var clearBtn = doc.createElement("button");
-    clearBtn.setAttribute("type", "button");
-    clearBtn.className = "wb-treply-btn wb-treply-clear";
-    clearBtn.hidden = true;
-    clearBtn.appendChild(createSvgIcon(doc, "i-trash"));
-    acts.appendChild(clearBtn);
-
-    var applyBtn = doc.createElement("button");
-    applyBtn.setAttribute("type", "button");
-    applyBtn.className = "wb-treply-btn wb-treply-apply";
-    applyBtn.appendChild(createSvgIcon(doc, "i-check"));
-    var applyLabel = doc.createElement("span");
-    applyBtn.appendChild(applyLabel);
-    acts.appendChild(applyBtn);
-
-    var sendBtn = doc.createElement("button");
-    sendBtn.setAttribute("type", "button");
-    sendBtn.className = "wb-treply-btn wb-treply-send";
-    sendBtn.appendChild(createSvgIcon(doc, "i-arrow"));
-    var sendLabel = doc.createElement("span");
-    sendBtn.appendChild(sendLabel);
-    acts.appendChild(sendBtn);
-
-    foot.appendChild(acts);
-    panel.appendChild(foot);
+    var imgs = doc.createElement("div");
+    imgs.className = "bpc-imgs wb-treply-imgs";
+    panel.appendChild(imgs);
 
     return {
       panel: panel,
@@ -436,32 +450,32 @@
       voicePillText: voicePillText,
       clearBtn: clearBtn,
       applyBtn: applyBtn,
-      applyLabel: applyLabel,
       sendBtn: sendBtn,
-      sendLabel: sendLabel,
       foot: foot
     };
   };
 
+  function setLabel(el, title, label) {
+    if (el.getAttribute("title") !== title) el.setAttribute("title", title);
+    if (el.getAttribute("aria-label") !== label) el.setAttribute("aria-label", label);
+  }
+
   TopicReplyController.prototype._refreshActiveLabels = function () {
     var act = this._active;
     if (!act) return;
-    act.ta.setAttribute("placeholder", this._t("wb.topic.reply.placeholder"));
-    act.ta.setAttribute("aria-label", this._t("wb.topic.reply.title"));
-    var micLabel = this._t("js.bpc.mic.label");
-    var micTitle = this._t("js.bpc.mic.title");
-    act.micBtn.setAttribute("title", micTitle);
-    act.micBtn.setAttribute("aria-label", micLabel);
-    var mentionTitle = this._t("entry.whiteboard.topic.mention");
-    act.mentionBtn.setAttribute("title", mentionTitle);
-    act.mentionBtn.setAttribute("aria-label", mentionTitle);
+    var bar = act.bar;
+    var preview = bar && bar.querySelector ? bar.querySelector(".wb-treply-preview") : null;
+    var trigger = bar && bar.querySelector ? bar.querySelector(".wb-treply-trigger") : null;
+    var barMention = bar && bar.querySelector ? bar.querySelector(".wb-treply-bar .wb-treply-mention") : null;
+    act.ta.setAttribute("placeholder", this._tLocal("js.wb.treply.placeholder", preview && preview.getAttribute("data-placeholder")));
+    act.ta.setAttribute("aria-label", this._tLocal("js.wb.treply.title", trigger && trigger.getAttribute("title")));
+    setLabel(act.micBtn, this._t("js.bpc.mic.title"), this._t("js.bpc.mic.label"));
+    var mentionTitle = this._tLocal("js.wb.treply.mention", barMention && barMention.getAttribute("title"));
+    setLabel(act.mentionBtn, mentionTitle, mentionTitle);
     var clearTitle = this._t("js.wb.treply.clear.title");
-    act.clearBtn.setAttribute("title", clearTitle);
-    act.clearBtn.setAttribute("aria-label", clearTitle);
-    act.applyLabel.textContent = this._t("js.wb.treply.apply");
-    act.applyBtn.setAttribute("title", this._t("js.wb.treply.apply.title"));
-    act.sendLabel.textContent = this._t("js.wb.treply.send");
-    act.sendBtn.setAttribute("title", this._t("js.wb.treply.send.title"));
+    setLabel(act.clearBtn, clearTitle, clearTitle);
+    setLabel(act.applyBtn, this._t("js.wb.treply.apply.title"), this._t("js.wb.treply.apply"));
+    setLabel(act.sendBtn, this._t("js.wb.treply.send.title"), this._t("js.wb.treply.send"));
     act.panel.setAttribute("data-can-send", typeof this._hooks.onSendAndSteer === "function" ? "1" : "0");
   };
 
@@ -503,11 +517,16 @@
 
   TopicReplyController.prototype._syncTextAndGrow = function () {
     var act = this._active;
-    if (!act || act.composing) return;
+    if (!act) return;
+    // The @ -> check swap and send enablement are attribute-only and never
+    // touch the editable node, so they follow IME composition live too.
     var hasContent = this._hasDraftContent();
     if (act.panel.getAttribute("data-has-text") !== (hasContent ? "1" : "0")) act.panel.setAttribute("data-has-text", hasContent ? "1" : "0");
-    if (act.clearBtn.hidden !== !hasContent) act.clearBtn.hidden = !hasContent;
+    // Discarding only means something for a draft that existed before this edit.
+    var showClear = hasContent && act.hadSavedDraft;
+    if (act.clearBtn.hidden !== !showClear) act.clearBtn.hidden = !showClear;
     if (act.sendBtn.disabled !== !hasContent) act.sendBtn.disabled = !hasContent;
+    if (act.composing) return;
     var ta = act.ta;
     if (ta && !ta.wsc && ta.style) {
       if (act.growPending) return;
@@ -518,7 +537,7 @@
         if (self._active !== act || act.composing || !isConnectedNode(self._doc, ta)) return;
         ta.style.height = "auto";
         var sh = ta.scrollHeight || 0;
-        ta.style.height = (sh > 38 ? Math.min(sh, 220) : 38) + "px";
+        ta.style.height = (sh > 20 ? Math.min(sh, 220) : 20) + "px";
       });
     }
   };
@@ -582,11 +601,17 @@
     var hasContent = state.text.trim().length > 0 || state.hasAttachments;
     var prevEntry = store && typeof store.get === "function" ? store.get(act.key) : null;
     var prevText = prevEntry ? String(prevEntry.text || "") : "";
-    var changed = prevText !== state.text || (!!prevEntry !== hasContent) ||
+    var flipped = !!prevEntry !== hasContent;
+    var structural = flipped ||
       !!(prevEntry && prevEntry.voiceInput) !== state.voiceInput ||
       JSON.stringify(prevEntry && prevEntry.capsules || []) !== JSON.stringify(state.capsules) ||
       JSON.stringify(prevEntry && prevEntry.mentions || []) !== JSON.stringify(state.mentions);
-    if (!changed && !forceNotify && !act.pendingPreview) return;
+    var changed = structural || prevText !== state.text;
+    if (flipped) act.pillsDirty = true;
+    if (!changed && !forceNotify && !act.pendingPreview) {
+      if (reason !== "input") this._flushNoteChange(act);
+      return;
+    }
     var bars = this._barsByTopic.get(act.topic);
     if (!bars) { bars = new Set(); this._barsByTopic.set(act.topic, bars); }
     bars.add(act.bar);
@@ -610,9 +635,13 @@
         } else if (changed) {
           store.delete(act.key);
         }
-        var scopes = new Set();
-        bars.forEach(function (bar) { scopes.add(bar.closest("section.topic") || bar); });
-        if (!act.composing && typeof store.syncPills === "function") {
+        // While open, every pill slot for this key stays cleared (syncPills
+        // treats WsTopicReply's key as active), so plain text edits change no
+        // pill DOM: only presence flips and non-typing reasons resync.
+        if (!act.composing && (act.pillsDirty || reason !== "input") && typeof store.syncPills === "function") {
+          act.pillsDirty = false;
+          var scopes = new Set();
+          bars.forEach(function (bar) { scopes.add(bar.closest("section.topic") || bar); });
           scopes.forEach(function (scope) { store.syncPills(scope); });
         }
       } finally {
@@ -620,10 +649,43 @@
       }
     }
     act.pendingPreview = act.composing;
-    if (!act.composing) bars.forEach(function (bar) { self._syncBarPreview(bar); });
+    // The open bar's collapsed preview is hidden; collapse/apply resync it.
+    if (!act.composing) bars.forEach(function (bar) { if (bar !== act.bar) self._syncBarPreview(bar); });
     if (changed || forceNotify) {
-      this._emitNoteChange(act.bar, act.key, act.topic, reason || "input");
+      act.notePending = true;
+      act.noteReason = reason || "input";
     }
+    if (forceNotify || structural || (reason && reason !== "input")) {
+      this._flushNoteChange(act);
+    } else if (act.notePending) {
+      this._scheduleNoteChange(act);
+    }
+  };
+
+  TopicReplyController.prototype._clearNoteTimer = function (act) {
+    if (!act || !act.noteTimer) return;
+    var clear = (this._win && typeof this._win.clearTimeout === "function") ? this._win.clearTimeout : clearTimeout;
+    clear.call(this._win || global, act.noteTimer);
+    act.noteTimer = null;
+  };
+
+  // Trailing idle debounce: the composer-side fan-out runs once typing pauses.
+  TopicReplyController.prototype._scheduleNoteChange = function (act) {
+    this._clearNoteTimer(act);
+    var self = this;
+    var timerFn = (this._win && typeof this._win.setTimeout === "function") ? this._win.setTimeout : setTimeout;
+    act.noteTimer = timerFn.call(this._win || global, function () {
+      act.noteTimer = null;
+      self._flushNoteChange(act);
+    }, NOTE_IDLE_MS);
+  };
+
+  TopicReplyController.prototype._flushNoteChange = function (act) {
+    if (!act) return;
+    this._clearNoteTimer(act);
+    if (!act.notePending) return;
+    act.notePending = false;
+    this._emitNoteChange(act.bar, act.key, act.topic, act.noteReason || "input");
   };
 
   TopicReplyController.prototype._emitNoteChange = function (bar, key, topic, reason) {
@@ -691,6 +753,7 @@
   TopicReplyController.prototype._teardownActive = function (act) {
     if (!act) return;
     this._clearBlurTimer(act);
+    this._clearNoteTimer(act);
     this._unbindActiveDocListeners();
     if (act.voiceHandle && typeof act.voiceHandle.destroy === "function") {
       try { act.voiceHandle.destroy(); } catch (err) {}
@@ -775,9 +838,7 @@
       voicePillText: dom.voicePillText,
       clearBtn: dom.clearBtn,
       applyBtn: dom.applyBtn,
-      applyLabel: dom.applyLabel,
       sendBtn: dom.sendBtn,
-      sendLabel: dom.sendLabel,
       foot: dom.foot,
       editorHandle: null,
       voiceHandle: null,
@@ -788,6 +849,12 @@
       composing: false,
       syncFromStore: false,
       blurTimer: null,
+      noteTimer: null,
+      notePending: false,
+      noteReason: "",
+      pendingPreview: false,
+      pillsDirty: false,
+      hadSavedDraft: !!(stored && (String(stored.text || "").trim() || (stored.capsules && stored.capsules.length))),
       onFocusOut: null
     };
 
@@ -928,6 +995,8 @@
       if (self._active !== act) return;
       var next = e && e.relatedTarget;
       if (next && bar.contains && bar.contains(next)) return;
+      // Leaving the editor (composer, send, another topic) sees current chips.
+      self._flushNoteChange(act);
       if (next && matchesSelector(next, POPUP_ALLOW_SELECTOR)) return;
       self._scheduleBlurCheck();
     };
@@ -1004,6 +1073,10 @@
     this._bindActiveDocListeners();
     this.refreshAttachments();
     this._syncTextAndGrow();
+    // The open key's header pill clears now so typing never repaints it.
+    if (store && typeof store.syncPills === "function") {
+      store.syncPills(bar.closest ? (bar.closest("section.topic") || bar) : bar);
+    }
 
     if (typeof this._hooks.onOpen === "function") {
       this._hooks.onOpen(target);
@@ -1024,6 +1097,7 @@
     if (closeReason !== "discard" && closeReason !== "reset" && closeReason !== "removed") {
       this._persistState(closeReason, false);
     }
+    this._flushNoteChange(act);
     var closedTarget = act.target;
     var closedBar = act.bar;
     var closedTopic = act.topic;
@@ -1091,6 +1165,9 @@
     var bar = act.bar;
     var closedTarget = act.target;
     var store = this._getStore();
+    // discard emits its own note-change below; drop the deferred one.
+    act.notePending = false;
+    this._clearNoteTimer(act);
     if (store) {
       act.syncFromStore = true;
       try {

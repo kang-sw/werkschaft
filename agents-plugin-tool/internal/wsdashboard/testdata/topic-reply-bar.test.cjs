@@ -338,8 +338,10 @@ function makeTopicBar(doc, topic, label) {
 function bootEnv() {
   const { doc, win } = createFakeDom();
   const frames = [];
-  win.requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
-  win.flushFrames = () => { const pending = frames.splice(0); pending.forEach(fn => fn()); };
+  let frameSeq = 0;
+  win.requestAnimationFrame = (fn) => { const id = ++frameSeq; frames.push({ id, fn }); return id; };
+  win.cancelAnimationFrame = (id) => { const i = frames.findIndex(f => f.id === id); if (i >= 0) frames.splice(i, 1); };
+  win.flushFrames = () => { const pending = frames.splice(0); pending.forEach(f => f.fn()); };
   const ctx = vm.createContext({
     window: win,
     globalThis: win,
@@ -682,7 +684,7 @@ test("@ mention button invokes addTopicMention and switches narrow/tabs layout t
   assert.equal(ctextFocused, 1, "focused main chat composer ctext");
 });
 
-test("typing persists immediately without board rebuilds, scans or synchronous layout", () => {
+test("typing persists immediately, defers the composer fan-out, and never scans or lays out synchronously", () => {
   const {doc, win} = bootEnv();
   const alpha = makeTopicBar(doc, "alpha", "Alpha");
   const beta = makeTopicBar(doc, "beta", "Beta");
@@ -702,15 +704,20 @@ test("typing persists immediately without board rebuilds, scans or synchronous l
     ta.dispatchEvent({type: "input", bubbles: true});
     assert.equal(win.WsBoardNotes.getText("topic:alpha"), text);
   }
-  assert.equal(events, 3);
+  assert.equal(events, 1, "only the empty -> non-empty flip notifies the composer at once");
   assert.equal(builds, 0);
   assert.equal(layouts, 0);
   win.flushFrames();
   assert.equal(layouts, 1);
   assert.equal(ta.style.height, "100px");
-  assert.equal(alpha.preview.textContent, "타이핑");
+  assert.equal(alpha.preview.textContent, "Reply to this topic…", "the hidden active preview is not rewritten per keystroke");
+  win.flushTimers();
+  assert.equal(events, 2, "the idle debounce flushes the trailing edits once");
+  win.flushTimers();
+  assert.equal(events, 2);
   ta.value = "";
   ta.dispatchEvent({type: "input", bubbles: true});
+  assert.equal(events, 3, "the non-empty -> empty flip notifies at once");
   doc.querySelectorAll = query;
   win.WsTopicReply.collapse();
   const before = layouts;
@@ -726,6 +733,7 @@ test("typing updates matching sibling bars without unrelated scans and releases 
   win.WsTopicReply.bind(doc);
   alpha.trigger.click();
   win.flushFrames();
+  const docQuery = doc.querySelectorAll;
   doc.querySelectorAll = () => { throw Error("document scan during input"); };
   beta.sec.querySelectorAll = () => { throw Error("unrelated topic scan"); };
   const ta = win.WsTopicReply.getTextarea();
@@ -740,7 +748,10 @@ test("typing updates matching sibling bars without unrelated scans and releases 
   sibling.sec.querySelectorAll = () => { throw Error("detached sibling scan"); };
   ta.value = "surviving draft";
   ta.dispatchEvent({type: "input", bubbles: true});
-  assert.equal(alpha.preview.textContent, "surviving draft");
+  assert.equal(alpha.preview.textContent, "Reply to this topic…", "the open bar's hidden preview waits");
+  doc.querySelectorAll = docQuery;
+  win.WsTopicReply.collapse();
+  assert.equal(alpha.preview.textContent, "surviving draft", "collapse syncs the open bar's preview");
 });
 
 test("adapter input callback and bubble persist once; IME keeps memory current and defers previews", () => {
@@ -768,9 +779,12 @@ test("adapter input callback and bubble persist once; IME keeps memory current a
   }
   assert.equal(writes, 2);
   ta.dispatchEvent({type: "compositionend", bubbles: true});
-  assert.equal(alpha.preview.textContent, "타이핑");
+  assert.equal(alpha.preview.textContent, "Reply to this topic…", "the open bar's hidden preview waits for collapse");
   ta.dispatchEvent({type: "input", bubbles: true});
   assert.equal(writes, 2, "unchanged final input does not persist again");
+  win.WsTopicReply.apply();
+  assert.equal(writes, 2);
+  assert.equal(alpha.preview.textContent, "타이핑");
 });
 
 test("pending pill retains button identity and unchanged state emits nothing", () => {
@@ -846,4 +860,193 @@ test("popup IME defers subscriber pill writes and flushes latest state; changed 
   ta.dispatchEvent({type: "compositionend", bubbles: true});
   assert.equal(alpha.slot.children[0], button);
   assert.equal(button.querySelector(".bpc-pill-text").textContent, "latest");
+});
+
+function editorParts(bar) {
+  const q = (sel) => bar.querySelector(sel);
+  return {
+    panel: q(".wb-treply-editor"),
+    well: q(".wb-treply-well"),
+    foot: q(".wb-treply-foot"),
+    mic: q(".wb-treply-mic"),
+    mention: q(".wb-treply-editor .wb-treply-mention") || null,
+    apply: q(".wb-treply-apply"),
+    send: q(".wb-treply-send"),
+    clear: q(".wb-treply-clear"),
+  };
+}
+
+test("expanded ribbon is one row: well with mic, then @/check slot and paper-plane send", () => {
+  const {doc, win} = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha");
+  win.WsTopicReply.setHooks({ onSendAndSteer() {} });
+  win.WsTopicReply.bind(doc);
+  alpha.trigger.click();
+  const p = editorParts(alpha.bar);
+  assert.deepEqual(p.panel.children.map(c => c.className.split(" ").pop()),
+    ["wb-treply-well", "wb-treply-foot", "wb-treply-voice-pill", "wb-treply-imgs"]);
+  assert.ok(p.well.contains(p.mic), "mic sits inside the well");
+  const ta = win.WsTopicReply.getTextarea();
+  assert.equal(ta.getAttribute("rows"), "1");
+  const cluster = p.foot.children.map(c => c.className);
+  assert.deepEqual(cluster, ["wb-treply-btn wb-treply-clear", "wb-treply-mention", "wb-treply-btn wb-treply-apply", "wb-treply-btn wb-treply-send"]);
+  const icon = (btn) => btn.children[0].children[0].getAttribute("href");
+  assert.equal(icon(p.send), "#i-send", "same paper-plane symbol as #csend");
+  assert.equal(icon(p.apply), "#i-check");
+  assert.equal(p.apply.textContent || "", "", "apply is icon-only");
+  assert.equal(p.send.getAttribute("aria-label"), "Send");
+  assert.equal(p.apply.getAttribute("aria-label"), "Apply");
+
+  // Empty: @ slot, send disabled, clear hidden (no saved draft).
+  assert.equal(p.panel.getAttribute("data-has-text"), "0");
+  assert.equal(p.send.disabled, true);
+  assert.equal(p.clear.hidden, true);
+
+  ta.value = "x";
+  ta.dispatchEvent({type: "input", bubbles: true});
+  assert.equal(p.panel.getAttribute("data-has-text"), "1", "first keystroke swaps @ for check");
+  assert.equal(p.send.disabled, false);
+  assert.equal(p.clear.hidden, true, "a fresh draft has nothing to discard yet");
+
+  ta.value = "";
+  ta.dispatchEvent({type: "input", bubbles: true});
+  assert.equal(p.panel.getAttribute("data-has-text"), "0");
+  assert.equal(p.send.disabled, true);
+});
+
+test("@/check slot flips during IME composition and clear shows only for a saved draft", () => {
+  const {doc, win} = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha");
+  win.WsBoardNotes.set("topic:alpha", {kind: "topic", topic: "alpha", text: "saved"});
+  win.WsTopicReply.bind(doc);
+  alpha.trigger.click();
+  const p = editorParts(alpha.bar);
+  assert.equal(p.panel.getAttribute("data-has-text"), "1");
+  assert.equal(p.clear.hidden, false, "editing an existing saved draft offers clear");
+  const ta = win.WsTopicReply.getTextarea();
+  ta.value = "";
+  ta.dispatchEvent({type: "input", bubbles: true});
+  assert.equal(p.clear.hidden, true);
+  win.WsTopicReply.collapse();
+  win.WsBoardNotes.delete("topic:alpha");
+
+  alpha.trigger.click();
+  const q = editorParts(alpha.bar);
+  const ta2 = win.WsTopicReply.getTextarea();
+  ta2.dispatchEvent({type: "compositionstart", bubbles: true});
+  ta2.value = "ㅎ";
+  ta2.dispatchEvent({type: "input", bubbles: true});
+  assert.equal(q.panel.getAttribute("data-has-text"), "1", "composition flips the slot without waiting for compositionend");
+});
+
+test("expanded labels follow the client table, else the server-rendered collapsed bar", () => {
+  const ko = {
+    "js.wb.treply.placeholder": "이 주제에 답글 또는 메모 작성…",
+    "js.wb.treply.title": "이 주제에 답글 또는 메모 작성",
+    "js.wb.treply.apply": "적용",
+    "js.wb.treply.send": "전송",
+  };
+  {
+    const {doc, win} = bootEnv();
+    win.wsT = (k) => ko[k] || k;
+    const alpha = makeTopicBar(doc, "alpha", "Alpha");
+    win.WsTopicReply.bind(doc);
+    alpha.trigger.click();
+    const ta = win.WsTopicReply.getTextarea();
+    assert.equal(ta.getAttribute("placeholder"), "이 주제에 답글 또는 메모 작성…");
+    assert.equal(ta.getAttribute("aria-label"), "이 주제에 답글 또는 메모 작성");
+    const p = editorParts(alpha.bar);
+    assert.equal(p.apply.getAttribute("aria-label"), "적용");
+    assert.equal(p.send.getAttribute("aria-label"), "전송");
+  }
+  {
+    // No client table: the Korean collapsed bar outranks English defaults.
+    const {doc, win} = bootEnv();
+    const alpha = makeTopicBar(doc, "alpha", "Alpha");
+    alpha.preview.setAttribute("data-placeholder", "이 주제에 답글 또는 메모 작성…");
+    alpha.trigger.setAttribute("title", "이 주제에 답글 또는 메모 작성");
+    win.WsTopicReply.bind(doc);
+    alpha.trigger.click();
+    const ta = win.WsTopicReply.getTextarea();
+    assert.equal(ta.getAttribute("placeholder"), "이 주제에 답글 또는 메모 작성…");
+    assert.equal(ta.getAttribute("aria-label"), "이 주제에 답글 또는 메모 작성");
+  }
+});
+
+test("syncPills keeps the open ribbon's header pill cleared, so typing never repaints it", () => {
+  const {doc, win} = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha");
+  win.WsBoardNotes.set("topic:alpha", {kind: "topic", topic: "alpha", text: "saved"});
+  win.WsBoardNotes.syncPills(doc);
+  assert.equal(alpha.slot.children.length, 1, "closed: pending pill shows");
+  win.WsTopicReply.bind(doc);
+  alpha.trigger.click();
+  assert.equal(win.WsTopicReply.activeKey(), "topic:alpha");
+  assert.equal(alpha.slot.children.length, 0, "expanding clears the header pill");
+  let slotWrites = 0;
+  const append = alpha.slot.appendChild.bind(alpha.slot);
+  alpha.slot.appendChild = (n) => { slotWrites++; return append(n); };
+  const ta = win.WsTopicReply.getTextarea();
+  for (const text of ["saved!", "saved!!", "saved!!!"]) {
+    ta.value = text;
+    ta.dispatchEvent({type: "input", bubbles: true});
+    win.WsBoardNotes.syncPills(doc);
+  }
+  assert.equal(slotWrites, 0, "no header pill DOM writes while typing");
+  assert.equal(alpha.pen.getAttribute("aria-expanded"), "false", "the bpc trigger is not marked expanded");
+  win.WsTopicReply.apply();
+  assert.equal(alpha.slot.children.length, 1, "apply restores the pill");
+});
+
+test("deferred note-change flushes on apply, blur, outside press, send and discard", () => {
+  const {doc, win} = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha");
+  const outside = doc.createElement("button");
+  doc.body.appendChild(outside);
+  const reasons = [];
+  doc.addEventListener("wb:note-change", (e) => reasons.push(e.detail.reason));
+  win.WsTopicReply.setHooks({ onSendAndSteer() {} });
+  win.WsTopicReply.bind(doc);
+  const type = (text) => {
+    const ta = win.WsTopicReply.getTextarea();
+    ta.value = text;
+    ta.dispatchEvent({type: "input", bubbles: true});
+  };
+  const pending = () => { const n = reasons.length; return () => reasons.length - n; };
+
+  alpha.trigger.click();
+  type("a");
+  let since = pending();
+  type("ab");
+  assert.equal(since(), 0, "plain edits wait for idle");
+  win.WsTopicReply.apply();
+  assert.equal(since(), 1, "apply flushes once");
+
+  alpha.trigger.click();
+  type("abc");
+  since = pending();
+  win.WsTopicReply.getTextarea().dispatchEvent({type: "focusout", bubbles: true, relatedTarget: outside});
+  assert.equal(since(), 1, "leaving the editor flushes");
+  win.flushTimers();
+
+  if (!win.WsTopicReply.isOpen()) alpha.trigger.click();
+  type("abcd");
+  since = pending();
+  doc.dispatchEvent({type: "pointerdown", bubbles: true, target: outside});
+  assert.equal(since(), 1, "an outside press flushes before its click");
+  win.flushTimers();
+
+  if (!win.WsTopicReply.isOpen()) alpha.trigger.click();
+  type("abcde");
+  since = pending();
+  win.WsTopicReply.sendAndSteer();
+  assert.equal(since(), 1, "send flushes once");
+
+  alpha.trigger.click();
+  type("abcdef");
+  since = pending();
+  win.WsTopicReply.discard();
+  assert.deepEqual(reasons.slice(-since()), ["discard"], "discard replaces the pending edit");
+  win.flushTimers();
+  assert.equal(reasons[reasons.length - 1], "discard", "no stale timer fires after teardown");
 });
