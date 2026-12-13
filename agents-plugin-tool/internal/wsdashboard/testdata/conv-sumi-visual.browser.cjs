@@ -134,6 +134,7 @@ async function measureStream(frame, mode) {
         timeW: timeR ? Math.round(timeR.width * 100) / 100 : 0,
         timeInsideTopic: !!(timeR && timeR.top >= topR.top - 0.5 && timeR.bottom <= topR.bottom + 0.5 && timeR.right <= topR.right + 0.5 && timeR.left >= topR.left - 0.5),
         mentionClearsTime: !!(timeR && menR && (menR.right <= timeR.left - 2 || menR.top >= timeR.bottom - 1)),
+        mentionAlignedRightWhenWrapped: !(timeR && menR && menR.top >= timeR.bottom - 1) || Math.abs(menR.right - timeR.right) <= 1.5,
         hasOriginPill: !!wbArticle.querySelector('.src.wb'),
       },
       compaction: {
@@ -189,6 +190,7 @@ function assertMetrics(m, isCompact) {
   assert(m.wb.topicRightOverflow <= 0.5, `${m.mode}: WB card right edge clips outside column (${m.wb.topicRightOverflow}px)`);
   assert.equal(m.wb.timeInsideTopic, true, `${m.mode}: WB timestamp must sit inside card chrome`);
   assert.equal(m.wb.mentionClearsTime, true, `${m.mode}: WB @ mention button overlaps timestamp`);
+  assert.equal(m.wb.mentionAlignedRightWhenWrapped, true, `${m.mode}: wrapped WB @ mention button must align to right edge under timestamp`);
   assert.equal(m.wb.hasOriginPill, false, `${m.mode}: WB card must not render .src.wb origin pill`);
 
   // Whisper-quiet compaction divider
