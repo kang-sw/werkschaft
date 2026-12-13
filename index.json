@@ -378,17 +378,7 @@
       "registered_at": "2026-12-12T15:12:56Z"
     },
     "261213-feat-chat-panel-per-call-ring-and-chronological-stream": {
-      "registered_at": "2026-12-12T22:46:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-12T22:50:04Z",
-        "impl": {
-          "branch": "impl/develop/glue-both-runny"
-        }
-      }
+      "registered_at": "2026-12-12T22:46:46Z"
     },
     "261213-feat-session-record-cache-revalidation-and-sweep-stat-dedup": {
       "registered_at": "2026-12-13T00:37:36Z",
