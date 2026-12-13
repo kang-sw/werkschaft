@@ -82,8 +82,9 @@ type scriptSourceMapData struct {
 }
 
 type scriptPart struct {
-	file    string
-	content string
+	file      string
+	content   string
+	generated bool
 }
 
 func assembleScriptParts(parts []scriptPart) ([]byte, []scriptFileRange, int, int) {

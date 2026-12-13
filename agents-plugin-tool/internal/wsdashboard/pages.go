@@ -843,11 +843,11 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if tErr != nil {
 		return nil, tErr
 	}
-	mentionParts, mentionJoined, mErr := readNamedScriptParts(readWithWordNavFor(snap, read), []string{"mention.js", "companion-remote-toggle.mjs", macWordNavModule, voiceChunkerModule, "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", bundleBadgeModule, sessionHireModelModule, "dashboard-compact-composer.js"}, "\n")
+	mentionParts, mentionJoined, mErr := readNamedScriptParts(readWithWordNavFor(snap, read), dashboardMentionScriptFiles, "\n")
 	if mErr != nil {
 		return nil, mErr
 	}
-	overviewParts, overviewJoined, ovErr := readNamedScriptParts(readWithWordNavFor(snap, read), []string{overviewAgentsModule, hudExecBadgesModule, execHudModelModule, hudCardModule, "overview.js"}, "\n;\n")
+	overviewParts, overviewJoined, ovErr := readNamedScriptParts(readWithWordNavFor(snap, read), dashboardOverviewScriptFiles, "\n;\n")
 	if ovErr != nil {
 		return nil, ovErr
 	}
@@ -868,7 +868,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if uErr != nil {
 		return nil, uErr
 	}
-	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(readWithWordNavFor(snap, read), []string{cardScrollStoreModule, "gallery.js", "gal-rail-preview.js", "dashboard-weather-feed.js", "dashboard-shader-pack-feed.js", "gal-launch-weather.js", "gal-launch.js"}, "\n;\n")
+	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(readWithWordNavFor(snap, read), dashboardCardsLeadScriptFiles, "\n;\n")
 	if cErr != nil {
 		return nil, cErr
 	}
@@ -892,17 +892,17 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if fErr != nil {
 		return nil, fErr
 	}
-	webParts, webJoined, webErr := readNamedScriptParts(read, []string{"webcard-native.js", "webcard.js"}, "\n;\n")
+	webParts, webJoined, webErr := readNamedScriptParts(read, dashboardWebScriptFiles, "\n;\n")
 	if webErr != nil {
 		return nil, webErr
 	}
 	wbFormParts := make([]scriptPart, len(wbFormFrags))
 	for i, frag := range wbFormFrags {
-		wbFormParts[i] = scriptPart{file: frag.File, content: frag.Body}
+		wbFormParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated}
 	}
 	wbViewerParts := make([]scriptPart, len(wbViewerFrags))
 	for i, frag := range wbViewerFrags {
-		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body}
+		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated}
 	}
 	script := string(scriptBytes)
 	a := &dashboardAssets{
@@ -917,7 +917,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 		filesParts:        filesParts,
 		webParts:          webParts,
 		tierRoutingCSS:    get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css"),
-		tierRoutingScript: string(badgeJS) + "\n;\n" + get("dashboard-settings-tiers-badges.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-ops.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-matrix.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-modal.js") + "\n;\n" + get("dashboard-settings-tiers-tip.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js"),
+		tierRoutingScript: dashboardJoinedScript(get, map[string]string{bundleBadgeModule: string(badgeJS)}, dashboardTierRoutingScriptFiles, "\n;\n"),
 		data: pageAssetsData{
 			CardScrollStoreScript: template.JS(cardScrollStoreScript),
 
@@ -937,8 +937,8 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			RailScript:              template.JS(get("rail.js")),
 			MemoScript:              template.JS(get("memo.js")),
 			UsageScript:             template.JS(usageJoined),
-			ShellScript:             template.JS(commandScripts + "\n;\n" + get("shell.js")),
-			CompanionScript:         template.JS(string(companionLauncherJS) + "\n;\n" + get("dashboard-companion.js")),
+			ShellScript:             template.JS(dashboardJoinedScript(get, map[string]string{"command-shortcut-classic.mjs": commandScripts}, dashboardShellScriptFiles, "\n;\n")),
+			CompanionScript:         template.JS(dashboardCompanionPageScript(get, string(companionLauncherJS))),
 			CompanionCSS:            template.CSS(get("dashboard-companion.css")),
 			CompanionVrmFile:        companionVrmName,
 			StageWindowFile:         companionStageWindowName,
@@ -967,7 +967,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			HarnessInstructionsFile: settingsHarnessInstructionsName,
 			ExtChatFile:             extChatName,
 			SettingsCSS:             template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-harness-instructions.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
-			SettingsScript:          template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + string(badgeJS) + "\n;\n" + get("dashboard-settings-tiers-badges.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-ops.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-matrix.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-modal.js") + "\n;\n" + get("dashboard-settings-tiers-tip.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + harnessBinaryPickerScript + "\n;\n" + get("dashboard-settings-account-binary.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-settings-appearance-messenger.js") + "\n;\n" + get("dashboard-settings-weather.js") + "\n;\n" + get("dashboard-shader-pack-feed.js") + "\n;\n" + get("dashboard-settings-appearance-shader-dev.js") + "\n;\n" + get("dashboard-settings-appearance.js") + "\n;\n" + get("dashboard-numeric-input.js") + "\n;\n" + get("dashboard-compaction-widget.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings-search.js") + "\n;\n" + get("dashboard-settings.js")),
+			SettingsScript:          template.JS(dashboardJoinedScript(get, map[string]string{bundleBadgeModule: string(badgeJS), harnessBinaryPickerModule: harnessBinaryPickerScript}, dashboardSettingsScriptFiles, "\n;\n")),
 			SettingsCatalog:         template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:          template.JS(overviewJoined),
 			CardsScript:             template.JS(cardsJoined),

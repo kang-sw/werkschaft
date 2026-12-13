@@ -237,6 +237,8 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 		streamParts = append(streamParts, ScriptFragment{File: file, Body: part})
 		streamBuf.WriteString(part)
 	}
+	docFrameParts := docFrameScriptParts(get("layout-phase.js"), shortcutJS, svgView, ago, chg, code, panelDiff, get("doc-frame.js"))
+	viewerParts := viewerScriptParts(svgView, brokerJS, viewerJS[len(brokerJS)+len("\n;\n"):])
 	a := &pageAssets{
 		generation:         snap.Gen,
 		css:                template.CSS(get("page.css")),
@@ -255,10 +257,10 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 		cardFind:           get("card-find.js"),
 		mermaidInit:        template.JS(get("mermaid-init.js")),
 		mathInit:           template.JS(get("math-init.js")),
-		docFrame:           get("layout-phase.js") + "\n" + shortcutJS + "\n;\n" + svgView + "\n" + ago + "\n" + chg + "\n" + code + "\n" + panelDiff + "\n" + get("doc-frame.js"),
+		docFrame:           scriptFragmentsBody(docFrameParts),
 		chg:                chg,
 		panelDiff:          panelDiff,
-		viewer:             "(function () {\n" + svgView + "\n" + viewerJS + "})();\n",
+		viewer:             scriptFragmentsBody(viewerParts),
 		sprite:             template.HTML(strings.TrimSpace(get("sprite.svg"))),
 		icons:              map[string]bool{},
 	}
@@ -283,13 +285,7 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 	a.formParts = append(a.formParts, streamParts...)
 	appendFormPart("panel-diff.js", a.panelDiff)
 	appendFormPart("card-find.js", a.cardFind)
-	a.viewerParts = []ScriptFragment{
-		{Body: "(function () {\n"},
-		{File: "svg-view.js", Body: svgView},
-		{Body: "\n"},
-		{File: "viewer.js", Body: viewerJS},
-		{Body: "})();\n"},
-	}
+	a.viewerParts = viewerParts
 	a.frameCSSFile = newFrameFile("css", string(a.css)+"\n"+frameCSS)
 	a.frameJSFile = newFrameFile("js", a.docFrame)
 	a.viewCSSFile = newFrameFile("css", viewStyles(get("ws-view.css"), get("page-code.css")))
