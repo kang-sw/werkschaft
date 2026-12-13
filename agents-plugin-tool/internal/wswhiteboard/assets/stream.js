@@ -246,7 +246,7 @@
     evict.sort(function (x, y) { return y.distance - x.distance || x.at - y.at; });
     window.wsWritePhase(function () {
       if (epoch !== historyEpoch || h.isConnected === false) return;
-      var batch = rollBatch(false), restored = [], above = [];
+      var batch = rollBatch(), restored = [], above = [];
       restore.forEach(function (want, sp) {
         restoreTokens(h, sp, function (token) { return want.has(token); }, batch, function (row, token) {
           var e = want.get(token);

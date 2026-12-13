@@ -676,13 +676,31 @@
     while (node && node.parentNode !== box) node = node.parentNode;
     return node && !node.wsRange && node.getAttribute && node.getAttribute("data-entry") ? node : null;
   }
-  // Rows holding a non-collapsed selection's ends, and every row between them.
+  // The first or last mounted row of box.
+  function convoEndRow(box, first) {
+    var c = first ? box.firstElementChild : box.lastElementChild;
+    while (c && (c.wsRange || !c.getAttribute("data-entry"))) c = first ? c.nextElementSibling : c.previousElementSibling;
+    return c;
+  }
+  // Whether a non-collapsed selection touches box, ends or ranges alike.
+  function convoSelIn(box, sel) {
+    if (!box || !sel || sel.isCollapsed) return false;
+    if (box.contains(sel.anchorNode) || box.contains(sel.focusNode)) return true;
+    for (var i = 0; i < sel.rangeCount; i++) { try { if (sel.getRangeAt(i).intersectsNode(box)) return true; } catch (_) {} }
+    return false;
+  }
+  // Rows holding a non-collapsed selection's ends, and every row between them;
+  // a range that starts before box or ends after it runs to its first or last row.
   function convoSelected(box) {
     var sel = window.getSelection && window.getSelection(), out = new Map(), ends = [];
     if (!sel || sel.isCollapsed) return out;
     [sel.anchorNode, sel.focusNode].forEach(function (n) { if ((n = convoRowOf(box, n))) ends.push(n); });
     for (var i = 0; i < sel.rangeCount; i++) {
-      try { var r = sel.getRangeAt(i); [r.startContainer, r.endContainer].forEach(function (n) { if ((n = convoRowOf(box, n))) ends.push(n); }); } catch (_) {}
+      try {
+        var r = sel.getRangeAt(i), a = convoRowOf(box, r.startContainer), b = convoRowOf(box, r.endContainer);
+        if ((!a || !b) && r.intersectsNode(box)) { a = a || convoEndRow(box, true); b = b || convoEndRow(box, false); }
+        [a, b].forEach(function (n) { if (n) ends.push(n); });
+      } catch (_) {}
     }
     if (!ends.length) return out;
     ends.sort(function (a, b) { return a.getAttribute("data-entry") < b.getAttribute("data-entry") ? -1 : 1; });
@@ -693,8 +711,9 @@
     return out;
   }
   // A range spacer stands for consecutive evicted rows. wsRange.items holds
-  // { k, at, s, v } per row in key order: key, data-at, flow height including
-  // margins, and whether it took flex space. In a flex column the range
+  // { k, at, s, m, v } per row in key order: key, data-at, flow height including
+  // margins, top margin, and whether it took flex space (ConvoScroll reads
+  // these to place a key inside the range). In a flex column the range
   // occupies exactly sum + (vis - 1) * gap, and nothing when no row was shown.
   function convoSpacerSync(sp) {
     var r = sp.wsRange, items = r.items, h = r.vis ? r.sum + (r.vis - 1) * r.gap : 0;
@@ -781,31 +800,44 @@
   // An edge walk yields the next unprotected mounted row wholly outside the
   // viewport, from the top (down) or bottom, and stops at the first row that
   // is not; the top walk records that row as the anchor when it is visible.
+  // A row with no box (display: none) reads a zero rect, not its place: it
+  // leaves with the next laid-out row past it (hid), or stays by the viewport.
   function convoEdge(box, view, held, down, pass) {
     var c = down ? box.firstElementChild : box.lastElementChild, center = (view.top + view.bottom) / 2;
     return function () {
+      var hid = [];
       for (; c; c = down ? c.nextElementSibling : c.previousElementSibling) {
         var k = c.getAttribute("data-entry");
         if (!k || c.wsRange || held.has(k)) continue;
         var row = c, r = row.getBoundingClientRect();
+        if (!r.width && !r.height) { hid.push({ node: row, k: k, down: down, item: { k: k, at: row.getAttribute("data-at") || "", s: 0, m: 0, v: 0 } }); continue; }
         if (down ? r.bottom > view.top : r.top < view.bottom) {
           if (down && r.top < view.bottom) pass.anchor = { node: row, rect: r };
           c = null; return null;
         }
         c = down ? c.nextElementSibling : c.previousElementSibling;
-        return { node: row, k: k, rect: r, down: down, d: down ? center - r.bottom : r.top - center };
+        return { node: row, k: k, rect: r, down: down, d: down ? center - r.bottom : r.top - center, hid: hid };
       }
       return null;
     };
+  }
+  // A spacer of hidden rows has no box (a zero rect at 0, not its place): it
+  // sits where a laid-out neighbour ends or starts, else it is not placed.
+  function convoBesideRect(sp) {
+    var p = sp.previousElementSibling, n = sp.nextElementSibling, r = p && p.getBoundingClientRect();
+    if (r && (r.width || r.height)) return { top: r.bottom, bottom: r.bottom };
+    r = n && n.getBoundingClientRect();
+    return r && (r.width || r.height) ? { top: r.top, bottom: r.top } : null;
   }
   // Restore cursors per near spacer, split at the viewport center: items above
   // it hydrate upward, items below it downward, each nearest first.
   function convoCursors(view) {
     var center = (view.top + view.bottom) / 2, out = [];
     convoSpacers.forEach(function (sp) {
-      var r = sp.getBoundingClientRect(), R = sp.wsRange, items = R.items, i = 0, y = r.top;
-      if (r.bottom < view.top - CONVO_RESTORE_MARGIN || r.top > view.bottom + CONVO_RESTORE_MARGIN) return;
-      if (r.bottom <= center) { i = items.length; y = r.bottom + R.gap; }
+      var R = sp.wsRange, items = R.items, i = 0, r = R.vis ? sp.getBoundingClientRect() : convoBesideRect(sp), y;
+      if (!r || r.bottom < view.top - CONVO_RESTORE_MARGIN || r.top > view.bottom + CONVO_RESTORE_MARGIN) return;
+      y = r.top;
+      if (r.bottom <= center) { i = items.length; y = r.bottom + (R.vis ? R.gap : 0); }
       else while (i < items.length && y + items[i].s <= center) { y += items[i].s + (items[i].v ? R.gap : 0); i++; }
       out.push({ sp: sp, up: i - 1, ub: y - (i > 0 && items[i - 1].v ? R.gap : 0), dn: i, dt: y });
     });
@@ -870,10 +902,10 @@
       for (;;) {
         var far = t && (!b || t.d >= b.d) ? t : b, near = convoNearest(cursors, view);
         if (far && (M > cap || near && M >= cap && near.d < far.d)) {
-          var style = window.getComputedStyle(far.node), v = style.display === "none" ? 0 : 1;
-          far.item = { k: far.k, at: far.node.getAttribute("data-at") || "", v: v,
-            s: v ? far.rect.height + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0) : 0 };
-          evict.push(far); M--;
+          var style = window.getComputedStyle(far.node), v = style.display === "none" ? 0 : 1, m = v ? parseFloat(style.marginTop) || 0 : 0;
+          far.item = { k: far.k, at: far.node.getAttribute("data-at") || "", v: v, m: m,
+            s: v ? far.rect.height + m + (parseFloat(style.marginBottom) || 0) : 0 };
+          Array.prototype.push.apply(evict, far.hid); evict.push(far); M -= far.hid.length + 1;
           if (far === t) t = nextTop(); else b = nextBot();
         } else if (near && M < cap) {
           var cur = near.c, step = near.it.s + (near.it.v ? cur.sp.wsRange.gap : 0);
@@ -1025,8 +1057,7 @@
             convoDirty.set(row, row);
             if (name.indexOf("composition") === 0) row.wsConvoComposing = name === "compositionstart";
           } else if (!convoLeased.size) return;
-        } else if (name === "selectionchange" && !convoLeased.size &&
-            !(box && sel && !sel.isCollapsed && (box.contains(sel.anchorNode) || box.contains(sel.focusNode)))) return;
+        } else if (name === "selectionchange" && !convoLeased.size && !convoSelIn(box, sel)) return;
         queueConvoResidency();
       });
     });

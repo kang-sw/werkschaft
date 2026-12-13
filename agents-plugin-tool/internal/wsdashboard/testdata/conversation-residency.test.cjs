@@ -23,11 +23,13 @@ function fixture({ count = 12, cap = 4, top = 800, client = 400, rowHeight = 200
     node.getBoundingClientRect = () => {
       assert.notEqual(ctx.wsLayoutInstance.phase(), "write", "geometry must not be read in a write");
       stats.rects++;
-      if (node === pane) return { top: 100, bottom: 100 + client, height: client };
+      if (node === pane) return { top: 100, bottom: 100 + client, height: client, width: 400 };
+      // As browsers do, a display: none node has no box: a zero rect, not its place.
+      for (let n = node; n && n !== box; n = n.parentNode) if (n.hidden) return { top: 0, bottom: 0, height: 0, width: 0 };
       let offset = 0;
       for (const sibling of box.children) { if (sibling === node || sibling.contains(node)) break; offset += height(sibling); }
       const y = 100 + offset - pane.scrollTop;
-      return { top: y, bottom: y + height(node), height: height(node) };
+      return { top: y, bottom: y + height(node), height: height(node), width: 400 };
     };
     const baseMatch = node.matches.bind(node);
     node.matches = sel => sel.split(",").some(part => {
@@ -378,4 +380,81 @@ test("merged rows replace or split range spacers in key order", () => {
   assert.equal(h.row(1).style.height, "200px");
   assert.equal(h.row(3).style.height, "200px");
   h.settle();
+});
+
+test("a hidden row at the bottom edge leaves with its laid-out neighbour instead of halting bottom eviction", () => {
+  const h = fixture();
+  h.row(12).hidden = true; h.row(10).hidden = true;
+  h.settle();
+  assert.equal(h.mounted().length, 4);
+  assert.deepEqual(h.mounted(), [4, 5, 6, 7].map(key));
+  const sp = h.row(12);
+  assert.equal(sp.hasAttribute("data-convo-spacer"), true);
+  assert.equal(h.row(8), sp, "the hidden rows join the bottom range");
+  assert.equal(sp.getAttribute("data-height"), "600", "only the three shown rows contribute height");
+});
+
+test("the top walk passes hidden rows as companions of the next laid-out row and anchors on a laid-out row", () => {
+  const h = fixture({ count: 30, cap: 30, top: 2000 });
+  h.settle();
+  for (const i of [1, 2, 5, 11]) h.row(i).hidden = true;
+  const pass = { anchor: null }, out = [];
+  const next = h.ctx.convoEdge(h.box, h.pane.getBoundingClientRect(), new Map(), true, pass);
+  for (let r = next(); r; r = next()) out.push([r.k, Array.from(r.hid, x => x.k)]);
+  // Hidden rows take no space: row 15 is the first laid out at the pane's top.
+  assert.deepEqual(out, [[key(3), [key(1), key(2)]], [key(4), []], [key(6), [key(5)]], [key(7), []], [key(8), []],
+    [key(9), []], [key(10), []], [key(12), [key(11)]], [key(13), []], [key(14), []]]);
+  assert.equal(pass.anchor.node, h.row(15), "the anchor is a laid-out row");
+});
+
+test("an off-screen spacer of hidden rows is placed beside its neighbour: no restore churn", () => {
+  const h = fixture();
+  h.settle();
+  const hidden = h.ctx.convoSpacerMake(h.box, [{ k: "e0013", at: "", s: 0, m: 0, v: 0 }, { k: "e0014", at: "", s: 0, m: 0, v: 0 }], 0);
+  h.box.appendChild(hidden);
+  assert.equal(hidden.hidden, true);
+  // Room for two restores: the nearest cached rows come back, not the hidden range.
+  h.win.wsResidencyLedger.configure({ convoEntries: 6 });
+  h.move(h.top() + 10);
+  assert.equal(hidden.parentNode, h.box, "never restored from its zero rect at y=0");
+  assert.deepEqual(h.requests, [], "no cold history fetch for it");
+  assert.deepEqual(h.mounted(), [3, 4, 5, 6, 7, 8].map(key));
+  // Beside an in-view row the same spacer is placed at that row's edge.
+  h.box.insertBefore(hidden, h.row(6));
+  const cursors = h.ctx.convoCursors(h.pane.getBoundingClientRect()).filter(c => c.sp === hidden);
+  assert.equal(cursors.length, 1);
+  assert.equal(cursors[0].dt, h.row(5).getBoundingClientRect().bottom);
+});
+
+test("a selection that starts outside the box and ends inside protects every row up to its end", () => {
+  const h = fixture({ cap: 1, top: 1800 });
+  const header = h.parseRows('<div class="hdr">header</div>')[0];
+  h.select({
+    isCollapsed: false, anchorNode: header, focusNode: h.row(3), rangeCount: 1,
+    getRangeAt: () => ({ startContainer: header, endContainer: h.row(3), intersectsNode: node => node === h.box || [h.row(1), h.row(2), h.row(3)].includes(node) })
+  });
+  h.settle();
+  for (const i of [1, 2, 3]) assert.equal(h.row(i).hasAttribute("data-convo-spacer"), false, "row " + i + " stays mounted");
+  const leases = h.win.wsResidencyLedger.snapshot().protectedResidency.leases;
+  assert.equal(leases.filter(l => l.reason === "selection").length, 3);
+});
+
+test("a selection crossing the box from outside queues a pass; one wholly outside does not", () => {
+  const h = fixture({ count: 300, cap: 150, top: bottom(300) });
+  h.settle();
+  const outside = h.parseRows('<div class="hdr">header</div>')[0], after = h.parseRows('<div class="live">live</div>')[0];
+  h.select({ isCollapsed: false, anchorNode: outside, focusNode: after, rangeCount: 1,
+    getRangeAt: () => ({ startContainer: outside, endContainer: after, intersectsNode: node => node === h.box }) });
+  h.fire("selectionchange");
+  assert.ok(h.pending() > 0, "a range spanning the box is the box's selection");
+  h.settle();
+  h.select({ isCollapsed: false, anchorNode: outside, focusNode: outside, rangeCount: 1,
+    getRangeAt: () => ({ startContainer: outside, endContainer: outside, intersectsNode: () => false }) });
+  h.fire("selectionchange");
+  h.settle();
+  h.select({ isCollapsed: true });
+  h.fire("selectionchange");
+  h.settle();
+  h.fire("selectionchange");
+  assert.equal(h.pending(), 0);
 });

@@ -795,7 +795,7 @@
         if (Array.isArray(p)) { node = spNew(p); goneH += node._wbSpan.h; goneN += node._wbSpan.n; batch.sp.add(node); }
         parent.insertBefore(node, at);
       });
-      if (keep) { s.t = keep; s.h -= goneH; s.n -= goneN; batch.sp.add(sp); } else sp.remove();
+      if (keep) { s.t = keep; s.h = Math.max(0, s.h - goneH); s.n -= goneN; batch.sp.add(sp); } else sp.remove();
     }
     if (own) flushBatch(batch);
     return rows;

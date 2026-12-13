@@ -34,6 +34,29 @@
     function edge() { return convo.getBoundingClientRect().top + convo.clientTop; }
     function sized(el) { var r = el.getBoundingClientRect(); return r.height || r.width ? r : null; }
     function live(el) { return !!el && el.isConnected !== false; }
+    // A range spacer (dashboard-conversation.js) stands for evicted rows and
+    // its top is its first row's: each item { k, s, m, v } is a row's flow
+    // height with margins, top margin, and whether it took flex space, so a
+    // later key sits below by the shown rows before it plus a gap after each.
+    // Split, join and eviction move keys between spacers, so a keyed reference
+    // on one is re-found by key and measured at that key, never the node's top.
+    function rangeOff(el, key) {
+      var R = el.wsRange, y = 0;
+      for (var i = 0; i < R.items.length; i++) {
+        var it = R.items[i];
+        if (it.k === key) return y + (it.m || 0);
+        if (it.v) y += it.s + R.gap;
+      }
+      return NaN;
+    }
+    function resolve(r) {
+      if (r.key && (!live(r.el) || r.el.wsRange)) {
+        var box = entriesBox(), keys = box && entryKeys(box);
+        r.el = keys && keys[r.key] || null;
+      }
+      return live(r.el) && sized(r.el) ? r.el : null;
+    }
+    function topOf(r) { var rc = sized(r.el); return !rc ? NaN : r.el.wsRange ? rc.top + rangeOff(r.el, r.key) : rc.top; }
     function setMode(m) {
       if (m === mode) return;
       if (m !== FOLLOW) cancelGlide();
@@ -231,7 +254,8 @@
       }
       [el, row, top].concat(more).forEach(function (n) {
         if (n && n !== convo && !list.some(function (r) { return r.el === n; })) {
-          list.push({ el: n, key: n === row || more.indexOf(n) >= 0 ? n.getAttribute("data-entry") || "" : "", off: n.getBoundingClientRect().top - y });
+          var r = { el: n, key: n === row || more.indexOf(n) >= 0 ? n.getAttribute("data-entry") || "" : "" };
+          r.off = n.getBoundingClientRect().top + (n.wsRange ? rangeOff(n, r.key) : 0) - y; list.push(r);
         }
       });
       return list;
@@ -245,21 +269,14 @@
     }
     function find(a) {
       for (var i = 0; i < a.refs.length; i++) {
-        var r = a.refs[i], el = r.el;
-        if (r.key && !live(el)) {
-          var box = entriesBox(), keys = box && entryKeys(box);
-          el = r.el = keys && keys[r.key] || null;
-        }
-        if (live(el) && isFinite(r.off) && sized(el)) return r;
+        var r = a.refs[i];
+        if (resolve(r) && isFinite(r.off) && isFinite(topOf(r))) return r;
       }
       return null;
     }
     function rebase(a, y) {
       a.top = convo.scrollTop;
-      a.refs.forEach(function (r) {
-        var rc = live(r.el) && sized(r.el);
-        r.off = rc ? rc.top - y : NaN;
-      });
+      a.refs.forEach(function (r) { r.off = resolve(r) ? topOf(r) - y : NaN; });
     }
     // Move scrollTop by how far the anchor drifted from where the user left it
     // (abs: from its recorded offset, for a pane that was hidden and shown).
@@ -273,7 +290,7 @@
       // never lands exactly on the bottom by scrolling up, so that drop is the
       // layout's, and the position the reader left is the one that counts.
       var read = !abs && st < lastTop - 0.5 && gap() <= 0.5 ? lastTop : st;
-      var d = r.el.getBoundingClientRect().top - y - (abs ? r.off : r.off - (read - a.top));
+      var d = topOf(r) - y - (abs ? r.off : r.off - (read - a.top));
       if (Math.abs(d) < 1) { lastTop = st; return; }
       set(st + d, "anchor");
       rebase(a, y);
@@ -522,15 +539,12 @@
         anchor.refs[0].off = off;
         var ref = find(anchor);
         if (!ref) { anchor = null; queueCapture(); return; }
-        var delta = ref.el.getBoundingClientRect().top - y - ref.off;
+        var delta = topOf(ref) - y - ref.off;
         var top = Math.max(0, Math.min(maxTop(), before + delta));
         // Rebase every fallback reference by the known movement, as place()
         // does after its synchronous write, without measuring again.
         anchor.top = top;
-        anchor.refs.forEach(function (r) {
-          var rc = live(r.el) && sized(r.el);
-          r.off = rc ? rc.top - y - (top - before) : NaN;
-        });
+        anchor.refs.forEach(function (r) { r.off = resolve(r) ? topOf(r) - y - (top - before) : NaN; });
         phasedTop = top;
         writePhase(function () {
           phasedTop = null;
