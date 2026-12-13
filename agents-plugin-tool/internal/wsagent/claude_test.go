@@ -977,3 +977,30 @@ func TestClaudeWorkerDirectToolProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeCutoverAllowedToolsParity(t *testing.T) {
+	for _, permission := range []PermissionLevel{PermissionReadOnly, PermissionWorkdirWrite} {
+		direct := []string{"do", "doc", "compact", "fs.read", "fs.grep", "fs.list", "fs.glob"}
+		direct = append(direct, ExecWSTools...)
+		if permission == PermissionWorkdirWrite {
+			direct = append(direct, "fs.write", "fs.edit")
+		}
+		spec := StartSpec{WSMCP: &MCPCommand{}, Profile: Profile{WSTools: AgentWSTools}, PermissionLevel: permission, FSCutover: true, ExecCutover: true, workerDirectTools: direct}
+		rules := claudeAllowedRules(spec)
+		var got []string
+		for _, rule := range rules {
+			if strings.HasPrefix(rule, "mcp__ws__") {
+				got = append(got, rule)
+			}
+		}
+		var want []string
+		for _, name := range direct {
+			want = append(want, claudeMCPToolName(ReservedMCPServer, name))
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s allowed=%v projection=%v", permission, got, want)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -1117,6 +1119,52 @@ func TestCodeModeCatalogExecParity(t *testing.T) {
 				if want && !strings.Contains(block, "namespace exec {") {
 					t.Fatal(block)
 				}
+			}
+		})
+	}
+}
+
+func TestWorkerCutoverDirectToolsParity(t *testing.T) {
+	for _, permission := range []wsagent.PermissionLevel{wsagent.PermissionReadOnly, wsagent.PermissionWorkdirWrite} {
+		t.Run(string(permission), func(t *testing.T) {
+			fx := newFSFixture(t, wsagent.BackendClaude)
+			defer fx.s.Close()
+			enableCatalogMode(t, fx.s, fx.key)
+			env := append(os.Environ(), envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","), wsagent.EnvPermissionLevel+"="+string(permission))
+			files := &wsfs.FileWriteSession{Root: fx.root, Cwd: fx.root, Authority: wsfs.Authority(permission)}
+			render := HostedRender{Harness: wsagent.BackendClaude, Conversation: "child", ExecCutover: wsagent.BackendClaude, NativeReadsRemoved: true, FileWrites: files}
+			got, err := RenderWorkerDirectTools(env, fx.root, render, fx.key, wsagent.AgentWSTools)
+			if err != nil {
+				t.Fatal(err)
+			}
+			live := NewServerWithOptions(ServerOptions{Root: fx.root, Env: env, Harness: wsagent.BackendClaude, Conversation: "child", ExecCutover: wsagent.BackendClaude, NativeReadsRemoved: true, FileWrites: files, Exec: func() *execjob.Hosted { return &execjob.Hosted{} }})
+			defer live.Close()
+			// Discovery only needs the presence of the hosted exec service.
+			resp := live.handle(context.Background(), request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/list"})
+			if resp.Error != nil {
+				t.Fatal(resp.Error)
+			}
+			var want []string
+			for _, tool := range resp.Result.(map[string]any)["tools"].([]map[string]any) {
+				want = append(want, tool["name"].(string))
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("projection=%v discovery=%v", got, want)
+			}
+			for _, name := range []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "exec.shell", "exec.run"} {
+				if !slices.Contains(got, name) {
+					t.Errorf("missing %s: %v", name, got)
+				}
+			}
+			for _, name := range []string{"fs.write", "fs.edit"} {
+				if slices.Contains(got, name) != (permission == wsagent.PermissionWorkdirWrite) {
+					t.Errorf("authority mismatch %s: %v", name, got)
+				}
+			}
+			if slices.Contains(got, "mailbox.send") {
+				t.Fatal("Tier 1 mailbox.send leaked")
 			}
 		})
 	}

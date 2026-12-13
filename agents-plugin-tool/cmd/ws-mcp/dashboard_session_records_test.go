@@ -112,7 +112,7 @@ func TestDaemonSessionRecordsRenderAndStandaloneConstruction(t *testing.T) {
 	if !strings.Contains(source, "r.SessionRecords = companion.sessionRecords") {
 		t.Fatal("render lost daemon cache")
 	}
-	if strings.Count(source, "render(backends[") != 7 {
+	if strings.Count(source, "render(backends[") != 8 {
 		t.Fatal("a hosted renderer bypasses the shared capture")
 	}
 	if !strings.Contains(source, "return renderHostedLeadStartState(render(backends[backend]), dir, key)") {

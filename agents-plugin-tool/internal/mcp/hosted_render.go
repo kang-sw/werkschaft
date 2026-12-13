@@ -9,6 +9,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
@@ -39,6 +40,9 @@ type HostedRender struct {
 	ToolNameScheme       string
 	CallFallback         bool
 	DirectTools          []string
+	Conversation         string
+	NativeReadsRemoved   bool
+	FileWrites           *wsfs.FileWriteSession
 	ExecCutover          string
 	DashboardControl     bool
 	// WorkerForwards reports whether a worker launch will receive a forwarding
@@ -83,7 +87,8 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	// Match the caller connection's registry without granting the render server
 	// the runner's spawning interface. Plain record readers keep builtin policy.
 	backends, _ := records.(AgentBackendRegistry)
-	s := NewServerWithOptions(ServerOptions{Endpoint: render.Endpoint, RegistrationLookup: render.RegistrationLookup, SessionRecords: render.SessionRecords, Version: render.Version, Root: root, Env: kept, Harness: render.Harness, Diag: io.Discard, BoardOwner: render.Boards != nil, Boards: render.Boards, RecordReader: records, AgentBackends: backends})
+	callerBinding, _ := records.(CallerBindingReader)
+	s := NewServerWithOptions(ServerOptions{Endpoint: render.Endpoint, RegistrationLookup: render.RegistrationLookup, SessionRecords: render.SessionRecords, Version: render.Version, Root: root, Env: kept, Harness: render.Harness, Conversation: render.Conversation, NativeReadsRemoved: render.NativeReadsRemoved, FileWrites: render.FileWrites, ExecCutover: render.ExecCutover, Diag: io.Discard, BoardOwner: render.Boards != nil, Boards: render.Boards, RecordReader: records, AgentBackends: backends, CallerBinding: callerBinding})
 	// The harness is declared here, not detected: a name the detection list
 	// does not know (agy) still selects the manual's overlay. leadRender
 	// renders as the daemon-hosted connection, which lists the agent tools.
@@ -319,8 +324,12 @@ func RenderWorkerDirectTools(env []string, root string, render HostedRender, key
 	}
 	s.prepareCodeModeAuthority(key, entry)
 	direct := []string{}
+	visible := map[string]bool{}
+	for _, tool := range s.filterCodeModeTier0(s.connectionDescriptor(), s.filteredTools()) {
+		visible[s.connectionDescriptor().aliases.canonical(tool["name"].(string))] = true
+	}
 	for _, name := range allowed {
-		if s.isCodeModeTier0Tool(name) {
+		if visible[name] {
 			direct = append(direct, name)
 		}
 	}

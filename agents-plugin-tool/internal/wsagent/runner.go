@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexec"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -147,6 +148,14 @@ type AuditViewReader interface {
 }
 
 // Options configures a Runner.
+// WorkerToolExposure carries the current launch facts used by MCP discovery.
+type WorkerToolExposure struct {
+	FileWrites         *wsfs.FileWriteSession
+	Conversation       string
+	ExecCutover        string
+	NativeReadsRemoved bool
+}
+
 type Options struct {
 	// SessionAddressContext reads current repository, branch and label from RAM.
 	// It must not call back into the runner or perform filesystem work.
@@ -233,7 +242,7 @@ type Options struct {
 	// Nil or an empty result appends nothing; errors degrade without failing spawn.
 	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool) (string, error)
 	// WorkerDirectTools returns the directly exposed worker tools; nil retains legacy exposure.
-	WorkerDirectTools func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool) ([]string, error)
+	WorkerDirectTools func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool, exposure WorkerToolExposure) ([]string, error)
 	// LeadNativeAutoAllowedTools resolves the lead connection's authorized MCP rules.
 	// A configured callback must succeed with a nonempty result before native auto launches.
 	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)
