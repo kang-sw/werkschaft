@@ -361,7 +361,7 @@ func excludedSourceDir(rel string) bool {
 func isAuthoredSource(rel string) bool {
 	base := path.Base(rel)
 	lower := strings.ToLower(base)
-	if excludedSourceDir(rel) || strings.HasSuffix(lower, ".d.ts") {
+	if excludedSourceDir(rel) {
 		return false
 	}
 	if strings.Contains(lower, ".test.") || strings.Contains(lower, ".spec.") || strings.Contains(lower, "_test.") {
