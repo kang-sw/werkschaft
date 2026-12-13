@@ -566,6 +566,13 @@ func TestRecoveryRestartMailProjectionDeliveredOnce(t *testing.T) {
 	})
 	eventually(t, "deduplicated unread mail delivered", func() bool { return len(h.userInputs(holder)) == 2 })
 	got := h.userInputs(holder)[1]
+	// BuildDialog has already made this wake a reference to the body-bearing
+	// DialogMail entry. Restore must retain the recent-mail safety net; final
+	// triggering-mail projection may then redirect every reference to live input.
+	if !strings.Contains(got, "<recent-mail>") || strings.Contains(got, "at recent-mail]") ||
+		!strings.Contains(got, "at triggering-mail]") {
+		t.Fatal("projected wake lost its safety net or retained a stale reference", got)
+	}
 	escaped := wscompact.EscapeFramingCloseTags(body)
 	if n := strings.Count(got, escaped); n != 1 {
 		t.Fatalf("body count=%d want 1 across entire delivered payload:\n%s", n, got)
