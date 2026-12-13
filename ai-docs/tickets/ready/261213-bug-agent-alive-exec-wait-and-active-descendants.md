@@ -96,3 +96,24 @@ Two related liveness/visibility bugs cause active sessions waiting on child work
   - `internal/wsdashboard`: `overview_agents_route_test.go` verifying `/api/overview/agents` keeps an exec-waiting (`c.proc == nil`, `Alive: true`) child in `Active` (not `Ended`).
 - Full package `-race` checks for `./internal/wsagent/...`, `./internal/mcp/...` (or targeted + `agent_list`/`worktree_occupancy`/`doc_return_shape` plus full package check), and `./internal/wsdashboard/...`, plus `go vet ./...` and `gofmt -l`.
 - Independent `code-review-lite` (and `code-review-performance` if hot-path BFS/lock ordering is touched) CLEAR before closing the ticket to `.done/`.
+
+### Result (007111c53e) - 2026-12-14
+
+Landed on `impl/develop/dial-heat-wrist` (52118aa686..ef70d041fd: implementation 007111c53e, tests ef70d041fd).
+
+- **Exec-waiting liveness:** `r.observedExecLive(id)` (`wsagent/exec_lifecycle.go`) reads `r.exec.live.Load()` only, so the pre-bind sentinel never counts, and `Runner.AgentList` now reuses it. A new in-process `State.LiveExec` (`json:"-"`) feeds `SpawnAgentEvent.Alive` and `seedSpawnRows`. `AgentRecord.Alive`, `WorktreeChildrenSnapshot.Live` and `ActiveChildrenInWorktree.Live` also OR in observed live exec. `State.Process` stays strictly `c.proc != nil`. Live-exec transitions refresh the parent's spawn rows through the existing `execReconsider` → `wakeSpawnParents` path. `/api/overview/agents` needed no source change because it consumes the corrected `Alive`.
+- **Restart unpark:** `BindExecJobs` collects cold-parked exec owners (and their parked ancestors) under `r.mu`, then unparks them after releasing `r.mu` and `r.exec.mu`. It adds them to the reconsider set before `execReconsider`. Parked children that own no job stay parked.
+- **Active descendants:** `r.subtreeSummary` (`wsagent/capability_grant.go`) is the single cycle-safe BFS. It yields both the subtree grant rows and `HasActiveDescendant`, using `descendantActive`: the direct-child classifier minus its grant terms. `AgentChildActivity.HasActiveDescendant` (`omitempty`) keeps a direct child in compact `ws/agent.list` `Active` (text and JSON) and in `renderRestoreChildren`. `mcp/agent_list.go` still clears `Activity` before agent-facing output, so the release stays T0 transparent.
+- **Tests:** wsagent: `TestExecWaitingChildStaysAliveWithoutProcess`, `TestExecBindUnparksColdParkedExecOwners`, `TestDescendantActivePredicate`, `TestAgentListMarksActiveDescendants` (exec_lifecycle_test.go) and `TestSpawnAgentEventProjectsHoldingAndAlive` (spawn_live_test.go). mcp: `TestAgentListKeepsChildrenWithActiveDescendants` and `TestWorktreeListSnapshotMarksExecOwningOccupantLive`. wsdashboard: `TestOverviewAgentsKeepsExecWaitingChildActive`.
+- **Verification:**
+  - `go build ./...` and `go vet` (wsagent, mcp, wsdashboard) pass.
+  - `gofmt -l` reports only pre-existing files that this change does not touch.
+  - Targeted `-race` runs of every new test pass.
+  - Full-package `-race` results:
+    - `./internal/wsdashboard/...` passes.
+    - `./internal/mcp/...` passes except one flaky failure, `TestImplMergeRefusesTargetHeldElsewhere`, which passes in isolation and is git-merge code this change does not touch.
+    - `./internal/wsagent/...`: none of the three full runs passed cleanly.
+      - Runs 1 and 3 (about 8m each) failed only on a recurring `CreateLead: resolver: resolve project config path: git rev-parse ... not a git repository` flake, which hit a different lead-harness test each time (`TestAccountSlotTwoDowngradeRecoveryRoundTrips`, `TestPassiveReceiptSurvivesAFailedSend`, `TestWorkerLifecycleCapturesHolderIdentityAndSyntheticEnd`). The error comes from `wsstate.CloneProjectDir` during config resolution, which this change does not touch, and each test passes in isolation.
+      - Run 2 hit the 40m `-timeout` while the mcp and wsdashboard suites ran concurrently and the daemon restarted. The hung test could not be identified because the log was truncated.
+      - The new tests plus the existing `TestExecBind*` and `TestExecJobs*` tests pass under `-race -count=20`.
+- **Review:** `code-review-lite` came back clean. `code-review-performance:medium` came back clean with two optional Minor notes: unparks run serially inside `BindExecJobs` (one-time and bounded by exec owners), and a node with no active descendant takes three `r.mu` acquisitions (a marginal cost).
