@@ -443,30 +443,40 @@ func (d *Daemon) Close() {
 		httpMS := time.Since(phaseStart).Milliseconds()
 		phaseStart = time.Now()
 		d.closeDevAssets()
+		devAssetsMS := time.Since(phaseStart).Milliseconds()
 		// The web card listeners, foreign schedule, and agent/holder teardown
 		// are independent; keep holders.Close after agents.Close so a
 		// conversation's finishLine can still read remaining holder output.
+		var webMS, foreignScheduleMS, agentsMS, holdersMS int64
 		var teardownWG sync.WaitGroup
 		teardownWG.Add(3)
 		go func() {
+			branchStart := time.Now()
 			defer teardownWG.Done()
 			d.web.close()
+			webMS = time.Since(branchStart).Milliseconds()
 		}()
 		go func() {
+			branchStart := time.Now()
 			defer teardownWG.Done()
 			d.foreign.close()
+			foreignScheduleMS = time.Since(branchStart).Milliseconds()
 		}()
 		go func() {
 			defer teardownWG.Done()
 			if d.agents != nil {
 				agentsPhase := wsstate.BeginStartupPhase()
+				agentsStart := time.Now()
 				d.agents.Close()
+				agentsMS = time.Since(agentsStart).Milliseconds()
 				agentsPhase.Log(d.log, "dashboard", "shutdown_agents")
 			}
 			// Detaches only: the holders and their children outlive the daemon.
+			holdersStart := time.Now()
 			if d.holders != nil {
 				d.holders.Close()
 			}
+			holdersMS = time.Since(holdersStart).Milliseconds()
 		}()
 		teardownWG.Wait()
 		teardownMS := time.Since(phaseStart).Milliseconds()
@@ -536,7 +546,7 @@ func (d *Daemon) Close() {
 		d.closeCompanionMessengerRing()
 		d.closeConfigWatchers()
 		removeEndpointIfOwned(d.dir, d.endpoint.Token)
-		fmt.Fprintf(d.log, "dashboard: shutdown setup_ms=%d http_shutdown_ms=%d teardown_agents_holders_ms=%d index_close_ms=%d flush_and_before_unlock_ms=%d meta_close_ms=%d close_total_ms=%d\n", setupMS, httpMS, teardownMS, indexMS, flushMS, time.Since(phaseStart).Milliseconds(), time.Since(closeStart).Milliseconds())
+		fmt.Fprintf(d.log, "dashboard: shutdown setup_ms=%d http_shutdown_ms=%d teardown_agents_holders_ms=%d dev_assets_ms=%d web_ms=%d foreign_schedule_ms=%d agents_ms=%d holders_ms=%d index_close_ms=%d flush_and_before_unlock_ms=%d meta_close_ms=%d close_total_ms=%d\n", setupMS, httpMS, teardownMS, devAssetsMS, webMS, foreignScheduleMS, agentsMS, holdersMS, indexMS, flushMS, time.Since(phaseStart).Milliseconds(), time.Since(closeStart).Milliseconds())
 		fmt.Fprintf(d.log, "dashboard: stopped (pid %d)\n", d.endpoint.PID)
 		totalPhase.Log(d.log, "dashboard", "shutdown_total")
 		if d.endLog != nil {
