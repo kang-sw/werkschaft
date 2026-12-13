@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,5 +138,100 @@ func TestSweepTicketBoardPrintDeduplicatesPerProjectRoot(t *testing.T) {
 		if s.Rev <= beforeRev[reg.ReplyID] || afterPrint == beforePrint[reg.ReplyID] {
 			t.Fatalf("session %s did not update after post-sweep ticket change: rev %d->%d print %q->%q", reg.ReplyID, beforeRev[reg.ReplyID], s.Rev, beforePrint[reg.ReplyID], afterPrint)
 		}
+	}
+}
+
+func TestSweepSharedRecordsExpireWhileNudgesDelete(t *testing.T) {
+	caches, src, idx, regs, now := sharedRecordSweepFixture(t)
+	d, err := src.store.dirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := caches.cache(d)
+	reg := regs[0]
+	keys := c.keysForReply(reg.ReplyID)
+	if len(keys) != 1 {
+		t.Fatalf("keys=%v", keys)
+	}
+	path := d.partPath(keys[0], partKey)
+	// A real page read warms the cache immediately before an unnudged write.
+	if _, ok, err := src.ReadPage(reg); err != nil || !ok {
+		t.Fatalf("page ok=%v err=%v", ok, err)
+	}
+	fingerprint := func() string {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		return src.prints[reg.ReplyID]
+	}
+	beforePrint := fingerprint()
+	beforeSession, ok := idx.Session(reg.ReplyID)
+	if !ok {
+		t.Fatal("missing session")
+	}
+	rewrite := func(note string) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec sessionKeyRecord
+		if err := json.Unmarshal(data, &rec); err != nil {
+			t.Fatal(err)
+		}
+		rec.Note = note
+		data, err = json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := src.store.writeFileAtomic(path, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	*now = now.Add(time.Second) // still within the record cache's TTL
+	rewrite("unnudged-external")
+	before := wsstate.FileIOCounters()
+	idx.Refresh()
+	if got := sessionRecordSiteDelta(before, "read_file"); got != 1 {
+		t.Fatalf("changed sweep reads=%d want=1", got)
+	}
+	if got := sessionRecordSiteDelta(before, "stat"); got != 16 {
+		t.Fatalf("changed sweep stats=%d want=16 (15 paths + changed post-stat)", got)
+	}
+	afterSession, ok := idx.Session(reg.ReplyID)
+	afterPrint := fingerprint()
+	if !ok || afterSession.Rev <= beforeSession.Rev || afterPrint == beforePrint {
+		t.Fatal("sweep missed the write inside TTL")
+	}
+	if got := recordCacheRead(t, c, path).Note; got != "unnudged-external" {
+		t.Fatal(got)
+	}
+
+	// Let the changed entry age past its racy read, then read once to establish
+	// stable metadata. A subsequent sweep must validate every path with stat only.
+	*now = now.Add(c.ttl)
+	recordCacheRead(t, c, path)
+	before = wsstate.FileIOCounters()
+	idx.Refresh()
+	if reads, stats := sessionRecordSiteDelta(before, "read_file"), sessionRecordSiteDelta(before, "stat"); reads != 0 || stats != 15 {
+		t.Fatalf("unchanged sweep read/stat=%d/%d want=0/15", reads, stats)
+	}
+
+	// Explicit ReadSession is the nudge path. It must delete all three resident
+	// records and reload immediately, even with their TTLs freshly renewed.
+	rewrite("nudge-external")
+	prior := c.stats()
+	before = wsstate.FileIOCounters()
+	data, ok, err := src.ReadSession(reg)
+	if err != nil || !ok || data.Fingerprint == afterPrint {
+		t.Fatalf("nudge ok=%v err=%v", ok, err)
+	}
+	if got := sessionRecordSiteDelta(before, "read_file"); got != 3 {
+		t.Fatalf("nudge reads=%d want=3", got)
+	}
+	if got := c.stats().invalidations - prior.invalidations; got != 3 {
+		t.Fatalf("nudge invalidations=%d want=3", got)
+	}
+	if got := recordCacheRead(t, c, path).Note; got != "nudge-external" {
+		t.Fatal(got)
 	}
 }

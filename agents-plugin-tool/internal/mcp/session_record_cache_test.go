@@ -218,6 +218,14 @@ func TestSessionRecordCacheFailuresAndNegatives(t *testing.T) {
 		t.Fatalf("failure retries/negative load count = %d", calls)
 	}
 	*now = now.Add(3 * time.Second)
+	// The synthetic reader now exposes a created record. Supply its metadata
+	// too: a still-missing negative is renewed by stat without calling read.
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"root":"ok"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if got := recordCacheRead(t, c, path).Root; got != "ok" {
 		t.Fatalf("after TTL = %q", got)
 	}
