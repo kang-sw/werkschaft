@@ -377,6 +377,9 @@
     "261213-bug-full-quit-successor-probe-timing": {
       "registered_at": "2026-12-12T15:12:56Z"
     },
+    "261213-bug-holderhub-detached-orphan-recovery-and-full-stop": {
+      "registered_at": "2026-12-13T10:47:00Z"
+    },
     "261213-epic-frontend-structural-perf-and-authoring-contract": {
       "registered_at": "2026-12-13T02:34:15Z"
     },
