@@ -184,19 +184,17 @@
     return convPop;
   }
 
-  function convPopPlace() {
+  function convPopMeasure() {
     if (!convPop || convPop.hidden || !convPopActive) return;
     if (!convPopActive.isConnected || (convPopActive.getClientRects && !convPopActive.getClientRects().length)) {
-      convPopClose(false);
-      return;
+      return { close: true };
     }
     var a = convPopActive.getBoundingClientRect ? convPopActive.getBoundingClientRect() : { left: 16, top: 64, bottom: 88, right: 200 };
     var convEl = convPopConvoEl();
     if (convEl && convEl.contains && convEl.contains(convPopActive) && convEl.getBoundingClientRect) {
       var cr = convEl.getBoundingClientRect();
       if (cr.height > 0 && (a.bottom < cr.top || a.top > cr.bottom)) {
-        convPopClose(false);
-        return;
+        return { close: true };
       }
     }
     var vw = (root && root.clientWidth) || window.innerWidth || 1280;
@@ -207,8 +205,39 @@
     var left = Math.max(m, Math.min(a.left, vw - w - m));
     var top = a.bottom + gap;
     if (top + h > vh - m) top = a.top - gap - h >= m ? a.top - gap - h : Math.max(m, vh - h - m);
-    convPop.style.left = Math.round(left) + "px";
-    convPop.style.top = Math.round(top) + "px";
+    return { left: Math.round(left) + "px", top: Math.round(top) + "px" };
+  }
+
+  function convPopApplyPlacement(placement) {
+    if (!placement) return;
+    if (placement.close) { convPopClose(false); return; }
+    convPop.style.left = placement.left;
+    convPop.style.top = placement.top;
+  }
+
+  function convPopPlace() {
+    convPopApplyPlacement(convPopMeasure());
+  }
+
+  var convPopLayoutOwner = "conversation-popup";
+  function convPopCancelPlacement() {
+    if (window.wsLayoutScheduler) window.wsLayoutScheduler.cancelOwner(convPopLayoutOwner);
+  }
+
+  function convPopQueuePlacement() {
+    if (!convPop || convPop.hidden || !convPopActive) return;
+    var scheduler = window.wsLayoutScheduler;
+    if (!scheduler) return;
+    var gen = convPopGen;
+    var job = { owner: convPopLayoutOwner, key: "placement", gen: gen };
+    scheduler.readPhase(function () {
+      if (gen !== convPopGen || !convPop || convPop.hidden) return;
+      var placement = convPopMeasure();
+      scheduler.writePhase(function () {
+        if (gen !== convPopGen || !convPop || convPop.hidden) return;
+        convPopApplyPlacement(placement);
+      }, job);
+    }, job);
   }
 
   function convPopMetaSignature(opts) {
@@ -280,6 +309,7 @@
 
   function convPopOpen(triggerEl, opts) {
     if (!triggerEl || !opts) return false;
+    convPopCancelPlacement();
     convPopGen++;
     icapsuleClose(false);
     if (window.WsAudit && typeof window.WsAudit.closeUnpinned === "function") {
@@ -304,6 +334,7 @@
   }
 
   function convPopClose(refocus) {
+    convPopCancelPlacement();
     convPopGen++;
     var prevTrigger = convPopActive;
     var prevOwner = convPopOwner;
@@ -398,10 +429,10 @@
     }
   }, true);
 
-  window.addEventListener("resize", convPopPlace);
+  window.addEventListener("resize", convPopQueuePlacement);
   doc.addEventListener("scroll", function (e) {
     if (convPop && !convPop.hidden && e.target && convPop.contains(e.target)) return;
-    convPopPlace();
+    convPopQueuePlacement();
   }, true);
 
   if (typeof onSessionReset === "function") {

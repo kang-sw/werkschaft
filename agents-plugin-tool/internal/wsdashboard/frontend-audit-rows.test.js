@@ -1525,3 +1525,95 @@ test('real WsConvPop replaces changed same-ID audit row without leaving stale du
   assert.equal(afterTextRows[2], lastSibling, 'following sibling identity preserved after text change');
   assert.equal(countDomOps(dom, () => ctx.auReconcileRows()), 0, 'subsequent no-op reconcile performs zero DOM ops');
 });
+
+test('conversation popup scroll/resize phases and cancellation reject stale placements', () => {
+  const dom = makeFakeDOM();
+  const reads = [], writes = [], cancelled = [], listeners = {};
+  let phase = '', measured = 0, y = 100;
+  const scheduler = {
+    readPhase(fn, job) { reads.splice(0, reads.length, { fn, job }); },
+    writePhase(fn, job) { writes.splice(0, writes.length, { fn, job }); },
+    cancelOwner(owner) { cancelled.push(owner); reads.length = writes.length = 0; }
+  };
+  const ctx = {
+    doc: dom.doc, root: dom.rootEl, convo: dom.convo, setTimeout, clearTimeout,
+    window: { wsLayoutScheduler: scheduler, innerWidth: 1280, innerHeight: 800,
+      addEventListener(type, fn) { listeners[type] = fn; } }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(__dirname + '/assets/dashboard-icapsule-pop.js', 'utf8'), ctx);
+  const api = ctx.window.WsConvPop;
+  const trigger = dom.doc.createElement('button');
+  dom.convo.appendChild(trigger);
+  trigger.getBoundingClientRect = () => {
+    assert.notEqual(phase, 'listener');
+    assert.notEqual(phase, 'write');
+    measured++;
+    return { left: 40, top: y, bottom: y + 20, right: 80 };
+  };
+  const open = () => api.open(trigger, { buildBody(body) { body.textContent = 'details'; } });
+  const scroll = target => {
+    phase = 'listener';
+    dom.doc.dispatchEvent({ type: 'scroll', target: target || dom.convo });
+    phase = '';
+  };
+  const read = () => { phase = 'read'; reads.shift().fn(); phase = ''; };
+  const write = () => { phase = 'write'; writes.shift().fn(); phase = ''; };
+  open();
+  const pop = api.element();
+  assert.equal(pop.style.top, '126px', 'initial placement is immediate');
+  const initialReads = measured;
+  y = 150;
+  scroll(); scroll();
+  assert.equal(measured, initialReads);
+  assert.equal(reads.length, 1, 'same owner/key coalesces');
+  assert.equal(reads[0].job.owner, 'conversation-popup');
+  assert.equal(reads[0].job.key, 'placement');
+  assert.equal(typeof reads[0].job.gen, 'number');
+  read();
+  assert.equal(pop.style.top, '126px', 'read phase does not write styles');
+  write();
+  assert.equal(pop.style.top, '176px');
+  scroll(pop);
+  assert.equal(reads.length, 0, 'popup internal scrolling is ignored');
+  listeners.resize();
+  const staleRead = reads[0].fn;
+  api.close(false);
+  assert.equal(reads.length, 0);
+  open();
+  const before = measured;
+  staleRead();
+  assert.equal(measured, before, 'cancelled read cannot measure a new open');
+  scroll(); read();
+  const staleWrite = writes[0].fn;
+  api.close(false);
+  assert.equal(writes.length, 0);
+  y = 200; open();
+  staleWrite();
+  assert.equal(pop.style.top, '226px', 'cancelled write cannot place a new open');
+
+  // A queued close must also be invalidated by a new open, even on the same anchor.
+  dom.convo.removeChild(trigger);
+  scroll(); read();
+  const staleClose = writes[0].fn;
+  dom.convo.appendChild(trigger);
+  open();
+  staleClose();
+  assert.equal(api.isOpen(), true);
+  dom.convo.removeChild(trigger);
+  scroll(); read();
+  assert.equal(api.isOpen(), true, 'read phase does not close');
+  write();
+  assert.equal(api.isOpen(), false);
+  assert.equal(pop.querySelector('.d-conv-pop-body').textContent, '');
+  dom.convo.appendChild(trigger);
+  open();
+  dom.convo.getBoundingClientRect = () => ({ top: 0, bottom: 50, height: 50 });
+  scroll(); read();
+  assert.equal(api.isOpen(), true, 'offscreen close waits for write phase');
+  write();
+  assert.equal(api.isOpen(), false, 'anchor outside conversation viewport closes');
+  assert.ok(cancelled.every(owner => owner === 'conversation-popup'));
+  scroll();
+  assert.equal(reads.length, 0, 'closed popup queues no work');
+});
