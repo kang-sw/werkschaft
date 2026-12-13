@@ -687,7 +687,11 @@ func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
 	// A complete census can settle a vanished Core generation even when
 	// recovery never attached. No subsequent exit callback must remain gated.
 	j.recovering, j.recoveryStarted, j.recoveryExit = false, false, nil
-	defer h.finishScriptCleanup(h.endLocked(j))
+	stoppedAt := ""
+	if err == nil {
+		stoppedAt = exit.StoppedAt
+	}
+	defer h.finishScriptCleanup(h.endAtLocked(j, stoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -772,7 +776,7 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 	} else if exit.ExitCode == nil && exit.Signal == nil && !j.stopping && j.row.State != HostedTimedOut {
 		j.row.State, j.row.Error = HostedLost, "exec job worker is no longer active: its holder ended ("+exit.Reason+") with no exit status"
 	}
-	defer h.finishScriptCleanup(h.endLocked(j))
+	defer h.finishScriptCleanup(h.endAtLocked(j, exit.StoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -900,7 +904,7 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		// error even though the exit carries an (invalid) -1 code.
 		j.row.Error = launchFailedError(ev.Detail)
 	}
-	defer h.finishScriptCleanup(h.endLocked(j))
+	defer h.finishScriptCleanup(h.endAtLocked(j, ev.StoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -1027,10 +1031,37 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 	}
 }
 
+// resolveEndedAt parses an optional holder-recorded RFC3339/RFC3339Nano exit
+// timestamp into epoch milliseconds, falling back to now when unset or invalid,
+// and clamping defensively so EndedAt is never before StartedAt.
+func (h *Hosted) resolveEndedAt(startedAt int64, stoppedAt string) int64 {
+	var endedAt int64
+	if stoppedAt != "" {
+		if t, err := time.Parse(time.RFC3339Nano, stoppedAt); err == nil {
+			if ms := t.UnixMilli(); ms > 0 {
+				endedAt = ms
+			}
+		}
+	}
+	if endedAt <= 0 {
+		endedAt = h.opts.Now().UnixMilli()
+	}
+	if startedAt > 0 && endedAt < startedAt {
+		endedAt = startedAt
+	}
+	return endedAt
+}
+
 // endLocked marks j ended now and opens its waiters; a job that owes a
 // notice owes it from now. h.mu is held. The caller must finish the returned
 // cleanup token after releasing its entire h.mu section.
 func (h *Hosted) endLocked(j *hostedJob) *scriptCleanup {
+	return h.endAtLocked(j, "")
+}
+
+// endAtLocked is endLocked using an optional holder-recorded exit timestamp
+// (falling back to h.opts.Now when unset or invalid). h.mu is held.
+func (h *Hosted) endAtLocked(j *hostedJob, stoppedAt string) *scriptCleanup {
 	h.cancelDeadlineLocked(j)
 	if j.starting && j.row.LockProfile != "" {
 		j.row.RemoteCleanupState = RemoteCleanupNeverStarted
@@ -1049,7 +1080,7 @@ func (h *Hosted) endLocked(j *hostedJob) *scriptCleanup {
 	h.rings.Seal(j.out)
 	j.outputMu.Unlock()
 	cleanup := h.claimScriptLocked(j)
-	j.row.EndedAt = h.opts.Now().UnixMilli()
+	j.row.EndedAt = h.resolveEndedAt(j.row.StartedAt, stoppedAt)
 	// EndedAt is milliseconds: jobs that end in one tick keep their order by
 	// this sequence (the job cap drops the longest-ended first).
 	h.endSeq++

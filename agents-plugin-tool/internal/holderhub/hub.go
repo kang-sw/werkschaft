@@ -642,6 +642,7 @@ func childStatus(st core.Status) wsholder.ChildStatus {
 		v.Signal = signalNumber(st.Exit.Signal)
 		v.Reason = st.Exit.Reason
 		v.Detail = st.Exit.Detail
+		v.StoppedAt = st.Exit.StoppedAt
 	}
 	return v
 }
