@@ -51,7 +51,7 @@
           "type": "object"
         },
         "code": {
-          "description": "Plain ES6+ JS script calling ws.* tools (top-level return and await supported; no TS type annotations).",
+          "description": "Plain ES6+ JS script calling synchronous ws.* tools (return plain values or throw; use try/catch, not .catch(); top-level return and await supported; no TS type annotations).",
           "type": "string"
         },
         "session_key": {

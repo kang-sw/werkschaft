@@ -3242,6 +3242,13 @@ Pair Level 1 lite coverage with `go test -short -race` on the changed behavior.
 Use Level 2 for release/build changes and Level 3 whenever `.codex-plugin/plugin.json`, `.mcp.json`, launcher behavior, or
 installed plugin packaging changes.
 
+### Schema-Change Verification Checklist
+
+When editing `agents-plugin-tool/internal/mcp/toolsot/*.d.ts`, catalog rendering, or tool metadata, do not rely on a feature-scoped `-run` filter alone:
+
+- **Run the cross-surface parity tests:** Always run `TestDoAutoInjectJSONFormatParity` and `TestDocVisibleTransformations` alongside `TestToolCatalogTiersAndBudget`, `TestToolsGoldenParity`, and `TestDocReturnShape*`, because schema or metadata edits can silently regress Code Mode return-shape auto-injection or transformed `ws/doc` views.
+- **Check pinned tool counts after fixture regeneration:** `WS_REGEN_TOOLS_GOLDEN=1` and `WS_REGEN_RETURN_SHAPE_BASELINE=1` rewrite `testdata/tools_golden.json` and `testdata/return-shapes/*` and return early without updating hardcoded tool/binding counts. When adding or removing tools, inspect the fixture diff and update the pinned counts manually in `agents-plugin-tool/internal/mcp/tool_golden_test.go`, `agents-plugin-tool/internal/mcp/doc_return_shape_test.go`, and `agents-plugin-tool/internal/mcp/tool_catalog_test.go`, then rerun without the `WS_REGEN_*` flags.
+
 ## Troubleshooting
 
 - MCP startup fails before JSON-RPC: inspect launcher stderr; stdout must remain
