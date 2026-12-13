@@ -71,16 +71,50 @@
   // Separate harness-owned background and monitor pills follow subagents.
   // The live region carries counts for terminal and hosted sessions alike;
   // a missing count or a zero leaves its pill hidden.
+  // Every pill shows an icon and a count only; its words are the title and the
+  // accessible name. #bgbadge draws a terminal whose cursor blinks while work
+  // runs (.active); #monbadge a pulse line, so neither reads as the cron clock.
   var bgbadge = $("bgbadge"), bgTitle = bgbadge ? bgbadge.title : "";
   var monbadge = $("monbadge"), monTitle = monbadge ? monbadge.title : "";
+  var CAP_SVG_NS = "http://www.w3.org/2000/svg";
+  function capSvg(cls, parts) {
+    if (!doc.createElementNS) return null;
+    var s = doc.createElementNS(CAP_SVG_NS, "svg");
+    s.setAttribute("class", "i " + cls);
+    s.setAttribute("viewBox", "0 0 16 16");
+    s.setAttribute("width", "13");
+    s.setAttribute("height", "13");
+    s.setAttribute("aria-hidden", "true");
+    s.setAttribute("focusable", "false");
+    parts.forEach(function (p) {
+      var el = doc.createElementNS(CAP_SVG_NS, p[0]);
+      Object.keys(p[1]).forEach(function (k) { el.setAttribute(k, p[1][k]); });
+      s.appendChild(el);
+    });
+    return s;
+  }
+  var CAP_LINE = { fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round" };
+  function capLine(d) { return ["path", Object.assign({ d: d }, CAP_LINE)]; }
+  var CAP_TERM = [["rect", Object.assign({ x: "1.25", y: "2.25", width: "13.5", height: "11.5", rx: "2.5" }, CAP_LINE)],
+    capLine("M4.5 6.25 6.75 8 4.5 9.75"), ["rect", { "class": "bg-cursor", x: "8.25", y: "9.25", width: "3.5", height: "1.5", rx: ".5", fill: "currentColor" }]];
+  var CAP_PULSE = [capLine("M1.5 8.5h2.75L6 4l3 8 1.75-3.5h3.75")];
+  function capIcon(badge, cls, parts) {
+    if (!badge || !badge.querySelector || badge.querySelector("." + cls)) return;
+    var s = capSvg(cls, parts), old = badge.querySelector("svg");
+    if (!s) return;
+    if (old && old.parentNode === badge) badge.replaceChild(s, old);
+    else badge.insertBefore(s, badge.firstChild);
+  }
+  capIcon(bgbadge, "bg-term", CAP_TERM);
+  capIcon(monbadge, "mon-pulse", CAP_PULSE);
   function taskBadge(badge, clive, attr, title) {
     if (!badge) return;
     var n = clive ? Number(clive.getAttribute(attr)) || 0 : 0;
     badge.hidden = !(liveMode && n > 0);
     if (badge.hidden) return;
     var label = attr === "data-bg" ? wsTn("js.bgtasks", n) : wsTn("js.monitors", n);
-    var el = badge.querySelector(".blabel");
-    if (el && el.textContent !== label) el.textContent = label;
+    var el = badge.querySelector(".blabel"), count = String(n);
+    if (el && el.textContent !== count) el.textContent = count;
     if (badge.getAttribute("aria-label") !== label) {
       badge.setAttribute("aria-label", label);
       badge.title = label + (title ? " \u00b7 " + title : "");
@@ -97,11 +131,12 @@
       bgbadge.hidden = !liveMode;
       if (bgbadge.classList) {
         bgbadge.classList.toggle("idle", n === 0 && !popOpen);
+        bgbadge.classList.toggle("active", n > 0);
         bgbadge.classList.toggle("has-exec", execTotal > 0);
       }
       var label = wsTn("js.bgtasks", n);
-      var el = bgbadge.querySelector(".blabel");
-      if (el && el.textContent !== label) el.textContent = label;
+      var el = bgbadge.querySelector(".blabel"), count = String(n);
+      if (el && el.textContent !== count) el.textContent = count;
       var tip = label;
       if (execTotal > 0) {
         var parts = [];
@@ -863,9 +898,9 @@
     if (ibadge) { ibadge.hidden = true; ibadge.disabled = false; if (ibadge.classList) ibadge.classList.remove("busy"); }
     if (bgbadge) {
       bgbadge.hidden = !liveMode;
-      if (bgbadge.classList) { bgbadge.classList.add("idle"); bgbadge.classList.remove("has-exec"); }
+      if (bgbadge.classList) { bgbadge.classList.add("idle"); bgbadge.classList.remove("has-exec", "active"); }
       var bgResetLabel = wsTn("js.bgtasks", 0), bgResetText = bgbadge.querySelector(".blabel");
-      if (bgResetText) bgResetText.textContent = bgResetLabel;
+      if (bgResetText) bgResetText.textContent = "0";
       bgbadge.setAttribute("aria-label", bgResetLabel);
       bgbadge.title = bgResetLabel;
     }
@@ -875,4 +910,367 @@
   });
   if (typeof onSessionBoot === "function") onSessionBoot(function () {
     if (typeof mode !== "undefined") liveMode = mode === "live";
+  });
+
+  // --- scheduled jobs (ws/cron) capsule --------------------------------------------
+  // #cronbadge sits in .sbwrap just left of #ucmdbadge on hosted lead sessions:
+  // a clock and the job count, dimmed at zero. It opens #cronpop, the job list
+  // (GET /s/<rid>/cron), where a 1.5s hold cancels a job
+  // (POST /s/<rid>/cron/<id>/delete). The stream's `cron` event re-reads it.
+  // capT reads a catalog string and falls back to Korean or English while the
+  // running daemon's catalog does not know the key yet.
+  function capKo() { return /^ko/i.test((doc.documentElement && doc.documentElement.lang) || ""); }
+  function capT(key, ko, en, arg) {
+    var s = typeof wsT === "function" ? (arg === undefined ? wsT(key) : wsT(key, arg)) : key;
+    if (typeof s === "string" && s && s !== key) return s;
+    var t = capKo() ? ko : en;
+    return arg === undefined ? t : t.split("{0}").join(String(arg));
+  }
+  var CAP_CLOCK = [["circle", Object.assign({ cx: "8", cy: "9", r: "5.25" }, CAP_LINE)], capLine("M8 6.5V9l1.75 1.25"), capLine("M2.25 3.75 4.25 2M13.75 3.75 11.75 2")];
+  var CAP_X = [capLine("M4.5 4.5l7 7M11.5 4.5l-7 7")];
+  var cronOn = false, cronJobs = [], cronRev = "", cronGen = 0, cronFetching = false, cronDirty = false, cronLoaded = false;
+  var cronBadge = null, cronCnt = null, cronPop = null, cronHdN = null, cronListEl = null, cronEmpty = null, cronErr = null, cronFoot = null;
+  var cronIsOpen = false, cronHold = null, cronTickT = 0, cronEtas = [];
+  var cronExpanded = Object.create(null), cronBusy = Object.create(null);
+  function cronEnabled() {
+    return !!(typeof composer !== "undefined" && composer && composer.getAttribute && composer.getAttribute("data-cexec") === "1" && rid && window.fetch);
+  }
+  function cronTime(v) {
+    if (typeof v === "number" && v > 0) return v < 1e12 ? v * 1000 : v;
+    if (typeof v === "string" && v) { var t = Date.parse(v); return t === t ? t : 0; }
+    return 0;
+  }
+  function cronPad(n) { return n < 10 ? "0" + n : String(n); }
+  function cronClock(t) {
+    var d = new Date(t), now = new Date(), hm = cronPad(d.getHours()) + ":" + cronPad(d.getMinutes());
+    return d.toDateString() === now.toDateString() ? hm : (d.getMonth() + 1) + "/" + d.getDate() + " " + hm;
+  }
+  function cronDur(ms) {
+    var s = Math.max(0, Math.round(ms / 1000)), ko = capKo();
+    if (s < 60) return s + (ko ? "초" : "s");
+    var m = Math.floor(s / 60);
+    if (m < 60) return m + (ko ? "분" : "m");
+    var h = Math.floor(m / 60), d = Math.floor(h / 24);
+    if (d > 0) return d + (ko ? "일 " : "d ") + (h % 24) + (ko ? "시간" : "h");
+    return h + (ko ? "시간 " : "h ") + (m % 60) + (ko ? "분" : "m");
+  }
+  function cronNext(j) { return cronTime(j.next_at) || cronTime(j.at); }
+  function cronEta(j, now) {
+    var t = cronNext(j);
+    if (!t) return "";
+    var ms = t - now;
+    return ms <= 0 ? capT("js.cron.due", "곧 실행", "due now") : capT("js.cron.in", "{0} 후", "in {0}", cronDur(ms));
+  }
+  function cronSched(j) {
+    if (j.once) {
+      var at = cronTime(j.at) || cronTime(j.next_at);
+      return capT("js.cron.once", "1회", "once") + (at ? " · " + cronClock(at) : "");
+    }
+    return String(j.expr || "") + (j.tz ? " · " + j.tz : "");
+  }
+  function cronEl(tag, cls, text) {
+    var n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function cronEnsureUI() {
+    if (cronBadge || !cronOn) return;
+    var wrap = (composer.parentNode && composer.parentNode.querySelector(".cbadges .sbwrap")) || composer.querySelector(".cbadges .sbwrap");
+    if (!wrap) return;
+    cronBadge = cronEl("button", "cronbadge idle");
+    cronBadge.type = "button";
+    cronBadge.id = "cronbadge";
+    cronBadge.setAttribute("aria-haspopup", "dialog");
+    cronBadge.setAttribute("aria-expanded", "false");
+    cronBadge.setAttribute("aria-controls", "cronpop");
+    var ico = capSvg("cron-clock", CAP_CLOCK);
+    if (ico) cronBadge.appendChild(ico);
+    cronCnt = cronBadge.appendChild(cronEl("span", "blabel", "0"));
+    // Left of the user-command pill, which stays rightmost whichever mounts first.
+    var u = $("ucmdbadge");
+    wrap.insertBefore(cronBadge, u && u.parentNode === wrap ? u : null);
+    cronBadge.addEventListener("click", function () { cronSetOpen(!cronIsOpen); });
+
+    cronPop = cronEl("div", "cronpop");
+    cronPop.id = "cronpop";
+    cronPop.setAttribute("role", "dialog");
+    cronPop.setAttribute("aria-label", capT("js.cron.title", "예약 작업", "Scheduled jobs"));
+    cronPop.hidden = true;
+    var hd = cronPop.appendChild(cronEl("div", "cronp-hd"));
+    var title = hd.appendChild(cronEl("span", "cronp-title"));
+    var tico = capSvg("cron-clock", CAP_CLOCK);
+    if (tico) title.appendChild(tico);
+    title.appendChild(cronEl("span", "", capT("js.cron.title", "예약 작업", "Scheduled jobs")));
+    cronHdN = hd.appendChild(cronEl("span", "cronp-n", "0"));
+    cronListEl = cronPop.appendChild(cronEl("ul", "cronp-list"));
+    cronEmpty = cronPop.appendChild(cronEl("div", "cronp-empty", capT("js.cron.empty", "예약된 작업이 없습니다", "No scheduled jobs")));
+    cronEmpty.hidden = true;
+    cronErr = cronPop.appendChild(cronEl("div", "cronp-err"));
+    cronErr.setAttribute("role", "status");
+    cronErr.hidden = true;
+    cronFoot = cronPop.appendChild(cronEl("div", "cronp-foot"));
+    cronFoot.hidden = true;
+    composer.appendChild(cronPop);
+
+    cronListEl.addEventListener("click", function (ev) {
+      var p = ev.target && ev.target.closest ? ev.target.closest(".cronp-prompt") : null;
+      if (p) cronTogglePrompt(p);
+    });
+    cronListEl.addEventListener("keydown", function (ev) {
+      var p = ev.target && ev.target.closest ? ev.target.closest(".cronp-prompt") : null;
+      if (p && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); cronTogglePrompt(p); }
+    });
+    if (window.WsHoldConfirm && typeof window.WsHoldConfirm.delegate === "function") {
+      cronHold = window.WsHoldConfirm.delegate(cronListEl, ".cronp-del", {
+        duration: 1500,
+        mode: "radial",
+        canStart: function (el) { return !el.disabled && cronIsOpen; },
+        onConfirm: function (el) { cronDelete(el.getAttribute("data-cron-id")); }
+      });
+    }
+    doc.addEventListener("mousedown", function (ev) {
+      if (!cronIsOpen || (window.WsHoldConfirm && window.WsHoldConfirm.isHolding())) return;
+      if (cronPop.contains(ev.target) || cronBadge.contains(ev.target)) return;
+      cronSetOpen(false);
+    });
+    doc.addEventListener("keydown", function (ev) {
+      if (!cronIsOpen || ev.key !== "Escape" || ev.isComposing) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      cronSetOpen(false);
+      cronBadge.focus();
+    });
+    if (typeof xhRo !== "undefined" && xhRo) xhRo.observe(cronBadge);
+  }
+  function cronTogglePrompt(p) {
+    var id = p.getAttribute("data-cron-id"), open = !cronExpanded[id];
+    if (open) cronExpanded[id] = true; else delete cronExpanded[id];
+    p.classList.toggle("open", open);
+    p.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  function cronSetOpen(open) {
+    if (!cronPop || open === cronIsOpen) return;
+    cronIsOpen = open;
+    cronPop.hidden = !open;
+    cronBadge.setAttribute("aria-expanded", open ? "true" : "false");
+    cronBadge.classList.toggle("idle", !open && cronJobs.length === 0);
+    clearInterval(cronTickT);
+    cronTickT = 0;
+    if (open) {
+      if (!cronLoaded && !cronFetching) cronFetch();
+      cronRenderPop();
+      cronTickT = setInterval(function () { if (!doc.hidden) cronTick(); }, 1000);
+    } else {
+      if (cronHold) cronHold.cancel();
+      cronErr.hidden = true;
+    }
+  }
+  function cronRender() {
+    if (!cronOn) { if (cronBadge) { cronSetOpen(false); cronBadge.hidden = true; } return; }
+    cronEnsureUI();
+    if (!cronBadge) return;
+    var n = cronJobs.length, count = String(n), wide = cronCnt.textContent.length !== count.length;
+    cronBadge.hidden = false;
+    cronBadge.classList.toggle("idle", n === 0 && !cronIsOpen);
+    cronBadge.classList.toggle("active", n > 0);
+    if (cronCnt.textContent !== count) cronCnt.textContent = count;
+    var label = capT("js.cron.badge", "예약 작업 {0}개", "{0} scheduled jobs", count);
+    if (cronMock) label += " · " + (capKo() ? "임시 목 데이터 (BE 연결 전)" : "Temporary mock data (backend not connected)");
+    if (cronBadge.getAttribute("aria-label") !== label) { cronBadge.setAttribute("aria-label", label); cronBadge.title = label; }
+    if (wide && typeof xhLayout === "function") xhLayout();
+    if (cronIsOpen) cronRenderPop();
+  }
+  function cronRenderPop() {
+    var now = Date.now(), jobs = cronJobs.slice().sort(function (a, b) { return (cronNext(a) || Infinity) - (cronNext(b) || Infinity); });
+    if (cronHold) cronHold.cancel();
+    cronHdN.textContent = String(jobs.length);
+    cronListEl.textContent = "";
+    cronEtas = [];
+    jobs.forEach(function (j) {
+      var li = cronListEl.appendChild(cronEl("li", "cronp-row"));
+      li.setAttribute("data-cron-id", j.id);
+      var main = li.appendChild(cronEl("div", "cronp-main"));
+      var top = main.appendChild(cronEl("div", "cronp-top"));
+      var name = top.appendChild(cronEl("span", "cronp-name", j.name || j.id));
+      name.title = j.name || j.id;
+      top.appendChild(cronEl("span", "cronp-sched" + (j.once ? " once" : ""), cronSched(j)));
+      if (j.pending) top.appendChild(cronEl("span", "cronp-flag pend", capT("js.cron.pending", "대기 중", "pending")));
+      if (j.dropped > 0) top.appendChild(cronEl("span", "cronp-flag drop", capT("js.cron.dropped", "누락 {0}", "{0} dropped", String(j.dropped))));
+      var when = main.appendChild(cronEl("div", "cronp-when"));
+      var next = cronNext(j), eta = when.appendChild(cronEl("span", "cronp-eta", cronEta(j, now)));
+      cronEtas.push({ el: eta, job: j });
+      if (next) when.appendChild(cronEl("span", "cronp-at", cronClock(next)));
+      var last = cronTime(j.last_at);
+      if (last) when.appendChild(cronEl("span", "cronp-last", capT("js.cron.last", "마지막 {0}", "last {0}", cronClock(last))));
+      if (j.prompt) {
+        var p = main.appendChild(cronEl("div", "cronp-prompt" + (cronExpanded[j.id] ? " open" : ""), j.prompt));
+        p.setAttribute("role", "button");
+        p.setAttribute("tabindex", "0");
+        p.setAttribute("data-cron-id", j.id);
+        p.setAttribute("aria-expanded", cronExpanded[j.id] ? "true" : "false");
+        p.title = capT("js.cron.prompt.toggle", "클릭해 전체 프롬프트 보기", "Click to show the full prompt");
+      }
+      var del = li.appendChild(cronEl("button", "cronp-del"));
+      del.type = "button";
+      del.setAttribute("data-cron-id", j.id);
+      del.disabled = !!cronBusy[j.id];
+      var dl = capT("js.cron.delete", "길게 눌러 예약 취소: {0}", "Hold to cancel: {0}", j.name || j.id);
+      del.setAttribute("aria-label", dl);
+      del.title = dl;
+      var x = capSvg("cron-x", CAP_X);
+      if (x) del.appendChild(x);
+    });
+    cronEmpty.hidden = jobs.length > 0;
+    cronListEl.hidden = jobs.length === 0;
+    cronFootRender();
+  }
+  function cronTick() {
+    var now = Date.now();
+    cronEtas.forEach(function (e) {
+      var t = cronEta(e.job, now);
+      if (e.el.textContent !== t) e.el.textContent = t;
+    });
+  }
+  function cronShowErr(msg) {
+    if (!cronErr) return;
+    cronErr.textContent = msg;
+    cronErr.hidden = !msg;
+  }
+  function cronFetch() {
+    if (!cronOn || cronFetching) return;
+    if (typeof sessionAuxiliaryReady === "function" && !sessionAuxiliaryReady("cron", cronFetch, cronIsOpen)) return;
+    cronFetching = true;
+    cronDirty = false;
+    var gen = cronGen;
+    fetch("/s/" + rid + "/cron", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+      if (r.status === 404) return { missing: true };
+      if (r.status === 401 || r.status === 403) return { denied: true };
+      if (!r.ok) return null;
+      return r.json();
+    }).catch(function () { return null; }).then(function (body) {
+      if (gen !== cronGen) return;
+      cronFetching = false;
+      if (body && body.missing) {
+        cronMockLoad();
+        cronLoaded = true;
+      } else if (body && body.denied) {
+        cronOn = false;
+      } else if (body && Array.isArray(body.jobs)) {
+        cronMock = false;
+        cronJobs = body.jobs.filter(function (j) { return j && typeof j.id === "string" && j.id; });
+        cronRev = typeof body.rev === "string" ? body.rev : "";
+        cronLoaded = true;
+      }
+      cronRender();
+      if (cronDirty) cronFetch();
+    });
+  }
+  function cronRefresh() {
+    if (cronFetching) cronDirty = true;
+    else cronFetch();
+  }
+  // cronWake is the stream's `cron` event (dashboard-stream.js).
+  function cronWake(rev) {
+    if (!cronOn || (typeof rev === "string" && rev && rev === cronRev)) return;
+    cronRefresh();
+  }
+  function cronDrop(id) {
+    cronJobs = cronJobs.filter(function (j) { return j.id !== id; });
+    delete cronExpanded[id];
+  }
+  function cronDelete(id) {
+    if (!id || cronBusy[id]) return;
+    if (cronMock) { cronDrop(id); cronRender(); return; }
+    cronBusy[id] = true;
+    cronShowErr("");
+    if (cronIsOpen) cronRenderPop();
+    var gen = cronGen;
+    fetch("/s/" + rid + "/cron/" + encodeURIComponent(id) + "/delete", {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: "{}"
+    }).then(function (r) {
+      if (!r.ok) return { failed: r.status };
+      return r.json().catch(function () { return {}; });
+    }).catch(function () { return { failed: 0 }; }).then(function (body) {
+      if (gen !== cronGen) return;
+      delete cronBusy[id];
+      if (body && body.failed !== undefined) {
+        cronShowErr(capT("js.cron.delete.failed", "예약을 취소하지 못했습니다", "Could not cancel the job") + (body.failed ? " (" + body.failed + ")" : ""));
+        cronRender();
+        return;
+      }
+      cronDrop(id);
+      if (body && typeof body.rev === "string") cronRev = body.rev;
+      cronRender();
+      cronRefresh();
+    });
+  }
+
+  // ===== TEMPORARY MOCK: remove once the daemon serves /s/<rid>/cron ===========
+  // A daemon without the cron routes answers 404. Until the backend lands, the
+  // live preview fills the capsule with three in-memory jobs: cancelling one
+  // removes it, and the popover footer marks the data as a mock and offers
+  // "show 0" / "restore" so the idle and active states can both be reviewed.
+  // Nothing here reaches the server.
+  var cronMock = false;
+  function cronMockJobs() {
+    var now = Date.now(), min = 60000, iso = function (t) { return new Date(t).toISOString(); };
+    return [
+      { id: "mock-review", name: "리뷰 워터마크 점검", expr: "*/30 * * * *", tz: "Asia/Seoul", once: false,
+        next_at: iso(now + 14 * min), last_at: iso(now - 16 * min), created_at: iso(now - 3 * 60 * min),
+        prompt: "review.marker로 리뷰 워터마크를 확인하고, 새 커밋이 쌓였으면 lite 리뷰 스윕을 시작해 결과를 요약해 주세요.", pending: false, dropped: 0 },
+      { id: "mock-build", name: "빌드 완료 후 결과 확인", once: true, at: iso(now + 8 * min), next_at: iso(now + 8 * min),
+        created_at: iso(now - 2 * min), prompt: "exec 작업 목록에서 방금 시작한 빌드가 끝났는지 확인하고, 실패했다면 마지막 에러 로그와 원인을 정리해 주세요.", pending: false, dropped: 0 },
+      { id: "mock-nightly", name: "야간 테스트 상태 폴링", expr: "0 * * * *", tz: "Asia/Seoul", once: false,
+        next_at: iso(now + 26 * min), last_at: iso(now - 34 * min), created_at: iso(now - 26 * 60 * min),
+        prompt: "야간 통합 테스트 잡 상태를 확인하고, 실패한 패키지가 있으면 티켓 후보로 목록을 남겨 주세요.", pending: true, dropped: 1 }
+    ];
+  }
+  function cronMockLoad() {
+    // A re-read keeps in-memory edits; only the first 404 seeds the jobs.
+    if (!cronMock) { cronMock = true; cronJobs = cronMockJobs(); }
+    cronRev = "";
+  }
+  function cronMockFoot(foot) {
+    foot.appendChild(cronEl("span", "cronp-mock", (capKo() ? "임시 목 데이터 (BE 연결 전)" : "Temporary mock data (backend not connected)")));
+    var acts = foot.appendChild(cronEl("span", "cronp-mock-acts"));
+    var zero = acts.appendChild(cronEl("button", "cronp-mock-btn", (capKo() ? "0건 보기" : "Show 0")));
+    zero.type = "button";
+    zero.addEventListener("click", function () { cronJobs = []; cronExpanded = Object.create(null); cronRender(); });
+    var back = acts.appendChild(cronEl("button", "cronp-mock-btn", (capKo() ? "복원" : "Restore")));
+    back.type = "button";
+    back.addEventListener("click", function () { cronJobs = cronMockJobs(); cronRender(); });
+  }
+  // ===== END TEMPORARY MOCK ===================================================
+
+  function cronFootRender() {
+    if (!cronFoot) return;
+    var want = cronMock;
+    if (cronFoot.hidden === !want && (!want || cronFoot.firstChild)) return;
+    cronFoot.textContent = "";
+    if (want) cronMockFoot(cronFoot);
+    cronFoot.hidden = !want;
+  }
+  cronOn = cronEnabled();
+  cronRender();
+  cronFetch();
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    cronGen++;
+    cronFetching = false;
+    cronDirty = false;
+    cronLoaded = false;
+    cronJobs = [];
+    cronRev = "";
+    cronMock = false;
+    cronExpanded = Object.create(null);
+    cronBusy = Object.create(null);
+    cronSetOpen(false);
+    cronShowErr("");
+    cronFootRender();
+  });
+  if (typeof onSessionBoot === "function") onSessionBoot(function () {
+    cronOn = cronEnabled();
+    cronRender();
+    cronFetch();
   });
