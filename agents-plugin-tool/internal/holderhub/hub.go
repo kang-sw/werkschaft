@@ -199,7 +199,6 @@ func (h *Hub) Close() {
 		return
 	}
 	h.closed = true
-	h.waitAdmissionsLocked()
 	close(h.done)
 	if h.cancel != nil {
 		h.cancel()
@@ -221,6 +220,13 @@ func (h *Hub) Close() {
 	if h.opts.PTY != nil {
 		_ = h.opts.PTY.Close()
 	}
+	// Cancellation and the closed clients abort in-flight admission RPCs; join
+	// them here (the former opMu barrier position) rather than before cancel,
+	// so a stalled Reserve/Spawn never delays Close by its call timeout. The
+	// closed flag already refuses new admissions before any RPC.
+	h.mu.Lock()
+	h.waitAdmissionsLocked()
+	h.mu.Unlock()
 	h.scanMu.Lock()
 	h.scanMu.Unlock()
 	h.ensureMu.Lock()

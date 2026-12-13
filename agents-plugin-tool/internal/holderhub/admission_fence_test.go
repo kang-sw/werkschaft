@@ -175,6 +175,38 @@ func TestAdmissionFenceWaitsForSpawn(t *testing.T) {
 					releaseFence()
 				}
 			}()
+			if closeHub {
+				// Close aborts the in-flight Spawn RPC (context cancel + client
+				// close) and then joins it: it returns while the holder-side
+				// Starter is still blocked, with no admission left in flight.
+				wstestutil.WaitSignal(t, "Close returned while the holder spawn is blocked", stopped)
+				h.mu.Lock()
+				busy := h.selecting
+				for _, g := range h.generations {
+					busy += g.inflight
+				}
+				h.mu.Unlock()
+				if busy != 0 {
+					t.Fatalf("Close returned with %d admissions in flight", busy)
+				}
+				wstestutil.WaitSignal(t, "aborted Spawn returned", spawned)
+				if spawnErr == nil {
+					t.Fatal("Spawn reported success although its holder reply never arrived")
+				}
+				if _, err := h.Spawn(id, wsholder.SpawnSpec{}); !errors.Is(err, wsholder.ErrStopping) {
+					t.Fatalf("post-Close Spawn: %v", err)
+				}
+				if _, err := h.LaunchWith(wsholder.LaunchSpec{}); !errors.Is(err, wsholder.ErrStopping) {
+					t.Fatalf("post-Close Launch: %v", err)
+				}
+				unblock()
+				select {
+				case <-p.done:
+					t.Fatal("Close stopped admitted child")
+				default:
+				}
+				return
+			}
 			wstestutil.WaitSignal(t, "fence waiting on admission", waiting)
 			if _, err := h.Spawn(id, wsholder.SpawnSpec{}); !errors.Is(err, wsholder.ErrStopping) {
 				t.Fatalf("post-fence Spawn: %v", err)
@@ -191,24 +223,16 @@ func TestAdmissionFenceWaitsForSpawn(t *testing.T) {
 			if spawnErr != nil {
 				t.Fatal(spawnErr)
 			}
-			if !closeHub {
-				if len(result.Remaining) != 0 {
-					t.Fatalf("survivors: %+v", result)
-				}
-				select {
-				case <-p.done:
-				default:
-					t.Fatal("spawned child survived full Stop")
-				}
-				if len(h.List().Holders) != 0 {
-					t.Fatal("reservation/child leaked")
-				}
-			} else {
-				select {
-				case <-p.done:
-					t.Fatal("Close stopped admitted child")
-				default:
-				}
+			if len(result.Remaining) != 0 {
+				t.Fatalf("survivors: %+v", result)
+			}
+			select {
+			case <-p.done:
+			default:
+				t.Fatal("spawned child survived full Stop")
+			}
+			if len(h.List().Holders) != 0 {
+				t.Fatal("reservation/child leaked")
 			}
 		})
 	}
