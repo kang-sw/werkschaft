@@ -3082,6 +3082,7 @@
   "js.rail.menu.nounder": "沒有可移入的工作階段",
   "js.rail.menu.openfolder": "在檔案管理員中開啟",
   "js.rail.menu.promote_squad_leader": "設為小隊長",
+  "js.rail.menu.squad_leader": "小隊長",
   "js.rail.menu.under": "移到其他工作階段之下",
   "js.rail.moved.after": "{0} → {1} 之後",
   "js.rail.moved.before": "{0} → {1} 之前",

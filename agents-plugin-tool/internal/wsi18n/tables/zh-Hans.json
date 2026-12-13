@@ -3082,6 +3082,7 @@
   "js.rail.menu.nounder": "没有可移入的会话",
   "js.rail.menu.openfolder": "在文件管理器中打开",
   "js.rail.menu.promote_squad_leader": "设为小队长",
+  "js.rail.menu.squad_leader": "小队长",
   "js.rail.menu.under": "移到其他会话之下",
   "js.rail.moved.after": "{0} → {1} 之后",
   "js.rail.moved.before": "{0} → {1} 之前",

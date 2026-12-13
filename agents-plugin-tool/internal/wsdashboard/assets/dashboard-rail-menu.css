@@ -51,16 +51,19 @@
 }
 
 /* identity head */
-.lmenu-pop .lmenu-id { display: grid; gap: 5px; min-width: 0; padding: 9px 10px; border-radius: 10px; background: var(--lm-s2); }
+.lmenu-pop .lmenu-id { --rs-ground: var(--lm-s2); display: grid; gap: 5px; min-width: 0; padding: 9px 10px; border-radius: 10px; background: var(--lm-s2); }
 .lmenu-pop .lmenu-id-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.lmenu-pop .lmenu-id-top .hiw { position: relative; flex: none; display: inline-flex; align-items: center; }
 .lmenu-pop .lmenu-id-top .hb { flex: none; }
 .lmenu-pop .lmenu-id-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 800; letter-spacing: -.01em; color: var(--wb-fg); }
-.lmenu-pop .lmenu-id-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.lmenu-pop .lmenu-id-meta { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .lmenu-pop .lmenu-status { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-card)); color: var(--wb-ok); }
 .lmenu-pop .lmenu-status::before { content: ""; flex: none; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .lmenu-pop .lmenu-status.is-idle { background: var(--wb-card); color: var(--wb-muted-fg); }
 .lmenu-pop .lmenu-status.is-ended { background: var(--wb-card); color: var(--wb-muted-fg); }
 .lmenu-pop .lmenu-status.is-ended::before { background: transparent; box-shadow: inset 0 0 0 1.2px currentColor; }
+.lmenu-pop .lmenu-leader-pill { display: inline-flex; align-items: center; gap: 3px; flex: none; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap; background: color-mix(in srgb, var(--sq-gold, #f0b940) 16%, var(--wb-card)); color: color-mix(in srgb, var(--sq-gold, #f0b940) 88%, var(--wb-fg)); }
+.lmenu-pop .lmenu-leader-pill .i { width: 10px; height: 10px; stroke-width: 1.9; flex: none; }
 .lmenu-pop .lmenu-id-rid { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10.5px var(--wb-mono); color: var(--wb-muted-fg); opacity: .85; }
 .lmenu-pop .lmenu-sec-lbl, .lmenu-setup .lmenu-sec-lbl { padding: 0 4px; font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--wb-muted-fg); }
 .lmenu-pop .lmenu-act-group { display: grid; gap: 4px; min-width: 0; }

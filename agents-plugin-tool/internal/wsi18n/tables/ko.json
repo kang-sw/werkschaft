@@ -3082,6 +3082,7 @@
   "js.rail.menu.nounder": "아래로 옮길 세션이 없음",
   "js.rail.menu.openfolder": "탐색기에서 열기",
   "js.rail.menu.promote_squad_leader": "분대장으로 올리기",
+  "js.rail.menu.squad_leader": "분대장",
   "js.rail.menu.under": "다른 세션 아래로 이동",
   "js.rail.moved.after": "{0} → {1} 뒤로",
   "js.rail.moved.before": "{0} → {1} 앞으로",

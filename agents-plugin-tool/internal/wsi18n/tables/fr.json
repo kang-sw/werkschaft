@@ -3082,6 +3082,7 @@
   "js.rail.menu.nounder": "Aucune session sous laquelle la placer",
   "js.rail.menu.openfolder": "Ouvrir dans le gestionnaire de fichiers",
   "js.rail.menu.promote_squad_leader": "Promouvoir chef d'escouade",
+  "js.rail.menu.squad_leader": "Chef d'escouade",
   "js.rail.menu.under": "Placer sous une autre session",
   "js.rail.moved.after": "{0} → après {1}",
   "js.rail.moved.before": "{0} → avant {1}",

@@ -71,8 +71,11 @@ func TestRailSquadLeaderMarkup(t *testing.T) {
 				if strings.Contains(raw, `data-stored-child="1"`) != wantStoredChild {
 					t.Fatalf("data-stored-child mismatch (want %v):\n%s", wantStoredChild, raw)
 				}
-				if strings.Contains(raw, `class="sqb"`) != state.leader {
-					t.Fatalf("Squad Leader badge visibility mismatch (want %v):\n%s", state.leader, raw)
+				if strings.Contains(raw, `class="sqb"`) {
+					t.Fatalf("obsolete .sqb markup still rendered:\n%s", raw)
+				}
+				if strings.Contains(raw, `class="sq-ov"`) != state.leader {
+					t.Fatalf("Squad Leader overlay visibility mismatch (want %v):\n%s", state.leader, raw)
 				}
 				if state.leader {
 					wantAria := `aria-label="` + html.EscapeString(wsi18n.T(lang.Code, "rail.squad.leader")) + `"`
@@ -148,8 +151,11 @@ func TestRailSquadLeaderTemplateScenarios(t *testing.T) {
 				eligible = append(eligible, id)
 			}
 		}
-		if n := strings.Count(raw, `class="sqb"`); n != len(leaders) {
-			t.Fatalf(".sqb count = %d, data-squad-leader count = %d\n%s", n, len(leaders), raw)
+		if n := strings.Count(raw, `class="sqb"`); n != 0 {
+			t.Fatalf("obsolete .sqb count = %d, want 0\n%s", n, raw)
+		}
+		if n := strings.Count(raw, `class="sq-ov"`); n != len(leaders) {
+			t.Fatalf(".sq-ov count = %d, data-squad-leader count = %d\n%s", n, len(leaders), raw)
 		}
 		for _, stale := range []string{`class="star"`, `class="hstar"`, `data-star=`, `data-star-was=`} {
 			if strings.Contains(raw, stale) {

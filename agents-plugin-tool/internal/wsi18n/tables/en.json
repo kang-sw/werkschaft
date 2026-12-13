@@ -3082,6 +3082,7 @@
   "js.rail.menu.nounder": "No session to move under",
   "js.rail.menu.openfolder": "Open in file manager",
   "js.rail.menu.promote_squad_leader": "Promote to Squad Leader",
+  "js.rail.menu.squad_leader": "Squad Leader",
   "js.rail.menu.under": "Move under",
   "js.rail.moved.after": "{0} → after {1}",
   "js.rail.moved.before": "{0} → before {1}",
