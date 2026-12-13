@@ -156,6 +156,13 @@ owner disposal as applicable. Never silently destroy active edits, IME,
 selection, or asks. When protected residency fills the ceiling, pause automatic
 expansion of new optional content and expose a manual load affordance.
 
+**No O(N) threshold sweeps (owner `(3791)=a`):** Never check a residency,
+list, or state ceiling (`count > cap`) by walking, re-measuring, or re-sorting
+all N items or nodes on every frame, SSE event, or mutation. Maintain O(1)
+counters, dirty keys, or bounded queues, perform bounded eviction only when
+crossing a threshold, and keep paginated/Load More history updates append-only
+with keyed patching (no O(N) full-list re-render).
+
 ## 5. Visibility, Activity Lifecycle & Opt-In Cosmetic Policy
 
 **Hidden/closed/off-screen zero-work invariant:** Hidden documents, closed
