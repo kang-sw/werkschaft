@@ -38,7 +38,7 @@ func retirementFixture(t *testing.T, kind string, exit func(wsholder.Descriptor,
 
 func expectedHash(t *testing.T, h *Hub, kind, hash string) {
 	t.Helper()
-	manager, err := core.NewManager(core.EnsureOptions{Kind: kind, Executable: core.ExecutableIdentity{Path: os.Args[0], Hash: hash}})
+	manager, err := core.NewManager(replacementManagerOptions(t, kind, hash))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,5 +417,19 @@ func TestOtherHashDelayedSocketCloseHasNoGhost(t *testing.T) {
 			}
 			release()
 		})
+	}
+}
+
+// Each replacement gets a private discovery directory, even when TestMain is bypassed.
+func replacementManagerOptions(t *testing.T, kind, hash string) core.EnsureOptions {
+	t.Helper()
+	return core.EnsureOptions{Kind: kind, CacheDir: t.TempDir(), Executable: core.ExecutableIdentity{Path: os.Args[0], Hash: hash}}
+}
+
+func TestReplacementManagerCacheIsolation(t *testing.T) {
+	a := replacementManagerOptions(t, "core", strings.Repeat("a", 64))
+	b := replacementManagerOptions(t, "pty", strings.Repeat("b", 64))
+	if a.CacheDir == "" || b.CacheDir == "" || a.CacheDir == b.CacheDir || !filepath.IsAbs(a.CacheDir) || !filepath.IsAbs(b.CacheDir) {
+		t.Fatalf("replacement caches are not isolated: %q, %q", a.CacheDir, b.CacheDir)
 	}
 }
