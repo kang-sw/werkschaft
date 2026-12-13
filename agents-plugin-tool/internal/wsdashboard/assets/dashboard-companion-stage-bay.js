@@ -183,6 +183,7 @@
         syncBayResources();
       },
       onSuspend() {
+        sizing.suspend();
         cancelGripFrame();
         clearNear();
         syncBayResources();

@@ -347,7 +347,6 @@
       S.characterHidden = !!hidden;
       try { localStorage.setItem("ws.companion.characterHidden", hidden ? "1" : "0"); } catch (_) { /* storage unavailable */ }
       restore.hidden = !hidden;
-      signals.clearDialogue();
       S.alertCtrl?.hide?.();
       if (hidden) {
         if (S.frame) cancelAnimationFrame(S.frame);
@@ -448,7 +447,7 @@
       slowPhase("rail.sync", started);
     }
     function scheduleRailSync() {
-      if (doc.hidden || cancel.signal.aborted) return;
+      if (doc.hidden || cancel.signal.aborted || (stageLease && !stageLease.isActive())) return;
       if (!railSyncFrame && window.wsWritePhase) railSyncFrame = window.wsWritePhase(flushRailSync, { owner: "companion-stage", key: "rail-sync" });
       else if (!window.wsWritePhase) flushRailSync();
       accountFrames();
@@ -459,8 +458,11 @@
       scrollOff?.(); scrollOff = null;
       scrollList?.removeEventListener("scroll", onRailScroll);
       scrollList = next;
-      scrollTop = next?.scrollTop ?? 0;
+      scrollTop = 0;
       resetScrollMotion();
+      if (next && window.wsReadPhase) window.wsReadPhase(() => {
+        if (scrollList === next && !doc.hidden) scrollTop = next.scrollTop;
+      }, { owner: "companion-stage", key: "scroll-motion" });
       if (next && stageLease) scrollOff = stageLease.addListener(next, "scroll", onRailScroll, { passive: true });
       else next?.addEventListener("scroll", onRailScroll, { passive: true });
     }
@@ -506,16 +508,25 @@
         S.frame = S.idleTimer = 0;
         railSyncFrame?.cancel?.(); railSyncFrame = null;
         bindScrollMotion(null);
+        signals.setActive(false);
+        S.quipCtrl?.setActive(false);
+        S.alertCtrl?.setActive(false);
         layoutCtrl.setActive(false);
         S.last = 0; S.lastVrmRenderAt = -Infinity;
         S.rig?.pause?.();
         stageLease.setResources({ raf: 0, timers: 0 });
       },
-      onActive() {
+      onActive({ suspendedMs }) {
+        // Speech uses simulation dt; its visible bubble deadline must pause too.
+        if (S.quipUntil) S.quipUntil += suspendedMs;
         S.last = 0; S.lastVrmRenderAt = -Infinity;
         bindScrollMotion(rail?.querySelector("#rlist") || null);
+        signals.setActive(true);
+        S.quipCtrl?.setActive(true);
+        S.alertCtrl?.setActive(true);
         layoutCtrl.setActive(true);
         S.rig?.resume?.();
+        if (railBindDirty || railWindowDirty) scheduleRailSync();
         schedule();
       }
     });
@@ -523,7 +534,7 @@
     S.syncActivity = () => stageLease?.sync();
     S.accountFrames = accountFrames;
     function accountFrames() {
-      stageLease?.setResources({ raf: (S.frame ? 1 : 0) + (S.layoutScheduled ? 1 : 0) + (railSyncFrame ? 1 : 0), timers: S.idleTimer ? 1 : 0 });
+      stageLease?.setResources({ raf: (S.frame ? 1 : 0) + (S.layoutScheduled ? 1 : 0) + (railSyncFrame ? 1 : 0), timers: (S.idleTimer ? 1 : 0) + S.knockTimers.size });
     }
 
     function clearStage() {
@@ -580,6 +591,7 @@
       // the body gone the entry takes the slot (or floats) now.
       S.entry?.refresh?.();
       reportFocus();
+      S.syncActivity?.();
     }
 
     const loader = C.packLoader(pack => {
@@ -640,7 +652,6 @@
       S.model = pack;
       S.rig = next;
       resetScrollMotion();
-      bindScrollMotion(rail?.querySelector("#rlist") || null);
       signals.replayPhoneToRig();
       S.runner = C.scenarioRunner(pack.manifest.scenarios);
       C.stateMachine?.attach(S, pack);
@@ -660,6 +671,7 @@
       S.lastVrmVh = 0;
       S.lastVrmAnchorLeft = NaN;
       S.lastVrmAnchorTop = NaN;
+      S.syncActivity?.();
       layoutCtrl.clearRailDock();
       layoutCtrl.layout();
       const sr = S.home.rail ? { left: S.home.x - S.size / 2, top: S.home.y - S.vrmHeight, width: S.size, height: S.vrmHeight } : null;
@@ -751,7 +763,7 @@
       if (S.dirty) { layoutCtrl.layout(); schedule(); return; }
       phaseAt = slowPhase("animate.layout", phaseAt);
       if (S.characterHidden || !S.vrmRailVisible) {
-        signals.clearDialogue();
+        S.syncActivity?.();
         return;
       }
       if (S.quipUntil && stamp >= S.quipUntil) signals.clearDialogue();
@@ -882,7 +894,11 @@
         scheduleRailSync();
       },
       railRowsChanged() { railWindowDirty = true; scheduleRailSync(); },
-      railScrollRestored(list) { if (scrollList === list) scrollTop = list.scrollTop; },
+      railScrollRestored(list) {
+        if (scrollList === list && stageLease?.isActive()) window.wsReadPhase(() => {
+          if (scrollList === list) scrollTop = list.scrollTop;
+        }, { owner: "companion-stage", key: "scroll-motion" });
+      },
       reset: signals.reset,
       context: signals.context,
       receiveSignal: signals.receiveSignal,

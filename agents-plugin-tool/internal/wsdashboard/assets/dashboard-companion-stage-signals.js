@@ -321,11 +321,13 @@
       S.knockFxLayer.append(...(r2 ? [r1, r2, word] : [r1, word]));
       const tid = setTimeout(() => {
         S.knockTimers.delete(tid);
+        S.accountFrames?.();
         r1.remove?.();
         r2?.remove?.();
         word.remove?.();
       }, 840);
       S.knockTimers.add(tid);
+      S.accountFrames?.();
     }
 
     // syncUnread shows one count on the laptop-side pop (docked body) and the
@@ -400,16 +402,18 @@
     // the pop re-showing after a hide (roam, a resize) does not pulse again.
     function unreadArrive() {
       const pop = S.unreadPop;
-      if (!pop) return;
+      if (!pop || S.doc.hidden || S.characterHidden || (S.stageLease && !S.stageLease.isActive())) return;
       scheduleArriveClass(pop, true);
       if (arriveTimer) { clearTimeout(arriveTimer); S.knockTimers.delete(arriveTimer); }
       const tid = setTimeout(() => {
         S.knockTimers.delete(tid);
+        S.accountFrames?.();
         if (arriveTimer === tid) arriveTimer = 0;
         scheduleArriveClass(pop, false);
       }, UNREAD_ARRIVE_MS);
       arriveTimer = tid;
       S.knockTimers.add(tid);
+      S.accountFrames?.();
     }
 
     function readingNow() {
@@ -912,6 +916,22 @@
     }
 
     return {
+      setActive(active) {
+        railReadJob?.cancel?.(); railReadJob = null; railReadId = "";
+        fxReadJob?.cancel?.(); fxReadJob = null;
+        arriveWriteJob?.cancel?.(); arriveWriteJob = null;
+        S.markedRid = undefined;
+        if (!active) {
+          for (const id of S.knockTimers) clearTimeout(id);
+          S.knockTimers.clear(); arriveTimer = 0;
+          S.knockFxLayer?.replaceChildren();
+          S.unreadPop?.classList.remove("is-arriving");
+          S.accountFrames?.();
+        } else {
+          // Geometry may have changed while observers were detached.
+          railRectCache.clear(); S.lastCount = null;
+        }
+      },
       setMood,
       replayPhoneToRig,
       knockBody,

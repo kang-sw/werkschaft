@@ -66,8 +66,16 @@
     // Last written placement; reset whenever a fresh element is created.
     const last = { left: NaN, top: NaN, tailX: NaN, placement: "" };
 
+    let measureLease = null;
+
+    function cancelMeasure() {
+      measureJob?.cancel?.(); measureJob = null;
+      measureLease?.setResources({ raf: 0 });
+    }
+
     function runMeasure() {
       measureJob = null;
+      measureLease?.setResources({ raf: 0 });
       if (!el || el.hidden) return;
       if (sizeDirty || !width) {
         width = el.offsetWidth || DEFAULT_WIDTH;
@@ -81,12 +89,14 @@
     }
 
     function scheduleMeasure() {
+      if (doc?.hidden || (measureLease && !measureLease.isActive())) return;
       if (typeof window.wsReadPhase !== "function") {
         runMeasure();
         return;
       }
       if (measureJob) return;
       measureJob = window.wsReadPhase(runMeasure, { owner: "companion-quip", key: "measure" });
+      measureLease?.setResources({ raf: measureJob?.queued ? 1 : 0 });
     }
 
     function ensureElement() {
@@ -134,8 +144,7 @@
     function hide() {
       const visible = !!el && !el.hidden;
       currentText = "";
-      measureJob?.cancel?.();
-      measureJob = null;
+      cancelMeasure();
       if (!el) return;
       el.dataset.open = "0";
       el.hidden = true;
@@ -238,9 +247,9 @@
     }
 
     function dispose() {
+      measureLease?.dispose();
       currentText = "";
-      measureJob?.cancel?.();
-      measureJob = null;
+      cancelMeasure();
       width = 0;
       height = DEFAULT_HEIGHT;
       sizeDirty = false;
@@ -253,7 +262,20 @@
       }
     }
 
+    measureLease = window.wsActivityLease?.register({
+      owner: "companion-quip", surface: "bubble-geometry",
+      releaseCondition: "document or character hidden, rail inactive, or disposed",
+      active: true, deferSync: true,
+      onSuspend: cancelMeasure,
+      onActive() {
+        sizeDirty = true;
+        if (el && !el.hidden) scheduleMeasure();
+      }
+    }) || null;
+    measureLease?.sync();
+
     return {
+      setActive(active) { measureLease?.setActive(active); if (!active) cancelMeasure(); },
       set,
       hide,
       position,

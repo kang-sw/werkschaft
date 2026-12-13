@@ -8,6 +8,8 @@ const vm = require("node:vm");
 const assetsDir = path.join(__dirname, "..", "assets");
 const whiteboardAssetsDir = path.join(__dirname, "..", "..", "wswhiteboard", "assets");
 const readAsset = (dir, name) => fs.readFileSync(path.join(dir, name), "utf8");
+const { loadCompanion } = require("./companion-vrm-test-support.cjs");
+const { fakeDoc, railFixture, mediaFixture } = require("./companion-fake-dom.cjs");
 
 function makeTrackedEl(tag, doc, counts, extra = {}) {
   const classes = new Set();
@@ -53,6 +55,7 @@ function makeTrackedEl(tag, doc, counts, extra = {}) {
     getAttribute(k) { return this.attrs[k] ?? null; },
     append(...items) { children.push(...items); items.forEach(i => { if (i && typeof i === "object") i.parentElement = el; }); },
     appendChild(item) { this.append(item); return item; },
+    insertBefore(item) { this.append(item); return item; },
     replaceChildren(...items) { children.length = 0; this.append(...items); },
     addEventListener() {},
     remove() { this.removed = true; },
@@ -123,16 +126,13 @@ function makePhasedHarness(options = {}) {
     performance: { now: () => 1000 },
     requestAnimationFrame: raf,
     cancelAnimationFrame: caf,
-    setTimeout(fn) {
-      try { fn(); } catch (err) { asyncErrors.push(err); }
-      return 0;
-    },
+    setTimeout() { return ++seq; },
     clearTimeout() {}
   });
   win.window = win;
 
   vm.runInContext(readAsset(whiteboardAssetsDir, "layout-phase.js"), context);
-  for (const name of ["builtins", "scenarios", "quip", "alert", "stage-signals"]) {
+  for (const name of ["state-machine-input", "builtins", "scenes", "packs", "compositor", "scenarios", "quip", "alert", "stage-signals"]) {
     vm.runInContext(readAsset(assetsDir, `dashboard-companion-${name}.js`), context);
   }
 
@@ -149,7 +149,7 @@ function makePhasedHarness(options = {}) {
   }
 
   function assertNoViolations() {
-    assert.deepEqual(win.wsLayoutScheduler.violations, []);
+    assert.equal(win.wsLayoutScheduler.violations.length, 0);
     assert.deepEqual(asyncErrors, []);
   }
 
@@ -188,11 +188,15 @@ test("stage signals refresh rail landmark rects via wsReadPhase and perform zero
     node,
     menu,
     unreadBadge,
+    character: makeTrackedEl("button", h.doc, h.counts),
+    unreadPopNum: makeTrackedEl("span", h.doc, h.counts),
+    unreadPopTip: makeTrackedEl("span", h.doc, h.counts),
     unreadPop,
     cancel: new AbortController(),
     vw: 1280,
     vh: 800,
     now: 1000,
+    state: { activity: "idle", routeKind: "session" },
     size: 160,
     vrmHeight: 200,
     activeRid: "r-active",
@@ -234,7 +238,7 @@ test("stage signals refresh rail landmark rects via wsReadPhase and perform zero
 
   h.step();
   assert.equal(h.counts.rectReads, 1, "wsReadPhase refreshes the rail row rect once");
-  assert.deepEqual(S.railMark, { x: 136, y: 240 });
+  assert.deepEqual({ ...S.railMark }, { x: 136, y: 240 });
 
   // Steady animation frames perform zero layout reads while reusing cached coords.
   h.counts.rectReads = 0;
@@ -251,9 +255,10 @@ test("stage signals refresh rail landmark rects via wsReadPhase and perform zero
   assert.equal(h.frames.size, 1);
   h.step();
   assert.equal(h.counts.rectReads, 1);
-  assert.deepEqual(S.railMark, { x: 136, y: 310 });
+  assert.deepEqual({ ...S.railMark }, { x: 136, y: 310 });
 
   // Reset clears the cache cleanly.
+  h.counts.rectReads = 0;
   signals.reset("r-next", false);
   signals.look(0.6, 16, null);
   assert.equal(h.counts.rectReads, 0, "look after reset schedules read without sync measurement");
@@ -277,6 +282,9 @@ test("stage effects measure decoration via wsReadPhase after count changes with 
     node,
     menu,
     unreadBadge,
+    character: makeTrackedEl("button", h.doc, h.counts),
+    unreadPopNum: makeTrackedEl("span", h.doc, h.counts),
+    unreadPopTip: makeTrackedEl("span", h.doc, h.counts),
     unreadPop,
     cancel: new AbortController(),
     vw: 1280,
@@ -343,9 +351,13 @@ test("unreadArrive restarts is-arriving across write phases without synchronous 
     node,
     menu,
     unreadBadge,
+    character: makeTrackedEl("button", h.doc, h.counts),
+    unreadPopNum: makeTrackedEl("span", h.doc, h.counts),
+    unreadPopTip: makeTrackedEl("span", h.doc, h.counts),
     unreadPop,
     cancel: new AbortController(),
     unreadCount: 0,
+    knockTimers: new Set(),
     unreadLabel: ""
   };
 
@@ -360,16 +372,20 @@ test("unreadArrive restarts is-arriving across write phases without synchronous 
   });
 
   // First arrival (0 -> 1): schedules write phase to add is-arriving, zero offset reads.
-  signals.syncUnread(1, "1 unread");
+  signals.syncUnread(); // Establish the opening baseline before a later arrival.
+  S.brainUnread = { unread: 1 };
+  signals.syncUnread();
   assert.equal(h.counts.offsetReads, 0, "initial unreadArrive triggers zero layout reads");
-  assert.equal(popover.dataset.unread, "1");
+  assert.equal(S.character.dataset.unread, "1");
+  assert.equal(S.unreadPopNum.textContent, "1");
   h.step();
   assert.equal(unreadPop.classList.contains("is-arriving"), true, "frame 1 write phase applies is-arriving");
 
   // Active restart (1 -> 2): removes class in frame N write phase, re-adds in frame N+1 write phase.
-  signals.syncUnread(2, "2 unread");
+  S.brainUnread = { unread: 2 };
+  signals.syncUnread();
   assert.equal(h.counts.offsetReads, 0, "restart unreadArrive avoids void offsetWidth flush");
-  assert.equal(popover.dataset.unread, "2");
+  assert.equal(S.unreadPopNum.textContent, "2");
   h.step();
   assert.equal(unreadPop.classList.contains("is-arriving"), false, "frame N write phase strips is-arriving");
   assert.equal(h.frames.size, 1, "frame N+1 write phase is queued to re-apply is-arriving");
@@ -446,7 +462,7 @@ test("quip controller measures bubble size and shell-bottom via wsReadPhase with
 test("alert pill measures size and shell-bottom via wsReadPhase with zero steady reads", () => {
   const h = makePhasedHarness({ shellBottomHeight: 30 });
   const parent = makeTrackedEl("div", h.doc, h.counts);
-  const alert = h.C.alert.create(parent, h.doc);
+  const alert = h.C.alertSource.create(parent, h.doc);
 
   assert.equal(alert.show({ rid: "s-1", title: "Worker session", reason: "approval" }), true);
   assert.equal(h.counts.offsetReads, 0, "show() performs zero synchronous offset reads");
@@ -500,4 +516,244 @@ test("alert pill measures size and shell-bottom via wsReadPhase with zero steady
   assert.equal(h.counts.offsetReads, 0);
   assert.equal(h.counts.bottomReads, 0);
   h.assertNoViolations();
+});
+
+// Run the actual stage, layout, signals, scheduler and lease registry. Only the
+// pack transport, quick menu and GPU rig are doubles; all clocks are simulated.
+function stageHarness() {
+  let now = 1000, seq = 0, contextLost = false, railShown = true;
+  const frames = new Map(), timers = new Map(), errors = [], reads = [], renders = [];
+  const observers = [];
+  const doc = fakeDoc(), media = mediaFixture({ wide: true });
+  const { rail, slot } = railFixture(doc);
+  const list = doc.createElement("div"); list.id = "rlist"; rail.append(list);
+  const win = {
+    document: doc, innerWidth: 1680, innerHeight: 960, devicePixelRatio: 1,
+    performance: { now: () => now }, localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    matchMedia: media.matchMedia, addEventListener() {}, removeEventListener() {},
+    WsShell: { companionContext: () => ({ activity: "idle", routeKind: "session", landmarks: {}, events: [] }) },
+    wsLayoutPhaseAssert: "throw", console: { error: (...args) => errors.push(args) }
+  };
+  const raf = fn => { frames.set(++seq, fn); return seq; };
+  const caf = id => frames.delete(id);
+  const timeout = (fn, ms) => { timers.set(++seq, { fn, at: now + ms }); return seq; };
+  Object.assign(win, { requestAnimationFrame: raf, cancelAnimationFrame: caf, setTimeout: timeout, clearTimeout: id => timers.delete(id) });
+  doc.defaultView = win;
+  class Observer {
+    constructor(fn) { this.fn = fn; this.targets = new Set(); observers.push(this); }
+    observe(target) { this.targets.add(target); }
+    unobserve(target) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); }
+  }
+  const { C, context } = loadCompanion({ window: win, document: doc, localStorage: win.localStorage,
+    performance: win.performance, console: win.console, wsT: k => k,
+    requestAnimationFrame: raf, cancelAnimationFrame: caf,
+    setTimeout: timeout, clearTimeout: win.clearTimeout,
+    MutationObserver: Observer, ResizeObserver: Observer });
+  for (const name of ["layout-phase.js", "activity-lease.js"]) vm.runInContext(readAsset(whiteboardAssetsDir, name), context);
+  vm.runInContext(readAsset(assetsDir, "dashboard-companion-alert.js"), context);
+  const read = name => { reads.push([name, win.wsLayoutScheduler.phase()]); };
+  rail.getBoundingClientRect = () => { read("rail"); return { left: 0, top: 36, bottom: 934, width: 280, height: 898 }; };
+  slot.getBoundingClientRect = () => { read("slot"); return { left: 0, top: 694, bottom: 934, width: 280, height: 240 }; };
+  let top = 0;
+  Object.defineProperty(list, "scrollTop", { get() { read("scrollTop"); return top; }, set(v) { top = v; } });
+  win.getComputedStyle = () => { read("style"); return { visibility: railShown ? "visible" : "hidden", display: "flex" }; };
+  let S, hideCharacter, stops = 0, speaking = false;
+  const rig = {
+    renderer: "vrm", mount() {}, dispose() {}, pause() {}, resume() {},
+    isContextLost: () => contextLost, isSpeaking: () => speaking,
+    startSpeech() { speaking = true; return true; }, stopSpeech() { speaking = false; stops++; },
+    setViewport() {}, setAnchorRect() {},
+    view() { return { pose: "stand", render(_age, _gaze, _unused, extra) { renders.push({ now: S.now, ...extra }); } }; }
+  };
+  let callbacks;
+  C.makeVrmAdapter = (_pack, options) => { callbacks = options; return rig; };
+  const pack = { id: "test", rev: "1", renderer: "vrm", manifest: {} };
+  C.packLoader = activate => {
+    let selected;
+    return { load(id, _state, force) { if (selected === id && !force) return; selected = id; activate(id ? pack : null); }, dispose() {} };
+  };
+  C.quickMenu = (_node, _character, _menu, _options, handlers) => {
+    hideCharacter = handlers.mute;
+    return { close() {}, rebuild() {}, place() {}, measure() {} };
+  };
+  C.focus?.dispose(); C.focus = null;
+  const create = C.stageSignals.create;
+  C.stageSignals.create = (state, deps) => { S = state; return create(state, deps); };
+  const api = C.mount({ level: "avatar", enabled: true, pack: "test", stageScene: "off" });
+  function step(ms = 200) {
+    now += ms;
+    for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.fn(); }
+    const batch = [...frames.values()]; frames.clear();
+    batch.forEach(fn => fn(now));
+    assert.deepEqual(errors, [], "lease and scheduler callbacks must not swallow errors");
+  }
+  function settle() { for (let i = 0; i < 8; i++) step(); }
+  function hidden(value) {
+    doc.hidden = value; doc.visibilityState = value ? "hidden" : "visible";
+    doc.dispatchEvent({ type: "visibilitychange" });
+  }
+  function invalidateRoot() {
+    observers.filter(o => o.targets.has(doc.documentElement)).forEach(o => o.fn([]));
+  }
+  settle(); reads.length = 0;
+  return { api, C, S, doc, win, rail, list, frames, timers, reads, renders, rig, step, settle, hidden, hideCharacter,
+    stops: () => stops, advance(ms) { now += ms; }, snapshot: () => win.wsActivityLease.snapshot(),
+    loseContext(value) { contextLost = value; callbacks[value ? "onContextLost" : "onContextRestored"](); },
+    showRail(value) { railShown = value; invalidateRoot(); settle(); },
+    resize() { observers.filter(o => o.targets.has(rail)).forEach(o => o.fn([])); }
+  };
+}
+
+test("visible opted-in VRM animates at idle and during rail scrolling with no steady geometry reads", () => {
+  const h = stageHarness();
+  h.advance(90001); h.step(); h.step();
+  assert.equal(h.S.vrmIdleMode, true);
+  const rendered = h.renders.length;
+  for (let i = 0; i < 10; i++) h.step();
+  assert.ok(h.renders.length > rendered, "idle breathing keeps rendering");
+  assert.ok(h.frames.size + h.timers.size > 0, "idle remains scheduled");
+  assert.equal(h.reads.length, 0, "steady idle ticks read no layout geometry");
+  for (let i = 0; i < 5; i++) {
+    h.list.scrollTop += 40;
+    h.reads.length = 0;
+    h.list.dispatchEvent({ type: "scroll", target: h.list });
+    assert.equal(h.reads.length, 0, "scroll listener records intent without measuring");
+    h.step();
+    assert.deepEqual(h.reads.map(r => r[1]), ["read"], "scrollTop sampling runs in wsReadPhase");
+  }
+  assert.equal(h.S.vrmIdleMode, false);
+  assert.ok(h.frames.size + h.timers.size > 0, "scrolling keeps VRM scheduled");
+  h.reads.length = 0; h.step(); h.step();
+  assert.equal(h.reads.length, 0, "steady active frames use cached character/container geometry");
+  h.resize();
+  assert.equal(h.reads.length, 0, "observer only marks geometry dirty");
+  h.step();
+  assert.ok(h.reads.length > 0);
+  assert.ok(h.reads.every(r => r[1] === "read"));
+  h.api.dispose();
+});
+
+for (const reason of ["document", "character", "rail", "context", "opt-out", "dispose"]) {
+  test(`${reason} cancels stage producers and wake remeasures once with bounded dt`, () => {
+    const h = stageHarness();
+    if (reason === "document") h.hidden(true);
+    if (reason === "character") h.hideCharacter();
+    if (reason === "rail") h.showRail(false);
+    if (reason === "context") h.loseContext(true);
+    if (reason === "opt-out") h.api.apply({ level: "off", enabled: false, pack: "", stageScene: "off" });
+    if (reason === "dispose") h.api.dispose();
+    assert.equal(h.frames.size, 0, "no actual queued frames");
+    assert.equal(h.timers.size, 0, "no actual timers");
+    assert.equal(h.snapshot().totals.raf, 0);
+    assert.equal(h.snapshot().totals.timers, 0);
+    if (reason === "document") {
+      assert.equal(h.snapshot().totals.observers, 0);
+      assert.equal(h.snapshot().totals.listeners, 0);
+    }
+    h.reads.length = 0;
+    h.list.dispatchEvent({ type: "scroll", target: h.list }); h.step(300000);
+    assert.equal(h.reads.length, 0, "suspended producers cannot measure");
+    const priorNow = h.S.now;
+    if (reason === "document") h.hidden(false);
+    if (reason === "character") h.api.showCharacter();
+    if (reason === "rail") h.showRail(true);
+    if (reason === "context") h.loseContext(false);
+    if (reason === "opt-out") h.api.apply({ level: "avatar", enabled: true, pack: "test", stageScene: "off" });
+    if (reason !== "dispose") {
+      h.settle();
+      assert.ok(h.S.now > priorNow, "wake resumes simulation");
+      assert.ok(h.S.now - priorNow <= 8 * 200, "hidden wall time never becomes catch-up dt");
+      assert.equal(h.reads.filter(r => r[0] === "rail").length, 1, "wake refreshes container geometry once");
+      assert.ok(h.reads.every(r => r[1] === "read"), "all wake reads use wsReadPhase");
+    }
+    h.api.dispose();
+  });
+}
+
+for (const gate of ["document", "character", "rail"]) {
+  test(`speech survives ${gate} suspension while hidden commands keep their visibility gates`, () => {
+    const h = stageHarness();
+    const speech = "Keep this speech across suspension. ".repeat(3).trim();
+    assert.equal(h.api.command({ sessionId: "*", quip: speech, ttl_ms: 30000 }), true);
+    h.step(16);
+    const beforeDeadline = h.S.quipUntil, stops = h.stops();
+    if (gate === "document") h.hidden(true);
+    if (gate === "character") h.hideCharacter();
+    if (gate === "rail") h.showRail(false);
+    assert.equal(h.api.command({ sessionId: "*", quip: "Hidden speech", pop: { id: "sweat", at: "side" } }), false);
+    assert.equal(h.frames.size + h.timers.size, 0);
+    h.step(300000);
+    assert.equal(h.stops(), stops, "suspension cannot clear active speech");
+    assert.equal(h.S.pendingQuip || h.S.quipCtrl.element()?.textContent, speech);
+    if (gate === "document") h.hidden(false);
+    if (gate === "character") h.api.showCharacter();
+    if (gate === "rail") h.showRail(true);
+    h.settle();
+    assert.ok(h.S.quipUntil > beforeDeadline + 290000, "bubble lifetime pauses with the speech driver");
+    assert.equal(h.S.pendingQuip || h.S.quipCtrl.element()?.textContent, speech);
+    assert.equal(h.stops(), stops);
+    h.api.dispose();
+  });
+}
+
+test("hidden semantic asks, errors, unread and session changes survive with no visual producers", () => {
+  const h = stageHarness(), fired = [];
+  h.hidden(true);
+  h.api.reset("new-session", true);
+  const fire = h.S.runner.fire;
+  h.S.runner.fire = (...args) => { fired.push(args[0]); return fire(...args); };
+  for (const kind of ["ask.open", "session.error"]) {
+    h.api.receiveSignal({ kind, rid: "new-session", token: kind, source: "rail", reason: "approval" });
+  }
+  h.api.context({ activity: "permission", routeKind: "session", sessionId: "new-session", landmarks: {}, events: [] }, { left: 0, top: 0 });
+  h.api.brainUnread({ epoch: 1, seq: 1, replyId: "new-session", unread: 3 });
+  assert.ok(fired.includes("ask.open")); assert.ok(fired.includes("session.error"));
+  assert.equal(h.S.activeRid, "new-session");
+  assert.equal(h.S.state.activity, "permission");
+  assert.equal(h.S.unreadCount, 3);
+  assert.equal(h.S.alertCtrl.isVisible(), false, "hidden asks retain semantic state without a stale pill");
+  assert.equal(h.frames.size + h.timers.size, 0);
+  assert.equal(h.snapshot().totals.raf + h.snapshot().totals.timers, 0);
+  h.hidden(false); h.settle();
+  assert.equal(h.S.activeRid, "new-session");
+  assert.equal(h.S.state.activity, "permission");
+  assert.equal(h.S.unreadCount, 3);
+  assert.ok(h.renders.length > 0);
+  h.api.dispose();
+});
+
+test("stage dt retains the active 50ms and idle 200ms clamps", () => {
+  const h = stageHarness();
+  let before = h.S.now;
+  h.step(1000);
+  assert.equal(h.S.now - before, 50);
+  h.advance(90001); before = h.S.now; h.step(1000);
+  assert.equal(h.S.vrmIdleMode, true);
+  assert.equal(h.S.now - before, 200);
+  h.hidden(true); h.step(300000); before = h.S.now;
+  h.hidden(false);
+  for (let i = 0; i < 4 && h.S.now === before; i++) h.step(16);
+  assert.equal(h.S.now - before, 16, "first wake frame resets its clock");
+  h.api.dispose();
+});
+
+test("reloading an active pack retains the layout job that reactivates its replacement", () => {
+  const h = stageHarness(), renders = h.renders.length;
+  h.api.packsChanged(); h.settle();
+  assert.equal(h.S.vrmRailVisible, true);
+  assert.ok(h.renders.length > renders);
+  assert.ok(h.snapshot().owners["companion-stage"].activeLeases > 0);
+  h.api.dispose();
+});
+
+test("suspending a stage during a resize cancels its pending drag frame", () => {
+  const h = stageHarness();
+  const event = type => ({ type, button: 0, pointerId: 1, clientX: 20, clientY: type === "pointerdown" ? 800 : 760, preventDefault() {} });
+  h.S.grip.dispatchEvent(event("pointerdown"));
+  h.S.grip.dispatchEvent(event("pointermove"));
+  h.hidden(true);
+  assert.equal(h.frames.size + h.timers.size, 0);
+  assert.equal(h.snapshot().totals.raf + h.snapshot().totals.timers, 0);
+  h.api.dispose();
 });

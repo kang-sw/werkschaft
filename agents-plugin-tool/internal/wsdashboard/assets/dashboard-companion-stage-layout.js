@@ -244,7 +244,6 @@
       syncLaptopHit();
       controls.close();
       if (S.decoration) S.decoration.hidden = true;
-      deps.signals.clearDialogue();
       S.alertCtrl?.hide?.();
       if (S.frame) { cancelAnimationFrame(S.frame); S.frame = 0; }
       if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
@@ -316,7 +315,10 @@
       if (!measuredSlot && window.wsReadPhase) {
         window.wsReadPhase(() => {
           const verified = slotEl.getBoundingClientRect();
-          if (verified.width > 0) window.wsWritePhase(invalidated, { owner: "companion-stage", key: "verify-slot-apply" });
+          if (verified.width > 0) {
+            layoutSnapshot.slotRect = verified;
+            window.wsWritePhase(flushLayout, { owner: "companion-stage", key: "verify-slot-apply" });
+          }
         }, { owner: "companion-stage", key: "verify-slot" });
       }
       const slotRect = measuredSlot?.width > 0 && measuredSlot?.height > 0 ? measuredSlot : { left: railRect.left, bottom: railRect.bottom, width: railRect.width, height: targetH };
@@ -421,7 +423,10 @@
       if (!measuredSlot && window.wsReadPhase) {
         window.wsReadPhase(() => {
           const verified = slotEl.getBoundingClientRect();
-          if (verified.width > 0) window.wsWritePhase(invalidated, { owner: "companion-stage", key: "verify-slot-apply" });
+          if (verified.width > 0) {
+            layoutSnapshot.slotRect = verified;
+            window.wsWritePhase(flushLayout, { owner: "companion-stage", key: "verify-slot-apply" });
+          }
         }, { owner: "companion-stage", key: "verify-slot" });
       }
       const slotRect = measuredSlot?.width > 0 && measuredSlot?.height > 0 ? measuredSlot : { left: railRect.left, bottom: railRect.bottom, width: railRect.width, height: targetH };
@@ -510,8 +515,9 @@
       S.layoutScheduled = false; S.accountFrames?.();
       if (S.cancel.signal.aborted || S.doc.hidden) return;
       const started = performance.now();
-      applyLayout();
-      S.syncActivity?.();
+      S.layoutApplying = true;
+      try { applyLayout(); S.syncActivity?.(); }
+      finally { S.layoutApplying = false; }
       const elapsed = performance.now() - started;
       if (elapsed > 16 && typeof WsJank !== "undefined" && WsJank) WsJank.stage?.("companion", "layout.flush", started, elapsed);
       deps.schedule();
@@ -880,11 +886,16 @@
         framePointerOff?.(); framePointerOff = null;
         S.frameInput?.abort(); S.frameInput = null;
         if (!active) {
+          vrmSizing?.suspend();
           window.wsLayoutScheduler?.cancelOwner("companion-stage");
           layoutFrame?.cancel?.(); layoutFrame = null;
           S.layoutScheduled = false; S.accountFrames?.();
           railResize?.disconnect(); railChanges?.disconnect(); observed = [];
-        } else { observeRailLayout(); captureCursor(); invalidated(); }
+        } else {
+          observeRailLayout(); captureCursor();
+          // A rail/pack wake can happen inside the layout pass that revealed it.
+          if (!S.layoutApplying) { S.dirty = true; layout(); }
+        }
       },
       placeMenu,
       setOverlayVisible,
