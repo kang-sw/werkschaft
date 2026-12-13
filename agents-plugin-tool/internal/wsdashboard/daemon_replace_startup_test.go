@@ -109,9 +109,10 @@ func TestDaemonCloseRunsIndependentTeardownInParallelBeforeUnlock(t *testing.T) 
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
 	creds := &slowCredStore{beforeClose: func() { close(credsEntered); <-release }}
+	var log syncBuffer
 	var beforeUnlockDone atomic.Bool
 	d, err := StartDaemon(DaemonOptions{
-		Dir: dir, Port: 0, Version: "1.0.0", credentialSource: creds,
+		Dir: dir, Port: 0, Version: "1.0.0", Log: &log, credentialSource: creds,
 		BeforeUnlock: func() { close(unlockEntered); <-release; beforeUnlockDone.Store(true) },
 	})
 	if err != nil {
@@ -126,6 +127,18 @@ func TestDaemonCloseRunsIndependentTeardownInParallelBeforeUnlock(t *testing.T) 
 	wstestutil.WaitSignal(t, "Close completed", done)
 	if !creds.closed.Load() || !beforeUnlockDone.Load() {
 		t.Fatalf("teardown incomplete: creds=%v BeforeUnlock=%v", creds.closed.Load(), beforeUnlockDone.Load())
+	}
+	var shutdown string
+	for _, line := range strings.Split(log.String(), "\n") {
+		if strings.HasPrefix(line, "dashboard: shutdown ") {
+			shutdown = line
+			break
+		}
+	}
+	for _, field := range []string{"teardown_agents_holders_ms=", "dev_assets_ms=", "web_ms=", "foreign_schedule_ms=", "agents_ms=", "holders_ms="} {
+		if !strings.Contains(shutdown, field) {
+			t.Errorf("shutdown summary %q lacks %s", shutdown, field)
+		}
 	}
 }
 
