@@ -76,6 +76,26 @@ func runTestMain(m *testing.M) int {
 	}
 	defer os.RemoveAll(configHome)
 	_ = os.Setenv("WS_CONFIG_HOME", configHome)
+	gitConfigDir, err := os.MkdirTemp("", "ws-mcp-test-gitconfig-")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "TestMain: create temp gitconfig dir: %v\n", err)
+		return 1
+	}
+	defer os.RemoveAll(gitConfigDir)
+	gitConfigContent := ""
+	if out, err := exec.Command("git", "config", "--global", "--get", "init.defaultBranch").Output(); err == nil {
+		if branch := strings.TrimSpace(string(out)); branch != "" && !strings.Contains(branch, "~/") && !strings.ContainsAny(branch, "\r\n") {
+			gitConfigContent = "[init]\n\tdefaultBranch = " + branch + "\n"
+		}
+	}
+	gitConfigPath := filepath.Join(gitConfigDir, "gitconfig")
+	if err := os.WriteFile(gitConfigPath, []byte(gitConfigContent), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "TestMain: write temp gitconfig: %v\n", err)
+		return 1
+	}
+	_ = os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	_ = os.Setenv("GIT_CONFIG_GLOBAL", gitConfigPath)
+	defer cleanupTrackerGitConfig()
 	defer cleanupTestTemplates()
 	defer cleanupSharedExecLockedBin()
 	code := m.Run()
