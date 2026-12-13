@@ -459,7 +459,7 @@ func (d *Daemon) sessionPageSourceModeFor(captured *wsdevassets.Snapshot, assets
 			var regions regionSet
 			var board *boardTopics
 			if err == nil {
-				regions, board, err = renderSessionRegionsWithAssets(a, view, d.entries, timing)
+				regions, board, err = renderSessionRegionsWithAssets(a, view, pages.entryCacheFor(replyID, d.entries), timing)
 			}
 			if err != nil {
 				recordLiveBuildError(snap, err)

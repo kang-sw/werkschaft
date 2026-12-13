@@ -45,6 +45,10 @@ function harness(box) {
     doc: { createElement: () => el() },
     box, merged, nbox: null,
     entriesBox: () => box,
+    queueConvoResidency() {},
+    convoResidencyClear() {},
+    convoEntryHTML: null,
+    convoEntrySpacer: n => n.hasAttribute("data-convo-spacer"),
     entryKeys: b => Object.fromEntries(b.kids.map(c => [c.getAttribute('data-entry'), c])),
     entryRowNode: (html, key) => row(key),
     keyedInputNodes(input) { return ctx.frag(input); },
@@ -189,6 +193,10 @@ function realHarness(box) {
   const ctx = vm.createContext({
     doc: { createElement: tag => new Node(tag) },
     region: () => null, entriesBox: () => box,
+    queueConvoResidency() {},
+    convoResidencyClear() {},
+    convoEntryHTML: null,
+    convoEntrySpacer: n => n.hasAttribute("data-convo-spacer"),
     restoreOpen() {}, fmtTimes() {}, sweepOutImgs() {}, mermaid() {}, math() {}, histReset() {},
     entryRowNode: (html, key) => { const n = parse(html); return n.getAttribute('data-entry') === key ? n : null; },
     // The full path renders the input and parses it back: here the input
@@ -231,42 +239,20 @@ test("underFloor has no turn-summary exemption", () => {
   assert.equal(ctx.underFloor(k(26), footer(k(26)), k(26)), false);
 });
 
-test('entry soft cap reclaims synchronously on user re-pin, then stays bounded', () => {
-  const { createHarness } = require('./convo-scroll-harness.cjs');
+test('entry cap queues rolling work without discarding the history floor; tracker still trims synchronously', () => {
   const box = new Node('div', { class: 'centries' });
   range(0, 160).forEach(key => box.appendChild(parse(plain(key))));
   const ctx = realHarness(box);
-  let resets = 0;
-  ctx.histReset = () => { resets++; };
-  vm.runInContext('var ENTRY_CAP = 150;' + func('evictEntries'), ctx);
-  // Use the actual page wiring, not a test approximation of its callback.
-  const wiring = dashboard.match(/var ConvoScroll = createConvoScroll\((function \(\) \{[\s\S]*?\n  \})\);/);
-  assert.ok(wiring);
-  const reclaim = vm.runInContext('(' + wiring[1] + ')', ctx);
-  const h = createHarness({ rows: 160, onFollow: reclaim });
-  h.entries.height = () => box.children.length * 60;
-  h.wheel(-600); h.frame();
-  assert.equal(h.cs.following(), false);
-  const top = h.top, key = h.viewportKey(), offset = h.topOf(key);
-  const writes = h.L.controllerWrites;
-  const base = rowsInput(range(0, 160), plain);
-  ctx.mergeEntriesRegion({ querySelector: () => null }, rowsInput(range(0, 161), plain), false, base);
-  h.frame();
-  assert.equal(box.children.length, 161);
-  assert.equal(resets, 0);
-  assert.equal(h.top, top);
-  assert.equal(h.topOf(key), offset);
-  assert.equal(h.L.controllerWrites, writes);
-  h.drag(h.max);
-  h.convo.dispatch('scroll');
-  assert.equal(h.cs.following(), true);
-  assert.equal(box.children.length, 150, 'reclaimed before another entry or frame');
-  assert.equal(box.children[0].getAttribute('data-entry'), k(11), 'oldest first');
-  assert.equal(resets, 1);
-  assert.equal(h.gap, 0, 'controller pins against the trimmed height');
-  h.cs.follow();
-  assert.equal(resets, 1, 'already-following is idempotent');
-  ctx.mergeEntriesRegion({ querySelector: () => null }, rowsInput(range(1, 162), plain), true, rowsInput(range(0, 161), plain));
-  assert.equal(box.children.length, 150);
-  assert.equal(resets, 2);
+  let queued = null;
+  ctx.queueConvoResidency = b => { queued = b; };
+  vm.runInContext('var ENTRY_CAP = 150;' + func('trimTrackerEntries') + func('evictEntries'), ctx);
+  assert.equal(ctx.evictEntries(box), false, 'no history reset for scalar spacers');
+  assert.equal(queued, box);
+  assert.equal(box.children.length, 160, 'scheduled transaction owns measurement and eviction');
+  assert.equal(box.children[0].getAttribute('data-entry'), k(0), 'history floor remains addressable');
+  const tracker = new Node('div', { class: 'centries' });
+  range(0, 160).forEach(key => tracker.appendChild(parse(plain(key))));
+  assert.equal(ctx.evictEntries(tracker), true);
+  assert.equal(tracker.children.length, 150);
+  assert.equal(tracker.children[0].getAttribute('data-entry'), k(10));
 });

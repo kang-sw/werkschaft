@@ -189,7 +189,7 @@ func TestCompanionBuiltinsShared(t *testing.T) {
 		t.Fatalf("builtins: %v", builtins)
 	}
 	// Shared lifecycle adapters precede the companion's own assets.
-	wantPrefix := []string{"wb/layout-phase.js", "wb/activity-lease.js", "dashboard-companion-builtins.js"}
+	wantPrefix := []string{"wb/layout-phase.js", "wb/residency-ledger.js", "wb/activity-lease.js", "dashboard-companion-builtins.js"}
 	if len(companionScriptFiles) < len(wantPrefix) || !slices.Equal(companionScriptFiles[:len(wantPrefix)], wantPrefix) {
 		t.Fatalf("the companion bundle does not install lifecycle adapters before the shared builtins: %v", companionScriptFiles)
 	}

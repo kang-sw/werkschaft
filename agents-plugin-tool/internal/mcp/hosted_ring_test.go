@@ -409,3 +409,53 @@ func TestHostedRetainedCompletionsBeforeExternal(t *testing.T) {
 		}
 	}
 }
+
+// The runner already owns admission before its ordering/registration fences.
+// A daemon-internal drain must never call the daemon again for promotion.
+func TestLeadMailboxOrderedDrainUsesDaemonAdmission(t *testing.T) {
+	f := newLiveFixture(t, true)
+	mustSend(t, f.server, 20, f.keyB, wsmailbox.ReplyIDPrefix+f.replyA, "already admitted")
+	mail := NewLeadMailbox(f.stateDir)
+	t.Cleanup(mail.server.Close)
+	var admissions atomic.Int32
+	previous := setLiveSeams(func(seams *liveSeams) {
+		seams.admit = func(context.Context, string, string, ...sessionHotOptions) error {
+			admissions.Add(1)
+			return fmt.Errorf("daemon-internal drain attempted admission")
+		}
+	})
+	t.Cleanup(func() { setLiveSeams(func(seams *liveSeams) { *seams = previous }) })
+	dir := f.sessionDir(f.replyA)
+	releaseOrder := wslive.LockRingOrder(wslive.RingDir(dir))
+	var orderOnce sync.Once
+	unlockOrder := func() { orderOnce.Do(releaseOrder) }
+	t.Cleanup(unlockOrder)
+	releaseRow, err := wsdashboard.LockRegistration(f.stateDir, f.replyA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rowOnce sync.Once
+	unlockRow := func() { rowOnce.Do(releaseRow) }
+	t.Cleanup(unlockRow)
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		unlockRow()
+		unlockOrder()
+		wstestutil.WaitSignal(t, "ordered drain cleanup", done)
+	})
+	go func() {
+		defer close(done)
+		got, err := mail.DrainRingOrdered(f.root, f.keyA, nil)
+		if err != nil || len(got) != 1 {
+			t.Errorf("DrainRingOrdered = %+v, %v", got, err)
+		}
+	}()
+	wstestutil.WaitSignal(t, "drain completes under runner fences", done)
+	if got := admissions.Load(); got != 0 {
+		t.Fatalf("admission calls = %d, want 0", got)
+	}
+	records, err := wslive.ReadRingRecords(wslive.RingDir(dir))
+	if err != nil || len(records) != 1 || records[0].Kind != wslive.RingMail || records[0].Title != "already admitted" {
+		t.Fatalf("drain ring = %+v, %v", records, err)
+	}
+}

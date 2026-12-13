@@ -183,7 +183,7 @@ func TestFSImageFallbackAndPagination(t *testing.T) {
 				if !strings.Contains(doResponseText(resp), errFSBinary.Error()) {
 					t.Fatal("binary error changed")
 				}
-				if _, err := fsRead(path, 0, 1); !errors.Is(err, errFSBinary) {
+				if _, err := fsRead(nil, path, 0, 1); !errors.Is(err, errFSBinary) {
 					t.Fatal("binary identity lost", err)
 				}
 			}
@@ -207,7 +207,7 @@ func TestFSImageFallbackAndPagination(t *testing.T) {
 		t.Fatal("directory accepted")
 	}
 	// A non-image extension is rejected lexically, before even a missing-path stat.
-	if _, handled := fx.s.readFSImage(nil, filepath.Join(fx.root, "missing.bin"), nil); handled {
+	if _, handled := fx.s.readFSImage(nil, filepath.Join(fx.root, "missing.bin"), nil, nil); handled {
 		t.Fatal("non-image extension attempted image I/O")
 	}
 }

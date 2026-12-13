@@ -44,9 +44,24 @@ function makeFakeDOM() {
       this.tabIndex = 0;
       this.focused = false;
       this.id = '';
-      this.offsetHeight = 0;
+      this.hidden = false;
+      this.scrollTop = 0;
+      this.offsetWidth = 320;
+      this.offsetHeight = 160;
       // The bar-height sync writes a custom property onto the conversation el.
       this.style = { props: Object.create(null), setProperty(k, v) { this.props[k] = String(v); } };
+    }
+    get parentElement() { return this.parentNode; }
+    cloneNode(deep) {
+      const copy = new El(this.tagName);
+      copy.className = this.className;
+      copy.hidden = this.hidden;
+      for (const [k, v] of Object.entries(this.attrs)) copy.setAttribute(k, v);
+      if (deep) {
+        if (this.children.length === 0) copy._textContent = this._textContent;
+        else for (const ch of this.children) copy.appendChild(ch.cloneNode(true));
+      }
+      return copy;
     }
     get isConnected() {
       let cur = this;
@@ -118,6 +133,12 @@ function makeFakeDOM() {
     get firstChild() { return this.children[0] || null; }
     get firstElementChild() { return this.children[0] || null; }
     get lastElementChild() { return this.children[this.children.length - 1] || null; }
+    contains(node) {
+      for (let cur = node; cur; cur = cur.parentNode) {
+        if (cur === this) return true;
+      }
+      return false;
+    }
     get nextSibling() {
       if (!this.parentNode) return null;
       const i = this.parentNode.children.indexOf(this);
@@ -220,6 +241,7 @@ function makeFakeDOM() {
   const rootEl = new El('HTML');
   rootEl._isRoot = true;
   rootEl.setAttribute('data-rid', 's1');
+  const body = new El('BODY');
   const convo = new El('DIV');
   convo.id = 'convo';
   const rEntries = new El('DIV');
@@ -228,9 +250,11 @@ function makeFakeDOM() {
   centries.className = 'centries';
   rEntries.appendChild(centries);
   convo.appendChild(rEntries);
-  rootEl.appendChild(convo);
+  body.appendChild(convo);
+  rootEl.appendChild(body);
 
   const doc = {
+    body,
     listeners: Object.create(null),
     createElement(tag) { return new El(tag); },
     createTextNode(t) {
@@ -241,7 +265,7 @@ function makeFakeDOM() {
     getElementById(id) {
       if (id === 'convo') return convo;
       if (id === 'r-entries') return rEntries;
-      return null;
+      return rootEl.querySelector('#' + id);
     },
     addEventListener(ev, fn) {
       if (!this.listeners[ev]) this.listeners[ev] = [];
@@ -251,7 +275,7 @@ function makeFakeDOM() {
       for (const fn of this.listeners[ev.type] || []) fn(ev);
     }
   };
-  return { El, rootEl, convo, rEntries, centries, doc };
+  return { El, rootEl, body, convo, rEntries, centries, doc };
 }
 
 module.exports = { makeFakeDOM };

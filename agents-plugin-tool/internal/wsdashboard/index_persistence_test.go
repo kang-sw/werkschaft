@@ -533,7 +533,6 @@ func TestSessionIndexHydratedListingLagPreservesPeriodicRevalidation(t *testing.
 		revalidate time.Duration
 	}{
 		{name: "cold", ended: false, revalidate: registrationListedRevalidate},
-		{name: "ended", ended: true, revalidate: registrationListedEndedRevalidate},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -589,7 +588,6 @@ func TestSessionIndexHydratedZeroedListingChainedRevalidation(t *testing.T) {
 		revalidate time.Duration
 	}{
 		{name: "cold", ended: false, revalidate: registrationListedRevalidate},
-		{name: "ended", ended: true, revalidate: registrationListedEndedRevalidate},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

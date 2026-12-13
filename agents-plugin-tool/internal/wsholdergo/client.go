@@ -356,6 +356,24 @@ func (c *Client) Attach(ctx context.Context, id string, from uint64) (Fence, err
 	v.ReplyOrder = order
 	return v, err
 }
+
+// FeatureAttachOrphanOnly is the hello feature for atomic orphan-only attach.
+const FeatureAttachOrphanOnly = "attach_orphan_only"
+
+// AttachOrphan attaches like Attach, but only while no connection holds the
+// child: an attachment held by another live connection stays untouched and the
+// call is refused with "detached". This connection's own attachment is
+// replaced like Attach. Holders without FeatureAttachOrphanOnly are refused
+// locally with "unsupported_feature" and receive no frame.
+func (c *Client) AttachOrphan(ctx context.Context, id string, from uint64) (Fence, error) {
+	if !c.Supports(FeatureAttachOrphanOnly) {
+		return Fence{}, refusal("unsupported_feature", "holder does not support "+FeatureAttachOrphanOnly)
+	}
+	var v Fence
+	order, err := c.callWithOrder(ctx, request{Op: "attach", ChildID: id, FromSeq: from, OrphanOnly: true}, &v, true)
+	v.ReplyOrder = order
+	return v, err
+}
 func (c *Client) Replay(ctx context.Context, id string, epoch, from uint64) (Fence, error) {
 	var v Fence
 	order, err := c.callWithOrder(ctx, request{Op: "replay", ChildID: id, AttachmentEpoch: epoch, FromSeq: from}, &v, false)

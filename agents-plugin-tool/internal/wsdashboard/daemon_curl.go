@@ -74,6 +74,7 @@ var daemonCurlAccessExemptPolicy = map[string]bool{
 	MetaHostedDescendantPath:   false,
 	MetaUnregisterCheckPath:    false,
 	MetaPrunePath:              false,
+	MetaSessionPromotePath:     false,
 	"/internal/user-alert":     false,
 	ConfigChangedPath:          false,
 	"/agents/by-token/":        false,

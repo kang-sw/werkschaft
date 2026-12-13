@@ -54,7 +54,7 @@ func (r *Runner) RunWhiteboardAudit(ctx context.Context, pool SupervisorPool, ro
 // DeliverWhiteboardAudit steers a live hosted conversation through its loop.
 // External sessions are delivered by the caller through the mailbox instead.
 func (r *Runner) DeliverWhiteboardAudit(replyID, text string) error {
-	if c := r.conv(replyID); c != nil {
+	if c := r.convKnown(replyID); c != nil {
 		delivered := false
 		c.do(func() {
 			if !c.closed {

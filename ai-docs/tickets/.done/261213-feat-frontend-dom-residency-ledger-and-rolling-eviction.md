@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4b7110bfe601f712
 sage-review-completeness-reviewed: 4b7110bfe601f712
+completed: 2026-12-13
 ---
 
 # Frontend Per-Document DOM Residency Ledger, Scalar Rehydration, and Bidirectional Rolling Eviction
@@ -112,3 +113,43 @@ Repository archaeology identified five structural residency holes causing unboun
    - Verify static contract gate (pending 261213-feat-frontend-single-scheduler-and-static-contract-gate) + existing dashboard/whiteboard JS & Go test suites pass on `w5090`.
    - Record the composite long-lived browser budget gate as deferred pending `261213-feat-frontend-composite-accumulation-budget-gate` (3747).
    - Verify reading anchor stability, IME/draft/selection/ask survival, and DOM node plateau across repeated back-and-forth history/chat scrolling.
+
+### Result (1e7e745fa2) - 2026-12-13
+
+Landed (`796bcf8055..1e7e745fa2`):
+- `4dc63abc4e` per-document residency ledger spine: `wswhiteboard/assets/residency-ledger.js`, installed after `layout-phase.js` in the standalone whiteboard, dashboard, and companion bundles, plus the typed bridge `frontend/src/lib/residency-ledger.ts`. It provides four counters (connected, detached/template, cached bytes, protected residency), reasoned protection leases, byte caches, `onExhaustionChange`, `disposeOwner`/`onDisposeOwner` (shared owner ids `open-ask`, `docked`, `terminal` for the visibility-lifecycle sibling), and the read-only `wsResidencyLedger.snapshot()` diagnostic (3756, T0).
+- `c35767713a` board scalar rehydration (`dashboard-board-virtual.js`, `dashboard-board-stub.js`, `dashboard-wbupdate-state.js`, `dashboard-tracker-palette.js`): `virtualStore` holds scalar records (key, revision, generation, height, cursor, disclosureState, draftState, ids). Bodies are held in a droppable HTML-string byte cache; a dropped body falls back to stub demand-load. Generation and revision guards reject stale installs. A node-counted transition cache drains on settle. Interaction islands (asks, active edit, selection) stay mounted while the rest of the topic dehydrates. The palette holds a `palette` lease (3750), and a manual `Load topic` affordance appears only under protected exhaustion ((3744)=a).
+- `21a71e62cc` whiteboard history bidirectional rolling eviction (`stream.js`, `stream-navigation.js`, `stream-hydrate.js`, `stream-panels.js`, `stream-range.js`). Whole off-screen rows are evicted farthest-first into unstyled measured spacers (not `.history-gap`). Row HTML goes into a non-droppable byte cache (no T0 by-cursor row route exists; 3764). Rows are restored ahead of the viewport with anchor compensation (3776). Scalar swap membership is preserved. New APIs: `wbHistory.evictOffscreen(root,{offscreenTopic,force})` and `wbHistory.forgetTopic(key,{force})`.
+- `f812f30e0b` conversation rolling window (`dashboard-conversation.js`, `dashboard-conv-navigation.js`). Bounded at 150 entries around the reading anchor when pinned or unpinned. The spacer cache is droppable: cold entries recover through the existing `/history?before=` route (T0). Automatic near-top loading pauses under exhaustion; the explicit load stays available.
+- `eb5107c559` `dashboard-frame-cap.js`/`dashboard-frames.js` report mounted doc-frames and reasoned frame leases to the ledger. The ceiling comes from `limits().frames`. Optional auto-mount pauses under protected exhaustion; manual mount is always allowed. Board surface counts exclude history rows already counted on the whiteboard surface (no double count). `TestBoardScalarResidencyContracts` (browser tag) runs `board-scalar-residency.test.cjs`.
+- `767c388b2d`, `1e7e745fa2` review repairs (lite + performance review; all 7 Critical/Important findings fixed):
+  - Droppable caches are budgeted against `cacheBytes` minus never-dropped bytes, with a reserve of at least 25%.
+  - Forced `forgetTopic` runs when a collapsed body is evicted.
+  - The stub transition drains on the next write phase.
+  - Board counts are memoized per reconcile epoch.
+  - History protection events are scoped per host.
+  - The conversation observer watches row membership only, with self-writes discarded.
+  - The ledger keeps incremental per-owner protected totals.
+
+Runtime ceilings (3748, named constants in `residency-ledger.js`): connectedNodes=24000, detachedNodes=0 (settled), transitionNodes=2000, cacheBytes=8 MiB (droppable reserve at least 25%), frames=12, whiteboardRows=80 per history host, convoEntries=150. On the deterministic conversation traversal fixture, repeated up/down scrolling plateaued at 150 mounted entries plus 30 spacers. The fixture held a stable 780 connected nodes and 0 retained detached nodes. The composite gate ticket owns test-side budgets and any retune.
+
+Verification, run locally on the Home Mac (the `w5090` profile is not registered here; fast-verification-first owner policy (3807)=a), at `1e7e745fa2`:
+- `node agents-plugin-tool/frontend/build.mjs --install`: 72 bundles built.
+- `npm run --prefix agents-plugin-tool/frontend verify`: 3792 tests, 3789 pass, 0 fail, 3 skipped; the static source contract passes.
+- `node --test` on frame-cap, board-scalar-residency, board-virtualize, board-stub, conversation-residency and entries-floor: 126/126 pass.
+- `go test ./internal/frontendcontract/...`: ok.
+- `go test -short -run 'History|Stream|Residency|FrameCap|Conversation|Convo' ./internal/wswhiteboard/ ./internal/wsdashboard/`: ok.
+- Warnings: 0.
+
+Not covered:
+- Pre-existing failures in untouched code: `wbupdate-virtualstore-perf.test.cjs` "JSON retries..." (`vpBindSec` in untouched `dashboard-board-json.js`) and `board-snap-deck-0512.test.cjs` (4 tests, also failing before the repairs).
+- The unfiltered `go test -short ./internal/wswhiteboard/` timed out in the unrelated `TestFolderCacheRevisionRootStampedChangesAtSameSeq` after 637 passes and no failures.
+- Deferred: the composite long-lived browser budget gate is deferred to `261213-feat-frontend-composite-accumulation-budget-gate` (3747). Browser/Playwright sweeps and live visual acceptance were not run, per (3807)=a.
+
+Open Minor review items (not fixed):
+- No retry memo for cold conversation spacer fetches.
+- Nested-owner double count in the protected-stats snapshot walk.
+- Conversation spacer elements grow by one per evicted entry for the tab's lifetime.
+- Frame-cap re-syncs leases on every reclaim.
+- Board `selectionchange` marks every exempt topic dirty.
+- `virtualCollapse` walks the topic twice.

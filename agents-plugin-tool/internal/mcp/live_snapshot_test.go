@@ -344,23 +344,32 @@ func TestLiveWriteFailuresNeverFailOrDelayCalls(t *testing.T) {
 		s.appendRing = func(string, []wslive.RingEntry) (int, error) { return 0, errors.New("disk full") }
 	})
 
+	continuousSend := func(content string) {
+		out := toolText(t, dashCall(t, f.server, "mailbox.send", map[string]any{"session_key": f.keyA, "to": wsmailbox.ReplyIDPrefix + f.replyB, "content": content}))
+		if !strings.HasPrefix(out, "sent to ") {
+			t.Fatal(out)
+		}
+	}
+	continuousRecv := func() string {
+		return toolText(t, dashCall(t, f.server, "mailbox.recv", map[string]any{"session_key": f.keyB}))
+	}
 	start := time.Now()
-	out := intake(t, f.server, f.keyA, map[string]any{"kind": "user", "text": "hi"}, map[string]any{"kind": "turn_start"})
+	out := admissionIntake(t, f.server, f.keyA, map[string]any{"kind": "user", "text": "hi"}, map[string]any{"kind": "turn_start"})
 	if !strings.HasPrefix(out, "ok: 2 of 2 events applied") {
 		t.Fatalf("intake with failing writes = %q", out)
 	}
-	mustSend(t, f.server, 3, f.keyA, wsmailbox.ReplyIDPrefix+f.replyB, "hello")
-	if got := callToolWithKey(t, f.server, 4, f.keyB, "mailbox.recv", nil); !strings.Contains(got, "hello") {
+	continuousSend("hello")
+	if got := continuousRecv(); !strings.Contains(got, "hello") {
 		t.Fatalf("recv with a failing ring write = %q", got)
 	}
 	waitFor(t, "a failed snapshot attempt", func() bool { return snapshotAttempts.Load() >= 1 })
 
 	// Writes succeed again; every nudge now meets a daemon that hangs.
 	setLiveSeams(func(s *liveSeams) { s.writeSnapshot, s.appendRing = orig.writeSnapshot, orig.appendRing })
-	intake(t, f.server, f.keyA, map[string]any{"kind": "user", "text": "again"})
-	mustSend(t, f.server, 5, f.keyA, wsmailbox.ReplyIDPrefix+f.replyB, "hello again")
-	callToolWithKey(t, f.server, 6, f.keyB, "mailbox.recv", nil)
-	intake(t, f.server, f.keyA, map[string]any{"kind": "turn_end"})
+	admissionIntake(t, f.server, f.keyA, map[string]any{"kind": "user", "text": "again"})
+	continuousSend("hello again")
+	continuousRecv()
+	admissionIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_end"})
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("calls took %v with a hanging daemon", elapsed)
 	}

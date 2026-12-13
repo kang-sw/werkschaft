@@ -162,6 +162,19 @@ func (s *Store) UpdateRailLayout(ctx context.Context, patch RailLayoutPatch) err
 	if !patch.OrderChanged && !patch.ExtraChanged && len(patch.PutWorkspaces) == 0 && len(patch.DeleteWorkspaces) == 0 {
 		return nil
 	}
+	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
+		if err := s.requireImported(ctx, tx); err != nil {
+			return err
+		}
+		return applyRailLayoutPatchTx(ctx, tx, patch)
+	})
+}
+
+// applyRailLayoutPatchTx shares the ordinary layout SQL with archive recovery.
+func applyRailLayoutPatchTx(ctx context.Context, tx *sql.Tx, patch RailLayoutPatch) error {
+	if !patch.OrderChanged && !patch.ExtraChanged && len(patch.PutWorkspaces) == 0 && len(patch.DeleteWorkspaces) == 0 {
+		return nil
+	}
 	var orderJSON []byte
 	if patch.OrderChanged {
 		order := patch.WorkspaceOrder
@@ -183,41 +196,36 @@ func (s *Store) UpdateRailLayout(ctx context.Context, patch RailLayoutPatch) err
 			return fmt.Errorf("wsmeta: rail layout workspace %q: %w", ws, err)
 		}
 	}
-	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
-		if err := s.requireImported(ctx, tx); err != nil {
+	// Ensure the document row exists so Load always populates Workspaces.
+	if _, err := tx.ExecContext(driverCtx(ctx), `INSERT OR IGNORE INTO rail_layout(id, workspace_order_json) VALUES(1, '[]')`); err != nil {
+		return err
+	}
+	if patch.OrderChanged {
+		if _, err := tx.ExecContext(driverCtx(ctx), `UPDATE rail_layout SET workspace_order_json = ? WHERE id = 1`, orderJSON); err != nil {
 			return err
 		}
-		// Ensure the document row exists so Load always populates Workspaces.
-		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT OR IGNORE INTO rail_layout(id, workspace_order_json) VALUES(1, '[]')`); err != nil {
+	}
+	if patch.ExtraChanged {
+		var extra []byte
+		if len(patch.Extra) > 0 && !isNull(patch.Extra) {
+			extra = patch.Extra
+		}
+		if _, err := tx.ExecContext(driverCtx(ctx), `UPDATE rail_layout SET extra_json = ? WHERE id = 1`, extra); err != nil {
 			return err
 		}
-		if patch.OrderChanged {
-			if _, err := tx.ExecContext(driverCtx(ctx), `UPDATE rail_layout SET workspace_order_json = ? WHERE id = 1`, orderJSON); err != nil {
-				return err
-			}
-		}
-		if patch.ExtraChanged {
-			var extra []byte
-			if len(patch.Extra) > 0 && !isNull(patch.Extra) {
-				extra = patch.Extra
-			}
-			if _, err := tx.ExecContext(driverCtx(ctx), `UPDATE rail_layout SET extra_json = ? WHERE id = 1`, extra); err != nil {
-				return err
-			}
-		}
-		for _, ws := range sortedKeys(patch.PutWorkspaces) {
-			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO rail_layout_workspaces(workspace, body_json) VALUES(?, ?)
+	}
+	for _, ws := range sortedKeys(patch.PutWorkspaces) {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO rail_layout_workspaces(workspace, body_json) VALUES(?, ?)
 				ON CONFLICT(workspace) DO UPDATE SET body_json = excluded.body_json`, ws, []byte(patch.PutWorkspaces[ws])); err != nil {
-				return err
-			}
+			return err
 		}
-		for _, ws := range patch.DeleteWorkspaces {
-			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM rail_layout_workspaces WHERE workspace = ?`, ws); err != nil {
-				return err
-			}
+	}
+	for _, ws := range patch.DeleteWorkspaces {
+		if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM rail_layout_workspaces WHERE workspace = ?`, ws); err != nil {
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // PutUsageLatestEntry updates one keyed latest-usage entry under source

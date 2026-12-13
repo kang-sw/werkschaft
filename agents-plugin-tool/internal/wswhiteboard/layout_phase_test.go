@@ -61,8 +61,10 @@ func TestActivityLeaseStandaloneInstallOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(a.formParts) < 3 || a.formParts[2].File != "wb/activity-lease.js" || a.formParts[2].Body != string(leaseSrc) {
-		t.Fatal("standalone form must install activity-lease right after layout-phase")
+	// Shared adapters lead the standalone form: layout-phase, residency-ledger,
+	// then activity-lease, each followed by a newline separator.
+	if len(a.formParts) < 5 || a.formParts[2].File != "wb/residency-ledger.js" || a.formParts[4].File != "wb/activity-lease.js" || a.formParts[4].Body != string(leaseSrc) {
+		t.Fatal("standalone form must install activity-lease right after the layout-phase and residency-ledger adapters")
 	}
 	wantPrefix := string(layoutSrc) + "\n" + string(leaseSrc)
 	if !strings.HasPrefix(a.docFrame, wantPrefix) {

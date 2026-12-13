@@ -1,7 +1,7 @@
 // Shared classic fragment: also concatenated inside the dashboard IIFE.
 var wsLayoutInstance = (function (win) {
   if (win.wsLayoutScheduler && win.wsLayoutScheduler.version === 1) return win.wsLayoutScheduler;
-  var reads = [], writes = [], postReads = [], trailingWrites = [], owners = new Map(), pending = new Set(), frame = 0, flushing = false, trailingStage = false, phase = "";
+  var reads = [], writes = [], postReads = [], trailingWrites = [], owners = new Map(), pending = new Set(), frame = 0, holds = 0, flushing = false, trailingStage = false, phase = "";
   // 512 read jobs / 8ms reserves half a 60Hz frame for apply and paint; eight rounds
   // still bound recursive readers even with a coarse or mocked clock.
   var READ_JOB_CAP = 512, READ_BUDGET_MS = 8, ROUND_CAP = 8;
@@ -55,7 +55,7 @@ var wsLayoutInstance = (function (win) {
     frame = 0;
   }
   function schedule() {
-    if (frame || flushing) return;
+    if (frame || flushing || holds) return;
     frame = win.requestAnimationFrame ? win.requestAnimationFrame(flush) : setTimeout(flush, 16);
   }
   function prune() {
@@ -193,6 +193,17 @@ var wsLayoutInstance = (function (win) {
   }
   var api = {
     version: 1,
+    // Hold automatic frames across yielded boot tasks; explicit flush still works.
+    // Each caller releases its own hold, including cancelled overlapping swaps.
+    holdFrames: function () {
+      holds++; cancelFrame();
+      var held = true;
+      return function () {
+        if (!held) return;
+        held = false; holds--;
+        if (reads.length || writes.length || postReads.length || trailingWrites.length) schedule();
+      };
+    },
     readPhase: function (fn, job) { return queue(reads, fn, job); },
     writePhase: function (fn, job) { return queue(phase === "post-write-read" ? trailingWrites : writes, fn, job); },
     postWriteRead: function (fn, job) { return queue(postReads, fn, job, "post"); },

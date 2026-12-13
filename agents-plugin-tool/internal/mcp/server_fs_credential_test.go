@@ -56,7 +56,14 @@ func TestFileToolsProtectProviderCredentials(t *testing.T) {
 		}
 	}
 	for _, path := range []string{fx.root, cache} {
-		if text, failed := fx.call("fs.grep", map[string]any{"path": path, "pattern": "fixture-value-"}); failed || !strings.Contains(text, "fixture-value-public") || strings.Contains(text, secret) {
+		text, failed := fx.call("fs.grep", map[string]any{"path": path, "pattern": "fixture-value-"})
+		if path == cache {
+			if !failed || !strings.Contains(text, errFSCacheProtected.Error()) || strings.Contains(text, "fixture-value-public") || strings.Contains(text, secret) {
+				t.Errorf("protected cache search %s = %v, %q", path, failed, text)
+			}
+			continue
+		}
+		if failed || !strings.Contains(text, "fixture-value-public") || strings.Contains(text, secret) {
 			t.Errorf("directory search %s = %v, %q", path, failed, text)
 		}
 	}

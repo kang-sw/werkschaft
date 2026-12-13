@@ -714,6 +714,40 @@ test('weather received before lazy mount is applied once mounted and stale reque
   s.toggle(); reply({ok:true,json:async()=>({enabled:false})}); await s.flush();
   assert.equal(applied.length,1); s.ui.dispose(); delete global.localStorage;
 });
+test('first framed scenery toggle publishes safely before the intersection sample',()=>{
+  const L=load(),host=new El('div'),root=new El('html'),presentations=[];
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'};
+  host.setAttribute('data-active','');
+  for (const e of [global.window,global.document]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.localStorage={getItem:()=>null,setItem(){}};
+  let intersect;
+  global.window.IntersectionObserver=class {
+    constructor(fn){intersect=fn;} observe(){} disconnect(){}
+  };
+  const ent={f:{rid:'r1'},loaded:true,el:{getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600})}};
+  const shell=require('../assets/dashboard-scenery-manager.js').bindShell({
+    window:{WsSceneryManager:{setPresentation:p=>presentations.push(p)},innerWidth:800,innerHeight:600},
+    document:{documentElement:root},current:()=>ent,t:T,send(){}
+  });
+  global.window.parent={};
+  global.window.WsShellBridgeScenery={attach:slotId=>({
+    send:(op,payload)=>shell.message(ent,{rid:'r1',slotId,op,payload}),drop(){}
+  })};
+  const ui=L.attach({host,t:T,icon:()=>''});
+  host.find(e=>e.className.includes('gl-scenery-toggle'))[0].click();
+  assert.equal(presentations.length,1);
+  assert.equal(presentations[0].on,true); assert.equal(presentations[0].visible,false);
+  assert.equal(presentations[0].clip.width,0);
+  intersect([{target:host,isIntersecting:true}]); global.window.wsLayoutScheduler.flush();
+  assert.equal(presentations.at(-1).visible,true,'first measured presentation activates normally');
+  ui.destroy(); delete global.localStorage;
+});
+
 test('framed launcher publishes through shell and forwards inline forms without local mount',()=>{
   const L=load(), host=new El('div'), root=new El('html'), sends=[], launched=[], writes=[];
   root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');

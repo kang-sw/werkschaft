@@ -110,12 +110,33 @@ const [base] = process.argv.slice(2);
       assert(flat.toolToks.every(t => t.startsWith('+')), JSON.stringify(flat.toolToks));
       assert.equal(flat.liveTools, true);
       assert.equal(flat.retired, 0);
+      // Zero-scroll-shift operational interactions: turn summaries, tools, and mail never expand inline.
+      const beforeScrollH = await frame.evaluate(() => document.getElementById('convo').scrollHeight);
       const firstSummary = frame.locator('#r-entries details.turnline > summary').first();
       await firstSummary.click();
       const expanded = await firstSummary.evaluate(n => n.parentElement.open);
-      assert.equal(expanded, true, 'footer keeps audit inspection available');
-      await firstSummary.click();
-      assert.equal(await firstSummary.evaluate(n => n.parentElement.open), false);
+      assert.equal(expanded, false, 'turn summary never expands inline');
+      assert.equal(await frame.evaluate(() => document.getElementById('convo').scrollHeight), beforeScrollH, 'turn summary click causes zero scrollHeight change');
+
+      const firstMail = frame.locator('#r-entries details.mailline > summary').first();
+      if ((await firstMail.count()) > 0) {
+        await firstMail.click();
+        assert.equal(await firstMail.evaluate(n => n.parentElement.open), false, 'mail summary never expands inline');
+        assert.equal(await frame.evaluate(() => document.getElementById('convo').scrollHeight), beforeScrollH, 'mail summary click causes zero scrollHeight change');
+        await frame.locator('.au-win').first().waitFor({ timeout: 5000 });
+        await page.keyboard.press('Escape');
+        await frame.waitForFunction(() => document.querySelectorAll('.au-win').length === 0);
+      }
+
+      const firstTool = frame.locator('#r-entries summary.au-row[data-call]').first();
+      if ((await firstTool.count()) > 0) {
+        await firstTool.click();
+        assert.equal(await firstTool.evaluate(n => n.parentElement.open), false, 'tool summary never expands inline');
+        assert.equal(await frame.evaluate(() => document.getElementById('convo').scrollHeight), beforeScrollH, 'tool summary click causes zero scrollHeight change');
+        await frame.locator('.au-win').first().waitFor({ timeout: 5000 });
+        await frame.locator('#convo').click({ position: { x: 8, y: 8 } });
+        await frame.waitForFunction(() => document.querySelectorAll('.au-win').length === 0);
+      }
 
       // 5. Check Fix 4: scroll containment with 14+ image thumbnails in #cimgs AND horizontal overflow check
       const containment = await frame.evaluate(() => {

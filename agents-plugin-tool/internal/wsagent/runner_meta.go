@@ -265,7 +265,7 @@ func (c *conv) isActiveChildPlaybook(parent ParentRef, playbook string) bool {
 	if c.rec.Parent == nil || *c.rec.Parent != parent || c.rec.Playbook != playbook {
 		return false
 	}
-	if c.turn || c.bgTasks > 0 {
+	if c.turn || c.cmpActive || c.bgTasks > 0 {
 		return true
 	}
 	if c.proc != nil {

@@ -50,10 +50,14 @@ type pendingDelivery struct {
 // is refused now, the message still queues, it stays asleep, and the
 // sender gets one notice (Options.WakeRefused).
 func (r *Runner) Deliver(id string, d Delivery) (State, error) {
+	target, err := r.open(id)
+	if err != nil {
+		return State{}, err
+	}
 	var refusal error
 	var dead *admissionRefusal
 	checkout := ""
-	if c := r.conv(id); c != nil {
+	if c := target; c != nil {
 		c.mu.Lock()
 		asleep := c.proc == nil && !c.turn
 		rec := c.rec
@@ -222,7 +226,7 @@ func (r *Runner) expire(id string) bool {
 }
 
 func (r *Runner) expireChecked(id string, checkAge bool) bool {
-	c := r.conv(id) // rehydrates a parked child: its own loop closes it
+	c := r.convKnown(id) // rehydrates a parked child: its own loop closes it
 	if c == nil {
 		return false
 	}

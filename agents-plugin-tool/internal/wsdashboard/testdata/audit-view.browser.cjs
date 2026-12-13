@@ -85,12 +85,29 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     assert.equal(await noIDWrite.count(), 1, 'no-ID Write keeps its own static row');
     assert.equal(await noIDWrite.isVisible(), true);
 
-    // Click c1 to open floating audit window + verify wide darkroom & shell dim
-    console.log('STEP 3: open c1');
-    await frame.locator('.au-row[data-call="c1"]').evaluate(el => { el.closest('.au-call-details').open = true; });
-    await frame.locator('.au-row[data-call="c1"]').click();
-    assert.equal(await frame.locator('.au-win').count(), 1, 'call row opens the inspector');
+    // Direct Audit UI open on summary click without inline disclosure toggle or scroll shift;
+    // .au-lens is hidden; clicking outside dismisses unpinned window immediately.
+    console.log('STEP 3: direct summary click opens inspector without inline toggle or scroll shift');
+    const c1Details = frame.locator('.au-call-details').filter({ has: frame.locator('summary.au-row[data-call="c1"]') }).first();
+    await c1Details.evaluate(el => { el.open = false; });
+    assert.equal(
+      await c1Details.locator('summary.au-row[data-call="c1"] .au-lens').evaluate(el => getComputedStyle(el).display),
+      'none',
+      '.au-lens is visually hidden'
+    );
+    const beforeScrollH = await frame.evaluate(() => document.getElementById('convo').scrollHeight);
+    await c1Details.locator('summary.au-row[data-call="c1"] .au-tool').click();
+    assert.equal(await c1Details.evaluate(el => el.open), false, 'summary click never toggles inline details open');
+    assert.equal(await frame.evaluate(() => document.getElementById('convo').scrollHeight), beforeScrollH, 'summary click causes zero scrollHeight change');
+    assert.equal(await frame.locator('.au-win').count(), 1, 'summary click immediately opens the inspector');
     const win = frame.locator('.au-win').first();
+    await win.waitFor();
+    await win.locator('.au-code').waitFor();
+
+    // Single click outside .au-win (inside #convo above scrim) immediately dismisses unpinned window.
+    await frame.locator('#convo').click({ position: { x: 8, y: 8 } });
+    await frame.waitForFunction(() => document.querySelectorAll('.au-win').length === 0);
+    await c1Details.locator('summary.au-row[data-call="c1"] .au-tool').click();
     await win.waitFor();
     await win.locator('.au-code').waitFor();
 
@@ -215,7 +232,6 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
       await page.waitForTimeout(100);
       assert.equal(hits['e-res-1'], 1, 'event A requested its range');
       await win.locator('.au-next').click();
-      await win.locator('.au-next').click();
       await frame.waitForFunction(() => document.querySelector('.au-win .au-wname')?.textContent.includes('Grep'));
       await win.locator('[data-au-tab="out"]').click();
       await win.locator('[data-au-more="out"]').waitFor();
@@ -232,7 +248,6 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
       await frame.waitForFunction((prev) => document.querySelectorAll('.au-win .au-line').length > prev, bBefore);
       await page.waitForTimeout(300);
       await context.unroute(/part=out&offset=/, hold);
-      await win.locator('.au-prev').click();
       await win.locator('.au-prev').click();
       await frame.waitForFunction(() => document.querySelector('.au-win .au-wname')?.textContent.includes('Read'));
       await win.locator('[data-au-tab="out"]').click();
@@ -289,13 +304,10 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     await win.locator('.au-crumb-back').click();
     assert.equal(await win.locator('.au-crumb:not([hidden])').count(), 0);
 
-    // Next call via button + ArrowRight / ArrowLeft, plus c3 tool_result failed pill & output, plus kind="other" Raw tab
-    // Next/prev step through visible rows inside expanded owning disclosures.
+    // Next call via button + ArrowRight / ArrowLeft, plus c3 tool_result failed pill & output, plus kind="other" Raw tab.
+    // Attached hook rows stay attached inside .au-call-details (hidden inline, accessible via Linked Events tab).
     await frame.waitForSelector('.au-call-details .au-hid[data-event-id="e-hook-1"]', { state: 'attached' });
-    assert.equal(await frame.locator('.au-hid[data-event-id="e-hook-1"]').isVisible(), true, 'hook is inside the expanded call');
-    await frame.evaluate(() => { for (const detail of document.querySelectorAll('.au-call-details, [data-conv-turn], .turnline, .boundary-badge')) detail.open = true; });
-    await win.locator('.au-next').click();
-    await frame.waitForSelector('.au-call-details .au-hid[data-event-id="e-hook-1"].au-sel');
+    assert.equal(await frame.locator('.au-hid[data-event-id="e-hook-1"]').isVisible(), false, 'attached hook stays hidden inline under zero-scroll-shift');
     await win.locator('.au-next').click();
     await frame.waitForFunction(() => document.querySelector('.au-win .au-wname')?.textContent.includes('Grep'));
     await win.locator('.au-whd').click();
@@ -314,9 +326,7 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     await win.locator('[data-au-tab="raw"]').click();
     assert.ok((await win.locator('.au-banner').textContent()).includes('Original harness event'));
 
-    // Empty state on c_empty (stepping past c4's attached e-call-4 hidden row first)
-    await win.locator('.au-next').click();
-    await frame.waitForSelector('.au-call-details .au-hid[data-event-id="e-call-4"].au-sel');
+    // Empty state on c_empty
     await win.locator('.au-next').click();
     await frame.waitForFunction(() => {
       const st = document.querySelector('.au-win .au-state');
@@ -327,8 +337,7 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     // 410 / 404 / 503 error states via route interception
     for (const [status, want] of [[410, 'Cursor expired'], [404, 'Event not retained'], [503, 'Audit store unavailable']]) {
       await page.route('**/s/livesession/audit/events?call=*', route => route.fulfill({ status, body: 'err' }), { times: 1 });
-      await frame.locator('.au-row[data-call="c1"]').evaluate(el => { el.closest('details').open = true; });
-      await frame.locator('.au-row[data-call="c1"]').locator('xpath=..').locator('.au-open-call').click();
+      await frame.locator('summary.au-row[data-call="c1"] .au-tool').click();
       await frame.waitForFunction((text) => document.querySelector('.au-win .au-state')?.textContent.includes(text), want);
     }
     await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -337,28 +346,24 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     await win.locator('.au-close').click();
     await frame.waitForFunction(() => document.querySelectorAll('.au-win').length === 0);
     await page.route('**/s/livesession/audit/event/e-res-2*', route => route.fulfill({ status: 404, body: 'missing' }), { times: 1 });
-    await frame.locator('.au-row[data-call="c2"]').evaluate(el => { el.closest('details').open = true; });
-    await frame.locator('.au-row[data-call="c2"]').locator('xpath=..').locator('.au-open-call').click();
+    await frame.locator('summary.au-row[data-call="c2"] .au-tool').click();
     await frame.waitForFunction(() => document.querySelector('.au-win .au-wname')?.textContent.includes('Grep') && document.querySelector('.au-win .au-code')?.textContent.includes('sessionSecret'));
     await win.locator('[data-au-tab="out"]').click();
     await frame.waitForFunction(() => document.querySelector('.au-win .au-state')?.textContent.includes('Event not retained'));
     await win.locator('[data-au-tab="in"]').click();
     assert.ok((await win.locator('.au-code').textContent()).includes('sessionSecret'), 'Input tab stays intact when result envelope returns 404');
 
-    // Close unpinned via Escape (must stay inside session, clear shell data-fdim)
-    await frame.locator('.au-row[data-call="c1"]').evaluate(el => { el.closest('details').open = true; });
-    await frame.locator('.au-row[data-call="c1"]').locator('xpath=..').locator('.au-open-call').click();
+    // Close unpinned via Escape (even when focus is outside .au-win, clears shell data-fdim)
+    await frame.locator('summary.au-row[data-call="c1"] .au-tool').click();
     await win.locator('.au-code').waitFor();
-    await win.focus();
     await page.keyboard.press('Escape');
-    assert.equal(await frame.locator('.au-win').count(), 0, 'Escape closes top audit window');
+    assert.equal(await frame.locator('.au-win').count(), 0, 'Escape closes top unpinned audit window');
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-fdim'), null, { timeout: 5000 });
 
     // Pin cap 4 + 5th pinned window replaces oldest + shows WsToast
     for (let i = 0; i < 5; i++) {
       const cid = i % 2 === 0 ? 'c1' : 'c2';
-      await frame.locator(`.au-row[data-call="${cid}"]`).evaluate(el => { el.closest('details').open = true; });
-      await frame.locator(`.au-open-call[data-call="${cid}"]`).click();
+      await frame.locator(`summary.au-row[data-call="${cid}"] .au-tool`).click();
       const wins = frame.locator('.au-win');
       await wins.last().locator('.au-pin').click();
     }
@@ -387,8 +392,7 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     const mFrame = await (await mPage.locator('iframe.sframe.on').elementHandle()).contentFrame();
     await mFrame.waitForSelector('.au-row[data-call="c1"]', { state: 'attached' });
     await mFrame.waitForSelector('.au-row[data-call="c1"]');
-    await mFrame.locator('.au-row[data-call="c1"]').evaluate(el => { el.closest('details').open = true; });
-    await mFrame.locator('.au-row[data-call="c1"]').locator('xpath=..').locator('.au-open-call').click();
+    await mFrame.locator('summary.au-row[data-call="c1"] .au-tool').click();
     const mWin = mFrame.locator('.au-win').first();
     await mWin.locator('.au-code').waitFor();
     assert.equal(await mFrame.locator('.au-scrim').isVisible(), false, 'narrow sheet does not activate wide darkroom');
