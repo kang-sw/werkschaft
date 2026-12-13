@@ -137,6 +137,14 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 						return nil, refuse("program %q is no longer an allowed read command", program)
 					}
 				}
+				// A path operand a since-revoked read root admitted
+				// (confineOperands); the cache verdict does not depend on
+				// grants and is not asked again. Names no path, like the
+				// launch-time refusal it backs.
+				if !admittedPathsStillGranted(req.admittedPaths, reach.Roots) {
+					release()
+					return nil, refuse("a path operand is outside the session's current granted reach")
+				}
 			}
 			if explicit && req.ModelAuthority == nil {
 				return release, nil
