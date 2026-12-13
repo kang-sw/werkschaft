@@ -332,7 +332,7 @@ func statRailFile(file string) railFileStamp {
 type railLayoutStore struct {
 	file     string
 	meta     *wsmeta.Store
-	archived func(context.Context, []string) (map[string]string, error)
+	archived func(context.Context, []string) (map[string]railInput, error)
 
 	mu        sync.Mutex
 	doc       *railLayoutDoc
@@ -585,7 +585,7 @@ func (s *railLayoutStore) apply(req railLayoutRequest, f railFacts, loaded bool)
 		// Resolve membership before folding; errors leave cold stars untouched.
 		archived, groups, lookupErr := s.archivedFor(context.Background(), doc, &railLayoutDoc{Workspaces: map[string]*railLayoutWS{"": {Order: append(append(slices.Clone(req.Order), req.Stars...), req.RID, req.Parent, req.Before, req.After)}}})
 		if lookupErr == nil {
-			f.coldGroups = groups
+			f.coldGroups = f.archivedGroups(groups)
 		}
 		if reason := applyRailLayoutOp(next, req, f, loaded); reason != "" {
 			return railLayoutAnswer{Reason: reason, Gen: s.gen}, nil

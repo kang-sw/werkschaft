@@ -13,7 +13,7 @@ import (
 
 // Wire the provider after opening the meta layout, then call restoreFromShadow
 // before accepting edits. File-only stores deliberately never acquire a provider.
-func (s *railLayoutStore) setArchivedProvider(fn func(context.Context, []string) (map[string]string, error)) {
+func (s *railLayoutStore) setArchivedProvider(fn func(context.Context, []string) (map[string]railInput, error)) {
 	if s == nil {
 		return
 	}
@@ -25,33 +25,68 @@ func (s *railLayoutStore) setArchivedProvider(fn func(context.Context, []string)
 }
 
 // catalogArchivedProvider returns archived membership by key, with the durable
-// rail group as its value (empty when attribution is unavailable).
-func catalogArchivedProvider(meta *wsmeta.Store) func(context.Context, []string) (map[string]string, error) {
+// registration evidence as its value (zero when attribution is unavailable).
+func catalogArchivedProvider(meta *wsmeta.Store) func(context.Context, []string) (map[string]railInput, error) {
 	if meta == nil {
 		return nil
 	}
-	return func(ctx context.Context, ids []string) (map[string]string, error) {
+	return func(ctx context.Context, ids []string) (map[string]railInput, error) {
 		rows, err := meta.CatalogGet(ctx, ids)
 		if err != nil {
 			return nil, err
 		}
-		out := map[string]string{}
+		out := map[string]railInput{}
 		for id, row := range rows {
 			if row.Location == wsmeta.ArchiveArchived {
-				out[id] = "" // Membership is known even when old metadata lacks attribution.
+				out[id] = railInput{} // Membership is known even when old metadata lacks attribution.
 				var session Session
 				if json.Unmarshal(row.RowJSON, &session) == nil && session.Project != "" {
-					workspace := session.Project
+					workspace := ""
 					// Use durable registration evidence; never probe archived worktrees on disk.
 					if common := session.GitCommonDir; common != "" && filepath.Base(common) == ".git" {
 						workspace = filepath.Dir(common)
 					}
-					out[id] = workspace + "\x00" + session.Project
+					out[id] = railInput{Session: session, Repo: workspace}
 				}
 			}
 		}
 		return out, nil
 	}
+}
+
+// archivedGroups uses the hot rail's grouping rules and displayed path spellings, without cold disk probes.
+func (f railFacts) archivedGroups(evidence map[string]railInput) map[string]string {
+	var stored []storedWorkspace
+	repos := map[string]railRepo{}
+	for _, ws := range f.wsList {
+		paths, repo := f.worktrees[ws]
+		stored = append(stored, storedWorkspace{Path: ws, Repo: repo})
+		if repo {
+			r := railRepo{Read: true}
+			for _, path := range paths {
+				r.Entries = append(r.Entries, railWorktreeEntry{Path: path})
+			}
+			repos[ws] = r
+		}
+	}
+	var inputs []railInput
+	for id, in := range evidence {
+		if in.Session.Project == "" {
+			continue
+		}
+		in.Session.ReplyID = id
+		inputs = append(inputs, in)
+	}
+	out := map[string]string{}
+	for ws, members := range groupRailMembership(inputs, repos, stored).byWS {
+		if !f.ws[ws] {
+			continue
+		}
+		for _, m := range members {
+			out[m.in.Session.ReplyID] = ws + "\x00" + m.path
+		}
+	}
+	return out
 }
 
 func railLayoutIDs(docs ...*railLayoutDoc) map[string]bool {
@@ -78,7 +113,7 @@ func railLayoutIDs(docs ...*railLayoutDoc) map[string]bool {
 	return out
 }
 
-func (s *railLayoutStore) archivedFor(ctx context.Context, docs ...*railLayoutDoc) (map[string]bool, map[string]string, error) {
+func (s *railLayoutStore) archivedFor(ctx context.Context, docs ...*railLayoutDoc) (map[string]bool, map[string]railInput, error) {
 	if s.archived == nil {
 		return nil, nil, nil
 	}

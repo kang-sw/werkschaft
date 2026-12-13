@@ -69,7 +69,7 @@ func TestRailLayoutShadowPruneMembership(t *testing.T) {
 			replaceLayoutForTest(t, s, doc)
 			calls := 0
 			provider := catalogArchivedProvider(s.meta)
-			s.setArchivedProvider(func(ctx context.Context, ids []string) (map[string]string, error) {
+			s.setArchivedProvider(func(ctx context.Context, ids []string) (map[string]railInput, error) {
 				calls++
 				if !slices.Contains(ids, "child") || !slices.Contains(ids, "parent") {
 					t.Fatalf("incomplete references: %v", ids)
@@ -263,7 +263,7 @@ func TestRailLayoutShadowDisabled(t *testing.T) {
 	for _, s := range []*railLayoutStore{nilStore, openRailLayoutStore(t.TempDir())} {
 		calls := 0
 		if s != nil {
-			s.setArchivedProvider(func(context.Context, []string) (map[string]string, error) {
+			s.setArchivedProvider(func(context.Context, []string) (map[string]railInput, error) {
 				t.Fatal("file mode provider called")
 				return nil, nil
 			})

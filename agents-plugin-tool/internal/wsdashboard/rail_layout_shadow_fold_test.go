@@ -16,7 +16,7 @@ func TestRailLayoutShadowColdFold(t *testing.T) {
 			s := shadowStore(t)
 			ctx := context.Background()
 			var rows []wsmeta.CatalogRow
-			for id, project := range map[string]string{"cold": "/w/repo", "other": "/w/feat"} {
+			for id, project := range map[string]string{"cold": "/w/repo/subdir", "other": "/w/feat/subdir"} {
 				raw, err := json.Marshal(Session{Registration: Registration{Project: project, GitCommonDir: "/w/repo/.git"}})
 				shadowOK(t, err)
 				rows = append(rows, wsmeta.CatalogRow{ReplyID: id, Location: wsmeta.ArchiveArchived, RowJSON: raw})
@@ -70,13 +70,38 @@ func TestRailLayoutShadowColdFold(t *testing.T) {
 	}
 }
 
+func TestRailLayoutShadowColdFolderMembership(t *testing.T) {
+	s := shadowStore(t)
+	ctx := context.Background()
+	root, nested := "/w/plain", "/w/plain/nested"
+	raw, err := json.Marshal(Session{Registration: Registration{Project: nested + "/subdir"}})
+	shadowOK(t, err)
+	shadowOK(t, s.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{{ReplyID: "cold", Location: wsmeta.ArchiveArchived, RowJSON: raw}}, nil))
+	view := RailView{Workspaces: []RailWorkspace{
+		{Path: root},
+		{Path: nested, Sessions: []RailRow{{ReplyID: "p1", Live: true}, {ReplyID: "p2", Live: true}}},
+	}}
+	doc := emptyLayout()
+	doc.Workspaces[nested] = &railLayoutWS{Order: []string{"p1", "cold", "p2"}, Stars: []string{"cold"}}
+	shadowSeed(t, s, doc, "cold")
+	shadowApply(t, s, railLayoutRequest{Op: "move", RID: "p1", After: "p2"}, railFactsOf(view))
+	if slices.Contains(s.doc.Workspaces[nested].Stars, "cold") {
+		t.Fatal("deepest folder member remained starred")
+	}
+	for _, row := range shadowRead(t, s) {
+		if row.ReplyID == "cold" && row.Starred {
+			t.Fatal("folder shadow remained starred")
+		}
+	}
+}
+
 func TestRailLayoutShadowColdFoldLookupFailure(t *testing.T) {
 	s := shadowStore(t)
 	doc := emptyLayout()
 	doc.Workspaces["/w/plain"] = &railLayoutWS{Order: []string{"p1", "cold", "p2"}, Stars: []string{"cold"}}
 	replaceLayoutForTest(t, s, doc)
 	calls := 0
-	s.setArchivedProvider(func(context.Context, []string) (map[string]string, error) {
+	s.setArchivedProvider(func(context.Context, []string) (map[string]railInput, error) {
 		calls++
 		return nil, errors.New("lookup failed")
 	})
