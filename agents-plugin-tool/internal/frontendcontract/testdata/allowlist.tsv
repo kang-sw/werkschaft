@@ -204,6 +204,7 @@ scroll-listener	internal/wsdashboard/assets/cards-toolbar.js	buildStateFilter	de
 scroll-listener	internal/wsdashboard/assets/cards-toolbar.js	floatToolbar	debt	Existing raw scroll registration in floatToolbar	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-bg-exec-monitor.js	bgRenderDock	debt	Existing raw scroll registration in bgRenderDock	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-board-mount.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wsdashboard/assets/dashboard-companion-relay.js	startCompanionRelay	adapter	Lease-managed capturing scroll adapter records intent and queues coalesced wsReadPhase geometry refresh	permanent designated adapter
 scroll-listener	internal/wsdashboard/assets/dashboard-companion-stage-layout.js	create.bindLayout	debt	Existing raw scroll registration in create.bindLayout	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-companion-stage.js	mount.bindScrollMotion	debt	Existing raw scroll registration in mount.bindScrollMotion	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-composer-pickers.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
@@ -231,10 +232,12 @@ scroll-listener	internal/wsdashboard/assets/dashboard-workspace-admission.js	(to
 scroll-listener	internal/wsdashboard/assets/dashboard.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/files-dom.js	create.wire	debt	Existing raw scroll registration in create.wire	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/files-views.js	create.renderColumns	debt	Existing raw scroll registration in create.renderColumns	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wsdashboard/assets/gal-launch.js	attachSc.watch	adapter	Lease-managed capturing scroll adapter records intent and queues coalesced scheduler read	permanent designated adapter
 scroll-listener	internal/wsdashboard/assets/gal-rail-preview.js	createController.attach	debt	Existing raw scroll registration in createController.attach	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/mention.js	attach	debt	Existing raw scroll registration in attach	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/preview-region.js	regionListen	debt	Existing raw scroll registration in regionListen	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/rail.js	hover	debt	Existing raw scroll registration in hover	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wsdashboard/assets/tracker-mount.js	installTrackerLeases	adapter	Lease-managed capturing scroll adapters record intent and queue coalesced document scheduler jobs	permanent designated adapter
 scroll-listener	internal/wsdashboard/assets/webcard-native.js	wire	debt	Existing raw scroll registration in wire	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/board-popup-composer.js	BoardPopupComposer.prototype._bindOpenListeners	debt	Existing raw scroll registration in BoardPopupComposer.prototype._bindOpenListeners	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/deps.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
