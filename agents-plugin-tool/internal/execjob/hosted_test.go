@@ -1635,19 +1635,27 @@ func TestHostedRefusedLaunchKeepsNoRing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rings := func() int {
+	// A refused launch registers its JobOutput in the ring registry before
+	// admission and never enters h.jobs, so only rings.jobs can show a leak.
+	rings := func() [2]int {
 		fx.h.mu.Lock()
-		defer fx.h.mu.Unlock()
-		return len(fx.h.jobs)
+		jobs := len(fx.h.jobs)
+		fx.h.mu.Unlock()
+		fx.h.rings.mu.Lock()
+		defer fx.h.rings.mu.Unlock()
+		return [2]int{jobs, len(fx.h.rings.jobs)}
 	}
 	before := rings()
+	if before != [2]int{HostedMaxJobs, HostedMaxJobs} {
+		t.Fatalf("jobs/rings before refusals = %v, want %d each", before, HostedMaxJobs)
+	}
 	for i := 0; i < 3; i++ {
 		if _, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true}); err == nil || !strings.Contains(err.Error(), "already run") {
 			t.Fatalf("launch over the cap = %v", err)
 		}
 	}
 	if after := rings(); after != before {
-		t.Fatalf("refused launches left rings: %d before, %d after", before, after)
+		t.Fatalf("refused launches left jobs/rings: %v before, %v after", before, after)
 	}
 }
 
