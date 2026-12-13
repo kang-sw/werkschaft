@@ -441,7 +441,9 @@ func (st Store) Abort(root, key string) (Response, error) {
 	pid := 0
 	if v, ok := active.Load(activeKey(root, key)); ok {
 		pid = v.(*activeJob).cmd.Process.Pid
-	} else if rec.PID > 0 {
+	} else if rec.PID > 0 && persistedProcessMatches(rec.PID, rec.StartedAt) {
+		// A persisted PID may have been recycled since the job ended (or across
+		// a reboot); kill it only while it still names the job's process.
 		pid = rec.PID
 	}
 	if pid > 0 {

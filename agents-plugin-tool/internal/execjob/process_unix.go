@@ -20,6 +20,12 @@ func processAlive(pid int) bool {
 	return err == nil || err == syscall.EPERM
 }
 
+// persistedProcessMatches reports whether a persisted job PID may be killed.
+// Unix kills the PID's process groups without a creation-time identity check,
+// as before; the Windows implementation verifies CreationTime against
+// startedAt.
+func persistedProcessMatches(int, string) bool { return true }
+
 func cancelProcess(pid int) error {
 	if pid <= 0 {
 		return nil
