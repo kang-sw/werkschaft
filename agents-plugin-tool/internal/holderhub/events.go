@@ -490,6 +490,7 @@ func translate(ev core.Event) wsholder.Event {
 		v.Signal = signalNumber(ev.Exit.Signal)
 		v.Reason = ev.Exit.Reason
 		v.Detail = ev.Exit.Detail
+		v.StoppedAt = ev.Exit.StoppedAt
 		if ev.Exit.Signal != "" && v.Signal == nil {
 			v.Reason = ev.Exit.Signal
 		}

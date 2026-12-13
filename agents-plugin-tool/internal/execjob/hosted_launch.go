@@ -436,7 +436,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	if st.Reason == "launch_failed" {
 		// The terminal Spawn reply is authoritative even if its live event
 		// has not arrived (or the daemon reconnects before it does).
-		h.endFromExit(j, wsholder.Exit{ExitCode: st.ExitCode, Signal: st.Signal, Reason: st.Reason, Detail: st.Detail})
+		h.endFromExit(j, wsholder.Exit{ExitCode: st.ExitCode, Signal: st.Signal, Reason: st.Reason, Detail: st.Detail, StoppedAt: st.StoppedAt})
 		h.goBackground(func() { h.stopJobHolder(j, holder) })
 	}
 	h.mu.Lock()
