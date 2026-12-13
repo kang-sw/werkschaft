@@ -11,7 +11,12 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsclaudeimport"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
+
+func init() {
+	wsstate.RegisterSessionImportRule(wsclaudeimport.StagingDirName, wsclaudeimport.IsImportFileName)
+}
 
 // ImportLaunch retains validated private launch options for the import bridge.
 type ImportLaunch struct {
