@@ -114,7 +114,7 @@ func TestStreamingSearchFragmentBound(t *testing.T) {
 	p := j.scanPlan(StreamCombined)
 	fragments := 0
 	var nums []int
-	p.lines(p.runs[0], 0, func(l scanLine) bool {
+	p.lines(p.runs[0], p.runs[0].start, int(p.runs[0].lines)+1, 0, func(l scanLine) bool {
 		if len(l.raw) > searchLineFragment || !utf8.Valid(l.raw) {
 			t.Fatal("unbounded/invalid fragment", len(l.raw))
 		}
@@ -253,5 +253,290 @@ func TestStreamingSearchAppendAfterPreview(t *testing.T) {
 	}
 	if got := j.TailLines(StreamStdout, 2); got != "new\nlast\n" {
 		t.Fatal(got)
+	}
+}
+
+func TestStreamingColdSearchPaginationLoadsConstantChunks(t *testing.T) {
+	s, _, _ := coldFixture(t)
+	counted := &countWindowStore{ColdOutputStore: s}
+	r := spillRings(t, counted, RingOptions{ChunkBytes: coldChunkBytes, HeadChunks: coldHeadChunks, TailChunks: coldTailChunks, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("cold-24m")
+	line := []byte("match line 0123456789abcdef\n")
+	// 33 MiB forces 8 MiB pinned head + omitted middle + 24 MiB (192 chunks) cold tail.
+	r.Append(j, StreamStdout, bytes.Repeat(line, (33<<20)/len(line)))
+	r.Seal(j)
+	r.Flush()
+	evictSearchPayloads(r, j)
+	baseline := r.Used()
+
+	written := j.Written(StreamCombined)
+	evicted := j.Evicted(StreamCombined)
+	if evicted <= int64(coldHeadChunks)*coldChunkBytes {
+		t.Fatalf("evicted = %d, want omitted middle past %d MiB head", evicted, (coldHeadChunks*coldChunkBytes)>>20)
+	}
+
+	re := regexp.MustCompile("match")
+	counted.loads.Store(0)
+	page1 := j.Search(StreamCombined, re, written-16*1024, 2, 1024)
+	loads1 := counted.loads.Load()
+	if page1.MatchesShown == 0 || !page1.Truncated || len(page1.Lines) == 0 {
+		t.Fatalf("unexpected page1: %+v", page1)
+	}
+	if loads1 == 0 || loads1 > 3 {
+		t.Fatalf("page1 loaded %d chunks near tail end, want O(1) (<= 3)", loads1)
+	}
+
+	counted.loads.Store(0)
+	page2 := j.Search(StreamCombined, re, page1.NextFromByte, 2, 1024)
+	loads2 := counted.loads.Load()
+	if page2.MatchesShown == 0 || len(page2.Lines) == 0 {
+		t.Fatalf("unexpected page2: %+v", page2)
+	}
+	if loads2 == 0 || loads2 > 3 {
+		t.Fatalf("page2 loaded %d chunks near tail end, want O(1) (<= 3)", loads2)
+	}
+	if r.Used() != baseline {
+		t.Fatalf("search promoted chunks: used=%d baseline=%d", r.Used(), baseline)
+	}
+}
+
+func TestStreamingColdSearchContextAcrossChunkBoundary(t *testing.T) {
+	var buf bytes.Buffer
+	// Build lines of varied lengths around a 37-byte chunk size, including a
+	// multi-chunk line (zero newlines in intermediate chunks) and matches right
+	// before and after chunk boundaries.
+	for i := 0; i < 40; i++ {
+		switch i {
+		case 18:
+			fmt.Fprintf(&buf, "long-before-chunk-%s-end\n", strings.Repeat("z", 120))
+		case 20, 24, 30, 35:
+			fmt.Fprintf(&buf, "needle-%02d-boundary-payload\n", i)
+		default:
+			fmt.Fprintf(&buf, "line-%02d-filler-text\n", i)
+		}
+	}
+	data := buf.Bytes()
+
+	s, _, _ := coldFixture(t)
+	r := spillRings(t, s, RingOptions{ChunkBytes: 37, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("boundary")
+	r.Append(j, StreamStdout, data)
+	r.Seal(j)
+	r.Flush()
+	evictSearchPayloads(r, j)
+
+	// Single-chunk ring serves as the pre-change full-from-start oracle.
+	oracleRings := NewOutputRings(RingOptions{ChunkBytes: 1 << 20, HeadChunks: 4, TailChunks: 4, RAMBytes: -1, IdleTTL: -1})
+	oracle := oracleRings.NewJob("oracle")
+	oracleRings.Append(oracle, StreamStdout, data)
+	oracleRings.Seal(oracle)
+
+	re := regexp.MustCompile("needle")
+	var cursors []int64
+	for off := int64(0); off < int64(len(data)); off += 37 {
+		if off > 0 {
+			cursors = append(cursors, off-1, off, off+1)
+		} else {
+			cursors = append(cursors, 0)
+		}
+	}
+	for _, ctx := range []int{0, 1, 2, 5} {
+		for _, from := range cursors {
+			for _, budget := range []int{64, 180} {
+				got := j.Search(StreamCombined, re, from, ctx, budget)
+				want := oracle.Search(StreamCombined, re, from, ctx, budget)
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("ctx=%d from=%d budget=%d mismatch:\n got=%+v\nwant=%+v", ctx, from, budget, got, want)
+				}
+				for _, l := range got.Lines {
+					wantLine := 1 + bytes.Count(data[:l.Start], newline)
+					if l.Line != wantLine {
+						t.Fatalf("ctx=%d from=%d line at offset %d has Line=%d, want %d", ctx, from, l.Start, l.Line, wantLine)
+					}
+				}
+			}
+		}
+	}
+
+	// Head+tail omitted middle: verify absolute line numbers across the gap
+	// match actual newlines in the full byte stream.
+	gapRings := spillRings(t, s, RingOptions{ChunkBytes: 37, HeadChunks: 2, TailChunks: 12, RAMBytes: -1, IdleTTL: -1})
+	gj := gapRings.NewJob("gap-boundary")
+	gapRings.Append(gj, StreamStdout, data)
+	gapRings.Seal(gj)
+	gapRings.Flush()
+	evictSearchPayloads(gapRings, gj)
+
+	tailStart := gj.Evicted(StreamCombined)
+	if tailStart <= 2*37 {
+		t.Fatalf("expected head+tail gap, tailStart=%d", tailStart)
+	}
+	for _, ctx := range []int{0, 2, 4} {
+		for _, from := range []int64{tailStart, tailStart + 37, tailStart + 74, tailStart + 150} {
+			got := gj.Search(StreamCombined, re, from, ctx, 96)
+			for _, l := range got.Lines {
+				wantLine := 1 + bytes.Count(data[:l.Start], newline)
+				if l.Line != wantLine {
+					t.Fatalf("gap ctx=%d from=%d offset %d: got Line=%d, want %d", ctx, from, l.Start, l.Line, wantLine)
+				}
+				if l.Text != string(bytes.TrimSuffix(data[l.Start:l.End], []byte{'\r'})) {
+					t.Fatalf("gap text mismatch at [%d,%d): got %q", l.Start, l.End, l.Text)
+				}
+			}
+		}
+	}
+
+	// Preview overlap: chunks inside [previewStart, previewEnd) must step back
+	// before previewStart (or run.start), preserving exact line numbers.
+	preview := data[len(data)-200:]
+	metas, err := s.ChunkMetas("boundary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hr := NewOutputRings(RingOptions{
+		ChunkBytes: 37,
+		HeadChunks: 64,
+		TailChunks: 192,
+		RAMBytes:   -1,
+		IdleTTL:    -1,
+		Cold:       s,
+		Hydrate: func(id string) (ColdHydration, error) {
+			return ColdHydration{Metas: metas, Previews: [3][]byte{preview, preview, nil}}, nil
+		},
+	})
+	hj := hr.NewRestoredJob("boundary", [3]int64{int64(len(data)), int64(len(data)), 0})
+	for _, from := range []int64{int64(len(data)) - 150, int64(len(data)) - 60} {
+		got := hj.Search(StreamCombined, re, from, 2, 120)
+		want := oracle.Search(StreamCombined, re, from, 2, 120)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("hydrated preview overlap from=%d:\n got=%+v\nwant=%+v", from, got, want)
+		}
+	}
+
+	// Restore+Append: uncounted preview before cold/resident chunks must keep
+	// absolute line numbers across pagination.
+	raRings := NewOutputRings(RingOptions{ChunkBytes: 37, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	raj := raRings.NewJob("restore-append")
+	split := bytes.Index(data, []byte("\n")) + 1
+	raRings.Restore(raj, [3]int64{int64(split), int64(split), 0}, data[:split], nil, data[:split])
+	raRings.Append(raj, StreamStdout, data[split:])
+	for _, from := range []int64{0, 200, int64(len(data)) - 200} {
+		got := raj.Search(StreamCombined, re, from, 2, 120)
+		want := oracle.Search(StreamCombined, re, from, 2, 120)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("restore+append from=%d:\n got=%+v\nwant=%+v", from, got, want)
+		}
+	}
+
+	// Interleaved stdout/stderr with an all-stderr chunk (LineCount[stdout]==0)
+	// must skip empty stdout chunks cleanly when walking backward.
+	mixRings := spillRings(t, s, RingOptions{ChunkBytes: 37, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	mj := mixRings.NewJob("mix-streams")
+	mixOracleRings := NewOutputRings(RingOptions{ChunkBytes: 1 << 20, HeadChunks: 4, TailChunks: 4, RAMBytes: -1, IdleTTL: -1})
+	mixOracle := mixOracleRings.NewJob("mix-oracle")
+	mixWrites := []struct {
+		s Stream
+		b []byte
+	}{
+		{StreamStdout, []byte("out-1\nneedle-out-2\nout-3\n")},
+		{StreamStderr, []byte(strings.Repeat("err-only-chunk-filler\n", 5))},
+		{StreamStdout, []byte("out-4\nout-5\nneedle-out-6\nout-7\n")},
+	}
+	for _, w := range mixWrites {
+		mixRings.Append(mj, w.s, w.b)
+		mixOracleRings.Append(mixOracle, w.s, w.b)
+	}
+	mixRings.Seal(mj)
+	mixRings.Flush()
+	evictSearchPayloads(mixRings, mj)
+	mixOracleRings.Seal(mixOracle)
+	outWritten := mj.Written(StreamStdout)
+	for _, from := range []int64{0, 23, outWritten - 15} {
+		got := mj.Search(StreamStdout, re, from, 2, 96)
+		want := mixOracle.Search(StreamStdout, re, from, 2, 96)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("mixed stream stdout from=%d:\n got=%+v\nwant=%+v", from, got, want)
+		}
+	}
+}
+
+func TestStreamingColdSearchFullPaginationMatchesOracle(t *testing.T) {
+	var buf bytes.Buffer
+	for i := 0; i < 60; i++ {
+		if i%4 == 0 {
+			fmt.Fprintf(&buf, "needle hit %02d payload\n", i)
+		} else {
+			fmt.Fprintf(&buf, "filler row %02d abcdef\n", i)
+		}
+	}
+	data := buf.Bytes()
+
+	s, _, _ := coldFixture(t)
+	r := spillRings(t, s, RingOptions{ChunkBytes: 43, HeadChunks: 64, TailChunks: 192, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("paginate-oracle")
+	r.Append(j, StreamStdout, data)
+	r.Seal(j)
+	r.Flush()
+	evictSearchPayloads(r, j)
+
+	oracleRings := NewOutputRings(RingOptions{ChunkBytes: 1 << 20, HeadChunks: 4, TailChunks: 4, RAMBytes: -1, IdleTTL: -1})
+	oracle := oracleRings.NewJob("oracle")
+	oracleRings.Append(oracle, StreamStdout, data)
+	oracleRings.Seal(oracle)
+
+	re := regexp.MustCompile("needle")
+	collectPages := func(target *JobOutput, ctx, budget int) ([]SearchResult, []SearchLine) {
+		var pages []SearchResult
+		var lines []SearchLine
+		from := int64(-1)
+		for p := 0; p < 500; p++ {
+			res := target.Search(StreamCombined, re, from, ctx, budget)
+			pages = append(pages, res)
+			lines = append(lines, res.Lines...)
+			if !res.Truncated {
+				if res.NextFromByte < res.Written {
+					from = res.NextFromByte
+					continue
+				}
+				return pages, lines
+			}
+			if res.NextFromByte <= from {
+				t.Fatalf("no forward progress at page %d: %d <= %d", p, res.NextFromByte, from)
+			}
+			from = res.NextFromByte
+		}
+		t.Fatalf("pagination exceeded 500 pages")
+		return nil, nil
+	}
+
+	for _, ctx := range []int{0, 1, 3} {
+		for _, budget := range []int{48, 96, 180} {
+			gotPages, gotLines := collectPages(j, ctx, budget)
+			wantPages, wantLines := collectPages(oracle, ctx, budget)
+			if !reflect.DeepEqual(gotPages, wantPages) {
+				t.Fatalf("ctx=%d budget=%d page sequence mismatch:\n got=%+v\nwant=%+v", ctx, budget, gotPages, wantPages)
+			}
+			if !reflect.DeepEqual(gotLines, wantLines) {
+				t.Fatalf("ctx=%d budget=%d line sequence mismatch", ctx, budget)
+			}
+		}
+	}
+
+	// Head+tail pagination crosses the omitted middle with exact line numbers.
+	gapRings := spillRings(t, s, RingOptions{ChunkBytes: 43, HeadChunks: 4, TailChunks: 16, RAMBytes: -1, IdleTTL: -1})
+	gj := gapRings.NewJob("paginate-gap")
+	gapRings.Append(gj, StreamStdout, data)
+	gapRings.Seal(gj)
+	gapRings.Flush()
+	evictSearchPayloads(gapRings, gj)
+	_, gapLines := collectPages(gj, 2, 72)
+	if len(gapLines) == 0 {
+		t.Fatal("expected head+tail paginated lines")
+	}
+	for _, l := range gapLines {
+		wantLine := 1 + bytes.Count(data[:l.Start], newline)
+		if l.Line != wantLine {
+			t.Fatalf("head+tail line at %d: got Line=%d, want %d", l.Start, l.Line, wantLine)
+		}
 	}
 }

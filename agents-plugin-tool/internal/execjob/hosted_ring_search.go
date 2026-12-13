@@ -24,7 +24,8 @@ type scanPlan struct {
 
 type scanChunk struct {
 	windowChunk
-	first, end int64
+	first, end           int64
+	lineStart, lineCount int64
 }
 
 func (j *JobOutput) scanPlan(s Stream) scanPlan {
@@ -34,7 +35,13 @@ func (j *JobOutput) scanPlan(s Stream) scanPlan {
 	defer r.mu.Unlock()
 	p := scanPlan{j: j, s: s, written: j.written[s], runs: j.runsLocked(s, false, nil)}
 	j.eachChunkLocked(func(c *outChunk) {
-		p.chunks = append(p.chunks, scanChunk{windowChunk: windowChunk{c: c, key: c.meta.ChunkKey, gen: c.putGeneration}, first: c.meta.First[s], end: c.meta.End[s]})
+		p.chunks = append(p.chunks, scanChunk{
+			windowChunk: windowChunk{c: c, key: c.meta.ChunkKey, gen: c.putGeneration},
+			first:       c.meta.First[s],
+			end:         c.meta.End[s],
+			lineStart:   c.meta.LineStart[s],
+			lineCount:   c.meta.LineCount[s],
+		})
 	})
 	p.preview = j.preview[s]
 	p.previewStart = j.previewEnd[s] - int64(len(p.preview))
@@ -112,12 +119,12 @@ type scanLine struct {
 }
 
 // lines joins records/chunks and carries UTF-8 through fragment boundaries.
-// A cursor splits only its containing line; earlier complete lines remain
-// available to Search for pre-cursor trailing context.
-func (p *scanPlan) lines(run outputRun, cursor int64, f func(scanLine) bool) {
+// Scanning begins at from with 1-based line number. A cursor splits only its
+// containing line; earlier complete lines remain available to Search for
+// pre-cursor trailing context.
+func (p *scanPlan) lines(run outputRun, from int64, number int, cursor int64, f func(scanLine) bool) {
 	buf := make([]byte, 0, 4096)
-	start, pos := run.start, run.start
-	number := int(run.lines) + 1
+	start, pos := from, from
 	stopped := false
 	emit := func(next int64) bool {
 		ok := f(scanLine{start: start, end: start + int64(len(buf)), next: next, number: number, raw: buf})
@@ -125,7 +132,7 @@ func (p *scanPlan) lines(run outputRun, cursor int64, f func(scanLine) bool) {
 		buf = buf[:0]
 		return ok
 	}
-	p.bytes(run, run.start, func(at int64, b []byte) bool {
+	p.bytes(run, from, func(at int64, b []byte) bool {
 		if at != pos { // A failed cold load is a hole, never a line join.
 			buf = buf[:0]
 			start = at
@@ -180,6 +187,65 @@ func (p *scanPlan) lines(run outputRun, cursor int64, f func(scanLine) bool) {
 	if !stopped && len(buf) > 0 {
 		emit(pos)
 	}
+}
+
+func (p *scanPlan) chunksOverlap(from, to int64) bool {
+	for _, w := range p.chunks {
+		if w.first < to && w.end > from {
+			return true
+		}
+	}
+	return false
+}
+
+// searchScanStart selects the latest chunk start >= run.start whose chunks
+// before cursorChunk hold at least contextLines+1 newlines, avoiding the
+// preview range [previewStart, previewEnd) where preview bytes override chunks.
+func (p *scanPlan) searchScanStart(run outputRun, cursor int64, contextLines int) (int64, int) {
+	scanStart := run.start
+	scanNumber := int(run.lines) + 1
+	if cursor <= run.start {
+		return scanStart, scanNumber
+	}
+	cursorChunk := -1
+	for i, w := range p.chunks {
+		if w.first <= cursor && cursor < w.end {
+			cursorChunk = i
+			break
+		}
+	}
+	previewEnd := p.previewStart + int64(len(p.preview))
+	hasPreview := len(p.preview) > 0
+	if cursorChunk < 0 && hasPreview && cursor >= p.previewStart && cursor < previewEnd &&
+		len(p.chunks) > 0 && cursor >= p.chunks[len(p.chunks)-1].end {
+		cursorChunk = len(p.chunks)
+	}
+	if cursorChunk <= 0 {
+		return scanStart, scanNumber
+	}
+	var lineSum int64
+	for i := cursorChunk - 1; i >= 0; i-- {
+		w := p.chunks[i]
+		if w.first < run.start {
+			break
+		}
+		lineSum += w.lineCount
+		if lineSum < int64(contextLines)+1 {
+			continue
+		}
+		if hasPreview && w.first >= p.previewStart && w.first < previewEnd {
+			continue
+		}
+		scanStart = w.first
+		scanNumber = int(w.lineStart) + 1
+		if hasPreview && p.previewStart >= run.start && scanStart >= previewEnd && !p.chunksOverlap(p.previewStart, previewEnd) {
+			// Restore+Append prepends a preview whose newlines were not counted
+			// in subsequent chunks' LineStart metadata.
+			scanNumber += bytes.Count(p.preview, newline)
+		}
+		return scanStart, scanNumber
+	}
+	return scanStart, scanNumber
 }
 
 type contextLine struct {
@@ -259,10 +325,11 @@ func (j *JobOutput) Search(s Stream, re *regexp.Regexp, fromByte int64, contextL
 		}
 		lastSelected = v.index
 	}
+	scanStart, scanNumber := p.searchScanStart(plan.run, plan.start, contextLines)
 	// Earlier complete lines only restore trailing context at a line-start
 	// cursor. A cursor inside a line discards its prefix in lines().
-	priorNext := plan.run.start
-	p.lines(plan.run, plan.start, func(l scanLine) bool {
+	priorNext := scanStart
+	p.lines(plan.run, scanStart, scanNumber, plan.start, func(l scanLine) bool {
 		match := re.Match(l.raw)
 		if l.start < plan.start {
 			priorNext = l.next
@@ -353,7 +420,7 @@ func (j *JobOutput) Grep(s Stream, pattern string, before, after, maxMatches int
 		var history [SearchMaxContextLines][]byte
 		historyHead, historyCount := 0, 0
 		active := make([]int, 0, after)
-		p.lines(run, run.start, func(l scanLine) bool {
+		p.lines(run, run.start, int(run.lines)+1, run.start, func(l scanLine) bool {
 			raw := bytes.TrimSuffix(l.raw, []byte{'\r'})
 			display := raw
 			if len(display) > textreader.MaxReadLimit {
