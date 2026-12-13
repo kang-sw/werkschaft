@@ -55,11 +55,16 @@ type FlatSpan struct {
 }
 
 // OmittedRange is the endpoint pointer for oldest events trimmed by a halving pass.
+// It persists inside a checkpoint's cut_link.omitted with the snake_case keys
+// its audit-meta twin uses (omitted_first_id, ...).
 type OmittedRange struct {
-	FirstID, LastID         string // event IDs (audit ID or ring entry name)
-	FirstSource, LastSource string // FlatSourceAudit | FlatSourceRing
-	FirstAt, LastAt         time.Time
-	Count                   int
+	FirstID     string    `json:"first_id,omitempty"` // event ID (audit ID or ring entry name)
+	LastID      string    `json:"last_id,omitempty"`
+	FirstSource string    `json:"first_source,omitempty"` // FlatSourceAudit | FlatSourceRing
+	LastSource  string    `json:"last_source,omitempty"`
+	FirstAt     time.Time `json:"first_at"`
+	LastAt      time.Time `json:"last_at"`
+	Count       int       `json:"count,omitempty"`
 }
 
 // FlattenSpan merges post-cut audit events with post-cut ring-only kinds in chronological order

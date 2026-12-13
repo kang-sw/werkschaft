@@ -154,7 +154,7 @@ declare namespace ws {
      * Read-only: read one message's full verbatim body and metadata from this session's in-memory mailbox history by exact id or unambiguous id prefix (without consuming or mutating state).
      * @returnsGo mcp.mailboxReadOut
      * @tier 1
-     * @brief Read a message's full body and metadata by exact id or unambiguous prefix; does not consume mail.
+     * @brief Read a message's body and metadata by id or unique prefix; does not consume mail.
      */
     function read(args: {
       /**

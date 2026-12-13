@@ -5,7 +5,7 @@ declare namespace ws {
      * Search your own retained history across compactions (audit events and conversation ring), or an owned descendant's via target. Each snippet is at most 1 KiB. One call scans at most 64 MiB of audit history, then sets scan_capped; next_cursor continues. Hits carry source and id for transcript.read.
      * @returnsGo wsdashboard.TranscriptSearchResponse
      * @tier 2
-     * @brief Search your own (or an owned descendant's) history across compactions; hits feed transcript.read.
+     * @brief Search your or an owned descendant's history across compactions; hits feed transcript.read.
      */
     function search(args: {
       /**
@@ -66,7 +66,7 @@ declare namespace ws {
      * Read verbatim records of your own retained history from one source, or an owned descendant's via target. With id: that record plus before/after neighbours (each max 20). Without id: forward pages from the oldest retained record (limit default 20, max 100). max_bytes default 64 KiB, max 1 MiB; a longer record continues via next_cursor. history_evicted: the id or span is older than retained history.
      * @returnsGo wsdashboard.TranscriptReadResponse
      * @tier 2
-     * @brief Read verbatim records of your own (or an owned descendant's) history by id or page.
+     * @brief Read verbatim history records (yours or an owned descendant's) by id or page.
      */
     function read(args: {
       /**

@@ -38,6 +38,9 @@ type companionRunnerHooks struct {
 	onFilesWritten        func(role, replyID, wsKey string)
 	studioContext         func(replyID string) string
 	onClose               func(role, replyID, wsKey, reason string)
+	// transcript late-binds the daemon's transcript host for hosted renders;
+	// nil (or a nil result before the daemon is bound) lists no transcript.*.
+	transcript func() mcp.TranscriptHost
 }
 
 func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders wsagent.HolderHost, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
@@ -87,6 +90,9 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		r.SessionRecords = companion.sessionRecords
 		r.Endpoint = companion.endpoint
 		r.RegistrationLookup = companion.registrationLookup
+		if companion.transcript != nil {
+			r.Transcript = companion.transcript()
+		}
 		return r
 	}
 	var remote wsagent.RemoteMailHooks
@@ -135,7 +141,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		// and a lead without ws skills runs the package's lead playbooks as
 		// dashboard commands whose turn carries the playbook body.
 		LeadManual: func(backend, dir, key string) (string, error) {
-			return renderLeadManual(render(backends[backend]), dir, key)
+			return renderLeadManual(withConversation(render(backends[backend]), key), dir, key)
 		},
 		WorkerNotes: workerNotesHook(notes),
 		WorkerDirectTools: func(backend, dir, key string, allowed []string, permission wsagent.PermissionLevel, forwards bool, exposure wsagent.WorkerToolExposure) ([]string, error) {
@@ -147,7 +153,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 			return renderWorkerDirectTools(projection, dir, key, allowed, permission, forwards)
 		},
 		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
-			return renderWorkerToolCatalog(render(backends[backend]), dir, key, allowedTools, permission, workerForwards)
+			return renderWorkerToolCatalog(withConversation(render(backends[backend]), key), dir, key, allowedTools, permission, workerForwards)
 		},
 		LeadNativeAutoAllowedTools: func(backend, root, key string, rec wsagent.Record) ([]string, error) {
 			env, err := hostedRenderEnv(root)
@@ -187,13 +193,13 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 			return mcp.ClaudeNativeAutoAllowedTools(opts, backends[backend], key)
 		},
 		WorkerRestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, allowed []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
-			return renderWorkerRestoreBundle(render(backends[backend]), dir, key, cause, children, allowed, permission, workerForwards)
+			return renderWorkerRestoreBundle(withConversation(render(backends[backend]), key), dir, key, cause, children, allowed, permission, workerForwards)
 		},
 		LeadSessionState: func(backend, dir, key string) (wsagent.LeadStartState, error) {
 			return renderHostedLeadStartState(render(backends[backend]), dir, key)
 		},
 		RestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
-			return renderHostedRestoreBundle(render(backends[backend]), dir, key, cause, children)
+			return renderHostedRestoreBundle(withConversation(render(backends[backend]), key), dir, key, cause, children)
 		},
 		PlaybookCommands: hostedPlaybookCommands,
 		ExpandCommand: func(backend, dir, key, name string) (string, error) {

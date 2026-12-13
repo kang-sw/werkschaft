@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +27,25 @@ import (
 )
 
 var doExecutionSeq atomic.Uint64
+
+// doAuditRunID is a per-process nonce that keeps the audit IDs of ws/do inner
+// calls unique across daemon restarts, where doExecutionSeq starts over.
+var doAuditRunID = sync.OnceValue(func() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+})
+
+// doInnerAuditID is the audit envelope ID of one ws/do inner call's call or
+// result record. The call_id ("do-<seq>-<step>") pairs the two; the ID names
+// each record on its own, so transcript reads and cursors can address it.
+func doInnerAuditID(seq uint64, step int, kind wsaudit.Kind) string {
+	tag := "call"
+	if kind != wsaudit.KindToolCall {
+		tag = "result"
+	}
+	return fmt.Sprintf("do/%s/%d-%d#%s", doAuditRunID(), seq, step, tag)
+}
 
 // doCallState belongs to one serialized ws/do invocation and is never persisted.
 type doCallState struct {
@@ -528,6 +550,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 			harness = "mcp"
 		}
 		ev, _ := wsaudit.NewEnvelope(session, harness, time.Now(), kind)
+		ev.ID = doInnerAuditID(seq, req.Step, kind)
 		ev.Subkind, ev.CallID = canonical, callID
 		// Only provider-supplied identity joins the outer harness audit row.
 		// The synthetic do execution id is local and proves no such relation.

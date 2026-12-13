@@ -234,9 +234,9 @@ func (d *Daemon) TranscriptSearch(ctx context.Context, req TranscriptSearchReque
 	case next.AD:
 		next.AI, next.AP = "", ""
 	case i == len(as.hits) && as.last != nil:
-		next.AI, next.AP = as.last.ev.ID, as.last.pos
+		next.AI, next.AP = as.last.id(), as.last.pos
 	case lastAudit != nil:
-		next.AI, next.AP = lastAudit.ev.ID, lastAudit.pos
+		next.AI, next.AP = lastAudit.id(), lastAudit.pos
 	}
 	if !(next.RD && next.AD) {
 		resp.NextCursor = encodeTranscriptCursor(next)
@@ -324,13 +324,15 @@ func (d *Daemon) transcriptAuditScan(ctx context.Context, sc transcriptScope, ba
 		if snippet, ok := transcriptAuditMatch(&ref.ev, sc, terms); ok {
 			ev := &ref.ev
 			res.hits = append(res.hits, tsCand{at: ev.At, ref: ref, hit: TranscriptHit{
-				Source: TranscriptSourceAudit, ID: ev.ID, Kind: string(ev.Kind), Timestamp: transcriptStamp(ev.At),
+				Source: TranscriptSourceAudit, ID: auditEventID(ev), Kind: string(ev.Kind), Timestamp: transcriptStamp(ev.At),
 				Snippet: snippet, CallID: sc.scrub(ev.CallID), Tool: sc.scrub(transcriptTool(ev)),
 			}})
 		}
 		r := ref
 		res.last = &r
-		posID, posPos = ref.ev.ID, ref.pos
+		// Every retained event has an address (an ID or its store sequence),
+		// so the exclusive cursor always advances past what was examined.
+		posID, posPos = ref.id(), ref.pos
 		if len(res.hits) == limit {
 			res.end = len(pending) == 0 && pageEnd
 			return res, nil
@@ -362,7 +364,7 @@ func (d *Daemon) transcriptCuts(ctx context.Context, sc transcriptScope) []trans
 		q.Kinds = []wsaudit.Kind{wsaudit.KindCompaction}
 		if p, err := sc.audit.ReadPage(ctx, sc.id, q); err == nil {
 			for _, ev := range p.Events {
-				auditCuts = append(auditCuts, transcriptCutMark{at: ev.At, id: ev.ID})
+				auditCuts = append(auditCuts, transcriptCutMark{at: ev.At, id: auditEventID(&ev)})
 			}
 		}
 	}

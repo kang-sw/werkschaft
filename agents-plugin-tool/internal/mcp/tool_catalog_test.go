@@ -272,6 +272,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		f.server.conv = &fakeConvHost{access: map[string]bool{"lead": true}}
 		f.server.extChat = extChatTestHost(t)
 		f.server.extChatListed = []string{"chat-test"}
+		f.server.transcript = newFakeTranscriptHost()
 		commands := &userCommandTestHost{leads: map[string]bool{"lead": true}}
 		f.server.userCommands = func() UserCommandHost { return commands }
 		f.server.descriptorResolved = true
