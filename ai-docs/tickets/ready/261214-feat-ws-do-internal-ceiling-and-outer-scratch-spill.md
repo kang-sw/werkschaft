@@ -117,6 +117,23 @@ Direct MCP tool results enter the LLM context window directly and need tight `4â
   - `TestToolsGoldenParity`, `TestDocReturnShapePreservesExistingSurfaces`, and `TestDocReturnShapeBindings` pass unchanged.
 - `go vet ./...`, `gofmt -l`, and independent `code-review-lite` CLEAR.
 
+### Result (b08320fdea) - 2026-12-14
+
+Landed in `0e432822ae..b08320fdea` (4 commits):
+
+- **Spine (`0e432822ae`):** `wsdo.CallBudget` (`internal/wsdo/budget.go`: `WithCallBudget`/`CallBudgetFrom`, `Max`/`Clamp`/`Fits`, `Exceeded` wrapping `ErrPayloadCeiling`), attached in `invokeDoTool` (not `wsdo.Run`, keeping `run.go`/`RunOptions` untouched for the concurrent `fix-wsdo-join-watchdog` branch); `doFSReadDefaultMaxBytes` removed, `agent.list` `full=false` default kept; `DefaultLimits().MaxStringBytes = DefaultCallPayloadBytes` (4 MiB) and the `run_test.go` pin updated.
+- **`fs.*` (`098862fc35`):** `callFS` receives `ctx` and threads an `fsLimits` value (zero = direct constants). Inside `ws/do`, `fs.read` text returns the whole file as a `string` (no 200-line default, 2000 clamp, 512 B cut or 4 KiB budget), `fs.read` JSON returns the selected window losslessly unless an explicit `max_bytes` (clamped to 4 MiB) authorizes a slice, `fs.grep`/`fs.glob`/`fs.list` lift byte budgets, line cuts and the 500-entry text cap while count defaults and scan caps stay; over 4 MiB all fail closed naming their narrowing arguments.
+- **`git.diff`, `git.search`, `rationale.query`, `session.list_user_commands`, `web.fetch` (`03d97dd2f6`):** `ctx` plumbed into `handleGitDiff`/`handleGitLog`/`handleRationaleQuery`/`handleUserCommandTool`/`handleTicketsQuery` (plumbing only for `git.log`/`tickets.query`). Inside `ws/do` these return lossless payloads up to 4 MiB (`git.diff` skips `TruncateDiffResult`; `git.search` buffer = ceiling; `rationale.query` uses unbudgeted `FormatText`/new `FormatJSON` lifting the 4096 B `rec.Text` cut; `session.list_user_commands` keeps its plain array shape; `web.fetch` raises `MaxOutputBytes` and reports size via additive `wsweb.Result.OutputBytes`) and fail closed beyond it.
+- **`whiteboard.query`, `whiteboard.read_referenced`, `conv.read`, `exec.tail` (`b08320fdea`):** explicit `max_bytes`/`bytes` clamp up to 4 MiB (`wswhiteboard.QueryOptions`, `readBoardReferencedText` `maxLines`, `wsconvidx.ReadOptions`/`ConvReadRequest.MaxBytesCeiling`, `execjob` `*Within` methods); omitted byte caps return losslessly or fail closed (count paging is not a failure); `exec.tail` keeps its 4 KiB default and never fails closed. `exec.shell`/`exec.run`/`exec.locked` previews are unchanged and guard-tested inside `ws/do` with 5 MiB stdout (no throw, `exec_id`/exit status intact).
+
+Verification (integrated at `b08320fdea`, `WS_MCP_NAMESPACE`/`WS_RSRC_DEV_CHECKOUT` unset):
+
+- `go vet ./...`: pass, 0 warnings. `gofmt -l` over changed Go files: only `internal/wsweb/fetch.go`, already unformatted at base `23893125b4` (not touched by alignment here).
+- `go test -race -count=1` for `internal/wsdo`, `wsgit`, `wsrationale`, `wswhiteboard`, `wsconvidx`, `wsweb`, `execjob`: all ok.
+- `go test -count=1 -timeout 40m ./internal/mcp/... ./internal/wsdashboard/...`: `wsdashboard` and `mcp/toolgen` ok; `internal/mcp` fails only `TestToolsGoldenParity` (`agenda.list` definition) and `TestToolCatalogTiersAndBudget` (full lead catalog 30032 > 30000 B). Both are pre-existing on the base: `b97804df85` changed `agenda.list`/`compact` descriptions without regenerating `tools_golden.json`; this phase changes no tool schema, description, golden or return-shape baseline. `TestDocReturnShapePreservesExistingSurfaces` and `TestDocReturnShapeBindings` pass. Full `internal/mcp` `-race` is deferred to the Phase 2 integrated run.
+
+Decisions: `conv.read` lifts only the read clamp; the index-time 64 KiB stored-entry clip (`wsconvidx` `MaxEntryBytes`) is out of scope, so entries indexed before are still clipped at storage. Fail-closed tests for `rationale.query`/`session.list_user_commands` use a small `CallBudget` at handler level (the user-command registry caps at 32 commands, far below 4 MiB). Streamed reads (`fs.read` text, `fs.grep`, `git.search`, `whiteboard.read_referenced`) report size as "more than 4194304 bytes".
+
 ### Phase 2: Outer `ws/do` return spill to session scratchpad with one-line nudge
 
 #### Scope
