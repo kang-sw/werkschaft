@@ -193,6 +193,37 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(manifest.stat().st_mtime_ns, stamp)
         subprocess.run(args + ['--check'], check=True)
 
+    def test_manifest_failed_write_preserves_original_and_cleans_temporary(self):
+        manifest = self.source.parent / 'manifest.json'
+        original = manifest.read_bytes()
+        self.source.write_bytes(b'changed resource')
+        before = set(manifest.parent.iterdir())
+        create_temporary = tempfile.NamedTemporaryFile
+
+        def failing_temporary(**kwargs):
+            stream = create_temporary(**kwargs)
+            write = stream.write
+
+            def partial_write(data):
+                write(data[:10])
+                stream.flush()
+                raise OSError('controlled mid-write failure')
+
+            stream.write = partial_write
+            return stream
+
+        argv = [str(SCRIPT), '--checkout', str(self.repo),
+                '--output', str(self.output), '--regen-manifest']
+        with mock.patch.object(generator.tempfile, 'NamedTemporaryFile',
+                               side_effect=failing_temporary), \
+             mock.patch.object(sys, 'argv', argv), \
+             mock.patch.object(sys, 'stderr') as stderr:
+            self.assertEqual(generator.main(), 1)
+        self.assertIn('controlled mid-write failure', str(stderr.write.call_args_list))
+        self.assertEqual(manifest.read_bytes(), original)
+        self.assertEqual(set(manifest.parent.iterdir()), before)
+        self.assertFalse(self.output.exists())
+
     def test_regeneration_matches_shipped_canonical_bytes(self):
         root = self.repo / 'agents-plugin-wsflow/rsrc'
         shutil.rmtree(root)

@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 
 PACKAGES = {"wsflow": "agents-plugin-wsflow"}
 TREES = ("rsrc", "skills")
@@ -106,7 +107,17 @@ def regenerate_resource_manifest(repo):
         data = data.replace(char, chr(92) + "u%04x" % ord(char))
     expected = (data + chr(10)).encode("utf-8")
     if not path.exists() or path.read_bytes() != expected:
-        path.write_bytes(expected)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False,
+                                             prefix=".manifest-", suffix=".tmp") as stream:
+                temporary = Path(stream.name)
+                stream.write(expected)
+                stream.flush()
+            os.replace(temporary, path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
 
 def validate_resource_manifest(repo):
