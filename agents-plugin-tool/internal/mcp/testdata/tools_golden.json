@@ -263,7 +263,7 @@
     "name": "ferrule"
   },
   {
-    "description": "Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It is restored with the session key after compaction or resume via workflow_state; clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.",
+    "description": "Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It survives compaction and resume with the session key; read it back with agenda.list, and clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.",
     "inputSchema": {
       "properties": {
         "key": {
@@ -317,9 +317,17 @@
     "name": "agenda.clear"
   },
   {
-    "description": "Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions.",
+    "description": "Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions. Pass key to read that blob's complete JSON value, or full: true to read every blob's complete JSON value in sorted key order. A missing key is an error; key and full are mutually exclusive.",
     "inputSchema": {
       "properties": {
+        "full": {
+          "description": "When true, return every agenda blob's complete pretty-printed JSON value in sorted key order. Do not combine with key.",
+          "type": "boolean"
+        },
+        "key": {
+          "description": "Agenda blob name whose complete pretty-printed JSON value to return. A missing key is an error. Do not combine with full.",
+          "type": "string"
+        },
         "session_key": {
           "description": "Your ws session key.",
           "type": "string"
