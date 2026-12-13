@@ -381,7 +381,14 @@
       "registered_at": "2026-12-13T02:34:15Z"
     },
     "261213-feat-chat-panel-per-call-ring-and-chronological-stream": {
-      "registered_at": "2026-12-12T22:46:46Z"
+      "registered_at": "2026-12-12T22:46:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-13T03:05:59Z"
+      }
     },
     "261213-feat-exec-job-lru-and-chunked-gzip-cold-spill": {
       "registered_at": "2026-12-13T02:48:43Z"
