@@ -975,30 +975,51 @@ type recordFile struct {
 // re-reads by outcome, and each file cache's hits and misses.
 func (src *DashboardSessionSource) Counters() map[string]int64 {
 	out := map[string]int64{
-		"session_reads_changed":   src.readsChanged.Load(),
-		"session_reads_unchanged": src.readsUnchanged.Load(),
+		"session_reads_changed":      src.readsChanged.Load(),
+		"session_reads_unchanged":    src.readsUnchanged.Load(),
+		"record_cache_revalidated":   0,
+		"record_cache_entries":       0,
+		"record_cache_bytes":         0,
+		"record_cache_evictions":     0,
+		"record_cache_invalidations": 0,
 	}
 	out["record_cache_hits"], out["record_cache_misses"] = src.records.Counts()
 	if src.store.records != nil {
 		if d, err := src.store.dirs(); err == nil {
 			c := src.store.recordCache(d)
 			out["record_cache_hits"], out["record_cache_misses"] = c.hits.Load(), c.misses.Load()
+			stats := c.stats()
+			out["record_cache_revalidated"] = stats.revalidated
+			out["record_cache_entries"], out["record_cache_bytes"] = stats.entries, stats.bytes
+			out["record_cache_evictions"], out["record_cache_invalidations"] = stats.evictions, stats.invalidations
 		}
 	}
 	out["source_snapshot_cache_hits"], out["source_snapshot_cache_misses"] = src.snapshots.Counts()
 	return out
 }
 
-// invalidateSession expires presentation validation before an authoritative
-// ReadSession. The index session lane coalesces signals and serializes its
-// reads. Expire shared record bytes at the wake boundary; normal page
-// reads never invalidate these caches.
+// invalidateSession deletes shared records before an authoritative ReadSession.
+// The index session lane coalesces signals and serializes reads. Sweeps use
+// expireSessionForSweep to retain bytes for metadata validation instead; normal
+// page reads never invalidate these caches.
 func (src *DashboardSessionSource) invalidateSession(reg wsdashboard.Registration) {
+	src.invalidateSessionMode(reg, false)
+}
+
+func (src *DashboardSessionSource) expireSessionForSweep(reg wsdashboard.Registration) {
+	src.invalidateSessionMode(reg, true)
+}
+
+func (src *DashboardSessionSource) invalidateSessionMode(reg wsdashboard.Registration, expireOnly bool) {
 	src.mu.Lock()
 	keys := append([]string(nil), src.byReply[reg.ReplyID]...)
 	src.mu.Unlock()
 	if d, err := src.store.dirs(); err == nil {
-		src.forgetSharedRecords(d, reg.ReplyID, keys)
+		if expireOnly {
+			src.expireSharedRecords(d, reg.ReplyID, keys)
+		} else {
+			src.forgetSharedRecords(d, reg.ReplyID, keys)
+		}
 		for _, key := range keys {
 			src.records.InvalidateUnder(d.keyDir(key))
 			src.records.InvalidateUnder(d.legacyPath(key))

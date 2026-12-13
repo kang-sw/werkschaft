@@ -203,12 +203,14 @@ func TestWhiteboardNudgeSharedNegativePokeRechecksOnce(t *testing.T) {
 			if got := n.discoverTarget(target); got != created {
 				t.Fatalf("poke=%v, want %v", got, created)
 			}
-			wantReads := int64(2)
+			// Each missing split/legacy load costs pre-stat + read (4 total).
+			// A created key costs pre-stat + read + post-stat (3 total).
+			wantIO := int64(4)
 			if created {
-				wantReads = 1
+				wantIO = 3
 			}
-			if reads[path] != 1 || recordIODelta(before, "") != wantReads {
-				t.Fatalf("negative recheck: key reads=%d all-site I/O=%d, want 1 and %d", reads[path], recordIODelta(before, ""), wantReads)
+			if reads[path] != 1 || recordIODelta(before, "") != wantIO {
+				t.Fatalf("negative recheck: key reads=%d all-site I/O=%d, want 1 and %d", reads[path], recordIODelta(before, ""), wantIO)
 			}
 			if _, known := n.known[target.key]; known != created {
 				t.Fatalf("known after recheck=%v, want %v", known, created)

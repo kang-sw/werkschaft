@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"container/list"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -12,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -19,10 +22,13 @@ import (
 // SessionRecordCaches shares daemon record reads without sharing per-server
 // state. External file writers converge through a bounded revalidation window.
 type SessionRecordCaches struct {
-	mu    sync.Mutex
-	roots map[string]*sessionRecordCache
-	now   func() time.Time
-	ttl   time.Duration
+	mu            sync.Mutex
+	roots         map[string]*sessionRecordCache
+	now           func() time.Time
+	ttl           time.Duration
+	maxEntries    int
+	maxBytes      int64
+	maxSeqEntries int
 }
 
 func NewSessionRecordCaches() *SessionRecordCaches { return &SessionRecordCaches{} }
@@ -48,7 +54,18 @@ func (r *SessionRecordCaches) cache(d sessionDirs) *sessionRecordCache {
 	if now == nil {
 		now = time.Now
 	}
+	maxEntries, maxBytes, maxSeqEntries := r.maxEntries, r.maxBytes, r.maxSeqEntries
+	if maxEntries <= 0 {
+		maxEntries = 2048
+	}
+	if maxBytes <= 0 {
+		maxBytes = 16 << 20
+	}
+	if maxSeqEntries <= 0 {
+		maxSeqEntries = 2 * maxEntries
+	}
 	c := &sessionRecordCache{
+		maxEntries: maxEntries, maxBytes: maxBytes, maxSeqEntries: maxSeqEntries,
 		dirs: d, now: now, ttl: ttl,
 		entries: map[string]*sessionRecordEntry{},
 		seq:     map[string]uint64{}, loading: map[string]chan struct{}{},
@@ -74,6 +91,9 @@ type sessionRecordEntry struct {
 	loadedAt time.Time
 	seq      uint64
 	shared   any
+	info     os.FileInfo
+	racy     bool
+	lru      *list.Element
 }
 
 type sessionTouchGuard struct {
@@ -82,13 +102,21 @@ type sessionTouchGuard struct {
 }
 
 type sessionRecordCache struct {
-	dirs    sessionDirs
-	now     func() time.Time
-	ttl     time.Duration
-	mu      sync.Mutex
-	entries map[string]*sessionRecordEntry
+	dirs       sessionDirs
+	now        func() time.Time
+	ttl        time.Duration
+	mu         sync.Mutex
+	entries    map[string]*sessionRecordEntry
+	lru        list.List
+	maxEntries int
+	// maxBytes counts raw data only, excluding decoded shared values. It bounds
+	// payload residency, not total heap. One oversized entry can remain resident.
+	maxBytes                              int64
+	bytes                                 int64
+	maxSeqEntries                         int
+	revalidated, evictions, invalidations int64
 	// Per-path generation fences concurrent loads and discovery; forgotten paths
-	// are deleted and compare against seqFloor to bound memory without ABA.
+	// compare against seqFloor after explicit invalidation or a tombstone trim.
 	seq      map[string]uint64
 	seqGen   uint64
 	seqFloor uint64
@@ -98,6 +126,7 @@ type sessionRecordCache struct {
 	hits, misses atomic.Int64
 	// readFile is a test seam for deterministic load/write ordering.
 	readFile func(string) ([]byte, error)
+	stat     func(string) (os.FileInfo, error)
 }
 
 func (c *sessionRecordCache) seqLocked(path string) uint64 {
@@ -113,7 +142,8 @@ func (c *sessionRecordCache) advanceFloorLocked() {
 }
 
 func (c *sessionRecordCache) dropPathLocked(path string) {
-	delete(c.entries, path)
+	c.removeEntryLocked(path)
+	c.pruneReplyLocked(path)
 	if _, hadSeq := c.seq[path]; hadSeq {
 		delete(c.seq, path)
 		c.advanceFloorLocked()
@@ -155,30 +185,35 @@ func (c *sessionRecordCache) read(path string, newValue func() any) ([]byte, any
 	return data, value, nil
 }
 
+// hitLocked serves an immutable resident value, decoding only for a type change.
+func (c *sessionRecordCache) hitLocked(path string, e *sessionRecordEntry, newValue func() any) ([]byte, any, error) {
+	c.lru.MoveToFront(e.lru)
+	if e.missing {
+		c.hits.Add(1)
+		return nil, nil, fs.ErrNotExist
+	}
+	v := newValue()
+	if e.shared == nil || reflect.TypeOf(e.shared) != reflect.TypeOf(v) {
+		if err := json.Unmarshal(e.data, v); err != nil {
+			c.dropPathLocked(path)
+			return nil, nil, err
+		}
+		e.shared = v
+	}
+	c.hits.Add(1)
+	return e.data, e.shared, nil
+}
+
 func (c *sessionRecordCache) readShared(path string, newValue func() any) ([]byte, any, error) {
 	for {
 		c.mu.Lock()
-		if e := c.entries[path]; e != nil {
+		e := c.entries[path]
+		if e != nil && !e.loadedAt.IsZero() {
 			elapsed := c.now().Sub(e.loadedAt)
 			if elapsed >= 0 && elapsed < c.ttl {
-				if e.missing {
-					c.hits.Add(1)
-					c.mu.Unlock()
-					return nil, nil, fs.ErrNotExist
-				}
-				v := newValue()
-				if e.shared == nil || reflect.TypeOf(e.shared) != reflect.TypeOf(v) {
-					if err := json.Unmarshal(e.data, v); err != nil {
-						c.dropPathLocked(path)
-						c.mu.Unlock()
-						return nil, nil, err
-					}
-					e.shared = v
-				}
-				c.hits.Add(1)
-				data, v := e.data, e.shared
+				data, v, err := c.hitLocked(path, e, newValue)
 				c.mu.Unlock()
-				return data, v, nil
+				return data, v, err
 			}
 		}
 		if done := c.loading[path]; done != nil {
@@ -189,9 +224,27 @@ func (c *sessionRecordCache) readShared(path string, newValue func() any) ([]byt
 		done := make(chan struct{})
 		c.loading[path] = done
 		// A wake must fence this load before the source has discovered its key.
-		// Missing and failed loads may leave an eviction hint; it grants no reads.
 		c.indexPath(path)
 		seq := c.seqLocked(path)
+		c.mu.Unlock()
+
+		stat := c.stat
+		if stat == nil {
+			stat = wsstate.Stat
+		}
+		pre, preErr := stat(path)
+		c.mu.Lock()
+		if e != nil && c.entries[path] == e && c.seqLocked(path) == seq &&
+			((e.missing && errors.Is(preErr, fs.ErrNotExist)) ||
+				(!e.missing && e.info != nil && !e.racy && preErr == nil && wsstate.SameFileMetadata(e.info, pre))) {
+			e.loadedAt = c.now()
+			c.revalidated++
+			delete(c.loading, path)
+			close(done)
+			data, v, err := c.hitLocked(path, e, newValue)
+			c.mu.Unlock()
+			return data, v, err
+		}
 		c.misses.Add(1)
 		c.mu.Unlock()
 
@@ -199,7 +252,19 @@ func (c *sessionRecordCache) readShared(path string, newValue func() any) ([]byt
 		if read == nil {
 			read = wsstate.ReadFile
 		}
+		// Read even if pre-stat reports missing: callers may supply a read seam.
 		data, err := read(path)
+		// Failed pre-stat/read cannot provide verified metadata; avoid a useless
+		// second stat (notably on negative-cache loads).
+		var after os.FileInfo
+		var afterErr error
+		if preErr == nil && err == nil {
+			after, afterErr = stat(path)
+		}
+		var info os.FileInfo
+		if after != nil && afterErr == nil && wsstate.SameFileMetadata(pre, after) {
+			info = after
+		}
 		var value any
 		missing := errors.Is(err, fs.ErrNotExist)
 		if err == nil {
@@ -210,14 +275,17 @@ func (c *sessionRecordCache) readShared(path string, newValue func() any) ([]byt
 		changed := c.seqLocked(path) != seq
 		if !changed {
 			if err == nil || missing {
-				c.entries[path] = &sessionRecordEntry{data: data, missing: missing, loadedAt: c.now(), seq: seq, shared: value}
+				loadedAt := c.now()
+				racy := after != nil && afterErr == nil && loadedAt.Sub(after.ModTime()) < wsdashboard.FileCacheRacyWindow
 				c.seq[path] = seq
+				c.insertLocked(path, &sessionRecordEntry{data: data, missing: missing, loadedAt: loadedAt, seq: seq, shared: value, info: info, racy: racy})
 			} else {
 				// An expired value cannot hide a transient read or decode failure.
 				c.dropPathLocked(path)
 			}
 		}
 		delete(c.loading, path)
+		c.pruneReplyLocked(path)
 		close(done)
 		c.mu.Unlock()
 		if changed {
@@ -239,8 +307,7 @@ func (c *sessionRecordCache) install(path string, data []byte, missing bool) {
 	c.seqGen++
 	seq := c.seqGen
 	c.seq[path] = seq
-	c.entries[path] = &sessionRecordEntry{data: append([]byte(nil), data...), missing: missing, loadedAt: c.now(), seq: seq}
-	c.indexPath(path)
+	c.insertLocked(path, &sessionRecordEntry{data: append([]byte(nil), data...), missing: missing, loadedAt: c.now(), seq: seq})
 }
 
 // seqOf fences discovery evidence before its metadata checks or file read.
@@ -261,8 +328,7 @@ func (c *sessionRecordCache) installIfUnchanged(path string, data []byte, missin
 	c.seqGen++
 	next := c.seqGen
 	c.seq[path] = next
-	c.entries[path] = &sessionRecordEntry{data: append([]byte(nil), data...), missing: missing, loadedAt: c.now(), seq: next}
-	c.indexPath(path)
+	c.insertLocked(path, &sessionRecordEntry{data: append([]byte(nil), data...), missing: missing, loadedAt: c.now(), seq: next})
 }
 
 func (c *sessionRecordCache) renewIfUnchanged(path string, seq uint64) {
@@ -279,7 +345,10 @@ func (c *sessionRecordCache) forgetIfUnchanged(path string, seq uint64) {
 	if c.seqLocked(path) != seq {
 		return
 	}
-	delete(c.entries, path)
+	if c.removeEntryLocked(path) {
+		c.invalidations++
+	}
+	c.pruneReplyLocked(path)
 	delete(c.seq, path)
 	c.advanceFloorLocked()
 }
@@ -287,11 +356,15 @@ func (c *sessionRecordCache) forgetIfUnchanged(path string, seq uint64) {
 func (c *sessionRecordCache) forgetKeyLocked(key string) {
 	for _, part := range recordParts {
 		path := c.dirs.partPath(key, part)
-		delete(c.entries, path)
+		if c.removeEntryLocked(path) {
+			c.invalidations++
+		}
 		delete(c.seq, path)
 	}
 	legacy := c.dirs.legacyPath(key)
-	delete(c.entries, legacy)
+	if c.removeEntryLocked(legacy) {
+		c.invalidations++
+	}
 	delete(c.seq, legacy)
 	c.advanceFloorLocked()
 	reply := wsmailbox.ReplyID(key)
@@ -340,4 +413,112 @@ func (s *sessionStore) touchState() *sessionTouchGuard {
 		}
 	}
 	return &s.sessionTouchGuard
+}
+
+func (c *sessionRecordCache) removeEntryLocked(path string) bool {
+	e := c.entries[path]
+	if e == nil {
+		return false
+	}
+	c.bytes -= int64(len(e.data))
+	c.lru.Remove(e.lru)
+	delete(c.entries, path)
+	return true
+}
+
+// insertLocked is the only residency insertion path. Capacity eviction retains
+// sequence tombstones and never advances the floor: unrelated loads stay valid.
+func (c *sessionRecordCache) insertLocked(path string, e *sessionRecordEntry) {
+	c.removeEntryLocked(path)
+	e.lru = c.lru.PushFront(path)
+	c.entries[path] = e
+	c.bytes += int64(len(e.data))
+	c.indexPath(path)
+	for len(c.entries) > 1 && (len(c.entries) > c.maxEntries || c.bytes > c.maxBytes) {
+		cold := c.lru.Back().Value.(string)
+		c.removeEntryLocked(cold)
+		c.evictions++
+		c.pruneReplyLocked(cold)
+	}
+	c.trimSeqLocked()
+}
+
+func (c *sessionRecordCache) trimSeqLocked() {
+	if len(c.seq) <= c.maxSeqEntries {
+		return
+	}
+	trimmed := false
+	for path := range c.seq {
+		if c.entries[path] == nil {
+			delete(c.seq, path)
+			trimmed = true
+		}
+	}
+	// Deleting tombstones without this batch fence could admit stale discovery.
+	if trimmed {
+		c.advanceFloorLocked()
+	}
+}
+
+func (c *sessionRecordCache) pruneReplyLocked(path string) {
+	key := c.keyForPath(path)
+	if key == "" {
+		return
+	}
+	for _, part := range recordParts {
+		p := c.dirs.partPath(key, part)
+		if c.entries[p] != nil || c.loading[p] != nil {
+			return
+		}
+	}
+	legacy := c.dirs.legacyPath(key)
+	if c.entries[legacy] != nil || c.loading[legacy] != nil {
+		return
+	}
+	reply := wsmailbox.ReplyID(key)
+	delete(c.byReply[reply], key)
+	if len(c.byReply[reply]) == 0 {
+		delete(c.byReply, reply)
+	}
+}
+
+func (c *sessionRecordCache) expireKeyLocked(key string) {
+	expire := func(path string) {
+		if e := c.entries[path]; e != nil {
+			e.loadedAt = time.Time{}
+		}
+		if c.loading[path] != nil {
+			// Preserve expiry across a read that captured bytes before the mark.
+			c.seqGen++
+			c.seq[path] = c.seqGen
+		}
+	}
+	for _, part := range recordParts {
+		expire(c.dirs.partPath(key, part))
+	}
+	expire(c.dirs.legacyPath(key))
+}
+
+func (c *sessionRecordCache) expireKey(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expireKeyLocked(key)
+}
+
+func (c *sessionRecordCache) expireReply(replyID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key := range c.byReply[replyID] {
+		c.expireKeyLocked(key)
+	}
+}
+
+type sessionRecordCacheStats struct {
+	entries, bytes, revalidated, evictions, invalidations int64
+}
+
+func (c *sessionRecordCache) stats() sessionRecordCacheStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return sessionRecordCacheStats{entries: int64(len(c.entries)), bytes: c.bytes, revalidated: c.revalidated, evictions: c.evictions, invalidations: c.invalidations}
 }

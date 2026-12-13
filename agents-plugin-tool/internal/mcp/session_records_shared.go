@@ -23,3 +23,12 @@ func (src *DashboardSessionSource) forgetSharedRecords(d sessionDirs, replyID st
 		}
 	}
 }
+
+func (src *DashboardSessionSource) expireSharedRecords(d sessionDirs, replyID string, keys []string) {
+	if c := src.store.recordCache(d); c != nil {
+		c.expireReply(replyID)
+		for _, key := range keys {
+			c.expireKey(key)
+		}
+	}
+}
