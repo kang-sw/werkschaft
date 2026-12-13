@@ -39,21 +39,33 @@ type CompactionState struct {
 
 // CheckpointInput supplies the harness-agnostic inputs for BuildCheckpoint.
 type CheckpointInput struct {
-	Lead              bool
-	Ticket            string
-	Phase             string
-	Playbook          string
-	InitialPrompt     string
-	LatestInstruction string
-	State             CompactionState
-	OmitChildren      bool
-	Prose             []string
-	Rereads           string
-	Dialog            string
+	// WorkerRotation and WorkerRotationLimit are transient logical-turn counters.
+	WorkerRotation      int
+	WorkerRotationLimit int
+	Lead                bool
+	Ticket              string
+	Phase               string
+	Playbook            string
+	InitialPrompt       string
+	LatestInstruction   string
+	State               CompactionState
+	OmitChildren        bool
+	Prose               []string
+	Rereads             string
+	Dialog              string
 	// FailedTools is current-window evidence for non-self-authored checkpoints.
 	// Explicit lead compactions and Werk pass nil; only failed results render.
 	FailedTools []ToolEvidence
 	Secrets     []string
+}
+
+// WorkerConvergenceDirective guides a worker within its logical-turn budget.
+// Zero counters preserve legacy callers.
+func WorkerConvergenceDirective(rotation, limit int) string {
+	if rotation <= 0 || limit <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("Worker rotation %d of %d. Converge on the assigned outcome: finish the current work and verification, then report concrete results and remaining blockers. Build on the retained findings and dialog. Do not restart exploration or re-read files already inspected unless a specific gap requires it. Synthesize and return your answer before the rotation cap; if completion is blocked, report retained findings, gaps, and the exact next step to your parent.", rotation, limit)
 }
 
 // TicketRefRE extracts a ticket path or stem reference from text or tool args.
@@ -199,6 +211,13 @@ func BuildCheckpoint(in CheckpointInput) string {
 	fmt.Fprintf(&out, "<compaction-checkpoint role=\"%s\">\n", role)
 	fmt.Fprintf(&out, "Compacted %s conversation. Use the ticket and ws tooling for durable state.\n\n", role)
 
+	if !in.Lead {
+		if directive := WorkerConvergenceDirective(in.WorkerRotation, in.WorkerRotationLimit); directive != "" {
+			out.WriteString(directive)
+			out.WriteByte(10)
+			out.WriteByte(10)
+		}
+	}
 	ticket, playbook := in.Ticket, in.Playbook
 	if ticket == "" {
 		ticket = "(none recorded)"

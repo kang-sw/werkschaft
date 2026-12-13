@@ -64,10 +64,18 @@ func TestHardCapStage2OverflowCeilingRotatesLeadAndResumes(t *testing.T) {
 	reg := h.opts.Backends[BackendClaude]
 	reg.NativeCompaction = &CompactionProtocol{LeadCommand: false, WorkerCommand: true, Lifecycle: true, PromptPersists: true}
 	h.opts.Backends[BackendClaude] = reg
+	setCompactionTestHardThreshold(t, h, "250k")
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
 	c.do(func() {
-		c.compactHard = wsconfig.Threshold{Tokens: 250_000}
+		// Exercise a reload deterministically, as parallel config tests can
+		// invalidate the process-wide generation between usage samples.
+		NotifyCompactionConfigChanged()
+		c.refreshCompaction()
+		if c.compactHard != (wsconfig.Threshold{Tokens: 250_000}) {
+			t.Errorf("reloaded hard threshold: %+v", c.compactHard)
+			return
+		}
 		c.handle(hardUsage(265_000, 1_000_000))
 		c.handle(hardUsage(300_000, 1_000_000))
 	})
@@ -262,8 +270,8 @@ func TestHardCapTurnRotationCapAbortsWorkerAndPausesLead(t *testing.T) {
 			if c.settled.Status != TurnFailed || !strings.Contains(c.settled.Error, "compaction rotation cap reached") {
 				t.Errorf("unexpected settled result: %+v", c.settled)
 			}
-			if c.compactTurnRotations != 0 {
-				t.Errorf("compactTurnRotations not reset after cap abort: %d", c.compactTurnRotations)
+			if c.compactTurnRotations != compactTurnRotationCap {
+				t.Errorf("rotation cap must survive abort: %d", c.compactTurnRotations)
 			}
 		})
 	})
@@ -358,6 +366,9 @@ func TestHardCapNoShrinkSurvivesExternalRotation(t *testing.T) {
 // an in-memory override with the catalog default during parallel tests.
 func setCompactionTestHardThreshold(t *testing.T, h *leadHarness, threshold string) {
 	t.Helper()
+	if _, err := wsconfig.ParseThreshold(threshold); err != nil {
+		t.Fatal(err)
+	}
 	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
 	if err := resolver.Set("compaction.lead_hard."+BackendClaude, threshold, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
