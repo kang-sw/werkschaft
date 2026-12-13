@@ -98,6 +98,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-composer-ucmd.js",
 	"dashboard-composer-restore.js",
 	"dashboard-composer-status.js",
+	"dashboard-cron.js",
 	"dashboard-exec-hud.js",
 	"dashboard-exec-hud-peek.js",
 	"dashboard-bg-exec-monitor.js",

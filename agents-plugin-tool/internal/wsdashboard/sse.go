@@ -40,7 +40,11 @@ import (
 // tracker routes. A daemon without one never sends it. A session stream
 // to a viewer on this machine also sends "event: usercmd" with data {"rev":
 // "<opaque>"} when the lead's user commands' revision differs from what that
-// stream last sent (and once on connect): the page refetches its command list. Every stream first
+// stream last sent (and once on connect): the page refetches its command list.
+// Such a stream likewise sends "event: cron" with data {"rev": "<opaque>"}
+// when the lead's scheduled prompts' revision (cronRev) differs from what it
+// last sent, and once on connect; the schedules themselves are read from the
+// localhost-only cron route, never carried on a stream. Every stream first
 // sends "event: assets" with data {"id"}: the identity of the page assets
 // the daemon serves now (assetID), which a page compares with the one it was
 // rendered with, so a tab opened before a daemon replacement learns on
@@ -674,6 +678,8 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		// sentUserRev is the user commands' revision this stream last sent (see
 		// userCommandRev); only a page on this machine is sent one.
 		sentUserRev := ""
+		// sentCronRev is the same for the lead's scheduled prompts (cronRev).
+		sentCronRev := ""
 		sentAlarmRev := int64(0)
 		// sentAccountRev tracks account/slot mutations; initialized to the
 		// current revision so connect sends no unsolicited event.
@@ -1002,6 +1008,15 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 						return false
 					}
 					sentUserRev = rev
+					sent = true
+				}
+				if rev := d.cronRev(src.key.replyID); rev != "" && rev != sentCronRev {
+					// A revision only: the schedules and their prompts are read
+					// from the localhost-only cron route.
+					if sink.event("cron", fmt.Appendf(nil, `{"rev":%q}`, rev)) != nil {
+						return false
+					}
+					sentCronRev = rev
 					sent = true
 				}
 			}

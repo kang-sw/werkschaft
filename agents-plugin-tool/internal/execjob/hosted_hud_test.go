@@ -564,10 +564,11 @@ func TestUserStopEndedByTheHoldersExitCopyIsMarkedAndNotified(t *testing.T) {
 	}
 }
 
-// TestUserStopAddsNoDurableState: the marker, origin and notice outcome live
+// TestUserStopAddsNoDurableState: the user-stop marker and notice outcome live
 // in memory only (T0, no schema change). A user stop costs the one row save
-// an agent's stop costs and stores the same row; after a daemon restart the
-// job reads as an ordinary stopped job of an agent.
+// an agent's stop costs and stores the same row apart from the launch origin
+// (exec_jobs.origin, which a user's `!` job keeps); after a daemon restart
+// each job reads as an ordinary stopped job of its own origin.
 func TestUserStopAddsNoDurableState(t *testing.T) {
 	fx := newHostedFixture(t, time.Second)
 	byAgent := fx.asyncJob(HostedLaunch{})
@@ -587,7 +588,11 @@ func TestUserStopAddsNoDurableState(t *testing.T) {
 	}
 	a, _ := fx.store.row(byAgent.ID)
 	u, _ := fx.store.row(byUser.ID)
+	if a.Origin != "" || u.Origin != OriginUser {
+		t.Fatalf("stored origins agent %q user %q, want \"\" and %q", a.Origin, u.Origin, OriginUser)
+	}
 	for _, row := range []*HostedJobRow{&a, &u} {
+		row.Origin = ""
 		row.ID, row.HolderID, row.EndedAt, row.StartedAt, row.Command, row.Argv, row.Notice = "", "", 0, 0, "", nil, ""
 		row.Written, row.Tails, row.Notify = [3]int64{}, [3][]byte{}, false
 	}
@@ -596,8 +601,12 @@ func TestUserStopAddsNoDurableState(t *testing.T) {
 	}
 	fx.open(time.Second) // a daemon restart over the same store
 	for _, s := range fx.h.Jobs("lead") {
-		if s.State != HostedStopped || s.StoppedByUser || s.Origin != OriginAgent || s.StopNotice != StopNoticeNone {
-			t.Fatalf("restored job %+v: the marker, origin and outcome are lost on restart", s)
+		want := OriginAgent
+		if s.ID == byUser.ID {
+			want = OriginUser
+		}
+		if s.State != HostedStopped || s.StoppedByUser || s.Origin != want || s.StopNotice != StopNoticeNone {
+			t.Fatalf("restored job %+v: want origin %q kept, the marker and outcome lost on restart", s, want)
 		}
 	}
 }

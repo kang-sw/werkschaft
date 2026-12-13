@@ -3,7 +3,9 @@ import test from "node:test";
 import { createModel } from "./exec-hud-model.ts";
 import type { Changes, ExecHudModel, Job, Scope } from "./exec-hud-model.ts";
 
-function row(patch: Partial<Job> = {}): Job {
+// Each scope admits one origin: the owner strip holds user jobs, the subtree agent jobs.
+const originOf = (scope: Scope) => scope === "owner" ? "user" : "agent";
+function baseRow(patch: Partial<Job> = {}): Job {
   return { id: "exec_a", state: "running", origin: "agent", written: 0, ...patch };
 }
 function delta(cursor: string, upserts: Job[], reset = false, removed: string[] = []): Changes {
@@ -14,7 +16,7 @@ function delta(cursor: string, upserts: Job[], reset = false, removed: string[] 
 }
 function seeded(scope: Scope, patch: Partial<Job> = {}): ExecHudModel {
   const m = createModel({ scope, now: () => 5000 });
-  assert.equal(m.applyList(m.issueList(), 200, delta("c1", [row(patch)], true)).accepted, true);
+  assert.equal(m.applyList(m.issueList(), 200, delta("c1", [baseRow({ origin: originOf(scope), ...patch })], true)).accepted, true);
   return m;
 }
 function stable304(m: ExecHudModel): void {
@@ -32,6 +34,7 @@ function stable304(m: ExecHudModel): void {
 }
 
 for (const scope of ["owner", "subtree"] as const satisfies readonly Scope[]) {
+  const row = (patch: Partial<Job> = {}): Job => baseRow({ origin: originOf(scope), ...patch });
   test(`${scope}: earlier-issued terminal list supersedes a running output snapshot`, () => {
     const m = createModel({ scope, now: () => 5000 });
     m.applyList(m.issueList(), 200, delta("c1", [row({ lock_state: "queued", queue_position: 5 })], true));

@@ -206,8 +206,9 @@ type hostedJob struct {
 	stopping bool
 	// lockStopOutcome captures queued/running before stop changes the state.
 	lockStopOutcome string
-	// origin is who launched the job (OriginUser, or "" for an agent's); in
-	// memory only, set at admission.
+	// origin is who launched the job (OriginUser, or "" for an agent's),
+	// set at admission; rowLocked stores it as HostedJobRow.Origin and a
+	// restart restores it from there.
 	origin string
 	// scriptPath is a spilled Bash script; Start restores it from the script directory.
 	scriptPath string
@@ -337,6 +338,12 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	slices.SortFunc(rows, func(a, b HostedJobRow) int { return compareRetentionAge(&hostedJob{row: a}, &hostedJob{row: b}) })
 	for _, row := range rows {
 		j := &hostedJob{row: row, done: make(chan struct{}), endStored: row.Terminal(), restored: !row.Terminal(), restoredTerminal: row.Terminal()}
+		// Only OriginUser is kept: an empty (older daemon's) or unknown
+		// stored origin reads as an agent's job. j.origin is the one copy.
+		if row.Origin == OriginUser {
+			j.origin = OriginUser
+		}
+		j.row.Origin = ""
 		if row.Terminal() {
 			j.previewStored.Store(true)
 		}
@@ -1112,6 +1119,7 @@ func (h *Hosted) rowLocked(j *hostedJob) HostedJobRow {
 	row := j.row
 	row.Written = j.out.writtenSnapshot()
 	row.Tails = [streamCount][]byte{}
+	row.Origin = j.origin
 	return row
 }
 
