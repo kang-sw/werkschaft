@@ -73,9 +73,11 @@ type LedgerState struct {
 //
 // It returns an error only when tip cannot be resolved or Git inspection fails
 // for a reason other than an unresolvable entry object or a negative ancestry
-// answer. On error the returned state is still the legacy ParseFrontier view of
-// the epoch, so fail-open callers (status, marker, advisories) may use it;
-// stamp writers must refuse instead.
+// answer. On error the returned state is the conservative ParseFrontier view
+// of the in-order prefix before the first claimed or fix-witness entry (never
+// advancing past an unverified claim or out-of-order clearing slice), so
+// fail-open callers (status, advisories) may use it; stamp writers and
+// fail-closed marker callers must still refuse.
 func ResolveLedgerState(ctx context.Context, runner wsgit.Runner, root, content, tip string) (LedgerState, error) {
 	fold, err := resolveLedgerFold(ctx, runner, root, content, tip)
 	return fold.state, err
@@ -148,11 +150,10 @@ func ledgerSuffixStart(epoch []Entry) int {
 
 func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, tip string) (ledgerFold, error) {
 	epoch := ledgerEpoch(ParseEntries(content))
-	legacy := legacyLedgerState(epoch)
 	split := ledgerSuffixStart(epoch)
 	if split == len(epoch) {
 		// Legacy prefix covers the whole epoch: ParseFrontier view, no Git.
-		return ledgerFold{state: legacy}, nil
+		return ledgerFold{state: legacyLedgerState(epoch)}, nil
 	}
 	prefix, suffix := epoch[:split], epoch[split:]
 	seed := legacyLedgerState(prefix)
@@ -163,7 +164,7 @@ func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, 
 	}
 	o, err := newAncestryOracle(ctx, runner, root, tip, lowerRaw)
 	if err != nil {
-		return ledgerFold{state: legacy}, err
+		return ledgerFold{state: seed}, err
 	}
 	fold := ledgerFold{oracle: o}
 
@@ -185,7 +186,7 @@ func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, 
 		items[i] = it
 	}
 	if o.err != nil {
-		return ledgerFold{state: legacy}, o.err
+		return ledgerFold{state: seed}, o.err
 	}
 
 	// Seeding: the prefix seed, else the (2885) implicit origin.
@@ -209,12 +210,13 @@ func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, 
 		if !haveCur {
 			// Rewritten-history fallback: keep the last clearing line visible
 			// (diverged, not missing) when nothing in the suffix is eligible.
+			legacy := legacyLedgerState(epoch)
 			fold.state = legacy
 			if legacy.Found {
 				fold.frontier = o.resolve(legacy.EffectiveFrontier.Head)
 				fold.claimed = fold.frontier
 			}
-			return fold, o.err
+			return fold, nil
 		}
 	}
 
@@ -281,7 +283,7 @@ func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, 
 		}
 	}
 	if o.err != nil {
-		return ledgerFold{state: legacy}, o.err
+		return ledgerFold{state: seed}, o.err
 	}
 
 	if !found {

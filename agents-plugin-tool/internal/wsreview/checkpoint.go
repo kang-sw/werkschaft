@@ -78,7 +78,8 @@ func CheckpointNudgeWithPolicy(ctx context.Context, runner wsgit.Runner, root st
 	if err != nil {
 		return ""
 	}
-	// Fail open: on an inspection error the state is the legacy frontier view.
+	// Fail open: on an inspection error ResolveLedgerState returns the conservative
+	// in-order prefix view before the first claim or fix witness.
 	state, _ := ResolveLedgerState(ctx, localRunner, root, content, track)
 	if !state.Found {
 		return baseline

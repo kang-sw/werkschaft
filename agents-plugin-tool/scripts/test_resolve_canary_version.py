@@ -653,7 +653,51 @@ class ResolveCanaryVersionTest(unittest.TestCase):
             with mock.patch.object(MOD, "_run_git", side_effect=failing_merge_base):
                 warnings = MOD.evaluate_watermark_advisory(repo, "HEAD")
             self.assertEqual(len(warnings), 1)
-            self.assertIn(f"Could not verify {o2[:9]} against review-watermark frontier ({o1[:9]}, pass)", warnings[0])
+            self.assertIn(f"Could not verify {o2[:9]} against review-watermark frontier ({b[:9]}, pass)", warnings[0])
+
+    def test_git_failure_uses_conservative_prefix_on_out_of_order_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            a, b, o1, o2 = init_commit_chain(repo, 4)
+            out_of_order = f"{a}..{b}: pass\n{b}..{o1}: claimed\n{o1}..{o2}: pass\n"
+            write_ledger(repo, out_of_order)
+
+            real_run_git = MOD._run_git
+
+            def fail_tip(r: Path, *args: str) -> subprocess.CompletedProcess[str]:
+                if args[:3] == ("rev-parse", "--verify", "--quiet"):
+                    return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: bad HEAD")
+                return real_run_git(r, *args)
+
+            with mock.patch.object(MOD, "_run_git", side_effect=fail_tip):
+                st = MOD.resolve_ledger_state(repo, out_of_order, "HEAD")
+                self.assertIsNotNone(st.error)
+                self.assertTrue(st.found)
+                self.assertEqual(st.effective_frontier, MOD.LedgerEntry(a, b, "pass", ""))
+                self.assertEqual(st.claimed_head, b)
+                warnings = MOD.evaluate_watermark_advisory(repo, "HEAD")
+            self.assertEqual(len(warnings), 1)
+            self.assertIn(f"Could not verify {o2[:9]} against review-watermark frontier ({b[:9]}, pass)", warnings[0])
+
+            no_prefix = f"{b}..{o1}: claimed\n{o1}..{o2}: pass\n"
+            with mock.patch.object(MOD, "_run_git", side_effect=fail_tip):
+                st_no_prefix = MOD.resolve_ledger_state(repo, no_prefix, "HEAD")
+            self.assertIsNotNone(st_no_prefix.error)
+            self.assertFalse(st_no_prefix.found)
+            self.assertIsNone(st_no_prefix.effective_frontier)
+
+    def test_trailing_block_warning_ignores_following_claimed_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            a, b, o1, o2 = init_commit_chain(repo, 4)
+            write_ledger(
+                repo,
+                f"{a}..{b}: pass\n{b}..{o1}: block -> 261214-bug-bar\n{o1}..{o2}: claimed\n",
+            )
+            warnings = MOD.evaluate_watermark_advisory(repo, "HEAD")
+            self.assertEqual(len(warnings), 2)
+            self.assertIn(f"review-watermark frontier ({b[:9]}, pass)", warnings[0])
+            self.assertIn(f"trailing block entry ({o1[:9]} -> 261214-bug-bar)", warnings[1])
 
 
 if __name__ == "__main__":

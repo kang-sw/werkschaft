@@ -317,7 +317,7 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 				result.Review.Note += " Review frontier unavailable: " + readErr.Error()
 			} else {
 				if foldErr != nil {
-					result.Review.Note += " Review ledger fold unavailable; using the last clearing line: " + foldErr.Error()
+					result.Review.Note += " Review ledger fold unavailable; frontier evidence limited to the in-order ledger prefix before the first claim (open claims and pending fix witnesses unknown): " + foldErr.Error()
 				}
 				if len(state.PendingFixHeads) > 0 {
 					result.Review.Note += " Pending fix witnesses " + strings.Join(state.PendingFixHeads, ", ") + ": the frontier head is not a standalone release cut until these fix merges are reached."

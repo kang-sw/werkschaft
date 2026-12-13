@@ -409,16 +409,15 @@ class _FoldItem:
 def _resolve_ledger_fold(
     repo: Path, epoch: list[LedgerEntry], tip: str
 ) -> tuple[LedgerState, Optional[_GitAncestryOracle]]:
-    legacy = _legacy_ledger_state(epoch)
     split = _ledger_suffix_start(epoch)
     if split == len(epoch):
-        return legacy, None
+        return _legacy_ledger_state(epoch), None
 
     prefix, suffix = epoch[:split], epoch[split:]
     seed = _legacy_ledger_state(prefix)
     oracle = _GitAncestryOracle(repo, tip)
     if oracle.error is not None:
-        return replace(legacy, error=oracle.error), oracle
+        return replace(seed, error=oracle.error), oracle
 
     items: list[_FoldItem] = []
     for entry in suffix:
@@ -436,7 +435,7 @@ def _resolve_ledger_fold(
                         item.eligible = bool(item.fix and oracle.is_ancestor(item.fix, oracle.tip))
         items.append(item)
     if oracle.error is not None:
-        return replace(legacy, error=oracle.error), oracle
+        return replace(seed, error=oracle.error), oracle
 
     f = ""
     f_raw = ""
@@ -458,8 +457,8 @@ def _resolve_ledger_fold(
                 break
         if not have_cur:
             if oracle.error is not None:
-                return replace(legacy, error=oracle.error), oracle
-            return legacy, oracle
+                return replace(seed, error=oracle.error), oracle
+            return _legacy_ledger_state(epoch), oracle
 
     consumed = [False] * len(items)
     changed = True
@@ -535,7 +534,7 @@ def _resolve_ledger_fold(
             open_claims.append(item.entry)
 
     if oracle.error is not None:
-        return replace(legacy, error=oracle.error), oracle
+        return replace(seed, error=oracle.error), oracle
 
     if not found:
         front = None
@@ -568,7 +567,7 @@ def evaluate_watermark(repo: Path, target: str = "HEAD") -> tuple[list[str], Led
         )
 
     entries = _ledger_epoch(parse_ledger_entries(ledger_path.read_text(encoding="utf-8")))
-    latest = entries[-1] if entries else None
+    latest = next((entry for entry in reversed(entries) if entry.verdict != "claimed"), None)
     state, oracle = _resolve_ledger_fold(repo, entries, target)
 
     if state.error is not None:

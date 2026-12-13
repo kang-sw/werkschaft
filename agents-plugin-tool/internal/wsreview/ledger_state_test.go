@@ -2,6 +2,7 @@ package wsreview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -333,5 +334,71 @@ func TestLedgerStateSubprocessCountIsBounded(t *testing.T) {
 	}
 	if len(counter.calls) > 3 {
 		t.Fatalf("stamp check spent %d git subprocesses, want <= 3: %v", len(counter.calls), counter.calls)
+	}
+}
+
+type foldErrorRunner struct {
+	inner wsgit.Runner
+	err   error
+}
+
+func (r foldErrorRunner) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	if len(args) > 0 && (args[0] == "rev-list" || args[0] == "merge-base") {
+		return nil, r.err
+	}
+	return r.inner.RunGit(ctx, root, args...)
+}
+
+func TestResolveLedgerStateErrorFallsBackToConservativePrefix(t *testing.T) {
+	root, b := ledgerStateRepo(t)
+	o1 := ledgerStateMerge(t, root, "o1")
+	o2 := ledgerStateMerge(t, root, "o2")
+
+	boot := Entry{Base: b, Head: b, Verdict: VerdictBootstrap}
+	outOfOrder := ledgerStateWrite(t, root,
+		boot,
+		Entry{Base: b, Head: o1, Verdict: VerdictClaimed},
+		Entry{Base: o1, Head: o2, Verdict: VerdictPass},
+	)
+	reviewTestRunGit(t, root, "add", "ai-docs/.review-ledger.md")
+	reviewTestRunGit(t, root, "commit", "-m", "out-of-order ledger")
+	tip := strings.TrimSpace(string(reviewTestRunGitOutput(t, root, "rev-parse", "HEAD")))
+
+	wantSeed := LedgerState{EffectiveFrontier: boot, Found: true, ClaimedHead: b}
+	sentinel := errors.New("git inspection failed")
+
+	for _, tc := range []struct {
+		name   string
+		runner wsgit.Runner
+	}{
+		{"tip-failure", &failingRecordRunner{}},
+		{"oracle-failure", foldErrorRunner{inner: wsgit.ExecRunner{}, err: sentinel}},
+	} {
+		t.Run("with-bootstrap/"+tc.name, func(t *testing.T) {
+			got, err := ResolveLedgerState(context.Background(), tc.runner, root, outOfOrder, "main")
+			if err == nil {
+				t.Fatal("expected error on git inspection failure")
+			}
+			if !reflect.DeepEqual(got, wantSeed) {
+				t.Fatalf("state = %+v, want conservative prefix seed %+v", got, wantSeed)
+			}
+		})
+		t.Run("no-prefix/"+tc.name, func(t *testing.T) {
+			noPrefix := formatEntry(Entry{Base: b, Head: o1, Verdict: VerdictClaimed}) +
+				formatEntry(Entry{Base: o1, Head: o2, Verdict: VerdictPass})
+			got, err := ResolveLedgerState(context.Background(), tc.runner, root, noPrefix, "main")
+			if err == nil {
+				t.Fatal("expected error on git inspection failure")
+			}
+			if !reflect.DeepEqual(got, LedgerState{}) {
+				t.Fatalf("state = %+v, want empty conservative state", got)
+			}
+		})
+	}
+
+	// Fail-open status callers receive the conservative prefix seed rather than O2.
+	st := CheckpointStatusAtCommit(context.Background(), foldErrorRunner{inner: wsgit.ExecRunner{}, err: sentinel}, root, "main", tip, ResolveCheckpointPolicy(root, nil))
+	if st.State != CheckpointOK || st.Frontier.Head != b || st.ClaimedHead != "" || st.OpenClaimCount != 0 {
+		t.Fatalf("checkpoint status = %+v, want conservative prefix head %s", st, b)
 	}
 }

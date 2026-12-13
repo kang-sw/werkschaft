@@ -241,10 +241,14 @@ func (s *Server) handleReviewMarker(id json.RawMessage, args, meta map[string]an
 	}
 	// Both branches report the working-tree ledger folded at HEAD: a
 	// just-created bootstrap entry is itself the folded frontier. A failed Git
-	// inspection fails open to the legacy last-clearing-line view.
-	state, _, err := readReviewLedgerState(ctx, s.gitRunner(), root, "HEAD")
+	// inspection fails closed so unverified out-of-order entries never surface
+	// as an established frontier.
+	state, foldErr, err := readReviewLedgerState(ctx, s.gitRunner(), root, "HEAD")
 	if err != nil {
 		return toolTextResponse(id, "", err)
+	}
+	if foldErr != nil {
+		return toolTextResponse(id, "", fmt.Errorf("review ledger fold failed at HEAD: %w; frontier, open claims, and pending fix witnesses are unknown", foldErr))
 	}
 	if wantsJSON(args) {
 		return toolJSONResponse(id, reviewMarkerJSONValue(state), nil)

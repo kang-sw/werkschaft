@@ -352,7 +352,9 @@ func reviewMarkerClaimText(state wsreview.LedgerState) string {
 // readReviewLedgerState reads the working-tree ledger at root and folds it at
 // tip. A missing ledger is the zero state. readErr reports an unreadable
 // ledger (zero state); foldErr reports a failed Git inspection, in which case
-// state is the legacy last-clearing-line view so callers can fail open.
+// state is the conservative in-order prefix view before the first claimed or
+// fix-witness entry (status/evidence callers may fail open; review.marker fails
+// closed).
 func readReviewLedgerState(ctx context.Context, runner wsgit.Runner, root, tip string) (state wsreview.LedgerState, foldErr, readErr error) {
 	raw, err := os.ReadFile(wsreview.LedgerPath(root))
 	if os.IsNotExist(err) {

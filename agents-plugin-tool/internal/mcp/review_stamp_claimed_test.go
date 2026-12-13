@@ -1,13 +1,17 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
 
@@ -178,4 +182,59 @@ func TestReviewMarkerClaimFreeUnchanged(t *testing.T) {
 	if text := f.marker(""); text != "review ledger latest entry: "+f.b+".."+f.c+": concern -> note\n" {
 		t.Fatalf("claim-free text: %q", text)
 	}
+}
+
+func TestReviewMarkerFailsClosedOnFoldErrorAndKeepsClaimFreeWorking(t *testing.T) {
+	f := newReviewClaimFixture(t)
+	f.accept(f.a, f.b, "pass", "")
+
+	// Break HEAD resolution without removing refs/heads/develop: claim-free
+	// ledgers skip Git in ResolveLedgerState and still report normally, whereas
+	// claimed/out-of-order ledgers require folding at HEAD and must fail closed.
+	runGit(t, f.root, "symbolic-ref", "HEAD", "refs/heads/unborn")
+
+	if text := f.marker(""); !strings.HasPrefix(text, "review ledger latest entry: "+f.a+".."+f.b+": pass\n") {
+		t.Fatalf("claim-free text under broken HEAD: %q", text)
+	}
+	m, _ := f.markerJSON()
+	if !m.Found || m.Base != f.a || m.Head != f.b || m.Verdict != "pass" {
+		t.Fatalf("claim-free json under broken HEAD: %+v", m)
+	}
+
+	outOfOrder := fmt.Sprintf("%s..%s: bootstrap\n%s..%s: claimed\n%s..%s: pass\n", f.b, f.b, f.b, f.c, f.c, f.d)
+	if err := os.WriteFile(wsreview.LedgerPath(f.root), []byte(outOfOrder), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []map[string]any{
+		{"session_key": f.key},
+		{"session_key": f.key, "format": "json"},
+	} {
+		out := callToolOnce(f.t, f.s, 3, "review.marker", args)
+		text := toolText(f.t, out)
+		if !toolIsError(f.t, out) || !strings.Contains(text, "review ledger fold failed at HEAD:") || !strings.Contains(text, "frontier, open claims, and pending fix witnesses are unknown") {
+			f.t.Fatalf("review.marker(%v) = %q (isError=%v), want fail-closed fold error", args, text, toolIsError(f.t, out))
+		}
+	}
+
+	// Direct readReviewLedgerState seam also verifies oracle errors return the conservative prefix seed.
+	sentinel := errors.New("ancestry boom")
+	runner := wsgitRunnerFunc(func(ctx context.Context, root string, args ...string) ([]byte, error) {
+		if len(args) > 0 && (args[0] == "rev-list" || args[0] == "merge-base") {
+			return nil, sentinel
+		}
+		return wsgit.ExecRunner{}.RunGit(ctx, root, args...)
+	})
+	state, foldErr, readErr := readReviewLedgerState(context.Background(), runner, f.root, "refs/heads/develop")
+	if readErr != nil || !errors.Is(foldErr, sentinel) {
+		t.Fatalf("readReviewLedgerState foldErr=%v readErr=%v", foldErr, readErr)
+	}
+	if !state.Found || state.EffectiveFrontier.Head != f.b || state.ClaimedHead != f.b || len(state.OpenClaims) != 0 {
+		t.Fatalf("fallback state = %+v, want conservative prefix %s", state, f.b)
+	}
+}
+
+type wsgitRunnerFunc func(ctx context.Context, root string, args ...string) ([]byte, error)
+
+func (fn wsgitRunnerFunc) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	return fn(ctx, root, args...)
 }

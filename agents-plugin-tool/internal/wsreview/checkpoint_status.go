@@ -102,7 +102,8 @@ func CheckpointStatusWithPolicy(ctx context.Context, runner wsgit.Runner, root s
 	if err != nil {
 		return CheckpointStatus{State: CheckpointNoRepo, Mode: policy.Mode}
 	}
-	// Fail open: on an inspection error the state is the legacy frontier view.
+	// Fail open: on an inspection error ResolveLedgerState returns the conservative
+	// in-order prefix view before the first claim or fix witness.
 	state, _ := ResolveLedgerState(ctx, localRunner, root, content, track)
 	if !state.Found {
 		return CheckpointStatus{State: CheckpointMissing, Mode: policy.Mode}
@@ -134,7 +135,8 @@ func CheckpointStatusAtCommit(ctx context.Context, runner wsgit.Runner, root, tr
 	if err != nil {
 		return CheckpointStatus{State: CheckpointMissing, Mode: policy.Mode}
 	}
-	// Fail open: on an inspection error the state is the legacy frontier view.
+	// Fail open: on an inspection error ResolveLedgerState returns the conservative
+	// in-order prefix view before the first claim or fix witness.
 	state, _ := ResolveLedgerState(ctx, localRunner, root, string(raw), tip)
 	if !state.Found {
 		return CheckpointStatus{State: CheckpointMissing, Mode: policy.Mode}
