@@ -32,6 +32,15 @@ var holderBuild struct {
 var measureHolderFDs = func(string) func() { return func() {} }
 
 func TestMain(m *testing.M) {
+	// This pipe fixture reports the exact child environment and never discovers
+	// holders. Dispatch before the suite adds its private HOME/cache variables.
+	for _, arg := range os.Args {
+		if arg == "--wsholder-child" {
+			TestHolderChild(nil)
+			os.Exit(0)
+		}
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "holder" && os.Getenv("HOLDER_FORWARD_READY") != "" {
 		conn, err := net.Dial("tcp4", os.Getenv("HOLDER_FORWARD_READY"))
 		if err != nil {
@@ -94,7 +103,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	finishFDs := measureHolderFDs("suite")
-	code := m.Run()
+	code := runIsolatedTests(m.Run)
 	finishFDs()
 	if holderBuild.dir != "" {
 		os.RemoveAll(holderBuild.dir)
@@ -1112,6 +1121,9 @@ func TestEnsureHelloReportsBinaryReplacement(t *testing.T) {
 func TestHolderEnvironmentScrubHelper(t *testing.T) {
 	if os.Getenv("HOLDER_SCRUB_HELPER") != "1" {
 		return
+	}
+	for key, value := range map[string]string{"WS_MCP_NAMESPACE": "stale", "WS_MCP_PROJECT_ROOT": "stale", "WS_DAEMON_ENDPOINT_TOKEN": "stale", "WS_HOLDER_GO_BOOTSTRAP": "stdio-v1", bootstrapExpectedHash: "stale", "WS_CACHE_HOME": "keep-cache-root"} {
+		t.Setenv(key, value)
 	}
 	bootstrap := BootstrapFromEnvironment()
 	ScrubServiceEnvironment()
