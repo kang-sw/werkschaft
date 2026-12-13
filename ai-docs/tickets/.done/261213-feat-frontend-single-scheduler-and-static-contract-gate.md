@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b6bd9887d67aed9a
 sage-review-completeness-reviewed: b6bd9887d67aed9a
+completed: 2026-12-13
 ---
 
 # Frontend Single Read/Write Scheduler Enforcement, Static Contract Gate, and 5 Scroll-Bypass Migrations
@@ -110,3 +111,89 @@ Repository archaeology established why repeated optimization rounds failed to pr
    - Run existing swap browser test (`warm_switch_reads_browser_test.go`) plus focused Playwright/unit regressions verifying zero forced layouts during steady scrolling across the 5 migrated surfaces and zero behavioral regressions for tracker, scenery, companion scroll velocity, board gestures, and sticky rail headers. Include a check that sticky-header placement matches the scroll position in the same frame during steady scrolling (3777).
    - Confirm T0 compatibility (generated-bundle-absent fallback still works cleanly).
    - Record the composite long-lived browser budget gate as deferred pending `261213-feat-frontend-composite-accumulation-budget-gate` (3747).
+
+### Result (0731b1f9d3) - 2026-12-13
+
+**Scope:**
+- **Owner cut `(3804)=a` (2026-12-13 15:10 KST, supersedes `(3803)=a`):** Items 1, 2, and 4 landed. Item 3 landed for three of the five hotspots: `gal-launch.js`, `live-producers.ts`, and tracker. The board migration (`dashboard-board-gesture.js` / `dashboard-board-scroll.js`) and the rail migration (`rail.js`, including the (3777) same-frame sticky-header check) are deferred to a follow-up ticket that the lead creates after merge. The C4 board checkpoint `eeb45ef9e0` was reverted by `1a691e2dbe`, and the tree after the revert is identical to `5df4e60a8d`.
+- **Owner cut `(3806)=a` (2026-12-13 16:42 KST):** Dashboard browser verification is limited to the touched areas, and the full `wsdashboard -tags browser` sweep was waived (see Verification).
+- The phase plan text above is unchanged.
+
+**What landed:**
+- **Scheduler (`6bde6533b5`, `d6ec863d75`, `5df4e60a8d`, `1f3a006f56`, `ece848d63a`):**
+  - **Location and install:** The scheduler moved to `internal/wswhiteboard/assets/layout-phase.js` (3760). The dashboard includes it from there, standalone whiteboard installs it directly, and the immediate-execution fallbacks are removed.
+  - **Job contract:** Jobs coalesce by owner/key. Generation tokens reject stale work, including across read, write, and post slots. Owner cancellation is supported. Idle owner/key entries without generations are released; `residency()` is the diagnostic.
+  - **Caps (3746):** The existing 8-round read drain is kept as `ROUND_CAP`. Each flush also caps reads at `READ_JOB_CAP=512` jobs and `READ_BUDGET_MS=8`; a 4 ms budget fragmented ordinary boot reads. Writes that were already computed still apply when readers yield.
+  - **Post-write stage:** `wsPostWriteRead` adds a bounded post-write read stage. A flush runs read rounds, then the write batch, then the postWriteRead batch, then one trailing write round.
+  - **Phase assertions:** `wsLayoutPhaseAssert` is opt-in and records or throws on phase violations.
+  - **TypeScript bridge:** A typed `LayoutScheduler` interface and browser adapter live under `frontend/src/lib/`.
+- **Static gate (`bbf92f80ad`..`1a6ced48a3`, `internal/frontendcontract`):**
+  - **Parsing:** An untagged Go test strips TypeScript through the esbuild Go API (`v0.28.2`) and parses all three trees with `dop251/goja`.
+  - **Rules:** `raf`, `scroll-listener`, `scroll-listener-read`, `read-phase-write`, and `read-phase-unresolved`. Helpers are resolved per concatenated classic-script bundle through the exposed bundle manifests (3774).
+  - **Allowlist:** Rows are exact rule/file/symbol entries with a reason and a retirement condition. The test rejects duplicate, wildcard, empty, stale, and unknown rows. An exact ratchet requires the row count to equal `DebtCeiling`.
+  - **`npm run verify`:** Runs the same Go test (3775).
+  - **Debt ceiling:** Seeded at 321 rows, including 11 permanent adapter rows. Lowered to 320 by gal-launch, 318 by companion, and 298 by tracker (final).
+- **gal-launch (`432e2c81ae`, `ece848d63a`):**
+  - Inactive scenery does zero DOM queries and acquires no frame.
+  - Geometry reads run in the read phase, with clipping ancestors cached across steady scroll. `data-scenery-paused` and portal writes run in the write phase.
+  - `pointerSeq` fencing keeps `pointerleave` and blur final, so a queued pointer move cannot undo them.
+- **Companion (`c098bb2d07`, `e67f2f675e`):** Capturing scroll handlers only record the target and timestamp, then request a coalesced scheduler read sample. A hidden `scrollend` still publishes zero synchronously, without reading geometry.
+- **Tracker (`67aeb4f93e`, `f26c657054`):** Scroll reads and placement writes run as coalesced scheduler jobs. When the tracker is closed, its scroll handling does zero DOM queries. Tooltip and insertion cleanup, the close-on-opener-movement rule, and render sizing are preserved.
+- **Whiteboard test harnesses (`80f12401af`):** Legacy Node and browser harnesses now load the production scheduler before the scripts under test.
+- **Dashboard test harnesses (`6bf7426f04`, `0731b1f9d3`):**
+  - Legacy VM and Chromium fixtures now load the production scheduler through `testdata/scheduler-source.cjs`. It returns `layout-phase.js`, or the pre-relocation `dashboard-layout-phase.js` at base, so the same harness runs on both sides.
+  - The fixtures call `wsLayoutFlush()` where the old code ran synchronously.
+- **Board-json golden (`d53a6f14a8`):** Regenerated with `WS_UPDATE_BOARD_JSON_GOLDEN=1`. The doc-frame bundle now includes `layout-phase.js`, so the content-hashed frame JS changes the snapshot's rev/th/ref/slot hashes. The byte diff contained only those hash values, with no structural change.
+- **No assertion was relaxed:** All harness and golden commits change test files only.
+
+**Verification (all on w5090):**
+- **Final frontend build (`ece848d63a`):** No production code changed after `ece848d63a`; later commits touch only tests, testdata, and the golden.
+  - `node build.mjs --install` + `npm run verify`: 3782/3782 pass, 0 skipped, 0 warnings. The 14 log lines that match "warn" are test names.
+  - `remote-chat/ui-attachments.test.ts` run in isolation: 3/3 runs, each 8/8. The one earlier failure happened under load, in a file this ticket does not touch.
+  - `generate-package-assets.py`: PASS.
+  - `go vet` on `frontendcontract`, `wsdashboard`, and `wswhiteboard`: PASS.
+  - `go test ./internal/frontendcontract`, including negative fixtures: PASS.
+- **`go test -tags browser ./internal/wswhiteboard/...` (`80f12401af`):** Everything passes except `TestTopicStateCompactBrowser`, which fails the same way at base `9bd7117728` (a 30 s `waitForFunction` timeout). 0 skips.
+  - The 11 tests repaired in `80f12401af` pass at HEAD. They also pass on a base export carrying the same harness files, which shows the harness changes do not depend on this branch.
+  - `TestTopicTicketIconBrowser`: 4/4 at HEAD and 4/4 at base. Its single earlier failure happened under load.
+- **`go test -tags browser ./internal/wsdashboard/`, touched areas only (`(3806)=a`):**
+  - **One `-run` job covered:** script bundles and source maps, `TestSwapLayoutPhaseContracts`, `TestGalleryModel`, `TestGalLaunchSteadyScrollBrowser`, `TestCompanionScrollProducerBrowser`, `TestTracker*`, `TestDrawer*`, warm/session swap, board scroll stability, controller, and live-blank viewport, `TestGeneratedAsset*`, and `TestBoardJSONGoldenParity`.
+  - **Result:** 115 pass, 0 skips, 2 failures. Both fail identically at base `9bd7117728`:
+    - `TestSwapForcedLayoutsBrowser`: forced layouts [4,7,6] at HEAD, the same as the base array.
+    - `TestSessionSwapBrowser`: the `A -> B -> A leaks no observed` check, with ResizeObserver count 84→85 at HEAD and 2/2 runs at base with identical counts.
+  - **Missing-scheduler fixtures, one exact-name run at HEAD:**
+    - 9 pass: `TestBoardStateFilter`, `TestBoardStateFilterAsks`, `TestBoardStateFilterTickets`, `TestBoardStateFilterPinnedGalleryExempt`, `TestBoardToolbarPlacementAndCounts`, `TestToolbarTerminalAvailability`, `TestToolbarFloatingGeometry`, `TestTitleClickScrollTopContracts`, and `TestBoardExposureNoHiddenLayoutUnderNode`.
+    - 4 fail on board assertions: `TestBoardSnapDeck0512Browser`, `TestBoardScrollP1FixesBrowser`, `TestBoardSnapDeckP3Browser`, and `TestBoardSnapDeckP4Browser`. Base with the identical harness produces the same 24 failing node:test subtests, with the same messages. These assertions only held under the synchronous no-scheduler fallback that the real dashboard never used, so this is existing board-fixture debt, not a regression from this ticket.
+  - **`TestBoardJSONGoldenParity` after regeneration:** PASS ×2 (`-count=2`); the 5 `src/board-json/*.test.ts` suites pass 25/25.
+- **Per-hotspot Chromium traces (from the leaf commits):** Each measured 0 forced layouts and 0 phase violations.
+  - gal-launch: focused scenery trace.
+  - Companion: `TestCompanionScrollProducerBrowser`, covering the shell and frame documents.
+  - Tracker: closed and open scroll traces. `TestTracker|TestDrawers`: 88 pass.
+- **Swap test (`TestSwapForcedLayoutsBrowser`, cap ≤5):** Fails at base as well. Base arrays: [4,7,6] and [3,6,6]. Spine `5df4e60a8d` arrays: [3,8,6] and [4,9,6]. The gate was not weakened.
+- **T0 compatibility:** The generated-bundle-absent fallback is covered by `TestGeneratedAssetEmbedSmoke`, `TestGeneratedAssetDevRoot`, `TestGeneratedAssetMissingLiveModuleRequired`, and `TestGeneratedAssetMissingLiveModuleFailsDashboardBuild`. All pass in the touched-area run.
+
+**Deferred / not claimed:**
+- **Full `wsdashboard -tags browser` sweep, waived by `(3806)=a`:** An earlier full run at HEAD hit its 45-minute limit and never reached the later test files. These failures from it were not triaged:
+  - **Also fail at base (partial targeted base run):** `TestAppearanceFontsBrowser`, `TestAutoPermissionControls`, `TestAuxiliaryDeferralContracts`, `TestBand3BoardWidthDoesNotLeakBrowser`, `TestBoardBulkHoldBrowser`, `TestBoardChatSmallUXBrowser`, `TestBoardHoldHeaderOverviewRailBrowser`, `TestBoardHoldPillBrowser`, `TestBoardHoldScrollBrowser`, `TestBoardPanelFullscreenBrowser`, and `TestBoardScrollUpdateBoundaryBrowser`.
+  - **Not checked at base:** `TestBoardSnapDeck0512Contracts`, `TestBoardSnapDeckP2Browser`, `TestBoardSnapDeckFeelBrowser`, `TestBoardStateFilterBrowser`, `TestPinnedCardsIgnoreBoardFilterBrowser`, `TestBoardToolbarCollapseBrowser`, `TestBoardTopicMaximizeBrowser`, and `TestBoardTopicUnitsBrowser`.
+  - **From the partial run of the later test files:**
+    - `TestBundleBadgeSurfaces` fails with `ReferenceError: leadEpoch is not defined`. Neither `dashboard-leads.js`, `dashboard-composer-pickers.js`, nor that test's files are changed by this ticket.
+    - `TestCaptureHandoffBrowser` was killed at 180 s while w5090 load was about 254.
+  - **Evidence the waiver relied on:** `npm run verify` 3782/3782, `frontendcontract`, assets, `go vet`, full `wswhiteboard -tags browser`, the touched-area `wsdashboard` run above, and both independent reviews.
+- **Composite gate:** The composite long-lived browser budget gate is deferred to `261213-feat-frontend-composite-accumulation-budget-gate` (3747). It was not run.
+- **Board and rail:** Both migrations are deferred under `(3804)=a`. The 4 board browser fixtures above, which fail at base too, go to the same follow-up.
+- **Notes for the board follow-up, from the C4 attempt:**
+  - An explicit shared flush must not close a batch that is still open in the same task.
+  - Treat a ResizeObserver entry as "not rendered" only when its border-box is 0×0, and round its sizes the way `clientHeight` does.
+  - In a swap boot, the apply step of a nested read must stay synchronous.
+  - Keep the synchronous no-RAF fallback and the `typeof queueMicrotask` guards. Do not add globals to test fixtures.
+  - The board LRU-bound test fails identically on the old board code, so that failure predates this work.
+- **Checker gaps:**
+  - Shorthand-method and unresolved-member resolution (e.g. `{ flush }`).
+  - The read-phase effect walker handles `CallExpression` but not `NewExpression` (`checker.go`), so a constructor called inside a read phase can mutate the DOM without a finding.
+- **Lite review:** The verdict was "blocked: incomplete coverage" because the reviewer did not read `wswhiteboard/script_bundles.go`, the tail of `render_assets.go`, or the allowlist rows. Its 3 Important findings and 1 Minor finding, plus the perf reviewer's 1 Important finding, were fixed in `1f3a006f56` and `ece848d63a`. The one exception is the `NewExpression` gap above, which is deferred.
+
+
+## Resolution (2026-12-13)
+
+Phase 1 landed within the scope cuts: owner (3804)=a deferred the board and rail migrations to a follow-up ticket, and owner (3806)=a limited dashboard browser verification to the touched areas.
