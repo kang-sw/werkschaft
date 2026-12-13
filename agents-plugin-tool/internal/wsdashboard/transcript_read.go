@@ -157,7 +157,8 @@ func (d *Daemon) transcriptRingPage(sc transcriptScope, cur *transcriptCursor, i
 		}
 		if cur.Left > 0 {
 			end := min(len(names), k+cur.Left)
-			return readPage{recs: load(names[k:end], ""), window: true, left: cur.Left}, nil
+			recs := load(names[k:end], "")
+			return readPage{recs: recs, window: true, left: len(recs)}, nil
 		}
 		return ringPaging(names, k, limit, load), nil
 	case id != "":
@@ -166,7 +167,8 @@ func (d *Daemon) transcriptRingPage(sc transcriptScope, cur *transcriptCursor, i
 			return readPage{evicted: true}, nil
 		}
 		lo, hi := max(0, k-before), min(len(names), k+after+1)
-		return readPage{recs: load(names[lo:hi], id), window: true, left: hi - lo}, nil
+		recs := load(names[lo:hi], id)
+		return readPage{recs: recs, window: true, left: len(recs)}, nil
 	default:
 		return ringPaging(names, 0, limit, load), nil
 	}

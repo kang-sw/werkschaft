@@ -10,7 +10,7 @@ import (
 
 // transcriptAuditPageBytes caps one decoded audit page (independent of the
 // per-request scan budget, which tests shrink).
-const transcriptAuditPageBytes = 64 << 20
+const transcriptAuditPageBytes = 8 << 20
 
 // transcriptAuditPage is the record count of one transcript audit page.
 const transcriptAuditPage = 64

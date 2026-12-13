@@ -132,7 +132,7 @@ func (d *Daemon) TranscriptSearch(ctx context.Context, req TranscriptSearchReque
 				at := ringEntryTime(h.EntryID, h.TS)
 				ring = append(ring, tsCand{ring: true, at: at, hit: TranscriptHit{
 					Source: TranscriptSourceRing, ID: h.EntryID, Kind: h.Kind, Timestamp: transcriptStamp(at),
-					Snippet: sc.scrub(transcriptSnippet(h.Text, terms)),
+					Snippet: transcriptSnippet(sc.scrub(h.Text), terms),
 				}})
 			}
 		}
@@ -321,11 +321,11 @@ func (d *Daemon) transcriptAuditScan(ctx context.Context, sc transcriptScope, ba
 			return res, nil
 		}
 		scanned += len(ref.ev.In) + len(ref.ev.Out)
-		if snippet, ok := transcriptAuditMatch(&ref.ev, terms); ok {
+		if snippet, ok := transcriptAuditMatch(&ref.ev, sc, terms); ok {
 			ev := &ref.ev
 			res.hits = append(res.hits, tsCand{at: ev.At, ref: ref, hit: TranscriptHit{
 				Source: TranscriptSourceAudit, ID: ev.ID, Kind: string(ev.Kind), Timestamp: transcriptStamp(ev.At),
-				Snippet: sc.scrub(snippet), CallID: sc.scrub(ev.CallID), Tool: sc.scrub(transcriptTool(ev)),
+				Snippet: snippet, CallID: sc.scrub(ev.CallID), Tool: sc.scrub(transcriptTool(ev)),
 			}})
 		}
 		r := ref
@@ -447,13 +447,15 @@ func asciiLower(s string) string {
 // transcriptAuditMatch reports whether every term occurs in the event's In
 // or Out body (ASCII case-insensitive) and returns a snippet centred on the
 // first occurrence; with no terms every event matches with a head snippet.
-func transcriptAuditMatch(ev *wsaudit.Envelope, terms []string) (string, bool) {
+// Full bodies are scrubbed before excerpting so secrets straddling the cut
+// cannot leak a prefix or suffix.
+func transcriptAuditMatch(ev *wsaudit.Envelope, sc transcriptScope, terms []string) (string, bool) {
 	if len(terms) == 0 {
 		body := ev.In
 		if strings.TrimSpace(body) == "" {
 			body = ev.Out
 		}
-		return transcriptSnippet(body, nil), true
+		return transcriptSnippet(sc.scrub(body), nil), true
 	}
 	in, out := asciiLower(ev.In), asciiLower(ev.Out)
 	for _, t := range terms {
@@ -462,9 +464,12 @@ func transcriptAuditMatch(ev *wsaudit.Envelope, terms []string) (string, bool) {
 		}
 	}
 	if strings.Contains(in, terms[0]) {
-		return transcriptSnippet(ev.In, terms), true
+		scrubbed := sc.scrub(ev.In)
+		if strings.Contains(asciiLower(scrubbed), terms[0]) || !strings.Contains(out, terms[0]) {
+			return transcriptSnippet(scrubbed, terms), true
+		}
 	}
-	return transcriptSnippet(ev.Out, terms), true
+	return transcriptSnippet(sc.scrub(ev.Out), terms), true
 }
 
 // transcriptSnippet is the line holding the earliest term occurrence, cut to

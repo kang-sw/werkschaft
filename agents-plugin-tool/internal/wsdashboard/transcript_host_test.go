@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -563,5 +564,135 @@ func TestTranscriptReadResolvesOmittedRange(t *testing.T) {
 		if err != nil || read.HistoryEvicted || len(read.Records) == 0 || !read.Records[0].Match || read.Records[0].ID != end.id {
 			t.Fatalf("resolve %s %s: %+v %v", end.src, end.id, read, err)
 		}
+	}
+}
+
+// Regression: keys straddling the match-centred excerpt start or end boundary
+// (>1024 B body) must be scrubbed before excerpting/clipping, for both ring and audit.
+func TestTranscriptScrubsStraddlingKeys(t *testing.T) {
+	ctx := context.Background()
+	const (
+		callerKey = "lead-ws-key-00000001" // 20 B
+		targetKey = "child-ws-key-0000001" // 20 B
+	)
+	recs := map[string]AgentRecordSnapshot{
+		"leadone":  {ReplyID: "leadone", Lead: true, WSKey: callerKey},
+		"childone": {ReplyID: "childone", WSKey: targetKey, Parent: &AgentRecordParent{Kind: "agent", ReplyID: "leadone"}},
+	}
+	d, fa := newTranscriptDaemon(t, recs)
+	// Place startKey at [300, 320) and "needle" at [566, 572), so excerpt's
+	// from = 566 - 256 = 310 cuts startKey in half (10 B prefix, 10 B suffix).
+	// Place endKey at [1324, 1344), so from + 1024 = 1334 cuts endKey in half.
+	makeBody := func(startKey, endKey string) string {
+		return strings.Repeat("a", 300) + startKey + strings.Repeat("b", 245) + " needle " +
+			strings.Repeat("c", 751) + endKey + strings.Repeat("d", 200)
+	}
+	bodyRing := makeBody(targetKey, callerKey)
+	bodyAuditIn := makeBody(callerKey, targetKey)
+	bodyAuditOut := makeBody(targetKey, callerKey)
+
+	r := appendTranscriptRing(t, d.dir, "childone", wslive.RingEntry{Kind: wslive.RingReply, Text: bodyRing})
+	fa.set("childone", wsauditstore.View{InventoryRevision: 1, Events: []wsaudit.Envelope{
+		trAuditEv("strad1", 1, r.At.Add(time.Millisecond), wsaudit.KindToolCall, bodyAuditIn, ""),
+		trAuditEv("strad2", 2, r.At.Add(2*time.Millisecond), wsaudit.KindToolResult, "", bodyAuditOut),
+	}})
+	target, err := d.TranscriptResolveTarget(ctx, "leadone", targetKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoKeyFragment := func(where, snippet string) {
+		t.Helper()
+		for _, key := range []string{callerKey, targetKey} {
+			for i := 0; i+8 <= len(key); i++ {
+				frag := key[i : i+8]
+				if strings.Contains(snippet, frag) {
+					t.Fatalf("%s leaked >=8B key fragment %q in %q", where, frag, snippet)
+				}
+			}
+		}
+	}
+	resp, err := d.TranscriptSearch(ctx, TranscriptSearchRequest{
+		CallerReplyID: "leadone",
+		CallerWSKey:   callerKey,
+		TargetReplyID: target,
+		Query:         "needle",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Hits) != 3 {
+		t.Fatalf("hits = %d, want 3: %+v", len(resp.Hits), resp.Hits)
+	}
+	for _, h := range resp.Hits {
+		assertNoKeyFragment(h.Source+" "+h.ID, h.Snippet)
+		if !strings.Contains(h.Snippet, "needle") {
+			t.Fatalf("%s snippet lost match: %q", h.Source, h.Snippet)
+		}
+	}
+	// Also check head-clipping (no query) when a key straddles TranscriptSnippetMax (1024 B).
+	headBody := strings.Repeat("x", TranscriptSnippetMax-10) + targetKey + strings.Repeat("y", 100)
+	fa.set("childone", wsauditstore.View{InventoryRevision: 2, Events: []wsaudit.Envelope{
+		trAuditEv("head1", 3, r.At.Add(3*time.Millisecond), wsaudit.KindToolResult, "", headBody),
+	}})
+	hresp, err := d.TranscriptSearch(ctx, TranscriptSearchRequest{
+		CallerReplyID: "leadone",
+		CallerWSKey:   callerKey,
+		TargetReplyID: target,
+		Sources:       []string{TranscriptSourceAudit},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hresp.Hits) != 1 {
+		t.Fatalf("head hits = %d, want 1", len(hresp.Hits))
+	}
+	assertNoKeyFragment("audit head clip", hresp.Hits[0].Snippet)
+}
+
+// Ring windowed read skips unreadable entries without drifting Left past the requested window.
+func TestTranscriptReadRingWindowSkipsUnreadableWithoutDrift(t *testing.T) {
+	ctx := context.Background()
+	const self = "selfring01"
+	d, _ := newTranscriptDaemon(t, map[string]AgentRecordSnapshot{self: {ReplyID: self, Lead: true}})
+	var recs []wslive.RingRecord
+	for i := range 5 {
+		recs = append(recs, appendTranscriptRing(t, d.dir, self, wslive.RingEntry{
+			Kind: wslive.RingUser,
+			Text: fmt.Sprintf("rec-%d-%s", i, strings.Repeat("z", 500)),
+		}))
+	}
+	// Corrupt rec 1 on disk so ReadRingEntry returns !ok.
+	corruptPath := filepath.Join(wslive.RingDir(SessionDir(d.dir, self)), recs[1].Name)
+	if err := os.WriteFile(corruptPath, []byte("not-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Window is [rec0, rec1(unreadable), rec2] (After: 2 from rec0). rec3 and rec4 are outside.
+	var gotIDs []string
+	seen := map[string]bool{}
+	cursor := ""
+	for range 10 {
+		resp, err := d.TranscriptRead(ctx, TranscriptReadRequest{
+			CallerReplyID: self,
+			Source:        TranscriptSourceRing,
+			ID:            recs[0].Name,
+			After:         2,
+			MaxBytes:      700,
+			Cursor:        cursor,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range resp.Records {
+			if !seen[r.ID] {
+				seen[r.ID] = true
+				gotIDs = append(gotIDs, r.ID)
+			}
+		}
+		if cursor = resp.NextCursor; cursor == "" {
+			break
+		}
+	}
+	if len(gotIDs) != 2 || gotIDs[0] != recs[0].Name || gotIDs[1] != recs[2].Name {
+		t.Fatalf("windowed ring read returned %v, want [%s %s]", gotIDs, recs[0].Name, recs[2].Name)
 	}
 }
