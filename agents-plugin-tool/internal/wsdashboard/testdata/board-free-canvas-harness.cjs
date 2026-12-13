@@ -6,9 +6,8 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
-const anchorSrc = 'window.requestAnimationFrame = requestAnimationFrame; window.cancelAnimationFrame = cancelAnimationFrame;\n' + [
+const anchorSrc = [
   'dashboard-board-virtual.js',
-  '../../wswhiteboard/assets/layout-phase.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',

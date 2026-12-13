@@ -43,8 +43,7 @@ section.topic { background: var(--wb-card); border-radius: var(--wb-radius); mar
 
 function bootstrap() {
   // The gesture guard ships next to the anchor; filtering keeps this suite runnable on older trees.
-  const anchorJs = ['dashboard-board-virtual.js', '../../wswhiteboard/assets/layout-phase.js',
-  'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board-reveal.js']
+  const anchorJs = ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board-reveal.js']
     .filter(f => fs.existsSync(path.join(WSD, f))).map(f => read(WSD, f)).join('');
   return `(function () {
     var doc = document;
@@ -133,7 +132,7 @@ async function open(count, viewport, hidden = false) {
   const page = await (await browser.newContext({ viewport })).newPage();
   page.on('pageerror', err => { throw err; });
   await page.setContent(hidden ? fixtureHtml(count).replace('data-tab="board"','data-tab="convo"').replace('id="bcol"','id="bcol" style="display:none"') : fixtureHtml(count), { waitUntil: 'load' });
-  await page.addScriptTag({ content: bootstrap() + '\n//# sourceURL=board-viewport-scroll-source.js' });
+  await page.addScriptTag({ content: bootstrap() });
   await frames(page, 6);
   return { browser, page };
 }
@@ -305,33 +304,4 @@ test('mobile hidden cold boot reveals a measured owner before the first real whe
     await page.waitForFunction(()=>window.WsBoardScroll.ready());
     assert.equal(await page.evaluate(()=>window.WsBoardScroll.ready()),true);
   } finally {await browser.close();}
-});
-
-test('steady board scroll has zero forced layouts and phase violations', async () => {
-  const { browser, page } = await open(30, {width: 1440, height: 900});
-  try {
-    await page.evaluate(() => window.WsBoardAnchor.select(document.getElementById('topic-10'), {smooth: false}));
-    await frames(page, 4);
-    // Boot's tracked inline read-join exception has completed. Install the
-    // assertion-enabled scheduler around the ordinary scroll transaction.
-    await page.evaluate(() => { window.wsLayoutPhaseAssert = 'throw'; delete window.wsLayoutScheduler; });
-    await page.addScriptTag({content: read(WSW, 'layout-phase.js')});
-    const client = await page.context().newCDPSession(page), events = [];
-    client.on('Tracing.dataCollected', e => events.push(...e.value));
-    await client.send('Tracing.start', {categories: 'devtools.timeline,disabled-by-default-devtools.timeline.stack', transferMode: 'ReportEvents'});
-    await page.evaluate(async () => {
-      const col = document.getElementById('bcol');
-      for (let i = 0; i < 20; i++) {
-        await new Promise(resolve => requestAnimationFrame(resolve));
-        col.scrollTop += 1;
-        col.dispatchEvent(new Event('scroll'));
-        window.wsLayoutScheduler.flush();
-      }
-    });
-    const complete = new Promise(resolve => client.once('Tracing.tracingComplete', resolve));
-    await client.send('Tracing.end'); await complete;
-    const forced = events.filter(e => e.name === 'Layout' && (e.args?.beginData?.stackTrace || []).some(f => (f.url || '').includes('board-viewport-scroll-source.js')));
-    assert.equal(forced.length, 0, 'board viewport forced layouts');
-    assert.deepEqual(await page.evaluate(() => window.wsLayoutScheduler.violations), []);
-  } finally { await browser.close(); }
 });

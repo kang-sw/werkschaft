@@ -9,9 +9,8 @@ const { readAssetSource } = require('./asset-source.cjs');
 
 const gallerySrc = readAssetSource('wsdashboard', 'gallery.js');
 const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
-const anchorSrc = 'window.requestAnimationFrame = requestAnimationFrame; window.cancelAnimationFrame = cancelAnimationFrame;\n' + [
+const anchorSrc = [
   'dashboard-board-virtual.js',
-  '../../wswhiteboard/assets/layout-phase.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',

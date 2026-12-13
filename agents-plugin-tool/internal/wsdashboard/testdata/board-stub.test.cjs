@@ -11,7 +11,6 @@ const { readAssetSource } = require('./asset-source.cjs');
 const src = [
   'dashboard-board-virtual.js',
   'dashboard-board-stub.js',
-  '../../wswhiteboard/assets/layout-phase.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
@@ -214,7 +213,6 @@ function world(names, whole, opts = {}) {
       });
       return Promise.resolve({ ok: !fail, status: fail ? 503 : 200, json: () => Promise.resolve({ topics }) });
     },
-    queueMicrotask,
     setTimeout(fn, ms) { calls.timers.push({ fn, ms }); return calls.timers.length; },
     clearTimeout() {},
     $: id => (id === 'bcol' ? bcol : id === 'r-board' ? board : board.querySelector(`#${id}`)),

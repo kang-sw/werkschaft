@@ -8,9 +8,8 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 const G = require('../assets/gallery.js');
-const anchorSrc = 'window.requestAnimationFrame = requestAnimationFrame; window.cancelAnimationFrame = cancelAnimationFrame;\n' + [
+const anchorSrc = [
   'dashboard-board-virtual.js',
-  '../../wswhiteboard/assets/layout-phase.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
@@ -152,8 +151,8 @@ function world(spec, opt = {}) {
     },
     boardBoxes: () => [board], editing: () => false, reducedMotion: () => true, wsT: s => s, setTimeout() { return 1; }, clearTimeout() {}, postTheme() {}, convoFrameHeights() {}, shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null, heldSwap: null, raf: [],
     queueMicrotask(fn) { g.raf.push(fn); },
-    requestAnimationFrame(fn) { g.raf.push(fn); return fn; },
-    cancelAnimationFrame(fn) { const i = g.raf.indexOf(fn); if (i >= 0) g.raf.splice(i, 1); },
+    requestAnimationFrame(fn) { g.raf.push(fn); return g.raf.length; },
+    cancelAnimationFrame(id) { g.raf[id - 1] = () => {}; },
     getComputedStyle: n => { C.d.style++; return { overflowY: n.overflowY || 'visible', paddingTop: '0px' }; },
     applyBoard(staged) {
       staged.order.forEach(k => {
