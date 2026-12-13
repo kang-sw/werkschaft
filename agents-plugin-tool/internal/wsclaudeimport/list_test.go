@@ -9,11 +9,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func isolated(t *testing.T) string {
 	t.Helper()
-	d := t.TempDir()
+	// Canonical so resolved paths match on macOS (/var -> /private/var).
+	d := wstestutil.CanonicalTempDir(t)
 	for _, k := range []string{"HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "TMPDIR", "TMP", "TEMP"} {
 		t.Setenv(k, d)
 	}
