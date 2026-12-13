@@ -380,6 +380,9 @@
     "261213-bug-full-quit-successor-probe-timing": {
       "registered_at": "2026-12-12T15:12:56Z"
     },
+    "261213-chore-wire-pure-node-dashboard-tests-into-verify": {
+      "registered_at": "2026-12-13T13:14:13Z"
+    },
     "261213-epic-frontend-structural-perf-and-authoring-contract": {
       "registered_at": "2026-12-13T02:34:15Z"
     },
