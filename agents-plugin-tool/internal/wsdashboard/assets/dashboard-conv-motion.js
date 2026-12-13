@@ -750,7 +750,7 @@
       // Single batched DOM measurement pass (reads only, zero interleaved writes).
       function measureGeometry() {
         geomDirty = false;
-        if (!canvas || !canvas.getBoundingClientRect) return;
+        if (!canvas || !canvas.getBoundingClientRect) { state.anchorVisible = false; return; }
         var hostRect = (convoEl && convoEl.getBoundingClientRect) ? convoEl.getBoundingClientRect() : canvas.getBoundingClientRect();
         var cRect = canvas.getBoundingClientRect();
         var baseRect = (cRect.width > 0 && cRect.height > 0) ? cRect : hostRect;
@@ -1060,6 +1060,8 @@
           stopAllMotion();
         }
 
+        // A finished turn must not leave later (possibly turnless) turns suppressed.
+        if (phase === "idle" && lastPhase !== "idle") turnToolRows = 0;
         var completedCount = 0;
         if (!seeded || settling || (turn && turn !== lastTurn) || done < lastDone || failed < lastFailed) {
           seeded = true;

@@ -511,6 +511,21 @@ test("counter-only deltas emit at most one local ring, only when the anchor is v
   assert.equal(h.engine.getState().impacts, 0, "hidden anchor never fires");
 });
 
+test("turnless snapshots stop being suppressed after the turn goes idle", t => {
+  const h = createHarness();
+  t.after(() => h.engine.destroy());
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 0, turn: "", hasActivity: true });
+  h.stepRaf(3, 16);
+  h.addToolRow("call-n1");
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "", hasActivity: true });
+  assert.equal(h.engine.getState().impacts, 0, "covered by the arrival within the turn");
+  h.setLiveDOM({ phase: "idle", done: 1, turn: "", hasActivity: false });
+  h.stepRaf(60, 16);
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 2, turn: "", hasActivity: true });
+  assert.equal(h.engine.getState().impacts, 1, "next turnless turn pulses again");
+});
+
 test("counter-only pulse respects reduced motion and the animation gate", t => {
   const h = createHarness({ reducedMotion: true });
   t.after(() => h.engine.destroy());
