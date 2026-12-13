@@ -51,12 +51,14 @@
 
   function wbUpdateIsHeld(el) {
     if (!el) return false;
+    if (el.__wbScalar) return el.held;
     if (window.wbPill && typeof window.wbPill.isHeld === "function") return !!window.wbPill.isHeld(el);
     return el.classList.contains("wb-held") || !!el.querySelector('.wb-hold-toggle[aria-pressed="true"]');
   }
 
   function wbUpdateClassFromEl(el) {
     if (!el) return "";
+    if (el.__wbScalar) return el.cls;
     var attr = el.getAttribute("data-class");
     if (attr && WB_QCAP_CLASSES[attr]) return attr;
     if (el.classList.contains("policy")) return "policy";
@@ -77,18 +79,22 @@
   }
 
   function wbUpdateTitleFromEl(openEl, settledCk, settledHist, askEl) {
-    var n = openEl && openEl.querySelector(".head .title");
+    var scalar = [openEl, settledCk, settledHist, askEl].filter(function (el) { return el && el.__wbScalar && el.title; })[0];
+    if (scalar) return scalar.title;
+    var n = openEl && !openEl.__wbScalar && openEl.querySelector(".head .title");
     if (n && n.textContent.trim()) return n.textContent.trim();
-    n = settledCk && settledCk.querySelector(".head .title");
+    n = settledCk && !settledCk.__wbScalar && settledCk.querySelector(".head .title");
     if (n && n.textContent.trim()) return n.textContent.trim();
-    n = settledHist && settledHist.querySelector(".wb-hmain b");
+    n = settledHist && !settledHist.__wbScalar && settledHist.querySelector(".wb-hmain b");
     if (n && n.textContent.trim()) return n.textContent.trim();
-    n = askEl && askEl.querySelector(".wb-hmain a, .wb-hmain b");
+    n = askEl && !askEl.__wbScalar && askEl.querySelector(".wb-hmain a, .wb-hmain b");
     if (n && n.textContent.trim()) return n.textContent.trim();
     return "";
   }
 
   function wbUpdateSettledSummary(settledHist, settledCk) {
+    if (settledHist && settledHist.__wbScalar) return settledHist.summary;
+    if (settledCk && settledCk.__wbScalar) return settledCk.summary;
     var text = "";
     if (settledHist) {
       var st = settledHist.querySelector(".wb-hstatus");
@@ -126,6 +132,36 @@
     if (!text) text = wsT("js.wbupdate.settled");
     if (text.length > 60) text = text.slice(0, 59).trimEnd() + "…";
     return text;
+  }
+
+  function wbUpdateExtractScalarMeta(roots) {
+    var out = { open: Object.create(null), ask: Object.create(null), settledHist: Object.create(null), settledCk: Object.create(null) };
+    function visit(el) {
+      if (!el || el.nodeType !== 1) return;
+      var did = el.getAttribute("data-id"), item = el.getAttribute("data-item"), cls = el.classList;
+      var slots = [];
+      if (did && ((cls.contains("card") && cls.contains("policy")) || cls.contains("arow") || cls.contains("ckrow") && !el.hasAttribute("data-assumed"))) slots.push(["open", did]);
+      if (item && cls.contains("ckrow")) slots.push(["settledCk", item]);
+      if (item && cls.contains("wb-hitem")) {
+        if (cls.contains("original-question") || el.getAttribute("data-state") === "ask") slots.push(["ask", item]);
+        if (el.getAttribute("data-state") === "settled") slots.push(["settledHist", item]);
+      }
+      slots.forEach(function (slot) {
+        var id = wbUpdateNormID(slot[1]);
+        if (!id || out[slot[0]][id]) return;
+        var btn = el.querySelector('.opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"]');
+        var box = el.querySelector("label.ack > input, label.ck > input");
+        out[slot[0]][id] = { __wbScalar: true, id: id, cls: wbUpdateClassFromEl(el),
+          title: wbUpdateTitleFromEl(slot[0] === "open" ? el : null, slot[0] === "settledCk" ? el : null, slot[0] === "settledHist" ? el : null, slot[0] === "ask" ? el : null),
+          sentHeld: cls.contains("sent-held"), sentSent: cls.contains("sent-sent"), held: wbUpdateIsHeld(el),
+          pick: btn ? btn.getAttribute("data-opt") || btn.getAttribute("data-v") || "" : "", hasNo: el.hasAttribute("data-no"), checked: !!(box && box.checked),
+          summary: slot[0] === "settledHist" ? wbUpdateSettledSummary(el, null) : slot[0] === "settledCk" ? wbUpdateSettledSummary(null, el) : "" };
+      });
+      Array.prototype.forEach.call(el.children || [], visit);
+      if (el.content) Array.prototype.forEach.call(el.content.children || [], visit);
+    }
+    roots.forEach(visit);
+    return out;
   }
 
   function wbUpdateQueryBoard(b, sel) {
@@ -179,6 +215,15 @@
         }
       };
       var getRecBucket = function (rec) {
+        if (rec.wbUpdateMeta) {
+          var scalarBucket = makeBucket();
+          Object.keys(scalarBucket).forEach(function (slot) {
+            Object.keys(rec.wbUpdateMeta[slot] || {}).forEach(function (id, i) {
+              scalarBucket[slot].set(id, { el: rec.wbUpdateMeta[slot][id], topic: 0, order: i });
+            });
+          });
+          return scalarBucket;
+        }
         var stashed = rec.stashed && rec.stashed.nodeType === 1 ? rec.stashed : null;
         var children = !stashed && rec.children && rec.children.length ? rec.children : null;
         var childLen = children ? children.length : 0;
@@ -401,7 +446,7 @@
   }
 
   function wbUpdateOnBoard(b, el) {
-    return !!(b && el && (typeof b.contains !== "function" || b.contains(el)));
+    return !!(b && el && !el.__wbScalar && (typeof b.contains !== "function" || b.contains(el)));
   }
 
   function wbUpdateStagedChip(id) {
@@ -421,6 +466,7 @@
         memo: staged && staged.note ? wbUpdateFlattenMemo(staged.note) : ""
       };
     }
+    if (openEl.__wbScalar) return { pick: openEl.pick || (openEl.hasNo ? "no" : openEl.checked ? "ok" : ""), memo: "" };
     var pickBtn = openEl.querySelector('.opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"]');
     var pick = pickBtn ? (pickBtn.getAttribute("data-opt") || pickBtn.getAttribute("data-v") || "") : "";
     var box = openEl.querySelector("label.ack > input, label.ck > input");
@@ -471,9 +517,9 @@
         openCls = openCls || wbUpdateClassFromEl(askEl) || "check";
         openTitle = openTitle || wbUpdateTitleFromEl(null, null, null, askEl);
       }
-      if (openEl.classList.contains("sent-held")) {
+      if ((openEl.__wbScalar ? openEl.sentHeld : openEl.classList.contains("sent-held"))) {
         res = { cls: openCls, title: openTitle, state: "sent", clsName: "st-sent", text: wsT("js.wbupdate.sent_held"), pick: "" };
-      } else if (openEl.classList.contains("sent-sent")) {
+      } else if ((openEl.__wbScalar ? openEl.sentSent : openEl.classList.contains("sent-sent"))) {
         res = { cls: openCls, title: openTitle, state: "sent", clsName: "st-sent", text: wsT("js.wbupdate.sent_waiting"), pick: "" };
       } else {
         var pm = wbUpdateReadOpenPickMemo(openEl, id, b, opts), pick = pm.pick, memo = pm.memo;

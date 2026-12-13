@@ -8,7 +8,18 @@ import (
 )
 
 func whiteboardTestAsset(name string) ([]byte, error) {
-	return readPageSource(embeddedAsset, strings.TrimPrefix(name, "assets/"))
+	name = strings.TrimPrefix(name, "assets/")
+	asset, err := readPageSource(embeddedAsset, name)
+	if err != nil || name != "stream.js" {
+		return asset, err
+	}
+	// History fixtures need the same scheduler installed by the page before
+	// the stream. Do not make production scheduling conditional on a test stub.
+	scheduler, err := embeddedAsset("layout-phase.js")
+	if err != nil {
+		return nil, err
+	}
+	return append(append(scheduler, '\n'), asset...), nil
 }
 
 // Every embedded stylesheet fragment must participate in the served assembly.

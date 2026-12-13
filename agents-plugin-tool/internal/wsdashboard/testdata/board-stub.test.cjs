@@ -34,6 +34,16 @@ function makeEl(tag, attrs = {}, children = []) {
     scrollTop: 0,
     style: { setProperty() {}, removeProperty() {}, getPropertyValue() { return ''; } },
     get textContent() { return (map.get('data-fixture-text') || '') + el.children.map(c => c.textContent).join(''); },
+    get outerHTML() {
+      const attrs = new Map(map); attrs.set('class', el.className); if (el.id) attrs.set('id', el.id);
+      return '<' + tag + Array.from(attrs, ([k,v]) => ' ' + k + '="' + String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"').join('') + '>' + el.childNodes.map(n => n.outerHTML).join('') + '</' + tag + '>';
+    },
+    get firstElementChild() { return el.children[0] || null; },
+    insertBefore(child, before) {
+      if (!before) return el.appendChild(child);
+      if (child.parentNode) child.parentNode.removeChild(child);
+      el.childNodes.splice(el.childNodes.indexOf(before), 0, child); child.parentNode = el; return child;
+    },
     get attributes() { return Array.from(map.entries(), ([name, value]) => ({ name, value: String(value) })); },
     get children() { return this.childNodes.filter(c => c.nodeType === 1); },
     get firstChild() { return this.childNodes[0] || null; },
@@ -107,6 +117,7 @@ function makeEl(tag, attrs = {}, children = []) {
     },
     cloneNode(deep) {
       const clone = makeEl(tag, Object.fromEntries(map.entries()));
+      clone.id = el.id; clone.className = el.className; clone.open = el.open;
       if (deep) for (const c of el.childNodes) clone.appendChild(c.cloneNode(true));
       return clone;
     },
@@ -195,9 +206,21 @@ function world(names, whole, opts = {}) {
         const tpl = { content: { firstElementChild: null, childNodes: [] } };
         Object.defineProperty(tpl, 'innerHTML', { set(html) {
           clock.t += opts.parseMs || 0;
-          const node = parsed.get(html) || null;
-          if (node) calls.parsed.push(node.getAttribute('data-topic'));
-          tpl.content = { firstElementChild: node, childNodes: node ? [node] : [] };
+          const fixture = parsed.get(html);
+          const fragment = makeEl('fragment'); fragment.nodeType = 11;
+          if (fixture) fragment.appendChild(fixture.cloneNode(true));
+          else {
+            const stack = [fragment];
+            for (const token of html.match(/<[^>]+>/g) || []) {
+              if (token.startsWith('</')) { if (stack.length > 1) stack.pop(); continue; }
+              const tag = /^<([\w-]+)/.exec(token)[1], attrs = {};
+              for (const m of token.matchAll(/([\w-]+)="([^"]*)"/g)) attrs[m[1]] = m[2].replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+              const el = makeEl(tag, attrs); stack[stack.length-1].appendChild(el); stack.push(el);
+            }
+          }
+          const node = fragment.firstElementChild;
+          if (node && node.tagName === 'SECTION') calls.parsed.push(node.getAttribute('data-topic'));
+          tpl.content = fragment;
         } });
         return tpl;
       },

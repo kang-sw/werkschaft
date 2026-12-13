@@ -6,10 +6,11 @@
      retry once. Automatic pages keep one request and never hydrate a topic.
      Counts remain renderable counts, never the server's raw remaining.
      Page folds merge only with rows this gap admitted, preserving SSR seams.
-     Range rows stay live: lazy gaps have no payload to fold them back into. */
+     Range rows participate in scalar rolling eviction; lazy gaps retain
+     cursors rather than payloads to fold those rows back into. */
   var rangeOwner = new WeakMap(), rangeBusy = new Set(), rangeFlights = new WeakMap(), rangeRefused = new WeakSet();
   var ranging = new Map(), RANGE_PAGE = 50, RANGE_ASKS = 2;
-  // Virtualized histories retain their nodes, but no pending admission or pin.
+  // Topic serialization releases pending admission and pins before removing DOM.
   // Range actions keep their own lifetime so explicit replacement handoffs run.
   function releasePending(root) {
     // Collapse also removes whitespace text nodes, which contain no histories.
@@ -108,6 +109,7 @@
     if (target && !rangePage(h, target, up, limit, null, true)) gapFallback(h, target, up ? 'up' : 'down');
   }
   function rangePage(h, gap, up, limit, settle, explicit) {
+    if (!explicit && !autoHistory()) return false;
     var topic = h.closest('.topic'), name = topic && topic.getAttribute('data-topic');
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before');
     if (!bounded() || !name || after < 0 || before <= after) return false;
@@ -149,6 +151,7 @@
           }
           flight.action = function () {
             if (!current()) return;
+            if (!explicit && flight.intent === null && !autoHistory()) return;
             if (!gap.isConnected) {
               // A click queued on an automatic flight is explicit too: it
               // hands off as a plain explicit page in its own direction.
@@ -439,6 +442,7 @@
      most once. The result carries rows or a reason for one caller warning. */
   function rangeRows(h, list, after, before) {
     var present = new Set(), out = [], cuts = new Map(), refused = '';
+    evictedEntries(h).forEach(function (key) { present.add(key); });
     if (after === 0 && before === 0) before = Infinity;
     h.querySelectorAll('.timeline-row[data-row], .wb-entry[data-entry]').forEach(function (n) {
       present.add(n.getAttribute(n.matches('.timeline-row') ? 'data-row' : 'data-entry'));

@@ -33,6 +33,7 @@
     (list || []).forEach(function (h) {
       var live = h.querySelector('.history-live');
       if (!live || h._wbHistoryPending.length) return;
+      if (!autoHistory()) return;
       if (!topicVisible(h, initialSnap)) {
         h._wbHistoryFilling = true;
         fillLater(h);
