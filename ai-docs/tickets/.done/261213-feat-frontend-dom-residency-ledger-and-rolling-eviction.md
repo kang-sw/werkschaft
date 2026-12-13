@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4b7110bfe601f712
 sage-review-completeness-reviewed: 4b7110bfe601f712
+completed: 2026-12-13
 ---
 
 # Frontend Per-Document DOM Residency Ledger, Scalar Rehydration, and Bidirectional Rolling Eviction
