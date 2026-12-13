@@ -75,39 +75,34 @@ func mergeWatermarkHandoff(ctx context.Context, root string, runner wsgit.Runner
 	}
 }
 
-// Only resident direct-child evidence changes the nudge; no ledger or Git
-// state is written, and absent runner metadata leaves the normal handoff intact.
-func (s *Server) calmInFlightReviewSweep(key string, result *implMergeResult) {
-	if !hasMergeDiagnostic(result.Diagnostics, "review_watermark_sweep") || s.agents == nil || s.recordReader == nil {
+// activeChildPlaybookReader must inspect only resident active conversations;
+// missing metadata is not permission to restore a cold record under the Git lock.
+type activeChildPlaybookReader interface {
+	HasActiveChildPlaybook(parent wsagent.ParentRef, playbook string) bool
+}
+
+// Reuse the identity resolved before the Git transaction. Re-resolving here
+// could revalidate an expired session cache or touch its on-disk activity stamp.
+func (s *Server) calmInFlightReviewSweep(key string, caller sessionEntry, result *implMergeResult) {
+	if !hasMergeDiagnostic(result.Diagnostics, "review_watermark_sweep") || caller.scope != roleLead {
 		return
 	}
-	entry, found := s.lookupSession(key)
-	if !found || entry.scope != roleLead {
+	reader, ok := s.agents.(activeChildPlaybookReader)
+	if !ok {
 		return
 	}
 	// Hosted token callers use ParentConversation; external leads use ParentLead.
 	replyID := s.mailboxReplyID(key)
-	children := s.agents.Children(wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: replyID})
-	children = append(children, s.agents.Children(wsagent.ParentRef{Kind: wsagent.ParentConversation, ReplyID: replyID})...)
-	for _, child := range children {
-		status := wsagent.AgentStatus(child)
-		if status != wsagent.AgentRunning && status != wsagent.AgentStarting && status != wsagent.AgentBackground {
-			continue
-		}
-		// Record.Playbook is the exact stem captured both by spawn_playbook and
-		// by the metadata marker in a rendered system_prompt passed to spawn.
-		rec, ok := s.recordReader.RecordByReplyID(child.ID)
-		if !ok || rec.Playbook != "review-handler" || rec.ClosedAt != "" || rec.HandedOffAt != "" {
-			continue
-		}
-		for i := range result.Diagnostics {
-			d := &result.Diagnostics[i]
-			if d.Code == "review_watermark_sweep" {
-				d.Code = "review_watermark_sweep_in_flight"
-				d.Reason += " An active direct-child review-handler is already running."
-				d.Resolution = "Wait for the in-flight review-handler to finish before launching another sweep."
-			}
-		}
+	if !reader.HasActiveChildPlaybook(wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: replyID}, "review-handler") &&
+		!reader.HasActiveChildPlaybook(wsagent.ParentRef{Kind: wsagent.ParentConversation, ReplyID: replyID}, "review-handler") {
 		return
+	}
+	for i := range result.Diagnostics {
+		d := &result.Diagnostics[i]
+		if d.Code == "review_watermark_sweep" {
+			d.Code = "review_watermark_sweep_in_flight"
+			d.Reason += " An active direct-child review-handler is already running."
+			d.Resolution = "Wait for the in-flight review-handler to finish before launching another sweep."
+		}
 	}
 }

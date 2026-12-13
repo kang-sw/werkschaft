@@ -79,7 +79,7 @@ func TestHasActiveChildPlaybookStatusAndMatching(t *testing.T) {
 		{
 			name:   "starting_mail",
 			parent: leadParent,
-			c:      &conv{rec: Record{ReplyID: "c-start-mail", Parent: &leadParent, Playbook: "review-handler", Mail: []Mail{{ID: "m1"}}}},
+			c:      &conv{rec: Record{ReplyID: "c-start-mail", Parent: &leadParent, Playbook: "review-handler", Mail: []string{"m1"}}},
 			want:   true,
 		},
 		{
@@ -196,7 +196,7 @@ func TestHasActiveChildPlaybookColdChildNoStorageIO(t *testing.T) {
 		dir := t.TempDir()
 		store, _ := openCutoverTestMeta(t, dir)
 		coldRec := Record{
-			ReplyID:   "cold-review",
+			ReplyID:   "coldreview",
 			Root:      "/root",
 			WSKey:     "ws-cold-review",
 			Backend:   "fixture",
