@@ -297,6 +297,66 @@ Implement D1, D2, D3, and D5 across `internal/mcp/`, `internal/wsagent/`, `inter
          - `(2881)`: a hinted call in native mode replies that the hint was not applied.
          - `(2884)`: an oversized-hint deterministic fallback checkpoint followed by a forced restore overflow takes the ordinary hard-overflow path without looping, and the next compaction's own checkpoint carries no `<hint>`.
 
+### Result (d902b6545a) - 2026-12-14
+
+**Landed** (`e1a2b7bfd5..d902b6545a`):
+- **D1 zero-arg lever** (`ec40472849`): `ws/compact` advertises `session_key` only. Hidden T0 aliases are kept server-side: `agenda_updates` is applied on self, `target`/`resume` are forwarded, and `summary`/`lead_summary` are accepted and ignored. `agenda.clear` moved to the second line of `workerWorkflowTools`.
+- **`compaction.summary_mode` deprecated** (`38929f1fdb`): `self` maps to `pooled` in `loadCompactionSummary`. The catalog surface is marked deprecated, i18n is updated in 11 locales, and the onboarding row is removed.
+- **D2 flattener** (`c1e2245c6c`): `wscompact/flatten.go` adds `FlattenSpan`, `FlatSpan.Render(share)`, `OmittedRange`, and a neutral `OmittedNotice`. Ring user/reply records are kept even when audit is on (fixed in `1fcd24dd58`), because the audit capture policy never stores dialog text.
+- **D3 ladder, External** (`966a92df2e`): the 5-pass `runSummaryLadder` lives in `compaction_overflow.go`.
+  - The `compaction-summary:large` tuple is uncapped.
+  - Flattener wiring reads the audit window under a 64 MiB ceiling (marked partial when reached).
+  - Cut-link metadata `prev_cut_id`, `summary_pass`, and `omitted_*` is added.
+  - `CheckpointInput.OmittedNotice` carries the notice into the checkpoint.
+- **D3 ladder, Werk** (`1fcd24dd58`, gofmt `467cf960a7`): per-pass and ladder-wide budgets, with the watchdog covering the whole ladder.
+  - The deterministic fallback (`BuildEvidenceFallbackSummary`) runs on a fresh ctx.
+  - The `compactModelProse` self-model is removed.
+  - `werk.CompactionCutLink` is added.
+- **D1 retire-first rotation** (`bcb23c8c25`, `579c18ff22`): Stage 1 is retired, and `compactRequest.resume` carries continuation ownership.
+  - Compaction rotations retire the holder before summarizing.
+  - `PendingCompaction` stage `retired` is persisted in the same record write that clears the holder, so a restart runs a processless forced rotation.
+  - On harnesses without interrupt support, a self-compaction ends the turn at the tool boundary.
+  - An interrupt or stop after retirement produces the deterministic fallback, then a respawn without continuation.
+- **Develop merge** (`78489b189e`): Track A reconciled. Held mail is unclipped, dead `compaction_prompts.go` is deleted, and the lossless-prose and agenda-readback tests are adapted.
+- **D5 hint, schema and propagation** (`70221eb648`): `hint?: string` reaches the External and Werk ladder prompts through `compactRequest.hint`, via `wscompact/hint.go` `HintSection`. It is rendered as `<hint>` in checkpoints, and `framingCloseTagRE` escapes it. The full-lead catalog budget moves from 30000 to 30100, because the catalog was already at 29983 B before the hint was added.
+- **D5 sub-decisions** (`d11678aa52`):
+  - `(2869)`: `PendingCompaction.Hint` is persisted.
+  - `(2872)`: hints append and coalesce in arrival order until capture, which is the `compactIdle` dequeue on the conv loop. Calls after capture get a reply that the hint was not applied.
+  - `(2881)`: native mode replies that the hint was not applied.
+  - `(2882)`: the caller's key is scrubbed.
+  - `(2868)`: the 413 path has a test.
+  - `(2884)`: the oversized-hint fallback does not loop.
+- **Review repairs** (`049c21d9c6`, `89a090558c`):
+  - The External full-window audit read moved off the actor, bounded by the audit seq captured at the boundary. The bounded 512-record / 4 MiB tool-evidence read stays on the actor.
+  - An explicit `conv.requestStop` cancels a retired summary; an incidental `stopProcess` leaves it running.
+  - The hint is scrubbed once per rotation, and `wsredact` gets a `://` early-out.
+  - `wscompact/line_scan.go` replaces anchored regex walks in `MailProjection`.
+  - The Werk span read is decoupled from the 2 s drain budget.
+- **Test and contract fixes**:
+  - `25b827dd8e`: pre-existing test-only race in `meta_sqlite_test`.
+  - `5629db0ca5`: Code Mode `ws.compact()` keeps returning its result object, via a `shouldAutoInjectJSONFormat` exception for the hidden `format` alias. The doc/do parity tests are updated.
+  - `d902b6545a`: the compaction test fake orders `emit` against the retire-first `Close`.
+
+**Verification:**
+- `go build ./...`: ok. `go vet` on mcp, wsagent, werk, wscompact: 0 warnings.
+- `go test -race -count=1 -timeout 40m ./internal/mcp/` on `d902b6545a`: ok (1885 s).
+- `-race`: ok for wscompact, wsredact, werk, wsconfig, and wsi18n.
+- `go test -race -count=3 -run 'Compact|Compaction' ./internal/mcp/`: ok.
+- Full `go test -race ./internal/wsagent/` on `25b827dd8e`: no DATA RACE. Four failures, all environment-class: two "not a git repository" resolver errors, a ThreadSanitizer internal CHECK, and an `auth_unreadable`. Each passes in isolation under `-race -count=3`. The failing set changed on every full run under shared-machine load.
+- `onboarding.test.cjs`: 0 fail.
+- Filtered wsdashboard/wsi18n/wsconfig settings, catalog, i18n, and manifest tests: ok.
+- `generate-package-assets.py --regen-manifest`, then a plain run: exit 0, clean tree.
+
+**Review (lite + performance):**
+- Performance: one Important finding (External full-window read on the actor; hint re-scan per pass and projection), fixed in `049c21d9c6` and `89a090558c`. One Minor is accepted: hint residency in the record is rewritten per append, bounded by the MCP request size.
+- Lite: clean, with four Minors:
+  - Fixed: `stopProcess('')` was treated as explicit.
+  - Accepted: a Werk ctx-cancel commits a deterministic checkpoint, which matches D3.
+  - Unresolved: `hasDelta` ignores audit kinds other than dialog and tools. This narrowing predates this ticket.
+  - Unresolved: the `retireBeforeSummary` error path has no test.
+
+**Pre-existing fragility (not changed here):** the `TestUnparkPostPublicationFanOutDirectBindsSessionlessChild` test hook can double-close `entered` under load.
+
 ### Phase 2: Self-scoped continuous cross-compaction `ws/transcript.search` & `ws/transcript.read` tools
 
 Depends on Phase 1 (`prev_cut_id` linkage and Pass 2/3/5 omitted-range pointer format). Implement D4 across `internal/wsdashboard/`, `internal/mcp/`, `internal/wsagent/`, and restore guidance:
