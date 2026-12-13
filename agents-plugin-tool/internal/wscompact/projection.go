@@ -21,6 +21,7 @@ const mailStampDriftMax = 10 * time.Second
 
 type mailOccurrence struct {
 	start, end                                                 int
+	entryStart                                                 int
 	key, peer, direction, stamp, body, source, oldID, identity string
 	refID                                                      string
 	indent                                                     string
@@ -111,7 +112,18 @@ func stampKey(stamp string) string {
 	return ""
 }
 
+// ProjectRestore prefers bounded mail wakes in the retained chronological dialog.
+// Only compaction restores enable omission; restart checkpoints may also carry
+// a dialog and must retain the existing recent-mail projection.
+func (p *MailProjection) ProjectRestore(payload, cause string) string {
+	return p.project(payload, cause == "compaction" && strings.Contains(payload, "<dialog>"))
+}
+
 func (p *MailProjection) Project(payload string) string {
+	return p.project(payload, false)
+}
+
+func (p *MailProjection) project(payload string, inlineDialog bool) string {
 	var all []mailOccurrence
 	// Framed dialog bodies are already escaped and bounded. Never scan user or
 	// assistant text for mail-shaped prose, only actual mail wakes and input.
@@ -147,7 +159,7 @@ func (p *MailProjection) Project(payload string) string {
 		for i := range lines {
 			lines[i] = strings.TrimPrefix(lines[i], "  ")
 		}
-		all = append(all, mailOccurrence{start: m[10], end: m[11], key: mailKey(payload[m[2]:m[3]]), peer: html.UnescapeString(payload[m[4]:m[5]]), direction: "recv", stamp: stampKey(payload[m[6]:m[7]]), body: strings.Join(lines, "\n"), identity: submatch(payload, m, 8), source: "recent-mail", indent: "  "})
+		all = append(all, mailOccurrence{start: m[10], end: m[11], entryStart: m[0], key: mailKey(payload[m[2]:m[3]]), peer: html.UnescapeString(payload[m[4]:m[5]]), direction: "recv", stamp: stampKey(payload[m[6]:m[7]]), body: strings.Join(lines, "\n"), identity: submatch(payload, m, 8), source: "recent-mail", indent: "  "})
 	}
 	for _, o := range envelopeOccurrences(payload, 0, len(payload), "triggering-mail", "", "") {
 		inside := false
@@ -208,6 +220,22 @@ func (p *MailProjection) Project(payload string) string {
 		if len(g.members) < 2 {
 			continue
 		}
+		// Wakes have already passed the 1 KiB per-mail and 16 KiB dialog caps.
+		// A previously projected reference has no body to promote. Keep its
+		// recent-mail safety net rather than copying a potentially larger body
+		// into the bounded wake or deleting the referenced canonical body.
+		hasWake := false
+		if inlineDialog {
+			for _, i := range g.members {
+				if all[i].source == "dialog-wake" && all[i].refID == "" {
+					hasWake = true
+					if all[g.canonical].source != "triggering-mail" {
+						g.canonical = i
+					}
+					break
+				}
+			}
+		}
 		c := all[g.canonical]
 		for _, i := range g.members {
 			o := all[i]
@@ -218,7 +246,10 @@ func (p *MailProjection) Project(payload string) string {
 			if i == g.canonical {
 				text = fmt.Sprintf("[mail-body %s at %s]\n%s", g.id, c.source, o.body)
 			}
-			if o.indent != "" {
+			if hasWake && o.source == "recent-mail" {
+				all[i].start = o.entryStart
+				text = ""
+			} else if o.indent != "" {
 				text = o.indent + strings.ReplaceAll(text, "\n", "\n"+o.indent) + "\n"
 			}
 			replacements[i] = text
@@ -244,6 +275,15 @@ func (p *MailProjection) Project(payload string) string {
 		}
 		return ref
 	})
+	if inlineDialog {
+		re := regexp.MustCompile(`(?ms)^<recent-mail>\n.*?^</recent-mail>\n?`)
+		result = re.ReplaceAllStringFunc(result, func(section string) string {
+			if !recentEntryRE.MatchString(section) {
+				return ""
+			}
+			return section
+		})
+	}
 	return result
 }
 
