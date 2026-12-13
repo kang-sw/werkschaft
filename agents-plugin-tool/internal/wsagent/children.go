@@ -925,6 +925,9 @@ func (c *conv) otherWorkHoldsReport() bool {
 // wake leaves the conversation asleep, so it releases any held report instead
 // of holding.
 func (c *conv) pendingExecNoticeHoldsReport() bool {
+	if c.rec.Lead {
+		return false
+	}
 	c.mu.Lock()
 	wakeRefused := c.wakeRefused
 	heldExec := c.heldExec

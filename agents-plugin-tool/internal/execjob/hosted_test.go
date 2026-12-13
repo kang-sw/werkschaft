@@ -2619,24 +2619,50 @@ func TestHostedIncompleteCensusKeepsLivingJobFenced(t *testing.T) {
 // TestHostedNotifyBeforeOnRunningOnExit verifies that terminal transitions
 // deliver completion notices to Sessions.Notify before calling OnRunning with
 // the decremented owner count, across HolderEvent exit, HolderGone
-// (endFromExit), and endFromExitCopy.
+// (endFromExit), endFromExitCopy, and stopHolderOf.
 func TestHostedNotifyBeforeOnRunningOnExit(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		end  func(fx *hostedFixture, v HostedView)
+		end  func(t *testing.T, fx *hostedFixture, v HostedView)
 	}{
 		{
 			name: "HolderEvent",
-			end: func(fx *hostedFixture, v HostedView) {
+			end: func(t *testing.T, fx *hostedFixture, v HostedView) {
 				fx.holders.exit(v.HolderID, 0)
 			},
 		},
 		{
 			name: "endFromExit",
-			end: func(fx *hostedFixture, v HostedView) {
+			end: func(t *testing.T, fx *hostedFixture, v HostedView) {
 				session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: v.ID})
 				code := 0
 				fx.h.HolderGone(wsholder.Descriptor{ID: v.HolderID, Session: session}, wsholder.Exit{ExitCode: &code, Reason: "child_exited", StoppedAt: "2026-01-01T00:00:01Z"})
+			},
+		},
+		{
+			name: "endFromExitCopy",
+			end: func(t *testing.T, fx *hostedFixture, v HostedView) {
+				fx.h.mu.Lock()
+				j := fx.h.jobs[v.ID]
+				fx.h.mu.Unlock()
+				path := filepath.Join(fx.exitDir, v.ID+".json")
+				if err := os.WriteFile(path, []byte(`{"exit_code":0,"reason":"child_exited","stopped_at":"2026-01-01T00:00:01Z"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if !fx.h.endFromExitCopy(j, true) {
+					t.Fatal("the exit copy did not settle the job")
+				}
+			},
+		},
+		{
+			name: "stopHolderOf",
+			end: func(t *testing.T, fx *hostedFixture, v HostedView) {
+				fx.h.mu.Lock()
+				j := fx.h.jobs[v.ID]
+				fx.h.mu.Unlock()
+				if err := fx.h.stop(j, stopByDeadline); err != nil {
+					t.Fatalf("stop(stopByDeadline): %v", err)
+				}
 			},
 		},
 	} {
@@ -2661,7 +2687,7 @@ func TestHostedNotifyBeforeOnRunningOnExit(t *testing.T) {
 			if err != nil || v.State != HostedRunning {
 				t.Fatalf("launch = %+v, %v", v, err)
 			}
-			tc.end(fx, v)
+			tc.end(t, fx, v)
 			mu.Lock()
 			got := slices.Clone(order)
 			mu.Unlock()
