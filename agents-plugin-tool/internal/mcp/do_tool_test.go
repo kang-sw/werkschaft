@@ -595,7 +595,8 @@ func TestDoObservabilityInMemory(t *testing.T) {
 	slot := &fakeHostedSlot{}
 	ls := &liveSession{state: wslive.NewState(key), slot: slot}
 	s.live.sessions = map[string]*liveSession{key: ls}
-	t.Cleanup(func() { s.live.mu.Lock(); delete(s.live.sessions, key); s.live.mu.Unlock() })
+	s.live.publishSessionsLocked()
+	t.Cleanup(func() { s.live.drop(key, ls) })
 	resp := runDo(t, s, key, `return ws.doc({tool:"doc",format:"json"});`)
 	if responseIsError(resp) {
 		t.Fatal(doResponseText(resp))

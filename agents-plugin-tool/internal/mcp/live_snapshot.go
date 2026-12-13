@@ -128,6 +128,8 @@ type liveHub struct {
 	attachMu sync.Mutex
 	mu       sync.Mutex
 	sessions map[string]*liveSession
+	// view is immutable after publication; ring writers must never take mu.
+	view atomic.Pointer[map[string]*liveSession]
 	// closed is set by close: a session created after it (an intake still
 	// running when its server closed) opens no hosted slot, which nothing
 	// would release.
@@ -235,10 +237,15 @@ func (h *liveHub) session(key, dir, root string, nudge func(), active func() boo
 	}
 	for {
 		old, ok := h.sessions[key]
-		if ok && old.dir == dir && !old.isStopped() {
+		gate := (*liveAdmissionGate)(nil)
+		if ok {
+			gate = old.writeGate.Load()
+		}
+		stopped := gate != nil && gate.stopped
+		if ok && old.dir == dir && !stopped {
 			return old, false
 		}
-		if !ok || old.isStopped() {
+		if !ok || stopped {
 			break
 		}
 		// stop takes the admission mutex; dashboardTouch holds that mutex
@@ -281,14 +288,27 @@ func (h *liveHub) session(key, dir, root string, nudge func(), active func() boo
 	made := ls
 	ls.onStop = func() { h.drop(key, made) }
 	h.sessions[key] = ls
+	h.publishSessionsLocked()
 	return ls, true
 }
 
 // existing is the session's live state, nil when this process has none.
 func (h *liveHub) existing(key string) *liveSession {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.sessions[key]
+	view := h.view.Load()
+	if view == nil {
+		return nil
+	}
+	return (*view)[key]
+}
+
+// publishSessionsLocked copies the writer map while h.mu is held. Readers
+// retain an immutable generation even when a session is replaced or dropped.
+func (h *liveHub) publishSessionsLocked() {
+	view := make(map[string]*liveSession, len(h.sessions))
+	for key, ls := range h.sessions {
+		view[key] = ls
+	}
+	h.view.Store(&view)
 }
 
 // drop removes ls from the hub unless a newer session already replaced it.
@@ -297,6 +317,7 @@ func (h *liveHub) drop(key string, ls *liveSession) {
 	defer h.mu.Unlock()
 	if h.sessions[key] == ls {
 		delete(h.sessions, key)
+		h.publishSessionsLocked()
 	}
 }
 
@@ -356,6 +377,7 @@ func (h *liveHub) close() {
 		sessions = append(sessions, ls)
 	}
 	h.sessions = nil
+	h.publishSessionsLocked()
 	h.closed = true
 	h.mu.Unlock()
 	for _, ls := range sessions {

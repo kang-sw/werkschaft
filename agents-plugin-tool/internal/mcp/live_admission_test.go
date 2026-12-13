@@ -622,3 +622,51 @@ func TestLiveAdmissionIntakeMailOwnershipLockOrder(t *testing.T) {
 		}
 	}
 }
+
+// Mail must finish its ring projection without acquiring the hub mutex. Intake
+// may hold ls.mu while waiting for ringMu, and session lookup may own the hub.
+func TestLiveAdmissionMailRingDoesNotLockHub(t *testing.T) {
+	f, _ := newSummaryIntakeFixture(t)
+	fastLive(t, time.Hour)
+	summaryIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_start"})
+	entered, proceed, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var writes atomic.Int32
+	old := setLiveSeams(func(s *liveSeams) {
+		s.beforeMailRing = func() { close(entered); <-proceed }
+		s.appendRing = func(string, []wslive.RingEntry) error { writes.Add(1); return nil }
+	})
+	defer setLiveSeams(func(s *liveSeams) { *s = old })
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(proceed) }) }
+	go func() {
+		f.server.recordLiveMail(f.keyA, []mailboxHistoryEntry{{Body: "hello"}}, nil)
+		close(done)
+	}()
+	defer func() { release(); wstestutil.WaitSignal(t, "mail cleanup", done) }()
+	wstestutil.WaitSignal(t, "mail owns ring lock", entered)
+	f.server.live.mu.Lock()
+	defer f.server.live.mu.Unlock()
+	release()
+	wstestutil.WaitSignal(t, "mail ring append with hub locked", done)
+	if writes.Load() != 1 {
+		t.Fatalf("ring writes = %d, want 1", writes.Load())
+	}
+}
+
+func TestLiveAdmissionHubSessionDoesNotLockReducer(t *testing.T) {
+	h := &liveHub{}
+	dir := t.TempDir()
+	ls, _ := h.session("key", dir, dir, nil, nil, nil)
+	defer h.close()
+	done := make(chan struct{})
+	ls.mu.Lock()
+	defer func() { ls.mu.Unlock(); wstestutil.WaitSignal(t, "session lookup cleanup", done) }()
+	go func() {
+		got, created := h.session("key", dir, dir, nil, nil, nil)
+		if got != ls || created {
+			t.Error("lookup replaced running session")
+		}
+		close(done)
+	}()
+	wstestutil.WaitSignal(t, "session lookup with reducer locked", done)
+}

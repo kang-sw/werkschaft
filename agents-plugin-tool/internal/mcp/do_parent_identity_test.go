@@ -83,7 +83,8 @@ func TestDoParentIDLiveGap(t *testing.T) {
 			s, key := doTestServer(t)
 			ls := &liveSession{state: wslive.NewState(key), slot: &fakeHostedSlot{}}
 			s.live.sessions = map[string]*liveSession{key: ls}
-			t.Cleanup(func() { s.live.mu.Lock(); delete(s.live.sessions, key); s.live.mu.Unlock() })
+			s.live.publishSessionsLocked()
+			t.Cleanup(func() { s.live.drop(key, ls) })
 			var events []wsaudit.Envelope
 			s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error { events = append(events, ev); return nil })
 			var meta map[string]any
