@@ -410,7 +410,14 @@
       }
     },
     "261213-feat-frontend-visibility-lifecycle-and-companion-decoupling": {
-      "registered_at": "2026-12-13T02:34:45Z"
+      "registered_at": "2026-12-13T02:34:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-13T08:08:50Z"
+      }
     }
   }
 }
