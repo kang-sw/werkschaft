@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -15,9 +16,20 @@ func TestRailLayoutShadowColdFold(t *testing.T) {
 		t.Run(map[bool]string{false: "coldOnly", true: "mixed"}[hotStar], func(t *testing.T) {
 			s := shadowStore(t)
 			ctx := context.Background()
+			root := filepath.FromSlash("/w/repo")
+			linked := filepath.FromSlash("/w/feat")
+			view := layoutTestView()
+			for i := range view.Workspaces {
+				w := &view.Workspaces[i]
+				w.Path = filepath.FromSlash(w.Path)
+				for j := range w.Worktrees {
+					w.Worktrees[j].Path = filepath.FromSlash(w.Worktrees[j].Path)
+				}
+			}
+			facts := railFactsOf(view)
 			var rows []wsmeta.CatalogRow
-			for id, project := range map[string]string{"cold": "/w/repo/subdir", "other": "/w/feat/subdir"} {
-				raw, err := json.Marshal(Session{Registration: Registration{Project: project, GitCommonDir: "/w/repo/.git"}})
+			for id, project := range map[string]string{"cold": filepath.Join(root, "subdir"), "other": filepath.Join(linked, "subdir")} {
+				raw, err := json.Marshal(Session{Registration: Registration{Project: project, GitCommonDir: filepath.Join(root, ".git")}})
 				shadowOK(t, err)
 				rows = append(rows, wsmeta.CatalogRow{ReplyID: id, Location: wsmeta.ArchiveArchived, RowJSON: raw})
 			}
@@ -27,11 +39,11 @@ func TestRailLayoutShadowColdFold(t *testing.T) {
 			if hotStar {
 				stars = append(stars, "a2")
 			}
-			doc.Workspaces["/w/repo"] = &railLayoutWS{Order: []string{"a1", "a2", "cold", "other", "a3", "a4"}, Stars: stars}
+			doc.Workspaces[root] = &railLayoutWS{Order: []string{"a1", "a2", "cold", "other", "a3", "a4"}, Stars: stars}
 			shadowSeed(t, s, doc, "cold", "other")
 			before := shadowRead(t, s)
-			shadowApply(t, s, railLayoutRequest{Op: "move", RID: "a3", After: "a4"}, layoutTestFacts())
-			w := s.doc.Workspaces["/w/repo"]
+			shadowApply(t, s, railLayoutRequest{Op: "move", RID: "a3", After: "a4"}, facts)
+			w := s.doc.Workspaces[root]
 			if slices.Contains(w.Stars, "cold") || !slices.Contains(w.Stars, "other") {
 				t.Fatalf("stars: %v", w.Stars)
 			}
@@ -48,7 +60,7 @@ func TestRailLayoutShadowColdFold(t *testing.T) {
 			}
 			// Simulate an old writer pruning cold layout fields before reopening.
 			old := s.doc.clone()
-			old.Workspaces["/w/repo"].Order = slices.DeleteFunc(slices.Clone(w.Order), func(id string) bool { return id == "cold" })
+			old.Workspaces[root].Order = slices.DeleteFunc(slices.Clone(w.Order), func(id string) bool { return id == "cold" })
 			patch, err := diffRailLayoutPatch(s.doc, old)
 			shadowOK(t, err)
 			shadowOK(t, s.meta.UpdateRailLayout(ctx, patch))
@@ -57,13 +69,13 @@ func TestRailLayoutShadowColdFold(t *testing.T) {
 			reopened := openRailLayoutStoreFromMeta("", s.meta, snap)
 			reopened.setArchivedProvider(catalogArchivedProvider(s.meta))
 			shadowOK(t, reopened.restoreFromShadow(ctx))
-			if slices.Contains(reopened.doc.Workspaces["/w/repo"].Stars, "cold") {
+			if slices.Contains(reopened.doc.Workspaces[root].Stars, "cold") {
 				t.Fatal("reopen re-starred cold member")
 			}
 			// Promotion independently restores from its row into the pruned document.
 			s.doc = old
 			shadowOK(t, s.commitPromotion(ctx, "cold", func(p *wsmeta.RailLayoutPatch) error { return nil }))
-			if slices.Contains(s.doc.Workspaces["/w/repo"].Stars, "cold") {
+			if slices.Contains(s.doc.Workspaces[root].Stars, "cold") {
 				t.Fatal("promotion re-starred cold member")
 			}
 		})
@@ -73,8 +85,9 @@ func TestRailLayoutShadowColdFold(t *testing.T) {
 func TestRailLayoutShadowColdFolderMembership(t *testing.T) {
 	s := shadowStore(t)
 	ctx := context.Background()
-	root, nested := "/w/plain", "/w/plain/nested"
-	raw, err := json.Marshal(Session{Registration: Registration{Project: nested + "/subdir"}})
+	root := filepath.FromSlash("/w/plain")
+	nested := filepath.Join(root, "nested")
+	raw, err := json.Marshal(Session{Registration: Registration{Project: filepath.Join(nested, "subdir")}})
 	shadowOK(t, err)
 	shadowOK(t, s.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{{ReplyID: "cold", Location: wsmeta.ArchiveArchived, RowJSON: raw}}, nil))
 	view := RailView{Workspaces: []RailWorkspace{
