@@ -28,7 +28,6 @@
       doc.dispatchEvent(new CustomEvent(name, { detail: detail || {} }));
     }
   }
-
   // Collapse post-compaction <ws-restore> (and adjacent/standalone
   // <compaction-checkpoint>) carryover bundles inside user/wake bubbles into a
   // borderless Material tonal <details> strip, collapsed by default. Pure DOM
@@ -286,7 +285,7 @@
     }
     flushSegment();
   }
-  function resetEntries(box) { box.textContent = ""; box.wsKeys = Object.create(null); }
+  function resetEntries(box) { convoResidencyClear(box); box.textContent = ""; box.wsKeys = Object.create(null); }
   // A framed page draws only its newest rows (data-trimmed, frame_window.go):
   // a stream window's rows older than the box's oldest are left to the
   // history route, which pages from that row, so they never land above it.
@@ -565,10 +564,11 @@
           // Full refreshes may cross a renderer upgrade without a keyed baseline.
           // Replace a literal reply once; preserve mounted/lazy frames thereafter.
           var missingView = n.querySelector(".doc-frame") && !old.querySelector(".doc-frame");
-          if (!missingView && !(changed && changed[k]) &&
+          if (!convoEntrySpacer(old) && !missingView && !(changed && changed[k]) &&
               old.getAttribute("data-mail-wake") === n.getAttribute("data-mail-wake")) return;
           graftLiveCalls(old, n, updated, isLiveHandoff ? liveTurn : null);
           box.replaceChild(n, old);
+          if (convoEntryHTML) convoEntryHTML.delete(k);
         } else {
           // New entries are usually the newest (live) or the oldest (history),
           // so walk back from the end strictly over [data-entry] siblings.
@@ -592,6 +592,7 @@
       });
       syncPairedToolRows(box);
       flushCallDetailsUpdated(updated);
+      if (box === entriesBox()) queueConvoResidency(box);
       return added;
     } finally {
       if (jTok) WsJank.end(jTok, { count: added.length });
@@ -609,12 +610,205 @@
     return !!(last && oldest && oldest > last.getAttribute("data-entry"));
   }
 
-  // ENTRY_CAP bounds a conversation box while the user keeps it at the
-  // bottom: three of the server's newest windows (its ring size, 50).
-  // evictEntries drops the oldest entries past it and reports whether it
-  // dropped any, removing any preceding non-entry nodes before the new oldest entry.
-  var ENTRY_CAP = 150;
-  function evictEntries(box) {
+  // Whole off-screen entries become scalar spacers; no detached row survives.
+  var ENTRY_CAP = 150, CONVO_RESTORE_MARGIN = 600;
+  var convoResidencyLedger = window.wsResidencyLedger;
+  // /history?n=50&before=<next key> can recover either edge of the window.
+  // Cache pressure may therefore drop HTML without making history unreachable.
+  var convoEntryHTML = convoResidencyLedger && convoResidencyLedger.createByteCache("conversation", { name: "conversation-entries", droppable: true });
+  var convoResidencyBox = null, convoResidencyEpoch = 0, convoResidencyObserver = null;
+  // key -> { node, count, sig }: a row is recounted only when its node changes,
+  // and its leases move only when the count or protection signature changes.
+  var convoResidencyRows = new Map(), convoColdPending = "", convoManualLoad = null;
+  function convoEntrySpacer(node) { return node.hasAttribute("data-convo-spacer"); }
+  function convoEntryOwner(key) { return "convo:" + key; }
+  function convoResidencyClear(box) {
+    if (box && box !== convoResidencyBox) return;
+    convoResidencyEpoch++;
+    window.wsLayoutScheduler.cancelOwner("conversation-residency");
+    if (convoManualLoad) convoManualLoad.remove();
+    convoManualLoad = null;
+    if (convoResidencyObserver) convoResidencyObserver.disconnect();
+    convoResidencyObserver = null; convoResidencyBox = null; convoColdPending = "";
+    if (convoEntryHTML) convoEntryHTML.clear();
+    if (convoResidencyLedger) convoResidencyRows.forEach(function (_, key) {
+      convoResidencyLedger.deleteSurfaceItemNodes("conversation", key);
+      convoResidencyLedger.disposeOwner(convoEntryOwner(key));
+    });
+    convoResidencyRows.clear();
+  }
+  function convoEntryProtection(row) {
+    var reasons = [], focus = doc.activeElement, selected = false;
+    if (row.wsConvoComposing || focus && row.contains(focus)) reasons.push("focus-ime");
+    var draft = Array.from(row.querySelectorAll("textarea, input, [contenteditable]")).some(function (input) {
+      if (input.matches('input[type="checkbox"], input[type="radio"], input[type="button"], input[type="submit"], input[type="hidden"]')) return false;
+      return !!String(input.value || (input.isContentEditable ? input.textContent : "") || "").trim();
+    });
+    if (draft && reasons.indexOf("focus-ime") < 0) reasons.push("focus-ime");
+    var selection = window.getSelection && window.getSelection();
+    if (selection && !selection.isCollapsed) {
+      selected = row.contains(selection.anchorNode) || row.contains(selection.focusNode);
+      for (var i = 0; !selected && i < selection.rangeCount; i++) {
+        try { selected = selection.getRangeAt(i).intersectsNode(row); } catch (_) {}
+      }
+    }
+    if (selected) reasons.push("selection");
+    if (row.querySelector('.wb-asks, .card.ask:not(.done):not(.answered), [data-ask-open], [data-status="open"], .perm-actions, .approval-actions, .permwait, [data-approval-pending]')) reasons.push("open-ask");
+    return reasons;
+  }
+  function convoResidencyAccount(box) {
+    if (!convoResidencyLedger) return;
+    var next = new Map();
+    Array.from(box.children).forEach(function (row) {
+      var key = row.getAttribute("data-entry");
+      if (!key) return;
+      var prev = convoResidencyRows.get(key), same = !!prev && prev.node === row;
+      var count = same ? prev.count : convoResidencyLedger.countDomNodes(row);
+      var reasons = convoEntrySpacer(row) ? [] : convoEntryProtection(row), sig = reasons.join(",");
+      if (!same) convoResidencyLedger.setSurfaceItemNodes("conversation", key, count);
+      if (!same || prev.sig !== sig) convoResidencyLedger.syncOwnerLeases(convoEntryOwner(key), "conversation", reasons.map(function (reason) { return { reason: reason, nodes: count }; }));
+      next.set(key, { node: row, count: count, sig: sig });
+    });
+    convoResidencyRows.forEach(function (_, key) {
+      if (!next.has(key)) {
+        convoResidencyLedger.deleteSurfaceItemNodes("conversation", key);
+        convoResidencyLedger.disposeOwner(convoEntryOwner(key));
+      }
+    });
+    convoResidencyRows = next;
+  }
+  function convoResidencyWatch(box) {
+    if (convoResidencyBox === box) return;
+    convoResidencyClear();
+    convoResidencyBox = box;
+    if (window.MutationObserver) {
+      // Rows are replaced whole, so row membership is the only signal; streamed
+      // text inside a row must not queue a residency pass.
+      convoResidencyObserver = new window.MutationObserver(function () { queueConvoResidency(box); });
+      convoResidencyObserver.observe(box, { childList: true });
+    }
+  }
+  function convoResidencyRead(box) {
+    if (box.isConnected === false || doc.hidden) return;
+    var pane = $("convo");
+    if (!pane || !pane.contains(box)) return;
+    var view = pane.getBoundingClientRect();
+    if (view.bottom <= view.top) return;
+    var epoch = convoResidencyEpoch, center = (view.top + view.bottom) / 2;
+    var cap = convoResidencyLedger ? convoResidencyLedger.limits().convoEntries : ENTRY_CAP;
+    var entries = Array.from(box.children).filter(function (row) { return row.hasAttribute("data-entry"); });
+    // Within the cap and with nothing to restore, no row can move: skip geometry.
+    if (entries.length <= cap && !entries.some(convoEntrySpacer)) entries = [];
+    var rows = entries.map(function (row) {
+      var rect = row.getBoundingClientRect(), spacer = convoEntrySpacer(row);
+      return { node: row, key: row.getAttribute("data-entry"), rect: rect, spacer: spacer,
+        protected: !spacer && convoEntryProtection(row).length > 0,
+        outside: rect.bottom <= view.top || rect.top >= view.bottom,
+        near: rect.bottom >= view.top - CONVO_RESTORE_MARGIN && rect.top <= view.bottom + CONVO_RESTORE_MARGIN,
+        distance: Math.max(0, center - rect.bottom, rect.top - center) };
+    });
+    var keep = rows.filter(function (item) { return item.protected || !item.outside; });
+    var candidates = rows.filter(function (item) { return keep.indexOf(item) < 0 && (!item.spacer || item.near); });
+    candidates.sort(function (a, b) { return a.distance - b.distance; });
+    keep = keep.concat(candidates.slice(0, Math.max(0, cap - keep.length)));
+    var evict = rows.filter(function (item) { return !item.spacer && item.outside && keep.indexOf(item) < 0; });
+    evict.sort(function (a, b) { return b.distance - a.distance; });
+    evict.forEach(function (item) {
+      var style = window.getComputedStyle(item.node);
+      item.marginTop = style.marginTop; item.marginBottom = style.marginBottom; item.display = style.display;
+    });
+    var restore = rows.filter(function (item) { return item.spacer && item.near && keep.indexOf(item) >= 0; });
+    // Hold a real visible row, rather than the spacer whose height may change.
+    var anchor = rows.find(function (item) { return !item.spacer && !item.outside; });
+    var top = pane.scrollTop;
+    wsWritePhase(function () {
+      if (epoch !== convoResidencyEpoch || box.isConnected === false) return;
+      // Records pending before this write come from other writers; records
+      // after it are this pass's own replacements and are discarded below.
+      var external = convoResidencyObserver ? convoResidencyObserver.takeRecords().length : 0;
+      evict.forEach(function (item) {
+        var row = item.node;
+        if (row.parentNode !== box || convoEntryProtection(row).length) return;
+        var html = row.outerHTML, spacer = doc.createElement("div");
+        if (!convoEntryHTML) return;
+        convoEntryHTML.set(item.key, html, { bytes: html.length * 2 });
+        spacer.setAttribute("data-entry", item.key);
+        spacer.setAttribute("data-convo-spacer", "");
+        spacer.setAttribute("data-cursor", item.key);
+        spacer.setAttribute("data-height", String(item.rect.height));
+        if (row.hasAttribute("data-at")) spacer.setAttribute("data-at", row.getAttribute("data-at"));
+        spacer.setAttribute("aria-hidden", "true");
+        spacer.style.height = item.rect.height + "px";
+        if (item.display === "none") spacer.hidden = true;
+        // Block margins are part of flow height, including inter-entry spacing.
+        spacer.style.marginTop = item.marginTop;
+        spacer.style.marginBottom = item.marginBottom;
+        box.replaceChild(spacer, row); entryKeys(box)[item.key] = spacer;
+        if (convoResidencyLedger) convoResidencyLedger.disposeOwner(convoEntryOwner(item.key));
+      });
+      var restored = [], cold = null, overflowAnchor = pane.style.overflowAnchor;
+      if (restore.length) pane.style.overflowAnchor = "none";
+      restore.forEach(function (item) {
+        if (item.node.parentNode !== box) return;
+        var html = convoEntryHTML && convoEntryHTML.get(item.key);
+        if (typeof html !== "string") { if (!cold) cold = item; return; }
+        var row = entryRowNode(html, item.key);
+        if (!row) return;
+        box.replaceChild(row, item.node); entryKeys(box)[item.key] = row;
+        convoEntryHTML.delete(item.key); restored.push(row);
+        if (typeof convoFrameScan === "function") convoFrameScan(row);
+        if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(row);
+      });
+      convoResidencyAccount(box);
+      if (restore.length) {
+        // Read after the restored HTML lays out; never measure in the write.
+        wsReadPhase(function () {
+          if (epoch !== convoResidencyEpoch) return;
+          var current = pane.scrollTop, delta = anchor && anchor.node.parentNode === box ? anchor.node.getBoundingClientRect().top - anchor.rect.top : 0;
+          wsWritePhase(function () {
+            if (epoch !== convoResidencyEpoch) return;
+            if (delta && current === top) pane.scrollTop = current + delta;
+            pane.style.overflowAnchor = overflowAnchor;
+          });
+        });
+      }
+      var exhausted = convoResidencyLedger && !convoResidencyLedger.canAutoExpand("conversation");
+      if (exhausted && !convoManualLoad) {
+        convoManualLoad = doc.createElement("button");
+        convoManualLoad.type = "button";
+        convoManualLoad.className = "rp";
+        convoManualLoad.textContent = wsT("wb.stream.older");
+        convoManualLoad.addEventListener("click", function () {
+          var opts = { force: true, skipNearTop: true };
+          if (typeof convoManualLoad.wsCursor === "string") opts.residencyCursor = convoManualLoad.wsCursor;
+          fetchHistoryPage(opts);
+        });
+        box.parentNode.insertBefore(convoManualLoad, box);
+      } else if (!exhausted && convoManualLoad) { convoManualLoad.remove(); convoManualLoad = null; }
+      if (convoManualLoad) convoManualLoad.wsCursor = cold ? (cold.node.nextElementSibling ? cold.node.nextElementSibling.getAttribute("data-entry") || "" : "") : undefined;
+      if (cold && !convoColdPending && (!convoResidencyLedger || convoResidencyLedger.canAutoExpand("conversation"))) {
+        var next = cold.node.nextElementSibling, cursor = next ? next.getAttribute("data-entry") || "" : "";
+        convoColdPending = cold.key;
+        fetchHistoryPage({ force: true, skipNearTop: true, residencyCursor: cursor }).then(function () {
+          if (epoch === convoResidencyEpoch) convoColdPending = "";
+        });
+      }
+      if (convoResidencyObserver) convoResidencyObserver.takeRecords();
+      if (external) queueConvoResidency(box);
+    });
+  }
+  function queueConvoResidency(box) {
+    box = box || entriesBox();
+    if (!box) return;
+    if (box !== convoResidencyBox) {
+      wsWritePhase(function () { convoResidencyWatch(box); queueConvoResidency(box); }, { owner: "conversation-residency", key: "watch" });
+      return;
+    }
+    wsReadPhase(function () { if (box === convoResidencyBox) convoResidencyRead(box); }, { owner: "conversation-residency", key: "rolling" });
+  }
+  // The tracker also uses merge/evict with a separate box and no history route.
+  // Preserve its existing newest-only cap.
+  function trimTrackerEntries(box) {
     var keys = entryKeys(box), n = Object.keys(keys).length - ENTRY_CAP;
     if (n <= 0) return false;
     for (; n > 0; n--) {
@@ -631,6 +825,26 @@
       while (oldest.previousElementSibling) box.removeChild(oldest.previousElementSibling);
     }
     return true;
+  }
+  function evictEntries(box) {
+    if (box !== entriesBox()) return trimTrackerEntries(box);
+    queueConvoResidency(box);
+    return false; // Spacers preserve the history floor/cursor: no histReset.
+  }
+  if (typeof onSessionReset === "function") onSessionReset(function () { convoResidencyClear(); });
+  if (typeof onSessionBoot === "function") onSessionBoot(function () { queueConvoResidency(); });
+  if (typeof doc !== "undefined" && doc.addEventListener) {
+    ["focusin", "focusout", "input", "change", "selectionchange", "compositionstart", "compositionend", "ws-entries-merged", "ws-history-page", "visibilitychange"].forEach(function (name) {
+      doc.addEventListener(name, function (event) {
+        if (name === "compositionstart" || name === "compositionend") {
+          var row = event.target && event.target.closest && event.target.closest("[data-entry]");
+          if (row) row.wsConvoComposing = name === "compositionstart";
+        }
+        queueConvoResidency();
+      });
+    });
+    if (convoResidencyLedger) convoResidencyLedger.onExhaustionChange(function () { queueConvoResidency(); });
+    queueConvoResidency();
   }
   // Canonical transport inputs never come from the formatted, history-extended
   // live DOM. A full event establishes the shell and newest window; a delta
@@ -661,10 +875,9 @@
   function entryInputHTML(input) { return keyedInputHTML(input, ENTRY_SLOT); }
 
   // mergeEntriesRegion applies an entries region event: the title bar (its
-  // counts and model-history source) is synced, and the entries are merged. A window
-  // past a gap starts the box over; a box at the bottom (pin) sheds its oldest
-  // entries past the cap. Either way the older history is loaded again from
-  // what the box then holds.
+  // counts and model-history source) is synced, and the entries are merged.
+  // A window past a gap starts the box over. Every merge rolls the mounted
+  // window around the reading anchor; scalar spacers preserve its cursors.
   function mergeEntriesRegion(el, html, pin, previous) {
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("convo", "mergeEntriesRegion") : null;
     try {
@@ -698,7 +911,7 @@
         var inserted = mergeEntries(box, incoming, changed);
         inserted.forEach(sweepOutImgs); mermaid(inserted); math(inserted);
         if (typeof convMotionSync === "function") convMotionSync("entries", inserted.filter(function (n) { return !!fresh[n.getAttribute("data-entry")]; }));
-        if (pin && evictEntries(box)) histReset();
+        if (evictEntries(box)) histReset();
         var oldestA = firstEntryEl(box);
         emitAuditEvent("ws-entries-merged", { oldestAt: oldestA ? (oldestA.getAttribute("data-at") || "") : "", empty: !oldestA });
         return;
@@ -725,7 +938,7 @@
       mermaid(added);
       math(added);
       if (typeof convMotionSync === "function") convMotionSync("entries", added.filter(function (n) { return !!fresh[n.getAttribute("data-entry")]; }));
-      if (pin && evictEntries(box)) histReset();
+      if (evictEntries(box)) histReset();
       var oldestB = firstEntryEl(box);
       emitAuditEvent("ws-entries-merged", { oldestAt: oldestB ? (oldestB.getAttribute("data-at") || "") : "", empty: !oldestB });
     } finally {

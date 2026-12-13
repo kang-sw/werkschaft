@@ -422,6 +422,7 @@ function createHarness(bundleSource) {
   ctx.setTimeout = setTimeoutFake;
   ctx.clearTimeout = clearTimeoutFake;
 
+  vm.runInContext(fs.readFileSync(path.join(wbDir, 'assets/layout-phase.js'), 'utf8'), ctx);
   vm.runInContext(bundleSource || defaultStreamBundle(), ctx);
 
   async function drainMicrotasks(turns = 12) {

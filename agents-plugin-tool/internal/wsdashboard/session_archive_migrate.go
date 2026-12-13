@@ -14,6 +14,10 @@ import (
 const archiveHotTarget = 500
 
 func (a *sessionArchive) collectArchiveFacts(ctx context.Context, ids []string, fallback bool) (map[string]archiveFacts, error) {
+	ids = a.filterValidReplyIDs(ids)
+	if len(ids) == 0 {
+		return map[string]archiveFacts{}, nil
+	}
 	rows, err := a.meta.CatalogGet(ctx, ids)
 	if err != nil {
 		return nil, err
@@ -119,15 +123,15 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 			return false, e
 		}
 		var changed []wsmeta.CatalogRow
-		// Parent facts come from the hydrated hot index, never per-directory reads.
-		for id, f := range facts {
-			if p, ok := a.idx.PeekSession(f.Runtime.Parent); ok {
-				f.ParentClosed = p.EndedAt != "" || p.Hidden
-				facts[id] = f
-			}
+		// Parent facts come from hydrated facts, hot index, or already-archived catalog rows.
+		if e = a.populateParentClosed(ctx, facts); e != nil {
+			return false, e
 		}
 		for _, id := range ids {
-			f := facts[id]
+			f, ok := facts[id]
+			if !ok || !ValidReplyID(id) {
+				continue
+			}
 			row := archiveCatalogRow(f, a.now())
 			if f.Catalog.ReplyID == "" {
 				row.Location = wsmeta.ArchiveHot
@@ -157,7 +161,7 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if moved > 0 && a.hotCount() > archiveHotTarget {
+	if (moved > 0 || a.evictHitCap.Load()) && a.hotCount() > archiveHotTarget {
 		return false, a.yieldBatch(ctx)
 	}
 	rows, err := a.meta.CatalogByLocation(ctx, wsmeta.ArchivePendingHot, "", 64)

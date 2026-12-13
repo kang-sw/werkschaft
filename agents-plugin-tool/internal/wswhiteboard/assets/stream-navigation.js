@@ -4,6 +4,16 @@
   function materialize(root, id, beforeGeometry, opts) {
     var node = find(root, id);
     if (node) { if (beforeGeometry) beforeGeometry(node); return node; }
+    var cached = Array.from(root.querySelectorAll('.wb-history-spacer')).find(function (n) {
+      var record = spacerRecord(n); return record && record.ids.indexOf(id) >= 0;
+    });
+    if (cached) {
+      var host = cached.closest('.wb-history');
+      if (beforeGeometry) beforeGeometry(host);
+      restoreSpacer(host, cached); admitted(host);
+      node = find(host, id);
+      if (node) return node;
+    }
     var deferred = deferredTemplates(root, false).find(function (t) {
       return !!find(t.content, id) || gaps(t.content).some(function (g) { return !!find(payload(g), id); });
     });
@@ -133,6 +143,10 @@
       return carried({ key: h.getAttribute('data-history'), shown: !!(seen && seen.visible),
         panels: panelState ? panelState.capture(h) : [],
         rows: rows.map(function (n) { return n.getAttribute('data-row'); }),
+        order: rollingRows(h).map(function (n) { return n.getAttribute('data-row'); }),
+        evicted: Array.from(h.querySelectorAll('.wb-history-spacer')).map(function (n) { return spacerRecord(n); }).filter(Boolean).map(function (r) {
+          return { key: r.key, cache: r.cache, height: r.height, loaded: r.loaded };
+        }),
         entries: Array.from(h.querySelectorAll('.wb-entry')).map(function (n) { return n.id; }),
         systems: Array.from(h.querySelectorAll('.system-run .wb-entry')).map(function (n) { var f = n.closest('.system-run'); return [n.id, (f.open ? 1 : 0) | (f.classList && f.classList.contains('wb-show-sys') ? 2 : 0)]; }),
         loaded: rows.filter(function (n) { return loadedRows.has(n); }).map(function (n) { return n.getAttribute('data-row'); }),
@@ -154,19 +168,42 @@
   }
   function restoreRows(h, saved) {
     var wanted = new Set(saved.rows || []), entries = new Set(saved.entries || []), changed = false;
+    var evicted = new Map((saved.evicted || []).map(function (r) { return [r.key, r]; }));
+    // A freshly rendered copy is authoritative. Serialize it directly while
+    // restoring evicted membership; never resurrect it as a mounted row.
+    rollingRows(h).forEach(function (row) {
+      var key = row.getAttribute('data-row'), record = evicted.get(key);
+      if (record && row.matches('.timeline-row')) { makeSpacer(h, row, record.height, record); changed = true; }
+      else if (wanted.has(key) && row.matches('.wb-history-spacer')) { restoreSpacer(h, row); changed = true; }
+    });
     gaps(h).forEach(function (gap) {
       Array.from(payload(gap).children).forEach(function (row) {
-        if (!wanted.has(row.getAttribute('data-row')) && !Array.from(row.querySelectorAll('.wb-entry')).some(function (n) { return entries.has(n.id); })) return;
+        var record = evicted.get(row.getAttribute('data-row'));
+        if (!record && !wanted.has(row.getAttribute('data-row')) && !Array.from(row.querySelectorAll('.wb-entry')).some(function (n) { return entries.has(n.id); })) return;
         split(gap, row);
         take(gap, 'down'); changed = true;
+        if (record) makeSpacer(h, row, record.height, record);
         refresh(gap);
       });
     });
+    // Lazy renders intentionally omit old rows. Their already cached evicted
+    // membership needs no fetch: put scalar spacers back in captured order.
+    if (h.querySelector('.history-gap[data-lazy]')) {
+      var live = h.querySelector('.history-live'), order = saved.order || [];
+      evicted.forEach(function (savedRow, key) {
+        var kids = rollingRows(h);
+        if (kids.some(function (n) { return n.getAttribute('data-row') === key; })) return;
+        var record = rowRecords.get(savedRow.cache);
+        if (!record || !rowHTML.has(record.cache)) return;
+        var position = order.indexOf(key), next = kids.find(function (n) { return order.indexOf(n.getAttribute('data-row')) > position; });
+        live.insertBefore(scalarSpacer(record), next || null); changed = true;
+      });
+    }
     return changed;
   }
   function restore(root, snapshot) {
     // Materialize exact previously admitted rows without granting another
-    // 1000px window on each update. No append can evict a viewed row.
+    // 1000px window on each update. Evicted membership remains scalar.
     init(root);
     // A swap restores a board-wide capture into each changed subtree. Index
     // that subtree once; missing keys must not rescan it for every topic.
@@ -217,8 +254,8 @@
       // Rows a new lazy render left out come back with the topic's complete
       // history when the reader had loaded them, or saw the topic: a new
       // batch must not fold away the rows just read.
-      var present = new Set(Array.from(h.querySelectorAll('.timeline-row')).map(function (n) { return n.getAttribute('data-row'); }));
-      if (h.querySelector('.history-gap[data-lazy]') && (saved.shown ? saved.rows || [] : saved.loaded || []).some(function (k) { return !present.has(k); })) rehydrate(root, saved);
+      var present = new Set(rollingRows(h).map(function (n) { return n.getAttribute('data-row'); }));
+      if (h.querySelector('.history-gap[data-lazy]') && (saved.shown ? saved.rows || [] : saved.loaded || []).concat((saved.evicted || []).map(function (r) { return r.key; })).some(function (k) { return !present.has(k); })) rehydrate(root, saved);
       var folds = new Map(saved.folds || []);
       h.querySelectorAll('details[data-key], div.entry-panel[data-key]').forEach(function (d) {
         var key = d.getAttribute('data-key');
@@ -378,11 +415,13 @@
     var fresh = [];
     histories(root).forEach(function (h) {
       if (h._wbHistoryBound) {
+        trackRolling(h);
         if (panelState) h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore);
         return;
       }
       h._wbHistoryBound = true;
       h._wbHistoryPending = [];
+      trackRolling(h);
       // Kept before any load can exhaust and remove the last gap, so a fold
       // always has a shell to return rows into.
       gaps(h).forEach(syncGapAttrs);
@@ -415,6 +454,7 @@
     });
     kept.forEach(function (k) { k.apply(); });
     if (typeof watchDeferred === 'function') watchDeferred(root || document);
+    window.wsWritePhase(rollingSweep, { owner: 'history-residency', key: 'sweep' });
     fresh.forEach(function (h) {
       var pointerLoad = null;
       h.addEventListener('pointerdown', function (e) {
@@ -456,6 +496,7 @@
           var w = entries && entries.length ? entries[entries.length - 1].contentRect.width : h._wbLiveW;
           if (h._wbLiveW !== undefined && w !== h._wbLiveW) foldEpoch++;
           h._wbLiveW = w;
+          queueRolling(h);
           if (!h._wbHistoryPending.length && !h._wbHistoryFilling) return;
           resume(h);
         });
@@ -465,10 +506,8 @@
       arm(h);
     });
   }
-  // Auto-fold: once the whole topic card has left the viewport, the rows an
-  // owner load admitted (load above/below, a deep link, their swap restore)
-  // go back into their gaps, so loaded history does not pile up on screen.
-  // The initial window and the always-live anchors stay. onOut fires only on
+  // Auto-fold: once the whole topic card has left the viewport after an
+  // owner load, release unprotected rows into scalar spacers. onOut fires only on
   // a change from partly visible to fully out, so a card a deep link just
   // opened is not folded by the observer's first report.
   var loadedRows = new WeakSet(), FOLD_RETRY_MS = 250;
@@ -517,29 +556,10 @@
     refold(h);
     kept.apply();
   }
-  // Every maximal run of gaps and loaded rows becomes one gap again, in
-  // chronological order: the first gap of the run, or the kept shell when
-  // the run's own gap was exhausted.
+  // Refolding releases loaded DOM into the same scalar rolling cache. Existing
+  // spacers remain spacers; gap controls retain only their unadmitted payload.
   function refold(h) {
-    var live = h.querySelector('.history-live'), kids = Array.from(live.children);
-    function foldable(n) { return !foldProtected(n) && (loadedRows.has(n) || n.matches('.history-gap')); }
-    for (var i = 0; i < kids.length;) {
-      if (!foldable(kids[i])) { i++; continue; }
-      var run = [];
-      while (i < kids.length && foldable(kids[i])) run.push(kids[i++]);
-      if (!run.some(function (n) { return loadedRows.has(n); })) continue;
-      var gap = run.find(function (n) { return n.matches('.history-gap'); });
-      if (!gap) { gap = h._wbGapShell.cloneNode(true); live.insertBefore(gap, run[0]); }
-      var rows = [];
-      run.forEach(function (n) {
-        if (n.matches('.history-gap')) rows = rows.concat(Array.from(payload(n).children));
-        else rows.push(n);
-      });
-      var held = payload(gap);
-      rows.forEach(function (r) { loadedRows.delete(r); held.appendChild(r); });
-      run.forEach(function (n) { if (n !== gap && n.matches('.history-gap')) n.remove(); });
-      refresh(gap);
-    }
+    queueRolling(h, { offscreenTopic: true, force: true });
   }
   // Session-scoped slice scheduler, reveal visibility helpers, inside-topic
   // reserved-height placeholders, and session reset.
@@ -641,6 +661,7 @@
     if (kit && kit.unwatch) kit.unwatch(handle);
   }
   function sweepHistory() {
+    rollingSweep();
     Array.from(activeWatches).forEach(function (handle) {
       if (!handle || !handle.node || handle.node.isConnected === false) dropWatch(handle);
     });
@@ -726,6 +747,7 @@
     if (kept) kept.apply();
   }
   function resetHistory() {
+    resetRolling();
     releasePending(document);
     historyEpoch++;
     heldRows.clear();

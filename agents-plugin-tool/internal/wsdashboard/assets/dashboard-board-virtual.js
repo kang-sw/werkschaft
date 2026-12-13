@@ -23,6 +23,156 @@
   function vpInvVirtual(k) { if (typeof wbUpdateInvalidateVirtual === "function") wbUpdateInvalidateVirtual(k); }
   function vpBindSec(s) { if (window.wbBindBoard) window.wbBindBoard(s); else if (window.wbForm) window.wbForm(); }
 
+  var boardLedger = window.wsResidencyLedger, virtualComposing = null;
+  var virtualSearchParsed = new Map(), virtualPaletteLease = null;
+  var virtualTransitionNodes = new Map(), virtualLeaseCounts = new Map(), virtualBoardCounts = new Map(), virtualLeaseRefreshQueued = false;
+  // Full topic recounts are memoized per reconcile epoch: describe/near/cache
+  // checks reuse the count, and collapse/drop/evict forget it.
+  var virtualCountEpoch = 0, virtualCountStamp = new Map();
+  function virtualInvalidateCounts(k) { if (k === undefined) virtualCountEpoch++; else virtualCountStamp.delete(k); }
+  function virtualDrainTransition(k) {
+    virtualTransitionNodes.delete(k);
+    if (boardLedger) boardLedger.endTransition("board:stub:" + k);
+  }
+  // A body whose collapsed board record is gone can never restore its history
+  // spacers, so its cached whiteboard row strings are released with it.
+  function virtualForgetHistory(k) {
+    if (window.wbHistory && typeof window.wbHistory.forgetTopic === "function") window.wbHistory.forgetTopic(k, { force: true });
+  }
+  function scalarHistory(value) {
+    try {
+      var seen = new Set();
+      function scalar(v) {
+        if (!v || typeof v !== "object") return typeof v !== "function";
+        if (v.nodeType || seen.has(v)) return false;
+        seen.add(v);
+        var ok = Object.keys(v).every(function (k) { return scalar(v[k]); });
+        seen.delete(v); return ok;
+      }
+      return scalar(value) ? JSON.parse(JSON.stringify(value || null)) : null;
+    } catch (_) { return null; }
+  }
+  function virtualEvict(k) {
+    var rec = virtualStore.get(k), sec = virtualFindTopic(k);
+    if (rec) virtualEvictedMeta.set(k, Object.assign({}, rec, { history: scalarHistory(rec.history), hash: rec.revision }));
+    virtualStore.delete(k);
+    virtualDrainTransition(k);
+    virtualInvalidateCounts(k);
+    virtualForgetHistory(k);
+    if (sec) sec.setAttribute("data-wb-stub", "1");
+    vpInvVirtual(k);
+  }
+  function virtualCacheProtected(k) {
+    var sec = virtualFindTopic(k);
+    return virtualSearchActive || (sec && (virtualIsItemExempt(virtualDescribeFlags(sec), sec) || virtualHasAskItem(sec))) ||
+      (typeof stubState !== "undefined" && stubState && stubState.want.has(k));
+  }
+  var boardBodyCache = boardLedger ? boardLedger.createByteCache("board", {
+    name: "board-body-html", droppable: true, isProtected: virtualCacheProtected, onDrop: virtualEvict
+  }) : new Map();
+  function virtualGeneration() { return typeof BoardViewport !== "undefined" && BoardViewport.generation ? BoardViewport.generation() : undefined; }
+  function virtualScalarMeta(k, roots, snap, sec) {
+    var ids = Object.create(null), count = 0;
+    function walk(n) {
+      if (!n) return;
+      count++;
+      if (n.id) ids[n.id] = true;
+      vpSlice.call(n.childNodes || []).forEach(walk);
+      if (n.content) walk(n.content);
+    }
+    roots.forEach(walk);
+    return Object.assign({}, snap || {}, { key: k, revision: sec.getAttribute("data-th"), generation: virtualGeneration(),
+      height: sec.style && sec.style.minHeight || "", cursor: sec.getAttribute("data-cursor"),
+      disclosureState: snap && snap.openDetails, draftState: snap && snap.answers,
+      history: scalarHistory(snap && snap.history), hasStashed: false, stashed: null, children: null,
+      wbUpdateMeta: typeof wbUpdateExtractScalarMeta === "function" ? wbUpdateExtractScalarMeta(roots) : null,
+      ids: ids, nodeCount: count, hasLazyGap: roots.some(virtualNodeHasLazyGap),
+      hasAskItem: roots.some(virtualHasAskItem), hasProtectedBody: false });
+  }
+  function virtualHasSelection(s) {
+    var sel = window.getSelection && window.getSelection();
+    return !!(sel && !sel.isCollapsed && ((sel.anchorNode && s.contains(sel.anchorNode)) || (sel.focusNode && s.contains(sel.focusNode))));
+  }
+  function virtualHistoryNodes(s) {
+    if (!boardLedger || !s || !s.querySelectorAll) return 0;
+    // Match stream.js rollingAccount(): only tracked .wb-history hosts'
+    // .history-live > (.timeline-row, .wb-history-spacer) rows are reported on
+    // the whiteboard surface, so subtract them from the board surface count to
+    // avoid double-counting while keeping protection leases at full topic residency.
+    var hosts = s.querySelectorAll(".wb-history"), total = 0;
+    for (var i = 0; i < hosts.length; i++) {
+      var h = hosts[i];
+      if (!h._wbRollingOwner) continue;
+      var live = h.querySelector ? h.querySelector(".history-live") : null;
+      var list = live ? (live.children || live.childNodes || []) : [];
+      for (var j = 0; j < list.length; j++) {
+        var row = list[j];
+        if (row && row.nodeType === 1 && row.matches && row.matches(".timeline-row, .wb-history-spacer")) {
+          total += boardLedger.countDomNodes(row);
+        }
+      }
+    }
+    return total;
+  }
+  function virtualBoardSurfaceNodes(s, totalNodes) {
+    return Math.max(0, totalNodes - virtualHistoryNodes(s));
+  }
+  function virtualTopicCounts(n, k) {
+    // Tracked history hosts are a cheap selector probe; a change in that set or
+    // a new reconcile epoch forces the full subtree recount.
+    var hosts = n.querySelectorAll ? n.querySelectorAll(".wb-history") : [], owners = [];
+    for (var i = 0; i < hosts.length; i++) if (hosts[i]._wbRollingOwner) owners.push(hosts[i]._wbRollingOwner);
+    var sig = owners.join("|"), st = virtualCountStamp.get(k);
+    if (st && st.epoch === virtualCountEpoch && st.sig === sig && virtualBoardCounts.has(k) && typeof boardLedger.surfaceItemNodes === "function") {
+      var board = virtualBoardCounts.get(k), wb = 0;
+      owners.forEach(function (o) { wb += boardLedger.surfaceItemNodes("whiteboard", o); });
+      return { nodes: board + wb, board: board };
+    }
+    var nodes = boardLedger.countDomNodes(n);
+    virtualCountStamp.set(k, { epoch: virtualCountEpoch, sig: sig });
+    return { nodes: nodes, board: virtualBoardSurfaceNodes(n, nodes) };
+  }
+  function virtualSyncLeases(n, d, lightweight) {
+    if (!boardLedger) return;
+    var reasons = [], k = topicKey(n), counted = lightweight ? null : virtualTopicCounts(n, k);
+    var nodes = lightweight ? (virtualLeaseCounts.get(k) || 0) : counted.nodes;
+    var boardNodes = lightweight ? (virtualBoardCounts.has(k) ? virtualBoardCounts.get(k) : nodes) : counted.board;
+    virtualLeaseCounts.set(k, nodes);
+    virtualBoardCounts.set(k, boardNodes);
+    [["docked", d.docked], ["overview-live", d.overviewLive], ["maximized", d.maximized], ["terminal", d.hasTerminal],
+      ["focus-ime", d.hasActiveEdit], ["selection", d.hasSelection], ["open-ask", virtualHasAskItem(n)],
+      ["nav-transaction", typeof boardLandingHoldsKey === "function" && boardLandingHoldsKey(d.key)]].forEach(function (r) {
+      if (r[1]) reasons.push({ reason: r[0], nodes: nodes });
+    });
+    boardLedger.syncOwnerLeases("topic:" + topicKey(n), "board", reasons);
+    boardLedger.setSurfaceItemNodes("board", topicKey(n), boardNodes);
+  }
+  function virtualQueueLeaseRefresh() {
+    if (virtualLeaseRefreshQueued || typeof wsWritePhase !== "function") return;
+    virtualLeaseRefreshQueued = true;
+    wsWritePhase(function () {
+      virtualLeaseRefreshQueued = false;
+      virtualExemptDirty.forEach(function (n) {
+        virtualSyncLeases(n, { key: "t:" + topicKey(n),
+          docked: !!(window.WsCards && window.WsCards.isDocked && window.WsCards.isDocked(n)),
+          overviewLive: n.hasAttribute("data-overview-live"), maximized: n.hasAttribute("data-max") || n.hasAttribute("data-has-panel-max"),
+          hasTerminal: !!n.querySelector(".xterm, .tm-host"), hasActiveEdit: virtualHasActiveEdit(n),
+          hasSelection: virtualHasHeldFrame(n) || virtualHasSelection(n) }, true);
+      });
+    });
+  }
+  if (doc.addEventListener) {
+    doc.addEventListener("compositionstart", function (e) { virtualComposing = e.target; virtualMarkExemptDirty(e.target); virtualQueueLeaseRefresh(); });
+    doc.addEventListener("compositionend", function (e) { virtualComposing = null; virtualMarkExemptDirty(e.target); virtualQueueLeaseRefresh(); });
+    ["focusin", "focusout", "input", "selectionchange"].forEach(function (type) {
+      doc.addEventListener(type, function (e) {
+        if (type === "selectionchange" || type === "focusout") virtualExemptSet.forEach(function (n) { virtualMarkExemptDirty(n); });
+        virtualMarkExemptDirty(e.target);
+        virtualQueueLeaseRefresh();
+      });
+    });
+  }
+
   function virtualMarkExemptDirty(n) {
     if (!n || !virtualExemptSet.size) return;
     var s = n.nodeType === 1 && n.matches && n.matches("section.topic[data-topic]") ? n : (n.closest ? n.closest("section.topic[data-topic]") : null);
@@ -33,6 +183,7 @@
   }
   function virtualHasActiveEdit(s) {
     if (!s) return false;
+    if (virtualComposing && s.contains(virtualComposing)) return true;
     var act = doc.activeElement;
     if (act && act !== s && s.contains && s.contains(act)) {
       var h = s.querySelector && s.querySelector(":scope > .tophead");
@@ -60,7 +211,8 @@
     }
     return false;
   }
-  function virtualDescribeNode(n) {
+  // Pure exemption flags: no counting and no ledger writes (cache-pressure path).
+  function virtualDescribeFlags(n) {
     virtualStats.describes++;
     var k = topicKey(n);
     if (k === null) return { key: anchorId(n), isTopic: false };
@@ -70,8 +222,13 @@
       overviewLive: !!(n.hasAttribute("data-overview-live") || (n.closest && n.closest(".overview-preview-stage"))),
       maximized: !!(n.hasAttribute("data-max") || n.hasAttribute("data-has-panel-max") || (n.querySelector && n.querySelector("[data-max]"))),
       hasTerminal: !!(n.querySelector && n.querySelector(".xterm, .tm-host")),
-      hasActiveEdit: virtualHasActiveEdit(n), hasSelection: virtualHasHeldFrame(n)
+      hasActiveEdit: virtualHasActiveEdit(n), hasSelection: virtualHasHeldFrame(n) || virtualHasSelection(n)
     };
+  }
+  function virtualDescribeNode(n) {
+    var d = virtualDescribeFlags(n);
+    if (d.isTopic) virtualSyncLeases(n, d);
+    return d;
   }
   function virtualCaptureOpen(s) {
     if (!s || !s.querySelectorAll) return [];
@@ -103,10 +260,18 @@
   // Map insertion order is recency: collapse, stream stash and fetched stub install.
   // Protected and in-use bodies have a separate allowance from the idle LRU.
   var virtualSearchActive = false;
-  function virtualBeginSearch() { virtualSearchActive = true; }
+  function virtualBeginSearch() {
+    virtualSearchActive = true;
+    if (boardLedger && !virtualPaletteLease) virtualPaletteLease = boardLedger.acquireLease({ id: "board:palette", owner: "palette", surface: "board", reason: "palette" });
+  }
   function virtualEndSearch() {
     if (!virtualSearchActive) return;
-    virtualSearchActive = false; virtualReclaim();
+    virtualSearchActive = false;
+    virtualSearchParsed.forEach(function (_, k) { if (boardLedger) boardLedger.endTransition("board:palette:" + k); });
+    virtualSearchParsed.clear();
+    if (virtualPaletteLease) virtualPaletteLease.release();
+    virtualPaletteLease = null;
+    virtualReclaim();
   }
   function virtualStorePut(k, rec) {
     virtualStore.delete(k); virtualStore.set(k, rec);
@@ -131,35 +296,34 @@
       if (candidate.key === inserted) continue;
       var key = candidate.key, r = candidate.rec, sec = candidate.sec;
       excess--;
-      // Only plain scalar trees survive. Reject captures containing nodes or cycles.
-      var history = null;
-      try {
-        var seen = new Set();
-        function scalar(v) {
-          if (v === null || typeof v !== "object") return typeof v !== "function";
-          if (v.nodeType || seen.has(v)) return false;
-          seen.add(v);
-          var ok = Object.keys(v).every(function (x) { return scalar(v[x]); });
-          seen.delete(v); return ok;
-        }
-        if (scalar(r.history)) history = JSON.parse(JSON.stringify(r.history || null));
-      } catch (_) {}
-      virtualEvictedMeta.set(key, { hash: sec.getAttribute("data-th"), scrollTop: r.scrollTop,
-        answers: r.answers, openDetails: r.openDetails, frameH: r.frameH, history: history });
+      virtualEvict(key); boardBodyCache.delete(key);
       if (typeof boardJsonForget === "function") boardJsonForget(key);
-      virtualStore.delete(key);
-      r.children = r.stashed = null;
-      var head = sec.querySelector(":scope > .tophead");
-      vpSlice.call(sec.childNodes || []).forEach(function (n) { if (n !== head) sec.removeChild(n); });
-      sec.setAttribute("data-wb-virtual", "1"); sec.setAttribute("data-wb-stub", "1");
-      vpInvVirtual(key);
     }
   }
-  function virtualInstallStub(k, node) {
+  function virtualInstallStub(k, node, opts) {
+    var liveSec = virtualFindTopic(k);
+    if ((opts && opts.generation !== undefined && virtualGeneration() !== opts.generation) ||
+        (opts && opts.revision && liveSec && liveSec.getAttribute("data-th") !== opts.revision)) return false;
+    var html = opts && typeof opts.html === "string" ? opts.html : node && node.outerHTML;
+    if (typeof html !== "string") return false;
+    virtualDrainTransition(k);
     var meta = virtualEvictedMeta.get(k);
     virtualEvictedMeta.delete(k);
-    virtualStorePut(k, Object.assign({ scrollTop: 0, history: null, answers: null,
-      frameH: null, openDetails: null }, meta || {}, { children: null, stashed: node }));
+    var rec = virtualScalarMeta(k, [node], Object.assign({ scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null }, meta || {}), node);
+    rec.hasStashed = true;
+    virtualStorePut(k, rec);
+    boardBodyCache.set(k, { html: html, isFullSection: true, revision: rec.revision, generation: rec.generation }, { owner: "topic:" + k });
+    if (opts && opts.transitionNode && boardBodyCache.has(k)) {
+      var transitionNode = opts.transitionNode;
+      virtualTransitionNodes.set(k, transitionNode);
+      if (boardLedger) boardLedger.beginTransition("board:stub:" + k, transitionNode);
+      // Hydrate may be skipped or paused; the parsed node is only a same-frame
+      // shortcut, so the next write phase drains it either way.
+      if (typeof wsWritePhase === "function") wsWritePhase(function () {
+        if (virtualTransitionNodes.get(k) === transitionNode) virtualDrainTransition(k);
+      }, { owner: "board-virtual", key: "transition-drain:" + k });
+    }
+    return true;
   }
   function virtualCaptureForCollapse(s, cold, preTop) {
     return {
@@ -176,22 +340,30 @@
     var h = s.querySelector && s.querySelector(":scope > .tophead"), k = topicKey(s);
     if (!h || k === null) return false;
     var snap = o && o.snapshot ? o.snapshot : virtualCaptureForCollapse(s, !!(o && o.cold), o && o.preScrollTop);
+    if (typeof doc.createElement !== "function") return false;
     if (typeof unmountFrames === "function") unmountFrames(s);
-    var raw = vpSlice.call(s.childNodes || []), ch = [], det = 0;
+    var raw = vpSlice.call(s.childNodes || []), ch = [], segments = [], det = 0, kept = 0;
     for (var i = 0; i < raw.length; i++) {
-      if (raw[i] === h) continue;
-      ch.push(raw[i]);
-      if (!virtualHasAskItem(raw[i])) {
-        s.removeChild(raw[i]); det++;
-        if (window.wbHistory && typeof window.wbHistory.releasePending === "function") window.wbHistory.releasePending(raw[i]);
-      }
+      var n = raw[i];
+      if (n === h || virtualHasAskItem(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasSelection(n)))) { kept++; continue; }
+      var html = n.nodeType === 3 ? String(n.textContent || "").replace(/&/g, "&amp;").replace(/</g, "&lt;") :
+        n.nodeType === 8 ? "<!--" + String(n.data || "") + "-->" : n.outerHTML;
+      if (typeof html !== "string") return false;
+      ch.push(n); segments.push({ html: html, beforeKeptIndex: kept });
+    }
+    var rec = virtualScalarMeta(k, ch, snap, s);
+    for (var i = 0; i < ch.length; i++) {
+      s.removeChild(ch[i]); det++;
+      if (window.wbHistory && typeof window.wbHistory.releasePending === "function") window.wbHistory.releasePending(ch[i]);
     }
     if (!det) return false;
     vpInvVirtual(k);
     virtualHoldHeight(s);
     if (typeof boardJsonForget === "function") boardJsonForget(k);
     s.setAttribute("data-wb-virtual", "1");
-    virtualStorePut(k, { children: ch, scrollTop: snap.scrollTop, history: snap.history, answers: snap.answers, frameH: snap.frameH, openDetails: snap.openDetails, stashed: null });
+    if (boardLedger) { boardLedger.disposeOwner("topic:" + k); virtualInvalidateCounts(k); virtualDescribeNode(s); }
+    virtualStorePut(k, rec);
+    boardBodyCache.set(k, { segments: segments, isFullSection: false, revision: rec.revision, generation: rec.generation }, { owner: "topic:" + k });
     s.removeAttribute("data-wb-pending-frame");
     if (s.getAttribute("data-wb-offwindow") === "parked") BoardViewportDOM.hide(s, false);
     return true;
@@ -249,8 +421,10 @@
     return !tight && !!anchorSized.bounded && virtualIsItemExempt(virtualDescribeNode(s));
   }
   function virtualStashUpdate(live, inc) {
+    if (!inc || typeof inc.outerHTML !== "string") return false;
     if (!live || !inc || !live.hasAttribute("data-wb-virtual") || !anchorSized.bounded || virtualIsNearNode(live)) return false;
     var k = topicKey(live); if (k === null) return false;
+    virtualDrainTransition(k);
     var closed = !!(live.classList && !live.classList.contains("closed") && inc.classList && inc.classList.contains("closed"));
     var rec = virtualStore.get(k) || virtualEvictedMeta.get(k) || { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: null };
     if (closed) {
@@ -276,34 +450,137 @@
     vpSlice.call(inc.childNodes || []).forEach(function (c) { if (c !== newH && virtualHasAskItem(c)) live.appendChild(c.cloneNode(true)); });
     vpBindSec(live);
     if (typeof fmtTimes === "function") fmtTimes(live);
-    rec.stashed = inc.cloneNode(true); rec.children = null;
+    rec = virtualScalarMeta(k, [inc], rec, inc); rec.hasStashed = true;
     virtualEvictedMeta.delete(k); live.removeAttribute("data-wb-stub");
-    virtualStorePut(k, rec); vpInvVirtual(k);
+    virtualStorePut(k, rec);
+    boardBodyCache.set(k, { html: inc.outerHTML, isFullSection: true, revision: rec.revision, generation: rec.generation }, { owner: "topic:" + k });
+    vpInvVirtual(k);
     return true;
   }
   function virtualTakeCollapsed(k) {
     if (k === null || k === undefined) return null;
     var rec = virtualStore.get(k) || null;
-    virtualStore.delete(k); vpInvVirtual(k);
+    virtualDrainTransition(k);
+    virtualStore.delete(k); boardBodyCache.delete(k); virtualInvalidateCounts(k); if (boardLedger) boardLedger.disposeOwner("topic:" + k); vpInvVirtual(k);
     return rec;
   }
-  function virtualDropCollapsed(k) { if (k !== null && k !== undefined) { virtualStore.delete(k); virtualEvictedMeta.delete(k); vpInvVirtual(k); } }
+  function virtualDropCollapsed(k) { if (k !== null && k !== undefined) { virtualDrainTransition(k); virtualStore.delete(k); boardBodyCache.delete(k); virtualEvictedMeta.delete(k); virtualInvalidateCounts(k); virtualForgetHistory(k); if (boardLedger) { boardLedger.disposeOwner("topic:" + k); boardLedger.deleteSurfaceItemNodes("board", k); } vpInvVirtual(k); } }
+  function boardResidencyPaused(sec, paused) {
+    function apply() {
+      var btn = sec.querySelector(".wb-residency-load");
+      if (!paused) {
+        sec.removeAttribute("data-wb-residency-paused");
+        if (btn) btn.parentNode.removeChild(btn);
+        return;
+      }
+      if (!boardLedger || boardLedger.canAutoExpand("board")) return;
+      sec.setAttribute("data-wb-residency-paused", "1");
+      if (btn) return;
+      btn = doc.createElement("button"); btn.type = "button"; btn.className = "wb-residency-load";
+      btn.textContent = "Load topic"; btn.setAttribute("aria-label", "Load topic");
+      btn.addEventListener("click", function () {
+        function load() { virtualHydrate(sec, { immediate: true, manual: true }); }
+        if (typeof wsWritePhase === "function") wsWritePhase(load); else load();
+      });
+      sec.appendChild(btn);
+    }
+    if (typeof wsWritePhase === "function") wsWritePhase(apply); else apply();
+  }
+  var virtualWasPaused = !!(boardLedger && !boardLedger.canAutoExpand("board"));
+  if (boardLedger) boardLedger.onExhaustionChange(function () {
+    var paused = !boardLedger.canAutoExpand("board"), resumeNeeded = virtualWasPaused && !paused;
+    virtualWasPaused = paused;
+    if (!resumeNeeded) return;
+    function resume() {
+      var keys = new Set(Array.from(virtualStore.keys()).concat(Array.from(virtualEvictedMeta.keys())));
+      keys.forEach(function (k) { var sec = virtualFindTopic(k); if (sec) boardResidencyPaused(sec, false); });
+      if (typeof boardStubs === "function") boardStubs().forEach(function (sec) { boardResidencyPaused(sec, false); });
+      virtualReconcile({ full: true });
+      if (typeof boardStubSchedule === "function") boardStubSchedule(0);
+    }
+    if (typeof wsWritePhase === "function") wsWritePhase(resume); else resume();
+  });
   function virtualHydrate(s, o) {
     if (typeof s === "string") s = virtualFindTopic(s);
     if (!s || !s.hasAttribute || !s.hasAttribute("data-wb-virtual")) return false;
     var k = topicKey(s);
-    if (s.hasAttribute("data-wb-stub") && (k === null || !virtualStore.has(k))) { if (typeof boardStubWant === "function") boardStubWant(s); return false; }
+    if (o && o.fromReconcile && !o.manual && !o.immediate && boardLedger && !boardLedger.canAutoExpand("board") &&
+        !s.hasAttribute("data-overview-live") && !virtualIsItemExempt(virtualDescribeNode(s), s)) {
+      boardResidencyPaused(s, true); return false;
+    }
+    var rec = k !== null ? virtualStore.get(k) : null, cached = boardBodyCache.get(k);
+    var stale = rec && rec.generation !== undefined && rec.generation !== virtualGeneration() ||
+      cached && cached.revision && s.getAttribute("data-th") && cached.revision !== s.getAttribute("data-th");
+    if (stale || !cached && !(rec && (rec.children || rec.stashed))) {
+      if (rec) virtualEvict(k);
+      boardBodyCache.delete(k);
+      s.setAttribute("data-wb-stub", "1");
+      if (typeof boardStubWant === "function") boardStubWant(s, { manual: !!(o && o.manual) });
+      return false;
+    }
     var upd = !(o && o.fromReconcile) && !s.hasAttribute("data-overview-live") && !BoardScroll.applying() ? BoardScroll.beginUpdate("hydrate") : null;
     var prevHydrating = virtualHydrating;
     virtualHydrating = s;
     try {
       var rec = k !== null ? virtualStore.get(k) : null;
       s.removeAttribute("data-wb-virtual");
+      s.removeAttribute("data-wb-residency-paused");
+      var loadButton = s.querySelector(".wb-residency-load");
+      if (loadButton) s.removeChild(loadButton);
       if (k !== null) { virtualStore.delete(k); vpInvVirtual(k); }
       if (!virtualIsNearNode(s)) virtualExemptSet.add(s);
       if (!rec) { s.removeAttribute("data-wb-pending-frame"); s.style.boxSizing = s.style.minHeight = ""; return false; }
       var imm = !!(o && o.immediate), h = s.querySelector && s.querySelector(":scope > .tophead");
-      if (rec.stashed) {
+      if (cached) {
+        var tpl = doc.createElement("template"), transition = "board:hydrate:" + k;
+        try {
+          if (cached.isFullSection) {
+            var full = virtualTransitionNodes.get(k);
+            if (!full) { tpl.innerHTML = cached.html; full = tpl.content.firstElementChild; }
+            if (boardLedger) boardLedger.beginTransition(transition, full);
+            var sh = full && full.querySelector(":scope > .tophead");
+            var asks = vpSlice.call(s.childNodes || []).filter(function (c) { return c !== h && virtualHasAskItem(c); });
+            vpSlice.call(s.childNodes || []).forEach(function (c) { if (c !== h && asks.indexOf(c) < 0) s.removeChild(c); });
+            vpSlice.call(full && full.childNodes || []).forEach(function (c) {
+              if (c !== sh) s.appendChild(virtualHasAskItem(c) && asks.length ? asks.shift() : c);
+            });
+          } else {
+            var keptNodes = vpSlice.call(s.childNodes || []);
+            cached.segments.forEach(function (seg) {
+              tpl.innerHTML = seg.html;
+              if (boardLedger) boardLedger.beginTransition(transition, tpl);
+              vpSlice.call(tpl.content.childNodes || []).forEach(function (n) { s.insertBefore(n, keptNodes[seg.beforeKeptIndex] || null); });
+            });
+          }
+        } finally { virtualDrainTransition(k); if (boardLedger) boardLedger.endTransition(transition); }
+        boardBodyCache.delete(k);
+        virtualRestoreOpen(s, rec.openDetails || rec.disclosureState, { stashed: !!cached.isFullSection });
+        if (window.wbHistory) { window.wbHistory.init(s); if (rec.history) window.wbHistory.restore(s, rec.history); }
+        if (rec.answers && typeof writeAnswers === "function") writeAnswers(s, rec.answers);
+        if (rec.frameH && typeof setFrameHeights === "function") setFrameHeights(s, rec.frameH);
+        if (typeof watchBoard === "function") watchBoard(s);
+        if (typeof bandBoard === "function") bandBoard(s);
+        if (imm && typeof mountFrames === "function") mountFrames(s); else if (typeof mountFramesPaced === "function") mountFramesPaced(s);
+        vpBindSec(s);
+        if (typeof indexFrames === "function") indexFrames(s);
+        if (typeof fmtTimes === "function") fmtTimes(s);
+        if (typeof sweepOutImgs === "function") sweepOutImgs(s);
+        if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(s);
+        if (typeof bindCapsuleNotes === "function") bindCapsuleNotes(s);
+        if (typeof restoreOpen === "function") restoreOpen(s);
+        if (typeof mermaid === "function") mermaid([s]);
+        if (typeof math === "function") math([s]);
+        if (typeof applySent === "function") applySent(true, s);
+        s.removeAttribute("data-wb-stub");
+        if (boardLedger) {
+          var hydratedNodes = boardLedger.countDomNodes(s);
+          var hydratedBoardNodes = virtualBoardSurfaceNodes(s, hydratedNodes);
+          virtualLeaseCounts.set(k, hydratedNodes);
+          virtualBoardCounts.set(k, hydratedBoardNodes);
+          virtualCountStamp.delete(k);
+          boardLedger.setSurfaceItemNodes("board", k, hydratedBoardNodes);
+        }
+      } else if (rec.stashed) {
         vpSlice.call(s.childNodes || []).forEach(function (c) { if (c !== h) s.removeChild(c); });
         var sh = rec.stashed.querySelector && rec.stashed.querySelector(":scope > .tophead");
         vpSlice.call(rec.stashed.childNodes || []).forEach(function (c) { if (c !== sh) s.appendChild(c); });
@@ -369,6 +646,7 @@
     var found = null;
     virtualStore.forEach(function (r, k) {
       if (found !== null) return;
+      if (r.ids && r.ids[id]) { found = k; return; }
       if (r.stashed && virtualNodeContainsId(r.stashed, id)) { found = k; return; }
       if (r.children) for (var i = 0; i < r.children.length; i++) if (virtualNodeContainsId(r.children[i], id)) { found = k; return; }
     });
@@ -377,16 +655,43 @@
   }
   function virtualSearchRoots(t) {
     var k = typeof t === "string" ? t : topicKey(t), r = k !== null && k !== undefined ? virtualStore.get(k) : null;
-    return !r ? [] : r.stashed ? [r.stashed] : (r.children ? r.children.filter(function (c) { return c && c.nodeType === 1; }) : []);
+    if (!r) return [];
+    if (virtualSearchParsed.has(k)) return virtualSearchParsed.get(k);
+    var cached = boardBodyCache.get(k);
+    if (!cached) return [];
+    var tpl = doc.createElement("template");
+    tpl.innerHTML = cached.isFullSection ? cached.html : cached.segments.map(function (seg) { return seg.html; }).join("");
+    var roots = vpSlice.call(tpl.content.childNodes || []);
+    if (virtualSearchActive) {
+      virtualSearchParsed.set(k, roots);
+      if (boardLedger) boardLedger.beginTransition("board:palette:" + k, roots);
+    }
+    return roots;
   }
+
   function virtualHydrateLazySearch() {
     if (!virtualStore.size || !window.wbHistory || typeof window.wbHistory.hydrateDetached !== "function") return Promise.resolve(0);
     var ns = [];
     virtualStore.forEach(function (r, k) {
+      if (r.hasLazyGap) { ns.push(k); return; }
       if (r.stashed && virtualNodeHasLazyGap(r.stashed)) { ns.push(k); return; }
       if (r.children) for (var i = 0; i < r.children.length; i++) if (virtualNodeHasLazyGap(r.children[i])) { ns.push(k); return; }
     });
-    return ns.length ? window.wbHistory.hydrateDetached(virtualSearchRoots, ns) : Promise.resolve(0);
+    return ns.length ? window.wbHistory.hydrateDetached(virtualSearchRoots, ns).then(function (count) {
+      if (!virtualSearchActive) return count;
+      ns.forEach(function (k) {
+        var roots = virtualSearchParsed.get(k), rec = virtualStore.get(k), cached = boardBodyCache.get(k);
+        if (!roots || !rec || !cached) return;
+        var meta = virtualScalarMeta(k, roots, rec, virtualFindTopic(k));
+        rec.ids = meta.ids; rec.hasLazyGap = meta.hasLazyGap; rec.wbUpdateMeta = meta.wbUpdateMeta;
+        if (cached.isFullSection) cached.html = roots.map(function (n) { return n.outerHTML; }).join("");
+        else if (roots.length === cached.segments.length) cached.segments.forEach(function (seg, i) { seg.html = roots[i].outerHTML; });
+        boardBodyCache.set(k, cached, { owner: "topic:" + k });
+        if (boardLedger) boardLedger.beginTransition("board:palette:" + k, roots);
+        vpInvVirtual(k);
+      });
+      return count;
+    }) : Promise.resolve(0);
   }
   function virtualDrainSteps(steps) {
     var next;
@@ -408,7 +713,7 @@
     if (doc.querySelectorAll) doc.querySelectorAll(".overview-preview-stage > section.topic[data-topic]").forEach(function (t) { var k = topicKey(t); if (k !== null) p.add(k); });
     var pruned = 0;
     var keys = Array.from(virtualStore.keys());
-    for (var k of keys) { if (!p.has(k)) { virtualStore.delete(k); vpInvVirtual(k); pruned++; } yield; }
+    for (var k of keys) { if (!p.has(k)) { virtualDropCollapsed(k); pruned++; } yield; }
     for (var k of Array.from(virtualEvictedMeta.keys())) { if (!p.has(k)) virtualEvictedMeta.delete(k); yield; }
     return pruned;
   }
@@ -419,8 +724,11 @@
       yield;
       var n = nodes[i], d = virtualDescribeNode(n);
       if (!d.isTopic) { virtualExemptSet.delete(n); continue; }
-      if (virtualIsItemExempt(d, n)) { virtualExemptSet.add(n); if (d.collapsed) plan.push({ n: n, hyd: true }); continue; }
+      if (virtualIsItemExempt(d, n)) {
+        if (!d.docked && !d.overviewLive && !d.maximized && !d.hasTerminal && window.wbHistory && typeof window.wbHistory.evictOffscreen === "function") window.wbHistory.evictOffscreen(n, { offscreenTopic: true, force: true });
+        virtualExemptSet.add(n); if (d.collapsed) plan.push({ n: n, hyd: true }); continue; }
       virtualExemptSet.delete(n);
+      if (virtualHasAskItem(n) && window.wbHistory && typeof window.wbHistory.evictOffscreen === "function") window.wbHistory.evictOffscreen(n, { offscreenTopic: true, force: true });
       if (!d.collapsed) plan.push({ n: n, d: d, snap: virtualCaptureForCollapse(n, !!cold) });
     }
     for (i = 0; i < plan.length; i++) {
@@ -472,6 +780,7 @@
   }
   // Applies body hydration/collapse strictly from BoardViewport's mounted set.
   function virtualReconcile(o) {
+    virtualInvalidateCounts();
     if (o && o.full && o.resumable) return virtualFullReconcileSteps(o);
     if (typeof dialScrubbing !== "undefined" && dialScrubbing && !(o && o.force)) return false;
     var bnd = BoardViewport.bounded();
@@ -520,7 +829,14 @@
   function virtualReset() {
     anchorCache = null; anchorUserScroll = 0;
     anchorLast = anchorCap0 = anchorCapR0 = anchorCap1 = anchorLastNode = null; anchorBotNodes = [];
-    virtualSearchActive = false;
+    virtualEndSearch();
+    Array.from(virtualTransitionNodes.keys()).forEach(virtualDrainTransition);
+    virtualComposing = null; virtualLeaseRefreshQueued = false;
+    if (boardLedger) {
+      virtualStore.forEach(function (_, k) { boardLedger.disposeOwner("topic:" + k); boardLedger.deleteSurfaceItemNodes("board", k); });
+      virtualExemptSet.forEach(function (n) { var k = topicKey(n); boardLedger.disposeOwner("topic:" + k); boardLedger.deleteSurfaceItemNodes("board", k); });
+    }
+    boardBodyCache.clear(); virtualLeaseCounts.clear(); virtualBoardCounts.clear(); virtualCountStamp.clear();
     virtualStore = new Map(); virtualEvictedMeta.clear(); virtualExemptSet = new Set(); virtualExemptDirty = new Set();
   }
   window.WsBoardVirtual = {
@@ -531,6 +847,6 @@
     searchRoots: virtualSearchRoots, detachedNodes: virtualSearchRoots, hydrateLazySearch: virtualHydrateLazySearch,
     stats: function () { return Object.assign({}, virtualStats); },
     resetStats: function () { virtualStats.describes = virtualStats.prunes = virtualStats.fullReconciles = virtualStats.deltaReconciles = virtualStats.slotVisits = virtualStats.frameIndexes = 0; },
-    hasStashed: function (k) { var r = virtualStore.get(k); return !!(r && r.stashed); },
+    hasStashed: function (k) { var r = virtualStore.get(k); return !!(r && (r.hasStashed || r.stashed)); },
     collapsedCount: function () { return virtualStore.size; }
   };

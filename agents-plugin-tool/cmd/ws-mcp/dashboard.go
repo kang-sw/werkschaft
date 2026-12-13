@@ -229,7 +229,8 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	// The hosted exec jobs bind after StartDaemon (their store opens under
 	// the lock); their holders' records and exits go through execLink.
 	execLink := &hostedExecLink{}
-	cron := &cronHost{}
+	cron := newCronHost()
+	defer cron.markReady()
 	alarmsHost := &userAlarmsHost{}
 	meetingsHost := &meetingHost{}
 	holders := newDashboardHolders(dir, logw, execLink, holderExecutable)
@@ -656,6 +657,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		// binding, so none is missed on either side.
 		sched.Reconcile()
 	}
+	cron.markReady()
 	// The hooks read the stores on every change signal the page gets from
 	// the watch and the poll; the watch also sees the daemon's own writes.
 	nudgeHooks, stopHooks := startTrackerHooksWithMeta(tracker, trackerErr, dir, daemon.Endpoint().Port, logw, daemon.Meta(), trackerHookSnapshot)
@@ -967,7 +969,10 @@ func credentialStatus(store *wscred.Store) func(provider string) (bool, error) {
 }
 
 func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink, executable wsholdergo.ExecutableIdentity) *holderhub.Hub {
-	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: dir, Executable: executable})
+	// Production Core/PTY holders live under <dashboardDir>/live/holders-go so
+	// they stay disjoint from the bare <cacheRoot>/dashboard/holders-go default
+	// fallback resolved when CacheDir == "" (for example, unisolated tests).
+	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: filepath.Join(dir, "live"), Executable: executable})
 }
 
 func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExecLink, opts wsholdergo.EnsureOptions) *holderhub.Hub {
@@ -996,7 +1001,7 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 	if err != nil {
 		panic(err)
 	}
-	hub = holderhub.New(holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit})
+	hub = holderhub.New(holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit, Log: logw})
 	hub.AddSink(execLink)
 	return hub
 }
