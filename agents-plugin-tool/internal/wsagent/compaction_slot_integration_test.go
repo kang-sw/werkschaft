@@ -204,7 +204,7 @@ func TestCompactionSlotPinnedWorkerWithoutResumeStillRotates(t *testing.T) {
 	h.holders.set(func() { original = h.holders.holders[holder] })
 	c := h.runner.conv(id)
 	const rev = uint64(7)
-	req := &compactRequest{stage1: true, targetSlotID: "slot-next", slotOverrideRev: rev}
+	req := &compactRequest{targetSlotID: "slot-next", slotOverrideRev: rev}
 	c.do(func() {
 		c.commitHarnessSlotCursor(slotCursor{rev: rev})
 		c.compactPending = req
@@ -216,7 +216,7 @@ func TestCompactionSlotPinnedWorkerWithoutResumeStillRotates(t *testing.T) {
 	})
 	assertRevisionFailoverSlot(t, c, "slot-next", "", rev)
 	c.do(func() {
-		if req.err != nil || c.proc == nil || c.compactStage1Active || c.rec.PendingCompaction == nil ||
+		if req.err != nil || c.proc == nil || c.rec.PendingCompaction == nil ||
 			!strings.Contains(c.rec.PendingCompaction.Note, `<compaction-checkpoint role="worker">`) {
 			t.Errorf("pinned worker was retired without a replacement checkpoint: err=%v pending=%+v", req.err, c.rec.PendingCompaction)
 		}
@@ -235,7 +235,7 @@ func TestCompactionSlotPinnedWorkerWithoutResumeStillRotates(t *testing.T) {
 			}
 		}
 		if userInputs != 1 {
-			t.Errorf("pinned worker dispatched stage 1 or native compaction: user inputs=%d", userInputs)
+			t.Errorf("pinned worker dispatched a prompt or native compaction: user inputs=%d", userInputs)
 		}
 	})
 	if inputs := h.userInputs(h.holder(id)); len(inputs) != 0 {
@@ -255,11 +255,10 @@ func TestCompactionSlotPinnedRequestOverridesSummaryCompactor(t *testing.T) {
 		name   string
 		target string
 		rev    uint64
-		stage1 bool
 	}{
 		{name: "target_only", target: "slot-next"},
 		{name: "revision_only", rev: 7},
-		{name: "target_and_revision_skip_stage1", target: "slot-next", rev: 7, stage1: true},
+		{name: "target_and_revision", target: "slot-next", rev: 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg, slotDir := compactionSlotRegistry(t, BackendCodex)
@@ -282,7 +281,7 @@ func TestCompactionSlotPinnedRequestOverridesSummaryCompactor(t *testing.T) {
 			key := c.record().WSKey
 			const previousRev = uint64(3)
 			wantRev := max(previousRev, tc.rev)
-			req := &compactRequest{resume: true, stage1: tc.stage1, lead: testLeadSummary(), targetSlotID: tc.target, slotOverrideRev: tc.rev}
+			req := &compactRequest{resume: true, lead: testLeadSummary(), targetSlotID: tc.target, slotOverrideRev: tc.rev}
 			c.do(func() {
 				c.update(func(rec *Record) { rec.stampAccountSlot(previousRev) })
 				c.commitHarnessSlotCursor(slotCursor{rev: wantRev})

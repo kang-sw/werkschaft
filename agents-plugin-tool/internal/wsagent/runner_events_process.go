@@ -27,7 +27,6 @@ func (c *conv) processExitedWithoutRecovery() {
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 	}
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
-	c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 	c.compactOrigin = ""
 	c.compactHardAbort, c.compactHardStepPending = false, false
 	c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
@@ -272,7 +271,6 @@ func (c *conv) stopProcess(reason string) {
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 	}
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
-	c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 	c.compactOrigin = ""
 	c.compactHardAbort, c.compactHardStepPending = false, false
 	c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
@@ -379,7 +377,7 @@ func (c *conv) finishedIdleChild() bool {
 	if c.wrapHold || c.retiringHolder() || c.crossHarnessRejoin || len(c.approvals) != 0 || !c.idleNow() {
 		return false
 	}
-	if c.compactPending != nil || c.compactResume || c.compactStage1Active || c.hasQuotaContinuation() || c.modelWaitBackoffC != nil {
+	if c.compactPending != nil || c.compactResume || c.hasQuotaContinuation() || c.modelWaitBackoffC != nil {
 		return false
 	}
 	c.mu.Lock()
@@ -540,11 +538,10 @@ func (c *conv) cancelTurn() (bool, error) {
 	// Pooled summary rollback belongs to checkInterrupt, not forced release.
 	hadCompactIntent := false
 	if c.summaryPending == nil {
-		hadCompactIntent = c.compactPending != nil || c.compactResume || c.compactCutResume || c.compactStage1Active || c.compacting || c.compactCommand || c.compactHardInterrupt || c.compactHardAbort || c.compactHardForce
+		hadCompactIntent = c.compactPending != nil || c.compactResume || c.compactCutResume || c.compacting || c.compactCommand || c.compactHardInterrupt || c.compactHardAbort || c.compactHardForce
 		if hadCompactIntent {
 			c.compactPending = nil
 			c.compactResume, c.compactResumeInternal, c.compactCutResume = false, false, false
-			c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 			c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
 			c.compactHardBoundaries, c.compactHardStepPending = 0, false
 			c.compactIdleInternal = false

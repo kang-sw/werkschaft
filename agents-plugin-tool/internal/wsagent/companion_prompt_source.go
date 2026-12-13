@@ -126,8 +126,7 @@ func (r *Runner) RefreshCompanionPrompt(replyID string) bool {
 // RefreshAndRotateCompanionPrompt refreshes the persisted persona head of the
 // open companion-work Brain session identified by target (ReplyID or WSKey)
 // and, when the head actually changed and a live process is running, triggers
-// a zero-LLM mechanical rotation (forceRotate: true, stage1: false, resume:
-// false) so startLead() rewrites instructions.md with the new full
+// a zero-LLM mechanical rotation (forceRotate: true, resume: false) so startLead() rewrites instructions.md with the new full
 // <<<CHARACTERISTIC_SHEET>>> while preserving the recent conversation ring and
 // session state.
 //
@@ -174,9 +173,7 @@ func (r *Runner) RefreshAndRotateCompanionPrompt(target string) (rotated bool, e
 			req := c.compactPending
 			req.promptRefresh = true
 			req.forceRotate = true
-			if !req.stage1 {
-				req.rotate = true
-			}
+			req.rotate = true
 			c.publishCompaction(false)
 			c.kick()
 			err = req.err
@@ -184,7 +181,6 @@ func (r *Runner) RefreshAndRotateCompanionPrompt(target string) (rotated bool, e
 		}
 		req := &compactRequest{
 			resume:        false,
-			stage1:        false,
 			forceRotate:   true,
 			rotate:        true,
 			promptRefresh: true,

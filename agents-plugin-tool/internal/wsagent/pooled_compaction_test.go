@@ -415,7 +415,7 @@ func TestPooledSummaryEffectiveModeAndTuples(t *testing.T) {
 			}
 			c.r.SetCompactionSummary(w)
 			c.loadCompactionSummary(c.summaryCache.gen + 1)
-			if !c.summaryCache.mode[c.rec.Backend] || c.pooledSummaryEnabled(nil) || !c.gatesAutoNativeFallback() {
+			if !c.summaryCache.mode[c.rec.Backend] || c.pooledSummaryEnabled(nil) {
 				t.Errorf("%s did not retain self semantics: %+v", kind, c.summaryCache)
 			}
 			pool.unsupported = false

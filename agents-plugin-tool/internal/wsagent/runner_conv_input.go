@@ -784,12 +784,8 @@ func (c *conv) kickInput() {
 			if len(orphanClaims) > 0 {
 				c.checkedOrphanClaims = true
 			}
-			if c.compactPending == nil && !c.compacting && !c.compactCommand && !c.compactStage1Active {
-				if c.wsManagedWorkerCompaction() {
-					c.compactPending = &compactRequest{resume: false, rotate: true, triggerPath: "manual"}
-				} else {
-					c.compactPending = &compactRequest{resume: false, internal: false, auto: false, stage1: true}
-				}
+			if c.compactPending == nil && !c.compacting && !c.compactCommand {
+				c.compactPending = &compactRequest{resume: false, rotate: true, triggerPath: "manual"}
 				c.publishCompaction(false)
 			}
 			if !c.compactIdle() {

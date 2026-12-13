@@ -143,7 +143,7 @@ func TestWSWorkerDashboardCompactRotates(t *testing.T) {
 	c.signalInbox()
 	assertRotationLaunch(t, b, c, old, false)
 	c.do(func() {
-		if c.compactStage1Active || c.compactPending != nil {
+		if c.compactPending != nil {
 			t.Error("dashboard worker compact entered the lead Stage-1 round trip")
 		}
 	})

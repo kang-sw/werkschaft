@@ -291,19 +291,17 @@ type conv struct {
 	// before the next tool boundary, daemon-initiated interrupt vs cap abort
 	// (both distinct from interruptAsked), direct-rotation request, per-turn
 	// auto-rotation count, and consecutive compactions that left usage >= hard.
-	compactHardBoundaries, compactNoShrink                                                                        int
-	compactHardStepPending                                                                                        bool
-	compactHardInterrupt, compactHardAbort                                                                        bool
-	compactHardForce                                                                                              bool
-	compactTurnRotations                                                                                          int
-	compactFloorCheck                                                                                             compactionFloorCheck
-	compactPostRotationCheck                                                                                      bool
-	compactPostRotationNoShrink                                                                                   int
-	compactNativeFallbackPercent                                                                                  int
-	compactStage1Reinduced, compactNativeFallbackDeferred                                                         bool
-	compactContinueAtIdle, compactIdleInternal                                                                    bool
-	replayCompactEnded, replayCompactFailed                                                                       bool
-	compactStage1Active, compactStage1Resume, compactStage1Internal, compactStage1Auto, compactStage1UsageLimited bool
+	compactHardBoundaries, compactNoShrink     int
+	compactHardStepPending                     bool
+	compactHardInterrupt, compactHardAbort     bool
+	compactHardForce                           bool
+	compactTurnRotations                       int
+	compactFloorCheck                          compactionFloorCheck
+	compactPostRotationCheck                   bool
+	compactPostRotationNoShrink                int
+	compactNativeFallbackPercent               int
+	compactContinueAtIdle, compactIdleInternal bool
+	replayCompactEnded, replayCompactFailed    bool
 	// Account-slot boundary state (loop-owned, in-memory only).
 	accountSlotBoundaryPending bool
 	slot2aVerifyPending        bool

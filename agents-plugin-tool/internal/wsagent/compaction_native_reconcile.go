@@ -28,13 +28,6 @@ func (c *conv) reconcileNativeAutoCompaction() {
 		req.resume = req.resume || c.turn
 	}
 	req.nativeReconcile = true
-	if c.compactStage1Active {
-		req.resume = c.compactStage1Resume
-		req.internal = c.compactStage1Internal
-		if c.compactStage1Resume {
-			req.reconcileOwnsResume = false
-		}
-	}
 	c.armCompactBoundary(req.selfQueued)
 	c.publishCompaction(false)
 	if !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && req.resume {
@@ -48,7 +41,7 @@ func (c *conv) reconcileNativeAutoCompaction() {
 }
 
 // Native recovery continues an owned tool-boundary cut or an empty result.
-// Preserve continuation intent already supplied by a caller or Stage 1.
+// Preserve continuation intent already carried on the accepted request.
 func (c *conv) settleNativeReconcile(cut, quiet bool, turnErr string) {
 	req := c.compactPending
 	if quiet || c.replaying || req == nil || !req.nativeReconcile || !req.reconcileOwnsResume || cut {

@@ -199,7 +199,6 @@ type compactRequest struct {
 	internal            bool
 	auto                bool
 	crossing            bool
-	stage1              bool
 	forceRotate         bool
 	promptRefresh       bool
 	nativeReconcile     bool
@@ -358,33 +357,20 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			dest.compactTurnRotations = 0
 			dest.resetHardOverflow()
 		}
-		internal := dest.compactInternalTurn
-		crossing := dest.aboveCompactHard()
-		triggerPath := "manual"
-		if dest.compactStage1Active {
-			internal = dest.compactStage1Internal
-			crossing = crossing || dest.compactStage1Auto
-			if dest.compactStage1Auto {
-				triggerPath = "stage1_hard_cap"
-			} else {
-				triggerPath = "stage1_manual"
-			}
-		}
 		req := &compactRequest{
 			selfQueued:  dest == own && dest.turn,
 			resume:      again,
-			internal:    internal,
-			auto:        dest.compactStage1Active && dest.compactStage1Auto,
-			crossing:    crossing,
+			internal:    dest.compactInternalTurn,
+			crossing:    dest.aboveCompactHard(),
 			forceRotate: forceRotate,
 			rotate:      forceRotate,
-			triggerPath: triggerPath,
+			triggerPath: "manual",
 			lead:        lead,
 		}
 		dest.compactPending, dest.compactCutResume = req, false
 		dest.armCompactBoundary(req.selfQueued)
 		dest.publishCompaction(false)
-		usesRotation := lead != nil || forceRotate || dest.wsManagedCompaction()
+		usesRotation := forceRotate || dest.wsManagedCompaction()
 		if usesRotation {
 			out = CompactResult{"queued", "ws-managed compaction waits for the idle boundary" + dest.compactQueuedGuidance(dest == own)}
 		} else {
@@ -466,7 +452,6 @@ func (c *conv) loadCompaction() {
 	c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
 	c.compactAdvised, c.compactM1Issued, c.compactM2Issued = false, false, false
 	c.compactNudge = compactionNudge{}
-	c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 	if !c.compacting {
 		c.compactHardIssued, c.compactHardSteered, c.compactHardHandled, c.compactHardAtStart = false, false, false, false
 		c.resetHardOverflow()
@@ -1033,7 +1018,6 @@ func (c *conv) compactIdle() bool {
 			!req.forceRotate && !req.promptRefresh && req.target == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !hasDelta {
 			c.compactPending = nil
 			c.compactCommand = false
-			c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 			c.publishCompaction(false)
 			c.releaseHeld()
 			return false
@@ -1041,44 +1025,6 @@ func (c *conv) compactIdle() bool {
 		c.compactPending = nil
 		c.notifyLeadBusy()
 		c.turnDaemonInternal = true
-		zeroDelta := req.lead == nil && !hasDelta
-		if zeroDelta && !c.r.durableProcess(c.rec.Backend) && req.stage1 {
-			req.stage1 = false
-			req.rotate = true
-		}
-		if c.wsManagedLeadCompaction() && c.pooledSummaryEnabled(req) {
-			req.stage1 = false
-			if req.lead == nil {
-				req.rotate = true
-			}
-		}
-		if req.stage1 && !req.nativeReconcile && c.proc != nil && !pinnedAccountSwitch {
-			if err := c.sendStandalonePrompt(false, func() error { return c.proc.Send(stage1CompactionPrompt()) }); err != nil {
-				if checkout, ok := releasedInput(err); ok {
-					req.err = err
-					c.dropReleasedInput("compaction stage 1", checkout)
-					c.releaseHeld()
-					return false
-				}
-				if c.suppressAutoNativeDispatchOnStage1SendError(req, pendingAccountSwitch, pinnedAccountSwitch) {
-					req.err = err
-					c.setStatus(func() { c.lastErr = "compaction stage 1: " + err.Error() })
-					c.releaseHeld()
-					return false
-				}
-				// Stage 1 steer failed to dispatch; fall through to Stage 2 compaction.
-				req.stage1 = false
-			} else {
-				c.compactStage1Active = true
-				c.compactStage1Resume = req.resume
-				c.compactStage1Internal = req.internal
-				c.compactStage1Auto = req.auto
-				c.compactStage1UsageLimited = false
-				c.compactInternalTurn = true
-				c.beginTurn(false)
-				return true
-			}
-		}
 		if pendingAccountSwitch || pinnedAccountSwitch {
 			if !c.rec.Lead && !req.resume && !pinnedAccountSwitch {
 				// Worker finished natural turn-end compaction with resume=false:
@@ -1283,8 +1229,7 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 		}
 		return
 	}
-	deferredFallback := c.shouldDispatchDeferredNativeFallback()
-	if c.compactHardIssued && !deferredFallback {
+	if c.compactHardIssued {
 		return
 	}
 	if why := c.compactionBudgetError(); why != "" {
@@ -1317,22 +1262,11 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 	if c.compactHardForce {
 		triggerPath = "stage2_hard_cap"
 	}
-	// A legacy companion-body session has no ws/compact tool: the daemon
-	// rotates it from the ring dialog without a Stage 1 prose round trip.
-	// companion-work (Brain) is a Full Lead and uses standard Lead compaction.
-	var req *compactRequest
-	if c.gatesAutoNativeFallback() {
-		req = c.stageLeadAutoHardCompaction(resume, internal, deferredFallback, triggerPath)
-		if req == nil {
-			return
-		}
-	} else {
-		companion := c.rec.CompanionRole == companionRoleBody
-		req = &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, stage1: c.wsManagedLeadCompaction() && !c.compactHardForce && !companion, triggerPath: triggerPath}
-		if c.wsManagedWorkerCompaction() || (c.compactHardForce || companion) && c.wsManagedLeadCompaction() {
-			// No Stage 1 prose round trip for a worker: rotate from the ring dialog.
-			req.rotate = true
-		}
+	// ws-managed leads and workers rotate from the ring dialog through a
+	// separate summarizer; native mode dispatches the harness's own command.
+	req := &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, triggerPath: triggerPath}
+	if c.wsManagedCompaction() {
+		req.rotate = true
 	}
 	c.compactPending = req
 	c.publishCompaction(false)
@@ -1364,7 +1298,6 @@ func (c *conv) compactionBudgetError() string {
 // resets compactTurnRotations, which spans rotations within a logical turn.
 func (c *conv) resetHardOverflow() {
 	c.resetZeroToolHardSteer()
-	c.clearNativeFallbackState()
 	c.compactHardIssued, c.compactHardSteered, c.compactHardHandled, c.compactHardAtStart = false, false, false, false
 	c.compactHardBoundaries, c.compactNoShrink = 0, 0
 	c.compactHardStepPending = false
@@ -1374,7 +1307,7 @@ func (c *conv) resetHardOverflow() {
 }
 
 // escalateHardOverflow is Stage 2 of hard-cap enforcement. At a tool boundary
-// (never mid-tool, never during compaction) a turn that ignored the Stage 1
+// (never mid-tool, never during compaction) a turn that ignored the hard-cap
 // steer, or that reached 120% of hard, is interrupted so endTurn can compact
 // and resume it. A worker whose harness takes no compaction steer escalates
 // on the 120% ceiling alone, leaving the harness's own auto-compaction room.
@@ -1395,8 +1328,6 @@ func (c *conv) escalateHardOverflow() {
 	switch {
 	case pendingFallbackRotate:
 		trigger = true
-	case c.gatesAutoNativeFallback():
-		trigger = c.escalateLeadOverflowHard(over)
 	case c.compactHardSteered:
 		if c.compactHardStepPending {
 			c.compactHardStepPending = false
@@ -1410,16 +1341,6 @@ func (c *conv) escalateHardOverflow() {
 		return
 	}
 	c.executeHardOverflowEscalation(pendingFallbackRotate)
-}
-
-func stage1CompactionPrompt() string {
-	var fields []string
-	for _, f := range wscompact.ProseFields() {
-		fields = append(fields, f.Key)
-	}
-	return "Compaction is requested. Call ws/compact directly with summary using any of the seven string fields (" +
-		strings.Join(fields, ", ") +
-		"; omit or pass null to preserve a field's prior carried value, pass \"\" to explicitly clear it, or provide updated text), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. Write the summary in English regardless of the transcript language. End your turn after calling ws/compact."
 }
 
 // rotateExternalSession executes ws-managed compaction for an external hosted
@@ -1811,12 +1732,10 @@ func (c *conv) compactionStateInstruction() string {
 // the idle boundary (a mid-turn ws/compact, or one restored after a restart):
 // nothing is dispatched or rotating yet, so the open turn is what delays it.
 // Hard-cap enforcement must keep working for such a turn; otherwise a long
-// tool loop that never ends its turn outgrows the cap unchecked. Stage 1
-// internal requests and an active Stage 1 prose turn dispatch themselves and
-// are excluded.
+// tool loop that never ends its turn outgrows the cap unchecked.
 func (c *conv) compactQueuedForIdle() bool {
 	req := c.compactPending
-	return req != nil && !req.stage1 && !c.compacting && !c.compactCommand && !c.compactStage1Active
+	return req != nil && !c.compacting && !c.compactCommand
 }
 
 // compactionSteerer is an optional narrow interface implemented by a steerer
@@ -2221,7 +2140,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.turnDaemonInternal = true
 		}
 		c.onIdleCompactionStart()
-		c.clearNativeFallbackState()
 		c.stopIdle()
 		if !c.compacting {
 			c.compactHardAtStart = c.aboveCompactHard() || c.compactHardSteered
@@ -2241,7 +2159,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
 		}
 	case wslive.CompactEnd:
-		c.clearNativeFallbackState()
 		// Duplicate ends carry neither a second note nor another continue turn.
 		if !c.compacting {
 			return
@@ -2261,15 +2178,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		} else if c.compactPending != nil && c.compactPending.crossing && !c.compactPending.promptRefresh {
 			// Native compaction already handled the queued request's crossing.
 			c.compactPending = nil
-		}
-		if c.compactStage1Active {
-			// The harness supplied the cut while Stage 1 was running. The
-			// terminal event still settles the internal prompt.
-			if c.compactPending == nil {
-				c.compactResume = c.compactStage1Resume
-				c.compactResumeInternal = c.compactStage1Resume && c.compactStage1Internal
-			}
-			c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 		}
 		// A compaction that began at or above hard counts as no-shrink until a
 		// later sample drops below hard (disarmCompactionLatches resets it).
