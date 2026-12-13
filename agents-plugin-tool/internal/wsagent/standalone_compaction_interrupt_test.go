@@ -22,6 +22,8 @@ func TestStandaloneCompactionCancellation(t *testing.T) {
 					c.compactResume = true
 					c.compactResumeInternal = true
 					c.compactTurnRotations = 2
+					c.compactUsageFresh = true
+					c.compactTokens = 1e9
 					c.publishCompaction(false)
 				})
 				if st := h.state(id); !st.Compacting || AgentStatus(st) != AgentRunning {
@@ -45,6 +47,9 @@ func TestStandaloneCompactionCancellation(t *testing.T) {
 				c.do(func() {
 					if c.proc != nil || c.turn || c.compacting || c.compactCommand || c.compactResume || c.compactResumeInternal || c.compactPending != nil || c.cmpActive {
 						t.Errorf("standalone compaction or continuation survived cancellation")
+					}
+					if c.compactUsageFresh || c.aboveCompactHard() || c.compactIdle() {
+						t.Error("cancelled compaction can restage at idle")
 					}
 					if c.compactTurnRotations != 2 {
 						t.Errorf("cancellation reset rotation budget: %d", c.compactTurnRotations)
