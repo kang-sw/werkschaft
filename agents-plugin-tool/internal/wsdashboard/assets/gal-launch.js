@@ -5,11 +5,12 @@
   var localManager = null, localUsers = 0, slotSequence = 0;
   var GA = ["inert", "hidden", "data-away", "data-session-hold"];
   function attachSc(host, wrap, t, o, onEnd, runAction) {
-    var on = false, dead = false, mo, io, ro, gal, watching = false, see = true, queued = null, lastSnapshot = "";
+    var on = false, dead = false, mo, io, ro, gal, watching = false, see = true, awake = false, clips = null, hostWidth = null, barWidth = null, chipDirty = true, pendingActivate = false, lastSnapshot = "", lastState = null;
     var manager, remote, C = "gl-scenery-", slotId = host.id || (o.idPrefix === "conv-launch" ? "conv-plus" : o.idPrefix || "board-gallery");
     // Callers may attach more than one anonymous launcher in a standalone document.
     if (!host.id && !o.idPrefix && localUsers) slotId += "-" + (++slotSequence);
     localUsers++;
+    var scheduler = W && W.wsLayoutScheduler, owner = {name:"gal-launch", slot:slotId};
     var bar = mk("div", C+"bar"), tog = mkBtn(C+"pill "+C+"toggle"), rsd = mkBtn(C+"pill "+C+"reseed", t("js.pins.launch.scenery.reseed"));
     rsd.hidden = true; bar.appendChild(tog); bar.appendChild(rsd); wrap.appendChild(bar);
     var root = () => doc.documentElement, has = (e,a) => !!(e && e.hasAttribute && e.hasAttribute(a));
@@ -24,38 +25,40 @@
     function visible() {
       var style = host.style, off = style && (style.getPropertyValue ? style.getPropertyValue("--gal-off") : style["--gal-off"]);
       var board = gal || (host.closest && host.closest("#bgal"));
-      return !!(!doc.hidden && !has(root(),"data-animation-paused") && has(host,"data-active") && !host.inert && !has(host,"inert") &&
+      return !!(!doc.hidden && !has(root(),"data-animation-paused") && has(host,"data-active") && !host.hidden && !has(host,"hidden") && !host.inert && !has(host,"inert") &&
         (!off || /^\s*(0|0px|0%)\s*$/.test(off)) && !(board && (board.inert || GA.some(a => has(board,a)))) && see);
     }
     function geometry() {
       var r = host.getBoundingClientRect ? host.getBoundingClientRect() : {left:0, top:0, width:host.clientWidth || 1, height:host.clientHeight || 1};
       var rect = {left:r.left, top:r.top, width:r.width, height:r.height};
       var l = Math.max(0,r.left), top = Math.max(0,r.top), right = Math.min(W.innerWidth || r.left+r.width, r.left+r.width), bottom = Math.min(W.innerHeight || r.top+r.height, r.top+r.height);
-      for (var el = host.parentElement; el && W.getComputedStyle; el = el.parentElement) {
-        var cs = W.getComputedStyle(el), x = /auto|scroll|hidden|clip/.test(cs.overflowX), y = /auto|scroll|hidden|clip/.test(cs.overflowY);
-        if (!x && !y) continue;
-        var b = el.getBoundingClientRect();
+      if (!clips) {
+        clips = [];
+        for (var el = host.parentElement; el && W.getComputedStyle; el = el.parentElement) {
+          var cs = W.getComputedStyle(el), x = /auto|scroll|hidden|clip/.test(cs.overflowX), y = /auto|scroll|hidden|clip/.test(cs.overflowY);
+          if (x || y) clips.push({el:el, x:x, y:y});
+        }
+      }
+      for (var i = 0; i < clips.length; i++) {
+        var c = clips[i], x = c.x, y = c.y, b = c.el.getBoundingClientRect();
         if (x) { l = Math.max(l,b.left); right = Math.min(right,b.right); }
         if (y) { top = Math.max(top,b.top); bottom = Math.min(bottom,b.bottom); }
       }
       return {rect:rect, clip:{left:l, top:top, width:Math.max(0,right-l), height:Math.max(0,bottom-top)}};
     }
     function receive(s) {
-      if (dead) return;
-      var owner = remote && s.portalOwner === slotId && on;
-      if (owner) host.setAttribute("data-scenery-portal","1"); else host.removeAttribute("data-scenery-portal");
-      ["seed","archetype"].forEach(function (k) { if (s[k] != null) host.setAttribute("data-scenery-"+k, s[k]); });
-      if (on && (s.contextLost || s.yielded || !s.ready)) host.setAttribute("data-scenery-paused","");
-      else if (on && visible()) host.removeAttribute("data-scenery-paused");
-      if (s.state === "fallback") set(false, false);
-    }
-    function fitChip() {
-      if (!on || dead) { host.removeAttribute("data-chip-above"); return; }
-      var w = host.clientWidth, bw = bar.offsetWidth;
-      if (w && bw) {
-        if (w < 1200 || (w-Math.min(w-32,720))/2 < bw+28) host.setAttribute("data-chip-above","");
-        else host.removeAttribute("data-chip-above");
+      if (dead || !scheduler) return;
+      function applyReceived() {
+        if (dead) return;
+        var portal = remote && s.portalOwner === slotId && on;
+        if (portal) host.setAttribute("data-scenery-portal","1"); else host.removeAttribute("data-scenery-portal");
+        ["seed","archetype"].forEach(function (k) { if (s[k] != null) host.setAttribute("data-scenery-"+k, s[k]); });
+        if (on && (s.contextLost || s.yielded || !s.ready || !awake)) host.setAttribute("data-scenery-paused","");
+        else host.removeAttribute("data-scenery-paused");
+        if (s.state === "fallback") set(false, false);
       }
+      if (scheduler.phase() === "write") applyReceived();
+      else scheduler.writePhase(applyReceived, {owner:owner, key:"receive"});
     }
     var weather = win("WsGalLaunchWeather"), weatherBridge = weather && weather.attach({host:host, bar:bar, t:t});
     function ensureManager() {
@@ -79,22 +82,13 @@
       if (remote) remote.send("weather", {weather:payload});
       else if (manager) manager.setWeatherState(payload,slotId,"");
     }};
-    function sync(activate) {
+    function apply(state, activate, chipAbove) {
       if (dead) return;
-      var v = visible();
-      if (on) {
-        if (v) host.removeAttribute("data-scenery-paused"); else host.setAttribute("data-scenery-paused","");
-      }
-      if (on) ensureManager();
+      if (on && !state.visible) host.setAttribute("data-scenery-paused",""); else host.removeAttribute("data-scenery-paused");
+      if (chipAbove) host.setAttribute("data-chip-above",""); else host.removeAttribute("data-chip-above");
+      lastState = state;
+      var key = JSON.stringify(state);
       if (manager || remote) {
-        var g = geometry(), dock = wrap.querySelector && wrap.querySelector(".gl-dock"), drop = wrap.querySelector && wrap.querySelector(".gl-drop");
-        var web = wrap.querySelector && wrap.querySelector(".gl-form:not(.gl-files-form) .gl-in"), files = wrap.querySelector && wrap.querySelector(".gl-files-form .gl-in");
-        var state = {slotId:slotId, rid:remote ? root().getAttribute("data-rid") || "" : "", on:on, visible:v && g.clip.width > 0 && g.clip.height > 0,
-          rect:g.rect, clip:g.clip, theme:root().getAttribute("data-theme") || "dark",
-          dragging:has(root(),"data-bdrag"), dropOver:!!(host.classList && host.classList.contains("drop")),
-          chipAbove:has(host,"data-chip-above"), launch:has(host,"data-launch"), dockHtml:dock && dock.outerHTML || "",
-          barHtml:bar.outerHTML || "", dropHtml:drop && drop.outerHTML || "", webValue:web && web.value || "", filesValue:files && files.value || ""};
-        var key = JSON.stringify(state);
         if (activate || key !== lastSnapshot) {
           lastSnapshot = key; state.activate = activate === true;
           if (remote) remote.send("presentation", state);
@@ -102,30 +96,80 @@
             options:{url:root().getAttribute("data-gallery-scenery-module") || "", loadScenery:o.loadScenery, t:t}});
         }
       }
-      if (weatherBridge) weatherBridge.sync(on && v, weatherHandle);
+      if (weatherBridge) weatherBridge.sync(on && state.visible, weatherHandle);
     }
+    function measure() {
+      if (dead || !awake) return;
+      var g = geometry(), dock = wrap.querySelector && wrap.querySelector(".gl-dock"), drop = wrap.querySelector && wrap.querySelector(".gl-drop");
+      var web = wrap.querySelector && wrap.querySelector(".gl-form:not(.gl-files-form) .gl-in"), files = wrap.querySelector && wrap.querySelector(".gl-files-form .gl-in");
+      var state = {slotId:slotId, rid:remote ? root().getAttribute("data-rid") || "" : "", on:on, visible: g.clip.width > 0 && g.clip.height > 0,
+          rect:g.rect, clip:g.clip, theme:root().getAttribute("data-theme") || "dark",
+          dragging:has(root(),"data-bdrag"), dropOver:!!(host.classList && host.classList.contains("drop")),
+          chipAbove:has(host,"data-chip-above"), launch:has(host,"data-launch"), dockHtml:dock && dock.outerHTML || "",
+          barHtml:bar.outerHTML || "", dropHtml:drop && drop.outerHTML || "", webValue:web && web.value || "", filesValue:files && files.value || ""};
+      var above = has(host,"data-chip-above");
+      if (chipDirty) {
+        var w = hostWidth == null ? host.clientWidth : hostWidth, bw = barWidth == null ? bar.offsetWidth : barWidth;
+        if (w && bw) above = w < 1200 || (w-Math.min(w-32,720))/2 < bw+28;
+        chipDirty = false;
+      }
+      state.chipAbove = above;
+      var activate = pendingActivate; pendingActivate = false;
+      scheduler.writePhase(function () {apply(state, activate, above);}, {owner:owner, key:"presentation"});
+    }
+    // Scroll is an intent-only adapter. Lifecycle observers maintain awake so
+    // inactive scrolling performs no DOM queries and acquires no frame.
     function schedule() {
-      if (dead || queued !== null) return;
-      if (W && W.requestAnimationFrame) queued = W.requestAnimationFrame(function () { queued = null; sync(); });
-      else sync();
+      if (dead || !awake || !scheduler) return;
+      scheduler.readPhase(measure, {owner:owner, key:"geometry"});
     }
+    function sync(activate) {
+      if (dead || !scheduler) return;
+      awake = on && visible() && host.isConnected !== false;
+      pendingActivate = pendingActivate || activate === true;
+      if (awake) { schedule(); return; }
+      scheduler.cancelOwner(owner);
+      scheduler.writePhase(function () {
+        apply(Object.assign({}, lastState, {slotId:slotId, rid:lastState ? lastState.rid : "", on:on, visible:false}), false, false);
+      }, {owner:owner, key:"presentation"});
+    }
+    function invalidate() { clips = null; chipDirty = true; bindMutationTargets(); sync(); }
     function activate() { sync(true); }
     function transition(e) {
       if (e.propertyName === "transform" && (e.target === host || e.target.contains && e.target.contains(host))) schedule();
     }
     function pointer(e) {
-      if (!on || !host.getBoundingClientRect) return;
-      var r = host.getBoundingClientRect(), p = {nx:Math.max(-1,Math.min(1,(e.clientX-r.left)/r.width*2-1)), ny:Math.max(-1,Math.min(1,1-(e.clientY-r.top)/r.height*2))};
-      if (remote) remote.send("pointer",p); else if (manager) manager.setPointer(p.nx,p.ny);
+      if (!awake || !scheduler || !host.getBoundingClientRect) return;
+      var cx = e.clientX, cy = e.clientY;
+      scheduler.readPhase(function () {
+        var r = host.getBoundingClientRect(), p = {nx:Math.max(-1,Math.min(1,(cx-r.left)/r.width*2-1)), ny:Math.max(-1,Math.min(1,1-(cy-r.top)/r.height*2))};
+        scheduler.writePhase(function () {
+          if (remote) remote.send("pointer",p); else if (manager) manager.setPointer(p.nx,p.ny);
+        }, {owner:owner, key:"pointer"});
+      }, {owner:owner, key:"pointer"});
     }
     function leave() { if (remote) remote.send("pointer",{nx:null,ny:null}); else if (manager) manager.setPointer(null,null); }
-    function observe(el, attrs) { if (mo && el) mo.observe(el,{attributes:true, attributeFilter:attrs}); }
+    function observe(el, attrs) { if (mo && el) mo.observe(el,{attributes:true, attributeFilter:attrs, childList:true}); }
+    function bindMutationTargets() {
+      if (!mo) return;
+      mo.disconnect();
+      for (var ancestor = host.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        observe(ancestor,["style","class","hidden","inert","data-layout"]);
+      }
+      observe(host,["data-active","hidden","inert","style","class"]);
+      observe(root(),["style","class","hidden","inert","data-layout","data-animation-paused","data-bdrag","data-theme","data-rid"]);
+      observe(gal = host.closest && host.closest("#bgal"),GA.concat(["style","class","data-layout"]));
+      // Rebind after mount/reparent changes so the new clipping ancestors also
+      // invalidate the cache; steady scroll never traverses this chain.
+      mo.observe(wrap,{subtree:true,childList:true,attributes:true,characterData:true,
+        attributeFilter:["hidden","disabled","data-busy","aria-expanded","aria-checked","data-target","data-launch","data-session-only","title"]});
+    }
     function watch(value) {
       if (watching === value) return; watching = value;
       var method = value ? "addEventListener" : "removeEventListener";
       function event(el,name,fn,capture) { if (el && el[method]) el[method](name,fn,capture); }
-      event(doc,"ws-page-visibility",schedule); event(doc,"visibilitychange",schedule); event(W,"pagehide",onEnd);
-      event(W,"resize",schedule); event(doc,"scroll",schedule,true);
+      event(doc,"ws-page-visibility",sync); event(doc,"visibilitychange",sync); event(W,"pagehide",onEnd);
+      event(W,"resize",invalidate); event(doc,"scroll",schedule,true);
       // A page transform changes its viewport position without resizing it.
       // Publish final geometry once the destination transition settles.
       event(doc,"transitionend",transition,true); event(doc,"transitioncancel",transition,true);
@@ -137,16 +181,22 @@
         mo = io = ro = gal = null; return;
       }
       if (W.MutationObserver) {
-        mo = new W.MutationObserver(schedule);
-        observe(host,["data-active","inert","style","class"]); observe(root(),["data-animation-paused","data-bdrag","data-theme","data-rid"]);
-        observe(gal = host.closest && host.closest("#bgal"),GA);
-        // Busy/form/weather hint updates are mirrored after their existing controllers settle.
-        mo.observe(wrap,{subtree:true,childList:true,attributes:true,characterData:true,
-          attributeFilter:["hidden","disabled","data-busy","aria-expanded","aria-checked","data-target","data-launch","data-session-only","title"]});
+        mo = new W.MutationObserver(invalidate);
+        bindMutationTargets();
       }
-      if (W.ResizeObserver) { ro = new W.ResizeObserver(function () {fitChip(); schedule();}); ro.observe(host); ro.observe(bar); }
+      if (W.ResizeObserver) {
+        ro = new W.ResizeObserver(function (entries) {
+          (entries || []).forEach(function (entry) {
+            var box = entry.borderBoxSize, size = box && (box[0] || box);
+            if (entry.target === host) hostWidth = size ? size.inlineSize : null;
+            if (entry.target === bar) barWidth = size ? size.inlineSize : null;
+          });
+          invalidate();
+        });
+        ro.observe(host); ro.observe(bar);
+      }
       if (W.IntersectionObserver) { see = false; io = new W.IntersectionObserver(function (es) {
-        var e = es.find(x => x.target === host); if (e) see = !!e.isIntersecting; schedule();
+        var e = es.find(x => x.target === host); if (e) see = !!e.isIntersecting; sync();
       }); io.observe(host); }
     }
     var nativeDrag = false;
@@ -155,7 +205,7 @@
     function set(value, save) {
       if (dead) return;
       on = !!value; if (save) preference(on); ui();
-      if (on) {host.setAttribute("data-scenery",""); ensureManager(); watch(true); fitChip();}
+      if (on) {host.setAttribute("data-scenery",""); ensureManager(); watch(true); clips = null; chipDirty = true;}
       else {host.removeAttribute("data-scenery"); host.removeAttribute("data-scenery-portal"); host.removeAttribute("data-scenery-paused"); host.removeAttribute("data-chip-above");}
       sync(save && on);
       if (!on) watch(false);
@@ -165,7 +215,7 @@
     return {init:function () {if (preference(null)) set(true,false);}, sync:sync,
       drop:function () {
         if (dead) return; dead = true; watch(false);
-        if (queued !== null && W.cancelAnimationFrame) W.cancelAnimationFrame(queued); queued = null;
+        if (scheduler) scheduler.cancelOwner(owner); clips = null; awake = false;
         if (remote) remote.drop();
         if (manager) manager.unregister("",slotId);
         localUsers--; if (!localUsers && localManager) {localManager.dispose(); localManager = null;}

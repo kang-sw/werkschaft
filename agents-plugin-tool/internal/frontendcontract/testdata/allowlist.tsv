@@ -114,7 +114,6 @@ raf	internal/wsdashboard/assets/dashboard.js	restoreScroll	debt	Existing frame a
 raf	internal/wsdashboard/assets/dashboard.js	scrollState	debt	Existing frame acquisition in scrollState	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/files-dom.js	inlinePreview.schedule	debt	Existing frame acquisition in inlinePreview.schedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/files.js	create.reconcileMarks	debt	Existing frame acquisition in create.reconcileMarks	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/gal-launch.js	attachSc.schedule	debt	Existing frame acquisition in attachSc.schedule	migrated by this ticket (hotspot 1)
 raf	internal/wsdashboard/assets/md-editor.js	attach.schedule	debt	Existing frame acquisition in attach.schedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/overview.js	mountState	debt	Existing frame acquisition in mountState	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/preview-region.js	regionBind.schedule	debt	Existing frame acquisition in regionBind.schedule	migrate this component to the document scheduler in follow-up work
