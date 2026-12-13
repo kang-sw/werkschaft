@@ -1,8 +1,6 @@
 package execjob
 
 import (
-	"bytes"
-	"fmt"
 	"github.com/kang-sw/devenv/internal/textreader"
 	"unicode/utf8"
 )
@@ -236,58 +234,3 @@ func (j *JobOutput) ReadSegments(offset, limit int64, holdPartial bool) SegmentR
 	return out
 }
 func (j *JobOutput) Retained(s Stream) Slice { return j.Tail(s, int(j.rings.opts.RetainedBytes)) }
-func (j *JobOutput) TailLines(s Stream, lines int) string {
-	if !s.valid() {
-		return ""
-	}
-	p := j.plan(s, 0, true)
-	parts := make([][]byte, 0, len(p.run.parts))
-	size := 0
-	for _, part := range p.run.parts {
-		parts = append(parts, part.data)
-		size += len(part.data)
-	}
-	out, _ := textreader.TailReader(&partsReader{parts: parts}, lines, size+1)
-	return out
-}
-func (j *JobOutput) Grep(s Stream, pattern string, before, after, maxMatches int, regex bool) (textreader.GrepResult, error) {
-	if !s.valid() {
-		return textreader.GrepResult{}, fmt.Errorf("invalid stream %q", s.String())
-	}
-	if maxMatches <= 0 {
-		maxMatches = textreader.DefaultMaxMatches
-	}
-	if maxMatches > textreader.MaxMatchesLimit {
-		maxMatches = textreader.MaxMatchesLimit
-	}
-	// Advance run by run so only one run's payload is materialized at once.
-	var out textreader.GrepResult
-	cursor := int64(-1)
-	for {
-		p := j.plan(s, cursor, false)
-		data := p.run.copy(p.start, p.run.end)
-		lines, err := textreader.ReadLines(bytes.NewReader(data), len(data)+1)
-		if err != nil {
-			return out, err
-		}
-		res, err := textreader.GrepLines("", lines, int(p.run.lines)+1, pattern, before, after, maxMatches-len(out.Matches), regex)
-		if err != nil {
-			return out, err
-		}
-		for _, m := range res.Matches {
-			if maxMatches > 0 && len(out.Matches) >= maxMatches {
-				out.Truncated = true
-				return out, nil
-			}
-			out.Matches = append(out.Matches, m)
-		}
-		if res.Truncated {
-			out.Truncated = true
-			return out, nil
-		}
-		if p.run.end >= p.written || p.run.end <= cursor {
-			return out, nil
-		}
-		cursor = p.run.end
-	}
-}

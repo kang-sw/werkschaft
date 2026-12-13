@@ -86,7 +86,11 @@ func TestOutputRingsWindowLoads(t *testing.T) {
 			})
 			r.mu.Unlock()
 			if search {
-				if loads != 256 || resident != 0 {
+				wantLoads := int64(256)
+				if operation == "lines" {
+					wantLoads = 1
+				} // backward suffix scan
+				if loads != wantLoads || resident != 0 {
 					t.Fatalf("search loads=%d resident=%d", loads, resident)
 				}
 			} else if loads < 1 || loads > 2 || resident != int(loads) {
