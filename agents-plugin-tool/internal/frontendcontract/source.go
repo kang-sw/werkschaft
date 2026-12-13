@@ -54,7 +54,7 @@ type mappedPart struct {
 }
 
 // Parse strips TypeScript, parses the assembled Unit with goja, and falls back
-// to whole-unit ES2015 CommonJS lowering when goja rejects ESM or newer syntax.
+// to whole-unit ES2020 CommonJS lowering when goja rejects ESM or newer syntax.
 func Parse(unit Unit) (*Parsed, error) {
 	prepared, mapped, err := prepare(unit)
 	if err != nil {
