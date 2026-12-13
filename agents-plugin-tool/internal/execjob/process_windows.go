@@ -76,14 +76,19 @@ func processAlive(pid int) bool {
 // the host (0xEF CRITICAL_PROCESS_DIED, observed from a codex probe KillTree).
 // processTree therefore admits only processes whose CreationTime is not older
 // than their parent's and the root's, and terminateProcess re-verifies that
-// CreationTime on the handle it terminates through.
+// CreationTime on the handle it terminates through. CreationTime is wall-clock
+// time, so a backward clock step can make boot-time processes look newer than
+// the root; as a clock-independent backstop, a critical process
+// (IsProcessCritical) is never admitted, walked through or terminated.
 func cancelProcess(pid int) error {
-	return cancelTree(liveTreeOps(), pid)
+	return cancelTree(liveTreeOps(), pid, 0)
 }
 
 // reservedMaxPID is the largest PID that never names a killable process: 0 is
 // System Idle and 4 is System; negative PIDs are invalid.
 const reservedMaxPID = 4
+
+var errCriticalProcess = errors.New("refusing to terminate a critical system process")
 
 type procInfo struct{ pid, ppid int }
 
@@ -95,30 +100,34 @@ type treeProc struct {
 }
 
 // treeOps is the operating-system seam processTree and cancelTree use; tests
-// substitute a fake process table.
+// substitute a fake process table. query reports a process's CreationTime and
+// whether it is critical, both read through one handle.
 type treeOps struct {
-	self         int
-	snapshot     func() ([]procInfo, error)
-	creationTime func(pid int) (uint64, error)
-	terminate    func(pid int, created uint64) error
+	self      int
+	snapshot  func() ([]procInfo, error)
+	query     func(pid int) (created uint64, critical bool, err error)
+	terminate func(pid int, created uint64) error
 }
 
 func liveTreeOps() treeOps {
 	return treeOps{
-		self:         os.Getpid(),
-		snapshot:     snapshotProcesses,
-		creationTime: processCreationTime,
-		terminate:    terminateProcess,
+		self:      os.Getpid(),
+		snapshot:  snapshotProcesses,
+		query:     queryProcess,
+		terminate: terminateProcess,
 	}
 }
 
 func (o treeOps) killable(pid int) bool { return pid > reservedMaxPID && pid != o.self }
 
-func cancelTree(ops treeOps, pid int) error {
+// cancelTree terminates the verified tree rooted at pid. A nonzero wantRoot
+// is the root CreationTime the caller already verified; a root with any other
+// CreationTime is a recycled PID and nothing is killed.
+func cancelTree(ops treeOps, pid int, wantRoot uint64) error {
 	if !ops.killable(pid) {
 		return nil
 	}
-	processes, listErr := processTreeWith(ops, pid)
+	processes, listErr := processTreeWith(ops, pid, wantRoot)
 	var first error
 	for _, p := range processes {
 		if err := ops.terminate(p.pid, p.created); err != nil && first == nil {
@@ -133,28 +142,35 @@ func cancelTree(ops treeOps, pid int) error {
 
 // processTree returns root followed by its verified descendants.
 func processTree(root int) ([]treeProc, error) {
-	return processTreeWith(liveTreeOps(), root)
+	return processTreeWith(liveTreeOps(), root, 0)
 }
 
 // processTreeWith returns root and its descendants in breadth-first snapshot
 // order, root first so the kill stops it spawning more children while every
 // captured descendant keeps its verified CreationTime for terminateProcess.
 //
-// The walk fails closed. A root that is reserved, this process, gone, or
-// unqueryable yields nothing. A child whose CreationTime cannot be read
-// (including ERROR_ACCESS_DENIED), or is older than its parent's or the root's,
-// is a stale PPID link to an unrelated process: it is skipped and its subtree is
-// not walked. A snapshot error still returns the verified root.
-func processTreeWith(ops treeOps, root int) ([]treeProc, error) {
+// The walk fails closed. A root that is reserved, this process, gone,
+// unqueryable, critical, or not created at a nonzero wantRoot yields nothing. A
+// child that cannot be queried (including ERROR_ACCESS_DENIED), is critical,
+// or is older than its parent or the root is a stale PPID link to an unrelated
+// process: it is skipped and its subtree is not walked. A snapshot error still
+// returns the verified root.
+func processTreeWith(ops treeOps, root int, wantRoot uint64) ([]treeProc, error) {
 	if !ops.killable(root) {
 		return nil, nil
 	}
-	rootCreated, err := ops.creationTime(root)
+	rootCreated, critical, err := ops.query(root)
 	if err != nil {
 		if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 			return nil, nil // already gone: nothing to kill
 		}
 		return nil, err
+	}
+	if wantRoot != 0 && rootCreated != wantRoot {
+		return nil, nil // the verified root is gone and its PID names another
+	}
+	if critical {
+		return nil, errCriticalProcess
 	}
 	res := []treeProc{{pid: root, created: rootCreated}}
 	all, listErr := ops.snapshot()
@@ -173,8 +189,8 @@ func processTreeWith(ops treeOps, root int) ([]treeProc, error) {
 			if !ops.killable(c) {
 				continue
 			}
-			created, err := ops.creationTime(c)
-			if err != nil || created < parent.created || created < rootCreated {
+			created, critical, err := ops.query(c)
+			if err != nil || critical || created < parent.created || created < rootCreated {
 				continue
 			}
 			res = append(res, treeProc{pid: c, created: created})
@@ -183,14 +199,23 @@ func processTreeWith(ops treeOps, root int) ([]treeProc, error) {
 	return res, listErr
 }
 
-// processCreationTime returns pid's CreationTime in FILETIME ticks.
-func processCreationTime(pid int) (uint64, error) {
+// queryProcess returns pid's CreationTime in FILETIME ticks and whether it is
+// critical, both read through one PROCESS_QUERY_LIMITED_INFORMATION handle.
+func queryProcess(pid int) (uint64, bool, error) {
 	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer windows.CloseHandle(handle)
-	return handleCreationTime(handle)
+	created, err := handleCreationTime(handle)
+	if err != nil {
+		return 0, false, err
+	}
+	critical, err := processIsCritical(handle)
+	if err != nil {
+		return 0, false, err
+	}
+	return created, critical, nil
 }
 
 func handleCreationTime(handle windows.Handle) (uint64, error) {
@@ -201,24 +226,52 @@ func handleCreationTime(handle windows.Handle) (uint64, error) {
 	return uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime), nil
 }
 
-// persistedProcessMatches reports whether pid still names the process a job
-// record stamped startedAt for. The record is stamped just before the process
-// starts, so its CreationTime must fall near startedAt; a PID recycled after
-// the job ended (or after a reboot) names a process created outside that
-// window. Unverifiable cases report false so a stale PID is never killed.
-func persistedProcessMatches(pid int, startedAt string) bool {
-	if pid <= reservedMaxPID || pid == os.Getpid() {
+var procIsProcessCritical = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessCritical")
+
+// processIsCritical reports whether the process behind handle is critical
+// (its termination bugchecks the host). handle needs
+// PROCESS_QUERY_LIMITED_INFORMATION. An unavailable API or a failed call is an
+// error so callers fail closed.
+func processIsCritical(handle windows.Handle) (bool, error) {
+	if err := procIsProcessCritical.Find(); err != nil {
+		return false, err
+	}
+	var critical int32 // Win32 BOOL
+	r1, _, e1 := procIsProcessCritical.Call(uintptr(handle), uintptr(unsafe.Pointer(&critical)))
+	if r1 == 0 {
+		if errno, ok := e1.(syscall.Errno); ok && errno != 0 {
+			return false, errno
+		}
+		return false, syscall.EINVAL
+	}
+	return critical != 0, nil
+}
+
+// cancelPersistedProcess cancels the tree of a job PID read from a persisted
+// record and reports whether it did. The record is stamped just before the
+// process starts, so its CreationTime must fall near startedAt; a PID recycled
+// after the job ended (or after a reboot) names a process created outside that
+// window. The verified CreationTime is passed to the tree walk, so a PID
+// recycled after this check is not killed either. Unverifiable cases report
+// false and kill nothing.
+func cancelPersistedProcess(pid int, startedAt string) bool {
+	return cancelPersistedWith(liveTreeOps(), pid, startedAt)
+}
+
+func cancelPersistedWith(ops treeOps, pid int, startedAt string) bool {
+	if !ops.killable(pid) {
 		return false
 	}
 	started, err := time.Parse(time.RFC3339Nano, startedAt)
 	if err != nil {
 		return false
 	}
-	created, err := processCreationTime(pid)
-	if err != nil {
+	created, critical, err := ops.query(pid)
+	if err != nil || critical || created == 0 || !creationNearStart(filetimeToTime(created), started) {
 		return false
 	}
-	return creationNearStart(filetimeToTime(created), started)
+	_ = cancelTree(ops, pid, created)
+	return true
 }
 
 const (
@@ -265,10 +318,10 @@ func snapshotProcesses() ([]procInfo, error) {
 }
 
 // terminateProcess terminates pid only if it is still the process whose
-// CreationTime was verified as created. The identity check and the termination
-// use the same handle, so a PID recycled after the tree walk is never killed.
-// Strictly PID-scoped; an already-exited process (invalid pid or recycled PID)
-// is not an error.
+// CreationTime was verified as created and it is not critical. The checks and
+// the termination use the same handle, so a PID recycled after the tree walk is
+// never killed. Strictly PID-scoped; an already-exited process (invalid pid or
+// recycled PID) is not an error.
 func terminateProcess(pid int, created uint64) error {
 	if pid <= reservedMaxPID || pid == os.Getpid() {
 		return nil
@@ -281,12 +334,30 @@ func terminateProcess(pid int, created uint64) error {
 		return err
 	}
 	defer windows.CloseHandle(handle)
-	current, err := handleCreationTime(handle)
+	return terminateChecked(created,
+		func() (uint64, error) { return handleCreationTime(handle) },
+		func() (bool, error) { return processIsCritical(handle) },
+		func() error { return windows.TerminateProcess(handle, 1) })
+}
+
+// terminateChecked is terminateProcess's decision on one open handle: kill only
+// when the handle's CreationTime equals created and the process is not
+// critical. A failed query refuses with its error; a CreationTime mismatch
+// means the verified process is gone and refuses without error.
+func terminateChecked(created uint64, current func() (uint64, error), isCritical func() (bool, error), kill func() error) error {
+	now, err := current()
 	if err != nil {
 		return err
 	}
-	if current != created {
+	if now != created {
 		return nil // the verified process is gone and its PID names another
 	}
-	return windows.TerminateProcess(handle, 1)
+	critical, err := isCritical()
+	if err != nil {
+		return err
+	}
+	if critical {
+		return errCriticalProcess
+	}
+	return kill()
 }
