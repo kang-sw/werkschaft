@@ -52,6 +52,28 @@ type CheckpointStatus struct {
 	LegacyThreshold     int    `json:"legacy_threshold"`
 	Nudge               bool   `json:"nudge"`
 	NudgeText           string `json:"nudge_text"`
+	// 2-cursor fields. Keep every field comparable (CheckpointStatus is
+	// compared with ==) and omitempty: a claim-free ledger keeps the legacy
+	// JSON shape. ClaimedHead is set only when it differs from Frontier.Head;
+	// the Claimed*Behind counts measure from it and are set only with it.
+	// Frontier and the *Behind counts above stay anchored to the effective
+	// frontier; require mode gates on them, nudge mode triggers on the claimed
+	// cursor (see TriggerCursor).
+	ClaimedHead          string `json:"claimed_head,omitempty"`
+	OpenClaimCount       int    `json:"open_claim_count,omitempty"`
+	PendingFixCount      int    `json:"pending_fix_count,omitempty"`
+	ClaimedMergesBehind  int    `json:"claimed_merges_behind,omitempty"`
+	ClaimedLinesBehind   int    `json:"claimed_lines_behind,omitempty"`
+	ClaimedCommitsBehind int    `json:"claimed_commits_behind,omitempty"`
+}
+
+// TriggerCursor is the base of the next immediate-sweep range: ClaimedHead
+// when claims extend past the frontier, else the frontier head.
+func (s CheckpointStatus) TriggerCursor() string {
+	if s.ClaimedHead != "" {
+		return s.ClaimedHead
+	}
+	return s.Frontier.Head
 }
 
 // CheckpointStatusWith computes CheckpointStatus for root, running git through
@@ -99,6 +121,15 @@ func CheckpointStatusAtCommit(ctx context.Context, runner wsgit.Runner, root, tr
 		return CheckpointStatus{State: CheckpointMissing, Mode: policy.Mode}
 	}
 	return CheckpointStatusAt(ctx, localRunner, root, entry, track, tip, policy)
+}
+
+// CheckpointStatusAtState evaluates a resolved 2-cursor ledger state against a
+// pinned tip: Frontier and the legacy *Behind counts measure from
+// state.EffectiveFrontier, the trigger counts from state.ClaimedHead.
+// state.Found must be true.
+func CheckpointStatusAtState(ctx context.Context, runner wsgit.Runner, root string, state LedgerState, track, tip string, policy CheckpointPolicy) CheckpointStatus {
+	// Spine placeholder: frontier-only evaluation until the cursor split lands.
+	return CheckpointStatusAt(ctx, runner, root, state.EffectiveFrontier, track, tip, policy)
 }
 
 // CheckpointStatusAt evaluates a known frontier against a pinned tip. Track is
