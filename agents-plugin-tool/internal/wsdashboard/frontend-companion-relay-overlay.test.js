@@ -120,14 +120,15 @@ function relayHarness({ framed = false, sessionId = "", hidden = false, compactO
   if (framed) win.frameElement = { getBoundingClientRect: () => ({ left: 100, top: 50 }) };
 
   const posts = [], compactPosts = [], timers = new Map(), microtasks = [], frames = new Map(), mutations = [], resizes = [];
-  const state = { rightCol: undefined, hidden, serializations: 0, collects: 0, reads: 0, phase: "idle", asks: [], noteText: "" };
-  if (sessionId) doc.querySelector = sel => sel.includes(".clive") ? { dataset: { phase: state.phase } } : null;
+  // scans counts the relay's document queries (q, boardQ, querySelector).
+  const state = { rightCol: undefined, hidden, serializations: 0, collects: 0, reads: 0, scans: 0, phase: "idle", asks: [], noteText: "" };
+  if (sessionId) doc.querySelector = sel => { state.scans++; return sel.includes(".clive") ? { dataset: { phase: state.phase } } : null; };
   let now = 10000, timerId = 0;
   const ctx = vm.createContext({
     window: win, doc, $: id => byId[id] || null,
     rid: sessionId, companionStreamReady: true, lead: {}, boardLatest: null, TL_ASK: "ask",
-    boardQ: () => state.asks.map(id => ({ getAttribute: k => k === "data-id" ? id : null, id: "item-" + id })),
-    q: () => [],
+    boardQ: () => { state.scans++; return state.asks.map(id => ({ getAttribute: k => k === "data-id" ? id : null, id: "item-" + id })); },
+    q: () => { state.scans++; return []; },
     region: () => null, hudReadData: () => ({ roots: [], completed: 0 }), entriesBox: () => null,
     pageHidden: () => state.hidden, showRegions() {},
     shPost(kind, payload) {
@@ -210,6 +211,7 @@ test("board observation resolves its transport input once in the scheduled scan"
   });
   assert.equal(builds, 0, "receiving a board does not resolve it eagerly");
   w.flush();
+  w.advanceBy(250);
   assert.equal(builds, 1);
   w.flush();
   assert.equal(builds, 1, "subsequent notification scans reuse the resolved input");
@@ -248,7 +250,7 @@ test("geometry changes coalesce to one read-phase snapshot without semantic resc
   h.relay.dispose();
 });
 
-test("hidden geometry lease is quiescent while semantic transitions arrive immediately; wake refreshes once", () => {
+test("hidden geometry lease is quiescent, input edges arrive immediately and DOM transitions are held; wake refreshes once", () => {
   const h = relayHarness({ sessionId: "session" });
   h.posts.length = 0;
   h.dispatch(h.page.board, "scroll");
@@ -265,17 +267,23 @@ test("hidden geometry lease is quiescent while semantic transitions arrive immed
   assert.equal(h.frames.size, 0);
   assert.equal(h.state.reads, 0);
 
-  h.state.phase = "permission";
-  h.mutations[0].fn();
-  assert.equal(h.posts.at(-1).events[0].kind, "ask.open", "hidden ask is delivered without a frame or timer");
-  h.state.phase = "replying";
-  h.mutations[0].fn();
-  assert.ok(h.posts.at(-1).events.some(e => e.kind === "session.replying"));
+  // O(1) input edges still post promptly while hidden.
   h.dispatch(h.doc, "ws-companion-voice", { detail: { active: true, stage: "recording", source: "browser", surface: "main-composer" } });
   assert.ok(h.posts.at(-1).events.some(e => e.kind === "user:voice_activity"));
   const text = new FakeNode("textarea", h.page.board);
   h.dispatch(text, "compositionstart");
   assert.ok(h.posts.at(-1).events.some(e => e.kind === "user:typing_activity"));
+
+  // DOM-derived transitions are held without scanning, timers or frames.
+  const held = h.posts.length;
+  h.state.scans = h.state.collects = 0;
+  h.state.phase = "permission";
+  for (let i = 0; i < 5; i++) h.mutations[0].fn();
+  assert.equal(h.posts.length, held, "hidden mutations post nothing");
+  assert.equal(h.state.scans, 0, "hidden mutations scan no DOM");
+  assert.equal(h.state.collects, 0);
+  assert.equal(h.timers.size, 0, "hidden mutations arm no timer");
+  assert.equal(h.frames.size, 0);
   const beforeWake = h.posts.flatMap(p => p.events).map(e => e.token);
   const count = h.posts.length;
   h.page.rightCol.box.width = 360;
@@ -285,8 +293,14 @@ test("hidden geometry lease is quiescent while semantic transitions arrive immed
   h.dispatch(h.doc, "ws-page-visibility");
   h.flush();
   assert.equal(h.state.reads, 1, "wake reads geometry once");
-  assert.equal(h.posts.length, count + 1, "wake posts exactly one changed snapshot");
-  assert.deepEqual(h.posts.flatMap(p => p.events).map(e => e.token), beforeWake, "no semantic edge is replayed or lost");
+  assert.ok(h.state.collects >= 1 && h.state.collects <= 2, "wake scans once per wake signal, not per held mutation");
+  const woke = h.posts.slice(count);
+  assert.equal(woke.filter(p => p.events.length).length, 1, "wake delivers the held transition once");
+  assert.ok(woke.some(p => p.events.some(e => e.kind === "ask.open")), "held ask is delivered on wake");
+  assert.equal(woke.at(-1).landmarks["right-col"].width, 360);
+  const tokens = h.posts.flatMap(p => p.events).map(e => e.token);
+  assert.deepEqual(tokens.slice(0, beforeWake.length), beforeWake, "no semantic edge is replayed or lost");
+  assert.equal(new Set(tokens).size, tokens.length, "no semantic edge is replayed");
   h.relay.dispose();
   assert.equal(h.frames.size, 0);
   assert.equal(h.win.wsActivityLease.snapshot().totals.leases, 0);
@@ -298,6 +312,9 @@ test("semantic transitions overtake pending scroll geometry", () => {
   h.dispatch(h.page.board, "scroll");
   h.state.phase = "tool";
   h.mutations[0].fn();
+  assert.equal(h.posts.length, 0, "a DOM-derived transition waits for the coalesced flush");
+  h.advanceBy(250);
+  assert.equal(h.frames.size, 1, "the scroll frame is still pending");
   assert.equal(h.posts.length, 1, "semantic update arrives before the frame is drained");
   assert.ok(h.posts[0].events.some(e => e.kind === "session.tool"));
   h.flush();
@@ -489,10 +506,11 @@ test("compact relay posts typing-active flip immediately, coalesces keystrokes w
   assert.equal(h.compactPosts.length, count, "no post fires after dispose");
 });
 
-test("streaming mutation batches coalesce to <= 1 trailing flush per 250ms both visible and hidden while asks post promptly", () => {
+test("streaming mutation batches coalesce to <= 1 trailing flush per 250ms while visible and do no work while hidden; wake delivers held asks", () => {
   const h = relayHarness({ sessionId: "session" });
   h.state.phase = "replying";
   h.mutations[0].fn();
+  h.advanceBy(250);
   assert.equal(h.posts.at(-1).activity, "replying");
   h.posts.length = 0;
   h.state.collects = 0;
@@ -518,7 +536,7 @@ test("streaming mutation batches coalesce to <= 1 trailing flush per 250ms both 
   assert.equal(h.state.collects, 1);
   assert.equal(h.state.serializations, 1);
 
-  // Hide document: hidden streaming remains bounded and never wakes geometry.
+  // Hide document: hidden streaming does no recurring work and never wakes geometry.
   h.state.hidden = h.doc.hidden = true;
   h.doc.visibilityState = "hidden";
   h.dispatch(h.doc, "visibilitychange");
@@ -531,24 +549,85 @@ test("streaming mutation batches coalesce to <= 1 trailing flush per 250ms both 
     h.state.noteText = "hidden-chunk-" + i;
     h.mutations[0].fn();
   }
-  h.advanceBy(249);
-  assert.equal(h.posts.length, 0);
+  // An ask opening while hidden is held for wake, not dropped.
+  h.state.asks = ["ask-urgent"];
+  h.mutations[0].fn();
+  h.advanceBy(1000);
+  assert.equal(h.posts.length, 0, "hidden streaming posts nothing");
   assert.equal(h.state.collects, 0);
   assert.equal(h.state.serializations, 0);
-  h.advanceBy(1);
-  assert.equal(h.posts.length, 1, "hidden streaming still delivers bounded trailing update");
-  assert.equal(h.state.collects, 1);
-  assert.equal(h.state.serializations, 1);
+  assert.equal(h.timers.size, 0);
   assert.equal(h.state.reads, 0);
   assert.equal(h.frames.size, 0);
 
-  // Ask open while hidden posts promptly (synchronously on edge).
-  h.state.asks = ["ask-urgent"];
-  h.mutations[0].fn();
-  assert.equal(h.posts.length, 2, "hidden ask open posts promptly without waiting 250ms");
-  assert.equal(h.posts.at(-1).events[0].kind, "ask.open");
-  assert.equal(h.posts.at(-1).openAskCount, 1);
+  h.state.hidden = h.doc.hidden = false;
+  h.doc.visibilityState = "visible";
+  h.dispatch(h.doc, "visibilitychange");
+  assert.equal(h.state.collects, 1, "wake flushes the held state once");
+  const askPost = h.posts.find(p => p.events.some(e => e.kind === "ask.open"));
+  assert.ok(askPost, "held ask is delivered on wake");
+  assert.equal(askPost.openAskCount, 1);
+  assert.equal(askPost.noteText, "hidden-chunk-19");
 
+  h.relay.dispose();
+});
+
+test("mutation and keystroke bursts scan the DOM only in the trailing flush, and not at all while hidden", () => {
+  const h = relayHarness({ sessionId: "session" });
+  h.state.phase = "replying";
+  h.mutations[0].fn();
+  h.advanceBy(250);
+  const composer = new FakeNode("textarea", h.page.board, { id: "ctext" });
+  composer.value = "a";
+  h.dispatch(composer, "input");
+  h.advanceBy(1000);
+  h.posts.length = 0;
+  h.state.collects = 0;
+  h.state.scans = 0;
+
+  // 50 streaming mutation batches, keystrokes and change events in one window.
+  for (let i = 0; i < 50; i++) {
+    h.state.noteText = "chunk-" + i;
+    h.mutations[0].fn();
+    composer.value += "x";
+    h.dispatch(composer, "input");
+    h.dispatch(h.doc, "change");
+  }
+  assert.equal(h.state.scans, 0, "the burst itself performs no DOM scan");
+  assert.equal(h.state.collects, 0);
+  assert.equal(h.timers.size >= 1, true, "one trailing flush is armed");
+  h.advanceBy(250);
+  assert.equal(h.state.collects, 1, "the burst is scanned once in the trailing flush");
+  const perFlush = h.state.scans;
+  assert.ok(perFlush > 0, "the counter observes collect()'s DOM queries");
+  assert.equal(h.posts.length, 1);
+  assert.equal(h.posts[0].noteText, "chunk-49");
+  // Let the typing cooldown settle so only mutations remain in the hidden phase.
+  h.advanceBy(5000);
+  assert.equal(h.timers.size, 0);
+
+  // Hidden: the same burst scans nothing and arms nothing.
+  h.state.hidden = h.doc.hidden = true;
+  h.doc.visibilityState = "hidden";
+  h.dispatch(h.doc, "visibilitychange");
+  h.state.scans = h.state.collects = 0;
+  h.posts.length = 0;
+  for (let i = 0; i < 50; i++) {
+    h.state.noteText = "hidden-" + i;
+    h.mutations[0].fn();
+    h.dispatch(h.doc, "change");
+  }
+  h.advanceBy(5000);
+  assert.equal(h.state.scans, 0, "hidden mutations perform 0 DOM scans");
+  assert.equal(h.state.collects, 0);
+  assert.equal(h.posts.length, 0);
+  assert.equal(h.timers.size, 0, "hidden mutations arm no timer");
+
+  h.state.hidden = h.doc.hidden = false;
+  h.doc.visibilityState = "visible";
+  h.dispatch(h.doc, "visibilitychange");
+  assert.equal(h.state.collects, 1, "wake flushes once");
+  assert.equal(h.posts.at(-1).noteText, "hidden-49");
   h.relay.dispose();
 });
 
