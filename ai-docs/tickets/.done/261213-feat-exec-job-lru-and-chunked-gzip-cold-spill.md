@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: c5ad74f731babbfd
 sage-review-design-reviewed: c5ad74f731babbfd
+completed: 2026-12-13
 ---
 
 # Exec Job Output 500 MiB Access-Based RAM LRU (1h Idle TTL) and 128 KiB Chunked Gzip Cold Spill
@@ -147,3 +148,38 @@ Implement the full decoupled hot-RAM / cold-WAL architecture across `agents-plug
   - **Restart resume & restored-row previews:** daemon restart mid-job with holder replay starting mid-chunk never overwrites a committed chunk, keeps `line_start` continuous, and keeps rolling point-delete working on pre-restart chunks; a restored terminal row saved again (e.g., notice delivery) keeps its stored preview BLOBs byte-identical (`(3778)`, `(3782)`).
   - **Head/tail search reachability:** a default `exec.tail` pattern search on a head+tail job emits a `continue:` hint at the head end that reaches the tail run, and cursorless legacy grep returns matches from both runs with exact absolute line numbers (`(3777)`).
   - **T0 compatibility round-trip:** new daemon writes `exec-jobs.db` + `exec-output.db` -> old-reader fixture reads `exec-jobs.db` v1 previews cleanly and deletes a row -> new daemon reopens, falls back cleanly when `exec-output.db` is missing/corrupt/newer, and orphan-GC reclaims the deleted job's chunks without resurrecting metadata.
+
+### Result (ec0ac32303) - 2026-12-13
+
+Landed in `3f6fcfa6e8..ec0ac32303` (`impl/develop/skies-wafer-jump`); all under `agents-plugin-tool/` unless noted.
+
+- **Cold store (`internal/execjob/output_cold.go`, `output_store.go`, `output_codec.go`):** spine with fixed 128 KiB combined-offset slots, 64-chunk pinned head and 192-chunk rolling tail, RAM/queue/disk budgets, and the `ColdOutputStore` interface. `exec-output.db` is a separate persistent SQLite WAL connection keyed by `PRIMARY KEY (job_id, start_byte)`, using a pooled gzip tagged-record codec and `auto_vacuum=INCREMENTAL`. Rolling chunks are evicted by point delete. Open states: newer schema degrades read-only and is left byte-identical, confirmed corruption is quarantined to `.corrupt` (sidecars included) and recreated, and busy or I/O errors degrade. Combined GC runs in order: orphans, 14-day TTL, least-recently-accessed terminal jobs, then running jobs' rolling chunks, keeping running pinned heads. It measures DB+WAL footprint after `wal_checkpoint(TRUNCATE)` and `incremental_vacuum`.
+- **RAM core (`hosted_ring_core.go`, `hosted_ring_runs.go`, `hosted_ring_plan.go`; `hosted_ring.go` split):** the rolling tail is a circular buffer (modular head/count, popped cells nilled). An intrusive doubly-linked LRU holds a 500 MiB cap with a 1h idle TTL on an injectable clock. Readers return one contiguous run with forward clamping out of the omitted middle and `Below`/`Evicted` semantics. Run planning reads metadata only and loads only the chunks a window intersects, outside `rings.mu`.
+- **Async spill (`output_spill.go`, `hosted_ring_cold.go`):** chunks are captured before the oversized-prefix discard. A 16 MiB bounded FIFO applies backpressure outside `Hosted.mu`/`OutputRings.mu`, and completion is generation-guarded. Restart resume restores committed-through offsets, rolling keys, and line counts, and trims replay below committed-through. A degraded store removes RAM-eviction exemptions.
+- **Streaming search (`hosted_ring_search.go`):** cache-bypass `Grep`/`Search`/`TailLines` decode one chunk at a time without LRU promotion. Lines are split into 1 MiB fragments, UTF-8 is carried across chunk and record boundaries, and context rings hold at most 20 lines.
+- **Hosted lifecycle (`hosted.go`, `hosted_cold.go`, `hosted_store.go`, `hosted_durable.go`, `hosted_launch.go`, `hosted_lock*.go`, `hosted_ops.go`; `cmd/ws-mcp/exec_hosted.go`):** startup loads metadata only, and orphan GC completes before any job is admitted. Restored terminal rows save through `PutMeta`, a metadata-only `UPDATE` that leaves the preview columns untouched (`exec-jobs.db` stays at schema v1 and the `Put` upsert is unchanged). `Flush` runs before terminal saves and before the durable holder Ack. Close drains the rings, then closes the cold store, then the metadata store.
+- **Retention (`hosted_retention.go`):** output bytes no longer count toward metadata retention. Limits are 10,000 finished rows and a 14-day TTL, using an incremental eviction order that keeps owner fairness and the pin/notice/cleanup-in-flight guards.
+- **Read hints (`internal/mcp/server_exec_hosted.go`):** additive `earlier` hint pointing at `from_byte: 0`, and a `continue:` hint at the head-run end even when the page is not truncated. Dashboard HUD gap and UTF-8 carry are verified in `internal/wsdashboard/exec_hud_test.go`.
+- **Tests and benchmarks:** focused suites for each module, plus end-to-end tests in `hosted_cold_e2e_test.go`: 48 MiB head+tail retention across restart with exact offsets, line numbers, and search/grep reachability; RAM LRU and idle-TTL decoupling; the T0 old-reader round trip; and preview fallback when the cold store is missing, corrupt, or newer. `output_cold_bench_test.go` adds the GC + WAL footprint test, `BenchmarkRollingAppend64MiB`, and `BenchmarkColdChunkRead`. `BenchmarkStreamingColdSearch` and `BenchmarkTailRunningJob32MiB` live in the ring tests.
+
+**Verification (integrated at `ec0ac32303`, Home Mac M3 Max, local `ws/exec.locked`):**
+
+- `go vet ./internal/execjob/... ./internal/mcp/... ./internal/wsdashboard/... ./cmd/ws-mcp/...`: exit 0, 0 warnings.
+- `go test -race -count=1 ./internal/execjob/...`: ok (137s).
+- `go test -race -count=1 ./internal/wsdashboard/... ./internal/holderhub/... ./internal/wslockview/...`: ok (all three packages; no remaining 1970 fixtures under the 14-day TTL).
+- `go test -race -count=1 -run 'Hosted|Exec|Holder|Composer|UserCmd|Usercmd|Locked|Lock|Werk' ./cmd/ws-mcp/`: ok (821s).
+- `go test -race -count=1 -run 'Exec|Hud|HUD|Hosted' ./internal/wsagent/`: ok.
+- `go test -race -count=1 -timeout 40m ./internal/mcp/...`: `toolgen` ok. In `internal/mcp`, 2 failures: `TestImplMergeRefusesTargetHeldElsewhere/plain-holder` and `TestImplMergeConflictAdvisory/develop/goal/develop/topic`. In both, a git subprocess exited 66 with `ThreadSanitizer: CHECK failed: tsan_rtl.cpp:94`, a race-runtime crash under load, not an assertion on execjob behavior. Re-running both tests alone with `-race -count=1` passed.
+- Benchmarks (`-benchtime=1s`):
+  - `BenchmarkRollingAppend64MiB`: 32 MiB and 64 MiB both cost ~1.05 MB/MiB and 48 allocs/MiB with 32 MiB resident, so appends are constant-cost per MiB.
+  - `BenchmarkColdChunkRead`: 91 µs/op, 423 KB/op.
+  - `BenchmarkStreamingColdSearch`: ~64.5 allocs/chunk and ~146 KB/chunk at both 1 MiB and 32 MiB.
+  - `BenchmarkTailRunningJob32MiB`: 204048 B/op and 23 allocs/op at both 1 MiB and 32 MiB.
+- Leaf-level runs on `w5090` are recorded in each commit's `## AI Context`.
+
+**Decisions:**
+
+- `ChunkJump` carries cumulative line counts in the unreleased `exec-output.db` format (`f1ff6aae07`), so run planning never reads payloads.
+- `TailLines` output stays capped at `hostedJobBytes`, keeping the newest rune-aligned suffix (`b4ac2af0e0`).
+- The streaming-search benchmark is accepted on stable per-chunk allocations and bounded live heap. Total decode allocation still grows with scan volume because `LoadChunk` allocates per load (`b4ac2af0e0`).
+- Legacy 1970-epoch test fixtures were moved inside the 14-day TTL so count-based retention tests stay isolated from age expiry (`f6243d813f`, `77edc7b366`).

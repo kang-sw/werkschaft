@@ -78,7 +78,7 @@ func (h *Hosted) settleProbeLocked(j *hostedJob) {
 	if j.row.ProbeID == "" || j.row.ExitCode == nil {
 		return
 	}
-	result, ok := wslockremote.ParseProbeResult(j.out.Tail(StreamStderr, int(h.opts.JobBytes)).Data, j.row.ProbeID, *j.row.ExitCode)
+	result, ok := wslockremote.ParseProbeResult(j.out.TailResident(StreamStderr, int(h.opts.JobBytes)).Data, j.row.ProbeID, *j.row.ExitCode)
 	if ok {
 		raw, _ := json.Marshal(result)
 		j.row.ProbeResult = string(raw)

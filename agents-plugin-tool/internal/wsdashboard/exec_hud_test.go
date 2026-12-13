@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -736,5 +737,68 @@ func TestExecJobViewActivityTimes(t *testing.T) {
 	got := execJobViewOf(execjob.HostedSummary{StartedAt: 100, LastOutputAt: 200, EndedAt: 300})
 	if got.StartedAt != 100 || got.LastOutputAt != 200 || got.EndedAt != 300 {
 		t.Fatalf("times: %+v", got)
+	}
+}
+
+// These embedded interfaces deliberately reject unexpected calls: this fixture
+// restores metadata and feeds holder events without launching a process.
+type headTailHUDStore struct {
+	execjob.HostedStore
+	row execjob.HostedJobRow
+}
+
+func (s headTailHUDStore) Load() ([]execjob.HostedJobRow, error) {
+	return []execjob.HostedJobRow{s.row}, nil
+}
+func (s headTailHUDStore) Close() error { return nil }
+
+type headTailHUDHolders struct{ execjob.HostedHolders }
+type headTailHUDSessions struct{ execjob.HostedSessions }
+
+func TestExecHUDHeadTailReadOutput(t *testing.T) {
+	h, err := execjob.NewHosted(execjob.HostedOptions{
+		Store:   headTailHUDStore{row: execjob.HostedJobRow{ID: "job", Owner: "owner", HolderID: "holder", State: execjob.HostedRunning}},
+		Holders: headTailHUDHolders{}, Sessions: headTailHUDSessions{},
+		Ring: execjob.RingOptions{ChunkBytes: 4, HeadChunks: 1, TailChunks: 2, RAMBytes: -1, IdleTTL: -1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, ev := range []wsholder.Event{
+		{Event: "output", Stream: "stdout", Data: []byte("HEADhole")},
+		{Event: "output", Stream: "stdout", Data: []byte{0xe2}},
+		{Event: "output", Stream: "stderr", Data: []byte("!")},
+		{Event: "output", Stream: "stdout", Data: []byte{0x82, 0xac, 't', 'a', 'i', 'l'}},
+	} {
+		h.HolderEvent("holder", ev)
+	}
+	for _, tc := range []struct {
+		from, start, end int64
+		gap              bool
+	}{
+		{0, 0, 4, false}, {4, 8, 16, true}, {6, 8, 16, true}, {8, 8, 16, false},
+	} {
+		out, err := h.ReadOutput("owner", "job", tc.from, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.From != tc.start || out.Next != tc.end || out.Gap != tc.gap {
+			t.Fatalf("from %d: %+v", tc.from, out)
+		}
+		if tc.start == 8 {
+			segs := decodeExecSegments(out.Segments)
+			var text strings.Builder
+			for _, seg := range segs {
+				text.WriteString(seg.Text)
+			}
+			if text.String() != "!€tail" {
+				t.Fatalf("split UTF-8: %+v", segs)
+			}
+		}
 	}
 }

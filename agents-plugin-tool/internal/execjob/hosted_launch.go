@@ -174,7 +174,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 		// stop that ends it before or while LaunchWith runs leaves a holder
 		// this job does not record yet, and the job must not be pruned (nor
 		// its id drawn again) until that holder is confirmed gone.
-		j = &hostedJob{done: make(chan struct{}), out: h.rings.NewJob(), stdinOpen: req.StdinOpen, starting: true, holderPinned: lookErr == nil, origin: req.Origin}
+		j = &hostedJob{done: make(chan struct{}), out: h.rings.NewJob(id), stdinOpen: req.StdinOpen, starting: true, holderPinned: lookErr == nil, origin: req.Origin}
 		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async}
 		if req.Lock != nil {
 			j.callReason = req.Lock.CallReason
@@ -602,19 +602,16 @@ func (h *Hosted) admit(j *hostedJob) error {
 	}
 	delete(h.evicted, j.row.ID)
 	h.jobs[j.row.ID] = j
+	h.retentionRefreshLocked(j)
 	h.hudTouchLocked(j)
 	dropped, ids, drop := h.pruneHistoryLocked()
 	// If eligibility guards alone exceed the history safety ceiling, keep
 	// their records and apply admission backpressure until guards clear.
-	history := 0
-	for _, have := range h.jobs {
-		if have.row.Terminal() {
-			history++
-		}
-	}
+	history := h.retention.finished
 	var admissionErr error
 	if history > h.opts.MaxHistoryJobs {
 		h.hudRemoveLocked(j)
+		h.retentionRemoveLocked(j)
 		delete(h.jobs, j.row.ID)
 		admissionErr = fmt.Errorf("exec: retained history is full; waiting for protected finished jobs to become eligible")
 	}
