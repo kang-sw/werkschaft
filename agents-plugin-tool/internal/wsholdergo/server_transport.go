@@ -168,6 +168,7 @@ func (s *Service) attachLocked(conn *serverConn, ch *child, from uint64) *subscr
 	ch.epoch++
 	s.ordinal++
 	ch.attachedAt = s.ordinal
+	s.updateEvictionLocked(ch)
 	if from == 0 {
 		from = ch.ring.first()
 	}

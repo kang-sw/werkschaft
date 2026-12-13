@@ -45,6 +45,7 @@ type child struct {
 	totals                                        Totals
 	exit                                          *ExitStatus
 	acked                                         bool
+	evictionExited                                bool
 	inputClosed                                   bool
 	input                                         []inputChunk
 	inputBytes                                    int
@@ -236,7 +237,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 		return Status{}, refusal("draining", "holder is draining")
 	}
 	if !s.opts.Clock.Now().Before(c.expires) {
-		delete(s.children, c.id)
+		s.removeChildLocked(c)
 		s.pending--
 		s.resetIdleLocked()
 		s.scheduleLocked()
@@ -404,6 +405,7 @@ func (s *Service) finishLocked(c *child, exit ExitStatus) {
 	e := Event{Op: "exit", ChildID: c.id, Seq: c.ring.next, Totals: &totals, Exit: &exit}
 	c.ring.next++
 	c.ring.terminal = &e
+	s.updateEvictionLocked(c)
 	close(c.done)
 	s.notifyChildLocked(c)
 	s.evictTerminalLocked()
