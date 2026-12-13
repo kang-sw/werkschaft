@@ -122,3 +122,106 @@ Deliver all settled Wave 1 optimizations across `cmd/ws-mcp`, `internal/mcp`, `i
 - Untagged `go test -race -count=1` passes on `./internal/wsauditstore`, `./cmd/ws-mcp`, `./internal/wswhiteboard`, `./internal/wsdashboard` (or targeted `TestArchiveMigrationResumeAndBoundedRestart` + full suite), and `./internal/mcp`.
 - `go test -count=1 ./internal/wstestutil -run TestTestwaitRatchet`, `go vet ./...`, and `GOOS=windows go vet ./...` pass.
 - Record concrete empirical before/after wall-clock measurements in `### Result` for `cmd/ws-mcp`, `internal/mcp`, `internal/wsdashboard` (`TestArchiveMigration*` and suite), `internal/wsauditstore`, and `ci-test-shard.sh verify`.
+
+### Result (2deea865cd) - 2026-12-14
+
+All four workstreams landed on `impl/develop/grill-nappy-pagan` (`a97fd9c60f..2deea865cd`). Only test files, `scripts/ci-test-shard.sh`, and two repo-local manuals changed (T0/n/a). Production code is unchanged, including `session_archive_evict.go`, `session_archive_migrate.go`, and `wsredact`.
+
+**Workstream commits (2848):**
+- **WS1 — `d749d58b3a` + `94c9dfb044`.** A shared plain `ws-mcp` binary, built once via `sync.Once` and removed in `runTestMain`, now serves 83 call sites:
+  - 20 in `main_test.go`, 33 via `buildWsMCPMailboxTestBin`, and 1 in the non-race holder grammar test.
+  - 27 empty-ldflags calls to `buildDashboardTestBin(t, "")`. These receive a fresh-mtime `t.TempDir()` copy with mode 0755.
+  - 2 identical `../../cmd/ws-mcp` builds in `internal/mcp/server_exec_locked_test.go`.
+  - Custom-ldflags builds, the `-race` holder build, `meta_cutover_bins_heavy_test.go`, and `runtime_dev_only_test.go` are unchanged.
+  - `94c9dfb044` reverts a `testing.Short()` skip that the leaf had added to `TestExecLockedLegacyLaneTolerance`. The skip would have changed lite-lane coverage.
+- **WS2 — `570de8d8ec`.** `setTrackerGitEnv` now points every test at one package-level gitconfig, so its path stays stable for the `testGitEnvKey` cache.
+  - `runTestMain` sets `GIT_CONFIG_NOSYSTEM=1` and a clean global gitconfig that inherits only the host's `init.defaultBranch`.
+  - New `TestSetTrackerGitEnvSharesCacheKey` pins `ok=true` and an identical key across tests.
+  - `TestGitFixtureTemplateCopyIsolation` is untouched.
+- **WS3 — `155fde2daf`.**
+  - **wsdashboard.** `TestArchiveMigration7515ResumeAndBoundedRestart` moved to `session_archive_ladder_heavy_test.go` (`//go:build heavy`). New untagged `TestArchiveMigrationResumeAndBoundedRestart` runs at n=700.
+    - Both tests share `runArchiveMigrationResumeAndBoundedRestart(t, n)`.
+    - It checks: batch 64 with crash/resume at `fixture00063`, ceil(n/64) batches, pass cap 32 (move steps ≥ ceil((n−500)/32)), `hotCount()==500`, `registrationReads==0`, and `Load` returning 500 rows and 0 records.
+  - **wsauditstore.** The 31 highest-cost stress tests (chosen by measured `-race` cost, not by the ticket's file list) each became a shared body `test<Name>(t, stressScale)`.
+    - `<Name>` (in a `*_heavy_test.go`, `//go:build heavy`, name unchanged) runs it at full scale. The untagged `<Name>Small` runs it at quarter-scale caps, bodies, and payloads.
+    - `openUnclamped` installs the scaled limits through the existing unexported `Options.scanBefore` seam.
+    - Two tests whose `time.Sleep` sites are pinned in the testwait baseline (`TestControlOnlyRingsAreEvictableAndTombstonesGoLast`, `TestInfoColdReloadProtectsRetainedEventsFromEvictDuringUnloadFlush`) keep their name and file. They run at `defaultStress` (quarter scale untagged, full scale under `-tags heavy`).
+    - Not reduced, because production constants with no test seam pin their scale: `TestPrepareRedactionStageSizesTheExactMetaMarker`, the two `TestArchiveWriteBuffer*` multi-chunk tests, and `StoreLostSetFolds` n=3000 (`lostBudget`).
+    - No `t.Parallel()` was added.
+- **WS4.**
+  - `6ace277003` (manuals): `testing.md` now generates and checks assets once, then passes `CI_TEST_SHARD_PREPARED_ASSETS=1` to `verify` and `lite all` (3 asset runs → 1). `frontend-authoring.md` notes that `npm run verify` already runs `TestFrontendSourceContract*`.
+  - `2e1e29e7e8` (script): `ci-test-shard.sh` caches `go list` per lane and `go test -list .` per (lane, pkg) under `$phase_tmp/cache`. It publishes each entry atomically (tmp file + mv), propagates errors, and stays `/bin/bash` 3.2 safe.
+  - `9c28a3e1fc` (browser tags):
+    - `//go:build browser` on 30 dedicated `internal/wswhiteboard` files: the 29 in the ticket plus `commented_status_browser_test.go`, which TestBrowserTagGuard requires because of its `_browser_test.go` suffix. It is an env-gated capture fixture that skips by default.
+    - The 3 mixed files were split into `*_browser_test.go` files, and `internal/mcp/dashboard_history_waterfall_browser_test.go` is tagged.
+    - Its `WS_PLAYWRIGHT_MODULE` env-scrub exemption moved into a browser-tagged `init()`.
+    - Untagged `TestBrowserTagGuard` was added in both packages.
+    - Untagged `wswhiteboard` test count went from 999 to 964 (36 tests moved behind the tag, offset by the new guard).
+  - `2deea865cd`: review fix, described under Review below.
+
+**Before/after wall clock (2849).**
+- Machine: the same Mac with 16 cores.
+- Command lines: identical on both sides, `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT go test -race -count=1 [-v] <pkg>` under `ws/exec.locked`.
+- "Before" checkout: a pooled checkout of unmodified `a97fd9c60f`.
+- Concurrent load: sibling shipping tracks kept the 1-minute load average between about 8 and 58 throughout (mostly 13–25). Before and after runs often overlapped each other and other tracks' jobs. Treat deltas under about 10% as noise.
+
+| Target | Before | After | Load (start→end) |
+|---|---|---|---|
+| `./cmd/ws-mcp` | 1,493s (pass) | 1,213s (pass), −19% | 13→21 / 18→10 |
+| `./internal/mcp` | 2,089s (pass, 3rd attempt) | 2,029s (pass), ≈3% | 21→58 / 19→36 |
+| `./internal/wsdashboard` suite | 2,272s | 1,890s, −17% | 23→9 / 9→9 |
+| `TestArchiveMigration*` (wsdashboard, `-race`) | 7515 variant 489.7s | n=700 twin 6.0s; 7515 under `-tags heavy` (non-race) 29.7s | — |
+| `./internal/wsauditstore` | 817s (over Go's 10m default) | 347s (pass with no `-timeout`), −58% | 18→20 / 21→23 |
+| `ci-test-shard.sh verify` | 205s; 42 `go test -list`, 14 `go list` | 35s; 8 `go test -list`, 2 `go list` | 19→17 / — |
+
+Notes on the `internal/mcp` rows:
+- Two before attempts failed for reasons that predate this change:
+  - Run 1 hung and hit the 60m timeout (3,985s wall). Several `git_merge` subtests were blocked on stuck git subprocesses for 28 minutes.
+  - Run 2 hit the 40m timeout (2,644s). It had the same hang, preceded by `ThreadSanitizer: CHECK failed: tsan_rtl.cpp:94` in a race-instrumented child, which exited with code 66.
+- After run 1 (2,029s) failed once from the same TSan runtime CHECK, in `TestMergeSizeWarningEdgeCases/pure-rename-silent`. That subtest passed `-race -count=3` in isolation, and after run 2 passed cleanly.
+- The roughly 3% `internal/mcp` gain is within noise. This host's global gitconfig has no `[include` or `~/` entries, so the host-isolation half of (2845) has no slowdown to remove on this machine. Its benefit applies to hosts whose gitconfig does have them.
+- The leaf measured the targeted `-run 'TestGitSearch|Tracker'` selection at 93.9s before and 91.8s after (non-race).
+
+**Checkpoint verification.** All commands ran under `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT`. All passed unless stated otherwise.
+- **WS1:**
+  - `-race ./cmd/ws-mcp`: pass.
+  - `go test ./internal/mcp -run TestExecLocked`: pass.
+  - `-short -run TestExecLockedLegacyLaneTolerance`: pass.
+  - `-tags heavy TestServeReplacesOlderSameVersionBuildWithoutPingPong`: pass.
+- **WS2:** `TestGitFixtureTemplateCopyIsolation|TestSetTrackerGitEnvSharesCacheKey|TestGitSearch|Tracker*` and `-race ./internal/mcp`: pass.
+- **WS3:**
+  - `-race -run TestArchiveMigration ./internal/wsdashboard`: pass.
+  - `-tags heavy -run TestArchiveMigration7515ResumeAndBoundedRestart`: pass.
+  - `-tags heavy -run '^$' ./internal/wsauditstore`, plus a focused heavy run of all 31 full-scale tests and `TestRetentionPolicy.*`: pass.
+  - Every Small twin, `-count=10`: pass.
+  - Untagged `-race ./internal/wsauditstore`: pass.
+  - Untagged `-race ./internal/wsdashboard`: everything passed except `TestCompanionBuiltinsShared`, which predates this change (see Pre-existing failures).
+- **WS4:**
+  - `TestCITestShardSelection`: pass.
+  - Both `TestBrowserTagGuard`s, untagged and `-tags=browser`: pass.
+  - `go test -tags=browser -run '^$' ./internal/wswhiteboard ./internal/mcp`: pass.
+  - Untagged `-race ./internal/wswhiteboard`: pass, 507s.
+  - `TestPillGrowBrowser` and `TestTopicHeaderHoverBrowser` with Playwright: pass.
+  - `/bin/bash -n scripts/ci-test-shard.sh`: pass.
+- **Module-wide:**
+  - `go vet ./...`: pass.
+  - `GOOS=windows go vet ./...`: pass.
+  - `go test ./internal/wstestutil -run TestTestwaitRatchet` at `2deea865cd`: pass, with no new baseline rows.
+  - `go vet -tags=heavy,browser` on every touched package: pass.
+
+**Pre-existing failures.** All reproduced on unmodified `a97fd9c60f`, and none involves a file this ticket touched:
+- `wsdashboard` `TestCompanionBuiltinsShared` fails every time, on base and after (wrong companion bundle order).
+- The base run also failed `TestCompanionBrainActivityRailSSEInitialHydrationLiveAndHandoffClear` (data race) and `TestInsightsPageTouchesNoFiles`. Neither recurred in the after run.
+- `go vet -tags=heavy,browser ./...` fails at `internal/wsdashboard/lock_pool_bootstrap_browser_test.go:48`: `testing.Context` requires go1.24, but the file builds as go1.23.
+- The `internal/mcp` git_merge hang and the TSan CHECK crash described above.
+
+**Review.**
+- `code-review-performance:medium`: clean, with 4 Minor findings.
+- `code-review-lite` found one Important: `TestReplyPairLazyTargetFragment`, a pure-Go test, was hidden behind `browser`. `2deea865cd` fixed it by moving the test and its fixture helpers into untagged `reply_pair_lazy_target_test.go`, verified untagged, with `-tags=browser`, and under `-race`.
+- A fresh confirmation `code-review-lite` over `9c28a3e1fc..2deea865cd` returned **CLEAR**. It confirmed the move is verbatim and that no other non-Playwright test is hidden behind the tag. `TestCommentedStatusCaptureFixture` is a manual env-gated capture helper, and the reviewer judged its exclusion from untagged runs acceptable.
+- Minor findings left as-is:
+  - `TestSetTrackerGitEnvSharesCacheKey` gives a misleading message when `GIT_DIR` is exported.
+  - The n=700 twin hard-codes the production 64/32 constants.
+  - The Small twins run below the production clamp floors; only the heavy tests cover the clamped configuration.
+  - The browser-guard needles are literal strings.
+  - `copyExecutableFile` has an ETXTBSY window on Linux if the tests ever run in parallel.
