@@ -1,6 +1,10 @@
 package wsagent
 
-import "testing"
+import (
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"testing"
+)
 
 func TestStandaloneCompactionCancellation(t *testing.T) {
 	for _, control := range []string{"interrupt", "cancelTurn"} {
@@ -123,5 +127,37 @@ func TestInterruptClearsQueuedCompactionIntent(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestExternalInterruptCancelsStage2BeforeTurnEnd(t *testing.T) {
+	r, b, c := rotationWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+	old := b.latest()
+	c.doT(t, func(failf func(string, ...any)) {
+		c.compactUsageFresh, c.compactTokens = true, 300_000
+		c.executeHardOverflowEscalation(false)
+		if !c.compactHardInterrupt || c.interruptAsked || c.compactPending != nil || c.compactStage1Active || c.compactCommand {
+			failf("internal Stage 2 did not retain its own interrupt intent")
+		}
+	})
+	// The fixture Interrupt does not emit TurnEnd: deliver the external control
+	// while the Stage 2 cancellation is still waiting for that backend boundary.
+	if _, _, err := r.Interrupt(c.record().ReplyID); err != nil {
+		t.Fatal(err)
+	}
+	c.doT(t, func(failf func(string, ...any)) {
+		if !c.interruptAsked || c.compactHardInterrupt || c.compactHardAbort || c.compactHardForce || c.compactUsageFresh {
+			failf("external cancellation retained hard-overflow escalation intent")
+		}
+		c.handle(Event{TurnEnd: true, TurnReason: wslive.TurnAborted})
+		c.kick()
+		if c.turn || c.compacting || c.compactCommand || c.compactPending != nil || c.compactResume || c.compactResumeInternal || c.compactContinueAtIdle || c.compactTurnRotations != 0 || c.rec.PendingCompaction != nil || c.compactIdle() {
+			failf("external cancellation rotated or continued after Stage 2 TurnEnd")
+		}
+	})
+	starts, _, _ := b.snapshot()
+	sends, commands := old.sent()
+	if len(starts) != 1 || len(sends) != 1 || len(commands) != 0 {
+		t.Fatalf("cancelled Stage 2 launched work: starts=%d sends=%d commands=%d", len(starts), len(sends), len(commands))
 	}
 }

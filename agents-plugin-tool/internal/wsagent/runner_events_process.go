@@ -540,12 +540,14 @@ func (c *conv) cancelTurn() (bool, error) {
 	// Pooled summary rollback belongs to checkInterrupt, not forced release.
 	hadCompactIntent := false
 	if c.summaryPending == nil {
-		hadCompactIntent = c.compactPending != nil || c.compactResume || c.compactCutResume || c.compactStage1Active || c.compacting || c.compactCommand
+		hadCompactIntent = c.compactPending != nil || c.compactResume || c.compactCutResume || c.compactStage1Active || c.compacting || c.compactCommand || c.compactHardInterrupt || c.compactHardAbort || c.compactHardForce
 		if hadCompactIntent {
 			c.compactPending = nil
 			c.compactResume, c.compactResumeInternal, c.compactCutResume = false, false, false
 			c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
-			c.compactHardAbort, c.compactHardStepPending = false, false
+			c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
+			c.compactHardBoundaries, c.compactHardStepPending = 0, false
+			c.compactIdleInternal = false
 			c.compactUsageFresh, c.compactContinueAtIdle = false, false
 			c.compactHardHandled = true
 			c.clearPendingCompactionResume()
