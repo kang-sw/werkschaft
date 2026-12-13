@@ -4,6 +4,8 @@ import { bindLiveProducers, classifyHoverZone, computeScrollVelocity, createLive
 import type { LiveProducerCompanion, LiveProducerStage } from "./live-signals.ts";
 import type { StateMachineEvent } from "./types.ts";
 
+import type { LayoutScheduler, LayoutJob } from "../layout-scheduler.ts";
+
 type Listener = (ev: Event) => void;
 
 class FakeEmitter {
@@ -25,6 +27,27 @@ class FakeEmitter {
     let n = 0;
     for (const set of this.listeners.values()) n += set.size;
     return n;
+  }
+}
+
+class FakeScheduler implements LayoutScheduler {
+  jobs = new Map<string, () => void>();
+  readPhase(fn: () => void, job: LayoutJob) {
+    const key = job.owner + "/" + job.key;
+    this.jobs.set(key, fn);
+    return { queued: true, cancel: () => { this.jobs.delete(key); } };
+  }
+  writePhase = this.readPhase;
+  cancelOwner(owner: string): void {
+    for (const key of this.jobs.keys()) if (key.startsWith(owner + "/")) this.jobs.delete(key);
+  }
+  phase(): "read" | "" { return this.reading ? "read" : ""; }
+  reading = false;
+  flush(): void {
+    const jobs = [...this.jobs.values()];
+    this.jobs.clear();
+    this.reading = true;
+    try { for (const fn of jobs) fn(); } finally { this.reading = false; }
   }
 }
 
@@ -118,7 +141,9 @@ test("bindLiveProducers hydrates silently, tracks focus/route/hover/scroll/click
   const boardNode = new FakeNode("div", ["#r-board"]);
   const emptyNode = new FakeNode("div");
 
+  const scheduler = new FakeScheduler();
   const win = Object.assign(new FakeEmitter(), {
+    wsLayoutScheduler: scheduler,
     location: { pathname: "/s/demo" },
     WsWeatherFeed: { getSnapshot: () => ({ adapted: { weather: "rain", coverage: 0.7, precipIntensity: 0.5 } }) },
     WsCompanionMessenger: { isOpen: () => true },
@@ -262,12 +287,15 @@ test("bindLiveProducers hydrates silently, tracks focus/route/hover/scroll/click
     const scroller = new FakeNode("div");
     scroller.scrollTop = 100;
     frameDoc.dispatch("scroll", { target: scroller });
+    scheduler.flush();
     nowMs += 50;
     scroller.scrollTop = 180; // +80px in 50ms = 1600 px/s -> 40 bucket
     frameDoc.dispatch("scroll", { target: scroller });
+    scheduler.flush();
     assert.deepEqual(events.at(-1), { kind: "ui:scroll", atMs: 1050, payload: { scrollVelocity: 40 } });
 
     frameDoc.dispatch("scrollend", { target: scroller });
+    scheduler.flush();
     assert.deepEqual(events.at(-1), { kind: "ui:scroll", atMs: 1050, payload: { scrollVelocity: 0 } });
 
     // Away reporter updates ctx.ui.away and syncs visibility.
@@ -332,4 +360,57 @@ test("classifyHoverZone and computeScrollVelocity handle edge inputs safely", ()
   assert.equal(computeScrollVelocity(0, 100, 50, 100), 0);
   assert.equal(computeScrollVelocity(0, 100, 50, 700), 0);
   assert.equal(computeScrollVelocity(100, 100, 60, 150), -20);
+});
+
+
+test("scroll samples coalesce per target, retain event time, and cancel on frame unbind/dispose", () => {
+  const doc = new FakeDoc();
+  const frameDoc = new FakeDoc();
+  const scheduler = new FakeScheduler();
+  const frameScheduler = new FakeScheduler();
+  Object.assign(frameDoc, { defaultView: { wsLayoutScheduler: frameScheduler } });
+  const win = Object.assign(new FakeEmitter(), { wsLayoutScheduler: scheduler });
+  const S = { frameElement: { contentDocument: frameDoc } } as unknown as LiveProducerStage;
+  let at = 100;
+  const velocities: unknown[] = [];
+  const stop = bindLiveProducers({ stateMachine: { reportMetadata(p) {
+    const ui = p.ui as Record<string, unknown>;
+    if (ui && !ui.silent && "scrollVelocity" in ui) velocities.push(ui.scrollVelocity);
+  } } }, S, { document: doc as unknown as Document, window: win as unknown as Window, now: () => at });
+  let top = 100;
+  let reads = 0;
+  const target = { get scrollTop() { assert.equal(scheduler.phase(), "read"); reads++; return top; } };
+  doc.dispatch("scroll", { target });
+  doc.dispatch("scroll", { target });
+  assert.equal(reads, 0);
+  assert.equal(scheduler.jobs.size, 1);
+  scheduler.flush();
+  assert.equal(reads, 1);
+  at = 150; top = 180;
+  doc.dispatch("scroll", { target });
+  at = 200;
+  scheduler.flush();
+  assert.deepEqual(velocities, [computeScrollVelocity(100, 100, 180, 150)]);
+  doc.dispatch("scrollend", { target });
+  scheduler.flush();
+  assert.deepEqual(velocities, [40, 0]);
+  at = 250; top = 260;
+  doc.dispatch("scroll", { target });
+  at = 260;
+  doc.dispatch("scrollend", { target });
+  assert.equal(scheduler.jobs.size, 1);
+  scheduler.flush();
+  assert.deepEqual(velocities, [40, 0, computeScrollVelocity(180, 200, 260, 250), 0]);
+  doc.hidden = true;
+  doc.dispatch("scroll", { target });
+  assert.equal(scheduler.jobs.size, 0);
+  doc.hidden = false;
+  frameDoc.dispatch("scroll", { target: { scrollTop: 1 } });
+  assert.equal(frameScheduler.jobs.size, 1);
+  S.frameElement = null;
+  doc.dispatch("ws-shell-route");
+  assert.equal(frameScheduler.jobs.size, 0);
+  doc.dispatch("scroll", { target });
+  stop();
+  assert.equal(scheduler.jobs.size, 0);
 });

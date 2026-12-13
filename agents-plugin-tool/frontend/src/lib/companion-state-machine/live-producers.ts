@@ -4,6 +4,8 @@
 import {
   adaptWeatherMetadata, normalizeRouteKind, normalizeWindowMode,
 } from "./live-signals.ts";
+import { layoutSchedulerFor } from "../layout-scheduler.ts";
+import type { LayoutScheduler } from "../layout-scheduler.ts";
 import type { HoverZone, RouteKind } from "./types.ts";
 
 export interface LiveProducerCompanion {
@@ -43,6 +45,8 @@ type ClosestTarget = {
   contains?: (other: unknown) => boolean;
   tagName?: string;
 };
+
+let nextProducerOwner = 0;
 
 const STAGE_SEL = ".ws-companion, #rail-companion-slot, .rail-companion-window";
 const COMPOSER_SEL = "#composer, #companion-messenger, .ws-cm-popup, .cbox";
@@ -178,6 +182,12 @@ export function bindLiveProducers(
 
   let disposed = false;
   const cleanups: Array<() => void> = [];
+  const scrollOwner = "companion-scroll-" + ++nextProducerOwner;
+  const shellScheduler = layoutSchedulerFor(win);
+  let frameScheduler: LayoutScheduler | null = null;
+  let targetSerial = 0;
+  const targetKeys = new WeakMap<object, string>();
+  let pendingScroll = new WeakMap<object, { at: number; scroll: boolean; endAt?: number }>();
   const scrollState = new WeakMap<object, { top: number; at: number }>();
 
   function reportMeta(patch: Record<string, unknown>): void {
@@ -227,25 +237,34 @@ export function bindLiveProducers(
     return raw as Element & { scrollTop?: number };
   }
 
-  function onScroll(ev: Event, ownerDoc: Document | null | undefined): void {
+  function onScroll(ev: Event, ownerDoc: Document | null | undefined, ended = false): void {
+    if (disposed || doc?.hidden || ownerDoc?.hidden) return;
     const target = scrollTargetOf(ev, ownerDoc);
     if (!target) return;
-    const top = typeof target.scrollTop === "number" && Number.isFinite(target.scrollTop) ? target.scrollTop : 0;
+    const scheduler = ownerDoc === doc ? shellScheduler : frameScheduler;
+    if (!scheduler) return;
     const at = now();
-    const prev = scrollState.get(target);
-    scrollState.set(target, { top, at });
-    if (!prev) return;
-    const velocity = computeScrollVelocity(prev.top, prev.at, top, at);
-    reportMeta({ ui: { scrollVelocity: velocity } });
-  }
-
-  function onScrollEnd(ev: Event, ownerDoc: Document | null | undefined): void {
-    const target = scrollTargetOf(ev, ownerDoc);
-    if (target) {
-      const top = typeof target.scrollTop === "number" && Number.isFinite(target.scrollTop) ? target.scrollTop : 0;
-      scrollState.set(target, { top, at: now() });
+    // Retain the scroll sample when scrollend arrives before the read flush:
+    // publish its velocity first, then reset using the end-event baseline.
+    const sample = ended ? (pendingScroll.get(target) ?? { at, scroll: false }) : { at, scroll: true };
+    if (ended) sample.endAt = at;
+    pendingScroll.set(target, sample);
+    let key = targetKeys.get(target);
+    if (!key) {
+      key = String(++targetSerial);
+      targetKeys.set(target, key);
     }
-    reportMeta({ ui: { scrollVelocity: 0 } });
+    const owner = scrollOwner + (ownerDoc === doc ? "-shell" : "-frame");
+    scheduler.readPhase(() => {
+      pendingScroll.delete(target);
+      if (disposed || doc?.hidden || ownerDoc?.hidden) return;
+      const rawTop = target.scrollTop;
+      const top = typeof rawTop === "number" && Number.isFinite(rawTop) ? rawTop : 0;
+      const prev = scrollState.get(target);
+      scrollState.set(target, { top, at: sample.endAt ?? sample.at });
+      if (sample.scroll && prev) reportMeta({ ui: { scrollVelocity: computeScrollVelocity(prev.top, prev.at, top, sample.at) } });
+      if (sample.endAt !== undefined) reportMeta({ ui: { scrollVelocity: 0 } });
+    }, { owner, key });
   }
 
   // Track the active same-origin session frame (if any) without timers.
@@ -254,6 +273,9 @@ export function bindLiveProducers(
   let frameCleanups: Array<() => void> = [];
 
   function unbindFrame(): void {
+    frameScheduler?.cancelOwner(scrollOwner + "-frame");
+    frameScheduler = null;
+    pendingScroll = new WeakMap();
     for (const fn of frameCleanups) fn();
     frameCleanups = [];
     boundFrameEl = null;
@@ -275,11 +297,12 @@ export function bindLiveProducers(
       }, undefined, frameCleanups);
     }
     if (!frameDoc) return;
+    frameScheduler = layoutSchedulerFor(frameDoc.defaultView) ?? shellScheduler;
     addListen(frameDoc, "pointerover", ev => {
       reportMeta({ ui: { hover: classifyHoverZone(ev.target, S) } });
     }, { passive: true }, frameCleanups);
     addListen(frameDoc, "scroll", ev => onScroll(ev, frameDoc), { passive: true, capture: true }, frameCleanups);
-    addListen(frameDoc, "scrollend", ev => onScrollEnd(ev, frameDoc), { passive: true, capture: true }, frameCleanups);
+    addListen(frameDoc, "scrollend", ev => onScroll(ev, frameDoc, true), { passive: true, capture: true }, frameCleanups);
     if (MO) {
       const frameObs = new MO(() => reportRoute());
       if (frameDoc.documentElement) {
@@ -373,7 +396,7 @@ export function bindLiveProducers(
 
   // Scroll velocity (event-driven, zero timers).
   addListen(doc, "scroll", ev => onScroll(ev, doc), { passive: true, capture: true });
-  addListen(doc, "scrollend", ev => onScrollEnd(ev, doc), { passive: true, capture: true });
+  addListen(doc, "scrollend", ev => onScroll(ev, doc, true), { passive: true, capture: true });
 
   // DOM attribute observers for modal/tab/windowMode/visibility state.
   if (MO) {
@@ -415,6 +438,7 @@ export function bindLiveProducers(
   return () => {
     if (disposed) return;
     disposed = true;
+    shellScheduler?.cancelOwner(scrollOwner + "-shell");
     unbindFrame();
     for (const fn of cleanups) fn();
     cleanups.length = 0;
