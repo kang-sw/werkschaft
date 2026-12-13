@@ -217,7 +217,7 @@ func prepare(unit Unit) (string, []mappedPart, error) {
 				return "", nil, transformError(part.File, result.Errors)
 			}
 			body = stripSourceMapComment(string(result.Code))
-			if len(result.Map) != 0 {
+			if len(body) != 0 && len(result.Map) != 0 {
 				var err error
 				consumer, err = sourcemap.Parse(filepath.ToSlash(part.File), result.Map)
 				if err != nil {

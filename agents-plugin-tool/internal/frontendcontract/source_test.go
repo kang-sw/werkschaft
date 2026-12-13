@@ -87,7 +87,7 @@ func TestParseWholeUnitFallbackHandlesSplitDynamicImport(t *testing.T) {
 	if len(parsed.Program.Body) == 0 {
 		t.Fatal("whole-unit fallback produced an empty AST")
 	}
-	file, line, col := parsed.Location(parsed.Program.Body[0].Idx0())
+	file, line, col := parsed.Location(parsed.Program.Body[len(parsed.Program.Body)-1].Idx0())
 	if file != "open.js" || line != 1 || col != 1 {
 		t.Fatalf("Location = %s:%d:%d, want open.js:1:1", file, line, col)
 	}
