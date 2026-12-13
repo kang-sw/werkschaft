@@ -45,7 +45,7 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 		ActiveMs:          st.ActiveMs,
 		Holding:           holding,
 		HoldingShell:      holding && st.HoldingShell,
-		Alive:             showLiveness && st.Process,
+		Alive:             showLiveness && (st.Process || st.LiveExec),
 		Compacting:        showLiveness && st.Compacting,
 		Compactions:       st.Compactions, CompactionWarnings: st.CompactionWarnings, CompactOrigin: st.CompactOrigin}
 	if st.Status == StatusRunning {
@@ -217,7 +217,7 @@ func (c *conv) seedSpawnRows() {
 		showLiveness := st.Status != StatusClosed && (!st.WakeBlocked || st.Status == StatusRunning)
 		protected := st.Status == StatusRunning ||
 			(!st.WakeBlocked && st.Held > 0) ||
-			(showLiveness && (st.Holding || st.Process || st.BackgroundTasks > 0))
+			(showLiveness && (st.Holding || st.Process || st.LiveExec || st.BackgroundTasks > 0))
 		if protected {
 			cur := i
 			for {

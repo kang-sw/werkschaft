@@ -534,8 +534,9 @@ func (r *Runner) ActiveChildrenInWorktree(worktree string) []BoundWorktreeChild 
 		c.mu.Lock()
 		rec := c.rec
 		// Live while the runner holds a process, whatever the status says,
-		// and while a start that passed the release check is still under way.
-		live := c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || rec.HolderID != ""
+		// while a start that passed the release check is still under way,
+		// and while it owns observed live exec jobs (st.LiveExec).
+		live := c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || rec.HolderID != "" || st.LiveExec
 		known := c.releasedLocked()
 		c.mu.Unlock()
 		if (st.Status == StatusClosed || st.Status == StatusHandedOff) && !live {
@@ -613,10 +614,7 @@ func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
 	out := make([]AgentChild, 0, len(states))
 	for _, st := range states {
 		rec, _ := r.memoryRecordOf(st.ID)
-		activity := &AgentChildActivity{
-			LastActiveAt:   rec.LastActiveAt,
-			AwaitingReport: st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen || len(rec.PendingReports) > 0,
-		}
+		activity := &AgentChildActivity{LastActiveAt: rec.LastActiveAt}
 		if closed, err := time.Parse(time.RFC3339, rec.ClosedAt); err == nil && closed.After(lastActive(rec)) {
 			activity.LastActiveAt = rec.ClosedAt
 		}
@@ -636,26 +634,34 @@ func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
 			Activity:       activity,
 		}
 		// Report observed counts, not execLive's conservative startup sentinel.
-		if counts := r.exec.live.Load(); counts != nil {
-			child.ActiveExecJobs = (*counts)[st.ID]
-		}
+		child.ActiveExecJobs = r.observedExecLive(st.ID)
 		child.Grants = r.grantViews(rec, wsdashboard.SessionDir(r.opts.Dir, st.ID))
-		child.SubtreeGrants, child.SubtreeGrantsMore = r.subtreeGrantRows(st.ID)
+		subtree := r.subtreeSummary(st.ID)
+		child.SubtreeGrants, child.SubtreeGrantsMore = subtree.grants, subtree.grantsMore
+		activity.HasActiveDescendant = subtree.activeDescendant
 		if rec.Tier != "" {
 			child.Tier = st.Backend + "." + rec.Tier
 		}
-		if last := rec.LastTurn; last != nil {
-			child.LastReport = reportSummary(last.Result)
-			activity.AwaitingReport = activity.AwaitingReport || rec.ReportID != "" && rec.ReportID != rec.LastReportedTurn
-			// A settled interruption may leave its reason in State.Error.
-			activity.SettledInterruptError = last.Result.Status == TurnInterrupted && last.Result.Error == st.Error
-		}
-		if summary, closed := r.closedActivity(st.ID); closed {
-			child.LastReport = summary.lastReport
-			activity.AwaitingReport = summary.awaitingReport
-			activity.SettledInterruptError = summary.settledInterruptError
-		}
+		child.LastReport, activity.AwaitingReport, activity.SettledInterruptError = r.childReportActivity(st, rec)
 		out = append(out, child)
 	}
 	return out
+}
+
+// childReportActivity is a listed child's last report summary, whether its
+// parent awaits a report from it, and whether its State.Error is a settled
+// interruption's reason. Memory only; shared by AgentList and the subtree
+// active-descendant predicate (subtreeSummary).
+func (r *Runner) childReportActivity(st State, rec Record) (lastReport string, awaiting, settledInterrupt bool) {
+	awaiting = st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen || len(rec.PendingReports) > 0
+	if last := rec.LastTurn; last != nil {
+		lastReport = reportSummary(last.Result)
+		awaiting = awaiting || rec.ReportID != "" && rec.ReportID != rec.LastReportedTurn
+		// A settled interruption may leave its reason in State.Error.
+		settledInterrupt = last.Result.Status == TurnInterrupted && last.Result.Error == st.Error
+	}
+	if summary, closed := r.closedActivity(st.ID); closed {
+		return summary.lastReport, summary.awaitingReport, summary.settledInterruptError
+	}
+	return lastReport, awaiting, settledInterrupt
 }

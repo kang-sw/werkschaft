@@ -76,6 +76,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.WakeBlocked = !c.closed && (c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil)
 	st.Process = c.proc != nil
+	st.LiveExec = !c.closed && c.r.observedExecLive(c.rec.ReplyID) > 0
 	if c.proc != nil && !c.closed {
 		st.HarnessInstructions = c.r.harnessInstructionsStatus(c.rec)
 	}
