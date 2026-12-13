@@ -110,7 +110,9 @@ func publishLocked(next func(prev *Snapshot) (*Root, bool)) *Snapshot {
 	if root == prev.Root {
 		snap.Revision = prev.Revision
 	}
-	if root != prev.Root {
+	// A capped or failed mount has no watcher. Same-root forced refreshes
+	// must retry installation and keep reporting failures until it succeeds.
+	if root != prev.Root || publication.stop == nil {
 		publication.epoch++
 		if publication.stop != nil {
 			retireWatcherLocked(publication.stop)

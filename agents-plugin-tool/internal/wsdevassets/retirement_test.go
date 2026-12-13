@@ -111,3 +111,48 @@ func TestSourceStateCancellationBetweenEntries(t *testing.T) {
 		t.Fatalf("scan continued after stop: %d entries", visits)
 	}
 }
+
+func TestSameRootRefreshRecoversAfterRetirementCap(t *testing.T) {
+	Revert()
+	drainRetirements(t)
+	entered := make(chan struct{}, maxRetiringWatchers)
+	release := make(chan struct{})
+	var once sync.Once
+	starts := 0
+	var callback func()
+	replaceWatcher(t, func(_ *Root, changed func()) (func(), error) {
+		starts++
+		if starts <= maxRetiringWatchers {
+			return func() { entered <- struct{}{}; <-release }, nil
+		}
+		callback = changed
+		return func() {}, nil
+	})
+	t.Cleanup(func() { once.Do(func() { close(release) }); Revert(); drainRetirements(t) })
+	for i := 0; i < maxRetiringWatchers; i++ {
+		Swap(new(Root)) // The fixture watcher does no filesystem I/O.
+		Revert()
+		wstestutil.WaitSignal(t, "retired watcher blocked at barrier", entered)
+	}
+	root := new(Root)
+	for i := 0; i < 2; i++ {
+		snap := Swap(root)
+		if snap.Root != root || snap.BuildError() == nil {
+			t.Fatalf("capped refresh %d: root=%p error=%v", i, snap.Root, snap.BuildError())
+		}
+		if starts != maxRetiringWatchers {
+			t.Fatalf("started watcher while retirement cap was full: %d", starts)
+		}
+	}
+	once.Do(func() { close(release) })
+	drainRetirements(t)
+	recovered := Swap(root) // Exact pointer used by both capped publications.
+	if recovered.BuildError() != nil || starts != maxRetiringWatchers+1 || callback == nil {
+		t.Fatalf("same-root recovery: starts=%d error=%v", starts, recovered.BuildError())
+	}
+	callback()
+	wstestutil.WaitSignal(t, "recovered watcher publishes edits", recovered.Changed())
+	if got := Current(); got.Root != root || got.Revision != recovered.Revision+1 {
+		t.Fatalf("recovered callback: root=%p revision=%d", got.Root, got.Revision)
+	}
+}
