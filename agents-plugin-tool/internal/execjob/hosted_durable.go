@@ -47,6 +47,8 @@ func (h *Hosted) HolderGoneDurable(desc wsholder.Descriptor, exit wsholder.Exit)
 	}
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
+	// The holder Ack covers all queued cold output, including the final partial slot.
+	h.rings.Flush()
 	return h.save(j, row, rev)
 }
 

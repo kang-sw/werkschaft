@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { loadCompanion, makeFakeElement, makeFakeVrmRuntime } = require("./testdata/companion-vrm-test-support.cjs");
+const { installDocumentFragments } = require("./testdata/document-fragments.cjs");
 
 test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dynamic --companion-slot resize lockstep, and document gaze pass-through", async () => {
   const rafs = new Map(); let rafId = 0;
@@ -105,7 +106,7 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
   let messengerOpens = 0;
   const readPosts = [];
 
-  const { C } = loadCompanion({
+  const { C, context } = loadCompanion({
     document: doc,
     window: win,
     getComputedStyle: () => ({ visibility: "visible", display: "flex" }),
@@ -126,6 +127,7 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
       return { ok: true, status: 200, json: async () => ({}) };
     }
   });
+  installDocumentFragments(context);
   C.packLoader = onReady => ({
     load() {
       Promise.resolve().then(() => onReady({
@@ -149,6 +151,9 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
     nowPerf += dtMs;
     callbacks.forEach(fn => fn(nowPerf));
   };
+  // Mount layout runs through the shared scheduler: the first frame reads and
+  // applies the slot geometry, the next applies the hit box it queued.
+  step(16);
   step(16);
 
   const rootNode = doc.body.children[0];
@@ -237,10 +242,11 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
   assert.equal(windowCalls.refresh, beforeRefresh);
   assert.equal(scrollReads.length, 0, "swap hook does not read pre-restore scroll geometry");
   restoredTop = 213;
-  step(40);
-  assert.deepEqual(scrollReads, [213], "rebind samples the restored scroll position once");
+  step(40); // write phase: one coalesced rebind and stage-window sync
   assert.equal(windowCalls.sync, beforeSync + 1);
   assert.equal(windowCalls.refresh, beforeRefresh + 1);
+  step(40); // the rebind's scroll sample runs in the next frame's read phase
+  assert.deepEqual(scrollReads, [213], "rebind samples the restored scroll position once");
 
   // Narrow viewport (< 1600px) hides companion and clears --companion-slot + data-companion-dock.
   win.innerWidth = 1280;
@@ -641,7 +647,7 @@ test("Companion VRM aliasing fix: slot-scoped MSAA supersampling lifecycle, fall
   assert.match(css, /height:\s*var\(--vrm-canvas-h,\s*100vh\)/);
 });
 
-test("scene lighting survives renderer recreation and redraws paused overlays", async () => {
+test("scene lighting survives renderer recreation, redraws idle overlays once, and skips paused (hidden) rigs", async () => {
   const doc = { createElement: tag => makeFakeElement(tag, doc), addEventListener() {} };
   const frames = new Map();
   let frameId = 0;
@@ -669,20 +675,27 @@ test("scene lighting survives renderer recreation and redraws paused overlays", 
   await rig.mount(container, { width: 240, height: 280, dpr: 1 });
   assert.equal(rig.debugState().studio.sceneOverride, true);
   assert.equal(rig.debugState().studio.keyIntensity, 1.4);
-  rig.pause();
   snapshot.key.intensity = 0.6;
   rig.setSceneLighting(snapshot);
   rig.setSceneLighting(snapshot);
   assert.equal(frames.size, 1, "lighting redraw requests coalesce");
   const renders = fake.stats.renders;
   for (const [id, fn] of frames) { frames.delete(id); fn(); }
-  assert.equal(fake.stats.renders, renders + 1, "paused scene redraw does not need an animation tick");
+  assert.equal(fake.stats.renders, renders + 1, "an idle visible scene redraw does not need an animation tick");
+  // The stage pauses the rig only while its overlay is hidden; a hidden rig
+  // queues no redraw and the next visible frame renders the kept override.
+  rig.pause();
+  snapshot.key.intensity = 0.8;
+  rig.setSceneLighting(snapshot);
+  assert.equal(frames.size, 0, "a paused (hidden) rig queues no lighting redraw");
+  assert.equal(rig.debugState().studio.keyIntensity, 0.8, "the override still applies while paused");
   const canvas = container.all().find(el => el.className === "ws-companion-vrm-canvas");
   canvas.dispatchEvent({ type: "webglcontextlost", preventDefault() {} });
   canvas.dispatchEvent({ type: "webglcontextrestored" });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(rig.debugState().studio.sceneOverride, true);
-  assert.equal(rig.debugState().studio.keyIntensity, 0.6);
+  assert.equal(rig.debugState().studio.keyIntensity, 0.8);
+  rig.resume();
   rig.setSceneLighting(null);
   assert.equal(rig.debugState().studio.sceneOverride, false);
   assert.equal(frames.size, 1);

@@ -11,8 +11,8 @@ import (
 
 func searchRing(t *testing.T, perJob int64, data string) *JobOutput {
 	t.Helper()
-	r := NewOutputRings(perJob, 0)
-	j := r.NewJob()
+	r := NewOutputRings(searchRingOptions(perJob))
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte(data))
 	return j
 }
@@ -528,4 +528,15 @@ func TestJobOutputSearchTrailingSpillover(t *testing.T) {
 			}
 		}
 	}
+}
+
+func searchRingOptions(cap int64) RingOptions {
+	if cap <= 0 {
+		return RingOptions{RAMBytes: -1, IdleTTL: -1}
+	}
+	chunk := int64(128 << 10)
+	if cap < 1000 {
+		chunk = 7
+	}
+	return RingOptions{ChunkBytes: chunk, HeadChunks: 64, TailChunks: 192, RAMBytes: cap, IdleTTL: -1}
 }

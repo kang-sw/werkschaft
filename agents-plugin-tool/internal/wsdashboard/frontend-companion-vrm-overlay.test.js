@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const test = require("node:test");
 const { loadCompanion, makeFakeElement, makeFakeVrmRuntime } = require("./testdata/companion-vrm-test-support.cjs");
+const { installDocumentFragments } = require("./testdata/document-fragments.cjs");
 
 test("getCharacterBounds projects vrm.scene character meshes only (excluding scene props), caches within TTL, and updates on resize", async () => {
   const { pathToFileURL } = require("node:url");
@@ -111,7 +112,9 @@ test("getCharacterBounds projects vrm.scene character meshes only (excluding sce
 });
 
 test("VRM rail dock disables dragging, zeroes vertical lift/hop, survives rail DOM swaps, and renders FX inside viewport bounds", async () => {
-  let now = 0, raf = null, rafId = 0, timerId = 0;
+  let now = 0, rafId = 0, timerId = 0;
+  // Keyed frame queue: the stage loop and the shared layout scheduler each own a frame.
+  const rafs = new Map();
   const timers = new Map();
   let mutationCb = null;
   const storage = new Map();
@@ -144,7 +147,7 @@ test("VRM rail dock disables dragging, zeroes vertical lift/hop, survives rail D
   railEl.querySelectorAll = sel => sel.includes("#rail-companion-slot") ? [slotEl] : [];
 
   const fakeThree = makeFakeVrmRuntime("1");
-  const { C } = loadCompanion({
+  const { C, context } = loadCompanion({
     document: doc,
     getComputedStyle: () => ({ visibility: "visible", display: "flex" }),
     window: {
@@ -171,8 +174,8 @@ test("VRM rail dock disables dragging, zeroes vertical lift/hop, survives rail D
     clearTimeout: id => timers.delete(id),
     performance: { now: () => now },
     wsT: k => k,
-    requestAnimationFrame: fn => { raf = fn; return ++rafId; },
-    cancelAnimationFrame: () => { raf = null; },
+    requestAnimationFrame: fn => { rafs.set(++rafId, fn); return rafId; },
+    cancelAnimationFrame: id => { rafs.delete(id); },
     fetch: async url => {
       if (url.includes("/api/companion/packs?")) {
         return { ok: true, json: async () => ({ resolvedAuto: { packId: "vrm1" }, packs: [{ id: "vrm1", rev: "rv1", renderer: "vrm", schema: "ws-companion-vrm/v1" }] }) };
@@ -186,6 +189,7 @@ test("VRM rail dock disables dragging, zeroes vertical lift/hop, survives rail D
       return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer };
     }
   });
+  installDocumentFragments(context);
   C.quickMenu = () => ({ rebuild() {}, measure() {}, place() {}, close() {} });
   C.vrmRuntimeLoader = async () => fakeThree.runtime;
 
@@ -194,9 +198,12 @@ test("VRM rail dock disables dragging, zeroes vertical lift/hop, survives rail D
   const step = (dt = 40) => {
     now += dt;
     for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); t.fn(); }
-    const fn = raf; raf = null; if (fn) fn(now);
+    const batch = [...rafs.values()]; rafs.clear();
+    for (const fn of batch) fn(now);
   };
-  step();
+  // The hidden slot is unhidden by the first layout write; its measured rect is
+  // read by the next scheduled frame (one-frame read/write phase latency).
+  for (let i = 0; i < 3; i++) step();
 
   const rootNode = doc.body.children[0];
   const hitEl = rootNode.all().find(el => el.className === "ws-companion-hit");
@@ -240,7 +247,7 @@ test("VRM rail dock disables dragging, zeroes vertical lift/hop, survives rail D
     : { left: 12, top: 620, right: 352, bottom: 860, width: 340, height: 240 };
   slotEl = nextSlot;
   mutationCb?.();
-  step(40);
+  for (let i = 0; i < 3; i++) step(40);
   assert.equal(nextSlot.hidden, false, "new #rail-companion-slot after rail swap must become visible");
   assert.equal(stage.debugState().home.y, 860, "stage must re-anchor to swapped slot rect");
   assert.equal(fakeThree.stats.renderersCreated, 1, "rail swap must never recreate WebGL context");

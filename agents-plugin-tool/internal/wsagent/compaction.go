@@ -213,7 +213,7 @@ type compactRequest struct {
 	targetSlotID        string
 }
 
-// recordWorkerInstruction persists a worker's bounded original prompt and
+// recordWorkerInstruction persists a worker's whole original prompt and
 // latest distinct parent/user instruction on Record alongside existing writes.
 func recordWorkerInstruction(rec *Record, text string) {
 	if rec == nil || rec.Lead {
@@ -223,13 +223,12 @@ func recordWorkerInstruction(rec *Record, text string) {
 	if trimmed == "" {
 		return
 	}
-	bounded := wscompact.BoundedText(trimmed, wscompact.WorkerTaskBytes)
 	if rec.InitialPrompt == "" {
-		rec.InitialPrompt = bounded
+		rec.InitialPrompt = trimmed
 		return
 	}
-	if bounded != rec.InitialPrompt {
-		rec.LatestInstruction = bounded
+	if trimmed != rec.InitialPrompt {
+		rec.LatestInstruction = trimmed
 	}
 }
 
@@ -245,11 +244,10 @@ func workerTaskFromRing(records []wslive.RingRecord) (initial, latest string) {
 		if text == "" {
 			continue
 		}
-		bounded := wscompact.BoundedText(text, wscompact.WorkerTaskBytes)
 		if initial == "" {
-			initial = bounded
-		} else if bounded != initial {
-			latest = bounded
+			initial = text
+		} else if text != initial {
+			latest = text
 		}
 	}
 	return initial, latest
@@ -486,28 +484,6 @@ func (c *conv) wsManagedWorkerCompaction() bool {
 
 func (c *conv) wsManagedCompaction() bool {
 	return c.wsManagedLeadCompaction() || c.wsManagedWorkerCompaction()
-}
-
-// canNativeCompact reports whether this conversation can attempt a native
-// harness compaction command before falling back to external session rotation.
-// Durable backends (Werk), pending account-slot switches (which require a
-// process restart), missing processes, and roles/backends lacking native
-// compaction command or lifecycle support return false.
-func (c *conv) canNativeCompact() bool {
-	if c.r == nil || c.r.durableProcess(c.rec.Backend) || c.proc == nil || c.hasPendingAccountSlot() {
-		return false
-	}
-	p := c.r.opts.Backends[c.rec.Backend].CompactionProtocol()
-	if !p.DetectsLifecycle() {
-		return false
-	}
-	if (c.rec.Lead && !p.LeadCommand) || (!c.rec.Lead && !p.WorkerCommand) {
-		return false
-	}
-	if c.caps != nil && !c.caps.Allows(ItemCompaction) {
-		return false
-	}
-	return true
 }
 
 // workerAcceptsCompactionSummary reports a hosted worker (external ws-managed
@@ -1413,13 +1389,11 @@ func (c *conv) escalateHardOverflow() {
 }
 
 func stage1CompactionPrompt() string {
-	var fields []string
-	for _, f := range wscompact.ProseFields() {
-		fields = append(fields, f.Key)
-	}
 	return "Compaction is requested. Call ws/compact directly with summary using any of the seven string fields (" +
-		strings.Join(fields, ", ") +
-		"; omit or pass null to preserve a field's prior carried value, pass \"\" to explicitly clear it, or provide updated text), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. Write the summary in English regardless of the transcript language. End your turn after calling ws/compact."
+		compactionProseFieldList() +
+		"; omit or pass null to preserve a field's prior carried value, pass \"\" to explicitly clear it, or provide updated text), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. " +
+		compactionDetailedContinuityInstruction +
+		" Write the summary in English regardless of the transcript language. End your turn after calling ws/compact."
 }
 
 // rotateExternalSession executes ws-managed compaction for an external hosted
@@ -1503,7 +1477,8 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		priorSummary: priorProseSummary, hasDelta: hasDelta,
 		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
 		summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback,
-		state: c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
+		state:                c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
+		carryoverUnavailable: wscompact.HasCarryoverUnavailableNote(priorSummary),
 	}
 	if err := c.startPooledRotation(req, trigger, in); err != nil {
 		return false, err
@@ -1515,7 +1490,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	rec, rp, dialogRes := in.rec, in.rp, in.dialog
 	initialPrompt, latestInstruction, ticket := in.initialPrompt, in.latestInstruction, in.ticket
 	summary, rereadBudget, autoFallback := in.summary, in.rereadBudget, in.autoFallback
-	prose := scrubRotationProse(summary)
+	prose := wscompact.WithCarryoverUnavailableNote(scrubRotationProse(summary), in.carryoverUnavailable)
 	var rereads string
 	effectivePaths := summary.Paths
 	if len(summary.Paths) > 0 {
@@ -1973,12 +1948,12 @@ func (c *conv) workerCompactCallHint() string {
 	wsMode := c.workerAcceptsCompactionSummary()
 	if c.workerPermissionLevel == PermissionReadOnly {
 		if wsMode {
-			return "call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) and end your turn (or put resume state in your report)"
+			return "call ws/compact with " + workerDetailedSummaryPhrase() + " and end your turn (or put resume state in your report)"
 		}
 		return "call ws/compact and end your turn (or put resume state in your report)"
 	}
 	if wsMode {
-		return `call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}), then end your turn`
+		return "call ws/compact with " + workerDetailedSummaryPhrase() + ` and optional agenda_updates ({"<key>": {"value": ...}}), then end your turn`
 	}
 	return `call ws/compact (optional agenda_updates: {"<key>": {"value": ...}}), then end your turn`
 }
@@ -2011,12 +1986,12 @@ func (c *conv) workerHardSteerText(hard float64) string {
 	wsMode := c.workerAcceptsCompactionSummary()
 	if c.workerPermissionLevel == PermissionReadOnly {
 		if wsMode {
-			return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
+			return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact with %s now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel, workerDetailedSummaryPhrase())
 		}
 		return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
 	}
 	if wsMode {
-		return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel)
+		return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact with %s and optional agenda_updates ({"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel, workerDetailedSummaryPhrase())
 	}
 	return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact (optional agenda_updates: {"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel)
 }
@@ -2131,7 +2106,7 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	case supported && c.rec.Lead && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()):
 		action = "Call ws/compact directly at a safe boundary with the carry-forward fields in summary (and agenda_updates if your agenda needs updating)."
 	case supported && c.workerAcceptsCompactionSummary():
-		action = `Call ws/compact directly at a safe boundary with summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}).`
+		action = `Call ws/compact directly at a safe boundary with ` + workerDetailedSummaryPhrase() + ` and optional agenda_updates ({"<key>": {"value": ...}}).`
 	case supported:
 		action = "Call ws/compact directly at a safe boundary before continuing (include agenda_updates if your agenda needs updating). No summary prose is requested."
 	}
@@ -2440,7 +2415,11 @@ func (c *conv) compactInput(text string) string {
 }
 
 func (c *conv) compactionFallbackRestoreNote() string {
-	return fmt.Sprintf("<ws-restore cause=\"compaction\">\nYour ws session key is `%s`. Context was compacted. Fresh session state is available through the lead-only ws workflow_state tool. Keep using this same key.\n</ws-restore>\n", wscompact.EscapeFramingCloseTags(c.rec.WSKey))
+	state := "Fresh session state is available through the lead-only ws workflow_state tool."
+	if !c.rec.Lead {
+		state = c.workerStateRecoveryHint()
+	}
+	return fmt.Sprintf("<ws-restore cause=\"compaction\">\nYour ws session key is `%s`. Context was compacted. %s Keep using this same key.\n</ws-restore>\n", wscompact.EscapeFramingCloseTags(c.rec.WSKey), state)
 }
 
 func (c *conv) queueRestore(cause RestoreCause) {

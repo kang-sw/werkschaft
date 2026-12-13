@@ -17,15 +17,30 @@ func TestAmbientByteBounds(t *testing.T) {
 			}
 			lead, hidden := boundedLeadNotes(notes, 20, 30)
 			worker, more := boundedWorkerNotes(notes)
+			body := strings.Repeat("界", size)
 			for _, tc := range []struct {
 				s   string
 				cap int
 			}{{lead, 6144}, {worker, 4096}} {
-				if len(tc.s) > tc.cap || !utf8.ValidString(tc.s) {
-					t.Fatalf("invalid budget/UTF-8: %d/%d", len(tc.s), tc.cap)
+				if !utf8.ValidString(tc.s) || !strings.Contains(tc.s, "n000") {
+					t.Fatal("highest priority missing or invalid UTF-8")
 				}
-				if !strings.Contains(tc.s, "n000") {
-					t.Fatal("highest priority missing")
+				// Every rendered body is whole; nothing is cut mid-text.
+				budgeted := tc.s
+				for i, line := range strings.SplitAfter(tc.s, "\n") {
+					if !strings.HasPrefix(line, "- [repo]") {
+						continue
+					}
+					if !strings.HasSuffix(line, ": "+body+"\n") {
+						t.Fatalf("note body cut: %d bytes", len(line))
+					}
+					// Only the first-ranked note may exceed the budget on its own.
+					if i == 0 && len(line) > tc.cap {
+						budgeted = strings.TrimPrefix(budgeted, line)
+					}
+				}
+				if len(budgeted) > tc.cap {
+					t.Fatalf("remaining notes exceed budget: %d/%d", len(budgeted), tc.cap)
 				}
 			}
 			shown := strings.Count(lead, "[repo]")
@@ -35,8 +50,15 @@ func TestAmbientByteBounds(t *testing.T) {
 			if more != 100-strings.Count(worker, "[repo]") {
 				t.Fatalf("worker hidden %d", more)
 			}
-			if size == 10000 && (!strings.Contains(lead, "ws/note.query") || !strings.Contains(worker, "ws/note.query")) {
-				t.Fatal("missing truncation pointer")
+			if size == 10000 {
+				// The oversized first note renders whole; later notes degrade to
+				// key-only identities (lead) or the hidden count (worker).
+				if !strings.HasPrefix(lead, leadNoteLine(notes[0])) || !strings.Contains(lead, "Key only (note.query for the body): [repo] n001") {
+					t.Fatal("lead did not render the first note whole and later notes key-only")
+				}
+				if worker != "- [repo] n000: "+body+"\n" || more != 99 {
+					t.Fatalf("worker did not render the first note whole: %d bytes, %d more", len(worker), more)
+				}
 			}
 		})
 	}
@@ -85,7 +107,14 @@ func TestAmbientMachineExemptionAndTimestamp(t *testing.T) {
 		if start < 0 || end < 0 {
 			t.Fatal("missing note or overflow")
 		}
-		if size := len(tc.text[start : start+end+1]); size > tc.cap {
+		// The oversized first-ranked note renders whole and is exempt; the
+		// budget bounds the remaining notes.
+		rendered := tc.text[start : start+end+1]
+		first, rest, _ := strings.Cut(rendered, "\n")
+		if !strings.HasSuffix(first, ": "+strings.Repeat("界", 10000)) {
+			t.Fatalf("first-ranked note body cut: %d bytes", len(first))
+		}
+		if size := len(rest); size > tc.cap {
 			t.Fatalf("rendered non-machine bytes %d > %d", size, tc.cap)
 		}
 	}

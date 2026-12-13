@@ -170,36 +170,42 @@ func TestHostedOutputAppendOutsideLock(t *testing.T) {
 			j.row.State = HostedExited
 			row, _ := fx.h.snapLocked(j)
 			fx.h.mu.Unlock()
-			if calls != 1 || string(row.Tails[StreamCombined]) != "tail" || row.Written[StreamCombined] != 4 {
-				t.Fatalf("calls=%d row=%+v", calls, row)
+			// Metadata snapshots carry totals only; previews are read outside h.mu.
+			tails := fx.h.previewTails(j)
+			if calls != 1 || string(tails[StreamCombined]) != "tail" || row.Written[StreamCombined] != 4 {
+				t.Fatalf("calls=%d row=%+v tails=%q", calls, row, tails)
 			}
 		})
 	}
 }
 
-func TestHostedRowSnapshotMatchesTails(t *testing.T) {
+func TestHostedWrittenSnapshotMatchesTotals(t *testing.T) {
 	fx, j := scriptCleanupFixture(t)
-	// Exercise UTF-8 alignment at the preview boundary and both streams,
-	// including globally evicted prefixes, without changing ring storage.
+	// Exercise both streams past a small RAM budget, so chunks are evicted
+	// while totals and terminal previews must stay consistent.
 	fx.h.rings.mu.Lock()
-	fx.h.rings.total = 32 << 10
+	fx.h.rings.opts.RAMBytes = 32 << 10
 	fx.h.rings.mu.Unlock()
 	for i := 0; i < 6000; i++ {
 		fx.h.rings.Append(j.out, StreamStdout, []byte("가나다 abc\n"))
 		fx.h.rings.Append(j.out, StreamStderr, []byte("error é\n"))
 	}
 	for _, terminal := range []bool{false, true} {
-		written, tails := j.out.rowSnapshot(terminal)
+		if terminal {
+			fx.h.rings.Seal(j.out)
+		}
+		written := j.out.writtenSnapshot()
 		for s := Stream(0); s < streamCount; s++ {
 			if written[s] != j.out.Written(s) {
 				t.Fatalf("stream %d total mismatch", s)
 			}
-			if terminal {
+		}
+		if terminal {
+			tails := fx.h.previewTails(j)
+			for s := Stream(0); s < streamCount; s++ {
 				if string(tails[s]) != string(j.out.Tail(s, HostedPreviewBytes).Data) {
-					t.Fatalf("stream %d tail mismatch", s)
+					t.Fatalf("stream %d preview mismatch", s)
 				}
-			} else if tails[s] != nil {
-				t.Fatalf("running stream %d has preview", s)
 			}
 		}
 	}

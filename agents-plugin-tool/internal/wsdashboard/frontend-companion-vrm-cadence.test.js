@@ -8,7 +8,12 @@ const source = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-
 // Exercise the shipped scheduler and render gate, with the expensive pose/render
 // work replaced by a counter. Timers run after their deadline; rAF runs only at
 // the next display opportunity, never synchronously in the timer callback.
-const scheduler = source.slice(source.indexOf("    function schedule() {"), source.indexOf("    const stopAway ="));
+// schedule() closes over the stage's activity lease and its frame accounting;
+// the slice runs without them, so the harness declares the no-lease fallback
+// (`stageLease = null`) unless a test installs an always-active lease stub.
+const scheduler = "let stageLease = typeof leaseStub === 'undefined' ? null : leaseStub, accounted = 0;\n" +
+  "function accountFrames() { accounted++; }\n" +
+  source.slice(source.indexOf("    function schedule() {"), source.indexOf("    const stopAway ="));
 const cadence = source.slice(source.indexOf("      const minInterval = 1000 / targetFps;"),
   source.indexOf("      S.lastVrmRenderAt = stamp;") + "      S.lastVrmRenderAt = stamp;".length);
 
@@ -26,6 +31,7 @@ for (const hz of [60, 120]) {
         setTimeout(fn, delay) { timers.set(++id, { at: now + delay + 0.1, fn }); return id; },
         clearTimeout(key) { timers.delete(key); },
         slowPhase() {}, rendered() { renders++; },
+        leaseStub: { sync() {}, isActive: () => true },
       });
       vm.runInContext(`let frameSlot = -Infinity;
         function animate(stamp) {

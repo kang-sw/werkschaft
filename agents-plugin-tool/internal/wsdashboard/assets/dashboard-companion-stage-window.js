@@ -18,13 +18,14 @@
     const importModule = url => C.stageWindowImport ? C.stageWindowImport(url) : import(url);
     const doc = rail.ownerDocument;
     let bay, canvas, fallbackCanvas, list, stage, preset, pending, scrim = null;
-    let fallbackSize = null;
+    let fallbackSize = null, unobserveFallback = null;
     let weatherUnsubscribe = null;
     let feedUnsubscribe = null, releasePack = null, packUnsubscribe = null;
     let pack = null, packSource = null, packFlight = null;
     let overlay = null;
     let stageVisible = false;
     let lastAdaptedWeather = null;
+    let disposed = false;
     function reportScenery(windowModeOverride) {
       const sm = C.stateMachine;
       if (!sm || typeof sm.reportMetadata !== "function") return;
@@ -68,10 +69,59 @@
     const is3d = id => id === "colosseum" || id === "moraine";
     const MODES = ["bottom", "scene-front", "menu-slot", "menu-full"];
 
+    function syncWindowResources() {
+      windowLease?.setResources({ timers: 0, raf: 0 });
+    }
+    const windowLease = window.wsActivityLease?.register({
+      owner: "companion-stage-window",
+      surface: "scenery-window",
+      releaseCondition: "document hidden, scenery backend off, or disposed",
+      cancelScheduler: true,
+      deferSync: true,
+      isActive: () => !disposed && backend !== "off",
+      onActive({ reason }) {
+        if (fallbackCanvas && bay && !fallbackSize && typeof ResizeObserver === "function") {
+          fallbackSize = new ResizeObserver(paintFallback);
+          unobserveFallback = windowLease.observe(fallbackSize, bay);
+        }
+        if (fallbackCanvas) paintFallback();
+        syncWeather();
+        if (reason !== "init") stage?.wake?.();
+        syncWindowResources();
+      },
+      onSuspend() {
+        stopWeather();
+        syncWindowResources();
+      }
+    }) || null;
+
     function paintFallback() {
-      if (!fallbackCanvas || !bay) return;
-      const width = bay.clientWidth, height = bay.clientHeight;
-      if (!width || !height) return;
+      if (!fallbackCanvas || !bay || doc.hidden) return;
+      if (window.wsLayoutScheduler?.phase?.() === "write" && window.wsReadPhase && window.wsWritePhase) {
+        if (fallbackPaintRead) return;
+        fallbackPaintRead = window.wsReadPhase(() => {
+          fallbackPaintRead = null;
+          if (!fallbackCanvas || !bay || doc.hidden) return;
+          const width = bay.clientWidth, height = bay.clientHeight;
+          fallbackPaintWrite = window.wsWritePhase(() => {
+            fallbackPaintWrite = null;
+            drawFallback(width, height);
+          }, { owner: "companion-stage-window", key: "fallback-paint-write" });
+        }, { owner: "companion-stage-window", key: "fallback-paint-read" });
+        return;
+      }
+      drawFallback(bay.clientWidth, bay.clientHeight);
+    }
+
+    let fallbackPaintRead = null, fallbackPaintWrite = null;
+    function cancelFallbackPaint() {
+      fallbackPaintRead?.cancel?.();
+      fallbackPaintRead = null;
+      fallbackPaintWrite?.cancel?.();
+      fallbackPaintWrite = null;
+    }
+    function drawFallback(width, height) {
+      if (!fallbackCanvas || !bay || doc.hidden || !width || !height) return;
       fallbackCanvas.width = width;
       fallbackCanvas.height = height;
       const ctx = fallbackCanvas.getContext("2d");
@@ -85,6 +135,9 @@
 
     function fallback(enabled) {
       if (!enabled) {
+        cancelFallbackPaint();
+        unobserveFallback?.();
+        unobserveFallback = null;
         fallbackSize?.disconnect();
         fallbackSize = null;
         fallbackCanvas?.remove();
@@ -97,7 +150,8 @@
         bay.append(fallbackCanvas);
         if (typeof ResizeObserver === "function") {
           fallbackSize = new ResizeObserver(paintFallback);
-          fallbackSize.observe(bay);
+          if (windowLease) unobserveFallback = windowLease.observe(fallbackSize, bay);
+          else fallbackSize.observe(bay);
         }
       }
       paintFallback();
@@ -142,6 +196,7 @@
       backend = "off";
       mode = "bottom";
       reportScenery("bottom");
+      windowLease?.sync("backend-off");
     }
 
     // Bottom keeps the bay inside #rlist; the pinned modes hang the same node
@@ -244,6 +299,7 @@
       const revisionChanged = nextPack && pack?.rev !== nextPack.rev;
       pack = nextPack;
       backend = nextBackend;
+      windowLease?.sync("backend-" + backend);
       if (pack) {
         extra.setLighting?.(null);
         if (revisionChanged && (stage || pending)) {
@@ -360,17 +416,49 @@
       })();
     }
 
-    doc.addEventListener?.("visibilitychange", syncWeather);
     const observer = new MutationObserver(sync);
-    observer.observe(rail, { attributes: true, attributeFilter: ["data-companion-dock", "style"] });
+    const railWatchOpts = { attributes: true, attributeFilter: ["data-companion-dock", "style"] };
+    // Dock/slot attributes arrive while backend is still "off", so the rail
+    // observer cannot live under windowLease (which stays inactive until
+    // backend !== "off"). A separate watch lease keeps it active whenever the
+    // document is visible and tears it down when hidden or disposed.
+    const watchLease = window.wsActivityLease?.register({
+      owner: "companion-stage-window-watch",
+      surface: "rail-dock-watch",
+      releaseCondition: "document hidden or disposed",
+      deferSync: true,
+      isActive: () => !disposed,
+      onActive({ reason }) {
+        if (reason !== "init") sync();
+      }
+    }) || null;
+    if (windowLease) {
+      windowLease.addListener(doc, "visibilitychange", syncWeather);
+      windowLease.sync("init");
+    } else {
+      doc.addEventListener?.("visibilitychange", syncWeather);
+    }
+    if (watchLease) {
+      watchLease.observe(observer, rail, railWatchOpts);
+      watchLease.sync("init");
+    } else {
+      observer.observe(rail, railWatchOpts);
+    }
     return {
       sync,
       debugState() {
         return { ...stage?.debugState?.(), backend, scene: preset, pack: packSource ? { id: packSource.id, layer: packSource.layer, rev: packSource.rev } : pack, canvasSwaps, pending: !!pending };
       },
       refresh() { stage?.refresh(); },
-      wake() { stage?.wake(); },
-      dispose() { doc.removeEventListener?.("visibilitychange", syncWeather); observer.disconnect(); clear(); }
+      wake() { windowLease?.sync("wake"); stage?.wake(); },
+      dispose() {
+        disposed = true;
+        if (!windowLease) doc.removeEventListener?.("visibilitychange", syncWeather);
+        if (!watchLease) observer.disconnect();
+        clear();
+        watchLease?.dispose("dispose");
+        windowLease?.dispose("dispose");
+      }
     };
   };
 })(window.WsCompanion);

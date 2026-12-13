@@ -1294,3 +1294,16 @@ func (x *Index) membershipCount() int {
 	defer x.mu.Unlock()
 	return len(x.sessions)
 }
+
+// memberIDs returns the sorted member reply-ids without projecting sessions;
+// only the one-shot archive hot-catalog backfill snapshots it.
+func (x *Index) memberIDs() []string {
+	x.mu.Lock()
+	ids := make([]string, 0, len(x.sessions))
+	for id := range x.sessions {
+		ids = append(ids, id)
+	}
+	x.mu.Unlock()
+	sort.Strings(ids)
+	return ids
+}

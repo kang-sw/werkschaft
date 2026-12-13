@@ -41,6 +41,10 @@ type EnsureOptions struct {
 	Executable                                 ExecutableIdentity
 	IdleGrace, UnconsumedGrace, StartupTimeout time.Duration
 	Observe                                    Observer
+	// DrainOnly makes Ensure refuse before any directory, lock or process work:
+	// the manager only discovers, reclaims and indexes an existing namespace
+	// (for example, a pre-cutover holder directory being drained).
+	DrainOnly bool
 }
 
 func validateStartup(idle, unconsumed, timeout time.Duration, e ExecutableIdentity) error {
@@ -71,6 +75,9 @@ func EnsureCoreHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
 
 // EnsureHolder authenticates and owns exactly one kind and generation.
 func EnsureHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
+	if o.DrainOnly {
+		return nil, refusal("drain_only", "holder namespace is drain-only")
+	}
 	o.Kind = string(holderKind(o.Kind))
 	if !validKind(o.Kind) {
 		return nil, bad("unsupported holder kind")
@@ -330,6 +337,9 @@ func (m *Manager) ExpectedExecutable() (ExecutableIdentity, error) {
 }
 
 func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
+	if m.opts.DrainOnly {
+		return nil, refusal("drain_only", "holder namespace is drain-only")
+	}
 	select {
 	case m.gate <- struct{}{}:
 	case <-ctx.Done():

@@ -18,7 +18,7 @@ func TestHostedRailCountsIncludeBothOrigins(t *testing.T) {
 		{"child-user", "child", OriginUser, false},
 		{"ended", "lead", OriginAgent, true},
 	} {
-		j := &hostedJob{row: HostedJobRow{ID: row.id, Owner: row.owner, State: HostedRunning}, origin: row.origin, out: h.rings.NewJob(), done: make(chan struct{})}
+		j := &hostedJob{row: HostedJobRow{ID: row.id, Owner: row.owner, State: HostedRunning}, origin: row.origin, out: h.rings.NewJob(""), done: make(chan struct{})}
 		if err := h.admit(j); err != nil {
 			t.Fatal(err)
 		}

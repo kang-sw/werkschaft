@@ -246,10 +246,24 @@
     return modulePromise;
   }
 
+  // Faults (strikes, timeouts, fallbacks) go to console.warn so the frontend
+  // capture ring (WsFrontendLog) keeps them for dumps; both paths are bounded.
+  let faultWarnings = 0;
+  let lastFault = null;
+  function clipText(value, max) {
+    const text = String(value ?? "");
+    return text.length > max ? text.slice(0, max) + "…" : text;
+  }
   function warnOnce(message) {
     if (warned.has(message) || warned.size > 64) return;
     warned.add(message);
-    console.debug("[companion state machine] " + message);
+    console.warn("[companion state machine] " + message);
+  }
+  function warnFault(kind, message, recoverable) {
+    lastFault = { kind, message: clipText(message, 300), recoverable: recoverable === true, atMs: Date.now() };
+    if (faultWarnings >= 64) return;
+    faultWarnings++;
+    console.warn("[companion state machine] " + kind + ": " + clipText(message, 300));
   }
 
   function prefersBuiltin(packId) {
@@ -318,6 +332,8 @@
     const catalog = opts.catalog || { clips: [], expressions: [], gestures: [] };
     const queueEvent = opts.queueEvent || (event => sandbox.queueEvent(event));
     let live = true;
+    // passthrough: true while a static fallback yields the stage to the classic runner.
+    const passthrough = typeof opts.passthrough === "function" ? opts.passthrough : () => false;
     const disabled = C.disabledNotificationCues(opts.table);
     function ctx() {
       const counts = translator.counters();
@@ -351,7 +367,7 @@
         const atMs = Number.isFinite(signal?.atMs) ? signal.atMs : (Number.isFinite(now) ? now : Date.now());
         return commitBrainState(signal?.brain || signal?.payload || signal, { S, fireFn: fire, isLive: () => live, atMs });
       }
-      if (!live) return originalFire.call(runner, kind, now, guards, signal);
+      if (!live || passthrough()) return originalFire.call(runner, kind, now, guards, signal);
       const token = typeof signal?.token === "string" ? signal.token : undefined;
       if (kind === "brain:phase" && signal?.__internal !== true) {
         const next = normalizeBrainState(signal?.payload || signal);
@@ -422,6 +438,8 @@
   function alive(att, run) { return current === att && att.run === run; }
 
   function applyMixer(att, state) {
+    // A static fallback yields the stage; only switchAuthority hands it back.
+    if (att.authority === "static") return;
     att.S.mixerState = state;
     att.S.rig?.setUpdatePathActive?.(true);
     att.S.rig?.setMixerState?.(state, !att.S.characterHidden && att.S.model?.renderer === "vrm"
@@ -436,6 +454,17 @@
     att.S.rig?.resetBreakoutDedupe?.();
     // Null resets the clip mixer's spawn watermark without discarding clips.
     att.S.rig?.setMixerState?.(null);
+    if (source === "static") {
+      // Static fallback returns the stage to classic mode: the scenario runner,
+      // legacy VRMA and the Clip V2 idle sentinel own the rig again. A null
+      // base here would still read as script-owned and freeze the body.
+      att.updateAuthority = false;
+      att.S.mixerState = null;
+      att.S.rig?.setUpdatePathActive?.(false);
+      wake(att.S);
+      return;
+    }
+    att.updateAuthority = true;
     applyMixer(att, { base: null, expression: "idle" });
   }
 
@@ -459,9 +488,9 @@
     target.host = null;
     switchAuthority(att, "static");
     reportFallback(att, run, reason);
-    if (recoverable) {
-      scheduleRecovery(att, run, isFallbackTarget && !run.hostDisposed ? "fallback" : "primary");
-    }
+    const retrying = recoverable && scheduleRecovery(att, run, isFallbackTarget && !run.hostDisposed ? "fallback" : "primary");
+    warnFault(retrying ? "static fallback, retry " + att.recoveryCount + "/" + RECOVERY_DELAYS_MS.length
+      : recoverable ? "static fallback, recovery exhausted" : "static fallback", reason, recoverable);
   }
 
   function clearRecoveryTimer(att) {
@@ -619,13 +648,14 @@
       return;
     }
     run.fallbackReason = reason;
+    warnFault("fallback to the default conductor", reason, true);
     const target = run.fallback = { host: run.lib.createSandboxHost(), events: run.recent.splice(0), ready: false };
     switchAuthority(att, target.host);
     reportFallback(att, run, reason);
     target.host.onDiagnostic(d => {
       if (alive(att, run) && run.fallback === target && target.ready && d.kind === "fallback") {
         staticFallback(att, run, d.message, d.recoverable === true);
-      }
+      } else if (d.kind !== "ready" && d.kind !== "fallback" && d.message) warnOnce("default conductor " + d.kind + ": " + d.message);
     });
     target.host.onMixerState(state => {
       if (!alive(att, run) || run.fallback !== target || run.defaultFailed) return;
@@ -693,7 +723,7 @@
 
   async function replaceWithDefault(att, run, reason) {
     if (!alive(att, run)) return;
-    if (reason) { run.status = "fallback"; run.reason = reason; }
+    if (reason) { run.status = "fallback"; run.reason = reason; warnFault("pack script replaced by the default conductor", reason, !att.packFailed); }
     run.stopTicker?.();
     run.stopTicker = null;
     run.ready = false;
@@ -764,7 +794,6 @@
     const run = att.run = { host: null, fallback: null, recent: [], defaultFailed: false, defaultPermanentFailure: false, hostDisposed: false,
       status: prefersBuiltin(att.pack.id) ? "builtin" : !eligible(att.pack) && !att.etag ? "none" : forcedFallback ? "fallback" : "",
       reason: forcedFallback ? att.packReason : "" };
-    att.updateAuthority = true;
     switchAuthority(att, run);
     if (run.status && run.status !== "fallback") report(att.S, att.pack.id, run.status, "");
     else report(att.S, att.pack.id, "loading", "");
@@ -779,7 +808,7 @@
       queuedMetadata = {};
       att.stopSignals = run.lib.bindLiveProducers(C, att.S);
       att.wrap = wrapRunner(att.S, att.runner, { lib: run.lib, host, table: run.table, catalog,
-        queueEvent: event => queueFor(att, run, event) });
+        queueEvent: event => queueFor(att, run, event), passthrough: () => att.updateAuthority !== true });
       att.S.rig?.setSessionSwitchCallback?.(changed => liveSignals?.report("session:switch", { changed }));
       att.S.rig?.setClipMarkCallback?.((name, clip, timeSec, frameToken) =>
         liveSignals?.clipMark({ mark: name, clip, timeSec }, frameToken));
@@ -925,12 +954,37 @@
     return channel;
   }
 
+  // attachmentDiagnostics: a flat, bounded view of the live attachment for
+  // frontend dumps; it reads state only.
+  function attachmentDiagnostics() {
+    const att = current;
+    if (!att) return dormant ? { packId: clipText(dormant.pack?.id, 120), mode: "dormant" } : null;
+    const run = att.run;
+    const authority = att.authority;
+    const mode = authority === "static" ? "static" : !authority ? "none"
+      : run?.fallback && authority === run.fallback.host ? "fallback"
+      : run && authority === run.host ? (run.defaultMode ? "default" : "pack") : "loading";
+    let hostStatus = null;
+    try { hostStatus = run?.host?.state?.()?.status || null; } catch (_) { hostStatus = "error"; }
+    return {
+      packId: clipText(att.pack?.id, 120), mode, updateAuthority: att.updateAuthority === true,
+      recoveryCount: att.recoveryCount, recoveryPending: att.recoveryTimer !== null && att.recoveryTimer !== undefined,
+      packFailed: att.packFailed === true, packReason: clipText(att.packReason, 300),
+      defaultMode: run?.defaultMode === true, defaultFailed: run?.defaultFailed === true,
+      defaultPermanentFailure: run?.defaultPermanentFailure === true, failureReason: clipText(run?.failureReason, 300),
+      ready: run?.ready === true, hostStatus
+    };
+  }
+
   C.stateMachine = {
     attach, detach, wrapRunner, retry, setBuiltin, prefersBuiltin, eligible, fetchScript, reportInput, inputState,
     reportBrain, resetBrain, reportMetadata, reportSignal, isUpdateActive, scriptOwnsBase, composeBeat, syncVisibility,
     brain() { return getBrainContext(); },
     status() { return { ...last }; },
-    recordSpawn, diagnostics() { return { spawns: { ...spawnStats }, signals: liveSignals?.diagnostics() || null }; },
+    recordSpawn, diagnostics() {
+      return { spawns: { ...spawnStats }, signals: liveSignals?.diagnostics() || null,
+        attachment: attachmentDiagnostics(), lastFault: lastFault && { ...lastFault } };
+    },
     CHANNEL, PREF
   };
 })();

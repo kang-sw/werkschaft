@@ -118,3 +118,73 @@ func TestCompactionSummaryResourceIsInternal(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactionSummaryAndManualPromptsDetailedContinuity(t *testing.T) {
+	t.Setenv("WS_RSRC_DEV_CHECKOUT", "")
+	root, err := wsrsrc.PackageResources("wsflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := supervisorStageFrom(root, wsagent.CompactionSummaryRole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc", "compaction-summary", "compaction-summary.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range []struct {
+		label, text string
+	}{
+		{"packaged compaction-summary", st.SystemPrompt},
+		{"source compaction-summary.md", string(srcBytes)},
+	} {
+		normalized := strings.Join(strings.Fields(sample.text), " ")
+		lower := strings.ToLower(normalized)
+		for _, banned := range []string{"2,048", "2048", "32,768", "32768", "briefly"} {
+			if strings.Contains(lower, banned) {
+				t.Fatalf("%s contains banned brevity/cap token %q:\n%s", sample.label, banned, sample.text)
+			}
+		}
+		for _, want := range []string{
+			"detailed, thorough continuity prose",
+			"exact file paths",
+			"symbol anchors",
+			"commit hashes",
+			"ticket stems",
+			"agent IDs",
+			"settled decisions with their rationale",
+			"verification status",
+			"Write the summary in English regardless of the transcript language.",
+			"Omit a prose field when there is no new evidence for it",
+			"do not call tools",
+		} {
+			if !strings.Contains(normalized, want) {
+				t.Fatalf("%s missing %q:\n%s", sample.label, want, sample.text)
+			}
+		}
+	}
+
+	manualBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc", "lead-workflow-manual", "lead-workflow-manual.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agendaLine string
+	for _, line := range strings.Split(string(manualBytes), "\n") {
+		if strings.HasPrefix(line, "- **Agenda (`agenda.set`):**") {
+			agendaLine = line
+			break
+		}
+	}
+	if agendaLine == "" {
+		t.Fatal("lead-workflow-manual.md missing Agenda bullet")
+	}
+	for _, banned := range []string{"briefly", "compact live"} {
+		if strings.Contains(strings.ToLower(agendaLine), banned) {
+			t.Fatalf("Agenda bullet still has brevity framing %q: %s", banned, agendaLine)
+		}
+	}
+	if !strings.Contains(agendaLine, "agenda.clear") || !strings.Contains(agendaLine, "detail") {
+		t.Fatalf("Agenda bullet missing detail/clear guidance: %s", agendaLine)
+	}
+}

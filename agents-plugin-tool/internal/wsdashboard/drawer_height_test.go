@@ -75,40 +75,67 @@ tk.fitDrawer(); check('standalone full viewport below header', tkdrawer.style.pr
 headerBottom = 800; tk.fitDrawer(); check('standalone short viewport', tkdrawer.style.props['--tkh'], '0px');
 headerBottom = -10; tk.fitDrawer(); check('standalone negative header bottom', tkdrawer.style.props['--tkh'], '700px');
 
-// Exercise the actual mount observer without a browser or a window resize.
-var start = mount.indexOf('    if (window.ResizeObserver) {'), end = mount.indexOf("    window.addEventListener('scroll', wkFramePlace", start);
+// Exercise the actual mount observers and their activity lease without a browser
+// or a window resize.
+var start = mount.indexOf('    var drawerObserver = null'), end = mount.indexOf('    // the store page route', start);
 if (start < 0 || end < 0) throw new Error('missing tracker boundary observer');
-var watched = [], delivery, measures = 0, placements = 0;
-tk.window.ResizeObserver = true; tk.document = { hidden: false }; tk.ui.open = 'A';
-tk.O.drawerHeight = ctx.drMax; tk.O.drawerBoundary = composer;
-tk.ResizeObserver = function (fn) { delivery = fn; this.observe = function (n) { watched.push(n); }; };
+var observers = [], measures = 0, placements = 0;
+function noop() {}
+tk.window.ResizeObserver = true; tk.document = { hidden: false, addEventListener: noop, removeEventListener: noop }; tk.ui.open = 'A';
+win.addEventListener = win.removeEventListener = noop;
+tk.O.drawerHeight = ctx.drMax; tk.O.drawerBoundary = composer; tk.O.header = header;
+tk.tipFor = tk.HV = tk.MP = tk.MN = null; tk.WKF = { slot: null }; tk.trackerScroll = noop;
+tk.ResizeObserver = function (fn) { this.fn = fn; this.watched = []; observers.push(this); };
+tk.ResizeObserver.prototype.observe = function (n) { this.watched.push(n); };
+tk.ResizeObserver.prototype.unobserve = function (n) { this.watched = this.watched.filter(function (x) { return x !== n; }); };
+tk.ResizeObserver.prototype.disconnect = function () { this.watched = []; };
+function deliver(target, w, h) { observers[1].fn([{ target: target, borderBoxSize: [{ inlineSize: w, blockSize: h }] }]); }
 tk.requestAnimationFrame = function (fn) { frames.push(fn); return frames.length; };
 tk.measure = function () { measures++; };
 tk.wkFramePlace = function () { placements++; };
+vm.runInContext(require('./testdata/asset-source.cjs').readAssetSource('wswhiteboard', 'activity-lease.js'), tk);
+vm.runInContext('var trackerScrollLease = null, trackerDrawerLease = null, trackerWikiLease = null;' +
+  funcs(mount, ['trackerSurfaceOpen', 'trackerActivity', 'installTrackerLeases']), tk);
 vm.runInContext(mount.slice(start, end), tk);
-check('header, handles, and composer observed', [watched[0] === header, watched[1] === tkhandles, watched[2] === composer], [true, true, true]);
+check('handles observed alone; header and composer observed while the drawer shows',
+  [observers[0].watched.length, observers[0].watched[0] === tkhandles, observers[1].watched[0] === header, observers[1].watched[1] === composer], [1, true, true, true]);
+check('the open drawer wakes its lease with one measure', measures, 1);
+flush(); measures = 0;
+deliver(header, 800, 34); deliver(composer, 800, 200);
+check('the attach delivery only records sizes', [frames.length, measures], [0, 0]);
 headerBottom = 40; composerTop = 650;
-delivery(); delivery(); check('observer coalesces callbacks outside delivery', [frames.length, measures], [1, 0]);
+deliver(header, 800, 40); deliver(header, 800, 41); check('observer coalesces callbacks outside delivery', [frames.length, measures], [1, 0]);
 flush(); check('observer refits after header change', [tkdrawer.style.props['--tkh'], measures, placements], ['570px', 1, 1]);
-composerVisible = false; delivery(); flush();
+deliver(header, 800, 41); check('an unchanged size queues nothing', frames.length, 0);
+composerVisible = false; deliver(composer, 0, 0); flush();
 check('observer refits after display none', tkdrawer.style.props['--tkh'], '660px');
-composerVisible = true; composerTop = 600; delivery(); flush();
+composerVisible = true; composerTop = 600; deliver(composer, 800, 220); flush();
 check('observer refits after composer resize/show', tkdrawer.style.props['--tkh'], '520px');
-tk.ui.page = 'A'; composerTop = 500; delivery(); flush();
+tk.ui.page = 'A'; composerTop = 500; deliver(composer, 800, 300); flush();
 check('store page does not refit hidden drawer', tkdrawer.style.props['--tkh'], '520px');
 
 
 // The handle row remains visible while its drawer is closed. Font/locale/zoom
 // resizing must still update the host header's padding without another render.
-tk.ui.page = null; tk.ui.open = null;
+tk.ui.page = null; tk.ui.open = null; tk.trackerActivity();
+check('closed drawer detaches its header and composer observation', observers[1].watched.length, 0);
+var lease = win.wsActivityLease.snapshot().owners.tracker;
+check('closed tracker leases hold no listeners or observers', [lease.activeLeases, lease.listeners, lease.observers], [0, 0, 0]);
 tk.document.documentElement = { style: { props: {}, setProperty: function (k, v) { this.props[k] = v; } } };
 tk.lastTkhw = ''; tk.lastTktop = '';
 tkhandles.getBoundingClientRect = function () { return { width: 160 }; };
 vm.runInContext(funcs(render, ['measure']), tk);
-delivery();
+observers[0].fn([]);
 check('closed observer queues instead of measuring during delivery', tk.document.documentElement.style.props['--tkhw'], undefined);
 flush();
-check('closed drawer observer measures the visible handle row', tk.document.documentElement.style.props['--tkhw'], '166px');
+check('closed handle observer measures the visible handle row', tk.document.documentElement.style.props['--tkhw'], '166px');
+
+// Reopening reattaches the drawer observer and measures once; its attach report adds none.
+measures = 0; tk.measure = function () { measures++; };
+tk.ui.open = 'A'; tk.trackerActivity();
+check('reopened drawer observes header and composer again', observers[1].watched.length, 2);
+deliver(header, 800, 41); deliver(composer, 800, 260); flush();
+check('reopening measures once', measures, 1);
 
 function cssContract(src, selector, label) {
   var rules = src.replace(/\/\*[\s\S]*?\*\//g, '').match(/[^{}]+\{[^{}]*\}/g) || [];

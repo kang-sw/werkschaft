@@ -974,8 +974,9 @@ func credentialStatus(store *wscred.Store) func(provider string) (bool, error) {
 
 func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink, executable wsholdergo.ExecutableIdentity) *holderhub.Hub {
 	// Production Core/PTY holders live under <dashboardDir>/live/holders-go so
-	// they stay disjoint from the bare <cacheRoot>/dashboard/holders-go default
-	// fallback resolved when CacheDir == "" (for example, unisolated tests).
+	// they stay disjoint from <dashboardDir>/holders-go, where pre-64e1cf37 test
+	// binaries resolved their implicit default root. Pre-cutover production
+	// holders found there are drained, never extended (newDashboardHoldersWithCore).
 	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: filepath.Join(dir, "live"), Executable: executable})
 }
 
@@ -1005,7 +1006,22 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 	if err != nil {
 		panic(err)
 	}
-	hub = holderhub.New(holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit, Log: logw})
+	hubOpts := holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit, Log: logw}
+	// A v0.55.6 daemon kept its Core/PTY generations under <dir>/holders-go[/pty].
+	// Drain-only managers let this daemon adopt, stop and retire those children
+	// (clean forward upgrade) while every new generation starts under
+	// opts.CacheDir. They are omitted when opts.CacheDir already is dir.
+	if filepath.Clean(opts.CacheDir) != filepath.Clean(dir) {
+		drainOpts := wsholdergo.EnsureOptions{CacheDir: dir, Executable: opts.Executable, Observe: opts.Observe, DrainOnly: true}
+		if hubOpts.LegacyCore, err = wsholdergo.NewManager(drainOpts); err != nil {
+			panic(err)
+		}
+		drainOpts.Kind = "pty"
+		if hubOpts.LegacyPTY, err = wsholdergo.NewManager(drainOpts); err != nil {
+			panic(err)
+		}
+	}
+	hub = holderhub.New(hubOpts)
 	hub.AddSink(execLink)
 	return hub
 }

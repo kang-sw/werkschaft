@@ -52,7 +52,7 @@ func (h *Hosted) settleLockOutcomeLocked(j *hostedJob) {
 	row := &j.row
 	outcome := row.LockOutcome
 	if row.ExitCode != nil {
-		if reported, fetch, ok := wslock.ParseResult(j.out.Tail(StreamStderr, int(h.opts.JobBytes)).Data, row.LockDomain, *row.ExitCode); ok {
+		if reported, fetch, ok := wslock.ParseResult(j.out.TailResident(StreamStderr, int(h.opts.JobBytes)).Data, row.LockDomain, *row.ExitCode); ok {
 			outcome = wslock.MergeOutcome(outcome, reported)
 			if fetch != nil {
 				raw, err := json.Marshal(fetch)

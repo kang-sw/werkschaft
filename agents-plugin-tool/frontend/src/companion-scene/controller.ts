@@ -1,4 +1,6 @@
 import { isFixedWindowMode, scrollElevation, toWindowMode } from "../companion-stage/window-geometry.ts";
+import { activityLeaseFor, type ActivityLeaseHandle } from "../lib/activity-lease.ts";
+import { layoutSchedulerFor, type LayoutTicket } from "../lib/layout-scheduler.ts";
 import type { Options, Initial, Handle, SceneInstance, Frame, BeforeRender, EngineApi, SceneId, Quality, Tod } from "./types.ts";
 import { createEngine } from "./engine.ts";
 import { createScheduler } from "./scheduler.ts";
@@ -22,6 +24,9 @@ export { PORTRAIT_ASPECT, portraitFov };
 export function mount(opts: Options, initial: Initial): Handle {
   const { THREE, bay, canvas } = opts, doc = bay.ownerDocument;
   const win = doc.defaultView ?? window;
+  const leaseRegistry = activityLeaseFor(win);
+  const layoutScheduler = layoutSchedulerFor(win);
+  const LEASE_OWNER = "companion-scene";
   const motion = win.matchMedia("(prefers-reduced-motion: reduce)"), wide = win.matchMedia("(min-width: 1600px)");
   const lifetime = new AbortController(), listeners = { signal: lifetime.signal };
   const engine = createEngine(THREE, canvas, isQuality(initial.quality) ? initial.quality : "balanced");
@@ -57,52 +62,155 @@ export function mount(opts: Options, initial: Initial): Handle {
   const preset = tod.clonePreset(tod.DEFAULT_PRESETS.day);
   const frame: Frame = { dt: 0, time: 0, scroll: 0, view: requestedView, idle: false, reducedMotion: false, quality: engine.quality, camera, sunDir: engine.shared.uSunDir.value, preset };
   const before: BeforeRender = { ...frame, renderer: engine.renderer, engineApi };
+  let wakeLease: ActivityLeaseHandle | null = null;
+  let sceneLease: ActivityLeaseHandle | null = null;
+  let syncingInternal = false;
+  let wakeReadTicket: LayoutTicket | null = null;
+  let wakeWriteTicket: LayoutTicket | null = null;
+  let listScrollOff: (() => void) | null = null;
+  let listResizeOff: (() => void) | null = null;
+  let listIntersectOff: (() => void) | null = null;
+  const activeRafs = new Set<number>(), activeTimers = new Set<number>();
+  function accountFrames() {
+    sceneLease?.setResources({
+      raf: activeRafs.size + (offscreenCheck ? 1 : 0),
+      timers: activeTimers.size,
+    });
+  }
   const scheduler = createScheduler({
-    now: () => win.performance.now(), request: f => win.requestAnimationFrame(f),
-    cancel: id => win.cancelAnimationFrame(id),
-    timeout: (f, delay) => win.setTimeout(f, delay), clear: id => win.clearTimeout(id),
+    now: () => win.performance.now(),
+    request: f => {
+      const id = win.requestAnimationFrame(t => {
+        activeRafs.delete(id);
+        accountFrames();
+        f(t);
+      });
+      activeRafs.add(id);
+      accountFrames();
+      return id;
+    },
+    cancel: id => {
+      activeRafs.delete(id);
+      win.cancelAnimationFrame(id);
+      accountFrames();
+    },
+    timeout: (f, delay) => {
+      const id = win.setTimeout(() => {
+        activeTimers.delete(id);
+        accountFrames();
+        f();
+      }, delay);
+      activeTimers.add(id);
+      accountFrames();
+      return id;
+    },
+    clear: id => {
+      activeTimers.delete(id);
+      win.clearTimeout(id);
+      accountFrames();
+    },
   }, render, opts.isIdle);
 
   function clearLighting() {
     if (!lightingActive) return;
     lightingActive = false; opts.onLighting?.(null);
   }
-  function stop() { scheduler.stop(); lastTime = -Infinity; clearLighting(); }
-  function measure() {
-    visible = false;
-    if (disposed || !list || lost || unavailable || doc.hidden || !intersecting || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) return false;
+  function cancelOffscreenCheck() {
+    if (!offscreenCheck) return;
+    win.cancelAnimationFrame(offscreenCheck);
+    offscreenCheck = 0;
+  }
+  function cancelWakeJobs() {
+    wakeReadTicket?.cancel(); wakeReadTicket = null;
+    wakeWriteTicket?.cancel(); wakeWriteTicket = null;
+  }
+  function syncLeases() {
+    if (!wakeLease && !sceneLease) return;
+    syncingInternal = true;
+    try {
+      wakeLease?.sync("internal");
+      sceneLease?.sync("internal");
+    } finally {
+      syncingInternal = false;
+    }
+  }
+  function stop() {
+    cancelOffscreenCheck();
+    scheduler.stop();
+    lastTime = -Infinity;
+    clearLighting();
+    accountFrames();
+  }
+  function readMeasure() {
+    if (disposed || !list || lost || unavailable || doc.hidden || !intersecting || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) {
+      return { visible: false, resizing: false, w: width, h: height, pr: engine.size.pr, changed: false };
+    }
     const pane = bay.getBoundingClientRect(), viewport = clipHost(list).getBoundingClientRect();
     const clipBottom = fixed ? viewport.bottom : viewport.top + list.clientHeight;
-    if (!pane.width || !pane.height || !viewport.height || pane.bottom <= viewport.top || pane.top >= clipBottom) return false;
-    visible = true;
+    if (!pane.width || !pane.height || !viewport.height || pane.bottom <= viewport.top || pane.top >= clipBottom) {
+      return { visible: false, resizing: false, w: width, h: height, pr: engine.size.pr, changed: false };
+    }
     // Visible slice inside the clip viewport (CSS px, top-left origin in the bay).
     const sliceTop = Math.max(pane.top, viewport.top), sliceBottom = Math.min(pane.bottom, clipBottom);
     // The slice is full-width: only the vertical extent is clipped by the rail.
     clip.x = 0; clip.y = sliceTop - pane.top; clip.h = sliceBottom - sliceTop; clip.w = pane.width;
     clipped = clip.h < pane.height - 0.5;
     const pr = pixelRatio(win.devicePixelRatio || 1, engine.quality);
-    if (doc.documentElement.hasAttribute?.("data-companion-resizing")) return false;
+    if (doc.documentElement.hasAttribute?.("data-companion-resizing")) {
+      return { visible: true, resizing: true, w: width, h: height, pr: engine.size.pr, changed: false };
+    }
     const changed = width !== pane.width || height !== pane.height || pr !== engine.size.pr;
-    width = pane.width; height = pane.height;
-    if (changed) {
-      engine.setSize(width, height, pr);
+    return { visible: true, resizing: false, w: pane.width, h: pane.height, pr, changed };
+  }
+  function applyMeasure(measured: ReturnType<typeof readMeasure>) {
+    visible = measured.visible;
+    if (!measured.visible || measured.resizing) return false;
+    width = measured.w; height = measured.h;
+    if (measured.changed) {
+      engine.setSize(width, height, measured.pr);
       camera.aspect = width / height; camera.updateProjectionMatrix();
       scene?.resize?.(engine.size, engine.quality);
     }
-    return changed;
+    return measured.changed;
+  }
+  function measure() {
+    return applyMeasure(readMeasure());
   }
   function refresh(force = false) {
     const changed = measure();
-    if (!visible || !scene) { stop(); return; }
+    if (!visible || !scene) { stop(); syncLeases(); return; }
+    syncLeases();
     scheduler.refresh(true, motion.matches, force || changed);
+  }
+  function scheduleWakeMeasure() {
+    if (disposed) return;
+    if (!layoutScheduler) {
+      refresh(true);
+      return;
+    }
+    wakeReadTicket?.cancel();
+    wakeReadTicket = layoutScheduler.readPhase(() => {
+      wakeReadTicket = null;
+      if (disposed || !list || lost || unavailable || doc.hidden) return;
+      const measured = readMeasure();
+      wakeWriteTicket?.cancel();
+      wakeWriteTicket = layoutScheduler.writePhase(() => {
+        wakeWriteTicket = null;
+        if (disposed) return;
+        const changed = applyMeasure(measured);
+        if (!visible || !scene) { stop(); syncLeases(); return; }
+        syncLeases();
+        scheduler.refresh(true, motion.matches, true || changed);
+      }, { owner: LEASE_OWNER, key: "wake-apply" });
+    }, { owner: LEASE_OWNER, key: "wake-measure" });
   }
   function render(now: number) {
     if (disposed || lost || unavailable || !visible || !scene) return;
     // visibilitychange normally handles this; guard races before the next event.
-    if (doc.hidden) { visible = false; stop(); return; }
+    if (doc.hidden) { visible = false; stop(); syncLeases(); return; }
     // A coalesced scroll draw re-measures once: visibility and the clip slice
     // move with scrollTop, while the altitude itself is read below every draw.
-    if (scrollDirty) { scrollDirty = false; measure(); if (!visible) { stop(); return; } }
+    if (scrollDirty) { scrollDirty = false; measure(); if (!visible) { stop(); syncLeases(); return; } }
     try {
       const idle = opts.isIdle(), reduced = motion.matches;
       const dt = Number.isFinite(lastTime) ? Math.min(0.2, Math.max(0, now - lastTime) / 1000) : 0;
@@ -166,7 +274,7 @@ export function mount(opts: Options, initial: Initial): Handle {
       frames++; opts.fallback(false);
     } catch (error) {
       lost = engine.gl.isContextLost(); unavailable = !lost;
-      visible = false; stop(); opts.fallback(true);
+      visible = false; stop(); cancelWakeJobs(); syncLeases(); opts.fallback(true);
       if (!lost) console.warn("Companion scene rendering failed", error);
     }
   }
@@ -198,32 +306,20 @@ export function mount(opts: Options, initial: Initial): Handle {
       refresh(true);
     } catch (error) {
       if (signal.aborted || disposed || ticket !== generation) return;
-      disposeScene(); unavailable = true; opts.fallback(true); opts.onLighting?.(null);
+      disposeScene(); unavailable = true; stop(); cancelWakeJobs(); syncLeases(); opts.fallback(true); opts.onLighting?.(null);
       console.warn("Companion scene build failed", error);
     }
   }
   const size = new ResizeObserver(() => refresh());
-  size.observe(bay);
   let drawerOpen = doc.documentElement.classList.contains("rail-open");
   const railClass = new MutationObserver(() => {
     const open = doc.documentElement.classList.contains("rail-open");
     if (!doc.documentElement.hasAttribute?.("data-companion-resizing")) refresh();
     if (open !== drawerOpen) { drawerOpen = open; refresh(); }
   });
-  railClass.observe(doc.documentElement, { attributes: true, attributeFilter: ["class", "data-companion-resizing"] });
-  doc.addEventListener("visibilitychange", () => refresh(true), listeners);
-  wide.addEventListener("change", () => refresh(), listeners);
-  motion.addEventListener("change", () => { stop(); refresh(true); }, listeners);
-  canvas.addEventListener("webglcontextlost", event => {
-    event.preventDefault(); lost = true; visible = false; stop(); opts.onLighting?.(null); opts.fallback(true);
-  }, listeners);
-  canvas.addEventListener("webglcontextrestored", () => {
-    if (disposed) return;
-    lost = unavailable = false; engine.restore(); scene?.resize?.(engine.size, engine.quality); refresh(true);
-  }, listeners);
   // The transparent avatar overlays the canvas, so observe the bay's parent as well.
   const pointerHost = bay.parentElement ?? bay;
-  pointerHost.addEventListener("pointermove", event => {
+  const onPointerMove = (event: PointerEvent) => {
     if (!visible || disposed || motion.matches) return;
     const pane = bay.getBoundingClientRect();
     tx = geom.clamp(((event.clientX - pane.left) / pane.width) * 2 - 1, -1, 1);
@@ -231,8 +327,64 @@ export function mount(opts: Options, initial: Initial): Handle {
     const wasIdle = opts.isIdle();
     opts.activity();
     if (wasIdle) scheduler.wake();
-  }, { passive: true, ...listeners });
-  pointerHost.addEventListener("pointerleave", () => { tx = ty = 0; }, listeners);
+  };
+  const onPointerLeave = () => { tx = ty = 0; };
+  if (leaseRegistry) {
+    wakeLease = leaseRegistry.register({
+      owner: LEASE_OWNER,
+      surface: "wake",
+      releaseCondition: "hidden, unbound, lost, unavailable, or disposed",
+      deferSync: true,
+      cancelScheduler: true,
+      isActive: () => !disposed && !!list && !lost && !unavailable,
+      onSuspend() {
+        cancelWakeJobs();
+        cancelOffscreenCheck();
+        accountFrames();
+      },
+      onActive() {
+        if (syncingInternal) return;
+        lastTime = -Infinity;
+        scheduleWakeMeasure();
+      },
+    });
+    sceneLease = leaseRegistry.register({
+      owner: LEASE_OWNER,
+      surface: "scene",
+      releaseCondition: "hidden, inactive, lost, unavailable, or disposed",
+      deferSync: true,
+      cancelScheduler: true,
+      isActive: () => !disposed && !!list && !!scene && visible && !lost && !unavailable,
+      onSuspend() {
+        cancelWakeJobs();
+        visible = false;
+        tx = ty = 0;
+        stop();
+      },
+    });
+    wakeLease.observe(size, bay);
+    wakeLease.observe(railClass, doc.documentElement, { attributes: true, attributeFilter: ["class", "data-companion-resizing"] });
+    wakeLease.addListener(wide, "change", () => refresh());
+    sceneLease.addListener(motion, "change", () => { stop(); refresh(true); });
+    sceneLease.addListener(pointerHost, "pointermove", onPointerMove as EventListener, { passive: true });
+    sceneLease.addListener(pointerHost, "pointerleave", onPointerLeave);
+  } else {
+    size.observe(bay);
+    railClass.observe(doc.documentElement, { attributes: true, attributeFilter: ["class", "data-companion-resizing"] });
+    doc.addEventListener("visibilitychange", () => refresh(true), listeners);
+    wide.addEventListener("change", () => refresh(), listeners);
+    motion.addEventListener("change", () => { stop(); refresh(true); }, listeners);
+    pointerHost.addEventListener("pointermove", onPointerMove as EventListener, { passive: true, ...listeners });
+    pointerHost.addEventListener("pointerleave", onPointerLeave, listeners);
+  }
+  canvas.addEventListener("webglcontextlost", event => {
+    event.preventDefault(); lost = true; visible = false; stop(); cancelWakeJobs(); syncLeases(); opts.onLighting?.(null); opts.fallback(true);
+  }, listeners);
+  canvas.addEventListener("webglcontextrestored", () => {
+    if (disposed) return;
+    lost = unavailable = false; engine.restore(); scene?.resize?.(engine.size, engine.quality);
+    lastTime = -Infinity; syncLeases(); scheduleWakeMeasure();
+  }, listeners);
 
   // A pinned window clips against its panel; the inline window against the list.
   function clipHost(current: HTMLElement) {
@@ -243,14 +395,23 @@ export function mount(opts: Options, initial: Initial): Handle {
   }
   function bind(next: HTMLElement | null) {
     if (disposed || next === list) return;
-    stop(); intersection?.disconnect(); listEvents?.abort();
-    if (list) size.unobserve(list);
+    stop(); cancelWakeJobs();
+    listScrollOff?.(); listScrollOff = null;
+    listResizeOff?.(); listResizeOff = null;
+    listIntersectOff?.(); listIntersectOff = null;
+    intersection?.disconnect(); intersection = null;
+    listEvents?.abort(); listEvents = null;
+    if (list && !wakeLease) size.unobserve(list);
     list = next; intersecting = true;
     scrollTarget = scrollCur = readScrollTarget();
     if (list) {
       const current = list;
       listEvents = new AbortController();
-      current.addEventListener("scroll", () => {
+      (wakeLease
+        ? (fn: () => void) => { listScrollOff = wakeLease.addListener(current, "scroll", fn, { passive: true }); }
+        : (fn: () => void) => { current.addEventListener("scroll", fn, { passive: true, signal: listEvents!.signal }); }
+      )(() => {
+        if (disposed || doc.hidden || lost || unavailable) return;
         // Altitude follows scrollTop at once; only the GPU draw is coalesced into
         // one scheduler frame, so a 120Hz scroll burst cannot force 120 renders.
         scrollTarget = readScrollTarget();
@@ -262,18 +423,22 @@ export function mount(opts: Options, initial: Initial): Handle {
         else if (!offscreenCheck) {
           // Not drawing: measuring per scroll event would force layout at the
           // input rate. One re-check per frame finds the bay coming back.
-          offscreenCheck = win.requestAnimationFrame(() => { offscreenCheck = 0; if (!disposed) refresh(); });
+          offscreenCheck = win.requestAnimationFrame(() => { offscreenCheck = 0; accountFrames(); if (!disposed) refresh(); });
+          accountFrames();
         }
         if (wasIdle) scheduler.wake();
-      }, { passive: true, signal: listEvents.signal });
-      size.observe(current);
+      });
+      if (wakeLease) listResizeOff = wakeLease.observe(size, current);
+      else size.observe(current);
       intersection = new IntersectionObserver(entries => {
         if (list !== current) return;
         intersecting = entries.some(entry => entry.target === bay && entry.isIntersecting);
         refresh();
       }, { root: clipHost(current) });
-      intersection.observe(bay);
+      if (wakeLease) listIntersectOff = wakeLease.observe(intersection, bay);
+      else intersection.observe(bay);
     }
+    syncLeases();
     refresh(true);
   }
   if (isScene(sceneId)) void loadScene(sceneId);
@@ -331,7 +496,9 @@ export function mount(opts: Options, initial: Initial): Handle {
     },
     dispose() {
       if (disposed) return;
-      disposed = true; generation++; build?.abort(); stop();
+      disposed = true; visible = false; generation++; build?.abort(); stop(); cancelWakeJobs();
+      wakeLease?.dispose("dispose"); sceneLease?.dispose("dispose");
+      layoutScheduler?.cancelOwner(LEASE_OWNER);
       lifetime.abort(); listEvents?.abort(); intersection?.disconnect(); size.disconnect(); railClass.disconnect();
       try { disposeScene(); } finally { engine.dispose(); opts.onLighting?.(null); list = null; }
     },

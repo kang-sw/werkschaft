@@ -1,8 +1,8 @@
 {
-  "brief_sha256": "1e6c6632af4554c0bdc6a25b1935c276e07151b2e33310123af2692d42f8b56a",
+  "brief_sha256": "afc4232acaeaac1d33ae8b0bb4934f6e2c3fc3ed5a3ca4ef9030a658d6fdcf7b",
   "detail_json_sha256": {
     "agenda.clear": "c4f05977569ad8838b72514f690168d33ea71abcc67003a4ab150e9957ed6cfb",
-    "agenda.list": "2254a839f217e7d86f1fddeab64ab2979577de557285dd0df99f1f14188cffb1",
+    "agenda.list": "121ce440cdb43a743bcc08d7f804beafad274d9f10907c7fa757dcb7d0873c61",
     "agenda.set": "d35ede5e62f4f1fe7bccd4ebd3300540b4e3d1c1078ceeeb019ef3a0f73e8ae3",
     "agent.collection_release": "f7885c1cff73099b5d747ca8eb410011e21579d870be099945d08504f5efb7d2",
     "agent.grant": "2498f56f51f862ac2c118d9ecf1ffb635d6bc05b6e516213669be70b60ef33ee",
@@ -177,7 +177,7 @@
   },
   "detail_text_sha256": {
     "agenda.clear": "641a10e2c9cb1520fec5b56c76e7e8edb3e1b117e2d4673e3e9a97227efe3c9e",
-    "agenda.list": "8a3842f249676ecb67e42347e745fbd47dc659a3bdae819d17e02d69a3900d11",
+    "agenda.list": "765ff7c4afc723fa168d55b1f667e2e812a94613aeae3715e5e51956a10740f3",
     "agenda.set": "22c7e5c4a4607a9eb3a74fe8699246d609f68a80fd9cf2fad1a7d658a3c9fa1b",
     "agent.collection_release": "1fdff372aa2a2e2889f1927c8b06d81b981e3fba6083cf81c3d471403e875215",
     "agent.grant": "4f9e35451392175e23c936c2cf814dc1be4d75014e9f7b70d233bb2b5cf2fed8",

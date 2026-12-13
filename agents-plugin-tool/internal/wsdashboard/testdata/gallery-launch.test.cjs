@@ -43,6 +43,7 @@ function load() {
       await new Promise(setImmediate); this.runFrames();
     }};
   require('node:vm').runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../wswhiteboard/assets/layout-phase.js'), 'utf8'), {window:global.window, setTimeout, clearTimeout});
+  require('node:vm').runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../wswhiteboard/assets/activity-lease.js'), 'utf8'), {window:global.window});
   delete require.cache[require.resolve("../assets/dashboard-weather-feed.js")];
   delete require.cache[require.resolve("../assets/gal-launch-weather.js")];
   global.window.WsGalLaunchWeather = require("../assets/gal-launch-weather.js");
@@ -882,6 +883,68 @@ test('a queued scenery pointer sample cannot follow pointerleave or window blur'
   scheduler.flush(); scheduler.flush();
   assert.deepEqual(pointers, [[0.5, 0.5]], 'a move after leave publishes again');
   w.manualFrames = false;
+  s.ui.destroy(); scheduler.flush();
+  assert.equal(scheduler.violations.length, 0);
+});
+
+test('suspended scenery detaches every producer and wakes with one remeasure', async () => {
+  const presentations = [], ros = [];
+  const s = scenery(true, null, null, w => {
+    w.WsSceneryManager = {create: () => ({setPresentation: p => presentations.push(p), unregister() {}, dispose() {}})};
+    w.ResizeObserver = class {
+      constructor(fn) { this.fn = fn; this.targets = []; ros.push(this); }
+      observe(e) { this.targets.push(e); } unobserve(e) { this.targets = this.targets.filter(x => x !== e); }
+      disconnect() { this.targets = []; }
+    };
+  });
+  const w = global.window, d = global.document, scheduler = w.wsLayoutScheduler;
+  let bounds = 0, frames = 0;
+  w.getComputedStyle = () => ({overflowX:'visible', overflowY:'visible'});
+  s.host.getBoundingClientRect = () => { bounds++; return {left:0, top:0, right:300, bottom:200, width:300, height:200}; };
+  const raf = w.requestAnimationFrame;
+  w.requestAnimationFrame = fn => { frames++; return raf(fn); };
+  const lease = () => w.wsActivityLease.snapshot().owners['gal-launch'];
+  const producers = () => [[d,'scroll'],[d,'transitionend'],[d,'transitioncancel'],[w,'resize'],[s.host,'click'],[s.host,'pointermove']]
+    .reduce((n, [el, k]) => n + (el.listeners[k] || []).length, 0);
+  s.toggle(); scheduler.flush();
+  const [gate, geometry] = s.observers, io = s.observers.find(o => o instanceof w.IntersectionObserver), ro = ros[0];
+  assert.equal(lease().activeLeases, 1);
+  assert.equal(lease().listeners, 6); assert.equal(producers(), 6);
+  assert.equal(lease().observers, 2, 'geometry MutationObserver plus the host/bar ResizeObserver');
+  assert.ok(geometry.targets.length > 0); assert.equal(ro.targets.length, 2);
+  const perMeasure = bounds; assert.ok(perMeasure > 0);
+  assert.equal(presentations.at(-1).visible, true);
+  const causes = [
+    ['document hidden', () => { d.hidden = true; d.fire('visibilitychange'); }, () => { d.hidden = false; d.fire('visibilitychange'); }],
+    ['launcher inactive', () => { s.host.removeAttribute('data-active'); gate.fn([]); }, () => { s.host.setAttribute('data-active', ''); gate.fn([]); }],
+    ['off-screen', () => io.fn([{target:s.host, isIntersecting:false}]), () => io.fn([{target:s.host, isIntersecting:true}])],
+  ];
+  for (const [name, hide, show] of causes) {
+    w.manualFrames = false;
+    hide(); scheduler.flush();
+    const held = lease(); assert.deepEqual([held.activeLeases, held.listeners, held.observers, held.timers, held.raf], [0,0,0,0,0], name + ': lease holds no resources');
+    assert.equal(producers(), 0, name + ': scroll/resize/transition/pointer producers detached');
+    assert.equal(geometry.targets.length, 0, name + ': geometry MutationObserver detached');
+    assert.equal(ro.targets.length, 0, name + ': ResizeObserver detached');
+    assert.equal(presentations.at(-1).visible, false, name + ': portal publishes hidden once');
+    assert.ok(gate.targets.length > 0 && io.targets.length > 0, name + ': wake signals stay observed');
+    assert.ok(d.listeners.visibilitychange.length > 0 && d.listeners['ws-page-visibility'].length > 0, name + ': visibility wake signals stay attached');
+    w.manualFrames = true;
+    const idle = [bounds, frames, presentations.length];
+    for (let i = 0; i < 3; i++) d.fire('scroll');
+    w.fire('resize'); s.host.fire('pointermove', {clientX:1, clientY:1});
+    assert.deepEqual([bounds, frames, presentations.length], idle, name + ': producers run no reads, frames or writes');
+    w.manualFrames = false;
+    const before = [bounds, presentations.length];
+    show(); scheduler.flush();
+    assert.equal(bounds - before[0], perMeasure, name + ': wake remeasures exactly once');
+    assert.equal(presentations.length - before[1], 1); assert.equal(presentations.at(-1).visible, true);
+    assert.equal(lease().activeLeases, 1); assert.equal(producers(), 6); assert.equal(ro.targets.length, 2);
+  }
+  s.toggle(); scheduler.flush();
+  assert.equal(lease(), undefined, 'scenery off disposes the lease');
+  assert.ok(Object.values(d.listeners).every(a => !a.length), 'scenery off keeps no wake signals either');
+  assert.ok(s.observers.every(o => !o.targets.length)); assert.equal(ro.targets.length, 0);
   s.ui.destroy(); scheduler.flush();
   assert.equal(scheduler.violations.length, 0);
 });

@@ -733,10 +733,10 @@ func TestCompactionLegacyAndOversizedEnvelopeOutFallbackAndEviction(t *testing.T
 		t.Fatal(err)
 	}
 
-	// 2. Oversized caller summary (> MaxSummaryBytes) -> Meta omits compaction_summary, sibling Meta intact, Envelope.Out recovers verbatim.
+	// 2. Oversized caller summary (> MaxSummaryMetaBytes) -> Meta omits compaction_summary, sibling Meta intact, Envelope.Out recovers verbatim.
 	hugeProse := strings.TrimSpace(strings.Repeat("한국어 긴 요약 문장입니다. ", 1600))
-	if len(hugeProse) <= wscompact.MaxSummaryBytes {
-		t.Fatalf("expected hugeProse > MaxSummaryBytes, got %d", len(hugeProse))
+	if len(hugeProse) <= wscompact.MaxSummaryMetaBytes {
+		t.Fatalf("expected hugeProse > MaxSummaryMetaBytes, got %d", len(hugeProse))
 	}
 	hugeSummary := &wscompact.LeadSummary{
 		Prose: make([]string, len(wscompact.ProseFields())),

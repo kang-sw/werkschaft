@@ -525,7 +525,7 @@ func TestReadOutputByOffsetPollsTheMergedStream(t *testing.T) {
 // retained byte reads from Evicted and says output was dropped.
 func TestReadOutputReportsAGapAtEvicted(t *testing.T) {
 	fx := &hostedFixture{t: t, holders: newFakeExecHolders(), sessions: newFakeExecSessions(), store: newMemHostedStore(), exitDir: t.TempDir()}
-	h, err := NewHosted(HostedOptions{Holders: fx.holders, Store: fx.store, Sessions: fx.sessions, ExitDir: fx.exitDir, Window: time.Second, JobBytes: 64})
+	h, err := NewHosted(HostedOptions{Holders: fx.holders, Store: fx.store, Sessions: fx.sessions, ExitDir: fx.exitDir, Window: time.Second, Ring: RingOptions{ChunkBytes: 8, HeadChunks: 1, TailChunks: 20, RAMBytes: 64, IdleTTL: -1}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -151,6 +151,14 @@ type HostedStore interface {
 	Close() error
 }
 
+// LazyHostedStore separates metadata startup and updates from preview payloads.
+// PutMeta updates an existing row and never changes its tail columns.
+type LazyHostedStore interface {
+	LoadMeta() ([]HostedJobRow, error)
+	LoadTails(id string) ([3][]byte, error)
+	PutMeta(row HostedJobRow) error
+}
+
 // ErrHostedStoreClosed is a HostedStore's answer after Close.
 var ErrHostedStoreClosed = errors.New("hosted exec store is closed")
 
@@ -323,10 +331,8 @@ const (
 	// HostedPreviewBytes bounds the inline output a reply or notice
 	// carries and each stream's persisted tail.
 	HostedPreviewBytes = InlineBudget
-	// hostedJobBytes and hostedTotalBytes bound the in-memory output
-	// rings, per job and across jobs.
-	hostedJobBytes   = 1 << 20
-	hostedTotalBytes = 100 << 20
+	// hostedJobBytes bounds the stderr parse tail and Retained suffix.
+	hostedJobBytes = 1 << 20
 	// hostedHolderRing is each job holder's own ring: what a restarted
 	// daemon replays from a running job.
 	hostedHolderRing = 1 << 20
@@ -351,7 +357,7 @@ const (
 	// resident byte budget and safety ceiling. HostedListMax bounds one listing.
 	HostedMaxJobs          = 200
 	HostedMaxResidentBytes = 100 << 20
-	HostedMaxHistoryJobs   = 4096
+	HostedMaxHistoryJobs   = 10000
 	HostedMinOwnerRetained = 10
 	HostedListMax          = 50
 	// noticeRetryEvery paces the retry of notices that could not be

@@ -44,6 +44,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-session-scope.js",
 	"wb/layout-phase.js",
 	"wb/residency-ledger.js",
+	"wb/activity-lease.js",
 	"dashboard-ticks.js",
 	"dashboard-time-format.js",
 	"dashboard-convo-scroll.js",
@@ -195,6 +196,7 @@ var dashboardScriptFiles = []string{
 var companionScriptFiles = []string{
 	"wb/layout-phase.js",
 	"wb/residency-ledger.js",
+	"wb/activity-lease.js",
 	"dashboard-companion-builtins.js",
 	"dashboard-companion-scenes.js",
 	"dashboard-companion-packs.js",
@@ -673,6 +675,9 @@ func loadDashboardAssetsFor(snap *wsdevassets.Snapshot) (*dashboardAssets, error
 				if name == "wb/residency-ledger.js" {
 					return wswhiteboard.ResidencyLedgerScriptFor(snap)
 				}
+				if name == "wb/activity-lease.js" {
+					return wswhiteboard.ActivityLeaseScriptFor(snap)
+				}
 				return root.ReadFile(devAssetDir + "/" + name)
 			})
 		}, func(err error) {
@@ -692,6 +697,9 @@ func embeddedDashboardAsset(name string) ([]byte, error) {
 	}
 	if name == "wb/residency-ledger.js" {
 		return wswhiteboard.ResidencyLedgerScriptFor(wsdevassets.Embedded())
+	}
+	if name == "wb/activity-lease.js" {
+		return wswhiteboard.ActivityLeaseScriptFor(wsdevassets.Embedded())
 	}
 	// Logical dashboard sources include this generated fragment as well as
 	// static files. Direct source readers must use the same embedded bytes.

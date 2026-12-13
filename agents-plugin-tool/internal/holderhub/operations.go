@@ -550,6 +550,7 @@ func (h *Hub) retireGeneration(id string, g *generation, c *core.Client) {
 		clients = g.clients
 		g.clients = [roleCount]*core.Client{}
 		delete(h.generations, id)
+		delete(h.drainOnly, id)
 		g.wakeReclaimLocked()
 		for _, e := range h.entries {
 			if e.generation == g {
@@ -745,7 +746,9 @@ func (h *Hub) retirementWorker() {
 // retireOtherHashes holds scanMu to prevent scans re-adopting a draining holder.
 // Production scans/admissions begin only under StartDaemon's dashboard lock;
 // the predecessor has closed its hub before releasing that lock. Other-hash
-// generations receive no new reservations from this daemon.
+// generations receive no new reservations from this daemon. Drain-only
+// (pre-cutover namespace) generations never receive reservations either, so
+// they retire under the same final inventory regardless of their hash.
 func (h *Hub) retireOtherHashes() {
 	h.scanMu.Lock()
 	defer h.scanMu.Unlock()
@@ -770,8 +773,11 @@ func (h *Hub) retireOtherHashes() {
 			continue
 		}
 		ep := c.Endpoint()
+		if ep.Kind != g.record.Kind || ep.BinaryHash != g.record.BinaryHash {
+			continue
+		}
 		hash := expected[g.record.Kind]
-		if hash != "" && ep.Kind == g.record.Kind && ep.BinaryHash == g.record.BinaryHash && ep.BinaryHash != hash {
+		if h.drainOnly[id] || (hash != "" && ep.BinaryHash != hash) {
 			candidates[id] = g
 		}
 	}

@@ -92,10 +92,12 @@ func TestHostedOriginSurvivesARestart(t *testing.T) {
 	if row, _ := fx.store.row(agent.ID); row.Origin != "" {
 		t.Fatalf("stored agent row origin = %q", row.Origin)
 	}
+	// Keep synthetic restored legacy rows within HistoryTTL.
+	now := time.Now().UnixMilli()
 	code := 0
 	for _, legacy := range []struct{ id, origin string }{{"exec_legacy_empty", ""}, {"exec_legacy_unknown", "robot"}} {
-		row := hostedStoreRunningRow(legacy.id, 1)
-		row.Owner, row.HolderID, row.State, row.ExitCode, row.EndedAt, row.Origin = "lead", "", HostedExited, &code, 2, legacy.origin
+		row := hostedStoreRunningRow(legacy.id, now-2)
+		row.Owner, row.HolderID, row.State, row.ExitCode, row.EndedAt, row.Origin = "lead", "", HostedExited, &code, now-1, legacy.origin
 		if err := fx.store.Put(row); err != nil {
 			t.Fatal(err)
 		}
