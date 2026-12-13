@@ -5,7 +5,7 @@ declare namespace ws {
      * Return the current ws configuration in one read-only view: the resolved config path and per-scope override resolution (session, project, global, builtin) plus the full tuning-knob catalog (each knob's writer, schema-derived field options, allowed/default scope, harness applicability, and current value). Use this to discover every supported config.tune key and its exact write contract. When session_key is supplied, session-scope overrides are included and annotated.
      * @returnsGo mcp.configListView
      * @tier 2
-     * @brief Inspect resolved settings and the tuning catalog, including permitted scopes, current values, writer tools, and harness applicability.
+     * @brief Inspect resolved settings and the tuning catalog: permitted scopes, values, writer tools, harness applicability.
      */
     function list(args: {
       /**

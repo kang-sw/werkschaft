@@ -313,10 +313,11 @@
 
   // A framed view creates its observer only while the outer shell opts in.
   function startCompanionRelay() {
-    // Plain trailing timer cleared in dispose() and not owned by geometryLease:
-    // semantic flushes must still coalesce and deliver while hidden, whereas
-    // geometryLease suspends and clears timers whenever the page hides.
-    var timer = 0, last = -Infinity, lastEdgeKey = "";
+    // Plain trailing timer cleared in dispose() and on hide; not owned by
+    // geometryLease. Mutations only mark the semantic state dirty: the DOM is
+    // scanned in the coalesced trailing flush (at most 4 Hz while visible) and
+    // never while hidden, where `hiddenDirty` defers the flush to wake.
+    var timer = 0, last = -Infinity, lastRouteKey = "", hiddenDirty = false;
     var serialized = "", geometryKey = "", geometry = { landmarks: {}, drawerOpen: false, rightColActive: false };
     var semantic = null, geometryJob = null, revealGeneration = 0, askLandmarkElements = [], pendingPointerExit = null;
     var baseline = true, disposed = false, listened = new AbortController();
@@ -736,8 +737,9 @@
       if (timer) { clearTimeout(timer); timer = 0; }
       if (disposed) return;
       last = performance.now();
+      hiddenDirty = false;
       var payload = collect(), next = JSON.stringify(payload);
-      lastEdgeKey = readEdgeKey();
+      lastRouteKey = routeKey();
       notifyParentSessionSwitch(payload);
       payload.events = pending.splice(0);
       semantic = { ...payload, events: [] };
@@ -745,42 +747,26 @@
       serialized = next;
     }
 
-    function readEdgeKey() {
+    // O(1) route identity; every other semantic field (asks, permissions,
+    // phase, failures) is derived by collect() in the coalesced flush.
+    function routeKey() {
       if (baseline) return "baseline";
-      var route = rid ? "session" : doc.body.classList.contains("tk-paged") ? "tracker" : "home";
-      var phase = "", subdeep = false, failed = false, inactive = false, askKey = "", permKey = "";
-      if (rid) {
-        var clive = doc.querySelector("#r-convlive .clive[data-phase]") || doc.querySelector("#r-convlive .clive");
-        phase = clive?.dataset?.phase || "";
-        subdeep = (Number(clive?.dataset?.subdeep) || 0) > 0;
-        failed = !!(doc.querySelector("#r-head .tph-chips .chip.fail, #r-tree .agent.root.failed") ||
-          phase === "failed" || phase === "error");
-        inactive = sessionInactive();
-        var openAsks = asks();
-        if (openAsks.ids.size) askKey = Array.from(openAsks.ids).sort().join(",");
-        var perms = permissionKeys();
-        if (perms.size) {
-          permKey = Array.from(perms.entries()).map(function (entry) { return entry[0] + "=" + entry[1]; }).sort().join(",");
-        }
-      }
-      return [
-        route,
-        rid || "",
-        phase,
-        subdeep ? "1" : "0",
-        failed ? "1" : "0",
-        inactive ? "1" : "0",
-        inputTracker.isMainComposerTyping() ? "1" : "0",
-        askKey,
-        permKey
-      ].join("\n");
+      return (rid ? "session" : doc.body.classList.contains("tk-paged") ? "tracker" : "home") + "\n" + (rid || "");
     }
 
+    // Called per mutation batch, keystroke and change event: only O(1) edge
+    // signals publish synchronously, so bursts never scan the DOM at
+    // mutation rate (frontend-authoring.md §4) and hidden documents do no
+    // recurring work (§5).
     function queue(immediate) {
       if (disposed) return;
-      if (immediate === true || pending.length || inputTracker.hasEdge() || !lastEdgeKey || readEdgeKey() !== lastEdgeKey) {
+      if (immediate === true || pending.length || inputTracker.hasEdge() || !lastRouteKey || routeKey() !== lastRouteKey) {
         publish();
         queueGeometry();
+        return;
+      }
+      if (pageHidden()) {
+        hiddenDirty = true;
         return;
       }
       if (!timer) {
@@ -829,10 +815,13 @@
     function visible() {
       if (disposed) return;
       geometryLease.sync("page-visibility");
-      if (!pageHidden()) {
-        showRegions();
-        if (semantic) publish();
+      if (pageHidden()) {
+        // Hand an armed trailing flush to wake instead of scanning while hidden.
+        if (timer) { clearTimeout(timer); timer = 0; hiddenDirty = true; }
+        return;
       }
+      showRegions();
+      if (semantic || hiddenDirty) publish();
     }
 
     function inRightCol(target) {

@@ -23,25 +23,28 @@ Dispatch **Bundled launch** `review-handler`, authority: "workdir-write", with c
 Scenario: branch | range. Mode: full | lite (default full; range always full). Range: <base>..<head>. Config: <path> | none.
 Authority: <ticket or inline contract> | none. Block ticket: <stem> | none.
 Release gate: yes | no. Stamp: track | return (default track). Accepted dispositions: <finding ID and disposition> | none.
-Retry: <prior findings artifact and prior reviewed SHA> | none.
+Retry: <prior findings artifact and prior reviewed SHA or repair range> | none.
 ```
 
-Relay findings, outcome, and the handler's `suite:` line(s) in the user's language; on `ask-user`, ask and resume the same handler. On ranges, commit the stamped ledger (after appending any returned `stamps:` via `{{.McpNamespace}}/review.stamp`) via `{{.McpNamespace}}/git.commit` with `followups` (`category: "review"`, `<path>:<line> <summary>` per level, plus `important` for accepted unfixed Important findings); `git.followups` reads them at ship. Record release-gate `concern` IDs and dispositions in `## AI Context`.
+Relay findings, outcome, and the handler's `suite:` line(s) in the user's language; on `ask-user`, ask and resume the same handler. On ranges, commit the stamped ledger (after appending any returned `stamps:` via `{{.McpNamespace}}/review.stamp`) via `{{.McpNamespace}}/git.commit` with `followups` (`category: "review"`, `<path>:<line> <summary>` per level, plus `important` for accepted unfixed Important findings); `git.followups` reads them at ship. Record release-gate `concern` IDs and dispositions in `## AI Context`. Only immediate sweeps stamp `claimed`; ordinary and release-gate range reviews stamp clearing verdicts only.
 
 ### Immediate sweep
 
-When `{{.McpNamespace}}/git.merge` signals `review_watermark_sweep` or `{{.McpNamespace}}/review.marker` reports due, dispatch `review-handler` over the range unless a sweep is already running on this track.
-- In parallel/worktree mode, use a separate pooled `full` checkout pinned to the range head with `Stamp: return` while merges continue; apply returned stamps via `{{.McpNamespace}}/review.stamp`, commit the ledger on the review track, then release the worktree and scratch branch. In serial mode, use the current checkout with `Stamp: track` and wait before the next review-track merge.
-- On findings, own clearly bounded repairs that need no policy/design decision: delegate, verify, merge, and re-review without asking first; escalate design/policy calls, large changes, or hard failures to the user. Unfixed findings remain real debt; review followup notes are rarely revisited.
-- Before a release-gate review, wait for any in-flight immediate sweep to finish.
+When `{{.McpNamespace}}/git.merge` signals `review_watermark_sweep` or `{{.McpNamespace}}/review.marker` reports due, dispatch a sweep over `<claimed_head>..<head>` (or from the frontier head when `claimed_head` is unset) whenever due — including while earlier claimed sweeps still run:
+1. **Claim:** on the review track, record `{{.McpNamespace}}/review.stamp(base: <base>, head: <orig>, verdict: "claimed")` and commit the ledger so `claimed_head` advances immediately while the release frontier stays at `<base>` (allowing disjoint parallel sweeps without overlap).
+2. **Review:** in parallel/worktree mode, run `review-handler` in a pooled `full` checkout pinned to `<orig>` with `Stamp: return` while review-track merges continue; apply returned stamps on the review track via `{{.McpNamespace}}/review.stamp`, commit the ledger, and release the worktree and scratch branch. In serial mode, use the current checkout with `Stamp: track` and wait before the next review-track merge.
+3. **Repair and close:** on findings, own clearly bounded repairs autonomously without asking first (unfixed findings remain real debt; review followups are rarely revisited): repair on a normal `impl/<track>/*` branch, run targeted repair-diff re-review over `<repair-base>..<fix-head>` with the prior findings artifact, merge repair commit `M` onto the review track, and close the slice on the review track — stamp `<base>..<M>: pass` if `M`'s first parent is `<orig>` (no intervening review-track commits), else `<base>..<orig>: pass` with `ref: "fix:<M>"` (full 40-hex SHA). Close a blocked slice the same way after its repair merges rather than re-claiming. Escalate design/policy calls, large changes, or hard failures to the user.
+4. **Stalled claims:** an `open_claims` entry from `{{.McpNamespace}}/review.marker(format: json)` is stalled when you have no live `review-handler` covering it (e.g., after compaction, host handoff, or an exit without a stamp — never by elapsed time). Re-dispatch `review-handler` once over the same `<base>..<orig>` (re-stamping the identical `claimed` line is an idempotent no-op); if re-dispatch is impossible or fails again, escalate to the user. Before a release-gate review, wait for or resolve any `open_claims`.
 
 ### Outcome
 
 - **`clear`:** on a branch, merge per Merge Approval Method (else ask "Merge?") and notify per Notification Method; on a range, the ledger commit ends the flow.
-- **`fix` (ordinary review):** ask whether to fix locally or pass to the contributor. Local repairs go to Delegate with findings path and target (`{{.SkillNamespace}}:lead-ticket` and `{{.SkillNamespace}}:lead-run` **only when Delegate's Gate requires a ticket**); contributor findings use Comment Method or hand over the path.
-- **Re-review:** pass the prior findings artifact **and prior reviewed SHA on every retry**, keeping the original base while extending head through repairs.
+- **`fix`:**
+  - *Ordinary review:* ask whether to fix locally or pass to the contributor. Local repairs go to Delegate with findings path and target (`{{.SkillNamespace}}:lead-ticket` and `{{.SkillNamespace}}:lead-run` **only when Delegate's Gate requires a ticket**); contributor findings use Comment Method or hand over the path.
+  - *Immediate sweep:* own bounded repairs autonomously per `### Immediate sweep` without asking; escalate design/policy calls, large changes, or hard failures.
+- **Re-review:** for repairs on an `impl/<track>/*` branch, run targeted repair-diff re-review over only `<repair-base>..<fix-head>` with `Retry:` supplying the prior findings artifact (never swallowing unrelated review-track merges); keep the original base while extending head only when re-reviewing a single branch PR itself.
 - **`judgment`:** discuss ordinary reviews under `### Discussion`; return unresolved release-gate decisions to Ship.
-- **Release gate (`yes` only):** allow one repair and re-review round; stop on repeated root cause, second failed repair, or scope growth, leaving blockers open. Return one terminal result to `{{.SkillNamespace}}:lead-ship` (`{{.McpNamespace}}/playbook.read(name: "lead-ship")`) with reviewed SHA, eligible cut SHA or `none`, and open finding IDs.
+- **Release gate (`yes` only):** allow one repair and re-review round; stop on repeated root cause, second failed repair, or scope growth, leaving blockers open. Return one terminal result to `{{.SkillNamespace}}:lead-ship` (`{{.McpNamespace}}/playbook.read(name: "lead-ship")`) with reviewed SHA, eligible cut SHA (the fully cleared `HEAD`, or the folded frontier head from `{{.McpNamespace}}/review.marker(format: json)` only when `pending_fix_heads` is empty, else `none`), and open finding IDs.
 
 ### Stops and output
 

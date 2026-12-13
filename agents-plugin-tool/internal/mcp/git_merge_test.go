@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -344,6 +345,54 @@ func TestImplMergeReleaseReviewEvidence(t *testing.T) {
 	}
 	if !strings.Contains(r.text(), "does not establish review quality or absence of unresolved findings") {
 		t.Fatal("missing evidence limitation")
+	}
+}
+
+func TestImplMergeReleaseReviewEvidenceFoldErrorUsesPrefixNote(t *testing.T) {
+	t.Parallel()
+	root, branch := mergeFixture(t, "main")
+	base := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "main")))
+	runGit(t, root, "checkout", branch)
+	runGit(t, root, "commit", "--allow-empty", "-m", "o1")
+	o1 := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+	runGit(t, root, "commit", "--allow-empty", "-m", "o2")
+	o2 := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+	for _, e := range []wsreview.Entry{
+		{Base: base, Head: base, Verdict: wsreview.VerdictBootstrap},
+		{Base: base, Head: o1, Verdict: wsreview.VerdictClaimed},
+		{Base: o1, Head: o2, Verdict: wsreview.VerdictPass},
+	} {
+		if err := wsreview.Append(root, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, root, "add", "ai-docs/.review-ledger.md")
+	runGit(t, root, "commit", "-m", "out-of-order ledger")
+
+	failingLedgerRunner := wsgitRunnerFunc(func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "merge-base" {
+			return nil, fmt.Errorf("merge-base inspection failed")
+		}
+		if len(args) >= 2 && args[0] == "rev-list" && slices.Contains(args, "--topo-order") {
+			return nil, fmt.Errorf("rev-list graph failed")
+		}
+		return wsgit.ExecRunner{}.RunGit(ctx, dir, args...)
+	})
+
+	r, err := mergeImplBranch(context.Background(), root, failingLedgerRunner, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
+	if err != nil || r.Status != "policy_blocked" {
+		t.Fatalf("result=%+v err=%v", r, err)
+	}
+	if r.Review == nil || r.Review.Frontier == nil || r.Review.Frontier.Head != base {
+		t.Fatalf("review frontier = %+v, want conservative prefix %s", r.Review, base)
+	}
+	for _, want := range []string{
+		"Review ledger fold unavailable; frontier evidence limited to the in-order ledger prefix before the first claim",
+		"open claims and pending fix witnesses unknown",
+	} {
+		if !strings.Contains(r.Review.Note, want) {
+			t.Fatalf("note = %q, missing %q", r.Review.Note, want)
+		}
 	}
 }
 

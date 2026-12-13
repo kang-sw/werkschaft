@@ -313,51 +313,78 @@ func (r *childTierRuntime) ArchiveDetach(id string) error {
 	return r.archiveRuntimeFake.ArchiveDetach(id)
 }
 
+// A closed child pinned by static input (unread mail, a pending report) is
+// Tier 1 only when its parent is closed: under (3789)=a an open or unknown
+// parent leaves it Tier 5 "pending input". When the parent was already
+// evicted (present only as an archived catalog row, not in the hot index),
+// populateArchiveParentClosed's archived-catalog fallback is what marks the
+// parent closed, so upkeep and the eviction candidate path both see Tier 1.
 func TestArchiveEvictPreservesTier1ParentClosed(t *testing.T) {
-	a, _ := archiveMigrationFixture(t, 500)
+	a, _ := archiveMigrationFixture(t, 1)
 	ctx := context.Background()
 	now := a.now()
-	rt := &childTierRuntime{
-		facts: map[string]ArchiveRuntimeFacts{},
-		busy:  map[string]bool{"childhot": true, "childarch": true},
-	}
+	rt := &childTierRuntime{facts: map[string]ArchiveRuntimeFacts{}, busy: map[string]bool{}}
 	a.rt = rt
-	// Keep the 500 fixture sessions active (tier 5) so only our test sessions are tier 1/2.
-	for i := 0; i < 500; i++ {
-		id := fmt.Sprintf("fixture%05d", i)
-		reg := Registration{ReplyID: id, RegisteredAt: now.Add(-48 * time.Hour).Format(time.RFC3339), HeartbeatAt: now.Format(time.RFC3339)}
-		raw, _ := json.Marshal(reg)
-		shadowOK(t, os.WriteFile(filepath.Join(SessionDir(a.dir, id), registrationFileName), raw, 0600))
-		a.idx.RefreshSession(id)
-	}
+	project := t.TempDir() // the index admits only registrations with a project
 	addEnded := func(id string, agent bool) {
-		reg := Registration{ReplyID: id, Agent: agent, RegisteredAt: now.Add(-48 * time.Hour).Format(time.RFC3339), EndedAt: now.Add(-47 * time.Hour).Format(time.RFC3339)}
-		raw, _ := json.Marshal(reg)
-		shadowOK(t, os.MkdirAll(SessionDir(a.dir, id), 0700))
-		shadowOK(t, os.WriteFile(filepath.Join(SessionDir(a.dir, id), registrationFileName), raw, 0600))
+		shadowOK(t, WriteRegistration(a.dir, Registration{ReplyID: id, Agent: agent, Project: project, RegisteredAt: now.Add(-48 * time.Hour).Format(time.RFC3339), EndedAt: now.Add(-47 * time.Hour).Format(time.RFC3339)}))
 		a.idx.RefreshSession(id)
 	}
-	// Case 1: parent is hot & closed; childhot stays hot (busy) and must preserve tier 1.
+	// childhot: the parent is hot and ended (resolved through the hot index).
 	addEnded("parenthot", false)
 	addEnded("childhot", true)
 	rt.facts["parenthot"] = ArchiveRuntimeFacts{Known: true, Lead: true, Closed: true}
-	rt.facts["childhot"] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "parenthot"}
-	// Case 2: parent was already archived in catalog; childarch stays hot (busy) and must preserve tier 1.
+	rt.facts["childhot"] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "parenthot", UnreadMail: 1}
+	// childarch: the parent exists only as an archived catalog row.
 	addEnded("childarch", true)
-	rt.facts["childarch"] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "parentarchived"}
+	rt.facts["childarch"] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "parentarchived", PendingReports: 1}
+	a.idx.Settle()
+	for _, id := range []string{"parenthot", "childhot", "childarch"} {
+		if _, hot := a.idx.PeekSession(id); !hot {
+			t.Fatalf("%s must be in the hot index", id)
+		}
+	}
+	if _, hot := a.idx.PeekSession("parentarchived"); hot {
+		t.Fatal("parentarchived must not be in the hot index")
+	}
 	shadowOK(t, a.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{
 		{ReplyID: "parentarchived", Location: wsmeta.ArchiveArchived, BucketDate: "20261210", Tier: 2},
-		{ReplyID: "childhot", Location: wsmeta.ArchiveHot, BucketDate: "20261210", Tier: 1},
-		{ReplyID: "childarch", Location: wsmeta.ArchiveHot, BucketDate: "20261210", Tier: 1},
 	}, nil))
-	if _, err := a.evictPass(ctx); err != nil {
-		t.Fatal(err)
+
+	// Without a closed parent the static pin keeps each child Tier 5.
+	for _, id := range []string{"childhot", "childarch"} {
+		f := archiveFacts{Session: Session{Registration: Registration{ReplyID: id, Agent: true, EndedAt: now.Format(time.RFC3339)}}, Runtime: rt.facts[id]}
+		if tier, why := classifyArchiveTier(f, now); tier != 5 || why != "pending input" {
+			t.Fatalf("%s with an open parent = %d %q, want 5 pending input", id, tier, why)
+		}
 	}
+
+	// Upkeep derives the hot rows with the parent resolved.
+	a.markDirty("childhot")
+	a.markDirty("childarch")
+	_, _, err := a.upkeepStep(ctx)
+	shadowOK(t, err)
 	rows, err := a.meta.CatalogGet(ctx, []string{"childhot", "childarch"})
 	shadowOK(t, err)
 	for _, id := range []string{"childhot", "childarch"} {
-		if got := rows[id].Tier; got != 1 {
-			t.Fatalf("%s tier = %d, want 1", id, got)
+		if got := rows[id]; got.Location != wsmeta.ArchiveHot || got.Tier != 1 {
+			t.Fatalf("%s upkeep row = location %v tier %d, want hot tier 1", id, got.Location, got.Tier)
+		}
+	}
+
+	// The eviction candidate path re-derives the tier and admits the group.
+	for _, id := range []string{"childhot", "childarch"} {
+		g, ok, _, err := a.candidateGroup(ctx, rows[id], now, map[string]archiveFacts{}, archiveEvictFactBudget)
+		shadowOK(t, err)
+		if !ok {
+			t.Fatalf("%s: candidateGroup refused the closed child of a closed parent", id)
+		}
+		found := false
+		for _, m := range g.Members {
+			found = found || m.ID == id
+		}
+		if !found {
+			t.Fatalf("%s: candidate group %+v lacks the child", id, g.Members)
 		}
 	}
 }

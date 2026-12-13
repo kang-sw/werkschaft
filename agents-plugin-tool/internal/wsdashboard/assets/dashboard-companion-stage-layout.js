@@ -536,8 +536,11 @@
       if (nodes.length === observed.length && nodes.every((item, i) => item === observed[i])) return;
       observerOff.forEach(off => off()); observerOff = [];
       railResize.disconnect();
+      // A scenery-only stage never activates the VRM lease; its slot geometry
+      // follows the rail whenever the document is visible.
+      const lease = (S.sceneryOnly && wakeLease) || S.stageLease;
       nodes.forEach(el => {
-        if (S.stageLease) observerOff.push(S.stageLease.observe(railResize, el));
+        if (lease) observerOff.push(lease.observe(railResize, el));
         else railResize.observe(el);
       });
       observed = nodes;
@@ -648,6 +651,7 @@
         else S.rail.addEventListener("scroll", onScroll, { ...S.options, passive: true });
         S.rail.addEventListener("transitionend", invalidated, S.options);
         if (!S.stageLease) observeRailLayout();
+        else if (S.sceneryOnly) railNodesDirty = true;
       }
       const rootChanges = new MutationObserver(() => {
         if (deps.isModalDimActive()) { abortVrmBreakout("modal-dim"); setBodyHit(false); }
@@ -910,6 +914,7 @@
       clearRailDock,
       layout,
       invalidated,
+      railSwapped() { railNodesDirty = true; invalidated(); },
       measureCharacter,
       placeCharacter,
       trackFrame,

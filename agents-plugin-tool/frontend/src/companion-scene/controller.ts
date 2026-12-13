@@ -67,6 +67,7 @@ export function mount(opts: Options, initial: Initial): Handle {
   let syncingInternal = false;
   let wakeReadTicket: LayoutTicket | null = null;
   let wakeWriteTicket: LayoutTicket | null = null;
+  let scrollReadTicket: LayoutTicket | null = null;
   let listScrollOff: (() => void) | null = null;
   let listResizeOff: (() => void) | null = null;
   let listIntersectOff: (() => void) | null = null;
@@ -123,6 +124,7 @@ export function mount(opts: Options, initial: Initial): Handle {
   function cancelWakeJobs() {
     wakeReadTicket?.cancel(); wakeReadTicket = null;
     wakeWriteTicket?.cancel(); wakeWriteTicket = null;
+    scrollReadTicket?.cancel(); scrollReadTicket = null;
   }
   function syncLeases() {
     if (!wakeLease && !sceneLease) return;
@@ -393,6 +395,12 @@ export function mount(opts: Options, initial: Initial): Handle {
   function readScrollTarget() {
     return list ? scrollElevation(list.scrollHeight, list.clientHeight, list.scrollTop, height, fixed, scrollOut).elevation : 0;
   }
+  // Read-phase job: one geometry read per frame, however many scroll events.
+  function readScroll() {
+    scrollReadTicket = null;
+    if (disposed || doc.hidden || lost || unavailable) return;
+    scrollTarget = scrollCur = readScrollTarget();
+  }
   function bind(next: HTMLElement | null) {
     if (disposed || next === list) return;
     stop(); cancelWakeJobs();
@@ -407,15 +415,13 @@ export function mount(opts: Options, initial: Initial): Handle {
     if (list) {
       const current = list;
       listEvents = new AbortController();
-      (wakeLease
-        ? (fn: () => void) => { listScrollOff = wakeLease.addListener(current, "scroll", fn, { passive: true }); }
-        : (fn: () => void) => { current.addEventListener("scroll", fn, { passive: true, signal: listEvents!.signal }); }
-      )(() => {
+      const onListScroll = () => {
         if (disposed || doc.hidden || lost || unavailable) return;
-        // Altitude follows scrollTop at once; only the GPU draw is coalesced into
-        // one scheduler frame, so a 120Hz scroll burst cannot force 120 renders.
-        scrollTarget = readScrollTarget();
-        scrollCur = scrollTarget;
+        // The listener only records intent. Altitude is read once per frame in
+        // the shared read phase (and again by every draw); the GPU draw is
+        // coalesced into one scheduler frame, so a 120Hz burst cannot force
+        // 120 layout reads or 120 renders.
+        if (layoutScheduler && !scrollReadTicket) scrollReadTicket = layoutScheduler.readPhase(readScroll, { owner: LEASE_OWNER, key: "scroll-read" });
         const wasIdle = opts.isIdle();
         opts.activity();
         scrollDirty = true;
@@ -427,7 +433,9 @@ export function mount(opts: Options, initial: Initial): Handle {
           accountFrames();
         }
         if (wasIdle) scheduler.wake();
-      });
+      };
+      if (wakeLease) listScrollOff = wakeLease.addListener(current, "scroll", onListScroll, { passive: true });
+      else current.addEventListener("scroll", onListScroll, { passive: true, signal: listEvents.signal });
       if (wakeLease) listResizeOff = wakeLease.observe(size, current);
       else size.observe(current);
       intersection = new IntersectionObserver(entries => {

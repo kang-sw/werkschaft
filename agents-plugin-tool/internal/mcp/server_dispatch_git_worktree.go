@@ -231,7 +231,7 @@ func (s *Server) handleGitMergeBase(id json.RawMessage, args, meta map[string]an
 }
 
 func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
-	root, caller, err := s.resolveToolRootEntry(args, meta)
+	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -295,7 +295,6 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 		p.Kind = wsprovenance.KindMerge
 		s.recordCommitProvenance(root, result.Commit, p)
 	}
-	s.calmInFlightReviewSweep(key, caller, &result)
 	result.Diagnostics = append(result.Diagnostics, s.releaseMergedImplLeases(ctx, root, result, err)...)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)

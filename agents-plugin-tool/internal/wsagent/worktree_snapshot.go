@@ -52,9 +52,11 @@ func (r *Runner) WorktreeChildrenSnapshot(worktree string) []BoundWorktreeChild 
 		}
 		rec := s.record()
 		before := releaseBound(rec) && release.ok && wsgit.BoundBeforeRelease(rec.CreatedAt, s.worktreeCreatedNano, release.at)
+		// A parked child can own a surviving job until BindExecJobs
+		// rehydrates it.
 		add(s.state.CreatedAt, BoundWorktreeChild{
 			Address: AgentAddress(id), State: AgentWaiting, Cwd: s.state.Cwd,
-			BoundBeforeRelease: before, Holder: s.holderID, PID: s.hostPID,
+			BoundBeforeRelease: before, Live: r.observedExecLive(id) > 0, Holder: s.holderID, PID: s.hostPID,
 		})
 	}
 	// These bindings already retain canonical paths and known process facts.
@@ -87,7 +89,7 @@ func (r *Runner) WorktreeChildrenSnapshot(worktree string) []BoundWorktreeChild 
 			continue
 		}
 		rec := c.rec
-		live := c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || rec.HolderID != ""
+		live := c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || rec.HolderID != "" || r.observedExecLive(rec.ReplyID) > 0
 		status := State{Status: StatusIdle, Process: c.proc != nil, BackgroundTasks: c.bgTasks, Held: c.held, Error: c.lastErr}
 		if c.turn {
 			status.Status = StatusRunning

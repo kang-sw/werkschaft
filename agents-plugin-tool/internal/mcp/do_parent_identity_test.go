@@ -78,8 +78,19 @@ func TestDoInnerAuditParentMatchesOuterProviderIdentity(t *testing.T) {
 }
 
 func TestDoParentIDImmediateRing(t *testing.T) {
-	for _, raw := range []string{"", "   ", "provider-outer-call", strings.Repeat("werk-call-", 40), "sha256:provider"} {
-		t.Run(raw, func(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "empty", raw: ""},
+		{name: "whitespace", raw: "   "},
+		{name: "provider_id", raw: "provider-outer-call"},
+		{name: "long_werk_call", raw: strings.Repeat("werk-call-", 40)},
+		{name: "sha256_prefixed", raw: "sha256:provider"},
+	}
+	for _, tc := range cases {
+		raw := tc.raw
+		t.Run(tc.name, func(t *testing.T) {
 			s, key := doTestServer(t)
 			// Disable background snapshot effects in this ring identity fixture.
 			ls := &liveSession{dir: t.TempDir(), state: wslive.NewState(key), slot: &fakeHostedSlot{}, quiescing: true}

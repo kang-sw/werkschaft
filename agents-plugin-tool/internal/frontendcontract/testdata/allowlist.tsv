@@ -1,6 +1,6 @@
 # rule	file	symbol	kind	reason	retire
 raf	frontend/src/companion-launcher.ts	createDragController.raf	debt	Existing frame acquisition in createDragController.raf	migrate this component to the document scheduler in follow-up work
-raf	frontend/src/companion-scene/controller.ts	mount.bind	debt	Existing frame acquisition in mount.bind	migrate this component to the document scheduler in follow-up work
+raf	frontend/src/companion-scene/controller.ts	mount.bind.onListScroll	debt	Existing off-screen re-check frame acquisition in mount.bind.onListScroll	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/companion-scene/controller.ts	mount.scheduler.request	adapter	Visible WebGL scene rendering scheduler frame adapter	permanent designated adapter
 raf	frontend/src/companion-stage-window.ts	mount.onScroll	debt	Existing frame acquisition in mount.onScroll	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/companion-stage-window.ts	mount.schedule	debt	Existing frame acquisition in mount.schedule	migrate this component to the document scheduler in follow-up work

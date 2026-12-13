@@ -263,7 +263,7 @@
     "name": "ferrule"
   },
   {
-    "description": "Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It is restored with the session key after compaction or resume via workflow_state; clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.",
+    "description": "Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It survives compaction and resume with the session key; read it back with agenda.list, and clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.",
     "inputSchema": {
       "properties": {
         "key": {
@@ -317,9 +317,17 @@
     "name": "agenda.clear"
   },
   {
-    "description": "Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions.",
+    "description": "Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions. Pass key to read that blob's complete JSON value, or full: true to read every blob's complete JSON value in sorted key order. A missing key is an error; key and full are mutually exclusive.",
     "inputSchema": {
       "properties": {
+        "full": {
+          "description": "When true, return every agenda blob's complete pretty-printed JSON value in sorted key order. Do not combine with key.",
+          "type": "boolean"
+        },
+        "key": {
+          "description": "Agenda blob name whose complete pretty-printed JSON value to return. A missing key is an error. Do not combine with full.",
+          "type": "string"
+        },
         "session_key": {
           "description": "Your ws session key.",
           "type": "string"
@@ -3806,7 +3814,7 @@
     "name": "tickets.close"
   },
   {
-    "description": "Read the review-watermark ledger's frontier entry — the last clearing (pass/concern/bootstrap) entry; a trailing block/routed tail does not advance it — as base..head: verdict[ -\u003e ref]. Optional bootstrap=true creates a baseline entry at current HEAD when no entry exists yet (idempotent on repeat) — the only caller-opted-in bootstrap trigger; a bare marker read never bootstraps. Defaults to compact text; use format=json for structured base/head/verdict/ref/found output.",
+    "description": "Read the review-watermark ledger's effective frontier at current HEAD as base..head: verdict[ -\u003e ref]. The frontier folds contiguous clearing (pass/concern) slices from the latest bootstrap; a claimed, block, or routed line never advances it, and a pass -\u003e fix:\u003csha\u003e slice counts only once its fix commit is reachable. Optional bootstrap=true creates a baseline entry at current HEAD when no entry exists yet (idempotent on repeat) — the only caller-opted-in bootstrap trigger; a bare marker read never bootstraps. Defaults to compact text (open claims and pending fix witnesses are summarized when present); use format=json for structured base/head/verdict/ref/found output plus optional claimed_head (the sweep trigger cursor when claims extend past the frontier), open_claims (unclosed claimed slices), and pending_fix_heads (fix witnesses the frontier head does not yet contain; while non-empty the frontier head is not a standalone release cut).",
     "inputSchema": {
       "properties": {
         "bootstrap": {
@@ -3830,7 +3838,7 @@
     "name": "review.marker"
   },
   {
-    "description": "Append a verdict entry to the review-watermark ledger, recording a completed sweep over base..head. Verdict is one of pass, concern, block, routed, bootstrap; ref is required when verdict is block. With user approval, bootstrap + ref debt-reset accepts accumulated history unreviewed, including at the release gate.",
+    "description": "Append a verdict entry to the review-watermark ledger, recording a completed sweep over base..head. Verdict is one of pass, concern, block, routed, bootstrap, claimed; ref is required when verdict is block. Immediate sweeps record claimed over their range at sweep start: it advances the sweep trigger cursor, never the release frontier. A pass or concern that closes a slice repaired by a later fix commit takes ref fix:\u003c40-hex-sha\u003e naming that commit. ref is a short token or ticket stem, never a local filesystem or cache path. With user approval, bootstrap + ref debt-reset accepts accumulated history unreviewed, including at the release gate.",
     "inputSchema": {
       "properties": {
         "base": {
@@ -3842,7 +3850,7 @@
           "type": "string"
         },
         "ref": {
-          "description": "Routed ticket stem for block; debt-reset with bootstrap for a user-approved acceptance of unreviewed history; optional otherwise.",
+          "description": "Routed ticket stem for block; debt-reset with bootstrap for a user-approved acceptance of unreviewed history; fix:\u003c40-hex-sha\u003e on pass/concern for a repaired slice; optional otherwise. Never a local filesystem or cache path.",
           "type": "string"
         },
         "session_key": {
@@ -3850,7 +3858,7 @@
           "type": "string"
         },
         "verdict": {
-          "description": "One of: pass, concern, block, routed, bootstrap.",
+          "description": "One of: pass, concern, block, routed, bootstrap, claimed.",
           "type": "string"
         }
       },

@@ -1,20 +1,13 @@
   // WsConvMotion v2. Entry strokes and the thinking cloud share a single
   // canvas, frame budget and visibility gate. Counter-only snapshots retain
-  // the turn-token flight when no individual calls were published.
+  // a single restrained in-place pulse at the live spinner when no individual
+  // calls were published.
   var WsConvMotion = (function () {
     var STEP_FPS = 15;
     var STEP_DT = 1 / STEP_FPS;
     var SWAY_PERIOD = 1.68;
     var DEFAULT_STALE_MS = 90000; // wslive.StaleAfterBeats (3) * HeartbeatInterval (30s)
     var MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-
-    // Modern 3-beat tension curve: Whip -> Hang Peak-Stop -> Snap-Whip!
-    var TENSION_KEYS = [
-      { t: 0.00, v: 0.00, m: 1.35 },
-      { t: 0.41, v: 0.50, m: 0.13 },
-      { t: 0.57, v: 0.53, m: 0.16 },
-      { t: 1.00, v: 1.00, m: 2.55 }
-    ];
 
     var PALETTES = {
       dark: {
@@ -63,46 +56,8 @@
 
     function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
     function lerp(a, b, t) { return a + (b - a) * t; }
-    function mixRgb(a, b, t) {
-      return [
-        Math.round(lerp(a[0], b[0], t)),
-        Math.round(lerp(a[1], b[1], t)),
-        Math.round(lerp(a[2], b[2], t))
-      ];
-    }
     function rgba(rgb, a) {
       return "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + clamp(a, 0, 1).toFixed(3) + ")";
-    }
-
-    function evalHermite1D(keys, u) {
-      u = clamp(u, 0, 1);
-      for (var i = 0; i < keys.length - 1; i++) {
-        var a = keys[i], b = keys[i + 1];
-        if (u <= b.t || i === keys.length - 2) {
-          var h = Math.max(1e-6, b.t - a.t);
-          var s = clamp((u - a.t) / h, 0, 1);
-          var s2 = s * s, s3 = s2 * s;
-          var h00 = 2 * s3 - 3 * s2 + 1;
-          var h10 = s3 - 2 * s2 + s;
-          var h01 = -2 * s3 + 3 * s2;
-          var h11 = s3 - s2;
-          return h00 * a.v + h10 * h * a.m + h01 * b.v + h11 * h * b.m;
-        }
-      }
-      return 1;
-    }
-    function warpTension(u) { return clamp(evalHermite1D(TENSION_KEYS, u), 0, 1); }
-
-    function warpFail(u) {
-      u = clamp(u, 0, 1);
-      var base = u < 0.72
-        ? 0.74 * Math.pow(u / 0.72, 0.92)
-        : 0.74 + 0.26 * Math.pow((u - 0.72) / 0.28, 1.55);
-      var cough =
-        -0.024 * Math.exp(-Math.pow((u - 0.22) / 0.045, 2)) -
-        0.028 * Math.exp(-Math.pow((u - 0.56) / 0.055, 2)) -
-        0.020 * Math.exp(-Math.pow((u - 0.80) / 0.040, 2));
-      return clamp(base + cough, 0, 1);
     }
 
     function evalHermite2D(segs, s) {
@@ -121,125 +76,6 @@
         x: h00 * seg.p0[0] + h10 * seg.m0[0] + h01 * seg.p1[0] + h11 * seg.m1[0],
         y: h00 * seg.p0[1] + h10 * seg.m0[1] + h01 * seg.p1[1] + h11 * seg.m1[1]
       };
-    }
-
-    function pickNonRepeating(count, lastKind, rng) {
-      var r = typeof rng === "function" ? rng : Math.random;
-      var pick = Math.floor(r() * count);
-      if (pick === lastKind) pick = (pick + 1 + Math.floor(r() * (count - 1))) % count;
-      return pick;
-    }
-
-    function buildOkFlightProfile(lastKind, ox, oy, tx, ty, launchVx, launchVy, W, H, rng) {
-      var r = typeof rng === "function" ? rng : Math.random;
-      function rr(a, b) { return a + r() * (b - a); }
-      var kind = pickNonRepeating(5, lastKind, r);
-      var dx = tx - ox;
-      var spanX = Math.abs(dx) < 60 ? (dx >= 0 ? 110 : -110) : dx;
-      var dy = ty - oy;
-      var rise = Math.max(46, Math.min(180, Math.abs(dy) || 72));
-      var midY = lerp(oy, ty, 0.5);
-      var minY = 10, maxY = Math.max(40, (H || 260) - 10);
-      var maxX = Math.max(160, (W || 520) - 14);
-      var m0x = clamp((launchVx || 70) * 0.42 + (spanX >= 0 ? 45 : -45), -170, 170);
-      var m0y = clamp((launchVy || 0) * 0.35 - 16, -65, 45);
-      var segs, dur, name;
-
-      if (kind === 0) {
-        name = "High Loft Apex Dive";
-        dur = rr(0.84, 0.96);
-        var apexX = clamp(ox + spanX * rr(0.46, 0.58), 24, maxX);
-        var apexY = clamp(Math.min(oy, ty) - rise * rr(0.28, 0.44), minY, maxY);
-        segs = [
-          { p0: [ox, oy], m0: [m0x + spanX * 0.14, m0y - 34], p1: [apexX, apexY], m1: [spanX * 0.44, -8] },
-          { p0: [apexX, apexY], m0: [spanX * 0.44, -8], p1: [tx, ty], m1: [spanX * 0.36, clamp(ty - apexY, -120, 120) * 0.65] }
-        ];
-      } else if (kind === 1) {
-        name = "Under-Scoop Slingshot";
-        dur = rr(0.82, 0.94);
-        var dipX = clamp(ox + spanX * rr(0.32, 0.44), 24, maxX);
-        var dipY = clamp(Math.max(oy, ty) + rr(12, 24), minY, maxY);
-        segs = [
-          { p0: [ox, oy], m0: [m0x + spanX * 0.12, rr(18, 30)], p1: [dipX, dipY], m1: [spanX * 0.56, -24] },
-          { p0: [dipX, dipY], m0: [spanX * 0.56, -24], p1: [tx, ty], m1: [spanX * 0.24, -rise * 0.85] }
-        ];
-      } else if (kind === 2) {
-        name = "Tight Diagonal S-Whip";
-        dur = rr(0.84, 0.98);
-        var m1x = clamp(ox + spanX * rr(0.36, 0.46), 24, maxX);
-        var m1y = clamp(midY - rr(14, 28), minY, maxY);
-        var m2x = clamp(ox + spanX * rr(0.64, 0.74), 24, maxX);
-        var m2y = clamp(ty + rr(10, 22), minY, maxY);
-        segs = [
-          { p0: [ox, oy], m0: [m0x + spanX * 0.16, m0y - 24], p1: [m1x, m1y], m1: [spanX * 0.28, rr(-4, 14)] },
-          { p0: [m1x, m1y], m0: [spanX * 0.28, rr(-4, 14)], p1: [m2x, m2y], m1: [spanX * 0.34, -22] },
-          { p0: [m2x, m2y], m0: [spanX * 0.34, -22], p1: [tx, ty], m1: [spanX * 0.30, -34] }
-        ];
-      } else if (kind === 3) {
-        name = "Sleek Single Ribbon Bank";
-        dur = rr(0.76, 0.88);
-        var bankX = clamp(ox + spanX * rr(0.50, 0.62), 24, maxX);
-        var bankY = clamp(lerp(oy, ty, 0.62) - rr(10, 20), minY, maxY);
-        segs = [
-          { p0: [ox, oy], m0: [m0x + spanX * 0.24, -18], p1: [bankX, bankY], m1: [spanX * 0.46, -26] },
-          { p0: [bankX, bankY], m0: [spanX * 0.46, -26], p1: [tx, ty], m1: [spanX * 0.42, -16] }
-        ];
-      } else {
-        name = "Short Punchy Snap-Dart";
-        dur = rr(0.72, 0.82);
-        var dartX = clamp(ox + spanX * rr(0.42, 0.54), 24, maxX);
-        var dartY = clamp(lerp(oy, ty, 0.48) - rr(8, 16), minY, maxY);
-        segs = [
-          { p0: [ox, oy], m0: [m0x + spanX * 0.26, -12], p1: [dartX, dartY], m1: [spanX * 0.54, -22] },
-          { p0: [dartX, dartY], m0: [spanX * 0.54, -22], p1: [tx, ty], m1: [spanX * 0.50, -18] }
-        ];
-      }
-
-      return { kind: kind, name: name, segs: segs, dur: dur, origTx: tx, origTy: ty, splatSeed: Math.floor(r() * 1000) };
-    }
-
-    function buildFailFlightProfile(lastKind, ox, oy, tx, ty, launchVx, W, H, rng) {
-      var r = typeof rng === "function" ? rng : Math.random;
-      function rr(a, b) { return a + r() * (b - a); }
-      var kind = pickNonRepeating(3, lastKind, r);
-      var dx = tx - ox;
-      var spanX = Math.abs(dx) < 60 ? (dx >= 0 ? 110 : -110) : dx;
-      var minY = 10, maxY = Math.max(40, (H || 260) - 10);
-      var maxX = Math.max(160, (W || 520) - 14);
-      var m0x = clamp((launchVx || 55) * 0.35 + (spanX >= 0 ? 28 : -28), -120, 120);
-      var segs, dur, name;
-
-      if (kind === 0) {
-        name = "Frail Sputter Crawl";
-        dur = rr(1.12, 1.24);
-        var p1x = clamp(ox + spanX * 0.36, 24, maxX), p1y = clamp(lerp(oy, ty, 0.25) + 8, minY, maxY);
-        var p2x = clamp(ox + spanX * 0.72, 24, maxX), p2y = clamp(lerp(oy, ty, 0.55) + 12, minY, maxY);
-        segs = [
-          { p0: [ox, oy], m0: [m0x, 12], p1: [p1x, p1y], m1: [spanX * 0.28, 8] },
-          { p0: [p1x, p1y], m0: [spanX * 0.28, 8], p1: [p2x, p2y], m1: [spanX * 0.28, -8] },
-          { p0: [p2x, p2y], m0: [spanX * 0.28, -8], p1: [tx, ty], m1: [spanX * 0.18, -32] }
-        ];
-      } else if (kind === 1) {
-        name = "Leaky Sag Limp";
-        dur = rr(1.16, 1.28);
-        var sagX = clamp(ox + spanX * 0.50, 24, maxX), sagY = clamp(Math.max(oy, ty) + rr(14, 24), minY, maxY);
-        segs = [
-          { p0: [ox, oy], m0: [m0x, 22], p1: [sagX, sagY], m1: [spanX * 0.40, 2] },
-          { p0: [sagX, sagY], m0: [spanX * 0.40, 2], p1: [tx, ty], m1: [spanX * 0.22, -40] }
-        ];
-      } else {
-        name = "Trembling Wobble Limp";
-        dur = rr(1.14, 1.26);
-        var w1x = clamp(ox + spanX * 0.44, 24, maxX), w1y = clamp(lerp(oy, ty, 0.42) + 8, minY, maxY);
-        var w2x = clamp(ox + spanX * 0.76, 24, maxX), w2y = clamp(lerp(oy, ty, 0.66) + 14, minY, maxY);
-        segs = [
-          { p0: [ox, oy], m0: [m0x + 12, 6], p1: [w1x, w1y], m1: [spanX * 0.30, 12] },
-          { p0: [w1x, w1y], m0: [spanX * 0.30, 12], p1: [w2x, w2y], m1: [spanX * 0.24, -10] },
-          { p0: [w2x, w2y], m0: [spanX * 0.24, -10], p1: [tx, ty], m1: [spanX * 0.20, -34] }
-        ];
-      }
-
-      return { kind: kind, name: name, segs: segs, dur: dur, origTx: tx, origTy: ty, splatSeed: Math.floor(r() * 1000) };
     }
 
     function drawPaintBlob(ctx, x, y, r, angle, stretch, col, hi, alpha, wobbleSeed) {
@@ -300,32 +136,6 @@
       for (var j = 1; j < n; j++) ctx.lineTo(left[j].x, left[j].y);
       for (var k = n - 1; k >= 0; k--) ctx.lineTo(right[k].x, right[k].y);
       ctx.closePath();
-      ctx.fillStyle = grad;
-      ctx.fill();
-      ctx.restore();
-    }
-
-    function drawSplat(ctx, x, y, radius, alpha, seed, col, hi) {
-      if (alpha <= 0.01 || radius <= 0.5) return;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.beginPath();
-      var lobes = 9, steps = 42;
-      for (var i = 0; i <= steps; i++) {
-        var th = (i / steps) * Math.PI * 2;
-        var wave = 1 +
-          0.26 * Math.sin(th * lobes + seed) +
-          0.16 * Math.cos(th * 4 - seed * 1.3) +
-          0.10 * Math.sin(th * 13 + seed * 0.7);
-        var rr = radius * Math.max(0.45, wave);
-        var px = Math.cos(th) * rr, py = Math.sin(th) * rr;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      var grad = ctx.createRadialGradient(-radius * 0.2, -radius * 0.2, 0, 0, 0, radius * 1.35);
-      grad.addColorStop(0, rgba(hi, alpha * 0.90));
-      grad.addColorStop(0.55, rgba(col, alpha * 0.86));
-      grad.addColorStop(1, rgba(col, alpha * 0.36));
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.restore();
@@ -608,7 +418,6 @@
       var returnQuietUntil = 0;
       var stale = false;
       var staleTimer = 0;
-      var pulseTimer = 0;
 
       var rafId = 0;
       var frameTimer = 0;
@@ -628,12 +437,11 @@
       var lastPhase = "";
       var lastActivityAt = 0;
       var lastLiveStamp = 0;
-      var activeTokEl = null;
+      var turnToolRows = 0; // fresh per-call rows seen since the current turn began
 
       var state = {
         W: 0, H: 0, dpr: 1,
         anchorX: 28, anchorY: 100, anchorVisible: false,
-        targetX: 280, targetY: 22, targetW: 52, targetVisible: false,
         runnerMode: "idle", // "idle" | "thinking" | "sway"
         catId: "file",
         runnerT: 0,
@@ -642,13 +450,10 @@
         swayWeave: [],
         popIn: null,
         arrivals: [],
-        flights: [],
         impacts: [],
         popups: [],
         drops: [],
         motes: [],
-        lastOkKind: -1,
-        lastFailKind: -1,
         rng: rng
       };
 
@@ -680,7 +485,7 @@
 
       function hasActiveWork() {
         return state.runnerMode !== "idle" ||
-          state.arrivals.length > 0 || state.flights.length > 0 ||
+          state.arrivals.length > 0 ||
           state.impacts.length > 0 ||
           state.popups.length > 0 ||
           state.drops.length > 0 ||
@@ -689,7 +494,7 @@
       }
 
       function isHighFpsNeeded() {
-        return state.arrivals.length > 0 || state.flights.length > 0 ||
+        return state.arrivals.length > 0 ||
           state.impacts.length > 0 ||
           state.popups.length > 0 ||
           state.drops.length > 0 ||
@@ -758,7 +563,6 @@
         state.arrivals.forEach(retireEntry);
         state.arrivals.length = 0;
         if (typeof ConvoScroll !== "undefined") ConvoScroll.finishGlide();
-        state.flights.length = 0;
         state.impacts.length = 0;
         state.popups.length = 0;
         state.drops.length = 0;
@@ -862,6 +666,7 @@
           if (liveNodes.has(row)) return;
           liveNodes.add(row);
         }
+        if (fresh && row.matches && row.matches("summary.au-row, .au-do-head")) turnToolRows++;
         if (!play) return;
         var kind = data || (row.matches(".wbupdate") ? "wb" : row.matches(".user") ? "user" :
           row.matches(".fromlead") ? "lead" : row.matches(".agent-note, .child-report, .au-kind-subagent") ? "spawn" :
@@ -942,15 +747,10 @@
         return opts.convlive || (d && d.getElementById("r-convlive")) || null;
       }
 
-      function findTargetTokenEl() {
-        var rows = convoEl && convoEl.querySelectorAll ? convoEl.querySelectorAll("[data-conv-turn] .turn-tok") : [];
-        return rows.length ? { el: rows[rows.length - 1], fallbackEdge: false } : null;
-      }
-
       // Single batched DOM measurement pass (reads only, zero interleaved writes).
       function measureGeometry() {
         geomDirty = false;
-        if (!canvas || !canvas.getBoundingClientRect) return;
+        if (!canvas || !canvas.getBoundingClientRect) { state.anchorVisible = false; return; }
         var hostRect = (convoEl && convoEl.getBoundingClientRect) ? convoEl.getBoundingClientRect() : canvas.getBoundingClientRect();
         var cRect = canvas.getBoundingClientRect();
         var baseRect = (cRect.width > 0 && cRect.height > 0) ? cRect : hostRect;
@@ -962,8 +762,6 @@
         var actEl = liveReg && liveReg.querySelector ? liveReg.querySelector(".clive .activity") : null;
         var spinEl = actEl && actEl.querySelector ? actEl.querySelector(".spin") : null;
         var anchorRect = spinEl && spinEl.getBoundingClientRect ? spinEl.getBoundingClientRect() : (actEl && actEl.getBoundingClientRect ? actEl.getBoundingClientRect() : null);
-        var tgt = findTargetTokenEl();
-        var tgtRect = tgt && tgt.el && tgt.el.getBoundingClientRect ? tgt.el.getBoundingClientRect() : null;
 
         measureEntries(baseRect);
 
@@ -984,36 +782,6 @@
         } else {
           state.anchorVisible = false;
         }
-
-        if (tgtRect && tgtRect.width > 0) {
-          activeTokEl = tgt.el;
-          state.targetX = tgt.fallbackEdge
-            ? (tgtRect.right - 28 - baseRect.left)
-            : (tgtRect.left + tgtRect.width * 0.5 - baseRect.left);
-          state.targetY = tgtRect.top + tgtRect.height * 0.5 - baseRect.top;
-          state.targetW = tgt.fallbackEdge ? 44 : tgtRect.width;
-          state.targetVisible = state.targetY > -40 && state.targetY < state.H + 40;
-        } else {
-          activeTokEl = null;
-          state.targetX = Math.max(120, state.W - 56);
-          state.targetY = Math.max(18, state.anchorY - 48);
-          state.targetW = 48;
-          state.targetVisible = false;
-        }
-      }
-
-      function pulseTargetEl(mode) {
-        if (!activeTokEl || !activeTokEl.classList) return;
-        if (isReturnSettling(nowFn())) return;
-        var cls = mode === "fail" ? "d-motion-tok-shake" : "d-motion-tok-flash";
-        activeTokEl.classList.remove("d-motion-tok-flash", "d-motion-tok-shake");
-        activeTokEl.classList.add(cls);
-        var el = activeTokEl;
-        if (pulseTimer) { clearTimeout(pulseTimer); pulseTimer = 0; }
-        pulseTimer = setTimeout(function () {
-          pulseTimer = 0;
-          if (el && el.classList) el.classList.remove(cls);
-        }, 440);
       }
 
       function spawnPopIn(cat, wasThinking) {
@@ -1031,104 +799,18 @@
         }
       }
 
-      function launchFlight(catId, mode, tokensDelta) {
-        if (!canAnimate()) return;
+      // Counter-only completion feedback: one compact ring on the live spinner.
+      // Never travels, never targets other rows, never fires offscreen.
+      function pulseAnchor(mode) {
+        if (!canAnimate()) return false;
         measureGeometry();
-        var pal = getPalette();
-        var cat = pal[catId] || pal.file;
-        var amp = cat.swayAmp || 13.5;
-        var omega = (2 * Math.PI) / SWAY_PERIOD;
-        var tq = Math.floor(state.runnerT * STEP_FPS) / STEP_FPS;
-        var ox = state.anchorX + (state.runnerMode === "sway" ? amp * Math.sin(omega * tq) : 0);
-        var oy = state.anchorY + (state.runnerMode === "sway" ? 2.0 * (1 - Math.cos(2 * omega * tq)) : 0);
-        var rawVx = state.runnerMode === "sway" ? amp * omega * Math.cos(omega * tq) : 60;
-        var launchVx = Math.max(55, rawVx * 0.85 + 75);
-        var launchVy = state.runnerMode === "sway" ? 4.0 * omega * Math.sin(2 * omega * tq) : -12;
-        var tx = state.targetX;
-        var ty = state.targetY;
-        var prof;
-        if (mode === "fail") {
-          prof = buildFailFlightProfile(state.lastFailKind, ox, oy, tx, ty, launchVx, state.W || 520, state.H || 260, rng);
-          state.lastFailKind = prof.kind;
-        } else {
-          prof = buildOkFlightProfile(state.lastOkKind, ox, oy, tx, ty, launchVx, launchVy, state.W || 520, state.H || 260, rng);
-          state.lastOkKind = prof.kind;
-        }
-        state.flights.push({
-          catId: cat.id,
-          mode: mode,
-          prof: prof,
-          t: 0,
-          dur: prof.dur,
-          trail: state.swayTrail.slice(-5),
-          weave: state.swayWeave.slice(-4),
-          dropFlags: [false, false, false, false, false],
-          tokensDelta: tokensDelta > 0 ? Math.round(tokensDelta) : 0
+        if (!state.anchorVisible) return false;
+        state.impacts = state.impacts.filter(function (imp) { return imp.entry; });
+        state.impacts.push({
+          kind: "okring", x: state.anchorX, y: state.anchorY, t: 0, dur: 0.46,
+          fail: mode === "fail"
         });
-        state.swayTrail.length = 0;
-        state.swayWeave.length = 0;
-      }
-
-      function handleFlightImpact(fl) {
-        var pal = getPalette();
-        var tx = state.targetX;
-        var ty = state.targetY;
-        var delta = fl.tokensDelta;
-        pulseTargetEl(fl.mode);
-
-        if (fl.mode === "ok") {
-          state.impacts.push({ kind: "okring", x: tx, y: ty, t: 0, dur: 0.56 });
-          var angs = [-2.4, -0.8, 0.7, 2.3];
-          for (var k = 0; k < angs.length; k++) {
-            state.drops.push({
-              x: tx, y: ty,
-              vx: Math.cos(angs[k]) * (36 + k * 6),
-              vy: Math.sin(angs[k]) * (36 + k * 6),
-              r: 1.9,
-              col: k % 2 === 0 ? pal.ok.rgb : pal.ok.hi,
-              grav: 18, age: 0, life: 0.34
-            });
-          }
-          if (delta > 0) {
-            state.popups.push({
-              text: "+" + delta,
-              x: tx + state.targetW * 0.28,
-              y: ty - 4,
-              col: pal.ok.rgb,
-              hex: pal.ok.hex,
-              jitter: false,
-              t: 0,
-              dur: 0.82
-            });
-          }
-        } else {
-          var sDrops = [];
-          for (var si = 0; si < 7; si++) {
-            var bAng = -Math.PI + (si / 7) * Math.PI * 2 + (rng() - 0.5) * 0.56;
-            var spd = 34 + rng() * 38;
-            sDrops.push({
-              x: tx, y: ty,
-              vx: Math.cos(bAng) * spd, vy: Math.sin(bAng) * spd,
-              r: 1.3 + rng() * 1.0, drag: 6.2 + rng() * 1.6, creep: 3.0 + rng() * 3.5
-            });
-          }
-          state.impacts.push({
-            kind: "splat", x: tx, y: ty, t: 0, dur: 0.96,
-            seed: fl.prof.splatSeed, drops: sDrops
-          });
-          if (delta > 0) {
-            state.popups.push({
-              text: "+" + delta,
-              x: tx + state.targetW * 0.28,
-              y: ty - 3,
-              col: pal.fail.rgb,
-              hex: pal.fail.hex,
-              jitter: true,
-              t: 0,
-              dur: 0.88
-            });
-          }
-        }
+        return true;
       }
 
       function stepSim(dt) {
@@ -1148,66 +830,9 @@
           }
         }
 
-        for (var i = state.flights.length - 1; i >= 0; i--) {
-          var fl = state.flights[i];
-          fl.t += dt;
-          var u = clamp(fl.t / fl.dur, 0, 1);
-          var s = fl.mode === "fail" ? warpFail(u) : warpTension(u);
-          var pos = evalHermite2D(fl.prof.segs, s);
-          // Smoothly track target shifts as footer metadata or the scroll offset changes.
-          var shiftW = s * s;
-          var px = pos.x + (state.targetX - fl.prof.origTx) * shiftW;
-          var py = pos.y + (state.targetY - fl.prof.origTy) * shiftW;
-          if (fl.mode === "fail") {
-            var jAmp = 2.6 + 2.4 * Math.sin(u * Math.PI);
-            px += (Math.sin(fl.t * 48) * 0.65 + Math.cos(fl.t * 73) * 0.35) * jAmp;
-            py += (Math.cos(fl.t * 54) * 0.60 + Math.sin(fl.t * 81) * 0.40) * jAmp;
-          }
-          fl.curX = px;
-          fl.curY = py;
-          fl.trail.push({ x: px, y: py });
-          var maxTrail = fl.mode === "fail" ? 13 : 20;
-          if (fl.trail.length > maxTrail) fl.trail.shift();
-
-          // Flung droplets (OK) / heavy leaky gravity drips (FAIL)
-          var dropAt = fl.mode === "fail" ? [0.16, 0.32, 0.48, 0.66, 0.82] : [0.18, 0.46, 0.72];
-          for (var di = 0; di < dropAt.length; di++) {
-            if (!fl.dropFlags[di] && u >= dropAt[di]) {
-              fl.dropFlags[di] = true;
-              var cat = pal[fl.catId] || pal.file;
-              var col = fl.mode === "fail" ? pal.fail.rgb : mixRgb(cat.rgb, pal.ok.rgb, u);
-              state.drops.push({
-                x: px, y: py,
-                vx: fl.mode === "fail" ? (rng() - 0.5) * 18 : (rng() - 0.5) * 32,
-                vy: fl.mode === "fail" ? (12 + rng() * 24) : (-16 + rng() * 24),
-                r: fl.mode === "fail" ? (1.8 + rng() * 1.1) : (1.3 + rng() * 0.8),
-                col: col,
-                grav: fl.mode === "fail" ? 310 : 65,
-                age: 0,
-                life: fl.mode === "fail" ? 0.58 : 0.34
-              });
-            }
-          }
-
-          if (fl.t >= fl.dur) {
-            state.flights.splice(i, 1);
-            handleFlightImpact(fl);
-          }
-        }
-
         for (var ii = state.impacts.length - 1; ii >= 0; ii--) {
           var imp = state.impacts[ii];
           imp.t += dt;
-          if (imp.kind === "splat" && imp.drops) {
-            for (var sd = 0; sd < imp.drops.length; sd++) {
-              var dr = imp.drops[sd];
-              dr.x += dr.vx * dt;
-              dr.y += dr.vy * dt + dr.creep * dt;
-              var damp = Math.exp(-dr.drag * dt);
-              dr.vx *= damp;
-              dr.vy *= damp;
-            }
-          }
           if (imp.t >= imp.dur) state.impacts.splice(ii, 1);
         }
 
@@ -1264,37 +889,7 @@
           else paintArc(ctx, a, a.ink, state, pal);
         });
 
-        // 3. Active OK/FAIL flights
-        for (var fi = 0; fi < state.flights.length; fi++) {
-          var fl = state.flights[fi];
-          var u = clamp(fl.t / fl.dur, 0, 1);
-          var cat = pal[fl.catId] || pal.file;
-          var col, hi, r, tailW, wobble;
-          if (fl.mode === "fail") {
-            var blendF = clamp(u * 1.4, 0, 1);
-            col = mixRgb(cat.rgb, pal.fail.rgb, blendF);
-            hi = mixRgb(cat.hi, pal.fail.hi, blendF);
-            r = lerp(4.6, 3.0, u);
-            tailW = lerp(2.8, 1.4, u);
-            wobble = 0.75;
-          } else {
-            var blendO = clamp((u - 0.22) / 0.62, 0, 1);
-            col = mixRgb(cat.rgb, pal.ok.rgb, blendO);
-            hi = mixRgb(cat.hi, pal.ok.hi, blendO);
-            r = lerp(5.4, 3.9, u);
-            tailW = lerp(4.4, 2.6, u);
-            wobble = 0.16;
-          }
-          if (fl.trail.length >= 2) {
-            drawBrushTail(ctx, fl.trail, tailW, col, hi, fl.mode === "fail" ? 0.72 : 0.88, wobble);
-          }
-          var p0 = fl.trail.length >= 2 ? fl.trail[fl.trail.length - 2] : { x: fl.curX - 1, y: fl.curY };
-          var ang = Math.atan2(fl.curY - p0.y, fl.curX - p0.x);
-          var stretch = fl.mode === "fail" ? 1.06 : 1.24;
-          drawPaintBlob(ctx, fl.curX, fl.curY, r, ang, stretch, col, hi, 0.96, fl.t * 14);
-        }
-
-        // 4. Impacts (OK absorption ring / FAIL compact splat)
+        // 3. Impact rings (arrival landing / counter-only anchor pulse)
         for (var ii = 0; ii < state.impacts.length; ii++) {
           var imp = state.impacts[ii];
           if (imp.entry) {
@@ -1303,34 +898,24 @@
           }
           var iu = clamp(imp.t / imp.dur, 0, 1);
           if (imp.kind === "okring") {
+            var rc = imp.fail ? pal.fail : pal.ok;
             var rOut = 4 + 17 * (1 - Math.pow(1 - iu, 2.4));
             var aOut = (1 - iu) * 0.82;
             ctx.save();
             ctx.beginPath();
             ctx.arc(imp.x, imp.y, rOut, 0, Math.PI * 2);
-            ctx.strokeStyle = rgba(pal.ok.rgb, aOut);
+            ctx.strokeStyle = rgba(rc.rgb, aOut);
             ctx.lineWidth = Math.max(0.8, 2.4 * (1 - iu));
             ctx.stroke();
             ctx.beginPath();
             ctx.arc(imp.x, imp.y, 4.5 * (1 - iu), 0, Math.PI * 2);
-            ctx.fillStyle = rgba(pal.ok.hi, aOut * 0.72);
+            ctx.fillStyle = rgba(rc.hi, aOut * 0.72);
             ctx.fill();
             ctx.restore();
-          } else if (imp.kind === "splat") {
-            var grow = clamp(iu / 0.16, 0, 1);
-            var fade = iu > 0.45 ? 1 - (iu - 0.45) / 0.55 : 1;
-            drawSplat(ctx, imp.x, imp.y, 9.2 * (0.4 + 0.6 * grow), fade * 0.88, imp.seed, pal.fail.rgb, pal.fail.hi);
-            for (var sd = 0; sd < imp.drops.length; sd++) {
-              var dr = imp.drops[sd];
-              ctx.beginPath();
-              ctx.arc(dr.x, dr.y, dr.r, 0, Math.PI * 2);
-              ctx.fillStyle = rgba(pal.fail.rgb, fade * 0.84);
-              ctx.fill();
-            }
           }
         }
 
-        // 5. Flung droplets & micro-sparks
+        // 4. Pop-in sparks
         for (var dri = 0; dri < state.drops.length; dri++) {
           var dObj = state.drops[dri];
           var da = clamp(1 - dObj.age / dObj.life, 0, 1);
@@ -1475,9 +1060,12 @@
           stopAllMotion();
         }
 
+        // A finished turn must not leave later (possibly turnless) turns suppressed.
+        if (phase === "idle" && lastPhase !== "idle") turnToolRows = 0;
         var completedCount = 0;
         if (!seeded || settling || (turn && turn !== lastTurn) || done < lastDone || failed < lastFailed) {
           seeded = true;
+          if (turn !== lastTurn) turnToolRows = 0;
           lastTurn = turn;
           lastDone = done;
           lastFailed = failed;
@@ -1485,22 +1073,13 @@
         } else {
           var deltaDone = Math.max(0, done - lastDone);
           var deltaFailed = Math.max(0, failed - lastFailed);
-          var totalDelta = deltaDone + deltaFailed;
-          completedCount = totalDelta;
-          var tokenDelta = exactTokens > lastExactTokens ? (exactTokens - lastExactTokens) : 0;
+          completedCount = deltaDone + deltaFailed;
           if (exactTokens > lastExactTokens) lastExactTokens = exactTokens;
-          if (totalDelta > 0 && !snap.hasRows) {
-            var launchCat = lastTool ? classifyTool(lastTool) : (state.catId !== "thinking" ? state.catId : classifyTool(tool));
-            var count = Math.min(3, totalDelta);
-            // Explicit flight list: oks first, then fails; truncation keeps at least one of each kind present.
-            var nFail = deltaFailed > 0 ? Math.max(1, Math.min(deltaFailed, count - (deltaDone > 0 ? 1 : 0))) : 0;
-            var nOk = count - nFail;
-            for (var c = 0; c < count; c++) {
-              var isFail = c >= nOk;
-              var isLast = c === count - 1;
-              launchFlight(launchCat, isFail ? "fail" : "ok", isLast ? tokenDelta : 0);
-            }
-          }
+          // Counter-only feedback: skip when per-call rows already animated this
+          // turn. Failures still pulse once (arrivals paint every tool in ok ink).
+          var rowsCovered = snap.hasRows || turnToolRows > 0;
+          if (deltaFailed > 0) pulseAnchor("fail");
+          else if (deltaDone > 0 && !rowsCovered) pulseAnchor("ok");
           lastDone = done;
           lastFailed = failed;
           if (turn) lastTurn = turn;
@@ -1657,7 +1236,6 @@
       if (d && d.addEventListener) d.addEventListener("ws-history-page", seedHistory);
       function destroy() {
         clearStaleTimer();
-        if (pulseTimer) { clearTimeout(pulseTimer); pulseTimer = 0; }
         stopAllMotion();
         if (d && d.removeEventListener) {
           d.removeEventListener("ws-history-page", seedHistory);
@@ -1681,7 +1259,7 @@
         setReducedMotion: setReducedMotion,
         relayout: relayout,
         measureGeometry: measureGeometry,
-        launchFlight: launchFlight,
+        pulseAnchor: pulseAnchor,
         stepFrame: function (dt) {
           if (!canAnimate() || !hasActiveWork()) { stopLoop(); return; }
           if (geomDirty) measureGeometry();
@@ -1700,11 +1278,8 @@
             runnerMode: state.runnerMode,
             catId: state.catId,
             arrivals: state.arrivals.map(function (a) { return a.kind; }),
-            flights: state.flights.length,
             impacts: state.impacts.length,
             popups: state.popups.slice(),
-            targetX: state.targetX,
-            targetY: state.targetY,
             anchorX: state.anchorX,
             anchorY: state.anchorY,
             canvasHidden: canvas ? !!canvas.hidden : true
@@ -1731,12 +1306,7 @@
       classifyTool: classifyTool,
       MOTION_REGISTRY: MOTION_REGISTRY,
       PALETTES: PALETTES,
-      TENSION_KEYS: TENSION_KEYS,
-      warpTension: warpTension,
-      warpFail: warpFail,
       evalHermite2D: evalHermite2D,
-      buildOkFlightProfile: buildOkFlightProfile,
-      buildFailFlightProfile: buildFailFlightProfile,
       createEngine: createEngine,
       mount: mount,
       unmount: unmount,

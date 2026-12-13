@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,8 +20,9 @@ import (
 // cronTestPrompt is a schedule prompt no stream event may ever carry.
 const cronTestPrompt = "SECRET-cron-prompt-body"
 
-// cronTestSessions is every conversation as a live lead; nothing fires in
-// these tests (every schedule is hours away), so Deliver only suppresses.
+// cronTestSessions is every conversation as a live lead whose Deliver only
+// suppresses: a fired one-shot schedule is then removed, a recurring one
+// counts a drop.
 type cronTestSessions struct{}
 
 func (cronTestSessions) IsLead(string) (bool, error) { return true, nil }
@@ -39,31 +41,111 @@ func (c cronTestService) List(replyID string) ([]wscron.DashboardInfo, error) {
 
 func (c cronTestService) Delete(replyID, id string) error { return c.s.Delete(replyID, id) }
 
+// cronTestStart is the frozen time every cron fixture starts at, so the
+// computed fire times never depend on the wall clock.
+var cronTestStart = time.Date(2026, 3, 4, 10, 30, 0, 0, time.UTC)
+
+// cronTestClock is a manual scheduler clock: Advance moves the time and runs
+// each timer then due, in order, on the caller's goroutine.
+type cronTestClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	timers []*cronTestTimer
+}
+
+type cronTestTimer struct {
+	c    *cronTestClock
+	at   time.Time
+	f    func()
+	done bool
+}
+
+func (t *cronTestTimer) Stop() bool {
+	t.c.mu.Lock()
+	defer t.c.mu.Unlock()
+	was := !t.done
+	t.done = true
+	return was
+}
+
+func (c *cronTestClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *cronTestClock) AfterFunc(d time.Duration, f func()) wscron.Timer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := &cronTestTimer{c: c, at: c.now.Add(d), f: f}
+	c.timers = append(c.timers, t)
+	return t
+}
+
+func (c *cronTestClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	target := c.now.Add(d)
+	c.mu.Unlock()
+	for {
+		c.mu.Lock()
+		var due *cronTestTimer
+		for _, t := range c.timers {
+			if !t.done && !t.at.After(target) && (due == nil || t.at.Before(due.at)) {
+				due = t
+			}
+		}
+		if due == nil {
+			c.now = target
+			c.mu.Unlock()
+			return
+		}
+		due.done = true
+		if due.at.After(c.now) {
+			c.now = due.at
+		}
+		c.mu.Unlock()
+		due.f()
+	}
+}
+
 type cronFixture struct {
 	*composerFixture
 	sched *wscron.Scheduler
+	clock *cronTestClock
+}
+
+// openCronScheduler starts a scheduler over the store at path, loading what
+// it holds, as the daemon's start does.
+func openCronScheduler(t *testing.T, path string, clock *cronTestClock) *wscron.Scheduler {
+	t.Helper()
+	store, err := wscron.OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := wscron.New(wscron.Options{Store: store, Sessions: cronTestSessions{}, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sched
 }
 
 // startCronFixture binds a real scheduler to the daemon as the command layer
-// does: the dashboard service and the change observer.
+// does: the change observer, then the dashboard service.
 func startCronFixture(t *testing.T, options ...func(*DaemonOptions)) *cronFixture {
 	t.Helper()
-	f := startComposerFixture(t, options...)
-	store, err := wscron.OpenStore(filepath.Join(t.TempDir(), wscron.StoreName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sched, err := wscron.New(wscron.Options{Store: store, Sessions: cronTestSessions{}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	return bindCronFixture(t, startComposerFixture(t, options...), filepath.Join(t.TempDir(), wscron.StoreName), &cronTestClock{now: cronTestStart})
+}
+
+func bindCronFixture(t *testing.T, f *composerFixture, path string, clock *cronTestClock) *cronFixture {
+	t.Helper()
+	sched := openCronScheduler(t, path, clock)
 	t.Cleanup(func() {
 		sched.SetOnChange(nil)
 		_ = sched.Close()
 	})
-	f.d.SetCron(cronTestService{s: sched})
 	sched.SetOnChange(f.d.CronChanged)
-	return &cronFixture{composerFixture: f, sched: sched}
+	f.d.SetCron(cronTestService{s: sched})
+	return &cronFixture{composerFixture: f, sched: sched, clock: clock}
 }
 
 func (f *cronFixture) add(t *testing.T, owner, name, expr string) string {
@@ -97,20 +179,19 @@ func cronDelete(d *Daemon, replyID, id string) *httptest.ResponseRecorder {
 
 func TestCronRoutesListContract(t *testing.T) {
 	f := startCronFixture(t)
-	res := composerGet(f.d, "/s/livesession/cron")
-	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"rev":"0","jobs":[]}` {
-		t.Fatalf("empty list: %d %s", res.Code, res.Body)
+	if l := f.list(t); l.Rev == "" || l.Rev == "0" || l.Rev != f.d.cronRev("livesession") || len(l.Jobs) != 0 {
+		t.Fatalf("empty list: %+v, daemon %q", l, f.d.cronRev("livesession"))
 	}
 	hourly := f.add(t, "livesession", "hourly", "@hourly")
 	yearly := f.add(t, "livesession", "yearly", "0 0 1 1 *")
 	daily := f.add(t, "livesession", "daily", "@daily")
-	once, _, err := f.sched.AddAt("livesession", "wake", "wake prompt", time.Now().Add(400*24*time.Hour).Truncate(time.Second))
+	once, _, err := f.sched.AddAt("livesession", "wake", "wake prompt", f.clock.Now().Add(400*24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.add(t, "boardsession", "theirs", "@hourly")
 
-	res = composerGet(f.d, "/s/livesession/cron")
+	res := composerGet(f.d, "/s/livesession/cron")
 	var raw struct {
 		Rev  string           `json:"rev"`
 		Jobs []map[string]any `json:"jobs"`
@@ -209,14 +290,14 @@ func TestCronRoutesDeleteBumpsTheRevision(t *testing.T) {
 	if n := len(f.sched.ListDashboard("livesession")); n != 1 {
 		t.Fatalf("a refused request deleted a schedule: %d left", n)
 	}
-	// The last one gone: the revision reads "0" (none), still a change.
+	// The last one gone is a change too: a new revision, never a repeat.
 	res = cronDelete(f.d, "livesession", b)
 	var last cronDeleted
-	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &last) != nil || last.Rev != "0" {
-		t.Fatalf("last delete: %d %s", res.Code, res.Body)
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &last) != nil || last.Rev == "0" || last.Rev == del.Rev || last.Rev == before {
+		t.Fatalf("last delete: %d %s (earlier %s, %s)", res.Code, res.Body, before, del.Rev)
 	}
-	if res := composerGet(f.d, "/s/livesession/cron"); strings.TrimSpace(res.Body.String()) != `{"rev":"0","jobs":[]}` {
-		t.Fatalf("emptied list: %s", res.Body)
+	if l := f.list(t); l.Rev != last.Rev || len(l.Jobs) != 0 {
+		t.Fatalf("emptied list: %+v, want rev %s", l, last.Rev)
 	}
 }
 
@@ -326,7 +407,7 @@ func TestCronEventOnTheLocalStream(t *testing.T) {
 
 	live := openSSE(t, f.base+"/s/livesession/events")
 	peer := openSSE(t, f.base+"/s/peersession/events")
-	if got := waitCronEvent(t, live, "the cron revision on connect"); !slices.Equal(got, []string{"0"}) {
+	if got := waitCronEvent(t, live, "the cron revision on connect"); !slices.Equal(got, []string{f.d.cronRev("livesession")}) || got[0] == "0" {
 		t.Fatalf("on connect: %v", got)
 	}
 	waitCronEvent(t, peer, "the peer's cron revision on connect")
@@ -405,4 +486,113 @@ func TestCronEventNeverOnALANStream(t *testing.T) {
 	f.add(t, "livesession", "mine", "@hourly")
 	f.d.ExecJobsChanged()
 	waitExec("the LAN stream's wake after a change")
+}
+
+// startBootLoadedCronFixture persists add's schedules through one scheduler,
+// closes it, and binds a second one over the same store, as a daemon restart
+// does: the bound scheduler holds schedules no change was ever observed for.
+func startBootLoadedCronFixture(t *testing.T, add func(*wscron.Scheduler)) *cronFixture {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), wscron.StoreName)
+	clock := &cronTestClock{now: cronTestStart}
+	before := openCronScheduler(t, path, clock)
+	add(before)
+	if err := before.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return bindCronFixture(t, startComposerFixture(t), path, clock)
+}
+
+// connectBootLoaded opens the lead's stream and checks the boot-loaded
+// schedule is listed under the non-zero revision the stream sent on connect.
+func connectBootLoaded(t *testing.T, f *cronFixture) (<-chan sseEvent, string) {
+	t.Helper()
+	l := f.list(t)
+	if len(l.Jobs) != 1 || l.Rev == "" || l.Rev == "0" {
+		t.Fatalf("boot-loaded list: %+v", l)
+	}
+	live := openSSE(t, f.base+"/s/livesession/events")
+	if got := waitCronEvent(t, live, "the boot revision on connect"); !slices.Equal(got, []string{l.Rev}) {
+		t.Fatalf("on connect: %v, want [%s]", got, l.Rev)
+	}
+	return live, l.Rev
+}
+
+// TestCronBootLoadedLastScheduleDeleteWakesTheStream: a schedule loaded from
+// the store at start has a non-zero revision before any change, and deleting
+// it, the lead's last, sends the stream a new one.
+func TestCronBootLoadedLastScheduleDeleteWakesTheStream(t *testing.T) {
+	var id string
+	f := startBootLoadedCronFixture(t, func(s *wscron.Scheduler) {
+		var err error
+		if id, _, err = s.Add("livesession", "hourly", "@hourly", cronTestPrompt, ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+	live, boot := connectBootLoaded(t, f)
+	res := cronDelete(f.d, "livesession", id)
+	var del cronDeleted
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &del) != nil || del.Rev == boot || del.Rev == "0" {
+		t.Fatalf("delete: %d %s (boot %s)", res.Code, res.Body, boot)
+	}
+	if got := waitCronEvent(t, live, "the cron event after the last delete"); !slices.Equal(got, []string{del.Rev}) {
+		t.Fatalf("after the delete: %v, want [%s]", got, del.Rev)
+	}
+	if l := f.list(t); l.Rev != del.Rev || len(l.Jobs) != 0 {
+		t.Fatalf("after the delete: %+v", l)
+	}
+}
+
+// TestCronBootLoadedLastScheduleFireWakesTheStream: a boot-loaded one-shot
+// schedule, the lead's last, removed by its fire sends the stream a new
+// revision.
+func TestCronBootLoadedLastScheduleFireWakesTheStream(t *testing.T) {
+	f := startBootLoadedCronFixture(t, func(s *wscron.Scheduler) {
+		if _, _, err := s.AddAt("livesession", "wake", cronTestPrompt, cronTestStart.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	live, boot := connectBootLoaded(t, f)
+	f.clock.Advance(time.Hour)
+	got := waitCronEvent(t, live, "the cron event after the fire")
+	if len(got) != 1 || got[0] == boot || got[0] == "0" || got[0] != f.d.cronRev("livesession") {
+		t.Fatalf("after the fire: %v (boot %s, daemon %s)", got, boot, f.d.cronRev("livesession"))
+	}
+	if l := f.list(t); l.Rev != got[0] || len(l.Jobs) != 0 {
+		t.Fatalf("after the fire: %+v", l)
+	}
+}
+
+// TestCronRevisionsNeverRepeat: concurrent changes, emptying ones included,
+// and a rebinding each take a revision no earlier one had.
+func TestCronRevisionsNeverRepeat(t *testing.T) {
+	f := startCronFixture(t)
+	seen := map[string]bool{f.d.cronRev("livesession"): true}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f.d.CronChanged("livesession")
+			rev := f.d.cronRev("livesession")
+			mu.Lock()
+			seen[rev] = true
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	last := f.d.cronRev("livesession")
+	f.d.SetCron(cronTestService{s: f.sched})
+	for _, rev := range []string{f.d.cronRev("livesession"), f.d.cronRev("peersession")} {
+		if rev == "0" || rev == "" || seen[rev] {
+			t.Fatalf("rebound revision %q repeats or is none (seen %v)", rev, seen)
+		}
+	}
+	if f.d.cronRev("livesession") == last {
+		t.Fatal("the rebinding kept the last revision")
+	}
+	if seen["0"] || seen[""] {
+		t.Fatalf("a bound revision read none: %v", seen)
+	}
 }
