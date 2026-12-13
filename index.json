@@ -379,19 +379,6 @@
     "261213-feat-frontend-composite-accumulation-budget-gate": {
       "registered_at": "2026-12-13T02:34:52Z"
     },
-    "261214-feat-review-workflow-two-cursor-and-cleanup": {
-      "registered_at": "2026-12-13T16:06:34Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-13T16:15:55Z",
-        "impl": {
-          "branch": "impl/develop/zit-thigh-pasty"
-        }
-      }
-    },
     "261214-feat-ws-do-internal-ceiling-and-outer-scratch-spill": {
       "registered_at": "2026-12-13T15:13:40Z",
       "lease": {
