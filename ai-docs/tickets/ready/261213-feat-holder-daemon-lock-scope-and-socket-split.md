@@ -123,6 +123,26 @@ Eliminate unnecessary CPU, network RPC, and filesystem I/O work performed inside
   - Spill-script removal executes outside `Hosted.mu` (verified via hook/barrier without real-time sleeps) and never double-deletes or leaks on error/exit paths.
   - Dashboard `terminals.sync` does not hold `terminals.mu` during `host.List()` / metadata decode and safely ignores stale snapshots.
 
+### Result (1678a94c07) - 2026-12-13
+
+Landed on `impl/develop/claw-gamma-karma`, range `a1081101eb..1678a94c07` (all T0, no wire change):
+
+- Items 1-2 (`370fb1df10`): holder frames are marshalled by the connection writer outside `Service.mu` from immutable snapshots; `output_filter` regexp matching runs in the per-child reader, taking `Service.mu` only to record output/audit.
+- Item 3 (`9cf74bab4c`): new `wsholdergo/eviction.go` indexed heaps (one candidate per eligible child) replace the per-eviction child scans for aggregate ring records and terminal entries, preserving the documented priority order; tests cover 150+ simulated children.
+- Item 4 (`97c12acd39`, review fix `1678a94c07`): `capture_note`, `resize`, `signal` and `stdin` leave the synchronous reader; `stdin`/`signal` share one per-child FIFO, and a same-child `attach`/`replay`/`stop` joins that FIFO while it is non-empty, so it never overtakes input received earlier (empty-queue dispatch unchanged; per-entry slot ownership keeps Close cleanup exact). Close cancels queued work and joins handlers.
+- Item 5 (`6c02da2f1c`, `1ded75f87e`): `Hub.opMu` is replaced by per-generation in-flight admission counts, a selecting count, generation-specific setup guards for ensure/adopt/census, retirement claims that skip busy generations and retry on drain (condition variable), and a separate lifecycle mutex. `Close` cancels and closes clients first, then joins in-flight admissions; ambiguous Spawn outcomes keep the absent-PID rule (50ded31f77).
+- Item 6 (`c8b1976451`): spill-script `os.Remove` runs outside `Hosted.mu` via single-owner cleanup claims for every caller (exit, stop, retire, HolderGone, prune, startup sweep); a claimed job stays out of retention candidates and a failed unlink hands the path back. Output appends run outside `Hosted.mu` behind a per-job barrier so exit/stop snapshots include all accepted output; row totals and tails come from one ring lock.
+- Item 7 (`f411eb9f9d6`): `terminals.sync` lists (via an optional side-effect-free `Snapshot()` when the host provides one) and decodes metadata outside `terminals.mu`, takes a monotonic sequence before listing, and drops diffs older than the last applied one.
+
+Verification (w5090, `GOMAXPROCS=8`/`-p 2` bounded):
+
+- `gofmt -l` on all 29 changed files: clean. `go build ./...`, `go vet` and `GOOS=windows go vet` for `wsholdergo`, `holderhub`, `execjob`, `wsdashboard`: pass, 0 warnings. `TestTestwaitRatchet`: pass.
+- `go test -race -count=1`: `wsholdergo` 149.2s, `holderhub` 10.1s (re-run 10.3s after `1678a94c07`), `execjob` 127.8s: pass. `wsholdergo` full race suite after `1678a94c07`: pass (leaf run).
+- `wsdashboard -race`: the bounded full run at `f411eb9f9d6` passed 3095 top-level tests, then hit its 30-minute timeout under host contention (not a hang). Its one failure, `TestCompanionAuthoringSchemaMatchesManual`, came from `ai-docs` not being synced. A follow-up run at `1678a94c07` with `ai-docs` synced covered the remaining 267 tests plus every Terminal/Holder/Reap/Scan test: 349 pass, 4 skip, 0 fail. No data races were reported in either log.
+- Lite review: the performance reviewer found nothing. The correctness reviewer raised one Important finding (same-child attach overtaking queued input), fixed in `1678a94c07` with deterministic regression tests.
+
+Not covered: native Windows execution and AV-latency measurement (execjob), and real-time latency benchmarks (lock-scope claims are source/test based).
+
 ### Phase 2: Separate Exec and Harness Core TCP Connections (T0)
 
 Build on Phase 1's de-serialized locks by isolating noisy exec job traffic from agent harness traffic onto separate authenticated TCP connections against each existing Core holder listener, with zero extra holder OS processes and zero wire-protocol changes.
