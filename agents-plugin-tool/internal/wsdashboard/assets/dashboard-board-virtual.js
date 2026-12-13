@@ -26,9 +26,18 @@
   var boardLedger = window.wsResidencyLedger, virtualComposing = null;
   var virtualSearchParsed = new Map(), virtualPaletteLease = null;
   var virtualTransitionNodes = new Map(), virtualLeaseCounts = new Map(), virtualBoardCounts = new Map(), virtualLeaseRefreshQueued = false;
+  // Full topic recounts are memoized per reconcile epoch: describe/near/cache
+  // checks reuse the count, and collapse/drop/evict forget it.
+  var virtualCountEpoch = 0, virtualCountStamp = new Map();
+  function virtualInvalidateCounts(k) { if (k === undefined) virtualCountEpoch++; else virtualCountStamp.delete(k); }
   function virtualDrainTransition(k) {
     virtualTransitionNodes.delete(k);
     if (boardLedger) boardLedger.endTransition("board:stub:" + k);
+  }
+  // A body whose collapsed board record is gone can never restore its history
+  // spacers, so its cached whiteboard row strings are released with it.
+  function virtualForgetHistory(k) {
+    if (window.wbHistory && typeof window.wbHistory.forgetTopic === "function") window.wbHistory.forgetTopic(k, { force: true });
   }
   function scalarHistory(value) {
     try {
@@ -48,12 +57,14 @@
     if (rec) virtualEvictedMeta.set(k, Object.assign({}, rec, { history: scalarHistory(rec.history), hash: rec.revision }));
     virtualStore.delete(k);
     virtualDrainTransition(k);
+    virtualInvalidateCounts(k);
+    virtualForgetHistory(k);
     if (sec) sec.setAttribute("data-wb-stub", "1");
     vpInvVirtual(k);
   }
   function virtualCacheProtected(k) {
     var sec = virtualFindTopic(k);
-    return virtualSearchActive || (sec && (virtualIsItemExempt(virtualDescribeNode(sec), sec) || virtualHasAskItem(sec))) ||
+    return virtualSearchActive || (sec && (virtualIsItemExempt(virtualDescribeFlags(sec), sec) || virtualHasAskItem(sec))) ||
       (typeof stubState !== "undefined" && stubState && stubState.want.has(k));
   }
   var boardBodyCache = boardLedger ? boardLedger.createByteCache("board", {
@@ -106,11 +117,26 @@
   function virtualBoardSurfaceNodes(s, totalNodes) {
     return Math.max(0, totalNodes - virtualHistoryNodes(s));
   }
+  function virtualTopicCounts(n, k) {
+    // Tracked history hosts are a cheap selector probe; a change in that set or
+    // a new reconcile epoch forces the full subtree recount.
+    var hosts = n.querySelectorAll ? n.querySelectorAll(".wb-history") : [], owners = [];
+    for (var i = 0; i < hosts.length; i++) if (hosts[i]._wbRollingOwner) owners.push(hosts[i]._wbRollingOwner);
+    var sig = owners.join("|"), st = virtualCountStamp.get(k);
+    if (st && st.epoch === virtualCountEpoch && st.sig === sig && virtualBoardCounts.has(k) && typeof boardLedger.surfaceItemNodes === "function") {
+      var board = virtualBoardCounts.get(k), wb = 0;
+      owners.forEach(function (o) { wb += boardLedger.surfaceItemNodes("whiteboard", o); });
+      return { nodes: board + wb, board: board };
+    }
+    var nodes = boardLedger.countDomNodes(n);
+    virtualCountStamp.set(k, { epoch: virtualCountEpoch, sig: sig });
+    return { nodes: nodes, board: virtualBoardSurfaceNodes(n, nodes) };
+  }
   function virtualSyncLeases(n, d, lightweight) {
     if (!boardLedger) return;
-    var reasons = [], k = topicKey(n);
-    var nodes = lightweight ? (virtualLeaseCounts.get(k) || 0) : boardLedger.countDomNodes(n);
-    var boardNodes = lightweight ? (virtualBoardCounts.has(k) ? virtualBoardCounts.get(k) : nodes) : virtualBoardSurfaceNodes(n, nodes);
+    var reasons = [], k = topicKey(n), counted = lightweight ? null : virtualTopicCounts(n, k);
+    var nodes = lightweight ? (virtualLeaseCounts.get(k) || 0) : counted.nodes;
+    var boardNodes = lightweight ? (virtualBoardCounts.has(k) ? virtualBoardCounts.get(k) : nodes) : counted.board;
     virtualLeaseCounts.set(k, nodes);
     virtualBoardCounts.set(k, boardNodes);
     [["docked", d.docked], ["overview-live", d.overviewLive], ["maximized", d.maximized], ["terminal", d.hasTerminal],
@@ -185,11 +211,12 @@
     }
     return false;
   }
-  function virtualDescribeNode(n) {
+  // Pure exemption flags: no counting and no ledger writes (cache-pressure path).
+  function virtualDescribeFlags(n) {
     virtualStats.describes++;
     var k = topicKey(n);
     if (k === null) return { key: anchorId(n), isTopic: false };
-    var d = {
+    return {
       key: "t:" + k, isTopic: true, collapsed: n.hasAttribute("data-wb-virtual"),
       docked: !!(window.WsCards && window.WsCards.isDocked && window.WsCards.isDocked(n)),
       overviewLive: !!(n.hasAttribute("data-overview-live") || (n.closest && n.closest(".overview-preview-stage"))),
@@ -197,7 +224,10 @@
       hasTerminal: !!(n.querySelector && n.querySelector(".xterm, .tm-host")),
       hasActiveEdit: virtualHasActiveEdit(n), hasSelection: virtualHasHeldFrame(n) || virtualHasSelection(n)
     };
-    virtualSyncLeases(n, d);
+  }
+  function virtualDescribeNode(n) {
+    var d = virtualDescribeFlags(n);
+    if (d.isTopic) virtualSyncLeases(n, d);
     return d;
   }
   function virtualCaptureOpen(s) {
@@ -284,8 +314,14 @@
     virtualStorePut(k, rec);
     boardBodyCache.set(k, { html: html, isFullSection: true, revision: rec.revision, generation: rec.generation }, { owner: "topic:" + k });
     if (opts && opts.transitionNode && boardBodyCache.has(k)) {
-      virtualTransitionNodes.set(k, opts.transitionNode);
-      if (boardLedger) boardLedger.beginTransition("board:stub:" + k, opts.transitionNode);
+      var transitionNode = opts.transitionNode;
+      virtualTransitionNodes.set(k, transitionNode);
+      if (boardLedger) boardLedger.beginTransition("board:stub:" + k, transitionNode);
+      // Hydrate may be skipped or paused; the parsed node is only a same-frame
+      // shortcut, so the next write phase drains it either way.
+      if (typeof wsWritePhase === "function") wsWritePhase(function () {
+        if (virtualTransitionNodes.get(k) === transitionNode) virtualDrainTransition(k);
+      }, { owner: "board-virtual", key: "transition-drain:" + k });
     }
     return true;
   }
@@ -310,7 +346,8 @@
     for (var i = 0; i < raw.length; i++) {
       var n = raw[i];
       if (n === h || virtualHasAskItem(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasSelection(n)))) { kept++; continue; }
-      var html = n.nodeType === 3 ? String(n.textContent || "").replace(/&/g, "&amp;").replace(/</g, "&lt;") : n.outerHTML;
+      var html = n.nodeType === 3 ? String(n.textContent || "").replace(/&/g, "&amp;").replace(/</g, "&lt;") :
+        n.nodeType === 8 ? "<!--" + String(n.data || "") + "-->" : n.outerHTML;
       if (typeof html !== "string") return false;
       ch.push(n); segments.push({ html: html, beforeKeptIndex: kept });
     }
@@ -324,7 +361,7 @@
     virtualHoldHeight(s);
     if (typeof boardJsonForget === "function") boardJsonForget(k);
     s.setAttribute("data-wb-virtual", "1");
-    if (boardLedger) { boardLedger.disposeOwner("topic:" + k); virtualDescribeNode(s); }
+    if (boardLedger) { boardLedger.disposeOwner("topic:" + k); virtualInvalidateCounts(k); virtualDescribeNode(s); }
     virtualStorePut(k, rec);
     boardBodyCache.set(k, { segments: segments, isFullSection: false, revision: rec.revision, generation: rec.generation }, { owner: "topic:" + k });
     s.removeAttribute("data-wb-pending-frame");
@@ -424,10 +461,10 @@
     if (k === null || k === undefined) return null;
     var rec = virtualStore.get(k) || null;
     virtualDrainTransition(k);
-    virtualStore.delete(k); boardBodyCache.delete(k); if (boardLedger) boardLedger.disposeOwner("topic:" + k); vpInvVirtual(k);
+    virtualStore.delete(k); boardBodyCache.delete(k); virtualInvalidateCounts(k); if (boardLedger) boardLedger.disposeOwner("topic:" + k); vpInvVirtual(k);
     return rec;
   }
-  function virtualDropCollapsed(k) { if (k !== null && k !== undefined) { virtualDrainTransition(k); virtualStore.delete(k); boardBodyCache.delete(k); virtualEvictedMeta.delete(k); if (boardLedger) { boardLedger.disposeOwner("topic:" + k); boardLedger.deleteSurfaceItemNodes("board", k); } vpInvVirtual(k); } }
+  function virtualDropCollapsed(k) { if (k !== null && k !== undefined) { virtualDrainTransition(k); virtualStore.delete(k); boardBodyCache.delete(k); virtualEvictedMeta.delete(k); virtualInvalidateCounts(k); virtualForgetHistory(k); if (boardLedger) { boardLedger.disposeOwner("topic:" + k); boardLedger.deleteSurfaceItemNodes("board", k); } vpInvVirtual(k); } }
   function boardResidencyPaused(sec, paused) {
     function apply() {
       var btn = sec.querySelector(".wb-residency-load");
@@ -540,6 +577,7 @@
           var hydratedBoardNodes = virtualBoardSurfaceNodes(s, hydratedNodes);
           virtualLeaseCounts.set(k, hydratedNodes);
           virtualBoardCounts.set(k, hydratedBoardNodes);
+          virtualCountStamp.delete(k);
           boardLedger.setSurfaceItemNodes("board", k, hydratedBoardNodes);
         }
       } else if (rec.stashed) {
@@ -742,6 +780,7 @@
   }
   // Applies body hydration/collapse strictly from BoardViewport's mounted set.
   function virtualReconcile(o) {
+    virtualInvalidateCounts();
     if (o && o.full && o.resumable) return virtualFullReconcileSteps(o);
     if (typeof dialScrubbing !== "undefined" && dialScrubbing && !(o && o.force)) return false;
     var bnd = BoardViewport.bounded();
@@ -797,7 +836,7 @@
       virtualStore.forEach(function (_, k) { boardLedger.disposeOwner("topic:" + k); boardLedger.deleteSurfaceItemNodes("board", k); });
       virtualExemptSet.forEach(function (n) { var k = topicKey(n); boardLedger.disposeOwner("topic:" + k); boardLedger.deleteSurfaceItemNodes("board", k); });
     }
-    boardBodyCache.clear(); virtualLeaseCounts.clear(); virtualBoardCounts.clear();
+    boardBodyCache.clear(); virtualLeaseCounts.clear(); virtualBoardCounts.clear(); virtualCountStamp.clear();
     virtualStore = new Map(); virtualEvictedMeta.clear(); virtualExemptSet = new Set(); virtualExemptDirty = new Set();
   }
   window.WsBoardVirtual = {

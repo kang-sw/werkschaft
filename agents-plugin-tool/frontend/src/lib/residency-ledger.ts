@@ -99,6 +99,8 @@ export interface ResidencySnapshot {
     readonly whiteboard: number;
     readonly conversation: number;
     readonly other: number;
+    /** Bytes held by never-dropped caches; droppable caches budget against the rest. */
+    readonly nonDroppable: number;
     readonly entries: {
       readonly total: number;
       readonly board: number;
@@ -168,6 +170,7 @@ export interface WsResidencyLedgerGlobal {
   setSurfaceNodes(surface: ResidencySurface | string, count: number): number;
   setSurfaceItemNodes(surface: ResidencySurface | string, itemKey: string, count: number): number;
   deleteSurfaceItemNodes(surface: ResidencySurface | string, itemKey: string): number;
+  surfaceItemNodes(surface: ResidencySurface | string, itemKey: string): number;
   setFrameMounted(frameKey: string, mounted: boolean): number;
   setFramesMounted(count: number): number;
   beginTransition(key: string, nodesOrRoots: unknown): number;

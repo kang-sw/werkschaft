@@ -63,6 +63,16 @@ var wsResidencyLedgerInstance = (function (win) {
   var leases = new Map();
   var ownerLeases = new Map();
   var leaseSeq = 0;
+  // Incremental protected totals: per owner the max lease nodes/frames, summed
+  // across owners. Exhaustion checks read these in O(1) on every mutation;
+  // snapshot() still walks every lease for its detailed breakdown.
+  var ownerProtected = new Map();
+  var protectedNodesTotal = 0, protectedFramesTotal = 0;
+  var notifySuspended = 0;
+
+  // Droppable caches always keep at least this share of cacheBytes, so a
+  // large never-dropped cache cannot starve them down to empty.
+  var DROPPABLE_RESERVE_FRACTION = 0.25;
 
   var caches = new Map();
   var cacheSeq = 0;
@@ -210,10 +220,32 @@ var wsResidencyLedgerInstance = (function (win) {
     };
   }
 
+  function recomputeOwnerProtection(owner) {
+    var prev = ownerProtected.get(owner);
+    var nodes = 0, frames = 0;
+    var set = ownerLeases.get(owner);
+    if (set) {
+      set.forEach(function (id) {
+        var l = leases.get(id);
+        if (!l) return;
+        if (l.nodes > nodes) nodes = l.nodes;
+        if (l.frames > frames) frames = l.frames;
+      });
+    }
+    protectedNodesTotal += nodes - (prev ? prev.nodes : 0);
+    protectedFramesTotal += frames - (prev ? prev.frames : 0);
+    if (set && set.size) ownerProtected.set(owner, { nodes: nodes, frames: frames });
+    else ownerProtected.delete(owner);
+  }
+
+  function protectedTotals() {
+    return { nodes: protectedNodesTotal, frames: protectedFramesTotal };
+  }
+
   function computeExhaustion(prot) {
     var conn = connectedTotal();
     var fMounted = frameMountedCount();
-    var p = prot || computeProtectedStats();
+    var p = prot || protectedTotals();
     var connectedFull = conn >= limits.connectedNodes;
     var protectedNodesFull = p.nodes >= limits.connectedNodes;
     var protectedFramesFull = p.frames >= limits.frames;
@@ -230,7 +262,7 @@ var wsResidencyLedgerInstance = (function (win) {
   }
 
   function notifyExhaustionIfChanged() {
-    if (!exhaustionListeners.size) return;
+    if (notifySuspended || !exhaustionListeners.size) return;
     var ex = computeExhaustion();
     var key = (ex.connected ? "1" : "0") + (ex.protectedNodes ? "1" : "0") + (ex.frames ? "1" : "0") + (ex.protectedFrames ? "1" : "0");
     if (key === lastExhaustionKey) return;
@@ -269,6 +301,11 @@ var wsResidencyLedgerInstance = (function (win) {
 
   function deleteSurfaceItemNodes(surface, itemKey) {
     return setSurfaceItemNodes(surface, itemKey, 0);
+  }
+
+  function surfaceItemNodes(surface, itemKey) {
+    var map = surfaceItems[normSurface(surface)], key = String(itemKey);
+    return map.has(key) ? map.get(key) : 0;
   }
 
   function setFrameMounted(frameKey, mounted) {
@@ -351,6 +388,7 @@ var wsResidencyLedgerInstance = (function (win) {
       set.delete(id);
       if (!set.size) ownerLeases.delete(l.owner);
     }
+    recomputeOwnerProtection(l.owner);
     return true;
   }
 
@@ -395,6 +433,7 @@ var wsResidencyLedgerInstance = (function (win) {
       }
       set.add(id);
     }
+    recomputeOwnerProtection(owner);
     notifyExhaustionIfChanged();
     var handle = {
       id: id,
@@ -410,6 +449,7 @@ var wsResidencyLedgerInstance = (function (win) {
         if (patch.reason !== undefined) cur.reason = String(patch.reason);
         if (patch.surface !== undefined) cur.surface = String(patch.surface);
         if (patch.meta !== undefined) cur.meta = patch.meta || null;
+        recomputeOwnerProtection(cur.owner);
         notifyExhaustionIfChanged();
         return handle;
       },
@@ -457,6 +497,9 @@ var wsResidencyLedgerInstance = (function (win) {
     var prefix = s + ":" + o + ":";
     var wanted = Object.create(null);
     var list = Array.isArray(specs) ? specs : [];
+    // One exhaustion check for the whole reconcile, not one per lease.
+    notifySuspended++;
+    try {
     for (var i = 0; i < list.length; i++) {
       var item = list[i];
       if (!item) continue;
@@ -484,6 +527,9 @@ var wsResidencyLedgerInstance = (function (win) {
           removeLeaseInternal(eid);
         }
       }
+    }
+    } finally {
+      notifySuspended--;
     }
     notifyExhaustionIfChanged();
   }
@@ -546,30 +592,40 @@ var wsResidencyLedgerInstance = (function (win) {
     return function () { exhaustionListeners.delete(fn); };
   }
 
-  function totalCacheBytes() {
+  function cacheBytesByClass(droppable) {
     var total = 0;
-    caches.forEach(function (c) { total += c.bytes; });
+    caches.forEach(function (c) { if (c.droppable === droppable) total += c.bytes; });
     return total;
   }
 
-  function trimDroppableCaches(preferCache) {
+  // Droppable caches share cacheBytes minus what never-dropped caches hold,
+  // but never less than a fixed reserve of cacheBytes.
+  function droppableBudget() {
+    var reserve = Math.floor(limits.cacheBytes * DROPPABLE_RESERVE_FRACTION);
+    return Math.max(limits.cacheBytes - cacheBytesByClass(false), reserve);
+  }
+
+  function trimDroppableCaches(preferCache, insertedKey) {
     // First enforce individual cache cap if set.
     if (preferCache && preferCache.droppable && preferCache.maxBytes > 0) {
       trimOneCache(preferCache, preferCache.maxBytes);
     }
-    // Then enforce aggregate document cacheBytes cap across droppable caches.
+    // Then enforce the droppable budget across droppable caches.
     var guard = 0;
-    while (totalCacheBytes() > limits.cacheBytes && guard < 10000) {
+    while (guard < 10000) {
+      var droppable = cacheBytesByClass(true);
+      if (droppable <= droppableBudget()) break;
       guard++;
+      // The entry just inserted is dropped only when droppable bytes alone
+      // overflow cacheBytes, never because never-dropped caches grew.
+      var skip = insertedKey !== undefined && droppable <= limits.cacheBytes ? insertedKey : undefined;
       var droppedAny = false;
       // Prefer dropping from the cache that just grew, then other droppable caches.
-      if (preferCache && preferCache.droppable && dropOldestFromCache(preferCache)) {
-        droppedAny = true;
+      if (preferCache && preferCache.droppable && dropOldestFromCache(preferCache, skip)) {
         continue;
       }
       caches.forEach(function (c) {
-        if (totalCacheBytes() <= limits.cacheBytes) return;
-        if (c === preferCache || !c.droppable) return;
+        if (droppedAny || c === preferCache || !c.droppable) return;
         if (dropOldestFromCache(c)) droppedAny = true;
       });
       if (!droppedAny) break;
@@ -584,13 +640,14 @@ var wsResidencyLedgerInstance = (function (win) {
     }
   }
 
-  function dropOldestFromCache(c) {
+  function dropOldestFromCache(c, skipKey) {
     var iter = c.map.entries();
     var step;
     while (!(step = iter.next()).done) {
       var k = step.value[0];
       var rec = step.value[1];
       if (rec.pinned) continue;
+      if (skipKey !== undefined && k === skipKey) continue;
       if (c.isProtected && c.isProtected(k, rec.value)) continue;
       if (rec.owner && hasLease(rec.owner)) continue;
       c.map.delete(k);
@@ -662,7 +719,7 @@ var wsResidencyLedgerInstance = (function (win) {
         };
         state.map.set(k, rec);
         state.bytes += b;
-        trimDroppableCaches(state);
+        trimDroppableCaches(state, k);
         return b;
       },
       delete: function (key) {
@@ -697,13 +754,13 @@ var wsResidencyLedgerInstance = (function (win) {
   }
 
   function isProtectedExhausted(surface) {
-    var prot = computeProtectedStats();
+    var prot = protectedTotals();
     if (surface === "frames") return prot.frames >= limits.frames;
     return prot.nodes >= limits.connectedNodes;
   }
 
   function canAutoExpand(surface, estimatedNodes, estimatedFrames) {
-    var prot = computeProtectedStats();
+    var prot = protectedTotals();
     var estNodes = normCount(estimatedNodes);
     var estFrames = normCount(estimatedFrames);
     if (surface === "frames") {
@@ -768,7 +825,7 @@ var wsResidencyLedgerInstance = (function (win) {
     opts = opts || {};
     var prot = computeProtectedStats();
     var ex = computeExhaustion(prot);
-    var cacheBySurface = { total: 0, board: 0, whiteboard: 0, conversation: 0, other: 0 };
+    var cacheBySurface = { total: 0, board: 0, whiteboard: 0, conversation: 0, other: 0 }, nonDroppableBytes = 0;
     var entriesBySurface = { total: 0, board: 0, whiteboard: 0, conversation: 0, other: 0 };
     caches.forEach(function (c) {
       var s = cacheBySurface[c.surface] !== undefined ? c.surface : "other";
@@ -776,6 +833,7 @@ var wsResidencyLedgerInstance = (function (win) {
       cacheBySurface.total += c.bytes;
       entriesBySurface[s] += c.map.size;
       entriesBySurface.total += c.map.size;
+      if (!c.droppable) nonDroppableBytes += c.bytes;
     });
     var transByKey = Object.create(null);
     transitions.forEach(function (cnt, k) { transByKey[k] = cnt; });
@@ -811,6 +869,7 @@ var wsResidencyLedgerInstance = (function (win) {
         whiteboard: cacheBySurface.whiteboard,
         conversation: cacheBySurface.conversation,
         other: cacheBySurface.other,
+        nonDroppable: nonDroppableBytes,
         entries: entriesBySurface
       },
       protectedResidency: prot,
@@ -836,6 +895,7 @@ var wsResidencyLedgerInstance = (function (win) {
     setSurfaceNodes: setSurfaceNodes,
     setSurfaceItemNodes: setSurfaceItemNodes,
     deleteSurfaceItemNodes: deleteSurfaceItemNodes,
+    surfaceItemNodes: surfaceItemNodes,
     setFrameMounted: setFrameMounted,
     setFramesMounted: setFramesMounted,
     beginTransition: beginTransition,

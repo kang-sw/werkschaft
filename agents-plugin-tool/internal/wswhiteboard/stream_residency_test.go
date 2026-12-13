@@ -115,6 +115,40 @@ topic.remove();window.wbHistory.sweep();
 check('genuinely dropped topics purge bytes',window.wsResidencyLedger.snapshot().cachedBytes.whiteboard,0);
 check('dropped hosts release connected counters',window.wsResidencyLedger.snapshot().connectedNodes.whiteboard,0);
 `},
+		{"forced_forget_on_body_drop", `
+var h=fixture(rows(1,8,200),10000);window.wsResidencyLedger.configure({whiteboardRows:4});window.wbHistory.init(document);settle();
+window.wbHistory.evictOffscreen(h,{force:true,offscreenTopic:true});settle();
+var bytes=window.wsResidencyLedger.snapshot().cachedBytes.whiteboard;
+check('evicted rows are cached',bytes>0,true);
+window.wbHistory.forgetTopic('t',{force:true});
+check('connected spacers keep restorable strings under force',window.wsResidencyLedger.snapshot().cachedBytes.whiteboard,bytes);
+var target=window.wbHistory.loadTarget(document,'e2');check('connected spacer still restores',target&&target.id,'e2');
+window.wbHistory.reset();h=fixture(rows(1,8,200),10000);window.wsResidencyLedger.configure({whiteboardRows:4});window.wbHistory.init(document);settle();
+window.wbHistory.evictOffscreen(h,{force:true,offscreenTopic:true});settle();
+bytes=window.wsResidencyLedger.snapshot().cachedBytes.whiteboard;var topic=h.closest('.topic');
+topic.setAttribute('data-wb-virtual','');h.remove();
+window.wbHistory.sweep();window.wbHistory.forgetTopic('t');
+check('a collapsed body keeps its strings',window.wsResidencyLedger.snapshot().cachedBytes.whiteboard,bytes);
+window.wbHistory.forgetTopic('t',{force:true});
+check('a dropped collapsed body releases its strings',window.wsResidencyLedger.snapshot().cachedBytes.whiteboard,0);
+`},
+		{"scoped_protection_events", `
+var h=fixture(row(1,200,'<article id="e1"><textarea></textarea></article>')+rows(2,8,200),0), second=h.cloneNode(true);second.setAttribute('data-history','u');h.closest('.topic').appendChild(second);
+window.wsResidencyLedger.configure({whiteboardRows:4});window.wbHistory.init(document);settle();
+var draft=h.querySelector('textarea'), reads=0, probes=0, geometry=E.prototype.getBoundingClientRect;
+E.prototype.getBoundingClientRect=function(){reads++;return geometry.apply(this,arguments);};
+['querySelector','querySelectorAll'].forEach(function(name){var original=second[name];second[name]=function(){probes++;return original.apply(this,arguments);};});
+notifyDocument('input',{target:root,bubbles:false});
+check('a non-history target with no held host queues nothing',frames.length,0);
+draft.value='unsaved';draft.defaultValue='';notifyDocument('input',{target:draft,bubbles:false});settle();
+check('a draft takes a focus-ime lease',window.wsResidencyLedger.snapshot().protectedResidency.byReason['focus-ime'].leases,1);
+check('a protection gain reads no geometry',reads,0);
+check('the other host is not rescanned',probes,0);
+draft.value='';notifyDocument('input',{target:draft,bubbles:false});settle();
+check('a released protection ends its lease',window.wsResidencyLedger.snapshot().protectedResidency.leaseCount,0);
+check('a release runs the full geometry pass',reads>0,true);
+check('the other host stays untouched',probes,0);
+`},
 		{"plateau_and_pause", `
 var h=fixture(rows(1,200,200),0);window.wsResidencyLedger.configure({whiteboardRows:8});window.wbHistory.init(document);settle();
 var peak=0,nodeCeiling=window.wsResidencyLedger.countDomNodes(root);

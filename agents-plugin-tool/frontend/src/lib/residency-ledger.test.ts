@@ -171,6 +171,72 @@ test("byte cache tracks UTF-16 bytes, respects droppable=false, and skips protec
   assert.equal(ledger.snapshot().cachedBytes.whiteboard, 320);
 });
 
+test("never-dropped bytes cannot starve droppable caches below their reserve", () => {
+  const { ledger } = loadClassicLedger();
+  ledger.configure({ cacheBytes: 1000 });
+  const rows = ledger.createByteCache<string>("whiteboard", { name: "rows", droppable: false });
+  rows.set("r", "x".repeat(2000)); // 4000 bytes, far over cacheBytes, never dropped
+  const convo = ledger.createByteCache<string>("conversation", { name: "convo", droppable: true });
+  const board = ledger.createByteCache<string>("board", { name: "board", droppable: true });
+  convo.set("c1", "c".repeat(50)); // 100 bytes
+  assert.equal(convo.has("c1"), true, "the entry just inserted survives non-droppable pressure");
+  board.set("b1", "b".repeat(50)); // 100 bytes
+  assert.equal(board.has("b1"), true);
+  assert.equal(convo.has("c1"), true, "droppable caches within the reserve are kept");
+  // Past the reserve (25% of cacheBytes = 250), older droppable entries go first.
+  convo.set("c2", "c".repeat(50));
+  assert.deepEqual([convo.has("c1"), board.has("b1"), convo.has("c2")], [false, true, true]);
+  const snap = ledger.snapshot();
+  assert.equal(snap.cachedBytes.nonDroppable, 4000);
+  assert.equal(snap.cachedBytes.total, 4200);
+  // Droppable bytes alone over cacheBytes may still drop the newest entry.
+  convo.set("big", "z".repeat(600)); // 1200 bytes
+  assert.equal(convo.has("big"), false);
+  assert.equal(rows.has("r"), true);
+});
+
+test("incremental protected totals match the snapshot walk and coalesce reconcile notifications", () => {
+  const { ledger, runSessionReset } = loadClassicLedger();
+  ledger.configure({ connectedNodes: 100, frames: 3 });
+  const events: boolean[] = [];
+  ledger.onExhaustionChange((ex) => events.push(ex.protectedNodes));
+  const agree = (label: string) => {
+    const snap = ledger.snapshot();
+    const ex = ledger.exhaustionState();
+    assert.deepEqual(ex, snap.exhaustion, label);
+    assert.equal(ledger.isProtectedExhausted("board"), snap.protectedResidency.nodes >= 100, label);
+    assert.equal(ledger.isProtectedExhausted("frames"), snap.protectedResidency.frames >= 3, label);
+  };
+  const a = ledger.acquireLease({ owner: "o1", surface: "board", reason: "docked", nodes: 40 });
+  ledger.acquireLease({ owner: "o1", surface: "board", reason: "open-ask", nodes: 70 });
+  agree("owner max");
+  a.update({ nodes: 90 });
+  agree("update raises owner max");
+  ledger.acquireLease({ owner: "o2", surface: "frames", reason: "viewport", frames: 3, persistent: true });
+  agree("frames");
+  // Re-acquiring an id under a new owner moves its contribution.
+  ledger.acquireLease({ id: a.id, owner: "o3", surface: "board", reason: "docked", nodes: 5 });
+  agree("owner change");
+  events.length = 0;
+  ledger.syncOwnerLeases("o4", "board", [
+    { reason: "focus-ime", nodes: 60 },
+    { reason: "selection", nodes: 60 },
+    { reason: "terminal", nodes: 60 },
+  ]);
+  assert.deepEqual(events, [true], "a reconcile notifies once, after all its leases");
+  agree("sync");
+  ledger.syncOwnerLeases("o4", "board", []);
+  agree("sync release");
+  ledger.releaseSurface("board");
+  agree("surface release");
+  runSessionReset();
+  agree("reset keeps persistent frames lease");
+  assert.equal(ledger.exhaustionState().protectedFrames, true);
+  ledger.disposeOwner("o2");
+  agree("empty");
+  assert.equal(ledger.snapshot().protectedResidency.nodes, 0);
+});
+
 test("session reset clears transient state while preserving persistent leases and listeners", () => {
   const { ledger, runSessionReset } = loadClassicLedger();
   const cache = ledger.createByteCache<string>("conversation", { name: "convo-cache" });
