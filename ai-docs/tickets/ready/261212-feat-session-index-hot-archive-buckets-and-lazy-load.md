@@ -216,6 +216,92 @@ Backend acceptance:
 
 Phase 2 depends on Phase 1's landed Result and resolver/query contracts. UI paging and expiry are deferred; no destructive expiry is introduced in Phase 1.
 
+### Result (37de797ffb) - 2026-12-13
+
+Phase 1 landed on `impl/develop/step-badly-envy` in 24 commits `e5ab186ae9..37de797ffb` (107 files, +8833/−260). Phase 2 has not started; it is deferred until `261212-feat-worktree-squad-leader-and-star-deprecation` merges.
+
+**What landed** (paths relative to `agents-plugin-tool/internal/`):
+- **Storage (`515e63eab6`).** `wsmeta/session_archive.go` adds additive schema-1 tables: `session_archive_catalog`, `session_archive_intents`, `session_layout_shadow` and a migration cursor. They stay outside `keyedTables` and never derive from `session_index`, so `SchemaVersion` stays 1. Every query is bounded: `CatalogPage` (keyset, bucket DESC), `CatalogGet` (ID chunks), `IntentsPending`, `ShadowRowsFor`. Writers: `ArchiveBegin`/`ArchiveCommit`/`ArchiveAbort`, which make two durable transactions per group; `PromoteBegin`/`PromoteCommit`; `UpdateRailLayoutWithShadow`; `CatalogSetCounts`; `PutArchiveMigration`.
+- **Move, resolve and recover (`2fd8d413e0`, `b2f62b1b13`).**
+  - `wsdashboard/session_archive.go` holds `Resolve`/`ResolveCopy` and `archiveGroup`, which journals then renames into `sessions-archive/<UTC YYYYMMDD>/<id>`.
+  - `session_archive_recovery.go` holds `Promote`, `recoverIntent` (intents converge hot at every crash point, including `conflict`/`missing`), `reconcile` and `start`.
+  - Lock order is `archive.mu`, then sorted per-ID lanes, released between groups.
+  - Windows sharing-violation and access-denied renames retry through `renameRetry` (`session_archive.go:252`; classification in `session_archive_rename_windows.go`). When retries run out, the move aborts and the session stays hot (`TestArchiveRenameRetries`).
+- **Ladder, closure, migration and eviction (`840d699097`, `b2f62b1b13`, `fef0e45ec5`).**
+  - `session_archive_ladder.go` has the five-tier ladder and `recheckLadder`. Ended sessions archive at tiers 1–2 despite static pins (unread mail, open asks/acks, stale `HostPID`); the same pins keep non-ended sessions at tier 5. Rechecks cover each descendant/mini closure, captured through runner `ArchiveRelatedIDs`. Any new child or ownership link outside the captured closure aborts with `ErrArchiveBusy` and converges hot.
+  - `session_archive_migrate.go` (`migrateStep`) migrates in background bounded batches with a durable cursor and resume. The initial hot listing it classifies is captured through the Index `OnListed` hook under a dedicated `listedMu`, never `archive.mu`, so the Index→archive order cannot invert. The first capture wins, and a capture that arrives after classification or completion is dropped, because overlapping initial refreshes can both fire the hook (`fef0e45ec5`, `TestArchiveListedCaptureSnapshotAndConsumptionAreSynchronized`).
+  - `session_archive_evict.go` (`evictPass`, `runWorker`) has a 24h promotion cooldown and a cap of 32 groups per pass. Errors retry with cancellable 1s→5m backoff.
+  - `session_archive_repair.go` (`repairStep`) relocates and catalogs orphans; it checkpoints bucket and entry atomically. Missing-location repair probes only the hot path and the cataloged bucket.
+- **Cold layout shadow (`1f1b366b7b`).** `wsdashboard/rail_layout_shadow.go` holds `writeShadowPatchLocked` and the restore and prune-membership logic. Archived stars and order return automatically after old-binary pruning, and an explicit unstar or delete never resurrects them.
+- **Freshness (`f554623eb1`).** The full five-minute and cold 24-hour listings are gone. Hot freshness now uses known-row stamp checks (`index.go`, `index_persistence.go`, `registry_listed.go`, `daemon_runtime.go`). Startup reads only hot state; cold records and transcripts are not decoded at boot (`TestArchiveSnapshotExcludesColdButRecordIsLazyFull`, `TestArchiveStartupSkipsColdRecords`).
+- **Runner (`bc6ed8f9f5`, `f37ca659de`).** `wsagent/runner_archive.go` detaches RAM state for archived runners and adopts it back on promotion. Explicit actions promote before acting: send/deliver/reopen/handoff/children/Pi history purge (`TestArchivePromotionActionEntries`). Each runner action admits its delivery exactly once (`f37ca659de`). `cmd/ws-mcp/dashboard_archive.go` wires the runtime adapter.
+  - Counts: archived unread counts keep the value stored at archival. Only asks and acks refresh, and only from the held board projection through `CatalogSetCounts`, so counts never trigger hydration (`TestArchiveCountsPreservesUnreadWithoutRuntimeHydration`).
+- **External writers, direct reads and purge (`e68793f903`, Fix-2 `5d2b545caf..b9d72c450b`).**
+  - `mcp/session_hot.go` (`ensureHotSession`) admits every create, resume and standalone ring open through the daemon before any external process start or write. There is no stat fast path.
+  - Each admission request has a 2s total deadline. A hung daemon costs one admission per session generation, then the writer proceeds hot. Twenty attached batches never repeat the admission.
+  - `mcp/dashboard_sessions.go`: registration and ring attachment share a revocable atomic proof. Stop, end, idle or unregister revoke it, and reopen renews it in place, keeping running intake state (`e37d4a0b89`). `dashboardTouch` re-admits when the proof is revoked.
+  - `wsdashboard/session_archive_admission.go`: successful admissions share a RAM stamp with promotion, with a 24h cooldown (`archiveAdmissionCooldown`). Both the ladder and the final recheck consult it.
+  - `session_archive_read.go` adds read-only archived readers for pages, fragments and history. They never rename, wake or pin anything.
+  - `session_archive_read_cache.go` adds a separate cold body cache: 64 entries, 16 MiB, 5-minute idle eviction, directory-stamped keys, invalidated on mutation.
+  - Purge paths, Pi included, resolve archived IDs without reviving them (`TestArchivedWorktreePurgeBothCopies`, `TestPiHistoryPurgeWaitsForArchiveCopy`).
+  - Startup publishes the readiness barrier before synchronous archive recovery, so it cannot wait behind cold hydration (`6f99a0c044`).
+- **Live write fence and lock graph (`6a2dd05a6d`, `74a8faa9b5`, `37de797ffb`).** Timer-driven writes from a live session must not race archival after its admission lapses. These are debounced `live.json` snapshots, heartbeats, summary publishes, summary-store recovery and ring appends.
+  - `mcp/live_snapshot.go` `canWriteAdmission` fences them only when the session is stopped, a renewal was actually refused, or the proof was revoked and the admission is at least 23h old (`liveAdmissionWriteHorizon`).
+  - Revocation alone, such as `dashboardEnd` at stdio EOF, does not fence. The daemon's 24h admission stamp still protects that generation, so the final EOF→`Close` flush lands (`TestLiveAdmissionStdioEOFCloseFinalSnapshot`; also `TestLiveAdmissionRevokedWriteHorizon`, `TestLiveAdmissionRefusedDuringFire`, `TestLiveAdmissionRefusedBeforeWriteCheck`, `TestLiveAdmissionSummaryRecoveryRetainsCandidate`).
+  - The fence reads an immutable `liveAdmissionGate`, which is published through `atomic.Pointer` under `ls.mu` at every admission mutation. Writers check it after acquiring registration and slot ownership, immediately before the disk effect.
+  - `ls.mu` is never taken while `ringMu` is held. The base order `ls.mu`→`ringMu` (intake ring ordering) is unchanged.
+  - The `liveHub` lookup (`existing`) is a lock-free copy-on-write view, and the hub reads the stopped state from the gate. That closes the three-party cycle created when standalone ring admission (`97e9d8d46a`) added a hub lookup under `ringMu` (`TestLiveAdmissionIntakeMailOwnershipLockOrder`, `TestLiveAdmissionMailRingDoesNotLockHub`, `TestLiveAdmissionHubSessionDoesNotLockReducer`).
+  - `wslive/summary_commit.go`'s autonomous recovery timer delegates to the receiver, so it passes the same fence.
+
+**Reviewer follow-ups:**
+1. **Promotion meta route on an older daemon.** The route is `POST /meta/session-promote` (`wsdashboard.MetaSessionPromotePath`, `session_archive_meta.go:13`). `postMetaJSON` maps HTTP 404 and 503 to `ErrDaemonUnavailable` (`meta_client.go:93-96`). `ensureHotSession` then proceeds hot (`mcp/session_hot.go:18-26`), and the conflict rule recovers the session on the next new-daemon start. Session create and resume therefore never fail under mixed versions. Tests: `TestEnsureHotSession` (statuses 200/404/503/500), `TestMetaSessionPromoteOldDaemon`, `TestArchivedOldDaemonFallbackConflict`.
+2. **Shadow writer placement.** The fold-aware shadow writer runs inside `railLayoutStore.apply` (`rail_layout.go:572-605`). It calls `writeShadowPatchLocked` (`rail_layout_shadow.go:173`), which commits the layout patch and shadow puts/deletes in one `wsmeta.UpdateRailLayoutWithShadow` transaction. The route-level hook plays no part, so `session_hire.go`'s `d.layout.apply` commits get the same shadow treatment. Tests: `TestRailLayoutShadowWriter`, `TestRailLayoutShadowTransactionFailure`.
+3. **File-only `rail-layout.json` without a meta store.** Archival requires SQLite. `newSessionArchive` returns nil when `d.meta == nil` (`session_archive.go:96-99`), and `Daemon.ResolveSessionDir` then serves hot-only resolution (`session_archive_meta.go:34-36`). In that mode there is no archive creation, migration, shadow or catalog. The file-only branch of `railLayoutStore.apply` (`rail_layout.go:607+`) keeps its legacy prune and writes no shadow. Tests: `TestArchiveFileOnlyDisabled`, `TestRailLayoutShadowDisabled`. In the T2 file mode, `metadata.sqlite` is retained: old-binary `rail-layout.json` edits stay separate, and new-binary reopen after cutover ignores them.
+
+**Verification** (all on w5090 via `exec.locked`):
+- **T2 roundtrip (`7e7ef9028e`).** `TestArchiveT2RoundTrip` ran against the real v0.55.6 package internals (tag `583be53642`): daemon prune core, registry fallback, missing-index persistence and loaded-layout pruning, in SQLite and old file mode. It covers within and beyond retention (retention-overrun rollback), permanent hosted leads, archived lead/CLI bytes, cold-only scope and anchors, explicit unstar/delete non-resurrection, and old hot stars.
+- **Crash, recovery and concurrency.** `TestArchiveRecoveryCrashBoundaries`, `TestArchiveConflictAndMissing`, `TestArchiveFreshResumeAbort`, `TestArchiveRenameRetries`, `TestArchiveConcurrentLaneOperations`, `TestArchiveMigrationConcurrentPromotion`, `TestArchiveRepairResumeRelocatesAndCatalogsOrphans`, `TestArchiveRecoveryRestoresPrunedPendingLayout`, `TestArchiveIntentConflictAndMissingCommitAreAtomic`, `TestArchiveRepairCheckpointAtomic`, `TestArchiveTierLadder`, `TestArchiveClosureProtectsTreeAndGroupsMini`, `TestArchiveClockAndExpiry`, `TestArchiveDetachStaticPinsOnlyProtectNonEnded`, `TestArchiveRealRunnerHostedClosure`.
+- **Measured budgets** (`-tags timing`, Linux; `TestArchivePhase1Measurements`, `TestArchiveMigration7515ResumeAndBoundedRestart`):
+  - 7,515 sessions became 7,015 archived and 500 hot.
+  - Snapshot hydration fell from 7,515 rows to 500, and hot directory entries from 7,515 to 500.
+  - Ten repeated lists did zero wrapper file operations.
+  - The first-upgrade migration took 83.603s, down from 322.655s before Fix-1. It ran 118 classification batches with zero registration reads, plus 227 move batches at a mean of 364.6ms, and made 14,030 durable archive transactions (two per group).
+  - Three accesses inside the cooldown gave one promotion and no re-archive.
+  - The wrapper counters exclude raw `os.Stat`, flock and SQLite syscalls.
+- **Integrated runs.** Packages a commit did not touch keep the evidence from the earlier run.
+  - `b9d72c450b`: Linux and Windows build and vet passed. `wsmeta` passed, and the full `wsdashboard` suite passed in 812s. `cmd/ws-mcp` passed in 358s. `wsmeta` race and the `wsdashboard` archive race filter passed.
+  - `e37d4a0b89`: full `internal/mcp` passed in 409s and full `wsagent` in 124s. `internal/mcp` race ×3 and `wsagent` race ×3 passed. `cmd/ws-mcp` passed in 424s, along with its race run.
+  - `6a2dd05a6d`: full `internal/mcp` passed in 479s, and `internal/mcp` race ×3 in 232.9s. `wslive` Summary race ×3 passed. Full `wslive` passed in 6.7s and full `wsagent` in 127s.
+  - `74a8faa9b5`: the targeted race selector ×3 passed in 320.4s, and full `internal/mcp` in 440.6s.
+  - `fef0e45ec5`: Linux and Windows build and vet of `wslive`, `wsagent`, `mcp`, `wsdashboard` and `cmd/ws-mcp` passed. `cmd/ws-mcp` passed in 369.5s. Race runs passed for `cmd/ws-mcp` (`Archive|Dashboard|Promot|Live|Summary`, 49.0s) and `wsagent` (`Summary|Archive|Promot`, 22.6s). The `wsdashboard` `Archive|Migrat|Listed` race filter passed with 65 tests and no data race. Within it, `TestArchiveMigration7515ResumeAndBoundedRestart` took 871.5s under race; it is slow, not hung. `TestArchiveEvictBoundedAndCooldown` took 3.5s alone. The new listing race test ×3 passed, and `TestDashboardUnitsLiveReadNeverSerializesAggregate` race ×3 passed.
+  - `37de797ffb` (HEAD): Linux and Windows build and vet passed. The `internal/mcp` targeted race selector ×3 passed in 226.5s, and full `internal/mcp` in 406.5s. Full `cmd/ws-mcp` passed in 360.8s, and its race run in 53.4s.
+  - All final jobs had zero warnings. The last runs were bounded with `GOMAXPROCS=8`, `-p 2` and `-parallel 4`.
+- **Reviews.**
+  - The phase had a lite review and a performance review, plus a lite review after each repair round (Fix-3, Fix-4, and Fix-5 with the listing fix).
+  - The Fix-4 review found an untimed `dashboard.mu` fence deadlocking against `ringMu`; `74a8faa9b5` fixed it.
+  - The review of Fix-5 and the listing fix was clean for its range. It flagged the hub cycle as baseline, but base `e5ab186ae9` had no hub lookup under `ringMu`, so the cycle was branch-introduced; `37de797ffb` fixed it.
+
+**Decisions:**
+- Archived unread counts are frozen at archival. Mail to an archived ID promotes it first, so the stored value stays correct until promotion.
+- The admission proof is shared between registration and ring attachment. That avoids a double wait and lock inversion between the two owners. There is deliberately no negative availability cache.
+- The ladder prefers a closure abort and hot convergence over extending a move mid-flight.
+- The live write fence keys on refused renewal and a 23h admission age, not on revocation alone. The 1h margin under the daemon's 24h stamp makes a lock-free, non-atomic check safe. Accepted residual: a daemon restart loses the RAM stamps, so a session left running after its end could race an archive move. The conflict rule then recovers it hot, and nothing is deleted.
+- Each runner action admits exactly once. The nested admission inside `ReviveLead` is left as is.
+
+**Unresolved:**
+- Minor, pre-existing on base `e5ab186ae9` (base `mcp/live_snapshot.go:427`, now `:486`): a debounce timer that fires after stdio EOF stops a daemon-backed terminal owner through the `terminalRowOwned` `EndedAt` check, so that late write is dropped. This is a follow-up and is not fixed here.
+- Baseline lock edge, pre-existing: direct `dashboardNudge` takes `s.dashboard.mu` under `ringMu` (`mcp/dashboard_sessions.go:766`). Once the hub lookup became lock-free, the audit found no reverse edge from a `dashboard.mu` holder into `ls.mu`/`ringMu`. This is recorded so the full lock graph is not claimed.
+- Under `-race`, `TestArchiveMigration7515ResumeAndBoundedRestart` takes about 14.5 minutes, so broad `-count=3` race filters that include it exceed a 30m timeout. Run it with `-count=1`, or gate it out of race sweeps.
+
+**Omitted:**
+- The Squad Leader fold has not landed (`261212-feat-worktree-squad-leader-and-star-deprecation` is not merged), so the existing `layoutStars` cross-star refusal is retained. The fold acceptance bullet is evidence for the next cycle.
+- Native Windows/AV file-touch measurement was not taken; the budgets above are Linux wrapper counts.
+- `TestHarnessWordingGolden` and `TestWorkflowManualViewGoldens` (Claude/Codex/Pi) fail before this branch's changes as well; their diffs come from files this branch does not touch. They were skipped in the integrated runs, and the goldens were not edited.
+- `TestCompanionLeadNudgeDaemonCloseCancelsWindow` has a race unrelated to this branch.
+- `37de797ffb` got no separate re-review: lite review is one pass. It has its own deterministic regressions and the verification above.
+- The repair deltas got no separate performance reviewer. The phase performance review covered the design, and the Fix-5 review assessed the listing snapshot copy as not material (about 14.2 MB of string headers across 118 batches at 7,515 sessions).
+- Phase 2 (Load More UI, retention expiry) is deferred.
+
 ### Phase 2: Rail Load More and bounded retention expiry
 
 Expose the bounded cold query through the rail Load More control, newest date bucket first. Preserve selected-session highlighting, keyboard/focus/scroll state, layout order and tree grouping (if the Squad Leader ticket has landed, legacy stars are only input to its effective-order fold and never favorite-star UI; otherwise keep the base rail's stars/order behavior; see Squad Leader seam) and keyed SSE updates across subsequent pages; do not let shared rail refresh discard loaded history or broaden it to the entire archive. Show loading, retryable failure and exhausted states. Empty/malformed/stale cursors and concurrent archive/revive must not duplicate or silently omit retained history. Freeze exact route/cursor/payload and DOM contracts before implementation delegation; no unconfirmed wire sketch is prescribed here.
