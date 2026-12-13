@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5d3ecf2bb08e3bdd
 sage-review-completeness-reviewed: 5d3ecf2bb08e3bdd
+completed: 2026-12-13
 ---
 
 # Read-only ws/exec.shell and ws/exec.run Launch-Time Path Confinement
@@ -106,3 +107,41 @@ Implement unified launch-time path-operand and dangerous-flag validation for `re
   - Revoked-grant race check at spawn lock.
   - Existing `readonly_policy_test.go` and `permission_exec_test.go` suites pass without weakening.
 - Run `go vet ./...` (including cross-OS `GOOS=windows` / `GOOS=linux` vet checks where applicable) and `go test -race -count=1 -timeout 40m ./internal/execjob/... ./internal/mcp/...` (the full `internal/mcp` race run takes about 20 minutes).
+
+### Result (3825f10076) - 2026-12-13
+
+Landed on `impl/develop/caddy-sulk-stark`, `a0a4cad02a..3825f10076` (4 commits):
+- `90755e3e82` spine: `execjob.Reach.Cache func(string) CacheVerdict` (`CacheOutside` / `CacheArtifact` / `CacheProtected`); `readOnlyOperands` + `confineOperands` wired into both `ReadOnlyShellLaunchReach` and `ReadOnlyArgvLaunchReach`; unexported `HostedLaunch.admittedPaths`.
+- `b4c4de3618` `internal/execjob/readonly_operands.go`: table-driven getopt-style operand extraction for every `readOnlyPrograms` entry, with dedicated find/git/sed parsers. Refuses indirect-file, link-following and no-index flags, including GNU long-option abbreviations, and jq `import`/`include`/`modulemeta`. Path-checks git positional operands to close implicit no-index, with the `git grep` pattern exempt. Refuses escaping pattern values (`rg --glob '/etc/*'`, `find . -path '../*'`). Applies the word-by-word rule for granted programs `(2820)`.
+- `4132eb9062` `internal/execjob/readonly_confine.go`: judges each operand in three spellings: lexical, physical (no Clean before resolving, a bounded 40-hop symlink walk, nearest existing ancestor for missing paths) and logical. A `CacheProtected` spelling is refused first; otherwise physical and logical must each lie in the workspace root, a ReadRoot or a cache artifact. Also: literal `/dev/null`; macOS `/System/Volumes/Data` firmlink stripping; refusal of rooted, prefixed and drive-relative Windows spellings; one uniform refusal string that reveals nothing about the path; the honest-boundary note in the file header. `hosted_launch.go` `acquireSpawnAuthority` re-checks ReadRoot-admitted operands against `CurrentReach().Roots` under the spawn lock.
+- `3825f10076` `internal/mcp`: `fsCacheGuard.execVerdict` maps Outside to `CacheOutside`, Allow and File to `CacheArtifact`, and Deny, DenyImport and default to `CacheProtected`. It is injected as `reach.Cache` for local read-only `exec.run` / `exec.shell` / `exec.locked` through a lazy `sync.OnceValue(newFSCacheGuard(key))`, with the key resolved exactly as `ws/fs.*` does. `CurrentReach` keeps `Cache` nil, and remote and probe launches are unchanged `(2819)`. End-to-end tests are in `server_exec_readonly_confine_test.go`.
+
+Verification:
+- `go test -race -count=1 -timeout 40m ./internal/execjob/...`: ok (105.6s).
+- `go test -race -count=1 -timeout 60m ./internal/mcp/...`: no data races, panics or timeouts; `internal/mcp/toolgen` ok. The `internal/mcp` failures are all unrelated to this change:
+  - `TestListedToolSchemasFitByteCap` and `TestDevOnlyDiscovery`: the `exec.locked` schema is 1472 B against the 1450 B cap. The base already had this (`eee7388eaa`, an ancestor of `a0a4cad02a`), develop fixes it in `13bb44b565`, and this branch touches no schema source.
+  - `TestProvisionWorktreeAdoptsLegacyIntoBuiltinsOnly`: a transient `git symbolic-ref` exit 66 in test setup at host load average ~30. The test is untouched and passes `-race -count=3` on its own.
+  - The full non-race run fails only the two schema-cap tests.
+- `go build ./...`, `go vet ./...` (native, `GOOS=windows`, `GOOS=linux`), and `GOOS=windows` / `GOOS=linux` `go test -c` for `internal/execjob` and `internal/mcp`: pass. `gofmt` is clean on every changed file.
+- Focused runs pass: `go test ./internal/execjob -run 'ReadOnly|Operand|Confine|Reach|Alias'` and `go test ./internal/mcp -run 'ReadOnly|ExecReadOnlyConfine|ExecVerdictMapping|FSCacheGuard|DoImmutableReadOnlyExec|Werk'`. The existing `readonly_policy_test.go` and `permission_exec_test.go` are unchanged and pass. Mutation check: disabling the spawn-lock re-check fails `TestHostedLaunchRechecksOperandReachAfterRevoke`.
+- The Windows-only `readonly_confine_windows_test.go` was compiled but not run (no Windows host).
+- Review (lite): code-review-lite found 4 Minor issues and code-review-performance:medium found 3 Minor; no Critical or Important findings, and no repairs were needed.
+
+Decisions:
+- Flags whose meaning differs between BSD and GNU fail closed (`stat -f/-t`, the value letters of `ls` short options, `find -depth`). The GNU behaviour comes from the GNU documentation, since only BSD tools are installed on the dev host.
+- BSD getopt stops at the first operand, so a separate option value after it is path-checked as well. rg, jq and git are exempt because they permute arguments.
+- Refused long options match by abbreviation only after the program's exact table matches fail. This keeps `--files-with-matches` working, and `--exclude` stays distinct from `--exclude-from`.
+- The deny-first check also asks the cache about the raw macOS spelling. A rooted Windows spelling of a workspace file is refused too (fail closed).
+- `fsGuardFile` maps to `CacheArtifact` so exact-file, caller-bound grants such as the caller's own attachments stay readable.
+- No manual or shipped document describes the read-only exec policy, so the boundary is documented in code comments and the refusal text, as the Constraints require.
+- Minor review notes left as they are:
+  - Treating the first grep/rg positional as the pattern relies on complete long-path tables, and no test pins that.
+  - `Reach.Cache` is unset for remote and probe launches; those are refused wholesale, but no test pins it.
+  - The spawn-lock refusal text differs from `operandRefusal`; it names no path.
+  - Performance: an unresolved operand costs O(depth²) lstat calls; dedup of admitted spellings is O(N²); the guard is rebuilt for each launch that names a path, as `fs.*` does.
+- Integration: `git merge-tree HEAD origin/develop` conflicts only in the import block of `internal/mcp/fs_cache_guard.go`, because develop's `8f0b979c60` removed the `wsclaudeimport` import. Resolve by keeping `execjob` and dropping `wsclaudeimport`.
+
+
+## Resolution (2026-12-13)
+
+Read-only exec.shell / exec.run / local exec.locked now confine every path operand and indirect-file/link-following flag to the worktree, granted read roots, ws workflow artifacts and /dev/null (deny-first on protected cache/state), with uniform non-oracle refusals and a spawn-lock re-check; landed a0a4cad02a..3825f10076.
