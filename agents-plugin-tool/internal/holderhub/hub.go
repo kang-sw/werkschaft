@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"sort"
@@ -23,6 +25,8 @@ type Options struct {
 	PTY                *core.Manager
 	OnExit             func(wsholder.Descriptor, wsholder.Exit) error
 	InitialScanTimeout time.Duration
+	// Log receives displacement and orphan-reclaim transitions; nil is silent.
+	Log io.Writer
 }
 type Hub struct {
 	opts             Options
@@ -52,6 +56,13 @@ type Hub struct {
 	// attachForResync is a test seam for failing resync attach without closing
 	// the shared client connection. Nil uses h.attach(..., true).
 	attachForResync func(context.Context, *entry, *core.Client, uint64) error
+	// reclaimInitial/reclaimCeiling are test seams for the orphan reclaim
+	// backoff; zero selects 250ms doubling to 30s.
+	reclaimInitial, reclaimCeiling time.Duration
+	// reclaimAttempted is a test seam called by the reclaim loop after each
+	// attempt, outside every lock. Nil in production.
+	reclaimAttempted func(id string, err error)
+	logMu            sync.Mutex
 }
 type generation struct {
 	setupUsers int        // pins map identity across setupMu waits; protected by Hub.mu
@@ -61,6 +72,11 @@ type generation struct {
 	err        error
 	inflight   int // protected by Hub.mu
 	retiring   bool
+	// reclaiming marks a running orphan reclaim loop per role; reclaimWake
+	// (lazily created, capacity 1) restarts its backoff on a new displacement.
+	// Both are protected by Hub.mu.
+	reclaiming  [roleCount]bool
+	reclaimWake [roleCount]chan struct{}
 }
 type delivery struct {
 	event  core.Event
@@ -102,13 +118,34 @@ type entry struct {
 	transportMu    sync.Mutex
 	attachedClient *core.Client
 	attachedNext   uint64
-	status         core.Status
-	seq            uint64
-	queue          chan delivery
-	exitDelivered  chan struct{}
-	exitSeen       bool
-	persistMu      sync.Mutex
-	persistErr     error
+	// ownedEpoch is the epoch of this hub's latest successful own attach
+	// (Spawn, Attach, AttachOrphan). Unlike status.AttachmentEpoch, which
+	// Status/List replies max-merge with foreign epochs, it only ever names an
+	// attachment this hub created. Protected by Hub.mu.
+	ownedEpoch uint64
+	// detachedEpoch is the highest AttachmentEpoch of a detached frame from
+	// the entry's role client, or raised by detached-refusal evidence. It is
+	// recorded on the reader goroutine and settled into displaced only under
+	// transportMu + Hub.mu (settleDetachLocked). Protected by Hub.mu.
+	detachedEpoch uint64
+	// displaced is settled when a foreign attach replaced this hub's
+	// ownership. While set, every reattach uses AttachOrphan only, so a live
+	// foreign owner is never stolen from. Protected by Hub.mu.
+	displaced bool
+	// reclaimParked stops reclaim-loop polling: Core reported the child gone
+	// (not_found, result_expired) or the holder lacks attach_orphan_only. The
+	// entry stays displaced and fenced. Protected by Hub.mu.
+	reclaimParked bool
+	// reclaimRefusalLogged records the first-refusal log line of the current
+	// displacement episode. Protected by Hub.mu.
+	reclaimRefusalLogged bool
+	status               core.Status
+	seq                  uint64
+	queue                chan delivery
+	exitDelivered        chan struct{}
+	exitSeen             bool
+	persistMu            sync.Mutex
+	persistErr           error
 }
 
 func New(o Options) *Hub {
@@ -118,6 +155,18 @@ func New(o Options) *Hub {
 	h.wg.Add(1)
 	go h.retirementWorker()
 	return h
+}
+
+// logf writes one diagnostic line. Never call it while holding Hub.mu: the
+// reader callback takes Hub.mu, so compute messages under the lock and write
+// them after unlocking.
+func (h *Hub) logf(format string, args ...any) {
+	if h.opts.Log == nil {
+		return
+	}
+	h.logMu.Lock()
+	defer h.logMu.Unlock()
+	fmt.Fprintf(h.opts.Log, "holderhub: "+format+"\n", args...)
 }
 func mapped(raw string) string { return "gc-" + strings.ReplaceAll(raw, ":", "-") }
 func IsCoreID(id string) bool  { return strings.HasPrefix(id, "gc-") }
@@ -568,6 +617,7 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	e.attachedClient = c
 	e.attachedNext = st.NextSeq
 	e.needsReattach = false
+	e.ownedEpoch = st.AttachmentEpoch
 	h.mu.Unlock()
 	if len(rest) > 0 {
 		if err := h.Input(id, rest, spec.InputEOF); err != nil {

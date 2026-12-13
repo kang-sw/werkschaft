@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
@@ -233,6 +234,17 @@ func TestRoleCensusAdoptionAndLegacyCompatibility(t *testing.T) {
 	dir := t.TempDir()
 	second := New(Options{Legacy: wsholder.New(wsholder.Options{Dir: filepath.Join(dir, "holders")})})
 	defer second.Close()
+	// Seams are set before any displacement can start a reclaim loop.
+	reclaimed := make(chan struct{}, 1)
+	second.reclaimInitial, second.reclaimCeiling = 5*time.Millisecond, 50*time.Millisecond
+	second.reclaimAttempted = func(id string, err error) {
+		if id == mapped(raw) && err == nil {
+			select {
+			case reclaimed <- struct{}{}:
+			default:
+			}
+		}
+	}
 	c, err := core.Dial(context.Background(), svc.Endpoint())
 	if err != nil {
 		t.Fatal(err)
@@ -284,10 +296,11 @@ func TestRoleCensusAdoptionAndLegacyCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	wstestutil.WaitSignal(t, "legacy event with dual-role hub active", legacyEvents)
-	// The legacy client releases ownership before the Hub's full stop.
-	if err := second.attach(context.Background(), entryOf(second, mapped(raw)), c, 0, true); err != nil {
-		t.Fatal(err)
-	}
+	// The legacy client releases ownership before the Hub's full stop. The
+	// displaced hub never steals from the live legacy connection; once that
+	// connection closes, its reclaim loop claims the orphan.
+	legacy.Close()
+	wstestutil.WaitSignal(t, "orphan reclaimed after the legacy client closed", reclaimed)
 	result, release := second.StopAllFenced()
 	release()
 	if len(result.Remaining) != 0 {

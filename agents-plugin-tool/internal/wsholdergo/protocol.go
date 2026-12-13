@@ -32,6 +32,7 @@ type request struct {
 	Data            []byte     `json:"data,omitempty"`
 	EOF             bool       `json:"eof,omitempty"`
 	Signal          string     `json:"signal,omitempty"`
+	OrphanOnly      bool       `json:"orphan_only,omitempty"` // attach only an unattached child; see Client.AttachOrphan
 	Spec            *SpawnSpec `json:"-"`
 	ListOptions
 	ShutdownOptions
