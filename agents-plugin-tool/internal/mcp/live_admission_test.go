@@ -19,6 +19,76 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
+func TestLiveAdmissionIndependentKeysAndConcurrentFirstBatches(t *testing.T) {
+	f := newLiveFixture(t, true)
+	revokeFixtureRegistrationAdmission(f)
+	fastLive(t, time.Hour)
+	entryA, _ := f.server.intakeSession(f.keyA)
+	entryB, _ := f.server.intakeSession(f.keyB)
+	dirA, dirB := f.sessionDir(f.replyA), f.sessionDir(f.replyB)
+	b, _, err := f.server.attachLiveSession(f.keyB, dirB, entryB)
+	if err != nil || b == nil {
+		t.Fatalf("attach B: %v", err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var workers sync.WaitGroup
+	var admissions, created atomic.Int32
+	previous := setLiveSeams(func(s *liveSeams) {
+		s.admit = func(context.Context, string, string, ...sessionHotOptions) error {
+			if admissions.Add(1) == 1 {
+				close(entered)
+			}
+			<-release
+			return nil
+		}
+	})
+	defer setLiveSeams(func(s *liveSeams) { *s = previous })
+	defer func() { once.Do(func() { close(release) }); workers.Wait() }()
+	attachA := func() {
+		defer workers.Done()
+		ls, made, err := f.server.attachLiveSession(f.keyA, dirA, entryA)
+		if err != nil || ls == nil {
+			t.Errorf("attach A: %v", err)
+		}
+		if made {
+			created.Add(1)
+		}
+	}
+	workers.Add(1)
+	go attachA()
+	wstestutil.WaitSignal(t, "A admission entered", entered)
+	workers.Add(1)
+	go attachA()
+	wstestutil.Wait(t, "same-key waiter registered", func() (bool, string) {
+		f.server.live.attachMu.Lock()
+		defer f.server.live.attachMu.Unlock()
+		lock := f.server.live.attaching[f.keyA]
+		return lock != nil && lock.users == 2, "waiting for two A attachment users"
+	})
+	bDone := make(chan struct{})
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		defer close(bDone)
+		got, made, err := f.server.attachLiveSession(f.keyB, dirB, entryB)
+		if err != nil || got != b || made {
+			t.Errorf("B attachment changed: %v", err)
+		}
+	}()
+	wstestutil.WaitSignal(t, "attached B completes while A admission blocked", bDone)
+	once.Do(func() { close(release) })
+	workers.Wait()
+	if admissions.Load() != 1 || created.Load() != 1 {
+		t.Fatalf("admissions=%d created=%d", admissions.Load(), created.Load())
+	}
+	f.server.live.attachMu.Lock()
+	defer f.server.live.attachMu.Unlock()
+	if len(f.server.live.attaching) != 0 {
+		t.Fatal("idle attachment lock entries retained")
+	}
+}
+
 func TestLiveAdmissionBatchesAndReopen(t *testing.T) {
 	f := newLiveFixture(t, true)
 	revokeFixtureRegistrationAdmission(f)

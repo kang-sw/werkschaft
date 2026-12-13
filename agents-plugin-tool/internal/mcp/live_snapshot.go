@@ -126,10 +126,11 @@ func setLiveSeams(change func(*liveSeams)) liveSeams {
 type liveHub struct {
 	// Daemon-hosted writer: runner promote-before-act and ArchiveDetach own admission.
 	daemonAdmission bool
-	// attachMu serializes admission and attachment, including concurrent first batches.
-	attachMu sync.Mutex
-	mu       sync.Mutex
-	sessions map[string]*liveSession
+	// attachMu guards only the bounded set of attachment holders and waiters.
+	attachMu  sync.Mutex
+	attaching map[string]*liveAttachLock
+	mu        sync.Mutex
+	sessions  map[string]*liveSession
 	// view publishes immutable sessions and pending initializations.
 	view atomic.Pointer[liveHubView]
 	// initializing coordinates cold recovery per key without blocking other sessions.
@@ -152,6 +153,37 @@ type liveHub struct {
 	// host is the daemon hosting this server (ServerOptions.Live); nil on
 	// the direct path.
 	host wsdashboard.LiveHost
+}
+
+type liveAttachLock struct {
+	mu    sync.Mutex
+	users int
+}
+
+// lockAttachment serializes one key across admission, renewal and recovery.
+// Cross-key hub publication remains protected by h.mu; no I/O holds attachMu.
+func (h *liveHub) lockAttachment(key string) func() {
+	h.attachMu.Lock()
+	if h.attaching == nil {
+		h.attaching = make(map[string]*liveAttachLock)
+	}
+	lock := h.attaching[key]
+	if lock == nil {
+		lock = &liveAttachLock{}
+		h.attaching[key] = lock
+	}
+	lock.users++
+	h.attachMu.Unlock()
+	lock.mu.Lock()
+	return func() {
+		lock.mu.Unlock()
+		h.attachMu.Lock()
+		lock.users--
+		if lock.users == 0 {
+			delete(h.attaching, key)
+		}
+		h.attachMu.Unlock()
+	}
 }
 
 // liveEnabled is one session's cached dashboard.enabled and when it was
@@ -788,8 +820,8 @@ func (s *Server) admitLiveSession(dir, key string) error {
 // attachLiveSession obtains admission before any registration lock or ring slot
 // can create hot storage. Subsequent batches reuse the attached generation.
 func (s *Server) attachLiveSession(key, dir string, entry sessionEntry) (*liveSession, bool, error) {
-	s.live.attachMu.Lock()
-	defer s.live.attachMu.Unlock()
+	releaseAttach := s.live.lockAttachment(key)
+	defer releaseAttach()
 	old := s.live.existing(key)
 	proof := s.registrationAdmission(key, dir)
 	renew := old == nil || old.dir != dir || old.isStopped() || !old.hasAdmission()
