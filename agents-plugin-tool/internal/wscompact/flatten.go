@@ -176,13 +176,12 @@ func (s *FlatSpan) Render(share int) (stream string, omitted *OmittedRange) {
 		share = 1
 	}
 
-	var out strings.Builder
-	out.WriteString(s.evidenceMarker())
+	marker := s.evidenceMarker()
 	if len(s.events) == 0 {
-		return out.String(), nil
+		return marker, nil
 	}
 
-	keptStart := 0
+	keptStart, keptBytes := 0, s.totalBytes
 	if share > 1 {
 		budget := s.totalBytes / share
 		keptStart = len(s.events) - 1
@@ -195,7 +194,20 @@ func (s *FlatSpan) Render(share int) (stream string, omitted *OmittedRange) {
 			cum += n
 			keptStart = i
 		}
+		keptBytes = cum
 	}
+
+	// Presize exactly: kept event bytes, one newline each, and one framing pair
+	// per dialog run, so the builder never regrows.
+	size := len(marker) + keptBytes + len(s.events) - keptStart
+	for i, item := range s.events[keptStart:] {
+		if item.dialog && (i == 0 || !s.events[keptStart+i-1].dialog) {
+			size += len(dialogOpenTag) + len(dialogCloseTag) + 2
+		}
+	}
+	var out strings.Builder
+	out.Grow(size)
+	out.WriteString(marker)
 
 	if keptStart > 0 {
 		first := s.events[0].event

@@ -393,7 +393,7 @@ func (r *Runner) stop(id string, safeOnly bool) (State, error) {
 		if safeOnly && !r.admitsSafeStop(id, c) {
 			return &requestError{status: http.StatusConflict, msg: "session no longer safe to stop"}
 		}
-		c.stopProcess("")
+		c.requestStop("")
 		return nil
 	})
 }

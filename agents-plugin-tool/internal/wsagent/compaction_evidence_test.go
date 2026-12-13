@@ -276,7 +276,7 @@ func TestCompactionEvidenceFlattenedPassPrompt(t *testing.T) {
 		{Name: "r-wake.json", At: at.Add(8 * time.Second), RingEntry: wslive.RingEntry{Kind: wslive.RingWake, Cause: "timer", Text: "ring-only wake body"}},
 	}
 	in := externalRotationInput{rec: Record{WSKey: secret}, initialPrompt: "fixed task", summary: emptyWorkerSummary()}
-	captureRotationTranscripts(&in, audit, ring)
+	in.span = flattenRotationAudit(audit, ring, secret)
 	if in.span.PriorCutID() != "cut-prev" {
 		t.Fatalf("prior cut id=%q", in.span.PriorCutID())
 	}
@@ -351,16 +351,16 @@ func TestCompactionEvidenceCheckpointSelectionPreservesSummary(t *testing.T) {
 		{Kind: wscompact.ToolEvidenceResult, Failed: true, Body: "failure"},
 		{Kind: wscompact.ToolEvidenceResult, Body: "passing"},
 	}}
-	in := externalRotationInput{}
-	captureRotationTranscripts(&in, compactionAuditCapture{tools: tools}, nil)
-	before := in.summaryTranscript.Stream(100)
+	in := externalRotationInput{failedTools: tools.Records}
+	tr := rotationFallbackTranscript(in, tools)
+	before := tr.Stream(100)
 	if got := rotationFailedTools(&compactRequest{lead: wscompact.NewLeadDraft()}, in); got != nil {
 		t.Fatal("explicit lead checkpoint retained tool evidence", got)
 	}
 	if got := rotationFailedTools(&compactRequest{}, in); len(got) != 2 {
 		t.Fatal("mechanical checkpoint lost source evidence", got)
 	}
-	if in.summaryTranscript.Stream(100) != before || !strings.Contains(before, "failure") {
+	if tr.Stream(100) != before || !strings.Contains(before, "failure") {
 		t.Fatal("checkpoint selection changed summary transcript")
 	}
 }

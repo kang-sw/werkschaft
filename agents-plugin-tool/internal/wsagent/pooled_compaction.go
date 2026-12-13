@@ -403,14 +403,18 @@ func normalizePooledSummary(raw string) (json.RawMessage, string, bool) {
 }
 
 type externalRotationInput struct {
-	rec               Record
-	rp                ResolvedProfile
-	dialog            wscompact.RingDialogResult
-	postCutDialog     wscompact.RingDialogResult
-	failedTools       []wscompact.ToolEvidence
-	summaryTranscript *wscompact.Transcript
+	rec           Record
+	rp            ResolvedProfile
+	dialog        wscompact.RingDialogResult
+	postCutDialog wscompact.RingDialogResult
+	failedTools   []wscompact.ToolEvidence
+	// priorCutID is the leading cut the actor's capture saw (prev_cut_id).
+	priorCutID string
+	// spanCapture is what the actor fixed for the off-actor full-window read;
+	// a pooled summary turns it into span before its first pass.
+	spanCapture *rotationSpanCapture
 	// span is the unified post-cut delta (prior cut output + all audit kinds +
-	// ring-only kinds) rendered per ladder pass; it also links prev_cut_id.
+	// ring-only kinds) rendered per ladder pass.
 	span *wscompact.FlatSpan
 	// summaryPass/omitted describe the accepted ladder pass (0/nil otherwise).
 	summaryPass            int
@@ -433,7 +437,8 @@ type externalRotationInput struct {
 
 // startPooledRotation returns a pendingRotation only when an off-loop call was
 // started. Unsupported/disabled/explicit-lead-summary/zero-delta paths keep the
-// synchronous rotation. The old holder stays live and held until valid reentry.
+// synchronous rotation, which reads no full audit window. The old holder stays
+// live and held until valid reentry.
 func (c *conv) startPooledRotation(req *compactRequest, trigger string, in externalRotationInput) error {
 	if !c.pooledSummaryEnabled(req) || req.lead != nil && in.rec.Lead || !in.hasDelta {
 		return nil
@@ -482,6 +487,13 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			return err
 		}
 	}
+	// The capture boundary is fixed here, on the actor and after retirement:
+	// the off-actor full-window read below sees exactly this compaction's span.
+	if in.spanCapture != nil {
+		sc := *in.spanCapture
+		sc.bound = c.captureRotationBound(in.rec.ReplyID)
+		in.spanCapture = &sc
+	}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	p := &pendingRotation{done: make(chan struct{}), cancel: cancel, retired: retired}
 	proc, turnEpoch := c.proc, c.summaryTurnEpoch
@@ -506,6 +518,13 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		}()
 		log := func(step, class string) {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: compaction summary %s: %s\n", in.rec.ReplyID, step, class)
+		}
+		// The full-window audit read and flatten run here, off the actor: the
+		// session keeps serving send/stop/kick while they run, and only the
+		// rotation's own context (close, quit, interrupt) cuts them short.
+		if sc := in.spanCapture; sc != nil {
+			in.span = c.r.readRotationSpan(ctx, *sc)
+			in.spanCapture = nil
 		}
 		var primary, large *AcquireSpec
 		if primaryAvailable {

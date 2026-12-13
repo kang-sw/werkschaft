@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,11 @@ const compactionCaptureDrainBudget = 2 * time.Second
 // records and is marked partial evidence.
 const compactionAuditReadBudget = 64 << 20
 
+// compactionAuditReadTimeout is the full-window read's own time safety cap. The
+// read runs off the actor under the rotation's context, so it is decoupled from
+// compactionCaptureDrainBudget: only the byte ceiling above marks it partial.
+const compactionAuditReadTimeout = 2 * time.Minute
+
 // compactionAuditCapture is one current-window audit read: the leading prior
 // cut and post-cut events of every kind, plus the derived tool evidence used
 // by the deterministic fallback and failed-tool checkpoint section.
@@ -35,9 +41,13 @@ type compactionAuditCapture struct {
 // recovery/handoff readers. CurrentWindow's writer barrier orders this read
 // after every accepted sink append.
 func (r *Runner) compactionToolEvidence(ctx context.Context, session string) wscompact.ToolEvidenceSet {
-	return r.readCompactionAudit(ctx, session, wsauditstore.WindowReadLimits{
+	return r.readCompactionAudit(ctx, session, compactionToolEvidenceLimits()).tools
+}
+
+func compactionToolEvidenceLimits() wsauditstore.WindowReadLimits {
+	return wsauditstore.WindowReadLimits{
 		Kinds: []wsaudit.Kind{wsaudit.KindToolCall, wsaudit.KindToolResult}, MaxRecords: 512, MaxBytes: 4 << 20,
-	}).tools
+	}
 }
 
 // compactionRotationAudit reads every post-cut kind for the unified flattener,
@@ -120,17 +130,86 @@ func (c *conv) compactionEvidenceAfterDrain(ctx context.Context, session string)
 	return c.auditAfterDrain(ctx, session, c.r.compactionToolEvidence)
 }
 
-// captureRotationEvidence is the rotation counterpart of
-// captureCompactionEvidence: the same drain, then one full-window read.
-func (c *conv) captureRotationEvidence(session string) compactionAuditCapture {
+// captureRotationEvidence is the actor half of rotation evidence, run before
+// any replacement or cut: the same drain as captureCompactionEvidence under
+// compactionCaptureDrainBudget, then only the bounded tool-evidence read the
+// synchronous decisions need (delta detection, the deterministic fallback,
+// failed tools) plus the prior cut it leads with. The full-window read the
+// summarizer flattens runs off the actor (readRotationSpan). drainTimedOut
+// carries the drain outcome to that read.
+func (c *conv) captureRotationEvidence(session string) (audit compactionAuditCapture, drainTimedOut bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
 	defer cancel()
-	var out compactionAuditCapture
-	out.tools = c.auditAfterDrain(ctx, session, func(ctx context.Context, session string) wscompact.ToolEvidenceSet {
-		out = c.r.compactionRotationAudit(ctx, session)
-		return out.tools
-	})
-	return out
+	drainErr := flushCompactionCapture(ctx, c.proc)
+	// A fresh bounded read still obtains already persisted evidence on timeout.
+	readCtx, cancelRead := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
+	defer cancelRead()
+	audit = c.r.readCompactionAudit(readCtx, session, compactionToolEvidenceLimits())
+	if drainErr != nil {
+		audit.tools.Status, audit.tools.Reason = wscompact.EvidencePartial, "capture-drain-timeout"
+	}
+	return audit, drainErr != nil
+}
+
+// rotationSpanCapture is what the actor fixes for the off-actor flatten: the
+// session, the ring snapshot, the drain outcome and the capture boundary.
+type rotationSpanCapture struct {
+	session, secret string
+	ring            []wslive.RingRecord
+	drainTimedOut   bool
+	bound           rotationAuditBound
+}
+
+// rotationAuditBound is the newest audit seq that belongs to this compaction;
+// known is false when the actor could not establish it.
+type rotationAuditBound struct {
+	seq   uint64
+	known bool
+}
+
+// captureRotationBound fixes the capture boundary on the actor, after
+// retirement and before the summarizer starts: the newest retained audit seq
+// (a one-record read of any kind). The off-actor read keeps only events at or
+// below it, so it sees the span this compaction captured. A failed probe
+// leaves the boundary unknown and the read unbounded by seq.
+func (c *conv) captureRotationBound(session string) rotationAuditBound {
+	ctx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
+	defer cancel()
+	w, err := c.r.auditWindow().CurrentWindow(ctx, session, wsauditstore.WindowReadLimits{MaxRecords: 1})
+	if err != nil || !w.Available {
+		return rotationAuditBound{}
+	}
+	bound := rotationAuditBound{known: true}
+	if w.Compaction != nil {
+		bound.seq = w.Compaction.Seq
+	}
+	for _, ev := range w.Events {
+		bound.seq = max(bound.seq, ev.Seq)
+	}
+	return bound
+}
+
+// readRotationSpan is the off-actor half of rotation evidence: one full-window
+// audit read, bounded by compactionAuditReadBudget (partial when exceeded) and
+// by the actor's capture boundary, flattened with the ring snapshot. ctx is the
+// rotation's own (close, quit, interrupt), never the drain deadline.
+func (r *Runner) readRotationSpan(ctx context.Context, sc rotationSpanCapture) *wscompact.FlatSpan {
+	ctx, cancel := context.WithTimeout(ctx, compactionAuditReadTimeout)
+	defer cancel()
+	audit := r.compactionRotationAudit(ctx, sc.session)
+	if sc.drainTimedOut {
+		audit.tools.Status, audit.tools.Reason = wscompact.EvidencePartial, "capture-drain-timeout"
+	}
+	if sc.bound.known && slices.ContainsFunc(audit.window.Events, func(ev wsaudit.Envelope) bool { return ev.Seq > sc.bound.seq }) {
+		kept := make([]wsaudit.Envelope, 0, len(audit.window.Events))
+		for _, ev := range audit.window.Events {
+			if ev.Seq <= sc.bound.seq {
+				kept = append(kept, ev)
+			}
+		}
+		audit.window.Events = kept
+	}
+	return flattenRotationAudit(audit, sc.ring, sc.secret)
 }
 
 func (c *conv) auditAfterDrain(ctx context.Context, session string, read func(context.Context, string) wscompact.ToolEvidenceSet) wscompact.ToolEvidenceSet {
@@ -152,22 +231,25 @@ func flushCompactionCapture(ctx context.Context, proc Process) error {
 	return nil // Processes without a capture pipeline have nothing accepted there.
 }
 
-// captureRotationTranscripts builds both rotation views from one capture: the
-// bounded legacy transcript feeds only the deterministic fallback, while the
-// unclipped flattened span feeds every pooled summary pass.
-func captureRotationTranscripts(in *externalRotationInput, audit compactionAuditCapture, records []wslive.RingRecord) {
-	tools := audit.tools
-	secrets := []string{in.rec.WSKey}
-	in.failedTools = tools.Records
+// flattenRotationAudit is the unclipped view every pooled summary pass reads:
+// the prior cut, every post-cut audit kind and the ring-only kinds.
+func flattenRotationAudit(audit compactionAuditCapture, ring []wslive.RingRecord, secret string) *wscompact.FlatSpan {
+	return wscompact.FlattenSpan(wscompact.FlattenInput{
+		PriorCut: audit.window.Compaction, Audit: audit.window.Events, AuditOK: audit.ok,
+		Ring: ring, Secrets: []string{secret}, Status: audit.tools.Status, Reason: audit.tools.Reason,
+	})
+}
+
+// rotationFallbackTranscript is the bounded legacy transcript only the
+// deterministic fallback reads. It is built where that fallback is prepared and
+// never retained on the rotation input, so the summarizer's flat span is the
+// only rendered copy that outlives the actor's capture.
+func rotationFallbackTranscript(in externalRotationInput, tools wscompact.ToolEvidenceSet) *wscompact.Transcript {
 	dialog := in.postCutDialog.Items
 	if len(dialog) == 0 {
 		dialog = in.dialog.Items
 	}
-	in.summaryTranscript = wscompact.BuildTranscript(wscompact.TranscriptInput{Dialog: dialog, Tools: tools, Secrets: secrets})
-	in.span = wscompact.FlattenSpan(wscompact.FlattenInput{
-		PriorCut: audit.window.Compaction, Audit: audit.window.Events, AuditOK: audit.ok,
-		Ring: records, Secrets: secrets, Status: tools.Status, Reason: tools.Reason,
-	})
+	return wscompact.BuildTranscript(wscompact.TranscriptInput{Dialog: dialog, Tools: tools, Secrets: []string{in.rec.WSKey}})
 }
 
 // captureSummaryState runs on the actor, once. Re-rendering a shed prompt must

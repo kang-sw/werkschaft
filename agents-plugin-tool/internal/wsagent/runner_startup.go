@@ -591,7 +591,7 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]boo
 		c.do(func() {
 			c.checkReattach()
 			if c.hidden {
-				c.stopProcess("")
+				c.requestStop("")
 				if err := c.retireHolder(); err != nil {
 					c.setStatus(func() { c.lastErr = "archive process: " + err.Error() })
 				}

@@ -370,7 +370,7 @@ func (c *conv) restartProcess() error {
 	if err := c.execNotBound(c.rec); err != nil {
 		return err
 	}
-	c.stopProcess("")
+	c.requestStop("")
 	return afterRotation(c.startProcess(), func(err error) error {
 		if err != nil {
 			c.setStatus(func() { c.lastErr = err.Error() })

@@ -1515,7 +1515,9 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			return false, fmt.Errorf("resolve profile: %w", err)
 		}
 	}
-	audit := c.captureRotationEvidence(rec.ReplyID)
+	// The actor captures only the drain, the bounded tool evidence and the ring;
+	// a pooled summary reads and flattens the full window off the actor.
+	audit, drainTimedOut := c.captureRotationEvidence(rec.ReplyID)
 	tools := audit.tools
 	records := c.readRingRecords()
 	hasDelta := c.dir == "" || wscompact.HasPostCutDelta(records) || len(tools.Records) > 0
@@ -1541,8 +1543,10 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			}
 		}
 	}
-	in := externalRotationInput{rec: rec, dialog: dialogRes, postCutDialog: postCutDialog}
-	captureRotationTranscripts(&in, audit, records)
+	priorCutID := ""
+	if audit.window.Compaction != nil {
+		priorCutID = audit.window.Compaction.ID
+	}
 	var summary *wscompact.LeadSummary
 	var priorProseSummary *wscompact.LeadSummary
 	rereadBudget := wscompact.RereadBytes
@@ -1568,14 +1572,16 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	default:
 		priorProse := wscompact.ProseOnlyDraft(priorSummary)
 		priorProseSummary = priorProse.Summary()
-		summary, rereadBudget, autoFallback = rotationFallback(records, rec, in.summaryTranscript, priorProse)
+		fallbackIn := externalRotationInput{rec: rec, dialog: dialogRes, postCutDialog: postCutDialog}
+		summary, rereadBudget, autoFallback = rotationFallback(records, rec, rotationFallbackTranscript(fallbackIn, tools), priorProse)
 	}
 	if summary == nil {
 		summary = emptyWorkerSummary()
 	}
-	in = externalRotationInput{
+	in := externalRotationInput{
 		rec: rec, rp: rp, dialog: dialogRes, postCutDialog: postCutDialog,
-		failedTools: in.failedTools, summaryTranscript: in.summaryTranscript, span: in.span,
+		failedTools: tools.Records, priorCutID: priorCutID,
+		spanCapture:  &rotationSpanCapture{session: rec.ReplyID, secret: rec.WSKey, ring: records, drainTimedOut: drainTimedOut},
 		priorSummary: priorProseSummary, hasDelta: hasDelta, hint: req.hint,
 		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
 		summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback,
@@ -1659,7 +1665,11 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	if snapMeta, ok := wscompact.EncodeCompactionSummaryMeta(&wscompact.LeadSummary{Prose: prose, Paths: effectivePaths}); ok {
 		cutMeta[wsaudit.MetaCompactionSummary] = snapMeta
 	}
-	addCutLinkMeta(cutMeta, in.span.PriorCutID(), in.summaryPass, in.omitted)
+	prevCutID := in.priorCutID
+	if prevCutID == "" {
+		prevCutID = in.span.PriorCutID()
+	}
+	addCutLinkMeta(cutMeta, prevCutID, in.summaryPass, in.omitted)
 	cut.Meta = cutMeta
 
 	started := false

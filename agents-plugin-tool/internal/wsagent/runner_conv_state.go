@@ -461,7 +461,7 @@ type rowStamp struct {
 // The row is the terminal's: nothing here writes it. The loop ends after
 // (settle), which stops the mail watch.
 func (c *conv) release() {
-	c.stopProcess("")
+	c.requestStop("")
 	if err := c.retireHolder(); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
 	}

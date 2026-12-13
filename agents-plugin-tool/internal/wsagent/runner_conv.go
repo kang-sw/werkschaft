@@ -754,7 +754,7 @@ func (c *conv) loop() {
 	// can establish absence or stop it; otherwise releaseHolder could forget
 	// a still-running process and a later unhide could launch a second one.
 	if c.hidden && c.r.scanDone() {
-		c.stopProcess("")
+		c.requestStop("")
 		if err := c.retireHolder(); err != nil {
 			c.setStatus(func() { c.lastErr = "archive process: " + err.Error() })
 		}

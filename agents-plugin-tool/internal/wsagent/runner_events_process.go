@@ -283,10 +283,26 @@ func (c *conv) interruptRetiredSummary() {
 	}
 }
 
-// stopProcess ends the process, if any; a running turn ends with it.
-func (c *conv) stopProcess(reason string) {
+// requestStop is stopProcess for an explicit user or lead stop request (page
+// stop, restart, hide, terminal handoff or takeover). During a retired-holder
+// summary there is no process left to end: the request cuts the summary short
+// instead, which lands on the deterministic fallback and respawns with no
+// continuation (interruptRetiredSummary).
+func (c *conv) requestStop(reason string) {
 	if c.retiredSummaryPending() {
 		c.interruptRetiredSummary()
+		return
+	}
+	c.stopProcess(reason)
+}
+
+// stopProcess ends the process, if any; a running turn ends with it. During a
+// retired-holder summary there is no process to end, and an incidental stop
+// (an error path or cleanup dropping a process that does not exist now) leaves
+// the summary, its result and its resume ownership intact; only requestStop
+// and checkInterrupt cut it short.
+func (c *conv) stopProcess(reason string) {
+	if c.retiredSummaryPending() {
 		return
 	}
 	c.escalationProcessEnded()
