@@ -533,7 +533,14 @@ func (m *model) typeofOperand(n ast.Node) bool {
 func (m *model) inspectCall(call *ast.CallExpression, c *context, active map[ast.Expression]bool) {
 	callee, args := m.call(call, c)
 	prop := m.prop(callee, c)
-	if m.phaseAPI(call.Callee, c, map[ast.Expression]bool{}) == "read" {
+	phaseAPI := m.phaseAPI(call.Callee, c, map[ast.Expression]bool{})
+	if phaseAPI == "post" {
+		file, _, _ := m.sources[call].Location(call.Idx0())
+		if file != "internal/wswhiteboard/assets/layout-phase.js" && file != "wb/layout-phase.js" {
+			m.emit("post-write-read", call)
+		}
+	}
+	if phaseAPI == "read" || phaseAPI == "post" {
 		prop = "readPhase"
 	}
 	if prop == "addEventListener" && len(args) >= 2 && m.constant(args[0], c, map[ast.Expression]bool{}) == "scroll" {
@@ -614,6 +621,9 @@ func (m *model) effect(n ast.Node, c *context, phase string, active map[ast.Expr
 			prop := m.prop(callee, c)
 			if phaseAPI := m.phaseAPI(x.Callee, c, map[ast.Expression]bool{}); phaseAPI != "" {
 				prop = phaseAPI + "Phase"
+				if phaseAPI == "post" {
+					prop = "postWriteRead"
+				}
 			}
 			if original := m.prop(x.Callee, c); deferred[original] {
 				prop = original
@@ -745,6 +755,8 @@ func (m *model) phaseAPI(e ast.Expression, c *context, seen map[ast.Expression]b
 	}
 	seen[e] = true
 	switch m.prop(e, c) {
+	case "wsPostWriteRead", "postWriteRead":
+		return "post"
 	case "wsReadPhase", "readPhase":
 		return "read"
 	case "wsWritePhase", "writePhase":

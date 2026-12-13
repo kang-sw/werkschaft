@@ -15,7 +15,7 @@ type Allowance struct{ Rule, File, Symbol, Kind, Reason, Retire string }
 
 func (a Allowance) Key() string { return a.Rule + "\t" + a.File + "\t" + a.Symbol }
 
-var rules = words("raf scroll-listener scroll-listener-read read-phase-write read-phase-unresolved")
+var rules = words("post-write-read raf scroll-listener scroll-listener-read read-phase-write read-phase-unresolved")
 
 func ReadAllowlist(r io.Reader) ([]Allowance, error) {
 	scanner := bufio.NewScanner(r)
@@ -38,6 +38,9 @@ func ReadAllowlist(r io.Reader) ([]Allowance, error) {
 			}
 		}
 		a := Allowance{fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]}
+		if a.Rule == "post-write-read" && a.Kind != "adapter" {
+			return nil, fmt.Errorf("allowlist:%d: post-write-read requires adapter kind", line)
+		}
 		if !rules[a.Rule] || (a.Kind != "adapter" && a.Kind != "debt") {
 			return nil, fmt.Errorf("allowlist:%d: unknown rule or kind", line)
 		}

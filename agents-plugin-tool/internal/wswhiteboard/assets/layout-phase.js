@@ -1,7 +1,7 @@
 // Shared classic fragment: also concatenated inside the dashboard IIFE.
 var wsLayoutInstance = (function (win) {
   if (win.wsLayoutScheduler && win.wsLayoutScheduler.version === 1) return win.wsLayoutScheduler;
-  var reads = [], writes = [], owners = new Map(), pending = new Set(), frame = 0, flushing = false, phase = "";
+  var reads = [], writes = [], postReads = [], trailingWrites = [], owners = new Map(), pending = new Set(), frame = 0, flushing = false, trailingStage = false, phase = "";
   // 512 read jobs / 8ms reserves half a 60Hz frame for apply and paint; eight rounds
   // still bound recursive readers even with a coarse or mocked clock.
   var READ_JOB_CAP = 512, READ_BUDGET_MS = 8, ROUND_CAP = 8;
@@ -61,9 +61,12 @@ var wsLayoutInstance = (function (win) {
   function prune() {
     reads = reads.filter(function (step) { return step.active; });
     writes = writes.filter(function (step) { return step.active; });
-    if (!reads.length && !writes.length) cancelFrame();
+    postReads = postReads.filter(function (step) { return step.active; });
+    trailingWrites = trailingWrites.filter(function (step) { return step.active; });
+    if (!reads.length && !writes.length && !postReads.length && !trailingWrites.length) cancelFrame();
   }
-  function queue(list, fn, job) {
+  function queue(list, fn, job, slot) {
+    slot = slot || (list === reads ? "read" : "write");
     if (typeof fn !== "function") return { queued: false, cancel: function () {} };
     var state, previous, owner = job ? job.owner : fn.lpOwner;
     if (job) {
@@ -74,14 +77,20 @@ var wsLayoutInstance = (function (win) {
       var gen = job.gen === undefined ? state.gen : job.gen;
       if (gen < state.gen) return { queued: false, cancel: function () {} };
       state.gen = gen;
-      previous = state[list === reads ? "read" : "write"];
+      previous = state[slot];
+      // Late-stage requeues cannot revive a job in the batch being drained.
+      if (previous && previous.active && list.indexOf(previous) < 0 &&
+          ((slot === "post" && (phase === "post-write-read" || trailingStage)) ||
+           (slot === "write" && (phase === "post-write-read" || trailingStage)))) {
+        retire(previous); previous = null;
+      }
     }
     var step = previous && previous.active ? previous : { owner: owner, active: true };
     var token = {};
     step.fn = fn; step.job = job; step.token = token;
     if (!(previous && previous.active)) list.push(step);
     pending.add(step);
-    if (state) state[list === reads ? "read" : "write"] = step;
+    if (state) state[slot] = step;
     schedule();
     return { queued: true, cancel: function () { if (step.token === token) retire(step); prune(); } };
   }
@@ -91,6 +100,7 @@ var wsLayoutInstance = (function (win) {
       var state = owners.get(step.owner).get(step.job.key);
       if (state.read === step) state.read = null;
       if (state.write === step) state.write = null;
+      if (state.post === step) state.post = null;
     }
   }
   function cancelOwner(owner) {
@@ -99,7 +109,7 @@ var wsLayoutInstance = (function (win) {
     if (keys) keys.forEach(function (state) {
       // A cancelled generation cannot revive via an old async completion.
       if (state.gen !== -Infinity) state.gen++;
-      state.read = state.write = null;
+      state.read = state.write = state.post = null;
     });
     prune();
   }
@@ -110,7 +120,7 @@ var wsLayoutInstance = (function (win) {
     if (observer) observer.takeRecords();
     try { step.fn(); } catch (error) { report(error); }
     finally {
-      if (observer && phase === "read") {
+      if (observer && (phase === "read" || phase === "post-write-read")) {
         observer.takeRecords().forEach(function (record) { violation("mutation", record.type); });
       }
       current = null;
@@ -140,17 +150,32 @@ var wsLayoutInstance = (function (win) {
       tok = timed === true && jank ? jank.begin("swap", "applyWrites", true) : null;
       var batchWrites = writes; writes = [];
       batchWrites.forEach(run);
+      if (tok) { jank.end(tok); tok = null; }
+      if (postReads.length) {
+        phase = "post-write-read";
+        tok = timed === true && jank ? jank.begin("swap", "postWriteReads", true) : null;
+        var batchPostReads = postReads; postReads = [];
+        batchPostReads.forEach(run);
+        if (tok) { jank.end(tok); tok = null; }
+        // Only writes queued by this stage get the single trailing round.
+        phase = "write";
+        tok = timed === true && jank ? jank.begin("swap", "applyWrites", true) : null;
+        trailingStage = true;
+        var trailing = trailingWrites; trailingWrites = [];
+        trailing.forEach(run);
+      }
     } finally {
       if (tok) jank.end(tok);
-      current = null; phase = ""; flushing = false;
+      current = null; phase = ""; flushing = false; trailingStage = false;
       prune();
-      if (reads.length || writes.length) schedule();
+      if (reads.length || writes.length || postReads.length || trailingWrites.length) schedule();
     }
   }
   var api = {
     version: 1,
     readPhase: function (fn, job) { return queue(reads, fn, job); },
-    writePhase: function (fn, job) { return queue(writes, fn, job); },
+    writePhase: function (fn, job) { return queue(phase === "post-write-read" ? trailingWrites : writes, fn, job); },
+    postWriteRead: function (fn, job) { return queue(postReads, fn, job, "post"); },
     cancelOwner: cancelOwner,
     phase: function () { return phase; },
     flush: flush,
@@ -167,10 +192,11 @@ var lpSessionOwner = {};
 function lpBundle(fn, job, write) {
   if (typeof fn !== "function") return { queued: false, cancel: function () {} };
   if (!job) { var original = fn; fn = function () { original(); }; fn.lpOwner = lpSessionOwner; }
-  return write ? wsLayoutInstance.writePhase(fn, job) : wsLayoutInstance.readPhase(fn, job);
+  return write === "post" ? wsLayoutInstance.postWriteRead(fn, job) : write ? wsLayoutInstance.writePhase(fn, job) : wsLayoutInstance.readPhase(fn, job);
 }
 function wsReadPhase(fn, job) { return lpBundle(fn, job, false); }
 function wsWritePhase(fn, job) { return lpBundle(fn, job, true); }
+function wsPostWriteRead(fn, job) { return lpBundle(fn, job, "post"); }
 function wsLayoutFlush(timed) { wsLayoutInstance.flush(timed, typeof WsJank !== "undefined" ? WsJank : null); }
 function lpReset() {
   if (typeof paneRevealQueued !== "undefined") paneRevealQueued = false;

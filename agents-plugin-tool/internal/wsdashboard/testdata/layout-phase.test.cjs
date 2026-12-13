@@ -19,7 +19,7 @@ function load(extra = {}) {
   };
   Object.assign(window, extra);
   const ctx = vm.createContext({ window, requestAnimationFrame: window.requestAnimationFrame, cancelAnimationFrame: window.cancelAnimationFrame, setTimeout: fn => { try { fn(); } catch (e) { thrown.push(e); } }, onSessionReset: fn => resets.push(fn) });
-  vm.runInContext(src + '\nthis.api = { wsReadPhase, wsWritePhase, wsLayoutFlush };', ctx);
+  vm.runInContext(src + '\nthis.api = { wsReadPhase, wsWritePhase, wsPostWriteRead, wsLayoutFlush };', ctx);
   const tick = () => { const live = frames.splice(0).filter(Boolean); live.forEach(fn => fn()); return live.length; };
   return { ctx, api: ctx.api, frames, tick, thrown, window, reset: () => resets.forEach(fn => fn()) };
 }
@@ -244,4 +244,72 @@ test('a dashboard arriving after standalone install retains timed phase spans', 
   vm.runInContext('(function(){ var WsJank={begin:function(group,op){spans.push(op);return op;},end:function(){}};' + src + ';wsLayoutFlush(true);})();',ctx);
   assert.deepEqual(spans,['geometryReads','applyWrites']);
   assert.equal(window.wsLayoutScheduler.phase(),'');
+});
+
+test('post-write stage and one trailing round defer all late work', () => {
+  const {window,tick}=load(), s=window.wsLayoutScheduler, log=[];
+  s.readPhase(()=>{log.push(s.phase());s.postWriteRead(()=>log.push('from-read'));});
+  s.writePhase(()=>{log.push(s.phase());s.writePhase(()=>log.push('ordinary-next'));s.postWriteRead(()=>log.push('from-write'));});
+  s.postWriteRead(()=>{
+    log.push(s.phase());
+    s.readPhase(()=>log.push('read-next'));
+    s.postWriteRead(()=>log.push('post-next'));
+    s.writePhase(()=>{
+      log.push(s.phase());
+      s.writePhase(()=>log.push('write-next'));
+      s.readPhase(()=>log.push('trailing-read-next'));
+      s.postWriteRead(()=>log.push('trailing-post-next'));
+    });
+  });
+  s.flush();
+  assert.deepEqual(log,['read','write','post-write-read','from-read','from-write','write']);
+  tick();
+  assert.deepEqual(log.slice(6),['read-next','trailing-read-next','ordinary-next','write-next','post-next','trailing-post-next']);
+  assert.equal(tick(),0);
+});
+
+test('post-write coalescing, cancellation, generations and session reset', () => {
+  const {window,api,tick,reset}=load(), s=window.wsLayoutScheduler, log=[], job={owner:'a',key:'p',gen:4};
+  const old=s.postWriteRead(()=>log.push('old'),job);
+  s.postWriteRead(()=>log.push('new'),job); old.cancel();
+  assert.equal(s.postWriteRead(()=>{}, {...job,gen:3}).queued,false);
+  api.wsPostWriteRead(()=>log.push('session')); reset();
+  tick(); assert.deepEqual(log,['new']);
+  s.postWriteRead(()=>s.cancelOwner('a'));
+  s.postWriteRead(()=>log.push('cancelled'),job);
+  tick(); assert.deepEqual(log,['new']);
+  assert.equal(s.postWriteRead(()=>{},job).queued,false);
+  const handle=s.postWriteRead(()=>log.push('ticket'),{...job,gen:5});handle.cancel();
+  assert.equal(tick(),0);
+  s.postWriteRead(()=>log.push('outside'));
+  tick(); assert.deepEqual(log,['new','outside']);
+});
+
+test('post-write mutation and trailing geometry assertions', () => {
+  let records=[];
+  class Element {getBoundingClientRect(){return {};}}
+  class MutationObserver {observe(){} takeRecords(){const r=records;records=[];return r;}}
+  const {window,tick}=load({wsLayoutPhaseAssert:'record',Element,MutationObserver,document:{},console:{error(){}}});
+  const s=window.wsLayoutScheduler;
+  s.postWriteRead(()=>{
+    new Element().getBoundingClientRect();
+    records.push({type:'attributes'});
+    s.writePhase(()=>new Element().getBoundingClientRect());
+  });
+  tick();
+  assert.deepEqual(Array.from(s.violations,v=>[v.phase,v.kind]),[['post-write-read','mutation'],['write','geometry']]);
+});
+
+test('late replacements defer even when their key is in the draining batch', () => {
+ const {window,tick}=load(),s=window.wsLayoutScheduler,log=[],post={owner:'p',key:'x'},write={owner:'w',key:'x'};
+ s.postWriteRead(()=>{
+   s.postWriteRead(()=>log.push('post-new'),post);
+   s.writePhase(()=>{
+     s.writePhase(()=>log.push('write-new'),write);
+   });
+   s.writePhase(()=>log.push('write-old'),write);
+ });
+ s.postWriteRead(()=>log.push('post-old'),post);
+ s.flush();assert.deepEqual(log,[]);
+ tick();assert.deepEqual(log,['write-new','post-new']);assert.equal(tick(),0);
 });
