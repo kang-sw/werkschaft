@@ -51,10 +51,10 @@ func TestParseProfileDefaults(t *testing.T) {
 
 func TestProfileDefaultIdleTimeoutScope(t *testing.T) {
 	t.Parallel()
-	for _, backend := range []string{BackendPi, BackendClaude} {
+	for _, backend := range []string{BackendPi, BackendClaude, BackendCodex, BackendAgy, BackendWerk} {
 		for _, lead := range []bool{false, true} {
 			p := Profile{Backend: backend, Lead: lead}
-			want := 600 * time.Second
+			want := 10 * time.Second
 			if lead {
 				want = 900 * time.Second
 			}
