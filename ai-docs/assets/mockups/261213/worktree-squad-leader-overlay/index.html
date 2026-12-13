@@ -1,0 +1,1528 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>분대장 하네스 배지 좌상단 오버레이 시안 비교</title>
+<style>
+  /* Canonical Werkschaft tokens (page.css, dashboard.css, dashboard-rail.css, dashboard-rail-leads.css, dashboard-rail-menu.css) */
+  :root {
+    --fps: 8;
+    --T8: calc(8s / var(--fps));
+    --ring-think: #6a4fc4;
+    --ring-tool: #0284c7;
+    --ring-hold: #0e7a83;
+    --ring-perm: #d97706;
+    --ring-fail: #c0262d;
+    --ring-idle: #8a8e95;
+    --hb-ring: #3d4654;
+
+    --wb-bg: #f3f3f0;
+    --wb-fg: #1b1d21;
+    --wb-card: #ffffff;
+    --wb-muted: #e9e8e3;
+    --wb-muted-fg: #5f646b;
+    --wb-primary: #2b62d9;
+    --wb-primary-fg: #ffffff;
+    --wb-topic: #e3e4e8;
+    --wb-on-topic: #1b1d21;
+    --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+    --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+    --wb-ok: #1d7348;
+    --wb-warn: #c27a00;
+    --wb-warn-ink: #a35f00;
+    --wb-fail: #c0262d;
+    --wb-ph-perm: #a35f00;
+    --wb-on-ph-perm: #ffffff;
+    --wb-ph-reply: #0e7a83;
+    --wb-on-ph-reply: #ffffff;
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+    --wb-radius: 12px;
+    --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    --rc-remote-green: #2ea043;
+    --sbn-accent: #0b7a83;
+    --sbn-num: var(--wb-fg);
+    --ract-muted: color-mix(in srgb, var(--wb-muted-fg) 80%, transparent);
+    --ract-reply-ink: var(--wb-ph-reply);
+    --lm-s2: var(--wb-muted);
+    --lm-well: color-mix(in srgb, var(--wb-muted) 58%, var(--wb-bg));
+
+    --sq-gold: #d99b16;
+    --sq-gold-hi: #f2be42;
+    --sq-gold-rim: #c4870b;
+    --sq-gold-ink: #241803;
+    --sq-disc-ink: #2a1a00;
+    color-scheme: light;
+  }
+
+  :root:not([data-theme="light"]) {
+    --ring-think: #967af7;
+    --ring-tool: #38bdf8;
+    --ring-hold: #2dd4bf;
+    --ring-perm: #f59e0b;
+    --ring-fail: #f0797e;
+    --ring-idle: #6f737a;
+    --hb-ring: #d6dde8;
+
+    --wb-bg: #141518;
+    --wb-fg: #e7e7e4;
+    --wb-card: #1e2024;
+    --wb-muted: #2b2d32;
+    --wb-muted-fg: #a2a6ad;
+    --wb-primary: #7aa2ff;
+    --wb-primary-fg: #0c1424;
+    --wb-topic: #2a2d33;
+    --wb-on-topic: #e4e5e8;
+    --wb-ok: #6cc39a;
+    --wb-warn: #e0a36c;
+    --wb-warn-ink: #e0a36c;
+    --wb-fail: #f0797e;
+    --wb-ph-perm: #55400f;
+    --wb-on-ph-perm: #f6dfae;
+    --wb-ph-reply: #1b4a4f;
+    --wb-on-ph-reply: #c5ecef;
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+
+    --rc-remote-green: #56d364;
+    --sbn-accent: #67c7d6;
+    --sbn-num: var(--wb-fg);
+    --ract-muted: color-mix(in srgb, var(--wb-muted-fg) 80%, transparent);
+    --ract-reply-ink: color-mix(in srgb, var(--wb-on-ph-reply) 74%, var(--wb-ph-reply));
+    --lm-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
+    --lm-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
+
+    --sq-gold: #f0b940;
+    --sq-gold-hi: #ffd36b;
+    --sq-gold-rim: #e5ae32;
+    --sq-gold-ink: #1e1604;
+    --sq-disc-ink: #1c1404;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    background: var(--wb-bg);
+    color: var(--wb-fg);
+    font: 13.5px/1.5 var(--wb-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    max-width: 1460px;
+    margin: 0 auto;
+    padding: 20px 22px 36px;
+    display: grid;
+    gap: 18px;
+  }
+
+  /* Header & Controls */
+  .hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 18px;
+    padding: 14px 18px;
+    border-radius: var(--wb-radius);
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+  }
+  .hero-copy { display: grid; gap: 3px; min-width: 0; }
+  .hero-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: -.015em;
+    color: var(--wb-fg);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .hero-pill {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--sq-gold) 18%, var(--wb-muted));
+    color: color-mix(in srgb, var(--sq-gold) 85%, var(--wb-fg));
+  }
+  .hero-sub {
+    margin: 0;
+    font-size: 12px;
+    color: var(--wb-muted-fg);
+  }
+  .hero-sub code {
+    font-family: var(--wb-mono);
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+  }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .seg-lbl {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .04em;
+    color: var(--wb-muted-fg);
+  }
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--wb-muted);
+  }
+  .seg button {
+    border: 0;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font: 700 11.5px/1.2 var(--wb-sans);
+    background: transparent;
+    color: var(--wb-muted-fg);
+    cursor: pointer;
+    transition: background-color .12s, color .12s;
+  }
+  .seg button:hover { color: var(--wb-fg); }
+  .seg button[aria-pressed="true"] {
+    background: var(--wb-card);
+    color: var(--wb-fg);
+    box-shadow: var(--wb-shadow);
+  }
+  .seg button:focus-visible {
+    outline: 1.5px solid var(--wb-primary);
+    outline-offset: 1px;
+  }
+
+  /* Corner verification strip */
+  .audit-strip {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 14px 18px;
+    padding: 12px 16px;
+    border-radius: var(--wb-radius);
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+  }
+  .corner-diagram {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    background: var(--wb-bg);
+  }
+  .corner-box {
+    position: relative;
+    width: 48px;
+    height: 30px;
+    border-radius: 9px;
+    background: #3b7be8;
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font: 800 19px/1 ui-rounded, "Arial Rounded MT Bold", sans-serif;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--hb-ring) 30%, transparent);
+    margin: 6px;
+  }
+  .c-pin {
+    position: absolute;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    font: 800 8px/11px var(--wb-mono);
+    text-align: center;
+  }
+  .c-pin.tl {
+    top: -6px;
+    left: -6px;
+    background: var(--sq-gold);
+    color: var(--sq-gold-ink);
+    box-shadow: 0 0 0 2px var(--wb-bg);
+  }
+  .c-pin.br {
+    right: -5px;
+    bottom: -5px;
+    background: var(--rc-remote-green);
+    color: #08180c;
+    box-shadow: 0 0 0 2px var(--wb-bg);
+  }
+  .audit-notes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    font-size: 12px;
+    color: var(--wb-muted-fg);
+  }
+  .audit-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .audit-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .audit-chip code {
+    font-family: var(--wb-mono);
+    font-size: 11px;
+    color: var(--wb-fg);
+    background: var(--wb-muted);
+    padding: 0 5px;
+    border-radius: 4px;
+  }
+
+  /* 5-Column Comparison Gallery */
+  .gallery {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(252px, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+  @media (max-width: 1360px) {
+    .gallery { grid-template-columns: repeat(auto-fit, minmax(268px, 1fr)); }
+  }
+
+  .opt-card {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border-radius: var(--wb-radius);
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+    min-width: 0;
+  }
+  .opt-card.is-rec {
+    background: color-mix(in srgb, var(--sq-gold) 4.5%, var(--wb-card));
+  }
+  .opt-hd {
+    display: grid;
+    gap: 3px;
+    padding: 2px 2px 0;
+  }
+  .opt-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .opt-name {
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--wb-fg);
+  }
+  .opt-tag {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--wb-muted);
+    color: var(--wb-muted-fg);
+    white-space: nowrap;
+  }
+  .opt-tag.gold {
+    background: color-mix(in srgb, var(--sq-gold) 18%, var(--wb-muted));
+    color: color-mix(in srgb, var(--sq-gold) 88%, var(--wb-fg));
+  }
+  .opt-desc {
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--wb-muted-fg);
+    min-height: 32px;
+  }
+
+  /* Real 1:1 Werkschaft Rail Surface (~248px realistic sidebar width) */
+  .rail-stage {
+    display: grid;
+    justify-items: center;
+    padding: 8px;
+    border-radius: 10px;
+    background: var(--wb-bg);
+  }
+  .rail {
+    width: 248px;
+    min-width: 0;
+    background: var(--wb-bg);
+    font-family: var(--wb-sans);
+  }
+  .rail .rws {
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+  }
+  .rail .wsbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 10px;
+    min-height: 28px;
+    background: var(--wb-topic);
+    color: var(--wb-on-topic);
+    user-select: none;
+  }
+  .rail .wsbar .wsi { display: inline-flex; flex: none; opacity: .8; margin-right: -2px; }
+  .rail .wsbar .wsi .i { width: 13px; height: 13px; }
+  .rail .wsbar .nm { font-size: 13px; font-weight: 700; white-space: nowrap; }
+  .rail .wsbar .pp {
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    opacity: .65;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .rail .wsbar .ct {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: rgb(127 127 127 / .28);
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .rail .wsbody { padding-top: 2px; }
+  .rail .rwt { padding: 4px 0 4px; }
+  .rail .wthd {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 8px 2px 24px;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--wb-muted-fg);
+  }
+  .rail .wthd .i { width: 12px; height: 12px; flex: none; }
+  .rail .wthd .wt-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .rail .wthd .br {
+    font-family: var(--wb-mono);
+    font-weight: 700;
+    color: var(--wb-fg);
+    white-space: nowrap;
+  }
+  .rail .wthd .wtroot { display: inline-flex; flex: none; }
+  .rail .wthd .wtroot .i { width: 10px; height: 10px; }
+  .rail .wthd .wf { font-weight: 500; white-space: nowrap; }
+  .rail .wthd .gs {
+    margin-left: auto;
+    font-weight: 600;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rail .rsessions {
+    margin: 2px 8px 0 29px;
+    padding-left: 0;
+    border-left: 2px solid var(--wb-muted);
+  }
+  .rail .rs {
+    --rs-ground: var(--wb-card);
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    padding-left: 14px;
+    border-radius: 6px;
+    min-width: 0;
+    user-select: none;
+  }
+  .rail .rs:hover {
+    background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card));
+    --rs-ground: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card));
+  }
+  .rail .rs.cur {
+    background: color-mix(in srgb, var(--wb-primary) 13%, transparent);
+    --rs-ground: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card));
+  }
+  .rail .rs.cur::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 5px;
+    bottom: 5px;
+    width: 2.5px;
+    border-radius: 999px;
+    background: var(--wb-primary);
+    pointer-events: none;
+  }
+  .rail .rs.stopped .rid { color: var(--wb-muted-fg); }
+  .rail .rs.stopped .hb { opacity: .55; }
+  .rail .rs.stopped .s2 { display: none; }
+
+  .rail .drgrip {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 14px;
+    display: flex;
+    justify-content: center;
+    padding-top: 6px;
+    color: var(--wb-muted-fg);
+    opacity: 0;
+  }
+  .rail .rs:hover .drgrip { opacity: .7; }
+  .rail .drgrip .i { width: 10px; height: 14px; }
+  .rail .drbody { flex: 1 1 auto; min-width: 0; }
+  .rail .s1 {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0;
+    min-height: 28px;
+    min-width: 0;
+    padding: 0 5px 0 0;
+  }
+  .rail .rl {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 5px 0 5px 5px;
+    margin-left: -5px;
+    color: inherit;
+    text-decoration: none;
+    border-radius: 6px;
+  }
+  .rail .drtail {
+    flex: 1 1 0;
+    min-width: min-content;
+    overflow: hidden;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0;
+    padding: 5px 0;
+  }
+  .rail .ract {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-indent: 6px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--ract-muted);
+  }
+  .rail .ract[data-act="reply"] {
+    color: var(--ract-reply-ink);
+    font-weight: 550;
+  }
+  .rail .drslot {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    margin-left: 4px;
+  }
+  .rail .when {
+    font-size: 11px;
+    color: var(--wb-muted-fg);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .rail .rid {
+    font-family: var(--wb-mono);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--wb-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .rail .rid.lbl {
+    font-family: var(--wb-sans);
+    font-weight: 600;
+  }
+  .rail .rs.cur .rid { color: var(--wb-fg); }
+  .rail .rstate {
+    flex: none;
+    color: var(--wb-muted-fg);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .rail .drmsg {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    margin-top: -4px;
+    padding: 0 8px 5px 0;
+    text-decoration: none;
+  }
+  .rail .s2 {
+    display: block;
+    font-size: 12px;
+    color: var(--wb-muted-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rail .s2 .who { font-weight: 700; margin-right: 4px; }
+
+  /* Exact .hb & .hiw & .hbr & .remote-dot */
+  .hiw {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+  }
+  .hb {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    box-sizing: border-box;
+    width: 24px;
+    height: 15px;
+    border-radius: 4.5px;
+    font: 800 10px/1 ui-rounded, "Arial Rounded MT Bold", "Segoe UI", sans-serif;
+    background: #3a3b3f;
+    color: #9a9a9a;
+  }
+  .hb::before { content: "??"; }
+  .hb[data-h="agy"] { background: #3b7be8; color: #fff; }
+  .hb[data-h="agy"]::before { content: "Ag"; }
+  .hb[data-h="codex"] { background: #f2f2f2; color: #1e1f22; }
+  .hb[data-h="codex"]::before { content: "Co"; }
+  .hb[data-h="claude"] { background: #d97757; color: #fff; }
+  .hb[data-h="claude"]::before { content: "Cl"; }
+
+  :root[data-theme="light"] .hb[data-h="codex"] {
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / .16);
+  }
+
+  /* 8fps chasing ring (.hbr) */
+  @keyframes ws-ring-chase { to { transform: rotate(360deg); } }
+  .hb .hbr {
+    position: absolute;
+    inset: -2px;
+    border-radius: 6.5px;
+    z-index: 2;
+    pointer-events: none;
+    --ws-ring-c: var(--hb-ring);
+    contain: layout paint;
+  }
+  .ws-ring-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+    display: block;
+  }
+  .ws-ring-svg rect {
+    fill: none;
+    stroke: var(--ws-ring-c, var(--hb-ring));
+    stroke-width: 1.5;
+  }
+  .ws-ring-trk { opacity: .3; }
+  .ws-ring-mask {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 2px;
+    box-sizing: border-box;
+    overflow: hidden;
+    pointer-events: none;
+    contain: layout paint;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+  }
+  .ws-ring-head, .ws-ring-tail {
+    position: absolute;
+    inset: -50%;
+    transform-origin: center;
+    will-change: transform;
+  }
+  .ws-ring-tail {
+    opacity: .5;
+    background: conic-gradient(from 45deg, var(--ws-ring-c, var(--hb-ring)) 0 135deg, transparent 135deg);
+    animation: ws-ring-chase var(--T8) steps(8, end) infinite;
+    animation-delay: calc(var(--T8) * -6 / 8);
+  }
+  .ws-ring-head {
+    background: conic-gradient(from 45deg, var(--ws-ring-c, var(--hb-ring)) 0 45deg, transparent 45deg);
+    animation: ws-ring-chase var(--T8) steps(8, end) infinite;
+  }
+
+  .remote-dot {
+    position: absolute;
+    right: -2.5px;
+    bottom: -2.5px;
+    z-index: 3;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--rc-remote-green);
+    box-shadow: 0 0 0 1.5px var(--rs-ground);
+  }
+
+  /* Current Baseline .sqb (dashboard-rail.css:310-313) */
+  .rail .sqb {
+    flex: 0 0 auto;
+    display: inline-grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    margin-left: -2px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--wb-primary) 13%, transparent);
+    color: var(--wb-primary);
+    cursor: default;
+  }
+  .rail .sqb .i { width: 10px; height: 10px; stroke-width: 1.8; }
+  .rail .rs.cur .sqb { background: color-mix(in srgb, var(--wb-primary) 18%, transparent); }
+  .rail .rs.stopped .sqb { opacity: .72; }
+
+  /* =====================================================================
+     PROPOSED TOP-LEFT OVERLAY VARIANTS (A, B, C, D) — ZERO LAYOUT SHIFT
+     Anchored strictly to .hiw top-left with z-index: 4 (above .hbr z-index: 2
+     and within .rl's 5px top/left padding so overflow:hidden never clips).
+     ===================================================================== */
+  .sq-ov {
+    position: absolute;
+    z-index: 4;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .rs.stopped .sq-ov { opacity: .72; }
+
+  /* Option A: Top-Left Gold Solid Crown Overlay */
+  .opt-a .sq-ov {
+    top: -4.5px;
+    left: -4.5px;
+    width: 12px;
+    height: 11px;
+    transform: rotate(-11deg);
+    transform-origin: 60% 70%;
+    color: var(--sq-gold);
+    filter: drop-shadow(0 0 0.7px var(--rs-ground)) drop-shadow(0 1px 1.2px rgb(0 0 0 / .45));
+  }
+  .opt-a .sq-ov svg {
+    width: 12px;
+    height: 11px;
+    display: block;
+    overflow: visible;
+  }
+  .opt-a .sq-ov .halo {
+    fill: var(--rs-ground);
+    stroke: var(--rs-ground);
+    stroke-width: 2.6;
+    stroke-linejoin: round;
+  }
+  .opt-a .sq-ov .glyph {
+    fill: currentColor;
+  }
+
+  /* Option B: Top-Left Gold Solid Star Overlay */
+  .opt-b .sq-ov {
+    top: -4.5px;
+    left: -4.5px;
+    width: 11px;
+    height: 11px;
+    color: var(--sq-gold);
+    filter: drop-shadow(0 0 0.7px var(--rs-ground)) drop-shadow(0 1px 1.2px rgb(0 0 0 / .45));
+  }
+  .opt-b .sq-ov svg {
+    width: 11px;
+    height: 11px;
+    display: block;
+    overflow: visible;
+  }
+  .opt-b .sq-ov .halo {
+    fill: var(--rs-ground);
+    stroke: var(--rs-ground);
+    stroke-width: 2.8;
+    stroke-linejoin: round;
+  }
+  .opt-b .sq-ov .glyph {
+    fill: currentColor;
+  }
+
+  /* Option C: Top-Left Gold Micro-Disc Crest */
+  .opt-c .sq-ov {
+    top: -4px;
+    left: -4px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: linear-gradient(155deg, var(--sq-gold-hi), var(--sq-gold));
+    color: var(--sq-disc-ink);
+    box-shadow: 0 0 0 1.5px var(--rs-ground), 0 1px 2px rgb(0 0 0 / .35);
+  }
+  .opt-c .sq-ov svg {
+    width: 7.5px;
+    height: 7.5px;
+    display: block;
+  }
+
+  /* Option D: Quiet Gold Rim + Mini Top-Left Gold Crown */
+  .opt-d .hb.is-leader-rim {
+    box-shadow: 0 0 0 1.25px color-mix(in srgb, var(--sq-gold-rim) 88%, transparent);
+  }
+  .opt-d .rs.stopped .hb.is-leader-rim {
+    box-shadow: 0 0 0 1.25px color-mix(in srgb, var(--sq-gold-rim) 65%, transparent);
+  }
+  .opt-d .sq-ov {
+    top: -4px;
+    left: -4px;
+    width: 10.5px;
+    height: 9.5px;
+    transform: rotate(-10deg);
+    transform-origin: 60% 70%;
+    color: var(--sq-gold);
+    filter: drop-shadow(0 1px 1px rgb(0 0 0 / .42));
+  }
+  .opt-d .sq-ov svg {
+    width: 10.5px;
+    height: 9.5px;
+    display: block;
+    overflow: visible;
+  }
+  .opt-d .sq-ov .halo {
+    fill: var(--rs-ground);
+    stroke: var(--rs-ground);
+    stroke-width: 2.6;
+    stroke-linejoin: round;
+  }
+  .opt-d .sq-ov .glyph {
+    fill: currentColor;
+  }
+
+  /* 2x Zoomed Detail Strip per card */
+  .zoom-strip {
+    display: grid;
+    gap: 7px;
+    padding: 9px 10px;
+    border-radius: 9px;
+    background: var(--wb-bg);
+  }
+  .zoom-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: var(--wb-muted-fg);
+    letter-spacing: .03em;
+  }
+  .zoom-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .zoom-cell {
+    display: grid;
+    justify-items: center;
+    gap: 7px;
+    padding: 10px 4px 7px;
+    border-radius: 7px;
+    background: var(--wb-card);
+    --rs-ground: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card));
+  }
+  .zoom-stage {
+    height: 36px;
+    display: grid;
+    place-items: center;
+  }
+  .zoom-scale {
+    transform: scale(2);
+    transform-origin: center;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .zoom-lbl {
+    font: 700 10px/1 var(--wb-mono);
+    color: var(--wb-muted-fg);
+  }
+  .zoom-baseline-rid {
+    font-family: var(--wb-sans);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--wb-fg);
+    line-height: 1;
+  }
+  .zoom-scale .sqb {
+    width: 15px;
+    height: 15px;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--wb-primary) 18%, transparent);
+    color: var(--wb-primary);
+  }
+  .zoom-scale .sqb .i { width: 10px; height: 10px; }
+
+  /* Secondary Comparison Strip: Right-Click Context Menu Header (.lmenu-id) */
+  .menu-section {
+    display: grid;
+    gap: 12px;
+    padding: 14px 18px 18px;
+    border-radius: var(--wb-radius);
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+  }
+  .menu-sec-hd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .menu-sec-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--wb-fg);
+  }
+  .menu-sec-sub {
+    font-size: 12px;
+    color: var(--wb-muted-fg);
+  }
+  .menu-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(240px, 1fr));
+    gap: 14px;
+  }
+  @media (max-width: 900px) {
+    .menu-grid { grid-template-columns: 1fr; }
+  }
+  .menu-case {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--wb-bg);
+  }
+  .menu-case-lbl {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--wb-muted-fg);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* Faithful .rpop.rmenu.lmenu-pop reproduction */
+  .lmenu-pop {
+    width: 100%;
+    max-width: 260px;
+    margin: 0 auto;
+    padding: 6px;
+    border-radius: 12px;
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    line-height: 1.4;
+  }
+  .lmenu-id {
+    --rs-ground: var(--lm-s2);
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    padding: 9px 10px;
+    border-radius: 10px;
+    background: var(--lm-s2);
+  }
+  .lmenu-id-top {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .lmenu-id-top .hiw { flex: none; }
+  .lmenu-id-title {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: -.01em;
+    color: var(--wb-fg);
+  }
+  .lmenu-id-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .lmenu-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-card));
+    color: var(--wb-ok);
+  }
+  .lmenu-status::before {
+    content: "";
+    flex: none;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .lmenu-status.is-idle {
+    background: var(--wb-card);
+    color: var(--wb-muted-fg);
+  }
+  .lmenu-status.is-ended {
+    background: var(--wb-card);
+    color: var(--wb-muted-fg);
+  }
+  .lmenu-status.is-ended::before {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.2px currentColor;
+  }
+  .lmenu-leader-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex: none;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: color-mix(in srgb, var(--sq-gold) 16%, var(--wb-card));
+    color: color-mix(in srgb, var(--sq-gold) 88%, var(--wb-fg));
+  }
+  .lmenu-leader-pill svg {
+    width: 10px;
+    height: 10px;
+    fill: currentColor;
+  }
+  .lmenu-id-rid {
+    margin-left: auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 500 10.5px var(--wb-mono);
+    color: var(--wb-muted-fg);
+    opacity: .85;
+  }
+  .lmenu-sec-lbl {
+    padding: 0 4px;
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--wb-muted-fg);
+  }
+  .lmenu-act-group { display: grid; gap: 4px; }
+  .rmlist { display: grid; gap: 2px; }
+  .rmi {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 30px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--wb-fg);
+    font: 600 12.5px/1.2 var(--wb-sans);
+    text-align: left;
+    cursor: default;
+  }
+  .rmi:hover { background: var(--lm-s2); }
+  .rmi .i { width: 14px; height: 14px; color: var(--wb-muted-fg); flex: none; }
+
+  .footer-note {
+    font-size: 11.5px;
+    color: var(--wb-muted-fg);
+    text-align: center;
+    padding: 2px 0;
+  }
+</style>
+</head>
+<body>
+
+<!-- Shared sprite symbols matching sprite.svg -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-repo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 2.5h8.5v9H5a1.5 1.5 0 0 0-1.5 1.5z"/><path d="M3.5 13a1.5 1.5 0 0 0 1.5 1.5h7v-3"/><path d="M6 5h4"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.8" cy="3.6" r=".8"/><circle cx="10.2" cy="3.6" r=".8"/><circle cx="5.8" cy="8" r=".8"/><circle cx="10.2" cy="8" r=".8"/><circle cx="5.8" cy="12.4" r=".8"/><circle cx="10.2" cy="12.4" r=".8"/></symbol>
+  <symbol id="i-squad-leader" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.4 11.4 3.6 5.2 6.6 8 8 4.2 9.4 8l3-2.8 1.2 6.2z"/><path d="M2.8 13.2h10.4"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.9 2.7a1.4 1.4 0 0 1 2 2L5.4 12.2l-2.9.8.8-2.9z"/><path d="M9.6 4l2 2"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
+</svg>
+
+<div class="page">
+  <header class="hero">
+    <div class="hero-copy">
+      <h1 class="hero-title">
+        <span>분대장 하네스 배지 좌상단 오버레이 시안 비교</span>
+        <span class="hero-pill">레이아웃 시프트 0px</span>
+      </h1>
+      <p class="hero-sub">
+        기존 이름 우측 <code>.sqb</code>(15×15) 대신 <code>.hiw</code> 내 <code>.hb</code>(24×15) 좌상단에 <code>position: absolute</code>로 얹는 4가지 시안과 현재(Baseline)를 1:1 사이드바 폭(248px)과 2배 확대 스트립으로 비교합니다.
+      </p>
+    </div>
+    <div class="controls">
+      <div class="seg-group">
+        <span class="seg-lbl">테마</span>
+        <div class="seg" role="group" aria-label="테마 전환">
+          <button type="button" data-set-theme="dark" aria-pressed="true">다크</button>
+          <button type="button" data-set-theme="light" aria-pressed="false">라이트</button>
+        </div>
+      </div>
+      <div class="seg-group">
+        <span class="seg-lbl">분대장 상태</span>
+        <div class="seg" role="group" aria-label="분대장 행 상태 전환">
+          <button type="button" data-set-state="idle" aria-pressed="true">대기</button>
+          <button type="button" data-set-state="busy" aria-pressed="false">실행 중</button>
+          <button type="button" data-set-state="stopped" aria-pressed="false">중단됨</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <section class="audit-strip" aria-label="하네스 배지 코너 점유 현황 검증">
+    <div class="corner-diagram" aria-hidden="true">
+      <div class="corner-box">
+        Ag
+        <span class="c-pin tl" title="좌상단: 분대장 오버레이 (여유)">★</span>
+        <span class="c-pin br" title="우하단: .remote-dot"></span>
+      </div>
+    </div>
+    <div class="audit-notes">
+      <span class="audit-chip"><span class="audit-dot" style="background:var(--sq-gold)"></span><b>좌상단 비어 있음</b> — 코너 점유 요소 없음 (<code>.rl</code> 패딩 <code>5px</code> 내 돌출 <code>-4px</code>로 <code>overflow:hidden</code> 클리핑 회피)</span>
+      <span class="audit-chip"><span class="audit-dot" style="background:var(--rc-remote-green)"></span><b>우하단 점유</b> — <code>.remote-dot</code> (<code>right:-2.5px; bottom:-2.5px; z-index:3</code>)</span>
+      <span class="audit-chip"><span class="audit-dot" style="background:var(--wb-primary)"></span><b>둘레 점유</b> — <code>.hbr</code> (<code>inset:-2px; z-index:2</code>), <code>.hb.perm::after</code> (<code>inset:-3px</code>), <code>.rs.attn .hb::after</code> → 분대장 오버레이는 <code>z-index: 4</code>로 위층 배치</span>
+    </div>
+  </section>
+
+  <main class="gallery" id="gallery"></main>
+
+  <section class="menu-section" aria-label="우클릭 컨텍스트 메뉴 헤더 반영 비교">
+    <div class="menu-sec-hd">
+      <h2 class="menu-sec-title">보조 비교 · 우클릭 컨텍스트 메뉴 헤더 (.lmenu-id) 반영안</h2>
+      <span class="menu-sec-sub">현재 <code>idDraw()</code>는 <code>.hb</code>만 복제하므로 <code>.hiw</code> 래퍼 + 분대장 배지 반영 시 시인성 비교</span>
+    </div>
+    <div class="menu-grid" id="menu-grid"></div>
+  </section>
+
+  <p class="footer-note">검증 기준: <code>dashboard-rail.css</code> (.rl, .rid, .sqb, .hiw), <code>dashboard.css</code> (.hb), <code>dashboard-motion.css</code> (.hbr), <code>dashboard-rail-leads.css</code> (.remote-dot), <code>dashboard-rail-menu.css</code> (.lmenu-id)</p>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var state = {
+    theme: "dark",
+    leaderState: "idle" // "idle" | "busy" | "stopped"
+  };
+
+  var RING_HTML =
+    '<span class="hbr">' +
+      '<svg class="ws-ring-svg" viewBox="0 0 28 19" aria-hidden="true">' +
+        '<rect class="ws-ring-trk" x=".75" y=".75" width="26.5" height="17.5" rx="5.75"/>' +
+      '</svg>' +
+      '<span class="ws-ring-mask" aria-hidden="true"><span class="ws-ring-tail"></span></span>' +
+      '<span class="ws-ring-mask" aria-hidden="true"><span class="ws-ring-head"></span></span>' +
+    '</span>';
+
+  var CROWN_SOLID_SVG =
+    '<svg viewBox="0 0 14 12" aria-hidden="true">' +
+      '<path class="halo" d="M1.6 9.1 1.1 3.3 4.3 5.9 7 1.7 9.7 5.9 12.9 3.3 12.4 9.1Z M2.1 10.6h9.8"/>' +
+      '<path class="glyph" d="M1.6 9.1 1.1 3.3 4.3 5.9 7 1.7 9.7 5.9 12.9 3.3 12.4 9.1Z"/>' +
+      '<rect class="glyph" x="2" y="9.9" width="10" height="1.3" rx=".65"/>' +
+    '</svg>';
+
+  var STAR_SOLID_SVG =
+    '<svg viewBox="0 0 12 12" aria-hidden="true">' +
+      '<path class="halo" d="M6 1.1 7.45 4.05 10.7 4.52 8.35 6.81 8.9 10.05 6 8.52 3.1 10.05 3.65 6.81 1.3 4.52 4.55 4.05Z"/>' +
+      '<path class="glyph" d="M6 1.1 7.45 4.05 10.7 4.52 8.35 6.81 8.9 10.05 6 8.52 3.1 10.05 3.65 6.81 1.3 4.52 4.55 4.05Z"/>' +
+    '</svg>';
+
+  var MICRO_CROWN_SVG =
+    '<svg viewBox="0 0 12 10" fill="currentColor" aria-hidden="true">' +
+      '<path d="M1.5 7.8 1 2.7 3.8 5.1 6 1.6 8.2 5.1 11 2.7 10.5 7.8Z"/>' +
+      '<rect x="1.8" y="8.4" width="8.4" height="1.1" rx=".55"/>' +
+    '</svg>';
+
+  var OPTIONS = [
+    {
+      id: "baseline",
+      cls: "opt-baseline",
+      title: "현재 (Baseline)",
+      tag: "기존 방식",
+      tagCls: "",
+      desc: "이름(.rid) 우측에 15×15 저대비 윤곽선 왕관(.sqb)을 배치합니다. 이름이 짧아질 때 공간이 15px 줄어듭니다.",
+      overlayHtml: function () { return ""; },
+      afterRidHtml: function () {
+        return '<span class="sqb" title="분대장"><svg class="i" aria-hidden="true"><use href="#i-squad-leader"/></svg></span>';
+      },
+      hbExtraCls: ""
+    },
+    {
+      id: "opt-a",
+      cls: "opt-a",
+      title: "시안 A · 좌상단 황금 왕관",
+      tag: "강한 직관성",
+      tagCls: "gold",
+      desc: "어두운 컷아웃 외곽선이 감싼 솔리드 황금 왕관(#f0b940)을 좌상단에 살짝 기울여 얹어 역할이 즉시 읽힙니다.",
+      overlayHtml: function () { return '<span class="sq-ov" aria-hidden="true">' + CROWN_SOLID_SVG + '</span>'; },
+      afterRidHtml: function () { return ""; },
+      hbExtraCls: ""
+    },
+    {
+      id: "opt-b",
+      cls: "opt-b",
+      title: "시안 B · 좌상단 황금 별표",
+      tag: "최소 노이즈",
+      tagCls: "gold",
+      desc: "단순한 5각 황금 별표를 컷아웃과 함께 배치합니다. 10~11px 크기에서도 형태가 뭉개지지 않고 깔끔합니다.",
+      overlayHtml: function () { return '<span class="sq-ov" aria-hidden="true">' + STAR_SOLID_SVG + '</span>'; },
+      afterRidHtml: function () { return ""; },
+      hbExtraCls: ""
+    },
+    {
+      id: "opt-c",
+      cls: "opt-c",
+      title: "시안 C · 골드 원형 크레스트",
+      tag: "고대비",
+      tagCls: "gold",
+      desc: "어두운 외곽 링이 있는 11px 원형 골드 배지 안에 왕관을 담아, 밝은 Co 배지 위에서도 대비가 일정합니다.",
+      overlayHtml: function () { return '<span class="sq-ov" aria-hidden="true">' + MICRO_CROWN_SVG + '</span>'; },
+      afterRidHtml: function () { return ""; },
+      hbExtraCls: ""
+    },
+    {
+      id: "opt-d",
+      cls: "opt-d",
+      title: "시안 D · 미니 왕관 + 골드 링",
+      tag: "추천 · 균형감",
+      tagCls: "gold",
+      desc: "은은한 1.25px 골드 테두리 링과 초소형 좌상단 왕관을 조합해, 과하지 않으면서 스캔 속도가 빠릅니다.",
+      overlayHtml: function () { return '<span class="sq-ov" aria-hidden="true">' + CROWN_SOLID_SVG + '</span>'; },
+      afterRidHtml: function () { return ""; },
+      hbExtraCls: " is-leader-rim",
+      rec: true
+    }
+  ];
+
+  function buildBadge(opt, harness, isLeader, isBusy, hasRemoteDot) {
+    var ring = isBusy ? RING_HTML : "";
+    var dot = hasRemoteDot ? '<span class="remote-dot" title="원격 채팅 연결됨"></span>' : "";
+    var ov = isLeader ? opt.overlayHtml() : "";
+    var extra = isLeader ? opt.hbExtraCls : "";
+    return (
+      '<span class="hiw">' +
+        '<span class="hb' + extra + '" data-h="' + harness + '">' + ring + '</span>' +
+        ov +
+        dot +
+      '</span>'
+    );
+  }
+
+  function buildRow(opt, cfg) {
+    var cls = "rs";
+    if (cfg.cur) cls += " cur";
+    if (cfg.stopped) cls += " stopped";
+    var badge = buildBadge(opt, cfg.harness, cfg.leader, cfg.busy, cfg.remoteDot);
+    var afterRid = cfg.leader ? opt.afterRidHtml() : "";
+    var stateTag = cfg.stopped ? '<span class="rstate">중단됨</span>' : "";
+    var tailInner = "";
+    if (!cfg.stopped && cfg.act) {
+      tailInner += '<span class="ract"' + (cfg.actKind === "reply" ? ' data-act="reply"' : '') + '>' + cfg.act + '</span>';
+    }
+    if (cfg.when) {
+      tailInner += '<span class="drslot"><time class="when">' + cfg.when + '</time></span>';
+    }
+    var msgHtml = cfg.stopped || !cfg.msg
+      ? ""
+      : '<a class="drmsg" href="#preview" onclick="return false" tabindex="-1"><span class="s2">' +
+          (cfg.msgUser ? '<b class="who">나</b>' : '') + cfg.msg +
+        '</span></a>';
+
+    return (
+      '<div class="' + cls + '">' +
+        '<span class="drgrip" aria-hidden="true"><svg class="i"><use href="#i-grip"/></svg></span>' +
+        '<div class="drbody">' +
+          '<div class="s1">' +
+            '<a class="rl" href="#preview" onclick="return false">' +
+              badge +
+              '<span class="rid lbl">' + cfg.name + '</span>' +
+              afterRid +
+              stateTag +
+            '</a>' +
+            '<a class="drtail" href="#preview" onclick="return false" tabindex="-1">' + tailInner + '</a>' +
+          '</div>' +
+          msgHtml +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderGallery() {
+    var g = document.getElementById("gallery");
+    var isBusy = state.leaderState === "busy";
+    var isStopped = state.leaderState === "stopped";
+
+    var leaderCfg = {
+      name: "메인",
+      harness: "agy",
+      leader: true,
+      cur: true,
+      busy: isBusy,
+      stopped: isStopped,
+      remoteDot: true,
+      act: isBusy ? "응답 작성 중" : "",
+      actKind: isBusy ? "reply" : "",
+      when: isStopped ? "12분" : (isBusy ? "방금" : "2분"),
+      msg: "좌상단 오버레이 시안 비교 및 코너 간섭 검증 완료"
+    };
+
+    var rows = [
+      leaderCfg,
+      {
+        name: "논의",
+        harness: "codex",
+        leader: false,
+        cur: false,
+        busy: false,
+        stopped: false,
+        remoteDot: false,
+        act: "",
+        when: "5분",
+        msgUser: true,
+        msg: "하네스 배지 기준 폭 유지 여부 확인"
+      },
+      {
+        name: "긴-세션-레이아웃-시프트-검증용-말줄임-테스트",
+        harness: "claude",
+        leader: false,
+        cur: false,
+        busy: false,
+        stopped: false,
+        remoteDot: false,
+        act: "",
+        when: "18분",
+        msg: "오른쪽 시간 표시와 말줄임 지점이 동일한지 비교"
+      },
+      {
+        name: "리뷰-검증",
+        harness: "codex",
+        leader: false,
+        cur: false,
+        busy: !isStopped,
+        stopped: isStopped,
+        remoteDot: false,
+        act: !isStopped ? "도구 실행" : "",
+        when: "1분",
+        msg: "dashboard-rail.css 셀렉터 정합성 점검 중"
+      }
+    ];
+
+    g.innerHTML = OPTIONS.map(function (opt) {
+      var rowsHtml = rows.map(function (r) { return buildRow(opt, r); }).join("");
+      var zoomHarnesses = [
+        { h: "agy", lbl: "agy" },
+        { h: "codex", lbl: "codex" },
+        { h: "claude", lbl: "claude" }
+      ];
+
+      var zoomCells = zoomHarnesses.map(function (zh) {
+        var b = buildBadge(opt, zh.h, true, isBusy, false);
+        var baselineExtra = opt.id === "baseline"
+          ? '<span class="zoom-baseline-rid">메인</span><span class="sqb"><svg class="i" aria-hidden="true"><use href="#i-squad-leader"/></svg></span>'
+          : "";
+        return (
+          '<div class="zoom-cell">' +
+            '<div class="zoom-stage"><div class="zoom-scale ' + (isStopped ? "rs stopped" : "") + '">' + b + baselineExtra + '</div></div>' +
+            '<span class="zoom-lbl">' + zh.lbl + '</span>' +
+          '</div>'
+        );
+      }).join("");
+
+      return (
+        '<article class="opt-card ' + opt.cls + (opt.rec ? " is-rec" : "") + '">' +
+          '<div class="opt-hd">' +
+            '<div class="opt-top">' +
+              '<span class="opt-name">' + opt.title + '</span>' +
+              '<span class="opt-tag ' + opt.tagCls + '">' + opt.tag + '</span>' +
+            '</div>' +
+            '<div class="opt-desc">' + opt.desc + '</div>' +
+          '</div>' +
+          '<div class="rail-stage">' +
+            '<div class="rail">' +
+              '<section class="rws">' +
+                '<div class="wsbar">' +
+                  '<span class="wsi"><svg class="i"><use href="#i-repo"/></svg></span>' +
+                  '<span class="nm">devenv</span>' +
+                  '<span class="pp">D:\\Repos\\devenv</span>' +
+                  '<span class="ct">4</span>' +
+                '</div>' +
+                '<div class="wsbody">' +
+                  '<div class="rwt">' +
+                    '<div class="wthd">' +
+                      '<svg class="i"><use href="#i-branch"/></svg>' +
+                      '<span class="wt-label">' +
+                        '<span class="br">develop</span>' +
+                        '<span class="wtroot"><svg class="i"><use href="#i-repo"/></svg></span>' +
+                        '<span class="wf">· 루트</span>' +
+                      '</span>' +
+                      '<span class="gs">±3</span>' +
+                    '</div>' +
+                    '<div class="rsessions">' + rowsHtml + '</div>' +
+                  '</div>' +
+                '</div>' +
+              '</section>' +
+            '</div>' +
+          '</div>' +
+          '<div class="zoom-strip">' +
+            '<div class="zoom-hd"><span>2배 확대 비교 (agy · codex · claude)</span><span>' + (isBusy ? "스피너 동시 표시" : (isStopped ? "중단 감광" : "기본")) + '</span></div>' +
+            '<div class="zoom-row">' + zoomCells + '</div>' +
+          '</div>' +
+        '</article>'
+      );
+    }).join("");
+  }
+
+  function renderContextMenus() {
+    var box = document.getElementById("menu-grid");
+    var isBusy = state.leaderState === "busy";
+    var isStopped = state.leaderState === "stopped";
+    var statusCls = isStopped ? "is-ended" : (isBusy ? "" : "is-idle");
+    var statusTxt = isStopped ? "중단됨" : (isBusy ? "작업 중" : "대기 중");
+
+    var optA = OPTIONS[1];
+    var optD = OPTIONS[4];
+
+    var cases = [
+      {
+        label: "현재 컨텍스트 메뉴 헤더",
+        sub: ".hb만 복제 (역할 표시 없음)",
+        cls: "",
+        badge: '<span class="hiw"><span class="hb" data-h="agy">' + (isBusy ? RING_HTML : "") + '</span></span>',
+        pill: ""
+      },
+      {
+        label: "반영안 1 · 배지 오버레이 동기화",
+        sub: "세션 목록과 동일한 좌상단 오버레이",
+        cls: "opt-d",
+        badge: buildBadge(optD, "agy", true, isBusy, false),
+        pill: ""
+      },
+      {
+        label: "반영안 2 · 오버레이 + 분대장 칩",
+        sub: "상태 라인에 은은한 골드 칩 병기",
+        cls: "opt-a",
+        badge: buildBadge(optA, "agy", true, isBusy, false),
+        pill: '<span class="lmenu-leader-pill">' + MICRO_CROWN_SVG + '분대장</span>'
+      }
+    ];
+
+    box.innerHTML = cases.map(function (c) {
+      return (
+        '<div class="menu-case ' + c.cls + '">' +
+          '<div class="menu-case-lbl"><span>' + c.label + '</span><span>' + c.sub + '</span></div>' +
+          '<div class="lmenu-pop">' +
+            '<div class="lmenu-id">' +
+              '<div class="lmenu-id-top">' +
+                c.badge +
+                '<span class="lmenu-id-title">메인</span>' +
+              '</div>' +
+              '<div class="lmenu-id-meta">' +
+                '<span class="lmenu-status ' + statusCls + '">' + statusTxt + '</span>' +
+                c.pill +
+                '<span class="lmenu-id-rid">caviarexample…</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="lmenu-act-group">' +
+              '<div class="lmenu-sec-lbl">작업</div>' +
+              '<div class="rmlist">' +
+                '<button type="button" class="rmi"><svg class="i"><use href="#i-pencil"/></svg><span>이름 바꾸기</span></button>' +
+                '<button type="button" class="rmi"><svg class="i"><use href="#i-copy"/></svg><span>세션 ID 복사</span></button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }).join("");
+  }
+
+  function renderAll() {
+    document.documentElement.setAttribute("data-theme", state.theme);
+    renderGallery();
+    renderContextMenus();
+  }
+
+  document.addEventListener("click", function (e) {
+    var tBtn = e.target.closest("[data-set-theme]");
+    if (tBtn) {
+      state.theme = tBtn.getAttribute("data-set-theme");
+      document.querySelectorAll("[data-set-theme]").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b === tBtn));
+      });
+      renderAll();
+      return;
+    }
+    var sBtn = e.target.closest("[data-set-state]");
+    if (sBtn) {
+      state.leaderState = sBtn.getAttribute("data-set-state");
+      document.querySelectorAll("[data-set-state]").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b === sBtn));
+      });
+      renderAll();
+    }
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>
