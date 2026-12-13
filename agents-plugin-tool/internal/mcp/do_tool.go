@@ -568,6 +568,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	audit(wsaudit.KindToolResult, text, !failed)
 	if ls := s.live.existing(callerKey); ls != nil {
 		now := time.Now().UnixMilli()
+		release, ownerErr := s.lockLiveRingOwner(callerKey, ls.dir, ls.slot)
 		ls.mu.Lock()
 		ls.state.RecordDoSubCall(callID, parentID, canonical, preview, started.UnixMilli(), now, failed)
 		entries := ls.state.FlushTools()
@@ -578,8 +579,11 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 		ls.ringMu.Lock()
 		ls.mu.Unlock()
-		s.appendSessionRing(callerKey, ls, entries)
+		s.appendSessionRingOwned(callerKey, ls, entries, ownerErr == nil)
 		ls.ringMu.Unlock()
+		if release != nil {
+			release()
+		}
 		if ls.slot != nil {
 			if ls.publish != nil {
 				ls.publish(snap)

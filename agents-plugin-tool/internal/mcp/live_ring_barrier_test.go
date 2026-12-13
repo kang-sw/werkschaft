@@ -314,6 +314,10 @@ func TestLiveRingRetryToolsOnlyAndBounded(t *testing.T) {
 		seam.appendRing = func(string, []wslive.RingEntry) (int, error) { return 0, errors.New("disk full") }
 	})
 	t.Cleanup(func() { setLiveSeams(func(seam *liveSeams) { *seam = old }) })
+	release, ownerErr := f.server.lockLiveRingOwner(f.keyA, ls.dir, ls.slot)
+	if ownerErr != nil {
+		t.Fatal(ownerErr)
+	}
 	ls.mu.Lock()
 	for i := 0; i < 258; i++ {
 		ls.state.RecordDoSubCall(fmt.Sprintf("do-91-%d", i), "", "doc", "", 100, 200, false)
@@ -322,9 +326,10 @@ func TestLiveRingRetryToolsOnlyAndBounded(t *testing.T) {
 	ls.ringMu.Lock()
 	ls.mu.Unlock()
 	entries = append(entries, wslive.RingEntry{Kind: wslive.RingMail, Title: "best effort"})
-	ok := f.server.appendSessionRing(f.keyA, ls, entries)
+	ok := f.server.appendSessionRingOwned(f.keyA, ls, entries, true)
 	retained := slices.Clone(ls.unwritten)
 	ls.ringMu.Unlock()
+	release()
 	n := len(retained)
 	if n != 256 {
 		t.Fatalf("retained %d entries, want 256", n)

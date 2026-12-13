@@ -30,6 +30,7 @@ func (s *Server) recordWhiteboardEffects(key string, effects []wswhiteboard.Effe
 	entry, _ := wslive.NewWhiteboardEffects(effects)
 	var appended bool
 	if ls := s.live.existing(key); ls != nil {
+		release, ownerErr := s.lockLiveRingOwner(key, ls.dir, ls.slot)
 		ls.mu.Lock()
 		ring := ls.state.FlushTools()
 		if len(ring) > 0 {
@@ -38,8 +39,11 @@ func (s *Server) recordWhiteboardEffects(key string, effects []wswhiteboard.Effe
 		}
 		ls.ringMu.Lock()
 		ls.mu.Unlock()
-		appended = s.appendSessionRing(key, ls, append(ring, entry))
+		appended = s.appendSessionRingOwned(key, ls, append(ring, entry), ownerErr == nil)
 		ls.ringMu.Unlock()
+		if release != nil {
+			release()
+		}
 	} else {
 		_, appended = s.appendLiveRing(key, dir, nil, []wslive.RingEntry{entry})
 	}

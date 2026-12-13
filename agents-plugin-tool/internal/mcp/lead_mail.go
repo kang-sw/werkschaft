@@ -207,6 +207,7 @@ func (m *LeadMailbox) Drain(root, key string, relation func(sender string) strin
 	// reads, so the lines go to its ring directly; the page reads the ring
 	// by listing it.
 	if ls := m.server.live.existing(key); ls != nil {
+		release, ownerErr := m.server.lockLiveRingOwner(key, ls.dir, ls.slot)
 		ls.mu.Lock()
 		ring := ls.state.FlushTools()
 		if len(ring) > 0 {
@@ -215,8 +216,11 @@ func (m *LeadMailbox) Drain(root, key string, relation func(sender string) strin
 		}
 		ls.ringMu.Lock()
 		ls.mu.Unlock()
-		m.server.appendSessionRing(key, ls, append(ring, mailRingLines(key, history, keys)...))
+		m.server.appendSessionRingOwned(key, ls, append(ring, mailRingLines(key, history, keys)...), ownerErr == nil)
 		ls.ringMu.Unlock()
+		if release != nil {
+			release()
+		}
 	} else {
 		// Hosted wsagent sessions own their live writer and its ordering;
 		// they have no MCP liveSession to join through this barrier.

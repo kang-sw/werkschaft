@@ -194,8 +194,9 @@ type liveSession struct {
 	// writeMu serializes snapshot writes, so a slow write is never
 	// overtaken by an older marshal.
 	writeMu sync.Mutex
-	// ringMu is taken before mu is released, so concurrent intake calls
-	// write their ring entries in the order their events applied.
+	// Conversation appends acquire ownership -> mu -> ringMu, release mu,
+	// append, then release ringMu and ownership. Never acquire ownership
+	// while holding mu or ringMu, nor mu while holding ringMu.
 	ringMu sync.Mutex
 	// unwritten retains only uncommitted tool completions, guarded by ringMu.
 	unwritten []wslive.RingEntry
@@ -544,6 +545,7 @@ func (s *Server) handleDashboardIntake(id json.RawMessage, args map[string]any) 
 	o := s.intakeOrder()
 	ordered := o != nil && o.enabled()
 	var release func()
+	var ownerErr error
 	if optional && (!capable || adapter != s.currentHarness()) {
 		return toolTextResponse(id, "", fmt.Errorf("reasoning summary not negotiated by this receiver"))
 	}
@@ -569,6 +571,11 @@ func (s *Server) handleDashboardIntake(id json.RawMessage, args map[string]any) 
 				return toolTextResponse(id, "", err)
 			}
 		}
+	}
+	// Keep an already admitted summary fence through the append. Ordinary
+	// intake uses the same fence as every other conversation barrier.
+	if release == nil {
+		release, ownerErr = s.lockLiveRingOwner(key, ls.dir, ls.slot)
 	}
 	now := currentLiveSeams().now().UnixMilli()
 	var (
@@ -643,14 +650,14 @@ func (s *Server) handleDashboardIntake(id json.RawMessage, args map[string]any) 
 	}
 	ls.ringMu.Lock()
 	ls.mu.Unlock()
-	if release != nil {
-		release()
-	}
 	if err := ls.observedLog.Append(observed); err != nil {
 		s.debugEvent("dashboard.model_evidence_write_error", map[string]any{"error": err.Error()})
 	}
-	s.appendSessionRing(key, ls, ring)
+	s.appendSessionRingOwned(key, ls, ring, ownerErr == nil)
 	ls.ringMu.Unlock()
+	if release != nil {
+		release()
+	}
 	ls.retrySummaryCommits()
 	if reset {
 		s.seedWorkerRows(ls)
@@ -923,30 +930,36 @@ func writeLiveSnapshot(dir string, data []byte) error {
 	return currentLiveSeams().writeSnapshot(wslive.SnapshotPath(dir), data)
 }
 
-// appendLiveRing writes entries under the hosted owner lock and reports the
-// committed prefix and projection success. Write failures remain advisory.
-func (s *Server) appendLiveRing(sessionKey, dir string, slot wsdashboard.HostedSlot, entries []wslive.RingEntry) (int, bool) {
-	write := func() (int, error) { return currentLiveSeams().appendRing(wslive.RingDir(dir), entries) }
-	var n int
-	var err error
+// lockLiveRingOwner selects the conversation writer's ownership fence. Call
+// before taking liveSession.mu or ringMu; callers retain it through append.
+func (s *Server) lockLiveRingOwner(sessionKey, dir string, slot wsdashboard.HostedSlot) (func(), error) {
 	if owner, ok := slot.(wsdashboard.LiveSlotOwner); ok {
 		o := s.intakeOrder()
 		if s.ownerPID > 0 && o != nil {
-			release, ownedErr := s.lockSummaryOwner(&liveSession{dir: dir, replyID: wsmailbox.ReplyID(sessionKey), slot: slot})
-			if ownedErr != nil {
-				return 0, false
-			}
-			n, err = write()
-			release()
-		} else if release, owned := owner.LockOwner(); owned {
-			n, err = write()
-			release()
-		} else {
-			return 0, false
+			return s.lockSummaryOwner(&liveSession{dir: dir, replyID: wsmailbox.ReplyID(sessionKey), slot: slot})
 		}
-	} else {
-		n, err = write()
+		if release, owned := owner.LockOwner(); owned {
+			return release, nil
+		}
+		return nil, fmt.Errorf("live connection generation retired")
 	}
+	return func() {}, nil
+}
+
+// appendLiveRing writes entries under the hosted owner lock. Callers holding
+// mu or ringMu must instead acquire ownership first and use the owned variant.
+func (s *Server) appendLiveRing(sessionKey, dir string, slot wsdashboard.HostedSlot, entries []wslive.RingEntry) (int, bool) {
+	release, err := s.lockLiveRingOwner(sessionKey, dir, slot)
+	if err != nil {
+		return 0, false
+	}
+	defer release()
+	return s.appendLiveRingOwned(sessionKey, dir, slot, entries)
+}
+
+// appendLiveRingOwned reports the committed prefix without acquiring ownership.
+func (s *Server) appendLiveRingOwned(sessionKey, dir string, slot wsdashboard.HostedSlot, entries []wslive.RingEntry) (int, bool) {
+	n, err := currentLiveSeams().appendRing(wslive.RingDir(dir), entries)
 	if err != nil {
 		s.debugEvent("dashboard.ring_write_error", map[string]any{"error": err.Error()})
 	}
@@ -960,15 +973,19 @@ func (s *Server) appendLiveRing(sessionKey, dir string, slot wsdashboard.HostedS
 	return n, err == nil
 }
 
-// appendSessionRing requires ringMu, never mu. It retries only the uncommitted
-// tool suffix: other entries remain best-effort projections of durable stores.
-func (s *Server) appendSessionRing(key string, ls *liveSession, entries []wslive.RingEntry) bool {
+// appendSessionRingOwned requires ringMu, never mu, and an ownership attempt
+// made before either lock. A failed fence still drains into the retry buffer.
+// Only the uncommitted tool suffix retries; other entries remain best effort.
+func (s *Server) appendSessionRingOwned(key string, ls *liveSession, entries []wslive.RingEntry, owned bool) bool {
 	entries = append(ls.unwritten, entries...)
 	ls.unwritten = nil
 	if len(entries) == 0 {
 		return true
 	}
-	n, ok := s.appendLiveRing(key, ls.dir, ls.slot, entries)
+	n, ok := 0, false
+	if owned {
+		n, ok = s.appendLiveRingOwned(key, ls.dir, ls.slot, entries)
+	}
 	if !ok {
 		for _, entry := range entries[n:] {
 			if entry.Kind == wslive.RingTools {
@@ -1003,7 +1020,13 @@ func (s *Server) recordLiveMail(sessionKey string, entries []mailboxHistoryEntry
 	// session with no live state has no tool calls to flush.
 	ls := s.live.existing(sessionKey)
 	var ring []wslive.RingEntry
+	var release func()
+	var ownerErr error
 	if ls != nil {
+		release, ownerErr = s.lockLiveRingOwner(sessionKey, ls.dir, ls.slot)
+		if release != nil {
+			defer release()
+		}
 		ls.mu.Lock()
 		ring = ls.state.FlushTools()
 		if len(ring) > 0 {
@@ -1017,7 +1040,7 @@ func (s *Server) recordLiveMail(sessionKey string, entries []mailboxHistoryEntry
 	}
 	ring = append(ring, mailRingLines(sessionKey, entries, keys)...)
 	if ls != nil {
-		s.appendSessionRing(sessionKey, ls, ring)
+		s.appendSessionRingOwned(sessionKey, ls, ring, ownerErr == nil)
 	} else {
 		s.appendLiveRing(sessionKey, dir, nil, ring)
 	}
