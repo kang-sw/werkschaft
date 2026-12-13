@@ -20,11 +20,11 @@ const (
 
 // FlatEvent is one chronologically ordered entry of the post-cut compaction delta.
 type FlatEvent struct {
-	Source string    // FlatSourceAudit | FlatSourceRing
-	ID     string    // audit Envelope.ID, or ring RingRecord.Name
-	Kind   string    // audit kind or ring-only kind
+	Source string // FlatSourceAudit | FlatSourceRing
+	ID     string // audit Envelope.ID, or ring RingRecord.Name
+	Kind   string // audit kind or ring-only kind
 	At     time.Time
-	Text   string    // rendered, scrubbed, framing-escaped record text (whole; never clipped)
+	Text   string // rendered, scrubbed, framing-escaped record text (whole; never clipped)
 }
 
 // FlattenInput supplies the post-cut audit and ring sources for FlattenSpan.
@@ -468,26 +468,26 @@ func flattenAuditEnvelope(ev wsaudit.Envelope, secrets []string) flatSpanEvent {
 }
 
 type flatRingJSON struct {
-	Type             string                     `json:"type"`
-	Source           string                     `json:"source"`
-	ID               string                     `json:"id,omitempty"`
-	At               string                     `json:"at,omitempty"`
-	Origin           string                     `json:"origin,omitempty"`
-	Caption          string                     `json:"caption,omitempty"`
-	Text             string                     `json:"text,omitempty"`
-	Truncated        bool                       `json:"truncated,omitempty"`
-	Done             int                        `json:"done,omitempty"`
-	Failed           int                        `json:"failed,omitempty"`
-	DurationMs       int64                      `json:"duration_ms,omitempty"`
-	AddedTokens      int64                      `json:"added_tokens,omitempty"`
-	Reason           string                     `json:"reason,omitempty"`
-	Trigger          string                     `json:"trigger,omitempty"`
-	CompactFailed    bool                       `json:"compact_failed,omitempty"`
-	Tools            *wslive.ToolSummary        `json:"tools,omitempty"`
-	Card             *wslive.CardRef            `json:"card,omitempty"`
-	UI               *wslive.UICommand          `json:"ui,omitempty"`
-	Notice           *wslive.Notice             `json:"notice,omitempty"`
-	PermissionDenial *wslive.PermissionDenial   `json:"permission_denial,omitempty"`
+	Type             string                   `json:"type"`
+	Source           string                   `json:"source"`
+	ID               string                   `json:"id,omitempty"`
+	At               string                   `json:"at,omitempty"`
+	Origin           string                   `json:"origin,omitempty"`
+	Caption          string                   `json:"caption,omitempty"`
+	Text             string                   `json:"text,omitempty"`
+	Truncated        bool                     `json:"truncated,omitempty"`
+	Done             int                      `json:"done,omitempty"`
+	Failed           int                      `json:"failed,omitempty"`
+	DurationMs       int64                    `json:"duration_ms,omitempty"`
+	AddedTokens      int64                    `json:"added_tokens,omitempty"`
+	Reason           string                   `json:"reason,omitempty"`
+	Trigger          string                   `json:"trigger,omitempty"`
+	CompactFailed    bool                     `json:"compact_failed,omitempty"`
+	Tools            *wslive.ToolSummary      `json:"tools,omitempty"`
+	Card             *wslive.CardRef          `json:"card,omitempty"`
+	UI               *wslive.UICommand        `json:"ui,omitempty"`
+	Notice           *wslive.Notice           `json:"notice,omitempty"`
+	PermissionDenial *wslive.PermissionDenial `json:"permission_denial,omitempty"`
 }
 
 func flattenRingRecord(rec wslive.RingRecord, secrets []string) flatSpanEvent {

@@ -25,15 +25,15 @@ const codeModeBlobGuidance = "ws/do: 32 KiB script, 32 main tool calls; split la
 const codeModeJSGuidance = "Write plain ES6+ JS (no TypeScript type annotations, `as`, or `interface`); `ws.*` signatures follow the TS catalog; the `ws.*` declarations below are callable inside `ws/do`, not as direct tools; `ws/do` runs one call at a time; use parallel tool calls for concurrency."
 
 type codeCatalogKey struct {
-	Role                                                                               toolRole
-	TopLevelLead, WhiteboardAllowed, BoardExplorer                                     bool
-	CompanionRole, CompanionPosture                                                    string
+	Role                                                               toolRole
+	TopLevelLead, WhiteboardAllowed, BoardExplorer                     bool
+	CompanionRole, CompanionPosture                                    string
 	ReadOnly, NoAgent, AgentListed, WorkerForwards, UserCommandsListed bool
-	NativeAuto, ImmutableReadOnly                                                      bool
-	ExecCutover                                                                        string
-	FSRead, FSWrite, ExecListed, RefuseReadOnlyExec                                    bool
-	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion                              string
-	TrackerSupportKey                                                                  string
+	NativeAuto, ImmutableReadOnly                                      bool
+	ExecCutover                                                        string
+	FSRead, FSWrite, ExecListed, RefuseReadOnlyExec                    bool
+	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion              string
+	TrackerSupportKey                                                  string
 }
 type codeSurfaceKey struct {
 	AuthorityKey                                                                      string

@@ -1135,11 +1135,11 @@ return res;
 		}
 
 		resp := keyedCall(t, s, 1, key, "compact", map[string]any{
-			"target":         "id:sub1",
-			"resume":         false,
-			"summary":        "ignored",
-			"lead_summary":   map[string]any{"current_work": "ignored"},
-			"format":         "json",
+			"target":       "id:sub1",
+			"resume":       false,
+			"summary":      "ignored",
+			"lead_summary": map[string]any{"current_work": "ignored"},
+			"format":       "json",
 		})
 		if toolIsError(t, resp) {
 			t.Fatalf("forwarding compact failed: %s", resp)
