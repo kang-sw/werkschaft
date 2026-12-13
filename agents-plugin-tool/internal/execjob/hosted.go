@@ -24,8 +24,9 @@ import (
 // copied outside the holder's directory (ExitDir), so it survives an older
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
-	remoteCleanupMu sync.Mutex // Serializes cleanup-proof persistence and retry.
-	hudLockMu       sync.Mutex // Serializes source reconciliation, never lifecycle tracking.
+	scriptRemove    func(string) error // Unexported test seam; nil uses os.Remove.
+	remoteCleanupMu sync.Mutex         // Serializes cleanup-proof persistence and retry.
+	hudLockMu       sync.Mutex         // Serializes source reconciliation, never lifecycle tracking.
 	hudLockRevision uint64
 	hud             hostedHUD // Protected by mu; secret is immutable after construction.
 
@@ -142,8 +143,13 @@ type stopAttempt struct {
 }
 
 type hostedJob struct {
-	hudSummary *HostedSummary // Last indexed base summary; protected by h.mu.
-	callReason string         // Live-only call description; never part of the durable row.
+	// outputMu fences accepted appends against snapshots. Never acquire h.mu
+	// while holding it: ingestion releases outputMu before updating the HUD.
+	outputMu       sync.Mutex
+	outputPending  int
+	scriptCleaning bool
+	hudSummary     *HostedSummary // Last indexed base summary; protected by h.mu.
+	callReason     string         // Live-only call description; never part of the durable row.
 
 	remoteCleanupPending bool // Proof is census-ineligible until a terminal store write succeeds.
 
@@ -622,7 +628,7 @@ func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
 	// A complete census can settle a vanished Core generation even when
 	// recovery never attached. No subsequent exit callback must remain gated.
 	j.recovering, j.recoveryStarted, j.recoveryExit = false, false, nil
-	h.endLocked(j)
+	defer h.finishScriptCleanup(h.endLocked(j))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -652,7 +658,7 @@ func (h *Hosted) HolderGone(desc wsholder.Descriptor, exit wsholder.Exit) {
 		return
 	}
 	if j != nil {
-		h.removeScriptLocked(j)
+		defer h.finishScriptCleanup(h.claimScriptLocked(j))
 	}
 	if b := h.byHolder[desc.ID]; b != nil && b.row.ID == execID {
 		delete(h.byHolder, desc.ID)
@@ -707,7 +713,7 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 	} else if exit.ExitCode == nil && exit.Signal == nil && !j.stopping && j.row.State != HostedTimedOut {
 		j.row.State, j.row.Error = HostedLost, "exec job worker is no longer active: its holder ended ("+exit.Reason+") with no exit status"
 	}
-	h.endLocked(j)
+	defer h.finishScriptCleanup(h.endLocked(j))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -773,6 +779,12 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		if ev.Stream == "stderr" {
 			stream = StreamStderr
 		}
+		// Sink delivery is serialized per holder (wsholder.Sink and
+		// holderhub's entry dispatcher). Pin accepted output against retention;
+		// snapshots may wait for outputMu, whose owner never needs h.mu.
+		j.outputMu.Lock()
+		j.outputPending++
+		h.mu.Unlock()
 		if ev.Offset != nil && ev.CombinedOffset != nil {
 			// A rejoin replays the holder's ring from its oldest record:
 			// its offsets keep a reader's saved byte cursor on the same
@@ -781,6 +793,9 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		} else {
 			h.rings.Append(j.out, stream, ev.Data)
 		}
+		j.outputMu.Unlock()
+		h.mu.Lock()
+		j.outputPending--
 		if !j.row.Terminal() {
 			h.hud.pendingOutput[j.row.ID] = j
 		} else {
@@ -812,7 +827,7 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		// error even though the exit carries an (invalid) -1 code.
 		j.row.Error = launchFailedError(ev.Detail)
 	}
-	h.endLocked(j)
+	defer h.finishScriptCleanup(h.endLocked(j))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -841,7 +856,7 @@ func (h *Hosted) stopJobHolder(j *hostedJob, id string) {
 	}
 	h.mu.Lock()
 	if j != nil {
-		h.removeScriptLocked(j)
+		defer h.finishScriptCleanup(h.claimScriptLocked(j))
 	}
 	h.mu.Unlock()
 }
@@ -859,7 +874,7 @@ func (h *Hosted) retireHolder(j *hostedJob, holder string) error {
 		}
 		h.mu.Lock()
 		j.holderPinned = false
-		h.removeScriptLocked(j)
+		defer h.finishScriptCleanup(h.claimScriptLocked(j))
 		h.mu.Unlock()
 		h.pruneBeforeAdmit()
 	}
@@ -940,8 +955,9 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 }
 
 // endLocked marks j ended now and opens its waiters; a job that owes a
-// notice owes it from now. h.mu is held.
-func (h *Hosted) endLocked(j *hostedJob) {
+// notice owes it from now. h.mu is held. The caller must finish the returned
+// cleanup token after releasing its entire h.mu section.
+func (h *Hosted) endLocked(j *hostedJob) *scriptCleanup {
 	h.cancelDeadlineLocked(j)
 	if j.starting && j.row.LockProfile != "" {
 		j.row.RemoteCleanupState = RemoteCleanupNeverStarted
@@ -953,7 +969,7 @@ func (h *Hosted) endLocked(j *hostedJob) {
 	}
 	h.settleProbeLocked(j)
 	h.settleLockOutcomeLocked(j)
-	h.removeScriptLocked(j)
+	cleanup := h.claimScriptLocked(j)
 	j.row.EndedAt = h.opts.Now().UnixMilli()
 	// EndedAt is milliseconds: jobs that end in one tick keep their order by
 	// this sequence (the job cap drops the longest-ended first).
@@ -974,19 +990,16 @@ func (h *Hosted) endLocked(j *hostedJob) {
 		close(j.done)
 	}
 	h.hudTouchLocked(j)
+	return cleanup
 }
 
 // rowLocked is j's row with its current output totals and, once ended, its
 // output preview. h.mu is held.
 func (h *Hosted) rowLocked(j *hostedJob) HostedJobRow {
+	j.outputMu.Lock()
+	defer j.outputMu.Unlock()
 	row := j.row
-	for _, s := range []Stream{StreamCombined, StreamStdout, StreamStderr} {
-		row.Written[s] = j.out.Written(s)
-		row.Tails[s] = nil
-		if row.Terminal() {
-			row.Tails[s] = j.out.Tail(s, HostedPreviewBytes).Data
-		}
-	}
+	row.Written, row.Tails = j.out.rowSnapshot(row.Terminal())
 	return row
 }
 

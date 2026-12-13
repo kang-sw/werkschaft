@@ -75,6 +75,7 @@ func (h *Hosted) residentBytesLocked(j *hostedJob) int64 {
 }
 
 func (h *Hosted) pruneBeforeAdmit() {
+	h.retryScripts()
 	h.mu.Lock()
 	if !h.started || h.closed {
 		h.mu.Unlock()
@@ -145,14 +146,6 @@ func (q *retentionOwners) Pop() any {
 func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 	var used int64
 	finished := 0
-	// Retry only terminal jobs that still own a failed unlink. This bounded
-	// pass also runs within budget, so cleanup does not depend on byHolder or
-	// another holder event. Jobs without spilled scripts perform no file I/O.
-	for _, j := range h.jobs {
-		if j.row.Terminal() && j.scriptPath != "" {
-			h.removeScriptLocked(j)
-		}
-	}
 	// Every admitted job uses h.rings. One lock captures a consistent accounting
 	// snapshot; the common within-budget path allocates no candidates or heap.
 	h.rings.mu.Lock()
@@ -178,7 +171,7 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 			owners[j.row.Owner] = owner
 		}
 		owner.share++
-		if j.scriptPath != "" || j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j) {
+		if j.scriptPath != "" || j.scriptCleaning || j.outputPending > 0 || j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j) {
 			continue
 		}
 		candidates = append(candidates, retentionCandidate{job: j, bytes: residentJobMetadataBytes(j) + residentOutputBytesLocked(j.out)})
