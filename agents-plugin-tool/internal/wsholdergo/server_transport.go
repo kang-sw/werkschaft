@@ -22,22 +22,24 @@ type outbound struct {
 	after func()
 }
 type serverConn struct {
-	s            *Service
-	conn         net.Conn
-	closed       bool // guarded by Service.mu
-	control      []outbound
-	controlBytes int
-	writingBytes int
-	subs         map[string]*subscription
-	inflight     map[uint64]bool
-	order        []string
-	turn         int
-	wake         chan struct{}
-	done         chan struct{}
-	stop         chan struct{}
-	closeOnce    sync.Once
-	workers      sync.WaitGroup
-	slots        chan struct{}
+	s              *Service
+	conn           net.Conn
+	closed         bool // guarded by Service.mu
+	control        []outbound
+	controlBytes   int
+	writingBytes   int
+	subs           map[string]*subscription
+	inflight       map[uint64]bool
+	order          []string
+	turn           int
+	wake           chan struct{}
+	done           chan struct{}
+	stop           chan struct{}
+	closeOnce      sync.Once
+	workers        sync.WaitGroup
+	slots          chan struct{}
+	inputQueues    map[string][]request // guarded by Service.mu; includes the active head
+	beforeDispatch func(request)        // test seam, installed before run
 }
 
 func newServerConn(s *Service, c net.Conn) *serverConn {
@@ -137,6 +139,11 @@ func (c *serverConn) send(id uint64, v any, err error, after func()) {
 		return
 	}
 	c.s.mu.Lock()
+	if c.closed {
+		c.s.mu.Unlock()
+		done()
+		return
+	}
 	c.enqueueOutboundLocked(outbound{data: b, after: done})
 	c.s.mu.Unlock()
 }
@@ -396,7 +403,7 @@ func (c *serverConn) run() {
 		c.inflight[req.RequestID] = true
 		c.s.mu.Unlock()
 		switch req.Op {
-		case "spawn", "stop", "shutdown":
+		case "spawn", "stop", "shutdown", "capture_note", "resize", "stdin", "signal":
 			select {
 			case c.slots <- struct{}{}:
 			default:
@@ -418,6 +425,10 @@ func (c *serverConn) run() {
 				}
 				c.s.mu.Unlock()
 			}
+			if req.Op == "stdin" || req.Op == "signal" {
+				c.queueInputRequest(req)
+				continue
+			}
 			c.workers.Add(1)
 			go func(req request) { defer c.workers.Done(); defer func() { <-c.slots }(); c.dispatch(req) }(req)
 		default:
@@ -425,7 +436,61 @@ func (c *serverConn) run() {
 		}
 	}
 }
+
+// queueInputRequest is called only by the reader, after reserving a slot.
+// Keep the active head in the FIFO so admission cannot start a second drain.
+// Both queue entries and drain goroutines are bounded by PendingCalls.
+func (c *serverConn) queueInputRequest(r request) {
+	c.s.mu.Lock()
+	if c.inputQueues == nil {
+		c.inputQueues = make(map[string][]request)
+	}
+	start := len(c.inputQueues[r.ChildID]) == 0
+	c.inputQueues[r.ChildID] = append(c.inputQueues[r.ChildID], r)
+	c.s.mu.Unlock()
+	if start {
+		c.workers.Add(1)
+		go c.drainInputRequests(r.ChildID)
+	}
+}
+
+func (c *serverConn) drainInputRequests(id string) {
+	defer c.workers.Done()
+	for {
+		c.s.mu.Lock()
+		queue := c.inputQueues[id]
+		if c.closed {
+			// These requests never reached dispatch and have no after callbacks.
+			for _, r := range queue {
+				delete(c.inflight, r.RequestID)
+				<-c.slots
+			}
+			delete(c.inputQueues, id)
+			c.s.mu.Unlock()
+			return
+		}
+		r := queue[0]
+		c.s.mu.Unlock()
+		c.dispatch(r)
+		<-c.slots
+		c.s.mu.Lock()
+		queue = c.inputQueues[id]
+		queue[0] = request{}
+		queue = queue[1:]
+		if len(queue) == 0 {
+			delete(c.inputQueues, id)
+			c.s.mu.Unlock()
+			return
+		}
+		c.inputQueues[id] = queue
+		c.s.mu.Unlock()
+	}
+}
+
 func (c *serverConn) dispatch(r request) {
+	if c.beforeDispatch != nil {
+		c.beforeDispatch(r)
+	}
 	s := c.s
 	switch r.Op {
 	case "reserve":
