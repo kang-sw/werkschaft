@@ -430,16 +430,6 @@
           "branch": "impl/develop/claw-gamma-karma"
         }
       }
-    },
-    "261213-feat-review-sweep-two-gate-auto-fix": {
-      "registered_at": "2026-12-13T03:46:37Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-13T04:59:59Z"
-      }
     }
   }
 }
