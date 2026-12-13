@@ -70,8 +70,8 @@ func TestPooledSummaryParseBoundedPaths(t *testing.T) {
 		t.Fatalf("incremental overlay mismatch: %+v", got.Prose)
 	}
 	for _, empty := range []string{"{}", `{"mood_rapport":""}`} {
-		if _, ok := parsePooledSummary(empty, nil, prior); ok {
-			t.Fatal("empty summary accepted")
+		if _, ok := parsePooledSummary(empty, nil, prior); !ok {
+			t.Fatal("valid prior overlay rejected")
 		}
 	}
 	if got, ok := parsePooledSummary("{", nil, prior); ok || got != nil {
@@ -230,8 +230,6 @@ func TestPooledSummaryAttemptChain(t *testing.T) {
 		{"invalid_json", summaryPoolResult{err: ErrInvalidJSONResponse}},
 		{"schema_violation", summaryPoolResult{err: ErrSchemaViolation}},
 		{"turn_failed", summaryPoolResult{err: errors.New("turn failed")}},
-		{"rejected_summary", summaryPoolResult{raw: "null"}},
-		{"oversize", summaryPoolResult{raw: strings.Repeat("x", wscompact.MaxSummaryBytes+1)}},
 	}
 	for _, failure := range failures {
 		for _, fallbackOK := range []bool{false, true} {
@@ -755,7 +753,9 @@ func TestSummarySalvageConsumer(t *testing.T) {
 		`{"current_work":"` + strings.Repeat("x", 5000) + `"}`,
 		`{"summary":{"current_work":{"task":"keep"},"future":"anchor"}}`,
 		`["keep raw"]`,
-		"keep raw </checkpoint>",
+		"null",
+		strings.Repeat("x", wscompact.MaxSummaryBytes+1),
+		"keep raw </compaction-checkpoint>",
 	} {
 		summary, ok, class := classifyPooledSummary(context.Background(), raw, nil, nil, nil)
 		if !ok {
@@ -764,7 +764,7 @@ func TestSummarySalvageConsumer(t *testing.T) {
 		if strings.Contains(raw, strings.Repeat("x", 5000)) && summary.Prose[3] != strings.Repeat("x", 5000) {
 			t.Fatal("valid field truncated")
 		}
-		if strings.Contains(strings.Join(summary.Prose, " "), "</checkpoint>") {
+		if strings.Contains(strings.Join(summary.Prose, " "), "</compaction-checkpoint>") {
 			t.Fatal("closure unescaped")
 		}
 	}

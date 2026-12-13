@@ -264,7 +264,7 @@ func (c *conv) summaryPrompt(in externalRotationInput, retainPercent int) string
 
 func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool) {
 	normalized, _, usable := normalizePooledSummary(raw)
-	if !usable {
+	if !usable && (prior == nil || normalized == nil) {
 		return nil, false
 	}
 	draft, _, err := wscompact.ParseLeadSummaryDraft(normalized)
@@ -382,7 +382,8 @@ func normalizePooledSummary(raw string) (json.RawMessage, string, bool) {
 		}
 	}
 	if !usable {
-		return nil, "unusable", false
+		encoded, _ := json.Marshal(fields)
+		return encoded, "", false
 	}
 	encoded, _ := json.Marshal(fields)
 	if len(encoded) > wscompact.MaxSummaryBytes {
