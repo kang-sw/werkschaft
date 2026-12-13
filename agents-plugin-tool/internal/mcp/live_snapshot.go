@@ -75,14 +75,16 @@ const liveAdmissionWriteHorizon = 23 * time.Hour
 // window coalesce into one write, and an earlier pending write is never
 // pushed back. Timer goroutines read the seams, so they sit behind a lock.
 type liveSeams struct {
-	admit          func(context.Context, string, string, ...sessionHotOptions) error
-	debounceUrgent time.Duration
-	debounce       time.Duration
-	debounceAgent  time.Duration
-	heartbeat      time.Duration
-	writeSnapshot  func(path string, data []byte) error
-	appendRing     func(dir string, entries []wslive.RingEntry) error
-	readRepo       func(root string) wslive.Repo
+	beforeIntakeRing func()
+	beforeMailRing   func()
+	admit            func(context.Context, string, string, ...sessionHotOptions) error
+	debounceUrgent   time.Duration
+	debounce         time.Duration
+	debounceAgent    time.Duration
+	heartbeat        time.Duration
+	writeSnapshot    func(path string, data []byte) error
+	appendRing       func(dir string, entries []wslive.RingEntry) error
+	readRepo         func(root string) wslive.Repo
 	// now is the clock of the snapshots' updatedAt and the hosted flush
 	// clock.
 	now func() time.Time
@@ -196,8 +198,7 @@ type liveSession struct {
 	rowAdmission *atomic.Bool
 	admittedAt   time.Time
 	refused      bool
-	// admissionFence is the registration mutex; take it before registration/slot locks.
-	admissionFence *sync.Mutex
+	writeGate    atomic.Pointer[liveAdmissionGate]
 	// The hosted flush clock: dirty reports a change since the last file
 	// write, flushNow a turn end since it, and lastFlush is its time.
 	dirty, flushNow bool
@@ -268,6 +269,7 @@ func (h *liveHub) session(key, dir, root string, nudge func(), active func() boo
 		outputRates: wslive.NewOutputRateLog(dir),
 		observedLog: wslive.NewObservedLog(dir),
 	}
+	ls.publishAdmissionLocked()
 	if h.host != nil && !h.closed {
 		if slot, ok := h.host.OpenHostedSlot(dir); ok {
 			ls.slot = slot
@@ -332,6 +334,7 @@ func (ls *liveSession) halt() bool {
 	defer ls.mu.Unlock()
 	was := !ls.stopped
 	ls.stopped = true
+	ls.publishAdmissionLocked()
 	ls.due = time.Time{}
 	if ls.timer != nil && ls.timer.Stop() {
 		if done, ok := ls.effects[ls.timerEffect]; ok {
@@ -381,8 +384,8 @@ func (ls *liveSession) finish() {
 	ls.repoMu.Unlock()
 	ls.writeMu.Lock()
 	err := ls.withSlotOwner(func() error {
-		// Admission was checked while the generation was running. Halt and capture
-		// its final state under that same fence, before any other writer can enter.
+		// Admission was checked while running under writeMu and ownership.
+		// Halt and capture the final state before another snapshot writer enters.
 		if !ls.halt() {
 			return nil
 		}
@@ -648,6 +651,9 @@ func (s *Server) handleDashboardIntake(id json.RawMessage, args map[string]any) 
 		ls.dirty = true
 		ls.scheduleLocked(delay)
 	}
+	if hook := currentLiveSeams().beforeIntakeRing; hook != nil {
+		hook()
+	}
 	ls.ringMu.Lock()
 	ls.mu.Unlock()
 	if release != nil {
@@ -705,20 +711,18 @@ func (s *Server) attachLiveSession(key, dir string, entry sessionEntry) (*liveSe
 		if proof == nil {
 			if err := s.admitLiveSession(dir, key); err != nil {
 				if old != nil && old.dir == dir {
-					s.dashboard.mu.Lock()
 					old.mu.Lock()
 					if !old.stopped {
 						old.refused = true
+						old.publishAdmissionLocked()
 					}
 					old.mu.Unlock()
-					s.dashboard.mu.Unlock()
 				}
 				return nil, false, err
 			}
 		}
 	}
-	// Retire replaced state before taking registration ownership: stop takes
-	// the registration admission mutex, whose order precedes the row lock.
+	// Retire replaced state before taking registration ownership.
 	if old != nil && old.dir != dir && !old.isStopped() {
 		old.stop()
 	}
@@ -740,7 +744,6 @@ func (s *Server) attachLiveSession(key, dir string, entry sessionEntry) (*liveSe
 	}
 	ls, created := s.live.session(key, dir, entry.root, func() { s.dashboardNudge(key) }, func() bool { return s.liveSessionActive(key, dir) }, s.debugEvent)
 	if created {
-		ls.admissionFence = &s.dashboard.mu
 		if s.summaryCapable(ls) {
 			ls.owner = func() (func(), error) { return s.lockSummaryOwner(ls) }
 			ls.publish = func(snap wslive.Snapshot) { s.publishSummaryOwned(ls, snap) }
@@ -752,13 +755,12 @@ func (s *Server) attachLiveSession(key, dir string, entry sessionEntry) (*liveSe
 		releaseRow()
 	}
 	if renew {
-		s.dashboard.mu.Lock()
 		ls.mu.Lock()
 		if !ls.stopped {
 			ls.admitted, ls.refused, ls.admittedAt, ls.rowAdmission = true, false, currentLiveSeams().now(), proof
+			ls.publishAdmissionLocked()
 		}
 		ls.mu.Unlock()
-		s.dashboard.mu.Unlock()
 	}
 	return ls, created, nil
 }
@@ -769,22 +771,38 @@ func (ls *liveSession) hasAdmission() bool {
 	return ls.admitted && (ls.rowAdmission == nil || ls.rowAdmission.Load())
 }
 
-// canWriteAdmission reads only RAM; lockAdmission holds the registration fence
-// through the eventual disk effect so a racing refusal cannot pass this check.
+// canWriteAdmission reads only RAM immediately before a disk effect. The 23h
+// horizon leaves a 1h margin against the daemon stamp; refusal and writes need
+// not be atomic with each other.
+type liveAdmissionGate struct {
+	admitted, stopped, refused bool
+	admittedAt                 time.Time
+	row                        *atomic.Bool
+}
+
+// publishAdmissionLocked publishes an immutable RAM view while ls.mu is held.
+// Disk writers may hold ringMu, so they must never take ls.mu to read the gate.
+func (ls *liveSession) publishAdmissionLocked() {
+	ls.writeGate.Store(&liveAdmissionGate{ls.admitted, ls.stopped, ls.refused, ls.admittedAt, ls.rowAdmission})
+}
+
+// hasRunningAdmission is the lock-free preflight used while ringMu is held.
+func (ls *liveSession) hasRunningAdmission() bool {
+	gate := ls.writeGate.Load()
+	return gate != nil && gate.admitted && !gate.stopped && (gate.row == nil || gate.row.Load())
+}
+
+// canWriteAdmission reads the published gate without taking ls.mu under ringMu.
 func (ls *liveSession) canWriteAdmission() bool {
-	ls.mu.Lock()
-	defer ls.mu.Unlock()
-	return ls.admitted && !ls.stopped && !ls.refused &&
-		(ls.rowAdmission == nil || ls.rowAdmission.Load() || currentLiveSeams().now().Sub(ls.admittedAt) < liveAdmissionWriteHorizon)
+	gate := ls.writeGate.Load()
+	return gate != nil && gate.admitted && !gate.stopped && !gate.refused &&
+		(gate.row == nil || gate.row.Load() || currentLiveSeams().now().Sub(gate.admittedAt) < liveAdmissionWriteHorizon)
 }
 
 func (ls *liveSession) revokeAdmission() {
-	if ls.admissionFence != nil {
-		ls.admissionFence.Lock()
-		defer ls.admissionFence.Unlock()
-	}
 	ls.mu.Lock()
 	ls.admitted = false
+	ls.publishAdmissionLocked()
 	if ls.rowAdmission != nil {
 		ls.rowAdmission.Store(false)
 	}
@@ -1065,13 +1083,25 @@ func (s *Server) appendLiveRing(sessionKey, dir string, slot wsdashboard.HostedS
 	// Such one-shot writes need admission too, but cannot retain a proof
 	// without an owning live attachment to revoke it.
 	attached := s.live.existing(sessionKey)
-	if attached == nil || attached.dir != dir || attached.isStopped() || !attached.hasAdmission() {
+	if attached == nil || attached.dir != dir || !attached.hasRunningAdmission() {
 		if err := s.admitLiveSession(dir, sessionKey); err != nil {
 			s.debugEvent("dashboard.ring_admission_error", map[string]any{"error": err.Error()})
 			return false
 		}
+		// A retired attachment does not own a newly admitted standalone write.
+		if attached != nil {
+			gate := attached.writeGate.Load()
+			if gate == nil || gate.stopped || !gate.admitted {
+				attached = nil
+			}
+		}
 	}
-	write := func() error { return currentLiveSeams().appendRing(wslive.RingDir(dir), entries) }
+	write := func() error {
+		if attached != nil && attached.dir == dir && !attached.canWriteAdmission() {
+			return errLiveAdmissionRetired
+		}
+		return currentLiveSeams().appendRing(wslive.RingDir(dir), entries)
+	}
 	var err error
 	if owner, ok := slot.(wsdashboard.LiveSlotOwner); ok {
 		o := s.intakeOrder()
@@ -1139,6 +1169,9 @@ func (s *Server) recordLiveMail(sessionKey string, entries []mailboxHistoryEntry
 		ls.ringMu.Lock()
 		ls.mu.Unlock()
 		defer ls.ringMu.Unlock()
+		if hook := currentLiveSeams().beforeMailRing; hook != nil {
+			hook()
+		}
 	}
 	s.appendLiveRing(sessionKey, dir, slot, append(ring, mailRingLines(sessionKey, entries, keys)...))
 }

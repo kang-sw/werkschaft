@@ -11,30 +11,13 @@ import (
 
 var errLiveAdmissionRetired = errors.New("live attachment admission retired")
 
-// lockAdmission serializes disk effects with registration and local revocation.
-func (ls *liveSession) lockAdmission() (func(), error) {
-	if ls.admissionFence != nil {
-		ls.admissionFence.Lock()
-	}
-	release := func() {
-		if ls.admissionFence != nil {
-			ls.admissionFence.Unlock()
-		}
-	}
-	if !ls.canWriteAdmission() {
-		release()
-		return nil, errLiveAdmissionRetired
-	}
-	return release, nil
-}
-
 func (s *Server) terminalRowOwned(dir, replyID string) bool {
 	row, err := wsdashboard.ReadRegistration(dir, replyID)
 	return err == nil && !row.Hosted && !row.Agent && row.EndedAt == "" && row.HarnessPID == s.harnessPID() && row.MCPOwnerPID == s.ownerPID
 }
 
 // EndedAt retires registration renewal, not the already admitted generation.
-// The RAM admission horizon is checked before reading this ownership evidence.
+// Disk writers check the RAM admission horizon after acquiring ownership.
 func (s *Server) terminalRowGenerationOwned(dir, replyID string) bool {
 	row, err := wsdashboard.ReadRegistration(dir, replyID)
 	return err == nil && !row.Hosted && !row.Agent && row.HarnessPID == s.harnessPID() && row.MCPOwnerPID == s.ownerPID
@@ -49,16 +32,9 @@ func (s *Server) summaryCapable(ls *liveSession) bool {
 // lockSummaryOwner fences both the actual daemon slot generation and the
 // terminal/hosted registration handoff, under the same lock takeover uses.
 func (s *Server) lockSummaryOwner(ls *liveSession) (func(), error) {
-	releaseAdmission, err := ls.lockAdmission()
-	if err != nil {
-		return nil, err
+	if !ls.canWriteAdmission() {
+		return nil, errLiveAdmissionRetired
 	}
-	success := false
-	defer func() {
-		if !success {
-			releaseAdmission()
-		}
-	}()
 	owner, ok := ls.slot.(wsdashboard.LiveSlotOwner)
 	if !ok {
 		return nil, fmt.Errorf("reasoning summary receiver has no daemon ownership")
@@ -77,58 +53,57 @@ func (s *Server) lockSummaryOwner(ls *liveSession) (func(), error) {
 		unlock()
 		return nil, fmt.Errorf("reasoning summary connection generation retired")
 	}
-	success = true
-	return func() { release(); unlock(); releaseAdmission() }, nil
+	return func() { release(); unlock() }, nil
 }
 
 func (s *Server) publishSummaryOwned(ls *liveSession, snap wslive.Snapshot) {
-	releaseAdmission, err := ls.lockAdmission()
-	if err != nil {
+	if !ls.canWriteAdmission() {
 		return
 	}
-	retired := false
-	defer func() {
-		releaseAdmission()
-		if retired {
-			ls.stop()
-		}
-	}()
 	dir := filepath.Dir(filepath.Dir(ls.dir))
 	unlock, err := wsdashboard.LockRegistration(dir, ls.replyID)
 	if err != nil {
 		return
 	}
 	if !s.terminalRowGenerationOwned(dir, ls.replyID) {
-		retired = true
 		unlock()
+		ls.stop()
 		return
 	}
 	// Publish checks its actual slot generation itself; keep the registration
 	// lock through that check, without recursively taking the slot mutex.
-	ls.slot.Publish(snap)
+	if ls.canWriteAdmission() {
+		ls.slot.Publish(snap)
+	}
 	unlock()
 }
 
 func (ls *liveSession) withSlotOwner(write func() error) error {
+	// The preflight keeps fenced autonomous recovery free of row reads.
+	// Recheck after ownership, immediately before the effect.
+	if !ls.canWriteAdmission() {
+		return errLiveAdmissionRetired
+	}
 	if ls.owner != nil {
 		release, err := ls.owner()
 		if err != nil {
 			return err
 		}
 		defer release()
+		if !ls.canWriteAdmission() {
+			return errLiveAdmissionRetired
+		}
 		return write()
 	}
-	releaseAdmission, err := ls.lockAdmission()
-	if err != nil {
-		return err
-	}
-	defer releaseAdmission()
 	if owner, ok := ls.slot.(wsdashboard.LiveSlotOwner); ok {
 		release, owned := owner.LockOwner()
 		if !owned {
 			return fmt.Errorf("live connection generation retired")
 		}
 		defer release()
+	}
+	if !ls.canWriteAdmission() {
+		return errLiveAdmissionRetired
 	}
 	return write()
 }

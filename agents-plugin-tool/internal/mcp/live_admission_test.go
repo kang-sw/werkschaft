@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -379,8 +380,9 @@ func TestLiveAdmissionRenewalPreservesRunningState(t *testing.T) {
 	}
 }
 
-// The repo seam runs after fire captures reducer progress and before disk ownership.
-func TestLiveAdmissionRefusedDuringFire(t *testing.T) {
+// The repo seam sets refusal before the write-point check; refusal need not
+// serialize atomically with a write that already passed that check.
+func TestLiveAdmissionRefusedBeforeWriteCheck(t *testing.T) {
 	f := newLiveFixture(t, true)
 	fastLive(t, time.Hour)
 	f.server.dashboardTouch(f.keyA, f.root, false)
@@ -407,7 +409,7 @@ func TestLiveAdmissionRefusedDuringFire(t *testing.T) {
 	defer setLiveSeams(func(s *liveSeams) { *s = previous })
 	ls.fire()
 	if writes.Load() != 0 {
-		t.Fatal("fire wrote after concurrent refusal")
+		t.Fatal("fire wrote despite refusal before its write check")
 	}
 }
 
@@ -577,5 +579,46 @@ func TestLiveAdmissionStdioEOFCloseFinalSnapshot(t *testing.T) {
 	ls.fire()
 	if writes.Load() != 1 {
 		t.Fatal("stopped timer wrote after close")
+	}
+}
+
+// Mail holds ringMu before intake holds row/slot ownership and ls.mu. Intake
+// then waits for ringMu while mail attempts ownership. Only the base bounded
+// registration wait may break this cycle: neither dashboard.mu nor a write-gate
+// read of ls.mu may permanently block mail while it holds ringMu.
+func TestLiveAdmissionIntakeMailOwnershipLockOrder(t *testing.T) {
+	f, _ := newSummaryIntakeFixture(t)
+	fastLive(t, time.Hour)
+	summaryIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_start"})
+	mailEntered, intakeOwned := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(intakeOwned) }) }
+	defer release()
+	old := setLiveSeams(func(s *liveSeams) {
+		s.beforeMailRing = func() { close(mailEntered); <-intakeOwned }
+		s.beforeIntakeRing = release
+	})
+	defer setLiveSeams(func(s *liveSeams) { *s = old })
+	mailDone := make(chan struct{})
+	go func() {
+		f.server.recordLiveMail(f.keyA, []mailboxHistoryEntry{{Body: "hello"}}, nil)
+		close(mailDone)
+	}()
+	wstestutil.WaitSignal(t, "mail owns ring lock", mailEntered)
+	intakeDone := make(chan struct{})
+	go func() {
+		summaryIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_end"})
+		close(intakeDone)
+	}()
+	wstestutil.WaitSignal(t, "intake owns row and reducer locks", intakeOwned)
+	// Permit the registration lock's two-second timeout and CI scheduling slack.
+	deadline := time.NewTimer(time.Until(wstestutil.Deadline(t, 15*time.Second)))
+	defer deadline.Stop()
+	for _, done := range []chan struct{}{mailDone, intakeDone} {
+		select {
+		case <-done:
+		case <-deadline.C:
+			t.Fatal("intake/mail ownership deadlock")
+		}
 	}
 }

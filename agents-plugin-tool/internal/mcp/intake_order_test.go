@@ -127,6 +127,7 @@ func TestSummaryQuiescenceWaitsForRunningSnapshotCallback(t *testing.T) {
 	t.Cleanup(func() { setLiveSeams(func(s *liveSeams) { *s = old }) })
 	ls := &liveSession{admitted: true, state: wslive.NewState("key"), dir: t.TempDir(), active: func() bool { return true }, nudge: func() {}, debug: func(string, map[string]any) {}}
 	ls.mu.Lock()
+	ls.publishAdmissionLocked()
 	ls.scheduleLocked(time.Millisecond)
 	ls.mu.Unlock()
 	wstestutil.WaitSignal(t, "snapshot callback entered", entered)
