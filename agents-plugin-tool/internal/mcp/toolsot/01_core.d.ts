@@ -30,7 +30,7 @@ declare namespace ws {
    * @additionalProperties false
    */
   function do_(args: {
-    /** Plain ES6+ JS script calling ws.* tools (top-level return and await supported; no TS type annotations). */
+    /** Plain ES6+ JS script calling synchronous ws.* tools (return plain values or throw; use try/catch, not .catch(); top-level return and await supported; no TS type annotations). */
     code: string;
     /** Call-scoped raw text read through ws.blob(key); never persisted. */
     blobs?: Record<string, string>;
