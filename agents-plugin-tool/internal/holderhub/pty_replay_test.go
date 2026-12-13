@@ -241,7 +241,7 @@ func TestPTYReplayEmptyExitAndCloseUnblock(t *testing.T) {
 		if count != 1 {
 			t.Fatalf("replay returned without retained exit: %d", count)
 		}
-		st, err := g.client.Status(context.Background(), e.raw)
+		st, err := g.clients[harnessRole].Status(context.Background(), e.raw)
 		if err != nil || st.Acked || exits.Load() != 0 {
 			t.Fatalf("PTY replay consumed exit: %+v %v", st, err)
 		}
@@ -274,7 +274,7 @@ func TestPTYReplayEmptyExitAndCloseUnblock(t *testing.T) {
 			if how == "close" {
 				go func() { h.Close(); close(closed) }()
 			} else {
-				g.client.Close()
+				g.clients[harnessRole].Close()
 				close(closed)
 			}
 			var err error
@@ -329,7 +329,7 @@ func TestPTYReplayGapAndExitReturnBarrier(t *testing.T) {
 		resync := e.resyncPending
 		needsReattach := e.needsReattach
 		exitSeen := e.exitSeen
-		client := g.client
+		client := g.clients[harnessRole]
 		h.mu.Unlock()
 		var clientErr error
 		if client != nil {
@@ -364,7 +364,7 @@ func TestPTYReplayGapAndExitReturnBarrier(t *testing.T) {
 	if !gap || !exit {
 		t.Fatalf("missing gap/exit at return: gap=%v exit=%v", gap, exit)
 	}
-	st, err := g.client.Status(context.Background(), e.raw)
+	st, err := g.clients[harnessRole].Status(context.Background(), e.raw)
 	if err != nil || st.Acked {
 		t.Fatalf("gap replay acked: %+v %v", st, err)
 	}

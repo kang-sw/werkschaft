@@ -141,8 +141,11 @@ func TestExpiredApprovalReservationKeepsExternalIdentity(t *testing.T) {
 	}
 }
 func TestAmbiguousSpawnDoesNotAllocateReplacement(t *testing.T) {
-	h, _, client, g, _, _ := fixture(t, nil)
+	h, _, _, g, _, _ := fixture(t, nil)
 	id := reserve(t, h, g, "exec")
+	h.mu.Lock()
+	client := h.entries[id].clientLocked()
+	h.mu.Unlock()
 	client.Close()
 	_, err := h.Spawn(id, wsholder.SpawnSpec{Argv: []string{"fixture"}, Mode: "pipe", Env: map[string]string{}})
 	var protocol *core.Error

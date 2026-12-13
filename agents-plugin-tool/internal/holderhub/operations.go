@@ -23,7 +23,7 @@ func (h *Hub) target(id string) (*entry, *core.Client, uint64, error) {
 		}
 		return nil, nil, 0, wsholder.ErrUnknownHolder
 	}
-	c := e.generation.client
+	c := e.clientLocked()
 	if c == nil || c.Err() != nil {
 		return nil, nil, 0, wsholder.ErrDetached
 	}
@@ -41,7 +41,7 @@ func (h *Hub) stopTarget(id string) (*entry, *core.Client, uint64, error) {
 		}
 		return nil, nil, 0, wsholder.ErrUnknownHolder
 	}
-	c := e.generation.client
+	c := e.clientLocked()
 	if c == nil || c.Err() != nil {
 		return nil, nil, 0, wsholder.ErrDetached
 	}
@@ -56,7 +56,7 @@ func (h *Hub) stopError(id string, e *entry, c *core.Client, err error) error {
 		(protocol.Code == "not_found" || protocol.Code == "result_expired") {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.incomplete || e.generation.client != c || c.Err() != nil || (h.entries[id] != nil && h.entries[id] != e) {
+		if h.incomplete || e.clientLocked() != c || c.Err() != nil || (h.entries[id] != nil && h.entries[id] != e) {
 			return wsholder.ErrUnknownHolderIncomplete
 		}
 		h.retireEntryLocked(e)
@@ -79,7 +79,7 @@ func (h *Hub) withEpoch(e *entry, c *core.Client, epoch uint64, op func(uint64) 
 	e.transportMu.Lock()
 	h.mu.Lock()
 	current := e.status.AttachmentEpoch
-	ours := e.generation.client == c && e.attachedClient == c
+	ours := e.clientLocked() == c && e.attachedClient == c
 	h.mu.Unlock()
 	e.transportMu.Unlock()
 	if !ours || current <= epoch {
@@ -182,7 +182,7 @@ func (h *Hub) replayCore(id string, from uint64) error {
 	e.transportMu.Lock()
 	defer e.transportMu.Unlock()
 	h.mu.Lock()
-	if e.generation.client != c || c.Err() != nil {
+	if e.clientLocked() != c || c.Err() != nil {
 		h.mu.Unlock()
 		return wsholder.ErrDetached
 	}
@@ -214,7 +214,7 @@ func (h *Hub) replayCore(id string, from uint64) error {
 			return err
 		}
 		h.mu.Lock()
-		if e.generation.client == c {
+		if e.clientLocked() == c {
 			e.updateStatusLocked(f.Status)
 			e.attachedClient = c
 			e.attachedNext = f.NextSeq
@@ -234,7 +234,7 @@ func (h *Hub) replayCore(id string, from uint64) error {
 		return err
 	}
 	h.mu.Lock()
-	if e.generation.client == c {
+	if e.clientLocked() == c {
 		if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
 			e.replay = &replayBarrier{from: from, reset: true}
 		} else {
@@ -334,7 +334,7 @@ func (h *Hub) infoLocked(id string, e *entry) wsholder.Info {
 	if st.State == "exited" {
 		pid = 0
 	}
-	attached := e.generation.client != nil && e.generation.client.Err() == nil && st.AttachmentEpoch != 0 && !e.needsReattach
+	attached := e.clientLocked() != nil && e.clientLocked().Err() == nil && st.AttachmentEpoch != 0 && !e.needsReattach
 	return wsholder.Info{ID: id, PID: pid, Attached: attached, Protocol: 1, StartedAt: started.UnixMilli(), RestartSafe: e.generation.record.IsRestartSafe(), Session: st.Session, Child: &child}
 }
 func (h *Hub) Snapshot() wsholder.Listing { return h.list(false) }
@@ -349,6 +349,10 @@ func (h *Hub) list(retryExits bool) wsholder.Listing {
 			continue
 		}
 		result.Holders = append(result.Holders, h.infoLocked(id, e))
+		// Slot failures leave unaffected entries attached, but the census is not
+		// complete until every retained child can be reached again.
+		c := e.clientLocked()
+		result.Incomplete = result.Incomplete || e.needsReattach || c == nil || c.Err() != nil
 		if retryExits && e.generation.record.Kind != "pty" && e.exitSeen && e.persistErr != nil {
 			retry = append(retry, e)
 		}
@@ -367,11 +371,12 @@ func (h *Hub) list(retryExits bool) wsholder.Listing {
 	return result
 }
 func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
+	h.lifecycleMu.Lock()
+	defer h.lifecycleMu.Unlock()
 	h.mu.Lock()
 	h.stopping = true
+	h.waitAdmissionsLocked()
 	h.mu.Unlock()
-	h.opMu.Lock()
-	defer h.opMu.Unlock()
 	result, releaseLegacy := h.opts.Legacy.StopAllFenced()
 	release := func() { releaseLegacy(); h.mu.Lock(); h.stopping = false; h.mu.Unlock() }
 	h.Scan()
@@ -413,7 +418,7 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 	}
 	for id, g := range gens {
 		h.mu.Lock()
-		err, c := g.err, g.client
+		err, c := g.err, g.liveClientLocked()
 		h.mu.Unlock()
 		if err != nil || c == nil {
 			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: wsholder.Info{ID: id, PID: g.record.PID}, Error: "Go holder inventory is unavailable"})
@@ -426,7 +431,7 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 	// must leave the entire collection accepting after fence release.
 	for id, g := range gens {
 		h.mu.Lock()
-		c := g.client
+		c := g.liveClientLocked()
 		h.mu.Unlock()
 		ctx, cancel := h.callContext()
 		err := finalInventory(ctx, c)
@@ -440,8 +445,12 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 	}
 	for id, g := range gens {
 		h.mu.Lock()
-		c := g.client
+		c := g.liveClientLocked()
 		h.mu.Unlock()
+		if c == nil {
+			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: wsholder.Info{ID: id, PID: g.record.PID}, Error: "Go holder connection is unavailable"})
+			continue
+		}
 		ctx, cancel := h.callContext()
 		stopped, err := c.Shutdown(ctx, core.ShutdownOptions{})
 		cancel()
@@ -462,8 +471,10 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 // races remote socket teardown (EOF in finalInventory or a spurious reconnect).
 func (h *Hub) retireGeneration(id string, g *generation, c *core.Client) {
 	h.mu.Lock()
-	if h.generations[id] == g && g.client == c {
-		g.client = nil
+	var clients [roleCount]*core.Client
+	if h.generations[id] == g && (g.clients[harnessRole] == c || g.clients[execRole] == c) {
+		clients = g.clients
+		g.clients = [roleCount]*core.Client{}
 		delete(h.generations, id)
 		for _, e := range h.entries {
 			if e.generation == g {
@@ -472,12 +483,17 @@ func (h *Hub) retireGeneration(id string, g *generation, c *core.Client) {
 		}
 	}
 	h.mu.Unlock()
-	if c != nil {
-		_ = c.Close()
+	for _, slot := range clients {
+		if slot != nil {
+			_ = slot.Close()
+		}
 	}
 }
 
 func finalInventory(ctx context.Context, c *core.Client) error {
+	if c == nil {
+		return wsholder.ErrDetached
+	}
 	for after := ""; ; {
 		inv, err := c.List(ctx, core.ListOptions{After: after})
 		if err != nil {
@@ -659,13 +675,11 @@ func (h *Hub) retirementWorker() {
 	}
 }
 
-// retireOtherHashes shares admissions/full quit's opMu -> scanMu -> mu order.
+// retireOtherHashes holds scanMu to prevent scans re-adopting a draining holder.
 // Production scans/admissions begin only under StartDaemon's dashboard lock;
 // the predecessor has closed its hub before releasing that lock. Other-hash
 // generations receive no new reservations from this daemon.
 func (h *Hub) retireOtherHashes() {
-	h.opMu.Lock()
-	defer h.opMu.Unlock()
 	h.scanMu.Lock()
 	defer h.scanMu.Unlock()
 	expected := map[string]string{}
@@ -684,7 +698,7 @@ func (h *Hub) retireOtherHashes() {
 	}
 	candidates := map[string]*generation{}
 	for id, g := range h.generations {
-		c := g.client
+		c := g.liveClientLocked()
 		if c == nil || g.err != nil || c.Err() != nil {
 			continue
 		}
@@ -697,10 +711,13 @@ func (h *Hub) retireOtherHashes() {
 	h.mu.Unlock()
 	for id, g := range candidates {
 		h.mu.Lock()
-		c := g.client
-		active := !h.closed && !h.stopping && h.generations[id] == g && c != nil && g.err == nil
+		c := g.liveClientLocked()
+		active := !h.closed && !h.stopping && !g.retiring && g.setupUsers == 0 && g.inflight == 0 && h.generations[id] == g && c != nil && g.err == nil
+		if active {
+			g.retiring = true
+		}
 		h.mu.Unlock()
-		if !active || c.Err() != nil {
+		if !active {
 			continue
 		}
 		ctx, cancel := h.callContext()
@@ -715,6 +732,10 @@ func (h *Hub) retireOtherHashes() {
 		cancel()
 		if err == nil {
 			h.retireGeneration(id, g, c)
+		} else {
+			h.mu.Lock()
+			g.retiring = false
+			h.mu.Unlock()
 		}
 	}
 }

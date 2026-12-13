@@ -23,6 +23,9 @@ type Service struct {
 	running         bool
 	listener        net.Listener
 	children        map[string]*child
+	outputVictims   childHeap
+	terminalVictims childHeap
+	exited          int
 	connections     map[*serverConn]bool
 	allocation      uint64
 	ordinal         uint64
@@ -74,7 +77,7 @@ func NewService(o Options) (*Service, error) {
 	if o.Starter == nil {
 		o.Starter = nativeStarter{}
 	}
-	return &Service{opts: o, endpoint: o.Endpoint, state: "accepting", children: make(map[string]*child), connections: make(map[*serverConn]bool), done: make(chan struct{})}, nil
+	return &Service{terminalVictims: childHeap{terminal: true}, opts: o, endpoint: o.Endpoint, state: "accepting", children: make(map[string]*child), connections: make(map[*serverConn]bool), done: make(chan struct{})}, nil
 }
 func (s *Service) Done() <-chan struct{} { return s.done }
 func (s *Service) State() string         { s.mu.Lock(); defer s.mu.Unlock(); return s.state }
@@ -235,9 +238,9 @@ func (s *Service) onTimer(gen uint64) {
 	}
 	now := s.opts.Clock.Now()
 	expired := false
-	for id, c := range s.children {
+	for _, c := range s.children {
 		if c.state == "reserved" && !now.Before(c.expires) {
-			delete(s.children, id)
+			s.removeChildLocked(c)
 			s.pending--
 			expired = true
 		}
@@ -451,6 +454,7 @@ func (s *Service) ack(id string) error {
 	}
 	if !c.acked {
 		c.acked = true
+		s.updateEvictionLocked(c)
 		s.unconsumed--
 		if s.unconsumed == 0 {
 			s.resetIdleLocked()
@@ -460,33 +464,18 @@ func (s *Service) ack(id string) error {
 	return nil
 }
 func (s *Service) evictTerminalLocked() {
-	count := 0
-	for _, c := range s.children {
-		if c.state == "exited" {
-			count++
-		}
-	}
-	for count > s.opts.Limits.TerminalEntries {
-		var victim *child
-		for _, c := range s.children {
-			if c.state != "exited" || holderKind(s.endpoint.Kind).isPTY() && !c.acked {
-				continue
-			}
-			if victim == nil || (c.acked && !victim.acked) || (c.acked == victim.acked && c.terminalAt < victim.terminalAt) {
-				victim = c
-			}
-		}
+	for s.exited > s.opts.Limits.TerminalEntries {
+		victim := s.terminalVictims.first()
 		if victim == nil {
 			break
 		}
 		s.detachLocked(victim, "result_expired")
-		delete(s.children, victim.id)
+		s.removeChildLocked(victim)
 		s.metadata -= victim.metadata
 		s.outputBytes -= victim.ring.bytes
 		if !victim.acked {
 			s.unconsumed--
 		}
-		count--
 	}
 }
 
@@ -525,9 +514,9 @@ func (s *Service) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResu
 	if s.timer != nil {
 		s.timer.Stop()
 	}
-	for id, c := range s.children {
+	for _, c := range s.children {
 		if c.state == "reserved" {
-			delete(s.children, id)
+			s.removeChildLocked(c)
 			s.pending--
 		}
 	}

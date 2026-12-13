@@ -45,7 +45,7 @@ func (h *Hosted) stop(j *hostedJob, cause stopCause) error {
 	// still own survivors, including after an earlier fence failed.
 	terminal := j.row.Terminal()
 	if terminal && j.scriptPath != "" {
-		h.removeScriptLocked(j)
+		defer h.finishScriptCleanup(h.claimScriptLocked(j))
 	}
 	if terminal && (j.row.LockDomain == "" || j.row.LockProfile != "") {
 		h.mu.Unlock()
@@ -77,7 +77,7 @@ func (h *Hosted) stop(j *hostedJob, cause stopCause) error {
 		if holder != "" {
 			j.holderPinned = true
 		}
-		h.endLocked(j)
+		defer h.finishScriptCleanup(h.endLocked(j))
 		row, rev := h.snapLocked(j)
 		h.mu.Unlock()
 		h.runningChanged()
@@ -189,7 +189,7 @@ func (h *Hosted) stopHolderOf(j *hostedJob) error {
 	}
 	// The holder is gone and its exit record did not arrive first.
 	j.row.State = stoppedStateLocked(j)
-	h.endLocked(j)
+	defer h.finishScriptCleanup(h.endLocked(j))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()

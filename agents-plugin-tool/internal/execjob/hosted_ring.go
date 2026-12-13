@@ -101,6 +101,8 @@ type OutputRings struct {
 	seq    uint64
 	last   *JobOutput // job of the globally newest record, for in-place merging
 	jobs   map[*JobOutput]struct{}
+
+	appendHook func() // Test seam; invoked under mu, nil in production.
 }
 
 func NewOutputRings(perJob, total int64) *OutputRings {
@@ -228,6 +230,9 @@ func (r *OutputRings) skipTo(j *JobOutput, s Stream, at int64) {
 
 // appendLocked is Append under r.mu for a live job.
 func (r *OutputRings) appendLocked(j *JobOutput, s Stream, data []byte) {
+	if r.appendHook != nil {
+		r.appendHook()
+	}
 	if limit := r.limit(); limit > 0 && int64(len(data)) > limit {
 		// The new bytes alone fill the bound: everything older goes, and the
 		// prefix that would be evicted at once is never copied.
@@ -432,6 +437,32 @@ func (j *JobOutput) compact() {
 		clear(j.recs[n:])
 		j.recs, j.head = j.recs[:n], 0
 	}
+}
+
+// rowSnapshot captures totals and bounded exit previews with one ring lock,
+// rather than taking that global lock separately for every total and tail.
+// Caller may hold Hosted.mu; do not call back into Hosted while rings.mu is held.
+func (j *JobOutput) rowSnapshot(terminal bool) (written [3]int64, tails [3][]byte) {
+	var starts, pres [3]int64
+	j.rings.mu.Lock()
+	written = j.written
+	if terminal {
+		for s := Stream(0); s < streamCount; s++ {
+			start := max(j.evicted[s], written[s]-HostedPreviewBytes)
+			pre := max(j.evicted[s], start-(utf8.UTFMax-1))
+			starts[s], pres[s] = start, pre
+			tails[s] = j.copyRange(s, pre, written[s])
+		}
+	}
+	j.rings.mu.Unlock()
+	if terminal {
+		for s := Stream(0); s < streamCount; s++ {
+			lead := int(starts[s] - pres[s])
+			skip := runeAlign(tails[s], lead, starts[s] > 0)
+			tails[s] = tails[s][lead+skip:]
+		}
+	}
+	return
 }
 
 func (j *JobOutput) Written(s Stream) int64 {
