@@ -149,7 +149,7 @@ func TestAgendaSizeNoteRequiresAgendaClear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, banned := range []string{agendaNotePrefix, "agenda.clear"} {
+	for _, banned := range []string{agendaNotePrefix, "agenda.clear", "workflow_state"} {
 		if strings.Contains(workerBundle, banned) {
 			t.Fatalf("worker restore names %q:\n%s", banned, workerBundle)
 		}

@@ -241,6 +241,9 @@ func TestRenderTodosSummaryAndFull(t *testing.T) {
 	if got := renderTodos(list, false); strings.Contains(got, "EXTRA") {
 		t.Fatalf("summary render included instruction tail:\n%s", got)
 	}
+	if got, want := renderTodosWith(list, false, true), strings.Replace(wantSummary, wantPreview, longInstruction, 1); got != want {
+		t.Fatalf("summary render with full instructions mismatch:\n got:\n%s\nwant:\n%s", got, want)
+	}
 	wantFull := strings.Join([]string{
 		"- [x] {a} A", "- [x] {b} B", "- [ ] {c} C", "      " + longInstruction, "- [~] {d} D", "- [x] {e} E", "- [>] {f} F", "- [x] {g} G",
 	}, "\n")

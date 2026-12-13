@@ -79,6 +79,7 @@ func stripModeGatedRegion(body string, keepContent bool) string {
 // threshold would fire on sessions with nothing stale. 8 KB leaves roughly
 // 5.7 KB (~1.5K tokens) for working blobs before the nudge fires; only the
 // session-state render carries the blobs themselves, agenda.set returns one line.
+// It is a nudge threshold only: no render omits or truncates agenda values.
 const agendaSizeNudgeThreshold = 8192
 
 // agendaTotalBytes sums the stored byte length of every agenda blob value.
@@ -220,53 +221,33 @@ func renderSessionStateWithAgenda(rec sessionRecord, opts sessionStateRender) st
 	// Todo summary.
 	if len(rec.Todos) > 0 {
 		sb.WriteString("\n### Todos\n")
-		sb.WriteString(renderTodos(rec.Todos, false))
+		sb.WriteString(renderTodosWith(rec.Todos, false, true))
 		sb.WriteString("\n")
 	}
 
 	return sb.String()
 }
 
-// renderRestoreAgenda budgets complete sections before framing-tag escaping.
-// The work target is reserved first, even when it alone exceeds the cap.
+// renderRestoreAgenda renders every agenda value in full, in compact JSON and
+// sorted key order; the restore is the reader's only copy after a context
+// reset, so nothing is omitted. Framing-tag escaping is applied by the caller.
 // sizeNote selects the agenda size note (see sessionStateRender).
 func renderRestoreAgenda(agenda map[string]json.RawMessage, sizeNote bool) string {
 	keys := make([]string, 0, len(agenda))
-	sections := make(map[string]string, len(agenda))
-	for key, blob := range agenda {
+	for key := range agenda {
 		keys = append(keys, key)
-		var compact bytes.Buffer
-		if err := json.Compact(&compact, blob); err != nil {
-			compact.Write(blob)
-		}
-		sections[key] = fmt.Sprintf("\n### agenda: %s\n```json\n%s\n```\n", key, compact.String())
 	}
 	sort.Strings(keys)
-	note := ""
-	if sizeNote {
-		note = agendaSizeNote(agenda)
-	}
-	used := len(sections["implement"])
-	if note != "" {
-		used += len(note) + 2
-	}
 	var sb strings.Builder
-	var omitted []string
 	for _, key := range keys {
-		section := sections[key]
-		if key != "implement" && used+len(section) > agendaSizeNudgeThreshold {
-			omitted = append(omitted, fmt.Sprintf("%s (%d bytes)", key, len(agenda[key])))
-			continue
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, agenda[key]); err != nil {
+			compact.Reset()
+			compact.Write(agenda[key])
 		}
-		if key != "implement" {
-			used += len(section)
-		}
-		sb.WriteString(section)
+		fmt.Fprintf(&sb, "\n### agenda: %s\n```json\n%s\n```\n", key, compact.String())
 	}
-	if len(omitted) > 0 {
-		fmt.Fprintf(&sb, "note: agenda section capped at %d bytes for this restore; omitted keys: %s. Read them in full with workflow_state.\n", agendaSizeNudgeThreshold, strings.Join(omitted, ", "))
-	}
-	if note != "" {
+	if note := agendaSizeNote(agenda); sizeNote && note != "" {
 		sb.WriteString("\n" + note + "\n")
 	}
 	return sb.String()

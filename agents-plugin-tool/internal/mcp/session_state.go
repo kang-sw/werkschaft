@@ -310,15 +310,24 @@ func todoReorder(list []todoItem, fromKey, toKey, refKey string, after bool) ([]
 // renderTodos formats the list. full=true shows every item in order; full=false
 // (summary) shows all active (pending/wip) items plus one adjacent context item
 // (done/defer) on each side of every contiguous active block, collapsing each
-// remaining run to a single "..." line.
+// remaining run to a single "..." line. Summary instructions are cut to a
+// preview; full instructions are uncut.
 func renderTodos(list []todoItem, full bool) string {
+	return renderTodosWith(list, full, full)
+}
+
+// renderTodosWith selects the item set (full or summary) and the instruction
+// form independently: session-state recovery renders keep the summary item set
+// but show every shown instruction uncut, because that is the reader's only
+// copy after a context reset.
+func renderTodosWith(list []todoItem, full, fullInstructions bool) string {
 	if len(list) == 0 {
 		return "(no todos)"
 	}
 	if full {
 		lines := make([]string, 0, len(list)*2)
 		for _, item := range list {
-			lines = append(lines, renderTodoLines(item, full)...)
+			lines = append(lines, renderTodoLines(item, fullInstructions)...)
 		}
 		return strings.Join(lines, "\n")
 	}
@@ -343,7 +352,7 @@ func renderTodos(list []todoItem, full bool) string {
 	collapsed := false
 	for i, item := range list {
 		if shown[i] {
-			lines = append(lines, renderTodoLines(item, full)...)
+			lines = append(lines, renderTodoLines(item, fullInstructions)...)
 			collapsed = false
 			continue
 		}
