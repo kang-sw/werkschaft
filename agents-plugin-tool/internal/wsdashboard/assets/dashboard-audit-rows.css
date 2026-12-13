@@ -3,6 +3,11 @@
   cursor: pointer;
 }
 
+.au-hid:focus:not(:focus-visible),
+.au-row:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .au-hid:focus-visible,
 .au-row.au-cur,
 .au-hid.au-cur {
@@ -11,7 +16,7 @@
 }
 
 .au-hid.au-sel {
-  box-shadow: inset 2px 0 0 var(--wb-primary);
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-muted));
 }
 
 .au-hbadge, .au-turn-tool .au-tool {
@@ -48,8 +53,8 @@
 
 .au-turn-tool.au-fail { color: var(--wb-fail); }
 
-/* Native calls and audit events share the trace grid. */
-.au-call-details > summary.au-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 16px; padding: 1px 0; border: 0; background: none; box-shadow: none; }
+/* Native calls and audit events share the unified 3-column trace grid. */
+.au-call-details > summary.au-row { display: grid; grid-template-columns: var(--conv-row-icon, 16px) minmax(0, 1fr) auto; column-gap: var(--conv-row-gap, 6px); padding: 0 8px 0 2px; border: 0; background: none; box-shadow: none; }
 .au-call-details > summary.au-row:hover { background: color-mix(in srgb, var(--wb-fg) 4%, transparent); }
 .au-call-details .au-tool { font-weight: 600; }
 .au-call-details .au-args { color: var(--conv-trace-dim); }
@@ -62,7 +67,13 @@
 .au-open-call:focus-visible { outline: 2px solid var(--wb-primary); }
 .au-open-call-meta { color: var(--wb-muted-fg); }
 
-/* Tool calls toggle inline on summary click; .au-lens and .au-open-call open the audit window. */
+.au-call-details > .au-call-input,
+.au-call-details > .au-call-output,
+.au-call-details > .au-open-call {
+  display: none;
+}
+
+/* Tool calls open Audit UI directly on summary click; .au-lens is hidden. */
 .au-call-details > summary.au-row[data-call] { cursor: pointer; list-style: none; }
 .au-call-details > summary.au-row[data-call]::-webkit-details-marker { display: none; }
 .au-call-details > summary.au-row[data-call]::marker { content: ""; }
@@ -113,11 +124,6 @@
   flex-shrink: 0;
   font: 400 10.5px/1 var(--wb-mono);
   font-variant-numeric: tabular-nums;
-  transition: padding-inline-end .16s cubic-bezier(.22,1,.36,1);
-}
-.au-calls .au-row:is([data-call], .au-do-head):is(:hover, :focus-visible, .au-cur, .au-sel) .au-right,
-.au-calls .au-call-details[open] > summary.au-row[data-call] .au-right {
-  padding-inline-end: 24px;
 }
 .au-calls .au-row .au-tok {
   padding: 1px 4px;
@@ -127,42 +133,9 @@
   font-size: 10px;
 }
 
-/* Compact inline inspect magnifier, centered on the row midline (0px delta). */
+/* Hover/swipe inspect magnifier is retired in favor of direct row click. */
 .au-lens {
-  position: absolute;
-  inset-inline-end: 4px;
-  top: calc(50% - 10px);
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 20px;
-  border-radius: 5px;
-  color: var(--wb-primary);
-  background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
-  opacity: 0;
-  pointer-events: none;
-  user-select: none;
-  transform: translateX(4px);
-  transition: transform .18s cubic-bezier(.22,1,.36,1), opacity .14s ease, background-color .14s ease;
-}
-.au-lens > svg {
-  width: 12px;
-  height: 12px;
-  display: block;
-}
-.au-row:is(:hover, :focus-visible, .au-cur, .au-sel) .au-lens,
-.au-call-details[open] > summary.au-row[data-call] .au-lens {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-  cursor: pointer;
-}
-.au-row .au-lens:hover {
-  background: color-mix(in srgb, var(--wb-primary) 28%, transparent);
-}
-@media (hover: none) {
-  .au-lens { opacity: .72; transform: none; pointer-events: auto; cursor: pointer; }
-  .au-calls .au-row:is([data-call], .au-do-head) .au-right { padding-inline-end: 24px; }
+  display: none !important;
 }
 
 /* Hover, focus, selection, and error contrast */

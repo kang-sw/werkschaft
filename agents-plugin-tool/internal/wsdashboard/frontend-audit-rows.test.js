@@ -393,9 +393,15 @@ function addTurn(dom, key, at) {
   turn.setAttribute('data-entry', key);
   turn.setAttribute('data-at', at);
   turn.setAttribute('data-turn-start', '2026-11-20T10:00:00Z');
+  const sum = new dom.El('SUMMARY');
+  sum.className = 'conv-row';
+  const content = new dom.El('SPAN');
+  content.className = 'row-content';
   const counts = new dom.El('SPAN');
   counts.className = 'turn-audit-counts';
-  turn.appendChild(counts);
+  content.appendChild(counts);
+  sum.appendChild(content);
+  turn.appendChild(sum);
   turn.appendChild(itemsSlot(dom));
   dom.centries.appendChild(turn);
   return turn;
@@ -1117,4 +1123,114 @@ test('clicking or pressing Enter/Space on compaction badge summary prevents deta
   assert.equal(opened.length, 4);
   assert.equal(opened[3].id, 'cmp-native');
   assert.equal(opened[3].opts.tab, undefined);
+});
+
+test('two unlabeled compaction completions 5s apart with dividers at t=0s and t=5s keep separate ownership', () => {
+  const secAt = (sec) => new Date(Date.parse('2026-11-20T10:00:00Z') + sec * 1000).toISOString().replace('.000Z', 'Z');
+  const ids = (root) => root.querySelector('.conv-audit-items').children.map((r) => r.getAttribute('data-event-id'));
+
+  const f = turnFixture(false);
+  const d0 = f.owner('compaction', 0);
+  d0.setAttribute('data-at', secAt(0));
+  const d1 = f.owner('compaction', 0);
+  d1.setAttribute('data-at', secAt(5));
+
+  f.ctx.auEventsById['cmp-0'] = { id: 'cmp-0', seq: 1, kind: 'compaction', subkind: '', at: secAt(0), out_bytes: 512 };
+  f.ctx.auEventsById['cmp-5'] = { id: 'cmp-5', seq: 2, kind: 'compaction', subkind: '', at: secAt(5), out_bytes: 768 };
+  f.ctx.auReconcileRows();
+
+  assert.deepEqual(ids(d0), ['cmp-0'], 'divider 1 owns only event 1');
+  assert.deepEqual(ids(d1), ['cmp-5'], 'divider 2 owns only event 2');
+  assert.equal(d0.getAttribute('data-audit-event-id'), 'cmp-0');
+  assert.equal(d1.getAttribute('data-audit-event-id'), 'cmp-5');
+});
+
+test('turn summary click prevents details toggle, opens floating popup card, and click-through opens Audit UI', () => {
+  const f = turnFixture();
+  const openedAudit = [];
+  f.ctx.window.WsAudit.openEvent = (id, opts) => { openedAudit.push({ id, opts }); };
+  const popCalls = [];
+  let popOpen = false, popOwner = null, popBody = null;
+  f.ctx.window.WsConvPop = {
+    toggle(trigger, opts) {
+      popCalls.push({ action: 'toggle', trigger, opts });
+      if (popOpen && popOwner === opts.ownerEl) {
+        popOpen = false;
+        popOwner = null;
+        return false;
+      }
+      popOpen = true;
+      popOwner = opts.ownerEl;
+      popBody = new f.dom.El('DIV');
+      opts.buildBody(popBody);
+      return true;
+    },
+    close() {
+      popCalls.push({ action: 'close' });
+      popOpen = false;
+      popOwner = null;
+    },
+    isOpen(target) {
+      if (!popOpen) return false;
+      return !target || popOwner === target;
+    },
+    syncIfOpen(owner, fn) {
+      if (!popOpen || popOwner !== owner) return false;
+      const next = fn(owner);
+      popCalls.push({ action: 'sync', next });
+      if (next) {
+        popBody = new f.dom.El('DIV');
+        next.buildBody(popBody);
+      }
+      return true;
+    }
+  };
+
+  // Ensure cloneNode is supported in mock El for popup list building.
+  f.dom.El.prototype.cloneNode = function cloneNode(deep) {
+    const copy = new f.dom.El(this.tagName);
+    copy.className = this.className;
+    for (const [k, v] of Object.entries(this.attrs)) copy.setAttribute(k, v);
+    if (deep) {
+      if (this.children.length === 0) copy.textContent = this.textContent;
+      else for (const ch of this.children) copy.appendChild(ch.cloneNode(true));
+    }
+    return copy;
+  };
+
+  const sum = f.turn.querySelector('summary');
+  // Empty turn summary: prevents native details toggle and does not open popup.
+  f.ctx.auReconcileRows();
+  assert.equal(f.turn.hasAttribute('data-has-audit'), false);
+  let prevented = false;
+  f.dom.doc.dispatchEvent({ type: 'click', target: sum, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(popCalls.length, 0);
+
+  // Add audit event inside turn, reconcile, click summary -> opens popup with cloned row.
+  f.add('think-1', 1, 'thinking', 12, { title: 'plan step' });
+  f.ctx.auReconcileRows();
+  assert.equal(f.turn.hasAttribute('data-has-audit'), true);
+  assert.equal(countDomOps(f.dom, () => f.ctx.auReconcileRows()), 0, 'turn data-has-audit causes zero churn');
+
+  prevented = false;
+  f.dom.doc.dispatchEvent({ type: 'click', target: sum, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(popOpen, true);
+  const popRow = popBody.querySelector('.au-hid[data-event-id]');
+  assert.ok(popRow, 'popup contains cloned audit item');
+  assert.equal(popRow.getAttribute('data-event-id'), 'think-1');
+  assert.equal(popRow.getAttribute('data-au-row-key'), null, 'cloned popup item strips reconciliation key');
+
+  // Reconcile while popup is open keeps popup synced.
+  f.add('hook-2', 2, 'hook', 13, { title: 'post-hook' });
+  f.ctx.auReconcileRows();
+  assert.equal(popBody.querySelectorAll('.au-hid[data-event-id]').length, 2, 'open turn popup syncs new audit rows');
+
+  // Clicking an audit item inside popup closes popup and opens Audit UI.
+  const targetPopRow = popBody.querySelector('.au-hid[data-event-id]');
+  f.dom.doc.dispatchEvent({ type: 'click', target: targetPopRow, preventDefault() {} });
+  assert.equal(popOpen, false, 'clicking popup item closes popup');
+  assert.equal(openedAudit.length, 1);
+  assert.equal(openedAudit[0].id, 'think-1');
 });

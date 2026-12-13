@@ -122,20 +122,26 @@
       return;
     }
     var activeCalls = Object.create(null), activeEvents = Object.create(null);
+    var activeTriggers = new Set();
     for (var i = 0; i < auWindows.length; i++) {
       if (auWindows[i].eventId) activeEvents[auWindows[i].eventId] = true;
       else if (auWindows[i].callId) activeCalls[auWindows[i].callId] = true;
+      if (auWindows[i].triggerEl && auWindows[i].triggerEl.isConnected && box.contains(auWindows[i].triggerEl)) {
+        activeTriggers.add(auWindows[i].triggerEl);
+      }
     }
+    var wanted = new Set();
     var rows = auCallElements();
     for (var j = 0; j < rows.length; j++) {
       if (auCompactionOwnerOf(rows[j])) continue;
       var evId = rows[j].getAttribute("data-event-id");
-      rows[j].classList.toggle("au-sel", evId ? !!activeEvents[evId] : !!activeCalls[rows[j].getAttribute("data-call")]);
+      if (evId ? !!activeEvents[evId] : !!activeCalls[rows[j].getAttribute("data-call")]) {
+        wanted.add(rows[j]);
+      }
     }
-    var compOwners = q(".boundary-badge[data-audit-owner]", box);
+    var compOwners = q(".boundary-badge", box);
     for (var k = 0; k < compOwners.length; k++) {
       var owner = compOwners[k];
-      if (owner.getAttribute("data-audit-owner") !== "compaction") continue;
       var selected = false;
       var primaryId = owner.getAttribute("data-audit-event-id");
       if (primaryId && activeEvents[primaryId]) selected = true;
@@ -145,8 +151,14 @@
           if (activeEvents[ownedRows[m].getAttribute("data-event-id")]) { selected = true; break; }
         }
       }
-      owner.classList.toggle("au-sel", selected);
+      if (selected) wanted.add(owner);
     }
+    activeTriggers.forEach(function (el) { wanted.add(el); });
+    var curSel = q(".au-sel", box);
+    for (var s = 0; s < curSel.length; s++) {
+      if (!wanted.has(curSel[s])) curSel[s].classList.remove("au-sel");
+    }
+    wanted.forEach(function (el) { el.classList.add("au-sel"); });
   }
 
   function auClampPosition(left, top, width, height) {
@@ -247,6 +259,18 @@
         statEl.textContent = wsT("js.audit.loading");
         statEl.className = "au-wstatus";
         statEl.hidden = false;
+      } else if (win.inlineData) {
+        if (win.inlineData.failed) {
+          statEl.textContent = wsT("js.audit.status.failed");
+          statEl.className = "au-wstatus au-err";
+          statEl.hidden = false;
+        } else if (win.inlineData.statusText) {
+          statEl.textContent = win.inlineData.statusText;
+          statEl.className = "au-wstatus au-ok";
+          statEl.hidden = false;
+        } else {
+          statEl.hidden = true;
+        }
       } else if (win.callSummary || win.activeEnvelope || (!win.inspectEventId && win.resultEnvelope)) {
         var err = auEnvelopeHasError(win.activeEnvelope) || (!win.inspectEventId && auEnvelopeHasError(win.resultEnvelope));
         var est = !err && win.activeEnvelope && win.activeEnvelope.kind === "compaction" && !!(win.activeEnvelope.meta && win.activeEnvelope.meta.estimated);
@@ -331,11 +355,42 @@
   // query (its text is shown, zero matches), {pending} while they are asked
   // for. The request is debounced when the find box changed, and an answer
   // for a superseded request is dropped (the latest-request guard).
+  function auLocalInlineSpans(text, needle, caseSensitive) {
+    var src = String(text || ""), q = String(needle || "");
+    if (!src || !q) return { spans: [], capped: false };
+    var lines = src.split("\n");
+    if (src.endsWith("\n")) lines.pop();
+    var target = caseSensitive ? q : q.toLowerCase();
+    var spans = [], capped = false;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].replace(/\r$/, "");
+      var hay = caseSensitive ? line : line.toLowerCase();
+      var from = 0, idx;
+      while ((idx = hay.indexOf(target, from)) >= 0) {
+        if (spans.length >= 2000) { capped = true; break; }
+        spans.push({ line: i + 1, start: idx, end: idx + q.length });
+        from = idx + Math.max(1, q.length);
+      }
+      if (capped) break;
+    }
+    return { spans: spans, capped: capped };
+  }
+
   function auSpansFor(win, ev) {
     var searchable = win.tab === "in" || win.tab === "out" || (win.tab === "raw" && !!ev && ev.kind === "other");
-    if (!win.search || !searchable || !ev || !ev.id) {
+    if (!win.search || !searchable || !ev) {
       if (!win.search || !searchable) { auSpansCancel(win); win.spans = null; }
       win.spansDebounce = false;
+      return { parts: null, pending: false, error: "" };
+    }
+    if (!ev.id) {
+      auSpansCancel(win);
+      win.spansDebounce = false;
+      if (win.inlineData && (win.tab === "in" || win.tab === "out")) {
+        var parts = {};
+        parts[win.tab] = auLocalInlineSpans(ev[win.tab], win.search, !!win.caseSensitive);
+        return { parts: parts, pending: false, error: "" };
+      }
       return { parts: null, pending: false, error: "" };
     }
     var key = auSpansKey(win, ev);
@@ -609,6 +664,8 @@
   function auLoadCallIntoWindow(win, callId, rowEl) {
     if (!auWindowCurrent(win)) return;
     var reqToken = ++win.reqToken;
+    win.inlineData = null;
+    win.triggerEl = null;
     win.groupCalls = null;
     win.callId = callId;
     win.eventId = "";
@@ -769,6 +826,8 @@
     if (win.requests) { win.requests.forEach(function (ctl) { ctl.abort(); }); win.requests.clear(); }
     win.cache = Object.create(null);
     win.activeEnvelope = win.resultEnvelope = win.spans = null;
+    win.inlineData = null;
+    win.triggerEl = null;
     win.linkedEvents = [];
     win._morePending = null;
     var active = doc.activeElement;
@@ -953,10 +1012,11 @@
         return;
       }
       if (t.closest("[data-au-restart]")) {
-        auLoadCallIntoWindow(win, win.callId, null);
+        if (!win.inlineData) auLoadCallIntoWindow(win, win.callId, null);
         return;
       }
       if (t.closest("[data-au-retry]")) {
+        if (win.inlineData) return;
         if (win.tab === "out" && !win.inspectEventId && win.resultError && win.resultEventId) {
           auFetchResultEnvelope(win, win.resultEventId, win.reqToken);
           auRenderWindowBody(win);
@@ -1012,6 +1072,8 @@
   function auLoadEventIntoWindow(win, eventId, opts) {
     ++win.reqToken;
     opts = opts || {};
+    win.inlineData = null;
+    win.triggerEl = null;
     win.groupCalls = null;
     win.callId = opts.callId || ""; win.eventId = opts.inspectEventId ? "" : eventId; win.inspectEventId = opts.inspectEventId || null;
     win.activeSummary = opts.summary || null; win.callSummary = opts.callSummary || null;
@@ -1027,8 +1089,15 @@
     auFetchEnvelope(win, eventId);
   }
 
+  function auCloseConvPop() {
+    if (window.WsConvPop && typeof window.WsConvPop.close === "function") {
+      window.WsConvPop.close(false);
+    }
+  }
+
   function auOpenCall(callId, rowEl) {
     if (!callId) return;
+    auCloseConvPop();
     var win = auEnsureWindow("in");
     auLoadCallIntoWindow(win, callId, rowEl);
     win.el.focus();
@@ -1065,11 +1134,13 @@
   function auOpenDoGroup(head) {
     var parent = head.getAttribute("data-do-parent");
     if (parent) { auOpenCall(parent, head); return; }
+    auCloseConvPop();
     var st = auHydratedSessions[auSessionRid()];
     var calls = auDoGroupSelection(head, st ? st.events : []);
     var win = auEnsureWindow("events");
     // Invalidate any previous envelope request before displaying cached rows.
     ++win.reqToken;
+    win.inlineData = null; win.triggerEl = null;
     win.callId = ""; win.eventId = ""; win.inspectEventId = null;
     win.loading = false; win.errorState = null; win.emptyState = false;
     win.activeEnvelope = null; win.activeSummary = null; win.callSummary = null;
@@ -1084,9 +1155,186 @@
 
   function auOpenEvent(eventId, opts) {
     if (!eventId) return;
+    auCloseConvPop();
     var win = auEnsureWindow(opts && opts.tab);
     auLoadEventIntoWindow(win, eventId, opts);
     win.el.focus();
+  }
+
+  function auUtf8ByteCount(s) {
+    var str = String(s || ""), n = 0;
+    for (var i = 0; i < str.length; i++) {
+      var step = auUtf8Len(str, str.charCodeAt(i));
+      n += step;
+      if (step === 4) i++;
+    }
+    return n;
+  }
+
+  function auLoadInlineIntoWindow(win, opts) {
+    if (!auWindowCurrent(win)) return;
+    ++win.reqToken;
+    auSpansCancel(win);
+    opts = opts || {};
+    var kind = opts.kind || "mail";
+    var subkind = opts.subkind || "";
+    var hasExplicitParts = opts.in != null || opts.out != null;
+    var defaultTab = opts.tab || (subkind === "sent" ? "out" : "in");
+    var inBody = hasExplicitParts ? String(opts.in || "") : (defaultTab === "in" ? String(opts.body || "") : "");
+    var outBody = hasExplicitParts ? String(opts.out || "") : (defaultTab === "out" ? String(opts.body || "") : "");
+    var metaObj = Object.create(null);
+    if (opts.meta && typeof opts.meta === "object") {
+      Object.keys(opts.meta).forEach(function (k) {
+        if (opts.meta[k] != null && opts.meta[k] !== "") metaObj[k] = opts.meta[k];
+      });
+    }
+    if (opts.failed) metaObj.is_error = true;
+
+    win.groupCalls = null;
+    win.callId = "";
+    win.eventId = "";
+    win.inspectEventId = null;
+    win.autoTab = false;
+    win.activeSummary = null;
+    win.callSummary = null;
+    win.primaryEventId = "";
+    win.resultEventId = "";
+    win.resultEnvelope = null;
+    win.resultError = null;
+    win.resultLoading = false;
+    win.linkedEvents = [];
+    win.loading = false;
+    win.errorState = null;
+    win.emptyState = false;
+    win.activeMatch = 0;
+    win.search = "";
+    win.regex = false;
+    win.caseSensitive = false;
+    win.spans = null;
+    win.inlineData = {
+      title: opts.title || "",
+      statusText: opts.statusText || "",
+      failed: !!opts.failed
+    };
+    win.triggerEl = opts.rowEl || null;
+    win.toolLabel = opts.title || (kind + (subkind ? ":" + subkind : ""));
+    win.activeEnvelope = {
+      id: "",
+      kind: kind,
+      subkind: subkind,
+      at: opts.at || "",
+      harness: opts.harness || auSessionHarness(),
+      model_seen: opts.modelSeen !== false,
+      in: inBody,
+      out: outBody,
+      in_bytes: auUtf8ByteCount(inBody),
+      out_bytes: auUtf8ByteCount(outBody),
+      raw_bytes: 0,
+      meta: metaObj
+    };
+    win.tab = opts.tab || (outBody && !inBody ? "out" : "in");
+    auSyncSelectedMarks();
+    auRenderWindowBody(win);
+  }
+
+  function auOpenInline(opts) {
+    if (!opts) return;
+    auCloseConvPop();
+    var initialTab = opts.tab || (opts.subkind === "sent" ? "out" : "in");
+    var win = auEnsureWindow(initialTab);
+    auLoadInlineIntoWindow(win, opts);
+    win.el.focus();
+  }
+
+  function auCallSummaryDetails(target, convo) {
+    if (!target || !target.closest || !convo) return null;
+    var sum = target.closest("summary");
+    if (!sum || !convo.contains(sum)) return null;
+    var det = sum.parentElement || sum.parentNode;
+    if (!det || det.tagName !== "DETAILS" || !det.classList || !det.classList.contains("au-call-details")) return null;
+    return { details: det, summary: sum };
+  }
+
+  function auMailSummaryDetails(target, convo) {
+    if (!target || !target.closest || !convo) return null;
+    var sum = target.closest("summary");
+    if (!sum || !convo.contains(sum)) return null;
+    var det = sum.parentElement || sum.parentNode;
+    if (!det || det.tagName !== "DETAILS" || !det.classList) return null;
+    var isMail = det.classList.contains("mailline") || det.classList.contains("mail-notification");
+    if (!isMail) return null;
+    if (det.classList.contains("child-report") || det.classList.contains("agent-note") || det.classList.contains("agent-card")) {
+      return null;
+    }
+    return { details: det, summary: sum };
+  }
+
+  function auOpenMailDetails(det, sum) {
+    if (!det || !sum) return false;
+    var block = (det.closest && det.closest("article.mail-block")) || det;
+    var isNotif = det.classList.contains("mail-notification");
+    var direction = det.classList.contains("sent") ? "sent" : (det.classList.contains("recv") ? "recv" : (isNotif ? "notification" : ""));
+    var peerEl = sum.querySelector(".mpeer") || (isNotif ? sum.querySelector(".row-content b") : null);
+    var peerName = peerEl ? peerEl.textContent.trim() : "";
+    var peerHref = peerEl && peerEl.tagName === "A" ? (peerEl.getAttribute("href") || "") : "";
+    var peerTitle = peerEl ? (peerEl.getAttribute("title") || "") : "";
+    var previewEl = sum.querySelector(".mfirst");
+    var preview = previewEl ? previewEl.textContent.trim() : "";
+    var timeEl = sum.querySelector("time");
+    var at = (block.getAttribute && block.getAttribute("data-at")) || (det.getAttribute && det.getAttribute("data-at")) ||
+      (timeEl && (timeEl.getAttribute("datetime") || timeEl.textContent.trim())) || "";
+    var clockText = timeEl ? timeEl.textContent.trim() : "";
+    var tokEl = sum.querySelector(".au-tok");
+    var tokText = tokEl ? tokEl.textContent.trim() : "";
+    var tokTitle = tokEl ? (tokEl.getAttribute("title") || "") : "";
+    var bodyEl = det.querySelector(".mbody, .wake-body");
+    var body = bodyEl ? bodyEl.textContent : "";
+    var nudge = (block.getAttribute && block.getAttribute("data-board-nudge")) || (det.getAttribute && det.getAttribute("data-board-nudge")) || "";
+    var mailWake = (block.getAttribute && block.getAttribute("data-mail-wake")) || (det.getAttribute && det.getAttribute("data-mail-wake")) || "";
+    var systemMail = (block.getAttribute && block.getAttribute("data-mail-system")) || (det.getAttribute && det.getAttribute("data-mail-system")) || "";
+    var peerLead = !!sum.querySelector(".peer-lead");
+    var failed = det.classList.contains("fail");
+    var arrow = direction === "sent" ? "\u2192 " : (direction === "recv" ? "\u2190 " : "");
+    var title = (arrow + peerName + (preview ? " \u00b7 " + preview : "")).trim() || (isNotif ? "Mail notification" : "Mail");
+    var meta = {};
+    if (direction) meta.direction = direction;
+    if (peerName) meta.peer = peerName;
+    if (peerTitle && peerTitle !== peerName) meta.peer_address = peerTitle;
+    if (peerHref) meta.peer_link = peerHref;
+    if (clockText) meta.time = clockText;
+    if (tokTitle || tokText) meta.tokens = tokTitle || tokText;
+    if (nudge) meta.board_nudge = nudge;
+    if (mailWake) meta.mail_wake = mailWake;
+    if (systemMail) meta.system_mail = systemMail;
+    if (peerLead) meta.peer_lead = true;
+    auOpenInline({
+      kind: isNotif ? "mail_notification" : "mail",
+      subkind: direction || (nudge ? "board_nudge" : ""),
+      title: title,
+      at: at,
+      statusText: clockText,
+      failed: failed,
+      body: body,
+      meta: meta,
+      rowEl: sum
+    });
+    return true;
+  }
+
+  function auIsExternalAuditTrigger(target, convo) {
+    if (!target || !target.closest) return false;
+    if (target.closest(".au-hid[data-event-id]")) return true;
+    if (!convo || !convo.contains(target)) return false;
+    var sum = target.closest("summary");
+    if (!sum) return false;
+    var det = sum.parentElement || sum.parentNode;
+    if (!det || det.tagName !== "DETAILS" || !det.classList) return false;
+    if (det.getAttribute("data-audit-owner") === "compaction" && det.hasAttribute("data-has-audit")) return true;
+    if (det.classList.contains("boundary-badge") && det.hasAttribute("data-has-audit")) {
+      var body = det.querySelector(".conv-audit-items");
+      if (body && body.querySelectorAll(".au-hid[data-event-id]").length === 1) return true;
+    }
+    return false;
   }
 
   // --- Lazy post-render hydration for call rows ---
@@ -1307,51 +1555,103 @@
   doc.addEventListener("click", function (e) {
     var t = e.target;
     var convo = $("convo");
-    if (!t || !t.closest || !convo) return;
-    var group = t.closest(".au-do-head[data-do-group]");
-    if (group && convo.contains(group)) {
-      var selection = window.getSelection && window.getSelection();
-      if (selection && !selection.isCollapsed) return;
-      e.preventDefault(); auOpenDoGroup(group); return;
-    }
-    var button = t.closest(".au-open-call[data-call]");
-    if (button && convo.contains(button)) {
-      var det = button.closest(".au-call-details");
-      var btnRow = det && det.querySelector ? det.querySelector("summary.au-row") : null;
-      e.preventDefault();
-      if (typeof e.stopPropagation === "function") e.stopPropagation();
-      auOpenCall(button.getAttribute("data-call"), btnRow || button);
-      return;
-    }
-    var lens = t.closest(".au-lens");
-    var lensRow = lens && lens.closest ? lens.closest("summary.au-row[data-call]") : null;
-    if (lensRow && convo.contains(lensRow)) {
-      e.preventDefault();
-      if (typeof e.stopPropagation === "function") e.stopPropagation();
-      auOpenCall(lensRow.getAttribute("data-call"), lensRow);
-      return;
-    }
-    var row = t.closest(".au-row[data-call]");
-    if (row && convo.contains(row)) {
-      var sel = window.getSelection && window.getSelection();
-      if (row.tagName === "SUMMARY") {
-        // Let native <details>/<summary> toggle inline once; block toggle only
-        // when the pointer finished a non-collapsed text drag on the summary.
-        if (sel && !sel.isCollapsed) e.preventDefault();
+    if (!t || !t.closest) return;
+    if (convo) {
+      var group = t.closest(".au-do-head[data-do-group]");
+      if (group && convo.contains(group)) {
+        var selection = window.getSelection && window.getSelection();
+        if (selection && !selection.isCollapsed) return;
+        e.preventDefault(); auOpenDoGroup(group); return;
+      }
+      var button = t.closest(".au-open-call[data-call]");
+      if (button && convo.contains(button)) {
+        var det = button.closest(".au-call-details");
+        var btnRow = det && det.querySelector ? det.querySelector("summary.au-row") : null;
+        e.preventDefault();
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+        auOpenCall(button.getAttribute("data-call"), btnRow || button);
         return;
       }
-      if (sel && !sel.isCollapsed) return;
-      e.preventDefault();
-      auOpenCall(row.getAttribute("data-call"), row);
+      var lens = t.closest(".au-lens");
+      var lensRow = lens && lens.closest ? lens.closest("summary.au-row[data-call]") : null;
+      if (lensRow && convo.contains(lensRow)) {
+        e.preventDefault();
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+        auOpenCall(lensRow.getAttribute("data-call"), lensRow);
+        return;
+      }
+      var callSum = auCallSummaryDetails(t, convo);
+      if (callSum) {
+        e.preventDefault();
+        var callSel = window.getSelection && window.getSelection();
+        if (callSel && !callSel.isCollapsed) return;
+        if (e.detail > 0 && typeof callSum.summary.blur === "function") callSum.summary.blur();
+        var callId = callSum.summary.getAttribute("data-call");
+        if (callId) {
+          auOpenCall(callId, callSum.summary);
+          return;
+        }
+        // ID-less tool row falls through to outside-click close + popup handler in dashboard-audit-rows.js.
+      }
+      var mailSum = auMailSummaryDetails(t, convo);
+      if (mailSum) {
+        if (t.closest("a[href]")) {
+          if (auWindows.some(function (w) { return !w.pinned; })) auCloseUnpinned();
+          return;
+        }
+        e.preventDefault();
+        var mailSel = window.getSelection && window.getSelection();
+        if (mailSel && !mailSel.isCollapsed) return;
+        if (e.detail > 0 && typeof mailSum.summary.blur === "function") mailSum.summary.blur();
+        auOpenMailDetails(mailSum.details, mailSum.summary);
+        return;
+      }
+      var row = t.closest(".au-row[data-call]");
+      if (row && convo.contains(row) && row.tagName !== "SUMMARY") {
+        var sel = window.getSelection && window.getSelection();
+        if (sel && !sel.isCollapsed) return;
+        e.preventDefault();
+        auOpenCall(row.getAttribute("data-call"), row);
+        return;
+      }
+    }
+    if (auWindows.some(function (w) { return !w.pinned; })) {
+      if (t.closest(".au-win, .au-scrim, .au-sheet-backdrop")) return;
+      if (auIsExternalAuditTrigger(t, convo)) return;
+      var outSel = window.getSelection && window.getSelection();
+      if (outSel && !outSel.isCollapsed) return;
+      auCloseUnpinned();
     }
   });
 
   doc.addEventListener("keydown", function (e) {
     var t = e.target;
+    var convo = $("convo");
     if (!e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey &&
         (e.key === "Enter" || e.key === " ") && t && t.matches &&
         t.matches(".au-do-head[data-do-group]") && t.closest("#convo")) {
       e.preventDefault(); auOpenDoGroup(t); return;
+    }
+    if (!e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        (e.key === "Enter" || e.key === " ") && convo) {
+      var callKey = auCallSummaryDetails(t, convo);
+      if (callKey) {
+        e.preventDefault();
+        var keyCallId = callKey.summary.getAttribute("data-call");
+        if (keyCallId && !e.repeat) {
+          auOpenCall(keyCallId, callKey.summary);
+        } else if (!keyCallId && !e.repeat && window.WsAuditRows && typeof window.WsAuditRows.openCallFallback === "function") {
+          window.WsAuditRows.openCallFallback(callKey.details, callKey.summary);
+        }
+        return;
+      }
+      var mailKey = auMailSummaryDetails(t, convo);
+      if (mailKey) {
+        if (t.closest && t.closest("a[href]")) return;
+        e.preventDefault();
+        if (!e.repeat) auOpenMailDetails(mailKey.details, mailKey.summary);
+        return;
+      }
     }
     if ((e.key === "Enter" || e.key === " ") && t && t.matches && t.matches(".au-row[data-call]") && t.tagName !== "SUMMARY") {
       e.preventDefault();
@@ -1370,8 +1670,16 @@
       return;
     }
 
-    if (e.key === "Escape" && inAuditWin) {
-      var targetWin = auWindows.find(function (w) { return w.el === inAuditWin; });
+    if (e.key === "Escape") {
+      if (window.WsConvPop && typeof window.WsConvPop.isOpen === "function" && window.WsConvPop.isOpen()) return;
+      var icp = doc.getElementById ? doc.getElementById("icapsule-pop") : null;
+      if (icp && !icp.hidden) return;
+      var targetWin = inAuditWin ? auWindows.find(function (w) { return w.el === inAuditWin; }) : null;
+      if (!targetWin && auWindows.length) {
+        for (var wi = auWindows.length - 1; wi >= 0; wi--) {
+          if (!auWindows[wi].pinned) { targetWin = auWindows[wi]; break; }
+        }
+      }
       if (targetWin) {
         e.preventDefault();
         if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
@@ -1459,6 +1767,7 @@
     scheduleHydration: auScheduleHydration,
     openCall: auOpenCall,
     openEvent: auOpenEvent,
+    openInline: auOpenInline,
     visibleRows: auVisibleAuditRows,
     syncSelection: auSyncSelectedMarks,
     closeUnpinned: auCloseUnpinned,

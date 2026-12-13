@@ -454,7 +454,11 @@
     }
     if (!rows.length) return '<div class="au-state">' + auEsc(wsT("js.audit.part.empty")) + "</div>";
     return '<div class="au-meta">' + rows.map(function (r) {
-      return '<div class="au-kv"><span class="au-k">' + auEsc(r[0]) + '</span><span class="au-v">' + auEsc(r[1]) + "</span></div>";
+      var val = r[1];
+      var vHtml = /^\/s\/[^"'<>\s]+$/.test(val)
+        ? '<a class="au-v au-meta-link" href="' + auEsc(val) + '">' + auEsc(val) + "</a>"
+        : '<span class="au-v">' + auEsc(val) + "</span>";
+      return '<div class="au-kv"><span class="au-k">' + auEsc(r[0]) + "</span>" + vHtml + "</div>";
     }).join("") + "</div>";
   }
 

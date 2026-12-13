@@ -183,6 +183,12 @@
     return /^(post[_-]?compact|compact_boundary|compact(?:ion)?[_-]?(?:end|done|complete)|auto|manual)$/i.test(String(ev.subkind || ""));
   }
 
+  function auIsCompactionUnlabeledEnd(ev) {
+    if (!ev || ev.kind !== "compaction") return false;
+    if (auIsCompactionStart(ev) || auIsCompactionFail(ev)) return false;
+    return !String(ev.subkind || "").trim();
+  }
+
   function auAssignCompactionOwners(sorted, owners, owned) {
     for (var f = 0; f < 2; f++) {
       var failed = f === 1;
@@ -200,7 +206,13 @@
         if (auEventOwnerKind(ev) !== "compaction" || auIsCompactionFail(ev) !== failed) continue;
         var parsed = auParseRFC3339Ns(ev.at);
         if (!parsed) continue;
-        compEvents.push({ ev: ev, at: parsed, isStart: auIsCompactionStart(ev), isEnd: auIsCompactionEnd(ev) });
+        compEvents.push({
+          ev: ev,
+          at: parsed,
+          isStart: auIsCompactionStart(ev),
+          isEnd: auIsCompactionEnd(ev),
+          isUnlabeledEnd: auIsCompactionUnlabeledEnd(ev)
+        });
       }
       if (!compEvents.length) continue;
 
@@ -212,6 +224,7 @@
         var startNew = !cur || item.isStart;
         if (!startNew) {
           var startSkew = cur.hasStart ? AU_COMPACT_START_SKEW_MS : AU_COMPACT_POST_SKEW_MS;
+          var cycleDone = cur.closed || cur.hasUnlabeledEnd;
           if (auDeltaMs(item.at, cur.startAt) > AU_COMPACT_PRE_MS) {
             startNew = true;
           } else if (cur.closed && auDeltaMs(item.at, cur.lastAt) > AU_COMPACT_POST_SKEW_MS) {
@@ -220,7 +233,7 @@
             // Split if a divider already completed the current cycle and this
             // event arrived after that divider's post-skew window, or if a
             // distinct later divider clearly belongs to this event.
-            var prevDiv = null, nextDiv = null;
+            var prevDiv = null, prevDist = Infinity;
             for (var k = 0; k < dividers.length; k++) {
               var div = dividers[k];
               var afterStart = auDeltaMs(div.at, cur.startAt) >= -startSkew && auDeltaMs(div.at, cur.startAt) <= AU_COMPACT_PRE_MS;
@@ -229,25 +242,37 @@
                 startNew = true;
                 break;
               }
-              if (cur.closed) {
-                if (!prevDiv && Math.abs(auDeltaMs(div.at, cur.lastAt)) <= AU_COMPACT_POST_SKEW_MS) prevDiv = div;
-                else if (prevDiv && div !== prevDiv && Math.abs(auDeltaMs(div.at, item.at)) <= AU_COMPACT_POST_SKEW_MS &&
-                    Math.abs(auDeltaMs(div.at, item.at)) < Math.abs(auDeltaMs(prevDiv.at, item.at))) {
-                  nextDiv = div;
+              if (cycleDone) {
+                var dLast = Math.abs(auDeltaMs(div.at, cur.lastAt));
+                if (dLast <= AU_COMPACT_POST_SKEW_MS && dLast < prevDist) {
+                  prevDiv = div;
+                  prevDist = dLast;
                 }
               }
             }
-            if (nextDiv) startNew = true;
+            if (!startNew && cycleDone && prevDiv) {
+              var prevToItem = Math.abs(auDeltaMs(prevDiv.at, item.at));
+              for (var k2 = 0; k2 < dividers.length; k2++) {
+                var div2 = dividers[k2];
+                if (div2 === prevDiv) continue;
+                var dItem = Math.abs(auDeltaMs(div2.at, item.at));
+                if (dItem <= AU_COMPACT_POST_SKEW_MS && dItem < prevToItem) {
+                  startNew = true;
+                  break;
+                }
+              }
+            }
           }
         }
         if (startNew) {
-          cur = { events: [], startAt: item.at, lastAt: item.at, endAt: null, hasStart: false, closed: false };
+          cur = { events: [], startAt: item.at, lastAt: item.at, endAt: null, hasStart: false, closed: false, hasUnlabeledEnd: false };
           cycles.push(cur);
         }
         cur.events.push(item.ev);
         cur.lastAt = item.at;
         if (item.isStart) cur.hasStart = true;
         if (item.isEnd) { cur.closed = true; cur.endAt = item.at; }
+        if (item.isUnlabeledEnd) { cur.hasUnlabeledEnd = true; if (!cur.closed) cur.endAt = item.at; }
       }
 
       // Step 2: Assign each whole cycle to at most one eligible unused divider.

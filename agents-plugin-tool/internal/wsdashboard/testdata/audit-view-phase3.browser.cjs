@@ -50,15 +50,17 @@ const SHOTS = process.env.AUDIT_P3_SHOTS || "";
     assert.equal(await frame.locator("#chead .hb, #r-entries .thead .hb").count(), 0);
     await shot("audit-p3-wide-dark.png");
 
-    // 2. A call summary toggles inline without opening the inspector; explicit .au-lens opens the popup.
-    console.log("STEP 2: summary toggles inline; .au-lens opens the popup");
+    // 2. A call summary directly opens the inspector without inline disclosure toggle; .au-lens stays hidden.
+    console.log("STEP 2: summary directly opens the inspector; .au-lens is hidden");
     const multiDetails = frame.locator('.au-call-details').filter({ has: frame.locator('summary.au-row[data-call="p3-c-multi"]') }).first();
+    assert.equal(
+      await multiDetails.locator('summary.au-row[data-call="p3-c-multi"] .au-lens').evaluate(el => getComputedStyle(el).display),
+      'none',
+      '.au-lens is hidden'
+    );
     await multiDetails.locator('summary.au-row[data-call="p3-c-multi"] .au-tool').click();
-    assert.equal(await multiDetails.evaluate(el => el.open), true, 'summary click opens inline disclosure');
-    assert.equal(await frame.locator('.au-win').count(), 0, 'summary click does not open the inspector');
-    await multiDetails.locator('summary.au-row[data-call="p3-c-multi"] .au-lens').click();
-    assert.equal(await multiDetails.evaluate(el => el.open), true, '.au-lens keeps disclosure state intact');
-    assert.equal(await frame.locator('.au-win').count(), 1, '.au-lens opens the inspector');
+    assert.equal(await multiDetails.evaluate(el => el.open), false, 'summary click never expands inline disclosure');
+    assert.equal(await frame.locator('.au-win').count(), 1, 'summary click opens the inspector directly');
     await frame.waitForSelector(".au-win");
     assert.equal(await frame.locator(".au-win .au-sinp").inputValue(), "");
     await frame.locator(".au-win .au-close").first().click();

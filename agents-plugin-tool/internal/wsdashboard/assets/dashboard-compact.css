@@ -152,6 +152,8 @@
 
 :root[data-compact="1"] .conv {
   --conv-trace-rail: 12px;
+  --conv-row-icon: 14px;
+  --conv-row-gap: 4px;
   --sumi-indent: 12px;
   --sumi-height: 23px;
   padding: 8px 8px 6px;
@@ -265,19 +267,25 @@
   font-size: 11.5px;
 }
 
-/* Trace rows (tools, exec notices, mail) are [arrow][icon][content][time]; the
-   chevron cell is hidden for them (dashboard-conv-trace.css), so the four-cell
-   template must not reserve a fifth or it pushes the time past the feed edge. */
-:root[data-compact="1"] .conv-row:not(.mh),
+/* Unified 3-column operational trace grid for 360px compact frames: every
+   operational row (.au-row, .au-hid, .mailline, .mail-notification, .turnline,
+   .exec-notice, .sysline.uiline) shares --conv-row-icon (14px), --conv-row-gap (4px),
+   and 2px leading inner padding so icons and labels align vertically; .arr hangs
+   in the 12px --conv-trace-rail gutter without shifting content. */
+:root[data-compact="1"] .conv .conv-row:not(.mh):not(.aph),
 :root[data-compact="1"] .au-call-details > summary.au-row.conv-row {
-  grid-template-columns: 12px 14px minmax(0, 1fr) auto;
+  grid-template-columns: var(--conv-row-icon, 14px) minmax(0, 1fr) auto;
+  column-gap: var(--conv-row-gap, 4px);
+  padding: 1px 6px 1px 2px;
+}
+:root[data-compact="1"] .conv .conv-row:not(.mh):not(.aph) > .row-icon > .arr {
+  right: 100%;
+  font-size: 9.5px;
 }
 
 /* Sumi 360px compact tool rows, micro-footers, WB card chrome, and compaction divider */
 :root[data-compact="1"] .au-calls .conv-row.au-row,
 :root[data-compact="1"] .au-calls .au-call-details > summary.au-row.conv-row {
-  grid-template-columns: 14px minmax(0, 1fr) auto;
-  column-gap: 4px;
   height: var(--sumi-height, 23px);
   padding: 0 6px 0 2px;
   font-size: 11px;
@@ -292,9 +300,7 @@
   padding-block: 0;
 }
 :root[data-compact="1"] .turnline > summary.conv-row {
-  grid-template-columns: 14px minmax(0, 1fr) auto;
-  column-gap: 4px;
-  padding: 0 2px;
+  padding: 0 6px 0 2px;
   font-size: 10.5px;
 }
 :root[data-compact="1"] .turnline > summary.conv-row > .row-time {
@@ -350,6 +356,13 @@
 :root[data-compact="1"] .wake-card {
   padding: 6px 9px;
   font-size: 11.5px;
+}
+
+:root[data-compact="1"] .d-conv-pop {
+  min-width: 0;
+  width: min(344px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: min(65dvh, 360px);
 }
 
 /* Prominent 1-click approvals (#apbox) and question cards (#qcbox) */

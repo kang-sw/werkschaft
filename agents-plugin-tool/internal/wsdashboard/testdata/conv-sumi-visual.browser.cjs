@@ -44,15 +44,12 @@ async function measureStream(frame, mode) {
     const lensChecks = [...entries.querySelectorAll('.au-row[data-call], .au-row.au-do-head')].map((row) => {
       const lens = row.querySelector('.au-lens');
       const rr = row.getBoundingClientRect();
-      const lr = lens ? lens.getBoundingClientRect() : null;
-      const rowMid = (rr.top + rr.bottom) / 2;
-      const lensMid = lr ? (lr.top + lr.bottom) / 2 : NaN;
       return {
         id: row.getAttribute('data-call') || row.getAttribute('data-do-group') || '',
         sumi: row.getAttribute('data-sumi') || '',
         rowH: Math.round(rr.height * 100) / 100,
         hasLens: !!lens,
-        midDelta: lr ? Math.round(Math.abs(lensMid - rowMid) * 100) / 100 : NaN,
+        lensDisplay: lens ? getComputedStyle(lens).display : 'none',
       };
     });
 
@@ -125,10 +122,33 @@ async function measureStream(frame, mode) {
 
     const soloLi = entries.querySelector('summary.au-row[data-call="call-do-solo"]').closest('li');
 
+    // Exhaustive top-level operational .conv-row alignment invariant: EVERY visible
+    // operational row in #convo (excluding bubbles, wb cards, centered compaction
+    // capsules, and intentionally nested .au-do-child rows) must share ONE exact
+    // .row-icon X and ONE exact .row-content X within <= 1px.
+    const rowAlign = [...entries.querySelectorAll('.conv-row:not(.mh):not(.aph)')]
+      .filter((row) => row.getClientRects().length > 0 && !row.closest('li.au-do-child') && !row.closest('.boundary-badge'))
+      .map((row) => {
+        const icon = row.querySelector(':scope > .row-icon');
+        const content = row.querySelector(':scope > .row-content');
+        const arr = icon ? icon.querySelector(':scope > .arr') : null;
+        const ir = icon ? icon.getBoundingClientRect() : null;
+        const cr = content ? content.getBoundingClientRect() : null;
+        const ar = arr ? arr.getBoundingClientRect() : null;
+        return {
+          cls: row.className,
+          iconLeft: ir ? Math.round(ir.left * 100) / 100 : NaN,
+          contentLeft: cr ? Math.round(cr.left * 100) / 100 : NaN,
+          arrRight: ar ? Math.round(ar.right * 100) / 100 : NaN,
+          hasArr: !!arr,
+        };
+      });
+
     return {
       mode: modeName,
       retired,
       convoOverflowX: Math.round((convo.scrollWidth - convo.clientWidth) * 100) / 100,
+      rowAlign,
       longTool: {
         text: longTool.textContent.trim(),
         scrollW: longTool.scrollWidth,
@@ -209,11 +229,10 @@ function assertMetrics(m, isCompact) {
   const maxRowH = isCompact ? 26 : 28;
   assert(m.longRowH <= maxRowH, `${m.mode}: routine tool row must stay single-line (<= ${maxRowH}px), got ${m.longRowH}px`);
 
-  // Magnifier vertically centered within 1px of row midline on every inspectable row
+  // .au-lens is retired and visually hidden on every inspectable row; compact rows stay one line.
   assert(m.lensChecks.length >= 9, `${m.mode}: expected >= 9 inspectable rows, got ${m.lensChecks.length}`);
   for (const row of m.lensChecks) {
-    assert.equal(row.hasLens, true, `${m.mode}: missing .au-lens on ${row.id}`);
-    assert(row.midDelta <= 1, `${m.mode}: .au-lens midline delta on ${row.id} (${row.sumi}) is ${row.midDelta}px (> 1px)`);
+    assert.equal(row.lensDisplay, 'none', `${m.mode}: .au-lens must be hidden on ${row.id} (${row.sumi}), got ${row.lensDisplay}`);
     if (isCompact) {
       assert(row.rowH <= 26, `${m.mode}: compact row ${row.id} (${row.sumi}) must stay one line (<= 26px), got ${row.rowH}px`);
     }
@@ -235,6 +254,18 @@ function assertMetrics(m, isCompact) {
   assert.equal(m.wb.mentionClearsTitle, true, `${m.mode}: WB @ mention button overlaps topic title`);
   assert.equal(m.wb.mentionSameLine, true, `${m.mode}: WB @ mention button must align on the same line as topic title`);
   assert.equal(m.wb.hasOriginPill, false, `${m.mode}: WB card must not render .src.wb origin pill`);
+
+  // Exhaustive operational row alignment invariant (zero whack-a-mole across all row types)
+  assert(m.rowAlign.length >= 10, `${m.mode}: expected >= 10 visible operational rows, got ${m.rowAlign.length}`);
+  const baseIconLeft = m.rowAlign[0].iconLeft;
+  const baseContentLeft = m.rowAlign[0].contentLeft;
+  for (const r of m.rowAlign) {
+    assert(Math.abs(r.iconLeft - baseIconLeft) <= 1, `${m.mode}: operational row iconLeft drifted (${r.iconLeft} vs ${baseIconLeft}) on ${r.cls}`);
+    assert(Math.abs(r.contentLeft - baseContentLeft) <= 1, `${m.mode}: operational row contentLeft drifted (${r.contentLeft} vs ${baseContentLeft}) on ${r.cls}`);
+    if (r.hasArr) {
+      assert(r.arrRight <= r.iconLeft + 0.5, `${m.mode}: direction arrow overlaps .row-icon (${r.arrRight} vs ${r.iconLeft}) on ${r.cls}`);
+    }
+  }
 
   // Operational row left-indent rail (20px desktop / 12px compact; primary cards & compaction stay flush at 0)
   const expectedRail = isCompact ? 12 : 20;
@@ -303,28 +334,30 @@ function assertMetrics(m, isCompact) {
       await frame.evaluate(() => { const c = document.getElementById('convo'); if (c) c.scrollTop = 0; });
       await page.waitForTimeout(80);
 
-      // Hover long tool row to verify lens becomes visible and clears .au-right tokens
+      // Hover long tool row to verify hover tonal lift and hidden .au-lens
       await frame.locator('summary.au-row[data-call="call-long-1"]').hover();
       await page.waitForTimeout(80);
       const hoverCheck = await frame.locator('summary.au-row[data-call="call-long-1"]').evaluate((row) => {
         const lens = row.querySelector('.au-lens');
-        const tok = row.querySelector('.au-right .au-tok');
-        const lr = lens.getBoundingClientRect();
-        const tr = tok.getBoundingClientRect();
-        return { opacity: parseFloat(getComputedStyle(lens).opacity), clearsTok: tr.right <= lr.left + 0.5 };
+        return {
+          rowOpacity: parseFloat(getComputedStyle(row).opacity),
+          cursor: getComputedStyle(row).cursor,
+          lensDisplay: lens ? getComputedStyle(lens).display : 'none',
+        };
       });
-      assert(hoverCheck.opacity >= 0.95, `desktop: hovered .au-lens opacity expected >= 0.95, got ${hoverCheck.opacity}`);
-      assert.equal(hoverCheck.clearsTok, true, `desktop: hovered .au-lens overlaps .au-tok`);
+      assert(hoverCheck.rowOpacity >= 0.95, `desktop: hovered tool row opacity expected >= 0.95, got ${hoverCheck.rowOpacity}`);
+      assert.equal(hoverCheck.cursor, 'pointer', `desktop: inspectable tool row cursor expected pointer, got ${hoverCheck.cursor}`);
+      assert.equal(hoverCheck.lensDisplay, 'none', `desktop: .au-lens must remain hidden on hover`);
 
-      // Hover ws/do head to verify clickable visual lift
+      // Hover ws/do head to verify clickable visual lift and hidden .au-lens
       await frame.locator('.au-do-head').first().hover();
       await page.waitForTimeout(80);
       const doHover = await frame.locator('.au-do-head').first().evaluate((el) => ({
         opacity: parseFloat(getComputedStyle(el).opacity),
-        lensOpacity: parseFloat(getComputedStyle(el.querySelector('.au-lens')).opacity),
+        lensDisplay: getComputedStyle(el.querySelector('.au-lens')).display,
       }));
       assert(doHover.opacity >= 0.95, `desktop: hovered .au-do-head opacity expected >= 0.95, got ${doHover.opacity}`);
-      assert(doHover.lensOpacity >= 0.95, `desktop: hovered .au-do-head lens opacity expected >= 0.95, got ${doHover.lensOpacity}`);
+      assert.equal(doHover.lensDisplay, 'none', `desktop: .au-do-head .au-lens must stay hidden`);
 
       // Move pointer away for resting screenshot
       await page.mouse.move(4, 4);

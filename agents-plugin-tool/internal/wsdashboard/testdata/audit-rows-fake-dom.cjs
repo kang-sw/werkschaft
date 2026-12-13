@@ -118,6 +118,12 @@ function makeFakeDOM() {
     get firstChild() { return this.children[0] || null; }
     get firstElementChild() { return this.children[0] || null; }
     get lastElementChild() { return this.children[this.children.length - 1] || null; }
+    contains(node) {
+      for (let cur = node; cur; cur = cur.parentNode) {
+        if (cur === this) return true;
+      }
+      return false;
+    }
     get nextSibling() {
       if (!this.parentNode) return null;
       const i = this.parentNode.children.indexOf(this);
