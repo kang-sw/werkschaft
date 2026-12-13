@@ -352,6 +352,7 @@
     var opts = insOpts(g.a, g.b), rel = x - list.getBoundingClientRect().left;
     if (!opts.length || rel > insWidth(opts)) return insHide();
     HV = { list: list, a: g.a, b: g.b, y: g.y, opts: opts, pick: insPick(opts, rel) };
+    trackerActivity();
     var s = list.querySelector(':scope > .hins');
     if (!s) {
       list.insertAdjacentHTML('beforeend', '<div class="hins" aria-hidden="true"><span class="hdep"></span><span class="hl"></span><span class="hb"><svg class="i"><use href="#tki-plus"/></svg></span>' +
@@ -376,6 +377,7 @@
     HV.list.classList.remove('hins-on');
     insPar(null);
     HV = null;
+    trackerActivity();
   }
   function insMove(e) {
     var t = e.target, list = own(t) && t.closest('#card-items[data-view="list"] .plist');

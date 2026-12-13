@@ -11,11 +11,22 @@ function fn(file, name) {
   return s.slice(a, b + 5);
 }
 const scheduler = fs.readFileSync(path.resolve(root, '../wswhiteboard/assets/layout-phase.js'), 'utf8');
+const leases = fs.readFileSync(path.resolve(root, '../wswhiteboard/assets/activity-lease.js'), 'utf8');
+// Listener targets record attach/detach so tests dispatch only what is attached.
+function target(extra) {
+  const listeners = {};
+  return Object.assign({ listeners,
+    addEventListener(t, f) { (listeners[t] ||= []).push(f); },
+    removeEventListener(t, f) { listeners[t] = (listeners[t] || []).filter(x => x !== f); },
+    dispatch(t, e) { (listeners[t] || []).slice().forEach(f => f(e)); } }, extra);
+}
 function harness() {
   const frames = new Map(), log = []; let id = 0;
   const c = { console, setTimeout, clearTimeout, performance, ui: {}, MP: null, MN: null, HV: null, tipFor: null,
-    trackerScrollTargets: new Set(), lastTkhw: '', lastTktop: '', innerWidth: 800, innerHeight: 600 };
+    trackerScrollTargets: new Set(), lastTkhw: '', lastTktop: '', innerWidth: 800, innerHeight: 600,
+    WKF: { slot: null }, wkFramePlace() {} };
   c.window = c;
+  const win = target(); c.addEventListener = win.addEventListener; c.removeEventListener = win.removeEventListener;
   c.requestAnimationFrame = f => { frames.set(++id, f); return id; };
   c.cancelAnimationFrame = i => frames.delete(i);
   vm.createContext(c); vm.runInContext(scheduler, c);
@@ -26,32 +37,70 @@ function harness() {
   const preview = { style, get offsetHeight() { read(); return 100; } };
   const row = { style, querySelector() { read(); return preview; }, getBoundingClientRect() { read(); return {left:10,right:410,top:200,bottom:230}; } };
   const clip = {getBoundingClientRect() { read(); return {top:30,bottom:500}; }};
-  c.document = {hidden:false, body:{}, querySelectorAll() { read(); return [row]; }, documentElement:{style} };
+  c.document = target({hidden:false, body:{}, querySelectorAll() { read(); return [row]; }, documentElement:{style} });
   c.$ = key => key === 'tkclip' ? clip : {style};
   c.openerMoved = () => { read(); return !!c.moved; };
-  c.closeMenu = () => { write(); c.MN = null; };
-  c.insHide = () => { if (c.HV) { write(); c.HV = null; } };
-  c.hideTip = () => { write(); c.tipFor = null; };
+  c.closeMenu = () => { write(); c.MN = null; c.trackerActivity(); };
+  c.insHide = () => { if (c.HV) { write(); c.HV = null; c.trackerActivity(); } };
+  c.hideTip = () => { write(); c.tipFor = null; c.trackerActivity(); };
   c.mentionScroll = () => { read(); };
-  for (const [file,names] of [['tracker-mount.js',['trackerScroll','trackerScrollRead']],['tracker-search.js',['placeMoreOnScroll','placeShownMore']]]) {
+  vm.runInContext(leases, c);
+  for (const [file,names] of [['tracker-mount.js',['trackerScroll','trackerScrollRead','trackerSurfaceOpen','trackerActivity','installTrackerLeases']],['tracker-search.js',['placeMoreOnScroll','placeShownMore']]]) {
     vm.runInContext(names.map(n=>fn(file,n)).join('\n'),c);
   }
+  vm.runInContext('var trackerScrollLease = null, trackerDrawerLease = null, trackerWikiLease = null; installTrackerLeases(null, []);', c);
   function flush() { const batch=[...frames.values()]; frames.clear(); batch.forEach(f=>f(0)); }
-  return {c,frames,log,flush,preview};
+  // Set surface state the way the tracker does, then let the leases follow it.
+  function set(state) { for (const k in state) { if (k === 'ui') Object.assign(c.ui, state.ui); else c[k] = state[k]; } c.trackerActivity(); }
+  const scroll = t => c.document.dispatch('scroll', {target:t});
+  const tracker = () => c.wsActivityLease.snapshot().owners.tracker;
+  return {c,win,frames,log,flush,preview,set,scroll,tracker};
 }
 test('closed scroll does no queries, geometry, writes or frames', () => {
-  const h=harness(); for(let i=0;i<100;i++) h.c.trackerScroll({target:{}});
+  const h=harness(); for(let i=0;i<100;i++) h.scroll({});
   assert.equal(h.frames.size,0); assert.deepEqual(h.log,[]);
 });
+test('every surface closed detaches the scroll adapter and wiki placement', () => {
+  const h=harness(), t=h.tracker();
+  assert.deepEqual([t.leases,t.activeLeases,t.listeners,t.observers,t.timers,t.raf],[2,0,0,0,0,0]);
+  assert.equal((h.c.document.listeners.scroll||[]).length,0,'no document scroll listener');
+  assert.equal((h.win.listeners.scroll||[]).length,0,'no window scroll listener');
+});
+test('each tracker surface attaches the scroll adapter once and closing detaches it', () => {
+  for (const [name,open,closed] of [['drawer',{ui:{open:'A'}},{ui:{open:null}}],['page',{ui:{page:'A'}},{ui:{page:null}}],['window',{ui:{win:true}},{ui:{win:false}}],
+    ['tip',{tipFor:{}},{tipFor:null}],['insert hover',{HV:{}},{HV:null}],['mention',{MP:{}},{MP:null}],['menu',{MN:{kind:'sync'}},{MN:null}]]) {
+    const h=harness(), clip=h.c.$('tkclip'); h.c.$=()=>clip; // page and window placement read their own clip
+    h.set(open); h.set(open);
+    assert.equal((h.c.document.listeners.scroll||[]).length,1,name+': one capture scroll listener');
+    h.scroll({}); h.scroll({}); assert.equal(h.frames.size,1,name+': scrolls coalesce into one frame');
+    h.flush(); h.set(closed);
+    assert.equal((h.c.document.listeners.scroll||[]).length,0,name+': closing detaches it');
+    const n=h.log.length; h.scroll({}); assert.equal(h.frames.size,0); assert.equal(h.log.length,n);
+  }
+});
+test('document hidden suspends the adapter of an open surface and visibility restores it', () => {
+  const h=harness(); h.set({ui:{open:'A'}});
+  h.c.wsActivityLease.setDocumentActive(false);
+  assert.equal((h.c.document.listeners.scroll||[]).length,0); h.scroll({}); assert.equal(h.frames.size,0);
+  h.c.wsActivityLease.setDocumentActive(true);
+  assert.equal((h.c.document.listeners.scroll||[]).length,1);
+});
+test('wiki frame scroll placement listens only while the frame has a slot', () => {
+  const h=harness(), place=()=>(h.win.listeners.scroll||[]).length;
+  h.set({ui:{open:'A'}}); assert.equal(place(),0,'no slot');
+  h.set({WKF:{slot:{}}}); assert.equal(place(),1,'slot shown');
+  h.set({ui:{open:null}}); assert.equal(place(),0,'drawer closed');
+});
 test('closed drawer still cleans up a lingering tooltip and insertion hover', () => {
-  const h=harness(); h.c.tipFor={}; h.c.HV={};
-  h.c.trackerScroll({target:{}}); assert.deepEqual(h.log,[]); h.flush();
+  const h=harness(); h.set({tipFor:{},HV:{}});
+  h.scroll({}); assert.deepEqual(h.log,[]); h.flush();
   assert.equal(h.c.tipFor,null); assert.equal(h.c.HV,null);
   assert(!h.log.includes('read')); assert.equal(h.c.wsLayoutScheduler.violations.length,0);
+  assert.equal((h.c.document.listeners.scroll||[]).length,0,'cleanup closes the last surface and detaches the adapter');
 });
 test('open scroll coalesces reads then writes, preserving preview placement', () => {
-  const h=harness(); h.c.ui.open='A';
-  for(let i=0;i<100;i++) h.c.trackerScroll({target:{}});
+  const h=harness(); h.set({ui:{open:'A'}});
+  for(let i=0;i<100;i++) h.scroll({});
   assert.deepEqual(h.log,[]); assert.equal(h.frames.size,1); h.flush();
   assert.deepEqual([h.preview.style.left,h.preview.style.width,h.preview.style.top],['38px','366px','227px']);
   assert.equal(h.log.filter(x=>x==='read').length,5);
@@ -60,13 +109,13 @@ test('open scroll coalesces reads then writes, preserving preview placement', ()
 });
 test('menu closes only for an outside scroll that moves its opener', () => {
   const h=harness(), inside={nodeType:1}, outside={nodeType:1};
-  h.c.$=()=>({contains:t=>t===inside}); h.c.MN={kind:'item'};
-  h.c.trackerScroll({target:outside}); h.flush(); assert(h.c.MN);
-  h.c.moved=true; h.c.trackerScroll({target:inside}); h.flush(); assert(h.c.MN);
-  h.c.trackerScroll({target:inside}); h.c.trackerScroll({target:outside}); h.flush(); assert.equal(h.c.MN,null);
+  h.c.$=()=>({contains:t=>t===inside}); h.set({MN:{kind:'item'}});
+  h.scroll(outside); h.flush(); assert(h.c.MN);
+  h.c.moved=true; h.scroll(inside); h.flush(); assert(h.c.MN);
+  h.scroll(inside); h.scroll(outside); h.flush(); assert.equal(h.c.MN,null);
 });
 test('owner cancellation prevents queued scroll work after page teardown', () => {
-  const h=harness(); h.c.ui.open='A'; h.c.trackerScroll({target:{}});
+  const h=harness(); h.set({ui:{open:'A'}}); h.scroll({});
   h.c.wsLayoutScheduler.cancelOwner('tracker'); h.flush(); assert.deepEqual(h.log,[]);
 });
 module.exports={fn};

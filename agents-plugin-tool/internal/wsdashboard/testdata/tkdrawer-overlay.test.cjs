@@ -214,6 +214,7 @@ test('outside-click dismisses #tkdrawer via collapse() while excluding all track
     imgRetry() {},
     insMove() {},
     trackerScroll() {},
+    installTrackerLeases() {},
     mvOver() {},
     mvDropped() {},
     pmClick() {},
