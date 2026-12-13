@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import shutil
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -193,6 +194,30 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(manifest.stat().st_mtime_ns, stamp)
         subprocess.run(args + ['--check'], check=True)
 
+    def test_manifest_regeneration_preserves_or_defaults_permissions(self):
+        manifest = self.source.parent / 'manifest.json'
+        for existing_mode in (0o644, 0o640, None):
+            with self.subTest(existing_mode=existing_mode):
+                if existing_mode is None:
+                    manifest.unlink()
+                    expected_mode = 0o644
+                else:
+                    manifest.write_bytes(b'stale')
+                    manifest.chmod(existing_mode)
+                    expected_mode = stat.S_IMODE(manifest.stat().st_mode)
+                with mock.patch.object(generator.os, 'chmod', wraps=os.chmod) as chmod:
+                    generator.regenerate_resource_manifest(self.repo)
+                # On Windows chmod supports only read-only/writable bits.
+                # Assert the requested policy as well as real POSIX results.
+                chmod.assert_called_once()
+                temporary, mode = chmod.call_args.args
+                self.assertEqual(temporary.parent, manifest.parent)
+                self.assertEqual(mode, expected_mode)
+                self.assertFalse(temporary.exists())
+                if os.name != 'nt':
+                    self.assertEqual(stat.S_IMODE(manifest.stat().st_mode), expected_mode)
+                generator.validate_resource_manifest(self.repo)
+
     def test_manifest_failed_write_preserves_original_and_cleans_temporary(self):
         manifest = self.source.parent / 'manifest.json'
         original = manifest.read_bytes()
@@ -362,6 +387,11 @@ class GenerationTests(unittest.TestCase):
 
     def test_launcher_generates_before_build_without_running_go(self):
         launcher = load(REPO / 'agents-plugin-wsflow/bin/ws-mcp-launcher.py', 'launcher_build_assets')
+        # Keep platform detection out of the mocked subprocess runner: Python
+        # may invoke a Windows command when its platform cache is cold.
+        host = mock.patch.object(launcher, 'host_os', return_value='linux')
+        host.start()
+        self.addCleanup(host.stop)
         runtime = self.repo / 'runtime'
         frontend = self.repo / 'agents-plugin-tool/frontend/build.mjs'
         frontend.parent.mkdir(parents=True)

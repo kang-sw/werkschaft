@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 import tempfile
 
@@ -107,6 +108,7 @@ def regenerate_resource_manifest(repo):
         data = data.replace(char, chr(92) + "u%04x" % ord(char))
     expected = (data + chr(10)).encode("utf-8")
     if not path.exists() or path.read_bytes() != expected:
+        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(dir=path.parent, delete=False,
@@ -114,6 +116,7 @@ def regenerate_resource_manifest(repo):
                 temporary = Path(stream.name)
                 stream.write(expected)
                 stream.flush()
+            os.chmod(temporary, mode)
             os.replace(temporary, path)
         finally:
             if temporary is not None:
