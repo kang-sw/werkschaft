@@ -98,10 +98,13 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 		if priorSummary == nil {
 			priorSummary = wscompact.ParseCheckpointSummary(prior.Summary)
 		}
+		// A carryover note is shown by one checkpoint only.
+		priorSummary = wscompact.DropCarryoverUnavailableNote(priorSummary)
 	}
 	if prior == nil && priorSummary == nil && a.cfg.PriorSummary != nil {
 		priorSummary = a.cfg.PriorSummary(ctx)
 	}
+	carryoverUnavailable := wscompact.HasCarryoverUnavailableNote(priorSummary)
 
 	var prose []string
 	var rereadPaths []string
@@ -185,6 +188,7 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 	if a.cfg.CompactionState != nil {
 		state = a.cfg.CompactionState(since)
 	}
+	prose = wscompact.WithCarryoverUnavailableNote(prose, carryoverUnavailable)
 	effective := &wscompact.LeadSummary{Prose: prose, Paths: rereadPaths}
 	var structured *wscompact.SummarySnapshot
 	if _, ok := wscompact.EncodeCompactionSummaryMeta(effective, secrets...); ok {

@@ -410,6 +410,9 @@ type externalRotationInput struct {
 	rereadBudget                             int
 	autoFallback                             bool
 	state                                    wscompact.CompactionState
+	// carryoverUnavailable keeps wscompact.CarryoverUnavailableNote in the
+	// rendered summary even when new prose replaced the prior residual.
+	carryoverUnavailable bool
 }
 
 // startPooledRotation returns a pendingRotation only when an off-loop call was

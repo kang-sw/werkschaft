@@ -1479,7 +1479,8 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		priorSummary: priorProseSummary, hasDelta: hasDelta,
 		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
 		summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback,
-		state: c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
+		state:                c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
+		carryoverUnavailable: wscompact.HasCarryoverUnavailableNote(priorSummary),
 	}
 	if err := c.startPooledRotation(req, trigger, in); err != nil {
 		return false, err
@@ -1491,7 +1492,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	rec, rp, dialogRes := in.rec, in.rp, in.dialog
 	initialPrompt, latestInstruction, ticket := in.initialPrompt, in.latestInstruction, in.ticket
 	summary, rereadBudget, autoFallback := in.summary, in.rereadBudget, in.autoFallback
-	prose := scrubRotationProse(summary)
+	prose := wscompact.WithCarryoverUnavailableNote(scrubRotationProse(summary), in.carryoverUnavailable)
 	var rereads string
 	effectivePaths := summary.Paths
 	if len(summary.Paths) > 0 {

@@ -378,8 +378,8 @@ func TestWerkLeadSummaryProseCarriedWholeBeyondModelCap(t *testing.T) {
 	must(t, err)
 	t.Cleanup(func() { _ = a.Close() })
 
-	big := strings.Repeat("긴 한국어 요약입니다. ", 700)
-	if len(big) <= 4*wscompact.ProseFieldBytes {
+	big := strings.Repeat("긴 한국어 요약입니다. ", 1000)
+	if len(big) <= 4*wscompact.ProseFieldBytes || 2*len(big) <= wscompact.MaxSummaryMetaBytes {
 		t.Fatalf("fixture too small: %d bytes", len(big))
 	}
 	lead := wscompact.DraftFromSummary(&wscompact.LeadSummary{Prose: []string{big, "", big + "끝", "", "", "", ""}})
