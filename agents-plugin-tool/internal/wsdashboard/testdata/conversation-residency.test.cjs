@@ -8,11 +8,12 @@ const { El, parse } = require("./conv-live-harness.cjs");
 const assets = path.join(__dirname, "../assets");
 const shared = path.join(__dirname, "../../wswhiteboard/assets");
 const source = name => fs.readFileSync(path.join(assets, name), "utf8");
-const key = i => "e" + String(i).padStart(3, "0");
+const key = i => "e" + String(i).padStart(4, "0");
 
 function fixture({ count = 12, cap = 4, top = 800, client = 400, rowHeight = 200, payload = null, MutationObserver = null } = {}) {
   const listeners = new Map(), resets = [], removed = [], requests = [], frames = new Map(), natural = new Map();
   let sequence = 0, ctx, selection = { isCollapsed: true };
+  const stats = { rects: 0 };
   const checkMutation = () => { if (ctx && ctx.wsLayoutInstance.phase() === "read") throw Error("mutation in read phase"); };
   function element(node) {
     Object.defineProperty(node, "style", { value: new Proxy({}, { set(obj, prop, value) { checkMutation(); obj[prop] = value; return true; } }), configurable: true });
@@ -21,6 +22,7 @@ function fixture({ count = 12, cap = 4, top = 800, client = 400, rowHeight = 200
     node.click = () => (listeners.get(node) || []).forEach(fn => fn({ target: node }));
     node.getBoundingClientRect = () => {
       assert.notEqual(ctx.wsLayoutInstance.phase(), "write", "geometry must not be read in a write");
+      stats.rects++;
       if (node === pane) return { top: 100, bottom: 100 + client, height: client };
       let offset = 0;
       for (const sibling of box.children) { if (sibling === node || sibling.contains(node)) break; offset += height(sibling); }
@@ -37,7 +39,8 @@ function fixture({ count = 12, cap = 4, top = 800, client = 400, rowHeight = 200
       const original = node[name].bind(node);
       node[name] = (...args) => {
         checkMutation();
-        if (name === "replaceChild" && node === box && args[1].hasAttribute("data-entry") && !args[1].hasAttribute("data-convo-spacer")) removed.push(args[1].getAttribute("data-entry"));
+        const old = name === "replaceChild" ? args[1] : name === "removeChild" ? args[0] : null;
+        if (old && node === box && old.hasAttribute("data-entry") && !old.hasAttribute("data-convo-spacer")) removed.push(old.getAttribute("data-entry"));
         return original(...args);
       };
     });
@@ -111,10 +114,13 @@ function fixture({ count = 12, cap = 4, top = 800, client = 400, rowHeight = 200
     assert.equal(frames.size, 0, "scheduler settles without recurring work");
   }
   function move(value) { pane.scrollTop = value; (listeners.get("pane:scroll") || []).forEach(fn => fn({ target: pane })); settle(); }
-  const row = i => box.children.find(n => n.getAttribute("data-entry") === key(i));
+  // An evicted key resolves to the range spacer that now stands for it.
+  const row = i => ctx.entryKeys(box)[key(i)];
+  const spacers = () => box.children.filter(n => n.hasAttribute("data-convo-spacer"));
   const mounted = () => box.children.filter(n => !n.hasAttribute("data-convo-spacer")).map(n => n.getAttribute("data-entry"));
   const fire = (type, target) => doc.dispatchEvent({ type, target });
-  return { ctx, win, doc, pane, box, reg, cache, removed, requests, row, mounted, settle, move, fire, natural, parseRows,
+  return { ctx, win, doc, pane, box, reg, cache, removed, requests, row, mounted, spacers, settle, move, fire, natural, parseRows, stats,
+    pending: () => frames.size,
     select(value) { selection = value; }, reset() { resets.forEach(fn => fn()); },
     top: () => pane.scrollTop, manual: () => reg.children.find(n => n.tagName === "BUTTON") };
 }
@@ -124,11 +130,13 @@ test("unpinned eviction is bidirectional and farthest first; spacers keep height
   const html = h.row(1).outerHTML;
   h.settle();
   assert.deepEqual(h.mounted(), [4, 5, 6, 7].map(key));
-  assert.deepEqual(h.removed, [12, 11, 1, 10, 2, 9, 3, 8].map(key));
+  assert.deepEqual(h.removed, [1, 2, 3, 8, 9, 10, 11, 12].map(key), "evicted runs apply in document order");
   const spacer = h.row(1);
+  assert.equal(h.row(3), spacer, "adjacent evicted rows share one range spacer");
+  assert.deepEqual(h.spacers().map(n => [n.getAttribute("data-entry"), n.getAttribute("data-last"), n.getAttribute("data-count")]), [[key(1), key(3), "3"], [key(8), key(12), "5"]]);
   assert.equal(spacer.getAttribute("data-cursor"), key(1));
-  assert.equal(spacer.getAttribute("data-height"), "200");
-  assert.equal(spacer.style.height, "200px");
+  assert.equal(spacer.getAttribute("data-height"), "600");
+  assert.equal(spacer.style.height, "600px");
   assert.equal(spacer.getAttribute("class"), null);
   assert.equal(spacer.children.length, 0);
   assert.equal(h.cache.peek(key(1)), html);
@@ -165,16 +173,20 @@ test("the observer watches row membership only, discards its own writes, and ste
   h.win.getComputedStyle = n => { styles++; return style(n); };
   h.pane.getBoundingClientRect = () => { passes++; return rect(); };
   h.fire("input", h.pane);
+  assert.equal(h.pending(), 0, "an input outside the conversation box queues nothing");
+  h.fire("input", h.row(5));
   h.settle();
   assert.equal(passes, 1);
   assert.equal(counts, 0, "unchanged rows are not recounted");
   assert.equal(styles, 0, "only rows being evicted read computed style");
   assert.deepEqual(h.mounted(), [4, 5, 6, 7].map(key));
-  passes = 0;
+  passes = 0; taken = 0;
   pending = [{ type: "childList" }];
-  h.fire("input", h.pane);
+  h.fire("input", h.row(5));
   h.settle();
-  assert.equal(passes, 2, "a record left by another writer queues one follow-up pass");
+  assert.equal(passes, 1, "a record left by another writer folds into the next pass as a rescan");
+  assert.equal(pending.length, 0);
+  assert.equal(counts, 0, "a rescan still counts only nodes it has not seen");
 });
 
 test("cached entries restore ahead of viewport with exact HTML and anchor compensation", () => {
@@ -222,8 +234,8 @@ test("following bottom is bounded and repeated up/down traversal reaches a node 
     assert.equal(actual, expected);
     counts.push(actual);
   }
-  assert.equal(new Set(counts).size, 1);
-  assert.equal(counts[0], 780, "150 five-node rows plus 30 scalar spacer nodes");
+  for (let i = 2; i < counts.length; i++) assert.equal(counts[i], counts[i - 2], "each scroll position returns to the same node count");
+  assert.ok(Math.max(...counts) <= 752, "150 five-node rows plus at most two range spacers, not 30 per-row spacers");
   assert.equal(h.win.wsResidencyLedger.snapshot().detachedNodes.total, 0);
 });
 
@@ -245,7 +257,7 @@ test("exhaustion pauses auto history but manual history load and its existing en
 });
 
 test("dropped HTML uses the existing before-cursor route even after the older-history end", async () => {
-  const html = '<div class="msg" data-entry="e003" data-height="200"><span>refetched</span></div>';
+  const html = '<div class="msg" data-entry="e0003" data-height="200"><span>refetched</span></div>';
   const h = fixture({ payload: { html, before: key(2), end: false } });
   h.settle();
   h.win.wsResidencyLedger.configure({ cacheBytes: 1 });
@@ -255,7 +267,7 @@ test("dropped HTML uses the existing before-cursor route even after the older-hi
   h.move(600);
   for (let i = 0; i < 12; i++) await Promise.resolve();
   h.settle();
-  assert.match(h.requests[0], /before=e004$/);
+  assert.match(h.requests[0], /before=e0004$/);
   assert.equal(h.row(3).hasAttribute("data-convo-spacer"), false);
   assert.equal(h.row(3).outerHTML, html);
   assert.equal(h.ctx.histEnd, true, "recovery must not change the older pagination cursor/end");
@@ -278,8 +290,14 @@ test("hidden rows preserve their absence from flex spacing when evicted", () => 
   h.row(1).hidden = true;
   h.settle();
   assert.equal(h.row(1).hasAttribute("data-convo-spacer"), true);
-  assert.equal(h.row(1).hidden, true);
-  assert.equal(h.row(1).getAttribute("data-height"), "0");
+  assert.equal(h.row(1).getAttribute("data-count"), "4");
+  assert.equal(h.row(1).hidden, false, "a range with a shown row takes flex space");
+  assert.equal(h.row(1).getAttribute("data-height"), "600", "only the three shown rows contribute height");
+  const only = h.ctx.convoSpacerMake(h.box, [{ k: "x1", at: "", s: 0, v: 0 }, { k: "x2", at: "", s: 0, v: 0 }], 10);
+  assert.equal(only.hidden, true, "a range of only hidden rows stays out of flex spacing");
+  assert.equal(only.getAttribute("data-height"), "0");
+  const gapped = h.ctx.convoSpacerMake(h.box, [{ k: "y1", at: "", s: 50, v: 1 }, { k: "y2", at: "", s: 0, v: 0 }, { k: "y3", at: "", s: 70, v: 1 }], 10);
+  assert.equal(gapped.getAttribute("data-height"), "130", "inner flex gaps between shown rows are preserved");
 });
 
 test("a selection range protects intermediate rows, beyond its endpoint rows", () => {
@@ -292,4 +310,72 @@ test("a selection range protects intermediate rows, beyond its endpoint rows", (
   for (const i of [1, 2, 3]) assert.equal(h.row(i).hasAttribute("data-convo-spacer"), false);
   const leases = h.win.wsResidencyLedger.snapshot().protectedResidency.leases;
   assert.equal(leases.filter(l => l.reason === "selection").length, 3);
+});
+
+const bottom = n => n * 200 - 400;
+
+test("thousands of evicted rows collapse into O(1) range spacers and never exhaust connected nodes", () => {
+  const h = fixture({ count: 3000, cap: 150, top: bottom(3000) });
+  // Per-row spacers would need 750 + 2850 nodes; ranges keep 751 under this ceiling.
+  h.win.wsResidencyLedger.configure({ connectedNodes: 1000 });
+  h.settle();
+  assert.equal(h.mounted().length, 150);
+  assert.equal(h.spacers().length, 1);
+  assert.equal(h.spacers()[0].getAttribute("data-count"), "2850");
+  assert.equal(h.spacers()[0].style.height, 2850 * 200 + "px", "exact total placeholder height");
+  for (const top of [bottom(3000) / 2, 0, bottom(3000)]) {
+    h.move(top);
+    assert.equal(h.mounted().length, 150);
+    // Spacers separate mounted runs: a jump leaves at most one more, never one per row.
+    assert.ok(h.spacers().length <= 3, "spacers stay bounded at " + top);
+    const ledger = h.win.wsResidencyLedger;
+    assert.equal(ledger.snapshot().connectedNodes.conversation, h.box.children.reduce((n, row) => n + ledger.countDomNodes(row), 0));
+    assert.equal(ledger.canAutoExpand("conversation"), true);
+    assert.equal(h.manual(), undefined);
+    if (top === 0) assert.equal(h.row(1).outerHTML.includes("exact 1"), true, "scrolling back hydrates the oldest rows");
+  }
+});
+
+test("per-pass geometry and protection checks are independent of evicted history size", () => {
+  const measure = count => {
+    const h = fixture({ count, cap: 150, top: bottom(count) });
+    h.settle();
+    let checks = 0;
+    const protect = h.ctx.convoEntryProtection;
+    h.ctx.convoEntryProtection = (...args) => { checks++; return protect(...args); };
+    h.stats.rects = 0;
+    h.fire("input", h.row(count - 1));
+    h.move(bottom(count) - 30);
+    return { rects: h.stats.rects, checks };
+  };
+  const small = measure(300), large = measure(3000);
+  assert.deepEqual(large, small);
+  assert.ok(small.rects <= 8, "pane, spacers and edge rows only: " + small.rects);
+  assert.ok(small.checks <= 2, "only the event's row is rechecked: " + small.checks);
+});
+
+test("unrelated document input, focus and selection events queue no residency work", () => {
+  const h = fixture({ count: 300, cap: 150, top: bottom(300) });
+  h.settle();
+  h.stats.rects = 0;
+  const outside = h.parseRows('<input type="text">')[0];
+  for (const type of ["focusin", "focusout", "input", "change", "compositionstart", "compositionend"]) h.fire(type, outside);
+  h.select({ isCollapsed: false, anchorNode: outside, focusNode: outside, rangeCount: 0 });
+  h.fire("selectionchange");
+  assert.equal(h.pending(), 0);
+  assert.equal(h.stats.rects, 0);
+});
+
+test("merged rows replace or split range spacers in key order", () => {
+  const h = fixture();
+  h.settle();
+  const merged = h.parseRows('<div><div class="msg" data-entry="e0002" data-height="200"><span>new 2</span></div>' +
+    '<div class="msg" data-entry="e00025" data-height="200"><span>between</span></div></div>')[0];
+  h.ctx.mergeEntries(h.box, merged, null);
+  const order = h.box.children.map(n => (n.hasAttribute("data-convo-spacer") ? "s:" : "") + n.getAttribute("data-entry"));
+  assert.deepEqual(order.slice(0, 4), ["s:" + key(1), key(2), "e00025", "s:" + key(3)]);
+  assert.equal(h.row(2).outerHTML.includes("new 2"), true);
+  assert.equal(h.row(1).style.height, "200px");
+  assert.equal(h.row(3).style.height, "200px");
+  h.settle();
 });

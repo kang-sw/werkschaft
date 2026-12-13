@@ -147,11 +147,11 @@ var lower=h.querySelector('.history-gap');click(lower.querySelector('[data-load=
 check('loads exhaust both gaps',[liveIDs(h),h.querySelectorAll('.history-gap').length],[['e1','e2','e3','e4','e5','e6','e7','e8','e9'],0]);
 offscreenRows=true;foldWatch.onChange({visible:true});foldWatch.onOut({ratio:0});
 flush();flush();flush();
-check('refold keeps whole rows as scalar spacers',[liveIDs(h),h.querySelectorAll('.wb-history-spacer').length,h.querySelectorAll('.history-gap').length],[[],9,0]);
+check('refold keeps whole rows as one range spacer',[liveIDs(h),h.querySelectorAll('.wb-history-spacer').length,window.wbHistory.capture(document)[0].evicted.length,h.querySelectorAll('.history-gap').length],[[],1,9,0]);
 var reopened=window.wbHistory.loadTarget(document,'e6');
 check('refolded target restores synchronously',reopened&&reopened.id,'e6');
 offscreenRows=true;foldWatch.onChange({visible:true});foldWatch.onOut({ratio:0});flush();flush();
-check('second refold retains scalar membership',h.querySelectorAll('.wb-history-spacer').length,9);
+check('second refold retains scalar membership',[h.querySelectorAll('.wb-history-spacer').length,window.wbHistory.capture(document)[0].evicted.map(function(r){return r.key;}).join()],[1,'e1,e2,e3,e4,e5,e6,e7,e8,e9']);
 offscreenRows=false;
 // The landed initializer still shares one capture per actual scroller.
 var batchHistories=[];for(var i=0;i<8;i++)batchHistories.push(board(gap(rows(1,10,400),true)+row(11,20)));
@@ -242,6 +242,8 @@ Object.defineProperty(E.prototype,'tagName',{get:function(){return this.tag.toUp
 Object.defineProperty(E.prototype,'nodeType',{get:function(){return this.tag==='#fragment'?11:1;}});
 Object.defineProperty(E.prototype,'parentElement',{get:function(){return this.parent;}});
 Object.defineProperty(E.prototype,'nextElementSibling',{get:function(){return this.parent&&this.parent.children[this.parent.children.indexOf(this)+1]||null;}});
+Object.defineProperty(E.prototype,'previousElementSibling',{get:function(){return this.parent&&this.parent.children[this.parent.children.indexOf(this)-1]||null;}});
+Object.defineProperty(E.prototype,'lastElementChild',{configurable:true,get:function(){return this.children[this.children.length-1]||null;}});
 Object.defineProperty(E.prototype,'open',{get:function(){return 'open' in this.attrs;},set:function(v){if(v)this.attrs.open='';else delete this.attrs.open;}});
 Object.defineProperty(E.prototype,'isConnected',{get:function(){for(var p=this;p;p=p.parent)if(p===root)return true;return false;}});
 var baseClosest=E.prototype.closest;E.prototype.closest=function(s){return s[0]==='#'?baseClosest.call(this,'[id="'+s.slice(1)+'"]'):baseClosest.call(this,s);};
