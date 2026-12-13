@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestLiveAdmissionBatchesAndReopen(t *testing.T) {
@@ -307,10 +308,16 @@ func TestLiveAdmissionRenewalPreservesRunningState(t *testing.T) {
 	// Ending a registration generation revokes write permission while the live
 	// owner remains running. Failed renewal must fence writes without stopping
 	// that owner or discarding its in-progress turn.
+	before.mu.Lock()
+	before.pendingOutputRate = &wslive.OutputRate{OutputTps: 42, At: 2000}
+	before.mu.Unlock()
 	before.rowAdmission.Store(false)
+	var writes atomic.Int32
+
 	var attempts atomic.Int32
 	refuse := true
 	previous := setLiveSeams(func(s *liveSeams) {
+		s.writeSnapshot = func(path string, data []byte) error { writes.Add(1); return writeLiveSnapshotFile(path, data) }
 		s.admit = func(context.Context, string, string, ...sessionHotOptions) error {
 			attempts.Add(1)
 			if refuse {
@@ -325,6 +332,19 @@ func TestLiveAdmissionRenewalPreservesRunningState(t *testing.T) {
 	}
 	if got := f.server.live.existing(f.keyA); got != before || got.isStopped() || got.hasAdmission() {
 		t.Fatal("failed renewal changed the running owner or granted writes")
+	}
+	before.fire()
+	if writes.Load() != 0 {
+		t.Fatal("revoked owner wrote snapshot")
+	}
+	if rate, _ := wslive.ReadOutputRate(before.dir); rate != nil {
+		t.Fatal("revoked owner appended output rate")
+	}
+	before.mu.Lock()
+	pending := before.pendingOutputRate != nil
+	before.mu.Unlock()
+	if !pending {
+		t.Fatal("fence lost pending output rate")
 	}
 	refuse = false
 	for i := 0; i < 20; i++ {
@@ -342,7 +362,220 @@ func TestLiveAdmissionRenewalPreservesRunningState(t *testing.T) {
 	after.mu.Lock()
 	snap := after.state.Snapshot(2000)
 	after.mu.Unlock()
+	after.fire()
+	if writes.Load() != 1 {
+		t.Fatalf("renewed writes=%d", writes.Load())
+	}
+	disk, err := wslive.ReadSnapshot(wslive.SnapshotPath(after.dir))
+	if err != nil || disk.Lead.TurnStartedAt != 1000 {
+		t.Fatalf("preserved disk turn: %+v %v", disk, err)
+	}
+	rate, err := wslive.ReadOutputRate(after.dir)
+	if err != nil || rate == nil || rate.OutputTps != 42 {
+		t.Fatalf("preserved rate: %+v %v", rate, err)
+	}
 	if snap.Lead.TurnStartedAt != 1000 {
 		t.Fatalf("renewal lost turn start: %d", snap.Lead.TurnStartedAt)
+	}
+}
+
+// The repo seam runs after fire captures reducer progress and before disk ownership.
+func TestLiveAdmissionRefusedDuringFire(t *testing.T) {
+	f := newLiveFixture(t, true)
+	fastLive(t, time.Hour)
+	f.server.dashboardTouch(f.keyA, f.root, false)
+	admissionIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_start", "at": 1000})
+	ls := f.server.live.existing(f.keyA)
+	entry, _ := f.server.intakeSession(f.keyA)
+	var writes atomic.Int32
+	previous := setLiveSeams(func(s *liveSeams) {
+		s.admit = func(context.Context, string, string, ...sessionHotOptions) error { return errors.New("refused") }
+		s.readRepo = func(string) wslive.Repo {
+			done := make(chan struct{})
+			go func() {
+				ls.rowAdmission.Store(false)
+				if _, _, err := f.server.attachLiveSession(f.keyA, ls.dir, entry); err == nil {
+					t.Error("renewal was not refused")
+				}
+				close(done)
+			}()
+			<-done
+			return wslive.Repo{}
+		}
+		s.writeSnapshot = func(string, []byte) error { writes.Add(1); return nil }
+	})
+	defer setLiveSeams(func(s *liveSeams) { *s = previous })
+	ls.fire()
+	if writes.Load() != 0 {
+		t.Fatal("fire wrote after concurrent refusal")
+	}
+}
+
+func TestLiveAdmissionEndFlushPrecedesRevocation(t *testing.T) {
+	f, _ := newSummaryIntakeFixture(t)
+	fastLive(t, time.Hour)
+	summaryIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_start", "at": 1000})
+	summaryIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_end", "at": 2000})
+	ls := f.server.live.existing(f.keyA)
+	var writes atomic.Int32
+	previous := setLiveSeams(func(s *liveSeams) {
+		s.writeSnapshot = func(path string, data []byte) error {
+			writes.Add(1)
+			return writeLiveSnapshotFile(path, data)
+		}
+	})
+	defer setLiveSeams(func(s *liveSeams) { *s = previous })
+	ls.finish()
+	if writes.Load() != 1 || ls.hasAdmission() {
+		t.Fatalf("end writes=%d admission=%v", writes.Load(), ls.hasAdmission())
+	}
+	ls.fire()
+	if writes.Load() != 1 {
+		t.Fatal("timer wrote after end")
+	}
+}
+
+func TestLiveAdmissionSummaryRecoveryRetainsCandidate(t *testing.T) {
+	f, _ := newSummaryIntakeFixture(t)
+	fastLive(t, time.Hour)
+	summaryIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_start", "at": 1000})
+	ls := f.server.live.existing(f.keyA)
+	store := ls.summaryStore()
+	ls.rowAdmission.Store(false)
+	entry, _ := f.server.intakeSession(f.keyA)
+	now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	previous := setLiveSeams(func(s *liveSeams) {
+		s.now = func() time.Time { return now }
+		s.admit = func(context.Context, string, string, ...sessionHotOptions) error { return errors.New("refused") }
+	})
+	defer setLiveSeams(func(s *liveSeams) { *s = previous })
+	if _, _, err := f.server.attachLiveSession(f.keyA, ls.dir, entry); err == nil {
+		t.Fatal("renewal was not refused")
+	}
+	// Observe the actual receiver timer reaching its fence, rather than infer
+	// absence of disk effects from an elapsed quiet window.
+	type recoveryResult struct {
+		n   int
+		err error
+	}
+	recovered := make(chan recoveryResult, 1)
+	store.SetRecovery(func() (int, error) {
+		n, err := ls.recoverSummaryCommits()
+		recovered <- recoveryResult{n, err}
+		return n, err
+	})
+	defer store.SetRecovery(ls.recoverSummaryCommits)
+	if err := store.Register(wslive.RingEntry{Kind: wslive.RingTurn, SummaryHistory: &wslive.SummaryHistory{V: 1, Commit: wslive.SummaryCommit(f.replyA, "fenced-candidate"), Requests: intakeSummaryFixture().Requests}}); err != nil {
+		t.Fatal(err)
+	}
+	// This budget observes a 30s production cadence, not a latency assertion.
+	deadline := time.NewTimer(time.Until(wstestutil.Deadline(t, 45*time.Second)))
+	defer deadline.Stop()
+	select {
+	case result := <-recovered:
+		if result.n != 0 || !errors.Is(result.err, errLiveAdmissionRetired) {
+			t.Fatalf("autonomous fenced recovery=%d %v", result.n, result.err)
+		}
+	case <-deadline.C:
+		t.Fatal("summary recovery timer did not reach the admission fence")
+	}
+	store.SetRecovery(ls.recoverSummaryCommits)
+	if n, err := ls.recoverSummaryCommits(); n != 0 || !errors.Is(err, errLiveAdmissionRetired) {
+		t.Fatalf("fenced recovery=%d %v", n, err)
+	}
+	ls.retrySummaryCommits()
+	if !store.Pending() {
+		t.Fatal("fenced retry lost candidate")
+	}
+	if rows, err := wslive.ReadRing(wslive.RingDir(ls.dir)); err != nil || len(rows) != 0 {
+		t.Fatalf("fenced ring=%v %v", rows, err)
+	}
+	// Re-admit the same live owner and resume the receiver's autonomous callback.
+	setLiveSeams(func(s *liveSeams) {
+		s.admit = func(context.Context, string, string, ...sessionHotOptions) error { return nil }
+	})
+
+	renewed, _, err := f.server.attachLiveSession(f.keyA, ls.dir, entry)
+	if err != nil || renewed != ls {
+		t.Fatalf("renewal=%p %v", renewed, err)
+	}
+	if n, err := ls.recoverSummaryCommits(); err != nil || n != 1 {
+		t.Fatalf("renewed recovery=%d %v", n, err)
+	}
+	if store.Pending() {
+		t.Fatal("successful recovery retained candidate")
+	}
+}
+
+func TestLiveAdmissionRevokedWriteHorizon(t *testing.T) {
+	for _, valid := range []bool{false, true} {
+		t.Run(fmt.Sprintf("valid=%v", valid), func(t *testing.T) {
+			f := newLiveFixture(t, true)
+			fastLive(t, time.Hour)
+			now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+			var writes atomic.Int32
+			previous := setLiveSeams(func(s *liveSeams) {
+				s.now = func() time.Time { return now }
+				s.writeSnapshot = func(string, []byte) error { writes.Add(1); return nil }
+			})
+			defer setLiveSeams(func(s *liveSeams) { *s = previous })
+			f.server.dashboardTouch(f.keyA, f.root, false)
+			admissionIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_start", "at": 1000})
+			ls := f.server.live.existing(f.keyA)
+			ls.rowAdmission.Store(valid)
+			now = now.Add(liveAdmissionWriteHorizon + time.Second)
+			ls.fire()
+			if valid && writes.Load() != 1 {
+				t.Fatal("valid proof aged out")
+			}
+			if !valid && writes.Load() != 0 {
+				t.Fatal("expired revoked proof wrote")
+			}
+		})
+	}
+}
+
+func TestLiveAdmissionStdioEOFCloseFinalSnapshot(t *testing.T) {
+	f, _ := newSummaryIntakeFixture(t)
+	fastLive(t, time.Hour)
+	now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	var writes atomic.Int32
+	previous := setLiveSeams(func(s *liveSeams) {
+		s.now = func() time.Time { return now }
+		s.writeSnapshot = func(path string, data []byte) error { writes.Add(1); return writeLiveSnapshotFile(path, data) }
+	})
+	defer setLiveSeams(func(s *liveSeams) { *s = previous })
+	out := callToolWithKey(t, f.server, 42, f.keyA, dashboardIntakeTool, map[string]any{
+		"adapter": "fixture", "events": []any{map[string]any{"kind": "turn_start", "at": 1000}, map[string]any{"kind": "turn_end", "at": 2000}},
+	})
+	if !strings.Contains(out, "ok:") {
+		t.Fatal(out)
+	}
+	ls := f.server.live.existing(f.keyA)
+	if ls == nil || ls.rowAdmission == nil || ls.rowAdmission.Load() || ls.isStopped() {
+		t.Fatal("EOF did not revoke only the registration proof")
+	}
+	if writes.Load() != 0 {
+		t.Fatal("fixture timer unexpectedly fired")
+	}
+	f.server.Close()
+	if writes.Load() != 1 || !ls.isStopped() {
+		t.Fatalf("close writes=%d stopped=%v", writes.Load(), ls.isStopped())
+	}
+	disk, err := wslive.ReadSnapshot(wslive.SnapshotPath(ls.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls.mu.Lock()
+	want := ls.state.Snapshot(now.UnixMilli()).ForDisk()
+	ls.mu.Unlock()
+	gotJSON, _ := json.Marshal(disk)
+	wantJSON, _ := json.Marshal(want)
+	if string(gotJSON) != string(wantJSON) {
+		t.Fatalf("final snapshot differs: got %s want %s", gotJSON, wantJSON)
+	}
+	ls.fire()
+	if writes.Load() != 1 {
+		t.Fatal("stopped timer wrote after close")
 	}
 }

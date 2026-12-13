@@ -63,6 +63,11 @@ import (
 
 const dashboardIntakeTool = "dashboard.intake"
 
+// A revoked registration proof forces the next generation to re-admit. Its
+// current generation may finish inside the daemon's 24h archiveAdmissionCooldown
+// (wsdashboard/session_archive_admission.go); leave a one-hour safety margin.
+const liveAdmissionWriteHorizon = 23 * time.Hour
+
 // liveSeams are the writer's timings and file writers (test seams).
 // debounceUrgent applies to a change of the lead's phase or streamed reply,
 // debounceAgent to a batch whose every change is a subagent's own activity
@@ -189,6 +194,10 @@ type liveSession struct {
 	// admitted is attachment-scoped proof; stop/finish revoke it.
 	admitted     bool
 	rowAdmission *atomic.Bool
+	admittedAt   time.Time
+	refused      bool
+	// admissionFence is the registration mutex; take it before registration/slot locks.
+	admissionFence *sync.Mutex
 	// The hosted flush clock: dirty reports a change since the last file
 	// write, flushNow a turn end since it, and lastFlush is its time.
 	dirty, flushNow bool
@@ -223,12 +232,19 @@ func (h *liveHub) session(key, dir, root string, nudge func(), active func() boo
 	if h.sessions == nil {
 		h.sessions = map[string]*liveSession{}
 	}
-	ls, ok := h.sessions[key]
-	if ok && ls.dir == dir && !ls.isStopped() {
-		return ls, false
-	}
-	if ok {
-		ls.stop()
+	for {
+		old, ok := h.sessions[key]
+		if ok && old.dir == dir && !old.isStopped() {
+			return old, false
+		}
+		if !ok || old.isStopped() {
+			break
+		}
+		// stop takes the admission mutex; dashboardTouch holds that mutex
+		// while looking up the hub, so never stop while holding h.mu.
+		h.mu.Unlock()
+		old.stop()
+		h.mu.Lock()
 	}
 	state := wslive.NewState(key)
 	records, folded, err := wslive.ReadObservedFold(dir)
@@ -247,7 +263,7 @@ func (h *liveHub) session(key, dir, root string, nudge func(), active func() boo
 		}
 	}
 	ls = &liveSession{
-		dir: dir, root: root, replyID: state.ReplyID(), admitted: true,
+		dir: dir, root: root, replyID: state.ReplyID(), admitted: true, admittedAt: currentLiveSeams().now(),
 		nudge: nudge, active: active, debug: debug, state: state,
 		outputRates: wslive.NewOutputRateLog(dir),
 		observedLog: wslive.NewObservedLog(dir),
@@ -345,14 +361,15 @@ func (h *liveHub) close() {
 }
 
 // finish stops the session; a hosted one flushes its snapshot file first
-// and then releases its slot.
+// and then releases its slot, before revoking admission.
 func (ls *liveSession) finish() {
 	defer ls.revokeAdmission()
-	defer func() {
-		_ = ls.outputRates.Close()
-		ls.closeObservedLog()
-	}()
-	if !ls.halt() || ls.slot == nil {
+	defer func() { _ = ls.outputRates.Close(); ls.closeObservedLog() }()
+	if ls.isStopped() {
+		return
+	}
+	if ls.slot == nil {
+		ls.halt()
 		return
 	}
 	ls.repoMu.Lock()
@@ -363,26 +380,33 @@ func (ls *liveSession) finish() {
 	}
 	ls.repoMu.Unlock()
 	ls.writeMu.Lock()
-	ls.mu.Lock()
-	snap := ls.state.Snapshot(currentLiveSeams().now().UnixMilli())
-	var outputRate *wslive.OutputRate
-	if ls.pendingOutputRate != nil {
-		copy := *ls.pendingOutputRate
-		outputRate = &copy
-	}
-	ls.mu.Unlock()
-	snap.Repo = repo
-	data, err := json.Marshal(snap.ForDisk())
-	if err == nil {
-		err = ls.withSlotOwner(func() error {
-			if err := writeLiveSnapshot(ls.dir, data); err != nil {
-				return err
-			}
-			return ls.outputRates.Append(outputRate)
-		})
-	}
+	err := ls.withSlotOwner(func() error {
+		// Admission was checked while the generation was running. Halt and capture
+		// its final state under that same fence, before any other writer can enter.
+		if !ls.halt() {
+			return nil
+		}
+		ls.mu.Lock()
+		snap := ls.state.Snapshot(currentLiveSeams().now().UnixMilli())
+		var rate *wslive.OutputRate
+		if ls.pendingOutputRate != nil {
+			copy := *ls.pendingOutputRate
+			rate = &copy
+		}
+		ls.mu.Unlock()
+		snap.Repo = repo
+		data, err := json.Marshal(snap.ForDisk())
+		if err != nil {
+			return err
+		}
+		if err := writeLiveSnapshot(ls.dir, data); err != nil {
+			return err
+		}
+		return ls.outputRates.Append(rate)
+	})
+	ls.halt()
 	ls.writeMu.Unlock()
-	if err != nil {
+	if err != nil && !errors.Is(err, errLiveAdmissionRetired) {
 		ls.debug("dashboard.snapshot_write_error", map[string]any{"error": err.Error()})
 	}
 	ls.slot.Close()
@@ -680,9 +704,23 @@ func (s *Server) attachLiveSession(key, dir string, entry sessionEntry) (*liveSe
 	if renew {
 		if proof == nil {
 			if err := s.admitLiveSession(dir, key); err != nil {
+				if old != nil && old.dir == dir {
+					s.dashboard.mu.Lock()
+					old.mu.Lock()
+					if !old.stopped {
+						old.refused = true
+					}
+					old.mu.Unlock()
+					s.dashboard.mu.Unlock()
+				}
 				return nil, false, err
 			}
 		}
+	}
+	// Retire replaced state before taking registration ownership: stop takes
+	// the registration admission mutex, whose order precedes the row lock.
+	if old != nil && old.dir != dir && !old.isStopped() {
+		old.stop()
 	}
 	var releaseRow func()
 	if s.live.host != nil && s.ownerPID > 0 {
@@ -701,26 +739,26 @@ func (s *Server) attachLiveSession(key, dir string, entry sessionEntry) (*liveSe
 		}
 	}
 	ls, created := s.live.session(key, dir, entry.root, func() { s.dashboardNudge(key) }, func() bool { return s.liveSessionActive(key, dir) }, s.debugEvent)
-	if renew {
-		// A retired registration proof fences writes, not the live state's
-		// lifetime. Renew authority without losing the turn, debounce or repo
-		// cache; only an explicit stop or directory change replaces the state.
-		ls.mu.Lock()
-		if !ls.stopped {
-			ls.admitted = true
-			ls.rowAdmission = proof
-		}
-		ls.mu.Unlock()
-	}
 	if created {
+		ls.admissionFence = &s.dashboard.mu
 		if s.summaryCapable(ls) {
 			ls.owner = func() (func(), error) { return s.lockSummaryOwner(ls) }
 			ls.publish = func(snap wslive.Snapshot) { s.publishSummaryOwned(ls, snap) }
 			ls.summaryStore().SetWake(ls.slot.RingAppended)
+			ls.summaryStore().SetRecovery(ls.recoverSummaryCommits)
 		}
 	}
 	if releaseRow != nil {
 		releaseRow()
+	}
+	if renew {
+		s.dashboard.mu.Lock()
+		ls.mu.Lock()
+		if !ls.stopped {
+			ls.admitted, ls.refused, ls.admittedAt, ls.rowAdmission = true, false, currentLiveSeams().now(), proof
+		}
+		ls.mu.Unlock()
+		s.dashboard.mu.Unlock()
 	}
 	return ls, created, nil
 }
@@ -731,7 +769,20 @@ func (ls *liveSession) hasAdmission() bool {
 	return ls.admitted && (ls.rowAdmission == nil || ls.rowAdmission.Load())
 }
 
+// canWriteAdmission reads only RAM; lockAdmission holds the registration fence
+// through the eventual disk effect so a racing refusal cannot pass this check.
+func (ls *liveSession) canWriteAdmission() bool {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	return ls.admitted && !ls.stopped && !ls.refused &&
+		(ls.rowAdmission == nil || ls.rowAdmission.Load() || currentLiveSeams().now().Sub(ls.admittedAt) < liveAdmissionWriteHorizon)
+}
+
 func (ls *liveSession) revokeAdmission() {
+	if ls.admissionFence != nil {
+		ls.admissionFence.Lock()
+		defer ls.admissionFence.Unlock()
+	}
 	ls.mu.Lock()
 	ls.admitted = false
 	if ls.rowAdmission != nil {
@@ -814,6 +865,14 @@ func (ls *liveSession) fire() {
 		ls.onStop()
 		return
 	}
+	// Fenced owners retain state and re-arm without filesystem work or logs.
+	if !ls.canWriteAdmission() {
+		ls.mu.Lock()
+		ls.due = time.Time{}
+		ls.scheduleLocked(currentLiveSeams().heartbeat)
+		ls.mu.Unlock()
+		return
+	}
 	ls.retrySummaryCommits()
 	seams := currentLiveSeams()
 	now := seams.now()
@@ -854,7 +913,7 @@ func (ls *liveSession) fire() {
 		if ls.publish != nil {
 			ls.publish(snap)
 		} else {
-			ls.slot.Publish(snap)
+			_ = ls.withSlotOwner(func() error { ls.slot.Publish(snap); return nil })
 		}
 	}
 	var err error
@@ -873,7 +932,9 @@ func (ls *liveSession) fire() {
 	ls.writeMu.Unlock()
 	switch {
 	case err != nil:
-		ls.debug("dashboard.snapshot_write_error", map[string]any{"error": err.Error()})
+		if !errors.Is(err, errLiveAdmissionRetired) {
+			ls.debug("dashboard.snapshot_write_error", map[string]any{"error": err.Error()})
+		}
 		if ls.slot != nil && write {
 			// Not on disk yet: the next fire or heartbeat tries again.
 			ls.mu.Lock()
