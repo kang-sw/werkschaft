@@ -139,7 +139,7 @@ func (r *OutputRings) ResumeJob(id string, written [3]int64, metas []ChunkMeta, 
 			r.used += latest.residentBytes
 			latest.sealed = false
 			if latest.meta.End != j.written && latest.meta.End[0]/r.opts.ChunkBytes == j.written[0]/r.opts.ChunkBytes {
-				latest.meta.Jumps = append(latest.meta.Jumps, ChunkJump{From: latest.meta.End, To: j.written})
+				latest.meta.Jumps = append(latest.meta.Jumps, ChunkJump{From: latest.meta.End, To: j.written, Lines: j.lines})
 			}
 			j.open = latest
 			r.touch(latest)
@@ -254,81 +254,6 @@ func (r *OutputRings) applyGCLocked(result ColdGCResult) {
 	}
 }
 
-// coldPlan captures payload references under the mutex and loads keys with no
-// ring lock held. Local record snapshots survive immediate capacity eviction.
-func (j *JobOutput) coldPlan(s Stream, offset int64, tail bool, limit int64) readPlan {
-	r := j.rings
-	r.mu.Lock()
-	r.sweepLocked()
-	hydrate := !j.hydrated && !j.released
-	id := j.id
-	r.mu.Unlock()
-	if hydrate {
-		var h ColdHydration
-		if r.opts.Hydrate != nil {
-			h, _ = r.opts.Hydrate(id)
-		}
-		r.mu.Lock()
-		if !j.hydrated && !j.released {
-			r.installMetasLocked(j, h.Metas, false)
-			c := &outChunk{job: j, preview: true}
-			for s, b := range h.Previews {
-				j.preview[s] = append([]byte(nil), b...)
-				c.residentBytes += int64(len(b))
-			}
-			j.previewEnd = j.written
-			if c.residentBytes > 0 {
-				j.previewChunk = c
-				r.used += c.residentBytes
-				r.touch(c)
-			}
-			j.hydrated = true
-			r.touchJobLocked(j)
-		}
-		r.mu.Unlock()
-	}
-	type load struct {
-		c   *outChunk
-		key ChunkKey
-		gen uint64
-	}
-	var loads []load
-	r.mu.Lock()
-	records := make(map[*outChunk][]ChunkRecord)
-	j.eachChunkLocked(func(c *outChunk) {
-		records[c] = append([]ChunkRecord(nil), c.records...)
-		if len(c.records) == 0 && c.cold == coldCommitted && r.opts.Cold != nil {
-			loads = append(loads, load{c, c.meta.ChunkKey, c.putGeneration})
-		}
-	})
-	r.mu.Unlock()
-	for _, l := range loads {
-		loaded, ok, err := r.opts.Cold.LoadChunk(l.key)
-		if err != nil || !ok {
-			continue
-		}
-		r.mu.Lock()
-		if !j.released && !l.c.detached && l.c.putGeneration == l.gen && l.c.cold == coldCommitted {
-			records[l.c] = loaded.Records
-			if len(l.c.records) == 0 {
-				l.c.records = loaded.Records
-				l.c.residentBytes = recordBytes(loaded.Records)
-				r.used += l.c.residentBytes
-			}
-			r.touch(l.c)
-			r.touchJobLocked(j)
-		}
-		r.mu.Unlock()
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	p := selectRun(j.runsWithRecordsLocked(s, records), j.written[s], offset, tail)
-	from, to := planBounds(p, tail, limit)
-	j.touchRunLocked(p.run, from, to)
-	r.touchJobLocked(j)
-	r.enforceLocked()
-	return p
-}
 func planBounds(p readPlan, tail bool, limit int64) (int64, int64) {
 	from, to := p.run.start, p.run.end
 	if limit >= 0 {

@@ -312,7 +312,7 @@ func (r *OutputRings) advanceLocked(j *JobOutput, next [streamCount]int64) {
 		r.onSealLocked(j.open)
 		j.open = nil
 	} else {
-		j.open.meta.Jumps = append(j.open.meta.Jumps, ChunkJump{From: from, To: j.written})
+		j.open.meta.Jumps = append(j.open.meta.Jumps, ChunkJump{From: from, To: j.written, Lines: j.lines})
 	}
 }
 func (r *OutputRings) AppendAt(j *JobOutput, s Stream, data []byte, own, combined int64) {

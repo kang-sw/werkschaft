@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"github.com/kang-sw/devenv/internal/textreader"
-	"sort"
 	"unicode/utf8"
 )
 
@@ -54,74 +53,59 @@ type readPlan struct {
 	below          bool
 }
 
-// runsLocked builds descriptors only. Payload assembly and scans happen
-// after unlocking; B2 can resolve nonresident chunk parts there as well.
-func (j *JobOutput) runsLocked(s Stream) []outputRun { return j.runsWithRecordsLocked(s, nil) }
-func (j *JobOutput) runsWithRecordsLocked(s Stream, records map[*outChunk][]ChunkRecord) []outputRun {
-	var parts []readPart
-	if b := j.preview[s]; len(b) > 0 {
-		parts = append(parts, readPart{start: j.previewEnd[s] - int64(len(b)), data: b, stream: StreamCombined, chunk: j.previewChunk})
-	}
-	add := func(c *outChunk) {
-		if c == nil {
+// runsLocked walks only metadata, in slot order. No payload is inspected.
+// unavailable contains only failed window loads; resident reads exclude cold
+// descriptors directly. Preview ranges are merged last, including overlaps.
+func (j *JobOutput) runsLocked(s Stream, resident bool, unavailable map[*outChunk]bool) []outputRun {
+	var runs []outputRun
+	add := func(start, end, lines int64) {
+		if start >= end {
 			return
 		}
-		lines := c.meta.LineStart[s]
-		recs := c.records
-		if records != nil {
-			recs = records[c]
-		}
-		for _, rec := range recs {
-			if s != StreamCombined && rec.Stream != s {
-				continue
-			}
-			start := rec.SStart
-			if s == StreamCombined {
-				start = rec.CStart
-			}
-			parts = append(parts, readPart{start: start, data: rec.Data, stream: rec.Stream, chunk: c, lines: lines})
-			lines += int64(bytes.Count(rec.Data, newline))
-		}
-	}
-	for _, c := range j.head {
-		add(c)
-	}
-	for i := 0; i < j.rollCount; i++ {
-		add(j.roll[(j.rollHead+i)%len(j.roll)])
-	}
-	sort.SliceStable(parts, func(a, b int) bool { return parts[a].start < parts[b].start })
-	var runs []outputRun
-	for _, p := range parts {
-		end := p.start + int64(len(p.data))
 		n := len(runs)
-		if n == 0 || p.start > runs[n-1].end {
-			runs = append(runs, outputRun{start: p.start, end: end, lines: p.lines, parts: []readPart{p}})
-			continue
+		if n > 0 && start <= runs[n-1].end {
+			runs[n-1].end = max(runs[n-1].end, end)
+		} else {
+			runs = append(runs, outputRun{start: start, end: end, lines: lines})
 		}
-		v := &runs[n-1]
-		if end <= v.end {
-			continue
+	}
+	j.eachChunkLocked(func(c *outChunk) {
+		if unavailable[c] || (resident && len(c.records) == 0) {
+			return
 		}
-		if p.start < v.end {
-			cut := v.end - p.start
-			p.lines += int64(bytes.Count(p.data[:cut], newline))
-			p.data = p.data[cut:]
-			p.start = v.end
+		cur, lines := c.meta.First[s], c.meta.LineStart[s]
+		for _, jump := range c.meta.Jumps {
+			if jump.From[s] < jump.To[s] {
+				add(cur, min(jump.From[s], c.meta.End[s]), lines)
+				cur = max(cur, jump.To[s])
+				lines = jump.Lines[s]
+			}
 		}
-		v.parts = append(v.parts, p)
-		v.end = end
+		add(cur, c.meta.End[s], lines)
+	})
+	if b := j.preview[s]; len(b) > 0 {
+		start, end := j.previewEnd[s]-int64(len(b)), j.previewEnd[s]
+		// Insert the preview into the ordered ranges, then coalesce. Its
+		// line base is intentionally zero when it supplies a run's start.
+		i := 0
+		for i < len(runs) && runs[i].start < start {
+			i++
+		}
+		runs = append(runs, outputRun{})
+		copy(runs[i+1:], runs[i:])
+		runs[i] = outputRun{start: start, end: end}
+		n := 0
+		for _, v := range runs {
+			if n > 0 && v.start <= runs[n-1].end {
+				runs[n-1].end = max(runs[n-1].end, v.end)
+			} else {
+				runs[n] = v
+				n++
+			}
+		}
+		runs = runs[:n]
 	}
 	return runs
-}
-func (j *JobOutput) touchRunLocked(v outputRun, from, to int64) {
-	// Visit arrival order: the newest touched chunk ends at the LRU front.
-	var last *outChunk
-	for _, p := range v.parts {
-		if p.chunk != nil && p.chunk != last && p.start < to && p.start+int64(len(p.data)) > from {
-			j.rings.touch(p.chunk)
-			last = p.chunk
-		}
-	}
 }
 func selectRun(runs []outputRun, written, offset int64, tail bool) readPlan {
 	out := readPlan{written: written, start: written, run: outputRun{start: written, end: written}}
@@ -150,39 +134,26 @@ func selectRun(runs []outputRun, written, offset int64, tail bool) readPlan {
 	}
 	return out
 }
-func (j *JobOutput) plan(s Stream, offset int64, tail bool) readPlan {
-	return j.planRange(s, offset, tail, -1)
-}
 
+// Unbounded plans serve search readers and deliberately bypass cache promotion.
+func (j *JobOutput) plan(s Stream, offset int64, tail bool) readPlan {
+	return j.windowPlan(s, offset, tail, -1, false, false)
+}
 func (j *JobOutput) planRange(s Stream, offset int64, tail bool, limit int64) readPlan {
-	if j.rings.opts.Cold != nil || j.rings.opts.Hydrate != nil {
-		return j.coldPlan(s, offset, tail, limit)
-	}
-	return j.residentPlanRange(s, offset, tail, limit)
+	return j.windowPlan(s, offset, tail, limit, false, true)
 }
 func (j *JobOutput) residentPlanRange(s Stream, offset int64, tail bool, limit int64) readPlan {
-	r := j.rings
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.sweepLocked()
-	p := selectRun(j.runsLocked(s), j.written[s], offset, tail)
-	from, to := p.run.start, p.run.end
-	if limit >= 0 {
-		from = p.start
-		to = from + min(limit, p.run.end-from)
-		if tail {
-			from, to = max(p.run.start, p.written-limit), p.written
-		}
-	}
-	j.touchRunLocked(p.run, from, to)
-	r.touchJobLocked(j)
-	return p
+	return j.windowPlan(s, offset, tail, limit, true, true)
 }
 func (j *JobOutput) Evicted(s Stream) int64 {
 	if !s.valid() {
 		return 0
 	}
-	return j.planRange(s, 0, true, 0).run.start
+	r := j.rings
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sweepLocked()
+	return selectRun(j.runsLocked(s, false, nil), j.written[s], 0, true).run.start
 }
 func (j *JobOutput) Tail(s Stream, maxBytes int) Slice         { return j.tail(s, maxBytes, false) }
 func (j *JobOutput) TailResident(s Stream, maxBytes int) Slice { return j.tail(s, maxBytes, true) }

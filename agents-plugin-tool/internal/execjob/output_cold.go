@@ -48,8 +48,9 @@ type ChunkRecord struct {
 // From[s] < To[s] has the hole [From[s], To[s]); From[s] == To[s] means that
 // stream did not jump.
 type ChunkJump struct {
-	From [streamCount]int64
-	To   [streamCount]int64
+	From  [streamCount]int64
+	To    [streamCount]int64
+	Lines [streamCount]int64 // cumulative job newline counts at To (gaps count none)
 }
 
 // ChunkKey names one stored chunk.

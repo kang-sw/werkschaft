@@ -84,7 +84,7 @@ func TestChunkCodecMalformed(t *testing.T) {
 	}
 }
 func TestChunkCodecJumps(t *testing.T) {
-	j := []ChunkJump{{From: [3]int64{0, 127, 128}, To: [3]int64{999, 1 << 40, math.MaxInt64}}}
+	j := []ChunkJump{{From: [3]int64{0, 127, 128}, To: [3]int64{999, 1 << 40, math.MaxInt64}, Lines: [3]int64{128, 1 << 32, 17}}}
 	got, e := decodeChunkJumps(encodeChunkJumps(j))
 	coldCheck(t, e)
 	if !reflect.DeepEqual(got, j) {

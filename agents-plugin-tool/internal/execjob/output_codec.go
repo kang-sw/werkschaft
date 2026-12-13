@@ -123,7 +123,7 @@ func encodeChunkJumps(jumps []ChunkJump) []byte {
 	}
 	b := binary.AppendUvarint(nil, uint64(len(jumps)))
 	for _, j := range jumps {
-		for _, a := range [2][streamCount]int64{j.From, j.To} {
+		for _, a := range [3][streamCount]int64{j.From, j.To, j.Lines} {
 			for _, v := range a {
 				b = binary.AppendUvarint(b, uint64(v))
 			}
@@ -139,12 +139,12 @@ func decodeChunkJumps(b []byte) ([]ChunkJump, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n > int64(len(b)/6) {
+	if n > int64(len(b)/9) {
 		return nil, fmt.Errorf("invalid jump count")
 	}
 	out := make([]ChunkJump, int(n))
 	for i := range out {
-		for _, a := range []*[streamCount]int64{&out[i].From, &out[i].To} {
+		for _, a := range []*[streamCount]int64{&out[i].From, &out[i].To, &out[i].Lines} {
 			for k := range a {
 				v, e := chunkUint(&b)
 				if e != nil {
