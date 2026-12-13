@@ -77,6 +77,7 @@ func runTestMain(m *testing.M) int {
 	defer os.RemoveAll(configHome)
 	_ = os.Setenv("WS_CONFIG_HOME", configHome)
 	defer cleanupTestTemplates()
+	defer cleanupSharedExecLockedBin()
 	code := m.Run()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
