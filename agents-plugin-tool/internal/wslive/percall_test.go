@@ -440,3 +440,77 @@ func TestPerCallLiveBeyondDetailCap(t *testing.T) {
 		t.Fatalf("completed count = %d, snapshot = %+v", total, st.Snapshot(300).Lead)
 	}
 }
+
+// Recovery must subtract what was persisted, not what the new snapshot reports.
+func TestPerCallRetainedUsageDelta(t *testing.T) {
+	for _, recovery := range []string{"seed", "reset", "prune"} {
+		for _, initialUsage := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/initialUsage=%v", recovery, initialUsage), func(t *testing.T) {
+				st := NewState(ownerKey)
+				a := identifiedCall("Read", "A", 10, 20, false, 0, 0)
+				b := identifiedCall("Read", "B", 10, 0, false, 0, 0)
+				live := withCalls(running(1, 2, 1, "Read", ""), a, b)
+				if initialUsage {
+					live["usage"] = TokenUsage{Input: 10, Output: 4, CacheRead: 6, CacheWrite: 8}
+				}
+				entries := applyBatches(t, st, live)
+				singleSummary(t, entries, "A")
+				switch recovery {
+				case "seed":
+					st = NewState(ownerKey)
+					st.SeedCallIDs([]RingRecord{{RingEntry: entries[0]}})
+				case "reset":
+					mustApply(t, st, Event{Kind: KindReset}, 25)
+				case "prune":
+					applyBatches(t, st)
+				}
+				b["endedAt"] = int64(30)
+				end := withCalls(finishedAt(1, 10, 30, 2, 0, "Read"), a, b)
+				end["usage"] = TokenUsage{Input: 12, Output: 5, CacheRead: 7, CacheWrite: 9}
+				got := singleSummary(t, applyBatches(t, st, end), "B")
+				want := end["usage"].(TokenUsage)
+				if initialUsage {
+					want = TokenUsage{Input: 2, Output: 1, CacheRead: 1, CacheWrite: 1}
+				}
+				if got.Usage == nil || *got.Usage != want {
+					t.Fatalf("usage = %+v; want %+v", got.Usage, want)
+				}
+				if len(applyBatches(t, st, end)) != 0 {
+					t.Fatal("replayed usage")
+				}
+				// A later usage-only delta must still reach the ring exactly once.
+				end["usage"] = TokenUsage{Input: 15, Output: 5, CacheRead: 7, CacheWrite: 9}
+				late := applyBatches(t, st, end)
+				if len(late) != 1 || late[0].Tools.Calls != 0 || late[0].Tools.Usage == nil || *late[0].Tools.Usage != (TokenUsage{Input: 3}) {
+					t.Fatalf("late usage = %+v", late)
+				}
+				mustApply(t, st, Event{Kind: KindReset}, 40)
+				if len(applyBatches(t, st, end)) != 0 {
+					t.Fatal("reset repeated late usage")
+				}
+			})
+		}
+	}
+}
+
+func TestPerCallSeedUsageSharedAndSeparateEntries(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shared=%v", shared), func(t *testing.T) {
+			retained := []ToolBatch{{Calls: 1, Usage: &TokenUsage{Input: 10}, CallArgs: []ToolCallArgs{{ID: "A"}}}, {Calls: 1, Usage: &TokenUsage{Input: 2}, CallArgs: []ToolCallArgs{{ID: "B"}}}}
+			if shared {
+				retained = []ToolBatch{{Calls: 2, Usage: &TokenUsage{Input: 12}, CallArgs: []ToolCallArgs{{ID: "A"}, {ID: "B"}}}}
+			}
+			st := NewState(ownerKey)
+			st.SeedCallIDs([]RingRecord{{RingEntry: RingEntry{Kind: RingTools, Tools: &ToolSummary{Batches: retained}}}})
+			end := withCalls(finishedAt(1, 10, 40, 3, 0, "Read"), identifiedCall("Read", "A", 10, 20, false, 0, 0), identifiedCall("Read", "B", 10, 30, false, 0, 0), identifiedCall("Read", "C", 10, 40, false, 0, 0))
+			end["usage"] = TokenUsage{Input: 15}
+			got := singleSummary(t, applyBatches(t, st, end), "C")
+			if got.Usage == nil || *got.Usage != (TokenUsage{Input: 3}) {
+				t.Fatalf("usage = %+v", got.Usage)
+			}
+			if len(applyBatches(t, st, end)) != 0 {
+				t.Fatal("usage repeated")
+			}
+		})
+	}
+}
