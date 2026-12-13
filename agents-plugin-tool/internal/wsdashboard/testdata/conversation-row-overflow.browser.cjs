@@ -24,6 +24,8 @@ const [base, shots] = process.argv.slice(2);
           row: bounds(row),
           trailing: bounds(row.querySelector('.row-time')),
           icon: bounds(row.querySelector('.row-icon > .i') || row.querySelector('.row-icon')),
+          iconBox: bounds(row.querySelector('.row-icon')),
+          content: bounds(row.querySelector('.row-content')),
         });
         const turnMetrics = row => {
           const main = row.querySelector('.row-content');
@@ -86,6 +88,10 @@ const [base, shots] = process.argv.slice(2);
         assert(mail.arrow.right <= mail.icon.left && mail.icon.right <= mail.address.left,
           'direction arrow, envelope, and address have separate space');
         assert(Math.abs(mail.icon.left - metrics.mail[0].icon.left) <= 1, 'folded mail icons share a gutter');
+        assert(Math.abs(mail.iconBox.left - metrics.tool.iconBox.left) <= 1, 'mail envelope column aligns with tool check column');
+        assert(Math.abs(mail.content.left - metrics.tool.content.left) <= 1, 'mail peer column aligns with tool name column');
+        assert(Math.abs(mail.iconBox.left - metrics.turn.iconBox.left) <= 1, 'turn icon column aligns with tool and mail column');
+        assert(Math.abs(mail.content.left - metrics.turn.content.left) <= 1, 'turn content column aligns with tool and mail column');
       }
       await page.close();
     }

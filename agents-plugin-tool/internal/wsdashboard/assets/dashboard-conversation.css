@@ -1,14 +1,14 @@
 /* ===== conversation ===== */
-/* Sumi five-tier surface palette (Option A, subtle wash). Light theme inherits host tokens. */
+/* Structured Material tonal conversation surface palette (dark & light parity). */
 :root {
-  --sumi-stage: var(--wb-bg);
-  --sumi-wb-a: #647ba3;
-  --sumi-spawn-a: #7c89a6;
-  --sumi-mail-a: #5b6e82;
+  --sumi-stage: var(--d-stage-bg, var(--wb-bg));
+  --sumi-wb-a: var(--wb-primary);
+  --sumi-spawn-a: var(--wb-primary);
+  --sumi-mail-a: var(--wb-muted-fg);
   --sumi-user: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
   --sumi-lead: var(--wb-card);
-  --sumi-board: color-mix(in srgb, var(--sumi-wb-a) 11%, var(--wb-card));
-  --sumi-title: var(--wb-technical);
+  --sumi-board: var(--wb-card);
+  --sumi-title: var(--wb-primary);
   --sumi-spawn: var(--wb-fg);
   --sumi-mail: var(--wb-muted-fg);
   --sumi-tool: var(--wb-muted-fg);
@@ -18,16 +18,15 @@
 :root:not([data-theme="light"]),
 :root[data-theme="dark"] {
   --sumi-stage: var(--d-stage-bg, #16181d);
-  --sumi-user: color-mix(in srgb, #6d84ad 13%, #1e2025);
-  --sumi-lead: #1d1f24;
-  --sumi-board: color-mix(in srgb, #647ba3 11%, #1d2027);
-  --sumi-title: #b9c9e6;
-  --sumi-spawn: #c1cadb;
-  --sumi-mail: #8f9fb3;
-  --sumi-tool: #6f7580;
+  --sumi-user: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+  --sumi-lead: var(--wb-card);
+  --sumi-board: var(--wb-card);
+  --sumi-title: var(--wb-primary);
+  --sumi-spawn: var(--wb-fg);
+  --sumi-mail: var(--wb-muted-fg);
+  --sumi-tool: var(--wb-muted-fg);
 }
-:root:not([data-theme="light"]) #convo,
-:root[data-theme="dark"] #convo { background-color: var(--sumi-stage); }
+#convo { background-color: var(--sumi-stage); }
 .d-jump-wrap { position: sticky; top: 8px; height: 0; z-index: 3; pointer-events: none; }
 .d-jump-btn { position: absolute; left: 8px; top: 0; pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); cursor: pointer; transition: background-color .15s, color .15s; }
 .d-jump-btn[hidden] { display: none; }
@@ -48,10 +47,10 @@
 .msg .bub { color: var(--wb-fg); font-size: 14px; line-height: 1.58; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user { align-self: flex-end; max-width: 86%; }
 .msg.user .mh { justify-content: flex-end; }
-.msg.user .bub { background: var(--sumi-user); border-radius: 14px 14px 4px 14px; padding: 10px 14px; }
+.msg.user .bub { background: var(--sumi-user); border-radius: 14px 14px 6px 14px; padding: 10px 14px; box-shadow: var(--wb-shadow); }
 .msg.fromlead { align-self: stretch; min-width: 0; }
 .msg.fromlead .mh.conv-row { margin-bottom: 0; }
-.msg.fromlead .bub { margin: 0; background: var(--sumi-lead); border-radius: 6px 14px 14px 14px; padding: 10px 14px; box-shadow: var(--wb-shadow); }
+.msg.fromlead .bub { margin: 0; background: var(--sumi-lead); border-radius: var(--wb-radius, 12px); padding: 11px 14px; box-shadow: var(--wb-shadow); }
 /* a lead reply is markdown: block spacing and heading scale come from the board's .md rules; here only wrapping and overflow */
 .msg .bub.md { white-space: normal; min-width: 0; word-break: keep-all; overflow-wrap: break-word; }
 .msg .bub.md a, .msg .bub.md :not(pre) > code { overflow-wrap: anywhere; word-break: normal; }
@@ -63,7 +62,7 @@
 .msg .bub.md > :last-child { margin-bottom: 0; }
 .msg .bub.md hr { border: 0; border-top: 1px solid var(--wb-line); margin: 12px 0; }
 .msg.fromlead.is-cont > .mh { display: none; }
-.msg.fromlead.is-cont > .bub { border-top-left-radius: 12px; }
+.msg.fromlead.is-cont > .bub { border-radius: var(--wb-radius, 12px); }
 /* a finished reply keeps its sanitized inline HTML; paint containment keeps any of it from drawing over the composer or the steer controls */
 .msg.fromlead[data-entry] > .bub.md { contain: paint; }
 .reply-batch:is([data-entry], [data-wb-clone-entry]) > .msg.fromlead > .bub.md { contain: paint; }
@@ -294,20 +293,21 @@ details[open] > summary.conv-row > .row-chevron { transform: rotate(0deg); }
 .wbeffects.wbupdate { align-self: stretch; min-width: 0; max-width: 100%; box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 0; }
 .wbupdate-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 0 26px 5px 8px; font-size: 11px; color: var(--wb-muted-fg); }
 .wbupdate-head .t { margin-left: auto; font-variant-numeric: tabular-nums; }
-.wbupdate-bar > .wbupdate-head { float: right; display: inline-flex; align-items: center; height: 22px; padding: 0; margin: 0 0 0 8px; font: 500 11px/22px var(--wb-mono); color: var(--wb-muted-fg); pointer-events: none; }
-.wbupdate-topic { box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; overflow: clip; border-radius: 12px; background: linear-gradient(115deg, color-mix(in srgb, var(--sumi-wb-a) 14%, transparent), transparent 68%), var(--sumi-board); box-shadow: var(--wb-shadow); }
+.wbupdate-topic { box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; overflow: clip; border-radius: var(--wb-radius, 12px); background: var(--wb-card); box-shadow: var(--wb-shadow); }
 .wbupdate-topic + .wbupdate-topic { margin-top: 6px; }
-.wbupdate-bar { display: flow-root; box-sizing: border-box; min-width: 0; max-width: 100%; padding: 10px 14px 4px; border-radius: 12px 12px 0 0; background: transparent; color: var(--wb-fg); font-size: 13.5px; line-height: 22px; overflow-wrap: anywhere; }
-.wbupdate-bar::before { content: "wb:"; display: inline-block; margin-inline-end: 8px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--sumi-wb-a) 22%, transparent); color: var(--sumi-title); font: 700 10.5px/1.3 var(--wb-mono); letter-spacing: .01em; vertical-align: 1px; }
-.wbupdate-bar b { font-weight: 700; color: var(--wb-fg); margin-inline-end: 8px; overflow-wrap: anywhere; }
-.wbupdate-key { font: 10.5px var(--wb-mono); color: var(--wb-muted-fg); opacity: .78; margin-inline-end: 8px; }
-.wbupdate-bar a:where(:not([class~="wbref"])) { float: right; margin-inline-start: 8px; color: inherit; }
-.wbupdate-mention { all: unset; box-sizing: border-box; float: right; margin: 1px 0 0 8px; display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); font: 700 13px/1 var(--wb-mono); cursor: pointer; }
+.wbupdate-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; box-sizing: border-box; min-width: 0; max-width: 100%; padding: 8px 13px 7px; border-radius: var(--wb-radius, 12px) var(--wb-radius, 12px) 0 0; background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-muted)); color: var(--wb-fg); font-size: 13px; line-height: 22px; }
+:root:not([data-theme="light"]) .wbupdate-bar,
+:root[data-theme="dark"] .wbupdate-bar { background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-topic)); color: var(--wb-fg); }
+.wbupdate-bar > .wbupdate-head,
+.wbupdate-bar .wbupdate-key { display: none; }
+.wbupdate-bar b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--wb-fg); }
+.wbupdate-bar a:where(:not([class~="wbref"])) { flex: 0 0 auto; margin-inline-start: auto; color: inherit; }
+.wbupdate-mention { all: unset; box-sizing: border-box; flex: 0 0 auto; margin-inline-start: auto; display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); font: 700 13px/1 var(--wb-mono); cursor: pointer; }
 .wbupdate-mention:hover { background: color-mix(in srgb, var(--wb-primary) 26%, var(--wb-card)); }
 .wbupdate-mention:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 .wbupdate a:where(:not([class~="wbref"])) { font-size: 11px; font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 .wbupdate a:where(:not([class~="wbref"])):hover { text-decoration: underline; }
-.wbupdate-rows { display: flex; flex-direction: column; gap: 5px; box-sizing: border-box; max-width: 100%; padding: 6px 12px 11px; min-width: 0; }
+.wbupdate-rows { display: flex; flex-direction: column; gap: 5px; box-sizing: border-box; max-width: 100%; padding: 8px 12px 11px; min-width: 0; }
 .wbupdate-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; min-width: 0; padding: 2px 6px; font-size: 12.5px; }
 .wbupdate-text { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .wbupdate-l { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 15px; height: 15px; border-radius: 50%; font-size: 9px; font-weight: 800; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); }

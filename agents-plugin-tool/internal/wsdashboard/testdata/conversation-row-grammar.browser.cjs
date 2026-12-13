@@ -81,16 +81,107 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
     assert.equal(await row.evaluate(el=>[...el.querySelectorAll('.row-chevron')].some(c=>getComputedStyle(c).display!=='none')),false,'trace chevron hidden');
     assert(!(await row.textContent()).includes('✓'),'trace has no success check');
    }
+   // Mail rows share the quiet borderless tool-row visual tone (no outline box, compact font).
+   const mailTone=await frame.locator('.mailline:not(.agent-note):not(.child-report):not(.agent-card) > summary.conv-row').first().evaluate(el=>{
+    const cs=getComputedStyle(el);
+    return { boxShadow: cs.boxShadow, borderTopWidth: cs.borderTopWidth, fontSize: parseFloat(cs.fontSize) };
+   });
+   assert.equal(mailTone.boxShadow,'none','mail row has no inset border/shadow box');
+   assert.equal(mailTone.borderTopWidth,'0px','mail row has no outline border');
+   assert(mailTone.fontSize<=12,`mail row font size aligns with tool rows (${mailTone.fontSize}px)`);
+
+   // Zero-scroll-shift direct Audit UI opening on tool rows, hidden .au-lens, and single-click outside dismissal.
    const flatCall=frame.locator('.au-call-details').filter({has:frame.locator('[data-call="grammar-call"]')}).first();
-   await flatCall.evaluate(el=>{for(let p=el.parentElement;p;p=p.parentElement) if(p.tagName==='DETAILS')p.open=true;el.open=false;});
-   await flatCall.locator('summary').click();
-   assert(await flatCall.evaluate(el=>el.open),'click expands tool details');
-   const geometry=await frame.locator('summary[data-call="grammar-call"], .au-turn-tool').evaluateAll(rows=>rows.filter(el=>el.getClientRects().length).map(el=>{
-    const icon=el.querySelector('.row-icon');
-    return {x:icon.getBoundingClientRect().x-el.getBoundingClientRect().x,font:getComputedStyle(icon).fontSize};
-   }));
-   assert(geometry.length>1,'turn references retained');
-   for(const metric of geometry) assert.deepEqual(metric,geometry[0],'tool and reference icon alignment and font match');
+   await flatCall.evaluate(el=>{el.open=false;});
+   assert.equal(await flatCall.locator('summary .au-lens').evaluate(el=>getComputedStyle(el).display),'none','.au-lens is hidden');
+   const scrollHBefore=await frame.evaluate(()=>document.getElementById('convo').scrollHeight);
+   await flatCall.locator('summary .au-tool').click();
+   assert.equal(await flatCall.evaluate(el=>el.open),false,'tool summary click never toggles inline details open');
+   assert.equal(await frame.evaluate(()=>document.getElementById('convo').scrollHeight),scrollHBefore,'tool click causes zero scrollHeight shift');
+   await frame.locator('.au-win').first().waitFor({timeout:5000});
+   // Single click outside .au-win dismisses unpinned window immediately (sheet backdrop in narrow view, #convo in wide view).
+   const sheetBackdrop=frame.locator('.au-sheet-backdrop');
+   if(await sheetBackdrop.isVisible()) {
+    const convoBox=await frame.locator('#convo').boundingBox();
+    await sheetBackdrop.click({position:{x:Math.round(convoBox.x+8),y:Math.round(convoBox.y+8)}});
+   } else {
+    await frame.locator('#convo').click({position:{x:8,y:8}});
+   }
+   await frame.waitForFunction(()=>document.querySelectorAll('.au-win').length===0);
+
+   // Mail row click opens Audit UI directly (zero scroll shift) and Escape dismisses.
+   const mailDet=frame.locator('details.mailline:not(.agent-note):not(.child-report):not(.agent-card)').first();
+   await mailDet.locator('> summary').click();
+   assert.equal(await mailDet.evaluate(el=>el.open),false,'mail summary click never toggles inline details open');
+   assert.equal(await frame.evaluate(()=>document.getElementById('convo').scrollHeight),scrollHBefore,'mail click causes zero scrollHeight shift');
+   await frame.locator('.au-win').first().waitFor({timeout:5000});
+   assert.equal(await mailDet.locator('> summary').evaluate(el=>el.classList.contains('au-sel')),true,'active mail summary marks .au-sel');
+   await page.keyboard.press('Escape');
+   await frame.waitForFunction(()=>document.querySelectorAll('.au-win').length===0);
+   assert.equal(await mailDet.locator('> summary').evaluate(el=>el.classList.contains('au-sel')),false,'closing mail Audit UI clears .au-sel');
+
+   // Turn summary click opens headerless floating popup card (#d-conv-pop) with zero scroll shift;
+   // clicking an item inside opens Audit UI, and Escape/outside-click dismisses popup.
+   const turnWithAudit=frame.locator('details.turnline[data-has-audit]').first();
+   if((await turnWithAudit.count())>0) {
+    await turnWithAudit.locator('> summary').click();
+    assert.equal(await turnWithAudit.evaluate(el=>el.open),false,'turn summary click never toggles inline details open');
+    assert.equal(await frame.evaluate(()=>document.getElementById('convo').scrollHeight),scrollHBefore,'turn summary click causes zero scrollHeight shift');
+    const pop=frame.locator('#d-conv-pop');
+    await pop.waitFor({state:'visible',timeout:5000});
+    assert.equal(await pop.locator('.d-conv-pop-hd').count(),0,'floating popup card has no redundant header bar');
+    await page.keyboard.press('Escape');
+    await frame.waitForFunction(()=>document.getElementById('d-conv-pop')?.hidden===true);
+    // Re-open and click an item inside popup -> closes popup and opens Audit UI.
+    await turnWithAudit.locator('> summary').click();
+    await pop.waitFor({state:'visible',timeout:5000});
+    const popItem=pop.locator('.au-hid[data-event-id]').first();
+    await popItem.click();
+    await frame.waitForFunction(()=>document.getElementById('d-conv-pop')?.hidden===true);
+    await frame.locator('.au-win').first().waitFor({timeout:5000});
+    await page.keyboard.press('Escape');
+    await frame.waitForFunction(()=>document.querySelectorAll('.au-win').length===0);
+   }
+
+   assert.equal(await frame.locator('.au-turn-tool').count(),0,'inline entries are not duplicated as turn references');
+
+   // Exhaustive operational row alignment invariant: EVERY visible top-level
+   // operational .conv-row in #convo (tools, mail, notifications, subagent rows,
+   // standalone .au-hid, turn summaries, exec notices, ui lines) shares ONE exact
+   // .row-icon X and ONE exact .row-content X within <= 1px, and arrows hang cleanly left.
+   const alignRows=await frame.evaluate(()=>{
+    const convo=document.getElementById('convo');
+    const rows=[...document.querySelectorAll('#convo .conv .conv-row:not(.mh):not(.aph)')]
+     .filter(el=>el.getClientRects().length>0 && !el.closest('li.au-do-child') && !el.closest('.boundary-badge'));
+    return {
+     overflowX:Math.round((convo.scrollWidth-convo.clientWidth)*100)/100,
+     rows:rows.map(el=>{
+      const icon=el.querySelector(':scope > .row-icon');
+      const content=el.querySelector(':scope > .row-content');
+      const arr=icon?icon.querySelector(':scope > .arr'):null;
+      const ir=icon?icon.getBoundingClientRect():null;
+      const cr=content?content.getBoundingClientRect():null;
+      const ar=arr?arr.getBoundingClientRect():null;
+      return {
+       cls:el.className,
+       parentCls:el.parentElement?el.parentElement.className:'',
+       iconLeft:ir?Math.round(ir.left*100)/100:NaN,
+       contentLeft:cr?Math.round(cr.left*100)/100:NaN,
+       arrRight:ar?Math.round(ar.right*100)/100:NaN,
+       hasArr:!!arr
+      };
+     })
+    };
+   });
+   assert(alignRows.overflowX<=1,`${width}/${theme}: #convo horizontal overflow ${alignRows.overflowX}px`);
+   assert(alignRows.rows.length>=5,`${width}/${theme}: expected >= 5 visible operational rows, got ${alignRows.rows.length}`);
+   const refIconLeft=alignRows.rows[0].iconLeft;
+   const refContentLeft=alignRows.rows[0].contentLeft;
+   for(const r of alignRows.rows) {
+    assert(Math.abs(r.iconLeft-refIconLeft)<=1,`${width}/${theme}: iconLeft mismatch (${r.iconLeft} vs ${refIconLeft}) on ${r.parentCls} > ${r.cls}`);
+    assert(Math.abs(r.contentLeft-refContentLeft)<=1,`${width}/${theme}: contentLeft mismatch (${r.contentLeft} vs ${refContentLeft}) on ${r.parentCls} > ${r.cls}`);
+    if(r.hasArr) assert(r.arrRight<=r.iconLeft+0.5,`${width}/${theme}: arrow overlaps icon (${r.arrRight} vs ${r.iconLeft}) on ${r.parentCls} > ${r.cls}`);
+   }
    const capture=async name=>{
     if (!shots) return;
     fs.mkdirSync(shots,{recursive:true});
@@ -110,14 +201,47 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
    assert.equal(await frame.locator('.apanswered').count(),1,'answered approval is one trace');
    await frame.locator('.apanswered > .conv-audit-items [data-event-id="grammar-approval"]').waitFor({state:'attached',timeout:5000});
    const call=frame.locator('.au-call-details').filter({has:frame.locator('[data-call="grammar-call"]')}).first();
-   await call.evaluate(el=>{let p=el.parentElement;while(p){if(p.tagName==='DETAILS')p.open=true;p=p.parentElement;}el.open=true;});
-   await call.locator('.au-call-output').waitFor({timeout:5000});
-   assert.match(await call.locator('.au-call-output').innerText(),/fixture result/,'retained result expands inline');
-   await call.locator('.au-open-call').click();
+   await call.locator('summary .au-tool').click();
    await frame.locator('.au-win').first().waitFor({timeout:5000});
    if(shots) await frame.locator('.au-win').first().screenshot({path:path.join(shots,`${width}-${theme}-audit-inspector.png`),animations:'disabled'});
    await capture('inspector');
    await page.keyboard.press('Escape');
+   await frame.waitForFunction(()=>document.querySelectorAll('.au-win').length===0);
+
+   // Clicking or activating a compaction boundary capsule never expands inline audit items;
+   // it opens the Audit UI directly on the out tab displaying the compaction checkpoint output.
+   const compBadge=frame.locator('details[data-audit-owner="compaction"][data-has-audit]:not(.fail)').first();
+   await compBadge.waitFor({timeout:5000});
+   assert.equal(await compBadge.evaluate(el=>el.open),false,'compaction badge starts closed');
+   assert.equal(await compBadge.locator('> .conv-audit-items').isVisible(),false,'compaction inline audit items stay hidden');
+   const compVisual=await compBadge.locator('> summary').evaluate(el=>({
+    cursor:getComputedStyle(el).cursor,
+    afterContent:getComputedStyle(el,'::after').content
+   }));
+   assert.equal(compVisual.cursor,'pointer','compaction badge with audit shows pointer cursor');
+   assert.ok(!compVisual.afterContent.includes('›'),'compaction badge does not show rotating disclosure chevron');
+   await compBadge.locator('> summary').click();
+   await frame.locator('.au-win').first().waitFor({timeout:5000});
+   await frame.waitForFunction(()=>document.querySelector('.au-win .au-tab[aria-selected="true"]')?.getAttribute('data-au-tab')==='out');
+   await frame.waitForFunction(()=>document.querySelector('.au-win .au-panel')?.textContent.includes('fixture result'));
+   assert.equal(await compBadge.evaluate(el=>el.open),false,'clicking compaction badge never expands inline details');
+   assert.equal(await compBadge.locator('> .conv-audit-items').isVisible(),false,'compaction inline audit items remain hidden after click');
+   assert.equal(await compBadge.evaluate(el=>el.classList.contains('au-sel')),true,'compaction badge highlights with .au-sel while open in audit UI');
+   await page.keyboard.press('Escape');
+   await frame.waitForFunction(()=>document.querySelectorAll('.au-win').length===0);
+   assert.equal(await compBadge.evaluate(el=>el.classList.contains('au-sel')),false,'closing audit UI clears .au-sel from compaction badge');
+
+   // Keyboard Enter and Space on compaction badge summary also open Audit UI directly without expanding inline.
+   for(const key of ['Enter','Space']) {
+    await compBadge.locator('> summary').focus();
+    await page.keyboard.press(key);
+    await frame.locator('.au-win').first().waitFor({timeout:5000});
+    await frame.waitForFunction(()=>document.querySelector('.au-win .au-tab[aria-selected="true"]')?.getAttribute('data-au-tab')==='out');
+    assert.equal(await compBadge.evaluate(el=>el.open),false,key+' on compaction badge never expands inline details');
+    await page.keyboard.press('Escape');
+    await frame.waitForFunction(()=>document.querySelectorAll('.au-win').length===0);
+   }
+
    await capture('conversation');
    if (shots) {
     const rows=frame.locator('.centries > [data-entry], .centries > .au-sysrow, .apcard');
@@ -134,6 +258,13 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
    for(const name of ['compacting','retry']) {
     await frame.locator('#r-convlive').evaluate((el,html)=>el.innerHTML=html,live[name]);
     assert(await frame.locator('#r-convlive .boundary-badge').count()>0,name+' uses boundary badge');
+    if(name==='compacting') {
+     const liveComp=frame.locator('#r-convlive details[data-audit-owner="compaction"]').first();
+     assert.equal(await liveComp.locator('> summary').evaluate(el=>getComputedStyle(el).cursor),'default','compaction badge without audit uses default cursor');
+     await liveComp.locator('> summary').click();
+     assert.equal(await liveComp.evaluate(el=>el.open),false,'clicking compaction badge without audit is a clean no-op');
+     assert.equal(await frame.locator('.au-win').count(),0,'clicking compaction badge without audit opens no audit window');
+    }
     await capture(name);
     await frame.locator('#r-convlive details').evaluateAll(rows=>rows.forEach(row=>row.open=true));
     await capture(name+'-expanded');

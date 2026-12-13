@@ -28,6 +28,55 @@
     return sub === "system_prompt" || sub === "session_start" || sub === "init" || sub === "system:init" || sub.indexOf("system_prompt") >= 0;
   }
 
+  // Raw protocol / transport KindSystem frames recorded by adapters (JSON-RPC
+  // acks, usage/config/mode/session state sync, lifecycle frames). Filtered out
+  // of inline .centries rows and turn-footer counts while remaining intact in
+  // the audit store and floating audit inspector.
+  var AU_PROTOCOL_NOISE_SUBKINDS = {
+    response: 1,
+    "response:error": 1,
+    usage: 1,
+    usage_update: 1,
+    token_count: 1,
+    config_option_update: 1,
+    available_commands_update: 1,
+    current_mode_update: 1,
+    session_info_update: 1,
+    session_info_changed: 1,
+    thinking_level_changed: 1,
+    plan: 1,
+    keep_alive: 1,
+    status: 1,
+    steer_ack: 1,
+    user_taken: 1,
+    turn_start: 1,
+    turn_end: 1,
+    agent_start: 1,
+    agent_end: 1,
+    agent_settled: 1,
+    compaction_start: 1,
+    provider_response: 1,
+    result: 1,
+    control_response: 1,
+    control_cancel_request: 1,
+    command_lifecycle: 1,
+    local_command: 1,
+    compact_summary: 1,
+    synthetic_user: 1
+  };
+
+  function auIsProtocolNoiseEvent(ev) {
+    if (!ev || ev.kind !== "system") return false;
+    if (auIsSessionStartEvent(ev) || auEventOwnerKind(ev)) return false;
+    var sub = String(ev.subkind || "").trim().toLowerCase();
+    if (!sub) return false;
+    if (AU_PROTOCOL_NOISE_SUBKINDS[sub]) return true;
+    if (sub.indexOf("request:") === 0 || sub.indexOf("control_request:") === 0 ||
+        sub.indexOf("result:") === 0 || sub.indexOf("item:") === 0) return true;
+    if (sub.indexOf("/") >= 0) return true;
+    return false;
+  }
+
   // A sort or plan pass parses the same stamps again and again: parsed values
   // are kept by raw string (bounded, oldest dropped first) and handed out as copies.
   var AU_PARSE_CACHE_MAX = 8192, AU_PARSE_CACHE_TRIM = 2048;
@@ -105,17 +154,162 @@
 
   function auEventOwnerKind(ev) {
     var sub = String(ev.subkind || "");
-    if (ev.kind === "compaction" || sub === "compact_failed") return "compaction";
+    if (ev.kind === "compaction" || sub === "compact_failed" || sub === "compaction_failed") return "compaction";
     if (sub === "api_retry") return "retry";
     if (sub === "request:session/request_permission" ||
         /^control_request:can_use_tool$|^request:.*requestApproval/i.test(sub)) return "approval";
-    if (ev.kind === "subagent" && (sub.indexOf("task_") === 0 || sub.indexOf("launch_") === 0)) return "subagent";
+    if (ev.kind === "subagent") return "subagent";
     return "";
   }
 
-  function auNearestOwner(owners, ev, boundary, used) {
+  var AU_COMPACT_PRE_MS = 300000;
+  var AU_COMPACT_POST_SKEW_MS = 10000;
+  var AU_COMPACT_START_SKEW_MS = 2000;
+
+  function auDeltaMs(a, b) {
+    return (a.ms - b.ms) + (a.ns - b.ns) / 1000000;
+  }
+
+  function auIsCompactionFail(ev) {
+    return ev.subkind === "compact_failed" || ev.subkind === "compaction_failed";
+  }
+
+  function auIsCompactionStart(ev) {
+    return /^(pre[_-]?compact|compact(?:ion)?[_-]?start)/i.test(String(ev.subkind || ""));
+  }
+
+  function auIsCompactionEnd(ev) {
+    if (auIsCompactionFail(ev)) return true;
+    return /^(post[_-]?compact|compact_boundary|compact(?:ion)?[_-]?(?:end|done|complete)|auto|manual)$/i.test(String(ev.subkind || ""));
+  }
+
+  function auIsCompactionUnlabeledEnd(ev) {
+    if (!ev || ev.kind !== "compaction") return false;
+    if (auIsCompactionStart(ev) || auIsCompactionFail(ev)) return false;
+    return !String(ev.subkind || "").trim();
+  }
+
+  function auAssignCompactionOwners(sorted, owners, owned) {
+    for (var f = 0; f < 2; f++) {
+      var failed = f === 1;
+      var dividers = [];
+      for (var d = 0; d < owners.length; d++) {
+        var o = owners[d];
+        if (o && o.kind === "compaction" && !!o.failed === failed && o.at) dividers.push(o);
+      }
+      if (!dividers.length) continue;
+      dividers.sort(function (a, b) { return auCmpNs(a.at, b.at); });
+
+      var compEvents = [];
+      for (var e = 0; e < sorted.length; e++) {
+        var ev = sorted[e];
+        if (auEventOwnerKind(ev) !== "compaction" || auIsCompactionFail(ev) !== failed) continue;
+        var parsed = auParseRFC3339Ns(ev.at);
+        if (!parsed) continue;
+        compEvents.push({
+          ev: ev,
+          at: parsed,
+          isStart: auIsCompactionStart(ev),
+          isEnd: auIsCompactionEnd(ev),
+          isUnlabeledEnd: auIsCompactionUnlabeledEnd(ev)
+        });
+      }
+      if (!compEvents.length) continue;
+
+      // Step 1: Partition compaction audit events into causal cycles before
+      // matching dividers so cycle N+1 events never split across dividers.
+      var cycles = [], cur = null;
+      for (var i = 0; i < compEvents.length; i++) {
+        var item = compEvents[i];
+        var startNew = !cur || item.isStart;
+        if (!startNew) {
+          var startSkew = cur.hasStart ? AU_COMPACT_START_SKEW_MS : AU_COMPACT_POST_SKEW_MS;
+          var cycleDone = cur.closed || cur.hasUnlabeledEnd;
+          if (auDeltaMs(item.at, cur.startAt) > AU_COMPACT_PRE_MS) {
+            startNew = true;
+          } else if (cur.closed && auDeltaMs(item.at, cur.lastAt) > AU_COMPACT_POST_SKEW_MS) {
+            startNew = true;
+          } else {
+            // Split if a divider already completed the current cycle and this
+            // event arrived after that divider's post-skew window, or if a
+            // distinct later divider clearly belongs to this event.
+            var prevDiv = null, prevDist = Infinity;
+            for (var k = 0; k < dividers.length; k++) {
+              var div = dividers[k];
+              var afterStart = auDeltaMs(div.at, cur.startAt) >= -startSkew && auDeltaMs(div.at, cur.startAt) <= AU_COMPACT_PRE_MS;
+              var afterLast = auDeltaMs(div.at, cur.lastAt) >= -AU_COMPACT_POST_SKEW_MS;
+              if (afterStart && afterLast && auDeltaMs(item.at, div.at) > AU_COMPACT_POST_SKEW_MS) {
+                startNew = true;
+                break;
+              }
+              if (cycleDone) {
+                var dLast = Math.abs(auDeltaMs(div.at, cur.lastAt));
+                if (dLast <= AU_COMPACT_POST_SKEW_MS && dLast < prevDist) {
+                  prevDiv = div;
+                  prevDist = dLast;
+                }
+              }
+            }
+            if (!startNew && cycleDone && prevDiv) {
+              var prevToItem = Math.abs(auDeltaMs(prevDiv.at, item.at));
+              for (var k2 = 0; k2 < dividers.length; k2++) {
+                var div2 = dividers[k2];
+                if (div2 === prevDiv) continue;
+                var dItem = Math.abs(auDeltaMs(div2.at, item.at));
+                if (dItem <= AU_COMPACT_POST_SKEW_MS && dItem < prevToItem) {
+                  startNew = true;
+                  break;
+                }
+              }
+            }
+          }
+        }
+        if (startNew) {
+          cur = { events: [], startAt: item.at, lastAt: item.at, endAt: null, hasStart: false, closed: false, hasUnlabeledEnd: false };
+          cycles.push(cur);
+        }
+        cur.events.push(item.ev);
+        cur.lastAt = item.at;
+        if (item.isStart) cur.hasStart = true;
+        if (item.isEnd) { cur.closed = true; cur.endAt = item.at; }
+        if (item.isUnlabeledEnd) { cur.hasUnlabeledEnd = true; if (!cur.closed) cur.endAt = item.at; }
+      }
+
+      // Step 2: Assign each whole cycle to at most one eligible unused divider.
+      var usedDividers = new Set();
+      for (var c = 0; c < cycles.length; c++) {
+        var cyc = cycles[c];
+        var anchor = cyc.endAt || cyc.lastAt;
+        var minDivSkew = cyc.hasStart ? AU_COMPACT_START_SKEW_MS : AU_COMPACT_POST_SKEW_MS;
+        var best = null, bestDist = Infinity;
+        for (var m = 0; m < dividers.length; m++) {
+          var cand = dividers[m];
+          if (usedDividers.has(cand.el)) continue;
+          // Divider cannot precede the cycle start or its latest event beyond skew.
+          if (auDeltaMs(cand.at, cyc.startAt) < -minDivSkew) continue;
+          if (auDeltaMs(cand.at, cyc.lastAt) < -AU_COMPACT_POST_SKEW_MS) continue;
+          if (auDeltaMs(cand.at, cyc.startAt) > AU_COMPACT_PRE_MS) continue;
+          if (cyc.closed && auDeltaMs(cand.at, cyc.endAt) > AU_COMPACT_POST_SKEW_MS) continue;
+          var dist = Math.abs(auDeltaMs(cand.at, anchor));
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = cand;
+          }
+        }
+        if (!best) continue;
+        usedDividers.add(best.el);
+        for (var q = 0; q < cyc.events.length; q++) {
+          owned.set(cyc.events[q].id, best);
+        }
+      }
+    }
+  }
+
+  function auNearestOwner(owners, ev, boundary, used, maxDeltaMs) {
     var at = auParseRFC3339Ns(ev.at);
+    var limit = typeof maxDeltaMs === "number" ? maxDeltaMs : (boundary === "compaction" ? 300000 : 2000);
     var nearest = null, distance = Infinity;
+    var isCompactionFail = auIsCompactionFail(ev);
     for (var i = 0; i < owners.length; i++) {
       var owner = owners[i];
       if (owner.kind !== boundary || (used && used.has(owner.el))) continue;
@@ -123,11 +317,11 @@
         if (owner.call === ev.call_id) return owner;
         continue;
       }
-      if (boundary === "compaction" && owner.failed !== (ev.subkind === "compact_failed")) continue;
+      if (boundary === "compaction" && owner.failed !== isCompactionFail) continue;
       if (!owner.at || !at) continue;
-      var delta = Math.abs(owner.at.ms - at.ms + (owner.at.ns - at.ns) / 1000000);
+      var delta = Math.abs(auDeltaMs(owner.at, at));
       // The wire event and the corresponding ring entry are stamped separately.
-      if (delta <= 2000 && delta < distance) {
+      if (delta <= limit && delta < distance) {
         distance = delta;
         nearest = owner;
       }
@@ -139,23 +333,31 @@
     owners = owners || [];
     var sorted = events.filter(function (ev) { return ev && ev.id; }).slice().sort(auCmpAuditEvent);
     var attached = Object.create(null), standalone = [], boundaryItems = new Map(), owned = new Map();
-    var callSummaries = Object.create(null), attachmentCalls = Object.create(null);
+    var attachmentCalls = Object.create(null);
     var completedTasks = Object.create(null), seenBoundaries = new Set();
     var turnEntries = entries.filter(function (ent) { return ent.turn; });
     var lastTurnAt = turnEntries.length ? turnEntries[turnEntries.length - 1].at : "";
     var retry = owners.find(function (owner) { return owner.kind === "retry"; });
+
+    // Establish compaction-cycle ownership before assigning events so events
+    // from cycle N+1 never attach backward to divider N or split across dividers.
+    auAssignCompactionOwners(sorted, owners, owned);
 
     // Associate the active retry with its newest event in this turn. The
     // phase start is shared with other live states, so it is no retry timestamp.
     for (var i = sorted.length - 1; i >= 0; i--) {
       var ev = sorted[i], kind = auEventOwnerKind(ev);
       if (ev.kind === "tool_call" && ev.call_id) {
-        callSummaries[ev.call_id] = ev;
         (ev.attached || []).forEach(function (id) { attachmentCalls[id] = ev.call_id; });
       }
       var owner = null;
-      if (kind === "approval" || kind === "compaction" || ev.subkind === "task_notification" || ev.subkind === "launch_completed" || ev.subkind === "launch_failed") {
-        owner = auNearestOwner(owners, ev, kind, seenBoundaries);
+      if (kind === "compaction") {
+        continue;
+      } else if (kind === "approval") {
+        owner = auNearestOwner(owners, ev, "approval", seenBoundaries, 2000);
+      } else if (ev.subkind === "task_notification" || ev.subkind === "launch_completed" || ev.subkind === "launch_failed") {
+        owner = auNearestOwner(owners, ev, "subagent", seenBoundaries, 2000) ||
+          auNearestOwner(owners, ev, "subagent", null, 30000);
       } else if (kind === "retry" && retry && !seenBoundaries.has(retry.el) && (!lastTurnAt || auCmpStrNs(ev.at, lastTurnAt) > 0)) {
         owner = retry;
       }
@@ -184,6 +386,18 @@
       }
       return null;
     }
+    // Completed-turn range (prevTurn.at, turn.at] used as a fallback for
+    // thinking and subagent audit events when turnStart is absent or thinking
+    // began earlier than the 2s slack, preventing standalone leaks.
+    function coveringTurn(atRaw) {
+      var at = auParseRFC3339Ns(atRaw);
+      if (!at) return null;
+      for (var i = 0; i < windows.length; i++) {
+        var w = windows[i];
+        if (w.end && auCmpNs(at, w.end) <= 0 && (!w.previous || auCmpNs(at, w.previous) > 0)) return w.turn;
+      }
+      return null;
+    }
     var turnItems = function (turn) {
       var footer = turn.footer || turn.el;
       if (!turns.has(footer)) {
@@ -201,21 +415,26 @@
     for (var j = 0; j < sorted.length; j++) {
       var row = sorted[j];
       if (!auIsHiddenAuditKind(row.kind)) continue;
-      var turn = owningTurn(row.at), timeline = turn ? turnItems(turn) : null;
+      if (auIsProtocolNoiseEvent(row)) continue;
+      var turn = owningTurn(row.at);
+      if (!turn && row.kind === "thinking") turn = coveringTurn(row.at);
+      var timeline = turn ? turnItems(turn) : null;
       if (timeline && row.subkind !== "tool_progress") {
         timeline.auditCounts[row.kind] = (timeline.auditCounts[row.kind] || 0) + 1;
       }
       var ownerKind = auEventOwnerKind(row);
       var target = owned.get(row.id);
-      var task = ownerKind === "subagent" && completedTasks[row.agent_id];
-      if (!target && task && auCmpStrNs(row.at, task.at) <= 0) target = task.owner;
+      if (!target && ownerKind === "subagent") {
+        var task = completedTasks[row.agent_id];
+        if (task && auCmpStrNs(row.at, task.at) <= 0) target = task.owner;
+      }
       if (target) {
         if (!boundaryItems.has(target.el)) boundaryItems.set(target.el, []);
         boundaryItems.get(target.el).push(row);
         continue;
       }
       var call = row.call_id || attachmentCalls[row.id] || row.parent_id;
-      if ((!ownerKind || ownerKind === "approval") && call && renderedCallIds[call]) {
+      if ((!ownerKind || ownerKind === "approval" || ownerKind === "subagent") && call && renderedCallIds[call]) {
         attach(call, row);
         continue;
       }
@@ -225,33 +444,34 @@
         standalone.unshift({ event: row, sysStart: true, beforeIndex: 0 });
         continue;
       }
+      if (!timeline && ownerKind === "subagent") {
+        var nearSub = auNearestOwner(owners, row, "subagent", null, 30000);
+        if (nearSub) {
+          if (!boundaryItems.has(nearSub.el)) boundaryItems.set(nearSub.el, []);
+          boundaryItems.get(nearSub.el).push(row);
+          continue;
+        }
+        var subTurn = coveringTurn(row.at);
+        if (subTurn) {
+          timeline = turnItems(subTurn);
+          timeline.auditCounts[row.kind] = (timeline.auditCounts[row.kind] || 0) + 1;
+        }
+      }
       if (timeline) {
         timeline.push({ event: row, at: row.at, seq: row.seq });
         continue;
       }
       // Events outside every measured turn window remain standalone, including
-      // inter-turn compaction and turns whose duration was not observed.
+      // inter-turn compaction without a divider and live in-flight subagents.
       while (entryIndex < entries.length && (!entries[entryIndex].at || auCmpStrNs(entries[entryIndex].at, row.at) <= 0)) entryIndex++;
       standalone.push({ event: row, sysStart: false, beforeIndex: entryIndex });
     }
 
-    function placeSource(source) {
-      var turn = owningTurn(source.at);
-      if (turn) turnItems(turn).push(source);
-      // An unassigned source stays at its original chronological DOM position.
-    }
+    // Keep .turnline > .conv-audit-items strictly for hidden audit events;
+    // do not clone inline tools, whiteboard cards, mail cards, or messages.
     for (var n = 0; n < entries.length; n++) {
       var ent = entries[n];
-      if (ent.tools) {
-        ent.tools.forEach(function (tool) {
-          var summary = callSummaries[tool.call];
-          placeSource({ source: tool.el, tool: true, key: tool.key, at: summary ? summary.at : ent.at, seq: summary && summary.seq });
-        });
-      } else if (ent.turn) {
-        turnItems(ent);
-      } else if (ent.source) {
-        placeSource({ source: ent.source, key: ent.key, at: ent.at });
-      }
+      if (ent.turn) turnItems(ent);
     }
     turns.forEach(function (list) { list.sort(auCmpAuditEvent); });
     return { attached: attached, standalone: standalone, boundaryItems: boundaryItems, turns: turns };
@@ -273,4 +493,34 @@
       if (counts[kind.kind]) parts.push(wsT(kind.i18n) + " " + counts[kind.kind]);
     });
     return parts.join(" · ");
+  }
+
+  function auEventHasOut(ev) {
+    if (!ev) return false;
+    return !!((typeof ev.out_bytes === "number" && ev.out_bytes > 0) || ev.has_out || ev.out ||
+      (ev.stored_trunc && ev.stored_trunc.out) || (ev.redacted && ev.redacted.out));
+  }
+
+  function auEventIsEstimated(ev) {
+    return !!(ev && (ev.estimated || (ev.meta && ev.meta.estimated)));
+  }
+
+  function auSelectCompactionPrimaryEvent(events) {
+    if (!Array.isArray(events) || !events.length) return null;
+    var valid = [];
+    for (var i = 0; i < events.length; i++) {
+      if (events[i] && events[i].id) valid.push(events[i]);
+    }
+    if (!valid.length) return null;
+    var k;
+    for (k = valid.length - 1; k >= 0; k--) {
+      if (valid[k].kind === "compaction" && !auEventIsEstimated(valid[k]) && auEventHasOut(valid[k])) return valid[k];
+    }
+    for (k = valid.length - 1; k >= 0; k--) {
+      if (auEventHasOut(valid[k])) return valid[k];
+    }
+    for (k = valid.length - 1; k >= 0; k--) {
+      if (valid[k].kind === "compaction" && !auEventIsEstimated(valid[k])) return valid[k];
+    }
+    return valid[valid.length - 1];
   }

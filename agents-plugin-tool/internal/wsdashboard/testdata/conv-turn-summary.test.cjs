@@ -293,3 +293,116 @@ test("template exposes flat tools and footer anchors", () => {
   for (const attr of ['data-conv-turn="1"', 'data-turn-at=', 'data-turn-failed=', 'class="conv-audit-items"', 'class="au-tools"', 'data-key="tools-live"']) assert.ok(tmplSrc.includes(attr), attr);
   assert.doesNotMatch(tmplSrc, /data-turn-absorbed|data-turn-live-absorbed|data-conv-turn-summary|data-conv-turn-drawer|data-replies/);
 });
+
+test("hydrateRestoreBundles collapses <ws-restore> + <compaction-checkpoint> into a closed disclosure and preserves user prose", () => {
+  const fnCode = sliceBetween(convSrc, "  function restoreBundleLabel(", "\n  function resetEntries(");
+  class TextNode {
+    constructor(v) { this.nodeType = 3; this.nodeValue = String(v); this.parentNode = null; }
+    get textContent() { return this.nodeValue; }
+  }
+  class MiniEl {
+    constructor(tag, cls = "", kids = []) {
+      this.nodeType = 1;
+      this.tagName = tag.toUpperCase();
+      this.attrs = Object.create(null);
+      if (cls) this.attrs.class = cls;
+      this.childNodes = [];
+      this.parentNode = null;
+      this.classList = {
+        _set: () => new Set((this.attrs.class || "").split(/\s+/).filter(Boolean)),
+        contains: (c) => this.classList._set().has(c),
+        add: (...cs) => { const s = this.classList._set(); cs.forEach(c => s.add(c)); this.attrs.class = Array.from(s).join(" "); },
+        remove: (...cs) => { const s = this.classList._set(); cs.forEach(c => s.delete(c)); this.attrs.class = Array.from(s).join(" "); },
+      };
+      for (const k of kids) this.appendChild(k);
+    }
+    get className() { return this.attrs.class || ""; }
+    set className(v) { this.attrs.class = String(v); }
+    get children() { return this.childNodes.filter(n => n.nodeType === 1); }
+    get textContent() { return this.childNodes.map(n => n.textContent).join(""); }
+    set textContent(v) {
+      this.childNodes.forEach(n => { n.parentNode = null; });
+      this.childNodes = v === "" ? [] : [new TextNode(v)];
+    }
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    appendChild(n) {
+      if (n.parentNode) {
+        const i = n.parentNode.childNodes.indexOf(n);
+        if (i >= 0) n.parentNode.childNodes.splice(i, 1);
+      }
+      n.parentNode = this;
+      this.childNodes.push(n);
+      return n;
+    }
+    matches(sel) {
+      return sel.split(",").map(s => s.trim()).some(part => {
+        const classes = part.match(/\.[A-Za-z0-9_-]+/g) || [];
+        return classes.length > 0 && classes.every(c => this.classList.contains(c.slice(1)));
+      });
+    }
+    closest(sel) { for (let n = this; n; n = n.parentNode) if (n.matches && n.matches(sel)) return n; return null; }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => { for (const ch of n.children) { if (ch.matches(sel)) out.push(ch); walk(ch); } };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  }
+  const doc = {
+    documentElement: { getAttribute: () => "ko" },
+    createElement: (tag) => new MiniEl(tag),
+    createTextNode: (t) => new TextNode(t),
+  };
+  const sandbox = { doc, entriesBox: () => null, wsT: null, RegExp, String, Number, Math, Array, Object, isFinite };
+  vm.runInNewContext(fnCode + ";globalThis.__hydrate = hydrateRestoreBundles;", sandbox);
+
+  const payload = '<ws-restore cause="compaction">\nkey=abc\n</ws-restore>\n\n<compaction-checkpoint role="lead">\nsummary\n</compaction-checkpoint>\n\nContinue the pending work.';
+  const bub = new MiniEl("div", "bub", [new TextNode(payload)]);
+  const msg = new MiniEl("div", "msg user", [bub]);
+  const root = new MiniEl("div", "conv centries", [msg]);
+
+  sandbox.__hydrate(root);
+  const fold = bub.querySelector(".ws-restore-fold");
+  assert.ok(fold, "restore bundle should collapse into details.ws-restore-fold");
+  assert.equal(fold.hasAttribute("open"), false, "restore fold must start collapsed");
+  assert.equal(fold.getAttribute("data-restore-cause"), "compaction");
+  assert.ok(fold.querySelector(".ws-restore-body").textContent.includes("<ws-restore"));
+  assert.ok(fold.querySelector(".ws-restore-body").textContent.includes("<compaction-checkpoint"));
+  const trailingText = bub.childNodes.filter(n => n.nodeType === 3).map(n => n.nodeValue).join("").trim();
+  assert.equal(trailingText, "Continue the pending work.");
+  assert.equal(bub.getAttribute("data-ws-restore-done"), "1");
+
+  // Re-running hydrateRestoreBundles is idempotent and creates no nested folds.
+  sandbox.__hydrate(root);
+  assert.equal(bub.querySelectorAll(".ws-restore-fold").length, 1);
+});
+
+test("syncPairedToolRows demotes redundant whiteboard and mail wrappers across adapters while keeping failures and unpaired turns visible", () => {
+  const { harness } = require("./conv-live-harness.cjs");
+  const h = harness({});
+  h.merge(
+    '<article class="wbeffects wbupdate" data-entry="001"></article>' +
+    '<div class="au-tools" data-entry="002"><ol class="au-calls">' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="wb" data-call="c1"><span class="au-tool" title="mcp__ws__whiteboard_update">whiteboard_update</span></summary></details></li>' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c2"><span class="au-tool" title="mcp_ws_whiteboard_update">mcp_ws_whiteboard_update</span></summary></details></li>' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-fail" data-sumi="tool" data-call="c3"><span class="au-tool" title="mcp_ws_whiteboard_update">mcp_ws_whiteboard_update</span></summary></details></li>' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c4"><span class="au-tool" title="mcp_ws_do">mcp_ws_do</span></summary></details></li>' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c5"><span class="au-tool" title="mcp_ws_mailbox_send">mcp_ws_mailbox_send</span></summary></details></li>' +
+    '</ol></div>' +
+    '<details class="mailline turn-trigger sent" data-entry="003"></details>' +
+    '<details class="turnline" data-entry="004" data-conv-turn="1"></details>' +
+    '<div class="au-tools" data-entry="005"><ol class="au-calls">' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c6"><span class="au-tool" title="mcp_ws_whiteboard_update">mcp_ws_whiteboard_update</span></summary></details></li>' +
+    '</ol></div>'
+  );
+  const byCall = (id) => h.box.querySelector('summary.au-row[data-call="' + id + '"]');
+  assert.equal(byCall("c1").classList.contains("au-paired"), true, "standard data-sumi=wb pairs with wbupdate card");
+  assert.equal(byCall("c2").classList.contains("au-paired"), true, "agy single-underscore mcp_ws_whiteboard_update pairs with wbupdate card");
+  assert.equal(byCall("c3").classList.contains("au-paired"), false, "failed whiteboard call stays prominent");
+  assert.equal(byCall("c4").classList.contains("au-paired"), false, "unrelated mcp_ws_do is not paired");
+  assert.equal(byCall("c5").classList.contains("au-paired"), true, "agy mcp_ws_mailbox_send pairs with sent mail row");
+  assert.equal(byCall("c6").classList.contains("au-paired"), false, "next turn without wbupdate card stays prominent");
+});
