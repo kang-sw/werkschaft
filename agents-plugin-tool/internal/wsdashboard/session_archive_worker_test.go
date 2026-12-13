@@ -372,6 +372,7 @@ func TestArchiveEvictSkipsInvalidIDAndIsolatesGroupErrorsAndStarvation(t *testin
 	a.idx.putEntryLocked("", &indexEntry{session: Session{}})
 	a.idx.putEntryLocked("../bad", &indexEntry{session: Session{Registration: Registration{ReplyID: "../bad"}}})
 	a.idx.mu.Unlock()
+	archiveCatalogHotForTest(t, a)
 
 	injected := errors.New("injected group failure")
 	failModes := map[string]error{}

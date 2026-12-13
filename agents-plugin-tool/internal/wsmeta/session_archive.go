@@ -243,7 +243,7 @@ func deleteArchiveIDsTx(ctx context.Context, tx *sql.Tx, ids []string, tables ..
 }
 func (s *Store) CatalogDelete(ctx context.Context, ids []string) error {
 	return s.archiveWrite(ctx, relaxed, func(tx *sql.Tx) error {
-		return deleteArchiveIDsTx(ctx, tx, ids, "session_archive_catalog", "session_layout_shadow", "session_archive_intents", "session_index_acks", "session_index")
+		return deleteArchiveIDsTx(ctx, tx, ids, "session_archive_catalog", "session_layout_shadow", "session_archive_intents", "session_index_acks", "session_index", "session_archive_hot_due")
 	})
 }
 func putShadowsTx(ctx context.Context, tx *sql.Tx, rows []LayoutShadowRow) error {
@@ -336,7 +336,7 @@ func (s *Store) ArchiveCommit(ctx context.Context, groupID string, rows []Catalo
 			}
 			ids = append(ids, r.ReplyID)
 		}
-		if err := deleteArchiveIDsTx(ctx, tx, ids, "session_index_acks", "session_index"); err != nil {
+		if err := deleteArchiveIDsTx(ctx, tx, ids, "session_index_acks", "session_index", "session_archive_hot_due"); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(driverCtx(ctx), "DELETE FROM session_archive_intents WHERE group_id=? AND op='archive'", groupID)
