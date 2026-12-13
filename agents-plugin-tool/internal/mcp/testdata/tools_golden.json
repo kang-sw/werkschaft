@@ -263,7 +263,7 @@
     "name": "ferrule"
   },
   {
-    "description": "Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It is restored with the session key after compaction or resume via workflow_state; clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.",
+    "description": "Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It survives compaction and resume with the session key; read it back with agenda.list, and clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.",
     "inputSchema": {
       "properties": {
         "key": {

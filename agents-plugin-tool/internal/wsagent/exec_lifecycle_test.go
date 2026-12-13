@@ -678,3 +678,212 @@ func TestExecGrandchildUpdatesRootLeadHostCountsInRealTime(t *testing.T) {
 		return tot == 0 && self == 0 && desc == 0
 	})
 }
+
+// spawnRowAlive reads parent's own live spawn row for child from its loop.
+func spawnRowAlive(h *harness, parent, child string) (alive, found bool) {
+	c := h.runner.conv(parent)
+	if c == nil {
+		return false, false
+	}
+	var snap wslive.Snapshot
+	if !c.do(func() { snap = c.live.st.Snapshot(time.Now().UnixMilli()) }) {
+		return false, false
+	}
+	for _, a := range snap.Agents {
+		if a.ID == spawnAgentID(child) {
+			return a.Alive, true
+		}
+	}
+	return false, false
+}
+
+func boundChildLive(children []BoundWorktreeChild, id string) (live, found bool) {
+	for _, c := range children {
+		if c.Address == AgentAddress(id) {
+			return c.Live, true
+		}
+	}
+	return false, false
+}
+
+// A waiting child with no turn process that owns an observed live exec job
+// stays alive in every read-only liveness projection, while State.Process
+// keeps reporting the real process only. The pre-bind sentinel never makes
+// it alive, and the job's start and end refresh the parent's spawn row.
+func TestExecWaitingChildStaysAliveWithoutProcess(t *testing.T) {
+	t.Parallel()
+	h, _ := agentHarness(t, nil)
+	a, b := settledPair(t, h)
+	root := canonicalWorktreePath(h.root)
+	check := func(phase string, want bool) {
+		t.Helper()
+		st := h.state(b)
+		if st.Process {
+			t.Fatalf("%s: State.Process must stay c.proc != nil: %+v", phase, st)
+		}
+		if st.LiveExec != want || SpawnAgentEvent(st, "k").Alive != want {
+			t.Fatalf("%s: LiveExec=%v event alive=%v, want %v", phase, st.LiveExec, SpawnAgentEvent(st, "k").Alive, want)
+		}
+		if rec, ok := h.runner.AgentRecord(b); !ok || rec.Alive != want {
+			t.Fatalf("%s: AgentRecord alive=%v ok=%v, want %v", phase, rec.Alive, ok, want)
+		}
+		if live, ok := boundChildLive(h.runner.WorktreeChildrenSnapshot(root), b); !ok || live != want {
+			t.Fatalf("%s: WorktreeChildrenSnapshot live=%v found=%v, want %v", phase, live, ok, want)
+		}
+		if live, ok := boundChildLive(h.runner.ActiveChildrenInWorktree(h.root), b); !ok || live != want {
+			t.Fatalf("%s: ActiveChildrenInWorktree live=%v found=%v, want %v", phase, live, ok, want)
+		}
+	}
+	// Before the bind every conversation counts the conservative sentinel;
+	// the read-only projections must not flicker alive on it.
+	h.runner.ExpectExecJobs()
+	if h.runner.execLive(b) != 1 {
+		t.Fatal("fixture: the unbound runner does not hold the sentinel")
+	}
+	check("pre-bind", false)
+	jobs := newFakeExecJobs()
+	h.runner.BindExecJobs(jobs)
+	check("bound idle", false)
+
+	jobs.set(b, 1)
+	h.runner.ExecJobsChanged()
+	check("exec running", true)
+	eventually(t, "the parent's row shows the exec-waiting child alive", func() bool {
+		alive, ok := spawnRowAlive(h, a, b)
+		return ok && alive
+	})
+	jobs.set(b, 0)
+	h.runner.ExecJobsChanged()
+	check("exec ended", false)
+	eventually(t, "the parent's row settles once the job ends", func() bool {
+		alive, ok := spawnRowAlive(h, a, b)
+		return ok && !alive
+	})
+}
+
+// A daemon start parks quiet children from their records before the exec
+// jobs bind. Binding rehydrates the parked children that own a surviving job
+// (and their parked ancestors, so the parent's rows refresh), and leaves
+// children that own none parked.
+func TestExecBindUnparksColdParkedExecOwners(t *testing.T) {
+	t.Parallel()
+	h, _ := agentHarness(t, nil)
+	a, b := settledPair(t, h)
+	idle, ip := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "idle work", Tier: "small", Authority: "read-only"})
+	ip.reply("idle done")
+	eventually(t, "the idle child's turn settled", func() bool {
+		rec := h.record(idle)
+		return rec.LastTurn != nil && !rec.TurnOpen
+	})
+	h.asleep(idle)
+
+	h.runner.Close()
+	h.config.ParkIdleChildren = true
+	h.runner = NewRunner(h.config)
+	h.runner.SetEndpoint(h.endpoint)
+	h.runner.ExpectExecJobs()
+	h.runner.Start(nil)
+	t.Cleanup(h.runner.Close)
+	for _, id := range []string{a, b, idle} {
+		eventually(t, id+" cold-parked", func() bool { return h.runner.isParked(id) && !h.runner.residentConv(id) })
+	}
+	if rec, ok := h.runner.AgentRecord(b); !ok || rec.Alive {
+		t.Fatalf("a parked child is alive before the bind: %+v ok=%v", rec, ok)
+	}
+
+	jobs := newFakeExecJobs()
+	jobs.set(b, 1)
+	h.runner.BindExecJobs(jobs)
+	for _, id := range []string{b, a} {
+		if !h.runner.residentConv(id) || h.runner.isParked(id) {
+			t.Fatalf("%s was not rehydrated by the bind", id)
+		}
+	}
+	if !h.runner.isParked(idle) || h.runner.residentConv(idle) {
+		t.Fatal("a parked child owning no job left the cold park")
+	}
+	if st := h.state(b); st.Process || !st.LiveExec {
+		t.Fatalf("the rehydrated exec owner: %+v", st)
+	}
+	if rec, ok := h.runner.AgentRecord(b); !ok || !rec.Alive {
+		t.Fatalf("the rehydrated exec owner is not alive: %+v ok=%v", rec, ok)
+	}
+	eventually(t, "the parent's row shows the rehydrated child alive", func() bool {
+		alive, ok := spawnRowAlive(h, a, b)
+		return ok && alive
+	})
+}
+
+// descendantActive mirrors the compact agent.list classifier without its
+// grant terms.
+func TestDescendantActivePredicate(t *testing.T) {
+	t.Parallel()
+	r := &Runner{}
+	live := map[string]int{"exec": 1, "closed-exec": 1}
+	r.exec.live.Store(&live)
+	interrupted := &PendingReport{Result: TurnResult{Status: TurnInterrupted, Error: "stopped"}}
+	for _, tc := range []struct {
+		name string
+		st   State
+		rec  Record
+		want bool
+	}{
+		{"waiting", State{ID: "w", Status: StatusIdle}, Record{}, false},
+		{"running", State{ID: "r", Status: StatusRunning}, Record{}, true},
+		{"starting", State{ID: "s", Status: StatusIdle, Held: 1}, Record{}, true},
+		{"background", State{ID: "bg", Status: StatusIdle, BackgroundTasks: 1}, Record{}, true},
+		{"live exec", State{ID: "exec", Status: StatusIdle}, Record{}, true},
+		{"held with error", State{ID: "h", Status: StatusIdle, Held: 1, Error: "x"}, Record{}, true},
+		{"awaited", State{ID: "aw", Status: StatusIdle}, Record{PendingReports: []PendingReport{{ID: "p"}}}, true},
+		{"unsettled error", State{ID: "e", Status: StatusIdle, Error: "boom"}, Record{}, true},
+		{"settled interrupt", State{ID: "si", Status: StatusIdle, Error: "stopped"}, Record{LastTurn: interrupted}, false},
+		{"closed", State{ID: "closed-exec", Status: StatusClosed, Error: "boom"}, Record{}, false},
+	} {
+		if got := r.descendantActive(tc.st, tc.rec); got != tc.want {
+			t.Errorf("%s: descendantActive = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A direct child waiting on its own children is reported with an active
+// descendant across hops: an exec-waiting grandchild or a running one.
+func TestAgentListMarksActiveDescendants(t *testing.T) {
+	t.Parallel()
+	h, _ := agentHarness(t, nil)
+	jobs := newFakeExecJobs()
+	h.runner.BindExecJobs(jobs)
+	a, b := settledPair(t, h)
+	activeDescendant := func() bool {
+		t.Helper()
+		for _, c := range h.runner.AgentList(h.leadCaller()) {
+			if c.Address == AgentAddress(a) {
+				if c.State == AgentRunning || c.Activity == nil {
+					t.Fatalf("fixture: the direct child is %+v", c)
+				}
+				return c.Activity.HasActiveDescendant
+			}
+		}
+		t.Fatalf("agent.list lost %s", a)
+		return false
+	}
+	if activeDescendant() {
+		t.Fatal("a settled subtree reports an active descendant")
+	}
+	jobs.set(b, 1)
+	h.runner.ExecJobsChanged()
+	if !activeDescendant() {
+		t.Fatal("an exec-waiting grandchild is not an active descendant")
+	}
+	jobs.set(b, 0)
+	h.runner.ExecJobsChanged()
+	if activeDescendant() {
+		t.Fatal("the grandchild stays active after its job ended")
+	}
+	n := h.backend.startCount()
+	if _, err := h.runner.Send(b, "more work"); err != nil {
+		t.Fatal(err)
+	}
+	bp := h.backend.waitProc(t, n)
+	bp.nextSent(t)
+	eventually(t, "the running grandchild marks its parent", activeDescendant)
+}

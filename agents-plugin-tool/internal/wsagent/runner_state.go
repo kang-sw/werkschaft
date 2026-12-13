@@ -38,6 +38,11 @@ type State struct {
 	WakeBlocked bool `json:"-"`
 	// Process reports a live backend process.
 	Process bool `json:"process"`
+	// LiveExec reports that the open conversation owns observed live hosted
+	// exec jobs (never the pre-bind sentinel). It is an in-process liveness
+	// projection kept separate from Process, which stays c.proc != nil for
+	// the stop, PID, interrupt and approval paths.
+	LiveExec bool `json:"-"`
 	// SafeStop reports whether stopping the live process right now is safe
 	// (holder-backed, idle, no active descendants or native subagents).
 	SafeStop bool `json:"safe_stop,omitempty"`

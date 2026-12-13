@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
@@ -267,16 +268,14 @@ func TestCollectionEarlyReportSurvivesSlowEnrollmentAndClose(t *testing.T) {
 	returned := make(chan batch, 1)
 	go func() {
 		out, err := h.runner.AgentSpawnBatch(caller, AgentBatchRequest{
-			Collect: true, TimeoutSec: 1,
+			// Real-clock expiry would release the held report before the close
+			// assertion on a slow runner; only the closed members satisfy this group.
+			Collect: true, TimeoutSec: 60,
 			Agents: []AgentBatchItem{collectionItem("first"), collectionItem("last")},
 		}, nil)
 		returned <- batch{out, err}
 	}()
-	select {
-	case <-keys.blocked:
-	case <-time.After(5 * time.Second):
-		t.Fatal("last admission did not block")
-	}
+	wstestutil.WaitSignal(t, "last admission blocked", keys.blocked)
 	first := h.backend.waitProc(t, 1)
 	first.nextSent(t)
 	first.reply("published during enrollment")

@@ -210,7 +210,7 @@ declare namespace ws {
 declare namespace ws {
   namespace agenda {
     /**
-     * Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It is restored with the session key after compaction or resume via workflow_state; clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.
+     * Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It survives compaction and resume with the session key; read it back with agenda.list, and clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.
      * @tier 1
      * @brief Store session context or apply JSON Merge Patch. Use note.write for durable facts.
      */
@@ -264,7 +264,7 @@ declare namespace ws {
     /**
      * Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions. Pass key to read that blob's complete JSON value, or full: true to read every blob's complete JSON value in sorted key order. A missing key is an error; key and full are mutually exclusive.
      * @tier 1
-     * @brief List agenda keys and summaries; key or full=true reads complete JSON values.
+     * @brief List agenda keys and summaries; key or full=true reads full JSON values.
      */
     function list(args: {
       /**

@@ -242,7 +242,7 @@ declare namespace ws {
     /**
      * Return a ticket-authoring phase's checklist item list as data, for installing into a single todo.add instruction. Use instead of following the phase's static prose section directly.
      * @tier 2
-     * @brief Return a ticket-authoring phase's checklist item list as data, for installing into a single todo.add instruction.
+     * @brief Return a ticket-authoring phase's checklist items as data for a single todo.add instruction.
      */
     function checklist(args: {
       /**
@@ -458,7 +458,7 @@ declare namespace ws {
     /**
      * Write a workflow artifact once per path.generate token under the same session key. A write attempt consumes the token; call path.generate for a fresh path before writing again. Repository paths, another session's paths, and generated plan or clone paths are refused.
      * @tier 2
-     * @brief Write a workflow artifact once per path.generate token under the same session key. A write attempt consumes the token; call path.generate for a fresh path before writing again.
+     * @brief Write a workflow artifact once per path.generate token (same session key). Any attempt consumes the token; regenerate before retrying.
      */
     function write(args: {
       /**

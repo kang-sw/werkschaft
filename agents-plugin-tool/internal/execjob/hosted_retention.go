@@ -2,6 +2,7 @@ package execjob
 
 import (
 	"cmp"
+	"container/heap"
 	"fmt"
 	"unsafe"
 )
@@ -118,16 +119,58 @@ func (l *retentionList) remove(n *retentionLink) {
 }
 
 type retentionShare struct {
+	key   string
 	jobs  retentionList
 	count int
+	// at is this share's slot in retentionIndex.heap; -1 while a prune has
+	// parked it (it cannot yield a victim in the current pass).
+	at int
 }
+
+// retentionHeap orders owners by largest terminal share, then by their oldest
+// retained row. Every add/remove fixes only the touched owner, so victim
+// selection reads the top in O(1) and never ranges over every owner.
+type retentionHeap []*retentionShare
+
+func (q retentionHeap) Len() int { return len(q) }
+func (q retentionHeap) Less(a, b int) bool {
+	if q[a].count != q[b].count {
+		return q[a].count > q[b].count
+	}
+	return compareRetentionAge(q[a].jobs.head.job, q[b].jobs.head.job) < 0
+}
+func (q retentionHeap) Swap(a, b int) {
+	q[a], q[b] = q[b], q[a]
+	q[a].at, q[b].at = a, b
+}
+func (q *retentionHeap) Push(value any) {
+	owner := value.(*retentionShare)
+	owner.at = len(*q)
+	*q = append(*q, owner)
+}
+func (q *retentionHeap) Pop() any {
+	last := len(*q) - 1
+	owner := (*q)[last]
+	(*q)[last] = nil
+	*q = (*q)[:last]
+	owner.at = -1
+	return owner
+}
+
 type retentionIndex struct {
 	bytes    int64
 	finished int
 	jobs     retentionList
 	owners   map[string]*retentionShare
-	// visits counts candidate examinations, excluding the separately owned
-	// script-unlink retry pass. Used to assert the constant-time budget path.
+	heap     retentionHeap
+	// parked holds owners popped by retentionVictimLocked because they cannot
+	// yield a victim in the current mode. Guards cannot change while the
+	// prune holds h.mu, so a parked owner is not re-examined until
+	// retentionUnparkLocked; the slice is empty outside pruneHistoryLocked.
+	parked []*retentionShare
+	// visits counts owner and candidate examinations, excluding the separately
+	// owned script-unlink retry pass. Tests use it to assert that selection
+	// cost does not grow with the number of owners or rows.
 	visits uint64
 }
 
@@ -149,14 +192,20 @@ func (h *Hosted) retentionRefreshLocked(j *hostedJob) {
 		idx.owners = make(map[string]*retentionShare)
 	}
 	owner := idx.owners[j.row.Owner]
-	if owner == nil {
-		owner = &retentionShare{}
+	fresh := owner == nil
+	if fresh {
+		owner = &retentionShare{key: j.row.Owner, at: -1}
 		idx.owners[j.row.Owner] = owner
 	}
 	idx.jobs.append(&j.retentionGlobal, j, j.endSeq == 0)
 	owner.jobs.append(&j.retentionOwner, j, true)
 	owner.count++
 	idx.finished++
+	if fresh {
+		heap.Push(&idx.heap, owner)
+	} else if owner.at >= 0 {
+		heap.Fix(&idx.heap, owner.at)
+	}
 }
 func (h *Hosted) retentionRemoveLocked(j *hostedJob) {
 	idx := &h.retention
@@ -169,10 +218,30 @@ func (h *Hosted) retentionRemoveLocked(j *hostedJob) {
 	owner := idx.owners[j.row.Owner]
 	owner.jobs.remove(&j.retentionOwner)
 	owner.count--
+	idx.finished--
 	if owner.count == 0 {
 		delete(idx.owners, j.row.Owner)
+		if owner.at >= 0 {
+			heap.Remove(&idx.heap, owner.at)
+		}
+		return
 	}
-	idx.finished--
+	if owner.at >= 0 {
+		heap.Fix(&idx.heap, owner.at)
+	}
+}
+
+// retentionUnparkLocked returns every parked owner that still holds terminal
+// rows to the heap, in O(parked log owners).
+func (h *Hosted) retentionUnparkLocked() {
+	idx := &h.retention
+	for i, owner := range idx.parked {
+		idx.parked[i] = nil
+		if owner.at < 0 && owner.count > 0 && idx.owners[owner.key] == owner {
+			heap.Push(&idx.heap, owner)
+		}
+	}
+	idx.parked = idx.parked[:0]
 }
 func (h *Hosted) retentionGuardedLocked(j *hostedJob) bool {
 	return !j.row.Terminal() || j.scriptPath != "" || j.scriptCleaning || j.outputPending > 0 || j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j)
@@ -188,37 +257,73 @@ func compareRetentionAge(a, b *hostedJob) int {
 	return cmp.Compare(a.row.ID, b.row.ID)
 }
 
-// Select by largest terminal share, then the owner's oldest eligible row.
+// retentionFirstLocked returns owner's oldest eligible row, or nil when its
+// guards leave no victim (with protect: no more than the floor eligible).
 // Looking ahead only floor+1 eligible rows preserves the established eligible
-// floor without rebuilding/sorting candidates across the entire history.
-// Guarded rows never count toward that floor and are never selected.
-func (h *Hosted) retentionVictimLocked(protect bool) *hostedJob {
-	var victim *hostedJob
-	share := -1
-	for _, owner := range h.retention.owners {
-		var first *hostedJob
-		eligible := 0
-		for n := owner.jobs.head; n != nil; n = n.next {
-			h.retention.visits++
-			if h.retentionGuardedLocked(n.job) {
-				continue
-			}
-			if first == nil {
-				first = n.job
-			}
-			eligible++
-			if !protect || eligible > h.opts.MinOwnerRetained {
-				break
-			}
-		}
-		if first == nil || (protect && eligible <= h.opts.MinOwnerRetained) {
+// floor without rebuilding/sorting candidates. Guarded rows never count
+// toward that floor and are never selected.
+func (h *Hosted) retentionFirstLocked(owner *retentionShare, protect bool) *hostedJob {
+	var first *hostedJob
+	eligible := 0
+	for n := owner.jobs.head; n != nil; n = n.next {
+		h.retention.visits++
+		if h.retentionGuardedLocked(n.job) {
 			continue
 		}
-		if victim == nil || owner.count > share || (owner.count == share && compareRetentionAge(first, victim) < 0) {
-			victim, share = first, owner.count
+		if first == nil {
+			first = n.job
+		}
+		eligible++
+		if !protect || eligible > h.opts.MinOwnerRetained {
+			return first
 		}
 	}
-	return victim
+	return nil
+}
+
+// Select by largest terminal share, then the owner's oldest eligible row.
+// Owners leave the heap in (share desc, oldest retained row asc) order. When
+// protecting the floor, a top share at or below it means no owner can exceed
+// the floor, so selection ends without visiting another owner. An eligible
+// head beats every later owner of its share, whose heads are all younger, so
+// the common pick reads one owner. Only a guarded head makes the next owners
+// of that share worth reading, and only while their heads are older than the
+// best eligible row found. An owner left without a victim is parked for the
+// rest of the pass, so repeated picks never re-walk it. Each pick therefore
+// costs O(floor + guarded rows examined) plus O(log owners) per heap move.
+func (h *Hosted) retentionVictimLocked(protect bool) *hostedJob {
+	idx := &h.retention
+	var best *hostedJob
+	share := 0
+	var held []*retentionShare
+	for len(idx.heap) > 0 {
+		owner := idx.heap[0]
+		idx.visits++
+		if protect && owner.count <= h.opts.MinOwnerRetained {
+			break
+		}
+		if best != nil && (owner.count != share || compareRetentionAge(owner.jobs.head.job, best) >= 0) {
+			break
+		}
+		first := h.retentionFirstLocked(owner, protect)
+		if best == nil && first != nil && first == owner.jobs.head.job {
+			return first
+		}
+		heap.Pop(&idx.heap)
+		if first == nil {
+			idx.parked = append(idx.parked, owner)
+			continue
+		}
+		// Candidates return to the heap below; they stay valid for later picks.
+		held = append(held, owner)
+		if best == nil || compareRetentionAge(first, best) < 0 {
+			best, share = first, owner.count
+		}
+	}
+	for _, owner := range held {
+		heap.Push(&idx.heap, owner)
+	}
+	return best
 }
 
 // pruneHistoryLocked keeps each owner's newest eligible jobs during ordinary
@@ -263,11 +368,16 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 	if idx.bytes <= h.opts.MaxResidentBytes && idx.finished <= h.opts.MaxHistoryJobs {
 		return dropped, ids, claim
 	}
+	protect := true
+	defer h.retentionUnparkLocked()
 	for idx.bytes > h.opts.MaxResidentBytes || idx.finished > h.opts.MaxHistoryJobs {
-		old := h.retentionVictimLocked(true)
-		if old == nil {
+		old := h.retentionVictimLocked(protect)
+		if old == nil && protect {
 			// All remaining eligible jobs are at the owner floor. Either hard
 			// limit overrides that floor, retaining the same share/age ordering.
+			// Removals only shrink shares, so the floor pass never resumes.
+			h.retentionUnparkLocked()
+			protect = false
 			old = h.retentionVictimLocked(false)
 		}
 		if old == nil {

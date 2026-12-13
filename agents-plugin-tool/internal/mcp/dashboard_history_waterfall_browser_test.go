@@ -1,3 +1,5 @@
+//go:build browser
+
 package mcp
 
 import (
@@ -18,6 +20,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
+
+func init() {
+	// WS_PLAYWRIGHT_MODULE names a browser driver, not session state.
+	inheritedWSEnvExemptions = append(inheritedWSEnvExemptions, "WS_PLAYWRIGHT_MODULE")
+}
 
 // waterfallCounts keeps the source's topic-history stages apart from the
 // board DB's stages and decoded rows: shared stage names fire at both sites.

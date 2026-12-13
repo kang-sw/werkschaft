@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,6 +111,11 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 		return
 	}
 	s := newRunState(ctx, vm, l)
+	if opts.confirmHeapGC != nil {
+		s.heapConfirmGC = opts.confirmHeapGC
+	} else if isRealHeapSampler(l.ReadHeapObjects) {
+		s.heapConfirmGC = runtime.GC
+	}
 	defer s.close()
 	bridge := &hostBridge{vm: vm, state: s, invoke: opts.Invoke, result: &result, stateBridge: opts.StateBridge, blobs: opts.Blobs}
 	if err := bridge.bind(opts.ToolPaths); err != nil {
@@ -183,23 +190,25 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 // Goja itself is exclusively accessed on the execution goroutine except for
 // Interrupt, which Goja explicitly makes safe for concurrent use.
 type runState struct {
-	mu                                       sync.Mutex
-	vm                                       *goja.Runtime
-	l                                        Limits
-	ctx, mainCtx, cleanupCtx                 context.Context
-	mainCancel, cleanupCancel                context.CancelFunc
-	origin, pausedAt, cpuStart, heapSampleAt time.Time
-	paused                                   time.Duration
-	pauseDepth                               int
-	jsActive, cleanup                        bool
-	completedPastSoft                        bool
-	mainCalls, cleanupCalls                  int
-	mainStateOps, cleanupStateOps            int
-	cleanupStart, hardCeiling                time.Duration
-	heapBaseline                             uint64
-	unmaskable                               error
-	boundaryErr                              error
-	stop, joined                             chan struct{}
+	mu                                                   sync.Mutex
+	vm                                                   *goja.Runtime
+	l                                                    Limits
+	ctx, mainCtx, cleanupCtx                             context.Context
+	mainCancel, cleanupCancel                            context.CancelFunc
+	origin, pausedAt, cpuStart, heapSampleAt, lastHeapGC time.Time
+	paused                                               time.Duration
+	pauseDepth                                           int
+	jsActive, cleanup                                    bool
+	completedPastSoft                                    bool
+	mainCalls, cleanupCalls                              int
+	mainStateOps, cleanupStateOps                        int
+	cleanupStart, hardCeiling                            time.Duration
+	heapBaseline                                         uint64
+	jsEpoch                                              uint64
+	heapConfirmGC                                        func()
+	unmaskable                                           error
+	boundaryErr                                          error
+	stop, joined                                         chan struct{}
 }
 
 func newRunState(ctx context.Context, vm *goja.Runtime, l Limits) *runState {
@@ -276,11 +285,16 @@ func (s *runState) terminalBudgetLocked() error {
 
 func (s *runState) enterHost() { s.mu.Lock(); s.jsActive = false; s.mu.Unlock() }
 
+func isRealHeapSampler(fn func() uint64) bool {
+	return fn != nil && reflect.ValueOf(fn).Pointer() == reflect.ValueOf(readHeapObjects).Pointer()
+}
+
 func (s *runState) leaveHost() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cpuStart, s.heapSampleAt = time.Now(), time.Now()
 	s.heapBaseline = s.l.ReadHeapObjects()
+	s.jsEpoch++
 	s.jsActive = true
 }
 
@@ -308,6 +322,7 @@ func (s *runState) watch() {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	cancelled := s.ctx.Done()
+	gcCooldown := s.l.HeapSamplePeriod * 5
 	for {
 		select {
 		case <-s.stop:
@@ -322,30 +337,23 @@ func (s *runState) watch() {
 			cancelled = nil
 		case <-ticker.C:
 			s.mu.Lock()
-			if !s.cleanup && s.elapsedLocked() >= s.l.SoftDeadline {
-				// Cancel cooperating calls, but let the bridge distinguish a failed
-				// call from a successful result that must remain available to JS.
-				s.mainCancel()
-			}
-			var reason string
-			if s.elapsedLocked() >= s.hardCeiling {
-				reason = "script hard deadline exceeded"
-			}
-			if s.cleanup && s.cleanupCtx.Err() != nil {
-				reason = "script cleanup grace deadline exceeded"
-			}
-			if s.jsActive {
+			reason, needGC, epoch := s.sampleWatchdogLocked(time.Now(), false, gcCooldown)
+			if needGC {
+				gc := s.heapConfirmGC
+				s.mu.Unlock()
+				// Confirm pre-GC spikes outside s.mu so host boundary calls and
+				// approval pauses do not block during runtime.GC.
+				gc()
+				select {
+				case <-s.stop:
+					return
+				default:
+				}
+				s.mu.Lock()
 				now := time.Now()
-				if now.Sub(s.cpuStart) >= s.l.CPUSliceLimit {
-					reason = fmt.Sprintf("pure-JS CPU slice limit exceeded (%s)", s.l.CPUSliceLimit)
-				}
-				if now.Sub(s.heapSampleAt) >= s.l.HeapSamplePeriod {
-					heap := s.l.ReadHeapObjects()
-					if heap > s.heapBaseline && heap-s.heapBaseline > s.l.HeapGrowthLimit {
-						reason = "script memory growth limit exceeded"
-					}
-					s.heapSampleAt = now
-				}
+				s.lastHeapGC = now
+				postGC := s.jsActive && s.jsEpoch == epoch
+				reason, _, _ = s.sampleWatchdogLocked(now, postGC, gcCooldown)
 			}
 			if reason != "" {
 				s.vm.Interrupt(reason)
@@ -359,6 +367,48 @@ func (s *runState) watch() {
 			s.mu.Unlock()
 		}
 	}
+}
+
+func (s *runState) sampleWatchdogLocked(now time.Time, postGC bool, gcCooldown time.Duration) (string, bool, uint64) {
+	if !s.cleanup && s.elapsedLocked() >= s.l.SoftDeadline {
+		// Cancel cooperating calls, but let the bridge distinguish a failed
+		// call from a successful result that must remain available to JS.
+		s.mainCancel()
+	}
+	var deadlineReason string
+	if s.elapsedLocked() >= s.hardCeiling {
+		deadlineReason = "script hard deadline exceeded"
+	}
+	if s.cleanup && s.cleanupCtx.Err() != nil {
+		deadlineReason = "script cleanup grace deadline exceeded"
+	}
+	if !s.jsActive {
+		return deadlineReason, false, s.jsEpoch
+	}
+	var cpuReason string
+	if now.Sub(s.cpuStart) >= s.l.CPUSliceLimit {
+		cpuReason = fmt.Sprintf("pure-JS CPU slice limit exceeded (%s)", s.l.CPUSliceLimit)
+	}
+	if postGC || now.Sub(s.heapSampleAt) >= s.l.HeapSamplePeriod {
+		heap := s.l.ReadHeapObjects()
+		s.heapSampleAt = now
+		if heap < s.heapBaseline {
+			// Lowering a stale pre-GC baseline to the true live floor avoids hiding
+			// real leaks without weakening sawtooth tolerance.
+			s.heapBaseline = heap
+		} else if heap-s.heapBaseline > s.l.HeapGrowthLimit {
+			if s.heapConfirmGC == nil || postGC {
+				return "script memory growth limit exceeded", false, s.jsEpoch
+			}
+			if cpuReason == "" && deadlineReason == "" && (s.lastHeapGC.IsZero() || now.Sub(s.lastHeapGC) >= gcCooldown) {
+				return "", true, s.jsEpoch
+			}
+		}
+	}
+	if cpuReason != "" {
+		return cpuReason, false, s.jsEpoch
+	}
+	return deadlineReason, false, s.jsEpoch
 }
 
 type hostFailure struct {
@@ -741,23 +791,76 @@ func rejectedError(vm *goja.Runtime, value goja.Value) (retErr error) {
 }
 
 // harden installs guards before freezing intrinsics. The closure keeps native
-// constructors private; no user-accessible property retains an unguarded Array.
+// constructors and the Go UTF-8 byte counter private; no user-accessible
+// property retains an unguarded Array or helper reference.
 func harden(vm *goja.Runtime, l Limits) error {
 	l = normalizeLimits(l)
-	_, err := vm.RunScript("ws-hardening.js", fmt.Sprintf(hardeningScript, max(0, l.MaxArrayLen), max(0, l.MaxStringBytes)))
+	maxArrayLen := max(0, l.MaxArrayLen)
+	maxStringBytes := max(0, l.MaxStringBytes)
+	utf8Bytes := func(call goja.FunctionCall) goja.Value {
+		arg := call.Argument(0)
+		gs, ok := arg.(goja.String)
+		if !ok {
+			gs = arg.ToString().(goja.String)
+		}
+		n, within := utf8ByteCount(gs, maxStringBytes)
+		if !within {
+			return vm.ToValue(-1)
+		}
+		return vm.ToValue(n)
+	}
+	fnVal, err := vm.RunScript("ws-hardening.js", hardeningScript)
+	if err != nil {
+		return err
+	}
+	fn, ok := goja.AssertFunction(fnVal)
+	if !ok {
+		return errors.New("hardening initializer is not callable")
+	}
+	_, err = fn(vm.GlobalObject(), vm.ToValue(maxArrayLen), vm.ToValue(maxStringBytes), vm.ToValue(utf8Bytes))
 	return err
 }
 
-const hardeningScript = `(function(Amax,Smax){
+func utf8ByteCount(s goja.String, maxBytes int) (int, bool) {
+	n := s.Length()
+	if n > maxBytes {
+		return 0, false
+	}
+	total := 0
+	for i := 0; i < n; i++ {
+		c := s.CharAt(i)
+		switch {
+		case c < 0x80:
+			total++
+		case c < 0x800:
+			total += 2
+		case c >= 0xd800 && c <= 0xdbff && i+1 < n:
+			if c2 := s.CharAt(i + 1); c2 >= 0xdc00 && c2 <= 0xdfff {
+				total += 4
+				i++
+			} else {
+				total += 3
+			}
+		default:
+			total += 3
+		}
+		if total > maxBytes {
+			return 0, false
+		}
+	}
+	return total, true
+}
+
+const hardeningScript = `(function(Amax,Smax,utf8Bytes){
 'use strict';
-const G=this, A=Array, O=Object, F=Function, SP=String.prototype, AP=A.prototype;
+const G=this, A=Array, O=Object, F=Function, SP=String.prototype, AP=A.prototype, origJoin=AP.join;
 const define=O.defineProperty, freeze=O.freeze, getProto=O.getPrototypeOf;
 function deny(){throw new TypeError('dynamic code construction is forbidden');}
 function range(){throw new RangeError('sandbox allocation limit exceeded');}
 function integer(v){let n=Number(v);return Number.isNaN(n)||n===0?0:Math.trunc(n);}
 function length(v){return Math.min(Math.max(integer(v),0),9007199254740991);}
 function arrayLength(v){let n=length(v);if(n>Amax)range();return n;}
-function bytes(s){let n=0;for(let i=0;i<s.length;i++){let c=s.charCodeAt(i);if(c<128)n++;else if(c<2048)n+=2;else if(c>=0xd800&&c<=0xdbff&&i+1<s.length&&s.charCodeAt(i+1)>=0xdc00&&s.charCodeAt(i+1)<=0xdfff){n+=4;i++;}else n+=3;if(n>Smax)range();}return n;}
+function bytes(s){const n=utf8Bytes(s);if(n<0)range();return n;}
 function str(v){if(v===null||v===undefined)throw new TypeError('null string receiver');return String(v);}
 function install(obj,key,fn){define(obj,key,{value:fn,writable:false,configurable:false});}
 // Goja currently has no generator syntax. Probe trusted literals so engines
@@ -812,8 +915,10 @@ install(AP,'join',function(separator){
  if(this===null||this===undefined)throw new TypeError('null array receiver');
  const obj=O(this), n=arrayLength(obj.length), sep=separator===undefined?',':String(separator);
  let used=bytes(sep)*Math.max(0,n-1);if(used>Smax)range();
+ if(n===0)return '';
+ if(n===1){const v=obj[0],s=v===null||v===undefined?'':String(v);bytes(s);return s;}
  const parts=[];for(let i=0;i<n;i++){const v=obj[i],s=v===null||v===undefined?'':String(v);used+=bytes(s);if(used>Smax)range();parts[i]=s;}
- let out='';for(let i=0;i<n;i++){if(i)out+=sep;out+=parts[i];}return out;
+ return origJoin.call(parts,sep);
 });
 install(SP,'repeat',function(count){const s=str(this),n=integer(count);if(n<0||!Number.isFinite(n))range();if(!s.length||!n)return '';if(bytes(s)*n>Smax)range();let out='',part=s,k=n;while(k>0){if(k-2*Math.floor(k/2))out+=part;k=Math.floor(k/2);if(k)part+=part;}return out;});
 function pad(left){return function(target,padding){
@@ -830,4 +935,4 @@ freeze(Math);freeze(JSON);freeze(GuardedArray);
 // Retain stable host-facing intrinsics while allowing ordinary local bindings.
 for(const key of ['Object','String','Number','Boolean','Promise','RegExp','Date','Map','Set','Error','TypeError','RangeError','SyntaxError','Math','JSON','Symbol'])define(G,key,{value:G[key],writable:false,configurable:false});
 for(const key of ['eval','Function','Proxy','Reflect','globalThis','window','self','global','process','require','module','exports'])delete G[key];
-}).call(this,%d,%d);`
+});`

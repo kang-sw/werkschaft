@@ -406,7 +406,9 @@ func TestExecReadOnlyConfineDarwinVarAlias(t *testing.T) {
 }
 
 func TestExecReadOnlyConfineGitImplicitNoIndex(t *testing.T) {
-	w, _, _ := newReadOnlyConfineFixture(t)
+	w, cache, _ := newReadOnlyConfineFixture(t)
+	cacheSecret := filepath.Join(cache, "dashboard", "localhost-secret")
+	fsCacheGuardWrite(t, cacheSecret, execReadOnlyConfineSecret)
 	gitIn(t, w.root, "add", ".")
 	gitIn(t, w.root, "commit", "-q", "-m", "baseline")
 	mustWrite(t, w.root, "README.md", "updated-for-git-diff\n")
@@ -419,6 +421,43 @@ func TestExecReadOnlyConfineGitImplicitNoIndex(t *testing.T) {
 					t.Fatalf("%s git diff /etc/hosts: isErr=%v text=%q, want outside-reach refusal", call.label, isErr, text)
 				}
 			})
+		}
+	})
+
+	// git parses -U/--unified with an optional value, so the separate word
+	// after them is the first of the two operands that make git diff an
+	// implicit --no-index diff; --default abbreviates --default-prefix there.
+	t.Run("refused_optional_value_spellings", func(t *testing.T) {
+		for _, outside := range []string{"/etc/hosts", cacheSecret} {
+			for _, opt := range []string{"--unified", "-U", "-pU", "--default"} {
+				args := []string{"diff", opt, outside, "/dev/null"}
+				line := "git diff " + opt + " " + shellArg(outside) + " /dev/null"
+				for _, call := range readOnlyConfineCalls("", "git", args, line) {
+					t.Run(opt+"/"+filepath.Base(outside)+"/"+call.label, func(t *testing.T) {
+						text, isErr := w.call(call.tool, call.args)
+						if !isErr || !strings.Contains(text, "outside the read-only exec reach") {
+							t.Fatalf("%s %s: isErr=%v text=%q, want outside-reach refusal", call.label, line, isErr, text)
+						}
+						if strings.Contains(text, execReadOnlyConfineSecret) {
+							t.Fatalf("%s %s leaked secret: %s", call.label, line, text)
+						}
+					})
+				}
+			}
+		}
+	})
+
+	t.Run("admitted_attached_unified", func(t *testing.T) {
+		for _, opt := range []string{"-U3", "--unified=3"} {
+			args := []string{"diff", opt, "HEAD", "--", "README.md"}
+			for _, call := range readOnlyConfineCalls("", "git", args, "git diff "+opt+" HEAD -- README.md") {
+				t.Run(opt+"/"+call.label, func(t *testing.T) {
+					text, isErr := w.call(call.tool, call.args)
+					if isErr || !strings.Contains(text, "status: exited 0") || !strings.Contains(text, "updated-for-git-diff") {
+						t.Fatalf("%s git diff %s HEAD -- README.md: isErr=%v text=%q", call.label, opt, isErr, text)
+					}
+				})
+			}
 		}
 	})
 

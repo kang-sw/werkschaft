@@ -110,6 +110,7 @@ function makeEl(tag, attrs = {}, children = []) {
       for (let p = el; p; p = p.parentNode) {
         if (sel === '.tophead' && p.classList && p.classList.contains('tophead')) return p;
         if (sel === '.overview-preview-stage' && p.classList && p.classList.contains('overview-preview-stage')) return p;
+        if (sel === 'section.topic[data-topic]' && p.tagName === 'SECTION' && p.classList && p.classList.contains('topic') && p.hasAttribute('data-topic')) return p;
       }
       return null;
     },
@@ -193,7 +194,7 @@ function makeCard(id, kind = 'terminal') {
   ]);
 }
 
-function loadVirtualWorld(nodes = [], ledger = false) {
+function loadVirtualWorld(nodes = [], ledger = false, extra = {}) {
   const board = makeEl('div', { id: 'r-board', class: 'r-board' }, nodes);
   const bcol = makeEl('div', { id: 'bcol' }, [board]);
   const calls = { unmounted: [], restoredHistory: [], restoredOpen: [], mountedFrames: [], answersWritten: [] };
@@ -256,6 +257,8 @@ function loadVirtualWorld(nodes = [], ledger = false) {
     isDocked: n => n.hasAttribute('data-test-docked'),
     decorate: () => {},
   };
+  Object.assign(ctx, extra.ctx || {});
+  Object.assign(ctx.doc, extra.doc || {});
   vm.createContext(ctx);
   if (ledger) vm.runInContext(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/residency-ledger.js'), 'utf8'), ctx);
   vm.runInContext(anchorSrc, ctx);
@@ -511,3 +514,41 @@ test('historical answer rows do not protect idle bodies forever; live ask stacks
 });
 
 module.exports = { makeEl, makeTopic, loadVirtualWorld, createElement };
+
+test('typing inside a focus-ime leased topic skips lease rescans; focus moves still refresh', () => {
+  const ta = makeEl('textarea');
+  const edit = makeTopic('edit');
+  edit.appendChild(ta);
+  const nodes = [makeTopic('near'), edit, makeTopic('pty', { withTerm: true }), makeTopic('far')];
+  const listeners = {};
+  const { ctx } = loadVirtualWorld(nodes, true, {
+    ctx: { wsWritePhase: fn => fn() },
+    doc: { addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); } },
+  });
+  const fire = (type, target) => (listeners[type] || []).forEach(fn => fn({ type, target }));
+  ctx.doc.activeElement = ta;
+  ctx.WsBoardVirtual.reconcile({ nearSet: new Set([nodes[0]]), full: true });
+  assert.equal(edit.hasAttribute('data-wb-virtual'), false, 'focused topic stays exempt');
+  const ledger = ctx.wsResidencyLedger;
+  const sync = ledger.syncOwnerLeases;
+  const synced = [];
+  ledger.syncOwnerLeases = (owner, surface, specs) => { synced.push(owner); return sync(owner, surface, specs); };
+
+  for (let i = 0; i < 3; i++) {
+    fire('input', ta);
+    fire('selectionchange', ctx.doc);
+  }
+  assert.deepEqual(synced, [], 'keystrokes in the leased editor rescan nothing');
+
+  fire('compositionstart', ta);
+  assert.deepEqual(synced, ['topic:edit'], 'composition boundaries still refresh');
+  fire('compositionend', ta);
+  synced.length = 0;
+
+  ctx.doc.activeElement = null;
+  fire('focusout', ta);
+  assert.ok(synced.includes('topic:edit'), 'leaving the editor refreshes the lease');
+  synced.length = 0;
+  fire('selectionchange', ctx.doc);
+  assert.ok(synced.length > 0, 'unfocused selection changes rescan exempt topics again');
+});

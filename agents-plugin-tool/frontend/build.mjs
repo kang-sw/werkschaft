@@ -92,6 +92,7 @@ function pruneStale(entries) {
   keep.add("exec-hud-model-classic.mjs");
   keep.add("bundle-badge-classic.mjs");
   keep.add("session-hire-model-classic.mjs");
+  keep.add("cron-capsule-model-classic.mjs");
   keep.add("hud-card-classic.mjs");
   keep.add("card-scroll-store-classic.mjs");
   keep.add("companion-launcher-classic.mjs");
@@ -152,7 +153,7 @@ const workerSource = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["session-hire-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
+const inlined = ["session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -304,6 +305,15 @@ const sessionHireModelOptions = {
   globalName: "window.WsSessionHireModel",
 };
 
+// Composer cron capsule job text, ordering and fetch/delete state for
+// dashboard-cron.js, as a classic global riding the mention bundle.
+const cronCapsuleModelOptions = {
+  ...options,
+  entryPoints: { "cron-capsule-model-classic": path.join(srcDir, "cron-capsule-model.ts") },
+  format: "iife",
+  globalName: "window.WsCronCapsuleModel",
+};
+
 // Draggable floating Companion Messenger launcher geometry, storage and drag
 // controller, consumed ahead of dashboard-companion-messenger-host.js.
 const companionLauncherOptions = {
@@ -351,6 +361,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(cardScrollStoreOptions)).watch();
     await (await esbuild.context(bundleBadgeOptions)).watch();
     await (await esbuild.context(sessionHireModelOptions)).watch();
+    await (await esbuild.context(cronCapsuleModelOptions)).watch();
     await (await esbuild.context(companionLauncherOptions)).watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
@@ -380,6 +391,7 @@ if (args.has("--watch")) {
     bundleBadgeOptions,
     companionLauncherOptions,
     sessionHireModelOptions,
+    cronCapsuleModelOptions,
   ];
   for (const buildOptions of secondaryBuilds) {
     await esbuild.build(buildOptions);

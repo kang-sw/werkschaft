@@ -37,18 +37,15 @@ func TestHolderGraceDefaultsAndPureParsing(t *testing.T) {
 	}
 }
 func TestHolderCLIGrammarBeforeEffectsAndStandaloneService(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "ws-mcp")
-	if os.PathSeparator == '\\' {
-		bin += ".exe"
-	}
-	args := []string{"build", "-o", bin}
-	if holderCLIRace {
-		args = append(args, "-race")
-	}
-	args = append(args, ".")
-	build := exec.Command("go", args...)
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build actual CLI: %v\n%s", err, output)
+	var bin string
+	if !holderCLIRace {
+		bin = sharedWsMCPTestBin(t)
+	} else {
+		bin = wsMCPTestBin(t)
+		build := exec.Command("go", "build", "-race", "-o", bin, ".")
+		if output, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build actual CLI: %v\n%s", err, output)
+		}
 	}
 	cases := []struct {
 		name       string

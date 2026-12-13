@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscron"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
@@ -88,6 +89,23 @@ func openCron(dir string, runner *wsagent.Runner, logw io.Writer) *wscron.Schedu
 		return nil
 	}
 	return sched
+}
+
+// cronDashboardBinder is the dashboard daemon's cron surface
+// (wsdashboard.Daemon).
+type cronDashboardBinder interface {
+	SetCron(wsdashboard.CronService)
+	CronChanged(owner string)
+}
+
+// bindCronDashboard registers d's change observer on sched, then binds sched
+// as d's cron capsule service. In that order a change between the two is
+// covered by the binding's new revision epoch and every later one by its own
+// revision, so no open page misses one; the schedules sched loaded from the
+// store at start are covered by the epoch.
+func bindCronDashboard(d cronDashboardBinder, sched *wscron.Scheduler) {
+	sched.SetOnChange(d.CronChanged)
+	d.SetCron(cronDashboard{sched: sched})
 }
 
 // cronDashboard is the scheduler as the dashboard's cron capsule service

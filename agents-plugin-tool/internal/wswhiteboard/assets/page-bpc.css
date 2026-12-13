@@ -787,20 +787,27 @@
   outline-offset: 1px;
 }
 
-/* Expanded inline composer */
+/* Expanded inline composer: one row (well + compact icon cluster) that keeps
+   the collapsed bar's 30px height; the well grows for multiline text while the
+   buttons stay anchored bottom-right. Voice status and attachments wrap onto
+   their own rows only while shown. */
 .wb-treply-editor {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: flex-end;
   gap: 6px;
   min-width: 0;
 }
 
 .wb-treply-well {
-  border: 0;
-  border-radius: 10px;
-  background: var(--wb-muted);
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 30px;
   max-height: 220px;
   overflow-y: auto;
+  border: 0;
+  border-radius: 9px;
+  background: var(--wb-muted);
   transition: outline-color .12s ease;
 }
 
@@ -810,15 +817,20 @@
 
 .wb-treply-flow {
   position: relative;
-  padding: 7px 10px 8px;
+  padding: 4px 10px 5px;
   cursor: text;
+}
+
+.wb-treply-flow > .wb-treply-mic {
+  top: 4px;
+  left: 5px;
 }
 
 .wb-treply-input,
 .wb-treply-flow > [contenteditable] {
   display: block;
   width: 100%;
-  min-height: 38px;
+  min-height: 21px;
   border: 0;
   padding: 0;
   margin: 0;
@@ -826,7 +838,7 @@
   color: var(--wb-fg);
   font: 13px/21px var(--wb-sans);
   outline: none;
-  text-indent: 27px;
+  text-indent: 22px;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -859,46 +871,41 @@
 }
 
 .wb-treply-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.wb-treply-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.wb-treply-foot .wb-treply-mention {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  font-size: 12px;
-}
-
-.wb-treply-acts {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   flex: none;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 6px;
 }
 
+.wb-treply-editor > .wb-treply-voice-pill,
+.wb-treply-editor > .wb-treply-imgs {
+  order: 1;
+  flex: 1 0 100%;
+  min-width: 0;
+  margin-top: 0;
+}
+
+/* The @ keeps its own display gate (shown only beside a dashboard composer). */
+.wb-treply-foot .wb-treply-mention {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+/* Every cluster button shares the collapsed @ button's 30px tonal tile. */
 .wb-treply-btn {
-  height: 26px;
-  padding: 0 9px;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--wb-muted);
-  color: var(--wb-fg);
-  font: 600 11.5px/1 var(--wb-sans);
+  color: var(--wb-muted-fg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
   cursor: pointer;
   transition: background-color .12s ease, color .12s ease, opacity .12s ease;
 }
@@ -908,14 +915,21 @@
 }
 
 .wb-treply-btn .i {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 
-.wb-treply-clear {
-  width: 26px;
-  padding: 0;
-  color: var(--wb-muted-fg);
+/* Contextual primary slot: @ while empty, check (apply) once there is content. */
+.wb-treply-editor .wb-treply-foot > .wb-treply-apply {
+  display: none;
+}
+
+.wb-treply-editor[data-has-text="1"] .wb-treply-foot > .wb-treply-apply {
+  display: inline-flex;
+}
+
+.wb-treply-editor[data-has-text="1"] .wb-treply-foot > .wb-treply-mention {
+  display: none;
 }
 
 .wb-treply-clear:hover {
@@ -924,25 +938,37 @@
 }
 
 .wb-treply-apply {
+  color: var(--wb-fg);
+}
+
+.wb-treply-apply .i {
+  stroke-width: 2.2;
+}
+
+.wb-treply-apply:hover {
   background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-muted));
   color: var(--wb-primary);
 }
 
-.wb-treply-apply:hover {
-  background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-muted));
+/* Same tonal accent and paper-plane symbol as the main composer's .csend. */
+.wb-treply-send {
+  background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+  color: var(--wb-primary);
 }
 
-.wb-treply-send {
-  background: var(--wb-primary);
-  color: var(--wb-on-primary, #fff);
+.wb-treply-send .i {
+  width: 15px;
+  height: 15px;
 }
 
 .wb-treply-send:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card));
 }
 
 .wb-treply-send:disabled {
-  opacity: .42;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  opacity: .55;
   cursor: default;
 }
 

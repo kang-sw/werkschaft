@@ -29,25 +29,39 @@ type CronService interface {
 }
 
 // cronState is the bound CronService and the per-lead revisions a page
-// stream compares. A lead's revision is a value of one daemon-wide counter
-// taken at its last change, so it never repeats; a lead whose schedules are
-// all gone drops its entry (revision "0", which only ever means "none").
+// stream compares. Every revision is a value of one daemon-wide counter, so
+// none ever repeats. Binding a service takes the next value as the bind
+// epoch: every lead's revision until its first change, whatever the service
+// already held (schedules loaded from the store at start included). Each
+// change then takes the next value for that lead, including the change that
+// empties its schedules, so a stream that sent any earlier revision always
+// sees a different one. The map holds one entry per lead whose schedules
+// changed since the bind; "0" is never a bound revision.
 type cronState struct {
-	svc  atomic.Pointer[CronService]
-	mu   sync.Mutex
-	seq  uint64
-	revs map[string]uint64
+	svc   atomic.Pointer[CronService]
+	mu    sync.Mutex
+	seq   uint64
+	epoch uint64
+	revs  map[string]uint64
 }
 
 // SetCron binds the scheduled prompts' service; before it the routes answer
-// unavailable and no stream sends the cron event. Binding wakes the open
-// page streams so they send the lead's first revision.
+// unavailable and no stream sends the cron event. Binding starts a new epoch
+// and wakes the open page streams so they send the lead's revision and the
+// pages read the bound service's schedules. Register the change observer
+// (CronChanged) before binding: a change between the two is then covered by
+// the epoch, and every later one by its own revision.
 func (d *Daemon) SetCron(svc CronService) {
+	d.cron.mu.Lock()
+	d.cron.seq++
+	d.cron.epoch = d.cron.seq
+	d.cron.revs = nil
 	if svc == nil {
 		d.cron.svc.Store(nil)
 	} else {
 		d.cron.svc.Store(&svc)
 	}
+	d.cron.mu.Unlock()
 	if d.broker != nil {
 		d.broker.signalAll()
 	}
@@ -57,26 +71,18 @@ func (d *Daemon) SetCron(svc CronService) {
 // page streams: each compares its lead's revision with the one it last sent
 // and sends the opaque "cron" event when it differs. It is the scheduler's
 // change observer (wscron.Scheduler.SetOnChange): called with no scheduler
-// lock held, it never blocks. Safe from any goroutine.
+// lock held, it reads no schedule and never blocks. Safe from any goroutine;
+// concurrent changes each take their own revision.
 func (d *Daemon) CronChanged(owner string) {
 	if owner == "" {
 		return
 	}
-	empty := false
-	if p := d.cron.svc.Load(); p != nil {
-		jobs, err := (*p).List(owner)
-		empty = err == nil && len(jobs) == 0
-	}
 	d.cron.mu.Lock()
 	d.cron.seq++
-	if empty {
-		delete(d.cron.revs, owner)
-	} else {
-		if d.cron.revs == nil {
-			d.cron.revs = map[string]uint64{}
-		}
-		d.cron.revs[owner] = d.cron.seq
+	if d.cron.revs == nil {
+		d.cron.revs = map[string]uint64{}
 	}
+	d.cron.revs[owner] = d.cron.seq
 	d.cron.mu.Unlock()
 	if d.broker != nil {
 		d.broker.signalAll()
@@ -90,7 +96,10 @@ func (d *Daemon) cronRev(replyID string) string {
 		return ""
 	}
 	d.cron.mu.Lock()
-	rev := d.cron.revs[replyID]
+	rev, ok := d.cron.revs[replyID]
+	if !ok {
+		rev = d.cron.epoch
+	}
 	d.cron.mu.Unlock()
 	return strconv.FormatUint(rev, 10)
 }

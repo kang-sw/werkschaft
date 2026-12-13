@@ -30,10 +30,11 @@ import (
 // builtin defaults (agent tiers, worktree_pool) never read the developer's
 // ~/.ws/config.json. It is unconditional: an inherited WS_CONFIG_HOME is a
 // real config just the same. Tests that need a config home set their own.
+var inheritedWSEnvExemptions = []string{"WS_TEST_EMBEDDED_PACKAGES"}
+
 func TestMain(m *testing.M) {
 	if os.Getenv("WS_TEST_INHERITED_ENV_SCRUBBED") != "1" {
-		// WS_PLAYWRIGHT_MODULE names a browser driver, not session state.
-		scrubInheritedWSEnv("WS_TEST_EMBEDDED_PACKAGES", "WS_PLAYWRIGHT_MODULE")
+		scrubInheritedWSEnv(inheritedWSEnvExemptions...)
 		_ = os.Setenv("WS_TEST_INHERITED_ENV_SCRUBBED", "1")
 	}
 	checkout, err := filepath.Abs(filepath.Join("..", "..", ".."))
@@ -76,7 +77,28 @@ func runTestMain(m *testing.M) int {
 	}
 	defer os.RemoveAll(configHome)
 	_ = os.Setenv("WS_CONFIG_HOME", configHome)
+	gitConfigDir, err := os.MkdirTemp("", "ws-mcp-test-gitconfig-")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "TestMain: create temp gitconfig dir: %v\n", err)
+		return 1
+	}
+	defer os.RemoveAll(gitConfigDir)
+	gitConfigContent := ""
+	if out, err := exec.Command("git", "config", "--global", "--get", "init.defaultBranch").Output(); err == nil {
+		if branch := strings.TrimSpace(string(out)); branch != "" && !strings.Contains(branch, "~/") && !strings.ContainsAny(branch, "\r\n") {
+			gitConfigContent = "[init]\n\tdefaultBranch = " + branch + "\n"
+		}
+	}
+	gitConfigPath := filepath.Join(gitConfigDir, "gitconfig")
+	if err := os.WriteFile(gitConfigPath, []byte(gitConfigContent), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "TestMain: write temp gitconfig: %v\n", err)
+		return 1
+	}
+	_ = os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	_ = os.Setenv("GIT_CONFIG_GLOBAL", gitConfigPath)
+	defer cleanupTrackerGitConfig()
 	defer cleanupTestTemplates()
+	defer cleanupSharedExecLockedBin()
 	code := m.Run()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
