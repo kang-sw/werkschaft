@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
+const { installRelayPrelude } = require("./relay-vm-prelude.cjs");
 
 // Companion motion/pose feedback:
 // 1. An inactive viewed session (history page, ended/stopped head chip, or an
@@ -39,7 +40,7 @@ function loadModules(names, globals = {}) {
 
 function relayFixture({ mode = "", chip = "" } = {}) {
   let timer = 0;
-  const timers = new Map(), listeners = {}, posts = [];
+  const timers = new Map(), listeners = {}, posts = [], microtasks = [];
   const state = { mode, chip };
   const doc = {
     body: { classList: { contains: () => false } },
@@ -57,14 +58,19 @@ function relayFixture({ mode = "", chip = "" } = {}) {
     AbortController, MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
     performance: { now: () => 10000 }, Date,
     setTimeout(fn) { timers.set(++timer, fn); return timer; }, clearTimeout(id) { timers.delete(id); },
+    queueMicrotask: fn => microtasks.push(fn),
     rid: "lead", lead: {}, boardLatest: null, TL_ASK: "ask", companionStreamReady: true,
     q: () => [], boardQ: () => [], region: () => ({}), hudReadData: () => ({ roots: [], completed: 0 }),
     entriesBox: () => ({ children: [] }), $: () => null, pageHidden: () => false,
     showRegions: () => {}, shPost: (_, payload) => posts.push(payload),
     innerHeight: 1000, innerWidth: 1000
   });
+  installRelayPrelude(context);
   vm.runInContext(fs.readFileSync(path.join(ASSETS, "dashboard-companion-relay.js"), "utf8") + "\nthis.relay = startCompanionRelay();", context);
-  function flush() { const work = [...timers.values()]; timers.clear(); work.forEach(fn => fn()); }
+  function flush() {
+    while (microtasks.length) microtasks.shift()();
+    const work = [...timers.values()]; timers.clear(); work.forEach(fn => fn());
+  }
   function update() { (listeners.change || []).forEach(fn => fn()); flush(); }
   flush(); // reveal: baseline pass, then queues the first publish
   flush();

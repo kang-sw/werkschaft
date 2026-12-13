@@ -4,7 +4,7 @@
 // 1. dashboard-audit-rows.js coalesces event/observer triggers via rAF/timer.
 // 2. dashboard-whiteboard-only.js skips unchanged server posture revisions.
 // 3. dashboard-companion-relay.js defers reveal reconcile(true) off the reveal
-//    turn and cancels pending reveals on hide/dispose.
+//    turn and cancels it on dispose; hide cancels only geometry work.
 // 4. dashboard-conv-motion.js suppresses catch-up flights, pop-in layout reads,
 //    and badge reflows during the post-reveal settle window.
 // 5. dashboard-frames.js & dashboard-board.js snap wbUnmounted/returning
@@ -15,6 +15,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { installRelayPrelude } = require("./relay-vm-prelude.cjs");
 
 function readAsset(name) {
   return fs.readFileSync(path.join(__dirname, "..", "assets", name), "utf8");
@@ -190,14 +191,15 @@ test("dashboard-whiteboard-only skips unchanged server revisions on reentry", ()
   assert.deepEqual([writes, stores], baseline, "unchanged revision causes no DOM or storage writes");
 });
 
-test("dashboard-companion-relay defers reveal reconcile off visible() and cancels on hide or dispose", () => {
+test("dashboard-companion-relay defers reveal reconcile off visible() and cancels on dispose; hide cancels only geometry", () => {
   const src = readAsset("dashboard-companion-relay.js");
 
-  function setup(useRaf) {
+  function setup() {
     let hidden = true;
     const listeners = {};
     const rafs = new Map();
     const timers = new Map();
+    const microtasks = [];
     let nextId = 1;
     let collects = 0;
 
@@ -214,6 +216,7 @@ test("dashboard-companion-relay defers reveal reconcile off visible() and cancel
       addEventListener(type, fn) {
         (listeners[type] ||= []).push(fn);
       },
+      removeEventListener() {},
     };
 
     const ctxObj = {
@@ -221,6 +224,16 @@ test("dashboard-companion-relay defers reveal reconcile off visible() and cancel
       window: {
         WsShell: { companionContext: () => ({ landmarks: {} }) },
         addEventListener() {},
+        removeEventListener() {},
+        // The shared layout scheduler frames on window.requestAnimationFrame.
+        requestAnimationFrame(fn) {
+          const id = nextId++;
+          rafs.set(id, fn);
+          return id;
+        },
+        cancelAnimationFrame(id) {
+          rafs.delete(id);
+        },
       },
       AbortController,
       MutationObserver: class {
@@ -241,6 +254,7 @@ test("dashboard-companion-relay defers reveal reconcile off visible() and cancel
       clearTimeout(id) {
         timers.delete(id);
       },
+      queueMicrotask: (fn) => microtasks.push(fn),
       rid: "lead",
       lead: {},
       boardLatest: null,
@@ -261,24 +275,18 @@ test("dashboard-companion-relay defers reveal reconcile off visible() and cancel
       innerHeight: 1000,
       innerWidth: 1000,
     };
-    if (useRaf) {
-      ctxObj.requestAnimationFrame = (fn) => {
-        const id = nextId++;
-        rafs.set(id, fn);
-        return id;
-      };
-      ctxObj.cancelAnimationFrame = (id) => {
-        rafs.delete(id);
-      };
-    }
 
     const ctx = vm.createContext(ctxObj);
+    installRelayPrelude(ctx);
     vm.runInContext(src + "\nthis.relay = startCompanionRelay();", ctx);
     return {
       ctx,
       rafs,
       timers,
       getCollects: () => collects,
+      drainMicrotasks() {
+        while (microtasks.length) microtasks.shift()();
+      },
       setHidden(v) {
         hidden = v;
         (listeners.visibilitychange || []).forEach((fn) => fn());
@@ -286,30 +294,39 @@ test("dashboard-companion-relay defers reveal reconcile off visible() and cancel
     };
   }
 
-  // With rAF: reveal does NOT collect/reconcile synchronously; rAF runs reconcile(true).
-  const a = setup(true);
+  // Reveal: neither start nor visible() reconciles synchronously; the
+  // semantic baseline runs off that turn and geometry waits for a read phase.
+  const a = setup();
+  assert.equal(a.rafs.size, 0, "a hidden relay queues no geometry frame");
   a.setHidden(false);
   assert.equal(a.getCollects(), 0, "reveal must not synchronously run reconcile/collect");
-  assert.equal(a.rafs.size, 1, "reveal should schedule one rAF");
-  assert.equal(a.timers.size, 0, "reveal should prefer rAF over setTimeout");
-  [...a.rafs.values()].forEach((fn) => fn());
-  assert.equal(a.getCollects(), 1, "rAF callback runs reconcile(true)");
+  assert.equal(a.rafs.size, 1, "reveal queues one shared geometry frame");
+  assert.equal(a.timers.size, 0, "reveal schedules no timer");
+  a.drainMicrotasks();
+  assert.ok(a.getCollects() > 0, "the deferred reveal runs reconcile(true)");
+  a.ctx.relay.dispose();
 
-  // Re-hiding before rAF cancels the scheduled reveal.
-  const b = setup(true);
+  // Hiding cancels the pending geometry frame, but semantic reconciliation
+  // still runs so hidden pages never drop asks or session changes.
+  const b = setup();
   b.setHidden(false);
   assert.equal(b.rafs.size, 1);
   b.setHidden(true);
-  assert.equal(b.rafs.size, 0, "hiding must cancel pending reveal rAF");
+  assert.equal(b.rafs.size, 0, "hiding must cancel the pending geometry frame");
   assert.equal(b.getCollects(), 0);
+  b.drainMicrotasks();
+  assert.ok(b.getCollects() > 0, "hidden pages still reconcile semantic state");
+  assert.equal(b.rafs.size, 0, "hidden semantic delivery queues no geometry");
+  b.ctx.relay.dispose();
 
-  // dispose() cancels fallback setTimeout reveal too.
-  const c = setup(false);
+  // dispose() cancels the pending reveal.
+  const c = setup();
   c.setHidden(false);
-  assert.equal(c.timers.size, 1);
   c.ctx.relay.dispose();
-  assert.equal(c.timers.size, 0, "dispose must cancel pending reveal timer");
-  assert.equal(c.getCollects(), 0);
+  c.drainMicrotasks();
+  assert.equal(c.getCollects(), 0, "dispose must cancel the pending reveal");
+  assert.equal(c.rafs.size, 0, "dispose must cancel the pending geometry frame");
+  assert.equal(c.timers.size, 0);
 });
 
 test("dashboard-conv-motion suppresses catch-up bursts during return settle window and resumes after", () => {
