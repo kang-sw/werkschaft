@@ -68,7 +68,7 @@ func (h *Hosted) coldPolicy(live bool) ColdGCPolicy {
 }
 
 func (h *Hosted) coldPolicyLocked(live bool) ColdGCPolicy {
-	p := ColdGCPolicy{Running: map[string]struct{}{}, Now: h.opts.Now(), TTL: hostedHistoryTTL, Cap: coldDiskBytes, LowWater: coldDiskLowWater}
+	p := ColdGCPolicy{Running: map[string]struct{}{}, Now: h.opts.Now(), TTL: h.opts.HistoryTTL, Cap: coldDiskBytes, LowWater: coldDiskLowWater}
 	if live {
 		p.Live = map[string]struct{}{}
 	}

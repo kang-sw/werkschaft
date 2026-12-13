@@ -46,6 +46,7 @@ func hudPublicationUntrackedActive(h *Hosted) *hostedJob {
 	defer h.mu.Unlock()
 	j := &hostedJob{row: HostedJobRow{ID: "independent", Owner: "lead", State: HostedRunning, LockDomain: "independent-domain", LockLane: "build"}, out: h.rings.NewJob(""), done: make(chan struct{})}
 	h.jobs[j.row.ID] = j
+	h.retentionRefreshLocked(j)
 	h.hudTouchLocked(j)
 	return j
 }

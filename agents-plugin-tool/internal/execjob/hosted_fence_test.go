@@ -555,6 +555,7 @@ func TestHostedPinnedJobsCountTowardTheCap(t *testing.T) {
 		j.row = HostedJobRow{ID: id, Owner: "lead", State: HostedStopped, EndedAt: int64(i + 1)}
 		close(j.done)
 		fx.h.jobs[id] = j
+		fx.h.retentionRefreshLocked(j)
 	}
 	fx.h.mu.Unlock()
 	if _, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true}); err == nil || !strings.Contains(err.Error(), "wait for their holders to stop") {
@@ -586,6 +587,7 @@ func TestHostedCapCountsTombstonesPinsAndReservationsTogether(t *testing.T) {
 			j.row = HostedJobRow{ID: id, Owner: "lead", State: HostedStopped, EndedAt: int64(i + 1)}
 			close(j.done)
 			fx.h.jobs[id] = j
+			fx.h.retentionRefreshLocked(j)
 		}
 		fx.h.mu.Unlock()
 		_, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true})

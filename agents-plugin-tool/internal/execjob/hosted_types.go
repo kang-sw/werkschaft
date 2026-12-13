@@ -352,7 +352,7 @@ const (
 	// resident byte budget and safety ceiling. HostedListMax bounds one listing.
 	HostedMaxJobs          = 200
 	HostedMaxResidentBytes = 100 << 20
-	HostedMaxHistoryJobs   = 4096
+	HostedMaxHistoryJobs   = 10000
 	HostedMinOwnerRetained = 10
 	HostedListMax          = 50
 	// noticeRetryEvery paces the retry of notices that could not be

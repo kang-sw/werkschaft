@@ -1596,9 +1596,11 @@ func TestHostedDeferredAndDroppedNotices(t *testing.T) {
 func TestHostedJobCapDropsOldestFinished(t *testing.T) {
 	fx := newHostedFixture(t, 10*time.Millisecond)
 	_ = fx.h.Close()
+	// Keep synthetic restored history within TTL; this test isolates the row cap.
+	base := time.Now().UnixMilli() - HostedMaxJobs
 	zero := 0
 	for i := 0; i < HostedMaxJobs; i++ {
-		row := HostedJobRow{ID: fmt.Sprintf("exec_old-job-%03d", i), Owner: "lead", State: HostedExited, ExitCode: &zero, StartedAt: int64(i + 1), EndedAt: int64(i + 1)}
+		row := HostedJobRow{ID: fmt.Sprintf("exec_old-job-%03d", i), Owner: "lead", State: HostedExited, ExitCode: &zero, StartedAt: base + int64(i+1), EndedAt: base + int64(i+1)}
 		if i == 0 {
 			// Its owner took a handoff: the notice waits for a retry.
 			row.Notify, row.Notice = true, NoticePending
@@ -2403,6 +2405,7 @@ func TestHostedBulkPruneFitsTheTombstoneRoom(t *testing.T) {
 		j := &hostedJob{out: fx.h.rings.NewJob(""), done: make(chan struct{}), row: HostedJobRow{ID: id, Owner: "lead", State: HostedExited, EndedAt: int64(i + 1)}}
 		close(j.done)
 		fx.h.jobs[id] = j
+		fx.h.retentionRefreshLocked(j)
 	}
 	fx.h.opts.MaxResidentBytes = 1
 	fx.h.pruneBeforeAdmit()

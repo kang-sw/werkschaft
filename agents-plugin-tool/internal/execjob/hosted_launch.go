@@ -601,19 +601,16 @@ func (h *Hosted) admit(j *hostedJob) error {
 	}
 	delete(h.evicted, j.row.ID)
 	h.jobs[j.row.ID] = j
+	h.retentionRefreshLocked(j)
 	h.hudTouchLocked(j)
 	dropped, ids, drop := h.pruneHistoryLocked()
 	// If eligibility guards alone exceed the history safety ceiling, keep
 	// their records and apply admission backpressure until guards clear.
-	history := 0
-	for _, have := range h.jobs {
-		if have.row.Terminal() {
-			history++
-		}
-	}
+	history := h.retention.finished
 	var admissionErr error
 	if history > h.opts.MaxHistoryJobs {
 		h.hudRemoveLocked(j)
+		h.retentionRemoveLocked(j)
 		delete(h.jobs, j.row.ID)
 		admissionErr = fmt.Errorf("exec: retained history is full; waiting for protected finished jobs to become eligible")
 	}

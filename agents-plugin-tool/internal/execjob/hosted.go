@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,7 @@ type Hosted struct {
 	closeErr    error
 	mu          sync.Mutex
 	endSeq      uint64
+	retention   retentionIndex
 	jobs        map[string]*hostedJob
 	evicted     map[string]hostedEviction // Evicted ID to owner and cause; protected by mu.
 	evictedIDs  [hostedEvictedCap]string
@@ -90,8 +92,11 @@ type tombstone struct {
 // HostedOptions configures Hosted. Holders, Store and Sessions are
 // required.
 type HostedOptions struct {
-	// Resident history policy overrides; zero selects the defaults.
-	MaxResidentBytes                 int64
+	// Metadata history policy overrides; zero selects the defaults.
+	// MaxResidentBytes excludes output RAM, which is governed by Ring.
+	MaxResidentBytes int64
+	// HistoryTTL bounds finished metadata age independently of output residency.
+	HistoryTTL                       time.Duration
 	MaxHistoryJobs, MinOwnerRetained int
 	// LockBinary is the native controller executable. LockRoot and
 	// LockProfileFile optionally isolate the shared lock root and lane profile.
@@ -149,8 +154,10 @@ type stopAttempt struct {
 }
 
 type hostedJob struct {
-	hudSummary *HostedSummary // Last indexed base summary; protected by h.mu.
-	callReason string         // Live-only call description; never part of the durable row.
+	metadataBytes                   int64
+	retentionGlobal, retentionOwner retentionLink
+	hudSummary                      *HostedSummary // Last indexed base summary; protected by h.mu.
+	callReason                      string         // Live-only call description; never part of the durable row.
 
 	remoteCleanupPending bool // Proof is census-ineligible until a terminal store write succeeds.
 
@@ -256,6 +263,9 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	if opts.MaxResidentBytes <= 0 {
 		opts.MaxResidentBytes = HostedMaxResidentBytes
 	}
+	if opts.HistoryTTL <= 0 {
+		opts.HistoryTTL = hostedHistoryTTL
+	}
 	if opts.MaxHistoryJobs <= 0 {
 		opts.MaxHistoryJobs = HostedMaxHistoryJobs
 	}
@@ -312,6 +322,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 		h.rings.CloseCold()
 		return nil, fmt.Errorf("load hosted exec jobs: %w", err)
 	}
+	slices.SortFunc(rows, func(a, b HostedJobRow) int { return compareRetentionAge(&hostedJob{row: a}, &hostedJob{row: b}) })
 	for _, row := range rows {
 		j := &hostedJob{row: row, done: make(chan struct{}), endStored: row.Terminal(), restored: !row.Terminal(), restoredTerminal: row.Terminal()}
 		if row.Terminal() {
@@ -341,6 +352,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 			j.real = restoredPlaces(row.Root, row.Cwd)
 		}
 		h.jobs[row.ID] = j
+		h.retentionRefreshLocked(j)
 		h.hudTouchLocked(j)
 	}
 	if opts.ColdStore != nil {
@@ -1013,6 +1025,7 @@ func (h *Hosted) endLocked(j *hostedJob) {
 	default:
 		close(j.done)
 	}
+	h.retentionRefreshLocked(j)
 	h.hudTouchLocked(j)
 }
 
@@ -1029,6 +1042,7 @@ func (h *Hosted) rowLocked(j *hostedJob) HostedJobRow {
 // snapLocked is j's row for the store, numbered after every earlier
 // snapshot. h.mu is held.
 func (h *Hosted) snapLocked(j *hostedJob) (HostedJobRow, uint64) {
+	h.retentionRefreshLocked(j)
 	h.hudTouchLocked(j)
 	j.rev++
 	row := h.rowLocked(j)
