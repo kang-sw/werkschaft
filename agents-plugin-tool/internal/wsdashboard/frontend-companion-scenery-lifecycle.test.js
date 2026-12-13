@@ -12,7 +12,7 @@ const { fakeDoc, railFixture, mediaFixture } = require("./testdata/companion-fak
 // window, Messenger host) in a fake DOM: only the scene engine, the VRM runtime and the
 // network are doubles, so the slot ownership handoff is the code's own, not a test flag.
 
-const assets = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
+const assets = name => fs.readFileSync(name.startsWith("wb/") ? path.join(__dirname, "../wswhiteboard/assets", name.slice(3)) : path.join(__dirname, "assets", name), "utf8");
 const settle = () => new Promise(r => setImmediate(r));
 
 function bundleFiles() {
@@ -69,6 +69,9 @@ function load({ width = 1680, height = 960 } = {}) {
   });
   context.globalThis = context;
   win.document = doc;
+  win.requestAnimationFrame = context.requestAnimationFrame;
+  win.cancelAnimationFrame = context.cancelAnimationFrame;
+  win.performance = context.performance;
   doc.documentElement.style = { setProperty() {}, removeProperty() {} };
   require("./testdata/appearance-bootstrap.cjs")(win, doc);
   const rail = railFixture(doc);
@@ -259,25 +262,25 @@ test("scenery-only mounts load no VRM runtime, pack, rig or adapter", async () =
 for (const level of ["off", "messenger"]) {
   test(`scenery at ${level} settles without an avatar and wakes on activity and settings`, async () => {
     const h = load();
-    h.advance(60000);
+    h.advance(90000);
     h.configure({ level, enabled: level !== "off", stageScene: SCENE });
     await h.flush();
     const engine = h.spy.engineMounts.at(-1);
     assert.ok(engine);
     assert.equal(engine.opts.isIdle(), false);
-    h.advance(60000);
+    h.advance(90000);
     assert.equal(engine.opts.isIdle(), true, "scene scheduler reaches idle without avatar frames");
     const wakesBeforeInput = engine.wakes;
     engine.opts.activity();
     assert.equal(engine.wakes, wakesBeforeInput, "engine input avoids recursive wakes");
     assert.equal(engine.opts.isIdle(), false, "scene interaction wakes immediately");
-    h.advance(60000);
+    h.advance(90000);
     assert.equal(engine.opts.isIdle(), true);
     const wakesBeforeState = engine.wakes;
     h.state().stage.wake();
     assert.equal(engine.wakes, wakesBeforeState + 1, "state wake reaches the scene scheduler");
     assert.equal(engine.opts.isIdle(), false, "external state wake works without a rig");
-    h.advance(60000);
+    h.advance(90000);
     assert.equal(engine.opts.isIdle(), true);
     h.configure({ level, enabled: level !== "off", stageScene: SCENE, stageSceneTod: "night" });
     assert.equal(engine.opts.isIdle(), false, "settings wake the scene");

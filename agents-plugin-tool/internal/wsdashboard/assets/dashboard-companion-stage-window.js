@@ -18,13 +18,14 @@
     const importModule = url => C.stageWindowImport ? C.stageWindowImport(url) : import(url);
     const doc = rail.ownerDocument;
     let bay, canvas, fallbackCanvas, list, stage, preset, pending, scrim = null;
-    let fallbackSize = null;
+    let fallbackSize = null, unobserveFallback = null;
     let weatherUnsubscribe = null;
     let feedUnsubscribe = null, releasePack = null, packUnsubscribe = null;
     let pack = null, packSource = null, packFlight = null;
     let overlay = null;
     let stageVisible = false;
     let lastAdaptedWeather = null;
+    let disposed = false;
     function reportScenery(windowModeOverride) {
       const sm = C.stateMachine;
       if (!sm || typeof sm.reportMetadata !== "function") return;
@@ -68,8 +69,34 @@
     const is3d = id => id === "colosseum" || id === "moraine";
     const MODES = ["bottom", "scene-front", "menu-slot", "menu-full"];
 
+    function syncWindowResources() {
+      windowLease?.setResources({ timers: 0, raf: 0 });
+    }
+    const windowLease = window.wsActivityLease?.register({
+      owner: "companion-stage-window",
+      surface: "scenery-window",
+      releaseCondition: "document hidden, scenery backend off, or disposed",
+      cancelScheduler: true,
+      deferSync: true,
+      isActive: () => !disposed && backend !== "off",
+      onActive({ reason }) {
+        if (fallbackCanvas && bay && !fallbackSize && typeof ResizeObserver === "function") {
+          fallbackSize = new ResizeObserver(paintFallback);
+          unobserveFallback = windowLease.observe(fallbackSize, bay);
+        }
+        if (fallbackCanvas) paintFallback();
+        syncWeather();
+        if (reason !== "init") stage?.wake?.();
+        syncWindowResources();
+      },
+      onSuspend() {
+        stopWeather();
+        syncWindowResources();
+      }
+    }) || null;
+
     function paintFallback() {
-      if (!fallbackCanvas || !bay) return;
+      if (!fallbackCanvas || !bay || doc.hidden) return;
       const width = bay.clientWidth, height = bay.clientHeight;
       if (!width || !height) return;
       fallbackCanvas.width = width;
@@ -85,6 +112,8 @@
 
     function fallback(enabled) {
       if (!enabled) {
+        unobserveFallback?.();
+        unobserveFallback = null;
         fallbackSize?.disconnect();
         fallbackSize = null;
         fallbackCanvas?.remove();
@@ -97,7 +126,8 @@
         bay.append(fallbackCanvas);
         if (typeof ResizeObserver === "function") {
           fallbackSize = new ResizeObserver(paintFallback);
-          fallbackSize.observe(bay);
+          if (windowLease) unobserveFallback = windowLease.observe(fallbackSize, bay);
+          else fallbackSize.observe(bay);
         }
       }
       paintFallback();
@@ -142,6 +172,7 @@
       backend = "off";
       mode = "bottom";
       reportScenery("bottom");
+      windowLease?.sync("backend-off");
     }
 
     // Bottom keeps the bay inside #rlist; the pinned modes hang the same node
@@ -244,6 +275,7 @@
       const revisionChanged = nextPack && pack?.rev !== nextPack.rev;
       pack = nextPack;
       backend = nextBackend;
+      windowLease?.sync("backend-" + backend);
       if (pack) {
         extra.setLighting?.(null);
         if (revisionChanged && (stage || pending)) {
@@ -360,17 +392,32 @@
       })();
     }
 
-    doc.addEventListener?.("visibilitychange", syncWeather);
     const observer = new MutationObserver(sync);
-    observer.observe(rail, { attributes: true, attributeFilter: ["data-companion-dock", "style"] });
+    const railWatchOpts = { attributes: true, attributeFilter: ["data-companion-dock", "style"] };
+    if (windowLease) {
+      windowLease.addListener(doc, "visibilitychange", syncWeather);
+      windowLease.observe(observer, rail, railWatchOpts);
+      windowLease.sync("init");
+    } else {
+      doc.addEventListener?.("visibilitychange", syncWeather);
+      observer.observe(rail, railWatchOpts);
+    }
     return {
       sync,
       debugState() {
         return { ...stage?.debugState?.(), backend, scene: preset, pack: packSource ? { id: packSource.id, layer: packSource.layer, rev: packSource.rev } : pack, canvasSwaps, pending: !!pending };
       },
       refresh() { stage?.refresh(); },
-      wake() { stage?.wake(); },
-      dispose() { doc.removeEventListener?.("visibilitychange", syncWeather); observer.disconnect(); clear(); }
+      wake() { windowLease?.sync("wake"); stage?.wake(); },
+      dispose() {
+        disposed = true;
+        if (!windowLease) {
+          doc.removeEventListener?.("visibilitychange", syncWeather);
+          observer.disconnect();
+        }
+        clear();
+        windowLease?.dispose("dispose");
+      }
     };
   };
 })(window.WsCompanion);

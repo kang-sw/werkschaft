@@ -14,7 +14,9 @@
     let railResize = null;
     let railChanges = null;
     let observed = [];
-    let layoutFrame = 0, railNodesDirty = false;
+    let layoutFrame = null, railNodesDirty = false;
+    let layoutSnapshot = null, framePointerOff = null, wakeLease = null;
+    let observerOff = [];
     let lastHitW = "", lastHitH = "", lastHitTransform = "";
     let lastSlotLeft = "", lastSlotTop = "", lastSlotW = "", lastSlotH = "";
     let lastBodyHit = "", bodyDown = null, lastTipX = "", lastTipY = "";
@@ -279,9 +281,9 @@
     function layoutScenery() {
       const scene = S.currentConfig?.stageScene;
       const wide = !!scene && scene !== "off" && railDocked(S.vw);
-      const railRect = S.rail?.getBoundingClientRect();
+      const railRect = layoutSnapshot.railRect;
       const slotEl = S.rail?.querySelector("#rail-companion-slot");
-      const railStyle = S.rail && typeof getComputedStyle === "function" ? getComputedStyle(S.rail) : null;
+      const railStyle = layoutSnapshot.railStyle;
       const railShown = !!(wide && S.rail && slotEl && railRect && railRect.width > 0 && railRect.height > 0 &&
         (!railStyle || (railStyle.visibility !== "hidden" && railStyle.display !== "none")));
       S.vrmRailVisible = false;
@@ -302,16 +304,22 @@
       }
       // The entry must let go of the slot before this writes its attributes.
       setSceneryOwner(true);
-      const bayScrollbar = bay?.measure?.();
+      const bayScrollbar = layoutSnapshot.bayScrollbar;
       const defaultH = computeRailVrmHeight(railRect);
       const maxRailH = Math.max(152, Math.min(360, Math.round((railRect.height || S.vh) * 0.48)));
       const targetH = Math.round(vrmSizing.value(defaultH, Math.max(S.vw, 400), maxRailH + 24));
       const slotCss = targetH + "px";
-      const measuredSlot = S.rail.dataset.companionDock === "rail-slot" && !slotEl.hidden ? slotEl.getBoundingClientRect() : null;
+      const measuredSlot = layoutSnapshot.slotRect;
       if (S.rail.style.getPropertyValue("--companion-slot") !== slotCss) S.rail.style.setProperty("--companion-slot", slotCss);
       if (S.rail.dataset.companionDock !== "rail-slot") S.rail.dataset.companionDock = "rail-slot";
       if (slotEl.hidden) slotEl.hidden = false;
-      const slotRect = measuredSlot?.width > 0 && measuredSlot?.height > 0 ? measuredSlot : slotEl.getBoundingClientRect();
+      if (!measuredSlot && window.wsReadPhase) {
+        window.wsReadPhase(() => {
+          const verified = slotEl.getBoundingClientRect();
+          if (verified.width > 0) window.wsWritePhase(invalidated, { owner: "companion-stage", key: "verify-slot-apply" });
+        }, { owner: "companion-stage", key: "verify-slot" });
+      }
+      const slotRect = measuredSlot?.width > 0 && measuredSlot?.height > 0 ? measuredSlot : { left: railRect.left, bottom: railRect.bottom, width: railRect.width, height: targetH };
       const width = Math.max(160, Math.round(slotRect.width || railRect.width));
       const anchorLeft = Number.isFinite(slotRect.left) && slotRect.width > 0 ? slotRect.left : railRect.left;
       const anchorBottom = Number.isFinite(slotRect.bottom) && slotRect.height > 0 ? slotRect.bottom : railRect.bottom;
@@ -329,16 +337,39 @@
       invalidated();
     }
 
+    function readLayout() {
+      const slotEl = S.rail?.querySelector("#rail-companion-slot");
+      if (!S.menu.hidden) controls.measure();
+      const css = S.rail && window.getComputedStyle ? window.getComputedStyle(S.rail) : null;
+      return {
+        railRect: S.rail?.getBoundingClientRect(),
+        railStyle: css ? { visibility: css.visibility, display: css.display } : null,
+        slotRect: slotEl && !slotEl.hidden ? slotEl.getBoundingClientRect() : null,
+        frameBox: S.frameElement?.getBoundingClientRect(),
+        bayScrollbar: bay?.measure?.()
+      };
+    }
+
     function layout() {
-      if (layoutFrame) { cancelAnimationFrame(layoutFrame); layoutFrame = 0; }
+      if (S.doc.hidden || S.cancel.signal.aborted) return;
+      if (!window.wsReadPhase) { layoutSnapshot = readLayout(); applyLayout(); S.syncActivity?.(); return; }
+      if (layoutFrame) return;
+      S.layoutScheduled = true;
+      S.accountFrames?.();
+      layoutFrame = window.wsReadPhase(() => {
+        layoutSnapshot = readLayout();
+        layoutFrame = window.wsWritePhase(flushLayout, { owner: "companion-stage", key: "layout-apply" });
+      }, { owner: "companion-stage", key: "layout-read" });
+    }
+
+    function applyLayout() {
       if (railNodesDirty) { railNodesDirty = false; observeRailLayout(); }
       S.dirty = false;
       S.markedRid = undefined;
       S.vw = window.innerWidth;
       S.vh = window.innerHeight;
       S.dpr = window.devicePixelRatio || 1;
-      S.frameBox = S.frameElement?.getBoundingClientRect();
-      if (!S.menu.hidden) controls.measure();
+      S.frameBox = layoutSnapshot.frameBox;
       if (S.sceneryOnly) {
         layoutScenery();
         // A replaced rail slot has its final geometry only after scenery layout.
@@ -362,9 +393,9 @@
         return;
       }
       const wide = railDocked(S.vw);
-      const railRect = S.rail?.getBoundingClientRect();
+      const railRect = layoutSnapshot.railRect;
       const slotEl = S.rail?.querySelector("#rail-companion-slot");
-      const railStyle = S.rail && typeof getComputedStyle === "function" ? getComputedStyle(S.rail) : null;
+      const railStyle = layoutSnapshot.railStyle;
       const railShown = !!(wide && S.rail && slotEl && railRect && railRect.width > 0 && railRect.height > 0 &&
         (!railStyle || (railStyle.visibility !== "hidden" && railStyle.display !== "none")));
       if (!railShown) {
@@ -372,7 +403,7 @@
         S.home = { x: 0, y: 0, vrm: true, rail: false, hidden: true, avoiding: false };
         return;
       }
-      const bayScrollbar = bay?.measure?.();
+      const bayScrollbar = layoutSnapshot.bayScrollbar;
       const wasVisible = S.vrmRailVisible;
       S.vrmRailVisible = true;
       const defaultH = computeRailVrmHeight(railRect);
@@ -382,12 +413,18 @@
       const heightChanged = S.rail.style.getPropertyValue("--companion-slot") !== slotCss;
       // Once docked the slot is absolute bottom:0. Measure before the height
       // write and derive its new top from that same bottom, avoiding a flush
-      // on every resize drag. Initial docking still measures the CSS result.
-      const measuredSlot = S.rail.dataset.companionDock === "rail-slot" && !slotEl.hidden ? slotEl.getBoundingClientRect() : null;
+      // on every resize drag. Initial docking derives the slot from the rail.
+      const measuredSlot = layoutSnapshot.slotRect;
       if (heightChanged) S.rail.style.setProperty("--companion-slot", slotCss);
       if (S.rail.dataset.companionDock !== "rail-slot") S.rail.dataset.companionDock = "rail-slot";
       if (slotEl.hidden) slotEl.hidden = false;
-      const slotRect = measuredSlot?.width > 0 && measuredSlot?.height > 0 ? measuredSlot : slotEl.getBoundingClientRect();
+      if (!measuredSlot && window.wsReadPhase) {
+        window.wsReadPhase(() => {
+          const verified = slotEl.getBoundingClientRect();
+          if (verified.width > 0) window.wsWritePhase(invalidated, { owner: "companion-stage", key: "verify-slot-apply" });
+        }, { owner: "companion-stage", key: "verify-slot" });
+      }
+      const slotRect = measuredSlot?.width > 0 && measuredSlot?.height > 0 ? measuredSlot : { left: railRect.left, bottom: railRect.bottom, width: railRect.width, height: targetH };
       const nextW = Math.max(160, Math.round(slotRect.width || railRect.width));
       const nextH = Math.max(140, Math.round(vrmSizing.hasPreferred() || (heightChanged && slotRect === measuredSlot) ? targetH : (slotRect.height || targetH)));
       const nextVw = Math.max(64, Math.round(S.vw));
@@ -469,10 +506,12 @@
     }
 
     function flushLayout() {
-      layoutFrame = 0;
-      if (S.cancel.signal.aborted || S.doc.hidden || !S.dirty) return;
+      layoutFrame = null;
+      S.layoutScheduled = false; S.accountFrames?.();
+      if (S.cancel.signal.aborted || S.doc.hidden) return;
       const started = performance.now();
-      layout();
+      applyLayout();
+      S.syncActivity?.();
       const elapsed = performance.now() - started;
       if (elapsed > 16 && typeof WsJank !== "undefined" && WsJank) WsJank.stage?.("companion", "layout.flush", started, elapsed);
       deps.schedule();
@@ -483,14 +522,18 @@
       // Active animation consumes dirty geometry. A separate one-shot covers
       // hidden characters and an undocked rail without starting a render loop.
       deps.schedule();
-      if (!S.frame && !layoutFrame && !S.doc.hidden && !S.cancel.signal.aborted) layoutFrame = requestAnimationFrame(flushLayout);
+      layout();
     }
 
     function observeRailLayout() {
       const nodes = S.rail ? [S.rail, ...S.rail.querySelectorAll(".rail-session-panel, .rlist, .rfoot, .rws-unreg, #rail-companion-slot")] : [];
       if (nodes.length === observed.length && nodes.every((item, i) => item === observed[i])) return;
+      observerOff.forEach(off => off()); observerOff = [];
       railResize.disconnect();
-      nodes.forEach(el => railResize.observe(el));
+      nodes.forEach(el => {
+        if (S.stageLease) observerOff.push(S.stageLease.observe(railResize, el));
+        else railResize.observe(el);
+      });
       observed = nodes;
     }
 
@@ -528,12 +571,14 @@
     }
 
     function captureCursor() {
+      framePointerOff?.(); framePointerOff = null;
       S.frameInput?.abort();
       S.frameInput = null;
       const body = S.frameElement?.contentDocument;
-      if (S.doc.hidden || !body) return;
+      if (S.doc.hidden || !body || (S.stageLease && !S.stageLease.isActive())) return;
       S.frameInput = new AbortController();
-      body.addEventListener("pointermove", event => {
+      const capture = S.stageLease ? S.stageLease.addListener.bind(S.stageLease) : (target, name, fn, options) => target.addEventListener(name, fn, options);
+      framePointerOff = capture(body, "pointermove", event => {
         S.cursorSeen = true;
         S.cursor.x = event.clientX + (S.frameBox?.left || 0);
         S.cursor.y = event.clientY + (S.frameBox?.top || 0);
@@ -547,7 +592,7 @@
 
     function trackFrame(element) {
       S.frameElement = element;
-      S.frameBox = element?.getBoundingClientRect();
+      invalidated();
       captureCursor();
     }
 
@@ -588,39 +633,49 @@
         invalidated();
       });
       if (S.rail) {
-        railChanges.observe(S.rail, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "class"] });
-        S.rail.addEventListener("scroll", event => { if (!event.target?.closest?.("#rlist")) invalidated(); }, { ...S.options, capture: true });
+        if (S.stageLease) S.stageLease.observe(railChanges, S.rail, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "class"] });
+        else railChanges.observe(S.rail, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "class"] });
+        const onScroll = event => {
+          if (!event.target?.closest?.("#rlist") && !S.doc.hidden) window.wsWritePhase?.(invalidated, { owner: "companion-stage", key: "rail-scroll" });
+        };
+        if (S.stageLease) S.stageLease.addListener(S.rail, "scroll", onScroll, { passive: true });
+        else S.rail.addEventListener("scroll", onScroll, { ...S.options, passive: true });
         S.rail.addEventListener("transitionend", invalidated, S.options);
-        observeRailLayout();
+        if (!S.stageLease) observeRailLayout();
       }
-      railChanges.observe(S.root, { attributes: true, attributeFilter: ["class", "data-rail-collapsed", "data-fdim", "data-home-rail"] });
-      window.addEventListener("resize", invalidated, S.options);
-      S.wideMq?.addEventListener?.("change", invalidated, S.options);
-
-      S.doc.addEventListener("visibilitychange", () => {
-        captureCursor();
-        if (S.doc.hidden) {
-          abortVrmBreakout("hidden");
-          cancelAnimationFrame(S.frame);
-          if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
-          S.frame = 0;
-          S.last = 0;
-          S.lastVrmRenderAt = -Infinity;
-          deps.signals.clearDialogue();
-          S.alertCtrl?.hide?.();
-          S.rig?.pause?.();
-        } else {
-          if (!S.characterHidden && deps.isVrm() && S.vrmRailVisible) {
-            S.rig?.resume?.();
-            deps.markVrmActivity();
-          }
-          invalidated();
+      const rootChanges = new MutationObserver(() => {
+        if (deps.isModalDimActive()) { abortVrmBreakout("modal-dim"); setBodyHit(false); }
+        invalidated();
+      });
+      wakeLease = window.wsActivityLease?.register({
+        owner: "companion-stage-wake", surface: "rail-state", releaseCondition: "document hidden or stage disposed", active: true,
+        onActive() { invalidated(); },
+        onSuspend() {
+          layoutFrame?.cancel?.(); layoutFrame = null;
+          S.layoutScheduled = false; S.accountFrames?.();
+          window.wsLayoutScheduler?.cancelOwner("companion-stage");
         }
+      });
+      const rootOptions = { attributes: true, attributeFilter: ["class", "data-rail-collapsed", "data-fdim", "data-home-rail"] };
+      if (wakeLease) {
+        wakeLease.observe(rootChanges, S.root, rootOptions);
+        wakeLease.addListener(window, "resize", invalidated, S.options);
+        if (S.wideMq) wakeLease.addListener(S.wideMq, "change", invalidated, S.options);
+      } else {
+        rootChanges.observe(S.root, rootOptions);
+        window.addEventListener("resize", invalidated, S.options);
+        S.wideMq?.addEventListener?.("change", invalidated, S.options);
+        S.cancel.signal.addEventListener("abort", () => rootChanges.disconnect(), { once: true });
+      }
+      S.doc.addEventListener("visibilitychange", () => {
+        S.syncActivity?.();
+        if (!S.doc.hidden) invalidated();
       }, S.options);
-      S.node.addEventListener("pointerover", event => {
+      const listen = S.stageLease ? S.stageLease.addListener.bind(S.stageLease) : (target, name, fn, options) => target.addEventListener(name, fn, options);
+      listen(S.node, "pointerover", event => {
         if (isCompanionTarget(event.target)) setCompanionHover(true);
       }, { ...S.options, passive: true });
-      S.node.addEventListener("pointerout", event => {
+      listen(S.node, "pointerout", event => {
         if (isCompanionTarget(event.relatedTarget)) return;
         setBodyHit(false, isLift(event));
         if (!isPointInCompanionSlot(event.clientX, event.clientY)) {
@@ -628,7 +683,7 @@
           setHitArea("");
         }
       }, { ...S.options, passive: true });
-      S.doc.addEventListener("pointermove", event => {
+      listen(S.doc, "pointermove", event => {
         if (vrmSizing?.isActive() || bay?.resizing()) return;
         S.cursorSeen = true;
         S.cursor.x = event.clientX;
@@ -648,7 +703,7 @@
       }, { ...S.options, passive: true });
       // A press refreshes data-body-hit before its click resolves, so a touch
       // tap or a click under a stale hover still lands on the silhouette.
-      S.doc.addEventListener("pointerdown", event => {
+      listen(S.doc, "pointerdown", event => {
         bodyDown = null;
         if (event.button !== 0 || !isDockedVrm()) return;
         syncBodyHit(event.clientX, event.clientY, event.target);
@@ -659,7 +714,7 @@
       // That press began on a rail row. The click then targets the common
       // ancestor (mouse: the release hit the body) or stays on the row (a touch
       // tap); either way route it to the body and keep the row's default off.
-      S.doc.addEventListener("click", event => {
+      listen(S.doc, "click", event => {
         const down = bodyDown;
         bodyDown = null;
         // A keyboard click (detail 0) or a stale press is never the body's.
@@ -675,13 +730,13 @@
       }, { ...S.options, capture: true });
       // A touch has no hover to leave: release the silhouette on lift so the
       // next swipe over it scrolls #rlist (the tap's click still routes).
-      S.doc.addEventListener("pointerup", event => {
+      listen(S.doc, "pointerup", event => {
         finishVrmPointerUp(event);
         trackDown(event, true);
         if (isLift(event)) setBodyHit(false, true);
       }, { ...S.options, passive: true });
-      S.doc.addEventListener("contextmenu", () => { bodyDown = null; }, S.options);
-      S.doc.addEventListener("pointercancel", event => {
+      listen(S.doc, "contextmenu", () => { bodyDown = null; }, S.options);
+      listen(S.doc, "pointercancel", event => {
         cancelVrmPointer(event);
         if (isLift(event)) setBodyHit(false);
       }, { ...S.options, passive: true });
@@ -691,7 +746,7 @@
         setBodyHit(false, isLift(event));
       }, { ...S.options, passive: true });
       // The captured silhouette must not swallow the wheel: scroll the rail list.
-      S.character.addEventListener("wheel", event => {
+      listen(S.character, "wheel", event => {
         if (!isDockedVrm() || activeVrmRenderMode() === "roam") return;
         const list = S.rail?.querySelector?.("#rlist");
         if (typeof list?.scrollBy !== "function") return;
@@ -700,7 +755,7 @@
         list.scrollBy(event.deltaX * unit, event.deltaY * unit);
       }, { ...S.options, passive: false });
 
-      S.character.addEventListener("pointerdown", event => {
+      listen(S.character, "pointerdown", event => {
         if (event.button !== 0) return;
         controls.close();
         if (!deps.isVrm() || !S.home.rail) return;
@@ -714,7 +769,7 @@
         };
         S.lastVrmPointer = null;
       }, S.options);
-      S.character.addEventListener("pointermove", event => {
+      listen(S.character, "pointermove", event => {
         if (!deps.isVrm() || !S.home.rail) return;
         trackVrmPointerMove(event);
         setHitArea(hitTestVrmPoint(event.clientX, event.clientY));
@@ -724,8 +779,8 @@
         if (event.type === "pointerup") finishVrmPointerUp(event);
         else cancelVrmPointer(event);
       }
-      for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) S.character.addEventListener(name, drop, S.options);
-      S.character.addEventListener("click", event => {
+      for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) listen(S.character, name, drop, S.options);
+      listen(S.character, "click", event => {
         const ptr = S.lastVrmPointer;
         S.lastVrmPointer = null;
         if (!deps.isVrm() || !S.home.rail) return;
@@ -749,9 +804,9 @@
         }
         if (area === "character") activateBody(keyboard ? undefined : x, keyboard ? undefined : y);
       }, S.options);
-      S.character.addEventListener("dblclick", () => { deps.markVrmActivity(); returnHome(); }, S.options);
+      listen(S.character, "dblclick", () => { deps.markVrmActivity(); returnHome(); }, S.options);
       // Tab or an Escape return shows the pill via :focus-visible; seat it over the head.
-      S.character.addEventListener("focus", placeBodyTip, S.options);
+      listen(S.character, "focus", placeBodyTip, S.options);
 
       // A scenery-only stage has no body: the messenger host owns the popup.
       if (!S.sceneryOnly && window.WsCompanionMessenger && typeof window.WsCompanionMessenger.mount === "function") {
@@ -809,7 +864,10 @@
     }
 
     function dispose() {
-      if (layoutFrame) { cancelAnimationFrame(layoutFrame); layoutFrame = 0; }
+      layoutFrame?.cancel?.(); layoutFrame = null;
+      wakeLease?.dispose();
+      framePointerOff?.(); framePointerOff = null;
+      observerOff.forEach(off => off());
       railChanges?.disconnect();
       railResize?.disconnect();
       // The messenger host's entry may hold the slot beside a scenery stage.
@@ -818,6 +876,16 @@
     }
 
     return {
+      setActive(active) {
+        framePointerOff?.(); framePointerOff = null;
+        S.frameInput?.abort(); S.frameInput = null;
+        if (!active) {
+          window.wsLayoutScheduler?.cancelOwner("companion-stage");
+          layoutFrame?.cancel?.(); layoutFrame = null;
+          S.layoutScheduled = false; S.accountFrames?.();
+          railResize?.disconnect(); railChanges?.disconnect(); observed = [];
+        } else { observeRailLayout(); captureCursor(); invalidated(); }
+      },
       placeMenu,
       setOverlayVisible,
       activeVrmRenderMode,

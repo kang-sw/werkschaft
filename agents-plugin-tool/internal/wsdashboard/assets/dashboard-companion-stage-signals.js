@@ -231,7 +231,9 @@
   function create(S, deps) {
     const taps = [];
     let lastKnockModel;
-    let unreadKnown = false, arriveTimer = 0, readInFlight = false, readAgain = false;
+    let unreadKnown = false, arriveTimer = 0, arriveWriteJob = null, readInFlight = false, readAgain = false;
+    const railRectCache = new Map();
+    let railReadJob = null, railReadId = "", fxReadJob = null;
 
     function setMood(mood) {
       if (!C.record(mood)) return null;
@@ -355,19 +357,56 @@
       deps.syncUnreadPop?.();
     }
 
+    function scheduleArriveClass(pop, adding) {
+      if (typeof window.wsWritePhase !== "function") {
+        if (adding) {
+          pop.classList.remove("is-arriving");
+          pop.classList.add("is-arriving");
+        } else {
+          pop.classList.remove("is-arriving");
+        }
+        return;
+      }
+      arriveWriteJob?.cancel?.();
+      if (!adding) {
+        arriveWriteJob = window.wsWritePhase(() => {
+          arriveWriteJob = null;
+          if (S.cancel?.signal?.aborted) return;
+          pop.classList.remove("is-arriving");
+        }, { owner: "companion-stage", key: "unread-arrive" });
+        return;
+      }
+      const restart = pop.classList.contains("is-arriving");
+      arriveWriteJob = window.wsWritePhase(() => {
+        arriveWriteJob = null;
+        if (S.cancel?.signal?.aborted) return;
+        if (!restart) {
+          pop.classList.add("is-arriving");
+          return;
+        }
+        pop.classList.remove("is-arriving");
+        // Queue the re-add onto the next frame's write phase so the browser
+        // restarts the CSS ring animation without a synchronous offsetWidth read.
+        arriveWriteJob = window.wsWritePhase(() => {
+          arriveWriteJob = null;
+          if (S.cancel?.signal?.aborted) return;
+          pop.classList.add("is-arriving");
+        }, { owner: "companion-stage", key: "unread-arrive" });
+      }, { owner: "companion-stage", key: "unread-arrive" });
+    }
+
     // A rise in the count replays the two-cycle arrival pulse (CSS skips it
     // under prefers-reduced-motion). The class drops once the ring is done, so
     // the pop re-showing after a hide (roam, a resize) does not pulse again.
     function unreadArrive() {
       const pop = S.unreadPop;
-      pop.classList.remove("is-arriving");
-      void pop.offsetWidth;
-      pop.classList.add("is-arriving");
+      if (!pop) return;
+      scheduleArriveClass(pop, true);
       if (arriveTimer) { clearTimeout(arriveTimer); S.knockTimers.delete(arriveTimer); }
       const tid = setTimeout(() => {
         S.knockTimers.delete(tid);
         if (arriveTimer === tid) arriveTimer = 0;
-        pop.classList.remove("is-arriving");
+        scheduleArriveClass(pop, false);
       }, UNREAD_ARRIVE_MS);
       arriveTimer = tid;
       S.knockTimers.add(tid);
@@ -615,6 +654,12 @@
       S.activeRid = id || "";
       S.state = window.WsShell.companionContext(S.activeRid ? "session" : "home");
       S.marks = Object.create(null);
+      S.markedRid = undefined;
+      S.railMark = null;
+      railRectCache.clear();
+      railReadJob?.cancel?.();
+      railReadJob = null;
+      railReadId = "";
       S.runner.reset();
       const smBrain = window.WsCompanion?.stateMachine?.brain?.();
       if (smBrain || S.brain) S.brain = normalizeBrain(smBrain || S.brain);
@@ -670,6 +715,7 @@
 
     function observeRail(fragment, id, baseline) {
       S.activeRid = id || "";
+      S.markedRid = undefined;
       const signal = S.railEvents.read(fragment, S.activeRid, baseline);
       deps.reportFocus();
       updatePosture();
@@ -677,19 +723,60 @@
       deps.schedule();
     }
 
-    function railLandmark(id) {
-      if (S.markedRid === id) return S.railMark;
-      S.markedRid = id;
-      S.railMark = null;
-      if (!id || !S.rail) return S.railMark;
-      const row = S.rail.querySelector('.rs[data-rid="' + CSS.escape(id) + '"]');
+    function measureRailLandmark(id) {
+      if (!id || !S.rail) return null;
+      const esc = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(id)
+        : String(id).split("\\").join("\\\\").split('"').join('\\"');
+      const row = S.rail.querySelector('.rs[data-rid="' + esc + '"]');
       let rect = row?.getBoundingClientRect();
       const parent = row?.closest(".rkids")?.previousElementSibling;
       if ((!rect?.width || !rect.height) && parent?.matches(railRowSelector)) rect = parent.getBoundingClientRect();
       if (rect?.width && rect.height && rect.right > 0 && rect.bottom > 0 && rect.left < S.vw && rect.top < S.vh) {
-        S.railMark = { x: rect.left + rect.width / 2, y: rect.top };
+        return { x: rect.left + rect.width / 2, y: rect.top };
       }
-      return S.railMark;
+      return null;
+    }
+
+    function refreshRailLandmark(id) {
+      if (!id || !S.rail || S.cancel?.signal?.aborted || S.doc?.hidden) return;
+      if (typeof window.wsReadPhase !== "function") {
+        const mark = measureRailLandmark(id);
+        railRectCache.set(id, mark);
+        if (railRectCache.size > 32) railRectCache.delete(railRectCache.keys().next().value);
+        S.markedRid = id;
+        S.railMark = mark;
+        return;
+      }
+      if (railReadJob && railReadId === id) return;
+      railReadId = id;
+      railReadJob = window.wsReadPhase(() => {
+        railReadJob = null;
+        if (railReadId !== id || S.cancel?.signal?.aborted || S.doc?.hidden || !S.rail) return;
+        const mark = measureRailLandmark(id);
+        railRectCache.set(id, mark);
+        if (railRectCache.size > 32) railRectCache.delete(railRectCache.keys().next().value);
+        S.markedRid = id;
+        S.railMark = mark;
+      }, { owner: "companion-stage", key: "rail-landmark" });
+    }
+
+    function railLandmark(id) {
+      if (S.markedRid === id) return S.railMark;
+      if (!id || !S.rail || S.cancel?.signal?.aborted) {
+        S.markedRid = id;
+        S.railMark = null;
+        railReadJob?.cancel?.();
+        railReadJob = null;
+        railReadId = "";
+        return null;
+      }
+      if (typeof window.wsReadPhase !== "function") {
+        refreshRailLandmark(id);
+        return S.railMark;
+      }
+      refreshRailLandmark(id);
+      return railRectCache.has(id) ? railRectCache.get(id) : null;
     }
 
     function gazeMark(key, playing) {
@@ -726,6 +813,8 @@
       if (!playing) progress = def?.kind === "float" ? age % 2.3 / 2.3 : 0;
       if (!def && count < 2) {
         if (S.decoration) S.decoration.hidden = true;
+        fxReadJob?.cancel?.();
+        fxReadJob = null;
       } else {
         if (!S.decoration) {
           S.decoration = S.doc.createElement("div");
@@ -746,8 +835,17 @@
           S.decoration.style.color = typeof def?.color === "string" ? def.color : "";
           S.decoration.dataset.kind = def?.kind || "badge";
           S.decoration.hidden = false;
-          S.fxWidth = S.decoration.offsetWidth || 36;
-          S.fxHeight = S.decoration.offsetHeight || 24;
+          if (typeof window.wsReadPhase === "function") {
+            fxReadJob = window.wsReadPhase(() => {
+              fxReadJob = null;
+              if (S.cancel?.signal?.aborted || S.doc?.hidden || !S.decoration || S.decoration.hidden) return;
+              S.fxWidth = S.decoration.offsetWidth || 36;
+              S.fxHeight = S.decoration.offsetHeight || 24;
+            }, { owner: "companion-stage", key: "fx-measure" });
+          } else {
+            S.fxWidth = S.decoration.offsetWidth || 36;
+            S.fxHeight = S.decoration.offsetHeight || 24;
+          }
         }
         S.decoration.hidden = false;
         const padX = def?.kind === "particles" ? 36 : 8;

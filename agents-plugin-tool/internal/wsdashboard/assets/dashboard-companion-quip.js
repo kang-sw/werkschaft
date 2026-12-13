@@ -14,6 +14,8 @@
   const VIEWPORT_PAD = 8;
   const HEAD_GAP = 10;
   const TAIL_INSET = 14;
+  const DEFAULT_WIDTH = 160;
+  const DEFAULT_HEIGHT = 28;
   const DEFAULT_SHELL_BOTTOM = 32;
 
   function clamp(v, lo, hi) {
@@ -54,12 +56,38 @@
   function create(parentNode, doc, onHide) {
     let el = null;
     let width = 0;
-    let height = 28;
+    let height = DEFAULT_HEIGHT;
     let currentText = "";
     let cachedBottom = DEFAULT_SHELL_BOTTOM;
     let cachedBottomVh = -1;
+    let pendingBottomVh = -1;
+    let sizeDirty = false;
+    let measureJob = null;
     // Last written placement; reset whenever a fresh element is created.
     const last = { left: NaN, top: NaN, tailX: NaN, placement: "" };
+
+    function runMeasure() {
+      measureJob = null;
+      if (!el || el.hidden) return;
+      if (sizeDirty || !width) {
+        width = el.offsetWidth || DEFAULT_WIDTH;
+        height = el.offsetHeight || DEFAULT_HEIGHT;
+        sizeDirty = false;
+      }
+      if (pendingBottomVh > 0 && cachedBottomVh !== pendingBottomVh) {
+        cachedBottom = measureShellBottom(doc);
+        cachedBottomVh = pendingBottomVh;
+      }
+    }
+
+    function scheduleMeasure() {
+      if (typeof window.wsReadPhase !== "function") {
+        runMeasure();
+        return;
+      }
+      if (measureJob) return;
+      measureJob = window.wsReadPhase(runMeasure, { owner: "companion-quip", key: "measure" });
+    }
 
     function ensureElement() {
       if (el || !parentNode || !doc) return el;
@@ -90,9 +118,15 @@
       node.hidden = false;
       node.dataset.open = "1";
       if (changed) {
-        width = node.offsetWidth || 0;
-        height = node.offsetHeight || 28;
+        sizeDirty = true;
         cachedBottomVh = -1;
+        if (typeof window.wsReadPhase === "function") {
+          scheduleMeasure();
+        } else {
+          width = node.offsetWidth || 0;
+          height = node.offsetHeight || DEFAULT_HEIGHT;
+          sizeDirty = false;
+        }
       }
       return true;
     }
@@ -100,6 +134,8 @@
     function hide() {
       const visible = !!el && !el.hidden;
       currentText = "";
+      measureJob?.cancel?.();
+      measureJob = null;
       if (!el) return;
       el.dataset.open = "0";
       el.hidden = true;
@@ -110,22 +146,30 @@
       if (!el || el.hidden || !ctx) return null;
       const vw = Number.isFinite(ctx.vw) && ctx.vw > 0 ? ctx.vw : 1280;
       const vh = Number.isFinite(ctx.vh) && ctx.vh > 0 ? ctx.vh : 800;
-      // Reuse dimensions measured on text change so steady-state frames avoid
-      // per-frame offsetWidth/getBoundingClientRect forced layout reads.
-      if (!width) {
-        width = el.offsetWidth || 160;
-        height = el.offsetHeight || 28;
+      // Reuse dimensions measured via wsReadPhase (or sync fallback absent
+      // scheduler) so steady-state frames avoid per-frame forced layout reads.
+      if (typeof window.wsReadPhase === "function") {
+        if (sizeDirty || !width) scheduleMeasure();
+      } else if (!width) {
+        width = el.offsetWidth || DEFAULT_WIDTH;
+        height = el.offsetHeight || DEFAULT_HEIGHT;
+        sizeDirty = false;
       }
-      const w = width;
-      const h = height || 28;
+      const w = width || DEFAULT_WIDTH;
+      const h = height || DEFAULT_HEIGHT;
 
       let bottomReserve;
       if (Number.isFinite(ctx.bottomInset)) {
         bottomReserve = ctx.bottomInset;
       } else {
         if (cachedBottomVh !== vh) {
-          cachedBottom = measureShellBottom(doc);
-          cachedBottomVh = vh;
+          pendingBottomVh = vh;
+          if (typeof window.wsReadPhase === "function") {
+            scheduleMeasure();
+          } else {
+            cachedBottom = measureShellBottom(doc);
+            cachedBottomVh = vh;
+          }
         }
         bottomReserve = cachedBottom;
       }
@@ -195,6 +239,14 @@
 
     function dispose() {
       currentText = "";
+      measureJob?.cancel?.();
+      measureJob = null;
+      width = 0;
+      height = DEFAULT_HEIGHT;
+      sizeDirty = false;
+      cachedBottom = DEFAULT_SHELL_BOTTOM;
+      cachedBottomVh = -1;
+      pendingBottomVh = -1;
       if (el) {
         el.remove?.();
         el = null;
