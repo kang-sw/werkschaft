@@ -32,14 +32,12 @@ Direct MCP tool results enter the LLM context window directly and need tight `4�
 - **(2859)=ok:** Set the inner `ws/do` safety ceiling to `4 MiB` (`wsdo.CallBudget{MaxPayloadBytes: 4 << 20}`) propagated via `context.Context`; align Goja `hardeningScript` `MaxStringBytes` (`wsdo/run.go:760`) from `1 MiB` to `4 MiB` (`1/32` of `HeapGrowthLimit = 128 MiB`) so `.join()` on 2–4 MiB strings succeeds; preserve `string` return types for default text-mode `fs.read`/`fs.grep`/`fs.glob`/`fs.list` inside `ws/do` by lifting their `4 KiB` / `200`-line / `512 B` line-cut up to `4 MiB` fail-closed when unchunked instead of auto-injecting `format: "json"`.
   - Rejected: auto-injecting `format: "json"` on `fs.*` inside `ws/do` (breaks scripts expecting `string` returns); keeping `MaxStringBytes = 1 MiB` (causes spurious errors when joining 2–4 MiB lines).
 - **(2860)=ok:** Pure **T0 transparent** compatibility tier (`ai-docs/manuals/release-compatibility.md`): no MCP tool wire schema, `/mcp` hello, `tools_golden.json`, `testdata/return-shapes/baseline.json`, or on-disk store format changes. Queued for promotion and implementation after the `v0.55.7` release cut.
-
-## Open Decision Queue
-
-Last ID: (2866)
-
-- (2864) [open] [technical] Pin the Phase 2 outer spill threshold within the confirmed `12–16 KiB` band to `16384` bytes (`16 KiB`) over `12288` bytes (`12 KiB`) — clean power-of-two boundary aligned with `whiteboard.query`/`conv.read` direct budgets while cutting the legacy `48 KiB` outer cap by 3x.
-- (2865) [open] [technical] Emit the real OS scratch file path (`<cache-root>/scratch/<id>/do-out/<call-id>.<ext>`) in the Phase 2 one-line nudge AND add a thin `sess/` prefix alias in `ws/fs.*` (`fsResolvePath`) mapping `sess/<rel>` to `<scratch>/do-out/<rel>` (with traversal confinement) over emitting only a virtual `sess/` path — ensures AGY/Claude/Codex native `read_file`/`Grep` work immediately via the real path while `ws/fs.read`/`ws/fs.grep` accept either form.
-- (2866) [open] [technical] Fall back to existing `48 KiB` `formatTruncate` (with an explicit filter-in-JS hint) when no session scratchpad root is available (unhosted/standalone `ws/do`) over failing the `ws/do` return or creating ad-hoc `/tmp` files — keeps standalone/unhosted `ws/do` bounded without leaking files outside managed cache roots.
+- **(2864)=ok:** Pin the Phase 2 outer spill threshold within the confirmed `12–16 KiB` band to `16384` bytes (`16 KiB`).
+  - Rejected: `12288` bytes (`12 KiB`) threshold (less aligned with `whiteboard.query`/`conv.read` direct budgets and power-of-two sizing).
+- **(2865) (owner override):** Emit **only** the real absolute OS scratch file path (`<cache-root>/scratch/<id>/do-out/<call-id>.<ext>`) in the Phase 2 one-line nudge and omit any `sess/` prefix alias in `ws/fs.*`. Keeps both native harness file tools (`read_file`/`Grep`) and `ws/fs.*` working directly on the real path without adding path-alias complexity to `fsResolvePath`.
+  - Rejected: adding a `sess/<rel>` alias in `ws/fs.*` (`fsResolvePath`); emitting only a virtual `sess/` path.
+- **(2866)=ok:** When no session scratchpad root is available (unhosted/standalone `ws/do`), fall back to the existing `48 KiB` `formatTruncate` (with an explicit filter-in-JS hint).
+  - Rejected: failing the `ws/do` return or creating ad-hoc `/tmp` files outside managed cache roots.
 
 ## Constraints
 
@@ -52,7 +50,7 @@ Last ID: (2866)
 - **Direct MCP caps unchanged:** Calls outside `ws/do` (`!inDo`) must preserve their existing `4–64 KiB` direct caps so direct MCP outputs never bloat LLM context.
 - **Zero wire schema / parity churn (T0):** `TestToolsGoldenParity` (173 tools), `TestDocReturnShapePreservesExistingSurfaces` (`baseline.json`, 90 shaped), and `TestDocReturnShapeBindings` must pass without changing public tool schemas or return shapes.
 - **Command-execution previews stay non-failing:** `exec.shell`, `exec.run`, and `exec.locked` completion previews must never fail closed into a JS error solely because command output exceeds `4 MiB` (which would mask exit status and `exec_id`).
-- **Scratch spill isolation & hygiene:** Phase 2 spill files must reside strictly inside the calling session's `<cache-root>/scratch/<id>/do-out/` directory (`fsGuardAllow` in `fs_cache_guard.go:272-274`, inheriting 7-day idle pruning and session isolation); any `sess/` alias must reject `..` / absolute-escape traversal and cross-session access.
+- **Scratch spill isolation & hygiene:** Phase 2 spill files must reside strictly inside the calling session's `<cache-root>/scratch/<id>/do-out/` directory (`fsGuardAllow` in `fs_cache_guard.go:272-274`, inheriting 7-day idle pruning and session isolation), emitting only the absolute OS path with no virtual `sess/` alias.
 - **Event-driven tests:** Follow `ai-docs/manuals/testing.md` (no wall-clock sleeps).
 
 ## Phases
@@ -89,17 +87,16 @@ Last ID: (2866)
 #### Scope
 
 1. **Outer return spill (`internal/wsdo`, `internal/mcp`):**
-   - Before truncating in `wsdo/format.go` (`FormatSuccess` / `do_tool.go`), when the serialized outer `ws/do` return payload exceeds the settled threshold (`16 KiB` per `(2864)`) and a session scratchpad root is available (`wsagent/scratch_root.go`), atomically write the complete return payload to `<cache-root>/scratch/<id>/do-out/<call-id>.<ext>` (`.json` for structured values, `.txt` for plain strings).
-   - Replace the oversized return body with a **single-line nudge** stating the spill file path, total byte size, and total line count (no 2–4 KiB preview snippet), preserving the existing `--- trace (...) ---` footer behavior when trace is requested.
-   - When no scratchpad root exists (standalone/unhosted `ws/do`), retain the fallback defined in `(2866)`.
-2. **Optional `sess/` alias & test updates (`internal/mcp`):**
-   - Wire the `sess/` prefix alias in `server_fs.go` (`fsResolvePath`) per `(2865)`, enforcing strict confinement inside the calling session's `<scratch>/do-out/` directory (rejecting `..`, symlinks escaping the dir, and cross-session paths).
+   - Before truncating in `wsdo/format.go` (`FormatSuccess` / `do_tool.go`), when the serialized outer `ws/do` return payload exceeds `16384` bytes (`16 KiB`, per `(2864)`) and a session scratchpad root is available (`wsagent/scratch_root.go`), atomically write the complete return payload to `<cache-root>/scratch/<id>/do-out/<call-id>.<ext>` (`.json` for structured values, `.txt` for plain strings).
+   - Replace the oversized return body with a **single-line nudge** stating the real absolute OS spill file path (no `sess/` alias, per `(2865)`), total byte size, and total line count (no 2–4 KiB preview snippet), preserving the existing `--- trace (...) ---` footer behavior when trace is requested.
+   - When no scratchpad root exists (standalone/unhosted `ws/do`), fall back to the existing `48 KiB` `formatTruncate` with an explicit filter-in-JS hint (per `(2866)`).
+2. **Legacy direct-return test updates (`internal/mcp`):**
    - Update the 4 legacy direct-return truncation tests (`do_tool_test.go`, `server_fs_json_test.go`, `user_commands_test.go`, `server_exec_tail_test.go`) to assert the new inner lossless + outer scratch-spill contract.
 
 #### Verification Expectations
 
 - Targeted and `-race` tests verifying:
-  - Outer `ws/do` returns `<= 16 KiB` return inline unchanged; returns `> 16 KiB` write the complete, valid payload to `<cache-root>/scratch/<id>/do-out/...` and respond with a single-line nudge containing exact path, byte count, and line count (no mid-JSON slice and no 2–4 KiB preview).
-  - Spilled files are readable verbatim via both `ws/fs.read` / `ws/fs.grep` (real OS path and `sess/` alias) and direct OS `os.ReadFile`, pass `fs_cache_guard.go`, and reject `sess/../...` or symlink escape attempts.
-  - Unhosted/standalone `ws/do` without a scratchpad root falls back cleanly without error or `/tmp` leakage.
+  - Outer `ws/do` returns `<= 16 KiB` return inline unchanged; returns `> 16 KiB` write the complete, valid payload to `<cache-root>/scratch/<id>/do-out/...` and respond with a single-line nudge containing the exact absolute OS path, byte count, and line count (no mid-JSON slice, no `sess/` alias, and no 2–4 KiB preview).
+  - Spilled files are readable verbatim via both `ws/fs.read` / `ws/fs.grep` (using the emitted absolute OS path) and direct OS `os.ReadFile`, pass `fs_cache_guard.go`, and remain confined to the calling session's scratch directory.
+  - Unhosted/standalone `ws/do` without a scratchpad root falls back cleanly to `48 KiB` `formatTruncate` without error or `/tmp` leakage.
 - Full `-race` checks for `./internal/wsdo/...` and `./internal/mcp/...`, `go vet ./...`, `gofmt -l`, and independent `code-review-lite` CLEAR before closing the ticket to `.done/`.
