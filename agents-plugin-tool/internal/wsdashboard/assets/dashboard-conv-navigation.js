@@ -504,13 +504,14 @@
   function loadHistory() { fetchHistoryPage(); }
   // nearTop loads older entries when the conversation is scrolled to (or
   // too short to scroll away from) its top.
+  // Keyed phases: a burst of scroll events coalesces into one check.
+  var NEAR_TOP = { owner: "conversation-nav", key: "near-top" };
   function nearTop() {
     queueConvoResidency();
     wsReadPhase(function () {
       var allowed = !window.wsResidencyLedger || window.wsResidencyLedger.canAutoExpand("conversation");
-      var needs = allowed && convo && visible(convo) && ConvoScroll.plannedTop() < 160;
-      wsWritePhase(function () { if (needs) fetchHistoryPage({ force: true }); });
-    });
+      if (allowed && convo && visible(convo) && ConvoScroll.plannedTop() < 160) wsWritePhase(function () { fetchHistoryPage({ force: true }); }, NEAR_TOP);
+    }, NEAR_TOP);
   }
   if (convo) convo.addEventListener("scroll", nearTop);
 
@@ -603,6 +604,8 @@
       var box = entriesBox();
       if (!box) return Promise.resolve(false);
       var hit = entryKeys(box)[key];
+      // An evicted key jumps to its own exact-height slice of its range spacer.
+      if (hit && hit.wsRange) hit = convoIsolate(box, hit, key) || hit;
       if (hit) return Promise.resolve(finishFound(box, hit));
       if (histEnd || pages >= ENTRY_JUMP_MAX_PAGES || !window.fetch) {
         entryJumpNotice(wsT("js.conv.entry.not_found"));
