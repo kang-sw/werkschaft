@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -955,7 +956,7 @@ func defaultSupervisorDiff(ctx context.Context, dir string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, supervisorDiffTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", dir, "diff", "--stat", "HEAD")
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", dir, "diff", "--stat", "HEAD"))
 	configureOneShotCmd(cmd)
 	cmd.WaitDelay = time.Second
 	out := &cappedBuffer{limit: supervisorDiffCap}
@@ -977,7 +978,7 @@ func defaultSupervisorUntracked(ctx context.Context, dir string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, supervisorDiffTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", dir, "status", "--porcelain", "--untracked-files=normal")
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", dir, "status", "--porcelain", "--untracked-files=normal"))
 	configureOneShotCmd(cmd)
 	cmd.WaitDelay = time.Second
 	out := &cappedBuffer{limit: supervisorDiffCap}
@@ -1015,7 +1016,7 @@ func defaultSupervisorCommits(ctx context.Context, dir string, turnStartSec int6
 	}
 	ctx, cancel := context.WithTimeout(ctx, supervisorDiffTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", dir, "log", "--format=%h %s", fmt.Sprintf("--since=@%d", turnStartSec), "-n", "5")
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", dir, "log", "--format=%h %s", fmt.Sprintf("--since=@%d", turnStartSec), "-n", "5"))
 	configureOneShotCmd(cmd)
 	cmd.WaitDelay = time.Second
 	out := &cappedBuffer{limit: supervisorDiffCap}

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
@@ -54,7 +55,7 @@ func newMergePlanGit(ctx context.Context, root string, env []string) (mergePlanG
 }
 
 func (g mergePlanGit) command(input io.Reader, args ...string) ([]byte, int, error) {
-	cmd := exec.CommandContext(g.ctx, g.bin, append([]string{"-C", g.root, "-c", "core.fsmonitor=false"}, args...)...)
+	cmd := wsexec.HideWindow(exec.CommandContext(g.ctx, g.bin, append([]string{"-C", g.root, "-c", "core.fsmonitor=false"}, args...)...))
 	cmd.Env, cmd.Stdin = g.env, input
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -181,7 +182,7 @@ func (g mergePlanGit) copyObjects(scratch mergePlanGit, tips []string) error {
 	// repository inodes to the object writer.
 	ctx, cancel := context.WithCancel(g.ctx)
 	defer cancel()
-	pack := exec.CommandContext(ctx, g.bin, "-C", g.root, "pack-objects", "--revs", "--stdout", "--quiet")
+	pack := wsexec.HideWindow(exec.CommandContext(ctx, g.bin, "-C", g.root, "pack-objects", "--revs", "--stdout", "--quiet"))
 	pack.Env = g.env
 	pack.Stdin = strings.NewReader(strings.Join(tips, "\n") + "\n")
 	var packErr bytes.Buffer

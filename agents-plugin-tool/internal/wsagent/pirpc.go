@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
 
@@ -350,7 +351,7 @@ func probePiRPCChoices(ctx context.Context, binPath, home string) ([]ModelChoice
 	defer cancel()
 
 	args := []string{"--mode", "rpc", "--no-session", "-ne", "-ns", "-np", "--no-themes", "-na", "-nc", "-nbt"}
-	cmd := exec.CommandContext(probeCtx, binPath, args...)
+	cmd := wsexec.HideWindow(exec.CommandContext(probeCtx, binPath, args...))
 	cmd.Env = pirpcEnv(StartSpec{Env: environ(), AccountConfigDir: home})
 	configureOneShotCmd(cmd)
 	cmd.Cancel = func() error {

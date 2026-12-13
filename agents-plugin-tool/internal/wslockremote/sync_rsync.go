@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsexec"
 	"io"
 	"net"
 	"os/exec"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 // Capability results are bounded and keyed by absolute executable path. A
@@ -50,7 +51,7 @@ func rsyncSupportsProtectedArgs(program string, env []string, dir string) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, resolved, "-s", "--version")
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, resolved, "-s", "--version"))
 	cmd.Env = env
 	cmd.Dir = dir
 	supported := cmd.Run() == nil
@@ -104,7 +105,7 @@ func pushRsync(ctx context.Context, op Opener, opts SyncOptions, effExcludes []s
 		sourceArg, targetArg = "./", "./"
 	}
 	args = append(args, sourceArg, "wslock:"+targetArg)
-	cmd := exec.CommandContext(ctx, opts.Rsync, args...)
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, opts.Rsync, args...))
 	cmd.Dir = opts.LocalRoot
 	cmd.Env = opts.Env
 	var stderr diagnosticBuffer

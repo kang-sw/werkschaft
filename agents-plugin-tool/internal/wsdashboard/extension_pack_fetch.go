@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsnetguard"
 )
 
@@ -124,7 +125,7 @@ func (f *extensionFetcher) execGit(ctx context.Context, env []string, args ...st
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, gitExe, args...)
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, gitExe, args...))
 	cmd.Env = env
 	return cmd.CombinedOutput()
 }

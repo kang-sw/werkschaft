@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 const (
@@ -39,13 +41,13 @@ func (r ExecRunner) RunGit(ctx context.Context, root string, args ...string) ([]
 		// process's git.
 		base := r.Environ()
 		bin, lookErr := LookPathEnv("git", base)
-		cmd = exec.CommandContext(ctx, bin, argv...)
+		cmd = wsexec.HideWindow(exec.CommandContext(ctx, bin, argv...))
 		if lookErr != nil {
 			cmd.Err = lookErr
 		}
 		cmd.Env = append(base, r.Env...)
 	} else {
-		cmd = exec.CommandContext(ctx, Executable(), argv...)
+		cmd = wsexec.HideWindow(exec.CommandContext(ctx, Executable(), argv...))
 		if len(r.Env) > 0 {
 			cmd.Env = append(os.Environ(), r.Env...)
 		}
