@@ -8,7 +8,6 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/dop251/goja/ast"
@@ -30,21 +29,12 @@ type Unit struct {
 	Parts []Part
 }
 
-// ImportBinding describes a statically resolvable relative module import.
-// File is normalized relative to the importing part and Export is the exported
-// name ("default" for a default import).
-type ImportBinding struct {
-	File   string
-	Export string
-}
-
 // Parsed is the AST and source information for one Unit. Source is the exact
 // parser input after per-part TypeScript stripping or fallback lowering.
 type Parsed struct {
 	Program *ast.Program
 	Source  string
 	Unit    Unit
-	Imports map[string]ImportBinding
 
 	fileSet *gojafile.FileSet
 	base    int
@@ -82,7 +72,6 @@ func Parse(unit Unit) (*Parsed, error) {
 		Program: program,
 		Source:  prepared,
 		Unit:    unit,
-		Imports: scanImports(unit),
 		fileSet: set,
 		base:    base,
 		parts:   mapped,
@@ -91,8 +80,11 @@ func Parse(unit Unit) (*Parsed, error) {
 
 func parseSource(name, source string) (*ast.Program, *gojafile.FileSet, int, error) {
 	set := &gojafile.FileSet{}
-	base := set.AddFile(name, source)
 	program, err := parser.ParseFile(set, name, source, 0, parser.WithDisableSourceMaps)
+	base := 1
+	if program != nil && program.File != nil {
+		base = program.File.Base()
+	}
 	return program, set, base, err
 }
 
@@ -112,9 +104,13 @@ func (p *Parsed) Location(idx gojafile.Idx) (path string, line, col int) {
 	}
 	generatedLine, generatedCol := lineColumn(p.Source[part.start:part.end], offset-part.start)
 	if part.sourceMap != nil {
-		_, _, line, col, ok := part.sourceMap.Source(generatedLine, generatedCol)
+		lookupCol := generatedCol - 1
+		if lookupCol < 0 {
+			lookupCol = 0
+		}
+		_, _, line, col, ok := part.sourceMap.Source(generatedLine, lookupCol)
 		if ok && line > 0 {
-			return part.file, line, col
+			return part.file, line, col + 1
 		}
 	}
 	localLine, localCol := lineColumn(p.Source[part.start:part.end], offset-part.start)
@@ -316,10 +312,6 @@ func isAuthoredSource(rel string) bool {
 
 func bundleFiles(bundles []Unit, files []string) map[string]bool {
 	covered := make(map[string]bool)
-	byBase := make(map[string][]string)
-	for _, rel := range files {
-		byBase[path.Base(rel)] = append(byBase[path.Base(rel)], rel)
-	}
 	for _, bundle := range bundles {
 		for _, part := range bundle.Parts {
 			name := filepath.ToSlash(filepath.Clean(part.File))
@@ -327,167 +319,11 @@ func bundleFiles(bundles []Unit, files []string) map[string]bool {
 				continue
 			}
 			for _, rel := range files {
-				if rel == name || strings.HasSuffix(rel, "/"+name) || strings.HasSuffix(name, "/"+rel) {
+				if rel == name {
 					covered[rel] = true
 				}
-			}
-			if matches := byBase[path.Base(name)]; len(matches) == 1 {
-				covered[matches[0]] = true
 			}
 		}
 	}
 	return covered
-}
-
-type sourceToken struct {
-	kind byte
-	text string
-}
-
-func scanImports(unit Unit) map[string]ImportBinding {
-	imports := make(map[string]ImportBinding)
-	for _, part := range unit.Parts {
-		tokens := tokenizeSource(part.Body)
-		for i := 0; i < len(tokens); i++ {
-			if tokens[i].kind != 'w' || tokens[i].text != "import" || i+1 >= len(tokens) {
-				continue
-			}
-			if tokens[i+1].text == "(" || tokens[i+1].text == "." {
-				continue
-			}
-			if tokens[i+1].kind == 's' {
-				i++
-				continue
-			}
-			from := -1
-			for j := i + 1; j < len(tokens); j++ {
-				if tokens[j].text == ";" || (tokens[j].kind == 'w' && tokens[j].text == "import") {
-					break
-				}
-				if tokens[j].kind == 'w' && tokens[j].text == "from" && j+1 < len(tokens) && tokens[j+1].kind == 's' {
-					from = j
-					break
-				}
-			}
-			if from < 0 {
-				continue
-			}
-			module, err := strconv.Unquote(tokens[from+1].text)
-			if err != nil || !strings.HasPrefix(module, ".") {
-				i = from + 1
-				continue
-			}
-			resolved := path.Clean(path.Join(path.Dir(filepath.ToSlash(part.File)), module))
-			bindImportClause(imports, tokens[i+1:from], resolved)
-			i = from + 1
-		}
-	}
-	return imports
-}
-
-func bindImportClause(imports map[string]ImportBinding, clause []sourceToken, file string) {
-	if len(clause) == 0 || (clause[0].kind == 'w' && clause[0].text == "type") {
-		return
-	}
-	if clause[0].kind == 'w' && clause[0].text != "type" {
-		imports[clause[0].text] = ImportBinding{File: file, Export: "default"}
-	}
-	for i := 0; i < len(clause); i++ {
-		switch clause[i].text {
-		case "*":
-			if i+2 < len(clause) && clause[i+1].text == "as" && clause[i+2].kind == 'w' {
-				imports[clause[i+2].text] = ImportBinding{File: file, Export: "*"}
-				i += 2
-			}
-		case "{":
-			for i++; i < len(clause) && clause[i].text != "}"; i++ {
-				if clause[i].text == "," || clause[i].text == "type" || clause[i].kind != 'w' {
-					continue
-				}
-				original := clause[i].text
-				local := original
-				if i+2 < len(clause) && clause[i+1].text == "as" && clause[i+2].kind == 'w' {
-					local = clause[i+2].text
-					i += 2
-				}
-				imports[local] = ImportBinding{File: file, Export: original}
-			}
-		}
-	}
-}
-
-func tokenizeSource(source string) []sourceToken {
-	tokens := make([]sourceToken, 0)
-	for i := 0; i < len(source); {
-		c := source[i]
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' {
-			i++
-			continue
-		}
-		if c == '/' && i+1 < len(source) && source[i+1] == '/' {
-			i += 2
-			for i < len(source) && source[i] != '\n' {
-				i++
-			}
-			continue
-		}
-		if c == '/' && i+1 < len(source) && source[i+1] == '*' {
-			i += 2
-			for i+1 < len(source) && !(source[i] == '*' && source[i+1] == '/') {
-				i++
-			}
-			if i+1 < len(source) {
-				i += 2
-			}
-			continue
-		}
-		if c == '\'' || c == '"' {
-			quote := c
-			start := i
-			i++
-			for i < len(source) {
-				if source[i] == '\\' {
-					i += 2
-					continue
-				}
-				if source[i] == quote {
-					i++
-					break
-				}
-				i++
-			}
-			tokens = append(tokens, sourceToken{kind: 's', text: source[start:i]})
-			continue
-		}
-		if c == '`' {
-			i++
-			for i < len(source) {
-				if source[i] == '\\' {
-					i += 2
-					continue
-				}
-				if source[i] == '`' {
-					i++
-					break
-				}
-				i++
-			}
-			continue
-		}
-		if isIdentifierByte(c) {
-			start := i
-			for i < len(source) && isIdentifierByte(source[i]) {
-				i++
-			}
-			tokens = append(tokens, sourceToken{kind: 'w', text: source[start:i]})
-			continue
-		}
-		tokens = append(tokens, sourceToken{kind: 'p', text: source[i : i+1]})
-		i++
-	}
-	return tokens
-}
-
-func isIdentifierByte(c byte) bool {
-	return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
