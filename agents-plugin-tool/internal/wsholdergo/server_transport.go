@@ -21,6 +21,11 @@ type outbound struct {
 	value any // immutable snapshot, encoded by the writer outside Service.mu
 	after func()
 }
+type queuedInput struct {
+	request
+	slot bool
+}
+
 type serverConn struct {
 	s              *Service
 	conn           net.Conn
@@ -38,8 +43,8 @@ type serverConn struct {
 	closeOnce      sync.Once
 	workers        sync.WaitGroup
 	slots          chan struct{}
-	inputQueues    map[string][]request // guarded by Service.mu; includes the active head
-	beforeDispatch func(request)        // test seam, installed before run
+	inputQueues    map[string][]queuedInput // guarded by Service.mu; includes the active head
+	beforeDispatch func(request)            // test seam, installed before run
 }
 
 func newServerConn(s *Service, c net.Conn) *serverConn {
@@ -402,6 +407,10 @@ func (c *serverConn) run() {
 		}
 		c.inflight[req.RequestID] = true
 		c.s.mu.Unlock()
+		// Attachment changes must follow input already received for this child.
+		if (req.Op == "attach" || req.Op == "replay") && c.queueInputRequest(req, false, false) {
+			continue
+		}
 		switch req.Op {
 		case "spawn", "stop", "shutdown", "capture_note", "resize", "stdin", "signal":
 			select {
@@ -426,7 +435,10 @@ func (c *serverConn) run() {
 				c.s.mu.Unlock()
 			}
 			if req.Op == "stdin" || req.Op == "signal" {
-				c.queueInputRequest(req)
+				c.queueInputRequest(req, true, true)
+				continue
+			}
+			if req.Op == "stop" && c.queueInputRequest(req, true, false) {
 				continue
 			}
 			c.workers.Add(1)
@@ -437,21 +449,28 @@ func (c *serverConn) run() {
 	}
 }
 
-// queueInputRequest is called only by the reader, after reserving a slot.
+// queueInputRequest is called only by the reader. Input starts a FIFO;
+// attachment/liveness changes join only an existing FIFO. Slot ownership travels
+// with each entry because inline attach/replay reserve only an inflight ID.
 // Keep the active head in the FIFO so admission cannot start a second drain.
 // Both queue entries and drain goroutines are bounded by PendingCalls.
-func (c *serverConn) queueInputRequest(r request) {
+func (c *serverConn) queueInputRequest(r request, slot, create bool) bool {
 	c.s.mu.Lock()
 	if c.inputQueues == nil {
-		c.inputQueues = make(map[string][]request)
+		c.inputQueues = make(map[string][]queuedInput)
 	}
 	start := len(c.inputQueues[r.ChildID]) == 0
-	c.inputQueues[r.ChildID] = append(c.inputQueues[r.ChildID], r)
+	if start && !create {
+		c.s.mu.Unlock()
+		return false
+	}
+	c.inputQueues[r.ChildID] = append(c.inputQueues[r.ChildID], queuedInput{r, slot})
 	c.s.mu.Unlock()
 	if start {
 		c.workers.Add(1)
 		go c.drainInputRequests(r.ChildID)
 	}
+	return true
 }
 
 func (c *serverConn) drainInputRequests(id string) {
@@ -463,7 +482,9 @@ func (c *serverConn) drainInputRequests(id string) {
 			// These requests never reached dispatch and have no after callbacks.
 			for _, r := range queue {
 				delete(c.inflight, r.RequestID)
-				<-c.slots
+				if r.slot {
+					<-c.slots
+				}
 			}
 			delete(c.inputQueues, id)
 			c.s.mu.Unlock()
@@ -471,11 +492,13 @@ func (c *serverConn) drainInputRequests(id string) {
 		}
 		r := queue[0]
 		c.s.mu.Unlock()
-		c.dispatch(r)
-		<-c.slots
+		c.dispatch(r.request)
+		if r.slot {
+			<-c.slots
+		}
 		c.s.mu.Lock()
 		queue = c.inputQueues[id]
-		queue[0] = request{}
+		queue[0] = queuedInput{}
 		queue = queue[1:]
 		if len(queue) == 0 {
 			delete(c.inputQueues, id)

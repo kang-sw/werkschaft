@@ -190,8 +190,8 @@ func TestReaderCloseJoinsQueuedInput(t *testing.T) {
 	t.Cleanup(unblock)
 	f.write(t, request{Op: "stdin", RequestID: 1, ChildID: "a", AttachmentEpoch: 1, Data: []byte("a")})
 	wstestutil.WaitSignal(t, "stdin held before close", entered)
-	f.write(t, request{Op: "signal", RequestID: 2, ChildID: "a", AttachmentEpoch: 1, Signal: "INT"})
-	f.write(t, request{Op: "stdin", RequestID: 3, ChildID: "a", AttachmentEpoch: 1, Data: []byte("b")})
+	f.write(t, request{Op: "attach", RequestID: 2, ChildID: "a"})
+	f.write(t, request{Op: "stop", RequestID: 3, ChildID: "a", AttachmentEpoch: 1})
 	f.write(t, request{Op: "status", RequestID: 4, ChildID: "b"})
 	f.reply(t, 4, true)
 	f.wire.Close()
@@ -240,3 +240,65 @@ func TestReaderInputQueueSharesPendingLimit(t *testing.T) {
 		f.reply(t, id, true)
 	}
 }
+
+// The status reply is a reader barrier: all earlier frames have been admitted,
+// while the first input handler remains parked outside Service.mu.
+func testReaderInputBeforeChange(t *testing.T, input, change string) {
+	t.Helper()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	var f *readerFixture
+	f = newReaderFixture(t, 8, func(r request) {
+		if r.RequestID == 1 {
+			close(entered)
+			<-release
+		}
+		if r.RequestID == 2 && change == "stop" {
+			f.s.mu.Lock()
+			// Assert the accepted input is present before liveness changes.
+			if len(f.s.children["a"].input) != 1 {
+				t.Error("stop overtook stdin")
+			}
+			// A terminal fixture avoids launching OS cleanup work.
+			f.s.children["a"].state = "exited"
+			f.s.mu.Unlock()
+		}
+	})
+	t.Cleanup(unblock)
+	f.write(t, request{Op: input, RequestID: 1, ChildID: "a", AttachmentEpoch: 1, Data: []byte("ordered"), Signal: "INT"})
+	wstestutil.WaitSignal(t, "input parked", entered)
+	f.write(t, request{Op: change, RequestID: 2, ChildID: "a", AttachmentEpoch: 1})
+	f.write(t, request{Op: "status", RequestID: 3, ChildID: "b"})
+	f.reply(t, 3, true)
+	f.s.mu.Lock()
+	queued, epoch := len(f.c.inputQueues["a"]), f.s.children["a"].epoch
+	f.s.mu.Unlock()
+	if queued != 2 || epoch != 1 {
+		t.Fatalf("queued=%d epoch=%d", queued, epoch)
+	}
+	// Both attachment and input on another child remain independent.
+	f.write(t, request{Op: "attach", RequestID: 4, ChildID: "b"})
+	f.reply(t, 4, true)
+	f.write(t, request{Op: "stdin", RequestID: 5, ChildID: "b", AttachmentEpoch: 2, Data: []byte("other")})
+	f.reply(t, 5, true)
+	unblock()
+	r := f.reply(t, 1, true)
+	if input == "stdin" && string(r.Result) != `{"accepted_bytes":7}` {
+		t.Fatalf("stdin result=%s", r.Result)
+	}
+	f.reply(t, 2, true)
+	if input == "stdin" {
+		f.s.mu.Lock()
+		data := string(f.s.children["a"].input[0].data)
+		f.s.mu.Unlock()
+		if data != "ordered" {
+			t.Fatalf("input=%q", data)
+		}
+	}
+}
+
+func TestReaderStdinBeforeAttach(t *testing.T)  { testReaderInputBeforeChange(t, "stdin", "attach") }
+func TestReaderSignalBeforeAttach(t *testing.T) { testReaderInputBeforeChange(t, "signal", "attach") }
+func TestReaderStdinBeforeStop(t *testing.T)    { testReaderInputBeforeChange(t, "stdin", "stop") }
+func TestReaderStdinBeforeReplay(t *testing.T)  { testReaderInputBeforeChange(t, "stdin", "replay") }
