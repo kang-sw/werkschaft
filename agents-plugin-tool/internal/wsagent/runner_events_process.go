@@ -535,6 +535,23 @@ func (c *conv) cancelTurn() (bool, error) {
 	if c.hasQuotaContinuation() {
 		c.cancelQuotaContinuation(false)
 	}
+	// Cancel queued intent before interrupting an ordinary turn: its eventual
+	// settlement must not dispatch a self-queued compact or continuation.
+	// Pooled summary rollback belongs to checkInterrupt, not forced release.
+	hadCompactIntent := false
+	if c.summaryPending == nil {
+		hadCompactIntent = c.compactPending != nil || c.compactResume || c.compactCutResume || c.compactStage1Active || c.compacting || c.compactCommand
+		if hadCompactIntent {
+			c.compactPending = nil
+			c.compactResume, c.compactResumeInternal, c.compactCutResume = false, false, false
+			c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
+			c.compactHardAbort, c.compactHardStepPending = false, false
+			c.compactUsageFresh, c.compactContinueAtIdle = false, false
+			c.compactHardHandled = true
+			c.clearPendingCompactionResume()
+			c.publishCompaction(false)
+		}
+	}
 	if c.modelWaitBackoffC != nil {
 		c.cancelModelWaitBackoff()
 		return true, nil
@@ -547,7 +564,7 @@ func (c *conv) cancelTurn() (bool, error) {
 		return true, nil
 	}
 	if !c.turn || c.proc == nil {
-		return false, nil
+		return hadCompactIntent, nil
 	}
 	c.interruptAsked = true
 	if c.compactCut.issued != nil {

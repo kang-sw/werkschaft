@@ -81,3 +81,47 @@ func TestAgentStatusCompactionProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestInterruptClearsQueuedCompactionIntent(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(map[bool]string{false: "idle", true: "running"}[running], func(t *testing.T) {
+			h := newHarness(t, map[string]string{"chat": chatProfile})
+			id := h.create("chat").ID
+			if _, err := h.runner.Send(id, "one"); err != nil {
+				t.Fatal(err)
+			}
+			p := h.backend.waitProc(t, 0)
+			p.nextSent(t)
+			if !running {
+				p.reply("done")
+				eventually(t, "idle before queue", func() bool { return h.state(id).Status == StatusIdle })
+			}
+			c := h.runner.conv(id)
+			c.do(func() {
+				c.compactPending = &compactRequest{selfQueued: true, resume: true}
+				c.compactResume, c.compactResumeInternal, c.compactCutResume = true, true, true
+				c.compactStage1Active, c.compactStage1Resume = true, true
+				c.compactUsageFresh, c.compactContinueAtIdle = true, true
+				c.compactTokens = 1e9
+				c.publishCompaction(false)
+			})
+			if _, _, err := h.runner.Interrupt(id); err != nil {
+				t.Fatal(err)
+			}
+			c.do(func() {
+				if c.compactPending != nil || c.compactResume || c.compactResumeInternal || c.compactCutResume || c.compactStage1Active || c.compactStage1Resume || c.compactUsageFresh || c.compactContinueAtIdle || c.cmpActive {
+					t.Error("interrupt retained queued compaction intent")
+				}
+			})
+			if running {
+				p.events <- Event{TurnEnd: true}
+				eventually(t, "interrupted turn ends without compaction", func() bool { st := h.state(id); return st.Status == StatusIdle && !st.Compacting })
+			}
+			c.do(func() {
+				if c.compactIdle() {
+					t.Error("cancelled queued compaction restaged")
+				}
+			})
+		})
+	}
+}
