@@ -143,7 +143,9 @@
     "conv.reveal": ">=0.55.6-dev <0.56.0",
     "conv.board": ">=0.55.6-dev <0.56.0",
     "conv.workspace": ">=0.55.6-dev <0.56.0",
-    "git.merge_plan": ">=0.55.6-dev <0.56.0"
+    "git.merge_plan": ">=0.55.6-dev <0.56.0",
+    "transcript.search": ">=0.55.7-dev <0.56.0",
+    "transcript.read": ">=0.55.7-dev <0.56.0"
   },
   "commands": {
     "runtime.info": ">=0.55.6-dev <0.56.0",
