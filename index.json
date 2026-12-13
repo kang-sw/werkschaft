@@ -417,19 +417,6 @@
     },
     "261213-feat-frontend-visibility-lifecycle-and-companion-decoupling": {
       "registered_at": "2026-12-13T02:34:45Z"
-    },
-    "261213-feat-holder-daemon-lock-scope-and-socket-split": {
-      "registered_at": "2026-12-13T02:33:27Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-13T05:23:03Z",
-        "impl": {
-          "branch": "impl/develop/claw-gamma-karma"
-        }
-      }
     }
   }
 }
