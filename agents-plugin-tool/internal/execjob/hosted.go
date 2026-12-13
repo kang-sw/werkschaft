@@ -112,7 +112,9 @@ type HostedOptions struct {
 	// Window replaces HostedWindow (a test seam); Now replaces time.Now.
 	Window time.Duration
 	Now    func() time.Time
-	// JobBytes and TotalBytes replace the ring bounds (a test seam).
+	// Ring replaces RAM geometry; JobBytes bounds the stderr parse tail.
+	Ring RingOptions
+	// TotalBytes is a legacy RAM budget test seam.
 	JobBytes, TotalBytes int64
 	// RetireRetryMin and RetireRetryMax replace the bounds of the delay
 	// between retried holder stops and reconcile scans (a test seam; zero
@@ -276,10 +278,13 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	if opts.JobBytes <= 0 {
 		opts.JobBytes = hostedJobBytes
 	}
-	if opts.TotalBytes <= 0 {
-		opts.TotalBytes = hostedTotalBytes
+	if opts.Ring.Now == nil {
+		opts.Ring.Now = opts.Now
 	}
-	h := &Hosted{opts: opts, rings: NewOutputRings(opts.JobBytes, opts.TotalBytes), jobs: map[string]*hostedJob{}, byHolder: map[string]*hostedJob{}, deleting: map[string]*tombstone{}, retiring: map[string]int{}, quit: make(chan struct{})}
+	if opts.Ring.RAMBytes == 0 && opts.TotalBytes > 0 {
+		opts.Ring.RAMBytes = opts.TotalBytes
+	}
+	h := &Hosted{opts: opts, rings: NewOutputRings(opts.Ring), jobs: map[string]*hostedJob{}, byHolder: map[string]*hostedJob{}, deleting: map[string]*tombstone{}, retiring: map[string]int{}, quit: make(chan struct{})}
 	h.initHUD()
 	if _, err := rand.Read(h.hud.secret[:]); err != nil {
 		return nil, fmt.Errorf("initialize exec HUD cursor: %w", err)

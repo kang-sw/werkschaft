@@ -11,7 +11,7 @@ import (
 const (
 	residentJobBaseBytes    = int64(unsafe.Sizeof(hostedJob{})) + 2048
 	residentOutputBaseBytes = int64(unsafe.Sizeof(JobOutput{}))
-	residentRecordBytes     = int64(unsafe.Sizeof(ringRecord{}))
+	residentRecordBytes     = int64(unsafe.Sizeof(ChunkRecord{}))
 	residentStringBytes     = int64(unsafe.Sizeof(""))
 )
 
@@ -50,15 +50,7 @@ func residentOutputBytesLocked(out *JobOutput) int64 {
 	if out == nil {
 		return 0
 	}
-	n := residentOutputBaseBytes + int64(cap(out.recs))*residentRecordBytes
-	for i := out.head; i < len(out.recs); i++ {
-		n += int64(cap(out.recs[i].data))
-	}
-	// Partial front trimming may retain an evicted prefix of one chunk.
-	if out.head < len(out.recs) {
-		n += ringChunkMax
-	}
-	return n
+	return out.residentBytesLocked()
 }
 
 // residentBytesLocked charges the struct, 2 KiB for channels, indexes and

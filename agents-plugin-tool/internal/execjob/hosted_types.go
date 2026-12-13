@@ -318,10 +318,8 @@ const (
 	// HostedPreviewBytes bounds the inline output a reply or notice
 	// carries and each stream's persisted tail.
 	HostedPreviewBytes = InlineBudget
-	// hostedJobBytes and hostedTotalBytes bound the in-memory output
-	// rings, per job and across jobs.
-	hostedJobBytes   = 1 << 20
-	hostedTotalBytes = 100 << 20
+	// hostedJobBytes bounds the stderr parse tail and Retained suffix.
+	hostedJobBytes = 1 << 20
 	// hostedHolderRing is each job holder's own ring: what a restarted
 	// daemon replays from a running job.
 	hostedHolderRing = 1 << 20

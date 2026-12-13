@@ -1630,9 +1630,9 @@ func TestHostedRefusedLaunchKeepsNoRing(t *testing.T) {
 		}
 	}
 	rings := func() int {
-		fx.h.rings.mu.Lock()
-		defer fx.h.rings.mu.Unlock()
-		return len(fx.h.rings.jobs)
+		fx.h.mu.Lock()
+		defer fx.h.mu.Unlock()
+		return len(fx.h.jobs)
 	}
 	before := rings()
 	for i := 0; i < 3; i++ {
@@ -1730,7 +1730,7 @@ func TestHostedLegacyShapeAndReaders(t *testing.T) {
 // retained window starts at its oldest byte and says where.
 func TestHostedLegacyReadReportsEvictedOffsets(t *testing.T) {
 	fx := newHostedFixture(t, 5*time.Second)
-	fx.h.rings = NewOutputRings(16, 1<<20)
+	fx.h.rings = NewOutputRings(RingOptions{ChunkBytes: 1, HeadChunks: 64, TailChunks: 192, RAMBytes: 16, IdleTTL: -1})
 	fx.holders.onSpawn = func(id string) {
 		go func() {
 			fx.holders.out(id, "stdout", "0123456789abcdefghij\n")
