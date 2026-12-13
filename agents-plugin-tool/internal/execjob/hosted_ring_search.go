@@ -74,9 +74,6 @@ func (p *scanPlan) visit(w scanChunk, from, to int64, f func(int64, []byte) bool
 			start = rec.CStart
 		}
 		a, b := max(from, start), min(to, start+int64(len(rec.Data)))
-		if len(p.preview) > 0 {
-			b = min(b, p.previewStart)
-		}
 		if a < b && !f(a, rec.Data[a-start:b-start]) {
 			return false
 		}
@@ -85,17 +82,27 @@ func (p *scanPlan) visit(w scanChunk, from, to int64, f func(int64, []byte) bool
 }
 
 func (p *scanPlan) bytes(run outputRun, from int64, f func(int64, []byte) bool) {
-	for _, w := range p.chunks {
-		// Chunk bounds are captured through the run end; later appends cannot
-		// extend this scan's window.
-		if !p.visit(w, max(from, run.start), run.end, f) {
-			return
+	visitRange := func(a, b int64) bool {
+		for _, w := range p.chunks {
+			if !p.visit(w, a, b, f) {
+				return false
+			}
 		}
+		return true
 	}
-	a, b := max(from, max(run.start, p.previewStart)), min(run.end, p.previewStart+int64(len(p.preview)))
-	if a < b {
-		f(a, p.preview[a-p.previewStart:b-p.previewStart])
+	from = max(from, run.start)
+	a, b := max(from, p.previewStart), min(run.end, p.previewStart+int64(len(p.preview)))
+	if a >= b {
+		visitRange(from, run.end)
+		return
 	}
+	if !visitRange(from, a) {
+		return
+	}
+	if !f(a, p.preview[a-p.previewStart:b-p.previewStart]) {
+		return
+	}
+	visitRange(b, run.end)
 }
 
 type scanLine struct {
@@ -122,6 +129,7 @@ func (p *scanPlan) lines(run outputRun, cursor int64, f func(scanLine) bool) {
 		if at != pos { // A failed cold load is a hole, never a line join.
 			buf = buf[:0]
 			start = at
+			pos = at
 		}
 		for len(b) > 0 {
 			if pos == cursor && start < cursor {
@@ -442,19 +450,27 @@ func (j *JobOutput) TailLines(s Stream, lines int) string {
 		suffix = joined
 		return count < lines && len(suffix) < searchLineFragment-1
 	}
+	visitRange := func(from, to int64) {
+		for i := len(p.chunks) - 1; i >= 0 && count < lines && len(suffix) < searchLineFragment-1; i-- {
+			var parts []readPart
+			p.visit(p.chunks[i], from, to, func(at int64, b []byte) bool {
+				parts = append(parts, readPart{start: at, data: b})
+				return true
+			})
+			for k := len(parts) - 1; k >= 0 && count < lines && len(suffix) < searchLineFragment-1; k-- {
+				consume(parts[k].start, parts[k].data)
+			}
+		}
+	}
 	a, b := max(plan.run.start, p.previewStart), min(end, p.previewStart+int64(len(p.preview)))
 	if a < b {
-		consume(a, p.preview[a-p.previewStart:b-p.previewStart])
-	}
-	for i := len(p.chunks) - 1; i >= 0 && count < lines && len(suffix) < searchLineFragment-1; i-- {
-		var parts []readPart
-		p.visit(p.chunks[i], plan.run.start, end, func(at int64, b []byte) bool {
-			parts = append(parts, readPart{start: at, data: b})
-			return true
-		})
-		for k := len(parts) - 1; k >= 0 && count < lines && len(suffix) < searchLineFragment-1; k-- {
-			consume(parts[k].start, parts[k].data)
+		visitRange(b, end)
+		if count < lines && len(suffix) < searchLineFragment-1 {
+			consume(a, p.preview[a-p.previewStart:b-p.previewStart])
 		}
+		visitRange(plan.run.start, a)
+	} else {
+		visitRange(plan.run.start, end)
 	}
 	if byteCut || len(suffix) == searchLineFragment-1 {
 		skip := 0

@@ -233,3 +233,25 @@ func TestStreamingColdSearchLiveBound(t *testing.T) {
 	}
 	t.Logf("peak live scan heap delta: %d bytes", int64(observed.peak)-int64(observed.baseline))
 }
+
+func TestStreamingSearchAppendAfterPreview(t *testing.T) {
+	r := NewOutputRings(RingOptions{ChunkBytes: 8, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("preview")
+	r.Restore(j, [3]int64{4, 4, 0}, []byte("old\n"), nil, []byte("old\n"))
+	r.Append(j, StreamStdout, []byte("new\nlast\n"))
+	res := j.Search(StreamStdout, regexp.MustCompile("."), 0, 0, 1024)
+	var texts []string
+	for _, line := range res.Lines {
+		texts = append(texts, line.Text)
+	}
+	if !reflect.DeepEqual(texts, []string{"old", "new", "last"}) {
+		t.Fatalf("%+v", res)
+	}
+	gr, err := j.Grep(StreamStdout, ".", 1, 1, 10, true)
+	if err != nil || len(gr.Matches) != 3 || gr.Matches[1].Text != "new" {
+		t.Fatalf("%+v %v", gr, err)
+	}
+	if got := j.TailLines(StreamStdout, 2); got != "new\nlast\n" {
+		t.Fatal(got)
+	}
+}
