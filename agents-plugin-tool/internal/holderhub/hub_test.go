@@ -148,11 +148,17 @@ func reserve(t *testing.T, h *Hub, g *generation, kind string) string {
 	t.Helper()
 	ctx, cancel := callContext()
 	defer cancel()
-	raw, err := g.client.Reserve(ctx)
+	session := json.RawMessage(fmt.Sprintf(`{"kind":%q,"reply_id":"fixture"}`, kind))
+	setup := h.beginSetup(g.record)
+	c, err := h.roleClient(ctx, setup, childRole(g.record.Kind, session))
+	h.endSetup(setup)
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := json.RawMessage(fmt.Sprintf(`{"kind":%q,"reply_id":"fixture"}`, kind))
+	raw, err := c.Reserve(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h.mu.Lock()
 	e := h.newEntryLocked(g, core.Status{ChildID: raw, State: "reserved", Session: session})
 	e.launch = wsholder.LaunchSpec{Session: session}
@@ -412,7 +418,7 @@ func TestReconnectDeliversFromLastSequenceAndRetriesUnackedExit(t *testing.T) {
 	wstestutil.Wait(t, "reconnect persisted exit", func() (bool, string) { return attempts.Load() > 0, "exit not recovered" })
 	h.mu.Lock()
 	raw := h.entries[id].raw
-	current := g.client
+	current := g.clients[harnessRole]
 	h.mu.Unlock()
 	st, err := current.Status(context.Background(), raw)
 	if err != nil || st.Acked {

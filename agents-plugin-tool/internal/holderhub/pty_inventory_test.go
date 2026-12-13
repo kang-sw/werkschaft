@@ -24,7 +24,7 @@ func TestPTYReconnectRecoversExitWhileDisconnected(t *testing.T) {
 	s.waitOutput(t, "output before disconnect", id, "before")
 	e := entryOf(h, id)
 	h.mu.Lock()
-	client := g.client
+	client := g.clients[harnessRole]
 	h.mu.Unlock()
 	// Block the event-driven reconnect census while the remote child exits.
 	h.scanMu.Lock()
@@ -185,7 +185,7 @@ func TestPTYMixedFullQuitFailureReleasesBothFences(t *testing.T) {
 		}
 	}
 	for _, generation := range []*generation{g, cg} {
-		inv, err := generation.client.List(context.Background(), core.ListOptions{})
+		inv, err := generation.clients[harnessRole].List(context.Background(), core.ListOptions{})
 		if err != nil || inv.State != "accepting" {
 			release()
 			t.Fatalf("failure drained generation: %+v %v", inv, err)

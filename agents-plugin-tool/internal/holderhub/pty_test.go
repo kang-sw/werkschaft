@@ -236,7 +236,7 @@ func TestPTYHubRoutingRetentionAndTargetedStop(t *testing.T) {
 	if e == nil {
 		t.Fatal("PTY exit prematurely retired")
 	}
-	st, err := g.client.Status(context.Background(), e.raw)
+	st, err := g.clients[harnessRole].Status(context.Background(), e.raw)
 	if err != nil || st.State != "exited" || st.Acked || exits.Load() != 0 {
 		t.Fatalf("retained PTY exit: %+v %v durable=%d", st, err, exits.Load())
 	}
@@ -279,7 +279,7 @@ func TestPTYHubDetachedErrorsAndLaunchValidation(t *testing.T) {
 	}
 	id := launchPTY(t, h, "terminal")
 	h.mu.Lock()
-	g.client = nil // deterministic unavailable transport; automatic reconnect cannot race the assertion.
+	g.clients[harnessRole] = nil // deterministic unavailable transport; automatic reconnect cannot race the assertion.
 	h.mu.Unlock()
 	for _, op := range []func() error{
 		func() error { return h.Input(id, nil, false) },

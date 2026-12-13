@@ -57,7 +57,7 @@ func expectedHash(t *testing.T, h *Hub, kind, hash string) {
 
 func remoteChild(t *testing.T, g *generation) string {
 	t.Helper()
-	raw, err := g.client.Reserve(context.Background())
+	raw, err := g.clients[harnessRole].Reserve(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,13 +69,13 @@ func remoteSpawn(t *testing.T, g *generation, raw string) error {
 	if g.record.Kind == "pty" {
 		kind, mode = "terminal", "pty"
 	}
-	_, err := g.client.Spawn(context.Background(), core.SpawnSpec{ChildID: raw, Kind: kind, Mode: mode, Argv: []string{"fixture"}, Cwd: os.TempDir(), Env: []string{}})
+	_, err := g.clients[harnessRole].Spawn(context.Background(), core.SpawnSpec{ChildID: raw, Kind: kind, Mode: mode, Argv: []string{"fixture"}, Cwd: os.TempDir(), Env: []string{}})
 	return err
 }
 func waitRemoteExit(t *testing.T, g *generation, raw string) {
 	t.Helper()
 	wstestutil.Wait(t, "remote exited", func() (bool, string) {
-		st, err := g.client.Status(context.Background(), raw)
+		st, err := g.clients[harnessRole].Status(context.Background(), raw)
 		return err == nil && st.State == "exited", fmt.Sprintf("%s %v", st.State, err)
 	})
 }
@@ -148,7 +148,7 @@ func TestOtherHashRetirementInventory(t *testing.T) {
 								p.finish()
 								waitRemoteExit(t, g, raw)
 								if state == "all-acked" {
-									if err := g.client.Ack(context.Background(), raw); err != nil {
+									if err := g.clients[harnessRole].Ack(context.Background(), raw); err != nil {
 										t.Fatal(err)
 									}
 								}
@@ -363,11 +363,11 @@ func TestOtherHashInventoryErrorKeepsAuthenticatedClient(t *testing.T) {
 				o.Hooks.WrapConn = func(c net.Conn) net.Conn { return &inventoryFailureConn{Conn: c, fail: &fail} }
 			})
 			expectedHash(t, h, kind, strings.Repeat("b", 64))
-			client := g.client
+			client := g.clients[harnessRole]
 			fail.Store(true)
 			h.retireOtherHashes()
 			h.mu.Lock()
-			retained := h.generations[g.record.ID] == g && g.client == client
+			retained := h.generations[g.record.ID] == g && g.clients[harnessRole] == client
 			h.mu.Unlock()
 			if !retained || client.Err() != nil || svc.State() != "accepting" {
 				t.Fatal("List uncertainty discarded generation/client")
@@ -402,7 +402,7 @@ func TestOtherHashDelayedSocketCloseHasNoGhost(t *testing.T) {
 			})
 			t.Cleanup(release)
 			expectedHash(t, h, kind, strings.Repeat("b", 64))
-			client := g.client
+			client := g.clients[harnessRole]
 			h.requestRetirement()
 			waitRetired(t, h, svc, g)
 			if client.Err() == nil {

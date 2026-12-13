@@ -37,6 +37,7 @@ type Hub struct {
 	startupMu        sync.Mutex
 	initialScanned   bool
 	attachGeneration func(context.Context, core.Record) (*core.Client, error)
+	dialRole         func(context.Context, core.Endpoint) (*core.Client, error)
 	generations      map[string]*generation
 	entries          map[string]*entry
 	rawIDs           map[string]string
@@ -56,7 +57,7 @@ type generation struct {
 	setupUsers int        // pins map identity across setupMu waits; protected by Hub.mu
 	setupMu    sync.Mutex // serializes this generation's adopt/census
 	record     core.Record
-	client     *core.Client
+	clients    [roleCount]*core.Client
 	err        error
 	inflight   int // protected by Hub.mu
 	retiring   bool
@@ -95,6 +96,7 @@ type entry struct {
 	needsReattach  bool
 	spawnAttempted bool
 	generation     *generation
+	role           connectionRole
 	raw            string
 	launch         wsholder.LaunchSpec
 	transportMu    sync.Mutex
@@ -205,8 +207,10 @@ func (h *Hub) Close() {
 	}
 	var clients []*core.Client
 	for _, g := range h.generations {
-		if g.client != nil {
-			clients = append(clients, g.client)
+		for _, c := range g.clients {
+			if c != nil {
+				clients = append(clients, c)
+			}
 		}
 	}
 	h.mu.Unlock()
@@ -257,7 +261,7 @@ func (h *Hub) ensureManager(ctx context.Context, manager *core.Manager, kind str
 	g := h.beginSetup(r)
 	defer h.endSetup(g)
 	h.mu.Lock()
-	changed := g.client != c
+	changed := g.clients[harnessRole] != c
 	h.mu.Unlock()
 	g = h.adopt(r, c)
 	if changed {
@@ -272,35 +276,42 @@ func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
 		g = &generation{record: r}
 		h.generations[r.ID] = g
 	}
-	if h.closed {
+	h.mu.Unlock()
+	return h.adoptRole(g, c, harnessRole)
+}
+func (h *Hub) adoptRole(g *generation, c *core.Client, role connectionRole) *generation {
+	h.mu.Lock()
+	if h.closed || h.generations[g.record.ID] != g {
 		h.mu.Unlock()
 		c.Close()
 		return g
 	}
-	if g.client == c {
+	if g.clients[role] == c {
 		h.mu.Unlock()
 		return g
 	}
 	h.mu.Unlock()
 	// Install the non-blocking per-child dispatcher outside h.mu (maintaining
-	// strict client.eventMu -> h.mu lock order) before exposing g.client.
+	// strict client.eventMu -> h.mu lock order) before exposing g.clients[role].
 	c.SetEventHandler(func(ev core.Event) { h.dispatchEvent(g, c, ev) })
 	h.mu.Lock()
-	if h.closed {
+	if h.closed || h.generations[g.record.ID] != g {
 		h.mu.Unlock()
 		c.Close()
 		return g
 	}
-	if g.client == c {
+	if g.clients[role] == c {
 		h.mu.Unlock()
 		return g
 	}
-	old := g.client
-	g.client = c
-	g.err = nil
+	old := g.clients[role]
+	g.clients[role] = c
+	if role == harnessRole {
+		g.err = nil
+	}
 	h.wg.Add(1)
 	h.mu.Unlock()
-	go h.demux(g, c)
+	go h.demux(g, role, c)
 	if old != nil {
 		go old.Close()
 	}
@@ -313,7 +324,7 @@ func (h *Hub) newEntryLocked(g *generation, st core.Status) *entry {
 	}
 	e := h.entries[id]
 	if e == nil {
-		e = &entry{id: id, done: make(chan struct{}), workerDone: make(chan struct{}), generation: g, raw: st.ChildID, status: st, queue: make(chan delivery, 64), exitDelivered: make(chan struct{})}
+		e = &entry{id: id, done: make(chan struct{}), workerDone: make(chan struct{}), generation: g, role: childRole(g.record.Kind, st.Session), raw: st.ChildID, status: st, queue: make(chan delivery, 64), exitDelivered: make(chan struct{})}
 		h.entries[id] = e
 		h.rawIDs[st.ChildID] = id
 		h.wg.Add(1)
@@ -384,9 +395,14 @@ func (h *Hub) launch(spec wsholder.LaunchSpec, manager *core.Manager, kind strin
 		return "", wsholder.ErrStopping
 	}
 	g.inflight++
-	c := g.client
 	h.mu.Unlock()
 	defer h.endAdmission(g)
+	setup := h.beginSetup(g.record)
+	c, err := h.roleClient(ctx, setup, childRole(kind, spec.Session))
+	h.endSetup(setup)
+	if err != nil {
+		return "", err
+	}
 	raw, err := c.Reserve(ctx)
 	if err != nil {
 		return "", err
@@ -451,7 +467,7 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	}
 	e.generation.inflight++
 	defer h.endAdmission(e.generation)
-	launch, c := e.launch, e.generation.client
+	launch, c := e.launch, e.clientLocked()
 	firstAttempt := !e.spawnAttempted
 	e.spawnAttempted = true
 	submitted := false
