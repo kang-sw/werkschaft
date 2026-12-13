@@ -75,6 +75,24 @@ func TestParseMalformedSourceFailsClosed(t *testing.T) {
 	}
 }
 
+func TestParseWholeUnitFallbackHandlesSplitDynamicImport(t *testing.T) {
+	unit := fc.Unit{Name: "split-iife", Parts: []fc.Part{
+		{File: "open.js", Body: "(function () {\n"},
+		{File: "dynamic.js", Body: "return import(\"./lazy.js\");\n})();\n"},
+	}}
+	parsed, err := fc.Parse(unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Program.Body) == 0 {
+		t.Fatal("whole-unit fallback produced an empty AST")
+	}
+	file, line, col := parsed.Location(parsed.Program.Body[0].Idx0())
+	if file != "open.js" || line != 1 || col != 1 {
+		t.Fatalf("Location = %s:%d:%d, want open.js:1:1", file, line, col)
+	}
+}
+
 func TestSourcesUsesExactManifestPaths(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{

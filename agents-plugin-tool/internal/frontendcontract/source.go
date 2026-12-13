@@ -36,9 +36,11 @@ type Parsed struct {
 	Source  string
 	Unit    Unit
 
-	fileSet *gojafile.FileSet
-	base    int
-	parts   []mappedPart
+	fileSet       *gojafile.FileSet
+	base          int
+	mappingSource string
+	sourceMap     *sourcemap.Consumer
+	parts         []mappedPart
 }
 
 type mappedPart struct {
@@ -49,15 +51,17 @@ type mappedPart struct {
 }
 
 // Parse strips TypeScript, parses the assembled Unit with goja, and falls back
-// to per-part ES2020 CommonJS lowering when goja rejects ESM or newer syntax.
+// to whole-unit ES2015 CommonJS lowering when goja rejects ESM or newer syntax.
 func Parse(unit Unit) (*Parsed, error) {
-	prepared, mapped, err := prepare(unit, false)
+	prepared, mapped, err := prepare(unit)
 	if err != nil {
 		return nil, err
 	}
+	parsedSource := prepared
+	var fallbackMap *sourcemap.Consumer
 	program, set, base, parseErr := parseSource(unit.Name, prepared)
 	if parseErr != nil {
-		fallback, fallbackMapped, fallbackErr := prepare(unit, true)
+		fallback, sourceMap, fallbackErr := lowerPrepared(unit.Name, prepared)
 		if fallbackErr != nil {
 			return nil, fmt.Errorf("parse %q: %v; CommonJS fallback: %w", unit.Name, parseErr, fallbackErr)
 		}
@@ -65,16 +69,17 @@ func Parse(unit Unit) (*Parsed, error) {
 		if parseErr != nil {
 			return nil, fmt.Errorf("parse %q: %v; CommonJS fallback: %w", unit.Name, parseErr, parseErr)
 		}
-		prepared, mapped = fallback, fallbackMapped
+		parsedSource, fallbackMap = fallback, sourceMap
 	}
 
 	return &Parsed{
 		Program: program,
-		Source:  prepared,
+		Source:  parsedSource,
 		Unit:    unit,
-		fileSet: set,
-		base:    base,
-		parts:   mapped,
+		fileSet: set, base: base,
+		mappingSource: prepared,
+		sourceMap:     fallbackMap,
+		parts:         mapped,
 	}, nil
 }
 
@@ -98,11 +103,34 @@ func (p *Parsed) Location(idx gojafile.Idx) (path string, line, col int) {
 	if offset < 0 || offset > len(p.Source) {
 		return "", 0, 0
 	}
+	if p.sourceMap != nil {
+		generatedLine, generatedCol := lineColumn(p.Source, offset)
+		lookupCol := generatedCol - 1
+		if lookupCol < 0 {
+			lookupCol = 0
+		}
+		_, _, mappedLine, mappedCol, ok := p.sourceMap.Source(generatedLine, lookupCol)
+		if !ok {
+			return "", 0, 0
+		}
+		preparedOffset := offsetForLineColumn(p.mappingSource, mappedLine, mappedCol+1)
+		if preparedOffset < 0 {
+			return "", 0, 0
+		}
+		return p.locationInPrepared(preparedOffset)
+	}
+	return p.locationInPrepared(offset)
+}
+
+func (p *Parsed) locationInPrepared(offset int) (path string, line, col int) {
+	if offset < 0 || offset > len(p.mappingSource) {
+		return "", 0, 0
+	}
 	part := p.partAt(offset)
 	if part == nil {
 		return "", 0, 0
 	}
-	generatedLine, generatedCol := lineColumn(p.Source[part.start:part.end], offset-part.start)
+	generatedLine, generatedCol := lineColumn(p.mappingSource[part.start:part.end], offset-part.start)
 	if part.sourceMap != nil {
 		lookupCol := generatedCol - 1
 		if lookupCol < 0 {
@@ -113,7 +141,7 @@ func (p *Parsed) Location(idx gojafile.Idx) (path string, line, col int) {
 			return part.file, line, col + 1
 		}
 	}
-	localLine, localCol := lineColumn(p.Source[part.start:part.end], offset-part.start)
+	localLine, localCol := lineColumn(p.mappingSource[part.start:part.end], offset-part.start)
 	return part.file, localLine, localCol
 }
 
@@ -124,10 +152,30 @@ func (p *Parsed) partAt(offset int) *mappedPart {
 			return part
 		}
 	}
-	if offset == len(p.Source) && len(p.parts) > 0 {
+	if offset == len(p.mappingSource) && len(p.parts) > 0 {
 		return &p.parts[len(p.parts)-1]
 	}
 	return nil
+}
+
+func offsetForLineColumn(source string, line, col int) int {
+	if line < 1 || col < 1 {
+		return -1
+	}
+	lineStart, currentLine := 0, 1
+	for i := 0; i < len(source) && currentLine < line; i++ {
+		if source[i] == '\n' {
+			lineStart, currentLine = i+1, currentLine+1
+		}
+	}
+	if currentLine != line {
+		return -1
+	}
+	offset := lineStart + col - 1
+	if offset > len(source) {
+		return len(source)
+	}
+	return offset
 }
 
 func lineColumn(source string, offset int) (line, col int) {
@@ -145,13 +193,13 @@ func lineColumn(source string, offset int) (line, col int) {
 	return line, col
 }
 
-func prepare(unit Unit, commonJS bool) (string, []mappedPart, error) {
+func prepare(unit Unit) (string, []mappedPart, error) {
 	var source bytes.Buffer
 	parts := make([]mappedPart, 0, len(unit.Parts))
 	for _, part := range unit.Parts {
 		body := part.Body
 		var consumer *sourcemap.Consumer
-		if commonJS || isTypeScript(part.File) {
+		if isTypeScript(part.File) {
 			loader := api.LoaderJS
 			if isTypeScript(part.File) {
 				loader = api.LoaderTS
@@ -165,17 +213,6 @@ func prepare(unit Unit, commonJS bool) (string, []mappedPart, error) {
 				Format:         api.FormatDefault,
 				LogLevel:       api.LogLevelSilent,
 			})
-			if commonJS {
-				result = api.Transform(body, api.TransformOptions{
-					Loader:         loader,
-					Sourcemap:      api.SourceMapExternal,
-					SourcesContent: api.SourcesContentInclude,
-					Sourcefile:     filepath.ToSlash(part.File),
-					Target:         api.ES2020,
-					Format:         api.FormatCommonJS,
-					LogLevel:       api.LogLevelSilent,
-				})
-			}
 			if len(result.Errors) != 0 {
 				return "", nil, transformError(part.File, result.Errors)
 			}
@@ -193,6 +230,30 @@ func prepare(unit Unit, commonJS bool) (string, []mappedPart, error) {
 		parts = append(parts, mappedPart{file: part.File, start: start, end: source.Len(), sourceMap: consumer})
 	}
 	return source.String(), parts, nil
+}
+
+func lowerPrepared(name, source string) (string, *sourcemap.Consumer, error) {
+	result := api.Transform(source, api.TransformOptions{
+		Loader:         api.LoaderJS,
+		Sourcemap:      api.SourceMapExternal,
+		SourcesContent: api.SourcesContentInclude,
+		Sourcefile:     filepath.ToSlash(name),
+		Target:         api.ES2015,
+		Format:         api.FormatCommonJS,
+		LogLevel:       api.LogLevelSilent,
+	})
+	if len(result.Errors) != 0 {
+		return "", nil, transformError(name, result.Errors)
+	}
+	code := stripSourceMapComment(string(result.Code))
+	if len(result.Map) == 0 {
+		return code, nil, nil
+	}
+	consumer, err := sourcemap.Parse(filepath.ToSlash(name), result.Map)
+	if err != nil {
+		return "", nil, fmt.Errorf("source map %q: %w", name, err)
+	}
+	return code, consumer, nil
 }
 
 func transformError(file string, messages []api.Message) error {
