@@ -39,7 +39,8 @@ function q(sel) {
   return sel.includes(".ssu-back.open") ? overlays.concat(backdrops.filter(el => el.classList.contains("open"))) : overlays;
 }
 function shPost(kind, m) { posts.push([kind, m]); }
-` + init + '\nshFrameInit(); flush();', c);
+window.requestAnimationFrame = requestAnimationFrame; window.cancelAnimationFrame = cancelAnimationFrame;
+` + require('./scheduler-source.cjs')() + '\n;\n' + init + '\nshFrameInit(); flush();', c);
 function run(code) { return vm.runInContext(code, c); }
 assert.deepEqual(Array.from(c.reads), ['style', 'width', 'height']);
 assert.equal(run('posts[posts.length - 1][1].toastOverlap'), false, 'initial layout has no toast overlap');
@@ -194,7 +195,8 @@ for (const mode of ['absent', false, true]) {
     function companionRelayGate(on) { if (on) startCompanionRelay(); }
     function startCompanionRelay() { relayStarts++; return { dispose: function () {} }; }
     function shPost(kind, m) { posts.push([kind, m]); }
-  ` + init + '\nshFrameInit(); flush();', ctx);
+    window.requestAnimationFrame = requestAnimationFrame; window.cancelAnimationFrame = cancelAnimationFrame;
+  ` + require('./scheduler-source.cjs')() + '\n;\n' + init + '\nshFrameInit(); flush();', ctx);
   if (mode === true) {
     assert.deepEqual(Array.from(ctx.posts, p => p[0]), [], 'compact=true skips initial shell frame posts');
     assert.equal(ctx.observers.length, 0, 'compact=true skips layout/header observers');

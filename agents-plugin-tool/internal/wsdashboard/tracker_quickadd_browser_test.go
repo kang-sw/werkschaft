@@ -667,6 +667,8 @@ func TestTrackerInsertParentOutline(t *testing.T) {
 	src := trackerFn(t, `function rowDepth\(el\)`, true) + trackerFn(t, `function insParRow\(a, o\)`, false) +
 		trackerFn(t, `function insPar\(el\)`, false) + trackerFn(t, `function insHide\(\)`, false)
 	runTrackerCases(t, "insert parent outline", trackerCheckJS+`
+// Closed-surface activity leases (tracker-mount.js) are not under test here.
+function trackerActivity() {}
 var HV = null, HP = null;
 `+src+`
 function row(id, d, cls) {

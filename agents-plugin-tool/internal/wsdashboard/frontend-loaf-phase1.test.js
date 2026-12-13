@@ -49,7 +49,7 @@ test("recorded-size swap parses board once and seeds an immutable incoming snaps
     get innerHTML() { serialized++; return "<section>live modified</section>"; },
     replaceChildren(f) {this.children=f.childNodes;}};
   const tasks = [];
-  const c = {swapGen: 1, sessionCurrent: () => () => true, setTimeout: f => tasks.push(f), wsLayoutFlush() {}, swapStepBegin: () => null, region:()=>board, root:{setAttribute(){},removeAttribute(){}}, SWAP_ROOT:[], doc:{title:""},
+  const c = {swapGen: 1, sessionCurrent: () => () => true, setTimeout: f => tasks.push(f), wsLayoutFlush() {}, swapStepBegin: () => null, region:()=>board, wsLayoutInstance:{holdFrames:()=>()=>{}}, root:{setAttribute(){},removeAttribute(){}}, SWAP_ROOT:[], doc:{title:""},
     swapStep:(_op,f)=>f(), frag(html) {parses++; return {childNodes:[topic("one")], cloneNode(){return {childNodes:this.childNodes.map(n=>n.cloneNode())};}};},
     q:()=>[], $:()=>null, streamInputSeedFragment(){}, bindSession(_boot,input) {c.boardSeed(input); canonical=c.boardRendered;},
     bootSession(){board.children[0].changed=true;}, sessionRun(){}, sessionBootHooks:[],

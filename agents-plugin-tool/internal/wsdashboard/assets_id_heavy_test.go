@@ -49,6 +49,12 @@ func TestAssetIDFollowsAssetContent(t *testing.T) {
 	names = append(names, usageScriptFiles...)
 	names = append(names, "dashboard.tmpl", "rail.js", "shell.js", "memo.js", "memo.css", "usage.css")
 	for _, name := range names {
+		// Compiled modules bypass the injected reader (readWithWordNavFor serves
+		// them from the generated module set); the live-tree test below edits
+		// them where the dev source root actually reads them.
+		if generatedModuleName.MatchString(name) {
+			continue
+		}
 		if build(name) == base {
 			t.Errorf("an edit to %s keeps the identity", name)
 		}
@@ -64,7 +70,7 @@ func TestDevAssetsIDFollowsEverySourceFragment(t *testing.T) {
 	var paths []string
 	for _, files := range [][]string{dashboardScriptFiles, dashboardStyleFiles, trackerStyleFiles} {
 		for _, name := range files {
-			paths = append(paths, dash(name))
+			paths = append(paths, devFragmentPath(dash, wb, name))
 		}
 	}
 	whiteboard, err := filepath.Glob(wb("page*.css"))
@@ -95,6 +101,19 @@ func TestDevAssetsIDFollowsEverySourceFragment(t *testing.T) {
 			}
 		})
 	}
+}
+
+// devFragmentPath maps a logical dashboard fragment name to the dev-tree file
+// a live build reads: wb/* fragments come from the whiteboard assets, and
+// compiled modules from the generated module directory (pages.go).
+func devFragmentPath(dash, wb func(string) string, name string) string {
+	if rest, ok := strings.CutPrefix(name, "wb/"); ok {
+		return wb(rest)
+	}
+	if generatedModuleName.MatchString(name) {
+		return dash(generatedAssetDir + "/" + name)
+	}
+	return dash(name)
 }
 
 // A whiteboard fragment is shared by the inline page and the external frame

@@ -90,6 +90,15 @@ function makeEl(tag, opts = {}) {
       const i = el.parentNode.childNodes.indexOf(el);
       return i >= 0 ? el.parentNode.childNodes[i + 1] || null : null;
     },
+    // The board body cache stores collapsed bodies as HTML (c35767713a).
+    get outerHTML() {
+      const tag = el.tagName.toLowerCase();
+      const esc = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+      let a = cls.size ? ` class="${esc(el.className)}"` : '';
+      for (const [name, value] of attrs.entries()) if (name !== 'class') a += ` ${name}="${esc(value)}"`;
+      const body = el.childNodes.length ? el.childNodes.map(c => c.outerHTML || '').join('') : String(el.textContent || '');
+      return `<${tag}${a}>${body}</${tag}>`;
+    },
     get attributes() {
       const out = [];
       for (const [name, value] of attrs.entries()) out.push({ name, value: String(value) });
@@ -241,7 +250,43 @@ function makeEl(tag, opts = {}) {
       return out;
     },
   };
+  if (el.tagName === 'TEMPLATE') {
+    // Board hydration parses cached body HTML through template.content.
+    el.content = makeEl('#fragment');
+    Object.defineProperty(el, 'innerHTML', {
+      get() { return el.content.childNodes.map(c => c.outerHTML || '').join(''); },
+      set(html) {
+        el.content = makeEl('#fragment');
+        parseHarnessHTML(String(html || '')).forEach(n => el.content.appendChild(n));
+      },
+    });
+  }
   return el;
+}
+
+// Minimal nested parser for the outerHTML produced above (tags, quoted
+// attributes, text); enough for collapse/hydrate round trips.
+function parseHarnessHTML(html) {
+  const root = makeEl('#fragment'), stack = [root];
+  const re = /<\/([a-zA-Z0-9-]+)\s*>|<([a-zA-Z0-9-]+)((?:\s+[^\s=>"/]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g;
+  const unesc = v => v.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
+  let m;
+  while ((m = re.exec(html))) {
+    const top = stack[stack.length - 1];
+    if (m[1]) { if (stack.length > 1) stack.pop(); continue; }
+    if (m[5] !== undefined) { if (top.childNodes.length === 0) top.textContent += unesc(m[5]); continue; }
+    const attrs = {}, ar = /([^\s=>"/]+)(?:="([^"]*)")?/g;
+    let a, cls = [];
+    while ((a = ar.exec(m[3] || ''))) {
+      if (a[1] === 'class') cls = unesc(a[2] || '').split(/\s+/).filter(Boolean);
+      else attrs[a[1]] = unesc(a[2] || '');
+    }
+    const n = makeEl(m[2], { attrs, cls });
+    if ('inert' in attrs) n.inert = true;
+    top.appendChild(n);
+    if (!m[4] && !/^(input|br|img|hr|meta|link)$/i.test(m[2])) stack.push(n);
+  }
+  return root.childNodes.slice();
 }
 
 function makeTopic(name, opts = {}) {

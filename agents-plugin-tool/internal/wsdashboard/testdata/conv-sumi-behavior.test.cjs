@@ -11,7 +11,7 @@ function inspector() {
   const [head] = parse('<div class="au-do-head" data-do-group="r1:do-7"></div>');
   const events = [ ['do-7-1',1], ['do-7-2',3], ['do-7-3',3], ['do-7-1',9] ].map(([id,s],i) => ({id:'e'+i, call_id:id,kind:'tool_call',at:`2026-12-12T00:00:0${s}Z`, title:id}));
   const calls = [], win = {reqToken:0,el:{focus(){}}};
-  const sandbox = { q:(sel,box)=>box.querySelectorAll(sel), $:()=>convo, auHydratedSessions:{s:{events}}, auSessionRid:()=> 's', auEnsureWindow:()=>win, auOpenCall:(id)=>calls.push(id),auSyncSelectedMarks(){},auRenderWindowBody(){}};
+  const sandbox = { q:(sel,box)=>box.querySelectorAll(sel), $:()=>convo, auHydratedSessions:{s:{events}}, auSessionRid:()=> 's', auEnsureWindow:()=>win, auOpenCall:(id)=>calls.push(id),auSyncSelectedMarks(){},auRenderWindowBody(){},auCloseConvPop(){}};
   vm.runInNewContext(asset('audit-plan'),sandbox);
   const src=asset('audit');
   vm.runInNewContext(src.slice(src.indexOf('  function auDoGroupSelection('),src.indexOf('  function auOpenEvent(')),sandbox);

@@ -562,7 +562,7 @@ btn.click();
 return {view, doc, win, search, searchWrap, filters, sectionsNav, content, messages, timers, typeSearch, dispatchKey, clickSection};
 }
 test("pages.go registers dashboard-settings-search.js before dashboard-settings.js and dashboard-settings-search.css after dashboard-settings.css", () => {
-const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
+const pages = require("./testdata/pages-source.cjs").pagesSource();
 const searchJS = pages.indexOf('get("dashboard-settings-search.js")');
 const mainJS = pages.indexOf('get("dashboard-settings.js")');
 assert.ok(searchJS > 0 && searchJS < mainJS, "search JS must load before dashboard-settings.js");

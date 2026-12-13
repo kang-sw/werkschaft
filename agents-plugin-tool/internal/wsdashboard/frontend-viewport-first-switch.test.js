@@ -251,6 +251,7 @@ function reconcileCtx(hidden) {
     anchorCards: () => list, anchorCache: null, anchorCurrent: () => list[6],
     virtualFindTopic: k => list[k], virtualIsItemExempt: () => false, virtualDescribeNode: () => ({}),
     virtualHydrate: sec => { hydrated.push(sec.i); return true; }, virtualPrune: () => 0,
+    virtualInvalidateCounts() {},
     boardRevealHidden: () => hidden,
   };
   vm.createContext(ctx);

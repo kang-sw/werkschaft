@@ -175,7 +175,7 @@ function card(a, now) {
     rpBtn: cls => new Node('button', cls), gIcon: () => new Node('svg', 'i'),
     WsRail: { approvalText: v => v ? JSON.stringify(v) : '' }, apMetadata() {}, toolLabel: n => n,
     railPost: (route, b, done) => posts.push({ route, body: plain(b), done }),
-    leadErr: (st, s) => s || 'HTTP ' + st, leadFetch() { calls.fetch++; }, notifAsk() {}, pinned: () => false,
+    leadErr: (st, s) => s || 'HTTP ' + st, leadFetch() { calls.fetch++; }, leadEpoch: 0, notifAsk() {}, pinned: () => false,
     apAnswered() { calls.answered++; }, leadDraw() {}, lead: { st: null }, rid: 'root',
     setInterval: f => { timers.push({ f, live: true }); return timers.length; },
     clearInterval: id => { if (timers[id - 1]) timers[id - 1].live = false; },

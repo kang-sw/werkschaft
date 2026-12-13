@@ -24,6 +24,7 @@ function mergeEntries(existing, next, changed) {
   return [];
 }
 function mermaid() {} function math() {} function sweepOutImgs() {}
+function evictEntries() { return false; } function hydrateRestoreBundles() {}
 function firstEntryEl() { return null; }
 function emitAuditEvent() {}
 `+src+`

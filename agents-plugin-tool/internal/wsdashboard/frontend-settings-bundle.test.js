@@ -9,7 +9,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const assets = path.join(__dirname, "assets");
-const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
+const pages = require("./testdata/pages-source.cjs").pagesSource();
 
 function bundleFiles(field, ext) {
   const line = pages.split("\n").find((l) => l.includes(field + ":"));

@@ -966,7 +966,9 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
   const section = { getAttribute: () => 'th', hasAttribute: () => false };
   const el = { getAttribute: () => 'rev', setAttribute: count('attribute') };
   const ctx = vm.createContext({
-    window: { wbForm: count('form') }, doc: { addEventListener: (name, fn) => { listeners[name] = fn; } },
+    window: { wbForm: count('form'), wbBindBoard: count('bind') }, doc: { addEventListener: (name, fn) => { listeners[name] = fn; } },
+    // Mirrors dashboard-board-virtual.js vpBindSec (bundled ahead of board-json).
+    vpBindSec: s => { if (ctx.window.wbBindBoard) ctx.window.wbBindBoard(s); else if (ctx.window.wbForm) ctx.window.wbForm(); },
     onSessionReset: fn => { listeners.reset = fn; },
     pageHidden: () => false, queueRegionApply: count('queue'),
     boardPending: {}, boardRendered: null, boardLatest: null,
@@ -1011,6 +1013,7 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
   ctx.boardJsonCtrl.patchTopic = () => ({ status: 'patched', mutations: 1, inserted: [] });
   ctx.boardJsonPrepare('rev', input)();
   assert.equal(calls.form, 1, 'real mutations still reconcile forms');
+  assert.equal(calls.bind, 1, 'real mutations bind the patched section');
   assert.equal(Object.keys(ctx.boardPending).length, 0);
   ctx.boardJsonModule = null;
   listeners.reset();

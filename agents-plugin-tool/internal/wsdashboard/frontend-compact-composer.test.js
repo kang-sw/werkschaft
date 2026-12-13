@@ -515,7 +515,7 @@ test("compact frame: the tracker drawer never mounts and the jump pills cost no 
   assert.doesNotMatch(read("dashboard-drawer.js"), /var drawer\s*=/, "retired search drawer never mounts in any frame");
   assert.match(read("dashboard-tracker-palette.js"), /function tkSearch\(\) \{\s*sessionAuxiliaryReady\("tracker", tkReload, true\);\s*if \(!tkApi && !tkBusy\) tkReload\(\);\s*shCommandRoute/);
   assert.match(css, /:root\[data-compact="1"\] \.tk,\s*:root\[data-compact="1"\] \.tk \.tk-handles\s*\{\s*display:\s*none !important/);
-  assert.match(css, /\.conv-row:not\(\.mh\),[^{]*\{\s*grid-template-columns:\s*12px 14px minmax\(0, 1fr\) auto/, "trace rows use the four-cell template");
+  assert.match(css, /\.conv-row:not\(\.mh\):not\(\.aph\),[^{]*\{\s*grid-template-columns:\s*var\(--conv-row-icon, 14px\) minmax\(0, 1fr\) auto/, "trace rows use the shared three-cell rail template");
   assert.match(css, /\.msg\.user > \.d-acts\s*\{\s*right:\s*4px/);
   assert.match(css, /#convo-bottom-btn\s*\{[^}]*margin:\s*-30px 10px 0 0/);
   assert.match(css, /\.d-convo-steer-all\s*\{[^}]*margin:\s*-28px 0 0 10px/);
@@ -710,7 +710,7 @@ test("tracker builds the shared composer and messenger retains popup resizing", 
 });
 
 test("the assembled pages carry the shared module for the dashboard and the companion", () => {
-  const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
+  const pages = require("./testdata/pages-source.cjs").pagesSource();
   assert.match(pages, /"dashboard-compact-composer\.js"/);
   assert.match(pages, /"dashboard-compact-composer\.css"/);
   assert.match(pages, /"dashboard-companion-messenger-resize\.js"/);

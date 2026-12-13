@@ -27,6 +27,10 @@ function drawerWait() {} function agSwapped() {} function outboxSync() {}
 var ConvoScroll={captureAnchor:()=>({}),restoreAnchor(){}};
 function entriesBox() { return null; } function histReset() {} function firstEntryEl() { return null; }
 function emitAuditEvent() {} function mermaid() {} function math() {}
+// Conversation residency/restore helpers live outside the sliced stream client.
+function hydrateRestoreBundles() {} function convoResidencyClear() {} function evictEntries() { return false; } function syncPairedToolRows() {} function queueConvoResidency() {}
+function convoEntrySpacer(node) { return !!(node.hasAttribute && node.hasAttribute("data-convo-spacer")); }
+var convoEntryHTML = null;
 function boardRead(fn) { return fn(); } function readAnswers() {} function frameHeights() {} function captureBoardHistory() {}
 function anchorCards() {} function boardKeep() { return null; } function boardStageInput(i) { return i; }
 function morphBoard(el, input) { el.replaceChildren(...boardNodes(input)); return Array.from(el.children); }

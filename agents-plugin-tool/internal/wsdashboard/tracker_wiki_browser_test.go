@@ -290,6 +290,8 @@ function wkCrumb(p) { return '<nav>' + esc(p) + '</nav>'; }
 function wkSha(c) { return String(c || '').slice(0, 7); }
 function wkIc(id) { return '<svg>' + id + '</svg>'; }
 function wkMoreMenu() { return ''; }
+// Closed-surface activity leases (tracker-mount.js) are not under test here.
+function trackerActivity() {}
 function refLinksHtml(h) { refs.push(h); return h; }
 function getComputedStyle() { return { overflowX: 'visible', overflowY: 'visible' }; }
 window.getComputedStyle = getComputedStyle;

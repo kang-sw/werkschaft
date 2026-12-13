@@ -193,6 +193,20 @@ function makeHarness(extraOpts) {
       if (i >= 0) { this.childNodes.splice(i, 1); child.parentNode = null; }
       return child;
     }
+    insertBefore(child, ref) {
+      if (ref == null) return this.appendChild(child);
+      if (child.nodeType === 11) {
+        const items = child.childNodes.slice();
+        for (const item of items) this.insertBefore(item, ref);
+        return child;
+      }
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const i = this.childNodes.indexOf(ref);
+      if (i < 0) throw new Error("insertBefore: reference is not a child");
+      child.parentNode = this;
+      this.childNodes.splice(i, 0, child);
+      return child;
+    }
     insertAdjacentElement(pos, el) {
       if (pos === "afterend" && this.parentNode) {
         const i = this.parentNode.childNodes.indexOf(this);
