@@ -238,7 +238,8 @@ func lowerPrepared(name, source string) (string, *sourcemap.Consumer, error) {
 		Sourcemap:      api.SourceMapExternal,
 		SourcesContent: api.SourcesContentInclude,
 		Sourcefile:     filepath.ToSlash(name),
-		Target:         api.ES2015,
+		Target:         api.ES2020,
+		Supported:      map[string]bool{"dynamic-import": false},
 		Format:         api.FormatCommonJS,
 		LogLevel:       api.LogLevelSilent,
 	})

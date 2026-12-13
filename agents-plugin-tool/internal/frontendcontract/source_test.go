@@ -93,6 +93,29 @@ func TestParseWholeUnitFallbackHandlesSplitDynamicImport(t *testing.T) {
 	}
 }
 
+func TestAnalyzeAsyncReadPhaseWithStaticAndDynamicImports(t *testing.T) {
+	main, err := fc.Parse(fc.Unit{Name: "main.ts", Parts: []fc.Part{{
+		File: "frontend/src/main.ts",
+		Body: "import { mutate } from './helper.ts';\nwsReadPhase(async () => { await import('./lazy.ts'); mutate(); });",
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper, err := fc.Parse(fc.Unit{Name: "helper.ts", Parts: []fc.Part{{
+		File: "frontend/src/helper.ts",
+		Body: "export function mutate() { el.dataset.x = 'y'; }",
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, violation := range fc.AnalyzeAll([]*fc.Parsed{main, helper}) {
+		if violation.Rule == "read-phase-write" && violation.File == "frontend/src/helper.ts" {
+			return
+		}
+	}
+	t.Fatal("async read-phase callback did not trace the statically imported mutation")
+}
+
 func TestSourcesUsesExactManifestPaths(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
