@@ -31,9 +31,7 @@
         finally { resizePreparing = false; }
         repositionPhased();
       }
-      if (typeof global.wsWritePhase === "function") global.wsWritePhase(messengerResizePrepare);
-      else if (global.requestAnimationFrame) global.requestAnimationFrame(messengerResizePrepare);
-      else messengerResizePrepare();
+      global.wsWritePhase(messengerResizePrepare);
     }
 
     // One transient Settings session; no persisted state or polling.

@@ -276,12 +276,9 @@
         if (!current()) return;
         const rect = readPopupPlacement();
         const write = () => { if (current()) { popupPlacement = null; applyPopupPlacement(rect); } };
-        if (typeof global.wsWritePhase === "function") global.wsWritePhase(write);
-        else write();
+        global.wsWritePhase(write);
       };
-      if (typeof global.wsReadPhase === "function") global.wsReadPhase(read);
-      else if (global.requestAnimationFrame) global.requestAnimationFrame(read);
-      else read();
+      global.wsReadPhase(read);
     }
 
     function isBrainActive() {

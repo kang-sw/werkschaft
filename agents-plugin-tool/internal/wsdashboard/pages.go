@@ -42,7 +42,7 @@ var dashboardScriptFiles = []string{
 	"dashboard.js",
 	"dashboard-convo-glue.js",
 	"dashboard-session-scope.js",
-	"dashboard-layout-phase.js",
+	"wb/layout-phase.js",
 	"dashboard-ticks.js",
 	"dashboard-time-format.js",
 	"dashboard-convo-scroll.js",
@@ -191,6 +191,7 @@ var dashboardScriptFiles = []string{
 }
 
 var companionScriptFiles = []string{
+	"wb/layout-phase.js",
 	"dashboard-companion-builtins.js",
 	"dashboard-companion-scenes.js",
 	"dashboard-companion-packs.js",
@@ -662,7 +663,12 @@ func loadDashboardAssetsFor(snap *wsdevassets.Snapshot) (*dashboardAssets, error
 			if dashboardBuildHook != nil {
 				dashboardBuildHook(snap)
 			}
-			return buildDashboardAssets(snap, func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) })
+			return buildDashboardAssets(snap, func(name string) ([]byte, error) {
+				if name == "wb/layout-phase.js" {
+					return wswhiteboard.LayoutPhaseScriptFor(snap)
+				}
+				return root.ReadFile(devAssetDir + "/" + name)
+			})
 		}, func(err error) {
 			snap.RecordError(err)
 			recordLiveBuildError(snap, snap.BuildError())
@@ -675,6 +681,9 @@ func loadDashboardAssetsFor(snap *wsdevassets.Snapshot) (*dashboardAssets, error
 }
 
 func embeddedDashboardAsset(name string) ([]byte, error) {
+	if name == "wb/layout-phase.js" {
+		return wswhiteboard.LayoutPhaseScriptFor(wsdevassets.Embedded())
+	}
 	// Logical dashboard sources include this generated fragment as well as
 	// static files. Direct source readers must use the same embedded bytes.
 	if name == "lock-pool-classic.mjs" {

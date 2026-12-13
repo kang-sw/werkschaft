@@ -14,7 +14,7 @@ const composerCssSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-composer.
 
 const scopeSrc = readAssetSource('wsdashboard', 'dashboard-session-scope.js');
 const streamSrc = readAssetSource('wsdashboard', 'dashboard-stream-input.js');
-const layoutSrc = readAssetSource('wsdashboard', 'dashboard-layout-phase.js');
+const layoutSrc = readAssetSource('wswhiteboard', 'layout-phase.js');
 const animSrc = readAssetSource('wsdashboard', 'dashboard-animation.js');
 const hudSrc = readAssetSource('wsdashboard', 'dashboard-hud.js');
 const statusSrc = readAssetSource('wsdashboard', 'dashboard-composer-status.js');
@@ -190,6 +190,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   const bind = ctx.bindSession;
   ctx.bindSession = boot => { bind(boot); if (boot._roots !== undefined) setLazyTree(ctx.rid, boot._roots); };
   ctx.window.requestAnimationFrame = ctx.requestAnimationFrame;
+  ctx.window.cancelAnimationFrame = ctx.cancelAnimationFrame;
 
   // Prime session A HUD + state (plus stale lines, inline sizes, & visible tooltip)
   ctx.agSwapped();

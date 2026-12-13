@@ -202,6 +202,12 @@ function makePillHarness(itemSpecs, opts = {}) {
     wsT: k => k
   });
 
+  win.requestAnimationFrame = ctx.requestAnimationFrame;
+  win.cancelAnimationFrame = ctx.cancelAnimationFrame;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../assets/layout-phase.js"), "utf8"), ctx);
+  if (opts.wsReadPhase) win.wsReadPhase = opts.wsReadPhase;
+  if (opts.wsWritePhase) win.wsWritePhase = opts.wsWritePhase;
+
   function run() {
     vm.runInContext(pillSource, ctx);
     flush();
@@ -833,6 +839,9 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
   win.BoardPopupComposer = { shared: () => ({ isOpen: () => false, currentTarget: () => null }) };
   vm.runInContext(overviewSource, ctx);
   vm.runInContext('(function(){\n' + formSource + '\n})();', ctx);
+  win.requestAnimationFrame = ctx.requestAnimationFrame;
+  win.cancelAnimationFrame = ctx.cancelAnimationFrame;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../assets/layout-phase.js"), "utf8"), ctx);
   vm.runInContext(pillSource, ctx);
   flush();
 
@@ -1227,7 +1236,7 @@ function makeBulkHarness(opts = {}) {
     NodeEl, doc, board, bgal, win, fetches, makePolicy, makeCheck, makeAck, makeTopic,
     resetReads() { layoutReads = 0; },
     reads() { return layoutReads; },
-    boot() { vm.runInContext(pillSource, ctx); return win.wbPill; }
+    boot() { vm.runInContext(fs.readFileSync(path.join(__dirname, "../assets/layout-phase.js"), "utf8"), ctx); vm.runInContext(pillSource, ctx); win.wsLayoutScheduler.flush(); return win.wbPill; }
   };
 }
 

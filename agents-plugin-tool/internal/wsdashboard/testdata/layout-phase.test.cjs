@@ -1,4 +1,4 @@
-// dashboard-layout-phase.js: reads queued for a frame all run before any
+// ../../wswhiteboard/assets/layout-phase.js: reads queued for a frame all run before any
 // write queued for it, in one frame; a write that queues a read gets it in
 // a future frame; a failing step never stops the rest; an explicit flush
 // applies one read/write batch without forcing a second layout.
@@ -8,18 +8,20 @@ const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-layout-phase.js'), 'utf8');
+const src = fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/layout-phase.js'), 'utf8');
 
-function load() {
+function load(extra = {}) {
   const frames = [], thrown = [], resets = [];
   const window = {
+    performance: { now: () => 0 },
     requestAnimationFrame(fn) { frames.push(fn); return frames.length; },
     cancelAnimationFrame(id) { frames[id - 1] = null; }
   };
+  Object.assign(window, extra);
   const ctx = vm.createContext({ window, requestAnimationFrame: window.requestAnimationFrame, cancelAnimationFrame: window.cancelAnimationFrame, setTimeout: fn => { try { fn(); } catch (e) { thrown.push(e); } }, onSessionReset: fn => resets.push(fn) });
   vm.runInContext(src + '\nthis.api = { wsReadPhase, wsWritePhase, wsLayoutFlush };', ctx);
   const tick = () => { const live = frames.splice(0).filter(Boolean); live.forEach(fn => fn()); return live.length; };
-  return { api: ctx.api, frames, tick, thrown, window, reset: () => resets.forEach(fn => fn()) };
+  return { ctx, api: ctx.api, frames, tick, thrown, window, reset: () => resets.forEach(fn => fn()) };
 }
 
 test('a session reset drops the bundle\'s queued steps and keeps the outer scripts\'', () => {
@@ -139,4 +141,107 @@ test('a reentrant flush cannot read through a final write', () => {
   assert.deepEqual(log, ['write']);
   tick();
   assert.deepEqual(log, ['write', 'read-later']);
+});
+
+test('owner/key coalescing preserves order and replacement ticket independence', () => {
+  const {window, tick} = load(), s = window.wsLayoutScheduler, log = [];
+  const job = {owner:'a', key:'x', gen:2};
+  const old = s.readPhase(() => log.push('old'), job);
+  s.readPhase(() => log.push('other'), {owner:'b',key:'x'});
+  s.readPhase(() => log.push('new'), job);
+  old.cancel();
+  assert.equal(s.readPhase(() => log.push('stale'), {...job,gen:1}).queued, false);
+  s.writePhase(() => log.push('write'), job);
+  tick();
+  assert.deepEqual(log, ['new','other','write']);
+});
+
+test('ticket and owner cancellation include the currently draining batch', () => {
+  const {window,tick} = load(), s = window.wsLayoutScheduler, log = [];
+  s.readPhase(() => s.cancelOwner('a'));
+  s.readPhase(() => log.push('cancelled batch'), {owner:'a',key:'x',gen:4});
+  s.writePhase(() => log.push('cancelled write'), {owner:'a',key:'x',gen:4});
+  const ticket = s.readPhase(() => log.push('ticket'));
+  ticket.cancel(); ticket.cancel();
+  tick();
+  assert.deepEqual(log, []);
+  assert.equal(s.readPhase(() => {}, {owner:'a',key:'x',gen:4}).queued, false);
+  assert.equal(s.readPhase(() => log.push('new'), {owner:'a',key:'x',gen:5}).queued, true);
+  tick(); assert.deepEqual(log,['new']);
+});
+
+test('read count cap yields while computed writes still apply', () => {
+  const {window,tick} = load({performance:{now:()=>0}}), s = window.wsLayoutScheduler;
+  let reads=0, writes=0;
+  for (let i=0;i<600;i++) s.readPhase(() => { reads++; s.writePhase(()=>writes++); });
+  tick(); assert.equal(reads,512); assert.equal(writes,512);
+  tick(); assert.equal(reads,600); assert.equal(writes,600);
+});
+
+test('read time budget yields with a fake clock', () => {
+  let clock=0;
+  const {window,tick} = load({performance:{now:()=>clock}}), s=window.wsLayoutScheduler, log=[];
+  s.readPhase(()=>{clock+=8;log.push('first');s.writePhase(()=>log.push('write'));});
+  s.readPhase(()=>log.push('second'));
+  tick(); assert.deepEqual(log,['first','write']);
+  tick(); assert.deepEqual(log,['first','write','second']);
+});
+
+test('double installation reuses singleton and does not lose pending work', () => {
+  const {ctx,window,tick} = load(), s=window.wsLayoutScheduler, log=[];
+  s.readPhase(()=>log.push(s.phase()));
+  vm.runInContext(src,ctx);
+  assert.equal(window.wsLayoutScheduler,s);
+  s.writePhase(()=>{log.push(s.phase());s.readPhase(()=>log.push('later'));s.flush();});
+  tick(); assert.deepEqual(log,['read','write']);
+  assert.equal(s.phase(),'');tick(); assert.deepEqual(log,['read','write','later']);
+});
+
+for (const mode of ['record','throw']) test('phase assertions: '+mode, () => {
+  let records=[], patches=0;
+  class Element {
+    getBoundingClientRect(){return {};}
+    get scrollTop(){return 0;}
+    set scrollTop(v){}
+    get innerText(){return '';}
+  }
+  class MutationObserver {
+    constructor(){patches++;} observe(){}
+    takeRecords(){const r=records;records=[];return r;}
+  }
+  const errors=[];
+  const {window,tick,thrown}=load({wsLayoutPhaseAssert:mode,Element,MutationObserver,document:{},console:{error:(...args)=>errors.push(args)}});
+  const s=window.wsLayoutScheduler, log=[];
+  s.readPhase(()=>{records.push({type:'attributes'},{type:'characterData'},{type:'childList'});}, {owner:'test',key:'mutator'});
+  s.writePhase(()=>{const e=new Element();e.getBoundingClientRect();void e.scrollTop;void e.innerText;});
+  s.writePhase(()=>log.push('survived'));
+  tick();
+  assert.equal(patches,1);assert.equal(s.violations.length,6);assert.equal(errors.length,6);
+  assert.match(s.violations[0].detail,/test\/mutator/);
+  assert.equal(thrown.length,mode==='throw'?6:0);assert.deepEqual(log,['survived']);
+});
+
+test('assertions off installs no observer and patches no prototypes', () => {
+  class Element {getBoundingClientRect(){return {};}}
+  const original=Element.prototype.getBoundingClientRect;
+  const {window}=load({Element,MutationObserver:class {constructor(){throw Error('must not install');}},document:{}});
+  assert.equal(Element.prototype.getBoundingClientRect,original);
+  assert.equal(window.wsLayoutScheduler.violations.length,0);
+});
+
+test('coalescing a pending reader during the batch preserves its position', () => {
+  const {window,tick} = load(), s=window.wsLayoutScheduler, log=[];
+  const job={owner:'a',key:'x'};
+  s.readPhase(()=>s.readPhase(()=>log.push('replacement'),job));
+  s.readPhase(()=>log.push('old'),job);
+  s.readPhase(()=>log.push('peer'));
+  tick();assert.deepEqual(log,['replacement','peer']);
+});
+
+test('a dashboard arriving after standalone install retains timed phase spans', () => {
+  const {ctx,window}=load(), spans=[];
+  ctx.spans=spans;
+  vm.runInContext('(function(){ var WsJank={begin:function(group,op){spans.push(op);return op;},end:function(){}};' + src + ';wsLayoutFlush(true);})();',ctx);
+  assert.deepEqual(spans,['geometryReads','applyWrites']);
+  assert.equal(window.wsLayoutScheduler.phase(),'');
 });

@@ -65,7 +65,7 @@ func TestPillSegments(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	data, err := assetFS.ReadFile("assets/pill.js")
+	data, err := pillWithScheduler()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestPillPendingCountIgnoresObserverDelivery(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	data, err := assetFS.ReadFile("assets/pill.js")
+	data, err := pillWithScheduler()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestPillReadsFarItemsByTheirTopic(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	data, err := assetFS.ReadFile("assets/pill.js")
+	data, err := pillWithScheduler()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,4 +195,17 @@ process.stdout.write(bad.join("\n"));`
 	if s := strings.TrimSpace(string(out)); s != "" {
 		t.Errorf("pill topic cases failed:\n%s", s)
 	}
+}
+
+// Keep the VM page's global methods aligned with the real document installer.
+func pillWithScheduler() ([]byte, error) {
+	pill, err := assetFS.ReadFile("assets/pill.js")
+	if err != nil {
+		return nil, err
+	}
+	phase, err := assetFS.ReadFile("assets/layout-phase.js")
+	if err != nil {
+		return nil, err
+	}
+	return []byte("window.requestAnimationFrame = requestAnimationFrame; window.cancelAnimationFrame = cancelAnimationFrame;\n" + string(phase) + "\n" + string(pill) + "\nwindow.wsLayoutScheduler.flush();\n"), nil
 }

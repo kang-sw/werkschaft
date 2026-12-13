@@ -171,7 +171,7 @@
       !panelRows.some(function (r) { return r.sum === panelStuck; });
     if (keepStuck) next = panelStuck;
     else panelHeadH = row ? row.compact : 0;
-    (window.wsWritePhase || function (f) { f(); })(function () {
+    window.wsWritePhase(function () {
       if (stopped) return;
       if (publishOffsets) panelRows.forEach(function (r) {
         put(r.sum, '--wb-rail-top', inset + 'px');
@@ -213,7 +213,7 @@
       draw(state);
     }
     // Probes run after this round's other readers, before sticky writes publish.
-    if (pass && pass.pending.length && window.wsReadPhase) window.wsReadPhase(finish);
+    if (pass && pass.pending.length) window.wsReadPhase(finish);
     else finish();
   }
   function readTopics() {
@@ -303,7 +303,7 @@
     drawState = s;
     if (drawQueued) return;
     drawQueued = true;
-    (window.wsWritePhase || function (f) { f(); })(function () {
+    window.wsWritePhase(function () {
       drawQueued = false;
       if (!stopped) publish(drawState);
     });
@@ -362,8 +362,7 @@
 
   function kick() {
     if (stopped || raf) return;
-    if (window.wsReadPhase) { raf = -1; window.wsReadPhase(run); }
-    else raf = requestAnimationFrame(run);
+    raf = -1; window.wsReadPhase(run);
   }
   // A size change inside the board (a topic swapped, a body or settled list
   // opened, closed topics fetched in) can change the topic list and every
@@ -470,5 +469,5 @@
     stuck = null;
   };
   }
-  if (window.wsReadPhase) window.wsReadPhase(setup); else setup();
+  window.wsReadPhase(setup);
 })();

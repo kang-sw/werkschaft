@@ -32,7 +32,7 @@ var rect = E.prototype.getBoundingClientRect, attr = E.prototype.setAttribute;
 E.prototype.getBoundingClientRect = function () { audit.push("read:rect"); return rect.call(this); };
 E.prototype.setAttribute = function (key, value) { audit.push("write:attr"); attr.call(this, key, value); };
 Object.defineProperty(E.prototype, "offsetWidth", {get: function () { audit.push("read:width"); return this.hidden ? 0 : 100 + this.textContent.length; }});
-` + source, c);
+` + "window.requestAnimationFrame = requestAnimationFrame; window.cancelAnimationFrame = cancelAnimationFrame;\n" + fs.readFileSync(path.join(__dirname, "../assets/layout-phase.js"), "utf8") + source, c);
 function frame() {
   vm.runInContext('audit = []; frame();', c);
   const events = Array.from(c.audit);

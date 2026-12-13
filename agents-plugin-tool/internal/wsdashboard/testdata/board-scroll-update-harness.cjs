@@ -164,7 +164,7 @@ function createWorld(count = 24, options = {}) {
   c.onSessionBoot = () => {};
   vm.createContext(c);
   function load(file, pkg = 'wsdashboard') { vm.runInContext(source(pkg, file), c, { filename: file }); }
-  load('dashboard-layout-phase.js');
+  load('../../wswhiteboard/assets/layout-phase.js');
   const lpRun = c.lpRun; c.lpRun = (list, op, timed) => { const prev = phase; phase = op; try { return lpRun(list, op, timed); } finally { phase = prev; } };
   for (const file of ['dashboard-stream-input.js', 'dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board.js', 'dashboard-board-staging.js', 'dashboard-board-sheetkeep.js', 'dashboard-frame-cap.js', 'dashboard-frames.js']) load(file);
   load('stream-view.js', 'wswhiteboard');

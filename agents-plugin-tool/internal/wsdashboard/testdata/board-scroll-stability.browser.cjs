@@ -58,7 +58,7 @@ function bootstrap() {
     var resets = []; function onSessionReset(f) { resets.push(f); }
     ${anchorJs}
 
-    ${read(WSD, 'dashboard-layout-phase.js')}
+    ${read(WSD, '../../wswhiteboard/assets/layout-phase.js')}
     ${read(WSW, 'stream-view.js')}
     var foldEpoch = 0;
     var board = region('board');
