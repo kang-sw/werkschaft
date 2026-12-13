@@ -397,7 +397,17 @@
       "registered_at": "2026-12-13T02:34:15Z"
     },
     "261213-feat-compaction-medium-lever-and-transcript-search": {
-      "registered_at": "2026-12-13T11:49:37Z"
+      "registered_at": "2026-12-13T11:49:37Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-13T12:39:48Z",
+        "impl": {
+          "branch": "impl/develop/evade-rely-snub"
+        }
+      }
     },
     "261213-feat-exec-job-lru-and-chunked-gzip-cold-spill": {
       "registered_at": "2026-12-13T02:48:43Z",
