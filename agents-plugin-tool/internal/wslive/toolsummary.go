@@ -319,6 +319,7 @@ func (st *State) rememberCallID(id string) {
 		st.callIDs = make(map[string]struct{})
 	}
 	if len(st.callIDOrder) == callIDCap {
+		delete(st.callUsage, st.callIDOrder[st.callIDNext])
 		delete(st.callIDs, st.callIDOrder[st.callIDNext])
 		st.callIDOrder[st.callIDNext] = id
 		st.callIDNext = (st.callIDNext + 1) % callIDCap
@@ -328,7 +329,10 @@ func (st *State) rememberCallID(id string) {
 	st.callIDs[id] = struct{}{}
 }
 
-// SeedCallIDs remembers retained harness completions once at startup. Synthetic
+// SeedCallIDs restores retained completions and their persisted usage deltas.
+// Entries sharing calls in an incoming batch are summed once, even when a
+// historical entry carries several call IDs. Identity-free usage-only entries
+// cannot be attributed to a request by the existing ring shape. Synthetic
 // ws/do child IDs restart their counters in each process and cannot be seeded.
 func (st *State) SeedCallIDs(records []RingRecord) {
 	for _, r := range records {
@@ -336,9 +340,19 @@ func (st *State) SeedCallIDs(records []RingRecord) {
 			continue
 		}
 		for _, b := range r.Tools.Batches {
+			u := new(TokenUsage)
+			if b.Usage != nil {
+				*u = *b.Usage
+			}
 			for _, c := range b.CallArgs {
 				if !doChildIDPattern.MatchString(c.ID) {
 					st.rememberCallID(c.ID)
+					if c.ID != "" {
+						if st.callUsage == nil {
+							st.callUsage = make(map[string]*TokenUsage)
+						}
+						st.callUsage[c.ID] = u
+					}
 				}
 			}
 		}
@@ -392,6 +406,13 @@ func (st *State) completeCalls(batches, fresh []BatchView, prune bool) {
 		if l == nil {
 			l = &callBatchLedger{keys: make(map[string]bool)}
 			st.callBatches[key] = l
+			seen := make(map[*TokenUsage]bool)
+			for _, c := range b.Calls {
+				if u := st.callUsage[c.ID]; u != nil && !seen[u] {
+					l.usageSent.add(*u)
+					seen[u] = true
+				}
+			}
 		}
 		before := len(ready)
 		for _, c := range b.Calls {
@@ -406,11 +427,6 @@ func (st *State) completeCalls(batches, fresh []BatchView, prune bool) {
 				continue
 			}
 			_, known := st.callIDs[c.ID]
-			// A reset/replay has no batch ledger. A known first completion
-			// baselines current usage to avoid charging retained tokens twice.
-			if len(l.keys) == 0 && known && b.Usage != nil {
-				l.usageSent = *b.Usage
-			}
 			l.keys[ck] = true
 			l.completed++
 			failed := 0
@@ -466,6 +482,19 @@ func (st *State) completeCalls(batches, fresh []BatchView, prune bool) {
 			c.ledger.usageSent.add(*c.batch.Usage)
 		}
 		st.queueTools(c.batch)
+	}
+	// Keep the cumulative baseline with every retained identity. This also
+	// survives a batch leaving the adapter window and later being replayed.
+	if st.callUsage == nil {
+		st.callUsage = make(map[string]*TokenUsage)
+	}
+	for _, b := range batches {
+		u := st.callBatches[batchKey(b)].usageSent
+		for _, c := range b.Calls {
+			if _, known := st.callIDs[c.ID]; known {
+				st.callUsage[c.ID] = &u
+			}
+		}
 	}
 	if prune {
 		for k := range st.callBatches {

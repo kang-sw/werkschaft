@@ -291,6 +291,7 @@ type State struct {
 	// resets and is bounded independently of that window.
 	callBatches map[string]*callBatchLedger
 	callIDs     map[string]struct{}
+	callUsage   map[string]*TokenUsage
 	callIDOrder []string
 	callIDNext  int
 
@@ -450,7 +451,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 	switch ev.Kind {
 	case KindReset:
 		st.summary.resync = st.turnStartedAt > 0
-		*st = State{replyID: st.replyID, adapter: st.adapter, scrub: st.scrub, agents: map[string]*agentState{}, batchesEnded: st.batchesEnded, host: st.host, summary: st.summary, observations: st.observations, observed: st.observed, lastTurnOutput: st.lastTurnOutput, outputRate: st.outputRate, callIDs: st.callIDs, callIDOrder: st.callIDOrder, callIDNext: st.callIDNext, pending: st.pending}
+		*st = State{replyID: st.replyID, adapter: st.adapter, scrub: st.scrub, agents: map[string]*agentState{}, batchesEnded: st.batchesEnded, host: st.host, summary: st.summary, observations: st.observations, observed: st.observed, lastTurnOutput: st.lastTurnOutput, outputRate: st.outputRate, callBatches: st.callBatches, callUsage: st.callUsage, callIDs: st.callIDs, callIDOrder: st.callIDOrder, callIDNext: st.callIDNext, pending: st.pending}
 		st.lead.phase = PhaseIdle
 		res.Changed = true
 	case KindTurnStart:

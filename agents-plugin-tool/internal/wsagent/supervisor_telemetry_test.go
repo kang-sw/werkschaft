@@ -279,9 +279,9 @@ func TestSupervisorPromptLatestMailBeyondTailAndFullArgsPreview(t *testing.T) {
 		rec: Record{TurnStartedAt: time.Now().Add(-time.Hour).UnixMilli()},
 		gap: &wslive.ToolSummary{Calls: 1, Batches: []wslive.ToolBatch{{CallArgs: []wslive.ToolCallArgs{{Name: "read", ArgsPreview: preview}}}}}}
 	prompt := r.supervisorPrompt(context.Background(), snap)
-	timeline, gap, mail := strings.Index(prompt, "## Turn timeline"), strings.Index(prompt, "## Tool calls since"), strings.Index(prompt, "## Latest mail")
+	timeline, gap, mail := strings.Index(prompt, "## Turn timeline"), strings.Index(prompt, "## Running tool calls"), strings.Index(prompt, "## Latest mail")
 	if timeline < 0 || gap <= timeline || mail <= gap || !strings.Contains(prompt, "recv parent: earlier instruction") ||
-		!strings.Contains(prompt, preview+" [ok") || strings.Contains(prompt, "…") || utf8.RuneCountInString(preview) != 200 {
+		!strings.Contains(prompt, preview+" [running") || strings.Contains(prompt, "…") || utf8.RuneCountInString(preview) != 200 {
 		t.Fatal(prompt)
 	}
 }
@@ -413,6 +413,88 @@ func TestSupervisorResidentSnapshotAndPromptZeroFileIO(t *testing.T) {
 					}
 				}
 				t.Logf("100 resident snapshots/prompts: 0 wrapper file operations (loaded=%v)", loaded)
+			}
+		})
+	}
+}
+
+// Exercise the reducer projection through the production snapshot and prompt,
+// then hand its completed entry to the pinned timeline without ending the turn.
+func TestSupervisorRunningToolsHandOffToCompletedTimeline(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failed=%v", failed), func(t *testing.T) {
+			env := newSupervisorEnv(t, supEnabled, nil)
+			worker, _, start := env.worker(t, extLead, "tool-handoff")
+			c, r := env.h.runner.conv(worker.ID), env.h.runner
+			dir := wslive.RingDir(c.live.dir)
+			release := wslive.PinRing(dir)
+			t.Cleanup(func() { _ = release(); wslive.DropRing(dir) })
+			if _, err := wslive.ReadRing(dir); err != nil {
+				t.Fatal(err)
+			}
+			apply := func(done bool) {
+				t.Helper()
+				call := map[string]any{"id": "supervised-call", "name": "Read", "argsPreview": "handoff.go", "startedAt": start.UnixMilli()}
+				batch := map[string]any{"epoch": "supervisor", "seq": 1, "toolNames": []string{"Read"}, "callCount": 1, "startedAt": start.UnixMilli()}
+				if done {
+					call["endedAt"], call["failed"] = start.Add(time.Second).UnixMilli(), failed
+					batch["endedAt"] = start.Add(time.Second).UnixMilli()
+					if failed {
+						batch["failed"] = 1
+					}
+				} else {
+					batch["running"] = map[string]any{"toolName": "Read", "argsPreview": "handoff.go", "startedAt": start.UnixMilli()}
+				}
+				batch["calls"] = []any{call}
+				raw, err := json.Marshal(batch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var res wslive.Result
+				c.do(func() {
+					c.inputMu.Lock()
+					defer c.inputMu.Unlock()
+					c.mu.Lock()
+					defer c.mu.Unlock()
+					res, err = c.live.st.Apply(wslive.Event{Kind: wslive.KindAgent, Batches: []json.RawMessage{raw}}, start.Add(time.Second).UnixMilli())
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if done {
+					if len(res.Ring) != 1 || res.Ring[0].Kind != wslive.RingTools {
+						t.Fatalf("completion ring=%+v", res.Ring)
+					}
+				} else if len(res.Ring) != 0 {
+					t.Fatalf("running ring=%+v", res.Ring)
+				}
+				if err := wslive.AppendRing(dir, res.Ring); err != nil {
+					t.Fatal(err)
+				}
+			}
+			prompt := func() string {
+				t.Helper()
+				snap, ok := c.superviseSnapshot(start.UnixMilli())
+				if !ok {
+					t.Fatal("active turn snapshot rejected")
+				}
+				return r.supervisorPrompt(context.Background(), snap)
+			}
+			apply(false)
+			running := prompt()
+			if !strings.Contains(running, "## Running tool calls\nRead handoff.go [running]") ||
+				strings.Contains(running, "[ok") || strings.Contains(running, "[failed") || strings.Contains(running, "batch ") {
+				t.Fatalf("in-flight prompt: %s", running)
+			}
+			apply(true)
+			completed := prompt()
+			status := "ok"
+			if failed {
+				status = "failed"
+			}
+			if strings.Contains(completed, "## Running tool calls") || !strings.Contains(completed, "## Turn timeline") ||
+				!strings.Contains(completed, "Read handoff.go ["+status+", batch 1s]") || strings.Count(completed, "Read handoff.go") != 1 {
+				t.Fatalf("completed prompt: %s", completed)
 			}
 		})
 	}

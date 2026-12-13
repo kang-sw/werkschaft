@@ -116,6 +116,10 @@ func setLiveSeams(change func(*liveSeams)) liveSeams {
 type liveHub struct {
 	mu       sync.Mutex
 	sessions map[string]*liveSession
+	// initializing coordinates cold recovery per key without blocking other sessions.
+	initializing map[string]chan struct{}
+	// readRetained is a per-hub recovery seam; nil uses the pinned ring reader.
+	readRetained func(string) ([]wslive.RingRecord, error)
 	// closed is set by close: a session created after it (an intake still
 	// running when its server closed) opens no hosted slot, which nothing
 	// would release.
@@ -213,17 +217,38 @@ type liveSession struct {
 // session is key's live session, created (created true) when the hub has
 // none running in dir.
 func (h *liveHub) session(key, dir, root string, nudge func(), active func() bool, debug func(string, map[string]any)) (ls *liveSession, created bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.sessions == nil {
-		h.sessions = map[string]*liveSession{}
+	for {
+		h.mu.Lock()
+		if ready := h.initializing[key]; ready != nil {
+			h.mu.Unlock()
+			<-ready
+			continue
+		}
+		ls = h.sessions[key]
+		if ls != nil && ls.dir == dir && !ls.isStopped() {
+			h.mu.Unlock()
+			return ls, false
+		}
+		if h.initializing == nil {
+			h.initializing = make(map[string]chan struct{})
+		}
+		h.initializing[key] = make(chan struct{})
+		delete(h.sessions, key)
+		break
 	}
-	ls, ok := h.sessions[key]
-	if ok && ls.dir == dir && !ls.isStopped() {
-		return ls, false
+	host := h.host
+	if h.closed {
+		host = nil
 	}
-	if ok {
+	h.mu.Unlock()
+	if ls != nil {
 		ls.stop()
+	}
+	// Claim ownership (and its ring pin) before recovery. All disk reads and
+	// takeover waits stay outside the shared hub lock.
+	var slot wsdashboard.HostedSlot
+	if host != nil {
+		slot, _ = host.OpenHostedSlot(dir)
 	}
 	state := wslive.NewState(key)
 	records, folded, err := wslive.ReadObservedFold(dir)
@@ -241,9 +266,13 @@ func (h *liveHub) session(key, dir, root string, nudge func(), active func() boo
 			state.SeedOutputRate(prev.Lead.OutputRate)
 		}
 	}
-	if tail, ok := wslive.ReadPinnedRingTail(wslive.RingDir(dir), wslive.RingHistoryCap); ok {
-		state.SeedCallIDs(tail)
-	} else if tail, err := wslive.ReadRingRecords(wslive.RingDir(dir)); err == nil {
+	readRetained := h.readRetained
+	if readRetained == nil {
+		readRetained = wslive.ReadRingRecords
+	}
+	// ReadRingRecords initializes the owned pin once; first append reuses it.
+	// Only this active session's bounded retained ring is recovered.
+	if tail, err := readRetained(wslive.RingDir(dir)); err == nil {
 		state.SeedCallIDs(tail)
 	}
 	ls = &liveSession{
@@ -252,25 +281,36 @@ func (h *liveHub) session(key, dir, root string, nudge func(), active func() boo
 		outputRates: wslive.NewOutputRateLog(dir),
 		observedLog: wslive.NewObservedLog(dir),
 	}
-	if h.host != nil && !h.closed {
-		if slot, ok := h.host.OpenHostedSlot(dir); ok {
-			ls.slot = slot
-			if folder, ok := slot.(wsdashboard.ObservedFoldSlot); ok && folded {
-				folder.FoldsObserved()
-			}
-		}
+	ls.slot = slot
+	if folder, ok := slot.(wsdashboard.ObservedFoldSlot); ok && folded {
+		folder.FoldsObserved()
 	}
 	made := ls
 	ls.onStop = func() { h.drop(key, made) }
+	h.mu.Lock()
+	if h.sessions == nil {
+		h.sessions = make(map[string]*liveSession)
+	}
 	h.sessions[key] = ls
+	close(h.initializing[key])
+	delete(h.initializing, key)
+	h.mu.Unlock()
 	return ls, true
 }
 
 // existing is the session's live state, nil when this process has none.
 func (h *liveHub) existing(key string) *liveSession {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.sessions[key]
+	for {
+		h.mu.Lock()
+		if ready := h.initializing[key]; ready != nil {
+			h.mu.Unlock()
+			<-ready
+			continue
+		}
+		ls := h.sessions[key]
+		h.mu.Unlock()
+		return ls
+	}
 }
 
 // drop removes ls from the hub unless a newer session already replaced it.
@@ -330,6 +370,16 @@ func (ls *liveSession) halt() bool {
 // later reader (a restarted daemon, or the daemon once the copy is gone)
 // starts from the last state, and releases the daemon's copy.
 func (h *liveHub) close() {
+	h.mu.Lock()
+	h.closed = true
+	pending := make([]chan struct{}, 0, len(h.initializing))
+	for _, ready := range h.initializing {
+		pending = append(pending, ready)
+	}
+	h.mu.Unlock()
+	for _, ready := range pending {
+		<-ready
+	}
 	h.mu.Lock()
 	sessions := make([]*liveSession, 0, len(h.sessions))
 	for _, ls := range h.sessions {
