@@ -263,10 +263,11 @@ func (c *conv) summaryPrompt(in externalRotationInput, retainPercent int) string
 }
 
 func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool) {
-	if len(raw) > wscompact.MaxSummaryBytes {
+	normalized, _, usable := normalizePooledSummary(raw)
+	if !usable {
 		return nil, false
 	}
-	draft, _, err := wscompact.ParseLeadSummaryDraft(json.RawMessage(raw))
+	draft, _, err := wscompact.ParseLeadSummaryDraft(normalized)
 	if err != nil || draft == nil {
 		return nil, false
 	}
@@ -288,10 +289,118 @@ func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary
 		}
 	}
 	summary.Paths = filtered
+	// Reserve framing overhead from the single overall summary budget.
+	budget := wscompact.MaxSummaryBytes - 2048
 	for i := range summary.Prose {
-		summary.Prose[i] = wscompact.BoundedText(wscompact.Scrub(summary.Prose[i]), wscompact.ProseFieldBytes)
+		summary.Prose[i] = wscompact.BoundedText(wscompact.EscapeFramingCloseTags(wscompact.Scrub(summary.Prose[i])), budget)
+		budget -= len(summary.Prose[i])
 	}
 	return summary, true
+}
+
+// normalizePooledSummary is deliberately consumer-local: supervisor and other
+// ephemeral callers retain their strict response contracts.
+func normalizePooledSummary(raw string) (json.RawMessage, string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, "empty", false
+	}
+	clean := func(text string) string {
+		return wscompact.BoundedText(wscompact.EscapeFramingCloseTags(wscompact.Scrub(text)), wscompact.MaxSummaryBytes-2048)
+	}
+	fields := map[string]any{}
+	reason := ""
+	candidate := raw
+	if extracted, err := extractJSONReply(raw); err == nil {
+		candidate = extracted
+	}
+	var object map[string]any
+	if json.Unmarshal([]byte(candidate), &object) != nil || object == nil {
+		// Bare JSON punctuation is an interrupted response, not useful prose.
+		if strings.Trim(strings.TrimSpace(raw), `{}[],:"`) == "" {
+			return nil, "unusable", false
+		}
+		fields["residual_details"] = clean(raw)
+		reason = "raw_text"
+	} else {
+		if wrapped, ok := object["summary"].(map[string]any); ok {
+			delete(object, "summary")
+			for key, value := range wrapped {
+				object[key] = value
+			}
+			reason = "extra_keys"
+		}
+		for _, field := range wscompact.ProseFields() {
+			value, present := object[field.Key]
+			if !present {
+				continue
+			}
+			delete(object, field.Key)
+			if value == nil {
+				continue
+			}
+			text, ok := value.(string)
+			if !ok {
+				encoded, _ := json.Marshal(value)
+				text = string(encoded)
+				reason = "extra_keys"
+			}
+			if len(text) > wscompact.MaxSummaryBytes-2048 {
+				reason = "truncated"
+			}
+			fields[field.Key] = clean(text)
+		}
+		if reread, ok := object["reread"]; ok {
+			delete(object, "reread")
+			if items, ok := reread.([]any); ok {
+				valid := []string{}
+				for _, item := range items {
+					if path, ok := item.(string); ok && strings.TrimSpace(path) != "" {
+						valid = append(valid, path)
+					}
+				}
+				if len(valid) > 12 {
+					reason = "truncated"
+				}
+				fields["reread"] = valid
+			} else {
+				object["reread"] = reread
+				reason = "extra_keys"
+			}
+		}
+		if len(object) > 0 {
+			extra, _ := json.Marshal(object)
+			existing, _ := fields["residual_details"].(string)
+			fields["residual_details"] = clean(existing + string(rune(10)) + string(extra))
+			reason = "extra_keys"
+		}
+	}
+	usable := false
+	for _, field := range wscompact.ProseFields() {
+		if text, ok := fields[field.Key].(string); ok && strings.TrimSpace(text) != "" {
+			usable = true
+		}
+	}
+	if !usable {
+		return nil, "unusable", false
+	}
+	encoded, _ := json.Marshal(fields)
+	if len(encoded) > wscompact.MaxSummaryBytes {
+		budget := wscompact.MaxSummaryBytes / 2
+		for _, field := range wscompact.ProseFields() {
+			if text, ok := fields[field.Key].(string); ok {
+				fields[field.Key] = wscompact.BoundedText(text, budget)
+				budget -= len(fields[field.Key].(string))
+			}
+		}
+		encoded, _ = json.Marshal(fields)
+		if len(encoded) > wscompact.MaxSummaryBytes {
+			fields = map[string]any{"residual_details": clean(raw[:min(len(raw), wscompact.MaxSummaryBytes/8)])}
+			encoded, _ = json.Marshal(fields)
+		}
+		reason = "truncated"
+	}
+	return encoded, reason, true
 }
 
 type externalRotationInput struct {
@@ -498,6 +607,10 @@ func classifyPooledSummary(ctx context.Context, raw string, err error, paths []s
 		return nil, false, "turn_failed"
 	}
 	if summary, accepted := parsePooledSummary(raw, paths, prior); accepted {
+		_, reason, _ := normalizePooledSummary(raw)
+		if reason != "" {
+			return summary, true, "pooled_salvaged reason=" + reason
+		}
 		return summary, true, "succeeded"
 	}
 	return nil, false, "rejected_summary"

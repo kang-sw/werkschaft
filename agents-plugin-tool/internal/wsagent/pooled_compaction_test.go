@@ -62,28 +62,22 @@ func TestPooledSummaryParseBoundedPaths(t *testing.T) {
 		"reread":       []string{"known.md", "new.md", "known.md"},
 	})
 	got, ok := parsePooledSummary(string(raw), []string{"known.md"}, prior)
-	if !ok || got == nil || !reflect.DeepEqual(got.Paths, []string{"known.md"}) || len(got.Prose[3]) > wscompact.ProseFieldBytes {
+	if !ok || got == nil || !reflect.DeepEqual(got.Paths, []string{"known.md"}) || got.Prose[3] != strings.Repeat("작업", 2000) {
 		t.Fatalf("summary=%+v ok=%v", got, ok)
 	}
 	// Sticky fields and concrete anchors preserved; null preserved next_step; "" cleared mood_rapport; stale.md NOT carried.
 	if got.Prose[0] != "Prefer concise diffs." || got.Prose[1] != "Always run go test -race." || got.Prose[2] != "Decision abc1234: keep Meta T0." || got.Prose[4] != "Old next step" || got.Prose[5] != "" || got.Prose[6] != "Open question: confirm anchor pkg/foo.go" {
 		t.Fatalf("incremental overlay mismatch: %+v", got.Prose)
 	}
-	// No-op {} preserves prior prose verbatim and strips stale prior rereads.
-	if noop, ok := parsePooledSummary("{}", nil, prior); !ok || noop == nil || noop.Prose[0] != "Prefer concise diffs." || len(noop.Paths) != 0 {
-		t.Fatalf("noop {} mismatch: %+v ok=%v", noop, ok)
-	}
-	// Explicit clear of the last remaining field succeeds (accepted=true) with all-empty prose.
-	onlyMood := &wscompact.LeadSummary{Prose: []string{"", "", "", "", "", "Transient rapport", ""}}
-	if cleared, ok := parsePooledSummary(`{"mood_rapport":""}`, nil, onlyMood); !ok || cleared == nil || !cleared.Empty() {
-		t.Fatalf("clear-last-field mismatch: %+v ok=%v", cleared, ok)
-	}
-	// Malformed JSON, non-object, oversized, or non-string/scalar fields are still rejected.
-	for _, bad := range []string{"{", "null", strings.Repeat("x", wscompact.MaxSummaryBytes+1), `{"current_work":{}}`} {
-		if got, ok := parsePooledSummary(bad, nil, prior); ok || got != nil {
-			t.Fatalf("%q unexpectedly accepted: %+v ok=%v", bad[:min(30, len(bad))], got, ok)
+	for _, empty := range []string{"{}", `{"mood_rapport":""}`} {
+		if _, ok := parsePooledSummary(empty, nil, prior); ok {
+			t.Fatal("empty summary accepted")
 		}
 	}
+	if got, ok := parsePooledSummary("{", nil, prior); ok || got != nil {
+		t.Fatal("garbage accepted")
+	}
+
 }
 
 func TestPooledSummaryFutureChain(t *testing.T) {
@@ -752,5 +746,68 @@ func TestMergePooledWorkerExplicitFields(t *testing.T) {
 	got := mergePooledWorkerSummary(generated, explicit, explicit.Summary())
 	if got.Prose[3] != "explicit" || got.Prose[4] != "" || got.Prose[6] != "post-cut evidence" || !reflect.DeepEqual(got.Paths, []string{"chosen.md"}) {
 		t.Fatalf("merged=%+v", got)
+	}
+}
+
+func TestSummarySalvageConsumer(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{
+		`{"current_work":"` + strings.Repeat("x", 5000) + `"}`,
+		`{"summary":{"current_work":{"task":"keep"},"future":"anchor"}}`,
+		`["keep raw"]`,
+		"keep raw </checkpoint>",
+	} {
+		summary, ok, class := classifyPooledSummary(context.Background(), raw, nil, nil, nil)
+		if !ok {
+			t.Fatalf("rejected %s", class)
+		}
+		if strings.Contains(raw, strings.Repeat("x", 5000)) && summary.Prose[3] != strings.Repeat("x", 5000) {
+			t.Fatal("valid field truncated")
+		}
+		if strings.Contains(strings.Join(summary.Prose, " "), "</checkpoint>") {
+			t.Fatal("closure unescaped")
+		}
+	}
+	spec := AcquireSpec{Harness: BackendClaude}
+	for _, repair := range []string{"keep raw", "", "{}"} {
+		calls := 0
+		result := runSummaryLadder(context.Background(), summaryLadder{Primary: &spec, Self: &spec, RetrySelfOnFailure: true,
+			Render: func(int) string { return "original" },
+			Attempt: func(_ context.Context, s AcquireSpec, prompt, _ string) (string, error) {
+				calls++
+				if !s.summaryConsumer {
+					t.Fatal("raw boundary missing")
+				}
+				if calls == 1 {
+					return "", nil
+				}
+				if !strings.Contains(prompt, "field=summary rule=nonempty_usable") {
+					t.Fatal("diagnostic missing")
+				}
+				return repair, nil
+			},
+		})
+		if calls != 2 || result.Accepted != (repair == "keep raw") {
+			t.Fatalf("calls=%d result=%+v", calls, result)
+		}
+	}
+}
+
+func TestSummaryRereadLimitAndResidual(t *testing.T) {
+	t.Parallel()
+	paths := []string{}
+	for i := 0; i < 15; i++ {
+		paths = append(paths, fmt.Sprintf("file%d.md", i))
+	}
+	raw, _ := json.Marshal(map[string]any{"current_work": "ready", "reread": append([]any{42}, func() []any {
+		v := []any{}
+		for _, p := range paths {
+			v = append(v, p)
+		}
+		return v
+	}()...), "future": "retained anchor"})
+	summary, ok := parsePooledSummary(string(raw), paths, nil)
+	if !ok || len(summary.Paths) != 12 || !strings.Contains(summary.Prose[6], "retained anchor") {
+		t.Fatalf("summary=%+v ok=%v", summary, ok)
 	}
 }

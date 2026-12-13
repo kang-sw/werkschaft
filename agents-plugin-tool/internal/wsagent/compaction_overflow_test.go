@@ -172,7 +172,7 @@ func TestCompactionLadderStopsAtEveryStage(t *testing.T) {
 					case "success":
 						return `{"current_work":"ready"}`, nil
 					case "empty":
-						return "{}", nil
+						return `{"current_work":"ready"}`, nil
 					case "clear":
 						return `{"current_work":""}`, nil
 					case "auth":
@@ -328,7 +328,7 @@ func TestCompactionOverflowDestinationTuple(t *testing.T) {
 			if len(models) == 1 {
 				return "", overflowFixtureError()
 			}
-			return "{}", nil
+			return `{"current_work":"ready"}`, nil
 		},
 	})
 	if !result.Accepted || !reflect.DeepEqual(models, []string{"tier", "destination"}) {
