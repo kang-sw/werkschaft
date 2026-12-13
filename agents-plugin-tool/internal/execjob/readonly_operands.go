@@ -2,6 +2,7 @@ package execjob
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -717,7 +718,7 @@ const gitFlagLetters = "abcdehiklmnpqrstuvwxzBCEFGHIMPRSTWXZ"
 
 var gitLongValue = []string{
 	"max-count", "skip", "since", "after", "until", "before", "since-as-filter", "author", "committer", "grep", "grep-reflog",
-	"min-parents", "max-parents", "format", "date", "encoding", "unified", "diff-filter", "src-prefix", "dst-prefix",
+	"min-parents", "max-parents", "format", "date", "encoding", "diff-filter", "src-prefix", "dst-prefix",
 	"ignore-rev", "sort", "points-at", "merged", "no-merged", "contains", "no-contains", "match", "refs", "with-tree",
 	"max-depth", "threads", "group", "word-diff-regex", "anchored", "inter-hunk-context", "diff-algorithm", "diff-merges",
 	"line-prefix", "output-indicator-new", "output-indicator-old", "output-indicator-context", "stat-width",
@@ -726,9 +727,12 @@ var gitLongValue = []string{
 }
 
 // gitLongOptional take a value only after "="; git's --pretty, --relative
-// and --notes, among others, are complete without one.
+// and --notes, among others, are complete without one. --unified (and -U,
+// which is in no value-letter set below) is one of them: git parses both
+// with an optional value, so in "git diff -U <path> /dev/null" the word
+// after it is an operand, and an implicit --no-index diff opens it.
 var gitLongOptional = []string{
-	"pretty", "abbrev", "relative", "notes", "column", "untracked-files", "ignore-submodules", "color", "color-moved",
+	"unified", "pretty", "abbrev", "relative", "notes", "column", "untracked-files", "ignore-submodules", "color", "color-moved",
 	"color-words", "word-diff", "stat", "dirstat", "dirstat-by-file", "submodule", "find-renames", "find-copies",
 	"break-rewrites", "decorate", "batch", "batch-check", "batch-command", "short", "abbrev-ref", "porcelain", "hash",
 	"exclude-existing", "show-object-format",
@@ -742,11 +746,11 @@ func gitGrammar(sub string) *operandGrammar {
 	}
 	switch sub {
 	case "log", "show", "rev-list":
-		g.shortValue = "nSGULI"
+		g.shortValue = "nSGLI"
 	case "shortlog":
-		g.shortValue = "SGULI"
+		g.shortValue = "SGLI"
 	case "diff":
-		g.shortValue = "SGUI"
+		g.shortValue = "SGI"
 	case "grep":
 		g.shortValue = "eABCm"
 		g.shortRefuse = []optionRefusal{{"f", whyPatternFile}}
@@ -769,6 +773,10 @@ func gitGrammar(sub string) *operandGrammar {
 	}
 	switch sub {
 	case "diff":
+		// An implicit --no-index diff parses its options with git's
+		// parse-options, which takes --default as an abbreviation of the
+		// --default-prefix flag, so the next word is an operand there.
+		g.longValue = slices.DeleteFunc(slices.Clone(g.longValue), func(n string) bool { return n == "default" })
 		g.longRefuse = []optionRefusal{{"no-index", "reads files outside the repository"}, {"orderfile", whyNamedFile}}
 	case "log", "show":
 		g.longRefuse = []optionRefusal{{"orderfile", whyNamedFile}}
