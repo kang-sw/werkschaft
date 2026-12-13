@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
@@ -32,6 +34,20 @@ func (r dashboardArchiveRuntime) ArchiveFacts(ids []string) map[string]wsdashboa
 	return facts
 }
 
+func (r dashboardArchiveRuntime) WaitArchiveReady(ctx context.Context) error {
+	if r.Runner != nil {
+		if err := r.Runner.WaitStartupLoaded(ctx); err != nil {
+			return err
+		}
+	}
+	if r.cron != nil {
+		if err := r.cron.waitReady(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func bindArchiveRunner(r *wsagent.Runner, d *wsdashboard.Daemon, dir string) {
 	r.SetArchivePromoter(d.PromoteSession)
 	r.SetArchiveLocator(func(id string) []string {
@@ -56,3 +72,4 @@ func bindArchiveRunner(r *wsagent.Runner, d *wsdashboard.Daemon, dir string) {
 }
 
 var _ wsdashboard.SessionArchiveRelations = dashboardArchiveRuntime{}
+var _ wsdashboard.SessionArchiveReady = dashboardArchiveRuntime{}
