@@ -1552,6 +1552,26 @@
   }
 
   // --- Event delegation on #convo, keyboard scope & layout sync ---
+  var auSuppressOutsideClick = false;
+  var auSuppressOutsideTimer = 0;
+  doc.addEventListener("pointerdown", function (e) {
+    if (auSuppressOutsideTimer) { clearTimeout(auSuppressOutsideTimer); auSuppressOutsideTimer = 0; }
+    var t = e.target;
+    auSuppressOutsideClick = !!(t && t.closest && t.closest(".au-win"));
+  }, true);
+  doc.addEventListener("pointerup", function () {
+    if (!auSuppressOutsideClick) return;
+    if (auSuppressOutsideTimer) clearTimeout(auSuppressOutsideTimer);
+    auSuppressOutsideTimer = setTimeout(function () {
+      auSuppressOutsideTimer = 0;
+      auSuppressOutsideClick = false;
+    }, 0);
+  }, true);
+  doc.addEventListener("pointercancel", function () {
+    if (auSuppressOutsideTimer) { clearTimeout(auSuppressOutsideTimer); auSuppressOutsideTimer = 0; }
+    auSuppressOutsideClick = false;
+  }, true);
+
   doc.addEventListener("click", function (e) {
     var t = e.target;
     var convo = $("convo");
@@ -1616,6 +1636,11 @@
       }
     }
     if (auWindows.some(function (w) { return !w.pinned; })) {
+      if (auSuppressOutsideClick) {
+        auSuppressOutsideClick = false;
+        if (auSuppressOutsideTimer) { clearTimeout(auSuppressOutsideTimer); auSuppressOutsideTimer = 0; }
+        return;
+      }
       if (t.closest(".au-win, .au-scrim, .au-sheet-backdrop")) return;
       if (auIsExternalAuditTrigger(t, convo)) return;
       var outSel = window.getSelection && window.getSelection();

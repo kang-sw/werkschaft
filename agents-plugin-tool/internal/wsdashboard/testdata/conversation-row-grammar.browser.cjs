@@ -99,8 +99,14 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
    assert.equal(await flatCall.evaluate(el=>el.open),false,'tool summary click never toggles inline details open');
    assert.equal(await frame.evaluate(()=>document.getElementById('convo').scrollHeight),scrollHBefore,'tool click causes zero scrollHeight shift');
    await frame.locator('.au-win').first().waitFor({timeout:5000});
-   // Single click outside .au-win dismisses unpinned window immediately.
-   await frame.locator('#convo').click({position:{x:8,y:8}});
+   // Single click outside .au-win dismisses unpinned window immediately (sheet backdrop in narrow view, #convo in wide view).
+   const sheetBackdrop=frame.locator('.au-sheet-backdrop');
+   if(await sheetBackdrop.isVisible()) {
+    const convoBox=await frame.locator('#convo').boundingBox();
+    await sheetBackdrop.click({position:{x:Math.round(convoBox.x+8),y:Math.round(convoBox.y+8)}});
+   } else {
+    await frame.locator('#convo').click({position:{x:8,y:8}});
+   }
    await frame.waitForFunction(()=>document.querySelectorAll('.au-win').length===0);
 
    // Mail row click opens Audit UI directly (zero scroll shift) and Escape dismisses.

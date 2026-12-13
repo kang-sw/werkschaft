@@ -1234,3 +1234,191 @@ test('turn summary click prevents details toggle, opens floating popup card, and
   assert.equal(openedAudit.length, 1);
   assert.equal(openedAudit[0].id, 'think-1');
 });
+
+test('real WsConvPop.syncIfOpen is zero-churn on no-op, reconciles .au-hid in place, preserves nested scroll, and keeps bg-exec jump connected during click bubble', async () => {
+  const icapsulePopSrc = fs.readFileSync(__dirname + '/assets/dashboard-icapsule-pop.js', 'utf8');
+  const dom = makeFakeDOM();
+  const openedAudit = [];
+  const pendingTimers = [];
+  const ctx = {
+    Date, Math, Number, String, Array, Object, JSON, Promise, isFinite, encodeURIComponent,
+    setTimeout(fn) { pendingTimers.push(fn); return pendingTimers.length; },
+    clearTimeout() {},
+    fetch: async () => auditPage({ events: [], end: true }),
+    root: dom.rootEl,
+    convo: dom.convo,
+    rid: 's1',
+    doc: dom.doc,
+    $(id) { return dom.doc.getElementById(id); },
+    entriesBox() { return dom.centries; },
+    region(name) { return name === 'entries' ? dom.rEntries : null; },
+    wsT(k) { return k; },
+    window: {
+      innerWidth: 1280,
+      innerHeight: 800,
+      addEventListener() {},
+      fetch: async () => auditPage({ events: [], end: true }),
+      localStorage: { getItem() { return null; }, setItem() {} },
+      WsAudit: {
+        syncSelection() {},
+        closeUnpinned() {},
+        fmtBytes(n) { return String(n); },
+        openEvent(id, opts) { openedAudit.push({ id, opts }); }
+      }
+    }
+  };
+  ctx.sessionAfterPaint = f => f();
+  vm.createContext(ctx);
+  vm.runInContext(icapsulePopSrc, ctx);
+  const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
+  vm.runInContext(auditSrc.slice(auditSrc.indexOf('  function auIsResultSummary('),
+    auditSrc.indexOf('  function auAutoEventTab(')), ctx);
+  vm.runInContext(rowsSrc.replace('    auInitialSync();', ''), ctx);
+
+  const at = (s) => '2026-11-20T10:00:' + String(s).padStart(2, '0') + 'Z';
+  const turn = addTurn(dom, 'turn-1', at(20));
+  ctx.auEventsById = {
+    'think-1': { id: 'think-1', seq: 1, kind: 'thinking', at: at(12), title: 'plan step' }
+  };
+  ctx.auReconcileRows();
+
+  // Open real turn summary popup.
+  const turnSum = turn.querySelector('summary');
+  dom.doc.dispatchEvent({ type: 'click', target: turnSum, preventDefault() {} });
+  const pop = ctx.window.WsConvPop.element();
+  assert.ok(pop && pop.hidden === false, 'real #d-conv-pop opened');
+  const firstRow = pop.querySelector('.au-hid[data-event-id="think-1"]');
+  assert.ok(firstRow, 'turn popup rendered initial .au-hid row');
+  firstRow.focus();
+  assert.equal(firstRow.focused, true);
+
+  // 1) No-op reconcile (simulating unrelated streamed entry elsewhere in #convo):
+  //    zero DOM ops and exact same focused DOM node identity preserved.
+  const noOpOps = countDomOps(dom, () => ctx.auReconcileRows());
+  assert.equal(noOpOps, 0, 'unrelated reconcile performs zero DOM ops on open #d-conv-pop');
+  assert.equal(pop.querySelector('.au-hid[data-event-id="think-1"]'), firstRow, 'focused .au-hid DOM node identity preserved');
+  assert.equal(firstRow.focused, true, 'focus preserved across no-op reconcile');
+
+  // 2) Appending a new sibling audit event to the open turn reconciles by data-event-id in place:
+  //    existing focused row keeps exact === node identity while only the new sibling is inserted.
+  ctx.auEventsById['hook-2'] = { id: 'hook-2', seq: 2, kind: 'hook', at: at(15), title: 'post-hook' };
+  ctx.auReconcileRows();
+  const rowsAfterAppend = pop.querySelectorAll('.au-hid[data-event-id]');
+  assert.equal(rowsAfterAppend.length, 2, 'new sibling row appended to open turn popup');
+  assert.equal(rowsAfterAppend[0], firstRow, 'existing focused .au-hid node identity preserved on sibling append');
+  assert.equal(rowsAfterAppend[0].focused, true, 'existing row focus preserved on sibling append');
+  assert.equal(rowsAfterAppend[1].getAttribute('data-event-id'), 'hook-2');
+
+  // 3) Subagent popup with nested .wake-body + audit list: preserves exact .wake-body node
+  //    and nested scrollTop on no-op reconcile and on sibling audit row append.
+  const subDet = new dom.El('DETAILS');
+  subDet.className = 'mailline child-report';
+  subDet.setAttribute('data-audit-owner', 'subagent');
+  subDet.setAttribute('data-at', at(30));
+  const subSum = new dom.El('SUMMARY');
+  subSum.className = 'conv-row';
+  subSum.textContent = 'worker report';
+  const rowDetails = new dom.El('DIV');
+  rowDetails.className = 'row-details';
+  const wakeBody = new dom.El('PRE');
+  wakeBody.className = 'wake-body';
+  wakeBody.textContent = 'line 1\nline 2\nline 3';
+  rowDetails.appendChild(wakeBody);
+  subDet.appendChild(subSum);
+  subDet.appendChild(rowDetails);
+  subDet.appendChild(itemsSlot(dom));
+  dom.centries.appendChild(subDet);
+
+  dom.doc.dispatchEvent({ type: 'click', target: subSum, preventDefault() {} });
+  const popWake = pop.querySelector('.wake-body');
+  assert.ok(popWake, 'subagent popup rendered .wake-body');
+  popWake.scrollTop = 140;
+  assert.equal(countDomOps(dom, () => ctx.auReconcileRows()), 0, 'subagent popup zero churn on no-op reconcile');
+  assert.equal(pop.querySelector('.wake-body'), popWake, 'same .wake-body node preserved');
+  assert.equal(popWake.scrollTop, 140, 'nested .wake-body scrollTop preserved on no-op reconcile');
+
+  // Adding an audit item under the open subagent keeps .wake-body DOM node & scrollTop intact.
+  ctx.auEventsById['sub-ev-1'] = { id: 'sub-ev-1', seq: 3, kind: 'subagent', at: at(30), title: 'subagent detail' };
+  ctx.auReconcileRows();
+  assert.equal(pop.querySelector('.wake-body'), popWake, 'same .wake-body node preserved when subagent audit row arrives');
+  assert.equal(popWake.scrollTop, 140, 'nested .wake-body scrollTop preserved when subagent audit row arrives');
+  assert.equal(pop.querySelectorAll('.au-hid[data-event-id="sub-ev-1"]').length, 1, 'subagent audit row added in place');
+
+  // Restore popup nested .ws-restore-body scrollTop preservation on both no-op and content update.
+  const restDet = new dom.El('DETAILS');
+  restDet.className = 'ws-restore-fold';
+  const restSum = new dom.El('SUMMARY');
+  const restLbl = new dom.El('SPAN');
+  restLbl.className = 'ws-restore-lbl';
+  restLbl.textContent = 'Restored state';
+  restSum.appendChild(restLbl);
+  const restBody = new dom.El('DIV');
+  restBody.className = 'ws-restore-body';
+  restBody.textContent = 'initial restored payload';
+  restDet.appendChild(restSum);
+  restDet.appendChild(restBody);
+  dom.centries.appendChild(restDet);
+
+  dom.doc.dispatchEvent({ type: 'click', target: restSum, preventDefault() {} });
+  const popRest = pop.querySelector('.ws-restore-body');
+  assert.ok(popRest, 'restore popup rendered .ws-restore-body');
+  popRest.scrollTop = 95;
+  assert.equal(countDomOps(dom, () => ctx.auReconcileRows()), 0, 'restore popup zero churn on no-op reconcile');
+  assert.equal(pop.querySelector('.ws-restore-body'), popRest, 'same .ws-restore-body node preserved');
+  assert.equal(popRest.scrollTop, 95, 'nested .ws-restore-body scrollTop preserved on no-op reconcile');
+
+  // Content update re-renders .ws-restore-body while still restoring nested scrollTop.
+  restBody.textContent = 'updated restored payload';
+  ctx.auReconcileRows();
+  const updatedPopRest = pop.querySelector('.ws-restore-body');
+  assert.equal(updatedPopRest.textContent, 'updated restored payload');
+  assert.equal(updatedPopRest.scrollTop, 95, 'nested .ws-restore-body scrollTop restored after content update');
+
+  // 4) Exec-notice popup output-jump button remains connected & unhidden when document click
+  //    handler (dashboard-bg-exec-monitor.js) runs, then deferred close clears popup DOM cleanly.
+  const execDet = new dom.El('DETAILS');
+  execDet.className = 'exec-notice';
+  execDet.setAttribute('data-exec-id', 'exec-job-1');
+  const execSum = new dom.El('SUMMARY');
+  execSum.className = 'conv-row';
+  const execCmd = new dom.El('SPAN');
+  execCmd.className = 'exec-cmd';
+  execCmd.textContent = 'go test ./...';
+  execSum.appendChild(execCmd);
+  const execBody = new dom.El('DIV');
+  execBody.className = 'row-details';
+  const jumpBtn = new dom.El('BUTTON');
+  jumpBtn.setAttribute('data-bg-exec-jump', 'exec-job-1');
+  jumpBtn.textContent = 'Open output';
+  execBody.appendChild(jumpBtn);
+  execDet.appendChild(execSum);
+  execDet.appendChild(execBody);
+  dom.centries.appendChild(execDet);
+
+  dom.doc.dispatchEvent({ type: 'click', target: execSum, preventDefault() {} });
+  const popJump = pop.querySelector('[data-bg-exec-jump="exec-job-1"]');
+  assert.ok(popJump && popJump.isConnected, 'exec popup rendered connected jump button');
+
+  let bgMonitorSawConnected = false;
+  let bgMonitorJobId = '';
+  dom.doc.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('[data-bg-exec-jump]') : null;
+    if (btn && !btn.hidden) {
+      bgMonitorSawConnected = btn.isConnected;
+      bgMonitorJobId = btn.getAttribute('data-bg-exec-jump');
+    }
+  });
+
+  // Simulate DOM click bubbling: target (#d-conv-pop) listener runs first, then document listener.
+  const clickEv = { type: 'click', target: popJump, preventDefault() {} };
+  pop.dispatchEvent(clickEv);
+  dom.doc.dispatchEvent(clickEv);
+
+  assert.equal(bgMonitorSawConnected, true, 'bg-exec jump button stays connected during document click bubble');
+  assert.equal(bgMonitorJobId, 'exec-job-1', 'bg-exec monitor receives jump job id');
+  assert.equal(pop.hidden, true, 'exec popup hides immediately on jump click');
+
+  // Flush deferred close timer -> popup body is cleared with zero lingering cloned nodes.
+  while (pendingTimers.length) pendingTimers.shift()();
+  assert.equal(pop.querySelector('.d-conv-pop-body').children.length, 0, 'deferred close clears popup body DOM');
+});

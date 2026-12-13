@@ -885,6 +885,16 @@ test('tool and mail summaries open Audit UI directly without toggling details, .
   assert.equal(h.ctx.WsAudit.windows().length, 1);
   assert.equal(h.ctx.WsAudit.windows()[0].callId, 'call-1');
 
+  // Pointer drag/resize starting inside .au-win and releasing outside must NOT dismiss .au-win.
+  const openWinEl = h.ctx.WsAudit.windows()[0].el;
+  h.doc.dispatchEvent({ type: 'pointerdown', target: openWinEl });
+  h.doc.dispatchEvent({ type: 'pointerup', target: neutral });
+  h.doc.dispatchEvent({ type: 'click', target: neutral, preventDefault() {} });
+  assert.equal(h.ctx.WsAudit.windows().length, 1, 'drag/resize release outside .au-win keeps unpinned window open');
+  h.doc.dispatchEvent({ type: 'pointerdown', target: neutral });
+  h.doc.dispatchEvent({ type: 'click', target: neutral, preventDefault() {} });
+  assert.equal(h.ctx.WsAudit.windows().length, 0, 'subsequent real outside click closes unpinned window');
+
   // CSS contract: .au-lens is hidden and 24px right clearance padding is removed.
   const rowsCSS = fs.readFileSync(__dirname + '/assets/dashboard-audit-rows.css', 'utf8');
   assert.match(rowsCSS, /\.au-lens\s*\{\s*display:\s*none\s*!important;\s*\}/);

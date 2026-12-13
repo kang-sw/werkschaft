@@ -145,6 +145,8 @@
   // reasoning summaries, exec notices, non-compaction boundary details, and
   // restore fold bodies without expanding <details> inline or shifting scroll.
   var convPop = null, convPopActive = null, convPopOwner = null, convPopOnClose = null;
+  var convPopMetaSig = "", convPopBodySig = null, convPopGen = 0;
+  var CONV_POP_SCROLL_SEL = ".wake-body, .ws-restore-body, .d-conv-pop-exec, .d-conv-pop-reasoning";
 
   function convPopConvoEl() {
     if (typeof convo !== "undefined" && convo) return convo;
@@ -171,9 +173,11 @@
       if (!t || !t.closest) return;
       var jump = t.closest("[data-bg-exec-jump]");
       if (jump && !jump.hidden) {
-        // Close the popup card while leaving the button unhidden/connected so
-        // dashboard-bg-exec-monitor.js's document click handler handles the jump.
-        convPopClose(false);
+        // Hide visually immediately, then clear popup DOM after document click
+        // listeners (dashboard-bg-exec-monitor.js) finish handling the jump.
+        var closeGen = convPopGen;
+        convPop.hidden = true;
+        setTimeout(function () { if (convPopGen === closeGen) convPopClose(false); }, 0);
       }
     });
     doc.body.appendChild(convPop);
@@ -207,19 +211,62 @@
     convPop.style.top = Math.round(top) + "px";
   }
 
+  function convPopMetaSignature(opts) {
+    var ariaText = opts && (opts.ariaLabel || opts.title) ? String(opts.ariaLabel || opts.title) : "";
+    var kind = opts && opts.kind ? String(opts.kind) : "";
+    var failed = opts && opts.failed ? "1" : "";
+    return ariaText + "\u0000" + kind + "\u0000" + failed;
+  }
+
+  function convPopApplyMeta(el, opts) {
+    var ariaText = (opts && (opts.ariaLabel || opts.title) ? String(opts.ariaLabel || opts.title) : "") || "Details";
+    if (el.getAttribute("aria-label") !== ariaText) el.setAttribute("aria-label", ariaText);
+    var kind = opts && opts.kind ? String(opts.kind) : "";
+    if (kind) {
+      if (el.getAttribute("data-pop-kind") !== kind) el.setAttribute("data-pop-kind", kind);
+    } else if (el.hasAttribute("data-pop-kind")) {
+      el.removeAttribute("data-pop-kind");
+    }
+    if (opts && opts.failed) {
+      if (el.getAttribute("data-pop-fail") !== "1") el.setAttribute("data-pop-fail", "1");
+    } else if (el.hasAttribute("data-pop-fail")) {
+      el.removeAttribute("data-pop-fail");
+    }
+  }
+
+  function convPopCaptureScroll(bodyEl) {
+    if (!bodyEl) return null;
+    var snap = { body: bodyEl.scrollTop || 0, nested: [] };
+    if (bodyEl.querySelectorAll) {
+      var nodes = bodyEl.querySelectorAll(CONV_POP_SCROLL_SEL);
+      for (var i = 0; i < nodes.length; i++) {
+        snap.nested.push(nodes[i].scrollTop || 0);
+      }
+    }
+    return snap;
+  }
+
+  function convPopRestoreScroll(bodyEl, snap) {
+    if (!bodyEl || !snap) return;
+    if (snap.body) bodyEl.scrollTop = snap.body;
+    if (snap.nested.length && bodyEl.querySelectorAll) {
+      var nodes = bodyEl.querySelectorAll(CONV_POP_SCROLL_SEL);
+      for (var i = 0; i < nodes.length && i < snap.nested.length; i++) {
+        if (snap.nested[i]) nodes[i].scrollTop = snap.nested[i];
+      }
+    }
+  }
+
   function convPopRenderContent(opts) {
     var el = convPopEnsureDOM();
     var bodyEl = el.querySelector(".d-conv-pop-body");
-    var ariaText = opts && (opts.ariaLabel || opts.title) ? String(opts.ariaLabel || opts.title) : "";
-    el.setAttribute("aria-label", ariaText || "Details");
-    if (opts && opts.kind) el.setAttribute("data-pop-kind", String(opts.kind));
-    else el.removeAttribute("data-pop-kind");
-    if (opts && opts.failed) el.setAttribute("data-pop-fail", "1");
-    else el.removeAttribute("data-pop-fail");
+    convPopApplyMeta(el, opts);
     if (bodyEl) {
       bodyEl.textContent = "";
       if (opts && typeof opts.buildBody === "function") opts.buildBody(bodyEl);
     }
+    convPopMetaSig = convPopMetaSignature(opts);
+    convPopBodySig = opts && typeof opts.signature === "string" ? opts.signature : null;
   }
 
   function convPopSetExpanded(triggerEl, ownerEl, expanded) {
@@ -233,6 +280,7 @@
 
   function convPopOpen(triggerEl, opts) {
     if (!triggerEl || !opts) return false;
+    convPopGen++;
     icapsuleClose(false);
     if (window.WsAudit && typeof window.WsAudit.closeUnpinned === "function") {
       window.WsAudit.closeUnpinned();
@@ -256,14 +304,21 @@
   }
 
   function convPopClose(refocus) {
+    convPopGen++;
     var prevTrigger = convPopActive;
     var prevOwner = convPopOwner;
     var prevClose = convPopOnClose;
     convPopActive = null;
     convPopOwner = null;
     convPopOnClose = null;
+    convPopMetaSig = "";
+    convPopBodySig = null;
     convPopSetExpanded(prevTrigger, prevOwner, false);
-    if (convPop) convPop.hidden = true;
+    if (convPop) {
+      convPop.hidden = true;
+      var bodyEl = convPop.querySelector(".d-conv-pop-body");
+      if (bodyEl) bodyEl.textContent = "";
+    }
     if (typeof prevClose === "function") prevClose();
     if (refocus && prevTrigger && prevTrigger.isConnected && typeof prevTrigger.focus === "function") {
       prevTrigger.focus();
@@ -291,11 +346,33 @@
       convPopClose(false);
       return false;
     }
+    var nextMetaSig = convPopMetaSignature(nextOpts);
+    var nextBodySig = typeof nextOpts.signature === "string" ? nextOpts.signature : null;
+    if (nextBodySig !== null && convPopBodySig !== null &&
+        nextBodySig === convPopBodySig && nextMetaSig === convPopMetaSig) {
+      return false;
+    }
     var bodyEl = convPop.querySelector(".d-conv-pop-body");
-    var scrollTop = bodyEl ? bodyEl.scrollTop : 0;
-    convPopRenderContent(nextOpts);
-    if (bodyEl) bodyEl.scrollTop = scrollTop;
-    convPopPlace();
+    var bodyChanged = false;
+    if (nextMetaSig !== convPopMetaSig) {
+      convPopApplyMeta(convPop, nextOpts);
+      convPopMetaSig = nextMetaSig;
+    }
+    if (nextBodySig === null || convPopBodySig === null || nextBodySig !== convPopBodySig) {
+      var scrollSnap = convPopCaptureScroll(bodyEl);
+      if (bodyEl && typeof nextOpts.syncBody === "function") {
+        bodyChanged = nextOpts.syncBody(bodyEl) !== false;
+      } else {
+        if (bodyEl) {
+          bodyEl.textContent = "";
+          if (typeof nextOpts.buildBody === "function") nextOpts.buildBody(bodyEl);
+        }
+        bodyChanged = true;
+      }
+      if (bodyChanged) convPopRestoreScroll(bodyEl, scrollSnap);
+      convPopBodySig = nextBodySig;
+    }
+    if (bodyChanged) convPopPlace();
     return true;
   }
 

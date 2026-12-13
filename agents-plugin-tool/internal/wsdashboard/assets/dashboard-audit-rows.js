@@ -813,23 +813,33 @@
 
     function auOpenAuditRow(row) {
       if (!row || !window.WsAudit) return;
+      var evId = row.getAttribute("data-event-id");
+      var callRef = row.getAttribute("data-call-ref") || "";
+      var kind = row.getAttribute("data-kind") || "";
+      var callId = row.getAttribute("data-call") || "";
+      var targetRow = row;
+      if (row.closest && row.closest("#d-conv-pop") && evId) {
+        var convo = auConvo();
+        if (convo) {
+          var liveRow = convo.querySelector('.au-hid[data-event-id="' + evId.replace(/["\\]/g, "\\$&") + '"]');
+          if (liveRow) targetRow = liveRow;
+        }
+      }
       if (window.WsConvPop && typeof window.WsConvPop.close === "function") {
         window.WsConvPop.close(false);
       }
-      auSetCurrentRow(row);
-      var evId = row.getAttribute("data-event-id");
+      auSetCurrentRow(targetRow);
       if (evId) {
         var ev = auEventsById[evId] || null;
         window.WsAudit.openEvent(evId, {
-          rowEl: row,
+          rowEl: targetRow,
           summary: ev,
-          callId: row.getAttribute("data-call-ref") || (ev && ev.call_id) || "",
-          tab: row.getAttribute("data-kind") === "other" ? "raw" : undefined
+          callId: callRef || (ev && ev.call_id) || "",
+          tab: kind === "other" ? "raw" : undefined
         });
         return;
       }
-      var callId = row.getAttribute("data-call");
-      if (callId) window.WsAudit.openCall(callId, row);
+      if (callId) window.WsAudit.openCall(callId, targetRow);
     }
 
     var auOpenPopOwner = null;
@@ -872,17 +882,95 @@
       return parts.join(" ").replace(/\s+/g, " ").trim();
     }
 
-    function auAppendAuditList(bodyEl, itemsBox) {
-      if (!itemsBox || !itemsBox.children || !itemsBox.children.length) return false;
-      var list = doc.createElement("div");
-      list.className = "d-conv-pop-list";
+    function auPopRowSignature(el) {
+      if (!el) return "";
+      var id = el.getAttribute ? (el.getAttribute("data-event-id") || "") : "";
+      var kind = el.getAttribute ? (el.getAttribute("data-kind") || "") : "";
+      var callRef = el.getAttribute ? (el.getAttribute("data-call-ref") || "") : "";
+      return id + "\u001f" + kind + "\u001f" + callRef + "\u001f" + (el.className || "") + "\u001f" + (el.textContent || "");
+    }
+
+    function auAuditListSignature(itemsBox) {
+      if (!itemsBox || !itemsBox.children || !itemsBox.children.length) return "";
+      var parts = [];
       for (var i = 0; i < itemsBox.children.length; i++) {
-        var clone = auCloneForPop(itemsBox.children[i]);
-        if (clone) list.appendChild(clone);
+        parts.push(auPopRowSignature(itemsBox.children[i]));
       }
-      if (!list.children.length) return false;
-      bodyEl.appendChild(list);
-      return true;
+      return parts.join("\u001e");
+    }
+
+    function auReconcileAuditList(bodyEl, itemsBox) {
+      var list = bodyEl && bodyEl.querySelector ? bodyEl.querySelector(".d-conv-pop-list") : null;
+      if (!itemsBox || !itemsBox.children || !itemsBox.children.length) {
+        if (list && list.parentNode) {
+          list.parentNode.removeChild(list);
+          return true;
+        }
+        return false;
+      }
+      var changed = false;
+      if (!list) {
+        list = doc.createElement("div");
+        list.className = "d-conv-pop-list";
+        bodyEl.appendChild(list);
+        changed = true;
+      }
+      var existingById = Object.create(null);
+      var unkeyed = [];
+      for (var i = 0; i < list.children.length; i++) {
+        var child = list.children[i];
+        var cid = child.getAttribute ? child.getAttribute("data-event-id") : "";
+        if (cid && !existingById[cid]) existingById[cid] = child;
+        else unkeyed.push(child);
+      }
+      var desired = [];
+      for (var j = 0; j < itemsBox.children.length; j++) {
+        var src = itemsBox.children[j];
+        var sid = src.getAttribute ? src.getAttribute("data-event-id") : "";
+        var srcSig = auPopRowSignature(src);
+        var reused = sid ? existingById[sid] : null;
+        if (reused) {
+          delete existingById[sid];
+          if (reused.getAttribute("data-pop-row-sig") === srcSig) {
+            desired.push(reused);
+            continue;
+          }
+          var replacement = auCloneForPop(src);
+          if (replacement) {
+            replacement.setAttribute("data-pop-row-sig", srcSig);
+            desired.push(replacement);
+            changed = true;
+          }
+          continue;
+        }
+        var clone = auCloneForPop(src);
+        if (clone) {
+          clone.setAttribute("data-pop-row-sig", srcSig);
+          desired.push(clone);
+          changed = true;
+        }
+      }
+      for (var k = 0; k < unkeyed.length; k++) {
+        if (unkeyed[k].parentNode === list) { list.removeChild(unkeyed[k]); changed = true; }
+      }
+      for (var staleId in existingById) {
+        var stale = existingById[staleId];
+        if (stale && stale.parentNode === list) { list.removeChild(stale); changed = true; }
+      }
+      var next = null;
+      for (var m = desired.length - 1; m >= 0; m--) {
+        var node = desired[m];
+        if (node.parentNode !== list || node.nextElementSibling !== next) {
+          list.insertBefore(node, next);
+          changed = true;
+        }
+        next = node;
+      }
+      return changed;
+    }
+
+    function auAppendAuditList(bodyEl, itemsBox) {
+      return auReconcileAuditList(bodyEl, itemsBox);
     }
 
     function auPopKindForDetails(det) {
@@ -912,13 +1000,16 @@
         var turnItems = auDirectItems(det);
         if (!turnItems || !turnItems.firstElementChild) return null;
         var turnContent = summary ? summary.querySelector(".row-content") : null;
+        var turnSig = "turn\u0000" + auAuditListSignature(turnItems);
         return {
           kind: "turn",
           ownerEl: det,
           ariaLabel: [auPopText(turnContent || summary), timeText].filter(Boolean).join(" "),
           failed: det.hasAttribute("data-turn-failed") || !!(det.parentElement && det.parentElement.hasAttribute && det.parentElement.hasAttribute("data-turn-failed")),
+          signature: turnSig,
           onClose: function () { if (auOpenPopOwner === det) auOpenPopOwner = null; },
-          buildBody: function (bodyEl) { auAppendAuditList(bodyEl, turnItems); }
+          buildBody: function (bodyEl) { auAppendAuditList(bodyEl, turnItems); },
+          syncBody: function (bodyEl) { return auReconcileAuditList(bodyEl, turnItems); }
         };
       }
 
@@ -932,31 +1023,54 @@
         var badge = summary ? summary.querySelector(".src") : null;
         var first = summary ? summary.querySelector(".mfirst") : null;
         var titleParts = [auPopText(peer), auPopText(badge), auPopText(first)].filter(Boolean);
+        var mbody = hasText ? rowDet.querySelector(".mbody") : null;
+        var srcNode = hasText ? (mbody || rowDet) : null;
+        var secSig = hasText && srcNode ? (srcNode.children.length + "\u001f" + srcNode.textContent) : "";
+        var subListSig = hasItems ? auAuditListSignature(subItems) : "";
+        var buildSubSection = function () {
+          var sec = doc.createElement("div");
+          sec.className = "d-conv-pop-section";
+          sec.setAttribute("data-pop-sec-sig", secSig);
+          for (var i = 0; i < srcNode.children.length; i++) {
+            var c = auCloneForPop(srcNode.children[i]);
+            if (c) sec.appendChild(c);
+          }
+          if (!sec.children.length && srcNode.textContent) {
+            var pre = doc.createElement("pre");
+            pre.className = "wake-body";
+            pre.textContent = srcNode.textContent;
+            sec.appendChild(pre);
+          }
+          return sec;
+        };
         return {
           kind: "subagent",
           ownerEl: det,
           ariaLabel: titleParts.join(" \u00b7 ") || auPopText(summary),
           failed: det.classList.contains("fail"),
+          signature: "subagent\u0000" + secSig + "\u0000" + subListSig,
           onClose: function () { if (auOpenPopOwner === det) auOpenPopOwner = null; },
           buildBody: function (bodyEl) {
-            if (hasText) {
-              var sec = doc.createElement("div");
-              sec.className = "d-conv-pop-section";
-              var mbody = rowDet.querySelector(".mbody");
-              var srcNode = mbody || rowDet;
-              for (var i = 0; i < srcNode.children.length; i++) {
-                var c = auCloneForPop(srcNode.children[i]);
-                if (c) sec.appendChild(c);
-              }
-              if (!sec.children.length && srcNode.textContent) {
-                var pre = doc.createElement("pre");
-                pre.className = "wake-body";
-                pre.textContent = srcNode.textContent;
-                sec.appendChild(pre);
-              }
-              bodyEl.appendChild(sec);
-            }
+            if (hasText) bodyEl.appendChild(buildSubSection());
             if (hasItems) auAppendAuditList(bodyEl, subItems);
+          },
+          syncBody: function (bodyEl) {
+            var changed = false;
+            var curSec = bodyEl.querySelector ? bodyEl.querySelector(".d-conv-pop-section") : null;
+            if (hasText) {
+              if (!curSec || curSec.getAttribute("data-pop-sec-sig") !== secSig) {
+                var nextSec = buildSubSection();
+                var curList = bodyEl.querySelector ? bodyEl.querySelector(".d-conv-pop-list") : null;
+                if (curSec && curSec.parentNode === bodyEl) bodyEl.removeChild(curSec);
+                bodyEl.insertBefore(nextSec, curList || null);
+                changed = true;
+              }
+            } else if (curSec && curSec.parentNode === bodyEl) {
+              bodyEl.removeChild(curSec);
+              changed = true;
+            }
+            if (auReconcileAuditList(bodyEl, hasItems ? subItems : null)) changed = true;
+            return changed;
           }
         };
       }
@@ -969,6 +1083,7 @@
           kind: "reasoning",
           ownerEl: det,
           ariaLabel: auPopText(rLabel) || auPopText(summary),
+          signature: "reasoning\u0000" + rBody.children.length + "\u001f" + rBody.textContent,
           onClose: function () { if (auOpenPopOwner === det) auOpenPopOwner = null; },
           buildBody: function (bodyEl) {
             var wrap = doc.createElement("div");
@@ -986,11 +1101,14 @@
         var eDet = det.querySelector(".row-details");
         if (!eDet) return null;
         var cmdEl = summary ? summary.querySelector(".exec-cmd") : null;
+        var jumpBtn = eDet.querySelector ? eDet.querySelector("[data-bg-exec-jump]") : null;
+        var jumpSig = jumpBtn ? (jumpBtn.getAttribute("data-bg-exec-jump") || "") + ":" + (jumpBtn.hidden ? "1" : "0") : "";
         return {
           kind: "exec",
           ownerEl: det,
           ariaLabel: auPopText(cmdEl) || det.getAttribute("data-exec-id") || auPopText(summary),
           failed: det.classList.contains("fail"),
+          signature: "exec\u0000" + eDet.children.length + "\u001f" + eDet.textContent + "\u001f" + jumpSig,
           onClose: function () { if (auOpenPopOwner === det) auOpenPopOwner = null; },
           buildBody: function (bodyEl) {
             var wrap = doc.createElement("div");
@@ -1013,8 +1131,10 @@
           ownerEl: det,
           ariaLabel: [auPopText(ntEl || summary), timeText].filter(Boolean).join(" "),
           failed: det.classList.contains("fail"),
+          signature: "boundary\u0000" + auAuditListSignature(bItems),
           onClose: function () { if (auOpenPopOwner === det) auOpenPopOwner = null; },
-          buildBody: function (bodyEl) { auAppendAuditList(bodyEl, bItems); }
+          buildBody: function (bodyEl) { auAppendAuditList(bodyEl, bItems); },
+          syncBody: function (bodyEl) { return auReconcileAuditList(bodyEl, bItems); }
         };
       }
 
@@ -1026,6 +1146,7 @@
           kind: "restore",
           ownerEl: det,
           ariaLabel: auPopText(lblEl || summary),
+          signature: "restore\u0000" + restBody.children.length + "\u001f" + restBody.textContent,
           onClose: function () { if (auOpenPopOwner === det) auOpenPopOwner = null; },
           buildBody: function (bodyEl) {
             var clone = auCloneForPop(restBody);
@@ -1042,18 +1163,45 @@
         if (!hasInput && !hasCallItems) return null;
         var toolEl = summary ? summary.querySelector(".au-tool") : null;
         var argsEl = summary ? summary.querySelector(".au-args") : null;
+        var inSig = hasInput ? inputEl.textContent : "";
+        var callListSig = hasCallItems ? auAuditListSignature(callItems) : "";
         return {
           kind: "tool",
           ownerEl: det,
           ariaLabel: [auPopText(toolEl), auPopText(argsEl)].filter(Boolean).join(" \u00b7 ") || auPopText(summary),
           failed: !!(summary && summary.classList && summary.classList.contains("au-fail")),
+          signature: "tool\u0000" + inSig + "\u0000" + callListSig,
           onClose: function () { if (auOpenPopOwner === det) auOpenPopOwner = null; },
           buildBody: function (bodyEl) {
             if (hasInput) {
               var inClone = auCloneForPop(inputEl);
-              if (inClone) bodyEl.appendChild(inClone);
+              if (inClone) {
+                inClone.setAttribute("data-pop-in-sig", inSig);
+                bodyEl.appendChild(inClone);
+              }
             }
             if (hasCallItems) auAppendAuditList(bodyEl, callItems);
+          },
+          syncBody: function (bodyEl) {
+            var changed = false;
+            var curIn = bodyEl.querySelector ? bodyEl.querySelector(".au-call-input") : null;
+            if (hasInput) {
+              if (!curIn || curIn.getAttribute("data-pop-in-sig") !== inSig) {
+                var nextIn = auCloneForPop(inputEl);
+                var curList = bodyEl.querySelector ? bodyEl.querySelector(".d-conv-pop-list") : null;
+                if (curIn && curIn.parentNode === bodyEl) bodyEl.removeChild(curIn);
+                if (nextIn) {
+                  nextIn.setAttribute("data-pop-in-sig", inSig);
+                  bodyEl.insertBefore(nextIn, curList || null);
+                  changed = true;
+                }
+              }
+            } else if (curIn && curIn.parentNode === bodyEl) {
+              bodyEl.removeChild(curIn);
+              changed = true;
+            }
+            if (auReconcileAuditList(bodyEl, hasCallItems ? callItems : null)) changed = true;
+            return changed;
           }
         };
       }
