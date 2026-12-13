@@ -249,6 +249,9 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			}
 			owned := e.attachedClient == roleC && e.status.AttachmentEpoch != 0 && !e.needsReattach
 			reattach := e.needsReattach
+			// Full Stop makes exactly one orphan-only claim per displaced child
+			// (stopReclaiming); its pre-stop census must not spend another.
+			leaveToStop := h.stopping && (e.displaced || (e.detachedEpoch != 0 && e.detachedEpoch >= e.ownedEpoch))
 			e.updateStatusLocked(st)
 			st = e.status
 			from := e.seq + 1
@@ -261,7 +264,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			h.mu.Unlock()
 			// An already-owned attachment must not be replaced during a routine list:
 			// it may have queued records still draining through the existing sink.
-			if !st.Acked && !owned {
+			if !st.Acked && !owned && !leaveToStop {
 				if err := h.attach(ctx, e, roleC, from, reattach); err != nil {
 					h.mu.Lock()
 					if e.displaced {
