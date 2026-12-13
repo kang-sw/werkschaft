@@ -386,6 +386,9 @@
     "261213-epic-frontend-structural-perf-and-authoring-contract": {
       "registered_at": "2026-12-13T02:34:15Z"
     },
+    "261213-feat-compaction-medium-lever-and-transcript-search": {
+      "registered_at": "2026-12-13T11:49:37Z"
+    },
     "261213-feat-exec-job-lru-and-chunked-gzip-cold-spill": {
       "registered_at": "2026-12-13T02:48:43Z",
       "lease": {
