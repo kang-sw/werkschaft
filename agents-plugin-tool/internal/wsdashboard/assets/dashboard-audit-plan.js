@@ -62,7 +62,21 @@
     command_lifecycle: 1,
     local_command: 1,
     compact_summary: 1,
-    synthetic_user: 1
+    synthetic_user: 1,
+    thinking_tokens: 1
+  };
+
+  // Keep the small set of meaningful system notices visible inline. Other
+  // non-empty KindSystem subtypes are adapter/raw protocol frames and should
+  // stay available in the audit store without flooding the conversation rail.
+  var AU_SYSTEM_INLINE_KEEP_SUBKINDS = {
+    audit_loss: 1,
+    compact_boundary: 1,
+    compact_failed: 1,
+    compaction_failed: 1,
+    error: 1,
+    notice: 1,
+    tool_progress: 1
   };
 
   function auIsProtocolNoiseEvent(ev) {
@@ -74,7 +88,7 @@
     if (sub.indexOf("request:") === 0 || sub.indexOf("control_request:") === 0 ||
         sub.indexOf("result:") === 0 || sub.indexOf("item:") === 0) return true;
     if (sub.indexOf("/") >= 0) return true;
-    return false;
+    return !AU_SYSTEM_INLINE_KEEP_SUBKINDS[sub];
   }
 
   // A sort or plan pass parses the same stamps again and again: parsed values
