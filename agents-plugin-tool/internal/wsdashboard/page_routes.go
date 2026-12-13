@@ -87,6 +87,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "user-commands" || strings.HasPrefix(sub, "user-commands/") {
 		d.handleUserCommands(w, r, replyID, strings.TrimPrefix(sub, "user-commands"))
 		return
+	} else if sub == "cron" || strings.HasPrefix(sub, "cron/") {
+		d.handleCron(w, r, replyID, strings.TrimPrefix(sub, "cron"))
+		return
 	} else if sub == "alarms" || strings.HasPrefix(sub, "alarms/") {
 		d.handleUserAlarms(w, r, replyID, strings.TrimPrefix(sub, "alarms"))
 		return

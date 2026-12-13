@@ -652,6 +652,10 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		cron.sched.Store(sched)
 		host.cron.Store(sched)
 		agents.BindCron(sched)
+		// The composer's cron capsule reads and deletes the lead's schedules,
+		// and every change wakes the open pages with an opaque revision.
+		daemon.SetCron(cronDashboard{sched: sched})
+		sched.SetOnChange(daemon.CronChanged)
 		// A conversation the runner forgot between the start's existence
 		// check and the binding had its notice dropped: reap it now, after the
 		// binding, so none is missed on either side.
