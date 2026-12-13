@@ -429,7 +429,17 @@
       }
     },
     "261213-refactor-test-cycle-wave1-quick-wins": {
-      "registered_at": "2026-12-13T13:00:16Z"
+      "registered_at": "2026-12-13T13:00:16Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-13T13:12:09Z",
+        "impl": {
+          "branch": "impl/develop/grill-nappy-pagan"
+        }
+      }
     }
   }
 }
