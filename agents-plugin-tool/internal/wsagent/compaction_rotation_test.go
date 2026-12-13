@@ -58,6 +58,9 @@ func assertRotationLaunch(t *testing.T, b *wsCompactBackend, c *conv, old *wsCom
 		sends, _ := b.latest().sent()
 		return !delivered || len(sends) > 0
 	})
+	// Backend.Start records its launch before the actor commits the new session
+	// binding and delivery receipt. Join that actor action before asserting them.
+	c.do(func() {})
 	starts, _, _ := b.snapshot()
 	instructions, err := os.ReadFile(starts[1].Instructions)
 	if err != nil {
