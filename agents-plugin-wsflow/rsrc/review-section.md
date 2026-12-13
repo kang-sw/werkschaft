@@ -30,16 +30,15 @@ Relay findings, outcome, and the handler's `suite:` line(s) in the user's langua
 
 ### Immediate sweep
 
-Triggered by `review_watermark_sweep` from `{{.McpNamespace}}/git.merge` or a due `review-watermark:` line from `{{.McpNamespace}}/review.marker`; keep at most one sweep in flight per review track.
-- **Serial:** run range review (`Stamp: track`) over the handed-off range before the next review-track merge, then commit the ledger.
-- **Parallel** (parallel route or persisted parallel-worktree mode): acquire a pooled `full` checkout at `<range head>` (`{{.McpNamespace}}/worktree.acquire`), run `review-handler` there with `Stamp: return` while merges continue, then apply returned `stamps:` via `{{.McpNamespace}}/review.stamp` and `{{.McpNamespace}}/git.commit` on the track before releasing (`{{.McpNamespace}}/worktree.release`).
-- **On `fix` / `judgment` / `blocked`:** commit any cleared-prefix stamps first, then fix or escalate to the user (`fix` with `Block ticket: none` asks or repairs and re-reviews without a throwaway block ticket).
-- **Release gate:** if `Release gate: yes` arrives while a sweep is in flight, wait for it to finish or stop, then review from the resulting frontier.
+When `{{.McpNamespace}}/git.merge` signals `review_watermark_sweep` or `{{.McpNamespace}}/review.marker` reports due, dispatch `review-handler` over the range unless a sweep is already running on this track.
+- In parallel/worktree mode, use a separate pooled `full` checkout pinned to the range head with `Stamp: return` while merges continue; apply returned stamps via `{{.McpNamespace}}/review.stamp`, commit the ledger on the review track, then release the worktree and scratch branch. In serial mode, use the current checkout with `Stamp: track` and wait before the next review-track merge.
+- On findings, own clearly bounded repairs that need no policy/design decision: delegate, verify, merge, and re-review without asking first; escalate design/policy calls, large changes, or hard failures to the user. Unfixed findings remain real debt; review followup notes are rarely revisited.
+- Before a release-gate review, wait for any in-flight immediate sweep to finish.
 
 ### Outcome
 
 - **`clear`:** on a branch, merge per Merge Approval Method (else ask "Merge?") and notify per Notification Method; on a range, the ledger commit ends the flow.
-- **`fix`:** ask whether to fix locally or pass to the contributor. Local repairs go to Delegate with findings path and target (`{{.SkillNamespace}}:lead-ticket` and `{{.SkillNamespace}}:lead-run` **only when Delegate's Gate requires a ticket**); contributor findings use Comment Method or hand over the path.
+- **`fix` (ordinary review):** ask whether to fix locally or pass to the contributor. Local repairs go to Delegate with findings path and target (`{{.SkillNamespace}}:lead-ticket` and `{{.SkillNamespace}}:lead-run` **only when Delegate's Gate requires a ticket**); contributor findings use Comment Method or hand over the path.
 - **Re-review:** pass the prior findings artifact **and prior reviewed SHA on every retry**, keeping the original base while extending head through repairs.
 - **`judgment`:** discuss ordinary reviews under `### Discussion`; return unresolved release-gate decisions to Ship.
 - **Release gate (`yes` only):** allow one repair and re-review round; stop on repeated root cause, second failed repair, or scope growth, leaving blockers open. Return one terminal result to `{{.SkillNamespace}}:lead-ship` (`{{.McpNamespace}}/playbook.read(name: "lead-ship")`) with reviewed SHA, eligible cut SHA or `none`, and open finding IDs.

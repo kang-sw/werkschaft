@@ -42,35 +42,18 @@ CHANGED_WATERMARK_RSRC_FILES = (
 class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
     def test_review_section_immediate_sweep_core_is_compressed(self):
         sweep = section_text("lead-review", "### Immediate sweep", "### Outcome")
+        # Pin intent and safety contracts without fixing formatting or tool micro-steps.
         for phrase in (
-            "review_watermark_sweep",
-            "review.marker",
-            "at most one sweep in flight per review track",
-            "**Serial:**",
-            "`Stamp: track`",
-            "before the next review-track merge",
-            "commit the ledger",
-            "**Parallel**",
-            "worktree.acquire",
-            "`Stamp: return`",
-            "while merges continue",
-            "review.stamp",
-            "git.commit",
-            "worktree.release",
-            "`Block ticket: none`",
-            "**Release gate:**",
-            "`Release gate: yes`",
-            "wait for it to finish or stop",
-            "resulting frontier",
+            "review_watermark_sweep", "review.marker", "review-handler",
+            "unless a sweep is already running on this track",
+            "pooled `full`", "pinned to the range head", "`Stamp: return`",
+            "while merges continue", "review.stamp", "commit the ledger",
+            "release the worktree and scratch branch", "`Stamp: track`",
+            "before the next review-track merge", "verify, merge, and re-review", "without asking first",
+            "design/policy", "real debt", "release-gate review",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, sweep)
-
-        stamp_idx = sweep.index("review.stamp`")
-        commit_idx = sweep.index("git.commit`")
-        release_idx = sweep.index("worktree.release`")
-        self.assertLess(stamp_idx, commit_idx)
-        self.assertLess(commit_idx, release_idx)
 
         raw = playbook_source("lead-review")
         start = raw.index("### Immediate sweep")
@@ -166,7 +149,8 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
         for phrase in (
             "On `review_watermark_sweep`",
             "`{{.SkillNamespace}}:lead-review` (`### Immediate sweep`)",
-            "`review_watermark` refusal or `review_watermark_diverged`",
+            "review_watermark_diverged", "review_watermark",
+            "whiteboard.update", "session.call_user", "merge/tool/ledger failures",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, git_sec)
