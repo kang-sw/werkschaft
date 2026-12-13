@@ -741,4 +741,42 @@ func TestRunHeapWatchdogGCConfirmation(t *testing.T) {
 			t.Fatalf("gcCalls = %d, want 1", gcCalls.Load())
 		}
 	})
+
+	t.Run("abort-reason-precedence", func(t *testing.T) {
+		var heap atomic.Uint64
+		heap.Store(300)
+		limits := normalizeLimits(Limits{
+			HeapSamplePeriod: time.Millisecond,
+			HeapGrowthLimit:  50,
+			CPUSliceLimit:    10 * time.Millisecond,
+			HardDeadline:     20 * time.Millisecond,
+			CleanupGrace:     time.Millisecond,
+			ReadHeapObjects:  heap.Load,
+		})
+		clock := &virtualClock{}
+		limits.Now = clock.now
+		s := newRunState(context.Background(), goja.New(), limits)
+		t0 := time.Now()
+		clock.add(30 * time.Millisecond)
+		s.mu.Lock()
+		s.heapBaseline = 100
+		s.cpuStart = t0.Add(-20 * time.Millisecond)
+		s.heapSampleAt = t0.Add(-5 * time.Millisecond)
+		s.jsActive = true
+		s.beginCleanupLocked(errors.New("cleanup"))
+		// Injected sampler (heapConfirmGC == nil): heap > CPU > cleanup > hard deadline.
+		reason, needGC, _ := s.sampleWatchdogLocked(t0, false, 5*time.Millisecond)
+		if reason != "script memory growth limit exceeded" || needGC {
+			s.mu.Unlock()
+			t.Fatalf("expected memory growth precedence, got reason=%q needGC=%v", reason, needGC)
+		}
+		// With GC confirm enabled and an already-expired CPU slice, CPU wins without running GC.
+		s.heapConfirmGC = func() { t.Fatal("unexpected GC when CPU slice already exceeded") }
+		s.heapSampleAt = t0.Add(-5 * time.Millisecond)
+		reason, needGC, _ = s.sampleWatchdogLocked(t0, false, 5*time.Millisecond)
+		s.mu.Unlock()
+		if !strings.Contains(reason, "CPU slice") || needGC {
+			t.Fatalf("expected CPU slice precedence, got reason=%q needGC=%v", reason, needGC)
+		}
+	})
 }

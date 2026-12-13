@@ -249,13 +249,20 @@ return { joined, defJoined, order, threw };`,
 const okEmoji = ['🙂','🙂','🙂','🙂'].join('') === '🙂🙂🙂🙂';
 let overEmoji = false;
 try { ['🙂','🙂','🙂','🙂','a'].join(''); } catch (e) { overEmoji = e instanceof RangeError; }
-const okLone = ['\ud800','\ud800','\ud800','\ud800','\ud800'].join('').length === 5;
+const loneJoined = ['\ud800','x'].join('');
+const okLone = loneJoined.length === 2 && loneJoined.charCodeAt(0) === 0xd800 && loneJoined.charCodeAt(1) === 0x78;
+const loneSep = ['a','b'].join('\ud800');
+const okLoneSep = loneSep.length === 3 && loneSep.charCodeAt(1) === 0xd800;
+const splitPair = ['\ud83d','\ude00'].join('');
+const okSplitPair = splitPair === '\u{1F600}';
+let overSplitPair = false;
+try { ['\ud83d','\ude00','12345678901'].join(''); } catch (e) { overSplitPair = e instanceof RangeError; }
 let overLone = false;
 try { ['\ud800','\ud800','\ud800','\ud800','\ud800','ab'].join(''); } catch (e) { overLone = e instanceof RangeError; }
-const hidden = typeof utf8Bytes === 'undefined' && typeof joinParts === 'undefined'
+const hidden = typeof utf8Bytes === 'undefined' && typeof origJoin === 'undefined'
 	&& !Object.getOwnPropertyNames(this).includes('utf8Bytes')
-	&& !Object.getOwnPropertyNames(this).includes('joinParts');
-okEmoji && overEmoji && okLone && overLone && hidden`)
+	&& !Object.getOwnPropertyNames(this).includes('origJoin');
+okEmoji && overEmoji && okLone && okLoneSep && okSplitPair && overSplitPair && overLone && hidden`)
 		if err != nil || !v.ToBoolean() {
 			t.Fatalf("surrogate/helper check failed: val=%v err=%v", v, err)
 		}

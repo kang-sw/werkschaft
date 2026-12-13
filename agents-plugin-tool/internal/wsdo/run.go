@@ -375,39 +375,40 @@ func (s *runState) sampleWatchdogLocked(now time.Time, postGC bool, gcCooldown t
 		// call from a successful result that must remain available to JS.
 		s.mainCancel()
 	}
-	if s.cleanup && s.cleanupCtx.Err() != nil {
-		return "script cleanup grace deadline exceeded", false, s.jsEpoch
-	}
+	var deadlineReason string
 	if s.elapsedLocked() >= s.hardCeiling {
-		return "script hard deadline exceeded", false, s.jsEpoch
+		deadlineReason = "script hard deadline exceeded"
+	}
+	if s.cleanup && s.cleanupCtx.Err() != nil {
+		deadlineReason = "script cleanup grace deadline exceeded"
 	}
 	if !s.jsActive {
-		return "", false, s.jsEpoch
+		return deadlineReason, false, s.jsEpoch
 	}
+	var cpuReason string
 	if now.Sub(s.cpuStart) >= s.l.CPUSliceLimit {
-		return fmt.Sprintf("pure-JS CPU slice limit exceeded (%s)", s.l.CPUSliceLimit), false, s.jsEpoch
+		cpuReason = fmt.Sprintf("pure-JS CPU slice limit exceeded (%s)", s.l.CPUSliceLimit)
 	}
-	if !postGC && now.Sub(s.heapSampleAt) < s.l.HeapSamplePeriod {
-		return "", false, s.jsEpoch
+	if postGC || now.Sub(s.heapSampleAt) >= s.l.HeapSamplePeriod {
+		heap := s.l.ReadHeapObjects()
+		s.heapSampleAt = now
+		if heap < s.heapBaseline {
+			// Lowering a stale pre-GC baseline to the true live floor avoids hiding
+			// real leaks without weakening sawtooth tolerance.
+			s.heapBaseline = heap
+		} else if heap-s.heapBaseline > s.l.HeapGrowthLimit {
+			if s.heapConfirmGC == nil || postGC {
+				return "script memory growth limit exceeded", false, s.jsEpoch
+			}
+			if cpuReason == "" && deadlineReason == "" && (s.lastHeapGC.IsZero() || now.Sub(s.lastHeapGC) >= gcCooldown) {
+				return "", true, s.jsEpoch
+			}
+		}
 	}
-	heap := s.l.ReadHeapObjects()
-	s.heapSampleAt = now
-	if heap < s.heapBaseline {
-		// Lowering a stale pre-GC baseline to the true live floor avoids hiding
-		// real leaks without weakening sawtooth tolerance.
-		s.heapBaseline = heap
-		return "", false, s.jsEpoch
+	if cpuReason != "" {
+		return cpuReason, false, s.jsEpoch
 	}
-	if heap-s.heapBaseline <= s.l.HeapGrowthLimit {
-		return "", false, s.jsEpoch
-	}
-	if s.heapConfirmGC == nil || postGC {
-		return "script memory growth limit exceeded", false, s.jsEpoch
-	}
-	if s.lastHeapGC.IsZero() || now.Sub(s.lastHeapGC) >= gcCooldown {
-		return "", true, s.jsEpoch
-	}
-	return "", false, s.jsEpoch
+	return deadlineReason, false, s.jsEpoch
 }
 
 type hostFailure struct {
@@ -790,8 +791,8 @@ func rejectedError(vm *goja.Runtime, value goja.Value) (retErr error) {
 }
 
 // harden installs guards before freezing intrinsics. The closure keeps native
-// constructors and Go string/join helpers private; no user-accessible property
-// retains an unguarded Array or helper reference.
+// constructors and the Go UTF-8 byte counter private; no user-accessible
+// property retains an unguarded Array or helper reference.
 func harden(vm *goja.Runtime, l Limits) error {
 	l = normalizeLimits(l)
 	maxArrayLen := max(0, l.MaxArrayLen)
@@ -808,40 +809,6 @@ func harden(vm *goja.Runtime, l Limits) error {
 		}
 		return vm.ToValue(n)
 	}
-	joinParts := func(call goja.FunctionCall) goja.Value {
-		raw, ok := call.Argument(0).Export().([]any)
-		if !ok {
-			panic(jsError(vm, "TypeError", "invalid join parts"))
-		}
-		if len(raw) == 0 {
-			return vm.ToValue("")
-		}
-		sep := call.Argument(1).String()
-		totalBytes := int(call.Argument(2).ToInteger())
-		if totalBytes < 0 || totalBytes > maxStringBytes {
-			panic(jsError(vm, "RangeError", "sandbox allocation limit exceeded"))
-		}
-		var sb strings.Builder
-		sb.Grow(totalBytes)
-		for i, item := range raw {
-			part, ok := item.(string)
-			if !ok {
-				panic(jsError(vm, "TypeError", "invalid join part"))
-			}
-			add := len(part)
-			if i > 0 && len(sep) > 0 {
-				add += len(sep)
-			}
-			if sb.Len()+add > maxStringBytes {
-				panic(jsError(vm, "RangeError", "sandbox allocation limit exceeded"))
-			}
-			if i > 0 && len(sep) > 0 {
-				sb.WriteString(sep)
-			}
-			sb.WriteString(part)
-		}
-		return vm.ToValue(sb.String())
-	}
 	fnVal, err := vm.RunScript("ws-hardening.js", hardeningScript)
 	if err != nil {
 		return err
@@ -850,7 +817,7 @@ func harden(vm *goja.Runtime, l Limits) error {
 	if !ok {
 		return errors.New("hardening initializer is not callable")
 	}
-	_, err = fn(vm.GlobalObject(), vm.ToValue(maxArrayLen), vm.ToValue(maxStringBytes), vm.ToValue(utf8Bytes), vm.ToValue(joinParts))
+	_, err = fn(vm.GlobalObject(), vm.ToValue(maxArrayLen), vm.ToValue(maxStringBytes), vm.ToValue(utf8Bytes))
 	return err
 }
 
@@ -884,9 +851,9 @@ func utf8ByteCount(s goja.String, maxBytes int) (int, bool) {
 	return total, true
 }
 
-const hardeningScript = `(function(Amax,Smax,utf8Bytes,joinParts){
+const hardeningScript = `(function(Amax,Smax,utf8Bytes){
 'use strict';
-const G=this, A=Array, O=Object, F=Function, SP=String.prototype, AP=A.prototype;
+const G=this, A=Array, O=Object, F=Function, SP=String.prototype, AP=A.prototype, origJoin=AP.join;
 const define=O.defineProperty, freeze=O.freeze, getProto=O.getPrototypeOf;
 function deny(){throw new TypeError('dynamic code construction is forbidden');}
 function range(){throw new RangeError('sandbox allocation limit exceeded');}
@@ -951,7 +918,7 @@ install(AP,'join',function(separator){
  if(n===0)return '';
  if(n===1){const v=obj[0],s=v===null||v===undefined?'':String(v);bytes(s);return s;}
  const parts=[];for(let i=0;i<n;i++){const v=obj[i],s=v===null||v===undefined?'':String(v);used+=bytes(s);if(used>Smax)range();parts[i]=s;}
- return joinParts(parts,sep,used);
+ return origJoin.call(parts,sep);
 });
 install(SP,'repeat',function(count){const s=str(this),n=integer(count);if(n<0||!Number.isFinite(n))range();if(!s.length||!n)return '';if(bytes(s)*n>Smax)range();let out='',part=s,k=n;while(k>0){if(k-2*Math.floor(k/2))out+=part;k=Math.floor(k/2);if(k)part+=part;}return out;});
 function pad(left){return function(target,padding){
