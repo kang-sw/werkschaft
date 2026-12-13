@@ -69,7 +69,7 @@ const reportOnly = process.env.AUDIT_BOUND_EXPECT === 'report';
       assert.ok(pinnedGap <= 24, `rows arriving under a bottom-pinned view keep it pinned (${pinnedGap}px off)`);
       assert.equal(m.foldRows, 0, 'no detached audit run summaries');
       assert.ok(m.banners <= 1, `one session banner (${m.banners})`);
-      assert.ok(m.visibleEventRows <= 3, `noise rows are folded (${m.visibleEventRows} visible)`);
+      assert.equal(m.visibleEventRows, m.eventRows, 'without measured turn windows, bounded unassigned events stay standalone');
     }
   } finally {
     await browser.close();

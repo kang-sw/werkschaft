@@ -39,7 +39,7 @@
         var turnFooter = c.getAttribute("data-conv-turn") === "1" && c.hasAttribute("data-turn-at") ? c : null;
         var footer = c.classList.contains("turnline") ? c : (turnFooter || c.querySelector(".turnline"));
         var at = (turnFooter && turnFooter.getAttribute("data-turn-at")) || c.getAttribute("data-at") || "";
-        var ent = { el: c, key: key, at: at, turn: !!footer, footer: footer };
+        var ent = { el: c, key: key, at: at, turnStart: footer ? c.getAttribute("data-turn-start") || "" : "", turn: !!footer, footer: footer };
         if (!footer && c.matches(".msg, .user-batch, .reply-batch, .mailline, .mail-block, .mail-notification, .exec-notice, .wbeffects, .boundary-badge, .apanswered, .cardref, .cmdrun, .uiline, .input-record")) ent.source = c;
         if (c.matches(".au-tools, .toolsline")) {
           var rows = Array.from(c.querySelectorAll(".au-row"));
@@ -751,10 +751,13 @@
     }
     doc.addEventListener("toggle", function (e) { auLoadPreview(e.target); }, true);
     function auHasCompletionSignal(detail, evDetail) {
+      var row = detail.querySelector(".au-row");
+      // Running rows also carry elapsed duration and may gain token counts.
+      // Only the completed summary can authorize a completion refetch.
+      if (row && row.classList.contains("au-run")) return false;
       if (evDetail && evDetail.completed) return true;
       var dur = detail.querySelector(".au-dur");
       if (dur && dur.textContent.trim()) return true;
-      var row = detail.querySelector(".au-row");
       if (row && row.classList && row.classList.contains("au-fail")) return true;
       var tok = detail.querySelector(".au-tok");
       var tokTxt = tok ? tok.textContent.trim() : "";

@@ -51,7 +51,48 @@
   function liveCallStashPut(k, d) {
     if (!k || !d) return;
     var s = liveCallStore(); if (!s.map[k]) s.order.push(k); s.map[k] = d;
-    while (s.order.length > 64) delete s.map[s.order.shift()];
+    // Pending output markers alone must not evict a reader's open preview.
+    // One complete live snapshot names at most 5 batches * 32 calls. Keep
+    // that full handoff, including a snapshot with more than 64 open calls.
+    while (s.order.length > 160) {
+      var victim = s.order[0], priority = liveCallPriority(s.map[victim]);
+      for (var i = 1; i < s.order.length; i++) {
+        var next = liveCallPriority(s.map[s.order[i]]);
+        if (next < priority) { victim = s.order[i]; priority = next; }
+      }
+      delete s.map[victim]; s.order.splice(s.order.indexOf(victim), 1);
+    }
+  }
+  function liveCallPriority(d) {
+    var items = childByClass(d, "conv-audit-items");
+    return d.open ? 3 : d.hasAttribute("data-au-preview") || (items && items.children.length) ? 2 : 1;
+  }
+  // Read the bounded mounted entry window, rather than retaining an unbounded
+  // tombstone set. Persisted calls win even when a later live SSE is stale.
+  function suppressPersistedLiveCalls(fresh) {
+    var entries = typeof region === "function" ? region("entries") : null;
+    var byKey = Object.create(null);
+    collectCallDetails(entries, byKey);
+    var calls = fresh && fresh.querySelectorAll ? fresh.querySelectorAll("details.au-call-details[data-key]") : [];
+    for (var i = 0; i < calls.length; i++) {
+      var d = calls[i];
+      if (!byKey[d.getAttribute("data-key")]) continue;
+      var row = d.parentNode;
+      if (row && row.tagName === "LI") row.remove();
+      else d.remove();
+    }
+  }
+  function pruneEmptyLiveGroups(root) {
+    var heads = root && root.querySelectorAll ? root.querySelectorAll(".au-do-head[data-do-group]") : [];
+    for (var i = 0; i < heads.length; i++) {
+      var head = heads[i], row = head.parentNode, list = row && row.parentNode;
+      if (!list) continue;
+      var children = list.querySelectorAll(".au-do-child[data-do-id]"), keep = false;
+      for (var j = 0; j < children.length; j++) {
+        if (children[j].getAttribute("data-do-id") === head.getAttribute("data-do-group")) { keep = true; break; }
+      }
+      if (!keep) row.remove();
+    }
   }
   function liveCallStashTake(k) {
     var s = liveCallStore(), d = s.map[k] || null;
@@ -114,11 +155,14 @@
     for (var i = 0; i < fresh.length; i++) {
       var f = fresh[i], k = f.getAttribute("data-key"), cur = byKey[k] || liveCallStashTake(k);
       if (!cur || cur === f) continue;
-      delete byKey[k];
+      delete byKey[k]; liveCallStashTake(k);
       syncCallDetails(cur, f, updated, turnCompleted);
+      var previous = cur.parentNode;
       f.parentNode.replaceChild(cur, f);
+      if (previous && previous.tagName === "LI" && !previous.children.length) previous.remove();
       res.grafted++;
     }
+    pruneEmptyLiveGroups(extra);
     return res;
   }
   function patchLiveBubble(cur, fresh) {
@@ -228,6 +272,8 @@
     if (!src) { el.innerHTML = html; restoreOpen(el); fmtTimes(el); if (typeof sweepOutImgs === "function") sweepOutImgs(el); return; }
     var clive = src.querySelector ? src.querySelector(".clive") : null;
     var newTurn = src.querySelector ? src.querySelector(".au-tools[data-key=\"tools-live\"]") : null;
+    suppressPersistedLiveCalls(newTurn);
+    pruneEmptyLiveGroups(newTurn);
     if (newTurn) graftLiveCalls(el, newTurn, updated);
     if (oldTurn) {
       var leftovers = el.querySelectorAll ? el.querySelectorAll("details.au-call-details[data-key]") : [];

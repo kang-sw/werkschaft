@@ -145,7 +145,7 @@ const entry = async (f, tag) => {
     await call('stage=tool');
     const tools = f.locator('#r-convlive .au-tools[data-key="tools-live"]');
     await tools.waitFor();
-    await f.waitForFunction(() => document.querySelector('#r-convlive .activity')?.textContent.includes('mcp_ws_mailbox_send'));
+    await f.waitForFunction(() => document.querySelector('#r-convlive .au-row.au-run[data-call="follow-live-send"] .spin'));
     await f.locator('#bgbadge').waitFor();
     await frames(f, 5);
     await checkFollow('live tool and mail');

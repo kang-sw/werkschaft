@@ -3,7 +3,6 @@ package mcp
 import (
 	"slices"
 
-	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -29,12 +28,24 @@ func (s *Server) recordWhiteboardEffects(key string, effects []wswhiteboard.Effe
 		e.After = wslive.ScrubSessionKeys(e.After, key)
 	}
 	entry, _ := wslive.NewWhiteboardEffects(effects)
-	var slot wsdashboard.HostedSlot
+	var appended bool
 	if ls := s.live.existing(key); ls != nil {
-		slot = ls.slot
+		release, ownerErr := s.lockLiveRingOwner(key, ls.dir, ls.slot)
+		ls.mu.Lock()
+		ring := ls.state.FlushTools()
+		if len(ring) > 0 {
+			ls.dirty = true
+			ls.scheduleLocked(currentLiveSeams().debounce)
+		}
 		ls.ringMu.Lock()
-		defer ls.ringMu.Unlock()
+		ls.mu.Unlock()
+		appended = s.appendSessionRingOwned(key, ls, append(ring, entry), ownerErr == nil)
+		ls.ringMu.Unlock()
+		if release != nil {
+			release()
+		}
+	} else {
+		_, appended = s.appendHostedRing(key, dir, []wslive.RingEntry{entry})
 	}
-	appended := s.appendLiveRing(key, dir, slot, []wslive.RingEntry{entry})
 	s.debugEvent("whiteboard.conversation_projection", map[string]any{"appended": appended})
 }

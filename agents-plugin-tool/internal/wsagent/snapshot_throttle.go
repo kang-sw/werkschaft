@@ -222,16 +222,45 @@ func (w *liveWriter) writeWithStream(res wslive.Result, err error, kind string, 
 	w.holdOutputRate(res.OutputRate)
 	ringAppended := false
 	if len(res.Ring) > 0 {
-		if err := w.withOwner(func() error {
-			// AppendRing can fail after writing part of a batch. Fence that
-			// line too so replay cannot duplicate its successful entries.
+		w.clearRingRetry()
+		entries := append(w.unwritten, res.Ring...)
+		w.unwritten = nil
+		n := 0
+		attempted := false
+		err := w.withOwner(func() error {
+			// Even a partial append fences replay of the committed prefix.
 			w.ringDirty = true
-			return w.appendRing(wslive.RingDir(w.dir), res.Ring)
-		}); err != nil {
+			attempted = true
+			var err error
+			n, err = w.appendRing(wslive.RingDir(w.dir), entries)
+			return err
+		})
+		if err != nil {
+			// A refused owner leaves the whole tool suffix pending, just as
+			// MCP does. Never write it outside a later successful owner fence.
+			for _, entry := range entries[n:] {
+				if entry.Kind == wslive.RingTools {
+					w.unwritten = append(w.unwritten, entry)
+				}
+			}
+			const retryCap = 256
+			if dropped := len(w.unwritten) - retryCap; dropped > 0 {
+				w.unwritten = append([]wslive.RingEntry(nil), w.unwritten[dropped:]...)
+				fmt.Fprintf(w.log, "agent %s: ring retry dropped: %d\n", w.st.ReplyID(), dropped)
+			}
 			fmt.Fprintf(w.log, "agent %s: ring write: %v\n", w.st.ReplyID(), err)
-		} else {
-			ringAppended = true
 		}
+		if err != nil && len(w.unwritten) > 0 {
+			w.cancelRingRetry = wslive.RegisterRingRetry(wslive.RingDir(w.dir), func() error {
+				// A refused ownership attempt has not advanced the loop's
+				// replay fence. Leave that retry to the writer's next intake.
+				if !attempted {
+					return err
+				}
+				return w.flushRingRetry()
+			})
+		}
+		ringAppended = n > 0
 	}
 	if !res.Changed && len(res.Ring) == 0 {
 		return false
@@ -370,6 +399,9 @@ func (w *liveWriter) publishSnapshotToSlot(slot wsdashboard.HostedSlot, snap wsl
 }
 
 func (w *liveWriter) closeSlot() {
+	releaseOrder := wslive.LockRingOrder(wslive.RingDir(w.dir))
+	w.clearRingRetry()
+	releaseOrder()
 	w.stopStreamTimer()
 	defer func() {
 		_ = w.outputRates.Close()
@@ -391,4 +423,48 @@ func (w *liveWriter) closeSlot() {
 	}
 	w.setSlot(nil)
 	slot.Close()
+}
+
+// These helpers run under the shared ring order fence, including external
+// drains. They touch no reducer or loop-owned snapshot/cursor state.
+func (w *liveWriter) clearRingRetry() {
+	if w.cancelRingRetry != nil {
+		w.cancelRingRetry()
+		w.cancelRingRetry = nil
+	}
+}
+
+func (w *liveWriter) flushRingRetry() error {
+	n := 0
+	err := w.withOwner(func() error {
+		var err error
+		n, err = w.appendRing(wslive.RingDir(w.dir), w.unwritten)
+		return err
+	})
+	w.unwritten = w.unwritten[n:]
+	if len(w.unwritten) == 0 {
+		w.unwritten = nil
+		w.clearRingRetry()
+	}
+	if n > 0 {
+		if slot := w.currentSlot(); slot != nil {
+			slot.RingAppended()
+		} else if w.wake != nil {
+			w.wake()
+		}
+	}
+	return err
+}
+
+// flushTools is the recovery boundary for completions not followed by TurnEnd.
+// Take the same fence as intake before touching either reducer or retry state.
+func (w *liveWriter) flushTools() {
+	dir := wslive.RingDir(w.dir)
+	release := wslive.LockRingOrder(dir)
+	defer release()
+	if ring := w.st.FlushTools(); len(ring) > 0 {
+		w.write(wslive.Result{Ring: ring}, nil, wslive.RingTools, false)
+	} else if err := wslive.FlushRingRetry(dir); err != nil {
+		fmt.Fprintf(w.log, "agent %s: recovery ring retry: %v\n", w.st.ReplyID(), err)
+	}
 }

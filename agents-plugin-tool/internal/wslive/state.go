@@ -285,9 +285,14 @@ type State struct {
 	compactStartedAt int64
 	compactTrigger   string
 
-	// gap holds the lead's batches finished since its last conversation
-	// entry (toolGap); flushTools moves it to the ring.
-	gap toolGap
+	// pending holds completions until the owner drains them for one append.
+	pending []RingEntry
+	// callBatches follows the adapter's full batch window; callIDs survives
+	// resets and is bounded independently of that window.
+	callBatches map[string]*callBatchLedger
+	callIDs     map[string]struct{}
+	callIDOrder []string
+	callIDNext  int
 
 	agents map[string]*agentState
 	// spawnAliases groups native/daemon producer ids for retention. A native
@@ -399,7 +404,7 @@ func (st *State) RecordDoSubCall(callID, parentID, tool, argsPreview string, sta
 	} else {
 		st.lead.done++
 	}
-	st.gap.add(BatchView{
+	st.queueTools(BatchView{
 		Epoch: "ws-do", Seq: int64(st.batchesEnded), ToolNames: []string{tool},
 		CallCount: 1, Failed: failures, StartedAt: startedAt, EndedAt: endedAt,
 		Calls: []BatchCall{{Name: tool, ID: cleanLine(callID, CallIDMaxBytes),
@@ -445,7 +450,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 	switch ev.Kind {
 	case KindReset:
 		st.summary.resync = st.turnStartedAt > 0
-		*st = State{replyID: st.replyID, adapter: st.adapter, scrub: st.scrub, agents: map[string]*agentState{}, batchesEnded: st.batchesEnded, host: st.host, summary: st.summary, observations: st.observations, observed: st.observed, lastTurnOutput: st.lastTurnOutput, outputRate: st.outputRate}
+		*st = State{replyID: st.replyID, adapter: st.adapter, scrub: st.scrub, agents: map[string]*agentState{}, batchesEnded: st.batchesEnded, host: st.host, summary: st.summary, observations: st.observations, observed: st.observed, lastTurnOutput: st.lastTurnOutput, outputRate: st.outputRate, callIDs: st.callIDs, callIDOrder: st.callIDOrder, callIDNext: st.callIDNext, pending: st.pending}
 		st.lead.phase = PhaseIdle
 		res.Changed = true
 	case KindTurnStart:
@@ -485,7 +490,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 		fresh := closeBatches(&st.lead, at)
 		st.turnBatches += len(fresh)
 		st.batchesEnded += uint64(len(fresh))
-		st.gapAdd(fresh)
+		st.completeCalls(st.lead.batches, fresh, false)
 		st.lead.permission = nil
 		st.flushTools(&res)
 		if st.turnStartedAt > 0 {
@@ -514,6 +519,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 			return Result{}, err
 		}
 		st.acceptSummary(ev.ReasoningSummary)
+		st.flushTools(&res)
 		res.Changed = true
 	case KindPermission:
 		if !ev.Clear && strings.TrimSpace(ev.Tool) == "" {
@@ -688,7 +694,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 const CardTitleRunes = 200
 
 // Card applies a tracker card reference the lead showed at now: the reply
-// streamed so far and the open tool gap are written first, so the card
+// streamed so far and pending completions are written first, so the card
 // follows the text and the calls that led to it. It is not an adapter event
 // kind: only a host that reads tool results itself (the agent runner) shows
 // cards.
@@ -701,7 +707,7 @@ func (st *State) Card(ref CardRef, now int64) (Result, error) {
 }
 
 // lineAfterReply writes entry at now after the reply streamed so far and
-// the open tool gap, so the line follows the text and the calls that led
+// pending completions, so the line follows the text and the calls that led
 // to it (a card line, a ui line).
 func (st *State) lineAfterReply(entry RingEntry, now int64) Result {
 	leadReply := st.reply

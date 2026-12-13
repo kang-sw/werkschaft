@@ -74,9 +74,8 @@ func TestConversationEntriesFollowBrowser(t *testing.T) {
 				Usage: &wslive.Usage{Background: &background},
 				Lead: wslive.Lead{
 					TurnStartedAt: start, TurnAddedTokens: 21200,
-					ToolGap: &wslive.ToolSummary{Calls: 10, DurationMs: 3000, Batches: []wslive.ToolBatch{
-						{Names: []string{"mcp_ws_mailbox_send"}, Calls: 4, DurationMs: 1000},
-						{Names: []string{"mcp_ws_mailbox_recv"}, Calls: 6, DurationMs: 2000},
+					ToolGap: &wslive.ToolSummary{Calls: 1, Batches: []wslive.ToolBatch{
+						{Names: []string{"mcp_ws_mailbox_send"}, Calls: 1, CallArgs: []wslive.ToolCallArgs{{ID: "follow-live-send", Name: "mcp_ws_mailbox_send", ArgsPreview: "Live tool status"}}},
 					}},
 					Activity: wslive.Activity{Phase: wslive.PhaseTool, PhaseStartedAt: now - 1000, Done: 10, Batches: []wslive.BatchView{
 						{StartedAt: now - 1000, Running: &wslive.RunningView{ToolName: "mcp_ws_mailbox_send", StartedAt: now - 1000}},

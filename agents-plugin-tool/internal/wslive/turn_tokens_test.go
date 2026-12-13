@@ -192,7 +192,14 @@ func TestTurnRingOrderToolsBeforeTurn(t *testing.T) {
 		"epoch": "e1", "seq": 1, "toolNames": []string{"Read"}, "callCount": 1,
 		"startedAt": 2100, "endedAt": endAt,
 	}})
-	if _, err := st.Apply(Event{Kind: KindAgent, Batches: []json.RawMessage{rawBatch[1 : len(rawBatch)-1]}}, 2600); err != nil {
+	toolsRes, err := st.Apply(Event{Kind: KindAgent, Batches: []json.RawMessage{rawBatch[1 : len(rawBatch)-1]}}, 2600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(toolsRes.Ring) != 1 || toolsRes.Ring[0].Kind != RingTools {
+		t.Fatalf("completion intake = %+v", toolsRes.Ring)
+	}
+	if err := AppendRing(dir, toolsRes.Ring); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Apply(statusTokens(6_200), 2800); err != nil {

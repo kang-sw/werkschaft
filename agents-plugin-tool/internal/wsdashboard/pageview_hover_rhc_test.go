@@ -60,7 +60,7 @@ func TestHoverActivityPriority(t *testing.T) {
 			railActivity{Kind: ActExec, Count: 3}},
 		{"streaming reply", wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseReplying}, Reply: &wslive.Reply{Text: "x", StartedAt: 8}}, nil, 0,
 			railActivity{Kind: ActReply, Since: 8}},
-		{"finished tool gap never names a running tool", wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseTool, PhaseStartedAt: 2}, ToolGap: &wslive.ToolSummary{Calls: 5, Tools: []wslive.ToolTally{{Name: "Read", Calls: 3}}}}, nil, 0,
+		{"in-flight summary without running metadata never names a tool", wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseTool, PhaseStartedAt: 2}, ToolGap: &wslive.ToolSummary{Calls: 5, Tools: []wslive.ToolTally{{Name: "Read", Calls: 3}}}}, nil, 0,
 			railActivity{Kind: ActTool, Since: 2}},
 		{"permission without details", wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhasePermission}}, nil, 0,
 			railActivity{Kind: ActPerm}},

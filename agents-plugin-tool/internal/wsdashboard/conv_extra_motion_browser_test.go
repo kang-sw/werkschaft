@@ -88,11 +88,8 @@ func TestConvExtraMotionBrowser(t *testing.T) {
 			TurnStartedAt:   now.Add(-7 * time.Second).UnixMilli(),
 			TurnAddedTokens: 1440,
 			ToolGap: &wslive.ToolSummary{
-				Calls:      3,
-				DurationMs: 4100,
-				InBytes:    400,
-				OutBytes:   1200,
-				Batches:    []wslive.ToolBatch{{Names: []string{"ws/exec.shell"}, Calls: 3, DurationMs: 4100}},
+				Calls:   1,
+				Batches: []wslive.ToolBatch{{Names: []string{"ws/exec.shell"}, Calls: 1, CallArgs: []wslive.ToolCallArgs{{ID: "motion-running", Name: "ws/exec.shell", ArgsPreview: "go test ./internal/wsdashboard/..."}}}},
 			},
 		},
 	})

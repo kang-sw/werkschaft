@@ -1,16 +1,17 @@
 package wslive
 
 import (
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
-// The lead's tool-usage summary: the finished tool batches between two
-// conversation entries, folded into one row. The state accumulates them as
-// the batches finish (toolGap), shows the open gap in the snapshot
-// (Lead.ToolGap), and writes it to the ring as one RingTools entry just
-// before the next conversation entry. It holds tool names, counts, clocks,
+// The lead's tool-usage summaries use the same shape for historical batches,
+// individual completed calls, and the snapshot's in-flight calls. toolGap
+// builds each summary; State queues completed calls for the current intake's
+// ring append. It holds tool names, counts, clocks,
 // token counts, and each listed call's argument preview as the batch carried
 // it (already capped at ArgsPreviewCap); no result content enters it.
 //
@@ -57,8 +58,9 @@ type ToolTally struct {
 	Calls int    `json:"calls"`
 }
 
-// ToolBatch is one finished batch in a ToolSummary: one model request and
-// the tool calls it made.
+// ToolBatch describes calls of one model request. New ring entries carry one
+// completion; historical entries can carry the whole batch. Usage is the
+// request's unsent token delta, so summing entries never multiplies usage.
 type ToolBatch struct {
 	// Names are the batch's distinct tool names; Tools, when the batch
 	// carried its calls, each name's exact call count in call order.
@@ -66,9 +68,9 @@ type ToolBatch struct {
 	Tools  []ToolTally `json:"tools,omitempty"`
 	Calls  int         `json:"calls"`
 	Failed int         `json:"failed,omitempty"`
-	// DurationMs runs from the batch's start to its end.
+	// DurationMs spans the carried call, or the whole historical batch.
 	DurationMs int64 `json:"durationMs,omitempty"`
-	// Usage is the request's tokens, when the adapter reported them.
+	// Usage is this entry's unsent request-token delta, when reported.
 	Usage *TokenUsage `json:"usage,omitempty"`
 	// InBytes and OutBytes sum the batch's tool call input and output byte
 	// lengths across carried calls, when the adapter reported them.
@@ -96,9 +98,9 @@ type ToolCallArgs struct {
 	OutBytes int    `json:"outBytes,omitempty"`
 }
 
-// ToolSummary is the lead's finished tool batches over one gap.
+// ToolSummary describes tool calls using the historical batch summary shape.
 type ToolSummary struct {
-	// Calls is every call in the gap, Failed those that failed.
+	// Calls is every call in the summary, Failed those that failed.
 	Calls  int `json:"calls"`
 	Failed int `json:"failed,omitempty"`
 	// DurationMs runs from the first batch's start to the last one's end.
@@ -107,7 +109,7 @@ type ToolSummary struct {
 	// the calls no listed name accounts for.
 	Tools      []ToolTally `json:"tools,omitempty"`
 	OtherCalls int         `json:"otherCalls,omitempty"`
-	// Batches lists the gap's batches in order, up to ToolSummaryBatches;
+	// Batches lists the summary's batches in order, up to ToolSummaryBatches;
 	// BatchesOmitted counts the later ones left out.
 	Batches        []ToolBatch `json:"batches,omitempty"`
 	BatchesOmitted int         `json:"batchesOmitted,omitempty"`
@@ -120,8 +122,8 @@ type ToolSummary struct {
 	OutBytes int `json:"outBytes,omitempty"`
 }
 
-// toolGap accumulates the lead's finished batches since the last
-// conversation entry. Its size is bounded whatever the turn does.
+// toolGap builds a bounded summary, shared by per-call ring entries, legacy
+// whole batches, and in-flight snapshot projection.
 type toolGap struct {
 	counts         map[string]int
 	otherCalls     int
@@ -176,7 +178,7 @@ func (g *toolGap) add(b BatchView) {
 			}
 			tallies[i].Calls++
 		}
-	} else {
+	} else if b.CallCount > 0 {
 		for _, name := range b.ToolNames {
 			n := 1
 			if len(b.ToolNames) == 1 {
@@ -291,4 +293,185 @@ func (g *toolGap) flush() *RingEntry {
 		return nil
 	}
 	return &RingEntry{Kind: RingTools, Tools: s}
+}
+
+// callBatchLedger lives only while the adapter lists its batch. The keys use
+// IDs when present, otherwise the raw index (never the filtered slice index).
+type callBatchLedger struct {
+	keys      map[string]bool
+	completed int
+	failed    int
+	usageSent TokenUsage
+}
+
+const callIDCap = 4096
+
+var doChildIDPattern = regexp.MustCompile(`^do-\d+-\d+$`)
+
+func (st *State) rememberCallID(id string) {
+	if id == "" {
+		return
+	}
+	if _, ok := st.callIDs[id]; ok {
+		return
+	}
+	if st.callIDs == nil {
+		st.callIDs = make(map[string]struct{})
+	}
+	if len(st.callIDOrder) == callIDCap {
+		delete(st.callIDs, st.callIDOrder[st.callIDNext])
+		st.callIDOrder[st.callIDNext] = id
+		st.callIDNext = (st.callIDNext + 1) % callIDCap
+	} else {
+		st.callIDOrder = append(st.callIDOrder, id)
+	}
+	st.callIDs[id] = struct{}{}
+}
+
+// SeedCallIDs remembers retained harness completions once at startup. Synthetic
+// ws/do child IDs restart their counters in each process and cannot be seeded.
+func (st *State) SeedCallIDs(records []RingRecord) {
+	for _, r := range records {
+		if r.Kind != RingTools || r.Tools == nil {
+			continue
+		}
+		for _, b := range r.Tools.Batches {
+			for _, c := range b.CallArgs {
+				if !doChildIDPattern.MatchString(c.ID) {
+					st.rememberCallID(c.ID)
+				}
+			}
+		}
+	}
+}
+
+func (st *State) queueTools(b BatchView) {
+	var g toolGap
+	g.add(b)
+	st.pending = append(st.pending, *g.flush())
+}
+
+func (l *callBatchLedger) usageDelta(u *TokenUsage) *TokenUsage {
+	if u == nil {
+		return nil
+	}
+	d := TokenUsage{
+		Input:      max(u.Input-l.usageSent.Input, 0),
+		Output:     max(u.Output-l.usageSent.Output, 0),
+		CacheRead:  max(u.CacheRead-l.usageSent.CacheRead, 0),
+		CacheWrite: max(u.CacheWrite-l.usageSent.CacheWrite, 0),
+	}
+	if d == (TokenUsage{}) {
+		return nil
+	}
+	return &d
+}
+
+// completeCalls inspects the full normalized adapter window before BatchCap
+// trimming. It changes no batch/turn counters: countFinished still owns them.
+func (st *State) completeCalls(batches, fresh []BatchView, prune bool) {
+	if st.callBatches == nil {
+		st.callBatches = make(map[string]*callBatchLedger)
+	}
+	finished := make(map[string]bool, len(fresh))
+	for _, b := range fresh {
+		finished[batchKey(b)] = true
+	}
+	listed := make(map[string]bool, len(batches))
+	type completion struct {
+		batch      BatchView
+		order, pos int
+		ledger     *callBatchLedger
+		usage      *TokenUsage
+	}
+	var ready []completion
+	for order, b := range batches {
+		key := batchKey(b)
+		listed[key] = true
+		l := st.callBatches[key]
+		if l == nil {
+			l = &callBatchLedger{keys: make(map[string]bool)}
+			st.callBatches[key] = l
+		}
+		before := len(ready)
+		for _, c := range b.Calls {
+			if b.EndedAt == 0 && !c.ended {
+				continue
+			}
+			ck := c.ID
+			if ck == "" {
+				ck = key + "#" + strconv.Itoa(c.pos)
+			}
+			if l.keys[ck] {
+				continue
+			}
+			_, known := st.callIDs[c.ID]
+			// A reset/replay has no batch ledger. A known first completion
+			// baselines current usage to avoid charging retained tokens twice.
+			if len(l.keys) == 0 && known && b.Usage != nil {
+				l.usageSent = *b.Usage
+			}
+			l.keys[ck] = true
+			l.completed++
+			failed := 0
+			if c.Failed {
+				failed = 1
+				l.failed++
+			}
+			if known {
+				continue
+			}
+			st.rememberCallID(c.ID)
+			single := BatchView{ToolNames: []string{c.Name}, CallCount: 1, Failed: failed,
+				StartedAt: c.StartedAt, EndedAt: c.EndedAt, Calls: []BatchCall{c}}
+			ready = append(ready, completion{single, order, c.pos, l, b.Usage})
+		}
+		if finished[key] {
+			n := b.CallCount - max(len(b.Calls), l.completed)
+			if len(b.Calls) == 0 && l.completed == 0 {
+				// Older adapters carry only counts. Preserve their exact shape.
+				ready = append(ready, completion{b, order, BatchCallCap, l, b.Usage})
+			} else if n > 0 {
+				carriedFailed := 0
+				for _, c := range b.Calls {
+					if c.Failed {
+						carriedFailed++
+					}
+				}
+				rest := BatchView{ToolNames: b.ToolNames, CallCount: n,
+					Failed:    min(max(b.Failed-max(l.failed, carriedFailed), 0), n),
+					StartedAt: b.StartedAt, EndedAt: b.EndedAt}
+				ready = append(ready, completion{rest, order, BatchCallCap, l, b.Usage})
+			}
+		}
+		if b.EndedAt > 0 && len(ready) == before && l.usageDelta(b.Usage) != nil {
+			// Late usage without a remaining call still has to reach the ring.
+			onlyUsage := BatchView{ToolNames: b.ToolNames, EndedAt: b.EndedAt}
+			ready = append(ready, completion{onlyUsage, order, BatchCallCap + 1, l, b.Usage})
+		}
+	}
+	sort.SliceStable(ready, func(i, j int) bool {
+		a, b := ready[i], ready[j]
+		if a.batch.EndedAt != b.batch.EndedAt {
+			return a.batch.EndedAt < b.batch.EndedAt
+		}
+		if a.order != b.order {
+			return a.order < b.order
+		}
+		return a.pos < b.pos
+	})
+	for _, c := range ready {
+		c.batch.Usage = c.ledger.usageDelta(c.usage)
+		if c.batch.Usage != nil {
+			c.ledger.usageSent.add(*c.batch.Usage)
+		}
+		st.queueTools(c.batch)
+	}
+	if prune {
+		for k := range st.callBatches {
+			if !listed[k] {
+				delete(st.callBatches, k)
+			}
+		}
+	}
 }

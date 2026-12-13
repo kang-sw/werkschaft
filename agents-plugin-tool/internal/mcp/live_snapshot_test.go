@@ -341,7 +341,7 @@ func TestLiveWriteFailuresNeverFailOrDelayCalls(t *testing.T) {
 	var snapshotAttempts atomic.Int32
 	setLiveSeams(func(s *liveSeams) {
 		s.writeSnapshot = func(string, []byte) error { snapshotAttempts.Add(1); return errors.New("disk full") }
-		s.appendRing = func(string, []wslive.RingEntry) error { return errors.New("disk full") }
+		s.appendRing = func(string, []wslive.RingEntry) (int, error) { return 0, errors.New("disk full") }
 	})
 
 	start := time.Now()

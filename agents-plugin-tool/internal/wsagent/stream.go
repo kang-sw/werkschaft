@@ -566,7 +566,7 @@ type batchTracker struct {
 	seq             int64
 	batch           *toolBatch
 	waitForBatchEnd bool
-	// callIDs makes each finished call carry its normalized harness call ID
+	// callIDs makes each call carry its normalized harness call ID
 	// (wireCall.ID), for the adapters whose audit capture records the same
 	// key as call_id.
 	callIDs bool
@@ -728,7 +728,7 @@ func (t *batchTracker) event() Event {
 		if !contains(w.ToolNames, c.name) {
 			w.ToolNames = append(w.ToolNames, c.name)
 		}
-		wc := wireCall{Name: c.name, StartedAt: c.startedAt, EndedAt: c.endedAt, Failed: c.failed, ArgsPreview: c.args, InBytes: c.inBytes, OutBytes: c.outBytes}
+		wc := wireCall{Name: c.name, StartedAt: c.startedAt, EndedAt: c.endedAt, Failed: c.endedAt > 0 && c.failed, ArgsPreview: c.args, InBytes: c.inBytes, OutBytes: c.outBytes}
 		if t.callIDs {
 			wc.ID = wsaudit.NormalizeID(c.id)
 		}
@@ -748,7 +748,6 @@ func (t *batchTracker) event() Event {
 		}
 	}
 	if running != nil {
-		w.Calls = nil
 		w.Running = &wslive.RunningView{ToolName: running.name, ArgsPreview: running.args, StartedAt: running.startedAt, Done: done, OthersRunning: open - 1}
 	} else {
 		w.EndedAt = &ended

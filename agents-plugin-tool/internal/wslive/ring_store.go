@@ -970,15 +970,15 @@ func trimLegacyRing(dir string) []string {
 	return evicted
 }
 
-func appendRingEntries(dir string, entries []RingEntry) error {
+func appendRingEntries(dir string, entries []RingEntry) (int, error) {
 	if len(entries) == 0 {
-		return nil
+		return 0, nil
 	}
 	records := make([]RingRecord, 0, len(entries))
 	for _, entry := range entries {
 		name, at, err := makeRingName(entry)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		records = append(records, RingRecord{RingEntry: entry, Name: name, At: at})
 	}
@@ -987,32 +987,37 @@ func appendRingEntries(dir string, entries []RingEntry) error {
 		if !rm.closed {
 			if err := rm.ensureLoadedLocked(true); err != nil {
 				rm.mu.Unlock()
-				return err
+				return 0, err
 			}
-			evicted, err := rm.appendRecordsLocked(records)
+			n, evicted, err := rm.appendRecordsNLocked(records)
 			cleanDir := rm.dir
 			rm.mu.Unlock()
-			if err != nil {
-				return err
-			}
-			notifyRingObservers(cleanDir, records, evicted)
-			return nil
+			notifyRingObservers(cleanDir, records[:n], evicted)
+			return n, err
 		}
 		rm.mu.Unlock()
 	}
 	clean := filepath.Clean(dir)
+	n := 0
+	// Even a partial legacy append publishes its committed prefix. Trimming
+	// stays once per append call, outside the per-entry write loop.
+	defer func() {
+		if n > 0 {
+			evicted := trimLegacyRing(clean)
+			notifyRingObservers(clean, records[:n], evicted)
+		}
+	}()
 	for _, rec := range records {
 		raw, err := json.Marshal(rec.RingEntry)
 		if err != nil {
-			return err
+			return n, err
 		}
 		if err := writeLegacyRingRaw(clean, rec.Name, raw); err != nil {
-			return err
+			return n, err
 		}
+		n++
 	}
-	evicted := trimLegacyRing(clean)
-	notifyRingObservers(clean, records, evicted)
-	return nil
+	return n, nil
 }
 
 // appendRingNamed writes one pre-named frozen entry (SummaryCommits), refusing

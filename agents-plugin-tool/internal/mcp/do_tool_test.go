@@ -691,11 +691,12 @@ func TestDoObservabilityInMemory(t *testing.T) {
 	var snapshots, rings atomic.Int32
 	old := setLiveSeams(func(seams *liveSeams) {
 		seams.writeSnapshot = func(string, []byte) error { snapshots.Add(1); return nil }
-		seams.appendRing = func(string, []wslive.RingEntry) error { rings.Add(1); return nil }
+		seams.appendRing = func(_ string, entries []wslive.RingEntry) (int, error) { rings.Add(1); return len(entries), nil }
 	})
 	t.Cleanup(func() { setLiveSeams(func(s *liveSeams) { *s = old }) })
 	slot := &fakeHostedSlot{}
-	ls := &liveSession{state: wslive.NewState(key), slot: slot}
+	// This fixture exercises synchronous memory publication only.
+	ls := &liveSession{state: wslive.NewState(key), slot: slot, quiescing: true}
 	s.live.sessions = map[string]*liveSession{key: ls}
 	t.Cleanup(func() { s.live.mu.Lock(); delete(s.live.sessions, key); s.live.mu.Unlock() })
 	resp := runDo(t, s, key, `return ws.doc({tool:"doc",format:"json"});`)
@@ -718,7 +719,7 @@ func TestDoObservabilityInMemory(t *testing.T) {
 	ls.mu.Lock()
 	snap := ls.state.Snapshot(time.Now().UnixMilli())
 	ls.mu.Unlock()
-	if snap.Lead.ToolGap == nil || snap.Lead.ToolGap.Calls != 1 || len(slot.published()) != 1 || snapshots.Load() != 0 || rings.Load() != 0 {
+	if snap.Lead.ToolGap != nil || snap.Lead.Done != 1 || len(slot.published()) != 1 || snapshots.Load() != 0 || rings.Load() != 1 {
 		t.Fatalf("gap=%+v publish=%d snapshots=%d rings=%d", snap.Lead.ToolGap, len(slot.published()), snapshots.Load(), rings.Load())
 	}
 	_ = runDo(t, s, key, `ws.nonexistent();`)

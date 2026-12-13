@@ -128,8 +128,8 @@ func TestFlatLiveGapGateAndDoContinuation(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			lead := wslive.Lead{Activity: wslive.Activity{Phase: phase}, TurnStartedAt: 1, ToolGap: s}
 			v := buildSessionView(pageInputs{Session: liveSession("self", "/proj", testNow), Snapshot: liveSnap(testNow, lead), Ring: ring, Now: testNow})
-			if v.Conversation.Entries[2].DoAnchors["do-1"] != ring[0].Name+":do-1" {
-				t.Fatal("mail-split continuation lost")
+			if v.Conversation.Entries[2].DoAnchors["do-1"] != ring[2].Name+":do-1" {
+				t.Fatal("empty-parent fragments merged across mail")
 			}
 			raw := string(mustRegions(t, v)[regionConvLive].HTML)
 			if strings.Contains(raw, `data-key="tools-live"`) != (phase != "idle") {
@@ -137,6 +137,9 @@ func TestFlatLiveGapGateAndDoContinuation(t *testing.T) {
 			}
 			if phase != "idle" && !strings.Contains(raw, `data-do-id="`+ring[0].Name+`:do-1"`) {
 				t.Fatal("live continuation lost")
+			}
+			if phase != "idle" && (!strings.Contains(raw, "au-run") || strings.Contains(raw, "au-done")) {
+				t.Fatalf("in-flight continuation must render running: %s", raw)
 			}
 		})
 	}
@@ -151,7 +154,7 @@ func TestFlatLiveGapGateAndDoContinuation(t *testing.T) {
 	if entryCacheKey(e) == key {
 		t.Fatal("anchor cache stale")
 	}
-	// The immediately preceding tools entry alone is eligible.
+	// With no ParentID, a separated execution gets a fresh identity.
 	ring = append(ring, ringRecord(6, wslive.RingEntry{Kind: wslive.RingTools, Tools: flatSummary(wslive.ToolCallArgs{ID: "other", Name: "Read"})}), ringRecord(7, wslive.RingEntry{Kind: wslive.RingTools, Tools: s}))
 	cv = historyView(ring, "", PageContent{}, sessionLookup{}).Conversation
 	if cv.Entries[6].DoAnchors["do-1"] != ring[6].Name+":do-1" {
@@ -159,6 +162,8 @@ func TestFlatLiveGapGateAndDoContinuation(t *testing.T) {
 	}
 }
 func TestFlatDoRowsAndSumi(t *testing.T) {
+	// Historical multi-call summaries keep same-summary nesting, including an
+	// outer-as-head. Cross-entry per-call chronology is covered separately.
 	for _, parent := range []string{"", "outer", "absent"} {
 		t.Run("parent-"+parent, func(t *testing.T) {
 			calls := []wslive.ToolCallArgs{{ID: "do-7-1", ParentID: parent, Name: "ws/fs.read", InBytes: 100}, {ID: "other", Name: "Read"}, {ID: "do-7-2", ParentID: parent, Name: "ws/mailbox.send", OutBytes: 100}}

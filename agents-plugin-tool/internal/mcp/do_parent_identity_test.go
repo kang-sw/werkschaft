@@ -77,11 +77,12 @@ func TestDoInnerAuditParentMatchesOuterProviderIdentity(t *testing.T) {
 	}
 }
 
-func TestDoParentIDLiveGap(t *testing.T) {
+func TestDoParentIDImmediateRing(t *testing.T) {
 	for _, raw := range []string{"", "   ", "provider-outer-call", strings.Repeat("werk-call-", 40), "sha256:provider"} {
 		t.Run(raw, func(t *testing.T) {
 			s, key := doTestServer(t)
-			ls := &liveSession{state: wslive.NewState(key), slot: &fakeHostedSlot{}}
+			// Disable background snapshot effects in this ring identity fixture.
+			ls := &liveSession{dir: t.TempDir(), state: wslive.NewState(key), slot: &fakeHostedSlot{}, quiescing: true}
 			s.live.sessions = map[string]*liveSession{key: ls}
 			t.Cleanup(func() { s.live.mu.Lock(); delete(s.live.sessions, key); s.live.mu.Unlock() })
 			var events []wsaudit.Envelope
@@ -101,10 +102,14 @@ func TestDoParentIDLiveGap(t *testing.T) {
 			ls.mu.Lock()
 			snap := ls.state.Snapshot(time.Now().UnixMilli())
 			ls.mu.Unlock()
-			if snap.Lead.ToolGap == nil || len(snap.Lead.ToolGap.Batches) != 1 {
-				t.Fatalf("gap: %+v", snap.Lead.ToolGap)
+			if snap.Lead.ToolGap != nil || snap.Lead.Done != 1 {
+				t.Fatalf("completed child remains in-flight: %+v", snap.Lead)
 			}
-			calls := snap.Lead.ToolGap.Batches[0].CallArgs
+			ring := readLiveRing(t, ls.dir)
+			if len(ring) != 1 || ring[0].Kind != wslive.RingTools || ring[0].Tools.Calls != 1 || len(ring[0].Tools.Batches) != 1 {
+				t.Fatalf("ring: %+v", ring)
+			}
+			calls := ring[0].Tools.Batches[0].CallArgs
 			if len(calls) != 1 || !strings.HasPrefix(calls[0].ID, "do-") || calls[0].ParentID != want {
 				t.Fatalf("calls: %+v; want parent %q", calls, want)
 			}

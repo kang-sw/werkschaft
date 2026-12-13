@@ -302,7 +302,7 @@
   function startCompanionRelay() {
     var timer = 0, revealRaf = 0, revealTimer = 0, last = -Infinity, serialized = "";
     var active = false, baseline = true, disposed = false, listened = new AbortController();
-    var tokens = new Set(), pending = [], agents = new Map(), completed = 0, newest = "", turnError = false;
+    var tokens = new Set(), pending = [], agents = new Map(), completed = 0, newest = "", turnError = false, turnCommitted = false;
     var boardInput = boardLatest?.html, parsedBoard, canonicalAsks = null;
     var lastActivity = "", lastRoot = "", lastStreaming = false, failures = 0, previousPermissions = new Set();
     var lastNotifiedSessionId = "";
@@ -556,13 +556,13 @@
         if (!turnError && (row.matches(".au-tools") && row.querySelector(".au-row.au-fail") || row.hasAttribute("data-turn-failed"))) {
           event("session.error", key); turnError = true;
         }
+        // Per-call rows may leave ENTRY_CAP before their footer arrives.
+        // Retain only this turn's evidence, rather than rescanning mounted rows.
+        if (row.matches(".au-tools") && celebrate(row)) turnCommitted = true;
         if (row.hasAttribute("data-conv-turn")) {
-          var success = !turnError && !row.hasAttribute("data-turn-failed"), committed = false;
-          for (var prev = row.previousElementSibling; prev && !prev.hasAttribute("data-conv-turn"); prev = prev.previousElementSibling) {
-            if (prev.matches(".au-tools") && celebrate(prev)) committed = true;
-          }
-          if (success && committed) event("session.celebrate", key);
-          turnError = false;
+          var success = !turnError && !row.hasAttribute("data-turn-failed");
+          if (success && turnCommitted) event("session.celebrate", key);
+          turnError = turnCommitted = false;
         }
       }
       newest = top;
@@ -724,7 +724,7 @@
       agents.clear();
       completed = 0;
       newest = "";
-      turnError = false;
+      turnError = turnCommitted = false;
       lastRoot = lastActivity = "";
       inputTracker.resetEdges();
       lastStreaming = false;
