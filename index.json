@@ -351,6 +351,9 @@
     "261212-research-s138-suite-failure-evidence": {
       "registered_at": "2026-12-12T01:45:55Z"
     },
+    "261213-bug-agent-alive-exec-wait-and-active-descendants": {
+      "registered_at": "2026-12-13T14:20:36Z"
+    },
     "261213-bug-exec-readonly-path-confinement": {
       "registered_at": "2026-12-13T11:28:02Z",
       "lease": {
