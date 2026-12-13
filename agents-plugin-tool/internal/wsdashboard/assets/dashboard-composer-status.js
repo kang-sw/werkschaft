@@ -1094,9 +1094,9 @@
       var top = main.appendChild(cronEl("div", "cronp-top"));
       var name = top.appendChild(cronEl("span", "cronp-name", j.name || j.id));
       name.title = j.name || j.id;
-      top.appendChild(cronEl("span", "cronp-sched" + (j.once ? " once" : ""), cronSched(j)));
-      if (j.pending) top.appendChild(cronEl("span", "cronp-flag pend", capT("js.cron.pending", "대기 중", "pending")));
-      if (j.dropped > 0) top.appendChild(cronEl("span", "cronp-flag drop", capT("js.cron.dropped", "누락 {0}", "{0} dropped", String(j.dropped))));
+      top.appendChild(cronEl("span", "cronp-sched" + (j.once ? " cronp-once" : ""), cronSched(j)));
+      if (j.pending) top.appendChild(cronEl("span", "cronp-flag cronp-pend", capT("js.cron.pending", "대기 중", "pending")));
+      if (j.dropped > 0) top.appendChild(cronEl("span", "cronp-flag cronp-drop", capT("js.cron.dropped", "누락 {0}", "{0} dropped", String(j.dropped))));
       var when = main.appendChild(cronEl("div", "cronp-when"));
       var next = cronNext(j), eta = when.appendChild(cronEl("span", "cronp-eta", cronEta(j, now)));
       cronEtas.push({ el: eta, job: j });
