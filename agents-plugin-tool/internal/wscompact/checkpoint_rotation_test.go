@@ -9,7 +9,7 @@ func TestWorkerCheckpointRotationConvergence(t *testing.T) {
 	for _, n := range []int{1, 3} {
 		in := CheckpointInput{WorkerRotation: n, WorkerRotationLimit: 3}
 		directive := WorkerConvergenceDirective(n, 3)
-		if !strings.Contains(BuildCheckpoint(in), directive) || !strings.Contains(directive, "partial report") {
+		if !strings.Contains(BuildCheckpoint(in), directive) || !strings.Contains(directive, "report retained findings") {
 			t.Fatal(BuildCheckpoint(in))
 		}
 		in.Lead = true

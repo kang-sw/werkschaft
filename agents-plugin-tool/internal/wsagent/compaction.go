@@ -1688,6 +1688,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			c.compactNote = checkpoint
 		}
 		pending := pendingCompactionFromState(c.compactNote, c.compactResume, c.compactResumeInternal, trigger)
+		pending.Stage = compactStageCompleted
 		if switchState != nil {
 			// Commit the switched record before emitting CompactEnd so a WAL/disk
 			// persistence failure rolls back and emits CompactFailed instead of
