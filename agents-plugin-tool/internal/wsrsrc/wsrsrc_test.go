@@ -988,3 +988,11 @@ func asError[T error](err error, target *T) bool {
 	}
 	return errors.As(err, target)
 }
+
+func TestErrHashMismatchFormatting(t *testing.T) {
+	err := ErrHashMismatch{RelPath: "sample.md", Got: "actual", Want: "expected"}
+	want := "rsrc file \"sample.md\" hash mismatch: got actual, want expected; bundled resource manifest is out of sync with its resource file; rebuild the daemon/package or regenerate the manifest"
+	if got := err.Error(); got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+}

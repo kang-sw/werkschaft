@@ -10,7 +10,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import sys
+import tempfile
 
 PACKAGES = {"wsflow": "agents-plugin-wsflow"}
 TREES = ("rsrc", "skills")
@@ -20,8 +22,10 @@ FILES = ("runtime.json", "config-manifest.json", "agy-config-manifest.json", "da
 # still resolve an explicit dev checkout without embedding a second asset tree.
 PLACEHOLDER = "PLACEHOLDER"
 RESOURCE_MANIFEST_REGEN = (
+    "python3 agents-plugin-tool/scripts/generate-package-assets.py --regen-manifest "
+    "(or, from agents-plugin-tool/: "
     "WS_REGEN_MANIFEST=1 go test ./internal/wsrsrc -count=1 "
-    "-run TestRegenerateShippedManifest"
+    "-run TestRegenerateShippedManifest)"
 )
 
 
@@ -88,6 +92,35 @@ def resource_manifest_files(root):
             normalized = path.read_bytes().replace(b"\r\n", b"\n")
             result[rel] = hashlib.sha256(normalized).hexdigest()
     return result
+
+
+def regenerate_resource_manifest(repo):
+    """Explicitly write Go WriteManifest's canonical JSON (never on normal builds)."""
+    root = repo / PACKAGES["wsflow"] / "rsrc"
+    path = root / "manifest.json"
+    if path.is_symlink():
+        raise ValueError(f"resource manifest must not be a symlink: {path}")
+    payload = {"schema_version": 1, "files": dict(sorted(resource_manifest_files(root).items()))}
+    # Go sorts map keys, preserves struct field order and escapes HTML and
+    # JavaScript line separators even when emitting UTF-8 JSON.
+    data = json.dumps(payload, indent=2, ensure_ascii=False)
+    for char in ("&", "<", ">", chr(0x2028), chr(0x2029)):
+        data = data.replace(char, chr(92) + "u%04x" % ord(char))
+    expected = (data + chr(10)).encode("utf-8")
+    if not path.exists() or path.read_bytes() != expected:
+        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False,
+                                             prefix=".manifest-", suffix=".tmp") as stream:
+                temporary = Path(stream.name)
+                stream.write(expected)
+                stream.flush()
+            os.chmod(temporary, mode)
+            os.replace(temporary, path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
 
 def validate_resource_manifest(repo):
@@ -186,11 +219,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkout", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--check", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true")
+    modes.add_argument("--regen-manifest", action="store_true",
+                       help="explicitly regenerate the resource manifest before embedding")
     parser.add_argument("--inventory", action="store_true")
     args = parser.parse_args()
     try:
         repo = args.checkout.resolve()
+        if args.regen_manifest:
+            regenerate_resource_manifest(repo)
         if args.inventory:
             sys.stdout.buffer.write(inventory_bytes(package_files(repo)))
         else:
