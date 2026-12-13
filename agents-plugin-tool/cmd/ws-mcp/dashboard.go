@@ -994,7 +994,7 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 	if err != nil {
 		panic(err)
 	}
-	hub = holderhub.New(holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit})
+	hub = holderhub.New(holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit, Log: logw})
 	hub.AddSink(execLink)
 	return hub
 }
