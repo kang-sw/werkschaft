@@ -1799,14 +1799,16 @@ type controlledSummaryPool struct {
 }
 
 func newControlledSummaryPool() *controlledSummaryPool {
-	return &controlledSummaryPool{called: make(chan EphemeralRequest, 8), release: make(chan struct{}), canceled: make(chan struct{}), raw: `{"current_work":"pooled unique checkpoint","next_step":"continue"}`}
+	return &controlledSummaryPool{called: make(chan EphemeralRequest, 32), release: make(chan struct{}), canceled: make(chan struct{}), raw: `{"current_work":"pooled unique checkpoint","next_step":"continue"}`}
 }
 func (p *controlledSummaryPool) SupportsHarness(h string) bool {
 	return !p.unsupported && !p.unsupportedHarness[h]
 }
 func (p *controlledSummaryPool) Execute(ctx context.Context, req EphemeralRequest) (string, error) {
-	if _, ok := ctx.Deadline(); ok || req.Timeout != 0 || req.ResponseStartTimeout != pooledSummaryResponseStartBudget || req.InferenceTimeout != pooledSummaryInferenceBudget {
-		return "", errors.New("summary must use per-attempt budgets without a caller deadline")
+	// The caller applies only the ladder-wide budget; it must always admit a
+	// full per-attempt response-start + inference window.
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < pooledSummaryResponseStartBudget+pooledSummaryInferenceBudget || req.Timeout != 0 || req.ResponseStartTimeout != pooledSummaryResponseStartBudget || req.InferenceTimeout != pooledSummaryInferenceBudget {
+		return "", errors.New("summary must use per-attempt budgets under a ladder-wide deadline")
 	}
 	p.mu.Lock()
 	index := len(p.requests)
@@ -1943,17 +1945,15 @@ func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
 			if has != (kind == "success") {
 				t.Fatalf("kind=%s pooled prose=%v", kind, has)
 			}
-			select {
-			case <-pool.called:
-				if kind == "success" {
-					t.Fatal("second summary invocation")
-				}
-				select {
-				case <-pool.called:
-					t.Fatal("third summary invocation")
-				default:
-				}
-			default:
+			// The ladder never touches the session self tuple: success stops at
+			// pass 1, failures walk every resolved pass (3 primary + 2 large when
+			// the large tier resolves), and rejected output adds one repair per pass.
+			pool.mu.Lock()
+			calls := len(pool.requests)
+			pool.mu.Unlock()
+			want := map[string][]int{"success": {1}, "malformed": {6, 10}, "failure": {3, 5}, "timeout": {3, 5}}[kind]
+			if !slices.Contains(want, calls) {
+				t.Fatalf("kind=%s summary calls=%d want one of %v", kind, calls, want)
 			}
 			replacement.events <- Event{TurnEnd: true}
 			waitWSCompact(t, "queued input reconciled", func() bool {
@@ -2016,7 +2016,7 @@ func TestPooledSummaryCancellationAndInvalidation(t *testing.T) {
 				t.Fatalf("canceled summary calls=%d", calls)
 			}
 			if kind == "superseded" {
-				assertSummaryLog(t, log, id, "fallback", "skipped:superseded")
+				assertSummaryLog(t, log, id, "pass2", "stopped:superseded")
 			}
 		})
 	}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -23,15 +22,14 @@ func werkLadderFixture(pool SupervisorPool) *conv {
 	})
 	c := &conv{r: r, rec: Record{Backend: BackendWerk, Tier: "small", Model: "self", ReplyID: "fixture", WSKey: "secret"}}
 	c.summarySnapshot.Store(&compactionSummaryCache{wired: true, mode: map[string]bool{BackendWerk: true},
-		selfSupported: map[string]bool{BackendWerk: true},
-		targets:       map[summaryTargetKey]AcquireSpec{{BackendWerk, "small"}: {Harness: BackendWerk, Model: "tier", Mode: PureOneShot}},
+		targets: map[summaryTargetKey]AcquireSpec{{BackendWerk, "small"}: {Harness: BackendWerk, Model: "tier", Mode: PureOneShot}},
 	})
 	return c
 }
 
 func TestWerkCompactionOverflowLadderContext(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"exhaust", "identical", "success", "nonoverflow"} {
+	for _, mode := range []string{"exhaust", "large", "success", "nonoverflow"} {
 		t.Run(mode, func(t *testing.T) {
 			var requests []EphemeralRequest
 			var shared context.Context
@@ -55,7 +53,7 @@ func TestWerkCompactionOverflowLadderContext(t *testing.T) {
 				}
 				requests = append(requests, req)
 				switch {
-				case mode == "success" && len(requests) == 4:
+				case mode == "success" && len(requests) == 2:
 					return `{"current_work":"recovered summary"}`, nil
 				case mode == "nonoverflow":
 					return "", errors.New("unclassified private failure")
@@ -64,26 +62,35 @@ func TestWerkCompactionOverflowLadderContext(t *testing.T) {
 				}
 			}}
 			c := werkLadderFixture(pool)
-			if mode == "identical" {
-				c.rec.Model = "tier"
+			if mode == "large" {
+				snap := *c.summarySnapshot.Load()
+				snap.large = map[string]AcquireSpec{BackendWerk: {Harness: BackendWerk, Model: "large", Mode: PureOneShot}}
+				c.summarySnapshot.Store(&snap)
 			}
 			req := werk.CompactionSummaryRequest{Transcript: ladderTranscript()}
 			prose, handled, err := c.werkCompactionSummarizer()(context.Background(), req)
 			if !handled {
 				t.Fatal("unhandled")
 			}
-			want := 7
-			if mode == "identical" {
-				want = 6
+			// Primary-only fixtures run Passes 1-3; any non-accepted pass advances.
+			want := 3
+			if mode == "large" {
+				want = 5
 			}
 			if mode == "success" {
-				want = 4
-			}
-			if mode == "nonoverflow" {
-				want = 1
+				want = 2
 			}
 			if len(requests) != want {
 				t.Fatalf("calls=%d want=%d", len(requests), want)
+			}
+			for i, r := range requests {
+				wantModel, wantRole := "tier", summaryRolePrimary
+				if i >= 3 {
+					wantModel, wantRole = "large", summaryRoleLarge
+				}
+				if r.Acquire.Model != wantModel || r.Attribution.Role != wantRole {
+					t.Fatalf("request %d used %s/%s (never the session self tuple)", i, r.Acquire.Model, r.Attribution.Role)
+				}
 			}
 			if mode == "success" {
 				if err != nil || len(prose) != len(wscompact.ProseFields()) || prose[3] != "recovered summary" {
@@ -92,8 +99,8 @@ func TestWerkCompactionOverflowLadderContext(t *testing.T) {
 			} else if err == nil || prose != nil {
 				t.Fatal("exhaustion/rejection bypassed primary fallback")
 			}
-			if len(requests) > 1 && mode != "identical" && requests[0].Prompt != requests[1].Prompt {
-				t.Fatal("step 2 changed payload")
+			if len(requests) > 1 && requests[0].Prompt == requests[1].Prompt {
+				t.Fatal("pass 2 did not halve the retained tool bodies")
 			}
 		})
 	}
@@ -101,7 +108,7 @@ func TestWerkCompactionOverflowLadderContext(t *testing.T) {
 
 func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 	t.Parallel()
-	for stage := 1; stage <= 7; stage++ {
+	for stage := 1; stage <= 3; stage++ {
 		t.Run(fmt.Sprint(stage), func(t *testing.T) {
 			base, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -154,8 +161,8 @@ func TestWerkCompactionOverflowOffLoopSnapshot(t *testing.T) {
 	for range 25 {
 		c.do(func() {
 			c.update(func(rec *Record) { rec.Model = "captured" })
-			// A call to summarySelfTuple here would read these maps off-loop.
-			c.summaryCache.selfSupported = map[string]bool{BackendWerk: true}
+			// Off-loop summaries read only the published snapshot, never these maps.
+			c.summaryCache.large = map[string]AcquireSpec{BackendWerk: {Harness: BackendWerk, Model: "large"}}
 			c.summaryCache.targets = map[summaryTargetKey]AcquireSpec{}
 			c.loadCompactionSummary(c.summaryCache.gen + 1)
 		})
@@ -194,11 +201,25 @@ func TestWerkCompactionOverflowReturnsToPrimary(t *testing.T) {
 		return state.Compactions == 1 && !state.Compacting, fmt.Sprintf("%+v", state)
 	})
 	h.runner.Close()
-	if len(pooled) != 7 || model.requestCount() != 2 {
+	// Repeated overflow walks the primary passes (1/1, 1/2, 1/4) and, when the
+	// large tier resolves, the two large passes; the session's own tuple is
+	// never borrowed, so the primary model only answers the original turn and
+	// the deterministic checkpoint.
+	if (len(pooled) != 3 && len(pooled) != 5) || model.requestCount() != 2 {
 		t.Fatalf("pool=%d primary=%d", len(pooled), model.requestCount())
 	}
-	if !reflect.DeepEqual(pooled[0].Prompt, pooled[1].Prompt) {
-		t.Fatal("full payload changed")
+	for i, req := range pooled[:3] {
+		if req.Acquire.Model != "summary-tier" || req.Attribution.Role != summaryRolePrimary {
+			t.Fatalf("pass %d used %+v role=%q", i+1, req.Acquire, req.Attribution.Role)
+		}
+		if i > 0 && len(req.Prompt) > len(pooled[i-1].Prompt) {
+			t.Fatalf("pass %d prompt grew: %d > %d", i+1, len(req.Prompt), len(pooled[i-1].Prompt))
+		}
+	}
+	for i, req := range pooled[3:] {
+		if req.Attribution.Role != summaryRoleLarge || req.Acquire.Model == "captured" {
+			t.Fatalf("large pass %d used %+v role=%q", i+4, req.Acquire, req.Attribution.Role)
+		}
 	}
 	if strings.Contains(h.log.String(), "secret-body") {
 		t.Fatal("Werk log leaked raw error")

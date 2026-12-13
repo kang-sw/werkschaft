@@ -42,14 +42,16 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 	for _, mode := range []string{"pooled", "self", "unwired", "error", "invalid-json", "schema", "empty", "raw-json", "slow"} {
 		t.Run(mode, func(t *testing.T) {
 			var calls atomic.Int32
-			var request EphemeralRequest
+			var first, request EphemeralRequest
 			model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 				werkMessage("original answer"), werkMessage(fixtureWorkerSummary),
 			}}
 			h, _, _ := werkHarness(t, model)
 			pool := werkSummaryPool{run: func(ctx context.Context, req EphemeralRequest) (string, error) {
+				if calls.Add(1) == 1 {
+					first = req
+				}
 				request = req
-				calls.Add(1)
 				switch mode {
 				case "error":
 					return "", errors.New("pool failed")
@@ -108,9 +110,14 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			})
 			h.runner.Close()
 			expected := int32(1)
-			// Empty output without a prior summary gets one same-tuple repair.
-			if mode == "empty" {
-				expected = 2
+			// Failures walk all five ladder passes (primary capped at the worker's
+			// small tier, then the uncapped large tier); rejected output adds
+			// exactly one same-tuple repair per pass.
+			switch mode {
+			case "error":
+				expected = 5
+			case "invalid-json", "schema", "empty":
+				expected = 10
 			}
 			// An already-expired whole-ladder deadline stops before pool invocation.
 			// Deprecated compaction.summary_mode=self now routes through the pooled path.
@@ -128,14 +135,17 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 				t.Fatalf("primary model calls=%d want %d", model.requestCount(), wantRequests)
 			}
 			if expected > 0 {
-				if request.Acquire.Mode != PureOneShot || request.Acquire.Model != "vendor/some-model" || request.Attribution.Role != "compaction" ||
-					request.Attribution.Tier != "small" || request.Attribution.Session != id || request.Timeout != 0 || len(request.ResponseSchema) == 0 ||
-					!strings.Contains(request.Prompt, "original answer") || !strings.Contains(request.Prompt, "loaded agenda") {
-					t.Fatalf("wrong pooled request=%+v", request)
+				if first.Acquire.Mode != PureOneShot || first.Acquire.Model != "vendor/some-model" || first.Attribution.Role != "compaction" ||
+					first.Attribution.Tier != "small" || first.Attribution.Session != id || first.Timeout != 0 || len(first.ResponseSchema) == 0 ||
+					!strings.Contains(first.Prompt, "original answer") || !strings.Contains(first.Prompt, "loaded agenda") {
+					t.Fatalf("wrong pooled request=%+v", first)
 				}
-				if mode != "slow" && (request.ResponseStartTimeout != 30*time.Second || request.InferenceTimeout != 3*time.Minute) {
+				if mode != "slow" && (first.ResponseStartTimeout != 30*time.Second || first.InferenceTimeout != 3*time.Minute) {
 					t.Fatal("wrong werk budgets")
 				}
+			}
+			if expected >= 5 && (request.Attribution.Role != summaryRoleLarge || request.Acquire.Model != "expensive-summary" || !strings.Contains(request.Prompt, "loaded agenda")) {
+				t.Fatalf("final pass did not reach the uncapped large tier: %+v", request)
 			}
 			if mode == "empty" && !strings.Contains(request.Prompt, "field=summary rule=nonempty_usable") {
 				t.Fatal("empty summary repair omitted its safe diagnostic")

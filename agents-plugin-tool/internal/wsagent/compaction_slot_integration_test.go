@@ -395,7 +395,7 @@ func TestPooledSummarySlotPeekAndCacheNoIO(t *testing.T) {
 }
 
 func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
-	for _, mode := range []string{"success", "failure", "self_success", "interrupt", "threshold_interrupt"} {
+	for _, mode := range []string{"success", "failure", "repair_success", "interrupt", "threshold_interrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			reg, _ := compactionSlotRegistry(t, BackendAgy)
 			// The shared helper writes Codex credentials for non-Claude harnesses.
@@ -417,8 +417,8 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			if mode == "failure" {
 				pool.err = context.DeadlineExceeded
 			}
-			if mode == "self_success" {
-				pool.results = []summaryPoolResult{{err: ErrSchemaViolation}, {raw: `{"current_work":"worker self checkpoint"}`}}
+			if mode == "repair_success" {
+				pool.results = []summaryPoolResult{{err: ErrSchemaViolation}, {raw: `{"current_work":"worker repaired checkpoint"}`}}
 			}
 			installPooledSummary(t, runner, pool)
 			lead, err := runner.CreateLead(BackendAgy, runner.opts.Config.RepoRoot, LeadOptions{})
@@ -507,18 +507,30 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			if len(audit) != 1 || !strings.Contains(audit[0].Out, `<compaction-checkpoint role="worker">`) || (mode == "failure" && !strings.Contains(audit[0].Out, "worker task")) {
 				t.Fatalf("worker checkpoint missing: %+v", audit)
 			}
-			if mode == "self_success" && !strings.Contains(audit[0].Out, "worker self checkpoint") {
+			if mode == "repair_success" && !strings.Contains(audit[0].Out, "worker repaired checkpoint") {
 				t.Fatal(audit[0].Out)
 			}
 			pool.mu.Lock()
 			calls := append([]EphemeralRequest(nil), pool.requests...)
 			pool.mu.Unlock()
-			wantCalls := 1
-			if mode == "failure" || mode == "self_success" {
-				wantCalls = 2
+			// Success stops at pass 1; a rejected summary gets exactly one repair
+			// inside pass 1; per-pass timeouts walk every resolved pass (3 primary
+			// + 2 large when the large tier resolves). The session's own tuple is
+			// never used.
+			wantCalls := map[string][]int{"success": {1}, "repair_success": {2}, "failure": {3, 5}}[mode]
+			if !slices.Contains(wantCalls, len(calls)) {
+				t.Fatalf("worker attempts=%d want one of %v", len(calls), wantCalls)
 			}
-			if len(calls) != wantCalls || (wantCalls == 2 && calls[1].Attribution.Role != "compaction-self-fallback") {
-				t.Fatalf("worker attempts=%+v", calls)
+			for i, call := range calls {
+				if role := call.Attribution.Role; role != summaryRolePrimary && role != summaryRoleLarge {
+					t.Fatalf("attempt %d role=%q", i, role)
+				}
+				if i < 3 && call.Attribution.Role != summaryRolePrimary {
+					t.Fatalf("attempt %d left the primary tier early: %q", i, call.Attribution.Role)
+				}
+			}
+			if mode == "repair_success" && !strings.Contains(calls[1].Prompt, "field=summary rule=nonempty_usable") {
+				t.Fatalf("repair attempt lacks fixed diagnostic: %q", calls[1].Prompt)
 			}
 			mu.Lock()
 			n = len(reports)

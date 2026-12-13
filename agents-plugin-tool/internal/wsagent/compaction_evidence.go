@@ -16,12 +16,38 @@ import (
 
 const compactionCaptureDrainBudget = 2 * time.Second
 
-// compactionToolEvidence reads only the newest audit window. CurrentWindow's
-// writer barrier orders this read after every accepted sink append.
+// compactionAuditReadBudget is the safety ceiling for one rotation's full
+// current-window audit read. It mirrors the dashboard's per-request audit scan
+// budget (wsdashboard auditSearchBudget); a window beyond it keeps the newest
+// records and is marked partial evidence.
+const compactionAuditReadBudget = 64 << 20
+
+// compactionAuditCapture is one current-window audit read: the leading prior
+// cut and post-cut events of every kind, plus the derived tool evidence used
+// by the deterministic fallback and failed-tool checkpoint section.
+type compactionAuditCapture struct {
+	tools  wscompact.ToolEvidenceSet
+	window wsauditstore.CompactionWindow
+	ok     bool
+}
+
+// compactionToolEvidence reads only the newest audit window's tool records for
+// recovery/handoff readers. CurrentWindow's writer barrier orders this read
+// after every accepted sink append.
 func (r *Runner) compactionToolEvidence(ctx context.Context, session string) wscompact.ToolEvidenceSet {
-	w, err := r.auditWindow().CurrentWindow(ctx, session, wsauditstore.WindowReadLimits{
+	return r.readCompactionAudit(ctx, session, wsauditstore.WindowReadLimits{
 		Kinds: []wsaudit.Kind{wsaudit.KindToolCall, wsaudit.KindToolResult}, MaxRecords: 512, MaxBytes: 4 << 20,
-	})
+	}).tools
+}
+
+// compactionRotationAudit reads every post-cut kind for the unified flattener,
+// bounded only by compactionAuditReadBudget.
+func (r *Runner) compactionRotationAudit(ctx context.Context, session string) compactionAuditCapture {
+	return r.readCompactionAudit(ctx, session, wsauditstore.WindowReadLimits{MaxBytes: compactionAuditReadBudget})
+}
+
+func (r *Runner) readCompactionAudit(ctx context.Context, session string, lim wsauditstore.WindowReadLimits) compactionAuditCapture {
+	w, err := r.auditWindow().CurrentWindow(ctx, session, lim)
 	set := wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable}
 	switch {
 	case errors.Is(err, ErrAuditUnavailable):
@@ -34,7 +60,7 @@ func (r *Runner) compactionToolEvidence(ctx context.Context, session string) wsc
 		set.Status, set.Reason = wscompact.EvidencePartial, "audit-window-incomplete"
 	}
 	if err != nil || !w.Available {
-		return set
+		return compactionAuditCapture{tools: set}
 	}
 	for _, ev := range w.Events {
 		if ev.Kind != wsaudit.KindToolCall && ev.Kind != wsaudit.KindToolResult {
@@ -53,7 +79,7 @@ func (r *Runner) compactionToolEvidence(ctx context.Context, session string) wsc
 			Redacted:  len(ev.Redactions) > 0, Binary: ev.Meta["binary"] == true,
 		})
 	}
-	return set
+	return compactionAuditCapture{tools: set, window: w, ok: true}
 }
 
 // Capture adapters normalize these fields at production time: Claude is_error,
@@ -91,11 +117,28 @@ func (c *conv) captureCompactionEvidence(session string) wscompact.ToolEvidenceS
 }
 
 func (c *conv) compactionEvidenceAfterDrain(ctx context.Context, session string) wscompact.ToolEvidenceSet {
+	return c.auditAfterDrain(ctx, session, c.r.compactionToolEvidence)
+}
+
+// captureRotationEvidence is the rotation counterpart of
+// captureCompactionEvidence: the same drain, then one full-window read.
+func (c *conv) captureRotationEvidence(session string) compactionAuditCapture {
+	ctx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
+	defer cancel()
+	var out compactionAuditCapture
+	out.tools = c.auditAfterDrain(ctx, session, func(ctx context.Context, session string) wscompact.ToolEvidenceSet {
+		out = c.r.compactionRotationAudit(ctx, session)
+		return out.tools
+	})
+	return out
+}
+
+func (c *conv) auditAfterDrain(ctx context.Context, session string, read func(context.Context, string) wscompact.ToolEvidenceSet) wscompact.ToolEvidenceSet {
 	err := flushCompactionCapture(ctx, c.proc)
 	// A fresh bounded read still obtains already persisted evidence on timeout.
 	ctx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
 	defer cancel()
-	set := c.r.compactionToolEvidence(ctx, session)
+	set := read(ctx, session)
 	if err != nil {
 		set.Status, set.Reason = wscompact.EvidencePartial, "capture-drain-timeout"
 	}
@@ -109,7 +152,11 @@ func flushCompactionCapture(ctx context.Context, proc Process) error {
 	return nil // Processes without a capture pipeline have nothing accepted there.
 }
 
-func captureRotationTranscripts(in *externalRotationInput, tools wscompact.ToolEvidenceSet) {
+// captureRotationTranscripts builds both rotation views from one capture: the
+// bounded legacy transcript feeds only the deterministic fallback, while the
+// unclipped flattened span feeds every pooled summary pass.
+func captureRotationTranscripts(in *externalRotationInput, audit compactionAuditCapture, records []wslive.RingRecord) {
+	tools := audit.tools
 	secrets := []string{in.rec.WSKey}
 	in.failedTools = tools.Records
 	dialog := in.postCutDialog.Items
@@ -117,6 +164,10 @@ func captureRotationTranscripts(in *externalRotationInput, tools wscompact.ToolE
 		dialog = in.dialog.Items
 	}
 	in.summaryTranscript = wscompact.BuildTranscript(wscompact.TranscriptInput{Dialog: dialog, Tools: tools, Secrets: secrets})
+	in.span = wscompact.FlattenSpan(wscompact.FlattenInput{
+		PriorCut: audit.window.Compaction, Audit: audit.window.Events, AuditOK: audit.ok,
+		Ring: records, Secrets: secrets, Status: tools.Status, Reason: tools.Reason,
+	})
 }
 
 // captureSummaryState runs on the actor, once. Re-rendering a shed prompt must
@@ -129,18 +180,61 @@ func (c *conv) captureSummaryState(in *externalRotationInput) {
 	in.rec.Mail = append([]string(nil), in.rec.Mail...)
 }
 
-// summaryPromptFields preserves the old task -> state -> dialog -> held-mail
-// projection order before encoding the separately typed fields.
-func summaryPromptFields(in externalRotationInput, percent int) (task, state, transcript, held string) {
+// summaryPromptFields preserves the old task -> state -> held-mail projection
+// order before encoding the separately typed fields. The transcript block is
+// the prior cut's whole output followed by the pass's flattened delta share.
+func summaryPromptFields(in externalRotationInput, share int) (task, state, transcript, held string, omitted *wscompact.OmittedRange) {
 	task = "<worker-task>\n" + wscompact.EscapeFramingCloseTags(wscompact.BoundedText(wscompact.Scrub(in.initialPrompt+"\n"+in.latestInstruction, in.rec.WSKey), wscompact.WorkerTaskBytes)) + "\n</worker-task>"
 	state = "<session-state>\n" + wscompact.EscapeFramingCloseTags(in.summaryState) + "\n</session-state>"
 	sep := "\n\x00summary-field\x00\n"
 	for strings.Contains(task+state, sep) {
 		sep += "\x00"
 	}
-	transcript, before, held := in.summaryTranscript.StreamWithMail(percent, task+sep+state, in.heldMail)
+	_, before, held := (*wscompact.Transcript)(nil).StreamWithMail(0, task+sep+state, in.heldMail)
 	fields := strings.Split(before, sep)
-	return fields[0], fields[1], transcript, held
+	transcript, omitted = rotationSummaryStream(in.span, share)
+	return fields[0], fields[1], transcript, held, omitted
+}
+
+// rotationSummaryStream renders one ladder pass's transcript block: the prior
+// compaction output is never trimmed; the delta keeps its newest 1/share and
+// announces the trimmed endpoints with the neutral omitted-range notice.
+func rotationSummaryStream(span *wscompact.FlatSpan, share int) (string, *wscompact.OmittedRange) {
+	stream, omitted := span.Render(share)
+	var out strings.Builder
+	if prior := span.PriorOutput(); prior != "" {
+		fmt.Fprintf(&out, "<prior-compaction-output id=\"%s\">\n%s\n</prior-compaction-output>\n",
+			wscompact.EscapeFramingCloseTags(strings.ReplaceAll(span.PriorCutID(), `"`, "")), wscompact.EscapeFramingCloseTags(prior))
+	}
+	if notice := wscompact.OmittedNotice(omitted); notice != "" {
+		fmt.Fprintf(&out, "<omitted-range>\n%s\n</omitted-range>\n", notice)
+	}
+	out.WriteString(stream)
+	return out.String(), omitted
+}
+
+// addCutLinkMeta records additive (T0) cut linkage: prev_cut_id names the
+// preceding cut, summary_pass the accepted ladder pass, and omitted_* the
+// endpoint range a trimmed pass (2, 3 or 5) left out of the summarizer input.
+func addCutLinkMeta(meta map[string]any, prevCutID string, pass int, omitted *wscompact.OmittedRange) {
+	if prevCutID != "" {
+		meta["prev_cut_id"] = prevCutID
+	}
+	if pass > 0 {
+		meta["summary_pass"] = pass
+	}
+	if omitted == nil || omitted.Count <= 0 {
+		return
+	}
+	meta["omitted_first_id"], meta["omitted_last_id"] = omitted.FirstID, omitted.LastID
+	meta["omitted_first_source"], meta["omitted_last_source"] = omitted.FirstSource, omitted.LastSource
+	if !omitted.FirstAt.IsZero() {
+		meta["omitted_first_at"] = omitted.FirstAt.UTC().Format(time.RFC3339Nano)
+	}
+	if !omitted.LastAt.IsZero() {
+		meta["omitted_last_at"] = omitted.LastAt.UTC().Format(time.RFC3339Nano)
+	}
+	meta["omitted_count"] = omitted.Count
 }
 
 func scrubRotationProse(summary *wscompact.LeadSummary) []string {

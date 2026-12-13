@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
@@ -12,8 +11,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
-// Keep the pooled attempt inside the ten-minute command watchdog, leaving
-// time for the primary-model fallback and checkpoint commit.
+// Keep the pooled ladder inside the ten-minute command watchdog, leaving time
+// for the checkpoint commit.
 var (
 	werkPooledSummaryResponseStartBudget = 30 * time.Second
 	werkPooledSummaryInferenceBudget     = 3 * time.Minute
@@ -35,29 +34,34 @@ func (c *conv) werkCompactionSummarizer() func(context.Context, werk.CompactionS
 		if !ok {
 			return nil, false, nil
 		}
-		if wscred.SupportedSlotHarness(spec.Harness) && c.r.opts.AccountSlots != nil {
-			slot, _ := c.r.effectiveHarnessSlotTarget(spec.Harness)
-			if slot == "" {
-				slot = c.r.opts.AccountSlots.ActiveSlot(spec.Harness).ID
+		bindSlot := func(spec *AcquireSpec) {
+			if wscred.SupportedSlotHarness(spec.Harness) && c.r.opts.AccountSlots != nil {
+				slot, _ := c.r.effectiveHarnessSlotTarget(spec.Harness)
+				if slot == "" {
+					slot = c.r.opts.AccountSlots.ActiveSlot(spec.Harness).ID
+				}
+				spec.AccountSlotID = wscred.NormalizeAccountSlotID(slot)
 			}
-			spec.AccountSlotID = wscred.NormalizeAccountSlotID(slot)
+		}
+		bindSlot(&spec)
+		var large *AcquireSpec
+		if largeSpec, ok := snap.large[rec.Backend]; ok {
+			bindSlot(&largeSpec)
+			large = &largeSpec
 		}
 		state := ""
 		if w.State != nil {
 			state = wscompact.BoundedText(wscompact.Scrub(w.State(rec.WSKey), rec.WSKey), 16<<10)
 		}
 		// Pool startup/queueing has a separate budget. Bound the entire werk
-		// attempt as well so it cannot consume the compaction watchdog's headroom.
+		// ladder as well so it cannot consume the compaction watchdog's headroom.
 		pooledCtx, cancel := context.WithTimeout(ctx, werkPooledSummaryResponseStartBudget+werkPooledSummaryInferenceBudget)
 		defer cancel()
-		self := werkSummarySelfTuple(rec, w.Stage.SystemPrompt)
-		var fallback *AcquireSpec
-		if snap.selfSupported[rec.Backend] && self.Harness != "" {
-			fallback = &self
-		}
 		result := runSummaryLadder(pooledCtx, summaryLadder{
-			Primary: &spec, Self: fallback, Prior: req.PriorSummary,
-			Render: func(percent int) string { return werkSummaryPrompt(req, state, rec.WSKey, percent) },
+			Primary: &spec, Large: large, Prior: req.PriorSummary,
+			Render: func(share int) (string, *wscompact.OmittedRange) {
+				return werkSummaryPrompt(req, state, rec.WSKey, werkShareRetainPercent(share)), nil
+			},
 			Log: func(step, class string) {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: werk compaction summary: %s: %s\n", rec.ReplyID, step, class)
 			},
@@ -65,7 +69,7 @@ func (c *conv) werkCompactionSummarizer() func(context.Context, werk.CompactionS
 				return w.Pool.Execute(ctx, EphemeralRequest{
 					Acquire: target, Prompt: prompt, ResponseSchema: append(json.RawMessage(nil), w.Stage.Schema...),
 					ResponseStartTimeout: werkPooledSummaryResponseStartBudget, InferenceTimeout: werkPooledSummaryInferenceBudget,
-					Attribution: EphemeralAttribution{Role: role, Tier: snap.tiers[key], Session: rec.ReplyID},
+					Attribution: EphemeralAttribution{Role: role, Tier: werkSummaryTier(snap, key, role), Session: rec.ReplyID},
 				})
 			},
 		})
@@ -109,15 +113,21 @@ type werkSummaryTask struct {
 	Playbook string `json:"playbook,omitempty"`
 }
 
-// This adapter runs off-loop. Only the published record and immutable summary
-// snapshot are safe here; summarySelfTuple reads actor-owned pending slot state.
-func werkSummarySelfTuple(rec Record, prompt string) AcquireSpec {
-	harness := strings.TrimSpace(TierRuntimeHarness(rec.Backend))
-	slot := ""
-	if wscred.SupportedSlotHarness(harness) {
-		slot = wscred.NormalizeAccountSlotID(rec.AccountSlotID)
+// werkShareRetainPercent maps a ladder share onto Werk's retained tool-body
+// percentage until Werk adopts the unified flattener.
+func werkShareRetainPercent(share int) int {
+	if share <= 1 {
+		return 100
 	}
-	return AcquireSpec{Harness: harness, Model: strings.TrimSpace(rec.Model),
-		Effort: strings.TrimSpace(rec.Effort), Provider: strings.TrimSpace(rec.Provider),
-		AccountSlotID: slot, Mode: PureOneShot, SystemPrompt: prompt}
+	return 100 / share
+}
+
+func werkSummaryTier(snap *compactionSummaryCache, key summaryTargetKey, role string) string {
+	if role == summaryRoleLarge {
+		if tier := snap.largeTiers[key.harness]; tier != "" {
+			return tier
+		}
+		return "large"
+	}
+	return snap.tiers[key]
 }

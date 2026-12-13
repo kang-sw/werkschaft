@@ -56,7 +56,10 @@ type CheckpointInput struct {
 	// FailedTools is current-window evidence for non-self-authored checkpoints.
 	// Explicit lead compactions and Werk pass nil; only failed results render.
 	FailedTools []ToolEvidence
-	Secrets     []string
+	// OmittedNotice is the OmittedNotice paragraph of a trimmed summary pass;
+	// empty when the accepted summary saw the whole post-cut delta.
+	OmittedNotice string
+	Secrets       []string
 }
 
 // WorkerConvergenceDirective guides a worker within its logical-turn budget.
@@ -274,6 +277,9 @@ func BuildCheckpoint(in CheckpointInput) string {
 			fmt.Fprintf(&out, "\n### %s\n%s\n", field.Heading, body)
 		}
 		fmt.Fprintf(&out, "</%s>\n", proseTag)
+	}
+	if notice := strings.TrimSpace(in.OmittedNotice); notice != "" {
+		fmt.Fprintf(&out, "\n<omitted-range>\n%s\n</omitted-range>\n", EscapeFramingCloseTags(Scrub(notice, in.Secrets...)))
 	}
 
 	if !in.OmitChildren {

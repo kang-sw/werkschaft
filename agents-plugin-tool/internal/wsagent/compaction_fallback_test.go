@@ -590,7 +590,7 @@ func TestNativeFallbackScopeAndSendErrorExceptions(t *testing.T) {
 		c.rec.CompanionRole = ""
 		c.summaryCache.mode[c.rec.Backend] = true
 		c.summaryCache.wired = true
-		c.summaryCache.selfSupported[c.rec.Backend] = true
+		c.summaryCache.large = map[string]AcquireSpec{c.rec.Backend: {Harness: c.rec.Backend, Model: "large"}}
 		if c.gatesAutoNativeFallback() {
 			t.Error("pooled lead behind fallback gate")
 		}

@@ -1440,7 +1440,8 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			return false, fmt.Errorf("resolve profile: %w", err)
 		}
 	}
-	tools := c.captureCompactionEvidence(rec.ReplyID)
+	audit := c.captureRotationEvidence(rec.ReplyID)
+	tools := audit.tools
 	records := c.readRingRecords()
 	hasDelta := c.dir == "" || wscompact.HasPostCutDelta(records) || len(tools.Records) > 0
 	priorSummary := c.r.loadPriorCompactionSummary(context.Background(), rec.ReplyID)
@@ -1466,7 +1467,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		}
 	}
 	in := externalRotationInput{rec: rec, dialog: dialogRes, postCutDialog: postCutDialog}
-	captureRotationTranscripts(&in, tools)
+	captureRotationTranscripts(&in, audit, records)
 	var summary *wscompact.LeadSummary
 	var priorProseSummary *wscompact.LeadSummary
 	rereadBudget := wscompact.RereadBytes
@@ -1499,7 +1500,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	}
 	in = externalRotationInput{
 		rec: rec, rp: rp, dialog: dialogRes, postCutDialog: postCutDialog,
-		failedTools: in.failedTools, summaryTranscript: in.summaryTranscript,
+		failedTools: in.failedTools, summaryTranscript: in.summaryTranscript, span: in.span,
 		priorSummary: priorProseSummary, hasDelta: hasDelta,
 		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
 		summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback,
@@ -1550,6 +1551,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		Rereads:             rereads,
 		Dialog:              dialogRes.Dialog,
 		FailedTools:         rotationFailedTools(req, in),
+		OmittedNotice:       wscompact.OmittedNotice(in.omitted),
 		Secrets:             []string{rec.WSKey},
 	})
 
@@ -1580,6 +1582,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	if snapMeta, ok := wscompact.EncodeCompactionSummaryMeta(&wscompact.LeadSummary{Prose: prose, Paths: effectivePaths}); ok {
 		cutMeta[wsaudit.MetaCompactionSummary] = snapMeta
 	}
+	addCutLinkMeta(cutMeta, in.span.PriorCutID(), in.summaryPass, in.omitted)
 	cut.Meta = cutMeta
 
 	started := false
