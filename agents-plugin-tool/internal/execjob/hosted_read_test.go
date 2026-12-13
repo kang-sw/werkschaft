@@ -94,7 +94,8 @@ func TestHostedReadSliceAndTail(t *testing.T) {
 func TestHostedReadSliceClampsEvictedOffset(t *testing.T) {
 	fx := newHostedFixture(t, 5*time.Second)
 	t.Cleanup(func() { _ = fx.h.Close() })
-	data := strings.Repeat("0123456789abcdef", (1<<20)/16) + "end\n"
+	fx.h.rings = NewOutputRings(RingOptions{ChunkBytes: 16, HeadChunks: 1, TailChunks: 2, RAMBytes: -1, IdleTTL: -1})
+	data := strings.Repeat("0123456789abcdef", 16) + "end\n"
 	fx.holders.onSpawn = func(id string) {
 		go func() {
 			fx.holders.out(id, "stdout", data)
@@ -106,9 +107,10 @@ func TestHostedReadSliceClampsEvictedOffset(t *testing.T) {
 		t.Fatal(err)
 	}
 	written := int64(len(data))
-	evicted := written - (1 << 20)
-	_, got, err := fx.h.ReadSlice("lead", v.ID, 0, 100)
-	if err != nil || got.Start != evicted || got.Evicted != evicted || got.End != evicted+100 || got.Written != written || string(got.Data) != data[evicted:evicted+100] {
+	// The head ends at 16; a cursor there clamps over the omitted middle.
+	evicted := int64(240)
+	_, got, err := fx.h.ReadSlice("lead", v.ID, 16, 100)
+	if err != nil || got.Start != evicted || got.Evicted != evicted || got.End != written || got.Written != written || string(got.Data) != data[evicted:] {
 		t.Fatalf("evicted ReadSlice: range [%d, %d), written %d, evicted %d, len %d, err %v", got.Start, got.End, got.Written, got.Evicted, len(got.Data), err)
 	}
 }

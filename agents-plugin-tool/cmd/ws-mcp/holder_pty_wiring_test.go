@@ -37,7 +37,8 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	opts := core.EnsureOptions{CacheDir: dir, Executable: identity}
+	liveDir := filepath.Join(dir, "live")
+	opts := core.EnsureOptions{CacheDir: liveDir, Executable: identity}
 	first := newDashboardHolders(dir, io.Discard, &hostedExecLink{}, identity)
 	events := &cutoverEvents{byID: map[string][]wsholder.Event{}}
 	first.AddSink(events)
@@ -79,16 +80,31 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Until(wstestutil.Deadline(t, 10*time.Second)))
 	defer cancel()
-	coreRecords, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: dir})
+	coreRecords, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: liveDir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ptyRecords, err := core.Discover(ctx, core.DiscoveryOptions{Kind: "pty", CacheDir: dir})
+	ptyRecords, err := core.Discover(ctx, core.DiscoveryOptions{Kind: "pty", CacheDir: liveDir})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(coreRecords) != 1 || len(ptyRecords) != 1 || coreRecords[0].Record.PID == ptyRecords[0].Record.PID || coreRecords[0].Record.BinaryHash != identity.Hash || ptyRecords[0].Record.BinaryHash != identity.Hash {
 		t.Fatalf("independent services Core=%+v PTY=%+v", coreRecords, ptyRecords)
+	}
+	bareCore, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	barePTY, err := core.Discover(ctx, core.DiscoveryOptions{Kind: "pty", CacheDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bareCore) != 0 || len(barePTY) != 0 {
+		t.Fatalf("production holders leaked into bare default path: Core=%+v PTY=%+v", bareCore, barePTY)
+	}
+	// The drain-only pre-cutover managers read <dir>/holders-go but never create it.
+	if _, err := os.Stat(filepath.Join(dir, "holders-go")); !os.IsNotExist(err) {
+		t.Fatalf("production wiring created the pre-cutover namespace: %v", err)
 	}
 	first.Close()
 	second := newDashboardHoldersWithCore(dir, io.Discard, &hostedExecLink{}, opts)
@@ -141,7 +157,7 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		records, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: dir, Kind: kind})
+		records, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: liveDir, Kind: kind})
 		want := coreRecords[0].Record
 		if kind == "pty" {
 			want = ptyRecords[0].Record

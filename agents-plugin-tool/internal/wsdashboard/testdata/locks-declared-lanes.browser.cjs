@@ -58,6 +58,10 @@ async function runTheme(browser, theme) {
     await page.locator('.lk-host-group[data-host="multi-box"]').waitFor();
     await page.locator('.lk-host-group[data-host="elastic-box"]').waitFor();
 
+    // Seeded history entries span 2h-4h ago; switch from the 1h default to 9h.
+    await page.locator('.lk-seg-btn[data-window-hours="9"]').click();
+    await page.waitForFunction(() => document.querySelector('.lk-seg-btn[data-window-hours="9"]')?.getAttribute('aria-pressed') === 'true');
+
     // Verify theme attribute is active on root.
     const rootTheme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
     if (theme === 'light') assert.equal(rootTheme, 'light', `${tag}: light theme active`);

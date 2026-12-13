@@ -105,7 +105,6 @@ var harnessNameAllowlist = func() []nameSite {
 
 	// Import package and widget declarations; none selects a launch backend.
 	add(
-		site("internal/mcp/server_fs.go", "github.com/kang-sw/devenv/internal/wsclaudeimport", 1, classDeclarative, "import of the transcript artifact protection package", "TestClaudeImportUnknownSessionFilesSurviveRegistryOperations"),
 		site("internal/wsdashboard/claude_import_routes.go", "github.com/kang-sw/devenv/internal/wsclaudeimport", 1, classDeclarative, "import of the transcript format package", "TestClaudeImportHappyPipeline"),
 		site("internal/wsdashboard/claude_import_picker_asset.go", "claude-import-picker", 2, classDeclarative, "embedded picker asset basename", "TestClaudeImportPickerModuleDevRoot"),
 		site("internal/wsdashboard/claude_import_picker_asset.go", "claude-import-picker.mjs", 1, classDeclarative, "embedded picker module filename", "TestClaudeImportPickerModuleDevRoot"),

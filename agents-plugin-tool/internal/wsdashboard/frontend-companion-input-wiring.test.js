@@ -161,6 +161,7 @@ function createRelayRuntime(opts = {}) {
     Date: timers.Date,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
+    queueMicrotask: fn => timers.setTimeout(fn, 0),
     requestAnimationFrame: fn => timers.setTimeout(() => fn(timers.now()), 0),
     cancelAnimationFrame: id => timers.clearTimeout(id),
     rid: opts.rid === undefined ? "lead-1" : opts.rid,
@@ -196,6 +197,11 @@ function createRelayRuntime(opts = {}) {
   const relayBoot = opts.compactOnly
     ? readAsset("dashboard-companion-relay.js") + "\nthis.__relay = compactInputRelay;"
     : readAsset("dashboard-companion-relay.js") + "\nthis.__relay = startCompanionRelay();";
+  win.performance = context.performance;
+  win.requestAnimationFrame = context.requestAnimationFrame;
+  win.cancelAnimationFrame = context.cancelAnimationFrame;
+  vm.runInContext(readAsset("../../wswhiteboard/assets/layout-phase.js") +
+    readAsset("../../wswhiteboard/assets/activity-lease.js"), context);
   vm.runInContext(relayBoot, context);
 
   // Settle initial reveal baseline when full relay is active.
@@ -470,7 +476,9 @@ test("voice controller, field PTT, and meeting emit privacy-bounded stages with 
   // Verify relay saw the privacy-bounded voice states & events with zero transcripts leaked.
   h.timers.advanceBy(300);
   const voiceEvents = h.events().filter(e => e.kind === "user:voice_activity");
-  assert.deepEqual(voiceEvents.map(e => [e.payload.active, e.payload.stage]), [[true, "recording"], [false, "idle"]]);
+  assert.deepEqual(voiceEvents.map(e => [e.payload.active, e.payload.stage]), [
+    [true, "recording"], [true, "transcribing"], [true, "refining"], [false, "idle"]
+  ]);
   assert.ok(!JSON.stringify(events).includes("SECRET_"));
   assert.ok(!JSON.stringify(h.posts).includes("SECRET_"));
 
@@ -701,6 +709,20 @@ test("reference.js returns null on user:voice_activity and user:typing_activity 
   assert.ok(promptMd.includes("input?: InputActivityContext"));
   assert.ok(promptMd.includes('"user:voice_activity"'));
   assert.ok(promptMd.includes('"user:typing_activity"'));
+});
+
+test("compact relay delivers semantic edges immediately even while hidden", () => {
+  const h = createRelayRuntime({ compact: true, compactOnly: true, hidden: true });
+  const target = { id: "ctext", tagName: "TEXTAREA", matches: () => true };
+  h.emitDoc("compositionstart", { target });
+  assert.equal(h.compactPosts.at(-1).input.typing.active, true);
+  h.emitDoc("ws-companion-voice", { detail: { active: true, stage: "recording", source: "browser", surface: "companion-messenger" } });
+  assert.equal(h.compactEvents().at(-1).kind, "user:voice_activity");
+  assert.equal(h.compactEvents().at(-1).payload.stage, "recording");
+  h.emitDoc("ws-companion-voice", { detail: { active: true, stage: "transcribing", source: "browser", surface: "companion-messenger" } });
+  assert.equal(h.compactEvents().at(-1).payload.stage, "transcribing", "consecutive stages do not wait for a debounce");
+  assert.equal(h.timers.pendingCount(), 0);
+  h.dispose();
 });
 
 test("compact relay forwards bounded typing and voice through authenticated messenger control without main-frame clobber", async () => {

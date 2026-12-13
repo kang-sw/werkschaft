@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -28,8 +29,13 @@ func (r *Runner) auditViewer() AuditViewReader {
 }
 
 // loadPriorCompactionSummary reads only the latest RAW cut. Structured
-// metadata takes precedence over legacy XML, including an explicitly empty
-// summary. Unavailable evidence leaves deterministic recovery in control.
+// metadata takes precedence over the checkpoint text. When the store kept that
+// text only as head and tail under its body cap (StoredTrunc.Out), the
+// summary is never parsed from the partial text: a warning names the session
+// and audit event, and the result is wscompact.CarryoverUnavailableSummary so
+// the next checkpoint shows the note instead of an empty or partial summary.
+// A carryover note on the prior summary is dropped (seen once, never sticky).
+// Unavailable evidence leaves deterministic recovery in control.
 func (r *Runner) loadPriorCompactionSummary(ctx context.Context, replyID string) *wscompact.LeadSummary {
 	if r == nil || strings.TrimSpace(replyID) == "" {
 		return nil
@@ -43,10 +49,17 @@ func (r *Runner) loadPriorCompactionSummary(ctx context.Context, replyID string)
 	}
 	if raw, ok := ev.Meta[wsaudit.MetaCompactionSummary]; ok {
 		if summary, ok := wscompact.DecodeCompactionSummaryMeta(raw); ok {
-			return summary
+			return wscompact.DropCarryoverUnavailableNote(summary)
 		}
 	}
-	return wscompact.ParseCheckpointSummary(ev.Out)
+	if ev.StoredTrunc != nil && ev.StoredTrunc.Out != nil {
+		if log := r.opts.Log; log != nil {
+			fmt.Fprintf(log, "agent %s: warning: compaction carryover unavailable: checkpoint audit event %s was stored as head and tail (%d of %d bytes) under the audit body cap; its carried summary is not parsed\n",
+				replyID, ev.ID, ev.StoredTrunc.Out.HeadBytes+ev.StoredTrunc.Out.TailBytes, ev.StoredTrunc.Out.OriginalBytes)
+		}
+		return wscompact.CarryoverUnavailableSummary()
+	}
+	return wscompact.DropCarryoverUnavailableNote(wscompact.ParseCheckpointSummary(ev.Out))
 }
 
 func (c *conv) readRingRecords() []wslive.RingRecord {

@@ -287,6 +287,29 @@ var WsDumpCollect = (function () {
     var log = win.WsFrontendLog;
     return log && typeof log.snapshot === "function" ? log.snapshot() : { missing: true, note: "capture script not installed in this window" };
   }
+  // compact(v): a bounded plain copy (depth, keys, items, string length) of untrusted page state.
+  function compact(v, depth) {
+    if (v === null || v === undefined || typeof v === "boolean") return v === undefined ? null : v;
+    if (typeof v === "number") return isFinite(v) ? v : String(v);
+    if (typeof v === "string") return clip(v, 300);
+    if (typeof v !== "object") return clip(String(v), 80);
+    if (depth <= 0) return Array.isArray(v) ? "[Array(" + v.length + ")]" : "[Object]";
+    if (Array.isArray(v)) return v.slice(0, 8).map(function (x) { return compact(x, depth - 1); });
+    var out = {}, ks = Object.keys(v);
+    for (var i = 0; i < ks.length && i < 24; i++) out[ks[i]] = compact(v[ks[i]], depth - 1);
+    if (ks.length > 24) out["…"] = ks.length - 24;
+    return out;
+  }
+  // companionOf: the companion state machine's status and diagnostics, when that bundle is loaded.
+  function companionOf(win) {
+    var C = win.WsCompanion, sm = C && C.stateMachine;
+    if (!sm) return null;
+    var o = {};
+    o.status = attempt(function () { return compact(sm.status(), 2); }, { error: "status() threw" });
+    o.updateActive = attempt(function () { return !!sm.isUpdateActive(); }, null);
+    o.diagnostics = attempt(function () { return compact(sm.diagnostics(), 4); }, { error: "diagnostics() threw" });
+    return o;
+  }
   function ringErrors(snap) {
     var n = 0;
     (snap && snap.entries || []).forEach(function (e) { if (e.kind !== "lifecycle" && e.kind !== "console.warn") n++; });
@@ -352,6 +375,7 @@ var WsDumpCollect = (function () {
         env: shellDoc && shellDoc.env, health: hl,
         counts: { frames: frames.length, framesInspected: perf.frames.length, shellRingErrors: ringErrors(shellRing), frameRingErrors: frameErrCount, domFiles: files.length },
         shellRing: shellRing && { total: shellRing.total, dropped: shellRing.dropped, cap: shellRing.cap },
+        companion: guard(ctx, "companion", function () { return companionOf(win); }),
         failedSections: ctx.errors.concat(shellDoc ? shellDoc.errors : []),
         notes: ["DOM files contain page content as rendered; token/auth values are scrubbed.", "Cookie values are never dumped; names only (storage.json)."]
       };
@@ -370,6 +394,6 @@ var WsDumpCollect = (function () {
     });
   }
 
-  return { collectAll: collectAll, scrub: scrub, scrubHtml: scrubHtml, redactValue: redactValue, storageOf: storageOf, docSnapshot: docSnapshot, perfOf: perfOf, assetsOf: assetsOf, toJson: toJson, errStr: errStr };
+  return { collectAll: collectAll, companionOf: companionOf, scrub: scrub, scrubHtml: scrubHtml, redactValue: redactValue, storageOf: storageOf, docSnapshot: docSnapshot, perfOf: perfOf, assetsOf: assetsOf, toJson: toJson, errStr: errStr };
 })();
 if (typeof window !== "undefined") window.WsDumpCollect = WsDumpCollect;

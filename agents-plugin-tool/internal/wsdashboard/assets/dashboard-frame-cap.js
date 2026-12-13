@@ -21,7 +21,7 @@
     if (!boardLandingGuard) return;
     boardLandingGuard = null;
     // Defer eviction beyond height commits and unmount placeholder swaps.
-    if (frameCap.size > 12) frameCapSchedule();
+    if (frameCap.size > frameCapLimit() || (frameLedger() && frameCap.size)) frameCapSchedule();
   }
   function boardLandingDrain() {
     if (boardLandingGuard && !boardLandingGuard.pending.size) boardLandingRelease();
@@ -76,16 +76,50 @@
   // One soft cap spans board, conversation and gallery document frames.
   // Records never retain an evicted iframe; its ordinary placeholder owns
   // height and the existing card lifecycle owns scroll restoration.
-  var frameCap = new Map(), frameCapParked = new Set(), frameCapClock = 0, frameCapTask = 0, frameCapChanges = null;
+  var frameCap = new Map(), frameCapParked = new Set(), frameCapPaused = new Map(), frameCapClock = 0, frameCapSeq = 0, frameCapTask = 0, frameCapChanges = null, frameCapExhaustionBound = false;
   var frameCapIO = window.IntersectionObserver && new IntersectionObserver(function (entries) {
     entries.forEach(function (r) { frameCapVisible(r.target, r.isIntersecting); });
   });
+  function frameLedger() { return window.wsResidencyLedger || null; }
+  function frameCapLimit() { var ledger = frameLedger(); return ledger ? ledger.limits().frames : 12; }
+  function frameCapKey(f) {
+    if (!f) return "";
+    if (!f.wbCapKey) {
+      var docKey = (f.getAttribute && (f.getAttribute("data-doc-key") || f.getAttribute("data-doc") || f.getAttribute("data-mockup-src"))) || "frame";
+      f.wbCapKey = docKey + "#" + (++frameCapSeq);
+    }
+    return f.wbCapKey;
+  }
+  function frameCapOwner(f) { return "frame:" + frameCapKey(f); }
+  function frameCapSurface(f) { return typeof convoFrame === "function" && convoFrame(f) ? "conversation" : "board"; }
+  function frameCapBindExhaustion() {
+    var ledger = frameLedger();
+    if (!ledger || frameCapExhaustionBound) return;
+    frameCapExhaustionBound = true;
+    ledger.onExhaustionChange(function () {
+      if (ledger.isProtectedExhausted("frames") || !frameCapPaused.size) return;
+      Array.from(frameCapPaused.keys()).forEach(function (p) {
+        frameCapReleasePaused(p);
+        if (p.isConnected && typeof frameShown === "function" && frameShown(p) && typeof frameNear === "function" && frameNear(p)) {
+          if (typeof mountFramesPaced === "function") mountFramesPaced(p.parentNode);
+        }
+      });
+    });
+  }
+  frameCapBindExhaustion();
   function frameCapSchedule() {
     if (!frameCapTask) frameCapTask = requestAnimationFrame(frameCapReclaim);
   }
   function frameCapMount(f) {
     if (!f.isConnected || !f.matches("iframe.doc-frame") || frameCap.has(f)) return;
-    frameCap.set(f, { seen: ++frameCapClock, visible: null });
+    frameCapBindExhaustion();
+    var rec = { seen: ++frameCapClock, visible: null, surface: frameCapSurface(f) };
+    frameCap.set(f, rec);
+    var ledger = frameLedger();
+    if (ledger) {
+      ledger.setFrameMounted(frameCapKey(f), true);
+      frameCapSyncLeases(f, rec);
+    }
     // Mockups already have a viewport observer. The topic/conversation bands
     // have expanded margins, so other frames share a zero-margin observer.
     if (frameCapIO && !isMockupFrame(f)) frameCapIO.observe(f);
@@ -95,6 +129,12 @@
   function frameCapUnmount(f, p) {
     frameCap.delete(f);
     if (frameCapIO) frameCapIO.unobserve(f);
+    var ledger = frameLedger();
+    if (ledger) {
+      var key = frameCapKey(f);
+      ledger.setFrameMounted(key, false);
+      ledger.disposeOwner("frame:" + key);
+    }
     if (!f.wbCapEvicting) return;
     p.wbCapBlocked = true;
     frameCapParked.add(p);
@@ -102,12 +142,68 @@
     // that stays NEAR. An initial offscreen callback cannot remount it.
     if (frameCapIO && !isMockupFrame(p)) frameCapIO.observe(p);
   }
-  function frameCapCanMount(p) { return !p.wbCapBlocked; }
+  function frameCapReleasePaused(p) {
+    if (!p) return;
+    frameCapPaused.delete(p);
+    function apply() {
+      if (frameCapPaused.has(p)) return;
+      if (p.removeAttribute) p.removeAttribute("data-wb-residency-paused");
+      if (p.wbCapPauseBtn) {
+        var btn = p.wbCapPauseBtn;
+        p.wbCapPauseBtn = null;
+        if (btn.parentNode === p && p.removeChild) p.removeChild(btn);
+        else if (btn.remove) btn.remove();
+      }
+    }
+    if (typeof wsWritePhase === "function") wsWritePhase(apply);
+    else setTimeout(apply, 0);
+  }
+  function frameCapPause(p) {
+    if (!p || !p.isConnected) return;
+    frameCapPaused.set(p, true);
+    function apply() {
+      if (!frameCapPaused.has(p) || !p.isConnected) return;
+      if (p.setAttribute) p.setAttribute("data-wb-residency-paused", "1");
+      if (!p.wbCapPauseBtn && doc.createElement && p.appendChild) {
+        var btn = doc.createElement("button");
+        btn.type = "button";
+        btn.className = "wb-residency-load";
+        btn.textContent = "Load frame";
+        if (btn.setAttribute) btn.setAttribute("aria-label", "Load frame");
+        if (btn.addEventListener) {
+          btn.addEventListener("click", function () {
+            function load() { if (typeof mountFrame === "function") mountFrame(p, { manual: true }); }
+            if (typeof wsWritePhase === "function") wsWritePhase(load); else setTimeout(load, 0);
+          });
+        }
+        p.wbCapPauseBtn = btn;
+        p.appendChild(btn);
+      }
+    }
+    if (typeof wsWritePhase === "function") wsWritePhase(apply);
+    else setTimeout(apply, 0);
+  }
+  function frameCapCanMount(p, opts) {
+    if (opts && opts.manual) {
+      frameCapRelease(p);
+      frameCapReleasePaused(p);
+      return true;
+    }
+    if (p.wbCapBlocked) return false;
+    var ledger = frameLedger();
+    if (ledger && ledger.isProtectedExhausted("frames")) {
+      frameCapPause(p);
+      return false;
+    }
+    frameCapReleasePaused(p);
+    return true;
+  }
   function frameCapVisible(f, visible) {
     var rec = frameCap.get(f);
     if (rec) {
       if (visible && rec.visible !== true) rec.seen = ++frameCapClock;
       rec.visible = visible;
+      frameCapSyncLeases(f, rec);
       frameCapSchedule();
     } else if (visible && frameCapParked.has(f)) {
       frameCapRelease(f);
@@ -133,32 +229,73 @@
     var b = f.getBoundingClientRect();
     return !!(b.width && b.height && b.bottom > 0 && b.right > 0 && b.top < window.innerHeight && b.left < window.innerWidth);
   }
+  // Map frame exemptions onto the core ledger protection vocabulary
+  // (docked, selection, focus-ime, nav-transaction, terminal, open-ask):
+  // - visible / overview-live / landing-guard / graft -> "nav-transaction"
+  // - active / held-selection / mention-popover     -> "selection"
+  // - docked / pinned / maximized / convo-panel     -> "docked"
+  // - focused iframe                                -> "focus-ime"
+  // - terminal host                                 -> "terminal"
+  // - open ask stack                                -> "open-ask"
+  function frameCapReasons(f, r) {
+    var reasons = [], cards = window.WsCards;
+    var visible = r ? (frameCapIO ? r.visible === true : frameCapViewport(f)) : false;
+    var nav = visible ||
+      !!(typeof boardLandingHolds === "function" && boardLandingHolds(f)) ||
+      !!(f.wbNext || f.wbOut) ||
+      !!(f.closest && f.closest("[data-overview-live], .overview-preview-stage"));
+    if (nav) reasons.push("nav-transaction");
+    var sel = !!(f.wbHoldSelection || (typeof mpend !== "undefined" && mpend && mpend.frame === f)) ||
+      !!(f.closest && f.closest(".bcard[data-active], section.topic[data-active]"));
+    if (sel) reasons.push("selection");
+    if (f === doc.activeElement) reasons.push("focus-ime");
+    var topic = f.closest && f.closest("section.topic[data-topic]");
+    var panel = f.closest && f.closest('.bcard[data-kind="panel"]');
+    var docked = !!(f.closest && f.closest("[data-docked], [data-max], [data-has-panel-max]")) ||
+      !!(topic && cards && cards.isDocked && cards.isDocked(topic)) ||
+      !!(panel && cards && cards.list && cards.list("panel").some(function (c) { return c.el === panel && (c.pinned || c.convo); }));
+    if (docked) reasons.push("docked");
+    if (f.closest && f.closest(".xterm, .tm-host")) reasons.push("terminal");
+    if (f.closest && f.closest(".wb-asks")) reasons.push("open-ask");
+    return reasons;
+  }
+  function frameCapSyncLeases(f, r) {
+    var reasons = frameCapReasons(f, r);
+    var ledger = frameLedger();
+    if (ledger) {
+      var surface = (r && r.surface) || frameCapSurface(f);
+      ledger.syncOwnerLeases(frameCapOwner(f), surface, reasons.map(function (reason) {
+        return { reason: reason, frames: 1 };
+      }));
+    }
+    return reasons;
+  }
   function frameCapProtected(f, r) {
+    var reasons = frameCapSyncLeases(f, r);
     // Until the first IO report, keep the frame rather than guessing about
-    // clipped scrollers. Without IO, use the viewport box as a fallback.
-    if (r.visible !== false && frameCapIO) return true;
-    if (!frameCapIO && frameCapViewport(f)) return true;
-    if (typeof boardLandingHolds === "function" && boardLandingHolds(f)) return true;
-    if (f.wbNext || f.wbOut || f.wbHoldSelection || f === doc.activeElement ||
-        (typeof mpend !== "undefined" && mpend && mpend.frame === f)) return true;
-    if (f.closest('[data-docked], [data-overview-live], [data-max], [data-has-panel-max], .overview-preview-stage, .bcard[data-active], section.topic[data-active]')) return true;
-    var topic = f.closest("section.topic[data-topic]"), cards = window.WsCards;
-    if (topic && cards && cards.isDocked && cards.isDocked(topic)) return true;
-    var panel = f.closest('.bcard[data-kind="panel"]');
-    return !!(panel && cards && cards.list && cards.list("panel").some(function (c) { return c.el === panel && (c.pinned || c.convo); }));
+    // clipped scrollers.
+    if (r && r.visible !== false && frameCapIO) return true;
+    return reasons.length > 0;
   }
   function frameCapReclaim() {
     frameCapTask = 0;
     frameCap.forEach(function (_, f) { if (!f.isConnected) frameCapUnmount(f); });
     frameCapParked.forEach(function (p) { if (!p.isConnected) frameCapRelease(p); });
+    frameCapPaused.forEach(function (_, p) { if (!p.isConnected) frameCapReleasePaused(p); });
     var reenter = !frameCapIO ? Array.from(frameCapParked).filter(frameCapViewport) : [];
     reenter.forEach(function (p) { frameCapRelease(p); });
-    // Read protections before unmount writes; IO supplies visibility without
-    // any layout reads on the normal path.
+    var limit = frameCapLimit(), ledger = frameLedger();
+    // Read protections and sync ledger leases before unmount writes;
+    // IO supplies visibility without layout reads on the normal path.
     var candidates = [];
-    if (frameCap.size > 12) frameCap.forEach(function (r, f) { if (!frameCapProtected(f, r)) candidates.push([f, r.seen]); });
+    if (frameCap.size > limit || ledger) {
+      frameCap.forEach(function (r, f) {
+        var prot = frameCapProtected(f, r);
+        if (frameCap.size > limit && !prot) candidates.push([f, r.seen]);
+      });
+    }
     candidates.sort(function (a, b) { return a[1] - b[1]; });
-    for (var i = 0; frameCap.size > 12 && i < candidates.length; i++) {
+    for (var i = 0; frameCap.size > limit && i < candidates.length; i++) {
       var f = candidates[i][0];
       f.wbCapEvicting = true;
       unmountFrame(f);
@@ -188,13 +325,36 @@
         attributeFilter: ["data-docked", "data-active", "data-overview-live", "data-max", "data-has-panel-max", "hidden", "open", "aria-pressed"] });
     }
   });
+  function frameCapReset() {
+    if (frameCapTask) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameCapTask);
+      frameCapTask = 0;
+    }
+    var ledger = frameLedger();
+    frameCap.forEach(function (_, f) {
+      if (frameCapIO) frameCapIO.unobserve(f);
+      if (ledger) {
+        ledger.setFrameMounted(frameCapKey(f), false);
+        ledger.disposeOwner(frameCapOwner(f));
+      }
+    });
+    frameCap.clear();
+    frameCapParked.forEach(function (p) {
+      p.wbCapBlocked = false;
+      if (frameCapIO) frameCapIO.unobserve(p);
+    });
+    frameCapParked.clear();
+    frameCapPaused.forEach(function (_, p) { frameCapReleasePaused(p); });
+    frameCapPaused.clear();
+  }
+  if (typeof onSessionReset === "function") onSessionReset(frameCapReset);
   ["focusin", "focusout", "selectionchange", "pointerup", "keyup", "toggle"].forEach(function (name) {
-    doc.addEventListener(name, function () { if (frameCap.size > 12) frameCapSchedule(); }, true);
+    doc.addEventListener(name, function () { if (frameCap.size > frameCapLimit() || (frameLedger() && frameCap.size)) frameCapSchedule(); }, true);
   });
-  window.addEventListener("focus", function () { if (frameCap.size > 12) frameCapSchedule(); });
+  window.addEventListener("focus", function () { if (frameCap.size > frameCapLimit() || (frameLedger() && frameCap.size)) frameCapSchedule(); });
   if (!frameCapIO) {
     doc.addEventListener("scroll", function () {
-      if (frameCap.size > 12 || frameCapParked.size) frameCapSchedule();
+      if (frameCap.size > frameCapLimit() || frameCapParked.size) frameCapSchedule();
     }, true);
     window.addEventListener("resize", frameCapSchedule);
   }

@@ -674,8 +674,10 @@ func TestHostedExecTailEvictedHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Keep fixtures within the history TTL so this tests the row-count cap.
+	ended := time.Now().Add(-time.Minute).UnixMilli()
 	for i := 0; i < execjob.HostedMaxJobs; i++ {
-		if err := store.Put(execjob.HostedJobRow{ID: fmt.Sprintf("old-%d", i), Owner: "lead", State: execjob.HostedExited, EndedAt: int64(i + 1)}); err != nil {
+		if err := store.Put(execjob.HostedJobRow{ID: fmt.Sprintf("old-%d", i), Owner: "lead", State: execjob.HostedExited, EndedAt: ended + int64(i)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -708,5 +710,51 @@ func TestHostedExecTailEvictedHistory(t *testing.T) {
 	}
 	if text, bad := fx.call("exec.tail", map[string]any{"exec_id": "unknown"}); !bad || !strings.Contains(text, "not found") || strings.Contains(text, "evicted") {
 		t.Fatalf("unknown: %v %s", bad, text)
+	}
+}
+
+func TestHostedReadHintsHeadTail(t *testing.T) {
+	r := execjob.NewOutputRings(execjob.RingOptions{ChunkBytes: 4, HeadChunks: 1, TailChunks: 2, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("hints")
+	r.Append(j, execjob.StreamStdout, []byte("a\nb\nc\nd\ne\nf\ng\nh\n"))
+	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "hints"}}
+	tail := j.Tail(execjob.StreamCombined, 4)
+	if tail.Evicted != 8 || tail.Start != 12 || !tail.Below {
+		t.Fatalf("fixture: %+v", tail)
+	}
+	text := formatHostedView(v, tail, "")
+	for _, hint := range []string{
+		"head: exec.tail {exec_id: \"hints\", from_byte: 0,",
+		"earlier: exec.tail {exec_id: \"hints\", from_byte: 8,",
+	} {
+		if !strings.Contains(text, hint) {
+			t.Fatalf("missing %q in %s", hint, text)
+		}
+	}
+	head := j.Read(execjob.StreamCombined, 0, 2)
+	text = formatHostedView(v, head, "")
+	if strings.Contains(text, "head:") || !strings.Contains(text, "continue: exec.tail {exec_id: \"hints\", from_byte: 2,") {
+		t.Fatal(text)
+	}
+}
+
+func TestHostedSearchContinuesAtHeadRunEnd(t *testing.T) {
+	r := execjob.NewOutputRings(execjob.RingOptions{ChunkBytes: 4, HeadChunks: 1, TailChunks: 2, RAMBytes: -1, IdleTTL: -1})
+	j := r.NewJob("search")
+	r.Append(j, execjob.StreamStdout, []byte("a\nb\nc\nd\ne\nf\ng\nh\n"))
+	res := j.Search(execjob.StreamCombined, regexp.MustCompile("."), 0, 1, 1000)
+	if res.Truncated || res.NextFromByte != 4 {
+		t.Fatalf("fixture: %+v", res)
+	}
+	text := formatHostedSearch(execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "search"}}, res, ".", 1)
+	if !strings.Contains(text, "continue: exec.tail {exec_id: \"search\", from_byte: 4, pattern: \".\", context_lines: 1}") {
+		t.Fatal(text)
+	}
+	next := j.Search(execjob.StreamCombined, regexp.MustCompile("."), res.NextFromByte, 1, 1000)
+	if next.Start != 8 || len(next.Lines) == 0 {
+		t.Fatalf("tail unreachable: %+v", next)
+	}
+	if text = formatHostedSearch(execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "search"}}, next, ".", 1); strings.Contains(text, "continue:") {
+		t.Fatal(text)
 	}
 }

@@ -571,6 +571,37 @@ test('retry detail leaves the live badge and counts under the finished turn on r
   assert.equal(turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.system 2');
 });
 
+test('pi auto_retry rows join the live retry badge like api_retry', () => {
+  const h = loadAuditRowsHelpers();
+  for (const subkind of ['api_retry', 'auto_retry_start', 'auto_retry_end']) {
+    assert.equal(h.auEventOwnerKind({ kind: 'system', subkind }), 'retry', `expected ${subkind} to own retry`);
+  }
+  const f = turnFixture(false);
+  const retry = f.owner('retry', 13);
+  f.add('pi-retry-old', 1, 'system', 12, { subkind: 'auto_retry_start' });
+  f.add('pi-retry-live', 2, 'system', 13, { subkind: 'auto_retry_start' });
+  f.ctx.auReconcileRows();
+  assert.equal(rowById(f.dom, 'pi-retry-live').parentNode, retry.querySelector('.conv-audit-items'));
+  assert.equal(rowById(f.dom, 'pi-retry-old').parentNode, f.dom.centries);
+});
+
+test('pi notify, summarization retries, and context-floor advisories stay inline and counted', () => {
+  const f = turnFixture();
+  f.add('notify', 1, 'system', 4, { subkind: 'notify' });
+  f.add('sum-sched', 2, 'system', 5, { subkind: 'summarization_retry_scheduled' });
+  f.add('sum-start', 3, 'system', 6, { subkind: 'summarization_retry_attempt_start' });
+  f.add('floor-high', 4, 'system', 7, { subkind: 'compaction_floor_high' });
+  f.add('floor-warn', 5, 'system', 8, { subkind: 'compaction_floor_warning' });
+  f.add('noise', 6, 'system', 9, { subkind: 'unknown_system_subtype' });
+  f.ctx.auReconcileRows();
+  const items = f.turn.querySelector('.conv-audit-items');
+  for (const id of ['notify', 'sum-sched', 'sum-start', 'floor-high', 'floor-warn']) {
+    assert.equal(rowById(f.dom, id)?.parentNode, items, `expected ${id} inline under the turn`);
+  }
+  assert.equal(rowById(f.dom, 'noise'), null);
+  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.system 5');
+});
+
 test('new audit events update the keyed turn disclosure without structural churn', () => {
   const f = turnFixture();
   f.add('s1', 1, 'system', 12);
@@ -842,7 +873,10 @@ test('raw protocol KindSystem frames are filtered from inline stream and turn co
   const keepSubkinds = [
     'system_prompt', 'session_start', 'init', 'system:init',
     'audit_loss', 'compact_boundary', 'compact_failed', 'compaction_failed',
-    'api_retry', 'request:session/request_permission',
+    'api_retry', 'auto_retry_start', 'auto_retry_end',
+    'summarization_retry_scheduled', 'summarization_retry_attempt_start',
+    'notify', 'compaction_floor_high', 'compaction_floor_warning',
+    'request:session/request_permission',
     'control_request:can_use_tool', 'error', 'notice', 'tool_progress', ''
   ];
   for (const subkind of keepSubkinds) {

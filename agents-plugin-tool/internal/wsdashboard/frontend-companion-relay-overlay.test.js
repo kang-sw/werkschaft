@@ -67,6 +67,10 @@ class FakeNode {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
     this.listeners.get(type).push({ fn, opts });
   }
+
+  removeEventListener(type, fn) {
+    this.listeners.set(type, (this.listeners.get(type) || []).filter(item => item.fn !== fn));
+  }
 }
 
 // dispatch walks from the target toward the document, honoring abort signals
@@ -87,8 +91,10 @@ function dispatch(target, type, init = {}) {
 // page: a main board, a right column with a card, a drawer, and a companion
 // overlay with a dock. framed puts the relay in an iframe whose parent page
 // reports the overlay under the pointer or a data-hover marker.
-function relayHarness({ framed = false, sessionId = "" } = {}) {
+function relayHarness({ framed = false, sessionId = "", hidden = false, compactOnly = false } = {}) {
   const doc = new FakeNode("#document", null);
+  doc.hidden = hidden;
+  doc.visibilityState = hidden ? "hidden" : "visible";
   const html = new FakeNode("html", doc), body = new FakeNode("body", html);
   doc.documentElement = html;
   doc.body = body;
@@ -103,40 +109,96 @@ function relayHarness({ framed = false, sessionId = "" } = {}) {
   page.dock = new FakeNode("div", page.hit, { classes: ["ws-companion-dock"], box: { left: 420, top: 320, width: 40, height: 40 } });
   const byId = { "r-board": page.board, bgal: page.rightCol, drawer: page.drawer };
 
-  const parentState = { hover: false, hit: null, point: null };
+  const parentState = { hover: false, hit: null, point: null, sessions: [] };
   const parentDoc = {
     querySelector: sel => (parentState.hover && sel === '.ws-companion[data-hover="1"]' ? {} : null),
     elementFromPoint: (x, y) => { parentState.point = [x, y]; return parentState.hit; }
   };
-  const win = { WsShell: { companionContext: () => ({ landmarks: {} }) }, addEventListener() {}, frameElement: null };
-  win.parent = framed ? { document: parentDoc } : win;
+  const win = new FakeNode("window", null);
+  Object.assign(win, { document: doc, WsShell: { companionContext: () => ({ landmarks: {} }) }, frameElement: null });
+  win.parent = framed ? { document: parentDoc, WsCompanion: { onSessionSwitch: id => parentState.sessions.push(id) } } : win;
   if (framed) win.frameElement = { getBoundingClientRect: () => ({ left: 100, top: 50 }) };
 
-  const posts = [], timers = new Map(), state = { rightCol: undefined };
+  const posts = [], compactPosts = [], timers = new Map(), microtasks = [], frames = new Map(), mutations = [], resizes = [];
+  const state = { rightCol: undefined, hidden, serializations: 0, collects: 0, reads: 0, phase: "idle", asks: [], noteText: "" };
+  if (sessionId) doc.querySelector = sel => sel.includes(".clive") ? { dataset: { phase: state.phase } } : null;
   let now = 10000, timerId = 0;
   const ctx = vm.createContext({
     window: win, doc, $: id => byId[id] || null,
-    rid: sessionId, companionStreamReady: true, lead: {}, boardLatest: null, TL_ASK: "ask", boardQ: () => [], q: () => [],
+    rid: sessionId, companionStreamReady: true, lead: {}, boardLatest: null, TL_ASK: "ask",
+    boardQ: () => state.asks.map(id => ({ getAttribute: k => k === "data-id" ? id : null, id: "item-" + id })),
+    q: () => [],
     region: () => null, hudReadData: () => ({ roots: [], completed: 0 }), entriesBox: () => null,
-    pageHidden: () => false, showRegions() {},
-    shPost(kind, payload) { state.rightCol = payload.rightColActive; posts.push(payload); },
-    MutationObserver: class { observe() {} disconnect() {} },
-    ResizeObserver: class { observe() {} disconnect() {} },
-    AbortController, performance: { now: () => now }, innerWidth: 1280, innerHeight: 900,
-    setTimeout(fn) { timers.set(++timerId, fn); return timerId; },
+    pageHidden: () => state.hidden, showRegions() {},
+    shPost(kind, payload) {
+      if (kind === "companion-input") { compactPosts.push(payload); return; }
+      state.rightCol = payload.rightColActive;
+      posts.push(payload);
+    },
+    MutationObserver: class { constructor(fn) { this.fn = fn; mutations.push(this); } observe() {} disconnect() {} },
+    ResizeObserver: class { constructor(fn) { this.fn = fn; resizes.push(this); } observe() {} disconnect() {} },
+    AbortController, performance: { now: () => now }, Date: { now: () => 1796544000000 + (now - 10000) },
+    innerWidth: 1280, innerHeight: 900,
+    setTimeout(fn, delay = 0) {
+      const id = ++timerId;
+      timers.set(id, { id, fn, runAt: now + Math.max(0, Number(delay) || 0) });
+      return id;
+    },
     clearTimeout(id) { timers.delete(id); }
   });
-  vm.runInContext(asset("dashboard-companion-relay.js") + "\nthis.relay = startCompanionRelay();", ctx, { filename: "dashboard-companion-relay.js" });
-  // Run queued work until quiet; publish() re-arms its own timer when state changes.
+  win.WsShell.companionContext = () => {
+    state.collects++;
+    return { landmarks: {}, noteText: state.noteText };
+  };
+  win.performance = ctx.performance;
+  win.getComputedStyle = () => ({ visibility: "visible" });
+  win.requestAnimationFrame = fn => { frames.set(++timerId, fn); return timerId; };
+  win.cancelAnimationFrame = id => frames.delete(id);
+  win.setTimeout = ctx.setTimeout;
+  win.clearTimeout = ctx.clearTimeout;
+  ctx.queueMicrotask = fn => microtasks.push(fn);
+  ctx.JSON = { stringify(value) { state.serializations++; return JSON.stringify(value); } };
+  for (const node of Object.values(page)) {
+    const measure = node.getBoundingClientRect.bind(node);
+    node.getBoundingClientRect = () => {
+      assert.equal(win.wsLayoutScheduler.phase(), "read", "geometry reads run in the shared read phase");
+      state.reads++;
+      return measure();
+    };
+  }
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../wswhiteboard/assets/layout-phase.js"), "utf8") +
+    fs.readFileSync(path.join(__dirname, "../wswhiteboard/assets/activity-lease.js"), "utf8"), ctx);
+  const boot = compactOnly
+    ? "this.relay = startCompactInputRelay();"
+    : "this.relay = startCompanionRelay();";
+  vm.runInContext(asset("dashboard-companion-relay.js") + "\n" + boot, ctx, { filename: "dashboard-companion-relay.js" });
+  // Drain microtasks and the real scheduler, without advancing typing cooldowns.
   const flush = () => {
-    for (let i = 0; i < 8 && timers.size; i++) {
-      const work = [...timers.values()];
-      timers.clear();
-      work.forEach(fn => fn());
+    for (let i = 0; i < 8 && (microtasks.length || frames.size); i++) {
+      while (microtasks.length) microtasks.shift()();
+      const work = [...frames.values()];
+      frames.clear();
+      work.forEach(fn => fn(now));
     }
   };
+  const advanceBy = ms => {
+    const target = now + ms;
+    while (true) {
+      let next = null;
+      for (const entry of timers.values()) {
+        if (entry.runAt <= target && (!next || entry.runAt < next.runAt || (entry.runAt === next.runAt && entry.id < next.id))) {
+          next = entry;
+        }
+      }
+      if (!next) break;
+      timers.delete(next.id);
+      now = Math.max(now, next.runAt);
+      next.fn();
+    }
+    now = target;
+  };
   flush();
-  return { page, parentState, posts, flush, relay: ctx.relay, rightCol: () => state.rightCol, dispatch };
+  return { page, doc, win, state, frames, timers, mutations, resizes, parentState, posts, compactPosts, flush, advanceBy, relay: ctx.relay, rightCol: () => state.rightCol, dispatch };
 }
 
 test("board observation resolves its transport input once in the scheduled scan", () => {
@@ -151,6 +213,105 @@ test("board observation resolves its transport input once in the scheduled scan"
   assert.equal(builds, 1);
   w.flush();
   assert.equal(builds, 1, "subsequent notification scans reuse the resolved input");
+  w.relay.dispose();
+});
+
+test("pure scrolling skips semantic serialization and unchanged context posts", () => {
+  const h = relayHarness({ sessionId: "session" });
+  h.posts.length = 0;
+  h.state.serializations = 0;
+  for (let i = 0; i < 30; i++) {
+    h.dispatch(h.page.board, "scroll");
+    h.flush();
+  }
+  assert.equal(h.state.serializations, 0, "scroll does no full or semantic serialization");
+  assert.equal(h.posts.length, 0, "unchanged geometry posts no snapshots");
+  h.relay.dispose();
+});
+
+test("geometry changes coalesce to one read-phase snapshot without semantic rescans", () => {
+  const h = relayHarness();
+  h.posts.length = 0;
+  h.state.serializations = 0;
+  h.state.reads = 0;
+  h.page.rightCol.box.width = 320;
+  for (let i = 0; i < 20; i++) {
+    h.dispatch(h.page.board, "scroll");
+    h.resizes[0].fn();
+  }
+  assert.equal(h.posts.length, 0, "geometry waits for the shared read phase");
+  h.flush();
+  assert.equal(h.posts.length, 1);
+  assert.equal(h.posts[0].landmarks["right-col"].width, 320);
+  assert.equal(h.state.reads, 1);
+  assert.equal(h.state.serializations, 0);
+  h.relay.dispose();
+});
+
+test("hidden geometry lease is quiescent while semantic transitions arrive immediately; wake refreshes once", () => {
+  const h = relayHarness({ sessionId: "session" });
+  h.posts.length = 0;
+  h.dispatch(h.page.board, "scroll");
+  assert.equal(h.frames.size, 1, "a geometry refresh is pending before hide");
+  h.state.hidden = true;
+  h.doc.hidden = true;
+  h.doc.visibilityState = "hidden";
+  h.dispatch(h.doc, "visibilitychange");
+  const snapshot = h.win.wsActivityLease.snapshot().owners["companion-relay"];
+  for (const key of ["raf", "timers", "observers", "listeners", "activeLeases"]) assert.equal(snapshot[key], 0, key);
+  assert.equal(h.frames.size, 0, "hide cancels the scheduler callback");
+  h.state.reads = 0;
+  for (let i = 0; i < 20; i++) h.dispatch(h.page.board, "scroll");
+  assert.equal(h.frames.size, 0);
+  assert.equal(h.state.reads, 0);
+
+  h.state.phase = "permission";
+  h.mutations[0].fn();
+  assert.equal(h.posts.at(-1).events[0].kind, "ask.open", "hidden ask is delivered without a frame or timer");
+  h.state.phase = "replying";
+  h.mutations[0].fn();
+  assert.ok(h.posts.at(-1).events.some(e => e.kind === "session.replying"));
+  h.dispatch(h.doc, "ws-companion-voice", { detail: { active: true, stage: "recording", source: "browser", surface: "main-composer" } });
+  assert.ok(h.posts.at(-1).events.some(e => e.kind === "user:voice_activity"));
+  const text = new FakeNode("textarea", h.page.board);
+  h.dispatch(text, "compositionstart");
+  assert.ok(h.posts.at(-1).events.some(e => e.kind === "user:typing_activity"));
+  const beforeWake = h.posts.flatMap(p => p.events).map(e => e.token);
+  const count = h.posts.length;
+  h.page.rightCol.box.width = 360;
+  h.state.hidden = h.doc.hidden = false;
+  h.doc.visibilityState = "visible";
+  h.dispatch(h.doc, "visibilitychange");
+  h.dispatch(h.doc, "ws-page-visibility");
+  h.flush();
+  assert.equal(h.state.reads, 1, "wake reads geometry once");
+  assert.equal(h.posts.length, count + 1, "wake posts exactly one changed snapshot");
+  assert.deepEqual(h.posts.flatMap(p => p.events).map(e => e.token), beforeWake, "no semantic edge is replayed or lost");
+  h.relay.dispose();
+  assert.equal(h.frames.size, 0);
+  assert.equal(h.win.wsActivityLease.snapshot().totals.leases, 0);
+});
+
+test("semantic transitions overtake pending scroll geometry", () => {
+  const h = relayHarness({ sessionId: "session" });
+  h.posts.length = 0;
+  h.dispatch(h.page.board, "scroll");
+  h.state.phase = "tool";
+  h.mutations[0].fn();
+  assert.equal(h.posts.length, 1, "semantic update arrives before the frame is drained");
+  assert.ok(h.posts[0].events.some(e => e.kind === "session.tool"));
+  h.flush();
+  assert.equal(h.posts.length, 1, "unchanged scroll geometry adds no post");
+  h.relay.dispose();
+});
+
+test("a session switch in an initially hidden frame is delivered without geometry", () => {
+  const h = relayHarness({ sessionId: "new-session", framed: true, hidden: true });
+  assert.deepEqual(h.parentState.sessions, ["new-session"]);
+  assert.equal(h.posts[0].sessionId, "new-session");
+  assert.equal(h.state.reads, 0);
+  assert.equal(h.frames.size, 0);
+  h.relay.dispose();
 });
 
 test("pointer over the right column raises hover; overlay pointers leave the hover state alone", () => {
@@ -251,4 +412,156 @@ test("dispose detaches the pointer and focus handlers", () => {
   h.flush();
   assert.equal(h.posts.length, posted, "no post after dispose");
   assert.equal(h.rightCol(), false);
+});
+
+test("full relay posts typing-active flip immediately and coalesces keystrokes within 250ms", () => {
+  const h = relayHarness({ sessionId: "session" });
+  h.posts.length = 0;
+  h.state.collects = 0;
+  h.state.serializations = 0;
+  const composer = new FakeNode("textarea", h.page.board, { id: "ctext" });
+  composer.value = "a";
+
+  // First keystroke flips typing.active false -> true: immediate semantic edge.
+  h.dispatch(composer, "input");
+  assert.equal(h.posts.length, 1, "typing-active flip posts promptly");
+  assert.equal(h.posts[0].input.typing.active, true);
+  assert.equal(h.state.collects, 1);
+  assert.equal(h.state.serializations, 1);
+
+  // N subsequent keystrokes in one tick and across <250ms coalesce to 1 trailing flush.
+  for (let i = 0; i < 10; i++) {
+    composer.value += "x";
+    h.dispatch(composer, "input");
+  }
+  h.advanceBy(100);
+  for (let i = 0; i < 10; i++) {
+    composer.value += "y";
+    h.dispatch(composer, "input");
+  }
+  h.advanceBy(149);
+  assert.equal(h.posts.length, 1, "keystrokes <250ms do not post early");
+  assert.equal(h.state.collects, 1);
+  assert.equal(h.state.serializations, 1);
+
+  h.advanceBy(1);
+  assert.equal(h.posts.length, 2, "at most 1 immediate edge + 1 trailing post within 250ms");
+  assert.equal(h.state.collects, 2);
+  assert.equal(h.state.serializations, 2);
+  h.relay.dispose();
+});
+
+test("compact relay posts typing-active flip immediately, coalesces keystrokes within 250ms, and clears timer on dispose", () => {
+  const h = relayHarness({ sessionId: "session", compactOnly: true });
+  const composer = new FakeNode("textarea", h.page.board, { id: "ctext" });
+  composer.value = "a";
+  h.state.serializations = 0;
+
+  h.dispatch(composer, "input");
+  assert.equal(h.compactPosts.length, 1, "typing-active flip posts immediately");
+  assert.equal(h.compactPosts[0].input.typing.active, true);
+  assert.equal(h.state.serializations, 1);
+
+  for (let i = 0; i < 8; i++) {
+    composer.value += "z";
+    h.dispatch(composer, "input");
+  }
+  h.advanceBy(100);
+  for (let i = 0; i < 7; i++) {
+    composer.value += "z";
+    h.dispatch(composer, "input");
+  }
+  h.advanceBy(149);
+  assert.equal(h.compactPosts.length, 1);
+  assert.equal(h.state.serializations, 1);
+  h.advanceBy(1);
+  assert.equal(h.compactPosts.length, 2, "1 immediate edge + 1 trailing post");
+  assert.equal(h.state.serializations, 2);
+
+  // Dispose clears any pending trailing timer.
+  composer.value += "w";
+  h.dispatch(composer, "input");
+  assert.ok(h.timers.size > 0);
+  h.relay.dispose();
+  assert.equal(h.timers.size, 0, "compact dispose clears trailing and cooldown timers");
+  const count = h.compactPosts.length;
+  h.advanceBy(1000);
+  assert.equal(h.compactPosts.length, count, "no post fires after dispose");
+});
+
+test("streaming mutation batches coalesce to <= 1 trailing flush per 250ms both visible and hidden while asks post promptly", () => {
+  const h = relayHarness({ sessionId: "session" });
+  h.state.phase = "replying";
+  h.mutations[0].fn();
+  assert.equal(h.posts.at(-1).activity, "replying");
+  h.posts.length = 0;
+  h.state.collects = 0;
+  h.state.serializations = 0;
+
+  // N streaming batches in one tick and across <250ms coalesce to 1 trailing flush.
+  for (let i = 0; i < 15; i++) {
+    h.state.noteText = "chunk-" + i;
+    h.mutations[0].fn();
+  }
+  h.advanceBy(120);
+  for (let i = 15; i < 30; i++) {
+    h.state.noteText = "chunk-" + i;
+    h.mutations[0].fn();
+  }
+  h.advanceBy(129);
+  assert.equal(h.posts.length, 0, "streaming batches within <250ms wait for trailing flush");
+  assert.equal(h.state.collects, 0);
+  assert.equal(h.state.serializations, 0);
+
+  h.advanceBy(1);
+  assert.equal(h.posts.length, 1, "bounded to 1 trailing post after 250ms");
+  assert.equal(h.state.collects, 1);
+  assert.equal(h.state.serializations, 1);
+
+  // Hide document: hidden streaming remains bounded and never wakes geometry.
+  h.state.hidden = h.doc.hidden = true;
+  h.doc.visibilityState = "hidden";
+  h.dispatch(h.doc, "visibilitychange");
+  h.posts.length = 0;
+  h.state.collects = 0;
+  h.state.serializations = 0;
+  h.state.reads = 0;
+
+  for (let i = 0; i < 20; i++) {
+    h.state.noteText = "hidden-chunk-" + i;
+    h.mutations[0].fn();
+  }
+  h.advanceBy(249);
+  assert.equal(h.posts.length, 0);
+  assert.equal(h.state.collects, 0);
+  assert.equal(h.state.serializations, 0);
+  h.advanceBy(1);
+  assert.equal(h.posts.length, 1, "hidden streaming still delivers bounded trailing update");
+  assert.equal(h.state.collects, 1);
+  assert.equal(h.state.serializations, 1);
+  assert.equal(h.state.reads, 0);
+  assert.equal(h.frames.size, 0);
+
+  // Ask open while hidden posts promptly (synchronously on edge).
+  h.state.asks = ["ask-urgent"];
+  h.mutations[0].fn();
+  assert.equal(h.posts.length, 2, "hidden ask open posts promptly without waiting 250ms");
+  assert.equal(h.posts.at(-1).events[0].kind, "ask.open");
+  assert.equal(h.posts.at(-1).openAskCount, 1);
+
+  h.relay.dispose();
+});
+
+test("full relay dispose clears the trailing semantic timer", () => {
+  const h = relayHarness({ sessionId: "session" });
+  h.posts.length = 0;
+  h.state.collects = 0;
+  h.state.noteText = "pending-chunk";
+  h.mutations[0].fn();
+  assert.equal(h.timers.size, 1, "trailing semantic timer is pending");
+  h.relay.dispose();
+  assert.equal(h.timers.size, 0, "dispose clears the trailing semantic timer");
+  h.advanceBy(1000);
+  assert.equal(h.posts.length, 0);
+  assert.equal(h.state.collects, 0);
 });

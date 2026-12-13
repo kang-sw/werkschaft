@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	core "github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -128,5 +131,134 @@ func TestHostedExecRecoveryBeforeDurableAck(t *testing.T) {
 				t.Fatalf("acked=%v retained=%v", acked, retained)
 			}
 		})
+	}
+}
+
+type fakeCoreClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *fakeCoreClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeCoreClock) Set(t time.Time) {
+	c.mu.Lock()
+	c.now = t
+	c.mu.Unlock()
+}
+
+func (c *fakeCoreClock) AfterFunc(d time.Duration, f func()) core.Timer {
+	return time.AfterFunc(d, f)
+}
+
+func TestTranslateAndChildStatusPreserveStoppedAt(t *testing.T) {
+	stamp := "2026-12-13T10:00:05.123456789Z"
+	ev := translate(core.Event{
+		Op: "exit",
+		Exit: &core.ExitStatus{
+			Code:      0,
+			Reason:    "exit",
+			Detail:    "ok",
+			StoppedAt: stamp,
+		},
+	})
+	if ev.StoppedAt != stamp {
+		t.Fatalf("translate StoppedAt = %q, want %q", ev.StoppedAt, stamp)
+	}
+	for _, kind := range []string{"exec", "terminal"} {
+		st := childStatus(core.Status{
+			State: "exited",
+			Kind:  kind,
+			Exit: &core.ExitStatus{
+				Code:      2,
+				Reason:    "exit",
+				Detail:    "done",
+				StoppedAt: stamp,
+			},
+		})
+		if st.StoppedAt != stamp {
+			t.Fatalf("childStatus(%s) StoppedAt = %q, want %q", kind, st.StoppedAt, stamp)
+		}
+	}
+}
+
+func TestHostedExecRecoveryPreservesStoppedAt(t *testing.T) {
+	tStart := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	tExit := tStart.Add(12500 * time.Millisecond)
+	tRecover := tStart.Add(110*time.Minute + 2*time.Second)
+
+	clk := &fakeCoreClock{now: tStart}
+	var bound atomic.Pointer[execjob.Hosted]
+	preStoreExit := make(chan struct{}, 4)
+	hub, _, client, g, processes, _ := fixture(t, func(d wsholder.Descriptor, e wsholder.Exit) error {
+		if h := bound.Load(); h != nil {
+			return h.HolderGoneDurable(d, e)
+		}
+		preStoreExit <- struct{}{}
+		return errors.New("hosted exec store is not ready")
+	}, func(o *core.Options) {
+		o.Clock = clk
+	})
+	hub.AddSink(recoverySink{&bound})
+
+	id := reserve(t, hub, g, "exec")
+	session := json.RawMessage(`{"kind":"exec","exec_id":"exec_stopped-at-recovery"}`)
+	hub.mu.Lock()
+	hub.entries[id].launch.Session = session
+	hub.mu.Unlock()
+	spawn(t, hub, id)
+	p := <-processes
+
+	clk.Set(tExit)
+	p.finish()
+	wstestutil.WaitSignal(t, "pre-store exit refused", preStoreExit)
+
+	hub.census(context.Background(), g, client)
+
+	state := t.TempDir()
+	store, err := execjob.OpenHostedStore(filepath.Join(state, "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := execjob.HostedJobRow{
+		ID:        "exec_stopped-at-recovery",
+		Owner:     "lead",
+		HolderID:  id,
+		State:     execjob.HostedRunning,
+		StartedAt: tStart.UnixMilli(),
+	}
+	if err = store.Put(row); err != nil {
+		t.Fatal(err)
+	}
+	hosted, err := execjob.NewHosted(execjob.HostedOptions{
+		Store:    store,
+		Holders:  hub,
+		Sessions: recoverySessions{},
+		ExitDir:  filepath.Join(state, "exits"),
+		Now:      func() time.Time { return tRecover },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hosted.Close() })
+	bound.Store(hosted)
+	hub.opts.Core = nil
+	hosted.Start()
+
+	view, _, err := hosted.Tail("lead", row.ID, 4096)
+	if err != nil || view.State != execjob.HostedExited {
+		t.Fatalf("terminal view=%+v err=%v", view, err)
+	}
+	if view.EndedAt != tExit.UnixMilli() {
+		t.Fatalf("EndedAt = %d (%s), want %d (%s); must not use recovery clock %d",
+			view.EndedAt, time.UnixMilli(view.EndedAt).UTC(),
+			tExit.UnixMilli(), tExit, tRecover.UnixMilli())
+	}
+	if gotElapsed := view.EndedAt - view.StartedAt; gotElapsed != 12500 {
+		t.Fatalf("elapsed ms = %d, want 12500", gotElapsed)
 	}
 }

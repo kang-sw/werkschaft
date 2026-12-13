@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -309,15 +310,24 @@ func todoReorder(list []todoItem, fromKey, toKey, refKey string, after bool) ([]
 // renderTodos formats the list. full=true shows every item in order; full=false
 // (summary) shows all active (pending/wip) items plus one adjacent context item
 // (done/defer) on each side of every contiguous active block, collapsing each
-// remaining run to a single "..." line.
+// remaining run to a single "..." line. Summary instructions are cut to a
+// preview; full instructions are uncut.
 func renderTodos(list []todoItem, full bool) string {
+	return renderTodosWith(list, full, full)
+}
+
+// renderTodosWith selects the item set (full or summary) and the instruction
+// form independently: session-state recovery renders keep the summary item set
+// but show every shown instruction uncut, because that is the reader's only
+// copy after a context reset.
+func renderTodosWith(list []todoItem, full, fullInstructions bool) string {
 	if len(list) == 0 {
 		return "(no todos)"
 	}
 	if full {
 		lines := make([]string, 0, len(list)*2)
 		for _, item := range list {
-			lines = append(lines, renderTodoLines(item, full)...)
+			lines = append(lines, renderTodoLines(item, fullInstructions)...)
 		}
 		return strings.Join(lines, "\n")
 	}
@@ -342,7 +352,7 @@ func renderTodos(list []todoItem, full bool) string {
 	collapsed := false
 	for i, item := range list {
 		if shown[i] {
-			lines = append(lines, renderTodoLines(item, full)...)
+			lines = append(lines, renderTodoLines(item, fullInstructions)...)
 			collapsed = false
 			continue
 		}
@@ -1023,7 +1033,7 @@ func (s *Server) handleAgendaSet(id json.RawMessage, args map[string]any) respon
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
 	text := fmt.Sprintf("agenda set: %s\n", key)
-	if note != "" {
+	if note = s.gatedAgendaSizeNote(sessionKey, note); note != "" {
 		text += note + "\n"
 	}
 	return toolTextResponse(id, text, nil)
@@ -1077,15 +1087,45 @@ func agendaSummary(raw json.RawMessage) string {
 	return flat
 }
 
+// agendaPrettyValue renders a stored agenda blob as complete pretty-printed
+// JSON. json.Indent reformats the stored bytes without decoding them, so
+// numbers keep their exact precision; an unparsable blob is returned as stored.
+func agendaPrettyValue(raw json.RawMessage) string {
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, raw, "", "  "); err != nil {
+		return string(raw)
+	}
+	return pretty.String()
+}
+
 func (s *Server) handleAgendaList(id json.RawMessage, args map[string]any) response {
 	const tool = "agenda.list"
 	sessionKey, err := sessionStateKey(tool, args)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	key, err := optionalStringArg(args, "key")
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
+	}
+	key = strings.TrimSpace(key)
+	full, _, err := optionalBoolArg(args, "full")
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
+	}
+	if key != "" && full {
+		return toolTextResponse(id, "", fmt.Errorf("%s: key and full are mutually exclusive; pass key for one blob or full: true for every blob", tool))
+	}
 	record, ok := s.sessions.readState(sessionKey, partAgenda)
 	if !ok {
 		return toolTextResponse(id, "", fmt.Errorf("%s: session key not found: %s", tool, sessionKey))
+	}
+	if key != "" {
+		raw, found := record.Agenda[key]
+		if !found {
+			return toolTextResponse(id, "", fmt.Errorf("%s: agenda key %q not found", tool, key))
+		}
+		return toolTextResponse(id, agendaPrettyValue(raw)+"\n", nil)
 	}
 	if len(record.Agenda) == 0 {
 		return toolTextResponse(id, "no agenda blobs\n", nil)
@@ -1096,6 +1136,15 @@ func (s *Server) handleAgendaList(id json.RawMessage, args map[string]any) respo
 	}
 	sort.Strings(keys)
 	var sb strings.Builder
+	if full {
+		for i, k := range keys {
+			if i > 0 {
+				sb.WriteString("\n")
+			}
+			fmt.Fprintf(&sb, "### agenda: %s\n```json\n%s\n```\n", k, agendaPrettyValue(record.Agenda[k]))
+		}
+		return toolTextResponse(id, sb.String(), nil)
+	}
 	for _, k := range keys {
 		sb.WriteString(fmt.Sprintf("- %s: %s\n", k, agendaSummary(record.Agenda[k])))
 	}

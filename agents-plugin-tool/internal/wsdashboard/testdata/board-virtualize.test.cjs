@@ -31,6 +31,16 @@ function makeEl(tag, attrs = {}, children = []) {
       removeProperty() {},
       getPropertyValue() { return ''; },
     },
+    get outerHTML() {
+      const attrs = Array.from(map, ([k,v]) => ` ${k}="${String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`).join('');
+      return `<${tag}${attrs}>${el.childNodes.map(n => n.outerHTML).join('')}</${tag}>`;
+    },
+    insertBefore(child, before) {
+      if (!before) return el.appendChild(child);
+      if (child.parentNode) child.parentNode.removeChild(child);
+      el.childNodes.splice(el.childNodes.indexOf(before), 0, child); child.parentNode = el; return child;
+    },
+    get firstElementChild() { return el.children[0] || null; },
     get attributes() {
       const out = [];
       for (const [name, value] of map.entries()) out.push({ name, value: String(value) });
@@ -143,6 +153,23 @@ function makeEl(tag, attrs = {}, children = []) {
   return el;
 }
 
+function createElement(tag) {
+  if (tag !== 'template') return makeEl(tag);
+  const tpl = {nodeType: 1, childNodes: [], content: makeEl('fragment')};
+  tpl.content.nodeType = 11;
+  Object.defineProperty(tpl, 'innerHTML', {set(html) {
+    tpl.content = makeEl('fragment'); tpl.content.nodeType = 11;
+    const stack = [tpl.content];
+    for (const token of html.match(/<[^>]+>/g) || []) {
+      if (token.startsWith('</')) { stack.pop(); continue; }
+      const tag = /^<([\w-]+)/.exec(token)[1], attrs = {};
+      for (const m of token.matchAll(/([\w-]+)="([^"]*)"/g)) attrs[m[1]] = m[2].replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+      const el = makeEl(tag, attrs); stack[stack.length-1].appendChild(el); stack.push(el);
+    }
+  }});
+  return tpl;
+}
+
 function makeTopic(name, opts = {}) {
   const head = makeEl('div', { class: 'tophead', 'data-rev': opts.rev || 'v1' });
   const body = makeEl('div', { class: 'tdoc', 'data-rev': opts.rev || 'v1' });
@@ -166,7 +193,7 @@ function makeCard(id, kind = 'terminal') {
   ]);
 }
 
-function loadVirtualWorld(nodes = []) {
+function loadVirtualWorld(nodes = [], ledger = false) {
   const board = makeEl('div', { id: 'r-board', class: 'r-board' }, nodes);
   const bcol = makeEl('div', { id: 'bcol' }, [board]);
   const calls = { unmounted: [], restoredHistory: [], restoredOpen: [], mountedFrames: [], answersWritten: [] };
@@ -174,6 +201,7 @@ function loadVirtualWorld(nodes = []) {
     window: null,
     location: { pathname: '/s/test/', search: '' },
     doc: {
+      createElement,
       activeElement: null,
       documentElement: makeEl('html'),
       body: makeEl('body', {}, [bcol]),
@@ -229,6 +257,7 @@ function loadVirtualWorld(nodes = []) {
     decorate: () => {},
   };
   vm.createContext(ctx);
+  if (ledger) vm.runInContext(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/residency-ledger.js'), 'utf8'), ctx);
   vm.runInContext(anchorSrc, ctx);
   ctx.anchorSized.bounded = true;
   return { ctx, board, bcol, calls };
@@ -353,9 +382,12 @@ test('virtualCollapse releases only removed children before storing and tolerate
     assert.equal(ctx.virtualCollapse(sec), true);
     assert.deepEqual(sec.children, [head, ask], 'ask-item child stays attached');
     assert.deepEqual(released, hook === 'present' ? [body] : []);
-    assert.equal(ctx.virtualStore.get('pending').children.includes(body), true);
+    assert.equal(ctx.virtualStore.get('pending').children, null);
+    assert.equal(ctx.virtualStore.get('pending').stashed, null);
     assert.equal(ctx.virtualHydrate(sec), true);
-    assert.equal(body.parentNode, sec, 'the same cleaned child reattaches');
+    assert.equal(body.parentNode, null, 'removed DOM is discarded');
+    assert.equal(sec.children[1].className, 'tdoc');
+    assert.equal(sec.children[2], ask, 'kept ask stays in exact order');
   }
 });
 
@@ -477,3 +509,5 @@ test('historical answer rows do not protect idle bodies forever; live ask stacks
   assert.equal(ctx.virtualStore.has('history2'), true, 'live controls protect their detached body');
   assert.equal(ctx.virtualStore.size, 22);
 });
+
+module.exports = { makeEl, makeTopic, loadVirtualWorld, createElement };

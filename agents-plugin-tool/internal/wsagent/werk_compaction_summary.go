@@ -44,7 +44,8 @@ func (c *conv) werkCompactionSummarizer() func(context.Context, werk.CompactionS
 		}
 		state := ""
 		if w.State != nil {
-			state = wscompact.BoundedText(wscompact.Scrub(w.State(rec.WSKey), rec.WSKey), 16<<10)
+			// Agenda/todo JSON is authored state: never byte-slice it into invalid JSON.
+			state = wscompact.Scrub(w.State(rec.WSKey), rec.WSKey)
 		}
 		// Pool startup/queueing has a separate budget. Bound the entire werk
 		// attempt as well so it cannot consume the compaction watchdog's headroom.

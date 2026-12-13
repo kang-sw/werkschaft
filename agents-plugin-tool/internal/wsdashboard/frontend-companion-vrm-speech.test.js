@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { installDocumentFragments } = require("./testdata/document-fragments.cjs");
 
 function loadCompanion(globals = {}) {
   const context = vm.createContext({
@@ -431,7 +432,7 @@ test("VRM 0.x (a/i/u/e/o) vs VRM 1.0 (aa/ih/ou/ee/oh) expression application and
   }
 });
 
-test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, narrow hide and document.hidden", async () => {
+test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, and survives narrow hide and document.hidden", async () => {
   let fakeNow = 1000;
   let rafQueue = [];
   let rafId = 0;
@@ -469,13 +470,14 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
   };
 
   const fakeVrm = makeFakeVrmRuntime("1");
-  const { C } = loadCompanion({
+  const { C, context } = loadCompanion({
     document: doc,
     wsT: k => k,
     window: {
       get innerWidth() { return innerWidth; },
       innerHeight: 960,
       devicePixelRatio: 1,
+      performance: { now: () => fakeNow }, // activity-lease suspension clock
       addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
       matchMedia: () => ({ get matches() { return innerWidth >= 1600; }, addEventListener() {} }),
       wsT: k => k,
@@ -492,6 +494,7 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
     CSS: { escape: s => s }
   });
 
+  installDocumentFragments(context);
   C.vrmRuntimeLoader = async () => fakeVrm.runtime;
   C.fetchPackAsset = async () => ({ rev: "r1", buffer: new ArrayBuffer(16) });
   C.quickMenu = () => ({ rebuild() {}, measure() {}, place() {}, close() {} });
@@ -555,29 +558,40 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
   assert.equal(mountedRig.isSpeaking(), true);
   assert.equal(stage.debugState().vrmTargetFps, 30);
 
-  // 2. Document hidden immediately stops speech.
+  // 2. Hidden suspension preserves dialogue (ticket 261213: hidden document,
+  // character or rail suspension never drops speech); the driver pauses with
+  // simulation dt and resumes once the document is visible again.
+  const stopsBefore = speechLog.filter(e => e[0] === "stop").length;
   docHidden = true;
   for (const fn of docListeners.visibilitychange || []) fn();
-  assert.equal(mountedRig.isSpeaking(), false);
-  assert.equal(speechLog[speechLog.length - 1][0], "stop");
-
-  // Resume visibility and trigger another quip, then drop viewport < 1600px.
+  stepFrame(5000);
+  assert.equal(mountedRig.isSpeaking(), true, "document.hidden must not stop speech");
   docHidden = false;
   for (const fn of docListeners.visibilitychange || []) fn();
   stepFrame(34);
+  assert.equal(mountedRig.isSpeaking(), true, "speech resumes after the document is visible again");
+
+  // Trigger another quip, then drop viewport < 1600px: the narrow hide pauses
+  // the rig without clearing dialogue.
   stage.command({ sessionId: "*", quip: "테스트 중입니다", ttl_ms: 4000 });
   stepFrame(34);
   assert.equal(mountedRig.isSpeaking(), true);
 
   innerWidth = 1400;
   for (const fn of winListeners.resize || []) fn();
-  stepFrame(34); // Resize invalidation is applied by the next scheduled frame.
-  assert.equal(mountedRig.isSpeaking(), false, "viewport < 1600px must call stopSpeech");
+  for (let i = 0; i < 3; i++) stepFrame(34); // Resize invalidation is applied by scheduled frames.
+  assert.equal(stage.debugState().vrmRailVisible, false, "viewport < 1600px hides the rail VRM");
+  assert.equal(mountedRig.isSpeaking(), true, "narrow hide must not stop speech");
+  assert.equal(speechLog.filter(e => e[0] === "stop").length, stopsBefore, "suspension never calls stopSpeech");
 
-  // 3. Standalone startSpeech wakes to 30fps and waits 90s before 6fps when speech finishes.
+  // 3. An explicit return-home keeps its dialogue-clearing semantics.
   innerWidth = 1720;
   for (const fn of winListeners.resize || []) fn();
-  stage.returnHome(); // Clears prior directed beat cleanly.
+  stage.returnHome();
+  assert.equal(mountedRig.isSpeaking(), false, "returnHome must call stopSpeech");
+  assert.equal(speechLog[speechLog.length - 1][0], "stop");
+
+  // 4. Standalone startSpeech wakes to 30fps and waits 90s before 6fps when speech finishes.
   for (let i = 0; i < 6; i++) stepFrame(34);
   fakeNow += 90500;
   stepFrame(200);

@@ -88,6 +88,7 @@
     var parent = (el.closest && el.closest('dialog[open]')) || document.body;
     if (t.parentNode !== parent) parent.appendChild(t);
     tipFor = el; t.textContent = el.getAttribute('data-tip') + (up ? '\n' + up : ''); t.hidden = false;
+    trackerActivity();
     var r = el.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
     var x = Math.max(6, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 6)), y = r.bottom + 6;
     if (y + h > window.innerHeight - 6) y = r.top - h - 6;
@@ -96,6 +97,7 @@
   function hideTip() {
     var t = $('tktip');
     tipFor = null; t.hidden = true;
+    trackerActivity();
     if (t.parentNode !== document.body) document.body.appendChild(t);
   }
   // Kanban and calendar cards stay independent tasks. Hovering or focusing one marks its direct

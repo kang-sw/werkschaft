@@ -2239,12 +2239,21 @@ the floor under the singleton lock before publishing the endpoint.
 
 Session holders: in steady state the dashboard runs **three `ws-mcp-dashboard`
 processes per owner/cache root**: the daemon, one **Core holder** (`kind=core`,
-pipe children, child IDs `gc-`, discovery records under `<dashboard dir>/holders-go/`),
+pipe children, child IDs `gc-`, discovery records under `<dashboard dir>/live/holders-go/`),
 and one **PTY holder** (`kind=pty`, PTY/ConPTY children for `terminal` and
-`pi-login`, child IDs `gp-`, discovery records under `<dashboard dir>/holders-go/pty/`).
+`pi-login`, child IDs `gp-`, discovery records under `<dashboard dir>/live/holders-go/pty/`).
 Both Go holder kinds outlive daemon restarts and replacements (`internal/wsholdergo`,
 `internal/holderhub`) so live sessions survive while their holder and child stay
 alive (Windows holders marked not restart-safe have no such guarantee).
+The `live/` namespace keeps production holders disjoint from
+`<dashboard dir>/holders-go[/pty]`, which v0.55.6 and earlier daemons used and
+which pre-`64e1cf37` test binaries resolved by default (`wsholdergo` now refuses
+an empty `CacheDir` instead of defaulting). After an upgrade, drain-only
+managers (`holderhub.Options.LegacyCore`/`LegacyPTY`, `EnsureOptions.DrainOnly`)
+still discover, adopt, stop and retire generations left in
+`<dashboard dir>/holders-go[/pty]`; they never start a generation there, and a
+missing directory is an empty census. Rollback effects are listed under owner
+exception `(3794)=b` in `release-compatibility.md`.
 
 - **Holder generations (`internal/holderhub`, `internal/wsholdergo`):** Each
   holder kind is selected by the daemon's captured executable content hash

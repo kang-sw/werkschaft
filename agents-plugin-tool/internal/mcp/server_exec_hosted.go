@@ -572,6 +572,9 @@ func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) s
 	writeHostedMeta(&b, v, tail.Evicted)
 	written := v.Written[execjob.StreamCombined]
 	var hints []string
+	if tail.Below {
+		hints = append(hints, fmt.Sprintf("head: exec.tail {exec_id: %q, from_byte: 0, bytes: %d}", v.ID, textreader.MaxReadLimit))
+	}
 	if tail.Start > tail.Evicted {
 		hints = append(hints, fmt.Sprintf("earlier: exec.tail {exec_id: %q, from_byte: %d, bytes: %d}", v.ID, tail.Evicted, textreader.MaxReadLimit))
 	}
@@ -655,7 +658,7 @@ func formatHostedSearch(v execjob.HostedView, res execjob.SearchResult, pattern 
 	} else {
 		b.WriteString("matches: 0\n")
 	}
-	if res.Truncated {
+	if res.Truncated || res.NextFromByte < res.Written {
 		hint := fmt.Sprintf("continue: exec.tail {exec_id: %q, from_byte: %d, pattern: %q", v.ID, res.NextFromByte, pattern)
 		if contextLines > 0 {
 			hint += fmt.Sprintf(", context_lines: %d", contextLines)

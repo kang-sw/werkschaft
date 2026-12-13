@@ -551,10 +551,11 @@ func TestHostedPinnedJobsCountTowardTheCap(t *testing.T) {
 	fx.h.mu.Lock()
 	for i := 0; i < HostedMaxJobs; i++ {
 		id := fmt.Sprintf("exec_pinned-%d", i)
-		j := &hostedJob{done: make(chan struct{}), out: fx.h.rings.NewJob(), holderPinned: true}
+		j := &hostedJob{done: make(chan struct{}), out: fx.h.rings.NewJob(""), holderPinned: true}
 		j.row = HostedJobRow{ID: id, Owner: "lead", State: HostedStopped, EndedAt: int64(i + 1)}
 		close(j.done)
 		fx.h.jobs[id] = j
+		fx.h.retentionRefreshLocked(j)
 	}
 	fx.h.mu.Unlock()
 	if _, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true}); err == nil || !strings.Contains(err.Error(), "wait for their holders to stop") {
@@ -582,10 +583,11 @@ func TestHostedCapCountsTombstonesPinsAndReservationsTogether(t *testing.T) {
 		for i := 0; i < half; i++ {
 			fx.h.deleting[fmt.Sprintf("exec_dropped-%d", i)] = &tombstone{}
 			id := fmt.Sprintf("exec_pinned-%d", i)
-			j := &hostedJob{done: make(chan struct{}), out: fx.h.rings.NewJob(), holderPinned: true}
+			j := &hostedJob{done: make(chan struct{}), out: fx.h.rings.NewJob(""), holderPinned: true}
 			j.row = HostedJobRow{ID: id, Owner: "lead", State: HostedStopped, EndedAt: int64(i + 1)}
 			close(j.done)
 			fx.h.jobs[id] = j
+			fx.h.retentionRefreshLocked(j)
 		}
 		fx.h.mu.Unlock()
 		_, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true})

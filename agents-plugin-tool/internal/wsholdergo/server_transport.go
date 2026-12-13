@@ -233,6 +233,15 @@ func (c *serverConn) attach(id uint64, req request, replay bool) {
 		sub.replayDone = false
 		sub.ready = false
 	} else {
+		// The orphan check and the claim share this Service.mu critical section,
+		// so a concurrent attach from another connection either precedes the
+		// check (and is refused here untouched) or replaces this claim later.
+		// This connection's own attachment is not foreign: replacing it steals
+		// nothing, and it settles an uncertain earlier orphan-only claim.
+		if req.OrphanOnly && ch.attachment != nil && ch.attachment.conn != c {
+			c.enqueueReplyLocked(id, nil, refusal("detached", "child is attached to another connection"), nil)
+			return
+		}
 		sub = s.attachLocked(c, ch, req.FromSeq)
 	}
 	f := Fence{Status: s.statusLocked(ch), FirstSeq: ch.ring.first(), NextSeq: ch.ring.next, AttachmentEpoch: ch.epoch}
@@ -360,9 +369,9 @@ func (c *serverConn) run() {
 	}()
 	e := c.s.Endpoint()
 	c.conn.SetDeadline(time.Now().Add(5 * time.Second))
-	features := []string{"ring_skip", "ring_pulse", "http2_capture", "coalesce", "capture_note", "request_stop", "started_at", "stopped_at", "audit"}
+	features := []string{"ring_skip", "ring_pulse", "http2_capture", "coalesce", "capture_note", "request_stop", "started_at", "stopped_at", "audit", FeatureAttachOrphanOnly}
 	if holderKind(e.Kind).isPTY() {
-		features = []string{"pty_spawn", "resize", "request_stop", "started_at", "stopped_at"}
+		features = []string{"pty_spawn", "resize", "request_stop", "started_at", "stopped_at", FeatureAttachOrphanOnly}
 	}
 	b, _ := encodeFrame(hello{Features: features, Hello: "ws-holder-go", ProtocolVersion: ProtocolVersion, Kind: e.Kind, ID: e.ID, BinaryHash: e.BinaryHash})
 	if writeFull(c.conn, b) != nil {

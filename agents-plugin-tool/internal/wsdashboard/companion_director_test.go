@@ -188,9 +188,10 @@ func TestCompanionBuiltinsShared(t *testing.T) {
 	if !slices.Contains(builtins["scenarios"], "celebrate_done") || !slices.Contains(builtins["fx"], "sparkle") {
 		t.Fatalf("builtins: %v", builtins)
 	}
-	// The shell bundle runs the same asset first.
-	if companionScriptFiles[0] != "dashboard-companion-builtins.js" {
-		t.Fatalf("the companion bundle does not start with the builtins: %v", companionScriptFiles)
+	// Shared lifecycle adapters precede the companion's own assets.
+	wantPrefix := []string{"wb/layout-phase.js", "wb/residency-ledger.js", "wb/activity-lease.js", "dashboard-companion-builtins.js"}
+	if len(companionScriptFiles) < len(wantPrefix) || !slices.Equal(companionScriptFiles[:len(wantPrefix)], wantPrefix) {
+		t.Fatalf("the companion bundle does not install lifecycle adapters before the shared builtins: %v", companionScriptFiles)
 	}
 }
 

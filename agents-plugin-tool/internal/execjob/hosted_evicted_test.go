@@ -11,13 +11,16 @@ import (
 func TestHostedEvictedHistory(t *testing.T) {
 	fx := newHostedFixture(t, 5*time.Second)
 	fx.h.opts.MaxHistoryJobs = HostedMaxJobs - 1
+	// This test isolates count retention and ID reuse from TTL.
+	fx.h.opts.HistoryTTL = 100 * 365 * 24 * time.Hour
 	fx.quickJobs()
 	fx.h.mu.Lock()
 	for i := 0; i < HostedMaxJobs; i++ {
 		id := fmt.Sprintf("old-%d", i)
-		j := &hostedJob{row: HostedJobRow{ID: id, Owner: "lead", State: HostedExited, EndedAt: int64(i + 1)}, out: fx.h.rings.NewJob(), done: make(chan struct{})}
+		j := &hostedJob{row: HostedJobRow{ID: id, Owner: "lead", State: HostedExited, EndedAt: int64(i + 1)}, out: fx.h.rings.NewJob(""), done: make(chan struct{})}
 		close(j.done)
 		fx.h.jobs[id] = j
+		fx.h.retentionRefreshLocked(j)
 	}
 	fx.h.mu.Unlock()
 	fx.launchFinished()
@@ -35,7 +38,7 @@ func TestHostedEvictedHistory(t *testing.T) {
 		}
 	}
 	// Admission of a reused ID must clear the old owner's eviction record.
-	j := &hostedJob{row: HostedJobRow{ID: "old-0", Owner: "other", State: HostedExited}, out: fx.h.rings.NewJob(), done: make(chan struct{})}
+	j := &hostedJob{row: HostedJobRow{ID: "old-0", Owner: "other", State: HostedExited}, out: fx.h.rings.NewJob(""), done: make(chan struct{})}
 	close(j.done)
 	if err := fx.h.admit(j); err != nil {
 		t.Fatal(err)

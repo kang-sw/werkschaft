@@ -224,6 +224,16 @@ func hostedStoreAddColumns(ctx context.Context, tx *sql.Tx) error {
 
 // Load returns every stored row, oldest start first.
 func (s *SQLiteHostedStore) Load() ([]HostedJobRow, error) {
+	return s.load(hostedStoreColumns)
+}
+
+// LoadMeta never selects preview BLOB columns.
+func (s *SQLiteHostedStore) LoadMeta() ([]HostedJobRow, error) {
+	columns := strings.Replace(hostedStoreColumns, "tail_combined, tail_stdout, tail_stderr", "NULL, NULL, NULL", 1)
+	return s.load(columns)
+}
+
+func (s *SQLiteHostedStore) load(columns string) ([]HostedJobRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -233,7 +243,7 @@ func (s *SQLiteHostedStore) Load() ([]HostedJobRow, error) {
 	var out []HostedJobRow
 	err := hostedSQLiteRetry(ctx, func() error {
 		out = nil
-		rows, err := s.db.QueryContext(ctx, `SELECT `+hostedStoreColumns+` FROM exec_jobs ORDER BY started_at, id`)
+		rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM exec_jobs ORDER BY started_at, id`)
 		if err != nil {
 			return err
 		}
@@ -327,6 +337,13 @@ func hostedBlob(b []byte) any {
 
 // Put inserts or replaces row in one statement (one WAL commit).
 func (s *SQLiteHostedStore) Put(row HostedJobRow) error {
+	return s.put(row, false)
+}
+
+// PutMeta updates existing metadata without rewriting the rollback previews.
+func (s *SQLiteHostedStore) PutMeta(row HostedJobRow) error { return s.put(row, true) }
+
+func (s *SQLiteHostedStore) put(row HostedJobRow, meta bool) error {
 	argv, err := json.Marshal(row.Argv)
 	if err != nil {
 		return fmt.Errorf("hosted exec job %s argv: %w", row.ID, err)
@@ -339,19 +356,44 @@ func (s *SQLiteHostedStore) Put(row HostedJobRow) error {
 		return ErrHostedStoreClosed
 	}
 	ctx := context.Background()
+	args := []any{
+		row.ID, row.Legacy, row.Owner, int64(row.Gen), row.Tool, row.Root,
+		row.Cwd, string(argv), row.Command, row.Shell, row.HolderID, row.PID,
+		row.State, hostedNullInt(row.ExitCode), hostedNullInt(row.Signal),
+		row.Error, row.StartedAt, row.EndedAt, row.Notify, row.Notice,
+		row.StdinBytes, row.Written[StreamCombined], row.Written[StreamStdout],
+		row.Written[StreamStderr], hostedBlob(row.Tails[StreamCombined]),
+		hostedBlob(row.Tails[StreamStdout]), hostedBlob(row.Tails[StreamStderr]),
+		row.RealRoot, row.RealCwd,
+		row.LockDomain, row.LockLane, row.LockProfile, row.LockETA, row.LockNotice,
+		row.LockTimeoutSec, row.LockOutcome, row.LockFetchStatus, string(lockSync), string(lockFetch), row.RemoteCleanupState,
+		row.LockExclusive, row.LockPriority, row.LockJobBreakaway, row.LockMode, row.ProbeID, row.ProbeProfile, row.ProbeLane, row.ProbeResult, row.DeadlineAt}
+	statement := hostedStorePut
+	if meta {
+		var assignments []string
+		var values []any
+		for i, name := range strings.Split(hostedStoreColumns, ",") {
+			name = strings.TrimSpace(name)
+			if name == "id" || strings.HasPrefix(name, "tail_") {
+				continue
+			}
+			assignments = append(assignments, name+" = ?")
+			values = append(values, args[i])
+		}
+		statement = "UPDATE exec_jobs SET " + strings.Join(assignments, ", ") + " WHERE id = ?"
+		args = append(values, row.ID)
+	}
 	err = hostedSQLiteRetry(ctx, func() error {
-		_, err := s.db.ExecContext(ctx, hostedStorePut,
-			row.ID, row.Legacy, row.Owner, int64(row.Gen), row.Tool, row.Root,
-			row.Cwd, string(argv), row.Command, row.Shell, row.HolderID, row.PID,
-			row.State, hostedNullInt(row.ExitCode), hostedNullInt(row.Signal),
-			row.Error, row.StartedAt, row.EndedAt, row.Notify, row.Notice,
-			row.StdinBytes, row.Written[StreamCombined], row.Written[StreamStdout],
-			row.Written[StreamStderr], hostedBlob(row.Tails[StreamCombined]),
-			hostedBlob(row.Tails[StreamStdout]), hostedBlob(row.Tails[StreamStderr]),
-			row.RealRoot, row.RealCwd,
-			row.LockDomain, row.LockLane, row.LockProfile, row.LockETA, row.LockNotice,
-			row.LockTimeoutSec, row.LockOutcome, row.LockFetchStatus, string(lockSync), string(lockFetch), row.RemoteCleanupState,
-			row.LockExclusive, row.LockPriority, row.LockJobBreakaway, row.LockMode, row.ProbeID, row.ProbeProfile, row.ProbeLane, row.ProbeResult, row.DeadlineAt)
+		result, err := s.db.ExecContext(ctx, statement, args...)
+		if err == nil && meta {
+			n, countErr := result.RowsAffected()
+			if countErr != nil {
+				return countErr
+			}
+			if n == 0 {
+				return sql.ErrNoRows
+			}
+		}
 		return err
 	})
 	if err != nil {
