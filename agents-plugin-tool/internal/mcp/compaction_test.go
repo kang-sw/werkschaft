@@ -1114,8 +1114,10 @@ func TestCompactHintReachesRunnerAndForwardedBody(t *testing.T) {
 			t.Fatalf("ws/do hint mutated agenda: before=%s after=%s", before, after)
 		}
 		runner.calls = 0
-		doResp = keyedCall(t, s, 4, key, "do", map[string]any{"code": "return ws.compact();"})
-		if toolIsError(t, doResp) || runner.calls != 1 || runner.lastHint != "" {
+		// The zero-arg call still returns the advertised result object (hidden
+		// format alias keeps JSON auto-injection), not the text rendering.
+		doResp = keyedCall(t, s, 4, key, "do", map[string]any{"code": "const r = ws.compact(); return (typeof r === 'object' && r !== null && typeof r.status === 'string') ? 'object-result:' + r.status : 'text-result';"})
+		if toolIsError(t, doResp) || runner.calls != 1 || runner.lastHint != "" || !strings.Contains(string(doResp), "object-result:") {
 			t.Fatalf("ws/do zero-arg compact: resp=%s calls=%d hint=%q", doResp, runner.calls, runner.lastHint)
 		}
 	})

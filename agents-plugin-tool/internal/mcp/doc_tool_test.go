@@ -469,7 +469,9 @@ func TestDocVisibleTransformations(t *testing.T) {
 			raw := docJSON(t, f.server, f.key, map[string]any{"tool": "compact"}, &detail)
 			schema := detail["input_schema"].(map[string]any)
 			props := schema["properties"].(map[string]any)
-			if len(props) != 1 || props["session_key"] == nil || strings.Contains(detail["signature"].(string), "summary?") {
+			hint, _ := props["hint"].(map[string]any)
+			if len(props) != 2 || props["session_key"] == nil || hint["description"] != "Optional key context hint passed to the compactor." ||
+				strings.Contains(detail["signature"].(string), "summary?") {
 				t.Fatalf("compact schema=%v signature=%q: %s", props, detail["signature"], raw)
 			}
 			// Search covers visible tool descriptions, not parameter text.

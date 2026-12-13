@@ -128,7 +128,12 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 		}
 		// This is the same predicate ws/do uses; ReturnShape must never decide it.
 		meta, _ := ToolCatalogMetadata(detail.CanonicalName)
-		want := meta.HasFormatParam && baseline.Returns[detail.Name] != "" && baseline.Returns[detail.Name] != "string" && formatSchemaAcceptsJSON(toolInputSchema(detail.CanonicalName))
+		objectReturn := baseline.Returns[detail.Name] != "" && baseline.Returns[detail.Name] != "string"
+		want := meta.HasFormatParam && objectReturn && formatSchemaAcceptsJSON(toolInputSchema(detail.CanonicalName))
+		if detail.CanonicalName == "compact" {
+			// compact hides format (zero-arg lever) but keeps it as a T0 alias.
+			want = objectReturn
+		}
 		if got := shouldAutoInjectJSONFormat(detail.CanonicalName); got != want {
 			t.Errorf("%s JSON auto-injection changed", detail.Name)
 		}
