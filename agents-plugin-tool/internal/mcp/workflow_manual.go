@@ -104,6 +104,33 @@ func agendaSizeNote(agenda map[string]json.RawMessage) string {
 	return fmt.Sprintf("note: agenda totals %d bytes (threshold %d); clear stale blobs with agenda.clear (key, or all: true).", total, agendaSizeNudgeThreshold)
 }
 
+// agendaClearCallable reports whether key's caller on this server can call
+// agenda.clear, through the profile allowlist, authority, and keyed gates that
+// call discovery applies. agendaSizeNote's only remedy is agenda.clear, and
+// agenda.set merge cannot delete a key, so a caller without it (a hosted
+// worker's allowlist) gets no size note at all. An unknown key keeps the
+// note: its agenda write fails before a note is produced anyway.
+func (s *Server) agendaClearCallable(key string) bool {
+	const name = "agenda.clear"
+	if !s.toolAllowed(name) || s.permissionRefusal(name, nil) != "" {
+		return false
+	}
+	entry, found := s.lookupSession(key)
+	if !found {
+		return true
+	}
+	_, refusal := s.sessionToolAccess(name, key, entry)
+	return refusal == ""
+}
+
+// gatedAgendaSizeNote drops note for a caller that cannot call agenda.clear.
+func (s *Server) gatedAgendaSizeNote(key, note string) string {
+	if note == "" || !s.agendaClearCallable(key) {
+		return ""
+	}
+	return note
+}
+
 // whiteboardXMLQuickCard is appended inside ## Session State on hosted
 // restore bundles (compaction or daemon restart) when whiteboard_enabled is
 // active on a top-level lead, keeping exact wb:* attribute names at hand
@@ -118,25 +145,38 @@ const whiteboardXMLQuickCard = "\n### Whiteboard XML Quick-Card\n" +
 	"- `<wb:state value=\"discussing|researching|waiting|implementing|awaiting-confirmation\" owner?=\"...\" eta_minutes?=\"...\"/>`\n" +
 	"- `<wb:eta minutes=\"<total>\" reason=\"...\"/>`, `<wb:close/>`\n"
 
+// sessionStateRender carries the caller-dependent parts of a ## Session State
+// render.
+type sessionStateRender struct {
+	whiteboardQuickCard bool
+	// agenda, when non-empty, replaces the pretty agenda blobs (hosted restore).
+	agenda string
+	// agendaSizeNote appends agendaSizeNote; set only for a caller that can
+	// call agenda.clear (agendaClearCallable).
+	agendaSizeNote bool
+}
+
 // renderSessionState builds the ## Session State section from a session record.
 // It renders agenda blobs (keyed alphabetically), open whiteboard topics'
 // latest agent-line or panel-recap topic summaries, then the todo summary.
 // Only scaffolding strings are handler-owned here; no manual prose.
 func renderSessionState(rec sessionRecord) string {
-	return renderSessionStateBody(rec, false)
+	return renderSessionStateWithAgenda(rec, sessionStateRender{agendaSizeNote: true})
 }
 
-func renderSessionStateBody(rec sessionRecord, includeWhiteboardQuickCard bool) string {
-	return renderSessionStateWithAgenda(rec, includeWhiteboardQuickCard, "")
+// renderSessionStateFor renders the session state for key's caller, keeping
+// the agenda size note only when that caller can call agenda.clear.
+func (s *Server) renderSessionStateFor(rec sessionRecord, key string) string {
+	return renderSessionStateWithAgenda(rec, sessionStateRender{agendaSizeNote: s.agendaClearCallable(key)})
 }
 
-func renderSessionStateWithAgenda(rec sessionRecord, includeWhiteboardQuickCard bool, agenda string) string {
+func renderSessionStateWithAgenda(rec sessionRecord, opts sessionStateRender) string {
 	var sb strings.Builder
 	sb.WriteString("## Session State\n")
 
 	// Agenda blobs: sort keys for deterministic output.
-	if agenda != "" {
-		sb.WriteString(agenda)
+	if opts.agenda != "" {
+		sb.WriteString(opts.agenda)
 	} else if len(rec.Agenda) > 0 {
 		keys := make([]string, 0, len(rec.Agenda))
 		for k := range rec.Agenda {
@@ -163,7 +203,7 @@ func renderSessionStateWithAgenda(rec sessionRecord, includeWhiteboardQuickCard 
 			sb.WriteString(pretty.String())
 			sb.WriteString("\n")
 		}
-		if note := agendaSizeNote(rec.Agenda); note != "" {
+		if note := agendaSizeNote(rec.Agenda); note != "" && opts.agendaSizeNote {
 			sb.WriteString("\n" + note + "\n")
 		}
 	}
@@ -173,7 +213,7 @@ func renderSessionStateWithAgenda(rec sessionRecord, includeWhiteboardQuickCard 
 	} else {
 		sb.WriteString(renderWhiteboardSummaries(rec.Whiteboard))
 	}
-	if includeWhiteboardQuickCard {
+	if opts.whiteboardQuickCard {
 		sb.WriteString(whiteboardXMLQuickCard)
 	}
 
@@ -189,7 +229,8 @@ func renderSessionStateWithAgenda(rec sessionRecord, includeWhiteboardQuickCard 
 
 // renderRestoreAgenda budgets complete sections before framing-tag escaping.
 // The work target is reserved first, even when it alone exceeds the cap.
-func renderRestoreAgenda(agenda map[string]json.RawMessage) string {
+// sizeNote selects the agenda size note (see sessionStateRender).
+func renderRestoreAgenda(agenda map[string]json.RawMessage, sizeNote bool) string {
 	keys := make([]string, 0, len(agenda))
 	sections := make(map[string]string, len(agenda))
 	for key, blob := range agenda {
@@ -201,7 +242,10 @@ func renderRestoreAgenda(agenda map[string]json.RawMessage) string {
 		sections[key] = fmt.Sprintf("\n### agenda: %s\n```json\n%s\n```\n", key, compact.String())
 	}
 	sort.Strings(keys)
-	note := agendaSizeNote(agenda)
+	note := ""
+	if sizeNote {
+		note = agendaSizeNote(agenda)
+	}
 	used := len(sections["implement"])
 	if note != "" {
 		used += len(note) + 2
@@ -229,7 +273,7 @@ func renderRestoreAgenda(agenda map[string]json.RawMessage) string {
 }
 
 func renderHostedRestoreBundle(key, cause string, rec sessionRecord, children []wsagent.AgentChild, whiteboardQuickCard bool) string {
-	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardQuickCard, nil, 0)
+	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardQuickCard, true, nil, 0)
 }
 
 const (
@@ -239,7 +283,7 @@ const (
 	restoreRecentMailProjectionReserve = 80
 )
 
-func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, children []wsagent.AgentChild, whiteboardQuickCard bool, recentRecv []mailboxHistoryRecord, totalRecv int, catalogs ...string) string {
+func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, children []wsagent.AgentChild, whiteboardQuickCard, agendaSizeNote bool, recentRecv []mailboxHistoryRecord, totalRecv int, catalogs ...string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "<ws-restore cause=\"%s\">\n", wscompact.EscapeXMLAttr(cause))
 	sb.WriteString("## Hosted Session Restore\n\n")
@@ -251,7 +295,7 @@ func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, chi
 	}
 	sb.WriteString("This state was rendered immediately before delivery; keep using the same key.\n\n")
 	sb.WriteString("<session-state>\n")
-	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderSessionStateWithAgenda(rec, whiteboardQuickCard, renderRestoreAgenda(rec.Agenda))), "\n"))
+	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderSessionStateWithAgenda(rec, sessionStateRender{whiteboardQuickCard: whiteboardQuickCard, agenda: renderRestoreAgenda(rec.Agenda, agendaSizeNote), agendaSizeNote: agendaSizeNote})), "\n"))
 	sb.WriteString("\n</session-state>\n\n")
 	if target := renderHostedWorkTarget(rec.Agenda["implement"]); target != "none recorded\n" {
 		sb.WriteString("<work-target>\n## Work Target\n")
@@ -535,7 +579,7 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 	//    Hosted leads receive # Notes at session start and restore, so
 	//    omitting the redundant # Notes block keeps
 	//    workflow_state compact and avoids host-side tool-result truncation.
-	state := s.withCollectionState(withProjectMode(renderSessionState(rec), s.rootIsPlain(rec.Root)), key)
+	state := s.withCollectionState(withProjectMode(s.renderSessionStateFor(rec, key), s.rootIsPlain(rec.Root)), key)
 	if s.codeModeEnabledForKey(key) {
 		entry, found := s.lookupSession(key)
 		if !found {

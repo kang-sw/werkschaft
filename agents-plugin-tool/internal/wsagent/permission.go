@@ -194,7 +194,8 @@ func legacyWorkerPermission(def Profile) PermissionLevel {
 		switch tool {
 		// The runner adds compact to every hosted worker at launch (resolve),
 		// and it runs at read-only authority: it cannot raise the level.
-		case "git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "compact":
+		// agenda.list only reads the worker's own agenda.
+		case "git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "compact", "agenda.list":
 		default:
 			if slices.Contains(workerWorkflowTools, tool) || slices.Contains(legacyPiWorkerTools, tool) {
 				mutable = true

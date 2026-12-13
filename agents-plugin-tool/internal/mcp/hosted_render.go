@@ -237,7 +237,7 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 	if (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead() {
 		standing = wscompact.EscapeFramingCloseTags(s.renderManualContext(key, rec, false).standingText())
 	}
-	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardOn, recentRecv, totalRecv, catalog, standing), nil
+	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardOn, s.agendaClearCallable(key), recentRecv, totalRecv, catalog, standing), nil
 }
 
 func recentRecvMailForRestore(cacheHome, key string) ([]mailboxHistoryRecord, int) {

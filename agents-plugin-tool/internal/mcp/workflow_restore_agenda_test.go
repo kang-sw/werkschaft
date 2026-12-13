@@ -30,7 +30,7 @@ func TestHostedRestoreBundleCapsOversizedAgenda(t *testing.T) {
 	if !(strings.Index(got, "### agenda: a") < strings.Index(got, "### agenda: implement") && strings.Index(got, "### agenda: implement") < strings.Index(got, "### agenda: z")) {
 		t.Fatal("agenda order changed")
 	}
-	section := renderRestoreAgenda(agenda)
+	section := renderRestoreAgenda(agenda, true)
 	lines := strings.SplitAfter(section, "\n")
 	size := 0
 	for _, line := range lines {

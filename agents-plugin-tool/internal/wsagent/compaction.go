@@ -488,28 +488,6 @@ func (c *conv) wsManagedCompaction() bool {
 	return c.wsManagedLeadCompaction() || c.wsManagedWorkerCompaction()
 }
 
-// canNativeCompact reports whether this conversation can attempt a native
-// harness compaction command before falling back to external session rotation.
-// Durable backends (Werk), pending account-slot switches (which require a
-// process restart), missing processes, and roles/backends lacking native
-// compaction command or lifecycle support return false.
-func (c *conv) canNativeCompact() bool {
-	if c.r == nil || c.r.durableProcess(c.rec.Backend) || c.proc == nil || c.hasPendingAccountSlot() {
-		return false
-	}
-	p := c.r.opts.Backends[c.rec.Backend].CompactionProtocol()
-	if !p.DetectsLifecycle() {
-		return false
-	}
-	if (c.rec.Lead && !p.LeadCommand) || (!c.rec.Lead && !p.WorkerCommand) {
-		return false
-	}
-	if c.caps != nil && !c.caps.Allows(ItemCompaction) {
-		return false
-	}
-	return true
-}
-
 // workerAcceptsCompactionSummary reports a hosted worker (external ws-managed
 // or durable Werk) whose effective compaction.worker_mode is ws and therefore
 // accepts summary + reread on ws/compact.
@@ -2440,7 +2418,11 @@ func (c *conv) compactInput(text string) string {
 }
 
 func (c *conv) compactionFallbackRestoreNote() string {
-	return fmt.Sprintf("<ws-restore cause=\"compaction\">\nYour ws session key is `%s`. Context was compacted. Fresh session state is available through the lead-only ws workflow_state tool. Keep using this same key.\n</ws-restore>\n", wscompact.EscapeFramingCloseTags(c.rec.WSKey))
+	state := "Fresh session state is available through the lead-only ws workflow_state tool."
+	if !c.rec.Lead {
+		state = c.workerStateRecoveryHint()
+	}
+	return fmt.Sprintf("<ws-restore cause=\"compaction\">\nYour ws session key is `%s`. Context was compacted. %s Keep using this same key.\n</ws-restore>\n", wscompact.EscapeFramingCloseTags(c.rec.WSKey), state)
 }
 
 func (c *conv) queueRestore(cause RestoreCause) {
