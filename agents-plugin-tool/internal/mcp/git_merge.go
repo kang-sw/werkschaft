@@ -310,12 +310,24 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 		}
 		if releaseTarget {
 			result.Review = &implMergeReviewEvidence{CandidateRange: result.TargetOID + ".." + result.SourceOID, Note: "Frontier reachability is evidence only; it does not establish review quality or absence of unresolved findings."}
-			frontier, found, readErr := wsreview.Frontier(root)
+			// Fold the working-tree ledger at the promoted candidate: only
+			// contiguous clearing slices (and fix witnesses it contains) count.
+			state, foldErr, readErr := readReviewLedgerState(ctx, runner, root, result.SourceOID)
 			if readErr != nil {
 				result.Review.Note += " Review frontier unavailable: " + readErr.Error()
 			} else {
+				if foldErr != nil {
+					result.Review.Note += " Review ledger fold unavailable; frontier evidence limited to the in-order ledger prefix before the first claim (open claims and pending fix witnesses unknown): " + foldErr.Error()
+				}
+				if len(state.PendingFixHeads) > 0 {
+					result.Review.Note += " Pending fix witnesses " + strings.Join(state.PendingFixHeads, ", ") + ": the frontier head is not a standalone release cut until these fix merges are reached."
+				}
+				if len(state.OpenClaims) > 0 {
+					result.Review.Note += fmt.Sprintf(" %d claimed review sweep(s) are still open.", len(state.OpenClaims))
+				}
 				revisions := []string{result.SourceOID, "^" + result.TargetOID}
-				if found {
+				if state.Found {
+					frontier := state.EffectiveFrontier
 					result.Review.Frontier = &frontier
 					if oid := inspectOID(frontier.Head); oid != "" {
 						revisions = append(revisions, "^"+oid)

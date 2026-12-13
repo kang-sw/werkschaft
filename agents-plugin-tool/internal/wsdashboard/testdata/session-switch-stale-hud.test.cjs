@@ -619,3 +619,74 @@ test('late A worktree scan completion leaves B scan controls busy', async () => 
   assert.equal(scan.disabled, false);
   assert.equal(scan.getAttribute('data-scan'), 'done');
 });
+
+test('session switch resets the composer #cronbadge through the session hooks, popover closed', async () => {
+  const root = makeEl('html');
+  root.setAttribute('data-rid', 'A');
+  const doc = makeFakeDoc(root);
+  const shell = makeEl('div', 'cshell');
+  const badges = makeEl('div', 'cbadges');
+  badges.appendChild(makeEl('div', 'sbwrap'));
+  const composer = makeEl('form', 'composer');
+  composer.setAttribute('data-cexec', '1');
+  shell.appendChild(badges); shell.appendChild(composer);
+  doc.body.appendChild(shell);
+
+  const fetches = [];
+  const rafs = [];
+  const ctx = {
+    console, Promise, Object, Array, Map, Set, Number, String, JSON, Date, Math, Error, Symbol, Intl,
+    setTimeout, clearTimeout,
+    requestAnimationFrame: fn => rafs.push(fn), cancelAnimationFrame: () => {},
+    doc, document: doc, root, rid: 'A', composer,
+    $: id => doc.$(id),
+    q: (sel, inside) => (inside || doc).querySelectorAll(sel),
+    wsT: (k, ...a) => k + (a.length ? ':' + a.join(',') : ''),
+    CAP_LINE: {}, capLine: d => ['path', { d }], capSvg: () => null, xhLayout: () => {},
+    fetch: (url, opts) => new Promise((resolve, reject) => fetches.push({ url, opts, resolve, reject })),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(
+    scopeSrc + '\n' +
+    fs.readFileSync(path.join(assetsDir, 'generated', 'cron-capsule-model-classic.mjs'), 'utf8') + '\n' +
+    readAssetSource('wsdashboard', 'dashboard-cron.js') + '\n',
+    ctx
+  );
+  const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
+  const reply = async (f, body) => { f.resolve({ status: 200, ok: true, json: async () => body }); await flush(); };
+  const badge = () => doc.body.querySelector('#cronbadge');
+  // The list is an auxiliary read: admitted after the page's first paints.
+  // Two frames, then the idle slice (a zero timeout here).
+  const paint = async () => {
+    for (let i = 0; i < 3; i++) {
+      while (rafs.length) rafs.shift()();
+      await new Promise(r => setTimeout(r, 1));
+    }
+    await flush();
+  };
+  const jobAt = id => ({ id, name: id, expr: '@hourly', tz: 'UTC', next_at: new Date(Date.now() + 3600e3).toISOString() });
+
+  await paint();
+  assert.equal(fetches.length, 1);
+  assert.equal(fetches[0].url, '/s/A/cron');
+  await reply(fetches.shift(), { rev: '4', jobs: [jobAt('a1'), jobAt('a2'), jobAt('a3')] });
+  assert.equal(badge().querySelector('.blabel').textContent, '3');
+  assert.ok(badge().classList.contains('active'));
+  assert.equal(composer.querySelector('#cronpop').hidden, true, 'A\'s popover stays closed');
+
+  // Reset as resetSession() does: the badge drops A's count before B boots.
+  ctx.sessionEpoch++;
+  ctx.sessionRun(ctx.sessionResetHooks);
+  assert.equal(badge().querySelector('.blabel').textContent, '0', '#cronbadge drops the previous lead\'s count on reset');
+  assert.equal(badge().classList.contains('active'), false, '#cronbadge drops .active on reset');
+
+  ctx.rid = 'B';
+  ctx.sessionRun(ctx.sessionBootHooks);
+  await paint();
+  assert.equal(fetches.length, 1);
+  assert.equal(fetches[0].url, '/s/B/cron', 'boot reads B\'s schedules');
+  await reply(fetches.shift(), { rev: '7', jobs: [] });
+  assert.equal(badge().querySelector('.blabel').textContent, '0');
+  assert.ok(badge().classList.contains('idle'));
+});

@@ -175,6 +175,11 @@ type AgentChildActivity struct {
 	LastActiveAt          string `json:"last_active_at,omitempty"`
 	AwaitingReport        bool   `json:"awaiting_report,omitempty"`
 	SettledInterruptError bool   `json:"settled_interrupt_error,omitempty"`
+	// HasActiveDescendant reports a non-closed active descendant at any
+	// depth (running, starting, background, live exec, held reports, an
+	// awaited report, or an unsettled error). Additive on the token route;
+	// cleared with Activity before agent-facing output.
+	HasActiveDescendant bool `json:"has_active_descendant,omitempty"`
 }
 
 // AgentTierEntry is one spawnable tier and what it resolves to.

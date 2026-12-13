@@ -63,20 +63,28 @@ func CheckpointNudgeWithPolicy(ctx context.Context, runner wsgit.Runner, root st
 	if policy.Mode == WatermarkOff {
 		return ""
 	}
-	entry, found, err := Frontier(root)
+	const baseline = "no review ledger yet for this project; run a sweep (lead-review range: <base>..<head>) to establish a baseline"
+	content, err := readLedgerContent(root)
 	if err != nil {
 		return ""
 	}
-	if !found {
-		return "no review ledger yet for this project; run a sweep (lead-review range: <base>..<head>) to establish a baseline"
+	if _, found := ParseFrontier(content); !found {
+		return baseline
 	}
 
 	// The status helper owns the composition; the advisory is its text.
-	track, err := ResolveTrackWith(ctx, localOnlyGitRunner(runner), root)
+	localRunner := localOnlyGitRunner(runner)
+	track, err := ResolveTrackWith(ctx, localRunner, root)
 	if err != nil {
 		return ""
 	}
-	return CheckpointStatusAt(ctx, runner, root, entry, track, track, policy).NudgeText
+	// Fail open: on an inspection error ResolveLedgerState returns the conservative
+	// in-order prefix view before the first claim or fix witness.
+	state, _ := ResolveLedgerState(ctx, localRunner, root, content, track)
+	if !state.Found {
+		return baseline
+	}
+	return CheckpointStatusAtState(ctx, runner, root, state, track, track, policy).NudgeText
 }
 
 func localOnlyGitRunner(runner wsgit.Runner) wsgit.Runner {

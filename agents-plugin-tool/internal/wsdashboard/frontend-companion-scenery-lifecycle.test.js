@@ -62,9 +62,9 @@ function load({ width = 1680, height = 960 } = {}) {
     Event: class { constructor(type) { this.type = type; } },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     MutationObserver: class {
-      constructor(fn) { this.fn = fn; this.targets = new Set(); observers.push(this); }
-      observe(target) { if (target) this.targets.add(target); }
-      disconnect() { this.targets.clear(); }
+      constructor(fn) { this.fn = fn; this.targets = new Set(); this.options = new Map(); observers.push(this); }
+      observe(target, options) { if (target) { this.targets.add(target); this.options.set(target, options || {}); } }
+      disconnect() { this.targets.clear(); this.options.clear(); }
     },
     ResizeObserver: class { observe() {} disconnect() {} },
     requestAnimationFrame: fn => frames.push(fn),
@@ -153,7 +153,19 @@ window.__state = function () { return { kind: shCompanionKind, stage: shCompanio
       await settle();
     }
   };
-  return { advance: ms => { now += ms; }, doc, win, C, M: win.WsCompanionMessenger, spy, sends, media, rail: rail.rail, slot: rail.slot, observers, flush, configure: win.__configure, state: win.__state, fetches };
+  // Frames only: observers fire just when a test delivers the mutation they watch.
+  const flushFrames = async () => {
+    for (let i = 0; i < 4; i++) {
+      await settle();
+      for (const fn of frames.splice(0)) fn(0);
+      await settle();
+    }
+  };
+  // A browser childList mutation on target reaches only observers watching its child list.
+  const deliverChildList = target => {
+    for (const o of observers.filter(o => o.options.get(target)?.childList)) o.fn([{ type: "childList", target }]);
+  };
+  return { advance: ms => { now += ms; }, doc, win, C, M: win.WsCompanionMessenger, spy, sends, media, rail: rail.rail, slot: rail.slot, observers, flush, flushFrames, pendingFrames: () => frames.length, deliverChildList, configure: win.__configure, state: win.__state, fetches };
 }
 
 const entryBox = h => h.doc.body.all().concat(h.rail.all()).find(el => el.className === "ws-companion-entry");
@@ -324,6 +336,74 @@ for (const stageScene of ["off", "meadow"]) {
     assert.equal(box.parentNode, null, "disposed entry stays detached");
   });
 }
+
+test("a rail swap re-homes the scenery bay while the VRM stage lease is inactive", async () => {
+  const h = load();
+  h.configure({ level: "off", enabled: false, stageScene: SCENE, windowMode: "bottom" });
+  await h.flush();
+  // Settle: the generic flush re-fires every observer, so drain its last queued layout.
+  await h.flushFrames();
+  assert.equal(h.pendingFrames(), 0, "no layout work is queued before the swap");
+  assert.equal(h.state().kind, "scenery");
+  const lease = () => h.win.wsActivityLease.snapshot().owners["companion-stage"];
+  assert.ok(lease()?.leases >= 1, "the scenery-only stage registered its VRM lease");
+  assert.equal(lease().activeLeases, 0, "no VRM model: the stage lease is inactive");
+  const oldList = h.rail.querySelector("#rlist");
+  const bayIn = list => list.children.find(c => c.className === "rail-companion-window");
+  const bay = bayIn(oldList);
+  assert.ok(bay, "the scenery bay is mounted in the first rail list");
+  const dock = h.rail.dataset.companionDock, slotVar = h.rail.style.getPropertyValue("--companion-slot");
+  assert.equal(dock, "rail-slot");
+
+  // The board swaps the rail region's children; #rail itself and its dock/style
+  // attributes persist, so the stage window's attribute watch never fires.
+  const slot = h.doc.createElement("div");
+  slot.id = "rail-companion-slot";
+  slot.className = "rail-companion-slot";
+  slot.hidden = true;
+  slot.rect = h.slot.rect;
+  const list = h.doc.createElement("div");
+  list.id = "rlist";
+  for (const old of h.rail.children) old.parentNode = null;
+  h.rail.replaceChildren(list, slot);
+  h.deliverChildList(h.rail);
+  h.C.railSwapped();
+  await h.flushFrames();
+
+  assert.equal(h.rail.dataset.companionDock, dock, "no dock attribute change drove this");
+  assert.equal(h.rail.style.getPropertyValue("--companion-slot"), slotVar, "no slot style change drove this");
+  // Identity checks: a failing equal() would deep-diff the cyclic fake DOM.
+  assert.ok(bay.parentNode === list, "the bay moved into the new rail list");
+  assert.ok(bayIn(oldList) === undefined, "nothing stays in the detached list");
+  assert.equal(slot.hidden, false, "the replaced rail slot was re-opened");
+  assert.equal(h.spy.engineMounts.length, 1, "the scene was re-homed, not remounted");
+  assert.equal(h.spy.engineMounts[0].disposed, 0);
+  assert.equal(lease().activeLeases, 0, "VRM work stays suspended");
+
+  // Hidden documents do no placement work; becoming visible again catches up.
+  h.doc.hidden = true;
+  h.doc.visibilityState = "hidden";
+  h.win.wsActivityLease.syncVisibility("visibilitychange");
+  const hiddenList = h.doc.createElement("div");
+  hiddenList.id = "rlist";
+  const hiddenSlot = h.doc.createElement("div");
+  hiddenSlot.id = "rail-companion-slot";
+  hiddenSlot.hidden = true;
+  hiddenSlot.rect = h.slot.rect;
+  for (const old of h.rail.children) old.parentNode = null;
+  h.rail.replaceChildren(hiddenList, hiddenSlot);
+  h.C.railSwapped();
+  await h.flushFrames();
+  assert.ok(bay.parentNode === list, "hidden: the bay is not moved");
+  assert.equal(hiddenSlot.hidden, true, "hidden: the slot is not laid out");
+  h.doc.hidden = false;
+  h.doc.visibilityState = "visible";
+  h.win.wsActivityLease.syncVisibility("visibilitychange");
+  await h.flushFrames();
+  assert.ok(bay.parentNode === hiddenList, "visible again: the bay follows the swapped rail");
+  assert.equal(hiddenSlot.hidden, false);
+  h.configure({ level: "off", enabled: false, stageScene: "off" });
+});
 
 test("stageWindow with wsActivityLease wakes from initial backend off when #rail gets dock/slot attributes", async () => {
   const h = load();

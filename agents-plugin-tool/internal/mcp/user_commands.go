@@ -1,11 +1,13 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsusercmd"
 )
 
@@ -82,7 +84,7 @@ func (s *Server) userCommandsListed() bool {
 	return host != nil && host.Lead(s.conversation) == nil
 }
 
-func (s *Server) handleUserCommandTool(id json.RawMessage, name string, args map[string]any) response {
+func (s *Server) handleUserCommandTool(ctx context.Context, id json.RawMessage, name string, args map[string]any) response {
 	if s.conversation == "" {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, errUserCommandNotHosted))
 	}
@@ -101,17 +103,16 @@ func (s *Server) handleUserCommandTool(id json.RawMessage, name string, args map
 		if commands == nil {
 			commands = []wsusercmd.Command{}
 		}
+		if budget, inDo := wsdo.CallBudgetFrom(ctx); inDo {
+			return userCommandsInDo(id, name, budget, commands, wantsJSON(args))
+		}
 		if wantsJSON(args) {
 			return toolJSONResponse(id, boundedUserCommands(commands), nil)
 		}
 		if len(commands) == 0 {
 			return toolTextResponse(id, "(no user commands registered)", nil)
 		}
-		var out strings.Builder
-		for _, cmd := range commands {
-			fmt.Fprintf(&out, "id: %s\nsource: %s\nlabel: %s\ncwd: %s\nline: %s\nprompt: %s\nrevision: %d\n\n", cmd.ID, cmd.Source, cmd.Label, cmd.Cwd, cmd.Line, cmd.Prompt, cmd.Revision)
-		}
-		text := out.String()
+		text := formatUserCommands(commands)
 		encoded, _ := json.Marshal(text)
 		if len(encoded) > userCommandsJSONBudget {
 			notice := fmt.Sprintf(`
@@ -176,6 +177,38 @@ func (s *Server) handleUserCommandTool(id json.RawMessage, name string, args map
 		return toolJSONResponse(id, map[string]any{"id": cmd.ID, "revision": cmd.Revision, "status": outcome.String()}, nil)
 	}
 	return toolTextResponse(id, fmt.Sprintf("id: %s\nrevision: %d\nstatus: %s\n", cmd.ID, cmd.Revision, outcome), nil)
+}
+
+func formatUserCommands(commands []wsusercmd.Command) string {
+	var out strings.Builder
+	for _, cmd := range commands {
+		fmt.Fprintf(&out, "id: %s\nsource: %s\nlabel: %s\ncwd: %s\nline: %s\nprompt: %s\nrevision: %d\n\n", cmd.ID, cmd.Source, cmd.Label, cmd.Cwd, cmd.Line, cmd.Prompt, cmd.Revision)
+	}
+	return out.String()
+}
+
+// userCommandsInDo serves the command list to a ws/do script: the plain JSON
+// array (never the truncated envelope) or the untruncated text, up to the
+// CallBudget ceiling; above it the call fails closed. The list has no
+// narrowing arguments.
+func userCommandsInDo(id json.RawMessage, name string, budget wsdo.CallBudget, commands []wsusercmd.Command, asJSON bool) response {
+	var text string
+	switch {
+	case asJSON:
+		raw, err := json.Marshal(commands)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		text = string(raw) + "\n"
+	case len(commands) == 0:
+		text = "(no user commands registered)"
+	default:
+		text = formatUserCommands(commands)
+	}
+	if !budget.Fits(len(text)) {
+		return toolTextResponse(id, "", budget.Exceeded(name, len(text), ""))
+	}
+	return toolTextResponse(id, text, nil)
 }
 
 func userCommandTools() []map[string]any {

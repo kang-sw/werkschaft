@@ -31,6 +31,7 @@ type entryQueryFilter struct {
 	closed              bool
 	last                int
 	maxBytes            int
+	maxBytesExplicit    bool
 	sinceID             int
 	sinceTime           *time.Time
 }
@@ -44,7 +45,12 @@ func Query(state *State, payload any) (QueryResult, []string) {
 
 // QueryWithHolds adds read-only user deferrals without changing item status or state.
 func QueryWithHolds(state *State, heldIDs []int, payload any) (QueryResult, []string) {
-	result, problems := queryWithoutHolds(state, payload)
+	return QueryWithHoldsOptions(state, heldIDs, payload, QueryOptions{})
+}
+
+// QueryWithHoldsOptions is QueryWithHolds admitting payload under opts.
+func QueryWithHoldsOptions(state *State, heldIDs []int, payload any, opts QueryOptions) (QueryResult, []string) {
+	result, problems := queryWithoutHolds(state, payload, opts)
 	if len(problems) > 0 || state == nil || result.Direct != nil || len(heldIDs) == 0 {
 		return result, problems
 	}
@@ -68,7 +74,7 @@ func QueryWithHolds(state *State, heldIDs []int, payload any) (QueryResult, []st
 	return result, problems
 }
 
-func queryWithoutHolds(state *State, payload any) (QueryResult, []string) {
+func queryWithoutHolds(state *State, payload any, opts QueryOptions) (QueryResult, []string) {
 	p := &problems{}
 	obj, ok := payloadObject(p, payload)
 	if !ok {
@@ -112,14 +118,14 @@ func queryWithoutHolds(state *State, payload any) (QueryResult, []string) {
 	}
 	if legacy {
 		// The retained parser aggregates unknown fields and invalid values.
-		return queryItems(state, payload)
+		return queryItems(state, payload, opts)
 	}
 	var result QueryResult
 	var more []string
 	if panel || entry {
 		result, more = queryDirect(state, obj, panel)
 	} else {
-		result, more = queryDiscovery(state, obj)
+		result, more = queryDiscovery(state, obj, opts)
 	}
 	p.List = append(p.List, more...)
 	if len(p.List) > 0 {
@@ -261,8 +267,9 @@ func queryDirect(state *State, obj map[string]any, panel bool) (QueryResult, []s
 	return QueryResult{Mode: selector, Direct: &found}, nil
 }
 
-func parseEntryQuery(p *problems, obj map[string]any, state *State) entryQueryFilter {
-	f := entryQueryFilter{last: defaultQueryLast, maxBytes: parseQueryMaxBytes(p, obj)}
+func parseEntryQuery(p *problems, obj map[string]any, state *State, opts QueryOptions) entryQueryFilter {
+	f := entryQueryFilter{last: defaultQueryLast}
+	f.maxBytes, f.maxBytesExplicit = parseQueryMaxBytes(p, obj, opts.MaxBytesCeiling)
 	f.topics = queryTopics(p, obj, state)
 	if raw, present := obj["text"]; present {
 		if s, ok := requiredString(p, "payload.text", raw); ok {
@@ -339,13 +346,13 @@ func queryItemText(item Item, text string) bool {
 	return has(item.Title) || has(item.Recommendation) || has(item.Rationale) || has(item.Answer) || has(item.AnswerQuote) || slices.ContainsFunc(item.Options, has) || slices.ContainsFunc(item.Links, has)
 }
 
-func queryDiscovery(state *State, obj map[string]any) (QueryResult, []string) {
+func queryDiscovery(state *State, obj map[string]any, opts QueryOptions) (QueryResult, []string) {
 	p := &problems{}
-	f := parseEntryQuery(p, obj, state)
+	f := parseEntryQuery(p, obj, state, opts)
 	if len(p.List) > 0 {
 		return QueryResult{}, p.List
 	}
-	r := QueryResult{Mode: "discovery", Last: f.last, MaxBytes: f.maxBytes, references: NewReferenceLookup(state)}
+	r := QueryResult{Mode: "discovery", Last: f.last, MaxBytes: f.maxBytes, MaxBytesExplicit: f.maxBytesExplicit, maxBytesCeiling: opts.MaxBytesCeiling, references: NewReferenceLookup(state)}
 	if f.entries != "" {
 		r.Mode = "stream"
 	}

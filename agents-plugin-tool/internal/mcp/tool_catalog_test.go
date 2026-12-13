@@ -287,8 +287,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			{"standard lead", lead, nil, 28000},
 			// On-demand grant tools and the command-card listing add full-catalog signatures;
 			// core catalog budgets stay unchanged.
-			// +100 B headroom for the optional ws/compact hint signature (D5).
-			{"full lead", fullLead, nil, 30100},
+			{"full lead", fullLead, nil, 30000},
 			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, 12000},
 			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 7000},
 		} {

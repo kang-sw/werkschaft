@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsprovenance"
@@ -44,19 +45,42 @@ func (s *Server) handleGitStatus(id json.RawMessage, args, meta map[string]any) 
 	return toolTextResponse(id, formatGitStatusWithImplTicket(result, implTicket)+formatIndexStatus(implTicket, status.Leases), nil)
 }
 
-func (s *Server) handleGitDiff(id json.RawMessage, args, meta map[string]any) response {
+// gitDiffNarrowing names git.diff's narrowing arguments for a fail-closed
+// ws/do reply.
+const gitDiffNarrowing = `paths, range, or mode: "stat"/"name_only"`
+
+func (s *Server) handleGitDiff(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
 	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
 	rangeValue, _ := args["range"].(string)
 	mode, _ := args["mode"].(string)
-	result, err := s.gitClient().Diff(context.Background(), root, wsgit.DiffOptions{Range: rangeValue, Mode: mode, Paths: stringList(args["paths"])})
+	result, err := s.gitClient().Diff(ctx, root, wsgit.DiffOptions{Range: rangeValue, Mode: mode, Paths: stringList(args["paths"])})
+	if budget, inDo := wsdo.CallBudgetFrom(ctx); inDo && err == nil {
+		// Inside ws/do the value lands in the script heap, not the model
+		// context: serve the whole diff losslessly up to the ceiling and
+		// fail closed above it instead of returning a truncated slice.
+		if !wantsJSON(args) {
+			if !budget.Fits(len(result.Output)) {
+				return toolTextResponse(id, "", budget.Exceeded("git.diff", len(result.Output), gitDiffNarrowing))
+			}
+			return toolTextResponse(id, result.Output, nil)
+		}
+		raw, err := json.Marshal(result)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		if size := len(raw) + 1; !budget.Fits(size) {
+			return toolTextResponse(id, "", budget.Exceeded("git.diff", size, gitDiffNarrowing))
+		}
+		return toolTextResponse(id, string(raw)+"\n", nil)
+	}
 	if err == nil {
-		// Bound the output before encoding: ws/do JSON-encodes every
-		// returned value - the text branch's bare Output string included -
-		// and byte-slices the formatted response at MaxReturnBytes, so a
-		// sliced result is unparseable. TruncateDiffResult applies the raw
+		// Bound the output before encoding: a direct reply lands in the
+		// model context, and a ws/do script returning it whole is
+		// byte-sliced at the outer MaxReturnBytes, where a sliced result is
+		// unparseable. TruncateDiffResult applies the raw
 		// cap, then shrinks escape-heavy diffs (quotes, backslashes and
 		// control bytes inflate up to 6x when encoded) until the compact
 		// result encoding fits; a JSON string is strictly smaller than that
@@ -70,7 +94,7 @@ func (s *Server) handleGitDiff(id json.RawMessage, args, meta map[string]any) re
 	return toolTextResponse(id, result.Output, err)
 }
 
-func (s *Server) handleGitLog(id json.RawMessage, args, meta map[string]any) response {
+func (s *Server) handleGitLog(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
 	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -78,13 +102,13 @@ func (s *Server) handleGitLog(id json.RawMessage, args, meta map[string]any) res
 	rangeValue, _ := args["range"].(string)
 	includeBody, _ := args["include_body"].(bool)
 	paths := stringList(args["paths"])
-	result, err := s.gitClient().Log(context.Background(), root, wsgit.LogOptions{Range: rangeValue, Limit: intFromArgument(args["limit"], 20), IncludeBody: includeBody, Paths: paths})
+	result, err := s.gitClient().Log(ctx, root, wsgit.LogOptions{Range: rangeValue, Limit: intFromArgument(args["limit"], 20), IncludeBody: includeBody, Paths: paths})
 	if err == nil {
 		shas := make([]string, 0, len(result.Commits))
 		for _, c := range result.Commits {
 			shas = append(shas, c.Hash)
 		}
-		rows := s.lookupCommitProvenance(context.Background(), root, shas)
+		rows := s.lookupCommitProvenance(ctx, root, shas)
 		for i := range result.Commits {
 			if p, ok := rows[result.Commits[i].Hash]; ok {
 				result.Commits[i].Provenance = &p
@@ -114,7 +138,7 @@ func (s *Server) handleGitFollowups(id json.RawMessage, args, meta map[string]an
 	return toolTextResponse(id, wsrationale.FormatFollowups(result), err)
 }
 
-func (s *Server) handleRationaleQuery(id json.RawMessage, args, meta map[string]any) response {
+func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
 	for _, name := range []string{"paths", "kinds"} {
 		value, present := args[name]
 		if err := typedArrayRejection(name, value, present); err != nil {
@@ -147,7 +171,7 @@ func (s *Server) handleRationaleQuery(id json.RawMessage, args, meta map[string]
 		Order:       optString(args["order"]),
 		Limit:       intFromArgument(args["limit"], 0),
 	}
-	result, err := wsrationale.Query(context.Background(), s.gitRunner(), root, opts)
+	result, err := wsrationale.Query(ctx, s.gitRunner(), root, opts)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -161,7 +185,7 @@ func (s *Server) handleRationaleQuery(id json.RawMessage, args, meta map[string]
 			}
 		}
 	}
-	rows := s.lookupCommitProvenance(context.Background(), root, shas)
+	rows := s.lookupCommitProvenance(ctx, root, shas)
 	for ti := range result.Threads {
 		for ri := range result.Threads[ti].Records {
 			r := &result.Threads[ti].Records[ri]
@@ -173,6 +197,19 @@ func (s *Server) handleRationaleQuery(id json.RawMessage, args, meta map[string]
 		}
 	}
 
+	if budget, inDo := wsdo.CallBudgetFrom(ctx); inDo {
+		// Inside ws/do: no 32 KiB record budget and no 4096-byte record
+		// text cut; the whole result fits the ceiling or fails closed. The
+		// record limit default and the scan caps stay.
+		text := wsrationale.FormatText(result)
+		if wantsJSON(args) {
+			text = wsrationale.FormatJSON(result) + "\n"
+		}
+		if !budget.Fits(len(text)) {
+			return toolTextResponse(id, "", budget.Exceeded("rationale.query", len(text), "limit, paths, or a narrower query"))
+		}
+		return toolTextResponse(id, text, nil)
+	}
 	if wantsJSON(args) {
 		return toolTextResponse(id, wsrationale.FormatJSONBounded(result, 32767)+"\n", nil)
 	}
@@ -194,7 +231,7 @@ func (s *Server) handleGitMergeBase(id json.RawMessage, args, meta map[string]an
 }
 
 func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
-	root, caller, err := s.resolveToolRootEntry(args, meta)
+	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -258,7 +295,6 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 		p.Kind = wsprovenance.KindMerge
 		s.recordCommitProvenance(root, result.Commit, p)
 	}
-	s.calmInFlightReviewSweep(key, caller, &result)
 	result.Diagnostics = append(result.Diagnostics, s.releaseMergedImplLeases(ctx, root, result, err)...)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)

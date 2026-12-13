@@ -86,6 +86,18 @@ func TestReadOnlyOperandsExtraction(t *testing.T) {
 		{"git", []string{"--version"}, nil},
 		{"git", []string{"diff", "--stat", "/etc/hosts", "/dev/null"}, []string{"/etc/hosts", "/dev/null"}},
 		{"git", []string{"diff", "HEAD~1", "--", "README.md"}, []string{"HEAD~1", "README.md"}},
+		// -U/--unified take an optional value only when attached, so a
+		// separate word is an operand git's implicit --no-index diff opens.
+		{"git", []string{"diff", "--unified", "/etc/hosts", "/dev/null"}, []string{"/etc/hosts", "/dev/null"}},
+		{"git", []string{"diff", "-U", "/etc/hosts", "/dev/null"}, []string{"/etc/hosts", "/dev/null"}},
+		{"git", []string{"diff", "-pU", "/etc/hosts", "/dev/null"}, []string{"/etc/hosts", "/dev/null"}},
+		{"git", []string{"diff", "-U3", "README.md", "/dev/null"}, []string{"README.md", "/dev/null"}},
+		{"git", []string{"diff", "--unified=3", "README.md", "/dev/null"}, []string{"README.md", "/dev/null"}},
+		{"git", []string{"log", "-U", "x", "--", "p"}, []string{"x", "p"}},
+		{"git", []string{"show", "--unified", "x"}, []string{"x"}},
+		// In a no-index diff --default abbreviates the --default-prefix flag.
+		{"git", []string{"diff", "--default", "/etc/hosts", "/dev/null"}, []string{"/etc/hosts", "/dev/null"}},
+		{"git", []string{"log", "--default", "HEAD", "--", "p"}, []string{"p"}},
 		{"git", []string{"grep", "/api/v1"}, nil},
 		{"git", []string{"grep", "-e", "../foo"}, nil},
 		{"git", []string{"grep", "-n", "x", "--", "a"}, []string{"a"}},

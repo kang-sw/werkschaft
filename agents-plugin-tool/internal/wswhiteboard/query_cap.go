@@ -238,9 +238,18 @@ func formatCappedEntries(r QueryResult) QueryOutput {
 	for _, u := range units {
 		sb.WriteString(queryPartsText(u.parts))
 	}
-	if sb.Len()+len(queryFooter(r, 0, "")) <= queryMaxBytes(r) {
+	full := sb.Len() + len(queryFooter(r, 0, ""))
+	if full <= queryMaxBytes(r) {
 		return QueryOutput{Text: sb.String() + queryFooter(r, 0, "")}
 	}
+	out := formatCutEntries(r, units, sb.String())
+	out.FullBytes = full
+	return out
+}
+
+// formatCutEntries renders the longest prefix of units, joined in text,
+// that fits r's byte cap with its notice.
+func formatCutEntries(r QueryResult, units []entryQueryUnit, text string) QueryOutput {
 	notice := func(topics int, dropped entryQueryUnit) string {
 		line := fmt.Sprintf("max_bytes=%d reached after %d of %d topics; narrow with topic, since, or a smaller last", queryMaxBytes(r), topics, len(r.Topics))
 		if dropped.locator != "" {
@@ -269,7 +278,7 @@ func formatCappedEntries(r QueryResult) QueryOutput {
 			return fmt.Sprintf("topic %q header alone exceeds max_bytes=%d, cut inside %s (%d bytes); narrow with topic, since, or a smaller last", queryNoticeLabel(units[0].label), queryMaxBytes(r), p.name, len(p.text))
 		})
 	}
-	return QueryOutput{Text: sb.String()[:sizes[keep]] + queryFooter(r, 0, notice(topics[keep], units[keep]))}
+	return QueryOutput{Text: text[:sizes[keep]] + queryFooter(r, 0, notice(topics[keep], units[keep]))}
 }
 
 // Exceptionally long labels must not make the explanatory footer itself

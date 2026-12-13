@@ -224,7 +224,8 @@ func TestInsightsProjectRefreshTrackLedgerThroughputAndStale(t *testing.T) {
 	insightsTestGit(t, root, at.Add(2*time.Minute), "mv", "ai-docs/tickets/ready/one.md", "ai-docs/tickets/.done/one.md")
 	insightsTestGit(t, root, at.Add(2*time.Minute), "commit", "-m", "hotfix: finish ticket")
 	head := insightsTestGit(t, root, at, "rev-parse", "HEAD")
-	insightsTestWrite(t, filepath.Join(root, "ai-docs", ".review-ledger.md"), fmt.Sprintf("%s..%s: pass\n%s..%s: concern\n%s..%s: block -> fixture\n%s..%s: routed -> fixture\n%s..%s: bootstrap\n", base, head, base, head, base, head, base, head, base, head))
+	// claimed lines are skipped; a pass closed by a fix witness counts as pass.
+	insightsTestWrite(t, filepath.Join(root, "ai-docs", ".review-ledger.md"), fmt.Sprintf("%s..%s: pass\n%s..%s: concern\n%s..%s: block -> fixture\n%s..%s: routed -> fixture\n%s..%s: bootstrap\n%s..%s: claimed\n%s..%s: pass -> fix:%s\n", base, head, base, head, base, head, base, head, base, head, base, head, base, head, head))
 	insightsTestGit(t, root, at.Add(3*time.Minute), "add", ".")
 	insightsTestGit(t, root, at.Add(3*time.Minute), "commit", "-m", "revert: fixture correction")
 	good := insightsTestGit(t, root, at, "rev-parse", "HEAD")
@@ -257,10 +258,10 @@ func TestInsightsProjectRefreshTrackLedgerThroughputAndStale(t *testing.T) {
 	if p.Git.Commits != 4 || p.Git.Reverts != 1 || p.Git.Hotfixes != 1 || p.Git.ResetBackouts == nil || *p.Git.ResetBackouts != 1 || p.Tickets.Done != 1 || p.Tickets.RecentDone != 1 {
 		t.Fatalf("project git=%+v ticket=%+v", p.Git, p.Tickets)
 	}
-	if p.Ledger.Pass != 1 || p.Ledger.NeedsFix != 1 || p.Ledger.Block != 1 {
+	if p.Ledger.Pass != 2 || p.Ledger.NeedsFix != 1 || p.Ledger.Block != 1 {
 		t.Fatalf("wrong ref ledger=%+v", p.Ledger)
 	}
-	if o.Verdicts.Total.Pass != 3 || o.Verdicts.Total.NeedsFix != 4 || o.Verdicts.Total.Block != 1 || o.Metrics.ExecFailures != 9 {
+	if o.Verdicts.Total.Pass != 4 || o.Verdicts.Total.NeedsFix != 4 || o.Verdicts.Total.Block != 1 || o.Metrics.ExecFailures != 9 {
 		t.Fatalf("verdict/exec cross=%+v", o)
 	}
 	oldAsOf := *p.AsOfMs

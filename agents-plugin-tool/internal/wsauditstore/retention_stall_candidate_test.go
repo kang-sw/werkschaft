@@ -201,8 +201,12 @@ func TestRetentionStallFastRelatchCarriesArchiveAgeDue(t *testing.T) {
 	retentionAccounting(t, s)
 }
 
-func TestRawCapDeleteSamplesEpisodeBeforeNextAppend(t *testing.T) {
-	s, _, log := stalledRetentionFixture(t)
+func TestRawCapDeleteSamplesEpisodeBeforeNextAppendSmall(t *testing.T) {
+	testRawCapDeleteSamplesEpisodeBeforeNextAppend(t, fastStress)
+}
+
+func testRawCapDeleteSamplesEpisodeBeforeNextAppend(t *testing.T, sc stressScale) {
+	s, _, log := stalledRetentionFixtureScaled(t, sc)
 	if n := strings.Count(log.String(), "RAW cap:"); n != 1 {
 		t.Fatalf("initial reports=%d, want 1", n)
 	}
@@ -219,7 +223,7 @@ func TestRawCapDeleteSamplesEpisodeBeforeNextAppend(t *testing.T) {
 			return fmt.Errorf("delete job did not end the RAW cap episode")
 		}
 		it := sourced("replacement", 1, wsaudit.KindToolResult)
-		it.Out = strings.Repeat("x", 250*1024)
+		it.Out = strings.Repeat("x", int(sc.n(250*1024)))
 		for seq := uint64(1); seq <= 14; seq++ {
 			it.Seq = seq
 			it.ID = fmt.Sprintf("replacement-%d", seq)
@@ -239,12 +243,16 @@ func TestRawCapDeleteSamplesEpisodeBeforeNextAppend(t *testing.T) {
 	retentionAccounting(t, s)
 }
 
-func TestRetentionStallProtectedRotationsPreserveLatch(t *testing.T) {
-	s, _, log := retentionFixture(t)
+func TestRetentionStallProtectedRotationsPreserveLatchSmall(t *testing.T) {
+	testRetentionStallProtectedRotationsPreserveLatch(t, fastStress)
+}
+
+func testRetentionStallProtectedRotationsPreserveLatch(t *testing.T, sc stressScale) {
+	s, _, log := retentionFixtureScaled(t, sc)
 	sessions := []string{"live-a", "live-b", "live-c"}
 	for _, session := range sessions {
 		for seq := uint64(1); seq <= 8; seq++ {
-			retentionPayload(t, s, session, seq, false)
+			retentionPayloadSized(t, s, sc.n(250*1024), session, seq, false)
 		}
 	}
 	flush(t, s)
@@ -282,7 +290,7 @@ func TestRetentionStallProtectedRotationsPreserveLatch(t *testing.T) {
 	// below its 8 MiB cap. Every append gets its own joined writer boundary.
 	for seq := uint64(9); seq <= 24; seq++ {
 		for _, session := range sessions {
-			retentionPayload(t, s, session, seq, false)
+			retentionPayloadSized(t, s, sc.n(250*1024), session, seq, false)
 			flush(t, s)
 		}
 	}
@@ -328,7 +336,7 @@ func TestRetentionStallProtectedRotationsPreserveLatch(t *testing.T) {
 		t.Fatalf("rotation RAW reports=%d -> %d, want one episode", reports, n)
 	}
 	restore()
-	retentionPayload(t, s, sessions[0], 25, true)
+	retentionPayloadSized(t, s, sc.n(250*1024), sessions[0], 25, true)
 	flush(t, s)
 	assertRetentionPassDelta(t, s, start, 1)
 	if raw, archive := retentionHasSeq(s, sessions[0], 1); raw || !archive {

@@ -704,3 +704,78 @@ func TestAgyHeldTurnStartWritesTheRecordTwice(t *testing.T) {
 			drain.TurnOpen, len(drain.Queued), accepted.TurnOpen, len(accepted.Queued), accepted.TurnStartedAt)
 	}
 }
+
+// TestDurableWorkerWithSiblingsHoldsInterimOnFirstChildReport verifies Bug B1
+// on a durable non-collection worker (Codex) with sibling Child A and Child B:
+// Child A reporting while Child B is open wakes Turn 2 without publishing Turn
+// 1's held interim result.
+func TestDurableWorkerWithSiblingsHoldsInterimOnFirstChildReport(t *testing.T) {
+	t.Parallel()
+	h, got := workerRecoveryHarness(t, BackendCodex, true)
+	caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
+	parentRes, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "parent work", Tier: "codex.small", Authority: "workdir-write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := agentID(parentRes.Address)
+	parentHolder := h.holder(parent)
+	eventually(t, "the Codex parent Turn 1", func() bool { return len(h.holders.acpInputs(parentHolder, "turn/start")) == 1 })
+
+	childCaller := AgentCaller{Parent: ParentRef{Kind: ParentConversation, ReplyID: parent}, Root: h.root, Harness: BackendCodex, Config: h.opts.Config}
+	resA, err := h.runner.AgentSpawn(childCaller, AgentSpawnRequest{Prompt: "child A", Tier: "codex.small", Authority: "workdir-write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	childA := agentID(resA.Address)
+	holderA := h.holder(childA)
+	eventually(t, "child A Turn 1", func() bool { return len(h.holders.acpInputs(holderA, "turn/start")) == 1 })
+
+	resB, err := h.runner.AgentSpawn(childCaller, AgentSpawnRequest{Prompt: "child B", Tier: "codex.small", Authority: "workdir-write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	childB := agentID(resB.Address)
+	holderB := h.holder(childB)
+	eventually(t, "child B Turn 1", func() bool { return len(h.holders.acpInputs(holderB, "turn/start")) == 1 })
+
+	h.holders.out(parentHolder, codexSyntheticEnd("t1", "interim waiting on A and B", "completed"))
+	eventually(t, "parent Turn 1 held for siblings", func() bool {
+		rec := h.record(parent)
+		return rec.HeldTurn != nil && rec.HeldTurn.Message == "interim waiting on A and B"
+	})
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("Turn 1 published while siblings open: %+v", reps)
+	}
+
+	h.holders.out(holderA, codexSyntheticEnd("t2", "child A done", "completed"))
+	eventually(t, "parent Turn 2 opened on child A report", func() bool {
+		return len(h.holders.acpInputs(parentHolder, "turn/start")) == 2
+	})
+	h.runner.conv(parent).do(func() {})
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("Turn 1 interim leaked when child A reported while child B runs: %+v", reps)
+	}
+	if rec := h.record(parent); rec.HeldTurn != nil {
+		t.Fatalf("Turn 1 HeldTurn remained after Turn 2 admitted: %+v", rec.HeldTurn)
+	}
+
+	h.holders.out(parentHolder, codexSyntheticEnd("t4", "after A, waiting on B", "completed"))
+	eventually(t, "parent Turn 2 held for child B", func() bool {
+		rec := h.record(parent)
+		return rec.HeldTurn != nil && rec.HeldTurn.Message == "after A, waiting on B"
+	})
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("Turn 2 published while child B open: %+v", reps)
+	}
+
+	h.holders.out(holderB, codexSyntheticEnd("t3", "child B done", "completed"))
+	eventually(t, "parent Turn 3 opened on child B report", func() bool {
+		return len(h.holders.acpInputs(parentHolder, "turn/start")) == 3
+	})
+	h.holders.out(parentHolder, codexSyntheticEnd("t5", "final", "completed"))
+	eventually(t, "lead reports published", func() bool { return len(got.lead()) == 2 })
+	if got.lead()[0].Result.Message != "after A, waiting on B" || got.lead()[1].Result.Message != "final" {
+		t.Fatalf("lead reports = [%q, %q], want [\"after A, waiting on B\", \"final\"]",
+			got.lead()[0].Result.Message, got.lead()[1].Result.Message)
+	}
+}

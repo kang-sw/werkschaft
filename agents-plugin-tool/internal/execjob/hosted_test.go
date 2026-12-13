@@ -1635,19 +1635,27 @@ func TestHostedRefusedLaunchKeepsNoRing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rings := func() int {
+	// A refused launch registers its JobOutput in the ring registry before
+	// admission and never enters h.jobs, so only rings.jobs can show a leak.
+	rings := func() [2]int {
 		fx.h.mu.Lock()
-		defer fx.h.mu.Unlock()
-		return len(fx.h.jobs)
+		jobs := len(fx.h.jobs)
+		fx.h.mu.Unlock()
+		fx.h.rings.mu.Lock()
+		defer fx.h.rings.mu.Unlock()
+		return [2]int{jobs, len(fx.h.rings.jobs)}
 	}
 	before := rings()
+	if before != [2]int{HostedMaxJobs, HostedMaxJobs} {
+		t.Fatalf("jobs/rings before refusals = %v, want %d each", before, HostedMaxJobs)
+	}
 	for i := 0; i < 3; i++ {
 		if _, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true}); err == nil || !strings.Contains(err.Error(), "already run") {
 			t.Fatalf("launch over the cap = %v", err)
 		}
 	}
 	if after := rings(); after != before {
-		t.Fatalf("refused launches left rings: %d before, %d after", before, after)
+		t.Fatalf("refused launches left jobs/rings: %v before, %v after", before, after)
 	}
 }
 
@@ -2605,5 +2613,87 @@ func TestHostedIncompleteCensusKeepsLivingJobFenced(t *testing.T) {
 	}
 	if n := fx.h.RunningOwners()["lead"]; n != 1 {
 		t.Fatalf("running jobs after reconcile = %d, want 1", n)
+	}
+}
+
+// TestHostedNotifyBeforeOnRunningOnExit verifies that terminal transitions
+// deliver completion notices to Sessions.Notify before calling OnRunning with
+// the decremented owner count, across HolderEvent exit, HolderGone
+// (endFromExit), endFromExitCopy, and stopHolderOf.
+func TestHostedNotifyBeforeOnRunningOnExit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(t *testing.T, fx *hostedFixture, v HostedView)
+	}{
+		{
+			name: "HolderEvent",
+			end: func(t *testing.T, fx *hostedFixture, v HostedView) {
+				fx.holders.exit(v.HolderID, 0)
+			},
+		},
+		{
+			name: "endFromExit",
+			end: func(t *testing.T, fx *hostedFixture, v HostedView) {
+				session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: v.ID})
+				code := 0
+				fx.h.HolderGone(wsholder.Descriptor{ID: v.HolderID, Session: session}, wsholder.Exit{ExitCode: &code, Reason: "child_exited", StoppedAt: "2026-01-01T00:00:01Z"})
+			},
+		},
+		{
+			name: "endFromExitCopy",
+			end: func(t *testing.T, fx *hostedFixture, v HostedView) {
+				fx.h.mu.Lock()
+				j := fx.h.jobs[v.ID]
+				fx.h.mu.Unlock()
+				path := filepath.Join(fx.exitDir, v.ID+".json")
+				if err := os.WriteFile(path, []byte(`{"exit_code":0,"reason":"child_exited","stopped_at":"2026-01-01T00:00:01Z"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if !fx.h.endFromExitCopy(j, true) {
+					t.Fatal("the exit copy did not settle the job")
+				}
+			},
+		},
+		{
+			name: "stopHolderOf",
+			end: func(t *testing.T, fx *hostedFixture, v HostedView) {
+				fx.h.mu.Lock()
+				j := fx.h.jobs[v.ID]
+				fx.h.mu.Unlock()
+				if err := fx.h.stop(j, stopByDeadline); err != nil {
+					t.Fatalf("stop(stopByDeadline): %v", err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newHostedFixture(t, time.Hour)
+			var mu sync.Mutex
+			var order []string
+			fx.sessions.beforeNotify = func(string) {
+				mu.Lock()
+				order = append(order, "notify")
+				mu.Unlock()
+			}
+			fx.onRunning = func() {
+				if fx.h.RunningOwners()["lead"] == 0 {
+					mu.Lock()
+					order = append(order, "running")
+					mu.Unlock()
+				}
+			}
+			fx.open(time.Hour)
+			v, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true})
+			if err != nil || v.State != HostedRunning {
+				t.Fatalf("launch = %+v, %v", v, err)
+			}
+			tc.end(t, fx, v)
+			mu.Lock()
+			got := slices.Clone(order)
+			mu.Unlock()
+			if len(got) < 2 || got[0] != "notify" || got[1] != "running" {
+				t.Fatalf("callback order = %v, want [notify running ...]", got)
+			}
+		})
 	}
 }

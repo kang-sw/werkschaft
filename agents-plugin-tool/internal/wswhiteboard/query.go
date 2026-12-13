@@ -90,6 +90,10 @@ type QueryResult struct {
 	// MaxBytes caps the formatted non-direct output, footer lines included;
 	// 0 means DefaultQueryMaxBytes. Direct panel/entry output is never capped.
 	MaxBytes int
+	// MaxBytesExplicit reports that the caller gave max_bytes.
+	MaxBytesExplicit bool
+	// maxBytesCeiling is QueryOptions.MaxBytesCeiling (0: MaxQueryMaxBytes).
+	maxBytesCeiling int
 }
 
 // queryFilter is a validated query payload with its defaults applied.
@@ -102,13 +106,14 @@ type queryFilter struct {
 	body, closed            bool
 	defaultStatus           bool // statuses came from the open-only default
 	offset, limit, maxBytes int
+	maxBytesExplicit        bool
 }
 
 // parseQuery validates payload and applies the per-filter defaults: they
 // come from the most specific target present (ids or id, then topic, then
 // text, then none), fields without depth means depth full, and an explicit
 // depth, status, body, or closed always overrides them.
-func parseQuery(p *problems, payload any) queryFilter {
+func parseQuery(p *problems, payload any, opts QueryOptions) queryFilter {
 	var f queryFilter
 	obj, ok := payloadObject(p, payload)
 	if !ok {
@@ -185,7 +190,7 @@ func parseQuery(p *problems, payload any) queryFilter {
 	if hasBody {
 		f.body = body
 	}
-	f.offset, f.limit, f.maxBytes = parseQueryPage(p, obj, f.depth)
+	f.offset, f.limit, f.maxBytes, f.maxBytesExplicit = parseQueryPage(p, obj, f.depth, opts.MaxBytesCeiling)
 	f.closed = target != ""
 	if hasClosed {
 		f.closed = closed
@@ -196,13 +201,13 @@ func parseQuery(p *problems, payload any) queryFilter {
 // queryItems retains explicit item/content queries: filters AND together
 // (id and ids union), topics in first-item order with content-only topics
 // after them, and items in ID order.
-func queryItems(state *State, payload any) (QueryResult, []string) {
+func queryItems(state *State, payload any, opts QueryOptions) (QueryResult, []string) {
 	p := &problems{}
-	f := parseQuery(p, payload)
+	f := parseQuery(p, payload, opts)
 	if len(p.List) > 0 {
 		return QueryResult{}, p.List
 	}
-	r := QueryResult{Depth: f.depth, Fields: f.fields, Offset: f.offset, Limit: f.limit, MaxBytes: f.maxBytes, references: NewReferenceLookup(state)}
+	r := QueryResult{Depth: f.depth, Fields: f.fields, Offset: f.offset, Limit: f.limit, MaxBytes: f.maxBytes, MaxBytesExplicit: f.maxBytesExplicit, maxBytesCeiling: opts.MaxBytesCeiling, references: NewReferenceLookup(state)}
 	if state == nil {
 		return r, nil
 	}

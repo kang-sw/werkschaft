@@ -144,10 +144,15 @@ commands in order:
 ```bash
 node frontend/build.mjs --install
 npm run --prefix frontend verify
-python3 scripts/generate-package-assets.py
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT bash scripts/ci-test-shard.sh verify
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite all
+python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 bash scripts/ci-test-shard.sh verify
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite all
 ```
+
+Step 3 generates and checks the package assets once. `CI_TEST_SHARD_PREPARED_ASSETS=1`
+then tells both shard runs to only confirm the assets exist instead of
+regenerating them. Without it, each shard run repeats the generation and check. Run
+the shard commands without that variable when you invoke them on their own.
 
 Unset `WS_RSRC_DEV_CHECKOUT` prevents live dev-daemon override leakage into
 golden/playbook tests; `WS_SHARD_DEADLINE_SEC=2400` gives aggregate `lite all`
@@ -193,6 +198,26 @@ are the verification path; a later API change may break a timing file until
 they run. Existing required jobs, heavy/lite/long selection and release skip
 rules remain the verification contract. Local repeated and race tests support
 correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
+
+### Heavy `-race` runs and macOS TSan flakes
+
+- **Heavy package `-race` timeout (`-timeout 40m`):** Under `-race -count=1`,
+  `./internal/mcp/...` routinely exceeds Go's default 10m timeout (and often
+  20m), and `./internal/wsdashboard/...` also exceeds 20m when sharing the host
+  with another concurrent `-race` suite (observed >22m on 2026-12-14). Pass
+  `-timeout 40m` only for these heavy full-package `-race` invocations (do not
+  use it as a global default or replace the timing lane's `-timeout 15m`), and
+  keep heavy packages split across separate `ws/exec.locked` invocations rather
+  than chaining them.
+- **macOS Go 1.26.2 TSan pre-exec fork flakes (`exit status 66` / `SIGSEGV`):**
+  Under heavy concurrent `-race` load on macOS (observed on macOS 26.6.2 /
+  Go 1.26.2, 2026-12-14), forked `*.test` children before `exec` (for tests
+  spawning `git` subprocesses) can intermittently crash with ThreadSanitizer
+  exit code `66` or `SIGSEGV` (crash reports in
+  `~/Library/Logs/DiagnosticReports/*.test-*.ips`). When encountering exit-66
+  or pre-exec `SIGSEGV` under parallel `-race` load, rerun the affected test
+  in isolation (`-race -count=2` and/or without `-race`) to confirm whether it
+  is environmental TSan load contention rather than a code regression.
 
 ## Host and environment isolation
 

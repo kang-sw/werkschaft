@@ -109,6 +109,10 @@ func TestCompanionBreakoutActuatorContracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-companion-breakout-actuator.test.js")
 }
 
+func TestFrontendCompanionSceneryLifecycleContracts(t *testing.T) {
+	runNodeTestSuite(t, "frontend-companion-scenery-lifecycle.test.js")
+}
+
 func TestFrontendCompanionVrmSpringContracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-companion-vrm-spring.test.js")
 }

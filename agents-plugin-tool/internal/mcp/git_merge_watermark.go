@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
@@ -40,7 +39,10 @@ func watermarkMergeResolution(status wsreview.CheckpointStatus, targetOID string
 }
 
 // A handoff is advisory and pinned to the landed commit, including the merge
-// that crosses the threshold. The pre-merge require gate remains separate.
+// that crosses the threshold. The pre-merge require gate remains separate. The
+// sweep range starts at the trigger cursor (the claimed head when immediate
+// sweeps already claimed past the frontier), so a running or stalled sweep never
+// suppresses the next disjoint slice and a claimed slice never re-triggers.
 func mergeWatermarkHandoff(ctx context.Context, root string, runner wsgit.Runner, target, commit string, lookup wsreview.PolicyLookup) *implMergeDiagnostic {
 	if commit == "" || wsreview.ResolveWatermarkMode(lookup) != wsreview.WatermarkNudge {
 		return nil
@@ -53,56 +55,34 @@ func mergeWatermarkHandoff(ctx context.Context, root string, runner wsgit.Runner
 	if status.State != wsreview.CheckpointWarn {
 		return nil
 	}
-	frontier, resolveErr := wsreview.ResolveCommitLocal(ctx, runner, root, status.Frontier.Head)
-	if resolveErr != nil {
-		frontier = status.Frontier.Head
+	label := "ledger frontier head"
+	if status.ClaimedHead != "" {
+		label = "claimed review head"
 	}
-	ancestor, ancestryErr := wsreview.IsAncestorLocal(ctx, runner, root, frontier, commit)
+	cursor, resolveErr := wsreview.ResolveCommitLocal(ctx, runner, root, status.TriggerCursor())
+	if resolveErr != nil {
+		cursor = status.TriggerCursor()
+	}
+	ancestor, ancestryErr := wsreview.IsAncestorLocal(ctx, runner, root, cursor, commit)
 	if resolveErr != nil || ancestryErr != nil || !ancestor {
 		return &implMergeDiagnostic{
 			Code: "review_watermark_diverged", Classification: "advisory",
-			Reason:     fmt.Sprintf("Review watermark due after this merge landed, but ledger frontier head %s is not an ancestor of landed commit %s (rewritten or squashed history, or an uninspectable object); no sweep range can be stamped.", frontier, commit),
-			Resolution: fmt.Sprintf("Stop and ask the user. Only on their approval, record a debt-reset bootstrap with review.stamp(base: %s, head: %s, verdict: \"bootstrap\", ref: \"debt-reset\") on %s and commit it; a reset accepts the range unreviewed, including at the release gate.", frontier, commit, track),
+			Reason:     fmt.Sprintf("Review watermark due after this merge landed, but %s %s is not an ancestor of landed commit %s (rewritten or squashed history, or an uninspectable object); no sweep range can be stamped.", label, cursor, commit),
+			Resolution: fmt.Sprintf("Stop and ask the user. Only on their approval, record a debt-reset bootstrap with review.stamp(base: %s, head: %s, verdict: \"bootstrap\", ref: \"debt-reset\") on %s and commit it; a reset accepts the range unreviewed, including at the release gate.", cursor, commit, track),
 		}
 	}
-	reason := fmt.Sprintf("Review watermark due after this merge landed: %d merges, %d net lines behind %s (thresholds: %d merges / %d lines).", status.MergesBehind, status.LinesBehind, track, status.MergesThreshold, status.LinesThreshold)
+	past := ""
+	merges, lines, commits := status.MergesBehind, status.LinesBehind, status.LegacyCommitsBehind
+	if status.ClaimedHead != "" {
+		past = " past claimed head " + status.ClaimedHead
+		merges, lines, commits = status.ClaimedMergesBehind, status.ClaimedLinesBehind, status.ClaimedCommitsBehind
+	}
+	reason := fmt.Sprintf("Review watermark due after this merge landed: %d merges, %d net lines behind %s%s (thresholds: %d merges / %d lines).", merges, lines, track, past, status.MergesThreshold, status.LinesThreshold)
 	if status.LegacyMode {
-		reason = fmt.Sprintf("Review watermark due after this merge landed: %d commits behind %s (threshold: %d commits).", status.LegacyCommitsBehind, track, status.LegacyThreshold)
+		reason = fmt.Sprintf("Review watermark due after this merge landed: %d commits behind %s%s (threshold: %d commits).", commits, track, past, status.LegacyThreshold)
 	}
 	return &implMergeDiagnostic{
 		Code: "review_watermark_sweep", Classification: "advisory", Reason: reason,
-		Resolution: fmt.Sprintf("Unless an immediate sweep is already in flight on %s (then launch nothing), run an immediate range sweep over %s..%s (full SHAs; %s is this merge). Serial: run lead-review over that range before the next review-track merge or commit. Parallel route or parallel-worktree mode: review a pooled worktree pinned at %s with Stamp: return while merges continue. Commit the ledger stamp on %s.", track, frontier, commit, commit, commit, track),
-	}
-}
-
-// activeChildPlaybookReader must inspect only resident active conversations;
-// missing metadata is not permission to restore a cold record under the Git lock.
-type activeChildPlaybookReader interface {
-	HasActiveChildPlaybook(parent wsagent.ParentRef, playbook string) bool
-}
-
-// Reuse the identity resolved before the Git transaction. Re-resolving here
-// could revalidate an expired session cache or touch its on-disk activity stamp.
-func (s *Server) calmInFlightReviewSweep(key string, caller sessionEntry, result *implMergeResult) {
-	if !hasMergeDiagnostic(result.Diagnostics, "review_watermark_sweep") || caller.scope != roleLead {
-		return
-	}
-	reader, ok := s.agents.(activeChildPlaybookReader)
-	if !ok {
-		return
-	}
-	// Hosted token callers use ParentConversation; external leads use ParentLead.
-	replyID := s.mailboxReplyID(key)
-	if !reader.HasActiveChildPlaybook(wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: replyID}, "review-handler") &&
-		!reader.HasActiveChildPlaybook(wsagent.ParentRef{Kind: wsagent.ParentConversation, ReplyID: replyID}, "review-handler") {
-		return
-	}
-	for i := range result.Diagnostics {
-		d := &result.Diagnostics[i]
-		if d.Code == "review_watermark_sweep" {
-			d.Code = "review_watermark_sweep_in_flight"
-			d.Reason += " An active direct-child review-handler is already running."
-			d.Resolution = "Wait for the in-flight review-handler to finish before launching another sweep."
-		}
+		Resolution: fmt.Sprintf("Run an immediate range sweep over %[1]s..%[2]s (full SHAs; %[2]s is this merge). First record review.stamp(base: %[1]s, head: %[2]s, verdict: \"claimed\") on %[3]s and commit it, then sweep %[1]s..%[2]s. Serial: run lead-review over that range before the next review-track merge or commit. Parallel route or parallel-worktree mode: review a pooled worktree pinned at %[2]s with Stamp: return while merges continue, even while earlier claimed sweeps run. Commit the closing ledger stamp on %[3]s.", cursor, commit, track),
 	}
 }

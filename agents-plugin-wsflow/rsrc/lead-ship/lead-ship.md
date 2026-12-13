@@ -47,26 +47,36 @@ review-track tip to the candidate SHA before starting a review.
      ids to the handler), or, when the ship makes none, on a `chore(review)`
      commit made now so the review below covers it.
    - `minor` items → listed only.
-2. `{{.McpNamespace}}/review.marker(format: json)` → read `found` first.
+2. `{{.McpNamespace}}/review.marker(format: json)` → read `found`,
+   `open_claims`, and `pending_fix_heads` first.
    Never infer emptiness from a rev-list count: an empty head in
    `git rev-list --count <head>..HEAD` resolves to `HEAD` and reports `0`.
+   If `open_claims` is non-empty, wait for active claimed sweeps to finish
+   (or resolve stalled claims per `{{.SkillNamespace}}:lead-review`
+   `### Immediate sweep`) and re-read `review.marker(format: json)` before
+   proceeding.
 3. `found: false` → all history is unreviewed; stop for the user's choice:
    - bootstrap → `review.marker(bootstrap: true)` accepts it as unreviewed;
      proceed.
    - review → ask for an explicit base, then
      `{{.SkillNamespace}}:lead-review` in release-gate mode over
-     `<base>..<candidate SHA>`.
+     `<base>..<candidate SHA>` (stamping clearing verdicts only, never
+     `claimed`).
    - neither → stop.
 4. Before relying on an existing `concern` in the proposed release, including
    one preceding a later clearing stamp, check its recorded dispositions and
    known findings and ask once about any unclear release disposition; commits
    with unresolved findings stay ineligible even past the ledger frontier.
-   With a usable frontier, review any remaining range from the frontier head to
-   the candidate SHA in release-gate mode (waiting for any in-flight immediate
-   sweep to finish first).
-   An empty range makes the frontier the
-   eligible cut; if review finds no later cut, the frontier stays an earlier
-   option.
+   With a usable frontier and `open_claims` empty, review any remaining range
+   from the frontier head to the candidate SHA in release-gate mode (stamping
+   clearing verdicts only, never `claimed`).
+   The folded frontier head is a standalone eligible cut **only when
+   `pending_fix_heads` is empty** (any listed repair commit `M` sits ahead of
+   the frontier, so the gate must clear through every `M` before cutting).
+   When the remaining range is empty and `pending_fix_heads` is empty, the
+   frontier is the eligible cut; if review finds no later cut, the frontier
+   stays an earlier option only when `pending_fix_heads` is empty (else
+   `none`).
 5. Pin the eligible cut SHA from the terminal review result; a full cut clears
    the candidate. A cut-point release's cut must advance the release target; an
    earlier eligible cut requires the configured cut-point flow. At a blocked

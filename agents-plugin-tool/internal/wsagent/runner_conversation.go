@@ -471,10 +471,13 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 			c.signalMail()
 		}
 	}
-	if (len(rec.Queued) > 0 || len(rec.Reports) > 0) && !foreign {
-		// Drained input an earlier daemon queued: nothing else would send
-		// it before the next message. A rejoin's replay end sends it
-		// instead (kick waits for it).
+	c.mu.Lock()
+	heldExec := c.heldExec
+	c.mu.Unlock()
+	if (len(rec.Queued) > 0 || len(rec.Reports) > 0 || heldExec > 0) && !foreign {
+		// Drained input or an exec completion notice an earlier daemon left
+		// in c.inbox: nothing else would send it or wake a held turn before
+		// the next message. A rejoin's replay end sends it instead (kick waits for it).
 		c.signalInbox()
 	}
 	return c
