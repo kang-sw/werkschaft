@@ -532,6 +532,7 @@
     });
     S.stageLease = stageLease;
     S.syncActivity = () => stageLease?.sync();
+    S.syncWindow = () => stageWindow?.sync();
     S.accountFrames = accountFrames;
     function accountFrames() {
       stageLease?.setResources({ raf: (S.frame ? 1 : 0) + (S.layoutScheduled ? 1 : 0) + (railSyncFrame ? 1 : 0), timers: (S.idleTimer ? 1 : 0) + S.knockTimers.size });
