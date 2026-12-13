@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -105,5 +107,105 @@ func TestDashboardArchiveRuntimeWaitArchiveReady(t *testing.T) {
 	})
 	if waitErr != nil {
 		t.Fatalf("WaitArchiveReady = %v", waitErr)
+	}
+}
+
+// doneProbeCtx is a never-canceled (until cleanup) context that reports each
+// ctx.Done() evaluation, and whether it came from inside the runner's
+// WaitStartupLoaded select. A waiter evaluates ctx.Done() only once it has
+// captured its gate channel and entered that gate's select, so the report is
+// the fixture boundary for which gate the waiter is parked on.
+type doneProbeCtx struct {
+	context.Context
+	done  chan struct{}
+	calls chan bool
+}
+
+func (c *doneProbeCtx) Done() <-chan struct{} {
+	pcs := make([]uintptr, 64)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	inRunner := false
+	for {
+		f, more := frames.Next()
+		if strings.HasSuffix(f.Function, "wsagent.(*Runner).WaitStartupLoaded") {
+			inRunner = true
+			break
+		}
+		if !more {
+			break
+		}
+	}
+	c.calls <- inRunner
+	return c.done
+}
+
+func (c *doneProbeCtx) Err() error {
+	select {
+	case <-c.done:
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+
+// With cron already ready and the runner not yet started, WaitArchiveReady is
+// parked on the runner's startupLoaded gate, and Start wakes that pre-Start
+// waiter: Start must close the channel the waiter captured rather than
+// install a fresh one.
+func TestDashboardArchiveRuntimeWaitArchiveReadyWaitsForRunnerStart(t *testing.T) {
+	runner := wsagent.NewRunner(wsagent.Options{Dir: t.TempDir()})
+	t.Cleanup(runner.Close)
+	host := newCronHost()
+	host.markReady()
+	rt := dashboardArchiveRuntime{Runner: runner, cron: host}
+
+	ctx := &doneProbeCtx{Context: context.Background(), done: make(chan struct{}), calls: make(chan bool, 8)}
+	result := make(chan error, 1)
+	go func() { result <- rt.WaitArchiveReady(ctx) }()
+	// Cleanup cancels a waiter a failed assertion left parked, then joins it.
+	t.Cleanup(func() {
+		close(ctx.done)
+		<-result
+	})
+
+	// The first ctx.Done() evaluation is the runner gate's select. Were the
+	// runner gate missing, it would be the (ready) cron gate's, which returns.
+	var inRunner bool
+	wstestutil.Wait(t, "waiter entered its first gate", func() (bool, string) {
+		select {
+		case inRunner = <-ctx.calls:
+			return true, "entered"
+		default:
+			return false, "no gate entered"
+		}
+	})
+	if !inRunner {
+		t.Fatal("WaitArchiveReady passed the runner startup gate before Start")
+	}
+	// Parked in that select, the waiter can return only after startupLoaded
+	// closes (Start) or ctx ends (cleanup only), so no result exists yet.
+	select {
+	case err := <-result:
+		t.Fatalf("WaitArchiveReady returned before runner Start: %v", err)
+	default:
+	}
+
+	runner.Start(nil)
+	var waitErr error
+	wstestutil.Wait(t, "pre-Start waiter woke on runner Start", func() (bool, string) {
+		select {
+		case waitErr = <-result:
+			result <- waitErr // keep it for the cleanup join
+			return true, "resolved"
+		default:
+			return false, "still parked"
+		}
+	})
+	if waitErr != nil {
+		t.Fatalf("WaitArchiveReady = %v", waitErr)
+	}
+	// After the runner gate it passed the (ready) cron gate.
+	if got := <-ctx.calls; got {
+		t.Fatal("second gate evaluation was the runner gate again, want cron")
 	}
 }
