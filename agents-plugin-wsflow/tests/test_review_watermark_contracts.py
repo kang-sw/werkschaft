@@ -84,9 +84,10 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
     def test_review_handler_block_ticket_none_fix_rule(self):
         ledger = section_text("review-handler", "## Ledger", "## Report")
         for phrase in (
-            "When `outcome: fix` and `Block ticket: none`, skip the `block` stamp",
+            "When `Block ticket: none` (or missing/empty), never return `status: ask-user`",
+            "skip the `block` stamp",
             "still run cleared-prefix bisection if applicable",
-            "return `status: done`, `outcome: fix`, and `findings`",
+            "return `status: done` (`outcome: fix`) or `status: blocked`",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, ledger)

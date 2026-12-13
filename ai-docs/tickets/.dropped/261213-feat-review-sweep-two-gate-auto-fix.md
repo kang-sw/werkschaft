@@ -85,3 +85,5 @@ Verification expectations:
 ## Resolution (2026-12-13)
 
 Owner (3808)=a / (3811)=a authorized simplifying the immediate review-sweep prompt and watermark bureaucracy directly instead of adding two-gate autonomous sweep-repair machinery.
+
+Compatibility (T0 transparent): this simplification adds no new config keys, MCP tool arguments, or on-disk/tracker schema fields; existing binaries and ledgers continue reading and writing unchanged.
