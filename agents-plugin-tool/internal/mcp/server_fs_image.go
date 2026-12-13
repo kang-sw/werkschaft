@@ -11,7 +11,6 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsbufio"
-	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
 // Anthropic limits an image to 5 MiB of base64 data. A multiple of three
@@ -41,13 +40,13 @@ func (s *Server) localImageCapBytes() int64 {
 	return maxBytes
 }
 
-func (s *Server) readFSImage(id json.RawMessage, path string, args map[string]any) (response, bool) {
+func (s *Server) readFSImage(id json.RawMessage, path string, args map[string]any, guard *fsCacheGuard) (response, bool) {
 	expected := localImageMIME(path)
 	if expected == "" {
 		return response{}, false
 	}
 	fail := func(err error) (response, bool) { return toolTextResponse(id, "", err), true }
-	protection := wsdashboard.NewFileCredentialProtection()
+	protection := newFSProtection(guard)
 	if err := protection.CheckPath(path); err != nil {
 		return fail(err)
 	}

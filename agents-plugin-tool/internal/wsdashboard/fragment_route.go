@@ -159,17 +159,36 @@ func (d *Daemon) framedPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 	theme := requestTheme(r)
 	timing.End("theme", started, "")
 	src := d.sessionPageSourceWithAssetsFor(snap, a, replyID, lang, theme, true, timing)
-	held := d.cache.acquire(src.key, timing)
-	pr := d.cache.renderFresh(held, src)
+	cold := d.pagesIn(lang)
+	cold.archiveCopy = r.URL.Query().Get("copy") == "archive"
+	cold = cold.coldReader(replyID)
+	uncached := cold.coldID == replyID
+	if uncached {
+		src = d.sessionSwitchReadSource(snap, a, replyID, lang, theme, timing, cold.archiveCopy)
+	}
+	var held *sharedPage
+	if !uncached {
+		held = d.cache.acquire(src.key, timing)
+	}
+	var pr pageRender
+	if uncached {
+		pr = src.render(nil)
+	} else {
+		pr = d.cache.renderFresh(held, src)
+	}
 	if pr.err != nil || !pr.ok || pr.view == nil {
-		d.cache.release(src.key, held)
+		if !uncached {
+			d.cache.release(src.key, held)
+		}
 		if pr.err != nil {
 			return sessionPageData{}, pr, http.StatusServiceUnavailable
 		}
 		return sessionPageData{}, pr, http.StatusNotFound
 	}
 	metaStart := timing.Start()
-	d.cache.holdFor(src.key, held, pageHandoffHold)
+	if !uncached {
+		d.cache.holdFor(src.key, held, pageHandoffHold)
+	}
 	view := *pr.view
 	view.Lang, view.LangPref, view.Theme = lang, pref, theme
 	// The shared render already set Git and rendered the regions, which
@@ -199,17 +218,36 @@ func (d *Daemon) switchPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 	theme := requestTheme(r)
 	timing.End("theme", started, "")
 	src := d.sessionSwitchReadSource(snap, a, replyID, lang, theme, timing)
-	held := d.cache.acquire(src.key, timing)
-	pr := d.cache.renderSwitch(held, src, !snap.Active())
+	cold := d.pagesIn(lang)
+	cold.archiveCopy = r.URL.Query().Get("copy") == "archive"
+	cold = cold.coldReader(replyID)
+	uncached := cold.coldID == replyID
+	if uncached {
+		src = d.sessionSwitchReadSource(snap, a, replyID, lang, theme, timing, cold.archiveCopy)
+	}
+	var held *sharedPage
+	if !uncached {
+		held = d.cache.acquire(src.key, timing)
+	}
+	var pr pageRender
+	if uncached {
+		pr = src.render(nil)
+	} else {
+		pr = d.cache.renderSwitch(held, src, !snap.Active())
+	}
 	if pr.err != nil || !pr.ok || pr.view == nil {
-		d.cache.release(src.key, held)
+		if !uncached {
+			d.cache.release(src.key, held)
+		}
 		if pr.err != nil {
 			return sessionPageData{}, pr, http.StatusServiceUnavailable
 		}
 		return sessionPageData{}, pr, http.StatusNotFound
 	}
 	metaStart := timing.Start()
-	d.cache.holdFor(src.key, held, pageHandoffHold)
+	if !uncached {
+		d.cache.holdFor(src.key, held, pageHandoffHold)
+	}
 	view := *pr.view
 	view.Lang, view.LangPref, view.Theme = lang, pref, theme
 	// The shared render already set Git and rendered the regions, which

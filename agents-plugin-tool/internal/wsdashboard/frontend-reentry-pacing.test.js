@@ -166,10 +166,11 @@ test('budgeted passes end in exactly the DOM of one unbounded pass, for every pl
   whole.ctx.auReconcileRows();
   const expected = dump(whole);
   assert.ok(rowCount(whole) > 120, 'the scene owes more rows than one visible pass builds: ' + rowCount(whole));
-  for (const kind of ['sys', 'standalone', 'turn-ref', 'attached']) {
-    const marker = { sys: 'au-sysrow', standalone: 'au-kind-other', 'turn-ref': 'au-turn-tool', attached: 'data-event-id=a1-0' }[kind];
+  for (const kind of ['sys', 'standalone', 'turn-event', 'attached']) {
+    const marker = { sys: 'au-sysrow', standalone: 'au-kind-other', 'turn-event': 'au-kind-thinking', attached: 'data-event-id=a1-0' }[kind];
     assert.ok(expected.includes(marker), 'scene covers ' + kind);
   }
+  assert.equal(expected.includes('au-turn-tool'), false, 'no duplicate inline turn-ref clones');
 
   const paced = harness();
   scene(paced, false);
@@ -213,7 +214,7 @@ test('a history reset between paced passes drops the stale rows and a refetch re
   assert.ok(rowCount(paced) > 0 && rowCount(paced) <= 120);
   paced.dom.doc.dispatchEvent({ type: 'ws-history-reset' });
   await tick();
-  const stale = paced.dom.convo.querySelectorAll('[data-au-row-key]').filter((el) => !el.getAttribute('data-au-row-key').startsWith('turn-ref:'));
+  const stale = paced.dom.convo.querySelectorAll('[data-au-row-key]');
   assert.equal(stale.length, 0, 'no event row of the old epoch survives the reset');
   paced.ctx.auEventsById = sceneEvents(false);
   paced.ctx.auReconcileRows();

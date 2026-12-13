@@ -18,7 +18,7 @@
       if (!scrollEl || !dotEl) return;
       if (cfg.canReveal && !cfg.canReveal()) return;
       var seq = ++revealSeq, epoch = mountEpoch;
-      (window.wsReadPhase || function (f) { f(); })(function () {
+      window.wsReadPhase(function () {
         if (seq !== revealSeq || epoch !== mountEpoch || !opt) return;
         if (cfg.canReveal && !cfg.canReveal()) return;
         if (!dotEl.isConnected || !scrollEl.contains(dotEl)) return;
@@ -34,7 +34,7 @@
           if (dotBox.top < listBox.top) next += dotBox.top - listBox.top;
           else if (dotBox.bottom > listBox.bottom) next += dotBox.bottom - listBox.bottom;
         }
-        if (next !== cur) (window.wsWritePhase || function (f) { f(); })(function () {
+        if (next !== cur) window.wsWritePhase(function () {
           if (seq !== revealSeq || epoch !== mountEpoch || !opt) return;
           if (horiz) scrollEl.scrollLeft = next; else scrollEl.scrollTop = next;
         });

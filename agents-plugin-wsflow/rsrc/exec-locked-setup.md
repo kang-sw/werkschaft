@@ -2,6 +2,8 @@
 
 `exec.locked` serializes heavy builds, tests, and contending jobs through a per-host lock pool. Every MCP `exec.locked` call runs in the `default` pool; the tool schema omits `lane`, and any legacy `lane` argument is accepted and ignored. Omit `profile` for local execution under the local host's `default` pool, or pass `profile` (a named SSH target in `exec.lock_profiles`) to sync files, run under the remote host's `default` pool, and optionally fetch artifacts.
 
+Configured profiles can be inspected via `ws/config.get` (`key: "exec.lock_profiles"`) or `ws/config.list`.
+
 ## Call Contract
 
 - **Payload and mode:** exactly one non-whitespace `cmd` (Bash on every OS) or `exe`; `args` requires `exe`. `mode: "hold"` reserves the remote slot while its payload runs locally. Scope holds to active work and release promptly; never hold a slot while idle. It requires `profile` and forbids `sync_dirs`, `sync_excludes`, `sync_mode`, `fetch_paths`, `fetch_dest`, and `job_breakaway`.

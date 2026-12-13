@@ -315,7 +315,7 @@ func AgentStatus(st State) string {
 	switch {
 	case st.Status == StatusClosed || st.Status == StatusHandedOff:
 		return AgentClosed
-	case st.Status == StatusRunning:
+	case st.Status == StatusRunning || st.Compacting:
 		return AgentRunning
 	case st.BackgroundTasks > 0:
 		return AgentBackground

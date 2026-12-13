@@ -13,7 +13,7 @@
   requestAnimationFrame(function () {
     if (!swapBoot) return;
     swapBoot = false; window.wsDashboardBooting = false;
-    if (typeof lpReads !== "undefined" && lpReads && typeof wsLayoutFlush === "function") wsLayoutFlush(true);
+    if (typeof wsLayoutFlush === "function") wsLayoutFlush(true);
   });
   // HTTP and stream failures must bring a stale local tab back to the gate.
   // Read only the auth error, on a clone: callers retain their response body.
@@ -532,7 +532,7 @@
   }
   function tabShown(t) { return paneShown(PANE[t]) || (t === "convo" && paneShown("files")); }
   // swapBoot: a swap boots the page (dashboard-session-swap.js); its geometry
-  // reads wait for the read phase (dashboard-layout-phase.js).
+  // reads wait for the read phase (wb/layout-phase.js).
   function revealPanes() {
     if (typeof bootingPanes !== "undefined" && bootingPanes) return;
     syncFilePreview();

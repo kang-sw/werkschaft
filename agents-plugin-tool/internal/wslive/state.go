@@ -588,6 +588,11 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 			return Result{}, fmt.Errorf("status is the session's only; omit agentId")
 		}
 		usage := normalizeUsage(ev)
+		// Output-rate telemetry carries no new usage sample. Retain the
+		// display here, never on the event consumed by threshold observers.
+		if usage == nil && ev.Context == nil && (ev.OutputTps != nil || ev.OutputRate != nil) {
+			usage = st.usage
+		}
 		res.Changed = !reflect.DeepEqual(usage, st.usage)
 		st.usage = usage
 		if st.turnStartedAt > 0 {
@@ -622,8 +627,22 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 		}
 		switch ev.Phase {
 		case CompactStart:
+			// The previous context is no longer authoritative. Keep billing
+			// and completed-call baselines across native compaction.
+			if st.usage != nil {
+				st.usage.Context = nil
+			}
+			st.turnStartTokens, st.hasTurnStartTokens = 0, false
+			st.turnAddedTokens = 0
 			st.compactStartedAt, st.compactTrigger = at, trigger
 		case CompactEnd, CompactFailed:
+			if ev.Phase == CompactEnd {
+				if st.usage != nil {
+					st.usage.Context = nil
+				}
+				st.turnStartTokens, st.hasTurnStartTokens = 0, false
+				st.turnAddedTokens = 0
+			}
 			if trigger == "" {
 				trigger = st.compactTrigger
 			}

@@ -152,7 +152,7 @@
   // boardStubWant asks for sec's body now; virtualHydrate calls it for a stub.
   // A body already waiting in the paced queue installs on the next microtask,
   // outside the virtualization pass that asked.
-  function boardStubWant(sec) {
+  function boardStubWant(sec, opts) {
     var k = sec && topicKey(sec), st = stubSession();
     if (k === null || k === undefined) return;
     if (!st.queued.has(k) && st.unavailable.get(k) === sec.getAttribute("data-th")) return;
@@ -161,7 +161,7 @@
       var gen = BoardViewport.generation();
       Promise.resolve().then(function () { if (stubCurrent(st, gen)) stubFlush(k); });
     }
-    else boardStubLoadAll();
+    else boardStubLoadAll(false, null, !!(opts && opts.manual));
   }
   // stubOrder prioritizes wanted stubs, then BoardViewport visible/mounted
   // membership, then outward distance from the viewport reading index (never
@@ -198,7 +198,7 @@
   // stops until the stream opens again (boardStubStreamOpen). A stub whose
   // body already waits in the paced queue is not fetched again.
   // Evicted bodies are demand-only; idle prefetch would churn the LRU forever.
-  function boardStubLoadAll(includeEvicted, tried) {
+  function boardStubLoadAll(includeEvicted, tried, manual) {
     var st = stubSession();
     if (st.load) return st.load;
     if (st.fails >= STUB_FAILS) {
@@ -208,6 +208,9 @@
     var names = [];
     boardStubs().forEach(function (s) {
       var k = topicKey(s);
+      if (!includeEvicted && !manual && !st.want.has(k) && window.wsResidencyLedger && !window.wsResidencyLedger.canAutoExpand("board")) {
+        boardResidencyPaused(s, true); return;
+      }
       if (k !== null && st.unavailable.get(k) !== s.getAttribute("data-th") && (!tried || !tried.has(k)) && (includeEvicted || !virtualEvictedMeta.has(k) || st.want.has(k)) && !st.queued.has(k) && names.indexOf(k) < 0) names.push(k);
     });
     names = stubOrder(names).slice(0, STUB_BATCH);
@@ -291,17 +294,20 @@
     st.unavailable.delete(t.name);
     var wanted = st.want.has(t.name);
     st.filled++;
+    var outside = !board || !board.contains(sec);
+    var willMount = outside || wanted || (anchorSized.bounded && virtualIsNearNode(sec));
+    var installOpts = { generation: BoardViewport.generation(), revision: t.hash, html: t.html, transitionNode: willMount ? node : null };
     if (!board || !board.contains(sec)) {
       if (!sec.hasAttribute("data-overview-live") && !virtualEvictedMeta.has(t.name)) { boardStubDocked(sec, node); st.want.delete(t.name); return true; }
       sec.removeAttribute("data-wb-stub");
-      virtualInstallStub(t.name, node);
+      virtualInstallStub(t.name, node, installOpts);
       vpInvVirtual(t.name);
       return sec;
     }
     sec.removeAttribute("data-wb-stub");
-    virtualInstallStub(t.name, node);
+    virtualInstallStub(t.name, node, installOpts);
     if (typeof wbUpdateInvalidateVirtual === "function") wbUpdateInvalidateVirtual(t.name);
-    return wanted || (anchorSized.bounded && virtualIsNearNode(sec)) ? sec : true;
+    return willMount ? sec : true;
   }
   // stubFillList fills list now and reconciles once when anything filled.
   function stubFillList(list) {
@@ -479,7 +485,7 @@
     if (st.wait && (!st.waitAttempt || (st.waitAttempt === attempt && !attempt.cancelled))) return st.wait;
     var triedBefore = tried ? tried.size : 0;
     stubLoading(true);
-    var pending = boardStubLoadAll(true, tried).then(function (n) {
+    var pending = boardStubLoadAll(true, tried, true).then(function (n) {
       if (!stubAttemptAlive(st, gen, attempt)) return 0;
       return stubFlushAsync(attempt).then(function (flushed) {
         if (!stubAttemptAlive(st, gen, attempt)) return 0;

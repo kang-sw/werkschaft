@@ -9,10 +9,9 @@ import (
 	"strings"
 )
 
-// ProseFieldBytes bounds machine- or companion-generated prose (model summaries,
-// worker residuals). It does not apply to a caller's own compaction summary,
-// which is carried forward whole: a UTF-8 byte cap penalizes non-ASCII text
-// (Korean is 3 bytes per character) and made valid summaries fail.
+// ProseFieldBytes bounds mechanically extracted transcript/evidence snippets.
+// It does not cap caller-authored or model-generated compaction summaries;
+// those preserve individual fields within their overall summary safety limit.
 const ProseFieldBytes = 2 << 10
 
 // MaxSummaryBytes bounds a model-generated summary reply (werk readCompactProse).

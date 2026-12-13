@@ -66,17 +66,21 @@ func (h *Hosted) sweepScripts() {
 			continue
 		}
 		id := strings.TrimSuffix(entry.Name(), ".sh")
+		var cleanup *scriptCleanup
 		h.mu.Lock()
 		j := h.jobs[id]
 		if j != nil {
-			j.scriptPath = h.scriptPath(id)
+			if !j.scriptCleaning {
+				j.scriptPath = h.scriptPath(id)
+			}
 			if j.row.Terminal() {
-				h.removeScriptLocked(j)
+				cleanup = h.claimScriptLocked(j)
 			}
 		}
 		h.mu.Unlock()
+		h.finishScriptCleanup(cleanup)
 		if j == nil {
-			_ = os.Remove(h.scriptPath(id))
+			_ = h.removeScript(h.scriptPath(id))
 		}
 	}
 }
@@ -104,17 +108,65 @@ func mergeLaunchEnv(base []string, env map[string]string, windows bool) []string
 	return out
 }
 
-// removeScriptLocked is called only once the payload is known to have ended
-// or its holder has confirmed termination. A failed unlink keeps ownership so
-// retirement can retry, and retention cannot discard the cleanup reference.
-// Ordinary jobs have no spill and perform no file operations here.
-func (h *Hosted) removeScriptLocked(j *hostedJob) {
-	if j.scriptPath == "" {
+// scriptCleanup owns one unlink. The job stays pinned until its result is
+// installed under h.mu, so failure always returns to a retained owner.
+type scriptCleanup struct {
+	job  *hostedJob
+	path string
+}
+
+// claimScriptLocked transfers ownership without performing file operations.
+func (h *Hosted) claimScriptLocked(j *hostedJob) *scriptCleanup {
+	if j == nil || j.scriptPath == "" || j.scriptCleaning {
+		return nil
+	}
+	c := &scriptCleanup{job: j, path: j.scriptPath}
+	j.scriptPath, j.scriptCleaning = "", true
+	return c
+}
+
+func (h *Hosted) removeScript(path string) error {
+	if h.scriptRemove != nil {
+		return h.scriptRemove(path)
+	}
+	return os.Remove(path)
+}
+
+// finishScriptCleanup must run after the caller's entire h.mu section.
+func (h *Hosted) finishScriptCleanup(c *scriptCleanup) {
+	if c == nil {
 		return
 	}
-	if err := os.Remove(j.scriptPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		h.logf("remove command script for job %s: %v; retaining cleanup ownership", j.row.ID, err)
-		return
+	err := h.removeScript(c.path)
+	failed := err != nil && !errors.Is(err, os.ErrNotExist)
+	h.mu.Lock()
+	c.job.scriptCleaning = false
+	retained := h.jobs[c.job.row.ID] == c.job
+	if failed && retained {
+		c.job.scriptPath = c.path
 	}
-	j.scriptPath = ""
+	h.mu.Unlock()
+	if failed {
+		// Retention excludes claimed jobs. A caller that explicitly removed a job
+		// nonetheless must not silently lose its cleanup reference.
+		h.logf("remove command script for job %s: %v; retained cleanup owner=%t, path=%s", c.job.row.ID, err, retained, c.path)
+	}
+}
+
+// retryScripts captures all claims in one memory-only section and unlinks
+// after unlocking, before a fresh retention pass can select the jobs.
+func (h *Hosted) retryScripts() {
+	h.mu.Lock()
+	var cleanups []*scriptCleanup
+	for _, j := range h.jobs {
+		if j.row.Terminal() {
+			if c := h.claimScriptLocked(j); c != nil {
+				cleanups = append(cleanups, c)
+			}
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range cleanups {
+		h.finishScriptCleanup(c)
+	}
 }

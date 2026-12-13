@@ -64,6 +64,7 @@ var queue = [], ro = null, frameID = 0, cancelled = {};
 var document = { body: new E("body"), getElementById: function (id) { return id === "bcol" ? board : null; }, querySelector: function () { return null; }, createElement: function (t) { return new E(t); } };
 var window = { requestAnimationFrame: function (f) { var id = ++frameID; queue.push({ id: id, f: f }); return id; }, innerHeight: 800, addEventListener: function () {}, removeEventListener: function () {}, ResizeObserver: function (cb) { ro = cb; this.observe = function () {}; this.disconnect = function () {}; } };
 var requestAnimationFrame = window.requestAnimationFrame, cancelAnimationFrame = function (id) { cancelled[id] = true; }, ResizeObserver = window.ResizeObserver;
+window.cancelAnimationFrame = cancelAnimationFrame;
 var railOverflow = "auto", railInset = "";
 function getComputedStyle(e) { return { overflowY: e === board ? railOverflow : "visible", paddingTop: "0", getPropertyValue: function (k) { return e === board && k === "--wb-rail-inset" ? railInset : ""; } }; }
 function frame() { var q = queue; queue = []; q.forEach(function (x) { if (!cancelled[x.id]) x.f(); }); }
@@ -92,7 +93,7 @@ func TestRailOffsetsSkipTheHost(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed; rail offset cases not executed")
 	}
-	script := railPrelude + string(data) + `
+	script := railPrelude + schedulerHarness(t) + string(data) + `
 frame();
 check("no host offset", hostWrites(), []);
 check("first head at the line", board.querySelector(".tophead").props["--wb-rail-top"], "0px");
@@ -155,7 +156,7 @@ func TestRailHostInsetAcrossScrollers(t *testing.T) {
 railOverflow = "` + overflow + `"; railInset = "34px";
 document.scrollingElement = board;
 board.scrollTop = 1250;
-` + string(data) + `
+` + schedulerHarness(t) + string(data) + `
 frame();
 check("head clears compact face",board.querySelector(".tophead").props["--wb-rail-top"],"34px");
 check("pill clears compact face and head",oqTop.props["--wb-rail-h"],"64px");
@@ -196,7 +197,7 @@ func TestRailRefreshRepublishesOffsets(t *testing.T) {
 	}
 	script := railPrelude + `
 board.scrollTop = 1250;
-` + string(data) + `
+` + schedulerHarness(t) + string(data) + `
 frame();
 var head = board.querySelectorAll("section.topic")[2].children[0];
 check("initial pill clearance is the head", oqTop.props["--wb-rail-h"], "30px");

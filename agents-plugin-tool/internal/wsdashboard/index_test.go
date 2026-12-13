@@ -515,10 +515,15 @@ func TestPollingBackstopPicksUpAWriteWithoutANudge(t *testing.T) {
 	waitFor(t, "first poll", func() bool { _, ok := d.Index().Session("alpha"); return ok })
 
 	src.set("alpha", SessionData{HasBoard: true, Fingerprint: "changed"})
+	// A missed writer nudge is recovered only when its directory stamp moved.
+	at := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(SessionDir(dir, "alpha"), at, at); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, "the poll to see the board", func() bool { s, _ := d.Index().Session("alpha"); return s.HasBoard })
 
 	register(t, dir, "bravo", project, time.Now())
-	waitFor(t, "the poll to see a new registration", func() bool { _, ok := d.Index().Session("bravo"); return ok })
+	waitFor(t, "writer discovery of a new registration", func() bool { _, ok := d.Index().Session("bravo"); return ok })
 }
 
 func TestNudgeRoute(t *testing.T) {

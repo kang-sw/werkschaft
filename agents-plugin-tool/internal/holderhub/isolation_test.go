@@ -116,7 +116,7 @@ func floodGated(t *testing.T, h *Hub, p *process, id string, lines int) string {
 func requireSharedConnection(t *testing.T, h *Hub, g *generation, client *core.Client) {
 	t.Helper()
 	h.mu.Lock()
-	current := g.client
+	current := g.clients[harnessRole]
 	h.mu.Unlock()
 	if current != client || client.Err() != nil {
 		t.Fatalf("shared Core connection replaced or closed: same=%v err=%v", current == client, client.Err())

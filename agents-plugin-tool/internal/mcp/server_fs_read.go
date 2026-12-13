@@ -8,12 +8,11 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsbufio"
-	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
 // fsRead returns the text lines of file path after skipping offset lines,
 // at most limit of them, each numbered from one.
-func fsRead(path string, offset, limit int) (string, error) {
+func fsRead(guard *fsCacheGuard, path string, offset, limit int) (string, error) {
 	if offset < 0 {
 		return "", errors.New("offset must not be negative")
 	}
@@ -23,7 +22,7 @@ func fsRead(path string, offset, limit int) (string, error) {
 	if limit > fsReadMaxLines {
 		limit = fsReadMaxLines
 	}
-	protection := wsdashboard.NewFileCredentialProtection()
+	protection := newFSProtection(guard)
 	if err := protection.CheckPath(path); err != nil {
 		return "", err
 	}

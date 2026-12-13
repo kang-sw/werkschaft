@@ -35,7 +35,7 @@ function buildFixtureHtml(opts = {}) {
 
   const sprite = readAsset(WSW, 'sprite.svg');
   const lucide = '';
-  const galleryJs = readAsset(WSD, 'gallery.js');
+  const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const pillJs = readAsset(WSW, 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');
@@ -150,7 +150,7 @@ window.wbToast = function () {};
 }
 
 function buildBootstrapScript() {
-  const galleryJs = readAsset(WSD, 'gallery.js');
+  const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const pillJs = readAsset(WSW, 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');

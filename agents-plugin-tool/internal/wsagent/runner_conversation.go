@@ -114,6 +114,15 @@ func (r *Runner) resident(replyID string) *conv {
 // conv is the open conversation replyID, rehydrating a parked child: for an
 // action that needs its loop.
 func (r *Runner) conv(replyID string) *conv {
+	if _, err := r.promoteUnknown(replyID); err != nil {
+		return nil
+	}
+	return r.convKnown(replyID)
+}
+
+// convKnown is for internal routing that may already hold a conversation lock.
+// It must never call the archive owner (which can call back into the runner).
+func (r *Runner) convKnown(replyID string) *conv {
 	r.mu.Lock()
 	c, parked := r.convs[replyID], r.parked[replyID]
 	r.mu.Unlock()
@@ -247,7 +256,7 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		durable := r.durableProcess(rec.Backend)
 		c.compactCutResume = durable && pc.Resume && rec.HeldTurn != nil && rec.DurableTurn == nil &&
 			(pc.Stage == compactStageQueued || pc.Stage == compactStageCompleted)
-		deadWorkerStage := !c.compactCutResume && !rec.Lead && (durable || (rec.HolderID == "" && (pc.Stage == compactStageQueued || pc.Stage == compactStageRunning || (pc.Stage == compactStageCompleted && rec.SessionID == ""))))
+		deadWorkerStage := !c.compactCutResume && !rec.Lead && (durable || (rec.HolderID == "" && (pc.Stage == compactStageQueued || pc.Stage == compactStageRunning)))
 		if (pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || deadWorkerStage {
 			// An older daemon (which preserves unknown Record fields as T0)
 			// ran at least one newer turn after rotation without consuming

@@ -5,6 +5,8 @@ const path = require('node:path');
 function readAssetSource(pkg, name) {
   const root = path.resolve(__dirname, '../..', pkg);
   const read = name => {
+    if (pkg === "wsdashboard" && name === "wb/layout-phase.js") return fs.readFileSync(path.join(root, "../wswhiteboard/assets/layout-phase.js"), "utf8").replace(/\r\n/g, "\n");
+    if (pkg === "wsdashboard" && name === "wb/residency-ledger.js") return fs.readFileSync(path.join(root, "../wswhiteboard/assets/residency-ledger.js"), "utf8").replace(/\r\n/g, "\n");
     // Match embeddedDashboardAsset's generated fragment and no-build fallback.
     if (pkg === 'wsdashboard' && name === 'lock-pool-classic.mjs') {
       try {

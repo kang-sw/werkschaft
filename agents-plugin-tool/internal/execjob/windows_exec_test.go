@@ -170,8 +170,9 @@ func TestWindowsScriptLifecycle(t *testing.T) {
 			case "endLocked":
 				fx.h.mu.Lock()
 				j.row.State = HostedExited
-				fx.h.endLocked(j)
+				cleanup := fx.h.endLocked(j)
 				fx.h.mu.Unlock()
+				fx.h.finishScriptCleanup(cleanup)
 			case "HolderGone":
 				session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: view.ID, Owner: "lead"})
 				code := 0

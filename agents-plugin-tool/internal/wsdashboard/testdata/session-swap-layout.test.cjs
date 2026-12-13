@@ -15,12 +15,13 @@ function fn(file, name) {
 function phases(ctx) {
   const frames = new Map(); let next = 0;
   ctx.window ||= ctx;
+  ctx.window.performance = { now: () => 0 }; // Ordering fixture; budget coverage uses its own fake clock.
   ctx.requestAnimationFrame = ctx.window.requestAnimationFrame = f => { frames.set(++next, f); return next; };
   ctx.cancelAnimationFrame = ctx.window.cancelAnimationFrame = id => frames.delete(id);
   ctx.setTimeout ||= () => 0;
   ctx.clearTimeout ||= () => {};
   vm.createContext(ctx);
-  vm.runInContext(asset('dashboard-layout-phase.js'), ctx);
+  vm.runInContext(asset('../../wswhiteboard/assets/layout-phase.js'), ctx);
   return { tick() { const due = [...frames.values()]; frames.clear(); due.forEach(f => f()); }, frames };
 }
 function world(extra = {}) {
@@ -170,7 +171,7 @@ test('a boot pin measures before writing once, dedupes queuePin, and leaves FOLL
 test('session reset queues no old conversation measurement; the new boot owns its snapshot', () => {
   const { h, log } = scrollWorld(), c = h.context;
   h.cs.reset();
-  assert.equal(c.lpReads.length, 0, 'reset must not measure discarded session DOM');
+  c.wsLayoutFlush(); // A discarded session must leave no measurement effects.
   assert.deepEqual(log, []);
   h.stream(120);
   h.cs.pinPhased();
@@ -640,7 +641,7 @@ test('initial module failure releases boot flags and flushes pending work on its
   const setup = source.slice(source.indexOf('  var doc ='), source.indexOf('  // HTTP and stream failures'));
   assert.throws(() => vm.runInContext(setup + '; throw new Error("later module");', c), /later module/);
   assert.equal(c.swapBoot, true);
-  let flushed = 0; c.lpReads = []; c.wsLayoutFlush = () => flushed++;
+  let flushed = 0; c.wsLayoutFlush = () => flushed++;
   frames.shift()();
   assert.equal(c.swapBoot, false); assert.equal(c.wsDashboardBooting, false); assert.equal(flushed, 1);
 });
@@ -660,11 +661,14 @@ function toolbarWorld() {
 
 test('post-boot audit and observer toolbar invalidations share reads and reuse the settled cache', () => {
   const w = toolbarWorld(), c = w.ctx;
+  let queued = 0;
+  const readPhase = c.window.wsReadPhase;
+  c.window.wsReadPhase = (...args) => { queued++; return readPhase(...args); };
   w.write('audit-mount');
   const before = w.log.length;
   c.fitToolbar(true); c.fitToolbar(false); c.fitToolbar(true);
   assert.equal(w.log.length, before, 'invalidations neither measure nor prepare modes inline');
-  assert.equal(c.lpReads.length, 1, 'audit and observer calls coalesce');
+  assert.equal(queued, 1, 'three invalidations queue only one toolbar read');
   c.wsReadPhase(() => w.read('peer')); c.wsWritePhase(() => w.write('peer'));
   c.wsLayoutFlush();
   assert.equal(w.flushes, 1);
@@ -676,10 +680,10 @@ test('post-boot audit and observer toolbar invalidations share reads and reuse t
   c.fitToolbar(false); c.fitToolbar(false); c.wsLayoutFlush();
   assert.equal(w.log.filter(x => x === 'w:toolbar:data-toolbar-fit').length, modes, 'own resize uses cache without resetting widest mode');
   assert.equal(c.toolbarFit.probing, false);
-  assert.equal(c.lpReads.length + c.lpWrites.length, 0, 'unchanged notifications settle without a probe loop');
+  assert.equal(w.scheduler.frames.size, 0, 'unchanged notifications settle without a probe loop');
 });
 
-test('post-boot toolbar callbacks cannot cross teardown and standalone fitting stays synchronous', () => {
+test('post-boot toolbar callbacks cannot cross teardown and standalone fitting uses the scheduler', () => {
   const w = toolbarWorld(), c = w.ctx;
   c.fitToolbar(true);
   c.opt = null; c.toolbarFitSeq++; // cards-mount off() invalidates retained outer callbacks.
@@ -688,9 +692,11 @@ test('post-boot toolbar callbacks cannot cross teardown and standalone fitting s
   c.opt = {}; c.toolbarFit = { probing: false }; c.fitToolbar(true);
   for (let i = 0; i < 6; i++) w.scheduler.tick();
   assert.equal(c.toolbarFit.probing, false, 'a fresh mount can fit');
-  c.wsReadPhase = c.wsWritePhase = null;
+
   const before = w.log.length;
   c.fitToolbar(true);
+  assert.equal(w.log.length, before, 'standalone invalidations also wait for the scheduler');
+  for (let i = 0; i < 6; i++) w.scheduler.tick();
   assert.ok(w.log.slice(before).includes('r:toolbar:rect'));
   assert.equal(c.toolbar.getAttribute('data-toolbar-fit'), 'compact');
 });

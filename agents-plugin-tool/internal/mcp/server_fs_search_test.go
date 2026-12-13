@@ -395,7 +395,7 @@ func TestFSGrepPathGlobs(t *testing.T) {
 				}
 			}
 			// Count actual traversal entries: recursive exclusions must avoid reading children.
-			protection := wsdashboard.NewProviderCredentialProtection()
+			protection := &fsProtection{cred: wsdashboard.NewProviderCredentialProtection()}
 			walk := &fsWalkOptions{pruneDir: matcher.pruneDir, protection: protection}
 			err = fsWalk(fx.root, protection, func(_ string, _ fs.DirEntry) error { return nil }, func() {}, walk)
 			if err != nil {
@@ -433,7 +433,7 @@ func TestFSGlobDepthPruning(t *testing.T) {
 	}
 	// Scoped ignore files below the bound must never be loaded.
 	mustWrite(t, root, "a/x/deep/.gitignore", "*.tmp\n")
-	guard := wsdashboard.NewFileCredentialProtection()
+	guard := newFSProtection(nil)
 	for _, tc := range []struct {
 		pattern string
 		entries int
@@ -460,7 +460,7 @@ func TestFSGlobDepthPruning(t *testing.T) {
 			}
 			t.Logf("pattern %q scanned entries: before=%d after=%d", tc.pattern, before, after)
 			setCap(t, &fsGrepScanEntries, 10)
-			text, err := fsGlob(root, tc.pattern, true, 0, 200, true)
+			text, err := fsGlob(nil, root, tc.pattern, true, 0, 200, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -472,7 +472,7 @@ func TestFSGlobDepthPruning(t *testing.T) {
 			if result.Truncated || !reflect.DeepEqual(paths, tc.paths) {
 				t.Fatalf("result: %s", text)
 			}
-			text, err = fsGlob(root, "**", true, 0, 200, true)
+			text, err = fsGlob(nil, root, "**", true, 0, 200, true)
 			if err != nil || !decodeGlob(t, text).Truncated {
 				t.Fatalf("recursive cap: %v %s", err, text)
 			}

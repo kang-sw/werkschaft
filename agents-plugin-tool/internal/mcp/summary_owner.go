@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -8,9 +9,18 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
+var errLiveAdmissionRetired = errors.New("live attachment admission retired")
+
 func (s *Server) terminalRowOwned(dir, replyID string) bool {
 	row, err := wsdashboard.ReadRegistration(dir, replyID)
 	return err == nil && !row.Hosted && !row.Agent && row.EndedAt == "" && row.HarnessPID == s.harnessPID() && row.MCPOwnerPID == s.ownerPID
+}
+
+// EndedAt retires registration renewal, not the already admitted generation.
+// Disk writers check the RAM admission horizon after acquiring ownership.
+func (s *Server) terminalRowGenerationOwned(dir, replyID string) bool {
+	row, err := wsdashboard.ReadRegistration(dir, replyID)
+	return err == nil && !row.Hosted && !row.Agent && row.HarnessPID == s.harnessPID() && row.MCPOwnerPID == s.ownerPID
 }
 
 func (s *Server) summaryCapable(ls *liveSession) bool {
@@ -22,6 +32,14 @@ func (s *Server) summaryCapable(ls *liveSession) bool {
 // lockSummaryOwner fences both the actual daemon slot generation and the
 // terminal/hosted registration handoff, under the same lock takeover uses.
 func (s *Server) lockSummaryOwner(ls *liveSession) (func(), error) {
+	if !ls.canWriteAdmission() {
+		return nil, errLiveAdmissionRetired
+	}
+	return s.lockLiveOwner(ls)
+}
+
+// lockLiveOwner acquires ownership only; ring callers may use a synthetic session.
+func (s *Server) lockLiveOwner(ls *liveSession) (func(), error) {
 	owner, ok := ls.slot.(wsdashboard.LiveSlotOwner)
 	if !ok {
 		return nil, fmt.Errorf("reasoning summary receiver has no daemon ownership")
@@ -31,7 +49,7 @@ func (s *Server) lockSummaryOwner(ls *liveSession) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if !s.terminalRowOwned(dir, ls.replyID) {
+	if !s.terminalRowGenerationOwned(dir, ls.replyID) {
 		unlock()
 		return nil, fmt.Errorf("reasoning summary terminal ownership changed")
 	}
@@ -44,29 +62,42 @@ func (s *Server) lockSummaryOwner(ls *liveSession) (func(), error) {
 }
 
 func (s *Server) publishSummaryOwned(ls *liveSession, snap wslive.Snapshot) {
+	if !ls.canWriteAdmission() {
+		return
+	}
 	dir := filepath.Dir(filepath.Dir(ls.dir))
 	unlock, err := wsdashboard.LockRegistration(dir, ls.replyID)
 	if err != nil {
 		return
 	}
-	if !s.terminalRowOwned(dir, ls.replyID) {
+	if !s.terminalRowGenerationOwned(dir, ls.replyID) {
 		unlock()
 		ls.stop()
 		return
 	}
 	// Publish checks its actual slot generation itself; keep the registration
 	// lock through that check, without recursively taking the slot mutex.
-	ls.slot.Publish(snap)
+	if ls.canWriteAdmission() {
+		ls.slot.Publish(snap)
+	}
 	unlock()
 }
 
 func (ls *liveSession) withSlotOwner(write func() error) error {
+	// The preflight keeps fenced autonomous recovery free of row reads.
+	// Recheck after ownership, immediately before the effect.
+	if !ls.canWriteAdmission() {
+		return errLiveAdmissionRetired
+	}
 	if ls.owner != nil {
 		release, err := ls.owner()
 		if err != nil {
 			return err
 		}
 		defer release()
+		if !ls.canWriteAdmission() {
+			return errLiveAdmissionRetired
+		}
 		return write()
 	}
 	if owner, ok := ls.slot.(wsdashboard.LiveSlotOwner); ok {
@@ -75,6 +106,9 @@ func (ls *liveSession) withSlotOwner(write func() error) error {
 			return fmt.Errorf("live connection generation retired")
 		}
 		defer release()
+	}
+	if !ls.canWriteAdmission() {
+		return errLiveAdmissionRetired
 	}
 	return write()
 }
@@ -86,12 +120,27 @@ func (ls *liveSession) summaryStore() *wslive.SummaryCommits {
 // retrySummaryCommits is receiver-owned recovery: callbacks run at the existing
 // heartbeat cadence and never replay an intake batch. Accepted pending candidates
 // survive connection/slot changes because the store is session-scoped RAM.
+func (ls *liveSession) recoverSummaryCommits() (int, error) {
+	var n int
+	err := ls.withSlotOwner(func() error {
+		var err error
+		n, err = ls.summaryStore().Retry(wslive.RingDir(ls.dir))
+		return err
+	})
+	return n, err
+}
+
 func (ls *liveSession) retrySummaryCommits() {
-	if ls.slot == nil {
+	if ls.slot == nil || !ls.summaryStore().Pending() {
 		return
 	}
-	n, err := ls.summaryStore().Try(wslive.RingDir(ls.dir))
-	if err != nil {
+	var n int
+	err := ls.withSlotOwner(func() error {
+		var err error
+		n, err = ls.summaryStore().Try(wslive.RingDir(ls.dir))
+		return err
+	})
+	if err != nil && !errors.Is(err, errLiveAdmissionRetired) {
 		ls.debug("dashboard.summary_write_error", map[string]any{"error": err.Error()})
 	}
 	if n > 0 {

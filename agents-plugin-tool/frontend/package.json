@@ -8,7 +8,8 @@
     "test": "node --test \"src/**/*.test.ts\"",
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
-    "verify": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && node --test \"src/**/*.test.ts\""
+    "contract": "cd .. && go test -count=1 -run TestFrontendSourceContract ./internal/frontendcontract",
+    "verify": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && node --test \"src/**/*.test.ts\" && npm run contract"
   },
   "devDependencies": {
     "@noble/ciphers": "2.4.0",

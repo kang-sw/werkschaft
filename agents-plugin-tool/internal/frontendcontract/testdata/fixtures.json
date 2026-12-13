@@ -1,0 +1,166 @@
+[
+  {
+    "Name": "raf alias",
+    "Source": "const r = window.requestAnimationFrame; r(f);",
+    "Rule": "raf"
+  },
+  {
+    "Name": "raf destructuring",
+    "Source": "const { requestAnimationFrame: r } = window; r(f);",
+    "Rule": "raf"
+  },
+  {
+    "Name": "raf computed",
+    "Source": "window[\"requestAnimationFrame\"](f);",
+    "Rule": "raf"
+  },
+  {
+    "Name": "typeof",
+    "Source": "if (typeof requestAnimationFrame !== \"undefined\") cancelAnimationFrame(id);"
+  },
+  {
+    "Name": "scroll helper",
+    "Source": "function addListen(el, type, cb, opts) { el.addEventListener(type, cb, opts); } addListen(doc, \"scroll\", h, {capture:true});",
+    "Rule": "scroll-listener"
+  },
+  {
+    "Name": "scroll capture 0",
+    "Source": "el.addEventListener(\"scroll\", () => {}, true);",
+    "Rule": "scroll-listener"
+  },
+  {
+    "Name": "scroll capture 1",
+    "Source": "el.addEventListener(\"scroll\", () => {}, {capture:true});",
+    "Rule": "scroll-listener"
+  },
+  {
+    "Name": "scroll capture 2",
+    "Source": "el.addEventListener(\"scroll\", () => {}, {passive:true,capture:true});",
+    "Rule": "scroll-listener"
+  },
+  {
+    "Name": "scroll alias",
+    "Source": "const listen=el.addEventListener.bind(el); listen(\"scroll\", h);",
+    "Rule": "scroll-listener"
+  },
+  {
+    "Name": "scroll call",
+    "Source": "el.addEventListener.call(el,\"scr\"+\"oll\",h);",
+    "Rule": "scroll-listener"
+  },
+  {
+    "Name": "onscroll",
+    "Source": "el.onscroll = () => el.scrollTop;",
+    "Rule": "scroll-listener-read"
+  },
+  {
+    "Name": "handler identifier",
+    "Source": "function h(){ return el.getBoundingClientRect(); } el.addEventListener(\"scroll\",h);",
+    "Rule": "scroll-listener-read"
+  },
+  {
+    "Name": "sync iterator",
+    "Source": "el.addEventListener(\"scroll\", () => xs.forEach(() => el.clientHeight));",
+    "Rule": "scroll-listener-read"
+  },
+  {
+    "Name": "read helper",
+    "Source": "function mutate(){el.setAttribute(\"x\",\"y\");} wsReadPhase(mutate);",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "transitive",
+    "Source": "function a(){b();} function b(){c();} function c(){el.remove();} wsReadPhase(a);",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "mutation 0",
+    "Source": "wsReadPhase(() => {el.style.top=\"1px\";});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "mutation 1",
+    "Source": "wsReadPhase(() => {el.style.setProperty(\"top\",\"1px\");});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "mutation 2",
+    "Source": "wsReadPhase(() => {el.setAttribute(\"x\",\"y\");});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "mutation 3",
+    "Source": "wsReadPhase(() => {el.dataset.x=\"a\";});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "mutation 4",
+    "Source": "wsReadPhase(() => {el.classList.add(\"x\");});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "mutation 5",
+    "Source": "wsReadPhase(() => {delete el.dataset.x;});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "ts",
+    "File": "fixture.ts",
+    "Source": "const measure: () => void = () => { el.style.top = \"1px\"; }; scheduler.readPhase(measure);",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "sibling resolved",
+    "Source": "wsReadPhase(helper);",
+    "Parts": [
+      "function helper(){el.style.top=\"1px\";}"
+    ],
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "sibling safe",
+    "Source": "wsReadPhase(helper);",
+    "Parts": [
+      "function helper(){return el.clientHeight;}"
+    ]
+  },
+  {
+    "Name": "unresolved",
+    "Source": "wsReadPhase(() => missing());",
+    "Rule": "read-phase-unresolved"
+  },
+  {
+    "Name": "record schedule",
+    "Source": "function h(e){ target=e.target; wsReadPhase(()=> {height=target.clientHeight;});} el.addEventListener(\"resize\",h);"
+  },
+  {
+    "Name": "queued write",
+    "Source": "wsReadPhase(()=>{const h=el.clientHeight; wsWritePhase(()=>{el.style.height=h+\"px\";});});"
+  },
+  {
+    "Name": "bound scroll type",
+    "Source": "const listen=el.addEventListener.bind(el,'scroll'); listen(h);",
+    "Rule": "scroll-listener"
+  },
+  {
+    "Name": "computed destructuring",
+    "Source": "const {['request'+'AnimationFrame']:raf}=window; raf(h);",
+    "Rule": "raf"
+  },
+  {
+    "Name": "scroll geometry destructuring",
+    "Source": "el.addEventListener('scroll',()=>{const {scrollTop:top}=el;});",
+    "Rule": "scroll-listener-read"
+  },
+  {
+    "Name": "imported unknown",
+    "File": "fixture.ts",
+    "Source": "import { mutate } from 'unknown'; wsReadPhase(()=>mutate());",
+    "Rule": "read-phase-unresolved"
+  },
+  {
+    "Name": "aliased read phase",
+    "Source": "function wsReadPhase(fn){} const read=wsReadPhase; read(()=>{el.style.top='1px';});",
+    "Rule": "read-phase-write"
+  }
+]

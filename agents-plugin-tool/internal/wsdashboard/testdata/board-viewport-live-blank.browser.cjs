@@ -90,7 +90,7 @@ function bootstrap() {
     var resets = []; function onSessionReset(f) { resets.push(f); }
     window.WsCards = { toolbar: function () { return doc.querySelector('.board-toolbar'); } };
     ${boardJs}
-    ${read(WSD, 'dashboard-layout-phase.js')}
+    ${read(WSD, '../../wswhiteboard/assets/layout-phase.js')}
     ${read(WSW, 'stream-view.js')}
     var kit = viewKit(window);
     window.wbForm = function () {};

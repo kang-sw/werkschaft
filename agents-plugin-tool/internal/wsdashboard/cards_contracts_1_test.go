@@ -149,7 +149,7 @@ function boot(store, served, o) {
   }
   page.split = o.split ? dbody.appendChild(new El("main", page.doc)) : null;
   var win = page.win = { listeners: {}, getSelection: function () { return null; }, addEventListener: function (type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }, innerWidth: 2000, innerHeight: 800 };
-  new Function("document", "window", "wsT", "getComputedStyle", "requestAnimationFrame", "module", GALLERY + "\n;\n" + CARDS)(page.doc, win, wsT, function () { return { overflowY: "visible", gridTemplateColumns: page.gridCols }; }, function () {}, undefined);
+  new Function("document", "window", "wsT", "getComputedStyle", "requestAnimationFrame", "module", require("./testdata/scheduler-source.cjs")() + String.fromCharCode(10) + GALLERY + String.fromCharCode(10) + CARDS + String.fromCharCode(10) + ";window.wsLayoutFlush = wsLayoutFlush;")(page.doc, win, wsT, function () { return { overflowY: "visible", gridTemplateColumns: page.gridCols }; }, function () {}, undefined);
   page.W = win.WsCards;
   page.G = win.WsGallery;
   page.W.register("k", { open: function (c) { c.title({ name: c.data.name }); c.el.card = c.data.name; } });
@@ -167,6 +167,7 @@ function boot(store, served, o) {
     adopted: function (n) { page.adopted.push(n.getAttribute("data-topic")); }
   };
   page.W.mount(page.board, page.mountOptions);
+  win.wsLayoutFlush();
   // The gallery's element is the wide view's column, its width handle on it.
   page.col = page.W.gallery();
   return page;

@@ -348,6 +348,16 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			out = CompactResult{"queued", "compaction already pending" + dest.compactQueuedGuidance(dest == own)}
 			return
 		}
+		if dest == own {
+			if why := dest.compactionBudgetError(); why != "" {
+				out = CompactResult{"error", why}
+				return
+			}
+		} else {
+			// An explicit parent recovery starts a new external budget.
+			dest.compactTurnRotations = 0
+			dest.resetHardOverflow()
+		}
 		internal := dest.compactInternalTurn
 		crossing := dest.aboveCompactHard()
 		triggerPath := "manual"
@@ -395,7 +405,7 @@ func (r *Runner) compactDescendant(own, child Record) bool {
 		if child.Parent.ReplyID == own.ReplyID {
 			return true
 		}
-		parent := r.conv(child.Parent.ReplyID)
+		parent := r.convKnown(child.Parent.ReplyID)
 		if parent == nil {
 			return false
 		}
@@ -855,7 +865,10 @@ func (c *conv) checkUsageDropCompaction(ev wslive.Event) {
 	}
 	trigger := wslive.TriggerAuto
 	if c.compacting {
-		trigger = wslive.TriggerManual
+		trigger = c.compactOrigin
+		if trigger == "" {
+			trigger = wslive.TriggerManual
+		}
 	} else {
 		c.compacting = true
 	}
@@ -1214,6 +1227,9 @@ postCompact:
 		}
 		note := c.compactionContinuationNote()
 		text := strings.TrimSpace(note) + "\n\nContinue the work that was pending."
+		if !c.rec.Lead {
+			text += "\n\n" + wscompact.WorkerConvergenceDirective(c.compactTurnRotations, compactTurnRotationCap)
+		}
 		if c.rec.Lead {
 			text = c.appendAmbient(text, c.rec.WhiteboardOnly)
 		}
@@ -1271,14 +1287,11 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 	if c.compactHardIssued && !deferredFallback {
 		return
 	}
-	if c.compactTurnRotations >= compactTurnRotationCap {
+	if why := c.compactionBudgetError(); why != "" {
 		c.compactHardHandled = true
-		if c.rec.Lead {
-			c.setStatus(func() {
-				c.lastErr = fmt.Sprintf("auto-compaction paused after %d automatic compactions in one turn; run /compact or split the task", compactTurnRotationCap)
-			})
-			c.changed(false)
-		}
+		c.compactContinueAtIdle, c.compactResume, c.compactResumeInternal = false, false, false
+		c.setStatus(func() { c.lastErr = why })
+		c.changed(false)
 		return
 	}
 	c.compactHardIssued, c.compactAdvised, c.compactM1Issued, c.compactM2Issued = true, true, true, true
@@ -1329,10 +1342,22 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 // usage at or above hard, so a compaction that frees nothing cannot loop.
 const compactNoShrinkCap = 2
 
-// compactTurnRotationCap bounds consecutive automatic compactions within one
+// compactTurnRotationCap bounds consecutive model and automatic compactions within one
 // logical turn even when each compaction shrinks context, preventing a task
 // that repeatedly re-inflates to hard from looping indefinitely.
 const compactTurnRotationCap = 3
+
+// compactionBudgetError admits every self/model request against the same budget.
+// Only external input or explicit parent recovery starts another budget.
+func (c *conv) compactionBudgetError() string {
+	if c.compactTurnRotations < compactTurnRotationCap {
+		return ""
+	}
+	if !c.rec.Lead {
+		return fmt.Sprintf("compaction rotation cap reached (%d consecutive compactions); stop exploring and immediately report retained findings and gaps to your parent", compactTurnRotationCap)
+	}
+	return fmt.Sprintf("auto-compaction paused after %d consecutive compactions; request external recovery or split the task", compactTurnRotationCap)
+}
 
 // resetHardOverflow clears every hard-cap latch and Stage 2 counter: usage
 // fell below hard, or a fresh session replaced the overflowed one. It never
@@ -1455,6 +1480,9 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			base = wscompact.ProseOnlyDraft(priorSummary)
 		}
 		summary = req.lead.Overlay(base).Summary()
+		if !rec.Lead {
+			priorProseSummary = summary
+		}
 	case !hasDelta:
 		if priorSummary != nil {
 			summary = priorSummary.Clone()
@@ -1470,7 +1498,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		summary = emptyWorkerSummary()
 	}
 	in = externalRotationInput{
-		rec: rec, rp: rp, dialog: dialogRes,
+		rec: rec, rp: rp, dialog: dialogRes, postCutDialog: postCutDialog,
 		failedTools: in.failedTools, summaryTranscript: in.summaryTranscript,
 		priorSummary: priorProseSummary, hasDelta: hasDelta,
 		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
@@ -1509,22 +1537,23 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		}
 	}
 	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
-		Lead:              rec.Lead,
-		Ticket:            ticket,
-		Playbook:          dialogRes.Playbook,
-		InitialPrompt:     initialPrompt,
-		LatestInstruction: latestInstruction,
-		State:             in.state,
-		OmitChildren:      rec.Lead && c.r.opts.RestoreBundle != nil,
-		Prose:             prose,
-		Rereads:           rereads,
-		Dialog:            dialogRes.Dialog,
-		FailedTools:       rotationFailedTools(req, in),
-		Secrets:           []string{rec.WSKey},
+		Lead:                rec.Lead,
+		WorkerRotation:      c.compactTurnRotations + 1,
+		WorkerRotationLimit: compactTurnRotationCap,
+		Ticket:              ticket,
+		Playbook:            dialogRes.Playbook,
+		InitialPrompt:       initialPrompt,
+		LatestInstruction:   latestInstruction,
+		State:               in.state,
+		OmitChildren:        rec.Lead && c.r.opts.RestoreBundle != nil,
+		Prose:               prose,
+		Rereads:             rereads,
+		Dialog:              dialogRes.Dialog,
+		FailedTools:         rotationFailedTools(req, in),
+		Secrets:             []string{rec.WSKey},
 	})
 
 	preTokens := int64(math.Round(c.compactTokens))
-	wasHard := c.compactHardAtStart || c.aboveCompactHard() || c.compactHardSteered || req.crossing
 	at := time.Now()
 	if c.r.opts.Now != nil {
 		at = c.r.opts.Now()
@@ -1659,6 +1688,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			c.compactNote = checkpoint
 		}
 		pending := pendingCompactionFromState(c.compactNote, c.compactResume, c.compactResumeInternal, trigger)
+		pending.Stage = compactStageCompleted
 		if switchState != nil {
 			// Commit the switched record before emitting CompactEnd so a WAL/disk
 			// persistence failure rolls back and emits CompactFailed instead of
@@ -1691,16 +1721,12 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		if req.target == nil && c.wsManagedCompaction() {
 			c.compactFloorCheck = compactionFloorAwaitDelivery
 		}
-		if wasHard && req.target == nil {
+		if req.target == nil {
 			c.compactPostRotationCheck = true
 			c.compactPostRotationNoShrink = prevPostRotationNoShrink + 1
 		}
 		if req.target == nil {
-			if trigger == wslive.TriggerAuto {
-				c.compactTurnRotations++
-			} else {
-				c.compactTurnRotations = 0
-			}
+			c.compactTurnRotations++
 		}
 		c.accountSlotBoundaryPending = false
 		c.slot2aVerifyPending = false
@@ -2261,20 +2287,15 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		// A compaction that began at or above hard counts as no-shrink until a
 		// later sample drops below hard (disarmCompactionLatches resets it).
 		// Only a bounded run of them disarms overflow protection.
-		if c.compactHardAtStart || c.aboveCompactHard() {
-			c.compactNoShrink++
-			c.compactHardHandled = c.compactNoShrink >= compactNoShrinkCap
-		}
+		c.compactNoShrink++
+		c.compactHardHandled = c.compactNoShrink >= compactNoShrinkCap
 		if !c.compactRotated && !reconcile {
-			if origin == wslive.TriggerAuto {
-				c.compactTurnRotations++
-			} else if origin == wslive.TriggerManual {
-				c.compactTurnRotations = 0
-			}
+			c.compactTurnRotations++
 		}
 		c.compactHardAtStart = false
 		// A stats answer queued before compaction may still carry old tokens.
 		// Only the next model turn can produce a fresh post-compaction sample.
+		c.compactTokens = 0
 		c.compactAwaitTurn = true
 		c.compactPrevTokens = 0
 		c.compactAdvised, c.compactM1Issued, c.compactM2Issued, c.compactHardIssued, c.compactUsageFresh = false, false, false, false, false

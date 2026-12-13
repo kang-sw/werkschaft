@@ -9,8 +9,11 @@ import (
 
 // sessionSwitchReadSource mirrors sse.go sessionPageSourceModeFor's render body
 // with fresh=true and boardJSON=false. Keep its fresh-render fallback in sync.
-func (d *Daemon) sessionSwitchReadSource(captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, lang, theme string, timing *ServerTiming) pageSource {
+func (d *Daemon) sessionSwitchReadSource(captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, lang, theme string, timing *ServerTiming, archiveCopy ...bool) pageSource {
 	pages := d.pagesIn(lang)
+	if len(archiveCopy) > 0 {
+		pages.archiveCopy = archiveCopy[0]
+	}
 	pages.freshSnapshots = true
 	pages.boardJSON = false
 	pages.timing = timing
@@ -60,7 +63,7 @@ func (d *Daemon) sessionSwitchReadSource(captured *wsdevassets.Snapshot, assets 
 			var regions regionSet
 			var board *boardTopics
 			if err == nil {
-				regions, board, err = renderSessionRegionsWithAssets(a, view, d.entries, timing)
+				regions, board, err = renderSessionRegionsWithAssets(a, view, pages.entryCacheFor(replyID, d.entries), timing)
 			}
 			if err != nil {
 				recordLiveBuildError(snap, err)

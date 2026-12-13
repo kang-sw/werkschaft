@@ -941,7 +941,7 @@ func TestTrackerRowPartsOpenTheirPickers(t *testing.T) {
 		trackerFn(t, `function itemDueState\(it\)`, false) + trackerFn(t, `function dueHtml\(it, st, ed\)`, false) + trackerFn(t, `function labelEdHtml\(it\)`, false) + trackerFn(t, `function dayNum\(d\)`, true) +
 		trackerFn(t, `function today\(\)`, true) + trackerFn(t, `function titleEdHtml\(it\)`, false) + irow + trackerFn(t, `function rowClick\(row, t\)`, false) + trackerFn(t, `function labelStepRedraw\(\)`, false) +
 		trackerFn(t, `function openerMoved\(\)`, false)
-	if !strings.Contains(trackerBlock(t, `document\.addEventListener\('scroll', function \(e\) \{`, `\n    \}, true\);`), "&& openerMoved()) closeMenu(false);") {
+	if !strings.Contains(trackerFn(t, `function trackerScrollRead\(\)`, false), "&& openerMoved();") {
 		t.Error("a scroll closes the item menu whether or not its opener moved")
 	}
 	runTrackerCases(t, "row parts", trackerCheckJS+`

@@ -84,9 +84,8 @@ func (x *Index) registrationChanged(id string, reg *Registration) {
 	}
 	x.registrations[id] = state
 	x.mu.Unlock()
-	if reg != nil && entry == nil {
-		return // Unindexed writes retain the ordinary discovery path.
-	}
+	// In-process writers discover new IDs through this bounded nudge too;
+	// the periodic backstop only checks rows already held by the index.
 	x.scheduleRegistrationRead(id)
 }
 

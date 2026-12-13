@@ -114,6 +114,26 @@
     }, IMG_RETRY_MS);
   }
 
+  // Scroll adapters only record intent. Each concern shares the document scheduler.
+  var trackerScrollTargets = new Set();
+  function trackerScroll(e) {
+    if (!(ui.open || ui.page || ui.win || tipFor || HV || MP || MN)) return;
+    trackerScrollTargets.add(e.target);
+    window.wsReadPhase(trackerScrollRead, { owner: 'tracker', key: 'scroll' });
+  }
+  function trackerScrollRead() {
+    var targets = Array.from(trackerScrollTargets); trackerScrollTargets.clear();
+    var menu = MN, close = !document.hidden && menu && menu.kind === 'item' &&
+      targets.some(function (target) { return !(target.nodeType === 1 && $('tkmenu').contains(target)); }) && openerMoved();
+    if (!document.hidden && (ui.open || ui.page || ui.win)) placeShownMore();
+    if (!document.hidden && MP) mentionScroll();
+    window.wsWritePhase(function () {
+      if (tipFor) hideTip();
+      insHide();
+      if (close && MN === menu) closeMenu(false);
+    }, { owner: 'tracker', key: 'scroll-cleanup' });
+  }
+
   function listen() {
     // A click outside the store drawer closes it; tracker overlays, handles,
     // dialogs, and confirmation modals count as inside. Skip while a tracker
@@ -458,11 +478,7 @@
       if (own(e.target) && e.target.matches('button[data-tip]')) showTip(e.target); else if (card) showTip(card); else if (tipFor) hideTip();
     });
     document.addEventListener('mousemove', insMove);
-    document.addEventListener('scroll', function (e) {
-      if (tipFor) hideTip(); placeShownMore(); insHide();
-      if (MP) mentionSync();
-      if (MN && MN.kind === 'item' && !(e.target.nodeType === 1 && $('tkmenu').contains(e.target)) && openerMoved()) closeMenu(false); // an item menu does not follow a scrolled row
-    }, true);
+    document.addEventListener('scroll', trackerScroll, true);
     // a right-click on a row, card, entry, or the item window header opens its menu at the pointer
     document.addEventListener('contextmenu', function (e) {
       var t = e.target;
@@ -583,19 +599,16 @@
       else if (ui.open) collapse();
     });
     // the layout follows the width: re-render when it crosses a breakpoint, else refit
-    window.addEventListener('resize', function () { if (MN) closeMenu(false); if (MP) mentionSync(); if (layoutOf() !== ui.layout) render(); else { if (!ui.page) fitDrawer(); measure(); wkFramePlace(); } });
+    window.addEventListener('resize', function () { if (MN) closeMenu(false); if (MP) mentionSync(); if (layoutOf() !== ui.layout) render(); else { if (!ui.page) scheduleDrawerHeight(); measure(); wkFramePlace(); } });
     // Header wrapping and composer resize/display changes need no window resize.
     // Measure outside the observer callback: header padding can itself resize it.
     if (window.ResizeObserver) {
-      var drawerFitFrame = 0;
       var drawerObserver = new ResizeObserver(function () {
-        if (drawerFitFrame) return;
-        drawerFitFrame = requestAnimationFrame(function () {
-          drawerFitFrame = 0;
+        window.wsReadPhase(function () {
           measure();
-          if (!ui.page) fitDrawer();
+          if (!ui.page) scheduleDrawerHeight();
           wkFramePlace();
-        });
+        }, { owner: 'tracker', key: 'drawer-observer' });
       });
       drawerObserver.observe(O.header);
       drawerObserver.observe($('tkhandles'));
@@ -603,7 +616,10 @@
     }
     window.addEventListener('scroll', wkFramePlace, true); // any scroller moving the wiki frame's slot (capture: scroll does not bubble)
     // the store page route: reload on #/<storeId> restores the page; back and forward follow the hash
-    window.addEventListener('pagehide', keepItemDraft);
+    window.addEventListener('pagehide', function () {
+      keepItemDraft(); trackerScrollTargets = new Set();
+      window.wsLayoutScheduler.cancelOwner('tracker');
+    });
     window.addEventListener('hashchange', applyRoute);
     window.addEventListener('popstate', function () { if (routeStore() !== ui.page) applyRoute(); });
     // the host opened its own drawer: an open store collapses (and so syncs)

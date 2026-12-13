@@ -53,6 +53,15 @@ working-set or cold/historical role, rather than requiring eager preload of hist
    states which rule, why, and its measured cost, and waits for that approval.
    Lazy cold-data reads and bounded cache eviction are normal compliance with
    these rules.
+9. **Forbid O(N) full-collection threshold sweeps.** Never implement a cap,
+   working-set ceiling, or eviction/expiry trigger (`len > cap`) by re-scanning,
+   re-classifying, sorting, or serializing (`json.Marshal`) all N items on
+   every mutation, tick, or eviction pass. Check thresholds via an O(1) counter
+   or dirty queue, coalesce wakeups, maintain tier/expiry metadata incrementally
+   on mutation, and select only a bounded batch of candidates via an indexed
+   store query (`LIMIT batch`) or bounded priority/dirty set. When a bounded
+   pass makes zero progress (for example, remaining items are pinned), back off
+   instead of rescanning.
 
 ## Frontend Runtime
 

@@ -1,5 +1,6 @@
 ---
 title: 즉시 범위 리뷰 스윕 2단계 검증 자동 수정·병합 모드
+dropped: 2026-12-13
 ---
 
 # Two-Gate Autonomous Fix and Merge Mode for Immediate Range-Review Sweeps
@@ -79,3 +80,10 @@ Verification expectations:
 - Go config registry, manifest parity, workflow-manual rendering, and playbook-contract tests verify default conservative behavior (`ask`) remains unchanged and opted-in autonomous mode renders the exact two-gate instructions and boundaries.
 - Shipped-surface boundary tests and asset-generation parity checks pass cleanly.
 - Release-compatibility verification cites exact reader/writer/reopen lines confirming the settled compatibility tier (target T0).
+
+
+## Resolution (2026-12-13)
+
+Owner (3808)=a / (3811)=a authorized simplifying the immediate review-sweep prompt and watermark bureaucracy directly instead of adding two-gate autonomous sweep-repair machinery.
+
+Compatibility (T0 transparent): this simplification adds no new config keys, MCP tool arguments, or on-disk/tracker schema fields; existing binaries and ledgers continue reading and writing unchanged.

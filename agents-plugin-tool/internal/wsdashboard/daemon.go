@@ -53,6 +53,8 @@ const (
 
 // DaemonOptions configures StartDaemon.
 type DaemonOptions struct {
+	ArchiveRuntime SessionArchiveRuntime
+
 	// Dir is the state directory (Dir's result); it is created when absent.
 	Dir string
 	// Home isolates the daemon's local account-usage reader, including its
@@ -337,6 +339,8 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
+	archive          *sessionArchive
+	archiveRuntime   SessionArchiveRuntime
 	runtimeFetchOnce sync.Once
 	runtimeFetchGate chan struct{}
 

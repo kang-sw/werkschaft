@@ -21,6 +21,11 @@ func persistHolderExit(dir string, listings ...func() wsholder.Listing) func(wsh
 		if json.Unmarshal(desc.Session, &session) != nil || session.Kind != "lead" || !wsdashboard.ValidReplyID(session.ReplyID) {
 			return nil
 		}
+		if _, err := os.Stat(wsdashboard.SessionDir(dir, session.ReplyID)); errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return err
+		}
 		unlock, err := wsdashboard.LockRegistration(dir, session.ReplyID)
 		if err != nil {
 			return err

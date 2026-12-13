@@ -210,7 +210,7 @@ window.wbToast = function () {};
 }
 
 function buildBootstrapScript(opts = {}) {
-  const galleryJs = readAsset(WSD, 'gallery.js');
+  const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const previewJs = readAsset(WSD, 'gal-rail-preview.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const overviewJs = readAsset(WSD, 'overview.js');

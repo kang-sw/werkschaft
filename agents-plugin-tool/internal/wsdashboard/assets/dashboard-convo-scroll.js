@@ -22,9 +22,9 @@
     var api = {};
     function now() { return Date.now(); }
     function raf(fn) { return typeof requestAnimationFrame === "function" ? requestAnimationFrame(fn) : (fn(), 0); }
-    // The layout phases (dashboard-layout-phase.js), or now where there are none.
-    function readPhase(fn) { if (typeof wsReadPhase === "function") wsReadPhase(fn); else fn(); }
-    function writePhase(fn) { if (typeof wsWritePhase === "function") wsWritePhase(fn); else fn(); }
+    // The layout phases (wb/layout-phase.js), or now where there are none.
+    function readPhase(fn) { wsReadPhase(fn); }
+    function writePhase(fn) { wsWritePhase(fn); }
     function shown() { return !!convo && (paneObserver && hasOwn.call(paneVisible, "convo") ? paneVisible.convo : visible(convo)); }
     function maxTop() { return Math.max(0, convo.scrollHeight - convo.clientHeight); }
     // What the last layout looked like: a scroll that follows a change of the
@@ -106,8 +106,7 @@
       if (typeof swapBoot !== "undefined" && swapBoot) { pinPhased(); return; }
       if (mode !== FOLLOW || !convo || pinFrame) return;
       // In the read phase where there is one (its write is a scroll offset).
-      if (typeof wsReadPhase === "function") { pinFrame = -1; wsReadPhase(function () { if (pinFrame === -1) { pinFrame = 0; pin(); } }); }
-      else pinFrame = raf(function () { pinFrame = 0; pin(); });
+      pinFrame = -1; wsReadPhase(function () { if (pinFrame === -1) { pinFrame = 0; pin(); } });
     }
     function toFollow() {
       if (mode === FOLLOW) { pin(); return; }

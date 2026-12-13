@@ -457,7 +457,7 @@ func (r *Runner) deliverLater(id string) {
 // is. A usage-limit failure's report goes to the nearest ancestor whose
 // quota is not out instead, as its exhaustion report (quota_hop.go).
 func (r *Runner) deliver(id string) {
-	child := r.conv(id)
+	child := r.convKnown(id)
 	if child == nil {
 		return
 	}
@@ -469,7 +469,7 @@ func (r *Runner) deliver(id string) {
 	if !slices.ContainsFunc(rec.PendingReports, ready) {
 		return
 	}
-	parent := r.conv(rec.Parent.ReplyID)
+	parent := r.convKnown(rec.Parent.ReplyID)
 	if parent == nil {
 		return
 	}

@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,8 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// DefaultPollInterval is the polling backstop: every registered session is
-// re-read this often, which catches a store write whose nudge was lost.
+// DefaultPollInterval is the stamp-check backstop for known non-ended rows.
 const DefaultPollInterval = 5 * time.Minute
 
 // indexClockInterval preserves the previous liveness-check cadence. Between
@@ -168,6 +168,9 @@ func (x *Index) withClosedAt(reg Registration) Registration {
 
 // IndexOptions configures NewIndex.
 type IndexOptions struct {
+	// OnListed receives valid directory names from the initial hot listing.
+	OnListed func([]string)
+
 	// SessionIndex caches derived rows; nil preserves file-only startup.
 	SessionIndex SessionIndexStore
 	// Dir is the daemon state directory holding the session registry.
@@ -227,7 +230,8 @@ func (x *Index) effective(reg Registration, now time.Time) Registration {
 // Index is the daemon's view of the registered sessions, rebuilt from disk
 // and a derived SQLite cache, validated against the registry on replacement.
 type Index struct {
-	opts IndexOptions
+	archive *sessionArchive
+	opts    IndexOptions
 
 	// lanesMu guards lanes, inflight, closing, and closed; idle is signaled when
 	// inflight drops to zero (Settle/Close).
@@ -383,7 +387,13 @@ func (x *Index) RefreshCounted(phase wsstate.StartupPhase) {
 	var rows []listedRow
 	list := x.registrationList
 	if list == nil {
-		list = readRegistrationsDetailed
+		list = func(dir string, failed func(string, error), listed func(Registration, wsstate.DirStamp, bool, bool)) ([]Registration, error) {
+			return readRegistrationsDetailedNames(dir, failed, listed, func(names []string) {
+				if sweep.initial && x.opts.OnListed != nil {
+					x.opts.OnListed(names)
+				}
+			})
+		}
 	}
 	_, err := list(x.opts.Dir, func(id string, err error) {
 		// Remember unreadable startup rows too. This uses the listing's
@@ -569,6 +579,28 @@ func (x *Index) Nudge(replyID, project string) bool {
 func (x *Index) Reread(replyID string) {
 	if ValidReplyID(replyID) {
 		x.schedule(replyID, true, AllLiveStores)
+	}
+}
+
+// RefreshKnown checks only hot, non-ended rows. Offline-created directories
+// are discovered by startup listing or a writer nudge, never by this backstop.
+func (x *Index) RefreshKnown() {
+	type knownRow struct {
+		id    string
+		stamp wsstate.DirStamp
+	}
+	x.mu.Lock()
+	rows := make([]knownRow, 0, len(x.sessions))
+	for id, entry := range x.sessions {
+		if entry.raw.EndedAt == "" {
+			rows = append(rows, knownRow{id, entry.observedStamp})
+		}
+	}
+	x.mu.Unlock()
+	for _, row := range rows {
+		if stamp := x.readIndexStamp(row.id); stamp != row.stamp {
+			x.scheduleRegistrationRead(row.id)
+		}
 	}
 }
 
@@ -799,30 +831,52 @@ func (x *Index) rereadWithSweep(replyID string, sweep *RefreshSweep) {
 }
 
 // purge deletes one session's registry directory from disk and drops it from
-// the index under its lane, calling OnChange when an entry was removed.
+// the index under its lane, calling OnChange after release when an entry was removed.
 func (x *Index) purge(replyID string) error {
 	if !ValidReplyID(replyID) {
 		return fmt.Errorf("invalid reply-id %q", replyID)
 	}
-	x.lanesMu.Lock()
-	l := x.hold(replyID)
-	x.lanesMu.Unlock()
-	defer func() {
+	changed := false
+	err := func() error {
+		paths := []string{SessionDir(x.opts.Dir, replyID)}
+		if a := x.archive; a != nil {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			// Owner before lane, like relocation. No archive mutex acquisition below.
+			row, err := a.row(context.Background(), replyID)
+			if err != nil {
+				return err
+			}
+			if validArchiveBucket(row.BucketDate) {
+				paths = append(paths, ArchivedSessionDir(x.opts.Dir, row.BucketDate, replyID))
+			}
+		}
 		x.lanesMu.Lock()
-		x.unhold(replyID, l)
+		l := x.hold(replyID)
 		x.lanesMu.Unlock()
+		defer func() { x.lanesMu.Lock(); x.unhold(replyID, l); x.lanesMu.Unlock() }()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for _, path := range paths {
+			if err := os.RemoveAll(path); err != nil {
+				return err
+			}
+		}
+		if a := x.archive; a != nil {
+			if err := a.meta.CatalogDelete(context.Background(), []string{replyID}); err != nil {
+				return err
+			}
+			a.invalidate(replyID)
+		}
+		seq := x.registrationSequence(replyID)
+		changed = x.apply(replyID, nil)
+		x.reclaimRegistration(replyID, seq)
+		return nil
 	}()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	err := os.RemoveAll(SessionDir(x.opts.Dir, replyID))
-	if err != nil {
-		return err
-	}
-	seq := x.registrationSequence(replyID)
-	if x.apply(replyID, nil) && x.opts.OnChange != nil {
+	// Removal callbacks can consult the runner/locator; release relocation locks.
+	if err == nil && changed && x.opts.OnChange != nil {
 		x.opts.OnChange(replyID)
 	}
-	x.reclaimRegistration(replyID, seq)
 	return err
 }
 
@@ -1222,4 +1276,21 @@ func (d *Daemon) regOwned(reg Registration) bool {
 func (d *Daemon) regLive(reg Registration, now time.Time) bool {
 	reg = registrationClosedAt(reg, d.closedAt(reg.ReplyID))
 	return reg.Live(now) || d.regOwned(reg)
+}
+
+// evictArchived removes membership while the caller holds the session lane.
+func (x *Index) evictArchived(replyID string) {
+	if x == nil {
+		return
+	}
+	if x.apply(replyID, nil) && x.opts.OnChange != nil {
+		x.opts.OnChange(replyID)
+	}
+}
+
+// membershipCount avoids building the session projection for maintenance wakes.
+func (x *Index) membershipCount() int {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return len(x.sessions)
 }

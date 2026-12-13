@@ -67,6 +67,8 @@ type OutputRings struct {
 	writer               *outputSpill
 	jobs                 map[string]*JobOutput
 	degraded, coldClosed bool
+
+	appendHook func() // Test seam; invoked under mu, nil in production.
 }
 
 func NewOutputRings(opts RingOptions) *OutputRings {
@@ -378,6 +380,9 @@ func (r *OutputRings) AdvanceTo(j *JobOutput, stdout, stderr, combined int64) {
 	}
 }
 func (r *OutputRings) appendLocked(j *JobOutput, s Stream, data []byte) {
+	if r.appendHook != nil {
+		r.appendHook()
+	}
 	j.terminal = false
 	r.unlinkJobLocked(j)
 	// Count every newline before discard, including the middle of a huge write.
@@ -517,6 +522,15 @@ func (j *JobOutput) Written(s Stream) int64 {
 	defer j.rings.mu.Unlock()
 	j.rings.sweepLocked()
 	return j.written[s]
+}
+
+// writtenSnapshot captures every stream total with one ring lock, rather than
+// taking that global lock separately per stream. Caller may hold Hosted.mu.
+func (j *JobOutput) writtenSnapshot() [streamCount]int64 {
+	j.rings.mu.Lock()
+	defer j.rings.mu.Unlock()
+	j.rings.sweepLocked()
+	return j.written
 }
 func (j *JobOutput) residentBytesLocked() int64 {
 	n := residentOutputBaseBytes + int64(cap(j.head)+cap(j.roll))*int64(unsafe.Sizeof((*outChunk)(nil)))

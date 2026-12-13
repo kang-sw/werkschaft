@@ -420,6 +420,10 @@ func readRegistrations(dir string, failed func(string, error)) ([]Registration, 
 }
 
 func readRegistrationsDetailed(dir string, failed func(string, error), listed func(Registration, wsstate.DirStamp, bool, bool)) ([]Registration, error) {
+	return readRegistrationsDetailedNames(dir, failed, listed, nil)
+}
+
+func readRegistrationsDetailedNames(dir string, failed func(string, error), listed func(Registration, wsstate.DirStamp, bool, bool), names func([]string)) ([]Registration, error) {
 	sessionsPath := filepath.Join(dir, sessionsDirName)
 	entries, err := wsstate.ReadDir(sessionsPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -450,6 +454,15 @@ func readRegistrationsDetailed(dir string, failed func(string, error), listed fu
 		} else if !info.IsDir() {
 			return nil, &os.PathError{Op: "readdir", Path: sessionsPath, Err: syscall.ENOTDIR}
 		}
+	}
+	if names != nil {
+		var ids []string
+		for _, entry := range entries {
+			if entry.IsDir() && ValidReplyID(entry.Name()) {
+				ids = append(ids, entry.Name())
+			}
+		}
+		names(ids)
 	}
 	var out []Registration
 	for _, entry := range entries {

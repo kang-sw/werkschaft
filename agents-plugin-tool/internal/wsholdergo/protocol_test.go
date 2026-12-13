@@ -223,6 +223,7 @@ func TestRingAndTerminalEvictionPreference(t *testing.T) {
 	add := func(id string, acked bool, at uint64) *child {
 		c := &child{id: id, state: "exited", acked: acked, attachedAt: at, terminalAt: at, metadata: 1, ring: outputRing{limit: 1024, next: 2, records: []ringRecord{{Event{Seq: 1, Data: []byte("x")}, at, 257}}, bytes: 257}}
 		s.children[id] = c
+		s.updateEvictionLocked(c)
 		s.outputBytes += 257
 		s.metadata++
 		if !acked {
@@ -379,6 +380,10 @@ func TestReservedControlAndFairCursorScheduling(t *testing.T) {
 	}
 	c.enqueueLocked(response(9, map[string]bool{"control": true}, nil), nil)
 	v, _ := c.nextLocked()
+	v.data, err = v.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var rep reply
 	json.Unmarshal(v.data, &rep)
 	if rep.RequestID != 9 {
@@ -388,6 +393,10 @@ func TestReservedControlAndFairCursorScheduling(t *testing.T) {
 		v, ok := c.nextLocked()
 		if !ok {
 			t.Fatal("missing output")
+		}
+		v.data, err = v.encode()
+		if err != nil {
+			t.Fatal(err)
 		}
 		var e Event
 		json.Unmarshal(v.data, &e)

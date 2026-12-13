@@ -46,7 +46,7 @@ func TestLeadIdleTimeoutResolution(t *testing.T) {
 						t.Fatalf("explicit %d: %v", n, got)
 					}
 				}
-				if got := c.resolveLeadIdleTimeout(rec, Profile{}); got != 600*time.Second {
+				if got := c.resolveLeadIdleTimeout(rec, Profile{}); got != DefaultIdleTimeout {
 					t.Fatalf("worker: %v", got)
 				}
 			}

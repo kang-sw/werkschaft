@@ -263,6 +263,7 @@ func TestScriptLineStartMetadata(t *testing.T) {
 	if scriptHash([]byte(a.data.InlineScript)) != sm.InlineHash {
 		t.Fatal("served inline bytes do not match their identity")
 	}
+	t.Logf("compact source map: %d bytes", len(a.data.ScriptSourceMap))
 	if len(a.data.ScriptSourceMap) > 450000 {
 		t.Fatalf("compact source map grew to %d bytes", len(a.data.ScriptSourceMap))
 	}

@@ -50,6 +50,7 @@ func (h *Hosted) residentBytesLocked(j *hostedJob) int64 {
 }
 
 func (h *Hosted) pruneBeforeAdmit() {
+	h.retryScripts()
 	h.mu.Lock()
 	if !h.started || h.closed {
 		h.mu.Unlock()
@@ -174,7 +175,7 @@ func (h *Hosted) retentionRemoveLocked(j *hostedJob) {
 	idx.finished--
 }
 func (h *Hosted) retentionGuardedLocked(j *hostedJob) bool {
-	return !j.row.Terminal() || j.scriptPath != "" || j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j)
+	return !j.row.Terminal() || j.scriptPath != "" || j.scriptCleaning || j.outputPending > 0 || j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j)
 }
 
 func compareRetentionAge(a, b *hostedJob) int {
@@ -228,14 +229,6 @@ func (h *Hosted) retentionVictimLocked(protect bool) *hostedJob {
 // fill HostedMaxJobs. Failed deletes retain their claims/ID reservations through
 // forget, so retry capacity never permits ID reuse or blocks memory release.
 func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
-	// Retry only terminal jobs that still own a failed unlink. This bounded
-	// pass also runs within budget, so cleanup does not depend on byHolder or
-	// another holder event. Jobs without spilled scripts perform no file I/O.
-	for _, j := range h.jobs {
-		if j.row.Terminal() && j.scriptPath != "" {
-			h.removeScriptLocked(j)
-		}
-	}
 	idx := &h.retention
 	cutoff := h.opts.Now().Add(-h.opts.HistoryTTL).UnixMilli()
 	expired := idx.jobs.head != nil && idx.jobs.head.job.row.EndedAt < cutoff

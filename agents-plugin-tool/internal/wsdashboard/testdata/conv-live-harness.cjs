@@ -278,6 +278,10 @@ function harness(bundles, opts = {}) {
     frag: (html) => wrap(parse(html)),
     openState, openKey, syncTurnAria,
     convoSwapping: 0,
+    convoEntryHTML: null,
+    convoEntrySpacer: n => n.hasAttribute("data-convo-spacer"),
+    queueConvoResidency() {},
+    convoResidencyClear() {},
     restoreOpen, fmtTimes() {},
   };
   vm.runInNewContext(

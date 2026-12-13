@@ -143,6 +143,8 @@ func (r *Runner) registerParkedLocked(rec Record) uint64 {
 
 // watchParked installs rec's parked mail watch for parked incarnation gen.
 func (r *Runner) watchParked(rec Record, gen uint64) {
+	r.parkedWatchMu.Lock()
+	defer r.parkedWatchMu.Unlock()
 	w, ok := r.opts.Mail.(ParkedMailWatcher)
 	if !ok || rec.WSKey == "" {
 		return

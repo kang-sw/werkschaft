@@ -12,11 +12,10 @@ import (
 // directory's listing stamp without one real stat of the registration file.
 // Every in-tree writer replaces the file whole (rename into the directory),
 // which moves the directory's mtime; only a foreign in-place edit would not,
-// and this bound surfaces active edits within an hour and ended edits within
-// 24 hours. Atomic replacements still invalidate immediately. Point reads
+// and this bound surfaces active edits within an hour. Ended rows have no
+// periodic deadline. Atomic replacements still invalidate immediately. Point reads
 // use a short lease; changed listing stamps bypass it.
 const registrationListedRevalidate = time.Hour
-const registrationListedEndedRevalidate = 24 * time.Hour
 
 var registrationListedNow = time.Now
 
@@ -47,17 +46,13 @@ func readRegistrationListedDetail(dir string, entry os.DirEntry) (Registration, 
 		listed = nil
 	}
 	now := registrationListedNow()
-	revalidate := registrationListedRevalidate
-	if cached.reg.EndedAt != "" {
-		revalidate = registrationListedEndedRevalidate
-	}
 	stamp := wsstate.DirStampOf(listed)
 	if listed == nil || time.Since(listed.ModTime()) < fileCacheRacyWindow {
 		stamp = wsstate.DirStamp{}
 	}
 	knownStamp := cached.dirStamp.Identity != "" || cached.dirInfo != nil
 	matches := stamp.Identity != "" && (wsstate.MatchDirStamp(cached.dirStamp, listed) || wsstate.SameDirMetadata(cached.dirInfo, listed))
-	revalidated := ok && !cached.dirAt.IsZero() && now.Sub(cached.dirAt) >= revalidate
+	revalidated := ok && cached.reg.EndedAt == "" && !cached.dirAt.IsZero() && now.Sub(cached.dirAt) >= registrationListedRevalidate
 	changed := (ok && knownStamp && !matches) || revalidated
 	if ok && matches && !revalidated {
 		return cached.reg.clone(), stamp, false, false, nil

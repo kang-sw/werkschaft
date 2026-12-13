@@ -57,7 +57,8 @@ function makeJumpContext(opts = {}) {
   vm.createContext(context);
   if (opts.realPhases) {
     context.window.requestAnimationFrame = context.requestAnimationFrame;
-    vm.runInContext(fs.readFileSync(__dirname + '/assets/dashboard-layout-phase.js', 'utf8'), context);
+    context.window.cancelAnimationFrame = context.cancelAnimationFrame;
+    vm.runInContext(fs.readFileSync(__dirname + '/../wswhiteboard/assets/layout-phase.js', 'utf8'), context);
     const write = context.wsWritePhase;
     context.wsWritePhase = fn => { retainedWrites.push(fn); write(fn); };
   }

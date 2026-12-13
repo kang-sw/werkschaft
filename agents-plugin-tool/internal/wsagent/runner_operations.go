@@ -269,15 +269,27 @@ func (r *Runner) sendUser(id, text string, operator bool) (State, error) {
 	return r.sendWithSender(id, text, operator, true, "")
 }
 
+// sendFrom serves Deliver, whose open already passed archive admission.
 func (r *Runner) sendFrom(id, text string, operator bool, sender string) (State, error) {
-	return r.sendWithSender(id, text, operator, false, sender)
+	return r.sendAdmitted(id, text, operator, false, sender, true)
 }
 
 func (r *Runner) sendWithSender(id, text string, operator, user bool, sender string) (State, error) {
+	return r.sendAdmitted(id, text, operator, user, sender, false)
+}
+
+// sendAdmitted asks for archive admission once per action: admitted callers
+// and the parked-out retry reuse it, as the daemon's admission stamp keeps an
+// admitted session hot.
+func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender string, admitted bool) (State, error) {
 	if strings.TrimSpace(text) == "" {
 		return State{}, badRequest("text is empty")
 	}
-	c, err := r.open(id)
+	open := r.open
+	if admitted {
+		open = r.openAdmitted
+	}
+	c, err := open(id)
 	if err != nil {
 		return State{}, err
 	}
@@ -291,7 +303,7 @@ func (r *Runner) sendWithSender(id, text string, operator, user bool, sender str
 		// open rehydrates it, and the send goes to the new conversation.
 		c.mu.Unlock()
 		c.wmu.Unlock()
-		return r.sendWithSender(id, text, operator, user, sender)
+		return r.sendAdmitted(id, text, operator, user, sender, true)
 	}
 	defer c.wmu.Unlock()
 	if c.closed {
@@ -558,7 +570,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		c.mu.Lock()
 		rec = c.rec
 		closed = c.closed
-		active = !closed && (c.turn || c.holding || len(c.approvals) != 0)
+		active = !closed && (c.turn || c.cmpActive || c.holding || len(c.approvals) != 0)
 		hasProcess = !closed && c.proc != nil
 		selfSafe = c.safeStopSelfLocked()
 		wbOnlyRev = c.wbOnlyRev
@@ -957,7 +969,7 @@ func (r *Runner) closeCascade(id string, order []string) (State, error) {
 // parent held for it (releaseHeld), once id closed.
 func (r *Runner) releaseParent(id string) {
 	if rec, ok := r.memoryRecordOf(id); ok && rec.Parent != nil && rec.Parent.Kind == ParentConversation {
-		if parent := r.conv(rec.Parent.ReplyID); parent != nil {
+		if parent := r.convKnown(rec.Parent.ReplyID); parent != nil {
 			parent.do(parent.releaseHeld)
 		}
 	}
@@ -1075,6 +1087,9 @@ func (r *Runner) ConvHistoryAccess(id string) bool {
 // ReviveLead unhides an archived lead or reopens a closed lead. Live leads are
 // a no-op; child/worker sessions and unknown/pruned IDs return a clear error.
 func (r *Runner) ReviveLead(id string) error {
+	if _, err := r.promoteUnknown(id); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	c, open := r.convs[id]
 	rec, closed := r.closedRecordLocked(id)
@@ -1110,6 +1125,14 @@ func (r *Runner) ReviveLead(id string) error {
 // open returns the open conversation id: errClosed for a closed one,
 // errUnknown for one the runner never had.
 func (r *Runner) open(id string) (*conv, error) {
+	if _, err := r.promoteUnknown(id); err != nil {
+		return nil, err
+	}
+	return r.openAdmitted(id)
+}
+
+// openAdmitted is open for an action that already passed archive admission.
+func (r *Runner) openAdmitted(id string) (*conv, error) {
 	r.mu.Lock()
 	c, open := r.convs[id]
 	rec, closed := r.closedRecordLocked(id)

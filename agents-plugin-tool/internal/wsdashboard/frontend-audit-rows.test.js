@@ -393,9 +393,15 @@ function addTurn(dom, key, at) {
   turn.setAttribute('data-entry', key);
   turn.setAttribute('data-at', at);
   turn.setAttribute('data-turn-start', '2026-11-20T10:00:00Z');
+  const sum = new dom.El('SUMMARY');
+  sum.className = 'conv-row';
+  const content = new dom.El('SPAN');
+  content.className = 'row-content';
   const counts = new dom.El('SPAN');
   counts.className = 'turn-audit-counts';
-  turn.appendChild(counts);
+  content.appendChild(counts);
+  sum.appendChild(content);
+  turn.appendChild(sum);
   turn.appendChild(itemsSlot(dom));
   dom.centries.appendChild(turn);
   return turn;
@@ -482,8 +488,8 @@ test('audit counterparts stay in their owning disclosures and the finished turn 
   assert.deepEqual(ids(compact), ['compact']);
   assert.deepEqual(ids(approval), ['request']);
   assert.deepEqual(ids(completion), ['task-start', 'task-end']);
-  assert.deepEqual(ids(f.turn), ['thinking', null, 'reminder']);
-  assert.equal(f.turn.querySelector('.au-turn-tool').textContent, 'Read');
+  assert.deepEqual(ids(f.turn), ['thinking', 'reminder']);
+  assert.equal(f.turn.querySelector('.au-turn-tool'), null, 'inline entries are not duplicated inside the turn fold');
   assert.equal(f.turn.querySelector('.turn-audit-counts').textContent,
     'js.audit.kind.system 2 · js.audit.kind.hook 1 · js.audit.kind.reminder 1 · js.audit.kind.thinking 1 · js.audit.kind.subagent 2 · js.audit.kind.compaction 1');
   assert.equal(rowById(f.dom, 'orphan-progress'), null);
@@ -563,6 +569,37 @@ test('retry detail leaves the live badge and counts under the finished turn on r
   assert.equal(f.dom.convo.querySelector('[data-audit-owner="retry"]'), null);
   assert.equal(turn.querySelectorAll('[data-kind="system"]').length, 2);
   assert.equal(turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.system 2');
+});
+
+test('pi auto_retry rows join the live retry badge like api_retry', () => {
+  const h = loadAuditRowsHelpers();
+  for (const subkind of ['api_retry', 'auto_retry_start', 'auto_retry_end']) {
+    assert.equal(h.auEventOwnerKind({ kind: 'system', subkind }), 'retry', `expected ${subkind} to own retry`);
+  }
+  const f = turnFixture(false);
+  const retry = f.owner('retry', 13);
+  f.add('pi-retry-old', 1, 'system', 12, { subkind: 'auto_retry_start' });
+  f.add('pi-retry-live', 2, 'system', 13, { subkind: 'auto_retry_start' });
+  f.ctx.auReconcileRows();
+  assert.equal(rowById(f.dom, 'pi-retry-live').parentNode, retry.querySelector('.conv-audit-items'));
+  assert.equal(rowById(f.dom, 'pi-retry-old').parentNode, f.dom.centries);
+});
+
+test('pi notify, summarization retries, and context-floor advisories stay inline and counted', () => {
+  const f = turnFixture();
+  f.add('notify', 1, 'system', 4, { subkind: 'notify' });
+  f.add('sum-sched', 2, 'system', 5, { subkind: 'summarization_retry_scheduled' });
+  f.add('sum-start', 3, 'system', 6, { subkind: 'summarization_retry_attempt_start' });
+  f.add('floor-high', 4, 'system', 7, { subkind: 'compaction_floor_high' });
+  f.add('floor-warn', 5, 'system', 8, { subkind: 'compaction_floor_warning' });
+  f.add('noise', 6, 'system', 9, { subkind: 'unknown_system_subtype' });
+  f.ctx.auReconcileRows();
+  const items = f.turn.querySelector('.conv-audit-items');
+  for (const id of ['notify', 'sum-sched', 'sum-start', 'floor-high', 'floor-warn']) {
+    assert.equal(rowById(f.dom, id)?.parentNode, items, `expected ${id} inline under the turn`);
+  }
+  assert.equal(rowById(f.dom, 'noise'), null);
+  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.system 5');
 });
 
 test('new audit events update the keyed turn disclosure without structural churn', () => {
@@ -763,24 +800,25 @@ test('estimated compaction renders badge on row and compaction owner summary wit
   assert.equal(countDomOps(f.dom, () => f.ctx.auReconcileRows()), 0);
 });
 
-test('turn reference fallback uses check/x icons instead of hammer for tool rows', () => {
+test('turn fold never emits duplicate .au-turn-tool clones or hammer fallbacks', () => {
   assert.ok(!rowsSrc.includes('"hammer"'), 'dashboard-audit-rows.js must not fall back to hammer icon');
-  assert.ok(rowsSrc.includes('el.classList.contains("au-fail") ? "x" : "check"'),
-    'tool fallback icon must pick #i-x for failed rows and #i-check otherwise');
+  assert.ok(!rowsSrc.includes('au-turn-tool'), 'dashboard-audit-rows.js must not emit duplicate .au-turn-tool reference clones');
 });
 
 // Use nanoseconds at the shared boundary; rounding to milliseconds can assign
 // one event to two footers or exclude the first nanosecond after the old end.
 for (const scenario of [
-  { name: 'normal in-turn', seconds: '25', owner: 'B' },
-  { name: 'inter-turn beyond slack', seconds: '15', owner: null },
-  { name: 'inclusive slack start', seconds: '18', owner: 'B' },
-  { name: 'earlier end wins equal boundary', seconds: '10', start: '12', owner: 'A' },
-  { name: 'slack clamped strictly after previous end', seconds: '10.000000001', start: '10', owner: 'B' },
+  { name: 'normal in-turn', seconds: '25', kind: 'system_reminder', owner: 'B' },
+  { name: 'inter-turn beyond slack', seconds: '15', kind: 'system_reminder', owner: null },
+  { name: 'inclusive slack start', seconds: '18', kind: 'system_reminder', owner: 'B' },
+  { name: 'earlier end wins equal boundary', seconds: '10', start: '12', kind: 'system_reminder', owner: 'A' },
+  { name: 'slack clamped strictly after previous end', seconds: '10.000000001', start: '10', kind: 'system_reminder', owner: 'B' },
   { name: 'compaction in inter-turn gap', seconds: '15', kind: 'compaction', owner: null },
-  { name: 'absent start is conservative', seconds: '25', missing: true, owner: null },
-  { name: 'after every window', seconds: '31', owner: null },
-]) test('footer window owns counts, events and pending sources: ' + scenario.name, () => {
+  { name: 'absent start is conservative for non-thinking', seconds: '25', kind: 'system_reminder', missing: true, owner: null },
+  { name: 'thinking folds into covering turn even without turn-start', seconds: '25', kind: 'thinking', missing: true, owner: 'B' },
+  { name: 'thinking before 2s slack still folds into covering turn', seconds: '15', kind: 'thinking', owner: 'B' },
+  { name: 'after every window', seconds: '31', kind: 'thinking', owner: null },
+]) test('footer window owns counts and hidden events without duplicating inline sources: ' + scenario.name, () => {
   const h = loadAuditRowsHelpers();
   const at = s => '2026-11-20T10:00:' + s.padStart(2, '0') + 'Z';
   const entries = [
@@ -795,25 +833,170 @@ for (const scenario of [
     const items = plan.turns.get(footer), owns = scenario.owner === footer;
     assert.equal(items.auditCounts[ev.kind] || 0, owns ? 1 : 0, footer + ' count');
     assert.equal(items.filter(x => x.event).length, owns ? 1 : 0, footer + ' event rows');
-    assert.equal(items.filter(x => x.source).length, owns ? 2 : 0, footer + ' pending sources');
+    assert.equal(items.filter(x => x.source).length, 0, footer + ' never duplicates inline sources');
   }
   assert.equal(plan.standalone.length, scenario.owner ? 0 : 1);
 });
 
-test('rendered turn-start controls footer ownership', () => {
+test('rendered turn-start controls footer ownership for reminders while thinking stays folded', () => {
   const f = turnFixture();
   f.turn.setAttribute('data-turn-start', f.at(15));
   f.add('gap', 1, 'compaction', 11);
-  f.add('slack', 2, 'thinking', 13);
+  f.add('slack', 2, 'system_reminder', 13);
+  f.add('think', 3, 'thinking', 12);
   f.ctx.auReconcileRows();
   assert.equal(rowById(f.dom, 'gap').parentNode, f.dom.centries);
   assert.equal(rowById(f.dom, 'slack').parentNode, f.turn.querySelector('.conv-audit-items'));
-  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.thinking 1');
-  assert.equal(f.turn.querySelector('.au-turn-tool'), null, 'out-of-window tool source is not referenced');
+  assert.equal(rowById(f.dom, 'think').parentNode, f.turn.querySelector('.conv-audit-items'));
+  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.reminder 1 · js.audit.kind.thinking 1');
+  assert.equal(f.turn.querySelector('.au-turn-tool'), null, 'inline tool source is never duplicated');
   f.turn.removeAttribute('data-turn-start');
   f.ctx.auReconcileRows();
   assert.equal(rowById(f.dom, 'slack').parentNode, f.dom.centries);
-  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, '');
+  assert.equal(rowById(f.dom, 'think').parentNode, f.turn.querySelector('.conv-audit-items'));
+  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.thinking 1');
+});
+
+test('raw protocol KindSystem frames are filtered from inline stream and turn counts while meaningful notices remain', () => {
+  const h = loadAuditRowsHelpers();
+  const noiseSubkinds = [
+    'response', 'response:error', 'usage_update', 'config_option_update',
+    'available_commands_update', 'current_mode_update', 'session_info_update',
+    'plan', 'request:session/load', 'usage', 'item:agentMessage',
+    'control_request:set_model', 'control_response', 'keep_alive',
+    'turn_start', 'turn_end', 'thread/tokenUsage/updated', 'result', 'result:success',
+    'thinking_tokens', 'unknown_system_subtype'
+  ];
+  for (const subkind of noiseSubkinds) {
+    assert.equal(h.auIsProtocolNoiseEvent({ kind: 'system', subkind }), true, `expected ${subkind} to be filtered`);
+  }
+  const keepSubkinds = [
+    'system_prompt', 'session_start', 'init', 'system:init',
+    'audit_loss', 'compact_boundary', 'compact_failed', 'compaction_failed',
+    'api_retry', 'auto_retry_start', 'auto_retry_end',
+    'summarization_retry_scheduled', 'summarization_retry_attempt_start',
+    'notify', 'compaction_floor_high', 'compaction_floor_warning',
+    'request:session/request_permission',
+    'control_request:can_use_tool', 'error', 'notice', 'tool_progress', ''
+  ];
+  for (const subkind of keepSubkinds) {
+    assert.equal(h.auIsProtocolNoiseEvent({ kind: 'system', subkind }), false, `expected ${subkind} to be preserved`);
+  }
+
+  const f = turnFixture();
+  f.add('init', 1, 'system', 1, { subkind: 'init' });
+  f.add('resp-in-turn', 2, 'system', 5, { subkind: 'response' });
+  f.add('usage-in-turn', 3, 'system', 6, { subkind: 'usage_update' });
+  f.add('cfg-outside', 4, 'system', 25, { subkind: 'config_option_update' });
+  f.add('codex-notif', 5, 'system', 26, { subkind: 'thread/tokenUsage/updated' });
+  f.add('thinking-tokens', 6, 'system', 27, { subkind: 'thinking_tokens', out: '{"type":"system","subtype":"thinking_tokens"}' });
+  f.add('unknown-system', 7, 'system', 28, { subkind: 'unknown_system_subtype', out: '{"type":"system","subtype":"unknown_system_subtype"}' });
+  f.add('loss', 8, 'system', 29, { subkind: 'audit_loss' });
+  f.add('err', 9, 'system', 8, { subkind: 'error' });
+  f.ctx.auReconcileRows();
+
+  assert.ok(f.dom.centries.querySelector('.au-sysrow .au-hid[data-event-id="init"]'));
+  assert.equal(rowById(f.dom, 'resp-in-turn'), null);
+  assert.equal(rowById(f.dom, 'usage-in-turn'), null);
+  assert.equal(rowById(f.dom, 'cfg-outside'), null);
+  assert.equal(rowById(f.dom, 'codex-notif'), null);
+  assert.equal(rowById(f.dom, 'thinking-tokens'), null);
+  assert.equal(rowById(f.dom, 'unknown-system'), null);
+  assert.equal(rowById(f.dom, 'loss')?.parentNode, f.dom.centries);
+  assert.equal(rowById(f.dom, 'err')?.parentNode, f.turn.querySelector('.conv-audit-items'));
+  // Only init + err are counted (not response or usage_update).
+  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.system 2');
+});
+
+test('multiple compaction audit events with timestamp skew attach to one compaction divider without leaking standalone', () => {
+  const f = turnFixture();
+  const divider = f.owner('compaction', 40);
+  f.add('cmp-pre', 1, 'compaction', 15, { subkind: 'pre_compact' });
+  f.add('cmp-post', 2, 'compaction', 48, { subkind: 'compact_boundary' });
+  f.ctx.auReconcileRows();
+
+  const ids = divider.querySelector('.conv-audit-items').children.map((r) => r.getAttribute('data-event-id'));
+  assert.deepEqual(ids, ['cmp-pre', 'cmp-post']);
+  assert.equal(f.dom.centries.querySelectorAll('.au-kind-compaction').length, 0);
+});
+
+test('two compaction dividers with chained incremental streaming establish cycle ownership without splitting across disclosures', () => {
+  const secAt = (sec) => new Date(Date.parse('2026-11-20T10:00:00Z') + sec * 1000).toISOString().replace('.000Z', 'Z');
+  const ids = (root) => root.querySelector('.conv-audit-items').children.map((r) => r.getAttribute('data-event-id'));
+
+  // Scenario A: Cycle 0 complete at t=0, cycle 1 pre arrives at t=15 during streaming
+  // before divider 1 exists, then divider 1 and cycle 1 post arrive at t=60.
+  {
+    const f = turnFixture(false);
+    const d0 = f.owner('compaction', 0);
+    d0.setAttribute('data-at', secAt(0));
+    f.ctx.auEventsById['c0-post'] = { id: 'c0-post', seq: 1, kind: 'compaction', subkind: 'compact_boundary', at: secAt(0) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), ['c0-post']);
+
+    // Streaming update 1: cycle 1 pre arrives at t=15 (closer to d0 at t=0 than future d1 at t=60).
+    // It must NOT attach backward to historical disclosure d0.
+    f.ctx.auEventsById['c1-pre'] = { id: 'c1-pre', seq: 2, kind: 'compaction', subkind: 'pre_compact', at: secAt(15) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), ['c0-post'], 'cycle 2 pre event must not attach backward to divider 1');
+    assert.equal(rowById(f.dom, 'c1-pre')?.parentNode, f.dom.centries, 'unattached cycle 2 pre stays out of divider 1 while streaming');
+
+    // Streaming update 2: divider 1 and cycle 1 post arrive at t=60.
+    const d1 = f.owner('compaction', 0);
+    d1.setAttribute('data-at', secAt(60));
+    f.ctx.auEventsById['c1-post'] = { id: 'c1-post', seq: 3, kind: 'compaction', subkind: 'compact_boundary', at: secAt(60) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), ['c0-post'], 'divider 1 retains only cycle 1');
+    assert.deepEqual(ids(d1), ['c1-pre', 'c1-post'], 'both cycle 2 pre and post attach cleanly to divider 2');
+    assert.equal(f.dom.centries.querySelectorAll('.au-kind-compaction').length, 0);
+  }
+
+  // Scenario B: Divider 0 has no retained audit events; cycle 1 events at t=15 and t=60
+  // must still never split across d0(t=0) and d1(t=60).
+  {
+    const f = turnFixture(false);
+    const d0 = f.owner('compaction', 0);
+    d0.setAttribute('data-at', secAt(0));
+    f.ctx.auEventsById['c1-pre'] = { id: 'c1-pre', seq: 1, kind: 'compaction', subkind: 'pre_compact', at: secAt(15) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), [], 'cycle 2 pre does not attach to empty historical divider 1');
+
+    const d1 = f.owner('compaction', 0);
+    d1.setAttribute('data-at', secAt(60));
+    f.ctx.auEventsById['c1-post'] = { id: 'c1-post', seq: 2, kind: 'compaction', subkind: 'compact_boundary', at: secAt(60) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), []);
+    assert.deepEqual(ids(d1), ['c1-pre', 'c1-post']);
+  }
+
+  // Scenario C: Generic unlabelled compaction events (empty subkind) still respect cycle boundaries.
+  {
+    const f = turnFixture(false);
+    const d0 = f.owner('compaction', 0);
+    d0.setAttribute('data-at', secAt(0));
+    const d1 = f.owner('compaction', 0);
+    d1.setAttribute('data-at', secAt(60));
+    f.ctx.auEventsById['g0'] = { id: 'g0', seq: 1, kind: 'compaction', subkind: '', at: secAt(0) };
+    f.ctx.auEventsById['g1-pre'] = { id: 'g1-pre', seq: 2, kind: 'compaction', subkind: '', at: secAt(15) };
+    f.ctx.auEventsById['g1-post'] = { id: 'g1-post', seq: 3, kind: 'compaction', subkind: '', at: secAt(60) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), ['g0']);
+    assert.deepEqual(ids(d1), ['g1-pre', 'g1-post']);
+  }
+});
+
+test('subagent audit rows attach to nearby wake owner, spawn call, or covering turn instead of leaking standalone', () => {
+  const f = turnFixture();
+  const wake = f.owner('subagent', 30);
+  f.add('sub-near-wake', 1, 'subagent', 24, { subkind: 'task_started', agent_id: 'a-near' });
+  f.add('sub-by-call', 2, 'subagent', 5, { subkind: 'launch_started', parent_id: 'c1' });
+  f.add('sub-in-turn', 3, 'subagent', 10, { subkind: 'task_progress' });
+  f.ctx.auReconcileRows();
+
+  assert.equal(rowById(f.dom, 'sub-near-wake')?.parentNode, wake.querySelector('.conv-audit-items'));
+  assert.equal(rowById(f.dom, 'sub-by-call')?.parentNode, f.call.querySelector('.conv-audit-items'));
+  assert.equal(rowById(f.dom, 'sub-in-turn')?.parentNode, f.turn.querySelector('.conv-audit-items'));
+  assert.equal(f.dom.centries.children.filter((n) => n.classList.contains('au-kind-subagent')).length, 0);
 });
 
 for (const initialInflight of [false, true]) {
@@ -872,3 +1055,599 @@ for (const initialInflight of [false, true]) {
     assert.deepEqual(urls, [bundle, bundle], 'completed preview stays cached');
   });
 }
+
+test('auSelectCompactionPrimaryEvent prefers non-estimated compaction output across multi-event cycles', () => {
+  const h = loadAuditRowsHelpers();
+  assert.equal(h.auSelectCompactionPrimaryEvent([]), null);
+  assert.equal(h.auSelectCompactionPrimaryEvent(null), null);
+
+  // Non-estimated compaction with output beats estimated and pre-compact events regardless of position.
+  const multi = [
+    { id: 'pre', kind: 'compaction', subkind: 'pre_compact', in_bytes: 120, out_bytes: 0 },
+    { id: 'est-out', kind: 'compaction', subkind: 'auto', estimated: true, out_bytes: 512 },
+    { id: 'cut-out', kind: 'compaction', subkind: 'manual', out_bytes: 4096 },
+    { id: 'post-est', kind: 'compaction', subkind: 'auto', estimated: true, out_bytes: 2048 }
+  ];
+  assert.equal(h.auSelectCompactionPrimaryEvent(multi)?.id, 'cut-out');
+
+  // Among multiple non-estimated compaction outputs, latest (checkpoint cut) wins.
+  const twoOut = [
+    { id: 'early-out', kind: 'compaction', subkind: 'pre_compact', out_bytes: 64 },
+    { id: 'final-out', kind: 'compaction', subkind: 'compact_boundary', out_bytes: 2048 }
+  ];
+  assert.equal(h.auSelectCompactionPrimaryEvent(twoOut)?.id, 'final-out');
+
+  // Falls back to any owned event with output (e.g. estimated-only or compact_failed).
+  const estOnly = [
+    { id: 'pre-empty', kind: 'compaction', subkind: 'pre_compact', out_bytes: 0 },
+    { id: 'est-only', kind: 'compaction', subkind: 'auto', estimated: true, out_bytes: 900 }
+  ];
+  assert.equal(h.auSelectCompactionPrimaryEvent(estOnly)?.id, 'est-only');
+
+  const failOnly = [
+    { id: 'fail-ev', kind: 'system', subkind: 'compact_failed', out_bytes: 80 }
+  ];
+  assert.equal(h.auSelectCompactionPrimaryEvent(failOnly)?.id, 'fail-ev');
+
+  // Native boundary with no output prefers non-estimated compaction over estimated, then latest.
+  const noOut = [
+    { id: 'est-empty', kind: 'compaction', subkind: 'auto', estimated: true, out_bytes: 0 },
+    { id: 'native-boundary', kind: 'compaction', subkind: 'compact_boundary', out_bytes: 0 }
+  ];
+  assert.equal(h.auSelectCompactionPrimaryEvent(noOut)?.id, 'native-boundary');
+});
+
+test('clicking or pressing Enter/Space on compaction badge summary prevents details toggle and opens primary compaction event directly', () => {
+  const f = turnFixture(false);
+  const opened = [];
+  f.ctx.window.WsAudit.openEvent = (id, opts) => { opened.push({ id, opts }); };
+
+  const compact = f.owner('compaction', 14);
+  compact.className = 'sysline boundary-badge compaction';
+  compact.open = false;
+  const sum = new f.dom.El('SUMMARY');
+  const lbl = new f.dom.El('SPAN');
+  lbl.textContent = 'context compacted (manual)';
+  sum.appendChild(lbl);
+  compact.insertBefore(sum, compact.firstChild);
+
+  // Empty divider without audit events: click prevents default toggle and does not open audit UI.
+  f.ctx.auReconcileRows();
+  assert.equal(compact.hasAttribute('data-has-audit'), false);
+  let prevented = false;
+  f.dom.doc.dispatchEvent({ type: 'click', target: lbl, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'empty compaction summary still prevents native details toggle');
+  assert.equal(compact.open, false);
+  assert.equal(opened.length, 0);
+
+  // Multi-event compaction cycle: estimated pre-event + primary checkpoint output event.
+  f.add('cmp-est', 1, 'compaction', 12, { subkind: 'pre_compact', estimated: true, out_bytes: 200 });
+  f.add('cmp-cut', 2, 'compaction', 14, { subkind: 'manual', out_bytes: 4096 });
+  f.ctx.auReconcileRows();
+  assert.equal(compact.hasAttribute('data-has-audit'), true);
+  assert.equal(compact.getAttribute('data-audit-event-id'), 'cmp-cut');
+  assert.equal(countDomOps(f.dom, () => f.ctx.auReconcileRows()), 0, 'compaction primary id attribute causes zero churn on no-op reconcile');
+
+  // Click on inner span inside summary opens primary compaction event directly on out tab without opening details.
+  prevented = false;
+  f.dom.doc.dispatchEvent({ type: 'click', target: lbl, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(compact.open, false);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].id, 'cmp-cut');
+  assert.equal(opened[0].opts.tab, 'out');
+  assert.deepEqual(Array.from(opened[0].opts.linkedEvents, (e) => e.id), ['cmp-est', 'cmp-cut']);
+
+  // Enter and Space on compaction summary both prevent default and open audit event directly.
+  for (const key of ['Enter', ' ']) {
+    prevented = false;
+    f.dom.doc.dispatchEvent({ type: 'keydown', key, target: sum, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true, key + ' prevents native details toggle');
+    assert.equal(compact.open, false);
+  }
+  assert.equal(opened.length, 3);
+  assert.equal(opened[2].id, 'cmp-cut');
+  assert.equal(opened[2].opts.tab, 'out');
+
+  // Native boundary without out_bytes leaves opts.tab unset so auAutoEventTab picks meta/out from full envelope.
+  const nativeDiv = f.owner('compaction', 50);
+  nativeDiv.className = 'sysline boundary-badge compaction';
+  nativeDiv.open = false;
+  const nativeSum = new f.dom.El('SUMMARY');
+  nativeSum.textContent = 'context compacted (auto)';
+  nativeDiv.insertBefore(nativeSum, nativeDiv.firstChild);
+  f.add('cmp-native', 3, 'compaction', 50, { subkind: 'compact_boundary', out_bytes: 0 });
+  f.ctx.auReconcileRows();
+  f.dom.doc.dispatchEvent({ type: 'click', target: nativeSum, preventDefault() {} });
+  assert.equal(opened.length, 4);
+  assert.equal(opened[3].id, 'cmp-native');
+  assert.equal(opened[3].opts.tab, undefined);
+});
+
+test('two unlabeled compaction completions 5s apart with dividers at t=0s and t=5s keep separate ownership', () => {
+  const secAt = (sec) => new Date(Date.parse('2026-11-20T10:00:00Z') + sec * 1000).toISOString().replace('.000Z', 'Z');
+  const ids = (root) => root.querySelector('.conv-audit-items').children.map((r) => r.getAttribute('data-event-id'));
+
+  const f = turnFixture(false);
+  const d0 = f.owner('compaction', 0);
+  d0.setAttribute('data-at', secAt(0));
+  const d1 = f.owner('compaction', 0);
+  d1.setAttribute('data-at', secAt(5));
+
+  f.ctx.auEventsById['cmp-0'] = { id: 'cmp-0', seq: 1, kind: 'compaction', subkind: '', at: secAt(0), out_bytes: 512 };
+  f.ctx.auEventsById['cmp-5'] = { id: 'cmp-5', seq: 2, kind: 'compaction', subkind: '', at: secAt(5), out_bytes: 768 };
+  f.ctx.auReconcileRows();
+
+  assert.deepEqual(ids(d0), ['cmp-0'], 'divider 1 owns only event 1');
+  assert.deepEqual(ids(d1), ['cmp-5'], 'divider 2 owns only event 2');
+  assert.equal(d0.getAttribute('data-audit-event-id'), 'cmp-0');
+  assert.equal(d1.getAttribute('data-audit-event-id'), 'cmp-5');
+});
+
+test('turn summary click prevents details toggle, opens floating popup card, and click-through opens Audit UI', () => {
+  const f = turnFixture();
+  const openedAudit = [];
+  f.ctx.window.WsAudit.openEvent = (id, opts) => { openedAudit.push({ id, opts }); };
+  const popCalls = [];
+  let popOpen = false, popOwner = null, popBody = null;
+  f.ctx.window.WsConvPop = {
+    toggle(trigger, opts) {
+      popCalls.push({ action: 'toggle', trigger, opts });
+      if (popOpen && popOwner === opts.ownerEl) {
+        popOpen = false;
+        popOwner = null;
+        return false;
+      }
+      popOpen = true;
+      popOwner = opts.ownerEl;
+      popBody = new f.dom.El('DIV');
+      opts.buildBody(popBody);
+      return true;
+    },
+    close() {
+      popCalls.push({ action: 'close' });
+      popOpen = false;
+      popOwner = null;
+    },
+    isOpen(target) {
+      if (!popOpen) return false;
+      return !target || popOwner === target;
+    },
+    syncIfOpen(owner, fn) {
+      if (!popOpen || popOwner !== owner) return false;
+      const next = fn(owner);
+      popCalls.push({ action: 'sync', next });
+      if (next) {
+        popBody = new f.dom.El('DIV');
+        next.buildBody(popBody);
+      }
+      return true;
+    }
+  };
+
+  // Ensure cloneNode is supported in mock El for popup list building.
+  f.dom.El.prototype.cloneNode = function cloneNode(deep) {
+    const copy = new f.dom.El(this.tagName);
+    copy.className = this.className;
+    for (const [k, v] of Object.entries(this.attrs)) copy.setAttribute(k, v);
+    if (deep) {
+      if (this.children.length === 0) copy.textContent = this.textContent;
+      else for (const ch of this.children) copy.appendChild(ch.cloneNode(true));
+    }
+    return copy;
+  };
+
+  const sum = f.turn.querySelector('summary');
+  // Empty turn summary: prevents native details toggle and does not open popup.
+  f.ctx.auReconcileRows();
+  assert.equal(f.turn.hasAttribute('data-has-audit'), false);
+  let prevented = false;
+  f.dom.doc.dispatchEvent({ type: 'click', target: sum, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(popCalls.length, 0);
+
+  // Add audit event inside turn, reconcile, click summary -> opens popup with cloned row.
+  f.add('think-1', 1, 'thinking', 12, { title: 'plan step' });
+  f.ctx.auReconcileRows();
+  assert.equal(f.turn.hasAttribute('data-has-audit'), true);
+  assert.equal(countDomOps(f.dom, () => f.ctx.auReconcileRows()), 0, 'turn data-has-audit causes zero churn');
+
+  prevented = false;
+  f.dom.doc.dispatchEvent({ type: 'click', target: sum, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(popOpen, true);
+  const popRow = popBody.querySelector('.au-hid[data-event-id]');
+  assert.ok(popRow, 'popup contains cloned audit item');
+  assert.equal(popRow.getAttribute('data-event-id'), 'think-1');
+  assert.equal(popRow.getAttribute('data-au-row-key'), null, 'cloned popup item strips reconciliation key');
+
+  // Reconcile while popup is open keeps popup synced.
+  f.add('hook-2', 2, 'hook', 13, { title: 'post-hook' });
+  f.ctx.auReconcileRows();
+  assert.equal(popBody.querySelectorAll('.au-hid[data-event-id]').length, 2, 'open turn popup syncs new audit rows');
+
+  // Clicking an audit item inside popup closes popup and opens Audit UI.
+  const targetPopRow = popBody.querySelector('.au-hid[data-event-id]');
+  f.dom.doc.dispatchEvent({ type: 'click', target: targetPopRow, preventDefault() {} });
+  assert.equal(popOpen, false, 'clicking popup item closes popup');
+  assert.equal(openedAudit.length, 1);
+  assert.equal(openedAudit[0].id, 'think-1');
+});
+
+test('real WsConvPop.syncIfOpen is zero-churn on no-op, reconciles .au-hid in place, preserves nested scroll, and keeps bg-exec jump connected during click bubble', async () => {
+  const icapsulePopSrc = fs.readFileSync(__dirname + '/assets/dashboard-icapsule-pop.js', 'utf8');
+  const dom = makeFakeDOM();
+  const openedAudit = [];
+  const pendingTimers = [];
+  const ctx = {
+    Date, Math, Number, String, Array, Object, JSON, Promise, isFinite, encodeURIComponent,
+    setTimeout(fn) { pendingTimers.push(fn); return pendingTimers.length; },
+    clearTimeout() {},
+    fetch: async () => auditPage({ events: [], end: true }),
+    root: dom.rootEl,
+    convo: dom.convo,
+    rid: 's1',
+    doc: dom.doc,
+    $(id) { return dom.doc.getElementById(id); },
+    entriesBox() { return dom.centries; },
+    region(name) { return name === 'entries' ? dom.rEntries : null; },
+    wsT(k) { return k; },
+    window: {
+      innerWidth: 1280,
+      innerHeight: 800,
+      addEventListener() {},
+      fetch: async () => auditPage({ events: [], end: true }),
+      localStorage: { getItem() { return null; }, setItem() {} },
+      WsAudit: {
+        syncSelection() {},
+        closeUnpinned() {},
+        fmtBytes(n) { return String(n); },
+        openEvent(id, opts) { openedAudit.push({ id, opts }); }
+      }
+    }
+  };
+  ctx.sessionAfterPaint = f => f();
+  vm.createContext(ctx);
+  vm.runInContext(icapsulePopSrc, ctx);
+  const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
+  vm.runInContext(auditSrc.slice(auditSrc.indexOf('  function auIsResultSummary('),
+    auditSrc.indexOf('  function auAutoEventTab(')), ctx);
+  vm.runInContext(rowsSrc.replace('    auInitialSync();', ''), ctx);
+
+  const at = (s) => '2026-11-20T10:00:' + String(s).padStart(2, '0') + 'Z';
+  const turn = addTurn(dom, 'turn-1', at(20));
+  ctx.auEventsById = {
+    'think-1': { id: 'think-1', seq: 1, kind: 'thinking', at: at(12), title: 'plan step' }
+  };
+  ctx.auReconcileRows();
+
+  // Open real turn summary popup.
+  const turnSum = turn.querySelector('summary');
+  dom.doc.dispatchEvent({ type: 'click', target: turnSum, preventDefault() {} });
+  const pop = ctx.window.WsConvPop.element();
+  assert.ok(pop && pop.hidden === false, 'real #d-conv-pop opened');
+  const firstRow = pop.querySelector('.au-hid[data-event-id="think-1"]');
+  assert.ok(firstRow, 'turn popup rendered initial .au-hid row');
+  firstRow.focus();
+  assert.equal(firstRow.focused, true);
+
+  // 1) No-op reconcile (simulating unrelated streamed entry elsewhere in #convo):
+  //    zero DOM ops and exact same focused DOM node identity preserved.
+  const noOpOps = countDomOps(dom, () => ctx.auReconcileRows());
+  assert.equal(noOpOps, 0, 'unrelated reconcile performs zero DOM ops on open #d-conv-pop');
+  assert.equal(pop.querySelector('.au-hid[data-event-id="think-1"]'), firstRow, 'focused .au-hid DOM node identity preserved');
+  assert.equal(firstRow.focused, true, 'focus preserved across no-op reconcile');
+
+  // 2) Appending a new sibling audit event to the open turn reconciles by data-event-id in place:
+  //    existing focused row keeps exact === node identity while only the new sibling is inserted.
+  ctx.auEventsById['hook-2'] = { id: 'hook-2', seq: 2, kind: 'hook', at: at(15), title: 'post-hook' };
+  ctx.auReconcileRows();
+  const rowsAfterAppend = pop.querySelectorAll('.au-hid[data-event-id]');
+  assert.equal(rowsAfterAppend.length, 2, 'new sibling row appended to open turn popup');
+  assert.equal(rowsAfterAppend[0], firstRow, 'existing focused .au-hid node identity preserved on sibling append');
+  assert.equal(rowsAfterAppend[0].focused, true, 'existing row focus preserved on sibling append');
+  assert.equal(rowsAfterAppend[1].getAttribute('data-event-id'), 'hook-2');
+
+  // 3) Subagent popup with nested .wake-body + audit list: preserves exact .wake-body node
+  //    and nested scrollTop on no-op reconcile and on sibling audit row append.
+  const subDet = new dom.El('DETAILS');
+  subDet.className = 'mailline child-report';
+  subDet.setAttribute('data-audit-owner', 'subagent');
+  subDet.setAttribute('data-at', at(30));
+  const subSum = new dom.El('SUMMARY');
+  subSum.className = 'conv-row';
+  subSum.textContent = 'worker report';
+  const rowDetails = new dom.El('DIV');
+  rowDetails.className = 'row-details';
+  const wakeBody = new dom.El('PRE');
+  wakeBody.className = 'wake-body';
+  wakeBody.textContent = 'line 1\nline 2\nline 3';
+  rowDetails.appendChild(wakeBody);
+  subDet.appendChild(subSum);
+  subDet.appendChild(rowDetails);
+  subDet.appendChild(itemsSlot(dom));
+  dom.centries.appendChild(subDet);
+
+  dom.doc.dispatchEvent({ type: 'click', target: subSum, preventDefault() {} });
+  const popWake = pop.querySelector('.wake-body');
+  assert.ok(popWake, 'subagent popup rendered .wake-body');
+  popWake.scrollTop = 140;
+  assert.equal(countDomOps(dom, () => ctx.auReconcileRows()), 0, 'subagent popup zero churn on no-op reconcile');
+  assert.equal(pop.querySelector('.wake-body'), popWake, 'same .wake-body node preserved');
+  assert.equal(popWake.scrollTop, 140, 'nested .wake-body scrollTop preserved on no-op reconcile');
+
+  // Adding an audit item under the open subagent keeps .wake-body DOM node & scrollTop intact.
+  ctx.auEventsById['sub-ev-1'] = { id: 'sub-ev-1', seq: 3, kind: 'subagent', at: at(30), title: 'subagent detail' };
+  ctx.auReconcileRows();
+  assert.equal(pop.querySelector('.wake-body'), popWake, 'same .wake-body node preserved when subagent audit row arrives');
+  assert.equal(popWake.scrollTop, 140, 'nested .wake-body scrollTop preserved when subagent audit row arrives');
+  assert.equal(pop.querySelectorAll('.au-hid[data-event-id="sub-ev-1"]').length, 1, 'subagent audit row added in place');
+
+  // Restore popup nested .ws-restore-body scrollTop preservation on both no-op and content update.
+  const restDet = new dom.El('DETAILS');
+  restDet.className = 'ws-restore-fold';
+  const restSum = new dom.El('SUMMARY');
+  const restLbl = new dom.El('SPAN');
+  restLbl.className = 'ws-restore-lbl';
+  restLbl.textContent = 'Restored state';
+  restSum.appendChild(restLbl);
+  const restBody = new dom.El('DIV');
+  restBody.className = 'ws-restore-body';
+  restBody.textContent = 'initial restored payload';
+  restDet.appendChild(restSum);
+  restDet.appendChild(restBody);
+  dom.centries.appendChild(restDet);
+
+  dom.doc.dispatchEvent({ type: 'click', target: restSum, preventDefault() {} });
+  const popRest = pop.querySelector('.ws-restore-body');
+  assert.ok(popRest, 'restore popup rendered .ws-restore-body');
+  popRest.scrollTop = 95;
+  assert.equal(countDomOps(dom, () => ctx.auReconcileRows()), 0, 'restore popup zero churn on no-op reconcile');
+  assert.equal(pop.querySelector('.ws-restore-body'), popRest, 'same .ws-restore-body node preserved');
+  assert.equal(popRest.scrollTop, 95, 'nested .ws-restore-body scrollTop preserved on no-op reconcile');
+
+  // Content update re-renders .ws-restore-body while still restoring nested scrollTop.
+  restBody.textContent = 'updated restored payload';
+  ctx.auReconcileRows();
+  const updatedPopRest = pop.querySelector('.ws-restore-body');
+  assert.equal(updatedPopRest.textContent, 'updated restored payload');
+  assert.equal(updatedPopRest.scrollTop, 95, 'nested .ws-restore-body scrollTop restored after content update');
+
+  // 4) Exec-notice popup output-jump button remains connected & unhidden when document click
+  //    handler (dashboard-bg-exec-monitor.js) runs, then deferred close clears popup DOM cleanly.
+  const execDet = new dom.El('DETAILS');
+  execDet.className = 'exec-notice';
+  execDet.setAttribute('data-exec-id', 'exec-job-1');
+  const execSum = new dom.El('SUMMARY');
+  execSum.className = 'conv-row';
+  const execCmd = new dom.El('SPAN');
+  execCmd.className = 'exec-cmd';
+  execCmd.textContent = 'go test ./...';
+  execSum.appendChild(execCmd);
+  const execBody = new dom.El('DIV');
+  execBody.className = 'row-details';
+  const jumpBtn = new dom.El('BUTTON');
+  jumpBtn.setAttribute('data-bg-exec-jump', 'exec-job-1');
+  jumpBtn.textContent = 'Open output';
+  execBody.appendChild(jumpBtn);
+  execDet.appendChild(execSum);
+  execDet.appendChild(execBody);
+  dom.centries.appendChild(execDet);
+
+  dom.doc.dispatchEvent({ type: 'click', target: execSum, preventDefault() {} });
+  const popJump = pop.querySelector('[data-bg-exec-jump="exec-job-1"]');
+  assert.ok(popJump && popJump.isConnected, 'exec popup rendered connected jump button');
+
+  let bgMonitorSawConnected = false;
+  let bgMonitorJobId = '';
+  dom.doc.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('[data-bg-exec-jump]') : null;
+    if (btn && !btn.hidden) {
+      bgMonitorSawConnected = btn.isConnected;
+      bgMonitorJobId = btn.getAttribute('data-bg-exec-jump');
+    }
+  });
+
+  // Simulate DOM click bubbling: target (#d-conv-pop) listener runs first, then document listener.
+  const clickEv = { type: 'click', target: popJump, preventDefault() {} };
+  pop.dispatchEvent(clickEv);
+  dom.doc.dispatchEvent(clickEv);
+
+  assert.equal(bgMonitorSawConnected, true, 'bg-exec jump button stays connected during document click bubble');
+  assert.equal(bgMonitorJobId, 'exec-job-1', 'bg-exec monitor receives jump job id');
+  assert.equal(pop.hidden, true, 'exec popup hides immediately on jump click');
+
+  // Flush deferred close timer -> popup body is cleared with zero lingering cloned nodes.
+  while (pendingTimers.length) pendingTimers.shift()();
+  assert.equal(pop.querySelector('.d-conv-pop-body').children.length, 0, 'deferred close clears popup body DOM');
+});
+
+test('real WsConvPop replaces changed same-ID audit row without leaving stale duplicates and preserves sibling identity', async () => {
+  const icapsulePopSrc = fs.readFileSync(__dirname + '/assets/dashboard-icapsule-pop.js', 'utf8');
+  const dom = makeFakeDOM();
+  const ctx = {
+    Date, Math, Number, String, Array, Object, JSON, Promise, isFinite, encodeURIComponent,
+    setTimeout(fn) { fn(); return 1; },
+    clearTimeout() {},
+    fetch: async () => auditPage({ events: [], end: true }),
+    root: dom.rootEl,
+    convo: dom.convo,
+    rid: 's1',
+    doc: dom.doc,
+    $(id) { return dom.doc.getElementById(id); },
+    entriesBox() { return dom.centries; },
+    region(name) { return name === 'entries' ? dom.rEntries : null; },
+    wsT(k) { return k; },
+    window: {
+      innerWidth: 1280,
+      innerHeight: 800,
+      addEventListener() {},
+      fetch: async () => auditPage({ events: [], end: true }),
+      localStorage: { getItem() { return null; }, setItem() {} },
+      WsAudit: {
+        syncSelection() {},
+        closeUnpinned() {},
+        fmtBytes(n) { return String(n); },
+        openEvent() {}
+      }
+    }
+  };
+  ctx.sessionAfterPaint = f => f();
+  vm.createContext(ctx);
+  vm.runInContext(icapsulePopSrc, ctx);
+  const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
+  vm.runInContext(auditSrc.slice(auditSrc.indexOf('  function auIsResultSummary('),
+    auditSrc.indexOf('  function auAutoEventTab(')), ctx);
+  vm.runInContext(rowsSrc.replace('    auInitialSync();', ''), ctx);
+
+  const at = (s) => '2026-11-20T10:00:' + String(s).padStart(2, '0') + 'Z';
+  const turn = addTurn(dom, 'turn-1', at(25));
+  ctx.auEventsById = {
+    'think-1': { id: 'think-1', seq: 1, kind: 'thinking', at: at(10), title: 'first thought' },
+    'hook-2': { id: 'hook-2', seq: 2, kind: 'hook', at: at(15), title: 'middle hook' },
+    'hook-3': { id: 'hook-3', seq: 3, kind: 'hook', at: at(20), title: 'last hook' }
+  };
+  ctx.auReconcileRows();
+
+  const turnSum = turn.querySelector('summary');
+  dom.doc.dispatchEvent({ type: 'click', target: turnSum, preventDefault() {} });
+  const pop = ctx.window.WsConvPop.element();
+  assert.ok(pop && pop.hidden === false, 'real #d-conv-pop opened');
+
+  const initialRows = pop.querySelectorAll('.au-hid[data-event-id]');
+  assert.equal(initialRows.length, 3);
+  const firstSibling = initialRows[0];
+  const oldMiddle = initialRows[1];
+  const lastSibling = initialRows[2];
+  firstSibling.focus();
+
+  // 1) Mutate middle row's source class (simulating WsAudit.syncSelection toggling .au-sel) and reconcile.
+  const srcMiddle = turn.querySelector('.au-hid[data-event-id="hook-2"]');
+  assert.ok(srcMiddle, 'source middle row exists in turn slot');
+  srcMiddle.classList.add('au-sel');
+  ctx.auReconcileRows();
+
+  const afterClassRows = pop.querySelectorAll('.au-hid[data-event-id]');
+  assert.deepEqual(
+    afterClassRows.map(r => r.getAttribute('data-event-id')),
+    ['think-1', 'hook-2', 'hook-3'],
+    'class-mutated row replaced in exact order with zero stale duplicates'
+  );
+  assert.equal(pop.querySelectorAll('.au-hid[data-event-id="hook-2"]').length, 1, 'exactly one row for hook-2 after class change');
+  assert.notEqual(afterClassRows[1], oldMiddle, 'changed row replaced with fresh clone');
+  assert.equal(afterClassRows[1].classList.contains('au-sel'), true, 'replacement clone carries updated class');
+  assert.equal(afterClassRows[0], firstSibling, 'preceding unaffected sibling keeps exact node identity');
+  assert.equal(afterClassRows[0].focused, true, 'preceding sibling focus preserved');
+  assert.equal(afterClassRows[2], lastSibling, 'following unaffected sibling keeps exact node identity');
+
+  // 2) Mutate middle row's source text and reconcile.
+  const midAfterClass = afterClassRows[1];
+  const srcTitle = srcMiddle.querySelector('.au-hid-title') || srcMiddle;
+  srcTitle.textContent = 'middle hook updated';
+  ctx.auReconcileRows();
+
+  const afterTextRows = pop.querySelectorAll('.au-hid[data-event-id]');
+  assert.deepEqual(
+    afterTextRows.map(r => r.getAttribute('data-event-id')),
+    ['think-1', 'hook-2', 'hook-3'],
+    'text-mutated row replaced in exact order with zero stale duplicates'
+  );
+  assert.equal(pop.querySelectorAll('.au-hid[data-event-id="hook-2"]').length, 1, 'exactly one row for hook-2 after text change');
+  assert.notEqual(afterTextRows[1], midAfterClass, 'text-mutated row replaced with fresh clone');
+  assert.ok(afterTextRows[1].textContent.includes('middle hook updated'), 'replacement clone carries updated text');
+  assert.equal(afterTextRows[0], firstSibling, 'preceding sibling identity preserved after text change');
+  assert.equal(afterTextRows[2], lastSibling, 'following sibling identity preserved after text change');
+  assert.equal(countDomOps(dom, () => ctx.auReconcileRows()), 0, 'subsequent no-op reconcile performs zero DOM ops');
+});
+
+test('conversation popup scroll/resize phases and cancellation reject stale placements', () => {
+  const dom = makeFakeDOM();
+  const reads = [], writes = [], cancelled = [], listeners = {};
+  let phase = '', measured = 0, y = 100;
+  const scheduler = {
+    readPhase(fn, job) { reads.splice(0, reads.length, { fn, job }); },
+    writePhase(fn, job) { writes.splice(0, writes.length, { fn, job }); },
+    cancelOwner(owner) { cancelled.push(owner); reads.length = writes.length = 0; }
+  };
+  const ctx = {
+    doc: dom.doc, root: dom.rootEl, convo: dom.convo, setTimeout, clearTimeout,
+    window: { wsLayoutScheduler: scheduler, innerWidth: 1280, innerHeight: 800,
+      addEventListener(type, fn) { listeners[type] = fn; } }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(__dirname + '/assets/dashboard-icapsule-pop.js', 'utf8'), ctx);
+  const api = ctx.window.WsConvPop;
+  const trigger = dom.doc.createElement('button');
+  dom.convo.appendChild(trigger);
+  trigger.getBoundingClientRect = () => {
+    assert.notEqual(phase, 'listener');
+    assert.notEqual(phase, 'write');
+    measured++;
+    return { left: 40, top: y, bottom: y + 20, right: 80 };
+  };
+  const open = () => api.open(trigger, { buildBody(body) { body.textContent = 'details'; } });
+  const scroll = target => {
+    phase = 'listener';
+    dom.doc.dispatchEvent({ type: 'scroll', target: target || dom.convo });
+    phase = '';
+  };
+  const read = () => { phase = 'read'; reads.shift().fn(); phase = ''; };
+  const write = () => { phase = 'write'; writes.shift().fn(); phase = ''; };
+  open();
+  const pop = api.element();
+  assert.equal(pop.style.top, '126px', 'initial placement is immediate');
+  const initialReads = measured;
+  y = 150;
+  scroll(); scroll();
+  assert.equal(measured, initialReads);
+  assert.equal(reads.length, 1, 'same owner/key coalesces');
+  assert.equal(reads[0].job.owner, 'conversation-popup');
+  assert.equal(reads[0].job.key, 'placement');
+  assert.equal(typeof reads[0].job.gen, 'number');
+  read();
+  assert.equal(pop.style.top, '126px', 'read phase does not write styles');
+  write();
+  assert.equal(pop.style.top, '176px');
+  scroll(pop);
+  assert.equal(reads.length, 0, 'popup internal scrolling is ignored');
+  listeners.resize();
+  const staleRead = reads[0].fn;
+  api.close(false);
+  assert.equal(reads.length, 0);
+  open();
+  const before = measured;
+  staleRead();
+  assert.equal(measured, before, 'cancelled read cannot measure a new open');
+  scroll(); read();
+  const staleWrite = writes[0].fn;
+  api.close(false);
+  assert.equal(writes.length, 0);
+  y = 200; open();
+  staleWrite();
+  assert.equal(pop.style.top, '226px', 'cancelled write cannot place a new open');
+
+  // A queued close must also be invalidated by a new open, even on the same anchor.
+  dom.convo.removeChild(trigger);
+  scroll(); read();
+  const staleClose = writes[0].fn;
+  dom.convo.appendChild(trigger);
+  open();
+  staleClose();
+  assert.equal(api.isOpen(), true);
+  dom.convo.removeChild(trigger);
+  scroll(); read();
+  assert.equal(api.isOpen(), true, 'read phase does not close');
+  write();
+  assert.equal(api.isOpen(), false);
+  assert.equal(pop.querySelector('.d-conv-pop-body').textContent, '');
+  dom.convo.appendChild(trigger);
+  open();
+  dom.convo.getBoundingClientRect = () => ({ top: 0, bottom: 50, height: 50 });
+  scroll(); read();
+  assert.equal(api.isOpen(), true, 'offscreen close waits for write phase');
+  write();
+  assert.equal(api.isOpen(), false, 'anchor outside conversation viewport closes');
+  assert.ok(cancelled.every(owner => owner === 'conversation-popup'));
+  scroll();
+  assert.equal(reads.length, 0, 'closed popup queues no work');
+});

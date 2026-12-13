@@ -213,6 +213,7 @@ test('outside-click dismisses #tkdrawer via collapse() while excluding all track
     lastInput: 'pointer',
     imgRetry() {},
     insMove() {},
+    trackerScroll() {},
     mvOver() {},
     mvDropped() {},
     pmClick() {},
@@ -396,6 +397,9 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   } };
   frameCtx.window.MutationObserver = frameCtx.MutationObserver;
   frameCtx.window.ResizeObserver = frameCtx.ResizeObserver;
+  frameCtx.window.requestAnimationFrame = frameCtx.requestAnimationFrame;
+  frameCtx.window.cancelAnimationFrame = frameCtx.cancelAnimationFrame;
+  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js'), frameCtx);
   vm.runInContext(shellSrc + '\n' + railKeySrc + '\n' + railOpenSrc + '\n' + shFrameInitSrc + '\nshFrameInit();', frameCtx);
 
   function flushFrames() {
@@ -516,4 +520,18 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   standaloneCtx.railOpen(false);
   assert.equal(standaloneClosed, 1);
   assert.equal(standaloneChatClosed, 1);
+});
+
+test('render applies drawer height before restoring scrollTop without a frame flush', () => {
+  const {ctx,nodes}=trackerRenderHarness();
+  const properties={};let restored=false;
+  ctx.window={innerHeight:700};ctx.O={header:{getBoundingClientRect(){return {bottom:100};}}};
+  nodes.tkdrawer.style={setProperty(k,v){properties[k]=v;}};
+  Object.defineProperty(nodes.tkbody,'scrollTop',{
+    get(){return 42;},
+    set(v){assert.equal(properties['--tkh'],'600px');assert.equal(v,42);restored=true;}
+  });
+  vm.runInContext(['drawerHeightRead','applyDrawerHeight','fitDrawer'].map(n=>extractFn(trackerRenderSrc,n)).join('\n'),ctx);
+  ctx.ui.open='s1';ctx.render();
+  assert.equal(restored,true);
 });

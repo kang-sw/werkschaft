@@ -124,12 +124,10 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
+			g := h.beginSetup(d.Record)
+			defer h.endSetup(g)
 			h.mu.Lock()
-			g := h.generations[d.Record.ID]
-			var c *core.Client
-			if g != nil {
-				c = g.client
-			}
+			c := g.clients[harnessRole]
 			h.mu.Unlock()
 			if c == nil || c.Err() != nil {
 				var err error
@@ -155,8 +153,9 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 			if g.record.Kind != kind {
 				continue
 			}
-			if !seen[id] && (g.client == nil || g.client.Err() != nil) {
+			if !seen[id] && g.setupUsers == 0 && g.inflight == 0 && g.liveClientLocked() == nil {
 				delete(h.generations, id)
+				g.wakeReclaimLocked()
 				for _, e := range h.entries {
 					if e.generation == g {
 						h.retireEntryLocked(e)
@@ -168,15 +167,26 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 	}
 }
 func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
+	h.censusRole(ctx, g, c, nil)
+}
+
+// only is used by exec reconnect so it cannot replace harness attachments.
+// A role-only retry leaves discovery uncertainty unchanged: needsReattach and
+// the dead slot make that role's rows incomplete until recovery succeeds.
+func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, only *connectionRole) {
 	h.mu.Lock()
-	g.err = nil
+	if only == nil {
+		g.err = nil
+	}
 	h.mu.Unlock()
 	for after := ""; ; {
 		inv, err := c.List(ctx, core.ListOptions{After: after})
 		if err != nil {
 			h.mu.Lock()
-			g.err = err
-			h.incomplete = true
+			if only == nil {
+				g.err = err
+				h.incomplete = true
+			}
 			h.mu.Unlock()
 			return
 		}
@@ -186,25 +196,62 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 			}
 			h.mu.Lock()
 			e := h.entries[h.rawIDs[st.ChildID]]
+			role := childRole(g.record.Kind, st.Session)
+			if e != nil {
+				role = e.role
+			}
+			if only != nil && role != *only {
+				h.mu.Unlock()
+				continue
+			}
 			if e == nil {
 				h.mu.Unlock()
 				// Inventory may precede a durable Ack that already reclaimed the entry.
-				current, err := c.Status(ctx, st.ChildID)
+				owner, err := h.roleClient(ctx, g, role)
 				if err != nil {
 					h.mu.Lock()
-					g.err, h.incomplete = err, true
+					e = h.newEntryLocked(g, st)
+					e.needsReattach = true
+					if only == nil {
+						h.incomplete = true
+					}
 					h.mu.Unlock()
 					continue
 				}
-				if current.Acked {
+				current, err := owner.Status(ctx, st.ChildID)
+				if err == nil {
+					st = current
+				}
+				if err != nil {
+					h.mu.Lock()
+					if only == nil {
+						g.err, h.incomplete = err, true
+					}
+					h.mu.Unlock()
 					continue
 				}
-				st = current
+				if st.Acked {
+					continue
+				}
 				h.mu.Lock()
 				e = h.newEntryLocked(g, st)
 			}
-			owned := e.attachedClient == c && e.status.AttachmentEpoch != 0 && !e.needsReattach
+			h.mu.Unlock()
+			roleC, roleErr := h.roleClient(ctx, g, e.role)
+			h.mu.Lock()
+			if roleErr != nil {
+				e.needsReattach = true
+				if only == nil {
+					h.incomplete = true
+				}
+				h.mu.Unlock()
+				continue
+			}
+			owned := e.attachedClient == roleC && e.status.AttachmentEpoch != 0 && !e.needsReattach
 			reattach := e.needsReattach
+			// Full Stop makes exactly one orphan-only claim per displaced child
+			// (stopReclaiming); its pre-stop census must not spend another.
+			leaveToStop := h.stopping && (e.displaced || (e.detachedEpoch != 0 && e.detachedEpoch >= e.ownedEpoch))
 			e.updateStatusLocked(st)
 			st = e.status
 			from := e.seq + 1
@@ -217,10 +264,19 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 			h.mu.Unlock()
 			// An already-owned attachment must not be replaced during a routine list:
 			// it may have queued records still draining through the existing sink.
-			if !st.Acked && !owned {
-				if err := h.attach(ctx, e, c, from, reattach); err != nil {
+			if !st.Acked && !owned && !leaveToStop {
+				if err := h.attach(ctx, e, roleC, from, reattach); err != nil {
 					h.mu.Lock()
-					g.err, h.incomplete = err, true
+					if e.displaced {
+						// The reclaim loop owns a refused orphan-only claim;
+						// an old holder leaves the child fenced.
+						h.mu.Unlock()
+						continue
+					}
+					e.needsReattach = true
+					if only == nil {
+						h.incomplete = true
+					}
 					h.mu.Unlock()
 					continue
 				}
@@ -243,36 +299,42 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 // replaces an attachment c already owns: census decides from a listing taken
 // before it waited for transportMu, and a Spawn holding that lock attaches the
 // child itself. Replacing that fresh epoch would refuse the spawner's first
-// input ("attachment epoch was replaced").
+// input ("attachment epoch was replaced"). A displaced entry reattaches only
+// through AttachOrphan (attachRPC), never by replacing a foreign owner.
 func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64, reattach bool) error {
+	return h.attachAs(ctx, e, c, from, reattach, false)
+}
+
+// attachAs is attach with an orphan-only mode for reclaim: it sends nothing
+// unless the entry is displaced, and then only AttachOrphan.
+func (h *Hub) attachAs(ctx context.Context, e *entry, c *core.Client, from uint64, reattach, orphanOnly bool) error {
 	e.transportMu.Lock()
 	defer e.transportMu.Unlock()
-	h.mu.Lock()
-	if !reattach {
-		owned := e.attachedClient == c && e.status.AttachmentEpoch != 0 && !e.needsReattach
-		if owned {
-			h.mu.Unlock()
-			return nil
+	return h.attachRPC(ctx, e, c, orphanOnly, func() (uint64, bool, error) {
+		if e.clientLocked() != c || c == nil || c.Err() != nil {
+			return 0, false, wsholder.ErrDetached
 		}
-	}
-	if e.replay != nil && e.replay.reset {
-		from = e.replay.from
-	}
-	// Before the first fresh delivery, the pre-store cursor proves nothing
-	// about the late-bound sink. Overflow/reconnect must still start at zero.
-	if e.recovery != nil && e.recovery.reset {
-		from = e.recovery.from
-	}
-	h.mu.Unlock()
-	f, err := c.Attach(ctx, e.raw, from)
-	if err != nil {
-		return err
-	}
-	h.mu.Lock()
-	e.updateStatusLocked(f.Status)
-	e.attachedClient = c
-	e.attachedNext = f.NextSeq
-	e.needsReattach = false
+		if !reattach {
+			owned := e.attachedClient == c && e.status.AttachmentEpoch != 0 && !e.needsReattach
+			if owned {
+				return 0, true, nil
+			}
+		}
+		if e.replay != nil && e.replay.reset {
+			from = e.replay.from
+		}
+		// Before the first fresh delivery, the pre-store cursor proves nothing
+		// about the late-bound sink. Overflow/reconnect must still start at zero.
+		if e.recovery != nil && e.recovery.reset {
+			from = e.recovery.from
+		}
+		return from, false, nil
+	}, func(f core.Fence) { h.bindAttachLocked(e, c, f) })
+}
+
+// bindAttachLocked binds recovery/replay barriers to a successful attach's
+// epoch and fence. The caller holds transportMu and Hub.mu.
+func (h *Hub) bindAttachLocked(e *entry, c *core.Client, f core.Fence) {
 	if e.recovery != nil {
 		e.recovery.epoch = f.AttachmentEpoch
 	}
@@ -298,8 +360,6 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64,
 	}
 	// overflowClient/overflowEpoch stay: frames of the overflowed epoch may
 	// still be in flight on c, and the new, higher epoch passes the filter.
-	h.mu.Unlock()
-	return nil
 }
 
 // Once an event is missing, later buffered frames of that attachment must not
@@ -322,17 +382,21 @@ func (e *entry) enqueueLocked(d delivery) bool {
 
 // dispatchEvent runs synchronously on c's reader goroutine via SetEventHandler.
 // It must stay strictly non-blocking and must never call sinks, acquire
-// transportMu, or perform RPCs.
+// transportMu, or perform RPCs. A detached frame is only recorded here (even
+// if overflow drops it); it is settled under transportMu (settleDetachLocked).
 func (h *Hub) dispatchEvent(g *generation, c *core.Client, ev core.Event) {
 	h.mu.Lock()
 	e := h.entries[h.rawIDs[ev.ChildID]]
-	if e != nil && g.client == c {
+	if e != nil && e.generation == g && e.clientLocked() == c {
+		if ev.Op == "detached" && ev.AttachmentEpoch > e.detachedEpoch {
+			e.detachedEpoch = ev.AttachmentEpoch
+		}
 		e.enqueueLocked(delivery{event: ev, client: c})
 	}
 	h.mu.Unlock()
 }
 
-func (h *Hub) demux(g *generation, c *core.Client) {
+func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 	defer h.wg.Done()
 	// With SetEventHandler installed, c.Events() stays empty until c's reader
 	// finishes and closes it; draining any residual event preserves FIFO order.
@@ -340,15 +404,16 @@ func (h *Hub) demux(g *generation, c *core.Client) {
 		h.dispatchEvent(g, c, ev)
 	}
 	h.mu.Lock()
-	if h.closed || g.client != c {
+	if h.closed || g.clients[role] != c {
 		h.mu.Unlock()
 		return
 	}
-	g.err = c.Err()
-	// Mark every child on this generation for reattach; status refreshes cannot
+	// Role loss is an entry-level detachment, not failed holder discovery.
+	// A live sibling slot can still enumerate and shut down this holder.
+	// Mark only children on this role for reattach; status refreshes cannot
 	// clear needsReattach until a fresh Attach succeeds.
 	for _, e := range h.entries {
-		if e.generation == g {
+		if e.generation == g && e.role == role {
 			e.needsReattach = true
 			e.status.AttachmentEpoch = 0
 		}
@@ -371,10 +436,39 @@ func (h *Hub) demux(g *generation, c *core.Client) {
 			if retired {
 				return
 			}
-			h.Scan()
+			if role == execRole {
+				h.mu.Lock()
+				if h.closed || h.generations[g.record.ID] != g || g.retiring {
+					h.mu.Unlock()
+					return
+				}
+				g.setupUsers++
+				h.mu.Unlock()
+				g.setupMu.Lock()
+				setup := g
+				ctx, cancel := h.callContext()
+				replacement, err := h.roleClient(ctx, setup, role)
+				if err == nil {
+					h.censusRole(ctx, g, replacement, &role)
+				}
+				cancel()
+				h.endSetup(setup)
+				if err != nil {
+					h.Scan()
+				}
+			} else {
+				h.Scan()
+			}
 			h.mu.Lock()
-			connected := g.client != nil && g.client.Err() == nil
+			connected := g.clients[role] != nil && g.clients[role].Err() == nil
 			closed := h.closed || h.generations[g.record.ID] != g
+			for _, e := range h.entries {
+				// A displaced entry belongs to the reclaim loop: a foreign-owned
+				// child must not keep this loop scanning every second.
+				if e.generation == g && e.role == role && e.status.State != "reserved" && e.needsReattach && !e.displaced {
+					connected = false
+				}
+			}
 			h.mu.Unlock()
 			if closed || connected {
 				return
@@ -431,7 +525,7 @@ func (h *Hub) deliver(id string, e *entry) {
 func (h *Hub) resync(e *entry) {
 	h.mu.Lock()
 	c := e.overflowClient
-	if !e.resyncPending || len(e.queue) != 0 || c == nil || e.generation.client != c || c.Err() != nil {
+	if !e.resyncPending || len(e.queue) != 0 || c == nil || e.clientLocked() != c || c.Err() != nil {
 		h.mu.Unlock()
 		return
 	}
@@ -459,7 +553,9 @@ func (h *Hub) resync(e *entry) {
 		return
 	}
 	h.mu.Lock()
-	if e.generation.client == c && c.Err() == nil {
+	// A displaced entry's refused orphan-only claim belongs to the reclaim
+	// loop (or stays fenced on an old holder), not to census reattach.
+	if e.clientLocked() == c && c.Err() == nil && !e.displaced {
 		// Mark needsReattach so neither Status refreshes nor census's
 		// updateStatusLocked can hide the failed resync behind the old epoch.
 		e.needsReattach = true
@@ -471,8 +567,15 @@ func (h *Hub) resync(e *entry) {
 func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 	e.transportMu.Lock()
 	h.mu.Lock()
+	current := e.clientLocked() == d.client
+	// Settle before the recovery/PTY epoch filters: a foreign epoch merged
+	// into status must not hide a genuine detached frame. transportMu is held
+	// so an own re-attach's frame compares against its recorded ownedEpoch.
+	if current && d.event.Op == "detached" && h.settleDetachLocked(e) {
+		defer h.logDisplaced(e)
+	}
 	e.transportMu.Unlock()
-	if e.generation.client != d.client {
+	if !current {
 		h.mu.Unlock()
 		return
 	}
@@ -610,7 +713,7 @@ func (h *Hub) persistExit(e *entry) error {
 		return errors.New("child exit has not been delivered")
 	}
 	st := e.status
-	c := e.generation.client
+	c := e.clientLocked()
 	h.mu.Unlock()
 	exit := st.Exit
 	if c == nil {

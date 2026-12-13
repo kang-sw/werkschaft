@@ -17,7 +17,7 @@ function world(extra = {}) {
   const c = { onSessionReset: f => resets.push(f), setTimeout: f => { throw Error('unexpected timer'); },
     requestAnimationFrame(f) { frames.set(++seq, f); return seq; }, cancelAnimationFrame: id => frames.delete(id), ...extra };
   c.window = c; vm.createContext(c);
-  vm.runInContext(asset('dashboard-layout-phase.js'), c);
+  vm.runInContext(asset('../../wswhiteboard/assets/layout-phase.js'), c);
   return { c, ops, read, write, frames, resets,
     load(file, names) { names.forEach(n => vm.runInContext(fn(file, n), c)); },
     frame() { turn++; const fs = [...frames.values()]; frames.clear(); fs.forEach(f => f()); },

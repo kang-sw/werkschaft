@@ -6,6 +6,7 @@ const path = require('node:path');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const assets = path.join(__dirname, '../assets');
+const phase = fs.readFileSync(path.join(assets, 'layout-phase.js'), 'utf8');
 const pill = fs.readFileSync(path.join(assets, 'pill.js'), 'utf8');
 const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
 
@@ -78,13 +79,14 @@ const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
         eval(window.__wbRailSource);
       };
     });
-    await page.evaluate(({pill, rail}) => {
+    await page.evaluate(({pill, rail, phase}) => {
+      (0, eval)(phase);
       window.__wbPillSource = pill;
       window.__wbRailSource = rail;
       window.wbForm();
       window.wbPill.pending = 2;
       document.getElementById('bcol').scrollTop = 130;
-    }, {pill, rail});
+    }, {pill, rail, phase});
     await page.waitForTimeout(120);
 
     const initialIdle = await page.evaluate(async () => {

@@ -47,7 +47,12 @@ vm.runInContext(funcs(dash, ['drHeaderBottom', 'drMax']), ctx);
 var tkdrawer = el(), tkhandles = el(), tk = { window: win, O: { header: header, drawerHeight: ctx.drMax }, ui: { store: 'A', page: null },
   $: function (id) { return id === 'tkhandles' ? tkhandles : tkdrawer; } };
 vm.createContext(tk);
-vm.runInContext(funcs(render, ['fitDrawer']), tk);
+var frames = [];
+win.requestAnimationFrame = function (f) { frames.push(f); return frames.length; };
+win.cancelAnimationFrame = function () {};
+vm.runInContext(require('./testdata/asset-source.cjs').readAssetSource('wswhiteboard', 'layout-phase.js'), tk);
+function flush() { frames.length = 0; win.wsLayoutScheduler.flush(); }
+vm.runInContext(funcs(render, ['drawerHeightRead', 'applyDrawerHeight', 'fitDrawer', 'scheduleDrawerHeight']), tk);
 function allHeights(label, want) {
   check(label + ' drMax', ctx.drMax(), want);
   ['A', 'B'].forEach(function (store) { tk.ui.store = store; tk.fitDrawer(); check(label + ' store ' + store, tkdrawer.style.props['--tkh'], want + 'px'); });
@@ -73,8 +78,8 @@ headerBottom = -10; tk.fitDrawer(); check('standalone negative header bottom', t
 // Exercise the actual mount observer without a browser or a window resize.
 var start = mount.indexOf('    if (window.ResizeObserver) {'), end = mount.indexOf("    window.addEventListener('scroll', wkFramePlace", start);
 if (start < 0 || end < 0) throw new Error('missing tracker boundary observer');
-var frames = [], watched = [], delivery, measures = 0, placements = 0;
-tk.window.ResizeObserver = true;
+var watched = [], delivery, measures = 0, placements = 0;
+tk.window.ResizeObserver = true; tk.document = { hidden: false }; tk.ui.open = 'A';
 tk.O.drawerHeight = ctx.drMax; tk.O.drawerBoundary = composer;
 tk.ResizeObserver = function (fn) { delivery = fn; this.observe = function (n) { watched.push(n); }; };
 tk.requestAnimationFrame = function (fn) { frames.push(fn); return frames.length; };
@@ -84,13 +89,26 @@ vm.runInContext(mount.slice(start, end), tk);
 check('header, handles, and composer observed', [watched[0] === header, watched[1] === tkhandles, watched[2] === composer], [true, true, true]);
 headerBottom = 40; composerTop = 650;
 delivery(); delivery(); check('observer coalesces callbacks outside delivery', [frames.length, measures], [1, 0]);
-frames[0](); check('observer refits after header change', [tkdrawer.style.props['--tkh'], measures, placements], ['570px', 1, 1]);
-composerVisible = false; delivery(); frames[1]();
+flush(); check('observer refits after header change', [tkdrawer.style.props['--tkh'], measures, placements], ['570px', 1, 1]);
+composerVisible = false; delivery(); flush();
 check('observer refits after display none', tkdrawer.style.props['--tkh'], '660px');
-composerVisible = true; composerTop = 600; delivery(); frames[2]();
+composerVisible = true; composerTop = 600; delivery(); flush();
 check('observer refits after composer resize/show', tkdrawer.style.props['--tkh'], '520px');
-tk.ui.page = 'A'; composerTop = 500; delivery(); frames[3]();
+tk.ui.page = 'A'; composerTop = 500; delivery(); flush();
 check('store page does not refit hidden drawer', tkdrawer.style.props['--tkh'], '520px');
+
+
+// The handle row remains visible while its drawer is closed. Font/locale/zoom
+// resizing must still update the host header's padding without another render.
+tk.ui.page = null; tk.ui.open = null;
+tk.document.documentElement = { style: { props: {}, setProperty: function (k, v) { this.props[k] = v; } } };
+tk.lastTkhw = ''; tk.lastTktop = '';
+tkhandles.getBoundingClientRect = function () { return { width: 160 }; };
+vm.runInContext(funcs(render, ['measure']), tk);
+delivery();
+check('closed observer queues instead of measuring during delivery', tk.document.documentElement.style.props['--tkhw'], undefined);
+flush();
+check('closed drawer observer measures the visible handle row', tk.document.documentElement.style.props['--tkhw'], '166px');
 
 function cssContract(src, selector, label) {
   var rules = src.replace(/\/\*[\s\S]*?\*\//g, '').match(/[^{}]+\{[^{}]*\}/g) || [];

@@ -51,10 +51,10 @@ func TestParseProfileDefaults(t *testing.T) {
 
 func TestProfileDefaultIdleTimeoutScope(t *testing.T) {
 	t.Parallel()
-	for _, backend := range []string{BackendPi, BackendClaude} {
+	for _, backend := range []string{BackendPi, BackendClaude, BackendCodex, BackendAgy, BackendWerk} {
 		for _, lead := range []bool{false, true} {
 			p := Profile{Backend: backend, Lead: lead}
-			want := 600 * time.Second
+			want := 10 * time.Second
 			if lead {
 				want = 900 * time.Second
 			}
@@ -68,6 +68,21 @@ func TestProfileDefaultIdleTimeoutScope(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestProfileValueSchemaDescribesCurrentIdleTimeoutDefaults(t *testing.T) {
+	t.Parallel()
+	properties := ProfileValueSchema()["properties"].(map[string]any)
+	description := properties["idle_timeout_seconds"].(map[string]any)["description"].(string)
+	if !strings.Contains(description, "10 seconds for workers") {
+		t.Fatalf("idle timeout schema description = %q, want the 10-second worker default", description)
+	}
+	if strings.Contains(description, "600") {
+		t.Fatalf("idle timeout schema description retains stale 600-second worker default: %q", description)
+	}
+	if !strings.Contains(description, "900 seconds / 15 minutes") || !strings.Contains(description, "0 never ends it") {
+		t.Fatalf("idle timeout schema description lost lead or disable semantics: %q", description)
 	}
 }
 

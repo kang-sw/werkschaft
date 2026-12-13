@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
@@ -71,5 +72,37 @@ func mergeWatermarkHandoff(ctx context.Context, root string, runner wsgit.Runner
 	return &implMergeDiagnostic{
 		Code: "review_watermark_sweep", Classification: "advisory", Reason: reason,
 		Resolution: fmt.Sprintf("Unless an immediate sweep is already in flight on %s (then launch nothing), run an immediate range sweep over %s..%s (full SHAs; %s is this merge). Serial: run lead-review over that range before the next review-track merge or commit. Parallel route or parallel-worktree mode: review a pooled worktree pinned at %s with Stamp: return while merges continue. Commit the ledger stamp on %s.", track, frontier, commit, commit, commit, track),
+	}
+}
+
+// activeChildPlaybookReader must inspect only resident active conversations;
+// missing metadata is not permission to restore a cold record under the Git lock.
+type activeChildPlaybookReader interface {
+	HasActiveChildPlaybook(parent wsagent.ParentRef, playbook string) bool
+}
+
+// Reuse the identity resolved before the Git transaction. Re-resolving here
+// could revalidate an expired session cache or touch its on-disk activity stamp.
+func (s *Server) calmInFlightReviewSweep(key string, caller sessionEntry, result *implMergeResult) {
+	if !hasMergeDiagnostic(result.Diagnostics, "review_watermark_sweep") || caller.scope != roleLead {
+		return
+	}
+	reader, ok := s.agents.(activeChildPlaybookReader)
+	if !ok {
+		return
+	}
+	// Hosted token callers use ParentConversation; external leads use ParentLead.
+	replyID := s.mailboxReplyID(key)
+	if !reader.HasActiveChildPlaybook(wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: replyID}, "review-handler") &&
+		!reader.HasActiveChildPlaybook(wsagent.ParentRef{Kind: wsagent.ParentConversation, ReplyID: replyID}, "review-handler") {
+		return
+	}
+	for i := range result.Diagnostics {
+		d := &result.Diagnostics[i]
+		if d.Code == "review_watermark_sweep" {
+			d.Code = "review_watermark_sweep_in_flight"
+			d.Reason += " An active direct-child review-handler is already running."
+			d.Resolution = "Wait for the in-flight review-handler to finish before launching another sweep."
+		}
 	}
 }

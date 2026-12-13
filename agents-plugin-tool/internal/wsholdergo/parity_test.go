@@ -35,6 +35,10 @@ func TestCoalesceUndeliveredRecords(t *testing.T) {
 	s.appendOutputLocked(c, "stderr", []byte("e\n"), false)
 	s.appendOutputLocked(c, "stdout", []byte("d\n"), false)
 	s.mu.Unlock()
+	frame.data, err = frame.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var ev Event
 	if json.Unmarshal(frame.data, &ev) != nil || string(ev.Data) != "a\nb" || ev.Seq != 1 {
 		t.Fatalf("buffered record changed: %s", frame.data)
@@ -111,6 +115,11 @@ func TestCoalesceBufferedDeliveryRace(t *testing.T) {
 	}()
 	var received []byte
 	check := func(frame outbound) {
+		var err error
+		frame.data, err = frame.encode()
+		if err != nil {
+			t.Fatal(err)
+		}
 		var e Event
 		if err := json.Unmarshal(frame.data, &e); err != nil {
 			t.Fatal(err)

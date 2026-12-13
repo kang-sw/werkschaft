@@ -1,4 +1,4 @@
-// dashboard-layout-phase.js: reads queued for a frame all run before any
+// ../../wswhiteboard/assets/layout-phase.js: reads queued for a frame all run before any
 // write queued for it, in one frame; a write that queues a read gets it in
 // a future frame; a failing step never stops the rest; an explicit flush
 // applies one read/write batch without forcing a second layout.
@@ -8,18 +8,20 @@ const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-layout-phase.js'), 'utf8');
+const src = fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/layout-phase.js'), 'utf8');
 
-function load() {
+function load(extra = {}) {
   const frames = [], thrown = [], resets = [];
   const window = {
+    performance: { now: () => 0 },
     requestAnimationFrame(fn) { frames.push(fn); return frames.length; },
     cancelAnimationFrame(id) { frames[id - 1] = null; }
   };
+  Object.assign(window, extra);
   const ctx = vm.createContext({ window, requestAnimationFrame: window.requestAnimationFrame, cancelAnimationFrame: window.cancelAnimationFrame, setTimeout: fn => { try { fn(); } catch (e) { thrown.push(e); } }, onSessionReset: fn => resets.push(fn) });
-  vm.runInContext(src + '\nthis.api = { wsReadPhase, wsWritePhase, wsLayoutFlush };', ctx);
+  vm.runInContext(src + '\nthis.api = { wsReadPhase, wsWritePhase, wsPostWriteRead, wsLayoutFlush };', ctx);
   const tick = () => { const live = frames.splice(0).filter(Boolean); live.forEach(fn => fn()); return live.length; };
-  return { api: ctx.api, frames, tick, thrown, window, reset: () => resets.forEach(fn => fn()) };
+  return { ctx, api: ctx.api, frames, tick, thrown, window, reset: () => resets.forEach(fn => fn()) };
 }
 
 test('a session reset drops the bundle\'s queued steps and keeps the outer scripts\'', () => {
@@ -52,6 +54,19 @@ test('reads run before writes, in one frame', () => {
   tick();
   assert.deepEqual(log, ['r1', 'r2', 'w1', 'w2']);
   assert.equal(tick(), 0, 'no frame left over');
+});
+
+test('overlapping frame holds release independently and only once', () => {
+  const {api,window,tick}=load(),log=[];
+  api.wsReadPhase(()=>log.push('read'));
+  const releaseA=window.wsLayoutScheduler.holdFrames(),releaseB=window.wsLayoutScheduler.holdFrames();
+  assert.equal(tick(),0,'hold cancels the already queued frame');
+  releaseA(); releaseA();
+  api.wsWritePhase(()=>log.push('write'));
+  assert.equal(tick(),0,'another hold still blocks new frames');
+  releaseB(); assert.equal(tick(),1);
+  assert.deepEqual(log,['read','write']);
+  assert.equal(tick(),0);
 });
 
 test('a write that queues a read defers it to the next frame', () => {
@@ -139,4 +154,238 @@ test('a reentrant flush cannot read through a final write', () => {
   assert.deepEqual(log, ['write']);
   tick();
   assert.deepEqual(log, ['write', 'read-later']);
+});
+
+test('owner/key coalescing preserves order and replacement ticket independence', () => {
+  const {window, tick} = load(), s = window.wsLayoutScheduler, log = [];
+  const job = {owner:'a', key:'x', gen:2};
+  const old = s.readPhase(() => log.push('old'), job);
+  s.readPhase(() => log.push('other'), {owner:'b',key:'x'});
+  s.readPhase(() => log.push('new'), job);
+  old.cancel();
+  assert.equal(s.readPhase(() => log.push('stale'), {...job,gen:1}).queued, false);
+  s.writePhase(() => log.push('write'), job);
+  tick();
+  assert.deepEqual(log, ['new','other','write']);
+});
+
+test('ticket and owner cancellation include the currently draining batch', () => {
+  const {window,tick} = load(), s = window.wsLayoutScheduler, log = [];
+  s.readPhase(() => s.cancelOwner('a'));
+  s.readPhase(() => log.push('cancelled batch'), {owner:'a',key:'x',gen:4});
+  s.writePhase(() => log.push('cancelled write'), {owner:'a',key:'x',gen:4});
+  const ticket = s.readPhase(() => log.push('ticket'));
+  ticket.cancel(); ticket.cancel();
+  tick();
+  assert.deepEqual(log, []);
+  assert.equal(s.readPhase(() => {}, {owner:'a',key:'x',gen:4}).queued, false);
+  assert.equal(s.readPhase(() => log.push('new'), {owner:'a',key:'x',gen:5}).queued, true);
+  tick(); assert.deepEqual(log,['new']);
+});
+
+test('read count cap yields while computed writes still apply', () => {
+  const {window,tick} = load({performance:{now:()=>0}}), s = window.wsLayoutScheduler;
+  let reads=0, writes=0;
+  for (let i=0;i<600;i++) s.readPhase(() => { reads++; s.writePhase(()=>writes++); });
+  tick(); assert.equal(reads,512); assert.equal(writes,512);
+  tick(); assert.equal(reads,600); assert.equal(writes,600);
+});
+
+test('read time budget yields with a fake clock', () => {
+  let clock=0;
+  const {window,tick} = load({performance:{now:()=>clock}}), s=window.wsLayoutScheduler, log=[];
+  s.readPhase(()=>{clock+=8;log.push('first');s.writePhase(()=>log.push('write'));});
+  s.readPhase(()=>log.push('second'));
+  tick(); assert.deepEqual(log,['first','write']);
+  tick(); assert.deepEqual(log,['first','write','second']);
+});
+
+test('double installation reuses singleton and does not lose pending work', () => {
+  const {ctx,window,tick} = load(), s=window.wsLayoutScheduler, log=[];
+  s.readPhase(()=>log.push(s.phase()));
+  vm.runInContext(src,ctx);
+  assert.equal(window.wsLayoutScheduler,s);
+  s.writePhase(()=>{log.push(s.phase());s.readPhase(()=>log.push('later'));s.flush();});
+  tick(); assert.deepEqual(log,['read','write']);
+  assert.equal(s.phase(),'');tick(); assert.deepEqual(log,['read','write','later']);
+});
+
+for (const mode of ['record','throw']) test('phase assertions: '+mode, () => {
+  let records=[], patches=0;
+  class Element {
+    getBoundingClientRect(){return {};}
+    get scrollTop(){return 0;}
+    set scrollTop(v){}
+    get innerText(){return '';}
+  }
+  class MutationObserver {
+    constructor(){patches++;} observe(){}
+    takeRecords(){const r=records;records=[];return r;}
+  }
+  const errors=[];
+  const {window,tick,thrown}=load({wsLayoutPhaseAssert:mode,Element,MutationObserver,document:{},console:{error:(...args)=>errors.push(args)}});
+  const s=window.wsLayoutScheduler, log=[];
+  s.readPhase(()=>{records.push({type:'attributes'},{type:'characterData'},{type:'childList'});}, {owner:'test',key:'mutator'});
+  s.writePhase(()=>{const e=new Element();e.getBoundingClientRect();void e.scrollTop;void e.innerText;});
+  s.writePhase(()=>log.push('survived'));
+  tick();
+  assert.equal(patches,1);assert.equal(s.violations.length,6);assert.equal(errors.length,6);
+  assert.match(s.violations[0].detail,/test\/mutator/);
+  assert.equal(thrown.length,mode==='throw'?6:0);assert.deepEqual(log,['survived']);
+});
+
+test('assertions off installs no observer and patches no prototypes', () => {
+  class Element {getBoundingClientRect(){return {};}}
+  const original=Element.prototype.getBoundingClientRect;
+  const {window}=load({Element,MutationObserver:class {constructor(){throw Error('must not install');}},document:{}});
+  assert.equal(Element.prototype.getBoundingClientRect,original);
+  assert.equal(window.wsLayoutScheduler.violations.length,0);
+});
+
+test('coalescing a pending reader during the batch preserves its position', () => {
+  const {window,tick} = load(), s=window.wsLayoutScheduler, log=[];
+  const job={owner:'a',key:'x'};
+  s.readPhase(()=>s.readPhase(()=>log.push('replacement'),job));
+  s.readPhase(()=>log.push('old'),job);
+  s.readPhase(()=>log.push('peer'));
+  tick();assert.deepEqual(log,['replacement','peer']);
+});
+
+test('a dashboard arriving after standalone install retains timed phase spans', () => {
+  const {ctx,window}=load(), spans=[];
+  ctx.spans=spans;
+  vm.runInContext('(function(){ var WsJank={begin:function(group,op){spans.push(op);return op;},end:function(){}};' + src + ';wsLayoutFlush(true);})();',ctx);
+  assert.deepEqual(spans,['geometryReads','applyWrites']);
+  assert.equal(window.wsLayoutScheduler.phase(),'');
+});
+
+test('post-write stage and one trailing round defer all late work', () => {
+  const {window,tick}=load(), s=window.wsLayoutScheduler, log=[];
+  s.readPhase(()=>{log.push(s.phase());s.postWriteRead(()=>log.push('from-read'));});
+  s.writePhase(()=>{log.push(s.phase());s.writePhase(()=>log.push('ordinary-next'));s.postWriteRead(()=>log.push('from-write'));});
+  s.postWriteRead(()=>{
+    log.push(s.phase());
+    s.readPhase(()=>log.push('read-next'));
+    s.postWriteRead(()=>log.push('post-next'));
+    s.writePhase(()=>{
+      log.push(s.phase());
+      s.writePhase(()=>log.push('write-next'));
+      s.readPhase(()=>log.push('trailing-read-next'));
+      s.postWriteRead(()=>log.push('trailing-post-next'));
+    });
+  });
+  s.flush();
+  assert.deepEqual(log,['read','write','post-write-read','from-read','from-write','write']);
+  tick();
+  assert.deepEqual(log.slice(6),['read-next','trailing-read-next','ordinary-next','write-next','post-next','trailing-post-next']);
+  assert.equal(tick(),0);
+});
+
+test('post-write coalescing, cancellation, generations and session reset', () => {
+  const {window,api,tick,reset}=load(), s=window.wsLayoutScheduler, log=[], job={owner:'a',key:'p',gen:4};
+  const old=s.postWriteRead(()=>log.push('old'),job);
+  s.postWriteRead(()=>log.push('new'),job); old.cancel();
+  assert.equal(s.postWriteRead(()=>{}, {...job,gen:3}).queued,false);
+  api.wsPostWriteRead(()=>log.push('session')); reset();
+  tick(); assert.deepEqual(log,['new']);
+  s.postWriteRead(()=>s.cancelOwner('a'));
+  s.postWriteRead(()=>log.push('cancelled'),job);
+  tick(); assert.deepEqual(log,['new']);
+  assert.equal(s.postWriteRead(()=>{},job).queued,false);
+  const handle=s.postWriteRead(()=>log.push('ticket'),{...job,gen:5});handle.cancel();
+  assert.equal(tick(),0);
+  s.postWriteRead(()=>log.push('outside'));
+  tick(); assert.deepEqual(log,['new','outside']);
+});
+
+test('post-write mutation and trailing geometry assertions', () => {
+  let records=[];
+  class Element {getBoundingClientRect(){return {};}}
+  class MutationObserver {observe(){} takeRecords(){const r=records;records=[];return r;}}
+  const {window,tick}=load({wsLayoutPhaseAssert:'record',Element,MutationObserver,document:{},console:{error(){}}});
+  const s=window.wsLayoutScheduler;
+  s.postWriteRead(()=>{
+    new Element().getBoundingClientRect();
+    records.push({type:'attributes'});
+    s.writePhase(()=>new Element().getBoundingClientRect());
+  });
+  tick();
+  assert.deepEqual(Array.from(s.violations,v=>[v.phase,v.kind]),[['post-write-read','mutation'],['write','geometry']]);
+});
+
+test('late replacements defer even when their key is in the draining batch', () => {
+ const {window,tick}=load(),s=window.wsLayoutScheduler,log=[],post={owner:'p',key:'x'},write={owner:'w',key:'x'};
+ s.postWriteRead(()=>{
+   s.postWriteRead(()=>log.push('post-new'),post);
+   s.writePhase(()=>{
+     s.writePhase(()=>log.push('write-new'),write);
+   });
+   s.writePhase(()=>log.push('write-old'),write);
+ });
+ s.postWriteRead(()=>log.push('post-old'),post);
+ s.flush();assert.deepEqual(log,[]);
+ tick();assert.deepEqual(log,['write-new','post-new']);assert.equal(tick(),0);
+});
+
+test('owner/key residency follows the active working set and keeps generation fences', () => {
+  const {window,tick}=load(),s=window.wsLayoutScheduler,log=[],empty={owners:0,keys:0};
+  for (let i=0;i<200;i++) {
+    s.readPhase(()=>log.push(i),{owner:'scroll',key:String(i)});
+    s.writePhase(()=>{},{owner:'scroll',key:String(i)});
+    tick();
+  }
+  assert.equal(log.length,200);
+  assert.deepEqual({...s.residency()},empty,'run-once keys are released after they run');
+  for (let i=0;i<50;i++) {
+    const owner={};
+    s.readPhase(()=>log.push('never'),{owner,key:'geometry'});
+    s.writePhase(()=>log.push('never'),{owner,key:'presentation'});
+    s.cancelOwner(owner);
+  }
+  assert.equal(tick(),0);
+  assert.equal(log.includes('never'),false);
+  assert.deepEqual({...s.residency()},empty,'cancelled owners leave no entries');
+  s.readPhase(()=>log.push('never'),{owner:'h',key:'k'}).cancel();
+  assert.deepEqual({...s.residency()},empty,'a cancelled handle releases its key');
+  s.readPhase(()=>log.push('g2'),{owner:'g',key:'k',gen:2});
+  tick();
+  assert.equal(s.readPhase(()=>log.push('stale'),{owner:'g',key:'k',gen:1}).queued,false);
+  s.cancelOwner('g');
+  assert.equal(s.readPhase(()=>log.push('stale'),{owner:'g',key:'k',gen:2}).queued,false);
+  assert.deepEqual({...s.residency()},{owners:1,keys:1},'explicit generation fences stay resident');
+  assert.equal(log.includes('stale')||log.includes('never'),false);
+});
+
+test('late replacements release their entries once the trailing round runs', () => {
+  const {window,tick}=load(),s=window.wsLayoutScheduler,log=[],post={owner:'p',key:'x'},write={owner:'w',key:'x'};
+  s.postWriteRead(()=>{
+    s.postWriteRead(()=>log.push('post-new'),post);
+    s.writePhase(()=>{
+      s.writePhase(()=>log.push('write-new'),write);
+    });
+    s.writePhase(()=>log.push('write-old'),write);
+  });
+  s.postWriteRead(()=>log.push('post-old'),post);
+  s.flush();
+  assert.deepEqual({...s.residency()},{owners:2,keys:2},'requeued late work keeps its entries');
+  tick();assert.deepEqual(log,['write-new','post-new']);
+  assert.deepEqual({...s.residency()},{owners:0,keys:0});
+});
+
+test('a newer accepted generation retires older work queued in every phase slot', () => {
+  const {window,tick}=load(),s=window.wsLayoutScheduler,log=[],job={owner:'a',key:'x'};
+  s.writePhase(()=>log.push('w1'),{...job,gen:1});
+  s.postWriteRead(()=>log.push('p1'),{...job,gen:1});
+  s.readPhase(()=>log.push('r2'),{...job,gen:2});
+  tick();
+  assert.deepEqual(log,['r2'],'older write and post-write jobs never run after a newer read');
+  s.readPhase(()=>log.push('r2b'),{...job,gen:2});
+  s.writePhase(()=>log.push('w2'),{...job,gen:2});
+  s.postWriteRead(()=>log.push('p2'),{...job,gen:2});
+  tick();
+  assert.deepEqual(log,['r2','r2b','w2','p2'],'same-generation work in other slots still runs');
+  s.readPhase(()=>{ s.writePhase(()=>log.push('w3-stale'),{...job,gen:3}); s.readPhase(()=>log.push('r4'),{...job,gen:4}); },{...job,gen:3});
+  tick();tick();
+  assert.deepEqual(log.slice(4),['r4'],'a generation accepted mid-flush supersedes queued older writes');
+  assert.equal(tick(),0);
 });

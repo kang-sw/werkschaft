@@ -391,8 +391,7 @@ process.stdout.write(bad.join("\n"));`
 }
 
 // TestPillRedrawsTypingOnceAFrame pins filtered input wiring, deduplication, shared
-// read phase and standalone frame fallback. Retained shared callbacks must
-// stop after teardown, while standalone frame IDs are cancelled. Behavioral
+// read phase. Retained shared callbacks must stop after teardown. Behavioral
 // coverage lives in pill-layout.test.cjs and frontend-loaf-phase1.test.js.
 func TestPillRedrawsTypingOnceAFrame(t *testing.T) {
 	data, err := assetFS.ReadFile("assets/pill.js")
@@ -405,8 +404,7 @@ func TestPillRedrawsTypingOnceAFrame(t *testing.T) {
 		`host.removeEventListener("input", onAskInput);`,
 		`if (stopped || typed) return;`,
 		`var read = function () { typed = 0; if (!stopped) update(); };`,
-		`if (window.wsReadPhase) { typed = -1; window.wsReadPhase(read); }`,
-		`else typed = requestAnimationFrame(read);`,
+		`typed = -1; window.wsReadPhase(read);`,
 		`stopped = true;`,
 		`if (typed > 0) cancelAnimationFrame(typed);`,
 	} {

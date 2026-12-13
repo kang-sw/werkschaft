@@ -536,6 +536,7 @@ func (h *Hosted) convert(j *hostedJob, onConvert func(HostedView) error) HostedV
 // Finished history has its own byte budget and count ceiling. It retries
 // failed deletes first, retaining their ID reservations until success.
 func (h *Hosted) admit(j *hostedJob) error {
+	h.retryScripts()
 	h.mu.Lock()
 	var retry []string
 	var claim uint64
@@ -679,7 +680,7 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 		j.row.StartedAt = h.opts.Now().UnixMilli()
 	}
 	if !wasEnded {
-		h.endLocked(j)
+		defer h.finishScriptCleanup(h.endLocked(j))
 	}
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()

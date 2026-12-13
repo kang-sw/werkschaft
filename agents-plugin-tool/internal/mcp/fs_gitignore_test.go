@@ -82,7 +82,7 @@ func TestFSIgnoreRepoAndNestedScopes(t *testing.T) {
 	for _, name := range []string{"excluded.txt", "root-only.txt", "a.tmp", "src/keep.tmp", "src/drop.tmp", "src/local.txt", "src/root-only.txt", "other/local.txt", "blocked/keep.txt", "blocked/drop.txt"} {
 		mustWrite(t, root, name, "x")
 	}
-	got, err := fsGlob(root, "**", true, 0, 200, true)
+	got, err := fsGlob(nil, root, "**", true, 0, 200, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestFSIgnoreRepoAndNestedScopes(t *testing.T) {
 	if !reflect.DeepEqual(paths, want) {
 		t.Fatalf("paths=%v want %v", paths, want)
 	}
-	got, err = fsGlob(filepath.Join(root, "src"), "**", true, 0, 200, true)
+	got, err = fsGlob(nil, filepath.Join(root, "src"), "**", true, 0, 200, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestFSIgnoreRepoAndNestedScopes(t *testing.T) {
 	mustWrite(t, outside, "base/a.txt", "x")
 	mustWrite(t, outside, "base/sub/.gitignore", "*.txt")
 	mustWrite(t, outside, "base/sub/b.txt", "x")
-	got, err = fsGlob(filepath.Join(outside, "base"), "**/*.txt", true, 0, 200, true)
+	got, err = fsGlob(nil, filepath.Join(outside, "base"), "**/*.txt", true, 0, 200, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestFSIgnoreWorktreeCommonExclude(t *testing.T) {
 	mustWrite(t, root, ".git", "gitdir: "+filepath.Join(common, "worktrees", "test")+"\n")
 	mustWrite(t, root, "secret.txt", "x")
 	mustWrite(t, root, "visible.txt", "x")
-	text, err := fsGlob(root, "*.txt", true, 0, 200, false)
+	text, err := fsGlob(nil, root, "*.txt", true, 0, 200, false)
 	if err != nil || text != "visible.txt\n" {
 		t.Fatalf("common exclude: %q %v", text, err)
 	}
@@ -141,21 +141,21 @@ func TestFSIgnoreBoundedReads(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, root, ".gitignore", strings.Repeat("x", 1<<20+1))
 	mustWrite(t, root, "a.txt", "hit\n")
-	o := &fsWalkOptions{protection: wsdashboard.NewProviderCredentialProtection()}
+	o := &fsWalkOptions{protection: &fsProtection{cred: wsdashboard.NewProviderCredentialProtection()}}
 	if rules := o.readIgnore(filepath.Join(root, ".gitignore")); len(rules) != 0 || o.bytes != 0 || o.files != 1 {
 		t.Fatalf("oversized: %+v rules=%v", o, rules)
 	}
 	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.txt\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	o = &fsWalkOptions{protection: wsdashboard.NewProviderCredentialProtection()}
+	o = &fsWalkOptions{protection: &fsProtection{cred: wsdashboard.NewProviderCredentialProtection()}}
 	if rules := o.readIgnore(filepath.Join(root, ".gitignore")); len(rules) != 1 || o.bytes != 6 || o.files != 1 || o.entries != 1 {
 		t.Fatalf("read counters: %+v", o)
 	}
 	t.Logf("one ignore input: %d open, %d bytes, %d entry charged; no subprocess", o.files, o.bytes, o.entries)
 	t.Run("byte cap", func(t *testing.T) {
 		setCap(t, &fsGrepScanBytes, 3)
-		text, err := fsGlob(root, "**", true, 0, 200, true)
+		text, err := fsGlob(nil, root, "**", true, 0, 200, true)
 		if err != nil || !decodeGlob(t, text).Truncated {
 			t.Fatalf("ignore bytes not capped: %s %v", text, err)
 		}

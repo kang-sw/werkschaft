@@ -76,16 +76,18 @@ func (e ephemeralStartError) Is(target error) bool { return target == ErrEphemer
 
 // AcquireSpec identifies an exact warm slot and its rotation/idle policy.
 type AcquireSpec struct {
-	AccountSlotID string
-	Harness       string
-	Model         string
-	Effort        string
-	Provider      string
-	Mode          AcquireMode
-	MaxTurns      int   // BoundedRotation rotation cap (0 -> DefaultEphemeralMaxTurns)
-	MaxTokens     int64 // BoundedRotation token cap (0 -> DefaultEphemeralMaxTokens)
-	SystemPrompt  string
-	IdleTTL       time.Duration // 0 -> DefaultEphemeralIdleTTL
+	// summaryConsumer delegates output normalization to the compaction consumer only.
+	summaryConsumer bool
+	AccountSlotID   string
+	Harness         string
+	Model           string
+	Effort          string
+	Provider        string
+	Mode            AcquireMode
+	MaxTurns        int   // BoundedRotation rotation cap (0 -> DefaultEphemeralMaxTurns)
+	MaxTokens       int64 // BoundedRotation token cap (0 -> DefaultEphemeralMaxTokens)
+	SystemPrompt    string
+	IdleTTL         time.Duration // 0 -> DefaultEphemeralIdleTTL
 }
 
 // EphemeralRequest is one lightweight call executed by EphemeralPool.
@@ -666,7 +668,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		slot.closeProcess()
 	}
 
-	if schema != nil {
+	if schema != nil && !req.Acquire.summaryConsumer {
 		cleaned, err := validateResponseJSON(reply, schema)
 		if err != nil {
 			code := EphemeralErrSchemaViolation

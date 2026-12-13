@@ -31,7 +31,7 @@ document.createElement = function (t) { created++; return new E(t); };
 document.body.animate = function () { anims++; };
 board.addEventListener = function (t, f) { listeners[t] = f; };
 function stuckHeads() { return board.querySelectorAll("section.topic > .tophead").map(function (h) { return !!h.cls["wb-stuck"]; }); }
-` + string(data) + `
+` + schedulerHarness(t) + string(data) + `
 frame();
 check("at rest no head is stuck", stuckHeads(), [false, false, false, false, false, false]);
 board.scrollTop = 1250; listeners.scroll(); frame();

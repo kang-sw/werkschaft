@@ -521,7 +521,7 @@
       var popover = q(".rpop:not([hidden]), .wcam-layer, .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])").some(function (el) { return !(el.classList && el.classList.contains("shp")) && el.getClientRects().length > 0; });
       var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover, toastOverlap: toastOverlap() };
       // The reads above run in the read phase, this write in the write phase.
-      (typeof wsWritePhase === "function" ? wsWritePhase : function (f) { f(); })(function () {
+      wsWritePhase(function () {
         if (root.hasAttribute("data-lifted") !== popover) {
           if (popover) root.setAttribute("data-lifted", ""); else root.removeAttribute("data-lifted");
         }
@@ -529,12 +529,12 @@
       if (head) send("head", head);
       send("layout", layout);
     }
-    // post reads in the read phase (dashboard-layout-phase.js): queued is -1,
+    // post reads in the read phase (wb/layout-phase.js): queued is -1,
     // and a hide (hideFrameNow) or a session swap that cleared it since
     // leaves the queued step nothing to do.
     function phasePost() { if (queued === -1) post(); }
     if (typeof onSessionReset === "function") onSessionReset(function () { if (queued === -1) queued = null; });
-    function queue() { if ((typeof compact === "undefined" || !compact) && !shHidden && !queued) queued = typeof wsReadPhase === "function" ? (wsReadPhase(phasePost), -1) : requestAnimationFrame(post); }
+    function queue() { if ((typeof compact === "undefined" || !compact) && !shHidden && !queued) queued = (wsReadPhase(phasePost), -1); }
     function queueHead() { if (typeof compact !== "undefined" && compact) return; headDirty = true; queue(); }
     if ((typeof compact === "undefined" || !compact) && typeof ideFrameQueueHead !== "undefined") ideFrameQueueHead = queueHead;
     if (typeof compact === "undefined" || !compact) {

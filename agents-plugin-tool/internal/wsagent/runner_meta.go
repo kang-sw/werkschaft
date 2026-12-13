@@ -225,6 +225,56 @@ func (r *Runner) AgentClosedAt(replyID string) (string, bool) {
 	return summary.state.ClosedAt, ok
 }
 
+// HasActiveChildPlaybook reports whether parent currently has an open,
+// resident direct child conversation with the exact Playbook stem whose
+// live state corresponds to AgentRunning, AgentStarting, or AgentBackground.
+// It reads only live r.convs and childrenIndex (never closed/cold/parked
+// records or any storage path) and releases r.mu before taking c.mu.
+func (r *Runner) HasActiveChildPlaybook(parent ParentRef, playbook string) bool {
+	if r == nil || parent.ReplyID == "" || playbook == "" {
+		return false
+	}
+	r.mu.Lock()
+	r.ensureChildrenIndexLocked()
+	ids := r.childrenIndex[parent]
+	if len(ids) == 0 {
+		r.mu.Unlock()
+		return false
+	}
+	var live []*conv
+	for id := range ids {
+		if c := r.convs[id]; c != nil {
+			live = append(live, c)
+		}
+	}
+	r.mu.Unlock()
+	for _, c := range live {
+		if c.isActiveChildPlaybook(parent, playbook) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *conv) isActiveChildPlaybook(parent ParentRef, playbook string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.parkedOut || c.rec.ClosedAt != "" || c.rec.handedOff() {
+		return false
+	}
+	if c.rec.Parent == nil || *c.rec.Parent != parent || c.rec.Playbook != playbook {
+		return false
+	}
+	if c.turn || c.cmpActive || c.bgTasks > 0 {
+		return true
+	}
+	if c.proc != nil {
+		return false
+	}
+	held := c.held + len(c.rec.Mail) + len(c.rec.Queued) + len(c.rec.Reports)
+	return held > 0 && c.lastErr == "" && c.unrequestedCmdWarn == ""
+}
+
 // AgentRecord implements wsdashboard.AgentMetadataHost using the runner's
 // in-memory conversation records.
 func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, bool) {

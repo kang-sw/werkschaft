@@ -98,7 +98,8 @@ func runViewKit(t *testing.T, cases string) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := nodeScript(node, viewKitPrelude+kit+cases+`process.stdout.write(bad.join("\n"));`).CombinedOutput()
+	out, err := nodeScript(node, viewKitPrelude+`var window = win; var requestAnimationFrame = win.requestAnimationFrame, cancelAnimationFrame = win.cancelAnimationFrame;
+`+schedulerHarness(t)+kit+cases+`process.stdout.write(bad.join("\n"));`).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}

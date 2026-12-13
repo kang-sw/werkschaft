@@ -87,7 +87,7 @@ func (r *Runner) deliverCollection(g *spawnCollection) {
 	// select sources. The close cascade uses child loops in the same order.
 	r.resumeMu.Lock()
 	defer r.resumeMu.Unlock()
-	parent := r.conv(g.parent.ReplyID)
+	parent := r.convKnown(g.parent.ReplyID)
 	if parent == nil {
 		return
 	}

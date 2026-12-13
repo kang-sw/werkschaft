@@ -413,10 +413,15 @@
     }
     wkFramePlace();
   }
-  function wkClips(n) { var cs = getComputedStyle(n); return cs.overflowX !== 'visible' || cs.overflowY !== 'visible'; }
+  function wkClips(n) { var cs = window.getComputedStyle(n); return cs.overflowX !== 'visible' || cs.overflowY !== 'visible'; }
   // The layer covers the slot's box, clipped to what its scrolling and clipping ancestors show
   // (the drawer's clip while it opens).
   function wkFramePlace() {
+    if (!WKF.slot || !(ui.open || ui.page || ui.win)) return;
+    window.wsReadPhase(wkFrameRead, { owner: 'tracker', key: 'wiki-frame' });
+  }
+  function wkFrameRead() {
+    if (!(ui.open || ui.page || ui.win)) return;
     var L = $('tkframe'), s = WKF.slot;
     if (!s || L.hidden) return;
     var r = s.getBoundingClientRect(), t = r.top, l = r.left, b = r.bottom, rt = r.right;
@@ -425,9 +430,12 @@
       var q = n.getBoundingClientRect();
       t = Math.max(t, q.top); l = Math.max(l, q.left); b = Math.min(b, q.bottom); rt = Math.min(rt, q.right);
     }
-    var S = L.style;
-    S.left = r.left + 'px'; S.top = r.top + 'px'; S.width = r.width + 'px'; S.height = r.height + 'px';
-    S.clipPath = b > t && rt > l ? 'inset(' + (t - r.top) + 'px ' + (r.right - rt) + 'px ' + (r.bottom - b) + 'px ' + (l - r.left) + 'px)' : 'inset(50%)';
+    window.wsWritePhase(function () {
+      if (WKF.slot !== s) return;
+      var S = L.style;
+      S.left = r.left + 'px'; S.top = r.top + 'px'; S.width = r.width + 'px'; S.height = r.height + 'px';
+      S.clipPath = b > t && rt > l ? 'inset(' + (t - r.top) + 'px ' + (r.right - rt) + 'px ' + (r.bottom - b) + 'px ' + (l - r.left) + 'px)' : 'inset(50%)';
+    }, { owner: 'tracker', key: 'wiki-frame' });
   }
   // The panel shows the wiki: the Items | Wiki switch in the wide layouts, the Wiki tab when narrow.
   function wkShow() { if (ui.layout === 'narrow') { tabState().narrow = 'wiki'; } else wk().mode = 'wiki'; }

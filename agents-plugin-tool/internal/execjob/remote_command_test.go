@@ -40,8 +40,9 @@ func TestRemoteCommandSpill(t *testing.T) {
 			fx := newHostedFixture(t, time.Hour)
 			j := &hostedJob{scriptPath: path, done: make(chan struct{}), out: fx.h.rings.NewJob("script-test")}
 			fx.h.mu.Lock()
-			fx.h.endLocked(j)
+			cleanup := fx.h.endLocked(j)
 			fx.h.mu.Unlock()
+			fx.h.finishScriptCleanup(cleanup)
 			fx.h.Close()
 			if _, err := os.Stat(path); !os.IsNotExist(err) {
 				t.Fatalf("terminal spill remains: %v", err)

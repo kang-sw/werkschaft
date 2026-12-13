@@ -20,12 +20,15 @@ import (
 // memory, and the daemon's caches serve unchanged files, which only skips
 // reads; stream_cache.go, entry_files.go, file_cache.go.)
 type pageReader struct {
-	planUsage   *planUsageStore
-	miniSession func(string) bool
-	tiers       *hudTierCache
-	badges      *tierBadgeCache
-	tierOptions wsconfig.Options
-	timing      *ServerTiming
+	archive         *sessionArchive
+	archiveCopy     bool
+	coldID, coldDir string
+	planUsage       *planUsageStore
+	miniSession     func(string) bool
+	tiers           *hudTierCache
+	badges          *tierBadgeCache
+	tierOptions     wsconfig.Options
+	timing          *ServerTiming
 	// boardJSON selects the optional immutable projection reader.
 	boardJSON bool
 	// lang is the viewer's language, passed to a LangPageSource.
@@ -69,6 +72,9 @@ func (r pageReader) clock() time.Time {
 // snapshot may be shared with other readers (SnapshotCache): the caller
 // only reads it.
 func (r pageReader) readSnapshot(replyID string) *wslive.Snapshot {
+	if r.coldID == replyID {
+		return r.coldSnapshot(replyID)
+	}
 	if r.freshSnapshots {
 		r.snapshots.Invalidate(r.dir, replyID)
 	}
@@ -77,12 +83,18 @@ func (r pageReader) readSnapshot(replyID string) *wslive.Snapshot {
 
 // readSnapshotWithoutObserved serves consumers that do not render model history.
 func (r pageReader) readSnapshotWithoutObserved(replyID string) *wslive.Snapshot {
+	if r.coldID == replyID {
+		return r.coldSnapshot(replyID)
+	}
 	return r.snapshots.snapshotWithoutObserved(r.dir, replyID)
 }
 
 // readFreshSnapshot bypasses presentation TTLs for decisions that write to a
 // session. Hosted RAM remains authoritative when the daemon owns the session.
 func (r pageReader) readFreshSnapshot(replyID string) *wslive.Snapshot {
+	if r.coldID == replyID {
+		return r.coldSnapshot(replyID)
+	}
 	return r.snapshots.FreshSnapshot(r.dir, replyID)
 }
 
@@ -177,6 +189,7 @@ func (r pageReader) served(replyID string) (Session, PageContent, bool) {
 }
 
 func (r pageReader) servedWithError(replyID string) (Session, PageContent, bool, error) {
+	r = r.coldReader(replyID)
 	started := r.timing.Start()
 	if r.index == nil || !ValidReplyID(replyID) {
 		r.timing.End("meta", started, "")
@@ -186,7 +199,7 @@ func (r pageReader) servedWithError(replyID string) (Session, PageContent, bool,
 		r.timing.End("meta", started, "")
 		return Session{}, PageContent{}, false, err
 	}
-	s, ok := r.index.Session(replyID)
+	s, ok := r.sessionFor(replyID)
 	if !ok {
 		err := r.index.readError(replyID)
 		r.timing.End("meta", started, "")
@@ -281,6 +294,7 @@ type sessionReads struct {
 // inboxChanged. An inbox prev did not read (no adapter showed then) is read
 // when an adapter arrives. It returns the reads it used.
 func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChanged, inboxChanged bool) (SessionView, refreshInputs, *sessionReads, bool, error) {
+	r = r.coldReader(replyID)
 	if r.index != nil && ValidReplyID(replyID) {
 		if err := r.index.hydratePending(replyID); err != nil {
 			return SessionView{}, refreshInputs{}, nil, false, err
@@ -293,7 +307,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	ok := false
 	if prev != nil && r.index != nil && ValidReplyID(replyID) {
 		metaStart := r.timing.Start()
-		s, ok = r.index.Session(replyID)
+		s, ok = r.sessionFor(replyID)
 		page = prev.page
 		agentsChanged := ok && r.boardAgentsChanged(replyID, page)
 		r.timing.End("meta", metaStart, "")
@@ -341,7 +355,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			}
 		} else if r.agents == nil {
 			// Fallback when no live in-memory runner is attached (e.g. unit tests).
-			record, hosted := readAgentRecordEnd(SessionDir(r.dir, replyID))
+			record, hosted := readAgentRecordEnd(r.sessionDirFor(replyID))
 			if hosted {
 				if record.Parent != nil {
 					in.IsChild = true
@@ -374,7 +388,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				}
 			}
 		} else if r.agents == nil {
-			record, _ := readAgentRecordEnd(SessionDir(r.dir, replyID))
+			record, _ := readAgentRecordEnd(r.sessionDirFor(replyID))
 			if !hasSessionMeta {
 				in.TierBundle = record.TierBundle
 			}
@@ -410,21 +424,44 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	r.timing.End("meta", started, "")
 	started = r.timing.Start()
 	present := adapterPresent(in.Snapshot, in.Now)
-	if present || !s.Agent {
-		inbox := sessionInbox(r.dir, replyID)
+	if present || !s.Agent || r.coldID == replyID {
+		inbox := r.inboxFor(replyID)
 		if prev != nil && !ringChanged && (prev.conversation || !s.Agent) {
 			reads.ring = prev.ring
 		} else {
-			reads.ring, _ = r.entries.readRing(replyID, wslive.RingDir(SessionDir(r.dir, replyID)))
+			if r.coldID == replyID {
+				_ = r.coldRead(replyID, "ring", &reads.ring, func() (any, error) {
+					return wslive.ReadRing(wslive.RingDir(r.sessionDirFor(replyID)))
+				})
+			} else {
+				reads.ring, _ = r.entries.readRing(replyID, wslive.RingDir(r.sessionDirFor(replyID)))
+			}
 		}
-		if present {
+		if present || r.coldID == replyID {
 			reads.conversation = true
 			if prev != nil && prev.conversation && !inboxChanged {
 				reads.held, reads.claimed, reads.drained = prev.held, prev.claimed, prev.drained
 			} else {
-				reads.held, _ = r.entries.readHeld(replyID, inbox)
-				reads.claimed, _ = r.entries.readClaimed(inbox)
-				reads.drained, _ = r.entries.readDrained(replyID, inbox)
+				if r.coldID == replyID {
+					var body coldInboxBody
+					_ = r.coldRead(replyID, "inbox", &body, func() (any, error) {
+						held, err := r.entries.readHeld(replyID, inbox)
+						if err != nil {
+							return nil, err
+						}
+						claimed, err := r.entries.readClaimed(inbox)
+						if err != nil {
+							return nil, err
+						}
+						drained, err := r.entries.readDrained(replyID, inbox)
+						return coldInboxBody{held, claimed, drained}, err
+					})
+					reads.held, reads.claimed, reads.drained = body.Held, body.Claimed, body.Drained
+				} else {
+					reads.held, _ = r.entries.readHeld(replyID, inbox)
+					reads.claimed, _ = r.entries.readClaimed(inbox)
+					reads.drained, _ = r.entries.readDrained(replyID, inbox)
+				}
 			}
 		}
 		in.Ring, in.Held, in.Claimed, in.Drained = reads.ring, reads.held, reads.claimed, reads.drained
@@ -454,8 +491,15 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			injectedPromptBytes = record.InjectedPromptBytes
 		}
 	}
-	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(SessionDir(r.dir, replyID)), injectedPromptBytes)
+	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(r.sessionDirFor(replyID)), injectedPromptBytes)
+	if r.coldID == replyID {
+		in.Session.Agent = false
+	}
 	view := buildSessionView(in)
+	if r.coldID == replyID {
+		view.Adapter, view.Hosted, view.CanEditSettings, view.WhiteboardCapable = false, false, false, false
+		view.Live, view.ProcessRunning, view.HandedOff = false, false, false
+	}
 	projectHUDIdentity(view.Tree.HUD.Roots, recordHost)
 	r.planUsage.projectContextUsage(view.Band.Context, replyID, r.clock().UnixMilli())
 	r.planUsage.projectHUDUsage(view.Tree.HUD.Roots, r.clock().UnixMilli())
@@ -556,7 +600,7 @@ func (r pageReader) mailStamp(replyID string, contacts bool) (string, []Contact,
 	var b strings.Builder
 	var list []Contact
 	if src, ok := r.source.(MailPrintSource); ok {
-		if s, ok := r.index.Session(replyID); ok {
+		if s, ok := r.sessionFor(replyID); ok {
 			if print, ok := src.MailPrint(s.Registration); ok {
 				fmt.Fprintf(&b, "mail\x00%s\x01", print)
 			}
@@ -567,7 +611,7 @@ func (r pageReader) mailStamp(replyID string, contacts bool) (string, []Contact,
 		if !ok {
 			return "", nil, false
 		}
-		s, ok := r.index.Session(replyID)
+		s, ok := r.sessionFor(replyID)
 		if !ok {
 			return "", nil, false
 		}
@@ -613,11 +657,20 @@ func (r pageReader) indexStamp() (string, bool) {
 // It reads whenever the session page itself is served, adapter present or
 // not; false when the daemon does not serve that reply-id.
 func (r pageReader) history(replyID, before string, n int) (ConversationView, wslive.RingPage, bool, error) {
+	r = r.coldReader(replyID)
 	s, page, ok := r.served(replyID)
 	if !ok {
 		return ConversationView{}, wslive.RingPage{}, false, nil
 	}
-	ring, err := wslive.ReadRingPage(wslive.RingDir(SessionDir(r.dir, replyID)), before, n)
+	var ring wslive.RingPage
+	var err error
+	if r.coldID == replyID {
+		err = r.coldRead(replyID, fmt.Sprintf("history/%s/%d", before, n), &ring, func() (any, error) {
+			return wslive.ReadRingPage(wslive.RingDir(r.sessionDirFor(replyID)), before, n)
+		})
+	} else {
+		ring, err = wslive.ReadRingPage(wslive.RingDir(r.sessionDirFor(replyID)), before, n)
+	}
 	if err != nil {
 		return ConversationView{}, wslive.RingPage{}, true, err
 	}
@@ -625,7 +678,7 @@ func (r pageReader) history(replyID, before string, n int) (ConversationView, ws
 	contacts := resolvedContacts(page.Contacts, reg.ReplyID)
 	cv := conversation(wslive.Lead{}, ring.Records, page.MailBodies, contacts, r.lookup(), pageReplyMarkdown(reg.Project, reg.ReplyID, page), reg)
 	cv.MailboxCtx.Dir = reg.Project
-	splitUserEntries(cv.Entries, wsinbox.AttachmentsDir(sessionInbox(r.dir, replyID)), reg.ReplyID)
+	splitUserEntries(cv.Entries, wsinbox.AttachmentsDir(r.inboxFor(replyID)), reg.ReplyID)
 	cv.Users = countUserEntries(cv.Entries)
 	attributeBoardNavigation(&cv, page.BoardTargets, page)
 	return cv, ring, true, nil
@@ -653,7 +706,7 @@ func (d *Daemon) pages() pageReader {
 	if d.config != nil {
 		opts = d.config.Options
 	}
-	return pageReader{planUsage: d.planUsage, miniSession: d.isMiniSession, tiers: &d.hudTiers, badges: &d.tierBadges, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
+	return pageReader{archive: d.archive, planUsage: d.planUsage, miniSession: d.isMiniSession, tiers: &d.hudTiers, badges: &d.tierBadges, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
 }
 
 // pagesIn is pages reading in the viewer's language.

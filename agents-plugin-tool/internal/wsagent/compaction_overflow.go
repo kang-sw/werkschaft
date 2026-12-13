@@ -113,15 +113,26 @@ func runSummaryLadder(ctx context.Context, l summaryLadder) summaryLadderResult 
 		return r
 	}
 	full := l.Render(100)
+	repairUsed := false
 	attempt := func(spec AcquireSpec, role, step, prompt string, percent int) {
 		if ctx.Err() != nil {
 			r.Err, r.Class = ctx.Err(), "canceled"
 			return
 		}
+		spec.summaryConsumer = true
 		r.Attempts++
 		raw, err := l.Attempt(ctx, spec, prompt, role)
 		r.Err = err
 		r.Summary, r.Accepted, r.Class = classifyPooledSummary(ctx, raw, err, nil, l.Prior)
+		if !r.Accepted && err == nil && ctx.Err() == nil && !repairUsed {
+			repairUsed = true
+			// One repair attempt, including identical tuples; diagnostic is fixed text.
+			log(step, "field=summary rule=nonempty_usable")
+			r.Attempts++
+			raw, err = l.Attempt(ctx, spec, prompt+string(rune(10))+"Repair summary: field=summary rule=nonempty_usable. Return a complete summary with useful content.", role)
+			r.Err = err
+			r.Summary, r.Accepted, r.Class = classifyPooledSummary(ctx, raw, err, nil, l.Prior)
+		}
 		detail := pooledSummaryFailureDetail(r.Class, err)
 		if r.Class == "context overflow" {
 			detail = fmt.Sprintf("context overflow attempt=%d retain=%d%%", r.Attempts, percent)
@@ -133,7 +144,7 @@ func runSummaryLadder(ctx context.Context, l summaryLadder) summaryLadderResult 
 		usable = l.Primary
 		attempt(*usable, "compaction", "primary", full, 100)
 		if r.Accepted {
-			r.Outcome = "pooled"
+			r.Outcome = summarySuccessOutcome(r.Class, "pooled")
 			return r
 		}
 	} else {
@@ -145,6 +156,9 @@ func runSummaryLadder(ctx context.Context, l summaryLadder) summaryLadderResult 
 			reason = "superseded"
 		}
 		log("fallback", "skipped:"+reason)
+		return r
+	}
+	if r.Class == "rejected_summary" {
 		return r
 	}
 	overflow := r.Class == "context overflow"
@@ -163,7 +177,7 @@ func runSummaryLadder(ctx context.Context, l summaryLadder) summaryLadderResult 
 			usable = l.Self
 			attempt(*usable, "compaction-self-fallback", "fallback result", full, 100)
 			if r.Accepted {
-				r.Outcome = "self_fallback"
+				r.Outcome = summarySuccessOutcome(r.Class, "self_fallback")
 				return r
 			}
 		}
@@ -181,9 +195,9 @@ func runSummaryLadder(ctx context.Context, l summaryLadder) summaryLadderResult 
 		}
 		attempt(*usable, role, "shed", l.Render(percent), percent)
 		if r.Accepted {
-			r.Outcome = "pooled"
+			r.Outcome = summarySuccessOutcome(r.Class, "pooled")
 			if usable == l.Self {
-				r.Outcome = "self_fallback"
+				r.Outcome = summarySuccessOutcome(r.Class, "self_fallback")
 			}
 			return r
 		}
@@ -197,4 +211,11 @@ func runSummaryLadder(ctx context.Context, l summaryLadder) summaryLadderResult 
 // ContextOverflow is the typed-error seam used by the shared ladder.
 func (e *backendTurnError) ContextOverflow() bool {
 	return e.confirmedOverflow || overflowCode(e.Code) || overflowWireCode(e.Data)
+}
+
+func summarySuccessOutcome(class, normal string) string {
+	if strings.HasPrefix(class, "pooled_salvaged") {
+		return class
+	}
+	return normal
 }
