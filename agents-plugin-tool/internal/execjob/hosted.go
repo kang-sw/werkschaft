@@ -1254,6 +1254,10 @@ type HostedLaunch struct {
 	CurrentReach func() Reach
 	// requestedPrograms preserves bare names before executable resolution.
 	requestedPrograms []string
+	// admittedPaths are a read-only launch's resolved path operands and
+	// the rule that admitted each (confineOperands); the spawn-lock
+	// re-check holds the read-root ones to CurrentReach.
+	admittedPaths []admittedPath
 	// OnConvert runs once when a still-running job converts to async, before
 	// the job owes its completion notice, so a caller can make the exec id
 	// visible ahead of the first notice admission: the job is not eligible for
