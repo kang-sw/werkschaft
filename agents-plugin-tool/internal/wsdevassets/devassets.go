@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -109,17 +110,21 @@ func publishLocked(next func(prev *Snapshot) (*Root, bool)) *Snapshot {
 	if root == prev.Root {
 		snap.Revision = prev.Revision
 	}
-	if root != prev.Root {
+	// A capped or failed mount has no watcher. Same-root forced refreshes
+	// must retry installation and keep reporting failures until it succeeds.
+	if root != prev.Root || publication.stop == nil {
 		publication.epoch++
 		if publication.stop != nil {
-			publication.stop()
+			retireWatcherLocked(publication.stop)
 			publication.stop = nil
 		}
-		if root != nil {
+		if root != nil && publication.retiring < maxRetiringWatchers {
 			epoch := publication.epoch
 			stop, err := newRootWatcher(root, func() { contentChanged(root, epoch) })
 			snap.RecordError(err)
 			publication.stop = stop
+		} else if root != nil {
+			snap.RecordError(errors.New("dev assets: watcher retirement backlog; remount after cleanup completes"))
 		}
 	}
 	current.Store(snap)
@@ -140,16 +145,32 @@ func OwnWatcher() WatchOwner {
 	return WatchOwner{id: publication.owner}
 }
 
-// Close unmounts the source and joins its watcher if this is still the owner.
+// Close unmounts the source and drains retired watchers for up to two seconds.
+// A stuck filesystem driver must not prevent daemon exit. Cleanup stays tracked
+// after the budget expires and releases its resources if the driver recovers.
 // Call it after draining requests, which may themselves swap the source.
 func (o WatchOwner) Close() {
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	o.closeUntil(timer.C)
+}
+
+func (o WatchOwner) closeUntil(deadline <-chan time.Time) {
 	publication.Lock()
-	defer publication.Unlock()
 	if o.id == 0 || o.id != publication.owner {
+		publication.Unlock()
 		return
 	}
 	publication.owner++
 	publishLocked(func(prev *Snapshot) (*Root, bool) { return nil, prev.Root != nil })
+	drained := publication.drained
+	publication.Unlock()
+	if drained != nil {
+		select {
+		case <-drained:
+		case <-deadline:
+		}
+	}
 }
 
 // readObserver, when set, sees the relative path of every ReadFile on any

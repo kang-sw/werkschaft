@@ -4,8 +4,10 @@ package wsdevassets
 
 import (
 	"encoding/binary"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"unicode/utf16"
 
@@ -77,5 +79,44 @@ func TestWindowsAssetNotificationsIgnoreOnlyDirectoryTimestampNoise(t *testing.T
 		if !windowsAssetNotificationChanged(dir, buf) {
 			t.Fatal("uncertain notification was suppressed")
 		}
+	}
+}
+
+func TestWindowsNativeWatcherStopPendingAndConcurrentChange(t *testing.T) {
+	for _, edit := range []bool{false, true} {
+		t.Run(map[bool]string{false: "pending", true: "concurrent-edit"}[edit], func(t *testing.T) {
+			root := openTree(t)
+			for i := 0; i < 20; i++ {
+				stop, err := platformWatchRoot(root, func() {})
+				if err != nil {
+					t.Fatal(err)
+				}
+				start, writeDone := make(chan struct{}), make(chan struct{})
+				var writeErr error
+				go func() {
+					defer close(writeDone)
+					<-start
+					if edit {
+						writeErr = os.WriteFile(filepath.Join(root.Dir(), AssetDirs[0], "edit.css"), []byte("edit"), 0600)
+					}
+				}()
+				done := make(chan struct{})
+				go func() {
+					close(start)
+					var wg sync.WaitGroup
+					wg.Add(2)
+					for j := 0; j < 2; j++ {
+						go func() { defer wg.Done(); stop() }()
+					}
+					wg.Wait()
+					close(done)
+				}()
+				wstestutil.WaitSignal(t, "native stop joins pending I/O", done)
+				wstestutil.WaitSignal(t, "concurrent edit completed", writeDone)
+				if writeErr != nil {
+					t.Fatal(writeErr)
+				}
+			}
+		})
 	}
 }
