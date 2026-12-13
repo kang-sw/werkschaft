@@ -93,3 +93,18 @@ test("notifications and knock survive DTO round trips while malformed additions 
   assert.deepEqual(EVENT_PAYLOAD_KEYS["ui:pointer"], ["hover", "action", "knock"]);
   assert.deepEqual(EVENT_PAYLOAD_KEYS["mail:received"], []);
 });
+
+test("knock coordinates clamp and malformed axes drop independently", () => {
+  for (const [axes, expected] of [
+    [{}, {}], [{ dirX: 8, dirY: -9 }, { dirX: 1, dirY: -1 }],
+    [{ dirX: NaN, dirY: 0.5 }, { dirY: 0.5 }],
+    [{ dirX: -0.5, dirY: Infinity }, { dirX: -0.5 }],
+    [{ dirX: "0", dirY: null }, {}],
+    [Object.create({ dirX: 1, dirY: 1 }), {}],
+  ]) {
+    const result = sanitizeEvent({ kind: "ui:pointer", atMs: 1,
+      payload: { hover: "stage", action: "poke", knock: Object.assign(Object.create(Object.getPrototypeOf(axes)), { kind: "annoyed_tap", count: 3 }, axes) } });
+    assert.deepEqual(result, { kind: "ui:pointer", atMs: 1,
+      payload: { hover: "stage", action: "poke", knock: { kind: "annoyed_tap", count: 3, ...expected } } });
+  }
+});

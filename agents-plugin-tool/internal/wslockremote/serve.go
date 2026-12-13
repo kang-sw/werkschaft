@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 type Workspace struct {
@@ -186,7 +188,7 @@ func serveRsync(ctx context.Context, ch *Channel, root, rel string, args RsyncSe
 	// Rewrite even a validated path; the client never chooses an absolute
 	// server destination. ./ also disambiguates leading '-' path segments.
 	argv = append(argv, ".", "./"+rel+"/")
-	cmd := exec.CommandContext(ctx, LookRsync(), argv...)
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, LookRsync(), argv...))
 	cmd.Dir = root
 	var stderr diagnosticBuffer
 	cmd.Stdout = ch

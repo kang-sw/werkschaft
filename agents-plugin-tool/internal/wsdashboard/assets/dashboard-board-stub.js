@@ -4,7 +4,7 @@
   var stubState;
   var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 12, STUB_SLICE_MS = 6;
   function stubSt() {
-    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, tail: null, update: null, dockQueued: false });
+    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), unavailable: new Map(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, tail: null, update: null, dockQueued: false });
   }
   function stubLoadingHost() { return stubBoard() || (doc && doc.documentElement) || null; }
   function stubLoadingApply(active, detail) {
@@ -155,6 +155,7 @@
   function boardStubWant(sec) {
     var k = sec && topicKey(sec), st = stubSession();
     if (k === null || k === undefined) return;
+    if (!st.queued.has(k) && st.unavailable.get(k) === sec.getAttribute("data-th")) return;
     st.want.add(k);
     if (st.queued.has(k)) {
       var gen = BoardViewport.generation();
@@ -207,11 +208,12 @@
     var names = [];
     boardStubs().forEach(function (s) {
       var k = topicKey(s);
-      if (k !== null && (!tried || !tried.has(k)) && (includeEvicted || !virtualEvictedMeta.has(k) || st.want.has(k)) && !st.queued.has(k) && names.indexOf(k) < 0) names.push(k);
+      if (k !== null && st.unavailable.get(k) !== s.getAttribute("data-th") && (!tried || !tried.has(k)) && (includeEvicted || !virtualEvictedMeta.has(k) || st.want.has(k)) && !st.queued.has(k) && names.indexOf(k) < 0) names.push(k);
     });
     names = stubOrder(names).slice(0, STUB_BATCH);
     if (!names.length || !window.fetch) return Promise.resolve(0);
     if (tried) names.forEach(function (k) { tried.add(k); });
+    var requested = new Map(names.map(function (k) { var sec = boardStubFind(k); return [k, sec && sec.getAttribute("data-th")]; }));
     var vpGen = BoardViewport.generation();
     var url = "/s/" + rid + "/board/topics?" + names.map(function (n) { return "name=" + encodeURIComponent(n); }).join("&");
     st.load = fetch(url, { credentials: "same-origin" }).then(function (r) {
@@ -220,9 +222,12 @@
     }).then(function (ans) {
       if (stubState !== st || BoardViewport.generation() !== vpGen) return 0; // a swap or reset superseded this answer
       st.load = null; st.fails = 0;
+      // A successful response may omit a topic, carry a stale hash or invalid
+      // HTML. Retry that revision only after a stream reconnect/change.
+      requested.forEach(function (hash, k) { st.unavailable.set(k, hash); });
       var n = boardStubInstall(ans && ans.topics || []);
       // Stubs past the batch go next; one the answer left (stale) waits for the stream.
-      if (boardStubs().some(function (s) { var k = topicKey(s); return (!virtualEvictedMeta.has(k) || st.want.has(k)) && names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);
+      if (boardStubs().some(function (s) { var k = topicKey(s); return st.unavailable.get(k) !== s.getAttribute("data-th") && (!virtualEvictedMeta.has(k) || st.want.has(k)) && names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);
       return n;
     }, function () {
       if (stubState !== st || BoardViewport.generation() !== vpGen) return 0;
@@ -245,8 +250,9 @@
   // stopped the fill retries from scratch.
   function boardStubStreamOpen() {
     var st = stubSt(), stopped = st.fails >= STUB_FAILS;
-    st.fails = 0;
-    if (stopped && boardStubs().length) boardStubSchedule(0);
+    var missed = st.unavailable.size;
+    st.unavailable.clear(); st.fails = 0;
+    if ((stopped || missed) && boardStubs().length) boardStubSchedule(0);
   }
   // boardStubFind is the stub section standing for k, wherever the board
   // placed it (a pinned or docked topic lives outside the board region).
@@ -266,6 +272,7 @@
     while (node.firstChild) sec.appendChild(node.firstChild);
     sec.removeAttribute("data-wb-stub"); sec.removeAttribute("data-wb-virtual");
     if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(sec);
+    vpBindSec(sec);
     stubSt().docked.push({ sec: sec, hash: topicSeen(sec) });
   }
   function stubBoard() { return typeof region === "function" ? region("board") : null; }
@@ -281,10 +288,11 @@
     var node = tpl.content.firstElementChild;
     if (!node || topicKey(node) !== t.name || tpl.content.childNodes.length !== 1) return false;
     boardStubCanon(t.name, t.hash, node);
-    var wanted = st.want.delete(t.name);
+    st.unavailable.delete(t.name);
+    var wanted = st.want.has(t.name);
     st.filled++;
     if (!board || !board.contains(sec)) {
-      if (!sec.hasAttribute("data-overview-live") && !virtualEvictedMeta.has(t.name)) { boardStubDocked(sec, node); return true; }
+      if (!sec.hasAttribute("data-overview-live") && !virtualEvictedMeta.has(t.name)) { boardStubDocked(sec, node); st.want.delete(t.name); return true; }
       sec.removeAttribute("data-wb-stub");
       virtualInstallStub(t.name, node);
       vpInvVirtual(t.name);

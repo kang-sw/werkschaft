@@ -504,7 +504,8 @@ func TestHUDNodeCompactionState(t *testing.T) {
 	// D: compacting now with two behind it.
 	d := row
 	d.Compacting, d.Compactions, d.CompactOrigin = true, 2, wslive.CompactOriginAuto
-	if n := run(d); !n.Compacting || n.Compactions != 2 || n.CompactOrigin != "auto" {
+	d.CompactionWarnings = 7
+	if n := run(d); !n.Compacting || n.Compactions != 2 || n.CompactionWarnings != 7 || n.CompactOrigin != "auto" {
 		t.Fatalf("compacting now = %+v", n)
 	}
 	// E: idle with a count, whatever the origin.
@@ -517,14 +518,14 @@ func TestHUDNodeCompactionState(t *testing.T) {
 	}
 	// F: never compacted carries nothing.
 	raw, _ := json.Marshal(run(row))
-	for _, k := range []string{"compacting", "compactions", "compactOrigin"} {
+	for _, k := range []string{"compacting", "compactions", "compactionWarnings", "compactOrigin"} {
 		if strings.Contains(string(raw), k) {
 			t.Fatalf("never compacted leaked %s into %s", k, raw)
 		}
 	}
 	neg := row
-	neg.Compactions = -4
-	if n := run(neg); n.Compactions != 0 {
+	neg.Compactions, neg.CompactionWarnings = -4, -4
+	if n := run(neg); n.Compactions != 0 || n.CompactionWarnings != 0 {
 		t.Fatalf("negative count = %+v", n)
 	}
 }
@@ -693,5 +694,37 @@ func TestHUDOwnJSON(t *testing.T) {
 	}
 	if got := hudOwnJSON(HUDView{Roots: []HUDNode{{ID: "p", Task: "x", Done: 1}}}); got != "" {
 		t.Errorf("no own rows = %q", got)
+	}
+}
+
+func TestCompactingChildActiveDisplay(t *testing.T) {
+	for _, holding := range []bool{false, true} {
+		a := wslive.Agent{ID: "worker", Status: wslive.StatusDone, Compacting: true, Holding: holding}
+		v := buildSessionView(pageInputs{
+			Session:  liveSession("self", "/p", testNow),
+			Snapshot: liveSnap(testNow, wslive.Lead{}, a), Now: testNow, Lookup: lookupOf(nil, nil),
+		})
+		if !activeChild(a) || len(v.Tree.RunningAgents()) != 1 || len(v.Tree.EndedAgents()) != 0 {
+			t.Fatalf("compacting child left active list: %+v", v.Tree)
+		}
+		if len(v.Tree.HUD.Roots) != 1 || v.Tree.HUD.Roots[0].State != "compacting" {
+			t.Fatalf("compacting root folded or mislabeled: %+v", v.Tree.HUD)
+		}
+		if hudNodeState(a) != "compacting" {
+			t.Fatal("holding/idle masked compaction")
+		}
+		regions, err := renderSessionRegions(v, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		html := string(regions[regionTree].HTML)
+		// Compact row, agents panel and model hover all use the compaction pill.
+		if strings.Count(html, `class="phase compacting"`) < 3 || strings.Contains(html, `class="agp-epill`) || strings.Contains(html, `class="shp-source" data-stale="1"`) {
+			t.Fatalf("compacting child displayed as ended: %s", html)
+		}
+		a.Compacting = false
+		if !holding && activeChild(a) {
+			t.Fatal("settled child stayed active")
+		}
 	}
 }

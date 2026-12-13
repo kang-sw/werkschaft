@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
@@ -144,6 +145,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			remoteError(c, "protocol", err)
 			return 1
 		}
+		sendNotice(remoteEntryFreeSpaceNotice(start.RemoteRoot, start.WarnFreeBytes, remoteAvailableBytes))
 	}
 	if start.Type == wslockremote.ControlStart {
 		if start.KeepaliveSec > 0 {
@@ -529,7 +531,7 @@ func lockRemotePayloadMain(argv []string, stdin io.Reader, stdout, stderr io.Wri
 		fmt.Fprintln(stderr, err)
 		return 126
 	}
-	cmd := exec.Command(argv[3], argv[4:]...)
+	cmd := wsexec.HideWindow(exec.Command(argv[3], argv[4:]...))
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = cwd, stdin, stdout, stderr
 	cmd.Env = remoteWithoutPayloadPrivateEnv(os.Environ())
 	if claim != nil {

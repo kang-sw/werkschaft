@@ -124,6 +124,13 @@ type RailRow struct {
 	// Starred marks a starred session whose star counts (the rail layout's
 	// stars; a child's is inert while it is a child).
 	Starred bool
+	// SquadLeader marks the elected Squad Leader of its worktree (squad.go);
+	// SquadEligible marks a session that could lead it (an active,
+	// top-level, ordinary lead in a resolved worktree), so the row menu
+	// offers promotion when it does not lead. Both come from the daemon's
+	// squad projection snapshot only.
+	SquadLeader   bool
+	SquadEligible bool
 	// The tree, as the rail layout sets it (orderRailView). Group is the
 	// path of the worktree group the session belongs to (its worktree, or
 	// a plain-folder workspace). Children are a live top-level row's live

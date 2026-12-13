@@ -1416,12 +1416,16 @@ func TestClaudeRingCallIDMatchesTheAuditCallID(t *testing.T) {
 	r.end()
 
 	st := wslive.NewState("")
+	var entries []wslive.RingEntry
 	r.mu.Lock()
 	for i, ev := range r.evs {
 		if ev.Live != nil {
-			if _, err := st.Apply(*ev.Live, int64(1000+i)); err != nil {
+			res, err := st.Apply(*ev.Live, int64(1000+i))
+			if err != nil {
 				t.Fatal(err)
 			}
+			// Completed calls persist at the batch event, before the reply.
+			entries = append(entries, res.Ring...)
 		}
 	}
 	r.mu.Unlock()
@@ -1429,8 +1433,9 @@ func TestClaudeRingCallIDMatchesTheAuditCallID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	entries = append(entries, res.Ring...)
 	var ring []string
-	for _, e := range res.Ring {
+	for _, e := range entries {
 		if e.Kind == wslive.RingTools {
 			for _, b := range e.Tools.Batches {
 				for _, c := range b.CallArgs {

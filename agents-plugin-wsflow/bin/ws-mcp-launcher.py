@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform as platform_module
+import queue
 import re
 import shlex
 import shutil
@@ -18,6 +19,7 @@ import uuid
 from pathlib import Path
 
 
+_DAEMON_STARTERS = []
 _BREADCRUMB_DIR: Path | None = None
 RUNTIME_DOWNLOAD_TIMEOUT = 10.0
 RUNTIME_BUILD_TIMEOUT = 120.0
@@ -268,6 +270,16 @@ def source_runtime_metadata(tool_dir: Path) -> dict:
     version = re.search(r'^var version = "([^"]+)"', main, re.MULTILINE)
     commit = re.search(r'^var sourceCommit = "([^"]+)"', main, re.MULTILINE)
     protocol = re.search(r'^const ProtocolVersion = "([^"]+)"', server, re.MULTILINE)
+    if protocol is None:
+        # Newer source trees share the literal through mcpframe; older trees
+        # declare it in server.go and need no mcpframe package.
+        protocol_source = tool_dir / "internal" / "mcpframe" / "protocol.go"
+        if protocol_source.is_file():
+            protocol = re.search(
+                r'^const ProtocolVersion = "([^"]+)"',
+                protocol_source.read_text(encoding="utf-8"),
+                re.MULTILINE,
+            )
     if version is None or commit is None or protocol is None:
         raise ValueError("cannot read runtime identity from build source")
     return {"version": version[1], "source_commit": commit[1], "mcp_protocol": protocol[1]}
@@ -1075,6 +1087,193 @@ def stage_daemon_binary(binary: Path, bin_dir: Path) -> Path:
     return target
 
 
+class PublisherLock:
+    """Share-mode-zero lock shared with the native and desktop publishers."""
+
+    def __init__(self, bin_dir: Path, deadline: float):
+        import ctypes
+        from ctypes import wintypes
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = self.kernel.CreateFileW
+        create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                           wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        create.restype = wintypes.HANDLE
+        self.kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.kernel.CloseHandle.restype = wintypes.BOOL
+        self.handle = None
+        while time.monotonic() < deadline:
+            handle = create(str(bin_dir / "ws-mcp-dashboard.publish.lock"),
+                            0xC0000000, 0, None, 4, 0x80, None)
+            if handle != ctypes.c_void_p(-1).value:
+                self.handle = handle
+                return
+            error = ctypes.get_last_error()
+            if error != 32:
+                raise ctypes.WinError(error)
+            # Contention backoff only; the existing startup deadline owns it.
+            time.sleep(min(0.01, max(0, deadline - time.monotonic())))
+        raise TimeoutError("canonical publisher lock deadline expired")
+
+    def close(self):
+        if self.handle is not None:
+            self.kernel.CloseHandle(self.handle)
+            self.handle = None
+
+
+def cleanup_canonical_asides(bin_dir: Path) -> None:
+    for aside in bin_dir.glob("ws-mcp-dashboard.exe.ws-mcp-dashboard.*.tmp.old"):
+        if not aside.is_file():
+            continue
+        try:
+            aside.unlink()
+        except OSError as exc:
+            note(f"retained executable aside {aside}: {exc}")
+
+
+def select_canonical_binary(source: Path, bin_dir: Path, digest: str, live: bool) -> Path:
+    """Caller holds PublisherLock; a live differing owner arbitrates in Go."""
+    canonical = bin_dir / "ws-mcp-dashboard.exe"
+    cleanup_canonical_asides(bin_dir)
+    try:
+        current = sha256_file(canonical) if canonical.stat().st_size else ""
+    except OSError:
+        current = ""
+    if current == digest:
+        return canonical
+    if current and live:
+        # The only transient starter: an upgrade while another build is live.
+        # External callers pass their runtime image, never the retained twin.
+        return source
+    temp = bin_dir / f"ws-mcp-dashboard.{uuid.uuid4().hex}.tmp"
+    aside = canonical.with_name(canonical.name + "." + temp.name + ".old")
+    moved = False
+    try:
+        shutil.copyfile(source, temp)
+        if sha256_file(temp) != digest:
+            raise OSError("canonical executable source hash mismatch")
+        if canonical.exists():
+            os.rename(canonical, aside)
+            moved = True
+        try:
+            os.rename(temp, canonical)
+        except OSError:
+            if moved:
+                os.rename(aside, canonical)
+            raise
+    finally:
+        temp.unlink(missing_ok=True)
+    cleanup_canonical_asides(bin_dir)
+    return canonical
+
+
+def run_daemon_starter(argv, env, budget, os_name, release_publisher=lambda: None):
+    """Read startup lines without waiting for a serving daemon to exit."""
+    deadline = time.monotonic() + budget
+    options = dict(env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                   stderr=subprocess.PIPE, bufsize=0)
+    if os_name == "windows":
+        options["creationflags"] = 0x01000000 | 0x00000200 | 0x08000000
+    else:
+        options["start_new_session"] = True
+    proc = None
+    threads = []
+    events = queue.Queue()
+    stderr = bytearray()
+
+    def read_stdout():
+        total = 0
+        try:
+            while True:
+                line = proc.stdout.readline(65537)
+                total += len(line)
+                if total > 65536:
+                    events.put(b"x" * 65537)
+                    return
+                events.put(line)
+                if not line or len(line) > 65536:
+                    return
+                try:
+                    payload = json.loads(line)
+                except ValueError:
+                    payload = None
+                if isinstance(payload, dict) and all(k in payload for k in ("outcome", "port", "pid", "version")):
+                    return
+        except (OSError, ValueError):
+            events.put(b"")
+
+    def read_stderr():
+        try:
+            while True:
+                chunk = proc.stderr.read(4096)
+                if not chunk:
+                    return
+                stderr.extend(chunk)
+                del stderr[:-65536]
+        except (OSError, ValueError):
+            pass
+
+    try:
+        try:
+            proc = subprocess.Popen(argv, **options)
+        except OSError as exc:
+            if os_name != "windows" or getattr(exc, "winerror", None) != 5:
+                raise
+            options["creationflags"] &= ~0x01000000
+            proc = subprocess.Popen(argv, **options)
+        for target in (read_stdout, read_stderr):
+            thread = threading.Thread(target=target, daemon=True)
+            thread.start()
+            threads.append(thread)
+        output = []
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(argv, budget)
+            try:
+                line = events.get(timeout=remaining)
+            except queue.Empty:
+                raise subprocess.TimeoutExpired(argv, budget)
+            if len(line) > 65536:
+                raise OSError("daemon-start protocol line too long")
+            text = line.decode("utf-8", errors="replace").replace("\r\n", "\n")
+            if text.startswith("WS_EXECUTABLE_IDENTITY "):
+                if text.strip() != "WS_EXECUTABLE_IDENTITY " + env.get("WS_DASHBOARD_EXPECTED_HASH", ""):
+                    raise OSError("daemon-start executable identity mismatch")
+                release_publisher()
+                continue
+            output.append(text)
+            try:
+                outcome = json.loads(text)
+            except ValueError:
+                outcome = None
+            if isinstance(outcome, dict) and all(k in outcome for k in ("outcome", "port", "pid", "version")):
+                release_publisher()
+                code = proc.poll()
+                return subprocess.CompletedProcess(argv, 0 if code is None else code,
+                                                   "".join(output), stderr.decode("utf-8", errors="replace")), proc
+            if not line:
+                code = proc.wait(timeout=max(0.001, deadline - time.monotonic()))
+                for thread in threads:
+                    thread.join(timeout=max(0, deadline - time.monotonic()))
+                return subprocess.CompletedProcess(argv, code, "".join(output),
+                                                   stderr.decode("utf-8", errors="replace")), proc
+    except BaseException:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
+    finally:
+        release_publisher()
+        if proc is not None:
+            for pipe in (proc.stdout, proc.stderr):
+                pipe.close()
+            for thread in threads:
+                # Readiness ends caller ownership; never wait on a serving
+                # child or on a pipe inherited by one of its descendants.
+                thread.join(timeout=0)
+
+
 def read_running_executable(daemon_dir: Path) -> dict:
     """Read the last lock-owning daemon's retained build, only for restart.
 
@@ -1757,20 +1956,46 @@ class DaemonLink:
         env["WS_MCP_LAUNCHER_START_LOCK_HELD"] = "1"
         if not env.get("WS_MCP_HOLDER_PYTHON") and sys.executable:
             env["WS_MCP_HOLDER_PYTHON"] = sys.executable
+        env["WS_MCP_DAEMON_START_SERVE"] = "1"
+        publisher = None
         try:
-            proc = subprocess.run(
-                argv,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=budget,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
+            launch_deadline = time.monotonic() + budget
+            digest = self.content_hash()
+            if self.os_name == "windows":
+                publisher = PublisherLock(self.daemon_dir / DAEMON_BIN_DIR_NAME, launch_deadline)
+                _, health = self.probe(min(self.answer_budget, max(0.01, launch_deadline - time.monotonic())))
+                if self.hosted_package and health is not None:
+                    # A racing starter won; hosted launchers follow its build.
+                    self.started = False
+                    return True
+                selected = select_canonical_binary(staged, self.daemon_dir / DAEMON_BIN_DIR_NAME,
+                                                   digest, health is not None)
+                # Publish verified staged bytes, but never execute the twin.
+                # Only a live different owner needs the runtime-image starter.
+                argv[0] = str(self.binary if selected == staged else selected)
+                if selected == staged:
+                    publisher.close()
+            elif self.os_name == "darwin":
+                stable = self.daemon_dir / DAEMON_BIN_DIR_NAME / "ws-mcp-dashboard"
+                try:
+                    if sha256_file(stable) == digest:
+                        argv[0] = str(stable)
+                except OSError:
+                    pass
+            env["WS_DASHBOARD_EXPECTED_HASH"] = digest
+            proc, child = run_daemon_starter(argv, env, max(0, launch_deadline - time.monotonic()),
+                                             self.os_name, publisher.close if publisher else lambda: None)
+            # Serving children outlive their DaemonLink; retain their Popen
+            # objects until exit to avoid destructor ResourceWarnings.
+            _DAEMON_STARTERS[:] = [p for p in _DAEMON_STARTERS if p.poll() is None]
+            _DAEMON_STARTERS.append(child)
+        except (OSError, subprocess.SubprocessError, DaemonHung, DaemonUnavailable) as exc:
             self.start_error = f"daemon-start failed: {exc}"
             note(self.start_error)
             return False
+        finally:
+            if publisher is not None:
+                publisher.close()
         self.start_output = proc.stdout
         self.start_returncode = proc.returncode
         for line in proc.stderr.splitlines():

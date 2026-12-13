@@ -25,7 +25,7 @@ func AgentTurnReporter(log io.Writer) func(wsagent.TurnReport) {
 		content := wsagent.ReportText(rep)
 		if rep.Text == "" {
 			address := wsagent.AgentAddress(rep.Result.ID)
-			content = fmt.Sprintf("Reply with mailbox.send(to: %q).\n%s", address, content)
+			content = fmt.Sprintf("Reply with mailbox.send(to: %q).\n%s In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool.", address, content)
 		}
 		hold := rep.CollectionHold()
 		if !hold.BeginPost() {

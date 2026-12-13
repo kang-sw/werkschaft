@@ -59,7 +59,7 @@ func TestCapabilityLineageResponses(t *testing.T) {
 				}
 				return
 			}
-			if !bytes.Contains(body, []byte(previewLineageResponder)) {
+			if !bytes.Contains(body, []byte(previewResponder())) {
 				t.Fatal("missing responder")
 			}
 			if strings.HasSuffix(tc.name, ".svg") {
@@ -80,7 +80,7 @@ func TestCapabilityLineageResponses(t *testing.T) {
 						}
 					}
 				}
-				if scripts != 1 || !bytes.Contains(body, []byte("<![CDATA["+previewLineageResponder+"]]>")) {
+				if scripts != 1 || !bytes.Contains(body, []byte("<![CDATA["+previewResponder()+"]]>")) {
 					t.Fatal("missing CDATA script")
 				}
 			}
@@ -96,12 +96,11 @@ func TestLineageUnsafeScriptBody(t *testing.T) {
 }
 
 func TestLineageResponderContract(t *testing.T) {
-	for _, token := range []string{"wsPreviewLineage", "e.source !== window.parent", "Number.isSafeInteger(m.id)", "Number.isFinite(v)", "document.elementFromPoint", "chain.length < 12", "chain.unshift", "slice(0, 3)", "compact(v, 120)", "compact(el.textContent, 200)", "getAttribute(\"class\")", "catch (_)"} {
-		if !strings.Contains(previewLineageResponder, token) {
-			t.Errorf("missing %q", token)
+	// Browser coverage exercises the actual generated and fallback scripts
+	// with hidden descendants, clipped text and editable controls.
+	for _, script := range []string{previewLineageResponder, previewResponder()} {
+		if strings.Contains(script, ".textContent") || strings.Contains(script, ".className") {
+			t.Fatal("aggregate text or SVG className object read")
 		}
-	}
-	if strings.Contains(previewLineageResponder, ".className") {
-		t.Fatal("SVG className object read")
 	}
 }

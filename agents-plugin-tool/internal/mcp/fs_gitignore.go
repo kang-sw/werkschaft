@@ -283,6 +283,7 @@ func fsIgnored(rules []fsIgnoreRule, path string, isDir bool) bool {
 // Counters are shared with grep's content reads. Ignore inputs are type-5
 // project files, read at most once per visited scope during an action.
 type fsWalkOptions struct {
+	pruneDir                   func(rel string) bool
 	// maxDepth bounds glob descent; zero preserves unrestricted traversal.
 	maxDepth                   int
 	denied                     func(string) bool

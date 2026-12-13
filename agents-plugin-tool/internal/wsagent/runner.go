@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexec"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -147,10 +148,20 @@ type AuditViewReader interface {
 }
 
 // Options configures a Runner.
+// WorkerToolExposure carries the current launch facts used by MCP discovery.
+type WorkerToolExposure struct {
+	FileWrites         *wsfs.FileWriteSession
+	Conversation       string
+	ExecCutover        string
+	NativeReadsRemoved bool
+}
+
 type Options struct {
 	// SessionAddressContext reads current repository, branch and label from RAM.
 	// It must not call back into the runner or perform filesystem work.
 	SessionAddressContext func(replyID, root, label string) (repo, branch, liveLabel string)
+	// SquadContext reads the current worktree projection from RAM.
+	SquadContext func(replyID string) (wsdashboard.SquadView, bool)
 
 	EscalationClock EscalationClock
 	// Lead lifecycle observers run on c.loop, only for hosted top-level leads
@@ -230,6 +241,8 @@ type Options struct {
 	// token (mayHoldToken), without passing any bearer secret to the renderer.
 	// Nil or an empty result appends nothing; errors degrade without failing spawn.
 	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool) (string, error)
+	// WorkerDirectTools returns the directly exposed worker tools; nil retains legacy exposure.
+	WorkerDirectTools func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool, exposure WorkerToolExposure) ([]string, error)
 	// LeadNativeAutoAllowedTools resolves the lead connection's authorized MCP rules.
 	// A configured callback must succeed with a nonempty result before native auto launches.
 	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)
@@ -395,6 +408,8 @@ type Options struct {
 	beforeExpiryCascade func(id string)
 	// beforeExpiryNodeClose pauses expiry right before closing node id (tests).
 	beforeExpiryNodeClose func(id string)
+	// beforeWorktreeIdleClose pauses after quiet validation, before atomic close (tests).
+	beforeWorktreeIdleClose func(id string)
 	// beforeOwnerCloseCascade pauses CloseConversation after mini teardown (tests).
 	beforeOwnerCloseCascade func(id string)
 	// admitCompletionAdmitting pauses AdmitCompletion between open and wmu (tests).
@@ -545,6 +560,7 @@ type Runner struct {
 	closedBasePrune      map[string]bool
 	childrenIndex        map[ParentRef]map[string]bool // mu; parent identity is immutable
 	childrenIndexed      bool                          // mu; lazy index initialized for direct-constructed runners
+	execPresentation     execPresentationState         // mu; independent of edge-only descendantRev
 	descendantRev        atomic.Uint64                 // bumped only under mu on childrenIndex edge add/remove
 	descendantCache      map[string][]string           // mu; cached DescendantIDs slices keyed by rootID, cleared on edge change
 	pendingSpawns        map[ParentRef]int             // mu; in-flight width-checked spawns until registered
@@ -669,9 +685,11 @@ type Runner struct {
 	// companionPrompts supplies a companion-work Brain's live persona text
 	// (SetCompanionPromptSource).
 	companionPrompts atomic.Pointer[companionPromptHolder]
+	companionChoices atomic.Pointer[Support]
 	// companionLive coalesces a Brain's live-context changes into mid-turn
 	// deliveries (NotifyCompanionLiveChanged).
 	companionLive companionLiveNotifier
+	squadLive     companionLiveNotifier
 
 	// watchers are Watch's callbacks, by registration (watchMu).
 	watchMu  sync.Mutex

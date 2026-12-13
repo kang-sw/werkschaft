@@ -127,9 +127,10 @@ type Event struct {
 	// Compacting, Compactions and CompactOrigin carry a Pi agent's compaction
 	// state (Agent.Compacting, Agent.Compactions, Agent.CompactOrigin). Like
 	// Holding they are authoritative on a Pi event, zero values included.
-	Compacting    bool   `json:"compacting,omitempty"`
-	Compactions   int    `json:"compactions,omitempty"`
-	CompactOrigin string `json:"compactOrigin,omitempty"`
+	Compacting         bool   `json:"compacting,omitempty"`
+	Compactions        int    `json:"compactions,omitempty"`
+	CompactionWarnings int    `json:"compactionWarnings,omitempty"`
+	CompactOrigin      string `json:"compactOrigin,omitempty"`
 	// Caption replaces the caption when present; "" clears it.
 	Caption *string `json:"caption,omitempty"`
 	// Batches replaces the agent's batch list when present.
@@ -246,9 +247,10 @@ type agentState struct {
 	holding, holdingShell, alive         bool
 	// compacting is whether a compaction is queued or running; compactions
 	// counts the completed ones and compactOrigin names the latest's origin.
-	compacting    bool
-	compactions   int
-	compactOrigin string
+	compacting         bool
+	compactionWarnings int
+	compactions        int
+	compactOrigin      string
 	// endUnknown marks a row whose observation ended with the outcome
 	// unknown (Event.EndUnknown); endedAt is then the observation's end.
 	endUnknown bool
@@ -283,9 +285,15 @@ type State struct {
 	compactStartedAt int64
 	compactTrigger   string
 
-	// gap holds the lead's batches finished since its last conversation
-	// entry (toolGap); flushTools moves it to the ring.
-	gap toolGap
+	// pending holds completions until the owner drains them for one append.
+	pending []RingEntry
+	// callBatches follows the adapter's full batch window; callIDs survives
+	// resets and is bounded independently of that window.
+	callBatches map[string]*callBatchLedger
+	callIDs     map[string]struct{}
+	callUsage   map[string]*TokenUsage
+	callIDOrder []string
+	callIDNext  int
 
 	agents map[string]*agentState
 	// spawnAliases groups native/daemon producer ids for retention. A native
@@ -397,7 +405,7 @@ func (st *State) RecordDoSubCall(callID, parentID, tool, argsPreview string, sta
 	} else {
 		st.lead.done++
 	}
-	st.gap.add(BatchView{
+	st.queueTools(BatchView{
 		Epoch: "ws-do", Seq: int64(st.batchesEnded), ToolNames: []string{tool},
 		CallCount: 1, Failed: failures, StartedAt: startedAt, EndedAt: endedAt,
 		Calls: []BatchCall{{Name: tool, ID: cleanLine(callID, CallIDMaxBytes),
@@ -443,7 +451,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 	switch ev.Kind {
 	case KindReset:
 		st.summary.resync = st.turnStartedAt > 0
-		*st = State{replyID: st.replyID, adapter: st.adapter, scrub: st.scrub, agents: map[string]*agentState{}, batchesEnded: st.batchesEnded, host: st.host, summary: st.summary, observations: st.observations, observed: st.observed, lastTurnOutput: st.lastTurnOutput, outputRate: st.outputRate}
+		*st = State{replyID: st.replyID, adapter: st.adapter, scrub: st.scrub, agents: map[string]*agentState{}, batchesEnded: st.batchesEnded, host: st.host, summary: st.summary, observations: st.observations, observed: st.observed, lastTurnOutput: st.lastTurnOutput, outputRate: st.outputRate, callBatches: st.callBatches, callUsage: st.callUsage, callIDs: st.callIDs, callIDOrder: st.callIDOrder, callIDNext: st.callIDNext, pending: st.pending}
 		st.lead.phase = PhaseIdle
 		res.Changed = true
 	case KindTurnStart:
@@ -483,7 +491,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 		fresh := closeBatches(&st.lead, at)
 		st.turnBatches += len(fresh)
 		st.batchesEnded += uint64(len(fresh))
-		st.gapAdd(fresh)
+		st.completeCalls(st.lead.batches, fresh, false)
 		st.lead.permission = nil
 		st.flushTools(&res)
 		if st.turnStartedAt > 0 {
@@ -512,6 +520,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 			return Result{}, err
 		}
 		st.acceptSummary(ev.ReasoningSummary)
+		st.flushTools(&res)
 		res.Changed = true
 	case KindPermission:
 		if !ev.Clear && strings.TrimSpace(ev.Tool) == "" {
@@ -579,6 +588,11 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 			return Result{}, fmt.Errorf("status is the session's only; omit agentId")
 		}
 		usage := normalizeUsage(ev)
+		// Output-rate telemetry carries no new usage sample. Retain the
+		// display here, never on the event consumed by threshold observers.
+		if usage == nil && ev.Context == nil && (ev.OutputTps != nil || ev.OutputRate != nil) {
+			usage = st.usage
+		}
 		res.Changed = !reflect.DeepEqual(usage, st.usage)
 		st.usage = usage
 		if st.turnStartedAt > 0 {
@@ -613,8 +627,22 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 		}
 		switch ev.Phase {
 		case CompactStart:
+			// The previous context is no longer authoritative. Keep billing
+			// and completed-call baselines across native compaction.
+			if st.usage != nil {
+				st.usage.Context = nil
+			}
+			st.turnStartTokens, st.hasTurnStartTokens = 0, false
+			st.turnAddedTokens = 0
 			st.compactStartedAt, st.compactTrigger = at, trigger
 		case CompactEnd, CompactFailed:
+			if ev.Phase == CompactEnd {
+				if st.usage != nil {
+					st.usage.Context = nil
+				}
+				st.turnStartTokens, st.hasTurnStartTokens = 0, false
+				st.turnAddedTokens = 0
+			}
 			if trigger == "" {
 				trigger = st.compactTrigger
 			}
@@ -686,7 +714,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 const CardTitleRunes = 200
 
 // Card applies a tracker card reference the lead showed at now: the reply
-// streamed so far and the open tool gap are written first, so the card
+// streamed so far and pending completions are written first, so the card
 // follows the text and the calls that led to it. It is not an adapter event
 // kind: only a host that reads tool results itself (the agent runner) shows
 // cards.
@@ -699,7 +727,7 @@ func (st *State) Card(ref CardRef, now int64) (Result, error) {
 }
 
 // lineAfterReply writes entry at now after the reply streamed so far and
-// the open tool gap, so the line follows the text and the calls that led
+// pending completions, so the line follows the text and the calls that led
 // to it (a card line, a ui line).
 func (st *State) lineAfterReply(entry RingEntry, now int64) Result {
 	leadReply := st.reply
@@ -810,12 +838,13 @@ func (st *State) RunningAgents(prefix string) []string {
 // AgentRow is one subagent row's identity and lifecycle as Snapshot lists
 // it, without its activity, batches or observed model.
 type AgentRow struct {
-	ID            string
-	ReplyID       string
-	AgentKind     string
-	Status        string
-	Compactions   int
-	CompactOrigin string
+	ID                 string
+	ReplyID            string
+	AgentKind          string
+	Status             string
+	CompactionWarnings int `json:"compactionWarnings,omitempty"`
+	Compactions        int
+	CompactOrigin      string
 }
 
 // AgentRows lists, in no particular order, the rows Snapshot(now).Agents
@@ -827,7 +856,7 @@ func (st *State) AgentRows() []AgentRow {
 	out := make([]AgentRow, 0, len(st.agents))
 	hasPi := false
 	for _, a := range st.agents {
-		out = append(out, AgentRow{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind, Status: a.status, Compactions: a.compactions, CompactOrigin: a.compactOrigin})
+		out = append(out, AgentRow{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind, Status: a.status, Compactions: a.compactions, CompactionWarnings: a.compactionWarnings, CompactOrigin: a.compactOrigin})
 		hasPi = hasPi || a.kind == AgentKindPi
 	}
 	if !hasPi {

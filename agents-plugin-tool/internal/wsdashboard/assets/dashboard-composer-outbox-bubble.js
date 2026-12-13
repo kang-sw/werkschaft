@@ -341,6 +341,133 @@
       });
       return pill;
     }
+    // Mirrors pageview_capture.go renderCaptureInlineHTML. Full keys stay literal
+    // for the shared translation sweep; every page value enters via textContent.
+    var captureKeys = {
+      "label": "js.capture.badge.label", "path": "js.capture.badge.path", "rect": "js.capture.badge.rect",
+      "raster": "js.capture.badge.raster", "lineage-state": "js.capture.badge.lineage-state", "context": "js.capture.badge.context",
+      "center": "js.capture.badge.center", "items": "js.capture.badge.items", "image": "js.capture.badge.image",
+      "note": "js.capture.badge.note", "window": "js.capture.badge.window",
+      "raster.attached": "js.capture.badge.raster.attached", "raster.older-shell": "js.capture.badge.raster.older-shell",
+      "raster.secondary-window": "js.capture.badge.raster.secondary-window", "raster.unavailable": "js.capture.badge.raster.unavailable",
+      "raster.capture-failed": "js.capture.badge.raster.capture-failed", "raster.image-removed": "js.capture.badge.raster.image-removed",
+      "lineage.ok": "js.capture.badge.lineage.ok", "lineage.empty": "js.capture.badge.lineage.empty",
+      "lineage.timeout": "js.capture.badge.lineage.timeout", "lineage.unavailable": "js.capture.badge.lineage.unavailable",
+      "ancestors-truncated": "js.capture.badge.ancestors-truncated", "items-truncated": "js.capture.badge.items-truncated",
+      "budget-truncated": "js.capture.badge.budget-truncated", "incomplete": "js.capture.badge.incomplete",
+      "untrusted": "js.capture.badge.untrusted"
+    };
+    function captureLabel(key) { return captureKeys[key] ? wsT(captureKeys[key]) : ""; }
+    var usedImage = {}, boundImage = {};
+    function messagePic(n) {
+      for (var pi = 0; pi < m.pics.length; pi++) if (m.pics[pi].n === n) return m.pics[pi];
+      return null;
+    }
+    // bindCaptureImage is the client's used[n]: one badge owns one attachment.
+    function bindCaptureImage(c) {
+      var n = c.image;
+      if (n === null || n === undefined || usedImage[n]) return 0;
+      usedImage[n] = true;
+      boundImage[n] = true;
+      return n;
+    }
+    function buildCapturePill(c, imageN) {
+      var rect = c.rect.x + "," + c.rect.y + "," + c.rect.width + "x" + c.rect.height;
+      var head = captureLabel(c.card === "window" ? "window" : "label");
+      var pill = makePill("capture", head, "", c.path || rect, head);
+      if (imageN) {
+        var imk = doc.createElement("span");
+        imk.className = "icapsule-img-mk";
+        imk.textContent = "#" + imageN;
+        pill.appendChild(imk);
+      }
+      makeInteractive(pill);
+      attachSource(pill, function (root) {
+        var quotes = doc.createElement("div");
+        quotes.className = "icapsule-pop-quotes";
+        function item(titleText, value) {
+          var it = doc.createElement("div"), meta = doc.createElement("div"), b = doc.createElement("b"), pre = doc.createElement("pre");
+          it.className = "icapsule-pop-item";
+          meta.className = "icapsule-pop-meta";
+          b.textContent = titleText;
+          pre.className = "icapsule-pop-quote";
+          pre.textContent = value;
+          meta.appendChild(b);
+          it.appendChild(meta);
+          it.appendChild(pre);
+          quotes.appendChild(it);
+        }
+        function field(key, value) { item(captureLabel(key), value); }
+        if (c.path) field("path", c.path);
+        field("rect", rect);
+        field("raster", captureLabel("raster." + c.raster));
+        if (c.lineageState !== null && c.lineageState !== undefined) field("lineage-state", captureLabel("lineage." + c.lineageState));
+        var d = c.dom;
+        if (d) {
+          var dim = doc.createElement("div");
+          dim.className = "icapsule-pop-meta-dim";
+          dim.textContent = captureLabel("untrusted");
+          quotes.appendChild(dim);
+          field("incomplete", captureLabel("incomplete"));
+          if (d.context && d.context.length) field("context", d.context.join(" > "));
+          if (d.ancestorsTruncated) field("ancestors-truncated", captureLabel("ancestors-truncated"));
+          if (d.center !== null && d.center !== undefined) field("center", d.center);
+          if (d.items && d.items.length) {
+            var hd = doc.createElement("div"), hb = doc.createElement("b");
+            hd.className = "icapsule-pop-meta";
+            hb.textContent = captureLabel("items");
+            hd.appendChild(hb);
+            quotes.appendChild(hd);
+            d.items.forEach(function (it) { item(it.selector, it.text); });
+          }
+          if (d.itemsTruncated) field("items-truncated", captureLabel("items-truncated"));
+          if (d.budgetTruncated) field("budget-truncated", captureLabel("budget-truncated"));
+        }
+        root.appendChild(quotes);
+        if (imageN) {
+          var imgs = doc.createElement("div"), ihd = doc.createElement("div"), ib = doc.createElement("b"), pic = messagePic(imageN);
+          imgs.className = "icapsule-pop-imgs";
+          ihd.className = "icapsule-pop-meta";
+          ib.textContent = captureLabel("image");
+          ihd.appendChild(ib);
+          imgs.appendChild(ihd);
+          if (pic && pic.url) {
+            var a = doc.createElement("a"), im = doc.createElement("img"), num = doc.createElement("span");
+            a.className = "thumb";
+            a.setAttribute("href", pic.url);
+            a.setAttribute("target", "_blank");
+            a.setAttribute("rel", "noopener noreferrer");
+            a.setAttribute("title", pic.path || pic.name || "");
+            im.className = "icapsule-pop-img";
+            im.setAttribute("src", pic.url);
+            im.setAttribute("alt", pic.name || "");
+            im.setAttribute("loading", "lazy");
+            num.className = "tnum";
+            num.textContent = "#" + imageN;
+            a.appendChild(im);
+            a.appendChild(num);
+            imgs.appendChild(a);
+          } else {
+            var ip = doc.createElement("span");
+            ip.className = "ipath";
+            ip.textContent = "[Image #" + imageN + "]";
+            imgs.appendChild(ip);
+          }
+          root.appendChild(imgs);
+        }
+      });
+      return pill;
+    }
+    function appendCapture(parent, c) {
+      parent.appendChild(buildCapturePill(c, bindCaptureImage(c)));
+      if (c.note) {
+        var note = doc.createElement("span");
+        note.className = "icapsule-capture-note";
+        note.setAttribute("aria-label", captureLabel("note"));
+        note.textContent = c.note;
+        parent.appendChild(note);
+      }
+    }
     function buildUcmdCard(cmd) {
       var card = doc.createElement("div"), hd = doc.createElement("div");
       card.className = cmd.add ? "ucmd-req is-add" : "ucmd-req";
@@ -428,9 +555,9 @@
     if (strippedText.text) {
       part = doc.createElement("div");
       part.className = "hpart";
-      var raw = strippedText.text;
+      var raw = strippedText.text, segs = [];
       if (raw.indexOf("<wb:selection") >= 0 && typeof selectionTags === "function" && typeof readSelectionBlock === "function") {
-        var tags = selectionTags(raw), segs = [], pos = 0;
+        var tags = selectionTags(raw), pos = 0;
         for (var ti = 0; ti < tags.length; ti++) {
           var start = tags[ti][0];
           if (raw.charAt(start + 1) === "/") continue;
@@ -447,14 +574,33 @@
           pos = end;
         }
         if (pos < raw.length) segs.push({ text: raw.slice(pos) });
-        segs.forEach(function (sg, idx) {
-          if (sg.selection) { part.appendChild(buildSelectionPill(sg.selection)); return; }
-          if (sg.plain) { appendText(part, sg.text); return; }
-          hydrateUcmdOrProseInto(part, sg.text, idx > 0 && !!segs[idx - 1].selection, idx + 1 < segs.length && !!segs[idx + 1].selection);
-        });
       } else {
-        hydrateUcmdOrProseInto(part, raw);
+        segs.push({ text: raw });
       }
+      // Selection groups keep their own source; only plain gaps may hold captures.
+      if (raw.indexOf("<ws:capture") >= 0 && typeof parseCaptures === "function") {
+        var expanded = [];
+        segs.forEach(function (sg) {
+          if (sg.selection || sg.plain || sg.text.indexOf("<ws:capture") < 0) { expanded.push(sg); return; }
+          parseCaptures(sg.text).forEach(function (cp) {
+            if (cp.capture) expanded.push({ capture: cp.capture });
+            else if (cp.opaque) expanded.push({ text: cp.text, plain: true });
+            else expanded.push({ text: cp.text });
+          });
+        });
+        segs = expanded;
+      }
+      function badgeAt(i) { return i >= 0 && i < segs.length && !!(segs[i].selection || segs[i].capture); }
+      segs.forEach(function (sg, idx) {
+        if (sg.selection) {
+          (sg.selection.images || []).forEach(function (n) { usedImage[n] = true; });
+          part.appendChild(buildSelectionPill(sg.selection));
+          return;
+        }
+        if (sg.capture) { appendCapture(part, sg.capture); return; }
+        if (sg.plain) { appendText(part, sg.text); return; }
+        hydrateUcmdOrProseInto(part, sg.text, badgeAt(idx - 1), badgeAt(idx + 1));
+      });
     }
     function chip(cls, label, value, note, title) {
       var el = doc.createElement("span"), head = doc.createElement("b");
@@ -485,10 +631,11 @@
     if (back && back.voiceInput && typeof voiceBadge === "function") bub.appendChild(voiceBadge());
     if (chips.firstChild) bub.appendChild(chips);
     if (part && part.firstChild) bub.appendChild(part);
-    if (m.pics.length || bubbleTextRefs.length || bubbleTextFiles.length) {
+    var loosePics = m.pics.filter(function (p) { return !boundImage[p.n]; });
+    if (loosePics.length || bubbleTextRefs.length || bubbleTextFiles.length) {
       var th = doc.createElement("div");
       th.className = "thumbs";
-      m.pics.forEach(function (p) {
+      loosePics.forEach(function (p) {
         var a = doc.createElement("span"), im = doc.createElement("img"), num = doc.createElement("span");
         a.className = "thumb";
         im.src = p.url;

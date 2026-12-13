@@ -46,6 +46,13 @@ func (c *conv) handle(ev Event) {
 		c.confirmNativeSession()
 	}
 	quiet := ev.Replay
+	if !quiet && ev.compactCommandDone && c.summaryPending == nil {
+		c.compactCommand = false
+		c.stopCompactWatchdog()
+		// A lifecycle end may precede this acknowledgement. Retry only after
+		// applying this event, so combined end/ack events cannot start early.
+		defer func() { c.kick(); c.releaseHeld() }()
+	}
 	c.eventSeq = ev.Seq
 	if ev.Seq > 0 && !ev.Replay {
 		c.lineOpen = ev.Seq
@@ -89,10 +96,6 @@ func (c *conv) handle(ev Event) {
 	case ev.Harness != nil:
 		c.harnessReported(*ev.Harness, quiet)
 	case ev.Live != nil:
-		if !quiet && ev.compactCommandDone && c.summaryPending == nil {
-			c.compactCommand = false
-			c.stopCompactWatchdog()
-		}
 		if ev.Live.Kind == wslive.KindCommands {
 			// The list is offered without the commands of unsupported items
 			// and with the lead's playbook commands; the dashboard runs only
@@ -192,10 +195,8 @@ func (c *conv) handle(ev Event) {
 		}
 		c.setStatus(func() { c.lastErr = ev.Fatal.Error() })
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, ev.Fatal)
-		if !c.recoverNativeCompaction("native_fallback_fatal", func() { c.stopProcess("") }) {
-			c.stopProcess("")
-			c.notifyProcessCrash()
-		}
+		c.stopProcess("")
+		c.notifyProcessCrash()
 	case ev.TurnStart:
 		c.summaryStart(ev)
 		if quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq {
@@ -614,9 +615,13 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	if !quiet && c.compacting {
 		p := c.r.opts.Backends[c.rec.Backend].CompactionProtocol()
 		if turnErr == "" && c.summaryReason != wslive.TurnAborted && p.CommandEndConfirms && (compactCommand || c.turn) {
+			origin := c.compactOrigin
+			if origin == "" {
+				origin = wslive.CompactOriginNative
+			}
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd})
-			c.recordInferredCompaction(wslive.TriggerManual, "command_end", 0, 0)
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: wslive.TriggerManual})
+			c.recordInferredCompaction(origin, "command_end", 0, 0)
+			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: origin})
 		} else {
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: turnErr})
@@ -646,6 +651,11 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd, Reason: c.summaryReason}, quiet)
 	}
 	cut := c.consumeCompactCut(turnErr, quiet)
+	if cut {
+		// Cancellation diagnostics acknowledge our own cut, not a failed task.
+		turnErr = ""
+	}
+	c.settleNativeReconcile(cut, quiet, turnErr)
 	c.turnSettled(turnErr, quiet, compactCommand)
 	internalPrompt := c.clearAgyInternalPrompt()
 	if c.replaying && c.rec.Parent != nil {
@@ -671,7 +681,6 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			}
 			c.compactContinueAtIdle = false
 			c.compactIdleInternal = false
-			c.compactTurnRotations = 0
 		} else {
 			c.compactContinueAtIdle = turnErr == "" && (c.summaryReason != wslive.TurnAborted || hardInt || cut)
 			c.compactIdleInternal = c.compactInternalTurn
@@ -697,11 +706,13 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 				c.compactHardForce = hardInt
 				c.stageHardCompaction(c.compactContinueAtIdle, c.compactIdleInternal)
 				c.compactHardForce = false
+				if !c.rec.Lead && c.compactHardHandled && c.compactionBudgetError() != "" {
+					turnErr = c.compactionBudgetError()
+					c.compactInternalTurn = false
+				}
 			}
 		}
-		if !c.compacting && !c.compactCommand && c.compactPending == nil && !c.compactResume && !c.compactStage1Active {
-			c.compactTurnRotations = 0
-		}
+
 	}
 	// For a worker with a staged 429 slot failover, attempt failover before
 	// settling TurnFailed so a successful continuation on a healthy alternate

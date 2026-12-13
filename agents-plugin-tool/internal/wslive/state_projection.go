@@ -20,7 +20,7 @@ func (st *State) applyAgent(ev Event, at int64) error {
 		batches = st.normalizeBatches(ev.Batches)
 	}
 	if ev.AgentID == "" {
-		if ev.Status != "" || ev.ParentID != "" || ev.Label != "" || ev.SessionKey != "" || ev.AgentKind != "" || ev.Harness != "" || ev.TierBundle != "" || ev.ActiveMs != 0 || ev.TurnStartedAt != 0 || ev.BackgroundTasks != 0 || ev.Holding || ev.HoldingShell || ev.Alive || ev.Compacting || ev.Compactions != 0 || ev.CompactOrigin != "" || hasTelemetry(ev) || ev.Observed != nil || ev.OutputRate != nil {
+		if ev.Status != "" || ev.ParentID != "" || ev.Label != "" || ev.SessionKey != "" || ev.AgentKind != "" || ev.Harness != "" || ev.TierBundle != "" || ev.ActiveMs != 0 || ev.TurnStartedAt != 0 || ev.BackgroundTasks != 0 || ev.Holding || ev.HoldingShell || ev.Alive || ev.Compacting || ev.Compactions != 0 || ev.CompactionWarnings != 0 || ev.CompactOrigin != "" || hasTelemetry(ev) || ev.Observed != nil || ev.OutputRate != nil {
 			return fmt.Errorf("the lead takes only batches and caption; set agentId for a subagent")
 		}
 		st.setActivity(&st.lead, ev, batches)
@@ -101,6 +101,7 @@ func (st *State) applyAgent(ev Event, at int64) error {
 		a.alive = ev.Alive
 		a.compacting = ev.Compacting
 		a.compactions = min(max(ev.Compactions, 0), MaxCompactions)
+		a.compactionWarnings = max(ev.CompactionWarnings, 0)
 		a.compactOrigin = knownCompactOrigin(ev.CompactOrigin)
 	} else if ev.BackgroundTasks > 0 || ev.Status == StatusFailed {
 		a.bgTasks = max(ev.BackgroundTasks, 0)
@@ -175,7 +176,7 @@ func (st *State) setActivity(act *activityState, ev Event, batches []BatchView) 
 		st.batchesEnded += uint64(len(fresh))
 		if act == &st.lead {
 			st.turnBatches += len(fresh)
-			st.gapAdd(fresh)
+			st.completeCalls(batches, fresh, true)
 		}
 	}
 	if ev.Caption != nil {
@@ -199,35 +200,57 @@ func (act *activityState) setBatches(batches []BatchView) []BatchView {
 	return fresh
 }
 
-// gapAdd adds the lead's newly finished batches to the open tool gap.
-func (st *State) gapAdd(fresh []BatchView) {
-	for _, b := range fresh {
-		st.gap.add(b)
-	}
-}
-
-// flushTools ends the open tool gap into res.Ring, ahead of the
-// conversation entry the caller writes next. An empty gap adds nothing.
+// flushTools moves pending completions into this intake's ordered ring append.
 func (st *State) flushTools(res *Result) {
-	if e := st.gap.flush(); e != nil {
-		res.Ring = append(res.Ring, *e)
-	}
+	res.Ring = append(res.Ring, st.FlushTools()...)
 }
 
-// FlushTools ends the open tool gap into a ring entry, for a conversation
-// entry the state does not write itself (a mail line): the caller appends it
-// before that entry. It returns nil when the gap is empty.
+// FlushTools returns and clears pending completed-call entries. The owner
+// appends them before any external conversation entry, under its ring barrier.
 func (st *State) FlushTools() []RingEntry {
-	var res Result
-	st.flushTools(&res)
-	return res.Ring
+	entries := st.pending
+	st.pending = nil
+	return entries
 }
 
-// ToolGap is a copy of the open tool gap (the finished batches since the last
-// conversation entry) without flushing it; nil when no batch finished in it.
+// ToolGap is a copy of the lead's in-flight calls, under the historical name.
 // Like every State method it runs on the state's owner goroutine.
 func (st *State) ToolGap() *ToolSummary {
-	return st.gap.summary()
+	var g toolGap
+	for _, b := range st.lead.batches {
+		if b.Running == nil {
+			continue
+		}
+		live := BatchView{ToolNames: b.ToolNames, StartedAt: b.StartedAt}
+		if len(b.Calls) == 0 {
+			r := b.Running
+			live.ToolNames = []string{r.ToolName}
+			live.CallCount = 1 + r.OthersRunning
+			live.Calls = []BatchCall{{Name: r.ToolName, ArgsPreview: r.ArgsPreview}}
+		} else {
+			for _, c := range b.Calls {
+				if !c.ended {
+					live.Calls = append(live.Calls, c)
+				}
+			}
+			// Calls is a capped detail window. Running.Done still counts
+			// completed calls outside it, so retain the unlisted live count.
+			live.CallCount = max(len(live.Calls), b.CallCount-b.Running.Done)
+			if len(live.Calls) == 0 && live.CallCount > 0 {
+				r := b.Running
+				live.ToolNames = []string{r.ToolName}
+				live.Calls = []BatchCall{{Name: r.ToolName, ArgsPreview: r.ArgsPreview}}
+			}
+		}
+		if live.CallCount == 0 {
+			continue
+		}
+		g.add(live)
+		if len(b.Calls) == 0 && len(g.batches) > 0 {
+			g.batches[len(g.batches)-1].CallArgs = []ToolCallArgs{{Name: b.Running.ToolName, ArgsPreview: b.Running.ArgsPreview}}
+		}
+	}
+	return g.summary()
 }
 
 // countFinished counts each newly finished batch of list once and returns
@@ -284,6 +307,12 @@ func closeBatches(act *activityState, at int64) []BatchView {
 		}
 		if b.Running != nil {
 			b.Failed = min(b.Failed+max(b.CallCount-b.Running.Done, 0), b.CallCount)
+			for i := range b.Calls {
+				c := &b.Calls[i]
+				if !c.ended {
+					c.EndedAt, c.Failed, c.ended = at, true, true
+				}
+			}
 			b.Running, b.EndedAt = nil, max(at, b.StartedAt)
 		}
 		kept = append(kept, b)
@@ -480,12 +509,13 @@ func (st *State) SeedFinished(prev Snapshot) {
 			touched:    p.EndedAt,
 			// The runner republishes Holding, HoldingShell, Alive, and
 			// Compacting from RAM after it restores the conversation.
-			model:         cleanLine(st.scrub.scrub(p.Model), ModelRunes),
-			effort:        cleanLine(st.scrub.scrub(p.Effort), EffortRunes),
-			contextTokens: p.ContextTokens,
-			contextWindow: max(p.ContextWindow, 0),
-			compactions:   min(max(p.Compactions, 0), MaxCompactions),
-			compactOrigin: knownCompactOrigin(p.CompactOrigin),
+			model:              cleanLine(st.scrub.scrub(p.Model), ModelRunes),
+			effort:             cleanLine(st.scrub.scrub(p.Effort), EffortRunes),
+			contextTokens:      p.ContextTokens,
+			contextWindow:      max(p.ContextWindow, 0),
+			compactions:        min(max(p.Compactions, 0), MaxCompactions),
+			compactionWarnings: max(p.CompactionWarnings, 0),
+			compactOrigin:      knownCompactOrigin(p.CompactOrigin),
 		}
 		a.contextCompaction = normalizeCompaction(p.ContextCompaction)
 		if p.ParentID != p.ID && agentIDPattern.MatchString(p.ParentID) {
@@ -539,7 +569,7 @@ func (st *State) Snapshot(now int64) Snapshot {
 		reply := *st.reply
 		snap.Lead.Reply = &reply
 	}
-	snap.Lead.ToolGap = st.gap.summary()
+	snap.Lead.ToolGap = st.ToolGap()
 	snap.Usage = st.usage.clone()
 	snap.Host = st.host.clone()
 	snap.Commands = append([]SlashCommand(nil), st.commands...)
@@ -560,20 +590,21 @@ func (st *State) Snapshot(now int64) Snapshot {
 			Harness:       a.harness,
 			TierBundle:    a.tierBundle,
 
-			Observed:          st.observed[a.id],
-			Model:             a.model,
-			Effort:            a.effort,
-			ContextTokens:     a.contextTokens,
-			OutputTps:         a.outputTps,
-			ContextWindow:     a.contextWindow,
-			ContextCompaction: normalizeCompaction(a.contextCompaction),
-			BackgroundTasks:   a.bgTasks,
-			Holding:           a.holding,
-			HoldingShell:      a.holdingShell,
-			Alive:             a.alive,
-			Compacting:        a.compacting,
-			Compactions:       a.compactions,
-			CompactOrigin:     a.compactOrigin,
+			Observed:           st.observed[a.id],
+			Model:              a.model,
+			Effort:             a.effort,
+			ContextTokens:      a.contextTokens,
+			OutputTps:          a.outputTps,
+			ContextWindow:      a.contextWindow,
+			ContextCompaction:  normalizeCompaction(a.contextCompaction),
+			BackgroundTasks:    a.bgTasks,
+			Holding:            a.holding,
+			HoldingShell:       a.holdingShell,
+			Alive:              a.alive,
+			Compacting:         a.compacting,
+			Compactions:        a.compactions,
+			CompactionWarnings: a.compactionWarnings,
+			CompactOrigin:      a.compactOrigin,
 		})
 	}
 	sort.Slice(snap.Agents, func(i, j int) bool {
@@ -717,8 +748,6 @@ func (st *State) normalizeBatch(raw json.RawMessage) (BatchView, bool) {
 			return BatchView{}, false
 		}
 		out.EndedAt = *in.EndedAt
-		out.Calls = st.normalizeCalls(in.Calls, in.CallCount)
-		out.Usage = normalizeTokens(in.Usage)
 	case in.Running != nil:
 		r := *in.Running
 		if r.Done < 0 || r.OthersRunning < 0 || r.StartedAt < 0 {
@@ -745,17 +774,21 @@ func (st *State) normalizeBatch(raw json.RawMessage) (BatchView, bool) {
 		}
 		out.Generating = &g
 	}
+	if in.Generating == nil {
+		out.Calls = st.normalizeCalls(in.Calls, in.CallCount)
+		out.Usage = normalizeTokens(in.Usage)
+	}
 	return out, true
 }
 
-// normalizeCalls is a finished batch's per-call entries: a malformed entry is
+// normalizeCalls is a batch's per-call entries: a malformed entry is
 // dropped, names are scrubbed and capped like toolNames, argument previews
 // are scrubbed and capped like the running call's, unknown or inconsistent
 // clocks read 0, and at most BatchCallCap (and never more than the batch's
 // callCount) are kept. nil when none is left.
 func (st *State) normalizeCalls(raw []json.RawMessage, callCount int) []BatchCall {
 	var out []BatchCall
-	for _, item := range raw {
+	for pos, item := range raw {
 		if len(out) >= min(BatchCallCap, callCount) {
 			break
 		}
@@ -764,6 +797,8 @@ func (st *State) normalizeCalls(raw []json.RawMessage, callCount int) []BatchCal
 			continue
 		}
 		c := BatchCall{
+			ended:       in.EndedAt > 0,
+			pos:         pos,
 			Name:        cleanToolName(st.scrub.scrub(in.Name)),
 			StartedAt:   max(in.StartedAt, 0),
 			Failed:      in.Failed,

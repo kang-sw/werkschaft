@@ -5,6 +5,8 @@
 // well-typed but unusable identifiers (unknown/legacy clip, unknown
 // expression, bad gaze target, unknown fields, malformed ease, or section
 // paired with startSec/endSec) drop only that field or entry with a warning.
+// Exception: malformed or unknown gaze values only warn and drop gaze;
+// they never cause a Violation or strike.
 
 import { Violation, validateSpawn } from "./spawn.ts";
 import { gazeId, isRecord, timingId } from "./dto.ts";
@@ -266,8 +268,14 @@ function validate(raw: unknown, catalog: MixerCatalog, warnings: string[]): Mixe
 
   if (Object.hasOwn(raw, "gaze") && raw["gaze"] !== undefined) {
     const rawGaze = raw["gaze"];
-    if (typeof rawGaze !== "string") throw new Violation("mixer.gaze must be a string");
-    if (gazeId(rawGaze)) state.gaze = rawGaze;
+    if (typeof rawGaze === "string" && gazeId(rawGaze)) state.gaze = rawGaze;
+    else if (isRecord(rawGaze) && rawGaze["target"] === "dir" &&
+      typeof rawGaze["x"] === "number" && Number.isFinite(rawGaze["x"]) &&
+      typeof rawGaze["y"] === "number" && Number.isFinite(rawGaze["y"]) &&
+      (rawGaze["weight"] === undefined || (typeof rawGaze["weight"] === "number" && Number.isFinite(rawGaze["weight"])))) {
+      state.gaze = { target: "dir", x: clamp(rawGaze["x"], -1, 1), y: clamp(rawGaze["y"], -1, 1),
+        weight: rawGaze["weight"] === undefined ? 1 : clamp(rawGaze["weight"], 0, 1) };
+    }
     else warn("mixer.gaze is not a valid gaze target; dropped");
   }
 

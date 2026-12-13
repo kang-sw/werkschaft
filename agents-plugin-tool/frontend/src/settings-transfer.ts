@@ -59,6 +59,7 @@ const labels: Record<string, string> = {
   "invalid_context": "js.settings.transfer.invalid_context",
   "invalid_request": "js.settings.transfer.invalid_request",
   "invalid_value": "js.settings.transfer.invalid_value",
+  "companion_unavailable": "js.settings.transfer.companion_unavailable",
   "loading": "js.settings.transfer.loading",
   "missing_provider": "js.settings.transfer.missing_provider",
   "mode": "js.settings.transfer.mode",

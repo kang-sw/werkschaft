@@ -455,11 +455,28 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		}
 		spec.Instructions, spec.instructionsBytes = instructions, instrBytes
 	}
+	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
+	if !attach && spec.WSMCP != nil && c.r.opts.WorkerDirectTools != nil {
+		var err error
+		exposure := WorkerToolExposure{Conversation: rec.ReplyID, NativeReadsRemoved: nativeReadsRemoved}
+		c.r.mu.Lock()
+		if token := c.r.mcpTokens[c.r.mcpTokenOf[rec.ReplyID]]; token != nil {
+			exposure.FileWrites = token.fileWrites
+		}
+		c.r.mu.Unlock()
+		if spec.ExecCutover {
+			exposure.ExecCutover = rec.Backend
+		}
+		spec.workerDirectTools, err = c.r.opts.WorkerDirectTools(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def), exposure)
+		if err != nil {
+			return err
+		}
+	}
 	if !attach && strategy == ApprovalStrategyNativeAuto && spec.WSMCP != nil {
 		// Workers already use exact, profile-authorized canonical ws tool names.
 		// Unlike lead server-wide grants, these need no catalog expansion.
 		for _, name := range def.WSTools {
-			if IsNativeAutoIndirectBlockedExec(name) {
+			if !workerDirectToolAllowed(spec, name) || IsNativeAutoIndirectBlockedExec(name) {
 				continue
 			}
 			rule := claudeMCPToolName(ReservedMCPServer, name)
@@ -480,7 +497,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	// from the holder spawn (before the backend's handshake), as a lead's
 	// LeadSpec.Spawned does, so a daemon replaced during the handshake
 	// rejoins the process instead of sweeping it as an orphan.
-	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
+
 	recorded := false
 	recordHolder := func(id string, pid int) {
 		recorded = true

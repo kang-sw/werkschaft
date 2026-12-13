@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +31,7 @@ func newLockWakes(opts lockControllerOptions, notice string) *lockWakes {
 		go func() { <-ctx.Done(); transport.CloseIdleConnections() }()
 		client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		return cachedLockWakeSender(func() (wsdashboard.Endpoint, error) {
-			dir, err := wsdashboard.Dir("")
+			dir, err := wsdashboard.Dir(opts.lockRuntime().cacheHome())
 			if err != nil {
 				return wsdashboard.Endpoint{}, err
 			}
@@ -83,7 +82,7 @@ func newLockWakesWithTicks(opts lockControllerOptions, notice string, factory fu
 	ctx, cancel := context.WithCancel(context.Background())
 	cwd := opts.Cwd
 	if cwd == "" {
-		cwd, _ = os.Getwd()
+		cwd = opts.lockRuntime().Dir
 	}
 	priority := opts.Priority
 	if priority == "" {
@@ -91,7 +90,7 @@ func newLockWakesWithTicks(opts lockControllerOptions, notice string, factory fu
 	}
 	w := &lockWakes{body: wsdashboard.LockWakeBody{Domain: opts.Domain, Lane: opts.Lane, ETA: opts.ETA, Profile: opts.Remote.Profile, Notice: notice,
 		Exclusive: opts.Exclusive, Priority: priority, JobBreakaway: opts.JobBreakaway,
-		Command: strings.Join(opts.Payload, " "), Cwd: cwd, TimeoutSec: int((opts.Timeout + time.Second - 1) / time.Second),
+		Command: strings.Join(opts.Payload, " "), Cwd: cwd, TimeoutSec: lockTimeoutSeconds(opts.Timeout),
 		SyncDirs: append([]string(nil), opts.Remote.Sync...), FetchPaths: append([]string(nil), opts.Remote.Fetch...)},
 		changed: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel}
 	go func() {

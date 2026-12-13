@@ -22,15 +22,12 @@ path, `ready/ empty`, `every remaining ticket blocked`, or a stop reason.
      with its nudge line verbatim.
 3. Without `impl_ticket`, list `ready/` via
    `{{.McpNamespace}}/tickets.query(statuses: ["ready"], unleased_or_mine: true,
-   assigned_to_me: true, limit: 200, format: "json")` — omit `assigned_to_me`
+   assigned_to_me: true, fields: ["path", "stem", "status", "title", "parent", "related", "blocked_by", "blocked_headings", "result_present", "unresolved_phases"], limit: 100, format: "json")` — omit `assigned_to_me`
    only when the run passed `not-assigned` (`assigned_to_me` is a safe no-op
-   when assignee-awareness is off). If 200 rows return, paginate with `offset`
-   increments of 200 until fewer than 200 return.
-   In `{{.McpNamespace}}/do`, paginate by raw row count and return only needed
-   fields (`path`, `stem`, `status`, `title`, `parent`, `related`,
-   `blocked_by`, `blocked_headings`, `result_present`, `unresolved_phases`)
-   to stay below the 49 KB return cap; on direct MCP calls, read any saved
-   output file in full. Apply this to the backlog listing in step 4 too.
+   when assignee-awareness is off). If 100 rows return, paginate with `offset`
+   increments of 100 until fewer than 100 return.
+   Process each projected page separately to stay below the 49 KB return
+   cap; continue pagination until fewer than 100 rows return. Apply this to the backlog listing in step 4 too.
    - For any candidate with non-empty `blocked_headings`, read each `## Blocked`
      section and skip the ticket only if a blocker is still current.
    - Prefer remaining candidates in order: in-progress (`result_present` is
@@ -49,7 +46,7 @@ path, `ready/ empty`, `every remaining ticket blocked`, or a stop reason.
      without ownership/assignee filters: if any row exists, return
      `every remaining ticket blocked`, never `ready/ empty`.
 4. Outside a `goal/*` branch, when the result is `ready/ empty`, paginate
-   `{{.McpNamespace}}/tickets.query(statuses: ["todo", "idea"], limit: 200,
+   `{{.McpNamespace}}/tickets.query(statuses: ["todo", "idea"], fields: ["stem", "status", "title"], limit: 100,
    format: "json")`, sort each status by stem, and emit up to 5 `todo` rows
    then up to 5 `idea` rows (`backlog_omitted` = remaining matching rows).
 5. On a `goal/*` branch, keep `ready/ empty` and `every remaining ticket

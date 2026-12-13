@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
@@ -54,7 +55,7 @@ func newMergePlanGit(ctx context.Context, root string, env []string) (mergePlanG
 }
 
 func (g mergePlanGit) command(input io.Reader, args ...string) ([]byte, int, error) {
-	cmd := exec.CommandContext(g.ctx, g.bin, append([]string{"-C", g.root, "-c", "core.fsmonitor=false"}, args...)...)
+	cmd := wsexec.HideWindow(exec.CommandContext(g.ctx, g.bin, append([]string{"-C", g.root, "-c", "core.fsmonitor=false"}, args...)...))
 	cmd.Env, cmd.Stdin = g.env, input
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -136,6 +137,37 @@ func (g mergePlanGit) snapshot(req mergePlanRequest) (string, map[string]string,
 	return target, refs, nil
 }
 
+func (g mergePlanGit) missingBranchReason(name string) string {
+	const localBranchHint = "git.merge_plan requires local branch names (refs/heads/*)"
+	if out, code, err := g.command(nil, "rev-parse", "--verify", "--quiet", name+"^{commit}"); err == nil && code == 0 {
+		if oid := strings.TrimSpace(string(out)); validPlanOID(oid) {
+			if strings.HasPrefix(name, "origin/") {
+				return fmt.Sprintf("missing: %s; %q resolves to a remote-tracking ref, not a local branch; create or fetch a local branch for it, then pass that branch name", localBranchHint, name)
+			}
+			return fmt.Sprintf("missing: %s; %q resolves to a commit, not a local branch; create or fetch a local branch for it, then pass that branch name", localBranchHint, name)
+		}
+	}
+	if strings.HasPrefix(name, "origin/") {
+		return fmt.Sprintf("missing: %s; %q looks like a remote-tracking ref; create or fetch a local branch for it, then pass that branch name", localBranchHint, name)
+	}
+	if looksLikePlanOID(name) {
+		return fmt.Sprintf("missing: %s; %q looks like a commit SHA; create or fetch a local branch for it, then pass that branch name", localBranchHint, name)
+	}
+	return "missing"
+}
+
+func looksLikePlanOID(s string) bool {
+	if len(s) < 7 || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func validPlanOID(s string) bool {
 	if len(s) != 40 && len(s) != 64 {
 		return false
@@ -150,7 +182,7 @@ func (g mergePlanGit) copyObjects(scratch mergePlanGit, tips []string) error {
 	// repository inodes to the object writer.
 	ctx, cancel := context.WithCancel(g.ctx)
 	defer cancel()
-	pack := exec.CommandContext(ctx, g.bin, "-C", g.root, "pack-objects", "--revs", "--stdout", "--quiet")
+	pack := wsexec.HideWindow(exec.CommandContext(ctx, g.bin, "-C", g.root, "pack-objects", "--revs", "--stdout", "--quiet"))
 	pack.Env = g.env
 	pack.Stdin = strings.NewReader(strings.Join(tips, "\n") + "\n")
 	var packErr bytes.Buffer

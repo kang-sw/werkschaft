@@ -331,7 +331,14 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	// A daemon-agent caller is recommended the playbook's role tier, which
 	// agent.spawn routes through agent.tier_routing; the body above used
 	// the bare size either way.
-	return selectPlaybookBlocks(body, s.noAgentMode(), daemonAgents), groupRecommendedTier(daemonAgents, group, pb.Meta.TierRole, recommendedTier), nil
+	body = selectPlaybookBlocks(body, s.noAgentMode(), daemonAgents)
+	if name == "lead-bootstrap" {
+		body, err = appendBootstrapTemplates(body, s.runtimeNamespace())
+		if err != nil {
+			return "", "", err
+		}
+	}
+	return body, groupRecommendedTier(daemonAgents, group, pb.Meta.TierRole, recommendedTier), nil
 }
 
 func playbookCredential(key, use string) string {

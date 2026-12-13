@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 const (
@@ -67,7 +69,7 @@ func clipboardCommands(goos string, lookPath func(string) (string, error)) []cli
 }
 
 func runClipboardCommand(ctx context.Context, command clipboardCommand, text string) error {
-	cmd := exec.CommandContext(ctx, command.path, command.args...)
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, command.path, command.args...))
 	cmd.Stdin = strings.NewReader(text)
 	// No stdout/stderr capture: platform diagnostics must not log a code.
 	return cmd.Run()

@@ -317,9 +317,9 @@ export type BatchView = {
   endedAt?: number
   running?: { toolName: string; argsPreview: string; startedAt: number; done: number; othersRunning: number }
   generating?: { kind: GeneratingKind; phaseStartedAt: number; toolName?: string; chars?: number }
-  /** A finished batch's calls, up to BATCH_CALL_CAP: names, clocks, and the capped argument preview when there is one. */
-  calls?: { name: string; startedAt: number; endedAt?: number; failed: boolean; argsPreview?: string }[]
-  /** A finished batch's request tokens, when the step reported any. */
+  /** A batch's calls, up to BATCH_CALL_CAP: names, clocks, and the capped argument preview when there is one. */
+  calls?: { id?: string; name: string; startedAt: number; endedAt?: number; failed: boolean; argsPreview?: string }[]
+  /** A batch's request tokens, when the step reported any. */
   usage?: TokenUsage
 }
 
@@ -477,6 +477,11 @@ export function closeBuffer(buf: Buffer, now: number): boolean {
   return true
 }
 
+/** Keep only IDs unchanged by wsaudit.NormalizeID; omitted IDs use positional deduplication. */
+function callViewID(id: string): boolean {
+  return id.length > 0 && id.length <= 256 && !id.startsWith('sha256:') && [...id].every((c) => c.charCodeAt(0) >= 0x20 && c.charCodeAt(0) <= 0x7e && !['"', String.fromCharCode(92), '<', '>', '&'].includes(c))
+}
+
 /** The buffer's views, oldest first; a generating request is last. */
 export function batchViews(buf: Buffer): BatchView[] {
   const views = buf.batches.map((batch): BatchView => {
@@ -487,16 +492,17 @@ export function batchViews(buf: Buffer): BatchView[] {
     }
     const failed = batch.calls.filter((c) => c.isError === true || (batch.endedAt !== undefined && c.endedAt === undefined)).length
     const view: BatchView = { epoch: buf.epoch, seq: batch.seq, toolNames, callCount: batch.calls.length, failed, startedAt: batch.startedAt }
+    view.calls = batch.calls.slice(0, BATCH_CALL_CAP).map((c) => ({
+      ...(callViewID(c.id) ? { id: c.id } : {}),
+      name: c.toolName,
+      startedAt: c.startedAt ?? batch.startedAt,
+      ...(c.endedAt !== undefined ? { endedAt: c.endedAt } : {}),
+      failed: c.isError === true || (batch.endedAt !== undefined && c.endedAt === undefined),
+      ...(c.argsPreview !== '' ? { argsPreview: c.argsPreview } : {}),
+    }))
+    if (batch.usage) view.usage = { ...batch.usage }
     if (batch.endedAt !== undefined) {
       view.endedAt = Math.max(batch.endedAt, 1)
-      view.calls = batch.calls.slice(0, BATCH_CALL_CAP).map((c) => ({
-        name: c.toolName,
-        startedAt: c.startedAt ?? batch.startedAt,
-        ...(c.endedAt !== undefined ? { endedAt: c.endedAt } : {}),
-        failed: c.isError === true || c.endedAt === undefined,
-        ...(c.argsPreview !== '' ? { argsPreview: c.argsPreview } : {}),
-      }))
-      if (batch.usage) view.usage = { ...batch.usage }
       return view
     }
     const done = batch.calls.filter((c) => c.endedAt !== undefined).length

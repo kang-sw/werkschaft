@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -434,12 +435,16 @@ func TestAgyRingCallIDMatchesTheAuditCallID(t *testing.T) {
 	waitUntil(t, "the batches", func() bool { return r.displayLines() == len(lines) })
 	r.end()
 	st := wslive.NewState("")
+	var entries []wslive.RingEntry
 	r.mu.Lock()
 	for i, ev := range r.evs {
 		if ev.Live != nil {
-			if _, err := st.Apply(*ev.Live, int64(1000+i)); err != nil {
+			res, err := st.Apply(*ev.Live, int64(1000+i))
+			if err != nil {
 				t.Fatal(err)
 			}
+			// Completed calls persist at the batch event, before the reply.
+			entries = append(entries, res.Ring...)
 		}
 	}
 	r.mu.Unlock()
@@ -447,8 +452,9 @@ func TestAgyRingCallIDMatchesTheAuditCallID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	entries = append(entries, res.Ring...)
 	var ring []string
-	for _, e := range res.Ring {
+	for _, e := range entries {
 		if e.Kind == wslive.RingTools {
 			for _, b := range e.Tools.Batches {
 				for _, c := range b.CallArgs {
@@ -493,6 +499,7 @@ func TestAgyInferredCompactionCut(t *testing.T) {
 
 	t.Run("usage_drop", func(t *testing.T) {
 		h, f := newAgyLeadHarness(t)
+		setNativeLeadCompaction(t, h)
 		sink := &memSink{}
 		h.opts.AuditSink = sink
 		h.startAt("http://127.0.0.1:1")
@@ -546,6 +553,11 @@ func TestAgyInferredCompactionCut(t *testing.T) {
 
 	t.Run("command_end", func(t *testing.T) {
 		h, f := newAgyLeadHarness(t)
+		resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+		if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendAgy, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		NotifyCompactionConfigChanged()
 		auditRoot := t.TempDir()
 		sink := openStoreSink(t, auditRoot)
 		h.opts.AuditSink = sink

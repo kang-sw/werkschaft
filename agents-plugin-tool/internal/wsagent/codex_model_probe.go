@@ -325,7 +325,7 @@ func runCodexModelProbe(
 		}
 	}
 
-	cmd := exec.CommandContext(ctx, command, args...)
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, command, args...))
 	cmd.Dir = os.TempDir()
 	cmd.Env = harnessBinaryEnvironment(env, resolvedBinary)
 	configureOneShotCmd(cmd)

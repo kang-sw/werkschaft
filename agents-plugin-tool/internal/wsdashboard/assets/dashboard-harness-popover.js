@@ -57,9 +57,12 @@
           var live = !o.isLive || o.isLive(gen);
           if (o.onDone) o.onDone(id, gen);
           if (status === 200 && v && v.id) {
-            if (o.onUpdated) o.onUpdated(id, v, gen);
+            // onUpdated may refuse the answer ({error}: completed as that
+            // failure) or keep its success quiet ({quiet}: no switched toast).
+            var verdict = o.onUpdated ? o.onUpdated(id, v, gen) : null;
+            if (verdict && verdict.error) { done(verdict.error, live); return; }
             done("", live);
-            toast(wsT("js.hswitch.done", String(v.backend || target)));
+            if (!(verdict && verdict.quiet)) toast(wsT("js.hswitch.done", String(v.backend || target)));
           } else {
             var msg = harnessSwitchErr(status, txt);
             done(msg, live);

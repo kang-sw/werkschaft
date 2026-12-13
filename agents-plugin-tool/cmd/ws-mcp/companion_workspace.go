@@ -156,6 +156,7 @@ func (r *companionRuntime) BrainLiveContext() (wsdashboard.CompanionLiveSnapshot
 func (r *companionRuntime) installLiveHook(d *wsdashboard.Daemon) {
 	if d != nil && r.agents != nil {
 		d.SetCompanionLiveChanged(r.agents.NotifyCompanionLiveChanged)
+		d.SetSquadChanged(r.agents.NotifySquadChanged)
 	}
 }
 

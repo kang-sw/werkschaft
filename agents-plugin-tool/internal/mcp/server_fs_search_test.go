@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -321,6 +322,105 @@ func TestFSGrepExplicitOptionsPreserveGitfileReads(t *testing.T) {
 	result := decodeGrep(t, text)
 	if err != nil || len(*result.Matches) != 1 || (*result.Matches)[0].Path != ".git" {
 		t.Fatalf("options changed read set: %s %v", text, err)
+	}
+}
+
+func TestFSGrepPathGlobs(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	names := []string{"other.go", "internal/mcp/a.go", "internal/mcp/a_test.go", "internal/mcp/sub/keep.go"}
+	for _, name := range names {
+		mustWrite(t, fx.root, name, "needle\n")
+	}
+	cases := []struct {
+		glob  string
+		want  []string
+		prune bool
+	}{
+		{"!internal/mcp/**", names[:1], true},
+		{"!**/mcp/**", names[:1], true},
+		{"!/internal/mcp/**", names[:1], true},
+		{"!./internal/mcp/**", names[:1], true},
+		{"!internal/mcp/", names[:1], true},
+		{"internal/mcp/*.go", names[1:3], false},
+		{"./internal/mcp/*.go", names[1:3], false},
+		{"internal/**/*.go", names[1:], false},
+		{"internal/mcp/*.{go,ts}", names[1:3], false},
+		{"*.go,!internal/mcp/**,!*_test.go", names[:1], true},
+		{"!internal/mcp/*", []string{names[0], names[3]}, false},
+		{"!internal/mcp/*.go", []string{names[0], names[3]}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.glob, func(t *testing.T) {
+			matcher, err := compileFSGrepGlobMatcher(tc.glob)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := matcher.pruneDir("internal/mcp"); got != tc.prune {
+				t.Fatalf("prune=%v want %v", got, tc.prune)
+			}
+			for _, mode := range []string{"legacy", "content", "files"} {
+				args := map[string]any{"path": ".", "pattern": "needle", "glob": tc.glob}
+				if mode != "legacy" {
+					args["format"] = "json"
+					args["mode"] = mode
+				}
+				text, failed := fx.call("fs.grep", args)
+				if failed {
+					t.Fatal(text)
+				}
+				var got []string
+				if mode == "legacy" {
+					for _, name := range names {
+						if strings.Contains(text, name+":1:needle") {
+							got = append(got, name)
+						}
+					}
+				} else {
+					result := decodeGrep(t, text)
+					if mode == "content" {
+						for _, m := range *result.Matches {
+							got = append(got, m.Path)
+						}
+					} else {
+						for _, f := range *result.Files {
+							got = append(got, f.Path)
+						}
+					}
+				}
+				sort.Strings(got)
+				want := append([]string(nil), tc.want...)
+				sort.Strings(want)
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("%s got %v want %v: %s", mode, got, want, text)
+				}
+			}
+			// Count actual traversal entries: recursive exclusions must avoid reading children.
+			protection := wsdashboard.NewProviderCredentialProtection()
+			walk := &fsWalkOptions{pruneDir: matcher.pruneDir, protection: protection}
+			err = fsWalk(fx.root, protection, func(_ string, _ fs.DirEntry) error { return nil }, func() {}, walk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Root .git, other.go, internal, and internal/mcp are visited.
+			if tc.prune && walk.entries != 4 {
+				t.Fatalf("visited %d entries, want 4", walk.entries)
+			}
+		})
+	}
+	text, failed := fx.call("fs.list", map[string]any{"path": ".", "glob": "internal/*", "format": "json"})
+	if failed || strings.Contains(text, `"name":"internal"`) {
+		t.Fatalf("list basename contract: %s", text)
+	}
+	// Explicit files historically bypass the glob in both implementations.
+	for _, mode := range []string{"legacy", "content"} {
+		args := map[string]any{"path": "other.go", "pattern": "needle", "glob": "!*.go"}
+		if mode != "legacy" {
+			args["format"] = "json"
+		}
+		text, failed := fx.call("fs.grep", args)
+		if failed || !strings.Contains(text, "needle") {
+			t.Fatalf("single file: %s", text)
+		}
 	}
 }
 

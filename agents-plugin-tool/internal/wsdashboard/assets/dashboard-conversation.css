@@ -292,19 +292,17 @@ details[open] > summary.conv-row > .row-chevron { transform: rotate(0deg); }
 .wbupdate-topic[data-wb-topic] { cursor: pointer; }
 /* Higher specificity keeps the legacy effects frame from nesting full topic cards in a summary. */
 .wbeffects.wbupdate { align-self: stretch; min-width: 0; max-width: 100%; box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 0; }
-.wbeffects.wbupdate:has(> .wbupdate-topic) { position: relative; }
 .wbupdate-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 0 26px 5px 8px; font-size: 11px; color: var(--wb-muted-fg); }
 .wbupdate-head .t { margin-left: auto; font-variant-numeric: tabular-nums; }
-.wbeffects.wbupdate:has(> .wbupdate-topic) > .wbupdate-head { position: absolute; top: 10px; right: 14px; z-index: 1; padding: 0; margin: 0; font: 500 11px/20px var(--wb-mono); color: var(--wb-muted-fg); pointer-events: none; }
+.wbupdate-bar > .wbupdate-head { float: right; display: inline-flex; align-items: center; height: 22px; padding: 0; margin: 0 0 0 8px; font: 500 11px/22px var(--wb-mono); color: var(--wb-muted-fg); pointer-events: none; }
 .wbupdate-topic { box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; overflow: clip; border-radius: 12px; background: linear-gradient(115deg, color-mix(in srgb, var(--sumi-wb-a) 14%, transparent), transparent 68%), var(--sumi-board); box-shadow: var(--wb-shadow); }
 .wbupdate-topic + .wbupdate-topic { margin-top: 6px; }
-.wbupdate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; box-sizing: border-box; min-width: 0; max-width: 100%; padding: 10px 14px 4px; border-radius: 12px 12px 0 0; background: transparent; color: var(--wb-fg); font-size: 13.5px; overflow-wrap: anywhere; }
-.wbeffects.wbupdate:has(> .wbupdate-head) > .wbupdate-topic:first-of-type > .wbupdate-bar { padding-inline-end: calc(14px + 84px); }
-.wbupdate-bar::before { content: "wb:"; flex: none; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--sumi-wb-a) 22%, transparent); color: var(--sumi-title); font: 700 10.5px/1.3 var(--wb-mono); letter-spacing: .01em; }
-.wbupdate-bar b { min-width: 0; font-weight: 700; color: var(--wb-fg); overflow-wrap: anywhere; }
-.wbupdate-key { min-width: 0; font: 10.5px var(--wb-mono); color: var(--wb-muted-fg); opacity: .78; }
-.wbupdate-bar a:where(:not([class~="wbref"])) { margin-left: auto; color: inherit; }
-.wbupdate-mention { all: unset; box-sizing: border-box; margin-left: auto; align-self: center; display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); font: 700 13px/1 var(--wb-mono); cursor: pointer; }
+.wbupdate-bar { display: flow-root; box-sizing: border-box; min-width: 0; max-width: 100%; padding: 10px 14px 4px; border-radius: 12px 12px 0 0; background: transparent; color: var(--wb-fg); font-size: 13.5px; line-height: 22px; overflow-wrap: anywhere; }
+.wbupdate-bar::before { content: "wb:"; display: inline-block; margin-inline-end: 8px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--sumi-wb-a) 22%, transparent); color: var(--sumi-title); font: 700 10.5px/1.3 var(--wb-mono); letter-spacing: .01em; vertical-align: 1px; }
+.wbupdate-bar b { font-weight: 700; color: var(--wb-fg); margin-inline-end: 8px; overflow-wrap: anywhere; }
+.wbupdate-key { font: 10.5px var(--wb-mono); color: var(--wb-muted-fg); opacity: .78; margin-inline-end: 8px; }
+.wbupdate-bar a:where(:not([class~="wbref"])) { float: right; margin-inline-start: 8px; color: inherit; }
+.wbupdate-mention { all: unset; box-sizing: border-box; float: right; margin: 1px 0 0 8px; display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); font: 700 13px/1 var(--wb-mono); cursor: pointer; }
 .wbupdate-mention:hover { background: color-mix(in srgb, var(--wb-primary) 26%, var(--wb-card)); }
 .wbupdate-mention:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 .wbupdate a:where(:not([class~="wbref"])) { font-size: 11px; font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }

@@ -14,9 +14,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-const wantHostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`."
+const wantHostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`. In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."
 
-const wantHostedReadOnlySpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Continue a hosted child with ws `mailbox.send`."
+const wantHostedReadOnlySpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Continue a hosted child with ws `mailbox.send`. In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."
 
 // TestSubagentSteerFollowsPolicyAndCatalog: the native-subagent line goes
 // to a session under the removal policy (a lead, an agent.spawn worker)

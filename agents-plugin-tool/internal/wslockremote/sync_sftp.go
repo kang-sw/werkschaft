@@ -93,7 +93,12 @@ func (d sftpSyncDriver) resolver() sftpClientResolver {
 	return defaultSftpClients
 }
 
-func (r sftpClientResolver) resolve(env []string, sftpProgram, sshProgram string) (string, string, error) {
+func (r sftpClientResolver) resolve(env []string, sftpProgram, sshProgram string, dirs ...string) (string, string, error) {
+	if len(dirs) > 0 {
+		env = syncClientEnv(env, dirs[0])
+		sftpProgram = syncClientProgram(sftpProgram, dirs[0])
+		sshProgram = syncClientProgram(sshProgram, dirs[0])
+	}
 	goos := r.goos
 	if goos == "" {
 		goos = runtime.GOOS
@@ -151,6 +156,9 @@ func envLookup(env []string, getenv func(string) string, keys ...string) string 
 		if found != "" {
 			return found
 		}
+	}
+	if env != nil {
+		return ""
 	}
 	for _, want := range keys {
 		if v := getenv(want); v != "" {
@@ -227,7 +235,7 @@ func (d sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		}
 		planned = append(planned, scannedSyncDir{dir: dir, source: source, info: info, entries: entries, excludes: effExcludes, scanStart: scanStart})
 	}
-	program, sshProgram, err := d.resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram)
+	program, sshProgram, err := d.resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram, p.LocalRoot)
 	if err != nil {
 		return &sftpFallbackError{err}
 	}
@@ -283,7 +291,7 @@ func SFTPUploadFile(ctx context.Context, p SyncPlan, localPath, remotePath strin
 	if remotePath == "" {
 		return fmt.Errorf("sftp upload remote path must not be empty")
 	}
-	program, sshProgram, err := (sftpSyncDriver{}).resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram)
+	program, sshProgram, err := (sftpSyncDriver{}).resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram, p.LocalRoot)
 	if err != nil {
 		return err
 	}
@@ -307,8 +315,9 @@ func sftpPut(ctx context.Context, p SyncPlan, program, source, target string) (s
 	}
 	transfer, cancel := context.WithTimeout(ctx, transferBudget(p))
 	defer cancel()
-	cmd := exec.CommandContext(transfer, program, sftpArgs(p)...)
+	cmd := wsexec.HideWindow(exec.CommandContext(transfer, program, sftpArgs(p)...))
 	cmd.Env = p.Env
+	cmd.Dir = p.LocalRoot
 	// A terminated client can leave SSH holding the diagnostic pipes. Bound
 	// that drain too, so cancellation cannot turn into an unbounded Wait.
 	cmd.WaitDelay = time.Second

@@ -42,6 +42,7 @@ func hostedStoreFullRow() HostedJobRow {
 		Signal:     nil,
 		Error:      "some error",
 		StartedAt:  1700000000000,
+		DeadlineAt: 1700000005000,
 		EndedAt:    1700000001234,
 		Notify:     true,
 		Notice:     NoticeDelivered,
@@ -116,6 +117,7 @@ func TestHostedStorePutReplacesExistingID(t *testing.T) {
 	code := 2
 	row.State, row.ExitCode, row.EndedAt = HostedExited, &code, 20
 	row.Notice = NoticePending
+	row.DeadlineAt = 15
 	row.Written[StreamStdout] = 5
 	row.Tails[StreamStdout] = []byte("hello")
 	if err := s.Put(row); err != nil {
@@ -275,5 +277,69 @@ func TestHostedStoreConcurrentPuts(t *testing.T) {
 	}
 	if len(got) != workers*each {
 		t.Fatalf("rows = %d, want %d", len(got), workers*each)
+	}
+}
+
+// TestHostedStoreDeadlineMigratesV1AndSurvivesOldWriter starts with the
+// original named columns. Old writers leave additive deadline data untouched.
+func TestHostedStoreDeadlineMigratesV1AndSurvivesOldWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "exec.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, stmt := range []string{
+		hostedStoreSchema,
+		"PRAGMA user_version=1",
+		`INSERT INTO exec_jobs (
+			id, legacy, owner, gen, tool, root, cwd, argv, command, shell,
+			holder_id, pid, state, exit_code, signal, error, started_at, ended_at,
+			notify, notice, stdin_bytes, written_combined, written_stdout,
+			written_stderr, tail_combined, tail_stdout, tail_stderr
+		) VALUES (
+			'exec_old', 0, 'lead', 1, 'exec.run', '/repo', '/repo', '["sleep","60"]', '', '',
+			'holder-old', 99, 'running', NULL, NULL, '', 1000, 0,
+			1, '', 0, 0, 0, 0, NULL, NULL, NULL
+		)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := hostedStoreTestOpen(t, path)
+	rows, err := s.Load()
+	if err != nil || len(rows) != 1 || rows[0].DeadlineAt != 0 {
+		t.Fatalf("old row migrated: %+v, %v", rows, err)
+	}
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+		t.Fatalf("schema version %d, %v", version, err)
+	}
+	row := rows[0]
+	row.DeadlineAt = 2500
+	row.State = HostedTimedOut
+	if err := s.Put(row); err != nil {
+		t.Fatal(err)
+	}
+	// The pre-deadline reader selects its known columns and sees the new state
+	// verbatim. Its settlement updates only those named columns.
+	var oldState string
+	if err := s.db.QueryRow("SELECT state FROM exec_jobs WHERE id=?", row.ID).Scan(&oldState); err != nil || oldState != HostedTimedOut {
+		t.Fatalf("old reader state %q, %v", oldState, err)
+	}
+	if _, err := s.db.Exec("UPDATE exec_jobs SET state=?, ended_at=? WHERE id=?", HostedExited, 3000, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := hostedStoreTestOpen(t, path)
+	rows, err = reopened.Load()
+	if err != nil || len(rows) != 1 || rows[0].DeadlineAt != 2500 || rows[0].Timeout().Milliseconds() != 1500 {
+		t.Fatalf("new reopen lost deadline: %+v, %v", rows, err)
 	}
 }

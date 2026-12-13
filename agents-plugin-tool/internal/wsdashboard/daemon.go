@@ -339,8 +339,10 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
-	archive        *sessionArchive
-	archiveRuntime SessionArchiveRuntime
+	archive          *sessionArchive
+	archiveRuntime   SessionArchiveRuntime
+	runtimeFetchOnce sync.Once
+	runtimeFetchGate chan struct{}
 
 	fsGitMarks    fsGitMarksCache
 	fileWatchOnce sync.Once
@@ -726,6 +728,7 @@ type Daemon struct {
 	rail       *railLister
 	railMsgs   *railMessages
 	railInputs railInputCache
+	squad      squadState // the Squad Leader projection (squad.go)
 	// workspaces holds the stored workspaces, nil without them
 	// (workspaces.go); wsAdmission holds rejected unregistered workspaces
 	// (workspace_admission.go); pathHost is the machine whose rules read a

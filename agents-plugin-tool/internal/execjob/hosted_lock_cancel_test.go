@@ -38,6 +38,8 @@ func TestCancelQueuedLockAcquireWinsDoesNotStop(t *testing.T) {
 			fx.h.mu.Lock()
 			j := fx.h.jobs[v.ID]
 			j.row.LockDomain, j.row.LockLane, j.row.LockProfile = domain, "heavy", profile
+			fx.h.hudTouchLocked(j)
+			fx.h.hudProofChangedLocked(j)
 			fx.h.mu.Unlock()
 			if err := fx.h.CancelQueuedLock(domain); !errors.Is(err, wslock.ErrNotQueued) {
 				t.Fatal(err)

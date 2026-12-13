@@ -48,13 +48,19 @@ test('rail list prevents horizontal scroll and constrains descendant widths', ()
   assert.match(rule(popCSS, '.rail .unreg-filter'), /box-sizing:\s*border-box;/);
 });
 
-test('session links retain their left overhang room and clipping boundary', () => {
+test('session links retain their left overhang room, squad leader badge, and clipping boundary', () => {
   const rl = rule(railCSS, '.rail .rl');
   assert.match(rl, /overflow:\s*hidden;/, 'session link still clips its row contents');
-  assert.match(rl, /padding:\s*5px 0 5px 5px;/, 'left padding covers the hstar overhang');
+  assert.match(rl, /padding:\s*5px 0 5px 5px;/, 'left padding preserves the spinner/badge overhang room');
   assert.match(rl, /margin-left:\s*-5px;/, 'negative margin preserves the row width after adding left room');
 
-  assert.match(rule(railCSS, '.rail .hstar'), /left:\s*-4px;/);
+  const sqov = rule(railCSS, '.rail .sq-ov');
+  assert.match(sqov, /position:\s*absolute;/, 'squad leader overlay causes zero layout shift');
+  assert.match(sqov, /top:\s*-4\.5px;/, 'squad leader overlay sits within .rl top padding');
+  assert.match(sqov, /left:\s*-4\.5px;/, 'squad leader overlay sits within .rl left padding');
+  assert.match(sqov, /z-index:\s*4;/, 'squad leader overlay sits above .hbr and .remote-dot');
+  assert.doesNotMatch(railCSS, /\.rail\s+\.sqb\b/, 'obsolete .sqb CSS removed');
+  assert.doesNotMatch(railCSS, /\.rail\s+\.hstar\b/, 'retired favorite badge CSS removed');
 });
 
 test('rail stylesheets stay below 40,960 B and add no :has() selectors', () => {

@@ -56,7 +56,7 @@ func TestWerkCompactionOverflowLadderContext(t *testing.T) {
 				requests = append(requests, req)
 				switch {
 				case mode == "success" && len(requests) == 4:
-					return "{}", nil
+					return `{"current_work":"recovered summary"}`, nil
 				case mode == "nonoverflow":
 					return "", errors.New("unclassified private failure")
 				default:
@@ -86,7 +86,7 @@ func TestWerkCompactionOverflowLadderContext(t *testing.T) {
 				t.Fatalf("calls=%d want=%d", len(requests), want)
 			}
 			if mode == "success" {
-				if err != nil || len(prose) != len(wscompact.ProseFields()) {
+				if err != nil || len(prose) != len(wscompact.ProseFields()) || prose[3] != "recovered summary" {
 					t.Fatalf("prose=%v err=%v", prose, err)
 				}
 			} else if err == nil || prose != nil {

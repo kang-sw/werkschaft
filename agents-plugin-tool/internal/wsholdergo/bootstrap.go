@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsexecidentity"
 )
 
 // startBootstrapTransaction always drops the launcher's child-side copies.
@@ -55,6 +59,19 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		root = filepath.Dir(root)
 	}
 	args := []string{"holder", "serve", "--kind=" + string(holderKind(o.Kind)), "--cache-dir=" + root, "--idle-grace=" + idle.String(), "--unconsumed-grace=" + unconsumed.String()}
+	release := func() {}
+	if o.PrepareLaunch != nil {
+		identity, unlock, prepareErr := o.PrepareLaunch(ctx)
+		if prepareErr != nil {
+			return Record{}, prepareErr
+		}
+		release = sync.OnceFunc(unlock)
+		defer release()
+		if identity.Hash != o.Executable.Hash {
+			return Record{}, fmt.Errorf("prepared holder hash does not match daemon")
+		}
+		o.Executable = identity
+	}
 	newCommand := func() *exec.Cmd {
 		cmd := exec.Command(o.Executable.Path, args...)
 		// Caller-owned *os.File handles survive a failed Start: os/exec only
@@ -62,7 +79,17 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		// here: Start closes those on failure, invalidating a fallback.
 		cmd.Stdin = controlRead
 		cmd.Stdout = readyWrite
-		cmd.Env = append(os.Environ(), bootstrapEnvironment+"=stdio-v1", bootstrapExpectedHash+"="+o.Executable.Hash)
+		for _, e := range os.Environ() {
+			k, _, _ := strings.Cut(e, "=")
+			if strings.EqualFold(k, bootstrapEnvironment) || strings.EqualFold(k, bootstrapExpectedHash) || strings.EqualFold(k, bootstrapIdentityLine) || strings.EqualFold(k, wsexecidentity.ExpectedEnvironment) {
+				continue
+			}
+			cmd.Env = append(cmd.Env, e)
+		}
+		cmd.Env = append(cmd.Env, bootstrapEnvironment+"=stdio-v1", bootstrapExpectedHash+"="+o.Executable.Hash)
+		if o.PrepareLaunch != nil {
+			cmd.Env = append(cmd.Env, bootstrapIdentityLine+"=1")
+		}
 		return cmd
 	}
 	var cmd *exec.Cmd
@@ -88,6 +115,15 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 			<-joined
 		}
 	}()
+	if o.PrepareLaunch != nil {
+		if err := wsexecidentity.Await(ctx, readyRead, o.Executable.Hash); err != nil {
+			closeAll()
+			_ = cmd.Process.Kill()
+			<-exited
+			return Record{}, fmt.Errorf("verify holder child identity: %w", err)
+		}
+		release()
+	}
 	var r Record
 	err = json.NewDecoder(io.LimitReader(readyRead, 64<<10)).Decode(&r)
 	if err == nil {

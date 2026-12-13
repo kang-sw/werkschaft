@@ -246,7 +246,7 @@ var stagedBuildName = regexp.MustCompile(`^ws-mcp-dashboard-([0-9a-f]{16})(\.exe
 func PruneStagedExecutables(dir, exe string) {
 	exeHash := ""
 	if exe != "" {
-		exeHash = ExecutableContentHash(exe)
+		exeHash = StartupExecutableHash(exe)
 	}
 	_, _ = pruneStagedExecutables(dir, exe, exeHash, DefaultCacheGCConfig(), nil)
 }

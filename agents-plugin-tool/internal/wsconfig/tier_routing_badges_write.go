@@ -67,6 +67,9 @@ func (r *Resolver) SetGlobalTierRoutingIf(value, badges json.RawMessage, rename 
 		}
 		prior := cfg.StructuredOverrides[ItemAgentTierRouting]
 		cfg.StructuredOverrides[ItemAgentTierRouting] = value
+		if err := GuardCompanionWorkRouting(cfg, prior, rename); err != nil {
+			return err
+		}
 		SyncTierRoutingBadges(cfg.StructuredOverrides, prior, rename)
 		if badges != nil {
 			storeTierRoutingBadges(cfg.StructuredOverrides, badges, parsed)

@@ -126,7 +126,13 @@ func (d *Daemon) importSource(path, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if alwaysDenied(p, homeDirs()) || pathWithin(d.dir, p) {
+	// ValidateSourceFile resolves source aliases; compare the daemon directory
+	// in the same spelling (notably /var vs /private/var on macOS).
+	dir := filepath.Clean(d.dir)
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	if alwaysDenied(p, homeDirs()) || pathWithin(dir, p) {
 		return "", errImportDenied
 	}
 	if err = NewFileCredentialProtection().CheckPath(p); err != nil {

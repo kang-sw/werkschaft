@@ -1022,6 +1022,7 @@ func startDomainWithOptions(cmd *exec.Cmd, id string, opts StartDomainOptions) (
 	// opt-in job_breakaway permits child helpers to break away.
 	sysAttr.CreationFlags &^= windows.CREATE_BREAKAWAY_FROM_JOB
 	sysAttr.CreationFlags |= windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW | windows.BELOW_NORMAL_PRIORITY_CLASS
+	sysAttr.HideWindow = true
 	cmd.SysProcAttr = &sysAttr
 
 	if err := cmd.Start(); err != nil {

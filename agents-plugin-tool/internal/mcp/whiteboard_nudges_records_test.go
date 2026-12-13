@@ -194,21 +194,22 @@ func TestWhiteboardNudgeSharedNegativePokeRechecksOnce(t *testing.T) {
 				// External creation after both cached negatives, without advancing TTL.
 				nudgeWriteJSON(t, path, sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
 			}
-			reads := map[string]int{}
-			c.readFile = func(p string) ([]byte, error) {
-				reads[p]++
-				return wsstate.ReadFile(p)
-			}
 			before := wsstate.FileIOCounters()
 			if got := n.discoverTarget(target); got != created {
 				t.Fatalf("poke=%v, want %v", got, created)
 			}
-			wantReads := int64(2)
+			// Production missing loads cost one stat each; a created split key adds
+			// its read and post-stat after the pre-stat.
+			wantIO := int64(2)
+			if created {
+				wantIO = 3
+			}
+			wantReads := int64(0)
 			if created {
 				wantReads = 1
 			}
-			if reads[path] != 1 || recordIODelta(before, "") != wantReads {
-				t.Fatalf("negative recheck: key reads=%d all-site I/O=%d, want 1 and %d", reads[path], recordIODelta(before, ""), wantReads)
+			if recordIODelta(before, "") != wantIO || recordIODelta(before, "read_file") != wantReads {
+				t.Fatalf("negative recheck: all-site I/O=%d read_file=%d, want %d and %d", recordIODelta(before, ""), recordIODelta(before, "read_file"), wantIO, wantReads)
 			}
 			if _, known := n.known[target.key]; known != created {
 				t.Fatalf("known after recheck=%v, want %v", known, created)

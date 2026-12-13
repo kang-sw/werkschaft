@@ -737,6 +737,10 @@ func hydrateUserMessage(lang string, mailboxCtx mailboxContext, answers []wsinbo
 				b.WriteString(string(renderSelectionInlineHTML(lang, part.Selection, targets)))
 				continue
 			}
+			if part.Capture != nil {
+				b.WriteString(string(renderCaptureInlineHTML(lang, part.Capture)))
+				continue
+			}
 			if part.UserCommand != nil {
 				b.WriteString(string(renderUserCommandCardHTML(lang, part.UserCommand)))
 				continue
@@ -745,8 +749,8 @@ func hydrateUserMessage(lang string, mailboxCtx mailboxContext, answers []wsinbo
 				b.WriteString(template.HTMLEscapeString(part.Text))
 				continue
 			}
-			prevSel := i > 0 && content[i-1].Selection != nil
-			nextSel := i+1 < len(content) && content[i+1].Selection != nil
+			prevSel := i > 0 && (content[i-1].Selection != nil || content[i-1].Capture != nil)
+			nextSel := i+1 < len(content) && (content[i+1].Selection != nil || content[i+1].Capture != nil)
 			t := trimSelectionSeparator(part.Text, prevSel, nextSel)
 			if i > 0 && content[i-1].UserCommand != nil {
 				t = inlineLeadingNewlineRe.ReplaceAllString(t, "")
@@ -842,10 +846,11 @@ func regularFile(path string) bool {
 }
 
 // SelectionContentPart is an ordered display segment of existing Parts text.
-// Plain keeps a failed selection envelope opaque, including image-like text.
+// Plain keeps failed selection/capture envelopes opaque, including image-like text.
 // Selection source and memo are decoded once by ParseSelections and escaped
 // by html/template, never passed through markedText or a second parser.
 type SelectionContentPart struct {
+	Capture     *CaptureView
 	Text        string
 	Plain       bool
 	Selection   *SelectionView
@@ -874,6 +879,9 @@ func selectionViews(parts []wsinbox.SelectionPart, images []AttachmentView) ([]S
 			if s := p.Selection; s != nil {
 				v.Selection = &SelectionView{Mentions: s.Mentions, Comment: s.Comment}
 				for _, n := range s.Images {
+					if used[n] {
+						continue
+					}
 					img := AttachmentView{Num: n}
 					for _, candidate := range images {
 						if candidate.Num == n {
@@ -888,18 +896,36 @@ func selectionViews(parts []wsinbox.SelectionPart, images []AttachmentView) ([]S
 			out = append(out, v)
 			continue
 		}
-		if strings.Contains(p.Text, "<ws:ucmd") {
-			for _, up := range wsinbox.ParseUserCommands(p.Text) {
-				if up.Command != nil {
-					grouped = true
-					out = append(out, SelectionContentPart{Text: up.Text, UserCommand: up.Command})
-				} else {
-					out = append(out, SelectionContentPart{Text: up.Text})
+		for _, cp := range wsinbox.ParseCaptures(p.Text) {
+			if cp.Capture != nil {
+				grouped = true
+				v := &CaptureView{Capture: *cp.Capture}
+				if n := cp.Capture.Image; n != nil && !used[*n] {
+					img := AttachmentView{Num: *n}
+					for _, candidate := range images {
+						if candidate.Num == *n {
+							img = candidate
+							break
+						}
+					}
+					v.Image = &img
+					used[*n] = true
 				}
+				out = append(out, SelectionContentPart{Text: cp.Text, Capture: v})
+			} else if cp.Opaque {
+				grouped = true
+				out = append(out, SelectionContentPart{Text: cp.Text, Plain: true})
+			} else if strings.Contains(cp.Text, "<ws:ucmd") {
+				for _, up := range wsinbox.ParseUserCommands(cp.Text) {
+					if up.Command != nil {
+						grouped = true
+					}
+					out = append(out, SelectionContentPart{Text: up.Text, UserCommand: up.Command})
+				}
+			} else {
+				out = append(out, SelectionContentPart{Text: cp.Text})
 			}
-			continue
 		}
-		out = append(out, SelectionContentPart{Text: p.Text})
 	}
 	if !grouped {
 		return nil, images
@@ -928,38 +954,26 @@ func splitSelectionContent(text, attachDir, replyID string) (string, []Selection
 		// plain text. Keep that entire segment opaque rather than guessing a
 		// second boundary grammar or extracting an image from a failed group.
 		if p.Selection == nil && !strings.Contains(p.Text, "<wb:selection") {
-			if strings.Contains(p.Text, "<ws:ucmd") {
-				ups := wsinbox.ParseUserCommands(p.Text)
-				var seg strings.Builder
-				for j, up := range ups {
-					if up.Command != nil {
-						seg.WriteString(up.Text)
-						continue
-					}
-					cleaned, found := userImages(up.Text, attachDir, replyID)
-					images = append(images, found...)
-					prevCmd := j > 0 && ups[j-1].Command != nil
-					nextCmd := j+1 < len(ups) && ups[j+1].Command != nil
-					if cleaned == "" {
-						if prevCmd && nextCmd {
-							seg.WriteByte('\n')
-						}
-						continue
-					}
-					if prevCmd && !strings.HasPrefix(cleaned, "\n") && !strings.HasPrefix(cleaned, "\r\n") {
-						seg.WriteByte('\n')
-					}
-					seg.WriteString(cleaned)
-					if nextCmd && !strings.HasSuffix(cleaned, "\n") {
-						seg.WriteByte('\n')
-					}
+			caps := wsinbox.ParseCaptures(p.Text)
+			var seg strings.Builder
+			for j, cp := range caps {
+				if cp.Capture != nil || cp.Opaque {
+					seg.WriteString(cp.Text)
+					continue
 				}
-				parts[i].Text = seg.String()
-			} else {
-				var found []AttachmentView
-				parts[i].Text, found = userImages(p.Text, attachDir, replyID)
+				cleaned, found := userImagesOutsideCommands(cp.Text, attachDir, replyID)
 				images = append(images, found...)
+				prevCapture := j > 0 && caps[j-1].Capture != nil
+				nextCapture := j+1 < len(caps) && caps[j+1].Capture != nil
+				if prevCapture && !strings.HasPrefix(cleaned, "\n") {
+					seg.WriteByte('\n')
+				}
+				seg.WriteString(cleaned)
+				if nextCapture && !strings.HasSuffix(cleaned, "\n") {
+					seg.WriteByte('\n')
+				}
 			}
+			parts[i].Text = seg.String()
 		}
 		rest.WriteString(parts[i].Text)
 	}
@@ -1319,4 +1333,44 @@ func sentMarks(drained, held []wsinbox.Record, reasked map[int]int64, settled in
 		}
 	}
 	return out
+}
+
+// userImagesOutsideCommands keeps command bodies opaque during image extraction.
+func userImagesOutsideCommands(text, attachDir, replyID string) (string, []AttachmentView) {
+	var images []AttachmentView
+	var cleanedText string
+
+	if strings.Contains(text, "<ws:ucmd") {
+		ups := wsinbox.ParseUserCommands(text)
+		var seg strings.Builder
+		for j, up := range ups {
+			if up.Command != nil {
+				seg.WriteString(up.Text)
+				continue
+			}
+			cleaned, found := userImages(up.Text, attachDir, replyID)
+			images = append(images, found...)
+			prevCmd := j > 0 && ups[j-1].Command != nil
+			nextCmd := j+1 < len(ups) && ups[j+1].Command != nil
+			if cleaned == "" {
+				if prevCmd && nextCmd {
+					seg.WriteByte('\n')
+				}
+				continue
+			}
+			if prevCmd && !strings.HasPrefix(cleaned, "\n") && !strings.HasPrefix(cleaned, "\r\n") {
+				seg.WriteByte('\n')
+			}
+			seg.WriteString(cleaned)
+			if nextCmd && !strings.HasSuffix(cleaned, "\n") {
+				seg.WriteByte('\n')
+			}
+		}
+		cleanedText = seg.String()
+	} else {
+		var found []AttachmentView
+		cleanedText, found = userImages(text, attachDir, replyID)
+		images = append(images, found...)
+	}
+	return cleanedText, images
 }

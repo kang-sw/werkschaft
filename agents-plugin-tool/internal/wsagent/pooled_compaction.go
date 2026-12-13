@@ -263,10 +263,11 @@ func (c *conv) summaryPrompt(in externalRotationInput, retainPercent int) string
 }
 
 func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool) {
-	if len(raw) > wscompact.MaxSummaryBytes {
+	normalized, _, usable := normalizePooledSummary(raw)
+	if !usable && (prior == nil || normalized == nil) {
 		return nil, false
 	}
-	draft, _, err := wscompact.ParseLeadSummaryDraft(json.RawMessage(raw))
+	draft, _, err := wscompact.ParseLeadSummaryDraft(normalized)
 	if err != nil || draft == nil {
 		return nil, false
 	}
@@ -288,10 +289,119 @@ func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary
 		}
 	}
 	summary.Paths = filtered
+	// Reserve framing overhead from the single overall summary budget.
+	budget := wscompact.MaxSummaryBytes - 2048
 	for i := range summary.Prose {
-		summary.Prose[i] = wscompact.BoundedText(wscompact.Scrub(summary.Prose[i]), wscompact.ProseFieldBytes)
+		summary.Prose[i] = wscompact.BoundedText(wscompact.EscapeFramingCloseTags(wscompact.Scrub(summary.Prose[i])), budget)
+		budget -= len(summary.Prose[i])
 	}
 	return summary, true
+}
+
+// normalizePooledSummary is deliberately consumer-local: supervisor and other
+// ephemeral callers retain their strict response contracts.
+func normalizePooledSummary(raw string) (json.RawMessage, string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, "empty", false
+	}
+	clean := func(text string) string {
+		return wscompact.BoundedText(wscompact.EscapeFramingCloseTags(wscompact.Scrub(text)), wscompact.MaxSummaryBytes-2048)
+	}
+	fields := map[string]any{}
+	reason := ""
+	candidate := raw
+	if extracted, err := extractJSONReply(raw); err == nil {
+		candidate = extracted
+	}
+	var object map[string]any
+	if json.Unmarshal([]byte(candidate), &object) != nil || object == nil {
+		// Bare JSON punctuation is an interrupted response, not useful prose.
+		if strings.Trim(strings.TrimSpace(raw), `{}[],:"`) == "" {
+			return nil, "unusable", false
+		}
+		fields["residual_details"] = clean(raw)
+		reason = "raw_text"
+	} else {
+		if wrapped, ok := object["summary"].(map[string]any); ok {
+			delete(object, "summary")
+			for key, value := range wrapped {
+				object[key] = value
+			}
+			reason = "extra_keys"
+		}
+		for _, field := range wscompact.ProseFields() {
+			value, present := object[field.Key]
+			if !present {
+				continue
+			}
+			delete(object, field.Key)
+			if value == nil {
+				continue
+			}
+			text, ok := value.(string)
+			if !ok {
+				encoded, _ := json.Marshal(value)
+				text = string(encoded)
+				reason = "extra_keys"
+			}
+			if len(text) > wscompact.MaxSummaryBytes-2048 {
+				reason = "truncated"
+			}
+			fields[field.Key] = clean(text)
+		}
+		if reread, ok := object["reread"]; ok {
+			delete(object, "reread")
+			if items, ok := reread.([]any); ok {
+				valid := []string{}
+				for _, item := range items {
+					if path, ok := item.(string); ok && strings.TrimSpace(path) != "" {
+						valid = append(valid, path)
+					}
+				}
+				if len(valid) > 12 {
+					reason = "truncated"
+				}
+				fields["reread"] = valid
+			} else {
+				object["reread"] = reread
+				reason = "extra_keys"
+			}
+		}
+		if len(object) > 0 {
+			extra, _ := json.Marshal(object)
+			existing, _ := fields["residual_details"].(string)
+			fields["residual_details"] = clean(existing + string(rune(10)) + string(extra))
+			reason = "extra_keys"
+		}
+	}
+	usable := false
+	for _, field := range wscompact.ProseFields() {
+		if _, ok := fields[field.Key].(string); ok {
+			usable = true
+		}
+	}
+	if !usable {
+		encoded, _ := json.Marshal(fields)
+		return encoded, "", false
+	}
+	encoded, _ := json.Marshal(fields)
+	if len(encoded) > wscompact.MaxSummaryBytes {
+		budget := wscompact.MaxSummaryBytes / 2
+		for _, field := range wscompact.ProseFields() {
+			if text, ok := fields[field.Key].(string); ok {
+				fields[field.Key] = wscompact.BoundedText(text, budget)
+				budget -= len(fields[field.Key].(string))
+			}
+		}
+		encoded, _ = json.Marshal(fields)
+		if len(encoded) > wscompact.MaxSummaryBytes {
+			fields = map[string]any{"residual_details": clean(raw[:min(len(raw), wscompact.MaxSummaryBytes/8)])}
+			encoded, _ = json.Marshal(fields)
+		}
+		reason = "truncated"
+	}
+	return encoded, reason, true
 }
 
 type externalRotationInput struct {
@@ -312,11 +422,16 @@ type externalRotationInput struct {
 }
 
 // startPooledRotation returns a pendingRotation only when an off-loop call was
-// started. Unsupported/disabled/explicit-summary/zero-delta paths keep the
+// started. Unsupported/disabled/explicit-lead-summary/zero-delta paths keep the
 // synchronous rotation. The old holder stays live and held until valid reentry.
 func (c *conv) startPooledRotation(req *compactRequest, trigger string, in externalRotationInput) error {
-	if !c.pooledSummaryEnabled(req) || req.lead != nil || !in.hasDelta {
+	if !c.pooledSummaryEnabled(req) || req.lead != nil && in.rec.Lead || !in.hasDelta {
 		return nil
+	}
+	// Supply resolved explicit worker prose to inference; restore supplied fields
+	// afterward so a model cannot rewrite or truncate the worker's intent.
+	if req.lead != nil {
+		in.priorSummary = in.summary.Clone()
 	}
 	harness := in.rec.Backend
 	if req.target != nil {
@@ -415,7 +530,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				return
 			}
 			if accepted && summary != nil {
-				in.summary = summary
+				in.summary = mergePooledWorkerSummary(summary, req.lead, in.summary)
 			}
 			log("outcome", outcome)
 			rotated, err := c.finishExternalSessionRotation(req, trigger, in)
@@ -493,6 +608,10 @@ func classifyPooledSummary(ctx context.Context, raw string, err error, paths []s
 		return nil, false, "turn_failed"
 	}
 	if summary, accepted := parsePooledSummary(raw, paths, prior); accepted {
+		_, reason, _ := normalizePooledSummary(raw)
+		if reason != "" {
+			return summary, true, "pooled_salvaged reason=" + reason
+		}
 		return summary, true, "succeeded"
 	}
 	return nil, false, "rejected_summary"
@@ -556,4 +675,15 @@ func (r *Runner) summaryTargetResolver(cfg wsconfig.Options, leadHarness string)
 		}
 		return AcquireSpec{Harness: TierRuntimeHarness(capped.Harness), Model: binding.Model, Effort: binding.Effort, Provider: binding.Provider, Mode: PureOneShot, SystemPrompt: w.Stage.SystemPrompt}, capped.Rank(), true
 	}
+}
+
+// mergePooledWorkerSummary retains model coverage of post-cut history while
+// explicit worker fields (including clears) and reread paths remain authoritative.
+func mergePooledWorkerSummary(generated *wscompact.LeadSummary, explicit *wscompact.LeadDraft, resolved *wscompact.LeadSummary) *wscompact.LeadSummary {
+	if explicit == nil {
+		return generated
+	}
+	merged := explicit.Overlay(wscompact.DraftFromSummary(generated)).Summary()
+	merged.Paths = append([]string(nil), resolved.Paths...)
+	return merged
 }

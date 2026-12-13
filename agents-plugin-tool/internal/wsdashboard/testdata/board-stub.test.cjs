@@ -28,6 +28,8 @@ function makeEl(tag, attrs = {}, children = []) {
     parentNode: null,
     isConnected: true,
     hidden: false,
+    listeners: {},
+    addEventListener(type, fn) { (el.listeners[type] ||= []).push(fn); },
     open: false,
     scrollTop: 0,
     style: { setProperty() {}, removeProperty() {}, getPropertyValue() { return ''; } },
@@ -64,8 +66,10 @@ function makeEl(tag, attrs = {}, children = []) {
       return false;
     },
     closest(sel) {
-      if (sel !== '.wb-entry') return null;
-      for (let n = el; n; n = n.parentNode) if (n.classList.contains('wb-entry')) return n;
+      for (let n = el; n; n = n.parentNode) {
+        if ((sel === '.wb-entry' || sel === '.wb-entry[data-panel]') && n.classList.contains('wb-entry')) return n;
+        if ((sel === 'section.topic[data-topic]' || sel === 'section.topic' || sel === '.topic') && n.classList.contains('topic')) return n;
+      }
       return null;
     },
     querySelector(sel) {
@@ -87,6 +91,10 @@ function makeEl(tag, attrs = {}, children = []) {
           if (topic) hit = isTopic && c.getAttribute('data-topic') === topic[1];
           else if (sel === 'section.topic[data-wb-stub]') hit = isTopic && c.hasAttribute('data-wb-stub');
           else if (sel === 'section.topic[data-topic]') hit = isTopic && c.hasAttribute('data-topic');
+          else if (sel === 'button.pfmention') hit = c.tagName === 'BUTTON' && c.classList.contains('pfmention');
+          else if (sel === 'button[data-bpc-trigger]') hit = c.tagName === 'BUTTON' && c.hasAttribute('data-bpc-trigger');
+          else if (sel === '.bpc-pill-slot[data-bpc-key]') hit = c.classList.contains('bpc-pill-slot') && c.hasAttribute('data-bpc-key');
+          else if (sel === '[data-panel-note-slot]') hit = c.hasAttribute('data-panel-note-slot');
           else if (/^\.[\w-]+$/.test(sel)) hit = c.classList.contains(sel.slice(1));
           else if (sel === 'article.wb-entry') hit = c.tagName === 'ARTICLE' && c.classList.contains('wb-entry');
           else if (sel === 'details') hit = c.tagName === 'DETAILS';
@@ -133,6 +141,15 @@ async function flush() {
 // as stubs; the fetch answers each stub's full section from `server`.
 function world(names, whole, opts = {}) {
   function paletteTerms(n) {
+    if (opts.panelNotes) {
+      n.appendChild(makeEl('div', {class:'topic-stream'}, [
+        makeEl('article', {class:'wb-entry', 'data-panel':'547'}, [
+          makeEl('span', {class:'entry-recap', 'data-fixture-text':'Panel recap'}),
+          makeEl('button', {class:'ibtn pfmention', 'data-bpc-trigger':'', 'data-bpc-kind':'panel'}),
+          makeEl('span', {class:'bpc-pill-slot', 'data-panel-note-slot':''}),
+        ]),
+      ]));
+    }
     if (opts.entryIds) {
       const item = n.querySelector('#item-' + n.getAttribute('data-topic'));
       if (item) item.id = 'e' + (Number(n.getAttribute('data-topic')) + 1);
@@ -989,7 +1006,8 @@ for (const historyFetch of [false, true]) test('palette drains over 128 eviction
     if (n.children.length === 1) n.appendChild(makeEl('div'));
     c.virtualCollapse(n);
   }
-  assert.ok(c.virtualStore.size <= 20, 'reset ends search suspension');
+  const inUse = w.nodes.filter(n => c.virtualIsNearNode(n) || c.stubSt().want.has(c.topicKey(n))).length;
+  assert.ok(c.virtualStore.size <= 20 + inUse, 'reset ends search suspension; in-use bodies have a separate allowance');
 });
 
 test('stubSettleSlice budgets per-topic virtualHydrate work and coalesces full reconciliation until drained', async () => {
@@ -1123,4 +1141,128 @@ test('wbupdate reconciliation resumes per chip, includes detached history, and m
     return [writes, group.classList.value, history.groups[0].classList.value];
   }
   assert.deepEqual(run(true), run(false));
+});
+
+
+function bindRealForm(w) {
+  const c = w.ctx;
+  c.document = c.doc;
+  c.doc.getElementById = () => null;
+  c.doc.addEventListener = () => {};
+  c.WsBoardNotes = {syncPills() {}, get() { return null; }};
+  c.BoardPopupComposer = {shared() { return {isOpen() { return false; }, open(target) { w.calls.popup = target; }}; }};
+  const form = fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/form.js'), 'utf8');
+  vm.runInContext('(function () {' + form + '})()', c);
+}
+
+function assertPanelBound(w, sec) {
+  const pen = sec.querySelector('button.pfmention'), slot = sec.querySelector('[data-panel-note-slot]');
+  assert.ok(pen && slot);
+  const key = 'panel:' + w.ctx.topicKey(sec) + ':547';
+  assert.equal(pen.getAttribute('data-bpc-key'), key);
+  assert.equal(pen.getAttribute('data-bpc-title'), '[' + w.ctx.topicKey(sec) + '#547] Panel recap');
+  assert.equal(slot.getAttribute('data-bpc-key'), key);
+  w.ctx.wbBindBoard(sec);
+  assert.equal(pen.listeners.click.length, 1, 'binding is idempotent');
+  assert.equal(slot.listeners.click.length, 1, 'pill binding is idempotent');
+  pen.listeners.click[0]();
+  assert.equal(w.calls.popup.key, key, 'pencil opens the panel composer');
+}
+
+test('boot-collapsed children bind real panel pencils and pill slots on restore', () => {
+  const w = world(['boot'], 1, {panelNotes:true});
+  w.ctx.virtualCollapse(w.nodes[0]); // Boot virtualizes before form.js runs.
+  bindRealForm(w);
+  assert.equal(w.ctx.virtualHydrate(w.nodes[0]), true);
+  assertPanelBound(w, w.nodes[0]);
+});
+
+test('docked stub fill binds real panel pencils and pill slots before frame mounting', async () => {
+  const w = world(['near'], 1, {panelNotes:true, docked:['docked']});
+  bindRealForm(w);
+  await w.ctx.boardStubLoadAll();
+  await flush();
+  assertPanelBound(w, w.docked[0]);
+});
+
+test('more than 20 protected bodies leave room for an unprotected wanted fetch and mount', async () => {
+  const w = world(many(25), 21);
+  w.ctx.virtualIsNearNode = () => false;
+  for (const sec of w.nodes.slice(0, 21)) {
+    sec.setAttribute('data-open-asks', 'true');
+    w.ctx.virtualCollapse(sec);
+  }
+  const wanted = w.nodes[24];
+  w.ctx.virtualIsNearNode = sec => sec === wanted;
+  w.ctx.anchorMark(wanted);
+  w.ctx.boardStubWant(wanted);
+  await flush();
+  assert.equal(stub(wanted) || collapsed(wanted), false);
+  assert.equal(body(wanted), true);
+  for (let i = 0; i < 4; i++) {
+    w.ctx.virtualHydrate(wanted);
+    w.runTimers();
+    await flush();
+  }
+  assert.equal(w.calls.fetches.length, 1, 'successful hydration does not refetch');
+  assert.equal(w.ctx.virtualStore.has('t0'), true, 'open-ask bodies stay retained');
+});
+
+test('missing successful responses stop per-revision retries and resume on stream reconnect or changed hash', async () => {
+  const w = world(['missing'], 0);
+  delete w.server.missing;
+  const sec = w.nodes[0];
+  w.ctx.boardStubWant(sec);
+  await flush();
+  for (let i = 0; i < 6; i++) {
+    w.ctx.virtualHydrate(sec);
+    w.runTimers();
+    await w.ctx.boardStubLoadAll();
+    await flush();
+  }
+  assert.equal(w.calls.fetches.length, 1, 'missing topic cannot cause a refetch loop');
+  w.ctx.boardStubStreamOpen();
+  w.runTimers(); await flush();
+  assert.equal(w.calls.fetches.length, 2, 'reconnect permits one retry');
+  sec.setAttribute('data-th', 'v2'); w.server.missing = 'v2';
+  w.ctx.boardStubWant(sec); await flush();
+  assert.equal(w.calls.fetches.length, 3, 'new revision retries immediately');
+  assert.equal(stub(sec) || collapsed(sec), false);
+});
+
+
+test('incremental panel insertion binds eagerly even when another topic triggers legacy fallback', () => {
+  const w = world(['patch', 'missing'], 2);
+  bindRealForm(w);
+  const c = w.ctx, sec = w.nodes[0];
+  c.onSessionReset = () => {};
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-board-json.js'), 'utf8'), c);
+  const topic = {entries_order:[], entries:{}};
+  const input = {boardJson:true, order:['patch', 'missing'], hashes:{patch:'v2', missing:'v2'}, topics:{patch:sec, missing:w.nodes[1]}, shellHTML:''};
+  c.boardJsonActive = true; c.boardJsonInput = input; c.boardJsonSlow = false;
+  c.boardJsonComposition = {isComposing() {return false;}};
+  c.boardJsonAdopt = () => false;
+  c.boardJsonCtrl = {
+    topic: () => topic, applied: () => topic,
+    patchTopic(section) {
+      section.appendChild(makeEl('div', {class:'topic-stream'}, [
+        makeEl('article', {class:'wb-entry', 'data-panel':'547'}, [
+          makeEl('span', {class:'entry-recap', 'data-fixture-text':'Panel recap'}),
+          makeEl('button', {class:'ibtn pfmention', 'data-bpc-trigger':'', 'data-bpc-kind':'panel'}),
+          makeEl('span', {class:'bpc-pill-slot', 'data-panel-note-slot':''}),
+        ]),
+      ]));
+      return {status:'patched', mutations:1, inserted:[section]};
+    },
+  };
+  c.anchorNode = key => key === 't:patch' ? sec : null;
+  c.boardAdmitUserCloses = () => {};
+  c.boardReadGuards = () => ({});
+  c.boardSeen = {};
+  c.swap = () => {w.calls.fallback = true;};
+  const apply = c.boardJsonPrepare('new', input);
+  assert.equal(typeof apply, 'function');
+  apply();
+  assert.equal(w.calls.fallback, true, 'missing sibling exercises the early fallback return');
+  assertPanelBound(w, sec);
 });

@@ -722,7 +722,7 @@ func TestSupervisorPromptReadsOnlyPinnedRing(t *testing.T) {
 
 	unpinned := prompt()
 	for _, want := range []string{"## Initial brief\nimplement the thing", "## Latest instruction\nalso fix the test",
-		"## Working tree (git diff --stat)\n" + strings.TrimSpace(supDiffStat), "## Tool calls since the last timeline entry\nBash go test -run X ./... [ok"} {
+		"## Working tree (git diff --stat)\n" + strings.TrimSpace(supDiffStat), "## Running tool calls\nBash go test -run X ./... [running"} {
 		if !strings.Contains(unpinned, want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, unpinned)
 		}
@@ -747,5 +747,14 @@ func TestSupervisorPromptReadsOnlyPinnedRing(t *testing.T) {
 		if !strings.Contains(pinned, want) {
 			t.Fatalf("pinned prompt lacks %q:\n%s", want, pinned)
 		}
+	}
+}
+
+func TestSupervisorAlertMailboxGuidanceLineSeparation(t *testing.T) {
+	text := supervisorAlertText(Record{ReplyID: "worker", Backend: BackendClaude}, time.Minute, "evidence")
+	lines := strings.Split(text, "\n")
+	guidance := "In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."
+	if len(lines) != 5 || lines[3] != guidance || lines[4] != supervisorFooter {
+		t.Fatalf("guidance and footer must occupy separate unindented lines: %q", lines)
 	}
 }

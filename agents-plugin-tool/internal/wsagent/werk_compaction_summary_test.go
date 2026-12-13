@@ -39,7 +39,7 @@ func installWerkSummary(t *testing.T, r *Runner, p SupervisorPool) {
 }
 
 func TestWerkPooledSummaryWiring(t *testing.T) {
-	for _, mode := range []string{"pooled", "self", "unwired", "error", "invalid-json", "schema", "empty", "rejected", "slow"} {
+	for _, mode := range []string{"pooled", "self", "unwired", "error", "invalid-json", "schema", "empty", "raw-json", "slow"} {
 		t.Run(mode, func(t *testing.T) {
 			var calls atomic.Int32
 			var request EphemeralRequest
@@ -59,7 +59,7 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 					return "{}", ErrSchemaViolation
 				case "empty":
 					return "{}", nil
-				case "rejected":
+				case "raw-json":
 					return "null", nil
 				case "slow":
 					<-ctx.Done()
@@ -108,6 +108,10 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			})
 			h.runner.Close()
 			expected := int32(1)
+			// Empty output without a prior summary gets one same-tuple repair.
+			if mode == "empty" {
+				expected = 2
+			}
 			// An already-expired whole-ladder deadline stops before pool invocation.
 			if mode == "self" || mode == "unwired" || mode == "slow" {
 				expected = 0
@@ -116,7 +120,7 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 				t.Fatalf("pool calls=%d want %d", calls.Load(), expected)
 			}
 			wantRequests := 2
-			if mode == "pooled" || mode == "empty" {
+			if mode == "pooled" || mode == "raw-json" {
 				wantRequests = 1
 			}
 			if model.requestCount() != wantRequests {
@@ -132,7 +136,13 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 					t.Fatal("wrong werk budgets")
 				}
 			}
-			if mode != "pooled" && mode != "empty" && mode != "self" && mode != "unwired" {
+			if mode == "empty" && !strings.Contains(request.Prompt, "field=summary rule=nonempty_usable") {
+				t.Fatal("empty summary repair omitted its safe diagnostic")
+			}
+			if mode == "raw-json" && !strings.Contains(h.log.String(), "pooled_salvaged reason=raw_text") {
+				t.Fatal("raw JSON summary was not classified as salvaged")
+			}
+			if mode != "pooled" && mode != "raw-json" && mode != "self" && mode != "unwired" {
 				if !strings.Contains(h.log.String(), "werk compaction summary:") {
 					t.Fatal("missing failure classification")
 				}

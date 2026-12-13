@@ -12,9 +12,7 @@ import (
 // processExited handles a process whose output ended without the runner
 // stopping it.
 func (c *conv) processExited() {
-	if !c.recoverNativeCompaction("native_fallback_exit", c.processExitedWithoutRecovery) {
-		c.processExitedWithoutRecovery()
-	}
+	c.processExitedWithoutRecovery()
 }
 
 func (c *conv) processExitedWithoutRecovery() {
@@ -24,7 +22,6 @@ func (c *conv) processExitedWithoutRecovery() {
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
 	}
-	c.compactNativeFallback = nil
 	if c.compacting {
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
@@ -32,9 +29,9 @@ func (c *conv) processExitedWithoutRecovery() {
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
 	c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 	c.compactOrigin = ""
-	c.compactTurnRotations = 0
 	c.compactHardAbort, c.compactHardStepPending = false, false
 	c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
+	c.compactFloorCheck = compactionFloorOff
 	c.publishCompaction(false)
 	c.compactResumeInternal = false
 	if !c.quitting {
@@ -90,9 +87,7 @@ func (c *conv) processExitedWithoutRecovery() {
 }
 
 func (c *conv) notifyProcessCrash() {
-	// A recovering companion keeps its binding through holder replacement.
-	// Recovery emits a crash only if the replacement cannot be resumed.
-	if !c.compactRecoveryHold && !c.closed && !c.quitting && c.rec.CompanionRole != "" && c.r.opts.OnCompanionClose != nil {
+	if !c.closed && !c.quitting && c.rec.CompanionRole != "" && c.r.opts.OnCompanionClose != nil {
 		c.r.opts.OnCompanionClose(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, "crash")
 	}
 }
@@ -273,17 +268,15 @@ func (c *conv) stopProcess(reason string) {
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
 	}
 	if c.compacting {
-		c.compactNativeFallback = nil
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 	}
-	c.compactNativeFallback = nil
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
 	c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 	c.compactOrigin = ""
-	c.compactTurnRotations = 0
 	c.compactHardAbort, c.compactHardStepPending = false, false
 	c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
+	c.compactFloorCheck = compactionFloorOff
 	c.publishCompaction(false)
 	c.compactResumeInternal = false
 	if !c.quitting {
@@ -505,7 +498,7 @@ func (c *conv) idleNow() bool {
 }
 
 // checkInterrupt takes the inbox's interrupt requests and interrupts the
-// running turn when there is one; with no turn they are dropped.
+// running turn or standalone compaction when there is one.
 func (c *conv) checkInterrupt() {
 	recs, err := wsinbox.DrainInterrupt(c.inbox)
 	if err != nil || len(recs) == 0 {
@@ -542,12 +535,38 @@ func (c *conv) cancelTurn() (bool, error) {
 	if c.hasQuotaContinuation() {
 		c.cancelQuotaContinuation(false)
 	}
+	// Cancel queued intent before interrupting an ordinary turn: its eventual
+	// settlement must not dispatch a self-queued compact or continuation.
+	// Pooled summary rollback belongs to checkInterrupt, not forced release.
+	hadCompactIntent := false
+	if c.summaryPending == nil {
+		hadCompactIntent = c.compactPending != nil || c.compactResume || c.compactCutResume || c.compactStage1Active || c.compacting || c.compactCommand || c.compactHardInterrupt || c.compactHardAbort || c.compactHardForce
+		if hadCompactIntent {
+			c.compactPending = nil
+			c.compactResume, c.compactResumeInternal, c.compactCutResume = false, false, false
+			c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
+			c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
+			c.compactHardBoundaries, c.compactHardStepPending = 0, false
+			c.compactIdleInternal = false
+			c.compactUsageFresh, c.compactContinueAtIdle = false, false
+			c.compactHardHandled = true
+			c.clearPendingCompactionResume()
+			c.publishCompaction(false)
+		}
+	}
 	if c.modelWaitBackoffC != nil {
 		c.cancelModelWaitBackoff()
 		return true, nil
 	}
+	// Standalone native compaction has no model turn. End its process so
+	// neither a late completion nor a queued continuation can resume work.
+	// Pooled summaries retain their separate cancellation/rollback owner.
+	if !c.turn && c.summaryPending == nil && (c.compacting || c.compactCommand) {
+		c.stopProcess("")
+		return true, nil
+	}
 	if !c.turn || c.proc == nil {
-		return false, nil
+		return hadCompactIntent, nil
 	}
 	c.interruptAsked = true
 	if c.compactCut.issued != nil {

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,10 +45,13 @@ func TestFSDeadlineGrepPartial(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"hit first", "25-second time limit", "stopped at .", "narrow path or glob", "git.search"} {
+			for _, want := range []string{"hit first", "25-second time limit", "stopped at .", "narrow path or glob"} {
 				if !strings.Contains(out, want) {
 					t.Fatalf("missing %q: %s", want, out)
 				}
+			}
+			if strings.Contains(out, "git.search") {
+				t.Fatal(out)
 			}
 			if strings.Contains(out, "hit second") {
 				t.Fatal(out)
@@ -80,10 +84,13 @@ func TestFSDeadlineGlobPartial(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"a.txt", "25-second time limit", "b.txt", "git.search", "narrow path or glob"} {
+			for _, want := range []string{"a.txt", "25-second time limit", "b.txt", "narrow path or glob"} {
 				if !strings.Contains(out, want) {
 					t.Fatalf("missing %q: %s", want, out)
 				}
+			}
+			if strings.Contains(out, "git.search") {
+				t.Fatal(out)
 			}
 			if jsonFormat {
 				var r struct {
@@ -113,5 +120,52 @@ func TestFSDeadlineExpired(t *testing.T) {
 	out, err := fsGrep(root, root, "hit", "")
 	if err != nil || !strings.Contains(out, "no matches before the scan stopped") || !strings.Contains(out, "time limit") {
 		t.Fatalf("%s: %v", out, err)
+	}
+}
+
+func TestFSDeadlineNoticeVisibility(t *testing.T) {
+	testFSNoticeVisibility(t, true)
+}
+
+func testFSNoticeVisibility(t *testing.T, deadline bool) {
+	t.Helper()
+	for _, allowed := range []bool{false, true} {
+		for _, tool := range []string{"fs.grep", "fs.glob"} {
+			for _, format := range []string{"", "text", "json"} {
+				t.Run(fmt.Sprintf("allowed=%t/%s/%s", allowed, tool, format), func(t *testing.T) {
+					fx := newFSFixture(t, "codex")
+					allowlist := "fs.grep,fs.glob"
+					if allowed {
+						allowlist += ",git.search"
+					}
+					t.Setenv("WS_MCP_ALLOWED_TOOLS", allowlist)
+					if fx.s.toolAllowed(gitSearchTool) != allowed {
+						t.Fatal("unexpected tool visibility")
+					}
+					mustWrite(t, fx.root, "scan/a.txt", "hit\nhit\n")
+					mustWrite(t, fx.root, "scan/b.txt", "hit\n")
+					if deadline {
+						fsDeadlineClock(t, 4)
+					} else {
+						setCap(t, &fsGrepScanEntries, 1)
+					}
+					args := map[string]any{"path": "scan", "pattern": "hit"}
+					if tool == "fs.glob" {
+						args["pattern"] = "*.txt"
+					}
+					if format != "" {
+						args["format"] = format
+						args["respect_gitignore"] = false
+					}
+					out, failed := fx.call(tool, args)
+					if failed || !strings.Contains(out, "partial search:") || !strings.Contains(out, "narrow path or glob") || strings.Contains(out, "git.search") != allowed {
+						t.Fatalf("notice visibility: %s", out)
+					}
+					if format != "" && !strings.Contains(out, "respect_gitignore: true") {
+						t.Fatal(out)
+					}
+				})
+			}
+		}
 	}
 }

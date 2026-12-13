@@ -132,18 +132,18 @@ func TestLiveAdmissionStandaloneRingAndAttachedReuse(t *testing.T) {
 			}
 			return nil
 		}
-		s.appendRing = func(string, []wslive.RingEntry) error { writes.Add(1); return nil }
+		s.appendRing = func(_ string, entries []wslive.RingEntry) (int, error) { writes.Add(1); return len(entries), nil }
 	})
 	defer setLiveSeams(func(s *liveSeams) { *s = previous })
 	dir := f.sessionDir(f.replyA)
-	if f.server.appendLiveRing(f.keyA, dir, nil, nil) {
+	if _, ok := f.server.appendLiveRing(f.keyA, dir, nil, nil); ok {
 		t.Fatal("refused standalone ring reported success")
 	}
 	if writes.Load() != 0 {
 		t.Fatal("refused standalone ring wrote")
 	}
 	refused = false
-	if !f.server.appendLiveRing(f.keyA, dir, nil, nil) {
+	if _, ok := f.server.appendLiveRing(f.keyA, dir, nil, nil); !ok {
 		t.Fatal("admitted standalone ring failed")
 	}
 	if admissions.Load() != 2 || writes.Load() != 1 {
@@ -152,7 +152,7 @@ func TestLiveAdmissionStandaloneRingAndAttachedReuse(t *testing.T) {
 	admissionIntake(t, f.server, f.keyA)
 	before := admissions.Load()
 	for i := 0; i < 20; i++ {
-		if !f.server.appendLiveRing(f.keyA, dir, nil, nil) {
+		if _, ok := f.server.appendLiveRing(f.keyA, dir, nil, nil); !ok {
 			t.Fatal("attached ring failed")
 		}
 	}
@@ -160,7 +160,7 @@ func TestLiveAdmissionStandaloneRingAndAttachedReuse(t *testing.T) {
 		t.Fatal("attached ring repeated admission")
 	}
 	f.server.live.existing(f.keyA).stop()
-	if !f.server.appendLiveRing(f.keyA, dir, nil, nil) {
+	if _, ok := f.server.appendLiveRing(f.keyA, dir, nil, nil); !ok {
 		t.Fatal("standalone ring after stop failed")
 	}
 	if admissions.Load() != before+1 {
@@ -582,45 +582,51 @@ func TestLiveAdmissionStdioEOFCloseFinalSnapshot(t *testing.T) {
 	}
 }
 
-// Mail holds ringMu before intake holds row/slot ownership and ls.mu. Intake
-// then waits for ringMu while mail attempts ownership. Only the base bounded
-// registration wait may break this cycle: neither dashboard.mu nor a write-gate
-// read of ls.mu may permanently block mail while it holds ringMu.
+// An admitted mail barrier must acquire ownership before reducer/ring locks,
+// then release it so a competing ordered intake can append without a cycle.
 func TestLiveAdmissionIntakeMailOwnershipLockOrder(t *testing.T) {
-	f, _ := newSummaryIntakeFixture(t)
-	fastLive(t, time.Hour)
-	summaryIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_start"})
-	mailEntered, intakeOwned := make(chan struct{}), make(chan struct{})
-	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { close(intakeOwned) }) }
-	defer release()
+	f, ls, slot := ownedRingBarrierFixture(t)
 	old := setLiveSeams(func(s *liveSeams) {
-		s.beforeMailRing = func() { close(mailEntered); <-intakeOwned }
-		s.beforeIntakeRing = release
+		s.admit = func(context.Context, string, string, ...sessionHotOptions) error {
+			t.Error("attached append repeated admission")
+			return errors.New("unexpected admission")
+		}
 	})
 	defer setLiveSeams(func(s *liveSeams) { *s = old })
-	mailDone := make(chan struct{})
-	go func() {
-		f.server.recordLiveMail(f.keyA, []mailboxHistoryEntry{{Body: "hello"}}, nil)
-		close(mailDone)
-	}()
-	wstestutil.WaitSignal(t, "mail owns ring lock", mailEntered)
-	intakeDone := make(chan struct{})
-	go func() {
-		summaryIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_end"})
-		close(intakeDone)
-	}()
-	wstestutil.WaitSignal(t, "intake owns row and reducer locks", intakeOwned)
-	// Permit the registration lock's two-second timeout and CI scheduling slack.
-	deadline := time.NewTimer(time.Until(wstestutil.Deadline(t, 15*time.Second)))
-	defer deadline.Stop()
-	for _, done := range []chan struct{}{mailDone, intakeDone} {
-		select {
-		case <-done:
-		case <-deadline.C:
-			t.Fatal("intake/mail ownership deadlock")
+	ls.mu.Lock()
+	var unlockOnce sync.Once
+	unlock := func() { unlockOnce.Do(ls.mu.Unlock) }
+	checkpoint := slot.checkpoint()
+	mailDone, intakeDone := make(chan struct{}), make(chan struct{})
+	intakeStarted := false
+	defer func() {
+		unlock()
+		checkpoint.release()
+		wstestutil.WaitSignal(t, "mail cleanup", mailDone)
+		if intakeStarted {
+			wstestutil.WaitSignal(t, "intake cleanup", intakeDone)
 		}
+	}()
+	go func() {
+		defer close(mailDone)
+		f.server.recordLiveMail(f.keyA, []mailboxHistoryEntry{{Body: "hello"}}, nil)
+	}()
+	wstestutil.WaitSignal(t, "mail owns registration and slot before reducer", checkpoint.entered)
+	if !ls.ringMu.TryLock() {
+		t.Fatal("mail took ring lock before ownership")
 	}
+	ls.ringMu.Unlock()
+	intakeStarted = true
+	go func() {
+		defer close(intakeDone)
+		if r := ownedRingIntake(f); responseIsError(r) {
+			t.Errorf("ordered intake: %s", doResponseText(r))
+		}
+	}()
+	unlock()
+	checkpoint.release()
+	wstestutil.WaitSignal(t, "mail append", mailDone)
+	wstestutil.WaitSignal(t, "competing ordered intake append", intakeDone)
 }
 
 // Mail must finish its ring projection without acquiring the hub mutex. Intake
@@ -633,7 +639,7 @@ func TestLiveAdmissionMailRingDoesNotLockHub(t *testing.T) {
 	var writes atomic.Int32
 	old := setLiveSeams(func(s *liveSeams) {
 		s.beforeMailRing = func() { close(entered); <-proceed }
-		s.appendRing = func(string, []wslive.RingEntry) error { writes.Add(1); return nil }
+		s.appendRing = func(_ string, entries []wslive.RingEntry) (int, error) { writes.Add(1); return len(entries), nil }
 	})
 	defer setLiveSeams(func(s *liveSeams) { *s = old })
 	var releaseOnce sync.Once

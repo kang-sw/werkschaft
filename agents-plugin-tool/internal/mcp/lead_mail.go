@@ -79,9 +79,11 @@ func NewLeadMailbox(dir string) *LeadMailbox {
 	if env == nil {
 		env = []string{}
 	}
+	server := NewServerWithOptions(ServerOptions{Env: env})
+	server.live.daemonAdmission = true
 	return &LeadMailbox{
 		dir:     dir,
-		server:  NewServerWithOptions(ServerOptions{Env: env}),
+		server:  server,
 		wake:    wswake.Mailbox,
 		watches: map[*leadMailWatch]struct{}{},
 	}
@@ -182,9 +184,35 @@ func (m *LeadMailbox) watch(w *leadMailWatch, root string, changed func()) {
 // with its sender's reply-id; relation, when not nil, tags a message's
 // head with how its sender relates to the session.
 func (m *LeadMailbox) Drain(root, key string, relation func(sender string) string) ([]wsagent.ClaimedMail, error) {
+	return m.drain(root, key, relation, false)
+}
+
+// DrainRingOrdered is Drain when wsagent already holds the ring ordering fence
+// before its registration flock. It must not reacquire that non-reentrant fence.
+// Direct callers use Drain, which acquires the fence at its hosted append.
+func (m *LeadMailbox) DrainRingOrdered(root, key string, relation func(sender string) string) ([]wsagent.ClaimedMail, error) {
+	return m.drain(root, key, relation, true)
+}
+
+func (m *LeadMailbox) drain(root, key string, relation func(sender string) string, ringOrdered bool) ([]wsagent.ClaimedMail, error) {
 	entry, found := m.server.lookupSession(key)
 	if !found {
 		return nil, fmt.Errorf("mailbox: unknown session key")
+	}
+	if m.server.live.existing(key) == nil {
+		dir := wslive.RingDir(wsdashboard.SessionDir(m.dir, wsmailbox.ReplyID(key)))
+		if !ringOrdered {
+			release := wslive.LockRingOrder(dir)
+			defer release()
+			if err := wslive.FlushRingRetry(dir); err != nil {
+				return nil, err
+			}
+			ringOrdered = true
+		} else if wslive.HasRingRetry(dir) {
+			// The caller already holds registration ownership. It must drain
+			// before that lock rather than recursively acquiring it here.
+			return nil, fmt.Errorf("pending hosted tool completions")
+		}
 	}
 	drained, history, keys, err := m.server.claimMail(key, entry, true)
 	if err != nil {
@@ -206,9 +234,29 @@ func (m *LeadMailbox) Drain(root, key string, relation func(sender string) strin
 	// The daemon serves this session's page whatever its dashboard key
 	// reads, so the lines go to its ring directly; the page reads the ring
 	// by listing it.
-	ringDir := wslive.RingDir(wsdashboard.SessionDir(m.dir, wsmailbox.ReplyID(key)))
-	if err := wslive.AppendRing(ringDir, mailRingLines(key, history, keys)); err != nil {
-		m.server.debugEvent("dashboard.ring_write_error", map[string]any{"error": err.Error()})
+	if ls := m.server.live.existing(key); ls != nil {
+		release, ownerErr := m.server.lockLiveRingOwner(key, ls.dir, ls.slot)
+		ls.mu.Lock()
+		ring := ls.state.FlushTools()
+		if len(ring) > 0 {
+			ls.dirty = true
+			ls.scheduleLocked(currentLiveSeams().debounce)
+		}
+		ls.ringMu.Lock()
+		ls.mu.Unlock()
+		m.server.appendSessionRingOwned(key, ls, append(ring, mailRingLines(key, history, keys)...), ownerErr == nil)
+		ls.ringMu.Unlock()
+		if release != nil {
+			release()
+		}
+	} else {
+		// Hosted writers share the daemon's process-local reducer/append fence.
+		dir := wsdashboard.SessionDir(m.dir, wsmailbox.ReplyID(key))
+		if ringOrdered {
+			m.server.appendLiveRing(key, dir, nil, mailRingLines(key, history, keys))
+		} else {
+			m.server.appendHostedRing(key, dir, mailRingLines(key, history, keys))
+		}
 	}
 	senders := make([]string, len(drained))
 	relations := make([]string, len(drained))

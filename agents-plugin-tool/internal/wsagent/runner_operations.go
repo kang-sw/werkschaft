@@ -2,6 +2,7 @@
 package wsagent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -568,7 +570,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		c.mu.Lock()
 		rec = c.rec
 		closed = c.closed
-		active = !closed && (c.turn || c.holding || len(c.approvals) != 0)
+		active = !closed && (c.turn || c.cmpActive || c.holding || len(c.approvals) != 0)
 		hasProcess = !closed && c.proc != nil
 		selfSafe = c.safeStopSelfLocked()
 		wbOnlyRev = c.wbOnlyRev
@@ -975,11 +977,25 @@ func (r *Runner) releaseParent(id string) {
 
 // closeOne closes conversation id alone.
 func (r *Runner) closeOne(id string) (State, error) {
+	return r.closeOneWhen(id, nil)
+}
+
+func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, error) {
 	var closedRec Record
 	var commands []wslive.SlashCommand
 	st, err := r.act(id, func(c *conv) error {
-		if err := c.close(); err != nil {
-			return err
+		if permitted == nil {
+			if err := c.close(); err != nil {
+				return err
+			}
+		} else {
+			closed, err := c.closeIfPermitted(func() bool { return permitted(c) })
+			if err != nil {
+				return err
+			}
+			if !closed {
+				return errExpiryAborted
+			}
 		}
 		closedRec = c.record()
 		commands = c.cachedCommands()
@@ -1024,12 +1040,12 @@ func (r *Runner) SetSettings(id string, model, effort *string) (State, error) {
 	if effort != nil && *effort != "" && !effortPattern.MatchString(*effort) {
 		return State{}, badRequest("effort %q must be a lowercase word", *effort)
 	}
-	return r.act(id, func(c *conv) error {
-		if err := c.checkModelSetting(model); err != nil {
+	return r.companionChoiceAct(context.Background(), id, model != nil || effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
+		commit, err := c.prepareCompanionSettings(model, effort, save)
+		if err != nil {
 			return err
 		}
-		c.setSettings(model, effort)
-		return nil
+		return commit()
 	})
 }
 

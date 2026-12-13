@@ -35,6 +35,11 @@ func (s *Server) lockSummaryOwner(ls *liveSession) (func(), error) {
 	if !ls.canWriteAdmission() {
 		return nil, errLiveAdmissionRetired
 	}
+	return s.lockLiveOwner(ls)
+}
+
+// lockLiveOwner acquires ownership only; ring callers may use a synthetic session.
+func (s *Server) lockLiveOwner(ls *liveSession) (func(), error) {
 	owner, ok := ls.slot.(wsdashboard.LiveSlotOwner)
 	if !ok {
 		return nil, fmt.Errorf("reasoning summary receiver has no daemon ownership")

@@ -245,6 +245,22 @@
   // another page type), is loaded so (shLoadIn, after SH_SWAP_MS for the
   // first). A diagnostic cache limit above 1 keeps whole frames instead.
   var SH_SWAP_MS = 4000;
+  var shRailPending = null, shRailTimer = null;
+  function shRailFlush() {
+    clearTimeout(shRailTimer); shRailTimer = null;
+    var pending = shRailPending; shRailPending = null;
+    if (pending) pending.apply(pending.event, true);
+  }
+  function shRailDefer(event, apply) {
+    if (!shell || !shOn || (!shOn.swapping && !shOn.el.inert)) return false;
+    shRailPending = { event: event, apply: apply };
+    // Keep the latest canonical input, with a bound even if a frame never replies.
+    if (!shRailTimer) shRailTimer = setTimeout(shRailFlush, SH_SWAP_MS + 500);
+    return true;
+  }
+  function shSwapFallback(reason) {
+    if (typeof WsJank !== "undefined" && WsJank) WsJank.crumb("session-swap", "fallback: " + reason);
+  }
   async function shSwappable(ent, f) {
     try {
       var source = ent.el.contentWindow;
@@ -262,10 +278,11 @@
     clearTimeout(ent.swapTimer);
     ent.f = f;
     ent.swapping = f.rid;
+    shCamBump(ent);
     delete ent.lateHash;
     shSend(ent, "swap", { rid: f.rid, path: f.path, hash: f.hash || "", anchor: anchor });
     ent.swapTimer = setTimeout(function () {
-      if (ent.swapToken === token && shFrames.indexOf(ent) >= 0) shLoadIn(ent, f, false, anchor);
+      if (ent.swapToken === token && shFrames.indexOf(ent) >= 0) { shSwapFallback("SH_SWAP_MS timeout"); shLoadIn(ent, f, false, anchor); }
     }, SH_SWAP_MS);
     shRid(f.rid);
   }
@@ -278,6 +295,7 @@
     if (anchor === undefined) anchor = window.WsShell.srcAnchor && window.WsShell.srcAnchor(f);
     var token = ent.swapToken = (ent.swapToken || 0) + 1;
     shSwapLoad(ent);
+    shCamBump(ent);
     ent.f = f;
     delete ent.lateHash;
     function navigate() {
@@ -297,18 +315,23 @@
   // shSwapLoad forgets what the frame's page told the shell, before the
   // frame loads a page of its own (its load and ready show it again).
   function shSwapLoad(ent) {
+    ent.el.inert = false;
+    shRailFlush();
     if (ent === shOn) window.WsRailFolderDrop?.onFrameReset?.();
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
     ent.loaded = ent.ready = ent.settingsSent = ent.shownSent = ent.swap = false;
+    shCamBump(ent);
   }
   function shSwapped(ent, m) {
     if (!ent.swapping || m.rid !== ent.swapping) return;
-    if (!m.ok) { shSwapLoad(ent); return; }
+    if (!m.ok) { shSwapFallback(typeof m.reason === "string" ? m.reason.slice(0, 200) : "swapSession failed"); shSwapLoad(ent); return; }
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
+    shCamSync();
     if (ent !== shOn) return;
     ent.el.inert = false;
+    shRailFlush();
     shCompanionTarget(ent, true, true);
     shSend(ent,"sync");
     hdNavigated();
@@ -363,6 +386,7 @@
       } catch (e) { /* only safe or never-shown documents are discarded */ }
       shFrames.splice(shFrames.indexOf(ent), 1);
       if (shWant === ent) shWant = null;
+      shCamBump(ent);
       // A web card's native browser children are windows of their own: they
       // close with the frame, not with the document they were laid over.
       try { if (window.WsNativeBrowser) window.WsNativeBrowser.release(ent.el.contentWindow); } catch (e) { /* unloading */ }
@@ -392,8 +416,11 @@
     var ent = { el: el, f: f, head: null, title: "", pincol: false, dim: 0, y: 0, loaded: false, ready: false, settingsSent: false, shownSent: false };
     el.addEventListener("load", function () {
       if (shFrames.indexOf(ent) < 0) return;
+      var camFresh = !ent.ready;
+      if (ent === shOn) { ent.el.inert = false; shRailFlush(); }
       ent.loaded = true;
       ent.ready = true;
+      if (camFresh) shCamBump(ent);
       if (ent.lateHash !== undefined) {
         try { ent.el.contentWindow.location.hash = ent.lateHash; } catch (x) { /* unloading */ }
         delete ent.lateHash;
@@ -459,8 +486,13 @@
     if (!ent) { shStart(f, push); return; }
     if (ent === shOn && !shWant && ent.swap && (ent.loaded || ent.ready) && f.rid && ent.f.rid && window.WsShell.cacheLimit <= 1) {
       ent.el.inert = true;
+      ent.openGen = openGen;
       var swappable = await shSwappable(ent, f);
-      if (openGen !== shOpenGen || ent !== shOn || shFrames.indexOf(ent) < 0) return;
+      if (openGen !== shOpenGen || ent !== shOn || shFrames.indexOf(ent) < 0) {
+        // Only release our own gate: a newer gate/leave still owns its freeze.
+        if (ent.openGen === openGen && !ent.swapping && !shLeaving) { ent.el.inert = false; shRailFlush(); }
+        return;
+      }
       if (swappable) { shSwap(ent, f, push); return; }
       return shLeave(ent, f, push);
     }
@@ -664,6 +696,7 @@
   function shReload() {
     window.WsSceneryManager?.beginSwap();
     if (!shOn) return;
+    shCamBump(shOn);
     shOn.loaded = false;
     shOn.ready = false;
     shOn.settingsSent = false;
@@ -727,6 +760,23 @@
   }
 
   if (shell) {
+    // The Companion Brain picker lives in the Messenger's session frame;
+    // Settings and the Guide only link to it, on a user's click. A Settings
+    // modal too narrow to dock the Messenger beside it closes first.
+    window.WsCompanionPicker = {
+      available: function () {
+        var m = window.WsCompanionMessenger;
+        return !!(m && typeof m.openPicker === "function" && typeof m.isMounted === "function" && m.isMounted());
+      },
+      open: function () {
+        var m = window.WsCompanionMessenger;
+        if (!window.WsCompanionPicker.available()) return false;
+        if (m.openPicker()) return true;
+        if (!shSettingsEntry) return false;
+        shCloseSettings();
+        return !!m.openPicker();
+      }
+    };
     window.WsShellHost = {
       activeLead: function () {
         var ent = typeof shOn !== "undefined" ? shOn : null;
@@ -774,8 +824,3 @@
       }
     };
   }
-
-  var shScenery = shell && window.WsSceneryManager ? window.WsSceneryManager.bindShell({
-    window:window, document:doc, current:function () {return shOn;}, send:shSend, t:wsT
-  }) : null;
-  function shSceneryMessage(ent, m) { shScenery?.message(ent, m); }

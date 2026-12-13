@@ -68,12 +68,8 @@ func TestConvLiveAdditiveMotionAttributesAndExactTokens(t *testing.T) {
 		TurnStartedAt:   now.Add(-5 * time.Second).UnixMilli(),
 		TurnAddedTokens: 1440,
 		ToolGap: &wslive.ToolSummary{
-			Calls:      3,
-			Failed:     1,
-			DurationMs: 2500,
-			InBytes:    400,
-			OutBytes:   1200,
-			Batches:    []wslive.ToolBatch{{Names: []string{"ws/exec.shell"}, Calls: 3, Failed: 1, DurationMs: 2500}},
+			Calls:   1,
+			Batches: []wslive.ToolBatch{{Calls: 1, CallArgs: []wslive.ToolCallArgs{{ID: "running-diff", Name: "ws/git.diff", ArgsPreview: "HEAD~1"}}}},
 		},
 	}
 
@@ -94,6 +90,8 @@ func TestConvLiveAdditiveMotionAttributesAndExactTokens(t *testing.T) {
 		`data-failed="1"`,
 		`data-turn-tokens="1440"`,
 		`data-key="tools-live"`,
+		`data-key="call-running-diff"`,
+		`class="conv-row au-row au-run"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("r-convlive missing %q in:\n%s", want, html)

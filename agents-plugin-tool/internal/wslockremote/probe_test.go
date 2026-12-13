@@ -9,7 +9,7 @@ import (
 
 func TestProbeValidateStart(t *testing.T) {
 	base := Control{Type: ControlStart, Mode: ModeProbe, Domain: uuid.NewString(), Project: "project", WorktreeKey: "key", RemoteRoot: t.TempDir(), Argv: []string{"status"}}
-	for _, sec := range []int{0, 1, MaxProbeTimeoutSec} {
+	for _, sec := range []int{0, 1, 3601, 604801, 9223372036} {
 		s := base
 		s.TimeoutSec = sec
 		if err := ValidateStart(&s); err != nil {
@@ -24,7 +24,7 @@ func TestProbeValidateStart(t *testing.T) {
 		"exclusive": func(s *Control) { s.Exclusive = true },
 		"user":      func(s *Control) { s.Priority = wslock.PriorityUser },
 		"negative":  func(s *Control) { s.TimeoutSec = -1 },
-		"large":     func(s *Control) { s.TimeoutSec = MaxProbeTimeoutSec + 1 },
+		"large":     func(s *Control) { s.TimeoutSec = 9223372037 },
 		"payload":   func(s *Control) { s.Argv = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -67,5 +67,17 @@ func TestProbeResultRoundTrip(t *testing.T) {
 	terminated := ProbeResult{Outcome: wslock.OutcomeFenced, Code: wslock.GuardTerminatedExitCode, GuardReason: wslock.GuardReasonTerminated, GuardProcess: "render.exe"}
 	if got, ok := ParseProbeResult([]byte(FormatProbeResult("guard-term", terminated)), "guard-term", wslock.GuardTerminatedExitCode); !ok || got != terminated {
 		t.Fatalf("guard terminated round trip = %+v %v", got, ok)
+	}
+}
+
+func TestStartTimeoutModeBoundary(t *testing.T) {
+	for _, mode := range []string{ModeProbe, ModeRun, ModeHold} {
+		t.Run(mode, func(t *testing.T) {
+			s := Control{Type: ControlStart, Mode: mode, Domain: uuid.NewString(), Project: "project", WorktreeKey: "key", RemoteRoot: t.TempDir(), Argv: []string{"status"}, TimeoutSec: 604801}
+			err := ValidateStart(&s)
+			if (err == nil) != (mode == ModeProbe) {
+				t.Fatalf("mode %s: %v", mode, err)
+			}
+		})
 	}
 }

@@ -342,7 +342,7 @@ func (a AgentNode) IsRunning() bool { return a.Status == wslive.StatusRunning }
 
 // activeChild includes live dependency waits without changing the legacy wire status.
 // Holding already excludes closed children in the live snapshot projection.
-func activeChild(a wslive.Agent) bool { return a.Status == wslive.StatusRunning || a.Holding }
+func activeChild(a wslive.Agent) bool { return a.Status == wslive.StatusRunning || a.Holding || a.Compacting }
 
 func (a AgentNode) IsActive() bool { return activeChild(a.Agent) }
 
@@ -502,8 +502,8 @@ type ConversationView struct {
 	Permission *wslive.Permission
 	Running    *wslive.RunningView
 	Generating *wslive.GeneratingView
-	// ToolGap is the lead's finished tool calls since its last conversation
-	// entry, shown as a live tools row until the ring takes it.
+	// ToolGap is the lead's in-flight calls under the historical snapshot name.
+	// LiveTools adds running marks and timers for the conversation template.
 	ToolGap   *wslive.ToolSummary
 	LiveTools *auditToolsCtx
 	// Users and Mails count the user messages and mail lines.

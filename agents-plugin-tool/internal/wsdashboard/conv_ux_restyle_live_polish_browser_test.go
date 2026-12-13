@@ -123,8 +123,8 @@ func TestConvUXRestyleLivePolishBrowser(t *testing.T) {
 			TurnStartedAt:   now.Add(-6 * time.Second).UnixMilli(),
 			TurnAddedTokens: 960,
 			ToolGap: &wslive.ToolSummary{
-				Calls: 2, DurationMs: 2800, InBytes: 300, OutBytes: 900,
-				Batches: []wslive.ToolBatch{{Names: []string{"ws/exec.shell"}, Calls: 2, DurationMs: 2800}},
+				Calls:   1,
+				Batches: []wslive.ToolBatch{{Names: []string{"ws/exec.shell"}, Calls: 1, CallArgs: []wslive.ToolCallArgs{{ID: "polish-running", Name: "ws/exec.shell", ArgsPreview: "go test ./internal/wsdashboard/..."}}}},
 			},
 		},
 	})

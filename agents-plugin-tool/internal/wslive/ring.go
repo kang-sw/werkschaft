@@ -26,8 +26,12 @@ const (
 	RingTurn  = "turn"
 	RingMail  = "mail"
 	RingWake  = "wake"
-	// RingTools is the lead's finished tool calls between two conversation
-	// entries, folded into one row (ToolSummary).
+	// RingTools is the lead's finished tool calls (ToolSummary). Current
+	// writers persist one entry per completed call as it completes (Calls 1)
+	// when the adapter reports calls, else one whole-batch or count-only
+	// remainder entry at batch end, and rarely a usage-only entry (Calls 0).
+	// Historical entries fold several batches between two conversation
+	// entries into one summary.
 	RingTools = "tools"
 	// RingCompact is a main-conversation compaction that landed or failed.
 	RingCompact          = "compact"
@@ -195,6 +199,13 @@ func ValidRingName(name string) bool { return ringNamePattern.MatchString(name) 
 // segment rotation covering RingHistoryCap; unpinned/external writers write
 // atomic per-entry .json files and close their handles immediately.
 func AppendRing(dir string, entries []RingEntry) error {
+	_, err := AppendRingN(dir, entries)
+	return err
+}
+
+// AppendRingN is AppendRing with the number of leading entries committed before
+// any error. Observers receive only that committed prefix, including on failure.
+func AppendRingN(dir string, entries []RingEntry) (int, error) {
 	return appendRingEntries(dir, entries)
 }
 

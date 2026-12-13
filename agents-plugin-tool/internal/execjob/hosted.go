@@ -2,6 +2,7 @@ package execjob
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,9 @@ import (
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
 	remoteCleanupMu sync.Mutex // Serializes cleanup-proof persistence and retry.
+	hudLockMu       sync.Mutex // Serializes source reconciliation, never lifecycle tracking.
+	hudLockRevision uint64
+	hud             hostedHUD // Protected by mu; secret is immutable after construction.
 
 	opts        HostedOptions
 	rings       *OutputRings
@@ -114,6 +118,11 @@ type HostedOptions struct {
 	// between retried holder stops and reconcile scans (a test seam; zero
 	// keeps retireRetryMin and retireRetryMax).
 	RetireRetryMin, RetireRetryMax time.Duration
+	// DeadlineAfter schedules a local deadline's expiry (HostedLaunch.Timeout,
+	// HostedJobRow.DeadlineAt): it runs f once after d, on its own goroutine,
+	// and returns a cancel that reports false once f has started. Nil uses
+	// time.AfterFunc (a test seam: a test fires f when it chooses).
+	DeadlineAfter func(d time.Duration, f func()) (cancel func() bool)
 	// OnRunning is called, with no lock held, after a job enters or leaves
 	// the running set RunningOwners counts, after a job is spawned and
 	// saved (its start time and process are set), and after a user stop's
@@ -133,7 +142,8 @@ type stopAttempt struct {
 }
 
 type hostedJob struct {
-	callReason string // Live-only call description; never part of the durable row.
+	hudSummary *HostedSummary // Last indexed base summary; protected by h.mu.
+	callReason string         // Live-only call description; never part of the durable row.
 
 	remoteCleanupPending bool // Proof is census-ineligible until a terminal store write succeeds.
 
@@ -164,8 +174,7 @@ type hostedJob struct {
 	// stdin yet (not attached); a write asks the listing again first.
 	stdinUnknown bool
 	writeMu      sync.Mutex
-	// stopping: exec.stop or an interrupt asked for the end; the end is
-	// then HostedStopped and sends no completion notice.
+	// stopping records a stop in flight; its first cause chooses the end state.
 	stopping bool
 	// lockStopOutcome captures queued/running before stop changes the state.
 	lockStopOutcome string
@@ -174,7 +183,7 @@ type hostedJob struct {
 	origin string
 	// scriptPath is a spilled Bash script; Start restores it from the script directory.
 	scriptPath string
-	// stopIntent: the stop that set stopping was the user's (stop byUser).
+	// stopIntent: the stop that set stopping was the user's (stopByUser).
 	// The first stop to set stopping decides it; it clears with stopping
 	// when the holder did not go. userStopped commits it where the job
 	// ends HostedStopped while it is set (endLocked): a stop that did not
@@ -184,7 +193,11 @@ type hostedJob struct {
 	// outcome (StopNotice*), written under noticeMu (which orders its
 	// admission) and h.mu, read under h.mu. None of these is stored: a
 	// restart loses them.
-	stopIntent bool
+	stopIntent     bool
+	timeoutIntent  bool
+	restored       bool
+	cancelDeadline func() bool
+	deadlineRetry  time.Duration
 	// stopAttempt is the stop whose holder stop is in flight; it is the
 	// only caller that asks the holder, and a stop that finds it joins it
 	// (stop). Set and cleared under h.mu.
@@ -249,6 +262,11 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if opts.DeadlineAfter == nil {
+		opts.DeadlineAfter = func(d time.Duration, f func()) func() bool {
+			return time.AfterFunc(d, f).Stop
+		}
+	}
 	if opts.RetireRetryMin <= 0 {
 		opts.RetireRetryMin = retireRetryMin
 	}
@@ -262,12 +280,16 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 		opts.TotalBytes = hostedTotalBytes
 	}
 	h := &Hosted{opts: opts, rings: NewOutputRings(opts.JobBytes, opts.TotalBytes), jobs: map[string]*hostedJob{}, byHolder: map[string]*hostedJob{}, deleting: map[string]*tombstone{}, retiring: map[string]int{}, quit: make(chan struct{})}
+	h.initHUD()
+	if _, err := rand.Read(h.hud.secret[:]); err != nil {
+		return nil, fmt.Errorf("initialize exec HUD cursor: %w", err)
+	}
 	rows, err := opts.Store.Load()
 	if err != nil {
 		return nil, fmt.Errorf("load hosted exec jobs: %w", err)
 	}
 	for _, row := range rows {
-		j := &hostedJob{row: row, out: h.rings.NewJob(), done: make(chan struct{}), endStored: row.Terminal()}
+		j := &hostedJob{row: row, out: h.rings.NewJob(), done: make(chan struct{}), endStored: row.Terminal(), restored: !row.Terminal()}
 		if row.Terminal() {
 			h.rings.Restore(j.out, row.Written, row.Tails[StreamStdout], row.Tails[StreamStderr], row.Tails[StreamCombined])
 			close(j.done)
@@ -288,6 +310,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 			j.real = restoredPlaces(row.Root, row.Cwd)
 		}
 		h.jobs[row.ID] = j
+		h.hudTouchLocked(j)
 	}
 	if registrar, ok := opts.Holders.(interface {
 		SetDomainSurvivors(func() []wsholder.StopFailure)
@@ -296,6 +319,9 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	}
 	h.replayCtx, h.cancelReplay = context.WithCancel(context.Background())
 	h.syncRemoteCleanupProofs()
+	if _, ok := opts.Locks.(HUDLockSource); ok {
+		h.goBackground(h.watchHUDLocks)
+	}
 	return h, nil
 }
 
@@ -328,10 +354,8 @@ func (h *Hosted) RunningOwners() map[string]int {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, j := range h.jobs {
-		if !j.row.Terminal() && j.row.Owner != "" {
-			out[j.row.Owner]++
-		}
+	for owner, count := range h.hud.running {
+		out[owner] = count
 	}
 	return out
 }
@@ -346,10 +370,8 @@ func (h *Hosted) RunningAgentOwners() map[string]int {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, j := range h.jobs {
-		if !j.row.Terminal() && j.row.Owner != "" && j.origin != OriginUser {
-			out[j.row.Owner]++
-		}
+	for owner, count := range h.hud.agentRunning {
+		out[owner] = count
 	}
 	return out
 }
@@ -357,9 +379,7 @@ func (h *Hosted) RunningAgentOwners() map[string]int {
 // runningChanged calls OnRunning; h.mu must not be held.
 func (h *Hosted) runningChanged() {
 	h.syncLockJobs()
-	if h.opts.OnRunning != nil {
-		h.opts.OnRunning()
-	}
+	h.hudChanged()
 }
 
 func (h *Hosted) logf(format string, args ...any) {
@@ -455,6 +475,15 @@ func (h *Hosted) Start() {
 	h.sweepExitCopies()
 	h.deliverPending()
 	h.pruneBeforeAdmit()
+	h.mu.Lock()
+	if !h.closed {
+		for _, j := range h.jobs {
+			if !j.row.Terminal() && j.row.DeadlineAt != 0 {
+				h.armDeadlineLocked(j)
+			}
+		}
+	}
+	h.mu.Unlock()
 }
 
 // reconcileUnlisted retries missing holders and failed output recovery. A job whose
@@ -574,14 +603,16 @@ func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
 	if err == nil {
 		j.row.State = HostedExited
 		if exit.Reason == "stop" && j.stopping {
-			j.row.State = HostedStopped
+			j.row.State = stoppedStateLocked(j)
+		} else if h.restoredTimeoutLocked(j, exit.Reason, exit.ExitCode, exit.Signal) {
+			j.row.State = HostedTimedOut
 		}
 		j.row.ExitCode, j.row.Signal = exit.ExitCode, exit.Signal
 		if exit.Reason == "launch_failed" {
 			// No process ever ran: the launch failure is the job's story, and
 			// its error stands even when the exit carries no code.
 			j.row.Error = launchFailedError(exit.Detail)
-		} else if exit.ExitCode == nil && exit.Signal == nil {
+		} else if exit.ExitCode == nil && exit.Signal == nil && j.row.State != HostedTimedOut {
 			j.row.Error = "the job's holder ended (" + exit.Reason + ") with no exit status"
 		}
 	} else {
@@ -663,7 +694,9 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 	}
 	j.row.State = HostedExited
 	if j.stopping {
-		j.row.State = HostedStopped
+		j.row.State = stoppedStateLocked(j)
+	} else if h.restoredTimeoutLocked(j, exit.Reason, exit.ExitCode, exit.Signal) {
+		j.row.State = HostedTimedOut
 	}
 	j.row.ExitCode, j.row.Signal = exit.ExitCode, exit.Signal
 	if exit.Reason == "launch_failed" {
@@ -671,7 +704,7 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 		// error stands even when the exit carries no code; the generic lost
 		// status below must not replace it.
 		j.row.Error = launchFailedError(exit.Detail)
-	} else if exit.ExitCode == nil && exit.Signal == nil && !j.stopping {
+	} else if exit.ExitCode == nil && exit.Signal == nil && !j.stopping && j.row.State != HostedTimedOut {
 		j.row.State, j.row.Error = HostedLost, "exec job worker is no longer active: its holder ended ("+exit.Reason+") with no exit status"
 	}
 	h.endLocked(j)
@@ -736,7 +769,6 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		if len(ev.Data) > 0 {
 			j.lastOutputAt = h.opts.Now().UnixMilli()
 		}
-		h.mu.Unlock()
 		stream := StreamStdout
 		if ev.Stream == "stderr" {
 			stream = StreamStderr
@@ -749,6 +781,14 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		} else {
 			h.rings.Append(j.out, stream, ev.Data)
 		}
+		if !j.row.Terminal() {
+			h.hud.pendingOutput[j.row.ID] = j
+		} else {
+			// Late replay output is sequenced immediately; the active pending
+			// set stays bounded by HostedMaxJobs and no global wake is sent.
+			h.hudTouchLocked(j)
+		}
+		h.mu.Unlock()
 		return
 	}
 	if j.row.Terminal() {
@@ -762,7 +802,9 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 	}
 	j.row.State = HostedExited
 	if j.stopping {
-		j.row.State = HostedStopped
+		j.row.State = stoppedStateLocked(j)
+	} else if h.restoredTimeoutLocked(j, ev.Reason, ev.ExitCode, ev.Signal) {
+		j.row.State = HostedTimedOut
 	}
 	j.row.ExitCode, j.row.Signal = ev.ExitCode, ev.Signal
 	if ev.Reason == "launch_failed" {
@@ -900,6 +942,7 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 // endLocked marks j ended now and opens its waiters; a job that owes a
 // notice owes it from now. h.mu is held.
 func (h *Hosted) endLocked(j *hostedJob) {
+	h.cancelDeadlineLocked(j)
 	if j.starting && j.row.LockProfile != "" {
 		j.row.RemoteCleanupState = RemoteCleanupNeverStarted
 	}
@@ -922,7 +965,7 @@ func (h *Hosted) endLocked(j *hostedJob) {
 		j.userStopped = true
 		j.stopOwed = j.row.Notify && !j.starting
 	}
-	if j.row.Notify && !j.stopping && j.row.Notice == NoticeNone {
+	if j.row.Notify && (!j.stopping || j.row.State == HostedTimedOut) && j.row.Notice == NoticeNone {
 		j.row.Notice = NoticePending
 	}
 	select {
@@ -930,6 +973,7 @@ func (h *Hosted) endLocked(j *hostedJob) {
 	default:
 		close(j.done)
 	}
+	h.hudTouchLocked(j)
 }
 
 // rowLocked is j's row with its current output totals and, once ended, its
@@ -949,6 +993,7 @@ func (h *Hosted) rowLocked(j *hostedJob) HostedJobRow {
 // snapLocked is j's row for the store, numbered after every earlier
 // snapshot. h.mu is held.
 func (h *Hosted) snapLocked(j *hostedJob) (HostedJobRow, uint64) {
+	h.hudTouchLocked(j)
 	j.rev++
 	row := h.rowLocked(j)
 	if j.publishing {
@@ -994,6 +1039,10 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 		// Only the state actually committed by this snapshot becomes eligible.
 		if j.remoteCleanupPending && j.row.RemoteCleanupState == row.RemoteCleanupState {
 			j.remoteCleanupPending = false
+			h.hudProofChangedLocked(j)
+			if h.jobs[j.row.ID] == j {
+				h.hudAppendLocked(h.hudIdentityLocked(j))
+			}
 			publishCleanup = true
 		}
 		h.mu.Unlock()
@@ -1164,6 +1213,14 @@ type HostedLaunch struct {
 	// Window overrides the execution window of this launch (zero keeps the
 	// daemon's).
 	Window time.Duration
+	// Timeout is a local launch's deadline, measured from its process start
+	// (the hand-over to its holder): when it passes, the job is stopped
+	// through its holder like exec.stop and ends HostedTimedOut, whether its
+	// call is still in the window, converted to async, or async from the
+	// start, and whether or not its stdin is open. Zero arms none. Launch
+	// refuses a negative Timeout, and any Timeout with Lock or Probe (a
+	// remote probe keeps its own remote deadline, ProbeSpec.TimeoutSec).
+	Timeout time.Duration
 	// CheckGen makes ExpectGen binding (zero is a real generation): a
 	// conversation that has reopened since the caller decided refuses the
 	// launch.
@@ -1265,6 +1322,9 @@ func (h *Hosted) Close() error {
 			h.cancelReplay()
 		}
 		h.closed = true
+		for _, j := range h.jobs {
+			h.cancelDeadlineLocked(j)
+		}
 		if h.retry != nil {
 			h.retry.Stop()
 		}

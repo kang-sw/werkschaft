@@ -260,3 +260,11 @@ section.selection-bundle > .thumbs { margin: 0; padding: 0 10px 8px; }
 .capture-note-fallback { padding: 5px 8px; border-radius: 7px; font-size: 11px; color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); }
 .capture-note-lineage { min-width: 0; flex: 1; font: 10.5px/1.45 var(--wb-mono); color: var(--wb-muted-fg); overflow-wrap: anywhere; }
 .capture-note-lineage strong { display: block; margin-bottom: 3px; font-family: var(--wb-sans); color: var(--wb-primary); }
+.capture-note-state { font-family: var(--wb-sans); }
+.capture-note-state:not([data-lineage="ok"]) { font-style: italic; }
+.capture-note-key { margin-right: 6px; font-family: var(--wb-sans); font-weight: 700; }
+.capture-note-items { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 0; padding: 0; list-style: none; }
+.capture-note-items > li { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.capture-note-selector { flex: 0 1 auto; max-width: 62%; min-width: 0; color: var(--wb-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.capture-note-items .capture-note-excerpt { flex: 1 1 0; min-width: 0; font-family: var(--wb-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.capture-note-flags { font-family: var(--wb-sans); font-style: italic; }

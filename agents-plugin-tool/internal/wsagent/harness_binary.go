@@ -310,7 +310,7 @@ func probeHarnessBinaryVersion(ctx context.Context, name, path string) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, prog, append(pre, "--version")...)
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, prog, append(pre, "--version")...))
 	cmd.Env = harnessBinaryEnvironment(os.Environ(), res)
 	cmd.WaitDelay = time.Second
 	// A version probe is explicit user work, never an interactive status read.

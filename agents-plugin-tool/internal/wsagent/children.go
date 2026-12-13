@@ -303,13 +303,19 @@ func (r *Runner) serveToken(w http.ResponseWriter, req *http.Request, op string)
 	}
 	if op == "worktree.children" {
 		var body struct {
-			Worktree string `json:"worktree"`
+			Worktree       string `json:"worktree"`
+			CloseOwnedIdle bool   `json:"close_owned_idle"`
 		}
 		if !decode(w, req, &body) {
 			return
 		}
 		if strings.TrimSpace(body.Worktree) == "" {
 			writeAnswer(w, 0, nil, badRequest("worktree.children: worktree is required"))
+			return
+		}
+		if body.CloseOwnedIdle {
+			err := r.CloseIdleWorktreeChildren(body.Worktree, caller.record().WSKey)
+			writeAnswer(w, http.StatusOK, map[string]any{"closed_idle": err == nil}, err)
 			return
 		}
 		children := r.ActiveChildrenInWorktree(body.Worktree)

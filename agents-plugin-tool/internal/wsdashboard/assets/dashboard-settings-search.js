@@ -40,6 +40,10 @@
     "compaction.worker_hard": "worker"
   };
 
+  // Private bindings have no control of their own: the Companion Brain
+  // choice is changed in the Messenger's model picker and read back on the
+  // read-only Full Lead (Brain) row, never found as a separate search hit.
+  var privateKeys = { "dashboard.companion_work_binding": true };
   var companionSectionByKey = {
     "dashboard.companion_pack": "companion_avatars",
     "dashboard.companion_sources": "companion_avatars",
@@ -204,6 +208,7 @@
       ctx.catalog.forEach(function (spec) {
         if (spec.section === "appearance") return;
         if (spec.surface === "deprecated" || spec.surface === "unimplemented" || spec.surface === "tier_routing") return;
+        if (privateKeys[spec.key]) return;
         var visibleSection = "";
         var adapterTab = "";
         if (!spec.surface) {

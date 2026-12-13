@@ -136,16 +136,20 @@ const source = "var auEpoch = 0;" +
       const auditRow = document.createElement("div");
       auditRow.setAttribute("data-au-row-key", "event:live");
       auditItems.append(auditRow);
-      // Flush both calls into a RingTools entry followed by a separate footer.
-      const doneTurnHtml = `<div class="au-tools" data-entry="061" data-key="tools-061"><ol class="au-calls">${li("clive1", "7s")}${li("wb1", "1s", "mcp__ws__whiteboard_update")}</ol></div><details class="turnline" data-entry="062" data-key="turn-062" data-conv-turn="1" data-turn-tok="1000"><summary class="conv-row">done</summary><div class="conv-audit-items"></div></details>`;
+      // Simultaneous completions persist as separate 1-call entries.
+      const doneTurnHtml = `<div class="au-tools" data-entry="061" data-key="tools-061"><ol class="au-calls">${li("clive1", "7s")}</ol></div><div class="au-tools" data-entry="062" data-key="tools-062"><ol class="au-calls">${li("wb1", "1s", "mcp__ws__whiteboard_update")}</ol></div><details class="turnline" data-entry="063" data-key="turn-063" data-conv-turn="1" data-turn-tok="1000"><summary class="conv-row">done</summary><div class="conv-audit-items"></div></details>`;
       api.mergeEntries(box, src(doneTurnHtml));
+      // A later stale live snapshot must not resurrect persisted calls.
+      api.swapConvLive(convlive, liveHtml("stale", [li("clive1", "7s"), li("wb1", "1s")]));
+      await frames();
+      const staleLiveCalls = convlive.querySelectorAll("details.au-call-details").length;
       api.swapConvLive(convlive, `<div class="conv clive"></div>`);
       await frames();
       const handedCall = box.querySelector('[data-entry="061"] details[data-key="call-clive1"]');
       const handoffHeight = Math.round(handedCall.getBoundingClientRect().height);
       const handoffAudit = handedCall.querySelector(".conv-audit-items") === auditItems && auditItems.firstChild === auditRow;
       const duplicateCalls = document.querySelectorAll('details[data-key="call-clive1"]').length;
-      const footerSeparate = !box.querySelector('[data-entry="062"]').contains(handedCall);
+      const footerSeparate = !box.querySelector('[data-entry="063"]').contains(handedCall);
       return {
         base, samples, identity, beforeSibling, afterSibling,
         detailsHeight: [beforeSibling[3], afterSibling[3]],
@@ -156,7 +160,7 @@ const source = "var auEpoch = 0;" +
         liveCallFetches: fetches.filter((u) => u.includes("/events?call=clive1")).length,
         liveFetchDelta: fetches.length - liveFetchesBefore,
         handoffSameNode: handedCall === liveOrig,
-        handoffAudit, duplicateCalls, footerSeparate,
+        handoffAudit, duplicateCalls, footerSeparate, staleLiveCalls,
         handoffCallOpen: !!(handedCall && handedCall.open),
         handoffHeight,
       };
@@ -177,6 +181,7 @@ const source = "var auEpoch = 0;" +
     assert.equal(result.liveCallFetches, 1, "convlive call fetched once");
     assert.equal(result.handoffSameNode, true, "open call node grafted from r-convlive to r-entries");
     assert.equal(result.handoffAudit, true, "loaded audit contents survive handoff");
+    assert.equal(result.staleLiveCalls, 0, "ring-before-stale-live suppresses both completed calls");
     assert.equal(result.duplicateCalls, 1, "handoff leaves one call node");
     assert.equal(result.footerSeparate, true, "footer does not absorb tool calls");
     assert.equal(result.handoffCallOpen, true, "open call details stays open across handoff");

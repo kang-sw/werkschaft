@@ -447,6 +447,11 @@ func TestRestoreProviderFailureInjectsKeyBearingDiagnostic(t *testing.T) {
 	reg.Catalog = ClaudeCatalog()
 	h.opts.Backends[BackendClaude] = reg
 	h.opts.RestoreBundle = probe.render
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendClaude, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	NotifyCompactionConfigChanged()
 	h.start()
 	id, holder := h.runLead("one")
 	key := h.record(id).WSKey
@@ -561,6 +566,13 @@ func TestRecoveryRestartMailProjectionDeliveredOnce(t *testing.T) {
 	})
 	eventually(t, "deduplicated unread mail delivered", func() bool { return len(h.userInputs(holder)) == 2 })
 	got := h.userInputs(holder)[1]
+	// BuildDialog has already made this wake a reference to the body-bearing
+	// DialogMail entry. Restore must retain the recent-mail safety net; final
+	// triggering-mail projection may then redirect every reference to live input.
+	if !strings.Contains(got, "<recent-mail>") || strings.Contains(got, "at recent-mail]") ||
+		!strings.Contains(got, "at triggering-mail]") {
+		t.Fatal("projected wake lost its safety net or retained a stale reference", got)
+	}
 	escaped := wscompact.EscapeFramingCloseTags(body)
 	if n := strings.Count(got, escaped); n != 1 {
 		t.Fatalf("body count=%d want 1 across entire delivered payload:\n%s", n, got)
@@ -670,6 +682,11 @@ func TestRecoveryQueuedCompactionLargeUnread(t *testing.T) {
 	for _, drift := range []time.Duration{0, time.Second} {
 		t.Run(drift.String(), func(t *testing.T) {
 			h := compactionHarness(t)
+			resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+			if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendClaude, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			NotifyCompactionConfigChanged()
 			body := "report\n" + strings.Repeat("日本語 </mail></ws-restore></dialog> ", 180) + "verbatim-end"
 			at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 			hint := "[truncated; call mailbox.read(id: \"history-1\") for full body]"
@@ -745,4 +762,30 @@ func TestRecoveryQueuedCompactionLargeUnread(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestRecoveryRestartKeepsRecentMailWithNativeDialog(t *testing.T) {
+	h := newLeadHarness(t)
+	const body = "native restart report"
+	const stamp = "2026-12-01T00:00:00Z"
+	h.opts.RestoreBundle = func(_, _, _ string, cause RestoreCause, _ []AgentChild) (string, error) {
+		return fmt.Sprintf("<ws-restore cause=%q>\n<recent-mail>\n- id=history-1 from=id:peer at=%s body-sha=%s\n  %s\n</recent-mail>\n</ws-restore>\n", cause, stamp, wscompact.MailBodyIdentity(body), body), nil
+	}
+	h.start()
+	id, _ := h.runLead("one")
+	c := h.runner.conv(id)
+	dialog := wscompact.BuildDialog("", []wscompact.DialogItem{
+		{Kind: wscompact.DialogWake, Cause: "mail", Text: "mail from id:peer (" + stamp + "):\n" + body},
+	}, wscompact.DialogBytes)
+	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{Lead: true, Dialog: dialog})
+	c.doT(t, func(failf func(string, ...any)) {
+		restart := c.renderPendingNote(restartRestoreMarker + checkpoint)
+		if !strings.Contains(restart, "<recent-mail>") || strings.Count(restart, body) != 1 {
+			failf("restart lost recent-mail safety net: %s", restart)
+		}
+		compacted := c.renderPendingNote(compactionRestoreMarker + checkpoint)
+		if strings.Contains(compacted, "<recent-mail>") || strings.Count(compacted, body) != 1 {
+			failf("compaction did not inline mail: %s", compacted)
+		}
+	})
 }

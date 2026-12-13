@@ -35,14 +35,18 @@ func (src *DashboardSessionSource) ReadSession(reg wsdashboard.Registration) (ws
 }
 
 // ReadSessionSweep serves periodic Index.Refresh() safety sweeps while
-// preserving per-session cache invalidation and deduplicating shared
-// per-project ticket directory scans across the sweep.
+// expiring validation while retaining shared record bytes for metadata checks,
+// and deduplicating per-project ticket directory scans across the sweep.
 func (src *DashboardSessionSource) ReadSessionSweep(reg wsdashboard.Registration, sweep *wsdashboard.RefreshSweep) (wsdashboard.SessionData, bool, error) {
 	return src.readSession(reg, sweep)
 }
 
 func (src *DashboardSessionSource) readSession(reg wsdashboard.Registration, sweep *wsdashboard.RefreshSweep) (wsdashboard.SessionData, bool, error) {
-	src.invalidateSession(reg)
+	if sweep != nil {
+		src.expireSessionForSweep(reg)
+	} else {
+		src.invalidateSession(reg)
+	}
 	if src.nonLiveRead != nil {
 		src.nonLiveRead("record")
 		src.nonLiveRead("board")

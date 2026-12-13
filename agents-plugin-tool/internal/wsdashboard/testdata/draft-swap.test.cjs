@@ -15,7 +15,9 @@ const start = src.indexOf('  // --- per-session drafts ---');
 const end = src.indexOf('  if (draftStore) {\n    ["input"');
 assert.ok(start >= 0 && end > start, 'the draft block is found');
 const journal = fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8');
-const block = journal + '\n' + src.slice(start, end);
+const deliverySource = fs.readFileSync(path.join(__dirname, '../assets/dashboard-composer-delivery.js'), 'utf8');
+const captureClassifier = /  function hasWindowCapture\(.*?\n  \}/s.exec(deliverySource)[0];
+const block = fs.readFileSync(path.join(__dirname, '../assets/dashboard-bundles.js'), 'utf8') + '\n' + captureClassifier + '\n' + journal + '\n' + src.slice(start, end);
 const railWindow = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window: railWindow });
 const WsRail = railWindow.WsRail;
@@ -61,13 +63,13 @@ function keyedDB() {
 // deliveries back in the outbox, as the composer does.
 function renderer(db, legacy, rid) {
   const ctx = {
-    IDBKeyRange: { bound() {} }, Blob, URL, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
+    IDBKeyRange: { bound() {} }, Blob, URL, structuredClone, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
     WsRail, railStore: { load: k => (legacy.has(k) ? legacy.get(k) : null), save: (k, v) => { if (v === null) legacy.delete(k); else legacy.set(k, v); return true; } },
     rid, shell: false, mode: 'live', live: false, grid: { inert: false }, doc: {},
     imgs: [], imgSeq: 0, outbox: [], mentions: [], bselections: [], openState: {}, warnings: [], restored: [],
     ctext: { value: '', selectionStart: 0, selectionEnd: 0, setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; } },
     cchips: null, ccmd: null, cmdSel: null, boardIncarnation: null, IMG_MAX: 8,
-    marker: n => '[Image #' + n + ']', markerNums: () => ({}), inlineEditor: () => null, region: () => null, attachSrc: ref => ref,
+    marker: n => '[Image #' + n + ']', markerNums: () => ({}), inlineRows: () => [], inlineEditor: () => null, region: () => null, attachSrc: ref => ref,
     splitSelectionText: text => ({ text, cuts: [], groups: [] }), selectionRanges: r => r,
     liveMention: () => true, grow() {}, paintMentions() {}, renderImgs() {}, setTab() {}, restoreOpen() {},
     insertMarkers() {}, nextNum: () => ++ctx.imgSeq, wsT: k => k, noteWarn(m) { ctx.warnings.push(m); },
@@ -183,4 +185,109 @@ test('a save a swap overtook writes only its own row and settles nothing after',
   assert.equal(page.draftUnsaved, false);
   assert.deepEqual([...page.draftDeliveryState.keys()], [], 'C\'s delivery state is C\'s');
   assert.deepEqual([...page.draftTombstoned], []);
+});
+
+test('plain saves wait for the protected gate, then stay out of regular IDB', async () => {
+  const db = keyedDB(), legacy = new Map(), page = renderer(db, legacy, 'A');
+  page.draftDB = db;
+  page.draftLoaded = true;
+  page.ctext.value = 'ordinary text';
+  let copies = 0;
+  page.structuredClone = value => { copies++; return structuredClone(value); };
+  let release;
+  page.captureDatabase = () => new Promise(resolve => { release = resolve; });
+  const saving = page.saveDraft();
+  await settle();
+  assert.equal(legacy.has(legacyKey('A')), false, 'no mirror before destination gating');
+  assert.equal(page.draftUnsaved, true, 'navigation sees the pending save immediately');
+  release(null);
+  assert.equal(await saving, true);
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'ordinary text');
+  assert.deepEqual(db.writes, [], 'ordinary text creates no recovery row');
+  page.captureDatabase = () => assert.fail('unchanged input must not reopen recovery');
+  assert.equal(await page.saveDraft(), true);
+  assert.equal(page.draftUnsaved, false);
+  assert.equal(copies, 1, 'changed ordinary input snapshots metadata once; unchanged saves copy nothing');
+});
+
+test('failed legacy text uses regular IDB and a later ordinary edit clears that row', async () => {
+  const db = keyedDB(), legacy = new Map(), page = renderer(db, legacy, 'A');
+  page.draftDB = db;
+  page.draftLoaded = true;
+  page.ctext.value = 'fallback';
+  const save = page.railStore.save;
+  page.railStore.save = () => false;
+  assert.equal(await page.saveDraft(), true);
+  assert.equal(db.rows.get('A').active.draft.text, 'fallback');
+  assert.equal(legacy.has(legacyKey('A')), false);
+  page.railStore.save = save;
+  page.ctext.value = 'ordinary edit';
+  assert.equal(await page.saveDraft(), true);
+  assert.equal(db.rows.has('A'), false, 'the old rich row is retired');
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'ordinary edit');
+  const writes = db.writes.length;
+  assert.equal(await page.saveDraft(), true);
+  assert.equal(db.writes.length, writes, 'clean input causes no repeated cleanup');
+});
+
+test('IDB unavailable keeps ordinary fallback and fails closed for observed protection', async () => {
+  const legacy = new Map(), page = renderer(null, legacy, 'A');
+  page.draftLoaded = true;
+  page.ctext.value = 'text without IDB';
+  assert.equal(await page.saveDraft(), true);
+  const save = page.railStore.save;
+  page.railStore.save = () => false;
+  page.ctext.value = 'unsaved edit';
+  assert.equal(await page.saveDraft(), false);
+  assert.equal(page.draftUnsaved, true);
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'text without IDB');
+  page.railStore.save = save;
+  page.draftCaptureReadFailed = true;
+  assert.equal(await page.saveDraft(), true, 'an ordinary read failure keeps the legacy text fallback');
+  page.ctext.value = 'previously protected session edit';
+  page.draftCaptureObserved = true;
+  assert.equal(await page.saveDraft(), false, 'observed protection cannot be bypassed by the text fallback');
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'unsaved edit');
+  page.draftCaptureObserved = false;
+  page.draftCaptureReadFailed = false;
+  assert.equal(await page.saveDraft(), true, 'failed persistence remains retryable');
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'previously protected session edit');
+});
+
+test('input deduplication belongs to its session even when a swap leaves its key behind', async () => {
+  const db = keyedDB(), legacy = new Map(), page = renderer(db, legacy, 'A');
+  page.draftDB = db;
+  page.draftLoaded = true;
+  page.ctext.value = 'same text';
+  assert.equal(await page.saveDraft(), true);
+  swap(page, 'B');
+  page.draftLoaded = true;
+  page.ctext.value = 'same text';
+  assert.equal(await page.saveDraft(), true);
+  assert.equal(JSON.parse(legacy.get(legacyKey('B'))).text, 'same text');
+  assert.deepEqual(db.writes, []);
+});
+
+test('beforeunload vetoes a changed save synchronously and leaves clean input alone', async () => {
+  const db = keyedDB(), legacy = new Map(), page = renderer(db, legacy, 'A'), listeners = new Map();
+  page.draftDB = db;
+  page.draftLoaded = true;
+  page.framed = false;
+  page.doc.addEventListener = () => {};
+  page.addEventListener = (name, fn) => listeners.set(name, fn);
+  vm.runInContext(src.slice(end), page);
+  await page.saveDraft();
+  let vetoes = 0;
+  const event = () => ({ preventDefault() { vetoes++; } });
+  listeners.get('beforeunload')(event());
+  assert.equal(vetoes, 0, 'unchanged clean input does not become unsaved');
+  page.ctext.value = 'changed now';
+  const dirty = event();
+  listeners.get('beforeunload')(dirty);
+  assert.equal(vetoes, 1, 'a changed input vetoes navigation before the async gate');
+  assert.equal(dirty.returnValue, '');
+  await page.draftWrite;
+  listeners.get('beforeunload')(event());
+  assert.equal(vetoes, 1);
+  assert.equal(db.rows.has('A'), false, 'plain bootstrap and edits create no row');
 });

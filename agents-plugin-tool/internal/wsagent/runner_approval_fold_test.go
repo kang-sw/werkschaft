@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -429,5 +430,49 @@ func TestClaudeChildNativeAutoWorkerRelaunchLevels(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestClaudeChildNativeAutoWorkerDirectProjection(t *testing.T) {
+	for _, codeMode := range []bool{false, true} {
+		t.Run(fmt.Sprint(codeMode), func(t *testing.T) {
+			backend := &fakeBackend{}
+			h, _, child, _, _ := rootFoldHarness(t, backend)
+			h.runner.opts.WorkerDirectTools = func(string, string, string, []string, PermissionLevel, bool, WorkerToolExposure) ([]string, error) {
+				if codeMode {
+					return []string{"do", "doc", "compact"}, nil
+				}
+				return nil, nil
+			}
+			def := Profile{Backend: BackendClaude, Tools: []string{"Read", "Edit"}, WSTools: []string{"do", "doc", "compact", "mailbox.send", "exec.shell"}}
+			if err := h.runner.writePermissionSelection(child.id, child.dir, PermissionWorkdirWrite); err != nil {
+				t.Fatal(err)
+			}
+
+			var err error
+			child.do(func() {
+				child.stopProcess("")
+				err = child.startWorker(child.record(), def, false)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := backend.start(0)
+			if spec.ApprovalStrategy != ApprovalStrategyNativeAuto {
+				t.Fatalf("strategy %s", spec.ApprovalStrategy)
+			}
+			rules := claudeAllowedRules(spec)
+			for _, name := range []string{"do", "doc", "compact", "mailbox.send"} {
+				found := false
+				for _, rule := range rules {
+					if rule == claudeMCPToolName(ReservedMCPServer, name) {
+						found = true
+					}
+				}
+				if found != (name != "mailbox.send" || !codeMode) {
+					t.Fatalf("codeMode=%v tool=%s rules=%v", codeMode, name, rules)
+				}
+			}
+		})
 	}
 }

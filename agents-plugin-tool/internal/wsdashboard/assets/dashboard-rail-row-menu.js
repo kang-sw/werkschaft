@@ -2,8 +2,8 @@
   // Every session row has a menu: a right click on the row, a long touch on
   // it (RM_HOLD; a touch on its grip drags at once instead), or Shift+F10
   // or the ContextMenu key on it (the rail's keydown) opens it. It renames
-  // and copies the address as the row's own buttons do, toggles favorites
-  // on eligible rows, moves the row under
+  // and copies the address as the row's own buttons do, promotes eligible
+  // rows to Squad Leader, moves the row under
   // another session (the rows WsRail.underRows allows, a list that opens in
   // place; shown disabled, with the reason, when there is none), detaches a
   // child from its parent (where Alt+Left puts it), and revives an ended
@@ -36,10 +36,15 @@
     function idDraw(id, row) {
       idBox.textContent = "";
       var top = idBox.appendChild(mk("div", "lmenu-id-top"));
-      var hb = row.querySelector(".hb"), label = hb ? hb.getAttribute("aria-label") || "" : "";
-      if (hb) {
-        var b = top.appendChild(hb.cloneNode(true));
+      var hiw = row.querySelector(".hiw"), hb = row.querySelector(".hb"), label = hb ? hb.getAttribute("aria-label") || "" : "";
+      var badgeSrc = hiw || hb;
+      if (badgeSrc) {
+        var b = top.appendChild(badgeSrc.cloneNode(true));
         b.removeAttribute("id");
+        if (b.querySelectorAll) {
+          Array.prototype.forEach.call(b.querySelectorAll(".remote-dot"), function (n) { n.remove(); });
+          Array.prototype.forEach.call(b.querySelectorAll("[id]"), function (n) { n.removeAttribute("id"); });
+        }
         b.setAttribute("aria-hidden", "true");
       }
       top.appendChild(mk("span", "lmenu-id-title", railName(row)));
@@ -47,6 +52,11 @@
       var cut = label.indexOf(" · "), status = cut >= 0 ? label.slice(cut + 3) : "";
       var ended = row.classList.contains("ended") || row.classList.contains("archived");
       if (status) meta.appendChild(mk("span", "lmenu-status" + (ended ? " is-ended" : row.querySelector(".hbr") ? "" : " is-idle"), status));
+      if (WsRail.squadLeader(row)) {
+        var pill = meta.appendChild(mk("span", "lmenu-leader-pill"));
+        pill.appendChild(gIcon("squad-leader"));
+        pill.appendChild(mk("span", "", wsT("js.rail.menu.squad_leader")));
+      }
       var r = meta.appendChild(mk("span", "lmenu-id-rid", id));
       r.title = id;
     }
@@ -138,14 +148,13 @@
         var pill = remoteToggle.appendChild(mk("span", "rc-rail-switch", remoteOn ? "ON" : "OFF"));
         pill.setAttribute("data-on", String(remoteOn));
       }
-      if (row.hasAttribute("data-star")) {
-        var on = WsRail.starred(row);
-        var favorite = item(list, "pin", wsT(on ? "js.rail.menu.unstar" : "js.rail.menu.star"), function (r) {
+      if (WsRail.squadEligible(row) && !WsRail.squadLeader(row)) {
+        var promote = item(list, "squad-leader", wsT("js.rail.menu.promote_squad_leader"), function (r) {
+          var z = WsRail.promoteSquadLeader(r);
           railPopClose(true);
-          railStar(r, !WsRail.starred(r));
+          if (z) railMove(r, z);
         });
-        favorite.setAttribute("data-on", String(on));
-        favorite.querySelector(".i").classList.add("rmstar");
+        promote.classList.add("rmpromote");
       }
       if (d.live) {
         var u = WsRail.underRows(row), chev = gIcon("chev");

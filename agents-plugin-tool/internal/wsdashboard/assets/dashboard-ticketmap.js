@@ -266,8 +266,9 @@
     // side inspector).
     var mode = "", host = null, opener = null, dockVis = false, sheetOn = false, sheetMin = false, inspWant = false, hooked = false;
     var api = {};
-    var dockWired = [], galleryWired = false;
+    var dockWired = [], galleryWired = false, dockObserver = null;
     function dockUnbind() {
+      if (dockObserver) { dockObserver.disconnect(); dockObserver = null; }
       dockWired.forEach(function (w) { w[0].removeEventListener(w[1], w[2], w[3]); });
       dockWired = [];
     }
@@ -282,6 +283,7 @@
       doc.removeEventListener("focusin", onFocusIn, true);
       keysOn = false;
       dockUnbind();
+      pendingGraph = null;
       G = null; fetched = busy = false; rendered = {};
       S.sel = S.kw = S.hits = S.ego = null;
       S.hist = []; S.hp = -1; S.q = "";
@@ -723,6 +725,7 @@
     }
     // showView draws the shown view once per load, then lets it show.
     function showView() {
+      if (pendingGraph) { var pending = pendingGraph; pendingGraph = null; loaded(pending.data, pending.refresh); return; }
       var v = cur();
       if (!v || !G || !E.state.hidden) return;
       if (!rendered[S.view]) {
@@ -844,7 +847,9 @@
       E.note.appendChild(retry);
       noteTimer = setTimeout(function () { notice(false); }, 8000);
     }
+    var pendingGraph = null;
     function fetchGraph(refresh) {
+      if (!isOpen() && !dockShown()) return;
       if (busy) return;
       busy = true;
       fetched = true;
@@ -858,6 +863,7 @@
         if (my !== seq) return;
         busy = false;
         E.refresh.disabled = false;
+        if (!isOpen() && !dockShown()) { pendingGraph = { data: data, refresh: refresh }; return; }
         loaded(data, refresh);
       }).catch(function (err) {
         if (my !== seq) return;
@@ -962,7 +968,7 @@
     // dockShown tells whether the gallery shows the Ticket Map page now.
     function dockShown() {
       var C = window.WsCards, g = C && C.gallery && C.gallery();
-      return !!dockHost() && !!g && !g.hidden && !!C.activeSys && C.activeSys() === "ticketmap";
+      return !!dockHost() && visible(host) && !!g && !g.hasAttribute("data-away") && !g.hidden && !!C.activeSys && C.activeSys() === "ticketmap";
     }
     // place moves the one root into the overlay or the dock; the
     // inspector's presentation follows.
@@ -1008,6 +1014,7 @@
       dockUnbind();
       var h = dockHost();
       if (h) {
+        if (typeof ResizeObserver === "function") { dockObserver = new ResizeObserver(dockSync); dockObserver.observe(h); }
         // Only keys from inside the pane reach onDockKey (window capture, so
         // the bare / beats the search palette's document-capture shortcut);
         // a press on a part that takes no focus (the canvas) gives the pane

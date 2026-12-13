@@ -144,8 +144,9 @@ type AgentInterruptResult struct {
 
 // AgentChild is one agent.list entry.
 type AgentChild struct {
-	Address string `json:"address"`
-	Label   string `json:"label,omitempty"`
+	ActiveExecJobs int    `json:"active_exec_jobs,omitempty"`
+	Address        string `json:"address"`
+	Label          string `json:"label,omitempty"`
 	// Tier is <harness>.<tier>.
 	Tier      string          `json:"tier"`
 	Authority PermissionLevel `json:"authority,omitempty"`
@@ -314,7 +315,7 @@ func AgentStatus(st State) string {
 	switch {
 	case st.Status == StatusClosed || st.Status == StatusHandedOff:
 		return AgentClosed
-	case st.Status == StatusRunning:
+	case st.Status == StatusRunning || st.Compacting:
 		return AgentRunning
 	case st.BackgroundTasks > 0:
 		return AgentBackground

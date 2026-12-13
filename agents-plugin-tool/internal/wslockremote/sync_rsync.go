@@ -8,8 +8,11 @@ import (
 	"net"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 // Capability results are bounded and keyed by absolute executable path. A
@@ -22,26 +25,40 @@ var rsyncCapabilities = struct {
 // RsyncSupportsProtectedArgs probes a resolved client path once per cache entry.
 // Callers resolving against a job environment must pass that resolved path.
 func RsyncSupportsProtectedArgs(program string) bool {
-	resolved, err := exec.LookPath(program)
+	return rsyncSupportsProtectedArgs(program, nil, "")
+}
+
+func RsyncSupportsProtectedArgsEnv(program string, env []string, dir string) bool {
+	return rsyncSupportsProtectedArgs(program, append([]string{}, env...), dir)
+}
+func rsyncSupportsProtectedArgs(program string, env []string, dir string) bool {
+	resolved, err := wsexec.LookPath(program, env)
 	if err != nil {
 		return false
+	}
+	if env != nil && !filepath.IsAbs(resolved) {
+		resolved = filepath.Join(dir, resolved)
 	}
 	resolved, err = filepath.Abs(resolved)
 	if err != nil {
 		return false
 	}
+	key := resolved + "\x00" + dir + "\x00" + strings.Join(env, "\x00")
 	rsyncCapabilities.Lock()
 	defer rsyncCapabilities.Unlock()
-	if supported, ok := rsyncCapabilities.paths[resolved]; ok {
+	if supported, ok := rsyncCapabilities.paths[key]; ok {
 		return supported
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	supported := exec.CommandContext(ctx, resolved, "-s", "--version").Run() == nil
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, resolved, "-s", "--version"))
+	cmd.Env = env
+	cmd.Dir = dir
+	supported := cmd.Run() == nil
 	if len(rsyncCapabilities.paths) >= 16 {
 		clear(rsyncCapabilities.paths)
 	}
-	rsyncCapabilities.paths[resolved] = supported
+	rsyncCapabilities.paths[key] = supported
 	return supported
 }
 
@@ -88,8 +105,9 @@ func pushRsync(ctx context.Context, op Opener, opts SyncOptions, effExcludes []s
 		sourceArg, targetArg = "./", "./"
 	}
 	args = append(args, sourceArg, "wslock:"+targetArg)
-	cmd := exec.CommandContext(ctx, opts.Rsync, args...)
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, opts.Rsync, args...))
 	cmd.Dir = opts.LocalRoot
+	cmd.Env = opts.Env
 	var stderr diagnosticBuffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {

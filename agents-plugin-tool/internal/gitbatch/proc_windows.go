@@ -6,6 +6,7 @@ import (
 	"os/exec"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 // configureKill kills git's whole process tree when the context ends.
@@ -15,6 +16,7 @@ import (
 // transport below it, keeps running and holding the pipes (and its working
 // directory) after the redirector dies.
 func configureKill(cmd *exec.Cmd) {
+	wsexec.HideWindow(cmd)
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil

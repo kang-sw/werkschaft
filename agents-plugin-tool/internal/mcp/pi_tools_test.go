@@ -222,7 +222,7 @@ func TestAgentTurnReporterMailsTheParent(t *testing.T) {
 		Result: wsagent.TurnResult{ID: "childone", Status: wsagent.TurnInterrupted, Error: "the dashboard daemon exited while the turn ran"},
 	})
 	out := callToolWithKey(t, s, 2, key, "mailbox.recv", nil)
-	for _, want := range []string{`agent:childone: Reply with mailbox.send(to: "id:childone").` + "\n" + `[subagent id:childone "worker"] turn done`, "all green", "[subagent id:childone] turn interrupted: the dashboard daemon exited while the turn ran"} {
+	for _, want := range []string{"In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...})", `agent:childone: Reply with mailbox.send(to: "id:childone").` + "\n" + `[subagent id:childone "worker"] turn done`, "all green", "[subagent id:childone] turn interrupted: the dashboard daemon exited while the turn ran"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("mailbox.recv lacks %q: %q", want, out)
 		}

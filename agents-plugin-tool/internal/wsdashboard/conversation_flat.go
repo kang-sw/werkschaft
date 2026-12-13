@@ -22,8 +22,8 @@ func doSeq(id string) string {
 	return ""
 }
 
-// Only the preceding tools entry participates; mail/reply entries do not reset
-// the run. Compute over the full ring before any rendering window is applied.
+// doAnchors supplies local identities for standalone/live summary rendering.
+// Persisted entries use projectDoFragments over the complete retained ring.
 func doAnchors(s *wslive.ToolSummary, key string, previous map[string]string) map[string]string {
 	if s == nil {
 		return nil
@@ -180,8 +180,8 @@ func (d *doRows) finish(rows []auditCallRow) []auditCallRow {
 
 // leadTurnRunning reports whether the lead currently has an active turn with
 // observed live turn state. Idle sessions (Phase empty or "idle") never
-// render a live tool gap, and spans with TurnStartedAt == 0 and no
-// open ToolGap keep their orphan RingTools in r-entries (Decision 5).
+// render in-flight ToolGap rows. Without an observed turn start or in-flight
+// calls, retained RingTools remain in r-entries.
 func leadTurnRunning(lead wslive.Lead) bool {
 	// Invariant: wslive derives Phase from turnStartedAt>0 (at least
 	// PhaseThinking), so a running turn never reads idle in a real snapshot;

@@ -53,13 +53,20 @@ export type CompanionSpawn = {
 };
 export type MixerSpawn = CompanionSpawn & { seq: number };
 export type ReflexMode = "auto" | "off" | "on";
-export type Knock = { kind: "knock_startle" | "wakeup_jolt" | "annoyed_tap"; count: number };
+export type Knock = { kind: "knock_startle" | "wakeup_jolt" | "annoyed_tap"; count: number; dirX?: number; dirY?: number };
+export type DirectionalGazeTarget = {
+  target: "dir";
+  x: number;
+  y: number;
+  weight?: number;
+};
+export type GazeTarget = string | DirectionalGazeTarget;
 export type MixerState = {
   breakout?: { mode: "bleed" | "roam" | "docked"; target?: string; reason?: string; durationMs?: number; seq: number };
   reflex?: { blink?: ReflexMode; saccade?: ReflexMode };
   base?: MixerLayer | null;
   overlays?: MixerOverlay[];
-  gaze?: string;
+  gaze?: GazeTarget;
   expression?: string;
   spawns?: MixerSpawn[];
   nextTickMs?: number;

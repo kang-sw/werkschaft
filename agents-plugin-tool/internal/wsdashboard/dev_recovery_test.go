@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -317,5 +318,78 @@ func TestDevLiveRemintErrors(t *testing.T) {
 			t.Fatalf("remint live failure = %d %s", w.Code, w.Body.String())
 		}
 		assertDevHeaders(t, w.Header(), "no-referrer")
+	}
+}
+
+func TestDevRecoveryReturnTo(t *testing.T) {
+	f := startPageFixture(t)
+	for _, target := range []string{"/s/demo?tab=1", "", "https://evil.example", "//evil.example", `/\evil.example`, "/dev/ems/revert", "/dev/ems/%72evert", "/dev/ems/./revert", "/dev/ems/../ems/revert", "/dev/ems//revert", "/dev/ems/x/../revert", "/x\r\nLocation: evil", "/x\x00", "/x\x7f"} {
+		t.Run(fmt.Sprintf("%q", target), func(t *testing.T) {
+			devSource(t)
+			body := url.Values{"return_to": {target}}.Encode()
+			r := httptest.NewRequest(http.MethodPost, "http://localhost:29417/dev/ems/revert", strings.NewReader(body))
+			r.RemoteAddr = "127.0.0.1:55000"
+			r.Header.Set("Origin", "http://localhost:29417")
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.AddCookie(localhostTestCookie(t, f.d))
+			w := httptest.NewRecorder()
+			f.d.Handler().ServeHTTP(w, r)
+			want := "/dev/ems?reverted=1"
+			if target == "/s/demo?tab=1" {
+				want = target
+			}
+			if w.Code != 303 || w.Header().Get("Location") != want || wsdevassets.Current().Root != nil {
+				t.Fatalf("revert: status=%d location=%q active=%v", w.Code, w.Header().Get("Location"), wsdevassets.Current().Root != nil)
+			}
+		})
+	}
+}
+
+func TestDevLiveRecoveryForm(t *testing.T) {
+	snap := &wsdevassets.Snapshot{Root: new(wsdevassets.Root)}
+	for _, tc := range []struct {
+		name, peer, cookie, accept, label string
+		full, embedded                    bool
+	}{
+		{name: "English", peer: "127.0.0.1:1", full: true, label: "Revert live source and reload"},
+		{name: "Korean cookie", peer: "127.0.0.1:1", full: true, cookie: "ko", label: "라이브 소스 복구하고 새로고침"},
+		{name: "Korean header", peer: "127.0.0.1:1", full: true, accept: "ko-KR,en;q=0.5", label: "라이브 소스 복구하고 새로고침"},
+		{name: "LAN", peer: "192.168.1.2:1", full: true},
+		{name: "fragment", peer: "127.0.0.1:1"},
+		{name: "embedded", peer: "127.0.0.1:1", full: true, embedded: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "http://localhost/?frame=1&value=%22", nil)
+			r.RemoteAddr = tc.peer
+			r.Header.Set("Accept-Language", tc.accept)
+			if tc.cookie != "" {
+				r.AddCookie(&http.Cookie{Name: "ws_dashboard_lang", Value: tc.cookie})
+			}
+			current := snap
+			if tc.embedded {
+				current = &wsdevassets.Snapshot{}
+			}
+			w := httptest.NewRecorder()
+			handled := writeLiveAssetError(w, r, current, fmt.Errorf("broken"), tc.full)
+			if handled == tc.embedded {
+				t.Fatal("wrong embedded handling")
+			}
+			body := w.Body.String()
+			if tc.label == "" {
+				if strings.Contains(body, "<form") {
+					t.Fatal(body)
+				}
+				return
+			}
+			for _, want := range []string{`<form method="POST" action="/dev/ems/revert">`, `<input type="hidden" name="return_to" value="/?frame=1&amp;value=%22">`, `<button type="submit">` + tc.label + `</button>`, `<a href="/dev/ems">Open emergency recovery</a>`} {
+				if !strings.Contains(body, want) {
+					t.Errorf("missing %q: %s", want, body)
+				}
+			}
+			if w.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+				t.Fatal(w.Header())
+			}
+			assertDevHeaders(t, w.Header(), "no-referrer")
+		})
 	}
 }

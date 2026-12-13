@@ -111,10 +111,8 @@ type acpMapper struct {
 	webResearchOnly bool
 	nativeLaunch    map[string]bool
 
-	// lastContext retains the latest usage_update context so KindStatus rate
-	// events preserve it instead of clearing Usage.Context.
-	lastContext *wslive.UsageContext
-	rate        acpOutputRateTracker
+	// Rate-only events must not carry cached context as a fresh usage sample.
+	rate acpOutputRateTracker
 	// now is an optional local clock seam (epoch ms) for deterministic tests.
 	now func() int64
 }
@@ -716,7 +714,6 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 			rateCopy := rate
 			rateEv = &Event{Live: &wslive.Event{
 				Kind:       wslive.KindStatus,
-				Context:    cloneUsageContext(m.lastContext),
 				OutputTps:  &rateCopy,
 				OutputRate: &wslive.OutputRate{OutputTps: rateCopy, At: now},
 			}}

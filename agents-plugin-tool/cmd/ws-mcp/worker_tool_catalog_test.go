@@ -8,6 +8,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
 func TestWorkerToolCatalogRendererUsesWorkerAuthority(t *testing.T) {
@@ -146,6 +147,66 @@ func TestWorkerToolCatalogForwardingProjectsRoleDelegateAgentTools(t *testing.T)
 	for _, want := range []string{"namespace agent {", "function spawn(", "function spawn_playbook(", "function list(", "ws.agent.tiers"} {
 		if !strings.Contains(handlerBlock, want) {
 			t.Fatalf("review-handler catalog missing %q:\n%s", want, handlerBlock)
+		}
+	}
+}
+
+func TestWorkerDirectToolsFollowCodeMode(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	runGit(t, root, "init")
+	key, err := mcp.NewAgentKeyStore().Mint(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := []string{"do", "doc", "compact", "mailbox.send", "git.status"}
+	resolver := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+	for _, mode := range []string{"off", "on"} {
+		if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", mode, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := renderWorkerDirectTools(mcp.HostedRender{Harness: "claude"}, root, key, allowed, wsagent.PermissionWorkdirWrite, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode == "off" {
+			if got != nil {
+				t.Fatalf("legacy projection: %v", got)
+			}
+		} else if !slices.Equal(got, []string{"do", "doc", "compact"}) {
+			t.Fatalf("Code Mode projection: %v", got)
+		}
+	}
+}
+
+func TestWorkerDirectToolsCutoverAuthority(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	runGit(t, root, "init")
+	key, err := mcp.NewAgentKeyStore().Mint(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, permission := range []wsagent.PermissionLevel{wsagent.PermissionReadOnly, wsagent.PermissionWorkdirWrite} {
+		render := mcp.HostedRender{Harness: wsagent.BackendClaude, Conversation: "child", ExecCutover: wsagent.BackendClaude, NativeReadsRemoved: true, FileWrites: &wsfs.FileWriteSession{Root: root, Cwd: root, Authority: wsfs.Authority(permission)}}
+		got, err := renderWorkerDirectTools(render, root, key, wsagent.AgentWSTools, permission, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"do", "doc", "compact", "fs.read", "fs.grep", "fs.list", "fs.glob", "exec.shell", "exec.run", "exec.locked", "exec.tail", "exec.list", "exec.stop", "exec.write"} {
+			if !slices.Contains(got, name) {
+				t.Errorf("%s missing %s: %v", permission, name, got)
+			}
+		}
+		for _, name := range []string{"fs.write", "fs.edit"} {
+			if slices.Contains(got, name) != (permission == wsagent.PermissionWorkdirWrite) {
+				t.Errorf("%s authority mismatch %s: %v", permission, name, got)
+			}
+		}
+		if slices.Contains(got, "mailbox.send") {
+			t.Fatal("Tier 1 leaked")
 		}
 	}
 }

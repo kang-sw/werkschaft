@@ -158,7 +158,6 @@ func TestRailLayoutRefusals(t *testing.T) {
 		{"move before ended", railLayoutRequest{Op: "move", RID: "a2", Before: "ae"}, layoutEnded},
 		{"move to another workspace", railLayoutRequest{Op: "move", RID: "a2", Before: "p1"}, layoutWorkspace},
 		{"move to another group", railLayoutRequest{Op: "move", RID: "a2", Before: "b1"}, layoutGroup},
-		{"move across the stars", railLayoutRequest{Op: "move", RID: "a2", Before: "a1"}, layoutStars},
 		{"move before a child", railLayoutRequest{Op: "move", RID: "a2", Before: "a3"}, layoutLevel},
 		{"move a child to the top level", railLayoutRequest{Op: "move", RID: "a3", Before: "a4"}, layoutLevel},
 		{"attach without a parent", railLayoutRequest{Op: "attach", RID: "a4"}, layoutInvalid},
@@ -296,7 +295,7 @@ func TestRailLayoutDetach(t *testing.T) {
 }
 
 // TestRailLayoutStar pins star and unstar: idempotent, refused on a child,
-// and a child's stored star inert until it is top-level again.
+// and a child's stored star cleared when a new reorder folds its group.
 func TestRailLayoutStar(t *testing.T) {
 	doc := emptyLayout()
 	mustApply(t, doc, railLayoutRequest{Op: "star", RID: "a2"})
@@ -319,10 +318,10 @@ func TestRailLayoutStar(t *testing.T) {
 		t.Error("a child's star counts")
 	}
 	mustApply(t, doc, railLayoutRequest{Op: "detach", RID: "a3"})
-	if _, starred := layoutRendered(doc); !slices.Contains(starred, "a3") {
-		t.Error("a detached child's star does not count again")
+	if _, starred := layoutRendered(doc); slices.Contains(starred, "a3") {
+		t.Error("detach did not fold the child's legacy star")
 	}
-	wantRendered(t, doc, "/w/repo", "a3 a1 a2 a4")
+	wantRendered(t, doc, "/w/repo", "a1 a3 a2 a4")
 }
 
 // TestRailLayoutWorkspaceMove pins a workspace reorder: among the listed
@@ -794,10 +793,13 @@ func TestRailLayoutRoute(t *testing.T) {
 	if stamp() == before {
 		t.Error("a layout write left the rail's stamp as it was")
 	}
-	ev := waitRegionHolding(t, stream, regionRail, `data-star="1"`)
+	ev := waitRegionHolding(t, stream, regionRail, `data-rid="boardsession" data-asks="" data-squad-leader="1"`)
 	board, live := strings.Index(ev.HTML, `data-rid="boardsession"`), strings.Index(ev.HTML, `data-rid="livesession"`)
 	if board < 0 || live < 0 || board > live || strings.Contains(ev.HTML, "data-layout-empty") {
 		t.Errorf("the rail after the import does not lead with the starred boardsession:\n%s", ev.HTML)
+	}
+	if strings.Contains(ev.HTML, `data-star=`) || strings.Contains(ev.HTML, `class="hstar"`) {
+		t.Errorf("the rail rendered retired favorite markup:\n%s", ev.HTML)
 	}
 	if !strings.Contains(ev.HTML, `data-lgen="`) {
 		t.Error("the rail lacks the layout generation")
@@ -808,9 +810,16 @@ func TestRailLayoutRoute(t *testing.T) {
 		t.Errorf("a second import = %d %+v, want 200 not_applied", code, reply)
 	}
 	code, reply = post(`{"op":"move","rid":"livesession","before":"boardsession"}`)
-	if code != http.StatusConflict || reply.Reason != layoutStars {
-		t.Errorf("a move across the stars = %d %+v, want 409 stars", code, reply)
+	if code != http.StatusOK || !reply.Applied {
+		t.Errorf("a move across the former star boundary = %d %+v", code, reply)
 	}
+	waitRegionHolding(t, stream, regionRail, `data-rid="livesession" data-asks="" data-busy="1" data-active="1" data-squad-leader="1"`)
+	// A stale client can star again after the fold; unstar below remains a write.
+	code, reply = post(`{"op":"star","rid":"boardsession"}`)
+	if code != http.StatusOK || !reply.Applied {
+		t.Fatalf("legacy re-star = %d %+v", code, reply)
+	}
+	waitRegionHolding(t, stream, regionRail, `data-rid="boardsession" data-asks="" data-squad-leader="1"`)
 	code, reply = post(`{"op":"star","rid":"nope"}`)
 	if code != http.StatusConflict || reply.Reason != layoutUnknown {
 		t.Errorf("star unknown = %d %+v, want 409 unknown", code, reply)
@@ -824,9 +833,9 @@ func TestRailLayoutRoute(t *testing.T) {
 	if code != http.StatusOK || !reply.Applied {
 		t.Fatalf("unstar = %d %+v", code, reply)
 	}
-	ev = waitRegionHolding(t, stream, regionRail, `data-rid="livesession"`)
-	if strings.Contains(ev.HTML, `data-star="1"`) {
-		t.Error("the rail still shows a star after the unstar")
+	ev = waitRegionHolding(t, stream, regionRail, `data-rid="livesession" data-asks="" data-busy="1" data-active="1" data-squad-leader="1"`)
+	if strings.Contains(ev.HTML, `data-star=`) {
+		t.Error("the rail rendered retired data-star markup")
 	}
 	persistedDoc, _ := reopenLayoutForTest(t, f.d).current()
 	persistedRaw, err := persistedDoc.encode()
@@ -909,5 +918,34 @@ func TestRailLayoutRouteRereadsAfterUnhideCooldown(t *testing.T) {
 	}
 	if strings.Join(ids, ",") != "boardsession,livesession" {
 		t.Fatalf("sessions after restore+move = %v, want [boardsession livesession]", ids)
+	}
+}
+
+// Every member's legacy star, including ended and nested members, folds with
+// its own group; another worktree and unknown additive state remain intact.
+func TestRailLayoutFoldGroupMembers(t *testing.T) {
+	for _, req := range []railLayoutRequest{
+		{Op: "move", RID: "a2", Before: "a1"},
+		{Op: "detach", RID: "a3"},
+		{Op: "attach", RID: "a4", Parent: "a3"},
+	} {
+		t.Run(req.Op, func(t *testing.T) {
+			doc := emptyLayout()
+			w := &railLayoutWS{Order: []string{"a1", "a2", "a3", "a4", "ae", "b1", "b2"}, Stars: []string{"a2", "a3", "ae", "b2"}, Children: map[string][]string{"a1": {"a3"}}}
+			// Attach under an orphan settles that parent's group.
+			if req.Op == "attach" {
+				w.Children = map[string][]string{"ae": {"a3"}}
+			}
+			doc.Workspaces["/w/repo"] = w
+			if reason := applyRailLayoutOp(doc, req, layoutTestFacts(), true); reason != "" {
+				t.Fatal(reason)
+			}
+			if !slices.Equal(w.Stars, []string{"b2"}) {
+				t.Fatalf("stars %v", w.Stars)
+			}
+			if !slices.Contains(w.Order, "ae") {
+				t.Fatal("ended member lost")
+			}
+		})
 	}
 }

@@ -810,7 +810,9 @@
         if (!key && entry) key = "entry:" + entry.getAttribute("data-entry") + ":" + (row.getAttribute("data-reply-seg") || data || "row");
         if (row.hasAttribute("data-do-group")) {
           var group = row.getAttribute("data-do-group"), list = row.parentNode && row.parentNode.parentNode;
-          key = "group:" + group;
+          // Inspector identity is shared across fragments; motion belongs to
+          // the immutable first entry of each contiguous run.
+          key = row.hasAttribute("data-do-frag") ? "fragment:" + row.getAttribute("data-do-frag") : "group:" + group;
           // The Go anchor changes from live to the first RingTools entry.
           // Its exact child calls retain their identities across that handoff.
           if (list && list.querySelectorAll) list.querySelectorAll(".au-do-child[data-do-id]").forEach(function (li) {

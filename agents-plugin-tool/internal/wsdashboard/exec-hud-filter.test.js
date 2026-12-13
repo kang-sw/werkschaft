@@ -7,6 +7,10 @@ const vm = require('node:vm');
 const assets = path.join(__dirname, 'assets');
 const hudSrc = fs.readFileSync(path.join(assets, 'dashboard-exec-hud.js'), 'utf8');
 const peekSrc = fs.readFileSync(path.join(assets, 'dashboard-exec-hud-peek.js'), 'utf8');
+// The adapters read the job list through the owner model (WsExecHudModel, the
+// generated classic bundle of frontend/src/exec-hud-model.ts): the harness
+// loads the real one.
+const modelSrc = fs.readFileSync(path.join(assets, 'generated', 'exec-hud-model-classic.mjs'), 'utf8');
 
 function extractBlock(src, startRe, endRe) {
   const start = src.search(startRe);
@@ -17,7 +21,7 @@ function extractBlock(src, startRe, endRe) {
   return rest.slice(0, end);
 }
 
-const helpersBlock = extractBlock(hudSrc, /  function xhSt\(j\)/, /\n  function xhOwnerLabel\(/);
+const helpersBlock = extractBlock(hudSrc, /  function xhStopFlag\(j\)/, /\n  function xhOwnerLabel\(/);
 const scheduleBlock = extractBlock(hudSrc, /  function xhSchedule\(vis, now\)/, /\n  \/\/ layout decides/);
 const layoutNowBlock = extractBlock(hudSrc, /  function xhLayoutNow\(\)/, /\n  \/\/ The group is a toolbar/);
 const peekJobsBlock = extractBlock(peekSrc, /  function xhPeekJobs\(\)/, /\n  function xhOpenPeek\(/);
@@ -90,8 +94,35 @@ function createHarness(initial = {}) {
     clearTimeout(id) { timers.timeouts.delete(id); }
   };
   vm.createContext(ctx);
+  vm.runInContext(modelSrc, ctx);
+  ctx.XHM = ctx.window.WsExecHudModel;
+  ctx.xoModel = seedModel(ctx.XHM, initial);
+  ctx.xhStrip = null;
+  ctx.xhNow = 0;
+  ctx.xhFoldN = 0;
+  ctx.XH_MAX_CHIPS = 12;
   vm.runInContext(helpersBlock + '\n' + scheduleBlock + '\n' + layoutNowBlock + '\n' + peekJobsBlock, ctx);
   return { ctx, timers };
+}
+
+// seedModel builds the owner model the fixtures describe: their jobs as one
+// reset list, their stops in flight (a stop is marked on a running job, so a
+// stopping ID without a job gets a running row), and their dismissals.
+function seedModel(XHM, initial) {
+  const jobs = (initial.jobs || []).slice();
+  const stopping = initial.stopping || {};
+  for (const id of Object.keys(stopping)) {
+    if (!jobs.some(j => j.id === id)) jobs.push({ id, state: 'running', origin: 'agent', started_at: 0 });
+  }
+  const m = XHM.createModel({ scope: 'owner', now: () => 200000, dismissed: Object.keys(initial.dismissed || {}) });
+  const tok = m.issueList();
+  const u = m.applyList(tok, 200, {
+    cursor: 'c1', reset: true, upserts: jobs, removed: [], can_control: true,
+    self_running: 0, descendant_running: 0, total_running: 0, total_finished: 0
+  });
+  assert.equal(u.accepted, true, 'seed list accepted');
+  for (const id of Object.keys(stopping)) if (stopping[id]) m.setStopping(id, true);
+  return m;
 }
 
 test('xhSkipSyncAgent filters only ended non-attention synchronous agent jobs', () => {

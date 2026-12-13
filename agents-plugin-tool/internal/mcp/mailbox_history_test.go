@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // historyOut is mailbox.history's JSON entry shape as a caller parses it;
@@ -417,23 +418,24 @@ func TestMailboxSendAndRecvWriteMailLines(t *testing.T) {
 	}
 }
 
-// TestMailLineFlushesTheLeadsToolRowFirst pins that a mail line is a
-// conversation entry too: the lead's tool batches finished since its last
-// one land in the ring as a tools entry just before it, and the snapshot's
-// open gap empties.
-func TestMailLineFlushesTheLeadsToolRowFirst(t *testing.T) {
+// TestMailLineFollowsImmediateLeadCompletion pins that a completion lands
+// during intake, before later mail, and no completed call remains in-flight.
+func TestMailLineFollowsImmediateLeadCompletion(t *testing.T) {
 	f := newLiveFixture(t, true)
 	fastLive(t, 20*time.Millisecond)
 	intake(t, f.server, f.keyA, map[string]any{"kind": "agent", "batches": []any{map[string]any{"epoch": "e", "seq": 1, "toolNames": []any{"Bash"}, "callCount": 3, "failed": 0, "startedAt": 1100, "endedAt": 1200}}})
+	if ring := readLiveRing(t, f.sessionDir(f.replyA)); len(ring) != 1 || ring[0].Kind != wslive.RingTools || ring[0].Tools.Calls != 3 {
+		t.Fatalf("completion did not persist during intake: %+v", ring)
+	}
 	mustSend(t, f.server, 3, f.keyA, wsmailbox.ReplyIDPrefix+f.replyB, "Status update")
 
 	ring := readLiveRing(t, f.sessionDir(f.replyA))
 	if len(ring) != 2 || ring[0].Kind != wslive.RingTools || ring[0].Tools.Calls != 3 || ring[1].Kind != wslive.RingMail {
 		t.Fatalf("ring = %+v", ring)
 	}
-	waitFor(t, "the emptied gap in the snapshot", func() bool {
+	wstestutil.Wait(t, "snapshot with completed calls and no calls in flight", func() (bool, string) {
 		snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(f.sessionDir(f.replyA)))
-		return err == nil && snap.Lead.ToolGap == nil
+		return err == nil && snap.Lead.Done == 3 && snap.Lead.ToolGap == nil, fmt.Sprintf("lead=%+v, error=%v", snap.Lead, err)
 	})
 
 	// With nothing finished since, the next mail line stands alone.

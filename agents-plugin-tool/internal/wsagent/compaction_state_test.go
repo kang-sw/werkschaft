@@ -28,7 +28,7 @@ func compactRingTriggers(h *leadHarness, id string) []string {
 // latest origin.
 func TestCompactionStateAndOriginAttribution(t *testing.T) {
 	t.Parallel()
-	h := compactionHarness(t)
+	h := nativeCompactionHarness(t)
 	id, holder := h.runLead("one")
 	key := h.record(id).WSKey
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
@@ -118,7 +118,7 @@ func countCompactInputs(inputs []string) int {
 // A failed compaction ends the compacting state without counting.
 func TestCompactionStateFailedIsNotCounted(t *testing.T) {
 	t.Parallel()
-	h := compactionHarness(t)
+	h := nativeCompactionHarness(t)
 	id, holder := h.runLead("one")
 	key := h.record(id).WSKey
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
@@ -225,7 +225,7 @@ func TestCompactionStateClearsWhenTheProcessEnds(t *testing.T) {
 	for _, how := range []string{"exit", "stop"} {
 		for _, shape := range []string{"queued", "dispatched"} {
 			t.Run(shape+"-then-"+how, func(t *testing.T) {
-				h := compactionHarness(t)
+				h := nativeCompactionHarness(t)
 				id, holder := h.runLead("one")
 				key := h.record(id).WSKey
 				h.holders.out(holder, turnLines("sess-1", "u1", "first")...)

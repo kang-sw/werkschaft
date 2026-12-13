@@ -78,9 +78,10 @@ type HUDNode struct {
 	// latest's origin (wslive.CompactOriginAuto, Manual or Native, absent
 	// while unknown), for the hover card's compaction line. They come from the
 	// row its runner publishes, with no read on the render path.
-	Compacting    bool   `json:"compacting,omitempty"`
-	Compactions   int    `json:"compactions,omitempty"`
-	CompactOrigin string `json:"compactOrigin,omitempty"`
+	Compacting         bool   `json:"compacting,omitempty"`
+	Compactions        int    `json:"compactions,omitempty"`
+	CompactionWarnings int    `json:"compactionWarnings,omitempty"`
+	CompactOrigin      string `json:"compactOrigin,omitempty"`
 	// OwnRow marks nodes rendered in #r-tree's .agent list so hudJSON can omit
 	// their Task, Done, Failed, and OutputTps from .ag-source (keeping tree-rows
 	// shell invariant on caption, tool-count, and rate edits).
@@ -298,6 +299,7 @@ func projectHUDNodes(set HarnessTraitSet, nodes []*hudRawNode, depth int, parent
 		node.HoldingShell = a.HoldingShell && state == "holding"
 		node.setContext(a, n.usage)
 		node.Compacting, node.Compactions, node.CompactOrigin = a.Compacting, max(a.Compactions, 0), a.CompactOrigin
+		node.CompactionWarnings = max(a.CompactionWarnings, 0)
 		if n.native {
 			node.Native, node.StartedAt = true, max(a.StartedAt, 0)
 			if hudEndUnknown(a, true) {
@@ -416,6 +418,8 @@ func hudNodeState(a wslive.Agent) string {
 		return "permission"
 	case a.Status == wslive.StatusFailed:
 		return "failed"
+	case a.Compacting:
+		return "compacting"
 	case a.Status == wslive.StatusRunning:
 		if a.Phase == wslive.PhaseTool || a.Phase == wslive.PhaseReplying {
 			return "tool"

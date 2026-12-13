@@ -164,6 +164,7 @@ func testRailRowMetaBrowser(t *testing.T, focusOnly bool) {
 			t.Fatal(err)
 		}
 	}
+	rf.bridge.NotifyDirectoryChanged()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/rail-row-meta.browser.cjs", f.base, shots)

@@ -3,6 +3,7 @@
   var HUD_STATE_KEYS = {
     thinking: "js.hud.state.thinking",
     tool: "js.hud.state.tool",
+    compacting: "js.hud.compacting",
     holding: "js.hud.state.holding",
     idle: "js.hud.state.idle",
     permission: "js.hud.state.permission",
@@ -733,6 +734,9 @@
     hudRegistry = {}; hudEdges = []; hudHoveredId = ""; hudFoldedHovered = false;
     hudFoldedBtn = null; hudFoldedCount = 0; hudLead = ""; hudDrawn = ""; hudRedraw = true;
     if (hudXk) hudXk.reset();
+    // The bg monitor feeds the badges only on a changed list: the next one,
+    // changed or not, feeds them again (dashboard-bg-exec-monitor.js).
+    if (typeof bgXkFed !== "undefined") bgXkFed = false;
     hudXkRoots = 0; hudXkOwners = new Map();
   }
   window.wsHud = { project: hudProject, drawConnectors: hudScheduleConnectors, hideTooltip: hudHideTooltip, reset: hudReset };

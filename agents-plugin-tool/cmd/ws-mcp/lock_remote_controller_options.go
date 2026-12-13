@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -62,7 +63,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		return wslockremote.Profile{}, s, err
 	}
 	opts.Remote.FetchDest = wslockremote.NormalizeFetchDest(opts.Remote.FetchDest)
-	raw, ok := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
+	raw, ok := wsconfig.GlobalOverride(opts.lockRuntime().configOptions(), wslockremote.ProfilesConfigKey)
 	if !ok {
 		return wslockremote.Profile{}, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
 	}
@@ -86,10 +87,10 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 			return p, s, err
 		}
 	}
-	if err = lockTimeout(opts.Timeout); err != nil {
+	if err = lockRemoteTimeout(opts.Timeout, opts.Remote.Probe); err != nil {
 		return p, s, err
 	}
-	timeoutSec := int((opts.Timeout + time.Second - 1) / time.Second)
+	timeoutSec := lockTimeoutSeconds(opts.Timeout)
 	if opts.Remote.Probe {
 		if err = wslockremote.ValidateProbeTimeoutSec(int64(timeoutSec)); err != nil {
 			return p, s, err
@@ -106,11 +107,11 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		if worktree == "" {
 			worktree = "."
 		}
-		abs, e := filepath.Abs(worktree)
+		abs, e := opts.lockRuntime().abs(worktree)
 		if e != nil {
 			return p, s, e
 		}
-		opts.Remote.Project = defaultLockRemoteProject(abs)
+		opts.Remote.Project = defaultLockRemoteProject(abs, opts.lockRuntime())
 	}
 	project := wslockremote.SafeSegment(opts.Remote.Project)
 	if project == "" {
@@ -122,7 +123,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if opts.Remote.Worktree == "" {
 		opts.Remote.Worktree = "."
 	}
-	opts.Remote.Worktree, err = filepath.Abs(opts.Remote.Worktree)
+	opts.Remote.Worktree, err = opts.lockRuntime().abs(opts.Remote.Worktree)
 	if err != nil {
 		return p, s, err
 	}
@@ -226,7 +227,12 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 				break
 			}
 		}
-		excludes, err = wsconfig.LockSyncExcludes(wsconfig.Options{RepoRoot: root, ProjectRoot: root}, p.SyncExcludes)
+		excludes, err = wsconfig.LockSyncExcludes(func() wsconfig.Options {
+			o := opts.lockRuntime().configOptions()
+			o.RepoRoot = root
+			o.ProjectRoot = root
+			return o
+		}(), p.SyncExcludes)
 		if err != nil {
 			return p, s, err
 		}
@@ -253,7 +259,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if !opts.Remote.Probe {
 		environ := opts.Env
 		if environ == nil {
-			environ = os.Environ()
+			environ = opts.lockRuntime().Env
 		}
 		raw := ""
 		for _, v := range environ {
@@ -293,6 +299,12 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 
 	s.PruneGocacheMaxBytes = p.EffectivePruneGocacheMaxBytes()
 	s.PruneGocacheProtectHours = p.EffectivePruneGocacheProtectHours()
+	// Storage limits travel on every mode: warn_free_bytes is checked at worker
+	// entry for run/hold/probe, and the prune fields ride the detached sweep.
+	s.PruneMinFreeBytes = p.PruneMinFreeBytes
+	s.WarnFreeBytes = p.WarnFreeBytes
+	s.PruneCacheSubpaths = append([]string(nil), p.PruneCacheSubpaths...)
+	s.PruneCacheMaxBytes = p.PruneCacheMaxBytes
 	s.SyncMode = opts.Remote.SyncMode
 	if opts.Remote.Probe {
 		s.Mode = wslockremote.ModeProbe
@@ -325,8 +337,9 @@ func validateLockRemoteStartFrame(s wslockremote.Control) error {
 // ws/exec.locked does: the git common-root basename, so linked worktrees of a
 // repository share its remote cache. A folder Git does not recognize as a
 // repository falls back to the worktree's own basename.
-func defaultLockRemoteProject(absWorktree string) string {
-	if _, project, _, err := wsstate.NewManager(wsstate.Options{}).Resolve(absWorktree); err == nil && project.RepoBasename != "" {
+func defaultLockRemoteProject(absWorktree string, rts ...*lockRuntime) string {
+	rt := selectLockRuntime(rts...)
+	if _, project, _, err := wsstate.NewManager(wsstate.Options{Env: rt.Env, CacheHome: rt.cacheHome()}).Resolve(absWorktree); err == nil && project.RepoBasename != "" {
 		return project.RepoBasename
 	}
 	return filepath.Base(absWorktree)
@@ -380,6 +393,26 @@ func parseLockRemoteEnv(envJSON string, base map[string]string) (map[string]stri
 func validateLockRemoteEnvEntry(key, value string) error {
 	if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
 		return errors.New("invalid environment override")
+	}
+	return nil
+}
+
+// lockTimeoutSeconds rounds up without overflowing duration arithmetic.
+// At the duration limit use the largest representable whole second so the
+// wire value can safely convert back to a duration.
+func lockTimeoutSeconds(d time.Duration) int {
+	sec := d / time.Second
+	if d%time.Second != 0 && int64(sec) < math.MaxInt64/int64(time.Second) {
+		sec++
+	}
+	return int(sec)
+}
+func lockRemoteTimeout(d time.Duration, probe bool) error {
+	if !probe {
+		return lockTimeout(d)
+	}
+	if d < 0 {
+		return errors.New("probe timeout must be non-negative")
 	}
 	return nil
 }

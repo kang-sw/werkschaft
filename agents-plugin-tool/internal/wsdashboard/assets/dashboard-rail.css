@@ -9,8 +9,9 @@
    is one shared render; the page script marks the viewed row (.cur), pins
    starred rows, and collapses workspaces (.col). A store page (tk-paged)
    mounts inside .dbody and takes the hidden grid's column, one window tall. */
-:root { --scrim: rgb(0 0 0 / .28); --star: #c98a00; }
-:root:not([data-theme="light"]) { --scrim: rgb(0 0 0 / .5); --star: #f2b632; }
+:root { --scrim: rgb(0 0 0 / .28); --sq-gold: #d99b16; }
+:root:not([data-theme="light"]) { --scrim: rgb(0 0 0 / .5); --sq-gold: #f0b940; }
+:root[data-theme="dark"] { --sq-gold: #f0b940; }
 .dbody { display: contents; }
 .rail { position: relative; background: var(--wb-bg); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .rail > .r-rail { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
@@ -290,9 +291,7 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 /* status: the harness badge (.hb, dashboard.css) stays still while the lead
    works and the spinner ring (.hbr) turns around it; it wobbles and hops while
    it waits on an approval (a static ring stays) and wears a static ring when
-   it has failed. The wrap (.hiw) fits the badge. Open policy items are a 7px
-   dot at top-left; favorites are a 10px star at bottom-left, ringed in the
-   row's ground so the badge parts from badge and ring. */
+   it has failed. The wrap (.hiw) fits the badge. */
 .rail .hb { cursor: default; }
 /* a stopped (sleeping) session, one with no harness process: the title muted
    and the harness badge dimmed, and no second line */
@@ -308,8 +307,16 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rs { --rs-ground: var(--wb-card); }
 .rail .rs:hover { --rs-ground: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); }
 .rail .rs.cur { --rs-ground: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
-.rail .hstar { position: absolute; z-index: 2; left: -4px; bottom: -4px; width: 10px; height: 10px; color: var(--star); cursor: default; }
-.rail .hstar .i { width: 10px; height: 10px; fill: currentColor; stroke: var(--rs-ground); stroke-width: 4.5; stroke-linejoin: round; paint-order: stroke; }
+/* Zero-layout-shift top-left 5-point gold star overlay on the Squad Leader's harness badge. */
+.rail .sq-ov,
+.lmenu-pop .sq-ov { position: absolute; top: -4.5px; left: -4.5px; z-index: 4; width: 11px; height: 11px; display: inline-flex; align-items: center; justify-content: center; color: var(--sq-gold); filter: drop-shadow(0 1px 1.2px rgb(0 0 0 / .45)); pointer-events: auto; cursor: default; }
+.rail .sq-ov svg,
+.lmenu-pop .sq-ov svg { width: 11px; height: 11px; display: block; overflow: visible; }
+.rail .sq-ov .halo,
+.lmenu-pop .sq-ov .halo { fill: var(--rs-ground); stroke: var(--rs-ground); stroke-width: 2.8; stroke-linejoin: round; }
+.rail .sq-ov .glyph,
+.lmenu-pop .sq-ov .glyph { fill: currentColor; }
+.rail .rs.stopped .sq-ov { opacity: .72; }
 /* Static unread wash and ring preserve attention without idle animation. */
 .rail .rs.attn::before {
   content: ""; position: absolute; inset: 0; border-radius: 6px; pointer-events: none;

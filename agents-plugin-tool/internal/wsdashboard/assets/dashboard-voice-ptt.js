@@ -661,7 +661,7 @@
     if (b && (b.id === "native" || b.kind === "native")) return "desktop";
     try {
       if (w && ((w.WsVoiceNative && typeof w.WsVoiceNative.isDesktop === "function" && w.WsVoiceNative.isDesktop()) ||
-          (w.WsDesktopCaps && typeof w.WsDesktopCaps.present === "function" && w.WsDesktopCaps.present()) ||
+          (w.werkschaftSecondary !== true && w.WsDesktopCaps && typeof w.WsDesktopCaps.present === "function" && w.WsDesktopCaps.present()) ||
           w.werkschaftDesktop || (w.chrome && w.chrome.webview) || /Werkschaft\//i.test((w.navigator && w.navigator.userAgent) || ""))) return "desktop";
     } catch (e) {}
     return "browser";

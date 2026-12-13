@@ -124,6 +124,7 @@ func TestCompactionDeliveryNativeAndRestart(t *testing.T) {
 		for _, persists := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/persists=%t", cause, persists), func(t *testing.T) {
 				h := newLeadHarness(t)
+				setNativeLeadCompaction(t, h)
 				reg := h.opts.Backends[BackendClaude]
 				reg.Catalog = ClaudeCatalog()
 				reg.Catalog.Compaction.PromptPersists = persists
@@ -197,14 +198,17 @@ func TestCompactionDeliveryFailedSendRetry(t *testing.T) {
 		c.compactResume = true
 		before := c.summaryTurnEpoch
 		c.compactIdle()
+		if len(c.rec.Mail) != 1 {
+			t.Error("failed send consumed held mail")
+		}
 		if c.summaryTurnEpoch != before || c.deliveredCompactionBytes != 0 || c.compactNote == "" {
 			t.Errorf("failed send emitted a turn or consumed note: epoch %d -> %d; delivered %d", before, c.summaryTurnEpoch, c.deliveredCompactionBytes)
 		}
 		c.compactResume = true
 		c.compactIdle()
-		// This test observes the held-mail copy in the continuation; ordinary
-		// mail delivery is covered separately and would open another turn.
-		c.update(func(r *Record) { r.Mail = nil })
+		if len(c.rec.Mail) != 0 {
+			t.Errorf("accepted continuation retained mail: %q", c.rec.Mail)
+		}
 		if attempts != 2 {
 			t.Errorf("retry rendered %d times, want 2", attempts)
 		}
@@ -267,7 +271,12 @@ func TestCompactionDeliveryDurableContinuationStartsOnce(t *testing.T) {
 		t.Run(fmt.Sprintf("retry=%t", fail), func(t *testing.T) {
 			c, fp := compactionDeliveryDurableConv(t)
 			fp.failFirst.Store(fail)
+			mail := "held mail " + strings.Repeat("long message ", 500)
+			c.update(func(rec *Record) { rec.Mail = []string{mail, "last held mail"} })
 			c.compactDurableContinue()
+			if len(c.rec.Mail) != 0 {
+				t.Fatal("committed continuation retained mail")
+			}
 			if fail {
 				if c.summaryTurnEpoch != 0 {
 					t.Fatal("failed submission emitted TurnStart")
@@ -279,6 +288,9 @@ func TestCompactionDeliveryDurableContinuationStartsOnce(t *testing.T) {
 				c.resumeDurableTurn()
 			}
 			prompt := fp.nextSend(t).Text
+			if strings.Count(prompt, mail) != 1 || strings.Count(prompt, "last held mail") != 1 {
+				t.Fatal("durable continuation omitted, truncated, or duplicated held mail")
+			}
 			want := deliveredCarryover(t, prompt, "\n\nContinue the work that was pending.", "")
 			if c.summaryTurnEpoch != 1 {
 				t.Fatalf("continuation emitted %d TurnStarts", c.summaryTurnEpoch)

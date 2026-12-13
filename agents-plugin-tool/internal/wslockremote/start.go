@@ -86,7 +86,7 @@ func ValidateStart(s *Control) error {
 	default:
 		return fmt.Errorf("invalid priority %q: must be %q or %q", s.Priority, wslock.PriorityNormal, wslock.PriorityUser)
 	}
-	if err := wslock.ValidateTimeoutSec(int64(s.TimeoutSec)); err != nil {
+	if err := wslock.ValidateTimeoutSec(int64(s.TimeoutSec)); s.Mode != ModeProbe && err != nil {
 		return err
 	}
 	if s.PruneTTLHours < 0 || s.PruneTTLHours > 87600 || s.PruneMaxBytes < 0 {
@@ -95,6 +95,12 @@ func ValidateStart(s *Control) error {
 	// Negative PruneGocacheMaxBytes is the disable sentinel.
 	if s.PruneGocacheProtectHours < 0 || s.PruneGocacheProtectHours > 87600 {
 		return fmt.Errorf("invalid prune gocache limits")
+	}
+	if err := ValidatePruneStorageLimits(s.PruneMinFreeBytes, s.WarnFreeBytes, s.PruneCacheMaxBytes); err != nil {
+		return err
+	}
+	if s.PruneCacheSubpaths, err = ValidatePruneCacheSubpaths(s.PruneCacheSubpaths); err != nil {
+		return err
 	}
 	if s.KeepaliveSec < 0 || s.KeepaliveSec > 86400 {
 		return fmt.Errorf("invalid keepalive_sec")

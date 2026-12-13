@@ -324,7 +324,6 @@
   display: flex; align-items: flex-end; gap: 4px;
   width: 100%; padding: 6px 8px 0; border-radius: 12px 12px 0 0;
   background: var(--wsv-surface-recessed);
-  box-shadow: inset 0 -1px 0 var(--wsv-kv-sep);
 }
 .wsv-tab {
   position: relative; flex: 0 0 auto; border: 0; border-radius: 7px; padding: 5px 12px; background: transparent;
@@ -362,15 +361,26 @@
   background: var(--wb-primary);
 }
 .wsv-tab:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+/* Placed after attached active-tab box-shadow:none at equal specificity so keyboard focus stays visible on top/left/right without crossing the bottom seam. */
+.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 2px 0 0 var(--wb-primary),
+              inset 2px 0 0 0 var(--wb-primary),
+              inset -2px 0 0 0 var(--wb-primary);
+}
 .wsv-tab-panel {
   display: flex; flex-direction: column; gap: 10px; min-width: 0;
-  padding: 16px 18px 18px;
+  padding: 18px 18px 20px;
   border-radius: 0 0 12px 12px;
   background: var(--wsv-tab-surface);
 }
 .wsv-tab-panel[hidden] { display: none; }
 .wsv-tab-panel :is(.wsv-card.wsv-tone-default:not([data-ws-active="true"]):not(.pdg-b), .wsv-metric.wsv-tone-default:not(.pdg-b), .wsv-step:not(.pdg-b)) {
   background: var(--wsv-tab-card);
+}
+.wsv-tab-panel .wsv-step:not(.pdg-b) {
+  padding: 12px 14px;
+  border-radius: 10px;
 }
 @container wsv (max-width: 440px) {
   .wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs { padding: 5px 6px 0; gap: 2px; }
@@ -470,14 +480,29 @@
 .wsv-badge.wsv-tone-default { background: color-mix(in srgb, var(--wb-fg) 9%, transparent); color: var(--wb-fg); }
 .wsv-badge-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 
-.wsv-kv { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 12.5px; line-height: 1.45; min-width: 0; }
+.wsv-kv { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 12.5px; line-height: 1.45; min-width: 0; }
 .wsv-kv + .wsv-kv { border-top: 1px solid var(--wsv-kv-sep); }
-.wsv-kv-k { flex: 0 0 auto; color: var(--wb-muted-fg); font-weight: 500; white-space: nowrap; }
+.wsv-kv-k { flex: 0 1 auto; color: var(--wb-muted-fg); font-weight: 500; }
+.wsv-kv:not(.wsv-kv-block) .wsv-kv-k {
+  min-width: min(8rem, 100%); max-width: min(42%, 16rem);
+  white-space: normal; overflow-wrap: anywhere;
+}
 .wsv-kv-v { min-width: 0; text-align: right; color: var(--wb-fg); font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.wsv-kv:not(.wsv-kv-block) .wsv-kv-v { flex: 1 1 min(12rem, 58%); min-width: min(12rem, 58%); }
 .wsv-kv.wsv-kv-block { flex-direction: column; align-items: stretch; gap: 4px; }
+.wsv-kv.wsv-kv-block { flex-wrap: nowrap; }
+.wsv-kv.wsv-kv-block .wsv-kv-k { white-space: nowrap; }
 .wsv-kv.wsv-kv-block .wsv-kv-v { text-align: left; }
 .wsv-kv-v.wsv-mono { font-family: var(--wb-mono); font-size: 11.5px; font-weight: 550; }
 .wsv-kv-v.wsv-tone-blue, .wsv-kv-v.wsv-tone-amber, .wsv-kv-v.wsv-tone-green, .wsv-kv-v.wsv-tone-purple, .wsv-kv-v.wsv-tone-red { color: var(--wsv-accent); }
+
+@container wsv (max-width: 440px) {
+  .wsv-kv:not(.wsv-kv-block) .wsv-kv-k,
+  .wsv-kv:not(.wsv-kv-block) .wsv-kv-v {
+    flex-basis: 100%; min-width: 0; max-width: none;
+  }
+  .wsv-kv:not(.wsv-kv-block) .wsv-kv-v { text-align: left; }
+}
 
 .wsv-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;

@@ -112,7 +112,7 @@ func fixture(t *testing.T, exit func(wsholder.Descriptor, wsholder.Exit) error, 
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	manager, err := core.NewManager(core.EnsureOptions{CacheDir: dir})
+	manager, err := core.NewManager(core.EnsureOptions{CacheDir: dir, Executable: core.ExecutableIdentity{Path: os.Args[0], Hash: endpoint.BinaryHash}})
 	if err != nil {
 		t.Fatal(err)
 	}

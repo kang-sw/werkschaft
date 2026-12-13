@@ -33,12 +33,28 @@ func (c *conv) mailChanged() {
 		// are one step: a terminal login that takes the row waits for the
 		// lock, and what was claimed before it goes back to the mailbox
 		// (release).
+		drain := c.r.opts.Mail.Drain
+		releaseOrder := func() {}
+		if ordered, ok := c.r.opts.Mail.(interface {
+			DrainRingOrdered(string, string, func(string) string) ([]ClaimedMail, error)
+		}); ok {
+			// Ordering must precede the row flock. DrainRingOrdered joins
+			// this fence without recursively acquiring it during append.
+			releaseOrder = wslive.LockRingOrder(wslive.RingDir(c.live.dir))
+			if err := wslive.FlushRingRetry(wslive.RingDir(c.live.dir)); err != nil {
+				releaseOrder()
+				return
+			}
+			drain = ordered.DrainRingOrdered
+		}
 		unlock, ok := c.lockRow()
 		if !ok {
+			releaseOrder()
 			return
 		}
-		mail, err = c.r.opts.Mail.Drain(rec.Root, rec.WSKey, relation)
+		mail, err = drain(rec.Root, rec.WSKey, relation)
 		unlock()
+		releaseOrder()
 	} else {
 		// A child's row is never a terminal's: its claim touches no file.
 		mail, err = c.r.opts.Mail.Drain(rec.Root, rec.WSKey, relation)
@@ -760,7 +776,7 @@ func (c *conv) kickInput() {
 	}
 	if !durable && cmd != nil && cmd.Name == "compact" {
 		c.refreshCompaction()
-		if c.wsManagedLeadCompaction() {
+		if c.wsManagedCompaction() {
 			c.update(func(rec *Record) {
 				rec.Queued = rest
 				rec.Drained, rec.Voided = c.drained, c.voided
@@ -769,7 +785,11 @@ func (c *conv) kickInput() {
 				c.checkedOrphanClaims = true
 			}
 			if c.compactPending == nil && !c.compacting && !c.compactCommand && !c.compactStage1Active {
-				c.compactPending = &compactRequest{resume: false, internal: false, auto: false, stage1: true}
+				if c.wsManagedWorkerCompaction() {
+					c.compactPending = &compactRequest{resume: false, rotate: true, triggerPath: "manual"}
+				} else {
+					c.compactPending = &compactRequest{resume: false, internal: false, auto: false, stage1: true}
+				}
 				c.publishCompaction(false)
 			}
 			if !c.compactIdle() {
@@ -997,8 +1017,9 @@ func (c *conv) kickInput() {
 	}
 	if ordinary {
 		c.clearPendingNote()
-		c.compactNativeFallback = nil
 		c.compactTurnRotations = 0
+		c.compactNoShrink = 0
+		c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
 		c.passive.ack(c.passiveTook)
 		c.passiveTook = nil
 		if !c.compactNudge.standalone {

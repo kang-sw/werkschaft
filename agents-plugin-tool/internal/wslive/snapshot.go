@@ -384,9 +384,8 @@ type Lead struct {
 	// Reply is the lead's reply text still streaming; a finished reply moves
 	// to the ring.
 	Reply *Reply `json:"reply,omitempty"`
-	// ToolGap summarizes the lead's tool batches finished since its last
-	// conversation entry; the ring takes it as a tools entry just before the
-	// next one. Absent when none finished.
+	// ToolGap summarizes only the lead's in-flight calls; nil when none
+	// remain. The historical JSON name is kept for older dashboards.
 	ToolGap *ToolSummary `json:"toolGap,omitempty"`
 }
 
@@ -440,9 +439,10 @@ type Agent struct {
 	// Compactions counts the ones it completed in its runner's life, and
 	// CompactOrigin names the latest's origin (CompactOriginAuto, Manual or
 	// Native). Each is absent while zero or unknown.
-	Compacting    bool   `json:"compacting,omitempty"`
-	Compactions   int    `json:"compactions,omitempty"`
-	CompactOrigin string `json:"compactOrigin,omitempty"`
+	Compacting         bool   `json:"compacting,omitempty"`
+	Compactions        int    `json:"compactions,omitempty"`
+	CompactionWarnings int    `json:"compactionWarnings,omitempty"`
+	CompactOrigin      string `json:"compactOrigin,omitempty"`
 	// BackgroundTasks counts background commands the subagent's harness is
 	// still running after its turn ended; absent when zero.
 	BackgroundTasks int `json:"backgroundTasks,omitempty"`
@@ -491,10 +491,10 @@ type BatchView struct {
 	EndedAt    int64           `json:"endedAt,omitempty"`
 	Running    *RunningView    `json:"running,omitempty"`
 	Generating *GeneratingView `json:"generating,omitempty"`
-	// Calls and Usage are a finished batch's per-call names and its model
+	// Calls and Usage are a batch's per-call names and its model
 	// request's tokens, when the adapter sends them ("calls", "usage" on the
-	// wire). Only the lead's tool summary reads them, so the snapshot leaves
-	// them out.
+	// wire). State uses them for completion and live-tool projection; the
+	// snapshot's batch list leaves them out.
 	Calls []BatchCall `json:"-"`
 	Usage *TokenUsage `json:"-"`
 }
@@ -506,6 +506,10 @@ type BatchView struct {
 // (empty when the adapter sent none or an unusable one). No result content
 // is ever part of it.
 type BatchCall struct {
+	// ended preserves the raw completion signal even with inconsistent clocks;
+	// pos is the raw adapter index, before malformed calls are dropped.
+	ended       bool
+	pos         int
 	ParentID    string
 	Name        string
 	StartedAt   int64

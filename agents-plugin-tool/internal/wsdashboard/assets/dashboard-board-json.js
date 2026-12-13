@@ -225,6 +225,7 @@
         var result = boardJsonCtrl.patchTopic(section, name);
         boardJsonCount(result);
         mutations += result.mutations;
+        if (result.mutations) vpBindSec(section);
         if (result.status === "fallback") {
           boardJsonStats.slowReasons[section.querySelector(".wb-history") ? "history" : "projection"]++;
           unpatched[name] = true; fallback = true; return;

@@ -61,6 +61,9 @@ type conv struct {
 	// under it before it drops the held messages.
 	mu  sync.Mutex
 	rec Record
+	// Accepted selection while a Brain choice switch stages a provisional rec.
+	// Guarded by mu; internal launch/admission continues to use rec.
+	pendingCompanionChoice *companionChoiceReadback
 	// Process-local unsent inbox identity and drain transitions, guarded by mu.
 	queuedInboxIDs map[string]bool
 	drainingInbox  int
@@ -247,6 +250,7 @@ type conv struct {
 	// fields above are not readable there.
 	cmpActive bool
 	cmpCount  int
+	cmpWarn   int
 	cmpLast   string
 
 	// A nudge and any requested post-compaction continuation have no parent result.
@@ -292,12 +296,11 @@ type conv struct {
 	compactHardInterrupt, compactHardAbort                                                                        bool
 	compactHardForce                                                                                              bool
 	compactTurnRotations                                                                                          int
+	compactFloorCheck                                                                                             compactionFloorCheck
 	compactPostRotationCheck                                                                                      bool
 	compactPostRotationNoShrink                                                                                   int
-	compactNativeFallback                                                                                         *nativeCompactFallback
 	compactNativeFallbackPercent                                                                                  int
 	compactStage1Reinduced, compactNativeFallbackDeferred                                                         bool
-	compactRecoveryHold                                                                                           bool
 	compactContinueAtIdle, compactIdleInternal                                                                    bool
 	replayCompactEnded, replayCompactFailed                                                                       bool
 	compactStage1Active, compactStage1Resume, compactStage1Internal, compactStage1Auto, compactStage1UsageLimited bool

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdoc"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
@@ -172,7 +173,7 @@ func readInsightsGit(parent context.Context, root string, s insightsProjectState
 		return s, e
 	}
 	track := wsreview.ParseAgentsReviewPolicy(string(raw)).ReviewTrack
-	cmd := exec.CommandContext(ctx, wsgit.Executable(), "-C", root, "cat-file", "--batch")
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, wsgit.Executable(), "-C", root, "cat-file", "--batch"))
 	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
 	stdin, e := cmd.StdinPipe()
 	if e != nil {

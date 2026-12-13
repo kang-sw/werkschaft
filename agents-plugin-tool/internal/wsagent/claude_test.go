@@ -485,12 +485,13 @@ func TestClaudeMapperToolTurn(t *testing.T) {
 		t.Fatalf("want a session id and a clean turn end: id %q, end %+v", sessionID, turnEnd)
 	}
 	var kinds []string
-	var tools, turn *wslive.RingEntry
+	var tools []wslive.RingEntry
+	var turn *wslive.RingEntry
 	for i, e := range ring {
 		kinds = append(kinds, e.Kind)
 		switch e.Kind {
 		case wslive.RingTools:
-			tools = &ring[i]
+			tools = append(tools, e)
 		case wslive.RingTurn:
 			turn = &ring[i]
 		}
@@ -507,14 +508,17 @@ func TestClaudeMapperToolTurn(t *testing.T) {
 	if reply != "alpha" {
 		t.Fatalf("the final reply should be in the ring, got %q (kinds %v)", reply, kinds)
 	}
-	if tools == nil || turn == nil || turn.Done != 1 || turn.Failed != 1 {
+	if len(tools) != 2 || turn == nil || turn.Done != 1 || turn.Failed != 1 {
 		t.Fatalf("two Read calls, one failing, should count done 1 failed 1: tools %+v turn %+v", tools, turn)
 	}
 	// Each finished call keeps the argument preview the mapper took when it
 	// added the call, so the hosted tools row shows it as the mod's does.
 	var callArgs []string
-	for _, b := range tools.Tools.Batches {
-		for _, c := range b.CallArgs {
+	for _, entry := range tools {
+		if entry.Tools == nil || entry.Tools.Calls != 1 || len(entry.Tools.Batches) != 1 || len(entry.Tools.Batches[0].CallArgs) != 1 {
+			t.Fatalf("each completion must carry exactly one call: %+v", entry)
+		}
+		for _, c := range entry.Tools.Batches[0].CallArgs {
 			callArgs = append(callArgs, c.Name+" "+c.ArgsPreview)
 		}
 	}
@@ -958,6 +962,49 @@ func TestClaudeNotebookEditRemovalKeepsWebResearch(t *testing.T) {
 					t.Fatalf("--tools = %q must strip NotebookEdit", tools)
 				}
 			})
+		}
+	}
+}
+
+func TestClaudeWorkerDirectToolProjection(t *testing.T) {
+	for _, codeMode := range []bool{false, true} {
+		spec := StartSpec{WSMCP: &MCPCommand{}, Profile: Profile{WSTools: []string{"do", "doc", "compact", "mailbox.send", "git.status", "fs.read"}}, PermissionLevel: PermissionWorkdirWrite}
+		if codeMode {
+			spec.workerDirectTools = []string{"do", "doc", "compact", "fs.read"}
+		}
+		rules := claudeAllowedRules(spec)
+		for _, name := range spec.Profile.WSTools {
+			want := !codeMode || name == "do" || name == "doc" || name == "compact" || name == "fs.read"
+			if slices.Contains(rules, claudeMCPToolName(ReservedMCPServer, name)) != want {
+				t.Fatalf("mode=%v tool=%s rules=%v", codeMode, name, rules)
+			}
+		}
+	}
+}
+
+func TestClaudeCutoverAllowedToolsParity(t *testing.T) {
+	for _, permission := range []PermissionLevel{PermissionReadOnly, PermissionWorkdirWrite} {
+		direct := []string{"do", "doc", "compact", "fs.read", "fs.grep", "fs.list", "fs.glob"}
+		direct = append(direct, ExecWSTools...)
+		if permission == PermissionWorkdirWrite {
+			direct = append(direct, "fs.write", "fs.edit")
+		}
+		spec := StartSpec{WSMCP: &MCPCommand{}, Profile: Profile{WSTools: AgentWSTools}, PermissionLevel: permission, FSCutover: true, ExecCutover: true, workerDirectTools: direct}
+		rules := claudeAllowedRules(spec)
+		var got []string
+		for _, rule := range rules {
+			if strings.HasPrefix(rule, "mcp__ws__") {
+				got = append(got, rule)
+			}
+		}
+		var want []string
+		for _, name := range direct {
+			want = append(want, claudeMCPToolName(ReservedMCPServer, name))
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s allowed=%v projection=%v", permission, got, want)
 		}
 	}
 }

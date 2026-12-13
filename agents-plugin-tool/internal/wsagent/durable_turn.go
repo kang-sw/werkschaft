@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -131,7 +132,10 @@ func (c *conv) compactDurableContinue() bool {
 		c.durableTurnError("acknowledge queued input", err)
 		return c.retryDurableCutContinuation()
 	}
-	text := strings.TrimSpace(c.renderPendingNote(c.compactNote)) + "\n\nContinue the work that was pending."
+	text := strings.TrimSpace(c.compactionContinuationNote()) + "\n\nContinue the work that was pending."
+	if !c.rec.Lead {
+		text += "\n\n" + wscompact.WorkerConvergenceDirective(c.compactTurnRotations, compactTurnRotationCap)
+	}
 	if c.rec.Lead {
 		text = c.appendAmbient(text, c.rec.WhiteboardOnly)
 	}
@@ -145,7 +149,7 @@ func (c *conv) compactDurableContinue() bool {
 	}()
 	err := c.sendStandalonePrompt(true, func() error {
 		var err error
-		committed, err = c.admitDurableTurn(text, c.rec.Queued, c.rec.TurnMark, start.UnixMilli(), false, false, !c.compactCutResume, false)
+		committed, err = c.admitDurableTurn(text, c.rec.Queued, c.rec.TurnMark, start.UnixMilli(), len(c.rec.Mail) > 0, false, !c.compactCutResume, false)
 		return err
 	})
 	if checkout, ok := releasedInput(err); ok {

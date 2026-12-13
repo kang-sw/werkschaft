@@ -115,6 +115,20 @@ func (s *Server) handleGitFollowups(id json.RawMessage, args, meta map[string]an
 }
 
 func (s *Server) handleRationaleQuery(id json.RawMessage, args, meta map[string]any) response {
+	for _, name := range []string{"paths", "kinds"} {
+		value, present := args[name]
+		if err := typedArrayRejection(name, value, present); err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		if items, ok := value.([]any); ok {
+			for _, item := range items {
+				if _, ok := item.(string); !ok {
+					return toolTextResponse(id, "", fmt.Errorf("%s must be an array of strings; got %s element", name, jsonValueTypeName(item)))
+				}
+			}
+		}
+	}
+
 	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -180,7 +194,7 @@ func (s *Server) handleGitMergeBase(id json.RawMessage, args, meta map[string]an
 }
 
 func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
-	root, err := s.resolveToolRoot(args, meta)
+	root, caller, err := s.resolveToolRootEntry(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -244,6 +258,7 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 		p.Kind = wsprovenance.KindMerge
 		s.recordCommitProvenance(root, result.Commit, p)
 	}
+	s.calmInFlightReviewSweep(key, caller, &result)
 	result.Diagnostics = append(result.Diagnostics, s.releaseMergedImplLeases(ctx, root, result, err)...)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
@@ -354,7 +369,9 @@ func (s *Server) handleWorktreeRelease(ctx context.Context, id json.RawMessage, 
 		}
 	}
 	worktreeTrash.maybeSweep(s.gitRunner(), callerEntry.root, poolRV.Value)
-	caller := &worktreeReleaseCaller{LeadKey: key, WorkerKey: workerKey, IsTopLevelLead: topLevel, IsAncestor: s.sessions.isAncestor, Force: force, CheckChildren: s.checkWorktreeBoundChildren, CheckExecJobs: s.checkWorktreeLiveExecJobs, FenceExec: s.worktreeExecFence, CheckNotice: s.checkWorktreeReleaseNotice, Released: s.notifyWorktreeReleased}
+	caller := &worktreeReleaseCaller{LeadKey: key, WorkerKey: workerKey, IsTopLevelLead: topLevel, IsAncestor: s.sessions.isAncestor, Force: force, CheckChildren: func(ctx context.Context, target string) error {
+		return s.closeOwnedIdleWorktreeChildren(ctx, target, key)
+	}, CheckExecJobs: s.checkWorktreeLiveExecJobs, FenceExec: s.worktreeExecFence, CheckNotice: s.checkWorktreeReleaseNotice, Released: s.notifyWorktreeReleased}
 	defer wsstate.NewManager(s.stateOptions()).InvalidateParallelWorktreeMode(path)
 	result, err := releaseWorktreeAs(ctx, s.gitRunner(), s.environ(), path, poolRV.Value, lookup, caller)
 	if err != nil {

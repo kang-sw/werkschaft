@@ -388,6 +388,108 @@ func TestDoStrictDynamicArguments(t *testing.T) {
 	}
 }
 
+func TestDoMissingOuterSessionKeyGuidance(t *testing.T) {
+	s, key := doTestServer(t)
+	cases := []struct {
+		name, outerKey, code, want string
+		wantGuidance               bool
+	}{
+		{
+			name:         "absent outer key/static nested schema refusal",
+			code:         `ws.git.status();`,
+			want:         "git.status: invalid arguments; the tool did not run.",
+			wantGuidance: true,
+		},
+		{
+			name:         "absent outer key/dynamic nested schema refusal",
+			code:         `const args={}; ws.git.status(args);`,
+			want:         "git.status: invalid arguments; the tool did not run.",
+			wantGuidance: true,
+		},
+		{
+			name:     "outer key is injected",
+			outerKey: key,
+			code:     `return ws.git.status();`,
+		},
+		{
+			name: "explicit nested key",
+			code: fmt.Sprintf(`return ws.git.status({session_key:%q});`, key),
+		},
+		{
+			name: "unrelated error",
+			code: `ws.doc({tool:42});`,
+			want: "doc: invalid arguments; the tool did not run.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := runDo(t, s, tc.outerKey, tc.code)
+			text := doResponseText(resp)
+			if tc.want == "" {
+				if responseIsError(resp) {
+					t.Fatal(text)
+				}
+			} else if !responseIsError(resp) || !strings.Contains(text, tc.want) {
+				t.Fatalf("want %q: %s", tc.want, text)
+			}
+			gotGuidance := strings.Contains(text, "Pass caller session_key on the outer ws/do call.")
+			if gotGuidance != tc.wantGuidance {
+				t.Fatalf("guidance=%t, want %t: %s", gotGuidance, tc.wantGuidance, text)
+			}
+		})
+	}
+}
+
+func TestDoOuterSessionKeyGuidanceBoundaries(t *testing.T) {
+	const guidance = "Pass caller session_key on the outer ws/do call."
+	cases := []struct {
+		name, text string
+		want       string
+	}{
+		{
+			name: "successful text containing phrase",
+			text: "successful text: missing required: session_key",
+			want: "successful text: missing required: session_key",
+		},
+		{
+			name: "successful JSON containing phrase",
+			text: `{"message":"missing required: session_key"}`,
+			want: `{"message":"missing required: session_key"}`,
+		},
+		{
+			name: "arbitrary error containing phrase",
+			text: "git.status: permission denied\nmissing required: session_key",
+			want: "git.status: permission denied\nmissing required: session_key",
+		},
+		{
+			name: "field prefix does not match",
+			text: "git.status: invalid arguments; the tool did not run.\nmissing required: session_key_extra",
+			want: "git.status: invalid arguments; the tool did not run.\nmissing required: session_key_extra",
+		},
+		{
+			name: "multiple missing keys with session first",
+			text: "git.status: invalid arguments; the tool did not run.\nmissing required: session_key, title",
+			want: "git.status: invalid arguments; the tool did not run.\nmissing required: session_key, title\n" + guidance,
+		},
+		{
+			name: "multiple missing keys with session last",
+			text: "git.status: invalid arguments; the tool did not run.\nmissing required: title, session_key",
+			want: "git.status: invalid arguments; the tool did not run.\nmissing required: title, session_key\n" + guidance,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := doOuterSessionKeyGuidance(tc.text, ""); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+	refusal := "git.status: invalid arguments; the tool did not run.\nmissing required: title, session_key"
+	if got := doOuterSessionKeyGuidance(refusal, "outer"); got != refusal {
+		t.Fatalf("outer key changed refusal: %q", got)
+	}
+}
+
 func TestDoStrictSchemaTypesAndExceptions(t *testing.T) {
 	s, key := doTestServer(t)
 	_ = s
@@ -589,11 +691,14 @@ func TestDoObservabilityInMemory(t *testing.T) {
 	var snapshots, rings atomic.Int32
 	old := setLiveSeams(func(seams *liveSeams) {
 		seams.writeSnapshot = func(string, []byte) error { snapshots.Add(1); return nil }
-		seams.appendRing = func(string, []wslive.RingEntry) error { rings.Add(1); return nil }
+		seams.appendRing = func(_ string, entries []wslive.RingEntry) (int, error) { rings.Add(1); return len(entries), nil }
 	})
 	t.Cleanup(func() { setLiveSeams(func(s *liveSeams) { *s = old }) })
 	slot := &fakeHostedSlot{}
-	ls := &liveSession{state: wslive.NewState(key), slot: slot}
+	// This fixture exercises synchronous memory publication only.
+	ls := &liveSession{state: wslive.NewState(key), slot: slot, quiescing: true}
+	ls.admitted, ls.admittedAt = true, time.Now()
+	ls.publishAdmissionLocked()
 	s.live.sessions = map[string]*liveSession{key: ls}
 	s.live.publishSessionsLocked()
 	t.Cleanup(func() { s.live.drop(key, ls) })
@@ -617,7 +722,7 @@ func TestDoObservabilityInMemory(t *testing.T) {
 	ls.mu.Lock()
 	snap := ls.state.Snapshot(time.Now().UnixMilli())
 	ls.mu.Unlock()
-	if snap.Lead.ToolGap == nil || snap.Lead.ToolGap.Calls != 1 || len(slot.published()) != 1 || snapshots.Load() != 0 || rings.Load() != 0 {
+	if snap.Lead.ToolGap != nil || snap.Lead.Done != 1 || len(slot.published()) != 1 || snapshots.Load() != 0 || rings.Load() != 1 {
 		t.Fatalf("gap=%+v publish=%d snapshots=%d rings=%d", snap.Lead.ToolGap, len(slot.published()), snapshots.Load(), rings.Load())
 	}
 	_ = runDo(t, s, key, `ws.nonexistent();`)
