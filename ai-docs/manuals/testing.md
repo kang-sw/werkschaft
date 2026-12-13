@@ -171,9 +171,10 @@ For the Windows vet lane, run:
 env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...
 ```
 
-The default shard lanes exclude `timing`; bare selectors use `heavy`, while
-lite uses untagged discovery and `-short` execution. The shard script controls
-the same tags for discovery and execution and rejects caller `-tags` overrides.
+The default shard lanes exclude `timing`; full selectors use `heavy,browser`,
+while lite uses `browser` discovery and `-short` execution (matching `lane_tag`
+below). The shard script controls the same tags for discovery and execution and
+rejects caller `-tags` overrides.
 Use direct Go commands for the opt-in elapsed-time measurement lane:
 
 ```bash
@@ -273,13 +274,44 @@ remains an accepted limitation.
 The opt-in `browser` build tag gates Playwright `*_browser_test.go` and
 Node-client tests in `internal/wsdashboard`. Default
 `go test ./internal/wsdashboard` spawns no Node or Chromium. From the module
-root, use `go test -tags browser ./internal/wsdashboard`, or
-`go test -tags heavy,browser ./internal/wsdashboard` to include heavy tests too.
-Target one test with `go test -tags browser ./internal/wsdashboard -run '^TestAuditRowsClient$'`.
-Existing prerequisite skip guards, including an unset `WS_PLAYWRIGHT_MODULE`,
-are unchanged.
+root, use `go test -tags browser ./internal/wsdashboard -run '^TestAuditRowsClient$'`
+to target a specific browser test, or add `heavy,browser` when a targeted test
+also requires `heavy`. Existing prerequisite skip guards, including an unset
+`WS_PLAYWRIGHT_MODULE`, are unchanged.
 
 New Node-spawning tests must require `browser`.
 `TestBrowserTagGuard` in `internal/wsdashboard/browser_tag_guard_test.go`
-enforces this for default-buildable files. CI includes browser tests in both
-full and lite selectors to preserve their previous coverage.
+enforces this for default-buildable files. CI and review-sweep shard lanes
+include `browser` tests in both full and lite selectors (`scripts/ci-test-shard.sh`)
+to preserve module-wide coverage.
+
+### Routine per-ticket frontend verification (fast-verification first)
+
+Per owner decision `(3807)=a` (2026-12-13), routine frontend changes targeting
+`develop` (where UI rollback/refresh is cheap and the owner dogfoods live and
+supplies traces for visual or UX anomalies) prioritize fast quantitative
+verification (~2–5 min):
+
+1. Frontend build (`node frontend/build.mjs --install`) and TypeScript + unit
+   suite (`npm run --prefix frontend verify`).
+2. Generated package asset parity (`python3 scripts/generate-package-assets.py`).
+3. Static source contract gate (`go test ./internal/frontendcontract/...`).
+4. Fast untagged Go tests (`go test` without `-tags browser`) and/or targeted
+   fast unit/VM tests for the changed module.
+5. Live-source visual peek/look gate ([live-ui-workflow.md](live-ui-workflow.md))
+   for visual or interactive changes.
+
+- **No routine unfiltered browser sweeps:** Do NOT run unfiltered
+  `go test -tags browser ./internal/wsdashboard` or `./internal/wswhiteboard`
+  sweeps per ticket (45–60 min runtime, pre-existing environment-broken baseline
+  tests, heavy `w5090` contention).
+- **Targeted `-tags browser -run <specific>` is opt-in only:** Run targeted
+  browser tests only when a ticket explicitly verifies a quantitative
+  runtime/protocol/budget contract or reproduces a specific browser bug. Never
+  spend retry loops babysitting unrelated flaky browser tests; record unrun
+  broad browser suites transparently under `omitted:` and never claim an unrun
+  gate passed.
+- **CI / review-sweep boundary preserved:** Routine per-ticket `develop`
+  verification is distinct from CI and review-sweep shard lanes. Do NOT modify
+  `scripts/ci-test-shard.sh` or `ci_contract_test.go` contracts unless changing
+  both in lockstep for an explicit shard-contract task.
