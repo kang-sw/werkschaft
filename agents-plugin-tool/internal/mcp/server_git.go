@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -294,17 +295,74 @@ func reviewRefSuffix(ref string) string {
 	return " -> " + ref
 }
 
+// reviewClaimJSON is one open claimed slice in review.marker's JSON output.
+type reviewClaimJSON struct {
+	Base string `json:"base"`
+	Head string `json:"head"`
+	Ref  string `json:"ref,omitempty"`
+}
+
 // reviewMarkerJSON is review.marker's format=json structured output: the
 // bare-SHA/structured frontier head a caller (the lead-ship gate, in
 // particular) consumes without string-scraping the text-mode response.
+// Base/Head/Verdict/Ref/Found describe the folded effective frontier; the
+// omitempty 2-cursor fields appear only when claims or fix witnesses exist, so
+// a claim-free ledger keeps the legacy shape byte-for-byte.
 type reviewMarkerJSON struct {
-	Base    string `json:"base"`
-	Head    string `json:"head"`
-	Verdict string `json:"verdict"`
-	Ref     string `json:"ref,omitempty"`
-	Found   bool   `json:"found"`
+	Base            string            `json:"base"`
+	Head            string            `json:"head"`
+	Verdict         string            `json:"verdict"`
+	Ref             string            `json:"ref,omitempty"`
+	Found           bool              `json:"found"`
+	ClaimedHead     string            `json:"claimed_head,omitempty"`
+	OpenClaims      []reviewClaimJSON `json:"open_claims,omitempty"`
+	PendingFixHeads []string          `json:"pending_fix_heads,omitempty"`
 }
 
-func reviewMarkerJSONValue(entry wsreview.Entry, found bool) reviewMarkerJSON {
-	return reviewMarkerJSON{Base: entry.Base, Head: entry.Head, Verdict: entry.Verdict, Ref: entry.Ref, Found: found}
+func reviewMarkerJSONValue(state wsreview.LedgerState) reviewMarkerJSON {
+	entry := state.EffectiveFrontier
+	v := reviewMarkerJSON{Base: entry.Base, Head: entry.Head, Verdict: entry.Verdict, Ref: entry.Ref, Found: state.Found, PendingFixHeads: state.PendingFixHeads}
+	if state.ClaimedHead != entry.Head {
+		v.ClaimedHead = state.ClaimedHead
+	}
+	for _, c := range state.OpenClaims {
+		v.OpenClaims = append(v.OpenClaims, reviewClaimJSON{Base: c.Base, Head: c.Head, Ref: c.Ref})
+	}
+	return v
+}
+
+// reviewMarkerClaimText renders review.marker's text-mode 2-cursor summary:
+// one line for open claims and one for pending fix witnesses, each only when
+// non-empty, so a claim-free ledger renders exactly as before.
+func reviewMarkerClaimText(state wsreview.LedgerState) string {
+	var b strings.Builder
+	if len(state.OpenClaims) > 0 {
+		ranges := make([]string, 0, len(state.OpenClaims))
+		for _, c := range state.OpenClaims {
+			ranges = append(ranges, c.Base+".."+c.Head)
+		}
+		fmt.Fprintf(&b, "open claims: %s (claimed sweeps not yet closed by a clearing or block stamp)\n", strings.Join(ranges, ", "))
+	}
+	if len(state.PendingFixHeads) > 0 {
+		fmt.Fprintf(&b, "pending fix witnesses: %s (the frontier head is not a standalone release cut until these fix merges are reached)\n", strings.Join(state.PendingFixHeads, ", "))
+	}
+	return b.String()
+}
+
+// readReviewLedgerState reads the working-tree ledger at root and folds it at
+// tip. A missing ledger is the zero state. readErr reports an unreadable
+// ledger (zero state); foldErr reports a failed Git inspection, in which case
+// state is the conservative in-order prefix view before the first claimed or
+// fix-witness entry (status/evidence callers may fail open; review.marker fails
+// closed).
+func readReviewLedgerState(ctx context.Context, runner wsgit.Runner, root, tip string) (state wsreview.LedgerState, foldErr, readErr error) {
+	raw, err := os.ReadFile(wsreview.LedgerPath(root))
+	if os.IsNotExist(err) {
+		return wsreview.LedgerState{}, nil, nil
+	}
+	if err != nil {
+		return wsreview.LedgerState{}, nil, fmt.Errorf("read review ledger %s: %w", wsreview.LedgerPath(root), err)
+	}
+	state, foldErr = wsreview.ResolveLedgerState(ctx, runner, root, string(raw), tip)
+	return state, foldErr, nil
 }
