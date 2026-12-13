@@ -82,7 +82,6 @@ func (m *acpMapper) opened(result json.RawMessage) []Event {
 			m.reply.Reset()
 			m.replyAt = 0
 			m.modelFailure = ""
-			m.lastContext = nil
 			clear(m.outstanding)
 			clear(m.steerText)
 			m.steerOrder = nil

@@ -260,8 +260,8 @@ func TestAgyOutputRateFromRecordedFixtures(t *testing.T) {
 		}
 		assertNear(t, "prompt 1 OutputTps", *ev.OutputTps, 70.0)
 		assertNear(t, "prompt 1 OutputRate.OutputTps", ev.OutputRate.OutputTps, 70.0)
-		if ev.Context == nil || ev.Context.Tokens == nil || *ev.Context.Tokens != 4771 {
-			t.Fatalf("KindStatus rate event cleared Context: %+v", ev.Context)
+		if ev.Context != nil {
+			t.Fatalf("rate-only event replayed cached context: %+v", ev.Context)
 		}
 	})
 
