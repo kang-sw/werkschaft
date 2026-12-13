@@ -80,27 +80,6 @@ func doOuterSessionKeyGuidance(text, outerKey string) string {
 	return text + "\nPass caller session_key on the outer ws/do call."
 }
 
-// doFSReadDefaultMaxBytes leaves room below wsdo.MaxReturnBytes for JSON
-// escaping and fs.read's continuation metadata. Direct MCP keeps its 65536
-// byte default; this smaller default applies only when ws/do omits the budget.
-const doFSReadDefaultMaxBytes = 24 << 10
-
-func doFSReadNeedsDefault(value any, present bool) bool {
-	if !present {
-		return true
-	}
-	switch value := value.(type) {
-	case float64:
-		return value <= 0
-	case int:
-		return value <= 0
-	case int64:
-		return value <= 0
-	default:
-		return false
-	}
-}
-
 func doArguments(canonical string, args map[string]any, outerKey string) map[string]any {
 	args = maps.Clone(args)
 	if args == nil {
@@ -117,10 +96,8 @@ func doArguments(canonical string, args map[string]any, outerKey string) map[str
 			}
 		}
 	}
-	_, hasMaxBytes := args["max_bytes"]
-	if canonical == "fs.read" && args["format"] == "json" && doFSReadNeedsDefault(args["max_bytes"], hasMaxBytes) {
-		args["max_bytes"] = doFSReadDefaultMaxBytes
-	}
+	// Inner reads carry wsdo.CallBudget on ctx (invokeDoTool) instead of a
+	// smaller injected max_bytes, so fs.read stays lossless up to 4 MiB.
 	return args
 }
 
@@ -556,6 +533,9 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	audit(wsaudit.KindToolCall, "", true)
 	s.debugEvent("do.inner_call", map[string]any{"tool": canonical, "line": req.Line, "step": req.Step, "finally": req.Finally, "call_id": callID})
+	// Data-read handlers lift their direct-MCP caps to this ceiling and fail
+	// closed beyond it; the value stays in the script heap unless returned.
+	ctx = wsdo.WithCallBudget(ctx, wsdo.DefaultCallBudget())
 	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &req, doCall: state})
 	for _, images := range collectors {
 		images.collect(resp)

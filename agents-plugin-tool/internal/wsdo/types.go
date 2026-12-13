@@ -47,7 +47,7 @@ func DefaultLimits() Limits {
 		CleanupGrace: 10 * time.Second, CPUSliceLimit: 2 * time.Second,
 		HeapSamplePeriod: 50 * time.Millisecond, HeapGrowthLimit: 128 << 20,
 		MaxInnerArgBytes: 262144, MaxReturnBytes: 49152, MaxTotalBytes: 65536,
-		MaxStringBytes: 1048576, MaxArrayLen: 100000, Now: time.Now, ReadHeapObjects: readHeapObjects}
+		MaxStringBytes: DefaultCallPayloadBytes, MaxArrayLen: 100000, Now: time.Now, ReadHeapObjects: readHeapObjects}
 }
 
 func normalizeLimits(l Limits) Limits {
