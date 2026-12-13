@@ -352,7 +352,17 @@
       "registered_at": "2026-12-12T01:45:55Z"
     },
     "261213-bug-exec-readonly-path-confinement": {
-      "registered_at": "2026-12-13T11:28:02Z"
+      "registered_at": "2026-12-13T11:28:02Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-13T11:36:37Z",
+        "impl": {
+          "branch": "impl/develop/caddy-sulk-stark"
+        }
+      }
     },
     "261213-bug-full-quit-successor-probe-timing": {
       "registered_at": "2026-12-12T15:12:56Z"
