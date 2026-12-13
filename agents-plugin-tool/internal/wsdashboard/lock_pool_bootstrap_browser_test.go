@@ -4,6 +4,7 @@ package wsdashboard
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -45,7 +46,9 @@ func TestLockPoolDashboardBootstrapNode(t *testing.T) {
  `
 	for label, source := range map[string]string{"external": string(built.data.Script), "inline": string(built.data.InlineScript)} {
 		t.Run(label, func(t *testing.T) {
-			cmd := exec.CommandContext(t.Context(), "node", "-e", probe)
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			cmd := exec.CommandContext(ctx, "node", "-e", probe)
 			cmd.Stdin = strings.NewReader(source)
 			var output bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &output, &output
