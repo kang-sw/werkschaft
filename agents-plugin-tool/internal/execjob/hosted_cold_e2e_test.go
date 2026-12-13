@@ -45,6 +45,21 @@ func coldE2EExit(t *testing.T, h *Hosted, row HostedJobRow) {
 	coldCheck(t, h.HolderGoneDurable(wsholder.Descriptor{ID: row.HolderID, Session: []byte(fmt.Sprintf(`{"kind":"exec","exec_id":%q}`, row.ID))}, wsholder.Exit{ExitCode: &code}))
 }
 
+// coldE2EReadAll pages forward Reads (each capped at textreader.MaxReadLimit)
+// until n bytes are joined or a page is not contiguous with the cursor.
+func coldE2EReadAll(out *JobOutput, s Stream, start, n int64) Slice {
+	got := Slice{Stream: s, Start: start, End: start}
+	for got.End < start+n {
+		page := out.Read(s, got.End, start+n-got.End)
+		if page.Start != got.End || page.End <= page.Start {
+			break
+		}
+		got.Data = append(got.Data, page.Data...)
+		got.End, got.Written = page.End, page.Written
+	}
+	return got
+}
+
 func coldE2EPattern(slot int) []byte {
 	line := bytes.Repeat([]byte{'x'}, 1024)
 	line[1023] = '\n'
@@ -94,7 +109,7 @@ func TestHostedCold48MiBRestart(t *testing.T) {
 				if s != StreamCombined {
 					start, written = int64(slot/2*coldChunkBytes), written/2
 				}
-				got := out.Read(s, start, coldChunkBytes)
+				got := coldE2EReadAll(out, s, start, coldChunkBytes)
 				if got.Start != start || got.End != start+coldChunkBytes || got.Written != written || !bytes.Equal(got.Data, want) {
 					t.Fatalf("slot=%d stream=%d range=%d..%d written=%d len=%d", slot, s, got.Start, got.End, got.Written, len(got.Data))
 				}
@@ -180,7 +195,7 @@ func TestHostedColdRAMRetentionDecoupled(t *testing.T) {
 			if len(metas) != 1 {
 				t.Fatal("RAM eviction deleted cold output")
 			}
-			got := h.jobs[row.ID].out.Read(StreamCombined, 0, coldChunkBytes)
+			got := coldE2EReadAll(h.jobs[row.ID].out, StreamCombined, 0, coldChunkBytes)
 			if !bytes.Equal(got.Data, coldE2EPattern(0)) || got.Start != 0 || got.End != coldChunkBytes {
 				t.Fatal("rehydration differs")
 			}
