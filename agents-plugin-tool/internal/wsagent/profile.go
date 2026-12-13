@@ -44,9 +44,9 @@ const (
 	BackendAgy = "agy"
 )
 
-// DefaultIdleTimeout stops an idle worker after ten minutes when its profile
+// DefaultIdleTimeout stops an idle worker after ten seconds when its profile
 // omits idle_timeout_seconds. Lead profiles use DefaultLeadIdleTimeout.
-const DefaultIdleTimeout = 600 * time.Second
+const DefaultIdleTimeout = 10 * time.Second
 
 // DefaultLeadIdleTimeout parks an idle lead after fifteen minutes.
 const DefaultLeadIdleTimeout = 900 * time.Second
