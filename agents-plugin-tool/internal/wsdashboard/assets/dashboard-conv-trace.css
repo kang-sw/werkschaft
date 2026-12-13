@@ -130,9 +130,12 @@
 .conv > :is(.turnline, .turn-with-summary) { margin-block: 1px 10px; }
 .conv > :is(.msg.fromlead, .msg.user, .user-batch, .reply-batch, .wbeffects.wbupdate) { margin-block: 7px; }
 .conv > :is(.msg.fromlead, .reply-batch) + :is(.turnline, .turn-with-summary) { margin-top: -5px; }
-/* Secondary / operational trace rail: indent operational rows (~18px desktop, 12px compact
-   via --sumi-indent) while keeping conversation bubbles, inline whiteboard cards, and
-   full-width centered milestone dividers flush with the primary column. */
+/* Secondary / operational trace rail: align leading icons of all operational rows
+   (mail, tool, turn, spawn, sub-rows) on one vertical column (~40–41px from stream inner
+   left on desktop via --conv-trace-rail, proportional 16px in compact), aligned with inline
+   wb: card title text, while keeping conversation bubbles, inline whiteboard cards, and
+   centered milestone dividers flush at 0. Nested ws/do children still use --sumi-indent. */
+:root { --conv-trace-rail: 36px; }
 .conv > :is(
   .au-tools,
   .toolsline,
@@ -155,7 +158,7 @@
 ),
 .conv > .user-batch > .exec-notice {
   box-sizing: border-box;
-  margin-inline-start: var(--sumi-indent, 18px);
+  margin-inline-start: var(--conv-trace-rail, 36px);
   min-width: 0;
 }
 .msg.fromlead .mh.conv-row { grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 7px; padding: 0 2px 4px; align-items: center; }
@@ -178,7 +181,7 @@
   column-gap: 6px;
   align-items: center;
   height: 22px;
-  padding: 0 4px;
+  padding: 0 4px 0 3px;
   border-radius: 6px;
   background: transparent;
   color: var(--sumi-tool, var(--wb-muted-fg));
@@ -312,7 +315,7 @@
   color: inherit;
 }
 .sysline.boundary-badge.compaction > .conv-audit-items {
-  margin: 8px 0 2px var(--sumi-indent, 18px);
+  margin: 8px 0 2px var(--conv-trace-rail, 36px);
 }
 .sysline.compaction:not(.boundary-badge) {
   margin-block: 20px 18px;
@@ -367,21 +370,22 @@
 .conv-row.au-row { font-size: 12px; line-height: 1.3; }
 
 /* Sumi five-tier trace and tool-row alignment (kept outside dashboard-audit-rows.css
-   so TestAuditCSSUsesAuPrefix remains strictly .au-*). */
+   so TestAuditCSSUsesAuPrefix remains strictly .au-*). Uses 3-column grid so the leading
+   tool icon sits directly on the shared --conv-trace-rail vertical column with mail/turn. */
 .au-calls .conv-row.au-row,
 .au-calls .au-call-details > summary.au-row.conv-row {
-  grid-template-columns: 0 16px minmax(0, 1fr) auto;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   column-gap: 6px;
   align-items: center;
   padding: 0 8px 0 2px;
 }
-.au-calls .conv-row.au-row > .row-icon { grid-column: 2; grid-row: 1; align-self: center; }
+.au-calls .conv-row.au-row > .row-icon { grid-column: 1; grid-row: 1; align-self: center; }
 .au-calls .conv-row.au-row > .row-icon > .i { width: 11px; height: 11px; }
-.au-calls .conv-row.au-row > .row-content.trace-content { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; flex-wrap: nowrap; }
+.au-calls .conv-row.au-row > .row-content.trace-content { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; flex-wrap: nowrap; }
 .au-calls .conv-row.au-row > .row-content.trace-content > .au-tool { flex: 0 0 auto; overflow: visible; text-overflow: clip; white-space: nowrap; }
 .au-calls .conv-row.au-row > .row-content.trace-content > .au-args { flex: 0 0 auto; white-space: nowrap; }
 .au-calls .conv-row.au-row > .row-content.trace-content > .au-args.au-pv { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.au-calls .conv-row.au-row > .row-time { grid-column: 4; grid-row: 1; align-self: center; }
+.au-calls .conv-row.au-row > .row-time { grid-column: 3; grid-row: 1; align-self: center; }
 
 /* Tier 3-1: spawn / subagent rows */
 .conv :is(.agent-note, .child-report, .agent-card) > .conv-row,

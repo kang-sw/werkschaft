@@ -151,6 +151,7 @@
 }
 
 :root[data-compact="1"] .conv {
+  --conv-trace-rail: 16px;
   --sumi-indent: 12px;
   --sumi-height: 23px;
   padding: 8px 8px 6px;
@@ -275,10 +276,10 @@
 /* Sumi 360px compact tool rows, micro-footers, WB card chrome, and compaction divider */
 :root[data-compact="1"] .au-calls .conv-row.au-row,
 :root[data-compact="1"] .au-calls .au-call-details > summary.au-row.conv-row {
-  grid-template-columns: 0 14px minmax(0, 1fr) auto;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
   column-gap: 4px;
   height: var(--sumi-height, 23px);
-  padding: 0 6px 0 1px;
+  padding: 0 6px 0 2px;
   font-size: 11px;
 }
 :root[data-compact="1"] .au-calls .au-row .au-right {
