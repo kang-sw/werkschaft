@@ -76,7 +76,8 @@ func conversation(lead wslive.Lead, ring []wslive.RingRecord, bodies map[string]
 	_, cv.Running, cv.Generating = splitBatches(lead.Batches)
 	cv.ToolGap = lead.ToolGap
 	var toolBytes, replyBytes int64
-	var previousDo map[string]string
+	var liveAnchors map[string]string
+
 	for _, r := range ring {
 		atRFC := ""
 		if !r.At.IsZero() {
@@ -121,11 +122,10 @@ func conversation(lead wslive.Lead, ring []wslive.RingRecord, bodies map[string]
 
 		switch r.Kind {
 		case wslive.RingTools:
+			liveAnchors = doAnchors(r.Tools, e.Key, liveAnchors)
 			if r.Tools != nil {
 				toolBytes += int64(max(r.Tools.InBytes, 0)) + int64(max(r.Tools.OutBytes, 0))
 			}
-			e.DoAnchors = doAnchors(r.Tools, e.Key, previousDo)
-			previousDo = e.DoAnchors
 		case wslive.RingReply:
 			replyBytes += int64(len(r.Text))
 		case wslive.RingTurn:
@@ -138,15 +138,16 @@ func conversation(lead wslive.Lead, ring []wslive.RingRecord, bodies map[string]
 				e.TurnTok = estTurnTokens(toolBytes, replyBytes)
 				e.TurnTokEst = e.TurnTok > 0
 			}
-			toolBytes, replyBytes, previousDo = 0, 0, nil
+			toolBytes, replyBytes, liveAnchors = 0, 0, nil
 		}
 		cv.Entries = append(cv.Entries, e)
 	}
+	projectDoFragments(cv.Entries)
 	linkMailWakes(cv.Entries, self.ReplyID)
 	collapseBoardNudges(cv.Entries)
 	// Only in-flight calls belong in the live block; idle snapshots stay hidden.
 	if leadTurnRunning(lead) && lead.ToolGap != nil && lead.ToolGap.Calls > 0 {
-		ctx := makeAuditToolsCtx("", 0, "", lead.ToolGap, doAnchors(lead.ToolGap, "live", previousDo))
+		ctx := makeAuditToolsCtx("", 0, "", lead.ToolGap, doAnchors(lead.ToolGap, "live", liveAnchors))
 		ctx.live = true
 		if cv.Running != nil {
 			ctx.runningAt = cv.Running.StartedAt

@@ -156,6 +156,9 @@ type ConvEntry struct {
 	TurnTok    int64
 	TurnTokEst bool
 	DoAnchors  map[string]string
+	// Fragment facts are page-only and computed before applying render windows.
+	DoFrags map[string]*doFragment
+	DoOuter map[string]string
 }
 
 func (e ConvEntry) ReplyActions(last bool) messageActions {

@@ -59,6 +59,14 @@ func entryCacheKey(e ConvEntry) string {
 	for _, seq := range sortedDoSeqs(e.DoAnchors) {
 		b.WriteString("\x00do:" + seq + ":" + e.DoAnchors[seq])
 	}
+	for _, seq := range sortedFragmentSeqs(e.DoFrags) {
+		f := e.DoFrags[seq]
+		b.WriteString("\x00frag:" + seq + ":" + f.Key + ":" + f.Group + ":" + f.Parent + ":" + strconv.FormatBool(f.Head))
+		b.WriteString(":" + strconv.Itoa(f.Count) + ":" + strconv.FormatInt(f.DurationMs, 10) + ":" + strconv.Itoa(f.In) + ":" + strconv.Itoa(f.Out))
+	}
+	for _, id := range sortedDoSeqs(e.DoOuter) {
+		b.WriteString("\x00outer:" + id + ":" + e.DoOuter[id])
+	}
 	if entryHasMailbox(e) {
 		b.WriteString("\x00mb:" + e.MailboxCtx.Dir + "\x00" + e.MailboxCtx.Branch)
 	}

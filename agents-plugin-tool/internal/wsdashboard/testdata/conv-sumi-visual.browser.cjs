@@ -214,7 +214,7 @@ function assertMetrics(m, isCompact) {
   assert.equal(m.wsdo.headTabindex, '0');
   assert(m.wsdo.headToolLeftDelta <= 1, `${m.mode}: ws/do head tool label misaligned with routine tool rows by ${m.wsdo.headToolLeftDelta}px`);
   assert(m.wsdo.headRightDelta <= 1, `${m.mode}: ws/do head right tokens misaligned with routine tool rows by ${m.wsdo.headRightDelta}px`);
-  assert.equal(m.wsdo.unparentedChildCount, 2, `${m.mode}: unparented ws/do continuation across mail flush must share data-do-id`);
+  assert.equal(m.wsdo.unparentedChildCount, 1, `${m.mode}: empty-parent ws/do executions separated by mail must have distinct identities`);
   assert(m.wsdo.unparentedIndentPx >= (isCompact ? 10 : 14), `${m.mode}: unparented ws/do child not indented (${m.wsdo.unparentedIndentPx}px)`);
   assert.equal(m.wsdo.parentedHasGroupClass, true, `${m.mode}: parented outer ws/do must carry au-do-group`);
   assert.equal(m.wsdo.parentedChildCount, 2, `${m.mode}: parented ws/do must have 2 indented children`);
@@ -288,11 +288,16 @@ function assertMetrics(m, isCompact) {
         await page.waitForTimeout(100);
         await frame.locator('#convo').screenshot({ path: path.join(shotsDir, 'live-desktop-convo-bottom.png') });
       }
-      // Group inspector: cached exact-id list spans the mail-flush continuation.
+      // Empty-parent fragments separated by mail have independent exact-ID inspectors.
       await frame.locator('.au-do-head').first().click();
       await frame.locator('.au-win .au-panel [data-au-group-call="do-20-1"]').waitFor();
-      assert.equal(await frame.locator('.au-win .au-panel [data-au-group-call]').count(), 2);
+      assert.equal(await frame.locator('.au-win .au-panel [data-au-group-call]').count(), 1);
+      await frame.locator('.au-win .au-close').click();
+      const heads = frame.locator('.au-do-head');
+      assert.notEqual(await heads.nth(0).getAttribute('data-do-group'), await heads.nth(1).getAttribute('data-do-group'));
+      await heads.nth(1).click();
       await frame.locator('.au-win .au-panel [data-au-group-call="do-20-2"]').waitFor();
+      assert.equal(await frame.locator('.au-win .au-panel [data-au-group-call]').count(), 1);
       await frame.locator('.au-win .au-close').click();
       // A standalone parented head uses the same server head shape as an
       // unparented one; the outer call can live outside this tools fragment.

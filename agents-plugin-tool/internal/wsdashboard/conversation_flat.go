@@ -22,8 +22,8 @@ func doSeq(id string) string {
 	return ""
 }
 
-// Only the preceding tools entry participates; mail/reply entries do not reset
-// the run. Compute over the full ring before any rendering window is applied.
+// doAnchors supplies local identities for standalone/live summary rendering.
+// Persisted entries use projectDoFragments over the complete retained ring.
 func doAnchors(s *wslive.ToolSummary, key string, previous map[string]string) map[string]string {
 	if s == nil {
 		return nil
