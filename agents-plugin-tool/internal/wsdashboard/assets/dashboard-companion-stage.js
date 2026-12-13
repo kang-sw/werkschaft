@@ -342,6 +342,7 @@
     S.node.append(restore);
     restore.addEventListener("click", () => setCharacterHidden(false), options);
 
+    let stageLease = null, layoutCtrl = null;
     function setCharacterHidden(hidden) {
       S.characterRestorePending = S.characterHidden && !hidden;
       S.characterHidden = !!hidden;
@@ -476,7 +477,6 @@
     function notice(key) { window.WsToast?.show(wsT("js.companion." + key), { kind: "notice" }); }
     function isModalDimActive() { return !!(S.root?.hasAttribute?.("data-fdim")); }
 
-    let layoutCtrl = null;
     const signals = C.stageSignals.create(S, {
       isVrm,
       isModalDimActive,
@@ -498,7 +498,7 @@
       signals
     });
 
-    const stageLease = window.wsActivityLease?.register({
+    stageLease = window.wsActivityLease?.register({
       owner: "companion-stage", surface: "vrm", releaseCondition: "hidden, undocked, opted out, context lost or disposed",
       deferSync: true,
       isActive: () => !doc.hidden && !cancel.signal.aborted && isVrm() && !S.characterHidden && S.vrmRailVisible && !S.rig?.isContextLost?.(),
@@ -760,6 +760,7 @@
       }
       if (!isVrm()) return;
       let phaseAt = performance.now();
+      // applyLayout() unconditionally clears S.dirty on every layout pass, so animate() resumes drawing next tick.
       if (S.dirty) { layoutCtrl.layout(); schedule(); return; }
       phaseAt = slowPhase("animate.layout", phaseAt);
       if (S.characterHidden || !S.vrmRailVisible) {
@@ -849,7 +850,7 @@
     }
 
     function schedule() {
-      if (typeof stageLease !== "undefined" && stageLease) {
+      if (stageLease) {
         stageLease.sync();
         accountFrames();
         if (!stageLease.isActive()) return;
@@ -859,14 +860,14 @@
       if (S.characterHidden || S.frame || S.idleTimer || !isVrm() || S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.() || !S.vrmRailVisible) return;
       const fps = S.vrmBreakoutActive ? VRM_BREAKOUT_FPS : (S.vrmIdleMode ? VRM_IDLE_FPS : VRM_ACTIVE_FPS);
       const remaining = 1000 / fps - (performance.now() - (S.lastVrmRenderAt > -Infinity ? frameSlot : -Infinity));
-      if (fps >= 60 || remaining <= 0) { S.frame = requestAnimationFrame(animate); if (typeof stageLease !== "undefined" && stageLease) accountFrames(); return; }
+      if (fps >= 60 || remaining <= 0) { S.frame = requestAnimationFrame(animate); if (stageLease) accountFrames(); return; }
       S.idleTimer = setTimeout(function() {
         S.idleTimer = 0;
         if (!S.characterHidden && !S.frame && isVrm() && !S.doc.hidden && !cancel.signal.aborted &&
             !S.rig?.isContextLost?.() && S.vrmRailVisible) S.frame = requestAnimationFrame(animate);
-        if (typeof stageLease !== "undefined" && stageLease) accountFrames();
+        if (stageLease) accountFrames();
       }, remaining);
-      if (typeof stageLease !== "undefined" && stageLease) accountFrames();
+      if (stageLease) accountFrames();
     }
 
     const stopAway = C.focus?.subscribe?.(away => {

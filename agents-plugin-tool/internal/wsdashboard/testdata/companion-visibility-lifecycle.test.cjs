@@ -757,3 +757,32 @@ test("suspending a stage during a resize cancels its pending drag frame", () => 
   assert.equal(h.snapshot().totals.raf + h.snapshot().totals.timers, 0);
   h.api.dispose();
 });
+
+test("stage schedule() called during early stageWindow setup does not hit a stageLease TDZ ReferenceError", () => {
+  const doc = fakeDoc();
+  const { rail } = railFixture(doc);
+  const win = {
+    document: doc, innerWidth: 1680, innerHeight: 960, devicePixelRatio: 1,
+    performance: { now: () => 1000 }, localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    matchMedia: mediaFixture({ wide: true }).matchMedia, addEventListener() {}, removeEventListener() {},
+    WsShell: { companionContext: () => ({ activity: "idle", routeKind: "session", landmarks: {}, events: [] }) },
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {}, setTimeout: () => 1, clearTimeout() {}
+  };
+  doc.defaultView = win;
+  class Observer { observe() {} unobserve() {} disconnect() {} }
+  const { C, context } = loadCompanion({
+    window: win, document: doc, localStorage: win.localStorage,
+    performance: win.performance, wsT: k => k,
+    requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+    setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
+    MutationObserver: Observer, ResizeObserver: Observer
+  });
+  vm.runInContext(readAsset(whiteboardAssetsDir, "activity-lease.js"), context);
+  C.stageWindow = (_rail, _scene, _idle, onWake) => {
+    onWake();
+    return { sync() {}, refresh() {}, wake() {}, dispose() {} };
+  };
+  C.packLoader = () => ({ load() {}, reload() {}, dispose() {} });
+  const api = C.mount({ level: "avatar", enabled: true, pack: "test", stageScene: "off" });
+  api.dispose();
+});

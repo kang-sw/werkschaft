@@ -209,6 +209,13 @@
       lastTypingEdge = t.active ? "1" : "0";
     }
     function resetEdges() { lastVoiceEdge = lastTypingEdge = ""; }
+    function hasEdge() {
+      var v = sanitizeVoice(voiceState), tActive = !!(typingComposing || performance.now() < typedUntil);
+      var nextVoiceEdge = (v.active ? "1" : "0") + "|" + v.stage;
+      var nextTypingEdge = tActive ? "1" : "0";
+      return (!!lastVoiceEdge && nextVoiceEdge !== lastVoiceEdge) ||
+        (!!lastTypingEdge && nextTypingEdge !== lastTypingEdge);
+    }
     function read(emitEdges, pendingEvents, tokenScope) {
       var voice = sanitizeVoice(voiceState), typing = typingSnapshot();
       var nextVoiceEdge = (voice.active ? "1" : "0") + "|" + voice.stage;
@@ -243,25 +250,42 @@
       if (unsubVoice) { unsubVoice(); unsubVoice = null; }
     }
     return {
-      read, initEdges, resetEdges, clearTimers, deactivateVoice, isMainComposerTyping,
+      read, hasEdge, initEdges, resetEdges, clearTimers, deactivateVoice, isMainComposerTyping,
       handleComposingBlur, attachListeners, detachListeners
     };
   }
 
   function startCompactInputRelay() {
-    var serialized = "", disposed = false, listened = new AbortController();
+    // Plain trailing timer cleared in flushOff/dispose (no activity lease here;
+    // compact frames may also relay semantic input edges while hidden).
+    var timer = 0, last = -Infinity, serialized = "", disposed = false, listened = new AbortController();
     var pending = [];
     var tracker = createRelayInputTracker(queue);
     function publish(force) {
+      if (timer) { clearTimeout(timer); timer = 0; }
       if (disposed && !force) return;
+      last = performance.now();
       var inputState = tracker.read(true, pending, rid || "compact");
       var payload = { input: inputState, events: pending.splice(0) };
       var next = JSON.stringify(payload.input);
       if (next !== serialized || payload.events.length) shPost("companion-input", payload);
       serialized = next;
     }
-    function queue() { publish(false); }
+    function queue(immediate) {
+      if (disposed) return;
+      if (immediate === true || tracker.hasEdge()) {
+        publish(false);
+        return;
+      }
+      if (!timer) {
+        timer = setTimeout(function () {
+          timer = 0;
+          publish(false);
+        }, Math.max(0, 250 - (performance.now() - last)));
+      }
+    }
     function flushOff() {
+      if (timer) { clearTimeout(timer); timer = 0; }
       tracker.clearTimers();
       tracker.deactivateVoice();
       publish(true);
@@ -289,6 +313,10 @@
 
   // A framed view creates its observer only while the outer shell opts in.
   function startCompanionRelay() {
+    // Plain trailing timer cleared in dispose() and not owned by geometryLease:
+    // semantic flushes must still coalesce and deliver while hidden, whereas
+    // geometryLease suspends and clears timers whenever the page hides.
+    var timer = 0, last = -Infinity, lastEdgeKey = "";
     var serialized = "", geometryKey = "", geometry = { landmarks: {}, drawerOpen: false, rightColActive: false };
     var semantic = null, geometryJob = null, revealGeneration = 0, askLandmarkElements = [], pendingPointerExit = null;
     var baseline = true, disposed = false, listened = new AbortController();
@@ -297,7 +325,7 @@
     var lastActivity = "", lastRoot = "", lastStreaming = false, failures = 0, previousPermissions = new Set();
     var lastNotifiedSessionId = "";
     var inputTracker = createRelayInputTracker(queue);
-    var observer = new MutationObserver(queue);
+    var observer = new MutationObserver(function () { queue(false); });
     var resize = new ResizeObserver(queueGeometry);
     var geometryLease = window.wsActivityLease.register({
       owner: "companion-relay", surface: "context geometry",
@@ -705,8 +733,11 @@
     }
 
     function publish() {
+      if (timer) { clearTimeout(timer); timer = 0; }
       if (disposed) return;
+      last = performance.now();
       var payload = collect(), next = JSON.stringify(payload);
+      lastEdgeKey = readEdgeKey();
       notifyParentSessionSwitch(payload);
       payload.events = pending.splice(0);
       semantic = { ...payload, events: [] };
@@ -714,8 +745,50 @@
       serialized = next;
     }
 
-    function queue() {
-      publish();
+    function readEdgeKey() {
+      if (baseline) return "baseline";
+      var route = rid ? "session" : doc.body.classList.contains("tk-paged") ? "tracker" : "home";
+      var phase = "", subdeep = false, failed = false, inactive = false, askKey = "", permKey = "";
+      if (rid) {
+        var clive = doc.querySelector("#r-convlive .clive[data-phase]") || doc.querySelector("#r-convlive .clive");
+        phase = clive?.dataset?.phase || "";
+        subdeep = (Number(clive?.dataset?.subdeep) || 0) > 0;
+        failed = !!(doc.querySelector("#r-head .tph-chips .chip.fail, #r-tree .agent.root.failed") ||
+          phase === "failed" || phase === "error");
+        inactive = sessionInactive();
+        var openAsks = asks();
+        if (openAsks.ids.size) askKey = Array.from(openAsks.ids).sort().join(",");
+        var perms = permissionKeys();
+        if (perms.size) {
+          permKey = Array.from(perms.entries()).map(function (entry) { return entry[0] + "=" + entry[1]; }).sort().join(",");
+        }
+      }
+      return [
+        route,
+        rid || "",
+        phase,
+        subdeep ? "1" : "0",
+        failed ? "1" : "0",
+        inactive ? "1" : "0",
+        inputTracker.isMainComposerTyping() ? "1" : "0",
+        askKey,
+        permKey
+      ].join("\n");
+    }
+
+    function queue(immediate) {
+      if (disposed) return;
+      if (immediate === true || pending.length || inputTracker.hasEdge() || !lastEdgeKey || readEdgeKey() !== lastEdgeKey) {
+        publish();
+        queueGeometry();
+        return;
+      }
+      if (!timer) {
+        timer = setTimeout(function () {
+          timer = 0;
+          publish();
+        }, Math.max(0, 250 - (performance.now() - last)));
+      }
       queueGeometry();
     }
 
@@ -733,10 +806,10 @@
       if (!ready) {
         baseline = true;
         pending.length = 0;
-        queue();
+        queue(true);
         return;
       }
-      if (!baseline) { queue(); return; }
+      if (!baseline) { queue(false); return; }
       // Complete the baseline from the reconciled render before observing
       // subsequent DOM mutations. Drop pre-reconciliation transient UI.
       tokens.clear();
@@ -750,7 +823,7 @@
       previousPermissions.clear();
       collect();
       baseline = false;
-      queue();
+      queue(true);
     }
 
     function visible() {
@@ -810,7 +883,7 @@
     inputTracker.attachListeners(listen);
     doc.addEventListener("visibilitychange", visible, listen);
     doc.addEventListener("ws-page-visibility", visible, listen);
-    doc.addEventListener("change", queue, listen);
+    doc.addEventListener("change", function () { queue(false); }, listen);
     geometryLease.addListener(doc, "scroll", queueGeometry, { passive: true, capture: true });
     geometryLease.addListener(doc, "pointerover", handleRightColPointer, { passive: true });
     geometryLease.addListener(doc, "pointermove", handleRightColPointer, { passive: true });
@@ -835,7 +908,7 @@
     visible();
     showRegions();
     if (!rid || companionStreamReady) scheduleReveal();
-    else queue();
+    else queue(true);
     return {
       reconcile,
       board(input, resolve) {
@@ -845,11 +918,12 @@
         resolveBoardInput = resolve || null;
         var generation = revealGeneration;
         queueMicrotask(function () {
-          if (!disposed && generation === revealGeneration) queue();
+          if (!disposed && generation === revealGeneration) queue(false);
         });
       },
       dispose() {
         disposed = true;
+        if (timer) { clearTimeout(timer); timer = 0; }
         listened.abort();
         observer.disconnect();
         geometryLease.dispose();
