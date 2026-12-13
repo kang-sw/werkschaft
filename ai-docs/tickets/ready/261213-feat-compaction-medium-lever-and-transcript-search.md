@@ -372,3 +372,67 @@ Depends on Phase 1 (`prev_cut_id` linkage and Pass 2/3/5 omitted-range pointer f
    - Edit the Phase 1 neutral Pass 2/3/5 omitted-range notice wording in place (not a second, duplicate notice) and update compaction checkpoint / restore guidance to tell resumed leads and workers they can inspect pre-compaction or trimmed history via `ws/transcript.search` and `ws/transcript.read` (referencing exact omitted event IDs/timestamps when a delta trim occurred). Regenerate package manifest (`generate-package-assets.py --regen-manifest`) if `agents-plugin-wsflow/rsrc/` changes.
 4. **Verification boundary:**
    - Unit and `-race` tests proving: (a) a worker and a lead can both search and read their own history across multiple compaction cuts (both `wsconvidx` ring entries and `wsauditstore` events, including archived session directories via `coldReader`) with `conv_history_access` disabled; (b) a lead can query an owned descendant via `target` (including a closed/archived descendant via the persisted parent chain) while sibling, unrelated, and non-hosted callers are refused, and returned bodies never contain the target's or caller's ws session key; (c) 64 MiB scan cap, `max_bytes`, cursor paging, and `history_evicted` / `scan_capped` flags behave deterministically with zero redundant handle leaks (`performance.md`); (d) Pass 2/3/5 omitted-range pointer IDs resolve directly in `ws/transcript.read`; (e) `go generate ./internal/mcp`, `TestDocReturnShapePreservesExistingSurfaces`, `wsrsrc`/`wsdoc` tests, and updated goldens pass.
+
+### Result (bee90ba0c8) - 2026-12-14
+
+**Landed** (`d902b6545a..bee90ba0c8`; `072c2b3d45` is the ticket-only Phase 1 Result):
+- **TranscriptHost on `*wsdashboard.Daemon`** (`c1b1928b6f`):
+  - Files: `transcript_host.go`, `transcript_cursor.go`, `transcript_audit.go`, `transcript_search.go`, `transcript_read.go`.
+  - `TranscriptSearch`, `TranscriptRead` and `TranscriptResolveTarget` reuse `d.audit`, `d.convIdx` and the archive `coldReader`, and hold no new handles past the request.
+  - Search merges ring hits from the conv index with audit events. The audit side is a cursor scan under the 64 MiB `auditSearchBudget` per request, and reaching the budget sets `scan_capped` and returns `next_cursor`.
+  - `compaction_epoch` and `cut_id` come from compaction cut markers.
+  - Read returns verbatim records by `id` with a `before`/`after` window (max 20 each), or pages forward from the oldest record. A record longer than the byte budget continues through the cursor (`offset`/`truncated`).
+  - A ring ID is the ring file name, `RingRecord.Name`, which equals the wsconvidx `entry_id`, so every ID in a Pass 2/3/5 `OmittedRange` resolves directly.
+  - `history_evicted` reports an evicted span, an unknown id while history is still retained, or an expired archive.
+  - Cursors look like `t1.<b64 payload>.<HMAC>`, with a random key per daemon process. They are bound to caller, target and request shape, so a tampered, foreign or prior-process cursor is rejected as bad.
+  - Ownership walks only up the runner record parent chain (live, parked and closed records, which mirror the persisted `Record.Parent`), capped at `maxMetaLineageDepth`. Sibling, parent, unrelated and unknown targets get the same `ErrTranscriptNotOwned`.
+  - Two additive helpers:
+    - `wsconvidx/range.go` `Store.SearchRange`: index-backed keyset range with optional FTS.
+    - `wsagent/transcript_target.go` `Runner.LookupReplyIDByWSKey`: a pure read with no unpark or rehydrate side effects.
+  - Bounds: search limit 20 (max 50); search `max_bytes` 16 KiB (max 64 KiB); snippet 1 KiB; read limit 20 (max 100); read `max_bytes` 64 KiB (max 1 MiB).
+- **MCP tools `ws/transcript.search` and `ws/transcript.read`** (`20f9299190`):
+  - Declared in `toolsot/21_transcript.d.ts`, with `tools_generated.go` and the goldens and baselines regenerated.
+  - `mcp/transcript_tools.go` declares the `TranscriptHost` interface, bound like `ConvHost` through `process_env.go`.
+  - They are Tier 2 tools: a one-line catalog entry, with full docs from `ws/doc`.
+  - They are listed only on hosted connections (a conversation token binding plus a transcript host), for leads and workers alike, with no `conv_history_access` gate. Workers get them through `ChildSafeWSTools`.
+  - Caller identity comes only from the token-bound `s.conversation` and its verified hosted key, never from arguments.
+  - Sessions that are not hosted get an `unsupported` refusal, not `convAccessRefusal`. A non-owned target gets one fixed refusal that never echoes the target.
+  - Code Mode returns objects. No catalog budget changed.
+  - `wscompact.OmittedNotice` is edited in place to point at `ws/transcript.read` (source and id) and `ws/transcript.search`. The checkpoint header gains one restore-guidance line naming both tools.
+  - The pinned counts are updated: tools 173 -> 175, shaped returns 90 -> 92, `@returnsGo` 62 -> 64.
+- **Review repair** (`bee90ba0c8`):
+  - Search snippets are scrubbed on the full body before the excerpt cut, fixing an Important finding: a key straddling the cut leaked a fragment. A regression test was mutation-checked.
+  - The audit page byte cap went from 64 MiB to 8 MiB, which limits peak memory to about one extra page beyond the budget.
+  - Windowed ring-read accounting now counts only returned records, with a test.
+
+**Verification:**
+- `go build ./...`: ok. `go vet` on mcp, wscompact, wsdashboard, wsagent: 0 warnings.
+- `go test -race -count=1 -timeout 40m ./internal/mcp/` on `20f9299190`: ok (1800 s).
+- `go test -race -count=1 -run Transcript ./internal/mcp/` on `bee90ba0c8`: ok.
+- `go test -race -count=1 ./internal/wsdashboard/` on `20f9299190`: no DATA RACE.
+  - One failure, `TestWorktreeDeleteThroughRunnerHolderCensus/live_unauthenticated`: `git status` hit a segmentation fault under shared-machine load. Track B does not touch that test file, and it passes in isolation with `-race -count=3`.
+  - The `-race -count=2 -run Transcript` run on `bee90ba0c8` is ok.
+- `-race`: wscompact and wsconvidx full ok.
+- `-race`, focused: wsagent (`ChildSafe|AgentWSTools|WorkerState|Permission|Compact|Overflow|Transcript|LookupReplyID|WSKey`) and werk (`Compaction|Memory|Checkpoint`) ok.
+- wsrsrc and wsdoc: ok.
+- `generate-package-assets.py --regen-manifest`, then a plain run: exit 0, no further changes.
+- Verification items:
+  - (a) Lead and worker search and read their own history across compaction cuts, including archived dirs, with `conv_history_access` off.
+  - (b) Owned descendants resolve. Sibling, parent, unrelated and unknown targets get identical refusals, and non-hosted sessions get `unsupported`. Caller and target keys are scrubbed, including straddled snippets.
+  - (c) Limit clamps, byte budget with continuation, scan cap with resume, bad cursor, and `history_evicted`.
+  - (d) `OmittedRange` IDs from a real `FlattenSpan(...).Render(2)` resolve through `TranscriptRead`.
+  - (e) Schema, golden and catalog parity.
+
+**Review (lite + performance):**
+- Lite: one Important finding, the snippet scrub ordering, fixed in `bee90ba0c8`.
+- Lite Minors:
+  - Fixed: ring window accounting drift.
+  - Accepted: search matching on raw text is a key-fragment oracle, but only inside the caller's own or owned history.
+  - Not applied: scrubbing configured secrets beyond ws keys. The daemon has no configured-secret list beyond `wscompact.Scrub`/`wsredact`, which are already applied.
+  - Accepted deviation from D4: a descendant whose agent record has been purged gets `ErrTranscriptNotOwned`, not `history_evicted`, because ownership can no longer be proven.
+- Performance: clean. Minor: page byte cap, fixed.
+- Accepted performance Minors:
+  - The cut-marker read in `transcriptCuts` runs on every page and is not memoised.
+  - The first oldest-first request bisects from the epoch, at most 160 metadata probes.
+  - `LookupReplyIDByWSKey` costs O(closed) under `Runner.mu`, mirroring `replyIDByWSKey`.
+  - Synchronous `FlushConvIndexDeltas` for live targets.
