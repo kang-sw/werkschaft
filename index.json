@@ -352,7 +352,17 @@
       "registered_at": "2026-12-12T01:45:55Z"
     },
     "261213-bug-agent-alive-exec-wait-and-active-descendants": {
-      "registered_at": "2026-12-13T14:20:36Z"
+      "registered_at": "2026-12-13T14:20:36Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-13T14:31:23Z",
+        "impl": {
+          "branch": "impl/develop/dial-heat-wrist"
+        }
+      }
     },
     "261213-bug-exec-readonly-path-confinement": {
       "registered_at": "2026-12-13T11:28:02Z",
