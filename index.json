@@ -406,7 +406,17 @@
       }
     },
     "261214-feat-review-workflow-two-cursor-and-cleanup": {
-      "registered_at": "2026-12-13T16:06:34Z"
+      "registered_at": "2026-12-13T16:06:34Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-13T16:15:15Z",
+        "impl": {
+          "branch": "impl/develop/ticket-review-workflow-2cursor"
+        }
+      }
     },
     "261214-feat-ws-do-internal-ceiling-and-outer-scratch-spill": {
       "registered_at": "2026-12-13T15:13:40Z"
