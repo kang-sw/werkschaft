@@ -323,7 +323,7 @@ func TestDevLiveRemintErrors(t *testing.T) {
 
 func TestDevRecoveryReturnTo(t *testing.T) {
 	f := startPageFixture(t)
-	for _, target := range []string{"/s/demo?tab=1", "", "https://evil.example", "//evil.example", `/\evil.example`, "/dev/ems/revert", "/dev/ems/%72evert", "/x\r\nLocation: evil", "/x\x00", "/x\x7f"} {
+	for _, target := range []string{"/s/demo?tab=1", "", "https://evil.example", "//evil.example", `/\evil.example`, "/dev/ems/revert", "/dev/ems/%72evert", "/dev/ems/./revert", "/dev/ems/../ems/revert", "/dev/ems//revert", "/dev/ems/x/../revert", "/x\r\nLocation: evil", "/x\x00", "/x\x7f"} {
 		t.Run(fmt.Sprintf("%q", target), func(t *testing.T) {
 			devSource(t)
 			body := url.Values{"return_to": {target}}.Encode()

@@ -5,6 +5,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -162,7 +163,7 @@ func validDevReturnTo(target string) bool {
 		}
 	}
 	u, err := url.Parse(target)
-	return err == nil && u.Scheme == "" && u.Host == "" && u.Path != "/dev/ems/revert"
+	return err == nil && u.Scheme == "" && u.Host == "" && path.Clean(u.Path) != "/dev/ems/revert"
 }
 
 func (d *Daemon) handleDevEMS(w http.ResponseWriter, r *http.Request) {
