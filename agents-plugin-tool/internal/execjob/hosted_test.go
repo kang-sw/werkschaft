@@ -2657,11 +2657,37 @@ func TestHostedNotifyBeforeOnRunningOnExit(t *testing.T) {
 		{
 			name: "stopHolderOf",
 			end: func(t *testing.T, fx *hostedFixture, v HostedView) {
+				// Remove the holder from live so Stop returns ErrUnknownHolder
+				// without emitting an exit event, driving stopHolderOf's own
+				// deliver -> noticeStopped -> save -> runningChanged tail.
+				fx.holders.mu.Lock()
+				delete(fx.holders.live, v.HolderID)
+				fx.holders.mu.Unlock()
 				fx.h.mu.Lock()
 				j := fx.h.jobs[v.ID]
 				fx.h.mu.Unlock()
 				if err := fx.h.stop(j, stopByDeadline); err != nil {
 					t.Fatalf("stop(stopByDeadline): %v", err)
+				}
+				if got, err := fx.h.Get("lead", v.ID); err != nil || got.State != HostedTimedOut {
+					t.Fatalf("Get after stopHolderOf = %+v, %v; want %s", got, err, HostedTimedOut)
+				}
+			},
+		},
+		{
+			name: "stopHolderOfUserStop",
+			end: func(t *testing.T, fx *hostedFixture, v HostedView) {
+				// Drive stopHolderOf through StopByUser with the holder missing
+				// so noticeStopped runs before runningChanged inside stopHolderOf
+				// rather than falling through to stopJobByUser's post-stop call.
+				fx.holders.mu.Lock()
+				delete(fx.holders.live, v.HolderID)
+				fx.holders.mu.Unlock()
+				if _, err := fx.h.StopByUser("lead", v.ID); err != nil {
+					t.Fatalf("StopByUser: %v", err)
+				}
+				if got, err := fx.h.Get("lead", v.ID); err != nil || got.State != HostedStopped {
+					t.Fatalf("Get after StopByUser = %+v, %v; want %s", got, err, HostedStopped)
 				}
 			},
 		},
