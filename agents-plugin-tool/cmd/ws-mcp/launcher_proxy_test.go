@@ -355,6 +355,13 @@ func TestLauncherServesThroughTheDaemonItStartsFromTheStagedCopy(t *testing.T) {
 	// macOS the daemon launches from the stable path ws-mcp-dashboard and
 	// recordRunningExecutable retains the extensionless ws-mcp-dashboard-<sum16>.
 	wantEntries := []string{wantStaged, wantStaged + ".metadata.json"}
+	if runtime.GOOS == "windows" {
+		// Windows product launches execute only the published canonical image
+		// under the never-unlinked publisher lock (wsdashboard
+		// spawn_stable_windows.go canonicalDaemonName/publisherLockName).
+		wantEntries = append(wantEntries, "ws-mcp-dashboard.exe", "ws-mcp-dashboard.publish.lock")
+		slices.Sort(wantEntries)
+	}
 	if runtime.GOOS == "darwin" {
 		wantEntries = append(wantEntries, "ws-mcp-dashboard")
 		if plain := "ws-mcp-dashboard-" + sum16; plain != wantStaged {
