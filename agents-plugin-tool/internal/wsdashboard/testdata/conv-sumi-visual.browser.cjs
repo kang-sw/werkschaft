@@ -56,16 +56,30 @@ async function measureStream(frame, mode) {
       };
     });
 
-    // 2. WB effects card: timestamp inside card chrome, no orphan timestamp, no right-edge clipping, no origin pill
+    // 2. WB effects card: clean single-line header (ellipsized title, @ mention pinned right, no wb: prefix, no stem, no header timestamp)
     const wbArticle = entries.querySelector('article.wbeffects.wbupdate');
     const wbTopic = wbArticle.querySelector('.wbupdate-topic');
-    const wbHead = wbArticle.querySelector('.wbupdate-head');
-    const wbTime = wbHead ? wbHead.querySelector('time') : null;
-    const wbMention = wbTopic.querySelector('.wbupdate-mention');
+    const wbBar = wbTopic.querySelector('.wbupdate-bar');
+    const wbBarCS = getComputedStyle(wbBar);
+    const wbBarBeforeCS = getComputedStyle(wbBar, '::before');
+    const wbTitle = wbBar.querySelector('b');
+    const wbTitleCS = getComputedStyle(wbTitle);
+    const wbKey = wbBar.querySelector('.wbupdate-key');
+    const wbHead = wbBar.querySelector('.wbupdate-head');
+    const wbMention = wbBar.querySelector('.wbupdate-mention');
     const artR = wbArticle.getBoundingClientRect();
     const topR = wbTopic.getBoundingClientRect();
-    const timeR = wbTime ? wbTime.getBoundingClientRect() : null;
+    const barR = wbBar.getBoundingClientRect();
+    const titleR = wbTitle.getBoundingClientRect();
     const menR = wbMention ? wbMention.getBoundingClientRect() : null;
+    const barPadRight = parseFloat(wbBarCS.paddingRight) || 0;
+
+    // 2b. Operational row left indent rail (20px desktop, 12px compact; bubbles/wb/compaction flush at 0)
+    const leadMsg = entries.querySelector(':scope > .msg.fromlead, :scope > .reply-batch');
+    const firstTurn = entries.querySelector(':scope > details.turnline, :scope > .turn-with-summary');
+    const leadLeft = leadMsg ? leadMsg.getBoundingClientRect().left : artR.left;
+    const toolLeft = longRow.closest('.au-tools').getBoundingClientRect().left;
+    const turnLeft = firstTurn ? firstTurn.getBoundingClientRect().left : NaN;
 
     // 3. Compaction divider: prominent centered borderless capsule with generous vertical margins
     const compDetails = entries.querySelector('.sysline.boundary-badge.compaction');
@@ -133,12 +147,25 @@ async function measureStream(frame, mode) {
         artTop: Math.round(artR.top * 100) / 100,
         topicTop: Math.round(topR.top * 100) / 100,
         topicRightOverflow: Math.round((topR.right - convoRect.right) * 100) / 100,
-        timeText: wbTime ? wbTime.textContent.trim() : '',
-        timeW: timeR ? Math.round(timeR.width * 100) / 100 : 0,
-        timeInsideTopic: !!(timeR && timeR.top >= topR.top - 0.5 && timeR.bottom <= topR.bottom + 0.5 && timeR.right <= topR.right + 0.5 && timeR.left >= topR.left - 0.5),
-        mentionOnRowOneClearsTime: !!(timeR && menR && menR.top < timeR.bottom - 1 && menR.right <= timeR.left - 2),
-        mentionClearsTime: !!(timeR && menR && (menR.right <= timeR.left - 2 || menR.top >= timeR.bottom - 1)),
+        barDisplay: wbBarCS.display,
+        barFlexWrap: wbBarCS.flexWrap,
+        barHeight: Math.round(barR.height * 100) / 100,
+        prefixContent: wbBarBeforeCS.content,
+        keyHidden: !wbKey || getComputedStyle(wbKey).display === 'none',
+        headHidden: !wbHead || getComputedStyle(wbHead).display === 'none',
+        titleTextOverflow: wbTitleCS.textOverflow,
+        titleWhiteSpace: wbTitleCS.whiteSpace,
+        mentionTopic: wbMention ? (wbMention.getAttribute('data-wb-mention-topic') || '') : '',
+        mentionPinnedRightDelta: menR ? Math.round(Math.abs((barR.right - barPadRight) - menR.right) * 100) / 100 : NaN,
+        mentionClearsTitle: !!(menR && titleR.right <= menR.left + 0.5),
+        mentionSameLine: !!(menR && Math.abs(((menR.top + menR.bottom) / 2) - ((titleR.top + titleR.bottom) / 2)) <= 2),
         hasOriginPill: !!wbArticle.querySelector('.src.wb'),
+      },
+      rail: {
+        wbDelta: Math.round(Math.abs(artR.left - leadLeft) * 100) / 100,
+        compDelta: Math.round(Math.abs(compDetailsR.left - leadLeft) * 100) / 100,
+        toolIndent: Math.round((toolLeft - leadLeft) * 100) / 100,
+        turnIndent: Math.round((turnLeft - leadLeft) * 100) / 100,
       },
       compaction: {
         borderTopWidth: compCS.borderTopWidth,
@@ -192,15 +219,29 @@ function assertMetrics(m, isCompact) {
     }
   }
 
-  // WB effects card geometry
+  // WB effects card geometry (clean single-line header: ellipsized title, @ mention pinned right, no wb: prefix/stem/header time)
   assert(Math.abs(m.wb.artTop - m.wb.topicTop) <= 1, `${m.mode}: orphan timestamp space above WB card (${m.wb.artTop} vs ${m.wb.topicTop})`);
   assert(m.wb.topicRightOverflow <= 0.5, `${m.mode}: WB card right edge clips outside column (${m.wb.topicRightOverflow}px)`);
-  assert.equal(m.wb.timeInsideTopic, true, `${m.mode}: WB timestamp must sit inside card chrome`);
-  assert.equal(m.wb.mentionClearsTime, true, `${m.mode}: WB @ mention button overlaps timestamp`);
-  if (!isCompact) {
-    assert.equal(m.wb.mentionOnRowOneClearsTime, true, `${m.mode}: single-row WB @ mention button must sit inline left of timestamp`);
-  }
+  assert.equal(m.wb.barDisplay, 'flex', `${m.mode}: WB header must use flex layout`);
+  assert.equal(m.wb.barFlexWrap, 'nowrap', `${m.mode}: WB header must stay single-line nowrap`);
+  assert(m.wb.barHeight <= (isCompact ? 38 : 42), `${m.mode}: WB header must stay single-line, got ${m.wb.barHeight}px`);
+  assert.equal(m.wb.prefixContent, 'none', `${m.mode}: WB header must omit left wb: prefix badge`);
+  assert.equal(m.wb.keyHidden, true, `${m.mode}: WB header must hide raw topic stem slug`);
+  assert.equal(m.wb.headHidden, true, `${m.mode}: WB header must pin only @ mention button on right (hide inline timestamp)`);
+  assert.equal(m.wb.titleTextOverflow, 'ellipsis', `${m.mode}: WB topic title must ellipsize on overflow`);
+  assert.equal(m.wb.titleWhiteSpace, 'nowrap', `${m.mode}: WB topic title must stay single-line`);
+  assert(m.wb.mentionTopic.length > 0, `${m.mode}: WB @ mention button must retain data-wb-mention-topic`);
+  assert(m.wb.mentionPinnedRightDelta <= 1.5, `${m.mode}: WB @ mention button not pinned to far right edge (delta ${m.wb.mentionPinnedRightDelta}px)`);
+  assert.equal(m.wb.mentionClearsTitle, true, `${m.mode}: WB @ mention button overlaps topic title`);
+  assert.equal(m.wb.mentionSameLine, true, `${m.mode}: WB @ mention button must align on the same line as topic title`);
   assert.equal(m.wb.hasOriginPill, false, `${m.mode}: WB card must not render .src.wb origin pill`);
+
+  // Operational row left-indent rail (20px desktop / 12px compact; primary cards & compaction stay flush at 0)
+  const expectedRail = isCompact ? 12 : 20;
+  assert(m.rail.wbDelta <= 1, `${m.mode}: WB card must stay flush with primary column (delta ${m.rail.wbDelta}px)`);
+  assert(m.rail.compDelta <= 1, `${m.mode}: compaction capsule must stay full-width flush (delta ${m.rail.compDelta}px)`);
+  assert(Math.abs(m.rail.toolIndent - expectedRail) <= 1, `${m.mode}: tool rows expected ${expectedRail}px rail indent, got ${m.rail.toolIndent}px`);
+  assert(Math.abs(m.rail.turnIndent - expectedRail) <= 1, `${m.mode}: turn footer expected ${expectedRail}px rail indent, got ${m.rail.turnIndent}px`);
 
   // Prominent centered borderless compaction capsule
   assert.equal(m.compaction.borderTopWidth, '0px', `${m.mode}: compaction capsule must remain borderless`);
@@ -395,25 +436,33 @@ function assertMetrics(m, isCompact) {
         await page.waitForTimeout(100);
         await page.screenshot({ path: path.join(shotsDir, 'live-compact-360-bottom.png') });
       }
-      // Deterministic wrapped WB header case: force 2nd-row wrap on 360px compact and assert @ wraps below timestamp and aligns flush right under it.
-      const wrappedWb = await cframe.evaluate(() => {
+      // Deterministic long-title WB header case on 360px compact: title ellipsizes on 1 line with @ mention pinned flush right.
+      const ellipsizedWb = await cframe.evaluate(() => {
         const convo = document.getElementById('convo');
         const wbTopic = document.querySelector('#r-entries article.wbeffects.wbupdate .wbupdate-topic');
-        const title = wbTopic.querySelector('.wbupdate-bar b');
-        const key = wbTopic.querySelector('.wbupdate-key');
-        title.textContent = 'Chat Panel Sumi Rework Extended Topic Title';
-        if (key) key.textContent = '261213-feat-chat-panel-per-call-ring-and-chronological-stream';
-        const timeR = wbTopic.querySelector('.wbupdate-head time').getBoundingClientRect();
-        const menR = wbTopic.querySelector('.wbupdate-mention').getBoundingClientRect();
+        const bar = wbTopic.querySelector('.wbupdate-bar');
+        const title = bar.querySelector('b');
+        const men = bar.querySelector('.wbupdate-mention');
+        title.textContent = 'Chat Panel Structured Cards Extended Topic Title That Must Ellipsize On One Line';
+        const barR = bar.getBoundingClientRect();
+        const barPadRight = parseFloat(getComputedStyle(bar).paddingRight) || 0;
+        const titleR = title.getBoundingClientRect();
+        const menR = men.getBoundingClientRect();
         return {
-          wrappedBelowTime: menR.top >= timeR.bottom - 1,
-          rightDelta: Math.round(Math.abs(menR.right - timeR.right) * 100) / 100,
+          barHeight: Math.round(barR.height * 100) / 100,
+          titleEllipsized: title.scrollWidth > title.clientWidth + 2,
+          sameLine: Math.abs(((menR.top + menR.bottom) / 2) - ((titleR.top + titleR.bottom) / 2)) <= 2,
+          clearsTitle: titleR.right <= menR.left + 0.5,
+          rightDelta: Math.round(Math.abs((barR.right - barPadRight) - menR.right) * 100) / 100,
           overflowX: Math.round((convo.scrollWidth - convo.clientWidth) * 100) / 100,
         };
       });
-      assert.equal(wrappedWb.wrappedBelowTime, true, `compact-360: long WB header did not wrap @ below timestamp: ${JSON.stringify(wrappedWb)}`);
-      assert(wrappedWb.rightDelta <= 1.5, `compact-360: wrapped WB @ right edge misaligned from timestamp by ${wrappedWb.rightDelta}px`);
-      assert(wrappedWb.overflowX <= 1, `compact-360: wrapped WB header overflowed #convo by ${wrappedWb.overflowX}px`);
+      assert(ellipsizedWb.barHeight <= 38, `compact-360: long WB header wrapped past 1 line (${ellipsizedWb.barHeight}px): ${JSON.stringify(ellipsizedWb)}`);
+      assert.equal(ellipsizedWb.titleEllipsized, true, `compact-360: long WB title did not ellipsize: ${JSON.stringify(ellipsizedWb)}`);
+      assert.equal(ellipsizedWb.sameLine, true, `compact-360: WB @ mention button not on same line as ellipsized title: ${JSON.stringify(ellipsizedWb)}`);
+      assert.equal(ellipsizedWb.clearsTitle, true, `compact-360: WB @ mention button overlapped ellipsized title: ${JSON.stringify(ellipsizedWb)}`);
+      assert(ellipsizedWb.rightDelta <= 1.5, `compact-360: WB @ mention button not pinned right (delta ${ellipsizedWb.rightDelta}px)`);
+      assert(ellipsizedWb.overflowX <= 1, `compact-360: long WB header overflowed #convo by ${ellipsizedWb.overflowX}px`);
       await ctx.close();
     }
 

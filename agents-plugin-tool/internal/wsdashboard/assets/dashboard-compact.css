@@ -151,7 +151,7 @@
 }
 
 :root[data-compact="1"] .conv {
-  --conv-trace-rail: 16px;
+  --conv-trace-rail: 12px;
   --sumi-indent: 12px;
   --sumi-height: 23px;
   padding: 8px 8px 6px;
@@ -315,16 +315,12 @@
   font-size: 11.5px;
 }
 :root[data-compact="1"] .wbupdate-bar {
-  padding: 8px 10px 3px;
+  padding: 7px 10px 6px;
   font-size: 12.5px;
-  line-height: 21px;
-}
-:root[data-compact="1"] .wbupdate-bar > .wbupdate-head {
-  height: 21px;
-  line-height: 21px;
+  line-height: 20px;
 }
 :root[data-compact="1"] .wbupdate-rows {
-  padding: 4px 8px 8px;
+  padding: 6px 8px 8px;
 }
 
 /* Collapsed turn summary (.toolsline.d-turn > summary.d-turn-sum) pins its
