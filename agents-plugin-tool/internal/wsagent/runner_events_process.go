@@ -16,6 +16,9 @@ func (c *conv) processExited() {
 }
 
 func (c *conv) processExitedWithoutRecovery() {
+	if c.retiredSummaryPending() {
+		return
+	}
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	if c.turn && c.compactCommand {
@@ -257,8 +260,35 @@ func (c *conv) releaseHolder(proc Process) {
 	c.writeRegistration()
 }
 
+// retiredSummaryPending reports a compaction summary running after its holder
+// retired. No process is left to stop, and the retired holder's exit must not
+// abort the summary; close and quit still cancel it through their own paths.
+func (c *conv) retiredSummaryPending() bool {
+	p := c.summaryPending
+	return p != nil && p.retired && c.proc == nil && !c.closed && !c.quitting
+}
+
+// interruptRetiredSummary stops the summary passes of a retired-holder
+// rotation without abandoning it: the rotation lands on the deterministic
+// fallback and respawns with no continuation, never on the retired session.
+func (c *conv) interruptRetiredSummary() {
+	c.summaryPending.cancel(errSummaryInterrupted)
+	c.compactResume, c.compactResumeInternal = false, false
+	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired && (pc.Resume || pc.ResumeInternal) {
+		c.update(func(rec *Record) {
+			cp := clonePendingCompaction(rec.PendingCompaction)
+			cp.Resume, cp.ResumeInternal = false, false
+			rec.PendingCompaction = cp
+		})
+	}
+}
+
 // stopProcess ends the process, if any; a running turn ends with it.
 func (c *conv) stopProcess(reason string) {
+	if c.retiredSummaryPending() {
+		c.interruptRetiredSummary()
+		return
+	}
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	c.compactCut, c.compactCutResume = compactTurnCut{}, false
@@ -500,6 +530,10 @@ func (c *conv) idleNow() bool {
 func (c *conv) checkInterrupt() {
 	recs, err := wsinbox.DrainInterrupt(c.inbox)
 	if err != nil || len(recs) == 0 {
+		return
+	}
+	if p := c.summaryPending; p != nil && p.retired {
+		c.interruptRetiredSummary()
 		return
 	}
 	if p := c.summaryPending; p != nil {

@@ -51,6 +51,14 @@ const (
 	compactStageQueued    = "queued"
 	compactStageRunning   = "running"
 	compactStageCompleted = "completed"
+	// compactStageRetired marks a compaction rotation whose holder was retired
+	// before the separate summarizer finished. A restart re-runs the rotation
+	// from the ring and audit evidence instead of resuming the old session.
+	// It carries no RotatedAfterSends: input held during the summary window
+	// must not void the handoff.
+	compactStageRetired = "retired"
+
+	retiredSummaryTriggerPath = "retired_summary_restart"
 )
 
 // PendingCompaction holds a carry-forward compaction handoff (for a rotated
@@ -96,6 +104,21 @@ func pendingCompactionFromState(note string, resume, resumeInternal bool, origin
 
 func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 	if pc == nil {
+		return
+	}
+	if pc.Stage == compactStageRetired {
+		// The old holder is gone; rotate processless on the next kick.
+		c.compactPending = &compactRequest{
+			resume:      pc.Resume,
+			internal:    pc.ResumeInternal,
+			auto:        pc.Origin == wslive.TriggerAuto,
+			forceRotate: true,
+			rotate:      true,
+			triggerPath: retiredSummaryTriggerPath,
+		}
+		if pc.Origin != "" {
+			c.compactOrigin = pc.Origin
+		}
 		return
 	}
 	if pc.Stage == compactStageQueued && (!c.rec.Lead || c.compactCutResume) {
@@ -372,7 +395,7 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 		dest.publishCompaction(false)
 		usesRotation := forceRotate || dest.wsManagedCompaction()
 		if usesRotation {
-			out = CompactResult{"queued", "ws-managed compaction waits for the idle boundary" + dest.compactQueuedGuidance(dest == own)}
+			out = CompactResult{"queued", "ws-managed compaction queued" + dest.compactQueuedGuidance(dest == own)}
 		} else {
 			out = CompactResult{"queued", "native compaction waits for the idle boundary" + dest.compactQueuedGuidance(dest == own)}
 		}
@@ -384,6 +407,46 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 		}
 	})
 	return out
+}
+
+// retiresFirst reports a compaction (pooled-summary) rotation whose holder is
+// retired before the separate summarizer starts. Harness-switch, account-slot
+// and durable rotations keep retirement inside finishExternalSessionRotation.
+func (c *conv) retiresFirst(req *compactRequest) bool {
+	return req.target == nil && req.targetSlotID == "" && req.slotOverrideRev == 0 &&
+		!strings.Contains(req.triggerPath, "account_slot") && !c.r.durableProcess(c.rec.Backend)
+}
+
+// retireBeforeSummary ends the old holder once rotation evidence is captured
+// and persists the retired handoff so a daemon restart mid-summary completes
+// the rotation rather than resuming the retired session.
+func (c *conv) retireBeforeSummary() error {
+	// One record write carries both the cleared holder and the retired
+	// handoff, so a crash never sees a holderless record without it.
+	deferred := c.deferRecordPersist
+	c.deferRecordPersist = true
+	defer func() {
+		c.deferRecordPersist = deferred
+		if !deferred {
+			c.flushRecord()
+		}
+	}()
+	if err := c.retireCompactionProcess(); err != nil {
+		return fmt.Errorf("retire session holder: %w", err)
+	}
+	resume, internal, origin := c.compactResume, c.compactResume && c.compactResumeInternal, c.compactOrigin
+	c.update(func(rec *Record) {
+		rec.PendingCompaction = &PendingCompaction{Resume: resume, ResumeInternal: internal, Origin: origin, Stage: compactStageRetired}
+	})
+	return nil
+}
+
+// clearRetiredSummaryHandoff drops a retired handoff whose rotation failed on
+// the live loop; the failure path already reported it.
+func (c *conv) clearRetiredSummaryHandoff() {
+	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired {
+		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+	}
 }
 
 func (r *Runner) compactDescendant(own, child Record) bool {
@@ -1009,6 +1072,11 @@ func (c *conv) compactIdle() bool {
 			c.setStatus(func() { c.lastErr = "compaction requires a running harness" })
 			c.releaseHeld()
 			return false
+		}
+		if c.proc == nil && req.triggerPath == retiredSummaryTriggerPath {
+			// A restart-restored retired handoff rotates processless: no start
+			// loaded the summary routes, so resolve them before the ladder.
+			c.loadCompactionSummary(compactionConfigGen.Load())
 		}
 		hasDelta := true
 		if req.lead == nil {

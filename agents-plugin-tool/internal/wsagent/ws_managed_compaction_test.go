@@ -1566,9 +1566,14 @@ func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
 			if len(starts) != 1 || len(sends) != 1 {
 				t.Fatalf("old holder received input: starts=%d sends=%d", len(starts), len(sends))
 			}
-			// A delayed native command acknowledgement must not lift the pooled hold.
-			before.events <- Event{compactCommandDone: true, Live: &wslive.Event{Kind: wslive.KindStatus}}
-			c.do(func() {})
+			// Retire-first: the old holder closed before the summarizer ran, so no
+			// late event from it can lift the pooled hold.
+			before.mu.Lock()
+			retired := before.closed
+			before.mu.Unlock()
+			if !retired {
+				t.Fatal("old holder still running during the pooled summary")
+			}
 			close(pool.release)
 			waitWSCompact(t, "one replacement", func() bool { starts, _, _ := b.snapshot(); return len(starts) == 2 })
 			replacement := b.latest()
@@ -1633,6 +1638,22 @@ func TestPooledSummaryCancellationAndInvalidation(t *testing.T) {
 			case <-future.done:
 			case <-time.After(5 * time.Second):
 				t.Fatal("rotation waiter leaked")
+			}
+			if kind == "stop" || kind == "turn" {
+				// Retire-first: the holder is already gone, so a stop or a stray turn
+				// epoch cannot resume it; the rotation respawns (deterministic after a
+				// stop, the accepted summary after a turn) instead of aborting.
+				if err := awaitRotation(future); err != nil {
+					t.Fatalf("retired rotation aborted: %v", err)
+				}
+				waitWSCompact(t, "retired rotation respawn", func() bool { starts, _, _ := b.snapshot(); return len(starts) == 2 })
+				if kind == "stop" {
+					assertSummaryLog(t, log, id, "outcome", "deterministic_after_retire")
+				}
+				if strings.Contains(log.String(), "outcome: aborted") {
+					t.Fatal(log.String())
+				}
+				return
 			}
 			if !errors.Is(awaitRotation(future), context.Canceled) {
 				t.Fatalf("future=%v", future.err)

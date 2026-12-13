@@ -296,15 +296,19 @@ func TestCompactionConfigTuneLiveReloadsRunningConversation(t *testing.T) {
 
 	// Tune global hard threshold to Y = 55% via config.tune without restarting.
 	tune(3, map[string]any{"key": "compaction.lead_hard", "value": "55%", "harness": "*", "scope": "global"})
-
-	// Next threshold check uses Y=55% and queues default ws-mode stage-1 compaction on the same running process.
-	backend.emit(wsagent.Event{Live: &wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens, Window: 100000}}})
-	lifecycleEventually(t, "compact sent at tuned threshold Y=55%", func() bool {
-		_, sends := backend.counts()
-		return len(sends) == 2 && strings.Contains(sends[1], "Call ws/compact directly with summary")
-	})
 	if starts, _ := backend.counts(); starts != 1 {
 		t.Fatalf("conversation restarted on live reload: starts=%d, want 1", starts)
+	}
+
+	// Next threshold check uses Y=55%: the idle ws-mode lead rotates directly
+	// (no self-summary prompt on the running process).
+	backend.emit(wsagent.Event{Live: &wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens, Window: 100000}}})
+	lifecycleEventually(t, "rotation at tuned threshold Y=55%", func() bool {
+		starts, _ := backend.counts()
+		return starts == 2
+	})
+	if _, sends := backend.counts(); strings.Contains(strings.Join(sends, "\n"), "Call ws/compact") {
+		t.Fatalf("tuned threshold sent a self-summary prompt: %q", sends)
 	}
 }
 

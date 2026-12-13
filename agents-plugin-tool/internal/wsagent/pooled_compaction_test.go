@@ -188,6 +188,9 @@ func TestPooledSummaryCachedRoutes(t *testing.T) {
 
 // Existing ring/state loading and holder lifecycle are outside this delta.
 // Hold the loop until the fake pool responds, so no replacement can add I/O.
+// Retire-first adds exactly one record write (cleared holder plus retired
+// handoff, batched) and the holder registry update; summary setup and the
+// pool handoff add nothing beyond that.
 func TestPooledSummaryActionIODelta(t *testing.T) {
 	for _, timeout := range []bool{false, true} {
 		t.Run(fmt.Sprintf("timeout=%v", timeout), func(t *testing.T) {
@@ -211,10 +214,24 @@ func TestPooledSummaryActionIODelta(t *testing.T) {
 				c.cancelSummaryRotation()
 				c.compactCommand = false
 			})
-			if !reflect.DeepEqual(before, after) {
-				t.Fatalf("summary setup/pool handoff added operations: before=%+v after=%+v", before, after)
+			delta := map[string]int64{}
+			for k, v := range after {
+				if d := v - before[k]; d != 0 {
+					delta[k] = d
+				}
 			}
-			t.Log("summary action setup and pool handoff: zero additional counted file operations; existing rotation and pool lifecycle excluded")
+			want := map[string]int64{
+				"file_io_total": 6, "file_io_create_temp": 2, "file_io_atomic_replace": 2, "file_io_stat": 1, "file_io_read_file": 1,
+				"file_io_site:wsagent/record.go:530:create_temp":              1,
+				"file_io_site:wsstate/replace_file_unix.go:11:atomic_replace": 2,
+				"file_io_site:wsdashboard/registry.go:365:stat":               1,
+				"file_io_site:wsdashboard/registry.go:375:read_file":          1,
+				"file_io_site:wsdashboard/registry.go:501:create_temp":        1,
+			}
+			if !reflect.DeepEqual(delta, want) {
+				t.Fatalf("summary setup/pool handoff I/O beyond the retire-first handoff: delta=%v want=%v", delta, want)
+			}
+			t.Log("summary action setup and pool handoff: only the batched retire-first record write and holder registry update; existing rotation and pool lifecycle excluded")
 		})
 	}
 }
@@ -451,7 +468,11 @@ func TestPooledSummaryEffectiveModeAndTuples(t *testing.T) {
 	})
 }
 
-func TestPooledSummaryInterruptRestoresIdle(t *testing.T) {
+// Retire-first successor of the interrupt-restores-idle case: the holder is
+// already retired, so an interrupt cuts the summarizer short and respawns on
+// the deterministic fallback without continuation, never back onto the old
+// holder.
+func TestPooledSummaryInterruptRespawnsWithoutContinuation(t *testing.T) {
 	pool := newControlledSummaryPool()
 	r, b, id, c := pooledTestRunner(t, pool)
 	log := pooledSummaryLogs(t, c)
@@ -464,7 +485,7 @@ func TestPooledSummaryInterruptRestoresIdle(t *testing.T) {
 	callback := false
 	c.do(func() {
 		p = c.summaryPending
-		afterRotation(p, func(err error) error { callback = errors.Is(err, context.Canceled); return err })
+		afterRotation(p, func(err error) error { callback = err == nil; return err })
 		p.abort = append(p.abort, func() { t.Error("Interrupt ran callback-less abort hooks") })
 		c.compactResume, c.compactResumeInternal, c.compactOrigin = true, true, "manual"
 	})
@@ -472,37 +493,36 @@ func TestPooledSummaryInterruptRestoresIdle(t *testing.T) {
 	if _, err := r.Send(id, "held during summary"); err != nil {
 		t.Fatal(err)
 	}
-	if _, returned, err := r.Interrupt(id); err != nil {
+	if _, _, err := r.Interrupt(id); err != nil {
 		t.Fatal(err)
-	} else if len(returned) != 1 || !strings.Contains(returned[0], "held during summary") {
-		t.Fatalf("held input not returned: %q", returned)
 	}
 	wstestutil.WaitSignal(t, "interrupted rotation complete", p.done)
 	wstestutil.WaitSignal(t, "pool canceled", pool.canceled)
+	if err := awaitRotation(p); err != nil {
+		t.Fatalf("interrupt aborted the retired rotation: %v", err)
+	}
+	waitWSCompact(t, "deterministic respawn", func() bool { starts, _, _ := b.snapshot(); return len(starts) == 2 })
 	c.do(func() {
-		if !callback || c.summaryPending != nil || c.compactCommand || c.compactResume || c.compactResumeInternal || c.compactOrigin != "" {
-			t.Errorf("incomplete Interrupt cleanup: callback=%v pending=%v command=%v resume=%v internal=%v origin=%s", callback, c.summaryPending, c.compactCommand, c.compactResume, c.compactResumeInternal, c.compactOrigin)
+		if !callback || c.summaryPending != nil || c.compactResume || c.compactResumeInternal {
+			t.Errorf("incomplete Interrupt cleanup: callback=%v pending=%v resume=%v internal=%v", callback, c.summaryPending, c.compactResume, c.compactResumeInternal)
 		}
 	})
+	replacement := b.latest()
 	if _, err := r.Send(id, "new after interrupt"); err != nil {
 		t.Fatal(err)
 	}
-	waitWSCompact(t, "new inbox delivered on original holder", func() bool {
-		sends, _ := old.sent()
-		return strings.Contains(strings.Join(sends, " "), "new after interrupt")
+	waitWSCompact(t, "new inbox delivered on the replacement", func() bool {
+		return strings.Contains(joinedSends(replacement), "new after interrupt")
 	})
-	old.events <- Event{TurnEnd: true}
-	waitWSCompact(t, "lead idle after interrupted summary", func() bool { st, err := r.Get(id); return err == nil && st.Status == StatusIdle })
-	starts, _, _ := b.snapshot()
-	pool.mu.Lock()
-	calls := len(pool.requests)
-	pool.mu.Unlock()
-	if len(starts) != 1 || calls != 1 || !errors.Is(awaitRotation(p), context.Canceled) {
-		t.Fatalf("starts=%d calls=%d err=%v", len(starts), calls, p.err)
+	if got := joinedSends(old); strings.Contains(got, "new after interrupt") || strings.Contains(got, "held during summary") {
+		t.Fatalf("retired holder received input: %q", got)
+	}
+	if strings.Contains(joinedSends(replacement), "Continue the work that was pending.") {
+		t.Fatal("interrupted rotation continued the work")
 	}
 	assertSummaryLog(t, log, id, "pass1", "canceled")
-	assertSummaryLog(t, log, id, "outcome", "aborted")
-	if got := log.String(); strings.Contains(got, "outcome: mechanical") || strings.Contains(got, "pass3: ") {
+	assertSummaryLog(t, log, id, "outcome", "deterministic_after_retire")
+	if got := log.String(); strings.Contains(got, "outcome: aborted") || strings.Contains(got, "pass3: ") {
 		t.Fatal(log.String())
 	}
 }

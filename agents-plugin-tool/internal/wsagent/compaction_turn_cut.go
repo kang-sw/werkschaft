@@ -86,8 +86,23 @@ func (c *conv) allowsCompactCut() bool {
 	return caps != nil && caps.Allows(ItemInterrupt)
 }
 
+// stopsAtToolBoundary reports whether a self request on a harness without
+// turn interrupt ends the turn at the completed tool batch: ws-managed
+// rotation retires the holder before its separate summarizer starts, so the
+// harness's own turn need not settle first. Only an explicit ws/compact stops:
+// native auto-compaction reconciliation keeps the turn and its lean note.
+// Daemon-hosted loops gate their boundary themselves.
+func (c *conv) stopsAtToolBoundary(req *compactRequest) bool {
+	return req != nil && req.selfQueued && req.target == nil && req.triggerPath == "manual" && !c.allowsCompactCut() &&
+		c.r != nil && !c.r.durableProcess(c.rec.Backend) && c.wsManagedCompaction()
+}
+
 func (c *conv) compactQueuedGuidance(self bool) string {
-	if self && c.compactPending != nil && c.compactPending.selfQueued && c.allowsCompactCut() {
+	selfCut := self && c.compactPending != nil && c.compactPending.selfQueued
+	if selfCut && c.wsManagedCompaction() && (c.allowsCompactCut() || c.stopsAtToolBoundary(c.compactPending)) {
+		return ". This session stops once the current tool batch finishes; a separate summarizer writes the handoff and a fresh session continues the work. Make no further tool calls"
+	}
+	if selfCut && c.allowsCompactCut() {
 		return ". Compaction waits for the current tool batch to finish, then requests an end to this turn. Make no further tool calls"
 	}
 	if self {
@@ -110,12 +125,25 @@ func (c *conv) cutAtToolBoundary(ev Event) bool {
 	req := c.compactPending
 	if req == nil || !req.selfQueued || c.compactCut.attempted || c.compactInterruptOwned() ||
 		!c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.quitting ||
-		c.compacting || c.compactCommand || !c.allowsCompactCut() || c.released() != "" ||
-		!ev.boundary.claim() {
+		c.compacting || c.compactCommand || c.released() != "" {
+		return false
+	}
+	stop := c.stopsAtToolBoundary(req)
+	if !stop && !c.allowsCompactCut() || !ev.boundary.claim() {
 		return false
 	}
 	c.compactCut.attempted = true
 	c.disarmModelWait()
+	if stop {
+		// No interrupt is available: the turn ends here as an owned cut and
+		// the rotation that follows retires the still-running holder.
+		c.compactCut.issued = req
+		fmt.Fprintf(c.r.opts.Log, "agent %s: compaction turn stop issued at completed tool batch\n", c.rec.ReplyID)
+		c.summaryReason = wslive.TurnAborted
+		c.endTurn("", false)
+		c.summaryReason = ""
+		return true
+	}
 	if ev.boundaryGate != nil {
 		ev.boundaryGate.cut = true
 	} else if err := c.proc.Interrupt(); err != nil {

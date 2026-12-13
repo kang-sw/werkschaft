@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type pirpcSlotTestBackend struct {
@@ -631,7 +632,7 @@ func TestProcessRestartAutoAppliesPendingAccountSlot(t *testing.T) {
 }
 
 func TestCompactionTimingCommitsPendingAccountSlotAllHarnesses(t *testing.T) {
-	t.Run("agy_stage1_usage_limit_fallback_commits_pending_slot", func(t *testing.T) {
+	t.Run("agy_dashboard_compact_commits_pending_slot", func(t *testing.T) {
 		root := t.TempDir()
 		home := t.TempDir()
 		slotBDir := filepath.Join(t.TempDir(), "agy-slot-b")
@@ -659,39 +660,39 @@ func TestCompactionTimingCommitsPendingAccountSlotAllHarnesses(t *testing.T) {
 		}
 		c.signalInbox()
 
-		// Stage 1 prompt arrives on old process; simulate Stage 1 hitting 429/usage limit.
+		// The dashboard /compact rotates directly (no self-summary turn on the
+		// old process) and MUST switch cleanly onto slot-b in exactly one
+		// restart. It does not resume, so the restore rides the next input on
+		// the new process.
 		p1 := b.latest()
-		waitWSCompact(t, "stage 1 prompt sent", func() bool {
-			sends, _ := p1.sent()
-			return len(sends) == 2
-		})
-		p1.events <- Event{TurnStart: true}
-		p1.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 quota exceeded"}}
-		p1.events <- Event{TurnEnd: true, TurnError: "429 quota exceeded"}
-
-		// Post-compaction/failover process MUST switch cleanly onto slot-b in
-		// exactly one restart (no duplicate Stage 2 rotation) and send restore
-		// continuation on the new process.
-		waitWSCompact(t, "agy switched to slot-b", func() bool {
+		wstestutil.Wait(t, "agy switched to slot-b", func() (bool, string) {
 			starts, _, _ := b.snapshot()
-			if len(starts) != 2 {
-				return false
-			}
 			sends, _ := b.latest().sent()
-			return len(sends) == 1
+			return len(starts) == 2, fmt.Sprintf("starts=%d latest sends=%d", len(starts), len(sends))
+		})
+		if _, err := runner.Send(st.ID, "after compact"); err != nil {
+			t.Fatal(err)
+		}
+		wstestutil.Wait(t, "restore on slot-b", func() (bool, string) {
+			starts, _, _ := b.snapshot()
+			sends, _ := b.latest().sent()
+			return len(sends) == 1, fmt.Sprintf("starts=%d latest sends=%q", len(starts), sends)
 		})
 		starts, _, _ := b.snapshot()
 		if len(starts) != 2 {
 			t.Fatalf("expected exactly 2 starts, got %d", len(starts))
 		}
 		if starts[1].AccountConfigDir != slotBDir || starts[1].SessionID != "" {
-			t.Fatalf("agy stage1 failover start = %+v, want slotBDir fresh session", starts[1])
+			t.Fatalf("agy compaction start = %+v, want slotBDir fresh session", starts[1])
+		}
+		if sends, _ := p1.sent(); len(sends) != 1 {
+			t.Fatalf("old process received a self-summary prompt: %q", sends)
 		}
 		sends, _ := b.latest().sent()
-		if len(sends) != 1 || !strings.Contains(sends[0], "<ws-restore") || !strings.Contains(sends[0], "slot-b") {
+		if len(sends) != 1 || !strings.Contains(sends[0], "<ws-restore") || !strings.Contains(sends[0], "after compact") {
 			t.Fatalf("expected restore continuation prompt on slot-b, got %q", sends)
 		}
-		waitSlotRecord(t, runner, st.ID, "slot-b", "agy stage1 fallback slot commit")
+		waitSlotRecord(t, runner, st.ID, "slot-b", "agy compaction slot commit")
 	})
 
 	t.Run("agy_proc_nil_slash_compact_commits_pending_slot", func(t *testing.T) {

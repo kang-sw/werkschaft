@@ -254,6 +254,11 @@ func TestCompactCutSpawnedWorkerSettlement(t *testing.T) {
 
 func cutResume(resume bool) *bool { return &resume }
 
+func cutDurableBackend(c *conv) {
+	c.rec.Backend = "durable-stub"
+	c.r.opts.Backends = map[string]BackendRegistration{"durable-stub": {ProcessKind: ProcessDurable}}
+}
+
 func assertCutWaitRunning(t *testing.T, r *Runner, id string) {
 	t.Helper()
 	res, err := r.Wait(context.Background(), id, time.Millisecond)
@@ -375,8 +380,11 @@ func TestCompactCutOwnershipAndAttribution(t *testing.T) {
 		{name: "manual cancel", setup: func(c *conv, _ *fakeProc) { c.interruptAsked = true }},
 		{name: "watchdog cancel", setup: func(c *conv, _ *fakeProc) { c.modelWaitCancelling = true }},
 		{name: "hard-cap cancel", setup: func(c *conv, _ *fakeProc) { c.compactHardInterrupt = true }},
-		{name: "missing capability", setup: func(c *conv, _ *fakeProc) { c.caps = nil }},
-		{name: "unsupported capability", setup: func(c *conv, _ *fakeProc) { c.caps = &Capabilities{} }},
+		// Without interrupt a ws-managed self request stops at the boundary
+		// (TestRetireFirstNoInterruptWorkerStopsAtToolBoundary); a durable loop
+		// gates its own boundary, so neither path fires here.
+		{name: "missing capability", setup: func(c *conv, _ *fakeProc) { c.caps = nil; cutDurableBackend(c) }},
+		{name: "unsupported capability", setup: func(c *conv, _ *fakeProc) { c.caps = &Capabilities{}; cutDurableBackend(c) }},
 		{name: "descendant", setup: func(c *conv, _ *fakeProc) { c.compactPending.selfQueued = false }},
 		{name: "ended in stream", later: []Event{{TurnEnd: true}}},
 		{name: "later model output", later: []Event{{ModelContent: true}}},

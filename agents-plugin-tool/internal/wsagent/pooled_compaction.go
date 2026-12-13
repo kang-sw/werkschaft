@@ -185,6 +185,9 @@ type pendingRotation struct {
 	err    error
 	after  []func(error) error
 	abort  []func()
+	// retired marks a compaction rotation whose holder already retired; only
+	// conversation close or daemon quit may still abort it.
+	retired bool
 }
 
 func (*pendingRotation) Error() string { return "compaction summary pending" }
@@ -473,8 +476,17 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	}
 	req = &reqCopy
 	c.cancelSummaryRotation(errSummarySuperseded)
+	// Evidence is captured: a compaction rotation retires the old holder before
+	// the separate summarizer starts. compactCommand, summaryPending and the held
+	// inbox stay set across retire -> summarize -> respawn.
+	retired := c.retiresFirst(req)
+	if retired {
+		if err := c.retireBeforeSummary(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithCancelCause(context.Background())
-	p := &pendingRotation{done: make(chan struct{}), cancel: cancel}
+	p := &pendingRotation{done: make(chan struct{}), cancel: cancel, retired: retired}
 	proc, turnEpoch := c.proc, c.summaryTurnEpoch
 	c.summaryPending = p
 	c.stopCompactWatchdog()
@@ -540,7 +552,11 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				return
 			default:
 			}
-			if ctx.Err() != nil || c.closed || c.quitting || c.proc != proc || c.summaryTurnEpoch != turnEpoch {
+			// A retired holder's own exit, an interrupt, or a new turn epoch cannot
+			// resume the retired session: they land on the deterministic fallback
+			// prepared before the ladder and respawn. Only close or quit aborts.
+			superseded := ctx.Err() != nil || c.proc != proc || c.summaryTurnEpoch != turnEpoch
+			if c.closed || c.quitting || superseded && !p.retired {
 				log("outcome", "aborted")
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 				c.compactOrigin = ""
@@ -551,6 +567,8 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if accepted && summary != nil {
 				in.summary = mergePooledWorkerSummary(summary, req.lead, in.summary)
 				in.summaryPass, in.omitted = result.Pass, result.Omitted
+			} else if superseded {
+				outcome = "deterministic_after_retire"
 			}
 			log("outcome", outcome)
 			rotated, err := c.finishExternalSessionRotation(req, trigger, in)
@@ -559,6 +577,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			}
 			if err != nil {
 				c.compactCommand = false
+				if p.retired {
+					c.clearRetiredSummaryHandoff()
+				}
 			}
 			c.finishAlarmCompactionBoundary()
 			p.finish(err, true)

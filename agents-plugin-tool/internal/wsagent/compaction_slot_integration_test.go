@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func compactionSlotRegistry(t *testing.T, harness string) (*wscred.AccountSlotRegistry, string) {
@@ -467,19 +468,30 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 				t.Fatalf("retired before summary: %d", len(starts))
 			}
 			if strings.Contains(mode, "interrupt") {
+				// A threshold rotation retired its holder before the summary, so
+				// the interrupt lands on the deterministic fallback and respawns;
+				// the account-slot rotation keeps its holder and aborts in place.
+				retired := mode == "threshold_interrupt"
 				var pending *pendingRotation
 				c.do(func() { pending = c.summaryPending })
 				if _, _, err := runner.Interrupt(worker.ID); err != nil {
 					t.Fatal(err)
 				}
-				select {
-				case <-pending.done:
-				default:
-					t.Fatal("Interrupt returned without finishing rotation")
+				if retired {
+					wstestutil.WaitSignal(t, "retired rotation settled", pending.done)
+					if err := awaitRotation(pending); err != nil {
+						t.Fatalf("interrupted retired rotation failed: %v", err)
+					}
+				} else {
+					select {
+					case <-pending.done:
+					default:
+						t.Fatal("Interrupt returned without finishing rotation")
+					}
 				}
 				waitWSCompact(t, "interrupted worker report delivered", func() bool { mu.Lock(); defer mu.Unlock(); return len(reports) == 1 })
 				c.do(func() {
-					if c.rec.TurnOpen || c.rec.PendingCompaction != nil || c.summaryPending != nil || c.compactCommand || c.compactResume || c.compactResumeInternal || c.compactOrigin != "" {
+					if c.rec.TurnOpen || c.rec.PendingCompaction != nil && !retired || c.summaryPending != nil || c.compactCommand || c.compactResume || c.compactResumeInternal || c.compactOrigin != "" && !retired {
 						t.Errorf("worker not settled after interrupt: open=%v pending=%+v summary=%v command=%v", c.rec.TurnOpen, c.rec.PendingCompaction, c.summaryPending, c.compactCommand)
 					}
 				})
@@ -488,8 +500,11 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 					t.Fatalf("dashboard remains compacting: %+v err=%v", st, err)
 				}
 				starts, _, _ := b.snapshot()
-				if len(starts) != 1 {
-					t.Fatalf("interrupted worker replaced holder: %d", len(starts))
+				if want := map[bool]int{false: 1, true: 2}[retired]; len(starts) != want {
+					t.Fatalf("interrupted worker holders=%d want %d", len(starts), want)
+				}
+				if retired && c.record().SessionID != "" {
+					t.Fatal("interrupted retired rotation resumed the old session")
 				}
 				return
 			}
