@@ -147,6 +147,14 @@ type HostedStore interface {
 	Close() error
 }
 
+// LazyHostedStore separates metadata startup and updates from preview payloads.
+// PutMeta updates an existing row and never changes its tail columns.
+type LazyHostedStore interface {
+	LoadMeta() ([]HostedJobRow, error)
+	LoadTails(id string) ([3][]byte, error)
+	PutMeta(row HostedJobRow) error
+}
+
 // ErrHostedStoreClosed is a HostedStore's answer after Close.
 var ErrHostedStoreClosed = errors.New("hosted exec store is closed")
 

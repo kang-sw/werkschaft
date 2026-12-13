@@ -166,6 +166,9 @@ func (r *OutputRings) snapshotLocked(c *outChunk) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.degradeLocked(err)
+		if err == nil {
+			r.committedBytes += snapshot.Meta.Size
+		}
 		if c.detached || c.putGeneration != gen {
 			return
 		}

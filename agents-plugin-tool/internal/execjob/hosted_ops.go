@@ -400,7 +400,9 @@ func (h *Hosted) List(owner string) ([]HostedView, int) {
 	h.mu.Unlock()
 	views := make([]HostedView, 0, len(mine))
 	for _, j := range mine {
-		views = append(views, h.view(j, 0))
+		h.mu.Lock()
+		views = append(views, HostedView{HostedJobRow: h.rowLocked(j)})
+		h.mu.Unlock()
 	}
 	sort.Slice(views, func(a, b int) bool {
 		ra, rb := views[a].HostedJobRow, views[b].HostedJobRow
@@ -416,6 +418,16 @@ func (h *Hosted) List(owner string) ([]HostedView, int) {
 	if len(views) > HostedListMax {
 		more = len(views) - HostedListMax
 		views = views[:HostedListMax]
+	}
+	for i, v := range views {
+		if v.Terminal() {
+			if out := h.output(v.ID); out != nil {
+				for s := range v.Tails {
+					v.Tails[s] = out.Tail(Stream(s), HostedPreviewBytes).Data
+				}
+			}
+		}
+		views[i] = h.lockView(v)
 	}
 	return views, more
 }
@@ -484,6 +496,11 @@ func (h *Hosted) view(j *hostedJob, outcome HostedOutcome) HostedView {
 	h.mu.Lock()
 	v := HostedView{HostedJobRow: h.rowLocked(j), Outcome: outcome}
 	h.mu.Unlock()
+	if v.Terminal() {
+		for s := range v.Tails {
+			v.Tails[s] = j.out.Tail(Stream(s), HostedPreviewBytes).Data
+		}
+	}
 	return h.lockView(v)
 }
 

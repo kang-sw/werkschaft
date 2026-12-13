@@ -20,8 +20,9 @@ import (
 // The daemon's hosted exec jobs: their metadata store and exit copies live
 // in the daemon's state directory.
 const (
-	hostedExecStoreName = "exec-jobs.db"
-	hostedExecExitsName = "exec-exits"
+	hostedExecStoreName  = "exec-jobs.db"
+	hostedExecOutputName = "exec-output.db"
+	hostedExecExitsName  = "exec-exits"
 )
 
 // hostedExecLink binds the daemon's hosted exec jobs once they exist. The
@@ -93,6 +94,12 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		fmt.Fprintf(logw, "dashboard: hosted exec unavailable: %v\n", err)
 		return nil
 	}
+	var cold execjob.ColdOutputStore
+	if output, err := execjob.OpenColdOutputStore(filepath.Join(dir, hostedExecOutputName), execjob.ColdStoreOptions{Logf: func(format string, args ...any) { fmt.Fprintf(logw, "dashboard: "+format+"\n", args...) }}); err != nil {
+		fmt.Fprintf(logw, "dashboard: cold exec output unavailable: %v\n", err)
+	} else {
+		cold = output
+	}
 	// The native controller is the holder's child; projection has no lease.
 	// A lock setup failure costs only exec.locked (no binary) or its display
 	// (no projection); plain hosted exec must stay available.
@@ -115,6 +122,7 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		Locks:        locks,
 		Holders:      holders,
 		Store:        store,
+		ColdStore:    cold,
 		Sessions:     execSessions{r: runner, notice: link.notice},
 		ExitDir:      filepath.Join(dir, hostedExecExitsName),
 		Log:          logw,
@@ -123,6 +131,9 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 	if err != nil {
 		if projector != nil {
 			_ = projector.Close()
+		}
+		if cold != nil {
+			_ = cold.Close()
 		}
 		_ = store.Close()
 		link.unavailable.Store(true)

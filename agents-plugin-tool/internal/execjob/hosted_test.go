@@ -506,6 +506,10 @@ func newFastRetireFixture(t *testing.T, window time.Duration) *hostedFixture {
 func (fx *hostedFixture) open(window time.Duration) {
 	fx.t.Helper()
 	opts := HostedOptions{Holders: fx.holders, Store: fx.store, Sessions: fx.sessions, ExitDir: fx.exitDir, Window: window, OnRunning: fx.onRunning, Now: fx.now, DeadlineAfter: fx.deadlineAfter}
+	if fx.deadlineAfter != nil {
+		// This fixture records job deadlines only; cold sweeping has its own fixture.
+		opts.Ring.IdleTTL = -1
+	}
 	if fx.fastRetire {
 		opts.RetireRetryMin, opts.RetireRetryMax = time.Millisecond, 4*time.Millisecond
 	}

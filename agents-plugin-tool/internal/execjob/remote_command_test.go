@@ -38,7 +38,7 @@ func TestRemoteCommandSpill(t *testing.T) {
 				t.Fatalf("spill round trip: %v", err)
 			}
 			fx := newHostedFixture(t, time.Hour)
-			j := &hostedJob{scriptPath: path, done: make(chan struct{})}
+			j := &hostedJob{scriptPath: path, done: make(chan struct{}), out: fx.h.rings.NewJob("script-test")}
 			fx.h.mu.Lock()
 			fx.h.endLocked(j)
 			fx.h.mu.Unlock()

@@ -62,6 +62,7 @@ type OutputRings struct {
 	mu                   sync.Mutex
 	opts                 RingOptions
 	used                 int64
+	committedBytes       int64 // Successful cold puts; protected by mu.
 	front, back          *lruNode
 	writer               *outputSpill
 	jobs                 map[string]*JobOutput
@@ -459,6 +460,9 @@ func (r *OutputRings) Restore(j *JobOutput, written [3]int64, stdoutTail, stderr
 	}
 	r.clearLocked(j)
 	j.lines = [streamCount]int64{}
+	// Eager compatibility previews are already hydrated; do not replace them
+	// with an empty lazy load on the first read of a restored job.
+	j.hydrated = true
 	tails := [streamCount][]byte{combinedTail, stdoutTail, stderrTail}
 	c := &outChunk{job: j, preview: true}
 	for s, b := range tails {
