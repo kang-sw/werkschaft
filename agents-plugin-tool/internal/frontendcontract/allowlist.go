@@ -9,7 +9,7 @@ import (
 )
 
 // DebtCeiling is lowered whenever debt rows retire. Adapters do not consume it.
-const DebtCeiling = 318
+const DebtCeiling = 298
 
 type Allowance struct{ Rule, File, Symbol, Kind, Reason, Retire string }
 

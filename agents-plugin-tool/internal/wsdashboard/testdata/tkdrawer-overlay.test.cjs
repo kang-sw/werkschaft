@@ -213,6 +213,7 @@ test('outside-click dismisses #tkdrawer via collapse() while excluding all track
     lastInput: 'pointer',
     imgRetry() {},
     insMove() {},
+    trackerScroll() {},
     mvOver() {},
     mvDropped() {},
     pmClick() {},
@@ -396,6 +397,9 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   } };
   frameCtx.window.MutationObserver = frameCtx.MutationObserver;
   frameCtx.window.ResizeObserver = frameCtx.ResizeObserver;
+  frameCtx.window.requestAnimationFrame = frameCtx.requestAnimationFrame;
+  frameCtx.window.cancelAnimationFrame = frameCtx.cancelAnimationFrame;
+  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js'), frameCtx);
   vm.runInContext(shellSrc + '\n' + railKeySrc + '\n' + railOpenSrc + '\n' + shFrameInitSrc + '\nshFrameInit();', frameCtx);
 
   function flushFrames() {

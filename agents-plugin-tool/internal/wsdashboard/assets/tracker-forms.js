@@ -210,6 +210,7 @@
     mark.textContent = MP.ch; d.appendChild(mark);
     box.parentNode.appendChild(d);
     var r = box.getBoundingClientRect(), x = r.left + mark.offsetLeft - box.scrollLeft, y = r.top + mark.offsetTop - box.scrollTop, lh = mark.offsetHeight;
+    MP.anchor = { x: mark.offsetLeft, y: mark.offsetTop, height: lh };
     d.remove();
     return { x: x, top: y, bottom: y + lh };
   }
@@ -218,6 +219,25 @@
     var p = $('tkmpop'), a = mentionAnchor(box), w = p.offsetWidth, h = p.offsetHeight;
     p.style.left = Math.max(8, Math.min(a.x - 4, innerWidth - w - 8)) + 'px';
     p.style.top = (a.top - h - 4 >= 8 ? a.top - h - 4 : Math.min(a.bottom + 4, innerHeight - h - 8)) + 'px';
+  }
+  function mentionScroll() {
+    var mp = MP, box = $(mp.box), p = $('tkmpop');
+    if (!box || document.activeElement !== box || !mentionToken(box)) {
+      window.wsWritePhase(function () { if (MP === mp) mentionClose(); }, { owner: 'tracker', key: 'mention' });
+      return;
+    }
+    // The caret's content offset is measured when its token is drawn. Scroll
+    // only translates that content; it must not rebuild a hidden mirror.
+    var anchor = mp.anchor;
+    if (!anchor) return;
+    var r = box.getBoundingClientRect(), x = r.left + anchor.x - box.scrollLeft, top = r.top + anchor.y - box.scrollTop;
+    var w = p.offsetWidth, h = p.offsetHeight;
+    var left = Math.max(8, Math.min(x - 4, innerWidth - w - 8));
+    var y = top - h - 4 >= 8 ? top - h - 4 : Math.min(top + anchor.height + 4, innerHeight - h - 8);
+    window.wsWritePhase(function () {
+      if (MP !== mp) return;
+      p.style.left = left + 'px'; p.style.top = y + 'px';
+    }, { owner: 'tracker', key: 'mention' });
   }
   function mentionClose() {
     if (!MP) return;

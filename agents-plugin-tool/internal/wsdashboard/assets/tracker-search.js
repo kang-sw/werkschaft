@@ -140,7 +140,26 @@
     var down = r.bottom - 3 + h <= lo || lo - r.bottom >= r.top - hi;
     m.style.top = Math.round(down ? r.bottom - 3 : r.top + 3 - h) + 'px';
   }
-  function placeShownMore() { Array.prototype.forEach.call(document.querySelectorAll('.tk .irow:hover, .tk .irow:focus-within, .tk .irow.sel'), placeMore); }
+  function placeMoreOnScroll(row) {
+    var m = row.querySelector(':scope > .ir-more');
+    if (!m) return;
+    var r = row.getBoundingClientRect(), c = $(ui.page ? 'tkpage' : 'tkclip').getBoundingClientRect();
+    var ind = Number(row.style.getPropertyValue('--ind')) || 0, left = r.left + 28 + ind * 16;
+    // Scroll translates the row without changing the preview's established width.
+    var h = m.offsetHeight, lo = Math.min(c.bottom, window.innerHeight) - 4, hi = Math.max(c.top, 0) + 4;
+    var down = r.bottom - 3 + h <= lo || lo - r.bottom >= r.top - hi;
+    return { el: m, left: Math.round(left) + 'px', width: Math.round(Math.max(220, r.right - 6 - left)) + 'px',
+      top: Math.round(down ? r.bottom - 3 : r.top + 3 - h) + 'px' };
+  }
+  function placeShownMore() {
+    var placements = Array.prototype.map.call(document.querySelectorAll('.tk .irow:hover, .tk .irow:focus-within, .tk .irow.sel'), placeMoreOnScroll);
+    window.wsWritePhase(function () {
+      placements.forEach(function (p) {
+        if (!p) return;
+        p.el.style.left = p.left; p.el.style.width = p.width; p.el.style.top = p.top;
+      });
+    }, { owner: 'tracker', key: 'shown-more' });
+  }
   var lastPointer = 'mouse', lastInput = 'pointer'; // the focused row is restored after a re-render only for keyboard use
 
   var QUICK = { confirm: 1, unassign: 1, accept: 1, ihide: 1, iunhide: 1, chide: 1, cunhide: 1, comment: 1, claim: 1, unopen: 1, approve: 1, unrequest: 1, uncc: 1, 'uncc-org': 1 };

@@ -272,8 +272,12 @@ process.stdout.write(bad.join("\n"));
 // holding the read view's slot when the markup has one.
 const trackerWikiHTMLStubs = `
 var bad = [], refs = [], renders = 0, frames = 0;
-var ui = { store: 'A', wiki: {}, layout: 'wide', win: false, edpv: {}, eatt: {} };
+var ui = { store: 'A', open: 'A', wiki: {}, layout: 'wide', win: false, edpv: {}, eatt: {} };
 var document = { body: { tag: 'body' } }, window = {};
+var layoutFrames = new Map(), layoutSeq = 0;
+window.requestAnimationFrame = function (f) { layoutFrames.set(++layoutSeq, f); return layoutSeq; };
+window.cancelAnimationFrame = function (id) { layoutFrames.delete(id); };
+eval(require('./testdata/asset-source.cjs').readAssetSource('wswhiteboard', 'layout-phase.js'));
 function render() { renders++; }
 function tabState() { return {}; }
 function wk() { return ui.wiki[ui.store]; }
@@ -288,6 +292,7 @@ function wkIc(id) { return '<svg>' + id + '</svg>'; }
 function wkMoreMenu() { return ''; }
 function refLinksHtml(h) { refs.push(h); return h; }
 function getComputedStyle() { return { overflowX: 'visible', overflowY: 'visible' }; }
+window.getComputedStyle = getComputedStyle;
 var layer = { hidden: true, style: {}, firstElementChild: null, sets: 0,
   set innerHTML(v) { this.sets++; this.firstElementChild = v ? { n: ++frames, html: v } : null; },
   get innerHTML() { return this.firstElementChild ? this.firstElementChild.html : ''; } };
@@ -332,7 +337,7 @@ var pending = [];
 function wkStartEdit(path) { bad.push('editor opened for ' + path); }
 var AD = { wiki: { read: function (store, name, path, cb) { pending.push({ store: store, path: path, cb: cb }); } } };
 `+loaders+read+frame+`
-function draw() { var h = wkPageRead(); wkFrameSync(drawn(h)); return h; }
+function draw() { var h = wkPageRead(); wkFrameSync(drawn(h)); window.wsLayoutScheduler.flush(); return h; }
 
 // A Markdown page keeps its article and its refLinksHtml pass; the layer stays empty and hidden.
 var a = ui.wiki.A = state({ page: 'notes/a', doc: { path: 'notes/a', kind: 'markdown', content: 'x', commit: 'c1', html: '<p>md</p>' } });

@@ -47,10 +47,15 @@ vm.runInContext(funcs(dash, ['drHeaderBottom', 'drMax']), ctx);
 var tkdrawer = el(), tkhandles = el(), tk = { window: win, O: { header: header, drawerHeight: ctx.drMax }, ui: { store: 'A', page: null },
   $: function (id) { return id === 'tkhandles' ? tkhandles : tkdrawer; } };
 vm.createContext(tk);
+var frames = [];
+win.requestAnimationFrame = function (f) { frames.push(f); return frames.length; };
+win.cancelAnimationFrame = function () {};
+vm.runInContext(require('./testdata/asset-source.cjs').readAssetSource('wswhiteboard', 'layout-phase.js'), tk);
+function flush() { frames.length = 0; win.wsLayoutScheduler.flush(); }
 vm.runInContext(funcs(render, ['fitDrawer']), tk);
 function allHeights(label, want) {
   check(label + ' drMax', ctx.drMax(), want);
-  ['A', 'B'].forEach(function (store) { tk.ui.store = store; tk.fitDrawer(); check(label + ' store ' + store, tkdrawer.style.props['--tkh'], want + 'px'); });
+  ['A', 'B'].forEach(function (store) { tk.ui.store = store; tk.fitDrawer(); flush(); check(label + ' store ' + store, tkdrawer.style.props['--tkh'], want + 'px'); });
 }
 allHeights('composer clearance retains 40px', 720);
 composerTop = 980;
@@ -66,15 +71,15 @@ allHeights('no space never goes negative', 0);
 composerTop = 650;
 allHeights('composer reappears', 510);
 delete tk.O.drawerHeight;
-tk.fitDrawer(); check('standalone full viewport below header', tkdrawer.style.props['--tkh'], '600px');
-headerBottom = 800; tk.fitDrawer(); check('standalone short viewport', tkdrawer.style.props['--tkh'], '0px');
-headerBottom = -10; tk.fitDrawer(); check('standalone negative header bottom', tkdrawer.style.props['--tkh'], '700px');
+tk.fitDrawer(); flush(); check('standalone full viewport below header', tkdrawer.style.props['--tkh'], '600px');
+headerBottom = 800; tk.fitDrawer(); flush(); check('standalone short viewport', tkdrawer.style.props['--tkh'], '0px');
+headerBottom = -10; tk.fitDrawer(); flush(); check('standalone negative header bottom', tkdrawer.style.props['--tkh'], '700px');
 
 // Exercise the actual mount observer without a browser or a window resize.
 var start = mount.indexOf('    if (window.ResizeObserver) {'), end = mount.indexOf("    window.addEventListener('scroll', wkFramePlace", start);
 if (start < 0 || end < 0) throw new Error('missing tracker boundary observer');
-var frames = [], watched = [], delivery, measures = 0, placements = 0;
-tk.window.ResizeObserver = true;
+var watched = [], delivery, measures = 0, placements = 0;
+tk.window.ResizeObserver = true; tk.document = { hidden: false }; tk.ui.open = 'A';
 tk.O.drawerHeight = ctx.drMax; tk.O.drawerBoundary = composer;
 tk.ResizeObserver = function (fn) { delivery = fn; this.observe = function (n) { watched.push(n); }; };
 tk.requestAnimationFrame = function (fn) { frames.push(fn); return frames.length; };
@@ -84,12 +89,12 @@ vm.runInContext(mount.slice(start, end), tk);
 check('header, handles, and composer observed', [watched[0] === header, watched[1] === tkhandles, watched[2] === composer], [true, true, true]);
 headerBottom = 40; composerTop = 650;
 delivery(); delivery(); check('observer coalesces callbacks outside delivery', [frames.length, measures], [1, 0]);
-frames[0](); check('observer refits after header change', [tkdrawer.style.props['--tkh'], measures, placements], ['570px', 1, 1]);
-composerVisible = false; delivery(); frames[1]();
+flush(); check('observer refits after header change', [tkdrawer.style.props['--tkh'], measures, placements], ['570px', 1, 1]);
+composerVisible = false; delivery(); flush();
 check('observer refits after display none', tkdrawer.style.props['--tkh'], '660px');
-composerVisible = true; composerTop = 600; delivery(); frames[2]();
+composerVisible = true; composerTop = 600; delivery(); flush();
 check('observer refits after composer resize/show', tkdrawer.style.props['--tkh'], '520px');
-tk.ui.page = 'A'; composerTop = 500; delivery(); frames[3]();
+tk.ui.page = 'A'; composerTop = 500; delivery(); flush();
 check('store page does not refit hidden drawer', tkdrawer.style.props['--tkh'], '520px');
 
 function cssContract(src, selector, label) {

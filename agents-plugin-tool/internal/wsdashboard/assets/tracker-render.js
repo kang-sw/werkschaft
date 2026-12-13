@@ -4,37 +4,36 @@
   // edge, where the drawer hangs. Batch both reads before both writes to avoid a forced
   // reflow between --tkhw and O.header.getBoundingClientRect(); if --tkhw changes, recheck
   // --tktop on the next frame in case the header wrapped.
-  var lastTkhw = '', lastTktop = '', measureTopFrame = 0;
+  var lastTkhw = '', lastTktop = '';
   function measure() {
-    var handles = $('tkhandles'), drawerEl = $('tkdrawer');
-    var w = handles ? Math.ceil(handles.getBoundingClientRect().width) : 0;
-    var top = O.header ? Math.max(0, Math.round(O.header.getBoundingClientRect().bottom)) : 0;
-    var hwVal = (w ? w + 6 : 0) + 'px', topVal = top + 'px';
-    var hwChanged = hwVal !== lastTkhw;
-    if (hwChanged) {
-      lastTkhw = hwVal;
-      document.documentElement.style.setProperty('--tkhw', hwVal);
-    }
-    if (drawerEl && topVal !== lastTktop) {
-      lastTktop = topVal;
-      drawerEl.style.setProperty('--tktop', topVal);
-    }
-    if (hwChanged && O.header && drawerEl && !measureTopFrame && typeof requestAnimationFrame === 'function') {
-      measureTopFrame = requestAnimationFrame(function () {
-        measureTopFrame = 0;
-        var nextTop = Math.max(0, Math.round(O.header.getBoundingClientRect().bottom)) + 'px';
-        if (nextTop !== lastTktop) {
-          lastTktop = nextTop;
-          drawerEl.style.setProperty('--tktop', nextTop);
+    window.wsReadPhase(function () {
+      var handles = $('tkhandles'), drawerEl = $('tkdrawer');
+      var w = handles ? Math.ceil(handles.getBoundingClientRect().width) : 0;
+      var top = O.header ? Math.max(0, Math.round(O.header.getBoundingClientRect().bottom)) : 0;
+      var hwVal = (w ? w + 6 : 0) + 'px', topVal = top + 'px';
+      window.wsWritePhase(function () {
+        var hwChanged = hwVal !== lastTkhw;
+        if (hwChanged) {
+          lastTkhw = hwVal;
+          document.documentElement.style.setProperty('--tkhw', hwVal);
         }
-      });
-    }
+        if (drawerEl && topVal !== lastTktop) {
+          lastTktop = topVal; drawerEl.style.setProperty('--tktop', topVal);
+        }
+        // Width changes can wrap the header; the next read follows this write.
+        if (hwChanged && O.header && drawerEl) measure();
+      }, { owner: 'tracker', key: 'measure' });
+    }, { owner: 'tracker', key: 'measure' });
   }
   // Every store fills the available space below the header. A host can supply its
   // maximum (including composer clearance); standalone pages use the viewport.
   function fitDrawer() {
-    var h = O.drawerHeight ? O.drawerHeight() : window.innerHeight - Math.max(0, Math.round(O.header.getBoundingClientRect().bottom));
-    $('tkdrawer').style.setProperty('--tkh', Math.max(0, h) + 'px');
+    window.wsReadPhase(function () {
+      var h = O.drawerHeight ? O.drawerHeight() : window.innerHeight - Math.max(0, Math.round(O.header.getBoundingClientRect().bottom));
+      window.wsWritePhase(function () {
+        $('tkdrawer').style.setProperty('--tkh', Math.max(0, h) + 'px');
+      }, { owner: 'tracker', key: 'drawer-height' });
+    }, { owner: 'tracker', key: 'drawer-height' });
   }
 
   // One handle per store, stacking leftward from the host's handle in stores() order, then
