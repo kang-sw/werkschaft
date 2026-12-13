@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscron"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
@@ -81,4 +84,74 @@ func (s *fixedLeads) Exists(id string) bool          { return s.leads[id] }
 func (s *fixedLeads) HeldSchedules(string) []string  { return nil }
 func (s *fixedLeads) Deliver(string, wsinbox.Cron, string) (wscron.Delivery, error) {
 	return wscron.Delivered, nil
+}
+
+// cronBindRecorder is the dashboard daemon's cron surface recording the
+// binding and every change it is told of, in order.
+type cronBindRecorder struct {
+	mu     sync.Mutex
+	events []string
+	svc    wsdashboard.CronService
+	onBind func(wsdashboard.CronService)
+}
+
+func (r *cronBindRecorder) SetCron(svc wsdashboard.CronService) {
+	r.mu.Lock()
+	r.events = append(r.events, "bind")
+	r.svc = svc
+	r.mu.Unlock()
+	if r.onBind != nil {
+		r.onBind(svc)
+	}
+}
+
+func (r *cronBindRecorder) CronChanged(owner string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, "change:"+owner)
+}
+
+// TestBindCronDashboardObservesBeforeBinding: the production wiring registers
+// the daemon's change observer before binding the service, so a change made
+// as the binding lands (here, from inside it) still reaches the daemon, and
+// the bound service lists and deletes through the scheduler.
+func TestBindCronDashboardObservesBeforeBinding(t *testing.T) {
+	store, err := wscron.OpenStore(filepath.Join(t.TempDir(), wscron.StoreName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := wscron.New(wscron.Options{Store: store, Sessions: &fixedLeads{leads: map[string]bool{"lead": true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		sched.SetOnChange(nil)
+		_ = sched.Close()
+	})
+	var id string
+	rec := &cronBindRecorder{onBind: func(svc wsdashboard.CronService) {
+		var err error
+		if id, _, err = sched.Add("lead", "daily", "@daily", "prompt", ""); err != nil {
+			t.Error(err)
+		}
+	}}
+	bindCronDashboard(rec, sched)
+	rec.mu.Lock()
+	events, svc := append([]string(nil), rec.events...), rec.svc
+	rec.mu.Unlock()
+	if want := []string{"bind", "change:lead"}; !slices.Equal(events, want) {
+		t.Fatalf("events = %v, want %v", events, want)
+	}
+	jobs, err := svc.List("lead")
+	if err != nil || len(jobs) != 1 || jobs[0].ID != id {
+		t.Fatalf("bound service list = %+v, %v (want %s)", jobs, err, id)
+	}
+	if err := svc.Delete("lead", id); err != nil {
+		t.Fatal(err)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if want := []string{"bind", "change:lead", "change:lead"}; !slices.Equal(rec.events, want) {
+		t.Fatalf("after the delete: %v, want %v", rec.events, want)
+	}
 }
