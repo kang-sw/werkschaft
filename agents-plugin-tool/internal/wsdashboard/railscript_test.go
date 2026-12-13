@@ -911,10 +911,17 @@ El.prototype.querySelector = function (sel) {
 El.prototype.querySelectorAll = function (sel) {
   var out = [];
   var self = this;
+  var m = sel.indexOf("[") >= 0 ? sel.match(/^\.?([a-z0-9_-]*)\[([^=\]]+)(?:="([^"]*)")?\]$/i) : null;
   (function walk(node) {
     for (var i = 0; i < node.children.length; i++) {
       var k = node.children[i];
-      if (sel[0] === "." && k.classList.contains(sel.slice(1))) out.push(k);
+      if (m) {
+        var clsOk = !m[1] || k.classList.contains(m[1]);
+        var attrOk = m[3] === undefined ? k.hasAttribute(m[2]) : k.getAttribute(m[2]) === m[3];
+        if (clsOk && attrOk) out.push(k);
+      } else if (sel[0] === "." && k.classList.contains(sel.slice(1))) {
+        out.push(k);
+      }
       walk(k);
     }
   })(self);
@@ -1066,6 +1073,29 @@ function topOrder(g) {
   var leaderHiw = leaderTop && leaderTop.querySelector(".hiw");
   check("leader menu header clones .hiw .sq-ov", !!(leaderHiw && leaderHiw.querySelector(".sq-ov")), true);
   check("leader menu header shows localized leader pill (en)", P.el.querySelector(".lmenu-leader-pill") && P.el.querySelector(".lmenu-leader-pill").textContent, "Squad Leader");
+
+  // Nested ID attributes and .remote-dot must be stripped from cloned header while preserving .sq-ov and the source row.
+  var rNested = makeRow("nested", { eligible: true, leader: true });
+  var nestedHiw = rNested.querySelector(".hiw");
+  nestedHiw.setAttribute("id", "hiw-nested");
+  rNested.querySelector(".hb").setAttribute("id", "hb-nested");
+  rNested.querySelector(".sq-ov").setAttribute("id", "sq-nested");
+  var nestedDot = mk("span", "remote-dot");
+  nestedDot.setAttribute("id", "dot-nested");
+  nestedHiw.appendChild(nestedDot);
+  P.open("nested", rNested);
+  var clonedTop = P.el.querySelector(".lmenu-id-top");
+  var clonedHiw = clonedTop && clonedTop.querySelector(".hiw");
+  check("menu header strips root id on cloned .hiw", clonedHiw && clonedHiw.hasAttribute("id"), false);
+  check("menu header strips all descendant id attributes", clonedTop ? clonedTop.querySelectorAll("[id]").length : -1, 0);
+  check("menu header strips .remote-dot from cloned .hiw", clonedTop && clonedTop.querySelector(".remote-dot"), null);
+  check("menu header keeps .sq-ov after sanitizing ids and .remote-dot", !!(clonedHiw && clonedHiw.querySelector(".sq-ov")), true);
+  check("source row keeps original ids and .remote-dot", [
+    nestedHiw.getAttribute("id"),
+    rNested.querySelector(".hb").getAttribute("id"),
+    rNested.querySelector(".sq-ov").getAttribute("id"),
+    !!rNested.querySelector(".remote-dot")
+  ], ["hiw-nested", "hb-nested", "sq-nested", true]);
 
   P.open("inelig", rInelig);
   check("ineligible live row omits promote item", findPromote(), null);

@@ -151,7 +151,31 @@ async function settleNoAutoRename(page, id) {
       assert.equal(await page.locator(menu + ' .rmstar').count(), 0, 'retired favorite menu item absent');
       assert.equal(await page.locator(menu + ' .lmenu-id-top .hiw .sq-ov').count(), 1, 'menu header syncs Squad Leader overlay');
       assert.equal((await page.locator(menu + ' .lmenu-leader-pill').textContent()).trim(), '분대장', 'menu header shows localized Squad Leader pill');
+      assert.equal(await page.locator(menu + ' .lmenu-id-top [id], ' + menu + ' .lmenu-id-top .remote-dot').count(), 0, 'menu header carries no id attributes or .remote-dot');
       await page.keyboard.press('Escape');
+      // Verify recursive descendant [id] and .remote-dot sanitization in cloned menu header.
+      await page.locator(row('plainrow')).evaluate(rs => {
+        const hiw = rs.querySelector('.hiw');
+        hiw.id = 'test-hiw-id';
+        rs.querySelector('.hb').id = 'test-hb-id';
+        rs.querySelector('.sq-ov').id = 'test-sq-id';
+        const dot = document.createElement('span');
+        dot.className = 'remote-dot';
+        dot.id = 'test-dot-id';
+        hiw.appendChild(dot);
+      });
+      await openMenu(page, 'plainrow');
+      assert.equal(await page.locator(menu + ' .lmenu-id-top [id]').count(), 0, 'cloned menu header strips root and all descendant [id] attributes');
+      assert.equal(await page.locator(menu + ' .lmenu-id-top .remote-dot').count(), 0, 'cloned menu header strips .remote-dot');
+      assert.equal(await page.locator(menu + ' .lmenu-id-top .hiw .sq-ov').count(), 1, 'sanitized menu header retains .sq-ov');
+      await page.keyboard.press('Escape');
+      await page.locator(row('plainrow')).evaluate(rs => {
+        rs.querySelector('.hiw').removeAttribute('id');
+        rs.querySelector('.hb').removeAttribute('id');
+        rs.querySelector('.sq-ov').removeAttribute('id');
+        const dot = rs.querySelector('#test-dot-id');
+        if (dot) dot.remove();
+      });
       // Promote eligible non-leader (agentsrow) via row menu: posts existing move op before slot 0.
       await openMenu(page, 'agentsrow');
       assert.equal(await page.locator(menu + ' .lmenu-id-top .hiw .sq-ov').count(), 0, 'non-leader menu header omits overlay');
@@ -198,7 +222,7 @@ async function settleNoAutoRename(page, id) {
           const sqov = rs.querySelector('.sq-ov').getBoundingClientRect();
           return { rl: { left: rl.left, right: rl.right, top: rl.top, bottom: rl.bottom }, sqov: { w: sqov.width, h: sqov.height, left: sqov.left, right: sqov.right, top: sqov.top, bottom: sqov.bottom } };
         });
-        assert.ok(box.sqov.w >= 10 && box.sqov.h >= 10 && box.sqov.left >= box.rl.left - 0.5 && box.sqov.top >= box.rl.top - 0.5 && box.sqov.right <= box.rl.right + 0.5, `${theme}@${railW}px: .sq-ov visible and unclipped`);
+        assert.ok(box.sqov.w >= 10 && box.sqov.h >= 10 && box.sqov.left >= box.rl.left - 0.5 && box.sqov.top >= box.rl.top - 0.5 && box.sqov.right <= box.rl.right + 0.5 && box.sqov.bottom <= box.rl.bottom + 0.5, `${theme}@${railW}px: .sq-ov visible and unclipped`);
         await shot(page, `narrow-${theme}-${railW}`);
       }
       await page.evaluate(() => document.documentElement.style.removeProperty('--rail-w'));

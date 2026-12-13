@@ -43,6 +43,7 @@
         b.removeAttribute("id");
         if (b.querySelectorAll) {
           Array.prototype.forEach.call(b.querySelectorAll(".remote-dot"), function (n) { n.remove(); });
+          Array.prototype.forEach.call(b.querySelectorAll("[id]"), function (n) { n.removeAttribute("id"); });
         }
         b.setAttribute("aria-hidden", "true");
       }
