@@ -811,3 +811,10 @@ func TestSummaryRereadLimitAndResidual(t *testing.T) {
 		t.Fatalf("summary=%+v ok=%v", summary, ok)
 	}
 }
+
+func TestSummarySalvageExplicitClearWithoutPrior(t *testing.T) {
+	summary, accepted, class := classifyPooledSummary(context.Background(), `{"current_work":""}`, nil, nil, nil)
+	if !accepted || class != "succeeded" || summary == nil || summary.Prose[3] != "" {
+		t.Fatalf("explicit clear must succeed without repair: summary=%+v accepted=%v class=%s", summary, accepted, class)
+	}
+}

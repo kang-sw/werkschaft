@@ -377,7 +377,7 @@ func normalizePooledSummary(raw string) (json.RawMessage, string, bool) {
 	}
 	usable := false
 	for _, field := range wscompact.ProseFields() {
-		if text, ok := fields[field.Key].(string); ok && strings.TrimSpace(text) != "" {
+		if _, ok := fields[field.Key].(string); ok {
 			usable = true
 		}
 	}
