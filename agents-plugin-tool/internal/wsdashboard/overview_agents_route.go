@@ -285,7 +285,7 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 	failed := (hasRec && rec.Status == "failed") || (hasRow && row.Status == "failed")
 	running := (hasRec && rec.Status == "running") || (hasRow && row.Status == "running")
 	alive := !closed && !failed && ((hasRec && rec.Alive) || (hasRow && (row.Alive || row.Holding)))
-	active := !closed && !failed && (running || alive)
+	active := !closed && !failed && (running || alive || row.Compacting)
 	item := overviewAgentItem{ReplyID: id, Label: rec.Label, Harness: rec.Backend, Model: rec.Model, Effort: rec.Effort, Tier: rec.Tier,
 		StartedAtMs: overviewMillis(rec.CreatedAt), LastActiveAtMs: overviewMillis(rec.LastActiveAt), ActiveMs: rec.ActiveMs,
 		UnreadMail: rec.UnreadMail, PendingReports: rec.PendingReports, LastTurn: rec.LastTurn, Href: "/s/" + id}
@@ -355,7 +355,7 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 		if row.Compacting {
 			item.Phase = "compacting"
 		}
-		if item.Status == "holding" {
+		if item.Status == "holding" && !row.Compacting {
 			item.Phase = "holding"
 		}
 		if item.Phase == "" {

@@ -91,3 +91,11 @@ test("usage line: native rows omit it, non-native rows keep a dash slot until us
   const have = cardModel(node({ usage: { input: 12300, output: 4100, cacheRead: 35000, cacheWrite: 5000, cacheHitPct: 71.2, usd: 0.42, priced: false } }), deps).usage;
   assert.deepEqual([have?.tokens, have?.cache, have?.usd], ["\u2191 12.3K / \u2193 4.1K", "js.agentusage.cache(71)", "~$0.42+"]);
 });
+
+test("compacting card overrides idle and holding state labels", () => {
+  for (const state of ["idle", "holding", "thinking"]) {
+    const m = cardModel(node({ state, compacting: true, holdingShell: true }), deps);
+    assert.equal(m.state, "compacting");
+    assert.equal(m.stateText, "js.hud.compacting");
+  }
+});

@@ -222,13 +222,15 @@ func TestWSRotationDeliversMailArrivingDuringRotation(t *testing.T) {
 	h.mailSettled(id)
 	close(pool.release)
 	next := waitHolderSwap(t, h, id, holder)
-	waitFirstInput(t, h, next)
+	input := waitFirstInput(t, h, next)
+	if strings.Count(input, "mail arriving during rotation") != 1 {
+		t.Fatalf("continuation must deliver held mail once: %s", input)
+	}
 	h.holders.out(next, resultLine())
 	h.sync(id, next)
-	eventually(t, "held mail delivered after rotation", func() bool {
-		inputs := h.userInputs(next)
-		return len(inputs) >= 2 && strings.Contains(inputs[1], "mail arriving during rotation")
-	})
+	if inputs := h.userInputs(next); len(inputs) != 1 {
+		t.Fatalf("held mail delivered again: %q", inputs)
+	}
 	h.quiesce(id)
 	c := h.runner.conv(id)
 	c.do(func() {

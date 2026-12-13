@@ -410,3 +410,96 @@ func TestWSNativeAutoCompactionLeadStage1Reconciles(t *testing.T) {
 		})
 	}
 }
+
+func TestWSNativeAutoCompactionEmptyTurnContinues(t *testing.T) {
+	_, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+	old := b.latest()
+	c.do(func() {
+		nativeAutoCompact(c)
+		c.handle(Event{TurnEnd: true})
+	})
+	assertRotationLaunch(t, b, c, old, true)
+	c.do(func() {
+		if !c.turn || !c.rec.TurnOpen || len(got.list()) != 0 {
+			t.Error("empty native recovery published an unfinished report")
+		}
+		c.reply = "recovered answer"
+		c.handle(Event{TurnEnd: true})
+	})
+	nativeAutoReport(t, got, "recovered answer", TurnDone)
+}
+
+func TestWSNativeAutoCompactionCutCancellationContinues(t *testing.T) {
+	_, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+	old := b.latest()
+	c.do(func() {
+		nativeAutoCompact(c)
+		nativeAutoBoundary(c)
+		c.handle(Event{TurnEnd: true, TurnReason: wslive.TurnAborted, TurnError: "context canceled"})
+	})
+	assertRotationLaunch(t, b, c, old, true)
+	c.do(func() {
+		if !c.turn || len(got.list()) != 0 {
+			t.Error("cut cancellation escaped as failure")
+		}
+		c.reply = "continued answer"
+		c.handle(Event{TurnEnd: true})
+	})
+	nativeAutoReport(t, got, "continued answer", TurnDone)
+}
+
+func TestCompactCommandAcknowledgementWakesAfterLifecycleEnd(t *testing.T) {
+	for _, combined := range []bool{false, true} {
+		t.Run(fmt.Sprintf("combined=%v", combined), func(t *testing.T) {
+			_, b, c, _ := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeNative)
+			old := b.latest()
+			c.do(func() {
+				c.reply = "initial answer"
+				c.handle(Event{TurnEnd: true})
+				c.compactCommand = true
+				c.compactResume = true
+				c.compactNote = "restore pending task"
+				// KindCompact has already ended while command acknowledgement lags.
+				c.handle(Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd}})
+				if c.turn {
+					t.Error("started before acknowledgement")
+				}
+				ev := Event{compactCommandDone: true}
+				if combined {
+					ev.Live = &wslive.Event{Kind: wslive.KindStatus}
+				}
+				c.handle(ev)
+				if !c.turn {
+					t.Errorf("acknowledgement lost wakeup: %s", c.lastErr)
+				}
+			})
+			inputs, _ := old.sent()
+			if len(inputs) != 2 {
+				t.Fatalf("inputs=%q", inputs)
+			}
+		})
+	}
+}
+
+func TestCompactRotatedWorkerWithoutSessionStartsContinuation(t *testing.T) {
+	_, b, c, _ := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+	c.do(func() {
+		c.reply = "initial answer"
+		c.handle(Event{TurnEnd: true})
+		c.stopProcess("")
+		c.update(func(rec *Record) {
+			rec.SessionID = ""
+			rec.PendingCompaction = pendingCompactionFromState("rotated restore", true, false, "")
+		})
+		c.compactNote, c.compactResume = "rotated restore", true
+		c.kick()
+		if !c.turn {
+			t.Errorf("rotated worker lost continuation: %s", c.lastErr)
+		}
+	})
+	starts, _, _ := b.snapshot()
+	inputs, _ := b.latest().sent()
+	if len(starts) != 2 || len(inputs) != 1 || !strings.Contains(inputs[0], "rotated restore") || !strings.Contains(inputs[0], "Continue the work that was pending.") {
+		t.Fatalf("rotated worker continuation: starts=%d inputs=%q", len(starts), inputs)
+	}
+}
