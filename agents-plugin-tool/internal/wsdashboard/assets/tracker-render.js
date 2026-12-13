@@ -27,11 +27,21 @@
   }
   // Every store fills the available space below the header. A host can supply its
   // maximum (including composer clearance); standalone pages use the viewport.
+  function drawerHeightRead() {
+    return O.drawerHeight ? O.drawerHeight() : window.innerHeight - Math.max(0, Math.round(O.header.getBoundingClientRect().bottom));
+  }
+  function applyDrawerHeight(h) {
+    $('tkdrawer').style.setProperty('--tkh', Math.max(0, h) + 'px');
+  }
+  // Rendering must establish the height before restoring scroll positions.
   function fitDrawer() {
+    applyDrawerHeight(drawerHeightRead());
+  }
+  function scheduleDrawerHeight() {
     window.wsReadPhase(function () {
-      var h = O.drawerHeight ? O.drawerHeight() : window.innerHeight - Math.max(0, Math.round(O.header.getBoundingClientRect().bottom));
+      var h = drawerHeightRead();
       window.wsWritePhase(function () {
-        $('tkdrawer').style.setProperty('--tkh', Math.max(0, h) + 'px');
+        applyDrawerHeight(h);
       }, { owner: 'tracker', key: 'drawer-height' });
     }, { owner: 'tracker', key: 'drawer-height' });
   }

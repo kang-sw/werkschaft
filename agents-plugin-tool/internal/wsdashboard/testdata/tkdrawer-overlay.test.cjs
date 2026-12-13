@@ -521,3 +521,17 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   assert.equal(standaloneClosed, 1);
   assert.equal(standaloneChatClosed, 1);
 });
+
+test('render applies drawer height before restoring scrollTop without a frame flush', () => {
+  const {ctx,nodes}=trackerRenderHarness();
+  const properties={};let restored=false;
+  ctx.window={innerHeight:700};ctx.O={header:{getBoundingClientRect(){return {bottom:100};}}};
+  nodes.tkdrawer.style={setProperty(k,v){properties[k]=v;}};
+  Object.defineProperty(nodes.tkbody,'scrollTop',{
+    get(){return 42;},
+    set(v){assert.equal(properties['--tkh'],'600px');assert.equal(v,42);restored=true;}
+  });
+  vm.runInContext(['drawerHeightRead','applyDrawerHeight','fitDrawer'].map(n=>extractFn(trackerRenderSrc,n)).join('\n'),ctx);
+  ctx.ui.open='s1';ctx.render();
+  assert.equal(restored,true);
+});

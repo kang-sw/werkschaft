@@ -599,16 +599,14 @@
       else if (ui.open) collapse();
     });
     // the layout follows the width: re-render when it crosses a breakpoint, else refit
-    window.addEventListener('resize', function () { if (MN) closeMenu(false); if (MP) mentionSync(); if (layoutOf() !== ui.layout) render(); else { if (!ui.page) fitDrawer(); measure(); wkFramePlace(); } });
+    window.addEventListener('resize', function () { if (MN) closeMenu(false); if (MP) mentionSync(); if (layoutOf() !== ui.layout) render(); else { if (!ui.page) scheduleDrawerHeight(); measure(); wkFramePlace(); } });
     // Header wrapping and composer resize/display changes need no window resize.
     // Measure outside the observer callback: header padding can itself resize it.
     if (window.ResizeObserver) {
       var drawerObserver = new ResizeObserver(function () {
-        if (document.hidden || !(ui.open || ui.page || ui.win)) return;
         window.wsReadPhase(function () {
-          if (document.hidden || !(ui.open || ui.page || ui.win)) return;
           measure();
-          if (!ui.page) fitDrawer();
+          if (!ui.page) scheduleDrawerHeight();
           wkFramePlace();
         }, { owner: 'tracker', key: 'drawer-observer' });
       });

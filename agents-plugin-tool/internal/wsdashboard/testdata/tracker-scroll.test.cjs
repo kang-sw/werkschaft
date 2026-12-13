@@ -88,7 +88,7 @@ test('mention scroll translates the measured caret without inserting probes', ()
   assert.deepEqual(pop.style,{left:'112px',top:'196px'});
   assert.equal(c.wsLayoutScheduler.violations.length,0);
 });
-test('wiki frame clips in read phase and applies the same snapshot in write phase', () => {
+test('hidden-time wiki frame placement waits for visibility and applies its snapshot', () => {
   const h=harness(),{c}=h;
   const layer={hidden:false,style:{}},parent={parentElement:c.document.body,
     getBoundingClientRect(){assert.equal(c.wsLayoutScheduler.phase(),'read');return {left:20,top:30,right:260,bottom:180};}};
@@ -98,6 +98,8 @@ test('wiki frame clips in read phase and applies the same snapshot in write phas
   const wiki=fs.readFileSync(path.join(root,'assets/tracker-wiki.js'),'utf8');
   const clips=wiki.match(/  function wkClips[^\n]+/)[0];
   vm.runInContext(clips+fn('tracker-wiki.js','wkFramePlace')+fn('tracker-wiki.js','wkFrameRead'),c);
-  c.wkFramePlace();assert.deepEqual(layer.style,{});h.flush();
+  c.document.hidden=true;c.wkFramePlace();assert.deepEqual(layer.style,{});
+  assert.equal(h.frames.size,1,'hidden-time placement remains queued');
+  c.document.hidden=false;h.flush();
   assert.deepEqual(layer.style,{left:'10px',top:'20px',width:'300px',height:'200px',clipPath:'inset(10px 50px 40px 10px)'});
 });

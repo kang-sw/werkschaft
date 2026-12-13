@@ -417,11 +417,11 @@
   // The layer covers the slot's box, clipped to what its scrolling and clipping ancestors show
   // (the drawer's clip while it opens).
   function wkFramePlace() {
-    if (!WKF.slot || document.hidden || !(ui.open || ui.page || ui.win)) return;
+    if (!WKF.slot || !(ui.open || ui.page || ui.win)) return;
     window.wsReadPhase(wkFrameRead, { owner: 'tracker', key: 'wiki-frame' });
   }
   function wkFrameRead() {
-    if (document.hidden || !(ui.open || ui.page || ui.win)) return;
+    if (!(ui.open || ui.page || ui.win)) return;
     var L = $('tkframe'), s = WKF.slot;
     if (!s || L.hidden) return;
     var r = s.getBoundingClientRect(), t = r.top, l = r.left, b = r.bottom, rt = r.right;
