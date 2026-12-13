@@ -458,7 +458,7 @@ declare namespace ws {
     /**
      * Write a workflow artifact once per path.generate token under the same session key. A write attempt consumes the token; call path.generate for a fresh path before writing again. Repository paths, another session's paths, and generated plan or clone paths are refused.
      * @tier 2
-     * @brief Write a workflow artifact once per path.generate token (same session key). Any attempt consumes the token; regenerate before retrying.
+     * @brief Write a workflow artifact once per path.generate token; any attempt consumes it.
      */
     function write(args: {
       /**

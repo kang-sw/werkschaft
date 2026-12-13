@@ -132,15 +132,14 @@ func (d *Daemon) transcriptRingPage(sc transcriptScope, cur *transcriptCursor, i
 			return readPage{}, err
 		}
 	}
+	// One batch read decodes the selected window: an unpinned ring lists its
+	// directory and each segment once, not once per selected name.
 	load := func(sel []string, match string) []tsRec {
-		out := make([]tsRec, 0, len(sel))
-		for _, name := range sel {
-			rec, ok := wslive.ReadRingEntry(sc.ringDir, name)
-			if !ok {
-				continue
-			}
+		recs := wslive.ReadRingEntries(sc.ringDir, sel)
+		out := make([]tsRec, 0, len(recs))
+		for _, rec := range recs {
 			out = append(out, tsRec{text: transcriptRingText(rec, sc), rec: TranscriptRecord{
-				Source: TranscriptSourceRing, ID: name, Kind: rec.Kind, Timestamp: transcriptStamp(rec.At), Match: name == match,
+				Source: TranscriptSourceRing, ID: rec.Name, Kind: rec.Kind, Timestamp: transcriptStamp(rec.At), Match: rec.Name == match,
 			}})
 		}
 		return out
@@ -194,7 +193,7 @@ func (d *Daemon) transcriptAuditPage(ctx context.Context, sc transcriptScope, cu
 	toRec := func(r auditRef, match bool) tsRec {
 		ev := &r.ev
 		return tsRec{pos: r.pos, text: transcriptAuditText(r.ev, sc), rec: TranscriptRecord{
-			Source: TranscriptSourceAudit, ID: ev.ID, Kind: string(ev.Kind), Timestamp: transcriptStamp(ev.At),
+			Source: TranscriptSourceAudit, ID: r.id(), Kind: string(ev.Kind), Timestamp: transcriptStamp(ev.At),
 			CallID: sc.scrub(ev.CallID), Tool: sc.scrub(transcriptTool(ev)), Match: match,
 		}}
 	}
@@ -203,7 +202,7 @@ func (d *Daemon) transcriptAuditPage(ctx context.Context, sc transcriptScope, cu
 		if n <= 0 {
 			return nil, nil
 		}
-		p, found, err := readAuditCursor(ctx, sc.audit, sc.id, transcriptAuditQuery(n), r.ev.ID, r.pos, true)
+		p, found, err := readAuditCursor(ctx, sc.audit, sc.id, transcriptAuditQuery(n), r.id(), r.pos, true)
 		if err != nil {
 			return nil, transcriptAuditErr(err)
 		}
@@ -269,7 +268,7 @@ func (d *Daemon) transcriptAuditPage(ctx context.Context, sc transcriptScope, cu
 		var pg readPage
 		pg.window = true
 		if before > 0 {
-			p, found, err := readAuditCursor(ctx, sc.audit, sc.id, transcriptAuditQuery(before), ref.ev.ID, ref.pos, false)
+			p, found, err := readAuditCursor(ctx, sc.audit, sc.id, transcriptAuditQuery(before), ref.id(), ref.pos, false)
 			if err != nil {
 				return readPage{}, transcriptAuditErr(err)
 			}

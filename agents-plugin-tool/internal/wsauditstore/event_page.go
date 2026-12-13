@@ -11,8 +11,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 )
 
-// EventReadQuery selects metadata before decoding. Before/After name stored
-// event IDs verbatim. Pages are oldest first; absent cursors select the newest
+// EventReadQuery selects metadata before decoding. Before/After and EventID
+// name stored event IDs verbatim, or an ID-less event by its EventAddress.
+// Pages are oldest first; absent cursors select the newest
 // suffix. After prefers a RAW occurrence unless CursorPosition names an archive,
 // then selects the first matching prefix after its cursor.
 type EventReadQuery struct {
@@ -40,7 +41,7 @@ type EventPage struct {
 var pageSnapshotGap = func() {} // test seam between generation and inventory
 
 func (q EventReadQuery) match(e eventIndex) bool {
-	if q.EventID != "" && q.EventID != e.ID {
+	if q.EventID != "" && !e.addressedBy(q.EventID) {
 		return false
 	}
 	if q.CallID != "" && q.CallID != e.CallID && q.CallID != e.ParentID {
@@ -211,7 +212,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 			visit := func(e eventIndex, ref recordRef) (bool, error) {
 				anyEvent = true
 				ref.origin.Position = recordPosition(seg, e.offset)
-				if e.ID == cursor && cursor != "" && (q.CursorPosition == "" || q.CursorPosition == ref.origin.Position) {
+				if e.addressedBy(cursor) && (q.CursorPosition == "" || q.CursorPosition == ref.origin.Position) {
 					page.CursorFound = true
 					if ascending {
 						olderMatches = olderMatches || q.match(e)

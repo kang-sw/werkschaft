@@ -32,6 +32,7 @@ type codeCatalogKey struct {
 	NativeAuto, ImmutableReadOnly                                      bool
 	ExecCutover                                                        string
 	FSRead, FSWrite, ExecListed, RefuseReadOnlyExec                    bool
+	TranscriptListed                                                   bool
 	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion              string
 	TrackerSupportKey                                                  string
 }
@@ -148,6 +149,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		FSRead: s.fsReadInnerForRole(entry), FSWrite: s.fileWriteToolsForRole(entry),
 		ExecListed:         (s.hostedExec() || descriptor.leadRender) && s.execCutover != "",
 		RefuseReadOnlyExec: s.refuseBoundReadOnlyExec("exec.run"),
+		TranscriptListed:   s.transcriptListed(),
 		NativeAuto:         s.isNativeAuto(),
 		ImmutableReadOnly:  s.immutableReadOnlyWorker(),
 		Namespace:          s.runtimeNamespace(), AliasKey: stableCodeModeKey(descriptor.aliases.catalogAliases()),

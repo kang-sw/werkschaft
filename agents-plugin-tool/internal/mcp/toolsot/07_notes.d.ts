@@ -65,7 +65,7 @@ declare namespace ws {
     /**
      * Mute notes by key on the machine, worktree, clone, or repo note layer: sets visible=false so they are excluded from the workflow_manual ambient Notes block and its cap budget (a muted note frees a slot for a previously elided visible note), but note.query still returns them unchanged. Idempotent (muting an already-muted key is a no-op) and never restamps written_at.
      * @tier 2
-     * @brief Hide notes from the ambient workflow manual without erasing them; note.query still reads muted records. Idempotent; keeps timestamps.
+     * @brief Hide notes from the ambient workflow manual without erasing them; note.query still reads them.
      */
     function mute(args: {
       /**
@@ -93,7 +93,7 @@ declare namespace ws {
     /**
      * Unmute notes by key on the machine, worktree, clone, or repo note layer: sets visible=true, restoring them to the workflow_manual ambient Notes block. Idempotent (unmuting an already-visible key is a no-op) and never restamps written_at.
      * @tier 2
-     * @brief Unmute notes by key on the machine, worktree, clone, or repo note layer: sets visible=true, restoring them to the workflow_manual ambient Notes block.
+     * @brief Unmute notes by key on a note layer, restoring them to the ambient workflow manual.
      */
     function unmute(args: {
       /**
@@ -122,7 +122,7 @@ declare namespace ws {
      * Query notes by key glob and written_at range, including bodies hidden by workflow_manual and each note's expose_to_workers worker-exposure flag. A single layer returns untagged records; an array or omitted layer returns layer-tagged records. Ordered by descending priority, newest written_at, then key.
      * @returnShape ({ key: string; value: string; priority: number; written_at: string; visible: boolean; expose_to_workers: boolean; })[] | ({ key: string; value: string; priority: number; written_at: string; visible: boolean; expose_to_workers: boolean; layer?: string; })[]
      * @tier 1
-     * @brief Query notes including muted bodies. Single-layer results are untagged; multiple layers tag each row.
+     * @brief Query notes, including muted bodies; multi-layer results tag each row.
      */
     function query(args: {
       /**

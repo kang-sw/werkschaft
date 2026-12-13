@@ -411,8 +411,10 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 		// on a trusted binding to a conversation started under the exec
 		// cutover; this launcher connection has none. Referenced-file
 		// reads also stay hidden because this worker is not a board explorer.
+		// transcript.* needs a conversation-bound connection and the
+		// daemon's transcript host; this launcher connection has neither.
 		for _, canonical := range wsagent.AgentWSTools {
-			if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || canonical == "whiteboard.read_referenced" {
+			if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" {
 				continue
 			}
 			name := canonical
@@ -421,8 +423,8 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 			}
 			wantNames[name] = struct{}{}
 		}
-		if len(wantNames) != 64 {
-			t.Fatalf("direct worker expectation = %d tools, want 64", len(wantNames))
+		if len(wantNames) != 65 {
+			t.Fatalf("direct worker expectation = %d tools, want 65", len(wantNames))
 		}
 	} else {
 		// Code Mode's hosted-worker Tier-0 surface. Role-specific
@@ -458,13 +460,13 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 		return
 	}
 
-	for _, hidden := range []string{"whiteboard.read_referenced", "whiteboard_read_referenced", "whiteboard.explore", "whiteboard_explore"} {
+	for _, hidden := range []string{"whiteboard.read_referenced", "whiteboard_read_referenced", "whiteboard.explore", "whiteboard_explore", "transcript.search", "transcript_search", "transcript.read", "transcript_read"} {
 		if _, listed := byName[hidden]; listed {
-			t.Fatalf("%s non-explorer worker listed %s", backend, hidden)
+			t.Fatalf("%s non-explorer worker without a transcript host listed %s", backend, hidden)
 		}
 	}
 	for _, canonical := range wsagent.AgentWSTools {
-		if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || canonical == "whiteboard.read_referenced" {
+		if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" {
 			continue
 		}
 		wantName := canonical

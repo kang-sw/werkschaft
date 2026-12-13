@@ -21,6 +21,15 @@ type auditRef struct {
 	pos string
 }
 
+// id is the identifier transcript hits, records and cursors carry for the
+// envelope: its ID, or for a legacy ID-less record the store's sequence
+// address, which ReadPage resolves as EventID and as a Before/After cursor.
+func (r *auditRef) id() string { return auditEventID(&r.ev) }
+
+func auditEventID(ev *wsaudit.Envelope) string {
+	return wsauditstore.EventAddress(ev.ID, ev.Seq)
+}
+
 func transcriptAuditQuery(n int) wsauditstore.EventReadQuery {
 	return wsauditstore.EventReadQuery{IncludeArchived: true, MaxRecords: n, MaxBytes: transcriptAuditPageBytes}
 }
@@ -40,6 +49,11 @@ func pageRefs(p wsauditstore.EventPage) []auditRef {
 // under another inventory revision is retried by ID alone before the cursor
 // is declared stale.
 func readAuditCursor(ctx context.Context, v auditViewer, session string, q wsauditstore.EventReadQuery, id, pos string, ascending bool) (wsauditstore.EventPage, bool, error) {
+	// An empty cursor would select the cursorless newest suffix and restart
+	// the walk; report it as not found instead.
+	if id == "" {
+		return wsauditstore.EventPage{}, false, nil
+	}
 	if ascending {
 		q.After = id
 	} else {

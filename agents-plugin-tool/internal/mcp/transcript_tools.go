@@ -92,8 +92,24 @@ func (s *Server) transcriptError(id json.RawMessage, tool string, err error) res
 	return toolErrorTextResponse(id, fmt.Sprintf("%s: %v", tool, err))
 }
 
+// transcriptBlankArg refuses a key the caller supplied as an empty or
+// whitespace-only string. Omitting the key (or passing null) keeps its default;
+// an explicitly blank id or cursor is a lost value, and silently paging from
+// the oldest record instead would hand back unrelated history.
+func transcriptBlankArg(args map[string]any, names ...string) error {
+	for _, name := range names {
+		if v, ok := args[name].(string); ok && strings.TrimSpace(v) == "" {
+			return fmt.Errorf("%s must not be empty; omit it instead", name)
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleTranscriptSearch(ctx context.Context, id json.RawMessage, args map[string]any, caller, callerKey, target string) response {
 	const tool = transcriptSearchTool
+	if err := transcriptBlankArg(args, "cursor"); err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
+	}
 	var str [5]string
 	for i, field := range []string{"query", "since", "until", "order", "cursor"} {
 		v, err := optionalStringArg(args, field)
@@ -143,6 +159,9 @@ func (s *Server) handleTranscriptSearch(ctx context.Context, id json.RawMessage,
 
 func (s *Server) handleTranscriptRead(ctx context.Context, id json.RawMessage, args map[string]any, caller, callerKey, target string) response {
 	const tool = transcriptReadTool
+	if err := transcriptBlankArg(args, "id", "cursor"); err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
+	}
 	var str [3]string
 	for i, field := range []string{"source", "id", "cursor"} {
 		v, err := optionalStringArg(args, field)

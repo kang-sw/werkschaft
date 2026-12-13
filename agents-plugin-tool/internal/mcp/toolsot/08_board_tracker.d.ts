@@ -206,7 +206,7 @@ declare namespace ws {
      * Read tracker wikis (Markdown or .html) and history; top-level lead or store support only. Use read's commit as wiki.update base. Link: [text](wiki:<name>/<path>). Text by default.
      * @returnShape { store: string; wikis: { name: string; tip: string; unpushed: boolean }[] } | { wiki: string; commit: string; pages: string[] } | { wiki: string; path: string; kind: string; commit: string; content: string } | { wiki: string; commit: string; total: number; matches: { path: string; line: number; text: string }[] } | { wiki: string; path: string; commits: { oid: string; short: string; time: string; author: string; verified: boolean; signer?: string; unverified?: string; subject: string; message: string; parents: string[] }[] } | { wiki: string; path: string; from: string; to: string; patch: string } | { points: { wiki: string; oid: string; time: string; subject: string }[] }
      * @tier 2
-     * @brief Search and inspect an authorized tracker store; read-only. Top-level leads and that store's support conversation may query it.
+     * @brief Search and inspect an authorized tracker store; read-only, top-level leads and its support conversation only.
      */
     function query(args: {
       /**
@@ -264,7 +264,7 @@ declare namespace ws {
      * Save a signed wiki edit (top-level lead or store support). Overlap with saves after base is refused with both texts and tip; others merge. Result gives next base.
      * @returnShape { wiki: string; op: string; path: string; commit: string; merged: boolean; created: boolean; images: { oid: string; name?: string }[]; warnings: { ref: string; kind: string; detail: string }[] }
      * @tier 2
-     * @brief Apply tracker events to an authorized store; support conversations can write only their own store.
+     * @brief Apply tracker events to an authorized store; support conversations write only their own store.
      */
     function update(args: {
       /**
