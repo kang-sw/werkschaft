@@ -312,11 +312,16 @@ type externalRotationInput struct {
 }
 
 // startPooledRotation returns a pendingRotation only when an off-loop call was
-// started. Unsupported/disabled/explicit-summary/zero-delta paths keep the
+// started. Unsupported/disabled/explicit-lead-summary/zero-delta paths keep the
 // synchronous rotation. The old holder stays live and held until valid reentry.
 func (c *conv) startPooledRotation(req *compactRequest, trigger string, in externalRotationInput) error {
-	if !c.pooledSummaryEnabled(req) || req.lead != nil || !in.hasDelta {
+	if !c.pooledSummaryEnabled(req) || req.lead != nil && in.rec.Lead || !in.hasDelta {
 		return nil
+	}
+	// Supply resolved explicit worker prose to inference; restore supplied fields
+	// afterward so a model cannot rewrite or truncate the worker's intent.
+	if req.lead != nil {
+		in.priorSummary = in.summary.Clone()
 	}
 	harness := in.rec.Backend
 	if req.target != nil {
@@ -415,7 +420,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				return
 			}
 			if accepted && summary != nil {
-				in.summary = summary
+				in.summary = mergePooledWorkerSummary(summary, req.lead, in.summary)
 			}
 			log("outcome", outcome)
 			rotated, err := c.finishExternalSessionRotation(req, trigger, in)
@@ -556,4 +561,15 @@ func (r *Runner) summaryTargetResolver(cfg wsconfig.Options, leadHarness string)
 		}
 		return AcquireSpec{Harness: TierRuntimeHarness(capped.Harness), Model: binding.Model, Effort: binding.Effort, Provider: binding.Provider, Mode: PureOneShot, SystemPrompt: w.Stage.SystemPrompt}, capped.Rank(), true
 	}
+}
+
+// mergePooledWorkerSummary retains model coverage of post-cut history while
+// explicit worker fields (including clears) and reread paths remain authoritative.
+func mergePooledWorkerSummary(generated *wscompact.LeadSummary, explicit *wscompact.LeadDraft, resolved *wscompact.LeadSummary) *wscompact.LeadSummary {
+	if explicit == nil {
+		return generated
+	}
+	merged := explicit.Overlay(wscompact.DraftFromSummary(generated)).Summary()
+	merged.Paths = append([]string(nil), resolved.Paths...)
+	return merged
 }

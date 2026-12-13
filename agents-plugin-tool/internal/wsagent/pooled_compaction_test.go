@@ -694,3 +694,62 @@ func TestPooledSummaryFailureDetailSanitized(t *testing.T) {
 		}
 	}
 }
+
+func TestPooledWorkerExplicitSummaryKeepsPostCutHistory(t *testing.T) {
+	pool := newControlledSummaryPool()
+	pool.results = []summaryPoolResult{{raw: `{"current_work":"model rewrite","residual_details":"tool result: regression confirmed","next_step":"model next"}`}}
+	_, b, _, c := pooledTestRunner(t, pool)
+	explicit, _, err := wscompact.ParseLeadSummaryDraft(json.RawMessage(`{"current_work":"explicit partial work","next_step":"","reread":["chosen.md"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending *pendingRotation
+	c.do(func() {
+		in := externalRotationInput{rec: c.record(), hasDelta: true, summary: explicit.Summary(), rereadBudget: wscompact.RereadBytes}
+		in.rec.Lead = false
+		in.summaryTranscript = wscompact.BuildTranscript(wscompact.TranscriptInput{
+			Dialog: []wscompact.DialogItem{{Kind: wscompact.DialogUser, Text: strings.Repeat("post-cut progress ", 200)}},
+			Tools:  wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: []wscompact.ToolEvidence{{Kind: wscompact.ToolEvidenceKind("tool_result"), Tool: "check", Body: "regression confirmed"}}},
+		})
+		pending = rotationPending(c.startPooledRotation(&compactRequest{rotate: true, lead: explicit}, "manual", in))
+	})
+	if pending == nil {
+		t.Fatal("explicit worker summary bypassed pool")
+	}
+	req := awaitSummaryRequest(t, pool)
+	for _, want := range []string{"explicit partial work", "post-cut progress", "regression confirmed"} {
+		if !strings.Contains(req.Prompt, want) {
+			t.Fatalf("prompt missing %q: %s", want, req.Prompt)
+		}
+	}
+	close(pool.release)
+	wstestutil.WaitSignal(t, "explicit worker rotation", pending.done)
+	if err := awaitRotation(pending); err != nil {
+		t.Fatal(err)
+	}
+	c.do(func() {})
+	_, audits := b.latest().audits()
+	if len(audits) != 1 {
+		t.Fatal(audits)
+	}
+	for _, want := range []string{"explicit partial work", "tool result: regression confirmed"} {
+		if !strings.Contains(audits[0].Out, want) {
+			t.Fatalf("checkpoint missing %q: %s", want, audits[0].Out)
+		}
+	}
+	if strings.Contains(audits[0].Out, "model rewrite") || strings.Contains(audits[0].Out, "model next") {
+		t.Fatal(audits[0].Out)
+	}
+}
+
+func TestMergePooledWorkerExplicitFields(t *testing.T) {
+	explicit, _, err := wscompact.ParseLeadSummaryDraft(json.RawMessage(`{"current_work":"explicit","next_step":"","reread":["chosen.md"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated := &wscompact.LeadSummary{Prose: []string{"preference", "practice", "decision", "rewrite", "next", "mood", "post-cut evidence"}, Paths: []string{"invented.md"}}
+	got := mergePooledWorkerSummary(generated, explicit, explicit.Summary())
+	if got.Prose[3] != "explicit" || got.Prose[4] != "" || got.Prose[6] != "post-cut evidence" || !reflect.DeepEqual(got.Paths, []string{"chosen.md"}) {
+		t.Fatalf("merged=%+v", got)
+	}
+}
