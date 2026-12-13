@@ -232,6 +232,7 @@ func (s *Store) readSegment(archive *compactArchive) ([]json.RawMessage, int64, 
 				Response          *Response                  `json:"response"`
 				Summary           string                     `json:"summary"`
 				StructuredSummary *wscompact.SummarySnapshot `json:"structured_summary"`
+				CutLink           *CompactionCutLink         `json:"cut_link"`
 				ID                string                     `json:"id"`
 				At                int64                      `json:"at"`
 				Sequence          uint64                     `json:"sequence"`
@@ -285,7 +286,7 @@ func (s *Store) readSegment(archive *compactArchive) ([]json.RawMessage, int64, 
 				}
 				s.checkpoint = &checkpointLine{
 					K: l.K, ID: l.ID, At: l.At, Sequence: l.Sequence,
-					Summary: l.Summary, StructuredSummary: l.StructuredSummary,
+					Summary: l.Summary, StructuredSummary: l.StructuredSummary, CutLink: l.CutLink,
 				}
 				archive.markCheckpoint()
 				items = []json.RawMessage{userItem(l.Summary)}

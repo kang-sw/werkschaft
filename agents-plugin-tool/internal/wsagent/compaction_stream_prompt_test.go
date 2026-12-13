@@ -26,20 +26,22 @@ func TestSummaryPromptsRawTranscriptNoHTMLOrDoubleEscape(t *testing.T) {
 	spanStream, _ := rotationSummaryStream(span, 1)
 	c := &conv{}
 	wsPrompt, _ := c.summaryPrompt(externalRotationInput{span: span, initialPrompt: "<task> &", summaryState: "<state> &"}, 1)
-	for i, prompt := range []string{
-		wsPrompt,
-		werkSummaryPrompt(werk.CompactionSummaryRequest{Transcript: tr, Ticket: "<ticket> &"}, "<state> &", "", 100),
-	} {
+	// Werk renders the same flattened span; only an empty span (no audit and
+	// no ring) degrades to its in-process journal transcript.
+	werkReq := werk.CompactionSummaryRequest{Transcript: tr, Ticket: "<ticket> &"}
+	werkPrompt, _ := werkSummaryPrompt(werkReq, span, "<state> &", "", 1)
+	journalPrompt, _ := werkSummaryPrompt(werkReq, wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true}), "<state> &", "", 1)
+	for i, prompt := range []string{wsPrompt, werkPrompt, journalPrompt} {
 		raw, stream := summaryPromptParts(t, prompt)
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(raw), &fields); err != nil {
 			t.Fatal(err)
 		}
-		wantStream := tr.Stream(100)
-		if i == 0 {
-			wantStream = spanStream
+		wantStream := spanStream
+		if i == 2 {
+			wantStream = tr.Stream(100)
 		}
-		if fields["transcript"] != nil || stream != wantStream || i == 1 && strings.Count(stream, "<tool-calls>") != 1 {
+		if fields["transcript"] != nil || stream != wantStream || i == 2 && strings.Count(stream, "<tool-calls>") != 1 {
 			t.Fatal(prompt)
 		}
 		for _, forbidden := range []string{`\u003c`, `\u003e`, `\u0026`, `\\\"`, `\\n`} {

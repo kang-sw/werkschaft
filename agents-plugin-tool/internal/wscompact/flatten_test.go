@@ -172,17 +172,19 @@ func TestFlattenSpanAuditOffFallbackAndAuditOnDedup(t *testing.T) {
 		t.Fatalf("expected ring fallback user/reply/tools in stream:\n%s", offStream)
 	}
 
-	// AuditOK=true drops duplicating ring kinds and keeps ring-only kinds.
+	// AuditOK=true drops ring kinds the audit captures (tools, turn, compact,
+	// permission_denied) and keeps ring-only kinds. The capture policy never
+	// stores user/assistant text, so the ring stays the dialog's source.
 	onSpan := FlattenSpan(FlattenInput{
 		AuditOK: true,
-		Audit:   []wsaudit.Envelope{{ID: "a-1", At: fixedFlatTime(2), Kind: wsaudit.KindUser, Out: "audit user"}},
+		Audit:   []wsaudit.Envelope{{ID: "a-1", At: fixedFlatTime(2), Kind: wsaudit.KindToolCall, Subkind: "Read", CallID: "c1", In: "a.go"}},
 		Ring:    ring,
 	})
 	onEvents := onSpan.Events()
-	if len(onEvents) != 2 {
-		t.Fatalf("AuditOK=true got %d events, want 2: %+v", len(onEvents), onEvents)
+	if len(onEvents) != 4 {
+		t.Fatalf("AuditOK=true got %d events, want 4: %+v", len(onEvents), onEvents)
 	}
-	if onEvents[0].ID != "a-1" || onEvents[1].ID != "r-mail.json" {
+	if onEvents[0].ID != "a-1" || onEvents[1].ID != "r-user.json" || onEvents[2].ID != "r-reply.json" || onEvents[3].ID != "r-mail.json" {
 		t.Fatalf("unexpected AuditOK=true events: %+v", onEvents)
 	}
 }

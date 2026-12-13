@@ -2170,7 +2170,7 @@ func (c *conv) sendCompactionNudge() bool {
 func (c *conv) armCompactWatchdog() {
 	c.stopCompactWatchdog()
 	if c.r != nil && c.r.opts.Timer != nil {
-		c.compactC, c.compactStop = c.r.opts.Timer(compactCommandTimeout)
+		c.compactC, c.compactStop = c.r.opts.Timer(c.compactWatchdogTimeout())
 	}
 }
 

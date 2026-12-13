@@ -202,15 +202,22 @@ func summaryPromptFields(in externalRotationInput, share int) (task, state, tran
 func rotationSummaryStream(span *wscompact.FlatSpan, share int) (string, *wscompact.OmittedRange) {
 	stream, omitted := span.Render(share)
 	var out strings.Builder
-	if prior := span.PriorOutput(); prior != "" {
-		fmt.Fprintf(&out, "<prior-compaction-output id=\"%s\">\n%s\n</prior-compaction-output>\n",
-			wscompact.EscapeFramingCloseTags(strings.ReplaceAll(span.PriorCutID(), `"`, "")), wscompact.EscapeFramingCloseTags(prior))
-	}
+	out.WriteString(priorCompactionOutputBlock(span))
 	if notice := wscompact.OmittedNotice(omitted); notice != "" {
 		fmt.Fprintf(&out, "<omitted-range>\n%s\n</omitted-range>\n", notice)
 	}
 	out.WriteString(stream)
 	return out.String(), omitted
+}
+
+// priorCompactionOutputBlock frames the prior cut's whole output, or "".
+func priorCompactionOutputBlock(span *wscompact.FlatSpan) string {
+	prior := span.PriorOutput()
+	if prior == "" {
+		return ""
+	}
+	return fmt.Sprintf("<prior-compaction-output id=\"%s\">\n%s\n</prior-compaction-output>\n",
+		wscompact.EscapeFramingCloseTags(strings.ReplaceAll(span.PriorCutID(), `"`, "")), wscompact.EscapeFramingCloseTags(prior))
 }
 
 // addCutLinkMeta records additive (T0) cut linkage: prev_cut_id names the

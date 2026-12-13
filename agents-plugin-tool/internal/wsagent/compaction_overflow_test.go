@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -316,19 +317,26 @@ func ladderTranscript() *wscompact.Transcript {
 	})
 }
 
-// Werk keeps its legacy retained-body percentage renderer until its own ladder
-// leaf lands; the shared ladder maps shares 1/2/4 onto 100/50/25.
+// Werk ladder passes render the unified flattened delta: the non-transcript
+// payload and the prior compaction output stay fixed across passes, trimmed
+// shares keep the newest events whole and name the omitted range, and
+// rendering touches no files.
 func TestWerkSummaryPromptPayloadIdentity(t *testing.T) {
 	// Serial: asserts process-wide file-operation counters, which parallel
 	// tests would perturb.
 	prior := &wscompact.LeadSummary{Prose: []string{"sticky prior"}}
 	req := werk.CompactionSummaryRequest{Transcript: ladderTranscript(), PriorSummary: prior}
+	span := wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true,
+		PriorCut: &wsaudit.Envelope{ID: "cut-prev", Seq: 1, At: time.Unix(1, 0), Kind: wsaudit.KindCompaction, Out: "PRIOR-CUT-OUTPUT"},
+		Audit: []wsaudit.Envelope{
+			{ID: "old", Seq: 2, At: time.Unix(2, 0), Kind: wsaudit.KindToolResult, Subkind: "read", Out: strings.Repeat("A", 1000)},
+			{ID: "new", Seq: 3, At: time.Unix(3, 0), Kind: wsaudit.KindToolResult, Subkind: "read", Out: strings.Repeat("B", 1000)},
+		}})
 	var fixed map[string]json.RawMessage
-	var originalDialog json.RawMessage
 	before := wsstate.FileIOCounters()
 	for _, share := range []int{1, 2, 4} {
-		p := werkShareRetainPercent(share)
-		raw, transcript := summaryPromptParts(t, werkSummaryPrompt(req, "fixed state", "", p))
+		prompt, omitted := werkSummaryPrompt(req, span, "fixed state", "", share)
+		raw, transcript := summaryPromptParts(t, prompt)
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(raw), &fields); err != nil {
 			t.Fatal(err)
@@ -336,31 +344,20 @@ func TestWerkSummaryPromptPayloadIdentity(t *testing.T) {
 		if fixed == nil {
 			fixed = fields
 		} else if !reflect.DeepEqual(fixed, fields) {
-			t.Fatal("non-tool payload changed")
+			t.Fatal("non-transcript payload changed")
 		}
-		var oldBody, newBody int
-		for _, record := range evidenceRows(t, transcript) {
-			if record["type"] == "dialog" {
-				line := record["text"].(string)
-				if originalDialog == nil {
-					originalDialog = json.RawMessage(line)
-				} else if string(originalDialog) != line {
-					t.Fatal("dialog changed")
-				}
-			}
-			body, _ := record["body"].(string)
-			if record["id"] == "old" {
-				oldBody = len(body)
-			}
-			if record["id"] == "new" {
-				newBody = len(body)
-			}
+		if !strings.HasPrefix(transcript, `<prior-compaction-output id="cut-prev">`+"\nPRIOR-CUT-OUTPUT\n") {
+			t.Fatalf("share=%d lost prior output: %s", share, transcript)
 		}
-		if oldBody+newBody != 2000*p/100 {
-			t.Fatalf("p=%d old=%d new=%d", p, oldBody, newBody)
+		if !strings.Contains(transcript, strings.Repeat("B", 1000)) {
+			t.Fatalf("share=%d clipped the newest event", share)
 		}
-		if oldBody > 0 && newBody != 1000 {
-			t.Fatalf("new body shed before old p=%d", p)
+		switch {
+		case share == 1 && (omitted != nil || !strings.Contains(transcript, strings.Repeat("A", 1000)) || strings.Contains(transcript, "<omitted-range>")):
+			t.Fatalf("share=1 trimmed: %+v", omitted)
+		case share > 1 && (omitted == nil || omitted.FirstID != "old" || strings.Contains(transcript, strings.Repeat("A", 10)) ||
+			!strings.Contains(transcript, "<omitted-range>\n"+wscompact.OmittedNotice(omitted))):
+			t.Fatalf("share=%d omitted=%+v transcript=%s", share, omitted, transcript)
 		}
 	}
 	if !reflect.DeepEqual(before, wsstate.FileIOCounters()) {

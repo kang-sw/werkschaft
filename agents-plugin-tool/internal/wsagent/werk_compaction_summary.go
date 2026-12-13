@@ -3,36 +3,66 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-// Keep the pooled ladder inside the ten-minute command watchdog, leaving time
-// for the checkpoint commit.
+// Werk summary budgets (D3). Each ladder attempt (a pass or its one repair)
+// gets its own response-start + inference budget; the ladder as a whole gets
+// summaryLadderBudget of them. Variables so tests can substitute budgets.
 var (
 	werkPooledSummaryResponseStartBudget = 30 * time.Second
 	werkPooledSummaryInferenceBudget     = 3 * time.Minute
 )
 
-// compactionSummaryFunc keeps the adapter request type behind the backend seam.
-type compactionSummaryFunc = func(context.Context, werk.CompactionSummaryRequest) ([]string, bool, error)
+// errWerkSummaryUnavailable reports that no pooled summary route exists; the
+// Werk agent then lands on its deterministic fallback, never on its own model.
+var errWerkSummaryUnavailable = errors.New("pooled compaction summary: unavailable")
 
-func (c *conv) werkCompactionSummarizer() func(context.Context, werk.CompactionSummaryRequest) ([]string, bool, error) {
-	return func(ctx context.Context, req werk.CompactionSummaryRequest) ([]string, bool, error) {
+// werkSummaryLadderBudget is the ladder-wide bound for all five passes.
+func werkSummaryLadderBudget() time.Duration {
+	return summaryLadderBudget(werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget)
+}
+
+// werkCompactWatchdogTimeout bounds a dispatched Werk compaction. Invariant: it
+// exceeds the ladder-wide budget by the whole native command timeout, so the
+// watchdog never fires while the ladder is still inside its budget, and
+// evidence capture, the deterministic fallback and the checkpoint commit keep
+// the headroom they had before the ladder existed.
+func werkCompactWatchdogTimeout() time.Duration {
+	return werkSummaryLadderBudget() + compactCommandTimeout
+}
+
+// compactWatchdogTimeout is the compact-command watchdog for this session.
+func (c *conv) compactWatchdogTimeout() time.Duration {
+	if c.rec.Backend == BackendWerk {
+		return werkCompactWatchdogTimeout()
+	}
+	return compactCommandTimeout
+}
+
+// compactionSummaryFunc keeps the adapter request type behind the backend seam.
+// flush drains the Werk loop's audit tap before the window is read.
+type compactionSummaryFunc = func(context.Context, werk.CompactionSummaryRequest, func(context.Context) error) (werk.CompactionSummaryResult, error)
+
+func (c *conv) werkCompactionSummarizer() compactionSummaryFunc {
+	ringDir := c.dir // Immutable after construction; captured on the actor.
+	return func(ctx context.Context, req werk.CompactionSummaryRequest, flush func(context.Context) error) (werk.CompactionSummaryResult, error) {
+		rec := c.record()
+		// Capture once: every pass renders from this immutable span.
+		span := c.r.werkSummarySpan(rec, ringDir, flush)
+		res := werk.CompactionSummaryResult{Link: werk.CompactionCutLink{PrevCutID: span.PriorCutID()}}
 		snap := c.summarySnapshot.Load()
 		w := c.r.compactionSummaryWiring()
-		rec := c.record()
 		if snap == nil || !snap.mode[rec.Backend] || !snap.wired || w.Pool == nil {
-			return nil, false, nil
-		}
-		key := summaryTargetKey{rec.Backend, summaryTierCeiling(rec.Tier)}
-		spec, ok := snap.targets[key]
-		if !ok {
-			return nil, false, nil
+			return res, errWerkSummaryUnavailable
 		}
 		bindSlot := func(spec *AcquireSpec) {
 			if wscred.SupportedSlotHarness(spec.Harness) && c.r.opts.AccountSlots != nil {
@@ -43,58 +73,109 @@ func (c *conv) werkCompactionSummarizer() func(context.Context, werk.CompactionS
 				spec.AccountSlotID = wscred.NormalizeAccountSlotID(slot)
 			}
 		}
-		bindSlot(&spec)
-		var large *AcquireSpec
-		if largeSpec, ok := snap.large[rec.Backend]; ok {
-			bindSlot(&largeSpec)
-			large = &largeSpec
+		// Primary is capped at <= medium; large is compaction-summary:large.
+		// The session's own (possibly xlarge) tuple is never a candidate.
+		key := summaryTargetKey{rec.Backend, summaryTierCeiling(rec.Tier)}
+		var primary, large *AcquireSpec
+		if spec, ok := snap.targets[key]; ok {
+			bindSlot(&spec)
+			primary = &spec
+		}
+		if spec, ok := snap.large[rec.Backend]; ok {
+			bindSlot(&spec)
+			large = &spec
+		}
+		if primary == nil && large == nil {
+			return res, errWerkSummaryUnavailable
 		}
 		state := ""
 		if w.State != nil {
 			state = wscompact.BoundedText(wscompact.Scrub(w.State(rec.WSKey), rec.WSKey), 16<<10)
 		}
-		// Pool startup/queueing has a separate budget. Bound the entire werk
-		// ladder as well so it cannot consume the compaction watchdog's headroom.
-		pooledCtx, cancel := context.WithTimeout(ctx, werkPooledSummaryResponseStartBudget+werkPooledSummaryInferenceBudget)
+		responseStart, inference := werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget
+		ladderCtx, cancel := context.WithTimeout(ctx, summaryLadderBudget(responseStart, inference))
 		defer cancel()
-		result := runSummaryLadder(pooledCtx, summaryLadder{
-			Primary: &spec, Large: large, Prior: req.PriorSummary,
+		result := runSummaryLadder(ladderCtx, summaryLadder{
+			Primary: primary, Large: large, Prior: req.PriorSummary,
 			Render: func(share int) (string, *wscompact.OmittedRange) {
-				return werkSummaryPrompt(req, state, rec.WSKey, werkShareRetainPercent(share)), nil
+				return werkSummaryPrompt(req, span, state, rec.WSKey, share)
 			},
 			Log: func(step, class string) {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: werk compaction summary: %s: %s\n", rec.ReplyID, step, class)
 			},
 			Attempt: func(ctx context.Context, target AcquireSpec, prompt, role string) (string, error) {
-				return w.Pool.Execute(ctx, EphemeralRequest{
+				attemptCtx, cancel := context.WithTimeout(ctx, responseStart+inference)
+				defer cancel()
+				raw, err := w.Pool.Execute(attemptCtx, EphemeralRequest{
 					Acquire: target, Prompt: prompt, ResponseSchema: append(json.RawMessage(nil), w.Stage.Schema...),
-					ResponseStartTimeout: werkPooledSummaryResponseStartBudget, InferenceTimeout: werkPooledSummaryInferenceBudget,
+					ResponseStartTimeout: responseStart, InferenceTimeout: inference,
 					Attribution: EphemeralAttribution{Role: role, Tier: werkSummaryTier(snap, key, role), Session: rec.ReplyID},
 				})
+				return raw, werkAttemptError(ctx, attemptCtx, err)
 			},
 		})
-		summary, accepted, err, class := result.Summary, result.Accepted, result.Err, result.Class
-		if ctx.Err() != nil {
-			return nil, true, ctx.Err()
-		}
-		if !accepted || summary == nil {
+		if !result.Accepted || result.Summary == nil {
+			err := result.Err
 			if err == nil {
-				err = fmt.Errorf("pooled compaction summary: %s", class)
+				err = fmt.Errorf("pooled compaction summary: %s", result.Class)
 			}
-			return nil, true, err
+			return res, err
 		}
-		return summary.Prose, true, nil
+		res.Prose = result.Summary.Prose
+		res.Link.Pass, res.Link.Omitted = result.Pass, result.Omitted
+		return res, nil
 	}
 }
 
-// Render from the captured request for each retained body percentage. This is
+// werkAttemptError marks an attempt whose own budget expired while the ladder
+// is still live as a per-pass timeout, so the ladder advances to the next pass
+// instead of reading it as ladder cancellation.
+func werkAttemptError(ladder, attempt context.Context, err error) error {
+	if err == nil || ladder.Err() != nil || attempt.Err() == nil ||
+		errors.Is(err, ErrResponseStartTimeout) || errors.Is(err, ErrInferenceTimeout) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrInferenceTimeout, err)
+}
+
+// werkSummarySpan captures the Werk compaction delta off the actor, exactly as
+// the external rotation flattens it: drain the loop's audit tap, then read the
+// current audit window and the persisted ring (which dashboards also read
+// concurrently). Failures degrade evidence, never the compaction.
+func (r *Runner) werkSummarySpan(rec Record, ringDir string, flush func(context.Context) error) *wscompact.FlatSpan {
+	var flushErr error
+	if flush != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
+		flushErr = flush(ctx)
+		cancel()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
+	defer cancel()
+	audit := r.compactionRotationAudit(ctx, rec.ReplyID)
+	if flushErr != nil {
+		audit.tools.Status, audit.tools.Reason = wscompact.EvidencePartial, "capture-drain-timeout"
+	}
+	var records []wslive.RingRecord
+	if ringDir != "" {
+		if page, err := wslive.ReadRingPage(filepath.Join(ringDir, "ring"), "", wslive.RingHistoryCap); err == nil {
+			records = page.Records
+		}
+	}
+	return wscompact.FlattenSpan(wscompact.FlattenInput{
+		PriorCut: audit.window.Compaction, Audit: audit.window.Events, AuditOK: audit.ok,
+		Ring: records, Secrets: []string{rec.WSKey}, Status: audit.tools.Status, Reason: audit.tools.Reason,
+	})
+}
+
+// werkSummaryPrompt renders one ladder pass from captured inputs only. This is
 // pure formatting: the callback runs off the conversation actor and must not
-// resolve actor-owned tuples or reread config/worktree files.
-func werkSummaryPrompt(req werk.CompactionSummaryRequest, state, secret string, retainPercent int) string {
+// resolve actor-owned tuples or reread config, audit, ring or worktree files.
+func werkSummaryPrompt(req werk.CompactionSummaryRequest, span *wscompact.FlatSpan, state, secret string, share int) (string, *wscompact.OmittedRange) {
 	var priorSnap *wscompact.SummarySnapshot
 	if req.PriorSummary != nil {
 		priorSnap = wscompact.SnapshotFromSummary(&wscompact.LeadSummary{Prose: req.PriorSummary.Prose}, secret)
 	}
+	transcript, omitted := werkSummaryStream(req, span, share)
 	return wscompact.SummaryInput(struct {
 		PriorSummary *wscompact.SummarySnapshot `json:"prior_summary,omitempty"`
 		Task         werkSummaryTask            `json:"task"`
@@ -104,7 +185,19 @@ func werkSummaryPrompt(req werk.CompactionSummaryRequest, state, secret string, 
 		Task:        werkSummaryTask{wscompact.Scrub(req.Ticket, secret), wscompact.Scrub(req.Phase, secret), wscompact.Scrub(req.Playbook, secret)},
 		State:       new(wscompact.MailProjection).Project(wscompact.EscapeFramingCloseTags(wscompact.Scrub(state, secret))),
 		RereadPaths: []string{},
-	}, req.Transcript.Stream(retainPercent))
+	}, transcript), omitted
+}
+
+// werkSummaryStream is the unified flattened delta (prior compaction output,
+// omitted-range notice, newest 1/share of the events). Only a session with
+// neither audit nor a persisted ring, whose span is empty, renders Werk's
+// in-process journal transcript instead, so the summarizer never sees an empty
+// delta the agent itself observed.
+func werkSummaryStream(req werk.CompactionSummaryRequest, span *wscompact.FlatSpan, share int) (string, *wscompact.OmittedRange) {
+	if span.HasDelta() || req.Transcript == nil {
+		return rotationSummaryStream(span, share)
+	}
+	return priorCompactionOutputBlock(span) + req.Transcript.Stream(werkShareRetainPercent(share)), nil
 }
 
 type werkSummaryTask struct {
@@ -113,8 +206,8 @@ type werkSummaryTask struct {
 	Playbook string `json:"playbook,omitempty"`
 }
 
-// werkShareRetainPercent maps a ladder share onto Werk's retained tool-body
-// percentage until Werk adopts the unified flattener.
+// werkShareRetainPercent maps a ladder share onto the journal transcript's
+// retained tool-body percentage for the empty-span degradation only.
 func werkShareRetainPercent(share int) int {
 	if share <= 1 {
 		return 100

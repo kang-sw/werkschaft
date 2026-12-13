@@ -428,13 +428,15 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	finishCompactTool := make(chan struct{})
 	continuing := make(chan struct{})
 	finish := make(chan struct{})
+	// The summary runs on the pooled ladder, never on this model; the
+	// continuation must open on the checkpoint that carries its prose.
 	next := func(ctx context.Context, req werk.Request) (*werk.Response, error) {
-		if len(req.Tools) == 0 {
-			return werkMessage(fixtureWorkerSummary)(ctx, req)
-		}
 		if slices.ContainsFunc(req.Input, func(input json.RawMessage) bool {
 			return strings.Contains(string(input), "Continue the work that was pending.")
 		}) {
+			if len(req.Input) == 0 || !strings.Contains(string(req.Input[0]), "carry forward") {
+				t.Error("continuation did not open on the pooled summary checkpoint")
+			}
 			close(continuing)
 			select {
 			case <-ctx.Done():
@@ -458,7 +460,7 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 				}}, nil
 			}
 		},
-		next, next,
+		next,
 		func(ctx context.Context, _ werk.Request) (*werk.Response, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -496,6 +498,7 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 		return nil
 	}
 	fleet.start(h)
+	installWerkFixtureSummary(t, h.runner)
 	id := spawnWerk(t, h, "read-only")
 	select {
 	case <-started:

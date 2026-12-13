@@ -273,7 +273,11 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		cfg.Lead = spec.Lead != nil
 		cfg.RigStudio = rigStudio
 		cfg.ClosedTurnID = spec.closedTurnID
-		cfg.SummarizeCompaction = spec.summarizeCompaction
+		if summarize := spec.summarizeCompaction; summarize != nil {
+			cfg.SummarizeCompaction = func(ctx context.Context, req werk.CompactionSummaryRequest) (werk.CompactionSummaryResult, error) {
+				return summarize(ctx, req, p.flushAudit)
+			}
+		}
 		cfg.PriorSummary = spec.priorSummary
 		if !rigStudio && !spec.WebResearchOnly && !boardExplorerSpec(spec) {
 			cfg.Skills = discoverWerkSkills(spec)

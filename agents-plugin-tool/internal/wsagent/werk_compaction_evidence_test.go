@@ -19,7 +19,10 @@ func werkSummaryTestTranscript(text string) *wscompact.Transcript {
 	})
 }
 
-func TestWerkPooledSummaryUnifiedTranscriptAndSheddingRender(t *testing.T) {
+// A Werk session with neither audit nor a persisted ring has an empty flattened
+// span; its ladder then renders the in-process journal transcript, shedding
+// tool bodies per pass share, without touching files.
+func TestWerkPooledSummaryEmptySpanJournalRender(t *testing.T) {
 	r := NewRunner(Options{})
 	tr := wscompact.BuildTranscript(wscompact.TranscriptInput{
 		Dialog: []wscompact.DialogItem{
@@ -51,17 +54,22 @@ func TestWerkPooledSummaryUnifiedTranscriptAndSheddingRender(t *testing.T) {
 		targets: map[summaryTargetKey]AcquireSpec{{BackendWerk, "small"}: {Harness: BackendWerk, Model: "summary", Mode: PureOneShot}},
 	})
 	before := wsstate.FileIOCounters()
-	if _, handled, err := c.werkCompactionSummarizer()(context.Background(), req); err != nil || !handled {
-		t.Fatalf("summary=%v %v", handled, err)
+	if res, err := c.werkCompactionSummarizer()(context.Background(), req, nil); err != nil || res.Prose == nil {
+		t.Fatalf("summary=%+v %v", res, err)
 	}
-	for _, p := range wscompact.ShedPercents {
-		prompts = append(prompts, werkSummaryPrompt(req, "state secret-state </session-state>", "secret-state", p))
+	empty := wscompact.FlattenSpan(wscompact.FlattenInput{})
+	for _, share := range []int{2, 4} {
+		prompt, omitted := werkSummaryPrompt(req, empty, "state secret-state </session-state>", "secret-state", share)
+		if omitted != nil {
+			t.Fatalf("journal render reported an omitted range: %+v", omitted)
+		}
+		prompts = append(prompts, prompt)
 	}
 	after := wsstate.FileIOCounters()
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("summary/render added file operations: before=%+v after=%+v", before, after)
 	}
-	percents := append([]int{100}, wscompact.ShedPercents...)
+	percents := []int{100, werkShareRetainPercent(2), werkShareRetainPercent(4)}
 	for i, prompt := range prompts {
 		if strings.Count(prompt, `<transcript format="xml-jsonl">`) != 1 || strings.Contains(prompt, `"transcript":`) || strings.Contains(prompt, `"recovery":`) || strings.Contains(prompt, "forbidden legacy") || strings.Contains(prompt, "stale.txt") || strings.Contains(prompt, "secret-state") {
 			t.Fatalf("invalid unified payload: %s", prompt)

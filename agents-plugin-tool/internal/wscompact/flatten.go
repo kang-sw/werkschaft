@@ -65,8 +65,9 @@ type OmittedRange struct {
 // FlattenSpan merges post-cut audit events with post-cut ring-only kinds in chronological order
 // (stable: At, then source order). When AuditOK is false it falls back to ALL post-cut ring kinds
 // (user/reply/tools/turn/mail/wake/...) so the delta is never empty merely because audit is off.
-// Ring kinds that duplicate audit kinds (user, reply, tools, turn, compact, permission_denied) are
-// dropped when AuditOK is true.
+// Ring kinds that duplicate captured audit kinds (tools, turn, compact, permission_denied) are
+// dropped when AuditOK is true. Ring user/reply are dropped only if the audit capture policy
+// stores user/assistant text; it does not today, so the ring stays the dialog's only source.
 func FlattenSpan(in FlattenInput) *FlatSpan {
 	status := in.Status
 	if status != EvidenceAvailable && status != EvidencePartial && status != EvidenceUnavailable {
@@ -274,9 +275,11 @@ func (s *FlatSpan) evidenceMarker() string {
 
 func isAuditDuplicatingRingKind(kind string) bool {
 	switch kind {
-	case wslive.RingUser,
-		wslive.RingReply,
-		wslive.RingTools,
+	case wslive.RingUser:
+		return wsaudit.KindUser.InCaptureScope()
+	case wslive.RingReply:
+		return wsaudit.KindAssistantText.InCaptureScope()
+	case wslive.RingTools,
 		wslive.RingTurn,
 		wslive.RingCompact,
 		wslive.RingPermissionDenied:

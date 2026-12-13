@@ -84,19 +84,6 @@ func compactEvidenceRecords(t *testing.T, text string) []compactEvidenceRecord {
 	return out
 }
 
-func summaryPromptParts(t *testing.T, prompt string) (snapshot, stream string) {
-	t.Helper()
-	_, rest, ok := strings.Cut(prompt, "\n")
-	if !ok {
-		t.Fatal("missing summary preamble")
-	}
-	snapshot, stream, ok = strings.Cut(rest, "\n<transcript format=\"xml-jsonl\">\n")
-	if !ok || !strings.HasSuffix(stream, "</transcript>\n") {
-		t.Fatal("missing raw transcript framing", prompt)
-	}
-	return snapshot, strings.TrimSuffix(stream, "</transcript>\n")
-}
-
 func TestWerkJournalTranscriptOrderAndCorrelation(t *testing.T) {
 	var archive compactArchive
 	for _, raw := range []json.RawMessage{
@@ -243,18 +230,23 @@ func TestWerkJournalTranscriptMediaAndSelfExclusion(t *testing.T) {
 	}
 }
 
-func TestWerkJournalTranscriptPrimaryFallbackIdentity(t *testing.T) {
-	for _, handled := range []bool{false, true} {
-		t.Run(fmt.Sprint(handled), func(t *testing.T) {
-			model := &scripted{steps: []func(context.Context, Request, StreamHandler) (*Response, error){reply(compactProseReply("summary"))}}
+// A failed or unavailable pooled summary never falls back to the session's own
+// model: the deterministic checkpoint is built from the same captured evidence.
+func TestWerkJournalTranscriptDeterministicFallbackIdentity(t *testing.T) {
+	for _, mode := range []string{"error", "unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			model := &scripted{}
 			var captured CompactionSummaryRequest
 			a := memoryHookAgent(t, Config{Endpoint: model, SummarySecrets: []string{"private-session"},
 				PriorSummary: func(context.Context) *wscompact.LeadSummary {
 					return &wscompact.LeadSummary{Prose: []string{"prior private-session"}}
 				},
-				SummarizeCompaction: func(_ context.Context, req CompactionSummaryRequest) ([]string, bool, error) {
+				SummarizeCompaction: func(_ context.Context, req CompactionSummaryRequest) (CompactionSummaryResult, error) {
 					captured = req
-					return nil, handled, errors.New("pool unavailable")
+					if mode == "unavailable" {
+						return CompactionSummaryResult{}, errors.New("pool unavailable")
+					}
+					return CompactionSummaryResult{}, errors.New("all five passes failed")
 				},
 			})
 			a.append(userItem("question private-session"))
@@ -262,20 +254,15 @@ func TestWerkJournalTranscriptPrimaryFallbackIdentity(t *testing.T) {
 			a.append(functionOutputItem("read", "useful bounded tool evidence"))
 			a.append(json.RawMessage(msgItem("answer")))
 			must(t, a.compact(context.Background()))
-			if captured.Transcript == nil || len(model.requests()) != 1 || strings.Contains(captured.PriorSummary.Prose[0], "private-session") {
-				t.Fatal("missing pooled capture or primary fallback")
+			if captured.Transcript == nil || len(model.requests()) != 0 || strings.Contains(captured.PriorSummary.Prose[0], "private-session") {
+				t.Fatal("missing pooled capture, or the session model summarized")
 			}
-			var item struct {
-				Content []struct {
-					Text string `json:"text"`
-				} `json:"content"`
+			cp := a.store.checkpointLine()
+			if cp == nil || strings.Contains(cp.Summary, "private-session") || strings.Contains(cp.Summary, "useful bounded tool evidence") {
+				t.Fatalf("deterministic checkpoint missing or leaked evidence: %+v", cp)
 			}
-			must(t, json.Unmarshal(model.requests()[0].Input[0], &item))
-			raw, stream := summaryPromptParts(t, item.Content[0].Text)
-			var payload map[string]json.RawMessage
-			must(t, json.Unmarshal([]byte(raw), &payload))
-			if strings.Contains(item.Content[0].Text, "private-session") || payload["transcript"] != nil || stream != captured.Transcript.Stream(100) || strings.Contains(stream, "useful bounded tool evidence") || !strings.Contains(stream, `"omitted":"passing"`) || strings.Contains(stream, "private-session") {
-				t.Fatal("primary fallback did not receive identical selected evidence")
+			if !strings.Contains(cp.Summary, "prior ") {
+				t.Fatalf("deterministic checkpoint dropped the prior prose:\n%s", cp.Summary)
 			}
 		})
 	}
