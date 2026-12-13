@@ -413,7 +413,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "session.children":
 		return s.handleSessionChildren(req.ID, params.Arguments)
 	case listUserCommandsTool, registerUserCommandTool, unregisterUserCommandTool:
-		return s.handleUserCommandTool(req.ID, params.Name, params.Arguments)
+		return s.handleUserCommandTool(ctx, req.ID, params.Name, params.Arguments)
 	case "session.request_hire", "session.roster":
 		return s.handleSessionHire(req.ID, params.Name, params.Arguments)
 	case sessionCallUserTool:
@@ -491,13 +491,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "git.status":
 		return s.handleGitStatus(req.ID, params.Arguments, params.Meta)
 	case "git.diff":
-		return s.handleGitDiff(req.ID, params.Arguments, params.Meta)
+		return s.handleGitDiff(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.log":
-		return s.handleGitLog(req.ID, params.Arguments, params.Meta)
+		return s.handleGitLog(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.followups":
 		return s.handleGitFollowups(req.ID, params.Arguments, params.Meta)
 	case "rationale.query":
-		return s.handleRationaleQuery(req.ID, params.Arguments, params.Meta)
+		return s.handleRationaleQuery(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.merge_plan":
 		return s.handleGitMergePlan(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.merge_base":
@@ -569,7 +569,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case wikiUpdateTool:
 		return s.handleWikiUpdate(ctx, req.ID, params.Arguments)
 	case "tickets.query":
-		return s.handleTicketsQuery(req.ID, params.Arguments, params.Meta)
+		return s.handleTicketsQuery(ctx, req.ID, params.Arguments, params.Meta)
 	case "tickets.close":
 		return s.handleTicketsClose(ctx, req.ID, params.Arguments, params.Meta, callerKey)
 	case "review.marker":

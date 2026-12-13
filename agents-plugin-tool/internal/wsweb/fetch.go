@@ -64,6 +64,9 @@ type Result struct {
 	Title       string
 	Text        string
 	Truncated   bool
+	// OutputBytes is the formatted text size before MaxOutputBytes
+	// truncation; it equals len(Text) when Truncated is false.
+	OutputBytes int
 }
 
 var nonPublicPrefixes = mustParsePrefixes(
@@ -380,6 +383,7 @@ func readAndFormatResponse(finalURL string, resp *http.Response, maxBytes int64,
 	body = strings.ToValidUTF8(body, "\uFFFD")
 
 	out := formatOutput(finalURL, resp.StatusCode, mediaType, title, body)
+	outputBytes := len(out)
 	truncated := false
 	if len(out) > maxOutput {
 		out = truncateOutput(out, maxOutput)
@@ -392,6 +396,7 @@ func readAndFormatResponse(finalURL string, resp *http.Response, maxBytes int64,
 		Title:       title,
 		Text:        out,
 		Truncated:   truncated,
+		OutputBytes: outputBytes,
 	}, nil
 }
 

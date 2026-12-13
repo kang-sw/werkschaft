@@ -336,10 +336,14 @@ func TestUserCommandListPayloadBudget(t *testing.T) {
 			t.Fatalf("card %d changed or reordered", i)
 		}
 	}
-	response := runDo(t, f.s, f.key, `return ws.session.list_user_commands();`)
-	value, ok := doValue(t, response).(map[string]any)
-	if !ok || value["truncated"] != true || value["total_count"] != float64(len(all)) || len(doResponseText(response)) >= 49152 {
-		t.Fatal("ws/do did not return a complete bounded object")
+	// Inside ws/do the list keeps its plain array shape past the direct
+	// budget (asserted in the script: the outer return keeps its own cap).
+	value, ok := doValue(t, runDo(t, f.s, f.key, `const r = ws.session.list_user_commands();
+const t = ws.session.list_user_commands({format:"text"});
+return {array: Array.isArray(r), count: r.length, last: r[r.length - 1].id, line: r[0].line.length, text: t.length, cut: t.includes("[truncated:")};`)).(map[string]any)
+	if !ok || value["array"] != true || value["count"] != float64(len(all)) || value["last"] != all[len(all)-1].ID ||
+		value["line"] != float64(len(all[0].Line)) || value["text"] != float64(len(formatUserCommands(all))) || value["cut"] != false {
+		t.Fatalf("ws/do list = %v, want the whole %d-command array and text", value, len(all))
 	}
 	text, bad = f.call(listUserCommandsTool, nil)
 	encoded, _ = json.Marshal(text)

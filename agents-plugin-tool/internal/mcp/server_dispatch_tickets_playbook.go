@@ -17,7 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-func (s *Server) handleTicketsQuery(id json.RawMessage, args, meta map[string]any) response {
+func (s *Server) handleTicketsQuery(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
 	fields, fieldErr := ticketQueryFields(args)
 	if fieldErr != nil {
 		return toolTextResponse(id, "", fieldErr)
@@ -84,7 +84,7 @@ func (s *Server) handleTicketsQuery(id json.RawMessage, args, meta map[string]an
 			ownership = s.loadOwnershipView(root, false)
 			if ownership != nil && ownership.state != wsindex.ViewAbsent {
 				result.Ownership = ownership.ownership(result.Stem, result.Status)
-				annotateImplBranchStaleness(context.Background(), s.gitRunner(), root, result.Ownership)
+				annotateImplBranchStaleness(ctx, s.gitRunner(), root, result.Ownership)
 			}
 		}
 		if wantsJSON(args) {
@@ -147,7 +147,7 @@ func (s *Server) handleTicketsQuery(id json.RawMessage, args, meta map[string]an
 	}
 	if err == nil {
 		annotateOwnership(ownership, result)
-		annotateImplBranchStaleness(context.Background(), s.gitRunner(), root, ticketOwnerships(result)...)
+		annotateImplBranchStaleness(ctx, s.gitRunner(), root, ticketOwnerships(result)...)
 	}
 	if wantsJSON(args) {
 		return ticketQueryJSONResponse(id, result, fields, err)
