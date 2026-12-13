@@ -283,3 +283,49 @@ Run inside `agents-plugin-tool/` (heavy suites via `ws/exec.locked`, no `lane` a
    - `python3 -m pytest agents-plugin-tool/scripts/test_resolve_canary_version.py` (contiguous folding + `claimed` skip + `fix:<M>` ancestry check).
 4. **Independent code review:**
    - `code-review-lite` (and `code-review-performance` for hot-path git ancestry deduplication) CLEAR before push and Ready-to-Merge packet.
+
+### Result (a9b241e145) - 2026-12-14
+
+Landed on `impl/develop/zit-thigh-pasty`, `bf521f31d5..a9b241e145`:
+
+- `ec5f5d2e48` + `b65e7ff69f` (`internal/wsreview`): `claimed` verdict and `fix:<40-hex>` witness grammar; `ValidateEntry` ref guard (rejects Unix/Windows/UNC/`..`/`~`/drive paths, and malformed `fix:` refs or `fix:` refs on verdicts other than pass/concern); `LedgerState` fold (`ResolveLedgerState`/`ReadLedgerState`: epoch from the latest bootstrap, (2885) implicit-origin seeding, fixed-point `EffectiveFrontier`, `ClaimedHead`, `OpenClaims`, sorted `PendingFixHeads`). Claim-free epochs fold through the legacy prefix path with zero Git calls and match `ParseFrontier`. `ancestry_oracle.go` answers ancestry from one bounded `rev-list --topo-order --parents` read with a per-pair cache, falling back per pair only for objects outside the graph. 2-cursor `CheckStampOrder` covers claimed superseded/diverged/gap, fix-witness off-track/order checks, and exact-duplicate idempotency within the active epoch. The checkpoint cursor split keeps `CheckpointStatus` Go-comparable: only scalar `ClaimedHead`/`OpenClaimCount`/`PendingFixCount` fields are added, all `omitempty`. `require` mode decides on frontier counts from the committed ledger only. Nudge/off modes use the claimed cursor.
+- `fd2a818530` (`internal/mcp`):
+  - `review.marker` JSON adds `claimed_head`, `open_claims` and `pending_fix_heads` (all `omitempty`); text mode summarizes claims and fix witnesses.
+  - The `git.merge` watermark handoff is claimed-cursor aware. The `calmInFlightReviewSweep`/`HasActiveChildPlaybook` read is removed, so no storage I/O happens under the Git transaction lock (`14ba0ced88`).
+  - Release-gate merge evidence notes pending fix witnesses and open claims.
+  - Regenerated `toolsot`, `tools_golden.json`, `tools_generated.go` and the return-shape baseline.
+- `0c45aa5c8c` (`scripts/resolve-canary-version.py`): the ledger fold is ported with Go parity, including the claim-free zero-Git path.
+- `78f9f0bd65` (`agents-plugin-wsflow/rsrc/`), playbook changes:
+  - Immediate sweeps stamp `claimed`, then dispatch over `<claimed_head>..<head>` even while earlier claimed sweeps run, using a pooled checkout pinned to `<orig>` with `Stamp: return`.
+  - Autonomous bounded repair runs on `impl/<track>/*` with a targeted re-review over `<repair-base>..<fix-head>`. The slice closes with `<base>..<M>: pass`, or `<base>..<orig>: pass -> fix:<M>`.
+  - Stalled `open_claims` get one re-dispatch, then escalate; nothing is time-based.
+  - Cleared-prefix bisection is retired.
+  - `fix` and `judgment` never stamp `concern`; `concern` requires `Accepted dispositions:`.
+  - `ref` may not hold a local path.
+  - The `lead-ship` release gate waits on `open_claims` and treats the folded frontier as a cut only when `pending_fix_heads` is empty.
+  - Reviewer tier metadata is unchanged ((2060)=c).
+- `23cc94898f`: regenerated `manifest.json`, the 6 affected harness-wording goldens, and the 2-cursor contract tests in `test_review_watermark_contracts.py` and `test_skill_dispatch_contracts.py` (retired assertions removed, semantic ones added, `code-reviewer.md` covered by the downstream-neutrality check).
+- `01f85e332a`: `release-compatibility.md` row 60 records T0 for the MCP wire, forward, and backward `claimed` parsing, plus a T1 read-only residual for old binaries during out-of-order parallel sweeps. Old-reader evidence is pinned at `bf521f31d5`.
+- `a9b241e145` (review repair): every `resolveLedgerFold` error path now returns the conservative in-order prefix seed instead of the whole-epoch last clearing line. `review.marker` fails closed on fold error in both text and JSON modes. The `git.merge` evidence note describes the prefix-limited fallback. The canary script mirrors this and takes the trailing-`block` warning from the last non-`claimed` entry.
+
+Verification (final state `a9b241e145`; `WS_MCP_NAMESPACE`/`WS_RSRC_DEV_CHECKOUT` unset):
+- `go build ./...`, `go vet` and `GOOS=windows go vet` for `./internal/{wsreview,mcp,wsdashboard,wsrsrc}/...`: pass, 0 warnings.
+- `go test -race -count=1 ./internal/wsreview/...`: ok (41.3s).
+- `go test -race -count=1 ./internal/wsrsrc/...`: ok (198.7s).
+- `go test -race -count=1 -timeout 40m ./internal/mcp/...`: 3 failures, none attributable to this ticket. `toolgen` ok.
+  - `TestToolCatalogTiersAndBudget` is a pre-existing failure: the full lead catalog is 30032 > 30000 bytes. The catalog renders only each tool's `@brief` and argument signature, and every one is byte-identical at `bf521f31d5`; this ticket changed only description and `ReturnShape` text. This is inferred from that input identity; the test was not rerun at the base.
+  - `TestGenericMergePromotion` and `TestWatermarkMergeBoundariesAndModes` failed only under `-race`. The forked child (`mcp.test` before exec) exited 66, ThreadSanitizer's exit code, or hit SIGSEGV (`~/Library/Logs/DiagnosticReports/mcp.test-*.ips`). Both pass without `-race`, and standalone `git worktree list` ran 300/300 clean.
+- `go test -race -count=1 -timeout 40m ./internal/wsdashboard/...`: `TestCompanionBrainMailViaNotifyAndMultiEntryFirstAppend` (DATA RACE) and `TestArchiveWorkerZeroProgressCycleReachesHourBackoff` failed under concurrent load. Both pass in isolation (`-race -count=2`). This ticket changed only 9 lines in `reviewledger_test.go` and `insights_overview_test.go`. `TestInsights*`/`TestReviewLedger*` pass under `-race`.
+- Focused checks: `go test -count=1 ./internal/wsreview/` ok; `go test ./internal/mcp/ -run 'ReviewMarker|ReviewStamp|Watermark|GitMerge|ImplMerge|ToolsGolden|ReturnShape|DocReturnShape|Golden|Harness|Manual|ReadLead|Workflow'` ok; `go test ./internal/wstestutil` (TestTestwaitRatchet) ok.
+- `pytest agents-plugin-tool/scripts/test_resolve_canary_version.py agents-plugin-wsflow/tests`: 271 passed, 5 skipped. The canary suite reran after `a9b241e145` with 27 passed. `generate-package-assets.py --check`: exit 0.
+- Review: `code-review-performance:medium` CLEAR with 4 Minor findings. `code-review-lite` raised 1 Important (fold-error fail-open), fixed in `a9b241e145`; a targeted re-review of `01f85e332a..a9b241e145` against the prior findings is CLEAR.
+
+Decisions:
+- On a Git inspection failure, the fold falls back to the in-order prefix, never past the first claimed or fix-witness entry, and `review.marker` fails closed. Claim-free ledgers never use Git, so the legacy surface stays T0. The non-error rewritten-history path intentionally keeps the legacy last-line view; its head is never an ancestor of the tip, so it cannot satisfy a release gate.
+- `judgment` never stamps `concern`. This follows from `concern` being exclusive to `Accepted dispositions:` ((2877)=a); a slice with a judgment outcome stays open until it is rerun with accepted dispositions or blocked.
+
+Remaining Minor findings (not fixed):
+- `review.marker` folds twice when claims exist: once on the working tree and once via the committed nudge.
+- The watermark nudge measures the frontier range as well when `ClaimedHead` is set.
+- The canary fold spends about 3 Git subprocesses per entry when the epoch carries claims.
+- `CheckStampOrder` accepts an off-claim `pass` when `Found=false` and claims exist. The fold ignores it, and no test pins this case.
