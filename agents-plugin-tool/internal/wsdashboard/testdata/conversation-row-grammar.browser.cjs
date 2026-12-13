@@ -81,11 +81,31 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
     assert.equal(await row.evaluate(el=>[...el.querySelectorAll('.row-chevron')].some(c=>getComputedStyle(c).display!=='none')),false,'trace chevron hidden');
     assert(!(await row.textContent()).includes('✓'),'trace has no success check');
    }
+   // Mail rows share the quiet borderless tool-row visual tone (no outline box, compact font).
+   const mailTone=await frame.locator('.mailline:not(.agent-note):not(.child-report):not(.agent-card) > summary.conv-row').first().evaluate(el=>{
+    const cs=getComputedStyle(el);
+    return { boxShadow: cs.boxShadow, borderTopWidth: cs.borderTopWidth, fontSize: parseFloat(cs.fontSize) };
+   });
+   assert.equal(mailTone.boxShadow,'none','mail row has no inset border/shadow box');
+   assert.equal(mailTone.borderTopWidth,'0px','mail row has no outline border');
+   assert(mailTone.fontSize<=12,`mail row font size aligns with tool rows (${mailTone.fontSize}px)`);
+
    const flatCall=frame.locator('.au-call-details').filter({has:frame.locator('[data-call="grammar-call"]')}).first();
    await flatCall.evaluate(el=>{for(let p=el.parentElement;p;p=p.parentElement) if(p.tagName==='DETAILS')p.open=true;el.open=false;});
-   await flatCall.locator('summary').click();
+   await flatCall.locator('summary .au-tool').click();
+   assert.equal(await flatCall.evaluate(el=>el.open),true,'summary click toggles inline details open once');
+   assert.equal(await frame.locator('.au-win').count(),0,'summary click does not open audit drawer');
+   await flatCall.locator('.au-call-output').waitFor({timeout:5000});
+   await flatCall.locator('.au-call-output').click();
+   assert.equal(await flatCall.evaluate(el=>el.open),true,'expanded body click keeps details open');
+   assert.equal(await frame.locator('.au-win').count(),0,'expanded body click does not open audit drawer');
+   await flatCall.locator('summary .au-lens').click();
    await frame.locator('.au-win').first().waitFor({timeout:5000});
+   assert.equal(await flatCall.evaluate(el=>el.open),true,'.au-lens opens inspector without toggling details');
    await page.keyboard.press('Escape');
+   await flatCall.locator('summary .au-tool').click();
+   assert.equal(await flatCall.evaluate(el=>el.open),false,'second summary click collapses inline details');
+   assert.equal(await frame.locator('.au-win').count(),0,'collapsing summary does not open audit drawer');
    assert.equal(await frame.locator('.au-turn-tool').count(),0,'inline entries are not duplicated as turn references');
    const geometry=await frame.locator('summary[data-call="grammar-call"], .turnline > .conv-audit-items .au-hid').evaluateAll(rows=>rows.filter(el=>el.getClientRects().length).map(el=>{
     const icon=el.querySelector('.row-icon');

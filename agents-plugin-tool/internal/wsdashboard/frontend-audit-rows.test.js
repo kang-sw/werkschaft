@@ -875,6 +875,71 @@ test('multiple compaction audit events with timestamp skew attach to one compact
   assert.equal(f.dom.centries.querySelectorAll('.au-kind-compaction').length, 0);
 });
 
+test('two compaction dividers with chained incremental streaming establish cycle ownership without splitting across disclosures', () => {
+  const secAt = (sec) => new Date(Date.parse('2026-11-20T10:00:00Z') + sec * 1000).toISOString().replace('.000Z', 'Z');
+  const ids = (root) => root.querySelector('.conv-audit-items').children.map((r) => r.getAttribute('data-event-id'));
+
+  // Scenario A: Cycle 0 complete at t=0, cycle 1 pre arrives at t=15 during streaming
+  // before divider 1 exists, then divider 1 and cycle 1 post arrive at t=60.
+  {
+    const f = turnFixture(false);
+    const d0 = f.owner('compaction', 0);
+    d0.setAttribute('data-at', secAt(0));
+    f.ctx.auEventsById['c0-post'] = { id: 'c0-post', seq: 1, kind: 'compaction', subkind: 'compact_boundary', at: secAt(0) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), ['c0-post']);
+
+    // Streaming update 1: cycle 1 pre arrives at t=15 (closer to d0 at t=0 than future d1 at t=60).
+    // It must NOT attach backward to historical disclosure d0.
+    f.ctx.auEventsById['c1-pre'] = { id: 'c1-pre', seq: 2, kind: 'compaction', subkind: 'pre_compact', at: secAt(15) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), ['c0-post'], 'cycle 2 pre event must not attach backward to divider 1');
+    assert.equal(rowById(f.dom, 'c1-pre')?.parentNode, f.dom.centries, 'unattached cycle 2 pre stays out of divider 1 while streaming');
+
+    // Streaming update 2: divider 1 and cycle 1 post arrive at t=60.
+    const d1 = f.owner('compaction', 0);
+    d1.setAttribute('data-at', secAt(60));
+    f.ctx.auEventsById['c1-post'] = { id: 'c1-post', seq: 3, kind: 'compaction', subkind: 'compact_boundary', at: secAt(60) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), ['c0-post'], 'divider 1 retains only cycle 1');
+    assert.deepEqual(ids(d1), ['c1-pre', 'c1-post'], 'both cycle 2 pre and post attach cleanly to divider 2');
+    assert.equal(f.dom.centries.querySelectorAll('.au-kind-compaction').length, 0);
+  }
+
+  // Scenario B: Divider 0 has no retained audit events; cycle 1 events at t=15 and t=60
+  // must still never split across d0(t=0) and d1(t=60).
+  {
+    const f = turnFixture(false);
+    const d0 = f.owner('compaction', 0);
+    d0.setAttribute('data-at', secAt(0));
+    f.ctx.auEventsById['c1-pre'] = { id: 'c1-pre', seq: 1, kind: 'compaction', subkind: 'pre_compact', at: secAt(15) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), [], 'cycle 2 pre does not attach to empty historical divider 1');
+
+    const d1 = f.owner('compaction', 0);
+    d1.setAttribute('data-at', secAt(60));
+    f.ctx.auEventsById['c1-post'] = { id: 'c1-post', seq: 2, kind: 'compaction', subkind: 'compact_boundary', at: secAt(60) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), []);
+    assert.deepEqual(ids(d1), ['c1-pre', 'c1-post']);
+  }
+
+  // Scenario C: Generic unlabelled compaction events (empty subkind) still respect cycle boundaries.
+  {
+    const f = turnFixture(false);
+    const d0 = f.owner('compaction', 0);
+    d0.setAttribute('data-at', secAt(0));
+    const d1 = f.owner('compaction', 0);
+    d1.setAttribute('data-at', secAt(60));
+    f.ctx.auEventsById['g0'] = { id: 'g0', seq: 1, kind: 'compaction', subkind: '', at: secAt(0) };
+    f.ctx.auEventsById['g1-pre'] = { id: 'g1-pre', seq: 2, kind: 'compaction', subkind: '', at: secAt(15) };
+    f.ctx.auEventsById['g1-post'] = { id: 'g1-post', seq: 3, kind: 'compaction', subkind: '', at: secAt(60) };
+    f.ctx.auReconcileRows();
+    assert.deepEqual(ids(d0), ['g0']);
+    assert.deepEqual(ids(d1), ['g1-pre', 'g1-post']);
+  }
+});
+
 test('subagent audit rows attach to nearby wake owner, spawn call, or covering turn instead of leaking standalone', () => {
   const f = turnFixture();
   const wake = f.owner('subagent', 30);

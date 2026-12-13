@@ -85,11 +85,27 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     assert.equal(await noIDWrite.count(), 1, 'no-ID Write keeps its own static row');
     assert.equal(await noIDWrite.isVisible(), true);
 
-    // Click c1 to open floating audit window + verify wide darkroom & shell dim
-    console.log('STEP 3: open c1');
-    await frame.locator('.au-row[data-call="c1"]').evaluate(el => { el.closest('.au-call-details').open = true; });
-    await frame.locator('.au-row[data-call="c1"]').click();
-    assert.equal(await frame.locator('.au-win').count(), 1, 'call row opens the inspector');
+    // Summary click toggles inline disclosure once without opening audit drawer;
+    // clicking expanded body stays open without opening drawer; explicit .au-lens opens inspector.
+    console.log('STEP 3: inline toggle + open c1 via .au-lens');
+    const c1Details = frame.locator('.au-call-details').filter({ has: frame.locator('summary.au-row[data-call="c1"]') }).first();
+    await c1Details.evaluate(el => { el.open = false; });
+    await c1Details.locator('summary.au-row[data-call="c1"] .au-tool').click();
+    assert.equal(await c1Details.evaluate(el => el.open), true, 'summary click toggles inline details open once');
+    assert.equal(await frame.locator('.au-win').count(), 0, 'summary click does not open audit drawer');
+    await c1Details.locator('.au-call-input').waitFor();
+    await c1Details.locator('.au-call-input').click();
+    assert.equal(await c1Details.evaluate(el => el.open), true, 'clicking expanded body keeps details open');
+    assert.equal(await frame.locator('.au-win').count(), 0, 'clicking expanded body does not open audit drawer');
+    await c1Details.locator('summary.au-row[data-call="c1"] .au-tool').click();
+    assert.equal(await c1Details.evaluate(el => el.open), false, 'second summary click collapses inline details');
+    assert.equal(await frame.locator('.au-win').count(), 0, 'collapsing summary does not open audit drawer');
+    // Re-expand c1 inline so attached hook rows participate in STEP 4 next/prev stepping, then open inspector via .au-lens.
+    await c1Details.locator('summary.au-row[data-call="c1"] .au-tool').click();
+    assert.equal(await c1Details.evaluate(el => el.open), true, 'summary click re-expands inline details');
+    await c1Details.locator('summary.au-row[data-call="c1"] .au-lens').click();
+    assert.equal(await c1Details.evaluate(el => el.open), true, '.au-lens opens inspector without toggling disclosure');
+    assert.equal(await frame.locator('.au-win').count(), 1, 'explicit .au-lens opens the inspector');
     const win = frame.locator('.au-win').first();
     await win.waitFor();
     await win.locator('.au-code').waitFor();

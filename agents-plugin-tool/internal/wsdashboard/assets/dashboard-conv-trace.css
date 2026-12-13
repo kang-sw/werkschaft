@@ -117,14 +117,20 @@
 .tdot.on { display: inline-block; }
 
 
-/* Body and card spacing; Sumi five-tier rhythm across bubbles, cards, traces, footers, and dividers. */
+/* Body and card spacing; Sumi five-tier rhythm across bubbles, cards, traces, footers, and dividers.
+   .conv is flex-direction: column so vertical margins do not collapse. */
 .conv { gap: 0; }
 .conv > * { margin-block: 3px; }
-.conv > :is(.au-tools, .toolsline, .exec-notice, .sysline.uiline) { margin-block: 2px; }
-.conv > :is(.mail-block, .mailline, .mail-notification) { margin-block: 2px; }
-.conv > :is(.mailline.agent-note, .mailline.child-report, .mailline.agent-card) { margin-block: 3px; }
-.conv > :is(.turnline, .turn-with-summary) { margin-block: 3px 6px; }
-.msg.fromlead, .msg.user, .user-batch, .reply-batch, .wbeffects.wbupdate { margin-block: 7px; }
+.conv > :is(.au-tools, .toolsline, .mail-block, .mailline, .mail-notification, .exec-notice, .sysline.uiline, .au-hid) { margin-block: 1px; }
+.conv > :is(.mailline.agent-note, .mailline.child-report, .mailline.agent-card) { margin-block: 2px; }
+.conv > :is(.au-tools, .toolsline, .mail-block, .mailline, .mail-notification, .exec-notice, .sysline.uiline, .au-hid)
+  + :is(.au-tools, .toolsline, .mail-block, .mailline, .mail-notification, .exec-notice, .sysline.uiline, .au-hid) {
+  margin-top: 0;
+}
+.conv > :is(.turnline, .turn-with-summary) { margin-block: 1px 10px; }
+.conv > :is(.msg.fromlead, .msg.user, .user-batch, .reply-batch, .wbeffects.wbupdate) { margin-block: 7px; }
+.conv > :is(.msg.fromlead, .reply-batch):has(+ :is(.turnline, .turn-with-summary)) { margin-bottom: 2px; }
+.conv > :is(.msg.fromlead, .reply-batch) + :is(.turnline, .turn-with-summary) { margin-top: 0; }
 .msg.fromlead .mh.conv-row { grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 7px; padding: 0 2px 4px; align-items: center; }
 .msg.fromlead .mh.conv-row > .row-time { font-size: 11px; opacity: .78; }
 .mailline, .mail-notification, .exec-notice, .toolsline, .turnline, .input-record, .sysline.uiline { color: var(--conv-trace-dim); }
@@ -295,25 +301,43 @@
   background: var(--sumi-tool);
 }
 
-/* Tier 3-2: mail rows (subtle wash + 2px left accent) */
+/* Tier 3-2: mail rows (quiet borderless trace aligned with compact tool-call rows) */
 .conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row {
-  opacity: 1;
-  min-height: 28px;
-  padding: 3px 8px 3px 4px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--sumi-mail-a) 5.5%, transparent);
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--sumi-mail-a) 45%, transparent);
+  opacity: .74;
+  min-height: var(--sumi-height, 25px);
+  padding: 1px 8px 1px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   color: var(--sumi-mail);
   --conv-trace-accent: var(--sumi-mail);
-  font-size: 12.5px;
+  font-size: 11.5px;
+  line-height: 1.25;
   align-items: center;
+  transition: opacity .15s ease, background-color .15s ease;
 }
-.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row:hover {
-  background: color-mix(in srgb, var(--sumi-mail-a) 11%, transparent);
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row .row-icon > .i,
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row .mail-icon {
+  width: 11.5px;
+  height: 11.5px;
+}
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row .mpeer {
+  font-weight: 600;
+}
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row:is(:hover, :focus-visible),
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification)[open] > .conv-row {
+  opacity: 1;
+  background: var(--wb-muted);
+}
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: -1px;
 }
 .conv .mailline .arr { color: var(--sumi-mail); }
 .au-row:is([data-sumi="recv"], [data-sumi="send"]) .au-mk .d-turn-cat { display: none; }
 @media (prefers-reduced-motion: reduce) {
+  .conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row,
   .turnline > summary.conv-row,
   .turn-with-summary > .d-summary.saved,
   .sysline.boundary-badge.compaction > summary { transition: none; }

@@ -62,7 +62,7 @@
 .au-open-call:focus-visible { outline: 2px solid var(--wb-primary); }
 .au-open-call-meta { color: var(--wb-muted-fg); }
 
-/* Tool calls open the audit window; retain disclosure markup for reuse. */
+/* Tool calls toggle inline on summary click; .au-lens and .au-open-call open the audit window. */
 .au-call-details > summary.au-row[data-call] { cursor: pointer; list-style: none; }
 .au-call-details > summary.au-row[data-call]::-webkit-details-marker { display: none; }
 .au-call-details > summary.au-row[data-call]::marker { content: ""; }
@@ -115,7 +115,8 @@
   font-variant-numeric: tabular-nums;
   transition: padding-inline-end .16s cubic-bezier(.22,1,.36,1);
 }
-.au-calls .au-row:is([data-call], .au-do-head):is(:hover, :focus-visible, .au-cur, .au-sel) .au-right {
+.au-calls .au-row:is([data-call], .au-do-head):is(:hover, :focus-visible, .au-cur, .au-sel) .au-right,
+.au-calls .au-call-details[open] > summary.au-row[data-call] .au-right {
   padding-inline-end: 24px;
 }
 .au-calls .au-row .au-tok {
@@ -140,20 +141,27 @@
   background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
   opacity: 0;
   pointer-events: none;
+  user-select: none;
   transform: translateX(4px);
-  transition: transform .18s cubic-bezier(.22,1,.36,1), opacity .14s ease;
+  transition: transform .18s cubic-bezier(.22,1,.36,1), opacity .14s ease, background-color .14s ease;
 }
 .au-lens > svg {
   width: 12px;
   height: 12px;
   display: block;
 }
-.au-row:is(:hover, :focus-visible, .au-cur, .au-sel) .au-lens {
+.au-row:is(:hover, :focus-visible, .au-cur, .au-sel) .au-lens,
+.au-call-details[open] > summary.au-row[data-call] .au-lens {
   opacity: 1;
   transform: none;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.au-row .au-lens:hover {
+  background: color-mix(in srgb, var(--wb-primary) 28%, transparent);
 }
 @media (hover: none) {
-  .au-lens { opacity: .72; transform: none; }
+  .au-lens { opacity: .72; transform: none; pointer-events: auto; cursor: pointer; }
   .au-calls .au-row:is([data-call], .au-do-head) .au-right { padding-inline-end: 24px; }
 }
 
@@ -248,19 +256,21 @@
   color: var(--sumi-spawn);
 }
 .au-calls .au-row:is([data-sumi="recv"], [data-sumi="send"]) {
-  height: auto;
-  min-height: 28px;
-  padding-block: 3px;
-  border-radius: 8px;
-  margin-block: 1px;
-  opacity: 1;
-  background: color-mix(in srgb, var(--sumi-mail-a) 5.5%, transparent);
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--sumi-mail-a) 45%, transparent);
+  height: var(--sumi-height, 25px);
+  min-height: var(--sumi-height, 25px);
+  padding-block: 0;
+  border-radius: 6px;
+  margin-block: 0;
+  opacity: .72;
+  background: transparent;
+  box-shadow: none;
   --sumi-tool: var(--sumi-mail);
-  font-size: 12px;
+  font-size: 11.5px;
 }
-.au-calls .au-row:is([data-sumi="recv"], [data-sumi="send"]):is(:hover, :focus-visible, .au-cur, .au-sel) {
-  background: color-mix(in srgb, var(--sumi-mail-a) 11%, transparent);
+.au-calls .au-row:is([data-sumi="recv"], [data-sumi="send"]):is(:hover, :focus-visible, .au-cur, .au-sel),
+.au-call-details[open] > summary.au-row:is([data-sumi="recv"], [data-sumi="send"]) {
+  opacity: 1;
+  background: var(--wb-muted);
 }
 .au-calls .au-row[data-sumi="recv"] .au-mk::before { content: "↙"; color: var(--sumi-mail); }
 .au-calls .au-row[data-sumi="send"] .au-mk::before { content: "↗"; color: var(--sumi-mail); }

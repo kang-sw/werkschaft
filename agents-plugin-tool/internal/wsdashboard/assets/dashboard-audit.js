@@ -1244,19 +1244,41 @@
   // --- Event delegation on #convo, keyboard scope & layout sync ---
   doc.addEventListener("click", function (e) {
     var t = e.target;
-    var group = t && t.closest ? t.closest(".au-do-head[data-do-group]") : null;
-    if (group && $("convo") && $("convo").contains(group)) {
+    var convo = $("convo");
+    if (!t || !t.closest || !convo) return;
+    var group = t.closest(".au-do-head[data-do-group]");
+    if (group && convo.contains(group)) {
       var selection = window.getSelection && window.getSelection();
       if (selection && !selection.isCollapsed) return;
       e.preventDefault(); auOpenDoGroup(group); return;
     }
-    var button = t && t.closest ? t.closest(".au-open-call[data-call]") : null;
-    var row = button ? button.closest(".au-call-details").querySelector("summary.au-row") :
-      (t && t.closest ? t.closest(".au-row[data-call]") : null);
-    if (row && $("convo") && $("convo").contains(row)) {
+    var button = t.closest(".au-open-call[data-call]");
+    if (button && convo.contains(button)) {
+      var det = button.closest(".au-call-details");
+      var btnRow = det && det.querySelector ? det.querySelector("summary.au-row") : null;
+      e.preventDefault();
+      if (typeof e.stopPropagation === "function") e.stopPropagation();
+      auOpenCall(button.getAttribute("data-call"), btnRow || button);
+      return;
+    }
+    var lens = t.closest(".au-lens");
+    var lensRow = lens && lens.closest ? lens.closest("summary.au-row[data-call]") : null;
+    if (lensRow && convo.contains(lensRow)) {
+      e.preventDefault();
+      if (typeof e.stopPropagation === "function") e.stopPropagation();
+      auOpenCall(lensRow.getAttribute("data-call"), lensRow);
+      return;
+    }
+    var row = t.closest(".au-row[data-call]");
+    if (row && convo.contains(row)) {
       var sel = window.getSelection && window.getSelection();
+      if (row.tagName === "SUMMARY") {
+        // Let native <details>/<summary> toggle inline once; block toggle only
+        // when the pointer finished a non-collapsed text drag on the summary.
+        if (sel && !sel.isCollapsed) e.preventDefault();
+        return;
+      }
       if (sel && !sel.isCollapsed) return;
-      // Keep the inline preview available, but suppress native disclosure.
       e.preventDefault();
       auOpenCall(row.getAttribute("data-call"), row);
     }

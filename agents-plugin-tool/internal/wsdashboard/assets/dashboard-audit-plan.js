@@ -162,11 +162,129 @@
     return "";
   }
 
+  var AU_COMPACT_PRE_MS = 300000;
+  var AU_COMPACT_POST_SKEW_MS = 10000;
+  var AU_COMPACT_START_SKEW_MS = 2000;
+
+  function auDeltaMs(a, b) {
+    return (a.ms - b.ms) + (a.ns - b.ns) / 1000000;
+  }
+
+  function auIsCompactionFail(ev) {
+    return ev.subkind === "compact_failed" || ev.subkind === "compaction_failed";
+  }
+
+  function auIsCompactionStart(ev) {
+    return /^(pre[_-]?compact|compact(?:ion)?[_-]?start)/i.test(String(ev.subkind || ""));
+  }
+
+  function auIsCompactionEnd(ev) {
+    if (auIsCompactionFail(ev)) return true;
+    return /^(post[_-]?compact|compact_boundary|compact(?:ion)?[_-]?(?:end|done|complete)|auto|manual)$/i.test(String(ev.subkind || ""));
+  }
+
+  function auAssignCompactionOwners(sorted, owners, owned) {
+    for (var f = 0; f < 2; f++) {
+      var failed = f === 1;
+      var dividers = [];
+      for (var d = 0; d < owners.length; d++) {
+        var o = owners[d];
+        if (o && o.kind === "compaction" && !!o.failed === failed && o.at) dividers.push(o);
+      }
+      if (!dividers.length) continue;
+      dividers.sort(function (a, b) { return auCmpNs(a.at, b.at); });
+
+      var compEvents = [];
+      for (var e = 0; e < sorted.length; e++) {
+        var ev = sorted[e];
+        if (auEventOwnerKind(ev) !== "compaction" || auIsCompactionFail(ev) !== failed) continue;
+        var parsed = auParseRFC3339Ns(ev.at);
+        if (!parsed) continue;
+        compEvents.push({ ev: ev, at: parsed, isStart: auIsCompactionStart(ev), isEnd: auIsCompactionEnd(ev) });
+      }
+      if (!compEvents.length) continue;
+
+      // Step 1: Partition compaction audit events into causal cycles before
+      // matching dividers so cycle N+1 events never split across dividers.
+      var cycles = [], cur = null;
+      for (var i = 0; i < compEvents.length; i++) {
+        var item = compEvents[i];
+        var startNew = !cur || item.isStart;
+        if (!startNew) {
+          var startSkew = cur.hasStart ? AU_COMPACT_START_SKEW_MS : AU_COMPACT_POST_SKEW_MS;
+          if (auDeltaMs(item.at, cur.startAt) > AU_COMPACT_PRE_MS) {
+            startNew = true;
+          } else if (cur.closed && auDeltaMs(item.at, cur.lastAt) > AU_COMPACT_POST_SKEW_MS) {
+            startNew = true;
+          } else {
+            // Split if a divider already completed the current cycle and this
+            // event arrived after that divider's post-skew window, or if a
+            // distinct later divider clearly belongs to this event.
+            var prevDiv = null, nextDiv = null;
+            for (var k = 0; k < dividers.length; k++) {
+              var div = dividers[k];
+              var afterStart = auDeltaMs(div.at, cur.startAt) >= -startSkew && auDeltaMs(div.at, cur.startAt) <= AU_COMPACT_PRE_MS;
+              var afterLast = auDeltaMs(div.at, cur.lastAt) >= -AU_COMPACT_POST_SKEW_MS;
+              if (afterStart && afterLast && auDeltaMs(item.at, div.at) > AU_COMPACT_POST_SKEW_MS) {
+                startNew = true;
+                break;
+              }
+              if (cur.closed) {
+                if (!prevDiv && Math.abs(auDeltaMs(div.at, cur.lastAt)) <= AU_COMPACT_POST_SKEW_MS) prevDiv = div;
+                else if (prevDiv && div !== prevDiv && Math.abs(auDeltaMs(div.at, item.at)) <= AU_COMPACT_POST_SKEW_MS &&
+                    Math.abs(auDeltaMs(div.at, item.at)) < Math.abs(auDeltaMs(prevDiv.at, item.at))) {
+                  nextDiv = div;
+                }
+              }
+            }
+            if (nextDiv) startNew = true;
+          }
+        }
+        if (startNew) {
+          cur = { events: [], startAt: item.at, lastAt: item.at, endAt: null, hasStart: false, closed: false };
+          cycles.push(cur);
+        }
+        cur.events.push(item.ev);
+        cur.lastAt = item.at;
+        if (item.isStart) cur.hasStart = true;
+        if (item.isEnd) { cur.closed = true; cur.endAt = item.at; }
+      }
+
+      // Step 2: Assign each whole cycle to at most one eligible unused divider.
+      var usedDividers = new Set();
+      for (var c = 0; c < cycles.length; c++) {
+        var cyc = cycles[c];
+        var anchor = cyc.endAt || cyc.lastAt;
+        var minDivSkew = cyc.hasStart ? AU_COMPACT_START_SKEW_MS : AU_COMPACT_POST_SKEW_MS;
+        var best = null, bestDist = Infinity;
+        for (var m = 0; m < dividers.length; m++) {
+          var cand = dividers[m];
+          if (usedDividers.has(cand.el)) continue;
+          // Divider cannot precede the cycle start or its latest event beyond skew.
+          if (auDeltaMs(cand.at, cyc.startAt) < -minDivSkew) continue;
+          if (auDeltaMs(cand.at, cyc.lastAt) < -AU_COMPACT_POST_SKEW_MS) continue;
+          if (auDeltaMs(cand.at, cyc.startAt) > AU_COMPACT_PRE_MS) continue;
+          if (cyc.closed && auDeltaMs(cand.at, cyc.endAt) > AU_COMPACT_POST_SKEW_MS) continue;
+          var dist = Math.abs(auDeltaMs(cand.at, anchor));
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = cand;
+          }
+        }
+        if (!best) continue;
+        usedDividers.add(best.el);
+        for (var q = 0; q < cyc.events.length; q++) {
+          owned.set(cyc.events[q].id, best);
+        }
+      }
+    }
+  }
+
   function auNearestOwner(owners, ev, boundary, used, maxDeltaMs) {
     var at = auParseRFC3339Ns(ev.at);
     var limit = typeof maxDeltaMs === "number" ? maxDeltaMs : (boundary === "compaction" ? 300000 : 2000);
     var nearest = null, distance = Infinity;
-    var isCompactionFail = ev.subkind === "compact_failed" || ev.subkind === "compaction_failed";
+    var isCompactionFail = auIsCompactionFail(ev);
     for (var i = 0; i < owners.length; i++) {
       var owner = owners[i];
       if (owner.kind !== boundary || (used && used.has(owner.el))) continue;
@@ -176,7 +294,7 @@
       }
       if (boundary === "compaction" && owner.failed !== isCompactionFail) continue;
       if (!owner.at || !at) continue;
-      var delta = Math.abs(owner.at.ms - at.ms + (owner.at.ns - at.ns) / 1000000);
+      var delta = Math.abs(auDeltaMs(owner.at, at));
       // The wire event and the corresponding ring entry are stamped separately.
       if (delta <= limit && delta < distance) {
         distance = delta;
@@ -196,6 +314,10 @@
     var lastTurnAt = turnEntries.length ? turnEntries[turnEntries.length - 1].at : "";
     var retry = owners.find(function (owner) { return owner.kind === "retry"; });
 
+    // Establish compaction-cycle ownership before assigning events so events
+    // from cycle N+1 never attach backward to divider N or split across dividers.
+    auAssignCompactionOwners(sorted, owners, owned);
+
     // Associate the active retry with its newest event in this turn. The
     // phase start is shared with other live states, so it is no retry timestamp.
     for (var i = sorted.length - 1; i >= 0; i--) {
@@ -205,9 +327,7 @@
       }
       var owner = null;
       if (kind === "compaction") {
-        // Multiple compaction audit events for one compaction cycle share the
-        // same divider so none leak standalone into .centries.
-        owner = auNearestOwner(owners, ev, "compaction", null, 300000);
+        continue;
       } else if (kind === "approval") {
         owner = auNearestOwner(owners, ev, "approval", seenBoundaries, 2000);
       } else if (ev.subkind === "task_notification" || ev.subkind === "launch_completed" || ev.subkind === "launch_failed") {
@@ -218,7 +338,7 @@
       }
       if (!owner) continue;
       owned.set(ev.id, owner);
-      if (kind !== "compaction") seenBoundaries.add(owner.el);
+      seenBoundaries.add(owner.el);
       if (kind === "subagent" && ev.agent_id) completedTasks[ev.agent_id] = { owner: owner, at: ev.at };
     }
 

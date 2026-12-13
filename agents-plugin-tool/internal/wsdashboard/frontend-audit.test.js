@@ -737,25 +737,81 @@ test('activity row polish CSS contracts: duration clipping, empty tok hiding, an
   }
 });
 
-test('tool summaries and token badges open the window and cancel native disclosure', () => {
+test('tool summaries toggle inline only; explicit triggers open the audit window', () => {
   const start = ctrlSrc.indexOf('  doc.addEventListener("click", function (e)', ctrlSrc.indexOf('// --- Event delegation'));
   const end = ctrlSrc.indexOf('  doc.addEventListener("keydown"', start);
-  let handler, calls = [];
+  let handler, calls = [], isCollapsed = true;
   const row = { tagName: 'SUMMARY', getAttribute: () => 'call-1' };
+  const divRow = { tagName: 'DIV', getAttribute: () => 'call-2' };
+  const det = { querySelector: sel => sel === 'summary.au-row' ? row : null };
+  const openBtn = { getAttribute: () => 'call-1', closest: sel => sel === '.au-call-details' ? det : null };
+  const lens = { closest: sel => sel === 'summary.au-row[data-call]' ? row : null };
   const ctx = { doc: { addEventListener: (_, fn) => { handler = fn; } },
-    window: { getSelection: () => ({ isCollapsed: true }) },
+    window: { getSelection: () => ({ isCollapsed }) },
     $: () => ({ contains: () => true }), auOpenCall: (...args) => calls.push(args) };
   vm.runInNewContext(ctrlSrc.slice(start, end), ctx);
+
+  // Clicking summary or token badge lets native <details> toggle inline without opening drawer.
   for (const child of ['summary', 'au-tok']) {
     let prevented = false;
     handler({ target: { closest: selector => selector === '.au-row[data-call]' ? row : null }, preventDefault() { prevented = true; } });
-    assert.equal(prevented, true, child);
-    assert.equal(calls.at(-1)[0], 'call-1');
+    assert.equal(prevented, false, child + ' allows native disclosure toggle');
   }
-  for (const kind of ['mail', 'turn']) {
-    handler({ target: { closest: () => null }, preventDefault() { assert.fail(kind); } });
+  assert.equal(calls.length, 0, 'summary clicks never open audit drawer');
+
+  // Drag-selecting text across a summary cancels accidental native toggle and never opens drawer.
+  isCollapsed = false;
+  {
+    let prevented = false;
+    handler({ target: { closest: selector => selector === '.au-row[data-call]' ? row : null }, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true, 'non-collapsed selection prevents accidental summary toggle');
   }
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 0);
+  isCollapsed = true;
+
+  // Clicking inside expanded body (.au-call-input / .au-call-output) neither collapses nor opens drawer.
+  for (const bodyPart of ['au-call-input', 'au-call-output', 'mail', 'turn']) {
+    handler({ target: { closest: () => null }, preventDefault() { assert.fail(bodyPart); } });
+  }
+  assert.equal(calls.length, 0);
+
+  // Explicit .au-lens inside summary opens the audit drawer and suppresses native disclosure toggle.
+  {
+    let prevented = false, stopped = false;
+    handler({
+      target: { closest: selector => selector === '.au-lens' ? lens : (selector === '.au-row[data-call]' ? row : null) },
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; }
+    });
+    assert.equal(prevented, true, '.au-lens suppresses summary toggle');
+    assert.equal(stopped, true, '.au-lens stops propagation');
+    assert.deepEqual(calls.at(-1), ['call-1', row]);
+  }
+
+  // Explicit .au-open-call button inside expanded body opens the audit drawer cleanly.
+  {
+    let prevented = false, stopped = false;
+    handler({
+      target: { closest: selector => selector === '.au-open-call[data-call]' ? openBtn : null },
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; }
+    });
+    assert.equal(prevented, true, '.au-open-call prevents default');
+    assert.equal(stopped, true, '.au-open-call stops propagation');
+    assert.deepEqual(calls.at(-1), ['call-1', row]);
+  }
+
+  // Non-SUMMARY .au-row[data-call] still opens the audit drawer.
+  {
+    let prevented = false;
+    handler({
+      target: { closest: selector => selector === '.au-row[data-call]' ? divRow : null },
+      preventDefault() { prevented = true; }
+    });
+    assert.equal(prevented, true, 'non-SUMMARY row opens drawer');
+    assert.deepEqual(calls.at(-1), ['call-2', divRow]);
+  }
+  assert.equal(calls.length, 3);
   const rows = fs.readFileSync(__dirname + '/assets/dashboard-audit-rows.js', 'utf8');
   assert.match(rows, /function auApplyPreview\(/);
   assert.match(rows, /function auLoadPreview\(/);
