@@ -3082,6 +3082,7 @@
   "js.rail.menu.nounder": "Keine Sitzung, unter die sie passt",
   "js.rail.menu.openfolder": "Im Dateimanager öffnen",
   "js.rail.menu.promote_squad_leader": "Zum Squad Leader befördern",
+  "js.rail.menu.squad_leader": "Squad Leader",
   "js.rail.menu.under": "Unter eine Sitzung verschieben",
   "js.rail.moved.after": "{0} → nach {1}",
   "js.rail.moved.before": "{0} → vor {1}",

@@ -696,3 +696,35 @@ func TestHUDOwnJSON(t *testing.T) {
 		t.Errorf("no own rows = %q", got)
 	}
 }
+
+func TestCompactingChildActiveDisplay(t *testing.T) {
+	for _, holding := range []bool{false, true} {
+		a := wslive.Agent{ID: "worker", Status: wslive.StatusDone, Compacting: true, Holding: holding}
+		v := buildSessionView(pageInputs{
+			Session:  liveSession("self", "/p", testNow),
+			Snapshot: liveSnap(testNow, wslive.Lead{}, a), Now: testNow, Lookup: lookupOf(nil, nil),
+		})
+		if !activeChild(a) || len(v.Tree.RunningAgents()) != 1 || len(v.Tree.EndedAgents()) != 0 {
+			t.Fatalf("compacting child left active list: %+v", v.Tree)
+		}
+		if len(v.Tree.HUD.Roots) != 1 || v.Tree.HUD.Roots[0].State != "compacting" {
+			t.Fatalf("compacting root folded or mislabeled: %+v", v.Tree.HUD)
+		}
+		if hudNodeState(a) != "compacting" {
+			t.Fatal("holding/idle masked compaction")
+		}
+		regions, err := renderSessionRegions(v, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		html := string(regions[regionTree].HTML)
+		// Compact row, agents panel and model hover all use the compaction pill.
+		if strings.Count(html, `class="phase compacting"`) < 3 || strings.Contains(html, `class="agp-epill`) || strings.Contains(html, `class="shp-source" data-stale="1"`) {
+			t.Fatalf("compacting child displayed as ended: %s", html)
+		}
+		a.Compacting = false
+		if !holding && activeChild(a) {
+			t.Fatal("settled child stayed active")
+		}
+	}
+}

@@ -130,7 +130,10 @@ func TestSessionHoverTooltipBoundary(t *testing.T) {
 	row.SquadEligible = true
 	row.SquadLeader = true
 	leader := renderNamed(t, "rrow", row)
-	contains(t, "squad leader badge tooltip", leader, `data-squad-leader="1"`, `data-squad-eligible="1"`, `class="sqb" role="img" aria-label="Squad Leader" title="Squad Leader`)
+	contains(t, "squad leader badge tooltip", leader, `data-squad-leader="1"`, `data-squad-eligible="1"`, `class="sq-ov" role="img" aria-label="Squad Leader" title="Squad Leader`)
+	if strings.Contains(leader, `class="sqb"`) {
+		t.Errorf("obsolete .sqb badge remains: %s", leader)
+	}
 	if strings.Contains(html, `class="rid lbl" title=`) {
 		t.Error("rail reply-ID tooltip remains")
 	}

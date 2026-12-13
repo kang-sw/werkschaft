@@ -3,6 +3,7 @@
   var HUD_STATE_KEYS = {
     thinking: "js.hud.state.thinking",
     tool: "js.hud.state.tool",
+    compacting: "js.hud.compacting",
     holding: "js.hud.state.holding",
     idle: "js.hud.state.idle",
     permission: "js.hud.state.permission",

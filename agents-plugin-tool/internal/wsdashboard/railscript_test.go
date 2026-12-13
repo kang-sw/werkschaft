@@ -876,7 +876,11 @@ El.prototype.dispatch = function (t, e) {
 El.prototype.click = function () { this.dispatch("click", { target: this }); };
 El.prototype.focus = function () { doc.activeElement = this; };
 El.prototype.remove = function () { if (this.parentNode) this.parentNode.removeChild(this); };
-El.prototype.cloneNode = function () { return new El(this.className, Object.assign({}, this.attrs)); };
+El.prototype.cloneNode = function (deep) {
+  var c = new El(this.className, Object.assign({}, this.attrs));
+  if (deep) this.children.forEach(function (ch) { c.appendChild(ch.cloneNode(true)); });
+  return c;
+};
 Object.defineProperty(El.prototype, "isConnected", { get: function () { return !!this.parentNode; } });
 Object.defineProperty(El.prototype, "textContent", {
   get: function () {
@@ -907,10 +911,17 @@ El.prototype.querySelector = function (sel) {
 El.prototype.querySelectorAll = function (sel) {
   var out = [];
   var self = this;
+  var m = sel.indexOf("[") >= 0 ? sel.match(/^\.?([a-z0-9_-]*)\[([^=\]]+)(?:="([^"]*)")?\]$/i) : null;
   (function walk(node) {
     for (var i = 0; i < node.children.length; i++) {
       var k = node.children[i];
-      if (sel[0] === "." && k.classList.contains(sel.slice(1))) out.push(k);
+      if (m) {
+        var clsOk = !m[1] || k.classList.contains(m[1]);
+        var attrOk = m[3] === undefined ? k.hasAttribute(m[2]) : k.getAttribute(m[2]) === m[3];
+        if (clsOk && attrOk) out.push(k);
+      } else if (sel[0] === "." && k.classList.contains(sel.slice(1))) {
+        out.push(k);
+      }
       walk(k);
     }
   })(self);
@@ -955,6 +966,7 @@ var i18n = {
   en: {
     "js.lmenu.actions": "Actions",
     "js.rail.menu.promote_squad_leader": "Promote to Squad Leader",
+    "js.rail.menu.squad_leader": "Squad Leader",
     "js.rail.menu.under": "Move under",
     "js.rail.menu.nounder": "No session to move under",
     "js.rail.menu.detach": "Move to top level",
@@ -969,6 +981,7 @@ var i18n = {
   ko: {
     "js.lmenu.actions": "작업",
     "js.rail.menu.promote_squad_leader": "분대장으로 올리기",
+    "js.rail.menu.squad_leader": "분대장",
     "js.rail.menu.under": "하위로 이동",
     "js.rail.menu.nounder": "이동할 세션 없음",
     "js.rail.menu.detach": "상위로 이동",
@@ -1005,7 +1018,10 @@ function makeRow(id, opts) {
   if (opts.eligible) r.setAttribute("data-squad-eligible", "1");
   if (opts.leader) r.setAttribute("data-squad-leader", "1");
   var rl = mk("a", "rl");
-  if (opts.leader) rl.appendChild(mk("span", "sqb"));
+  var hiw = mk("span", "hiw");
+  hiw.appendChild(mk("span", "hb"));
+  if (opts.leader) hiw.appendChild(mk("span", "sq-ov"));
+  rl.appendChild(hiw);
   r.appendChild(rl);
   if (!opts.noRename) {
     var pen = mk("button", "drren");
@@ -1053,9 +1069,39 @@ function topOrder(g) {
   P.open("a", rA);
   check("current leader omits promote item", findPromote(), null);
   check("no retired star menu item on leader", findStar(), null);
+  var leaderTop = P.el.querySelector(".lmenu-id-top");
+  var leaderHiw = leaderTop && leaderTop.querySelector(".hiw");
+  check("leader menu header clones .hiw .sq-ov", !!(leaderHiw && leaderHiw.querySelector(".sq-ov")), true);
+  check("leader menu header shows localized leader pill (en)", P.el.querySelector(".lmenu-leader-pill") && P.el.querySelector(".lmenu-leader-pill").textContent, "Squad Leader");
+
+  // Nested ID attributes and .remote-dot must be stripped from cloned header while preserving .sq-ov and the source row.
+  var rNested = makeRow("nested", { eligible: true, leader: true });
+  var nestedHiw = rNested.querySelector(".hiw");
+  nestedHiw.setAttribute("id", "hiw-nested");
+  rNested.querySelector(".hb").setAttribute("id", "hb-nested");
+  rNested.querySelector(".sq-ov").setAttribute("id", "sq-nested");
+  var nestedDot = mk("span", "remote-dot");
+  nestedDot.setAttribute("id", "dot-nested");
+  nestedHiw.appendChild(nestedDot);
+  P.open("nested", rNested);
+  var clonedTop = P.el.querySelector(".lmenu-id-top");
+  var clonedHiw = clonedTop && clonedTop.querySelector(".hiw");
+  check("menu header strips root id on cloned .hiw", clonedHiw && clonedHiw.hasAttribute("id"), false);
+  check("menu header strips all descendant id attributes", clonedTop ? clonedTop.querySelectorAll("[id]").length : -1, 0);
+  check("menu header strips .remote-dot from cloned .hiw", clonedTop && clonedTop.querySelector(".remote-dot"), null);
+  check("menu header keeps .sq-ov after sanitizing ids and .remote-dot", !!(clonedHiw && clonedHiw.querySelector(".sq-ov")), true);
+  check("source row keeps original ids and .remote-dot", [
+    nestedHiw.getAttribute("id"),
+    rNested.querySelector(".hb").getAttribute("id"),
+    rNested.querySelector(".sq-ov").getAttribute("id"),
+    !!rNested.querySelector(".remote-dot")
+  ], ["hiw-nested", "hb-nested", "sq-nested", true]);
 
   P.open("inelig", rInelig);
   check("ineligible live row omits promote item", findPromote(), null);
+  var ineligTop = P.el.querySelector(".lmenu-id-top");
+  check("non-leader menu header omits .sq-ov", ineligTop && ineligTop.querySelector(".sq-ov"), null);
+  check("non-leader menu header omits leader pill", P.el.querySelector(".lmenu-leader-pill"), null);
 
   P.open("kid1", rKid);
   check("child row omits promote item", findPromote(), null);
@@ -1092,11 +1138,15 @@ function topOrder(g) {
 
   // Simulate authoritative SSE update moving badge & attributes from a to c.
   rA.removeAttribute("data-squad-leader");
-  var oldBadge = rA.querySelector(".sqb"); if (oldBadge) oldBadge.remove();
+  var oldBadge = rA.querySelector(".sq-ov"); if (oldBadge) oldBadge.remove();
   rC.setAttribute("data-squad-leader", "1");
-  rC.querySelector(".rl").appendChild(mk("span", "sqb"));
+  rC.querySelector(".hiw").appendChild(mk("span", "sq-ov"));
   P.open("c", rC);
   check("after SSE update new leader omits promote item", findPromote(), null);
+  var cTop = P.el.querySelector(".lmenu-id-top");
+  var cHiw = cTop && cTop.querySelector(".hiw");
+  check("after SSE update new leader clones .hiw .sq-ov", !!(cHiw && cHiw.querySelector(".sq-ov")), true);
+  check("after SSE update new leader shows ko leader pill", P.el.querySelector(".lmenu-leader-pill") && P.el.querySelector(".lmenu-leader-pill").textContent, "분대장");
   P.open("a", rA);
   check("after SSE update former leader offers promote item", !!findPromote(), true);
 

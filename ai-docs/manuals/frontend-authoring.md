@@ -190,31 +190,67 @@ Count DOM operations and forced layouts on frequent message/frame paths.
 ## 7. Mandatory Regression Gates
 
 These are required acceptance gates, not claims that current runtime code or
-test coverage already satisfies them. Missing coverage is an explicit gap;
-it must not be reported as a passing gate.
+test coverage already satisfies them. Missing or unrun coverage is an explicit
+gap; it must be recorded honestly under `omitted:` and must not be reported as
+a passing gate.
 
-**Static source contract:** A fail-closed Go test scans all three frontend
-trees in Section 1 without Node or Playwright. Reject raw scroll-time geometry
-reads, read-phase DOM writes, and unsanctioned rAF loops outside a shrinking
-symbol-level allowlist of designated adapters. No file-wide exemptions; entries
-name their symbol, reason, and removal condition. Unclassifiable changed code
-fails closed. The gate lives in `internal/frontendcontract` and runs from
-`npm run verify`.
+**Routine `develop` fast-verification-first policy (owner `(3807)=a`, 2026-12-13):**
+For routine frontend changes targeting `develop` (where UI rollback/refresh is
+cheap and live dogfooding supplies traces for visual/UX anomalies), prioritize
+the fast quantitative gates (~2–5 min):
 
-**Composite long-lived accumulation browser budget:** Exercise heavy history
-traversal, bidirectional scrolling, companion opted-in and opted-out, scenery,
-a docked panel, and an A -> B -> A switch together. Gate connected DOM plateau,
-detached body DOM = 0 after settle, pure-scroll forced layouts = 0 across
-same-origin documents, a layout duration cap, and idle quiescence. Require
-0 cosmetic callbacks when hidden/opted-out and a bounded visible opted-in
-budget. Record fixture sizes, settle interval, numeric caps, and observed
-values so repeated traversal cannot conceal accumulation behind a short trace.
+1. Frontend build (`node frontend/build.mjs --install`) and TypeScript + unit
+   suite (`npm run --prefix frontend verify`).
+2. Generated package asset parity (`python3 scripts/generate-package-assets.py`).
+3. Static source contract gate (`go test ./internal/frontendcontract/...`).
+4. Fast untagged Go tests (`go test` without `-tags browser`) and/or targeted
+   fast unit/VM tests for the changed module.
+5. Live-source visual peek/look gate ([live-ui-workflow.md](live-ui-workflow.md))
+   for visual or interactive changes.
+
+**Static source contract:** A fail-closed Go test (`go test ./internal/frontendcontract/...`)
+scans all three frontend trees in Section 1 without Node or Playwright. Reject
+raw scroll-time geometry reads, read-phase DOM writes, and unsanctioned rAF
+loops outside a shrinking symbol-level allowlist of designated adapters. No
+file-wide exemptions; entries name their symbol, reason, and removal condition.
+Unclassifiable changed code fails closed. The gate lives in
+`internal/frontendcontract` and runs from `npm run verify`.
+
+**Composite long-lived accumulation browser budget & targeted `-tags browser` policy:**
+When exercising heavy history traversal, bidirectional scrolling, companion
+opted-in and opted-out, scenery, a docked panel, and an A -> B -> A switch
+together, gate connected DOM plateau, detached body DOM = 0 after settle,
+pure-scroll forced layouts = 0 across same-origin documents, a layout duration
+cap, and idle quiescence; require 0 cosmetic callbacks when hidden/opted-out and
+a bounded visible opted-in budget, recording fixture sizes, settle interval,
+numeric caps, and observed values so repeated traversal cannot conceal
+accumulation behind a short trace. Under `(3807)=a`, running targeted
+`go test -tags browser -run <specific>` checks (including this composite budget
+or a specific browser bug repro) is **opt-in ONLY** when a ticket explicitly
+verifies a quantitative runtime/protocol/budget contract or reproduces a
+specific browser bug. Do **not** run unfiltered per-ticket
+`go test -tags browser ./internal/wsdashboard` or `./internal/wswhiteboard`
+sweeps (45–60 min runtime, pre-existing env-broken baseline tests, heavy
+`w5090` contention), never spend retry loops babysitting unrelated flaky
+browser tests, and do not modify `scripts/ci-test-shard.sh` or
+`ci_contract_test.go` shard contracts for routine frontend tickets.
 
 ## 8. Definition of Done for Frontend Changes
 
 - Read this contract and the applicable linked manuals.
-- Run build/typecheck and the static source contract gate.
-- Run relevant unit and interaction tests; verify lifecycle teardown.
-- For layout, residency, or runtime changes, pass the composite browser gate.
-- Record commands, observed evidence, and any missing or deferred gates in the
-  commit or handoff; never label an unrun gate as passed.
+- Run the fast quantitative gates for routine `develop` changes:
+  `node frontend/build.mjs --install`, `npm run --prefix frontend verify`,
+  `python3 scripts/generate-package-assets.py`, and the static source contract
+  gate (`go test ./internal/frontendcontract/...`).
+- Run fast untagged Go tests (`go test` without `-tags browser`) and/or targeted
+  fast unit/VM interaction tests for the changed module; verify lifecycle
+  teardown.
+- For visual or interactive changes, pass the live-source visual peek/look gate
+  ([live-ui-workflow.md](live-ui-workflow.md)).
+- Run opt-in targeted browser gates (`go test -tags browser -run <specific>`),
+  including the composite browser budget, only when the ticket explicitly
+  verifies a quantitative runtime/protocol/budget contract or reproduces a
+  specific browser bug; never run unfiltered per-ticket `-tags browser` sweeps.
+- Record commands, observed evidence, and any unrun broad/opt-in browser gates
+  transparently under `omitted:` in the commit or handoff; never label an unrun
+  gate as passed.

@@ -20,7 +20,8 @@ type inputChunk struct {
 }
 type child struct {
 	startedAt                                     string
-	skip                                          *regexp.Regexp
+	skip                                          *regexp.Regexp // immutable after admission
+	beforeSkipMatch                               func()         // test barrier, immutable before readers start
 	pulse                                         string
 	pulseAt                                       time.Time
 	coalesce                                      bool
@@ -44,6 +45,7 @@ type child struct {
 	totals                                        Totals
 	exit                                          *ExitStatus
 	acked                                         bool
+	evictionExited                                bool
 	inputClosed                                   bool
 	input                                         []inputChunk
 	inputBytes                                    int
@@ -196,6 +198,13 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 	if err != nil {
 		return Status{}, err
 	}
+	var skip *regexp.Regexp
+	if spec.RingSkip != "" {
+		skip, err = regexp.Compile("^(?:" + spec.RingSkip + ")")
+		if err != nil {
+			return Status{}, bad("invalid ring_skip pattern")
+		}
+	}
 	if s.opts.Hooks.BeforeSpawnAdmission != nil {
 		s.opts.Hooks.BeforeSpawnAdmission()
 	}
@@ -228,7 +237,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 		return Status{}, refusal("draining", "holder is draining")
 	}
 	if !s.opts.Clock.Now().Before(c.expires) {
-		delete(s.children, c.id)
+		s.removeChildLocked(c)
 		s.pending--
 		s.resetIdleLocked()
 		s.scheduleLocked()
@@ -252,9 +261,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 	c.metadata = metadata
 	c.launchBytes = launchBytes
 	c.coalesce = spec.Coalesce
-	if spec.RingSkip != "" {
-		c.skip = regexp.MustCompile("^(?:" + spec.RingSkip + ")")
-	}
+	c.skip = skip
 	c.pulse = spec.RingPulse
 	if spec.HTTP2Capture != nil {
 		c.capture = &frameCapture{config: *spec.HTTP2Capture}
@@ -398,6 +405,7 @@ func (s *Service) finishLocked(c *child, exit ExitStatus) {
 	e := Event{Op: "exit", ChildID: c.id, Seq: c.ring.next, Totals: &totals, Exit: &exit}
 	c.ring.next++
 	c.ring.terminal = &e
+	s.updateEvictionLocked(c)
 	close(c.done)
 	s.notifyChildLocked(c)
 	s.evictTerminalLocked()
@@ -415,8 +423,8 @@ func (s *Service) appendOutputLocked(c *child, stream string, data []byte, parti
 	}
 	combined := c.totals.Combined
 	c.totals.Combined += uint64(len(data))
-	// The cursor advances while encoding under the same lock. Once encoded, a
-	// record is immutable even while its socket write is still buffered.
+	// Selection advances the cursor and sentThrough under this lock. Once
+	// selected, a record is immutable while encoding and writing outside it.
 	merged := false
 	if c.coalesce && len(c.ring.records) > 0 {
 		last := &c.ring.records[len(c.ring.records)-1]

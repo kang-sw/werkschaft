@@ -2196,3 +2196,27 @@ func TestEphemeralJSONExtractionCascade(t *testing.T) {
 		t.Fatalf("explicit maxLength = %v", err)
 	}
 }
+
+func TestEphemeralPoolSummaryConsumerBoundary(t *testing.T) {
+	t.Parallel()
+	for _, consumer := range []bool{false, true} {
+		backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
+			p := newFakeEphemeralProcess(idx, true)
+			p.onSend = func(p *fakeEphemeralProcess, _ string) {
+				p.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "raw useful prose", Final: true}}
+				p.events <- Event{TurnEnd: true}
+			}
+			return p
+		}}
+		pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1})
+		reply, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: BackendClaude, summaryConsumer: consumer}, ResponseSchema: json.RawMessage(`{"type":"object"}`)})
+		pool.Close()
+		if consumer {
+			if err != nil || reply != "raw useful prose" {
+				t.Fatalf("reply=%q err=%v", reply, err)
+			}
+		} else if !errors.Is(err, ErrInvalidJSONResponse) {
+			t.Fatal(err)
+		}
+	}
+}

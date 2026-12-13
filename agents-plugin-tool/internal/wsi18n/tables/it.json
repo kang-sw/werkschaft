@@ -3082,6 +3082,7 @@
   "js.rail.menu.nounder": "Nessuna sessione sotto cui spostarla",
   "js.rail.menu.openfolder": "Apri nel gestore file",
   "js.rail.menu.promote_squad_leader": "Promuovi a capo squadra",
+  "js.rail.menu.squad_leader": "Capo squadra",
   "js.rail.menu.under": "Sposta sotto un'altra sessione",
   "js.rail.moved.after": "{0} → dopo {1}",
   "js.rail.moved.before": "{0} → prima di {1}",

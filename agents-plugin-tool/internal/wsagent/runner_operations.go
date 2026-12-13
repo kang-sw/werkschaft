@@ -558,7 +558,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		c.mu.Lock()
 		rec = c.rec
 		closed = c.closed
-		active = !closed && (c.turn || c.holding || len(c.approvals) != 0)
+		active = !closed && (c.turn || c.cmpActive || c.holding || len(c.approvals) != 0)
 		hasProcess = !closed && c.proc != nil
 		selfSafe = c.safeStopSelfLocked()
 		wbOnlyRev = c.wbOnlyRev

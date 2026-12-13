@@ -370,6 +370,8 @@ func TestCompactCutOwnershipAndAttribution(t *testing.T) {
 		endErr       string
 	}{
 		{name: "cut", wantAttempts: 1, wantClaim: true, endReason: wslive.TurnAborted},
+		{name: "cancel diagnostic", wantAttempts: 1, wantClaim: true, endReason: wslive.TurnAborted, endErr: "context canceled"},
+		{name: "abort diagnostic", wantAttempts: 1, wantClaim: true, endReason: wslive.TurnAborted, endErr: "Operation aborted"},
 		{name: "manual cancel", setup: func(c *conv, _ *fakeProc) { c.interruptAsked = true }},
 		{name: "watchdog cancel", setup: func(c *conv, _ *fakeProc) { c.modelWaitCancelling = true }},
 		{name: "hard-cap cancel", setup: func(c *conv, _ *fakeProc) { c.compactHardInterrupt = true }},
@@ -570,7 +572,7 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	}
 	second := werkRecord(t, h, id)
 	if second.DurableTurn == nil || second.DurableTurn.ID == first.DurableTurn.ID || len(reports.list()) != 0 ||
-		!slices.Equal(second.Mail, []string{"first durable mail", "second durable mail"}) {
+		len(second.Mail) != 0 || !strings.Contains(second.DurableTurn.Text, "first durable mail") || !strings.Contains(second.DurableTurn.Text, "second durable mail") {
 		t.Fatal("expected a distinct durable continuation without an intermediate parent report")
 	}
 	assertCutWaitRunning(t, h.runner, id)
@@ -598,7 +600,10 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 			}
 			firstMail, secondMail := strings.Index(input, "first durable mail"), strings.Index(input, "second durable mail")
 			firstReport, secondReport := strings.Index(input, "first durable report"), strings.Index(input, "second durable report")
-			if heldAt < 0 && firstMail >= 0 && secondMail > firstMail && firstReport >= 0 && secondReport > firstReport {
+			if resumeAt == i && (firstMail < 0 || secondMail <= firstMail) {
+				t.Error("continuation lost ordered held mail")
+			}
+			if heldAt < 0 && firstReport >= 0 && secondReport > firstReport && strings.Contains(input, "durable inbox steer") {
 				heldAt = i
 			}
 		}

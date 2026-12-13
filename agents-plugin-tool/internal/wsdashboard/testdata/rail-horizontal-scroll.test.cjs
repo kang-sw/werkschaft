@@ -54,9 +54,12 @@ test('session links retain their left overhang room, squad leader badge, and cli
   assert.match(rl, /padding:\s*5px 0 5px 5px;/, 'left padding preserves the spinner/badge overhang room');
   assert.match(rl, /margin-left:\s*-5px;/, 'negative margin preserves the row width after adding left room');
 
-  const sqb = rule(railCSS, '.rail .sqb');
-  assert.match(sqb, /flex:\s*0 0 auto;/, 'squad leader badge does not shrink');
-  assert.match(sqb, /border-radius:/, 'squad leader badge uses tonal chip geometry');
+  const sqov = rule(railCSS, '.rail .sq-ov');
+  assert.match(sqov, /position:\s*absolute;/, 'squad leader overlay causes zero layout shift');
+  assert.match(sqov, /top:\s*-4\.5px;/, 'squad leader overlay sits within .rl top padding');
+  assert.match(sqov, /left:\s*-4\.5px;/, 'squad leader overlay sits within .rl left padding');
+  assert.match(sqov, /z-index:\s*4;/, 'squad leader overlay sits above .hbr and .remote-dot');
+  assert.doesNotMatch(railCSS, /\.rail\s+\.sqb\b/, 'obsolete .sqb CSS removed');
   assert.doesNotMatch(railCSS, /\.rail\s+\.hstar\b/, 'retired favorite badge CSS removed');
 });
 

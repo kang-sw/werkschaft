@@ -119,15 +119,15 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
 
       // Line 1: no robot badge and no policy capsule in any row.
       assert.equal(await page.locator('#r-rail .rs .bots, #r-rail .rs .chip.policy').count(), 0, scheme + ': no robot badge or capsule in a row');
-      // Squad Leader badge sits inside .rl immediately after .rid on the authoritative leader (metaparent) only; no retired .hstar or data-star.
-      assert.equal(await page.locator('#r-rail .hstar, #r-rail [data-star]').count(), 0, scheme + ': no retired favorite badge or data-star');
-      assert.equal(await page.locator('#r-rail .sqb').count(), 1, scheme + ': single authoritative Squad Leader badge');
-      assert.equal(await page.locator(row('metaparent') + ' .rl > .rid + .sqb').getAttribute('aria-label'), 'Squad Leader', scheme + ': Squad Leader badge aria-label');
-      assert.ok((await page.locator(row('metaparent') + ' .sqb').getAttribute('title') || '').length > 0, scheme + ': Squad Leader badge tooltip');
-      assert.equal(await page.locator(row('metaparent') + ' .sqb use').getAttribute('href'), '#i-squad-leader', scheme + ': Squad Leader sprite icon');
-      // C1: .sbn lives inside .rl immediately after .rid (or after .sqb on the Squad Leader) with robot sprite and ×N text, hidden at zero.
+      // Squad Leader overlay sits inside .hiw on the authoritative leader (metaparent) only; no obsolete .sqb, .hstar, or data-star.
+      assert.equal(await page.locator('#r-rail .sqb, #r-rail .hstar, #r-rail [data-star]').count(), 0, scheme + ': no obsolete .sqb, retired favorite badge, or data-star');
+      assert.equal(await page.locator('#r-rail .sq-ov').count(), 1, scheme + ': single authoritative Squad Leader overlay');
+      assert.equal(await page.locator(row('metaparent') + ' .hiw > .sq-ov').getAttribute('aria-label'), 'Squad Leader', scheme + ': Squad Leader overlay aria-label');
+      assert.ok((await page.locator(row('metaparent') + ' .sq-ov').getAttribute('title') || '').length > 0, scheme + ': Squad Leader overlay tooltip');
+      assert.equal(await page.locator(row('metaparent') + ' .sq-ov svg path.glyph').count(), 1, scheme + ': Squad Leader 5-point star SVG');
+      // C1: .sbn lives inside .rl immediately after .rid with robot sprite and ×N text, hidden at zero.
       assert.equal(await page.locator(row('metaparent') + ' .hiw .sbn').count(), 0, scheme + ': .sbn moved out of .hiw');
-      assert.equal(await page.locator(row('metaparent') + ' .rl > .rid + .sqb + .sbn').getAttribute('title'), '1 subagents running', scheme + ': parent subagent tooltip');
+      assert.equal(await page.locator(row('metaparent') + ' .rl > .rid + .sbn').getAttribute('title'), '1 subagents running', scheme + ': parent subagent tooltip');
       assert.equal(await page.locator(row('metaparent') + ' .sbn').getAttribute('data-digits'), '1', scheme + ': 1-digit data-digits');
       assert.equal(await page.locator(row('metaparent') + ' .sbn .d-sbn-sub').textContent(), '×1', scheme + ': ×1 subagent count');
       assert.equal(await page.locator(row('agentsrow') + ' .rl > .rid + .sbn').getAttribute('data-digits'), '1', scheme + ': 1-digit agentsrow');
@@ -271,7 +271,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         await page.evaluate(w => document.documentElement.style.setProperty('--rail-w', w + 'px'), railW);
         await page.mouse.move(1660, 990);
         await page.evaluate(() => document.activeElement && document.activeElement.blur());
-        // Check unclipped .qbn, .sqb, .remote-dot, .ract collapse & offset, Priority 1 items, and resting 28px / zero hover reservation.
+        // Check unclipped .qbn, .sq-ov, .remote-dot, .ract collapse & offset, Priority 1 items, and resting 28px / zero hover reservation.
         const restMetrics = await page.evaluate(() => {
           const rl = document.getElementById('rlist');
           const inspectRow = (id) => {
@@ -348,7 +348,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
               qbn: badgeBox('.qbn'),
               qbnInTail: !!rs.querySelector('.qbn') && rs.querySelector('.qbn').parentElement === tail,
               qbnBeforeDrslot: !!rs.querySelector('.qbn') && rs.querySelector('.qbn').nextElementSibling === drslot,
-              sqb: badgeBox('.sqb'),
+              sqov: badgeBox('.sq-ov'),
               hstar: badgeBox('.hstar'),
               remoteDot: badgeBox('.remote-dot'),
             };
@@ -452,17 +452,17 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         assert.ok(focusReply.rhoverDisp === 'inline-flex' || focusReply.rhoverDisp === 'flex', `${scheme}@${railW}px actreply: keyboard focus shows .d-rhover`);
         assert.ok(Math.abs(focusReply.s1H - restMetrics.actreply.s1H) <= 0.1, `${scheme}@${railW}px actreply: keyboard focus keeps 28px height (${restMetrics.actreply.s1H} -> ${focusReply.s1H})`);
         await page.evaluate(() => document.activeElement && document.activeElement.blur());
-        // Unclipped .qbn in the right tail, plus .sqb and .remote-dot in metaparent (no retired .hstar).
+        // Unclipped .qbn in the right tail, plus .sq-ov and .remote-dot in metaparent (no retired .hstar).
         const mp = restMetrics.metaparent;
         assert.ok(mp.qbn && mp.qbn.w > 0 && mp.qbn.h > 0, `${scheme}@${railW}px: .qbn visible`);
         assert.equal(mp.qbnInTail, true, `${scheme}@${railW}px: .qbn is in .drtail`);
         assert.equal(mp.qbnBeforeDrslot, true, `${scheme}@${railW}px: .qbn is immediately before .drslot`);
         assert.ok(mp.qbn.right <= mp.drslot.left + 0.5, `${scheme}@${railW}px: .qbn does not overlap .drslot`);
         assert.equal(mp.hstar, null, `${scheme}@${railW}px: retired .hstar absent`);
-        assert.ok(mp.sqb && mp.sqb.w >= 14 && mp.sqb.h >= 14, `${scheme}@${railW}px: .sqb Squad Leader badge visible`);
+        assert.ok(mp.sqov && mp.sqov.w >= 10 && mp.sqov.h >= 10, `${scheme}@${railW}px: .sq-ov Squad Leader overlay visible`);
         assert.ok(mp.remoteDot && mp.remoteDot.w >= 6.5 && mp.remoteDot.h >= 6.5, `${scheme}@${railW}px: .remote-dot visible`);
         assert.equal(mp.remoteDot.bg, expectedRemoteRgb, `${scheme}@${railW}px: .remote-dot color`);
-        for (const [bname, b] of [['sqb', mp.sqb], ['remote-dot', mp.remoteDot]]) {
+        for (const [bname, b] of [['sq-ov', mp.sqov], ['remote-dot', mp.remoteDot]]) {
           assert.ok(
             b.left >= mp.rlRect.left - 0.5 && b.top >= mp.rlRect.top - 0.5 && b.right <= mp.rlRect.right + 0.5 && b.bottom <= mp.rlRect.bottom + 0.5,
             `${scheme}@${railW}px: .${bname} unclipped within .rl (${JSON.stringify(b)} vs ${JSON.stringify(mp.rlRect)})`
@@ -600,8 +600,8 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'move', rid: 'agentsrow', before: 'metaparent' }),
       }));
-      await page.locator(row('agentsrow') + ' .sqb').waitFor({ state: 'attached' });
-      assert.equal(await page.locator(row('metaparent') + ' .sqb').count(), 0, scheme + ': SSE move transfers Squad Leader badge off metaparent');
+      await page.locator(row('agentsrow') + ' .sq-ov').waitFor({ state: 'attached' });
+      assert.equal(await page.locator(row('metaparent') + ' .sq-ov').count(), 0, scheme + ': SSE move transfers Squad Leader overlay off metaparent');
       const refocusedAfterSwap = await page.evaluate(() => {
         const el = document.activeElement;
         return !!el && el.classList.contains('rc-rail-more') && !!el.closest('.rs[data-rid="agentsrow"]');
@@ -612,8 +612,8 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'move', rid: 'metaparent', before: 'agentsrow' }),
       }));
-      await page.locator(row('metaparent') + ' .sqb').waitFor({ state: 'attached' });
-      assert.equal(await page.locator(row('agentsrow') + ' .sqb').count(), 0, scheme + ': SSE move restores Squad Leader badge to metaparent');
+      await page.locator(row('metaparent') + ' .sq-ov').waitFor({ state: 'attached' });
+      assert.equal(await page.locator(row('agentsrow') + ' .sq-ov').count(), 0, scheme + ': SSE move restores Squad Leader overlay to metaparent');
 
       // Direct click on .drtail without prior hover navigates/selects livesession cleanly.
       await page.mouse.move(1660, 990);

@@ -291,6 +291,7 @@ type State struct {
 	// resets and is bounded independently of that window.
 	callBatches map[string]*callBatchLedger
 	callIDs     map[string]struct{}
+	callUsage   map[string]*TokenUsage
 	callIDOrder []string
 	callIDNext  int
 
@@ -450,7 +451,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 	switch ev.Kind {
 	case KindReset:
 		st.summary.resync = st.turnStartedAt > 0
-		*st = State{replyID: st.replyID, adapter: st.adapter, scrub: st.scrub, agents: map[string]*agentState{}, batchesEnded: st.batchesEnded, host: st.host, summary: st.summary, observations: st.observations, observed: st.observed, lastTurnOutput: st.lastTurnOutput, outputRate: st.outputRate, callIDs: st.callIDs, callIDOrder: st.callIDOrder, callIDNext: st.callIDNext, pending: st.pending}
+		*st = State{replyID: st.replyID, adapter: st.adapter, scrub: st.scrub, agents: map[string]*agentState{}, batchesEnded: st.batchesEnded, host: st.host, summary: st.summary, observations: st.observations, observed: st.observed, lastTurnOutput: st.lastTurnOutput, outputRate: st.outputRate, callBatches: st.callBatches, callUsage: st.callUsage, callIDs: st.callIDs, callIDOrder: st.callIDOrder, callIDNext: st.callIDNext, pending: st.pending}
 		st.lead.phase = PhaseIdle
 		res.Changed = true
 	case KindTurnStart:
@@ -587,6 +588,11 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 			return Result{}, fmt.Errorf("status is the session's only; omit agentId")
 		}
 		usage := normalizeUsage(ev)
+		// Output-rate telemetry carries no new usage sample. Retain the
+		// display here, never on the event consumed by threshold observers.
+		if usage == nil && ev.Context == nil && (ev.OutputTps != nil || ev.OutputRate != nil) {
+			usage = st.usage
+		}
 		res.Changed = !reflect.DeepEqual(usage, st.usage)
 		st.usage = usage
 		if st.turnStartedAt > 0 {
@@ -621,8 +627,22 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 		}
 		switch ev.Phase {
 		case CompactStart:
+			// The previous context is no longer authoritative. Keep billing
+			// and completed-call baselines across native compaction.
+			if st.usage != nil {
+				st.usage.Context = nil
+			}
+			st.turnStartTokens, st.hasTurnStartTokens = 0, false
+			st.turnAddedTokens = 0
 			st.compactStartedAt, st.compactTrigger = at, trigger
 		case CompactEnd, CompactFailed:
+			if ev.Phase == CompactEnd {
+				if st.usage != nil {
+					st.usage.Context = nil
+				}
+				st.turnStartTokens, st.hasTurnStartTokens = 0, false
+				st.turnAddedTokens = 0
+			}
 			if trigger == "" {
 				trigger = st.compactTrigger
 			}

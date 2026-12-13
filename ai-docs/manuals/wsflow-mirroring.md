@@ -68,7 +68,15 @@ advisory knobs. The SessionStart compact nudge uses the retained package name.
 The retired ws Codex Stop hook is not part of the curated wsflow hook set.
 
 Resource manifests and effort agents still have generation and drift checks.
-Run these from `agents-plugin-tool/` when their source inputs change:
+For fast local resource-manifest regeneration, run from the repository root:
+
+```bash
+python3 agents-plugin-tool/scripts/generate-package-assets.py --regen-manifest
+```
+
+Normal generation and `--check` refuse stale manifests without modifying them.
+`--regen-manifest` is explicit opt-in and cannot be combined with `--check`.
+Alternatively, run these from `agents-plugin-tool/` when their source inputs change:
 
 ```bash
 WS_REGEN_MANIFEST=1 go test ./internal/wsrsrc -count=1 -run TestRegenerateShippedManifest

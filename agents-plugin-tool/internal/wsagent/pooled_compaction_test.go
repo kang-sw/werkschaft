@@ -62,28 +62,22 @@ func TestPooledSummaryParseBoundedPaths(t *testing.T) {
 		"reread":       []string{"known.md", "new.md", "known.md"},
 	})
 	got, ok := parsePooledSummary(string(raw), []string{"known.md"}, prior)
-	if !ok || got == nil || !reflect.DeepEqual(got.Paths, []string{"known.md"}) || len(got.Prose[3]) > wscompact.ProseFieldBytes {
+	if !ok || got == nil || !reflect.DeepEqual(got.Paths, []string{"known.md"}) || got.Prose[3] != strings.Repeat("작업", 2000) {
 		t.Fatalf("summary=%+v ok=%v", got, ok)
 	}
 	// Sticky fields and concrete anchors preserved; null preserved next_step; "" cleared mood_rapport; stale.md NOT carried.
 	if got.Prose[0] != "Prefer concise diffs." || got.Prose[1] != "Always run go test -race." || got.Prose[2] != "Decision abc1234: keep Meta T0." || got.Prose[4] != "Old next step" || got.Prose[5] != "" || got.Prose[6] != "Open question: confirm anchor pkg/foo.go" {
 		t.Fatalf("incremental overlay mismatch: %+v", got.Prose)
 	}
-	// No-op {} preserves prior prose verbatim and strips stale prior rereads.
-	if noop, ok := parsePooledSummary("{}", nil, prior); !ok || noop == nil || noop.Prose[0] != "Prefer concise diffs." || len(noop.Paths) != 0 {
-		t.Fatalf("noop {} mismatch: %+v ok=%v", noop, ok)
-	}
-	// Explicit clear of the last remaining field succeeds (accepted=true) with all-empty prose.
-	onlyMood := &wscompact.LeadSummary{Prose: []string{"", "", "", "", "", "Transient rapport", ""}}
-	if cleared, ok := parsePooledSummary(`{"mood_rapport":""}`, nil, onlyMood); !ok || cleared == nil || !cleared.Empty() {
-		t.Fatalf("clear-last-field mismatch: %+v ok=%v", cleared, ok)
-	}
-	// Malformed JSON, non-object, oversized, or non-string/scalar fields are still rejected.
-	for _, bad := range []string{"{", "null", strings.Repeat("x", wscompact.MaxSummaryBytes+1), `{"current_work":{}}`} {
-		if got, ok := parsePooledSummary(bad, nil, prior); ok || got != nil {
-			t.Fatalf("%q unexpectedly accepted: %+v ok=%v", bad[:min(30, len(bad))], got, ok)
+	for _, empty := range []string{"{}", `{"mood_rapport":""}`} {
+		if _, ok := parsePooledSummary(empty, nil, prior); !ok {
+			t.Fatal("valid prior overlay rejected")
 		}
 	}
+	if got, ok := parsePooledSummary("{", nil, prior); ok || got != nil {
+		t.Fatal("garbage accepted")
+	}
+
 }
 
 func TestPooledSummaryFutureChain(t *testing.T) {
@@ -236,8 +230,6 @@ func TestPooledSummaryAttemptChain(t *testing.T) {
 		{"invalid_json", summaryPoolResult{err: ErrInvalidJSONResponse}},
 		{"schema_violation", summaryPoolResult{err: ErrSchemaViolation}},
 		{"turn_failed", summaryPoolResult{err: errors.New("turn failed")}},
-		{"rejected_summary", summaryPoolResult{raw: "null"}},
-		{"oversize", summaryPoolResult{raw: strings.Repeat("x", wscompact.MaxSummaryBytes+1)}},
 	}
 	for _, failure := range failures {
 		for _, fallbackOK := range []bool{false, true} {
@@ -692,5 +684,137 @@ func TestPooledSummaryFailureDetailSanitized(t *testing.T) {
 				t.Fatalf("unsafe diagnostic: %q", got)
 			}
 		}
+	}
+}
+
+func TestPooledWorkerExplicitSummaryKeepsPostCutHistory(t *testing.T) {
+	pool := newControlledSummaryPool()
+	pool.results = []summaryPoolResult{{raw: `{"current_work":"model rewrite","residual_details":"tool result: regression confirmed","next_step":"model next"}`}}
+	_, b, _, c := pooledTestRunner(t, pool)
+	explicit, _, err := wscompact.ParseLeadSummaryDraft(json.RawMessage(`{"current_work":"explicit partial work","next_step":"","reread":["chosen.md"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending *pendingRotation
+	c.do(func() {
+		in := externalRotationInput{rec: c.record(), hasDelta: true, summary: explicit.Summary(), rereadBudget: wscompact.RereadBytes}
+		in.rec.Lead = false
+		// Failed results retain body evidence; passing results intentionally carry metadata only.
+		in.summaryTranscript = wscompact.BuildTranscript(wscompact.TranscriptInput{
+			Dialog: []wscompact.DialogItem{{Kind: wscompact.DialogUser, Text: strings.Repeat("post-cut progress ", 200)}},
+			Tools:  wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: []wscompact.ToolEvidence{{Kind: wscompact.ToolEvidenceResult, Tool: "check", Failed: true, Body: "regression confirmed"}}},
+		})
+		pending = rotationPending(c.startPooledRotation(&compactRequest{rotate: true, lead: explicit}, "manual", in))
+	})
+	if pending == nil {
+		t.Fatal("explicit worker summary bypassed pool")
+	}
+	req := awaitSummaryRequest(t, pool)
+	for _, want := range []string{"explicit partial work", "post-cut progress", "regression confirmed"} {
+		if !strings.Contains(req.Prompt, want) {
+			t.Fatalf("prompt missing %q: %s", want, req.Prompt)
+		}
+	}
+	close(pool.release)
+	wstestutil.WaitSignal(t, "explicit worker rotation", pending.done)
+	if err := awaitRotation(pending); err != nil {
+		t.Fatal(err)
+	}
+	c.do(func() {})
+	_, audits := b.latest().audits()
+	if len(audits) != 1 {
+		t.Fatal(audits)
+	}
+	for _, want := range []string{"explicit partial work", "tool result: regression confirmed"} {
+		if !strings.Contains(audits[0].Out, want) {
+			t.Fatalf("checkpoint missing %q: %s", want, audits[0].Out)
+		}
+	}
+	if strings.Contains(audits[0].Out, "model rewrite") || strings.Contains(audits[0].Out, "model next") {
+		t.Fatal(audits[0].Out)
+	}
+}
+
+func TestMergePooledWorkerExplicitFields(t *testing.T) {
+	explicit, _, err := wscompact.ParseLeadSummaryDraft(json.RawMessage(`{"current_work":"explicit","next_step":"","reread":["chosen.md"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated := &wscompact.LeadSummary{Prose: []string{"preference", "practice", "decision", "rewrite", "next", "mood", "post-cut evidence"}, Paths: []string{"invented.md"}}
+	got := mergePooledWorkerSummary(generated, explicit, explicit.Summary())
+	if got.Prose[3] != "explicit" || got.Prose[4] != "" || got.Prose[6] != "post-cut evidence" || !reflect.DeepEqual(got.Paths, []string{"chosen.md"}) {
+		t.Fatalf("merged=%+v", got)
+	}
+}
+
+func TestSummarySalvageConsumer(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{
+		`{"current_work":"` + strings.Repeat("x", 5000) + `"}`,
+		`{"summary":{"current_work":{"task":"keep"},"future":"anchor"}}`,
+		`["keep raw"]`,
+		"null",
+		strings.Repeat("x", wscompact.MaxSummaryBytes+1),
+		"keep raw </compaction-checkpoint>",
+	} {
+		summary, ok, class := classifyPooledSummary(context.Background(), raw, nil, nil, nil)
+		if !ok {
+			t.Fatalf("rejected %s", class)
+		}
+		if strings.HasPrefix(raw, `{"current_work":`) && summary.Prose[3] != strings.Repeat("x", 5000) {
+			t.Fatal("valid field truncated")
+		}
+		if strings.Contains(strings.Join(summary.Prose, " "), "</compaction-checkpoint>") {
+			t.Fatal("closure unescaped")
+		}
+	}
+	spec := AcquireSpec{Harness: BackendClaude}
+	for _, repair := range []string{"keep raw", "", "{}"} {
+		calls := 0
+		result := runSummaryLadder(context.Background(), summaryLadder{Primary: &spec, Self: &spec, RetrySelfOnFailure: true,
+			Render: func(int) string { return "original" },
+			Attempt: func(_ context.Context, s AcquireSpec, prompt, _ string) (string, error) {
+				calls++
+				if !s.summaryConsumer {
+					t.Fatal("raw boundary missing")
+				}
+				if calls == 1 {
+					return "", nil
+				}
+				if !strings.Contains(prompt, "field=summary rule=nonempty_usable") {
+					t.Fatal("diagnostic missing")
+				}
+				return repair, nil
+			},
+		})
+		if calls != 2 || result.Accepted != (repair == "keep raw") {
+			t.Fatalf("calls=%d result=%+v", calls, result)
+		}
+	}
+}
+
+func TestSummaryRereadLimitAndResidual(t *testing.T) {
+	t.Parallel()
+	paths := []string{}
+	for i := 0; i < 15; i++ {
+		paths = append(paths, fmt.Sprintf("file%d.md", i))
+	}
+	raw, _ := json.Marshal(map[string]any{"current_work": "ready", "reread": append([]any{42}, func() []any {
+		v := []any{}
+		for _, p := range paths {
+			v = append(v, p)
+		}
+		return v
+	}()...), "future": "retained anchor"})
+	summary, ok := parsePooledSummary(string(raw), paths, nil)
+	if !ok || len(summary.Paths) != 12 || !strings.Contains(summary.Prose[6], "retained anchor") {
+		t.Fatalf("summary=%+v ok=%v", summary, ok)
+	}
+}
+
+func TestSummarySalvageExplicitClearWithoutPrior(t *testing.T) {
+	summary, accepted, class := classifyPooledSummary(context.Background(), `{"current_work":""}`, nil, nil, nil)
+	if !accepted || class != "succeeded" || summary == nil || summary.Prose[3] != "" {
+		t.Fatalf("explicit clear must succeed without repair: summary=%+v accepted=%v class=%s", summary, accepted, class)
 	}
 }

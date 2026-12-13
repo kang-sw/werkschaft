@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import shutil
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -162,6 +163,102 @@ class GenerationTests(unittest.TestCase):
         self.generate()
         self.generate(check=True)
 
+    def test_cli_manifest_regeneration_and_strict_drift_modes(self):
+        manifest = self.source.parent / 'manifest.json'
+        stale = manifest.read_bytes()
+        self.source.write_bytes(b'first\r\nsecond\r\n')
+        self.source.with_name('z.txt').write_bytes(b'z')
+        self.source.with_name('a.txt').write_bytes(b'a')
+        args = [sys.executable, str(SCRIPT), '--checkout', str(self.repo),
+                '--output', str(self.output)]
+        for mode in ([], ['--check']):
+            proc = subprocess.run(args + mode, capture_output=True)
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertIn(b'--regen-manifest', proc.stderr)
+            self.assertEqual(manifest.read_bytes(), stale)
+            self.assertFalse(self.output.exists())
+        proc = subprocess.run(args + ['--regen-manifest', '--check'], capture_output=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn(b'not allowed with argument', proc.stderr)
+        self.assertEqual(manifest.read_bytes(), stale)
+        self.assertFalse(self.output.exists())
+        subprocess.run(args + ['--regen-manifest'], check=True)
+        expected = ('{\n  "schema_version": 1,\n  "files": {\n'
+                    '    "a.txt": "' + hashlib.sha256(b'a').hexdigest() + '",\n'
+                    '    "asset.txt": "' + hashlib.sha256(b'first\nsecond\n').hexdigest() + '",\n'
+                    '    "z.txt": "' + hashlib.sha256(b'z').hexdigest() + '"\n  }\n}\n').encode()
+        self.assertEqual(manifest.read_bytes(), expected)
+        stamp = manifest.stat().st_mtime_ns
+        subprocess.run(args + ['--regen-manifest'], check=True)
+        self.assertEqual(manifest.read_bytes(), expected)
+        self.assertEqual(manifest.stat().st_mtime_ns, stamp)
+        subprocess.run(args + ['--check'], check=True)
+
+    def test_manifest_regeneration_preserves_or_defaults_permissions(self):
+        manifest = self.source.parent / 'manifest.json'
+        for existing_mode in (0o644, 0o640, None):
+            with self.subTest(existing_mode=existing_mode):
+                if existing_mode is None:
+                    manifest.unlink()
+                    expected_mode = 0o644
+                else:
+                    manifest.write_bytes(b'stale')
+                    manifest.chmod(existing_mode)
+                    expected_mode = stat.S_IMODE(manifest.stat().st_mode)
+                with mock.patch.object(generator.os, 'chmod', wraps=os.chmod) as chmod:
+                    generator.regenerate_resource_manifest(self.repo)
+                # On Windows chmod supports only read-only/writable bits.
+                # Assert the requested policy as well as real POSIX results.
+                chmod.assert_called_once()
+                temporary, mode = chmod.call_args.args
+                self.assertEqual(temporary.parent, manifest.parent)
+                self.assertEqual(mode, expected_mode)
+                self.assertFalse(temporary.exists())
+                if os.name != 'nt':
+                    self.assertEqual(stat.S_IMODE(manifest.stat().st_mode), expected_mode)
+                generator.validate_resource_manifest(self.repo)
+
+    def test_manifest_failed_write_preserves_original_and_cleans_temporary(self):
+        manifest = self.source.parent / 'manifest.json'
+        original = manifest.read_bytes()
+        self.source.write_bytes(b'changed resource')
+        before = set(manifest.parent.iterdir())
+        create_temporary = tempfile.NamedTemporaryFile
+
+        def failing_temporary(**kwargs):
+            stream = create_temporary(**kwargs)
+            write = stream.write
+
+            def partial_write(data):
+                write(data[:10])
+                stream.flush()
+                raise OSError('controlled mid-write failure')
+
+            stream.write = partial_write
+            return stream
+
+        argv = [str(SCRIPT), '--checkout', str(self.repo),
+                '--output', str(self.output), '--regen-manifest']
+        with mock.patch.object(generator.tempfile, 'NamedTemporaryFile',
+                               side_effect=failing_temporary), \
+             mock.patch.object(sys, 'argv', argv), \
+             mock.patch.object(sys, 'stderr') as stderr:
+            self.assertEqual(generator.main(), 1)
+        self.assertIn('controlled mid-write failure', str(stderr.write.call_args_list))
+        self.assertEqual(manifest.read_bytes(), original)
+        self.assertEqual(set(manifest.parent.iterdir()), before)
+        self.assertFalse(self.output.exists())
+
+    def test_regeneration_matches_shipped_canonical_bytes(self):
+        root = self.repo / 'agents-plugin-wsflow/rsrc'
+        shutil.rmtree(root)
+        shutil.copytree(REPO / 'agents-plugin-wsflow/rsrc', root)
+        manifest = root / 'manifest.json'
+        expected = manifest.read_bytes().replace(b'\r\n', b'\n')
+        manifest.write_bytes(b'stale')
+        generator.regenerate_resource_manifest(self.repo)
+        self.assertEqual(manifest.read_bytes(), expected)
+
     def test_rsrc_manifest_directory_scan_failure_is_not_ignored(self):
         self.generate()
         with mock.patch.object(os, 'scandir', side_effect=OSError('controlled denied')):
@@ -290,6 +387,11 @@ class GenerationTests(unittest.TestCase):
 
     def test_launcher_generates_before_build_without_running_go(self):
         launcher = load(REPO / 'agents-plugin-wsflow/bin/ws-mcp-launcher.py', 'launcher_build_assets')
+        # Keep platform detection out of the mocked subprocess runner: Python
+        # may invoke a Windows command when its platform cache is cold.
+        host = mock.patch.object(launcher, 'host_os', return_value='linux')
+        host.start()
+        self.addCleanup(host.stop)
         runtime = self.repo / 'runtime'
         frontend = self.repo / 'agents-plugin-tool/frontend/build.mjs'
         frontend.parent.mkdir(parents=True)

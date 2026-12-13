@@ -58,20 +58,14 @@ func (s *Service) trimOutputLocked(c *child) {
 	for c.ring.bytes > c.ring.limit {
 		s.outputBytes -= c.ring.drop()
 	}
+	s.updateEvictionLocked(c)
 	for s.outputBytes > s.opts.Limits.OutputBytes {
-		var victim *child
-		for _, v := range s.children {
-			if len(v.ring.records) == 0 {
-				continue
-			}
-			if victim == nil || outputBefore(v, victim) {
-				victim = v
-			}
-		}
+		victim := s.outputVictims.first()
 		if victim == nil {
 			break
 		}
 		s.outputBytes -= victim.ring.drop()
+		s.updateEvictionLocked(victim)
 	}
 }
 func outputBefore(a, b *child) bool {

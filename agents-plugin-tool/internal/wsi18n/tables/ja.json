@@ -3082,6 +3082,7 @@
   "js.rail.menu.nounder": "下に移動できるセッションがありません",
   "js.rail.menu.openfolder": "ファイルマネージャーで開く",
   "js.rail.menu.promote_squad_leader": "分隊長に昇格",
+  "js.rail.menu.squad_leader": "分隊長",
   "js.rail.menu.under": "別のセッションの下へ移動",
   "js.rail.moved.after": "{0} → {1} の後へ",
   "js.rail.moved.before": "{0} → {1} の前へ",

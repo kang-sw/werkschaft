@@ -2,8 +2,10 @@ package wsagent
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 // Native auto-compaction retained the harness thread. Move recovery to a fresh
@@ -45,11 +47,16 @@ func (c *conv) reconcileNativeAutoCompaction() {
 	}
 }
 
-// A continuation added by native recovery needs an accepted tool-boundary cut.
+// Native recovery continues an owned tool-boundary cut or an empty result.
 // Preserve continuation intent already supplied by a caller or Stage 1.
-func (c *conv) settleNativeReconcile(cut, quiet bool) {
+func (c *conv) settleNativeReconcile(cut, quiet bool, turnErr string) {
 	req := c.compactPending
 	if quiet || c.replaying || req == nil || !req.nativeReconcile || !req.reconcileOwnsResume || cut {
+		return
+	}
+	// No final answer means this automatic recovery still owns unfinished
+	// work. A real error or an unrelated abort retains normal settlement.
+	if turnErr == "" && c.summaryReason != wslive.TurnAborted && strings.TrimSpace(c.reply) == "" {
 		return
 	}
 	req.resume = false

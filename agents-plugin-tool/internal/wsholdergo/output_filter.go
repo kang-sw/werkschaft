@@ -9,6 +9,7 @@ import (
 type outputPiece struct {
 	data    []byte
 	partial bool
+	skip    bool
 }
 
 // Match the legacy pipe splitter: complete lines, bounded continuation pieces,
@@ -31,7 +32,7 @@ func (l *lineSplitter) feed(data []byte) []outputPiece {
 		} else {
 			break
 		}
-		pieces = append(pieces, outputPiece{append([]byte(nil), l.pending[:size]...), partial})
+		pieces = append(pieces, outputPiece{data: append([]byte(nil), l.pending[:size]...), partial: partial})
 		l.pending = l.pending[size:]
 	}
 	return pieces
@@ -94,10 +95,23 @@ func (s *Service) readOutput(c *child, reader io.ReadCloser, stream string) {
 			}
 			pieces = kept
 		}
+		if stream == "stdout" && c.skip != nil {
+			// This reader owns logical-line order; the admitted regexp is read-only.
+			for i := range pieces {
+				piece := &pieces[i]
+				if atStart && !piece.partial {
+					if c.beforeSkipMatch != nil {
+						c.beforeSkipMatch()
+					}
+					piece.skip = c.skip.Match(piece.data)
+				}
+				atStart = !piece.partial
+			}
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if stream == "stdout" && c.skip != nil {
-			s.appendMarkedLocked(c, pieces, &atStart)
+			s.appendMarkedLocked(c, pieces)
 		} else {
 			for _, piece := range pieces {
 				s.appendOutputLocked(c, stream, piece.data, piece.partial)
@@ -122,7 +136,7 @@ func (s *Service) readOutput(c *child, reader io.ReadCloser, stream string) {
 	}
 }
 
-func (s *Service) appendMarkedLocked(c *child, pieces []outputPiece, atStart *bool) {
+func (s *Service) appendMarkedLocked(c *child, pieces []outputPiece) {
 	if len(pieces) == 0 {
 		return
 	}
@@ -130,9 +144,7 @@ func (s *Service) appendMarkedLocked(c *child, pieces []outputPiece, atStart *bo
 	skipped := false
 	at := s.opts.Clock.Now().UnixNano()
 	for _, piece := range pieces {
-		skip := *atStart && !piece.partial && c.skip.Match(piece.data)
-		*atStart = !piece.partial
-		if !skip {
+		if !piece.skip {
 			run = append(run, piece)
 			continue
 		}

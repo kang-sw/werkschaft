@@ -127,3 +127,7 @@ func TestFrontendComposerMDIMEUndoContracts(t *testing.T) {
 func TestFrontendConvTurnSummaryContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/conv-turn-summary.test.cjs")
 }
+
+func TestSwitchHotfixClient(t *testing.T) {
+	runNodeTestSuite(t, "testdata/switch-hotfix.test.cjs")
+}

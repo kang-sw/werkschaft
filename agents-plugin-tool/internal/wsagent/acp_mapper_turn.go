@@ -264,7 +264,6 @@ func (m *acpMapper) update(params json.RawMessage, replies lineReplies, now int6
 			pct := float64(used) * 100 / float64(u.Size)
 			ctx.Percent = &pct
 		}
-		m.lastContext = cloneUsageContext(ctx)
 		return []Event{{Live: &wslive.Event{Kind: wslive.KindStatus, Context: ctx}}}
 	case "available_commands_update":
 		return m.commands(u.AvailableCommands)

@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 26682573814e7b5c
 sage-review-completeness-reviewed: 26682573814e7b5c
+completed: 2026-12-13
 ---
 
 # Holder-Daemon Bidirectional Lock-Scope Cleanup and Core TCP Connection Split
@@ -123,6 +124,26 @@ Eliminate unnecessary CPU, network RPC, and filesystem I/O work performed inside
   - Spill-script removal executes outside `Hosted.mu` (verified via hook/barrier without real-time sleeps) and never double-deletes or leaks on error/exit paths.
   - Dashboard `terminals.sync` does not hold `terminals.mu` during `host.List()` / metadata decode and safely ignores stale snapshots.
 
+### Result (1678a94c07) - 2026-12-13
+
+Landed on `impl/develop/claw-gamma-karma`, range `a1081101eb..1678a94c07` (all T0, no wire change):
+
+- Items 1-2 (`370fb1df10`): holder frames are marshalled by the connection writer outside `Service.mu` from immutable snapshots; `output_filter` regexp matching runs in the per-child reader, taking `Service.mu` only to record output/audit.
+- Item 3 (`9cf74bab4c`): new `wsholdergo/eviction.go` indexed heaps (one candidate per eligible child) replace the per-eviction child scans for aggregate ring records and terminal entries, preserving the documented priority order; tests cover 150+ simulated children.
+- Item 4 (`97c12acd39`, review fix `1678a94c07`): `capture_note`, `resize`, `signal` and `stdin` leave the synchronous reader; `stdin`/`signal` share one per-child FIFO, and a same-child `attach`/`replay`/`stop` joins that FIFO while it is non-empty, so it never overtakes input received earlier (empty-queue dispatch unchanged; per-entry slot ownership keeps Close cleanup exact). Close cancels queued work and joins handlers.
+- Item 5 (`6c02da2f1c`, `1ded75f87e`): `Hub.opMu` is replaced by per-generation in-flight admission counts, a selecting count, generation-specific setup guards for ensure/adopt/census, retirement claims that skip busy generations and retry on drain (condition variable), and a separate lifecycle mutex. `Close` cancels and closes clients first, then joins in-flight admissions; ambiguous Spawn outcomes keep the absent-PID rule (50ded31f77).
+- Item 6 (`c8b1976451`): spill-script `os.Remove` runs outside `Hosted.mu` via single-owner cleanup claims for every caller (exit, stop, retire, HolderGone, prune, startup sweep); a claimed job stays out of retention candidates and a failed unlink hands the path back. Output appends run outside `Hosted.mu` behind a per-job barrier so exit/stop snapshots include all accepted output; row totals and tails come from one ring lock.
+- Item 7 (`f411eb9f9d6`): `terminals.sync` lists (via an optional side-effect-free `Snapshot()` when the host provides one) and decodes metadata outside `terminals.mu`, takes a monotonic sequence before listing, and drops diffs older than the last applied one.
+
+Verification (w5090, `GOMAXPROCS=8`/`-p 2` bounded):
+
+- `gofmt -l` on all 29 changed files: clean. `go build ./...`, `go vet` and `GOOS=windows go vet` for `wsholdergo`, `holderhub`, `execjob`, `wsdashboard`: pass, 0 warnings. `TestTestwaitRatchet`: pass.
+- `go test -race -count=1`: `wsholdergo` 149.2s, `holderhub` 10.1s (re-run 10.3s after `1678a94c07`), `execjob` 127.8s: pass. `wsholdergo` full race suite after `1678a94c07`: pass (leaf run).
+- `wsdashboard -race`: the bounded full run at `f411eb9f9d6` passed 3095 top-level tests, then hit its 30-minute timeout under host contention (not a hang). Its one failure, `TestCompanionAuthoringSchemaMatchesManual`, came from `ai-docs` not being synced. A follow-up run at `1678a94c07` with `ai-docs` synced covered the remaining 267 tests plus every Terminal/Holder/Reap/Scan test: 349 pass, 4 skip, 0 fail. No data races were reported in either log.
+- Lite review: the performance reviewer found nothing. The correctness reviewer raised one Important finding (same-child attach overtaking queued input), fixed in `1678a94c07` with deterministic regression tests.
+
+Not covered: native Windows execution and AV-latency measurement (execjob), and real-time latency benchmarks (lock-scope claims are source/test based).
+
 ### Phase 2: Separate Exec and Harness Core TCP Connections (T0)
 
 Build on Phase 1's de-serialized locks by isolating noisy exec job traffic from agent harness traffic onto separate authenticated TCP connections against each existing Core holder listener, with zero extra holder OS processes and zero wire-protocol changes.
@@ -147,3 +168,24 @@ Build on Phase 1's de-serialized locks by isolating noisy exec job traffic from 
   - High-volume exec output saturation (or a stalled exec connection reader/writer) does not delay control replies, stdin writes, or event delivery on the `harness` connection.
   - Disconnect and reconnect of the `exec` connection recovers exec children via replay without dropping or re-attaching `harness` children.
   - **T0 compatibility round-trip:** a single-connection legacy-style client and a dual-connection client both operate cleanly against the Core holder under unchanged v1 framing and epoch+connection ownership rules.
+
+### Result (30f00c0691) - 2026-12-13
+
+Landed on `impl/develop/claw-gamma-karma`, range `d4fbcb6835..30f00c0691`. Only `holderhub` changed (13 files, new `roles.go`/`roles_test.go`); T0, no wire or framing change, no extra holder processes.
+
+- `de0a9ee6a7`: each generation holds role-indexed client slots (`harness`, `exec`). A child's role is fixed at entry creation by one shared helper used by admission and census: session JSON `kind` exactly `"exec"` selects `exec`, anything else (missing, partial, unknown, unparsable, adopted records) selects `harness`; PTY generations use only the harness slot. The `core.Manager` still owns the harness client; the exec client is a second authenticated `core.Dial` to the same endpoint, dialed lazily under the generation setup guard on the first exec admission or census need, with its event handler and per-role `demux` installed before exposure. Every per-child operation (reserve, spawn, input, stdin, signal, resize, stop, attach/replay/`ReplayRestored`, capture_note, status, resync, event filtering) resolves the child's own role slot. A role connection loss marks only that role's entries `needsReattach`; exec recovery redials the same endpoint and runs a role-restricted census before falling back to the Scan loop, while harness keeps the existing Scan-driven recovery. Census lists inventory once and re-attaches each child only on its role connection. Retirement and `StopAllFenced` send `shutdown` once per generation, then close both slots; `Close` closes every slot. The Phase 1 fences and the absent-PID ambiguous-spawn rule (50ded31f77) are unchanged.
+- `30f00c0691`: a failed role-only census records its failure on the affected entries and slot instead of leaving the hub-wide `Incomplete` flag set after recovery succeeds. Adds tests for: a stalled exec reader not delaying harness status, input or output; exec-loss and harness-loss recovery each leaving the sibling role's epoch untouched, with replay that neither loses nor duplicates output; the role rule; PTY and harness-only generations never dialing exec; one shutdown per generation with both slots closed; census after adoption; failure followed by success; and a legacy single-connection client running alongside the dual-connection Hub, with cross-connection writes refused.
+
+Verification (w5090, bounded parallelism):
+
+- Leaf: build, Linux and Windows vet for `holderhub`/`wsholdergo`, focused holderhub race selector, `TestTestwaitRatchet`, full `holderhub` race (10.3s), full `wsholdergo` race (117.8s; `wsholdergo` is unchanged in this phase), six new tests individually, `GOMAXPROCS=2 -count=5` on the new tests: pass, 0 warnings.
+- Integrated at `30f00c0691`: `gofmt -l internal/holderhub` clean; `go build ./...`; Linux and Windows `go vet` for `holderhub`, `wsholdergo`, `execjob`, `wsagent`, `wsdashboard`: pass. `TestTestwaitRatchet` pass. `-race -count=1`: `holderhub` 10.0s and `execjob` 120.2s pass. `wsdashboard -race -run 'Terminal|Holder|Reap|Scan|Hub'`: pass (59.1s).
+- `wsagent -short -race` (398.5s): every test passed except `TestSwitchHarnessDurableRollbackMatrix` (transfer subtests) and `TestSwitchHarnessDurableFenceDrainsSwitch`, which reported 3 test-only data races. In those races the test writes `env.runner.opts.Backends[target]` (`harness_switch_durable_matrix_test.go:297/301/427`) while the conv loop reads the backend map (`compaction.go`, lifecycle); no holderhub frames appear. This branch does not touch `wsagent`, and the file is unchanged on `develop`. Under lower host load both tests passed alone with `-race -count=3`, so this is a pre-existing, load-dependent test-fixture race and is out of scope here.
+- Lite review: correctness and performance reviewers both clean.
+
+Not covered: native Windows execution, and a real old-binary daemon/holder round trip (compatibility is covered by the legacy-style client integration test and source review).
+
+
+## Resolution (2026-12-13)
+
+Phase 1 lock-scope/CPU cleanup (a1081101eb..1678a94c07) and Phase 2 role-partitioned Core connections (d4fbcb6835..30f00c0691) landed on impl/develop/claw-gamma-karma; integrated w5090 race verification and lite reviews recorded in each Result.

@@ -418,6 +418,8 @@ func hudNodeState(a wslive.Agent) string {
 		return "permission"
 	case a.Status == wslive.StatusFailed:
 		return "failed"
+	case a.Compacting:
+		return "compacting"
 	case a.Status == wslive.StatusRunning:
 		if a.Phase == wslive.PhaseTool || a.Phase == wslive.PhaseReplying {
 			return "tool"

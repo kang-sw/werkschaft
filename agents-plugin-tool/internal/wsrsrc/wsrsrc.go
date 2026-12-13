@@ -108,7 +108,7 @@ func (e ErrSchemaMismatch) Error() string {
 type ErrHashMismatch struct{ RelPath, Got, Want string }
 
 func (e ErrHashMismatch) Error() string {
-	return fmt.Sprintf("rsrc file %q hash mismatch: got %s, want %s", e.RelPath, e.Got, e.Want)
+	return fmt.Sprintf("rsrc file %q hash mismatch: got %s, want %s; bundled resource manifest is out of sync with its resource file; rebuild the daemon/package or regenerate the manifest", e.RelPath, e.Got, e.Want)
 }
 
 // ErrFileMissing is returned when a manifest-listed file does not exist on disk.

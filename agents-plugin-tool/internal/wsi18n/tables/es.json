@@ -3082,6 +3082,7 @@
   "js.rail.menu.nounder": "No hay ninguna sesión bajo la que moverla",
   "js.rail.menu.openfolder": "Abrir en el gestor de archivos",
   "js.rail.menu.promote_squad_leader": "Ascender a líder de escuadrón",
+  "js.rail.menu.squad_leader": "Líder de escuadrón",
   "js.rail.menu.under": "Mover bajo otra sesión",
   "js.rail.moved.after": "{0} → después de {1}",
   "js.rail.moved.before": "{0} → antes de {1}",

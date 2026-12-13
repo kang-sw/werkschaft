@@ -178,8 +178,8 @@ export function cardModel(d: CardNode, deps: CardDeps): CardModel {
   return {
     harness: d.harness || "",
     title: d.label || "",
-    state: d.state || "idle",
-    stateText: deps.state(d.state, !!d.holdingShell),
+    state: d.compacting ? "compacting" : d.state || "idle",
+    stateText: d.compacting ? t("js.hud.compacting") : deps.state(d.state, !!d.holdingShell),
     native: !!d.native,
     chips: chipsModel(d, t),
     model: d.model || "",

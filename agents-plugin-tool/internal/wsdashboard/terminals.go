@@ -107,6 +107,9 @@ type terminals struct {
 	// plain are the holders known to host something else: their events are
 	// dropped without another listing.
 	plain map[string]bool
+	// Only sync writes byID/plain. Sequence both insertions and removals so
+	// a slower listing cannot undo a newer reconciliation. Guarded by mu.
+	syncSeq, appliedSync uint64
 	// scanned is closed once the manager's first scan is done: until then
 	// the terminals a predecessor left running are not all known.
 	scanned  chan struct{}
@@ -173,18 +176,47 @@ func (ts *terminals) sync() {
 	var ended []*terminal
 	var exited []*terminal
 	ts.mu.Lock()
-	listing := ts.host.List()
-	seen := map[string]bool{}
+	ts.syncSeq++
+	seq := ts.syncSeq
+	ts.mu.Unlock()
+
+	var listing wsholder.Listing
+	if host, ok := ts.host.(interface{ Snapshot() wsholder.Listing }); ok {
+		// Hub.List also retries durable-exit writes and Ack RPCs. Registry
+		// reads need only its in-memory state; retry owners still use List.
+		listing = host.Snapshot()
+	} else {
+		listing = ts.host.List()
+	}
+	type decodedHolder struct {
+		info     wsholder.Info
+		meta     terminalSession
+		terminal bool
+	}
+	holders := make([]decodedHolder, 0, len(listing.Holders))
+	seen := make(map[string]bool, len(listing.Holders))
 	for _, h := range listing.Holders {
+		var meta terminalSession
+		valid := json.Unmarshal(h.Session, &meta) == nil && meta.Kind == terminalKind
+		holders = append(holders, decodedHolder{info: h, meta: meta, terminal: valid})
 		seen[h.ID] = true
+	}
+
+	ts.mu.Lock()
+	if seq < ts.appliedSync {
+		ts.mu.Unlock()
+		return
+	}
+	ts.appliedSync = seq
+	for _, decoded := range holders {
+		h := decoded.info
 		t := ts.byID[h.ID]
 		if t == nil {
-			var meta terminalSession
-			if json.Unmarshal(h.Session, &meta) != nil || meta.Kind != terminalKind {
+			if !decoded.terminal {
 				ts.plain[h.ID] = true
 				continue
 			}
-			t = &terminal{id: h.ID, meta: meta, started: h.StartedAt, host: ts.host, viewers: map[*termViewer]struct{}{}, reapWake: make(chan struct{}, 1), registry: ts}
+			t = &terminal{id: h.ID, meta: decoded.meta, started: h.StartedAt, host: ts.host, viewers: map[*termViewer]struct{}{}, reapWake: make(chan struct{}, 1), registry: ts}
 			ts.byID[h.ID] = t
 		}
 		t.mu.Lock()

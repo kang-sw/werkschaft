@@ -40,119 +40,41 @@ CHANGED_WATERMARK_RSRC_FILES = (
 
 
 class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
-    def test_review_section_immediate_sweep_serial_and_parallel_acquire_and_head_verification(self):
+    def test_review_section_immediate_sweep_core_is_compressed(self):
         sweep = section_text("lead-review", "### Immediate sweep", "### Outcome")
+        # Pin intent and safety contracts without fixing formatting or tool micro-steps.
         for phrase in (
-            "review_watermark_sweep",
-            "review.marker",
-            "**Mode selection:**",
-            "**Parallel**",
-            "**Serial**",
-            "equals the single checkout's `HEAD`",
-            "`Stamp: track`",
-            "Sequence later review-track merges",
-            'worktree.acquire(base: <range head>, profile: "full", target_branch: <fresh scratch branch naming the SHA>, format: "json")',
-            "verify the returned `head` equals `<range head>`",
-            "launch-failure stop",
-            "`worktree: <path>`",
-            "`Stamp: return`",
-            "while review-track merges continue",
+            "review_watermark_sweep", "review.marker", "review-handler",
+            "unless a sweep is already running on this track",
+            "pooled `full`", "pinned to the range head", "`Stamp: return`",
+            "while merges continue", "review.stamp", "commit the ledger",
+            "release the worktree and scratch branch", "`Stamp: track`",
+            "before the next review-track merge", "verify, merge, and re-review", "without asking first",
+            "design/policy", "real debt", "release-gate review",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, sweep)
 
-    def test_review_section_stamp_return_lead_stamp_commit_release_then_delete_and_slot(self):
-        sweep = section_text("lead-review", "### Immediate sweep", "### Outcome")
-        for phrase in (
-            "at most one official immediate sweep per review track",
-            "whiteboard.update",
-            "status visibility, not an escalation",
-            "if `whiteboard.update` is unavailable, keep the in-flight record in the agenda instead",
-            "clear that record when the sweep's stamp commits or when the user resolves or abandons its stop",
-            "Commit the handler-written ledger before escalating any handler-outcome stop",
-            "the ledger on the current track tip before escalating the handler-outcome stop",
-            "launch nothing and are not recorded as pending",
-            "holds the slot until the user resolves it",
-            "**Re-review**",
-            "append each returned line in order via `{{.McpNamespace}}/review.stamp`",
-            "(pinned full SHAs) in the review-track checkout",
-            "`{{.McpNamespace}}/git.commit` the ledger on the current track tip",
-            "`review.stamp` or `git.commit` refusal is a stop",
-            "Release the pooled checkout (`{{.McpNamespace}}/worktree.release`)",
-            "delete the scratch branch only after release",
-            "Coverage ends at the snapshot SHA",
-        ):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, sweep)
-
-        stamp_idx = sweep.index("review.stamp`")
-        commit_idx = sweep.index("git.commit` the ledger")
-        release_idx = sweep.index("worktree.release")
-        delete_idx = sweep.index("delete the scratch branch only after release")
-        self.assertLess(stamp_idx, commit_idx)
-        self.assertLess(commit_idx, release_idx)
-        self.assertLess(release_idx, delete_idx)
-
-    def test_review_section_recheck_and_release_gate_wait(self):
-        sweep = section_text("lead-review", "### Immediate sweep", "### Outcome")
-        for phrase in (
-            "**Re-check:**",
-            "after every immediate-sweep stamp commit",
-            "after a user-resolved stop with no pending re-review",
-            "call `{{.McpNamespace}}/review.marker` once",
-            "`<new frontier head>..<track tip>`",
-            "only if its `review-watermark:` line reports due",
-            "**Release gate:**",
-            "`Release gate: yes`",
-            "waits for that sweep to stamp or stop",
-            "reviews from the resulting frontier",
-            "After a stop, the gate proceeds on the user's reply",
-            "its range from the unchanged frontier replaces the stopped sweep",
-            "clear that sweep's slot and in-flight record and release any pooled checkout it holds",
-        ):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, sweep)
+        raw = playbook_source("lead-review")
+        start = raw.index("### Immediate sweep")
+        end = raw.index("### Outcome", start)
+        non_empty_lines = [ln for ln in raw[start:end].splitlines()[1:] if ln.strip()]
+        self.assertLessEqual(len(non_empty_lines), 6)
 
         ship_gate = section_text("lead-ship", "## Release gate", "## Execute")
+        self.assertIn("waiting for any in-flight immediate sweep to finish first", ship_gate)
+
+    def test_review_handler_block_ticket_none_fix_rule(self):
+        ledger = section_text("review-handler", "## Ledger", "## Report")
         for phrase in (
-            "immediate sweep is in flight on the review track",
-            "report the wait in your ship reply",
-            "(`{{.SkillNamespace}}:lead-review` waits for it)",
+            "When `Block ticket: none` (or missing/empty), never return `status: ask-user`",
+            "skip the `block` stamp",
+            "still run cleared-prefix bisection if applicable",
+            "return `status: done` (`outcome: fix`) or `status: blocked`",
         ):
             with self.subTest(phrase=phrase):
-                self.assertIn(phrase, ship_gate)
-
-    def test_review_section_stall_timeout_restore_and_capability_miss(self):
-        sweep = section_text("lead-review", "### Immediate sweep", "### Outcome")
-        for phrase in (
-            "agent.spawn_batch(collect: true, timeout_sec: 7200)",
-            "Release without the terminal report is a stall stop",
-            "alert, not cancellation",
-            "later report is still processed",
-            "one more 7200 s bound",
-            "host restore finding an immediate sweep in flight with a live handler is a stall stop",
-            "Without `agent.spawn_batch` (not advertised or a capability miss)",
-            "use **Bundled launch**",
-            "full stop escalation per `### User alerts and alarms`",
-            "this sweep has no stall bound",
-            "without holding launch",
-        ):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, sweep)
-
-    def test_stall_batch_sentences_are_hosted_only(self):
-        source = playbook_source("lead-review")
-        lines = source.splitlines()
-        start_marker = "<!-- ws:hosted-only:start -->"
-        end_marker = "<!-- ws:hosted-only:end -->"
-        self.assertIn(start_marker, lines)
-        self.assertIn(end_marker, lines)
-        start = source.index(start_marker)
-        end = source.index(end_marker, start)
-        block = source[start:end]
-        self.assertIn("agent.spawn_batch(collect: true, timeout_sec: 7200)", block)
-        self.assertIn("A host restore finding an immediate sweep in flight with a live handler is a stall stop.", block)
-        self.assertNotIn("agent.spawn_batch(collect: true, timeout_sec: 7200)", source[:start] + source[end:])
+                self.assertIn(phrase, ledger)
+        self.assertNotIn("if missing, report `status: ask-user` immediately", ledger)
 
     def test_review_handler_stamp_return_no_stamp_and_ordered_lines(self):
         intro = section_text("review-handler", "# Review Handler", "## Inputs")
@@ -218,56 +140,17 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, report)
 
-    def test_lead_workflow_manual_a3_stops_and_non_stops(self):
+    def test_lead_workflow_manual_alerts_and_git_trimmed(self):
         alerts = section_text("lead-workflow-manual", "### User alerts and alarms", "### Peer leads")
-        for phrase in (
-            "**Stops (immediate sweep or any `git.merge`):**",
-            "launch failure (`worktree.acquire` error, pool exhaustion, lease-head mismatch, or refused spawn)",
-            "a handler report other than `status: done` with `outcome: clear` (`fix`, `judgment`, `ask-user`, or `blocked`",
-            "suite failure, `not-run`, runner timeout/cancellation, or coverage gap",
-            "handler loss (turn ended without a well-formed report or child found inactive without a report, including on host restore)",
-            "`review.stamp` or `git.commit` refusal",
-            "`review_watermark_diverged`",
-            "any `git.merge` status other than `merged`",
-            "a sweep stall per `{{.SkillNamespace}}:lead-review` (`### Immediate sweep`)",
-            "**Not stops:**",
-            "handoff arriving while a sweep is in flight",
-            "serial merge sequenced after its sweep",
-            "release gate waiting on an in-flight sweep",
-            "without `session.call_user`",
-        ):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, alerts)
+        self.assertNotIn("Mandatory stop escalation", alerts)
+        self.assertNotIn("Stops (immediate sweep or any `git.merge`)", alerts)
 
-    def test_lead_workflow_manual_escalation_surfaces_fallback_and_workers_never_call_user(self):
-        alerts = section_text("lead-workflow-manual", "### User alerts and alarms", "### Peer leads")
-        for phrase in (
-            "**Mandatory stop escalation (top-level lead only):**",
-            "`{{.McpNamespace}}/whiteboard.update` **and**",
-            '`{{.McpNamespace}}/session.call_user(urgency: "normal")`',
-            "If either surface is absent from discovery or its call fails, still perform the other",
-            "state the stop, the reason, and which surface failed with its error in the turn-end message",
-            "Agenda or notes never count as escalation",
-            "never continue as if escalated",
-            "Any other agent reports the stop to its lead.",
-        ):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, alerts)
-
-    def test_lead_workflow_manual_git_watermark_sweep_require_recoveries_and_stops(self):
         git_sec = section_text("lead-workflow-manual", "### Git", "### Worktree-based work mode")
         for phrase in (
             "On `review_watermark_sweep`",
             "`{{.SkillNamespace}}:lead-review` (`### Immediate sweep`)",
-            "On an explicit `require` refusal (`review_watermark`)",
-            "three recovery routes",
-            "review sweep + stamp",
-            "approved debt-reset bootstrap stamp",
-            "approved single-merge override",
-            "never replan around it",
-            "Any `git.merge` result other than `merged`",
-            "`review_watermark_diverged` diagnostic are stops",
-            "escalate per `### User alerts and alarms`",
+            "review_watermark_diverged", "review_watermark",
+            "whiteboard.update", "session.call_user", "merge/tool/ledger failures",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, git_sec)

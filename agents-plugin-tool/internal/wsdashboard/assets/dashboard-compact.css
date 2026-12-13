@@ -307,16 +307,14 @@
 :root[data-compact="1"] .sysline.boundary-badge.compaction > summary {
   background: var(--ws-compact-bg);
 }
-:root[data-compact="1"] .wbeffects.wbupdate:has(> .wbupdate-topic) > .wbupdate-head {
-  top: 8px;
-  right: 10px;
-}
 :root[data-compact="1"] .wbupdate-bar {
   padding: 8px 10px 3px;
   font-size: 12.5px;
+  line-height: 21px;
 }
-:root[data-compact="1"] .wbeffects.wbupdate:has(> .wbupdate-head) > .wbupdate-topic:first-of-type > .wbupdate-bar {
-  padding-inline-end: calc(10px + 78px);
+:root[data-compact="1"] .wbupdate-bar > .wbupdate-head {
+  height: 21px;
+  line-height: 21px;
 }
 :root[data-compact="1"] .wbupdate-rows {
   padding: 4px 8px 8px;
