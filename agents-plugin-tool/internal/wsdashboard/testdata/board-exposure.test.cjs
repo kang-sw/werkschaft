@@ -15,7 +15,9 @@ function funcs(source, names) {
 }
 function fixture(stream = readAssetSource('wswhiteboard', 'stream.js')) {
   const c = vm.createContext({ assert, console, Map, Set, WeakSet, });
-  vm.runInContext(prelude + funcs(stream, ['viewKit']) + '\nvar k = viewKit(win);', c);
+  vm.runInContext(prelude + ';var window = win;', c);
+  vm.runInContext(require('./scheduler-source.cjs')(), c);
+  vm.runInContext(funcs(stream, ['viewKit']) + ';var k = viewKit(win);', c);
   return c;
 }
 function hiddenContract(stream) {
@@ -89,7 +91,7 @@ function readingCount() {
       if(i>=950)n.getBoundingClientRect=function(){hiddenReads++;throw Error('hidden version layout');};
     }
     document.elementFromPoint=function(){return units[0];};
-    var window={wbHistory:k};
+    window.wbHistory=k;
     function boardBoxes(){return [board];}
     function region(){return null;}
     function anchorCurrent(){return null;}
@@ -102,6 +104,7 @@ function readingCount() {
     units[0].wbGrow=true;
   ` + funcs(readAssetSource('wsdashboard', 'dashboard.js'), ['boardKeep', 'applyFrameHeights']) + `
     applyFrameHeights();
+    wsLayoutFlush();
     assert.equal(themes,1000,'actual frame-height batch applied');
     assert.ok(units.every(function(n){return n.style.height==='120px';}));
     assert.equal(hiddenReads,0);
