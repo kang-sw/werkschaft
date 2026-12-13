@@ -299,6 +299,59 @@ func TestArchiveEvictOpenParentTier1Detach(t *testing.T) {
 	}
 }
 
+// Parking alone never proves cold eligibility: a parked, non-ended grandchild
+// (open lead -> closed child -> parked child) pins its detachable parent, in
+// the full build, the lane membership check and the indexed eviction path.
+func TestArchiveOpenParentParkedGrandchildPinsSubtree(t *testing.T) {
+	now := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	parked := archiveFacts{
+		Session: Session{Registration: Registration{ReplyID: "c1p", Agent: true, Hosted: true, RegisteredAt: now.Add(-48 * time.Hour).Format(time.RFC3339)}},
+		Runtime: ArchiveRuntimeFacts{Known: true, Parked: true, Parent: "c1"},
+	}
+	facts := openParentFacts(now)
+	facts["c1p"] = parked
+	for _, g := range buildArchiveGroups(facts, now) {
+		for _, id := range groupMemberIDs(g) {
+			if id == "c1" || id == "c1g" || id == "c1p" {
+				t.Fatalf("group %v moves a subtree holding a parked, non-ended grandchild", groupMemberIDs(g))
+			}
+		}
+	}
+	if m := archiveGroupMembership(facts, now); m["c1"] || m["c1p"] || !m["worker"] {
+		t.Fatalf("membership %v", m)
+	}
+	// An ended grandchild still moves with its detachable parent.
+	ended := parked
+	ended.Session.Registration.EndedAt = now.Add(-47 * time.Hour).Format(time.RFC3339)
+	facts["c1p"] = ended
+	if m := archiveGroupMembership(facts, now); !m["c1"] || !m["c1p"] {
+		t.Fatalf("ended grandchild membership %v", m)
+	}
+
+	a, rt := openParentArchive(t)
+	ctx := context.Background()
+	reg := parked.Session.Registration
+	reg.RegisteredAt = a.now().Add(-48 * time.Hour).Format(time.RFC3339)
+	reg.Project = rt.project
+	shadowOK(t, WriteRegistration(a.dir, reg))
+	a.idx.RefreshSession("c1p")
+	a.idx.Settle()
+	rt.facts["c1p"] = parked.Runtime
+	unpin := wslive.PinRing(wslive.RingDir(SessionDir(a.dir, "worker")))
+	defer unpin()
+	archiveCatalogHotForTest(t, a)
+	moved, err := a.evictPass(ctx)
+	shadowOK(t, err)
+	if moved != 0 {
+		t.Fatalf("moved=%d, want the parked grandchild to pin c1's subtree", moved)
+	}
+	for id, loc := range archiveLocation(t, a, "c1", "c1g", "c1p") {
+		if loc != wsmeta.ArchiveHot {
+			t.Fatalf("%s location %q", id, loc)
+		}
+	}
+}
+
 // A pin gained after candidate selection is re-derived under the lane against
 // the open parent; the (3729)=b exemption never applies to it.
 func TestArchiveOpenParentRecheckUnderLane(t *testing.T) {

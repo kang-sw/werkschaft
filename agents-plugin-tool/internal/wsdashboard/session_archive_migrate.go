@@ -162,7 +162,7 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if (moved > 0 || a.evictHitCap.Load()) && a.hotCount() > archiveHotTarget {
+	if a.evictMore(moved) && a.hotCount() > archiveHotTarget {
 		return false, a.yieldBatch(ctx)
 	}
 	rows, err := a.meta.CatalogByLocation(ctx, wsmeta.ArchivePendingHot, "", 64)

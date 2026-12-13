@@ -57,12 +57,31 @@ func evictKeyLess(a, b wsmeta.EvictCursor) bool {
 	return a.ReplyID < b.ReplyID
 }
 
+// evictCycleState tracks one full keyset cycle over the candidate index across
+// passes: from the cursor where the cycle began, to the end, wrapped to the
+// head, and back. A cycle that completes without a move proves no candidate can
+// progress, so the worker backs off instead of rescanning every 30s.
+type evictCycleState struct {
+	active   bool
+	start    *wsmeta.EvictCursor // exclusive start; nil = head
+	wrapped  bool
+	progress bool
+}
+
+// evictMore reports whether another pass soon can progress: the last pass
+// moved something or its keyset cycle is still incomplete. A full cycle with
+// zero moves backs off (Rule 9), even when every pass exhausted a budget.
+func (a *sessionArchive) evictMore(moved int) bool {
+	return moved > 0 || !a.evictIdle.Load()
+}
+
 func (a *sessionArchive) evictPass(ctx context.Context) (int, error) {
 	if !a.Enabled() || !a.passing.CompareAndSwap(false, true) {
 		return 0, nil
 	}
 	defer a.passing.Store(false)
 	a.evictHitCap.Store(false)
+	a.evictIdle.Store(false)
 	// O(1) threshold: nothing is copied, collected or queried at/under target.
 	remaining := a.hotCount()
 	if remaining <= archiveHotTarget {
@@ -74,6 +93,14 @@ func (a *sessionArchive) evictPass(ctx context.Context) (int, error) {
 	hitCap := false
 	tried := map[string]bool{}
 	cache := map[string]archiveFacts{}
+	cy := &a.evictCycle
+	if !cy.active {
+		*cy = evictCycleState{active: true, start: a.evictCursor}
+	}
+	finishCycle := func() {
+		a.evictIdle.Store(!cy.progress)
+		cy.active = false
+	}
 	// consider examines one candidate. stop ends the pass; retry reports that
 	// the row was left unexamined because a per-pass budget ran out.
 	consider := func(row wsmeta.CatalogRow) (stop, retry bool, err error) {
@@ -124,6 +151,7 @@ func (a *sessionArchive) evictPass(ctx context.Context) (int, error) {
 			return false, false, nil
 		}
 		moved++
+		cy.progress = true
 		remaining -= len(g.Members)
 		for _, m := range g.Members {
 			delete(cache, m.ID)
@@ -148,13 +176,20 @@ func (a *sessionArchive) evictPass(ctx context.Context) (int, error) {
 		}
 		return len(retry) < archiveEvictAttempts
 	})
+	// keepRetry re-queues notified IDs left unexamined by an error or early stop.
+	keepRetry := func(ids []string) {
+		for _, id := range ids {
+			a.evictRetry.Store(id, struct{}{})
+		}
+	}
 	if len(retry) > 0 {
 		rows, err := a.meta.CatalogGet(ctx, retry)
 		if err != nil {
+			keepRetry(retry)
 			return moved, err
 		}
 		sort.Strings(retry)
-		for _, id := range retry {
+		for i, id := range retry {
 			row, ok := rows[id]
 			if !ok || row.Location != wsmeta.ArchiveHot {
 				continue
@@ -163,6 +198,9 @@ func (a *sessionArchive) evictPass(ctx context.Context) (int, error) {
 			stop, again, err := consider(row)
 			if again {
 				a.evictRetry.Store(id, struct{}{})
+			}
+			if err != nil || stop {
+				keepRetry(retry[i+1:])
 			}
 			if err != nil {
 				return moved, err
@@ -173,9 +211,7 @@ func (a *sessionArchive) evictPass(ctx context.Context) (int, error) {
 			}
 		}
 	}
-	start := a.evictCursor
-	cursor := start
-	wrapped := false
+	cursor := a.evictCursor
 pages:
 	for remaining > archiveHotTarget {
 		if scanned >= archiveEvictScanBudget || attempts >= archiveEvictAttempts || factBudget <= 0 {
@@ -188,17 +224,20 @@ pages:
 		}
 		a.candidateRows.Add(int64(len(page)))
 		if len(page) == 0 {
-			if wrapped || start == nil {
-				a.evictCursor = nil // full cycle: the next pass restarts at the head
+			// End of the index: the next page restarts at the head.
+			a.evictCursor, cursor = nil, nil
+			if cy.start == nil || cy.wrapped {
+				finishCycle()
 				break
 			}
-			wrapped, cursor = true, nil
+			cy.wrapped = true
 			continue
 		}
 		for _, row := range page {
 			key := wsmeta.EvictCursor{Tier: row.Tier, ArchiveActivity: row.ArchiveActivity, ReplyID: row.ReplyID}
-			if wrapped && start != nil && !evictKeyLess(key, *start) {
-				a.evictCursor = nil
+			if cy.wrapped && cy.start != nil && !evictKeyLess(key, *cy.start) {
+				// Back at the cycle's start: every candidate was examined once.
+				finishCycle()
 				break pages
 			}
 			scanned++
@@ -226,6 +265,7 @@ pages:
 func (a *sessionArchive) candidateGroup(ctx context.Context, row wsmeta.CatalogRow, now time.Time, cache map[string]archiveFacts, budget int) (archiveGroup, bool, int, error) {
 	id := row.ReplyID
 	if _, hot := a.idx.PeekSession(id); !hot {
+		a.markDirty(id) // phantom hint: upkeep's gone path demotes it off the index
 		return archiveGroup{}, false, 0, nil
 	}
 	cost := 0
@@ -377,7 +417,8 @@ func (a *sessionArchive) candidateGroup(ctx context.Context, row wsmeta.CatalogR
 }
 
 // upkeepStep drains one bounded batch of dirty IDs. Invalid keys are dropped
-// silently, as notifications may carry unvalidated IDs.
+// silently, as notifications may carry unvalidated IDs. A failed batch is
+// re-marked dirty so the retry re-derives it, including relational spread.
 func (a *sessionArchive) upkeepStep(ctx context.Context) (bool, int, error) {
 	ids := make([]string, 0, archiveUpkeepBatch)
 	a.dirty.Range(func(k, _ any) bool {
@@ -388,6 +429,11 @@ func (a *sessionArchive) upkeepStep(ctx context.Context) (bool, int, error) {
 		return len(ids) < archiveUpkeepBatch
 	})
 	eligible, err := a.upkeepIDs(ctx, ids, nil)
+	if err != nil {
+		for _, id := range ids {
+			a.markDirty(id)
+		}
+	}
 	return a.hasDirty(), eligible, err
 }
 
@@ -417,15 +463,18 @@ func (a *sessionArchive) upkeepIDs(ctx context.Context, ids []string, bf *wsmeta
 		}
 	}
 	var dueWrites []wsmeta.HotDue
+	// Relational signatures commit only with the catalog write, so a failed
+	// batch re-derives its spread on retry.
+	sigs := map[string]string{}
 	if len(gone) > 0 {
-		a.hotMu.Lock()
 		for _, id := range gone {
-			delete(a.relSig, id)
-		}
-		a.hotMu.Unlock()
-		for _, id := range gone {
+			sigs[id] = ""
+			// A per-ID count refresh failure must not drop the other rows' upkeep.
 			if err := a.refreshArchiveCounts(ctx, id); err != nil {
-				return 0, err
+				if ctx.Err() != nil {
+					return 0, err
+				}
+				a.logWorker(err)
 			}
 		}
 		stale, err := a.meta.HotDueGet(ctx, gone)
@@ -454,9 +503,6 @@ func (a *sessionArchive) upkeepIDs(ctx context.Context, ids []string, bf *wsmeta
 		discovery, _ := a.rt.(SessionArchiveRelations)
 		var spread []string
 		a.hotMu.Lock()
-		if a.relSig == nil {
-			a.relSig = map[string]string{}
-		}
 		for _, id := range hot {
 			f := facts[id]
 			if row, changed := archiveHotRow(f, now); changed {
@@ -473,7 +519,7 @@ func (a *sessionArchive) upkeepIDs(ctx context.Context, ids []string, bf *wsmeta
 			// restart) only spreads closing transitions.
 			sig := archiveRelSig(f, now)
 			prev, known := a.relSig[id]
-			a.relSig[id] = sig
+			sigs[id] = sig
 			if (known && prev != sig) || (!known && (sig[0] == '1' || sig[1] == '1')) {
 				spread = append(spread, id)
 			}
@@ -491,16 +537,52 @@ func (a *sessionArchive) upkeepIDs(ctx context.Context, ids []string, bf *wsmeta
 			}
 		}
 	}
-	if len(rows) == 0 && len(dueWrites) == 0 && bf == nil {
-		return eligible, nil
+	// A session that left the index since the batch began must not be
+	// (re)inserted as a phantom hot row: its next upkeep takes the gone path.
+	kept := rows[:0]
+	for _, row := range rows {
+		if _, ok := a.idx.PeekSession(row.ReplyID); ok {
+			kept = append(kept, row)
+		} else {
+			a.markDirty(row.ReplyID)
+		}
 	}
-	// The upsert's location/promotion guard lets a racing archival or promotion win.
-	if err := a.meta.CatalogPutHot(ctx, rows, dueWrites, bf); err != nil {
-		return 0, err
+	rows = kept
+	if len(rows) > 0 || len(dueWrites) > 0 || len(gone) > 0 || bf != nil {
+		// The upsert's location/promotion guard lets a racing archival or
+		// promotion win; gone IDs' phantom hot rows leave the candidate index.
+		put := a.meta.CatalogPutHot
+		if a.putHot != nil {
+			put = a.putHot
+		}
+		if err := put(ctx, rows, dueWrites, gone, bf); err != nil {
+			return 0, err
+		}
+		a.catalogWrites.Add(int64(len(rows)))
+		a.dueWrites.Add(int64(len(dueWrites)))
 	}
-	a.catalogWrites.Add(int64(len(rows)))
-	a.dueWrites.Add(int64(len(dueWrites)))
+	a.commitRelSigs(sigs)
 	return eligible, nil
+}
+
+// commitRelSigs records relational signatures after their batch committed; an
+// empty signature forgets a gone ID.
+func (a *sessionArchive) commitRelSigs(sigs map[string]string) {
+	if len(sigs) == 0 {
+		return
+	}
+	a.hotMu.Lock()
+	defer a.hotMu.Unlock()
+	if a.relSig == nil {
+		a.relSig = map[string]string{}
+	}
+	for id, sig := range sigs {
+		if sig == "" {
+			delete(a.relSig, id)
+		} else {
+			a.relSig[id] = sig
+		}
+	}
 }
 
 // archiveHotRow derives the maintained hot columns. Ordering activity refreshes
@@ -607,9 +689,18 @@ func (a *sessionArchive) backfillStep(ctx context.Context) (bool, error) {
 	if a.backfilled.Load() {
 		return true, nil
 	}
-	st, err := a.meta.HotBackfillState(ctx)
-	if err != nil {
-		return false, err
+	// The persisted cursor is read once; later batches use the RAM copy.
+	a.hotMu.Lock()
+	cached := a.backfillAt
+	a.hotMu.Unlock()
+	var st wsmeta.HotBackfill
+	if cached != nil {
+		st = *cached
+	} else {
+		var err error
+		if st, err = a.meta.HotBackfillState(ctx); err != nil {
+			return false, err
+		}
 	}
 	if st.Complete && st.Version >= archiveBackfillVersion {
 		a.releaseBackfill()
@@ -642,6 +733,10 @@ func (a *sessionArchive) backfillStep(ctx context.Context) (bool, error) {
 	}
 	if next.Complete {
 		a.releaseBackfill()
+	} else {
+		a.hotMu.Lock()
+		a.backfillAt = &next
+		a.hotMu.Unlock()
 	}
 	return next.Complete, nil
 }
@@ -649,7 +744,7 @@ func (a *sessionArchive) backfillStep(ctx context.Context) (bool, error) {
 func (a *sessionArchive) releaseBackfill() {
 	a.backfilled.Store(true)
 	a.hotMu.Lock()
-	a.backfillIDs = nil
+	a.backfillIDs, a.backfillAt = nil, nil
 	a.hotMu.Unlock()
 }
 
@@ -782,7 +877,7 @@ func (a *sessionArchive) runWorker(ctx context.Context) {
 			previous = a.hotCount()
 			if previous > archiveHotTarget {
 				delay := time.Hour
-				if moved > 0 || a.evictHitCap.Load() {
+				if a.evictMore(moved) {
 					delay = 30 * time.Second
 				}
 				a.evictBackedOff.Store(delay == time.Hour)

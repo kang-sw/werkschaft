@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -219,6 +220,12 @@ func (c *controlledTimers) after(d time.Duration) <-chan time.Time {
 	return ch
 }
 
+func (c *controlledTimers) pending(d time.Duration) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.chans[d])
+}
+
 func (c *controlledTimers) fire(d time.Duration) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -305,5 +312,162 @@ func TestArchiveHotBackfillRestartableOneShot(t *testing.T) {
 	shadowOK(t, err)
 	if d := archiveCosts(a).since(before); !done || d != (archiveCostCounters{}) {
 		t.Fatalf("completed backfill reran: %+v", d)
+	}
+}
+
+// refuseAllFixtures puts every fixture row into a persistent refusal cooldown,
+// so no candidate can progress.
+func refuseAllFixtures(a *sessionArchive, n int) {
+	until := a.now().Add(time.Hour)
+	for i := 0; i < n; i++ {
+		a.detachRefused.Store(fmt.Sprintf("fixture%05d", i), until)
+	}
+}
+
+// Rule 9: more persistently non-progress Tier 1-4 rows than one pass's scan
+// budget still back off once the keyset cursor completes a full cycle without
+// a move; exhausting a per-pass budget alone is not progress.
+func TestArchiveEvictZeroProgressCycleBacksOff(t *testing.T) {
+	n := archiveHotTarget + archiveEvictScanBudget + 44
+	a, _ := archiveMigrationFixture(t, n)
+	archiveCatalogHotForTest(t, a)
+	refuseAllFixtures(a, n)
+	ctx := context.Background()
+	maxPasses := (n + archiveEvictScanBudget - 1) / archiveEvictScanBudget
+	for passes := 1; ; passes++ {
+		moved, err := a.evictPass(ctx)
+		shadowOK(t, err)
+		if moved != 0 {
+			t.Fatalf("pass %d moved %d", passes, moved)
+		}
+		if !a.evictMore(moved) {
+			break
+		}
+		if !a.evictHitCap.Load() || passes >= maxPasses {
+			t.Fatalf("pass %d: no backoff (hit_cap=%v, max %d passes)", passes, a.evictHitCap.Load(), maxPasses)
+		}
+	}
+	// A fresh cycle with a move is progress again.
+	a.detachRefused.Delete("fixture00000")
+	moved, err := a.evictPass(ctx)
+	shadowOK(t, err)
+	if moved != 1 || !a.evictMore(moved) {
+		t.Fatalf("healed pass moved=%d more=%v", moved, a.evictMore(moved))
+	}
+}
+
+// The worker turns a zero-progress cycle into the 1h backoff instead of
+// re-arming 30s forever, within one cycle's worth of 30s passes.
+func TestArchiveWorkerZeroProgressCycleReachesHourBackoff(t *testing.T) {
+	n := archiveHotTarget + archiveEvictScanBudget + 44
+	a, _ := archiveMigrationFixture(t, n)
+	refuseAllFixtures(a, n)
+	timers := &controlledTimers{}
+	a.after, a.upkeepAfter = timers.after, timers.after
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	go func() { defer close(finished); a.runWorker(ctx) }()
+	defer func() { cancel(); wstestutil.WaitSignal(t, "worker stopped", finished) }()
+	fired := 0
+	wstestutil.Wait(t, "1h zero-progress backoff", func() (bool, string) {
+		if timers.pending(time.Hour) > 0 && a.evictBackedOff.Load() {
+			return true, ""
+		}
+		if timers.fire(30 * time.Second) {
+			fired++
+		}
+		return false, fmt.Sprintf("fired=%d hot=%d", fired, a.hotCount())
+	})
+	if maxPasses := (n + archiveEvictScanBudget - 1) / archiveEvictScanBudget; fired > maxPasses {
+		t.Fatalf("30s passes before backoff=%d, want <= %d", fired, maxPasses)
+	}
+}
+
+// A catalog-hot Tier 1-4 row whose session left the hot index is dirtied by
+// the pass that meets it and demoted by upkeep, leaving the candidate index.
+func TestArchivePhantomHotRowLeavesCandidateIndex(t *testing.T) {
+	n := archiveHotTarget + 1
+	a, _ := archiveMigrationFixture(t, n)
+	ctx := context.Background()
+	archiveCatalogHotForTest(t, a)
+	refuseAllFixtures(a, n)
+	phantom := wsmeta.CatalogRow{ReplyID: "phantom", Location: wsmeta.ArchiveHot, Tier: 1, ArchiveActivity: 1, BucketDate: "20261210", DateSource: "activity"}
+	shadowOK(t, a.meta.CatalogPutHot(ctx, []wsmeta.CatalogRow{phantom}, nil, nil, nil))
+	_, err := a.evictPass(ctx)
+	shadowOK(t, err)
+	if _, ok := a.dirty.Load("phantom"); !ok {
+		t.Fatal("phantom candidate not dirtied")
+	}
+	_, _, err = a.upkeepStep(ctx)
+	shadowOK(t, err)
+	page, err := a.meta.CatalogEvictCandidates(ctx, nil, 4)
+	shadowOK(t, err)
+	for _, r := range page {
+		if r.ReplyID == "phantom" {
+			t.Fatal("phantom row still selectable")
+		}
+	}
+	rows, err := a.meta.CatalogGet(ctx, []string{"phantom"})
+	shadowOK(t, err)
+	if r := rows["phantom"]; r.Location != wsmeta.ArchiveHot || r.Tier != 0 {
+		t.Fatalf("phantom row %+v", r)
+	}
+}
+
+// A failed upkeep write keeps its batch dirty and its relational signatures
+// uncommitted, so the retry re-derives the row and re-spreads to the parent.
+func TestArchiveUpkeepFailureKeepsDirtyAndRelationalSpread(t *testing.T) {
+	a, _ := archiveMigrationFixture(t, 0)
+	a.rt = &childTierRuntime{facts: map[string]ArchiveRuntimeFacts{
+		"lead": {Known: true, Lead: true},
+		"kid":  {Known: true, Closed: true, Parent: "lead"},
+	}, busy: map[string]bool{}}
+	project := t.TempDir()
+	now := a.now()
+	for _, id := range []string{"lead", "kid"} {
+		reg := Registration{ReplyID: id, Project: project, Hosted: true, Agent: true, RegisteredAt: now.Add(-48 * time.Hour).Format(time.RFC3339)}
+		if id == "kid" {
+			reg.EndedAt = now.Add(-time.Hour).Format(time.RFC3339)
+		}
+		shadowOK(t, WriteRegistration(a.dir, reg))
+		a.idx.RefreshSession(id)
+	}
+	a.idx.Settle()
+	ctx := context.Background()
+	injected := errors.New("injected upkeep write failure")
+	a.putHot = func(context.Context, []wsmeta.CatalogRow, []wsmeta.HotDue, []string, *wsmeta.HotBackfill) error {
+		return injected
+	}
+	a.markDirty("kid")
+	if _, _, err := a.upkeepStep(ctx); !errors.Is(err, injected) {
+		t.Fatalf("upkeep err=%v", err)
+	}
+	if _, ok := a.dirty.Load("kid"); !ok {
+		t.Fatal("failed batch dropped from the dirty queue")
+	}
+	a.hotMu.Lock()
+	_, committed := a.relSig["kid"]
+	a.hotMu.Unlock()
+	if committed {
+		t.Fatal("relational signature committed before the catalog write")
+	}
+	// The retry alone must re-spread to the parent.
+	a.dirty.Delete("lead")
+	a.putHot = nil
+	_, _, err := a.upkeepStep(ctx)
+	shadowOK(t, err)
+	if _, ok := a.dirty.Load("lead"); !ok {
+		t.Fatal("retry lost the relational spread to the parent")
+	}
+	rows, err := a.meta.CatalogGet(ctx, []string{"kid"})
+	shadowOK(t, err)
+	if rows["kid"].Location != wsmeta.ArchiveHot {
+		t.Fatalf("kid row %+v", rows["kid"])
+	}
+	a.hotMu.Lock()
+	_, committed = a.relSig["kid"]
+	a.hotMu.Unlock()
+	if !committed {
+		t.Fatal("relational signature not committed after the write")
 	}
 }

@@ -368,6 +368,20 @@ func buildArchiveGroupsMode(facts map[string]archiveFacts, now time.Time, target
 			pin(id)
 		}
 	}
+	// Parking alone never proves cold eligibility: a parked (Tier 0) or
+	// otherwise non-ended descendant of a (3789)=a detachable child pins it like
+	// a live descendant. Parked children still move inside a dormant lead's
+	// closure, which is not a detachable subtree.
+	for id, ok := range detachable {
+		if !ok || protected[id] {
+			continue
+		}
+		for _, v := range archiveSubtree(id, owner[id], edges, facts)[1:] {
+			if tiers[v] == 0 || !archiveEnded(facts[v], now) {
+				pin(v)
+			}
+		}
+	}
 	ids := make([]string, 0, len(facts))
 	for id := range facts {
 		ids = append(ids, id)

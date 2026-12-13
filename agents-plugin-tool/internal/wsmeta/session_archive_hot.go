@@ -32,11 +32,12 @@ type HotBackfill struct {
 // otherwise win without ANALYZE stats and sort every hot row).
 const evictWhere = "location IN ('hot','pending-hot') AND tier BETWEEN 1 AND 4"
 
-// CatalogEvictCandidates returns at most limit hot rows with Tier 1-4 hints in
-// ladder order strictly after the cursor. RowJSON is never read: archival
+// CatalogEvictCandidates returns at most limit hot or pending-hot rows with
+// Tier 1-4 hints in ladder order strictly after the cursor. Only the key
+// columns (ReplyID, Tier, ArchiveActivity) are filled: the read is answered
+// from the covering partial index without table lookups, and archival
 // captures a fresh row body itself.
 func (s *Store) CatalogEvictCandidates(ctx context.Context, after *EvictCursor, limit int) ([]CatalogRow, error) {
-	cols := "reply_id, location, bucket_date, archive_activity, date_source, archive_seq, expiry_class, expiry_basis_at, tier, group_id, promoted_at, unread_mail, open_asks, open_acks, NULL, updated_at"
 	where := "WHERE " + evictWhere
 	var args []any
 	if after != nil {
@@ -49,8 +50,9 @@ func (s *Store) CatalogEvictCandidates(ctx context.Context, after *EvictCursor, 
 	args = append(args, archiveLimit(limit))
 	var out []CatalogRow
 	err := s.archiveRead(ctx, func(q querier) error {
-		return archiveEach(ctx, q, "SELECT "+cols+" FROM session_archive_catalog INDEXED BY session_archive_catalog_evict "+where+" ORDER BY tier, archive_activity, reply_id LIMIT ?", func(row scanner) error {
-			r, err := scanCatalog(row)
+		return archiveEach(ctx, q, evictCandidatesSQL(where), func(row scanner) error {
+			var r CatalogRow
+			err := row.Scan(&r.ReplyID, &r.Tier, &r.ArchiveActivity)
 			if err == nil {
 				out = append(out, r)
 			}
@@ -60,18 +62,32 @@ func (s *Store) CatalogEvictCandidates(ctx context.Context, after *EvictCursor, 
 	return out, err
 }
 
+func evictCandidatesSQL(where string) string {
+	return "SELECT reply_id, tier, archive_activity FROM session_archive_catalog INDEXED BY session_archive_catalog_evict " + where + " ORDER BY tier, archive_activity, reply_id LIMIT ?"
+}
+
 // CatalogPutHot upserts only the incrementally maintained hot columns. An
 // existing row is updated only while it is still hot/pending-hot with the same
 // promotion stamp, so a racing archival or promotion always wins. New rows are
-// inserted without a row body. Dues and the backfill cursor commit atomically
-// with the rows.
-func (s *Store) CatalogPutHot(ctx context.Context, rows []CatalogRow, dues []HotDue, bf *HotBackfill) error {
+// inserted without a row body. demote drops the Tier 1-4 hint of rows that are
+// still hot in the catalog but gone from the hot index, so phantom rows leave
+// the candidate index (archived and pending-hot rows are untouched). Dues and
+// the backfill cursor commit atomically with the rows. Intermediate backfill
+// cursors commit relaxed (a lost cursor only repeats one batch); completion is
+// durable.
+func (s *Store) CatalogPutHot(ctx context.Context, rows []CatalogRow, dues []HotDue, demote []string, bf *HotBackfill) error {
 	d := relaxed
-	if bf != nil {
+	if bf != nil && bf.Complete {
 		d = durable
 	}
 	now := s.opts.Now().UnixMilli()
 	return s.archiveWrite(ctx, d, func(tx *sql.Tx) error {
+		if err := eachIDChunk(demote, func(marks string, args []any) error {
+			_, err := tx.ExecContext(driverCtx(ctx), "UPDATE session_archive_catalog SET tier=0, updated_at=? WHERE location='hot' AND tier BETWEEN 1 AND 4 AND reply_id IN ("+marks+")", append([]any{now}, args...)...)
+			return err
+		}); err != nil {
+			return err
+		}
 		for _, r := range rows {
 			if err := validReplyID(r.ReplyID); err != nil {
 				return err

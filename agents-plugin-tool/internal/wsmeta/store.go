@@ -756,7 +756,9 @@ var schema = []string{
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_expiry ON session_archive_catalog(expiry_basis_at) WHERE expiry_class != ''`,
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_seq ON session_archive_catalog(archive_seq) WHERE archive_seq > 0`,
 	// (3792-r1) bounded eviction candidates in ladder order; additive schema-1 (T0).
-	`CREATE INDEX IF NOT EXISTS session_archive_catalog_evict ON session_archive_catalog(tier, archive_activity, reply_id) WHERE location IN ('hot','pending-hot') AND tier BETWEEN 1 AND 4`,
+	// Trailing location makes the candidate read covering (the partial-index
+	// predicate's IN term still references the column).
+	`CREATE INDEX IF NOT EXISTS session_archive_catalog_evict ON session_archive_catalog(tier, archive_activity, reply_id, location) WHERE location IN ('hot','pending-hot') AND tier BETWEEN 1 AND 4`,
 	// (3792-r2) time-driven tier changes (dormancy, cooldown expiry, heartbeat
 	// staleness) wake only their own hot rows; additive schema-1 (T0).
 	`CREATE TABLE IF NOT EXISTS session_archive_hot_due (

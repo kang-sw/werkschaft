@@ -107,13 +107,20 @@ type sessionArchive struct {
 	// upkeepAfter arms the hot-catalog upkeep and due timers separately from
 	// the eviction debounce (after), so either can be driven independently.
 	upkeepAfter func(time.Duration) <-chan time.Time
+	// putHot overrides the hot catalog upkeep write (tests inject failures).
+	putHot      func(context.Context, []wsmeta.CatalogRow, []wsmeta.HotDue, []string, *wsmeta.HotBackfill) error
 	hotMu       sync.Mutex
 	relSig      map[string]string // hot ID -> relational signature; bounded by the hot set
 	backfillIDs []string          // one-shot backfill snapshot, released on completion
 	backfilled  atomic.Bool
+	backfillAt  *wsmeta.HotBackfill // RAM copy of the persisted backfill cursor after the first read
 	// evictBackedOff marks the 1h zero-progress backoff that new eligibility ends.
 	evictBackedOff atomic.Bool
 	evictCursor    *wsmeta.EvictCursor // RAM keyset position; touched only by the single-flight pass
+	evictCycle     evictCycleState     // touched only by the single-flight pass
+	// evictIdle reports that the last pass completed a full keyset cycle
+	// without moving anything (Rule 9: back off instead of rescanning).
+	evictIdle atomic.Bool
 	// Cost counters for (3792)=a contracts and measurements.
 	factsCollected, catalogWrites, dueWrites, candidateRows atomic.Int64
 }

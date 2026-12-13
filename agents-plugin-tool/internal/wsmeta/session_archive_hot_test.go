@@ -45,13 +45,14 @@ func TestCatalogEvictCandidatesLadderKeysetAndIndexPlan(t *testing.T) {
 		t.Fatalf("ladder order=%v want %v", got, want)
 	}
 	for _, withCursor := range []bool{false, true} {
-		query := "EXPLAIN QUERY PLAN SELECT reply_id FROM session_archive_catalog INDEXED BY session_archive_catalog_evict WHERE " + evictWhere
+		// The exact production statement, so the covering assertion holds for it.
+		where := "WHERE " + evictWhere
 		var args []any
 		if withCursor {
-			query += " AND (tier, archive_activity, reply_id) > (?, ?, ?)"
+			where += " AND (tier, archive_activity, reply_id) > (?, ?, ?)"
 			args = []any{1, 7, "t1a"}
 		}
-		query += " ORDER BY tier, archive_activity, reply_id LIMIT ?"
+		query := "EXPLAIN QUERY PLAN " + evictCandidatesSQL(where)
 		args = append(args, 64)
 		var details []string
 		archiveOK(t, s.read(ctx, func(q querier) error {
@@ -66,7 +67,7 @@ func TestCatalogEvictCandidatesLadderKeysetAndIndexPlan(t *testing.T) {
 			}, args...)
 		}))
 		plan := strings.Join(details, "; ")
-		if !strings.Contains(plan, "session_archive_catalog_evict") || strings.Contains(plan, "TEMP B-TREE") {
+		if !strings.Contains(plan, "USING COVERING INDEX session_archive_catalog_evict") || strings.Contains(plan, "TEMP B-TREE") {
 			t.Fatalf("cursor=%v plan=%s", withCursor, plan)
 		}
 		if withCursor && !strings.Contains(plan, "SEARCH") {
@@ -89,7 +90,7 @@ func TestCatalogPutHotMaintainsOnlyHotColumnsAndRacesLose(t *testing.T) {
 	coldUpd := CatalogRow{ReplyID: "cold", Tier: 2, ArchiveActivity: 1}
 	staleProm := CatalogRow{ReplyID: "prom", Tier: 1, PromotedAt: 0}
 	fresh := CatalogRow{ReplyID: "new", Tier: 2, ArchiveActivity: 3}
-	archiveOK(t, s.CatalogPutHot(ctx, []CatalogRow{upd, coldUpd, staleProm, fresh}, []HotDue{{ReplyID: "hot", DueAt: 50}, {ReplyID: "new", DueAt: 70}}, nil))
+	archiveOK(t, s.CatalogPutHot(ctx, []CatalogRow{upd, coldUpd, staleProm, fresh}, []HotDue{{ReplyID: "hot", DueAt: 50}, {ReplyID: "new", DueAt: 70}}, nil, nil))
 	got, err := s.CatalogGet(ctx, []string{"hot", "cold", "prom", "new"})
 	archiveOK(t, err)
 	h := got["hot"]
@@ -110,7 +111,7 @@ func TestCatalogPutHotMaintainsOnlyHotColumnsAndRacesLose(t *testing.T) {
 	if !reflect.DeepEqual(due, []string{"hot"}) {
 		t.Fatalf("due=%v", due)
 	}
-	archiveOK(t, s.CatalogPutHot(ctx, nil, []HotDue{{ReplyID: "hot"}}, nil))
+	archiveOK(t, s.CatalogPutHot(ctx, nil, []HotDue{{ReplyID: "hot"}}, nil, nil))
 	dues, err := s.HotDueGet(ctx, []string{"hot", "new"})
 	archiveOK(t, err)
 	if !reflect.DeepEqual(dues, map[string]int64{"new": 70}) {
@@ -123,12 +124,42 @@ func TestCatalogPutHotMaintainsOnlyHotColumnsAndRacesLose(t *testing.T) {
 	if n := archiveCount(t, s, "session_archive_hot_due"); n != 0 {
 		t.Fatalf("dues after commit=%d", n)
 	}
-	archiveOK(t, s.CatalogPutHot(ctx, nil, []HotDue{{ReplyID: "hot", DueAt: 1}}, nil))
+	archiveOK(t, s.CatalogPutHot(ctx, nil, []HotDue{{ReplyID: "hot", DueAt: 1}}, nil, nil))
 	archiveOK(t, s.CatalogDelete(ctx, []string{"hot"}))
 	if n := archiveCount(t, s, "session_archive_hot_due"); n != 0 {
 		t.Fatalf("dues after delete=%d", n)
 	}
-	if err := s.CatalogPutHot(ctx, []CatalogRow{{ReplyID: "../x"}}, nil, nil); err == nil {
+	if err := s.CatalogPutHot(ctx, []CatalogRow{{ReplyID: "../x"}}, nil, nil, nil); err == nil {
+		t.Fatal("invalid id accepted")
+	}
+}
+
+// Phantom hot rows (gone from the hot index) leave the candidate index;
+// archived and pending-hot rows keep their tier.
+func TestCatalogPutHotDemoteDropsOnlyHotHints(t *testing.T) {
+	s, _ := importedStore(t)
+	ctx := context.Background()
+	pending := hotRow("pend", 2, 3)
+	pending.Location = ArchivePendingHot
+	cold := archiveRow("cold")
+	cold.Tier = 1
+	archiveOK(t, s.CatalogPutBatch(ctx, []CatalogRow{hotRow("gone", 1, 1), hotRow("keep", 2, 2), hotRow("t5", 5, 1), pending, cold}, nil))
+	archiveOK(t, s.CatalogPutHot(ctx, nil, nil, []string{"gone", "t5", "pend", "cold"}, nil))
+	page, err := s.CatalogEvictCandidates(ctx, nil, 10)
+	archiveOK(t, err)
+	var got []string
+	for _, r := range page {
+		got = append(got, r.ReplyID)
+	}
+	if !reflect.DeepEqual(got, []string{"keep", "pend"}) {
+		t.Fatalf("candidates after demote=%v", got)
+	}
+	rows, err := s.CatalogGet(ctx, []string{"gone", "t5", "cold"})
+	archiveOK(t, err)
+	if rows["gone"].Tier != 0 || rows["gone"].Location != ArchiveHot || rows["t5"].Tier != 5 || rows["cold"].Tier != 1 {
+		t.Fatalf("rows after demote=%+v", rows)
+	}
+	if err := s.CatalogPutHot(ctx, nil, nil, []string{"../x"}, nil); err == nil {
 		t.Fatal("invalid id accepted")
 	}
 }
@@ -141,7 +172,7 @@ func TestHotBackfillStateSurvivesReimportAndReopen(t *testing.T) {
 	if b != (HotBackfill{}) {
 		t.Fatalf("initial=%+v", b)
 	}
-	archiveOK(t, s.CatalogPutHot(ctx, []CatalogRow{hotRow("a", 2, 1)}, []HotDue{{ReplyID: "a", DueAt: 9}}, &HotBackfill{Version: 1, Cursor: "a"}))
+	archiveOK(t, s.CatalogPutHot(ctx, []CatalogRow{hotRow("a", 2, 1)}, []HotDue{{ReplyID: "a", DueAt: 9}}, nil, &HotBackfill{Version: 1, Cursor: "a"}))
 	for _, table := range keyedTables {
 		for _, own := range []string{"session_archive_hot_due", "session_archive_hot_backfill"} {
 			if table == own {
@@ -164,7 +195,7 @@ func TestHotBackfillStateSurvivesReimportAndReopen(t *testing.T) {
 	if b != (HotBackfill{Version: 1, Cursor: "a"}) || archiveCount(t, s, "session_archive_hot_due") != 1 {
 		t.Fatalf("after reopen=%+v", b)
 	}
-	archiveOK(t, s.CatalogPutHot(ctx, nil, nil, &HotBackfill{Version: 1, Complete: true}))
+	archiveOK(t, s.CatalogPutHot(ctx, nil, nil, nil, &HotBackfill{Version: 1, Complete: true}))
 	b, err = s.HotBackfillState(ctx)
 	archiveOK(t, err)
 	if !b.Complete || b.Cursor != "" {
