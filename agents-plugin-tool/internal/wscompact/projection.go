@@ -113,9 +113,10 @@ func stampKey(stamp string) string {
 }
 
 // ProjectRestore prefers bounded mail wakes in the retained chronological dialog.
-// Without a dialog it preserves the existing restart projection.
-func (p *MailProjection) ProjectRestore(payload string) string {
-	return p.project(payload, strings.Contains(payload, "<dialog>"))
+// Only compaction restores enable omission; restart checkpoints may also carry
+// a dialog and must retain the existing recent-mail projection.
+func (p *MailProjection) ProjectRestore(payload, cause string) string {
+	return p.project(payload, cause == "compaction" && strings.Contains(payload, "<dialog>"))
 }
 
 func (p *MailProjection) Project(payload string) string {

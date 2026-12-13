@@ -32,7 +32,7 @@ func (c *conv) renderPendingNote(note string) (rendered string) {
 		cause, tail = RestoreRestart, strings.TrimPrefix(note, restartRestoreMarker)
 	default:
 		if strings.HasPrefix(note, "<ws-restore cause=\"compaction\"") {
-			return new(wscompact.MailProjection).ProjectRestore(note)
+			return new(wscompact.MailProjection).ProjectRestore(note, string(RestoreCompaction))
 		}
 		return note
 	}
@@ -73,7 +73,7 @@ func (c *conv) renderPendingNote(note string) (rendered string) {
 	if strings.TrimSpace(tail) != "" {
 		bundle = strings.TrimSpace(bundle) + "\n\n" + strings.TrimSpace(tail)
 	}
-	return new(wscompact.MailProjection).ProjectRestore(bundle)
+	return new(wscompact.MailProjection).ProjectRestore(bundle, string(cause))
 }
 
 const heldMailRestoreByteBudget = 4 * 1024

@@ -763,3 +763,29 @@ func TestRecoveryQueuedCompactionLargeUnread(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryRestartKeepsRecentMailWithNativeDialog(t *testing.T) {
+	h := newLeadHarness(t)
+	const body = "native restart report"
+	const stamp = "2026-12-01T00:00:00Z"
+	h.opts.RestoreBundle = func(_, _, _ string, cause RestoreCause, _ []AgentChild) (string, error) {
+		return fmt.Sprintf("<ws-restore cause=%q>\n<recent-mail>\n- id=history-1 from=id:peer at=%s body-sha=%s\n  %s\n</recent-mail>\n</ws-restore>\n", cause, stamp, wscompact.MailBodyIdentity(body), body), nil
+	}
+	h.start()
+	id, _ := h.runLead("one")
+	c := h.runner.conv(id)
+	dialog := wscompact.BuildDialog("", []wscompact.DialogItem{
+		{Kind: wscompact.DialogWake, Cause: "mail", Text: "mail from id:peer (" + stamp + "):\n" + body},
+	}, wscompact.DialogBytes)
+	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{Lead: true, Dialog: dialog})
+	c.doT(t, func(failf func(string, ...any)) {
+		restart := c.renderPendingNote(restartRestoreMarker + checkpoint)
+		if !strings.Contains(restart, "<recent-mail>") || strings.Count(restart, body) != 1 {
+			failf("restart lost recent-mail safety net: %s", restart)
+		}
+		compacted := c.renderPendingNote(compactionRestoreMarker + checkpoint)
+		if strings.Contains(compacted, "<recent-mail>") || strings.Count(compacted, body) != 1 {
+			failf("compaction did not inline mail: %s", compacted)
+		}
+	})
+}

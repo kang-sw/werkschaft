@@ -21,7 +21,7 @@ func TestRestoreInlineDialogMail(t *testing.T) {
 		}
 		recent := restoreRecent("full-history-id", "id:peer", preview, restoreMailAt, body)
 		p := new(MailProjection)
-		got := p.ProjectRestore(recent + dialog)
+		got := p.ProjectRestore(recent+dialog, "compaction")
 		if strings.Contains(got, "<recent-mail>") || strings.Count(got, "first report") != 1 ||
 			strings.Index(got, "first report") > strings.Index(got, "between reports") ||
 			strings.Index(got, "between reports") > strings.Index(got, "second report") {
@@ -32,7 +32,7 @@ func TestRestoreInlineDialogMail(t *testing.T) {
 		_, outsideEntries, _ := strings.Cut(outside, "<recent-mail>\n")
 		outsideEntries, _, _ = strings.Cut(outsideEntries, "</recent-mail>")
 		mixed := strings.Replace(recent, "</recent-mail>", outsideEntries+"</recent-mail>", 1)
-		mixed = p.ProjectRestore(mixed + dialog)
+		mixed = p.ProjectRestore(mixed+dialog, "compaction")
 		if strings.Count(mixed, "first report") != 1 || !strings.Contains(mixed, "- id=outside-id ") ||
 			strings.Contains(mixed, "- id=full-history-id ") {
 			t.Fatal("mixed inside/outside mail projection failed", mixed)
@@ -40,7 +40,7 @@ func TestRestoreInlineDialogMail(t *testing.T) {
 		if large && !strings.Contains(got, "mailbox.read") {
 			t.Fatal("missing full body hint")
 		}
-		if p.ProjectRestore(got) != got {
+		if p.ProjectRestore(got, "compaction") != got {
 			t.Fatal("not idempotent")
 		}
 		// A later retained reference must follow the promoted dialog body.
@@ -48,7 +48,7 @@ func TestRestoreInlineDialogMail(t *testing.T) {
 		id, _, _ := strings.Cut(label, " ")
 		later := "<wake cause=\"mail\">\n" + restoreEnvelope("id:peer",
 			"[mail-ref "+id+" at recent-mail]", restoreMailAt) + "\n</wake>\n"
-		repeated := p.ProjectRestore(strings.Replace(got, "</dialog>", later+"</dialog>", 1))
+		repeated := p.ProjectRestore(strings.Replace(got, "</dialog>", later+"</dialog>", 1), "compaction")
 		if strings.Contains(repeated, "at recent-mail]") || strings.Count(repeated, "first report") != 1 {
 			t.Fatal("later reference did not follow dialog canonical body", repeated)
 		}
@@ -68,9 +68,19 @@ func TestRestoreInlineDialogWindowAndRestart(t *testing.T) {
 	recent := restoreRecent("full-history-id", "id:peer", body, restoreMailAt, body)
 	p := new(MailProjection)
 	restart := "<ws-restore cause=\"restart\">\n" + recent + "</ws-restore>\n"
-	if p.ProjectRestore(restart) != p.Project(restart) {
+	if p.ProjectRestore(restart, "restart") != p.Project(restart) {
 		t.Fatal("restart changed")
 	}
+	nativeDialog := BuildDialog("", restorePair(body), DialogBytes)
+	withDialog := restart + nativeDialog
+	if !strings.Contains(nativeDialog, body) {
+		t.Fatal("missing body-bearing wake")
+	}
+	nativeRestart := p.ProjectRestore(withDialog, "restart")
+	if nativeRestart != p.Project(withDialog) || !strings.Contains(nativeRestart, "<recent-mail>") {
+		t.Fatal("restart with native-session dialog changed", nativeRestart)
+	}
+	assertMailReferences(t, nativeRestart)
 	items := restorePair(body)
 	for i := 0; i < 40; i++ {
 		items = append(items, DialogItem{Kind: DialogUser, Text: strings.Repeat("later activity ", 200)})
@@ -79,7 +89,7 @@ func TestRestoreInlineDialogWindowAndRestart(t *testing.T) {
 	if strings.Contains(dialog, "outside window report") {
 		t.Fatal("fixture did not evict wake")
 	}
-	got := p.ProjectRestore(recent + dialog)
+	got := p.ProjectRestore(recent+dialog, "compaction")
 	if !strings.Contains(got, "<recent-mail>") || strings.Count(got, body) != 1 {
 		t.Fatal("outside mail lost", got)
 	}
@@ -99,12 +109,12 @@ func TestRestoreInlineDialogProjectedReferenceFallback(t *testing.T) {
 	}
 	recent := restoreRecent("full-history-id", "id:peer", body, restoreMailAt, body)
 	p := new(MailProjection)
-	got := p.ProjectRestore(recent + dialog)
+	got := p.ProjectRestore(recent+dialog, "compaction")
 	if !strings.Contains(got, "<recent-mail>") || strings.Count(got, body) != 1 {
 		t.Fatal("reference fallback lost or duplicated body", got)
 	}
 	assertMailReferences(t, got)
-	if p.ProjectRestore(got) != got {
+	if p.ProjectRestore(got, "compaction") != got {
 		t.Fatal("fallback not idempotent")
 	}
 	final := p.Project(got + "\n" + restoreEnvelope("id:peer", body, restoreMailAt))
