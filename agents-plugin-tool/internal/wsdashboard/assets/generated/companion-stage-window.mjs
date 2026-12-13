@@ -1953,6 +1953,47 @@ function evaluateRuntimeBlend(date, elapsedSec, override = null, userSeed) {
   };
 }
 
+// src/lib/activity-lease.ts
+function activityLeaseFor(win) {
+  let raw;
+  try {
+    raw = win?.wsActivityLease;
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw.register !== "function" || typeof raw.snapshot !== "function") return null;
+  const g = raw;
+  return {
+    version: g.version,
+    register: (spec) => g.register(spec),
+    releaseOwner: (owner, reason) => g.releaseOwner(owner, reason),
+    setDocumentActive: (active, reason) => g.setDocumentActive(active, reason),
+    isDocumentActive: () => g.isDocumentActive(),
+    syncVisibility: (reason) => g.syncVisibility(reason),
+    resetSession: (reason) => g.resetSession(reason),
+    snapshot: () => g.snapshot(),
+    diagnostics: () => g.diagnostics()
+  };
+}
+
+// src/lib/layout-scheduler.ts
+function layoutSchedulerFor(win) {
+  let raw;
+  try {
+    raw = win?.wsLayoutScheduler;
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw.readPhase !== "function" || typeof raw.writePhase !== "function") return null;
+  const g = raw;
+  return {
+    readPhase: (fn, job) => g.readPhase(fn, job),
+    writePhase: (fn, job) => g.writePhase(fn, job),
+    cancelOwner: (owner) => g.cancelOwner(owner),
+    phase: () => g.phase()
+  };
+}
+
 // src/scenery/sky-gl.ts
 var makeProgram = compileProgram;
 function makeTarget(gl, w, h, wrapS, wrapT, halfFloat = false) {
@@ -11643,6 +11684,10 @@ function dueSlot(slot, now, interval) {
 // src/companion-stage-window.ts
 function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onVisibility }, initial) {
   const doc = bay.ownerDocument;
+  const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
+  const leaseRegistry = activityLeaseFor(win);
+  const layoutScheduler = layoutSchedulerFor(win);
+  const LEASE_OWNER = "companion-stage-window";
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const wide = matchMedia("(min-width: 1600px)");
   const lifetime = new AbortController();
@@ -11652,6 +11697,14 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
   let weatherDirty = true, appliedSeed;
   let captureTime = null;
   let frames = 0;
+  let wakeLease = null;
+  let stageLease = null;
+  let syncingInternal = false;
+  let wakeReadTicket = null;
+  let wakeWriteTicket = null;
+  let listScrollOff = null;
+  let listResizeOff = null;
+  let listIntersectOff = null;
   const activeFPS = () => {
     if (!pack) return renderer?.needsActiveCadence?.() ? 30 : isIdle() ? 6 : 30;
     const c = pack.cadence();
@@ -11706,7 +11759,13 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
   };
   const frameCostHook = canvasFrameCost(canvas);
   const pack = initial === null ? createPackHost(state, fallback, (event) => {
-    if (event.type === "quarantine") stop();
+    if (event.type === "quarantine") {
+      stop();
+      cancelWakeJobs();
+      visible = false;
+      reportVisibility(false);
+      syncLeases();
+    }
     if (event.type === "committed") {
       weatherDirty = true;
       updateEnvironment();
@@ -11726,6 +11785,28 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
   function clipHost(current) {
     return fixed ? bay.parentElement ?? current : current;
   }
+  function accountFrames() {
+    stageLease?.setResources({
+      raf: (frame ? 1 : 0) + (scrollFrame ? 1 : 0),
+      timers: timer ? 1 : 0
+    });
+  }
+  function cancelWakeJobs() {
+    wakeReadTicket?.cancel();
+    wakeReadTicket = null;
+    wakeWriteTicket?.cancel();
+    wakeWriteTicket = null;
+  }
+  function syncLeases() {
+    if (!wakeLease && !stageLease) return;
+    syncingInternal = true;
+    try {
+      wakeLease?.sync("internal");
+      stageLease?.sync("internal");
+    } finally {
+      syncingInternal = false;
+    }
+  }
   function stop() {
     if (frame) cancelAnimationFrame(frame);
     if (timer) clearTimeout(timer);
@@ -11734,49 +11815,57 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     scrollWake = false;
     frame = timer = 0;
     lastDraw = slot = -Infinity;
+    accountFrames();
+  }
+  function measureGeometry() {
+    let nextVisible = false;
+    let changed = false;
+    if (!lifetime.signal.aborted && list && !doc.hidden && (wide.matches || doc.documentElement.classList.contains("rail-open"))) {
+      const pane = bay.getBoundingClientRect(), viewport = clipHost(list).getBoundingClientRect();
+      if (pane.width && pane.height && viewport.height) {
+        let dpr = Math.min(devicePixelRatio || 1, 1.25);
+        dpr *= Math.min(1, Math.sqrt(21e5 / (pane.width * pane.height * dpr * dpr)));
+        const w = Math.max(1, Math.round(pane.width * dpr)), h = Math.max(1, Math.round(pane.height * dpr));
+        const bottom = Math.min(pane.bottom, fixed ? viewport.bottom : viewport.top + list.clientHeight);
+        const top = Math.max(pane.top, viewport.top);
+        if (bottom > top) {
+          const y = Math.max(0, Math.ceil((pane.bottom - bottom) * dpr));
+          const rows = Math.min(h, Math.floor((pane.bottom - top) * dpr + 1e-3)) - y;
+          nextVisible = rows > 0;
+          if (nextVisible) {
+            const scrollHeight = list.scrollHeight, clientHeight = list.clientHeight;
+            const { offset: distance, elevation } = scrollElevation(scrollHeight, clientHeight, list.scrollTop, pane.height, fixed, scroll);
+            changed = w !== state.w || h !== state.h || y !== state.y || rows !== state.rows || Math.abs(distance - lastD) > 0.05 || Math.abs(elevation - lastElev) > 1e-4;
+            state.w = w;
+            state.h = h;
+            state.dpr = dpr;
+            state.y = y;
+            state.rows = rows;
+            state.win[0] = pane.width;
+            const scale = frameHeight(pane.width, pane.height, fixed);
+            state.win[1] = scale;
+            state.win[2] = distance;
+            state.win[3] = elevation;
+            state.projection = projection2(w / dpr, h / dpr, pane.width, scale, pack ? 0 : distance);
+            if (pack) {
+              const camera = pack.frame.camera;
+              camera.distancePx = scroll.distance;
+              camera.maxScrollPx = Math.max(0, scrollHeight - clientHeight);
+              camera.frameHeightPx = state.win[1];
+              camera.offsetPx = scroll.offset;
+              camera.reducedMotion = motion.matches;
+            }
+          }
+        }
+      }
+    }
+    visible = nextVisible;
+    return changed;
   }
   function measure() {
-    visible = false;
-    try {
-      if (!list || doc.hidden || !wide.matches && !doc.documentElement.classList.contains("rail-open")) return false;
-      const pane = bay.getBoundingClientRect(), viewport = clipHost(list).getBoundingClientRect();
-      if (!pane.width || !pane.height || !viewport.height) return false;
-      let dpr = Math.min(devicePixelRatio || 1, 1.25);
-      dpr *= Math.min(1, Math.sqrt(21e5 / (pane.width * pane.height * dpr * dpr)));
-      const w = Math.max(1, Math.round(pane.width * dpr)), h = Math.max(1, Math.round(pane.height * dpr));
-      const bottom = Math.min(pane.bottom, fixed ? viewport.bottom : viewport.top + list.clientHeight);
-      const top = Math.max(pane.top, viewport.top);
-      if (bottom <= top) return false;
-      const y = Math.max(0, Math.ceil((pane.bottom - bottom) * dpr));
-      const rows = Math.min(h, Math.floor((pane.bottom - top) * dpr + 1e-3)) - y;
-      visible = rows > 0;
-      if (!visible) return false;
-      const scrollHeight = list.scrollHeight, clientHeight = list.clientHeight;
-      const { offset: distance, elevation } = scrollElevation(scrollHeight, clientHeight, list.scrollTop, pane.height, fixed, scroll);
-      const changed = w !== state.w || h !== state.h || y !== state.y || rows !== state.rows || Math.abs(distance - lastD) > 0.05 || Math.abs(elevation - lastElev) > 1e-4;
-      state.w = w;
-      state.h = h;
-      state.dpr = dpr;
-      state.y = y;
-      state.rows = rows;
-      state.win[0] = pane.width;
-      const scale = frameHeight(pane.width, pane.height, fixed);
-      state.win[1] = scale;
-      state.win[2] = distance;
-      state.win[3] = elevation;
-      state.projection = projection2(w / dpr, h / dpr, pane.width, scale, pack ? 0 : distance);
-      if (pack) {
-        const camera = pack.frame.camera;
-        camera.distancePx = scroll.distance;
-        camera.maxScrollPx = Math.max(0, scrollHeight - clientHeight);
-        camera.frameHeightPx = state.win[1];
-        camera.offsetPx = scroll.offset;
-        camera.reducedMotion = motion.matches;
-      }
-      return changed;
-    } finally {
-      reportVisibility(visible);
-    }
+    const changed = measureGeometry();
+    reportVisibility(visible);
+    return changed;
   }
   function updateEnvironment() {
     const interval = motion.matches ? 6e4 : 1e3;
@@ -11839,6 +11928,7 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
   }
   function tick(now) {
     frame = 0;
+    accountFrames();
     const due = dueSlot(slot, now, 1e3 / activeFPS());
     if (due !== null) {
       slot = due;
@@ -11851,6 +11941,7 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     if (motion.matches && !pack?.stats()?.pending) {
       timer = window.setTimeout(() => {
         timer = 0;
+        accountFrames();
         render(performance.now());
         schedule();
       }, 6e4 - Date.now() % 6e4);
@@ -11859,31 +11950,80 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
       if (remaining <= 0) frame = requestAnimationFrame(tick);
       else timer = window.setTimeout(() => {
         timer = 0;
+        accountFrames();
         frame = requestAnimationFrame(tick);
+        accountFrames();
       }, remaining);
     }
+    accountFrames();
   }
   function refresh(force = false) {
     if (lifetime.signal.aborted) return;
     const changed = measure();
     if (!visible) {
       stop();
+      syncLeases();
       return;
     }
+    syncLeases();
     if (changed || force || lastDraw === -Infinity) {
       render(performance.now());
       slot = lastDraw;
-      if (unavailable || lost) stop();
+      if (unavailable || lost || pack?.quarantined()) {
+        stop();
+        visible = false;
+        reportVisibility(false);
+        syncLeases();
+        return;
+      }
     }
     schedule();
+  }
+  function scheduleWakeMeasure() {
+    if (lifetime.signal.aborted) return;
+    if (!layoutScheduler) {
+      refresh(true);
+      return;
+    }
+    wakeReadTicket?.cancel();
+    wakeReadTicket = layoutScheduler.readPhase(() => {
+      wakeReadTicket = null;
+      if (lifetime.signal.aborted || doc.hidden || !list || lost || unavailable || pack?.quarantined()) return;
+      const changed = measureGeometry();
+      wakeWriteTicket?.cancel();
+      wakeWriteTicket = layoutScheduler.writePhase(() => {
+        wakeWriteTicket = null;
+        if (lifetime.signal.aborted) return;
+        reportVisibility(visible);
+        syncLeases();
+        if (!visible) {
+          stop();
+          return;
+        }
+        if (changed || lastDraw === -Infinity) {
+          render(performance.now());
+          slot = lastDraw;
+          if (unavailable || lost || pack?.quarantined()) {
+            stop();
+            visible = false;
+            reportVisibility(false);
+            syncLeases();
+            return;
+          }
+        }
+        schedule();
+      }, { owner: LEASE_OWNER, key: "wake-apply" });
+    }, { owner: LEASE_OWNER, key: "wake-measure" });
   }
   const MIN_SCROLL_DRAW_MS = 14;
   let scrollFrame = 0, scrollWake = false;
   function scrollTick(now) {
     scrollFrame = 0;
+    accountFrames();
     if (lifetime.signal.aborted) return;
     if (Number.isFinite(lastDraw) && now - lastDraw < MIN_SCROLL_DRAW_MS) {
       scrollFrame = requestAnimationFrame(scrollTick);
+      accountFrames();
       return;
     }
     const wake = scrollWake;
@@ -11892,15 +12032,18 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     refresh(wake);
   }
   function onScroll() {
+    if (lifetime.signal.aborted || doc.hidden || lost || unavailable || pack?.quarantined()) return;
     if (list && list.scrollTop !== lastScrollTop) {
       lastScrollTop = list.scrollTop;
       if (isIdle()) scrollWake = true;
       activity();
     }
-    if (!scrollFrame) scrollFrame = requestAnimationFrame(scrollTick);
+    if (!scrollFrame) {
+      scrollFrame = requestAnimationFrame(scrollTick);
+      accountFrames();
+    }
   }
   const size = new ResizeObserver(() => refresh());
-  size.observe(bay);
   let drawerOpen = doc.documentElement.classList.contains("rail-open");
   const railClass = new MutationObserver(() => {
     const open = doc.documentElement.classList.contains("rail-open");
@@ -11908,20 +12051,66 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     drawerOpen = open;
     refresh();
   });
-  railClass.observe(doc.documentElement, { attributes: true, attributeFilter: ["class"] });
-  doc.addEventListener("visibilitychange", () => refresh(true), options);
-  wide.addEventListener("change", () => refresh(), options);
-  motion.addEventListener("change", () => {
-    stop();
-    refresh(true);
-  }, options);
+  if (leaseRegistry) {
+    wakeLease = leaseRegistry.register({
+      owner: LEASE_OWNER,
+      surface: "wake",
+      releaseCondition: "hidden, unbound, lost, unavailable, quarantined, or disposed",
+      deferSync: true,
+      cancelScheduler: true,
+      isActive: () => !lifetime.signal.aborted && !!list && !lost && !unavailable && !pack?.quarantined(),
+      onSuspend() {
+        cancelWakeJobs();
+        stop();
+      },
+      onActive() {
+        if (syncingInternal) return;
+        stop();
+        scheduleWakeMeasure();
+      }
+    });
+    stageLease = leaseRegistry.register({
+      owner: LEASE_OWNER,
+      surface: "stage",
+      releaseCondition: "hidden, inactive, lost, unavailable, quarantined, or disposed",
+      deferSync: true,
+      cancelScheduler: true,
+      isActive: () => !lifetime.signal.aborted && visible && !lost && !unavailable && !pack?.quarantined(),
+      onSuspend() {
+        cancelWakeJobs();
+        visible = false;
+        reportVisibility(false);
+        stop();
+      }
+    });
+    wakeLease.observe(size, bay);
+    wakeLease.observe(railClass, doc.documentElement, { attributes: true, attributeFilter: ["class"] });
+    wakeLease.addListener(wide, "change", () => refresh());
+    stageLease.addListener(motion, "change", () => {
+      stop();
+      refresh(true);
+    });
+  } else {
+    size.observe(bay);
+    railClass.observe(doc.documentElement, { attributes: true, attributeFilter: ["class"] });
+    doc.addEventListener("visibilitychange", () => refresh(true), options);
+    wide.addEventListener("change", () => refresh(), options);
+    motion.addEventListener("change", () => {
+      stop();
+      refresh(true);
+    }, options);
+  }
   canvas.addEventListener("webglcontextlost", (event) => {
     event.preventDefault();
     lost = true;
+    visible = false;
+    reportVisibility(false);
     pack?.onContextLost();
     renderer?.dispose();
     renderer = null;
     stop();
+    cancelWakeJobs();
+    syncLeases();
     fallback(true);
   }, options);
   canvas.addEventListener("webglcontextrestored", () => {
@@ -11929,26 +12118,44 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     unavailable = false;
     pack?.onContextRestored();
     if (pack && !pack.quarantined() && pack.stats()?.rev) fallback(false);
-    refresh(true);
+    stop();
+    syncLeases();
+    scheduleWakeMeasure();
   }, options);
   function bind(next) {
     if (next === list) return;
     stop();
+    cancelWakeJobs();
+    listScrollOff?.();
+    listScrollOff = null;
+    listResizeOff?.();
+    listResizeOff = null;
+    listIntersectOff?.();
+    listIntersectOff = null;
     intersection?.disconnect();
+    intersection = null;
     listListeners?.abort();
-    if (list) size.unobserve(list);
+    listListeners = null;
+    if (list && !wakeLease) size.unobserve(list);
     list = next;
     if (list) {
       const current = list;
       listListeners = new AbortController();
       lastScrollTop = current.scrollTop;
-      current.addEventListener("scroll", onScroll, { passive: true, signal: listListeners.signal });
-      size.observe(current);
+      if (wakeLease) {
+        listScrollOff = wakeLease.addListener(current, "scroll", onScroll, { passive: true });
+        listResizeOff = wakeLease.observe(size, current);
+      } else {
+        current.addEventListener("scroll", onScroll, { passive: true, signal: listListeners.signal });
+        size.observe(current);
+      }
       intersection = new IntersectionObserver(() => {
         if (list === current) refresh();
       }, { root: clipHost(current) });
-      intersection.observe(bay);
+      if (wakeLease) listIntersectOff = wakeLease.observe(intersection, bay);
+      else intersection.observe(bay);
     }
+    syncLeases();
     refresh(true);
   }
   function setOptions(options2) {
@@ -11983,6 +12190,7 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     clearQuarantine() {
       if (!pack || lifetime.signal.aborted) return;
       pack.clearQuarantine();
+      syncLeases();
       refresh(true);
     },
     wake() {
@@ -12010,7 +12218,11 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
       visible = false;
       reportVisibility(false);
       stop();
+      cancelWakeJobs();
       lifetime.abort();
+      wakeLease?.dispose("dispose");
+      stageLease?.dispose("dispose");
+      layoutScheduler?.cancelOwner(LEASE_OWNER);
       listListeners?.abort();
       intersection?.disconnect();
       size.disconnect();
