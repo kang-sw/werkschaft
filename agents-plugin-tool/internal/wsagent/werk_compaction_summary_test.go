@@ -113,14 +113,15 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 				expected = 2
 			}
 			// An already-expired whole-ladder deadline stops before pool invocation.
-			if mode == "self" || mode == "unwired" || mode == "slow" {
+			// Deprecated compaction.summary_mode=self now routes through the pooled path.
+			if mode == "unwired" || mode == "slow" {
 				expected = 0
 			}
 			if calls.Load() != expected {
 				t.Fatalf("pool calls=%d want %d", calls.Load(), expected)
 			}
 			wantRequests := 2
-			if mode == "pooled" || mode == "raw-json" {
+			if mode == "pooled" || mode == "self" || mode == "raw-json" {
 				wantRequests = 1
 			}
 			if model.requestCount() != wantRequests {

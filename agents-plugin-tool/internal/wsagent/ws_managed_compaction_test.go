@@ -2023,19 +2023,11 @@ func TestPooledSummaryCancellationAndInvalidation(t *testing.T) {
 }
 
 func TestPooledSummaryExplicitAndUnsupported(t *testing.T) {
-	for _, kind := range []string{"explicit", "unsupported", "self"} {
+	for _, kind := range []string{"explicit", "unsupported"} {
 		t.Run(kind, func(t *testing.T) {
 			pool := newControlledSummaryPool()
 			pool.unsupported = kind == "unsupported"
-			r, b, _, c := pooledTestRunner(t, pool)
-			if kind == "self" {
-				cfg := wsconfig.NewResolver(r.opts.Config, nil, nil, nil)
-				if err := cfg.Set(wsconfig.ItemCompactionSummaryMode+"."+BackendClaude, wsconfig.CompactionSummarySelf, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
-					t.Fatal(err)
-				}
-				NotifyCompactionConfigChanged()
-				c.do(func() { c.refreshCompaction() })
-			}
+			_, b, _, c := pooledTestRunner(t, pool)
 			req := &compactRequest{rotate: true}
 			if kind == "explicit" {
 				req.lead = testLeadSummary()
@@ -2057,6 +2049,31 @@ func TestPooledSummaryExplicitAndUnsupported(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPooledSummaryDeprecatedSelfModeUsesPooledLadder(t *testing.T) {
+	pool := newControlledSummaryPool()
+	r, b, id, c := pooledTestRunner(t, pool)
+	cfg := wsconfig.NewResolver(r.opts.Config, nil, nil, nil)
+	if err := cfg.Set(wsconfig.ItemCompactionSummaryMode+"."+BackendClaude, wsconfig.CompactionSummarySelf, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	NotifyCompactionConfigChanged()
+	var modeEnabled bool
+	c.do(func() {
+		c.refreshCompaction()
+		modeEnabled = c.summaryCache.mode[BackendClaude]
+	})
+	if !modeEnabled {
+		t.Fatalf("summaryCache.mode[%s] = false for summary_mode=self, want true", BackendClaude)
+	}
+	if res := r.Compact(c.record().WSKey, "", nil); res.Status != "queued" {
+		t.Fatal(res)
+	}
+	awaitSummaryRequest(t, pool)
+	close(pool.release)
+	waitWSCompact(t, "pooled cut under deprecated self mode", func() bool { starts, _, _ := b.snapshot(); return len(starts) == 2 })
+	_ = id
 }
 
 func TestPooledSummaryStageOneSkipAndNativeFirst(t *testing.T) {

@@ -57,7 +57,9 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 	anyPooled := false
 	for _, h := range harnesses {
 		v, _, err := resolver.Compaction(c.rec.WSKey, wsconfig.ItemCompactionSummaryMode, h, "")
-		cache.mode[h] = err == nil && v.Value == wsconfig.CompactionSummaryPooled
+		// compaction.summary_mode is deprecated: stored "self" values remain
+		// readable, while runtime behavior treats both self and pooled as pooled.
+		cache.mode[h] = err == nil && (v.Value == wsconfig.CompactionSummaryPooled || v.Value == wsconfig.CompactionSummarySelf)
 		anyPooled = anyPooled || cache.mode[h]
 	}
 	cache.wired = w.Pool != nil && strings.TrimSpace(w.Stage.SystemPrompt) != "" && len(w.Stage.Schema) > 0
