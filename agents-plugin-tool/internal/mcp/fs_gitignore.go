@@ -283,10 +283,9 @@ func fsIgnored(rules []fsIgnoreRule, path string, isDir bool) bool {
 // Counters are shared with grep's content reads. Ignore inputs are type-5
 // project files, read at most once per visited scope during an action.
 type fsWalkOptions struct {
-	pruneDir                   func(rel string) bool
+	pruneDir func(rel string) bool
 	// maxDepth bounds glob descent; zero preserves unrestricted traversal.
 	maxDepth                   int
-	denied                     func(string) bool
 	protectionErr              error
 	deadline                   time.Time
 	now                        func() time.Time
@@ -296,7 +295,7 @@ type fsWalkOptions struct {
 	entries                    int
 	stop                       string
 	reason, frontier           string
-	protection                 *wsdashboard.ProviderCredentialProtection
+	protection                 *fsProtection
 }
 
 func (o *fsWalkOptions) readIgnore(path string) []fsIgnoreRule {

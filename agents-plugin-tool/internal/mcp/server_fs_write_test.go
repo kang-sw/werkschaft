@@ -296,8 +296,8 @@ func TestModelFileToolsKeepDaemonStateReadOnly(t *testing.T) {
 		filepath.Join(dir, "another-daemon-state.json"),
 	} {
 		mustWrite(t, filepath.Dir(path), filepath.Base(path), prior)
-		if text, failed := fx.call("fs.read", map[string]any{"path": path}); failed || !strings.Contains(text, prior) {
-			t.Fatalf("read-only session state = %v, %s", failed, text)
+		if text, failed := fx.call("fs.read", map[string]any{"path": path}); !failed || !strings.Contains(text, errFSCacheProtected.Error()) || strings.Contains(text, prior) {
+			t.Fatalf("protected session-state read = %v, %s", failed, text)
 		}
 		refuseWrite(path)
 		edit := map[string]any{"path": path, "edits": []map[string]string{{"oldText": "false", "newText": "true"}}}
