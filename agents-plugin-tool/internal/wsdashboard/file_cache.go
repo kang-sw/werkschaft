@@ -75,6 +75,11 @@ type fileCacheCheck struct {
 // so a later edit within the same granule cannot hide behind an unchanged stamp.
 const fileCacheRacyWindow = 2 * time.Second
 
+// FileCacheRacyWindow exports fileCacheRacyWindow so other packages' metadata
+// revalidating caches (mcp's sessionRecordCache) share one race guard instead
+// of a drifting copy of the literal.
+const FileCacheRacyWindow = fileCacheRacyWindow
+
 const fileCacheValidationInterval = 5 * time.Second
 
 // Load returns the value load reads from path, from the cache while path
