@@ -88,8 +88,8 @@ func TestParseWholeUnitFallbackHandlesSplitDynamicImport(t *testing.T) {
 		t.Fatal("whole-unit fallback produced an empty AST")
 	}
 	file, line, col := parsed.Location(parsed.Program.Body[len(parsed.Program.Body)-1].Idx0())
-	if file != "open.js" || line != 1 || col != 1 {
-		t.Fatalf("Location = %s:%d:%d, want open.js:1:1", file, line, col)
+	if file != "open.js" || line != 1 || col != 2 {
+		t.Fatalf("Location = %s:%d:%d, want open.js:1:2", file, line, col)
 	}
 }
 
@@ -153,5 +153,16 @@ func TestSourcesUsesExactManifestPaths(t *testing.T) {
 	}
 	if seen["internal/wsdashboard/assets/generated/out.mjs"] {
 		t.Fatal("generated output was inventoried")
+	}
+}
+
+func TestParseIIFEStartsAtFunctionToken(t *testing.T) {
+	p, err := fc.Parse(fc.Unit{Name: "iife", Parts: []fc.Part{{File: "open.js", Body: "(function () {})();"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, line, col := p.Location(p.Program.Body[0].Idx0())
+	if file != "open.js" || line != 1 || col != 2 {
+		t.Fatalf("native IIFE AST location = %s:%d:%d, want function token at open.js:1:2", file, line, col)
 	}
 }

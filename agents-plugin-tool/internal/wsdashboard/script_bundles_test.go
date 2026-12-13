@@ -1,6 +1,8 @@
 package wsdashboard
 
 import (
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,8 +36,11 @@ func TestScriptBundlesExposeServingParts(t *testing.T) {
 				t.Errorf("bundle %q has non-module path %q", name, part.File)
 				continue
 			}
-			if _, err := os.Stat(filepath.Join(root, part.File)); err != nil {
+			raw, err := os.ReadFile(filepath.Join(root, part.File))
+			if err != nil {
 				t.Errorf("bundle %q part %q is not an authored source: %v", name, part.File, err)
+			} else if string(raw) != part.Body {
+				t.Errorf("bundle %q part %q body differs from authored source", name, part.File)
 			}
 		}
 	}
@@ -56,5 +61,17 @@ func manifestModuleRoot(t *testing.T) string {
 			t.Fatal("go.mod not found")
 		}
 		root = parent
+	}
+}
+
+func TestScriptBundlesPreserveOptionalSettingsExtras(t *testing.T) {
+	_, err := buildDashboardAssets(wsdevassets.Embedded(), func(name string) ([]byte, error) {
+		if name == "dashboard-settings-extras.js" {
+			return nil, fs.ErrNotExist
+		}
+		return embeddedDashboardAsset(name)
+	})
+	if err != nil {
+		t.Fatalf("optional settings extras became required: %v", err)
 	}
 }

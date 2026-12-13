@@ -101,17 +101,54 @@ func ScriptBundles() (map[string][]ScriptPart, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Source-map aliases used by serving code are intentionally unchanged.
+	// Qualify copied whiteboard parts for the checker, and expand virtual
+	// compound assets through the same manifest bundles already assembled above.
+	frameAssets := *assets
+	qualify := func(parts []scriptPart) []scriptPart {
+		out := append([]scriptPart(nil), parts...)
+		for i := range out {
+			if out[i].file != "" {
+				out[i].file = "wb/" + strings.TrimPrefix(out[i].file, "wb/")
+			}
+		}
+		return out
+	}
+	frameAssets.wbFormParts = qualify(assets.wbFormParts)
+	frameAssets.wbViewerParts = qualify(assets.wbViewerParts)
 	var frameSource []scriptPart
-	for i, group := range frameScriptGroups(assets, frameWhiteboardBlock(assets)) {
+	for i, group := range frameScriptGroups(&frameAssets, frameWhiteboardBlock(&frameAssets)) {
 		if i > 0 {
 			frameSource = append(frameSource, scriptPart{content: "\n;\n"})
 		}
 		frameSource = append(frameSource, group...)
 	}
-	bundles["frame"], err = addDashboardParts(frameSource)
-	if err != nil {
-		return nil, err
+	var frame []ScriptPart
+	replacements := map[string][]ScriptPart{
+		"answers.js": convertWhiteboardParts(whiteboardBundles["answers"]),
+		"preview.js": bundles["preview"],
+		"rail.js":    bundles["rail"],
 	}
+	shellParts, shellErr := dashboardScriptParts(dashboardShellScriptFiles, "\n;\n")
+	if shellErr != nil {
+		return nil, shellErr
+	}
+	replacements["shell.js"] = shellParts
+	for _, part := range frameSource {
+		if replacement, ok := replacements[part.file]; ok {
+			frame = append(frame, replacement...)
+			continue
+		}
+		if part.file == "mermaid-init.js" || part.file == "math-init.js" {
+			part.file = "wb/" + part.file
+		}
+		converted, convertErr := addDashboardParts([]scriptPart{part})
+		if convertErr != nil {
+			return nil, convertErr
+		}
+		frame = append(frame, converted...)
+	}
+	bundles["frame"] = frame
 	bundles["frame-web"], err = dashboardScriptParts(dashboardWebScriptFiles, "\n;\n")
 	if err != nil {
 		return nil, err
@@ -156,7 +193,10 @@ func convertWhiteboardParts(in []wswhiteboard.ScriptPart) []ScriptPart {
 
 func dashboardScriptParts(names []string, sep string) ([]ScriptPart, error) {
 	parts := make([]ScriptPart, 0, len(names)*2)
-	for _, name := range names {
+	for i, name := range names {
+		if i > 0 && sep != "" {
+			parts = append(parts, ScriptPart{Body: sep})
+		}
 		if strings.HasSuffix(name, ".mjs") {
 			continue
 		}
@@ -172,9 +212,6 @@ func dashboardScriptParts(names []string, sep string) ([]ScriptPart, error) {
 		}
 		if len(body) == 0 {
 			continue
-		}
-		if len(parts) > 0 && sep != "" {
-			parts = append(parts, ScriptPart{Body: sep})
 		}
 		parts = append(parts, ScriptPart{File: dashboardManifestPath(name), Body: string(body)})
 	}

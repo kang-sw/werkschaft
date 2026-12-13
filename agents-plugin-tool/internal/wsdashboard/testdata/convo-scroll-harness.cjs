@@ -12,6 +12,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const SRC = fs.readFileSync(process.env.CONVO_SCROLL_SRC || path.join(__dirname, "..", "assets", "dashboard-convo-scroll.js"), "utf8");
+const LAYOUT_SRC = fs.readFileSync(path.join(__dirname, "..", "..", "wswhiteboard", "assets", "layout-phase.js"), "utf8");
 const TOP = 100, WIDTH = 400;
 
 function createHarness(opts) {
@@ -143,7 +144,12 @@ function createHarness(opts) {
     entriesBox: () => entries,
     entryKeys: () => { const m = {}; entries.children.forEach((c) => { m[c.attrs["data-entry"]] = c; }); return m; },
   };
-  vm.runInNewContext(SRC + "\nvar ConvoScroll = createConvoScroll(onFollow);", sandbox, { filename: "dashboard-convo-scroll.js" });
+  // Install the same scheduler fragment that precedes this controller in the page.
+  sandbox.window.requestAnimationFrame = sandbox.requestAnimationFrame;
+  sandbox.window.cancelAnimationFrame = sandbox.cancelAnimationFrame;
+  vm.createContext(sandbox);
+  vm.runInContext(LAYOUT_SRC, sandbox, { filename: "layout-phase.js" });
+  vm.runInContext(SRC + "\nvar ConvoScroll = createConvoScroll(onFollow);", sandbox, { filename: "dashboard-convo-scroll.js" });
   const cs = sandbox.ConvoScroll;
 
   // One browser frame.

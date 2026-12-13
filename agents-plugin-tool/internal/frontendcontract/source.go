@@ -36,18 +36,21 @@ type Parsed struct {
 	Source  string
 	Unit    Unit
 
-	fileSet       *gojafile.FileSet
-	base          int
-	mappingSource string
-	sourceMap     *sourcemap.Consumer
-	parts         []mappedPart
+	fileSet           *gojafile.FileSet
+	base              int
+	mappingSource     string
+	sourceMap         *sourcemap.Consumer
+	parts             []mappedPart
+	sourceLineStarts  []int
+	mappingLineStarts []int
 }
 
 type mappedPart struct {
-	file      string
-	start     int
-	end       int
-	sourceMap *sourcemap.Consumer
+	file       string
+	start      int
+	end        int
+	sourceMap  *sourcemap.Consumer
+	lineStarts []int
 }
 
 // Parse strips TypeScript, parses the assembled Unit with goja, and falls back
@@ -77,9 +80,11 @@ func Parse(unit Unit) (*Parsed, error) {
 		Source:  parsedSource,
 		Unit:    unit,
 		fileSet: set, base: base,
-		mappingSource: prepared,
-		sourceMap:     fallbackMap,
-		parts:         mapped,
+		mappingSource:     prepared,
+		sourceMap:         fallbackMap,
+		parts:             mapped,
+		sourceLineStarts:  indexLines(parsedSource),
+		mappingLineStarts: indexLines(prepared),
 	}, nil
 }
 
@@ -104,7 +109,7 @@ func (p *Parsed) Location(idx gojafile.Idx) (path string, line, col int) {
 		return "", 0, 0
 	}
 	if p.sourceMap != nil {
-		generatedLine, generatedCol := lineColumn(p.Source, offset)
+		generatedLine, generatedCol := indexedLineColumn(p.sourceLineStarts, offset)
 		lookupCol := generatedCol - 1
 		if lookupCol < 0 {
 			lookupCol = 0
@@ -113,7 +118,10 @@ func (p *Parsed) Location(idx gojafile.Idx) (path string, line, col int) {
 		if !ok {
 			return "", 0, 0
 		}
-		preparedOffset := offsetForLineColumn(p.mappingSource, mappedLine, mappedCol+1)
+		preparedOffset := -1
+		if mappedLine > 0 && mappedLine <= len(p.mappingLineStarts) {
+			preparedOffset = p.mappingLineStarts[mappedLine-1] + mappedCol
+		}
 		if preparedOffset < 0 {
 			return "", 0, 0
 		}
@@ -130,7 +138,7 @@ func (p *Parsed) locationInPrepared(offset int) (path string, line, col int) {
 	if part == nil {
 		return "", 0, 0
 	}
-	generatedLine, generatedCol := lineColumn(p.mappingSource[part.start:part.end], offset-part.start)
+	generatedLine, generatedCol := indexedLineColumn(part.lineStarts, offset-part.start)
 	if part.sourceMap != nil {
 		lookupCol := generatedCol - 1
 		if lookupCol < 0 {
@@ -141,7 +149,7 @@ func (p *Parsed) locationInPrepared(offset int) (path string, line, col int) {
 			return part.file, line, col + 1
 		}
 	}
-	localLine, localCol := lineColumn(p.mappingSource[part.start:part.end], offset-part.start)
+	localLine, localCol := indexedLineColumn(part.lineStarts, offset-part.start)
 	return part.file, localLine, localCol
 }
 
@@ -156,41 +164,6 @@ func (p *Parsed) partAt(offset int) *mappedPart {
 		return &p.parts[len(p.parts)-1]
 	}
 	return nil
-}
-
-func offsetForLineColumn(source string, line, col int) int {
-	if line < 1 || col < 1 {
-		return -1
-	}
-	lineStart, currentLine := 0, 1
-	for i := 0; i < len(source) && currentLine < line; i++ {
-		if source[i] == '\n' {
-			lineStart, currentLine = i+1, currentLine+1
-		}
-	}
-	if currentLine != line {
-		return -1
-	}
-	offset := lineStart + col - 1
-	if offset > len(source) {
-		return len(source)
-	}
-	return offset
-}
-
-func lineColumn(source string, offset int) (line, col int) {
-	line, col = 1, 1
-	if offset > len(source) {
-		offset = len(source)
-	}
-	for i := 0; i < offset; i++ {
-		if source[i] == '\n' {
-			line, col = line+1, 1
-		} else {
-			col++
-		}
-	}
-	return line, col
 }
 
 func prepare(unit Unit) (string, []mappedPart, error) {
@@ -227,7 +200,7 @@ func prepare(unit Unit) (string, []mappedPart, error) {
 		}
 		start := source.Len()
 		source.WriteString(body)
-		parts = append(parts, mappedPart{file: part.File, start: start, end: source.Len(), sourceMap: consumer})
+		parts = append(parts, mappedPart{file: part.File, start: start, end: source.Len(), sourceMap: consumer, lineStarts: indexLines(body)})
 	}
 	return source.String(), parts, nil
 }
@@ -388,4 +361,21 @@ func bundleFiles(bundles []Unit, files []string) map[string]bool {
 		}
 	}
 	return covered
+}
+
+func indexLines(source string) []int {
+	starts := []int{0}
+	for i := 0; i < len(source); i++ {
+		if source[i] == '\n' {
+			starts = append(starts, i+1)
+		}
+	}
+	return starts
+}
+func indexedLineColumn(starts []int, offset int) (int, int) {
+	line := sort.Search(len(starts), func(i int) bool { return starts[i] > offset })
+	if line == 0 {
+		return 1, 1
+	}
+	return line, offset - starts[line-1] + 1
 }

@@ -220,7 +220,6 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 	if brokerErr != nil {
 		return nil, brokerErr
 	}
-	viewerJS := brokerJS + "\n;\n" + viewerSource
 	chg := get("chg.js")
 	panelDiff := get("panel-diff.js")
 	code := get("code.js")
