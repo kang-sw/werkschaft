@@ -348,6 +348,11 @@ type lockControllerHooks struct {
 	StartGuard        func(context.Context, wslock.Domain) (<-chan string, func())
 	OnGuardTerminated func(string)
 	PayloadStop       <-chan struct{}
+	// Admitted runs once right after the start gate was offered to the anchor,
+	// whether or not the payload started. The payload has inherited its stdio by
+	// then (Windows anchors create it only at Admit), so callers may release
+	// parent copies here; pre-admission exits never call it.
+	Admitted func()
 	// Result replaces the final diagnostic trailer for framed remote workers.
 	Result func(outcome string, code int)
 	// RetainResult opts into preserving a known payload result when the only
@@ -643,7 +648,11 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		if hooks.StartPayload != nil {
 			hooks.StartPayload(&startPayload)
 		}
-		if err = d.Admit(startPayload); err != nil && !lockAnchorPayloadError(err) {
+		err = d.Admit(startPayload)
+		if hooks.Admitted != nil {
+			hooks.Admitted()
+		}
+		if err != nil && !lockAnchorPayloadError(err) {
 			gateErr = err
 		} else {
 			started = true
