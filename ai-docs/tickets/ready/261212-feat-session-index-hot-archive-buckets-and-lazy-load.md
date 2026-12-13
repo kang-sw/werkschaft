@@ -302,6 +302,52 @@ Phase 1 landed on `impl/develop/step-badly-envy` in 24 commits `e5ab186ae9..37de
 - The repair deltas got no separate performance reviewer. The phase performance review covered the design, and the Fix-5 review assessed the listing snapshot copy as not material (about 14.2 MB of string headers across 118 batches at 7,515 sessions).
 - Phase 2 (Load More UI, retention expiry) is deferred.
 
+#### Edition (b7a115409b) - 2026-12-13
+
+**Scope and post-review repairs.** This edition records Phase 1 verification after merging `develop` `af15de50e9` through `8b2c740647`. Phase 2 has not started and remains unresolved; the ticket stays in `ready/`. The earlier Result's "squad fold not landed" omission is superseded by the integrated fold and repairs below.
+
+- `6e7041d6eb`: fold archived group members together with legacy stars after the Squad Leader integration.
+- `02e930f8ce`: serialize live attachment by session key, so admission or recovery for one key does not block unrelated keys while same-key attachment still admits and creates once.
+- `b2de763d7d`: classify archived fold membership with the hot rail's workspace/worktree inventory, including containing subdirectories, deepest-folder ownership and linked-group isolation.
+- `0755d17176`: normalize archived-fold fixture paths consistently for Windows.
+- `b7a115409b`: isolate two manual deferred-hydration fixtures from registration-listener rereads. Phase 1 deliberately schedules bounded discovery for previously unknown IDs (`index_registration.go`, `registrationChanged`); the old fixtures registered their rows with a running listener and then manually installed pending rows. The listener could hydrate those rows first or bypass the held hydration worker. Both fixtures now unregister that listener before settling and installing their rows. Production behavior is unchanged.
+
+**run2 on `0755d17176c2a37ba8dec1c750f2496dbd5b853f`.** Go commands ran from `agents-plugin-tool/` on the local macOS host. Each cross-OS build and full race package used a separate `ws/exec.locked` call, without `lane` or chained race suites; vet and whitespace checks used unlocked execution. Full package race coverage was explicitly requested for this wrap-up.
+
+| Command | Outcome | Duration |
+|---|---|---|
+| `go vet ./...` | PASS, exit 0 | 31.7s exec |
+| `git diff --check af15de50e9..HEAD` (repository root) | PASS, exit 0 | 0s reported |
+| `GOOS=linux GOARCH=amd64 go build ./...` | PASS, exit 0 | 43.9s exec |
+| `GOOS=windows GOARCH=amd64 go build ./...` | PASS, exit 0 | 26.3s exec |
+| `go test -race -count=1 -timeout 30m ./cmd/ws-mcp/...` | PASS, exit 0 | 1320.605s package; restored exec elapsed 1h50m2.7s |
+| `go test -race -count=1 -timeout 30m ./internal/wsdashboard/...` | FAIL, exit 1; two assertions and aggregate 30m timeout | 1801.776s package; restored exec elapsed 1h50m2.6s |
+| `go test -race -count=1 -timeout 40m ./internal/mcp/...` | PASS, exit 0 | 1653.252s mcp, 3.042s toolgen; restored exec elapsed 1h50m2.6s |
+
+The full dashboard run is **not a pass**. It reported `TestSessionStampFoldsContactLapseFromMemory` ("an unchanged lapse moved the stamp") and `TestIndexInitialDeferredChangeDefersStoreHooks` ("lightweight notification scanned the answer journal"), then exhausted the package-wide 30m budget while `TestSessionLifecycleIndexSidecarAndClockContract` had run for only 1s. A subsequent focused run passed that lifecycle test; the timeout stack alone does not establish a deadlock.
+
+**Diagnosis and fixture repair evidence.** A temporary Go source overlay restored all 111 changed module paths to `af15de50e9`, hiding branch-added files and preserving the checkout. Overlay path: `/private/tmp/p1-run2-baseline-overlay-79x3cutb/overlay.json`. These are diagnostic artifacts, not committed files.
+
+| Command | Outcome | Duration |
+|---|---|---|
+| `go test -race -count=1 -timeout 2m -run '^Test(SessionStampFoldsContactLapseFromMemory\|IndexInitialDeferredChangeDefersStoreHooks\|SessionLifecycleIndexSidecarAndClockContract)$' ./internal/wsdashboard` | PASS on original HEAD | 8.174s package; 12.1s exec |
+| `go test -overlay /private/tmp/p1-run2-baseline-overlay-79x3cutb/overlay.json -race -count=10 -timeout 3m -run '^Test(SessionStampFoldsContactLapseFromMemory\|IndexInitialDeferredChangeDefersStoreHooks\|SessionLifecycleIndexSidecarAndClockContract)$' ./internal/wsdashboard` | FAIL on baseline: reproduced the same unchanged-stamp assertion | 51.522s package; 104.1s exec |
+| `go test -overlay /private/tmp/p1-run2-baseline-overlay-79x3cutb/overlay.json -race -count=30 -timeout 3m -run '^TestIndexInitialDeferredChangeDefersStoreHooks$' ./internal/wsdashboard` | PASS on baseline; journal failure was not dismissed as pre-existing | 85.578s package; 95.5s exec |
+| `go test -race -count=1 -timeout 30m -run 'Archive\|Shadow\|Promot\|Migrat\|Listed' -skip '^TestArchiveMigration7515ResumeAndBoundedRestart$' ./internal/wsdashboard/...` | FAIL before repair: `TestIndexHydrationMetadataWalksDoNotPromote` worker-entry wait; same registration-listener fixture interference | 143.274s package; 150.1s exec |
+| `go test -race -count=10 -timeout 3m -run '^Test(IndexInitialDeferredChangeDefersStoreHooks\|IndexHydrationMetadataWalksDoNotPromote)$' ./internal/wsdashboard` | PASS with fixture repair | 9.547s package; 54.7s exec |
+| `go test -race -count=1 -timeout 2m -run '^TestIndexInitialDeferredChangeDefersStoreHooks$' ./internal/wsdashboard` | PASS independently with fixture repair | 3.276s package; 5s exec |
+| `go test -race -count=1 -timeout 2m -run '^TestIndexHydrationMetadataWalksDoNotPromote$' ./internal/wsdashboard` | PASS independently with fixture repair | 3.213s package; 5s exec |
+| `go vet ./internal/wsdashboard` | PASS with fixture repair | 19.2s exec |
+| `git diff --check` (repository root) | PASS with fixture repair | 0.2s exec |
+| `go test -race -count=1 -timeout 30m -run 'Archive\|Shadow\|Promot\|Migrat\|Listed\|InitialDeferredChange' -skip '^TestArchiveMigration7515ResumeAndBoundedRestart$' ./internal/wsdashboard/...` | PASS with fixture repair | 35.997s package; 37.7s exec |
+| `go test -race -count=1 -timeout 30m -run '^TestArchiveMigration7515ResumeAndBoundedRestart$' ./internal/wsdashboard/...` | PASS in a separate lock on original source; repair changes only the two unrelated fixtures | 591.724s package; 616.1s exec |
+
+The supplemental selectors cover Phase 1 archive, shadow, promotion, migration and listed-row behavior without masking the unsuccessful unfiltered run. The large migration is omitted only from the broad selector and passes separately. The unchanged-stamp failure is proven pre-existing and left unchanged. Go verification warnings: **0**. Final ticket validation returned `OK: true`, no findings and **1** `sage-review-freshness` warning for the prior completeness digest. The diff contains only this Phase 1 Result edition; an exact-content assertion confirms the entire prior ticket prefix and all Phase 2 text are unchanged. The planning review was not rerun because no plan or acceptance contract changed; the freshness warning remains disclosed for the lead's final review.
+
+The handoff additionally reported PASS on `0755d17176` for `wslive` (6.4s), `wsmeta` (8.7s), the `wsagent` race selector (101.8s) and full `wsagent` (157.4s); those were not rerun here. Native Windows execution/AV measurement and Phase 2 browser/retention work remain omitted. Independent final review and push belong to the lead; this pass neither pushes nor changes `develop`.
+
+**dogfood_surprises:** After a daemon restart, `ws/exec.tail` and completion notifications reported nearly identical 1h50m2s elapsed values for all three original race jobs, and delivered their completions together. Their Go package summaries retain different, shorter runtimes. Reproduction evidence: `exec_reach-hankie-stalling`, `exec_hammock-striving-feminize`, `exec_bodacious-retake-catsup`. Both reported elapsed and package durations are retained above; restored elapsed is not used as a test-performance measurement. Tool lifecycle/timing repair is outside this Phase 1 scope.
+
 ### Phase 2: Rail Load More and bounded retention expiry
 
 Expose the bounded cold query through the rail Load More control, newest date bucket first. Preserve selected-session highlighting, keyboard/focus/scroll state, layout order and tree grouping (if the Squad Leader ticket has landed, legacy stars are only input to its effective-order fold and never favorite-star UI; otherwise keep the base rail's stars/order behavior; see Squad Leader seam) and keyed SSE updates across subsequent pages; do not let shared rail refresh discard loaded history or broaden it to the entire archive. Show loading, retryable failure and exhausted states. Empty/malformed/stale cursors and concurrent archive/revive must not duplicate or silently omit retained history. Freeze exact route/cursor/payload and DOM contracts before implementation delegation; no unconfirmed wire sketch is prescribed here.
