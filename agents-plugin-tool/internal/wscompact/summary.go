@@ -15,11 +15,23 @@ import (
 // carried whole below MaxLeadSummaryBytes.
 const ProseFieldBytes = 2 << 10
 
-// MaxSummaryBytes is only the audit structured-meta threshold used by
-// EncodeCompactionSummaryMeta: larger summaries omit Meta["compaction_summary"]
-// and carry over through the checkpoint text. It never bounds a summary reply
-// or cuts summary prose.
-const MaxSummaryBytes = 32 << 10
+// MaxSummaryMetaBytes is only the audit structured-meta threshold used by
+// EncodeCompactionSummaryMeta: a summary whose Meta["compaction_summary"]
+// value encodes (with encoding/json's default HTML escaping, exactly as the
+// audit store sizes metadata) above it omits the key and carries over through
+// the checkpoint text (ParseCheckpointSummary). It never bounds a summary
+// reply or cuts summary prose.
+//
+// The value is the audit store's 64 KiB record metadata bound
+// (wsauditstore.MetadataBound) minus 16 KiB of headroom for everything else
+// that bound counts on a compaction record: the envelope's fixed fields and
+// stored_trunc marker (well under 1 KiB), the sibling Meta keys compaction
+// writers set (checkpoint_id, mode, trigger, pre_tokens, trigger_path,
+// from_backend, to_backend, turn_rotations; well under 1 KiB) and per-span
+// body redaction entries (about 70 bytes each). Within that headroom the
+// store's metadata bounding drops neither this key nor a sibling; a wsauditstore
+// test pins the relation, since wscompact does not import the store.
+const MaxSummaryMetaBytes = 48 << 10
 
 // MaxLeadSummaryBytes is only a memory-DoS ceiling for one summary argument or
 // generated summary reply (Werk and pooled summarizers): a larger reply is
@@ -215,16 +227,13 @@ func SnapshotFromSummary(s *LeadSummary, secrets ...string) *SummarySnapshot {
 
 // EncodeCompactionSummaryMeta builds the bounded Meta["compaction_summary"] map
 // for a KindCompaction envelope. It scrubs all strings and returns (nil, false)
-// when the summary is empty or its JSON encoding exceeds MaxSummaryBytes so
-// callers omit the Meta entry and rely on Envelope.Out fallback without
+// when the summary is empty or the map's json.Marshal encoding (the size the
+// audit store's metadata bound counts) exceeds MaxSummaryMetaBytes, so callers
+// omit the Meta entry and rely on the Envelope.Out fallback without
 // triggering wsauditstore.boundMeta truncation of sibling Meta keys.
 func EncodeCompactionSummaryMeta(s *LeadSummary, secrets ...string) (map[string]any, bool) {
 	snap := SnapshotFromSummary(s, secrets...)
 	if snap == nil {
-		return nil, false
-	}
-	raw, err := encodeJSON(snap)
-	if err != nil || len(raw) > MaxSummaryBytes {
 		return nil, false
 	}
 	out := make(map[string]any, len(ProseFields())+1)
@@ -245,6 +254,9 @@ func EncodeCompactionSummaryMeta(s *LeadSummary, secrets ...string) (map[string]
 	}
 	if len(snap.Reread) > 0 {
 		out["reread"] = append([]string(nil), snap.Reread...)
+	}
+	if raw, err := json.Marshal(out); err != nil || len(raw) > MaxSummaryMetaBytes {
+		return nil, false
 	}
 	return out, true
 }
@@ -299,40 +311,21 @@ var xmlAttrUnescaper = strings.NewReplacer(
 	"&amp;", "&",
 )
 
+// summaryTags are the carried-prose framing elements, lead first.
+var summaryTags = [...]string{"lead-summary", "worker-summary"}
+
 // ParseCheckpointSummary recovers carried prose (<lead-summary> or
 // <worker-summary>) and <rereads> paths from a rendered checkpoint XML string
-// (legacy Envelope.Out or oversized summaries omitted from Meta).
+// (legacy Envelope.Out or oversized summaries omitted from Meta). Every field
+// round-trips the rendered (scrubbed, close-tag-escaped) prose whole.
 func ParseCheckpointSummary(xml string) *LeadSummary {
 	if strings.TrimSpace(xml) == "" {
 		return nil
 	}
 	out := &LeadSummary{Prose: make([]string, len(ProseFields()))}
 
-	// Restrict summary extraction to before <exec-jobs> / <dialog> when present
-	// so quoted tags inside dialog cannot spoof a summary block.
-	proseSearch := xml
-	if afterSession := strings.Index(proseSearch, "</session>"); afterSession >= 0 {
-		proseSearch = proseSearch[afterSession+len("</session>"):]
-	}
-	for _, stop := range []string{"\n<children>", "\n<exec-jobs>", "\n<rereads>", "\n<dialog>"} {
-		if idx := strings.Index(proseSearch, stop); idx >= 0 {
-			proseSearch = proseSearch[:idx]
-		}
-	}
-	for _, tag := range []string{"lead-summary", "worker-summary"} {
-		openTag := "<" + tag + ">"
-		closeTag := "</" + tag + ">"
-		start := strings.Index(proseSearch, openTag)
-		if start < 0 {
-			continue
-		}
-		rest := proseSearch[start+len(openTag):]
-		end := strings.Index(rest, closeTag)
-		if end < 0 {
-			continue
-		}
-		parseCheckpointProseBlock(rest[:end], out.Prose)
-		break
+	if block, ok := checkpointSummaryBlock(xml); ok {
+		parseCheckpointProseBlock(block, out.Prose)
 	}
 
 	// Restrict reread extraction to after </exec-jobs> when present (matching
@@ -355,13 +348,112 @@ func ParseCheckpointSummary(xml string) *LeadSummary {
 	return out
 }
 
+// checkpointSummaryBlock returns the body of the structural summary element.
+// BuildCheckpoint escapes framing close tags in every untrusted payload, so the
+// first </session>, </task> and </lead-summary> or </worker-summary> are
+// structural. The summary must open right after </session> and the optional
+// <task> section; opening tags quoted inside the task or the summary are
+// therefore never anchors, and nothing inside the summary block cuts it.
+// Text without </session> predates session framing and keeps the legacy
+// search.
+func checkpointSummaryBlock(xml string) (string, bool) {
+	_, rest, framed := strings.Cut(xml, "</session>")
+	if !framed {
+		return legacyCheckpointSummaryBlock(xml)
+	}
+	rest = strings.TrimLeft(rest, " \t\r\n")
+	if task, ok := strings.CutPrefix(rest, "<task>"); ok {
+		_, after, closed := strings.Cut(task, "</task>")
+		if !closed {
+			return "", false
+		}
+		rest = strings.TrimLeft(after, " \t\r\n")
+	}
+	for _, tag := range summaryTags {
+		if body, ok := strings.CutPrefix(rest, "<"+tag+">"); ok {
+			block, _, closed := strings.Cut(body, "</"+tag+">")
+			return block, closed
+		}
+	}
+	return "", false
+}
+
+// legacyCheckpointSummaryBlock searches text without session framing for a
+// summary element ahead of the later checkpoint sections.
+func legacyCheckpointSummaryBlock(xml string) (string, bool) {
+	for _, stop := range []string{"\n<children>", "\n<exec-jobs>", "\n<rereads>", "\n<dialog>"} {
+		if idx := strings.Index(xml, stop); idx >= 0 {
+			xml = xml[:idx]
+		}
+	}
+	for _, tag := range summaryTags {
+		_, rest, found := strings.Cut(xml, "<"+tag+">")
+		if !found {
+			continue
+		}
+		if block, _, closed := strings.Cut(rest, "</"+tag+">"); closed {
+			return block, true
+		}
+	}
+	return "", false
+}
+
+// escapedHeadingNames are the checkpoint heading names a prose body line must
+// not reproduce: the carried-prose fields and the worker task subsections.
+var escapedHeadingNames = func() map[string]bool {
+	names := map[string]bool{"Original prompt": true, "Latest instruction": true}
+	for _, field := range ProseFields() {
+		names[field.Heading] = true
+	}
+	return names
+}()
+
+// headingLine reports whether line reads as "### <name>" for a checkpoint
+// heading name after any leading backslashes, returning the trimmed name and
+// the backslash count.
+func headingLine(line string) (name string, backslashes int, ok bool) {
+	trimmed := strings.TrimLeft(line, `\`)
+	rest, found := strings.CutPrefix(trimmed, "### ")
+	if !found {
+		return "", 0, false
+	}
+	name = strings.TrimSpace(rest)
+	if !escapedHeadingNames[name] {
+		return "", 0, false
+	}
+	return name, len(line) - len(trimmed), true
+}
+
+// escapeProseHeadingLines prefixes one backslash to each body line that reads
+// as a checkpoint heading ("### Current work", optionally already
+// backslash-escaped), so a body line can never start a field when the
+// checkpoint is parsed back; parseCheckpointProseBlock removes it again.
+// Every other line is unchanged.
+func escapeProseHeadingLines(body string) string {
+	if !strings.Contains(body, "### ") {
+		return body
+	}
+	lines := strings.Split(body, "\n")
+	changed := false
+	for i, line := range lines {
+		if _, _, ok := headingLine(line); ok {
+			lines[i] = `\` + line
+			changed = true
+		}
+	}
+	if !changed {
+		return body
+	}
+	return strings.Join(lines, "\n")
+}
+
 func parseCheckpointProseBlock(block string, prose []string) {
 	fields := ProseFields()
 	headingIndex := make(map[string]int, len(fields))
 	for i, field := range fields {
 		headingIndex[field.Heading] = i
 	}
-	lines := strings.Split(strings.ReplaceAll(block, "\r\n", "\n"), "\n")
+	lines := strings.Split(block, "\n")
 	current := -1
 	var buf []string
 	flush := func() {
@@ -373,8 +465,10 @@ func parseCheckpointProseBlock(block string, prose []string) {
 		buf = nil
 	}
 	for _, line := range lines {
-		if rest, ok := strings.CutPrefix(line, "### "); ok {
-			if idx, matched := headingIndex[strings.TrimSpace(rest)]; matched {
+		if name, backslashes, ok := headingLine(line); ok {
+			if backslashes > 0 {
+				line = line[1:] // escaped body line, see escapeProseHeadingLines
+			} else if idx, matched := headingIndex[name]; matched {
 				flush()
 				current = idx
 				continue

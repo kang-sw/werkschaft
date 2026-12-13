@@ -267,7 +267,7 @@ func BuildCheckpoint(in CheckpointInput) string {
 			if body == "" {
 				continue
 			}
-			body = EscapeFramingCloseTags(Scrub(body, in.Secrets...))
+			body = escapeProseHeadingLines(EscapeFramingCloseTags(Scrub(body, in.Secrets...)))
 			fmt.Fprintf(&out, "\n### %s\n%s\n", field.Heading, body)
 		}
 		fmt.Fprintf(&out, "</%s>\n", proseTag)
