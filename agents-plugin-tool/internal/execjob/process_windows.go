@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wsexec"
@@ -63,24 +64,64 @@ func processAlive(pid int) bool {
 // spawned process group). Windows has no negative-PID group-signal primitive,
 // so we enumerate the live process table via a Toolhelp32 snapshot, walk the
 // PPID parent->child links rooted at pid, and TerminateProcess each PID
-// individually. The kill is strictly PID-scoped (no image-name termination),
-// so it cannot reach unrelated host processes. The contract stays best-effort:
-// the first error is returned while remaining PIDs are still attempted.
+// individually. The kill is strictly PID-scoped (no image-name termination).
+// The contract stays best-effort: the first error is returned while remaining
+// PIDs are still attempted.
+//
+// Windows never reparents orphans and recycles a dead process's PID, so a
+// snapshot's ParentProcessID can name an unrelated process. Boot-time session
+// smss.exe exits after starting csrss.exe and wininit.exe; once its PID is
+// recycled to a freshly spawned child, a PPID-only walk from that child reaches
+// wininit -> services -> svchost, and terminating a critical svchost bugchecks
+// the host (0xEF CRITICAL_PROCESS_DIED, observed from a codex probe KillTree).
+// processTree therefore admits only processes whose CreationTime is not older
+// than their parent's and the root's, and terminateProcess re-verifies that
+// CreationTime on the handle it terminates through.
 func cancelProcess(pid int) error {
-	if pid <= 0 {
+	return cancelTree(liveTreeOps(), pid)
+}
+
+// reservedMaxPID is the largest PID that never names a killable process: 0 is
+// System Idle and 4 is System; negative PIDs are invalid.
+const reservedMaxPID = 4
+
+type procInfo struct{ pid, ppid int }
+
+// treeProc is one process admitted to a kill set together with the
+// CreationTime (FILETIME ticks) verified when it was admitted.
+type treeProc struct {
+	pid     int
+	created uint64
+}
+
+// treeOps is the operating-system seam processTree and cancelTree use; tests
+// substitute a fake process table.
+type treeOps struct {
+	self         int
+	snapshot     func() ([]procInfo, error)
+	creationTime func(pid int) (uint64, error)
+	terminate    func(pid int, created uint64) error
+}
+
+func liveTreeOps() treeOps {
+	return treeOps{
+		self:         os.Getpid(),
+		snapshot:     snapshotProcesses,
+		creationTime: processCreationTime,
+		terminate:    terminateProcess,
+	}
+}
+
+func (o treeOps) killable(pid int) bool { return pid > reservedMaxPID && pid != o.self }
+
+func cancelTree(ops treeOps, pid int) error {
+	if !ops.killable(pid) {
 		return nil
 	}
-	processes, listErr := processTree(pid)
-	processIDs := map[int]bool{pid: true}
-	for _, p := range processes {
-		processIDs[p.pid] = true
-	}
+	processes, listErr := processTreeWith(ops, pid)
 	var first error
-	for p := range processIDs {
-		if p <= 0 || p == os.Getpid() {
-			continue
-		}
-		if err := terminateProcess(p); err != nil && first == nil {
+	for _, p := range processes {
+		if err := ops.terminate(p.pid, p.created); err != nil && first == nil {
 			first = err
 		}
 	}
@@ -90,34 +131,112 @@ func cancelProcess(pid int) error {
 	return listErr
 }
 
-type procInfo struct{ pid, ppid int }
+// processTree returns root followed by its verified descendants.
+func processTree(root int) ([]treeProc, error) {
+	return processTreeWith(liveTreeOps(), root)
+}
 
-// processTree returns all descendants of root by walking parent->child links in
-// a Toolhelp32 process snapshot (the Windows analogue of the Unix ps table read).
-func processTree(root int) ([]procInfo, error) {
-	all, err := snapshotProcesses()
+// processTreeWith returns root and its descendants in breadth-first snapshot
+// order, root first so the kill stops it spawning more children while every
+// captured descendant keeps its verified CreationTime for terminateProcess.
+//
+// The walk fails closed. A root that is reserved, this process, gone, or
+// unqueryable yields nothing. A child whose CreationTime cannot be read
+// (including ERROR_ACCESS_DENIED), or is older than its parent's or the root's,
+// is a stale PPID link to an unrelated process: it is skipped and its subtree is
+// not walked. A snapshot error still returns the verified root.
+func processTreeWith(ops treeOps, root int) ([]treeProc, error) {
+	if !ops.killable(root) {
+		return nil, nil
+	}
+	rootCreated, err := ops.creationTime(root)
 	if err != nil {
+		if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+			return nil, nil // already gone: nothing to kill
+		}
 		return nil, err
 	}
-	children := map[int][]procInfo{}
+	res := []treeProc{{pid: root, created: rootCreated}}
+	all, listErr := ops.snapshot()
+	children := map[int][]int{}
 	for _, p := range all {
-		children[p.ppid] = append(children[p.ppid], p)
+		children[p.ppid] = append(children[p.ppid], p.pid)
 	}
-	var res []procInfo
-	seen := map[int]bool{root: true}
-	var walk func(int)
-	walk = func(pp int) {
-		for _, c := range children[pp] {
-			if seen[c.pid] {
+	visited := map[int]bool{root: true}
+	for i := 0; i < len(res); i++ {
+		parent := res[i]
+		for _, c := range children[parent.pid] {
+			if visited[c] {
 				continue
 			}
-			seen[c.pid] = true
-			res = append(res, c)
-			walk(c.pid)
+			visited[c] = true
+			if !ops.killable(c) {
+				continue
+			}
+			created, err := ops.creationTime(c)
+			if err != nil || created < parent.created || created < rootCreated {
+				continue
+			}
+			res = append(res, treeProc{pid: c, created: created})
 		}
 	}
-	walk(root)
-	return res, nil
+	return res, listErr
+}
+
+// processCreationTime returns pid's CreationTime in FILETIME ticks.
+func processCreationTime(pid int) (uint64, error) {
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return 0, err
+	}
+	defer windows.CloseHandle(handle)
+	return handleCreationTime(handle)
+}
+
+func handleCreationTime(handle windows.Handle) (uint64, error) {
+	var created, exited, kernel, user windows.Filetime
+	if err := windows.GetProcessTimes(handle, &created, &exited, &kernel, &user); err != nil {
+		return 0, err
+	}
+	return uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime), nil
+}
+
+// persistedProcessMatches reports whether pid still names the process a job
+// record stamped startedAt for. The record is stamped just before the process
+// starts, so its CreationTime must fall near startedAt; a PID recycled after
+// the job ended (or after a reboot) names a process created outside that
+// window. Unverifiable cases report false so a stale PID is never killed.
+func persistedProcessMatches(pid int, startedAt string) bool {
+	if pid <= reservedMaxPID || pid == os.Getpid() {
+		return false
+	}
+	started, err := time.Parse(time.RFC3339Nano, startedAt)
+	if err != nil {
+		return false
+	}
+	created, err := processCreationTime(pid)
+	if err != nil {
+		return false
+	}
+	return creationNearStart(filetimeToTime(created), started)
+}
+
+const (
+	// persistedStartClockSlack tolerates clock adjustment between the record
+	// stamp and process creation.
+	persistedStartClockSlack = 10 * time.Second
+	// persistedStartDelay bounds the work between the record stamp and the
+	// process start (record write, script spill, CreateProcess).
+	persistedStartDelay = 2 * time.Minute
+)
+
+func creationNearStart(created, started time.Time) bool {
+	return !created.Before(started.Add(-persistedStartClockSlack)) && !created.After(started.Add(persistedStartDelay))
+}
+
+func filetimeToTime(ticks uint64) time.Time {
+	ft := windows.Filetime{LowDateTime: uint32(ticks), HighDateTime: uint32(ticks >> 32)}
+	return time.Unix(0, ft.Nanoseconds())
 }
 
 func snapshotProcesses() ([]procInfo, error) {
@@ -145,10 +264,16 @@ func snapshotProcesses() ([]procInfo, error) {
 	return res, nil
 }
 
-// terminateProcess opens a single process by PID and terminates it. Strictly
-// PID-scoped; an already-exited process (invalid pid) is not an error.
-func terminateProcess(pid int) error {
-	handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
+// terminateProcess terminates pid only if it is still the process whose
+// CreationTime was verified as created. The identity check and the termination
+// use the same handle, so a PID recycled after the tree walk is never killed.
+// Strictly PID-scoped; an already-exited process (invalid pid or recycled PID)
+// is not an error.
+func terminateProcess(pid int, created uint64) error {
+	if pid <= reservedMaxPID || pid == os.Getpid() {
+		return nil
+	}
+	handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 			return nil
@@ -156,5 +281,12 @@ func terminateProcess(pid int) error {
 		return err
 	}
 	defer windows.CloseHandle(handle)
+	current, err := handleCreationTime(handle)
+	if err != nil {
+		return err
+	}
+	if current != created {
+		return nil // the verified process is gone and its PID names another
+	}
 	return windows.TerminateProcess(handle, 1)
 }
