@@ -18,6 +18,7 @@ func (a *sessionArchive) collectArchiveFacts(ctx context.Context, ids []string, 
 	if len(ids) == 0 {
 		return map[string]archiveFacts{}, nil
 	}
+	a.factsCollected.Add(int64(len(ids)))
 	rows, err := a.meta.CatalogGet(ctx, ids)
 	if err != nil {
 		return nil, err
@@ -161,7 +162,7 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if (moved > 0 || a.evictHitCap.Load()) && a.hotCount() > archiveHotTarget {
+	if a.evictMore(moved) && a.hotCount() > archiveHotTarget {
 		return false, a.yieldBatch(ctx)
 	}
 	rows, err := a.meta.CatalogByLocation(ctx, wsmeta.ArchivePendingHot, "", 64)

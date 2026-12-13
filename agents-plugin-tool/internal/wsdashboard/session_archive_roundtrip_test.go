@@ -19,16 +19,47 @@ var t2Mode = flag.String("t2.mode", "sqlite", "old layout mode")
 var t2Age = flag.String("t2.age", "within", "old prune clock")
 var t2Phase = flag.String("t2.phase", "", "seed or verify")
 
-type t2Runtime struct{ archiveRuntimeFake }
+type t2Runtime struct {
+	archiveRuntimeFake
+	gone map[string]bool // detached and not adopted: the runner forgot them
+}
 
-func (*t2Runtime) ArchiveFacts(ids []string) map[string]ArchiveRuntimeFacts {
+func (r *t2Runtime) ArchiveFacts(ids []string) map[string]ArchiveRuntimeFacts {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	facts := map[string]ArchiveRuntimeFacts{}
 	for _, id := range ids {
-		if id == "cold" {
+		if r.gone[id] {
+			continue
+		}
+		switch id {
+		case "cold":
 			facts[id] = ArchiveRuntimeFacts{Known: true, Lead: true, Parked: true}
+		case "active":
+			facts[id] = ArchiveRuntimeFacts{Known: true, Lead: true}
+		case "opchild":
+			// (3789)=a: a closed subagent of the open, hot "active" lead.
+			facts[id] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "active"}
 		}
 	}
 	return facts
+}
+
+func (r *t2Runtime) ArchiveDetach(id string) error {
+	r.mu.Lock()
+	if r.gone == nil {
+		r.gone = map[string]bool{}
+	}
+	r.gone[id] = true
+	r.mu.Unlock()
+	return r.archiveRuntimeFake.ArchiveDetach(id)
+}
+
+func (r *t2Runtime) AdoptArchived(id string) error {
+	r.mu.Lock()
+	delete(r.gone, id)
+	r.mu.Unlock()
+	return r.archiveRuntimeFake.AdoptArchived(id)
 }
 
 // TestArchiveT2RoundTrip is intentionally split across processes. The middle
@@ -51,17 +82,20 @@ func TestArchiveT2RoundTrip(t *testing.T) {
 		now = seed.Add(RegistryRetention + 24*time.Hour)
 	}
 	a.now = func() time.Time { return now }
-	cold := []string{"cold", "unstar", "deleted", "onlycold"}
+	cold := []string{"cold", "unstar", "deleted", "onlycold", "opchild"}
 	hot := []string{"active", "asleep", "stopped", "hidden", "retired", "cli", "child"}
 	if *t2Phase == "seed" {
 		doc := emptyLayout()
 		doc.WorkspaceOrder = []string{"/w", "/only"}
-		doc.Workspaces["/w"] = &railLayoutWS{Order: []string{"active", "cold", "asleep", "unstar", "deleted"}, Stars: []string{"cold", "unstar", "deleted"}}
+		doc.Workspaces["/w"] = &railLayoutWS{Order: []string{"active", "opchild", "cold", "asleep", "unstar", "deleted"}, Stars: []string{"cold", "unstar", "deleted", "opchild"}}
 		doc.Workspaces["/only"] = &railLayoutWS{Order: []string{"onlycold"}, Stars: []string{"onlycold"}}
 		replaceLayoutForTest(t, layout, doc)
 		var rows []wsmeta.CatalogRow
-		var g archiveGroup
+		var g, op archiveGroup
 		g.ID = "roundtrip"
+		// The open-parent child detaches alone: its closure is itself plus the
+		// single link to its hot, open parent.
+		op.ID, op.closure, op.parentLink = "opchild", []string{"opchild"}, "active"
 		for _, id := range append(slices.Clone(cold), hot...) {
 			reg := Registration{ReplyID: id, Project: dir, Harness: "claude", RegisteredAt: seed.Add(-48 * time.Hour).Format(time.RFC3339)}
 			class := ""
@@ -74,7 +108,7 @@ func TestArchiveT2RoundTrip(t *testing.T) {
 				reg.Agent = true
 				reg.EndedAt = seed.Add(-time.Hour).Format(time.RFC3339)
 				class = "retired_lead"
-			case "child":
+			case "child", "opchild":
 				reg.Hosted = true
 				reg.Agent = true
 				reg.EndedAt = seed.Add(-time.Hour).Format(time.RFC3339)
@@ -95,7 +129,9 @@ func TestArchiveT2RoundTrip(t *testing.T) {
 			raw, _ := json.Marshal(Session{Registration: reg, Hidden: id == "hidden"})
 			row := wsmeta.CatalogRow{ReplyID: id, Location: wsmeta.ArchiveHot, BucketDate: "20261210", ArchiveActivity: seed.Add(-48 * time.Hour).UnixMilli(), DateSource: "registered", ExpiryClass: class, ExpiryBasisAt: reg.LastSeen().UnixMilli(), RowJSON: raw}
 			rows = append(rows, row)
-			if slices.Contains(cold, id) {
+			if id == "opchild" {
+				op.Members = append(op.Members, archiveMember{ID: id, Bucket: row.BucketDate, Row: row, Stamp: reg.LastSeen()})
+			} else if slices.Contains(cold, id) {
 				g.Members = append(g.Members, archiveMember{ID: id, Bucket: row.BucketDate, Row: row, Stamp: reg.LastSeen()})
 			}
 		}
@@ -108,7 +144,8 @@ func TestArchiveT2RoundTrip(t *testing.T) {
 			}
 		}
 		shadowOK(t, a.archiveGroup(ctx, g))
-		facts := railFactsOf(RailView{Workspaces: []RailWorkspace{{Path: "/w", Sessions: []RailRow{{ReplyID: "active"}, {ReplyID: "asleep"}, {ReplyID: "cold"}, {ReplyID: "unstar"}, {ReplyID: "deleted"}}}, {Path: "/only", Sessions: []RailRow{{ReplyID: "onlycold"}}}}})
+		shadowOK(t, a.archiveGroup(ctx, op))
+		facts := railFactsOf(RailView{Workspaces: []RailWorkspace{{Path: "/w", Sessions: []RailRow{{ReplyID: "active"}, {ReplyID: "opchild"}, {ReplyID: "asleep"}, {ReplyID: "cold"}, {ReplyID: "unstar"}, {ReplyID: "deleted"}}}, {Path: "/only", Sessions: []RailRow{{ReplyID: "onlycold"}}}}})
 		shadowApply(t, layout, railLayoutRequest{Op: "unstar", RID: "unstar"}, facts)
 		shadowOK(t, os.RemoveAll(ArchivedSessionDir(dir, "20261210", "deleted")))
 		shadowOK(t, meta.CatalogDelete(ctx, []string{"deleted"}))
@@ -138,7 +175,7 @@ func TestArchiveT2RoundTrip(t *testing.T) {
 	shadowOK(t, err)
 	rows, err := meta.CatalogGet(ctx, append(slices.Clone(cold), hot...))
 	shadowOK(t, err)
-	for _, id := range []string{"cold", "unstar", "onlycold"} {
+	for _, id := range []string{"cold", "unstar", "onlycold", "opchild"} {
 		assertArchiveBytes(t, ArchivedSessionDir(dir, "20261210", id), id)
 		if rows[id].Location != wsmeta.ArchiveArchived {
 			t.Fatalf("cold catalog %s: %+v", id, rows[id])
@@ -153,6 +190,9 @@ func TestArchiveT2RoundTrip(t *testing.T) {
 	}
 	if !slices.Contains(w.Order, "cold") || slices.Index(w.Order, "cold") > slices.Index(w.Order, "asleep") {
 		t.Fatalf("cold anchor lost: %v", w.Order)
+	}
+	if i := slices.Index(w.Order, "opchild"); i < 0 || i > slices.Index(w.Order, "cold") || !slices.Contains(w.Stars, "opchild") {
+		t.Fatalf("open-parent child placement lost: %+v", w)
 	}
 	only := layout.doc.Workspaces["/only"]
 	if only == nil || !slices.Contains(only.Stars, "onlycold") || !slices.Contains(layout.doc.WorkspaceOrder, "/only") {
@@ -191,5 +231,5 @@ func TestArchiveT2RoundTrip(t *testing.T) {
 			t.Fatal("post-cutover file edit imported")
 		}
 	}
-	t.Logf("v0.55.6 roundtrip mode=%s age=%s: archive bytes, cold scope/order/stars, explicit unstar/delete, hot edits, expiry and board verified", *t2Mode, *t2Age)
+	t.Logf("v0.55.6 roundtrip mode=%s age=%s: archive bytes, cold scope/order/stars, explicit unstar/delete, open-parent child placement, hot edits, expiry and board verified", *t2Mode, *t2Age)
 }
