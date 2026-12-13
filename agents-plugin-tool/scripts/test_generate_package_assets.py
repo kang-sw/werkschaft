@@ -162,6 +162,47 @@ class GenerationTests(unittest.TestCase):
         self.generate()
         self.generate(check=True)
 
+    def test_cli_manifest_regeneration_and_strict_drift_modes(self):
+        manifest = self.source.parent / 'manifest.json'
+        stale = manifest.read_bytes()
+        self.source.write_bytes(b'first\r\nsecond\r\n')
+        self.source.with_name('z.txt').write_bytes(b'z')
+        self.source.with_name('a.txt').write_bytes(b'a')
+        args = [sys.executable, str(SCRIPT), '--checkout', str(self.repo),
+                '--output', str(self.output)]
+        for mode in ([], ['--check']):
+            proc = subprocess.run(args + mode, capture_output=True)
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertIn(b'--regen-manifest', proc.stderr)
+            self.assertEqual(manifest.read_bytes(), stale)
+            self.assertFalse(self.output.exists())
+        proc = subprocess.run(args + ['--regen-manifest', '--check'], capture_output=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn(b'not allowed with argument', proc.stderr)
+        self.assertEqual(manifest.read_bytes(), stale)
+        self.assertFalse(self.output.exists())
+        subprocess.run(args + ['--regen-manifest'], check=True)
+        expected = ('{\n  "schema_version": 1,\n  "files": {\n'
+                    '    "a.txt": "' + hashlib.sha256(b'a').hexdigest() + '",\n'
+                    '    "asset.txt": "' + hashlib.sha256(b'first\nsecond\n').hexdigest() + '",\n'
+                    '    "z.txt": "' + hashlib.sha256(b'z').hexdigest() + '"\n  }\n}\n').encode()
+        self.assertEqual(manifest.read_bytes(), expected)
+        stamp = manifest.stat().st_mtime_ns
+        subprocess.run(args + ['--regen-manifest'], check=True)
+        self.assertEqual(manifest.read_bytes(), expected)
+        self.assertEqual(manifest.stat().st_mtime_ns, stamp)
+        subprocess.run(args + ['--check'], check=True)
+
+    def test_regeneration_matches_shipped_canonical_bytes(self):
+        root = self.repo / 'agents-plugin-wsflow/rsrc'
+        shutil.rmtree(root)
+        shutil.copytree(REPO / 'agents-plugin-wsflow/rsrc', root)
+        manifest = root / 'manifest.json'
+        expected = manifest.read_bytes().replace(b'\r\n', b'\n')
+        manifest.write_bytes(b'stale')
+        generator.regenerate_resource_manifest(self.repo)
+        self.assertEqual(manifest.read_bytes(), expected)
+
     def test_rsrc_manifest_directory_scan_failure_is_not_ignored(self):
         self.generate()
         with mock.patch.object(os, 'scandir', side_effect=OSError('controlled denied')):
