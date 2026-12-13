@@ -45,8 +45,11 @@ func (d *Daemon) swapDevAssets(root *wsdevassets.Root) (*wsdevassets.Snapshot, b
 
 func (d *Daemon) closeDevAssets() {
 	d.liveAssetsMu.Lock()
-	defer d.liveAssetsMu.Unlock()
-	d.liveAssetWatcher.Close()
+	owner := d.liveAssetWatcher
+	d.liveAssetsMu.Unlock()
+	// stop is already closed; later swaps are refused under liveAssetsMu.
+	// Drain watchers without holding the request publication lock.
+	owner.Close()
 }
 
 // LogDevAssets writes the one-line notice that the daemon serves dev assets.

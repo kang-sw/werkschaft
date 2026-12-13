@@ -22,12 +22,29 @@ func assetPaths(root *Root) []string {
 // elsewhere under the source root. Remember link paths (including broken ones)
 // so a later repair, retarget, or target edit is detected without request I/O.
 func sourceState(root *Root, starts []string) (string, []string) {
+	return sourceStateUntil(root, starts, nil)
+}
+
+func stopped(stop <-chan struct{}) bool {
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
+	}
+}
+
+func sourceStateUntil(root *Root, starts []string, stop <-chan struct{}) (string, []string) {
+	return sourceStateWalk(root, starts, stop, filepath.WalkDir)
+}
+
+func sourceStateWalk(root *Root, starts []string, stop <-chan struct{}, walkDir func(string, fs.WalkDirFunc) error) (string, []string) {
 	var state strings.Builder
 	var links []string
 	seen := make(map[string]bool)
 	var walk func(string)
 	walk = func(start string) {
-		if seen[start] {
+		if stopped(stop) || seen[start] {
 			return
 		}
 		seen[start] = true
@@ -38,10 +55,16 @@ func sourceState(root *Root, starts []string) (string, []string) {
 			return
 		}
 		wsstate.CountFileIO("walk_dir")
-		err = filepath.WalkDir(start, func(path string, entry fs.DirEntry, err error) error {
+		err = walkDir(start, func(path string, entry fs.DirEntry, err error) error {
+			if stopped(stop) {
+				return fs.SkipAll
+			}
 			if err != nil {
 				fmt.Fprintf(&state, "%s:%v;", path, err)
 				return nil
+			}
+			if stopped(stop) {
+				return fs.SkipAll
 			}
 			wsstate.CountFileIO("stat")
 			info, err := entry.Info()
