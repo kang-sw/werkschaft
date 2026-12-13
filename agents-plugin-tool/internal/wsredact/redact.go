@@ -139,6 +139,9 @@ func Redact(s string) (string, []Match) {
 // userinfoSpans is the span URLCredentials' userinfo rule replaces: between
 // the scheme and the last '@'.
 func userinfoSpans(s string) [][2]int {
+	if !strings.Contains(s, "://") {
+		return nil // Literal prefilter: the NFA scan is slow on large URL-free text.
+	}
 	var spans [][2]int
 	for _, m := range urlUserinfo.FindAllStringSubmatchIndex(s, -1) {
 		spans = append(spans, [2]int{m[3], m[1] - 1})
@@ -149,6 +152,9 @@ func userinfoSpans(s string) [][2]int {
 // querySpans are the spans URLCredentials' query rule replaces: every value
 // after "=", or a whole parameter without one.
 func querySpans(s string) [][2]int {
+	if !strings.Contains(s, "://") {
+		return nil // Same literal prefilter as userinfoSpans.
+	}
 	var spans [][2]int
 	for _, m := range urlQuery.FindAllStringSubmatchIndex(s, -1) {
 		start, end := m[4], m[5]

@@ -11,7 +11,7 @@ func TestWerkCheckpointDialogHasNoFailedTools(t *testing.T) {
 	archive.observe(userItem("recent question"))
 	archive.observe(json.RawMessage(callOf("c1", "exec", `{"command":"verify"}`)))
 	archive.observe(functionOutputItem("c1", "Error: journal output lacks failure metadata"))
-	checkpoint := archive.summary(CompactionState{}, nil, archive.dialog("journal"), true, "")
+	checkpoint := archive.summary(CompactionState{}, nil, archive.dialog("journal"), true, "", "", "")
 	if !strings.Contains(checkpoint, "<dialog>") || !strings.Contains(checkpoint, "recent question") || strings.Contains(checkpoint, "<failed-tools>") || strings.Contains(checkpoint, "<transcript") || strings.Contains(checkpoint, "journal output lacks failure metadata") {
 		t.Fatal(checkpoint)
 	}

@@ -37,7 +37,15 @@ type doUnknown struct{}
 
 func shouldAutoInjectJSONFormat(canonical string) bool {
 	meta, ok := ToolCatalogMetadata(canonical)
-	return ok && meta.HasFormatParam && meta.ReturnType != "" && meta.ReturnType != "string" && formatSchemaAcceptsJSON(toolInputSchema(canonical))
+	if !ok || meta.ReturnType == "" || meta.ReturnType == "string" {
+		return false
+	}
+	if meta.HasFormatParam {
+		return formatSchemaAcceptsJSON(toolInputSchema(canonical))
+	}
+	// compact advertises no format (zero-arg lever) but still accepts it as a
+	// hidden T0 alias; keep Code Mode returning its advertised result object.
+	return canonical == "compact" && isCompactHiddenAlias("format")
 }
 
 func formatSchemaAcceptsJSON(schema map[string]any) bool {
@@ -129,7 +137,7 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 		}
 		property, declared := properties[key]
 		if !declared {
-			allowed := key == "session_key" || name == "compact" && key == "lead_summary" ||
+			allowed := key == "session_key" || name == "compact" && isCompactHiddenAlias(key) ||
 				key == "context" && (name == "playbook.read" || name == "playbook.render") ||
 				name == "playbook.render" && key == "tier_override" ||
 				name == "exec.locked" && key == "lane"

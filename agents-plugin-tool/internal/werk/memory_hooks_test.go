@@ -39,13 +39,13 @@ func TestSummarizeCompactionHook(t *testing.T) {
 			var requests []CompactionSummaryRequest
 			secret := "fixture-private-key"
 			a := memoryHookAgent(t, Config{Lead: lead, Endpoint: model, SummarySecrets: []string{secret},
-				SummarizeCompaction: func(_ context.Context, req CompactionSummaryRequest) ([]string, bool, error) {
+				SummarizeCompaction: func(_ context.Context, req CompactionSummaryRequest) (CompactionSummaryResult, error) {
 					requests = append(requests, req)
 					prose := make([]string, len(wscompact.ProseFields()))
 					// Above the former 2 KiB field, 16 KiB prior-summary and 32 KiB reply cuts.
 					prose[0] = secret + strings.Repeat("x", 40<<10)
 					prose[1] = "Pooled summary"
-					return prose, true, nil
+					return CompactionSummaryResult{Prose: prose}, nil
 				},
 			})
 			a.append(userItem("Keep " + secret + " private"))
@@ -90,9 +90,9 @@ func TestSummarizeCompactionHook(t *testing.T) {
 			if !strings.Contains(requests[1].PreviousSummary, strings.Repeat("x", 40<<10)) || strings.Contains(requests[1].PreviousSummary, secret) {
 				t.Fatalf("prior summary carryover cut or leaked: %d bytes", len(requests[1].PreviousSummary))
 			}
-			a.cfg.SummarizeCompaction = func(context.Context, CompactionSummaryRequest) ([]string, bool, error) {
+			a.cfg.SummarizeCompaction = func(context.Context, CompactionSummaryRequest) (CompactionSummaryResult, error) {
 				t.Error("explicit summary entered hook")
-				return nil, false, nil
+				return CompactionSummaryResult{}, nil
 			}
 			must(t, a.compactWithSummary(context.Background(), wscompact.DraftFromSummary(&wscompact.LeadSummary{Prose: []string{strings.Repeat("verbatim", 500)}})))
 			if !strings.Contains(a.store.checkpointLine().Summary, strings.Repeat("verbatim", 500)) {
@@ -113,64 +113,104 @@ func TestSummarizeCompactionHook(t *testing.T) {
 	}
 }
 
-func TestSummarizeCompactionFallbacks(t *testing.T) {
-	for _, mode := range []string{"nil", "unhandled", "error", "malformed", "empty", "cancel", "double-failure"} {
+// Werk never summarizes with the session's own model (D3): a missing hook, a
+// failed ladder, invalid prose or a cancelled ladder context all land on the
+// deterministic fallback, which replaces the transcript in place.
+func TestSummarizeCompactionDeterministicFallback(t *testing.T) {
+	for _, mode := range []string{"nil", "error", "malformed", "cancel", "empty"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			model := &scripted{steps: []func(context.Context, Request, StreamHandler) (*Response, error){reply(compactProseReply("self summary"))}}
-			if mode == "double-failure" {
-				model.steps[0] = failWith(errors.New("primary failed"))
-			}
+			model := &scripted{}
 			var lines []Line
 			a := memoryHookAgent(t, Config{Endpoint: model, Emit: func(l Line) { lines = append(lines, l) }})
 			if mode != "nil" {
-				a.cfg.SummarizeCompaction = func(context.Context, CompactionSummaryRequest) ([]string, bool, error) {
+				a.cfg.SummarizeCompaction = func(context.Context, CompactionSummaryRequest) (CompactionSummaryResult, error) {
+					// A failed ladder still reports the preceding cut and never a pass.
+					link := CompactionCutLink{PrevCutID: "cut-prev", Pass: 4, Omitted: &wscompact.OmittedRange{Count: 3}}
 					switch mode {
-					case "unhandled":
-						return []string{"ignored"}, false, nil
-					case "error", "double-failure":
-						return nil, true, errors.New("pool failed")
+					case "error":
+						return CompactionSummaryResult{Link: link}, errors.New("pool failed")
 					case "malformed":
-						return []string{"wrong shape"}, true, nil
+						return CompactionSummaryResult{Prose: []string{"wrong shape"}, Link: link}, nil
 					case "cancel":
 						cancel()
-						return nil, true, ctx.Err()
+						return CompactionSummaryResult{Link: link}, ctx.Err()
 					default:
-						return make([]string, len(wscompact.ProseFields())), true, nil
+						return CompactionSummaryResult{Prose: make([]string, len(wscompact.ProseFields()))}, nil
 					}
 				}
 			}
-			original := userItem("original")
-			a.append(original)
-			must(t, a.log.Flush())
-			rawBefore, err := os.ReadFile(segmentPath(a.cfg.Dir, a.session))
-			must(t, err)
+			a.append(userItem("original"))
+			a.append(json.RawMessage(callOf("call-1", "read_file", `{"path":"notes.txt"}`)))
+			a.append(functionOutputItem("call-1", "ok"))
 			a.reportCompaction(ctx, nil)
-			if mode == "cancel" || mode == "double-failure" {
-				if len(lines) == 0 || lines[len(lines)-1].T != LineCompactFailed {
-					t.Fatal("missing failure event")
+			for _, l := range lines {
+				if l.T == LineCompactFailed {
+					t.Fatalf("compaction hard-failed: %+v", l)
 				}
-				if !reflect.DeepEqual(a.Transcript(), []json.RawMessage{original}) {
-					t.Fatal("failed summary replaced transcript")
+			}
+			if len(model.requests()) != 0 {
+				t.Fatal("compaction summarized with the session's own model")
+			}
+			cp := a.store.checkpointLine()
+			if cp == nil || !reflect.DeepEqual(a.Transcript(), []json.RawMessage{userItem(cp.Summary)}) {
+				t.Fatal("deterministic fallback did not replace the transcript in place")
+			}
+			if strings.Contains(cp.Summary, "omitted from this view") {
+				t.Fatal("unaccepted pass leaked its omitted-range notice")
+			}
+			switch mode {
+			case "nil", "empty":
+				if cp.CutLink != nil {
+					t.Fatalf("unexpected cut link %+v", cp.CutLink)
 				}
-				must(t, a.Close())
-				rawAfter, err := os.ReadFile(segmentPath(a.cfg.Dir, a.session))
-				must(t, err)
-				if !bytes.Equal(rawBefore, rawAfter) {
-					t.Fatal("failed summary changed store")
+			default:
+				if cp.CutLink == nil || cp.CutLink.PrevCutID != "cut-prev" || cp.CutLink.Pass != 0 || cp.CutLink.Omitted != nil {
+					t.Fatalf("fallback cut link = %+v", cp.CutLink)
 				}
-				if mode == "cancel" && len(model.requests()) != 0 {
-					t.Fatal("cancellation invoked fallback")
-				}
-			} else if mode == "empty" {
-				if cp := a.store.checkpointLine(); cp == nil || len(model.requests()) != 0 {
-					t.Fatalf("all-empty handled summary should succeed without primary-model fallback: cp=%+v reqs=%d", cp, len(model.requests()))
-				}
-			} else if cp := a.store.checkpointLine(); cp == nil || !strings.Contains(cp.Summary, "self summary") || len(model.requests()) != 1 {
-				t.Fatal("did not fall back to primary model")
+			}
+			// The session continues: a further turn's delta compacts again.
+			a.append(userItem("next turn"))
+			must(t, a.compact(context.Background()))
+			if next := a.store.checkpointLine(); next == nil || next.Sequence != cp.Sequence+1 {
+				t.Fatal("session did not continue after the fallback")
 			}
 		})
+	}
+}
+
+// An accepted trimmed pass renders the omitted-range notice into the restored
+// checkpoint and carries its cut linkage through the committed line and replay.
+func TestSummarizeCompactionAcceptedPassLinkAndNotice(t *testing.T) {
+	omitted := &wscompact.OmittedRange{FirstID: "evt-first", LastID: "evt-last", FirstSource: "audit", LastSource: "ring",
+		FirstAt: time.UnixMilli(1000).UTC(), LastAt: time.UnixMilli(2000).UTC(), Count: 2}
+	var lines []Line
+	a := memoryHookAgent(t, Config{Emit: func(l Line) { lines = append(lines, l) },
+		SummarizeCompaction: func(context.Context, CompactionSummaryRequest) (CompactionSummaryResult, error) {
+			prose := make([]string, len(wscompact.ProseFields()))
+			prose[3] = "pass two work"
+			return CompactionSummaryResult{Prose: prose, Link: CompactionCutLink{PrevCutID: "cut-prev", Pass: 2, Omitted: omitted}}, nil
+		}})
+	a.append(userItem("delta"))
+	must(t, a.compact(context.Background()))
+	cp := a.store.checkpointLine()
+	if cp == nil || !strings.Contains(cp.Summary, "pass two work") || !strings.Contains(cp.Summary, wscompact.OmittedNotice(omitted)) {
+		t.Fatalf("checkpoint lacks the accepted pass or its omitted notice: %+v", cp)
+	}
+	want := CompactionCutLink{PrevCutID: "cut-prev", Pass: 2, Omitted: omitted}
+	if cp.CutLink == nil || !reflect.DeepEqual(*cp.CutLink, want) {
+		t.Fatalf("cut link = %+v", cp.CutLink)
+	}
+	if last := lines[len(lines)-1]; last.T != LineCheckpoint || last.CutLink == nil || last.CutLink.PrevCutID != "cut-prev" {
+		t.Fatalf("checkpoint line = %+v", last)
+	}
+	must(t, a.Close())
+	store, _, err := OpenStore(a.cfg.Dir, a.session, nil)
+	must(t, err)
+	defer store.Close()
+	if got := store.checkpointLine(); got == nil || got.CutLink == nil || got.CutLink.Pass != 2 || got.CutLink.Omitted.FirstID != "evt-first" {
+		t.Fatalf("replayed cut link = %+v", got)
 	}
 }
 

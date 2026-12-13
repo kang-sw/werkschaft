@@ -194,7 +194,7 @@ func TestClaudeWorkerCompactionSteerDecoupledFromItemSteer(t *testing.T) {
 	toolBoundary(c, &bt, "soft1", 1)
 	eventually(t, "Claude worker received Soft-band compaction steer", func() bool {
 		for _, in := range h.userInputs(holder) {
-			if strings.Contains(in, "checkpoint 1/6") && strings.Contains(in, "ws/compact with summary") {
+			if strings.Contains(in, "checkpoint 1/6") && strings.Contains(in, "ws/compact") {
 				return true
 			}
 		}
@@ -212,7 +212,7 @@ func TestClaudeWorkerCompactionSteerDecoupledFromItemSteer(t *testing.T) {
 	})
 	eventually(t, "Claude worker received Hard Stage 1 compaction steer", func() bool {
 		for _, in := range h.userInputs(holder) {
-			if strings.Contains(in, "Hard compaction threshold reached") && strings.Contains(in, "ws/compact with summary") {
+			if strings.Contains(in, "Hard compaction threshold reached") && strings.Contains(in, "ws/compact") {
 				return true
 			}
 		}
@@ -363,7 +363,7 @@ func TestWerkWorkerDeliversMidTurnCompactionSteersViaDurableSteerProcess(t *test
 	tok := int64(210_000)
 	c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
 	c.steerCompaction(true)
-	if len(proc.steers) != 1 || !strings.Contains(proc.steers[0].Text, "ws/compact with summary") || !strings.Contains(proc.steers[0].Text, "reread") {
+	if len(proc.steers) != 1 || !strings.Contains(proc.steers[0].Text, "ws/compact") || !strings.Contains(proc.steers[0].Text, "agenda.set") {
 		t.Fatalf("Werk soft steer = %+v", proc.steers)
 	}
 	if c.compactWorkerBand != 1 {
@@ -374,7 +374,7 @@ func TestWerkWorkerDeliversMidTurnCompactionSteersViaDurableSteerProcess(t *test
 	tok = 510_000
 	c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
 	c.steerCompaction(false)
-	if len(proc.steers) != 2 || !strings.Contains(proc.steers[1].Text, "Hard compaction threshold reached") || !strings.Contains(proc.steers[1].Text, "ws/compact with summary") {
+	if len(proc.steers) != 2 || !strings.Contains(proc.steers[1].Text, "Hard compaction threshold reached") || !strings.Contains(proc.steers[1].Text, "ws/compact") {
 		t.Fatalf("Werk hard steer = %+v", proc.steers)
 	}
 	if !c.compactHardSteered {

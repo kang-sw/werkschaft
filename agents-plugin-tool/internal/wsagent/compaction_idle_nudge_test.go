@@ -454,7 +454,6 @@ func TestIdleCompactionNudgePendingWorkAndSessionGuards(t *testing.T) {
 		{"quota continuation", func(c *conv) func() { c.quotaC = make(chan time.Time); return func() { c.quotaC = nil } }},
 		{"pending compact", func(c *conv) func() { c.compactPending = &compactRequest{}; return func() { c.compactPending = nil } }},
 		{"resume", func(c *conv) func() { c.compactResume = true; return func() { c.compactResume = false } }},
-		{"stage one", func(c *conv) func() { c.compactStage1Active = true; return func() { c.compactStage1Active = false } }},
 		{"regular nudge", func(c *conv) func() {
 			c.compactNudge = compactionNudge{standalone: true, level: 1}
 			return func() { c.compactNudge = compactionNudge{} }

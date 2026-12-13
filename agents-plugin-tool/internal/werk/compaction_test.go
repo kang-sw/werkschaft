@@ -38,11 +38,19 @@ func TestCheckpointSelectsOnlySummaryAndDeltasAfterReopen(t *testing.T) {
 	model := &scripted{steps: []func(context.Context, Request, StreamHandler) (*Response, error){
 		reply(callOf("book", "playbook_read", `{"name":"implement","ticket_stem":"`+ticket+`","phase":4}`)),
 		reply(msgItem("The first turn finished.")),
-		reply(compactProseReply("Review the worker's changes.")),
 	}}
 	var lines []Line
+	var summaries []CompactionSummaryRequest
 	cfg := Config{Dir: dir, Session: session, Model: "fixture", Authority: AuthorityReadOnly, Endpoint: model, WS: ws,
-		Emit: func(line Line) { lines = append(lines, line) }}
+		Emit: func(line Line) { lines = append(lines, line) },
+		SummarizeCompaction: func(_ context.Context, req CompactionSummaryRequest) (CompactionSummaryResult, error) {
+			summaries = append(summaries, req)
+			prose := make([]string, len(wscompact.ProseFields()))
+			for i := range prose {
+				prose[i] = "Review the worker's changes."
+			}
+			return CompactionSummaryResult{Prose: prose}, nil
+		}}
 	a, err := New(cfg)
 	must(t, err)
 	t.Cleanup(func() { _ = a.Close() })
@@ -77,14 +85,13 @@ func TestCheckpointSelectsOnlySummaryAndDeltasAfterReopen(t *testing.T) {
 			t.Errorf("checkpoint missing prose for %q", field.Heading)
 		}
 	}
-	requests := model.requests()
-	summary := requests[len(requests)-1]
-	if len(summary.Tools) != 0 || len(summary.Input) != 1 || bytes.Contains(summary.Input[0], []byte("TOOL-RESULT-SENTINEL")) {
-		t.Fatal("summary call exposed tools or passing output")
+	if got := len(model.requests()); got != 2 || len(summaries) != 1 {
+		t.Fatalf("compaction used the session model (%d requests) or skipped the hook (%d)", got, len(summaries))
 	}
-	var summaryItem struct{ Content []struct{ Text string } }
-	must(t, json.Unmarshal(summary.Input[0], &summaryItem))
-	_, stream := summaryPromptParts(t, summaryItem.Content[0].Text)
+	stream := summaries[0].Transcript.Stream(100)
+	if strings.Contains(stream, "TOOL-RESULT-SENTINEL") {
+		t.Fatal("summary request exposed passing output")
+	}
 	results := 0
 	for _, row := range compactEvidenceRecords(t, stream) {
 		if row.Type == "tool_result" {
@@ -146,7 +153,7 @@ func TestCheckpointSelectsOnlySummaryAndDeltasAfterReopen(t *testing.T) {
 	}
 	close(cmd)
 	must(t, <-done)
-	requests = nextModel.requests()
+	requests := nextModel.requests()
 	if len(requests) != 1 || len(requests[0].Input) != 2 || !bytes.Equal(requests[0].Input[0], userItem(cp.Text)) ||
 		!bytes.Equal(requests[0].Input[1], userItem("Follow up.")) {
 		t.Fatal("model received more than the checkpoint and new input")
@@ -264,7 +271,7 @@ func TestLeadCheckpointUsesFreshStateAndBoundedEvidence(t *testing.T) {
 }
 
 func TestCheckpointFailureLeavesInputIntact(t *testing.T) {
-	for _, mode := range []string{"endpoint", "malformed", "append", "active turn"} {
+	for _, mode := range []string{"append", "active turn"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, session := t.TempDir(), NewSessionID()
 			store, _, err := OpenStore(dir, session, nil)
@@ -276,14 +283,7 @@ func TestCheckpointFailureLeavesInputIntact(t *testing.T) {
 				must(t, store.Append(original))
 			}
 			must(t, store.Close())
-			response := reply(compactProseReply("new summary"))
-			switch mode {
-			case "endpoint":
-				response = failWith(errors.New("unavailable"))
-			case "malformed":
-				response = reply(msgItem(`{"next_step":{}}`))
-			}
-			model := &scripted{steps: []func(context.Context, Request, StreamHandler) (*Response, error){response}}
+			model := &scripted{}
 			var last Line
 			a, err := New(Config{Dir: dir, Session: session, Authority: AuthorityReadOnly, Endpoint: model,
 				Emit: func(line Line) { last = line }, BeforeAppend: func(raw json.RawMessage) error {
@@ -298,8 +298,8 @@ func TestCheckpointFailureLeavesInputIntact(t *testing.T) {
 			if last.T != LineCompactFailed {
 				t.Fatalf("expected a failed compaction event: %+v", last)
 			}
-			if mode == "active turn" && len(model.requests()) != 0 {
-				t.Fatal("an active turn started a summary")
+			if len(model.requests()) != 0 {
+				t.Fatal("compaction called the session model")
 			}
 			check := func(items []json.RawMessage) {
 				t.Helper()
@@ -428,12 +428,12 @@ func TestWerkZeroDeltaCarryoverRollingDialogAndPartialOverlay(t *testing.T) {
 		RereadFiles: func(paths []string, maxBytes int64) map[string]string {
 			return wsdashboard.ReadWorktreeTextFiles(root, paths, maxBytes)
 		},
-		SummarizeCompaction: func(_ context.Context, req CompactionSummaryRequest) ([]string, bool, error) {
+		SummarizeCompaction: func(_ context.Context, req CompactionSummaryRequest) (CompactionSummaryResult, error) {
 			hookReqs = append(hookReqs, req)
 			prose := make([]string, len(wscompact.ProseFields()))
 			prose[0] = "sticky-pref"
 			prose[3] = "delta-work"
-			return prose, true, nil
+			return CompactionSummaryResult{Prose: prose}, nil
 		},
 	})
 	must(t, err)
@@ -510,15 +510,11 @@ func TestWerkZeroDeltaCarryoverRollingDialogAndPartialOverlay(t *testing.T) {
 	}
 }
 
-func TestWerkPhase2IncrementalDeltaMergeAndClearSemantics(t *testing.T) {
+// The pooled hook's prose merges as delivered; with no hook result the
+// deterministic fallback carries prior sticky prose (never the session model).
+func TestWerkPhase2HookDeltaClearAndDeterministicCarryover(t *testing.T) {
 	ctx := context.Background()
-	bigText := strings.Repeat("한글앵커", 1000)
-	rawBig, _ := json.Marshal(map[string]string{"current_work": bigText})
-	model := &scripted{steps: []func(context.Context, Request, StreamHandler) (*Response, error){
-		reply(msgItem(`{"current_work":"Updated Phase 2 in internal/werk/compaction.go","mood_rapport":"","next_step":null}`)),
-		reply(msgItem(`{}`)),
-		reply(msgItem(string(rawBig))),
-	}}
+	model := &scripted{}
 	var cp Line
 	var hookCalls int
 	var hookReply []string
@@ -539,12 +535,12 @@ func TestWerkPhase2IncrementalDeltaMergeAndClearSemantics(t *testing.T) {
 				cp = l
 			}
 		},
-		SummarizeCompaction: func(_ context.Context, _ CompactionSummaryRequest) ([]string, bool, error) {
+		SummarizeCompaction: func(_ context.Context, _ CompactionSummaryRequest) (CompactionSummaryResult, error) {
 			if !hookEnabled {
-				return nil, false, nil
+				return CompactionSummaryResult{}, errors.New("pooled summary unavailable")
 			}
 			hookCalls++
-			return hookReply, true, nil
+			return CompactionSummaryResult{Prose: hookReply}, nil
 		},
 	})
 	must(t, err)
@@ -564,62 +560,37 @@ func TestWerkPhase2IncrementalDeltaMergeAndClearSemantics(t *testing.T) {
 	must(t, err)
 	a.reportCompaction(ctx, seed)
 
-	// 1. Primary model (compactModelProse) partial delta update:
-	//    updates current_work, sets mood_rapport="", sets next_step=null, omits sticky fields.
-	a.append(userItem("turn 2: updated current_work and finished sprint mood"))
+	// 1. Hook unavailable: the deterministic fallback carries the prior prose.
+	a.append(userItem("turn 2: no pooled route"))
 	a.reportCompaction(ctx, nil)
-	if len(model.requests()) != 1 {
-		t.Fatalf("expected 1 model call, got %d", len(model.requests()))
-	}
-	if !strings.Contains(model.requests()[0].Instructions, "incremental delta merge") ||
-		!strings.Contains(model.requests()[0].Instructions, "mood_rapport") {
-		t.Fatalf("proseInstructions missing incremental merge guidance: %s", model.requests()[0].Instructions)
-	}
-	for _, want := range []string{
-		"Keep replies brief",
-		"Run go test -race",
-		"Commit d2da12c29: keep T0 compatibility",
-		"Updated Phase 2 in internal/werk/compaction.go",
-		"Finish Phase 2",
-		"Unresolved: confirm anchor a/b.go",
-	} {
+	for _, want := range []string{"Keep replies brief", "Run go test -race", "Commit d2da12c29: keep T0 compatibility"} {
 		if !strings.Contains(cp.Text, want) {
-			t.Fatalf("partial merge checkpoint missing %q:\n%s", want, cp.Text)
+			t.Fatalf("deterministic checkpoint missing %q:\n%s", want, cp.Text)
 		}
 	}
-	if strings.Contains(cp.Text, "Focused sprint mood") {
-		t.Fatalf("explicit clear failed to remove mood_rapport:\n%s", cp.Text)
-	}
 
-	// 2. Primary model no-op {} preserves all prior prose without error.
-	a.append(userItem("turn 3: minor ack"))
-	a.reportCompaction(ctx, nil)
-	if !strings.Contains(cp.Text, "Keep replies brief") || !strings.Contains(cp.Text, "Updated Phase 2 in internal/werk/compaction.go") {
-		t.Fatalf("noop {} did not preserve prior prose:\n%s", cp.Text)
-	}
-
-	// 3. Pooled SummarizeCompaction hook returning all-empty clear-all succeeds
-	//    WITHOUT firing a secondary compactModelProse retry!
-	reqsBefore := len(model.requests())
+	// 2. Pooled hook returning all-empty clear-all succeeds as delivered.
 	hookEnabled = true
 	hookReply = make([]string, len(wscompact.ProseFields()))
-	a.append(userItem("turn 4: everything completed and cleared"))
+	a.append(userItem("turn 3: everything completed and cleared"))
 	a.reportCompaction(ctx, nil)
 	if hookCalls != 1 {
 		t.Fatalf("expected 1 hook call, got %d", hookCalls)
-	}
-	if len(model.requests()) != reqsBefore {
-		t.Fatalf("clear-all from SummarizeCompaction triggered secondary compactModelProse retry: %d -> %d", reqsBefore, len(model.requests()))
 	}
 	if strings.Contains(cp.Text, "Keep replies brief") || cp.CompactionSummary != nil {
 		t.Fatalf("expected cleared summary after clear-all, got summary=%+v text:\n%s", cp.CompactionSummary, cp.Text)
 	}
 
-	// 4. A long model-generated field (above the former 2 KiB cut) is carried whole.
-	hookEnabled = false
-	a.append(userItem("turn 5: long field"))
+	// 3. A long hook field (above the former 2 KiB cut) is carried whole.
+	bigText := strings.Repeat("한글앵커", 1000)
+	hookReply = make([]string, len(wscompact.ProseFields()))
+	hookReply[3] = bigText
+	a.append(userItem("turn 4: long field"))
 	a.reportCompaction(ctx, nil)
 	if cp.CompactionSummary == nil || cp.CompactionSummary.CurrentWork != bigText {
 		t.Fatalf("expected whole %d-byte current_work, got %+v", len(bigText), cp.CompactionSummary)
+	}
+	if len(model.requests()) != 0 {
+		t.Fatalf("compaction used the session model: %d requests", len(model.requests()))
 	}
 }

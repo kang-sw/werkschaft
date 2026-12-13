@@ -69,7 +69,7 @@ var workerWorkflowTools = append(append([]string{
 	"git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "git.commit",
 	"git.resolve_impl_branch", "tickets.create_empty", "tickets.verify", "compact", "agenda.set", "agenda.list",
 }, ExecWSTools...),
-	"tickets.query", "tickets.acquire", "tickets.release", "tickets.close",
+	"tickets.query", "tickets.acquire", "tickets.release", "tickets.close", "agenda.clear",
 	"tickets.move", "tickets.checklist", "note.query", "fs.edit", "fs.write",
 	"playbook.read", "playbook.render", "path.generate", "route.resolve_implement",
 )
@@ -77,7 +77,7 @@ var workerWorkflowTools = append(append([]string{
 // ChildSafeWSTools is the single harness-neutral allowlist of harmless ws MCP
 // tools pre-approved for spawned children: read-only queries, or writes scoped
 // to the ws cache, generated paths, or the child's own mailbox and session
-// todo list, plus native compaction for owned sessions. Mutating repository,
+// todo list, plus native compaction and transcript reads for owned sessions. Mutating repository,
 // ticket, note, worktree, whiteboard, config, and orchestration tools stay
 // excluded; workdir-write children keep their existing behavior for those.
 var ChildSafeWSTools = []string{
@@ -106,6 +106,10 @@ var ChildSafeWSTools = []string{
 	"project_tree",
 	"runtime.read",
 	"compact",
+	// Self-scoped history reads: the caller's own retained transcript or an
+	// owned descendant's, never another session's.
+	"transcript.search",
+	"transcript.read",
 	"review.marker",
 	// agent.spawn_playbook: the spawn gate caps a child's authority at its own
 	// level, so a read-only child can only start read-only explorers.

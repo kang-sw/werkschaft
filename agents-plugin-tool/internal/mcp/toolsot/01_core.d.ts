@@ -44,10 +44,10 @@ declare namespace ws {
 
 declare namespace ws {
   /**
-   * Queue compaction for the next hosted idle boundary, with optional agenda_updates. Queued means pending.
+   * Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint. Save any state needed to resume with agenda.set beforehand.
    * @returnsGo mcp.compactJSONResult
    * @tier 1
-   * @brief Queue compaction at the next hosted idle boundary; queued means pending. Defaults to self.
+   * @brief Trigger compaction; stops session after return while a summarizer writes the checkpoint. Save state with agenda.set beforehand.
    */
   function compact(args: {
     /**
@@ -55,37 +55,9 @@ declare namespace ws {
      */
     session_key: string;
     /**
-     * Self-only map: key -> null (clear), a plain JSON value (replacement), or {value, merge?} (explicit replacement/merge).
+     * Optional key context hint passed to the compactor.
      */
-    agenda_updates?: object;
-    format?: "text" | "json";
-    /**
-     * Continue turn after compaction; defaults true for self, false for descendant.
-     */
-    resume?: boolean;
-    /**
-     * Self-compaction prose and reread paths. An omitted or null field keeps its previously carried value; an empty string clears it.
-     * @additionalProperties false
-     * @schemaRef wscompact.LeadSummarySchema()
-     */
-    summary?: {
-      current_work?: string;
-      mood_rapport?: string;
-      next_step?: string;
-      /**
-       * Worktree text files to inline within the byte budget.
-       * @maxItems 12
-       */
-      reread?: Array<string>;
-      residual_details?: string;
-      unrecorded_decisions?: string;
-      user_preferences?: string;
-      working_practices?: string;
-    };
-    /**
-     * Self key or owned descendant key/id:<id>; default self.
-     */
-    target?: string;
+    hint?: string;
   }): Record<string, unknown>;
 }
 

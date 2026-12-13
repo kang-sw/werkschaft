@@ -465,7 +465,8 @@ func (c *conv) hasPendingKick() bool {
 	c.mu.Unlock()
 	return held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
 		c.rec.DurableTurn != nil || c.compactCutResume && c.compactPending != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
-		(c.compactResume && c.compactNote != "")
+		(c.compactResume && c.compactNote != "") ||
+		c.compactPending != nil && c.compactPending.triggerPath == retiredSummaryTriggerPath
 }
 
 // deferKickIfUnpublished defers a processless start kick until
@@ -786,12 +787,8 @@ func (c *conv) kickInput() {
 			if len(orphanClaims) > 0 {
 				c.checkedOrphanClaims = true
 			}
-			if c.compactPending == nil && !c.compacting && !c.compactCommand && !c.compactStage1Active {
-				if c.wsManagedWorkerCompaction() {
-					c.compactPending = &compactRequest{resume: false, rotate: true, triggerPath: "manual"}
-				} else {
-					c.compactPending = &compactRequest{resume: false, internal: false, auto: false, stage1: true}
-				}
+			if c.compactPending == nil && !c.compacting && !c.compactCommand {
+				c.compactPending = &compactRequest{resume: false, rotate: true, triggerPath: "manual"}
 				c.publishCompaction(false)
 			}
 			if !c.compactIdle() {

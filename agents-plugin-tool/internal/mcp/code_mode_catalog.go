@@ -25,15 +25,15 @@ const codeModeBlobGuidance = "ws/do: 32 KiB script, 32 main tool calls; split la
 const codeModeJSGuidance = "Write plain ES6+ JS (no TypeScript type annotations, `as`, or `interface`); `ws.*` signatures follow the TS catalog; the `ws.*` declarations below are callable inside `ws/do`, not as direct tools; `ws/do` runs one call at a time; use parallel tool calls for concurrency."
 
 type codeCatalogKey struct {
-	Role                                                                               toolRole
-	TopLevelLead, WhiteboardAllowed, BoardExplorer                                     bool
-	CompanionRole, CompanionPosture                                                    string
-	ReadOnly, NoAgent, AgentListed, WorkerForwards, CompactSummary, UserCommandsListed bool
-	NativeAuto, ImmutableReadOnly                                                      bool
-	ExecCutover                                                                        string
-	FSRead, FSWrite, ExecListed, RefuseReadOnlyExec                                    bool
-	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion                              string
-	TrackerSupportKey                                                                  string
+	Role                                                               toolRole
+	TopLevelLead, WhiteboardAllowed, BoardExplorer                     bool
+	CompanionRole, CompanionPosture                                    string
+	ReadOnly, NoAgent, AgentListed, WorkerForwards, UserCommandsListed bool
+	NativeAuto, ImmutableReadOnly                                      bool
+	ExecCutover                                                        string
+	FSRead, FSWrite, ExecListed, RefuseReadOnlyExec                    bool
+	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion              string
+	TrackerSupportKey                                                  string
 }
 type codeSurfaceKey struct {
 	AuthorityKey                                                                      string
@@ -133,15 +133,6 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	if s.companion != nil && entry.companionRole != "" {
 		posture = s.companion.CompanionPosture(key)
 	}
-	summary := false
-	if s.conversation != "" && !forward {
-		if host, ok := s.agents.(interface{ LeadCompactionMode(string) string }); ok {
-			summary = host.LeadCompactionMode(s.conversation) == "ws"
-		}
-		if host, ok := s.agents.(interface{ WorkerCompactionMode(string) string }); ok {
-			summary = summary || host.WorkerCompactionMode(s.conversation) == "ws"
-		}
-	}
 	commands := descriptor.leadRender
 	if !commands && s.conversation != "" {
 		if host := s.userCommandHost(); host != nil {
@@ -153,7 +144,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		CompanionRole: entry.companionRole, CompanionPosture: posture,
 		ReadOnly: s.readOnlyAuthority(), NoAgent: s.noAgentMode(),
 		AgentListed: s.agents != nil || forward || descriptor.leadRender, WorkerForwards: forward,
-		CompactSummary: summary, UserCommandsListed: commands, ExecCutover: s.execCutover,
+		UserCommandsListed: commands, ExecCutover: s.execCutover,
 		FSRead: s.fsReadInnerForRole(entry), FSWrite: s.fileWriteToolsForRole(entry),
 		ExecListed:         (s.hostedExec() || descriptor.leadRender) && s.execCutover != "",
 		RefuseReadOnlyExec: s.refuseBoundReadOnlyExec("exec.run"),
@@ -219,6 +210,9 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		if isConvTool(name) && s.convAccessRefusal(name) != "" {
 			continue
 		}
+		if isTranscriptTool(name) && !s.transcriptListed() {
+			continue
+		}
 		if !s.toolAllowed(name) || s.permissionRefusal(name, nil) != "" || s.readOnlyChildSafeRefusal(name) != "" || s.companionMarkerAllowsTool(entry, name) != "" {
 			continue
 		}
@@ -255,9 +249,6 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		}
 		if isAgentTool(name) && ck.WorkerForwards {
 			tool = agentWorkerTool(tool)
-		}
-		if name == "compact" && !ck.CompactSummary {
-			tool = compactToolWithoutSummary(tool)
 		}
 		visible = append(visible, publicToolDefinition(tool, descriptor.aliases.advertised(name), ck.Namespace))
 	}

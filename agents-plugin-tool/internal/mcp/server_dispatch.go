@@ -621,6 +621,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleDaemonTool(ctx, req.ID, params.Name, params.Arguments, callerFound && caller.companionRole == CompanionRoleWork)
 	case convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convRevealTool, convBoardTool, convWorkspaceTool:
 		return s.handleConvTool(ctx, req.ID, params.Name, params.Arguments, params.Meta)
+	case transcriptSearchTool, transcriptReadTool:
+		return s.handleTranscriptTool(ctx, req.ID, params.Name, params.Arguments)
 	case "mailbox.send":
 		return s.handleMailboxSend(req.ID, params.Arguments)
 	case "mailbox.recv":

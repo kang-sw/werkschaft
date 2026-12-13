@@ -30,6 +30,7 @@ var testMutatingAndExcludedWSTools = []string{
 	"tracker.query",
 	"ferrule",
 	"workflow_manual",
+	"agenda.clear",
 }
 
 func TestChildSafeWSToolsAllowlist(t *testing.T) {
@@ -378,6 +379,25 @@ func TestAgentWSToolsListSageGateAndStamp(t *testing.T) {
 			if slices.Contains(tools, name) {
 				t.Errorf("%s must not list %s", loadout, name)
 			}
+		}
+	}
+}
+
+func TestWorkerWSToolsIncludeAgendaClearAndChildSafeExcludesIt(t *testing.T) {
+	t.Parallel()
+	if !slices.Contains(workerWorkflowTools, "agenda.clear") {
+		t.Fatalf("workerWorkflowTools missing agenda.clear: %v", workerWorkflowTools)
+	}
+	if !slices.Contains(AgentWSTools, "agenda.clear") {
+		t.Fatalf("AgentWSTools missing agenda.clear: %v", AgentWSTools)
+	}
+	if slices.Contains(ChildSafeWSTools, "agenda.clear") {
+		t.Fatalf("ChildSafeWSTools must exclude agenda.clear: %v", ChildSafeWSTools)
+	}
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendWerk} {
+		profile := builtinProfile(t, AgentWorkerProfile(backend))
+		if !slices.Contains(profile.WSTools, "agenda.clear") {
+			t.Errorf("%s hosted worker profile missing agenda.clear: %v", backend, profile.WSTools)
 		}
 	}
 }

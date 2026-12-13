@@ -81,9 +81,6 @@ type Server struct {
 	// live holds the dashboard live state of the sessions this process
 	// received adapter intake for (live_snapshot.go).
 	live liveHub
-	// compactDrafts holds rejected compact calls' valid summary fields for
-	// a partial retry (compaction_draft.go).
-	compactDrafts compactDraftCache
 	// intake tracks canonical operations from connection open; direct/file-only
 	// handler callers do not negotiate reasoning_summary_v1.
 	intake atomic.Pointer[intakeOrder]
@@ -110,6 +107,7 @@ type Server struct {
 	// companion-body the guide subset of ws/daemon.* only.
 	dashboardGuideEffective bool
 	conv                    ConvHost
+	transcript              TranscriptHost
 	studio                  StudioHost
 	convHistoryListed       bool
 	computerUse             ComputerUseHost

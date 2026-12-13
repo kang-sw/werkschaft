@@ -3,7 +3,6 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -136,10 +135,9 @@ func (s *Server) precheckToolArguments(name string, arguments map[string]any) (s
 			if argument == "session_key" {
 				continue
 			}
-			// lead_summary is a silent T0 backward-compatibility alias for
-			// compact's advertised `summary` argument; other unknown arguments
-			// on compact are still refused here.
-			if name == "compact" && argument == "lead_summary" {
+			// Legacy compact arguments kept as silent T0 backward-compatibility
+			// aliases now that compact is advertised zero-arg.
+			if name == "compact" && isCompactHiddenAlias(argument) {
 				continue
 			}
 			// Retained for declared variables and the explicit plan flow.
@@ -288,18 +286,20 @@ func nonNilStrings(values []string) []string {
 	return values
 }
 
+// isCompactHiddenAlias reports legacy compact arguments kept for T0 compatibility
+// now that compact advertises only session_key and hint.
+func isCompactHiddenAlias(name string) bool {
+	switch name {
+	case "agenda_updates", "target", "resume", "format", "summary", "lead_summary":
+		return true
+	default:
+		return false
+	}
+}
+
 // toolArgumentSchema keeps call context and argument harvesting consistent.
 func toolArgumentSchema(name string, arguments map[string]any) (map[string]any, map[string]any) {
 	schema := toolInputSchema(name)
 	properties, _ := schema["properties"].(map[string]any)
-	if name == "compact" {
-		if _, legacyDescription := arguments["summary"].(string); legacyDescription {
-			// Before compact owned an object-valued summary, callers used this
-			// string as hidden call metadata alongside lead_summary or alone.
-			// Harvest it as before; objects and invalid types remain handler input.
-			properties = maps.Clone(properties)
-			delete(properties, "summary")
-		}
-	}
 	return schema, properties
 }

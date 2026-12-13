@@ -9,11 +9,15 @@ import (
 
 func (c *conv) holdDurable(res TurnResult) error {
 	hadSteers := false
+	hint := ""
+	if c.compactPending != nil {
+		hint = c.compactPending.hint
+	}
 	return c.commitDurableRecord(func(rec *Record) {
 		finishActiveTurn(rec, c.r.opts.Now().UnixMilli())
 		rec.HeldTurn, rec.TurnOpen, rec.LastTurn = &res, false, nil
 		if c.compactCutResume {
-			rec.PendingCompaction = &PendingCompaction{Stage: compactStageQueued, Resume: true, Origin: wslive.TriggerManual}
+			rec.PendingCompaction = &PendingCompaction{Stage: compactStageQueued, Resume: true, Origin: wslive.TriggerManual, Hint: hint}
 		}
 		if rec.DurableTurn != nil {
 			hadSteers = len(rec.DurableSteers) > 0

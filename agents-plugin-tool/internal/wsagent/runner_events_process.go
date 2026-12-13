@@ -16,6 +16,9 @@ func (c *conv) processExited() {
 }
 
 func (c *conv) processExitedWithoutRecovery() {
+	if c.retiredSummaryPending() {
+		return
+	}
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	if c.turn && c.compactCommand {
@@ -27,7 +30,6 @@ func (c *conv) processExitedWithoutRecovery() {
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 	}
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
-	c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 	c.compactOrigin = ""
 	c.compactHardAbort, c.compactHardStepPending = false, false
 	c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
@@ -258,8 +260,51 @@ func (c *conv) releaseHolder(proc Process) {
 	c.writeRegistration()
 }
 
-// stopProcess ends the process, if any; a running turn ends with it.
+// retiredSummaryPending reports a compaction summary running after its holder
+// retired. No process is left to stop, and the retired holder's exit must not
+// abort the summary; close and quit still cancel it through their own paths.
+func (c *conv) retiredSummaryPending() bool {
+	p := c.summaryPending
+	return p != nil && p.retired && c.proc == nil && !c.closed && !c.quitting
+}
+
+// interruptRetiredSummary stops the summary passes of a retired-holder
+// rotation without abandoning it: the rotation lands on the deterministic
+// fallback and respawns with no continuation, never on the retired session.
+func (c *conv) interruptRetiredSummary() {
+	c.summaryPending.cancel(errSummaryInterrupted)
+	c.compactResume, c.compactResumeInternal = false, false
+	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired && (pc.Resume || pc.ResumeInternal) {
+		c.update(func(rec *Record) {
+			cp := clonePendingCompaction(rec.PendingCompaction)
+			cp.Resume, cp.ResumeInternal = false, false
+			rec.PendingCompaction = cp
+		})
+	}
+}
+
+// requestStop is stopProcess for an explicit user or lead stop request (page
+// stop, restart, hide, terminal handoff or takeover). During a retired-holder
+// summary there is no process left to end: the request cuts the summary short
+// instead, which lands on the deterministic fallback and respawns with no
+// continuation (interruptRetiredSummary).
+func (c *conv) requestStop(reason string) {
+	if c.retiredSummaryPending() {
+		c.interruptRetiredSummary()
+		return
+	}
+	c.stopProcess(reason)
+}
+
+// stopProcess ends the process, if any; a running turn ends with it. During a
+// retired-holder summary there is no process to end, and an incidental stop
+// (an error path or cleanup dropping a process that does not exist now) leaves
+// the summary, its result and its resume ownership intact; only requestStop
+// and checkInterrupt cut it short.
 func (c *conv) stopProcess(reason string) {
+	if c.retiredSummaryPending() {
+		return
+	}
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	c.compactCut, c.compactCutResume = compactTurnCut{}, false
@@ -272,7 +317,6 @@ func (c *conv) stopProcess(reason string) {
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 	}
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
-	c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 	c.compactOrigin = ""
 	c.compactHardAbort, c.compactHardStepPending = false, false
 	c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
@@ -379,7 +423,7 @@ func (c *conv) finishedIdleChild() bool {
 	if c.wrapHold || c.retiringHolder() || c.crossHarnessRejoin || len(c.approvals) != 0 || !c.idleNow() {
 		return false
 	}
-	if c.compactPending != nil || c.compactResume || c.compactStage1Active || c.hasQuotaContinuation() || c.modelWaitBackoffC != nil {
+	if c.compactPending != nil || c.compactResume || c.hasQuotaContinuation() || c.modelWaitBackoffC != nil {
 		return false
 	}
 	c.mu.Lock()
@@ -504,6 +548,10 @@ func (c *conv) checkInterrupt() {
 	if err != nil || len(recs) == 0 {
 		return
 	}
+	if p := c.summaryPending; p != nil && p.retired {
+		c.interruptRetiredSummary()
+		return
+	}
 	if p := c.summaryPending; p != nil {
 		c.summaryPending = nil
 		p.cancel(errSummaryInterrupted)
@@ -540,11 +588,10 @@ func (c *conv) cancelTurn() (bool, error) {
 	// Pooled summary rollback belongs to checkInterrupt, not forced release.
 	hadCompactIntent := false
 	if c.summaryPending == nil {
-		hadCompactIntent = c.compactPending != nil || c.compactResume || c.compactCutResume || c.compactStage1Active || c.compacting || c.compactCommand || c.compactHardInterrupt || c.compactHardAbort || c.compactHardForce
+		hadCompactIntent = c.compactPending != nil || c.compactResume || c.compactCutResume || c.compacting || c.compactCommand || c.compactHardInterrupt || c.compactHardAbort || c.compactHardForce
 		if hadCompactIntent {
 			c.compactPending = nil
 			c.compactResume, c.compactResumeInternal, c.compactCutResume = false, false, false
-			c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 			c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
 			c.compactHardBoundaries, c.compactHardStepPending = 0, false
 			c.compactIdleInternal = false

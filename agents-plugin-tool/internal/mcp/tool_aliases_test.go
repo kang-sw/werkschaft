@@ -593,12 +593,11 @@ func TestHostedAgyConnectionTunesAndReadsOwnBuckets(t *testing.T) {
 // toolSchemaByteCap.
 func TestHostedAgyRealDirectToolsListCompact(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		mode           string
-		wantLeadSchema bool
+		name string
+		mode string
 	}{
-		{name: "default ws", mode: wsconfig.CompactionModeWS, wantLeadSchema: true},
-		{name: "compaction.lead_mode=native", mode: wsconfig.CompactionModeNative, wantLeadSchema: false},
+		{name: "default ws", mode: wsconfig.CompactionModeWS},
+		{name: "compaction.lead_mode=native", mode: wsconfig.CompactionModeNative},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := hostedBackendConnection(t, wsagent.BackendAgy, wsagent.BuiltinBackendRegistrations())
@@ -640,8 +639,8 @@ func TestHostedAgyRealDirectToolsListCompact(t *testing.T) {
 					t.Fatalf("compact tools/list unexpectedly advertised lead_summary")
 				}
 				_, hasSummary := props["summary"]
-				if hasSummary != tc.wantLeadSchema {
-					t.Fatalf("compact hasSummary=%v, want %v", hasSummary, tc.wantLeadSchema)
+				if hasSummary {
+					t.Fatalf("compact hasSummary=true, want false")
 				}
 				encoded, err := json.Marshal(struct {
 					Name        string `json:"name"`

@@ -19,8 +19,8 @@ type idleCompactionNudgeState struct {
 	snapshotWindow float64
 	snapshotValid  bool
 
-	softAdvised      bool
-	latched          bool
+	softAdvised           bool
+	latched               bool
 	nudgeTurn             bool
 	continuationTurn      bool
 	lastTurnInternal      bool
@@ -176,7 +176,7 @@ func (c *conv) canArmIdleCompactionNudge() bool {
 	held := c.held
 	c.mu.Unlock()
 	return !c.turnAlarmCheckOnly && !c.alarmCheckPending && !c.alarmNudgeSuppressed &&
-		c.canKick() && c.compactPending == nil && !c.compactResume && !c.compactStage1Active && c.summaryPending == nil &&
+		c.canKick() && c.compactPending == nil && !c.compactResume && c.summaryPending == nil &&
 		!(c.compactNudge.standalone && c.compactNudge.level > 0) &&
 		!c.wrapHold && len(c.approvals) == 0 && len(c.steered) == 0 &&
 		!c.hasQuotaContinuation() && c.modelWaitBackoffC == nil &&

@@ -33,9 +33,22 @@ func workerAgendaServer(t *testing.T, root string) *Server {
 	if !strings.Contains(","+strings.Join(wsagent.AgentWSTools, ",")+",", ",agenda.set,") {
 		t.Fatal("worker allowlist lacks agenda.set")
 	}
-	worker := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: append(os.Environ(), envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","))})
+	worker := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: append(os.Environ(), envAllowedTools+"="+strings.Join(workerToolsWithoutAgendaClear(), ","))})
 	t.Cleanup(worker.Close)
 	return worker
+}
+
+// workerToolsWithoutAgendaClear is a worker allowlist minus agenda.clear.
+// Default workers now hold agenda.clear (worker agenda CRUD), so size-note
+// gating tests need an explicit profile that lacks it.
+func workerToolsWithoutAgendaClear() []string {
+	var tools []string
+	for _, tool := range wsagent.AgentWSTools {
+		if tool != "agenda.clear" {
+			tools = append(tools, tool)
+		}
+	}
+	return tools
 }
 
 func TestAgendaListKeyReturnsCompleteValue(t *testing.T) {
@@ -144,7 +157,7 @@ func TestAgendaSizeNoteRequiresAgendaClear(t *testing.T) {
 	if !strings.Contains(leadBundle, agendaNotePrefix) {
 		t.Fatalf("lead restore lost the size note:\n%s", leadBundle)
 	}
-	workerEnv := append(os.Environ(), envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","), wsagent.EnvPermissionLevel+"="+string(wsagent.PermissionWorkdirWrite))
+	workerEnv := append(os.Environ(), envAllowedTools+"="+strings.Join(workerToolsWithoutAgendaClear(), ","), wsagent.EnvPermissionLevel+"="+string(wsagent.PermissionWorkdirWrite))
 	workerBundle, err := RenderHostedRestoreBundle(workerEnv, root, HostedRender{Harness: wsagent.BackendClaude, Worker: true}, key, "compaction", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -163,8 +176,12 @@ func TestCompactAgendaUpdatesSizeNoteRequiresAgendaClear(t *testing.T) {
 	queued := wsagent.CompactResult{Status: "queued", Reason: "waits for the idle boundary"}
 	lead := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: &compactAgendaTestRunner{result: queued}})
 	t.Cleanup(lead.Close)
+	// Workers receive agenda.clear by default (worker agenda CRUD), so they get
+	// the size note; a worker profile without agenda.clear must not be pointed at it.
 	worker := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: &compactAgendaTestRunner{result: queued}, Env: append(os.Environ(), envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","))})
 	t.Cleanup(worker.Close)
+	noClearWorker := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: &compactAgendaTestRunner{result: queued}, Env: append(os.Environ(), envAllowedTools+"="+strings.Join(workerToolsWithoutAgendaClear(), ","))})
+	t.Cleanup(noClearWorker.Close)
 	key, err := lead.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +195,10 @@ func TestCompactAgendaUpdatesSizeNoteRequiresAgendaClear(t *testing.T) {
 	if got := toolText(t, keyedCall(t, lead, 1, key, "compact", update())); !strings.Contains(got, agendaNotePrefix) {
 		t.Fatalf("lead compact agenda_updates lost the size note: %q", got)
 	}
-	if got := toolText(t, keyedCall(t, worker, 2, key, "compact", update())); strings.Contains(got, agendaNotePrefix) || !strings.HasPrefix(got, "queued:") {
-		t.Fatalf("worker compact agenda_updates reply = %q, want queued without size note", got)
+	if got := toolText(t, keyedCall(t, worker, 2, key, "compact", update())); !strings.Contains(got, agendaNotePrefix) || !strings.HasPrefix(got, "queued:") {
+		t.Fatalf("worker compact agenda_updates reply = %q, want queued with size note", got)
+	}
+	if got := toolText(t, keyedCall(t, noClearWorker, 3, key, "compact", update())); strings.Contains(got, agendaNotePrefix) || !strings.HasPrefix(got, "queued:") {
+		t.Fatalf("worker without agenda.clear compact agenda_updates reply = %q, want queued without size note", got)
 	}
 }

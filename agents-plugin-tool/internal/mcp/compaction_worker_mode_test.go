@@ -98,10 +98,7 @@ func TestCompactToolSchemaStaysUnderAgyLimit(t *testing.T) {
 	if len(raw)+39 > 1500 || len(raw) > toolSchemaByteCap {
 		t.Fatalf("compact tool is %d B (cap %d, agy 1500 incl. 39 B prefix)", len(raw), toolSchemaByteCap)
 	}
-	stripped, _ := json.Marshal(compactToolWithoutSummary(compactTool()))
-	if len(stripped) >= len(raw) {
-		t.Fatalf("stripped compact schema (%d B) must be smaller than full (%d B)", len(stripped), len(raw))
-	}
+	assertCompactSchema(t, compactTool(), "compactTool")
 }
 
 func TestWorkerCompactWithSummaryRereadAndAgendaHint(t *testing.T) {
@@ -116,8 +113,7 @@ func TestWorkerCompactWithSummaryRereadAndAgendaHint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An explicit malformed wrapper still fails and caches valid worker summary
-	// fields for retry.
+	// Malformed agenda_updates still fails without caching any summary draft.
 	badResp := keyedCall(t, s, 1, key, "compact", map[string]any{
 		"summary": map[string]any{
 			"current_work": "editing compaction.go",
@@ -130,33 +126,27 @@ func TestWorkerCompactWithSummaryRereadAndAgendaHint(t *testing.T) {
 		t.Fatalf("expected error on malformed agenda_updates wrapper: %s", badResp)
 	}
 	errText := toolText(t, badResp)
-	for _, want := range []string{`["findings"].value is required`, "cached in server memory"} {
-		if !strings.Contains(errText, want) {
-			t.Fatalf("error missing %q: %s", want, errText)
-		}
+	if !strings.Contains(errText, `["findings"].value is required`) || strings.Contains(errText, "cached in server memory") {
+		t.Fatalf("unexpected error text: %s", errText)
 	}
 
-	// Retry with properly wrapped agenda_updates replays cached worker summary + reread.
+	// Valid agenda_updates + ignored summary invokes plain Compact and updates agenda.
 	okResp := keyedCall(t, s, 2, key, "compact", map[string]any{
+		"summary":        map[string]any{"current_work": "ignored"},
 		"agenda_updates": map[string]any{"findings": map[string]any{"value": "wrapped string"}},
 	})
-	if toolIsError(t, okResp) || runner.calledWith == nil {
-		t.Fatalf("worker compact retry failed: %s calledWith=%+v", okResp, runner.calledWith)
+	if toolIsError(t, okResp) || !runner.calledNoArg {
+		t.Fatalf("worker compact failed: %s calledNoArg=%v", okResp, runner.calledNoArg)
 	}
-	if runner.calledWith.Prose[3] != "editing compaction.go" || runner.calledWith.Prose[4] != "run tests" ||
-		len(runner.calledWith.Paths) != 1 || runner.calledWith.Paths[0] != "internal/wsagent/compaction.go" {
-		t.Fatalf("worker summary = %+v", runner.calledWith)
+	if rec, ok := s.sessions.readState(key, partAgenda); !ok || string(rec.Agenda["findings"]) != `"wrapped string"` {
+		t.Fatalf("agenda not updated: ok=%v agenda=%+v", ok, rec.Agenda)
 	}
 
-	// Switching worker to native mode drops any stale cached draft on bare retry.
-	keyedCall(t, s, 3, key, "compact", map[string]any{
-		"lead_summary":   map[string]any{"next_step": "stale"},
-		"agenda_updates": "bad",
-	})
+	// Legacy lead_summary + native mode also invokes plain Compact.
 	runner.mode = wsconfig.CompactionModeNative
-	runner.calledWith, runner.calledNoArg = nil, false
-	bareResp := keyedCall(t, s, 4, key, "compact", nil)
-	if toolIsError(t, bareResp) || runner.calledWith != nil || !runner.calledNoArg {
-		t.Fatalf("native worker bare retry replayed stale draft: %s calledWith=%+v", bareResp, runner.calledWith)
+	runner.calledNoArg = false
+	bareResp := keyedCall(t, s, 3, key, "compact", map[string]any{"lead_summary": map[string]any{"next_step": "ignored"}})
+	if toolIsError(t, bareResp) || !runner.calledNoArg {
+		t.Fatalf("native worker compact failed: %s calledNoArg=%v", bareResp, runner.calledNoArg)
 	}
 }

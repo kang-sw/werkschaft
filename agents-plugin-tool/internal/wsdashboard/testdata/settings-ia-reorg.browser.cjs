@@ -125,7 +125,7 @@ const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
     await frame().locator('[data-cmp-role=worker]').click();
     assert.equal(await field.locator('.cmp-num-input').inputValue(), '510');
     await shot('live-1440-compaction.png');
-    for (const key of ['lead_mode','worker_mode','summary_mode','native_fallback_percent']) await row('compaction.' + key).waitFor();
+    for (const key of ['lead_mode','worker_mode','native_fallback_percent']) await row('compaction.' + key).waitFor();
     await frame().locator('.compaction-buckets .bucket-seg').waitFor();
 
     await field.locator('[data-settings-origin-pill]').click();

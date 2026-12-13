@@ -243,7 +243,7 @@ func (c *conv) handOff() error {
 	if c.r.resumeCommand(c.record(), c.dir) == "" {
 		return conflict("the session has no conversation to resume in a terminal. You can delete it from the dashboard")
 	}
-	c.stopProcess("")
+	c.requestStop("")
 	// A holder an earlier stop could not end is tried once more: the
 	// terminal must be the conversation's only process.
 	if err := c.retireHolder(); err != nil {

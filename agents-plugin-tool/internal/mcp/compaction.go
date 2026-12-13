@@ -3,15 +3,12 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
@@ -65,7 +62,7 @@ func compactionSummaryModeEntry() configKeyEntry {
 	e := compactionLeadModeEntry()
 	e.Key = wsconfig.ItemCompactionSummaryMode
 	e.ValueFields = []tuningField{
-		{Name: "value", Description: "Compaction summary source: self (the hosted agent) or pooled (the dedicated pooled summarizer).", Enum: []string{wsconfig.CompactionSummarySelf, wsconfig.CompactionSummaryPooled}},
+		{Name: "value", Description: "Deprecated: compaction now always uses the dedicated pooled summarizer; stored \"self\" values remain accepted for compatibility and behave as pooled.", Enum: []string{wsconfig.CompactionSummarySelf, wsconfig.CompactionSummaryPooled}},
 	}
 	return e
 }
@@ -152,78 +149,14 @@ func resolveCompactionValue(r *wsconfig.Resolver, key, item, harness string, reg
 	return rv, answered, err
 }
 
-func compactToolWithoutSummary(tool map[string]any) map[string]any {
-	cloned := make(map[string]any, len(tool))
-	for k, v := range tool {
-		cloned[k] = v
-	}
-	schema, ok := tool["inputSchema"].(map[string]any)
-	if !ok {
-		return cloned
-	}
-	newSchema := make(map[string]any, len(schema))
-	for k, v := range schema {
-		newSchema[k] = v
-	}
-	if props, ok := schema["properties"].(map[string]any); ok {
-		newProps := make(map[string]any, len(props))
-		for k, v := range props {
-			if k == "summary" {
-				continue
-			}
-			newProps[k] = v
-		}
-		newSchema["properties"] = newProps
-	}
-	cloned["inputSchema"] = newSchema
-	return cloned
-}
-
-// compactAdvertisesSummary reports whether tools/list should include the
-// summary argument on compact for this connection. Hosted leads with
-// effective compaction.lead_mode=ws and hosted workers with effective
-// compaction.worker_mode=ws see it; native-mode sessions, forwarding workers,
-// and non-hosted/CLI sessions get the stripped schema.
-func (s *Server) compactAdvertisesSummary() bool {
-	if s.conversation == "" || s.workerForwards() {
-		return false
-	}
-	if binding, ok := s.agents.(interface{ LeadCompactionMode(string) string }); ok &&
-		binding.LeadCompactionMode(s.conversation) == wsconfig.CompactionModeWS {
-		return true
-	}
-	if binding, ok := s.agents.(interface{ WorkerCompactionMode(string) string }); ok &&
-		binding.WorkerCompactionMode(s.conversation) == wsconfig.CompactionModeWS {
-		return true
-	}
-	return false
-}
-
 // compactTool is discoverable before use; an older daemon refuses the unknown
 // tool. It never falls back to sending a slash prompt from a caller.
 func compactTool() map[string]any { tool, _ := generatedToolDefByName("compact"); return tool }
 
-// selectCompactSummaryArg resolves the carry-forward summary input on compact.
-// Canonical `summary` wins when non-nil and non-empty; otherwise legacy
-// `lead_summary` is accepted silently as a T0 backward-compatibility alias.
-func selectCompactSummaryArg(args map[string]any) (any, bool) {
-	if value, present := args["summary"]; present && value != nil {
-		if obj, isObj := value.(map[string]any); !isObj || len(obj) > 0 {
-			return value, true
-		}
-		if legacy, legacyPresent := args["lead_summary"]; legacyPresent && legacy != nil {
-			return legacy, true
-		}
-		return value, true
-	}
-	if legacy, present := args["lead_summary"]; present && legacy != nil {
-		return legacy, true
-	}
-	return nil, false
-}
-
+// compactRunner carries the optional compactor hint whole: no length cap or
+// truncation applies to it on any path.
 type compactRunner interface {
-	Compact(string, string, *bool) wsagent.CompactResult
+	CompactWithHint(callerKey, target string, resume *bool, hint string) wsagent.CompactResult
 }
 
 func parseCompactAgendaUpdates(sessionKey, target string, raw any) ([]agendaUpdateOp, error) {
@@ -339,96 +272,34 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 	if b, ok := args["resume"].(bool); ok {
 		resume = &b
 	}
-	selfCompact := target == "" || target == key
-	summarizer, canSummarize := s.agents.(interface {
-		CompactWithSummary(string, string, *bool, *wscompact.LeadDraft) wsagent.CompactResult
-	})
-	canSummarize = canSummarize && !s.workerForwards()
-	var (
-		hasLeadSummary bool
-		draft          *wscompact.LeadDraft
-		supplied       *wscompact.LeadDraft
-		warnings       []string
-		leadErr        error
-	)
-	if value, present := selectCompactSummaryArg(args); present {
-		raw, err := json.Marshal(value)
-		if err != nil {
-			return toolTextResponse(id, "", fmt.Errorf("invalid summary: %w", err))
-		}
-		supplied, warnings, leadErr = wscompact.ParseLeadSummaryDraft(raw)
-	}
+	// Legacy summary and lead_summary inputs are accepted silently for T0
+	// compatibility and ignored: compaction always uses the plain Compact path.
+	// hint travels with the request to whichever session is compacted,
+	// including a hidden-target descendant, and never touches agenda.
+	hint, _ := args["hint"].(string)
 	var agendaOps []agendaUpdateOp
-	var agendaErr error
 	if rawUpdates, present := args["agenda_updates"]; present && rawUpdates != nil {
-		agendaOps, agendaErr = parseCompactAgendaUpdates(key, target, rawUpdates)
-	}
-	if leadErr != nil || agendaErr != nil {
-		var problems []string
-		if leadErr != nil {
-			problems = append(problems, "compact: "+leadErr.Error())
+		var err error
+		agendaOps, err = parseCompactAgendaUpdates(key, target, rawUpdates)
+		if err != nil {
+			return toolTextResponse(id, "", err)
 		}
-		if agendaErr != nil {
-			problems = append(problems, agendaErr.Error())
-		}
-		if len(warnings) > 0 {
-			problems = append(problems, "summary warnings: "+strings.Join(warnings, "; "))
-		}
-		// Only a caller whose retry can reach CompactWithSummary gets a draft;
-		// otherwise a cached draft could never be used or cleared by a success.
-		if canSummarize && selfCompact && !supplied.Empty() {
-			s.compactDrafts.merge(key, supplied)
-			problems = append(problems, fmt.Sprintf("Valid summary fields were cached in server memory for %d minutes: fix the errors above and retry omitting summary, or send only the changed fields.", int(compactDraftTTL/time.Minute)))
-		}
-		return toolTextResponse(id, "", errors.New(strings.Join(problems, "\n")))
-	}
-	// A retry's fields overlay the draft a failed call left behind.
-	var cached *wscompact.LeadDraft
-	if canSummarize && selfCompact {
-		cached = s.compactDrafts.get(key)
-		if cached != nil && supplied == nil && s.conversation != "" {
-			// A bare retry must not replay a stale draft as ws-managed once the
-			// session was switched to native compaction.
-			if binding, ok := s.agents.(interface{ LeadCompactionMode(string) string }); ok &&
-				binding.LeadCompactionMode(s.conversation) == wsconfig.CompactionModeNative {
-				s.compactDrafts.clear(key)
-				cached = nil
-			} else if binding, ok := s.agents.(interface{ WorkerCompactionMode(string) string }); ok &&
-				binding.WorkerCompactionMode(s.conversation) == wsconfig.CompactionModeNative {
-				s.compactDrafts.clear(key)
-				cached = nil
-			}
-		}
-	}
-	if supplied != nil || cached != nil {
-		hasLeadSummary = true
-		draft = supplied.Overlay(cached)
 	}
 	out := wsagent.CompactResult{Status: "unsupported", Reason: "native compaction requires a hosted session"}
-	if hasLeadSummary {
-		if canSummarize {
-			out = summarizer.CompactWithSummary(key, target, resume, draft)
-		} else {
-			out = wsagent.CompactResult{Status: "unsupported", Reason: "summary requires a hosted lead or ws-mode worker session"}
-		}
-		// A replayed draft the runner refuses for role can never succeed: drop
-		// it so the caller's next bare compact is not locked out.
-		if cached != nil && supplied == nil && selfCompact &&
-			(out.Status == "unsupported" || (out.Status == "error" && strings.HasPrefix(out.Reason, wsagent.LeadSummaryRefusalPrefix))) {
-			s.compactDrafts.clear(key)
-		}
-	} else if runner, ok := s.agents.(compactRunner); ok {
-		out = runner.Compact(key, target, resume)
+	if runner, ok := s.agents.(compactRunner); ok {
+		out = runner.CompactWithHint(key, target, resume, hint)
 	} else if s.workerForwards() {
-		// The token route limits this request to the token's own key.
-		if err := s.workerCall(ctx, "compact", map[string]any{"target": target, "resume": resume}, workerForwardTimeout, &out); err != nil {
+		// The token route limits this request to the token's own key. A
+		// hint-less call keeps the legacy body byte-identical.
+		payload := map[string]any{"target": target, "resume": resume}
+		if hint != "" {
+			payload["hint"] = hint
+		}
+		if err := s.workerCall(ctx, "compact", payload, workerForwardTimeout, &out); err != nil {
 			out = wsagent.CompactResult{Status: "error", Reason: err.Error()}
 		}
 	}
 	queued := out.Status == "queued" || out.Status == "pending"
-	if queued && selfCompact {
-		s.compactDrafts.clear(key)
-	}
 	var agendaNote string
 	if queued && len(agendaOps) > 0 {
 		var err error
@@ -439,14 +310,11 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 		agendaNote = s.gatedAgendaSizeNote(key, agendaNote)
 	}
 	if wantsJSON(args) {
-		return toolJSONResponse(id, compactJSONResult{out, warnings}, nil)
+		return toolJSONResponse(id, compactJSONResult{CompactResult: out}, nil)
 	}
 	text := fmt.Sprintf("%s: %s", out.Status, out.Reason)
 	if agendaNote != "" {
 		text += "\n" + agendaNote
-	}
-	if len(warnings) > 0 {
-		text += "\nsummary warnings: " + strings.Join(warnings, "; ")
 	}
 	return toolTextResponse(id, text, nil)
 }

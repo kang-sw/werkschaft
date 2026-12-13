@@ -79,8 +79,13 @@ func TestDoAutoInjectJSONFormatParity(t *testing.T) {
 			}
 		}
 	}
-	if count != 30 || shouldAutoInjectJSONFormat("doc") || shouldAutoInjectJSONFormat("do") || shouldAutoInjectJSONFormat("missing") {
+	// compact no longer advertises format (zero-arg lever) but keeps it as a
+	// hidden alias, so Code Mode still receives its JSON result object.
+	if count != 29 || shouldAutoInjectJSONFormat("doc") || shouldAutoInjectJSONFormat("do") || shouldAutoInjectJSONFormat("missing") {
 		t.Fatalf("core format count=%d or string-return parity changed", count)
+	}
+	if !shouldAutoInjectJSONFormat("compact") {
+		t.Fatal("compact must keep JSON auto-injection through its hidden format alias")
 	}
 }
 

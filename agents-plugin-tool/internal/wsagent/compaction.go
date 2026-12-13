@@ -51,6 +51,14 @@ const (
 	compactStageQueued    = "queued"
 	compactStageRunning   = "running"
 	compactStageCompleted = "completed"
+	// compactStageRetired marks a compaction rotation whose holder was retired
+	// before the separate summarizer finished. A restart re-runs the rotation
+	// from the ring and audit evidence instead of resuming the old session.
+	// It carries no RotatedAfterSends: input held during the summary window
+	// must not void the handoff.
+	compactStageRetired = "retired"
+
+	retiredSummaryTriggerPath = "retired_summary_restart"
 )
 
 // PendingCompaction holds a carry-forward compaction handoff (for a rotated
@@ -69,6 +77,11 @@ type PendingCompaction struct {
 	RotatedAfterSends *uint64 `json:"rotated_after_sends,omitempty"`
 	Stage             string  `json:"stage,omitempty"`
 	AfterSeq          uint64  `json:"after_seq,omitempty"`
+	// Hint is the queued/retired request's compactor hint, already scrubbed of
+	// a hidden-target caller's key at accept time. Additive and omitempty: a
+	// hint-less record keeps the pre-hint JSON shape byte-identical, and an
+	// older daemon drops it on rewrite (restart then renders no <hint>).
+	Hint string `json:"hint,omitempty"`
 }
 
 func clonePendingCompaction(pc *PendingCompaction) *PendingCompaction {
@@ -98,6 +111,22 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 	if pc == nil {
 		return
 	}
+	if pc.Stage == compactStageRetired {
+		// The old holder is gone; rotate processless on the next kick.
+		c.compactPending = &compactRequest{
+			resume:      pc.Resume,
+			internal:    pc.ResumeInternal,
+			auto:        pc.Origin == wslive.TriggerAuto,
+			forceRotate: true,
+			rotate:      true,
+			triggerPath: retiredSummaryTriggerPath,
+			hint:        pc.Hint,
+		}
+		if pc.Origin != "" {
+			c.compactOrigin = pc.Origin
+		}
+		return
+	}
 	if pc.Stage == compactStageQueued && (!c.rec.Lead || c.compactCutResume) {
 		triggerPath := "manual"
 		if pc.Origin == wslive.TriggerAuto {
@@ -108,6 +137,7 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 			internal:    pc.ResumeInternal,
 			auto:        pc.Origin == wslive.TriggerAuto,
 			triggerPath: triggerPath,
+			hint:        pc.Hint,
 		}
 		if pc.Origin != "" {
 			c.compactOrigin = pc.Origin
@@ -178,6 +208,12 @@ func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
 	if !hasRestore && stage == compactStageCompleted && note == "" {
 		note = c.compactionFallbackRestoreNote()
 	}
+	// Only a queued record rebuilds a request on restart; it carries the
+	// still-pending request's hint.
+	hint := ""
+	if stage == compactStageQueued && c.compactPending != nil {
+		hint = c.compactPending.hint
+	}
 	c.update(func(rec *Record) {
 		sends := rec.Sends
 		rec.PendingCompaction = &PendingCompaction{
@@ -189,7 +225,25 @@ func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
 			RotatedAfterSends: &sends,
 			Stage:             stage,
 			AfterSeq:          afterSeq,
+			Hint:              hint,
 		}
+	})
+}
+
+// persistPendingCompactionHint rewrites an existing queued or retired record
+// with the pending request's appended hint so it also survives a restart.
+func (c *conv) persistPendingCompactionHint(hint string) {
+	pc := c.rec.PendingCompaction
+	if pc == nil || (pc.Stage != compactStageQueued && pc.Stage != compactStageRetired) || pc.Hint == hint {
+		return
+	}
+	c.update(func(rec *Record) {
+		if rec.PendingCompaction == nil {
+			return
+		}
+		cp := clonePendingCompaction(rec.PendingCompaction)
+		cp.Hint = hint
+		rec.PendingCompaction = cp
 	})
 }
 
@@ -199,7 +253,6 @@ type compactRequest struct {
 	internal            bool
 	auto                bool
 	crossing            bool
-	stage1              bool
 	forceRotate         bool
 	promptRefresh       bool
 	nativeReconcile     bool
@@ -211,6 +264,10 @@ type compactRequest struct {
 	target              *harnessTarget
 	slotOverrideRev     uint64
 	targetSlotID        string
+	// hint is the caller's raw compactor hint, carried whole (no length cap).
+	// Every prompt and checkpoint section rendering it scrubs and escapes it;
+	// it is never part of the flattened delta's byte-mass share.
+	hint string
 }
 
 // recordWorkerInstruction persists a worker's whole original prompt and
@@ -270,7 +327,15 @@ type CompactResult struct {
 // The presented key is the authority on child connections, as for mailbox
 // control; no key or lineage changes during compaction.
 func (r *Runner) Compact(callerKey, target string, resume *bool) CompactResult {
-	return r.CompactWithSummary(callerKey, target, resume, nil)
+	return r.CompactWithHint(callerKey, target, resume, "")
+}
+
+// CompactWithHint is Compact with an optional compactor hint. The hint travels
+// with the request to whichever session is compacted, including an owned
+// descendant named by target, and renders as a <hint> section in every
+// summarizer pass and in the checkpoint. An empty hint renders nothing.
+func (r *Runner) CompactWithHint(callerKey, target string, resume *bool, hint string) CompactResult {
+	return r.compactSession(callerKey, target, resume, nil, false, hint)
 }
 
 // LeadSummaryRefusalPrefix starts the error CompactWithSummary returns when the
@@ -280,10 +345,10 @@ const LeadSummaryRefusalPrefix = "summary is only available"
 
 // CompactWithSummary queues a checkpoint with prose supplied by its own lead.
 func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead *wscompact.LeadDraft) CompactResult {
-	return r.compactSession(callerKey, target, resume, lead, false)
+	return r.compactSession(callerKey, target, resume, lead, false, "")
 }
 
-func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *wscompact.LeadDraft, forceRotate bool) CompactResult {
+func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *wscompact.LeadDraft, forceRotate bool, hint string) CompactResult {
 	target = strings.TrimSpace(target)
 	var own, dest *conv
 	if target != "" {
@@ -321,6 +386,15 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 	if dest != own && !r.compactDescendant(own.record(), dest.record()) {
 		return CompactResult{"error", "target is not this session's descendant"}
 	}
+	if strings.TrimSpace(hint) == "" {
+		hint = ""
+	} else if dest != own {
+		// Accept-time caller scrub (2882): before the hint is attached,
+		// appended or persisted, mask the hidden-target caller's key. A
+		// restart or a multi-caller append renders without knowing who sent
+		// it; render time still scrubs the compacted session's own key.
+		hint = wscompact.Scrub(hint, callerKey)
+	}
 	again := dest == own
 	if resume != nil {
 		again = *resume
@@ -332,18 +406,20 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			out = CompactResult{"unsupported", why}
 			return
 		}
-		if dest.proc == nil {
-			out = CompactResult{"error", "compaction requires a running harness"}
-			return
-		}
 		if lead != nil {
 			if dest != own || !(dest.rec.Lead || dest.workerAcceptsCompactionSummary()) {
 				out = CompactResult{"error", LeadSummaryRefusalPrefix + " for a hosted lead or ws-mode worker compacting itself"}
 				return
 			}
 		}
+		// An active compaction answers before the holder check: a retire-first
+		// rotation has no holder while its summarizer runs.
 		if dest.compactPending != nil || dest.compacting || dest.compactCommand {
-			out = CompactResult{"queued", "compaction already pending" + dest.compactQueuedGuidance(dest == own)}
+			out = CompactResult{"queued", "compaction already pending" + dest.coalesceCompactHint(hint) + dest.compactQueuedGuidance(dest == own)}
+			return
+		}
+		if dest.proc == nil {
+			out = CompactResult{"error", "compaction requires a running harness"}
 			return
 		}
 		if dest == own {
@@ -356,37 +432,30 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			dest.compactTurnRotations = 0
 			dest.resetHardOverflow()
 		}
-		internal := dest.compactInternalTurn
-		crossing := dest.aboveCompactHard()
-		triggerPath := "manual"
-		if dest.compactStage1Active {
-			internal = dest.compactStage1Internal
-			crossing = crossing || dest.compactStage1Auto
-			if dest.compactStage1Auto {
-				triggerPath = "stage1_hard_cap"
-			} else {
-				triggerPath = "stage1_manual"
-			}
-		}
 		req := &compactRequest{
 			selfQueued:  dest == own && dest.turn,
 			resume:      again,
-			internal:    internal,
-			auto:        dest.compactStage1Active && dest.compactStage1Auto,
-			crossing:    crossing,
+			internal:    dest.compactInternalTurn,
+			crossing:    dest.aboveCompactHard(),
 			forceRotate: forceRotate,
 			rotate:      forceRotate,
-			triggerPath: triggerPath,
+			triggerPath: "manual",
 			lead:        lead,
+			hint:        hint,
+		}
+		hintNote := ""
+		if hint != "" && !dest.compactHintReaches(req) {
+			// Native harness /compact takes no hint (2881): drop it and say so.
+			req.hint, hintNote = "", compactHintNotAppliedNative
 		}
 		dest.compactPending, dest.compactCutResume = req, false
 		dest.armCompactBoundary(req.selfQueued)
 		dest.publishCompaction(false)
-		usesRotation := lead != nil || forceRotate || dest.wsManagedCompaction()
+		usesRotation := forceRotate || dest.wsManagedCompaction()
 		if usesRotation {
-			out = CompactResult{"queued", "ws-managed compaction waits for the idle boundary" + dest.compactQueuedGuidance(dest == own)}
+			out = CompactResult{"queued", "ws-managed compaction queued" + hintNote + dest.compactQueuedGuidance(dest == own)}
 		} else {
-			out = CompactResult{"queued", "native compaction waits for the idle boundary" + dest.compactQueuedGuidance(dest == own)}
+			out = CompactResult{"queued", "native compaction waits for the idle boundary" + hintNote + dest.compactQueuedGuidance(dest == own)}
 		}
 		dest.kick()
 		if req.err != nil {
@@ -396,6 +465,89 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 		}
 	})
 	return out
+}
+
+// Not-applied hint notes (2872)/(2881). They extend an existing "queued"
+// reason; the compaction itself is never cancelled or restarted.
+const (
+	compactHintNotAppliedNative   = "; the hint was not applied because native harness compaction takes no hint"
+	compactHintNotAppliedCaptured = "; the hint was not applied because the running compaction already captured its inputs"
+	compactHintAppended           = "; the hint was added to the pending compaction"
+)
+
+// compactHintReaches reports whether req's hint reaches a compactor: a
+// ws-managed rotation or the in-process durable (Werk) compactor. A native
+// harness /compact command carries none.
+func (c *conv) compactHintReaches(req *compactRequest) bool {
+	return c.wsManagedCompaction() || c.r.durableProcess(c.rec.Backend) || req != nil && (req.rotate || req.forceRotate)
+}
+
+// coalesceCompactHint folds a hinted call into an already pending compaction
+// (2872) and returns the reason suffix. Capture point: compactIdle dequeuing
+// compactPending (compactPending = nil, compactCommand = true) on the
+// conversation loop; evidence capture and every summarizer prompt read the
+// dequeued request after that. Both this append and that dequeue run on the
+// loop, so a request still in compactPending has not been captured: its hint
+// is appended in arrival order, blank-line separated, and an existing queued
+// or retired record is rewritten. Afterwards the hint is reported unapplied.
+func (c *conv) coalesceCompactHint(hint string) string {
+	if hint == "" {
+		return ""
+	}
+	req := c.compactPending
+	if req == nil {
+		return compactHintNotAppliedCaptured
+	}
+	if !c.compactHintReaches(req) {
+		return compactHintNotAppliedNative
+	}
+	if req.hint == "" {
+		req.hint = hint
+	} else {
+		req.hint += "\n\n" + hint
+	}
+	c.persistPendingCompactionHint(req.hint)
+	return compactHintAppended
+}
+
+// retiresFirst reports a compaction (pooled-summary) rotation whose holder is
+// retired before the separate summarizer starts. Harness-switch, account-slot
+// and durable rotations keep retirement inside finishExternalSessionRotation.
+func (c *conv) retiresFirst(req *compactRequest) bool {
+	return req.target == nil && req.targetSlotID == "" && req.slotOverrideRev == 0 &&
+		!strings.Contains(req.triggerPath, "account_slot") && !c.r.durableProcess(c.rec.Backend)
+}
+
+// retireBeforeSummary ends the old holder once rotation evidence is captured
+// and persists the retired handoff so a daemon restart mid-summary completes
+// the rotation rather than resuming the retired session.
+func (c *conv) retireBeforeSummary(hint string) error {
+	// One record write carries both the cleared holder and the retired
+	// handoff, so a crash never sees a holderless record without it.
+	deferred := c.deferRecordPersist
+	c.deferRecordPersist = true
+	defer func() {
+		c.deferRecordPersist = deferred
+		if !deferred {
+			c.flushRecord()
+		}
+	}()
+	if err := c.retireCompactionProcess(); err != nil {
+		return fmt.Errorf("retire session holder: %w", err)
+	}
+	resume, internal, origin := c.compactResume, c.compactResume && c.compactResumeInternal, c.compactOrigin
+	c.update(func(rec *Record) {
+		rec.PendingCompaction = &PendingCompaction{Resume: resume, ResumeInternal: internal, Origin: origin, Stage: compactStageRetired, Hint: hint}
+	})
+	return nil
+}
+
+// clearRetiredSummaryHandoff drops a retired handoff whose rotation failed on
+// the live loop; the failure path already reported it.
+func (c *conv) clearRetiredSummaryHandoff() {
+	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired {
+		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+	}
 }
 
 func (r *Runner) compactDescendant(own, child Record) bool {
@@ -464,7 +616,6 @@ func (c *conv) loadCompaction() {
 	c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
 	c.compactAdvised, c.compactM1Issued, c.compactM2Issued = false, false, false
 	c.compactNudge = compactionNudge{}
-	c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 	if !c.compacting {
 		c.compactHardIssued, c.compactHardSteered, c.compactHardHandled, c.compactHardAtStart = false, false, false, false
 		c.resetHardOverflow()
@@ -963,7 +1114,7 @@ func (c *conv) compactIdle() bool {
 			// instructions.md and loads the refreshed persona into
 			// werk.Config.Instructions with zero LLM calls and full transcript
 			// continuity.
-			if !req.crossing && !req.resume && req.lead == nil {
+			if !req.crossing && !req.resume && req.lead == nil && req.hint == "" {
 				c.compactPending = nil
 				if err := c.restartProcess(); err != nil {
 					req.err = err
@@ -1001,15 +1152,19 @@ func (c *conv) compactIdle() bool {
 			c.releaseHeld()
 			return false
 		}
+		if c.proc == nil && req.triggerPath == retiredSummaryTriggerPath {
+			// A restart-restored retired handoff rotates processless: no start
+			// loaded the summary routes, so resolve them before the ladder.
+			c.loadCompactionSummary(compactionConfigGen.Load())
+		}
 		hasDelta := true
 		if req.lead == nil {
 			_, _, hasDelta = c.ringPostCutState()
 		}
 		if req.lead == nil && req.auto && !req.nativeReconcile && !req.crossing && !c.aboveCompactHard() && !c.compactHardForce &&
-			!req.forceRotate && !req.promptRefresh && req.target == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !hasDelta {
+			!req.forceRotate && !req.promptRefresh && req.target == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !hasDelta && req.hint == "" {
 			c.compactPending = nil
 			c.compactCommand = false
-			c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 			c.publishCompaction(false)
 			c.releaseHeld()
 			return false
@@ -1017,44 +1172,6 @@ func (c *conv) compactIdle() bool {
 		c.compactPending = nil
 		c.notifyLeadBusy()
 		c.turnDaemonInternal = true
-		zeroDelta := req.lead == nil && !hasDelta
-		if zeroDelta && !c.r.durableProcess(c.rec.Backend) && req.stage1 {
-			req.stage1 = false
-			req.rotate = true
-		}
-		if c.wsManagedLeadCompaction() && c.pooledSummaryEnabled(req) {
-			req.stage1 = false
-			if req.lead == nil {
-				req.rotate = true
-			}
-		}
-		if req.stage1 && !req.nativeReconcile && c.proc != nil && !pinnedAccountSwitch {
-			if err := c.sendStandalonePrompt(false, func() error { return c.proc.Send(stage1CompactionPrompt()) }); err != nil {
-				if checkout, ok := releasedInput(err); ok {
-					req.err = err
-					c.dropReleasedInput("compaction stage 1", checkout)
-					c.releaseHeld()
-					return false
-				}
-				if c.suppressAutoNativeDispatchOnStage1SendError(req, pendingAccountSwitch, pinnedAccountSwitch) {
-					req.err = err
-					c.setStatus(func() { c.lastErr = "compaction stage 1: " + err.Error() })
-					c.releaseHeld()
-					return false
-				}
-				// Stage 1 steer failed to dispatch; fall through to Stage 2 compaction.
-				req.stage1 = false
-			} else {
-				c.compactStage1Active = true
-				c.compactStage1Resume = req.resume
-				c.compactStage1Internal = req.internal
-				c.compactStage1Auto = req.auto
-				c.compactStage1UsageLimited = false
-				c.compactInternalTurn = true
-				c.beginTurn(false)
-				return true
-			}
-		}
 		if pendingAccountSwitch || pinnedAccountSwitch {
 			if !c.rec.Lead && !req.resume && !pinnedAccountSwitch {
 				// Worker finished natural turn-end compaction with resume=false:
@@ -1124,14 +1241,21 @@ func (c *conv) compactIdle() bool {
 		err := c.sendStandalonePrompt(false, func() error {
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart, Trigger: trigger})
-			if req.lead == nil {
+			// A hint reaches only an in-process compactor (Werk); a native
+			// harness /compact command carries none.
+			hc, hinted := c.proc.(hintCompactor)
+			hinted = hinted && req.hint != ""
+			if req.lead == nil && !hinted {
 				return c.runCommand(cmd)
 			}
-			p, ok := c.proc.(leadSummaryCompactor)
-			if !ok {
+			var err error
+			if hinted {
+				err = hc.compactWithHint(req.lead, req.hint)
+			} else if p, ok := c.proc.(leadSummaryCompactor); ok {
+				err = p.compactWithSummary(req.lead)
+			} else {
 				return errors.New("lead summary requires a running builtin lead")
 			}
-			err := p.compactWithSummary(req.lead)
 			if err == nil {
 				c.armCompactWatchdog()
 			}
@@ -1259,8 +1383,7 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 		}
 		return
 	}
-	deferredFallback := c.shouldDispatchDeferredNativeFallback()
-	if c.compactHardIssued && !deferredFallback {
+	if c.compactHardIssued {
 		return
 	}
 	if why := c.compactionBudgetError(); why != "" {
@@ -1293,22 +1416,11 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 	if c.compactHardForce {
 		triggerPath = "stage2_hard_cap"
 	}
-	// A legacy companion-body session has no ws/compact tool: the daemon
-	// rotates it from the ring dialog without a Stage 1 prose round trip.
-	// companion-work (Brain) is a Full Lead and uses standard Lead compaction.
-	var req *compactRequest
-	if c.gatesAutoNativeFallback() {
-		req = c.stageLeadAutoHardCompaction(resume, internal, deferredFallback, triggerPath)
-		if req == nil {
-			return
-		}
-	} else {
-		companion := c.rec.CompanionRole == companionRoleBody
-		req = &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, stage1: c.wsManagedLeadCompaction() && !c.compactHardForce && !companion, triggerPath: triggerPath}
-		if c.wsManagedWorkerCompaction() || (c.compactHardForce || companion) && c.wsManagedLeadCompaction() {
-			// No Stage 1 prose round trip for a worker: rotate from the ring dialog.
-			req.rotate = true
-		}
+	// ws-managed leads and workers rotate from the ring dialog through a
+	// separate summarizer; native mode dispatches the harness's own command.
+	req := &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, triggerPath: triggerPath}
+	if c.wsManagedCompaction() {
+		req.rotate = true
 	}
 	c.compactPending = req
 	c.publishCompaction(false)
@@ -1340,7 +1452,6 @@ func (c *conv) compactionBudgetError() string {
 // resets compactTurnRotations, which spans rotations within a logical turn.
 func (c *conv) resetHardOverflow() {
 	c.resetZeroToolHardSteer()
-	c.clearNativeFallbackState()
 	c.compactHardIssued, c.compactHardSteered, c.compactHardHandled, c.compactHardAtStart = false, false, false, false
 	c.compactHardBoundaries, c.compactNoShrink = 0, 0
 	c.compactHardStepPending = false
@@ -1350,7 +1461,7 @@ func (c *conv) resetHardOverflow() {
 }
 
 // escalateHardOverflow is Stage 2 of hard-cap enforcement. At a tool boundary
-// (never mid-tool, never during compaction) a turn that ignored the Stage 1
+// (never mid-tool, never during compaction) a turn that ignored the hard-cap
 // steer, or that reached 120% of hard, is interrupted so endTurn can compact
 // and resume it. A worker whose harness takes no compaction steer escalates
 // on the 120% ceiling alone, leaving the harness's own auto-compaction room.
@@ -1371,8 +1482,6 @@ func (c *conv) escalateHardOverflow() {
 	switch {
 	case pendingFallbackRotate:
 		trigger = true
-	case c.gatesAutoNativeFallback():
-		trigger = c.escalateLeadOverflowHard(over)
 	case c.compactHardSteered:
 		if c.compactHardStepPending {
 			c.compactHardStepPending = false
@@ -1386,14 +1495,6 @@ func (c *conv) escalateHardOverflow() {
 		return
 	}
 	c.executeHardOverflowEscalation(pendingFallbackRotate)
-}
-
-func stage1CompactionPrompt() string {
-	return "Compaction is requested. Call ws/compact directly with summary using any of the seven string fields (" +
-		compactionProseFieldList() +
-		"; omit or pass null to preserve a field's prior carried value, pass \"\" to explicitly clear it, or provide updated text), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. " +
-		compactionDetailedContinuityInstruction +
-		" Write the summary in English regardless of the transcript language. End your turn after calling ws/compact."
 }
 
 // rotateExternalSession executes ws-managed compaction for an external hosted
@@ -1414,7 +1515,10 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			return false, fmt.Errorf("resolve profile: %w", err)
 		}
 	}
-	tools := c.captureCompactionEvidence(rec.ReplyID)
+	// The actor captures only the drain, the bounded tool evidence and the ring;
+	// a pooled summary reads and flattens the full window off the actor.
+	audit, drainTimedOut := c.captureRotationEvidence(rec.ReplyID)
+	tools := audit.tools
 	records := c.readRingRecords()
 	hasDelta := c.dir == "" || wscompact.HasPostCutDelta(records) || len(tools.Records) > 0
 	priorSummary := c.r.loadPriorCompactionSummary(context.Background(), rec.ReplyID)
@@ -1439,8 +1543,10 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			}
 		}
 	}
-	in := externalRotationInput{rec: rec, dialog: dialogRes, postCutDialog: postCutDialog}
-	captureRotationTranscripts(&in, tools)
+	priorCutID := ""
+	if audit.window.Compaction != nil {
+		priorCutID = audit.window.Compaction.ID
+	}
 	var summary *wscompact.LeadSummary
 	var priorProseSummary *wscompact.LeadSummary
 	rereadBudget := wscompact.RereadBytes
@@ -1466,15 +1572,17 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	default:
 		priorProse := wscompact.ProseOnlyDraft(priorSummary)
 		priorProseSummary = priorProse.Summary()
-		summary, rereadBudget, autoFallback = rotationFallback(records, rec, in.summaryTranscript, priorProse)
+		fallbackIn := externalRotationInput{rec: rec, dialog: dialogRes, postCutDialog: postCutDialog}
+		summary, rereadBudget, autoFallback = rotationFallback(records, rec, rotationFallbackTranscript(fallbackIn, tools), priorProse)
 	}
 	if summary == nil {
 		summary = emptyWorkerSummary()
 	}
-	in = externalRotationInput{
+	in := externalRotationInput{
 		rec: rec, rp: rp, dialog: dialogRes, postCutDialog: postCutDialog,
-		failedTools: in.failedTools, summaryTranscript: in.summaryTranscript,
-		priorSummary: priorProseSummary, hasDelta: hasDelta,
+		failedTools: tools.Records, priorCutID: priorCutID,
+		spanCapture:  &rotationSpanCapture{session: rec.ReplyID, secret: rec.WSKey, ring: records, drainTimedOut: drainTimedOut},
+		priorSummary: priorProseSummary, hasDelta: hasDelta, hint: req.hint,
 		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
 		summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback,
 		state:                c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
@@ -1525,6 +1633,8 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		Rereads:             rereads,
 		Dialog:              dialogRes.Dialog,
 		FailedTools:         rotationFailedTools(req, in),
+		OmittedNotice:       wscompact.OmittedNotice(in.omitted),
+		Hint:                in.hint,
 		Secrets:             []string{rec.WSKey},
 	})
 
@@ -1555,6 +1665,11 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	if snapMeta, ok := wscompact.EncodeCompactionSummaryMeta(&wscompact.LeadSummary{Prose: prose, Paths: effectivePaths}); ok {
 		cutMeta[wsaudit.MetaCompactionSummary] = snapMeta
 	}
+	prevCutID := in.priorCutID
+	if prevCutID == "" {
+		prevCutID = in.span.PriorCutID()
+	}
+	addCutLinkMeta(cutMeta, prevCutID, in.summaryPass, in.omitted)
 	cut.Meta = cutMeta
 
 	started := false
@@ -1774,7 +1889,7 @@ func (c *conv) compactionStateInstruction() string {
 		return "Put the state needed to resume in your report."
 	}
 	if c.r != nil && c.compactUnsupported() == "" {
-		return "If your agenda needs updating, pass agenda_updates when calling ws/compact."
+		return "Save resume state with agenda.set (or agenda.clear) before calling ws/compact."
 	}
 	return "Save the state needed to resume in your agenda."
 }
@@ -1783,12 +1898,10 @@ func (c *conv) compactionStateInstruction() string {
 // the idle boundary (a mid-turn ws/compact, or one restored after a restart):
 // nothing is dispatched or rotating yet, so the open turn is what delays it.
 // Hard-cap enforcement must keep working for such a turn; otherwise a long
-// tool loop that never ends its turn outgrows the cap unchecked. Stage 1
-// internal requests and an active Stage 1 prose turn dispatch themselves and
-// are excluded.
+// tool loop that never ends its turn outgrows the cap unchecked.
 func (c *conv) compactQueuedForIdle() bool {
 	req := c.compactPending
-	return req != nil && !req.stage1 && !c.compacting && !c.compactCommand && !c.compactStage1Active
+	return req != nil && !c.compacting && !c.compactCommand
 }
 
 // compactionSteerer is an optional narrow interface implemented by a steerer
@@ -1945,17 +2058,10 @@ func (c *conv) steerWorkerMilestone(st steerer) {
 }
 
 func (c *conv) workerCompactCallHint() string {
-	wsMode := c.workerAcceptsCompactionSummary()
 	if c.workerPermissionLevel == PermissionReadOnly {
-		if wsMode {
-			return "call ws/compact with " + workerDetailedSummaryPhrase() + " and end your turn (or put resume state in your report)"
-		}
 		return "call ws/compact and end your turn (or put resume state in your report)"
 	}
-	if wsMode {
-		return "call ws/compact with " + workerDetailedSummaryPhrase() + ` and optional agenda_updates ({"<key>": {"value": ...}}), then end your turn`
-	}
-	return `call ws/compact (optional agenda_updates: {"<key>": {"value": ...}}), then end your turn`
+	return "save resume state with agenda.set (or agenda.clear) before calling ws/compact, then end your turn"
 }
 
 func (c *conv) workerMilestoneSteerText(soft, hard float64, bandIdx int, bands []float64) string {
@@ -1983,17 +2089,10 @@ func (c *conv) workerMilestoneSteerText(soft, hard float64, bandIdx int, bands [
 func (c *conv) workerHardSteerText(hard float64) string {
 	cur := compactTokenCount(c.compactTokens)
 	hardLabel := compactTokenCount(hard)
-	wsMode := c.workerAcceptsCompactionSummary()
 	if c.workerPermissionLevel == PermissionReadOnly {
-		if wsMode {
-			return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact with %s now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel, workerDetailedSummaryPhrase())
-		}
 		return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
 	}
-	if wsMode {
-		return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact with %s and optional agenda_updates ({"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel, workerDetailedSummaryPhrase())
-	}
-	return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact (optional agenda_updates: {"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel)
+	return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Stop exploring, save resume state with agenda.set (or agenda.clear), and call ws/compact now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
 }
 
 func (c *conv) compactSteerAnswered(reply compactSteerReply) {
@@ -2103,12 +2202,10 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	}
 	action := "Write durable state to your agenda before compacting. No summary prose is requested."
 	switch {
-	case supported && c.rec.Lead && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()):
-		action = "Call ws/compact directly at a safe boundary with the carry-forward fields in summary (and agenda_updates if your agenda needs updating)."
-	case supported && c.workerAcceptsCompactionSummary():
-		action = `Call ws/compact directly at a safe boundary with ` + workerDetailedSummaryPhrase() + ` and optional agenda_updates ({"<key>": {"value": ...}}).`
+	case supported && (c.rec.Lead && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()) || c.workerAcceptsCompactionSummary()):
+		action = "Save resume state with agenda.set (or agenda.clear) before calling ws/compact at a safe boundary."
 	case supported:
-		action = "Call ws/compact directly at a safe boundary before continuing (include agenda_updates if your agenda needs updating). No summary prose is requested."
+		action = "Save resume state with agenda.set (or agenda.clear) before calling ws/compact at a safe boundary. No summary prose is requested."
 	}
 	c.compactNudge = compactionNudge{usage + action, level, standalone}
 }
@@ -2158,7 +2255,7 @@ func (c *conv) sendCompactionNudge() bool {
 func (c *conv) armCompactWatchdog() {
 	c.stopCompactWatchdog()
 	if c.r != nil && c.r.opts.Timer != nil {
-		c.compactC, c.compactStop = c.r.opts.Timer(compactCommandTimeout)
+		c.compactC, c.compactStop = c.r.opts.Timer(c.compactWatchdogTimeout())
 	}
 }
 
@@ -2209,7 +2306,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.turnDaemonInternal = true
 		}
 		c.onIdleCompactionStart()
-		c.clearNativeFallbackState()
 		c.stopIdle()
 		if !c.compacting {
 			c.compactHardAtStart = c.aboveCompactHard() || c.compactHardSteered
@@ -2229,7 +2325,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
 		}
 	case wslive.CompactEnd:
-		c.clearNativeFallbackState()
 		// Duplicate ends carry neither a second note nor another continue turn.
 		if !c.compacting {
 			return
@@ -2249,15 +2344,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		} else if c.compactPending != nil && c.compactPending.crossing && !c.compactPending.promptRefresh {
 			// Native compaction already handled the queued request's crossing.
 			c.compactPending = nil
-		}
-		if c.compactStage1Active {
-			// The harness supplied the cut while Stage 1 was running. The
-			// terminal event still settles the internal prompt.
-			if c.compactPending == nil {
-				c.compactResume = c.compactStage1Resume
-				c.compactResumeInternal = c.compactStage1Resume && c.compactStage1Internal
-			}
-			c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 		}
 		// A compaction that began at or above hard counts as no-shrink until a
 		// later sample drops below hard (disarmCompactionLatches resets it).

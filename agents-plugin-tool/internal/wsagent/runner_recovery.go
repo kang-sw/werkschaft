@@ -69,9 +69,6 @@ func (c *conv) alert(n wslive.Notice, manualOnly, quiet bool) {
 	if n.Kind == wslive.NoticeUsageLimit {
 		c.quotaUsageLimitAlerted = true
 	}
-	if !quiet && c.compactStage1Active && n.Kind == wslive.NoticeUsageLimit {
-		c.compactStage1UsageLimited = true
-	}
 	c.setStatus(func() { c.failure = &n })
 	if !quiet {
 		c.live.notice(n)
@@ -373,7 +370,7 @@ func (c *conv) restartProcess() error {
 	if err := c.execNotBound(c.rec); err != nil {
 		return err
 	}
-	c.stopProcess("")
+	c.requestStop("")
 	return afterRotation(c.startProcess(), func(err error) error {
 		if err != nil {
 			c.setStatus(func() { c.lastErr = err.Error() })

@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -225,56 +226,122 @@ func (*evidenceWindowFixture) LatestCompaction(context.Context, string) (wsaudit
 	return wsaudit.Envelope{}, false, nil
 }
 
-func TestCompactionEvidencePromptImmutableAndNoIO(t *testing.T) {
+func rotationCaptureFixture(prior *wsaudit.Envelope, events ...wsaudit.Envelope) compactionAuditCapture {
+	return compactionAuditCapture{
+		tools:  wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable},
+		window: wsauditstore.CompactionWindow{Available: true, Compaction: prior, Events: events},
+		ok:     true,
+	}
+}
+
+func TestCompactionEvidenceRotationAuditReadsWholeWindow(t *testing.T) {
+	t.Parallel()
+	reader := &evidenceWindowFixture{window: wsauditstore.CompactionWindow{Available: true}}
+	r := &Runner{opts: Options{AuditWindow: reader}}
+	got := r.compactionRotationAudit(context.Background(), "s1")
+	// All kinds, no record cap; only the 64 MiB audit scan ceiling bounds the read.
+	if !got.ok || got.tools.Status != wscompact.EvidenceAvailable || compactionAuditReadBudget != 64<<20 ||
+		reader.limits.MaxBytes != compactionAuditReadBudget || reader.limits.MaxRecords != 0 || reader.limits.Kinds != nil {
+		t.Fatal(got, reader.limits)
+	}
+	reader.window.Truncated = true
+	if got := r.compactionRotationAudit(context.Background(), "s1"); got.tools.Status != wscompact.EvidencePartial {
+		t.Fatal("truncated window not partial", got.tools)
+	}
+	if got := (&Runner{}).compactionRotationAudit(context.Background(), "s1"); got.ok || got.tools.Status != wscompact.EvidenceUnavailable {
+		t.Fatal(got)
+	}
+}
+
+func TestCompactionEvidenceFlattenedPassPrompt(t *testing.T) {
+	// Serial: asserts process-wide file-operation counters, which parallel
+	// tests would perturb.
 	at := time.Unix(100, 0)
 	secret := "secret-session-key-123456"
-	in := externalRotationInput{rec: Record{WSKey: secret}, initialPrompt: "task", summary: emptyWorkerSummary(), dialog: wscompact.RingDialogResult{Items: []wscompact.DialogItem{
-		{Kind: wscompact.DialogUser, Timestamp: at, Text: "first"},
-		{Kind: wscompact.DialogAssistant, Timestamp: at.Add(3 * time.Second), Text: "after tools"},
-	}}}
-	tools := wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: []wscompact.ToolEvidence{
-		{Kind: wscompact.ToolEvidenceCall, CallID: "c1", At: at.Add(time.Second), Tool: "exec", Body: "build"},
-		{Kind: wscompact.ToolEvidenceResult, CallID: "c1", At: at.Add(2 * time.Second), Body: strings.Repeat("x", 4090) + secret + strings.Repeat("y", 10000), Failed: true},
-	}}
-	captureRotationTranscripts(&in, tools)
+	bigTool := strings.Repeat("t", 70<<10) + "TOOL-END"
+	bigDialog := strings.Repeat("d", 20<<10) + "DIALOG-END"
+	prior := wsaudit.Envelope{ID: "cut-prev", Kind: wsaudit.KindCompaction, At: at, Out: "prior compaction output text"}
+	audit := rotationCaptureFixture(&prior,
+		wsaudit.Envelope{ID: "a-user", Seq: 1, At: at.Add(1 * time.Second), Kind: wsaudit.KindUser, Out: bigDialog},
+		wsaudit.Envelope{ID: "a-think", Seq: 2, At: at.Add(2 * time.Second), Kind: wsaudit.KindThinking, Out: "thinking body"},
+		wsaudit.Envelope{ID: "a-call", Seq: 3, At: at.Add(3 * time.Second), Kind: wsaudit.KindToolCall, Subkind: "exec", CallID: "c1", In: "build"},
+		wsaudit.Envelope{ID: "a-res", Seq: 4, At: at.Add(4 * time.Second), Kind: wsaudit.KindToolResult, Subkind: "exec", CallID: "c1", Out: bigTool + secret},
+		wsaudit.Envelope{ID: "a-hook", Seq: 5, At: at.Add(5 * time.Second), Kind: wsaudit.KindHook, Out: "hook body"},
+		wsaudit.Envelope{ID: "a-asst", Seq: 6, At: at.Add(6 * time.Second), Kind: wsaudit.KindAssistantText, Out: "assistant body"},
+	)
+	ring := []wslive.RingRecord{
+		{Name: "r-pre.json", At: at.Add(-time.Second), RingEntry: wslive.RingEntry{Kind: wslive.RingMail, Text: "pre-cut mail"}},
+		{Name: "r-cut.json", At: at, RingEntry: wslive.RingEntry{Kind: wslive.RingCompact}},
+		{Name: "r-mail.json", At: at.Add(7 * time.Second), RingEntry: wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: "lead", Text: "ring-only mail body"}},
+		{Name: "r-wake.json", At: at.Add(8 * time.Second), RingEntry: wslive.RingEntry{Kind: wslive.RingWake, Cause: "timer", Text: "ring-only wake body"}},
+	}
+	in := externalRotationInput{rec: Record{WSKey: secret}, initialPrompt: "fixed task", summary: emptyWorkerSummary()}
+	in.span = flattenRotationAudit(audit, ring, secret)
+	if in.span.PriorCutID() != "cut-prev" {
+		t.Fatalf("prior cut id=%q", in.span.PriorCutID())
+	}
 	c := &conv{r: NewRunner(Options{})}
 	calls := 0
 	c.r.SetCompactionSummary(CompactionSummaryWiring{State: func(string) string { calls++; return "snapshot-state" }})
 	c.captureSummaryState(&in)
 	before := wsstate.FileIOCounters()
-	var originalDialog []string
-	for _, percent := range []int{100, 80, 60, 40, 20, 0} {
-		prompt := c.summaryPrompt(in, percent)
-		raw, text := summaryPromptParts(t, prompt)
-		var payload map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-			t.Fatal(err)
+	var fixed string
+	for _, share := range []int{1, 2, 4} {
+		prompt, omitted := c.summaryPrompt(in, share)
+		raw, stream := summaryPromptParts(t, prompt)
+		if fixed == "" {
+			fixed = raw
+		} else if raw != fixed {
+			t.Fatal("task/state/held-mail payload changed across passes")
 		}
-		if payload["transcript"] != nil || text == "" || payload["recovery"] != nil || strings.Contains(prompt, secret) {
-			t.Fatal(prompt)
+		if strings.Contains(prompt, secret) || strings.Contains(prompt, "pre-cut mail") || !strings.Contains(raw, "snapshot-state") || !strings.Contains(raw, "fixed task") {
+			t.Fatalf("share=%d prompt fields: %s", share, raw)
 		}
-		rows := evidenceRows(t, text)
-		var dialog []string
-		for _, row := range rows {
-			if row["type"] == "dialog" {
-				dialog = append(dialog, row["text"].(string))
+		if !strings.Contains(stream, `<prior-compaction-output id="cut-prev">`) || !strings.Contains(stream, "prior compaction output text") {
+			t.Fatalf("share=%d lost prior compaction output", share)
+		}
+		for _, want := range []string{"assistant body", "hook body", "ring-only mail body", "ring-only wake body"} {
+			if !strings.Contains(stream, want) {
+				t.Fatalf("share=%d missing %q", share, want)
 			}
 		}
-		if percent == 100 {
-			originalDialog = dialog
-			if len(rows) != 4 || rows[0]["type"] != "dialog" || rows[1]["type"] != "tool_call" || rows[2]["type"] != "tool_result" || rows[3]["type"] != "dialog" {
-				t.Fatal(rows)
+		if share == 1 {
+			// Pass 1 carries every post-cut event whole: no dialog or tool-body clip.
+			for _, want := range []string{bigTool, bigDialog, "thinking body", `"call_id":"c1"`} {
+				if !strings.Contains(stream, want) {
+					t.Fatalf("pass 1 missing whole event %.40q", want)
+				}
 			}
-		} else if !reflect.DeepEqual(originalDialog, dialog) {
-			t.Fatal("dialog shed")
+			if omitted != nil || strings.Contains(stream, "<omitted-range>") {
+				t.Fatal("untrimmed pass announced an omitted range")
+			}
+			continue
+		}
+		// Halving by byte mass drops the oldest, heaviest events first.
+		if omitted == nil || omitted.FirstID != "a-user" || omitted.LastID != "a-res" || omitted.Count != 4 || strings.Contains(stream, "TOOL-END") ||
+			!strings.Contains(stream, "<omitted-range>\n"+wscompact.OmittedNotice(omitted)+"\n</omitted-range>") {
+			t.Fatalf("share=%d omitted=%+v", share, omitted)
 		}
 	}
 	if calls != 1 || !reflect.DeepEqual(before, wsstate.FileIOCounters()) {
 		t.Fatal("formatting reread state or touched files")
 	}
-	tools.Records[1].Body = "mutated"
-	if strings.Contains(in.summaryTranscript.Stream(100), "mutated") {
-		t.Fatal("mutable transcript")
+}
+
+func TestCompactionEvidenceCutLinkMeta(t *testing.T) {
+	t.Parallel()
+	meta := map[string]any{}
+	addCutLinkMeta(meta, "", 1, nil)
+	if !reflect.DeepEqual(meta, map[string]any{"summary_pass": 1}) {
+		t.Fatal(meta)
+	}
+	at := time.Date(2026, 12, 13, 1, 2, 3, 0, time.UTC)
+	meta = map[string]any{}
+	addCutLinkMeta(meta, "cut-prev", 3, &wscompact.OmittedRange{FirstID: "a", LastID: "b", FirstSource: "audit", LastSource: "ring", FirstAt: at, LastAt: at.Add(time.Second), Count: 7})
+	want := map[string]any{"prev_cut_id": "cut-prev", "summary_pass": 3, "omitted_first_id": "a", "omitted_last_id": "b",
+		"omitted_first_source": "audit", "omitted_last_source": "ring", "omitted_first_at": "2026-12-13T01:02:03Z", "omitted_last_at": "2026-12-13T01:02:04Z", "omitted_count": 7}
+	if !reflect.DeepEqual(meta, want) {
+		t.Fatal(meta)
 	}
 }
 
@@ -284,16 +351,16 @@ func TestCompactionEvidenceCheckpointSelectionPreservesSummary(t *testing.T) {
 		{Kind: wscompact.ToolEvidenceResult, Failed: true, Body: "failure"},
 		{Kind: wscompact.ToolEvidenceResult, Body: "passing"},
 	}}
-	in := externalRotationInput{}
-	captureRotationTranscripts(&in, tools)
-	before := in.summaryTranscript.Stream(100)
+	in := externalRotationInput{failedTools: tools.Records}
+	tr := rotationFallbackTranscript(in, tools)
+	before := tr.Stream(100)
 	if got := rotationFailedTools(&compactRequest{lead: wscompact.NewLeadDraft()}, in); got != nil {
 		t.Fatal("explicit lead checkpoint retained tool evidence", got)
 	}
 	if got := rotationFailedTools(&compactRequest{}, in); len(got) != 2 {
 		t.Fatal("mechanical checkpoint lost source evidence", got)
 	}
-	if in.summaryTranscript.Stream(100) != before || !strings.Contains(before, "failure") {
+	if tr.Stream(100) != before || !strings.Contains(before, "failure") {
 		t.Fatal("checkpoint selection changed summary transcript")
 	}
 }

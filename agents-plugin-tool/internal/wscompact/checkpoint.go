@@ -53,7 +53,13 @@ type CheckpointInput struct {
 	// FailedTools is current-window evidence for non-self-authored checkpoints.
 	// Explicit lead compactions and Werk pass nil; only failed results render.
 	FailedTools []ToolEvidence
-	Secrets     []string
+	// OmittedNotice is the OmittedNotice paragraph of a trimmed summary pass;
+	// empty when the accepted summary saw the whole post-cut delta.
+	OmittedNotice string
+	// Hint is the compaction request's raw compactor hint, rendered whole
+	// (scrubbed and framing-escaped) in a <hint> section; "" renders none.
+	Hint    string
+	Secrets []string
 }
 
 // WorkerConvergenceDirective guides a worker within its logical-turn budget.
@@ -206,7 +212,8 @@ func BuildCheckpoint(in CheckpointInput) string {
 		proseHeading = "Carried forward by the lead"
 	}
 	fmt.Fprintf(&out, "<compaction-checkpoint role=\"%s\">\n", role)
-	fmt.Fprintf(&out, "Compacted %s conversation. Use the ticket and ws tooling for durable state.\n\n", role)
+	fmt.Fprintf(&out, "Compacted %s conversation. Use the ticket and ws tooling for durable state.\n", role)
+	out.WriteString("Earlier or trimmed history stays retrievable: search it with ws/transcript.search and read records verbatim with ws/transcript.read.\n\n")
 
 	if !in.Lead {
 		if directive := WorkerConvergenceDirective(in.WorkerRotation, in.WorkerRotationLimit); directive != "" {
@@ -271,6 +278,13 @@ func BuildCheckpoint(in CheckpointInput) string {
 			fmt.Fprintf(&out, "\n### %s\n%s\n", field.Heading, body)
 		}
 		fmt.Fprintf(&out, "</%s>\n", proseTag)
+	}
+	// The hint follows the summary block so it can never anchor or cut it.
+	if hint := hintBody(in.Hint, in.Secrets...); hint != "" {
+		fmt.Fprintf(&out, "\n<hint>\n## Compaction hint\n%s\n</hint>\n", hint)
+	}
+	if notice := strings.TrimSpace(in.OmittedNotice); notice != "" {
+		fmt.Fprintf(&out, "\n<omitted-range>\n%s\n</omitted-range>\n", EscapeFramingCloseTags(Scrub(notice, in.Secrets...)))
 	}
 
 	if !in.OmitChildren {

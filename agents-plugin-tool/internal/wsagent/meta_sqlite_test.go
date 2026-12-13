@@ -83,7 +83,13 @@ func TestRunnerSQLiteRecordsAndHolderCursorHotPath(t *testing.T) {
 	if c == nil {
 		t.Fatalf("missing open conv for %s", st.ID)
 	}
-	if err := c.update(func(rec *Record) { rec.HolderID = "holder-alpha"; rec.HolderSeq = 0 }); err != nil {
+	// On the loop: HolderID is loop-owned (snapshotCoverage reads it unlocked
+	// from the heartbeat), so an off-loop update races a heartbeat snapshot.
+	var attachErr error
+	c.do(func() {
+		attachErr = c.update(func(rec *Record) { rec.HolderID = "holder-alpha"; rec.HolderSeq = 0 })
+	})
+	if err := attachErr; err != nil {
 		t.Fatalf("attach holder: %v", err)
 	}
 	beforeCursor, ok, err := store.Record(context.Background(), st.ID)

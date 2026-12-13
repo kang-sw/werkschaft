@@ -60,15 +60,17 @@ type Steer struct {
 
 // Command is a request from the daemon to the session loop.
 type Command struct {
-	Interactive bool                   `json:"-"`
-	Type        string                 `json:"type"`
-	TurnID      string                 `json:"-"`
-	ID          string                 `json:"id,omitempty"`
-	Text        string                 `json:"text,omitempty"`
-	Model       string                 `json:"model,omitempty"`
-	Effort      *string                `json:"effort,omitempty"`
-	Steers    []Steer              `json:"-"`
-	LeadDraft *wscompact.LeadDraft `json:"-"`
+	Interactive bool                 `json:"-"`
+	Type        string               `json:"type"`
+	TurnID      string               `json:"-"`
+	ID          string               `json:"id,omitempty"`
+	Text        string               `json:"text,omitempty"`
+	Model       string               `json:"model,omitempty"`
+	Effort      *string              `json:"effort,omitempty"`
+	Steers      []Steer              `json:"-"`
+	LeadDraft   *wscompact.LeadDraft `json:"-"`
+	// Hint is the raw compactor hint of a CmdCompact, carried whole.
+	Hint string `json:"-"`
 	// Ack, when non-nil on CmdReset, receives the reset result once applied.
 	Ack chan<- error `json:"-"`
 }
@@ -112,6 +114,9 @@ type Line struct {
 	// CompactionSummary carries the bounded structured summary snapshot for
 	// LineCheckpoint (T0 additive; nil when empty or omitted on oversize).
 	CompactionSummary *wscompact.SummarySnapshot `json:"compaction_summary,omitempty"`
+	// CutLink carries LineCheckpoint's additive cut linkage (T0; nil when
+	// there is no preceding cut and no accepted summary pass).
+	CutLink *CompactionCutLink `json:"cut_link,omitempty"`
 	// At is the line's wall time, epoch milliseconds.
 	At int64 `json:"at,omitempty"`
 

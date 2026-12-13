@@ -45,20 +45,10 @@ func (c *conv) handleACPDeadSession(err error) bool {
 	if c.compacting || c.compactCommand {
 		return false
 	}
-	stageContinuation, resumeInternal := false, false
-	if c.compactStage1Active || c.compactInternalTurn {
+	if c.compactInternalTurn {
 		// Internal compaction instructions belong to the lost process, not to
-		// the user's unfinished task. Only a requested continuation is resumed.
-		if !c.compactStage1Active || !c.compactStage1Resume {
-			return false
-		}
-		stageContinuation, resumeInternal = true, c.compactStage1Internal
-		c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
-		c.compactPending = nil
-		c.compactResume, c.compactContinueAtIdle = false, false
-		c.compactInternalTurn = resumeInternal
-		c.publishCompaction(false)
-		dead = &acpDeadSessionError{message: dead.message, promptOpen: true}
+		// the user's unfinished task.
+		return false
 	}
 	if c.replaying {
 		// This is an unconsumed live error after rejoin ownership admission.
@@ -129,19 +119,13 @@ func (c *conv) handleACPDeadSession(err error) bool {
 			if accepted := dead.acceptedInput(); len(accepted) > 0 {
 				prompt += " The accepted input below belongs to this same unfinished turn:\n\n" + strings.Join(accepted, "\n\n")
 			}
-			recoveryErr = c.sendRestoredSlotContinuation(prompt, resumeInternal || c.compactInternalTurn || c.idleNudge.nudgeTurn, stageContinuation || c.idleNudge.continuationTurn)
+			recoveryErr = c.sendRestoredSlotContinuation(prompt, c.compactInternalTurn || c.idleNudge.nudgeTurn, c.idleNudge.continuationTurn)
 		}
 		// A held worker's standalone prompt rewrites its boundary. Keep the
 		// original reportable turn and mark through both success and failure. The
 		// sequence belongs to the new holder, so its prompt boundary stays fresh.
 		c.update(func(rec *Record) {
-			if stageContinuation {
-				if c.r.heldInternalWorker(*rec) {
-					rec.TurnOpen = !resumeInternal
-				}
-			} else {
-				rec.TurnOpen, rec.TurnStartedAt = boundary.TurnOpen, boundary.TurnStartedAt
-			}
+			rec.TurnOpen, rec.TurnStartedAt = boundary.TurnOpen, boundary.TurnStartedAt
 		})
 		if recoveryErr != nil {
 			c.setStatus(func() { c.lastErr = "recover dead ACP session: " + recoveryErr.Error() })
