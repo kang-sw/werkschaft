@@ -6,6 +6,7 @@ related:
   - 261205-feat-agent-dynamic-capability-grant
   - 261120-feat-ws-dashboard-chat-agent-roster-hud
 sage-review-completeness-reviewed: 3b3c3d3af07471d9
+completed: 2026-12-14
 ---
 
 # Fix Missing Alive Liveness for Exec-Waiting Sessions and Active-Descendant Children in `ws/agent.list`
