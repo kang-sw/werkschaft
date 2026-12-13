@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { installRelayPrelude } = require("./relay-vm-prelude.cjs");
+const { installDocumentFragments } = require("./document-fragments.cjs");
 
 const assetsDir = path.resolve(__dirname, "../assets");
 const motionSource = fs.readFileSync(path.join(assetsDir, "dashboard-conv-motion.js"), "utf8");
@@ -913,7 +913,7 @@ test("companion relay resets typing, timers and observers across warm swaps and 
     while (microtasks.length) microtasks.shift()();
     const fns = [...map.values()]; map.clear(); fns.forEach(fn => fn());
   };
-  installRelayPrelude(ctx);
+  installDocumentFragments(ctx);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, "dashboard-companion-relay.js"), "utf8"), ctx);
   ctx.companionRelayGate(true);
   flush(frames); flush(timers);

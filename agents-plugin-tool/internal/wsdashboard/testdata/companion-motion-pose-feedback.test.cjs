@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
-const { installRelayPrelude } = require("./relay-vm-prelude.cjs");
+const { installDocumentFragments } = require("./document-fragments.cjs");
 
 // Companion motion/pose feedback:
 // 1. An inactive viewed session (history page, ended/stopped head chip, or an
@@ -65,7 +65,7 @@ function relayFixture({ mode = "", chip = "" } = {}) {
     showRegions: () => {}, shPost: (_, payload) => posts.push(payload),
     innerHeight: 1000, innerWidth: 1000
   });
-  installRelayPrelude(context);
+  installDocumentFragments(context);
   vm.runInContext(fs.readFileSync(path.join(ASSETS, "dashboard-companion-relay.js"), "utf8") + "\nthis.relay = startCompanionRelay();", context);
   function flush() {
     while (microtasks.length) microtasks.shift()();

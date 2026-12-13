@@ -15,7 +15,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { installRelayPrelude } = require("./relay-vm-prelude.cjs");
+const { installDocumentFragments } = require("./document-fragments.cjs");
 
 function readAsset(name) {
   return fs.readFileSync(path.join(__dirname, "..", "assets", name), "utf8");
@@ -277,7 +277,7 @@ test("dashboard-companion-relay defers reveal reconcile off visible() and cancel
     };
 
     const ctx = vm.createContext(ctxObj);
-    installRelayPrelude(ctx);
+    installDocumentFragments(ctx);
     vm.runInContext(src + "\nthis.relay = startCompanionRelay();", ctx);
     return {
       ctx,

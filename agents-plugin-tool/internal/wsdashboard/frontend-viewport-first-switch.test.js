@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
-const { installRelayPrelude } = require('./testdata/relay-vm-prelude.cjs');
+const { installDocumentFragments } = require('./testdata/document-fragments.cjs');
 
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const framesSrc = readAssetSource('wsdashboard', 'dashboard-frames.js');
@@ -334,7 +334,7 @@ function relayEnv() {
     entriesBox: () => ({ children: [] }), $: () => el, pageHidden: () => false,
     showRegions: () => {}, shPost: () => {}, innerHeight: 1000, innerWidth: 1000,
   });
-  installRelayPrelude(ctx);
+  installDocumentFragments(ctx);
   vm.runInContext(asset('dashboard-companion-relay.js') + '\nthis.relay = startCompanionRelay();', ctx);
   // Microtasks carry the semantic reveal; the timer queue frames the shared
   // layout scheduler (the fixture window has no requestAnimationFrame).
