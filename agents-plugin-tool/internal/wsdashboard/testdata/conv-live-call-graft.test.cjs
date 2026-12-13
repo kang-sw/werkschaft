@@ -491,3 +491,98 @@ test("a flat footer does not consume a stashed live preview before its tools ent
   assert.equal(h.box.querySelectorAll("details.au-call-details").length, 1);
   assert.equal(h.box.querySelector(".turnline").open, false);
 });
+
+for (const clearsFirst of [false, true]) test('simultaneous per-call handoff rejects stale live snapshots (clears first: ' + clearsFirst + ')', async () => {
+  const ids = ['p1', 'p2', 'p3'], h = harness(Object.fromEntries(ids.map(id => [id, bundle(id)])));
+  const live = liveRegionHtml('r1', ids.map(id => callLi(id, { dur: '' })));
+  h.swapLive(live);
+  const nodes = ids.map(id => h.convlive.querySelector('details[data-key="call-' + id + '"]'));
+  nodes.forEach(d => { d.open = true; });
+  await flush();
+  const outputs = nodes.map(d => d.querySelector('.au-call-output'));
+  if (clearsFirst) h.swapLive('<div class="conv clive"></div>');
+  h.merge(ids.map((id, i) => completedTurn('00' + (i + 1), 'done', [callLi(id)])).join(''));
+  h.swapLive(live); // ring-before-stale-live, including calls already grafted
+  await flush();
+  ids.forEach((id, i) => {
+    assert.equal(h.convlive.querySelectorAll('details[data-key="call-' + id + '"]').length, 0);
+    const done = h.box.querySelector('details[data-key="call-' + id + '"]');
+    assert.equal(done, nodes[i]);
+    assert.equal(done.open, true);
+    assert.equal(done.querySelector('.au-call-output'), outputs[i]);
+  });
+  assert.equal(h.box.querySelectorAll('details.au-call-details').length, 3);
+});
+
+test('stash overflow prioritizes open and fetched disclosures over pending-only nodes', async () => {
+  const h = harness({ k0: bundle('k0'), k1: bundle('k1') });
+  const ids = Array.from({ length: 190 }, (_, i) => 'k' + i);
+  h.swapLive(liveRegionHtml('live', ids.map(id => callLi(id))));
+  const first = h.convlive.querySelector('details[data-key="call-k0"]');
+  const preview = h.convlive.querySelector('details[data-key="call-k1"]');
+  first.open = preview.open = true;
+  await flush();
+  preview.open = false; // fetched preview still deserves retention
+  const output = first.querySelector('.au-call-output');
+  h.convlive.querySelectorAll('details.au-call-details').forEach(d => d.setAttribute('data-au-out-pending', '1'));
+  h.swapLive('<div class="conv clive"></div>');
+  assert.equal(h.api.liveCallStore().order.length, 160, 'stash stays bounded');
+  h.merge(ids.map((id, i) => completedTurn(String(i).padStart(3, '0'), 'done', [callLi(id)])).join(''));
+  assert.equal(h.box.querySelector('details[data-key="call-k0"]'), first);
+  assert.equal(h.box.querySelector('details[data-key="call-k1"]'), preview);
+  assert.equal(first.open, true);
+  assert.equal(first.querySelector('.au-call-output'), output);
+  h.swapLive(liveRegionHtml('stale', ids.map(id => callLi(id))));
+  assert.equal(h.convlive.querySelectorAll('details.au-call-details').length, 0);
+  assert.equal(h.box.querySelectorAll('details.au-call-details').length, ids.length);
+  assert.equal(h.api.liveCallStore().order.length, 0);
+});
+
+test('a growing persisted ws/do head keeps an open child disclosure and fetched output', async () => {
+  const h = harness({ 'do-8-1': bundle('do-8-1') });
+  const head = n => '<li><div class="au-do-head" data-do-group="001:do-8" data-do-frag="001:8">' + n + '</div></li>';
+  h.merge(completedTurn('001', 'r1', [head(1), callLi('do-8-1')]));
+  const call = h.box.querySelector('details.au-call-details');
+  call.open = true;
+  await flush();
+  const output = call.querySelector('.au-call-output');
+  h.merge(completedTurn('001', 'r2', [head(2), callLi('do-8-1')]) + completedTurn('002', 'r2', [callLi('do-8-2')]));
+  assert.equal(h.box.querySelector('details.au-call-details'), call);
+  assert.equal(call.open, true);
+  assert.equal(call.querySelector('.au-call-output'), output);
+  assert.equal(h.box.querySelector('.au-do-head').textContent, '2');
+});
+
+test('more than 64 simultaneously open fetched disclosures survive live-first settlement', async () => {
+  const ids = Array.from({ length: 80 }, (_, i) => 'open' + i);
+  const h = harness(Object.fromEntries(ids.map(id => [id, bundle(id)])));
+  h.swapLive(liveRegionHtml('live', ids.map(id => callLi(id))));
+  const calls = h.convlive.querySelectorAll('details.au-call-details');
+  calls.forEach(d => { d.open = true; });
+  await flush();
+  const outputs = calls.map(d => d.querySelector('.au-call-output'));
+  h.swapLive('<div class="conv clive"></div>');
+  assert.equal(h.api.liveCallStore().order.length, 80);
+  h.merge(ids.map((id, i) => completedTurn(String(i).padStart(3, '0'), 'done', [callLi(id)])).join(''));
+  ids.forEach((id, i) => {
+    const d = h.box.querySelector('details[data-key="call-' + id + '"]');
+    assert.equal(d, calls[i]);
+    assert.equal(d.open, true);
+    assert.equal(d.querySelector('.au-call-output'), outputs[i]);
+  });
+  h.swapLive(liveRegionHtml('stale', ids.map(id => callLi(id))));
+  assert.equal(h.convlive.querySelectorAll('details.au-call-details').length, 0);
+  assert.equal(h.box.querySelectorAll('details.au-call-details').length, ids.length);
+});
+
+test('settled ws/do calls leave no empty duplicate live fragment head', () => {
+  const h = harness({});
+  const calls = callLi('do-8-1').replace('<li>', '<li class="au-do-child" data-do-id="live:do-8">');
+  const live = liveRegionHtml('live', ['<li class="au-do-group"><div class="au-do-head" data-do-group="live:do-8"></div></li>', calls]);
+  h.swapLive(live);
+  h.merge(completedTurn('001', 'done', [callLi('do-8-1')]));
+  assert.equal(h.convlive.querySelectorAll('.au-row, .au-do-head').length, 0);
+  h.swapLive(live);
+  assert.equal(h.convlive.querySelectorAll('.au-row, .au-do-head').length, 0);
+  assert.equal(h.box.querySelectorAll('details.au-call-details').length, 1);
+});

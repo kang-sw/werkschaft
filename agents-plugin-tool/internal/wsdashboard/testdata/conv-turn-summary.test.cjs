@@ -202,9 +202,11 @@ test("dashboard-audit-rows recognizes [data-conv-turn=1][data-turn-at] as turn f
   const sandbox = { Date, Number, String, isFinite };
   vm.runInNewContext(body + ";globalThis.__run = auRenderedEntries;", sandbox);
 
+  box.children[1].setAttribute("data-turn-start", "2026-11-06T12:00:01Z");
   const entries = sandbox.__run(box);
   assert.equal(entries.length, 2, "hidden absorbed span is skipped; user + completed turn remain");
   const turnEntry = entries[1];
+  assert.equal(turnEntry.turnStart, "2026-11-06T12:00:01Z");
   assert.equal(turnEntry.turn, true, "completed turn summary must act as audit turn footer");
   assert.equal(turnEntry.footer, box.children[1]);
   assert.equal(turnEntry.at, "2026-11-06T12:00:08Z", "turn footer must use data-turn-at timestamp");
@@ -224,6 +226,7 @@ test("dashboard-companion-relay fires session.error and session.celebrate from f
     baseline: false,
     newest: "",
     turnError: false,
+    turnCommitted: false,
     agents: new Map(),
     directCommit: /^(?:mcp__[^\s]+__)?(?:git_commit|git_merge|(?:ws\/)?git\.(?:commit|merge))$/i,
     shellTool: /^(?:mcp__[^\s]+__)?(?:bash|shell(?:_command)?|exec_command|run_command|terminal)$/i,
@@ -251,6 +254,11 @@ test("dashboard-companion-relay fires session.error and session.celebrate from f
   box.appendChild(new FakeEl("div", { class: "au-tools", "data-entry": "002" }, [auRow]));
   sandbox.__archived();
   assert.deepEqual(events, [], "passing calls wait for their completed footer");
+  box.appendChild(new FakeEl("div", { class: "au-tools", "data-entry": "003" }, [new FakeEl("summary", { class: "au-row au-done" }, [auTool, auArgs])]));
+  sandbox.__archived();
+  assert.deepEqual(events, [], "several 1-call entries still wait for one footer");
+  // A busy turn can evict all earlier 1-call evidence before its footer.
+  while (box.firstElementChild) box.removeChild(box.firstElementChild);
   box.appendChild(makeTurnSummaryEl({ entry: "004" }));
   sandbox.__archived();
   assert.deepEqual(events, [{ kind: "session.celebrate", key: "004" }]);
@@ -273,6 +281,12 @@ test("dashboard-companion-relay fires session.error and session.celebrate from f
   box.insertBefore(makeTurnSummaryEl({ entry: "000", failed: 1 }), box.firstChild);
   sandbox.__archived();
   assert.equal(events.length, 3, "prepended historical turns must not trigger live relay events");
+  box.appendChild(new FakeEl("div", { class: "au-tools", "data-entry": "009" }, [new FakeEl("span", { class: "au-tool", title: "git_commit" })]));
+  box.appendChild(makeTurnSummaryEl({ entry: "010" }));
+  sandbox.__archived();
+  sandbox.__archived();
+  assert.deepEqual(events.slice(3), [{ kind: "session.celebrate", key: "010" }], "next successful turn celebrates once after failed turn");
+
 });
 
 test("template exposes flat tools and footer anchors", () => {

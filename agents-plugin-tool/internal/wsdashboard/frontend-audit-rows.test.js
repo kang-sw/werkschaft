@@ -389,6 +389,7 @@ function addTurn(dom, key, at) {
   turn.className = 'turnline';
   turn.setAttribute('data-entry', key);
   turn.setAttribute('data-at', at);
+  turn.setAttribute('data-turn-start', '2026-11-20T10:00:00Z');
   const counts = new dom.El('SPAN');
   counts.className = 'turn-audit-counts';
   turn.appendChild(counts);
@@ -552,7 +553,7 @@ test('retry detail leaves the live badge and counts under the finished turn on r
   f.ctx.auReconcileRows();
   const live = rowById(f.dom, 'retry-live');
   assert.equal(live.parentNode, retry.querySelector('.conv-audit-items'));
-  assert.equal(rowById(f.dom, 'retry-old'), null);
+  assert.equal(rowById(f.dom, 'retry-old').parentNode, f.dom.centries);
   f.dom.convo.removeChild(retry);
   const turn = addTurn(f.dom, 'turn', f.at(20));
   f.ctx.auReconcileRows();
@@ -709,13 +710,11 @@ test('rows added to the conversation restore the reading anchor; no-op reconcile
   assert.deepEqual(log, ['capture', 'restore']);
 });
 
-test('launch_* subagent events pair under subagent owner and wait for turn while running', () => {
+test('launch_* subagent events pair under subagent owner or remain standalone while running', () => {
   const h = loadAuditRowsHelpers();
   assert.equal(h.auEventOwnerKind({ kind: 'subagent', subkind: 'launch_started' }), 'subagent');
   assert.equal(h.auEventOwnerKind({ kind: 'subagent', subkind: 'launch_completed' }), 'subagent');
   assert.equal(h.auEventOwnerKind({ kind: 'subagent', subkind: 'launch_failed' }), 'subagent');
-  assert.equal(h.auWaitForTurn({ kind: 'subagent', subkind: 'launch_started' }), true);
-  assert.equal(h.auWaitForTurn({ kind: 'subagent', subkind: 'launch_completed' }), true);
 
   const f = turnFixture();
   const doneOwner = f.owner('subagent', 15);
@@ -730,11 +729,11 @@ test('launch_* subagent events pair under subagent owner and wait for turn while
   assert.deepEqual(ids(doneOwner), ['l1-start', 'l1-end']);
   assert.deepEqual(ids(failOwner), ['l2-start', 'l2-fail']);
 
-  // While running (no finished turn, no completion owner yet), launch_started waits for the upcoming turn.
+  // Without a measured finished window or completion owner, keep the event standalone.
   const running = turnFixture(false);
   running.add('l3-start', 1, 'subagent', 12, { subkind: 'launch_started', agent_id: 'agy:c3' });
   running.ctx.auReconcileRows();
-  assert.equal(rowById(running.dom, 'l3-start'), null);
+  assert.equal(rowById(running.dom, 'l3-start').parentNode, running.dom.centries);
 });
 
 test('estimated compaction renders badge on row and compaction owner summary with zero churn on no-op reconcile', () => {
@@ -765,4 +764,51 @@ test('turn reference fallback uses check/x icons instead of hammer for tool rows
   assert.ok(!rowsSrc.includes('"hammer"'), 'dashboard-audit-rows.js must not fall back to hammer icon');
   assert.ok(rowsSrc.includes('el.classList.contains("au-fail") ? "x" : "check"'),
     'tool fallback icon must pick #i-x for failed rows and #i-check otherwise');
+});
+
+// Use nanoseconds at the shared boundary; rounding to milliseconds can assign
+// one event to two footers or exclude the first nanosecond after the old end.
+for (const scenario of [
+  { name: 'normal in-turn', seconds: '25', owner: 'B' },
+  { name: 'inter-turn beyond slack', seconds: '15', owner: null },
+  { name: 'inclusive slack start', seconds: '18', owner: 'B' },
+  { name: 'earlier end wins equal boundary', seconds: '10', start: '12', owner: 'A' },
+  { name: 'slack clamped strictly after previous end', seconds: '10.000000001', start: '10', owner: 'B' },
+  { name: 'compaction in inter-turn gap', seconds: '15', kind: 'compaction', owner: null },
+  { name: 'absent start is conservative', seconds: '25', missing: true, owner: null },
+  { name: 'after every window', seconds: '31', owner: null },
+]) test('footer window owns counts, events and pending sources: ' + scenario.name, () => {
+  const h = loadAuditRowsHelpers();
+  const at = s => '2026-11-20T10:00:' + s.padStart(2, '0') + 'Z';
+  const entries = [
+    { key: 'A', el: 'A', turn: true, at: at('10'), turnStart: at('02') },
+    { key: 'source', el: 'source', source: 'source', at: at(scenario.seconds) },
+    { key: 'tools', el: 'tools', at: at(scenario.seconds), tools: [{ el: 'call', key: 'call', call: 'c1' }] },
+    { key: 'B', el: 'B', turn: true, at: at('30'), turnStart: scenario.missing ? '' : at(scenario.start || '20') }
+  ];
+  const ev = { id: 'event', kind: scenario.kind || 'thinking', at: at(scenario.seconds) };
+  const plan = h.auInterleavePlan(entries, [ev], {});
+  for (const footer of ['A', 'B']) {
+    const items = plan.turns.get(footer), owns = scenario.owner === footer;
+    assert.equal(items.auditCounts[ev.kind] || 0, owns ? 1 : 0, footer + ' count');
+    assert.equal(items.filter(x => x.event).length, owns ? 1 : 0, footer + ' event rows');
+    assert.equal(items.filter(x => x.source).length, owns ? 2 : 0, footer + ' pending sources');
+  }
+  assert.equal(plan.standalone.length, scenario.owner ? 0 : 1);
+});
+
+test('rendered turn-start controls footer ownership', () => {
+  const f = turnFixture();
+  f.turn.setAttribute('data-turn-start', f.at(15));
+  f.add('gap', 1, 'compaction', 11);
+  f.add('slack', 2, 'thinking', 13);
+  f.ctx.auReconcileRows();
+  assert.equal(rowById(f.dom, 'gap').parentNode, f.dom.centries);
+  assert.equal(rowById(f.dom, 'slack').parentNode, f.turn.querySelector('.conv-audit-items'));
+  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.thinking 1');
+  assert.equal(f.turn.querySelector('.au-turn-tool'), null, 'out-of-window tool source is not referenced');
+  f.turn.removeAttribute('data-turn-start');
+  f.ctx.auReconcileRows();
+  assert.equal(rowById(f.dom, 'slack').parentNode, f.dom.centries);
+  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, '');
 });

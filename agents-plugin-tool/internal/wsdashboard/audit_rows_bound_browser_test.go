@@ -20,7 +20,7 @@ import (
 // TestAuditRowsBoundBrowser opens a hosted-session conversation whose audit
 // store holds far more hidden events than the history it shows (one init per
 // turn, subagent task lifecycle, thinking, hooks) and checks that the rows
-// stay bounded: one session banner, folded runs, and a capped open-below
+// stay bounded: one session banner, standalone unassigned rows, and a capped open-below
 // fetch. WS_AUDIT_BOUND_SHOTS names a directory for a screenshot.
 func TestAuditRowsBoundBrowser(t *testing.T) {
 	if testing.Short() {

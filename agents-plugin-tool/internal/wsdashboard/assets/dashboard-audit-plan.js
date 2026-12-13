@@ -165,7 +165,25 @@
       if (kind === "subagent" && ev.agent_id) completedTasks[ev.agent_id] = { owner: owner, at: ev.at };
     }
 
-    var start = null, turns = new Map(), turnIndex = 0, entryIndex = 0;
+    var start = null, turns = new Map(), entryIndex = 0;
+    var windows = turnEntries.map(function (turn, i) {
+      var lower = auParseRFC3339Ns(turn.turnStart);
+      if (lower) lower.ms -= 2000;
+      return { turn: turn, lower: lower, end: auParseRFC3339Ns(turn.at),
+        previous: i ? auParseRFC3339Ns(turnEntries[i - 1].at) : null };
+    });
+    function owningTurn(atRaw) {
+      var at = auParseRFC3339Ns(atRaw);
+      if (!at) return null;
+      for (var i = 0; i < windows.length; i++) {
+        var w = windows[i];
+        // Keep the strict previous-end test separate to preserve nanoseconds
+        // and let the earlier footer own an equal boundary exactly once.
+        if (w.lower && w.end && auCmpNs(at, w.lower) >= 0 && auCmpNs(at, w.end) <= 0 &&
+            (!w.previous || auCmpNs(at, w.previous) > 0)) return w.turn;
+      }
+      return null;
+    }
     var turnItems = function (turn) {
       var footer = turn.footer || turn.el;
       if (!turns.has(footer)) {
@@ -183,8 +201,7 @@
     for (var j = 0; j < sorted.length; j++) {
       var row = sorted[j];
       if (!auIsHiddenAuditKind(row.kind)) continue;
-      while (turnIndex < turnEntries.length && auCmpStrNs(turnEntries[turnIndex].at, row.at) < 0) turnIndex++;
-      var timeline = turnIndex < turnEntries.length ? turnItems(turnEntries[turnIndex]) : null;
+      var turn = owningTurn(row.at), timeline = turn ? turnItems(turn) : null;
       if (timeline && row.subkind !== "tool_progress") {
         timeline.auditCounts[row.kind] = (timeline.auditCounts[row.kind] || 0) + 1;
       }
@@ -212,30 +229,31 @@
         timeline.push({ event: row, at: row.at, seq: row.seq });
         continue;
       }
-      // With no finished turn after this event, leave low-signal events for
-      // the upcoming turn. Other provider events stay available as traces.
-      if (auWaitForTurn(row)) continue;
+      // Events outside every measured turn window remain standalone, including
+      // inter-turn compaction and turns whose duration was not observed.
       while (entryIndex < entries.length && (!entries[entryIndex].at || auCmpStrNs(entries[entryIndex].at, row.at) <= 0)) entryIndex++;
       standalone.push({ event: row, sysStart: false, beforeIndex: entryIndex });
     }
 
-    var pending = [];
+    function placeSource(source) {
+      var turn = owningTurn(source.at);
+      if (turn) turnItems(turn).push(source);
+      // An unassigned source stays at its original chronological DOM position.
+    }
     for (var n = 0; n < entries.length; n++) {
       var ent = entries[n];
       if (ent.tools) {
         ent.tools.forEach(function (tool) {
           var summary = callSummaries[tool.call];
-          pending.push({ source: tool.el, tool: true, key: tool.key, at: summary ? summary.at : ent.at, seq: summary && summary.seq });
+          placeSource({ source: tool.el, tool: true, key: tool.key, at: summary ? summary.at : ent.at, seq: summary && summary.seq });
         });
       } else if (ent.turn) {
-        var list = turnItems(ent);
-        Array.prototype.push.apply(list, pending);
-        list.sort(auCmpAuditEvent);
-        pending = [];
+        turnItems(ent);
       } else if (ent.source) {
-        pending.push({ source: ent.source, key: ent.key, at: ent.at });
+        placeSource({ source: ent.source, key: ent.key, at: ent.at });
       }
     }
+    turns.forEach(function (list) { list.sort(auCmpAuditEvent); });
     return { attached: attached, standalone: standalone, boundaryItems: boundaryItems, turns: turns };
   }
 
@@ -248,11 +266,6 @@
     { kind: "compaction", i18n: "js.audit.kind.compaction" },
     { kind: "other", i18n: "js.audit.kind.unmapped" }
   ];
-
-  function auWaitForTurn(ev) {
-    return /^(system|hook|system_reminder|thinking)$/.test(ev.kind) ||
-      (ev.kind === "subagent" && /^(task_|launch_)/.test(ev.subkind || ""));
-  }
 
   function auTurnLabel(items) {
     var counts = items.auditCounts, parts = [];

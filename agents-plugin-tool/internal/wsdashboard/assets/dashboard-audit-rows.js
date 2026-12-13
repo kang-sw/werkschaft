@@ -39,7 +39,7 @@
         var turnFooter = c.getAttribute("data-conv-turn") === "1" && c.hasAttribute("data-turn-at") ? c : null;
         var footer = c.classList.contains("turnline") ? c : (turnFooter || c.querySelector(".turnline"));
         var at = (turnFooter && turnFooter.getAttribute("data-turn-at")) || c.getAttribute("data-at") || "";
-        var ent = { el: c, key: key, at: at, turn: !!footer, footer: footer };
+        var ent = { el: c, key: key, at: at, turnStart: footer ? c.getAttribute("data-turn-start") || "" : "", turn: !!footer, footer: footer };
         if (!footer && c.matches(".msg, .user-batch, .reply-batch, .mailline, .mail-block, .mail-notification, .exec-notice, .wbeffects, .boundary-badge, .apanswered, .cardref, .cmdrun, .uiline, .input-record")) ent.source = c;
         if (c.matches(".au-tools, .toolsline")) {
           var rows = Array.from(c.querySelectorAll(".au-row"));

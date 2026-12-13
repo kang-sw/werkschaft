@@ -157,3 +157,21 @@ for(const boot of [false,true]) test(`history seed preserves pending handoff (bo
  assert.deepEqual(h.counts(),{glides:initial+1,reveals:initial+1},'next standalone reply animates');
  h.engine.destroy();
 });
+
+test('fragment heads animate independently, survive run growth, and retain live handoff suppression', () => {
+ const h=motion();
+ function fragment(frag, call) {
+   return h.row('<ol><li><div class="au-do-head" data-do-group="shared:do-8" data-do-frag="' + frag + '" data-sumi="wsdo"></div></li><li class="au-do-child" data-do-id="shared:do-8"><summary class="au-row" data-call="' + call + '" data-sumi="tool"></summary></li></ol>');
+ }
+ h.engine.syncEntries([fragment('001:8','do-8-1')], true);
+ const first=h.engine.getState().arrivals.length;
+ assert.equal(first,2);
+ h.engine.syncEntries([fragment('001:8','do-8-1')], true);
+ assert.equal(h.engine.getState().arrivals.length, first, 'growing head does not replay');
+ h.engine.syncEntries([fragment('003:8','do-8-2')], true);
+ assert.equal(h.engine.getState().arrivals.length, first+2, 'later fragment with same inspector ID is new');
+ h.engine.syncEntries([h.row('<summary class="au-row" data-call="do-8-3" data-sumi="tool"></summary>')], false);
+ h.engine.syncEntries([fragment('005:8','do-8-3')], true);
+ assert.equal(h.engine.getState().arrivals.length, first+2, 'live call and its persisted fragment head do not replay');
+ h.engine.destroy();
+});
