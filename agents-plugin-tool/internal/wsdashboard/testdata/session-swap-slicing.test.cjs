@@ -176,7 +176,7 @@ test('an async boot failure posts failure once and uses the existing cold fallba
   });
   vm.runInContext(fn('dashboard-session-swap.js', 'swapSession'), c);
   c.swapSession({ rid: 'next', path: '/s/next' }); await microtasks();
-  assert.deepEqual(messages, [{ type: 'swapped', ok: false, rid: 'next' }]);
+  assert.deepEqual(messages, [{ type: 'swapped', ok: false, rid: 'next', reason: 'layout' }]);
   assert.deepEqual(navigations, ['/s/next']);
   assert.equal(c.swapping, false);
 });

@@ -245,6 +245,22 @@
   // another page type), is loaded so (shLoadIn, after SH_SWAP_MS for the
   // first). A diagnostic cache limit above 1 keeps whole frames instead.
   var SH_SWAP_MS = 4000;
+  var shRailPending = null, shRailTimer = null;
+  function shRailFlush() {
+    clearTimeout(shRailTimer); shRailTimer = null;
+    var pending = shRailPending; shRailPending = null;
+    if (pending) pending.apply(pending.event, true);
+  }
+  function shRailDefer(event, apply) {
+    if (!shell || !shOn || (!shOn.swapping && !shOn.el.inert)) return false;
+    shRailPending = { event: event, apply: apply };
+    // Keep the latest canonical input, with a bound even if a frame never replies.
+    if (!shRailTimer) shRailTimer = setTimeout(shRailFlush, SH_SWAP_MS + 500);
+    return true;
+  }
+  function shSwapFallback(reason) {
+    if (typeof WsJank !== "undefined" && WsJank) WsJank.crumb("session-swap", "fallback: " + reason);
+  }
   async function shSwappable(ent, f) {
     try {
       var source = ent.el.contentWindow;
@@ -266,7 +282,7 @@
     delete ent.lateHash;
     shSend(ent, "swap", { rid: f.rid, path: f.path, hash: f.hash || "", anchor: anchor });
     ent.swapTimer = setTimeout(function () {
-      if (ent.swapToken === token && shFrames.indexOf(ent) >= 0) shLoadIn(ent, f, false, anchor);
+      if (ent.swapToken === token && shFrames.indexOf(ent) >= 0) { shSwapFallback("SH_SWAP_MS timeout"); shLoadIn(ent, f, false, anchor); }
     }, SH_SWAP_MS);
     shRid(f.rid);
   }
@@ -299,6 +315,8 @@
   // shSwapLoad forgets what the frame's page told the shell, before the
   // frame loads a page of its own (its load and ready show it again).
   function shSwapLoad(ent) {
+    ent.el.inert = false;
+    shRailFlush();
     if (ent === shOn) window.WsRailFolderDrop?.onFrameReset?.();
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
@@ -307,12 +325,13 @@
   }
   function shSwapped(ent, m) {
     if (!ent.swapping || m.rid !== ent.swapping) return;
-    if (!m.ok) { shSwapLoad(ent); return; }
+    if (!m.ok) { shSwapFallback(typeof m.reason === "string" ? m.reason.slice(0, 200) : "swapSession failed"); shSwapLoad(ent); return; }
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
     shCamSync();
     if (ent !== shOn) return;
     ent.el.inert = false;
+    shRailFlush();
     shCompanionTarget(ent, true, true);
     shSend(ent,"sync");
     hdNavigated();
@@ -398,6 +417,7 @@
     el.addEventListener("load", function () {
       if (shFrames.indexOf(ent) < 0) return;
       var camFresh = !ent.ready;
+      if (ent === shOn) { ent.el.inert = false; shRailFlush(); }
       ent.loaded = true;
       ent.ready = true;
       if (camFresh) shCamBump(ent);
@@ -466,8 +486,13 @@
     if (!ent) { shStart(f, push); return; }
     if (ent === shOn && !shWant && ent.swap && (ent.loaded || ent.ready) && f.rid && ent.f.rid && window.WsShell.cacheLimit <= 1) {
       ent.el.inert = true;
+      ent.openGen = openGen;
       var swappable = await shSwappable(ent, f);
-      if (openGen !== shOpenGen || ent !== shOn || shFrames.indexOf(ent) < 0) return;
+      if (openGen !== shOpenGen || ent !== shOn || shFrames.indexOf(ent) < 0) {
+        // Only release our own gate: a newer gate/leave still owns its freeze.
+        if (ent.openGen === openGen && !ent.swapping && !shLeaving) { ent.el.inert = false; shRailFlush(); }
+        return;
+      }
       if (swappable) { shSwap(ent, f, push); return; }
       return shLeave(ent, f, push);
     }

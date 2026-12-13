@@ -113,11 +113,11 @@
       return;
     }
     var src = window.WsShell.src({ path: m.path, hash: m.hash }, m.anchor);
-    function fail() {
+    function fail(error) {
       if (fetchTok) { WsJank.end(fetchTok, { event: "failed" }); fetchTok = null; }
       if (gen !== swapGen) return;
       if (typeof agClearLoading === "function") agClearLoading();
-      shPost("swapped", { ok: false, rid: m.rid });
+      shPost("swapped", { ok: false, rid: m.rid, reason: error && error.message ? String(error.message).slice(0, 200) : "swap gate refused" });
       return leave(function () { location.replace(src); });
     }
     if (!swapCapable() || m.rid === rid && !swapping) { fail(); return; }
