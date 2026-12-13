@@ -9,12 +9,15 @@
       if (!manager || ent !== current() || m.rid !== ent.f.rid || ent.swapping || !(ent.loaded || ent.ready)) return;
       var p = m.payload;
       if (m.op === "presentation") {
-        var fr = ent.el.getBoundingClientRect(), r = p.rect, c = p.clip;
+        // A hidden launcher can publish before its first geometry sample.
+        // Keep that semantic state, but never expose an unmeasured portal.
+        var measured = !!(p.rect && p.clip), empty = {left:0, top:0, width:0, height:0};
+        var fr = measured ? ent.el.getBoundingClientRect() : {left:0, top:0, right:0, bottom:0}, r = p.rect || empty, c = p.clip || empty;
         var left = Math.max(fr.left, fr.left+c.left, 0), top = Math.max(fr.top, fr.top+c.top, 0);
         var right = Math.min(fr.right, fr.left+c.left+c.width, window.innerWidth), bottom = Math.min(fr.bottom, fr.top+c.top+c.height, window.innerHeight);
         var rect = {left:fr.left+r.left, top:fr.top+r.top, width:r.width, height:r.height};
         var clip = {left:left, top:top, width:Math.max(0,right-left), height:Math.max(0,bottom-top)};
-        manager.setPresentation(Object.assign({},p,{rid:m.rid,slotId:m.slotId,rect:rect,clip:clip,visible:p.visible && clip.width>0 && clip.height>0}), {
+        manager.setPresentation(Object.assign({},p,{rid:m.rid,slotId:m.slotId,rect:rect,clip:clip,visible:measured && p.visible && clip.width>0 && clip.height>0}), {
           options:{url:root.getAttribute("data-gallery-scenery-module"), t:wsT, reason:"session presentation"},
           notify:function (state) {if (ent === current() && ent.f.rid === m.rid) send(ent,"scenery-state",{rid:m.rid,slotId:m.slotId,payload:state});},
           action:function (action) {if (ent === current() && ent.f.rid === m.rid && !ent.swapping) send(ent,"scenery-action",{rid:m.rid,slotId:m.slotId,payload:action});}

@@ -165,6 +165,25 @@ test('shell presentation clips frame coordinates and ignores inactive, stale and
   ent.toastOverlap=false; bridge.yieldOverlay(ent); assert.equal(calls.at(-1)[1],false);
 });
 
+test('shell accepts an unmeasured presentation as invisible and recovers on measurement',()=>{
+  const {bindShell}=require('../assets/dashboard-scenery-manager.js'),calls=[];
+  let reads=0;
+  const ent={f:{rid:'r1'},loaded:true,el:{getBoundingClientRect(){reads++;return {left:10,top:20,right:810,bottom:620};}}};
+  const window={WsSceneryManager:{setPresentation:p=>calls.push(p)},innerWidth:900,innerHeight:700};
+  const bridge=bindShell({window,document:{documentElement:{getAttribute:()=>''}},current:()=>ent,t:k=>k,send(){}});
+  const m={rid:'r1',slotId:'board-gallery',op:'presentation'};
+  for(const geometry of [{},{rect:null,clip:null},{rect:{left:0,top:0,width:800,height:600}},{clip:{left:0,top:0,width:800,height:600}}]) {
+    bridge.message(ent,{...m,payload:{on:true,visible:true,...geometry}});
+    assert.equal(calls.at(-1).visible,false);
+    assert.equal(calls.at(-1).on,true);
+    assert.equal(calls.at(-1).clip.width,0);
+  }
+  assert.equal(reads,0,'unmeasured state does not query the frame');
+  const rect={left:0,top:0,width:800,height:600};
+  bridge.message(ent,{...m,payload:{on:true,visible:true,rect,clip:rect}});
+  assert.equal(calls.at(-1).visible,true); assert.equal(reads,1);
+});
+
 test('passive rail hover cards do not yield scenery, while interactive popovers do',async()=>{
   const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
   let cards = [{tag:'div',classes:['rpop','shp'],hidden:false}];

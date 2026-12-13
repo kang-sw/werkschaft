@@ -11,15 +11,16 @@ function fn(file, name) {
   return s.slice(a, b + 5);
 }
 const scheduler = fs.readFileSync(path.resolve(root, '../wswhiteboard/assets/layout-phase.js'), 'utf8');
-function harness() {
-  const frames = new Map(), log = []; let id = 0;
-  const c = { console, setTimeout, clearTimeout, performance, ui: {}, MP: null, MN: null, HV: null, tipFor: null,
+function harness(negativeControl = false) {
+  const frames = new Map(), log = [], errors = [], thrown = []; let id = 0;
+  class Element { getBoundingClientRect() { return {left:0, top:0, width:1, height:1}; } }
+  const c = { console:{error:(...args)=>errors.push(args)}, setTimeout:negativeControl ? f=>{thrown.push(f);} : setTimeout, clearTimeout, performance, Element,
+    wsLayoutPhaseAssert:'throw', ui: {}, MP: null, MN: null, HV: null, tipFor: null,
     trackerScrollTargets: new Set(), lastTkhw: '', lastTktop: '', innerWidth: 800, innerHeight: 600 };
   c.window = c;
   c.requestAnimationFrame = f => { frames.set(++id, f); return id; };
   c.cancelAnimationFrame = i => frames.delete(i);
   vm.createContext(c); vm.runInContext(scheduler, c);
-  c.wsLayoutPhaseAssert = 'throw';
   const read = () => { assert.equal(c.wsLayoutScheduler.phase(), 'read'); log.push('read'); };
   const write = () => { assert.equal(c.wsLayoutScheduler.phase(), 'write'); log.push('write'); };
   const style = new Proxy({ getPropertyValue: () => '0', setProperty: write }, {set(o,k,v) { write(); o[k]=v; return true; }});
@@ -37,8 +38,16 @@ function harness() {
     vm.runInContext(names.map(n=>fn(file,n)).join('\n'),c);
   }
   function flush() { const batch=[...frames.values()]; frames.clear(); batch.forEach(f=>f(0)); }
-  return {c,frames,log,flush,preview};
+  return {c,frames,log,flush,preview,errors,thrown};
 }
+test('tracker harness enables scheduler assertions before installation', () => {
+  const h=harness(true);
+  h.c.wsWritePhase(()=>new h.c.Element().getBoundingClientRect()); h.flush();
+  assert.equal(h.c.wsLayoutScheduler.violations.length,1);
+  assert.equal(h.c.wsLayoutScheduler.violations[0].kind,'geometry');
+  assert.equal(h.errors.length,1); assert.equal(h.thrown.length,1);
+  assert.throws(h.thrown[0],/Layout phase violation/);
+});
 test('closed scroll does no queries, geometry, writes or frames', () => {
   const h=harness(); for(let i=0;i<100;i++) h.c.trackerScroll({target:{}});
   assert.equal(h.frames.size,0); assert.deepEqual(h.log,[]);

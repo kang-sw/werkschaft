@@ -218,20 +218,12 @@
     });
     // Keep layout-phase rAFs from firing mid-swap between yielded boot slices;
     // postBoot flushes all queued reads/writes together in one wsLayoutFlush(true).
-    function holdLayoutFrame() {
-      if (typeof lpFrame !== "undefined" && lpFrame) {
-        if (window.requestAnimationFrame) cancelAnimationFrame(lpFrame); else clearTimeout(lpFrame);
-        lpFrame = 0;
-      }
-    }
-    function resumeLayoutFrame() {
-      if (typeof lpSchedule === "function" && typeof lpReads !== "undefined" && typeof lpWrites !== "undefined" && (lpReads.length || lpWrites.length)) lpSchedule();
-    }
+    var resumeLayoutFrame = wsLayoutInstance.holdFrames();
     var deferredSteps = [];
     swapBoot = true;
     try { swapStep("bootSession", function () { bootSession({ deferred: deferredSteps }); }); }
+    catch (e) { resumeLayoutFrame(); throw e; }
     finally { swapBoot = false; }
-    holdLayoutFrame();
     // A task boundary releases the fragment writes before secondary boot work.
     // Keep each slice's boot mode local: reset or another swap may run between slices.
     var hooks = sessionBootHooks.slice(), at = 0, slice = 0, stepAt = 0, stepSlice = 0;
@@ -261,7 +253,7 @@
         if (!current()) return false;
       } finally {
         var cancelled = !current();
-        if (cancelled) resumeLayoutFrame(); else holdLayoutFrame();
+        if (cancelled) resumeLayoutFrame();
         if (tok) WsJank.end(tok, { count: count, slice: stepSlice++, remaining: deferredSteps.length - stepAt, generation: gen, cancelled: cancelled, reason: "session-boot", deferred: true });
         if (cancelled) {
           var hookCancel = swapStepBegin("boot-hooks");
@@ -286,7 +278,7 @@
         if (!current()) return false;
       } finally {
         var cancelled = !current();
-        if (cancelled) resumeLayoutFrame(); else holdLayoutFrame();
+        if (cancelled) resumeLayoutFrame();
         if (tok) WsJank.end(tok, { count: count, slice: slice++, remaining: hooks.length - at, generation: gen, cancelled: cancelled, reason: "session-boot", deferred: true });
       }
       return at < hooks.length ? yieldTask(bootSlice) : yieldTask(postBoot);
@@ -299,7 +291,6 @@
         if (!current()) { resumeLayoutFrame(); return false; }
         if (beforeFlush) beforeFlush();
         if (!current()) { resumeLayoutFrame(); return false; }
-        holdLayoutFrame();
         // Layout runs in its own task, after all boot mutations and resync.
         return yieldTask(function () {
           var layoutTok = swapStepBegin("wsLayoutFlush");
@@ -309,7 +300,7 @@
             if (!current()) return false;
             connect();
             return true;
-          } finally { if (layoutTok) WsJank.end(layoutTok, { generation: gen, cancelled: !current() }); }
+          } finally { resumeLayoutFrame(); if (layoutTok) WsJank.end(layoutTok, { generation: gen, cancelled: !current() }); }
         });
       } finally { if (!current()) resumeLayoutFrame(); if (tok) WsJank.end(tok, { generation: gen, cancelled: !current() }); }
     }
