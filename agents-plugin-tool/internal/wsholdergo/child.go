@@ -20,7 +20,8 @@ type inputChunk struct {
 }
 type child struct {
 	startedAt                                     string
-	skip                                          *regexp.Regexp
+	skip                                          *regexp.Regexp // immutable after admission
+	beforeSkipMatch                               func()         // test barrier, immutable before readers start
 	pulse                                         string
 	pulseAt                                       time.Time
 	coalesce                                      bool
@@ -196,6 +197,13 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 	if err != nil {
 		return Status{}, err
 	}
+	var skip *regexp.Regexp
+	if spec.RingSkip != "" {
+		skip, err = regexp.Compile("^(?:" + spec.RingSkip + ")")
+		if err != nil {
+			return Status{}, bad("invalid ring_skip pattern")
+		}
+	}
 	if s.opts.Hooks.BeforeSpawnAdmission != nil {
 		s.opts.Hooks.BeforeSpawnAdmission()
 	}
@@ -252,9 +260,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 	c.metadata = metadata
 	c.launchBytes = launchBytes
 	c.coalesce = spec.Coalesce
-	if spec.RingSkip != "" {
-		c.skip = regexp.MustCompile("^(?:" + spec.RingSkip + ")")
-	}
+	c.skip = skip
 	c.pulse = spec.RingPulse
 	if spec.HTTP2Capture != nil {
 		c.capture = &frameCapture{config: *spec.HTTP2Capture}
@@ -415,8 +421,8 @@ func (s *Service) appendOutputLocked(c *child, stream string, data []byte, parti
 	}
 	combined := c.totals.Combined
 	c.totals.Combined += uint64(len(data))
-	// The cursor advances while encoding under the same lock. Once encoded, a
-	// record is immutable even while its socket write is still buffered.
+	// Selection advances the cursor and sentThrough under this lock. Once
+	// selected, a record is immutable while encoding and writing outside it.
 	merged := false
 	if c.coalesce && len(c.ring.records) > 0 {
 		last := &c.ring.records[len(c.ring.records)-1]

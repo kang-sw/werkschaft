@@ -159,9 +159,10 @@ func TestControlQueueBytesAndInventoryPagination(t *testing.T) {
 	s.mu.Lock()
 	ok := conn.enqueueLocked(map[string]string{"large": strings.Repeat("x", 65)}, nil)
 	s.mu.Unlock()
-	if ok {
-		t.Fatal("unsent byte budget exceeded")
+	if !ok {
+		t.Fatal("deferred frame was not queued")
 	}
+	go conn.writer()
 	wstestutil.WaitSignal(t, "overfull control queue detached", conn.stop)
 	for i := 0; i < 128; i++ {
 		id := fmt.Sprintf("%03d", i)

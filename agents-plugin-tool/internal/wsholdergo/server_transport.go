@@ -18,6 +18,7 @@ type subscription struct {
 }
 type outbound struct {
 	data  []byte
+	value any // immutable snapshot, encoded by the writer outside Service.mu
 	after func()
 }
 type serverConn struct {
@@ -80,37 +81,67 @@ func (c *serverConn) close() {
 		}
 	})
 }
+
+// replyValue defers response's result marshaling until the writer has unlocked.
+type replyValue struct {
+	id    uint64
+	value any
+	err   error
+}
+
+func (v outbound) encode() ([]byte, error) {
+	if v.data != nil {
+		return v.data, nil
+	}
+	value := v.value
+	if r, ok := value.(replyValue); ok {
+		value = response(r.id, r.value, r.err)
+	}
+	return encodeFrame(value)
+}
+
 func (c *serverConn) enqueueLocked(v any, after func()) bool {
-	b, err := encodeFrame(v)
-	if c.closed || err != nil || c.controlBytes+c.writingBytes+len(b) > c.s.opts.Limits.ConnectionBytes || len(c.control) >= c.s.opts.Limits.PendingCalls {
+	return c.enqueueOutboundLocked(outbound{value: v, after: after})
+}
+func (c *serverConn) enqueueOutboundLocked(v outbound) bool {
+	if c.closed || c.controlBytes+c.writingBytes+len(v.data) > c.s.opts.Limits.ConnectionBytes || len(c.control) >= c.s.opts.Limits.PendingCalls {
 		// close must acquire the lifecycle lock, and release callbacks outside it.
 		go func() {
-			if after != nil {
-				after()
+			if v.after != nil {
+				v.after()
 			}
 			c.close()
 		}()
 		return false
 	}
-	c.control = append(c.control, outbound{b, after})
-	c.controlBytes += len(b)
+	c.control = append(c.control, v)
+	c.controlBytes += len(v.data)
 	c.notifyLocked()
 	return true
 }
-func (c *serverConn) send(id uint64, v any, err error, after func()) {
-	c.s.mu.Lock()
-	c.enqueueReplyLocked(id, v, err, after)
-	c.s.mu.Unlock()
-}
-func (c *serverConn) enqueueReplyLocked(id uint64, v any, err error, after func()) {
-	c.enqueueLocked(response(id, v, err), func() {
+func (c *serverConn) replyAfter(id uint64, after func()) func() {
+	return func() {
 		c.s.mu.Lock()
 		delete(c.inflight, id)
 		c.s.mu.Unlock()
 		if after != nil {
 			after()
 		}
-	})
+	}
+}
+func (c *serverConn) send(id uint64, v any, err error, after func()) {
+	done := c.replyAfter(id, after)
+	b, encodeErr := encodeFrame(response(id, v, err))
+	if encodeErr != nil {
+		done()
+		return
+	}
+	c.s.mu.Lock()
+	c.enqueueOutboundLocked(outbound{data: b, after: done})
+	c.s.mu.Unlock()
+}
+func (c *serverConn) enqueueReplyLocked(id uint64, v any, err error, after func()) {
+	c.enqueueLocked(replyValue{id, v, err}, c.replyAfter(id, after))
 }
 func (s *Service) detachLocked(ch *child, reason string) {
 	old := ch.attachment
@@ -224,10 +255,7 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 			ch.auditBytes -= auditCost(event)
 			event.ChildID = ch.id
 			event.AttachmentEpoch = sub.epoch
-			b, err := encodeFrame(event)
-			if err == nil {
-				return outbound{data: b}, true
-			}
+			return outbound{value: event}, true
 		}
 		var event Event
 		if !sub.replayDone && sub.cursor >= sub.fence {
@@ -248,15 +276,12 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 		}
 		event.ChildID = ch.id
 		event.AttachmentEpoch = sub.epoch
-		b, err := encodeFrame(event)
-		if err != nil {
-			continue
-		}
-		// Encoded sequences stay immutable across detach and stale replay cursors.
+		// Selected sequences stay immutable across detach and stale replay cursors.
+		// Coalescing must stop before the snapshot leaves Service.mu.
 		if event.Op == "output" {
 			ch.sentThrough = max(ch.sentThrough, event.Seq)
 		}
-		return outbound{data: b}, true
+		return outbound{value: event}, true
 	}
 	return outbound{}, false
 }
@@ -269,13 +294,6 @@ func (c *serverConn) writer() {
 			return
 		}
 		v, ok := c.nextLocked()
-		if ok {
-			c.writingBytes = len(v.data)
-		}
-		if c.writingBytes > c.s.opts.Limits.ConnectionBytes {
-			c.s.mu.Unlock()
-			return
-		}
 		c.s.mu.Unlock()
 		if !ok {
 			select {
@@ -285,8 +303,28 @@ func (c *serverConn) writer() {
 				return
 			}
 		}
+		data, err := v.encode()
+		if err != nil {
+			// A failed encoding consumes the selected frame, not the connection.
+			if v.after != nil {
+				v.after()
+			}
+			continue
+		}
+		c.s.mu.Lock()
+		c.writingBytes = len(data)
+		// Deferred frames have no byte charge until encoded. Apply the same
+		// unsent-byte cap here, including bytes queued while encoding.
+		overfull := c.closed || c.controlBytes+c.writingBytes > c.s.opts.Limits.ConnectionBytes
+		c.s.mu.Unlock()
+		if overfull {
+			if v.after != nil {
+				v.after()
+			}
+			return
+		}
 		c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		err := writeFull(c.conn, v.data)
+		err = writeFull(c.conn, data)
 		c.s.mu.Lock()
 		c.writingBytes = 0
 		c.s.mu.Unlock()
@@ -350,7 +388,7 @@ func (c *serverConn) run() {
 			admissionErr = refusal("capacity", "pending call limit reached")
 		}
 		if admissionErr != nil {
-			c.enqueueLocked(response(req.RequestID, nil, admissionErr), nil)
+			c.enqueueLocked(replyValue{req.RequestID, nil, admissionErr}, nil)
 			c.s.mu.Unlock()
 			continue
 		}
