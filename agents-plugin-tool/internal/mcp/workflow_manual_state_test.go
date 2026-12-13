@@ -286,7 +286,9 @@ func TestWorkflowManualContinueMode(t *testing.T) {
 	}
 }
 
-func TestWorkflowManualTodoInstructionPreview(t *testing.T) {
+// TestWorkflowManualTodoInstructionFull pins the lead's recovery read: the
+// session-state todo section shows complete instructions, not the preview.
+func TestWorkflowManualTodoInstructionFull(t *testing.T) {
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -295,9 +297,7 @@ func TestWorkflowManualTodoInstructionPreview(t *testing.T) {
 
 	server := NewServer(root, "test")
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5110, root, nil))
-	longInstruction := "Restore this todo instruction through the workflow manual summary path without showing the extra full detail."
-	wantPreview := "Restore this todo instruction through the workflow manual su"
-	wantTail := "mmary path without showing the extra full detail."
+	longInstruction := "Restore this todo instruction through the workflow manual summary path with the extra full detail."
 
 	if got := callToolWithKey(t, server, 5111, key, "todo.add", map[string]any{
 		"key":         "restore",
@@ -311,11 +311,8 @@ func TestWorkflowManualTodoInstructionPreview(t *testing.T) {
 	if !strings.Contains(resp, "### Todos") {
 		t.Fatalf("workflow manual response missing todo summary:\n%s", resp)
 	}
-	if !strings.Contains(resp, "- [ ] {restore} Restore instruction\n      "+wantPreview) {
-		t.Fatalf("workflow manual missing instruction preview:\n%s", resp)
-	}
-	if strings.Contains(resp, wantTail) {
-		t.Fatalf("workflow manual rendered instruction tail, want preview only:\n%s", resp)
+	if !strings.Contains(resp, "- [ ] {restore} Restore instruction\n      "+longInstruction+"\n") {
+		t.Fatalf("workflow manual cut the instruction, want it in full:\n%s", resp)
 	}
 }
 

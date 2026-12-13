@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
+const { installDocumentFragments } = require('./testdata/document-fragments.cjs');
 
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const framesSrc = readAssetSource('wsdashboard', 'dashboard-frames.js');
@@ -279,55 +280,79 @@ test('boardJump, ctrl+f and anchorRestore hydration paths do not depend on the n
 // --- 4. companion stage + relay ----------------------------------------------
 test('companion invalidated() reads no layout; the slot rect is read by the scheduled frame', () => {
   const src = asset('dashboard-companion-stage-layout.js');
-  const fn = extractFunc(src, 'invalidated', '    ') + '\n' + extractFunc(src, 'railDocked', '    ');
-  let rectReads = 0, scheduled = 0, layouts = 0;
+  // layout() itself is phased: it queues one coalesced wsReadPhase job whose
+  // readLayout() takes the rects, then applies them in a write phase.
+  const fn = ['invalidated', 'railDocked', 'layout'].map(name => extractFunc(src, name, '    ')).join('\n');
+  let rectReads = 0, scheduled = 0, applied = 0;
+  const reads = [], writes = [];
   const slot = { hidden: false, getBoundingClientRect() { rectReads++; return { width: 200, height: 200, left: 0, bottom: 0 }; } };
   const ctx = {
     S: { frame: 1, dirty: false, doc: { hidden: false }, cancel: { signal: { aborted: false } }, wideMq: null, root: { getAttribute: () => null, hasAttribute: () => false }, vrmRailVisible: true, rail: { querySelector: () => slot }, home: { x: 0, y: 0 } },
     deps: { isVrm: () => true, schedule: () => { scheduled++; } },
-    window: { innerWidth: 1600 }, RAIL_MIN_WIDTH: 1000,
-    layout: () => { layouts++; },
+    window: {
+      innerWidth: 1600,
+      wsReadPhase: (job) => { reads.push(job); return { cancel() {} }; },
+      wsWritePhase: (job) => { writes.push(job); return { cancel() {} }; },
+    },
+    RAIL_MIN_WIDTH: 1000,
+    readLayout: () => ({ slotRect: slot.getBoundingClientRect() }),
+    flushLayout: () => { applied++; ctx.S.dirty = false; },
   };
   vm.createContext(ctx);
-  vm.runInContext(fn, ctx);
+  vm.runInContext('var layoutFrame = null, layoutSnapshot = null;\n' + fn, ctx);
   for (let i = 0; i < 5; i++) ctx.invalidated();
   assert.equal(rectReads, 0, 'zero synchronous getBoundingClientRect in the switch burst');
   assert.equal(ctx.S.dirty, true, 'the dirty flag makes the scheduled animate() frame run layout()');
   assert.equal(scheduled, 5, 'every call defers to the coalesced scheduler');
-  assert.equal(layouts, 0);
+  assert.equal(reads.length, 1, 'the burst coalesces into one read-phase layout job');
+  reads.shift()();
+  assert.equal(rectReads, 1, 'the slot rect is read by the scheduled read phase');
+  assert.equal(writes.length, 1, 'the measured layout applies in a write phase');
+  writes.shift()();
+  assert.equal(applied, 1);
   const animate = asset('dashboard-companion-stage.js');
-  assert.ok(/if \(S\.dirty\) layoutCtrl\.layout\(\);/.test(animate), 'layout() (the rect read) runs inside the rAF callback');
+  assert.ok(/if \(S\.dirty\) \{ layoutCtrl\.layout\(\);/.test(animate), 'a dirty animate() tick defers to the phased layout()');
 });
 
 function relayEnv() {
   let rectReads = 0, styleReads = 0;
-  const timers = new Map(); let tid = 0;
-  const el = { classList: { contains: () => true }, closest: () => null, getBoundingClientRect() { rectReads++; return { width: 100, height: 100, left: 1, top: 1, right: 101, bottom: 101 }; } };
+  const timers = new Map(), microtasks = [], rectPhases = new Set(); let tid = 0;
+  const el = { classList: { contains: () => true }, closest: () => null, getBoundingClientRect() { rectReads++; rectPhases.add(ctx.window.wsLayoutScheduler.phase()); return { width: 100, height: 100, left: 1, top: 1, right: 101, bottom: 101 }; } };
   const listeners = {};
   const ctx = vm.createContext({
     doc: { body: { classList: { contains: () => false } }, querySelector: () => null, addEventListener: (n, f) => { (listeners[n] ||= []).push(f); } },
-    window: { WsShell: { companionContext: () => ({ landmarks: {} }) }, addEventListener() {} },
+    window: {
+      WsShell: { companionContext: () => ({ landmarks: {} }) }, addEventListener() {},
+      getComputedStyle: () => { styleReads++; return { visibility: 'visible' }; },
+    },
     AbortController, MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
     performance: { now: () => 5000 },
     setTimeout(fn) { timers.set(++tid, fn); return tid; }, clearTimeout(id) { timers.delete(id); },
-    getComputedStyle: () => { styleReads++; return { visibility: 'visible' }; },
+    queueMicrotask: fn => microtasks.push(fn),
     rid: 'lead', lead: {}, boardLatest: null, TL_ASK: 'ask', companionStreamReady: true,
     q: () => [], boardQ: () => [], region: () => ({}), hudReadData: () => ({ roots: [], completed: 0 }),
     entriesBox: () => ({ children: [] }), $: () => el, pageHidden: () => false,
     showRegions: () => {}, shPost: () => {}, innerHeight: 1000, innerWidth: 1000,
   });
+  installDocumentFragments(ctx);
   vm.runInContext(asset('dashboard-companion-relay.js') + '\nthis.relay = startCompanionRelay();', ctx);
+  // Microtasks carry the semantic reveal; the timer queue frames the shared
+  // layout scheduler (the fixture window has no requestAnimationFrame).
+  const drainMicrotasks = () => { while (microtasks.length) microtasks.shift()(); };
   const flush = () => { const work = [...timers.values()]; timers.clear(); work.forEach(f => f()); };
-  return { ctx, flush, reads: () => ({ rect: rectReads, style: styleReads }), listeners };
+  return { ctx, flush, drainMicrotasks, rectPhases, reads: () => ({ rect: rectReads, style: styleReads }), listeners };
 }
 
+// The semantic baseline/publish passes never read layout; landmark geometry is
+// read only by the relay's shared read-phase job.
 test('relay visible() defers the baseline reconcile and its pass reads no layout; only the published pass does', () => {
   const env = relayEnv();
   assert.deepEqual(env.reads(), { rect: 0, style: 0 }, 'visible() itself reads no layout');
-  env.flush(); // reveal pass: reconcile(true) -> collect(true)
-  assert.deepEqual(env.reads(), { rect: 0, style: 0 }, 'the baseline pass is geometry-free');
-  env.flush(); // publish pass
+  env.drainMicrotasks(); // reveal pass: reconcile(true) -> collect() -> publish
+  assert.deepEqual(env.reads(), { rect: 0, style: 0 }, 'the baseline and semantic publish passes are geometry-free');
+  env.flush(); // shared scheduler frame: the geometry read phase
   assert.ok(env.reads().rect > 0, 'the published context still carries landmarks');
+  assert.deepEqual([...env.rectPhases], ['read'], 'landmark rects are read only inside the shared read phase');
   env.ctx.relay.dispose();
 });
 

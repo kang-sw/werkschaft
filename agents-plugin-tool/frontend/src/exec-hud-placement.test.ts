@@ -4,6 +4,8 @@ import { createModel, RelativeAgeSchedule, nextRelativeAgeDeadline } from "./exe
 import type { Changes, ExecHudModel, Job, Placements } from "./exec-hud-model.ts";
 import { OrderIndex } from "./lib/exec-hud-order.ts";
 
+// Sync-completion and peek mechanics are agent-job concerns, so these run on the
+// subtree scope (the owner scope admits user jobs only).
 function row(id: string, started_at = 1000, patch: Partial<Job> = {}): Job {
   return { id, started_at, origin: "agent", state: "running", written: 0, ...patch };
 }
@@ -38,7 +40,7 @@ function planned(m: ExecHudModel, ids: string[], order: "list" | "peek", selecte
 
 test("batch exits place mounted successors first regardless of input order", () => {
   for (const changed of [["b", "c"], ["c", "b"]]) {
-    const m = createModel(), jobs = [row("a", 4), row("b", 3), row("c", 2), row("d", 1)];
+    const m = createModel({ scope: "subtree" }), jobs = [row("a", 4), row("b", 3), row("c", 2), row("d", 1)];
     apply(m, jobs);
     const nodes = m.keys();
     assert.deepEqual(nodes, ["a", "b", "c", "d"]);
@@ -53,7 +55,7 @@ test("batch exits place mounted successors first regardless of input order", () 
 });
 
 test("peek selected sync completion anchors adjacent updates and its own insertion", () => {
-  const m = createModel(), jobs = [row("d", 1), row("c", 2), row("b", 3), row("a", 4)];
+  const m = createModel({ scope: "subtree" }), jobs = [row("d", 1), row("c", 2), row("b", 3), row("a", 4)];
   apply(m, jobs);
   const nodes = m.peekJobs("c").map(j => j.id);
   const u = apply(m, [{ ...jobs[1]!, state: "exited", exit_code: 0, ended_at: 5 }]);
@@ -76,7 +78,7 @@ test("peek selected sync completion anchors adjacent updates and its own inserti
 
 test("selected exception merges exact ID ties, either end and an empty peek index", () => {
   for (const id of ["a", "b", "z"]) {
-    const m = createModel();
+    const m = createModel({ scope: "subtree" });
     apply(m, [row("aa"), row("c"), row(id, 1000, { state: "exited", exit_code: 0, ended_at: 2000 })]);
     const nodes: string[] = [];
     replay(nodes, planned(m, ["aa", id, "c"], "peek", id));
@@ -84,7 +86,7 @@ test("selected exception merges exact ID ties, either end and an empty peek inde
     replay(nodes, planned(m, ["aa", "c"], "peek", id));
     assert.deepEqual(nodes, m.peekJobs(id).map(j => j.id));
   }
-  const m = createModel();
+  const m = createModel({ scope: "subtree" });
   apply(m, [row("solo", 1, { state: "exited", exit_code: 0, ended_at: 2 })]);
   assert.deepEqual(planned(m, ["absent", "solo"], "peek", "solo"), {
     drop: ["absent"], place: [{ id: "solo", before: null }],
@@ -92,7 +94,7 @@ test("selected exception merges exact ID ties, either end and an empty peek inde
 });
 
 test("control-only updates, inserts, deletes and same-batch reused keys", () => {
-  const m = createModel();
+  const m = createModel({ scope: "subtree" });
   apply(m, [row("a", 3), row("b", 2), row("c", 1)]);
   const nodes = m.keys();
   const control = apply(m, [], [], false);
@@ -112,8 +114,9 @@ test("control-only updates, inserts, deletes and same-batch reused keys", () => 
 });
 
 function oracle(jobs: Map<string, Job>, dismissed: Set<string>, order: "list" | "peek", selected: string): string[] {
-  const rows = [...jobs.values()].filter(j => order === "list" || j.id === selected ||
-    (!dismissed.has(j.id) && (j.state === "running" || j.exit_code !== 0 || j.origin === "user" || j.async)));
+  // The subtree scope admits agent rows only; user rows never enter it.
+  const rows = [...jobs.values()].filter(j => j.origin === "agent" && (order === "list" || j.id === selected ||
+    (!dismissed.has(j.id) && (j.state === "running" || j.exit_code !== 0 || j.async))));
   rows.sort((a, b) => {
     if (order === "peek") return (a.started_at ?? 0) - (b.started_at ?? 0) || (a.id < b.id ? -1 : 1);
     const endedA = a.state !== "running", endedB = b.state !== "running";
@@ -125,7 +128,7 @@ function oracle(jobs: Map<string, Job>, dismissed: Set<string>, order: "list" | 
 }
 
 test("deterministic varied delta replay agrees with full list and selected peek", t => {
-  const m = createModel({ now: () => 100_000 }), jobs = new Map<string, Job>(), dismissed = new Set<string>();
+  const m = createModel({ scope: "subtree", now: () => 100_000 }), jobs = new Map<string, Job>(), dismissed = new Set<string>();
   const list: string[] = [], peek: string[] = [];
   let random = 4281, selected = "", maxVisits = 0, maxIndexVisits = 0;
   function rand(n: number): number { random = (Math.imul(random, 1664525) + 1013904223) >>> 0; return random % n; }
@@ -173,7 +176,7 @@ test("deterministic varied delta replay agrees with full list and selected peek"
 });
 
 test("4104-row iterative chains and sparse churn stay bounded without history sorts", t => {
-  const m = createModel({ now: () => 500_000 });
+  const m = createModel({ scope: "subtree", now: () => 500_000 });
   const jobs = Array.from({ length: 4104 }, (_, i) => row("j" + String(i).padStart(4, "0"), i,
     i < 4096 ? { state: "exited", exit_code: 0, ended_at: 100_000 - i, async: true } : {}));
   const selected = jobs[2048]!;

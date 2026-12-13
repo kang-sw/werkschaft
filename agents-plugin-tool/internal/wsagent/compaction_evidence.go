@@ -174,9 +174,11 @@ func captureRotationTranscripts(in *externalRotationInput, audit compactionAudit
 // never reread state or any other mutable actor-owned input.
 func (c *conv) captureSummaryState(in *externalRotationInput) {
 	if state := c.r.compactionSummaryWiring().State; state != nil {
-		in.summaryState = wscompact.BoundedText(wscompact.Scrub(state(in.rec.WSKey), in.rec.WSKey), 16<<10)
+		// Agenda/todo JSON is authored state: never byte-slice it into invalid JSON.
+		in.summaryState = wscompact.Scrub(state(in.rec.WSKey), in.rec.WSKey)
 	}
-	in.heldMail = wscompact.BoundedText(formatHeldMailRestore(in.rec.Mail), wscompact.DialogBytes)
+	// Held mail is restored state (D2): carried whole across every ladder pass.
+	in.heldMail = formatHeldMailRestore(in.rec.Mail)
 	in.rec.Mail = append([]string(nil), in.rec.Mail...)
 }
 
@@ -184,7 +186,7 @@ func (c *conv) captureSummaryState(in *externalRotationInput) {
 // order before encoding the separately typed fields. The transcript block is
 // the prior cut's whole output followed by the pass's flattened delta share.
 func summaryPromptFields(in externalRotationInput, share int) (task, state, transcript, held string, omitted *wscompact.OmittedRange) {
-	task = "<worker-task>\n" + wscompact.EscapeFramingCloseTags(wscompact.BoundedText(wscompact.Scrub(in.initialPrompt+"\n"+in.latestInstruction, in.rec.WSKey), wscompact.WorkerTaskBytes)) + "\n</worker-task>"
+	task = "<worker-task>\n" + wscompact.EscapeFramingCloseTags(wscompact.Scrub(in.initialPrompt+"\n"+in.latestInstruction, in.rec.WSKey)) + "\n</worker-task>"
 	state = "<session-state>\n" + wscompact.EscapeFramingCloseTags(in.summaryState) + "\n</session-state>"
 	sep := "\n\x00summary-field\x00\n"
 	for strings.Contains(task+state, sep) {

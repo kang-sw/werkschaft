@@ -34,7 +34,7 @@
       frame = 0;
       if (pending !== null) { update(pending); pending = null; }
     }
-    function finish(commit) {
+    function finish(commit, notify = true) {
       if (!active) return;
       const previous = active.preferred, id = active.id, el = active.el;
       if (commit) flush();
@@ -42,7 +42,7 @@
       active = null;
       root?.removeAttribute?.("data-companion-resizing");
       el.releasePointerCapture?.(id);
-      changed();
+      if (notify) changed();
       if (commit && preferred !== null) persist();
     }
     try {
@@ -100,6 +100,7 @@
     window.addEventListener?.("blur", () => finish(false), options);
     options.signal?.addEventListener("abort", () => finish(false), { once: true });
     const control = {
+      suspend() { finish(false, false); },
       isActive() { return !!active; },
       hasPreferred() { return preferred !== null; },
       value(fallback, width, height) {

@@ -297,6 +297,7 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 		if err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("compact: agenda_updates: %w", err))
 		}
+		agendaNote = s.gatedAgendaSizeNote(key, agendaNote)
 	}
 	if wantsJSON(args) {
 		return toolJSONResponse(id, compactJSONResult{CompactResult: out}, nil)

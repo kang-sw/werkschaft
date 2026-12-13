@@ -123,10 +123,13 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 		if priorSummary == nil {
 			priorSummary = wscompact.ParseCheckpointSummary(prior.Summary)
 		}
+		// A carryover note is shown by one checkpoint only.
+		priorSummary = wscompact.DropCarryoverUnavailableNote(priorSummary)
 	}
 	if prior == nil && priorSummary == nil && a.cfg.PriorSummary != nil {
 		priorSummary = a.cfg.PriorSummary(ctx)
 	}
+	carryoverUnavailable := wscompact.HasCarryoverUnavailableNote(priorSummary)
 
 	var prose []string
 	var rereadPaths []string
@@ -143,7 +146,7 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 		merged := draft.Overlay(base).Summary()
 		prose = make([]string, len(merged.Prose))
 		for i, text := range merged.Prose {
-			// Caller-supplied prose is carried whole; only model-generated prose is bounded.
+			// Caller-supplied prose is carried whole, like model-generated prose.
 			prose[i] = Scrub(text, secrets...)
 		}
 		rereadPaths = merged.Paths
@@ -185,14 +188,15 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 			candidate := res.Prose
 			if hookErr == nil && ctx.Err() == nil && len(candidate) == len(wscompact.ProseFields()) {
 				link.Pass, link.Omitted = res.Link.Pass, res.Link.Omitted
-				bounded := make([]string, len(candidate))
+				// Authored continuity prose is carried whole; only scrubbing applies.
+				scrubbed := make([]string, len(candidate))
 				for i, text := range candidate {
-					bounded[i] = boundedText(Scrub(strings.TrimSpace(text), secrets...), wscompact.ProseFieldBytes)
+					scrubbed[i] = Scrub(strings.TrimSpace(text), secrets...)
 				}
 				// Accept valid handled results even when all fields are empty
 				// (for example an explicit clear-only reply clearing the last
 				// remaining field) without triggering a secondary LLM retry.
-				prose = bounded
+				prose = scrubbed
 			}
 		}
 		if prose == nil {
@@ -206,6 +210,7 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 	if a.cfg.CompactionState != nil {
 		state = a.cfg.CompactionState(since)
 	}
+	prose = wscompact.WithCarryoverUnavailableNote(prose, carryoverUnavailable)
 	effective := &wscompact.LeadSummary{Prose: prose, Paths: rereadPaths}
 	var structured *wscompact.SummarySnapshot
 	if _, ok := wscompact.EncodeCompactionSummaryMeta(effective, secrets...); ok {
@@ -244,7 +249,8 @@ func formatPriorProseJSON(prior *wscompact.LeadSummary, secrets []string) string
 	if err != nil {
 		return ""
 	}
-	return boundedText(strings.TrimSuffix(raw.String(), "\n"), 16<<10)
+	// The prior summary is authored continuity prose and is carried whole.
+	return strings.TrimSuffix(raw.String(), "\n")
 }
 
 // compactFallback is Werk's deterministic (no-LLM) checkpoint prose, built by
@@ -294,8 +300,9 @@ func proseInstructions(lead bool) string {
 		"Retention lifetimes: keep user_preferences, working_practices, and unrecorded_decisions sticky unless superseded or explicitly cleared; " +
 		"refresh current_work, next_step, residual_details, and mood_rapport from newer activity and clear them on completion (expire mood_rapport promptly once transient tone/rapport is stale). " +
 		"Omit a field when there is no new evidence to preserve the prior value; set a field to \"\" to explicitly clear it; provide non-empty text to update it ({} preserves all prior values). " +
-		"Preserve concrete anchors verbatim (exact file paths, commit hashes, ticket stems, agent IDs, unresolved questions). " +
-		"Keep each field within 2,048 bytes and the total JSON response within 32,768 bytes. Omit credentials and raw tool output."
+		"Write detailed, thorough continuity prose without arbitrary compression or size caps so the resumed session does not have to rediscover context. " +
+		"Preserve verbatim exact file paths, symbol anchors, commit hashes, ticket stems, agent IDs, settled decisions with their rationale, active constraints, verification status (what was run and its results), open questions, and remaining work or next steps. " +
+		"Omit credentials and raw tool output."
 }
 
 func readCompactProse(response *Response, prior *wscompact.LeadSummary, secrets []string) ([]string, error) {
@@ -307,7 +314,9 @@ func readCompactProse(response *Response, prior *wscompact.LeadSummary, secrets 
 				continue
 			}
 			raw.WriteString(message.reply())
-			if raw.Len() > wscompact.MaxSummaryBytes {
+			// Only the memory-DoS ceiling bounds the reply; authored prose
+			// below it is never cut.
+			if raw.Len() > wscompact.MaxLeadSummaryBytes {
 				return nil, errors.New("the model summary is too large")
 			}
 		}
@@ -320,7 +329,7 @@ func readCompactProse(response *Response, prior *wscompact.LeadSummary, secrets 
 	prose := make([]string, len(wscompact.ProseFields()))
 	for i := range prose {
 		if i < len(merged.Prose) {
-			prose[i] = boundedText(Scrub(strings.TrimSpace(merged.Prose[i]), secrets...), wscompact.ProseFieldBytes)
+			prose[i] = Scrub(strings.TrimSpace(merged.Prose[i]), secrets...)
 		}
 	}
 	return prose, nil
@@ -532,8 +541,4 @@ func (a *compactArchive) summary(state CompactionState, prose []string, dialog s
 		OmittedNotice: omittedNotice,
 		Secrets:       a.secrets,
 	})
-}
-
-func boundedText(text string, limit int) string {
-	return wscompact.BoundedText(text, limit)
 }

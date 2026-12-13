@@ -7,7 +7,7 @@ function fn(file,name) {
  assert(a>=0,name); return s.slice(a,s.indexOf('\n  }',a)+5);
 }
 const source=[
- ['tracker-mount.js',['trackerScroll','trackerScrollRead']],
+ ['tracker-mount.js',['trackerScroll','trackerScrollRead','trackerSurfaceOpen','trackerActivity','installTrackerLeases']],
  ['tracker-search.js',['placeMoreOnScroll','placeShownMore','hideTip']],
  ['tracker-menu.js',['openerMoved','closeMenu']],
  ['tracker-forms.js',['mentionScroll','mentionClose','mentionToken']],
@@ -31,15 +31,17 @@ const source=[
  assert.match((await phaseError).message,/Layout phase violation/);
  await page.evaluate(()=>wsLayoutScheduler.violations.length=0);
  phaseErrors.length=0;
+ await page.addScriptTag({content:fs.readFileSync(path.resolve(dir,'../../wswhiteboard/assets/activity-lease.js'),'utf8')});
  await page.addScriptTag({content:`
  var ui={},MP=null,MN=null,HV=null,tipFor=null,trackerScrollTargets=new Set(),queries=0;
+ var trackerScrollLease=null,trackerDrawerLease=null,trackerWikiLease=null,WKF={slot:null},wkFramePlace=function(){};
  var $=function(id){return document.getElementById(id);};
  var labelPending=function(){return null;},rangePending=function(){return null;};
  var insPar=function(){};
  `+source+`
  var originalQuery=document.querySelectorAll;
  document.querySelectorAll=function(){queries++;return originalQuery.apply(this,arguments);};
- document.addEventListener('scroll',trackerScroll,true);
+ installTrackerLeases(null,[]);
  //# sourceURL=tracker-scroll-source.js
  `});
  const client=await page.context().newCDPSession(page),events=[];
@@ -49,7 +51,7 @@ const source=[
  await page.evaluate(async()=>{for(let i=1;i<=30;i++){document.getElementById('scroll').scrollTop=i*2;await new Promise(requestAnimationFrame);} });
  assert.equal(await page.evaluate(()=>queries),0);
  await page.evaluate(async()=>{
-   ui.open='A';tipFor=document.getElementById('scroll');document.getElementById('tktip').hidden=false;
+   ui.open='A';tipFor=document.getElementById('scroll');document.getElementById('tktip').hidden=false;trackerActivity();
    const row=document.querySelector('.irow'),preview=row.querySelector('.ir-more');
    function afterScroll(){return new Promise(resolve=>document.addEventListener('scroll',()=>requestAnimationFrame(resolve),{once:true,capture:true}));}
    for(let i=31;i<=60;i++){
@@ -65,7 +67,7 @@ const source=[
  assert.equal(await page.evaluate(()=>document.getElementById('tktip').hidden),true);
  await page.evaluate(async()=>{
    const row=document.querySelector('.irow');
-   MN={kind:'item',backEl:row,rect:row.getBoundingClientRect()};
+   MN={kind:'item',backEl:row,rect:row.getBoundingClientRect()};trackerActivity();
    document.getElementById('tkmenu').hidden=false;
    const stationary=new Promise(resolve=>document.addEventListener('scroll',()=>requestAnimationFrame(resolve),{once:true,capture:true}));
    document.getElementById('scroll').dispatchEvent(new Event('scroll'));

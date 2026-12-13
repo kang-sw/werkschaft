@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -16,6 +18,31 @@ import (
 // lock, after StartDaemon), so they read it through here.
 type cronHost struct {
 	sched atomic.Pointer[wscron.Scheduler]
+	ready chan struct{}
+	once  sync.Once
+}
+
+func newCronHost() *cronHost {
+	return &cronHost{ready: make(chan struct{})}
+}
+
+func (h *cronHost) markReady() {
+	if h == nil || h.ready == nil {
+		return
+	}
+	h.once.Do(func() { close(h.ready) })
+}
+
+func (h *cronHost) waitReady(ctx context.Context) error {
+	if h == nil || h.ready == nil {
+		return nil
+	}
+	select {
+	case <-h.ready:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // sessionForgotten is the daemon's session-forget hook: a session left the
@@ -61,6 +88,24 @@ func openCron(dir string, runner *wsagent.Runner, logw io.Writer) *wscron.Schedu
 		return nil
 	}
 	return sched
+}
+
+// cronDashboard is the scheduler as the dashboard's cron capsule service
+// (wsdashboard.CronService). The dashboard's route gates the lead (localhost,
+// own origin, open hosted lead) before either call.
+type cronDashboard struct{ sched *wscron.Scheduler }
+
+func (c cronDashboard) List(replyID string) ([]wscron.DashboardInfo, error) {
+	return c.sched.ListDashboard(replyID), nil
+}
+
+// Delete removes by id only: a name never takes the id form (wscron.ValidID),
+// so a key that is not one is unknown rather than a delete by name.
+func (c cronDashboard) Delete(replyID, id string) error {
+	if !wscron.ValidID(id) {
+		return wscron.ErrUnknownSchedule
+	}
+	return c.sched.Delete(replyID, id)
 }
 
 // cronSessions is the agent runner as the scheduler's target side.

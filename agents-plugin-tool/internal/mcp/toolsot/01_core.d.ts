@@ -230,15 +230,23 @@ declare namespace ws {
 declare namespace ws {
   namespace agenda {
     /**
-     * Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions.
+     * Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions. Pass key to read that blob's complete JSON value, or full: true to read every blob's complete JSON value in sorted key order. A missing key is an error; key and full are mutually exclusive.
      * @tier 1
-     * @brief List agenda keys and summaries. workflow_state restores the full session context.
+     * @brief List agenda keys and summaries; key or full=true reads complete JSON values.
      */
     function list(args: {
       /**
        * Your ws session key.
        */
       session_key: string;
+      /**
+       * When true, return every agenda blob's complete pretty-printed JSON value in sorted key order. Do not combine with key.
+       */
+      full?: boolean;
+      /**
+       * Agenda blob name whose complete pretty-printed JSON value to return. A missing key is an error. Do not combine with full.
+       */
+      key?: string;
     }): string;
   }
 }

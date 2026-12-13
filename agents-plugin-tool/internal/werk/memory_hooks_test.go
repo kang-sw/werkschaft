@@ -42,7 +42,8 @@ func TestSummarizeCompactionHook(t *testing.T) {
 				SummarizeCompaction: func(_ context.Context, req CompactionSummaryRequest) (CompactionSummaryResult, error) {
 					requests = append(requests, req)
 					prose := make([]string, len(wscompact.ProseFields()))
-					prose[0] = secret + strings.Repeat("x", wscompact.ProseFieldBytes*2)
+					// Above the former 2 KiB field, 16 KiB prior-summary and 32 KiB reply cuts.
+					prose[0] = secret + strings.Repeat("x", 40<<10)
 					prose[1] = "Pooled summary"
 					return CompactionSummaryResult{Prose: prose}, nil
 				},
@@ -70,8 +71,8 @@ func TestSummarizeCompactionHook(t *testing.T) {
 			}
 			cp := a.store.checkpointLine()
 			if cp == nil || !strings.Contains(cp.Summary, "Pooled summary") || strings.Contains(cp.Summary, secret) ||
-				strings.Contains(cp.Summary, strings.Repeat("x", wscompact.ProseFieldBytes+1)) {
-				t.Fatal("invalid/sensitive/unbounded checkpoint")
+				!strings.Contains(cp.Summary, strings.Repeat("x", 40<<10)) {
+				t.Fatal("invalid/sensitive/truncated checkpoint")
 			}
 			// Zero-delta repeat compact skips the hook and reuses prior summary.
 			must(t, a.compact(context.Background()))
@@ -84,6 +85,10 @@ func TestSummarizeCompactionHook(t *testing.T) {
 			if len(requests) != 2 || requests[1].PreviousSummary == "" || requests[1].PriorSummary == nil ||
 				!strings.Contains(requests[1].Dialog, "Follow up turn") || strings.Contains(requests[1].Dialog, "private") {
 				t.Fatalf("prior structured summary or post-cut delta missing on second hook call: %+v", requests[1])
+			}
+			// Prior-summary carryover (formatPriorProseJSON) keeps authored prose whole.
+			if !strings.Contains(requests[1].PreviousSummary, strings.Repeat("x", 40<<10)) || strings.Contains(requests[1].PreviousSummary, secret) {
+				t.Fatalf("prior summary carryover cut or leaked: %d bytes", len(requests[1].PreviousSummary))
 			}
 			a.cfg.SummarizeCompaction = func(context.Context, CompactionSummaryRequest) (CompactionSummaryResult, error) {
 				t.Error("explicit summary entered hook")

@@ -296,11 +296,10 @@ func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary
 		}
 	}
 	summary.Paths = filtered
-	// Reserve framing overhead from the single overall summary budget.
-	budget := wscompact.MaxSummaryBytes - 2048
+	// Authored continuity prose is never cut; only scrubbing and framing-tag
+	// escaping apply. The reply itself is bounded by MaxLeadSummaryBytes.
 	for i := range summary.Prose {
-		summary.Prose[i] = wscompact.BoundedText(wscompact.EscapeFramingCloseTags(wscompact.Scrub(summary.Prose[i])), budget)
-		budget -= len(summary.Prose[i])
+		summary.Prose[i] = wscompact.EscapeFramingCloseTags(wscompact.Scrub(summary.Prose[i]))
 	}
 	return summary, true
 }
@@ -312,8 +311,13 @@ func normalizePooledSummary(raw string) (json.RawMessage, string, bool) {
 	if raw == "" {
 		return nil, "empty", false
 	}
+	// The memory-DoS ceiling rejects an oversized reply whole; authored prose
+	// below it is never truncated.
+	if len(raw) > wscompact.MaxLeadSummaryBytes {
+		return nil, "oversized", false
+	}
 	clean := func(text string) string {
-		return wscompact.BoundedText(wscompact.EscapeFramingCloseTags(wscompact.Scrub(text)), wscompact.MaxSummaryBytes-2048)
+		return wscompact.EscapeFramingCloseTags(wscompact.Scrub(text))
 	}
 	fields := map[string]any{}
 	reason := ""
@@ -352,9 +356,6 @@ func normalizePooledSummary(raw string) (json.RawMessage, string, bool) {
 				text = string(encoded)
 				reason = "extra_keys"
 			}
-			if len(text) > wscompact.MaxSummaryBytes-2048 {
-				reason = "truncated"
-			}
 			fields[field.Key] = clean(text)
 		}
 		if reread, ok := object["reread"]; ok {
@@ -367,7 +368,7 @@ func normalizePooledSummary(raw string) (json.RawMessage, string, bool) {
 					}
 				}
 				if len(valid) > 12 {
-					reason = "truncated"
+					reason = "reread_capped"
 				}
 				fields["reread"] = valid
 			} else {
@@ -393,20 +394,10 @@ func normalizePooledSummary(raw string) (json.RawMessage, string, bool) {
 		return encoded, "", false
 	}
 	encoded, _ := json.Marshal(fields)
-	if len(encoded) > wscompact.MaxSummaryBytes {
-		budget := wscompact.MaxSummaryBytes / 2
-		for _, field := range wscompact.ProseFields() {
-			if text, ok := fields[field.Key].(string); ok {
-				fields[field.Key] = wscompact.BoundedText(text, budget)
-				budget -= len(fields[field.Key].(string))
-			}
-		}
-		encoded, _ = json.Marshal(fields)
-		if len(encoded) > wscompact.MaxSummaryBytes {
-			fields = map[string]any{"residual_details": clean(raw[:min(len(raw), wscompact.MaxSummaryBytes/8)])}
-			encoded, _ = json.Marshal(fields)
-		}
-		reason = "truncated"
+	// Scrub/escape and JSON re-encoding can grow an input just under the ceiling;
+	// reject rather than cut so the downstream draft parser never sees a partial.
+	if len(encoded) > wscompact.MaxLeadSummaryBytes {
+		return nil, "oversized", false
 	}
 	return encoded, reason, true
 }
@@ -432,6 +423,9 @@ type externalRotationInput struct {
 	rereadBudget                             int
 	autoFallback                             bool
 	state                                    wscompact.CompactionState
+	// carryoverUnavailable keeps wscompact.CarryoverUnavailableNote in the
+	// rendered summary even when new prose replaced the prior residual.
+	carryoverUnavailable bool
 }
 
 // startPooledRotation returns a pendingRotation only when an off-loop call was

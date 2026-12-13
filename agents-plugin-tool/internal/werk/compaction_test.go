@@ -367,7 +367,7 @@ func TestWerkCheckpointBoundaryEscapingAndToolGrouping(t *testing.T) {
 }
 
 // A lead's own Korean prose (3 bytes per character) must reach the checkpoint
-// whole, well past the 2 KiB cap that still bounds model-generated prose.
+// whole, well past the former 2 KiB model-prose cut.
 func TestWerkLeadSummaryProseCarriedWholeBeyondModelCap(t *testing.T) {
 	dir, root, session := t.TempDir(), t.TempDir(), NewSessionID()
 	var cp Line
@@ -378,8 +378,8 @@ func TestWerkLeadSummaryProseCarriedWholeBeyondModelCap(t *testing.T) {
 	must(t, err)
 	t.Cleanup(func() { _ = a.Close() })
 
-	big := strings.Repeat("긴 한국어 요약입니다. ", 700)
-	if len(big) <= 4*wscompact.ProseFieldBytes {
+	big := strings.Repeat("긴 한국어 요약입니다. ", 1000)
+	if len(big) <= 4*wscompact.ProseFieldBytes || 2*len(big) <= wscompact.MaxSummaryMetaBytes {
 		t.Fatalf("fixture too small: %d bytes", len(big))
 	}
 	lead := wscompact.DraftFromSummary(&wscompact.LeadSummary{Prose: []string{big, "", big + "끝", "", "", "", ""}})
@@ -581,13 +581,14 @@ func TestWerkPhase2HookDeltaClearAndDeterministicCarryover(t *testing.T) {
 		t.Fatalf("expected cleared summary after clear-all, got summary=%+v text:\n%s", cp.CompactionSummary, cp.Text)
 	}
 
-	// 3. An oversized hook field is bounded to wscompact.ProseFieldBytes.
+	// 3. A long hook field (above the former 2 KiB cut) is carried whole.
+	bigText := strings.Repeat("한글앵커", 1000)
 	hookReply = make([]string, len(wscompact.ProseFields()))
-	hookReply[3] = strings.Repeat("한글앵커", 1000)
+	hookReply[3] = bigText
 	a.append(userItem("turn 4: long field"))
 	a.reportCompaction(ctx, nil)
-	if cp.CompactionSummary == nil || len(cp.CompactionSummary.CurrentWork) > wscompact.ProseFieldBytes {
-		t.Fatalf("expected bounded current_work <= %d, got %+v", wscompact.ProseFieldBytes, cp.CompactionSummary)
+	if cp.CompactionSummary == nil || cp.CompactionSummary.CurrentWork != bigText {
+		t.Fatalf("expected whole %d-byte current_work, got %+v", len(bigText), cp.CompactionSummary)
 	}
 	if len(model.requests()) != 0 {
 		t.Fatalf("compaction used the session model: %d requests", len(model.requests()))

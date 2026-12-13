@@ -152,6 +152,20 @@ func archiveMigrationFixture(t *testing.T, n int) (*sessionArchive, *wsmeta.Snap
 	idx.HydrateFromSnapshot(snapshot)
 	return a, snapshot
 }
+
+// archiveCatalogHotForTest drives the one-shot hot-catalog backfill to
+// completion so eviction can select indexed candidates.
+func archiveCatalogHotForTest(t *testing.T, a *sessionArchive) {
+	t.Helper()
+	for i := 0; i < 100000; i++ {
+		done, err := a.backfillStep(context.Background())
+		shadowOK(t, err)
+		if done {
+			return
+		}
+	}
+	t.Fatal("hot-catalog backfill stalled")
+}
 func TestArchiveMigration7515ResumeAndBoundedRestart(t *testing.T) {
 	a, _ := archiveMigrationFixture(t, 7515)
 	ctx := context.Background()
@@ -203,6 +217,7 @@ func TestArchiveMigration7515ResumeAndBoundedRestart(t *testing.T) {
 }
 func TestArchiveEvictBoundedAndCooldown(t *testing.T) {
 	a, _ := archiveMigrationFixture(t, 540)
+	archiveCatalogHotForTest(t, a)
 	moved, err := a.evictPass(context.Background())
 	shadowOK(t, err)
 	if moved != 32 || a.hotCount() != 508 {

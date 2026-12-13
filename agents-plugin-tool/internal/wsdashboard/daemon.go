@@ -543,6 +543,9 @@ type Daemon struct {
 	composer composerExec
 	// userCmds is the user commands' service (composer_usercmd.go), nil until bound.
 	userCmds atomic.Pointer[UserCommandService]
+	// cron is the scheduled prompts' service and its per-lead revisions
+	// (cron_routes.go); the service is nil until bound.
+	cron cronState
 	// credentials is DaemonOptions.Credentials (or a test's
 	// credentialSource), nil without one.
 	credentials               credentialStore

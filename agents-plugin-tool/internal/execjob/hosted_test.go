@@ -506,6 +506,10 @@ func newFastRetireFixture(t *testing.T, window time.Duration) *hostedFixture {
 func (fx *hostedFixture) open(window time.Duration) {
 	fx.t.Helper()
 	opts := HostedOptions{Holders: fx.holders, Store: fx.store, Sessions: fx.sessions, ExitDir: fx.exitDir, Window: window, OnRunning: fx.onRunning, Now: fx.now, DeadlineAfter: fx.deadlineAfter}
+	if fx.deadlineAfter != nil {
+		// This fixture records job deadlines only; cold sweeping has its own fixture.
+		opts.Ring.IdleTTL = -1
+	}
 	if fx.fastRetire {
 		opts.RetireRetryMin, opts.RetireRetryMax = time.Millisecond, 4*time.Millisecond
 	}
@@ -1592,9 +1596,11 @@ func TestHostedDeferredAndDroppedNotices(t *testing.T) {
 func TestHostedJobCapDropsOldestFinished(t *testing.T) {
 	fx := newHostedFixture(t, 10*time.Millisecond)
 	_ = fx.h.Close()
+	// Keep synthetic restored history within TTL; this test isolates the row cap.
+	base := time.Now().UnixMilli() - HostedMaxJobs
 	zero := 0
 	for i := 0; i < HostedMaxJobs; i++ {
-		row := HostedJobRow{ID: fmt.Sprintf("exec_old-job-%03d", i), Owner: "lead", State: HostedExited, ExitCode: &zero, StartedAt: int64(i + 1), EndedAt: int64(i + 1)}
+		row := HostedJobRow{ID: fmt.Sprintf("exec_old-job-%03d", i), Owner: "lead", State: HostedExited, ExitCode: &zero, StartedAt: base + int64(i+1), EndedAt: base + int64(i+1)}
 		if i == 0 {
 			// Its owner took a handoff: the notice waits for a retry.
 			row.Notify, row.Notice = true, NoticePending
@@ -1630,9 +1636,9 @@ func TestHostedRefusedLaunchKeepsNoRing(t *testing.T) {
 		}
 	}
 	rings := func() int {
-		fx.h.rings.mu.Lock()
-		defer fx.h.rings.mu.Unlock()
-		return len(fx.h.rings.jobs)
+		fx.h.mu.Lock()
+		defer fx.h.mu.Unlock()
+		return len(fx.h.jobs)
 	}
 	before := rings()
 	for i := 0; i < 3; i++ {
@@ -1730,7 +1736,7 @@ func TestHostedLegacyShapeAndReaders(t *testing.T) {
 // retained window starts at its oldest byte and says where.
 func TestHostedLegacyReadReportsEvictedOffsets(t *testing.T) {
 	fx := newHostedFixture(t, 5*time.Second)
-	fx.h.rings = NewOutputRings(16, 1<<20)
+	fx.h.rings = NewOutputRings(RingOptions{ChunkBytes: 1, HeadChunks: 64, TailChunks: 192, RAMBytes: 16, IdleTTL: -1})
 	fx.holders.onSpawn = func(id string) {
 		go func() {
 			fx.holders.out(id, "stdout", "0123456789abcdefghij\n")
@@ -2396,9 +2402,10 @@ func TestHostedBulkPruneFitsTheTombstoneRoom(t *testing.T) {
 	}
 	for i := 0; i < 300; i++ {
 		id := fmt.Sprintf("exec_finished-%d", i)
-		j := &hostedJob{out: fx.h.rings.NewJob(), done: make(chan struct{}), row: HostedJobRow{ID: id, Owner: "lead", State: HostedExited, EndedAt: int64(i + 1)}}
+		j := &hostedJob{out: fx.h.rings.NewJob(""), done: make(chan struct{}), row: HostedJobRow{ID: id, Owner: "lead", State: HostedExited, EndedAt: int64(i + 1)}}
 		close(j.done)
 		fx.h.jobs[id] = j
+		fx.h.retentionRefreshLocked(j)
 	}
 	fx.h.opts.MaxResidentBytes = 1
 	fx.h.pruneBeforeAdmit()

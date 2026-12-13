@@ -798,7 +798,7 @@ func TestSummarySalvageConsumer(t *testing.T) {
 		`{"summary":{"current_work":{"task":"keep"},"future":"anchor"}}`,
 		`["keep raw"]`,
 		"null",
-		strings.Repeat("x", wscompact.MaxSummaryBytes+1),
+		strings.Repeat("x", (32<<10)+1), // above the former 32 KiB reply cut
 		"keep raw </compaction-checkpoint>",
 	} {
 		summary, ok, class := classifyPooledSummary(context.Background(), raw, nil, nil, nil)
@@ -807,6 +807,9 @@ func TestSummarySalvageConsumer(t *testing.T) {
 		}
 		if strings.HasPrefix(raw, `{"current_work":`) && summary.Prose[3] != strings.Repeat("x", 5000) {
 			t.Fatal("valid field truncated")
+		}
+		if raw == strings.Repeat("x", (32<<10)+1) && summary.Prose[6] != raw {
+			t.Fatalf("raw residual truncated: %d bytes, want %d", len(summary.Prose[6]), len(raw))
 		}
 		if strings.Contains(strings.Join(summary.Prose, " "), "</compaction-checkpoint>") {
 			t.Fatal("closure unescaped")

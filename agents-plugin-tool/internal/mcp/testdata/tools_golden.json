@@ -262,9 +262,17 @@
     "name": "agenda.clear"
   },
   {
-    "description": "Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions.",
+    "description": "Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions. Pass key to read that blob's complete JSON value, or full: true to read every blob's complete JSON value in sorted key order. A missing key is an error; key and full are mutually exclusive.",
     "inputSchema": {
       "properties": {
+        "full": {
+          "description": "When true, return every agenda blob's complete pretty-printed JSON value in sorted key order. Do not combine with key.",
+          "type": "boolean"
+        },
+        "key": {
+          "description": "Agenda blob name whose complete pretty-printed JSON value to return. A missing key is an error. Do not combine with full.",
+          "type": "string"
+        },
         "session_key": {
           "description": "Your ws session key.",
           "type": "string"
@@ -744,7 +752,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Light: exec.shell/run. cmd=Bash/any OS XOR exe+args. profile=config key exec.lock_profiles (ws/config.get). sync_*,fetch_*,hold: profile; fetch_dest: fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots (noise-sensitive benchmarks/full-machine timing or unavoidable OOM only); priority=user first; job_breakaway=Windows.",
+    "description": "Light: exec.shell/run. cmd=Bash/any OS XOR exe+args. profile=config key exec.lock_profiles (ws/config.get). sync_*,fetch_*,hold: profile; fetch_dest: fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots (benchmarks/OOM only); priority=user first; job_breakaway=Windows.",
     "inputSchema": {
       "properties": {
         "args": {

@@ -43,7 +43,8 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 	dialog := wscompact.BuildRingDialog(records, "ring", rec.WSKey)
 	fields := wscompact.ProseFields()
 	prose := make([]string, len(fields))
-	if prior := r.loadPriorCompactionSummary(context.Background(), id); prior != nil {
+	prior := r.loadPriorCompactionSummary(context.Background(), id)
+	if prior != nil {
 		for i := range prose {
 			if i < len(prior.Prose) {
 				prose[i] = wscompact.Scrub(prior.Prose[i])
@@ -51,12 +52,13 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 		}
 	}
 	if strings.TrimSpace(residual) != "" {
-		prose[len(prose)-1] = wscompact.BoundedText(wscompact.Scrub(residual), wscompact.ProseFieldBytes)
+		// The Messenger digest is authored continuity prose: carried whole.
+		prose[len(prose)-1] = wscompact.Scrub(residual)
 	}
 	return wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:         true,
 		OmitChildren: true,
-		Prose:        prose,
+		Prose:        wscompact.WithCarryoverUnavailableNote(prose, wscompact.HasCarryoverUnavailableNote(prior)),
 		Dialog:       dialog.Dialog,
 		FailedTools:  tools.Records,
 		Secrets:      []string{rec.WSKey},

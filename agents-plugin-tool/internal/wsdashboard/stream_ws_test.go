@@ -92,12 +92,21 @@ func openWS(t *testing.T, base, path, origin string, answer bool) wsClient {
 // openSSE opens a plain stream request and checks that it is served SSE.
 func openSSE(t *testing.T, url string) <-chan sseEvent {
 	t.Helper()
-	client := &http.Client{Transport: localhostTestHTTPTransport()}
+	return openSSEWith(t, &http.Client{Transport: localhostTestHTTPTransport()}, url, nil)
+}
+
+// openSSEWith is openSSE over client, with prepare (when set) adjusting the
+// request first: a LAN viewer's Host and token cookie, say.
+func openSSEWith(t *testing.T, client *http.Client, url string, prepare func(*http.Request)) <-chan sseEvent {
+	t.Helper()
 	ctx, cancel := context.WithCancel(streamTestContext(t))
 	t.Cleanup(cancel)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if prepare != nil {
+		prepare(req)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

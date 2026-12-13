@@ -71,16 +71,50 @@
   // Separate harness-owned background and monitor pills follow subagents.
   // The live region carries counts for terminal and hosted sessions alike;
   // a missing count or a zero leaves its pill hidden.
+  // Every pill shows an icon and a count only; its words are the title and the
+  // accessible name. #bgbadge draws a terminal whose cursor blinks while work
+  // runs (.active); #monbadge a pulse line, so neither reads as the cron clock.
   var bgbadge = $("bgbadge"), bgTitle = bgbadge ? bgbadge.title : "";
   var monbadge = $("monbadge"), monTitle = monbadge ? monbadge.title : "";
+  var CAP_SVG_NS = "http://www.w3.org/2000/svg";
+  function capSvg(cls, parts) {
+    if (!doc.createElementNS) return null;
+    var s = doc.createElementNS(CAP_SVG_NS, "svg");
+    s.setAttribute("class", "i " + cls);
+    s.setAttribute("viewBox", "0 0 16 16");
+    s.setAttribute("width", "13");
+    s.setAttribute("height", "13");
+    s.setAttribute("aria-hidden", "true");
+    s.setAttribute("focusable", "false");
+    parts.forEach(function (p) {
+      var el = doc.createElementNS(CAP_SVG_NS, p[0]);
+      Object.keys(p[1]).forEach(function (k) { el.setAttribute(k, p[1][k]); });
+      s.appendChild(el);
+    });
+    return s;
+  }
+  var CAP_LINE = { fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round" };
+  function capLine(d) { return ["path", Object.assign({ d: d }, CAP_LINE)]; }
+  var CAP_TERM = [["rect", Object.assign({ x: "1.25", y: "2.25", width: "13.5", height: "11.5", rx: "2.5" }, CAP_LINE)],
+    capLine("M4.5 6.25 6.75 8 4.5 9.75"), ["rect", { "class": "bg-cursor", x: "8.25", y: "9.25", width: "3.5", height: "1.5", rx: ".5", fill: "currentColor" }]];
+  var CAP_PULSE = [capLine("M1.5 8.5h2.75L6 4l3 8 1.75-3.5h3.75")];
+  function capIcon(badge, cls, parts) {
+    if (!badge || !badge.querySelector || badge.querySelector("." + cls)) return;
+    var s = capSvg(cls, parts), old = badge.querySelector("svg");
+    if (!s) return;
+    if (old && old.parentNode === badge) badge.replaceChild(s, old);
+    else badge.insertBefore(s, badge.firstChild);
+  }
+  capIcon(bgbadge, "bg-term", CAP_TERM);
+  capIcon(monbadge, "mon-pulse", CAP_PULSE);
   function taskBadge(badge, clive, attr, title) {
     if (!badge) return;
     var n = clive ? Number(clive.getAttribute(attr)) || 0 : 0;
     badge.hidden = !(liveMode && n > 0);
     if (badge.hidden) return;
     var label = attr === "data-bg" ? wsTn("js.bgtasks", n) : wsTn("js.monitors", n);
-    var el = badge.querySelector(".blabel");
-    if (el && el.textContent !== label) el.textContent = label;
+    var el = badge.querySelector(".blabel"), count = String(n);
+    if (el && el.textContent !== count) el.textContent = count;
     if (badge.getAttribute("aria-label") !== label) {
       badge.setAttribute("aria-label", label);
       badge.title = label + (title ? " \u00b7 " + title : "");
@@ -97,11 +131,12 @@
       bgbadge.hidden = !liveMode;
       if (bgbadge.classList) {
         bgbadge.classList.toggle("idle", n === 0 && !popOpen);
+        bgbadge.classList.toggle("active", n > 0);
         bgbadge.classList.toggle("has-exec", execTotal > 0);
       }
       var label = wsTn("js.bgtasks", n);
-      var el = bgbadge.querySelector(".blabel");
-      if (el && el.textContent !== label) el.textContent = label;
+      var el = bgbadge.querySelector(".blabel"), count = String(n);
+      if (el && el.textContent !== count) el.textContent = count;
       var tip = label;
       if (execTotal > 0) {
         var parts = [];
@@ -863,9 +898,9 @@
     if (ibadge) { ibadge.hidden = true; ibadge.disabled = false; if (ibadge.classList) ibadge.classList.remove("busy"); }
     if (bgbadge) {
       bgbadge.hidden = !liveMode;
-      if (bgbadge.classList) { bgbadge.classList.add("idle"); bgbadge.classList.remove("has-exec"); }
+      if (bgbadge.classList) { bgbadge.classList.add("idle"); bgbadge.classList.remove("has-exec", "active"); }
       var bgResetLabel = wsTn("js.bgtasks", 0), bgResetText = bgbadge.querySelector(".blabel");
-      if (bgResetText) bgResetText.textContent = bgResetLabel;
+      if (bgResetText) bgResetText.textContent = "0";
       bgbadge.setAttribute("aria-label", bgResetLabel);
       bgbadge.title = bgResetLabel;
     }

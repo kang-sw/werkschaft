@@ -7,6 +7,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"os"
 	"sort"
+	"sync/atomic"
 	"time"
 )
 
@@ -16,6 +17,7 @@ type archiveFacts struct {
 	Catalog                     wsmeta.CatalogRow
 	Support, Uncertain          bool
 	ParentClosed                bool
+	MiniOwned                   bool // another session's runtime names this one as its mini-assistant
 	AdmittedAt                  time.Time
 	DirMtime, ToolAt, MessageAt time.Time
 }
@@ -51,6 +53,15 @@ func classifyArchiveTier(f archiveFacts, now time.Time) (int, string) {
 		if r.Parked {
 			return 0, "parked child"
 		}
+		// (3789)=a: a closed subagent or dead-binding (handed-off) worker of an
+		// open parent detaches on its own. Unlike (3729)=b, static pins block;
+		// a mini-assistant stays in its open lead's closure.
+		if (r.Closed || r.Retired) && r.MiniOwnerReplyID == "" && !f.MiniOwned {
+			if archiveStaticPinned(f) {
+				return 5, "pending input"
+			}
+			return 1, "closed child of open lead"
+		}
 		return 5, "open child"
 	}
 	if ended {
@@ -67,6 +78,14 @@ func classifyArchiveTier(f archiveFacts, now time.Time) (int, string) {
 		return 4, "dormant lead"
 	}
 	return 5, "active lead"
+}
+
+// archiveStaticPinned reports the (3789)=a open-parent static pins that the
+// closed-parent exemption ignores. Exec, cron and runtime holds are hard pins
+// above; ring pins are checked at move time by recheckGroup.
+func archiveStaticPinned(f archiveFacts) bool {
+	s, r := f.Session, f.Runtime
+	return s.OpenAskIDs != "" || s.OpenAckIDs != "" || s.CountPolicy > 0 || s.CountUnheldAcks > 0 || r.UnreadMail > 0 || r.PendingReports > 0
 }
 
 // Only cached activity participates. Never open transcript/ring stores here;
@@ -143,9 +162,127 @@ func archiveCatalogRow(f archiveFacts, now time.Time) wsmeta.CatalogRow {
 	row.OpenAsks = f.Session.CountPolicy
 	row.OpenAcks = f.Session.CountUnheldAcks
 	row.RowJSON, _ = json.Marshal(f.Session)
+	archiveRowMarshals.Add(1)
 	return row
 }
+
+// archiveRowMarshals counts row-body serializations; only archival builds them.
+var archiveRowMarshals atomic.Int64
+
+func archiveParentOwner(id string, f archiveFacts, reverseMini map[string]string) string {
+	owner := f.Runtime.Parent
+	if owner == "" {
+		owner = f.Runtime.MiniOwnerReplyID
+	}
+	if owner == "" {
+		owner = reverseMini[id]
+	}
+	return owner
+}
+
+// populateArchiveParentClosed resolves ParentClosed from in-memory facts, then
+// the hot index (for bounded batches in migrateStep), and finally archived
+// catalog rows when the parent has already been evicted.
+func populateArchiveParentClosed(facts map[string]archiveFacts, idx *Index, archived map[string]wsmeta.CatalogRow, now time.Time) {
+	reverseMini := map[string]string{}
+	for id, f := range facts {
+		if f.Runtime.MiniReplyID != "" {
+			reverseMini[f.Runtime.MiniReplyID] = id
+		}
+	}
+	for id, f := range facts {
+		if reverseMini[id] != "" && !f.MiniOwned {
+			f.MiniOwned = true // partial fact maps never clear it
+			facts[id] = f
+		}
+		owner := archiveParentOwner(id, f, reverseMini)
+		if owner == "" {
+			continue
+		}
+		if p, ok := facts[owner]; ok {
+			f.ParentClosed = archiveEnded(p, now) || p.Session.Hidden || p.Catalog.Location == wsmeta.ArchiveArchived
+			facts[id] = f
+			continue
+		}
+		if idx != nil {
+			if p, ok := idx.PeekSession(owner); ok {
+				f.ParentClosed = p.EndedAt != "" || p.Hidden
+				facts[id] = f
+				continue
+			}
+		}
+		if p, ok := archived[owner]; ok && p.Location == wsmeta.ArchiveArchived {
+			f.ParentClosed = true
+			facts[id] = f
+		}
+	}
+}
+
+func (a *sessionArchive) populateParentClosed(ctx context.Context, facts map[string]archiveFacts) error {
+	var missing []string
+	if a != nil && a.meta != nil {
+		reverseMini := map[string]string{}
+		for id, f := range facts {
+			if f.Runtime.MiniReplyID != "" {
+				reverseMini[f.Runtime.MiniReplyID] = id
+			}
+		}
+		seen := map[string]bool{}
+		for id, f := range facts {
+			owner := archiveParentOwner(id, f, reverseMini)
+			if owner == "" || seen[owner] || !ValidReplyID(owner) {
+				continue
+			}
+			if _, ok := facts[owner]; ok {
+				continue
+			}
+			if a.idx != nil {
+				if _, ok := a.idx.PeekSession(owner); ok {
+					continue
+				}
+			}
+			seen[owner] = true
+			missing = append(missing, owner)
+		}
+	}
+	var archived map[string]wsmeta.CatalogRow
+	if len(missing) > 0 {
+		var err error
+		archived, err = a.meta.CatalogGet(ctx, missing)
+		if err != nil {
+			return err
+		}
+	}
+	var idx *Index
+	now := time.Now()
+	if a != nil {
+		idx = a.idx
+		now = a.now()
+	}
+	populateArchiveParentClosed(facts, idx, archived, now)
+	return nil
+}
+
 func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveGroup {
+	return buildArchiveGroupsFor(facts, now, "")
+}
+
+// buildArchiveGroupsFor assembles ladder groups over facts. A non-empty target
+// materializes (and serializes) only the group containing target; every other
+// group is still assembled so membership matches the full build.
+func buildArchiveGroupsFor(facts map[string]archiveFacts, now time.Time, target string) []archiveGroup {
+	return buildArchiveGroupsMode(facts, now, target, nil)
+}
+
+// archiveGroupMembership reports which IDs a full build would group, without
+// serializing any row body (lane rechecks need membership only).
+func archiveGroupMembership(facts map[string]archiveFacts, now time.Time) map[string]bool {
+	members := map[string]bool{}
+	buildArchiveGroupsMode(facts, now, "", members)
+	return members
+}
+
+func buildArchiveGroupsMode(facts map[string]archiveFacts, now time.Time, target string, membership map[string]bool) []archiveGroup {
 	edges := map[string][]string{}
 	link := func(a, b string) {
 		if a != "" && b != "" {
@@ -153,12 +290,8 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 			edges[b] = append(edges[b], a)
 		}
 	}
-	reverseMini := map[string]string{}
 	children := map[string]bool{}
 	for id, f := range facts {
-		if f.Runtime.MiniReplyID != "" {
-			reverseMini[f.Runtime.MiniReplyID] = id
-		}
 		if f.Runtime.Parent != "" {
 			children[f.Runtime.Parent] = true
 		}
@@ -168,6 +301,22 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 		link(id, f.Runtime.Parent)
 		link(id, f.Runtime.MiniOwnerReplyID)
 		link(id, f.Runtime.MiniReplyID)
+	}
+	populateArchiveParentClosed(facts, nil, nil, now)
+	reverseMini := map[string]string{}
+	for id, f := range facts {
+		if f.Runtime.MiniReplyID != "" {
+			reverseMini[f.Runtime.MiniReplyID] = id
+		}
+	}
+	tiers := make(map[string]int, len(facts))
+	owner := map[string]string{}
+	detachable := map[string]bool{}
+	for id, f := range facts {
+		tiers[id], _ = classifyArchiveTier(f, now)
+		owner[id] = archiveParentOwner(id, f, reverseMini)
+		// (3789)=a: an open parent's tier-5 pin does not spread down to this child.
+		detachable[id] = tiers[id] == 1 && !f.ParentClosed
 	}
 
 	// Every member shares its component slice, including ended child-only groups.
@@ -206,25 +355,31 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 		}
 		protected[id] = true
 		for _, v := range edges[id] {
+			// A pin spreads upward from a live descendant through the child to all
+			// of its ancestors, but never from the open parent down to the child.
+			if detachable[v] && owner[v] == id {
+				continue
+			}
 			pin(v)
 		}
 	}
-	for id, f := range facts {
-		owner := f.Runtime.Parent
-		if owner == "" {
-			owner = f.Runtime.MiniOwnerReplyID
-		}
-		if owner == "" {
-			owner = reverseMini[id]
-		}
-		if p, ok := facts[owner]; ok {
-			f.ParentClosed = archiveEnded(p, now) || p.Session.Hidden || p.Catalog.Location == wsmeta.ArchiveArchived
-			facts[id] = f
+	for id, t := range tiers {
+		if t == 5 {
+			pin(id)
 		}
 	}
-	for id, f := range facts {
-		if t, _ := classifyArchiveTier(f, now); t == 5 {
-			pin(id)
+	// Parking alone never proves cold eligibility: a parked (Tier 0) or
+	// otherwise non-ended descendant of a (3789)=a detachable child pins it like
+	// a live descendant. Parked children still move inside a dormant lead's
+	// closure, which is not a detachable subtree.
+	for id, ok := range detachable {
+		if !ok || protected[id] {
+			continue
+		}
+		for _, v := range archiveSubtree(id, owner[id], edges, facts)[1:] {
+			if tiers[v] == 0 || !archiveEnded(facts[v], now) {
+				pin(v)
+			}
 		}
 	}
 	ids := make([]string, 0, len(facts))
@@ -234,32 +389,38 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 	sort.Strings(ids)
 	seen := map[string]bool{}
 	var groups []archiveGroup
-	// Tier-3 lead closure is assembled first, so children cannot be split off.
-	sort.SliceStable(ids, func(i, j int) bool {
-		a, _ := classifyArchiveTier(facts[ids[i]], now)
-		b, _ := classifyArchiveTier(facts[ids[j]], now)
-		return a == 3 && b != 3
-	})
+	// Tier-3 lead closure is assembled first, then (3789)=a detached subtrees,
+	// so children cannot be split off either.
+	rank := func(id string) int {
+		switch {
+		case tiers[id] == 3:
+			return 0
+		case detachable[id]:
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(ids, func(i, j int) bool { return rank(ids[i]) < rank(ids[j]) })
 	for _, id := range ids {
 		if seen[id] || protected[id] || facts[id].Catalog.Location == wsmeta.ArchiveConflict {
 			continue
 		}
 		f := facts[id]
-		tier, _ := classifyArchiveTier(f, now)
-		if tier == 4 {
-			hasChild := children[id]
-			if f.Runtime.MiniReplyID != "" {
-				hasChild = true
-			}
-			if hasChild {
-				continue
-			}
+		tier := tiers[id]
+		if tier == 4 && (children[id] || f.Runtime.MiniReplyID != "") {
+			continue
 		}
 		if tier < 1 || tier > 4 {
 			continue
 		}
 		members := []string{id}
-		if tier == 3 {
+		var subtree []string
+		if detachable[id] {
+			// An unprotected detached child has no pinned descendant or mini (a
+			// pin spreads up to it), so its whole subtree moves with it.
+			subtree = archiveSubtree(id, owner[id], edges, facts)
+			members = subtree
+		} else if tier == 3 {
 			var visit func(string)
 			walked := map[string]bool{id: true}
 			visit = func(n string) {
@@ -276,13 +437,33 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 			}
 			visit(id)
 		}
+		materialize := target == "" && membership == nil
+		if membership != nil {
+			for _, v := range members {
+				if !seen[v] {
+					membership[v] = true
+				}
+			}
+		} else if !materialize {
+			for _, v := range members {
+				if v == target && !seen[v] {
+					materialize = true
+				}
+			}
+		}
 		g := archiveGroup{ID: id}
 		for _, v := range members {
 			if seen[v] {
 				continue
 			}
+			seen[v] = true
+			if !materialize {
+				continue
+			}
 			q := facts[v]
-			if q.Catalog.PromotedAt > 0 {
+			// (3719) hot rows track their activity clock until archival; only a
+			// migration-keyed pending-hot row keeps its frozen key (3792-r4).
+			if q.Catalog.PromotedAt > 0 || q.Catalog.Location != wsmeta.ArchivePendingHot {
 				q.Catalog.ArchiveActivity = 0
 			}
 			row := archiveCatalogRow(q, now)
@@ -291,10 +472,16 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 			}
 			row.GroupID = id
 			g.Members = append(g.Members, archiveMember{ID: v, Bucket: row.BucketDate, Row: row, Stamp: q.Session.LastSeen()})
-			seen[v] = true
 		}
-
-		g.closure = components[id]
+		if !materialize || len(g.Members) == 0 {
+			continue
+		}
+		if detachable[id] {
+			g.closure = subtree
+			g.parentLink = owner[id]
+		} else {
+			g.closure = components[id]
+		}
 		groups = append(groups, g)
 	}
 	sort.SliceStable(groups, func(i, j int) bool {
@@ -308,6 +495,25 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 		return groups[i].ID < groups[j].ID
 	})
 	return groups
+}
+
+// archiveSubtree is id's descendant and mini closure without the edge to its
+// owner: sibling spawns elsewhere in an open lead's tree are not captured.
+func archiveSubtree(id, owner string, edges map[string][]string, facts map[string]archiveFacts) []string {
+	seen := map[string]bool{id: true, owner: true}
+	out := []string{id}
+	for i := 0; i < len(out); i++ {
+		for _, v := range edges[out[i]] {
+			if seen[v] {
+				continue
+			}
+			seen[v] = true
+			if _, ok := facts[v]; ok {
+				out = append(out, v)
+			}
+		}
+	}
+	return out
 }
 
 func (a *sessionArchive) recheckLadder(ctx context.Context, g archiveGroup, runtime map[string]ArchiveRuntimeFacts) error {
@@ -325,6 +531,15 @@ func (a *sessionArchive) recheckLadder(ctx context.Context, g archiveGroup, runt
 	for _, id := range ids {
 		captured[id] = true
 	}
+	parent := g.parentLink
+	if parent != "" && captured[parent] {
+		parent = ""
+	}
+	if parent != "" {
+		captured[parent] = true
+	}
+	// Only the captured closure's own links are rediscovered: the open parent's
+	// other children are outside a (3789)=a subtree closure.
 	if discovery, ok := a.rt.(SessionArchiveRelations); ok {
 		for _, id := range discovery.ArchiveRelatedIDs(ids) {
 			if !captured[id] {
@@ -346,10 +561,15 @@ func (a *sessionArchive) recheckLadder(ctx context.Context, g archiveGroup, runt
 			}
 		}
 	}
-	active := make([]string, 0, len(ids))
+	active := make([]string, 0, len(ids)+1)
 	for _, id := range ids {
 		if _, detached := g.detached[id]; !detached {
 			active = append(active, id)
+		}
+	}
+	if parent != "" && a.idx != nil {
+		if _, hot := a.idx.PeekSession(parent); hot {
+			active = append(active, parent)
 		}
 	}
 	facts, err := a.collectArchiveFacts(ctx, active, false)
@@ -359,14 +579,6 @@ func (a *sessionArchive) recheckLadder(ctx context.Context, g archiveGroup, runt
 	for id, f := range g.detached {
 		facts[id] = f
 	}
-	for _, f := range facts {
-		for _, related := range []string{f.Runtime.Parent, f.Runtime.MiniOwnerReplyID, f.Runtime.MiniReplyID} {
-			if related != "" && !captured[related] {
-				return ErrArchiveBusy
-			}
-		}
-	}
-
 	for _, m := range g.Members {
 		f := facts[m.ID]
 		reg, err := ReadRegistrationFresh(a.dir, m.ID)
@@ -376,21 +588,33 @@ func (a *sessionArchive) recheckLadder(ctx context.Context, g archiveGroup, runt
 		f.Session.Registration = reg
 		f.Session.ReplyID = m.ID
 		f.Runtime = runtime[m.ID]
-		f.ParentClosed = m.Row.Tier == 1
+		f.ParentClosed = false
 		facts[m.ID] = f
-		if tier, _ := classifyArchiveTier(f, a.now()); tier == 5 {
+	}
+	// Re-derive every parent state under the lane (hot facts, hot index, then
+	// archived catalog), so an open parent never gets the (3729)=b exemption.
+	if err := a.populateParentClosed(ctx, facts); err != nil {
+		return err
+	}
+	if parent != "" {
+		delete(facts, parent)
+	}
+	for _, f := range facts {
+		for _, related := range []string{f.Runtime.Parent, f.Runtime.MiniOwnerReplyID, f.Runtime.MiniReplyID} {
+			if related != "" && !captured[related] {
+				return ErrArchiveBusy
+			}
+		}
+	}
+	for _, m := range g.Members {
+		if tier, _ := classifyArchiveTier(facts[m.ID], a.now()); tier == 5 {
 			return ErrArchiveBusy
 		}
 	}
 
 	// Rebuild protection only within the captured closure. Detached members keep
 	// their pre-detach facts; loss of runner ownership is our own mutation.
-	allowed := map[string]bool{}
-	for _, candidate := range buildArchiveGroups(facts, a.now()) {
-		for _, member := range candidate.Members {
-			allowed[member.ID] = true
-		}
-	}
+	allowed := archiveGroupMembership(facts, a.now())
 	for _, member := range g.Members {
 		if !allowed[member.ID] {
 			return ErrArchiveBusy

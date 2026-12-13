@@ -104,6 +104,10 @@ type HostedJobRow struct {
 	// (Probe) or locked launch never carries one. A restarted daemon re-arms
 	// a running row's deadline from it.
 	DeadlineAt int64
+	// Origin is who launched the job as stored: OriginUser for the
+	// composer's own `!` command, else empty (an agent's job, and every row
+	// an older daemon wrote, which reads back as OriginAgent).
+	Origin string
 	// Notify marks an async or converted job, whose end sends one
 	// completion notice; Notice is that notice's state.
 	Notify bool
@@ -145,6 +149,14 @@ type HostedStore interface {
 	Put(row HostedJobRow) error
 	Delete(ids ...string) error
 	Close() error
+}
+
+// LazyHostedStore separates metadata startup and updates from preview payloads.
+// PutMeta updates an existing row and never changes its tail columns.
+type LazyHostedStore interface {
+	LoadMeta() ([]HostedJobRow, error)
+	LoadTails(id string) ([3][]byte, error)
+	PutMeta(row HostedJobRow) error
 }
 
 // ErrHostedStoreClosed is a HostedStore's answer after Close.
@@ -196,8 +208,9 @@ const (
 	NoticeDeferred
 )
 
-// Origins of a hosted job: who launched it. The origin is in memory only: a
-// job a restarted daemon restores reads as an agent's.
+// Origins of a hosted job: who launched it. The store keeps OriginUser in
+// exec_jobs.origin, so a restarted daemon restores it; a row an older daemon
+// wrote (empty origin) reads as an agent's.
 const (
 	// OriginAgent: launched by the owning agent's exec tool (the zero value).
 	OriginAgent = "agent"
@@ -318,10 +331,8 @@ const (
 	// HostedPreviewBytes bounds the inline output a reply or notice
 	// carries and each stream's persisted tail.
 	HostedPreviewBytes = InlineBudget
-	// hostedJobBytes and hostedTotalBytes bound the in-memory output
-	// rings, per job and across jobs.
-	hostedJobBytes   = 1 << 20
-	hostedTotalBytes = 100 << 20
+	// hostedJobBytes bounds the stderr parse tail and Retained suffix.
+	hostedJobBytes = 1 << 20
 	// hostedHolderRing is each job holder's own ring: what a restarted
 	// daemon replays from a running job.
 	hostedHolderRing = 1 << 20
@@ -346,7 +357,7 @@ const (
 	// resident byte budget and safety ceiling. HostedListMax bounds one listing.
 	HostedMaxJobs          = 200
 	HostedMaxResidentBytes = 100 << 20
-	HostedMaxHistoryJobs   = 4096
+	HostedMaxHistoryJobs   = 10000
 	HostedMinOwnerRetained = 10
 	HostedListMax          = 50
 	// noticeRetryEvery paces the retry of notices that could not be

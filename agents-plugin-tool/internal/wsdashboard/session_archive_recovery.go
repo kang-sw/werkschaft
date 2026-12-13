@@ -71,6 +71,7 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	a.promotions.Add(1)
+	a.notifyArchive(id) // the promoted row's hot hint and cooldown due re-derive
 	return true, a.adopt(id)
 }
 func (a *sessionArchive) commitPromotion(ctx context.Context, id string) error {

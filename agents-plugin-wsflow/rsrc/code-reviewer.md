@@ -17,7 +17,7 @@ Read-only: report findings; never edit source files or make commits.
 1. Read the root context for repository invariants, then only the authority named by the prompt frame (ticket or accepted inline contract; never require a ticket for inline authority) and domain docs relevant to changed paths.
 2. Read `{{.McpNamespace}}/git.diff(mode: "stat", range: <supplied review range>)` and the scoped diff using that same supplied range when given; otherwise inspect the current diff. For large diffs, split reads with `paths: [...]` rather than skipping files, and record any unread or truncated files under `Omitted:`. On retry, apply Re-review Scope below.
 3. When the invocation supplies a partition, limit review to it; otherwise cover correctness, standards, contracts, security, tests, edge cases, and reuse.
-4. Call `{{.McpNamespace}}/path.generate(kind: "review", stems: ["findings"])` under your own session key, then write the complete report below to that exact path with `{{.McpNamespace}}/path.write` (only the generating key may write it). The path is one-shot and consumed even by a failed write: finish the report before writing, and generate a fresh path on failure or revision.
+4. Call `{{.McpNamespace}}/path.generate(kind: "review", stems: ["findings"])` under your own session key—it returns a bare path string (not JSON; newline-separated for multiple stems)—then pass that returned string directly as `path` to `{{.McpNamespace}}/path.write` to write the complete report below (only the generating key may write it). The path is one-shot and consumed even by a failed write: finish the report before writing, and generate a fresh path on failure or revision.
 
 ## Heuristics
 

@@ -659,7 +659,10 @@ test('open notices: one sweep, none on a stable read, only affected ones after',
 });
 
 // --- peek tabs harness --------------------------------------------------------
-function peekHarness() {
+// The owner list holds only the user's own jobs; the agent-row cases (stop
+// notices, sync agent rows leaving the order) drive the same peek code over a
+// subtree model.
+function peekHarness(scope = 'owner') {
   const dom = makeDom(), clock = { now: 5_000_000 };
   const ctx = {
     window: { addEventListener() {} }, doc: dom.doc, wsT,
@@ -673,7 +676,7 @@ function peekHarness() {
   vm.createContext(ctx);
   vm.runInContext(modelSrc, ctx);
   ctx.XHM = ctx.window.WsExecHudModel;
-  ctx.xoModel = ctx.XHM.createModel({ scope: 'owner', now: () => clock.now });
+  ctx.xoModel = ctx.XHM.createModel({ scope, now: () => clock.now });
   const stubs = [
     'function xhHideTip() {}', 'function xhRender() {}', 'function xhPollStart() {}', 'function xhPollNow() {}',
     'function xhPeekClick() {}', 'function xhClosePeek() { xhPk.open = false; }',
@@ -698,7 +701,7 @@ function peekHarness() {
 
 test('peek: a session swap frees notice retries; a late answer, resolved or rejected, unlocks nothing', () => {
   for (const settle of ['resolve', 'reject']) {
-    const p = peekHarness(), now = p.clock.now, posts = [];
+    const p = peekHarness('subtree'), now = p.clock.now, posts = [];
     vm.runInContext(['xhRetryNotice', 'xhNoticeState', 'xhStopApply', 'xhPeekDestroy'].map((n) => fn(peekSrc, n)).join('') +
       '\nfunction xhPollStop() {} function xhFetch() { __fetches.n++; } function xhToastRefresh() {} function xhOnRead() {}' +
       '\nfunction xhStopRequest(id, done) { __posts.push({ id, done }); }', Object.assign(p.ctx, { __posts: posts, __fetches: { n: 0 } }));
@@ -716,7 +719,7 @@ test('peek: a session swap frees notice retries; a late answer, resolved or reje
     p.ctx.xhPeekDestroy();
     assert.equal(p.ctx.xhPk.confirm, '');
     assert.equal(p.ctx.xhOut, null, 'no old offsets');
-    p.ctx.xoModel = p.ctx.XHM.createModel({ scope: 'owner', now: () => p.clock.now });
+    p.ctx.xoModel = p.ctx.XHM.createModel({ scope: 'subtree', now: () => p.clock.now });
     const fresh = Object.assign({}, failed, { command: 'fresh', started_at: now - 5, ended_at: now - 1 });
     p.list([fresh], { reset: true });
     assert.equal(p.ctx.xhNoticeState(p.ctx.xoModel.get('a')), 'failed', 'the same ID is retryable in the new session');
@@ -733,16 +736,16 @@ test('peek: a session swap frees notice retries; a late answer, resolved or reje
 });
 
 test('peek: the open tab that left the order keeps its place, identity and keyboard', () => {
-  const p = peekHarness(), now = p.clock.now;
-  const U = (id, s, extra) => Object.assign({ id, state: 'running', origin: 'user', command: 'run ' + id, started_at: now - s }, extra || {});
-  p.list([U('d', 4000), U('c', 3000, { origin: 'agent' }), U('b', 2000), U('a', 1000)], { reset: true });
+  const p = peekHarness('subtree'), now = p.clock.now;
+  const U = (id, s, extra) => Object.assign({ id, state: 'running', origin: 'agent', async: true, command: 'run ' + id, started_at: now - s }, extra || {});
+  p.list([U('d', 4000), U('c', 3000, { async: false }), U('b', 2000), U('a', 1000)], { reset: true });
   p.ctx.xhOpenPeek('c', 'c');
   assert.deepEqual(p.tabs(), ['d', 'c', 'b', 'a']);
   const tc = p.ctx.xhTabEls.c, tb = p.ctx.xhTabEls.b;
   tc.focus();
 
   // The sync agent job ends and leaves the peek order; it stays the open tab.
-  let u = p.list([U('c', 3000, { origin: 'agent', state: 'exited', exit_code: 0, ended_at: now })]);
+  let u = p.list([U('c', 3000, { async: false, state: 'exited', exit_code: 0, ended_at: now })]);
   assert.deepEqual([...u.changed], ['c']);
   assert.equal(p.ctx.xoModel.keys('peek').includes('c'), false);
   p.ctx.xhPeekJobsChanged(u);

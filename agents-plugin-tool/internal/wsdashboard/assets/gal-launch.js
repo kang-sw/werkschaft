@@ -5,7 +5,7 @@
   var localManager = null, localUsers = 0, slotSequence = 0;
   var GA = ["inert", "hidden", "data-away", "data-session-hold"];
   function attachSc(host, wrap, t, o, onEnd, runAction) {
-    var on = false, dead = false, mo, io, ro, gal, watching = false, see = true, awake = false, clips = null, hostWidth = null, barWidth = null, chipDirty = true, pendingActivate = false, lastSnapshot = "", lastState = null;
+    var on = false, dead = false, mo, gate, io, ro, gal, lease = null, watching = false, see = true, clips = null, hostWidth = null, barWidth = null, chipDirty = true, pendingActivate = false, lastSnapshot = "", lastState = null;
     var manager, remote, C = "gl-scenery-", slotId = host.id || (o.idPrefix === "conv-launch" ? "conv-plus" : o.idPrefix || "board-gallery");
     // Callers may attach more than one anonymous launcher in a standalone document.
     if (!host.id && !o.idPrefix && localUsers) slotId += "-" + (++slotSequence);
@@ -53,7 +53,7 @@
         var portal = remote && s.portalOwner === slotId && on;
         if (portal) host.setAttribute("data-scenery-portal","1"); else host.removeAttribute("data-scenery-portal");
         ["seed","archetype"].forEach(function (k) { if (s[k] != null) host.setAttribute("data-scenery-"+k, s[k]); });
-        if (on && (s.contextLost || s.yielded || !s.ready || !awake)) host.setAttribute("data-scenery-paused","");
+        if (on && (s.contextLost || s.yielded || !s.ready || !awake())) host.setAttribute("data-scenery-paused","");
         else host.removeAttribute("data-scenery-paused");
         if (s.state === "fallback") set(false, false);
       }
@@ -99,7 +99,7 @@
       if (weatherBridge) weatherBridge.sync(on && state.visible, weatherHandle);
     }
     function measure() {
-      if (dead || !awake) return;
+      if (dead || !awake()) return;
       var g = geometry(), dock = wrap.querySelector && wrap.querySelector(".gl-dock"), drop = wrap.querySelector && wrap.querySelector(".gl-drop");
       var web = wrap.querySelector && wrap.querySelector(".gl-form:not(.gl-files-form) .gl-in"), files = wrap.querySelector && wrap.querySelector(".gl-files-form .gl-in");
       var state = {slotId:slotId, rid:remote ? root().getAttribute("data-rid") || "" : "", on:on, visible: g.clip.width > 0 && g.clip.height > 0,
@@ -117,23 +117,42 @@
       var activate = pendingActivate; pendingActivate = false;
       scheduler.writePhase(function () {apply(state, activate, above);}, {owner:owner, key:"presentation"});
     }
-    // Scroll is an intent-only adapter. Lifecycle observers maintain awake so
-    // inactive scrolling performs no DOM queries and acquires no frame.
+    // The activity lease is the one gate: active only while scenery is on and
+    // visible() (document, host, board and on-screen). Its producers (scroll,
+    // resize, transition, click and pointermove listeners, the geometry
+    // MutationObserver and the ResizeObserver) attach only while it is active,
+    // so hidden, off-screen or disabled scenery runs no recurring callbacks.
+    function awake() { return !!(lease && lease.isActive()); }
+    // Scroll is an intent-only adapter: it queues one coalesced read per frame.
     function schedule() {
-      if (dead || !awake || !scheduler) return;
+      if (dead || !awake() || !scheduler) return;
       scheduler.readPhase(measure, {owner:owner, key:"geometry"});
     }
-    function sync(activate) {
-      if (dead || !scheduler) return;
-      awake = on && visible() && host.isConnected !== false;
-      pendingActivate = pendingActivate || activate === true;
-      if (awake) { schedule(); return; }
+    function sleep() {
       scheduler.cancelOwner(owner);
       scheduler.writePhase(function () {
         apply(Object.assign({}, lastState, {slotId:slotId, rid:lastState ? lastState.rid : "", on:on, visible:false}), false, false);
       }, {owner:owner, key:"presentation"});
     }
-    function invalidate() { clips = null; chipDirty = true; bindMutationTargets(); sync(); }
+    function sync(activate) {
+      if (dead || !scheduler) return;
+      pendingActivate = pendingActivate || activate === true;
+      if (lease) lease.sync("scenery-sync");
+      if (awake()) { schedule(); return; }
+      sleep();
+    }
+    // Wake: clip ancestors, reparenting and the chip placement may have changed
+    // while suspended, so rebind and remeasure once through the read phase.
+    function wake() {
+      if (dead) return;
+      clips = null; chipDirty = true; bindGate(); bindMutationTargets(); schedule();
+    }
+    function suspend() {
+      if (mo) mo.disconnect();
+      if (lease) lease.setCount("observers", 0);
+      if (!dead && scheduler) sleep();
+    }
+    function invalidate() { clips = null; chipDirty = true; bindGate(); bindMutationTargets(); sync(); }
     function activate() { sync(true); }
     function transition(e) {
       if (e.propertyName === "transform" && (e.target === host || e.target.contains && e.target.contains(host))) schedule();
@@ -142,7 +161,7 @@
     // still queued in either stage cannot republish coordinates after it.
     var pointerSeq = 0;
     function pointer(e) {
-      if (!awake || !scheduler || !host.getBoundingClientRect) return;
+      if (!awake() || !scheduler || !host.getBoundingClientRect) return;
       var cx = e.clientX, cy = e.clientY, seq = pointerSeq;
       scheduler.readPhase(function () {
         if (seq !== pointerSeq) return;
@@ -154,51 +173,76 @@
       }, {owner:owner, key:"pointer"});
     }
     function leave() { pointerSeq++; if (remote) remote.send("pointer",{nx:null,ny:null}); else if (manager) manager.setPointer(null,null); }
-    function observe(el, attrs) { if (mo && el) mo.observe(el,{attributes:true, attributeFilter:attrs, childList:true}); }
+    function observe(m, el, attrs, childList) { if (m && el) m.observe(el,{attributes:true, attributeFilter:attrs, childList:childList !== false}); }
+    // Wake signal: the attributes visible() reads on the host, its board and
+    // the root. They change on discrete pane, session and page switches, never
+    // per frame, and re-evaluate the lease even while it is suspended.
+    function bindGate() {
+      if (!gate) return;
+      gate.disconnect();
+      gal = host.closest && host.closest("#bgal");
+      observe(gate,host,["data-active","hidden","inert","style","class"]);
+      observe(gate,gal,GA.concat(["style","class","data-layout"]));
+      observe(gate,root(),["data-animation-paused"],false);
+    }
+    // Geometry producer: bound only while the lease is active.
     function bindMutationTargets() {
       if (!mo) return;
       mo.disconnect();
+      if (!awake()) return;
       for (var ancestor = host.parentElement; ancestor; ancestor = ancestor.parentElement) {
-        observe(ancestor,["style","class","hidden","inert","data-layout"]);
+        if (ancestor !== gal) observe(mo,ancestor,["style","class","hidden","inert","data-layout"]);
       }
-      observe(host,["data-active","hidden","inert","style","class"]);
-      observe(root(),["style","class","hidden","inert","data-layout","data-animation-paused","data-bdrag","data-theme","data-rid"]);
-      observe(gal = host.closest && host.closest("#bgal"),GA.concat(["style","class","data-layout"]));
+      observe(mo,root(),["style","class","hidden","inert","data-layout","data-bdrag","data-theme","data-rid"]);
       // Rebind after mount/reparent changes so the new clipping ancestors also
       // invalidate the cache; steady scroll never traverses this chain.
       mo.observe(wrap,{subtree:true,childList:true,attributes:true,characterData:true,
         attributeFilter:["hidden","disabled","data-busy","aria-expanded","aria-checked","data-target","data-launch","data-session-only","title"]});
+      lease.setCount("observers", 1);
     }
     function watch(value) {
       if (watching === value) return; watching = value;
       var method = value ? "addEventListener" : "removeEventListener";
       function event(el,name,fn,capture) { if (el && el[method]) el[method](name,fn,capture); }
+      // Wake signals stay attached while scenery is on, also while the lease is
+      // suspended: visibility and teardown events, pointer intent and the final
+      // pointer/drag edges fire only on discrete events, never per frame or per
+      // scroll. With the gate observer and the IntersectionObserver below they
+      // re-evaluate the lease when the launcher can become visible again.
       event(doc,"ws-page-visibility",sync); event(doc,"visibilitychange",sync); event(W,"pagehide",onEnd);
-      event(W,"resize",invalidate); event(doc,"scroll",schedule,true);
-      // A page transform changes its viewport position without resizing it.
-      // Publish final geometry once the destination transition settles.
-      event(doc,"transitionend",transition,true); event(doc,"transitioncancel",transition,true);
-      event(host,"pointerdown",activate); event(host,"focusin",activate); event(host,"click",schedule);
-      event(host,"pointermove",pointer); event(host,"pointerleave",leave); event(W,"blur",leave);
+      event(host,"pointerdown",activate); event(host,"focusin",activate);
+      event(host,"pointerleave",leave); event(W,"blur",leave);
       event(host,"dragover",dragOver); event(host,"dragleave",dragLeave); event(host,"drop",dragLeave);
       if (!value) {
-        if (mo) mo.disconnect(); if (io) io.disconnect(); if (ro) ro.disconnect();
-        mo = io = ro = gal = null; return;
+        if (lease) lease.dispose("scenery-off");
+        if (mo) mo.disconnect(); if (gate) gate.disconnect(); if (io) io.disconnect(); if (ro) ro.disconnect();
+        lease = mo = gate = io = ro = gal = null; return;
       }
+      lease = W.wsActivityLease.register({owner:"gal-launch", surface:"scenery:"+slotId, deferSync:true,
+        releaseCondition:"scenery off | document hidden | launcher inactive, hidden or inert | board away or held | off-screen | dropped",
+        isActive:function () { return !dead && on && visible() && host.isConnected !== false; },
+        onActive:wake, onSuspend:suspend});
+      lease.addListener(W,"resize",invalidate); lease.addListener(doc,"scroll",schedule,true);
+      // A page transform changes its viewport position without resizing it.
+      // Publish final geometry once the destination transition settles.
+      lease.addListener(doc,"transitionend",transition,true); lease.addListener(doc,"transitioncancel",transition,true);
+      lease.addListener(host,"click",schedule); lease.addListener(host,"pointermove",pointer);
       if (W.MutationObserver) {
-        mo = new W.MutationObserver(invalidate);
-        bindMutationTargets();
+        gate = new W.MutationObserver(invalidate); mo = new W.MutationObserver(invalidate);
+        bindGate();
       }
       if (W.ResizeObserver) {
         ro = new W.ResizeObserver(function (entries) {
-          (entries || []).forEach(function (entry) {
-            var box = entry.borderBoxSize, size = box && (box[0] || box);
-            if (entry.target === host) hostWidth = size ? size.inlineSize : null;
-            if (entry.target === bar) barWidth = size ? size.inlineSize : null;
+          var changed = !entries || !entries.length;
+          entries && entries.forEach(function (entry) {
+            var box = entry.borderBoxSize, size = box && (box[0] || box), width = size ? size.inlineSize : null;
+            if (entry.target === host && width !== hostWidth) { hostWidth = width; changed = true; }
+            if (entry.target === bar && width !== barWidth) { barWidth = width; changed = true; }
           });
-          invalidate();
+          // Reattaching on wake reports each target once; unchanged sizes add no second measure.
+          if (changed) invalidate();
         });
-        ro.observe(host); ro.observe(bar);
+        lease.observe(ro,host); lease.observe(ro,bar);
       }
       if (W.IntersectionObserver) { see = false; io = new W.IntersectionObserver(function (es) {
         var e = es.find(x => x.target === host); if (e) see = !!e.isIntersecting; sync();
@@ -220,7 +264,7 @@
     return {init:function () {if (preference(null)) set(true,false);}, sync:sync,
       drop:function () {
         if (dead) return; dead = true; watch(false);
-        if (scheduler) scheduler.cancelOwner(owner); clips = null; awake = false;
+        if (scheduler) scheduler.cancelOwner(owner); clips = null;
         if (remote) remote.drop();
         if (manager) manager.unregister("",slotId);
         localUsers--; if (!localUsers && localManager) {localManager.dispose(); localManager = null;}

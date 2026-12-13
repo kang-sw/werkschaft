@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kang-sw/devenv/internal/wsclaudeimport"
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -281,9 +281,10 @@ func (g *fsCacheGuard) classifyState(rel []string) fsGuardVerdict {
 	if len(rel) == 0 {
 		return fsGuardDeny
 	}
-	switch rel[0] {
-	case wsclaudeimport.StagingDirName:
+	if wsstate.IsImportStagingDir(rel[0]) {
 		return fsGuardDenyImport
+	}
+	switch rel[0] {
 	case "screenshots":
 		if len(rel) == 2 && fsScreenshotName.MatchString(rel[1]) {
 			return fsGuardFile
@@ -298,7 +299,7 @@ func (g *fsCacheGuard) classifyState(rel []string) fsGuardVerdict {
 	}
 	id := rel[1]
 	switch {
-	case len(rel) == 3 && wsclaudeimport.IsImportFileName(rel[2]):
+	case len(rel) == 3 && wsstate.IsSessionImportFile(rel[2]):
 		// Import files keep bound-caller-only ownership: no lineage, no
 		// keyless access.
 		if g.bound && id == g.own {
@@ -359,6 +360,24 @@ func (g *fsCacheGuard) checkPath(path string) error {
 		return fsGuardRefusal(g.classify(real))
 	}
 	return nil
+}
+
+// execVerdict maps g.classify(path) on the exact spelling without resolving
+// symlinks again; execjob supplies every lexical and resolved operand spelling.
+func (g *fsCacheGuard) execVerdict(path string) execjob.CacheVerdict {
+	if g == nil {
+		return execjob.CacheProtected
+	}
+	switch g.classify(path) {
+	case fsGuardOutside:
+		return execjob.CacheOutside
+	case fsGuardAllow, fsGuardFile:
+		return execjob.CacheArtifact
+	case fsGuardDeny, fsGuardDenyImport:
+		return execjob.CacheProtected
+	default:
+		return execjob.CacheProtected
+	}
 }
 
 // checkOpened judges an opened handle by the path the platform reports for

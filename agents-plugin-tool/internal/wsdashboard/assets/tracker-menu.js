@@ -19,6 +19,7 @@
   function openMenu(o, anchor, pt) {
     if (MN && !menuApplyClose(false)) return; // a menu opened over another closes it first, applying its pick
     MN = o; MN.step = MN.step || 'main';
+    trackerActivity();
     MN.backEl = anchor || null; MN.back = anchor ? returnSel(anchor) : null;
     var rk = anchor && anchor.closest('[data-rk]');
     MN.rk = rk ? rk.getAttribute('data-rk') : null;
@@ -62,6 +63,7 @@
     if (rw && rw.bad) rw = null;
     if (m.rg && m.rg.drag) clearInterval(m.rg.drag.tm); // a drag cut short: its edge timer stops too
     MN = null;
+    trackerActivity();
     $('tkmenu').hidden = true; $('tkmenu').innerHTML = '';
     $('tkcap').hidden = true;
     document.body.classList.remove('tk-menuon');

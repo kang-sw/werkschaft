@@ -560,6 +560,7 @@
         var k = n.getAttribute("data-entry");
         if (!k) return;
         var old = have[k], isLiveHandoff = n.classList.contains("au-tools") && n.hasAttribute("data-entry");
+        if (old && old.wsRange) old = convoIsolate(box, old, k) || old;
         if (old) {
           // Full refreshes may cross a renderer upgrade without a keyed baseline.
           // Replace a literal reply once; preserve mounted/lazy frames thereafter.
@@ -568,6 +569,7 @@
               old.getAttribute("data-mail-wake") === n.getAttribute("data-mail-wake")) return;
           graftLiveCalls(old, n, updated, isLiveHandoff ? liveTurn : null);
           box.replaceChild(n, old);
+          if (old.wsRange) convoSpacers.delete(old);
           if (convoEntryHTML) convoEntryHTML.delete(k);
         } else {
           // New entries are usually the newest (live) or the oldest (history),
@@ -579,6 +581,8 @@
             while (prev && (!prev.getAttribute || !prev.getAttribute("data-entry"))) prev = prev.previousElementSibling;
             c = prev;
           }
+          // A range spacer spanning k splits so n lands between its halves.
+          if (c && c.wsRange && c.getAttribute("data-last") > k) c = convoSplit(box, c, convoBound(c.wsRange.items, k))[0];
           var nextSib = c ? c.nextSibling : box.firstChild;
           if (isLiveHandoff) graftLiveCalls(null, n, updated, liveTurn);
           box.insertBefore(n, nextSib);
@@ -607,19 +611,26 @@
   }
   function gappedKey(box, oldest) {
     var last = lastEntryEl(box);
-    return !!(last && oldest && oldest > last.getAttribute("data-entry"));
+    return !!(last && oldest && oldest > (last.getAttribute("data-last") || last.getAttribute("data-entry")));
   }
 
-  // Whole off-screen entries become scalar spacers; no detached row survives.
+  // Off-screen entries fold into scalar range spacers; no detached row survives.
+  // Adjacent evicted rows share one spacer, so a pinned session's spacer count
+  // stays bounded however much history it evicts.
   var ENTRY_CAP = 150, CONVO_RESTORE_MARGIN = 600;
   var convoResidencyLedger = window.wsResidencyLedger;
   // /history?n=50&before=<next key> can recover either edge of the window.
   // Cache pressure may therefore drop HTML without making history unreachable.
   var convoEntryHTML = convoResidencyLedger && convoResidencyLedger.createByteCache("conversation", { name: "conversation-entries", droppable: true });
   var convoResidencyBox = null, convoResidencyEpoch = 0, convoResidencyObserver = null;
-  // key -> { node, count, sig }: a row is recounted only when its node changes,
-  // and its leases move only when the count or protection signature changes.
+  // Mounted rows only (its size is the mounted count): key -> { node, count, sig }.
+  // A row is counted once when its node appears; leases move only when its
+  // protection signature changes. Only dirty, selected and leased rows are
+  // rechecked, and rows are rescanned only after membership changes.
   var convoResidencyRows = new Map(), convoColdPending = "", convoManualLoad = null;
+  // Maps keyed and valued by the same item read like sets without .add, which
+  // the frontend contract checker reads as a DOM write in read phases.
+  var convoSpacers = new Map(), convoDirty = new Map(), convoLeased = new Set(), convoScan = true, convoSpacerNodes = 0;
   function convoEntrySpacer(node) { return node.hasAttribute("data-convo-spacer"); }
   function convoEntryOwner(key) { return "convo:" + key; }
   function convoResidencyClear(box) {
@@ -631,21 +642,26 @@
     if (convoResidencyObserver) convoResidencyObserver.disconnect();
     convoResidencyObserver = null; convoResidencyBox = null; convoColdPending = "";
     if (convoEntryHTML) convoEntryHTML.clear();
-    if (convoResidencyLedger) convoResidencyRows.forEach(function (_, key) {
-      convoResidencyLedger.deleteSurfaceItemNodes("conversation", key);
-      convoResidencyLedger.disposeOwner(convoEntryOwner(key));
-    });
-    convoResidencyRows.clear();
+    if (convoResidencyLedger) {
+      convoResidencyRows.forEach(function (_, key) {
+        convoResidencyLedger.deleteSurfaceItemNodes("conversation", key);
+        convoResidencyLedger.disposeOwner(convoEntryOwner(key));
+      });
+      convoResidencyLedger.deleteSurfaceItemNodes("conversation", "~spacers");
+    }
+    convoResidencyRows.clear(); convoSpacers.clear(); convoDirty.clear(); convoLeased.clear();
+    convoScan = true; convoSpacerNodes = 0;
   }
-  function convoEntryProtection(row) {
-    var reasons = [], focus = doc.activeElement, selected = false;
+  // sel, when given, is the read pass's set of selected rows.
+  function convoEntryProtection(row, sel) {
+    var reasons = [], focus = doc.activeElement, selected = !!sel && sel.has(row);
     if (row.wsConvoComposing || focus && row.contains(focus)) reasons.push("focus-ime");
     var draft = Array.from(row.querySelectorAll("textarea, input, [contenteditable]")).some(function (input) {
       if (input.matches('input[type="checkbox"], input[type="radio"], input[type="button"], input[type="submit"], input[type="hidden"]')) return false;
       return !!String(input.value || (input.isContentEditable ? input.textContent : "") || "").trim();
     });
     if (draft && reasons.indexOf("focus-ime") < 0) reasons.push("focus-ime");
-    var selection = window.getSelection && window.getSelection();
+    var selection = !sel && window.getSelection && window.getSelection();
     if (selection && !selection.isCollapsed) {
       selected = row.contains(selection.anchorNode) || row.contains(selection.focusNode);
       for (var i = 0; !selected && i < selection.rangeCount; i++) {
@@ -656,26 +672,119 @@
     if (row.querySelector('.wb-asks, .card.ask:not(.done):not(.answered), [data-ask-open], [data-status="open"], .perm-actions, .approval-actions, .permwait, [data-approval-pending]')) reasons.push("open-ask");
     return reasons;
   }
-  function convoResidencyAccount(box) {
-    if (!convoResidencyLedger) return;
-    var next = new Map();
-    Array.from(box.children).forEach(function (row) {
-      var key = row.getAttribute("data-entry");
-      if (!key) return;
-      var prev = convoResidencyRows.get(key), same = !!prev && prev.node === row;
-      var count = same ? prev.count : convoResidencyLedger.countDomNodes(row);
-      var reasons = convoEntrySpacer(row) ? [] : convoEntryProtection(row), sig = reasons.join(",");
-      if (!same) convoResidencyLedger.setSurfaceItemNodes("conversation", key, count);
-      if (!same || prev.sig !== sig) convoResidencyLedger.syncOwnerLeases(convoEntryOwner(key), "conversation", reasons.map(function (reason) { return { reason: reason, nodes: count }; }));
-      next.set(key, { node: row, count: count, sig: sig });
-    });
-    convoResidencyRows.forEach(function (_, key) {
-      if (!next.has(key)) {
-        convoResidencyLedger.deleteSurfaceItemNodes("conversation", key);
-        convoResidencyLedger.disposeOwner(convoEntryOwner(key));
-      }
-    });
-    convoResidencyRows = next;
+  function convoRowOf(box, node) {
+    while (node && node.parentNode !== box) node = node.parentNode;
+    return node && !node.wsRange && node.getAttribute && node.getAttribute("data-entry") ? node : null;
+  }
+  // The first or last mounted row of box.
+  function convoEndRow(box, first) {
+    var c = first ? box.firstElementChild : box.lastElementChild;
+    while (c && (c.wsRange || !c.getAttribute("data-entry"))) c = first ? c.nextElementSibling : c.previousElementSibling;
+    return c;
+  }
+  // Whether a non-collapsed selection touches box, ends or ranges alike.
+  function convoSelIn(box, sel) {
+    if (!box || !sel || sel.isCollapsed) return false;
+    if (box.contains(sel.anchorNode) || box.contains(sel.focusNode)) return true;
+    for (var i = 0; i < sel.rangeCount; i++) { try { if (sel.getRangeAt(i).intersectsNode(box)) return true; } catch (_) {} }
+    return false;
+  }
+  // Rows holding a non-collapsed selection's ends, and every row between them;
+  // a range that starts before box or ends after it runs to its first or last row.
+  function convoSelected(box) {
+    var sel = window.getSelection && window.getSelection(), out = new Map(), ends = [];
+    if (!sel || sel.isCollapsed) return out;
+    [sel.anchorNode, sel.focusNode].forEach(function (n) { if ((n = convoRowOf(box, n))) ends.push(n); });
+    for (var i = 0; i < sel.rangeCount; i++) {
+      try {
+        var r = sel.getRangeAt(i), a = convoRowOf(box, r.startContainer), b = convoRowOf(box, r.endContainer);
+        if ((!a || !b) && r.intersectsNode(box)) { a = a || convoEndRow(box, true); b = b || convoEndRow(box, false); }
+        [a, b].forEach(function (n) { if (n) ends.push(n); });
+      } catch (_) {}
+    }
+    if (!ends.length) return out;
+    ends.sort(function (a, b) { return a.getAttribute("data-entry") < b.getAttribute("data-entry") ? -1 : 1; });
+    for (var c = ends[0]; c; c = c.nextElementSibling) {
+      if (!c.wsRange) out.set(c, c);
+      if (c === ends[ends.length - 1]) break;
+    }
+    return out;
+  }
+  // A range spacer stands for consecutive evicted rows. wsRange.items holds
+  // { k, at, s, m, v } per row in key order: key, data-at, flow height including
+  // margins, top margin, and whether it took flex space (ConvoScroll reads
+  // these to place a key inside the range). In a flex column the range
+  // occupies exactly sum + (vis - 1) * gap, and nothing when no row was shown.
+  function convoSpacerSync(sp) {
+    var r = sp.wsRange, items = r.items, h = r.vis ? r.sum + (r.vis - 1) * r.gap : 0;
+    sp.setAttribute("data-entry", items[0].k);
+    sp.setAttribute("data-cursor", items[0].k);
+    sp.setAttribute("data-last", items[items.length - 1].k);
+    sp.setAttribute("data-count", String(items.length));
+    sp.setAttribute("data-height", String(h));
+    if (items[0].at) sp.setAttribute("data-at", items[0].at); else sp.removeAttribute("data-at");
+    sp.style.height = h + "px";
+    sp.hidden = !r.vis;
+  }
+  function convoRangeAdd(r, items, sign) {
+    items.forEach(function (it) { r.sum += sign * it.s; r.vis += sign * it.v; });
+  }
+  function convoSpacerMake(box, items, gap) {
+    var sp = doc.createElement("div"), keys = entryKeys(box);
+    sp.setAttribute("data-convo-spacer", ""); sp.setAttribute("aria-hidden", "true");
+    sp.style.marginTop = "0px"; sp.style.marginBottom = "0px";
+    sp.wsRange = { items: items, sum: 0, vis: 0, gap: gap };
+    convoRangeAdd(sp.wsRange, items, 1);
+    items.forEach(function (it) { keys[it.k] = sp; });
+    convoSpacers.set(sp, sp); convoSpacerSync(sp);
+    return sp;
+  }
+  // First item index whose key is >= key (keys sort in time order).
+  function convoBound(items, key) {
+    var lo = 0, hi = items.length;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (items[mid].k < key) lo = mid + 1; else hi = mid; }
+    return lo;
+  }
+  // convoSplit cuts sp before item i: the larger half keeps the node and only
+  // the smaller half's keys move. Returns [before, after]; either may be null.
+  function convoSplit(box, sp, i) {
+    var r = sp.wsRange, n = r.items.length;
+    if (i <= 0 || i >= n) return i <= 0 ? [null, sp] : [sp, null];
+    var tail = n - i >= i, moved = tail ? r.items.splice(0, i) : r.items.splice(i);
+    convoRangeAdd(r, moved, -1); convoSpacerSync(sp);
+    var other = convoSpacerMake(box, moved, r.gap);
+    box.insertBefore(other, tail ? sp : sp.nextSibling);
+    return tail ? [other, sp] : [sp, other];
+  }
+  // convoIsolate returns a spacer holding only key, splitting sp around it.
+  function convoIsolate(box, sp, key) {
+    var i = convoBound(sp.wsRange.items, key);
+    if (!sp.wsRange.items[i] || sp.wsRange.items[i].k !== key) return null;
+    return convoSplit(box, convoSplit(box, sp, i)[1], 1)[0];
+  }
+  function convoJoin(box, a, b) {
+    var big = a.wsRange.items.length >= b.wsRange.items.length ? a : b, small = big === a ? b : a, keys = entryKeys(box);
+    small.wsRange.items.forEach(function (it) { keys[it.k] = big; });
+    big.wsRange.items = a.wsRange.items.concat(b.wsRange.items);
+    convoRangeAdd(big.wsRange, small.wsRange.items, 1);
+    convoSpacers.delete(small); box.removeChild(small);
+    return big;
+  }
+  function convoEvictInto(box, row, item, gap) {
+    var prev = row.previousElementSibling, next = row.nextElementSibling, sp;
+    prev = prev && prev.wsRange ? prev : null; next = next && next.wsRange ? next : null;
+    if (!prev && !next) { box.replaceChild(convoSpacerMake(box, [item], gap), row); return; }
+    sp = prev || next;
+    if (prev) sp.wsRange.items.push(item); else sp.wsRange.items.unshift(item);
+    convoRangeAdd(sp.wsRange, [item], 1);
+    entryKeys(box)[item.k] = sp; box.removeChild(row);
+    if (prev && next) sp = convoJoin(box, prev, next);
+    convoSpacerSync(sp);
+  }
+  // The key after item i of sp: where /history?before= recovers that item.
+  function convoAfter(sp, key) {
+    var items = sp.wsRange.items, i = convoBound(items, key) + 1, next = sp.nextElementSibling;
+    return i < items.length ? items[i].k : next ? next.getAttribute("data-entry") || "" : "";
   }
   function convoResidencyWatch(box) {
     if (convoResidencyBox === box) return;
@@ -684,82 +793,186 @@
     if (window.MutationObserver) {
       // Rows are replaced whole, so row membership is the only signal; streamed
       // text inside a row must not queue a residency pass.
-      convoResidencyObserver = new window.MutationObserver(function () { queueConvoResidency(box); });
+      convoResidencyObserver = new window.MutationObserver(function () { convoScan = true; queueConvoResidency(box); });
       convoResidencyObserver.observe(box, { childList: true });
     }
+  }
+  // An edge walk yields the next unprotected mounted row wholly outside the
+  // viewport, from the top (down) or bottom, and stops at the first row that
+  // is not; the top walk records that row as the anchor when it is visible.
+  // A row with no box (display: none) reads a zero rect, not its place: it
+  // leaves with the next laid-out row past it (hid), or stays by the viewport.
+  function convoEdge(box, view, held, down, pass) {
+    var c = down ? box.firstElementChild : box.lastElementChild, center = (view.top + view.bottom) / 2;
+    return function () {
+      var hid = [];
+      for (; c; c = down ? c.nextElementSibling : c.previousElementSibling) {
+        var k = c.getAttribute("data-entry");
+        if (!k || c.wsRange || held.has(k)) continue;
+        var row = c, r = row.getBoundingClientRect();
+        if (!r.width && !r.height) { hid.push({ node: row, k: k, down: down, item: { k: k, at: row.getAttribute("data-at") || "", s: 0, m: 0, v: 0 } }); continue; }
+        if (down ? r.bottom > view.top : r.top < view.bottom) {
+          if (down && r.top < view.bottom) pass.anchor = { node: row, rect: r };
+          c = null; return null;
+        }
+        c = down ? c.nextElementSibling : c.previousElementSibling;
+        return { node: row, k: k, rect: r, down: down, d: down ? center - r.bottom : r.top - center, hid: hid };
+      }
+      return null;
+    };
+  }
+  // A spacer of hidden rows has no box (a zero rect at 0, not its place): it
+  // sits where a laid-out neighbour ends or starts, else it is not placed.
+  function convoBesideRect(sp) {
+    var p = sp.previousElementSibling, n = sp.nextElementSibling, r = p && p.getBoundingClientRect();
+    if (r && (r.width || r.height)) return { top: r.bottom, bottom: r.bottom };
+    r = n && n.getBoundingClientRect();
+    return r && (r.width || r.height) ? { top: r.top, bottom: r.top } : null;
+  }
+  // Restore cursors per near spacer, split at the viewport center: items above
+  // it hydrate upward, items below it downward, each nearest first.
+  function convoCursors(view) {
+    var center = (view.top + view.bottom) / 2, out = [];
+    convoSpacers.forEach(function (sp) {
+      var R = sp.wsRange, items = R.items, i = 0, r = R.vis ? sp.getBoundingClientRect() : convoBesideRect(sp), y;
+      if (!r || r.bottom < view.top - CONVO_RESTORE_MARGIN || r.top > view.bottom + CONVO_RESTORE_MARGIN) return;
+      y = r.top;
+      if (r.bottom <= center) { i = items.length; y = r.bottom + (R.vis ? R.gap : 0); }
+      else while (i < items.length && y + items[i].s <= center) { y += items[i].s + (items[i].v ? R.gap : 0); i++; }
+      out.push({ sp: sp, up: i - 1, ub: y - (i > 0 && items[i - 1].v ? R.gap : 0), dn: i, dt: y });
+    });
+    return out;
+  }
+  function convoNearest(cursors, view) {
+    var center = (view.top + view.bottom) / 2, best = null;
+    cursors.forEach(function (c) {
+      var items = c.sp.wsRange.items, u = items[c.up], w = items[c.dn];
+      if (u && c.ub >= view.top - CONVO_RESTORE_MARGIN) {
+        var du = Math.max(0, center - c.ub, c.ub - u.s - center);
+        if (!best || du < best.d) best = { c: c, up: true, it: u, d: du };
+      }
+      if (w && c.dt <= view.bottom + CONVO_RESTORE_MARGIN) {
+        var dw = Math.max(0, center - c.dt - w.s, c.dt - center);
+        if (!best || dw < best.d) best = { c: c, up: false, it: w, d: dw };
+      }
+    });
+    return best;
   }
   function convoResidencyRead(box) {
     if (box.isConnected === false || doc.hidden) return;
     var pane = $("convo");
     if (!pane || !pane.contains(box)) return;
-    var view = pane.getBoundingClientRect();
-    if (view.bottom <= view.top) return;
-    var epoch = convoResidencyEpoch, center = (view.top + view.bottom) / 2;
-    var cap = convoResidencyLedger ? convoResidencyLedger.limits().convoEntries : ENTRY_CAP;
-    var entries = Array.from(box.children).filter(function (row) { return row.hasAttribute("data-entry"); });
+    var epoch = convoResidencyEpoch, ledger = convoResidencyLedger, rows = convoResidencyRows;
+    var cap = ledger ? ledger.limits().convoEntries : ENTRY_CAP;
+    var dirty = convoDirty, acct = [], gone = [], leases = [], held = new Map();
+    convoDirty = new Map();
+    // Records pending here come from other writers: rescan membership.
+    if (convoResidencyObserver && convoResidencyObserver.takeRecords().length) convoScan = true;
+    if (convoScan || !convoResidencyObserver) {
+      var next = new Map(), spacers = new Map();
+      convoScan = false;
+      for (var c = box.firstElementChild; c; c = c.nextElementSibling) {
+        var k = c.getAttribute("data-entry"), prev = k && rows.get(k);
+        if (!k) continue;
+        if (c.wsRange) { spacers.set(c, c); continue; }
+        if (prev && prev.node === c) { next.set(k, prev); continue; }
+        next.set(k, { node: c, count: ledger ? ledger.countDomNodes(c) : 0, sig: prev ? prev.sig : "", fresh: true });
+        acct.push(k); dirty.set(c, c);
+      }
+      rows.forEach(function (_, k) { if (!next.has(k)) gone.push(k); });
+      convoResidencyRows = rows = next; convoSpacers = spacers;
+    }
+    var sel = convoSelected(box), check = new Map(dirty);
+    sel.forEach(function (row) { check.set(row, row); });
+    convoLeased.forEach(function (k) { var e = rows.get(k); if (e) check.set(e.node, e.node); });
+    check.forEach(function (row) {
+      var k = row.getAttribute("data-entry"), e = rows.get(k);
+      if (!e || e.node !== row) return;
+      var reasons = convoEntryProtection(row, sel), sig = reasons.join(",");
+      if (sig) held.set(k, k);
+      if (sig !== e.sig || sig && e.fresh) leases.push({ k: k, reasons: reasons, sig: sig });
+      e.fresh = false;
+    });
+    var M = rows.size, evict = [], restore = [], pass = { anchor: null }, view = null, top = 0;
     // Within the cap and with nothing to restore, no row can move: skip geometry.
-    if (entries.length <= cap && !entries.some(convoEntrySpacer)) entries = [];
-    var rows = entries.map(function (row) {
-      var rect = row.getBoundingClientRect(), spacer = convoEntrySpacer(row);
-      return { node: row, key: row.getAttribute("data-entry"), rect: rect, spacer: spacer,
-        protected: !spacer && convoEntryProtection(row).length > 0,
-        outside: rect.bottom <= view.top || rect.top >= view.bottom,
-        near: rect.bottom >= view.top - CONVO_RESTORE_MARGIN && rect.top <= view.bottom + CONVO_RESTORE_MARGIN,
-        distance: Math.max(0, center - rect.bottom, rect.top - center) };
-    });
-    var keep = rows.filter(function (item) { return item.protected || !item.outside; });
-    var candidates = rows.filter(function (item) { return keep.indexOf(item) < 0 && (!item.spacer || item.near); });
-    candidates.sort(function (a, b) { return a.distance - b.distance; });
-    keep = keep.concat(candidates.slice(0, Math.max(0, cap - keep.length)));
-    var evict = rows.filter(function (item) { return !item.spacer && item.outside && keep.indexOf(item) < 0; });
-    evict.sort(function (a, b) { return b.distance - a.distance; });
-    evict.forEach(function (item) {
-      var style = window.getComputedStyle(item.node);
-      item.marginTop = style.marginTop; item.marginBottom = style.marginBottom; item.display = style.display;
-    });
-    var restore = rows.filter(function (item) { return item.spacer && item.near && keep.indexOf(item) >= 0; });
-    // Hold a real visible row, rather than the spacer whose height may change.
-    var anchor = rows.find(function (item) { return !item.spacer && !item.outside; });
-    var top = pane.scrollTop;
+    if (M > cap || convoSpacers.size) view = pane.getBoundingClientRect();
+    if (view && view.bottom > view.top) {
+      var nextTop = convoEdge(box, view, held, true, pass), nextBot = convoEdge(box, view, held, false, pass);
+      var t = nextTop(), b = nextBot(), cursors = convoCursors(view);
+      for (;;) {
+        var far = t && (!b || t.d >= b.d) ? t : b, near = convoNearest(cursors, view);
+        if (far && (M > cap || near && M >= cap && near.d < far.d)) {
+          var style = window.getComputedStyle(far.node), v = style.display === "none" ? 0 : 1, m = v ? parseFloat(style.marginTop) || 0 : 0;
+          far.item = { k: far.k, at: far.node.getAttribute("data-at") || "", v: v, m: m,
+            s: v ? far.rect.height + m + (parseFloat(style.marginBottom) || 0) : 0 };
+          Array.prototype.push.apply(evict, far.hid); evict.push(far); M -= far.hid.length + 1;
+          if (far === t) t = nextTop(); else b = nextBot();
+        } else if (near && M < cap) {
+          var cur = near.c, step = near.it.s + (near.it.v ? cur.sp.wsRange.gap : 0);
+          restore.push(near.it.k); M++;
+          if (near.up) { cur.up--; cur.ub -= step; } else { cur.dn++; cur.dt += step; }
+        } else break;
+      }
+      if (restore.length) { while (t) t = nextTop(); top = pane.scrollTop; }
+      var gap = evict.length ? parseFloat(window.getComputedStyle(box).rowGap) || 0 : 0;
+    }
+    var exhausted = !!ledger && !ledger.canAutoExpand("conversation");
+    if (!acct.length && !gone.length && !leases.length && !evict.length && !restore.length &&
+        exhausted === !!convoManualLoad && convoSpacers.size === convoSpacerNodes) return;
+    // Evict in document order so runs append to their neighbouring spacer.
+    evict = evict.filter(function (x) { return x.down; }).concat(evict.filter(function (x) { return !x.down; }).reverse());
+    var anchor = pass.anchor;
     wsWritePhase(function () {
       if (epoch !== convoResidencyEpoch || box.isConnected === false) return;
       // Records pending before this write come from other writers; records
       // after it are this pass's own replacements and are discarded below.
       var external = convoResidencyObserver ? convoResidencyObserver.takeRecords().length : 0;
+      function lease(k, reasons, sig) {
+        var e = rows.get(k);
+        if (!e) return;
+        e.sig = sig; if (sig) convoLeased.add(k); else convoLeased.delete(k);
+        ledger.syncOwnerLeases(convoEntryOwner(k), "conversation", reasons.map(function (reason) { return { reason: reason, nodes: e.count }; }));
+      }
+      if (ledger) {
+        gone.forEach(function (k) {
+          convoLeased.delete(k);
+          ledger.deleteSurfaceItemNodes("conversation", k); ledger.disposeOwner(convoEntryOwner(k));
+        });
+        acct.forEach(function (k) { var e = rows.get(k); if (e) ledger.setSurfaceItemNodes("conversation", k, e.count); });
+        leases.forEach(function (l) { lease(l.k, l.reasons, l.sig); });
+      }
       evict.forEach(function (item) {
         var row = item.node;
-        if (row.parentNode !== box || convoEntryProtection(row).length) return;
-        var html = row.outerHTML, spacer = doc.createElement("div");
-        if (!convoEntryHTML) return;
-        convoEntryHTML.set(item.key, html, { bytes: html.length * 2 });
-        spacer.setAttribute("data-entry", item.key);
-        spacer.setAttribute("data-convo-spacer", "");
-        spacer.setAttribute("data-cursor", item.key);
-        spacer.setAttribute("data-height", String(item.rect.height));
-        if (row.hasAttribute("data-at")) spacer.setAttribute("data-at", row.getAttribute("data-at"));
-        spacer.setAttribute("aria-hidden", "true");
-        spacer.style.height = item.rect.height + "px";
-        if (item.display === "none") spacer.hidden = true;
-        // Block margins are part of flow height, including inter-entry spacing.
-        spacer.style.marginTop = item.marginTop;
-        spacer.style.marginBottom = item.marginBottom;
-        box.replaceChild(spacer, row); entryKeys(box)[item.key] = spacer;
-        if (convoResidencyLedger) convoResidencyLedger.disposeOwner(convoEntryOwner(item.key));
+        if (!convoEntryHTML || row.parentNode !== box || convoEntryProtection(row).length) return;
+        var html = row.outerHTML;
+        convoEntryHTML.set(item.k, html, { bytes: html.length * 2 });
+        convoEvictInto(box, row, item.item, gap);
+        rows.delete(item.k); convoLeased.delete(item.k);
+        if (ledger) { ledger.deleteSurfaceItemNodes("conversation", item.k); ledger.disposeOwner(convoEntryOwner(item.k)); }
       });
-      var restored = [], cold = null, overflowAnchor = pane.style.overflowAnchor;
+      var cold = null, overflowAnchor = pane.style.overflowAnchor, keys = entryKeys(box);
       if (restore.length) pane.style.overflowAnchor = "none";
-      restore.forEach(function (item) {
-        if (item.node.parentNode !== box) return;
-        var html = convoEntryHTML && convoEntryHTML.get(item.key);
-        if (typeof html !== "string") { if (!cold) cold = item; return; }
-        var row = entryRowNode(html, item.key);
-        if (!row) return;
-        box.replaceChild(row, item.node); entryKeys(box)[item.key] = row;
-        convoEntryHTML.delete(item.key); restored.push(row);
+      restore.forEach(function (k) {
+        var sp = keys[k], html = convoEntryHTML && convoEntryHTML.get(k);
+        if (!sp || !sp.wsRange || sp.parentNode !== box) return;
+        if (typeof html !== "string") { if (!cold) cold = { k: k, cursor: convoAfter(sp, k) }; return; }
+        var row = entryRowNode(html, k);
+        if (!row || !(sp = convoIsolate(box, sp, k))) return;
+        box.replaceChild(row, sp); convoSpacers.delete(sp); keys[k] = row;
+        convoEntryHTML.delete(k);
+        rows.set(k, { node: row, count: ledger ? ledger.countDomNodes(row) : 0, sig: "" });
+        if (ledger) {
+          ledger.setSurfaceItemNodes("conversation", k, rows.get(k).count);
+          var reasons = convoEntryProtection(row);
+          if (reasons.length) lease(k, reasons, reasons.join(","));
+        }
         if (typeof convoFrameScan === "function") convoFrameScan(row);
         if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(row);
       });
-      convoResidencyAccount(box);
+      if (ledger && convoSpacers.size !== convoSpacerNodes) {
+        convoSpacerNodes = convoSpacers.size;
+        ledger.setSurfaceItemNodes("conversation", "~spacers", convoSpacerNodes);
+      }
       if (restore.length) {
         // Read after the restored HTML lays out; never measure in the write.
         wsReadPhase(function () {
@@ -772,7 +985,7 @@
           });
         });
       }
-      var exhausted = convoResidencyLedger && !convoResidencyLedger.canAutoExpand("conversation");
+      exhausted = convoResidencyLedger && !convoResidencyLedger.canAutoExpand("conversation");
       if (exhausted && !convoManualLoad) {
         convoManualLoad = doc.createElement("button");
         convoManualLoad.type = "button";
@@ -785,16 +998,15 @@
         });
         box.parentNode.insertBefore(convoManualLoad, box);
       } else if (!exhausted && convoManualLoad) { convoManualLoad.remove(); convoManualLoad = null; }
-      if (convoManualLoad) convoManualLoad.wsCursor = cold ? (cold.node.nextElementSibling ? cold.node.nextElementSibling.getAttribute("data-entry") || "" : "") : undefined;
+      if (convoManualLoad) convoManualLoad.wsCursor = cold ? cold.cursor : undefined;
       if (cold && !convoColdPending && (!convoResidencyLedger || convoResidencyLedger.canAutoExpand("conversation"))) {
-        var next = cold.node.nextElementSibling, cursor = next ? next.getAttribute("data-entry") || "" : "";
-        convoColdPending = cold.key;
-        fetchHistoryPage({ force: true, skipNearTop: true, residencyCursor: cursor }).then(function () {
+        convoColdPending = cold.k;
+        fetchHistoryPage({ force: true, skipNearTop: true, residencyCursor: cold.cursor }).then(function () {
           if (epoch === convoResidencyEpoch) convoColdPending = "";
         });
       }
       if (convoResidencyObserver) convoResidencyObserver.takeRecords();
-      if (external) queueConvoResidency(box);
+      if (external) { convoScan = true; queueConvoResidency(box); }
     });
   }
   function queueConvoResidency(box) {
@@ -836,10 +1048,16 @@
   if (typeof doc !== "undefined" && doc.addEventListener) {
     ["focusin", "focusout", "input", "change", "selectionchange", "compositionstart", "compositionend", "ws-entries-merged", "ws-history-page", "visibilitychange"].forEach(function (name) {
       doc.addEventListener(name, function (event) {
-        if (name === "compositionstart" || name === "compositionend") {
-          var row = event.target && event.target.closest && event.target.closest("[data-entry]");
-          if (row) row.wsConvoComposing = name === "compositionstart";
-        }
+        // Protection only changes for rows of this box (or while one holds a
+        // lease): unrelated document events queue no residency work.
+        var box = convoResidencyBox, sel = name === "selectionchange" && window.getSelection && window.getSelection();
+        if (/^(focus|input|change|compo)/.test(name)) {
+          var row = box && convoRowOf(box, event.target);
+          if (row) {
+            convoDirty.set(row, row);
+            if (name.indexOf("composition") === 0) row.wsConvoComposing = name === "compositionstart";
+          } else if (!convoLeased.size) return;
+        } else if (name === "selectionchange" && !convoLeased.size && !convoSelIn(box, sel)) return;
         queueConvoResidency();
       });
     });

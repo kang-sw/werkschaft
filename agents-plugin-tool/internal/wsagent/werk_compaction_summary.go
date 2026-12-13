@@ -90,7 +90,8 @@ func (c *conv) werkCompactionSummarizer() compactionSummaryFunc {
 		}
 		state := ""
 		if w.State != nil {
-			state = wscompact.BoundedText(wscompact.Scrub(w.State(rec.WSKey), rec.WSKey), 16<<10)
+			// Agenda/todo JSON is authored state: never byte-slice it into invalid JSON.
+			state = wscompact.Scrub(w.State(rec.WSKey), rec.WSKey)
 		}
 		responseStart, inference := werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget
 		ladderCtx, cancel := context.WithTimeout(ctx, summaryLadderBudget(responseStart, inference))

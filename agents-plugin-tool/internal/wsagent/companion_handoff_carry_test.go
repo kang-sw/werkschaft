@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -173,6 +174,27 @@ func TestCompanionHandoffCarryChainIsBoundedAndDuplicateFree(t *testing.T) {
 		if want, ok := namesA[rec.Text]; ok && want != rec.Name {
 			t.Fatalf("A row %q renamed in C: %q, want %q", rec.Text, rec.Name, want)
 		}
+	}
+}
+
+// TestCompanionHandoffResidualCarriedWhole: the Messenger digest is authored
+// continuity prose and survives the handoff checkpoint whole (no 2 KiB cut).
+func TestCompanionHandoffResidualCarriedWhole(t *testing.T) {
+	t.Parallel()
+	r := carryRunner(t, "a", "b")
+	residual := strings.Repeat("digest anchor src/app.go:7 대화 요약 ", 600) + "END-residual"
+	if len(residual) <= 16<<10 {
+		t.Fatalf("fixture too small: %d", len(residual))
+	}
+	cp, _, err := r.CompanionHandoffCarry("a", residual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(cp, residual+"\n") {
+		t.Fatalf("residual cut in handoff checkpoint (%d bytes)", len(cp))
+	}
+	if parsed := wscompact.ParseCheckpointSummary(cp); parsed == nil || parsed.Prose[6] != residual {
+		t.Fatal("handoff checkpoint residual_details does not round-trip whole")
 	}
 }
 

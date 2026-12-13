@@ -33,8 +33,16 @@ peak_files = peak_dirs = 0
 
 
 def scoped(path):
-    rel = os.path.relpath(path, root).split(os.sep)[0]
-    return rel in ("holders", "holders-go", "exec-exits")
+    parts = os.path.relpath(path, root).split(os.sep)
+    if parts[0] == "live":
+        # Current Core/PTY holders live under live/holders-go[/pty].
+        return parts[1:2] == ["holders-go"]
+    return parts[0] in ("holders", "holders-go", "exec-exits")
+
+
+def namespace_parent(path):
+    """Unscoped directories watched only to observe scoped children appearing."""
+    return os.path.relpath(path, root) == "live"
 
 
 def watch(path):
@@ -58,6 +66,8 @@ for base, dirs, files in os.walk(root):
         path = os.path.join(base, name)
         if scoped(path):
             paths[path] = True
+            watch(path)
+        elif namespace_parent(path):
             watch(path)
     for name in files:
         path = os.path.join(base, name)
@@ -99,7 +109,7 @@ def drain():
                 f = footprint()
                 peak_files = max(peak_files, f["files"])
                 peak_dirs = max(peak_dirs, f["dirs"])
-            if name and mask & ISDIR and mask & (0x100 | 0x80) and scoped(path):
+            if name and mask & ISDIR and mask & (0x100 | 0x80) and (scoped(path) or namespace_parent(path)):
                 watch(path)
             if mask & IGNORED:
                 watches.pop(wd, None)

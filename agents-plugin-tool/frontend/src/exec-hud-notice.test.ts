@@ -4,14 +4,16 @@ import { createModel } from "./exec-hud-model.ts";
 import type { Changes, Issue, Job, Scope } from "./exec-hud-model.ts";
 
 type Mode = "legacy" | "delta" | "reset";
-function row(patch: Partial<Job> = {}): Job {
+// Each scope admits one origin: the owner strip holds user jobs, the subtree agent jobs.
+const originOf = (scope: Scope) => scope === "owner" ? "user" : "agent";
+function baseRow(patch: Partial<Job> = {}): Job {
   return { id: "exec_o1", origin: "agent", command: "deploy --prod", state: "stopped",
     stopped_by_user: true, stop_notice: "failed", started_at: 1000, ended_at: 1700,
     written: 8, last_output_at: 1570, lock_state: "queued", queue_position: 5, ...patch };
 }
-const sibling: Job = { id: "exec_o9", origin: "agent", command: "late sibling",
+const baseSibling: Job = { id: "exec_o9", origin: "agent", command: "late sibling",
   state: "running", started_at: 1100 };
-function setup(scope: Scope, mode: Mode, initial = row()) {
+function baseSetup(scope: Scope, mode: Mode, initial: Job) {
   const m = createModel({ scope, now: () => 2300 });
   let revision = 0;
   function list(token: Issue, rows: Job[], removed: string[] = [], bootstrap = false) {
@@ -41,14 +43,19 @@ function stable304(m: ReturnType<typeof createModel>): void {
   assert.equal(m.get("exec_o1"), before);
   assert.equal(m.cursor, cursor);
 }
-function listMetadata(notice = "failed"): Job {
-  const j = row({ stop_notice: notice, written: 19, last_output_at: 1680, async: true,
+function baseListMetadata(origin: string, notice = "failed"): Job {
+  const j = baseRow({ origin, stop_notice: notice, written: 19, last_output_at: 1680, async: true,
     owner_label: "updated", owner_path: ["updated"], lock_outcome: "fenced" });
   delete j.lock_state; delete j.queue_position;
   return j;
 }
 
 for (const scope of ["owner", "subtree"] as const) {
+  const origin = originOf(scope);
+  const row = (patch: Partial<Job> = {}): Job => baseRow({ origin, ...patch });
+  const sibling: Job = { ...baseSibling, origin };
+  const listMetadata = (notice = "failed"): Job => baseListMetadata(origin, notice);
+  const setup = (s: Scope, mode: Mode, initial = row()) => baseSetup(s, mode, initial);
   for (const mode of ["legacy", "delta", "reset"] as const) {
     const label = scope + " " + mode;
     for (const kind of ["stop", "output"] as const) {

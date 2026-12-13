@@ -2,6 +2,7 @@
 package wsagent
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -143,9 +144,19 @@ func (r *Runner) StartForPublication(notify func(replyID, project string), servi
 func (r *Runner) startWithServing(notify func(replyID, project string), serving <-chan struct{}) {
 	r.reloadProviderConfig()
 	r.started.Store(true)
-	startupLoaded := make(chan struct{})
 	r.startupMu.Lock()
-	r.startupLoaded = startupLoaded
+	startupLoaded := r.startupLoaded
+	if startupLoaded == nil {
+		startupLoaded = make(chan struct{})
+		r.startupLoaded = startupLoaded
+	} else {
+		select {
+		case <-startupLoaded:
+			startupLoaded = make(chan struct{})
+			r.startupLoaded = startupLoaded
+		default:
+		}
+	}
 	r.serving = serving
 	r.startupMu.Unlock()
 	if notify != nil {
@@ -375,6 +386,25 @@ func (r *Runner) startupReady() bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// WaitStartupLoaded blocks until startup record loading finishes or ctx ends.
+func (r *Runner) WaitStartupLoaded(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	r.startupMu.RLock()
+	startupLoaded := r.startupLoaded
+	r.startupMu.RUnlock()
+	if startupLoaded == nil {
+		return nil
+	}
+	select {
+	case <-startupLoaded:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

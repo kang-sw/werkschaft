@@ -235,7 +235,7 @@ type compactRequest struct {
 	targetSlotID        string
 }
 
-// recordWorkerInstruction persists a worker's bounded original prompt and
+// recordWorkerInstruction persists a worker's whole original prompt and
 // latest distinct parent/user instruction on Record alongside existing writes.
 func recordWorkerInstruction(rec *Record, text string) {
 	if rec == nil || rec.Lead {
@@ -245,13 +245,12 @@ func recordWorkerInstruction(rec *Record, text string) {
 	if trimmed == "" {
 		return
 	}
-	bounded := wscompact.BoundedText(trimmed, wscompact.WorkerTaskBytes)
 	if rec.InitialPrompt == "" {
-		rec.InitialPrompt = bounded
+		rec.InitialPrompt = trimmed
 		return
 	}
-	if bounded != rec.InitialPrompt {
-		rec.LatestInstruction = bounded
+	if trimmed != rec.InitialPrompt {
+		rec.LatestInstruction = trimmed
 	}
 }
 
@@ -267,11 +266,10 @@ func workerTaskFromRing(records []wslive.RingRecord) (initial, latest string) {
 		if text == "" {
 			continue
 		}
-		bounded := wscompact.BoundedText(text, wscompact.WorkerTaskBytes)
 		if initial == "" {
-			initial = bounded
-		} else if bounded != initial {
-			latest = bounded
+			initial = text
+		} else if text != initial {
+			latest = text
 		}
 	}
 	return initial, latest
@@ -534,28 +532,6 @@ func (c *conv) wsManagedWorkerCompaction() bool {
 
 func (c *conv) wsManagedCompaction() bool {
 	return c.wsManagedLeadCompaction() || c.wsManagedWorkerCompaction()
-}
-
-// canNativeCompact reports whether this conversation can attempt a native
-// harness compaction command before falling back to external session rotation.
-// Durable backends (Werk), pending account-slot switches (which require a
-// process restart), missing processes, and roles/backends lacking native
-// compaction command or lifecycle support return false.
-func (c *conv) canNativeCompact() bool {
-	if c.r == nil || c.r.durableProcess(c.rec.Backend) || c.proc == nil || c.hasPendingAccountSlot() {
-		return false
-	}
-	p := c.r.opts.Backends[c.rec.Backend].CompactionProtocol()
-	if !p.DetectsLifecycle() {
-		return false
-	}
-	if (c.rec.Lead && !p.LeadCommand) || (!c.rec.Lead && !p.WorkerCommand) {
-		return false
-	}
-	if c.caps != nil && !c.caps.Allows(ItemCompaction) {
-		return false
-	}
-	return true
 }
 
 // workerAcceptsCompactionSummary reports a hosted worker (external ws-managed
@@ -1493,7 +1469,8 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		priorSummary: priorProseSummary, hasDelta: hasDelta,
 		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
 		summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback,
-		state: c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
+		state:                c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
+		carryoverUnavailable: wscompact.HasCarryoverUnavailableNote(priorSummary),
 	}
 	if err := c.startPooledRotation(req, trigger, in); err != nil {
 		return false, err
@@ -1505,7 +1482,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	rec, rp, dialogRes := in.rec, in.rp, in.dialog
 	initialPrompt, latestInstruction, ticket := in.initialPrompt, in.latestInstruction, in.ticket
 	summary, rereadBudget, autoFallback := in.summary, in.rereadBudget, in.autoFallback
-	prose := scrubRotationProse(summary)
+	prose := wscompact.WithCarryoverUnavailableNote(scrubRotationProse(summary), in.carryoverUnavailable)
 	var rereads string
 	effectivePaths := summary.Paths
 	if len(summary.Paths) > 0 {
@@ -2403,7 +2380,11 @@ func (c *conv) compactInput(text string) string {
 }
 
 func (c *conv) compactionFallbackRestoreNote() string {
-	return fmt.Sprintf("<ws-restore cause=\"compaction\">\nYour ws session key is `%s`. Context was compacted. Fresh session state is available through the lead-only ws workflow_state tool. Keep using this same key.\n</ws-restore>\n", wscompact.EscapeFramingCloseTags(c.rec.WSKey))
+	state := "Fresh session state is available through the lead-only ws workflow_state tool."
+	if !c.rec.Lead {
+		state = c.workerStateRecoveryHint()
+	}
+	return fmt.Sprintf("<ws-restore cause=\"compaction\">\nYour ws session key is `%s`. Context was compacted. %s Keep using this same key.\n</ws-restore>\n", wscompact.EscapeFramingCloseTags(c.rec.WSKey), state)
 }
 
 func (c *conv) queueRestore(cause RestoreCause) {

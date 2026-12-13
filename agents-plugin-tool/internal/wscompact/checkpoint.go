@@ -18,9 +18,6 @@ const (
 	// FallbackRereadBytes bounds total inlined worktree files synthesized
 	// automatically when a worker rotates without submitting a manual summary.
 	FallbackRereadBytes = 24 << 10
-	// WorkerTaskBytes bounds each preserved worker task prompt (original prompt
-	// and latest parent instruction) carried across ws-managed compactions.
-	WorkerTaskBytes = 16 << 10
 	// FailedToolsBytes bounds the total emitted body bytes of <failed-tools>.
 	FailedToolsBytes = ToolFailureReserveBytes
 	// FailedToolOutputBytes bounds one emitted failed-tool body.
@@ -240,10 +237,10 @@ func BuildCheckpoint(in CheckpointInput) string {
 		latest := strings.TrimSpace(in.LatestInstruction)
 		if initial != "" || latest != "" {
 			if initial != "" {
-				initial = EscapeFramingCloseTags(BoundedText(Scrub(initial, in.Secrets...), WorkerTaskBytes))
+				initial = EscapeFramingCloseTags(Scrub(initial, in.Secrets...))
 			}
 			if latest != "" {
-				latest = EscapeFramingCloseTags(BoundedText(Scrub(latest, in.Secrets...), WorkerTaskBytes))
+				latest = EscapeFramingCloseTags(Scrub(latest, in.Secrets...))
 			}
 			out.WriteString("\n<task>\n## Task\n")
 			if initial != "" {
@@ -273,7 +270,7 @@ func BuildCheckpoint(in CheckpointInput) string {
 			if body == "" {
 				continue
 			}
-			body = EscapeFramingCloseTags(Scrub(body, in.Secrets...))
+			body = escapeProseHeadingLines(EscapeFramingCloseTags(Scrub(body, in.Secrets...)))
 			fmt.Fprintf(&out, "\n### %s\n%s\n", field.Heading, body)
 		}
 		fmt.Fprintf(&out, "</%s>\n", proseTag)

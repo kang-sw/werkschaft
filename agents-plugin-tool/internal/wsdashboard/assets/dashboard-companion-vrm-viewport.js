@@ -716,6 +716,44 @@
       invalidateBounds();
     }
 
+    // Scene-lighting redraw: one coalesced write-phase (rAF fallback) frame that
+    // never advances clip/spring state; S.vrmLease accounts the pending frame.
+    let lightingFrame = 0, lightingJob = null, lightingPending = false;
+    function syncLightingResources() {
+      const lease = S.vrmLease;
+      lease?.setResources({ raf: !S.disposed && lease.isActive() && (lightingFrame || lightingJob) ? 1 : 0, timers: 0, listeners: 0 });
+    }
+    function lightingBlocked() {
+      return S.disposed || S.paused || S.docHidden || S.contextLost || !S.renderer ||
+        S.container?.ownerDocument?.hidden || (S.vrmLease && !S.vrmLease.isActive());
+    }
+    function cancelLighting() {
+      lightingPending = false;
+      lightingJob?.cancel?.();
+      lightingJob = null;
+      if (lightingFrame) cancelAnimationFrame(lightingFrame);
+      lightingFrame = 0;
+      syncLightingResources();
+    }
+    function redrawSceneLighting() {
+      lightingPending = false;
+      lightingJob = null;
+      lightingFrame = 0;
+      syncLightingResources();
+      if (lightingBlocked() || !S.vrm) return;
+      const { rect, bounds } = computeActiveScissorRect();
+      renderFrame(rect, bounds);
+    }
+    function requestLightingRedraw() {
+      if (lightingBlocked() || lightingFrame || lightingJob) return;
+      if (window.wsWritePhase) {
+        lightingPending = true;
+        lightingJob = window.wsWritePhase(redrawSceneLighting, { owner: "companion-vrm", key: "lighting" });
+        if (!lightingPending || !lightingJob?.queued) { lightingPending = false; lightingJob = null; }
+      } else lightingFrame = requestAnimationFrame(redrawSceneLighting);
+      syncLightingResources();
+    }
+
     return {
       invalidateBounds,
       markLaptopBoundsDirty,
@@ -757,6 +795,9 @@
       getAnchorRect: () => anchorRect,
       getDimensions: () => ({ width, height, dpr, overlayMode, viewport }),
       getRenderMetrics,
+      requestLightingRedraw,
+      cancelLighting,
+      syncLightingResources,
       resize
     };
   }

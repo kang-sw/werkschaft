@@ -114,10 +114,43 @@
     }, IMG_RETRY_MS);
   }
 
+  // Closed-surface gating: one activity lease (owner 'tracker') per producer. The
+  // capture scroll adapter runs while any tracker surface shows (drawer, store page,
+  // item window, tip, insertion hover, mention popup, menu); the drawer observer
+  // while the drawer, page, or window shows; the wiki frame's scroll placement
+  // while that frame has a slot. Each detaches while its surface is closed or the
+  // document is hidden. Surface changes call trackerActivity(); none of these
+  // leases cancels scheduler work, so queued cleanup writes still land.
+  var trackerScrollLease = null, trackerDrawerLease = null, trackerWikiLease = null;
+  function trackerSurfaceOpen() {
+    return !!(ui.open || ui.page || ui.win || tipFor || HV || MP || MN);
+  }
+  function trackerActivity() {
+    if (trackerScrollLease) trackerScrollLease.sync('tracker-surface');
+    if (trackerDrawerLease) trackerDrawerLease.sync('tracker-surface');
+    if (trackerWikiLease) trackerWikiLease.sync('tracker-surface');
+  }
+  function installTrackerLeases(drawerObserver, drawerTargets, onDrawerActive) {
+    var L = window.wsActivityLease;
+    trackerScrollLease = L.register({ owner: 'tracker', surface: 'scroll adapter',
+      releaseCondition: 'every tracker surface closed | document hidden', isActive: trackerSurfaceOpen });
+    trackerScrollLease.addListener(document, 'scroll', trackerScroll, true);
+    if (drawerObserver) {
+      trackerDrawerLease = L.register({ owner: 'tracker', surface: 'drawer observer',
+        releaseCondition: 'drawer, store page and item window closed | document hidden',
+        isActive: function () { return !!(ui.open || ui.page || ui.win); }, onActive: onDrawerActive });
+      drawerTargets.forEach(function (target) { if (target) trackerDrawerLease.observe(drawerObserver, target); });
+    }
+    // any scroller moving the wiki frame's slot (capture: scroll does not bubble)
+    trackerWikiLease = L.register({ owner: 'tracker', surface: 'wiki frame scroll',
+      releaseCondition: 'wiki frame has no slot | drawer, store page and item window closed | document hidden',
+      isActive: function () { return !!(WKF.slot && (ui.open || ui.page || ui.win)); } });
+    trackerWikiLease.addListener(window, 'scroll', wkFramePlace, true);
+  }
+
   // Scroll adapters only record intent. Each concern shares the document scheduler.
   var trackerScrollTargets = new Set();
   function trackerScroll(e) {
-    if (!(ui.open || ui.page || ui.win || tipFor || HV || MP || MN)) return;
     trackerScrollTargets.add(e.target);
     window.wsReadPhase(trackerScrollRead, { owner: 'tracker', key: 'scroll' });
   }
@@ -478,7 +511,6 @@
       if (own(e.target) && e.target.matches('button[data-tip]')) showTip(e.target); else if (card) showTip(card); else if (tipFor) hideTip();
     });
     document.addEventListener('mousemove', insMove);
-    document.addEventListener('scroll', trackerScroll, true);
     // a right-click on a row, card, entry, or the item window header opens its menu at the pointer
     document.addEventListener('contextmenu', function (e) {
       var t = e.target;
@@ -602,19 +634,38 @@
     window.addEventListener('resize', function () { if (MN) closeMenu(false); if (MP) mentionSync(); if (layoutOf() !== ui.layout) render(); else { if (!ui.page) scheduleDrawerHeight(); measure(); wkFramePlace(); } });
     // Header wrapping and composer resize/display changes need no window resize.
     // Measure outside the observer callback: header padding can itself resize it.
+    // The handle row shows with every surface closed (its width is --tkhw), so its
+    // observer stays attached; the header and composer boundary only place an open
+    // drawer, so their observer is lease-managed and detaches while it is closed.
+    var drawerObserver = null, drawerSizes = new Map(), drawerSkip = new Set();
     if (window.ResizeObserver) {
-      var drawerObserver = new ResizeObserver(function () {
+      new ResizeObserver(function () { measure(); }).observe($('tkhandles'));
+      drawerObserver = new ResizeObserver(function (entries) {
+        var changed = false;
+        entries.forEach(function (entry) {
+          var box = entry.borderBoxSize, size = box && (box[0] || box), key = size ? size.inlineSize + 'x' + size.blockSize : '';
+          var skip = drawerSkip.delete(entry.target);
+          if (key && drawerSizes.get(entry.target) === key) return;
+          drawerSizes.set(entry.target, key);
+          if (!skip) changed = true;
+        });
+        if (!changed) return;
         window.wsReadPhase(function () {
           measure();
           if (!ui.page) scheduleDrawerHeight();
           wkFramePlace();
         }, { owner: 'tracker', key: 'drawer-observer' });
       });
-      drawerObserver.observe(O.header);
-      drawerObserver.observe($('tkhandles'));
-      if (O.drawerBoundary) drawerObserver.observe(O.drawerBoundary);
     }
-    window.addEventListener('scroll', wkFramePlace, true); // any scroller moving the wiki frame's slot (capture: scroll does not bubble)
+    // Reattaching reports every target once. Waking refreshes once instead: an open
+    // renders and measures, so the keyed measure below coalesces with it, and the
+    // reattach delivery only records sizes. Opening therefore measures once.
+    var drawerTargets = [O.header, O.drawerBoundary].filter(Boolean);
+    installTrackerLeases(drawerObserver, drawerTargets, function () {
+      drawerSkip = new Set(drawerTargets);
+      measure();
+      if (!ui.page) scheduleDrawerHeight();
+    });
     // the store page route: reload on #/<storeId> restores the page; back and forward follow the hash
     window.addEventListener('pagehide', function () {
       keepItemDraft(); trackerScrollTargets = new Set();

@@ -31,6 +31,12 @@ type SessionArchiveRuntime interface {
 // SessionArchiveRelations supplies indexed ownership discovery for production runtimes.
 type SessionArchiveRelations interface{ ArchiveRelatedIDs([]string) []string }
 
+// SessionArchiveReady optionally blocks archive migration until runtime startup
+// dependencies (such as runner records and cron) are bound.
+type SessionArchiveReady interface {
+	WaitArchiveReady(context.Context) error
+}
+
 type ArchiveRuntimeFacts struct {
 	Known, Resident, Parked, Closed, Retired             bool
 	Lead                                                 bool
@@ -45,10 +51,14 @@ var ErrArchiveBusy = errors.New("wsdashboard: session busy; archive refused")
 var ErrArchiveMissing = errors.New("wsdashboard: archived session missing")
 
 type archiveGroup struct {
-	ID       string
-	Members  []archiveMember
-	closure  []string
-	detached map[string]archiveFacts
+	ID      string
+	Members []archiveMember
+	closure []string
+	// parentLink is the open parent of a (3789)=a tier-1 group: its closure is
+	// only the child's own subtree, and the parent is consulted solely to
+	// re-derive ParentClosed under the lane.
+	parentLink string
+	detached   map[string]archiveFacts
 }
 type archiveMember struct {
 	ID, Bucket string
@@ -87,10 +97,32 @@ type sessionArchive struct {
 	wake                                      chan struct{}
 	detachRefused                             sync.Map // hot member ID -> retry time; bounded by refused hot working set
 	dirty                                     sync.Map
+	evictRetry                                sync.Map // notified, previously refused IDs retried ahead of the cursor
 	passing                                   atomic.Bool
+	evictHitCap                               atomic.Bool
+	skippedInvalidLogOnce                     atomic.Bool
 	registrationReads, promotions, rearchives atomic.Int64
 	yield                                     func(context.Context) error
 	after                                     func(time.Duration) <-chan time.Time
+	// upkeepAfter arms the hot-catalog upkeep and due timers separately from
+	// the eviction debounce (after), so either can be driven independently.
+	upkeepAfter func(time.Duration) <-chan time.Time
+	// putHot overrides the hot catalog upkeep write (tests inject failures).
+	putHot      func(context.Context, []wsmeta.CatalogRow, []wsmeta.HotDue, []string, *wsmeta.HotBackfill) error
+	hotMu       sync.Mutex
+	relSig      map[string]string // hot ID -> relational signature; bounded by the hot set
+	backfillIDs []string          // one-shot backfill snapshot, released on completion
+	backfilled  atomic.Bool
+	backfillAt  *wsmeta.HotBackfill // RAM copy of the persisted backfill cursor after the first read
+	// evictBackedOff marks the 1h zero-progress backoff that new eligibility ends.
+	evictBackedOff atomic.Bool
+	evictCursor    *wsmeta.EvictCursor // RAM keyset position; touched only by the single-flight pass
+	evictCycle     evictCycleState     // touched only by the single-flight pass
+	// evictIdle reports that the last pass completed a full keyset cycle
+	// without moving anything (Rule 9: back off instead of rescanning).
+	evictIdle atomic.Bool
+	// Cost counters for (3792)=a contracts and measurements.
+	factsCollected, catalogWrites, dueWrites, candidateRows atomic.Int64
 }
 
 func ArchivedSessionDir(dir, bucket, id string) string {
@@ -423,7 +455,7 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 		if a.rt != nil {
 			fresh = a.rt.ArchiveFacts([]string{member.ID})
 		}
-		if err := a.recheck(ctx, archiveGroup{ID: g.ID, Members: []archiveMember{member}, closure: g.closure, detached: g.detached}, fresh); err != nil {
+		if err := a.recheck(ctx, archiveGroup{ID: g.ID, Members: []archiveMember{member}, closure: g.closure, parentLink: g.parentLink, detached: g.detached}, fresh); err != nil {
 			return rollback(err)
 		}
 		if a.rt != nil {
@@ -441,7 +473,8 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 			if session.ReplyID == "" {
 				session = Session{Registration: Registration{ReplyID: member.ID}}
 			}
-			g.detached[member.ID] = archiveFacts{Session: session, Runtime: fresh[member.ID], Catalog: member.Row, ParentClosed: member.Row.Tier == 1}
+			// ParentClosed is re-derived under the lane; never inferred from the tier.
+			g.detached[member.ID] = archiveFacts{Session: session, Runtime: fresh[member.ID], Catalog: member.Row}
 		}
 		a.evictions.Store(in.ReplyID, struct{}{})
 		defer a.evictions.Delete(in.ReplyID)

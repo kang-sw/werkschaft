@@ -206,6 +206,8 @@ func dashboardScriptParts(names []string, sep string) ([]ScriptPart, error) {
 			body, err = wswhiteboard.LayoutPhaseScriptFor(wsdevassets.Embedded())
 		} else if name == "wb/residency-ledger.js" {
 			body, err = wswhiteboard.ResidencyLedgerScriptFor(wsdevassets.Embedded())
+		} else if name == "wb/activity-lease.js" {
+			body, err = wswhiteboard.ActivityLeaseScriptFor(wsdevassets.Embedded())
 		} else {
 			body, err = embeddedDashboardAsset(name)
 		}

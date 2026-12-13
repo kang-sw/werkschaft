@@ -3,7 +3,9 @@ import test from "node:test";
 import { createModel } from "./exec-hud-model.ts";
 import type { Changes, ExecHudModel, Job, Scope } from "./exec-hud-model.ts";
 
-function row(patch: Partial<Job> = {}): Job {
+// Each scope admits one origin: the owner strip holds user jobs, the subtree agent jobs.
+const originOf = (scope: Scope) => scope === "owner" ? "user" : "agent";
+function baseRow(patch: Partial<Job> = {}): Job {
   return { id: "j", state: "running", command: "cmd", tool: "exec.shell",
     cwd: "/work", origin: "agent", owner_id: "owner", started_at: 10, written: 1, ...patch };
 }
@@ -11,21 +13,23 @@ function delta(rows: Job[], reset = false): Changes {
   return { cursor: "next", reset, upserts: rows, removed: [], can_control: true,
     self_running: 0, descendant_running: 0, total_running: 1, total_finished: 0 };
 }
-function seed(scope: Scope, legacy: boolean, job = row()): ExecHudModel {
+function seed(scope: Scope, legacy: boolean, job = baseRow({ origin: originOf(scope) })): ExecHudModel {
   const m = createModel({ scope, now: () => 1000 });
   if (legacy) m.applyList(m.issueList(), 404);
   m.applyList(m.issueList(), 200, legacy ? { jobs: [job] } : delta([job], true));
   return m;
 }
+const row = baseRow;
 function full(m: ExecHudModel, job: Job) {
   return m.applyList(m.issueList(), 200, m.legacy ? { jobs: [job] } : delta([job], true));
 }
 
 for (const scope of ["owner", "subtree"] as const) {
+  const row = (patch: Partial<Job> = {}): Job => baseRow({ origin: originOf(scope), ...patch });
   for (const legacy of [false, true]) {
     const label = scope + (legacy ? " legacy" : " reset");
     for (const patch of [{ command: "new" }, { cwd: "/new" }, { tool: "exec.run" },
-      { owner_id: "new-owner" }, ...(scope === "owner" ? [{ origin: "user" }] : [])]) {
+      { owner_id: "new-owner" }]) {
       test(label + ": changed immutable " + Object.keys(patch)[0] + " retires both base and overlay even with equal clocks", () => {
         const m = seed(scope, legacy);
         const output = m.issueRead("j"), stop = m.issueRead("j", "stop");
@@ -42,6 +46,17 @@ for (const scope of ["owner", "subtree"] as const) {
         assert.equal(m.applyRead(output, { written: 9000 }).accepted, false);
       });
     }
+    test(label + ": a row whose origin leaves the scope is removed with its overlay, never retained", () => {
+      const m = seed(scope, legacy);
+      const output = m.issueRead("j");
+      m.dismiss("j");
+      const u = full(m, row({ origin: scope === "owner" ? "agent" : "user" }));
+      assert.deepEqual(u.removed, ["j"]);
+      assert.equal(m.get("j"), undefined);
+      assert.equal(m.size, 0);
+      assert.equal(m.isCurrent(output), false);
+      assert.equal(m.isDismissed("j"), false);
+    });
     test(label + ": a verified terminal lifetime can be replaced by an identical later launch", () => {
       const m = seed(scope, legacy, row({ state: "exited", ended_at: 20, written: 4000, exit_code: 17 }));
       const old = m.issueRead("j");
@@ -142,6 +157,7 @@ test("admission matching uses known command, origin and clocks without requiring
 });
 
 for (const scope of ["owner", "subtree"] as const) {
+  const row = (patch: Partial<Job> = {}): Job => baseRow({ origin: originOf(scope), ...patch });
   for (const legacy of [false, true]) {
     const label = scope + (legacy ? " legacy" : " reset");
     test(label + ": missing clocks still permit immutable replacement proof", () => {
@@ -177,7 +193,7 @@ for (const scope of ["owner", "subtree"] as const) {
 }
 
 test("ordinary deltas do not infer identity or traverse retained history", () => {
-  const m = createModel({ now: () => 1000 });
+  const m = createModel({ scope: "subtree", now: () => 1000 });
   const jobs = Array.from({ length: 4096 }, (_, n) => row({ id: "old_" + n, state: "exited", ended_at: 20 }));
   m.applyList(m.issueList(), 200, delta([...jobs, row()], true));
   const untouched = m.get("old_2000");
@@ -190,6 +206,7 @@ test("ordinary deltas do not infer identity or traverse retained history", () =>
 });
 
 for (const scope of ["owner", "subtree"] as const) {
+  const row = (patch: Partial<Job> = {}): Job => baseRow({ origin: originOf(scope), ...patch });
   for (const legacy of [false, true]) {
     for (const source of ["base", "stop", "output"] as const) {
       for (const started_at of [110, 170]) {

@@ -21,9 +21,12 @@ Apply these per-field retention lifetimes:
   when completed. `mood_rapport` expires fast: clear it promptly once transient
   tone or rapport context is stale or superseded.
 
-Preserve concrete anchors verbatim—exact file paths, commit hashes, ticket
-stems, agent IDs, and unresolved questions—instead of paraphrasing them away.
-Keep the full JSON response within 32,768 bytes.
+Write detailed, thorough continuity prose without arbitrary compression or size
+caps—preserve full context so the resumed session does not have to rediscover
+it. Preserve verbatim exact file paths, symbol anchors, commit hashes, ticket
+stems, agent IDs, settled decisions with their rationale, active constraints,
+verification status (what was run and its results), open questions, and
+remaining work or next steps.
 
 Update semantics:
 - Omit a prose field when there is no new evidence for it;

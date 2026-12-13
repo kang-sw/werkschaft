@@ -4,7 +4,7 @@ const {chromium}=require(process.env.WS_PLAYWRIGHT_MODULE);
 const {assetBundle}=require('./composer-meter-fixture.cjs');
 const {readAssetSource}=require('./asset-source.cjs');
 const B=assetBundle(),A=n=>fs.readFileSync(path.join(__dirname,'../assets',n),'utf8');
-const tracker=readAssetSource('wswhiteboard','layout-phase.js')+readAssetSource('wsdashboard','tracker.js');
+const tracker=readAssetSource('wswhiteboard','layout-phase.js')+readAssetSource('wswhiteboard','activity-lease.js')+readAssetSource('wsdashboard','tracker.js');
 const trackerCss=readAssetSource('wsdashboard','tracker.css');
 const out=process.argv[2]||'/tmp/harness-popover-shots';
 const choices={harnesses:[

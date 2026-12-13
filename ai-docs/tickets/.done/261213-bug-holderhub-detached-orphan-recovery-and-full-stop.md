@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: b5711288675d50b9
 sage-review-design-reviewed: b5711288675d50b9
+completed: 2026-12-13
 ---
 
 # holderhub Detached Orphan Recovery and Full Stop Reclaim
@@ -140,3 +141,31 @@ Deliver T0-compatible atomic orphan-only reclaim across `wsholdergo` and `holder
     6. Regression test confirming `wsholdergo.Discover` leaves existing child attachments and epochs untouched.
     7. `StopAllFenced` with an orphaned child whose `detached` frame was never delivered: `Stop`'s `detached` refusal triggers one `AttachOrphan`, the retried `Stop` succeeds, and the child is not reported remaining.
   - **Done when:** cases 1-7 pass in the four per-package race runs above, and `TestOperationsFollowOwnReattachOnly`, `TestCensusAttachKeepsSpawnAttachment`, and `TestConcurrentScanSpawnWriteKeepsAttachment` stay green.
+
+### Result (d6ef4c3cb5) - 2026-12-13
+
+Landed on `impl/develop/flap-kabob-heap`, range `e142708abf..d6ef4c3cb5` (T0; `protocol_version` stays 1, no store or `Status` shape change):
+
+- `0eca43a2b7` (`wsholdergo`): hello feature `attach_orphan_only` on pipe and PTY holders; additive `orphan_only` (`omitempty`) on the `attach` request; `attach` refuses an orphan-only claim with pre-admission `detached` when another connection holds the child, inside the same `Service.mu` section that would claim it; `(*Client).AttachOrphan` returns a local `unsupported_feature` refusal without sending a frame when the hello lacks the feature.
+- `0514efb91a` (`holderhub`, new `reclaim.go`): entries track a hub-owned `ownedEpoch` (set only by successful `Spawn`/`Attach`/`AttachOrphan`) and `detachedEpoch`. `dispatchEvent` only records detach evidence; `settleDetachLocked` turns it into the distinct `displaced` state only under `transportMu` + `Hub.mu`, so this hub's own re-attach frames are ignored and stale frames cannot displace after a reclaim. Every own-attach site goes through `attachRPC`, which uses `AttachOrphan` for displaced entries. Census, resync and replay never set `needsReattach` or `incomplete` for a displaced failure, and the demux reconnect loop ignores displaced entries. One reclaim loop per generation/role retries with 250ms->30s capped backoff and is woken only by a new displacement. `withEpoch` settles `detached` refusals. `StopAllFenced` uses `stopReclaiming`: at most one `AttachOrphan` per displaced child, then one `Stop` retry. Old holders: entries are parked fenced, with no loop and no unconditional `Attach`. Logging goes through new `Options.Log`, never under `Hub.mu`, and `cmd/ws-mcp/dashboard.go` wires `Log: logw`. `TestRoleCensusAdoptionAndLegacyCompatibility` had a stale expectation (it stole a child from a still-connected legacy client, which (05)/(10) forbid); it now closes the legacy client and waits for the reclaim loop.
+- `b30e7d71a2`, `d6ef4c3cb5`: during `StopAllFenced` (`h.stopping`), the pre-stop census leaves displaced entries to `stopReclaiming` and the reclaim loop skips its rounds, so Full Stop makes exactly one orphan claim per child. `release-compatibility.md` gains row 59 (T0).
+- Tests: `49807b36c5` `wsholdergo/orphan_attach_test.go` (case 6 `TestDiscoverPreservesExistingChildAttachmentAndEpoch`, plus claim semantics, the concurrent no-steal race, exit-while-orphaned replay/gap/Ack, feature negotiation with old-holder fallback, wire T0). `5ac5884552` `holderhub/orphan_reclaim_test.go` and `orphan_fence_test.go`: case 1 `TestOrphanReclaimLoopReclaimsAfterForeignOwnerCloses`; case 2 `TestOrphanReclaimSettlesExitedExecIntoHostedStore` (`exec-jobs.db`), `TestOrphanReclaimSurvivesExitedCensusWhileForeignOwns`, `TestOrphanReclaimRetriesDurableExitBeforeAck`, `TestOrphanReclaimReplaysRetainedRingGap`; case 3 `TestLiveForeignOwnerStaysFencedAcrossOperations`; case 4 `TestOrphanReclaimRacesReplacementAttachWithoutSplitBrain`, `TestStaleDetachedFrameAfterReclaimDoesNotDisplace`, `TestDetachedFrameHonoredAfterForeignEpochStatus`; case 5 `TestOldHolderWithoutOrphanAttachStaysFenced`; case 7 `TestFullStopReclaimsOnOwnDetachedRefusal`.
+
+Verification (from `agents-plugin-tool/`, `WS_MCP_NAMESPACE` unset, one `ws/exec.locked` run per package):
+- `go test -race -count=1 -timeout 20m` passed for `./internal/holderhub/...` (14.8s, at `d6ef4c3cb5`), `./internal/wsholdergo/...` (133.0s), `./internal/execjob/...` (123.8s) and `./internal/wsagent/...` (620.9s, 0 data races).
+- Earlier runs that failed in code this branch does not touch, all passing when re-run:
+  - `wsholdergo` `TestParityLegacyReadBatches`: its Python fixture was killed by the 5s test deadline under load.
+  - `wsagent` `TestAgyFrameTraceMarkerFollowsTheRunningHolder`: `git rev-parse` failed in the rig, next to a ThreadSanitizer runtime `CHECK failed`.
+  - A `wsagent` run with race reports in six hosted-page, inbox and reopen tests: they ran clean alone and in the later full run.
+- `GOMAXPROCS=2 go test -race -count=5` on the case 1, 3, 4 and 7 tests passed.
+- `go build ./...`, `go vet` (native and `GOOS=windows`) on `holderhub`/`wsholdergo`/`cmd/ws-mcp`, `gofmt -l` and `TestTestwaitRatchet` were all clean, with 0 warnings.
+- `TestOperationsFollowOwnReattachOnly`, `TestCensusAttachKeepsSpawnAttachment` and `TestConcurrentScanSpawnWriteKeepsAttachment` stay green.
+- Review: `code-review-lite` and `code-review-performance:medium` found no Critical or Important issues. Accepted Minors:
+  - census still makes an orphan claim on each `Scan`, as (10) specifies (`Scan` runs only at startup, on retire retry and on demux reconnect);
+  - reclaim-loop attempts are serial;
+  - `attachRPC` records success without re-checking the role client, which is self-healing.
+
+
+## Resolution (2026-12-13)
+
+Atomic orphan-only attach (attach_orphan_only, T0) plus holderhub displacement settle, capped-backoff reclaim loop and single-claim Full Stop reclaim landed on impl/develop/flap-kabob-heap (e142708abf..d6ef4c3cb5).

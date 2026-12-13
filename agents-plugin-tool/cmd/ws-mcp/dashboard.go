@@ -229,7 +229,8 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	// The hosted exec jobs bind after StartDaemon (their store opens under
 	// the lock); their holders' records and exits go through execLink.
 	execLink := &hostedExecLink{}
-	cron := &cronHost{}
+	cron := newCronHost()
+	defer cron.markReady()
 	alarmsHost := &userAlarmsHost{}
 	meetingsHost := &meetingHost{}
 	holders := newDashboardHolders(dir, logw, execLink, holderExecutable)
@@ -651,11 +652,16 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		cron.sched.Store(sched)
 		host.cron.Store(sched)
 		agents.BindCron(sched)
+		// The composer's cron capsule reads and deletes the lead's schedules,
+		// and every change wakes the open pages with an opaque revision.
+		daemon.SetCron(cronDashboard{sched: sched})
+		sched.SetOnChange(daemon.CronChanged)
 		// A conversation the runner forgot between the start's existence
 		// check and the binding had its notice dropped: reap it now, after the
 		// binding, so none is missed on either side.
 		sched.Reconcile()
 	}
+	cron.markReady()
 	// The hooks read the stores on every change signal the page gets from
 	// the watch and the poll; the watch also sees the daemon's own writes.
 	nudgeHooks, stopHooks := startTrackerHooksWithMeta(tracker, trackerErr, dir, daemon.Endpoint().Port, logw, daemon.Meta(), trackerHookSnapshot)
@@ -968,8 +974,9 @@ func credentialStatus(store *wscred.Store) func(provider string) (bool, error) {
 
 func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink, executable wsholdergo.ExecutableIdentity) *holderhub.Hub {
 	// Production Core/PTY holders live under <dashboardDir>/live/holders-go so
-	// they stay disjoint from the bare <cacheRoot>/dashboard/holders-go default
-	// fallback resolved when CacheDir == "" (for example, unisolated tests).
+	// they stay disjoint from <dashboardDir>/holders-go, where pre-64e1cf37 test
+	// binaries resolved their implicit default root. Pre-cutover production
+	// holders found there are drained, never extended (newDashboardHoldersWithCore).
 	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: filepath.Join(dir, "live"), Executable: executable})
 }
 
@@ -999,7 +1006,22 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 	if err != nil {
 		panic(err)
 	}
-	hub = holderhub.New(holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit})
+	hubOpts := holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit, Log: logw}
+	// A v0.55.6 daemon kept its Core/PTY generations under <dir>/holders-go[/pty].
+	// Drain-only managers let this daemon adopt, stop and retire those children
+	// (clean forward upgrade) while every new generation starts under
+	// opts.CacheDir. They are omitted when opts.CacheDir already is dir.
+	if filepath.Clean(opts.CacheDir) != filepath.Clean(dir) {
+		drainOpts := wsholdergo.EnsureOptions{CacheDir: dir, Executable: opts.Executable, Observe: opts.Observe, DrainOnly: true}
+		if hubOpts.LegacyCore, err = wsholdergo.NewManager(drainOpts); err != nil {
+			panic(err)
+		}
+		drainOpts.Kind = "pty"
+		if hubOpts.LegacyPTY, err = wsholdergo.NewManager(drainOpts); err != nil {
+			panic(err)
+		}
+	}
+	hub = holderhub.New(hubOpts)
 	hub.AddSink(execLink)
 	return hub
 }

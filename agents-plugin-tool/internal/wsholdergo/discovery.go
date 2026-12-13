@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
-	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // FileOperation counts scoped wrapper calls, not syscalls. OS image loading,
@@ -173,13 +172,11 @@ func discoveryDirForKind(root string, k holderType) (string, error) {
 	if !validKind(string(k)) {
 		return "", bad("unsupported holder kind")
 	}
+	// Fail closed: an implicit <cacheRoot>/dashboard fallback let unisolated
+	// callers (for example, stale test binaries) discover, dial or shut down
+	// production holders. Every production caller names its root explicitly.
 	if root == "" {
-		var err error
-		root, err = wsstate.CacheRoot(wsstate.Options{})
-		if err != nil {
-			return "", err
-		}
-		root = filepath.Join(root, "dashboard")
+		return "", bad("cache directory is required")
 	}
 	if !filepath.IsAbs(root) {
 		return "", bad("cache directory must be absolute")

@@ -387,7 +387,7 @@
   function ucmdEnsureUI() {
     if (ucmdBadge || !composer || !ucmdEnabled) return;
 
-    // 1) Insert after #bgbadge, falling back to #sbadge
+    // 1) The rightmost pill of .sbwrap: a green play glyph and the count.
     ucmdBadge = doc.createElement("button");
     ucmdBadge.type = "button";
     ucmdBadge.id = "ucmdbadge";
@@ -396,7 +396,9 @@
     ucmdBadge.setAttribute("aria-haspopup", "dialog");
     ucmdBadge.setAttribute("aria-label", wsT("js.ucmd.trigger.title", "0"));
     ucmdBadge.title = wsT("js.ucmd.trigger.title", "0");
-    ucmdBadge.appendChild(ucmdTermIcon(13));
+    var play = ucmdPlayIcon();
+    play.setAttribute("class", "ucmd-play");
+    ucmdBadge.appendChild(play);
     ucmdBadgeCnt = doc.createElement("span");
     ucmdBadgeCnt.className = "ucmd-trigger-cnt";
     ucmdBadge.appendChild(ucmdBadgeCnt);
@@ -406,10 +408,7 @@
     });
 
     var wrap = ((composer.parentNode && composer.parentNode.querySelector(".cbadges .sbwrap")) || composer.querySelector(".cbadges .sbwrap")) || ((composer.parentNode && composer.parentNode.querySelector(".cbadges")) || composer.querySelector(".cbadges"));
-    if (wrap) {
-      var sb = $("bgbadge") || $("sbadge");
-      wrap.insertBefore(ucmdBadge, sb && sb.parentNode === wrap ? sb.nextSibling : null);
-    }
+    if (wrap) wrap.appendChild(ucmdBadge);
     if (typeof xhRo !== "undefined" && xhRo) xhRo.observe(ucmdBadge);
 
     // 2) Floating borderless popover anchored above #composer.

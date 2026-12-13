@@ -11,13 +11,16 @@ import (
 // scheduling is involved in the retention policy.
 func admitRetentionJob(t *testing.T, h *Hosted, owner, id string, ended, started int64, finish bool) {
 	t.Helper()
-	j := &hostedJob{row: HostedJobRow{ID: id, Owner: owner, State: HostedRunning, StartedAt: started}, out: h.rings.NewJob(), done: make(chan struct{})}
+	// Synthetic epoch timestamps isolate count/byte policy from TTL.
+	h.opts.HistoryTTL = 100 * 365 * 24 * time.Hour
+	j := &hostedJob{row: HostedJobRow{ID: id, Owner: owner, State: HostedRunning, StartedAt: started}, out: h.rings.NewJob(""), done: make(chan struct{})}
 	if err := h.admit(j); err != nil {
 		t.Fatal(err)
 	}
 	if finish {
 		h.mu.Lock()
 		j.row.State, j.row.EndedAt = HostedExited, ended
+		h.retentionRefreshLocked(j)
 		close(j.done)
 		h.mu.Unlock()
 	}
@@ -158,9 +161,12 @@ func TestHostedRetentionByteBudget(t *testing.T) {
 		for i := 0; i < 8; i++ {
 			admitRetentionJob(t, fx.h, fmt.Sprint(i), fmt.Sprint(i), int64(i), 1, true)
 		}
+		fx.h.retentionRemoveLocked(fx.h.jobs["0"])
 		fx.h.jobs["0"].row.State = HostedRunning
+		fx.h.retentionRefreshLocked(fx.h.jobs["0"])
 		fx.h.jobs["1"].holderPinned = true
 		fx.h.jobs["2"].row.Notice = NoticePending
+		fx.h.retentionRefreshLocked(fx.h.jobs["2"])
 		fx.h.jobs["3"].delivering = true
 		fx.h.jobs["4"].userStopped, fx.h.jobs["4"].stopOwed = true, true
 		fx.h.opts.MaxResidentBytes = 6 * fx.h.residentBytesLocked(fx.h.jobs["0"])
@@ -186,7 +192,7 @@ func TestHostedRetentionByteBudget(t *testing.T) {
 		for i := 0; i < HostedMaxJobs; i++ {
 			admitRetentionJob(t, fx.h, "owner", fmt.Sprint(i), 0, 1, false)
 		}
-		j := &hostedJob{row: HostedJobRow{ID: "overflow", Owner: "owner", State: HostedRunning}, out: fx.h.rings.NewJob()}
+		j := &hostedJob{row: HostedJobRow{ID: "overflow", Owner: "owner", State: HostedRunning}, out: fx.h.rings.NewJob("")}
 		defer fx.h.rings.Release(j.out)
 		if err := fx.h.admit(j); err == nil {
 			t.Fatal("admitted over active cap")
@@ -212,7 +218,7 @@ func TestHostedRetentionByteBudget(t *testing.T) {
 
 func TestHostedRetentionAccounting(t *testing.T) {
 	fx := newHostedFixture(t, time.Second)
-	j := &hostedJob{row: HostedJobRow{ID: "job", State: HostedExited}, out: fx.h.rings.NewJob()}
+	j := &hostedJob{row: HostedJobRow{ID: "job", State: HostedExited}, out: fx.h.rings.NewJob("")}
 	defer fx.h.rings.Release(j.out)
 	empty := fx.h.residentBytesLocked(j)
 	if empty < 2048 {
@@ -227,8 +233,8 @@ func TestHostedRetentionAccounting(t *testing.T) {
 		t.Fatalf("metadata charge delta %d, want %d", metadata-empty, want)
 	}
 	fx.h.rings.Append(j.out, StreamStdout, []byte("output"))
-	if got := fx.h.residentBytesLocked(j); got <= metadata+int64(len("output")) {
-		t.Fatalf("ring storage/records not charged: %d -> %d", metadata, got)
+	if got := fx.h.residentBytesLocked(j); got != metadata {
+		t.Fatalf("output changed metadata budget: %d -> %d", metadata, got)
 	}
 }
 
@@ -240,7 +246,7 @@ func TestHostedRetentionStartupCeiling(t *testing.T) {
 		}
 	}
 	holders := newFakeExecHolders()
-	h, err := NewHosted(HostedOptions{Holders: holders, Store: store, Sessions: newFakeExecSessions(), ExitDir: t.TempDir(), MaxHistoryJobs: 20, MinOwnerRetained: 2})
+	h, err := NewHosted(HostedOptions{Holders: holders, Store: store, Sessions: newFakeExecSessions(), HistoryTTL: 100 * 365 * 24 * time.Hour, ExitDir: t.TempDir(), MaxHistoryJobs: 20, MinOwnerRetained: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +279,7 @@ func TestHostedRetentionStartupCeilingCountOnly(t *testing.T) {
 	}
 	for reload := 0; reload < 2; reload++ {
 		holders := newFakeExecHolders()
-		h, err := NewHosted(HostedOptions{Holders: holders, Store: store, Sessions: newFakeExecSessions(), ExitDir: t.TempDir()})
+		h, err := NewHosted(HostedOptions{Holders: holders, Store: store, Sessions: newFakeExecSessions(), HistoryTTL: 100 * 365 * 24 * time.Hour, ExitDir: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -311,7 +317,7 @@ func TestHostedRetentionProtectedHistoryBackpressure(t *testing.T) {
 				admitRetentionJob(t, fx.h, id, id, 1, 1, true)
 				fx.h.jobs[id].holderPinned = guarded
 			}
-			j := &hostedJob{row: HostedJobRow{ID: "overflow", Owner: "other", State: HostedRunning}, out: fx.h.rings.NewJob()}
+			j := &hostedJob{row: HostedJobRow{ID: "overflow", Owner: "other", State: HostedRunning}, out: fx.h.rings.NewJob("")}
 			defer fx.h.rings.Release(j.out)
 			err := fx.h.admit(j)
 			if guarded {
