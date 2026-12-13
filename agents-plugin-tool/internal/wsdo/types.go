@@ -145,9 +145,10 @@ type RunOptions struct {
 	StateBridge StateBridge
 	Code        string
 	ToolPaths   []string
-	StaticCheck StaticCheckFunc
-	Invoke      InvokeFunc
-	Limits      Limits
+	StaticCheck   StaticCheckFunc
+	Invoke        InvokeFunc
+	Limits        Limits
+	confirmHeapGC func()
 }
 
 // Result is a completed invocation. Err is non-nil for any refused or failed
