@@ -272,7 +272,7 @@ func ValidateEntry(e Entry) error {
 		return fmt.Errorf("review ledger append: Head is not SHA-shaped: %q", e.Head)
 	}
 	switch e.Verdict {
-	case VerdictPass, VerdictConcern, VerdictBlock, VerdictRouted, VerdictBootstrap:
+	case VerdictPass, VerdictConcern, VerdictBlock, VerdictRouted, VerdictBootstrap, VerdictClaimed:
 	default:
 		return fmt.Errorf("review ledger append: unknown verdict: %q", e.Verdict)
 	}
@@ -282,8 +282,42 @@ func ValidateEntry(e Entry) error {
 	if e.Ref != "" && !refShapeRE.MatchString(e.Ref) {
 		return fmt.Errorf("review ledger append: Ref must not contain whitespace or newlines: %q", e.Ref)
 	}
+	if e.Ref != "" {
+		if err := validateRefToken(e); err != nil {
+			return err
+		}
+	}
 
 	return nil
+}
+
+// validateRefToken keeps Ref readable on every host: a short token, a ticket
+// stem, or a fix witness, never a local filesystem or cache path. Reading stays
+// permissive (entryLineRE), so legacy lines with path refs still parse.
+func validateRefToken(e Entry) error {
+	const want = "Ref must be a short token, a ticket stem, or fix:<40-hex-sha>, never a local path"
+	ref := e.Ref
+	if strings.ContainsAny(ref, `/\`) || strings.Contains(ref, "..") || strings.HasPrefix(ref, "~") || hasWindowsDrivePrefix(ref) {
+		return fmt.Errorf("review ledger append: %s: %q looks like a filesystem path", want, ref)
+	}
+	if !strings.HasPrefix(ref, fixWitnessPrefix) {
+		return nil
+	}
+	if e.Verdict != VerdictPass && e.Verdict != VerdictConcern {
+		return fmt.Errorf("review ledger append: fix:<sha> witness refs are allowed only on %q or %q, not %q: %q", VerdictPass, VerdictConcern, e.Verdict, ref)
+	}
+	if _, ok := ParseFixWitness(ref); !ok {
+		return fmt.Errorf("review ledger append: malformed fix witness %q: %s (the full 40-char lowercase hex SHA of the repair merge)", ref, want)
+	}
+	return nil
+}
+
+func hasWindowsDrivePrefix(ref string) bool {
+	if len(ref) < 2 || ref[1] != ':' {
+		return false
+	}
+	c := ref[0]
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // shaLikeRE bounds Base/Head validation to the same SHA shape the parser

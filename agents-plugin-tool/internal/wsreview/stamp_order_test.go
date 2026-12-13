@@ -53,3 +53,46 @@ func TestCheckStampOrderInspectionFailureAndDuplicate(t *testing.T) {
 		t.Fatalf("duplicate=%v err=%v", duplicate, err)
 	}
 }
+
+func TestCheckStampOrderFixWitnessAndGaps(t *testing.T) {
+	root, a := ledgerStateRepo(t)
+	b := ledgerStateMerge(t, root, "b")
+	ledgerStateStamp(t, root, Entry{Base: a, Head: b, Verdict: VerdictPass})
+	reviewTestRunGit(t, root, "checkout", "-b", "side", a)
+	side := checkpointTestCommit(t, root, "side")
+	reviewTestRunGit(t, root, "checkout", "main")
+	d1 := ledgerStateMerge(t, root, "d1")
+	d2 := ledgerStateMerge(t, root, "d2")
+
+	// Unclaimed gap: nothing claims b..d1.
+	ledgerStateRefuse(t, root, Entry{Base: d1, Head: d2, Verdict: VerdictPass}, "gap")
+	// A fix witness must contain the slice head and sit on the track.
+	ledgerStateRefuse(t, root, Entry{Base: b, Head: d1, Verdict: VerdictPass, Ref: "fix:" + b}, "fix-witness-order")
+	ledgerStateRefuse(t, root, Entry{Base: b, Head: d1, Verdict: VerdictPass, Ref: "fix:" + side}, "off-track")
+	ledgerStateRefuse(t, root, Entry{Base: b, Head: d1, Verdict: VerdictPass, Ref: "fix:" + strings.Repeat("e", 40)}, "unresolvable object")
+	// Claims: off-track head and a base that is not an ancestor of head.
+	ledgerStateRefuse(t, root, Entry{Base: a, Head: side, Verdict: VerdictClaimed}, "off-track")
+	ledgerStateRefuse(t, root, Entry{Base: side, Head: d1, Verdict: VerdictClaimed}, "invalid-range")
+	// A claim must start at or below the claimed cursor.
+	ledgerStateRefuse(t, root, Entry{Base: d1, Head: d2, Verdict: VerdictClaimed}, "gap")
+	ledgerStateStamp(t, root, Entry{Base: b, Head: d1, Verdict: VerdictClaimed})
+	// A clearing slice may start inside the claimed range.
+	ledgerStateStamp(t, root, Entry{Base: d1, Head: d2, Verdict: VerdictPass, Ref: "fix:" + d2})
+	// An existing eligible clearing entry covering the range supersedes it.
+	ledgerStateRefuse(t, root, Entry{Base: d1, Head: d2, Verdict: VerdictConcern}, "superseded")
+	if st := ledgerStateAt(t, root, "main"); st.EffectiveFrontier.Head != b || st.ClaimedHead != d2 {
+		t.Fatalf("state = %+v", st)
+	}
+}
+
+func TestCheckStampOrderDuplicateOnlyWithinEpoch(t *testing.T) {
+	root, a := ledgerStateRepo(t)
+	b := ledgerStateMerge(t, root, "b")
+	old := Entry{Base: a, Head: b, Verdict: VerdictPass}
+	ledgerStateStamp(t, root, old)
+	c := ledgerStateMerge(t, root, "c")
+	ledgerStateStamp(t, root, Entry{Base: b, Head: c, Verdict: VerdictBootstrap, Ref: "debt-reset"})
+	// The pre-reset line is no longer an idempotent duplicate: it is checked,
+	// and the reset frontier supersedes it.
+	ledgerStateRefuse(t, root, old, "superseded")
+}

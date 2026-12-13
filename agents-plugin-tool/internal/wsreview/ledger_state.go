@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
@@ -76,13 +77,255 @@ type LedgerState struct {
 // the epoch, so fail-open callers (status, marker, advisories) may use it;
 // stamp writers must refuse instead.
 func ResolveLedgerState(ctx context.Context, runner wsgit.Runner, root, content, tip string) (LedgerState, error) {
-	// Spine placeholder: legacy single-cursor view until the fold lands.
-	entry, found := ParseFrontier(content)
-	state := LedgerState{EffectiveFrontier: entry, Found: found}
-	if found {
-		state.ClaimedHead = entry.Head
+	fold, err := resolveLedgerFold(ctx, runner, root, content, tip)
+	return fold.state, err
+}
+
+// ledgerFoldItem is one suffix entry with its locally resolved objects ("" when
+// unresolvable).
+type ledgerFoldItem struct {
+	entry      Entry
+	base, head string
+	fix        string // resolved fix witness M, clearing entries only
+	fixRaw     string
+	eligible   bool
+}
+
+func (it ledgerFoldItem) clearing() bool {
+	return it.entry.Verdict == VerdictPass || it.entry.Verdict == VerdictConcern
+}
+
+// ledgerFold carries the resolved state plus what CheckStampOrder reuses: the
+// oracle (nil for a claim-free epoch, which spends no Git), the eligible suffix
+// clearing entries, and the resolved cursors.
+type ledgerFold struct {
+	state    LedgerState
+	oracle   *ancestryOracle
+	clearing []ledgerFoldItem
+	// frontier/claimed are resolved OIDs; "" when unset or unresolvable.
+	frontier string
+	claimed  string
+}
+
+// legacyLedgerState is the ParseFrontier view of an epoch: its last clearing
+// or bootstrap line.
+func legacyLedgerState(epoch []Entry) LedgerState {
+	for i := len(epoch) - 1; i >= 0; i-- {
+		switch epoch[i].Verdict {
+		case VerdictPass, VerdictConcern, VerdictBootstrap:
+			return LedgerState{EffectiveFrontier: epoch[i], Found: true, ClaimedHead: epoch[i].Head}
+		}
 	}
-	return state, nil
+	return LedgerState{}
+}
+
+// ledgerEpoch returns the entries from the latest bootstrap line onward.
+func ledgerEpoch(entries []Entry) []Entry {
+	start := 0
+	for i, e := range entries {
+		if e.Verdict == VerdictBootstrap {
+			start = i
+		}
+	}
+	return entries[start:]
+}
+
+// ledgerSuffixStart is the index of the first claimed entry or clearing entry
+// carrying a fix witness; len(epoch) when the epoch is claim-free.
+func ledgerSuffixStart(epoch []Entry) int {
+	for i, e := range epoch {
+		if e.Verdict == VerdictClaimed {
+			return i
+		}
+		if e.Verdict == VerdictPass || e.Verdict == VerdictConcern {
+			if _, ok := ParseFixWitness(e.Ref); ok {
+				return i
+			}
+		}
+	}
+	return len(epoch)
+}
+
+func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, tip string) (ledgerFold, error) {
+	epoch := ledgerEpoch(ParseEntries(content))
+	legacy := legacyLedgerState(epoch)
+	split := ledgerSuffixStart(epoch)
+	if split == len(epoch) {
+		// Legacy prefix covers the whole epoch: ParseFrontier view, no Git.
+		return ledgerFold{state: legacy}, nil
+	}
+	prefix, suffix := epoch[:split], epoch[split:]
+	seed := legacyLedgerState(prefix)
+
+	lowerRaw := suffix[0].Base
+	if seed.Found {
+		lowerRaw = seed.EffectiveFrontier.Head
+	}
+	o, err := newAncestryOracle(ctx, runner, root, tip, lowerRaw)
+	if err != nil {
+		return ledgerFold{state: legacy}, err
+	}
+	fold := ledgerFold{oracle: o}
+
+	// Eligibility at tip (suffix entries only).
+	items := make([]ledgerFoldItem, len(suffix))
+	for i, e := range suffix {
+		it := ledgerFoldItem{entry: e}
+		switch e.Verdict {
+		case VerdictClaimed, VerdictPass, VerdictConcern:
+			it.base, it.head = o.resolve(e.Base), o.resolve(e.Head)
+			it.eligible = it.base != "" && it.head != "" && o.isAncestor(it.head, o.tip)
+			if it.clearing() {
+				if m, ok := ParseFixWitness(e.Ref); ok {
+					it.fixRaw, it.fix = m, o.resolve(m)
+					it.eligible = it.eligible && it.fix != "" && o.isAncestor(it.fix, o.tip)
+				}
+			}
+		}
+		items[i] = it
+	}
+	if o.err != nil {
+		return ledgerFold{state: legacy}, o.err
+	}
+
+	// Seeding: the prefix seed, else the (2885) implicit origin.
+	var (
+		f       string // resolved frontier cursor
+		fRaw    string
+		found   bool
+		front   Entry
+		haveCur bool
+	)
+	if seed.Found {
+		front, found, haveCur = seed.EffectiveFrontier, true, true
+		fRaw, f = front.Head, o.resolve(front.Head)
+	} else {
+		for _, it := range items {
+			if it.eligible {
+				fRaw, f, haveCur = it.entry.Base, it.base, true
+				break
+			}
+		}
+		if !haveCur {
+			// Rewritten-history fallback: keep the last clearing line visible
+			// (diverged, not missing) when nothing in the suffix is eligible.
+			fold.state = legacy
+			if legacy.Found {
+				fold.frontier = o.resolve(legacy.EffectiveFrontier.Head)
+				fold.claimed = fold.frontier
+			}
+			return fold, o.err
+		}
+	}
+
+	// Frontier fold: fixed point in file order; advanced entries are consumed.
+	consumed := make([]bool, len(items))
+	for changed := true; changed; {
+		changed = false
+		for i, it := range items {
+			if consumed[i] || !it.eligible || !it.clearing() {
+				continue
+			}
+			if o.isAncestor(it.base, f) && o.isAncestor(f, it.head) && (it.head != f || !found) {
+				f, fRaw, front, found = it.head, it.entry.Head, it.entry, true
+				consumed[i], changed = true, true
+			}
+		}
+	}
+
+	for _, it := range items {
+		if it.eligible && it.clearing() {
+			fold.clearing = append(fold.clearing, it)
+		}
+	}
+
+	// PendingFixHeads.
+	var pending []string
+	if found {
+		for _, it := range fold.clearing {
+			if it.fix != "" && o.isAncestor(it.head, f) && !o.isAncestor(it.fix, f) {
+				pending = append(pending, it.fixRaw)
+			}
+		}
+		slices.Sort(pending)
+		pending = slices.Compact(pending)
+	}
+
+	// ClaimedHead fold over eligible claims and clearing entries.
+	c, cRaw := f, fRaw
+	used := make([]bool, len(items))
+	for changed := true; changed; {
+		changed = false
+		for i, it := range items {
+			if used[i] || !it.eligible {
+				continue
+			}
+			// c is "" only when the seed head is unresolvable.
+			if c == "" || (o.isAncestor(it.base, c) && o.isAncestor(c, it.head) && it.head != c) {
+				c, cRaw = it.head, it.entry.Head
+				used[i], changed = true, true
+			}
+		}
+	}
+
+	// OpenClaims.
+	var open []Entry
+	seen := map[Entry]bool{}
+	for i, it := range items {
+		if it.entry.Verdict != VerdictClaimed || !it.eligible || seen[it.entry] {
+			continue
+		}
+		seen[it.entry] = true
+		if !fold.claimClosed(items, i, f, found) {
+			open = append(open, it.entry)
+		}
+	}
+	if o.err != nil {
+		return ledgerFold{state: legacy}, o.err
+	}
+
+	if !found {
+		front = Entry{}
+	}
+	fold.state = LedgerState{
+		EffectiveFrontier: front,
+		Found:             found,
+		ClaimedHead:       cRaw,
+		OpenClaims:        open,
+		PendingFixHeads:   pending,
+	}
+	if found {
+		fold.frontier = f
+	}
+	fold.claimed = c
+	return fold, nil
+}
+
+// claimClosed reports whether the claim at items[i] is cleared by the
+// frontier, covered by an eligible clearing entry, or blocked by a later block
+// line naming the same slice.
+func (fold *ledgerFold) claimClosed(items []ledgerFoldItem, i int, f string, found bool) bool {
+	o, c := fold.oracle, items[i]
+	if found && o.isAncestor(c.head, f) {
+		return true
+	}
+	for _, e := range fold.clearing {
+		if o.isAncestor(e.base, c.base) && o.isAncestor(c.head, e.head) {
+			return true
+		}
+	}
+	for _, b := range items[i+1:] {
+		if b.entry.Verdict != VerdictBlock {
+			continue
+		}
+		if b.entry.Base == c.entry.Base && b.entry.Head == c.entry.Head {
+			return true
+		}
+		if bb, bh := o.resolve(b.entry.Base), o.resolve(b.entry.Head); bb != "" && bb == c.base && bh == c.head {
+			return true
+		}
+	}
+	return false
 }
 
 // ReadLedgerState reads the working-tree ledger at LedgerPath(root) and
