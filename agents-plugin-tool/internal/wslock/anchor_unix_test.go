@@ -20,7 +20,8 @@ import (
 
 func anchorTestSpec(t *testing.T, argv ...string) AnchorSpec {
 	t.Helper()
-	dir := t.TempDir()
+	// Canonical so the child's physical $PWD matches on macOS (/var -> /private/var).
+	dir := wstestutil.CanonicalTempDir(t)
 	// No inherited credentials, provider configuration or host HOME.
 	return AnchorSpec{Argv: argv, Dir: dir, Env: []string{"PATH=/bin:/usr/bin", "HOME=" + dir, "TMPDIR=" + dir, "XDG_CONFIG_HOME=" + dir, "XDG_DATA_HOME=" + dir, "XDG_CACHE_HOME=" + dir}}
 }
