@@ -96,6 +96,14 @@ func TestDaemonServeWindowsContainment(t *testing.T) {
 			}
 			var member int32
 			r, _, err := windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob").Call(uintptr(h), 0, uintptr(unsafe.Pointer(&member)))
+			if r != 0 && mode == "none" && member != 0 {
+				// Nested runner Jobs (sshd or WMI session-0 hosts) can grant breakaway
+				// from the immediate Job yet keep the child in an outer one; this native
+				// fixture needs a starter outside every Job, which such a host cannot give.
+				if inJob, probeErr := daemonCurrentProcessInJob(); probeErr == nil && inJob {
+					t.Skip("runner Job chain retains breakaway children; in-process selection covered by injected job-probe tests")
+				}
+			}
 			if r == 0 || (member != 0) != (mode != "none") {
 				t.Fatalf("job membership=%v mode=%s error=%v", member, mode, err)
 			}
