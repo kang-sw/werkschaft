@@ -68,7 +68,8 @@ type OutputRings struct {
 	jobs                 map[string]*JobOutput
 	degraded, coldClosed bool
 
-	appendHook func() // Test seam; invoked under mu, nil in production.
+	appendHook func()           // Test seam; invoked under mu, nil in production.
+	sealHook   func(*JobOutput) // Test seam; invoked under mu, nil in production.
 }
 
 func NewOutputRings(opts RingOptions) *OutputRings {
@@ -204,6 +205,9 @@ func (r *OutputRings) Seal(j *JobOutput) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sweepLocked()
+	if r.sealHook != nil {
+		r.sealHook(j)
+	}
 	j.terminal = true
 	r.onSealLocked(j.open)
 	if j.open != nil {

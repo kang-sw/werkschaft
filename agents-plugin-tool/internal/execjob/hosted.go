@@ -27,6 +27,7 @@ import (
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
 	scriptRemove    func(string) error // Unexported test seam; nil uses os.Remove.
+	outputHook      func()             // Test seam: after an append releases outputMu, before h.mu.
 	remoteCleanupMu sync.Mutex         // Serializes cleanup-proof persistence and retry.
 	hudLockMu       sync.Mutex         // Serializes source reconciliation, never lifecycle tracking.
 	hudLockRevision uint64
@@ -842,6 +843,10 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		// snapshots may wait for outputMu, whose owner never needs h.mu.
 		j.outputMu.Lock()
 		j.outputPending++
+		// Terminal never reverts. Late output must be re-sealed inside the
+		// fence, before any row snapshot counts it, so the holder Ack's
+		// Flush (HolderGoneDurable) commits the reopened final chunk.
+		late := j.row.Terminal()
 		h.mu.Unlock()
 		if ev.Offset != nil && ev.CombinedOffset != nil {
 			// A rejoin replays the holder's ring from its oldest record:
@@ -851,7 +856,16 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		} else {
 			h.rings.Append(j.out, stream, ev.Data)
 		}
+		if late {
+			// The late bytes reopened the sealed chunk: re-seal so it is
+			// re-snapshotted and the ring's terminal state is restored
+			// (lock order outputMu -> rings.mu).
+			h.rings.Seal(j.out)
+		}
 		j.outputMu.Unlock()
+		if h.outputHook != nil {
+			h.outputHook()
+		}
 		h.mu.Lock()
 		j.outputPending--
 		if !j.row.Terminal() {
@@ -860,10 +874,6 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 			// Late replay output is sequenced immediately; the active pending
 			// set stays bounded by HostedMaxJobs and no global wake is sent.
 			h.hudTouchLocked(j)
-			// The late bytes reopened the sealed chunk: re-seal so it is
-			// re-snapshotted and the ring's terminal state is restored
-			// (lock order h.mu -> rings.mu).
-			h.rings.Seal(j.out)
 		}
 		h.mu.Unlock()
 		h.rings.WaitSpillRoom()
@@ -1031,8 +1041,13 @@ func (h *Hosted) endLocked(j *hostedJob) *scriptCleanup {
 		j.remoteCleanupPending = true
 	}
 	h.settleProbeLocked(j)
+	// An accepted in-flight append (HolderEvent) holds outputMu without h.mu.
+	// Waiting for it keeps its bytes inside the terminal seal and visible to
+	// the lock-result parse (lock order h.mu -> outputMu -> rings.mu).
+	j.outputMu.Lock()
 	h.settleLockOutcomeLocked(j)
 	h.rings.Seal(j.out)
+	j.outputMu.Unlock()
 	cleanup := h.claimScriptLocked(j)
 	j.row.EndedAt = h.opts.Now().UnixMilli()
 	// EndedAt is milliseconds: jobs that end in one tick keep their order by
