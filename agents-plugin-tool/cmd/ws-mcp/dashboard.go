@@ -229,7 +229,8 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	// The hosted exec jobs bind after StartDaemon (their store opens under
 	// the lock); their holders' records and exits go through execLink.
 	execLink := &hostedExecLink{}
-	cron := &cronHost{}
+	cron := newCronHost()
+	defer cron.markReady()
 	alarmsHost := &userAlarmsHost{}
 	meetingsHost := &meetingHost{}
 	holders := newDashboardHolders(dir, logw, execLink, holderExecutable)
@@ -656,6 +657,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		// binding, so none is missed on either side.
 		sched.Reconcile()
 	}
+	cron.markReady()
 	// The hooks read the stores on every change signal the page gets from
 	// the watch and the poll; the watch also sees the daemon's own writes.
 	nudgeHooks, stopHooks := startTrackerHooksWithMeta(tracker, trackerErr, dir, daemon.Endpoint().Port, logw, daemon.Meta(), trackerHookSnapshot)

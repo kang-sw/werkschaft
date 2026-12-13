@@ -145,6 +145,96 @@ func archiveCatalogRow(f archiveFacts, now time.Time) wsmeta.CatalogRow {
 	row.RowJSON, _ = json.Marshal(f.Session)
 	return row
 }
+func archiveParentOwner(id string, f archiveFacts, reverseMini map[string]string) string {
+	owner := f.Runtime.Parent
+	if owner == "" {
+		owner = f.Runtime.MiniOwnerReplyID
+	}
+	if owner == "" {
+		owner = reverseMini[id]
+	}
+	return owner
+}
+
+// populateArchiveParentClosed resolves ParentClosed from in-memory facts, then
+// the hot index (for bounded batches in migrateStep), and finally archived
+// catalog rows when the parent has already been evicted.
+func populateArchiveParentClosed(facts map[string]archiveFacts, idx *Index, archived map[string]wsmeta.CatalogRow, now time.Time) {
+	reverseMini := map[string]string{}
+	for id, f := range facts {
+		if f.Runtime.MiniReplyID != "" {
+			reverseMini[f.Runtime.MiniReplyID] = id
+		}
+	}
+	for id, f := range facts {
+		owner := archiveParentOwner(id, f, reverseMini)
+		if owner == "" {
+			continue
+		}
+		if p, ok := facts[owner]; ok {
+			f.ParentClosed = archiveEnded(p, now) || p.Session.Hidden || p.Catalog.Location == wsmeta.ArchiveArchived
+			facts[id] = f
+			continue
+		}
+		if idx != nil {
+			if p, ok := idx.PeekSession(owner); ok {
+				f.ParentClosed = p.EndedAt != "" || p.Hidden
+				facts[id] = f
+				continue
+			}
+		}
+		if p, ok := archived[owner]; ok && p.Location == wsmeta.ArchiveArchived {
+			f.ParentClosed = true
+			facts[id] = f
+		}
+	}
+}
+
+func (a *sessionArchive) populateParentClosed(ctx context.Context, facts map[string]archiveFacts) error {
+	var missing []string
+	if a != nil && a.meta != nil {
+		reverseMini := map[string]string{}
+		for id, f := range facts {
+			if f.Runtime.MiniReplyID != "" {
+				reverseMini[f.Runtime.MiniReplyID] = id
+			}
+		}
+		seen := map[string]bool{}
+		for id, f := range facts {
+			owner := archiveParentOwner(id, f, reverseMini)
+			if owner == "" || seen[owner] || !ValidReplyID(owner) {
+				continue
+			}
+			if _, ok := facts[owner]; ok {
+				continue
+			}
+			if a.idx != nil {
+				if _, ok := a.idx.PeekSession(owner); ok {
+					continue
+				}
+			}
+			seen[owner] = true
+			missing = append(missing, owner)
+		}
+	}
+	var archived map[string]wsmeta.CatalogRow
+	if len(missing) > 0 {
+		var err error
+		archived, err = a.meta.CatalogGet(ctx, missing)
+		if err != nil {
+			return err
+		}
+	}
+	var idx *Index
+	now := time.Now()
+	if a != nil {
+		idx = a.idx
+		now = a.now()
+	}
+	populateArchiveParentClosed(facts, idx, archived, now)
+	return nil
+}
+
 func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveGroup {
 	edges := map[string][]string{}
 	link := func(a, b string) {
@@ -153,12 +243,8 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 			edges[b] = append(edges[b], a)
 		}
 	}
-	reverseMini := map[string]string{}
 	children := map[string]bool{}
 	for id, f := range facts {
-		if f.Runtime.MiniReplyID != "" {
-			reverseMini[f.Runtime.MiniReplyID] = id
-		}
 		if f.Runtime.Parent != "" {
 			children[f.Runtime.Parent] = true
 		}
@@ -209,19 +295,7 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 			pin(v)
 		}
 	}
-	for id, f := range facts {
-		owner := f.Runtime.Parent
-		if owner == "" {
-			owner = f.Runtime.MiniOwnerReplyID
-		}
-		if owner == "" {
-			owner = reverseMini[id]
-		}
-		if p, ok := facts[owner]; ok {
-			f.ParentClosed = archiveEnded(p, now) || p.Session.Hidden || p.Catalog.Location == wsmeta.ArchiveArchived
-			facts[id] = f
-		}
-	}
+	populateArchiveParentClosed(facts, nil, nil, now)
 	for id, f := range facts {
 		if t, _ := classifyArchiveTier(f, now); t == 5 {
 			pin(id)

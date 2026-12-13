@@ -19,5 +19,11 @@ func (a *sessionArchive) pruneAdmissions() {
 		}
 		return true
 	})
+	a.detachRefused.Range(func(id, value any) bool {
+		if !now.Before(value.(time.Time)) {
+			a.detachRefused.CompareAndDelete(id, value)
+		}
+		return true
+	})
 	a.coldReads.prune(now)
 }

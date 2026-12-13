@@ -31,6 +31,12 @@ type SessionArchiveRuntime interface {
 // SessionArchiveRelations supplies indexed ownership discovery for production runtimes.
 type SessionArchiveRelations interface{ ArchiveRelatedIDs([]string) []string }
 
+// SessionArchiveReady optionally blocks archive migration until runtime startup
+// dependencies (such as runner records and cron) are bound.
+type SessionArchiveReady interface {
+	WaitArchiveReady(context.Context) error
+}
+
 type ArchiveRuntimeFacts struct {
 	Known, Resident, Parked, Closed, Retired             bool
 	Lead                                                 bool
@@ -88,6 +94,8 @@ type sessionArchive struct {
 	detachRefused                             sync.Map // hot member ID -> retry time; bounded by refused hot working set
 	dirty                                     sync.Map
 	passing                                   atomic.Bool
+	evictHitCap                               atomic.Bool
+	skippedInvalidLogOnce                     atomic.Bool
 	registrationReads, promotions, rearchives atomic.Int64
 	yield                                     func(context.Context) error
 	after                                     func(time.Duration) <-chan time.Time
