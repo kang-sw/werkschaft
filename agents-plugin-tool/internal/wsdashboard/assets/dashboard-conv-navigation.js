@@ -502,7 +502,7 @@
   // nearTop loads older entries when the conversation is scrolled to (or
   // too short to scroll away from) its top.
   function nearTop() {
-    // A swap's boot reads in the read phase (dashboard-layout-phase.js).
+    // A swap's boot reads in the read phase (wb/layout-phase.js).
     if (typeof swapBoot !== "undefined" && swapBoot) {
       wsReadPhase(function () {
         var needs = convo && visible(convo) && ConvoScroll.plannedTop() < 160;

@@ -37,7 +37,7 @@ var title = "(9) Board - x", html = new E();
 var document = { body: new E(), documentElement: html, getElementById: function (id) { return id === "bcol" ? host : null; },
   querySelector: function () { return null; }, querySelectorAll: function () { return items; }, createElement: function () { return new E(); } };
 Object.defineProperty(document, "title", { get: function () { return title; }, set: function (v) { title = v; } });
-var window = { IntersectionObserver: IntersectionObserver, innerHeight: 800, addEventListener: function () {}, removeEventListener: function () {} };
+var window = { requestAnimationFrame: requestAnimationFrame, cancelAnimationFrame: cancelAnimationFrame, IntersectionObserver: IntersectionObserver, innerHeight: 800, addEventListener: function () {}, removeEventListener: function () {} };
 `
 
 // TestPillTitleDefersToTheDashboard pins that the open-question pill never
@@ -60,10 +60,12 @@ func TestPillTitleDefersToTheDashboard(t *testing.T) {
 		"hosted": pillPrelude + `
 html.attrs["data-wb-titlehost"] = "";
 var got = [];
-` + pill + `
+` + schedulerHarness(t) + pill + `
+wsLayoutFlush();
 check("hosted: no title write before the hook exists", [title, html.getAttribute("data-wb-title")], ["(9) Board - x", null]);
 window.wbTitleCount = function (n) { got.push(n); };
-` + pill + `
+` + schedulerHarness(t) + pill + `
+wsLayoutFlush();
 check("hosted: the count goes to the hook", got.slice(-1), [2]);
 check("hosted: title untouched", title, "(9) Board - x");
 process.stdout.write(bad.join("\n"));`,
@@ -106,7 +108,8 @@ function row(state) {
   return e;
 }
 items = [row("no"), row("ticked"), row(""), row("")];
-` + string(data) + `
+` + schedulerHarness(t) + string(data) + `
+wsLayoutFlush();
 check("a staged no and a ticked box answer their rows", got.slice(-1), [2]);
 process.stdout.write(bad.join("\n"));`
 	out, err := nodeScript(node, script).CombinedOutput()

@@ -93,7 +93,7 @@ function bootstrap(opts = {}) {
     var root=doc.documentElement, framed=false, rid='browser-session', shHidden=false;
     ${anchorJs}
 
-    ${read(WSD, 'dashboard-layout-phase.js')}
+    ${read(WSD, '../../wswhiteboard/assets/layout-phase.js')}
     ${read(WSW, 'stream-view.js')}
     var board = region('board');
     var kit = viewKit(window);

@@ -18,6 +18,7 @@ const assets = path.join(__dirname, '../assets');
       <section class="topic"><div class="card policy" id="item-b">Question</div></section>
       <section class="topic"><div class="card policy" id="item-c">Question</div></section></div>`);
     await page.evaluate(() => { window.wsT = key => key; });
+    await page.addScriptTag({content: fs.readFileSync(path.join(assets, fs.existsSync(path.join(assets, 'layout-phase.js')) ? 'layout-phase.js' : '../../wsdashboard/assets/dashboard-layout-phase.js'), 'utf8')});
     await page.addScriptTag({content: fs.readFileSync(path.join(assets, 'pill.js'), 'utf8')});
     await page.evaluate(() => { document.querySelector('#bcol').scrollTop = 300; });
     async function settle() { await page.waitForTimeout(500); }

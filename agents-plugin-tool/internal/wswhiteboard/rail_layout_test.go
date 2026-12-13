@@ -74,7 +74,7 @@ getComputedStyle = function (e) {
 var tick = frame;
 frame = function () { wrote = false; checking = true; tick(); checking = false; };
 function scroll(y) { board.scrollTop = y; listeners.scroll(); frame(); }
-` + string(data) + `
+` + schedulerHarness(t) + string(data) + `
 frame();
 check("initial inset read", insetReads, 1);
 scroll(10); frame();

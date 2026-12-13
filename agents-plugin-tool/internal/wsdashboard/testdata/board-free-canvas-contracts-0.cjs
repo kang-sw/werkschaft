@@ -406,6 +406,7 @@ test('5b. rail.js free-canvas reads rects ONLY for mounted window cards, draws t
   ctx.window = ctx;
   ctx.innerHeight = 800;
   vm.createContext(ctx);
+  vm.runInContext(layoutPhaseSrc, ctx);
   vm.runInContext(railSrc, ctx);
   while (rafs.length) rafs.shift()();
 
@@ -499,6 +500,7 @@ test('5c. pill.js classifies open asks inside data-wb-offwindow topics via WsBoa
   ctx.window = ctx;
   ctx.innerHeight = 800;
   vm.createContext(ctx);
+  vm.runInContext(layoutPhaseSrc, ctx);
   vm.runInContext(pillSrc, ctx);
   while (rafs.length) rafs.shift()();
 

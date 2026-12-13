@@ -112,7 +112,7 @@ func TestPhase1ProgressiveLookBrowser(t *testing.T) {
 
 // TestSwapForcedLayoutsBrowser checks in Chromium, from a trace, how many
 // layouts a session swap forces: the boot's geometry reads run in one read
-// phase (dashboard-layout-phase.js), not one per write, and the count stays
+// phase (../../wswhiteboard/assets/layout-phase.js), not one per write, and the count stays
 // within the script's bound.
 func TestSwapForcedLayoutsBrowser(t *testing.T) {
 	if testing.Short() {

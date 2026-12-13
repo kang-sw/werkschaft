@@ -127,39 +127,10 @@ func (a *dashboardAssets) buildFrameFiles() {
 	d.FrameWhiteboardFile = add(string(d.WhiteboardCSS), "css")
 	d.FrameCSSFile = add(string(d.CSS)+"\n"+string(d.TrackerCSS), "css")
 	d.FrameXtermFile = add(string(d.XtermCSS), "css")
-	mermaid, _ := json.Marshal(d.MermaidFile)
-	katex, _ := json.Marshal(d.KaTeXFile)
 	// Preserve the former classic scripts' source order and existing wrappers.
 	// The explicit separator also protects a trailing line comment/ASI site.
-	wbBlock := make([]scriptPart, 0, 7+len(a.wbFormParts))
-	wbBlock = append(wbBlock, scriptPart{content: "window.wbForm = function () {\n"})
-	wbBlock = append(wbBlock, a.wbFormParts...)
-	wbBlock = append(wbBlock,
-		scriptPart{content: "};\nwindow.wbMermaid = function () {\n"},
-		scriptPart{file: "mermaid-init.js", content: string(d.MermaidInit)},
-		scriptPart{content: "};\nwindow.wbMermaidFile = " + string(mermaid) + ";\nwindow.wbMath = function () {\n"},
-		scriptPart{file: "math-init.js", content: string(d.MathInit)},
-		scriptPart{content: "};\nwindow.wbKatexFile = " + string(katex) + ";"},
-	)
-	groups := [][]scriptPart{
-		{{file: "confirm.js", content: string(d.ConfirmScript)}},
-		{{file: "answers.js", content: string(d.AnswersScript)}},
-		wbBlock,
-		a.wbViewerParts,
-		{{file: "toast.js", content: string(d.ToastScript)}},
-		{{file: "hold-confirm.js", content: string(d.HoldConfirmScript)}},
-		a.trackerParts,
-		a.mentionParts,
-		{{file: "rail.js", content: string(d.RailScript)}},
-		{{file: "memo.js", content: string(d.MemoScript)}},
-		a.usageParts,
-		{{file: "shell.js", content: string(d.ShellScript)}},
-		a.cardsParts,
-		a.overviewParts,
-		{{file: "preview.js", content: string(d.PreviewScript)}},
-		{{file: "panelcard.js", content: string(d.PanelScript)}},
-		a.filesParts,
-	}
+	wbBlock := frameWhiteboardBlock(a)
+	groups := frameScriptGroups(a, wbBlock)
 	frameParts := make([]scriptPart, 0, 64)
 	for i, grp := range groups {
 		if i > 0 {
@@ -218,5 +189,45 @@ func (a *dashboardAssets) buildFrameFiles() {
 		d.FrameI18nFiles[lang.Code] = add(string(wsi18n.ScriptExceptKeeping(lang.Code, []string{"js.settings."}, companionShellSettingsKeepPrefixes)), "js")
 		d.SettingsI18nFiles[lang.Code] = add(string(wsi18n.SubsetScriptKeys(lang.Code, "js.settings.", shared...)), "js")
 		d.TierRoutingI18nFiles[lang.Code] = add(tierRoutingI18nMergeScript(lang.Code, trExact), "js")
+	}
+}
+
+func frameWhiteboardBlock(a *dashboardAssets) []scriptPart {
+	d := &a.data
+	mermaid, _ := json.Marshal(d.MermaidFile)
+	katex, _ := json.Marshal(d.KaTeXFile)
+	parts := make([]scriptPart, 0, 7+len(a.wbFormParts))
+	parts = append(parts, scriptPart{content: "window.wbForm = function () {\n"})
+	parts = append(parts, a.wbFormParts...)
+	parts = append(parts,
+		scriptPart{content: "};\nwindow.wbMermaid = function () {\n"},
+		scriptPart{file: "mermaid-init.js", content: string(d.MermaidInit)},
+		scriptPart{content: "};\nwindow.wbMermaidFile = " + string(mermaid) + ";\nwindow.wbMath = function () {\n"},
+		scriptPart{file: "math-init.js", content: string(d.MathInit)},
+		scriptPart{content: "};\nwindow.wbKatexFile = " + string(katex) + ";"},
+	)
+	return parts
+}
+
+func frameScriptGroups(a *dashboardAssets, wbBlock []scriptPart) [][]scriptPart {
+	d := &a.data
+	return [][]scriptPart{
+		{{file: "confirm.js", content: string(d.ConfirmScript)}},
+		{{file: "answers.js", content: string(d.AnswersScript)}},
+		wbBlock,
+		a.wbViewerParts,
+		{{file: "toast.js", content: string(d.ToastScript)}},
+		{{file: "hold-confirm.js", content: string(d.HoldConfirmScript)}},
+		a.trackerParts,
+		a.mentionParts,
+		{{file: "rail.js", content: string(d.RailScript)}},
+		{{file: "memo.js", content: string(d.MemoScript)}},
+		a.usageParts,
+		{{file: "shell.js", content: string(d.ShellScript)}},
+		a.cardsParts,
+		a.overviewParts,
+		{{file: "preview.js", content: string(d.PreviewScript)}},
+		{{file: "panelcard.js", content: string(d.PanelScript)}},
+		a.filesParts,
 	}
 }

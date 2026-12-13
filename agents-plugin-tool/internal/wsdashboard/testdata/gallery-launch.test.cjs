@@ -15,8 +15,8 @@ class El {
   }
   get textContent() { return this._tc; }
   set textContent(v) { this._tc = String(v == null ? '' : v); this.children.forEach(c => {c.parentNode = null;}); this.children = []; }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
-  removeAttribute(k) { delete this.attrs[k]; }
+  setAttribute(k, v) { assert.notEqual(global.window?.wsLayoutScheduler?.phase(), "read"); this.attrs[k] = String(v); }
+  removeAttribute(k) { assert.notEqual(global.window?.wsLayoutScheduler?.phase(), "read"); delete this.attrs[k]; }
   hasAttribute(k) { return k in this.attrs; }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   appendChild(c) { if (c.parentNode) c.remove(); this.children.push(c); c.parentNode = this; return c; }
@@ -25,13 +25,24 @@ class El {
   addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
   focus() { El.focused = this; }
   click() { this.fire('click'); }
-  fire(t, e = {}) { (this.listeners[t] || []).forEach(fn => fn(Object.assign({ preventDefault() {}, stopPropagation() {} }, e))); }
+  fire(t, e = {}) { (this.listeners[t] || []).forEach(fn => fn(Object.assign({ preventDefault() {}, stopPropagation() {} }, e))); if (!global.window.manualFrames) global.window.wsLayoutScheduler.flush(); }
   find(pred, out = []) { if (pred(this)) out.push(this); this.children.forEach(c => c.find(pred, out)); return out; }
 }
 
 function load() {
   global.document = { createElement: t => new El(t), querySelector: sel => (global.document.mounted || []).includes(sel) ? new El('button') : null };
-  global.window = {};
+  const frames = new Map(); let frameID = 0;
+  global.window = {wsLayoutPhaseAssert:"throw", setTimeout: fn => setImmediate(fn),
+    requestAnimationFrame: fn => { frames.set(++frameID, fn); return frameID; },
+    cancelAnimationFrame: id => frames.delete(id),
+    runFrames() { const batch = [...frames.values()]; frames.clear(); batch.forEach(fn => fn()); },
+    async settle() {
+      // Loader microtasks -> afterPaint frame -> mount task -> notification write.
+      await new Promise(setImmediate); this.runFrames();
+      await new Promise(setImmediate); this.runFrames();
+      await new Promise(setImmediate); this.runFrames();
+    }};
+  require('node:vm').runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../wswhiteboard/assets/layout-phase.js'), 'utf8'), {window:global.window, setTimeout, clearTimeout});
   delete require.cache[require.resolve("../assets/dashboard-weather-feed.js")];
   delete require.cache[require.resolve("../assets/gal-launch-weather.js")];
   global.window.WsGalLaunchWeather = require("../assets/gal-launch-weather.js");
@@ -517,9 +528,11 @@ function scenery(plus = true, saved = null, loader, weather) {
   const ui = L.attach({ host, t: T, icon: () => '', loadScenery: () => {
     loads++; return loader ? loader() : { mount: o => (mounts.push(o), handle) };
   }});
+  const reset = ui.reset; ui.reset = () => { reset(); global.window.wsLayoutScheduler.flush(); };
+  global.window.wsLayoutScheduler.flush();
   const find = cls => host.find(e => e.className.split(' ').includes(cls))[0];
   return { host, root, gal, ui, reads, writes, observers, active, mounts, find, applied,
-    toggle: () => find('gl-scenery-toggle').fire('click'), flush: () => new Promise(r => setImmediate(r)),
+    toggle: () => find('gl-scenery-toggle').fire('click'), flush: () => global.window.settle(),
     counts: () => [loads, disposed, reseeds] };
 }
 test('scenery default OFF and ordinary hosts have no side effects', async () => {
@@ -565,8 +578,8 @@ test('scenery ON caches loader, gates visibility, reset preserves state and clea
     s.host.removeAttribute('data-active'); s.ui.reset(); assert.equal(s.active.at(-1), false);
     s.host.setAttribute('data-active',''); s.ui.reset(); assert.equal(s.active.at(-1), true);
     const io = s.observers.at(-1);
-    io.fn([{target:s.host,isIntersecting:false}]); assert.equal(s.active.at(-1),false);
-    io.fn([{target:s.host,isIntersecting:true}]); assert.equal(s.active.at(-1),true);
+    io.fn([{target:s.host,isIntersecting:false}]); global.window.wsLayoutScheduler.flush(); assert.equal(s.active.at(-1),false);
+    io.fn([{target:s.host,isIntersecting:true}]); global.window.wsLayoutScheduler.flush(); assert.equal(s.active.at(-1),true);
     const n = s.active.length; s.ui.refresh(); assert.equal(s.active.length, n);
     const mountedCanvas = s.host.children[0].children[0];
     s.toggle(); s.ui.reset(); assert.equal(s.host.hasAttribute('data-scenery'), false);
@@ -585,6 +598,7 @@ test('scenery ON caches loader, gates visibility, reset preserves state and clea
 });
 test('portal geometry follows ancestor transforms without observing unrelated transitions', async () => {
   const s = scenery(); s.toggle(); await s.flush();
+  global.window.manualFrames = true;
   const queued = [];
   global.window.requestAnimationFrame = fn => (queued.push(fn), queued.length);
   global.document.fire('transitionend', {propertyName:'opacity', target:s.host});
@@ -621,9 +635,9 @@ test('scenery micro-chip lifts above dock via ResizeObserver when right gutter c
   s.host.clientWidth = 1240; bar.offsetWidth = 305;
   s.toggle(); await s.flush();
   assert.equal(s.host.hasAttribute('data-chip-above'), true, 'wide verbose chip lifts above dock at 1240px');
-  bar.offsetWidth = 190; ros[0].fn();
+  bar.offsetWidth = 190; ros[0].fn(); global.window.wsLayoutScheduler.flush();
   assert.equal(s.host.hasAttribute('data-chip-above'), false, 'compact chip settles in bottom-right gutter');
-  s.host.clientWidth = 1199; ros[0].fn();
+  s.host.clientWidth = 1199; ros[0].fn(); global.window.wsLayoutScheduler.flush();
   assert.equal(s.host.hasAttribute('data-chip-above'), true, 'sub-1200px pane keeps chip above dock');
   s.toggle();
   assert.equal(s.host.hasAttribute('data-chip-above'), false, 'scenery OFF clears data-chip-above');
@@ -717,10 +731,12 @@ test('framed launcher publishes through shell and forwards inline forms without 
   global.window.WsSceneryManager={create:()=>{throw new Error('framed launcher must not mount locally');}};
   const ui=L.attach({host,t:T,icon:()=>'',globalEnabled:true,onGlobalLaunch:p=>{launched.push(p);return {ok:true};}});
   host.find(e=>e.className.includes('gl-scenery-toggle'))[0].click();
+  global.window.wsLayoutScheduler.flush();
   assert.equal(sends[0][0],'presentation'); assert.equal(sends[0][1].rid,'r1');
   receive({state:'context-lost',contextLost:true,ready:false,portalOwner:'',yielded:false});
   assert.equal(host.hasAttribute('data-scenery'),true); assert.deepEqual(writes,[['ws.gallery.scenery.v1','1']]);
   receive({state:'ready',contextLost:false,ready:true,portalOwner:'board-gallery',yielded:false,seed:'7',archetype:'lake'});
+  global.window.wsLayoutScheduler.flush();
   assert.equal(host.getAttribute('data-scenery-portal'),'1');
   assert.equal(host.getAttribute('data-scenery-seed'),'7');
   action({action:'target',target:'global'});
@@ -772,4 +788,66 @@ test('weather feed shares one flight, replays cache, invalidates and stops at ze
   assert.equal(errs.at(-1).adapted, null); assert.equal(errs.at(-1).error, true);
   u();
   feed._resetForTest();
+});
+
+test('scenery scheduler coalesces reads, caches clips, invalidates and cancels on teardown', async () => {
+  const phases = [], presentations = [];
+  const s = scenery(true, null, null, w => {
+    w.WsSceneryManager = {create: () => ({setPresentation: p => {
+      phases.push(w.wsLayoutScheduler.phase()); presentations.push(p);
+    }, unregister() {}, dispose() {}})};
+  });
+  let styles = 0, bounds = 0, frames = 0;
+  const w = global.window, d = global.document, scheduler = w.wsLayoutScheduler;
+  const ancestor = new El('section');
+  s.host.parentElement = ancestor;
+  w.getComputedStyle = () => { assert.equal(scheduler.phase(), 'read'); styles++; return {overflowX:'hidden', overflowY:'auto'}; };
+  ancestor.getBoundingClientRect = s.host.getBoundingClientRect = () => {
+    assert.equal(scheduler.phase(), 'read'); bounds++; return {left:10, top:20, right:310, bottom:220, width:300, height:200};
+  };
+  const raf = w.requestAnimationFrame;
+  w.requestAnimationFrame = fn => {frames++; return raf(fn);};
+  w.manualFrames = true;
+  d.fire('scroll'); assert.equal(frames, 0); assert.equal(bounds, 0);
+  s.toggle(); scheduler.flush();
+  assert.equal(styles, 1); assert.equal(bounds, 2); assert.deepEqual(phases, ['write']);
+  const before = frames;
+  d.fire('scroll'); d.fire('scroll'); d.fire('scroll');
+  assert.equal(bounds, 2, 'listeners read no geometry'); assert.equal(frames, before + 1);
+  scheduler.flush(); assert.equal(styles, 1); assert.equal(bounds, 4);
+  w.fire('resize'); scheduler.flush(); assert.equal(styles, 2);
+  s.observers[0].fn([]); scheduler.flush(); assert.equal(styles, 3, 'DOM/layout mutation invalidates clips');
+  s.host.removeAttribute('data-active'); s.observers[0].fn([]); scheduler.flush();
+  const inactive = [styles,bounds,frames]; d.fire('scroll'); scheduler.flush();
+  assert.deepEqual([styles,bounds,frames], inactive, 'inactive scroll does no queries or frame acquisition');
+  s.host.setAttribute('data-active',''); s.observers[0].fn([]); scheduler.flush();
+  d.fire('scroll'); const atDrop = bounds; s.ui.destroy(); scheduler.flush();
+  assert.equal(bounds, atDrop); assert.equal(presentations.at(-1).visible, true);
+  assert.equal(scheduler.violations.length, 0);
+});
+
+test('a queued scenery pointer sample cannot follow pointerleave or window blur', async () => {
+  const pointers = [];
+  const s = scenery(true, null, null, w => {
+    w.WsSceneryManager = {create: () => ({setPresentation() {}, setPointer: (x, y) => pointers.push([x, y]), unregister() {}, dispose() {}})};
+  });
+  const w = global.window, scheduler = w.wsLayoutScheduler;
+  s.host.getBoundingClientRect = () => ({left:0, top:0, right:200, bottom:100, width:200, height:100});
+  s.toggle(); scheduler.flush();
+  w.manualFrames = true;
+  for (const end of [() => s.host.fire('pointerleave'), () => w.fire('blur')]) {
+    pointers.length = 0;
+    s.host.fire('pointermove', {clientX:150, clientY:25});
+    assert.deepEqual(pointers, [], 'moves wait for the scheduler');
+    end();
+    scheduler.flush(); scheduler.flush();
+    assert.deepEqual(pointers, [[null, null]], 'leave stays the final pointer update');
+  }
+  pointers.length = 0;
+  s.host.fire('pointermove', {clientX:150, clientY:25});
+  scheduler.flush(); scheduler.flush();
+  assert.deepEqual(pointers, [[0.5, 0.5]], 'a move after leave publishes again');
+  w.manualFrames = false;
+  s.ui.destroy(); scheduler.flush();
+  assert.equal(scheduler.violations.length, 0);
 });

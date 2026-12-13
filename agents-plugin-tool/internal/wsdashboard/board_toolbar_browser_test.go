@@ -214,6 +214,9 @@ var board={getBoundingClientRect:function(){return {top:boardTop};}}, col={style
 var doc={scrollingElement:documentScroller,querySelectorAll:function(){return handles;},getElementById:function(){return col;},addEventListener:function(k,fn){listeners[k]=fn;}}, window={addEventListener:function(k,fn){listeners[k]=fn;},ResizeObserver:function(fn){resize=fn;this.observe=function(n){observed.push(n);};}};
 var maxed=null, opt={}, overviewOn=false;
 function scroller(){return active;}
+`+`
+window.requestAnimationFrame=requestAnimationFrame; window.cancelAnimationFrame=cancelAnimationFrame;
+new Function("window", require("./testdata/scheduler-source.cjs")())(window);
 `+floating+`
 floatToolbar();
 check("initial layout is deferred",toolbar.style.getPropertyValue("--toolbar-reserved"),"");

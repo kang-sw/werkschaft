@@ -4,13 +4,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const asset = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
-const phase = fs.readFileSync(path.join(__dirname, '../../wsdashboard/assets/dashboard-layout-phase.js'), 'utf8');
+const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'), 'utf8');
 
 (async () => {
   const browser = await chromium.launch({headless: true,
     ...(process.env.WS_CHROMIUM_EXECUTABLE ? {executablePath: process.env.WS_CHROMIUM_EXECUTABLE} : {})});
   try {
-    for (const phased of [false, true]) {
+    for (const doubleInstall of [false, true]) {
       const page = await browser.newPage({viewport: {width: 1000, height: 700}});
       const errors = [];
       page.on('pageerror', e => errors.push(String(e)));
@@ -29,7 +29,7 @@ const phase = fs.readFileSync(path.join(__dirname, '../../wsdashboard/assets/das
         <div class="panel-owner"><details class="entry-panel" open><summary>Header one</summary><div>Body</div></details></div>
         <div class="panel-owner"><details class="entry-panel" open><summary>Header two</summary><div>Body</div></details></div>
       </div></section></div></body></html>`);
-      const result = await page.evaluate(({pill, rail, phase, phased}) => {
+      const result = await page.evaluate(({pill, rail, phase, doubleInstall}) => {
         let id = 0, clock = 0;
         const queue = new Map();
         window.requestAnimationFrame = fn => { queue.set(++id, fn); return id; };
@@ -37,7 +37,8 @@ const phase = fs.readFileSync(path.join(__dirname, '../../wsdashboard/assets/das
         // Geometry invalidations are explicit so observer delivery cannot add frames.
         window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
         window.wsT = key => key;
-        if (phased) (0, eval)(phase);
+        (0, eval)(phase);
+        if (doubleInstall) (0, eval)(phase);
         (0, eval)(pill);
         (0, eval)(rail);
         window.wbPill.pending = 2;
@@ -84,7 +85,7 @@ const phase = fs.readFileSync(path.join(__dirname, '../../wsdashboard/assets/das
         }
         observer.disconnect();
         return {initial, cases};
-      }, {pill: asset('pill.js'), rail: asset('rail.js'), phase, phased});
+      }, {pill: asset('pill.js'), rail: asset('rail.js'), phase, doubleInstall});
       assert.equal(result.initial.stuck, true, 'initial header is stuck');
       assert.notEqual(result.initial.comp, '');
       assert.notEqual(result.initial.clearance, '');
@@ -104,7 +105,7 @@ const phase = fs.readFileSync(path.join(__dirname, '../../wsdashboard/assets/das
         assert.deepEqual(c.idle.state, result.initial);
       }
       assert.deepEqual(errors, []);
-      console.log('rail scroll deferral: PASS phased=' + phased);
+      console.log('rail scroll deferral: PASS doubleInstall=' + doubleInstall);
       await page.close();
     }
   } finally { await browser.close(); }

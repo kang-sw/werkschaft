@@ -206,22 +206,14 @@
       style(m.s, "scroll-padding-top", (m.inset + m.height + 6) + "px");
       if (maxed && maxed.files) style(maxed.el, "--files-top", Math.max(52, m.bottom + 8) + "px");
     }
-    function update() {
-      frame = 0;
-      applyMetrics(readMetrics());
-    }
     function queue() {
       if (frame) return;
-      if (window.wsReadPhase && window.wsWritePhase) {
-        frame = 1;
-        window.wsReadPhase(function () {
-          frame = 0;
-          var m = readMetrics();
-          if (m) window.wsWritePhase(function () { applyMetrics(m); });
-        });
-        return;
-      }
-      frame = requestAnimationFrame(update);
+      frame = 1;
+      window.wsReadPhase(function () {
+        frame = 0;
+        var m = readMetrics();
+        if (m) window.wsWritePhase(function () { applyMetrics(m); });
+      });
     }
     function resized() { cachedScroller = null; queue(); }
     function onScroll(e) {
@@ -413,48 +405,7 @@
     if (!opt) return;
     if (!toolbar || !toolbar.firstChild || !toolbar.firstChild.firstChild) return;
     if (toolbarFit.probing) { toolbarFit.pending = true; toolbarFit.pendingForce = toolbarFit.pendingForce || !!force; return; }
-    if (window.wsReadPhase && window.wsWritePhase) { fitToolbarPhased(null, force); return; }
-    var face = toolbar.firstChild, row = face.firstChild;
-    var width = toolbar.getBoundingClientRect().width;
-    if (!width) return;
-    var acts = row.querySelector(".board-acts");
-    var actsWidth = acts ? acts.getBoundingClientRect().width : 0;
-    var sig = toolbarContentSig();
-    if (!force && toolbarFit.contentSig === sig && Math.abs(width - toolbarFit.width) < 0.25 && Math.abs(actsWidth - toolbarFit.actsWidth) < 0.25) {
-      placeStatePop();
-      return;
-    }
-    toolbarFit.width = width;
-    toolbarFit.actsWidth = actsWidth;
-    toolbarFit.contentSig = sig;
-    var ui = stateUI && stateUI.root.isConnected ? stateUI : null;
-    var active = doc.activeElement;
-    var wasNarrow = !!(ui && ui.inline.hidden);
-    var inFilter = !!(ui && active && (ui.inline.contains(active) || active === ui.trigger || ui.pop.contains(active)));
-    var modes = ui ? toolbarFit.modes : ["", "compact", "tight"];
-    var chosen = modes[modes.length - 1];
-    toolbarFit.probing = true;
-    try {
-      for (var i = 0; i < modes.length; i++) {
-        applyToolbarFit(modes[i]);
-        if (i === modes.length - 1 || toolbarRowFits(face, row)) {
-          chosen = modes[i];
-          break;
-        }
-      }
-    } finally {
-      toolbarFit.probing = false;
-    }
-    if (ui) {
-      var narrow = chosen === "dropdown" || chosen === "tight";
-      if (narrow !== wasNarrow) {
-        ui.close(false);
-        if (inFilter) (narrow ? ui.trigger : ui.inline.querySelector('[data-filter="' + stateFilter + '"]')).focus({ preventScroll: true });
-      } else if (inFilter && active && active.isConnected && doc.activeElement !== active) {
-        active.focus({ preventScroll: true });
-      }
-      placeStatePop();
-    }
+    fitToolbarPhased(null, force);
   }
   // A swap prepares the widest mode with its initial DOM writes. Later
   // invalidations check the cached width/content in the shared read pass first.

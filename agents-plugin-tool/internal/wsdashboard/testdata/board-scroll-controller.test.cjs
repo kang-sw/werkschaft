@@ -294,7 +294,7 @@ test('a restored selection queues during mounting without probing layout', () =>
 
 test('boot mounting selection waits for the shared layout pass and drops stale work', () => {
   const w = world(10), { ctx: c, nodes, bcol, board } = w;
-  vm.runInContext(asset('wsdashboard', 'dashboard-layout-phase.js'), c);
+  vm.runInContext(asset('wswhiteboard', 'layout-phase.js'), c);
   c.swapBoot = true;
   function mount() {
     c.BoardViewport.reset();
@@ -308,7 +308,7 @@ test('boot mounting selection waits for the shared layout pass and drops stale w
   c.BoardViewport.select(nodes[4], { force: true });
   c.BoardViewport.select(nodes[5], { force: true });
   assert.equal(flushes, 0, 'boot selection never flushes synchronously');
-  assert.equal(c.lpReads.length, 1, 'mounting selections coalesce');
+  // The eventual single flush below verifies coalescing without private queues.
   mount();
   c.BoardViewport.select(nodes[6], { force: true });
   c.wsLayoutFlush();
@@ -336,7 +336,7 @@ for (const measured of [false, true]) {
   test('flow selection uses live geometry instead of model offsets, measured=' + measured, () => {
     const w = world(10), { ctx: c, nodes, bcol, board } = w;
     bcol.overflowY = 'visible';
-    vm.runInContext(asset('wsdashboard', 'dashboard-layout-phase.js'), c);
+    vm.runInContext(asset('wswhiteboard', 'layout-phase.js'), c);
     for (let cycle = 0; cycle < 2; cycle++) {
       c.BoardViewport.reset();
       nodes.forEach(n => board.appendChild(n));

@@ -379,14 +379,11 @@
     function measure() {
       if (railRefocusPending !== pending) return;
       var shown = current() && n.getClientRects().length > 0;
-      if (typeof wsWritePhase === "function") wsWritePhase(function () { apply(shown); });
-      else apply(shown);
+      wsWritePhase(function () { apply(shown); });
     }
     // Expose hover controls with the row writes, measure in the shared read
     // pass, then focus with preventScroll in its final write pass.
-    if (typeof wsReadPhase === "function") wsReadPhase(measure);
-    else if (typeof requestAnimationFrame === "function") requestAnimationFrame(measure);
-    else measure();
+    wsReadPhase(measure);
   }
   if (typeof onSessionReset === "function") onSessionReset(railRefocusClear);
   // railSay says text in the rail's live line (rlive, made once outside

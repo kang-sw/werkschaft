@@ -74,7 +74,7 @@
       if (!watchFrame) {
         watchFrame = true;
         // The session page's read phase, where there is one (wsReadPhase).
-        (win.wsReadPhase || function (f) { win.requestAnimationFrame(f); })(function () {
+        win.wsReadPhase(function () {
           watchFrame = false;
           var scrollers = new Set(), snap = snapshot();
           watchNodes.forEach(function (n) { if (n.isConnected !== false && snap.rendered(n)) scrollers.add(snap.scroller(n)); });
@@ -84,7 +84,7 @@
           // owner disables native anchoring. Do not dirty layout between this
           // snapshot and the session's later geometry readers, or between
           // owners: all their initial scroll positions were read above.
-          (win.wsWritePhase || function (f) { f(); })(function () {
+          win.wsWritePhase(function () {
             initial.forEach(function (s) { if (s.node.isConnected !== false) owner(s.node, s.top); });
           });
         });

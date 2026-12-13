@@ -365,7 +365,7 @@ test("shell resync joins the final boot read pass with the incoming title before
     bootSession(){log.push('boot');c.wsWritePhase(()=>log.push('write'));},
     sessionRun(){log.push('hooks');},connect(){log.push('connect');}};
   c.window=c;vm.createContext(c);
-  vm.runInContext(source('dashboard-layout-phase.js'),c);
+  vm.runInContext(source('../../wswhiteboard/assets/layout-phase.js'),c);
   vm.runInContext(fn('dashboard-session-swap.js','applySwapContent'),c);
   const applied=c.applySwapContent({boot:{title:'incoming'},regions:{}},()=>{
     log.push('resync:'+c.doc.title);

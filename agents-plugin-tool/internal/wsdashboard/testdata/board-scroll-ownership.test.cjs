@@ -78,7 +78,7 @@ test('shared outer history uses the funnel; inner history navigation moves only 
 
 test('cold boot and warm swap bind before the first real history init keep', () => {
   const w = world(15), c = w.ctx;
-  vm.runInContext(dashboard('dashboard-layout-phase.js'), c);
+  vm.runInContext(dashboard('../../wswhiteboard/assets/layout-phase.js'), c);
   vm.runInContext(view, c);
   c.document = c.doc;
   c.doc.scrollingElement = c.doc.documentElement;

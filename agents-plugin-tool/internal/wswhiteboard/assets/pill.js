@@ -792,7 +792,7 @@
     var botGoal = pills.bot.wbMeasure ? pills.bot.wbMeasure.offsetWidth : 0;
     // Write phase: sync server-rendered holds (and clear any newly answered),
     // update topic header open/answered/held chips, then update pills.
-    (window.wsWritePhase || function (f) { f(); })(function () {
+    window.wsWritePhase(function () {
       if (stopped) return;
       applyHoldDOM();
       syncTopicBars();
@@ -833,8 +833,7 @@
   function redrawSoon() {
     if (stopped || typed) return;
     var read = function () { typed = 0; if (!stopped) update(); };
-    if (window.wsReadPhase) { typed = -1; window.wsReadPhase(read); }
-    else typed = requestAnimationFrame(read);
+    typed = -1; window.wsReadPhase(read);
   }
   function onHostClick(e) {
     var t = e && e.target;
@@ -1060,5 +1059,5 @@
     st.sessionID = null;
   };
   }
-  if (window.wsReadPhase) window.wsReadPhase(setup); else setup();
+  window.wsReadPhase(setup);
 })();

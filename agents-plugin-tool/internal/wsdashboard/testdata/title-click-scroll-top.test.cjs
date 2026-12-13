@@ -477,6 +477,7 @@ function bootCards({ freeCanvas = false, reduced = false, collapsed = true, boar
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(require('./scheduler-source.cjs')(), ctx);
   vm.runInContext(gallerySrc, ctx);
   vm.runInContext(cardsSrc, ctx);
   ctx.WsCards.mount(board, {
@@ -486,6 +487,7 @@ function bootCards({ freeCanvas = false, reduced = false, collapsed = true, boar
     host: document.body,
     mode: () => ({ width: wide ? 1600 : 1200, tabs: false }),
   });
+  ctx.wsLayoutFlush();
   function flushZeroTimers() {
     while (zeroTimers.length) zeroTimers.shift()();
   }
@@ -793,6 +795,7 @@ test('7. Free-canvas E2E with real dashboard-board-anchor.js: already-anchored s
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(require('./scheduler-source.cjs')(), ctx);
   vm.runInContext(gallerySrc, ctx);
   vm.runInContext(cardsSrc, ctx);
   vm.runInContext(anchorSrc, ctx);
