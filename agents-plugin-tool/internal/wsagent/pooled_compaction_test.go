@@ -707,9 +707,10 @@ func TestPooledWorkerExplicitSummaryKeepsPostCutHistory(t *testing.T) {
 	c.do(func() {
 		in := externalRotationInput{rec: c.record(), hasDelta: true, summary: explicit.Summary(), rereadBudget: wscompact.RereadBytes}
 		in.rec.Lead = false
+		// Failed results retain body evidence; passing results intentionally carry metadata only.
 		in.summaryTranscript = wscompact.BuildTranscript(wscompact.TranscriptInput{
 			Dialog: []wscompact.DialogItem{{Kind: wscompact.DialogUser, Text: strings.Repeat("post-cut progress ", 200)}},
-			Tools:  wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: []wscompact.ToolEvidence{{Kind: wscompact.ToolEvidenceKind("tool_result"), Tool: "check", Body: "regression confirmed"}}},
+			Tools:  wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: []wscompact.ToolEvidence{{Kind: wscompact.ToolEvidenceResult, Tool: "check", Failed: true, Body: "regression confirmed"}}},
 		})
 		pending = rotationPending(c.startPooledRotation(&compactRequest{rotate: true, lead: explicit}, "manual", in))
 	})
