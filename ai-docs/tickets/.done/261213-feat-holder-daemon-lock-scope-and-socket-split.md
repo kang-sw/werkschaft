@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 26682573814e7b5c
 sage-review-completeness-reviewed: 26682573814e7b5c
+completed: 2026-12-13
 ---
 
 # Holder-Daemon Bidirectional Lock-Scope Cleanup and Core TCP Connection Split
@@ -183,3 +184,8 @@ Verification (w5090, bounded parallelism):
 - Lite review: correctness and performance reviewers both clean.
 
 Not covered: native Windows execution, and a real old-binary daemon/holder round trip (compatibility is covered by the legacy-style client integration test and source review).
+
+
+## Resolution (2026-12-13)
+
+Phase 1 lock-scope/CPU cleanup (a1081101eb..1678a94c07) and Phase 2 role-partitioned Core connections (d4fbcb6835..30f00c0691) landed on impl/develop/claw-gamma-karma; integrated w5090 race verification and lite reviews recorded in each Result.
