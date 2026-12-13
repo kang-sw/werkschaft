@@ -366,6 +366,9 @@ func admissionIntake(t *testing.T, s *Server, key string, events ...map[string]a
 
 func TestLiveAdmissionRenewalPreservesRunningState(t *testing.T) {
 	f := newLiveFixture(t, true)
+	// The live session holds its output-rate log open until the hub closes;
+	// Windows cannot remove the temp dir while that handle is open.
+	t.Cleanup(f.server.live.close)
 	fastLive(t, time.Hour)
 	f.server.dashboardTouch(f.keyA, f.root, false)
 	if out := admissionIntake(t, f.server, f.keyA,
