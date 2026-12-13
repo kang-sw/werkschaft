@@ -1025,7 +1025,13 @@ func fsWalk(root string, protection *fsProtection, visit func(path string, d fs.
 			entries, err := f.ReadDir(min(fsWalkBatch, max(1, fsGrepScanEntries-o.entries+1)))
 			sort.Slice(entries, func(a, b int) bool { return entries[a].Name() < entries[b].Name() })
 			for _, e := range entries {
-				if o.checkTime(filepath.Join(dir, e.Name())) {
+				p := filepath.Join(dir, e.Name())
+				// Stop diagnostics may name only admitted entries, including links.
+				if protection.DeniesEntry(dir, openedDir, e.Name()) ||
+					(e.Type()&fs.ModeSymlink != 0 && protection.DeniesLink(p)) {
+					continue
+				}
+				if o.checkTime(p) {
 					f.Close()
 					return stop()
 				}
@@ -1034,10 +1040,6 @@ func fsWalk(root string, protection *fsProtection, visit func(path string, d fs.
 					f.Close()
 					o.halt("entries", filepath.Join(dir, e.Name()))
 					return stop()
-				}
-				p := filepath.Join(dir, e.Name())
-				if protection.DeniesEntry(dir, openedDir, e.Name()) {
-					continue
 				}
 				if e.Name() == ".git" && (e.IsDir() || o.directories) {
 					continue

@@ -132,11 +132,20 @@ func (s *Server) newFSCacheGuard(key string) *fsCacheGuard {
 		}
 	}
 	seen := map[string]bool{}
+	// Resolve each cleaned literal once within this request, even when it is
+	// both a cache and a state root. Never reuse resolutions across calls.
+	resolved := map[string]string{}
 	add := func(path string, state bool) {
 		if path == "" || !filepath.IsAbs(path) {
 			return
 		}
-		for _, spelling := range []string{filepath.Clean(path), fsGuardResolve(path)} {
+		path = filepath.Clean(path)
+		real, ok := resolved[path]
+		if !ok {
+			real = fsGuardResolve(path)
+			resolved[path] = real
+		}
+		for _, spelling := range []string{path, real} {
 			segments := fsGuardSegments(spelling)
 			id := strings.ToLower(strings.Join(segments, "/"))
 			if state {

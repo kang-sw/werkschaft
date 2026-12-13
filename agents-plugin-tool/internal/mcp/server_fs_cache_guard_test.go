@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -568,5 +569,63 @@ func TestFSCacheGuardNotesListFormatting(t *testing.T) {
 	out, failed = fx.call("fs.list", map[string]any{"path": root, "format": "json"})
 	if failed || !strings.Contains(out, `"name":"nested"`) || !strings.Contains(out, `"name":"note.json"`) {
 		t.Fatalf("notes JSON child names changed: failed=%v: %s", failed, out)
+	}
+}
+
+func TestFSCacheGuardStopFrontier(t *testing.T) {
+	for _, reason := range []string{"entries", "time"} {
+		for _, tool := range []string{"grep", "glob"} {
+			for _, format := range []string{"text", "json"} {
+				t.Run(reason+"/"+tool+"/"+format, func(t *testing.T) {
+					fx, _, _ := newFSCacheGuardFixture(t)
+					root := t.TempDir()
+					for _, name := range []string{"a-admitted", "b-protected", "z-unvisited"} {
+						if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
+							t.Fatal(err)
+						}
+					}
+					// Both spellings cover the protected child on platforms with temp aliases.
+					hidden := filepath.Join(root, "b-protected")
+					guard := &fsCacheGuard{roots: []fsGuardRoot{
+						{segments: fsGuardSegments(hidden)}, {segments: fsGuardSegments(fsGuardResolve(hidden))},
+					}}
+					if reason == "entries" {
+						setCap(t, &fsGrepScanEntries, 1)
+					} else {
+						// Initialization, directory, batch, first admitted entry; then expire.
+						fsDeadlineClock(t, 4)
+					}
+					var out string
+					var err error
+					if tool == "glob" {
+						out, err = fsGlob(guard, root, "**", false, 0, 100, format == "json")
+					} else {
+						out, err = fsGrepWithOptions(fx.root, root, "hit", "", fsGrepOptions{guard: guard, mode: "content", limit: 100, jsonFormat: format == "json"})
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					if strings.Contains(out, "b-protected") {
+						t.Fatalf("protected frontier disclosed: %s", out)
+					}
+					if !strings.Contains(out, "stopped at z-unvisited") {
+						t.Fatalf("missing admitted stop notice: %s", out)
+					}
+					if format == "json" {
+						var result struct {
+							Stopped  bool            `json:"scan_stopped"`
+							Frontier string          `json:"scan_frontier"`
+							Stats    fsGrepScanStats `json:"scan_stats"`
+						}
+						if err := json.Unmarshal([]byte(out), &result); err != nil {
+							t.Fatal(err)
+						}
+						if !result.Stopped || result.Frontier != "z-unvisited" || result.Stats.StopReason != reason {
+							t.Fatalf("unexpected stop: %+v", result)
+						}
+					}
+				})
+			}
+		}
 	}
 }
