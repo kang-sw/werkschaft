@@ -63,7 +63,7 @@ raf	internal/wsdashboard/assets/dashboard-companion-stage-bay.js	create.schedule
 raf	internal/wsdashboard/assets/dashboard-companion-stage-geometry.js	resizeControl	debt	Existing frame acquisition in resizeControl	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-companion-stage.js	mount.schedule	debt	Existing frame acquisition in mount.schedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-companion-stage.js	mount.schedule.S.idleTimer	debt	Existing frame acquisition in mount.schedule.S.idleTimer	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-companion-vrm.js	makeVrmRig.rigApi.setSceneLighting	debt	Existing frame acquisition in makeVrmRig.rigApi.setSceneLighting	migrate this component to the document scheduler in follow-up work
+raf	internal/wsdashboard/assets/dashboard-companion-vrm-viewport.js	create.requestLightingRedraw	debt	Existing frame acquisition in create.requestLightingRedraw	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-composer-delivery.js	outboxAcked	debt	Existing frame acquisition in outboxAcked	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-composer-images.js	revealCaret	debt	Existing frame acquisition in revealCaret	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-composer-input.js	grow	debt	Existing frame acquisition in grow	migrate this component to the document scheduler in follow-up work

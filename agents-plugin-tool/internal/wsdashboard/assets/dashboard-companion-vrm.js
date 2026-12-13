@@ -253,27 +253,7 @@
       return true;
     }
 
-    let lightingFrame = 0, lightingJob = null, lightingPending = false;
-    function syncVrmResources() {
-      vrmLease?.setResources({ raf: !S.disposed && vrmLease.isActive() && (lightingFrame || lightingJob) ? 1 : 0, timers: 0, listeners: 0 });
-    }
-    function cancelLighting() {
-      lightingPending = false;
-      lightingJob?.cancel?.();
-      lightingJob = null;
-      if (lightingFrame) cancelAnimationFrame(lightingFrame);
-      lightingFrame = 0;
-      syncVrmResources();
-    }
-    function redrawSceneLighting() {
-      lightingPending = false;
-      lightingJob = null;
-      lightingFrame = 0;
-      syncVrmResources();
-      if (S.disposed || S.paused || S.docHidden || S.contextLost || !S.renderer || !S.vrm || S.container?.ownerDocument?.hidden || (vrmLease && !vrmLease.isActive())) return;
-      const { rect, bounds } = vp.computeActiveScissorRect();
-      vp.renderFrame(rect, bounds);
-    }
+    const cancelLighting = () => vp.cancelLighting();
     // Hidden tabs draw nothing; on wake the next render must not see a huge dt.
     function onVisibilityChange() {
       const hidden = !!(S.container?.ownerDocument || globalThis.document)?.hidden;
@@ -628,14 +608,14 @@
         S.props?.syncInitialSession(initialRid);
       }
       vrmLease?.dispose("remount");
-      vrmLease = window.wsActivityLease?.register({
+      S.vrmLease = vrmLease = window.wsActivityLease?.register({
         owner: "companion-vrm",
         surface: "vrm-rig",
         releaseCondition: "document hidden, rig paused, or disposed",
         cancelScheduler: true,
         deferSync: true,
         isActive: () => !S.disposed && !S.paused,
-        onActive({ reason }) { if (reason !== "init") syncDocRid(); syncVrmResources(); },
+        onActive({ reason }) { if (reason !== "init") syncDocRid(); vp.syncLightingResources(); },
         onSuspend() { cancelLighting(); }
       }) || null;
       if (typeof MutationObserver === "function" && doc?.documentElement) {
@@ -769,13 +749,7 @@
         if (S.disposed) return;
         S.sceneLighting = snapshot ?? null;
         S.studio?.setSceneLightingOverride?.(S.sceneLighting);
-        if (S.paused || S.docHidden || S.container?.ownerDocument?.hidden || (vrmLease && !vrmLease.isActive()) || lightingFrame || lightingJob || !S.renderer || S.contextLost) return;
-        if (window.wsWritePhase) {
-          lightingPending = true;
-          lightingJob = window.wsWritePhase(redrawSceneLighting, { owner: "companion-vrm", key: "lighting" });
-          if (!lightingPending || !lightingJob?.queued) { lightingPending = false; lightingJob = null; }
-        } else lightingFrame = requestAnimationFrame(redrawSceneLighting);
-        syncVrmResources();
+        vp.requestLightingRedraw();
       },
       setGaze(next) {
         if (!next) return;
@@ -940,7 +914,7 @@
         S.docHidden = false;
         cancelLighting();
         vrmLease?.dispose("dispose");
-        vrmLease = null;
+        S.vrmLease = vrmLease = null;
         ridObserver?.disconnect();
         ridObserver = null;
         S.spawns?.dispose();
