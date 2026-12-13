@@ -2,6 +2,9 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"os"
 	"path/filepath"
 	"strings"
@@ -234,6 +237,100 @@ func TestWatermarkSweepFlowStampSafety(t *testing.T) {
 			after, err := os.ReadFile(wsreview.LedgerPath(root))
 			if err != nil || string(before) != string(after) {
 				t.Fatalf("stamp changed ledger: %v", err)
+			}
+		})
+	}
+}
+
+func TestWatermarkSweepActiveDirectChild(t *testing.T) {
+	for _, tc := range []struct {
+		name, playbook, state, mode, failure               string
+		held, background                                   int
+		process, otherParent, conversationParent, diverged bool
+		want                                               string
+	}{
+		{name: "running", playbook: "review-handler", state: wsagent.StatusRunning, want: "review_watermark_sweep_in_flight"},
+		{name: "hosted token parent", playbook: "review-handler", state: wsagent.StatusRunning, conversationParent: true, want: "review_watermark_sweep_in_flight"},
+		{name: "starting", playbook: "review-handler", state: wsagent.StatusIdle, held: 1, want: "review_watermark_sweep_in_flight"},
+		{name: "failed", playbook: "review-handler", state: wsagent.StatusIdle, held: 1, failure: "backend failed", want: "review_watermark_sweep"},
+		{name: "background work", playbook: "review-handler", state: wsagent.StatusIdle, background: 1, want: "review_watermark_sweep_in_flight"},
+		{name: "handed off", playbook: "review-handler", state: wsagent.StatusHandedOff, want: "review_watermark_sweep"},
+		{name: "waiting", playbook: "review-handler", state: wsagent.StatusIdle, want: "review_watermark_sweep"},
+		{name: "idle process", playbook: "review-handler", state: wsagent.StatusIdle, process: true, want: "review_watermark_sweep"},
+		{name: "closed", playbook: "review-handler", state: wsagent.StatusClosed, want: "review_watermark_sweep"},
+		{name: "other playbook", playbook: "review-handler-extra", state: wsagent.StatusRunning, want: "review_watermark_sweep"},
+		{name: "grandchild", playbook: "review-handler", state: wsagent.StatusRunning, otherParent: true, want: "review_watermark_sweep"},
+		{name: "require", playbook: "review-handler", state: wsagent.StatusRunning, mode: "require", want: "review_watermark"},
+		{name: "diverged", playbook: "review-handler", state: wsagent.StatusRunning, diverged: true, want: "review_watermark_diverged"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useLeadProfile(t)
+			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+			t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+			root, branch, frontier := watermarkFixture(t, "develop")
+			if tc.diverged {
+				runGit(t, root, "switch", "-c", "rewritten-frontier", frontier)
+				runGit(t, root, "commit", "--allow-empty", "-m", "rewritten")
+				frontier = strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+				runGit(t, root, "switch", branch)
+				if err := wsreview.Append(root, wsreview.Entry{Base: frontier, Head: frontier, Verdict: wsreview.VerdictPass}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runGit(t, root, "add", "ai-docs")
+			runGit(t, root, "commit", "-m", "checkpoint policy")
+			host := newFakePiAgents()
+			records := newTestRecordReader(wsagent.Record{ReplyID: "review-child", Playbook: tc.playbook})
+			s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: host, RecordReader: records})
+			t.Cleanup(s.Close)
+			key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent := wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: s.mailboxReplyID(key)}
+			if tc.conversationParent {
+				parent.Kind = wsagent.ParentConversation
+			}
+			if tc.otherParent {
+				parent.ReplyID = "another-parent"
+			}
+			host.order = []string{"review-child"}
+			host.states["review-child"] = wsagent.State{ID: "review-child", Parent: &parent, Status: tc.state, Held: tc.held, Process: tc.process, Error: tc.failure, BackgroundTasks: tc.background}
+			if tc.mode != "" {
+				resolver := s.sessionResolver(key, builtinConfigDefaults())
+				if err := resolver.Set(wsconfig.ItemReviewWatermarkMode, tc.mode, wsconfig.SetOptions{SessionKey: key, ExplicitScope: wsconfig.ScopeProject}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := callToolOnce(t, s, 1, "git.merge", map[string]any{"session_key": key, "branch": branch, "title": "merge(test): sweep", "ai_context": []string{"Exercise in-flight review notice."}, "format": "json"})
+			if toolIsError(t, out) {
+				t.Fatal(out)
+			}
+			var result implMergeResult
+			if err := json.Unmarshal([]byte(toolText(t, out)), &result); err != nil {
+				t.Fatal(err)
+			}
+			classification := "advisory"
+			wantStatus := "merged"
+			if tc.mode == "require" {
+				classification = "must_resolve"
+				wantStatus = "policy_blocked"
+			}
+			if result.Status != wantStatus {
+				t.Fatalf("result=%+v", result)
+			}
+			d := requireMergeDiagnostic(t, result, tc.want, classification)
+			if tc.want == "review_watermark_sweep_in_flight" {
+				if hasMergeDiagnostic(result.Diagnostics, "review_watermark_sweep") || strings.Contains(d.Resolution, "Serial:") || len(d.Resolution) > 120 {
+					t.Fatalf("not a calm notice: %+v", d)
+				}
+				// Suppression lifts from live state alone, without a Git or ledger write.
+				host.states["review-child"] = wsagent.State{ID: "review-child", Parent: &parent, Status: wsagent.StatusIdle}
+				probe := implMergeResult{Diagnostics: []implMergeDiagnostic{{Code: "review_watermark_sweep"}}}
+				s.calmInFlightReviewSweep(key, &probe)
+				if !hasMergeDiagnostic(probe.Diagnostics, "review_watermark_sweep") {
+					t.Fatalf("notice stayed in flight: %+v", probe)
+				}
 			}
 		})
 	}

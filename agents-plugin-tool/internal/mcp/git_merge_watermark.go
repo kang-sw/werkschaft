@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
@@ -71,5 +72,42 @@ func mergeWatermarkHandoff(ctx context.Context, root string, runner wsgit.Runner
 	return &implMergeDiagnostic{
 		Code: "review_watermark_sweep", Classification: "advisory", Reason: reason,
 		Resolution: fmt.Sprintf("Unless an immediate sweep is already in flight on %s (then launch nothing), run an immediate range sweep over %s..%s (full SHAs; %s is this merge). Serial: run lead-review over that range before the next review-track merge or commit. Parallel route or parallel-worktree mode: review a pooled worktree pinned at %s with Stamp: return while merges continue. Commit the ledger stamp on %s.", track, frontier, commit, commit, commit, track),
+	}
+}
+
+// Only resident direct-child evidence changes the nudge; no ledger or Git
+// state is written, and absent runner metadata leaves the normal handoff intact.
+func (s *Server) calmInFlightReviewSweep(key string, result *implMergeResult) {
+	if !hasMergeDiagnostic(result.Diagnostics, "review_watermark_sweep") || s.agents == nil || s.recordReader == nil {
+		return
+	}
+	entry, found := s.lookupSession(key)
+	if !found || entry.scope != roleLead {
+		return
+	}
+	// Hosted token callers use ParentConversation; external leads use ParentLead.
+	replyID := s.mailboxReplyID(key)
+	children := s.agents.Children(wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: replyID})
+	children = append(children, s.agents.Children(wsagent.ParentRef{Kind: wsagent.ParentConversation, ReplyID: replyID})...)
+	for _, child := range children {
+		status := wsagent.AgentStatus(child)
+		if status != wsagent.AgentRunning && status != wsagent.AgentStarting && status != wsagent.AgentBackground {
+			continue
+		}
+		// Record.Playbook is the exact stem captured both by spawn_playbook and
+		// by the metadata marker in a rendered system_prompt passed to spawn.
+		rec, ok := s.recordReader.RecordByReplyID(child.ID)
+		if !ok || rec.Playbook != "review-handler" || rec.ClosedAt != "" || rec.HandedOffAt != "" {
+			continue
+		}
+		for i := range result.Diagnostics {
+			d := &result.Diagnostics[i]
+			if d.Code == "review_watermark_sweep" {
+				d.Code = "review_watermark_sweep_in_flight"
+				d.Reason += " An active direct-child review-handler is already running."
+				d.Resolution = "Wait for the in-flight review-handler to finish before launching another sweep."
+			}
+		}
+		return
 	}
 }
