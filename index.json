@@ -399,9 +399,6 @@
         }
       }
     },
-    "261213-feat-exec-job-lru-and-chunked-gzip-cold-spill": {
-      "registered_at": "2026-12-13T02:48:43Z"
-    },
     "261213-feat-explore-one-depth-sub-delegation": {
       "registered_at": "2026-12-13T05:11:21Z"
     },
