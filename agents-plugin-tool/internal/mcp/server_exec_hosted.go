@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
@@ -199,7 +200,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		}
 	}
 	// Build and authorize the payload before adding a controller.
-	root, err := s.resolveToolRoot(args, meta)
+	root, entry, err := s.resolveToolRootEntry(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -213,6 +214,18 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	}
 	grants := s.fileWrites.CurrentGrants()
 	reach := execjob.Reach{Roots: grants.ReadRoots, Programs: grants.Programs}
+	if readOnly && probe == nil && (lock == nil || lock.Profile == "") {
+		key, _ := args["session_key"].(string)
+		if entry.companionRole == CompanionRoleRigStudio {
+			key = s.hostedSessionKey()
+		}
+		guard := sync.OnceValue(func() *fsCacheGuard {
+			return s.newFSCacheGuard(key)
+		})
+		reach.Cache = func(path string) execjob.CacheVerdict {
+			return guard().execVerdict(path)
+		}
+	}
 	var req execjob.HostedLaunch
 	if probe != nil {
 		req, err = s.remoteProbeLaunch(owner, name, root, cwdArg, args, overlay, probe, readOnly, reach)
