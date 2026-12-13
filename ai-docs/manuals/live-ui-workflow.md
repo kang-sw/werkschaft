@@ -9,6 +9,9 @@ Repo-local workflow for Werkschaft dashboard (`agents-plugin-tool/internal/wsdas
 > [!NOTE]
 > This manual is a repo-local specialization for `devenv` UI iteration and does **not** modify shipped `agents-plugin-wsflow/` skills or playbooks.
 
+Frontend authoring, build/delivery, and runtime requirements are owned by
+[Frontend Authoring & Runtime Contract](frontend-authoring.md).
+
 ## 1. Scope & Hybrid `/lead-mockup` vs Live-Source Decision Rule
 
 Per `(2869)=a`, choose between `/lead-mockup` and direct live-source FE iteration based on the nature of the UI change:

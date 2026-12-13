@@ -12,6 +12,9 @@ mockups (`ai-docs/assets/mockups/`). All token values below are sourced from
 `dashboard-conversation.css`, `dashboard-exec-hud.css`, `dashboard-board.css`,
 `dashboard-drawer.css`, and `tracker.css`.
 
+Frontend authoring, build/delivery, and runtime requirements are owned by
+[Frontend Authoring & Runtime Contract](frontend-authoring.md).
+
 ## 1. Design Philosophy: Seamless, Low-Contrast, Borderless Material Tonal Surfaces
 
 - **Hierarchy through tonal elevation and soft shadows, not outlines.** Separate
