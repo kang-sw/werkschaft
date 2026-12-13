@@ -584,6 +584,8 @@ type liveWriter struct {
 	ringDirty bool
 	// unwritten retains only uncommitted tools; non-tool entries stay best effort.
 	unwritten []wslive.RingEntry
+	// cancelRingRetry and unwritten are protected by the shared ring order fence.
+	cancelRingRetry func()
 	// writeSnapshotFile is the atomic writer, replaceable for deterministic IO counts.
 	writeSnapshotFile func(string, []byte, os.FileMode) error
 	// marshalSnapshot serializes the disk snapshot (json.Marshal when nil),

@@ -8,5 +8,8 @@ import "github.com/kang-sw/devenv/internal/wslive"
 func (s *Server) appendHostedRing(key, dir string, entries []wslive.RingEntry) (int, bool) {
 	release := wslive.LockRingOrder(wslive.RingDir(dir))
 	defer release()
+	if err := wslive.FlushRingRetry(wslive.RingDir(dir)); err != nil {
+		return 0, false
+	}
 	return s.appendLiveRing(key, dir, nil, entries)
 }

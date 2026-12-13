@@ -41,6 +41,10 @@ func (c *conv) mailChanged() {
 			// Ordering must precede the row flock. DrainRingOrdered joins
 			// this fence without recursively acquiring it during append.
 			releaseOrder = wslive.LockRingOrder(wslive.RingDir(c.live.dir))
+			if err := wslive.FlushRingRetry(wslive.RingDir(c.live.dir)); err != nil {
+				releaseOrder()
+				return
+			}
 			drain = ordered.DrainRingOrdered
 		}
 		unlock, ok := c.lockRow()

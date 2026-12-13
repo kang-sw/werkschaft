@@ -222,12 +222,15 @@ func (w *liveWriter) writeWithStream(res wslive.Result, err error, kind string, 
 	w.holdOutputRate(res.OutputRate)
 	ringAppended := false
 	if len(res.Ring) > 0 {
+		w.clearRingRetry()
 		entries := append(w.unwritten, res.Ring...)
 		w.unwritten = nil
 		n := 0
+		attempted := false
 		err := w.withOwner(func() error {
 			// Even a partial append fences replay of the committed prefix.
 			w.ringDirty = true
+			attempted = true
 			var err error
 			n, err = w.appendRing(wslive.RingDir(w.dir), entries)
 			return err
@@ -246,6 +249,16 @@ func (w *liveWriter) writeWithStream(res wslive.Result, err error, kind string, 
 				fmt.Fprintf(w.log, "agent %s: ring retry dropped: %d\n", w.st.ReplyID(), dropped)
 			}
 			fmt.Fprintf(w.log, "agent %s: ring write: %v\n", w.st.ReplyID(), err)
+		}
+		if err != nil && len(w.unwritten) > 0 {
+			w.cancelRingRetry = wslive.RegisterRingRetry(wslive.RingDir(w.dir), func() error {
+				// A refused ownership attempt has not advanced the loop's
+				// replay fence. Leave that retry to the writer's next intake.
+				if !attempted {
+					return err
+				}
+				return w.flushRingRetry()
+			})
 		}
 		ringAppended = n > 0
 	}
@@ -386,6 +399,9 @@ func (w *liveWriter) publishSnapshotToSlot(slot wsdashboard.HostedSlot, snap wsl
 }
 
 func (w *liveWriter) closeSlot() {
+	releaseOrder := wslive.LockRingOrder(wslive.RingDir(w.dir))
+	w.clearRingRetry()
+	releaseOrder()
 	w.stopStreamTimer()
 	defer func() {
 		_ = w.outputRates.Close()
@@ -407,4 +423,35 @@ func (w *liveWriter) closeSlot() {
 	}
 	w.setSlot(nil)
 	slot.Close()
+}
+
+// These helpers run under the shared ring order fence, including external
+// drains. They touch no reducer or loop-owned snapshot/cursor state.
+func (w *liveWriter) clearRingRetry() {
+	if w.cancelRingRetry != nil {
+		w.cancelRingRetry()
+		w.cancelRingRetry = nil
+	}
+}
+
+func (w *liveWriter) flushRingRetry() error {
+	n := 0
+	err := w.withOwner(func() error {
+		var err error
+		n, err = w.appendRing(wslive.RingDir(w.dir), w.unwritten)
+		return err
+	})
+	w.unwritten = w.unwritten[n:]
+	if len(w.unwritten) == 0 {
+		w.unwritten = nil
+		w.clearRingRetry()
+	}
+	if n > 0 {
+		if slot := w.currentSlot(); slot != nil {
+			slot.RingAppended()
+		} else if w.wake != nil {
+			w.wake()
+		}
+	}
+	return err
 }

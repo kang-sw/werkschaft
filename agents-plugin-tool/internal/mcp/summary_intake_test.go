@@ -56,6 +56,11 @@ func summaryIntakeText(t *testing.T, r response) string {
 }
 
 func newSummaryIntakeFixture(t *testing.T) (liveFixture, *summaryIntakeSlot) {
+	return newSummaryIntakeFixtureWithHost(t, nil)
+}
+
+// Choose the immutable host before dashboardTouch starts the nudge worker.
+func newSummaryIntakeFixtureWithHost(t *testing.T, host func(*summaryIntakeSlot) wsdashboard.LiveHost) (liveFixture, *summaryIntakeSlot) {
 	t.Helper()
 	f := newLiveFixture(t, true)
 	t.Setenv(envHarnessPID, strconv.Itoa(os.Getpid()))
@@ -65,6 +70,9 @@ func newSummaryIntakeFixture(t *testing.T) (liveFixture, *summaryIntakeSlot) {
 	f.server.agentBackendSource = wsagent.NewRunner(wsagent.Options{Backends: harnessExtensionRegistrations()})
 	slot := &summaryIntakeSlot{owned: true}
 	f.server.live.host = summaryIntakeHost{slot}
+	if host != nil {
+		f.server.live.host = host(slot)
+	}
 	// Direct intake calls bypass the keyed dispatch that registers the row.
 	f.server.dashboardTouch(f.keyA, f.root, false)
 	row, err := wsdashboard.ReadRegistration(f.stateDir, f.replyA)

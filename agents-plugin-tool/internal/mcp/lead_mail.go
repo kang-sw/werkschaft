@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wswake"
@@ -195,6 +196,21 @@ func (m *LeadMailbox) drain(root, key string, relation func(sender string) strin
 	entry, found := m.server.lookupSession(key)
 	if !found {
 		return nil, fmt.Errorf("mailbox: unknown session key")
+	}
+	if m.server.live.existing(key) == nil {
+		dir := wslive.RingDir(wsdashboard.SessionDir(m.dir, wsmailbox.ReplyID(key)))
+		if !ringOrdered {
+			release := wslive.LockRingOrder(dir)
+			defer release()
+			if err := wslive.FlushRingRetry(dir); err != nil {
+				return nil, err
+			}
+			ringOrdered = true
+		} else if wslive.HasRingRetry(dir) {
+			// The caller already holds registration ownership. It must drain
+			// before that lock rather than recursively acquiring it here.
+			return nil, fmt.Errorf("pending hosted tool completions")
+		}
 	}
 	drained, history, keys, err := m.server.claimMail(key, entry, true)
 	if err != nil {

@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -223,5 +226,167 @@ func TestHostedReducedCompletionBeforeWhiteboardAndMail(t *testing.T) {
 	}
 	if tool < 0 || wb <= tool || mail <= tool {
 		t.Fatalf("reduced completion overtaken: tool=%d whiteboard=%d mail=%d records=%+v", tool, wb, mail, records)
+	}
+}
+
+func TestHostedRetainedCompletionsBeforeExternal(t *testing.T) {
+	for _, committed := range []int{0, 1} {
+		for _, path := range []string{"whiteboard", "mail", "row-fenced-mail"} {
+			t.Run(fmt.Sprintf("%s/committed-%d", path, committed), func(t *testing.T) {
+				f := newLiveFixture(t, true)
+				keys := NewAgentKeyStore()
+				slot := &hostedOrderSlot{entered: make(chan struct{}), resume: make(chan struct{})}
+				backend := &hostedOrderBackend{started: make(chan *lifecycleProcess, 1)}
+				reg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
+				// Match the existing transport-only lifecycle harness: do not inherit
+				// the shipped adapter's durable-process driver for this fake backend.
+				reg = wsagent.BackendRegistration{Permission: reg.Permission, Lifecycle: reg.Lifecycle,
+					Backend: backend, LeadProfile: wsagent.LeadProfileClaude, PermissionModes: wsagent.LeadPermissionModes}
+				runner := wsagent.NewRunner(wsagent.Options{
+					Dir: f.stateDir, Keys: keys, LeadKeys: keys, Holders: lifecycleHolders{},
+					Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg},
+					LiveHost: slot, Log: io.Discard, Alive: func(int) bool { return true },
+					WSMCP: func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "fixture"}, nil },
+				})
+				t.Cleanup(runner.Close)
+				runner.Start(nil)
+				st, err := runner.CreateLead(wsagent.BackendClaude, f.root, wsagent.LeadOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runner.Send(st.ID, "start"); err != nil {
+					t.Fatal(err)
+				}
+				var process *lifecycleProcess
+				wstestutil.Wait(t, "hosted process started", func() (bool, string) {
+					select {
+					case process = <-backend.started:
+						return true, ""
+					default:
+						state, err := runner.Get(st.ID)
+						return false, fmt.Sprintf("waiting for Start: state=%+v error=%v", state, err)
+					}
+				})
+				// An unchanged settings action joins the loop after startup, so arming cannot
+				// accidentally pause a startup snapshot instead of the completion.
+				if _, err := runner.SetSettings(st.ID, nil, nil); err != nil {
+					t.Fatal(err)
+				}
+				session, ok := keys.LeadSession(st.Root, st.ID)
+				if !ok {
+					t.Fatal("missing hosted key")
+				}
+				key := session.Key
+				dir := f.sessionDir(st.ID)
+				if f.server.live.existing(key) != nil {
+					t.Fatal("unexpected MCP liveSession")
+				}
+
+				ringDir := wslive.RingDir(dir)
+				unpin := wslive.PinRing(ringDir)
+				t.Cleanup(func() {
+					if err := unpin(); err != nil {
+						t.Error(err)
+					}
+				})
+				records, err := wslive.ReadRingRecords(ringDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Fill to the production 500-entry rotation boundary. A directory
+				// at segment 2 deterministically rejects zero or one committed
+				// completions without global appender hooks or permission tricks.
+				// Startup's pre-pin user entry is a legacy file, not a segment
+				// slot; keep its count separate from the segment boundary.
+				initialCount := len(records)
+				padding := make([]wslive.RingEntry, 500-committed)
+				for i := range padding {
+					padding[i] = wslive.RingEntry{Kind: wslive.RingUser, Text: "padding"}
+				}
+				if err := wslive.AppendRing(ringDir, padding); err != nil {
+					t.Fatal(err)
+				}
+				blocker := filepath.Join(ringDir, "seg-0000000000000002.jsonl")
+				if err := os.Mkdir(blocker, 0700); err != nil {
+					t.Fatal(err)
+				}
+				send := func(seq int, ids ...string) {
+					raw, err := json.Marshal(ringBarrierBatch(seq, ids...))
+					if err != nil {
+						t.Fatal(err)
+					}
+					process.events <- wsagent.Event{Live: &wslive.Event{Kind: wslive.KindAgent, Batches: []json.RawMessage{raw}}}
+				}
+				send(1, "T0", "T1")
+				wstestutil.Wait(t, "hosted completion suffix retained", func() (bool, string) {
+					release := wslive.LockRingOrder(ringDir)
+					defer release()
+					return wslive.HasRingRetry(ringDir), "waiting for failed completion append"
+				})
+				mustSend(t, f.server, 20, f.keyB, wsmailbox.ReplyIDPrefix+st.ID, "incoming")
+				m := &LeadMailbox{server: f.server, dir: f.stateDir}
+				external := func(recovering bool) {
+					if path == "whiteboard" {
+						ringBarrierEffect(f.server, key)
+						return
+					}
+					var got []wsagent.ClaimedMail
+					var err error
+					if path == "row-fenced-mail" {
+						release := wslive.LockRingOrder(ringDir)
+						// Real wsagent claims drain before taking registration
+						// ownership. A direct already-fenced caller must refuse
+						// a suffix it cannot safely flush under that ownership.
+						if recovering {
+							err = wslive.FlushRingRetry(ringDir)
+						}
+						if err == nil {
+							got, err = m.DrainRingOrdered(st.Root, key, nil)
+						}
+						release()
+					} else {
+						got, err = m.Drain(st.Root, key, nil)
+					}
+					if recovering && (err != nil || len(got) != 1) {
+						t.Fatalf("recovered drain = %+v, %v", got, err)
+					}
+					if !recovering && (err == nil || len(got) != 0) {
+						t.Fatalf("failed retry claimed mail = %+v, %v", got, err)
+					}
+				}
+				external(false)
+				records, err = wslive.ReadRingRecords(ringDir)
+				if err != nil || len(records) != initialCount+500 {
+					t.Fatalf("external overtook failed suffix: count=%d error=%v", len(records), err)
+				}
+				if err := os.Remove(blocker); err != nil {
+					t.Fatal(err)
+				}
+				external(true)
+				send(2, "A")
+				wstestutil.Wait(t, "later completion appended", func() (bool, string) {
+					records, err = wslive.ReadRingRecords(ringDir)
+					return err == nil && len(records) == initialCount+504-committed, fmt.Sprintf("count=%d error=%v", len(records), err)
+				})
+				var labels []string
+				for _, record := range records {
+					switch record.Kind {
+					case wslive.RingTools:
+						labels = append(labels, record.Tools.Batches[0].CallArgs[0].ID)
+					case wslive.RingWhiteboardEffects, wslive.RingMail:
+						labels = append(labels, "E")
+					}
+				}
+				if !reflect.DeepEqual(labels, []string{"T0", "T1", "E", "A"}) {
+					t.Fatalf("retry order = %v", labels)
+				}
+				release := wslive.LockRingOrder(ringDir)
+				pending := wslive.HasRingRetry(ringDir)
+				release()
+				if pending {
+					t.Fatal("completed retry registration leaked")
+				}
+			})
+		}
 	}
 }

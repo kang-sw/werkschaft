@@ -53,10 +53,12 @@ func (s *ringOwnerSlot) checkpoint() *ringOwnerCheckpoint {
 
 func ownedRingBarrierFixture(t *testing.T) (liveFixture, *liveSession, *ringOwnerSlot) {
 	t.Helper()
-	f, base := newSummaryIntakeFixture(t)
+	var slot *ringOwnerSlot
+	f, _ := newSummaryIntakeFixtureWithHost(t, func(base *summaryIntakeSlot) wsdashboard.LiveHost {
+		slot = &ringOwnerSlot{summaryIntakeSlot: base, next: make(chan *ringOwnerCheckpoint, 1)}
+		return ringOwnerHost{slot}
+	})
 	fastLive(t, time.Hour)
-	slot := &ringOwnerSlot{summaryIntakeSlot: base, next: make(chan *ringOwnerCheckpoint, 1)}
-	f.server.live.host = ringOwnerHost{slot}
 	f.server.setIntakeOrder(&intakeOrder{ordered: true})
 	r := f.server.handleDashboardIntake(json.RawMessage("1"), map[string]any{
 		"session_key": f.keyA, "adapter": f.server.currentHarness(), "events": []any{},
