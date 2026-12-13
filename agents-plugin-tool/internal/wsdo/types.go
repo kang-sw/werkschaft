@@ -140,14 +140,15 @@ type TraceEntry struct {
 // ToolPaths may contain aliases; StaticCheck must apply caller policy to both.
 type RunOptions struct {
 	// Trace includes the call trace even on clean success with a returned value.
-	Trace       bool
-	Blobs       map[string]string
-	StateBridge StateBridge
-	Code        string
-	ToolPaths   []string
-	StaticCheck StaticCheckFunc
-	Invoke      InvokeFunc
-	Limits      Limits
+	Trace         bool
+	Blobs         map[string]string
+	StateBridge   StateBridge
+	Code          string
+	ToolPaths     []string
+	StaticCheck   StaticCheckFunc
+	Invoke        InvokeFunc
+	Limits        Limits
+	confirmHeapGC func()
 }
 
 // Result is a completed invocation. Err is non-nil for any refused or failed
