@@ -825,3 +825,29 @@ test('scenery scheduler coalesces reads, caches clips, invalidates and cancels o
   assert.equal(bounds, atDrop); assert.equal(presentations.at(-1).visible, true);
   assert.equal(scheduler.violations.length, 0);
 });
+
+test('a queued scenery pointer sample cannot follow pointerleave or window blur', async () => {
+  const pointers = [];
+  const s = scenery(true, null, null, w => {
+    w.WsSceneryManager = {create: () => ({setPresentation() {}, setPointer: (x, y) => pointers.push([x, y]), unregister() {}, dispose() {}})};
+  });
+  const w = global.window, scheduler = w.wsLayoutScheduler;
+  s.host.getBoundingClientRect = () => ({left:0, top:0, right:200, bottom:100, width:200, height:100});
+  s.toggle(); scheduler.flush();
+  w.manualFrames = true;
+  for (const end of [() => s.host.fire('pointerleave'), () => w.fire('blur')]) {
+    pointers.length = 0;
+    s.host.fire('pointermove', {clientX:150, clientY:25});
+    assert.deepEqual(pointers, [], 'moves wait for the scheduler');
+    end();
+    scheduler.flush(); scheduler.flush();
+    assert.deepEqual(pointers, [[null, null]], 'leave stays the final pointer update');
+  }
+  pointers.length = 0;
+  s.host.fire('pointermove', {clientX:150, clientY:25});
+  scheduler.flush(); scheduler.flush();
+  assert.deepEqual(pointers, [[0.5, 0.5]], 'a move after leave publishes again');
+  w.manualFrames = false;
+  s.ui.destroy(); scheduler.flush();
+  assert.equal(scheduler.violations.length, 0);
+});

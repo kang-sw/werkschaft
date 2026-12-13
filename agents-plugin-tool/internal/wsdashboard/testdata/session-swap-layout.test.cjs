@@ -677,7 +677,7 @@ test('post-boot audit and observer toolbar invalidations share reads and reuse t
   c.fitToolbar(false); c.fitToolbar(false); c.wsLayoutFlush();
   assert.equal(w.log.filter(x => x === 'w:toolbar:data-toolbar-fit').length, modes, 'own resize uses cache without resetting widest mode');
   assert.equal(c.toolbarFit.probing, false);
-  assert.equal(c.window.wsLayoutScheduler.phase(), '', 'unchanged notifications settle');
+  assert.equal(w.scheduler.frames.size, 0, 'unchanged notifications settle without a probe loop');
 });
 
 test('post-boot toolbar callbacks cannot cross teardown and standalone fitting uses the scheduler', () => {

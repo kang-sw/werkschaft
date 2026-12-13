@@ -358,3 +358,21 @@ test('late replacements release their entries once the trailing round runs', () 
   tick();assert.deepEqual(log,['write-new','post-new']);
   assert.deepEqual({...s.residency()},{owners:0,keys:0});
 });
+
+test('a newer accepted generation retires older work queued in every phase slot', () => {
+  const {window,tick}=load(),s=window.wsLayoutScheduler,log=[],job={owner:'a',key:'x'};
+  s.writePhase(()=>log.push('w1'),{...job,gen:1});
+  s.postWriteRead(()=>log.push('p1'),{...job,gen:1});
+  s.readPhase(()=>log.push('r2'),{...job,gen:2});
+  tick();
+  assert.deepEqual(log,['r2'],'older write and post-write jobs never run after a newer read');
+  s.readPhase(()=>log.push('r2b'),{...job,gen:2});
+  s.writePhase(()=>log.push('w2'),{...job,gen:2});
+  s.postWriteRead(()=>log.push('p2'),{...job,gen:2});
+  tick();
+  assert.deepEqual(log,['r2','r2b','w2','p2'],'same-generation work in other slots still runs');
+  s.readPhase(()=>{ s.writePhase(()=>log.push('w3-stale'),{...job,gen:3}); s.readPhase(()=>log.push('r4'),{...job,gen:4}); },{...job,gen:3});
+  tick();tick();
+  assert.deepEqual(log.slice(4),['r4'],'a generation accepted mid-flush supersedes queued older writes');
+  assert.equal(tick(),0);
+});

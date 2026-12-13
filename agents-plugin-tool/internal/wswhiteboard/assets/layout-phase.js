@@ -90,7 +90,7 @@ var wsLayoutInstance = (function (win) {
     }
     var step = previous && previous.active ? previous : { owner: owner, active: true };
     var token = {};
-    step.fn = fn; step.job = job; step.token = token; step.state = state;
+    step.fn = fn; step.job = job; step.token = token; step.state = state; step.gen = state ? state.gen : undefined;
     if (!(previous && previous.active)) list.push(step);
     pending.add(step);
     if (state) state[slot] = step;
@@ -134,6 +134,8 @@ var wsLayoutInstance = (function (win) {
   function run(step) {
     if (!step.active) return;
     retire(step);
+    // A newer accepted generation supersedes older work queued in any phase slot.
+    if (step.state && step.gen < step.state.gen) return;
     current = step;
     if (observer) observer.takeRecords();
     try { step.fn(); } catch (error) { report(error); }

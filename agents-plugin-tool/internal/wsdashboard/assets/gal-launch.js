@@ -138,17 +138,22 @@
     function transition(e) {
       if (e.propertyName === "transform" && (e.target === host || e.target.contains && e.target.contains(host))) schedule();
     }
+    // leave() stays synchronous and final: it advances pointerSeq so a move
+    // still queued in either stage cannot republish coordinates after it.
+    var pointerSeq = 0;
     function pointer(e) {
       if (!awake || !scheduler || !host.getBoundingClientRect) return;
-      var cx = e.clientX, cy = e.clientY;
+      var cx = e.clientX, cy = e.clientY, seq = pointerSeq;
       scheduler.readPhase(function () {
+        if (seq !== pointerSeq) return;
         var r = host.getBoundingClientRect(), p = {nx:Math.max(-1,Math.min(1,(cx-r.left)/r.width*2-1)), ny:Math.max(-1,Math.min(1,1-(cy-r.top)/r.height*2))};
         scheduler.writePhase(function () {
+          if (seq !== pointerSeq) return;
           if (remote) remote.send("pointer",p); else if (manager) manager.setPointer(p.nx,p.ny);
         }, {owner:owner, key:"pointer"});
       }, {owner:owner, key:"pointer"});
     }
-    function leave() { if (remote) remote.send("pointer",{nx:null,ny:null}); else if (manager) manager.setPointer(null,null); }
+    function leave() { pointerSeq++; if (remote) remote.send("pointer",{nx:null,ny:null}); else if (manager) manager.setPointer(null,null); }
     function observe(el, attrs) { if (mo && el) mo.observe(el,{attributes:true, attributeFilter:attrs, childList:true}); }
     function bindMutationTargets() {
       if (!mo) return;
