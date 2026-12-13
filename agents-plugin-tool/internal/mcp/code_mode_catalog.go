@@ -28,7 +28,7 @@ type codeCatalogKey struct {
 	Role                                                                               toolRole
 	TopLevelLead, WhiteboardAllowed, BoardExplorer                                     bool
 	CompanionRole, CompanionPosture                                                    string
-	ReadOnly, NoAgent, AgentListed, WorkerForwards, CompactSummary, UserCommandsListed bool
+	ReadOnly, NoAgent, AgentListed, WorkerForwards, UserCommandsListed bool
 	NativeAuto, ImmutableReadOnly                                                      bool
 	ExecCutover                                                                        string
 	FSRead, FSWrite, ExecListed, RefuseReadOnlyExec                                    bool
@@ -133,15 +133,6 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	if s.companion != nil && entry.companionRole != "" {
 		posture = s.companion.CompanionPosture(key)
 	}
-	summary := false
-	if s.conversation != "" && !forward {
-		if host, ok := s.agents.(interface{ LeadCompactionMode(string) string }); ok {
-			summary = host.LeadCompactionMode(s.conversation) == "ws"
-		}
-		if host, ok := s.agents.(interface{ WorkerCompactionMode(string) string }); ok {
-			summary = summary || host.WorkerCompactionMode(s.conversation) == "ws"
-		}
-	}
 	commands := descriptor.leadRender
 	if !commands && s.conversation != "" {
 		if host := s.userCommandHost(); host != nil {
@@ -153,7 +144,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		CompanionRole: entry.companionRole, CompanionPosture: posture,
 		ReadOnly: s.readOnlyAuthority(), NoAgent: s.noAgentMode(),
 		AgentListed: s.agents != nil || forward || descriptor.leadRender, WorkerForwards: forward,
-		CompactSummary: summary, UserCommandsListed: commands, ExecCutover: s.execCutover,
+		UserCommandsListed: commands, ExecCutover: s.execCutover,
 		FSRead: s.fsReadInnerForRole(entry), FSWrite: s.fileWriteToolsForRole(entry),
 		ExecListed:         (s.hostedExec() || descriptor.leadRender) && s.execCutover != "",
 		RefuseReadOnlyExec: s.refuseBoundReadOnlyExec("exec.run"),
@@ -255,9 +246,6 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		}
 		if isAgentTool(name) && ck.WorkerForwards {
 			tool = agentWorkerTool(tool)
-		}
-		if name == "compact" && !ck.CompactSummary {
-			tool = compactToolWithoutSummary(tool)
 		}
 		visible = append(visible, publicToolDefinition(tool, descriptor.aliases.advertised(name), ck.Namespace))
 	}

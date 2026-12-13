@@ -152,7 +152,7 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 		}
 		property, declared := properties[key]
 		if !declared {
-			allowed := key == "session_key" || name == "compact" && key == "lead_summary" ||
+			allowed := key == "session_key" || name == "compact" && isCompactHiddenAlias(key) ||
 				key == "context" && (name == "playbook.read" || name == "playbook.render") ||
 				name == "playbook.render" && key == "tier_override" ||
 				name == "exec.locked" && key == "lane"

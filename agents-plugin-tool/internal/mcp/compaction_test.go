@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strconv"
@@ -12,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -376,19 +378,24 @@ type compactAgendaTestRunner struct {
 	AgentHost
 	result      wsagent.CompactResult
 	calls       int
-	calledWith  *wscompact.LeadSummary
 	calledNoArg bool
+	lastCaller  string
+	lastTarget  string
+	lastResume  *bool
 }
 
 func (*compactAgendaTestRunner) Watch(func(wsagent.State)) func() { return func() {} }
-func (r *compactAgendaTestRunner) Compact(string, string, *bool) wsagent.CompactResult {
+func (r *compactAgendaTestRunner) Compact(caller, target string, resume *bool) wsagent.CompactResult {
 	r.calls++
 	r.calledNoArg = true
-	return r.result
-}
-func (r *compactAgendaTestRunner) CompactWithSummary(_ string, _ string, _ *bool, lead *wscompact.LeadDraft) wsagent.CompactResult {
-	r.calls++
-	r.calledWith = lead.Summary()
+	r.lastCaller = caller
+	r.lastTarget = target
+	if resume != nil {
+		b := *resume
+		r.lastResume = &b
+	} else {
+		r.lastResume = nil
+	}
 	return r.result
 }
 
@@ -441,8 +448,8 @@ func TestCompactAgendaUpdatesBatchAndRestoreBundle(t *testing.T) {
 	if toolIsError(t, resp) {
 		t.Fatalf("compact with agenda_updates failed: %s", resp)
 	}
-	if runner.calls != 1 || runner.calledWith == nil {
-		t.Fatalf("runner not invoked with lead_summary: calls=%d calledWith=%v", runner.calls, runner.calledWith)
+	if runner.calls != 1 || !runner.calledNoArg {
+		t.Fatalf("runner must be invoked via plain Compact: calls=%d calledNoArg=%v", runner.calls, runner.calledNoArg)
 	}
 
 	rec, ok := s.sessions.readState(key, partAgenda)
@@ -491,7 +498,7 @@ func TestCompactAgendaUpdatesBatchAndRestoreBundle(t *testing.T) {
 		t.Fatalf("restore bundle still contains cleared key delete_me:\n%s", bundle)
 	}
 
-	// compactToolWithoutSummary preserves agenda_updates and full compactTool fits cap.
+	// compactTool() advertises only session_key and fits cap.
 	full := compactTool()
 	rawFull, err := json.Marshal(full)
 	if err != nil {
@@ -502,19 +509,8 @@ func TestCompactAgendaUpdatesBatchAndRestoreBundle(t *testing.T) {
 	}
 	t.Logf("compactTool() serialized size = %d bytes (cap %d)", len(rawFull), toolSchemaByteCap)
 	fullProps := full["inputSchema"].(map[string]any)["properties"].(map[string]any)
-	if _, hasSummary := fullProps["summary"]; !hasSummary {
-		t.Fatal("compactTool() missing summary")
-	}
-	if _, hasLegacy := fullProps["lead_summary"]; hasLegacy {
-		t.Fatal("compactTool() must not advertise lead_summary")
-	}
-	stripped := compactToolWithoutSummary(full)
-	props := stripped["inputSchema"].(map[string]any)["properties"].(map[string]any)
-	if _, hasSummary := props["summary"]; hasSummary {
-		t.Fatal("compactToolWithoutSummary did not strip summary")
-	}
-	if _, hasAgenda := props["agenda_updates"]; !hasAgenda {
-		t.Fatal("compactToolWithoutSummary dropped agenda_updates")
+	if len(fullProps) != 1 || fullProps["session_key"] == nil {
+		t.Fatalf("compactTool() properties = %v, want only session_key", fullProps)
 	}
 }
 
@@ -550,10 +546,6 @@ func TestCompactAgendaUpdatesValidationAtomic(t *testing.T) {
 		{name: "merge true non-object value", args: map[string]any{"agenda_updates": map[string]any{"k": map[string]any{"value": []any{1}, "merge": true}}}},
 		{name: "merge true null value", args: map[string]any{"agenda_updates": map[string]any{"k": map[string]any{"value": nil, "merge": true}}}},
 		{name: "mixed valid and invalid batch", args: map[string]any{"agenda_updates": map[string]any{"stable": map[string]any{"value": map[string]any{"v": 999}}, "bad": map[string]any{"merge": true}}}},
-		{name: "non-coercible lead_summary with valid agenda_updates", args: map[string]any{
-			"lead_summary":   map[string]any{"user_preferences": map[string]any{"not": "a string"}},
-			"agenda_updates": map[string]any{"stable": map[string]any{"value": map[string]any{"v": 999}}},
-		}},
 	}
 
 	for i, tc := range cases {
@@ -980,4 +972,186 @@ func TestIdleNudgeSecondsConfigAndDashboard(t *testing.T) {
 			t.Fatalf("%s: %v", tc.value, err)
 		}
 	}
+}
+
+func TestCompactToolsListZeroArgAcrossRolesAndSessionKinds(t *testing.T) {
+	setupMailboxTestEnv(t)
+	root := t.TempDir()
+	assertZeroArgTools := func(t *testing.T, tools []map[string]any, label string) {
+		t.Helper()
+		var found bool
+		for _, tool := range tools {
+			if tool["name"] != "compact" {
+				continue
+			}
+			found = true
+			schema, _ := tool["inputSchema"].(map[string]any)
+			props, _ := schema["properties"].(map[string]any)
+			if len(props) != 1 || props["session_key"] == nil {
+				t.Fatalf("%s compact schema properties = %v, want only session_key", label, props)
+			}
+		}
+		if !found {
+			t.Fatalf("%s compact missing from tool list", label)
+		}
+	}
+
+	for _, tc := range []struct {
+		name          string
+		role          toolRole
+		companionRole string
+		backend       string
+		hosted        bool
+		forwarding    bool
+	}{
+		{name: "cli", role: roleLead},
+		{name: "lead-claude", role: roleLead, backend: wsagent.BackendClaude, hosted: true},
+		{name: "delegate-codex", role: roleDelegate, backend: wsagent.BackendCodex, hosted: true},
+		{name: "leaf-agy", role: roleLeaf, backend: wsagent.BackendAgy, hosted: true},
+		{name: "companion-work", role: roleLead, companionRole: CompanionRoleWork, hosted: true},
+		{name: "companion-mini-assistant", role: roleLead, companionRole: CompanionRoleMiniAssistant, hosted: true},
+		{name: "companion-rig-studio", role: roleLead, companionRole: CompanionRoleRigStudio, hosted: true},
+		{name: "forwarding-worker", role: roleDelegate, forwarding: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts ServerOptions
+			opts.Root = root
+			opts.Version = "test"
+			if tc.hosted {
+				opts.Agents = &compactSchemaRunner{state: wsagent.State{ID: "sess", Lead: tc.role == roleLead, Backend: tc.backend}}
+			}
+			if tc.forwarding {
+				t.Setenv(wsagent.EnvPiToken, "tok")
+				t.Setenv(wsagent.EnvPiEndpoint, "http://127.0.0.1:1")
+			}
+			s := NewServerWithOptions(opts)
+			t.Cleanup(s.Close)
+			if tc.hosted {
+				s.conversation = "sess"
+				if tc.backend != "" {
+					s.observeHarness("test", tc.backend)
+				}
+			}
+			var key string
+			if tc.companionRole != "" {
+				key = mintCompanionTestKey(t, s, root, tc.companionRole)
+			} else {
+				var err error
+				key, err = s.sessions.mint(root, tc.role, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv(wsagent.EnvAgentSessionKey, key)
+			assertZeroArgTools(t, s.filteredTools(), "filteredTools")
+			if entry, ok := s.lookupSession(key); ok {
+				assertZeroArgTools(t, s.callDiscoveryTools(key, entry, true), "callDiscoveryTools")
+			}
+		})
+	}
+}
+
+func TestCompactTargetResumeForwardingAndDoHiddenAliases(t *testing.T) {
+	setupMailboxTestEnv(t)
+	root := t.TempDir()
+
+	t.Run("runner target resume and do hidden aliases", func(t *testing.T) {
+		runner := &compactAgendaTestRunner{result: wsagent.CompactResult{Status: "queued", Reason: "ok"}}
+		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: runner})
+		t.Cleanup(s.Close)
+		key, err := s.sessions.mint(root, roleLead, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Direct call forwards target and resume to compactRunner.
+		resp := keyedCall(t, s, 1, key, "compact", map[string]any{
+			"target": "id:child1",
+			"resume": false,
+		})
+		if toolIsError(t, resp) || runner.calls != 1 || runner.lastCaller != key || runner.lastTarget != "id:child1" || runner.lastResume == nil || *runner.lastResume {
+			t.Fatalf("direct target/resume forwarding failed: resp=%s caller=%q target=%q resume=%v", resp, runner.lastCaller, runner.lastTarget, runner.lastResume)
+		}
+
+		// Direct call accepts legacy string summary & lead_summary and ignores both.
+		for i, args := range []map[string]any{
+			{"summary": "legacy string summary"},
+			{"lead_summary": "legacy string lead_summary"},
+		} {
+			runner.calls = 0
+			resp := keyedCall(t, s, 10+i, key, "compact", args)
+			if toolIsError(t, resp) || runner.calls != 1 {
+				t.Fatalf("legacy string alias %v failed: resp=%s calls=%d", args, resp, runner.calls)
+			}
+		}
+
+		// Code Mode ws/do accepts all hidden aliases without schema rejection.
+		runner.calls = 0
+		doCode := `
+const res = ws.compact({
+  agenda_updates: { saved_note: { value: "from-do" } },
+  target: ` + fmt.Sprintf("%q", key) + `,
+  resume: false,
+  format: "json",
+  summary: { current_work: "ignored-obj" },
+  lead_summary: "ignored-str"
+});
+return res;
+`
+		doResp := keyedCall(t, s, 20, key, "do", map[string]any{"code": doCode})
+		if toolIsError(t, doResp) || runner.calls != 1 || runner.lastTarget != key || runner.lastResume == nil || *runner.lastResume {
+			t.Fatalf("ws/do compact with hidden aliases failed: resp=%s calls=%d target=%q resume=%v", doResp, runner.calls, runner.lastTarget, runner.lastResume)
+		}
+		if rec, ok := s.sessions.readState(key, partAgenda); !ok || string(rec.Agenda["saved_note"]) != `"from-do"` {
+			t.Fatalf("ws/do compact did not apply agenda_updates: ok=%v agenda=%+v", ok, rec.Agenda)
+		}
+		if !strings.Contains(toolText(t, doResp), `"status":"queued"`) {
+			t.Fatalf("ws/do compact format=json missing JSON status: %s", doResp)
+		}
+	})
+
+	t.Run("workerCall forwards target and resume", func(t *testing.T) {
+		var gotBody map[string]any
+		var gotAuth string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != wsagent.RoutePrefix+"/by-token/compact" {
+				http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
+				return
+			}
+			gotAuth = r.Header.Get("Authorization")
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &gotBody)
+			_ = json.NewEncoder(w).Encode(wsagent.CompactResult{Status: "queued", Reason: "forwarded"})
+		}))
+		defer srv.Close()
+
+		t.Setenv(wsagent.EnvPiToken, "fwd-token")
+		t.Setenv(wsagent.EnvPiEndpoint, srv.URL)
+		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test"})
+		t.Cleanup(s.Close)
+		key, err := s.sessions.mint(root, roleDelegate, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		resp := keyedCall(t, s, 1, key, "compact", map[string]any{
+			"target":         "id:sub1",
+			"resume":         false,
+			"summary":        "ignored",
+			"lead_summary":   map[string]any{"current_work": "ignored"},
+			"format":         "json",
+		})
+		if toolIsError(t, resp) {
+			t.Fatalf("forwarding compact failed: %s", resp)
+		}
+		if gotAuth != "Bearer fwd-token" {
+			t.Fatalf("Authorization = %q, want Bearer fwd-token", gotAuth)
+		}
+		if gotBody["target"] != "id:sub1" || gotBody["resume"] != false {
+			t.Fatalf("forwarded body = %+v, want target=id:sub1 resume=false", gotBody)
+		}
+		if !strings.Contains(toolText(t, resp), `"status":"queued"`) {
+			t.Fatalf("forwarding compact json output = %s", resp)
+		}
+	})
 }

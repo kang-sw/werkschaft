@@ -13,14 +13,13 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp/toolgen"
 	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wscompact"
 )
 
-func TestCompactSummarySchemaParity(t *testing.T) {
+func TestCompactZeroArgSchemaParity(t *testing.T) {
 	tool := compactTool()
-	got := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)["summary"]
-	if !reflect.DeepEqual(got, wscompact.LeadSummarySchema()) {
-		t.Fatalf("summary schema drift:\n%s", mustGoldenJSON(t, got))
+	props, _ := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
+	if len(props) != 1 || props["session_key"] == nil {
+		t.Fatalf("compact schema properties = %s, want only session_key", mustGoldenJSON(t, props))
 	}
 }
 
@@ -175,25 +174,22 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		t.Fatal("unknown metadata")
 	}
 	t.Run("visible transformed schemas", func(t *testing.T) {
-		compact := compactToolWithoutSummary(compactTool())
+		compact := compactTool()
 		rendered := RenderBriefCatalog([]map[string]any{compact}, BriefCatalogOptions{})
 		for _, hidden := range []string{"summary:", "summary?:", "session_key:", "format:"} {
 			if strings.Contains(rendered, hidden) {
-				t.Fatalf("stripped parameter %s:\n%s", hidden, rendered)
+				t.Fatalf("unexpected parameter %s:\n%s", hidden, rendered)
 			}
 		}
-		full := RenderBriefCatalog([]map[string]any{compactTool()}, BriefCatalogOptions{})
-		if !strings.Contains(full, "summary?:") {
-			t.Fatal("summary lost from full schema")
+		if !strings.Contains(rendered, "function compact(): Record<string, unknown>;") {
+			t.Fatalf("expected zero-arg compact signature in catalog:\n%s", rendered)
 		}
 		detail, ok := ToolCatalogDetailForTool(compact, BriefCatalogOptions{})
 		if !ok || strings.Contains(detail.Signature, "summary") || !strings.Contains(detail.Signature, "session_key:") {
 			t.Fatalf("detail: %+v", detail)
 		}
-		for _, param := range detail.Parameters {
-			if param.Name == "summary" {
-				t.Fatal("detail resurrected summary")
-			}
+		if len(detail.Parameters) != 1 || detail.Parameters[0].Name != "session_key" {
+			t.Fatalf("unexpected compact parameters: %+v", detail.Parameters)
 		}
 		visible := generatedToolDefsByNames("ext.chat.search", "git.status")
 		output := RenderBriefCatalog(visible, BriefCatalogOptions{})

@@ -416,9 +416,6 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 				tool = agentWorkerTool(tool)
 			}
 		}
-		if name == "compact" && !s.compactAdvertisesSummary() {
-			tool = compactToolWithoutSummary(tool)
-		}
 		if applyMarker && s.companionMarkerAllowsTool(markerEntry, name) != "" {
 			continue
 		}

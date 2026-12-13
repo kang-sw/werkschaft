@@ -185,8 +185,8 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 				t.Errorf("surface missing compact")
 			} else {
 				t.Logf("compact (lead_summary=%v): %d B", seenCompact.hasLeadSummary, seenCompact.size)
-				if seenCompact.hasLeadSummary != tc.leadModeWS {
-					t.Errorf("compact hasLeadSummary = %v, want %v", seenCompact.hasLeadSummary, tc.leadModeWS)
+				if seenCompact.hasLeadSummary {
+					t.Errorf("compact hasLeadSummary = true, want false")
 				}
 			}
 			if tc.cutover != "" {

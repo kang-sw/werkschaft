@@ -69,7 +69,7 @@ var workerWorkflowTools = append(append([]string{
 	"git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "git.commit",
 	"git.resolve_impl_branch", "tickets.create_empty", "tickets.verify", "compact", "agenda.set",
 }, ExecWSTools...),
-	"tickets.query", "tickets.acquire", "tickets.release", "tickets.close",
+	"tickets.query", "tickets.acquire", "tickets.release", "tickets.close", "agenda.clear",
 	"tickets.move", "tickets.checklist", "note.query", "fs.edit", "fs.write",
 	"playbook.read", "playbook.render", "path.generate", "route.resolve_implement",
 )

@@ -1799,7 +1799,7 @@ func (c *conv) compactionStateInstruction() string {
 		return "Put the state needed to resume in your report."
 	}
 	if c.r != nil && c.compactUnsupported() == "" {
-		return "If your agenda needs updating, pass agenda_updates when calling ws/compact."
+		return "Save resume state with agenda.set (or agenda.clear) before calling ws/compact."
 	}
 	return "Save the state needed to resume in your agenda."
 }
@@ -1970,17 +1970,10 @@ func (c *conv) steerWorkerMilestone(st steerer) {
 }
 
 func (c *conv) workerCompactCallHint() string {
-	wsMode := c.workerAcceptsCompactionSummary()
 	if c.workerPermissionLevel == PermissionReadOnly {
-		if wsMode {
-			return "call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) and end your turn (or put resume state in your report)"
-		}
 		return "call ws/compact and end your turn (or put resume state in your report)"
 	}
-	if wsMode {
-		return `call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}), then end your turn`
-	}
-	return `call ws/compact (optional agenda_updates: {"<key>": {"value": ...}}), then end your turn`
+	return "save resume state with agenda.set (or agenda.clear) before calling ws/compact, then end your turn"
 }
 
 func (c *conv) workerMilestoneSteerText(soft, hard float64, bandIdx int, bands []float64) string {
@@ -2008,17 +2001,10 @@ func (c *conv) workerMilestoneSteerText(soft, hard float64, bandIdx int, bands [
 func (c *conv) workerHardSteerText(hard float64) string {
 	cur := compactTokenCount(c.compactTokens)
 	hardLabel := compactTokenCount(hard)
-	wsMode := c.workerAcceptsCompactionSummary()
 	if c.workerPermissionLevel == PermissionReadOnly {
-		if wsMode {
-			return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
-		}
 		return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
 	}
-	if wsMode {
-		return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel)
-	}
-	return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact (optional agenda_updates: {"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel)
+	return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Stop exploring, save resume state with agenda.set (or agenda.clear), and call ws/compact now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
 }
 
 func (c *conv) compactSteerAnswered(reply compactSteerReply) {
@@ -2128,12 +2114,10 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	}
 	action := "Write durable state to your agenda before compacting. No summary prose is requested."
 	switch {
-	case supported && c.rec.Lead && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()):
-		action = "Call ws/compact directly at a safe boundary with the carry-forward fields in summary (and agenda_updates if your agenda needs updating)."
-	case supported && c.workerAcceptsCompactionSummary():
-		action = `Call ws/compact directly at a safe boundary with summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}).`
+	case supported && (c.rec.Lead && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()) || c.workerAcceptsCompactionSummary()):
+		action = "Save resume state with agenda.set (or agenda.clear) before calling ws/compact at a safe boundary."
 	case supported:
-		action = "Call ws/compact directly at a safe boundary before continuing (include agenda_updates if your agenda needs updating). No summary prose is requested."
+		action = "Save resume state with agenda.set (or agenda.clear) before calling ws/compact at a safe boundary. No summary prose is requested."
 	}
 	c.compactNudge = compactionNudge{usage + action, level, standalone}
 }

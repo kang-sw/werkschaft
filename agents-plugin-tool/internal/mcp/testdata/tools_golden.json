@@ -71,66 +71,11 @@
     "name": "do"
   },
   {
-    "description": "Queue compaction for the next hosted idle boundary, with optional agenda_updates. Queued means pending.",
+    "description": "Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint. Save any state needed to resume with agenda.set beforehand.",
     "inputSchema": {
       "properties": {
-        "agenda_updates": {
-          "description": "Self-only map: key -\u003e null (clear), a plain JSON value (replacement), or {value, merge?} (explicit replacement/merge).",
-          "type": "object"
-        },
-        "format": {
-          "enum": [
-            "text",
-            "json"
-          ],
-          "type": "string"
-        },
-        "resume": {
-          "description": "Continue turn after compaction; defaults true for self, false for descendant.",
-          "type": "boolean"
-        },
         "session_key": {
           "description": "Your ws session key.",
-          "type": "string"
-        },
-        "summary": {
-          "additionalProperties": false,
-          "description": "Self-compaction summary: omit/null keeps prior carried fields, \"\" clears a field, non-empty updates it; reread paths.",
-          "properties": {
-            "current_work": {
-              "type": "string"
-            },
-            "mood_rapport": {
-              "type": "string"
-            },
-            "next_step": {
-              "type": "string"
-            },
-            "reread": {
-              "description": "Worktree text files to inline. Single-shot on delta compactions; kept on zero-delta reuse unless set ([] clears).",
-              "items": {
-                "type": "string"
-              },
-              "maxItems": 12,
-              "type": "array"
-            },
-            "residual_details": {
-              "type": "string"
-            },
-            "unrecorded_decisions": {
-              "type": "string"
-            },
-            "user_preferences": {
-              "type": "string"
-            },
-            "working_practices": {
-              "type": "string"
-            }
-          },
-          "type": "object"
-        },
-        "target": {
-          "description": "Self key or owned descendant key/id:\u003cid\u003e; default self.",
           "type": "string"
         }
       },
