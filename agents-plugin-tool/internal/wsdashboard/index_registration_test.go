@@ -472,7 +472,9 @@ func TestIndexRegistrationStartupReconcileSchedulesFreshRead(t *testing.T) {
 		return reg
 	}
 	x.Refresh()
-	if scheduled != 1 {
+	// Reconciliation writes once before insertion (new-ID discovery), then
+	// again during its lane read (freshness). Both writes must schedule a nudge.
+	if scheduled != 2 {
 		t.Fatalf("startup reconciliation trailing reads=%d", scheduled)
 	}
 	x.RefreshSession(reg.ReplyID)

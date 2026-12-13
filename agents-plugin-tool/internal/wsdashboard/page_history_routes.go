@@ -53,7 +53,9 @@ func (d *Daemon) handleHistory(w http.ResponseWriter, r *http.Request, replyID s
 		n = min(v, historyPageMax)
 	}
 	lang, _ := requestLang(r)
-	cv, page, ok, err := d.pagesIn(lang).history(replyID, before, n)
+	reader := d.pagesIn(lang)
+	reader.archiveCopy = r.URL.Query().Get("copy") == "archive"
+	cv, page, ok, err := reader.history(replyID, before, n)
 	if !ok {
 		http.Error(w, "unknown session", http.StatusNotFound)
 		return
@@ -67,7 +69,7 @@ func (d *Daemon) handleHistory(w http.ResponseWriter, r *http.Request, replyID s
 					cv.MailboxCtx.Branch = g.Branch
 				}
 			}
-			err = renderEntries(a, d.entries, replyID, &cv)
+			err = renderEntries(a, reader.entryCacheFor(replyID, d.entries), replyID, &cv)
 		}
 	}
 	if err != nil {

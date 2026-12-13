@@ -641,7 +641,7 @@ test('initial module failure releases boot flags and flushes pending work on its
   const setup = source.slice(source.indexOf('  var doc ='), source.indexOf('  // HTTP and stream failures'));
   assert.throws(() => vm.runInContext(setup + '; throw new Error("later module");', c), /later module/);
   assert.equal(c.swapBoot, true);
-  let flushed = 0; c.lpReads = []; c.wsLayoutFlush = () => flushed++;
+  let flushed = 0; c.wsLayoutFlush = () => flushed++;
   frames.shift()();
   assert.equal(c.swapBoot, false); assert.equal(c.wsDashboardBooting, false); assert.equal(flushed, 1);
 });
@@ -661,11 +661,14 @@ function toolbarWorld() {
 
 test('post-boot audit and observer toolbar invalidations share reads and reuse the settled cache', () => {
   const w = toolbarWorld(), c = w.ctx;
+  let queued = 0;
+  const readPhase = c.window.wsReadPhase;
+  c.window.wsReadPhase = (...args) => { queued++; return readPhase(...args); };
   w.write('audit-mount');
   const before = w.log.length;
   c.fitToolbar(true); c.fitToolbar(false); c.fitToolbar(true);
   assert.equal(w.log.length, before, 'invalidations neither measure nor prepare modes inline');
-  // The shared flush below verifies coalescing by its single layout pass.
+  assert.equal(queued, 1, 'three invalidations queue only one toolbar read');
   c.wsReadPhase(() => w.read('peer')); c.wsWritePhase(() => w.write('peer'));
   c.wsLayoutFlush();
   assert.equal(w.flushes, 1);

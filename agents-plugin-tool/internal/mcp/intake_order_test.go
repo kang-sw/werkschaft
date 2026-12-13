@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func orderRequest(kind string, v1 bool) request {
@@ -25,7 +26,9 @@ func TestSummaryIngressTracksAbandonedLegacyAndActualDeferredWrite(t *testing.T)
 	s := &Server{}
 	writeDone := make(chan struct{})
 	ls := &liveSession{effects: map[uint64]chan struct{}{1: writeDone}, stopped: true}
+	ls.publishAdmissionLocked()
 	s.live.sessions = map[string]*liveSession{"key": ls}
+	s.live.publishSessionsLocked()
 	legacy := o.ingress(orderRequest("reset", false))
 	first := o.ingress(orderRequest("agent", true))
 	result := make(chan error, 1)
@@ -124,11 +127,12 @@ func TestSummaryQuiescenceWaitsForRunningSnapshotCallback(t *testing.T) {
 		s.readRepo = func(string) wslive.Repo { return wslive.Repo{} }
 	})
 	t.Cleanup(func() { setLiveSeams(func(s *liveSeams) { *s = old }) })
-	ls := &liveSession{state: wslive.NewState("key"), dir: t.TempDir(), active: func() bool { return true }, nudge: func() {}, debug: func(string, map[string]any) {}}
+	ls := &liveSession{admitted: true, state: wslive.NewState("key"), dir: t.TempDir(), active: func() bool { return true }, nudge: func() {}, debug: func(string, map[string]any) {}}
 	ls.mu.Lock()
+	ls.publishAdmissionLocked()
 	ls.scheduleLocked(time.Millisecond)
 	ls.mu.Unlock()
-	<-entered
+	wstestutil.WaitSignal(t, "snapshot callback entered", entered)
 	done := make(chan error, 1)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)

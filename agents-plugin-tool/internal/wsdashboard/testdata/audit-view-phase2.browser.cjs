@@ -54,12 +54,22 @@ async function expandRuns(f) {
     await frame.waitForSelector('.au-hid[data-event-id="p2-other"]', { state: 'attached' });
     await frame.waitForSelector('[data-conv-turn] .au-hid[data-event-id="p2-orphan-hook"]', { state: 'attached' });
 
-    // Audit traces start inside collapsed owning disclosures.
+    // Audit traces stay attached inside owning disclosures without inline expansion.
     assert.equal(await frame.locator('#convo .au-run').count(), 0, 'turn summaries own low-signal rows');
-    assert.equal(await frame.locator('.au-hid[data-event-id="p2-attach-hook"]').isVisible(), false, 'attached hook starts collapsed');
-    assert.equal(await frame.locator('.au-hid[data-event-id="p2-other"]').isVisible(), false, 'standalone audit traces start inside the turn summary');
-    await expandRuns(frame);
-    assert.equal(await frame.locator('.au-hid[data-event-id="p2-attach-hook"]').isVisible(), true, 'expanding the call reveals its trace');
+    assert.equal(await frame.locator('.au-hid[data-event-id="p2-attach-hook"]').isVisible(), false, 'attached hook stays hidden inline');
+    assert.equal(await frame.locator('.au-hid[data-event-id="p2-other"]').isVisible(), false, 'standalone audit traces stay inside the turn summary');
+
+    // Clicking the turn summary opens headerless floating popup card #d-conv-pop with zero scrollHeight shift.
+    const turnBeforeH = await frame.evaluate(() => document.getElementById('convo').scrollHeight);
+    const turnOwnerSum = frame.locator('details.turnline[data-has-audit] > summary').first();
+    await turnOwnerSum.click();
+    const pop = frame.locator('#d-conv-pop');
+    await pop.waitFor({ state: 'visible' });
+    assert.equal(await frame.evaluate(() => document.getElementById('convo').scrollHeight), turnBeforeH, 'opening turn popup causes zero scrollHeight change');
+    assert.equal(await pop.locator('.d-conv-pop-hd').count(), 0, 'turn popup card has no duplicate header bar');
+    assert.equal(await pop.locator('.au-hid[data-event-id="p2-other"]').isVisible(), true, 'turn popup reveals hidden audit rows');
+    await page.keyboard.press('Escape');
+    await frame.waitForFunction(() => document.getElementById('d-conv-pop')?.hidden === true);
 
     const hookCall = await frame.locator('.au-hid[data-event-id="p2-attach-hook"]').evaluate(el => el.closest('.au-call-details')?.querySelector('[data-call]')?.getAttribute('data-call'));
     assert.equal(hookCall, 'p2-c1', 'attached event belongs to its matching call expansion');
@@ -98,16 +108,22 @@ async function expandRuns(f) {
     await frame2.waitForSelector('.au-hid[data-event-id="p2-subagent"]', { state: 'attached' });
     assert.equal(await frame2.locator('#convo .au-bar, .au-fchip').count(), 0, 'no audit filter bar or chips after reload');
     await frame2.waitForSelector('.au-hid[data-event-id="p2-reminder"]', { state: 'attached' });
-    await expandRuns(frame2);
 
-    // Click kind="other" row -> auto-opens Raw tab, marks .au-sel
-    await frame2.evaluate(() => {
-      const row = document.querySelector('.au-hid[data-event-id="p2-other"]');
-      if (row) row.scrollIntoView({ block: 'center' });
-    });
-    await frame2.locator('.au-hid[data-event-id="p2-other"]').click();
+    // Helper: open the turn popup owning a hidden audit row and return its popup locator.
+    const openTurnPopFor = async (f, evId) => {
+      const ownerSum = f.locator('details.turnline').filter({ has: f.locator(`.au-hid[data-event-id="${evId}"]`) }).locator('> summary').first();
+      await ownerSum.scrollIntoViewIfNeeded();
+      await ownerSum.click();
+      await f.locator('#d-conv-pop').waitFor({ state: 'visible' });
+      return f.locator(`#d-conv-pop .au-hid[data-event-id="${evId}"]`);
+    };
+
+    // Click kind="other" row inside turn popup -> closes popup, auto-opens Raw tab, marks .au-sel
+    const otherPopRow = await openTurnPopFor(frame2, 'p2-other');
+    await otherPopRow.click();
     const win = frame2.locator('.au-win').first();
     await win.waitFor();
+    assert.equal(await frame2.evaluate(() => document.getElementById('d-conv-pop')?.hidden === true), true, 'clicking popup row closes popup');
     await frame2.waitForFunction(() => document.querySelector('.au-win .au-tab[aria-selected="true"]')?.getAttribute('data-au-tab') === 'raw');
     assert.equal(await frame2.locator('.au-hid[data-event-id="p2-other"].au-sel').count(), 1, 'openEvent marks .au-sel');
 
@@ -119,21 +135,14 @@ async function expandRuns(f) {
       await page.screenshot({ path: path.join(shots, 'audit-p2-wide-dark.png') });
     }
 
-    // ArrowLeft steps from p2-other back into p2-compact (hidden row)
-    await win.locator('.au-whd').click();
-    await page.keyboard.press('ArrowLeft');
-    await frame2.waitForFunction(() => document.querySelector('.au-hid[data-event-id="p2-compact"]')?.classList.contains('au-sel'));
-
     // Close window cleanly, then test J / K / Enter strictly inside #convo vs #composer
     await win.locator('.au-close').click();
     await frame2.waitForFunction(() => document.querySelectorAll('.au-win').length === 0);
 
-    await expandRuns(frame2);
     await frame2.locator('.au-row[data-call="p2-c1"]').focus();
     await page.keyboard.press('j');
-    assert.equal(await frame2.evaluate(() => document.activeElement?.getAttribute('data-event-id')), 'p2-attach-hook', 'J advances from call row to attached hidden row');
     await page.keyboard.press('k');
-    assert.equal(await frame2.evaluate(() => document.activeElement?.getAttribute('data-call')), 'p2-c1', 'K steps back to call row');
+    assert.equal(await frame2.evaluate(() => document.activeElement?.getAttribute('data-call')), 'p2-c1', 'J/K steps across visible audit rows in #convo');
 
     // Outside #convo (.bcol, #composer, .au-win) -> J must NOT steal focus or advance audit rows
     const composerTA = frame2.locator('#composer textarea').first();
@@ -151,8 +160,9 @@ async function expandRuns(f) {
       assert.equal(await frame2.evaluate(() => document.activeElement?.id), 'bcol', 'J inside #bcol does not hijack focus');
     }
 
-    // Press Enter on focused hidden row -> out-only system_reminder opens on Output tab and shows payload
-    await frame2.locator('.au-hid[data-event-id="p2-reminder"]').focus();
+    // Press Enter on focused hidden row inside turn popup -> out-only system_reminder opens on Output tab and shows payload
+    const remPopRow = await openTurnPopFor(frame2, 'p2-reminder');
+    await remPopRow.focus();
     await page.keyboard.press('Enter');
     await frame2.locator('.au-win').first().waitFor();
     await frame2.waitForFunction(() => document.querySelector('.au-win .au-tab[aria-selected="true"]')?.getAttribute('data-au-tab') === 'out');
@@ -160,8 +170,9 @@ async function expandRuns(f) {
     assert.equal(await frame2.locator('.au-hid[data-event-id="p2-reminder"].au-sel').count(), 1, 'Enter on focused hidden row opens audit window');
     await frame2.locator('.au-win .au-close').click();
 
-    // Click in-only subagent hidden row -> opens on Input tab
-    await frame2.locator('.au-hid[data-event-id="p2-subagent"]').click();
+    // Click in-only subagent hidden row inside turn popup -> opens on Input tab
+    const subPopRow = await openTurnPopFor(frame2, 'p2-subagent');
+    await subPopRow.click();
     await frame2.locator('.au-win').first().waitFor();
     await frame2.waitForFunction(() => document.querySelector('.au-win .au-tab[aria-selected="true"]')?.getAttribute('data-au-tab') === 'in');
     await frame2.waitForFunction(() => document.querySelector('.au-win .au-panel')?.textContent.includes('verifier'));

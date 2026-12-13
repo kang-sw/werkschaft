@@ -70,7 +70,7 @@ func (c *conv) setHidden(hidden bool) error {
 // signals and Runner.Send remain passive.
 func (r *Runner) PageInput(id string, write func() bool) error {
 	for {
-		c := r.conv(id)
+		c := r.convKnown(id)
 		if c == nil {
 			return errUnknown
 		}

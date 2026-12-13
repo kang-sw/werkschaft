@@ -395,6 +395,9 @@ func TestIndexInitialHydrationCompletesWithoutEmptyPublicChange(t *testing.T) {
 
 func TestIndexInitialDeferredChangeDefersStoreHooks(t *testing.T) {
 	f := startPageFixture(t)
+	// This fixture installs a deferred row manually. Keep the registration
+	// listener's full reread from hydrating it before the explicit hydration.
+	f.d.index.unlistenRegistrations()
 	f.d.index.Settle()
 	reg := register(t, f.dir, "hookcold", t.TempDir(), time.Now().Add(-time.Hour))
 	x := f.d.index

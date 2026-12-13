@@ -58,7 +58,7 @@ const sessionIndexColumns = `reply_id, registration_json, hidden, ended_at, upda
 
 func loadSessionIndex(ctx context.Context, q querier, snap *Snapshot) error {
 	snap.SessionIndex = make(map[string]SessionIndexEntry)
-	if err := each(ctx, q, "SELECT "+sessionIndexColumns+" FROM session_index", func(row scanner) error {
+	if err := each(ctx, q, "SELECT "+sessionIndexColumns+" FROM session_index"+activeArchiveFilter, func(row scanner) error {
 		var e SessionIndexEntry
 		if err := row.Scan(&e.ReplyID, &e.RegistrationJSON, &e.Hidden, &e.EndedAt, &e.UpdatedAt, &e.HasBoard, &e.CountPolicy, &e.OpenAskIDs, &e.Resumable, &e.Fingerprint, &e.NonLiveFingerprint, &e.LiveStoresJSON, &e.SnapshotUpdatedAt, &e.SnapshotStaleAt, &e.CachedLive, &e.CachedSnapshotStale, &e.DirMode, &e.DirSize, &e.DirMtimeNS, &e.DirIdentity); err != nil {
 			return err
@@ -68,7 +68,7 @@ func loadSessionIndex(ctx context.Context, q querier, snap *Snapshot) error {
 	}); err != nil {
 		return err
 	}
-	if err := each(ctx, q, "SELECT reply_id, count_unheld_acks, open_ack_ids FROM session_index_acks", func(row scanner) error {
+	if err := each(ctx, q, "SELECT reply_id, count_unheld_acks, open_ack_ids FROM session_index_acks"+activeArchiveFilter, func(row scanner) error {
 		var id, ids string
 		var n int
 		if err := row.Scan(&id, &n, &ids); err != nil {

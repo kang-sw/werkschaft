@@ -405,7 +405,7 @@ func (r *Runner) compactDescendant(own, child Record) bool {
 		if child.Parent.ReplyID == own.ReplyID {
 			return true
 		}
-		parent := r.conv(child.Parent.ReplyID)
+		parent := r.convKnown(child.Parent.ReplyID)
 		if parent == nil {
 			return false
 		}

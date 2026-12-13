@@ -135,6 +135,7 @@ function loadAuditControllerHarness(fetchImpl) {
       get className() { return Array.from(cls).join(' '); },
       setAttribute(k, v) { attrs[k] = String(v); },
       getAttribute(k) { return k in attrs ? attrs[k] : null; },
+      removeAttribute(k) { delete attrs[k]; },
       hasAttribute(k) { return k in attrs; },
       toggleAttribute(k, f) { if (f) attrs[k] = ''; else delete attrs[k]; return !!f; },
       appendChild(child) { child.parentNode = el; el.children.push(child); return child; },
@@ -152,9 +153,26 @@ function loadAuditControllerHarness(fetchImpl) {
         return false;
       },
       matches(sel) {
-        if (sel === '.au-win') return cls.has('au-win');
-        if (sel === '.au-row[data-call]') return cls.has('au-row') && ('data-call' in attrs);
-        if (sel === '.au-row[data-call]:not([data-au-hydrated])') return cls.has('au-row') && ('data-call' in attrs) && !('data-au-hydrated' in attrs);
+        for (const part of String(sel).split(',').map(s => s.trim())) {
+          if (part === '.au-win' && cls.has('au-win')) return true;
+          if (part === '.au-scrim' && cls.has('au-scrim')) return true;
+          if (part === '.au-sheet-backdrop' && cls.has('au-sheet-backdrop')) return true;
+          if (part === '.au-row[data-call]' && cls.has('au-row') && ('data-call' in attrs)) return true;
+          if (part === '.au-row[data-call]:not([data-au-hydrated])' && cls.has('au-row') && ('data-call' in attrs) && !('data-au-hydrated' in attrs)) return true;
+          if (part === 'summary' && el.tagName === 'SUMMARY') return true;
+          if (part === 'a[href]' && el.tagName === 'A' && ('href' in attrs)) return true;
+          if (part === 'article.mail-block' && el.tagName === 'ARTICLE' && cls.has('mail-block')) return true;
+          if (part === '.au-hid[data-event-id]' && cls.has('au-hid') && ('data-event-id' in attrs)) return true;
+          if (part === '.au-do-head[data-do-group]' && cls.has('au-do-head') && ('data-do-group' in attrs)) return true;
+          if (part === '.au-open-call[data-call]' && cls.has('au-open-call') && ('data-call' in attrs)) return true;
+          if (part === '.au-lens' && cls.has('au-lens')) return true;
+          if (part === '.mbody' && cls.has('mbody')) return true;
+          if (part === '.wake-body' && cls.has('wake-body')) return true;
+          if (part === '.mpeer' && cls.has('mpeer')) return true;
+          if (part === '.mfirst' && cls.has('mfirst')) return true;
+          if (part === 'time' && el.tagName === 'TIME') return true;
+          if (part === '.au-tok' && cls.has('au-tok')) return true;
+        }
         return false;
       },
       closest(sel) {
@@ -165,6 +183,7 @@ function loadAuditControllerHarness(fetchImpl) {
       querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
       querySelectorAll(sel) {
         const out = [];
+        const parts = String(sel).split(',').map(s => s.trim());
         const visit = (node) => {
           for (const c of node.children || []) {
             if (sel === '.au-row[data-call]' && c.matches(sel)) out.push(c);
@@ -174,7 +193,7 @@ function loadAuditControllerHarness(fetchImpl) {
                 for (const sub of c.querySelectorAll('use')) out.push(sub);
               }
             }
-            else if (sel.startsWith('.') && c.classList && c.classList.contains(sel.slice(1).split(/[\s\[]/)[0])) out.push(c);
+            else if (parts.some(p => (p === 'time' && c.tagName === 'TIME') || (p.startsWith('.') && c.classList && c.classList.contains(p.slice(1).split(/[\s\[]/)[0])))) out.push(c);
             else if (sel === 'use' && c.tagName === 'USE') out.push(c);
             visit(c);
           }
@@ -486,7 +505,7 @@ test('hydration leaves rows unhydrated on 503 so retry succeeds, and resets once
   assert.equal(r10.getAttribute('data-au-hydrated'), '1', 'retry succeeds after 503 and single 410 reset');
 });
 
-test('Decision (605): Escape and ArrowLeft/ArrowRight trigger only when focus target is inside .au-win', () => {
+test('Decision (605) & (3822): ArrowLeft/ArrowRight stay scoped to .au-win while Escape closes unpinned .au-win globally', () => {
   const h = loadAuditControllerHarness(async () => ({ ok: true, status: 200, async json() { return { call: null, events: [] }; } }));
   const r1 = makeCallRow(h.makeEl, 'c1');
   h.convo.appendChild(r1);
@@ -495,17 +514,32 @@ test('Decision (605): Escape and ArrowLeft/ArrowRight trigger only when focus ta
 
   const outsideTarget = h.makeEl('TEXTAREA');
   let prevented = false;
-  h.doc.dispatchEvent({ type: 'keydown', key: 'Escape', target: outsideTarget, preventDefault() { prevented = true; }, stopPropagation() {} });
   h.doc.dispatchEvent({ type: 'keydown', key: 'ArrowRight', target: outsideTarget, preventDefault() { prevented = true; } });
-  assert.equal(prevented, false, 'Escape/Arrows outside .au-win do not preventDefault');
-  assert.equal(h.ctx.WsAudit.windows().length, 1, 'Escape outside .au-win keeps audit window open');
+  h.doc.dispatchEvent({ type: 'keydown', key: 'ArrowLeft', target: outsideTarget, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false, 'Arrows outside .au-win do not preventDefault');
+  assert.equal(h.ctx.WsAudit.windows().length, 1);
 
-  const winEl = h.ctx.WsAudit.windows()[0].el;
+  // Pressing Escape outside .au-win closes an unpinned audit window immediately.
   let stopped = false;
-  h.doc.dispatchEvent({ type: 'keydown', key: 'Escape', target: winEl, preventDefault() { prevented = true; }, stopImmediatePropagation() { stopped = true; } });
+  h.doc.dispatchEvent({ type: 'keydown', key: 'Escape', target: outsideTarget, preventDefault() { prevented = true; }, stopImmediatePropagation() { stopped = true; } });
   assert.equal(prevented, true);
   assert.equal(stopped, true);
-  assert.equal(h.ctx.WsAudit.windows().length, 0, 'Escape inside .au-win closes the audit window');
+  assert.equal(h.ctx.WsAudit.windows().length, 0, 'Escape outside .au-win closes unpinned audit window');
+
+  // Reopen and pin: Escape outside keeps pinned window open, Escape inside closes it.
+  h.ctx.WsAudit.openCall('c1', r1);
+  const win = h.ctx.WsAudit.windows()[0];
+  win.pinned = true;
+  prevented = false;
+  h.doc.dispatchEvent({ type: 'keydown', key: 'Escape', target: outsideTarget, preventDefault() { prevented = true; }, stopPropagation() {} });
+  assert.equal(prevented, false, 'Escape outside keeps pinned audit window open');
+  assert.equal(h.ctx.WsAudit.windows().length, 1);
+
+  stopped = false;
+  h.doc.dispatchEvent({ type: 'keydown', key: 'Escape', target: win.el, preventDefault() { prevented = true; }, stopImmediatePropagation() { stopped = true; } });
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(h.ctx.WsAudit.windows().length, 0, 'Escape inside pinned .au-win closes it');
 });
 
 test('openEvent auto-selects out for non-tool_call out-only envelopes unless opts.tab is set', async () => {
@@ -546,6 +580,32 @@ test('openEvent auto-selects out for non-tool_call out-only envelopes unless opt
   h.ctx.WsAudit.openEvent('ev-rem', { tab: 'in' });
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(h.ctx.WsAudit.windows()[0].tab, 'in');
+});
+
+test('openEvent auto-selects out for compaction with output (even when in is present) and meta when output is absent', async () => {
+  const envs = {
+    'cmp-both': { id: 'cmp-both', kind: 'compaction', subkind: 'manual', in: '{"trigger":"manual"}', out: '<compaction-checkpoint>summary</compaction-checkpoint>' },
+    'cmp-meta-only': { id: 'cmp-meta-only', kind: 'compaction', subkind: 'compact_boundary', meta: { trigger: 'auto' } },
+    'cmp-fail-out': { id: 'cmp-fail-out', kind: 'system', subkind: 'compact_failed', in: 'ctx', out: 'prompt too long' }
+  };
+  const h = loadAuditControllerHarness(async (url) => {
+    const id = decodeURIComponent(url.split('/').pop());
+    const ev = envs[id];
+    if (!ev) return { ok: false, status: 404, async text() { return 'missing'; } };
+    return { ok: true, status: 200, async json() { return ev; } };
+  });
+
+  h.ctx.WsAudit.openEvent('cmp-both');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.ctx.WsAudit.windows()[0].tab, 'out');
+
+  h.ctx.WsAudit.openEvent('cmp-meta-only');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.ctx.WsAudit.windows()[0].tab, 'meta');
+
+  h.ctx.WsAudit.openEvent('cmp-fail-out');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.ctx.WsAudit.windows()[0].tab, 'out');
 });
 
 
@@ -726,8 +786,8 @@ test('activity row polish CSS contracts: duration clipping, empty tok hiding, an
   const convCSS = fs.readFileSync(__dirname + '/assets/dashboard-conv-trace.css', 'utf8');
   const auditCSS = fs.readFileSync(__dirname + '/assets/dashboard-audit.css', 'utf8');
 
-  assert.ok(convCSS.includes('grid-template-columns: 14px 20px minmax(0, 1fr) minmax(44px, auto);'),
-    'col 4 must grow for duration + token estimate without clipping');
+  assert.ok(convCSS.includes('grid-template-columns: var(--conv-row-icon, 16px) minmax(0, 1fr) auto;'),
+    'unified 3-column operational trace grid must let trailing metadata grow without clipping');
   assert.ok(auditCSS.includes('justify-content: flex-end;'), '.au-right must right-align items');
   assert.ok(/\.au-tok:empty\s*\{\s*display:\s*none;\s*\}/.test(auditCSS), '.au-tok:empty must collapse cleanly');
 
@@ -737,32 +797,108 @@ test('activity row polish CSS contracts: duration clipping, empty tok hiding, an
   }
 });
 
-test('tool summaries and token badges open the window and cancel native disclosure', () => {
-  const start = ctrlSrc.indexOf('  doc.addEventListener("click", function (e)', ctrlSrc.indexOf('// --- Event delegation'));
-  const end = ctrlSrc.indexOf('  doc.addEventListener("keydown"', start);
-  let handler, calls = [];
-  const row = { tagName: 'SUMMARY', getAttribute: () => 'call-1' };
-  const ctx = { doc: { addEventListener: (_, fn) => { handler = fn; } },
-    window: { getSelection: () => ({ isCollapsed: true }) },
-    $: () => ({ contains: () => true }), auOpenCall: (...args) => calls.push(args) };
-  vm.runInNewContext(ctrlSrc.slice(start, end), ctx);
-  for (const child of ['summary', 'au-tok']) {
-    let prevented = false;
-    handler({ target: { closest: selector => selector === '.au-row[data-call]' ? row : null }, preventDefault() { prevented = true; } });
-    assert.equal(prevented, true, child);
-    assert.equal(calls.at(-1)[0], 'call-1');
-  }
-  for (const kind of ['mail', 'turn']) {
-    handler({ target: { closest: () => null }, preventDefault() { assert.fail(kind); } });
-  }
-  assert.equal(calls.length, 2);
-  const rows = fs.readFileSync(__dirname + '/assets/dashboard-audit-rows.js', 'utf8');
-  assert.match(rows, /function auApplyPreview\(/);
-  assert.match(rows, /function auLoadPreview\(/);
-  assert.match(rows, /addEventListener\("toggle"/);
-  const tmpl = fs.readFileSync(__dirname + '/assets/dashboard.tmpl', 'utf8');
-  assert.match(tmpl, /<pre class="au-call-input">/);
-  assert.match(tmpl, /class="au-open-call"/);
+test('tool and mail summaries open Audit UI directly without toggling details, .au-lens is hidden, and outside click dismisses', () => {
+  const h = loadAuditControllerHarness(async () => ({ ok: true, status: 200, async json() { return { call: null, events: [] }; } }));
+  let isCollapsed = true;
+  h.ctx.window.getSelection = () => ({ isCollapsed });
+
+  const callDet = h.makeEl('DETAILS');
+  callDet.className = 'au-call-details';
+  const callSum = h.makeEl('SUMMARY');
+  callSum.className = 'conv-row au-row au-done';
+  callSum.setAttribute('data-call', 'call-1');
+  const toolLbl = h.makeEl('SPAN');
+  toolLbl.className = 'au-tool';
+  toolLbl.textContent = 'Read';
+  callSum.appendChild(toolLbl);
+  callDet.appendChild(callSum);
+  h.convo.appendChild(callDet);
+
+  // Drag selection on tool summary cancels toggle and does not open Audit UI.
+  isCollapsed = false;
+  let prevented = false;
+  h.doc.dispatchEvent({ type: 'click', target: toolLbl, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'non-collapsed selection prevents accidental summary toggle');
+  assert.equal(h.ctx.WsAudit.windows().length, 0);
+  isCollapsed = true;
+
+  // Clicking tool summary prevents native details toggle and immediately opens Audit UI.
+  prevented = false;
+  h.doc.dispatchEvent({ type: 'click', target: toolLbl, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'tool summary click prevents native details toggle');
+  assert.equal(h.ctx.WsAudit.windows().length, 1);
+  assert.equal(h.ctx.WsAudit.windows()[0].callId, 'call-1');
+
+  // Mail details click smoothly switches Audit UI via openInline without toggling details.
+  const mailDet = h.makeEl('DETAILS');
+  mailDet.className = 'mailline turn-trigger recv';
+  mailDet.setAttribute('data-at', '2026-12-13T07:00:00Z');
+  const mailSum = h.makeEl('SUMMARY');
+  mailSum.className = 'conv-row';
+  const peerLink = h.makeEl('A');
+  peerLink.className = 'mpeer';
+  peerLink.setAttribute('href', '/s/peer-1');
+  peerLink.textContent = 'peer-lead';
+  const mfirst = h.makeEl('SPAN');
+  mfirst.className = 'mfirst';
+  mfirst.textContent = 'hello preview';
+  const timeEl = h.makeEl('TIME');
+  timeEl.textContent = '16:00';
+  mailSum.appendChild(peerLink);
+  mailSum.appendChild(mfirst);
+  mailSum.appendChild(timeEl);
+  const mbody = h.makeEl('DIV');
+  mbody.className = 'mbody';
+  mbody.textContent = 'Full mail body text';
+  mailDet.appendChild(mailSum);
+  mailDet.appendChild(mbody);
+  h.convo.appendChild(mailDet);
+
+  prevented = false;
+  h.doc.dispatchEvent({ type: 'click', target: mfirst, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'mail summary click prevents native details toggle');
+  assert.equal(h.ctx.WsAudit.windows().length, 1);
+  const mailWin = h.ctx.WsAudit.windows()[0];
+  assert.equal(mailWin.activeEnvelope.kind, 'mail');
+  assert.equal(mailWin.activeEnvelope.subkind, 'recv');
+  assert.equal(mailWin.activeEnvelope.in, 'Full mail body text');
+  assert.equal(mailWin.activeEnvelope.meta.peer_link, '/s/peer-1');
+  assert.equal(mailSum.classList.contains('au-sel'), true, 'active mail trigger gets .au-sel');
+
+  // Clicking neutral area inside #convo closes unpinned Audit UI in a single click.
+  const neutral = h.makeEl('DIV');
+  h.convo.appendChild(neutral);
+  h.doc.dispatchEvent({ type: 'click', target: neutral, preventDefault() {} });
+  assert.equal(h.ctx.WsAudit.windows().length, 0, 'neutral click inside #convo closes unpinned .au-win');
+  assert.equal(mailSum.classList.contains('au-sel'), false, 'closing .au-win clears .au-sel');
+
+  // Clicking peer <a> link inside mail summary lets link navigation work without preventDefault.
+  prevented = false;
+  h.doc.dispatchEvent({ type: 'click', target: peerLink, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false, 'peer link click is not hijacked');
+  assert.equal(h.ctx.WsAudit.windows().length, 0);
+
+  // Enter/Space on tool summary opens Audit UI directly and prevents native toggle.
+  prevented = false;
+  h.doc.dispatchEvent({ type: 'keydown', key: 'Enter', target: callSum, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(h.ctx.WsAudit.windows().length, 1);
+  assert.equal(h.ctx.WsAudit.windows()[0].callId, 'call-1');
+
+  // Pointer drag/resize starting inside .au-win and releasing outside must NOT dismiss .au-win.
+  const openWinEl = h.ctx.WsAudit.windows()[0].el;
+  h.doc.dispatchEvent({ type: 'pointerdown', target: openWinEl });
+  h.doc.dispatchEvent({ type: 'pointerup', target: neutral });
+  h.doc.dispatchEvent({ type: 'click', target: neutral, preventDefault() {} });
+  assert.equal(h.ctx.WsAudit.windows().length, 1, 'drag/resize release outside .au-win keeps unpinned window open');
+  h.doc.dispatchEvent({ type: 'pointerdown', target: neutral });
+  h.doc.dispatchEvent({ type: 'click', target: neutral, preventDefault() {} });
+  assert.equal(h.ctx.WsAudit.windows().length, 0, 'subsequent real outside click closes unpinned window');
+
+  // CSS contract: .au-lens is hidden and 24px right clearance padding is removed.
+  const rowsCSS = fs.readFileSync(__dirname + '/assets/dashboard-audit-rows.css', 'utf8');
+  assert.match(rowsCSS, /\.au-lens\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  assert.doesNotMatch(rowsCSS, /padding-inline-end:\s*24px/);
 });
 
 test('JSON syntax is escaped, typed and absent from raw, search and bounded fallbacks', () => {

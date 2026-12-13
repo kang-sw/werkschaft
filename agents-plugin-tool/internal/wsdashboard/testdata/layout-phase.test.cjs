@@ -56,6 +56,19 @@ test('reads run before writes, in one frame', () => {
   assert.equal(tick(), 0, 'no frame left over');
 });
 
+test('overlapping frame holds release independently and only once', () => {
+  const {api,window,tick}=load(),log=[];
+  api.wsReadPhase(()=>log.push('read'));
+  const releaseA=window.wsLayoutScheduler.holdFrames(),releaseB=window.wsLayoutScheduler.holdFrames();
+  assert.equal(tick(),0,'hold cancels the already queued frame');
+  releaseA(); releaseA();
+  api.wsWritePhase(()=>log.push('write'));
+  assert.equal(tick(),0,'another hold still blocks new frames');
+  releaseB(); assert.equal(tick(),1);
+  assert.deepEqual(log,['read','write']);
+  assert.equal(tick(),0);
+});
+
 test('a write that queues a read defers it to the next frame', () => {
   const { api, tick } = load(), log = [];
   api.wsReadPhase(() => { log.push('r1'); api.wsWritePhase(() => { log.push('w1'); api.wsReadPhase(() => log.push('r2')); }); });

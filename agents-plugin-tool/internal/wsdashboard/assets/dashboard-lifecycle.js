@@ -56,6 +56,8 @@
     later("bootComposer", function () {
       applySent();
       if (typeof initWbUpdateCards === "function") initWbUpdateCards();
+      if (typeof hydrateRestoreBundles === "function") hydrateRestoreBundles(entriesBox() || doc);
+      if (typeof syncPairedToolRows === "function") syncPairedToolRows(entriesBox());
       startDraftRecovery();
       tlCount();
       apScan(region(mode === "index" ? "sessions" : "rail"), mode === "index" ? "sessions" : "rail");

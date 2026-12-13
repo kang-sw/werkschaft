@@ -27,11 +27,13 @@ func platformWatchRoot(root *Root, changed func()) (func(), error) {
 				w.mu.Lock()
 				w.stopped = true
 				windows.CancelIoEx(w.handle, nil)
-				windows.CloseHandle(w.handle)
 				w.mu.Unlock()
 			}
 			for _, w := range watches {
 				<-w.done
+				// Keep the directory handle and OVERLAPPED event alive until
+				// cancellation completion has been consumed by the worker.
+				windows.CloseHandle(w.handle)
 				windows.CloseHandle(w.event)
 			}
 		})

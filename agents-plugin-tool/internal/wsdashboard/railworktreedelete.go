@@ -357,7 +357,7 @@ func (d *Daemon) purgeWorktreeSessions(target, realTarget string, before map[str
 	}
 	checker, _ := d.agents.(AgentForgetChecker)
 	forgetter, _ := d.agents.(AgentForgetter)
-	for _, s := range d.index.Sessions() {
+	for _, s := range d.worktreeSessionCandidates() {
 		if s.Registration.Live(now) {
 			continue
 		}
@@ -704,7 +704,7 @@ func (d *Daemon) handleWorktreeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	var endedBefore map[string]bool
 	if d.index != nil {
-		endedBefore = worktreeEndedSessions(c.Path, realTarget, d.index.Sessions(), time.Now())
+		endedBefore = worktreeEndedSessions(c.Path, realTarget, d.worktreeSessionCandidates(), time.Now())
 	}
 	if d.worktreePiOccupied(realTarget) {
 		c.Refusal = deleteBusy

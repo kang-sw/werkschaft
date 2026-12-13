@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -683,31 +684,44 @@ func (s *sessionStore) isAncestor(candidate, descendant string) bool {
 	if candidate == "" || descendant == "" || candidate == descendant {
 		return false
 	}
+	return slices.Contains(s.lineageKeys(descendant), candidate)
+}
+
+// lineageKeys returns the proper ancestors of key along the lineage
+// walkLineage follows, nearest first: each record's Parent, else its policy
+// parent. Like isAncestor it names the first unreadable link (a pruned
+// parent) before stopping, and it reads records without touching them. It
+// returns nil for an empty or unknown key.
+func (s *sessionStore) lineageKeys(key string) []string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil
+	}
 	d, err := s.dirs()
 	if err != nil {
-		return false
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	record, ok := s.readRecord(d, descendant, partKey)
+	record, ok := s.readRecord(d, key, partKey)
 	if !ok {
-		return false
+		return nil
 	}
-	found := false
-	key := descendant
-	s.walkLineage(d, descendant, record, func(r sessionRecord) bool {
+	var keys []string
+	current := key
+	s.walkLineage(d, key, record, func(r sessionRecord) bool {
 		parent := r.Parent
 		if parent == "" {
-			parent, _ = s.policyParentOf(d, key)
+			parent, _ = s.policyParentOf(d, current)
 		}
-		if parent == candidate {
-			found = true
+		if parent == "" {
 			return true
 		}
-		key = parent
-		return parent == ""
+		keys = append(keys, parent)
+		current = parent
+		return false
 	})
-	return found
+	return keys
 }
 
 // listOverrideKeys returns all item keys present in the Overrides map of the

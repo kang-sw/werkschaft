@@ -477,6 +477,7 @@ func (d *Daemon) handleSessionPage(w http.ResponseWriter, r *http.Request, reply
 		return
 	}
 	reader := d.pagesIn(lang)
+	reader.archiveCopy = r.URL.Query().Get("copy") == "archive"
 	reader.freshSnapshots = true
 	view, _, _, ok, readErr := reader.readSessionWith(replyID, nil, true, true)
 	if readErr != nil {
@@ -491,7 +492,11 @@ func (d *Daemon) handleSessionPage(w http.ResponseWriter, r *http.Request, reply
 	if d.git != nil && view.Project != "" {
 		view.Git = d.git.badge(view.Project)
 	}
-	d.serveShell(w, r, &view, "/s/"+replyID+"?frame=1")
+	frameURL := "/s/" + replyID + "?frame=1"
+	if reader.archiveCopy {
+		frameURL += "&copy=archive"
+	}
+	d.serveShell(w, r, &view, frameURL)
 }
 
 // serveFramedPage serves the session page as the shell frames it

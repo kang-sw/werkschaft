@@ -19,6 +19,7 @@ import (
 // (SessionForgetter), once it left the index.
 func (d *Daemon) sessionChanged(replyID string) {
 	defer d.squadSessionChanged(replyID)
+	d.archive.notifyArchive(replyID)
 	defer d.notifyRemoteSession(replyID)
 	defer d.syncCatalogLiveRoots()
 	defer d.syncMailboxActiveSession(replyID)
@@ -45,7 +46,9 @@ func (d *Daemon) sessionChanged(replyID string) {
 		} else {
 			d.clearClaudeUsagePushed(replyID)
 			// Retained history rows depend on membership even with no armed alarms.
-			d.AlertHistoryChanged()
+			if !d.archive.evicting(replyID) {
+				d.AlertHistoryChanged()
+			}
 			d.entries.drop(replyID)
 			d.entryFiles.drop(replyID)
 			d.railMsgs.drop(replyID)
@@ -55,7 +58,7 @@ func (d *Daemon) sessionChanged(replyID string) {
 			if f, ok := d.source.(SessionForgetter); ok {
 				f.ForgetSession(replyID)
 			}
-			if d.forgotten != nil {
+			if d.forgotten != nil && !d.archive.evicting(replyID) {
 				d.forgotten(replyID)
 			}
 		}
@@ -106,6 +109,7 @@ func (d *Daemon) invalidateSnapshot(replyID string) {
 // stream reads the conversation's own live files; the re-read's change, if
 // any, wakes it again when it lands.
 func (d *Daemon) agentChanged(replyID, _ string) {
+	d.archive.notifyArchive(replyID)
 	defer d.notifyRemoteSession(replyID)
 	if d.agentStarting.Load() {
 		// Bulk startup runs before Serve and before poll's initial
@@ -280,8 +284,8 @@ func (d *Daemon) agyActivity(done chan<- struct{}) {
 	}()
 }
 
-// poll fills the session index at once and then re-reads every registered
-// session at the external safety interval. Clock-only checks retain the old
+// poll lists sessions once, then checks known non-ended directory stamps
+// at the external safety interval. Clock-only checks retain the old
 // cadence, with targeted reads only when known liveness evidence expires.
 func (d *Daemon) poll(interval time.Duration) {
 	if d.pollDone != nil {
@@ -294,8 +298,32 @@ func (d *Daemon) poll(interval time.Duration) {
 	d.index.RefreshCounted(phase)
 	d.syncMailboxActiveSessions()
 	d.syncCatalogLiveRoots()
+	// Readiness is the membership/roster barrier. Cold hydration is already
+	// joined separately by Index; synchronous archive recovery/reconciliation
+	// can wait on archive/index work after that worker starts, so it must not
+	// delay this signal. Explicit action promotion still runs recoverID under
+	// the archive owner before adopting a session.
 	if d.initialRefreshDone != nil {
 		close(d.initialRefreshDone)
+	}
+	archiveCtx, archiveCancel := context.WithCancel(context.Background())
+	archiveStopped := make(chan struct{})
+	defer close(archiveStopped)
+	defer func() {
+		archiveCancel()
+		if d.archive != nil && d.archive.workerDone != nil {
+			<-d.archive.workerDone
+		}
+	}()
+	go func() {
+		select {
+		case <-d.stop:
+			archiveCancel()
+		case <-archiveStopped:
+		}
+	}()
+	if err := d.archive.start(archiveCtx); err != nil {
+		fmt.Fprintf(d.log, "dashboard: archive recovery: %v\n", err)
 	}
 	phase.Log(d.log, "dashboard", "initial_index_refresh")
 	d.scheduleConvBackfill()
@@ -319,7 +347,7 @@ func (d *Daemon) poll(interval time.Duration) {
 		case <-d.stop:
 			return
 		case <-ticker.C:
-			d.index.Refresh()
+			d.index.RefreshKnown()
 			d.syncMailboxActiveSessions()
 			d.pokeHires()
 		case <-clock.C:
@@ -443,30 +471,40 @@ func (d *Daemon) Close() {
 		httpMS := time.Since(phaseStart).Milliseconds()
 		phaseStart = time.Now()
 		d.closeDevAssets()
+		devAssetsMS := time.Since(phaseStart).Milliseconds()
 		// The web card listeners, foreign schedule, and agent/holder teardown
 		// are independent; keep holders.Close after agents.Close so a
 		// conversation's finishLine can still read remaining holder output.
+		var webMS, foreignScheduleMS, agentsMS, holdersMS int64
 		var teardownWG sync.WaitGroup
 		teardownWG.Add(3)
 		go func() {
+			branchStart := time.Now()
 			defer teardownWG.Done()
 			d.web.close()
+			webMS = time.Since(branchStart).Milliseconds()
 		}()
 		go func() {
+			branchStart := time.Now()
 			defer teardownWG.Done()
 			d.foreign.close()
+			foreignScheduleMS = time.Since(branchStart).Milliseconds()
 		}()
 		go func() {
 			defer teardownWG.Done()
 			if d.agents != nil {
 				agentsPhase := wsstate.BeginStartupPhase()
+				agentsStart := time.Now()
 				d.agents.Close()
+				agentsMS = time.Since(agentsStart).Milliseconds()
 				agentsPhase.Log(d.log, "dashboard", "shutdown_agents")
 			}
 			// Detaches only: the holders and their children outlive the daemon.
+			holdersStart := time.Now()
 			if d.holders != nil {
 				d.holders.Close()
 			}
+			holdersMS = time.Since(holdersStart).Milliseconds()
 		}()
 		teardownWG.Wait()
 		teardownMS := time.Since(phaseStart).Milliseconds()
@@ -536,7 +574,7 @@ func (d *Daemon) Close() {
 		d.closeCompanionMessengerRing()
 		d.closeConfigWatchers()
 		removeEndpointIfOwned(d.dir, d.endpoint.Token)
-		fmt.Fprintf(d.log, "dashboard: shutdown setup_ms=%d http_shutdown_ms=%d teardown_agents_holders_ms=%d index_close_ms=%d flush_and_before_unlock_ms=%d meta_close_ms=%d close_total_ms=%d\n", setupMS, httpMS, teardownMS, indexMS, flushMS, time.Since(phaseStart).Milliseconds(), time.Since(closeStart).Milliseconds())
+		fmt.Fprintf(d.log, "dashboard: shutdown setup_ms=%d http_shutdown_ms=%d teardown_agents_holders_ms=%d dev_assets_ms=%d web_ms=%d foreign_schedule_ms=%d agents_ms=%d holders_ms=%d index_close_ms=%d flush_and_before_unlock_ms=%d meta_close_ms=%d close_total_ms=%d\n", setupMS, httpMS, teardownMS, devAssetsMS, webMS, foreignScheduleMS, agentsMS, holdersMS, indexMS, flushMS, time.Since(phaseStart).Milliseconds(), time.Since(closeStart).Milliseconds())
 		fmt.Fprintf(d.log, "dashboard: stopped (pid %d)\n", d.endpoint.PID)
 		totalPhase.Log(d.log, "dashboard", "shutdown_total")
 		if d.endLog != nil {

@@ -141,8 +141,12 @@ func TestReadRegistrationsRetentionBoundaries(t *testing.T) {
 					t.Fatal("ended registration revalidated before 24h")
 				}
 				*clock = clock.Add(23 * time.Hour)
-				if read().Harness != "codexx" {
-					t.Fatal("daily revalidation missed foreign edit")
+				fresh, err := ReadRegistrationFresh(dir, "alpha")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if fresh.Harness != "codexx" {
+					t.Fatal("explicit read missed foreign edit")
 				}
 			} else if got.Harness != "codexx" || stats == 0 {
 				t.Fatal("active hourly revalidation missed edit")

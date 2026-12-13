@@ -57,6 +57,9 @@ func (r *Runner) TakeOver(id string) (State, error) {
 	if !wsdashboard.ValidReplyID(id) {
 		return State{}, errUnknown
 	}
+	if _, err := r.promoteUnknown(id); err != nil {
+		return State{}, err
+	}
 	if r.opts.LeadKeys == nil || r.opts.Holders == nil {
 		return State{}, badRequest("this daemon hosts no lead sessions")
 	}
@@ -286,6 +289,9 @@ func (r *Runner) ReopenHidden(id string, hidden bool) (State, error) {
 
 // Retained name check: retained Pi records and handoff requests (TestRetiredPiHoldersKeepRunning).
 func (r *Runner) reopen(id string, hidden bool) (State, error) {
+	if _, err := r.promoteUnknown(id); err != nil {
+		return State{}, err
+	}
 	r.mu.Lock()
 	_, open := r.convs[id]
 	r.mu.Unlock()

@@ -1,7 +1,10 @@
 package mcp
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -134,6 +137,12 @@ func (s *Server) hostedLoginGuard(key, root string) error {
 	replyID := wsmailbox.ReplyID(key)
 	// A session with no row takes no lock and creates nothing.
 	seen, err := wsdashboard.ReadRegistration(dir, replyID)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := ensureHotSession(context.Background(), dir, replyID, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err != nil {
+			return err
+		}
+		seen, err = wsdashboard.ReadRegistration(dir, replyID)
+	}
 	if err != nil {
 		return nil
 	}

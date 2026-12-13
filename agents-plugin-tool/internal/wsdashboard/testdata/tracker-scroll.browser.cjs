@@ -18,13 +18,24 @@ const source=[
  try {
  const page=await browser.newPage({viewport:{width:800,height:600}});
  await page.setContent('<style>#scroll{height:300px;overflow:auto}.spacer{height:1200px}.irow{height:30px;width:400px}.ir-more{position:fixed;height:100px;width:366px}#tkmenu{position:fixed;left:10px;top:10px}</style><div id="tkclip" class="tk"><div id="scroll"><div class="irow sel"><div class="ir-more"></div></div><div class="spacer"></div></div></div><div id="tkmenu"></div><div id="tkcap"></div><div id="tktip" hidden></div>');
- await page.addScriptTag({content:fs.readFileSync(path.resolve(dir,'../../wswhiteboard/assets/layout-phase.js'),'utf8')});
+ const phaseErrors=[];
+ page.on('pageerror',error=>phaseErrors.push(error.message));
+ await page.addScriptTag({content:"window.wsLayoutPhaseAssert='throw';\n"+fs.readFileSync(path.resolve(dir,'../../wswhiteboard/assets/layout-phase.js'),'utf8')});
+ // Negative control: the same installed instrumentation must catch a real DOM read.
+ const phaseError=new Promise(resolve=>page.once('pageerror',resolve));
+ await page.evaluate(()=>{
+   wsLayoutScheduler.writePhase(()=>document.body.getBoundingClientRect());
+   wsLayoutScheduler.flush();
+ });
+ assert.equal(await page.evaluate(()=>wsLayoutScheduler.violations.length),1);
+ assert.match((await phaseError).message,/Layout phase violation/);
+ await page.evaluate(()=>wsLayoutScheduler.violations.length=0);
+ phaseErrors.length=0;
  await page.addScriptTag({content:`
  var ui={},MP=null,MN=null,HV=null,tipFor=null,trackerScrollTargets=new Set(),queries=0;
  var $=function(id){return document.getElementById(id);};
  var labelPending=function(){return null;},rangePending=function(){return null;};
  var insPar=function(){};
- window.wsLayoutPhaseAssert='throw';
  `+source+`
  var originalQuery=document.querySelectorAll;
  document.querySelectorAll=function(){queries++;return originalQuery.apply(this,arguments);};
@@ -70,6 +81,7 @@ const source=[
  const forced=events.filter(e=>e.name==='Layout'&&(e.args?.beginData?.stackTrace||[]).some(f=>(f.url||'').includes('tracker-scroll-source.js')));
  assert.equal(forced.length,0,'tracker forced layouts');
  assert.equal(await page.evaluate(()=>wsLayoutScheduler.violations.length),0);
+ assert.deepEqual(phaseErrors,[]);
  console.log('PASS closed: 0 queries; open: same-frame preview and menu dismissal; 0 tracker forced layouts; 0 phase violations');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

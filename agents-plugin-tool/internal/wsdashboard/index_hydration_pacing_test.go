@@ -183,6 +183,9 @@ func TestIndexHydrationDaemonPacingEnabled(t *testing.T) {
 func TestIndexHydrationMetadataWalksDoNotPromote(t *testing.T) {
 	f := startPageFixture(t)
 	x := f.d.index
+	// Pending rows below model an initial listing. A registration listener
+	// reread would consume them independently of the held hydration worker.
+	x.unlistenRegistrations()
 	x.Settle()
 	// Hold a real worker after Loaded, so metadata promotion cannot be hidden
 	// by the idle-worker guard. The step runs outside the row lane.

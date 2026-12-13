@@ -1,0 +1,91 @@
+package wsdashboard
+
+import (
+	"context"
+	"flag"
+	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"io"
+	"slices"
+	"testing"
+	"time"
+)
+
+var t2Dir = flag.String("t2.dir", "", "cross-version fixture directory")
+var t2Mode = flag.String("t2.mode", "sqlite", "old layout mode")
+var t2Age = flag.String("t2.age", "within", "old prune clock")
+var t2Phase = flag.String("t2.phase", "", "seed or verify")
+
+// This file is copied, unchanged, into v0.55.6's package before compilation.
+func TestT2OldHarness(t *testing.T) {
+	dir := *t2Dir
+	if dir == "" {
+		t.Fatal("WS_T2_DIR required")
+	}
+	now := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	if *t2Age == "beyond" {
+		now = now.Add(RegistryRetention + 24*time.Hour)
+	}
+	lookup := func(id string) (agentRecordEnd, bool) {
+		switch id {
+		case "active", "asleep", "stopped", "hidden":
+			return agentRecordEnd{Lead: true}, true
+		case "retired":
+			return agentRecordEnd{Lead: true, ClosedAt: "2026-12-11T23:00:00Z"}, true
+		case "child":
+			return agentRecordEnd{ClosedAt: "2026-12-11T23:00:00Z", Parent: &struct {
+				Kind    string `json:"kind"`
+				ReplyID string `json:"reply_id"`
+			}{Kind: "agent", ReplyID: "active"}}, true
+		}
+		return agentRecordEnd{}, false
+	}
+	// The hourly daemon chain uses this function with daemon-owned facts.
+	n := pruneRegistrationsWith(dir, now, RegistryRetention, lookup, nil, nil)
+	want := 0
+	if *t2Age == "beyond" {
+		want = 3
+	}
+	if n != want {
+		t.Fatalf("old prune=%d want=%d", n, want)
+	}
+	// Registry fallback also cannot see sibling archive buckets. Hosted rows
+	// without agent.json are conservatively retained by this second pass.
+	if n := PruneRegistrations(dir, now, RegistryRetention); n != 0 {
+		t.Fatalf("registry extra prune=%d", n)
+	}
+	layout := openRailLayoutStore(dir)
+	if *t2Mode == "sqlite" {
+		meta, snap := openTestMetaStore(t, dir)
+		layout = openRailLayoutStoreFromMeta(dir, meta, snap)
+		idx := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), Log: io.Discard, SessionIndex: meta})
+		defer idx.Close()
+		if err := meta.PutSessionIndexBatch(context.Background(), []wsmeta.SessionIndexEntry{{ReplyID: "cold", RegistrationJSON: []byte(`{"reply_id":"cold"}`)}}, true); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"cold", "onlycold", "unstar", "retired", "cli", "child"} {
+			if _, err := ReadRegistration(dir, id); err != nil {
+				idx.persistIndex(id, true, wsstate.DirStamp{}, 0)
+			}
+		}
+		after, err := meta.Load(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := after.SessionIndex["cold"]; ok {
+			t.Fatal("old index persistence did not remove cold row")
+		}
+	}
+	facts := railFactsOf(RailView{Workspaces: []RailWorkspace{{Path: "/w", Sessions: []RailRow{{ReplyID: "active"}, {ReplyID: "asleep"}, {ReplyID: "stopped"}, {ReplyID: "hidden"}}}}})
+	ans, err := layout.apply(railLayoutRequest{Op: "star", RID: "active"}, facts, true)
+	if err != nil || ans.Reason != "" {
+		t.Fatalf("old layout: %+v %v", ans, err)
+	}
+	if !slices.Contains(layout.doc.Workspaces["/w"].Stars, "active") {
+		t.Fatal("hot edit absent")
+	}
+	if slices.Contains(layout.doc.Workspaces["/w"].Order, "cold") || layout.doc.Workspaces["/only"] != nil {
+		t.Fatal("old prune did not run")
+	}
+	t.Logf("actual v0.55.6: daemon prune=%d registry prune=0; cold layout/scope pruned; hot star written", n)
+}

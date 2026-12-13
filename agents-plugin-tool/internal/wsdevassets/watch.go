@@ -14,9 +14,35 @@ import (
 // may keep reading a retired root, while its watcher must stop immediately.
 var publication struct {
 	sync.Mutex
-	stop  func()
-	epoch uint64
-	owner uint64
+	stop     func()
+	epoch    uint64
+	owner    uint64
+	retiring int
+	drained  chan struct{}
+}
+
+// Bound retained handles/goroutines even when an OS stop never completes.
+const maxRetiringWatchers = 8
+
+// retireWatcherLocked detaches teardown from publication. The worker crosses
+// the publication barrier before calling stop, so cancellation/join never runs
+// under the publication mutex. Completion closes a shared drain barrier.
+func retireWatcherLocked(stop func()) {
+	if publication.retiring == 0 {
+		publication.drained = make(chan struct{})
+	}
+	publication.retiring++
+	go func() {
+		publication.Lock()
+		publication.Unlock()
+		stop()
+		publication.Lock()
+		defer publication.Unlock()
+		publication.retiring--
+		if publication.retiring == 0 {
+			close(publication.drained)
+		}
+	}()
 }
 
 // newRootWatcher is replaced only by same-package setup-failure tests.
@@ -74,13 +100,13 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 	// confined symlink targets. No request performs this metadata scan.
 	fullScan := stopNative == nil
 	roots := assetPaths(root)
-	published, links := sourceState(root, roots)
+	stop, done := make(chan struct{}), make(chan struct{})
+	published, links := sourceStateUntil(root, roots, stop)
 	polled := links
 	if fullScan {
 		polled = roots
 	}
-	previous, _ := sourceState(root, polled)
-	stop, done := make(chan struct{}), make(chan struct{})
+	previous, _ := sourceStateUntil(root, polled, stop)
 	go func() {
 		defer close(done)
 		timer := time.NewTimer(time.Hour)
@@ -109,7 +135,7 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 				reset()
 			case <-poll.C:
 				if len(polled) != 0 {
-					if next, _ := sourceState(root, polled); next != previous {
+					if next, _ := sourceStateUntil(root, polled, stop); next != previous {
 						previous = next
 						reset()
 					}
@@ -119,13 +145,16 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 				// Native file notifications remain authoritative: replacements
 				// and in-place writes can preserve mtime, size and mode. Only
 				// polling changes are gated by the metadata fingerprint.
-				next, links := sourceState(root, roots)
+				next, links := sourceStateUntil(root, roots, stop)
 				polled = links
 				if fullScan {
 					polled = roots
 				}
 				// Keep the polling baseline until the next poll. Re-reading
 				// it here could absorb a target edit after the tree scan.
+				if stopped(stop) {
+					return
+				}
 				if nativeEvent || next != published {
 					nativeEvent = false
 					published = next

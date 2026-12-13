@@ -26,6 +26,7 @@ type SummaryCommits struct {
 	dir          string
 	timer        *time.Timer
 	wake         func()
+	recover      func() (int, error)
 }
 
 type frozenSummaryTurn struct {
@@ -150,14 +151,44 @@ func (s *SummaryCommits) Register(entry RingEntry) error {
 }
 
 // SetWake follows the receiver's current reader owner, not the source client.
-func (s *SummaryCommits) SetWake(wake func()) { s.mu.Lock(); s.wake = wake; s.mu.Unlock() }
+func (s *SummaryCommits) SetWake(wake func()) {
+	s.mu.Lock()
+	s.wake = wake
+	if wake != nil {
+		s.recover = nil
+	}
+	s.mu.Unlock()
+}
+
+// SetRecovery installs the receiver's write fence for autonomous retries.
+// A nil callback retains standalone recovery behavior.
+func (s *SummaryCommits) SetRecovery(recover func() (int, error)) {
+	s.mu.Lock()
+	s.recover = recover
+	s.mu.Unlock()
+}
+
+// Pending reports RAM-only work without opening the ring.
+func (s *SummaryCommits) Pending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pending) > 0
+}
 
 func (s *SummaryCommits) scheduleLocked() {
 	if s.timer != nil || s.dir == "" || len(s.pending) == 0 {
 		return
 	}
 	s.timer = time.AfterFunc(HeartbeatInterval, func() {
-		n, _ := s.Retry(s.dir)
+		s.mu.Lock()
+		recover := s.recover
+		s.mu.Unlock()
+		var n int
+		if recover != nil {
+			n, _ = recover()
+		} else {
+			n, _ = s.Retry(s.dir)
+		}
 		s.mu.Lock()
 		s.timer = nil
 		wake := s.wake

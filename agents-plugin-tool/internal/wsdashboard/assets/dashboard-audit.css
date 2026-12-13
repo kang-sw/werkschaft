@@ -678,6 +678,16 @@
   overflow-wrap: anywhere;
 }
 
+.au-meta-link {
+  color: var(--wb-primary);
+  text-decoration: none;
+}
+
+.au-meta-link:hover,
+.au-meta-link:focus-visible {
+  text-decoration: underline;
+}
+
 /* Linked events list */
 .au-evlist {
   list-style: none;
