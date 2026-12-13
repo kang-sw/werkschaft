@@ -91,6 +91,8 @@ type ConvEntry struct {
 	// At is the entry's time (epoch ms), and AtRFC its UTC RFC3339Nano form.
 	At    int64
 	AtRFC string
+	// TurnStartRFC estimates the turn start from the reserved ring stamp and duration.
+	TurnStartRFC string
 	// UserBlocks keeps per-envelope bubbles under one stable ring/stream key.
 	// EnvelopeAt is the original offset-bearing timestamp of one such bubble.
 	UserBlocks []ConvEntry

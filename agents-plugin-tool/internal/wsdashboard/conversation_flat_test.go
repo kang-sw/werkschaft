@@ -138,6 +138,9 @@ func TestFlatLiveGapGateAndDoContinuation(t *testing.T) {
 			if phase != "idle" && !strings.Contains(raw, `data-do-id="`+ring[0].Name+`:do-1"`) {
 				t.Fatal("live continuation lost")
 			}
+			if phase != "idle" && (!strings.Contains(raw, "au-run") || strings.Contains(raw, "au-done")) {
+				t.Fatalf("in-flight continuation must render running: %s", raw)
+			}
 		})
 	}
 	ring = append(ring, ringRecord(4, wslive.RingEntry{Kind: wslive.RingTurn}), ringRecord(5, wslive.RingEntry{Kind: wslive.RingTools, Tools: s}))

@@ -129,6 +129,10 @@ func conversation(lead wslive.Lead, ring []wslive.RingRecord, bodies map[string]
 		case wslive.RingReply:
 			replyBytes += int64(len(r.Text))
 		case wslive.RingTurn:
+			if r.DurationMs > 0 && !r.At.IsZero() {
+				// At is the reserved append stamp, so this is an estimated start.
+				e.TurnStartRFC = r.At.Add(-time.Duration(r.DurationMs) * time.Millisecond).UTC().Format(time.RFC3339Nano)
+			}
 			e.TurnTok = r.AddedTokens
 			if e.TurnTok <= 0 {
 				e.TurnTok = estTurnTokens(toolBytes, replyBytes)
@@ -140,9 +144,13 @@ func conversation(lead wslive.Lead, ring []wslive.RingRecord, bodies map[string]
 	}
 	linkMailWakes(cv.Entries, self.ReplyID)
 	collapseBoardNudges(cv.Entries)
-	// A stale idle snapshot gap must not reappear after the completed turn.
-	if leadTurnRunning(lead) && lead.ToolGap != nil {
+	// Only in-flight calls belong in the live block; idle snapshots stay hidden.
+	if leadTurnRunning(lead) && lead.ToolGap != nil && lead.ToolGap.Calls > 0 {
 		ctx := makeAuditToolsCtx("", 0, "", lead.ToolGap, doAnchors(lead.ToolGap, "live", previousDo))
+		ctx.live = true
+		if cv.Running != nil {
+			ctx.runningAt = cv.Running.StartedAt
+		}
 		cv.LiveTools = &ctx
 	}
 	return cv

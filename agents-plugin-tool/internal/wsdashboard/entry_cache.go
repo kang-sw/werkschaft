@@ -54,6 +54,8 @@ func entryCacheKey(e ConvEntry) string {
 	b.WriteString(boardNavigationKey(e))
 	b.WriteString("\x00" + strconv.FormatBool(e.MailWakeSuppressed) + "\x00" + strconv.FormatBool(e.MatchedMailWake()) + "\x00" + e.BoardNudgeState() + "\x00" + strconv.Itoa(e.MailBytes()))
 	b.WriteString("\x00tok:" + strconv.FormatInt(e.TurnTok, 10) + ":" + strconv.FormatBool(e.TurnTokEst))
+	// The turn start derives from At and DurationMs; neither is in the key.
+	b.WriteString("\x00turn-start:" + e.TurnStartRFC)
 	for _, seq := range sortedDoSeqs(e.DoAnchors) {
 		b.WriteString("\x00do:" + seq + ":" + e.DoAnchors[seq])
 	}
