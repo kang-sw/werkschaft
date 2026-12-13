@@ -273,7 +273,11 @@ func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed,
 		return
 	}
 	phase.Count("full_reads", 1)
-	x.readLaneLocked(reg.ReplyID, true, AllLiveStores, sweep)
+	var listed *Registration
+	if !changed && !revalidated && sweep != nil {
+		listed = &reg
+	}
+	x.readLaneListedLocked(reg.ReplyID, true, AllLiveStores, sweep, listed)
 	x.persistAgedStamp(reg.ReplyID, stamp)
 }
 

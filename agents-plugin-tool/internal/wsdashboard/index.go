@@ -356,9 +356,9 @@ func NewIndex(opts IndexOptions) *Index {
 
 // Refresh re-reads every registered session: the polling backstop. It runs
 // on its caller, one session at a time, each under that session's lane
-// only. The listing it starts from only finds the sessions to re-read:
-// each re-read reads the registration again, and a session missing from
-// the listing is removed only when its registration is still gone, so a
+// only. Unchanged rows may reuse their listed registration under sequence
+// and raw-registration fences; other reads fetch it again. A session missing
+// from the listing is removed only when its registration is still gone, so a
 // session registered, resumed, or ended during the sweep is never removed
 // or rolled back by the sweep's older listing. An ended session the index
 // already holds with this same registration is not re-read (endedApplied):
@@ -835,9 +835,13 @@ func (x *Index) readLane(replyID string, l *lane, full bool, stores LiveStores, 
 }
 
 func (x *Index) readLaneLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep) {
+	x.readLaneListedLocked(replyID, full, stores, sweep, nil)
+}
+
+func (x *Index) readLaneListedLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep, listed *Registration) {
 	seq := x.registrationSequence(replyID)
 	pending := x.hydrationPending(replyID)
-	changed := x.readAndApplyLaneLocked(replyID, full, stores, sweep)
+	changed := x.readAndApplyLaneLocked(replyID, full, stores, sweep, listed)
 	if changed && x.opts.OnChange != nil {
 		x.opts.OnChange(replyID)
 	} else if !changed && pending && !x.hydrationPending(replyID) && x.opts.OnHydrated != nil {
@@ -846,7 +850,7 @@ func (x *Index) readLaneLocked(replyID string, full bool, stores LiveStores, swe
 	x.reclaimRegistration(replyID, seq)
 }
 
-func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep) bool {
+func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep, listed *Registration) bool {
 	if x.readSem != nil {
 		x.readSem <- struct{}{}
 		defer func() { <-x.readSem }()
@@ -861,10 +865,22 @@ func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveSto
 	}
 	if !fromMemory {
 		stamp = x.readIndexStamp(replyID)
-		if x.registrationRead != nil {
-			reg, err = x.registrationRead(x.opts.Dir, replyID)
-		} else {
-			reg, err = readRegistration(x.opts.Dir, replyID, 0)
+		if listed != nil && sweep != nil {
+			// Nudge does not bump the registration sequence: compare the raw
+			// applied row too, including HeartbeatAt, before reusing a listing.
+			x.mu.Lock()
+			entry := x.sessions[replyID]
+			if entry != nil && !entry.retry && sweep.sequences.sequence(replyID) == x.registrationSequenceLocked(replyID) && entry.raw.equal(*listed) {
+				reg, fromMemory = listed.clone(), true
+			}
+			x.mu.Unlock()
+		}
+		if !fromMemory {
+			if x.registrationRead != nil {
+				reg, err = x.registrationRead(x.opts.Dir, replyID)
+			} else {
+				reg, err = readRegistration(x.opts.Dir, replyID, 0)
+			}
 		}
 	}
 	switch {

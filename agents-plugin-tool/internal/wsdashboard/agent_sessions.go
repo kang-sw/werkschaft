@@ -415,9 +415,10 @@ func (s agentSessions) ReadSessionSweep(reg Registration, sweep *RefreshSweep) (
 }
 
 func (s agentSessions) readSession(reg Registration, sweep *RefreshSweep) (SessionData, bool, error) {
-	// Authoritative and 5-minute safety-sweep reads both invalidate the daemon's
-	// snapshot owner so unnudged external edits are never hidden behind a
-	// prior read's FileCache TTL.
+	// SnapshotCache.Invalidate expires FileCache validation via InvalidateUnder,
+	// keeping bytes so sweep reads pay one stat per resident file. The MCP
+	// source likewise expires shared session records on sweeps; nudge and
+	// explicit reads delete those records for immediate freshness.
 	s.snaps.Invalidate(s.dir, reg.ReplyID)
 	if s.hosted != nil && s.hosted(reg.ReplyID) {
 		wslive.SyncExternalRing(wslive.RingDir(SessionDir(s.dir, reg.ReplyID)))

@@ -407,3 +407,27 @@ func TestSelfMetricsStopWinsQueuedTick(t *testing.T) {
 		t.Fatalf("reads=%d closes=%d", s.reads, s.closes)
 	}
 }
+
+type selfMetricsRecordCacheSource struct {
+	*fakeSource
+	counts map[string]int64
+}
+
+func (s selfMetricsRecordCacheSource) Counters() map[string]int64 { return s.counts }
+
+func TestSelfMetricsSessionRecordCacheCounters(t *testing.T) {
+	d, _, _ := selfMetricsFixture(t, nil)
+	counts := map[string]int64{
+		"record_cache_hits":          11,
+		"record_cache_misses":        12,
+		"record_cache_revalidated":   13,
+		"record_cache_entries":       14,
+		"record_cache_bytes":         15,
+		"record_cache_evictions":     16,
+		"record_cache_invalidations": 17,
+	}
+	d.source = selfMetricsRecordCacheSource{fakeSource: newFakeSource(), counts: counts}
+	if got := selfMetricsAnswer(t, d, "").Current.Subsystems.Sessions; !reflect.DeepEqual(got, counts) {
+		t.Fatalf("sessions counters=%v, want %v", got, counts)
+	}
+}

@@ -189,6 +189,15 @@ func TestIndexRegistrationReadCannotOverwriteListener(t *testing.T) {
 				reg := register(t, dir, "racingrow", t.TempDir(), testNow)
 				x := registrationIndex(t, dir)
 				x.Refresh()
+				if phase == "sweep-registration" {
+					// Unchanged sweeps reuse the listing. Revalidation keeps this
+					// fixture on the fresh registration-read race it exercises.
+					x.registrationList = func(dir string, failed func(string, error), row func(Registration, wsstate.DirStamp, bool, bool)) ([]Registration, error) {
+						return readRegistrationsDetailed(dir, failed, func(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool) {
+							row(reg, stamp, changed, true)
+						})
+					}
+				}
 				entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 				if strings.HasSuffix(phase, "registration") {
 					x.registrationRead = func(dir, id string) (Registration, error) {
