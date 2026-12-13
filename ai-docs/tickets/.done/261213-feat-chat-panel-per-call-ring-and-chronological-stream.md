@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 11ec47b266c9055e
 sage-review-completeness-reviewed: 11ec47b266c9055e
+completed: 2026-12-13
 ---
 
 # Chat Panel Backend Protocol Rework: Per-Call Immediate RingTools, Serialized Barriers, Chronological ws/do Fragments, and Turn-Window Audit Attribution (Option B Pure T0)
@@ -162,3 +163,20 @@ Implement the end-to-end Option B Pure T0 conversation stream protocol across `w
   - `go test -race -count=1 -timeout=40m ./internal/wslive/... ./internal/mcp/... ./internal/wsagent/... ./internal/wsdashboard/...` (split into bounded package invocations per `policy.exec-locked-discipline`), plus the packages of any audited cross-entry reader actually changed (`wsinsights`, `wscompact`, `wsconvidx`)
   - Claude-hook unit tests covering `batchViews` running-batch `calls`/`id` output, run with the hook package's existing test runner per `wsflow-mirroring.md`.
   - Frontend TS tests (`npm run verify`) + affected CJS (`conv-live-call-graft`, `conv-sumi-behavior`, `audit-*`) and Playwright browser suites (`TestConvSumiVisualBrowser`, `TestConversationRowGrammarBrowser`, `TestConversationLiveCallGraft*`, audit/row-overflow browser checks).
+
+
+### Result (f0ea1575b7) - 2026-12-13
+
+- **L1 / Pure T0:** `wslive` emits completed carried calls immediately as existing 1-call `RingTools` entries, with bounded ID/restart deduplication, committed-prefix retries, per-call bytes, and batch usage deltas. Usage-only and count-only remainder entries retain legacy semantics. `ToolGap` now contains in-flight calls. Persisted fields, kinds, `CopyRingUnion`, and historical multi-call rendering remain compatible; exact-field and divergent-union tests pin this.
+- **L2:** MCP whiteboard, `ws/do`, and mail barriers serialize reducer drains through append. Hosted retry drains preserve uncommitted tools before external entries, including ordinary mailbox send/receive/fanout; continued failure prevents overtaking. Row-fenced mail drains before registration ownership, and ACP recovery fences reducer/retry access. Zero/partial failure regressions prove exact completion/external-entry order without duplicate prefixes.
+- **L3 / L4:** `wsagent` and the Claude hook report finished calls of running batches with IDs and known usage, preserving quiet replay. Cross-version pairing remains T0: an older daemon ignores running-batch call details; a newer daemon with an older hook falls back to whole-batch completion. Undelivered harness/hook events remain outside the daemon's ordering guarantee; the accepted hook intake delay is unchanged.
+- **L5a / L5b:** Dashboard Go projection renders running-only tools, preserves historical summaries, derives estimated turn starts from existing timestamps/duration, and groups only contiguous matching `ws/do` fragments. Distinct fragment keys preserve immutable ring order and shared inspector identity. Displayed request counts use usage-carrying batches when available; existing `wsinsights`, `wscompact`, and `wsconvidx` readers needed no changes. Turns with missing/nonpositive duration keep conservative standalone audit attribution.
+- **L6 / R3:** Dashboard JS preserves open call disclosures/previews across live/persisted arrival orders, suppresses duplicate/motion replay, retains companion turn evidence, and applies clamped two-second turn windows consistently to audit rows, counts, and pending sources. R3 fixes retain overflow live counts beyond `BatchCallCap` (33-call regression) and reject `.au-run` as a completion signal (zero repeated completion fetches; one after actual completion).
+- **Verification:** Remote `w5090` full `wslive -race -count=3` passed. Final two-vCPU focused `-race -count=5` passed across MCP, wsagent, and wslive; vet passed across these packages, with dashboard vet verified earlier. Twelve hosted handler failure/recovery cases, ACP recovery, and 35 audit-row JS tests passed. Frontend build and package-assets checks passed. Earlier broader frontend verification had one failure in unchanged remote-chat attachment loading (3,707 passed, one failed, three skipped); known Claude-import, scroll-follow/row-grammar, and browser-vet baselines were left untouched. Unfiltered package suites were not rerun in the repair handoff. Final focused checks emitted zero warnings.
+- **Independent review:** `code-review-lite` over `829b952d11..f0ea1575b7` is clean in `b8b271ec-01-findings.md`: no remaining Critical/Important findings or omitted mandatory source coverage; prior hosted-mail and ACP findings are closed.
+- **Retention follow-up:** Existing 500-entry / 1 MiB / 16-segment caps remain unchanged. The inherited 0.40x retention-density observation is below the decision's half-baseline threshold and remains a separate retention-cap follow-up, not an additional phase here. Completions from one intake share one append invocation (pinned segment batching; unpinned legacy per-entry writes); this handoff did not repeat syscall/coverage measurements. Memory-only retry loss on daemon restart/cap overflow and ID-less restart deduplication remain the documented Pure T0 bounds.
+
+
+## Resolution (2026-12-13)
+
+Implemented per-call T0 RingTools stream, serialized external barriers, and chronological dashboard rendering through f0ea1575b7
