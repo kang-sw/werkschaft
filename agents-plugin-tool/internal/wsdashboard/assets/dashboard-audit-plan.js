@@ -69,13 +69,21 @@
   // Keep the small set of meaningful system notices visible inline. Other
   // non-empty KindSystem subtypes are adapter/raw protocol frames and should
   // stay available in the audit store without flooding the conversation rail.
+  // Retry rows (api_retry, pi auto_retry_*) stay visible through
+  // auEventOwnerKind; pi notify / summarization retries and the daemon's
+  // post-rotation context-floor advisories are kept here.
   var AU_SYSTEM_INLINE_KEEP_SUBKINDS = {
     audit_loss: 1,
     compact_boundary: 1,
     compact_failed: 1,
     compaction_failed: 1,
+    compaction_floor_high: 1,
+    compaction_floor_warning: 1,
     error: 1,
     notice: 1,
+    notify: 1,
+    summarization_retry_attempt_start: 1,
+    summarization_retry_scheduled: 1,
     tool_progress: 1
   };
 
@@ -169,7 +177,8 @@
   function auEventOwnerKind(ev) {
     var sub = String(ev.subkind || "");
     if (ev.kind === "compaction" || sub === "compact_failed" || sub === "compaction_failed") return "compaction";
-    if (sub === "api_retry") return "retry";
+    // pi auto_retry_* drive the same live retry state as Claude api_retry.
+    if (sub === "api_retry" || sub === "auto_retry_start" || sub === "auto_retry_end") return "retry";
     if (sub === "request:session/request_permission" ||
         /^control_request:can_use_tool$|^request:.*requestApproval/i.test(sub)) return "approval";
     if (ev.kind === "subagent") return "subagent";
