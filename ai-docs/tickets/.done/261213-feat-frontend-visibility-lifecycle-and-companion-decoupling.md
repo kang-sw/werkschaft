@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d46357fffcf25384
 sage-review-completeness-reviewed: d46357fffcf25384
+completed: 2026-12-13
 ---
 
 # Frontend Visibility and Activity-Lease Lifecycle with Opt-In Companion Overhead Decoupling
