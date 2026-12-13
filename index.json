@@ -383,6 +383,9 @@
     "261213-feat-chat-panel-per-call-ring-and-chronological-stream": {
       "registered_at": "2026-12-12T22:46:46Z"
     },
+    "261213-feat-exec-job-lru-and-chunked-gzip-cold-spill": {
+      "registered_at": "2026-12-13T02:48:43Z"
+    },
     "261213-feat-frontend-composite-accumulation-budget-gate": {
       "registered_at": "2026-12-13T02:34:52Z"
     },
@@ -397,19 +400,6 @@
     },
     "261213-feat-holder-daemon-lock-scope-and-socket-split": {
       "registered_at": "2026-12-13T02:33:27Z"
-    },
-    "261213-feat-session-record-cache-revalidation-and-sweep-stat-dedup": {
-      "registered_at": "2026-12-13T00:37:36Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-13T00:59:23Z",
-        "impl": {
-          "branch": "impl/develop/rumor-blah-chewy"
-        }
-      }
     }
   }
 }
