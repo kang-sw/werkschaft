@@ -421,10 +421,8 @@ func (h *Hosted) List(owner string) ([]HostedView, int) {
 	}
 	for i, v := range views {
 		if v.Terminal() {
-			if out := h.output(v.ID); out != nil {
-				for s := range v.Tails {
-					v.Tails[s] = out.Tail(Stream(s), HostedPreviewBytes).Data
-				}
+			if j := h.job(v.ID); j != nil {
+				v.Tails = h.previewTails(j)
 			}
 		}
 		views[i] = h.lockView(v)
@@ -467,11 +465,15 @@ func (h *Hosted) RunningRows() []HostedJobRow {
 	return rows
 }
 
-// Output returns job id's output for a reader of its own (legacy readers).
-func (h *Hosted) output(id string) *JobOutput {
+func (h *Hosted) job(id string) *hostedJob {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if j := h.jobs[id]; j != nil {
+	return h.jobs[id]
+}
+
+// Output returns job id's output for a reader of its own (legacy readers).
+func (h *Hosted) output(id string) *JobOutput {
+	if j := h.job(id); j != nil {
 		return j.out
 	}
 	return nil
@@ -497,11 +499,81 @@ func (h *Hosted) view(j *hostedJob, outcome HostedOutcome) HostedView {
 	v := HostedView{HostedJobRow: h.rowLocked(j), Outcome: outcome}
 	h.mu.Unlock()
 	if v.Terminal() {
-		for s := range v.Tails {
-			v.Tails[s] = j.out.Tail(Stream(s), HostedPreviewBytes).Data
-		}
+		v.Tails = h.previewTails(j)
 	}
 	return h.lockView(v)
+}
+
+func previewCovered(sl Slice) bool {
+	return sl.Written == 0 || (sl.End == sl.Written && sl.Evicted <= max(0, sl.Written-HostedPreviewBytes))
+}
+
+func previewSlice(s Stream, data []byte, written int64) Slice {
+	written = max(written, int64(len(data)))
+	start := max(int64(0), written-int64(len(data)))
+	return Slice{
+		Stream:  s,
+		Data:    data,
+		Start:   start,
+		End:     written,
+		Written: written,
+		Evicted: start,
+	}
+}
+
+// previewStreams returns the last HostedPreviewBytes for each requested stream
+// without promoting cold chunks into the RAM LRU.
+func (h *Hosted) previewStreams(j *hostedJob, streams ...Stream) [3]Slice {
+	var out [3]Slice
+	if j == nil || j.out == nil {
+		for _, s := range streams {
+			if s.valid() {
+				out[s] = Slice{Stream: s}
+			}
+		}
+		return out
+	}
+	var missing [3]bool
+	needLoad := false
+	for _, s := range streams {
+		if !s.valid() {
+			continue
+		}
+		sl := j.out.TailResident(s, HostedPreviewBytes)
+		out[s] = sl
+		if !previewCovered(sl) {
+			missing[s] = true
+			needLoad = true
+		}
+	}
+	if !needLoad {
+		return out
+	}
+	if lazy, ok := h.opts.Store.(LazyHostedStore); ok && (j.restoredTerminal || j.previewStored.Load()) {
+		if tails, err := lazy.LoadTails(j.row.ID); err == nil {
+			for s, miss := range missing {
+				if miss {
+					out[s] = previewSlice(Stream(s), tails[s], out[s].Written)
+				}
+			}
+			return out
+		}
+	}
+	for s, miss := range missing {
+		if miss {
+			out[s] = j.out.Tail(Stream(s), HostedPreviewBytes)
+		}
+	}
+	return out
+}
+
+func (h *Hosted) previewTail(j *hostedJob, s Stream) Slice {
+	return h.previewStreams(j, s)[s]
+}
+
+func (h *Hosted) previewTails(j *hostedJob) [3][]byte {
+	slices := h.previewStreams(j, StreamCombined, StreamStdout, StreamStderr)
+	return [3][]byte{slices[0].Data, slices[1].Data, slices[2].Data}
 }
 
 // StopOwner stops every running job of owner, each with its whole process

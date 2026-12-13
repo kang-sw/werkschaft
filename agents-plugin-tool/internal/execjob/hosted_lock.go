@@ -272,8 +272,10 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 	v.FetchStatus = lockFetchStatus(v.LockFetchStatus)
 	if v.Terminal() && v.LockOutcome == "" {
 		// Called outside h.mu for terminal rows; older rows need their lazy preview.
-		if out := h.output(v.ID); out != nil {
-			v.Tails[StreamStderr] = out.Tail(StreamStderr, HostedPreviewBytes).Data
+		if len(v.Tails[StreamStderr]) == 0 {
+			if j := h.job(v.ID); j != nil {
+				v.Tails[StreamStderr] = h.previewTail(j, StreamStderr).Data
+			}
 		}
 		// Older terminal rows retain stderr but have no outcome column.
 		if v.ExitCode != nil {

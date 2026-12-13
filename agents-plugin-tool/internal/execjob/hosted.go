@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -168,9 +169,13 @@ type hostedJob struct {
 	endSeq uint64
 	// restoredTerminal is immutable: metadata retries preserve its durable previews.
 	restoredTerminal bool
-	row              HostedJobRow
-	out              *JobOutput
-	done             chan struct{}
+	// previewStored records that terminal previews are persisted in Store (set
+	// under saveMu after a successful terminal Put with tails; restoredTerminal
+	// implies true).
+	previewStored atomic.Bool
+	row           HostedJobRow
+	out           *JobOutput
+	done          chan struct{}
 	// real holds the resolved root and working directory of a running row
 	// an older daemon stored without them (restoredPlaces at restore, a
 	// fallback the row does not persist). Read under h.mu by the worktree
@@ -325,6 +330,9 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	slices.SortFunc(rows, func(a, b HostedJobRow) int { return compareRetentionAge(&hostedJob{row: a}, &hostedJob{row: b}) })
 	for _, row := range rows {
 		j := &hostedJob{row: row, done: make(chan struct{}), endStored: row.Terminal(), restored: !row.Terminal(), restoredTerminal: row.Terminal()}
+		if row.Terminal() {
+			j.previewStored.Store(true)
+		}
 		if row.Terminal() {
 			j.out = h.rings.NewRestoredJob(row.ID, row.Written)
 		} else {
@@ -1085,20 +1093,45 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 		h.rings.Flush()
 	}
 	var err error
-	if lazy, ok := h.opts.Store.(LazyHostedStore); ok && row.Terminal() && j.restoredTerminal {
-		err = lazy.PutMeta(row)
-	} else {
-		if row.Terminal() {
-			for s := range row.Tails {
-				row.Tails[s] = j.out.Tail(Stream(s), HostedPreviewBytes).Data
+	wroteTails := false
+	if lazy, isLazy := h.opts.Store.(LazyHostedStore); row.Terminal() {
+		if j.restoredTerminal && isLazy {
+			err = lazy.PutMeta(row)
+		} else {
+			var tails [3][]byte
+			covered := true
+			for s := range tails {
+				sl := j.out.TailResident(Stream(s), HostedPreviewBytes)
+				if !previewCovered(sl) {
+					covered = false
+					break
+				}
+				tails[s] = sl.Data
+			}
+			if covered {
+				row.Tails = tails
+				wroteTails = true
+				err = h.opts.Store.Put(row)
+			} else if isLazy && j.previewStored.Load() {
+				err = lazy.PutMeta(row)
+			} else {
+				for s := range row.Tails {
+					row.Tails[s] = j.out.Tail(Stream(s), HostedPreviewBytes).Data
+				}
+				wroteTails = true
+				err = h.opts.Store.Put(row)
 			}
 		}
+	} else {
 		err = h.opts.Store.Put(row)
 	}
 	if err != nil {
 		j.saveErr = err
 		h.logf("store job %s: %v", row.ID, err)
 		return err
+	}
+	if wroteTails {
+		j.previewStored.Store(true)
 	}
 	j.saveErr = nil
 	if row.RemoteCleanupProven() {

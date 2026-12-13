@@ -17,7 +17,7 @@ func (h *Hosted) deliver(j *hostedJob) {
 	j.delivering = true
 	row := h.rowLocked(j)
 	h.mu.Unlock()
-	text := noticeText(row, j.out)
+	text := h.noticeText(row, j)
 	out, err := h.opts.Sessions.Notify(row.Owner, row.Gen, "exec:"+row.ID+":exit", text)
 	h.mu.Lock()
 	j.delivering = false
@@ -73,7 +73,7 @@ func (h *Hosted) scheduleRetryLocked() {
 }
 
 // noticeText is a completion notice: what ended how, and its output tail.
-func noticeText(row HostedJobRow, out *JobOutput) string {
+func (h *Hosted) noticeText(row HostedJobRow, j *hostedJob) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[ws exec] %s %s", row.ID, endText(row))
 	if row.StartedAt > 0 && row.EndedAt >= row.StartedAt {
@@ -83,15 +83,15 @@ func noticeText(row HostedJobRow, out *JobOutput) string {
 	if cmd := displayCommand(row); cmd != "" {
 		fmt.Fprintf(&b, "command: %s\n", cmd)
 	}
-	writeOutputTail(&b, out)
+	h.writeOutputTail(&b, j)
 	fmt.Fprintf(&b, "Read more with exec.tail (exec_id %s).", row.ID)
 	return b.String()
 }
 
-// writeOutputTail writes out's last HostedPreviewBytes of combined output,
+// writeOutputTail writes j's last HostedPreviewBytes of combined output,
 // or says there is none.
-func writeOutputTail(b *strings.Builder, out *JobOutput) {
-	tail := out.Tail(StreamCombined, HostedPreviewBytes)
+func (h *Hosted) writeOutputTail(b *strings.Builder, j *hostedJob) {
+	tail := h.previewTail(j, StreamCombined)
 	if len(tail.Data) > 0 {
 		text, _ := DecodeText(tail.Data)
 		if tail.Start > 0 {
