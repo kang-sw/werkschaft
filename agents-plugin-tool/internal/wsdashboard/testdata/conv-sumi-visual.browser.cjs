@@ -67,10 +67,13 @@ async function measureStream(frame, mode) {
     const timeR = wbTime ? wbTime.getBoundingClientRect() : null;
     const menR = wbMention ? wbMention.getBoundingClientRect() : null;
 
-    // 3. Compaction divider: whisper-quiet, no pill border
-    const compSum = entries.querySelector('.sysline.boundary-badge.compaction > summary');
+    // 3. Compaction divider: prominent centered borderless capsule with generous vertical margins
+    const compDetails = entries.querySelector('.sysline.boundary-badge.compaction');
+    const compDetailsCS = getComputedStyle(compDetails);
+    const compSum = compDetails.querySelector(':scope > summary');
     const compCS = getComputedStyle(compSum);
     const compR = compSum.getBoundingClientRect();
+    const compDetailsR = compDetails.getBoundingClientRect();
 
     // 4. Turn micro-footers: normal, zero-tool, failed, exact & estimated tokens
     const footers = [...entries.querySelectorAll('details.turnline > summary')].map((sum) => {
@@ -139,7 +142,11 @@ async function measureStream(frame, mode) {
       },
       compaction: {
         borderTopWidth: compCS.borderTopWidth,
+        borderRadius: parseFloat(compCS.borderRadius),
         opacity: parseFloat(compCS.opacity),
+        marginTop: parseFloat(compDetailsCS.marginTop),
+        marginBottom: parseFloat(compDetailsCS.marginBottom),
+        centerDelta: Math.round(Math.abs(((compR.left + compR.right) / 2) - ((compDetailsR.left + compDetailsR.right) / 2)) * 100) / 100,
         height: Math.round(compR.height * 100) / 100,
       },
       footers,
@@ -195,9 +202,13 @@ function assertMetrics(m, isCompact) {
   }
   assert.equal(m.wb.hasOriginPill, false, `${m.mode}: WB card must not render .src.wb origin pill`);
 
-  // Whisper-quiet compaction divider
-  assert.equal(m.compaction.borderTopWidth, '0px', `${m.mode}: compaction divider must not have pill border`);
-  assert(m.compaction.opacity < 0.9, `${m.mode}: compaction divider should be muted at rest, got opacity ${m.compaction.opacity}`);
+  // Prominent centered borderless compaction capsule
+  assert.equal(m.compaction.borderTopWidth, '0px', `${m.mode}: compaction capsule must remain borderless`);
+  assert(m.compaction.borderRadius >= 12, `${m.mode}: compaction divider must be a pill capsule, got radius ${m.compaction.borderRadius}px`);
+  assert.equal(m.compaction.opacity, 1, `${m.mode}: compaction capsule must be full-prominence at rest, got opacity ${m.compaction.opacity}`);
+  assert(m.compaction.marginTop >= (isCompact ? 14 : 18), `${m.mode}: compaction top margin too tight (${m.compaction.marginTop}px)`);
+  assert(m.compaction.marginBottom >= (isCompact ? 12 : 16), `${m.mode}: compaction bottom margin too tight (${m.compaction.marginBottom}px)`);
+  assert(m.compaction.centerDelta <= 1.5, `${m.mode}: compaction capsule not centered (delta ${m.compaction.centerDelta}px)`);
 
   // Micro-footers: 3 turns (normal exact, zero-tool estimated, failed estimated)
   assert.equal(m.footers.length, 3, `${m.mode}: expected 3 completed turn footers`);

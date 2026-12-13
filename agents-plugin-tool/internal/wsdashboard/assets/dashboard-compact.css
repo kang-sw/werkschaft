@@ -304,8 +304,14 @@
   padding: 1px 4px;
   font-size: 9.5px;
 }
+:root[data-compact="1"] .conv > .sysline.boundary-badge.compaction,
+:root[data-compact="1"] .sysline.boundary-badge.compaction {
+  margin-block: 16px 14px;
+  background-position: center 13px;
+}
 :root[data-compact="1"] .sysline.boundary-badge.compaction > summary {
-  background: var(--ws-compact-bg);
+  padding: 5px 13px;
+  font-size: 11.5px;
 }
 :root[data-compact="1"] .wbupdate-bar {
   padding: 8px 10px 3px;
@@ -341,7 +347,6 @@
 }
 
 :root[data-compact="1"] .turnline {
-  margin-left: 0;
   font-size: 11px;
 }
 
