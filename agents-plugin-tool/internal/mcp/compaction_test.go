@@ -191,7 +191,7 @@ type compactionLiveBackend struct {
 	mu     sync.Mutex
 	starts int
 	sends  []string
-	proc   *lifecycleProcess
+	proc   *compactionLiveProcess
 }
 
 func (b *compactionLiveBackend) Start(context.Context, wsagent.StartSpec) (wsagent.Process, error) {
@@ -203,8 +203,8 @@ func (b *compactionLiveBackend) Start(context.Context, wsagent.StartSpec) (wsage
 		id:      fmt.Sprintf("compact-holder-%d", b.starts),
 		events:  make(chan wsagent.Event, 32),
 	}
-	b.proc = p
-	return &compactionLiveProcess{lifecycleProcess: p, parent: b}, nil
+	b.proc = &compactionLiveProcess{lifecycleProcess: p, parent: b}
+	return b.proc, nil
 }
 
 func (b *compactionLiveBackend) counts() (int, []string) {
@@ -213,17 +213,33 @@ func (b *compactionLiveBackend) counts() (int, []string) {
 	return b.starts, append([]string(nil), b.sends...)
 }
 
+// emit delivers ev to the current process unless the runner already retired
+// it: retire-first rotation can close the holder (from an idle kick that sees
+// a freshly tuned threshold) while the test is still emitting. Sending under
+// b.mu orders the send against Close; the 32-slot buffer keeps it non-blocking.
 func (b *compactionLiveBackend) emit(ev wsagent.Event) {
 	b.mu.Lock()
-	p := b.proc
-	b.mu.Unlock()
-	p.events <- ev
+	defer b.mu.Unlock()
+	if b.proc.closed {
+		return
+	}
+	b.proc.events <- ev
 }
 
 type compactionLiveProcess struct {
 	*lifecycleProcess
 	parent *compactionLiveBackend
+	closed bool // guarded by parent.mu
 }
+
+func (p *compactionLiveProcess) Close() error {
+	p.parent.mu.Lock()
+	defer p.parent.mu.Unlock()
+	p.closed = true
+	return p.lifecycleProcess.Close()
+}
+
+func (p *compactionLiveProcess) Detach() bool { _ = p.Close(); return true }
 
 func (p *compactionLiveProcess) Send(text string) error {
 	p.parent.mu.Lock()
