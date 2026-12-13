@@ -71,7 +71,8 @@ section.topic > .tophead, section.topic > .tbody { margin: 0; padding: 0; }
 function bootstrap() {
   const boardJs = [
     'dashboard-board-virtual.js',
-    'dashboard-board-gesture.js',
+    '../../wswhiteboard/assets/layout-phase.js',
+  'dashboard-board-gesture.js',
     'dashboard-board-free-canvas.js',
     'dashboard-board-scroll.js',
     'dashboard-board-anchor.js',

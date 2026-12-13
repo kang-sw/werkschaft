@@ -70,7 +70,8 @@ function historySource(on) {
 }
 
 function bootstrap(opts = {}) {
-  const anchorJs = ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board-reveal.js']
+  const anchorJs = ['dashboard-board-virtual.js', '../../wswhiteboard/assets/layout-phase.js',
+  'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board-reveal.js']
     .map(f => read(WSD, f)).join('');
   return `(function () {
     var doc = document;

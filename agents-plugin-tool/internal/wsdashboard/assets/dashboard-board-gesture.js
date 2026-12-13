@@ -20,6 +20,7 @@ var mountStart = 0, mountEnd = -1, mounted = new Set(), visStart = 0, visEnd = -
 var selected = null, reading = null, held = null, jump = null, dest = null, landedKey = null, glideTail = null;
 var viewSizes = null, pending = new Map(), sampledTop = 0, lastTop = 0, maxHint = NaN, lastWhy = null;
 var echo = { top: NaN, raw: NaN, at: -Infinity }, cancelSmooth = false, dirty = 0, applying = false, depth = 0, epoch = 0;
+var viewportStyle = null, viewportBox = null;
 var frameId = 0, idleTimer = 0, deadman = 0, dragPending = false, scrollEnded = false, inFlush = false, remeasure = false, settling = false;
 var keysDown = new Set(), pointersIn = new Set(), pointersAll = new Set(), touching = false;
 
@@ -47,7 +48,7 @@ const readingIndex = () => { var i = reading ? keyIndex(reading.key) : -1; retur
 // Boot writes regions and slots before its shared layout pass. A mounting
 // selection joins that pass instead of measuring half-built session content.
 // A frame never nests: inside one (or an open batch) the request waits for the batch's own frame.
-var bootFrameGen = 0, resetCol = null;
+var bootFrameGen = 0, resetCol = null, batchTask = null;
 const flushNow = () => {
   if (depth || inFlush) return;
   if (phase === MOUNTING && typeof swapBoot !== "undefined" && swapBoot && typeof wsReadPhase === "function") {
@@ -94,8 +95,10 @@ function resolveTarget(d, card) {
   return n;
 }
 
+function scheduler() { return window.wsLayoutScheduler; }
+function frameJob() { return { owner: "board-viewport", key: "frame" }; }
 function cancelFrame() {
-  if (frameId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameId);
+  scheduler().cancelOwner("board-viewport");
   frameId = 0;
 }
 function clearTimers() { cancelFrame(); idleTimer = stopTimer(idleTimer); deadman = stopTimer(deadman); }
@@ -212,7 +215,7 @@ function onScrollEnd(e) {
 function bind(el) {
   var same = el === col && !isDead(false);
   if (!same) {
-    unlisten(); col = el || null;
+    unlisten(); viewportStyle = viewportBox = null; col = el || null;
     if (!col) { phase = DETACHED; return null; }
     if (col.wbViewOwner?.off) { col.wbViewOwner.off(); delete col.wbViewOwner; }
   }
@@ -241,16 +244,25 @@ function bind(el) {
 // Every frame runs through the public flush entry, so a wrapper sees each one.
 function runFrame() { viewport.flush(); }
 function schedule() {
+  if (typeof requestAnimationFrame !== "function") { dragPending = false; runFrame(); return; }
+  queueFrame();
+}
+function queueFrame() {
   if (frameId || isDead(true)) return;
   var g = gen;
-  if (typeof requestAnimationFrame !== "function") { dragPending = false; runFrame(); return; }
-  frameId = requestAnimationFrame(() => {
+  frameId = 1;
+  scheduler().readPhase(() => {
     frameId = 0; dragPending = false;
     if (g !== gen) return;
+    // A synchronous shared flush may occur inside the caller's still-open
+    // batch. Only the next task/frame may classify that batch as leaked.
+    if (depth && batchTask) return;
     closeLeaked(); runFrame();
-  });
+  }, frameJob());
 }
 function invalidate(flags, sync) {
+  if (flags & (ORDER | VIEWPORT | GEOMETRY)) viewportStyle = null;
+  if (flags & VIEWPORT) viewportBox = null;
   if (phase === SUSPENDED && (flags & VIEWPORT) && !pageHidden()) remount();
   if (isDead(true)) return;
   dirty |= flags || GEOMETRY;
@@ -306,26 +318,79 @@ function measureHeld() {
   }) : null;
   return { index, found, shift, parents };
 }
-function flush() {
-  cancelFrame(); dragPending = false;
-  if (!col || isDead(true) || depth > 0 || inFlush) return;
-  inFlush = true;
-  try { frame(); } finally { inFlush = settling = false; }
+function finishFrame() {
+  inFlush = settling = false;
   if (dirty) schedule();
+}
+function flush() {
+  dragPending = false;
+  if (!col || isDead(true) || depth > 0 || inFlush) return;
+  // The swap-boot read join predates phased frames. Pill readers in the next
+  // read round require its APPLY to finish here. Keep this read-phase write
+  // as tracked debt rather than changing boot's observable geometry sequence.
+  var shared = scheduler();
+  if (shared.phase() === "read") {
+    frameId = 0;
+    inFlush = true;
+    var inline = phase === MOUNTING && typeof swapBoot !== "undefined" && swapBoot;
+    try {
+      var stages = frame();
+      if (inline) {
+        stages.apply(); stages.capture(); stages.publish(); finishFrame();
+      } else {
+        var g = gen, job = frameJob();
+        shared.writePhase(() => {
+          if (g !== gen) return;
+          try {
+            stages.apply();
+            if (!stages.post || typeof shared.postWriteRead !== "function") {
+              // Older version-1 schedulers lack postWriteRead; retain their
+              // same-task capture instead of losing native resize anchoring.
+              stages.capture(); stages.publish(); finishFrame();
+            } else shared.postWriteRead(() => {
+              if (g !== gen) return;
+              stages.capture();
+              shared.writePhase(() => {
+                if (g !== gen) return;
+                try { stages.publish(); } finally { finishFrame(); }
+              }, job);
+            }, job);
+          } catch (error) { finishFrame(); throw error; }
+        }, job);
+      }
+    } catch (error) { finishFrame(); throw error; }
+    return;
+  }
+  // External synchronous callers complete every stage before returning.
+  queueFrame();
+  shared.flush();
 }
 function frame() {
   if (anchorTakeOrderChange()) dirty |= ORDER | GEOMETRY;
+  var hadPending = pending.size > 0;
   var flags = dirty || GEOMETRY, hidden = pageHidden(), cancelWrite = cancelSmooth, wasJump = jump, fromRO = settling;
   dirty = 0; cancelSmooth = false;
 
   // 1. MEASURE
   var board = region("board"), m = getModel(), sized = anchorSized;
   var viewH = sized.h, bounded = sized.bounded, padTop = sized.padTop;
-  if (board && !hidden && (viewSizes || (flags & (ORDER | VIEWPORT | GEOMETRY)) || !viewH) && col.clientHeight > 0 && col.clientWidth !== 0) {
-    var style = getComputedStyle(col);
-    bounded = /auto|scroll/.test(style.overflowY);
-    padTop = parseFloat(style.paddingTop) || 0;
-    viewH = bounded ? col.clientHeight : 0; // the one viewport-height source
+  if (board && !hidden && (viewSizes || (flags & (ORDER | VIEWPORT | GEOMETRY)) || !viewH)) {
+    if (!viewportStyle) {
+      var style = getComputedStyle(col);
+      viewportStyle = { bounded: /auto|scroll/.test(style.overflowY), padTop: parseFloat(style.paddingTop) || 0,
+        paddingY: (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0),
+        paddingX: (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) };
+    }
+    var box = viewSizes?.box;
+    if (box && isNum(box.h) && isNum(box.w)) viewportBox = {
+      h: box.h + (box.content ? viewportStyle.paddingY : 0),
+      w: box.w + (box.content ? viewportStyle.paddingX : 0)
+    };
+    var h = viewportBox ? viewportBox.h : col.clientHeight, w = viewportBox ? viewportBox.w : col.clientWidth;
+    if (h > 0 && w !== 0) {
+      bounded = viewportStyle.bounded; padTop = viewportStyle.padTop;
+      viewH = bounded ? h : 0;
+    }
   }
   if (viewSizes) { if (isNum(viewSizes.bar)) sized.bar = viewSizes.bar; if (isNum(viewSizes.reply)) sized.reply = viewSizes.reply; }
   viewSizes = null;
@@ -351,8 +416,7 @@ function frame() {
     if (!inputHeld()) { idleTimer = stopTimer(idleTimer); deadman = stopTimer(deadman); mode = READING; }
   }
   if (!board) {
-    if (cancelWrite) writeTop(sampledTop, "instant", true, "cancel");
-    return;
+    return { post: false, apply() { if (cancelWrite) writeTop(sampledTop, "instant", true, "cancel"); }, capture() {}, publish() {} };
   }
   var freeLayout = bounded || isFree, origin = freeLayout ? originOf() : 0;
   if (!sized.bar && freeLayout) sized.bar = vpElH(anchorToolbarFace());
@@ -409,6 +473,14 @@ function frame() {
   if (dest) landedKey = dest.key;
   if (frame.clearJump) { dropJump(); if (mode === JUMPING) mode = READING; } else if (frame.armJump) { mode = JUMPING; armDeadman(); }
 
+  // Pure scroll with an unchanged mount range changes no geometry in APPLY.
+  // Capture before its no-op writes; every other plan recaptures after APPLY.
+  var neutral = flags === SCROLLED && !hadPending && !cancelWrite && !wasJump && !dest &&
+    nextFree && isFree && !frame.write && frame.mount.start === mountStart && frame.mount.end === mountEnd;
+  var repick = !held || !hold || !hold.found || hold.found.fallback || (flags & SCROLLED) || frame.clearJump;
+  var before = neutral && repick ? pickHeld(frame.top) : null;
+  return { post: !neutral,
+  apply() {
   // 3. APPLY
   var wasFree = isFree;
   applying = true;
@@ -426,7 +498,8 @@ function frame() {
     applying = false;
   }
 
-  // 4. PUBLISH
+  },
+  capture() {
   top = frame.top;
   if (dest && !dest.guarded && wasJump?.dest === dest && frame.write) {
     var landingKeys = new Set([dest.key]);
@@ -437,12 +510,14 @@ function frame() {
   if (dest && typeof boardLandingSync === "function") boardLandingSync(k => nodeByKey.get(k));
   // The anchor re-picks after a move (scroll, landing) or a lost node; else it rebases on this frame.
   if (jump || dest || !(nextFree && isFree) || hidden || !(top > EPS)) held = null;
-  else if (!held || !hold || !hold.found || hold.found.fallback || (flags & SCROLLED) || frame.clearJump) held = pickHeld(top);
+  else if (repick) held = neutral ? before : pickHeld(top);
   else {
     var lineShift = (top - held.scrollTop) - (m.cardY(hold.index) - held.cardY);
     held.cardY = m.cardY(hold.index); held.scrollTop = top; hold.found.entry.rel += hold.shift;
     if (hold.parents) for (var p of hold.parents) if (p) { p.entry.offset += lineShift - (p.rel - p.entry.rel); p.entry.rel = p.rel; }
   }
+  },
+  publish() {
   if (list[frame.topVisible]) {
     var landed = keyIndex(landedKey), at = landed >= frame.visible.start && landed <= frame.visible.end ? landed : frame.topVisible;
     reading = { key: keys[at], cardOffset: m.cardY(at) - top };
@@ -455,6 +530,7 @@ function frame() {
   // An observer frame keeps its mount range: the next animation frame mounts and reconciles.
   if (settled) { dirty |= GEOMETRY; schedule(); return; }
   virtualReconcile({ nearSet: mounted, leaving: frame.leaving, full: !!(flags & ORDER) });
+  } };
 }
 
 // --- navigation & transactions ------------------------------------------------
@@ -546,11 +622,12 @@ function land(n, t, smooth, off) {
   return true;
 }
 function clearRuntime() {
+  inFlush = false;
   dropDest(); clearTimers(); clearInput();
   dragPending = scrollEnded = remeasure = false; jump = held = glideTail = null; mode = IDLE;
 }
 function reset() {
-  gen++; intent++; vpDisconnectObservers(); unlisten();
+  gen++; intent++; viewportStyle = viewportBox = null; inFlush = false; vpDisconnectObservers(); unlisten();
   var board = region("board");
   if (col || board) BoardViewportDOM.reset(col, board, window.WsCards?.toolbar?.(), nodes);
   resetCol = col;
@@ -592,11 +669,19 @@ function restoreNode(el, offset) {
 
 var viewport = {
   bind, keep, land, owns: el => !!col && el === col, active: navigating, applying: () => applying,
-  dispose() { gen++; unlisten(); col = null; phase = DETACHED; clearRuntime(); },
+  dispose() { gen++; viewportStyle = viewportBox = null; inFlush = false; unlisten(); col = null; phase = DETACHED; clearRuntime(); },
   // The outer batch captures the current reading line before DOM mutation
   // and closes with one frame, before paint: every mutation inside it is
   // measured against that one anchor. A batch inside a frame is the frame's.
   beginUpdate(reason) {
+    if (!depth) {
+      var task = batchTask = {};
+      queueMicrotask(() => {
+        if (batchTask !== task) return;
+        batchTask = null;
+        if (depth && dirty) schedule();
+      });
+    }
     if (++depth === 1 && !inFlush && !jump && !dest && col && !isDead(true) && freeBoard()) {
       var top = col.scrollTop;
       // Unchanged scroll may already have unmeasured image/frame growth.
@@ -611,7 +696,7 @@ var viewport = {
     if (depth > 0 && --depth === 0 && !inFlush) { remeasure = true; dirty |= GEOMETRY; runFrame(); }
   },
   reset, flush, invalidate, recordCardSizes, select, restore, windowInfo,
-  recordViewportSizes(sizes) { if (!isDead(false)) { viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; settle(); } },
+  recordViewportSizes(sizes) { if (!sizes?.box && !Object.keys(sizes || {}).length) viewportStyle = viewportBox = null; if (!isDead(false)) { viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; settle(); } },
   releaseNode(n, opts) {
     if (!n) return;
     BoardViewportDOM.release(n); vpUnobserveNode(n); mounted.delete(n);

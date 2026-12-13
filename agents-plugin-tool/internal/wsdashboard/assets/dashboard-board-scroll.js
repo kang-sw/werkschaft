@@ -137,7 +137,12 @@ function vpAttachColObserver(col) {
     if (g !== BoardViewport.generation()) return;
     var p = {}, any = false;
     for (var e of es) {
-      if (e.target === col) any = true; // MEASURE reads col.clientHeight
+      if (e.target === col) {
+        // contentRect is the content box; borderBox includes borders. The
+        // controller caches the client-box correction from its read stage.
+        p.box = { h: e.contentRect?.height, w: e.contentRect?.width, content: true };
+        any = true;
+      }
       else if (e.target === vpFaceEl) { p.bar = vpBox(e); any = true; }
       else if (e.target === vpReplyEl) { p.reply = vpBox(e); any = true; }
     }

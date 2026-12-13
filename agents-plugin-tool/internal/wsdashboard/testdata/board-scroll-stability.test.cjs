@@ -149,7 +149,7 @@ function world(count, viewH = 800) {
   ctx.window = ctx;
   ctx.innerHeight = viewH;
   vm.createContext(ctx);
-  vm.runInContext(anchorSrc, ctx);
+  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js') + anchorSrc, ctx);
   ctx.anchorInit();
   const fire = (type, e) => (bcol.listeners.get(type) || []).slice().forEach(fn => fn(Object.assign({ type, target: bcol }, e)));
   const fireMs = ms => Array.from(timers.entries()).filter(([, t]) => t.ms === ms).forEach(([id, t]) => { timers.delete(id); t.fn(); });

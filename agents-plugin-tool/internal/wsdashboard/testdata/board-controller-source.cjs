@@ -19,7 +19,8 @@ function virtualReset() {}
 `;
 
 function boardControllerSource() {
-  return BOARDLESS + ['dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js']
+  return BOARDLESS + 'window.requestAnimationFrame = requestAnimationFrame; window.cancelAnimationFrame = cancelAnimationFrame;\n' +
+    readAssetSource('wswhiteboard', 'layout-phase.js') + ['dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js']
     .map(file => readAssetSource('wsdashboard', file)).join('');
 }
 

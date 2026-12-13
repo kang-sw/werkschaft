@@ -6,6 +6,7 @@ const vm = require('node:vm');
 
 const anchorSrc = [
   'dashboard-board-virtual.js',
+  '../../wswhiteboard/assets/layout-phase.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
@@ -179,6 +180,8 @@ function loadVirtualWorld(nodes = []) {
   const bcol = makeEl('div', { id: 'bcol' }, [board]);
   const ctx = {
     window: null,
+    setTimeout(fn) { this.timer = fn; return 1; }, clearTimeout() { this.timer = null; },
+    queueMicrotask(fn) { this.microtask = fn; },
     location: { pathname: '/s/test/', search: '' },
     doc: {
       activeElement: null,

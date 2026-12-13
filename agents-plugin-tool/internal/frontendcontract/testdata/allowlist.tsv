@@ -42,7 +42,6 @@ raf	internal/wsdashboard/assets/dashboard-audit-rows.js	auYield2	debt	Existing f
 raf	internal/wsdashboard/assets/dashboard-audit.js	auQueueMutations	debt	Existing frame acquisition in auQueueMutations	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-board-anchor.js	boardReadingRestore.schedule	debt	Existing frame acquisition in boardReadingRestore.schedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-board-dial.js	dialBindEvents.onScrubMove	debt	Existing frame acquisition in dialBindEvents.onScrubMove	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-board-gesture.js	schedule	debt	Existing frame acquisition in schedule	migrated by this ticket (hotspot 4)
 raf	internal/wsdashboard/assets/dashboard-board-mount.js	previewResize	debt	Existing frame acquisition in previewResize	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-board-mount.js	queueGallery	debt	Existing frame acquisition in queueGallery	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-board-reveal.js	boardRevealSchedule	debt	Existing frame acquisition in boardRevealSchedule	migrate this component to the document scheduler in follow-up work
@@ -310,3 +309,4 @@ scroll-listener-read	internal/wswhiteboard/assets/deps.js	close	debt	Existing sy
 scroll-listener-read	internal/wswhiteboard/assets/stream-view.js	viewKit.owner.intent	debt	Existing synchronous scroll geometry path in viewKit.owner.intent	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wswhiteboard/assets/stream-view.js	viewKit.owner.scrolled	debt	Existing synchronous scroll geometry path in viewKit.owner.scrolled	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wswhiteboard/assets/topic-close.js	dismiss	debt	Existing synchronous scroll geometry path in dismiss	migrate this component to the document scheduler in follow-up work
+post-write-read	internal/wsdashboard/assets/dashboard-board-gesture.js	flush	adapter	Capture post-apply reading anchor and landing geometry before reconciliation or native resize	Retire when pre-apply geometry can exactly represent non-neutral plans
