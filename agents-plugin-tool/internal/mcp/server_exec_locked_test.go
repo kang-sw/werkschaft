@@ -388,9 +388,6 @@ func TestWave2aExecLockedValidationAndFormatting(t *testing.T) {
 }
 
 func TestExecLockedLegacyLaneTolerance(t *testing.T) {
-	if testing.Short() {
-		t.Skip("real controller and holder")
-	}
 	binary := sharedExecLockedTestBin(t)
 	fx := newLockedMCPFixture(t, binary)
 	for _, lane := range []any{"parallel", "lite", "../lane", nil, 17} {
