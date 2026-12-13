@@ -441,13 +441,13 @@ func (st Store) Abort(root, key string) (Response, error) {
 	pid := 0
 	if v, ok := active.Load(activeKey(root, key)); ok {
 		pid = v.(*activeJob).cmd.Process.Pid
-	} else if rec.PID > 0 && persistedProcessMatches(rec.PID, rec.StartedAt) {
+		_ = cancelProcess(pid)
+	} else if rec.PID > 0 && cancelPersistedProcess(rec.PID, rec.StartedAt) {
 		// A persisted PID may have been recycled since the job ended (or across
-		// a reboot); kill it only while it still names the job's process.
+		// a reboot); it is cancelled only while it still names the job's process.
 		pid = rec.PID
 	}
 	if pid > 0 {
-		_ = cancelProcess(pid)
 		// cancelProcess only initiates termination (TerminateProcess is async on
 		// Windows, SIGKILL is async on Unix); it does not wait for the process to
 		// exit. A fixed sleep here was probabilistic: on a slow/loaded runner the
