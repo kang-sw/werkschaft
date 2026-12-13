@@ -147,3 +147,41 @@ Verification:
   3. **Same-sweep registration dedup (`internal/wsdashboard`):** On a multi-session `Index.Refresh` fixture with unchanged listed rows (including at least one external live non-ended row, which `coldApplied` always sends to the full read and which must reuse; unchanged `OwnedLive` and `ClosedAt`/ended rows keep taking `refreshListed`'s existing `cached_skipped` early return with zero registration stats and no lane read - this ticket does not change those skip conditions), `registration.json` `wsstate.Stat` count drops by 1 per full-read row (no redundant `ReadRegistrationFresh`), while `/nudge`, changed rows, `session_hire`, `config_proposals`, and prune paths still invoke fresh reads; a `/nudge` (or in-process write) that applies a newer registration between listing and lane time forces the fresh reread and the index is not rolled back to the listed copy (`(3792)`), covering an in-process write, an out-of-daemon rename followed by `/nudge` (sequence unchanged, applied-`Registration` mismatch), and an out-of-daemon heartbeat-only rewrite followed by `/nudge` (applied `HeartbeatAt` never regresses). If the sibling has already removed the listing-driven flow (see Constraints), this test instead asserts on the surviving backstop fixture that each unchanged row performs at most one `registration.json` `wsstate.Stat` per backstop pass, with the same `/nudge`/changed-row/authorization fresh-read and no-rollback assertions.
   4. **Sweep vs nudge invalidation (`internal/mcp` + `internal/wsdashboard`):** A periodic safety sweep over unchanged sessions performs **0** `ReadFile` calls on unchanged session records (exactly 1 `stat` per resident record path, via expire-only marking) while still detecting an unnudged external mutation via metadata `stat` - including one written within 3s after a page read that warmed the cache (`(3795)`); `/nudge` and explicit writer notifications continue to invalidate immediately and reflect changes without waiting for TTL. The prior immediate-sweep-invalidation assertion in `dashboard_sessions_sweep_test.go` is replaced per `(3791)`.
   5. **Per-action file-op measurement (`performance.md`):** Measure before vs after `stat` and `read_file` counts on a multi-session sweep fixture and record exact numbers, executed tests, skips, and warnings in `### Result`.
+
+### Result (06b703dad6) - 2026-12-13
+
+Landed on `impl/develop/rumor-blah-chewy` in commits `a6855ac4f4`, `a4cd8d4a12`, `389ff310ee` and `06b703dad6` (range `3cba5c92ef..06b703dad6`).
+
+- **Item 1 (`a4cd8d4a12`, `06b703dad6`): `sessionRecordCache` revalidation, bounds and telemetry.**
+  - After the TTL expires, a lookup now runs one `wsstate.Stat` and compares with `wsstate.SameFileMetadata`. If the metadata is unchanged and the entry is not racy, the TTL is renewed and the lookup counts as a hit plus `revalidated`, never a miss. Negative entries revalidate on `ErrNotExist`.
+  - Each load does a pre-read stat, the read, and a post-read stat. Metadata is stored only when the two stats match, so an atomic replace before or after the read cannot pin stale bytes (the `discoverRecord` pattern). Racy is judged against `wsdashboard.FileCacheRacyWindow`, exported in `a6855ac4f4` per `(3790)`.
+  - A cold load of a missing path costs one stat and no open in production (when no `readFile` seam is installed). That matches the single failed open it cost before this ticket.
+  - Write-through entries carry no metadata, so they are reread once after the TTL `(3796)`. `touch` is unchanged.
+  - The LRU is bounded at 2,048 entries and 16 MiB of raw `data` bytes. Capacity eviction keeps the path's seq tombstone and never advances `seqFloor`, and it prunes `byReply`. Tombstones above 2x the entry cap are trimmed in one batch with a single floor advance `(3793)`.
+  - New `/api/self/metrics` keys: `record_cache_revalidated`, `record_cache_entries`, `record_cache_bytes`, `record_cache_evictions` and `record_cache_invalidations`. Invalidations count explicit forget removals only `(3797)`. `record_cache_hits` and `record_cache_misses` are unchanged.
+- **Item 2 (`389ff310ee`): same-sweep registration reuse.**
+  - When `refreshListed` sends an unchanged, non-revalidated sweep row to the full read, the listed `Registration` goes to `readAndApplyLaneLocked`.
+  - The listed copy is reused only when the pre-listing `RefreshSweep.sequences` entry still matches and the non-retry entry's `entry.raw.equal(listed)`, including `HeartbeatAt` `(3792)`. Any mismatch falls back to `readRegistration(..., 0)`.
+  - Nudge, changed and revalidated rows, `ReadRegistrationFresh` and prune keep their fresh reads.
+- **Item 3 (`a4cd8d4a12`, `389ff310ee`): sweep invalidation gating.**
+  - `readSession(reg, sweep != nil)` now calls `expireSessionForSweep`. It marks the reply's shared record entries expired, keeping bytes and decoded values. Paths with an in-flight load also get a fresh seq, so a result read before the mark is discarded.
+  - `renewIfUnchanged` no longer clears an expire mark.
+  - Non-sweep reads, nudges and writer notifications still delete entries.
+  - `SnapshotCache.Invalidate` and the `ticketDirs`/images invalidation stay on sweeps. The `agent_sessions.go` comment was updated.
+- **Measurements (verification 5):**
+  - The 5-session sweep fixture (`TestSessionRecordCacheSweepMeasurement`, 15 resident record paths: key/agenda/todos) went from **0 `stat` / 15 `read_file` per sweep** to **15 `stat` / 0 `read_file`**, at `session_record_cache.go` sites.
+  - The registration fixture (`index_listed_reuse_test.go`, 4 rows: 2 external live, 1 owned-live, 1 ended) went from **2 `registration.json` stats per sweep (1 per full-read row)** to **0**. Unchanged owned-live and ended rows still take `cached_skipped`.
+  - Measured per-path working set: 15 paths on the fixture, about 3 per session.
+  - The live sweep working set covers only live external rows plus rows whose 1h/24h deadline is due. Ended and cold rows are `cached_skipped` and never reach the cache, so it stays well under the 2,048-entry cap. The defaults are kept per `(3794)`.
+- **Verification:**
+  - `go vet ./internal/mcp/... ./internal/wsdashboard/...`: pass.
+  - `git diff --check 3cba5c92ef..HEAD`: pass.
+  - `go test -race -count=1 -timeout 30m ./internal/wsdashboard/...`: **ok**, 1434.9s.
+  - `go test -race -count=1 -timeout 60m ./internal/mcp/`, solo run: 1283.7s. The only failure is `TestReturnShapeExplicitContracts/base` (`agent.list` return-shape union lacks `active_exec_jobs`). It predates this ticket: base commit `a267589667` added `wsagent.AgentChild.ActiveExecJobs` without updating `toolsot/19_agent.d.ts`. It fails deterministically without `-race`, and no file in this range is involved.
+  - An earlier full `./internal/mcp/...` run running alongside the wsdashboard suite hit the 40m timeout (2641s) from load; the solo rerun above replaced it.
+  - The leaves' focused `-race` filters and every new test run alone: pass.
+  - 0 warnings and 0 skips in the new tests.
+- **Decisions:**
+  - The sibling `261212` impl branch (`impl/develop/step-badly-envy`) is not present in this clone, so `(3788)` was built on the existing listing-driven `refreshListed` seam. Whichever of the two tickets lands second re-homes it per Constraints.
+  - The performance review's sweep-thrash concern (about 25k paths cycling the LRU) was declined. Its premise does not hold, because the sweep skips ended and cold rows.
+  - The review's negative-load cost point was fixed in `06b703dad6`.
