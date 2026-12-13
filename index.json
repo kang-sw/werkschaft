@@ -407,6 +407,9 @@
     },
     "261213-feat-holder-daemon-lock-scope-and-socket-split": {
       "registered_at": "2026-12-13T02:33:27Z"
+    },
+    "261213-feat-review-sweep-two-gate-auto-fix": {
+      "registered_at": "2026-12-13T03:46:37Z"
     }
   }
 }
