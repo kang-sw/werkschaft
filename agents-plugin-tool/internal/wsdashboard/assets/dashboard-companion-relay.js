@@ -249,30 +249,19 @@
   }
 
   function startCompactInputRelay() {
-    var timer = 0, last = -Infinity, serialized = "", disposed = false, listened = new AbortController();
+    var serialized = "", disposed = false, listened = new AbortController();
     var pending = [];
     var tracker = createRelayInputTracker(queue);
     function publish(force) {
-      timer = 0;
       if (disposed && !force) return;
-      last = performance.now();
       var inputState = tracker.read(true, pending, rid || "compact");
       var payload = { input: inputState, events: pending.splice(0) };
       var next = JSON.stringify(payload.input);
       if (next !== serialized || payload.events.length) shPost("companion-input", payload);
       serialized = next;
     }
-    function queue(immediate) {
-      if (immediate === true && !disposed && !pageHidden()) {
-        clearTimeout(timer); publish(false); return;
-      }
-      if (!disposed && !pageHidden() && !timer) {
-        timer = setTimeout(function () { publish(false); }, Math.max(0, 250 - (performance.now() - last)));
-      }
-    }
+    function queue() { publish(false); }
     function flushOff() {
-      clearTimeout(timer);
-      timer = 0;
       tracker.clearTimers();
       tracker.deactivateVoice();
       publish(true);
@@ -300,15 +289,29 @@
 
   // A framed view creates its observer only while the outer shell opts in.
   function startCompanionRelay() {
-    var timer = 0, revealRaf = 0, revealTimer = 0, last = -Infinity, serialized = "";
-    var active = false, baseline = true, disposed = false, listened = new AbortController();
+    var serialized = "", geometryKey = "", geometry = { landmarks: {}, drawerOpen: false, rightColActive: false };
+    var semantic = null, geometryJob = null, revealGeneration = 0, askLandmarkElements = [], pendingPointerExit = null;
+    var baseline = true, disposed = false, listened = new AbortController();
     var tokens = new Set(), pending = [], agents = new Map(), completed = 0, newest = "", turnError = false, turnCommitted = false;
     var boardInput = boardLatest?.html, parsedBoard, canonicalAsks = null;
     var lastActivity = "", lastRoot = "", lastStreaming = false, failures = 0, previousPermissions = new Set();
     var lastNotifiedSessionId = "";
     var inputTracker = createRelayInputTracker(queue);
     var observer = new MutationObserver(queue);
-    var resize = new ResizeObserver(queue);
+    var resize = new ResizeObserver(queueGeometry);
+    var geometryLease = window.wsActivityLease.register({
+      owner: "companion-relay", surface: "context geometry",
+      releaseCondition: "page hidden | frame inactive | relay disposed",
+      isActive: function () { return !disposed && !pageHidden(); },
+      deferSync: true, cancelScheduler: true,
+      onActive: queueGeometry,
+      onSuspend: function () {
+        if (geometryJob) geometryJob.cancel();
+        geometryJob = null;
+        pendingPointerExit = null;
+        geometryLease.setResources({ raf: 0 });
+      }
+    });
     var activityEvents = { idle: "session.idle", thinking: "session.thinking", tool: "session.tool", replying: "session.replying", typing_user: "user.typing" };
     var terminal = new Set(["idle", "ended", "closed", "done", "failed"]);
     var watched = ["r-board", "bgal", "bcol", "drawer", "r-panels", "r-entries", "r-convlive", "r-tree", "r-head", "composer", "agisland"];
@@ -604,17 +607,18 @@
     function visibleRect(el) {
       var r = rect(el);
       if (!r) return null;
-      if (typeof getComputedStyle === "function" && getComputedStyle(el)?.visibility === "hidden") return null;
+      if (window.getComputedStyle(el).visibility === "hidden") return null;
       return r;
     }
 
-    function collect(baselineOnly) {
+    function collect() {
       var route = rid ? "session" : doc.body.classList.contains("tk-paged") ? "tracker" : "home";
       var payload = window.WsShell.companionContext(route);
       if (rid) {
         // Cached and reconnecting pages can still have pending region swaps.
         // Read their current context silently until the first render is applied.
         var open = asks(), permissions = permissionKeys(), children = agentNodes();
+        askLandmarkElements = open.mounted;
         open.ids.forEach(id => {
           var token = "ask:" + rid + ":" + id;
           if (!tokens.has(token)) { tokens.add(token); if (!baseline) pending.push({ kind: "ask.open", token, rid }); }
@@ -636,30 +640,57 @@
         payload.openAskCount = open.ids.size + permissions.size;
         payload.runningSubagents = children.running;
         payload.sessionInactive = sessionInactive();
-        if (!baselineOnly) {
-          var composer = rect($("composer"));
-          var ask = open.mounted.map(rect).find(Boolean);
-          var hud = rect($("agisland"));
-          if (composer) payload.landmarks["composer-top"] = composer;
-          if (ask) payload.landmarks["whiteboard-ask"] = ask;
-          if (hud) payload.landmarks["hud-roster"] = hud;
-        }
       }
-      // The reveal's baseline pass drops its payload: it needs the ask,
-      // permission and activity state only, so it reads no layout.
       payload.input = inputTracker.read(!baseline, pending, rid || route);
-      if (baselineOnly) return payload;
+      return payload;
+    }
+
+    // Called only from the shared read phase. Scroll never scans semantic
+    // state or serializes context: the bounded scalar key covers every field
+    // this snapshot owns, including landmark removal and hover/focus changes.
+    function refreshGeometry() {
+      geometryJob = null;
+      geometryLease.setResources({ raf: 0 });
+      if (!geometryLease.isActive() || disposed) return;
+      if (pendingPointerExit) {
+        if (!parentPointerInCompanion(pendingPointerExit)) rightColHover = false;
+        pendingPointerExit = null;
+      }
+      var payload = { landmarks: {} };
+      if (rid) {
+        var composer = rect($("composer"));
+        var ask = askLandmarkElements.map(rect).find(Boolean);
+        var hud = rect($("agisland"));
+        if (composer) payload.landmarks["composer-top"] = composer;
+        if (ask) payload.landmarks["whiteboard-ask"] = ask;
+        if (hud) payload.landmarks["hud-roster"] = hud;
+      }
       var drawerEl = $("drawer");
       var drawerRect = drawerEl?.classList?.contains?.("open") ? visibleRect(drawerEl) : null;
       var rightCol = visibleRect($("bgal")) || visibleRect($("bcol")) || drawerRect;
       if (rightCol) payload.landmarks["right-col"] = rightCol;
       payload.drawerOpen = !!drawerRect;
       payload.rightColActive = !!(rightColHover || rightColFocus);
-      return payload;
+      var parts = [payload.drawerOpen, payload.rightColActive];
+      Object.keys(payload.landmarks).forEach(function (name) {
+        var r = payload.landmarks[name];
+        parts.push(name, r.x, r.y, r.width, r.height);
+      });
+      var next = parts.join("|");
+      if (next === geometryKey) return;
+      geometryKey = next;
+      geometry = payload;
+      if (semantic) shPost("companion-context", { ...semantic, ...geometry, events: [] });
+    }
+
+    function queueGeometry() {
+      if (disposed || !geometryLease.isActive() || geometryJob) return;
+      geometryJob = wsReadPhase(refreshGeometry, { owner: "companion-relay", key: "context" });
+      geometryLease.setResources({ raf: 1 });
     }
 
     function notifyParentSessionSwitch(payload) {
-      if (!active || disposed || pageHidden() || !rid || rid === lastNotifiedSessionId) return;
+      if (disposed || !rid || rid === lastNotifiedSessionId) return;
       lastNotifiedSessionId = rid;
       try {
         var parentWin = window.parent;
@@ -674,50 +705,38 @@
     }
 
     function publish() {
-      timer = 0;
-      if (!active) return;
-      last = performance.now();
+      if (disposed) return;
       var payload = collect(), next = JSON.stringify(payload);
       notifyParentSessionSwitch(payload);
       payload.events = pending.splice(0);
-      if (next !== serialized || payload.events.length) shPost("companion-context", payload);
+      semantic = { ...payload, events: [] };
+      if (next !== serialized || payload.events.length) shPost("companion-context", { ...payload, ...geometry });
       serialized = next;
     }
 
-    function queue(immediate) {
-      if (immediate === true && active) { clearTimeout(timer); publish(); return; }
-      if (active && !timer) timer = setTimeout(publish, Math.max(0, 250 - (performance.now() - last)));
-    }
-
-    function clearReveal() {
-      if (revealRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(revealRaf);
-      if (revealTimer) clearTimeout(revealTimer);
-      revealRaf = 0;
-      revealTimer = 0;
+    function queue() {
+      publish();
+      queueGeometry();
     }
 
     function scheduleReveal() {
-      clearReveal();
-      var run = function () {
-        revealRaf = 0;
-        revealTimer = 0;
-        if (disposed || !active || pageHidden()) return;
+      var generation = ++revealGeneration;
+      queueMicrotask(function () {
+        if (disposed || generation !== revealGeneration) return;
         reconcile(true);
-      };
-      if (typeof requestAnimationFrame === "function") revealRaf = requestAnimationFrame(run);
-      else revealTimer = setTimeout(run, 0);
+      });
     }
 
     function reconcile(ready) {
       if (disposed) return;
-      clearReveal();
+      revealGeneration++;
       if (!ready) {
         baseline = true;
         pending.length = 0;
         queue();
         return;
       }
-      if (!active || !baseline) return;
+      if (!baseline) { queue(); return; }
       // Complete the baseline from the reconciled render before observing
       // subsequent DOM mutations. Drop pre-reconciliation transient UI.
       tokens.clear();
@@ -729,38 +748,18 @@
       inputTracker.resetEdges();
       lastStreaming = false;
       previousPermissions.clear();
-      collect(true);
+      collect();
       baseline = false;
       queue();
     }
 
     function visible() {
       if (disposed) return;
-      if (pageHidden()) {
-        active = false;
-        lastNotifiedSessionId = "";
-        observer.disconnect();
-        resize.disconnect();
-        clearReveal();
-        clearTimeout(timer);
-        timer = 0;
-        inputTracker.clearTimers();
-        return;
+      geometryLease.sync("page-visibility");
+      if (!pageHidden()) {
+        showRegions();
+        if (semantic) publish();
       }
-      if (active) return;
-      active = true;
-      baseline = true;
-      showRegions();
-      observer.observe(doc.body, { attributes: true, attributeFilter: ["class"] });
-      for (var id of watched) {
-        var el = $(id);
-        if (!el) continue;
-        observer.observe(el, { subtree: true, childList: true, attributes: true, characterData: true,
-          attributeFilter: ["class", "hidden", "data-phase", "data-assumed", "open", "data-companion-model"] });
-        resize.observe(el);
-      }
-      if (!rid || companionStreamReady) scheduleReveal();
-      else queue();
     }
 
     function inRightCol(target) {
@@ -792,16 +791,17 @@
     function setRightColHover(next) {
       if (rightColHover === next) return;
       rightColHover = next;
-      queue();
+      queueGeometry();
     }
 
     function setRightColFocus(next) {
       if (rightColFocus === next) return;
       rightColFocus = next;
-      queue();
+      queueGeometry();
     }
 
     function handleRightColPointer(e) {
+      pendingPointerExit = null;
       if (inCompanionOverlay(e?.target)) return;
       setRightColHover(inRightCol(e?.target));
     }
@@ -811,17 +811,31 @@
     doc.addEventListener("visibilitychange", visible, listen);
     doc.addEventListener("ws-page-visibility", visible, listen);
     doc.addEventListener("change", queue, listen);
-    doc.addEventListener("scroll", queue, { ...listen, capture: true });
-    doc.addEventListener("pointerover", handleRightColPointer, { ...listen, passive: true });
-    doc.addEventListener("pointermove", handleRightColPointer, { ...listen, passive: true });
-    doc.documentElement?.addEventListener?.("pointerleave", function (e) {
-      if (parentPointerInCompanion(e)) return;
-      setRightColHover(false);
-    }, { ...listen, passive: true });
-    doc.addEventListener("focusin", function (e) { setRightColFocus(inRightCol(e.target)); }, listen);
-    doc.addEventListener("focusout", function (e) { setRightColFocus(inRightCol(e.relatedTarget)); inputTracker.handleComposingBlur(e); }, listen);
-    window.addEventListener("resize", queue, listen);
+    geometryLease.addListener(doc, "scroll", queueGeometry, { passive: true, capture: true });
+    geometryLease.addListener(doc, "pointerover", handleRightColPointer, { passive: true });
+    geometryLease.addListener(doc, "pointermove", handleRightColPointer, { passive: true });
+    geometryLease.addListener(doc.documentElement, "pointerleave", function (e) {
+      pendingPointerExit = { clientX: e.clientX, clientY: e.clientY };
+      queueGeometry();
+    }, { passive: true });
+    geometryLease.addListener(doc, "focusin", function (e) { setRightColFocus(inRightCol(e.target)); });
+    geometryLease.addListener(doc, "focusout", function (e) { setRightColFocus(inRightCol(e.relatedTarget)); });
+    doc.addEventListener("focusout", inputTracker.handleComposingBlur, listen);
+    geometryLease.addListener(window, "resize", queueGeometry);
+    // Semantic mutations are event-driven notifications, independent of the
+    // visibility lease. Only geometry producers are suspended while hidden.
+    observer.observe(doc.body, { attributes: true, attributeFilter: ["class"] });
+    for (var id of watched) {
+      var el = $(id);
+      if (!el) continue;
+      observer.observe(el, { subtree: true, childList: true, attributes: true, characterData: true,
+        attributeFilter: ["class", "hidden", "data-phase", "data-assumed", "open", "data-companion-model"] });
+      geometryLease.observe(resize, el);
+    }
     visible();
+    showRegions();
+    if (!rid || companionStreamReady) scheduleReveal();
+    else queue();
     return {
       reconcile,
       board(input, resolve) {
@@ -829,18 +843,18 @@
         // Count asks from the reconciled stream and use DOM only for geometry.
         boardInput = input;
         resolveBoardInput = resolve || null;
-        queue();
+        var generation = revealGeneration;
+        queueMicrotask(function () {
+          if (!disposed && generation === revealGeneration) queue();
+        });
       },
       dispose() {
         disposed = true;
         listened.abort();
         observer.disconnect();
-        resize.disconnect();
-        clearReveal();
-        clearTimeout(timer);
-        timer = 0;
+        geometryLease.dispose();
+        revealGeneration++;
         inputTracker.detachListeners();
-        active = false;
       }
     };
   }
