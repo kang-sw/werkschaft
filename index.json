@@ -389,6 +389,9 @@
           "branch": "impl/develop/glue-both-runny"
         }
       }
+    },
+    "261213-feat-session-record-cache-revalidation-and-sweep-stat-dedup": {
+      "registered_at": "2026-12-13T00:37:36Z"
     }
   }
 }
