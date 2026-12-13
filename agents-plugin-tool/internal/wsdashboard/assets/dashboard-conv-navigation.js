@@ -435,17 +435,18 @@
   }
   function fetchHistoryPage(opts) {
     opts = opts || {};
-    if (histEnd || !window.fetch || !convo || (!opts.force && !visible(convo))) return Promise.resolve({ end: !!histEnd, skipped: true });
+    var residencyLoad = typeof opts.residencyCursor === "string";
+    if ((!residencyLoad && histEnd) || !window.fetch || !convo || (!opts.force && !visible(convo))) return Promise.resolve({ end: !!histEnd, skipped: true });
     if (histBusy) return histPromise || Promise.resolve({ end: !!histEnd, skipped: true });
     var box = entriesBox();
     if (!box) return Promise.resolve({ end: true, skipped: true });
     var prevOldest = firstEntryEl(box), prevOldestAt = prevOldest ? prevOldest.getAttribute("data-at") || "" : "";
-    if (histBefore === null) {
+    if (!residencyLoad && histBefore === null) {
       histBefore = prevOldest ? prevOldest.getAttribute("data-entry") || "" : "";
     }
     histBusy = true;
     var epoch = histEpoch;
-    var url = "/s/" + rid + "/history?n=50" + (histBefore ? "&before=" + encodeURIComponent(histBefore) : "");
+    var url = "/s/" + rid + "/history?n=50" + ((residencyLoad ? opts.residencyCursor : histBefore) ? "&before=" + encodeURIComponent(residencyLoad ? opts.residencyCursor : histBefore) : "");
     var p = fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
@@ -479,8 +480,10 @@
       }
       enhance("conv-history:mermaid", mermaid);
       enhance("conv-history:math", math);
-      if (res.before) histBefore = res.before;
-      if (res.end || !res.before) histEnd = true;
+      if (!residencyLoad) {
+        if (res.before) histBefore = res.before;
+        if (res.end || !res.before) histEnd = true;
+      }
       var nextOldest = firstEntryEl(box), nextOldestAt = nextOldest ? nextOldest.getAttribute("data-at") || "" : "";
       emitAuditEvent("ws-history-page", { prevOldestAt: prevOldestAt, oldestAt: nextOldestAt, end: !!histEnd, empty: !nextOldest });
       // Next frame's read phase: a read now would force the merge's layout.
@@ -502,16 +505,12 @@
   // nearTop loads older entries when the conversation is scrolled to (or
   // too short to scroll away from) its top.
   function nearTop() {
-    // A swap's boot reads in the read phase (wb/layout-phase.js).
-    if (typeof swapBoot !== "undefined" && swapBoot) {
-      wsReadPhase(function () {
-        var needs = convo && visible(convo) && ConvoScroll.plannedTop() < 160;
-        // Visibility was measured above; the fetch must not measure it again after boot writes.
-        wsWritePhase(function () { if (needs) fetchHistoryPage({ force: true }); });
-      });
-      return;
-    }
-    if (convo && visible(convo) && convo.scrollTop < 160) loadHistory();
+    queueConvoResidency();
+    wsReadPhase(function () {
+      var allowed = !window.wsResidencyLedger || window.wsResidencyLedger.canAutoExpand("conversation");
+      var needs = allowed && convo && visible(convo) && ConvoScroll.plannedTop() < 160;
+      wsWritePhase(function () { if (needs) fetchHistoryPage({ force: true }); });
+    });
   }
   if (convo) convo.addEventListener("scroll", nearTop);
 

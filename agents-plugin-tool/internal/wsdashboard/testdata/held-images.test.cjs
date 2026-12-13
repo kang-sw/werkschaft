@@ -31,11 +31,13 @@ test("held-only live ticks preserve mounted images and patch metadata", () => {
 });
 test("unchanged renderImgs keeps chip and image identity with zero clears", () => {
   const cimgs = new El("div");
-  const box = { $: () => cimgs, doc: { createElement: tag => new El(tag) }, ctext: { value: "" },
+  const box = { window: {}, boardPopup: null, $: () => cimgs, doc: { createElement: tag => new El(tag) }, ctext: { value: "" },
     cimgs, imgs: [{n: 1, url: "/image", name: "photo"}], boardNotes: () => [], imgHomes: () => [-1], boardQ: () => [], bselections: [], mpend: null, mimgs: null, wsT: () => "image" };
   vm.createContext(box);
   const source = fs.readFileSync(path.join(__dirname, "../assets/dashboard-composer-images.js"), "utf8");
-  vm.runInContext(source.slice(source.indexOf("  var imgRenderSignature"), source.indexOf("  // followImgs")), box);
+  const start = source.indexOf("  var imgRenderSignature"), end = source.indexOf("  function followImgs()");
+  assert.ok(start >= 0 && end > start, "renderImgs production source markers exist");
+  vm.runInContext(source.slice(start, end), box);
   box.renderImgs();
   const chip = cimgs.firstElementChild, img = chip.querySelector("img");
   let clears = 0;
