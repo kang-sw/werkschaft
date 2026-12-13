@@ -60,7 +60,7 @@ Run from `agents-plugin-tool/frontend/`:
 | `npm ci` | Install the pinned toolchain (esbuild, typescript, @types/node). |
 | `npm run typecheck` | Typecheck browser modules and tests with their separate tsconfigs. |
 | `npm test` | Run `node --test "src/**/*.test.ts"`. |
-| `npm run verify` | `tsc` on `tsconfig.json` (browser modules, no Node types) and `tsconfig.test.json` (tests, Node types), plus the unit tests. CI and release run it. |
+| `npm run verify` | `tsc` on `tsconfig.json` (browser modules, no Node types) and `tsconfig.test.json` (tests, Node types), the unit tests, and the Go static source contract (`internal/frontendcontract`). CI and release run it. |
 | `node build.mjs [--install]` | Build once; `--install` runs `npm ci` first unless a content stamp (package files, OS, CPU) matches. |
 | `node build.mjs --watch` | Rebuild on save; with dev assets on, the next request serves it. |
 | `node build.mjs --check` | Compile in memory, write nothing, never installs. |
@@ -198,7 +198,8 @@ trees in Section 1 without Node or Playwright. Reject raw scroll-time geometry
 reads, read-phase DOM writes, and unsanctioned rAF loops outside a shrinking
 symbol-level allowlist of designated adapters. No file-wide exemptions; entries
 name their symbol, reason, and removal condition. Unclassifiable changed code
-fails closed. Mirror the check in `npm test` / `npm run verify`.
+fails closed. The gate lives in `internal/frontendcontract` and runs from
+`npm run verify`.
 
 **Composite long-lived accumulation browser budget:** Exercise heavy history
 traversal, bidirectional scrolling, companion opted-in and opted-out, scenery,
