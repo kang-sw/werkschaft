@@ -1495,11 +1495,13 @@ var WsDoPreviewDev = (function () {
     });
     note("synthetic sample");
   }
-  function replay() {
+  // count: undefined replays the latest spawning row's own agent count;
+  // a number (×3) also previews that many robot badges on the row.
+  function replay(count) {
     var M = window.WsConvMotion;
-    var r = M && typeof M.previewSpawnFX === "function" ? M.previewSpawnFX(current()) : { ok: false, reason: "no-engine" };
+    var r = M && typeof M.previewSpawnFX === "function" ? M.previewSpawnFX(current(), count ? { count: count } : null) : { ok: false, reason: "no-engine" };
     var name = PRESETS.filter(function (x) { return x[0] === current(); })[0];
-    note((name ? name[2] + " · " : "") + (r.ok ? "FX→" + r.target : "FX off: " + (r.reason || "unknown")));
+    note((name ? name[2] + " · " : "") + (r.ok ? "FX×" + (r.count || 1) + "→" + r.target : "FX off: " + (r.reason || "unknown")));
   }
   function el(tag, cls, text, attrs) {
     var n = document.createElement(tag);
@@ -1523,7 +1525,8 @@ var WsDoPreviewDev = (function () {
       body.appendChild(el("button", "d-wsdp-dev-btn", p[1], { type: "button", "data-wsdp-preset-btn": p[0], "aria-pressed": "false", title: "Preset " + p[1] + ": " + p[2], "aria-label": "Preset " + p[1] + " " + p[2] }));
     });
     body.appendChild(el("span", "d-wsdp-dev-sep", null, { "aria-hidden": "true" }));
-    body.appendChild(el("button", "d-wsdp-dev-btn", "▶ Spawn FX", { type: "button", "data-wsdp-act": "fx", title: "Replay the spawn effect on the latest spawning ws/do row" }));
+    body.appendChild(el("button", "d-wsdp-dev-btn", "▶ FX", { type: "button", "data-wsdp-act": "fx", title: "Replay the spawn swoop on the latest spawning ws/do row (its own agent count)" }));
+    body.appendChild(el("button", "d-wsdp-dev-btn", "×3", { type: "button", "data-wsdp-act": "fx3", title: "Replay a 3-agent spawn swoop and preview 3 robot badges on the row" }));
     body.appendChild(el("button", "d-wsdp-dev-btn", "Sample", { type: "button", "data-wsdp-act": "sample", title: "Sample ws/do Audit: open the latest ws/do call, or a synthetic sample" }));
     body.appendChild(el("span", "d-wsdp-dev-note", null, { "aria-live": "polite" }));
     root.appendChild(tag);
@@ -1545,6 +1548,7 @@ var WsDoPreviewDev = (function () {
       if (p) { apply(p); replay(); return; }
       var act = t.getAttribute("data-wsdp-act");
       if (act === "fx") replay();
+      else if (act === "fx3") replay(3);
       else if (act === "sample") openSample();
     });
     (gal || document.body).appendChild(root);

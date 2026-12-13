@@ -241,7 +241,8 @@ test('spawn scan decorates the owning ws/do group once and counts subagents', ()
   assert.equal(group.getAttribute('data-wsdp-spawn'), '3');
   const chips = head.querySelector('.d-wsdp-chips');
   assert.ok(chips, 'head chips inserted');
-  assert.equal(chips.querySelector('.d-wsdp-sub').textContent, '+3 sub');
+  assert.equal(chips.querySelector('.d-wsdp-robots').getAttribute('data-wsdp-count'), '3');
+  assert.equal(chips.querySelectorAll('.d-wsdp-robot').length, 3);
   assert.equal(group.querySelectorAll('.d-wsdp-card').length, 2);
   assert.equal(a.row.getAttribute('data-wsdp-spawn-row'), '1');
   assert.equal(b.row.getAttribute('data-wsdp-spawn-row'), 'batch');
@@ -275,11 +276,15 @@ test('spawn scan decorates flat mcp_ws_do rows from code or summary', () => {
   assert.equal(liCoded.getAttribute('data-wsdp-spawn'), '2');
   assert.equal(liCoded.getAttribute('data-wsdp-flat'), '1');
   const chips = coded.row.querySelector('.d-wsdp-chips');
-  assert.equal(chips.querySelector('.d-wsdp-sub').textContent, '+2 sub');
+  assert.equal(chips.querySelectorAll('.d-wsdp-robot').length, 2);
+  assert.match(chips.querySelector('.d-wsdp-robots').getAttribute('title'), /^2 subagent spawns: delegate-implementer/);
   assert.equal(chips.querySelector('.d-wsdp-chip').textContent, 'delegate-implementer');
   assert.equal(liCoded.querySelectorAll('.d-wsdp-card').length, 1);
   assert.equal(liSummed.getAttribute('data-wsdp-spawn'), '1');
-  assert.equal(summed.row.querySelector('.d-wsdp-sub').textContent, 'spawn');
+  const inferredBots = summed.row.querySelector('.d-wsdp-robots');
+  assert.equal(inferredBots.querySelectorAll('.d-wsdp-robot').length, 1, 'summary-only row gets one robot');
+  assert.match(inferredBots.getAttribute('aria-label'), /count from the call summary/);
+  assert.ok(!/spawn/.test(inferredBots.textContent), 'no text word in the badge');
   assert.equal(liSummed.querySelectorAll('.d-wsdp-card').length, 0, 'no card for an inferred spawn');
   assert.equal(liPlain.getAttribute('data-wsdp-spawn'), null);
   assert.equal(liNotDo.getAttribute('data-wsdp-spawn'), null);
@@ -288,6 +293,140 @@ test('spawn scan decorates flat mcp_ws_do rows from code or summary', () => {
   M.scanSpawns([convo], true, eng);
   assert.equal(coded.row.querySelectorAll('.d-wsdp-chips').length, 1);
   assert.equal(fx.length, 2, 're-scan fires no new effect');
+});
+
+test('robot badges: one #i-agents pill per agent, capped at 5 with +N, data-spawn-count wins', () => {
+  const { M, root, byId } = loadMotion();
+  assert.equal(M.MAX_INDIVIDUAL_BADGES, 5);
+  const list = new El('ol', 'au-calls');
+  const mk = (call, summary, attrs) => {
+    const r = callRow('mcp_ws_do', summary, 'tool', call);
+    const li = new El('li', '', attrs).add(r.det);
+    list.add(li);
+    return { li, row: r.row };
+  };
+  const one = mk('r1', 'Spawn a reviewer', null);
+  const three = mk('r3', 'Spawn reviewers', { 'data-spawn-count': '3' });
+  const seven = mk('r7', 'Fan out the sweep', { 'data-spawn-count': '7' });
+  const zero = mk('r0', 'Spawn nothing after all', { 'data-spawn-count': '0' });
+  const convo = byId(new El('div'), 'convo').add(list);
+  root.add(convo);
+  const fx = [];
+  const eng = { spawnFX: (li, preset, info) => { fx.push(info.count); return true; } };
+  assert.equal(M.scanSpawns([convo], true, eng), 3);
+
+  const bots = (x) => x.row.querySelector('.d-wsdp-robots');
+  assert.equal(bots(one).querySelectorAll('.d-wsdp-robot').length, 1);
+  assert.equal(bots(three).querySelectorAll('.d-wsdp-robot').length, 3);
+  assert.equal(three.li.getAttribute('data-wsdp-spawn'), '3');
+  assert.match(bots(three).getAttribute('title'), /^3 subagent spawns/, 'hydrated count is exact, not inferred');
+  const sevenPills = bots(seven).querySelectorAll('.d-wsdp-robot');
+  assert.equal(sevenPills.length, 6, '5 robots + 1 overflow pill');
+  const more = sevenPills.filter((p) => p.classList.contains('d-wsdp-robot-more'));
+  assert.equal(more.length, 1);
+  assert.equal(more[0].textContent, '+2');
+  assert.equal(bots(seven).getAttribute('aria-label'), '7 subagent spawns');
+  sevenPills.filter((p) => !p.classList.contains('d-wsdp-robot-more')).forEach((p) => {
+    assert.match(p.innerHTML, /<svg class="i" aria-hidden="true"><use href="#i-agents"><\/use><\/svg>/);
+  });
+  assert.equal(zero.li.getAttribute('data-wsdp-spawn'), null, 'data-spawn-count=0 suppresses an inferred spawn');
+  assert.deepEqual(fx, [3, 7], 'exact counts drive the effect (latest two per sync)');
+
+  // Hydration arriving later upgrades a decorated row in place.
+  one.li.setAttribute('data-spawn-count', '2');
+  M.scanSpawns([convo], false, null);
+  assert.equal(one.row.querySelectorAll('.d-wsdp-robots').length, 1);
+  assert.equal(bots(one).querySelectorAll('.d-wsdp-robot').length, 2);
+});
+
+test('butterfly swoop: 1.5s, monotone non-linear timing, loop crest above both ends', () => {
+  const { M } = loadMotion();
+  assert.equal(M.BUTTERFLY_DUR, 1.5);
+  assert.equal(M.butterflyTime(0), 0);
+  assert.equal(M.butterflyTime(1), 1);
+  let prev = 0;
+  for (let i = 1; i <= 200; i++) {
+    const s = M.butterflyTime(i / 200);
+    assert.ok(s >= prev - 1e-12, 'monotone at ' + i);
+    prev = s;
+  }
+  const rate = (a, b) => (M.butterflyTime(b) - M.butterflyTime(a)) / (b - a);
+  const lift = rate(0, .3), hover = rate(.3, .62), dive = rate(.62, 1);
+  assert.ok(lift > hover && dive > hover, 'quick lift-off, slow crest, faster dive');
+  assert.ok(rate(.9, 1) > rate(.62, .72), 'the dive accelerates');
+
+  const g = { x: 140, y: 520, tx: 450, ty: 700, bw: 537, bh: 721 };
+  const path = M.butterflyPath(g);
+  const ys = Array.from(path.ys), xs = Array.from(path.xs);
+  assert.ok(Math.min(...ys) < Math.min(g.y, g.ty) - 60, 'crest rises well above both ends');
+  xs.concat(ys).forEach((v) => assert.ok(Number.isFinite(v)));
+  assert.ok(Math.min(...xs) >= 10 && Math.max(...xs) <= g.bw - 10, 'x stays inside the canvas');
+  assert.ok(Math.min(...ys) >= 10 && Math.max(...ys) <= g.bh - 10, 'y stays inside the canvas');
+  const crest = ys.indexOf(Math.min(...ys));
+  assert.ok(xs.slice(crest).some((x, i, a) => i > 0 && x < a[i - 1] - .5), 'the path curls back left over the crest');
+  const end = M.butterflyPoint(path, 1), start = M.butterflyPoint(path, 0);
+  assert.ok(Math.abs(end.x - g.tx) < .5 && Math.abs(end.y - g.ty) < .5, 'lands on the badge');
+  assert.ok(Math.abs(start.x - g.x) < .5 && Math.abs(start.y - g.y) < .5, 'launches from the row');
+  const mid = M.butterflyPoint(path, .5);
+  assert.ok(Math.abs(Math.hypot(mid.ax, mid.ay) - 1) < 1e-9, 'unit tangent');
+  // A cramped canvas still clamps every point inside.
+  const tight = M.butterflyPath({ x: 5, y: 30, tx: 300, ty: 2, bw: 320, bh: 90 }, { dx: 40, dy: -30, dr: 3 });
+  Array.from(tight.ys).forEach((y) => assert.ok(y >= 10 && y <= 80));
+  Array.from(tight.xs).forEach((x) => assert.ok(x >= 10 && x <= 310));
+});
+
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test('butterfly flights are organic: randomized per flight, deterministic per seed', () => {
+  const { M } = loadMotion();
+  const g = { x: 140, y: 520, tx: 450, ty: 700, bw: 537, bh: 721 };
+  assert.deepEqual(JSON.parse(JSON.stringify(M.butterflyFlight(seeded(7), 0))), JSON.parse(JSON.stringify(M.butterflyFlight(seeded(7), 0))), 'same seed, same flight');
+  const rng = seeded(42);
+  const flights = [], crests = new Set(), ends = [];
+  for (let i = 0; i < 40; i++) {
+    const f = M.butterflyFlight(rng, i % 4);
+    flights.push(f);
+    assert.ok(f.dur >= 1.35 && f.dur <= 1.65, 'duration ' + f.dur);
+    assert.ok(f.wing.hz >= 8.5 && f.wing.hz <= 11.5);
+    let prev = 0;
+    for (let k = 0; k <= 100; k++) {
+      const s = M.butterflyTime(k / 100, f.knots);
+      assert.ok(s >= prev - 1e-12 && Number.isFinite(s), 'monotone pacing');
+      prev = s;
+    }
+    assert.equal(M.butterflyTime(0, f.knots), 0);
+    assert.equal(M.butterflyTime(1, f.knots), 1);
+    const path = M.butterflyPath(g, f.v);
+    const ys = Array.from(path.ys), xs = Array.from(path.xs);
+    assert.ok(Math.min(...ys) < Math.min(g.y, g.ty) - 40, 'every flight still rises above both ends');
+    assert.ok(Math.min(...xs) >= 10 && Math.max(...xs) <= g.bw - 10 && Math.min(...ys) >= 10 && Math.max(...ys) <= g.bh - 10);
+    crests.add(Math.round(Math.min(...ys)));
+    // Flutter leaves launch and landing exact, drifts mid-flight, stays inside.
+    const a = M.flutterPoint(path, 0, f.flutter), b = M.flutterPoint(path, 1, f.flutter);
+    assert.ok(Math.hypot(a.x - g.x, a.y - g.y) < .5 && Math.hypot(b.x - g.tx, b.y - g.ty) < .5, 'clean launch and landing');
+    let drift = 0;
+    for (let k = 1; k < 20; k++) {
+      const s = k / 20, p = M.flutterPoint(path, s, f.flutter), q = M.butterflyPoint(path, s);
+      drift = Math.max(drift, Math.hypot(p.x - q.x, p.y - q.y));
+      assert.ok(p.x >= 0 && p.x <= g.bw && p.y >= 0 && p.y <= g.bh);
+    }
+    assert.ok(drift > .5 && drift <= 7.5, 'gentle air drift ' + drift);
+    ends.push(f.dur);
+    const gap = M.butterflyGap(rng);
+    assert.ok(gap >= .09 && gap <= .22, 'stagger gap ' + gap);
+  }
+  assert.ok(crests.size > 20, 'crest heights vary across flights');
+  assert.ok(new Set(ends.map((d) => d.toFixed(3))).size > 30, 'durations vary');
+  assert.ok(flights.some((f) => f.v.curl < .6) && flights.some((f) => f.v.curl > .8), 'both high-crest swoops and full loops occur');
 });
 
 test('spawn FX never paints a rectangular sweep or an arbitrary fallback point', () => {
