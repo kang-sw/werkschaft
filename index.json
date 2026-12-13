@@ -383,6 +383,9 @@
     "261213-feat-chat-panel-per-call-ring-and-chronological-stream": {
       "registered_at": "2026-12-12T22:46:46Z"
     },
+    "261213-feat-frontend-dom-residency-ledger-and-rolling-eviction": {
+      "registered_at": "2026-12-13T02:34:35Z"
+    },
     "261213-feat-frontend-single-scheduler-and-static-contract-gate": {
       "registered_at": "2026-12-13T02:34:26Z"
     },
