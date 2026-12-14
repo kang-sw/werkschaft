@@ -308,6 +308,48 @@ func TestValidateIllegalTokenHint(t *testing.T) {
 	}
 }
 
+func TestValidateSyntaxErrorCapAndTemplateBacktickHint(t *testing.T) {
+	// Unescaped markdown fences inside a template literal trigger many cascaded Goja parser errors.
+	cascaded := "const md = `\n# Heading\n```go\npackage main\nfunc a() { 1 2 3 }\nfunc b() { 4 5 6 }\nfunc c() { 7 8 9 }\nfunc d() { 10 11 12 }\nfunc e() { 13 14 15 }\n```\n`;"
+	_, ds, err := Validate(cascaded, nil, Limits{})
+	if err == nil {
+		t.Fatal("expected syntax error for unescaped backticks in template literal")
+	}
+	if len(ds) != maxSyntaxDiagnostics+1 {
+		t.Fatalf("len(ds)=%d, want %d: %+v", len(ds), maxSyntaxDiagnostics+1, ds)
+	}
+	last := ds[len(ds)-1]
+	if last.Line < 1 || !strings.Contains(last.Message, "more syntax error(s) omitted") {
+		t.Fatalf("missing omission summary diagnostic: %+v", last)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "blobs") || strings.Count(msg, `ws.blob("KEY")`) != 1 {
+		t.Fatalf("expected ws.blob hint once in diagnostics, got:\n%s", msg)
+	}
+
+	// Few syntax errors in a source containing a backtick still get the hint once without an omission line.
+	_, ds, err = Validate("const s = `a `b` c`;", nil, Limits{})
+	if err == nil || len(ds) == 0 || len(ds) > maxSyntaxDiagnostics {
+		t.Fatalf("unexpected diagnostics: err=%v ds=%+v", err, ds)
+	}
+	if strings.Count(err.Error(), `ws.blob("KEY")`) != 1 || strings.Contains(err.Error(), "omitted") {
+		t.Fatalf("expected single ws.blob hint and no omission line, got:\n%s", err.Error())
+	}
+
+	// Many non-backtick syntax errors are capped without adding a ws.blob hint.
+	manyErrors := "const x = {a 1, b 2, c 3, d 4, e 5, f 6, g 7};"
+	_, ds, err = Validate(manyErrors, nil, Limits{})
+	if err == nil || len(ds) != maxSyntaxDiagnostics+1 {
+		t.Fatalf("len(ds)=%d, want %d: %+v", len(ds), maxSyntaxDiagnostics+1, ds)
+	}
+	if !strings.Contains(ds[len(ds)-1].Message, "more syntax error(s) omitted") {
+		t.Fatalf("unexpected omission summary: %+v", ds[len(ds)-1])
+	}
+	if strings.Contains(err.Error(), "blobs") || strings.Contains(err.Error(), `ws.blob("KEY")`) {
+		t.Fatalf("non-backtick syntax errors should not receive blob hint:\n%s", err.Error())
+	}
+}
+
 func TestValidateRawTextAlternatives(t *testing.T) {
 	for _, code := range []string{
 		`ws.blob("KEY");`,
