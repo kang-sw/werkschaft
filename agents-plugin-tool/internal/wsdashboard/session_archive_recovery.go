@@ -80,11 +80,17 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 	return true, a.adopt(id)
 }
 func (a *sessionArchive) commitPromotion(ctx context.Context, id string) error {
-	err := a.layout.commitPromotion(ctx, id, func(p *wsmeta.RailLayoutPatch) error { return a.meta.PromoteCommit(ctx, id, a.now().UnixMilli(), p) })
+	var seq int64
+	err := a.layout.commitPromotion(ctx, id, func(p *wsmeta.RailLayoutPatch) error {
+		var err error
+		seq, err = a.meta.PromoteCommit(ctx, id, a.now().UnixMilli(), p)
+		return err
+	})
 	a.coldReads.forget(id)
 	a.invalidate(id)
 	if err == nil {
 		a.admissions.Store(id, a.now())
+		a.raiseSeqHigh(seq)
 	}
 	return err
 }
@@ -197,6 +203,7 @@ func (a *sessionArchive) start(ctx context.Context) error {
 	if err := a.reconcile(ctx, a.snapshotListed()); err != nil {
 		return err
 	}
+	a.initArchiveState(ctx)
 	a.workerDone = make(chan struct{})
 	a.expiryReady = make(chan struct{})
 	expiryDone := make(chan struct{})

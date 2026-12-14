@@ -145,6 +145,11 @@ type sessionArchive struct {
 	// RAM hot-row expiry basis cache for rail countdown parity (O(1) render lookup).
 	hotExpiryMu sync.RWMutex
 	hotExpiry   map[string]int64
+	// In-memory archive high-water sequence and migration classification flag for
+	// /rail/history and #r-rhseq without per-request DB metadata lookups.
+	seqHigh    atomic.Int64
+	seqInit    atomic.Bool
+	classified atomic.Bool
 }
 
 func ArchivedSessionDir(dir, bucket, id string) string {
@@ -162,6 +167,77 @@ func newSessionArchive(d *Daemon) *sessionArchive {
 	return a
 }
 func (a *sessionArchive) Enabled() bool { return a != nil && a.meta != nil }
+
+func (a *sessionArchive) initArchiveState(ctx context.Context) {
+	if a == nil || a.meta == nil {
+		return
+	}
+	if maxSeq, err := a.meta.MaxArchiveSeq(ctx); err == nil {
+		a.raiseSeqHighSilent(maxSeq)
+		a.seqInit.Store(true)
+	}
+	if m, err := a.meta.ArchiveMigrationState(ctx); err == nil && (m.Classified || m.Complete) {
+		a.classified.Store(true)
+	}
+}
+
+func (a *sessionArchive) raiseSeqHighSilent(seq int64) bool {
+	if a == nil || seq <= 0 {
+		return false
+	}
+	for {
+		cur := a.seqHigh.Load()
+		if seq <= cur {
+			return false
+		}
+		if a.seqHigh.CompareAndSwap(cur, seq) {
+			return true
+		}
+	}
+}
+
+func (a *sessionArchive) raiseSeqHigh(seq int64) {
+	if a.raiseSeqHighSilent(seq) {
+		a.wakeRail()
+	}
+}
+
+func (a *sessionArchive) wakeRail() {
+	if a != nil && a.daemon != nil && a.daemon.broker != nil {
+		a.daemon.broker.wake(railListRepoKey)
+	}
+}
+
+func (a *sessionArchive) seqHighValue() int64 {
+	if a == nil {
+		return 0
+	}
+	if !a.seqInit.Load() && a.meta != nil {
+		if maxSeq, err := a.meta.MaxArchiveSeq(context.Background()); err == nil {
+			a.raiseSeqHighSilent(maxSeq)
+			a.seqInit.Store(true)
+		}
+	}
+	return a.seqHigh.Load()
+}
+
+func (a *sessionArchive) isClassified(ctx context.Context) (bool, error) {
+	if a == nil || a.meta == nil {
+		return false, nil
+	}
+	if a.classified.Load() {
+		return true, nil
+	}
+	m, err := a.meta.ArchiveMigrationState(ctx)
+	if err != nil {
+		return false, err
+	}
+	if m.Classified || m.Complete {
+		a.classified.Store(true)
+		return true, nil
+	}
+	return false, nil
+}
 func (a *sessionArchive) evicting(id string) bool {
 	if a == nil {
 		return false
@@ -301,8 +377,16 @@ func (a *sessionArchive) put(ctx context.Context, r wsmeta.CatalogRow) error {
 	if r.Location == wsmeta.ArchiveConflict && a.daemon != nil && a.daemon.log != nil {
 		fmt.Fprintf(a.daemon.log, "dashboard: session archive conflict %s; keeping both copies\n", r.ReplyID)
 	}
-	if err := a.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{r}, nil); err != nil {
-		return err
+	if r.Location == wsmeta.ArchiveHot || r.Location == wsmeta.ArchiveConflict || r.Location == wsmeta.ArchiveArchived {
+		seq, err := a.meta.CatalogPutBatchSeq(ctx, []wsmeta.CatalogRow{r}, nil)
+		if err != nil {
+			return err
+		}
+		a.raiseSeqHigh(seq)
+	} else {
+		if err := a.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{r}, nil); err != nil {
+			return err
+		}
 	}
 	if r.Location == wsmeta.ArchiveMissing {
 		if err := a.meta.RequestArchiveRepair(ctx); err != nil {
@@ -524,9 +608,11 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 		}
 		moved = append(moved, in)
 	}
-	if _, err := a.meta.ArchiveCommit(ctx, g.ID, rows); err != nil {
+	seq, err := a.meta.ArchiveCommit(ctx, g.ID, rows)
+	if err != nil {
 		return rollback(err)
 	}
+	a.raiseSeqHigh(seq)
 	for _, r := range rows {
 		a.invalidate(r.ReplyID)
 		a.dropHotExpiry(r.ReplyID)

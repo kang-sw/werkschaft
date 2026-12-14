@@ -112,10 +112,13 @@ func (a *sessionArchive) repairStep(ctx context.Context) error {
 		for _, r := range rows {
 			a.invalidate(r.ReplyID)
 		}
-		err = a.meta.PutArchiveRepair(ctx, state, rows)
+		seq, err := a.meta.PutArchiveRepairSeq(ctx, state, rows)
 		a.mu.Unlock()
 		if err != nil {
 			return err
+		}
+		if seq > 0 {
+			a.raiseSeqHigh(seq)
 		}
 		if len(batch) == 64 {
 			a.notifyArchive("")

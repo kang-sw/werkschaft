@@ -107,6 +107,7 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 	m, err := a.meta.ArchiveMigrationState(ctx)
 	if err != nil || m.Complete {
 		if err == nil && m.Complete {
+			a.classified.Store(true)
 			a.consumeListed()
 		}
 		return m.Complete, err
@@ -155,9 +156,14 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 		if err = a.meta.CatalogPutBatch(ctx, changed, &m); err != nil {
 			return false, err
 		}
+		if m.Classified {
+			a.classified.Store(true)
+			a.wakeRail()
+		}
 		a.setHotExpiry(changed)
 		return false, a.yieldBatch(ctx)
 	}
+	a.classified.Store(true)
 	a.consumeListed() // Classification and startup reconciliation no longer need the name list.
 	moved, err := a.evictPass(ctx)
 	if err != nil {
@@ -178,8 +184,15 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 		m.Phase = "done"
 		m.Cursor = ""
 	}
-	if err = a.meta.CatalogPutBatch(ctx, rows, &m); err != nil {
+	seq, err := a.meta.CatalogPutBatchSeq(ctx, rows, &m)
+	if err != nil {
 		return false, err
+	}
+	if seq > 0 {
+		a.raiseSeqHigh(seq)
+	}
+	if m.Complete {
+		a.classified.Store(true)
 	}
 	return m.Complete, a.yieldBatch(ctx)
 }
