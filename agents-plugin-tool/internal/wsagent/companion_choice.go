@@ -280,7 +280,7 @@ func (c *conv) prepareCompanionChoiceTarget(ctx context.Context, preset string, 
 		rec := c.record()
 		target := rec
 		target.Model, target.Effort, target.Provider = choice.Model, choice.Effort, choice.Provider
-		target.Tier, target.TierBundle = "", ""
+		target.Tier, target.TierBundle, target.TierBundleTier = "", "", ""
 		err := c.writeRecord(target)
 		wrote := err == nil
 		if err == nil {
@@ -299,7 +299,7 @@ func (c *conv) prepareCompanionChoiceTarget(ctx context.Context, preset string, 
 		// to show the previous accepted selection while save is blocked.
 		c.mu.Lock()
 		c.rec.Model, c.rec.Effort, c.rec.Provider = target.Model, target.Effort, target.Provider
-		c.rec.Tier, c.rec.TierBundle = target.Tier, target.TierBundle
+		c.rec.Tier, c.rec.TierBundle, c.rec.TierBundleTier = target.Tier, target.TierBundle, target.TierBundleTier
 		c.syncStateLocked()
 		c.mu.Unlock()
 		c.recordDirty = false
