@@ -287,6 +287,11 @@ type conv struct {
 	compactWorkerBand      int
 	compactWorkerSteerID   string
 	compactWorkerSteerBand int
+	// compactMilestoneDeferred marks a pre-hard milestone a tool boundary
+	// skipped because holdsNotices held it; the MCP call's end re-evaluates
+	// it (steerDeferredMilestone). Cleared at turn start/end, on compaction
+	// or process reload, and once usage crosses hard.
+	compactMilestoneDeferred bool
 	// Stage 2 hard-cap overflow: post-steer model-step boundaries seen since
 	// the first hard steer, whether a fresh post-steer usage update arrived
 	// before the next tool boundary, daemon-initiated interrupt vs cap abort

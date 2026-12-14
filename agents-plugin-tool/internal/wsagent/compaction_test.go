@@ -916,6 +916,63 @@ func TestCompactionWorkerAdvisoryIsInternal(t *testing.T) {
 	}
 }
 
+// TestCompactionSteerCapableWorkerTurnEndAdvisory: a worker whose backend
+// delivers mid-turn compaction steers but that crossed the advisory without
+// receiving one (compactWorkerBand == 0) still gets the standalone internal
+// advisory turn once idle, and its settled result stays the parent-visible
+// report. One that already received a mid-turn milestone gets no repeat.
+func TestCompactionSteerCapableWorkerTurnEndAdvisory(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		band int
+	}{{"no mid-turn steer", 0}, {"mid-turn steer already sent", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, got := newHeldWorkerHarness(t)
+			reg := h.runner.opts.Backends[BackendClaude]
+			reg.NativeCompaction = fixtureCompaction()
+			h.runner.opts.Backends[BackendClaude] = reg
+			child, holder := spawnRecoveryWorker(t, h)
+			c := h.runner.conv(child.ID)
+			h.holders.out(holder, recoveryWorkerReply("settled work")...)
+			eventually(t, "original report settled", func() bool { return len(got.list()) == 1 })
+			c.doT(t, func(failf func(string, ...any)) {
+				if !c.allowsCompactionSteer() {
+					failf("fixture worker must be steer-capable")
+					return
+				}
+				c.compactWorkerBand = tc.band
+				c.handle(compactionUsage(72000))
+				if tc.band > 0 && (c.turn || c.compactNudge.text != "") {
+					failf("worker with a mid-turn steer got a settle-time advisory: turn=%v nudge=%q", c.turn, c.compactNudge.text)
+				}
+			})
+			if tc.band > 0 {
+				if inputs := h.userInputs(holder); len(inputs) != 1 {
+					t.Fatalf("advisory sent after a mid-turn steer: %q", inputs)
+				}
+				return
+			}
+			eventually(t, "idle advisory turn", func() bool { return len(h.userInputs(holder)) == 2 })
+			if turn := h.userInputs(holder)[1]; !strings.Contains(turn, "advisory point") || !strings.Contains(turn, "ws/compact") {
+				t.Fatalf("advisory turn = %q", turn)
+			}
+			c.doT(t, func(failf func(string, ...any)) {
+				if !c.turn || !c.compactInternalTurn || c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Message != "settled work" {
+					failf("advisory turn not internal or disturbed the settled result: internal=%v open=%v result=%+v", c.compactInternalTurn, c.rec.TurnOpen, c.rec.LastTurn)
+				}
+			})
+			h.holders.out(holder, recoveryWorkerReply("advisory reply")...)
+			h.idle(child.ID)
+			res, err := h.runner.Wait(context.Background(), child.ID, time.Second)
+			if err != nil || res.Status != TurnDone || res.Message != "settled work" || len(got.list()) != 1 {
+				t.Fatalf("internal advisory changed result or parent reports: result=%+v err=%v reports=%+v", res, err, got.list())
+			}
+		})
+	}
+}
+
 func TestCompactionWorkerAdvisoryPreservesHeldResult(t *testing.T) {
 	t.Parallel()
 	h, got := agentHarness(t, func(o *Options) {

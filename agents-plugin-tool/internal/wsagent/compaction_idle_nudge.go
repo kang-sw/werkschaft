@@ -117,6 +117,7 @@ func (c *conv) markIdleCompactionContinuationTurn() {
 
 func (c *conv) onIdleCompactionTurnBegin() {
 	c.stopIdleCompactionNudgeTimer()
+	c.compactMilestoneDeferred = false
 	if !c.compactInternalTurn && !c.idleNudge.nudgeTurn && !c.idleNudge.continuationTurn && !c.compactCommand && !c.compacting {
 		c.idleNudge.softAdvised, c.idleNudge.eligibleForIdle, c.idleNudge.lastTurnInternal, c.idleNudge.lastTurnNonReportable = false, false, false, false
 	} else if !c.compactInternalTurn && !c.idleNudge.nudgeTurn {

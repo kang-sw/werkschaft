@@ -645,19 +645,28 @@ func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) 
 		p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"stopReason":"end_turn"}}`, prompt1.ID)), 0, false)
 	})
 
-	eventually(t, "turn 1 settled cleanly", func() bool {
-		settled := false
-		c.do(func() { settled = !c.turn })
-		return settled
-	})
-
-	if got := rc.snapshot(); len(got) != 1 {
-		t.Fatalf("stale ToolBoundary wrote spurious ACP session/prompt after mapper settlement: %+v", got)
+	// Turn 1 settles above the advisory with no mid-turn milestone delivered
+	// (compactWorkerBand == 0), so the idle worker gets the standalone
+	// internal advisory turn: the only prompt after settlement, and not a
+	// milestone steer from the stale ToolBoundary.
+	eventually(t, "turn 1 settled into the internal advisory turn", func() bool { return len(rc.snapshot()) == 2 })
+	advisory := rc.snapshot()[1]
+	if !strings.Contains(advisory.Text, "advisory point") || strings.Contains(advisory.Text, "checkpoint") {
+		t.Fatalf("stale ToolBoundary wrote spurious ACP session/prompt after mapper settlement: %+v", rc.snapshot())
 	}
 	var bandAfterSettled int
 	c.do(func() { bandAfterSettled = c.compactWorkerBand })
 	if bandAfterSettled != 0 {
 		t.Fatalf("skipped compaction steer latched compactWorkerBand=%d, want 0", bandAfterSettled)
+	}
+	p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"stopReason":"end_turn"}}`, advisory.ID)), 0, false)
+	eventually(t, "internal advisory turn settled", func() bool {
+		settled := false
+		c.do(func() { settled = !c.turn })
+		return settled
+	})
+	if got := rc.snapshot(); len(got) != 2 {
+		t.Fatalf("prompts after the advisory turn: %+v", got)
 	}
 	p.m.mu.Lock()
 	outstandingCount := len(p.m.outstanding)
@@ -672,8 +681,8 @@ func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) 
 	if _, err := h.runner.Send(id, "second task"); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "second ACP prompt written", func() bool { return len(rc.snapshot()) == 2 })
-	prompt2 := rc.snapshot()[1]
+	eventually(t, "second ACP prompt written", func() bool { return len(rc.snapshot()) == 3 })
+	prompt2 := rc.snapshot()[2]
 
 	c.do(func() {
 		p.feed([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"usage_update","used":210000,"size":1000000}}}`), 0, false)
@@ -682,9 +691,9 @@ func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) 
 	})
 
 	eventually(t, "in-flight ACP ToolBoundary wrote compaction steer", func() bool {
-		return len(rc.snapshot()) == 3
+		return len(rc.snapshot()) == 4
 	})
-	steerPrompt := rc.snapshot()[2]
+	steerPrompt := rc.snapshot()[3]
 	if !strings.Contains(steerPrompt.Text, "ws/compact") || strings.Contains(steerPrompt.Text, "agenda_updates") || strings.Contains(steerPrompt.Text, "lead_summary") {
 		t.Fatalf("unexpected ACP compaction steer text: %q", steerPrompt.Text)
 	}
@@ -717,6 +726,231 @@ func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) 
 	p.m.mu.Unlock()
 	if outstandingCount != 0 {
 		t.Fatalf("m.outstanding not empty after turn 2 settlement: %d", outstandingCount)
+	}
+}
+
+// TestAgyDeferredMilestoneFiresWhenMCPCallEnds: on agy, whose steer replaces
+// the running prompt, a pre-hard milestone due at a tool boundary waits while
+// a ws MCP call is in flight (holdsNotices) and goes as soon as that call's
+// end drops mcpCalls to zero, without waiting for another tool boundary. A
+// milestone still deferred when the turn ends is dropped with the turn.
+func TestAgyDeferredMilestoneFiresWhenMCPCallEnds(t *testing.T) {
+	h := newLeadHarness(t)
+	var (
+		mu       sync.Mutex
+		acpProc  *acpProcess
+		recChild *acpRecordingChild
+	)
+	agyReg := BuiltinBackendRegistrations()[BackendAgy]
+	agyReg.crossHarnessRefusal = ""
+	agyReg.Backend = acpTestBackend(func(_ context.Context, _ StartSpec) (Process, error) {
+		m := newAgyMapper("acp-sess-1")
+		sp := newStreamProcess(m, agyProtocol{})
+		rc := &acpRecordingChild{proc: sp}
+		sp.child = rc
+		p := &acpProcess{streamProcess: sp, m: m, epoch: "e1", worker: true}
+		mu.Lock()
+		acpProc, recChild = p, rc
+		mu.Unlock()
+		return p, nil
+	})
+	h.opts.Backends[BackendAgy] = agyReg
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemCompactionWorkerMode, wsconfig.CompactionModeWS, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	NotifyCompactionConfigChanged()
+	h.start()
+	h.globalProfile("agy-worker", `{"backend":"agy"}`)
+	worker, err := h.runner.Spawn(SpawnSpec{Profile: "agy-worker", Root: h.root, Prompt: "first task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := worker.ID
+	eventually(t, "initial ACP prompt written", func() bool {
+		mu.Lock()
+		rc := recChild
+		mu.Unlock()
+		return rc != nil && len(rc.snapshot()) == 1
+	})
+	mu.Lock()
+	p, rc := acpProc, recChild
+	mu.Unlock()
+	prompt1 := rc.snapshot()[0]
+	c := h.runner.conv(id)
+	// A given token binds without an endpoint; MCPCallBegin resolves it.
+	const token = "deferred-milestone-token"
+	if s := h.runner.attachMCP(id, token, nil, h.root, 0, BackendAgy); s == nil {
+		t.Fatal("attachMCP bound no session")
+	}
+	deferred := func() (on bool, band int) {
+		c.do(func() { on, band = c.compactMilestoneDeferred, c.compactWorkerBand })
+		return on, band
+	}
+	boundary := func(used int, tool string) {
+		c.do(func() {
+			p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"usage_update","used":%d,"size":1000000}}}`, used)), 0, false)
+			p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"tool_call","toolCallId":%q,"name":"read_file","status":"in_progress","args":{"Path":"a.go"}}}}`, tool)), 0, false)
+			p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":%q,"name":"read_file","status":"completed"}}}`, tool)), 0, false)
+		})
+	}
+
+	// A tool boundary past soft while a ws MCP call is in flight: held.
+	end := h.runner.MCPCallBegin(token)
+	boundary(210_000, "tc-1")
+	eventually(t, "the boundary's milestone deferred behind the MCP call", func() bool {
+		on, _ := deferred()
+		return on
+	})
+	if got := rc.snapshot(); len(got) != 1 {
+		t.Fatalf("milestone steered during the MCP call: %+v", got)
+	}
+	// The call's end (mcpCalls -> 0) signals the inbox: the milestone goes
+	// now, with no further tool boundary.
+	end()
+	eventually(t, "deferred milestone steered at the MCP call's end", func() bool { return len(rc.snapshot()) == 2 })
+	steer := rc.snapshot()[1]
+	if !strings.Contains(steer.Text, "checkpoint 1/") || !strings.Contains(steer.Text, "ws/compact") {
+		t.Fatalf("deferred milestone text = %q", steer.Text)
+	}
+	if on, band := deferred(); on || band != 1 {
+		t.Fatalf("after the deferred milestone: deferred=%v band=%d, want false/1", on, band)
+	}
+
+	// A later band deferred behind another call, then the turn ends first:
+	// the turn's end drops it, and the call's end steers nothing.
+	end = h.runner.MCPCallBegin(token)
+	defer end()
+	boundary(310_000, "tc-2")
+	eventually(t, "the later milestone deferred", func() bool {
+		on, _ := deferred()
+		return on
+	})
+	c.do(func() {
+		p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"stopReason":"end_turn"}}`, prompt1.ID)), 0, false)
+		p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"stopReason":"end_turn"}}`, steer.ID)), 0, false)
+	})
+	eventually(t, "turn settled", func() bool {
+		settled := false
+		c.do(func() { settled = !c.turn })
+		return settled
+	})
+	if on, _ := deferred(); on {
+		t.Fatal("turn end left the milestone deferred")
+	}
+	end()
+	// Run the inbox path once more on the loop so the call's end has been
+	// evaluated before the negative assertion.
+	c.do(func() { c.inboxChanged() })
+	for _, pr := range rc.snapshot()[2:] {
+		if strings.Contains(pr.Text, "checkpoint") {
+			t.Fatalf("a milestone steered after its turn ended: %+v", rc.snapshot())
+		}
+	}
+}
+
+// TestDeferredMilestonePastHardSendsNoBoundaryHardSteer: the re-evaluation at
+// an MCP call's end runs only the milestone branch. Past hard it sends
+// nothing and clears the flag, where steerCompaction(true) would send a
+// boundary hard steer outside the zero-tool resend bookkeeping.
+func TestDeferredMilestonePastHardSendsNoBoundaryHardSteer(t *testing.T) {
+	t.Parallel()
+	p := fakeSteerProc{&fakeProc{}}
+	c := &conv{
+		r:    NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
+		rec:  Record{Backend: BackendCodex, Lead: false, WSKey: "k-codex-deferred"},
+		proc: replacingSteerProc{fakeSteerProc: p},
+		turn: true,
+	}
+	c.loadCompaction()
+	if c.r.lifecycle(c.rec.Backend).SingleHardCompactionSteer {
+		t.Fatal("fixture backend must allow boundary hard-steer repeats")
+	}
+	usage1M := func(tokens int64) wslive.Event {
+		return wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens, Window: 1_000_000}}
+	}
+
+	// Deferred at a boundary past soft, then usage crosses hard: the status
+	// path's first hard steer clears the deferral.
+	c.mcpCalls.Store(1)
+	c.observeCompaction(usage1M(210_000))
+	c.steerCompaction(true)
+	if len(p.steers) != 0 || !c.compactMilestoneDeferred {
+		t.Fatalf("boundary during an MCP call: steers=%q deferred=%v", p.steers, c.compactMilestoneDeferred)
+	}
+	c.observeCompaction(usage1M(510_000))
+	c.steerCompaction(false)
+	if len(p.steers) != 1 || !c.compactHardSteered || c.compactMilestoneDeferred {
+		t.Fatalf("first hard steer: steers=%d hardSteered=%v deferred=%v", len(p.steers), c.compactHardSteered, c.compactMilestoneDeferred)
+	}
+	c.mcpCalls.Store(0)
+	c.steerDeferredMilestone()
+	if len(p.steers) != 1 {
+		t.Fatalf("MCP call end past hard steered: %q", p.steers)
+	}
+
+	// A deferral still set when usage is past hard (its crossing not yet
+	// steered at a boundary): the re-run sends nothing and clears it.
+	c.compactMilestoneDeferred = true
+	zeroTool := c.compactZeroToolSteers
+	c.steerDeferredMilestone()
+	if len(p.steers) != 1 || c.compactMilestoneDeferred || c.compactZeroToolSteers != zeroTool {
+		t.Fatalf("re-run past hard: steers=%d deferred=%v zeroTool=%d", len(p.steers), c.compactMilestoneDeferred, c.compactZeroToolSteers)
+	}
+	// Control for the rejected re-run path: a boundary evaluation here repeats
+	// the hard steer.
+	c.steerCompaction(true)
+	if len(p.steers) != 2 {
+		t.Fatalf("control: boundary evaluation past hard sent %d steers, want a repeat", len(p.steers))
+	}
+}
+
+// TestStageCompactionNudgeWorkerBandGate: the settle-time advisory is skipped
+// only for a worker that already received a mid-turn milestone steer in the
+// segment. A steer-capable external worker with none still stages it as a
+// standalone turn; durable workers stage it for the next input; leads are
+// unaffected by the worker band.
+func TestStageCompactionNudgeWorkerBandGate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		backend string
+		lead    bool
+		proc    Process
+		band    int
+		staged  bool
+	}{
+		{"steer-capable worker without a mid-turn steer", BackendAgy, false, fakeSteerProc{&fakeProc{}}, 0, true},
+		{"steer-capable worker after a mid-turn steer", BackendAgy, false, fakeSteerProc{&fakeProc{}}, 1, false},
+		{"durable worker without a mid-turn steer", BackendWerk, false, &fakeProc{}, 0, true},
+		{"durable worker after a mid-turn steer", BackendWerk, false, &fakeProc{}, 1, false},
+		{"lead ignores the worker band", BackendAgy, true, fakeSteerProc{&fakeProc{}}, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := &conv{
+				r:    NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
+				rec:  Record{Backend: tc.backend, Lead: tc.lead, WSKey: "k-band-gate"},
+				proc: tc.proc,
+			}
+			c.loadCompaction()
+			if !tc.lead && tc.backend == BackendAgy && !c.allowsCompactionSteer() {
+				t.Fatal("fixture worker must be steer-capable")
+			}
+			tok := int64(215_000)
+			c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
+			c.compactWorkerBand = tc.band
+			c.stageCompactionNudge(c.compactHard.Point(c.compactWindow))
+			if got := c.compactNudge.text != ""; got != tc.staged {
+				t.Fatalf("staged = %v (%q), want %v", got, c.compactNudge.text, tc.staged)
+			}
+			if tc.staged && tc.backend == BackendWerk && c.compactNudge.standalone {
+				t.Fatalf("durable worker staged a standalone wake: %+v", c.compactNudge)
+			}
+			if tc.staged && tc.backend == BackendAgy && c.compactUnsupported() == "" && !c.compactNudge.standalone {
+				t.Fatalf("external session staged no standalone turn: %+v", c.compactNudge)
+			}
+		})
 	}
 }
 
@@ -763,9 +997,6 @@ func TestStageCompactionNudgePercentageBasis(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &conv{r: NewRunner(Options{}), rec: Record{Lead: tc.lead}}
 			c.loadCompaction()
-			if !tc.lead && c.workerUsesMidTurnCompactionSteers() {
-				t.Fatal("fixture must use settle-time nudges")
-			}
 			c.compactWindow, c.compactTokens = tc.window, tc.tokens
 			c.stageCompactionNudge(tc.hard)
 			text := c.compactNudge.text
@@ -882,13 +1113,13 @@ func TestCompactionSteerImperativeHardWordingAndAgendaRemoval(t *testing.T) {
 	for _, perm := range []PermissionLevel{PermissionWorkdirWrite, PermissionReadOnly} {
 		p := fakeSteerProc{&fakeProc{}}
 		c := &conv{
-			r:                     NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
-			rec:                   Record{Backend: BackendClaude, Lead: false, WSKey: "k-hard-worker"},
-			proc:                  p,
-			turn:                  true,
-			workerPermissionLevel: perm,
-			compactAdvisory:       wsconfig.Threshold{Tokens: 200_000},
-			compactHard:           wsconfig.Threshold{Tokens: 500_000},
+			r:                      NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
+			rec:                    Record{Backend: BackendClaude, Lead: false, WSKey: "k-hard-worker"},
+			proc:                   p,
+			turn:                   true,
+			workerPermissionLevel:  perm,
+			compactAdvisory:        wsconfig.Threshold{Tokens: 200_000},
+			compactHard:            wsconfig.Threshold{Tokens: 500_000},
 			compactAdvisoryEnabled: true,
 		}
 		tok := int64(520_000)

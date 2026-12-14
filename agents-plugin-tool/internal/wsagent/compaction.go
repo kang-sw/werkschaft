@@ -613,6 +613,7 @@ func (c *conv) loadCompaction() {
 	c.compactPrevTokens, c.compactPrevWindow = 0, 0
 	c.compactHardSteerID = ""
 	c.compactWorkerBand, c.compactWorkerSteerID, c.compactWorkerSteerBand = 0, "", 0
+	c.compactMilestoneDeferred = false
 	c.compactHardStepPending = false
 	c.compactHardBoundaries = 0
 	c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
@@ -1800,12 +1801,14 @@ func (c *conv) stageCompactionNudge(hard float64) {
 		c.compactNudge = compactionNudge{}
 		return
 	}
-	if !c.rec.Lead && (c.compactWorkerBand > 0 || (c.workerUsesMidTurnCompactionSteers() && !c.r.durableProcess(c.rec.Backend))) {
-		// Steer-capable external workers receive mid-turn escalating milestone
-		// steers during active turns; avoid waking an idle worker with a
-		// settle-time standalone prompt. Durable workers (Werk) never send a
-		// standalone wake and only prepend the advisory to the next real input
-		// when no mid-turn steer already fired.
+	if !c.rec.Lead && c.compactWorkerBand > 0 {
+		// A worker that already received a mid-turn milestone steer in this
+		// segment needs no settle-time repeat. One that crossed the advisory
+		// without any mid-turn steer (held by an in-flight MCP call, or no
+		// tool boundary after the crossing) still gets the fallback below:
+		// external workers as a standalone internal turn once idle, which
+		// leaves the parent-visible report as the last reportable result;
+		// durable workers (Werk) as a prepend to the next real input.
 		c.compactNudge = compactionNudge{}
 		return
 	}
@@ -2019,6 +2022,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactPrevTokens = 0
 		c.compactAdvised, c.compactM1Issued, c.compactM2Issued, c.compactHardIssued, c.compactUsageFresh = false, false, false, false, false
 		c.compactWorkerBand, c.compactWorkerSteerID, c.compactWorkerSteerBand = 0, "", 0
+		c.compactMilestoneDeferred = false
 		if !c.compactRotated && !reconcile {
 			c.queueRestore(RestoreCompaction)
 			c.appendRestoreInstructions()

@@ -74,11 +74,20 @@ func (c *conv) steerCompaction(boundary bool) {
 		return
 	}
 	if !c.aboveCompactHard() {
-		if boundary && !c.holdsNotices(ctl) {
-			c.steerWorkerMilestone(st)
+		if boundary {
+			if c.holdsNotices(ctl) {
+				// The in-flight ws MCP call's end re-runs only the milestone
+				// branch (steerDeferredMilestone from inboxChanged).
+				c.compactMilestoneDeferred = !c.rec.Lead
+			} else {
+				c.compactMilestoneDeferred = false
+				c.steerWorkerMilestone(st)
+			}
 		}
 		return
 	}
+	// Past hard the hard-steer path owns guidance; a deferred milestone is moot.
+	c.compactMilestoneDeferred = false
 	if c.compactHardSteerID != "" ||
 		(c.compactHardSteered && (c.r.lifecycle(c.rec.Backend).SingleHardCompactionSteer ||
 			!boundary && !c.canResendZeroToolHardSteer())) {
@@ -120,6 +129,37 @@ func (c *conv) steerCompaction(boundary bool) {
 	} else if !c.compactHardSteered {
 		c.compactHardSteerID = id
 	}
+}
+
+// steerDeferredMilestone re-evaluates a pre-hard milestone that a tool
+// boundary skipped only because holdsNotices held it (a replacesTurn harness
+// with a ws MCP call in flight). The call's end signals the inbox, so
+// inboxChanged runs this once mcpCalls returns to zero. It re-runs only the
+// milestone branch, never steerCompaction(true): an MCP call's end is not a
+// tool boundary, and past hard a boundary hard steer would bypass the
+// zero-tool resend bookkeeping. Turn start/end and compaction reset the flag.
+func (c *conv) steerDeferredMilestone() {
+	if !c.compactMilestoneDeferred {
+		return
+	}
+	if !c.turn {
+		c.compactMilestoneDeferred = false
+		return
+	}
+	if !c.canSteerCompaction() {
+		return
+	}
+	c.refreshCompaction()
+	ctl := controlsFor(c.proc)
+	if ctl.steer == nil || c.aboveCompactHard() {
+		c.compactMilestoneDeferred = false
+		return
+	}
+	if c.holdsNotices(ctl) {
+		return
+	}
+	c.compactMilestoneDeferred = false
+	c.steerWorkerMilestone(ctl.steer)
 }
 
 func (c *conv) deliverCompactionSteer(st steerer, text string) (id string, err error, refused bool) {
@@ -285,11 +325,4 @@ func compactTokenCount(tokens float64) string {
 		return fmt.Sprintf("%.0f", tokens)
 	}
 	return strings.TrimSuffix(fmt.Sprintf("%.1f", tokens/1000), ".0") + "k"
-}
-
-// workerUsesMidTurnCompactionSteers reports a hosted worker whose backend
-// delivers pre-hard compaction milestones as mid-turn steers instead of
-// settle-time standalone prompts.
-func (c *conv) workerUsesMidTurnCompactionSteers() bool {
-	return !c.rec.Lead && c.allowsCompactionSteer()
 }
