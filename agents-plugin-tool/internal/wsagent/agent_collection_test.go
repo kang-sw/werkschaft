@@ -152,7 +152,7 @@ func TestCollectionSameReleaseWinsOnce(t *testing.T) {
 
 func TestCollectionConversationReportsDeliveredTogether(t *testing.T) {
 	t.Parallel()
-	h, _ := agentHarness(t, nil)
+	h, got := agentHarness(t, nil)
 	parent, pp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "organize work", Tier: "medium", Authority: "workdir-write"})
 	code, body := h.tokenCall(h.token(0), AgentSpawnBatchTool, AgentBatchRequest{
 		Collect: true,
@@ -183,26 +183,43 @@ func TestCollectionConversationReportsDeliveredTogether(t *testing.T) {
 		t.Fatal("the batch did not start both children")
 	}
 	alpha.reply("alpha output")
-	eventually(t, "alpha queued", func() bool {
-		return strings.Contains(h.runner.CollectionRestoreState(parent), "1 held entries")
+	wstestutil.Wait(t, "alpha held in collection", func() (bool, string) {
+		state := h.runner.CollectionRestoreState(parent)
+		return strings.Contains(state, "1 held entries") && len(got.forRecipient(parent)) == 1, state
 	})
-	h.runner.deliverPending()
-	if got, _ := pp.steered(); len(got) != 0 {
-		t.Fatalf("alpha reached the parent before beta: %v", got)
+	if rep := got.forRecipient(parent)[0]; rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a.ID || rep.env.Content != "alpha output" || rep.hold == nil || !rep.hold.Held() {
+		t.Fatalf("held alpha mail = %+v", rep)
+	}
+	h.runner.conv(parent).do(func() {})
+	if steered, _ := pp.steered(); len(steered) != 0 {
+		t.Fatalf("alpha reached the parent before beta: %v", steered)
 	}
 	beta.reply("beta output")
-	eventually(t, "one combined report", func() bool {
+	wstestutil.Wait(t, "both child mails delivered together", func() (bool, string) {
 		steered, _ := pp.steered()
-		return len(steered) == 1 && strings.Contains(steered[0], "alpha output") && strings.Contains(steered[0], "beta output")
+		if len(steered) != 2 {
+			return false, "waiting for two steered child mails"
+		}
+		return strings.Contains(steered[0], "alpha output") && strings.Contains(steered[1], "beta output"), "unexpected steered mail"
 	})
-	if len(h.record(a.ID).PendingReports)+len(h.record(b.ID).PendingReports) != 0 || h.runner.CollectionRestoreState(parent) != "" {
-		t.Fatal("released reports remained pending")
+	for _, rep := range got.forRecipient(parent) {
+		if rep.hold == nil || rep.hold.Held() {
+			t.Fatalf("released child mail remained held: %+v", rep)
+		}
+	}
+	for _, id := range []string{a.ID, b.ID} {
+		if rec := h.record(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+			t.Fatalf("settled record %s = %+v", id, rec)
+		}
+	}
+	if h.runner.CollectionRestoreState(parent) != "" || len(h.config.Mail.(*heldFakeMail).waiting(h.record(parent).WSKey)) != 0 {
+		t.Fatal("released collection or mail remained pending")
 	}
 }
 
-func TestCollectionConversationExplicitWaitConsumesPendingReport(t *testing.T) {
+func TestCollectionConversationExplicitWaitLeavesMailHeldUntilRelease(t *testing.T) {
 	t.Parallel()
-	h, _ := agentHarness(t, nil)
+	h, got := agentHarness(t, nil)
 	parent, pp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
 	res, err := h.runner.AgentSpawnBatch(h.holderOf(parent), AgentBatchRequest{
 		Collect: true, Agents: []AgentBatchItem{collectionItem("pull me"), collectionItem("close me")},
@@ -221,17 +238,37 @@ func TestCollectionConversationExplicitWaitConsumesPendingReport(t *testing.T) {
 		t.Fatal("missing child process")
 	}
 	pulled.reply("child report")
-	eventually(t, "pending collected report", func() bool { return strings.Contains(h.runner.CollectionRestoreState(parent), "1 held entries") })
-	code, body := h.parentWait(res.Results[0].ID, time.Second)
-	if code != http.StatusOK || !strings.Contains(body, "child report") || len(h.record(res.Results[0].ID).PendingReports) != 0 {
+	wstestutil.Wait(t, "pending collected child mail", func() (bool, string) {
+		state := h.runner.CollectionRestoreState(parent)
+		return strings.Contains(state, "1 held entries") && len(got.forRecipient(parent)) == 1, state
+	})
+	code, body := h.parentWait(res.Results[0].ID, time.Until(wstestutil.WaitDeadline(t)))
+	var waitRes TurnResult
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &waitRes) != nil || waitRes.Status != TurnDone || waitRes.Message != "child report" {
 		t.Fatalf("explicit wait = %d %s", code, body)
+	}
+	// Explicit Wait observes the settled turn without releasing or consuming the held mail.
+	h.runner.conv(parent).do(func() {})
+	if steered, _ := pp.steered(); len(steered) != 0 {
+		t.Fatalf("explicit wait released held collection mail: %v", steered)
+	}
+	if mails := got.forRecipient(parent); len(mails) != 1 || mails[0].hold == nil || !mails[0].hold.Held() {
+		t.Fatalf("held mail after explicit wait = %+v", mails)
 	}
 	if _, err := h.runner.CloseConversation(res.Results[1].ID); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "empty collection removed", func() bool { return h.runner.CollectionRestoreState(parent) == "" })
-	if got, _ := pp.steered(); len(got) != 0 {
-		t.Fatalf("explicitly consumed report was redelivered: %v", got)
+	wstestutil.Wait(t, "empty collection removed and held mail delivered", func() (bool, string) {
+		steered, _ := pp.steered()
+		return h.runner.CollectionRestoreState(parent) == "" && len(steered) == 2, "waiting for collection release delivery"
+	})
+	steered, _ := pp.steered()
+	if !slices.ContainsFunc(steered, func(s string) bool { return strings.Contains(s, "child report") }) ||
+		!slices.ContainsFunc(steered, func(s string) bool { return strings.Contains(s, res.Results[1].ID) }) {
+		t.Fatalf("delivered steers after sibling close = %v", steered)
+	}
+	if mails := got.forRecipient(parent); len(mails) != 2 || mails[0].hold.Held() || mails[1].env.Label != wsmailbox.SystemLabel {
+		t.Fatalf("parent mail after sibling close = %+v", mails)
 	}
 }
 
@@ -254,7 +291,7 @@ func TestCollectionEarlyReportSurvivesSlowEnrollmentAndClose(t *testing.T) {
 	keys := &blockingCollectionKeys{blocked: make(chan struct{}), proceed: make(chan struct{})}
 	var closeOnce sync.Once
 	proceed := func() { closeOnce.Do(func() { close(keys.proceed) }) }
-	h, _ := agentHarness(t, func(opts *Options) {
+	h, gotMail := agentHarness(t, func(opts *Options) {
 		keys.KeyStore = opts.Keys
 		opts.Keys = keys
 	})
@@ -279,15 +316,24 @@ func TestCollectionEarlyReportSurvivesSlowEnrollmentAndClose(t *testing.T) {
 	first := h.backend.waitProc(t, 1)
 	first.nextSent(t)
 	first.reply("published during enrollment")
-	eventually(t, "early held report", func() bool {
-		return strings.Contains(h.runner.CollectionRestoreState(parent), "1 held entries")
+	wstestutil.Wait(t, "early held mail", func() (bool, string) {
+		state := h.runner.CollectionRestoreState(parent)
+		return strings.Contains(state, "1 held entries") && len(gotMail.forRecipient(parent)) == 1, state
 	})
-	// The held report and blocked admission establish the unsealed state.
-	if got, _ := pp.steered(); len(got) != 0 {
-		t.Fatalf("early report escaped the unsealed group: %v", got)
+	// The held mail and blocked admission establish the unsealed state.
+	h.runner.conv(parent).do(func() {})
+	if steered, _ := pp.steered(); len(steered) != 0 {
+		t.Fatalf("early mail escaped the unsealed group: %v", steered)
 	}
 	proceed()
-	got := <-returned
+	waitCtx, waitCancel := wstestutil.WaitContext(t)
+	defer waitCancel()
+	var got batch
+	select {
+	case got = <-returned:
+	case <-waitCtx.Done():
+		t.Fatal("timed out waiting for batch return")
+	}
 	if got.err != nil || got.out.Collection == nil || len(got.out.Collection.Members) != 2 {
 		t.Fatalf("sealing real children: %+v", got)
 	}
@@ -296,23 +342,28 @@ func TestCollectionEarlyReportSurvivesSlowEnrollmentAndClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	if still := h.runner.CollectionRestoreState(parent); !strings.Contains(still, "1 held entries") {
-		t.Fatalf("closing removed the published report: %s", still)
+		t.Fatalf("closing removed the held mail: %s", still)
 	}
 	if _, err := h.runner.CloseConversation(b); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "closed child's report reached parent", func() bool {
+	wstestutil.Wait(t, "closed child's held mail reached parent", func() (bool, string) {
 		steered, _ := pp.steered()
-		return len(steered) == 1 && strings.Contains(steered[0], "published during enrollment")
+		return len(steered) == 2 && slices.ContainsFunc(steered, func(s string) bool {
+			return strings.Contains(s, "published during enrollment")
+		}), "waiting for parent delivery after member close"
 	})
-	if rec, ok := h.runner.recordOf(a); !ok || len(rec.PendingReports) != 0 {
-		t.Fatalf("closed child retained the consumed report: %+v", rec.PendingReports)
+	if mails := gotMail.forRecipient(parent); len(mails) != 2 || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+a || mails[0].hold == nil || mails[0].hold.Held() || mails[1].env.Label != wsmailbox.SystemLabel {
+		t.Fatalf("parent mail = %+v", mails)
+	}
+	if rec, ok := h.runner.recordOf(a); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("closed child record = %+v (ok=%v)", rec, ok)
 	}
 }
 
 func TestCollectionRestoreAndDeferredCompletion(t *testing.T) {
 	t.Parallel()
-	h, _ := agentHarness(t, func(opts *Options) {
+	h, got := agentHarness(t, func(opts *Options) {
 		opts.RestoreBundle = func(string, string, string, RestoreCause, []AgentChild) (string, error) {
 			return "<ws-restore>\nrestored state\n</ws-restore>", nil
 		}
@@ -329,8 +380,9 @@ func TestCollectionRestoreAndDeferredCompletion(t *testing.T) {
 	mp.nextSent(t)
 	h.agentRunning(h.holderOf(member), AgentSpawnRequest{Prompt: "nested", Tier: "small", Authority: "read-only"})
 	mp.reply("deferred result")
-	eventually(t, "terminal member waiting on its report", func() bool {
-		return strings.Contains(h.runner.CollectionRestoreState(parent), member+": terminal")
+	wstestutil.Wait(t, "terminal member holding on open child", func() (bool, string) {
+		state := h.runner.CollectionRestoreState(parent)
+		return strings.Contains(state, member+": terminal") && h.state(member).Holding, state
 	})
 	var note string
 	c := h.runner.conv(parent)
@@ -340,23 +392,33 @@ func TestCollectionRestoreAndDeferredCompletion(t *testing.T) {
 			t.Fatalf("restored collection missing %q: %s", want, note)
 		}
 	}
-	if got, _ := pp.steered(); len(got) != 0 {
-		t.Fatalf("terminal member woke parent before its own child finished: %v", got)
+	c.do(func() {})
+	if steered, _ := pp.steered(); len(steered) != 0 || len(got.forRecipient(parent)) != 0 {
+		t.Fatalf("terminal member woke parent before its own child finished: steered=%v mail=%+v", steered, got.forRecipient(parent))
 	}
 	h.backend.proc(2).reply("inner report")
-	// Admitting a child's report continues the collected orchestrator. Its
-	// held interim note must not satisfy the barrier before this final turn.
+	// Admitting a child's mail continues the collected orchestrator. Its
+	// suppressed interim reply must not satisfy the barrier before this final turn.
 	mp.nextSent(t)
 	c = h.runner.conv(member)
 	c.do(func() {})
-	if got := h.runner.CollectionRestoreState(parent); !strings.Contains(got, member+": terminal") {
-		t.Fatalf("report admission prematurely released the member: %s", got)
+	if state := h.runner.CollectionRestoreState(parent); !strings.Contains(state, member+": terminal") {
+		t.Fatalf("child mail admission prematurely released the member: %s", state)
+	}
+	if inner := got.forRecipient(member); len(inner) != 1 || inner[0].env.Content != "inner report" {
+		t.Fatalf("nested child mail = %+v", inner)
 	}
 	mp.reply("final orchestrator report")
-	eventually(t, "deferred report delivered", func() bool {
+	wstestutil.Wait(t, "deferred child mail delivered", func() (bool, string) {
 		steered, _ := pp.steered()
-		return len(steered) == 1 && strings.Contains(steered[0], "final orchestrator report") && !strings.Contains(steered[0], "deferred result")
+		return len(steered) == 1 && strings.Contains(steered[0], "final orchestrator report") && !strings.Contains(steered[0], "deferred result"), "waiting for final orchestrator mail"
 	})
+	if mails := got.forRecipient(parent); len(mails) != 1 || mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+member || mails[0].env.Content != "final orchestrator report" || mails[0].hold == nil || mails[0].hold.Held() {
+		t.Fatalf("parent child mail = %+v", mails)
+	}
+	if h.runner.CollectionRestoreState(parent) != "" {
+		t.Fatal("released collection remained active")
+	}
 }
 
 func TestCollectionPostTerminalMailAndReleaseRace(t *testing.T) {
@@ -447,5 +509,399 @@ func TestCollectionReleaseClockAndSweep(t *testing.T) {
 		if n, err := p.SweepUndelivered(released.Add(age), 3*time.Minute); err != nil || n != want {
 			t.Fatalf("released age %v: sweep = %d, %v; want %d", age, n, err, want)
 		}
+	}
+}
+
+func TestCollectionModesTurnDoneAndAnyMail(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []CollectionMode{CollectionTurnDone, CollectionAnyMail} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			h, got := agentHarness(t, nil)
+			parent, pp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+			out, err := h.runner.AgentSpawnBatch(h.holderOf(parent), AgentBatchRequest{
+				Collect: true,
+				Mode:    mode,
+				Agents:  []AgentBatchItem{collectionItem("alpha"), collectionItem("beta")},
+			}, nil)
+			if err != nil || out.Collection == nil || out.Collection.Mode != mode || len(out.Collection.Members) != 2 {
+				t.Fatalf("batch = %+v, %v", out, err)
+			}
+			a, b := out.Collection.Members[0], out.Collection.Members[1]
+			var alpha, beta *fakeProc
+			for i := 1; i <= 2; i++ {
+				p := h.backend.waitProc(t, i)
+				if strings.Contains(p.nextSent(t), "alpha") {
+					alpha = p
+				} else {
+					beta = p
+				}
+			}
+			if alpha == nil || beta == nil {
+				t.Fatal("missing batch child process")
+			}
+
+			// Child a sends explicit mid-turn mail before finishing.
+			holdA := h.runner.CollectionMail(h.record(a).WSKey, parent)
+			if holdA == nil {
+				t.Fatal("missing CollectionMailHold for active member")
+			}
+			h.config.Mail.(*heldFakeMail).deliverEnvelope(h.record(parent).WSKey, a, "a mid-turn mail", holdA)
+			wstestutil.Wait(t, "mid-turn mail held in collection", func() (bool, string) {
+				state := h.runner.CollectionRestoreState(parent)
+				return strings.Contains(state, string(mode)) &&
+					strings.Contains(state, "1 held entries") &&
+					strings.Contains(state, a+": satisfied") &&
+					strings.Contains(state, b+": pending"), state
+			})
+			h.runner.conv(parent).do(func() {})
+			if steered, _ := pp.steered(); len(steered) != 0 || !holdA.Held() {
+				t.Fatalf("mid-turn mail escaped before beta: steered=%v held=%v", steered, holdA.Held())
+			}
+
+			if mode == CollectionTurnDone {
+				alpha.reply("a final")
+				wstestutil.Wait(t, "a turn-end mail held beside mid-turn mail", func() (bool, string) {
+					state := h.runner.CollectionRestoreState(parent)
+					return strings.Contains(state, "2 held entries") && len(got.forRecipient(parent)) == 1, state
+				})
+				h.runner.conv(parent).do(func() {})
+				if steered, _ := pp.steered(); len(steered) != 0 {
+					t.Fatalf("alpha final mail escaped before beta failed: %v", steered)
+				}
+				beta.events <- Event{TurnEnd: true, TurnError: "boom"}
+				wstestutil.Wait(t, "collection released on beta failure", func() (bool, string) {
+					steered, _ := pp.steered()
+					return h.runner.CollectionRestoreState(parent) == "" && len(steered) == 3, "waiting for 3 steered mails"
+				})
+				steered, _ := pp.steered()
+				if !strings.Contains(steered[0], "a mid-turn mail") ||
+					!strings.Contains(steered[1], "a final") ||
+					!strings.Contains(steered[2], "turn failed: boom") {
+					t.Fatalf("delivered mails = %v", steered)
+				}
+				if recB := h.record(b); recB.TurnOpen || recB.LastTurn == nil || recB.LastTurn.Result.Status != TurnFailed {
+					t.Fatalf("failed member record = %+v", recB)
+				}
+				if holdA.Held() {
+					t.Fatal("alpha mid-turn hold remained held")
+				}
+				return
+			}
+
+			// CollectionAnyMail releases once beta posts empty TurnDone auto-mail, even while alpha is still running.
+			beta.reply("   ")
+			wstestutil.Wait(t, "any_mail collection released on beta empty TurnDone", func() (bool, string) {
+				steered, _ := pp.steered()
+				return h.runner.CollectionRestoreState(parent) == "" && len(steered) == 2, "waiting for 2 steered mails"
+			})
+			steered, _ := pp.steered()
+			if !strings.Contains(steered[0], "a mid-turn mail") || !strings.Contains(steered[1], "(no final message)") {
+				t.Fatalf("any_mail delivered = %v", steered)
+			}
+			if holdA.Held() {
+				t.Fatal("alpha mid-turn hold remained held after release")
+			}
+			alpha.reply("a late final")
+			wstestutil.Wait(t, "late alpha TurnDone delivered unheld", func() (bool, string) {
+				steered, _ := pp.steered()
+				return len(steered) == 3 && strings.Contains(steered[2], "a late final"), "waiting for late alpha mail"
+			})
+			if mails := got.forRecipient(parent); len(mails) != 2 || mails[1].hold != nil {
+				t.Fatalf("late alpha mail = %+v", mails)
+			}
+		})
+	}
+}
+
+func TestCollectionTimeoutBothParentKinds(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{ParentLead, ParentConversation} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			h, got := agentHarness(t, nil)
+			var caller AgentCaller
+			var parentID string
+			var pp *fakeProc
+			procOffset := 0
+			if kind == ParentConversation {
+				var convID string
+				convID, pp = h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+				caller = h.holderOf(convID)
+				parentID = convID
+				procOffset = 1
+			} else {
+				caller = h.leadCaller()
+				parentID = leadParent.ReplyID
+			}
+			out, err := h.runner.AgentSpawnBatch(caller, AgentBatchRequest{
+				Collect: true, TimeoutSec: 7200, Agents: []AgentBatchItem{collectionItem("alpha"), collectionItem("beta")},
+			}, nil)
+			if err != nil || out.Collection == nil || len(out.Collection.Members) != 2 {
+				t.Fatalf("batch = %+v, %v", out, err)
+			}
+			alphaID, betaID := out.Collection.Members[0], out.Collection.Members[1]
+			var alpha, beta *fakeProc
+			for i := 1; i <= 2; i++ {
+				p := h.backend.waitProc(t, procOffset+i-1)
+				if strings.Contains(p.nextSent(t), "alpha") {
+					alpha = p
+				} else {
+					beta = p
+				}
+			}
+			alpha.reply("alpha done")
+			wstestutil.Wait(t, "alpha held before timeout", func() (bool, string) {
+				state := h.runner.CollectionRestoreState(parentID)
+				return strings.Contains(state, "1 held entries") && len(got.forRecipient(parentID)) == 1, state
+			})
+			if !got.forRecipient(parentID)[0].hold.Held() {
+				t.Fatal("alpha mail was not held")
+			}
+
+			h.runner.collectionMu.Lock()
+			group := h.runner.collections[out.Collection.ID]
+			group.timer.Stop()
+			h.runner.collectionMu.Unlock()
+
+			sub := wswake.Mailbox.Subscribe()
+			t.Cleanup(sub.Close)
+			group.expire()
+
+			wstestutil.WaitSignal(t, "mailbox wake on timeout", sub.Hard())
+			if state := h.runner.CollectionRestoreState(parentID); state != "" {
+				t.Fatalf("expired collection stayed active: %s", state)
+			}
+			wstestutil.Wait(t, "timeout notice posted to parent", func() (bool, string) {
+				return len(got.forRecipient(parentID)) == 2, "waiting for timeout notice"
+			})
+			mails := got.forRecipient(parentID)
+			if mails[0].hold.Held() || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+alphaID || mails[0].env.Content != "alpha done" {
+				t.Fatalf("released alpha mail = %+v", mails[0])
+			}
+			notice := mails[1]
+			if notice.env.Label != wsmailbox.SystemLabel || notice.env.From != "" || notice.env.ReplyTo != "" ||
+				!strings.Contains(notice.env.Content, out.Collection.ID) ||
+				!strings.Contains(notice.env.Content, betaID) ||
+				strings.Contains(notice.env.Content[strings.Index(notice.env.Content, "Outstanding unreported members:"):], alphaID) {
+				t.Fatalf("timeout notice = %+v", notice)
+			}
+			if kind == ParentConversation {
+				wstestutil.Wait(t, "conversation parent steered released mail and timeout notice", func() (bool, string) {
+					steered, _ := pp.steered()
+					return len(steered) == 2 && strings.Contains(steered[0], "alpha done") && strings.Contains(steered[1], out.Collection.ID), "waiting for steered notice"
+				})
+			}
+
+			beta.reply("beta late")
+			wstestutil.Wait(t, "late beta mail delivered after timeout", func() (bool, string) {
+				return len(got.forRecipient(parentID)) == 3, "waiting for late beta mail"
+			})
+			if late := got.forRecipient(parentID)[2]; late.hold != nil || late.env.ReplyTo != wsmailbox.ReplyIDPrefix+betaID || late.env.Content != "beta late" {
+				t.Fatalf("late beta mail = %+v", late)
+			}
+			if kind == ParentConversation {
+				wstestutil.Wait(t, "conversation parent steered late beta mail", func() (bool, string) {
+					steered, _ := pp.steered()
+					return len(steered) == 3 && strings.Contains(steered[2], "beta late"), "waiting for steered late beta"
+				})
+			}
+		})
+	}
+}
+
+func TestCollectionManualReleaseBothParentKinds(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{ParentLead, ParentConversation} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			h, got := agentHarness(t, nil)
+			var caller AgentCaller
+			var parentID string
+			var pp *fakeProc
+			procOffset := 0
+			if kind == ParentConversation {
+				var convID string
+				convID, pp = h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+				caller = h.holderOf(convID)
+				parentID = convID
+				procOffset = 1
+			} else {
+				caller = h.leadCaller()
+				parentID = leadParent.ReplyID
+			}
+			out, err := h.runner.AgentSpawnBatch(caller, AgentBatchRequest{
+				Collect: true, TimeoutSec: 7200, Agents: []AgentBatchItem{collectionItem("alpha"), collectionItem("beta")},
+			}, nil)
+			if err != nil || out.Collection == nil || len(out.Collection.Members) != 2 {
+				t.Fatalf("batch = %+v, %v", out, err)
+			}
+			var alpha, beta *fakeProc
+			for i := 1; i <= 2; i++ {
+				p := h.backend.waitProc(t, procOffset+i-1)
+				if strings.Contains(p.nextSent(t), "alpha") {
+					alpha = p
+				} else {
+					beta = p
+				}
+			}
+			alpha.reply("alpha done")
+			wstestutil.Wait(t, "alpha held before manual release", func() (bool, string) {
+				state := h.runner.CollectionRestoreState(parentID)
+				return strings.Contains(state, "1 held entries") && len(got.forRecipient(parentID)) == 1, state
+			})
+
+			if err := h.runner.AgentCollectionRelease(caller, out.Collection.ID); err != nil {
+				t.Fatalf("manual release: %v", err)
+			}
+			if state := h.runner.CollectionRestoreState(parentID); state != "" {
+				t.Fatalf("manually released collection stayed active: %s", state)
+			}
+			if mails := got.forRecipient(parentID); len(mails) != 1 || mails[0].hold.Held() || mails[0].env.Label == wsmailbox.SystemLabel {
+				t.Fatalf("manual release emitted unexpected mail: %+v", mails)
+			}
+			if kind == ParentConversation {
+				wstestutil.Wait(t, "conversation parent steered alpha without timeout notice", func() (bool, string) {
+					steered, _ := pp.steered()
+					return len(steered) == 1 && strings.Contains(steered[0], "alpha done"), "waiting for steered alpha"
+				})
+			}
+
+			beta.reply("beta after release")
+			wstestutil.Wait(t, "beta mail delivered after manual release", func() (bool, string) {
+				return len(got.forRecipient(parentID)) == 2, "waiting for beta mail"
+			})
+			if mails := got.forRecipient(parentID); mails[1].hold != nil || mails[1].env.Label == wsmailbox.SystemLabel || mails[1].env.Content != "beta after release" {
+				t.Fatalf("post-release beta mail = %+v", mails[1])
+			}
+			if kind == ParentConversation {
+				wstestutil.Wait(t, "conversation parent steered beta after release", func() (bool, string) {
+					steered, _ := pp.steered()
+					return len(steered) == 2 && strings.Contains(steered[1], "beta after release"), "waiting for steered beta"
+				})
+			}
+		})
+	}
+}
+
+type peekingHeldFakeMail struct {
+	*heldFakeMail
+}
+
+func newPeekingHeldFakeMail() *peekingHeldFakeMail {
+	return &peekingHeldFakeMail{heldFakeMail: newHeldFakeMail()}
+}
+
+func (m *peekingHeldFakeMail) PeekMailSenders(_, key string) ([]string, error) {
+	m.fakeMail.mu.Lock()
+	var senders []string
+	for _, cm := range m.fakeMail.queued[key] {
+		senders = append(senders, cm.Sender)
+	}
+	m.fakeMail.mu.Unlock()
+	m.holdMu.Lock()
+	for _, s := range m.holds[key] {
+		if s.hold == nil || !s.hold.Held() {
+			senders = append(senders, s.cm.Sender)
+		}
+	}
+	m.holdMu.Unlock()
+	return senders, nil
+}
+
+func TestCollectionHeldMailDoesNotFlushUnrelatedParentDebounce(t *testing.T) {
+	t.Parallel()
+	pm := newPeekingHeldFakeMail()
+	timers := &debounceTimers{}
+	mail := &childMailRecorder{}
+	var h *harness
+	h, _ = agentHarness(t, func(o *Options) {
+		o.Mail = pm
+		o.mailDebounce = debounceWindow
+		o.Timer = timers.start
+		o.ChildMail = func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error {
+			_ = mail.add(recipient, env, hold)
+			if h == nil || h.runner == nil {
+				if hold != nil {
+					hold.Enqueued()
+				}
+				return nil
+			}
+			rec, ok := h.runner.memoryRecordOf(recipient)
+			if !ok || rec.WSKey == "" {
+				if hold != nil {
+					hold.Enqueued()
+				}
+				return nil
+			}
+			sender, _ := strings.CutPrefix(env.ReplyTo, wsmailbox.ReplyIDPrefix)
+			if sender == "" {
+				sender, _ = strings.CutPrefix(env.From, wsmailbox.ReplyIDPrefix)
+			}
+			pm.deliverEnvelope(rec.WSKey, sender, env.Content, hold)
+			return nil
+		}
+	})
+	parent, pp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+	parentKey := h.record(parent).WSKey
+	wstestutil.Wait(t, "parent mailbox watched", func() (bool, string) {
+		return pm.watched(parentKey), "parent mailbox not watched"
+	})
+	unrelated, _ := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "unrelated", Tier: "small", Authority: "read-only"})
+	pm.deliverFrom(parentKey, unrelated, "unrelated progress")
+	wstestutil.Wait(t, "unrelated child mail armed debounce", func() (bool, string) {
+		started, _ := timers.counts()
+		return started == 1, "debounce timer not started"
+	})
+	c := h.runner.conv(parent)
+	c.do(func() {})
+	if !c.mailDebounce.armed.Load() {
+		t.Fatal("expected parent child-mail debounce to stay armed")
+	}
+	if steered, _ := pp.steered(); len(steered) != 0 {
+		t.Fatalf("unrelated child mail bypassed debounce: %v", steered)
+	}
+
+	out, err := h.runner.AgentSpawnBatch(h.holderOf(parent), AgentBatchRequest{
+		Collect: true, Agents: []AgentBatchItem{collectionItem("alpha"), collectionItem("beta")},
+	}, nil)
+	if err != nil || out.Collection == nil || len(out.Collection.Members) != 2 {
+		t.Fatalf("batch = %+v, %v", out, err)
+	}
+	var alpha, beta *fakeProc
+	for i := 2; i <= 3; i++ {
+		p := h.backend.waitProc(t, i)
+		if strings.Contains(p.nextSent(t), "alpha") {
+			alpha = p
+		} else {
+			beta = p
+		}
+	}
+	alpha.reply("alpha held")
+	wstestutil.Wait(t, "alpha held in collection", func() (bool, string) {
+		state := h.runner.CollectionRestoreState(parent)
+		return strings.Contains(state, "1 held entries") && len(mail.list()) == 1, state
+	})
+	c.do(func() {})
+	started, stopped := timers.counts()
+	if !c.mailDebounce.armed.Load() || c.mailDebounce.flush.Load() || started != 1 || stopped != 0 {
+		t.Fatalf("held batch child flushed unrelated parent debounce: armed=%v flush=%v started=%d stopped=%d",
+			c.mailDebounce.armed.Load(), c.mailDebounce.flush.Load(), started, stopped)
+	}
+	if steered, _ := pp.steered(); len(steered) != 0 {
+		t.Fatalf("unrelated or held mail reached parent early: %v", steered)
+	}
+
+	beta.reply("beta completes")
+	wstestutil.Wait(t, "collection release flushes parent debounce with all three mails", func() (bool, string) {
+		steered, _ := pp.steered()
+		return h.runner.CollectionRestoreState(parent) == "" && len(steered) == 3, "waiting for flushed batch + unrelated mail"
+	})
+	steered, _ := pp.steered()
+	if !strings.Contains(steered[0], "unrelated progress") ||
+		!strings.Contains(steered[1], "alpha held") ||
+		!strings.Contains(steered[2], "beta completes") ||
+		c.mailDebounce.armed.Load() {
+		t.Fatalf("post-release flush = steered=%v armed=%v", steered, c.mailDebounce.armed.Load())
 	}
 }

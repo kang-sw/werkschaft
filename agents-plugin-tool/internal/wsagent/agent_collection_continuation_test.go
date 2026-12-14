@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Exercise the durable admission transaction directly so the pending assertion
@@ -16,15 +18,16 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 			t.Run(input+"/"+ending, func(t *testing.T) {
 				const backend = "fixture"
 				dir := t.TempDir()
-				var received []TurnReport
+				mail := &childMailRecorder{}
 				r := NewRunner(Options{Dir: dir,
 					SupervisorAlert: func(ParentRef, string) {},
 					Backends:        map[string]BackendRegistration{backend: {ProcessKind: ProcessDurable}},
-					Report: func(rep TurnReport) {
-						received = append(received, rep)
-						if h := rep.CollectionHold(); h != nil {
-							h.Enqueued()
+					ChildMail: func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error {
+						_ = mail.add(recipient, env, hold)
+						if hold != nil {
+							hold.Enqueued()
 						}
+						return nil
 					},
 				})
 				r.openDurableAgentRecords()
@@ -54,11 +57,11 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 				close(sibling.done) // no loop: off-loop release notifications must fail open
 				r.convs["sibling"] = sibling
 				t.Cleanup(func() { r.mu.Lock(); delete(r.convs, "sibling"); r.mu.Unlock() })
-				if err := c.settleTurn(TurnDone, "", 1); err != nil {
+				if err := c.completeTurn(TurnDone, "", 1); err != nil {
 					t.Fatal(err)
 				}
-				if c.heldRes == nil {
-					t.Fatal("interim was not held for sibling")
+				if !c.holding || len(mail.list()) != 0 || c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Status != TurnDone {
+					t.Fatalf("interim was not suppressed by holding: holding=%v mail=%+v rec=%+v", c.holding, mail.list(), c.rec)
 				}
 				if input == "child report" {
 					c.rec.Reports = []string{"first child finished"}
@@ -71,14 +74,18 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 				if err != nil || !admitted {
 					t.Fatalf("admission: %v, %v", admitted, err)
 				}
-				if len(received) != 0 || c.heldRes != nil || c.rec.HeldTurn != nil ||
+				if len(mail.list()) != 0 || c.holding || !c.rec.TurnOpen || c.rec.DurableTurn == nil ||
 					!strings.Contains(r.CollectionRestoreState(leadParent.ReplyID), "member: terminal") {
-					t.Fatalf("continuation released interim: reports=%v state=%s", received, r.CollectionRestoreState(leadParent.ReplyID))
+					t.Fatalf("continuation released interim: mail=%+v holding=%v turnOpen=%v state=%s", mail.list(), c.holding, c.rec.TurnOpen, r.CollectionRestoreState(leadParent.ReplyID))
 				}
 				if ending == "timeout" {
 					g.expire()
 					if r.CollectionRestoreState(leadParent.ReplyID) != "" || g.timeoutNotice == "" {
 						t.Fatal("stalled continuation lost its timeout bound")
+					}
+					got := mail.list()
+					if len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.Label != wsmailbox.SystemLabel || !strings.Contains(got[0].env.Content, g.id) || !strings.Contains(got[0].env.Content, "member") {
+						t.Fatalf("timeout notice mail = %+v", got)
 					}
 				}
 				sibling.rec.TurnOpen = false
@@ -89,19 +96,47 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 				case "closed":
 					c.collectionClosed()
 				case "failed":
-					if err := c.settleTurn(TurnFailed, "failure", 2); err != nil {
+					if err := c.completeTurn(TurnFailed, "failure", 2); err != nil {
 						t.Fatal(err)
 					}
 				default:
-					if err := c.settleTurn(TurnDone, "", 2); err != nil {
+					if err := c.completeTurn(TurnDone, "", 2); err != nil {
 						t.Fatal(err)
 					}
 				}
 				if r.CollectionRestoreState(leadParent.ReplyID) != "" {
 					t.Fatal("collection leaked after terminal outcome")
 				}
-				if ending != "closed" && (len(received) != 1 || received[0].Result.Message != "terminal") {
-					t.Fatalf("terminal report = %+v", received)
+				got := mail.list()
+				switch ending {
+				case "closed":
+					if len(got) != 0 {
+						t.Fatalf("closed outcome emitted unexpected mail: %+v", got)
+					}
+				case "failed":
+					if len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.From != "" || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+"member" ||
+						got[0].env.Content != "turn failed: failure\n\nterminal" || got[0].hold == nil || got[0].hold.Held() {
+						t.Fatalf("terminal failure mail = %+v", got)
+					}
+					if c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Mark != 2 || c.rec.LastTurn.Result.Status != TurnFailed {
+						t.Fatalf("durable record = %+v", c.rec)
+					}
+				case "timeout":
+					if len(got) != 2 || got[1].recipient != leadParent.ReplyID || got[1].env.From != "" || got[1].env.ReplyTo != wsmailbox.ReplyIDPrefix+"member" ||
+						got[1].env.Content != "terminal" || got[1].hold != nil {
+						t.Fatalf("post-timeout terminal mail = %+v", got)
+					}
+					if c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Mark != 2 || c.rec.LastTurn.Result.Status != TurnDone {
+						t.Fatalf("durable record = %+v", c.rec)
+					}
+				default:
+					if len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.From != "" || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+"member" ||
+						got[0].env.Content != "terminal" || got[0].hold == nil || got[0].hold.Held() {
+						t.Fatalf("terminal mail = %+v", got)
+					}
+					if c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Mark != 2 || c.rec.LastTurn.Result.Status != TurnDone {
+						t.Fatalf("durable record = %+v", c.rec)
+					}
 				}
 				// Synthetic children have no loop; do not make Runner.Close wait on one.
 				r.mu.Lock()
@@ -115,7 +150,7 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 func TestCollectionNativeHeldAdmission(t *testing.T) {
 	for _, input := range []string{"child report", "steer"} {
 		t.Run(input, func(t *testing.T) {
-			h, _ := agentHarness(t, nil)
+			h, got := agentHarness(t, nil)
 			parent, pp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
 			out, err := h.runner.AgentSpawnBatch(h.holderOf(parent), AgentBatchRequest{
 				Collect: true, Agents: []AgentBatchItem{collectionItem("orchestrate")},
@@ -129,7 +164,16 @@ func TestCollectionNativeHeldAdmission(t *testing.T) {
 			first, fp := h.agentRunning(h.holderOf(member), AgentSpawnRequest{Prompt: "first", Tier: "small", Authority: "read-only"})
 			sibling, _ := h.agentRunning(h.holderOf(member), AgentSpawnRequest{Prompt: "sibling", Tier: "small", Authority: "read-only"})
 			mp.reply("interim")
-			eventually(t, "member held", func() bool { return h.record(member).HeldTurn != nil })
+			wstestutil.Wait(t, "member idle and holding", func() (bool, string) {
+				st := h.state(member)
+				return st.Status == StatusIdle && st.Holding, "status=" + st.Status
+			})
+			if mails := got.forRecipient(parent); len(mails) != 0 {
+				t.Fatalf("interim mail emitted while holding: %+v", mails)
+			}
+			if rec := h.record(member); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+				t.Fatalf("interim settled record = %+v", rec)
+			}
 			if input == "child report" {
 				fp.reply("first child report")
 				mp.nextSent(t)
@@ -145,20 +189,43 @@ func TestCollectionNativeHeldAdmission(t *testing.T) {
 			if state := h.runner.CollectionRestoreState(parent); !strings.Contains(state, member+": terminal") {
 				t.Fatalf("successor released collection: %s", state)
 			}
-			if got, _ := pp.steered(); len(got) != 0 {
-				t.Fatalf("interim escaped: %v", got)
+			h.runner.conv(parent).do(func() {})
+			if steered, _ := pp.steered(); len(steered) != 0 {
+				t.Fatalf("interim escaped: %v", steered)
 			}
 			// Closing leaves no open descendant to hold the terminal member report.
+			wantCloseNotices := 1
+			if input == "steer" {
+				wantCloseNotices = 2
+			}
 			for _, id := range []string{first, sibling} {
 				if _, err := h.runner.CloseConversation(id); err != nil {
 					t.Fatal(err)
 				}
 			}
-			mp.reply("terminal")
-			eventually(t, "terminal report delivered", func() bool {
-				got, _ := pp.steered()
-				return len(got) == 1 && strings.Contains(got[0], "terminal") && !strings.Contains(got[0], "interim")
+			// Acknowledge the abnormal-exit system notices steered into mp so
+			// c.steered is empty when mp finishes its terminal turn.
+			var notices []string
+			wstestutil.Wait(t, "close notices steered into member", func() (bool, string) {
+				notices, _ = mp.steered()
+				return len(notices) == wantCloseNotices, "steered count not reached"
 			})
+			for _, s := range notices {
+				mp.events <- Event{SteerAnswer: &SteerAnswer{Text: s}}
+				mp.events <- Event{UserTaken: s}
+			}
+			c.do(func() {})
+			mp.reply("terminal")
+			wstestutil.Wait(t, "terminal child mail delivered", func() (bool, string) {
+				steered, _ := pp.steered()
+				return len(steered) == 1 && strings.Contains(steered[0], "terminal") && !strings.Contains(steered[0], "interim"), "parent steered not received"
+			})
+			if mails := got.forRecipient(parent); len(mails) != 1 || mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+member || mails[0].env.Content != "terminal" || mails[0].hold == nil || mails[0].hold.Held() {
+				t.Fatalf("parent child mail = %+v", mails)
+			}
+			if rec := h.record(member); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+				t.Fatalf("terminal record = %+v", rec)
+			}
 			if h.runner.CollectionRestoreState(parent) != "" {
 				t.Fatal("terminal member leaked collection")
 			}
