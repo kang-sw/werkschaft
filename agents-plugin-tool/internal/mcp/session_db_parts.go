@@ -47,17 +47,26 @@ func (s *sessionStore) lockSessionKey(d sessionDirs, key string) func() {
 	return lockSessionKey(d, key)
 }
 
-func (db *sessionDB) invalidateLocked(key string) {
+func (db *sessionDB) removeIdentityLocked(key string) bool {
 	if db == nil || db.identity == nil {
-		return
+		return false
 	}
-	if prev, ok := db.identity[key]; ok {
-		db.identityBytes -= len(prev)
-		delete(db.identity, key)
+	prev, ok := db.identity[key]
+	if !ok {
+		return false
+	}
+	db.identityBytes -= len(prev)
+	delete(db.identity, key)
+	return true
+}
+
+func (db *sessionDB) invalidateLocked(key string) {
+	if db.removeIdentityLocked(key) {
+		db.identityInvalidations++
 	}
 }
 
-func (db *sessionDB) getIdentityLocked(key string) ([]byte, bool) {
+func (db *sessionDB) peekIdentityLocked(key string) ([]byte, bool) {
 	if db == nil || db.identity == nil {
 		return nil, false
 	}
@@ -68,14 +77,28 @@ func (db *sessionDB) getIdentityLocked(key string) ([]byte, bool) {
 	return append([]byte(nil), raw...), true
 }
 
+func (db *sessionDB) getIdentityLocked(key string) ([]byte, bool) {
+	if db == nil || db.identity == nil {
+		return nil, false
+	}
+	raw, ok := db.peekIdentityLocked(key)
+	if !ok {
+		db.identityMisses++
+		return nil, false
+	}
+	db.identityHits++
+	return raw, true
+}
+
 func (db *sessionDB) putIdentityLocked(key string, raw []byte) {
 	if db == nil || db.identity == nil || len(raw) == 0 {
 		return
 	}
-	db.invalidateLocked(key)
 	if len(raw) > sessionDBIdentityMaxBytes {
+		db.invalidateLocked(key)
 		return
 	}
+	db.removeIdentityLocked(key)
 	cp := append([]byte(nil), raw...)
 	for len(db.identity) >= sessionDBIdentityMaxEntries || db.identityBytes+len(cp) > sessionDBIdentityMaxBytes {
 		if len(db.identity) == 0 {
@@ -84,11 +107,67 @@ func (db *sessionDB) putIdentityLocked(key string, raw []byte) {
 		for old, val := range db.identity {
 			delete(db.identity, old)
 			db.identityBytes -= len(val)
+			db.identityEvictions++
 			break
 		}
 	}
 	db.identity[key] = cp
 	db.identityBytes += len(cp)
+}
+
+type sessionIdentityStats struct {
+	hits, misses, entries, bytes, evictions, invalidations int64
+}
+
+func (db *sessionDB) identityStats() sessionIdentityStats {
+	if db == nil {
+		return sessionIdentityStats{}
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	return sessionIdentityStats{
+		hits:          db.identityHits,
+		misses:        db.identityMisses,
+		entries:       int64(len(db.identity)),
+		bytes:         int64(db.identityBytes),
+		evictions:     db.identityEvictions,
+		invalidations: db.identityInvalidations,
+	}
+}
+
+// identityCounters fills all dashboard record_cache_* keys from the bound
+// exclusive sessionDB identity map without opening a handle or touching the FS.
+func (r *SessionRecordCaches) identityCounters(out map[string]int64) {
+	if out == nil {
+		return
+	}
+	out["record_cache_hits"] = 0
+	out["record_cache_misses"] = 0
+	out["record_cache_revalidated"] = 0
+	out["record_cache_entries"] = 0
+	out["record_cache_bytes"] = 0
+	out["record_cache_evictions"] = 0
+	out["record_cache_invalidations"] = 0
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.sessionClosed || !r.sessionBound || r.sessionDB == nil {
+		r.mu.Unlock()
+		return
+	}
+	db := r.sessionDB
+	r.activeDBOps.Add(1)
+	r.mu.Unlock()
+	defer r.activeDBOps.Done()
+
+	stats := db.identityStats()
+	out["record_cache_hits"] = stats.hits
+	out["record_cache_misses"] = stats.misses
+	out["record_cache_entries"] = stats.entries
+	out["record_cache_bytes"] = stats.bytes
+	out["record_cache_evictions"] = stats.evictions
+	out["record_cache_invalidations"] = stats.invalidations
 }
 
 type sessionNewerSchemaError struct {
@@ -165,7 +244,9 @@ func (db *sessionDB) readPartsWithRawBoard(key string, parts recordPart, raw io.
 	}
 
 	needNonID := parts&(partAgenda|partTodos|partWhiteboard) != 0 || fetchRawBoard
+	checkedIdentityCache := false
 	if !needNonID && db.identity != nil {
+		checkedIdentityCache = true
 		db.mu.Lock()
 		cachedID, _ := db.getIdentityLocked(key)
 		db.mu.Unlock()
@@ -189,7 +270,11 @@ func (db *sessionDB) readPartsWithRawBoard(key string, parts recordPart, raw io.
 	db.mu.Lock()
 	var cachedID []byte
 	if db.identity != nil {
-		cachedID, _ = db.getIdentityLocked(key)
+		if checkedIdentityCache {
+			cachedID, _ = db.peekIdentityLocked(key)
+		} else {
+			cachedID, _ = db.getIdentityLocked(key)
+		}
 	}
 	if cachedID != nil && !needNonID {
 		db.mu.Unlock()

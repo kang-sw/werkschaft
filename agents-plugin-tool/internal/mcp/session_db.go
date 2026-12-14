@@ -20,9 +20,13 @@ type sessionDB struct {
 
 	// Serialize cache fills with write commits and invalidation. Never call
 	// into a whiteboard or a session mutation callback while holding mu.
-	mu            sync.Mutex
-	identity      map[string][]byte
-	identityBytes int
+	mu                    sync.Mutex
+	identity              map[string][]byte
+	identityBytes         int
+	identityHits          int64
+	identityMisses        int64
+	identityEvictions     int64
+	identityInvalidations int64
 }
 
 func (d sessionDirs) cacheRoot() string { return filepath.Dir(d.sessions) }
