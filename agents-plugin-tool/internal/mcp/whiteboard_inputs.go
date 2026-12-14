@@ -25,10 +25,16 @@ func (s *Server) stampBoardInputs(key string, st *wswhiteboard.State, before int
 	used := map[string]bool{}
 	active, floor := false, ""
 	for ti := range st.Topics {
+		copied := false
 		for ei := range st.Topics[ti].Entries {
 			e := &st.Topics[ti].Entries[ei]
 			n, _ := strconv.Atoi(strings.TrimPrefix(e.ID, "e"))
 			if n > before {
+				if !copied {
+					st.Topics[ti].MutableEntries()
+					copied = true
+					e = &st.Topics[ti].Entries[ei]
+				}
 				e.Seq = st.Seq
 				fresh = append(fresh, e)
 				continue

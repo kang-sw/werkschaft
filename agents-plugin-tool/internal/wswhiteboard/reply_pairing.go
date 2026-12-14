@@ -2,7 +2,6 @@ package wswhiteboard
 
 import (
 	"fmt"
-	"slices"
 )
 
 // finishReplyPairings runs after the command loop, so forward selectors
@@ -52,10 +51,10 @@ func finishReplyPairings(work *State, out *Outcome) {
 				out.Warnings = append(out.Warnings, fmt.Sprintf("reply %s (topic %q): panel selector %q unresolved at batch end; reply committed without pairing", entry.ID, doc.Name, selector))
 				continue
 			}
-			// Command snapshots share entry backing arrays. Replace the slice once
-			// before patching values, even though work already owns a private clone.
+			// Command snapshots and CoW clones share entry backing arrays. Replace
+			// the slice once before patching values.
 			if !copied {
-				doc.Entries = slices.Clone(doc.Entries)
+				doc.MutableEntries()
 				copied = true
 			}
 			doc.Entries[j].ForPanel, doc.Entries[j].ForEntry = resolved.panel, resolved.entry

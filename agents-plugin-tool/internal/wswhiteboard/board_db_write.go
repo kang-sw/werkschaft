@@ -73,7 +73,7 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	if err := b.ensureFullLocked(); err != nil {
 		return err
 	}
-	work := b.state.clone()
+	work := b.state.cloneCoW()
 	bundles, err := fn(work)
 	if err != nil {
 		return err
@@ -85,8 +85,9 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	if len(bundles) == 0 && b.state.Seq == work.Seq && b.state.EntrySeq == work.EntrySeq && reflect.DeepEqual(b.state, work) {
 		return nil
 	}
-	// Preserve the existing detached-callback contract before sharing selected
-	// payloads with the immutable projection and generation lookup.
+	// Preserve the existing detached-callback contract (mcp/whiteboard_store.go
+	// retains record.Whiteboard past fn) before sharing selected payloads with
+	// the immutable projection and generation lookup.
 	work = work.clone()
 	beforeRows, afterRows, changedTopics, err := boardRowsDelta(b.state, work, b.topicDirs, b.nextTopic)
 	if err != nil {

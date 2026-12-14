@@ -114,6 +114,14 @@ func (p *BodyTimeProof) clone() *BodyTimeProof {
 	return &cp
 }
 
+// cloneMeta copies d's metadata slices and proof, leaving Entries to the caller.
+func (d TopicDoc) cloneMeta() TopicDoc {
+	d.Marks = cloneSlice(d.Marks)
+	d.BodyTimeProof = d.BodyTimeProof.clone()
+	d.Tickets = cloneSlice(d.Tickets)
+	return d
+}
+
 // clone is a zero-aliasing copy of d.
 func (d TopicDoc) clone() TopicDoc {
 	if len(d.Entries) == 0 {
@@ -125,19 +133,51 @@ func (d TopicDoc) clone() TopicDoc {
 		}
 		d.Entries = entries
 	}
-	d.Marks = cloneSlice(d.Marks)
-	d.BodyTimeProof = d.BodyTimeProof.clone()
-	d.Tickets = cloneSlice(d.Tickets)
-	return d
+	return d.cloneMeta()
 }
 
-// clone is a zero-aliasing structural copy of s, replacing the former JSON
-// round-trip. It matches that round-trip's in-memory result: empty omitempty
-// collections come out nil, and the copy owns all its data (shared is false: a
-// copy never aliases FolderCache's retained backing). Every reference-typed
-// field is copied by hand; TestStateCloneSharesNothing reflects over a fully
-// populated State to catch a field added without it.
-func (s *State) clone() *State {
+// cloneCoW copies d's metadata slices and proof like clone, while sharing the
+// committed Entries backing as an immutable slice clipped to cap == len so
+// append always allocates a fresh backing array. Callers mutating existing
+// Entry elements in place must call MutableEntries first.
+func (d TopicDoc) cloneCoW() TopicDoc {
+	if len(d.Entries) == 0 {
+		d.Entries = nil
+	} else {
+		d.Entries = d.Entries[:len(d.Entries):len(d.Entries)]
+	}
+	return d.cloneMeta()
+}
+
+// MutableEntries detaches d.Entries onto a freshly allocated copy-on-first-write
+// slice so in-place element mutations never alias CoW-shared snapshots.
+func (d *TopicDoc) MutableEntries() []Entry {
+	if d == nil || len(d.Entries) == 0 {
+		if d != nil {
+			d.Entries = nil
+		}
+		return nil
+	}
+	cloned := make([]Entry, len(d.Entries))
+	copy(cloned, d.Entries)
+	d.Entries = cloned[:len(cloned):len(cloned)]
+	return d.Entries
+}
+
+// MutableTopicEntries returns topic's detached Entries slice for in-place
+// element mutation, or nil when topic has no entries.
+func (s *State) MutableTopicEntries(topic string) []Entry {
+	if s == nil {
+		return nil
+	}
+	i := s.topicDocIndex(topic)
+	if i < 0 {
+		return nil
+	}
+	return s.Topics[i].MutableEntries()
+}
+
+func (s *State) cloneWithTopics(cow bool) *State {
 	if s == nil {
 		return nil
 	}
@@ -161,9 +201,30 @@ func (s *State) clone() *State {
 	} else {
 		out.Topics = make([]TopicDoc, len(s.Topics))
 		for i := range s.Topics {
-			out.Topics[i] = s.Topics[i].clone()
+			if cow {
+				out.Topics[i] = s.Topics[i].cloneCoW()
+			} else {
+				out.Topics[i] = s.Topics[i].clone()
+			}
 		}
 	}
 	out.Labels = cloneMap(s.Labels)
 	return &out
+}
+
+// clone is a zero-aliasing structural copy of s, replacing the former JSON
+// round-trip. It matches that round-trip's in-memory result: empty omitempty
+// collections come out nil, and the copy owns all its data (shared is false: a
+// copy never aliases FolderCache's retained backing). Every reference-typed
+// field is copied by hand; TestStateCloneSharesNothing reflects over a fully
+// populated State to catch a field added without it.
+func (s *State) clone() *State {
+	return s.cloneWithTopics(false)
+}
+
+// cloneCoW returns a commit-path working copy that deep-clones metadata
+// containers and clears shared, while sharing each TopicDoc.Entries slice as a
+// capacity-clipped immutable backing.
+func (s *State) cloneCoW() *State {
+	return s.cloneWithTopics(true)
 }

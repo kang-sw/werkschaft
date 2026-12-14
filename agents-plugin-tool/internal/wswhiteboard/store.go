@@ -722,7 +722,13 @@ func Apply(state *State, commands string, env Env) (Outcome, []string) {
 }
 
 func applyCommands(state *State, cmds []command, env Env, p *problems, defaults map[int]bool) (*State, Outcome, *topicUpdates) {
-	work := state.clone()
+	var work *State
+	if state.shared {
+		// Preserve FolderCache's detached-copy contract when state aliases cached backing.
+		work = state.clone()
+	} else {
+		work = state.cloneCoW()
+	}
 	work.migrateLegacyContent()
 	statesBefore := state.TopicStates()
 	updates := newTopicUpdates(state)

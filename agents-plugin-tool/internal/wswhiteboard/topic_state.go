@@ -386,8 +386,9 @@ func applyTopicState(p *problems, work *State, cmd command, topicOf topicResolve
 	}
 	work.appendStateEvent(topic, r, "Topic state: "+stateTransitionText(r), now)
 	if value == StateWaiting && len(targets) > 0 {
-		doc := work.topicDoc(topic)
-		doc.Entries[len(doc.Entries)-1].WaitingOn = waitingPayload(targets)
+		if entries := work.MutableTopicEntries(topic); len(entries) > 0 {
+			entries[len(entries)-1].WaitingOn = waitingPayload(targets)
+		}
 	}
 }
 
