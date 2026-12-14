@@ -400,6 +400,20 @@ correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
   in isolation (`-race -count=2` and/or without `-race`) to confirm whether it
   is environmental TSan load contention rather than a code regression.
 
+### Host-neutral `exec.lock_profiles`
+
+Per owner decision `(3909)=a`:
+
+- **No hardcoded machine-local profile names:** Never hardcode machine-local
+  `exec.lock_profiles` profile names (such as `w5090`, `thinkpad`, or personal
+  host aliases) in tracked tickets, manuals, scripts, or verification commands.
+- **Host-neutral verification commands:** Write verification commands using
+  `ws/exec.locked` without a machine-specific `profile`, or reference
+  runtime-discovered profiles via `ws/config.get(key: "exec.lock_profiles")`.
+- **Where machine-specific profiles belong:** Machine-specific remote profile
+  names and host endpoints belong only in gitignored `*.local.md` files or
+  machine-layer notes, never in tracked repository files.
+
 ## Host and environment isolation
 
 Tests MUST isolate `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`,
