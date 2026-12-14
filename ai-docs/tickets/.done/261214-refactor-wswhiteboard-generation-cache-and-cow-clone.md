@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d1a99bccecc980e7
 sage-review-completeness-reviewed: d1a99bccecc980e7
+completed: 2026-12-14
 ---
 
 # wswhiteboard Generation-Cached State Events, CoW TopicDoc Clone, and Per-Topic Timeline Cache
