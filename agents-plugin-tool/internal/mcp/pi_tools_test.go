@@ -206,7 +206,7 @@ func TestPostChildMailEnqueuesAndFormatsInMailboxRecv(t *testing.T) {
 		{
 			name:        "child_reply_envelope",
 			env:         wsmailbox.Envelope{ReplyTo: "id:childone", Content: "all green", SentAt: "2026-12-15T00:00:00Z"},
-			wantSubstrs: []string{"In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...})", "id:childone: all green"},
+			wantSubstrs: []string{"[2026-12-15T00:00:00Z] id:childone: all green\n"},
 			wantAbsent:  []string{"pi.send", "[subagent"},
 			wantContact: "id:childone",
 		},
@@ -273,7 +273,7 @@ func TestPostChildMailEnqueuesAndFormatsInMailboxRecv(t *testing.T) {
 					t.Fatalf("mailbox.recv lacks %q: %q", want, out)
 				}
 			}
-			for _, unwanted := range tc.wantAbsent {
+			for _, unwanted := range append(tc.wantAbsent, "In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...})") {
 				if strings.Contains(out, unwanted) {
 					t.Fatalf("mailbox.recv unexpectedly contained %q: %q", unwanted, out)
 				}
@@ -354,7 +354,6 @@ func TestRunnerChildMailWakesAndDeliversToParentMailbox(t *testing.T) {
 
 	out := callToolWithKey(t, bf.server, 3, bf.key, "mailbox.recv", nil)
 	for _, want := range []string{
-		"In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...})",
 		wsmailbox.ReplyIDPrefix + childID + ": all green",
 		wsmailbox.ReplyIDPrefix + childID + ": turn failed: boom",
 	} {
@@ -362,7 +361,7 @@ func TestRunnerChildMailWakesAndDeliversToParentMailbox(t *testing.T) {
 			t.Fatalf("mailbox.recv lacks %q: %q", want, out)
 		}
 	}
-	if strings.Contains(out, "pi.send") || strings.Contains(out, "[subagent") {
+	if strings.Contains(out, "pi.send") || strings.Contains(out, "[subagent") || strings.Contains(out, "In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...})") {
 		t.Fatalf("mailbox.recv kept retired formatting: %q", out)
 	}
 	if entry, _ := replyEntryFor(t, bf.key); len(entry.Contacts) != 1 || entry.Contacts[wsmailbox.ReplyIDPrefix+childID] == (wsmailbox.Contact{}) {
