@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -198,91 +200,111 @@ func TestExecBindKeepsTheHoldWhileItReads(t *testing.T) {
 	}
 }
 
-// A worker whose session owns a live exec job holds its done report until
-// the job ends; then the report goes to its parent.
+// A worker whose session owns a live exec job suppresses TurnDone auto-mail
+// and preserves shell-only derived holding while the job runs; when the job
+// ends, holding clears without fallback mail synthesis, while terminal errors
+// still mail the parent even while holding.
 func TestExecWorkerReportHeldWhileItsJobRuns(t *testing.T) {
 	t.Parallel()
-	h, _ := newHeldWorkerHarness(t)
+	h, got := newHeldWorkerHarness(t)
 	jobs := newFakeExecJobs()
 	h.runner.BindExecJobs(jobs)
 	worker, holder := spawnRecoveryWorker(t, h)
 	jobs.set(worker.ID, 1)
 	h.runner.ExecJobsChanged()
-	waited := make(chan TurnResult, 1)
-	go func() {
-		res, _ := h.runner.wait(context.Background(), worker.ID, 10*time.Second, true)
-		waited <- res
-	}()
-	eventually(t, "the parent's wait", func() bool {
-		c := h.runner.conv(worker.ID)
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return len(c.parentWaits) > 0
-	})
 	h.holders.out(holder, recoveryWorkerReply("started the build; its completion comes as a message")...)
 	h.idle(worker.ID)
-	select {
-	case res := <-waited:
-		t.Fatalf("the report went out while the job ran: %+v", res)
-	case <-time.After(300 * time.Millisecond):
-	}
-	if st := h.state(worker.ID); st.Status != StatusIdle || !st.Holding || !st.HoldingShell {
-		t.Fatalf("worker state %+v", st)
-	}
 	c := h.runner.conv(worker.ID)
-	var held bool
-	c.do(func() { held = c.heldRes != nil })
-	if !held {
-		t.Fatal("the done turn is not held")
+	wstestutil.Wait(t, "Turn 1 settled while holding for live exec job", func() (bool, string) {
+		rec := h.record(worker.ID)
+		st := h.state(worker.ID)
+		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+				st.Status == StatusIdle && st.Holding && st.HoldingShell && st.LiveExec,
+			fmt.Sprintf("rec=%+v st=%+v", rec, st)
+	})
+	c.do(func() {})
+	if mails := got.list(); len(mails) != 0 {
+		t.Fatalf("TurnDone mail went out while the job ran: %+v", mails)
 	}
+	waitCtx, waitCancel := wstestutil.WaitContext(t)
+	defer waitCancel()
+	if res, err := h.runner.Wait(waitCtx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "started the build; its completion comes as a message" {
+		t.Fatalf("settled Wait while holding = %+v, err=%v", res, err)
+	}
+
 	jobs.set(worker.ID, 0)
 	h.runner.ExecJobsChanged()
-	select {
-	case res := <-waited:
-		if res.Status != TurnDone {
-			t.Fatalf("released report: %+v", res)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the report was not released once the job ended")
+	wstestutil.Wait(t, "derived holding clears once the job ended", func() (bool, string) {
+		st := h.state(worker.ID)
+		return !st.Holding && !st.HoldingShell && !st.LiveExec, fmt.Sprintf("st=%+v", st)
+	})
+	c.do(func() {})
+	if mails := got.list(); len(mails) != 0 {
+		t.Fatalf("unexpected fallback mail synthesized when job ended: %+v", mails)
+	}
+
+	// Terminal failures still mail the parent even while a live exec job holds.
+	jobs.set(worker.ID, 1)
+	h.runner.ExecJobsChanged()
+	if _, err := h.runner.Send(worker.ID, "fail while job runs"); err != nil {
+		t.Fatal(err)
+	}
+	h.holders.out(holder, stateLine(HarnessRunning), `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"build failed"}`, stateLine(HarnessIdle))
+	wstestutil.Wait(t, "terminal failure mail while holding for live exec", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	mail := got.lead()[0]
+	wantBody := childMailBody(TurnResult{Status: TurnFailed, Error: "build failed"})
+	if mail.recipient != leadParent.ReplyID || mail.env.From != "" || mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || mail.env.Content != wantBody {
+		t.Fatalf("terminal error child mail = %+v, want replyTo=%q content=%q", mail, wsmailbox.ReplyIDPrefix+worker.ID, wantBody)
+	}
+	if st := h.state(worker.ID); !st.Holding || !st.HoldingShell || !st.LiveExec {
+		t.Fatalf("worker state after terminal error while exec runs = %+v", st)
+	}
+	if rec := h.record(worker.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("record after terminal error = %+v", rec)
 	}
 }
 
 // A daemon that settles a predecessor's jobs raises change signals before
 // it binds them; binding still has every conversation the unbound hold kept
-// reconsider it, so a held report with no live job goes out.
+// reconsider it, clearing pre-bind holding without synthesizing fallback mail
+// when no live job remains.
 func TestExecBindReleasesReportsHeldBeforeBinding(t *testing.T) {
 	t.Parallel()
-	h, _ := newHeldWorkerHarness(t)
+	h, got := newHeldWorkerHarness(t)
 	h.runner.ExpectExecJobs()
 	worker, holder := spawnRecoveryWorker(t, h)
-	waited := make(chan TurnResult, 1)
-	go func() {
-		res, _ := h.runner.wait(context.Background(), worker.ID, 10*time.Second, true)
-		waited <- res
-	}()
-	eventually(t, "the parent's wait", func() bool {
-		c := h.runner.conv(worker.ID)
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return len(c.parentWaits) > 0
-	})
 	h.holders.out(holder, recoveryWorkerReply("done")...)
 	h.idle(worker.ID)
 	// A change signal while the jobs settle, before binding.
 	h.runner.ExecJobsChanged()
-	select {
-	case res := <-waited:
-		t.Fatalf("the report went out before the jobs were bound: %+v", res)
-	case <-time.After(300 * time.Millisecond):
+	c := h.runner.conv(worker.ID)
+	c.do(func() {})
+	if st := h.state(worker.ID); st.Status != StatusIdle || !st.Holding || !st.HoldingShell {
+		t.Fatalf("worker state before binding = %+v", st)
 	}
+	if mails := got.list(); len(mails) != 0 {
+		t.Fatalf("TurnDone mail went out before the jobs were bound: %+v", mails)
+	}
+	waitCtx, waitCancel := wstestutil.WaitContext(t)
+	defer waitCancel()
+	if res, err := h.runner.Wait(waitCtx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "done" {
+		t.Fatalf("settled Wait before binding = %+v, err=%v", res, err)
+	}
+
 	h.runner.BindExecJobs(newFakeExecJobs())
-	select {
-	case res := <-waited:
-		if res.Status != TurnDone {
-			t.Fatalf("released report: %+v", res)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("binding did not release the held report")
+	wstestutil.Wait(t, "binding clears pre-bind holding", func() (bool, string) {
+		st := h.state(worker.ID)
+		return !st.Holding && !st.HoldingShell, fmt.Sprintf("st=%+v", st)
+	})
+	c.do(func() {})
+	if mails := got.list(); len(mails) != 0 {
+		t.Fatalf("binding synthesized unexpected fallback mail: %+v", mails)
+	}
+	if rec := h.record(worker.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("settled record after bind = %+v", rec)
 	}
 }
 
@@ -499,10 +521,10 @@ func TestExecCloseWithoutOpenJobsRefusesOverAnIncompleteHolderScan(t *testing.T)
 	}
 }
 
-// A held agy worker that owns a live exec job keeps holding its done report
-// when a child's report opens its successor turn: the held turn is superseded
-// by the successor, which reports later, not published at the successor's
-// send.
+// An idle agy worker that owns a live exec job stays in derived holding when
+// a child's report opens its successor turn: the suppressed Turn 1 auto-mail
+// is not mailed at the successor's send, and once the job ends and Turn 2
+// finishes, only Turn 2's ChildMail reaches the parent.
 func TestAgyHeldWorkerKeepsItsReportForALiveExecJobAtAChildReport(t *testing.T) {
 	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
@@ -513,19 +535,50 @@ func TestAgyHeldWorkerKeepsItsReportForALiveExecJobAtAChildReport(t *testing.T) 
 	h.runner.ExecJobsChanged()
 	completeRecoveryWorker(t, h, BackendAgy, holder)
 	c := h.runner.conv(id)
-	eventually(t, "the done turn held for the live job", func() bool {
-		var held bool
-		c.do(func() { held = c.heldRes != nil })
-		return held
+	wstestutil.Wait(t, "Turn 1 settled while holding for live exec job", func() (bool, string) {
+		rec := h.record(id)
+		st := h.state(id)
+		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+				st.Status == StatusIdle && st.Holding && st.HoldingShell,
+			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
+	c.do(func() {})
+	if mails := got.list(); len(mails) != 0 {
+		t.Fatalf("suppressed Turn 1 mailed while exec ran: %+v", mails)
+	}
 	c.do(func() {
 		c.update(func(rec *Record) { rec.Reports = append(rec.Reports, "child result") })
 		c.signalInbox()
 	})
-	eventually(t, "the child report's successor turn", func() bool { return len(agyPromptIDs(h, holder)) == 2 })
+	wstestutil.Wait(t, "the child report's successor turn", func() (bool, string) {
+		prompts := agyPromptIDs(h, holder)
+		return len(prompts) == 2, fmt.Sprintf("prompts=%d", len(prompts))
+	})
 	c.do(func() {})
 	if reps := got.list(); len(reps) != 0 {
-		t.Fatalf("the held report was published at the successor's send while its exec job runs: %+v", reps)
+		t.Fatalf("suppressed Turn 1 mailed at successor send while its exec job runs: %+v", reps)
+	}
+
+	jobs.set(id, 0)
+	h.runner.ExecJobsChanged()
+	prompt2 := agyPromptIDs(h, holder)[1]
+	h.holders.out(holder,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"successor ack"}}}}`,
+		jsonLine(map[string]any{"jsonrpc": "2.0", "id": prompt2, "result": map[string]any{"stopReason": "end_turn"}}))
+	wstestutil.Wait(t, "successor Turn 2 child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	rep := got.lead()[0]
+	wantBody := childMailBody(TurnResult{Status: TurnDone, Message: "successor ack"})
+	if rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != wantBody {
+		t.Fatalf("successor child mail = %+v, want replyTo=%q content=%q", rep, wsmailbox.ReplyIDPrefix+id, wantBody)
+	}
+	if st := h.state(id); st.Holding || st.HoldingShell {
+		t.Fatalf("worker remained holding after Turn 2 settled = %+v", st)
+	}
+	if rec := h.record(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("worker record after Turn 2 = %+v", rec)
 	}
 }
 
@@ -832,7 +885,7 @@ func TestDescendantActivePredicate(t *testing.T) {
 	r := &Runner{}
 	live := map[string]int{"exec": 1, "closed-exec": 1}
 	r.exec.live.Store(&live)
-	interrupted := &PendingReport{Result: TurnResult{Status: TurnInterrupted, Error: "stopped"}}
+	interrupted := turnStamp(1, TurnInterrupted)
 	for _, tc := range []struct {
 		name string
 		st   State
@@ -845,7 +898,7 @@ func TestDescendantActivePredicate(t *testing.T) {
 		{"background", State{ID: "bg", Status: StatusIdle, BackgroundTasks: 1}, Record{}, true},
 		{"live exec", State{ID: "exec", Status: StatusIdle}, Record{}, true},
 		{"held with error", State{ID: "h", Status: StatusIdle, Held: 1, Error: "x"}, Record{}, true},
-		{"awaited", State{ID: "aw", Status: StatusIdle}, Record{PendingReports: []PendingReport{{ID: "p"}}}, true},
+		{"awaited", State{ID: "aw", Status: StatusIdle}, Record{TurnOpen: true}, true},
 		{"unsettled error", State{ID: "e", Status: StatusIdle, Error: "boom"}, Record{}, true},
 		{"settled interrupt", State{ID: "si", Status: StatusIdle, Error: "stopped"}, Record{LastTurn: interrupted}, false},
 		{"closed", State{ID: "closed-exec", Status: StatusClosed, Error: "boom"}, Record{}, false},
@@ -977,16 +1030,20 @@ func TestExecEndFromExitDeliversNoticeBeforeReleaseHeld(t *testing.T) {
 			}
 
 			// Complete Turn 1 while the async exec job is running: its interim
-			// report must be held, not published.
+			// TurnDone mail must be suppressed while derived holding is active.
 			if backend == BackendClaude {
 				h.holders.out(holder, replyLine("u1", "Waiting for "+job.ID), resultLine(), stateLine(HarnessIdle))
 			} else {
 				h.holders.out(holder, codexSyntheticEnd("t1", "Waiting for "+job.ID, "completed"))
 			}
-			eventually(t, "Turn 1 held while exec runs", func() bool {
+			wstestutil.Wait(t, "Turn 1 settled while holding for live exec", func() (bool, string) {
 				rec := h.record(id)
-				return !rec.TurnOpen && rec.HeldTurn != nil && strings.Contains(rec.HeldTurn.Message, "Waiting for ")
+				st := h.state(id)
+				return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+						st.Status == StatusIdle && st.Holding && st.HoldingShell,
+					fmt.Sprintf("rec=%+v st=%+v", rec, st)
 			})
+			h.runner.conv(id).do(func() {})
 			if reps := got.list(); len(reps) != 0 {
 				t.Fatalf("Turn 1 published while exec runs: %+v", reps)
 			}
@@ -998,19 +1055,21 @@ func TestExecEndFromExitDeliversNoticeBeforeReleaseHeld(t *testing.T) {
 			}
 			wantNotice := "[ws exec] " + job.ID
 			if backend == BackendClaude {
-				eventually(t, "Turn 2 receives exec completion notice", func() bool {
-					return slices.ContainsFunc(h.holders.inputs(holder, ""), func(s string) bool {
+				wstestutil.Wait(t, "Turn 2 receives exec completion notice", func() (bool, string) {
+					inputs := h.holders.inputs(holder, "")
+					return slices.ContainsFunc(inputs, func(s string) bool {
 						return strings.Contains(s, wantNotice)
-					})
+					}), fmt.Sprintf("inputs=%q", inputs)
 				})
 			} else {
-				eventually(t, "Turn 2 receives exec completion notice", func() bool {
-					return slices.ContainsFunc(h.holders.acpInputs(holder, "turn/start"), func(s json.RawMessage) bool {
+				wstestutil.Wait(t, "Turn 2 receives exec completion notice", func() (bool, string) {
+					inputs := h.holders.acpInputs(holder, "turn/start")
+					return slices.ContainsFunc(inputs, func(s json.RawMessage) bool {
 						return strings.Contains(string(s), wantNotice)
-					})
+					}), fmt.Sprintf("acpInputs=%d", len(inputs))
 				})
 			}
-			// Sync the worker loop so any releaseLater/inboxChanged has run.
+			// Sync the worker loop so refreshHolding/inboxChanged has run.
 			h.runner.conv(id).do(func() {})
 			if reps := got.list(); len(reps) != 0 {
 				t.Fatalf("Turn 1 interim body leaked on exec completion: %+v", reps)
@@ -1021,11 +1080,25 @@ func TestExecEndFromExitDeliversNoticeBeforeReleaseHeld(t *testing.T) {
 			} else {
 				h.holders.out(holder, codexSyntheticEnd("t2", "Final report after exec", "completed"))
 			}
-			eventually(t, "Turn 2 final report published", func() bool {
-				return len(got.lead()) == 1
+			wstestutil.Wait(t, "Turn 2 final child mail published", func() (bool, string) {
+				mails := got.lead()
+				return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
 			})
-			if rep := got.lead()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "Final report after exec" {
-				t.Fatalf("published report = %+v, want Turn 2 final report", rep.Result)
+			rep := got.lead()[0]
+			wantBody := childMailBody(TurnResult{Status: TurnDone, Message: "Final report after exec"})
+			if rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != wantBody {
+				t.Fatalf("published child mail = %+v, want replyTo=%q content=%q", rep, wsmailbox.ReplyIDPrefix+id, wantBody)
+			}
+			waitCtx, waitCancel := wstestutil.WaitContext(t)
+			defer waitCancel()
+			if res, err := h.runner.Wait(waitCtx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "Final report after exec" {
+				t.Fatalf("Wait after Turn 2 = %+v, err=%v", res, err)
+			}
+			if rec := h.record(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+				t.Fatalf("record after Turn 2 = %+v", rec)
+			}
+			if st := h.state(id); st.Holding || st.HoldingShell {
+				t.Fatalf("worker holding after Turn 2 = %+v", st)
 			}
 		})
 	}
@@ -1069,9 +1142,10 @@ func (s endFromExitSink) HolderEvent(id string, ev wsholder.Event) {
 }
 
 // TestRestartNonDurableHeldWorkerWakesOnInboxExecNotice verifies that a
-// processless non-durable child restarted with a saved HeldTurn and an unread
-// exec completion notice sitting only in c.inbox (empty Queued/Reports) wakes
-// Turn 2 on startup and supersedes HeldTurn instead of remaining stuck.
+// processless non-durable child restarted after Turn 1 suppressed its auto-mail
+// while holding, with an unread exec completion notice sitting only in c.inbox
+// (empty Queued/Reports), wakes Turn 2 on startup and mails only Turn 2 instead
+// of leaking Turn 1.
 func TestRestartNonDurableHeldWorkerWakesOnInboxExecNotice(t *testing.T) {
 	t.Parallel()
 	h, got := childHarness(t)
@@ -1083,10 +1157,14 @@ func TestRestartNonDurableHeldWorkerWakesOnInboxExecNotice(t *testing.T) {
 	ex.set(w.ID, 1)
 	h.runner.ExecJobsChanged()
 	p1.reply("Waiting for exec_restart_1")
-	eventually(t, "Turn 1 held on disk", func() bool {
+	wstestutil.Wait(t, "Turn 1 settled while holding for live exec", func() (bool, string) {
 		rec := h.record(w.ID)
-		return !rec.TurnOpen && rec.HeldTurn != nil && rec.HeldTurn.Message == "Waiting for exec_restart_1"
+		st := h.state(w.ID)
+		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+				st.Status == StatusIdle && st.Holding && st.HoldingShell,
+			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
+	h.runner.conv(w.ID).do(func() {})
 	if reps := got.lead(); len(reps) != 0 {
 		t.Fatalf("Turn 1 published while exec ran: %+v", reps)
 	}
@@ -1110,21 +1188,38 @@ func TestRestartNonDurableHeldWorkerWakesOnInboxExecNotice(t *testing.T) {
 	if !strings.Contains(turn2, "exec_restart_1") || !strings.Contains(turn2, "echo done") {
 		t.Fatalf("Turn 2 prompt = %q, want exec completion notice", turn2)
 	}
+	h.runner.conv(w.ID).do(func() {})
 	if reps := got.lead(); len(reps) != 0 {
 		t.Fatalf("Turn 1 interim body leaked across restart: %+v", reps)
 	}
 	p2.reply("Final report after restart")
-	eventually(t, "Turn 2 final report published", func() bool { return len(got.lead()) == 1 })
-	if rep := got.lead()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "Final report after restart" {
-		t.Fatalf("published report = %+v, want Turn 2 final report", rep.Result)
+	wstestutil.Wait(t, "Turn 2 final child mail published", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	rep := got.lead()[0]
+	wantBody := childMailBody(TurnResult{Status: TurnDone, Message: "Final report after restart"})
+	if rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != wantBody {
+		t.Fatalf("published child mail = %+v, want replyTo=%q content=%q", rep, wsmailbox.ReplyIDPrefix+w.ID, wantBody)
+	}
+	waitCtx, waitCancel := wstestutil.WaitContext(t)
+	defer waitCancel()
+	if res, err := h.runner.Wait(waitCtx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "Final report after restart" {
+		t.Fatalf("Wait after Turn 2 = %+v, err=%v", res, err)
+	}
+	if rec := h.record(w.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("record after Turn 2 = %+v", rec)
+	}
+	if st := h.state(w.ID); st.Holding || st.HoldingShell {
+		t.Fatalf("worker holding after Turn 2 = %+v", st)
 	}
 }
 
-// TestExecNoticeRefusedWakePublishesHeldReport verifies that when a held
-// worker with a pending or queued <ws:exec> completion notice has its wake
-// refused at admission, pendingExecNoticeHoldsReport (!wakeRefused) and
-// refuseStart/inboxChanged releaseHeld publish the held report to the parent
-// rather than wedging it forever.
+// TestExecNoticeRefusedWakePublishesHeldReport verifies that when a worker
+// with a pending or queued <ws:exec> completion notice has its wake refused at
+// admission, wakeRefused=true keeps pending exec notices from latching derived
+// holding true once the live exec job clears, without synthesizing fallback
+// mail.
 func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
 	t.Run("AdmitCompletionThenExecExit", func(t *testing.T) {
 		t.Parallel()
@@ -1138,12 +1233,18 @@ func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
 		ex.set(w, 1)
 		h.runner.ExecJobsChanged()
 		wp.reply("Waiting for exec_refused_live")
-		eventually(t, "Turn 1 held while exec runs", func() bool {
+		wstestutil.Wait(t, "Turn 1 settled while holding for live exec", func() (bool, string) {
 			rec := h.record(w)
-			return !rec.TurnOpen && rec.HeldTurn != nil && rec.HeldTurn.Message == "Waiting for exec_refused_live"
+			st := h.state(w)
+			return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+					st.Status == StatusIdle && st.Holding && st.HoldingShell,
+				fmt.Sprintf("rec=%+v st=%+v", rec, st)
 		})
 		wp.exit()
-		eventually(t, "worker process exited", func() bool { return !h.state(w).Process })
+		wstestutil.Wait(t, "worker process exited", func() (bool, string) {
+			st := h.state(w)
+			return !st.Process, fmt.Sprintf("st=%+v", st)
+		})
 
 		if _, err := h.runner.SetPermissionLevel(parent, PermissionReadOnly); err != nil {
 			t.Fatalf("SetPermissionLevel(parent): %v", err)
@@ -1156,21 +1257,30 @@ func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
 		if out, err := h.runner.AdmitCompletion(w, owner.Gen, "exec:exec_refused_live:exit", notice); err != nil || out != CompletionAccepted {
 			t.Fatalf("AdmitCompletion = %v, %v", out, err)
 		}
-		eventually(t, "exec notice wake refused", func() bool {
+		wstestutil.Wait(t, "exec notice wake refused", func() (bool, string) {
 			st := h.state(w)
-			return !st.Process && strings.Contains(st.Error, "above the parent's current level read-only")
+			return !st.Process && strings.Contains(st.Error, "above the parent's current level read-only"), fmt.Sprintf("st=%+v", st)
 		})
+		if st := h.state(w); !st.Holding || !st.HoldingShell {
+			t.Fatalf("worker holding cleared before exec job ended: %+v", st)
+		}
+		h.runner.conv(w).do(func() {})
 		if reps := got.list(); len(reps) != 0 {
-			t.Fatalf("held report published before exec job cleared: %+v", reps)
+			t.Fatalf("child mail sent while exec job still ran: %+v", reps)
 		}
 
 		ex.set(w, 0)
 		h.runner.ExecJobsChanged()
-		eventually(t, "held report published after wake refusal", func() bool { return len(got.list()) == 1 })
-		rep := got.list()[0]
-		if rep.Parent.Kind != ParentConversation || rep.Parent.ReplyID != parent ||
-			rep.Result.ID != w || rep.Result.Status != TurnDone || rep.Result.Message != "Waiting for exec_refused_live" {
-			t.Fatalf("published report = %+v, want held Turn 1 report to parent %s", rep, parent)
+		wstestutil.Wait(t, "holding cleared after wake refusal and exec job end", func() (bool, string) {
+			st := h.state(w)
+			return !st.Holding && !st.HoldingShell && !st.LiveExec, fmt.Sprintf("st=%+v", st)
+		})
+		h.runner.conv(w).do(func() {})
+		if reps := got.list(); len(reps) != 0 {
+			t.Fatalf("unexpected fallback mail synthesized after wake refusal: %+v", reps)
+		}
+		if rec := h.record(w); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+			t.Fatalf("worker record after wake refusal = %+v", rec)
 		}
 	})
 
@@ -1186,9 +1296,12 @@ func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
 		ex.set(w, 1)
 		h.runner.ExecJobsChanged()
 		wp.reply("Waiting for exec_queued_refused")
-		eventually(t, "Turn 1 held while exec runs", func() bool {
+		wstestutil.Wait(t, "Turn 1 settled while holding for live exec", func() (bool, string) {
 			rec := h.record(w)
-			return !rec.TurnOpen && rec.HeldTurn != nil && rec.HeldTurn.Message == "Waiting for exec_queued_refused"
+			st := h.state(w)
+			return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+					st.Status == StatusIdle && st.Holding && st.HoldingShell,
+				fmt.Sprintf("rec=%+v st=%+v", rec, st)
 		})
 
 		if _, err := h.runner.SetPermissionLevel(parent, PermissionReadOnly); err != nil {
@@ -1209,15 +1322,18 @@ func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
 		h.runner.ExecJobsChanged()
 		gate.release()
 
-		eventually(t, "queued exec notice wake refused", func() bool {
+		wstestutil.Wait(t, "queued exec notice wake refused and holding cleared", func() (bool, string) {
 			st := h.state(w)
-			return !st.Process && strings.Contains(st.Error, "above the parent's current level read-only")
+			return !st.Process && !st.Holding && !st.HoldingShell &&
+					strings.Contains(st.Error, "above the parent's current level read-only"),
+				fmt.Sprintf("st=%+v", st)
 		})
-		eventually(t, "held report published after queued wake refusal", func() bool { return len(got.list()) == 1 })
-		rep := got.list()[0]
-		if rep.Parent.Kind != ParentConversation || rep.Parent.ReplyID != parent ||
-			rep.Result.ID != w || rep.Result.Status != TurnDone || rep.Result.Message != "Waiting for exec_queued_refused" {
-			t.Fatalf("published report = %+v, want held Turn 1 report to parent %s", rep, parent)
+		h.runner.conv(w).do(func() {})
+		if reps := got.list(); len(reps) != 0 {
+			t.Fatalf("unexpected fallback mail synthesized after queued wake refusal: %+v", reps)
+		}
+		if rec := h.record(w); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+			t.Fatalf("worker record after queued wake refusal = %+v", rec)
 		}
 	})
 }
