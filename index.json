@@ -527,18 +527,8 @@
     "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
       "registered_at": "2026-12-14T20:51:35Z"
     },
-    "261215-bug-testmain-scrub-env-isolation-leak": {
-      "registered_at": "2026-12-14T20:09:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T20:18:06Z",
-        "impl": {
-          "branch": "impl/develop/hefty-shove-fang"
-        }
-      }
+    "261215-bug-wsagent-three-preexisting-test-flakes": {
+      "registered_at": "2026-12-14T21:08:55Z"
     }
   }
 }
