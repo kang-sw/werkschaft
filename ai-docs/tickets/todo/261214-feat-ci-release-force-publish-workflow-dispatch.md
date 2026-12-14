@@ -12,15 +12,6 @@ However, `.github/workflows/ws-mcp-release.yml:96-114` enforces `Require green w
 
 This ticket introduces a clean, auditable `workflow_dispatch` force-publish path so owner-approved Run 2 disproof exceptions can publish existing or newly pushed tags without ever committing temporary workflow edits or reverts to `main`.
 
-## Open Decision Queue
-
-Last ID: (2936)
-
-- (2935) [open] [announced] Compatibility Tier T0, standalone `feat` ticket placement, and downstream-neutral playbook boundary
-  Citation: `ai-docs/manuals/release-compatibility.md` (edits are limited to `.github/workflows/ws-mcp-release.yml`, `.github/workflows/werkschaft-tauri-build.yml`, `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go`, and `ai-docs/ship/ws.md` — zero cross-version MCP, wire, or store surface changes -> T0) and `ai-docs/manuals/shipped-surface-boundary.md:20-38` (repo-specific `gh workflow run` force-publish instructions live exclusively in `ai-docs/ship/ws.md`; shipped `agents-plugin-wsflow/rsrc/lead-ship/lead-ship.md` and `ship-handler.md` stay downstream-neutral and untouched).
-- (2936) [open] [technical] Support both stable (`vX.Y.Z`) and canary (`vX.Y.Z-canary.N`) tags, and log force-publish `reason` in Actions Job Summary only (excluded from public GitHub Release notes)
-  `both stable and canary tags + Actions Job Summary-only reason logging` over `stable-only support or exposing internal CI-override reasons in public GitHub Release notes` - reuses the existing tag regex and routing in `.github/workflows/ws-mcp-release.yml:67-85,205` while keeping internal CI-override rationales auditable in Actions without polluting user-facing release notes.
-
 ## Decisions
 
 - **(2924)=a — Dispatch on `--ref main` with `tag`, `force_skip_ci_gate`, and `reason` inputs, plumbing `checkout_ref`/`publish_tag` across release workflows:**
@@ -31,6 +22,13 @@ Last ID: (2936)
 - **(2925)=a — Enforce authorization via repository `write` permission, mandatory `reason` fail-fast, Actions Job Summary audit record, and `ai-docs/ship/ws.md` Final Gate approval (no GitHub Environment gate):**
   - Require repository `write` permission (inherent to `workflow_dispatch`), fail fast when `force_skip_ci_gate == true` lacks a non-empty `reason` or valid `tag`, write a clear override audit block (`actor`, `tag`, `tag_sha`, `reason`, workflow run URL) to `$GITHUB_STEP_SUMMARY`, and document that force-publish is invoked only after explicit Owner Final Gate approval in `ai-docs/ship/ws.md`.
   - *Rejected:* Option C (adding a dedicated GitHub Environment such as `production-override` with required reviewers — adds extra GitHub UI clicks and repository-to-environment secret migration friction on a single-maintainer repository that already gates publish on `ship/ws.md` Final Gate).
+- **(2935)=ok — Compatibility Tier T0, standalone `feat` ticket placement, and downstream-neutral playbook boundary:**
+  - Compatibility Tier **T0 (transparent)** per `ai-docs/manuals/release-compatibility.md`: edits are confined to `.github/workflows/ws-mcp-release.yml`, `.github/workflows/werkschaft-tauri-build.yml`, `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go`, and `ai-docs/ship/ws.md`, touching zero cross-version MCP, wire, or store surfaces.
+  - Standalone `feat` ticket `261214-feat-ci-release-force-publish-workflow-dispatch`; repo-specific `gh workflow run` force-publish commands live exclusively in `ai-docs/ship/ws.md`, leaving shipped `agents-plugin-wsflow/rsrc/lead-ship/lead-ship.md` and `ship-handler.md` downstream-neutral and untouched per `ai-docs/manuals/shipped-surface-boundary.md:20-38`.
+- **(2936)=ok — Support both stable (`vX.Y.Z`) and canary (`vX.Y.Z-canary.N`) tags, and log force-publish `reason` in Actions Job Summary only:**
+  - Validate `tag` against both stable (`vX.Y.Z`) and canary (`vX.Y.Z-canary.N`) tag patterns (`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-canary\.(0|[1-9][0-9]*))?$`), matching `.github/workflows/ws-mcp-release.yml:67-85,205`.
+  - Record the force-publish `reason` strictly in `$GITHUB_STEP_SUMMARY` (Actions Job Summary) and never inject internal CI-override rationales into public user-facing GitHub Release notes.
+  - *Rejected:* Supporting stable tags only, or echoing internal CI-override reasons into public GitHub Release notes.
 
 ## Constraints
 
@@ -49,8 +47,8 @@ Last ID: (2936)
    - Update `concurrency.group` to key on the resolved tag/ref (`inputs.tag || github.ref`) with `cancel-in-progress: false`.
    - Add a preflight validation & ref-resolution step in `build` that:
      - Rejects invalid combinations (e.g., `force_skip_ci_gate=true` with blank/whitespace `reason`, missing/invalid `tag`, non-existent remote tag, or combining `force_skip_ci_gate=true` with `tauri_dry_run=true`).
-     - Resolves `checkout_ref`, `publish_tag`, and `tag_sha` (tag regex/scope per `(2936)` once settled).
-     - Writes a structured override audit record (`actor`, `tag`, `tag_sha`, `reason`) to `$GITHUB_STEP_SUMMARY` when `force_skip_ci_gate == true` (visibility in public release notes per `(2936)` once settled).
+     - Resolves `checkout_ref`, `publish_tag`, and `tag_sha` for both stable (`vX.Y.Z`) and canary (`vX.Y.Z-canary.N`) tags per `(2936)`.
+     - Writes a structured override audit record (`actor`, `tag`, `tag_sha`, `reason`) to `$GITHUB_STEP_SUMMARY` only when `force_skip_ci_gate == true` (never injected into public GitHub Release notes, per `(2936)`).
    - Pass explicit `checkout_ref` to `actions/checkout@v5` in `build` and `windows-smoke`; skip `Require green ws-mcp CI on the tagged commit` only when `github.event_name == 'workflow_dispatch' && inputs.force_skip_ci_gate && inputs.reason != '' && inputs.tag != ''` (normal `push.tags` and non-forced dispatches remain gated).
    - Route `Select the Electron build version`, `Build release assets`, `publish`, and `tauri-desktop` to use resolved `publish_tag` / `checkout_ref` / `tag_sha` rather than assuming `github.ref` is `refs/tags/*`.
 2. **Update `.github/workflows/werkschaft-tauri-build.yml`:**
