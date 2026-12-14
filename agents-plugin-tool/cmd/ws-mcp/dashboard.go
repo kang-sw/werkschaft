@@ -128,6 +128,8 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	}
 	doStates, closeDoStates := newDaemonDoStates(logw)
 	defer closeDoStates()
+	rationaleCache, closeRationaleCache := newDaemonRationaleCache(logw)
+	defer closeRationaleCache()
 	boards := mcp.NewWhiteboardStores(dir, logw)
 	records, sessions, readers := newDaemonReaders(boards)
 	// Close the shared lineage index handles (flushing queued index writes)
@@ -321,7 +323,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	readers.bindNudges(nudges, records, dir)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, mailLabels: labels.label, remote: remoteMail}
+	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, mailLabels: labels.label, remote: remoteMail}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
 		Pool:          ephemeralPool,
@@ -411,6 +413,8 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		WorkspacesFile: wsdashboard.WorkspacesFilePath(configPath),
 		Sessions:       sessions,
 		Config:         settings,
+		// Warmed after a post-boot delay, then closed by the daemon.
+		RationaleCache: rationaleCache,
 		Worktrees:      sessions,
 		MailWake:       wswake.Mailbox,
 		// Best-effort badge data: reads an existing do-state.db only and

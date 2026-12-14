@@ -29,14 +29,24 @@ import (
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweb"
 )
 
 type Server struct {
-	doStatesMu               sync.Mutex
-	doStates                 *wsdostate.DoStateStores
-	doStatesOwned            bool
+	doStatesMu    sync.Mutex
+	doStates      *wsdostate.DoStateStores
+	doStatesOwned bool
+	// rationaleCache* is the rationale.query commit cache (rationale_cache.go):
+	// daemon-injected, or created on first use and owned by a standalone server.
+	// Hosted marks a daemon-hosted server without an injected manager (no
+	// cache); Closed stops Close's successors from creating another.
+	rationaleCacheMu         sync.Mutex
+	rationaleCache           *wsrationalecache.Manager
+	rationaleCacheOwned      bool
+	rationaleCacheHosted     bool
+	rationaleCacheClosed     bool
 	doLimits                 wsdo.Limits
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool

@@ -437,6 +437,7 @@ func (d *Daemon) Close() {
 		if d.gcDone != nil {
 			<-d.gcDone
 		}
+		d.stopRationaleWarm()
 		if d.lockMetrics != nil {
 			<-d.lockMetrics.done
 			d.lockMetrics.close()
@@ -569,6 +570,9 @@ func (d *Daemon) Close() {
 		d.closeConvIndex()
 		d.closeInsightsReports()
 		d.closeInsights()
+		// After hosted calls (which query it) drained, before SQLite metadata
+		// closes and the lock is released.
+		d.closeRationaleCache()
 		if d.meta != nil {
 			if err := d.meta.Close(); err != nil {
 				fmt.Fprintf(d.log, "dashboard: metadata store close: %v\n", err)

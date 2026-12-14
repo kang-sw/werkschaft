@@ -1,0 +1,182 @@
+package wsrationale
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Commit is one immutable commit as the uncached pathless scan reads it:
+// `git log --date=short --diff-merges=first-parent --name-only`. Every field
+// is a pure function of the commit OID (given a fixed shallow boundary), so a
+// cache may key it by Hash and share it across worktrees. Derived rationale
+// (AI Context / Ticket Updates blocks, stems) is never part of it: queryScan
+// derives those at read time with the running binary's parser.
+type Commit struct {
+	Hash string
+	// Date is the author date in the author's zone, YYYY-MM-DD (%ad with
+	// --date=short), exactly as the uncached scan records it.
+	Date string
+	// CommitterUnix is the committer timestamp in seconds since the epoch; git's
+	// --since-as-filter compares it against the since boundary.
+	CommitterUnix int64
+	// CommitterTZ is the committer zone offset, for example "+0900".
+	CommitterTZ string
+	Subject     string
+	Body        string
+	// Paths is the first-parent changed path list in git's output order.
+	Paths []string
+}
+
+// CommitQuery describes the pathless scan a CommitSource reproduces.
+type CommitQuery struct {
+	// Since is the YYYY-MM-DD bound the uncached scan received (before its
+	// seven-day cushion); empty means full history.
+	Since string
+	// SinceUnix is the committer-timestamp boundary git applies for Since
+	// (see SinceFilterUnix): a commit is selected when CommitterUnix >=
+	// SinceUnix. Zero when Since is empty.
+	SinceUnix int64
+}
+
+// CommitSource supplies the commits of a pathless queryScan (no pathspec:
+// unfiltered, since-only, and the unsupported-prefix global fallback) from a
+// store other than a fresh git walk.
+type CommitSource interface {
+	// Commits returns every commit reachable from root's HEAD that the
+	// uncached pathless scan selects, in `git rev-list HEAD` order and with no
+	// scan cap. ok=false with a nil error means the source cannot serve now
+	// (for example an incomplete cache). Any error or ok=false makes queryScan
+	// answer through the bounded git scan instead, so a source failure never
+	// fails the query. Implementations honor ctx and never wait on background
+	// work.
+	Commits(ctx context.Context, root string, q CommitQuery) (commits []Commit, ok bool, err error)
+}
+
+// CommitLogArgs returns git log arguments (without revisions or pathspecs)
+// whose output ParseCommitLog reads into Commit values. Per-commit fields and
+// path lists match the uncached scan's (--date=short,
+// --diff-merges=first-parent, --name-only).
+func CommitLogArgs() []string {
+	return []string{
+		"--date=short",
+		"--diff-merges=first-parent",
+		"--name-only",
+		"--pretty=format:" + recSep + "%H" + fieldSep + "%ad" + fieldSep + "%ct" + fieldSep + "%cI" + fieldSep + "%s" + fieldSep + "%b" + bodyEnd,
+	}
+}
+
+// ParseCommitLog streams records produced by CommitLogArgs to fn. An error
+// from fn (including wsgit.ErrStopStream) stops parsing and is returned.
+func ParseCommitLog(rd io.Reader, fn func(Commit) error) error {
+	br := bufio.NewReaderSize(rd, 64<<10)
+	for {
+		raw, readErr := br.ReadBytes('\x1e')
+		if readErr != nil && readErr != io.EOF {
+			return readErr
+		}
+		if len(raw) > 0 {
+			if raw[len(raw)-1] == '\x1e' {
+				raw = raw[:len(raw)-1]
+			}
+			if c, ok := parseCommitLogChunk(string(raw)); ok {
+				if err := fn(c); err != nil {
+					return err
+				}
+			}
+		}
+		if readErr == io.EOF {
+			return nil
+		}
+	}
+}
+
+func parseCommitLogChunk(chunk string) (Commit, bool) {
+	if strings.TrimSpace(chunk) == "" {
+		return Commit{}, false
+	}
+	header, rest, hasBodyEnd := strings.Cut(chunk, bodyEnd)
+	fields := strings.SplitN(header, fieldSep, 6)
+	if len(fields) < 6 {
+		return Commit{}, false
+	}
+	c := Commit{
+		Hash:    strings.TrimSpace(fields[0]),
+		Date:    strings.TrimSpace(fields[1]),
+		Subject: strings.TrimSpace(fields[4]),
+		Body:    fields[5],
+	}
+	if c.Hash == "" {
+		return Commit{}, false
+	}
+	c.CommitterUnix, _ = strconv.ParseInt(strings.TrimSpace(fields[2]), 10, 64)
+	c.CommitterTZ = isoZoneOffset(strings.TrimSpace(fields[3]))
+	if hasBodyEnd {
+		for _, line := range strings.Split(rest, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				c.Paths = append(c.Paths, line)
+			}
+		}
+	}
+	return c, true
+}
+
+// isoZoneOffset converts a strict ISO 8601 suffix ("+09:00" or "Z") to git's
+// "+0900" form.
+func isoZoneOffset(iso string) string {
+	if strings.HasSuffix(iso, "Z") {
+		return "+0000"
+	}
+	if len(iso) < 6 {
+		return ""
+	}
+	tz := iso[len(iso)-6:]
+	if (tz[0] != '+' && tz[0] != '-') || tz[3] != ':' {
+		return ""
+	}
+	return tz[:3] + tz[4:]
+}
+
+// SinceFilterUnix returns the committer-timestamp boundary git applies to the
+// uncached scan's `--since-as-filter=<since minus 7 days>` argument; git
+// selects a commit when its committer timestamp is >= the boundary. Git reads
+// that bare date through approxidate, which starts from localtime(now), keeps
+// now's time of day, and converts with mktime under now's tm_isdst, so the
+// result is the cushion date at now's wall-clock time and now's UTC offset
+// (not the date's own DST offset). now's location stands in for git's local
+// zone; callers pass time.Now(). since must be YYYY-MM-DD.
+func SinceFilterUnix(since string, now time.Time) (int64, error) {
+	date, err := time.Parse("2006-01-02", since)
+	if err != nil {
+		return 0, err
+	}
+	cushion := date.AddDate(0, 0, -7)
+	_, offset := now.Zone()
+	zone := time.FixedZone("", offset)
+	return time.Date(cushion.Year(), cushion.Month(), cushion.Day(), now.Hour(), now.Minute(), now.Second(), 0, zone).Unix(), nil
+}
+
+// sourceCommits asks src for a pathless scan's commits, reporting served=false
+// whenever the source cannot answer so the caller runs the bounded git scan.
+func sourceCommits(ctx context.Context, src CommitSource, root, since string) ([]rawCommit, bool) {
+	q := CommitQuery{Since: since}
+	if since != "" {
+		boundary, err := SinceFilterUnix(since, time.Now())
+		if err != nil {
+			return nil, false
+		}
+		q.SinceUnix = boundary
+	}
+	commits, ok, err := src.Commits(ctx, root, q)
+	if err != nil || !ok {
+		return nil, false
+	}
+	out := make([]rawCommit, len(commits))
+	for i, c := range commits {
+		out[i] = rawCommit{hash: c.Hash, date: c.Date, subject: c.Subject, body: c.Body, paths: c.Paths}
+	}
+	return out, true
+}

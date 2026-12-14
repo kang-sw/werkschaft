@@ -600,6 +600,10 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 			d.gcDone = make(chan struct{})
 		}
 	}
+	// The rationale cache warm-up's join channel and cancel likewise exist
+	// before Serve; it only waits (initial refresh, then the post-boot delay)
+	// before any git, so it never delays startup or InitialRefreshDone.
+	d.startRationaleWarm(opts)
 	// All recovery consumers have copied their state before publication.
 	if d.index != nil {
 		d.index.HydrateFromSnapshot(d.metaSnap)

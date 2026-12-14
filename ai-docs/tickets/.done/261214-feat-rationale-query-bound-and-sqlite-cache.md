@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d78708690d0e2070
 sage-review-completeness-reviewed: d78708690d0e2070
+completed: 2026-12-15
 ---
 
 # Rationale Query Bounded Streaming Scan and Clone-Shared SQLite Commit Cache
@@ -127,3 +128,39 @@ During dogfooding on `devenv` (`24,736` commits, 32 worktrees, Windows + AhnLab 
    - Unit + `-race` tests covering: cold chunked build + resume after mid-build cancellation; warm incremental delta on new commits; branch switch / force-push / unshallow invalidation; two worktrees on divergent `HEAD`s without thrash; concurrent multi-handle WAL reads/writes; per-clone and machine-wide backfill leases (one holder each; daemon and standalone exclusive; expiry takeover); standalone lazy backfill never delays the triggering query; corrupt DB / newer `schema_version` automatic fallback to uncached scan; exact result parity between cached and uncached pathless `queryScan` (including >`scanCap` history, merge topologies, and backdated commits whose author date differs from committer date under `since`); delayed idle warm-up cancellation on shutdown.
    - Measure and report before/after latency (`queryScan`, `scanTickets` split) and cache DB size.
    - Run `go vet ./...` and `go test -race ./internal/wsrationale ./internal/wsrationalecache ./internal/mcp ./internal/wsdashboard` on `w5090`.
+
+### Result (50f3145) - 2026-12-15
+
+- **What landed (`15fe4376..50f3145b` on `impl/develop/curvy-brook-flask`):**
+  - `a29f7075` spine: `wsrationale/source.go` SQLite-free seam (`CommitSource`, `Commit`, `CommitQuery`, `CommitLogArgs`, `ParseCommitLog`, `SinceFilterUnix`; `Options.CommitSource` consulted by `queryScan` only when the scan has no literal pathspecs); `wsgit.StdinStreamRunner` / `ExecRunner.StreamGitStdin`; `wsrationalecache` API skeleton.
+  - `364b264f` store/sync/pool: `<CloneProjectDir>/rationale-cache.db` schema v1 (`meta`, `paths` dictionary, raw `commits` rows with uvarint path ids, `complete_tips` pruned to 256, `leases`) via `modernc.org/sqlite` + `wssqlite.FileURI`, WAL, `busy_timeout`, `auto_vacuum=INCREMENTAL`, `ErrNewerSchema`; shallow-fingerprint (sha256 of `.git/shallow`) invalidation; per-`HEAD` sync (`rev-list` order is result order, complete tip as `<tip>..HEAD` fast path, missing OIDs through `--no-walk=sorted --stdin`); bounded handle pool (`MaxHandles` 4, `IdleClose` 60s); cached/uncached parity tests including 20,010-commit (>`scanCap`) history, merges, and backdated commits under `since`.
+  - `ff4e9fb4` backfill/leases: chunked (1,000) resumable WAL backfill guarded by a per-clone DB lease row (CAS, 2m TTL, expiry takeover) and the machine-wide `<CacheRoot>/rationale-backfill.lease` (truncate-written under a short `gofrs/flock`); lazy single-flight detached trigger that never delays the triggering query; `Warm`; `Close` ordering; 10-minute negative cache (cap 64) for corrupt/newer-schema DBs.
+  - `274f0305` wiring: `internal/mcp/rationale_cache.go` + `ServerOptions.RationaleCache` (injected manager for the daemon and hosted servers; standalone server lazily owns one with `LazyBackfill`); `internal/wsdashboard/rationale_warm.go` warm-up 45s after `InitialRefreshDone`, one clone at a time, dedupe by git common dir then `CloneProjectDir`, cancel+join on shutdown, `EnableLazyBackfill` after the pass; `cmd/ws-mcp` `newDaemonRationaleCache`.
+  - `7881a153` `//go:build timing` measurement harness (`WS_RATIONALE_MEASURE_ROOT`) in `wsrationale` and `wsrationalecache`.
+  - `50f3145b` review repairs: SQLite pool `MaxOpenConns` 4 / `MaxIdleConns` 2 with a write mutex (init pinned to one conn); proportional load (single order index, batched `IN` path resolution); warm-root dedupe only after root and `CloneProjectDir` resolve; `journal_size_limit`; skip lease renew at chunk 0; `ctx.Err()` before git fallback; committer-ts predicate whenever `since` is set; `Close` drains foreground holds.
+- **Verification (local `ws/exec.locked`, no profile; `exec.lock_profiles` empty on this host):**
+  - `go vet ./...`: PASS (0 warnings); `GOOS=windows go vet ./internal/{wsrationale,wsrationalecache,wsgit,mcp,wsdashboard} ./cmd/ws-mcp`: PASS (0 warnings).
+  - `go test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil`: PASS.
+  - `go test -race -count=1 ./internal/wsgit ./internal/gitbatch ./internal/wsrationale ./internal/wsrationalecache`: PASS.
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout 40m ./internal/mcp`: PASS (2091s).
+  - `./internal/wsdashboard` + `./cmd/ws-mcp` `-race`: first run had 3 unrelated flakes (`TestInsightsPageTouchesNoFiles` process-wide file-op counter noise: framed 0 vs baseline 1; `TestRemoteClaimConcurrentIncrementalPromotion` / `TestRemoteTelemetryCollectorOwnAttemptOnly` failed with environmental `wslock: process table churn prevented stable emptiness proof`). Reruns: the two `cmd/ws-mcp` tests `-race -count=3` PASS; a second full `wsdashboard -race` hit the 40m alarm under lock load in unrelated `TestWorkspaceStoreAddBatchUndoKeepsConcurrentChanges` after an unrelated `TestEnsureElectronPreflightAndFreshHealth` flake (no rationale goroutines in the dump); `-race -count=3 -run 'TestEnsureElectronPreflightAndFreshHealth$|TestInsightsPageTouchesNoFiles$|Rationale'` PASS; full `go test -count=1 ./internal/wsdashboard` PASS (1099s). Rationale warm-up runs only when a cache is injected, so the flaking tests never start it.
+  - Reviews (`15fe4376..7881a153`): `code-review-lite` and `code-review-performance:medium` found 0 Critical, 3 Important (single SQLite connection, redundant load work, warm-root dedupe) plus Minors; all were fixed once in `50f3145b`.
+- **Measurements (this repo, 25,147 commits, 2,045 tickets; 3 runs each, Apple Silicon):**
+  - Uncached split (`scanCap` truncates at 20,000): git walk 3.48–3.62s, `scanTickets` 0.40–0.67s, build+assemble (BM25, 110,511 records) 2.86–2.90s.
+  - Cold `Warm` (full backfill): 5.51s. DB size: 46.4 MiB total (`.db` 40.4 MiB + WAL 5.9 MiB + shm 32 KiB).
+  - Cached commit load (full 25,147-commit history): 126–190ms, versus a ~3.5s git walk.
+  - Default query: uncached 5.53–5.59s (truncated at 20,000) → cached 2.35–2.43s (all 25,147, untruncated).
+  - Text query: uncached 6.82–7.42s (truncated) → cached 3.75–4.03s (untruncated).
+  - `since`-only (9,930 matches): uncached 4.02–6.48s → cached 1.55–1.68s, identical scan counts.
+  - Cached latency is now dominated by `scanTickets` plus BM25 build/assemble over the larger untruncated corpus.
+- **Decisions:**
+  - Commits are written with `INSERT OR IGNORE` instead of the planned `INSERT OR REPLACE`. Rows are immutable per OID under a fixed shallow fingerprint, so concurrent worktrees stay idempotent without rewriting pages (`364b264f`).
+  - `Warm` returns `ErrLeaseHeld` immediately when the manager's single backfill slot or a lease is busy instead of waiting (`ff4e9fb4`).
+  - The machine lease file is truncate-written in place under `gofrs/flock` rather than replaced through temp+rename, which stays Windows-safe (`ff4e9fb4`).
+  - A corrupt DB is negative-cached for 10 minutes and served through the bounded scan rather than quarantined or deleted (`ff4e9fb4`).
+  - The daemon's cache is also injected into `hosted_cli` servers, so no lazy backfill races the delayed warm-up. A hosted server without an injected manager runs uncached (`274f0305`).
+  - `SinceFilterUnix` uses now's UTC offset and time of day, matching `git --since` (checked against `GIT_TEST_DATE_NOW`) (`364b264f`).
+  - No yield between backfill chunks (a perf-review Minor). Chunks are short WAL transactions and readers are never blocked.
+- **Omitted:**
+  - Verification ran on the local Home Mac instead of `w5090`, because no lock profile is configured. Windows coverage is `GOOS=windows go vet` only, with no native Windows run.
+  - The pre-epoch committer-timestamp `since` predicate has no dedicated test, because git cannot create such commits.

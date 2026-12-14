@@ -30,6 +30,7 @@ func TestRationaleQueryListedAndSessionKeyed(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	ordinaryToolInventory(t, server)
 	listResp := callToolsList(t, server)
 	if !toolNameListed(t, listResp, "rationale.query") {
@@ -58,6 +59,7 @@ func TestRationaleQueryDispatchMapsArguments(t *testing.T) {
 		"seed\n\n## AI Context\n- wired the widget for 260701-feat-widget\n")
 
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	key, err := server.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatalf("mint key: %v", err)
@@ -128,6 +130,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 			map[string]string{"dup.go": "// foo one\n// foo two\n"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -170,6 +173,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 			map[string]string{"other.go": "package other\n"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -202,6 +206,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 		commitDated(t, root, "2026-01-10", "new\n\n## AI Context\n- new decision recorded\n", map[string]string{"c.txt": "3"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -237,6 +242,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 		commitDated(t, root, "2026-01-02", "other\n\n## AI Context\n- unrelated work for 260702-feat-beta\n", map[string]string{"b.txt": "2"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -263,6 +269,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 		commitDated(t, root, "2026-01-01", "seed\n\n## AI Context\n- recorded a commit decision\n", map[string]string{"a.txt": "1"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -292,6 +299,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 		commitDated(t, root, "2026-01-05", "mid\n\n## AI Context\n- beta term appears once for 260702-feat-beta\n", map[string]string{"b.txt": "2"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -324,6 +332,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 		commitDated(t, root, "2026-01-03", "last\n\n## AI Context\n- decision C\n", map[string]string{"c.txt": "3"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -348,6 +357,7 @@ func TestRationaleQueryByteBudget(t *testing.T) {
 		mustWrite(t, root, fmt.Sprintf("ai-docs/tickets/todo/260701-feat-budget-%02d.md", i), "---\ntitle: Budget\n---\n# Budget\n\n## Decisions\n- "+strings.Repeat("界\" budget ", 3000)+"\n")
 	}
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	key, err := server.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -404,6 +414,7 @@ func TestRationaleQueryStrictArraysAndBraces(t *testing.T) {
 	commitDated(t, root, "2026-01-01", "seed\n\n## AI Context\n- included decision\n", map[string]string{"rail.js": "rail", "stream.js": "stream"})
 	commitDated(t, root, "2026-01-02", "other\n\n## AI Context\n- excluded decision\n", map[string]string{"other.js": "other"})
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	key, err := server.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
