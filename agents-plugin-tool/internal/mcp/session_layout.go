@@ -3,64 +3,27 @@ package mcp
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
-	"reflect"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
-	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-// session_layout.go owns the session key store's on-disk layout. Each key has
-// a directory under <cache-root>/sessions/ holding one file per part:
-//
-//	sessions/<key>/key.json         identity and small fields (sessionKeyRecord)
-//	sessions/<key>/agenda.json      agenda blobs
-//	sessions/<key>/todos.json       todo list
-//	sessions/<key>/whiteboard.json  immutable legacy whiteboard snapshot
-//
-// key.json is the key's existence claim and its activity mark: touch and
-// prune read its mtime. A part file that does not exist is that part empty. A
-// mutation rewrites only the parts it changes, so writers of different parts
-// no longer replace each other's data, and a read parses only the parts it
-// asks for.
-//
-// The pre-split layout, one <cache-root>/keys/<key>.json holding every field,
-// is still read: a key with no key.json falls back to it, served whole. The
-// first mutation of such a key moves its session metadata into the split
-// layout (migrateRecord), retaining any board-bearing legacy file for rollback.
-// Board reads separately convert into topic folders. A reader may be a process that
-// outlives an update (the dashboard daemon) while the session's older ws-mcp,
-// which knows only keys/, still serves the key.
-//
-// More than one process can serve one key (a worker spawned with its lead's
-// key), so every write of a record's content holds the key's record lock,
-// sessions/<key>/key.json.lock (lockRecord), across the whole read-modify-write;
-// the in-process s.mu alone would let two processes lose each other's update.
-// The lock serializes writers only: readers take no lock, and a multi-part
-// write (an agenda and todos together) is still one replace per part, so a
-// reader in another process can see the first part replaced and not the next.
+// session_layout.go defines the session key store's record parts, error
+// sentinels, copy-once legacy layout path helpers, and sessions.db-backed
+// key/touch operations.
 
 const (
 	sessionsDirName   = "sessions"
 	legacyKeysDirName = "keys"
-
-	// recordLockName is the record lock file in a key's directory.
-	recordLockName = "key.json.lock"
-	// recordLockTimeout bounds the wait for a record lock, matching
-	// wsmailbox.LockTimeout.
-	recordLockTimeout = 2 * time.Second
 )
 
-// recordPart is a set of a session record's part files.
+// recordPart is a set of a session record's parts.
 type recordPart uint8
 
 const (
@@ -71,11 +34,6 @@ const (
 
 	partAll = partKey | partAgenda | partTodos | partWhiteboard
 )
-
-// recordParts lists every part in write order. key.json comes last, so a
-// migration cut short before it leaves no key.json and the legacy file keeps
-// serving the key.
-var recordParts = []recordPart{partAgenda, partTodos, partWhiteboard, partKey}
 
 func (p recordPart) fileName() string {
 	switch p {
@@ -95,11 +53,10 @@ func (p recordPart) fileName() string {
 var errSessionNotFound = errors.New("session key not found")
 
 // errSessionUnreadable marks a record that exists but could not be read this
-// time: an I/O error other than absence, such as a Windows reader meeting
-// the record's replace in flight. loadRecord returns it wrapped in a
-// sessionUnreadableError, which every caller matching errSessionNotFound
-// still sees as not found; only a caller that must not act on a transient
-// failure (the live session's activity check) asks for this one.
+// time. loadRecord returns it wrapped in a sessionUnreadableError, which every
+// caller matching errSessionNotFound still sees as not found; only a caller that
+// must not act on a transient failure (the live session's activity check) asks
+// for this one.
 var errSessionUnreadable = errors.New("session record unreadable")
 
 type sessionUnreadableError struct{ err error }
@@ -125,25 +82,9 @@ func recordNotFound(err error) error {
 // nothing written and no error.
 var errRecordUnchanged = errors.New("session record unchanged")
 
-// partValue returns a pointer to the record field that part stores.
-func (r *sessionRecord) partValue(part recordPart) any {
-	switch part {
-	case partKey:
-		return &r.sessionKeyRecord
-	case partAgenda:
-		return &r.Agenda
-	case partTodos:
-		return &r.Todos
-	case partWhiteboard:
-		return &r.Whiteboard
-	}
-	return nil
-}
-
-// partEmpty reports whether part holds nothing, so its file is removed rather
-// than written. An empty agenda or todo list is nothing, as the legacy file's
-// omitempty fields already treated them; a whiteboard is nothing only when
-// nil, since an empty board still marks that the board exists.
+// partEmpty reports whether part holds nothing, so its column is cleared rather
+// than stored. An empty agenda or todo list is nothing; a whiteboard is nothing
+// only when nil, since an empty board still marks that the board exists.
 func (r *sessionRecord) partEmpty(part recordPart) bool {
 	switch part {
 	case partAgenda:
@@ -156,30 +97,23 @@ func (r *sessionRecord) partEmpty(part recordPart) bool {
 	return false
 }
 
-// sessionDirs is the key store's two roots under the cache root.
+// sessionDirs is the key store's two copy-once legacy roots under the cache root.
 type sessionDirs struct {
 	sessions string // the split layout: one directory per key
 	legacy   string // the pre-split layout: one record file per key
 }
 
-// dirs resolves the key store's roots without creating legacy split or
-// single-file directories; sessions.db initialization creates the cache root
-// on first DB open. s.sessionsMade records d.sessions for callers (such as
-// compactionSnapshots) that key by cache root.
+// dirs resolves the key store's legacy layout roots without creating
+// directories; sessions.db initialization creates the cache root on first open.
 func (s *sessionStore) dirs() (sessionDirs, error) {
 	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: s.cacheHome})
 	if err != nil {
 		return sessionDirs{}, err
 	}
-	d := sessionDirs{
+	return sessionDirs{
 		sessions: filepath.Join(cacheRoot, sessionsDirName),
 		legacy:   filepath.Join(cacheRoot, legacyKeysDirName),
-	}
-	if made, _ := s.sessionsMade.Load().(string); made == d.sessions {
-		return d, nil
-	}
-	s.sessionsMade.Store(d.sessions)
-	return d, nil
+	}, nil
 }
 
 func (d sessionDirs) keyDir(key string) string { return filepath.Join(d.sessions, key) }
@@ -198,135 +132,11 @@ func (s *sessionStore) loadRecord(d sessionDirs, key string, parts recordPart, r
 	return record, false, err
 }
 
-// recordFileReader reads one record file and decodes it into a value
-// newValue makes, returning the file's bytes and the decoded value (a
-// pointer of newValue's type). A file that does not exist is an error that
-// is fs.ErrNotExist.
+// recordFileReader is retained temporarily until session_auth.go drops readFile.
 type recordFileReader func(path string, newValue func() any) (data []byte, value any, err error)
 
-// readRecordFile is the recordFileReader that reads the file afresh.
-func readRecordFile(path string, newValue func() any) ([]byte, any, error) {
-	// ReadFile, not ReadFileOnce: a record part is replaced atomically, and on
-	// Windows an open that meets the replace in flight fails with a sharing
-	// violation that ReadFile retries.
-	data, err := wsstate.ReadFile(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	v := newValue()
-	if err := json.Unmarshal(data, v); err != nil {
-		return nil, nil, err
-	}
-	return data, v, nil
-}
-
-// readRecordFileCached is readRecordFile through wsstate.ReadFileCached: one
-// stat per call while the file is unchanged, a read once it changed (another
-// process's write included). Each call decodes afresh, so no decoded value
-// is shared. Only read-only loads use it (readOnlyReader); a
-// read-modify-write reads afresh under the record lock.
-func readRecordFileCached(path string, newValue func() any) ([]byte, any, error) {
-	data, err := wsstate.ReadFileCached(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	v := newValue()
-	if err := json.Unmarshal(data, v); err != nil {
-		return nil, nil, err
-	}
-	return data, v, nil
-}
-
-// readOnlyReader is the reader of read-only loads: the store's readFile seam
-// when a test set one, then shared RAM, otherwise readRecordFileCached.
-func (s *sessionStore) readOnlyReader(d sessionDirs) recordFileReader {
-	if s.readFile != nil {
-		return s.readFile
-	}
-	if c := s.recordCache(d); c != nil {
-		return c.read
-	}
-	return readRecordFileCached
-}
-
-// loadRecordWith is loadRecord reading each file through read. A reader may
-// hand out values it shares with other callers (the dashboard source's
-// cache), so the record's slices, maps, and whiteboard may be shared: a
-// caller of such a reader only reads them.
-func loadRecordWith(d sessionDirs, key string, parts recordPart, raw io.Writer, read recordFileReader) (sessionRecord, bool, error) {
-	return loadRecordWithBoard(d, key, parts, raw, read, nil)
-}
-
-// loadRecordWithBoard reads the legacy board part only when the board owner
-// asks for it during import. A held or existing DB ignores the rollback copy.
-func loadRecordWithBoard(d sessionDirs, key string, parts recordPart, raw io.Writer, read recordFileReader, openBoard func(*sessionRecord, string, io.Writer, legacyBoardReader) error) (record sessionRecord, legacy bool, err error) {
-	if !sessionKeyFilenamePattern.MatchString(key) {
-		return sessionRecord{}, false, errSessionNotFound
-	}
-	data, v, err := read(d.partPath(key, partKey), func() any { return new(sessionKeyRecord) })
-	if errors.Is(err, fs.ErrNotExist) {
-		data, v, err = read(d.legacyPath(key), func() any { return new(sessionRecord) })
-		if err != nil {
-			return sessionRecord{}, false, recordNotFound(err)
-		}
-		record = *v.(*sessionRecord)
-		if record.SchemaVersion > sessionRecordSchemaVersion {
-			return sessionRecord{}, true, fmt.Errorf("session schema_version %d is newer than supported %d", record.SchemaVersion, sessionRecordSchemaVersion)
-		}
-		if raw != nil {
-			raw.Write(data)
-		}
-		if parts&partWhiteboard != 0 && openBoard != nil {
-			snapshot := record.Whiteboard
-			legacy := func() (*wswhiteboard.State, error) { return snapshot, nil }
-			if err := openBoard(&record, key, raw, legacy); err != nil {
-				return sessionRecord{}, true, err
-			}
-		}
-		return record, true, nil
-	}
-	if err != nil {
-		return sessionRecord{}, false, recordNotFound(err)
-	}
-	record.sessionKeyRecord = *v.(*sessionKeyRecord)
-	if record.SchemaVersion > sessionRecordSchemaVersion {
-		return sessionRecord{}, false, fmt.Errorf("session schema_version %d is newer than supported %d", record.SchemaVersion, sessionRecordSchemaVersion)
-	}
-	writeRawPart(raw, partKey, data)
-	for _, part := range recordParts {
-		if part == partKey || part == partWhiteboard || parts&part == 0 {
-			continue
-		}
-		data, v, err := read(d.partPath(key, part), func() any { return reflect.New(reflect.TypeOf(record.partValue(part)).Elem()).Interface() })
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return sessionRecord{}, false, fmt.Errorf("read session %s: %w", part.fileName(), err)
-		}
-		reflect.ValueOf(record.partValue(part)).Elem().Set(reflect.ValueOf(v).Elem())
-		writeRawPart(raw, part, data)
-	}
-	if parts&partWhiteboard != 0 && openBoard != nil {
-		legacy := func() (*wswhiteboard.State, error) {
-			_, v, err := read(d.partPath(key, partWhiteboard), func() any { return new(*wswhiteboard.State) })
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil, nil
-			}
-			if err != nil {
-				return nil, fmt.Errorf("read session %s: %w", partWhiteboard.fileName(), err)
-			}
-			return *v.(**wswhiteboard.State), nil
-		}
-		if err := openBoard(&record, key, raw, legacy); err != nil {
-			return sessionRecord{}, false, err
-		}
-	}
-	return record, false, nil
-}
-
-// writeRawPart frames one part file's bytes into raw, so that moving bytes
-// between two files never reads as the same content.
+// writeRawPart frames one part's bytes into raw, so that moving bytes between
+// two parts never reads as the same content.
 func writeRawPart(raw io.Writer, part recordPart, data []byte) {
 	if raw == nil {
 		return
@@ -372,17 +182,7 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 	if !claimed {
 		return false, nil
 	}
-	// Drop any answer cached for a pruned key of the same name.
-	s.sublead.Delete(key)
-	s.boardExplorer.Delete(key)
-	s.policyParent.Delete(key)
-	s.playbookMarker.Delete(key)
 	s.clearLastTouched(key)
-	if trimmed := strings.TrimSpace(policyParent); trimmed != "" {
-		s.policyParent.Store(key, policyParentEntry{key: trimmed})
-	} else {
-		s.policyParent.Store(key, policyParentEntry{})
-	}
 	return true, nil
 }
 
@@ -453,21 +253,6 @@ func (s *sessionStore) listKeys(d sessionDirs) ([]string, error) {
 		keys = []string{}
 	}
 	return keys, nil
-}
-
-// activityMark returns the path and stat of key's activity mark: key.json, or
-// the legacy record file of a key not yet migrated.
-func activityMark(d sessionDirs, key string) (string, os.FileInfo, bool) {
-	path := d.partPath(key, partKey)
-	info, err := wsstate.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		path = d.legacyPath(key)
-		info, err = wsstate.Stat(path)
-	}
-	if err != nil {
-		return "", nil, false
-	}
-	return path, info, true
 }
 
 // touch refreshes key's last_touched_at in sessions.db, throttled to at most
@@ -594,35 +379,4 @@ func (s *sessionStore) sweepLastTouched(now time.Time) {
 		}
 	}
 	g.touchMu.Unlock()
-}
-
-// writeFileAtomic replaces path via a temp file in its directory and the
-// store's replace (wsstate.AtomicReplaceFile, which retries a Windows sharing
-// violation against a reader in another process), so a concurrent reader
-// never observes a partial file. A failed replace leaves path's previous
-// content and removes the temp file.
-func (s *sessionStore) writeFileAtomic(path string, payload []byte) error {
-	replace := s.replace
-	if replace == nil {
-		replace = wsstate.AtomicReplaceFile
-	}
-	tmp, err := wsstate.CreateTemp(filepath.Dir(path), filepath.Base(path)+"-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(payload); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	if err := replace(tmpName, path); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	return nil
 }
