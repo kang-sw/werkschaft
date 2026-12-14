@@ -10,6 +10,10 @@ import (
 // and any cut-compaction handoff with the durable record atomically before
 // waiters or parent notifications observe the settlement.
 func (c *conv) commitDurableTurn(res TurnResult, also func(*Record)) error {
+	return c.commitDurableTurnHolding(res, also, false)
+}
+
+func (c *conv) commitDurableTurnHolding(res TurnResult, also func(*Record), interim bool) error {
 	cut := c.compactCutResume
 	hint := ""
 	if c.compactPending != nil {
@@ -30,11 +34,18 @@ func (c *conv) commitDurableTurn(res TurnResult, also func(*Record)) error {
 		}
 		if rec.Parent != nil {
 			rec.LastTurn = turnStamp(res.mark, res.Status)
+			if interim {
+				rec.LastTurn = nil
+				rec.Voided = max(rec.Voided, res.mark)
+			}
 			rec.LastActiveAt = now.UTC().Format(time.RFC3339)
 		}
 	}, func() {
 		if hadSteers {
 			c.parkedReports = 0
+		}
+		if interim {
+			c.voided = max(c.voided, res.mark)
 		}
 		res.n = c.settled.n + 1
 		c.settled = res

@@ -270,7 +270,12 @@ func (c *conv) completeTurn(status, errText string, mark uint64) error {
 	if status == TurnDone || status == TurnFailed {
 		res.Message = c.reply
 	}
-	if err := c.commitTurn(res, nil); err != nil {
+	c.refreshHolding()
+	c.mu.Lock()
+	holding := c.holding
+	c.mu.Unlock()
+	interim := status == TurnDone && holding && c.rec.Parent != nil
+	if err := c.commitTurnHolding(res, nil, interim); err != nil {
 		return err
 	}
 	c.collectionTarget().terminalTurn()
@@ -280,10 +285,6 @@ func (c *conv) completeTurn(status, errText string, mark uint64) error {
 	if c.rec.CompanionRole != "" && c.r.opts.OnCompanionTurnEnd != nil {
 		c.r.opts.OnCompanionTurnEnd(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, status, errText)
 	}
-	c.refreshHolding()
-	c.mu.Lock()
-	holding := c.holding
-	c.mu.Unlock()
 	note := c.noteExhaustion(res)
 	parent := c.rec.Parent
 	if parent == nil {
@@ -387,6 +388,8 @@ func (c *conv) refreshHolding() bool {
 	otherHold := (!wakeRefused && (heldExec > 0 || queuedExec)) ||
 		mailWaiting ||
 		len(c.steered) > 0 ||
+		len(c.rec.DurableSteers) > 0 ||
+		c.compactCutResume ||
 		hasReports ||
 		c.cutoverNudge != "" ||
 		c.cutoverInstructing ||
@@ -451,8 +454,13 @@ func (c *conv) refreshHolding() bool {
 // commitTurn records res as the conversation's live settled turn for Wait and
 // closes the turn boundary in Record (with also applied in the same write).
 func (c *conv) commitTurn(res TurnResult, also func(*Record)) error {
+	return c.commitTurnHolding(res, also, false)
+}
+
+// interim is captured once with the reporting decision before settlement.
+func (c *conv) commitTurnHolding(res TurnResult, also func(*Record), interim bool) error {
 	if c.r.durableProcess(c.rec.Backend) {
-		return c.commitDurableTurn(res, also)
+		return c.commitDurableTurnHolding(res, also, interim)
 	}
 	if c.rec.Parent == nil && !c.rec.TurnOpen && also == nil {
 		c.mu.Lock()
@@ -473,6 +481,12 @@ func (c *conv) commitTurn(res TurnResult, also func(*Record)) error {
 		rec.TurnOpen = false
 		if rec.Parent != nil {
 			rec.LastTurn = turnStamp(res.mark, res.Status)
+			if interim {
+				// Preserve consumed coverage without advertising terminal completion.
+				rec.LastTurn = nil
+				rec.Voided = max(rec.Voided, res.mark)
+				c.voided = max(c.voided, res.mark)
+			}
 			// A settled turn resets the waiting expiry (agent_tools.go).
 			rec.LastActiveAt = now.UTC().Format(time.RFC3339)
 		}
