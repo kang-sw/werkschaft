@@ -327,6 +327,38 @@ test("a leading gap refill with surviving rows adopts the covered start cursor",
   assert.equal(model.slots[1]?.cursor, "a");
 });
 
+test("a complete leading gap refill with surviving rows adopts and clears the covered prefix", () => {
+  // slots: [Gap("" .. b), anchor(c, d), (e, f)] with covered ["" .. 0] after a
+  // partial all-filtered refill, then a complete refill with surviving rows.
+  function refilled() {
+    const model = new RailHistoryModel(4);
+    model.page(page("ab", "a", "b"), hot, {});
+    const anchor = model.page(page("cd", "c", "d"), hot, {})!;
+    model.page(page("ef", "e", "f"), hot, { anchor });
+    model.page(filtered("0", "0"), hot, { anchor }, model.slots[0]);
+    const refill = model.page(page("b", "a", "b"), hot, { anchor }, model.slots[0])!;
+    assert.deepEqual(ids(refill), ["a", "b"]);
+    assert.equal(model.slots[0], refill);
+    assert.equal(refill.cursor, "");
+    return { model, refill };
+  }
+
+  // The covered prefix is absorbed: a row inside it routes into the refill
+  // segment instead of materializing a separate head.
+  const routed = refilled();
+  assert.equal(routed.model.since([archived("0")], hot, { selected: "0" }).inserted.length, 1);
+  assert.equal(routed.model.byId.get("0"), routed.refill);
+  assert.equal(routed.model.slots[0], routed.refill);
+
+  // Evicting the refill segment leaves a gap that reloads from the true start.
+  const evicted = refilled();
+  assert.ok(evicted.model.page(page("ef", "e", "f"), hot, {}));
+  const gap = evicted.model.slots[0]!;
+  assert.ok(!("rows" in gap));
+  assert.equal(gap.cursor, "");
+  assert.equal(gap.end.id, "b");
+});
+
 test("older servers without end keep prior boundaries and an empty exhausted page has no slots", () => {
   const model = new RailHistoryModel();
   const first = model.page(page("c", "a"), hot, {})!;

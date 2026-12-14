@@ -106,7 +106,9 @@ export class RailHistoryModel {
       if (end) this.cover(index, cursor, end);
       return;
     }
-    if (index === 0 && this.covered && (!gap || !complete)) {
+    // A covered prefix always lies before slots[0], so a segment landing there
+    // (append, partial or complete leading-gap refill) inherits its start.
+    if (index === 0 && this.covered) {
       segment.cursor = this.covered.cursor;
       this.covered = undefined;
     }
