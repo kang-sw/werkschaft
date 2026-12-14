@@ -585,6 +585,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			select {
 			case <-c.r.quit:
 				log("outcome", "aborted")
+				// No CompactFailed without an emitted CompactStart: hold automatic
+				// restaging until a later turn boundary or genuine external input.
+				c.holdFailedCompaction()
 				if in.earlyCompactStart {
 					c.failEarlyCompactStart("compaction summary aborted")
 				}
@@ -600,6 +603,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				log("outcome", "aborted")
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 				c.compactOrigin = ""
+				c.holdFailedCompaction()
 				if in.earlyCompactStart {
 					c.failEarlyCompactStart("compaction summary aborted")
 				}
@@ -620,6 +624,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			}
 			if err != nil {
 				c.compactCommand = false
+				c.holdFailedCompaction()
 				if p.retired {
 					c.clearRetiredSummaryHandoff()
 				}
@@ -647,6 +652,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 // persisted retired handoff (compactEvent), so a restart still finishes it.
 func (c *conv) failEarlyCompactStart(text string) {
 	c.compactCommand = false
+	c.holdFailedCompaction()
 	if c.compacting {
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: text})
@@ -720,6 +726,8 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 		req.err = err
 		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 		c.compactOrigin = ""
+		// Compacting or not, a failed rotation holds restaging until the next boundary or genuine input.
+		c.holdFailedCompaction()
 		c.stopCompactWatchdog()
 		if checkout, ok := releasedInput(err); ok {
 			c.dropReleasedInput("compaction", checkout)

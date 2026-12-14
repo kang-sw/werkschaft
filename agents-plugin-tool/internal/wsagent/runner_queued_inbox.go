@@ -20,6 +20,11 @@ type QueuedInput struct {
 	// wake, not as the user's text. An older binary ignores the field and
 	// shows the notice as it did before.
 	Exec bool `json:"exec,omitempty"`
+	// SystemNotice carries Entry.SystemNotice (a daemon notice such as a
+	// capability grant change) through the queue: it is never a worker
+	// instruction nor genuine external input (genuineExternalInput). An
+	// older binary ignores the field (T0).
+	SystemNotice bool `json:"system_notice,omitempty"`
 	// WhiteboardFirst carries Entry.WhiteboardFirst through the queue, so a
 	// retried turn composes the same directive. An older binary ignores it.
 	WhiteboardFirst bool `json:"whiteboard_first,omitempty"`
@@ -146,6 +151,7 @@ func queuedFromRecords(recs []wsinbox.Record, from uint64, lead, keepClaims bool
 				inboxIDs:        []string{rec.ID()},
 				After:           from,
 				Exec:            exec,
+				SystemNotice:    rec.Entry.SystemNotice,
 				WhiteboardFirst: rec.Entry.WhiteboardFirst,
 				User:            lead && userOriginEntry(rec.Entry),
 				InboxClaims:     claims,

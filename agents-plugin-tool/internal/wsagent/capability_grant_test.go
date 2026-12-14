@@ -13,10 +13,8 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
-	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func mustCapabilityGrant(t *testing.T, h *harness, caller AgentCaller, id string, req AgentGrantRequest) AgentGrantResult {
@@ -265,27 +263,14 @@ func TestCapabilityGrantNoticeAndExposure(t *testing.T) {
 	t.Parallel()
 	audit := &logBuffer{}
 	h, _ := agentHarness(t, func(opts *Options) { opts.Log = audit })
-	a, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "a", Tier: "medium", Authority: "workdir-write"})
-	b, _ := h.agentRunning(h.holderOf(a), AgentSpawnRequest{Prompt: "b", Tier: "small", Authority: "read-only"})
+	a, pa := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "a", Tier: "medium", Authority: "workdir-write"})
+	b, pb := h.agentRunning(h.holderOf(a), AgentSpawnRequest{Prompt: "b", Tier: "small", Authority: "read-only"})
 	result := mustCapabilityGrant(t, h, h.leadCaller(), a, AgentGrantRequest{ExtraPaths: []GrantPath{{Path: h.root, Access: GrantAccessRead}}, Note: "inspect the shared directory"})
 	deeper := mustCapabilityGrant(t, h, h.holderOf(a), b, AgentGrantRequest{ExtraCommands: []string{"make"}, Note: "continue"})
-	// Deliver uses the ordinary inbox seam; the fake harness takes unmarked
-	// inbox input on its next turn. Assert the delivered mail while it works.
-	var text string
-	for _, id := range []string{a, b} {
-		wstestutil.Wait(t, "capability notice delivered to target inbox", func() (bool, string) {
-			mail, err := wsinbox.Held(h.runner.conv(id).inbox)
-			var parts []string
-			for _, m := range mail {
-				parts = append(parts, m.Entry.Parts...)
-			}
-			current := strings.Join(parts, " ")
-			if id == a {
-				text = current
-			}
-			return err == nil && strings.Contains(current, "Capability grant"), fmt.Sprintf("%s %v", current, err)
-		})
-	}
+	// Deliver marks the notice as a steered system notice: each running
+	// target takes it mid-turn.
+	text := takeGrantSteer(t, h.runner.conv(a), pa)
+	takeGrantSteer(t, h.runner.conv(b), pb)
 	if !strings.Contains(text, result.Grant.ID) || !strings.Contains(text, "inspect the shared directory") || !strings.Contains(text, "ws exec.* / fs.*") {
 		t.Fatalf("notice=%s", text)
 	}

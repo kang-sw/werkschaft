@@ -13,10 +13,12 @@ import (
 
 // livePart is one delivered inbox text, classified at the entry that
 // produced it: Exec is the trusted EventID's verdict (Entry.ExecNotice),
-// never the text's own claim.
+// never the text's own claim; SystemNotice is Entry.SystemNotice (a daemon
+// notice, never a worker instruction).
 type livePart struct {
-	Text string
-	Exec bool
+	Text         string
+	Exec         bool
+	SystemNotice bool
 }
 
 // recordParts is the nonempty delivered text of each record, in order.
@@ -25,7 +27,7 @@ func recordParts(recs []wsinbox.Record) []livePart {
 	for _, rec := range recs {
 		if text := strings.TrimSpace(rec.Entry.Text()); text != "" {
 			_, exec := rec.Entry.ExecNotice()
-			parts = append(parts, livePart{Text: text, Exec: exec})
+			parts = append(parts, livePart{Text: text, Exec: exec, SystemNotice: rec.Entry.SystemNotice})
 		}
 	}
 	return parts

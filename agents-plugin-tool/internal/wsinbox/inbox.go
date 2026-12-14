@@ -222,6 +222,13 @@ type Entry struct {
 	// exec job's completion), empty for every other entry. The runner
 	// reads it back to admit one event once (EventIDs).
 	EventID string `json:"eventId,omitempty"`
+	// SystemNotice marks a daemon-originated notice (a capability grant
+	// change) that is neither the user's nor a parent's instruction: the
+	// runner never records it as a worker instruction, never lets it wake a
+	// worker fenced after a compaction rotation-cap abort, and holds it like
+	// an exec notice while ws MCP calls run on a turn-replacing harness. An
+	// older binary ignores the field (T0) and delivers the text as before.
+	SystemNotice bool `json:"systemNotice,omitempty"`
 	// Interrupt marks an interrupt entry (Interrupt): a request to stop the
 	// session's running turn, never a message. It carries no other content.
 	Interrupt bool `json:"interrupt,omitempty"`

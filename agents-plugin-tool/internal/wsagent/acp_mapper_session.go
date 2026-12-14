@@ -85,6 +85,7 @@ func (m *acpMapper) opened(result json.RawMessage) []Event {
 			clear(m.outstanding)
 			clear(m.steerText)
 			m.steerOrder = nil
+			out = m.unansweredCompactionSteers(out, "session reset before the harness answered")
 			clear(m.openCalls)
 			clear(m.pendingTools)
 			clear(m.openBg)

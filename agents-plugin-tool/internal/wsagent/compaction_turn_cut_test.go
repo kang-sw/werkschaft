@@ -92,15 +92,21 @@ func TestCompactCutHostedLeadAndHeldInput(t *testing.T) {
 		t.Fatalf("compaction lost priority: %q", got)
 	}
 	compactBoundary(h, id, holder)
+	// Steered input held through the compaction joins the continuation turn
+	// right after its prompt (postCompact signals the inbox), so the
+	// continuation need not stay the last input; it must come first.
+	continuation := func(s string) bool { return strings.Contains(s, "Continue the work that was pending.") }
 	eventually(t, "lead continuation", func() bool {
-		in := h.userInputs(holder)
-		return strings.Contains(in[len(in)-1], "Continue the work that was pending.")
+		return slices.ContainsFunc(h.userInputs(holder)[3:], continuation)
 	})
 	h.holders.out(holder, stateLine(HarnessRunning), replyLine("continued", "continued"), resultLine(), stateLine(HarnessIdle))
 	eventually(t, "held input after compaction", func() bool {
 		in := strings.Join(h.userInputs(holder)[3:], "\n")
 		return strings.Contains(in, "first held report") && strings.Contains(in, "user steer") && strings.Contains(in, "notice steer")
 	})
+	if in := h.userInputs(holder); slices.IndexFunc(in, continuation) > slices.IndexFunc(in, func(s string) bool { return strings.Contains(s, "user steer") }) {
+		t.Fatalf("held steer preceded the continuation: %q", in)
+	}
 	c.do(func() {
 		if c.cmpCount != 1 || c.compactCut.issued != nil {
 			t.Errorf("compactions=%d cut=%+v", c.cmpCount, c.compactCut)
