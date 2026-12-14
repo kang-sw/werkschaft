@@ -537,6 +537,25 @@ func (r *Runner) startParkSweeper() {
 	}()
 }
 
+type parkedBinding struct {
+	rec       Record
+	root, cwd string
+}
+
+// parkedBindingsLocked snapshots records and their retained paths under r.mu.
+func (r *Runner) parkedBindingsLocked() []parkedBinding {
+	parked := make([]parkedBinding, 0, len(r.parked))
+	for id := range r.parked {
+		rec, ok := r.closed[id]
+		if !ok {
+			continue
+		}
+		s := r.closedIndex[id]
+		parked = append(parked, parkedBinding{rec: rec, root: s.worktreeRoot, cwd: s.worktreeCwd})
+	}
+	return parked
+}
+
 // boundParkedConvs rehydrates and returns the parked children whose canonical
 // root or working directory lies in target, for a checkout release.
 //
@@ -547,23 +566,14 @@ func (r *Runner) startParkSweeper() {
 // Only an unretained slot (an unresolved path, or no closedIndex entry) is
 // resolved here, memoized for this query only and never on failure.
 func (r *Runner) boundParkedConvs(target string) []*conv {
-	type parkedBinding struct {
-		rec       Record
-		root, cwd string
-	}
-	// One r.mu hold snapshots record and retained paths together; file
-	// I/O and unpark (which takes r.mu) happen after it is released.
 	r.mu.Lock()
-	parked := make([]parkedBinding, 0, len(r.parked))
-	for id := range r.parked {
-		rec, ok := r.closed[id]
-		if !ok {
-			continue
-		}
-		s := r.closedIndex[id]
-		parked = append(parked, parkedBinding{rec: rec, root: s.worktreeRoot, cwd: s.worktreeCwd})
-	}
+	parked := r.parkedBindingsLocked()
 	r.mu.Unlock()
+	return r.boundParkedSnapshot(target, parked)
+}
+
+// boundParkedSnapshot resolves and rehydrates a snapshot outside r.mu.
+func (r *Runner) boundParkedSnapshot(target string, parked []parkedBinding) []*conv {
 	sort.Slice(parked, func(i, j int) bool { return parked[i].rec.ReplyID < parked[j].rec.ReplyID })
 	resolve := memoizeResolvedWorktreePath()
 	var out []*conv
