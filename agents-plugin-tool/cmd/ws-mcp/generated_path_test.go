@@ -44,7 +44,7 @@ func TestGeneratedPathProxyAndHostedCLIUseDaemonStore(t *testing.T) {
 	cli := hostedCLI{hello: hello, host: host, ctx: context.Background(), stdout: io.Discard, stderr: io.Discard, env: mcp.EnvFromMap(hello.Env)}
 	cliServer := cli.server(hello.Cwd)
 	defer cliServer.Close()
-	call := func(server *mcp.Server, name string, args map[string]any) string {
+	call := func(t *testing.T, server *mcp.Server, name string, args map[string]any) string {
 		t.Helper()
 		args["session_key"] = key
 		resp, err := cli.mcpLine(server, "tools/call", map[string]any{"name": name, "arguments": args})
@@ -71,9 +71,9 @@ func TestGeneratedPathProxyAndHostedCLIUseDaemonStore(t *testing.T) {
 		{"cli-to-proxy", cliServer, proxyServer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := call(tc.generate, "path.generate", map[string]any{"kind": "report", "stems": []any{tc.name}})
+			path := call(t, tc.generate, "path.generate", map[string]any{"kind": "report", "stems": []any{tc.name}})
 			content := tc.name + "\n"
-			call(tc.write, "path.write", map[string]any{"path": path, "content": content})
+			call(t, tc.write, "path.write", map[string]any{"path": path, "content": content})
 			if got, err := os.ReadFile(path); err != nil || string(got) != content {
 				t.Fatalf("written artifact = %q, %v", got, err)
 			}
