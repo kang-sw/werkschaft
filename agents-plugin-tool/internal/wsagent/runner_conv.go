@@ -608,6 +608,11 @@ type conv struct {
 	// (canonicalWorktreePath), once, in startConv; both are fixed for a
 	// conversation's life. Immutable after startConv.
 	canonRoot, canonCwd string
+	// canonRootResolved and canonCwdResolved report that EvalSymlinks
+	// resolved canonRoot and canonCwd. They only feed maybePark, which
+	// retains a parked binding path only when resolved; resident occupancy
+	// uses canonRoot and canonCwd either way. Immutable after startConv.
+	canonRootResolved, canonCwdResolved bool
 	// checkouts are the checkouts this spawned conversation is bound to
 	// (resolveCheckouts), resolved once when it is loaded or spawned; nil for
 	// a conversation no release can end. Immutable after startConv.

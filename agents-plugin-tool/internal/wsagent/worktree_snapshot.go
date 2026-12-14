@@ -125,15 +125,30 @@ func (r *Runner) WorktreeChildrenSnapshot(worktree string) []BoundWorktreeChild 
 	return out
 }
 
-// retainedWorktreePath normalizes a retained spelling without filesystem I/O.
+// retainedWorktreePath normalizes a retained spelling without filesystem I/O,
+// trimming and cleaning it as canonicalWorktreePath does for an unresolved
+// path.
 func retainedWorktreePath(path string) string {
-	if strings.TrimSpace(path) == "" {
+	path = strings.TrimSpace(path)
+	if path == "" {
 		return ""
 	}
 	return filepath.Clean(path)
 }
 
-func (r *Runner) noteParkedWorktreeBindingLocked(id, root, cwd string) {
+// noteParkedWorktreeBindingLocked retains parked id's canonical binding
+// paths for occupancy (boundParkedConvs) and diagnostics
+// (WorktreeChildrenSnapshot). Only a path EvalSymlinks resolved is retained;
+// an unresolved one is stored as "", which occupancy re-resolves per query
+// (the path may be provisioned later) and the snapshot renders as the
+// record's cleaned spelling. A retained path refreshes only on unpark.
+func (r *Runner) noteParkedWorktreeBindingLocked(id, root, cwd string, rootResolved, cwdResolved bool) {
+	if !rootResolved {
+		root = ""
+	}
+	if !cwdResolved {
+		cwd = ""
+	}
 	if s, ok := r.closedIndex[id]; ok {
 		s.worktreeRoot, s.worktreeCwd = root, cwd
 		r.closedIndex[id] = s
