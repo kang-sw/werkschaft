@@ -453,7 +453,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T11:35:22Z"
+        "touched_at": "2026-12-14T11:35:42Z",
+        "impl": {
+          "branch": "impl/develop/pulse-wispy-scuba"
+        }
       }
     },
     "261214-feat-window-capture-instant-trigger-and-full-attach": {
