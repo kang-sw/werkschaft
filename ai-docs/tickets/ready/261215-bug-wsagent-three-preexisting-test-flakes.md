@@ -101,3 +101,22 @@ All three fixes are test-only and follow existing sibling patterns in the same f
    - Run `gofmt -l` on the three files, `go vet ./...`, `GOOS=windows go vet ./...`, and `go test -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...`.
    - Run `go test -race -count=20 -run 'TestAuthRefreshQueueWaitsForBackgroundTasks|TestCollectionAnyMailAndExplicitPull|TestCollectionSealsBeforeStartingItsTimeout|TestPermissionHTTPRegistryAbsentAndLegacy' ./internal/wsagent`.
    - Run full-package `go test -count=1 -timeout 20m -tags=browser -short ./internal/wsagent` **3 consecutive times** under `ws/exec.locked` (no `lane`, no `exclusive: true`) and confirm 3/3 PASS.
+
+### Result (2c7ffc70c7) - 2026-12-15
+
+Landed test-only fixes in `2c7ffc70c7` (3 files, +29/-26, zero production changes):
+
+- `auth_refresh_test.go`: `TestAuthRefreshQueueWaitsForBackgroundTasks/queue` now waits in `eventually` for `l.starts() == 2 && !st.AuthRefreshQueued && !st.CredentialStale && st.Process`, and keeps `l.queued()` as a direct post-check.
+- `agent_collection_test.go`: `TestCollectionSealsBeforeStartingItsTimeout` and `TestCollectionAnyMailAndExplicitPull` now use per-collection `g.wakeMailbox` hooks backed by `atomic.Int64` counters, assigned right after `newSpawnCollection`. The positive expiry check is `wakes.Load() == 1` immediately after `g.expire()`. `noCollectionWake` and the `wswake` import were removed, and `t.Parallel()` is kept.
+- `permission_http_test.go`: `TestPermissionHTTPRegistryAbsentAndLegacy` sets `h.opts.heartbeat = time.Hour` before `h.start()`, waits on `h.runner.rejoined`, and calls `h.mailSettled(st.ID)` after `decodeState` before snapshotting `h.dir`.
+
+Verification (from `agents-plugin-tool/`):
+- `gofmt -l` on the three files: empty output.
+- `go vet ./...` and `GOOS=windows go vet ./...`: exit 0.
+- `go test -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...` (including `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`): ok.
+- `go test -race -count=20 -run 'TestAuthRefreshQueueWaitsForBackgroundTasks|TestCollectionAnyMailAndExplicitPull|TestCollectionSealsBeforeStartingItsTimeout|TestCollectionSameReleaseWinsOnce|TestPermissionHTTPRegistryAbsentAndLegacy' ./internal/wsagent`: ok.
+- Full-package `go test -count=1 -timeout 20m -tags=browser -short ./internal/wsagent` run 3 consecutive times under `ws/exec.locked`: 3/3 PASS (184s, 196s, 190s).
+- `code-review-lite`: clean, no findings.
+
+Decisions:
+- Also waits on `h.runner.rejoined` before the *first* `permissionHTTPFiles` snapshot (absent-registry check), not only after the legacy create. This closed-channel wait is harmless and also removes any race with the startup holder scan on that earlier snapshot.
