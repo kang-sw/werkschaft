@@ -253,3 +253,201 @@ func TestViewSchemaChartGeneratorAndExpressionAdvisories(t *testing.T) {
 		t.Fatal("authored chart source changed on generator advisory warning")
 	}
 }
+
+func TestViewSchemaChartExpressionGuardAndTickCount(t *testing.T) {
+	const barBase = `"data":{"values":[{"a":"x","b":1}]},"mark":"bar","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}`
+
+	// S12-I1: escaped identifiers, case variants, new forbidden functions, and event-stream/bind.legend keys.
+	exprCases := []struct{ name, spec, want string }{
+		{
+			name: "uXXXX escaped sequence() in calculate",
+			spec: `{` + barBase + `,"transform":[{"calculate":"sequen\\u0063e(0, 1e9)","as":"s"}]}`,
+			want: "forbids sequence() in Vega expressions",
+		},
+		{
+			name: "u{X...} escaped sequence() in calculate",
+			spec: `{` + barBase + `,"transform":[{"calculate":"sequen\\u{63}e(0, 1e9)","as":"s"}]}`,
+			want: "forbids sequence() in Vega expressions",
+		},
+		{
+			name: "timeSequence() in calculate",
+			spec: `{` + barBase + `,"transform":[{"calculate":"timeSequence('milliseconds', 0, 1e9)","as":"s"}]}`,
+			want: "forbids timesequence() in Vega expressions",
+		},
+		{
+			name: "utcSequence() in calculate",
+			spec: `{` + barBase + `,"transform":[{"calculate":"utcSequence('milliseconds', 0, 1e9)","as":"s"}]}`,
+			want: "forbids utcsequence() in Vega expressions",
+		},
+		{
+			name: "TimeSequence() mixed-case variant",
+			spec: `{` + barBase + `,"transform":[{"calculate":"TimeSequence('milliseconds', 0, 1e9)","as":"s"}]}`,
+			want: "forbids timesequence() in Vega expressions",
+		},
+		{
+			name: "SEQUENCE() upper-case variant",
+			spec: `{` + barBase + `,"transform":[{"calculate":"SEQUENCE(0, 1e9)","as":"s"}]}`,
+			want: "forbids sequence() in Vega expressions",
+		},
+		{
+			name: "pad() in calculate",
+			spec: `{` + barBase + `,"transform":[{"calculate":"pad('', 4e8)","as":"s"}]}`,
+			want: "forbids pad() in Vega expressions",
+		},
+		{
+			name: "regexp() in calculate",
+			spec: `{` + barBase + `,"transform":[{"calculate":"regexp('(a+)+$')","as":"s"}]}`,
+			want: "forbids regexp() in Vega expressions",
+		},
+		{
+			name: "sequence() in params[].select.on",
+			spec: `{` + barBase + `,"params":[{"name":"p","select":{"type":"point","on":"click[length(sequence(0, 1e8)) > 0]"}}]}`,
+			want: "forbids sequence() in Vega expressions",
+		},
+		{
+			name: "timeSequence() in params[].select.clear",
+			spec: `{` + barBase + `,"params":[{"name":"p","select":{"type":"point","clear":"dblclick[length(timeSequence('seconds', 0, 1e8)) > 0]"}}]}`,
+			want: "forbids timesequence() in Vega expressions",
+		},
+		{
+			name: "pad() in string translate",
+			spec: `{` + barBase + `,"params":[{"name":"p","select":{"type":"interval","translate":"[pointerdown[pad('', 4e8)], window:pointerup] > pointermove"}}]}`,
+			want: "forbids pad() in Vega expressions",
+		},
+		{
+			name: "regexp() in string zoom",
+			spec: `{` + barBase + `,"params":[{"name":"p","select":{"type":"interval","zoom":"wheel![regexp('(a+)+$')]"}}]}`,
+			want: "forbids regexp() in Vega expressions",
+		},
+		{
+			name: "sequence() in params[].bind.legend",
+			spec: `{` + barBase + `,"params":[{"name":"p","select":{"type":"point","fields":["a"]},"bind":{"legend":"click[length(sequence(0, 1e8)) > 0]"}}]}`,
+			want: "forbids sequence() in Vega expressions",
+		},
+		{
+			name: "utcSequence() in v4 selection.<name>.bind.legend",
+			spec: `{` + barBase + `,"selection":{"s":{"type":"single","bind":{"legend":"dblclick[length(utcSequence('milliseconds', 0, 1e8)) > 0]"}}}}`,
+			want: "forbids utcsequence() in Vega expressions",
+		},
+	}
+	for _, tc := range exprCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := strings.Join(viewSchemaWarnings("<ws:view><v:chart>"+tc.spec+"</v:chart></ws:view>"), "\n")
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("%s: warnings=%q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+
+	// S12-I2: valid tickCount values (0, 5, 100) produce no warnings.
+	for _, validTC := range []string{"0", "5", "100"} {
+		t.Run("valid tickCount "+validTC, func(t *testing.T) {
+			spec := `{"data":{"values":[{"a":"x","b":1}]},"mark":"bar","encoding":{"x":{"field":"a","type":"nominal","axis":{"tickCount":` + validTC + `}},"y":{"field":"b","type":"quantitative"}}}`
+			if got := viewSchemaWarnings("<ws:view><v:chart>" + spec + "</v:chart></ws:view>"); len(got) != 0 {
+				t.Fatalf("unexpected warnings for tickCount=%s: %v", validTC, got)
+			}
+		})
+	}
+
+	// S12-I2: out-of-range and non-numeric tickCount forms warn across every spec location.
+	badTickValues := []struct{ label, raw string }{
+		{"101", `101`},
+		{"-1", `-1`},
+		{"interval object", `{"interval":"millisecond","step":1}`},
+		{"string interval", `"millisecond"`},
+		{"ExprRef", `{"expr":"1e7"}`},
+		{"boolean", `true`},
+	}
+	tickLocations := []struct {
+		name  string
+		build func(tc string) string
+	}{
+		{
+			name: "axis",
+			build: func(tc string) string {
+				return `{"data":{"values":[{"a":"x","b":1}]},"mark":"bar","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"tickCount":` + tc + `}}}}`
+			},
+		},
+		{
+			name: "legend",
+			build: func(tc string) string {
+				return `{` + barBase + `,"encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"},"color":{"field":"b","type":"quantitative","legend":{"tickCount":` + tc + `}}}}`
+			},
+		},
+		{
+			name: "scale",
+			build: func(tc string) string {
+				return `{"data":{"values":[{"a":"x","b":1}]},"mark":"bar","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","scale":{"tickCount":` + tc + `}}}}`
+			},
+		},
+		{
+			name: "config.axis",
+			build: func(tc string) string {
+				return `{` + barBase + `,"config":{"axis":{"tickCount":` + tc + `}}}`
+			},
+		},
+		{
+			name: "config.axisX",
+			build: func(tc string) string {
+				return `{` + barBase + `,"config":{"axisX":{"tickCount":` + tc + `}}}`
+			},
+		},
+		{
+			name: "config.legend",
+			build: func(tc string) string {
+				return `{` + barBase + `,"config":{"legend":{"tickCount":` + tc + `}}}`
+			},
+		},
+		{
+			name: "config.style.<name> via axis style",
+			build: func(tc string) string {
+				return `{"data":{"values":[{"a":"x","b":1}]},"mark":"bar","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"style":"dense"}}},"config":{"style":{"dense":{"tickCount":` + tc + `}}}}`
+			},
+		},
+	}
+	for _, loc := range tickLocations {
+		for _, bad := range badTickValues {
+			t.Run(loc.name+" tickCount="+bad.label, func(t *testing.T) {
+				got := strings.Join(viewSchemaWarnings("<ws:view><v:chart>"+loc.build(bad.raw)+"</v:chart></ws:view>"), "\n")
+				if !strings.Contains(got, "<v:chart> tickCount must be a number from 0 to 100") {
+					t.Fatalf("warnings=%q, want tickCount advisory", got)
+				}
+			})
+		}
+	}
+
+	// Valid unaffected specs, data.values/datasets tickCount, boolean translate/zoom, and division expressions pass cleanly.
+	validSpecs := []struct{ name, spec string }{
+		{
+			name: "tickCount inside data.values rows",
+			spec: `{"data":{"values":[{"a":"x","b":1,"tickCount":10000000}]},"mark":"bar","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}}`,
+		},
+		{
+			name: "tickCount inside datasets rows",
+			spec: `{"datasets":{"d":[{"a":"x","b":1,"tickCount":{"interval":"millisecond","step":1}}]},"data":{"name":"d"},"mark":"bar","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}}`,
+		},
+		{
+			name: "boolean translate and zoom",
+			spec: `{` + barBase + `,"params":[{"name":"brush","select":{"type":"interval","translate":true,"zoom":false}}]}`,
+		},
+		{
+			name: "datum division calculate",
+			spec: `{` + barBase + `,"transform":[{"calculate":"datum.a / 2 / datum.b","as":"q"}]}`,
+		},
+		{
+			name: "safe on, clear, and bind.legend",
+			spec: `{` + barBase + `,"params":[{"name":"p","select":{"type":"point","on":"click","clear":"dblclick"},"bind":{"legend":"click"}}]}`,
+		},
+		{
+			name: "out-of-range unicode escape left as-is",
+			spec: `{` + barBase + `,"transform":[{"calculate":"datum.a + '\\u{110000}'","as":"s"}]}`,
+		},
+	}
+	for _, tc := range validSpecs {
+		t.Run("valid "+tc.name, func(t *testing.T) {
+			if got := viewSchemaWarnings("<ws:view><v:chart>" + tc.spec + "</v:chart></ws:view>"); len(got) != 0 {
+				t.Fatalf("unexpected warnings for %s: %v", tc.name, got)
+			}
+		})
+	}
+}
