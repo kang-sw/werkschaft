@@ -104,3 +104,51 @@ A live 30-second Go CPU/alloc pprof capture on the Office PC daemon (`PID 34764`
 4. **Tests, benchmarks, and verification (`w5090`):**
    - Unit + `-race` tests verifying: `PeekNotify` and `stateEvents` hit cache without `ensureFullLocked` on unchanged generation and immediately reflect mutations; `holdRev` advances on every hold change (`SetHold`, `SetHolds`, commit-time clears, `LoadArchive`) and refreshes affected timeline facts; cross-topic input batch changes refresh dependent topics; `coalesceCreated` leaves unmutated topics' `Entries` backing untouched; CoW clone rollback leaves prior snapshot immutable under concurrent reads (`-race`); incremental `displayProjectionLocked` / `timelineViewFacts` match full-recompute output identically across a 500-topic fixture; benchmark confirming major alloc/op and ns/op reduction on 500-topic single-topic update and `PeekNotify`.
    - Run `go vet ./...` and `go test -race ./internal/wswhiteboard`, plus targeted `go test -race ./internal/mcp -run Whiteboard` because `mcp/whiteboard_inputs.go` adopts the CoW accessor, from `agents-plugin-tool` on `w5090` (skipping unfiltered `-tags browser` per fast-verification policy).
+
+### Result (f12b19cc) - 2026-12-14
+
+What landed:
+- `76fba057` (Workstream 1 — generation-cached `stateEvents` & `PeekNotify` per `(3863)`):
+  - Added `boardStateEventsCache` on `BoardDB` keyed by `(generation, full)` caching parsed `stateEvent` slices, topic states, waiting declarations, hourly epoch, unblocked receipts, and open owner asks; cleared on write commits, `LoadArchive`, and `ensureFullLocked` (which also clears `noticeRevisionState`).
+  - Added `topicDirsRev` bumped on every `b.topicDirs` assignment/mutation (`CreateBoardDBWithBundles`, `openBoardDBHandle`, `LoadArchive`, `importState`, `loadMode`, `updateLockedWithBundles`).
+  - Cached non-due `planNotice` results per `(generation, full, noticeRevisionLocked(), topicDirsRev, reply)` with valid `[notBefore, next)` window reuse while keeping `planUnblocked` live per call over cached `stateEvents` with the caller's `TicketResolver`.
+  - Refactored `State.planNotice` and `State.planUnblocked` to scan `stateEvents` once instead of 6× and guarded `json.Unmarshal` on empty `BoardNotice`/`UnblockedReceipt`.
+  - Added cache-hit, cold-lazy load, invalidation, clock-skew, live `TicketResolver`, and uncached parity tests in `board_notice_test.go`.
+- `66867f11` (Workstream 2 — commit-path CoW `TopicDoc.Entries` clone per `(3862)`):
+  - Preserved `State.clone()` and `TopicDoc.clone()` as zero-aliasing deep copies (`TestStateCloneSharesNothing` and `Snapshot()`/`State()` contracts untouched).
+  - Added commit-path-only `TopicDoc.cloneCoW()` and `State.cloneCoW()` clipping non-empty `Entries` via `[:len:len]` and copy-on-first-write `TopicDoc.MutableEntries()` / `State.MutableTopicEntries(topic)`.
+  - Adopted `cloneCoW()` in `updateLockedWithBundles` (`board_db_write.go:76`, keeping `work.clone()` at line 91 per `(3862)`), `applyCommands` when `!state.shared` (`store.go:725`), and `update_summaries.go:187`.
+  - Routed in-place `Entry` mutations through `MutableEntries()`/`MutableTopicEntries()` in `topic_state.go`, `reply_pairing.go`, and `mcp/whiteboard_inputs.go`; optimized `coalesceCreated` (`history_items.go`) to skip unmutated topics with zero entry-slice allocations.
+  - Added CoW sharing/clipping, mutation isolation, `coalesceCreated` skip, rollback `-race` tests (`state_clone_test.go`), and `TestStampBoardInputsCoWIsolation` (`mcp/whiteboard_inputs_test.go`).
+- `43c633b1` (Workstream 3 — `holdRev`, incremental `displayProjectionLocked`, and immutable per-topic `timelineViewFacts` cache per `(3864)`/`(3865)`):
+  - Added `holdRev` bumped on every hold mutation without bumping `generation` (`SetHold`, `SetHolds`, commit-time hold clears, `LoadArchive`, `loadHoldsLocked`), plus monotonic per-topic `topicEntryRev` and `topicItemsRev`.
+  - Added complete `batchSeqTopics` / `topicBatchSeqs` index updated only after `tx.Commit` so cross-topic input batch `Seq` updates dirty only dependent topics without 500-topic DeepEqual sweeps.
+  - Made `displayProjectionLocked` incremental for non-structural updates and hold changes (rebuilding only dirty `displayTopic` rows and recomputing `boardMetadata` with map-indexed doc lookups), forcing full rebuild on create/rename/delete/reorder/`LoadArchive`/reset, and filtering warm projections in `DisplayTopics(names)` while keeping cold lazy `DisplayTopics` scoped to requested rows.
+  - Added immutable per-topic `timelineViewFacts` caching on `BoardDisplayProjection` keyed by `(entryRev, itemsRev, holdRev, loc)` (bounded to 4 distinct `*time.Location`s, lock-free warm snapshot publication via `atomic.Pointer`, clipped cached slices).
+  - Added 500-topic full-vs-incremental HTML/View golden parity, `holdRev`, cross-topic batch `Seq` invalidation + rollback, warm/cold `DisplayTopics`, and concurrent `-race` tests (`board_db_display_test.go`).
+- `2239b120` & `baa8b58f` (500-topic benchmarks):
+  - Added `board_500_bench_test.go` (`BenchmarkBoardDB500Clone`, `BenchmarkBoardDB500PeekNotify`, `BenchmarkBoardDB500SingleTopicUpdate`, `BenchmarkBoardDB500BuildView`) with pre-migrated legacy content panels and per-topic batch sequences.
+- `f12b19cc` (CoW callback contract & test alignment):
+  - Documented the `BoardDB.Update`/`UpdateWithBundles` CoW `TopicDoc.Entries` callback contract in `board_db_write.go` and updated `TestBoardDBRejectsEntryRewriteOrRemoval/rewrite` (`board_db_write_test.go`) to detach via `MutableEntries()` before testing append-only rewrite rejection.
+
+Decisions & deviations:
+- Local `exec.lock_profiles` is empty on this host (`""`), so all verification and benchmark commands ran locally via `ws/exec.locked` without a machine-local `profile` (standing host-neutral guidance `(3909)=a`).
+- `TestBoardDBRejectsEntryRewriteOrRemoval/rewrite` previously wrote directly to `state.Topics[0].Entries[0].Text` inside `board.Update`, which bypassed the `(3862)` CoW callback contract and mutated committed `b.state` in place; updated to call `state.Topics[0].MutableEntries()[0].Text = "changed"` and documented the contract on `BoardDB.Update`/`UpdateWithBundles`.
+
+Verification (from `agents-plugin-tool/`, `env -u WS_MCP_NAMESPACE`, on `f12b19cc`):
+- `go vet ./...` && `GOOS=windows go vet ./...`: PASS
+- `go test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil`: PASS (`3.976s`)
+- `go test -race -count=1 -timeout 25m ./internal/wswhiteboard`: PASS (`633.781s`)
+- `go test -race -count=1 -timeout 20m ./internal/mcp -run Whiteboard`: PASS (`126.926s`)
+- `go test -race -count=1 -timeout 15m ./internal/wsdashboard -run Whiteboard`: PASS (`11.630s`)
+- `GOMAXPROCS=2 go test -race -count=5 -timeout 20m -run 'TestBoardDBDisplay(500Topic|CrossTopic|TopicsFilters|TimelineCache|OwnsSelected|ScopeAndLookup)|TestBoardDBHoldRev|TestBoardDBPeekNotify|TestCoW|TestCoalesceCreated|TestBoardDBRejects|TestBoardDBUpdateDelta|TestBoardDBHolds' ./internal/wswhiteboard`: PASS (`196.246s`)
+- `go test -bench=BenchmarkBoardDB500 -benchmem -benchtime=200ms -run=^$ ./internal/wswhiteboard` (Apple M3 Max):
+  - `BenchmarkBoardDB500Clone/full_clone-16`: `1440903 ns/op`, `4472441 B/op`, `4822 allocs/op`
+  - `BenchmarkBoardDB500Clone/cow_clone-16`: `119666 ns/op`, `283928 B/op`, `1820 allocs/op` (~12.0× faster, ~15.8× less alloc bytes)
+  - `BenchmarkBoardDB500PeekNotify/uncached_state-16`: `23490796 ns/op`, `34944714 B/op`, `103144 allocs/op`
+  - `BenchmarkBoardDB500PeekNotify/cached_board_db-16`: `8619 ns/op`, `936 B/op`, `7 allocs/op` (~2725× faster, ~37334× less alloc bytes)
+  - `BenchmarkBoardDB500BuildView/full_build_view-16`: `64444354 ns/op`, `199477174 B/op`, `410618 allocs/op`
+  - `BenchmarkBoardDB500BuildView/projected_cached-16`: `12774632 ns/op`, `65802262 B/op`, `57671 allocs/op` (~5.0× faster, ~7.1× fewer allocs)
+  - `BenchmarkBoardDB500SingleTopicUpdate/update_only-16`: `104704469 ns/op`, `70417436 B/op`, `244965 allocs/op`
+  - `BenchmarkBoardDB500SingleTopicUpdate/update_and_projected_view-16`: `75902528 ns/op`, `140309816 B/op`, `305202 allocs/op`
+- Reviews: parallel `code-review-lite` (`clean`, Remaining: none) and `code-review-performance:medium` (`clean`, Remaining: none) over `5d479160e246..f12b19cc37e3`.
