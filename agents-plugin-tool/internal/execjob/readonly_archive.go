@@ -437,6 +437,9 @@ func resolveReadOnlyArgv(argv, environ []string) (string, error) {
 // refusal (tarFallbackRefusal on argv[1:]) before resolveReadOnly's PATH
 // lookup.
 func resolveReadOnlyArgvFor(goos string, argv, environ []string, stat func(string) (os.FileInfo, error)) (string, error) {
+	if len(argv) == 0 || argv[0] == "" {
+		return "", refuse("no program")
+	}
 	if bin, ok := resolveWindowsBuiltInTar(goos, argv[0], environ, stat); ok {
 		return checkReadOnlyExecutable(argv[0], bin)
 	}
