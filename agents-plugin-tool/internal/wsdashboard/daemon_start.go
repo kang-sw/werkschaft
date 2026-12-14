@@ -594,6 +594,13 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	// could not notify, and this serialized read still observes its value.
 	d.reloadAgentGlobalConfig()
 	if d.leadNudges != nil {
+		if d.index != nil {
+			if roster, ok := opts.LeadNudges.(interface {
+				SetSessionRoster(<-chan struct{}, func() []string)
+			}); ok {
+				roster.SetSessionRoster(d.InitialRefreshDone(), d.index.memberIDs)
+			}
+		}
 		d.leadNudges.Start()
 	}
 	// Read them once more as Serve starts accepting: a writer's notification
