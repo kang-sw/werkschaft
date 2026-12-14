@@ -366,9 +366,6 @@
     "261213-feat-frontend-composite-accumulation-budget-gate": {
       "registered_at": "2026-12-13T02:34:52Z"
     },
-    "261214-bug-compaction-badge-split-after-slow-rotation": {
-      "registered_at": "2026-12-14T08:51:51Z"
-    },
     "261214-bug-compaction-checkpoint-timeout-and-ghost-cut": {
       "registered_at": "2026-12-14T09:43:57Z"
     },
@@ -414,6 +411,9 @@
     },
     "261214-epic-mcp-schema-diet-and-gap-audit": {
       "registered_at": "2026-12-14T07:28:39Z"
+    },
+    "261214-epic-unified-ci-test-criteria-and-wait-ratchet": {
+      "registered_at": "2026-12-14T10:47:36Z"
     },
     "261214-feat-capture-shared-drawing-annotation": {
       "registered_at": "2026-12-14T10:03:17Z"
