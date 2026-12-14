@@ -412,6 +412,56 @@ func TestDarwinS2CleanExitAndPIDReuse(t *testing.T) {
 			t.Fatalf("members=%v err=%v calls=%d queries=%d pauses=%d w=%+v cache=%+v", members, err, calls, queries, pauses, w, cache.nonmembers)
 		}
 	})
+
+	for _, tc := range []struct {
+		name    string
+		start   int32
+		retries int
+	}{
+		{name: "zombie-pid-reuse-retries-and-uncached", start: 2, retries: 1},
+		{name: "unchanged-zombie-stays-stable-and-uncached", start: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls, queries, pauses := 0, 0, 0
+			snapshot := func() ([]unix.KinfoProc, error) {
+				calls++
+				switch calls {
+				case 1:
+					return []unix.KinfoProc{fakeDarwinProc(20, 1)}, nil
+				case 2:
+					zombie := fakeDarwinProc(20, tc.start)
+					zombie.Proc.P_stat = darwinSZOMB
+					return []unix.KinfoProc{zombie}, nil
+				case 3, 4:
+					if tc.retries == 0 {
+						t.Fatal("unexpected retry for unchanged zombie")
+					}
+					return nil, nil
+				default:
+					t.Fatalf("unexpected snapshot %d", calls)
+					return nil, nil
+				}
+			}
+			getsid := func(int) (int, error) {
+				queries++
+				return 9, nil
+			}
+			w := &unixProofWindow{}
+			cache := &darwinProofCache{}
+			backoff := func(context.Context, int) error {
+				pauses++
+				// Check before the retry's empty S1 can prune a bad cache entry.
+				if len(cache.nonmembers) != 0 {
+					t.Fatalf("zombie cached before retry: %v", cache.nonmembers)
+				}
+				return nil
+			}
+			members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, cache, snapshot, getsid, backoff, time.Now)
+			if err != nil || len(members) != 0 || calls != 2+2*tc.retries || queries != 1 || pauses != tc.retries || w.attempts != 1+tc.retries || len(cache.nonmembers) != 0 {
+				t.Fatalf("members=%v err=%v calls=%d queries=%d pauses=%d w=%+v cache=%+v", members, err, calls, queries, pauses, w, cache.nonmembers)
+			}
+		})
+	}
 }
 
 func TestDarwinSawVanishedS2Policy(t *testing.T) {

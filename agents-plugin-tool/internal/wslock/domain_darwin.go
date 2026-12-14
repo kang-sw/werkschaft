@@ -868,6 +868,11 @@ func darwinSessionWindow(ctx context.Context, targetSID int, leaderStart uint64,
 				continue
 			}
 			if kp.Proc.P_stat == darwinSZOMB {
+				// Even an exited replacement may have been classified by getsid
+				// after S1; its changed identity still invalidates that proof.
+				if start1, ok := checkedStarts[pid]; ok && start1 != start {
+					s2Restart = true
+				}
 				continue
 			}
 			s2Starts[pid] = start
