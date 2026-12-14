@@ -94,8 +94,21 @@
     return true;
   }
 
+  // wbUpdateHeld leaves a chip patch for a frozen docked or gallery panel
+  // (dashboard-panel-freeze.js) to the panel's thaw, one per item id: the
+  // thaw syncs that id again from the store as it stands then, without the
+  // transient hints of the call that was held. wbUpdateGroupHeld does the
+  // same for a full pass over a group (one hydrate of the whole panel).
+  function wbUpdateHeld(el, id) {
+    return typeof WsPanelFreeze !== "undefined" && WsPanelFreeze.defer(el, "wbupdate:" + id, function () { syncWbUpdateItems([id]); });
+  }
+  function wbUpdateGroupHeld(group) {
+    var host = typeof WsPanelFreeze !== "undefined" ? WsPanelFreeze.panelOf(group) : null;
+    return !!host && WsPanelFreeze.defer(host, "wbupdate:*", function () { hydrateWbUpdateItems(host); });
+  }
+
   function hydrateWbUpdateGroup(group) {
-    if (!group) return;
+    if (!group || wbUpdateGroupHeld(group)) return;
     var chips = q(".wbupdate-item-id", group), any = false;
     for (var i = 0; i < chips.length; i++) {
       var chip = chips[i], id = wbUpdateItemID(chip);
@@ -128,6 +141,7 @@
     if (!root || !root.querySelectorAll) return;
     var groups = root.matches && root.matches(".wbupdate-items") ? [root] : q(".wbupdate-items", root);
     for (var group of groups) {
+      if (wbUpdateGroupHeld(group)) { yield; continue; }
       var any = false;
       for (var chip of q(".wbupdate-item-id", group)) {
         yield;
@@ -205,11 +219,15 @@
           targets = targets.concat(Array.prototype.slice.call(q(sel, tpl.content)));
         });
         if (!targets.length) continue;
-        var hint = hints && (hints[id] || hints[pad]);
-        var meta = (!hint || !hint.fallbackMeta) ? (typeof wbUpdateChipMeta === "function" ? wbUpdateChipMeta(targets[0]) : null) : hint.fallbackMeta;
-        var opts = hint ? Object.assign({}, hint, { fallbackMeta: meta }) : null;
-        var state = readBoardQuestionState(id, opts);
+        var hint = hints && (hints[id] || hints[pad]), state, read = false;
         for (var j = 0; j < targets.length; j++) {
+          if (wbUpdateHeld(targets[j], id)) continue;
+          if (!read) {
+            read = true;
+            var meta = (!hint || !hint.fallbackMeta) ? (typeof wbUpdateChipMeta === "function" ? wbUpdateChipMeta(targets[0]) : null) : hint.fallbackMeta;
+            var opts = hint ? Object.assign({}, hint, { fallbackMeta: meta }) : null;
+            state = readBoardQuestionState(id, opts);
+          }
           hydrateWbUpdateChip(targets[j], id, state);
           var grp = targets[j].closest(".wbupdate-items");
           if (grp) grp.classList.toggle("wbupdate-hydrated", !!grp.querySelector(".wbupdate-cap"));

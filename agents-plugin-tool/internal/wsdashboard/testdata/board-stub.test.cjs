@@ -1129,7 +1129,7 @@ test('generation reset abandons an in-progress reconciliation tail', () => {
 
 test('wbupdate reconciliation resumes per chip, includes detached history, and matches the whole pass', () => {
   const asset = fs.readFileSync(path.join(__dirname, '../assets/dashboard-wbupdate-cards.js'), 'utf8');
-  const names = ['hydrateWbUpdateGroup', 'hydrateWbUpdateItems', 'wbUpdateSyncSteps'];
+  const names = ['wbUpdateGroupHeld', 'hydrateWbUpdateGroup', 'hydrateWbUpdateItems', 'wbUpdateSyncSteps'];
   const extracted = names.map(name => {
     const re = new RegExp('^  function\\*? ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm');
     return asset.match(re)[0];

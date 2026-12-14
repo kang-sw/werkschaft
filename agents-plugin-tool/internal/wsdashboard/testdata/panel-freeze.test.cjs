@@ -30,7 +30,17 @@ function harness(opts = {}) {
     getAttribute(k) { return this.attrs[k] ?? null; }
     hasAttribute(k) { return Object.hasOwn(this.attrs, k); }
     removeAttribute(k) { delete this.attrs[k]; }
-    get classList() { return { contains: c => (this.attrs.class || '').split(' ').includes(c) }; }
+    get classList() {
+      const has = c => (this.attrs.class || '').split(' ').includes(c);
+      return {
+        contains: has,
+        toggle: (c, on = !has(c)) => {
+          const list = (this.attrs.class || '').split(' ').filter(x => x && x !== c);
+          this.attrs.class = (on ? list.concat(c) : list).join(' ');
+          return on;
+        },
+      };
+    }
     // Pseudo-classes (:popover-open, :scope) never match in this fake DOM.
     matches(sel) {
       return sel.split(',').some(s => {
@@ -310,4 +320,154 @@ test('scroll position survives a skip/unskip cycle without structural or display
   assert.deepEqual(h.log.scroll, [], 'a scroller at the top needs no restore');
   assert.deepEqual(h.log.structure, [], 'the freeze never re-parents');
   assert.deepEqual(h.log.display, [], 'the freeze never toggles display');
+});
+
+// --- panel-body writers (decision 3995) --------------------------------------
+// Each writer runs from its own asset against the real controller: while its
+// pane is frozen it writes nothing and marks the pane dirty, and the thaw
+// writes once per key from the state current then.
+function writerSource(file, names) {
+  const src = read(file);
+  return names.map(name => {
+    const m = src.match(new RegExp('\\n  function\\*? ?' + name + '\\([\\s\\S]*?\\n  \\}\\n'));
+    assert.ok(m, file + ': ' + name);
+    return m[0];
+  }).join('');
+}
+function writerHarness() {
+  const h = harness();
+  h.ctx.doc = h.doc;
+  h.ctx.q = (sel, root) => root.querySelectorAll(sel);
+  return h;
+}
+
+test('wbupdate chip patches into a frozen pane coalesce per item and flush the latest state once', () => {
+  const h = writerHarness(), store = {}, writes = [];
+  Object.assign(h.ctx, {
+    entriesBox: () => h.doc.body, region: () => null, wbUpdateQueryBoard: () => null,
+    wbUpdateNormID: id => String(id || ''), wbUpdateItemID: chip => chip.getAttribute('data-wb-item-id'), wbUpdateChipMeta: () => null,
+    readBoardQuestionState: id => (store[id] ? { v: store[id] } : null),
+    hydrateWbUpdateChip: (chip, id, state) => { writes.push([chip, state && state.v, h.phase()]); return !!state; },
+  });
+  vm.runInContext(writerSource('dashboard-wbupdate-cards.js', ['wbUpdateHeld', 'wbUpdateGroupHeld', 'hydrateWbUpdateGroup', 'hydrateWbUpdateItems', 'wbUpdateSyncSteps', 'syncWbUpdateItems']), h.ctx);
+  const chipIn = parent => h.el(h.el(parent, 'div', { class: 'wbupdate-items' }), 'span', { class: 'wbupdate-item-id', 'data-wb-item-id': '7' });
+  const docked = chipIn(h.a.body), loose = chipIn(h.outside);
+  const on = chip => writes.filter(w => w[0] === chip).map(w => w[1]);
+
+  h.see(h.a, false);
+  const before = h.api.stats().deferred;
+  for (let i = 1; i <= 5; i++) { store['7'] = i; h.ctx.syncWbUpdateItems(['7']); }
+  assert.deepEqual(on(docked), [], 'no chip write into a frozen pane');
+  assert.deepEqual(on(loose), [1, 2, 3, 4, 5], 'a chip outside every panel writes now');
+  assert.equal(h.api.stats().deferred - before, 5, 'each held patch marks the pane dirty');
+  h.see(h.a, true);
+  assert.deepEqual(writes.filter(w => w[0] === docked), [[docked, 5, 'write']], 'one write per item, the latest state, in a write phase');
+
+  writes.length = 0;
+  h.see(h.a, false);
+  for (let i = 6; i <= 8; i++) { store['7'] = i; h.ctx.syncWbUpdateItems(); }
+  assert.deepEqual(on(docked), [], 'a full pass skips a frozen pane');
+  assert.deepEqual(on(loose), [6, 7, 8]);
+  h.see(h.a, true);
+  assert.deepEqual(on(docked), [8], 'the pane hydrates once on thaw');
+  assert.ok(docked.parentNode.classList.contains('wbupdate-hydrated'));
+
+  writes.length = 0;
+  h.see(h.a, false);
+  store['7'] = 9;
+  for (const _ of h.ctx.wbUpdateSyncSteps()) { /* the stub settlement cursor */ }
+  assert.deepEqual(on(docked), [], 'the settlement steps skip a frozen pane');
+  assert.deepEqual(on(loose), [9]);
+  h.see(h.a, true);
+  assert.deepEqual(on(docked), [9]);
+});
+
+test('topicBand projection and cvRO measurements wait for a frozen docked pane while band state follows every report', () => {
+  const h = writerHarness(), calls = [], ros = [], rafs = [];
+  class RO {
+    constructor(fn) { this.fn = fn; this.nodes = new Set(); this.log = []; ros.push(this); }
+    observe(n) { this.log.push(['observe', n]); this.nodes.add(n); }
+    unobserve(n) { this.log.push(['unobserve', n]); this.nodes.delete(n); }
+    report(n, height) { this.fn([{ target: n, contentRect: { height } }]); }
+  }
+  Object.assign(h.ctx, {
+    ResizeObserver: RO, requestAnimationFrame: fn => rafs.push(fn),
+    root: h.doc.documentElement, topicNear: {}, WsCards: { isDocked: () => true },
+    frameCapBand: (t, near) => calls.push(['cap', near]),
+    wakeFrames: () => calls.push(['wake', h.phase()]), mountFramesPaced: () => calls.push(['mount', h.phase()]),
+    unmountFrames: () => calls.push(['unmount']),
+    shHidden: false, inBoard: () => false, region: () => null, topicSettling: () => false, topicRO: null,
+  });
+  const cv = read('dashboard-frames.js').match(/\n  var cvPending = [\s\S]*?\n  \}\) : null;\n/);
+  assert.ok(cv, 'cvRO block');
+  vm.runInContext(cv[0] + writerSource('dashboard-frames.js', ['cvWatch', 'cvHeld', 'cvRewatch', 'topicBand', 'topicProject', 'topicResized']), h.ctx);
+  const t = h.a.topic, part = h.a.body, ro = ros[0];
+  const band = (visible, near = true) => h.ctx.topicBand(t, { rect: { width: 1, height: 1 }, visible }, near);
+  const projected = () => calls.filter(c => c[0] !== 'cap');
+
+  h.see(h.a, false);
+  band(true); band(false); band(true);
+  assert.deepEqual(projected(), [], 'no frame projection into a frozen pane');
+  assert.deepEqual(calls.map(c => c[1]), [true, false, true], 'frame-cap bands follow every report');
+  assert.equal(t.wbNear, true); assert.equal(h.ctx.topicNear.a, true);
+  h.see(h.a, true);
+  assert.deepEqual(projected(), [['wake', 'write'], ['mount', 'write']], 'the thaw projects once for the current band state');
+
+  calls.length = 0;
+  h.see(h.a, false); band(true); band(false); h.see(h.a, true);
+  assert.deepEqual(projected(), [], 'a topic gone far before the thaw projects nothing');
+  band(true);
+  assert.deepEqual(projected(), [['wake', 'idle'], ['mount', 'idle']], 'an awake pane projects now');
+  band(false, false);
+  assert.ok(!calls.some(c => c[0] === 'unmount'), 'a docked topic keeps its frames');
+
+  h.ctx.cvWatch(t);
+  assert.ok(ro.nodes.has(part) && !ro.nodes.has(t.children[0]), 'the parts, not the head, are watched');
+  h.see(h.a, false);
+  ro.log.length = 0;
+  ro.report(part, 480); ro.report(part, 480); ro.report(part, 500);
+  assert.deepEqual(ro.log, [], 'a frozen part\'s sizes are ignored');
+  assert.ok(ro.nodes.has(part)); assert.equal(rafs.length, 0); assert.ok(!part.hasAttribute('data-wbcv'));
+  h.see(h.a, true);
+  assert.deepEqual(ro.log.filter(([, n]) => n === part).map(([k]) => k), ['unobserve', 'observe'], 'the thaw watches the parts afresh once');
+  ro.report(part, 300);
+  assert.equal(rafs.length, 1);
+  rafs.shift()();
+  assert.ok(part.hasAttribute('data-wbcv'), 'an awake part takes its measured size');
+
+  h.see(h.a, false);
+  t.wbSize = 400;
+  h.ctx.topicResized([{ target: t, contentRect: { height: 480 } }]);
+  assert.equal(t.wbSize, 400, 'a frozen topic keeps its last real size');
+  h.see(h.a, true);
+  h.ctx.topicResized([{ target: t, contentRect: { height: 420 } }]);
+  assert.equal(t.wbSize, 420);
+});
+
+test('wpSync into a frozen pane runs once on thaw over the rows as they stand then', () => {
+  const h = writerHarness(), texts = [];
+  let count = '';
+  const panel = { tagName: 'DETAILS', open: true, querySelector: () => ({ textContent: count }) };
+  const mkRoot = parent => {
+    const r = h.el(parent, 'div', { id: 'wproot' }), c = h.el(r, 'span', { 'data-wp-count': 'todo' });
+    Object.defineProperty(c, 'textContent', { set: v => texts.push([r, v, h.phase()]) });
+    return r;
+  };
+  Object.assign(h.ctx, { wpPanel: id => (id === 'todo' ? panel : null), $: () => null });
+  h.doc.querySelector = () => null;
+  vm.runInContext(writerSource('dashboard-workpanel.js', ['wpSync']), h.ctx);
+  // The Workpanel system page is no panel host today, so wpSync writes now
+  // there; inside a host the same gate holds it.
+  const loose = mkRoot(h.outside), docked = mkRoot(h.c3.body);
+  const on = r => texts.filter(x => x[0] === r).map(x => x[1]);
+
+  h.ctx.wproot = loose; count = '1/3'; h.ctx.wpSync();
+  assert.deepEqual(on(loose), ['1/3']);
+  h.ctx.wproot = docked;
+  count = '1/3'; h.ctx.wpSync(); count = '2/3'; h.ctx.wpSync();
+  assert.deepEqual(on(docked), [], 'no write into a frozen pane');
+  count = '3/3';
+  h.page1.removeAttribute('data-active'); h.page2.setAttribute('data-active', '');
+  h.mo.fire(h.page1, h.page2); h.flush();
+  assert.deepEqual(texts.filter(x => x[0] === docked).map(x => x.slice(1)), [['3/3', 'write']], 'one sync, reading the rows at thaw');
 });
