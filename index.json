@@ -377,7 +377,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T21:01:44Z"
+        "touched_at": "2026-12-14T21:02:02Z",
+        "impl": {
+          "branch": "impl/develop/thong-line-bluff"
+        }
       }
     },
     "261214-bug-wsagent-held-turn-notice-and-reviewer-contract": {
