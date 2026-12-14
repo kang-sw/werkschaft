@@ -116,18 +116,21 @@ func hashes(commits []wsrationale.Commit) []string {
 	return out
 }
 
-// mustServe asks the source for q and requires a served, exact result.
+// mustServe asks the source for q and requires a served, untruncated, exact result.
 func mustServe(t *testing.T, src wsrationale.CommitSource, root string, q wsrationale.CommitQuery, want []wsrationale.Commit) {
 	t.Helper()
 	got, ok, err := src.Commits(context.Background(), root, q)
 	if err != nil || !ok {
 		t.Fatalf("Commits(%+v): ok=%v err=%v", q, ok, err)
 	}
-	if len(got) == 0 && len(want) == 0 {
+	if got.TruncatedAt != 0 {
+		t.Fatalf("Commits(%+v): TruncatedAt=%d, want 0", q, got.TruncatedAt)
+	}
+	if len(got.Commits) == 0 && len(want) == 0 {
 		return
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Commits(%+v) mismatch:\n got  %v\n want %v\nfirst got  %+v\nfirst want %+v", q, hashes(got), hashes(want), first(got), first(want))
+	if !reflect.DeepEqual(got.Commits, want) {
+		t.Fatalf("Commits(%+v) mismatch:\n got  %v\n want %v\nfirst got  %+v\nfirst want %+v", q, hashes(got.Commits), hashes(want), first(got.Commits), first(want))
 	}
 }
 
