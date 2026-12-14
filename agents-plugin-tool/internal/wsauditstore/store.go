@@ -245,11 +245,15 @@ type Store struct {
 	archiveDeleted       map[string]bool  // explicit deletions fence in-flight archive scans
 	segments             *segmentInventory
 	runnersKnown         bool            // writer-owned boot readiness gate
-	retentionStarted     bool            // registry startup gate, writer owned
-	retentionPending     bool            // coalesced byte-pressure work, writer owned
-	retentionStall       *retentionStall // writer-owned no-progress RAW latch
-	retentionPasses      atomic.Uint64   // completed retentionPass entries, read by Counters
-	retentionFastLatches uint64          // writer-owned diagnostic count
+	retentionStarted        bool                // registry startup gate, writer owned
+	retentionPending        bool                // coalesced byte-pressure work, writer owned
+	retentionStall          *retentionStall     // writer-owned no-progress RAW latch
+	retentionPasses         atomic.Uint64       // completed retentionPass cycles, read by Counters
+	retentionSlices         atomic.Uint64       // executed retentionPass slices (completed or budget-paused)
+	retentionSliceBudget    int                 // writer-owned test override; <= 0 uses defaultRetentionSliceBudget
+	retentionCycleRecovered map[string]struct{} // writer-owned dirs cold-recovered in the active pass cycle
+	retentionCycleProgress  bool                // writer-owned progress accumulated across slices of a cycle
+	retentionFastLatches    uint64              // writer-owned diagnostic count
 	rawCapReported       bool            // writer owned; current RAW cap episode logged
 	inventoryReady       bool            // writer owned
 	sweepDeferred        bool            // writer owned

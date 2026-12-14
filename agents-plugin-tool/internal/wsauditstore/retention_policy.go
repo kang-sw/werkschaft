@@ -1,5 +1,24 @@
 package wsauditstore
 
+// defaultRetentionSliceBudget caps cold disk retentionState recoveries per
+// Store.run() slice so a large cold-session backlog yields between batches
+// without starving concurrent appends or reads. Barriers (Flush/Close/Sweep)
+// pass budget=0 and drain synchronously unbounded.
+const defaultRetentionSliceBudget = 16
+
+func (s *Store) sliceBudget() int {
+	if s.retentionSliceBudget > 0 {
+		return s.retentionSliceBudget
+	}
+	return defaultRetentionSliceBudget
+}
+
+// hasPendingRetention reports whether a retention slice is runnable right now.
+// Writer goroutine only.
+func (s *Store) hasPendingRetention() bool {
+	return s.retentionPending && s.inventoryReady && s.retentionStarted && !s.retentionStalled()
+}
+
 // retentionPending is set by byte accounting, never by a query. The writer
 // services it at batch/barrier boundaries, coalescing all writes in a batch.
 func (s *Store) scheduleRetention() {
@@ -15,14 +34,24 @@ func (s *Store) scheduleRetention() {
 	}
 }
 
-func (s *Store) runRetention() {
+func (s *Store) runRetention() bool {
+	return s.runRetentionBudget(s.sliceBudget())
+}
+
+func (s *Store) drainRetention() {
+	s.runRetentionBudget(0)
+}
+
+func (s *Store) runRetentionBudget(budget int) bool {
 	// Deadlines and config changes can invalidate a stall without a write.
 	if s.retentionStall != nil && !s.retentionStalled() {
 		s.scheduleRetention()
 	}
-	if s.retentionPending && !s.retentionStalled() {
-		s.retentionPass()
+	if s.retentionPending && s.inventoryReady && s.retentionStarted && !s.retentionStalled() {
+		s.retentionPassBudget(budget)
+		return true
 	}
+	return false
 }
 
 type retentionSession struct {
@@ -38,13 +67,21 @@ type retentionSession struct {
 // freezes old windows first; age runs before physical total eviction, and
 // protected windows are eligible only after all unprotected data was tried.
 // Failed victims remain accounted and are retried only by a later sweep.
+// Direct callers (enforceCaps, sweeps, barriers, tests) run unbounded.
 func (s *Store) retentionPass() {
+	s.retentionPassBudget(0)
+}
+
+// retentionPassBudget executes one slice of the store-wide retention policy.
+// When budget > 0, it caps cold disk retentionState recoveries per slice while
+// guaranteeing at least one new session recovery not yet recovered in the
+// current pass cycle. Returns true when the full pass completed, or false when
+// paused at the slice boundary with retentionPending kept set.
+func (s *Store) retentionPassBudget(budget int) bool {
 	if !s.inventoryReady || !s.retentionStarted {
-		return
+		return true
 	}
 	s.retentionStall = nil
-	s.retentionPending = false
-	s.retentionPasses.Add(1)
 	progress := false
 	s.mu.Lock()
 	infos := make([]*sessionInfo, 0, len(s.sessions))
@@ -68,26 +105,48 @@ func (s *Store) retentionPass() {
 	}()
 	states := make(map[string]retentionSession)
 	attempted := make(map[string]bool)
-	getState := func(dir string) (retentionSession, bool) {
+	coldRecoveries := 0
+	newCycleRecoveries := 0
+	exhausted := false
+	getState := func(dir string) (retentionSession, bool, bool) {
 		if st, ok := states[dir]; ok {
-			return st, true
+			return st, true, false
 		}
 		if attempted[dir] {
-			return retentionSession{}, false
+			return retentionSession{}, false, false
 		}
-		attempted[dir] = true
 		info := byDir[dir]
 		if info == nil || info.evictFailed {
-			return retentionSession{}, false
+			attempted[dir] = true
+			return retentionSession{}, false, false
 		}
+		alive := s.alive(info)
+		cachedHit := info.retentionMetadata != nil && info.retentionMetadata.key == s.retentionKey(info, alive)
+		coldDisk := !cachedHit && info.ring == nil
+		if coldDisk && budget > 0 && coldRecoveries >= budget && newCycleRecoveries >= 1 {
+			return retentionSession{}, false, true
+		}
+		attempted[dir] = true
 		validationEnds = append(validationEnds, info.beginValidationPass())
-		state, err := s.retentionState(info)
+		state, err := s.retentionStateFor(info, alive)
+		if coldDisk {
+			coldRecoveries++
+			if budget > 0 {
+				if s.retentionCycleRecovered == nil {
+					s.retentionCycleRecovered = make(map[string]struct{})
+				}
+				if _, seen := s.retentionCycleRecovered[dir]; !seen {
+					s.retentionCycleRecovered[dir] = struct{}{}
+					newCycleRecoveries++
+				}
+			}
+		}
 		if err != nil {
 			s.retentionFailure(info, err)
-			return retentionSession{}, false
+			return retentionSession{}, false, false
 		}
 		states[dir] = state
-		return state, true
+		return state, true, false
 	}
 	entries, _ := s.segments.snapshot("")
 	dirSegCount := make(map[string]int, len(byDir))
@@ -104,7 +163,11 @@ func (s *Store) retentionPass() {
 			if !seg.raw {
 				continue
 			}
-			state, ok := getState(seg.id.dir)
+			state, ok, budgeted := getState(seg.id.dir)
+			if budgeted {
+				exhausted = true
+				break
+			}
 			if !ok || state.info.evictFailed {
 				continue
 			}
@@ -123,14 +186,12 @@ func (s *Store) retentionPass() {
 			} else {
 				progress = true
 				froze = true
-				// This writer-owned representation change preserves the seal
-				// gate; allow the remaining data segments in the same pass.
-				if m := state.info.retentionMetadata; m != nil && state.dormant {
-					m.key = s.retentionKey(state.info, state.alive)
-				}
+				// Preserve cached metadata across writer-owned representation
+				// changes so later segments and resumed slices hit RAM cache.
+				s.refreshRetentionMetadataKey(state)
 			}
 		}
-		if sealedUnsealed && s.segments.rawSize() > s.limits.EffectiveRawBytes() {
+		if !exhausted && sealedUnsealed && s.segments.rawSize() > s.limits.EffectiveRawBytes() {
 			entries, _ = s.segments.snapshot("")
 			for _, seg := range entries {
 				if s.segments.rawSize() <= s.limits.EffectiveRawBytes() {
@@ -139,7 +200,11 @@ func (s *Store) retentionPass() {
 				if !seg.raw || !seg.sealed {
 					continue
 				}
-				state, ok := getState(seg.id.dir)
+				state, ok, budgeted := getState(seg.id.dir)
+				if budgeted {
+					exhausted = true
+					break
+				}
 				if !ok || state.info.evictFailed ||
 					protectedSegment(seg, state.info, state.alive && !state.dormant) || state.keeps(seg) {
 					continue
@@ -149,15 +214,13 @@ func (s *Store) retentionPass() {
 				} else {
 					progress = true
 					froze = true
-					if m := state.info.retentionMetadata; m != nil && state.dormant {
-						m.key = s.retentionKey(state.info, state.alive)
-					}
+					s.refreshRetentionMetadataKey(state)
 				}
 			}
 		}
 	}
 	// Freezing changes representation and physical size, never the seal age.
-	if froze {
+	if !exhausted && froze {
 		entries, _ = s.segments.snapshot("")
 		clear(dirSegCount)
 		for _, seg := range entries {
@@ -166,41 +229,48 @@ func (s *Store) retentionPass() {
 	}
 	cutoff := s.opts.Now().Add(-s.limits.Retention)
 	aged := false
-	for _, seg := range entries {
-		if !seg.sealTime().Before(cutoff) {
-			continue
-		}
-		// A session's sole archive segment is always its keepZip recovery point.
-		if !seg.raw && dirSegCount[seg.id.dir] <= 1 {
-			continue
-		}
-		state, ok := getState(seg.id.dir)
-		// Lazy validation may seal this tail and replace its zero/old mtime
-		// identity. Age decisions must use that committed seal, not the
-		// pre-validation snapshot (zero would expire even brand-new data).
-		if ok && seg.raw {
-			s.segments.mu.RLock()
-			id, exists := s.segments.raw[seg.id.dir][seg.id.seq]
-			current := s.segments.entries[id]
-			s.segments.mu.RUnlock()
-			if !exists {
+	if !exhausted {
+		for _, seg := range entries {
+			if !seg.sealTime().Before(cutoff) {
 				continue
 			}
-			seg = current
-		}
-		if !ok || state.info.evictFailed || !seg.sealTime().Before(cutoff) || state.keeps(seg) ||
-			protectedSegment(seg, state.info, state.alive) {
-			continue
-		}
-		if err := s.evictRetainedSegment(state.info, seg); err != nil {
-			s.retentionFailure(state.info, err)
-		} else {
-			progress = true
-			aged = true
-			dirSegCount[seg.id.dir]--
+			// A session's sole archive segment is always its keepZip recovery point.
+			if !seg.raw && dirSegCount[seg.id.dir] <= 1 {
+				continue
+			}
+			state, ok, budgeted := getState(seg.id.dir)
+			if budgeted {
+				exhausted = true
+				break
+			}
+			// Lazy validation may seal this tail and replace its zero/old mtime
+			// identity. Age decisions must use that committed seal, not the
+			// pre-validation snapshot (zero would expire even brand-new data).
+			if ok && seg.raw {
+				s.segments.mu.RLock()
+				id, exists := s.segments.raw[seg.id.dir][seg.id.seq]
+				current := s.segments.entries[id]
+				s.segments.mu.RUnlock()
+				if !exists {
+					continue
+				}
+				seg = current
+			}
+			if !ok || state.info.evictFailed || !seg.sealTime().Before(cutoff) || state.keeps(seg) ||
+				protectedSegment(seg, state.info, state.alive) {
+				continue
+			}
+			if err := s.evictRetainedSegment(state.info, seg); err != nil {
+				s.retentionFailure(state.info, err)
+			} else {
+				progress = true
+				aged = true
+				dirSegCount[seg.id.dir]--
+				s.refreshRetentionMetadataKey(state)
+			}
 		}
 	}
-	if s.overTotal() {
+	if !exhausted && s.overTotal() {
 		if aged {
 			entries, _ = s.segments.snapshot("")
 			clear(dirSegCount)
@@ -209,7 +279,7 @@ func (s *Store) retentionPass() {
 			}
 		}
 		for i, protected := range []bool{false, true} {
-			if !s.overTotal() {
+			if exhausted || !s.overTotal() {
 				break
 			}
 			if i > 0 {
@@ -226,7 +296,11 @@ func (s *Store) retentionPass() {
 				if !seg.raw && dirSegCount[seg.id.dir] <= 1 {
 					continue
 				}
-				state, ok := getState(seg.id.dir)
+				state, ok, budgeted := getState(seg.id.dir)
+				if budgeted {
+					exhausted = true
+					break
+				}
 				if !ok || state.info.evictFailed || state.keeps(seg) ||
 					protectedSegment(seg, state.info, state.alive) != protected {
 					continue
@@ -236,10 +310,25 @@ func (s *Store) retentionPass() {
 				} else {
 					progress = true
 					dirSegCount[seg.id.dir]--
+					s.refreshRetentionMetadataKey(state)
 				}
 			}
 		}
 	}
+	s.retentionSlices.Add(1)
+	if exhausted {
+		s.retentionPending = true
+		s.retentionCycleProgress = s.retentionCycleProgress || progress
+		for _, state := range states {
+			s.refreshCandidateFloor(state.info)
+		}
+		return false
+	}
+	s.retentionPending = false
+	s.retentionPasses.Add(1)
+	progress = progress || s.retentionCycleProgress
+	s.retentionCycleProgress = false
+	s.retentionCycleRecovered = nil
 	// One line per episode: a continuous span above target. Rearms, sweeps
 	// and deadline passes that leave RAW above target do not repeat it.
 	if raw, target := s.segments.rawSize(), s.limits.EffectiveRawBytes(); raw <= target {
@@ -260,6 +349,30 @@ func (s *Store) retentionPass() {
 	if total > s.limits.TotalBytes {
 		s.logf("store total cap: %d bytes remain above the %d-byte cap; recovery points or unavailable segments are kept", total, s.limits.TotalBytes)
 	}
+	return true
+}
+
+// refreshRetentionMetadataKey updates a session's cached metadata key after a
+// writer-owned freeze or eviction inside a retention pass so resumed slices
+// reuse its RAM metadata instead of re-probing disk.
+func (s *Store) refreshRetentionMetadataKey(state retentionSession) {
+	m := state.info.retentionMetadata
+	if m == nil {
+		return
+	}
+	if state.keepRAW != 0 {
+		rawSegs, _ := s.segments.rawSnapshot(state.info.dir)
+		if len(rawSegs) == 0 || rawSegs[len(rawSegs)-1].id.seq != state.keepRAW {
+			if !state.dormant {
+				return
+			}
+		}
+	}
+	key := s.retentionKey(state.info, state.alive)
+	if state.dormant && !key.dormant {
+		return
+	}
+	m.key = key
 }
 
 func (state retentionSession) keeps(seg retainedSegment) bool {
