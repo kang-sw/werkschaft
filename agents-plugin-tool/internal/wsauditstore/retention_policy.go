@@ -169,11 +169,13 @@ func (s *Store) retentionPassBudget(budget int) bool {
 	// total-byte cap pressure) instead of recovering all historical directories
 	// up front on startup and sweeps.
 	var validationEnds []func()
-	defer func() {
+	releaseValidation := func() {
 		for i := len(validationEnds) - 1; i >= 0; i-- {
 			validationEnds[i]()
 		}
-	}()
+		validationEnds = nil
+	}
+	defer releaseValidation()
 	validationScoped := make(map[string]bool)
 	ensureValidationPass := func(info *sessionInfo) {
 		if !validationScoped[info.dir] {
@@ -220,7 +222,6 @@ func (s *Store) retentionPassBudget(budget int) bool {
 		if coldDisk && budget > 0 && coldRecoveries >= budget && newCycleRecoveries >= 1 {
 			return retentionSession{}, false, true
 		}
-		sliceAttempted[dir] = true
 		ensureValidationPass(info)
 		state, err := s.computeRetentionState(info, alive)
 		if coldDisk {
@@ -233,6 +234,7 @@ func (s *Store) retentionPassBudget(budget int) bool {
 			}
 		}
 		if err != nil {
+			sliceAttempted[dir] = true
 			s.retentionFailure(info, err)
 			return retentionSession{}, false, false
 		}
@@ -286,6 +288,7 @@ func (s *Store) retentionPassBudget(budget int) bool {
 					// changes so later segments and resumed slices hit RAM cache.
 					if !s.refreshRetentionMetadataKey(state) {
 						delete(sliceVisited, state.info.dir)
+						delete(sliceAttempted, state.info.dir)
 					}
 				}
 			}
@@ -341,6 +344,7 @@ func (s *Store) retentionPassBudget(budget int) bool {
 					cycle.froze = true
 					if !s.refreshRetentionMetadataKey(state) {
 						delete(sliceVisited, state.info.dir)
+						delete(sliceAttempted, state.info.dir)
 					}
 				}
 			}
@@ -480,14 +484,6 @@ func (s *Store) retentionPassBudget(budget int) bool {
 	}
 	s.retentionPasses.Add(1)
 	progress := cycle.progress
-	// One line per episode: a continuous span above target. Rearms, sweeps
-	// and deadline passes that leave RAW above target do not repeat it.
-	if raw, target := s.segments.rawSize(), s.limits.EffectiveRawBytes(); raw <= target {
-		s.rawCapReported = false
-	} else if !s.rawCapReported {
-		s.rawCapReported = true
-		s.logf("RAW cap: %d excess bytes (%d total vs %d target); protected or unavailable segments are kept", raw-target, raw, target)
-	}
 	s.mu.Lock()
 	total := s.total
 	infos := make([]*sessionInfo, 0, len(s.sessions))
@@ -499,15 +495,26 @@ func (s *Store) retentionPassBudget(budget int) bool {
 		s.refreshCandidateFloor(info)
 	}
 	overTotal := total > s.limits.TotalBytes
-	rawOver := s.segments.rawSize() > s.limits.EffectiveRawBytes()
+	raw, target := s.segments.rawSize(), s.limits.EffectiveRawBytes()
+	rawOver := raw > target
+	if !rawOver {
+		s.rawCapReported = false
+	}
 	if cycle.rearmAfter && (overTotal || rawOver) {
 		s.retentionPending = true
 		if budget == 0 {
-			// A barrier/drain must not return with pending retention from
-			// writes that arrived while an earlier sliced cycle was paused.
+			// Release pass-scoped rawHeaderCache proofs before starting the
+			// follow-up pass so info.retentionHeaders never spans two passes.
+			releaseValidation()
 			return s.retentionPassBudget(0)
 		}
 		return true
+	}
+	// One line per episode: a continuous span above target. Rearms, sweeps
+	// and deadline passes that leave RAW above target do not repeat it.
+	if rawOver && !s.rawCapReported {
+		s.rawCapReported = true
+		s.logf("RAW cap: %d excess bytes (%d total vs %d target); protected or unavailable segments are kept", raw-target, raw, target)
 	}
 	s.retentionPending = false
 	if !progress && !overTotal && rawOver {
@@ -531,14 +538,13 @@ func (s *Store) refreshRetentionMetadataKey(state retentionSession) bool {
 	}
 	if state.keepRAW != 0 {
 		maxSeq, ok := s.segments.maxRawSeq(state.info.dir)
-		if !ok || maxSeq != state.keepRAW {
-			if !state.dormant {
-				state.info.retentionMetadata = nil
-				return false
-			}
+		if !ok || (maxSeq != state.keepRAW && !state.dormant) {
+			state.info.retentionMetadata = nil
+			return false
 		}
 	}
-	key := s.retentionKey(state.info, state.alive)
+	alive := s.alive(state.info)
+	key := s.retentionKey(state.info, alive)
 	if m.key.dormant != key.dormant || m.key.alive != key.alive {
 		state.info.retentionMetadata = nil
 		return false

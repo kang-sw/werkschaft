@@ -245,8 +245,8 @@ type Store struct {
 	archiveDeleted       map[string]bool  // explicit deletions fence in-flight archive scans
 	segments             *segmentInventory
 	runnersKnown         bool            // writer-owned boot readiness gate
-	retentionStarted        bool                // registry startup gate, writer owned
-	retentionPending        bool                // coalesced byte-pressure work, writer owned
+	retentionStarted     bool            // registry startup gate, writer owned
+	retentionPending     bool            // coalesced byte-pressure work, writer owned
 	retentionStall       *retentionStall // writer-owned no-progress RAW latch
 	retentionPasses      atomic.Uint64   // completed retentionPass cycles, read by Counters
 	retentionSlices      atomic.Uint64   // executed retentionPass slices (completed or budget-paused)

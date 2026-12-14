@@ -519,8 +519,10 @@ func (r *ring) applyMetadata(m readMetadata, seg *segment) {
 	case lineFin:
 		r.finalize(m.Source, m.Seq)
 	}
-	if t, err := time.Parse(time.RFC3339Nano, m.At); err == nil && t.After(r.lastSeen) {
-		r.lastSeen = t
+	if m.At != "" {
+		if t, err := time.Parse(time.RFC3339Nano, m.At); err == nil && t.After(r.lastSeen) {
+			r.lastSeen = t
+		}
 	}
 }
 
