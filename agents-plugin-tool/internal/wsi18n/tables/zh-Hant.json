@@ -4444,6 +4444,8 @@
   "js.settings.key.agent.worker_supervisor_cooldown_minutes.label": "監督冷卻時間",
   "js.settings.key.agents.tier.description": "為所選主機的每個等級指定後端、模型及推論強度。",
   "js.settings.key.agents.tier.label": "能力等級矩陣",
+  "js.settings.key.agy.acp_multiplexer.description": "託管 agy 工作階段：同一帳號槽位下符合條件的工作階段共享一個 agy acp 處理程序，而非為每個工作階段單獨啟動專用處理程序。啟用 HTTP/2 訊框追蹤或帶有不相容的工作階段自訂環境變數時，將繞過共享並使用專用處理程序，且共享工作階段會停用日誌確認的短靜默中斷檢查（agy.stall_log_check）。於處理程序啟動時讀取。",
+  "js.settings.key.agy.acp_multiplexer.label": "ACP 處理程序多工器",
   "js.settings.key.agy.avoid_agy_subagent.description": "託管 agy 主導工作階段：當 agy.prefer_native_subagent 停用時，附加在 ws/agent.spawn 中優先選擇外部 harness 層級的指引。",
   "js.settings.key.agy.avoid_agy_subagent.label": "避免從 agy 啟動",
   "js.settings.key.agy.http2_frame_trace.description": "託管 agy 主導工作階段：以 HTTP/2 訊框追蹤啟動 agy，並在工作階段目錄中保留過濾後的訊框摘要（盡力而為，用於診斷）。",

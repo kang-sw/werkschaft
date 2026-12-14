@@ -4444,6 +4444,8 @@
   "js.settings.key.agent.worker_supervisor_cooldown_minutes.label": "Délai de récupération du superviseur",
   "js.settings.key.agents.tier.description": "Associe à chaque niveau un backend, un modèle et un effort de raisonnement par environnement.",
   "js.settings.key.agents.tier.label": "Matrice des niveaux de capacité",
+  "js.settings.key.agy.acp_multiplexer.description": "Sessions agy hébergées : partager un même processus agy acp entre les sessions éligibles d'un même emplacement de compte au lieu de lancer un processus dédié par session. Les sessions avec trace des trames HTTP/2 ou variables d'environnement personnalisées par session incompatibles contournent le partage via un processus dédié, et la coupure courte de silence confirmée par le journal (agy.stall_log_check) est désactivée sur les sessions partagées. Lu au lancement du processus.",
+  "js.settings.key.agy.acp_multiplexer.label": "Multiplexeur de processus ACP",
   "js.settings.key.agy.avoid_agy_subagent.description": "Leads agy hébergés : inclure le conseil de préférer un palier de harnais externe dans ws/agent.spawn lorsque agy.prefer_native_subagent est désactivé.",
   "js.settings.key.agy.avoid_agy_subagent.label": "Éviter les lancements agy",
   "js.settings.key.agy.http2_frame_trace.description": "Leads agy hébergés : démarrer agy avec une trace des trames HTTP/2 et garder un résumé filtré dans le dossier de session (au mieux, diagnostic).",

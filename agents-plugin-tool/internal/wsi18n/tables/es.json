@@ -4444,6 +4444,8 @@
   "js.settings.key.agent.worker_supervisor_cooldown_minutes.label": "Enfriamiento del supervisor",
   "js.settings.key.agents.tier.description": "Asigna backend, modelo y esfuerzo de razonamiento a cada nivel y entorno.",
   "js.settings.key.agents.tier.label": "Matriz de niveles de capacidad",
+  "js.settings.key.agy.acp_multiplexer.description": "Sesiones de agy alojadas: compartir un proceso agy acp entre las sesiones aptas de la misma ranura de cuenta en lugar de iniciar un proceso dedicado por sesión. Las sesiones con traza de tramas HTTP/2 o variables de entorno personalizadas por sesión incompatibles omiten el uso compartido y usan un proceso dedicado, y el corte corto por silencio confirmado por registro (agy.stall_log_check) se desactiva en las sesiones compartidas. Se lee al iniciar el proceso.",
+  "js.settings.key.agy.acp_multiplexer.label": "Multiplexor de procesos ACP",
   "js.settings.key.agy.avoid_agy_subagent.description": "Leads de agy alojados: incluir orientación para preferir un nivel de harness externo en ws/agent.spawn cuando agy.prefer_native_subagent está desactivado.",
   "js.settings.key.agy.avoid_agy_subagent.label": "Evitar spawns en agy",
   "js.settings.key.agy.http2_frame_trace.description": "Leads de agy alojados: iniciar agy con traza de tramas HTTP/2 y guardar un resumen filtrado en el directorio de la sesión (sin garantía, diagnóstico).",
