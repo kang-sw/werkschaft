@@ -493,19 +493,6 @@
         }
       }
     },
-    "261214-feat-session-rail-cron-clock-badge": {
-      "registered_at": "2026-12-14T09:14:20Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T12:11:03Z",
-        "impl": {
-          "branch": "impl/develop/omit-boxer-affix"
-        }
-      }
-    },
     "261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp": {
       "registered_at": "2026-12-14T13:43:47Z"
     },
