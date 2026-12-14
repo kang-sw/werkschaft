@@ -234,3 +234,67 @@ func TestRationaleWarmUpOffWithoutCache(t *testing.T) {
 		t.Fatal("a daemon without RationaleCache scheduled a warm-up")
 	}
 }
+
+// TestRationaleWarmUpRootsSkipDeletedWorktreeAheadOfLiveSession: a session
+// indexed while its worktree existed, whose worktree was then removed, sorts
+// ahead of a live session of the same clone (same git common directory); the
+// stale one must not consume the clone's dedupe slot, so the live clone is
+// still warmed.
+func TestRationaleWarmUpRootsSkipDeletedWorktreeAheadOfLiveSession(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a disk-backed dashboard daemon with real git")
+	}
+	base := t.TempDir()
+	live := filepath.Join(base, "b-live")
+	if err := os.Mkdir(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, live, "init", "-q")
+	gitCommit(t, live, "a")
+	gone := filepath.Join(base, "a-gone") // sorts first; removed after indexing
+	if err := os.Mkdir(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	common := filepath.Join(live, ".git")
+	dir := t.TempDir()
+	src := newFakeSource()
+	beat := stampFor(time.Now())
+	for id, project := range map[string]string{"warmgoneaa": gone, "warmlivebb": live} {
+		reg := Registration{ReplyID: id, Project: project, Harness: "claude", RegisteredAt: beat, HeartbeatAt: beat, GitCommonDir: common}
+		if err := WriteRegistration(dir, reg); err != nil {
+			t.Fatal(err)
+		}
+		src.set(id, SessionData{})
+	}
+	d, err := StartDaemon(DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Version: "test", noGitBadge: true,
+		Sessions: src, WorkspacesFile: writeWorkspacesFile(t),
+		// No backstop or SSE refresh drops the removed worktree's row before
+		// the roots are listed.
+		PollInterval: time.Hour, refreshInterval: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	wstestutil.WaitSignal(t, "initial refresh indexed both sessions", d.InitialRefreshDone())
+	indexed := func() []string {
+		var projects []string
+		for _, s := range d.index.Sessions() {
+			projects = append(projects, s.Project)
+		}
+		return projects
+	}
+	if got := indexed(); len(got) != 2 || got[0] != gone || got[1] != live {
+		t.Fatalf("indexed projects = %q, want the soon-deleted worktree ahead of the live one", got)
+	}
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.rationaleWarmRoots(); len(got) != 1 || got[0] != live {
+		t.Fatalf("warm roots = %q, want only the live worktree %q", got, live)
+	}
+	if got := indexed(); len(got) != 2 {
+		t.Fatalf("indexed projects after listing roots = %q; the stale row was dropped, so the regression was not exercised", got)
+	}
+}

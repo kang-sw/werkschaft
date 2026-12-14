@@ -3,6 +3,7 @@ package wsrationale
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -173,5 +174,30 @@ func TestSinceFilterUnixInclusiveSelection(t *testing.T) {
 		"log", "--since-as-filter=2026-06-03", "--format=%s")
 	if got := strings.Fields(out); !reflect.DeepEqual(got, []string{"c1", "c0"}) {
 		t.Fatalf("selected %v, want [c1 c0]", got)
+	}
+}
+
+// cancelingSource cancels the caller's context and fails, as a cache source
+// does when the query is canceled mid-read.
+type cancelingSource struct{ cancel context.CancelFunc }
+
+func (s cancelingSource) Commits(ctx context.Context, _ string, _ CommitQuery) ([]Commit, bool, error) {
+	s.cancel()
+	<-ctx.Done()
+	return nil, false, ctx.Err()
+}
+
+func TestQueryScanSkipsGitFallbackAfterSourceCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runner := &blockingMockRunner{}
+	_, err := Query(ctx, runner, t.TempDir(), Options{CommitSource: cancelingSource{cancel: cancel}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Query after source cancellation: err=%v, want context.Canceled", err)
+	}
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	if runner.streamCalled || runner.runGitCalled {
+		t.Fatalf("git fallback started on a done context (stream=%v run=%v)", runner.streamCalled, runner.runGitCalled)
 	}
 }

@@ -2,9 +2,11 @@ package wsrationalecache
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -305,5 +307,124 @@ func TestHandlePoolRefusesWhenAllBusy(t *testing.T) {
 	m.release(h2)
 	if n := m.openHandles(); n != 1 {
 		t.Fatalf("open handles = %d, want 1", n)
+	}
+}
+
+// TestSinceLoadResolvesOnlyMatchedPaths: a cold since-filtered query (no tip
+// yet, so the OID index proves completeness) that matches under half of the
+// history resolves its paths through batched id lookups and still equals git.
+func TestSinceLoadResolvesOnlyMatchedPaths(t *testing.T) {
+	m := newTestManager(t, "", Options{})
+	root := initRepo(t)
+	for i := 1; i <= 6; i++ {
+		commitOn(t, root, fmt.Sprintf("2026-04-%02d", i), map[string]string{fmt.Sprintf("f%d.txt", i): "x", "shared.txt": fmt.Sprint(i)}, fmt.Sprintf("c%d\n", i))
+	}
+	want := expectedCommits(t, root)
+	since := want[1].CommitterUnix // the newest two of six
+	src := m.Source(nil)
+	mustServe(t, src, root, wsrationale.CommitQuery{Since: "2026-04-05", SinceUnix: since}, filterSince(want, since))
+	mustServe(t, src, root, wsrationale.CommitQuery{}, want)
+	mustServe(t, src, root, wsrationale.CommitQuery{Since: "2026-04-05", SinceUnix: since}, filterSince(want, since))
+}
+
+// TestQueryReadsWhileWriteTransactionOpen: with a write transaction held open
+// on one pooled connection (as a backfill chunk does), a query on a complete
+// tip is served from another connection instead of queueing on the pool.
+func TestQueryReadsWhileWriteTransactionOpen(t *testing.T) {
+	cacheHome := t.TempDir()
+	m := newTestManager(t, cacheHome, Options{})
+	root := makeRepo(t, 3)
+	src := m.Source(nil)
+	want := expectedCommits(t, root)
+	mustServe(t, src, root, wsrationale.CommitQuery{}, want) // cold sync records the tip
+
+	h, err := m.acquire(context.Background(), cloneDir(t, cacheHome, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.release(h)
+	entered, unblock, writeDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var unblockOnce sync.Once
+	open := func() { unblockOnce.Do(func() { close(unblock) }) }
+	t.Cleanup(open)
+	var writeErr error
+	go func() {
+		defer close(writeDone)
+		writeErr = h.st.write(context.Background(), func(conn *sql.Conn) error {
+			if _, err := conn.ExecContext(context.Background(), "INSERT INTO leases(name, owner, expires_at) VALUES('probe', 'test', 0)"); err != nil {
+				return err
+			}
+			close(entered)
+			<-unblock
+			return nil
+		})
+	}()
+	wstestutil.WaitSignal(t, "write transaction open", entered)
+
+	served := make(chan struct{})
+	var got []wsrationale.Commit
+	var ok bool
+	var qerr error
+	go func() {
+		defer close(served)
+		got, ok, qerr = src.Commits(context.Background(), root, wsrationale.CommitQuery{})
+	}()
+	wstestutil.WaitSignal(t, "query served while the write transaction is open", served)
+	if qerr != nil || !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("query during write: ok=%v err=%v got %v want %v", ok, qerr, hashes(got), hashes(want))
+	}
+	open()
+	wstestutil.WaitSignal(t, "write transaction committed", writeDone)
+	if writeErr != nil {
+		t.Fatalf("write: %v", writeErr)
+	}
+}
+
+// TestCloseWaitsForForegroundHold: Close never closes a store a foreground
+// caller still holds; it returns once the hold is released.
+func TestCloseWaitsForForegroundHold(t *testing.T) {
+	cacheHome := t.TempDir()
+	m := newTestManager(t, cacheHome, Options{})
+	h, err := m.acquire(context.Background(), filepath.Join(cacheHome, "one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			m.release(h)
+		}
+	})
+	closed := make(chan struct{})
+	var closeErr error
+	go func() {
+		defer close(closed)
+		closeErr = m.Close()
+	}()
+	wstestutil.Wait(t, "Close marked the manager closed", func() (bool, string) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.closed, "manager not yet closed"
+	})
+	// Close cannot finish while h is held (deterministic, not timing-based).
+	select {
+	case <-closed:
+		t.Fatal("Close returned while a foreground handle was held")
+	default:
+	}
+	if _, err := h.st.db.Exec("SELECT 1"); err != nil {
+		t.Fatalf("held store closed under its holder: %v", err)
+	}
+	if _, err := m.acquire(context.Background(), filepath.Join(cacheHome, "one")); !errors.Is(err, ErrClosed) {
+		t.Fatalf("acquire during Close: %v, want ErrClosed", err)
+	}
+	released = true
+	m.release(h)
+	wstestutil.WaitSignal(t, "Close returned after the hold was released", closed)
+	if closeErr != nil {
+		t.Fatalf("Close: %v", closeErr)
+	}
+	if _, err := h.st.db.Exec("SELECT 1"); err == nil {
+		t.Fatal("store still open after Close")
 	}
 }

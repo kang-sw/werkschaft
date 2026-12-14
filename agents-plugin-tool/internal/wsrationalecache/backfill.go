@@ -166,8 +166,9 @@ func (m *Manager) prepare(ctx context.Context, runner wsgit.StdinStreamRunner, r
 
 // fill runs the lease-guarded chunked backfill of t. Lease order: the
 // machine-wide lease first, then the per-clone row; release in reverse on
-// every exit path. Both are renewed before each chunk, and losing either
-// stops with ErrLeaseHeld. Each chunk is one git process and one write
+// every exit path. Both are renewed before each chunk after the first (they
+// were just written with a full TTL), and losing either stops with
+// ErrLeaseHeld. Each chunk is one git process and one write
 // transaction, so cancellation keeps every committed chunk (resumable) and
 // at most one chunk of parsed commits is resident.
 func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t backfillTarget) error {
@@ -202,7 +203,8 @@ func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t ba
 	if err != nil {
 		return err
 	}
-	missing, err := st.missing(ctx, order)
+	pos := orderIndex(order)
+	missing, err := st.missing(ctx, order, pos)
 	if err != nil {
 		return err
 	}
@@ -211,8 +213,11 @@ func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t ba
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := m.renewLeases(ctx, machine, st); err != nil {
-			return err
+		// Both leases were just written with a full TTL before chunk 0.
+		if start > 0 {
+			if err := m.renewLeases(ctx, machine, st); err != nil {
+				return err
+			}
 		}
 		end := min(start+chunk, len(missing))
 		if err := st.fetchAndInsert(ctx, runner, t.root, t.fp, missing[start:end], chunk); err != nil {
@@ -221,7 +226,7 @@ func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t ba
 	}
 	// Recheck from the database: the tip records completeness, so it must
 	// never be written over a gap (for example a commit git log skipped).
-	still, err := st.missing(ctx, order)
+	still, err := st.missing(ctx, order, pos)
 	if err != nil {
 		return err
 	}

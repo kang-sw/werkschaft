@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -104,7 +105,10 @@ func (d *Daemon) rationaleWarm(ctx context.Context, runner wsgit.StdinStreamRunn
 // indexed sessions' projects and the stored repository workspaces. A
 // session's recorded git common directory dedupes without running git; other
 // roots dedupe by their wsstate clone identity (the cache's own key). Roots
-// with no repository (no .git at or above them) are skipped without git.
+// with no repository (no .git at or above them) are skipped without git. A
+// common directory counts as seen only once one of its roots exists and
+// resolves, so a stale session in a deleted worktree never hides a live
+// worktree of the same clone.
 func (d *Daemon) rationaleWarmRoots() []string {
 	state := d.stateOptions()
 	seenCommon := map[string]bool{}
@@ -120,12 +124,20 @@ func (d *Daemon) rationaleWarmRoots() []string {
 			if seenCommon[common] {
 				return
 			}
-			seenCommon[common] = true
+			if info, err := os.Stat(root); err != nil || !info.IsDir() {
+				return // a removed worktree; a live sibling may follow
+			}
 		} else if !locateWorkspace(root).Repo {
 			return
 		}
 		clone, err := wsstate.CloneProjectDir(state, root)
-		if err != nil || seenClone[clone] {
+		if err != nil {
+			return
+		}
+		if common != "" {
+			seenCommon[common] = true
+		}
+		if seenClone[clone] {
 			return
 		}
 		seenClone[clone] = true

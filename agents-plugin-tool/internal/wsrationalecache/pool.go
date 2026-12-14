@@ -48,6 +48,7 @@ func (m *Manager) acquire(ctx context.Context, dir string) (*handle, error) {
 	}
 	if h := m.handles[dir]; h != nil {
 		h.refs++
+		m.holds.Add(1)
 		h.stopIdle()
 		m.mu.Unlock()
 		select {
@@ -79,6 +80,8 @@ func (m *Manager) acquire(ctx context.Context, dir string) (*handle, error) {
 	}
 	h := &handle{dir: dir, ready: make(chan struct{}), refs: 1}
 	m.handles[dir] = h
+	// The hold also covers closing the evicted victim below.
+	m.holds.Add(1)
 	m.mu.Unlock()
 	if victim != nil {
 		_ = victim.close()
@@ -99,6 +102,7 @@ func (m *Manager) acquire(ctx context.Context, dir string) (*handle, error) {
 	m.mu.Unlock()
 	close(h.ready)
 	if err != nil {
+		m.holds.Done()
 		return nil, err
 	}
 	return h, nil
@@ -192,6 +196,7 @@ func (m *Manager) lruIdleLocked() *handle {
 
 // release drops one reference and arms the idle close when it was the last.
 func (m *Manager) release(h *handle) {
+	defer m.holds.Done() // runs after the unlock below
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	h.refs--
@@ -213,7 +218,9 @@ func (m *Manager) closeIdle(h *handle, gen uint64) {
 	}
 	delete(m.handles, h.dir)
 	h.timer = nil
+	m.holds.Add(1) // Close no longer sees h; it waits for this close instead
 	m.mu.Unlock()
+	defer m.holds.Done()
 	_ = h.st.close()
 }
 

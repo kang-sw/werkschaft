@@ -28,6 +28,9 @@ type headState struct {
 	fp    string
 	// order is `git rev-list <head>`: the result order (parity with git log).
 	order []string
+	// pos is orderIndex(order), built once per call and shared by the
+	// missing-OID scan and the load.
+	pos map[string]int
 	// complete says head was already a known-complete tip for fp.
 	complete bool
 	// incomplete says more than the caller's limit was missing; nothing was
@@ -47,7 +50,9 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 		m.onIncomplete(root, runner)
 		return nil, false, nil
 	}
-	out, ok, err := st.store.load(ctx, st.order, st.head, st.fp, st.complete, q.SinceUnix)
+	// The committer_ts predicate applies whenever Since is set, even when
+	// its boundary is at or before the epoch (SinceUnix <= 0).
+	out, ok, err := st.store.load(ctx, st, q.Since != "", q.SinceUnix)
 	if err != nil {
 		return nil, false, err
 	}
@@ -102,13 +107,14 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 	if st.order, err = revList(ctx, runner, root, head); err != nil {
 		return fail(err)
 	}
+	st.pos = orderIndex(st.order)
 	if st.complete, err = h.st.tipComplete(ctx, head, fp); err != nil {
 		return fail(err)
 	}
 	if st.complete {
 		return st, release, nil
 	}
-	missing, err := h.st.missing(ctx, st.order)
+	missing, err := h.st.missing(ctx, st.order, st.pos)
 	if err != nil {
 		return fail(err)
 	}

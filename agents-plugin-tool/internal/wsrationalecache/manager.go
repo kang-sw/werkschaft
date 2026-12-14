@@ -102,6 +102,11 @@ type Manager struct {
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bgWG     sync.WaitGroup
+	// holds counts every handle reference (acquire to release) and every
+	// closeIdle close in flight. Each Add happens under mu while !closed, so
+	// Close (which sets closed under mu first) can wait for it to drain and
+	// never closes a store whose *sql.Conn is still checked out.
+	holds sync.WaitGroup
 
 	mu      sync.Mutex
 	closed  bool
@@ -155,9 +160,11 @@ func (m *Manager) Source(runner wsgit.StdinStreamRunner) wsrationale.CommitSourc
 }
 
 // Close marks the Manager closed (later triggers are no-ops and calls return
-// ErrClosed), cancels running backfills and waits for them, then closes every
-// open handle. A backfill still holding a handle finishes with it (including
-// its lease release) before the handle closes. Close is idempotent.
+// ErrClosed), cancels running backfills and waits for them, waits for every
+// foreground handle hold (an in-flight query, bounded by its own context) and
+// idle close to finish, then closes every open handle. A backfill still
+// holding a handle finishes with it (including its lease release) before the
+// handle closes. Close holds no lock while waiting. Close is idempotent.
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	if m.closed {
@@ -174,6 +181,7 @@ func (m *Manager) Close() error {
 	m.mu.Unlock()
 	m.bgCancel()
 	m.bgWG.Wait()
+	m.holds.Wait()
 	var errs []error
 	for _, h := range hs {
 		<-h.ready // an in-flight open is bounded by busy_timeout and its ctx

@@ -246,6 +246,11 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 		commits, served = sourceCommits(ctx, opts.CommitSource, root, scanFrom)
 	}
 	if !served {
+		// A source that failed because ctx ended must not start the git
+		// fallback on a done context; Query classifies ctx's error.
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
 		var err error
 		commits, truncated, err = scanCommits(ctx, runner, root, "", scanFrom, pathspecs)
 		if err != nil {
