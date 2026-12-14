@@ -6,6 +6,7 @@ review-posture:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: ab9cb4603b82616f
+completed: 2026-12-14
 ---
 
 # Add 'open' whiteboard state filter and set it as the initial default
