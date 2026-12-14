@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -133,15 +134,30 @@ func (m *LeadMailbox) watch(w *leadMailWatch, root string, changed func()) {
 	defer func() { _ = paths.ClearListeningMarker(w.key, pid) }()
 
 	target := wsmailbox.WaitTarget{SessionKey: w.key, Root: root, Paths: paths, Automatic: true}
-	// pause waits out d; it reports false when the watch stopped.
-	pause := func(d time.Duration, early <-chan struct{}) bool {
+	var sub *wswake.Sub
+	var hard, nudge <-chan struct{}
+	if m.wake != nil {
+		sub = m.wake.Subscribe()
+		defer sub.Close()
+		hard, nudge = sub.Hard(), sub.Nudge()
+	}
+	// pause waits out d unless w.done closes or a claim/wake arrives; it
+	// reports false only when the watch stopped.
+	pause := func(d time.Duration, early, wakeHard, wakeNudge <-chan struct{}) bool {
 		t := time.NewTimer(d)
 		defer t.Stop()
 		select {
 		case <-w.done:
 			return false
 		case <-early:
+		case <-wakeHard:
+		case <-wakeNudge:
 		case <-t.C:
+		}
+		select {
+		case <-w.done:
+			return false
+		default:
 		}
 		return true
 	}
@@ -156,23 +172,78 @@ func (m *LeadMailbox) watch(w *leadMailWatch, root string, changed func()) {
 		if err != nil {
 			// An unreadable store: look again later rather than end the
 			// session's only mail delivery.
-			if !pause(leadMailRetryBackoff, nil) {
+			if !pause(leadMailRetryBackoff, nil, nil, nil) {
 				return
 			}
 			continue
 		}
-		select {
-		case <-w.claimed:
-		default:
-		}
+		// Drain pending claim/wake signals right before calling changed() so any
+		// wake arriving during changed() or across the changed() -> pause() gap
+		// stays buffered on the persistent subscription and ends pause() early.
+		drainSignal(w.claimed)
+		drainSignal(hard)
+		drainSignal(nudge)
 		changed()
 		// The mail stays queued until Drain claims it, and the wait would
-		// return over it at once: wait for the claim, and say so again
-		// when none came (a failed drain, a signal that folded away).
-		if !pause(leadMailRetryBackoff, w.claimed) {
+		// return over it at once: wait for a claim, a mailbox wake (such as a
+		// new arrival while debounced mail waits), or the retry backoff.
+		if !pause(leadMailRetryBackoff, w.claimed, hard, nudge) {
 			return
 		}
 	}
+}
+
+func drainSignal(ch <-chan struct{}) {
+	select {
+	case <-ch:
+	default:
+	}
+}
+
+var _ wsagent.MailPeeker = (*LeadMailbox)(nil)
+
+// PeekMailSenders returns, oldest first, one sender reply-id per message a
+// Drain of key would claim now, or "" when the message has no sender, comes
+// from a remote peer, or cannot be resolved from memory. It claims nothing,
+// writes nothing, and reads no file.
+func (m *LeadMailbox) PeekMailSenders(root, key string) ([]string, error) {
+	store := m.server.mailboxPaths().Store()
+	var readErrs []error
+	var envelopes []wsmailbox.Envelope
+
+	// Mirror claimMail's queue selection with automatic=true. For NewLeadMailbox,
+	// WS_MAILBOX* is stripped so mailboxOwnerCheck short-circuits in memory.
+	if isOwner, id, oerr := m.server.mailboxOwnerCheck(key, root); oerr != nil {
+		readErrs = append(readErrs, fmt.Errorf("named-inbox owner check: %w", oerr))
+	} else if isOwner {
+		if path, perr := m.server.resolveMailboxScope(id.Scope, root); perr != nil {
+			readErrs = append(readErrs, fmt.Errorf("named-inbox path: %w", perr))
+		} else if _, _, named, nerr := store.NamedQueueAutomatic(path, id.Name); nerr != nil {
+			readErrs = append(readErrs, fmt.Errorf("named-inbox peek: %w", nerr))
+		} else {
+			envelopes = append(envelopes, named...)
+		}
+	}
+
+	replyID := m.server.mailboxReplyID(key)
+	if queued, rerr := store.ReplyQueueAutomatic(replyID); rerr != nil {
+		readErrs = append(readErrs, fmt.Errorf("reply-queue peek: %w", rerr))
+	} else {
+		envelopes = append(envelopes, queued...)
+	}
+
+	if len(envelopes) == 0 {
+		if len(readErrs) > 0 {
+			return nil, readErrs[0]
+		}
+		return nil, nil
+	}
+	sort.SliceStable(envelopes, func(i, j int) bool { return envelopes[i].SentAt < envelopes[j].SentAt })
+	senders := make([]string, len(envelopes))
+	for i, env := range envelopes {
+		senders[i] = m.server.peekSenderReplyID(env, root)
+	}
+	return senders, nil
 }
 
 // Drain claims every message waiting for key, as mailbox.recv does: the
@@ -286,6 +357,15 @@ func (m *LeadMailbox) drain(root, key string, relation func(sender string) strin
 // decisions read it).
 func (s *Server) mailSenderReplyID(env wsmailbox.Envelope, root string) string {
 	return s.envelopeSenderReplyID(env, root, s.addressReplyID)
+}
+
+// peekSenderReplyID returns env's in-memory sender reply-id without calling
+// addressReplyID or resolving named slugs (which could touch git or files).
+func (s *Server) peekSenderReplyID(env wsmailbox.Envelope, root string) string {
+	if addr, err := wsmailbox.ParseAddress(mailboxSender(env)); err == nil && addr.Kind == wsmailbox.RemotePeer {
+		return ""
+	}
+	return s.envelopeSenderReplyID(env, root, func(wsmailbox.Address, string) string { return "" })
 }
 
 // labelSenderReplyID is mailSenderReplyID for a display label only: a named

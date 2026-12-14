@@ -105,7 +105,7 @@ func TestPlaybookNoDelegatesProfileAndPrompt(t *testing.T) {
 			if strings.Contains(text, "Use ws") || strings.Contains(text, "Continue a hosted child") || !strings.Contains(text, "Never use the native tool.") {
 				t.Fatal(text)
 			}
-			for _, want := range []string{"automatically", "only for mid-turn updates", "never to duplicate or replace your final report", hostedAsyncWaitGuidance} {
+			for _, want := range []string{"Unless your playbook defines its own final-output contract", "with `mailbox.send` first", "one-line final output that starts with that status", hostedAsyncWaitGuidance} {
 				if !strings.Contains(text, want) {
 					t.Errorf("missing %q: %s", want, text)
 				}

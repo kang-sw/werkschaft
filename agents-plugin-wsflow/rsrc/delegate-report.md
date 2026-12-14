@@ -4,7 +4,7 @@ role: delegate
 ---
 ## Report
 
-End your work on the lead's assignment with the block below. The lead preserves the meaning of the report and translates `tell_user` and
+When you hold `mailbox.send` and a direct parent mailbox address, send the report block below to your parent with `mailbox.send` first, then end your turn with a one-line final output starting with that status (`done`, `blocked`, or `ask-user`) and a short gist (that first line becomes your summary in agent listings and post-compaction state; do not repeat the report there). Otherwise (no `mailbox.send` or no parent mailbox address), end your work on the lead's assignment with the block below as your final output. The lead preserves the meaning of the report and translates `tell_user` and
 `ask` into `workflow.lang` (English when unset) before presenting them to the user.
 
 ```text

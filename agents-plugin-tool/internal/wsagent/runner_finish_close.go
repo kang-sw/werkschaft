@@ -20,6 +20,7 @@ func (c *conv) finishClose() {
 	}
 	c.stopQuotaTimer()
 	c.stopIdleCompactionNudgeTimer()
+	c.stopMailDebounce()
 	c.syncHost(false)
 	c.stopProcess("")
 	if c.r.escalations != nil {

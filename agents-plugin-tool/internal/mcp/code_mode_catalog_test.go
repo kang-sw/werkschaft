@@ -995,8 +995,6 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 			"namespace agent {",
 			"function spawn(",
 			"function spawn_playbook(",
-			"ws.agent.spawn_batch",
-			"ws.agent.collection_release",
 			"function interrupt(",
 			"function list(",
 			"ws.agent.grant",
@@ -1005,6 +1003,11 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 		} {
 			if !strings.Contains(block, want) {
 				t.Fatalf("review-handler catalog missing %q:\n%s", want, block)
+			}
+		}
+		for _, absent := range []string{"ws.agent.spawn_batch", "ws.agent.collection_release", "function spawn_batch(", "function collection_release("} {
+			if strings.Contains(block, absent) {
+				t.Fatalf("review-handler catalog leaked deprecated %q:\n%s", absent, block)
 			}
 		}
 		t.Cleanup(func() { drainMCPBackground(t) })

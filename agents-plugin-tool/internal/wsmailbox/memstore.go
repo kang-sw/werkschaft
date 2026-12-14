@@ -1015,6 +1015,14 @@ func (s Store) NamedQueue(path, name string) (Presence, bool, []Envelope, error)
 	return s.namedQueue(path, name, false)
 }
 
+// NamedQueueAutomatic is NamedQueue as an automatic claim (ClaimQueue with
+// automatic set) would take it: entries a queue hold keeps back are left
+// out. It claims and writes nothing; in a process that hosts the store it
+// reads memory only.
+func (s Store) NamedQueueAutomatic(path, name string) (Presence, bool, []Envelope, error) {
+	return s.namedQueue(path, name, true)
+}
+
 func (s Store) namedQueue(path, name string, automatic bool) (presence Presence, ok bool, queue []Envelope, err error) {
 	err = s.read(func(in *instance) error {
 		store, err := in.named(path)
@@ -1031,6 +1039,13 @@ func (s Store) namedQueue(path, name string, automatic bool) (presence Presence,
 // ReplyQueue returns a copy of reply-id id's queue.
 func (s Store) ReplyQueue(id string) ([]Envelope, error) {
 	return s.replyQueue(id, false)
+}
+
+// ReplyQueueAutomatic is ReplyQueue as an automatic claim would take it:
+// entries a queue hold keeps back are left out. It claims and writes
+// nothing; in a process that hosts the store it reads memory only.
+func (s Store) ReplyQueueAutomatic(id string) ([]Envelope, error) {
+	return s.replyQueue(id, true)
 }
 
 func (s Store) replyQueue(id string, automatic bool) ([]Envelope, error) {

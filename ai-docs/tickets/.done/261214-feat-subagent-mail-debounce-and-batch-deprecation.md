@@ -6,6 +6,7 @@ related:
   - 261117-feat-ws-agent-tools-mailbox-routing
 sage-review-design-reviewed: 25e97fd06e99fcaf
 sage-review-completeness-reviewed: 25e97fd06e99fcaf
+completed: 2026-12-14
 ---
 
 # Subagent 5s Mail Debounce, `mailbox.send`-First Reporting, and `spawn_batch` Soft Deprecation
@@ -143,6 +144,26 @@ Implements `(3819)` runtime half, `(2926)`, `(2927)`, `(2939)`.
   - (f) `mail_routing_test.go:41-67` (`TestMailIsSteeredIntoARunningTurnWithItsRelation`) updated by shortening `subagentMailDebounce` through the seam and asserting the relation-tagged steer after the debounce fires.
 - Verification: `go test -race -count=1 ./internal/wsmailbox/... ./internal/wsagent/...` and the `lead_mail` tests under `./internal/mcp/...` (`-timeout 40m` for the full `./internal/mcp/...` race run, under `ws/exec.locked`), `go vet ./...` and `GOOS=windows go vet ./...` under `agents-plugin-tool/`, and `TestTestwaitRatchet` green with no new raw sleeps or unallowed timers.
 
+### Result (25f83022ca) - 2026-12-14
+
+- Landed in `9b8d977e2a` (spine), `0e22761964` (mcp), `25f83022ca` (wsagent).
+- `wsmailbox`: exported in-memory `NamedQueueAutomatic` / `ReplyQueueAutomatic` peek helpers (claim nothing, no disk I/O).
+- `mcp`: `LeadMailbox.PeekMailSenders` implements the new optional `wsagent.MailPeeker` (`""` for senderless/`agent:<id>`/remote/unresolvable senders, never `child`). `LeadMailbox.watch` holds one `m.wake` subscription for its lifetime and drains claim/wake signals right before `changed()`, so a wake in the `changed()`→`pause()` gap stays buffered and ends the pause early; failed-claim retries keep the 10s backoff.
+- `wsagent` (`runner_mail_debounce.go`): `mailChanged` runs the `holdChildMail` gate first. When every peeked sender is `child`, it arms a first-arrival timer (`Options.mailDebounce`, default `subagentMailDebounce = 5s`) once and claims nothing; any other sender flushes the whole queue at once. The gate also applies mid-turn and on the idle-nudge path (no `compaction*.go` edits).
+  - `flushMail` (bypass) is used by the timer fire, `admitCollectionInputs`, and the expiry unpark step.
+  - `deliver()` calls `takeReportsWithMail`: a steerable running parent gets mail steered, then the reports. Otherwise held mail is claimed with `noKick` and placed in `Record.Reports` ahead of the new report texts, so one turn carries both, mail first. `mailInReports` keeps `heldSenders` refusal bookkeeping correct.
+  - `parkEligibleLocked` refuses while the timer is armed. Expiry/worktree-release quiet checks use `mailWaitingLocked()` (watch signal or armed debounce; new worktree-release reason `mail_debounce`). The timer stops on loop exit, `release`, `finishClose` (shared tail of `closeIf`/`closeDurableIf`), and `letGo`.
+- Tests: new `runner_mail_debounce_test.go` (hold until fire; early flush on system notice; idle and running `ParentConversation` hand-off with mail before report; peer/remote immediate flush; first-arrival anchor plus mid-turn coalesce; park block and stop on close/release/shutdown), `lead_mail_peek_test.go` (peek claims nothing, held entries skipped, wake/nudge ends pause, wake in the `changed()`→`pause()` gap kept), and `TestMailIsSteeredIntoARunningTurnWithItsRelation` updated to see the child steer only after the debounce fires. Timer control uses `Options.mailDebounce` plus a wrapped `Options.Timer`; no wall-clock waits.
+- Verification (all under `agents-plugin-tool/`):
+  - `go test -race -count=1 -timeout 75m -v ./internal/wsagent/...`: 399s, about 5,500 passes. Two failures, both environment crashes unrelated to this change: a `git init` segfault in `TestCheckoutReleaseStartingConversationIsLive`, and a ThreadSanitizer CHECK failure inside a `git rev-parse` subprocess in `TestCloseSlotConcurrentWakeNoRaceOrPanic`. Both pass with `-race -count=3` in isolation.
+  - `go test -race -count=1 ./internal/wsmailbox/...`: ok.
+  - `go test -race -count=1 -run 'TestLeadMailbox|TestMailbox|LeadMail' ./internal/mcp/`: ok.
+  - `go vet ./...` and `GOOS=windows go vet ./...`: exit 0, 0 warnings.
+  - `TestTestwaitRatchet`: ok.
+  - `gofmt -l` on changed Go files: clean.
+- Deferred to Phase 3's integrated run: full `./internal/mcp/...` race run.
+- Not covered by dedicated tests (checked by reading the code only): durable-backend parent hand-off, the `heldSenders` refusal edge, and expiry/worktree-release quiet checks while armed.
+
 ### Phase 2: `mailbox.send`-first reporting instructions
 
 Implements `(3819)` reporting half, `(2928)`, `(2937)`, `(2938)`. Requires Phase 1.
@@ -151,6 +172,19 @@ Implements `(3819)` reporting half, `(2928)`, `(2937)`, `(2938)`. Requires Phase
 - Align `agents-plugin-wsflow/rsrc/` report playbooks and guides: `delegate-report.md`, `worker-stop-protocol.md`, `review-handler/review-handler.md`, `ticket-handler/ticket-handler.md`, `delegate-section.md`, `run-section.md`, `wsflow-guide/wsflow-guide.md`, `wsflow-guide-capabilities-and-flows.md`. Leave `mailbox: false` playbooks (`explore`, `web-research`, `whiteboard-explore`, `fresh-read-doc-auditor`, `fresh-reader-audit`) and the own-contract playbooks named in `(2937)` final-output-only. Keep all text project-neutral per `ai-docs/manuals/shipped-surface-boundary.md`.
 - Regenerate `agents-plugin-wsflow/rsrc/manifest.json` (`python3 agents-plugin-tool/scripts/generate-package-assets.py --regen-manifest`) and update the pinned prompt tests (`agent_prompt_test.go:45,73`, `hosted_prompt_test.go:313`, `playbook_mailbox_test.go:108`) and `agents-plugin-wsflow/tests/`.
 - Verification: `go test -race -count=1 ./internal/wsagent/...`, `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`, `python3 -m unittest discover agents-plugin-wsflow/tests`.
+
+### Result (cf36545019) - 2026-12-14
+
+- Landed in `0dd46dece8` (runtime instruction) and `cf36545019` (wsflow prose).
+- `runner_instructions.go`: the child `mailbox.send` guidance (same `rec.Parent != nil && mailbox.send` guard) now reads: "Unless your playbook defines its own final-output contract, send your structured `done`, `blocked`, or `ask-user` report to your parent with `mailbox.send` first, then end your turn with a one-line final output that starts with that status and a short gist; your final output also reaches your parent automatically, so do not repeat the report there. Use `mailbox.send` for mid-turn updates or non-final questions while continuing work." The pinned literals in `agent_prompt_test.go`, `hosted_prompt_test.go`, and `playbook_mailbox_test.go` were updated. No other copy of the old phrases exists under `agents-plugin-tool/`.
+- `agents-plugin-wsflow/rsrc/`: the producer side (`delegate-report.md`, `worker-stop-protocol.md`) now sends the report block with `mailbox.send` first, then a one-line status+gist final output. Without `mailbox.send` or a parent mailbox address, the full report is still the final output. The consumer side (`delegate-section.md`, `run-section.md`, `review-handler/review-handler.md`) reads the mailed report for the structured fields and falls back to the final output; `manifest.json` was regenerated.
+- Left unchanged because no passage contradicted the new contract: `ticket-handler.md` (its children define their own verdict/output contracts), `wsflow-guide/wsflow-guide.md` (own `## Report shape` final-output contract), and `wsflow-guide-capabilities-and-flows.md` (it only describes parent-to-child follow-ups). The `mailbox: false` and own-contract playbooks are unchanged as decided.
+- Verification (under `agents-plugin-tool/` unless noted):
+  - `go test -race -count=1 -timeout 60m ./internal/wsagent/...` at `cf36545019`: 389s. Two failures, both environment-only: a `git rev-parse` segfault in `TestCapabilityGrantPendingRestartBeforeLaunch`, and `TestPhase3ClaudeSlotPreflightTranscriptMigrationAnd2aRejection` reading `auth_unreadable`. Both pass with `-race -count=3` in isolation.
+  - `go test -count=1 -run 'Prompt|Mailbox|Instruction|Hosted' ./internal/wsagent/`: ok.
+  - From the repo root: `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` exit 0; `python3 -m unittest discover agents-plugin-wsflow/tests` ran 251 tests, OK (5 skipped).
+  - `go vet ./...` and `GOOS=windows go vet ./...`: exit 0. `TestTestwaitRatchet`: ok. `gofmt -l` on changed Go files: clean.
+- Note: other parent playbooks (`review-section.md`, `lead-ship`, `lead-mockup`, `ticket-worker-elevated`) don't forbid mailed reports but don't mention them either; the runtime delivers the mail ahead of the turn report in the same wake.
 
 ### Phase 3: T0 soft deprecation of `agent.spawn_batch` and `agent.collection_release`
 
@@ -161,3 +195,22 @@ Implements `(3821)`, `(2929)`. Independent of Phases 1-2.
 - Expected visibility after the change: absent from `tools/list`, `ws/call` discovery, the `ws/do` TS catalog and Tier-2 list, and the Code-Mode-off native-auto `--allowedTools` list; `ws/doc({tool: "agent.spawn_batch"})` returns not-found (`doc_tool.go:120`), as `(2929)` decides; direct `tools/call`, `ws/call`, and `ws/do` invocations still dispatch with unchanged behavior.
 - Update the pinned discovery/catalog and native-auto tests listed in `## Constraints` so their assertions expect absence, and add tests that both tools are omitted from discovery yet callable end-to-end, with `runtime.json` exact-match `runtime_capabilities` parity intact. Existing `agent_batch` / `agent_collection` behavior tests must still pass.
 - Verification: `go test -race -count=1 -timeout 40m ./internal/mcp/... ./cmd/ws-mcp/...` under `ws/exec.locked`, `go vet ./...` and `GOOS=windows go vet ./...`, `python3 -m unittest discover agents-plugin-wsflow/tests` (runtime contract test).
+
+### Result (fc093c998c) - 2026-12-14
+
+- Landed in `ce577cb0e9` (deprecation and hide) and `fc093c998c` (test and golden alignment found by the integrated run).
+- `toolsot/19_agent.d.ts`: both tools' description and brief start with `[Deprecated] Use agent.spawn or agent.spawn_playbook instead`. Argument schemas are unchanged. `tools_generated.go`, `testdata/tools_golden.json`, and `testdata/return-shapes/baseline.json` were regenerated; only these two tools' entries changed.
+- `agent_batch.go`: `deprecatedHiddenToolNames` / `isDeprecatedHiddenTool` ("callable through 0.55.x; removed in 0.56.0"). It is filtered in `filteredToolsFor` (tools/list, `ws/call` discovery, `ws/doc`, native-auto `--allowedTools`) and `codeModeVisibleTools` (`ws/do` TS catalog and Tier-2 list). It is kept separate from `permanentlyHiddenTool`, so `leadToolNames`, `runtime.json`, `handleAgentTool` dispatch, and `doStaticPaths` stay unchanged (exact `runtime_capabilities` parity).
+- Tests: new `agent_batch_deprecation_test.go`. It proves both tools are absent from tools/list, `ws/call` list and schema lookup, `ws/doc` (not found), the Code Mode catalog, and the native-auto allowlist, yet still dispatch through direct `tools/call`, `ws/call`, and `ws/do`. It also checks that `LeadToolNamesFromEnv` and `runtime.json` still list both tools. Updated: `agent_tools_test.go`, `code_mode_catalog_test.go`, `tool_schema_size_test.go`, and `cmd/ws-mcp/agent_mcp_test.go` (Code-Mode-off worker list 65 -> 63). The other pinned tests named in Constraints needed no change.
+- The integrated run also caught Phase 2 prose drift, fixed in `fc093c998c`: harness-wording goldens regenerated (`WS_REGEN_HARNESS_WORDING_GOLDEN=1`), and `delegate-report.md` switched to bare `mailbox.send` so its body renders verbatim, which `TestPlaybookRenderDelegateReportFloor` requires.
+- Verification (under `agents-plugin-tool/`):
+  - `go test -race -count=1 -timeout 60m ./internal/mcp/... ./cmd/ws-mcp/...` at `f4cbc1d718`: 1878s. It found the five failures above. Four were fixed in `fc093c998c` and pass on rerun (`-race`, targeted: `TestHarnessWordingGolden`, `TestPlaybookRenderDelegateReportFloor`, `TestWorkflowManualViewGoldens`, `TestDeprecatedBatchTools*`, `TestPlaybookGolden*`, `TestAgentMCPHostedWorkerDescriptorThroughProxy`, `TestWorkerToolCatalog*`, `TestNativeAuto*`).
+  - The fifth, `TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement:446`, was already failing on develop; `.done/261212-feat-exec-hud-incremental-updates` records 4/5 failures there under `-race`. It still fails with the debounce gate disabled.
+  - `internal/mcp/toolgen`: ok.
+  - `go vet ./...` and `GOOS=windows go vet ./...`: exit 0. `python3 -m unittest discover agents-plugin-wsflow/tests`: 251 tests OK (5 skipped). `generate-package-assets.py --check`: exit 0.
+- Not rerun: the full `./internal/mcp/...` race suite after `fc093c998c`. That commit changes only test files, goldens, and one rsrc sentence; the affected tests were rerun as listed above.
+
+
+## Resolution (2026-12-14)
+
+5s child-mail debounce with early turn-report flush, mailbox.send-first child reports, and T0 hide of agent.spawn_batch/agent.collection_release landed with per-phase Results.

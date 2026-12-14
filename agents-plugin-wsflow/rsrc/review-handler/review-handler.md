@@ -75,7 +75,10 @@ arbitrary SHA (such as a remote runner) instead proves the tested SHA in its
 output.
 
 When a suite is declared, wait for all five terminal results before grading or
-stamping. On retry with a new pinned head, run the suite again at the new pinned head; reuse a prior suite
+stamping. For a child using `mailbox.send`-first reporting (such as
+`ops-runner`), its structured report arrives as mail from the child followed in
+the same wake by a one-line turn report; read the mailed report for the
+structured fields, and fall back to the final output when no mail came. On retry with a new pinned head, run the suite again at the new pinned head; reuse a prior suite
 pass only when the pinned head SHA is identical.
 
 ## Grading

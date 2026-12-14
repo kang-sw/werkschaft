@@ -58,7 +58,7 @@ implementation branch on exit — merging belongs to the lead after your report.
    completed phase (what landed, verification evidence, decisions). When every
    phase has a Result, call `{{.McpNamespace}}/tickets.close(stem: <stem>,
    status: "done")` and commit the ticket update.
-5. **Report:** Leave all durable state committed in git/ticket and emit the
+5. **Report:** Leave all durable state committed in git/ticket and deliver the
    terminal report below.
 
 ## Stop List & Terminal Report
@@ -79,8 +79,15 @@ local technical details yourself and note them in `decisions:` and `## AI Contex
 | Critical review finding remains after Round 2, cannot be fixed in lite, or second failed repair with the same root cause | `blocked` / `retry` | `blocker`, `tell_user`, `retry_context` |
 | Other unrecoverable blocker | `blocked` / `stop` | `blocker`, `tell_user` |
 
-Write the report in English as your final output. Omit optional fields that do
-not apply (always include `omitted:` — use `none` if nothing was skipped):
+Write the report in English. When you hold `{{.McpNamespace}}/mailbox.send` and
+a direct parent mailbox address, send the report block below to your parent
+with `{{.McpNamespace}}/mailbox.send` first, then end your turn with a
+one-line final output starting with that status (`done`, `ask-user`, or
+`blocked`) and a short gist (that first line becomes your summary in agent
+listings and post-compaction state; do not repeat the report there). Otherwise
+(no `mailbox.send` or no parent mailbox address), write the report as your
+final output. Omit optional fields that do not apply (always include
+`omitted:` — use `none` if nothing was skipped):
 
 ```text
 status: done | ask-user | blocked

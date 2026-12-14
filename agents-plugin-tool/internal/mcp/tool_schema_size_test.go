@@ -174,11 +174,14 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 					over = append(over, fmt.Sprintf("%s: %d B", tool.name, tool.size))
 				}
 			}
-			for _, name := range []string{spawnPlaybookTool, spawnBatchTool, collectionReleaseTool} {
-				if size := agentSizes[name]; size == 0 {
-					t.Errorf("authorized surface missing %s", name)
-				} else {
-					t.Logf("%s: %d B", name, size)
+			if size := agentSizes[spawnPlaybookTool]; size == 0 {
+				t.Errorf("authorized surface missing %s", spawnPlaybookTool)
+			} else {
+				t.Logf("%s: %d B", spawnPlaybookTool, size)
+			}
+			for _, name := range []string{spawnBatchTool, collectionReleaseTool} {
+				if size := agentSizes[name]; size != 0 {
+					t.Errorf("authorized surface leaked deprecated %s (%d B)", name, size)
 				}
 			}
 			if seenCompact == nil {

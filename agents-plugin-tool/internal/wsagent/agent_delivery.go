@@ -319,7 +319,7 @@ func (c *conv) expiryPermittedLocked(isRoot bool, snap expiryIncarnation, checkA
 	if c.closed || c.parkedOut {
 		return false
 	}
-	if len(c.inboxC) != 0 || len(c.mailC) != 0 || c.r.execLive(c.id) > 0 {
+	if len(c.inboxC) != 0 || c.mailWaitingLocked() || c.r.execLive(c.id) > 0 {
 		return false
 	}
 	if !c.wakeRefused && (c.held > 0 || c.hasFreshDiskHeldLocked()) {
@@ -417,7 +417,7 @@ func (r *Runner) planExpiry(id string, checkAge bool) (expiryPlan, bool) {
 	rootLastTurn := lastTurnID(rootConv.rec)
 	waiting := rootConv.childWaitingLocked() &&
 		(rootConv.wakeRefused || rootConv.held == 0) &&
-		len(rootConv.inboxC) == 0 && len(rootConv.mailC) == 0 &&
+		len(rootConv.inboxC) == 0 && !rootConv.mailWaitingLocked() &&
 		(!checkAge || (!at.IsZero() && now.Sub(at) >= expiry))
 	rootConv.mu.Unlock()
 	if !waiting || r.execLive(id) > 0 {
@@ -442,7 +442,7 @@ func (r *Runner) planExpiry(id string, checkAge bool) (expiryPlan, bool) {
 			liveMarks[cid] = liveMark{sends: node.conv.sends, pageInputs: node.conv.pageInputs, lastTurnID: lastTurnID(node.conv.rec)}
 			quiet := !node.conv.parkedOut && !node.conv.awakeLocked() &&
 				(node.conv.wakeRefused || node.conv.held == 0) &&
-				len(node.conv.inboxC) == 0 && len(node.conv.mailC) == 0
+				len(node.conv.inboxC) == 0 && !node.conv.mailWaitingLocked()
 			return expiryNode{
 				parent: safeStopParent(cid, node.conv.rec.Lead),
 				closed: node.conv.closed,
@@ -576,7 +576,7 @@ func (r *Runner) admitsExpiryTreeOnce(plan expiryPlan, remaining []string, insta
 			return nil, nil, false, true, false
 		}
 		locked = append(locked, c)
-		if c.closed || c.parkedOut || len(c.inboxC) != 0 || len(c.mailC) != 0 {
+		if c.closed || c.parkedOut || len(c.inboxC) != 0 || c.mailWaitingLocked() {
 			return nil, nil, false, false, false
 		}
 		if !c.wakeRefused && c.held > 0 {

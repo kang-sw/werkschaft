@@ -203,7 +203,7 @@ func (c *conv) admitCollectionInputs(texts []string, g *spawnCollection) {
 	}
 	g.markReady()
 	if len(g.mail) > 0 {
-		c.mailChanged()
+		c.flushMail()
 	}
 	if len(texts) > 0 {
 		c.kick()

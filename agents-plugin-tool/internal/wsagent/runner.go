@@ -402,6 +402,9 @@ type Options struct {
 	heartbeat time.Duration
 	// companionLiveDebounce overrides defaultCompanionLiveDebounce for tests.
 	companionLiveDebounce time.Duration
+	// mailDebounce overrides subagentMailDebounce for tests; a test never
+	// writes the package variable, which parallel runners read.
+	mailDebounce time.Duration
 	// beforeExpiryClose pauses heartbeat expiry before starting its close (tests).
 	beforeExpiryClose func()
 	// beforeExpiryCascade pauses expiry between snapshot and fenced close (tests).

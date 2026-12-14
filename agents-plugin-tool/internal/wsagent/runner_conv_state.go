@@ -510,6 +510,8 @@ func (c *conv) release() {
 		}
 	}
 	c.stopQuotaTimer()
+	// Mail the debounce leaves in the mailbox is the terminal's to claim.
+	c.stopMailDebounce()
 	c.update(func(rec *Record) {
 		rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 		rec.Mail = mail

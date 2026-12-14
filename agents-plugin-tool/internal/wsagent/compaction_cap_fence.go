@@ -25,19 +25,26 @@ type compactCapAbort struct {
 	// sends is the conversation's send count at the abort: when no send
 	// came after it, every held inbox entry is pre-abort.
 	sends uint64
-	// mail snapshots Record.Mail at the abort. Mail has no send counter, so
-	// its pre-abort set is these identities (matched as a multiset).
+	// mail snapshots the claimed mail at the abort (fenceMail: Record.Mail
+	// and mail a report hand-off moved into Record.Reports). Mail has no
+	// send counter, so its pre-abort set is these identities (matched as a
+	// multiset).
 	mail []string
 }
 
 // recordCapAbortFence fences a worker whose turn ended with the compaction
 // rotation-cap abort. It runs in the loop, at the turn end, before the
-// turn end's kick.
+// turn end's kick. Child mail the debounce still holds in the mailbox
+// arrived before the abort: it is claimed (without a kick) into the
+// snapshot first, so its later claim does not read as post-abort mail.
 func (c *conv) recordCapAbortFence() {
 	if c.rec.Lead {
 		return
 	}
-	c.compactCapAborted = &compactCapAbort{at: c.r.opts.Now(), sends: c.sendCount(), mail: slices.Clone(c.rec.Mail)}
+	if c.mailDebounce.armed.Load() {
+		c.claimMailNoKick()
+	}
+	c.compactCapAborted = &compactCapAbort{at: c.r.opts.Now(), sends: c.sendCount(), mail: slices.Clone(c.fenceMail())}
 	fmt.Fprintf(c.r.opts.Log, "agent %s: compaction cap fence: rotation cap reached; stale and system input will not restart the worker until genuine parent input or ws/compact\n", c.rec.ReplyID)
 }
 
@@ -93,6 +100,14 @@ func capFenceNewMail(snapshot, mail []string) bool {
 	return false
 }
 
+// capFenceMovedMail reports whether reports carry mail a report hand-off
+// moved there (reportsCarryMail) that is not in the fence's snapshot:
+// post-abort mail, which wakes a fenced worker as claimed mail does. It
+// runs in the loop, under the fence.
+func (c *conv) capFenceMovedMail(reports []string) bool {
+	return c.reportsCarryMail(reports) && capFenceNewMail(c.compactCapAborted.mail, c.fenceMail())
+}
+
 // drainCapFenceInbox classifies the held inbox against fence and, when no
 // held entry is genuine recovery input, drains every held entry. Holding
 // wmu across the classification and the drain keeps a Send from landing
@@ -141,7 +156,7 @@ func (c *conv) drainCapFenceInbox(fence *compactCapAbort) (recs []wsinbox.Record
 // the next genuine turn. Reports true when kickInput returns.
 func (c *conv) applyCapAbortFence(pending []wsinbox.Record) bool {
 	fence := c.compactCapAborted
-	if capFenceNewMail(fence.mail, c.rec.Mail) {
+	if capFenceNewMail(fence.mail, c.fenceMail()) {
 		c.liftCapAbortFence("mail")
 		return false
 	}
