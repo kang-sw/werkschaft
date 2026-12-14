@@ -341,3 +341,48 @@ func TestHostedPayloadPIDAdmissionBeforeSpawnHandoff(t *testing.T) {
 		})
 	}
 }
+
+// Restore without Start: no replay or remote wake may supply admission state.
+func TestHostedPayloadPIDRestoredRemoteHoldLockView(t *testing.T) {
+	for _, pid := range []int{0, 4321} {
+		t.Run(fmt.Sprintf("payload=%d", pid), func(t *testing.T) {
+			f := newPayloadPIDFixture(t, pid, false)
+			f.row.LockProfile, f.row.LockMode, f.row.LockLane = "build", "hold", "heavy"
+			s := hostedStoreTestOpen(t, f.path)
+			if err := s.Put(f.row); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			f.open()
+			for _, state := range []string{"default", "missing", "queued", "running", "syncing", "fetching", "done", "stopped"} {
+				var projector LockProjector
+				position := 0
+				switch state {
+				case "default":
+				case "queued":
+					projector, position = &testLockProjector{}, 2
+				default:
+					projector = &outcomeProjector{state: state}
+				}
+				f.h.opts.Locks = projector
+				v, err := f.h.Get("lead", f.row.ID)
+				want := state
+				if state == "default" || state == "missing" {
+					want = "queued"
+				}
+				if pid > 0 && want == "queued" {
+					want, position = "running", 0
+				}
+				if err != nil || v.LockState != want || v.QueuePosition != position || v.PayloadPID != pid || v.PID != f.row.PID {
+					t.Fatalf("projector=%s view=%+v err=%v want state=%s position=%d", state, v, err, want, position)
+				}
+			}
+			rows, err := f.store.LoadMeta()
+			if err != nil || len(rows) != 1 || rows[0].PayloadPID != pid || f.store.meta.Load() != 0 {
+				t.Fatalf("view changed durable identity: rows=%+v err=%v writes=%d", rows, err, f.store.meta.Load())
+			}
+		})
+	}
+}
