@@ -72,7 +72,7 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 	if !st.complete && st.truncatedAt == 0 {
 		// load verified every rev-list OID in its snapshot; the tip is only a
 		// fast-path hint, so failing to record it never fails the query.
-		if err := st.store.recordTip(ctx, st.head, st.fp, len(st.order), m.opts.Now()); err != nil {
+		if err := st.store.recordTip(ctx, st.head, st.fp, st.pos, m.opts.Now()); err != nil {
 			fmt.Fprintf(m.opts.Log, "wsrationalecache: record tip %s: %v\n", st.head, err)
 		}
 	}
