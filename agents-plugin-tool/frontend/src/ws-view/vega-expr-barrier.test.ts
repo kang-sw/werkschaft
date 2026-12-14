@@ -99,3 +99,55 @@ test("installExpressionBarrier is idempotent across repeated calls", async () =>
   assert.deepEqual(accepted.errors, []);
   assert.deepEqual(accepted.value, [5, 4, 3, 2, 1]);
 });
+
+test("dangerous time calls and pad products never reach the original", () => {
+  const functions = new Map<string, unknown>();
+  const original = () => { throw new Error("UNSAFE original reached"); };
+  installExpressionBarrier((name, fn) => {
+    if (fn === undefined) return functions.get(name) ?? original;
+    functions.set(name, fn);
+    return fn;
+  });
+  const reject = (name: string, args: unknown[], expected: RegExp) => {
+    const fn = functions.get(name) as (...args: unknown[]) => unknown;
+    assert.throws(() => fn(...args), expected, name + JSON.stringify(args));
+  };
+  for (const name of ["timeSequence", "utcSequence", "timeOffset", "utcOffset"]) {
+    const sequence = name.endsWith("Sequence");
+    const args = (date: unknown, step: unknown): unknown[] =>
+      sequence ? ["quarter", date, 1e11, step] : ["quarter", date, step];
+    for (const step of [1e9, -1e9, Infinity, NaN, -10000.1]) {
+      reject(name, args(0, step), /step must be finite and at most/);
+    }
+    for (const date of [NaN, Infinity, 8.64e15, -8.64e15, 8.64e15 - 864e5, -8.64e15 + 864e5]) {
+      reject(name, args(date, 1), /quarter date is invalid/);
+    }
+    if (sequence) {
+      reject(name, ["quarter", 0, 8.64e15, 1], /quarter date is invalid/);
+      reject(name, ["quarter", 0, -8.64e15, -1], /quarter date is invalid/);
+    }
+  }
+  reject("pad", ["", 256, "xx"], /length times character length/);
+  reject("pad", ["", 2, "x".repeat(129)], /length times character length/);
+});
+
+test("real interpreter retains ordinary time offsets and bounded quarter sequences", async () => {
+  for (const name of ["timeOffset", "utcOffset"]) {
+    for (const step of ["1", "-1", "0", "1.9", "-0.1", "null", ""]) {
+      const { value, errors } = await evalSignal(name + "('quarter', 0" + (step ? ", " + step : "") + ")");
+      assert.deepEqual(errors, []);
+      assert.ok(value instanceof Date && Number.isFinite(+value));
+      if (step === "0") assert.equal(+value, 0);
+      if (step === "-1" || step === "-0.1") assert.ok(+value < 0);
+    }
+  }
+  for (const name of ["timeSequence", "utcSequence"]) {
+    const { value, errors } = await evalSignal(name + "('quarter', 0, 1e11, 2.9)");
+    assert.deepEqual(errors, []);
+    assert.ok(Array.isArray(value) && value.length > 0 && value.length < 10);
+  }
+  for (const expr of ["pad('', 128, 'xx')", "pad('', 256)", "pad('a', 0, 'xx')"]) {
+    const { errors } = await evalSignal(expr);
+    assert.deepEqual(errors, []);
+  }
+});

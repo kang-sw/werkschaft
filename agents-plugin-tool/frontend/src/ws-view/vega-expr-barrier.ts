@@ -57,6 +57,36 @@ function boundedSequence(orig: AnyFn): AnyFn {
   };
 }
 
+function effectiveTimeStep(fn: string, value: unknown): number {
+  const step = value == null ? 1 : Math.floor(Number(value));
+  if (!Number.isFinite(step) || Math.abs(step) > CHART_MAX_ROWS) {
+    throw new Error(fn + "() step must be finite and at most " + CHART_MAX_ROWS + " in magnitude");
+  }
+  return step;
+}
+
+function checkQuarterDate(fn: string, value: unknown, step: number): void {
+  const date = Number(value);
+  // A filtered month offset keeps searching on Invalid Date. Reserve an
+  // upper bound of 32 days per month, plus two quarters for range ceil and
+  // the final offset, with extra room for local timezone/DST adjustments.
+  const headroom = (Math.abs(step) + 2) * 3 * 32 * DAY + 2 * DAY;
+  if (!Number.isFinite(date) || Math.abs(date) > 8.64e15 - headroom) {
+    throw new Error(fn + "() quarter date is invalid or too close to the Date limit");
+  }
+}
+
+function boundedTimeOffset(fn: string, orig: AnyFn): AnyFn {
+  return function (this: unknown, ...args: unknown[]) {
+    const unit = String(args[0]);
+    if (Object.hasOwn(TIME_UNIT_MIN_MS, unit)) {
+      const step = effectiveTimeStep(fn, args[2]);
+      if (unit === "quarter") checkQuarterDate(fn, args[1], step);
+    }
+    return orig.apply(this, args);
+  };
+}
+
 function boundedTimeSequence(fn: string, orig: AnyFn): AnyFn {
   return function (this: unknown, ...args: unknown[]) {
     const unit = String(args[0]);
@@ -64,7 +94,11 @@ function boundedTimeSequence(fn: string, orig: AnyFn): AnyFn {
     // Unknown units make Vega return undefined without allocating.
     if (unitMs !== undefined) {
       // d3-time interval.range() floors the step and defaults it to 1.
-      const step = args[3] == null ? 1 : Math.floor(Number(args[3]));
+      const step = effectiveTimeStep(fn, args[3]);
+      if (unit === "quarter") {
+        checkQuarterDate(fn, args[1], step);
+        checkQuarterDate(fn, args[2], step);
+      }
       checkRange(fn, Number(args[1]), Number(args[2]), step, unitMs);
     }
     return orig.apply(this, args);
@@ -77,8 +111,12 @@ function boundedPad(orig: AnyFn): AnyFn {
     if (!Number.isFinite(length) || length > CHART_MAX_PAD_LENGTH) {
       throw new Error("pad() length must be a finite number of at most " + CHART_MAX_PAD_LENGTH);
     }
-    if (args[2] != null && String(args[2]).length > CHART_MAX_PAD_LENGTH) {
+    const characterLength = args[2] == null ? 1 : String(args[2]).length;
+    if (characterLength > CHART_MAX_PAD_LENGTH) {
       throw new Error("pad() character must be at most " + CHART_MAX_PAD_LENGTH + " characters");
+    }
+    if (length * characterLength > CHART_MAX_PAD_LENGTH) {
+      throw new Error("pad() length times character length must be at most " + CHART_MAX_PAD_LENGTH);
     }
     return orig.apply(this, args);
   };
@@ -105,7 +143,8 @@ function stringSplit(...args: unknown[]): unknown {
  * wrappers. Idempotent per registrar; call once before any chart view parses.
  * - sequence/timeSequence/utcSequence: finite non-zero step reaching stop, at
  *   most CHART_MAX_ROWS items.
- * - pad: length and pad character at most CHART_MAX_PAD_LENGTH.
+ * - timeOffset/utcOffset: bounded effective step and safe quarter dates.
+ * - pad: length, pad character and their product at most CHART_MAX_PAD_LENGTH.
  * - regexp and test (whose pattern argument is always compiled): rejected.
  * - replace and split: RegExp-valued arguments (regex literals) rejected.
  */
@@ -120,6 +159,8 @@ export function installExpressionBarrier(expressionFunction: ExpressionFunctionR
   expressionFunction("sequence", boundedSequence(current("sequence", missing("sequence"))));
   expressionFunction("timeSequence", boundedTimeSequence("timeSequence", current("timeSequence", missing("timeSequence"))));
   expressionFunction("utcSequence", boundedTimeSequence("utcSequence", current("utcSequence", missing("utcSequence"))));
+  expressionFunction("timeOffset", boundedTimeOffset("timeOffset", current("timeOffset", missing("timeOffset"))));
+  expressionFunction("utcOffset", boundedTimeOffset("utcOffset", current("utcOffset", missing("utcOffset"))));
   expressionFunction("pad", boundedPad(current("pad", missing("pad"))));
   expressionFunction("regexp", rejectCall("regexp"));
   expressionFunction("test", rejectCall("test"));
