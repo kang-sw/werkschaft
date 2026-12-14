@@ -171,3 +171,33 @@ func TestViewSchemaChartAdvisoriesAndStackSafety(t *testing.T) {
 		t.Fatal("authored chart source changed on advisory warning")
 	}
 }
+
+func TestViewSchemaChartDatasetsRowsAndURL(t *testing.T) {
+	// Inline datasets row arrays containing background/image/url datum fields must not warn.
+	inlineDatasets := `<ws:view><v:chart>{
+		"datasets": {
+			"rows": [
+				{"label":"a","background":"https://example.com/bg.png","image":"https://example.com/img.png","url":"https://example.com/item","mark":"image"}
+			]
+		},
+		"data": {"name": "rows"},
+		"mark": "bar"
+	}</v:chart></ws:view>`
+	if got := viewSchemaWarnings(inlineDatasets); len(got) != 0 {
+		t.Fatalf("unexpected warnings for datasets row fields: %v", got)
+	}
+
+	// datasets.<name>.url must still trigger the external data.url advisory without spurious row warnings.
+	mixedDatasets := `<ws:view><v:chart>{
+		"datasets": {
+			"rows": [{"background":"https://example.com/bg.png","image":"https://example.com/img.png"}],
+			"remote": {"url":"https://example.com/remote.json"}
+		},
+		"data": {"name": "rows"},
+		"mark": "bar"
+	}</v:chart></ws:view>`
+	got := viewSchemaWarnings(mixedDatasets)
+	if len(got) != 1 || !strings.Contains(got[0], "forbids external data.url") {
+		t.Fatalf("mixed datasets warnings = %v, want single external data.url warning", got)
+	}
+}

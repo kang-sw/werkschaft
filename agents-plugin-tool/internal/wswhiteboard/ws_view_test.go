@@ -1031,3 +1031,46 @@ func TestWSViewChartBodyPreservedVerbatim(t *testing.T) {
 		t.Fatalf("reply vs panel mismatch:\n%s\nwant:\n%s", gotReply, gotInside)
 	}
 }
+
+func TestWSViewChartEndTagFastPrefix(t *testing.T) {
+	for _, nonClose := range []string{
+		"</script>",
+		"</div",
+		"</",
+		"</v:charts>",
+		"</v:chart",
+		"</v:chartx>",
+		strings.Repeat("</not-chart", 50),
+	} {
+		if _, _, ok := matchChartEndTag(nonClose); ok {
+			t.Fatalf("unexpected match for %q", nonClose)
+		}
+		if allocs := testing.AllocsPerRun(100, func() {
+			_, _, _ = matchChartEndTag(nonClose)
+		}); allocs != 0 {
+			t.Fatalf("matchChartEndTag(%q) allocated %.1f times", nonClose, allocs)
+		}
+	}
+	for _, valid := range []string{"</v:chart>", "</V:CHART >", "</v:chart\n>", "</v:chart/>"} {
+		_, rawLen, ok := matchChartEndTag(valid + "trailing")
+		if !ok || rawLen != len(valid) {
+			t.Fatalf("matchChartEndTag(%q) = ok:%t rawLen:%d, want true/%d", valid, ok, rawLen, len(valid))
+		}
+	}
+
+	// Non-closing </ sequences and malformed </div inside <v:chart> stay verbatim in both article and non-article paths.
+	body := `{"html":"</script></div</v:charts></"}`
+	for _, src := range []string{
+		"<ws:view><v:chart>" + body + "</v:chart></ws:view>",
+		"<ws:view><v:article><v:chart>" + body + "</v:chart></v:article></ws:view>",
+	} {
+		p := &pageData{}
+		got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "end-tag", Text: src}})))
+		if !strings.Contains(got, body) || !p.viewChart {
+			t.Fatalf("chart body corrupted or flag lost for %s: %s", src, got)
+		}
+		if warns := viewSchemaWarnings(src); len(warns) != 0 {
+			t.Fatalf("unexpected warnings for %s: %v", src, warns)
+		}
+	}
+}

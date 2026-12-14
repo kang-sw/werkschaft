@@ -132,12 +132,13 @@ func wsvStripAttr(raw, target string) string {
 
 type wsvOpaque struct{ attrs, body string }
 type wsvTree struct {
-	root   *wsvUnit
-	nodes  map[string]*xhtml.Node
-	locs   map[*xhtml.Node]string
-	mmd    []wsvOpaque
-	charts []wsvOpaque
-	terms  []string
+	root      *wsvUnit
+	nodes     map[string]*xhtml.Node
+	locs      map[*xhtml.Node]string
+	mmd       []wsvOpaque
+	charts    []wsvOpaque
+	terms     []string
+	findClose func(*regexp.Regexp, string) []int
 }
 type wsvUnit struct {
 	node                              *xhtml.Node
@@ -148,6 +149,11 @@ type wsvUnit struct {
 func (t *wsvTree) protect(src string) string {
 	var out strings.Builder
 	pos, scan := 0, 0
+	findClose := t.findClose
+	if findClose == nil {
+		findClose = (*regexp.Regexp).FindStringIndex
+	}
+	mermaidClosable, chartClosable := true, true
 	for scan < len(src) {
 		m := wsvOpaqueOpen.FindStringSubmatchIndex(src[scan:])
 		if m == nil {
@@ -165,10 +171,12 @@ func (t *wsvTree) protect(src string) string {
 		idxAttr := "data-wsv-mmd-idx"
 		closeRE := wsvMermaidClose
 		store := &t.mmd
+		closable := &mermaidClosable
 		if tag == "v:chart" {
 			idxAttr = "data-wsv-chart-idx"
 			closeRE = wsvChartClose
 			store = &t.charts
+			closable = &chartClosable
 		}
 		out.WriteString(src[pos:start])
 		if strings.HasSuffix(trimmed, "/") {
@@ -176,7 +184,15 @@ func (t *wsvTree) protect(src string) string {
 			pos, scan = end+1, end+1
 			continue
 		}
-		close := closeRE.FindStringIndex(src[end+1:])
+		// Once a closing tag is absent from the remainder, later openings of that
+		// kind cannot match either; skip rescanning so protect stays O(N).
+		var close []int
+		if *closable {
+			close = findClose(closeRE, src[end+1:])
+			if close == nil {
+				*closable = false
+			}
+		}
 		if close == nil {
 			out.WriteString("<" + tag + wsvStripAttr(attrs, idxAttr) + ">")
 			pos, scan = end+1, end+1

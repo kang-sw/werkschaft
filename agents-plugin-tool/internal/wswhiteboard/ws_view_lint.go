@@ -187,29 +187,22 @@ func lintViewMarkup(source string) []string {
 			continue
 		}
 		if stackChartSource(ns) {
-			if i+1 < len(source) && source[i+1] == '/' {
-				z := xhtml.NewTokenizer(strings.NewReader(source[i:]))
-				if z.Next() == xhtml.EndTagToken {
-					name, _ := z.TagName()
-					if string(name) == "v:chart" {
-						size := len(z.Raw())
-						for j := len(stack) - 1; j >= 0; j-- {
-							if stack[j].tag == "v:chart" {
-								for k := len(stack) - 1; k >= j; k-- {
-									f := stack[k]
-									finish(f, i)
-									if k > 0 && f.content {
-										stack[k-1].content = true
-									}
-								}
-								stack = stack[:j]
-								break
+			if _, size, ok := matchChartEndTag(source[i:]); ok {
+				for j := len(stack) - 1; j >= 0; j-- {
+					if stack[j].tag == "v:chart" {
+						for k := len(stack) - 1; k >= j; k-- {
+							f := stack[k]
+							finish(f, i)
+							if k > 0 && f.content {
+								stack[k-1].content = true
 							}
 						}
-						i += size
-						continue
+						stack = stack[:j]
+						break
 					}
 				}
+				i += size
+				continue
 			}
 			if len(stack) > 0 {
 				stack[len(stack)-1].content = true
@@ -475,8 +468,9 @@ func lintChartSpecNode(node any, depth int, seen *chartLintSeen, warn func(strin
 			}
 		}
 		for k, child := range v {
-			// Skip inline datum arrays so user data fields named "url" or "image" do not trigger spec warnings.
-			if k == "values" {
+			// Skip inline datum arrays and datasets (whose entry url keys were checked above)
+			// so user data fields named "url", "image", or "background" do not trigger spec warnings.
+			if k == "values" || k == "datasets" {
 				continue
 			}
 			lintChartSpecNode(child, depth+1, seen, warn)

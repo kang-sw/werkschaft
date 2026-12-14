@@ -230,6 +230,27 @@ func stackChartSource(stack []string) bool {
 	return false
 }
 
+// matchChartEndTag checks whether s starts with </v:chart> (case-insensitive)
+// using a zero-allocation prefix check before invoking the HTML tokenizer.
+func matchChartEndTag(s string) (xhtml.Token, int, bool) {
+	const prefix = "</v:chart"
+	if len(s) <= len(prefix) || s[0] != '<' || s[1] != '/' || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return xhtml.Token{}, 0, false
+	}
+	next := s[len(prefix)]
+	if next != '>' && next != '/' && !refSpace(next) && next != '\f' {
+		return xhtml.Token{}, 0, false
+	}
+	z := xhtml.NewTokenizer(strings.NewReader(s))
+	if z.Next() == xhtml.EndTagToken {
+		name, _ := z.TagName()
+		if string(name) == "v:chart" {
+			return z.Token(), len(z.Raw()), true
+		}
+	}
+	return xhtml.Token{}, 0, false
+}
+
 func tokenizerHasNonEmptyAttr(z *xhtml.Tokenizer, hasAttr bool, want string) bool {
 	for hasAttr {
 		var k, v []byte
@@ -308,22 +329,16 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, bool
 		inDiagramSource := stackDiagramSource(stack)
 		inChartSource := stackChartSource(stack)
 		if !literal && !inDiagramSource && inChartSource {
-			if i+1 < len(source) && source[i+1] == '/' {
-				z := xhtml.NewTokenizer(strings.NewReader(source[i:]))
-				if z.Next() == xhtml.EndTagToken {
-					name, _ := z.TagName()
-					if string(name) == "v:chart" {
-						controls.observe(z.Token())
-						for j := len(stack) - 1; j >= 0; j-- {
-							if stack[j] == "v:chart" {
-								stack = stack[:j]
-								break
-							}
-						}
-						i += len(z.Raw())
-						continue
+			if tok, rawLen, ok := matchChartEndTag(source[i:]); ok {
+				controls.observe(tok)
+				for j := len(stack) - 1; j >= 0; j-- {
+					if stack[j] == "v:chart" {
+						stack = stack[:j]
+						break
 					}
 				}
+				i += rawLen
+				continue
 			}
 			i++
 			continue
@@ -491,24 +506,19 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 	}
 	for i := start; i < end; {
 		if stackChartSource(vstack) {
-			if s[i] == '<' && i+1 < end && s[i+1] == '/' {
-				z := xhtml.NewTokenizer(strings.NewReader(s[i:end]))
-				if z.Next() == xhtml.EndTagToken {
-					name, _ := z.TagName()
-					if string(name) == "v:chart" {
-						rawLen := len(z.Raw())
-						flush(i)
-						out.WriteString(s[i : i+rawLen])
-						for j := len(vstack) - 1; j >= 0; j-- {
-							if vstack[j] == "v:chart" {
-								vstack = vstack[:j]
-								break
-							}
+			if s[i] == '<' {
+				if _, rawLen, ok := matchChartEndTag(s[i:end]); ok {
+					flush(i)
+					out.WriteString(s[i : i+rawLen])
+					for j := len(vstack) - 1; j >= 0; j-- {
+						if vstack[j] == "v:chart" {
+							vstack = vstack[:j]
+							break
 						}
-						i += rawLen
-						segStart = i
-						continue
 					}
+					i += rawLen
+					segStart = i
+					continue
 				}
 			}
 			i++
