@@ -47,10 +47,12 @@ type SessionMigrationStores interface {
 	// CopyAgenda copies sessions/<srcKey>/agenda.json to dstKey; a missing
 	// source agenda is a no-op. Other per-key state stays fresh.
 	CopyAgenda(ctx context.Context, srcKey, dstKey string) error
-	// TransferMail atomically moves every pending envelope of srcReplyID's
-	// mailbox queue onto dstReplyID's queue and appends claimed (the
-	// source Record's undelivered claimed Mail texts) as envelopes after
-	// them. It is idempotent for an empty source queue.
+	// TransferMail atomically moves srcReplyID's pending mail onto
+	// dstReplyID's mailbox queue: claimed (the source Record's older
+	// undelivered claimed Mail texts, parsed back into envelopes) first,
+	// then every still-queued envelope from srcReplyID's queue, preserving
+	// each group's order. An empty claimed slice and empty source queue is
+	// a no-op.
 	TransferMail(ctx context.Context, srcReplyID, dstReplyID string, claimed []string) error
 	// DiscardDestination removes every copy made for dst (board directory,
 	// attachments, per-key state) during a failed migration's rollback.
