@@ -128,7 +128,7 @@ func (s *sessionStore) retireWhiteboardPages(root string) {
 	}
 	boards := s.boards
 	boardsDir, daemonCacheRoot := boards.boardsRoot(), boards.cacheRoot()
-	daemonLive := func() (map[string]bool, bool) { return liveReplyIDsInCache(daemonCacheRoot) }
+	daemonLive := func() (map[string]bool, bool) { return liveReplyIDsInCache(daemonCacheRoot, boards.sessionRecords()) }
 	r := s.boardRetirement
 	if r == nil {
 		r = &retiredWhiteboardPages
