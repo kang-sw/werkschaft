@@ -30,6 +30,33 @@ var frozenLegacyCamelCaseKeys = map[string][]string{
 	"companion.remember_episode": {"projectKey", "createdAt"},
 }
 
+// Original shipped pairs are pinned independently of the shrinking active list.
+// Retiring an exemption changes only frozenLegacyCamelCaseKeys above.
+var originalLegacyCamelCaseKeys = map[string][]string{
+	"tracker.query": strings.Fields(`
+		syncedAt wikiWarnings isMember rolesProblems bodyRev priorityLevel priorityName
+		canUnhide lastActivity ccSources orgCC ccExcluded itemOrder noteBy ruleLevels
+		ruleRequest handoffOf handoffFrom handoffNote answerNote leadAtAccept statusOrigin
+		statusBy lastUpdate assignRoot includeRoot otherMember parentThread ccNotices
+	`),
+	"companion.act":              strings.Fields("createdAt confirmCard"),
+	"companion.remember_soul":    strings.Fields("projectKey createdAt soulId"),
+	"companion.remember_episode": strings.Fields("projectKey createdAt"),
+}
+
+func checkFrozenCatalogReturnShapeSnakeCase(entries []ToolCatalogEntry, active map[string][]string) []string {
+	violations := checkCatalogReturnShapeSnakeCase(entries, active)
+	for tool, keys := range active {
+		for _, key := range keys {
+			if !slices.Contains(originalLegacyCamelCaseKeys[tool], key) {
+				violations = append(violations, fmt.Sprintf("%s: legacy exemption %q is not an original pair", tool, key))
+			}
+		}
+	}
+	slices.Sort(violations)
+	return violations
+}
+
 func isPascalCaseKey(key string) bool {
 	return len(key) > 0 && key[0] >= 'A' && key[0] <= 'Z'
 }
@@ -127,16 +154,34 @@ func TestReturnShapeJSONTagsAndSnakeCaseGuard(t *testing.T) {
 			t.Fatalf("CheckReturnJSONTags(toolsot): %v", err)
 		}
 
-		pairCount := 0
-		for _, keys := range frozenLegacyCamelCaseKeys {
-			pairCount += len(keys)
-		}
-		if len(frozenLegacyCamelCaseKeys) > 4 || pairCount > 36 {
-			t.Fatalf("frozenLegacyCamelCaseKeys shape=%d tools / %d pairs, want at most 4 / 36", len(frozenLegacyCamelCaseKeys), pairCount)
-		}
-
-		if violations := checkCatalogReturnShapeSnakeCase(generatedToolCatalogEntries(), frozenLegacyCamelCaseKeys); len(violations) > 0 {
+		if violations := checkFrozenCatalogReturnShapeSnakeCase(generatedToolCatalogEntries(), frozenLegacyCamelCaseKeys); len(violations) > 0 {
 			t.Fatalf("ReturnShape/CatalogReturn snake_case guard failed:\n%s", strings.Join(violations, "\n"))
+		}
+	})
+
+	t.Run("frozen_subset_self_checks", func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			keys          string
+			shape         string
+			wantViolation bool
+		}{
+			{"same_count_substitution", "createdAt newKey", "{ createdAt: string; newKey: string }", true},
+			{"addition_after_reduction", "newKey", "{ newKey: string }", true},
+			{"permitted_deletion", "createdAt", "{ createdAt: string }", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				entries := []ToolCatalogEntry{{Name: "companion.act", ReturnShape: tc.shape}}
+				active := map[string][]string{"companion.act": strings.Fields(tc.keys)}
+				violations := checkFrozenCatalogReturnShapeSnakeCase(entries, active)
+				if tc.wantViolation {
+					if !strings.Contains(strings.Join(violations, "\n"), `legacy exemption "newKey" is not an original pair`) {
+						t.Fatalf("expected original-pair rejection, got %v", violations)
+					}
+				} else if len(violations) > 0 {
+					t.Fatalf("permitted deletion rejected: %v", violations)
+				}
+			})
 		}
 	})
 
