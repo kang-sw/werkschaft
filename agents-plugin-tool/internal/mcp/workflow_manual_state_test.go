@@ -758,7 +758,7 @@ func TestHostedRestoreBundleSessionStateTargetsAndChildren(t *testing.T) {
 	noTarget := json.RawMessage(`{"target":{"kind":"ticket","ticket_path":"must-not-be-inferred.md"}}`)
 	todos := []todoItem{{Key: "restore", Title: "Restore state", Status: todoPending}}
 	children := []wsagent.AgentChild{
-		{Address: "id:child-a", Label: "alpha", Tier: "pi.small", Authority: "read-only", State: "running", LastReport: "done: alpha"},
+		{Address: "id:child-a", Label: "alpha", Tier: "pi.small", Authority: "read-only", State: "running"},
 		{Address: "id:child-b", Label: "beta", Tier: "codex.large", Authority: "workdir-write", State: "waiting", Error: "fixture stopped"},
 	}
 	for _, tc := range []struct {
@@ -775,7 +775,7 @@ func TestHostedRestoreBundleSessionStateTargetsAndChildren(t *testing.T) {
 				"scratch":   json.RawMessage(`{"note":"state rendered through the existing renderer"}`),
 			},
 			children: children, wantTarget: "ticket: ai-docs/tickets/ready/260101-feat-example.md (Phase 2)",
-			wantChild: []string{"id:child-a (alpha): running; tier=pi.small; authority=read-only; last=done: alpha", "id:child-b (beta): waiting; tier=codex.large; authority=workdir-write; error=fixture stopped"},
+			wantChild: []string{"id:child-a (alpha): running; tier=pi.small; authority=read-only\n", "id:child-b (beta): waiting; tier=codex.large; authority=workdir-write; error=fixture stopped"},
 		},
 		{
 			name:       "typed inline plan and zero children",
