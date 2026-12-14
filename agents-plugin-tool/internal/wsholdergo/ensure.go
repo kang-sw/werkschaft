@@ -490,10 +490,109 @@ func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
 	}
 	m.client = c
 	m.mu.Unlock()
-	// One census per cold manager start/recovery indexes older generations too.
-	// Connected reuse above performs no file operations.
-	_, _ = m.Discover(ctx)
+	if isShard {
+		// Instance-scoped shard Ensure indexes only its own authenticated
+		// generation record instead of scanning or dialing sibling slots.
+		m.indexShardRecord(ctx, c)
+	} else {
+		// One census per cold manager start/recovery indexes older generations too.
+		// Connected reuse above performs no file operations.
+		_, _ = m.Discover(ctx)
+	}
 	return c, nil
+}
+func (m *Manager) indexShardRecord(ctx context.Context, c *Client) {
+	if ctx == nil || ctx.Err() != nil || c == nil {
+		return
+	}
+	ep := c.Endpoint()
+	if !holderKind(ep.Kind).isShard() || ep.ID != m.opts.InstanceID {
+		return
+	}
+	dir, err := discoveryDirForKind(m.opts.CacheDir, holderShard)
+	if err != nil {
+		return
+	}
+	name := (Record{
+		Kind:            ep.Kind,
+		ProtocolVersion: ep.ProtocolVersion,
+		BinaryHash:      ep.BinaryHash,
+		ID:              ep.ID,
+	}).Generation() + ".json"
+	r, err := readRecord(filepath.Join(dir, name), m.opts.Observe)
+	if err != nil {
+		return
+	}
+	recEndpoint, err := r.Endpoint()
+	if err != nil || recEndpoint != ep {
+		return
+	}
+	m.mu.Lock()
+	if !m.closed && m.client == c {
+		m.index = []Discovered{{
+			Name:          name,
+			Record:        r,
+			Supported:     true,
+			Authenticated: true,
+		}}
+	}
+	m.mu.Unlock()
+}
+
+// ShardRetired reports whether a previously indexed shard record has retired on
+// disk without directory scans, dialing, or record reclamation. It fails closed
+// (false) on invalid, unknown, mismatched, unreadable, or still-live state.
+func (m *Manager) ShardRetired(ctx context.Context, record Record) bool {
+	if m == nil || ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	m.mu.Lock()
+	closed := m.closed
+	m.mu.Unlock()
+	if closed {
+		return false
+	}
+	if !holderKind(m.opts.Kind).isShard() || !holderKind(record.Kind).isShard() {
+		return false
+	}
+	if m.opts.InstanceID != "" && m.opts.InstanceID != record.ID {
+		return false
+	}
+	name := record.Generation() + ".json"
+	if err := record.Validate(name); err != nil {
+		return false
+	}
+	dir, err := discoveryDirForKind(m.opts.CacheDir, holderShard)
+	if err != nil {
+		return false
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	onDisk, err := readRecord(filepath.Join(dir, name), m.opts.Observe)
+	if errors.Is(err, os.ErrNotExist) {
+		return ctx.Err() == nil
+	}
+	if err != nil {
+		return false
+	}
+	if !sameRecordIdentity(onDisk, record) {
+		return false
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	dead, err := processDeadOrReused(onDisk, m.opts.Observe)
+	if err != nil || ctx.Err() != nil {
+		return false
+	}
+	return dead
+}
+
+func sameRecordIdentity(a, b Record) bool {
+	sameSafety := a.IsRestartSafe() == b.IsRestartSafe()
+	a.RestartSafe, b.RestartSafe = nil, nil
+	return a == b && sameSafety
 }
 func (m *Manager) Discover(ctx context.Context) ([]Discovered, error) {
 	entries, err := Discover(ctx, DiscoveryOptions{Kind: m.opts.Kind, CacheDir: m.opts.CacheDir, Observe: m.opts.Observe})

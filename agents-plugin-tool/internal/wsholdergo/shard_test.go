@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -935,5 +936,462 @@ func TestShardCrashEnterDrainRetirementExitDeliveryAndCloseHost(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(shardsDir, r.Generation()+".json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("retired crashed shard record still present: %v", err)
+	}
+}
+
+func newSiblingGuardListener(t *testing.T) (int, *atomic.Bool) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dialed atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			dialed.Store(true)
+			conn.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		ln.Close()
+		wstestutil.WaitSignal(t, "sibling guard listener closed", done)
+	})
+	return ln.Addr().(*net.TCPAddr).Port, &dialed
+}
+
+func TestShardManagerEnsureTargetedIndexAndNoCrossSlotReads(t *testing.T) {
+	root := t.TempDir()
+	ctx := testContext(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := strings.Repeat("a", 64)
+	id1 := strings.Repeat("1", 32)
+	id2 := strings.Repeat("2", 32)
+	idSibling := strings.Repeat("3", 32)
+	idDead := strings.Repeat("4", 32)
+
+	r1, ended1 := serveShardFixture(t, ServeOptions{
+		CacheDir:   root,
+		InstanceID: id1,
+		Executable: ExecutableIdentity{Path: exe, Hash: hash},
+		Starter:    newFakeShardStarter(4601),
+	})
+	_, ended2 := serveShardFixture(t, ServeOptions{
+		CacheDir:   root,
+		InstanceID: id2,
+		Executable: ExecutableIdentity{Path: exe, Hash: hash},
+		Starter:    newFakeShardStarter(4602),
+	})
+
+	shardsDir, err := discoveryDirForKind(root, holderShard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	siblingPort, siblingDialed := newSiblingGuardListener(t)
+	rSibling := r1
+	rSibling.ID = idSibling
+	rSibling.Port = siblingPort
+	if err := publishRecord(shardsDir, rSibling, nil); err != nil {
+		t.Fatal(err)
+	}
+	rDead := r1
+	rDead.ID = idDead
+	rDead.PID = 2147483647
+	rDead.Port = 1
+	if dead, err := processDeadOrReused(rDead, nil); err != nil || !dead {
+		t.Fatalf("dead sibling fixture: dead=%v err=%v", dead, err)
+	}
+	if err := publishRecord(shardsDir, rDead, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shardsDir, "broken.json"), []byte("{broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	obs := new(operationCounts)
+	coreMgr, err := NewManager(EnsureOptions{
+		CacheDir:   root,
+		Executable: ExecutableIdentity{Path: exe, Hash: hash},
+		Observe:    obs.observe,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coreMgr.Close()
+
+	mgr1, err := coreMgr.ShardManager(id1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr1.Close()
+
+	before := obs.snapshot()
+	c1, err := mgr1.Ensure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c1.Endpoint().ID != id1 {
+		t.Fatalf("ensured id=%q, want %q", c1.Endpoint().ID, id1)
+	}
+	coldDelta := operationDelta(before, obs.snapshot())
+	wantOperations(t, stateOperations(coldDelta), map[string]int{
+		"state/mkdir":        1,
+		"state/canonicalize": 1,
+		"state/open_lock":    1,
+		"state/read_record":  2,
+	})
+	if coldDelta["identity/query_process"] != 0 {
+		t.Fatalf("cold shard Ensure queried processes: %v", coldDelta)
+	}
+	if siblingDialed.Load() {
+		t.Fatal("cold shard Ensure dialed sibling shard")
+	}
+
+	idx := mgr1.Index()
+	if len(idx) != 1 {
+		t.Fatalf("index len=%d, want 1 (%+v)", len(idx), idx)
+	}
+	if idx[0].Name != r1.Generation()+".json" || !idx[0].Supported || !idx[0].Authenticated || idx[0].Dead || idx[0].Err != nil {
+		t.Fatalf("unexpected indexed entry: %+v", idx[0])
+	}
+	if idx[0].Record.PID != r1.PID || idx[0].Record.PID <= 0 || !sameRecordIdentity(idx[0].Record, r1) {
+		t.Fatalf("indexed record=%+v, want actual PID=%d and %+v", idx[0].Record, r1.PID, r1)
+	}
+
+	// Warm Ensure and cached redial perform zero file operations and keep Index intact.
+	warmBefore := obs.snapshot()
+	reused, err := mgr1.Ensure(ctx)
+	if err != nil || reused != c1 {
+		t.Fatalf("warm Ensure=%v err=%v", reused, err)
+	}
+	c1.Close()
+	redialed, err := mgr1.Ensure(ctx)
+	if err != nil || redialed.Endpoint().ID != id1 {
+		t.Fatalf("redial Ensure=%v err=%v", redialed, err)
+	}
+	wantOperations(t, operationDelta(warmBefore, obs.snapshot()), map[string]int{})
+	if len(mgr1.Index()) != 1 || mgr1.Index()[0].Record.PID != r1.PID {
+		t.Fatalf("warm/redial altered index: %+v", mgr1.Index())
+	}
+
+	// Mismatched on-disk endpoint must never overwrite Index.
+	mismatched := r1
+	mismatched.Port = siblingPort
+	if err := publishRecord(shardsDir, mismatched, nil); err != nil {
+		t.Fatal(err)
+	}
+	mgrMismatch, err := coreMgr.ShardManager(id1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgrMismatch.Close()
+	mgrMismatch.mu.Lock()
+	mgrMismatch.client = redialed
+	mgrMismatch.mu.Unlock()
+	mgrMismatch.indexShardRecord(ctx, redialed)
+	if len(mgrMismatch.Index()) != 0 {
+		t.Fatalf("mismatched on-disk record indexed: %+v", mgrMismatch.Index())
+	}
+	// Restore r1 before explicit Discover and cleanup.
+	if err := publishRecord(shardsDir, r1, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Explicit Discover on discovery-only shard manager remains preserved.
+	discMgr, err := coreMgr.ShardManager("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer discMgr.Close()
+	discBefore := obs.snapshot()
+	entries, err := discMgr.Discover(ctx)
+	if err != nil || len(entries) != 5 {
+		t.Fatalf("explicit Discover entries=%d err=%v", len(entries), err)
+	}
+	discDelta := operationDelta(discBefore, obs.snapshot())
+	if discDelta["state/read_dir"] != 1 || discDelta["state/read_record"] < 5 {
+		t.Fatalf("explicit Discover delta=%v, expected full directory census", discDelta)
+	}
+
+	// Clean up live shard fixtures deterministically.
+	zero := int64(0)
+	if res, err := redialed.Shutdown(ctx, ShutdownOptions{GraceMS: &zero}); err != nil || !res.ShuttingDown {
+		t.Fatalf("shutdown shard1=%+v err=%v", res, err)
+	}
+	wstestutil.WaitSignal(t, "shard1 joined", ended1)
+	var r2 Record
+	for _, e := range entries {
+		if e.Record.ID == id2 {
+			r2 = e.Record
+			break
+		}
+	}
+	if r2.ID != id2 {
+		t.Fatal("missing shard2 in Discover")
+	}
+	c2, err := Attach(ctx, r2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	if res, err := c2.Shutdown(ctx, ShutdownOptions{GraceMS: &zero}); err != nil || !res.ShuttingDown {
+		t.Fatalf("shutdown shard2=%+v err=%v", res, err)
+	}
+	wstestutil.WaitSignal(t, "shard2 joined", ended2)
+}
+
+func TestShardManagerRetiredObserverAndFailClosed(t *testing.T) {
+	root := t.TempDir()
+	ctx := testContext(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := strings.Repeat("b", 64)
+	idLive := strings.Repeat("1", 32)
+	idSibling := strings.Repeat("2", 32)
+	idDead := strings.Repeat("3", 32)
+	idReused := strings.Repeat("4", 32)
+
+	rLive, ended := serveShardFixture(t, ServeOptions{
+		CacheDir:   root,
+		InstanceID: idLive,
+		Executable: ExecutableIdentity{Path: exe, Hash: hash},
+		Starter:    newFakeShardStarter(4701),
+	})
+
+	shardsDir, err := discoveryDirForKind(root, holderShard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	siblingPort, siblingDialed := newSiblingGuardListener(t)
+	rSibling := rLive
+	rSibling.ID = idSibling
+	rSibling.Port = siblingPort
+	if err := publishRecord(shardsDir, rSibling, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shardsDir, "broken.json"), []byte("{broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	obs := new(operationCounts)
+	coreMgr, err := NewManager(EnsureOptions{
+		CacheDir:   root,
+		Executable: ExecutableIdentity{Path: exe, Hash: hash},
+		Observe:    obs.observe,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coreMgr.Close()
+	discoveryMgr, err := coreMgr.ShardManager("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer discoveryMgr.Close()
+
+	// 1. Live shard reports not retired with only one target read and one process query.
+	before := obs.snapshot()
+	if discoveryMgr.ShardRetired(ctx, rLive) {
+		t.Fatal("live shard reported retired")
+	}
+	wantOperations(t, operationDelta(before, obs.snapshot()), map[string]int{
+		"state/read_record":      1,
+		"identity/query_process": 1,
+	})
+
+	// RestartSafe nil vs &true preserves immutable identity equivalence.
+	rLiveSafe := rLive
+	restartSafe := true
+	rLiveSafe.RestartSafe = &restartSafe
+	if discoveryMgr.ShardRetired(ctx, rLiveSafe) {
+		t.Fatal("live shard with equivalent RestartSafe reported retired")
+	}
+	rLiveUnsafe := rLive
+	restartUnsafe := false
+	rLiveUnsafe.RestartSafe = &restartUnsafe
+	if discoveryMgr.ShardRetired(ctx, rLiveUnsafe) {
+		t.Fatal("mismatched RestartSafe failed to fail closed")
+	}
+
+	// 2. Cleanly shut down shard removes its record -> missing record reports retired.
+	cLive, err := Attach(ctx, rLive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := int64(0)
+	if res, err := cLive.Shutdown(ctx, ShutdownOptions{GraceMS: &zero}); err != nil || !res.ShuttingDown {
+		cLive.Close()
+		t.Fatalf("shutdown live shard=%+v err=%v", res, err)
+	}
+	cLive.Close()
+	wstestutil.WaitSignal(t, "live shard retired", ended)
+
+	before = obs.snapshot()
+	if !discoveryMgr.ShardRetired(ctx, rLive) {
+		t.Fatal("missing shard record did not report retired")
+	}
+	wantOperations(t, operationDelta(before, obs.snapshot()), map[string]int{
+		"state/read_record": 1,
+	})
+	if !discoveryMgr.ShardRetired(ctx, rLiveSafe) {
+		t.Fatal("missing shard with RestartSafe pointer did not report retired")
+	}
+
+	// 3. Dead PID record on disk reports retired without dialing or reclaiming.
+	rDead := rLive
+	rDead.ID = idDead
+	rDead.PID = 2147483647
+	rDead.Port = 1
+	if dead, err := processDeadOrReused(rDead, nil); err != nil || !dead {
+		t.Fatalf("dead fixture: dead=%v err=%v", dead, err)
+	}
+	if err := publishRecord(shardsDir, rDead, nil); err != nil {
+		t.Fatal(err)
+	}
+	deadPath := filepath.Join(shardsDir, rDead.Generation()+".json")
+	before = obs.snapshot()
+	if !discoveryMgr.ShardRetired(ctx, rDead) {
+		t.Fatal("dead-PID shard record did not report retired")
+	}
+	wantOperations(t, operationDelta(before, obs.snapshot()), map[string]int{
+		"state/read_record":      1,
+		"identity/query_process": 1,
+	})
+	if _, err := os.Stat(deadPath); err != nil {
+		t.Fatalf("ShardRetired reclaimed dead record: %v", err)
+	}
+
+	// 4. Reused PID record on disk reports retired without dialing or reclaiming.
+	selfID, err := queryProcessIdentity(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rReused := rLive
+	rReused.ID = idReused
+	rReused.PID = os.Getpid()
+	rReused.StartedAt = selfID.started.Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	if selfID.ticks > 1 {
+		rReused.StartTicks = selfID.ticks - 1
+	} else {
+		rReused.StartTicks = selfID.ticks + 1
+	}
+	if err := publishRecord(shardsDir, rReused, nil); err != nil {
+		t.Fatal(err)
+	}
+	reusedPath := filepath.Join(shardsDir, rReused.Generation()+".json")
+	before = obs.snapshot()
+	if !discoveryMgr.ShardRetired(ctx, rReused) {
+		t.Fatal("reused-PID shard record did not report retired")
+	}
+	wantOperations(t, operationDelta(before, obs.snapshot()), map[string]int{
+		"state/read_record":      1,
+		"identity/query_process": 1,
+	})
+	if _, err := os.Stat(reusedPath); err != nil {
+		t.Fatalf("ShardRetired reclaimed reused-PID record: %v", err)
+	}
+
+	// 5. Fail-closed checks on mismatched, malformed, unsupported, invalid, wrong-kind, cancelled, and closed inputs.
+	rMismatch := rDead
+	rMismatch.Port = 2
+	before = obs.snapshot()
+	if discoveryMgr.ShardRetired(ctx, rMismatch) {
+		t.Fatal("mismatched incarnation reported retired")
+	}
+	wantOperations(t, operationDelta(before, obs.snapshot()), map[string]int{
+		"state/read_record": 1,
+	})
+
+	for _, raw := range [][]byte{[]byte("{broken"), []byte(`{"schema":99}`)} {
+		if err := os.WriteFile(deadPath, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		before = obs.snapshot()
+		if discoveryMgr.ShardRetired(ctx, rDead) {
+			t.Fatalf("invalid/unsupported on-disk file %q reported retired", raw)
+		}
+		wantOperations(t, operationDelta(before, obs.snapshot()), map[string]int{
+			"state/read_record": 1,
+		})
+	}
+
+	// Non-shard records and invalid fields fail closed with zero file operations.
+	coreRec := rLive
+	coreRec.Kind = "core"
+	emptyKindRec := rLive
+	emptyKindRec.Kind = ""
+	badIDRec := rLive
+	badIDRec.ID = "not-32-hex"
+	badPortRec := rLive
+	badPortRec.Port = 0
+	badTimeRec := rLive
+	badTimeRec.StartedAt = "invalid"
+	before = obs.snapshot()
+	for _, bad := range []Record{{}, coreRec, emptyKindRec, badIDRec, badPortRec, badTimeRec} {
+		if discoveryMgr.ShardRetired(ctx, bad) {
+			t.Fatalf("invalid/non-shard record %+v reported retired", bad)
+		}
+	}
+
+	// Wrong manager kind, mismatched instance manager, no-cache manager, cancelled/nil context, and closed manager fail closed.
+	if coreMgr.ShardRetired(ctx, rLive) {
+		t.Fatal("core manager ShardRetired did not fail closed")
+	}
+	ptyMgr, err := NewManager(EnsureOptions{Kind: "pty", CacheDir: root, Observe: obs.observe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ptyMgr.Close()
+	if ptyMgr.ShardRetired(ctx, rLive) {
+		t.Fatal("pty manager ShardRetired did not fail closed")
+	}
+	otherInstMgr, err := coreMgr.ShardManager(idSibling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otherInstMgr.Close()
+	if otherInstMgr.ShardRetired(ctx, rLive) {
+		t.Fatal("mismatched instance manager ShardRetired did not fail closed")
+	}
+	noCacheMgr, err := NewManager(EnsureOptions{Kind: "shard", Observe: obs.observe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer noCacheMgr.Close()
+	if noCacheMgr.ShardRetired(ctx, rLive) {
+		t.Fatal("empty-cache manager ShardRetired did not fail closed")
+	}
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if discoveryMgr.ShardRetired(cancelledCtx, rLive) {
+		t.Fatal("cancelled context ShardRetired did not fail closed")
+	}
+	if discoveryMgr.ShardRetired(nil, rLive) { //nolint:staticcheck // test nil context guard
+		t.Fatal("nil context ShardRetired did not fail closed")
+	}
+	closedMgr, err := coreMgr.ShardManager("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closedMgr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if closedMgr.ShardRetired(ctx, rLive) {
+		t.Fatal("closed manager ShardRetired did not fail closed")
+	}
+	wantOperations(t, operationDelta(before, obs.snapshot()), map[string]int{})
+
+	if siblingDialed.Load() {
+		t.Fatal("ShardRetired dialed sibling listener")
 	}
 }
