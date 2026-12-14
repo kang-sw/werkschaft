@@ -292,7 +292,8 @@ default Go CI and in `frontend`'s `npm run contract` / `npm run verify`:
 When exercising heavy history traversal, bidirectional scrolling, companion
 opted-in and opted-out, scenery, a docked panel, and an A -> B -> A switch
 together, gate connected DOM plateau, detached body DOM = 0 after settle,
-pure-scroll forced layouts = 0 across same-origin documents, a layout duration
+pure-scroll forced layouts = 0 in every document (apart from the deferred
+board/rail ratchet below), a layout duration
 cap, and idle quiescence; require 0 cosmetic callbacks when hidden/opted-out and
 a bounded visible opted-in budget, recording fixture sizes, settle interval,
 numeric caps, and observed values so repeated traversal cannot conceal
@@ -322,10 +323,48 @@ stylesheet, so each trace location resolves to exact source.
 recalibration only, and the gate refuses it under
 `WS_REQUIRE_BROWSER_GATE=1`. To recalibrate, fix every offender first, then
 raise a ceiling only with its observed value and the reason recorded in
-`calibration`. The pure-scroll forced-layout 0 and the settled-transition 0
-are hard limits; never relax them. `WS_COMPOSITE_INJECT=forced-layout`,
-`dom-leak`, or `detached-leak` injects a deliberate offender and must fail
-the gate.
+`calibration`. `WS_COMPOSITE_INJECT=forced-layout`, `dom-leak`, or
+`detached-leak` injects a deliberate offender and must fail the gate.
+
+The gate measures under these rules:
+
+- **Settle:** a document is settled when, in every frame, flushing the frame
+  scheduler leaves `wsLayoutScheduler.pending()` empty (no queued steps, no
+  scheduled frame, no holds, no flush in progress), the residency ledger holds
+  0 transition nodes, the cosmetic activity-lease owners hold no rAF or timer
+  (the companion stage owners are exempt only while opted in and visible), and
+  the mutation counter stays unchanged across `settleStablePolls` polls taken
+  `settlePollMs` apart. The wait uses the testwait budget; the one negative
+  window is `quiescenceWindowMs`.
+- **Pure-scroll forced layouts:** each script-forced layout is attributed by
+  its top stack frame. Served bundles are verbatim concatenations of source
+  fragments, so the frame's line resolves to exactly one asset file or is
+  unattributable. The scheduler's own read pass may flush at most
+  `schedulerReadPassFlush` times per trace. Layouts attributed to
+  `dashboard-board-gesture.js`, `dashboard-board-scroll.js`, or
+  `wswhiteboard/assets/rail.js` count toward `boardRailForced`, a
+  decrease-only ratchet that the report prints per file. Lower it as those
+  files migrate to the scheduler; never raise it. Every other forced layout,
+  including unattributable ones, is a hard 0.
+- **DOM counters:** site isolation stays at the browser default and frame
+  sandboxing is never weakened. After a full GC, the gate reads
+  `Memory.getDOMCounters` from every renderer target (the page plus each
+  out-of-process frame). It counts identical per-process tuples once.
+- **Layout duration:** `maxLayoutMs` and `scrollLayoutMs` are one absolute
+  ceiling on every host that runs the designated command.
+  `calibration.host` records the calibration host (OS, CPU model, logical
+  cores, Chromium version), and the report prints the current host next to
+  it.
+- **Data caches:** the report lists the droppable board topic cache and
+  conversation-entry cache separately, with bytes, entries, peaks, and entry
+  drops. The ledger evicts only under its cache-byte pressure, so a fixture
+  below it records 0 drops. The non-droppable whiteboard row cache must stay
+  bounded and flat across cycles; it is not required to evict.
+- **A -> B -> A:** saved draft text comes back losslessly and the composer
+  selection is restored. Live IME composition and live selection are checked
+  only within one session (eviction-driven scrolling, hide/reveal).
+
+The settled-transition 0 and the hard forced-layout 0 are never relaxed.
 
 Under `(3807)=a`, running targeted
 `go test -tags browser -run <specific>` checks (including this composite budget

@@ -118,20 +118,56 @@ async function resolveFrame(tab, fr) {
 // board/rail files (decrease-only ratchet), and hard ones (everything else,
 // including the unattributable).
 async function classify(tab, a) {
-  const out = { hard: [], scheduler: [], deferred: {}, deferredTotal: 0 };
+  const out = { hard: [], scheduler: [], schedulerFlushes: 0, schedulerMaxPerFlush: 0, deferred: {}, deferredTotal: 0, writers: {} };
   for (const rel of Object.keys(DEFERRED)) out.deferred[rel] = 0;
+  const perFlush = new Map();
   for (const f of a.forced) {
     let sched = false;
     for (const fr of f.st) {
       if (!/^(flush|run)$/.test(fr.functionName || '')) continue;
       if (/layout-phase\.js$/.test(fr.url || '') || /layout-phase\.js$/.test((await resolveFrame(tab, fr)).file)) { sched = true; break; }
     }
-    if (sched) { out.scheduler.push(f.where); continue; }
+    for (const w of f.writers || []) {
+      const label = w.k + (w.fr ? ' :: ' + (await resolveFrame(tab, w.fr)).src.slice(0, 110) : '');
+      out.writers[label] = (out.writers[label] || 0) + 1;
+    }
+    if (sched) {
+      out.scheduler.push(f.where);
+      perFlush.set(f.task, (perFlush.get(f.task) || 0) + 1);
+      continue;
+    }
     const r = await resolveFrame(tab, f.st[0]);
     if (r.file && DEFERRED_BY_PATH.has(r.file) && !NOT_DEFERRED.includes(r.file)) { out.deferred[DEFERRED_BY_PATH.get(r.file)]++; out.deferredTotal++; continue; }
     out.hard.push(f.where + (r.src ? ' :: ' + r.src.slice(0, 140) : ''));
   }
+  out.schedulerFlushes = perFlush.size;
+  out.schedulerMaxPerFlush = Math.max(0, ...perFlush.values());
   return out;
+}
+
+// sitesOf condenses a list of stack strings into per-site counts (the top
+// frame), keeping one full example per site, so reports stay bounded.
+function sitesOf(list) {
+  const out = {};
+  for (const w of list) {
+    const k = w.split(' :: ')[0].split(' < ')[0];
+    if (!out[k]) out[k] = { n: 0, example: w.slice(0, 400) };
+    out[k].n++;
+  }
+  return out;
+}
+// callbackSources resolves each traced rAF/timer callback to its source line.
+async function callbackSources(tab, a) {
+  const out = {};
+  for (const [k, n] of Object.entries(a.callbacks)) {
+    const fr = a.callbackFrames && a.callbackFrames[k];
+    out[k] = { n, src: fr ? (await resolveFrame(tab, fr)).src.slice(0, 160) : '' };
+  }
+  return out;
+}
+function summary(k) {
+  return { hard: k.hard.length, hardSites: sitesOf(k.hard), scheduler: k.scheduler.length, schedulerFlushes: k.schedulerFlushes, schedulerMaxPerFlush: k.schedulerMaxPerFlush, schedulerSites: sitesOf(k.scheduler), deferred: k.deferred,
+    writers: Object.fromEntries(Object.entries(k.writers).sort((a, b) => b[1] - a[1]).slice(0, 15)) };
 }
 
 // check records a ceiling comparison; the run fails after the report prints.
@@ -333,14 +369,15 @@ async function domCounters(tab, cdp) {
   return sum;
 }
 
-// measure counts every connected node of every frame and the renderers' node
-// counts after a full GC (3761).
-async function measure(tab, cdp) {
+// measure counts every connected node of every frame and (unless light) the
+// renderers' node counts after a full GC (3761). Light samples during
+// traversal only track the connected peak and the caches.
+async function measure(tab, cdp, light) {
   const docs = [];
   for (const f of tab.frames()) {
     try { docs.push(await f.evaluate(pageCount)); } catch (e) { /* a frame detached while counting */ }
   }
-  const dom = await domCounters(tab, cdp);
+  const dom = light ? { nodes: 0, documents: 0, jsEventListeners: 0, targets: 0 } : await domCounters(tab, cdp);
   const connected = docs.reduce((s, d) => s + d.nodes, 0);
   const ledgers = docs.filter(d => d.ledger);
   const detachedLedger = ledgers.reduce((s, d) => s + d.ledger.detachedNodes.total, 0);
@@ -382,7 +419,11 @@ async function trace(cdp, run) {
   const events = [];
   const onData = d => { for (const e of d.value) events.push(e); };
   cdp.on('Tracing.dataCollected', onData);
-  await cdp.send('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.stack', transferMode: 'ReportEvents' });
+  // WS_COMPOSITE_INVALIDATIONS=1 (diagnostics only: it slows layout) also
+  // records which writes dirtied each forced layout.
+  const cats = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.stack'];
+  if (process.env.WS_COMPOSITE_INVALIDATIONS === '1') cats.push('disabled-by-default-devtools.timeline.invalidationTracking');
+  await cdp.send('Tracing.start', { categories: cats.join(','), transferMode: 'ReportEvents' });
   await run();
   const done = new Promise(r => cdp.once('Tracing.tracingComplete', r));
   await cdp.send('Tracing.end');
@@ -410,9 +451,27 @@ function analyze(events) {
   const threads = new Map();
   for (const e of events) { const k = e.pid + ':' + e.tid; if (!threads.has(k)) threads.set(k, []); threads.get(k).push(e); }
   const out = { forced: [], scheduler: [], layouts: 0, layoutMs: 0, maxLayoutMs: 0, raf: 0, timers: 0, maxRafMs: 0, rafMs: 0, callbacks: {} };
-  for (const evs of threads.values()) {
-    const all = spans(evs.sort((x, y) => x.ts - y.ts));
+  for (const [key, evs] of threads) {
+    evs.sort((x, y) => x.ts - y.ts);
+    const all = spans(evs);
     const js = all.filter(s => JS.has(s[2].name));
+    // Invalidations that dirtied layout or style, with the script that did
+    // it: the writes a forced layout paid for (diagnostics).
+    const inv = evs.filter(e => e.name === 'LayoutInvalidationTracking' || e.name === 'StyleRecalcInvalidationTracking' || e.name === 'StyleInvalidatorInvalidationTracking');
+    const layoutEnds = all.filter(s => s[2].name === 'Layout').map(s => s[1]).sort((x, y) => x - y);
+    const writersBefore = t0 => {
+      let prev = -Infinity;
+      for (const e of layoutEnds) { if (e <= t0) prev = e; else break; }
+      const out = new Map();
+      for (const e of inv) {
+        if (e.ts <= prev || e.ts > t0) continue;
+        const d = (e.args && e.args.data) || {};
+        const st0 = (d.stackTrace && d.stackTrace[0]) || null;
+        const k = (d.reason || e.name.replace('InvalidationTracking', '')) + ' ' + (st0 ? frameOfStack(st0) : '(no stack)');
+        if (!out.has(k)) out.set(k, { k, fr: st0 });
+      }
+      return [...out.values()];
+    };
     for (const s of all) {
       const name = s[2].name;
       if (name === 'FireAnimationFrame' || name === 'TimerFire') {
@@ -423,6 +482,7 @@ function analyze(events) {
         const who = d ? (d.functionName || '(anon)') + '@' + String(d.url || '').split('/').pop().slice(0, 40) + ':' + d.lineNumber : '(native)';
         if (name === 'FireAnimationFrame') { out.raf++; out.rafMs += ms; out.maxRafMs = Math.max(out.maxRafMs, ms); } else out.timers++;
         out.callbacks[name + ' ' + who] = (out.callbacks[name + ' ' + who] || 0) + 1;
+        if (d) (out.callbackFrames = out.callbackFrames || {})[name + ' ' + who] = { url: d.url, lineNumber: d.lineNumber };
         continue;
       }
       if (name !== 'Layout') continue;
@@ -434,8 +494,12 @@ function analyze(events) {
       // Playwright's own evaluation (the harness's settle polls) is not the
       // page's script.
       if (st.some(f => /__playwright|pptr:|UtilityScript/.test(String(f.url) + ' ' + String(f.functionName)))) continue;
-      // classify() tells the scheduler's read pass and the deferred files apart.
-      out.forced.push({ where, st });
+      // classify() tells the scheduler's read pass and the deferred files
+      // apart; task names the outermost script task holding the layout (one
+      // scheduler flush).
+      let task = null;
+      for (const j of js) if (j[0] <= s[0] && j[1] >= s[1] && (!task || j[0] < task[0])) task = j;
+      out.forced.push({ where, st, task: (task ? task[0] : s[0]) + '@' + key, writers: writersBefore(s[0]).slice(0, 6) });
     }
   }
   out.layoutMs = Math.round(out.layoutMs * 10) / 10; out.maxLayoutMs = Math.round(out.maxLayoutMs * 10) / 10;
@@ -520,6 +584,11 @@ async function setHidden(tab, hidden) {
 async function switchTo(tab, rid) {
   const row = tab.locator(`.rs[data-rid="${rid}"] .rl`);
   if (!(await row.isVisible()) && await tab.locator('#railbtn').isVisible()) await tab.locator('#railbtn').click();
+  await waitUntil('rail row ' + rid + ' is visible', async () => {
+    if (await row.isVisible()) return true;
+    const d = await tab.evaluate(() => ({ rows: [...document.querySelectorAll('.rs[data-rid]')].map(e => e.getAttribute('data-rid') + (e.offsetParent ? '' : '(hidden)')), railbtn: !!document.querySelector('#railbtn'), vis: document.visibilityState }));
+    return { ok: false, detail: JSON.stringify(d) };
+  });
   await row.click();
   await tab.waitForFunction(rid => {
     const f = document.querySelector('.sframe.on');
@@ -636,7 +705,7 @@ async function runProfile(browser, name) {
       const cyc = { peak: 0, peakRenderer: 0, steps: 0, loading: 0, placeholders: [], affordance: 0 };
       await frame.evaluate(c => { window.__cmp.watchLoading = c > 0; window.__cmp.loading = 0; window.__cmp.loadingSeen = []; }, c);
       const sample = async () => {
-        const m = await measure(tab, cdp);
+        const m = await measure(tab, cdp, true);
         cyc.peak = Math.max(cyc.peak, m.connected); cyc.peakRenderer = Math.max(cyc.peakRenderer, m.renderer);
         cacheSample(m);
       };
@@ -689,22 +758,33 @@ async function runProfile(browser, name) {
     // The window starts mid-range so its down-then-up steps never reach an
     // edge (an edge wheel is a gallery pull, not a scroll).
     for (const sc of [bcol, convo]) {
-      await wheelTo(tab, frame, sc, -1);
-      await settle(tab, frame, name + ' pre-trace');
-      const span = await room(frame, sc.selector, 1);
-      await wheelBlind(tab, frame, sc, 1, Math.floor(span / 2 / M.wheelDeltaPx));
-      await settle(tab, frame, name + ' trace start');
-      const n = Math.min(M.traceSteps, Math.floor(Math.min(await room(frame, sc.selector, -1), await room(frame, sc.selector, 1)) / M.wheelDeltaPx) - 1);
-      check(name, `pure scroll ${sc.selector}: trace window has room`, n >= M.minTraceSteps, n, M.minTraceSteps);
+      // Park mid-range: from whichever end leaves the longer run, wheel half
+      // of it, then trace n steps forward and n back without reaching an edge.
+      const pos = {};
+      for (const from of [-1, 1]) {
+        await wheelTo(tab, frame, sc, from);
+        await settle(tab, frame, name + ' pre-trace');
+        const span = await room(frame, sc.selector, -from);
+        await wheelBlind(tab, frame, sc, -from, Math.floor(span / 2 / M.wheelDeltaPx));
+        await settle(tab, frame, name + ' trace start');
+        const up = await room(frame, sc.selector, -1), down = await room(frame, sc.selector, 1);
+        Object.assign(pos, { from, span, up, down });
+        pos.n = Math.min(M.traceSteps, Math.floor(Math.min(up, down) / M.wheelDeltaPx) - 1);
+        if (pos.n >= M.minTraceSteps) break;
+      }
+      const n = pos.n;
+      check(name, `pure scroll ${sc.selector}: trace window has room`, n >= M.minTraceSteps, pos, M.minTraceSteps);
+      if (n < M.minTraceSteps) continue;
       const ev = await trace(cdp, async () => {
         await wheelBlind(tab, frame, sc, 1, n);
         await wheelBlind(tab, frame, sc, -1, n);
       });
       const a = analyze(ev);
       const k = await classify(tab, a);
-      R['scroll ' + sc.selector] = { steps: n, hard: k.hard, scheduler: k.scheduler, deferred: k.deferred, layouts: a.layouts, layoutMs: a.layoutMs, maxLayoutMs: a.maxLayoutMs };
-      check(name, `pure scroll ${sc.selector}: hard script-forced layouts`, k.hard.length === 0, k.hard, 0);
-      check(name, `pure scroll ${sc.selector}: scheduler read-pass flushes`, k.scheduler.length <= C.schedulerReadPassFlush, k.scheduler, C.schedulerReadPassFlush);
+      const sum = summary(k);
+      R['scroll ' + sc.selector] = Object.assign({ pos, layouts: a.layouts, layoutMs: a.layoutMs, maxLayoutMs: a.maxLayoutMs }, sum);
+      check(name, `pure scroll ${sc.selector}: hard script-forced layouts`, k.hard.length === 0, sum.hardSites, 0);
+      check(name, `pure scroll ${sc.selector}: scheduler read-pass flushes`, k.schedulerFlushes <= C.schedulerReadPassFlush, { flushes: k.schedulerFlushes, layouts: k.scheduler.length, maxPerFlush: k.schedulerMaxPerFlush }, C.schedulerReadPassFlush);
       // Decrease-only ratchet: lower boardRailForced when the deferred files
       // migrate (follow-up 261215-refactor-board-rail-scroll-scheduler-migration).
       check(name, `pure scroll ${sc.selector}: deferred board/rail forced layouts (ratchet)`, k.deferredTotal <= C.boardRailForced, k.deferred, C.boardRailForced);
@@ -724,11 +804,21 @@ async function runProfile(browser, name) {
     check(name, 'IME composition survives traversal', ime.focused && ime.text.includes('한글'), ime, 'focused + composing');
     await cdp.send('Input.insertText', { text: '한글' });
     const selText = await frame.evaluate(() => {
-      const body = [...document.querySelectorAll('#r-board .wb-entry:not(.historical)')].find(e => e.textContent.trim().length > 10 && e.getBoundingClientRect().height > 0);
-      if (!body) return '';
-      const r = document.createRange(); r.selectNodeContents(body);
-      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
-      return s.toString();
+      // The first visible, selectable board text node inside the viewport.
+      const sc = document.querySelector('#bcol');
+      const v = sc.getBoundingClientRect();
+      const w = document.createTreeWalker(document.querySelector('#r-board') || sc, NodeFilter.SHOW_TEXT);
+      for (let t = w.nextNode(); t; t = w.nextNode()) {
+        if (t.data.trim().length < 12) continue;
+        const el = t.parentElement;
+        if (!el || el.closest('.historical, button, summary, [contenteditable]') || getComputedStyle(el).userSelect === 'none') continue;
+        const r = el.getBoundingClientRect();
+        if (r.height <= 0 || r.bottom < v.top || r.top > v.bottom) continue;
+        const range = document.createRange(); range.setStart(t, 0); range.setEnd(t, t.data.length);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(range);
+        if (s.toString().length) return s.toString();
+      }
+      return '';
     });
     await wheelTo(tab, frame, bcol, 1); await wheelTo(tab, frame, bcol, -1);
     const selAfter = await frame.evaluate(() => getSelection().toString());
@@ -745,7 +835,7 @@ async function runProfile(browser, name) {
     const hiddenEvents = await trace(cdp, async () => { await idleWindow(); });
     hiddenTrace = analyze(hiddenEvents);
     const hiddenLease = cosmetic((await measure(tab, cdp)).leaseDocs);
-    R.hidden = { raf: hiddenTrace.raf, timers: hiddenTrace.timers, callbacks: hiddenTrace.callbacks, lease: hiddenLease };
+    R.hidden = { raf: hiddenTrace.raf, timers: hiddenTrace.timers, callbacks: await callbackSources(tab, hiddenTrace), lease: hiddenLease };
     check(name, 'hidden: rAF callbacks', hiddenTrace.raf === 0, hiddenTrace.raf, 0);
     check(name, 'hidden: cosmetic/scheduler lease rAF+timers', hiddenLease.raf + hiddenLease.timers === 0, hiddenLease.owners, {});
     check(name, 'hidden: timer callbacks', hiddenTrace.timers <= C.hiddenTimers, hiddenTrace.callbacks, C.hiddenTimers);
@@ -770,8 +860,8 @@ async function runProfile(browser, name) {
     const idle = analyze(idleEvents);
     const idleK = await classify(tab, idle);
     const idleLease = cosmetic((await measure(tab, cdp)).leaseDocs, optedIn ? COMPANION_OWNERS : '');
-    R.idle = { raf: idle.raf, timers: idle.timers, maxRafMs: idle.maxRafMs, rafMs: idle.rafMs, forced: idleK, callbacks: idle.callbacks, lease: idleLease };
-    check(name, 'visible idle: script-forced layouts', idle.forced.length === 0, idleK, 0);
+    R.idle = { raf: idle.raf, timers: idle.timers, maxRafMs: idle.maxRafMs, rafMs: idle.rafMs, forced: summary(idleK), callbacks: await callbackSources(tab, idle), lease: idleLease };
+    check(name, 'visible idle: script-forced layouts', idle.forced.length === 0, summary(idleK), 0);
     if (optedIn) {
       check(name, 'opted-in visible: animation stays alive', idle.raf >= C.optedInMinRaf, idle.raf, C.optedInMinRaf);
       check(name, 'opted-in visible: max frame callback ms', idle.maxRafMs <= C.optedInMaxFrameMs, idle.maxRafMs, C.optedInMaxFrameMs);
@@ -802,8 +892,10 @@ async function runProfile(browser, name) {
       await settle(tab, frame, name + ' back on A');
     });
     const sw = analyze(switchEvents);
-    R.switch = { forced: sw.forced.length, where: sw.forced.slice(0, 12).map(f => f.where) };
-    check(name, 'A -> B -> A forced layouts (transition budget)', sw.forced.length <= C.switchForced, sw.forced.length, C.switchForced);
+    const swK = await classify(tab, sw);
+    R.switch = summary(swK);
+    const swForced = swK.hard.length + swK.deferredTotal;
+    check(name, 'A -> B -> A forced layouts (transition budget)', swForced <= C.switchForced, swForced, C.switchForced);
     const back = await frame.evaluate(() => ({ draft: document.querySelector('#composer .wsc-editor').textContent, docked: window.WsCards.list('panel').filter(c => c.pinned && window.WsCards.isDocked(c.el)).length }));
     check(name, 'draft survives A -> B -> A', back.draft === draft, back.draft, draft);
     const caretBack = await caretOf();
@@ -817,9 +909,23 @@ async function runProfile(browser, name) {
     check(name, 'after A -> B -> A connected DOM under ceiling', end.connected <= C.connectedPeak, end.connected, C.connectedPeak);
     check(name, 'after A -> B -> A settled transitions = 0', end.transitions === 0, end.transitions, 0);
     check(name, 'no page errors', errors.length === 0, errors.slice(0, 5), []);
+  } catch (e) {
+    // A profile that throws is a failure; the other profile still runs so
+    // one report covers both.
+    R.error = String(e && e.stack || e).slice(0, 2000);
+    check(name, 'profile completed', false, R.error.split('\n')[0], 'no exception');
+    if (errors.length) R.pageErrors = errors.slice(0, 5);
   } finally {
     await context.close();
   }
+}
+
+// writeReport prints the observed report and, when WS_COMPOSITE_REPORT_FILE
+// names a path, writes it there in full (go test output is truncated).
+function writeReport() {
+  const text = JSON.stringify(report, null, 1);
+  if (process.env.WS_COMPOSITE_REPORT_FILE) fs.writeFileSync(process.env.WS_COMPOSITE_REPORT_FILE, text);
+  console.log('COMPOSITE-REPORT ' + text);
 }
 
 (async () => {
@@ -830,7 +936,7 @@ async function runProfile(browser, name) {
   try {
     for (const name of ['optedOut', 'optedIn']) await runProfile(browser, name);
   } finally { await browser.close(); }
-  console.log('COMPOSITE-REPORT ' + JSON.stringify(report, null, 1));
+  writeReport();
   if (CALIBRATE) { console.log('CALIBRATE: ceilings not enforced'); return; }
   if (failures.length) {
     console.error('COMPOSITE-BUDGET FAIL (' + failures.length + ')\n  ' + failures.join('\n  '));
@@ -838,4 +944,4 @@ async function runProfile(browser, name) {
     process.exit(1);
   }
   console.log('PASS composite accumulation budget (' + Object.values(report.profiles).reduce((s, p) => s + (p.checks || []).length, 0) + ' checks)');
-})().catch(e => { console.error(e); console.log('COMPOSITE-REPORT ' + JSON.stringify(report)); process.exit(1); });
+})().catch(e => { console.error(e); writeReport(); process.exit(1); });

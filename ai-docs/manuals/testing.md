@@ -538,7 +538,10 @@ WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright module dir> \
 `WS_REQUIRE_BROWSER_GATE=1` turns the usual prerequisite skips (no
 `WS_PLAYWRIGHT_MODULE`, no `node`, `-short`) into failures, so a designated
 gate run cannot silently pass. It is an opt-in, single-test run and is not a
-licence for unfiltered browser sweeps.
+licence for unfiltered browser sweeps. CI has no `WS_PLAYWRIGHT_MODULE` and
+skips it. The layout-duration ceilings are absolute: the report prints the
+current host next to the recorded `calibration.host`, so compare the two
+before treating a duration overrun as a regression.
 
 ### Routine per-ticket frontend verification (fast-verification first)
 
