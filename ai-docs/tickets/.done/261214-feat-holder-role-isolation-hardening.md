@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 85de3eb364583cbe
 sage-review-completeness-reviewed: 85de3eb364583cbe
+completed: 2026-12-14
 ---
 
 # Holder Role-Split Stdin Budget and Transient Listener Accept Backoff
