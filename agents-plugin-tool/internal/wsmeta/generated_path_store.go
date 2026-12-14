@@ -40,10 +40,11 @@ func (s *Store) GrantGeneratedPaths(ctx context.Context, sessionKey string, gran
 	err := s.write(ctx, relaxed, func(tx *sql.Tx) error {
 		evicted = nil // Reset captured results whenever write retries the callback.
 		now := s.opts.Now()
+		nowNano := now.UnixNano()
 		for i := len(selected) - 1; i >= 0; i-- {
 			g := selected[i]
 			// Nanoseconds preserve batch order even when the injected clock is fixed.
-			created := now.UnixNano() + int64(len(selected)-1-i)
+			created := nowNano + int64(len(selected)-1-i)
 			_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO generated_path_grants
     (session_key, path, kind, file_volume, file_index, created_at, expires_at, consumed, consumed_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)
@@ -59,18 +60,28 @@ func (s *Store) GrantGeneratedPaths(ctx context.Context, sessionKey string, gran
 		if err := tx.QueryRowContext(driverCtx(ctx), `SELECT count(*) FROM generated_path_grants WHERE session_key=?`, sessionKey).Scan(&count); err != nil {
 			return err
 		}
+		expiredEvicted := 0
 		if excess := count - MaxGeneratedPathGrantsPerSession; excess > 0 {
-			if err := collectGeneratedPathDeletes(ctx, tx, &evicted, `DELETE FROM generated_path_grants WHERE (session_key, path) IN (
+			var err error
+			expiredEvicted, err = collectGeneratedPathDeletes(ctx, tx, &evicted, nowNano, `DELETE FROM generated_path_grants WHERE (session_key, path) IN (
     SELECT session_key, path FROM generated_path_grants WHERE session_key=?
     ORDER BY consumed DESC, created_at ASC, path ASC LIMIT ?
-   ) RETURNING session_key, path`, sessionKey, excess); err != nil {
+   ) RETURNING session_key, path, expires_at`, sessionKey, excess)
+			if err != nil {
 				return err
 			}
 		}
-		return collectGeneratedPathDeletes(ctx, tx, &evicted, `DELETE FROM generated_path_grants WHERE (session_key, path) IN (
+		// Share the per-grant expiry ceiling across cap eviction and TTL pruning;
+		// guard against <= 0 because SQLite treats a negative LIMIT as unbounded.
+		pruneBudget := GeneratedPathGrantPruneBatch - expiredEvicted
+		if pruneBudget <= 0 {
+			return nil
+		}
+		_, err := collectGeneratedPathDeletes(ctx, tx, &evicted, nowNano, `DELETE FROM generated_path_grants WHERE (session_key, path) IN (
    SELECT session_key, path FROM generated_path_grants WHERE expires_at<=?
    ORDER BY expires_at, session_key, path LIMIT ?
-  ) RETURNING session_key, path`, now.UnixNano(), GeneratedPathGrantPruneBatch)
+  ) RETURNING session_key, path, expires_at`, nowNano, pruneBudget)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -78,20 +89,25 @@ func (s *Store) GrantGeneratedPaths(ctx context.Context, sessionKey string, gran
 	return evicted, nil
 }
 
-func collectGeneratedPathDeletes(ctx context.Context, tx *sql.Tx, keys *[]GeneratedPathKey, query string, args ...any) error {
+func collectGeneratedPathDeletes(ctx context.Context, tx *sql.Tx, keys *[]GeneratedPathKey, nowNano int64, query string, args ...any) (int, error) {
 	rows, err := tx.QueryContext(driverCtx(ctx), query, args...)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer rows.Close()
+	expired := 0
 	for rows.Next() {
 		var key GeneratedPathKey
-		if err := rows.Scan(&key.SessionKey, &key.Path); err != nil {
-			return err
+		var expiresAt int64
+		if err := rows.Scan(&key.SessionKey, &key.Path, &expiresAt); err != nil {
+			return 0, err
 		}
 		*keys = append(*keys, key)
+		if expiresAt <= nowNano {
+			expired++
+		}
 	}
-	return rows.Err()
+	return expired, rows.Err()
 }
 
 // ConsumeGeneratedPath claims the capability atomically before target I/O.

@@ -22,6 +22,14 @@ func generatedPathFixture(t *testing.T) (*Store, *time.Time) {
 	return openTest(t, t.TempDir(), opts), &now
 }
 
+func generatedPathBatch(prefix string, count int) []GeneratedPathGrant {
+	batch := make([]GeneratedPathGrant, 0, count)
+	for i := 0; i < count; i++ {
+		batch = append(batch, generatedPathGrant(fmt.Sprintf("%s/%03d", prefix, i)))
+	}
+	return batch
+}
+
 func generatedPathGrant(path string) GeneratedPathGrant {
 	return GeneratedPathGrant{Path: path, Kind: "report", ID: wsstate.FileID{Index: 1}}
 }
@@ -171,11 +179,7 @@ func TestGeneratedPathTombstonePriorityAndRegrant(t *testing.T) {
 func TestGeneratedPathPruneBoundAndCoveringIndexes(t *testing.T) {
 	s, now := generatedPathFixture(t)
 	for i := 0; i < 3; i++ {
-		var batch []GeneratedPathGrant
-		for j := 0; j < 64; j++ {
-			batch = append(batch, generatedPathGrant(fmt.Sprintf("/%03d", j)))
-		}
-		grantGeneratedPaths(t, s, fmt.Sprint(i), batch...)
+		grantGeneratedPaths(t, s, fmt.Sprint(i), generatedPathBatch("", 64)...)
 	}
 	*now = now.Add(GeneratedPathGrantTTL)
 	keys := grantGeneratedPaths(t, s, "fresh", generatedPathGrant("/fresh"))
@@ -228,6 +232,72 @@ func TestGeneratedPathPruneBoundAndCoveringIndexes(t *testing.T) {
 		}
 	}
 	consumeGeneratedPath(t, s, "fresh", "/fresh", nil)
+}
+
+func TestGeneratedPathSharedExpiryBudgetAcrossCapAndPrune(t *testing.T) {
+	t.Run("combined-all-expired", func(t *testing.T) {
+		s, now := generatedPathFixture(t)
+		for i := 0; i < 3; i++ {
+			grantGeneratedPaths(t, s, fmt.Sprint(i), generatedPathBatch("", 64)...)
+		}
+		*now = now.Add(GeneratedPathGrantTTL)
+		fresh := generatedPathBatch("/fresh", 64)
+		keys := grantGeneratedPaths(t, s, "0", fresh...)
+		if len(keys) != 128 {
+			t.Fatalf("removed %d rows, want 128", len(keys))
+		}
+		seen := make(map[GeneratedPathKey]bool, len(keys))
+		for _, key := range keys {
+			if strings.HasPrefix(key.Path, "/fresh/") || seen[key] {
+				t.Fatalf("unexpected removal key %+v", key)
+			}
+			seen[key] = true
+		}
+		var expiredLeft int
+		if err := s.db.QueryRow("SELECT count(*) FROM generated_path_grants WHERE expires_at<=?", now.UnixNano()).Scan(&expiredLeft); err != nil {
+			t.Fatal(err)
+		}
+		if expiredLeft != 64 {
+			t.Fatalf("expired rows remaining = %d, want 64", expiredLeft)
+		}
+		for _, g := range fresh {
+			consumeGeneratedPath(t, s, "0", g.Path, nil)
+		}
+	})
+
+	t.Run("mixed-live-and-expired-cap-victims", func(t *testing.T) {
+		s, now := generatedPathFixture(t)
+		grantGeneratedPaths(t, s, "0", generatedPathBatch("/exp", 32)...)
+		grantGeneratedPaths(t, s, "1", generatedPathBatch("", 64)...)
+		grantGeneratedPaths(t, s, "2", generatedPathBatch("", 64)...)
+		*now = now.Add(time.Hour)
+		grantGeneratedPaths(t, s, "0", generatedPathBatch("/live", 32)...)
+		*now = now.Add(GeneratedPathGrantTTL - time.Hour)
+		fresh := generatedPathBatch("/fresh", 64)
+		keys := grantGeneratedPaths(t, s, "0", fresh...)
+		// 64 cap victims from session "0" (32 expired + 32 live) + 96 pruned from "1"/"2" = 160 total,
+		// capping total expired removals at 128 and leaving 32 expired rows.
+		if len(keys) != 160 {
+			t.Fatalf("removed %d rows, want 160", len(keys))
+		}
+		seen := make(map[GeneratedPathKey]bool, len(keys))
+		for _, key := range keys {
+			if strings.HasPrefix(key.Path, "/fresh/") || seen[key] {
+				t.Fatalf("unexpected removal key %+v", key)
+			}
+			seen[key] = true
+		}
+		var expiredLeft int
+		if err := s.db.QueryRow("SELECT count(*) FROM generated_path_grants WHERE expires_at<=?", now.UnixNano()).Scan(&expiredLeft); err != nil {
+			t.Fatal(err)
+		}
+		if expiredLeft != 32 {
+			t.Fatalf("expired rows remaining = %d, want 32", expiredLeft)
+		}
+		for _, g := range fresh {
+			consumeGeneratedPath(t, s, "0", g.Path, nil)
+		}
+	})
 }
 
 func TestGeneratedPathFailedTransactionRollsBack(t *testing.T) {
