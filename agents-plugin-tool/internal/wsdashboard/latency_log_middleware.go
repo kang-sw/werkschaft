@@ -74,10 +74,6 @@ func (w *latencyWriter) FlushError() error {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-		return nil
-	}
 	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
@@ -98,7 +94,7 @@ func (w *latencyWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // round trip and two clock reads: no allocation, no ring lock, no session
 // lookup, no file I/O.
 func (d *Daemon) serveTimed(next http.Handler, w http.ResponseWriter, r *http.Request) {
-	if !latencyEligible(r) {
+	if _, canFlush := w.(http.Flusher); !canFlush || !latencyEligible(r) {
 		next.ServeHTTP(w, r)
 		return
 	}
@@ -150,7 +146,13 @@ func latencyEligible(r *http.Request) bool {
 	p := r.URL.Path
 	switch p {
 	case ServerLatencyLogPath, "/events", railEventsRoute, ProxyPath, ProxyHTTPPath,
-		"/holders", SupportRoutePrefix, AgentRoutePrefix:
+		"/holders", SupportRoutePrefix, AgentRoutePrefix,
+		sceneryPacksRoute + "/events",
+		companionStudioRoute + "/events",
+		"/api/ext/chat/events",
+		accountPrefix + "pi/native-login/events",
+		accountPrefix + "pi/login/ws",
+		remoteChatPrefix + "local/ws":
 		return false
 	}
 	if strings.HasPrefix(p, "/holders/") || strings.HasPrefix(p, SupportRoutePrefix+"/") ||

@@ -222,6 +222,13 @@ func (w *latencyReaderFromWriter) ReadFrom(src io.Reader) (int64, error) {
 	return io.Copy(w.ResponseRecorder, src)
 }
 
+type latencyFlushErrorWriter struct {
+	*httptest.ResponseRecorder
+	err error
+}
+
+func (w *latencyFlushErrorWriter) FlushError() error { return w.err }
+
 func TestLatencyWriterPreservesOptionalInterfaces(t *testing.T) {
 	d := &Daemon{}
 	req := httptest.NewRequest(http.MethodGet, "/rail/usage", nil)
@@ -272,6 +279,14 @@ func TestLatencyWriterPreservesOptionalInterfaces(t *testing.T) {
 	if rf.readFrom != 1 || rf.Body.String() != "abc" {
 		t.Fatalf("underlying ReadFrom calls=%d body=%q", rf.readFrom, rf.Body.String())
 	}
+
+	sentinel := errors.New("flush boom")
+	fe := &latencyFlushErrorWriter{ResponseRecorder: httptest.NewRecorder(), err: sentinel}
+	serve(fe, func(w http.ResponseWriter) {
+		if err := http.NewResponseController(w).Flush(); !errors.Is(err, sentinel) {
+			t.Fatalf("controller Flush() err=%v want %v", err, sentinel)
+		}
+	})
 }
 
 // latencyNopWriter is a preallocated ResponseWriter that allocates nothing.
@@ -280,6 +295,52 @@ type latencyNopWriter struct{ h http.Header }
 func (w *latencyNopWriter) Header() http.Header         { return w.h }
 func (w *latencyNopWriter) Write(p []byte) (int, error) { return len(p), nil }
 func (w *latencyNopWriter) WriteHeader(int)             {}
+func (w *latencyNopWriter) Flush()                      {}
+
+type latencyNonFlusherWriter struct{ h http.Header }
+
+func (w *latencyNonFlusherWriter) Header() http.Header         { return w.h }
+func (w *latencyNonFlusherWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (w *latencyNonFlusherWriter) WriteHeader(int)             {}
+
+func TestLatencyNonFlusherWriterNotWrappedAndDaemonCurlFailsFast(t *testing.T) {
+	d := &Daemon{}
+	clock := newLatencyClock(time.Second)
+	d.latencyLog.now = clock.now
+	req := httptest.NewRequest(http.MethodGet, "/api/alerts/history", nil)
+	nonFlusher := &latencyNonFlusherWriter{h: http.Header{}}
+	d.serveTimed(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := w.(http.Flusher); ok {
+			t.Fatalf("non-Flusher writer was wrapped: %T", w)
+		}
+		if w != nonFlusher {
+			t.Fatalf("expected original writer, got %T", w)
+		}
+		w.WriteHeader(http.StatusOK)
+	}), nonFlusher, req)
+	if n := clock.count(); n != 0 {
+		t.Fatalf("non-Flusher writer was timed (clock reads=%d)", n)
+	}
+	if got := d.latencyLog.Snapshot(); len(got) != 0 {
+		t.Fatalf("non-Flusher writer recorded %#v", got)
+	}
+
+	f := startPageFixture(t)
+	f.d.latencyLog.now = newLatencyClock(time.Second).now
+	resp, err := f.d.DaemonCurl(context.Background(), DaemonCurlRequest{
+		Method: http.MethodGet,
+		Path:   sceneryPacksRoute + "/events",
+	})
+	if err != nil {
+		t.Fatalf("DaemonCurl error: %v", err)
+	}
+	if resp.Status != http.StatusInternalServerError {
+		t.Fatalf("DaemonCurl streaming route status=%d body=%q want 500", resp.Status, resp.Body)
+	}
+	if got := f.d.latencyLog.Snapshot(); len(got) != 0 {
+		t.Fatalf("DaemonCurl streaming route recorded %#v", got)
+	}
+}
 
 func TestLatencyFastPathZeroAllocs(t *testing.T) {
 	d := &Daemon{}
@@ -380,6 +441,12 @@ func TestLatencyExclusionsThroughHandler(t *testing.T) {
 		{"index events", http.MethodGet, "/events", true, nil},
 		{"rail events", http.MethodGet, railEventsRoute, true, nil},
 		{"session events", http.MethodGet, "/s/livesession/events", true, nil},
+		{"scenery pack events", http.MethodGet, sceneryPacksRoute + "/events", true, nil},
+		{"companion studio events", http.MethodGet, companionStudioRoute + "/events", true, nil},
+		{"ext chat events", http.MethodGet, "/api/ext/chat/events", true, nil},
+		{"pi native login events", http.MethodGet, accountPrefix + "pi/native-login/events", true, nil},
+		{"pi login ws", http.MethodGet, accountPrefix + "pi/login/ws", true, nil},
+		{"remote local ws", http.MethodGet, remoteChatPrefix + "local/ws", true, nil},
 		{"eventsource accept", http.MethodGet, "/api/alerts/history", true, sse},
 		{"websocket upgrade", http.MethodGet, "/api/alerts/history", true, map[string]string{"Upgrade": "websocket", "Connection": "Upgrade"}},
 		{"terminals", http.MethodGet, "/s/livesession/terminals", true, nil},
