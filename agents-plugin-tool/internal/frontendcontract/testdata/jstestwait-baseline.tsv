@@ -5,48 +5,6 @@ desktop/scripts/runtime-manifest-e2e.cjs	fetchRuntime	child-process-timeout	exec
 desktop/scripts/smoke-electron.cjs	evaluate	set-timeout	setTimeout(timeoutMs)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 desktop/scripts/smoke-electron.cjs	pause	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 desktop/scripts/smoke-update-verify.cjs	runInElectron	child-process-timeout	spawnSync({timeout:60000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-desktop/test/acceptance/window-camera.electron.cjs	(top)	child-process-timeout	spawnSync({timeout:240000})	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-desktop/test/acceptance/window-camera.electron.cjs	runElectron.deadline	set-timeout	setTimeout(budget)	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-desktop/test/acceptance/window-camera.electron.cjs	runElectron.until	set-timeout	setTimeout(20)	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-desktop/test/daemon-publish.test.cjs	(top)	node-test-timeout	test({timeout:15000})	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-desktop/test/runtime-harness.test.cjs	(top)	set-timeout	setTimeout(20)	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-desktop/test/shell-runtime.test.cjs	timers	set-timeout	setTimeout(ms)	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-desktop/test/update-portable.test.cjs	(top)	node-test-timeout	test({timeout:30000})	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-desktop/test/update-portable.test.cjs	(top)	node-test-timeout	test({timeout:30000})	2	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/ext-chat/core.test.ts	(top)	node-test-timeout	test({timeout:5000})	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/lib/companion-state-machine/live-classic-producers.test.ts	(top)	set-timeout	setTimeout(15)	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/lib/companion-state-machine/live-signals.test.ts	(top)	set-timeout	setTimeout(10)	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/lib/companion-state-machine/live-signals.test.ts	(top)	set-timeout	setTimeout(10)	2	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/lib/companion-state-machine/live-signals.test.ts	(top)	set-timeout	setTimeout(10)	3	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/lib/companion-state-machine/live-signals.test.ts	(top)	set-timeout	setTimeout(10)	4	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/lib/window-camera.test.ts	(top)	node-test-timeout	test({timeout:5000})	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/overview-agents.test.ts	(top)	set-timeout	setTimeout(100)	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/overview-agents.test.ts	(top)	set-timeout	setTimeout(20)	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/overview-agents.test.ts	(top)	set-timeout	setTimeout(250)	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/overview-agents.test.ts	createOverviewControllerEnv	set-timeout	setTimeout(10)	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/activity-protocol.test.ts	parseFrame	set-timeout	setTimeout(10)	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapter-commit-reconnect.test.ts	(top)	node-test-timeout	test({timeout:5000})	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	2	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	3	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	4	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	5	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	6	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	7	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	8	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	9	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	10	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	11	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	12	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	13	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	14	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	15	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	16	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	17	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	18	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	19	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/adapters.test.ts	(top)	node-test-timeout	test({timeout:5000})	20	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
-frontend/src/remote-chat/broker-source-race.test.ts	(top)	node-test-timeout	test({timeout:5000})	1	261214-phase1-migration	pre-existing timeout/sleep queued for phase1 migration
 internal/mcp/testdata/history-waterfall.browser.cjs	(top)	playwright-timeout	first.waitFor({timeout:10000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/mcp/testdata/history-waterfall.browser.cjs	(top)	playwright-timeout	input.waitFor({timeout:10000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/mcp/testdata/history-waterfall.browser.cjs	(top)	playwright-timeout	page.waitForFunction({timeout:30000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

@@ -603,20 +603,20 @@ func TestSampleInlineBrowser(t *testing.T) {
 }
 
 func TestJSTestwaitBaselineValidationAndRatchet(t *testing.T) {
-	validRow := "frontend/src/a.test.ts\t(top)\tnode-test-timeout\ttest({timeout:5000})\t1\t261214-phase1-migration\tphase1 burn-down\n"
+	validRow := "frontend/src/a.test.ts\t(top)\tnode-test-timeout\ttest({timeout:5000})\t1\tlegacy-js-playwright-burndown\tphase1 burn-down\n"
 
 	invalidCases := map[string]string{
 		"wrong-column-count": "frontend/src/a.test.ts\t(top)\tnode-test-timeout\ttest({timeout:5000})\t1\n",
-		"leading-slash-path": "/frontend/src/a.test.ts\t(top)\tnode-test-timeout\ttest({timeout:5000})\t1\t261214-phase1-migration\treason\n",
-		"dotdot-path":        "../frontend/src/a.test.ts\t(top)\tnode-test-timeout\ttest({timeout:5000})\t1\t261214-phase1-migration\treason\n",
-		"backslash-path":     "frontend\\src\\a.test.ts\t(top)\tnode-test-timeout\ttest({timeout:5000})\t1\t261214-phase1-migration\treason\n",
-		"wildcard-path":      "frontend/src/*.test.ts\t(top)\tnode-test-timeout\ttest({timeout:5000})\t1\t261214-phase1-migration\treason\n",
+		"leading-slash-path": "/frontend/src/a.test.ts\t(top)\tnode-test-timeout\ttest({timeout:5000})\t1\tlegacy-js-playwright-burndown\treason\n",
+		"dotdot-path":        "../frontend/src/a.test.ts\t(top)\tnode-test-timeout\ttest({timeout:5000})\t1\tlegacy-js-playwright-burndown\treason\n",
+		"backslash-path":     "frontend\\src\\a.test.ts\t(top)\tnode-test-timeout\ttest({timeout:5000})\t1\tlegacy-js-playwright-burndown\treason\n",
+		"wildcard-path":      "frontend/src/*.test.ts\t(top)\tnode-test-timeout\ttest({timeout:5000})\t1\tlegacy-js-playwright-burndown\treason\n",
 		"unknown-rule":       strings.Replace(validRow, "node-test-timeout", "bogus-rule", 1),
 		"empty-symbol":       strings.Replace(validRow, "\t(top)\t", "\t\t", 1),
 		"empty-call":         strings.Replace(validRow, "test({timeout:5000})", "", 1),
 		"zero-index":         strings.Replace(validRow, "\t1\t", "\t0\t", 1),
 		"negative-index":     strings.Replace(validRow, "\t1\t", "\t-2\t", 1),
-		"unknown-owner":      strings.Replace(validRow, "261214-phase1-migration", "someone-else", 1),
+		"unknown-owner":      strings.Replace(validRow, "legacy-js-playwright-burndown", "261214-phase1-migration", 1),
 		"empty-reason":       strings.Replace(validRow, "phase1 burn-down", "   ", 1),
 		"duplicate-key":      validRow + validRow,
 	}

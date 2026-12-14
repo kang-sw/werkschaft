@@ -20,7 +20,6 @@ type JSTestwaitBaselineEntry struct {
 
 // Allowed migration owners for frozen baseline entries.
 var jsTestwaitBaselineOwners = map[string]bool{
-	"261214-phase1-migration":       true,
 	"legacy-js-playwright-burndown": true,
 }
 

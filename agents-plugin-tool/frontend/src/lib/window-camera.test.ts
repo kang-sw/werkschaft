@@ -33,7 +33,7 @@ function pointer(layer: ElementStub, type: string, x: number, y: number): void {
   layer.dispatchEvent(event);
 }
 for (const scenario of ["hit", "partial-hit", "empty", "partial-empty", "missing"] as const) {
-  test("camera Apply stores projection and conservative outcome: " + scenario, { timeout: 5000 }, async () => {
+  test("camera Apply stores projection and conservative outcome: " + scenario, async () => {
     const body = new ElementStub(), elements: ElementStub[] = [];
     const view = Object.assign(new EventTarget(), { innerWidth: 100, innerHeight: 100,
       requestAnimationFrame: () => 1, cancelAnimationFrame() {} });
