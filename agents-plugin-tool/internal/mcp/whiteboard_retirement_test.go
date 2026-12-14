@@ -369,7 +369,11 @@ func TestWhiteboardFullResultUsesConstructionOwnership(t *testing.T) {
 			if resultLine(t, text, "full: ") != want || strings.Count(text, "full: ") != 1 {
 				t.Fatalf("wrong full result: %s", text)
 			}
-			if strings.Contains(text, "start") || strings.Contains(text, "index.html") {
+			servedReplyID := ""
+			if tc.served {
+				servedReplyID = f.replyID()
+			}
+			if hasRetiredWhiteboardHint(text, servedReplyID) {
 				t.Fatal(text)
 			}
 			rec, err := s.sessions.readWhiteboard(f.key)
@@ -380,6 +384,100 @@ func TestWhiteboardFullResultUsesConstructionOwnership(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(f.pageDir(), name)); !os.IsNotExist(err) {
 					t.Fatal("created page output", name)
 				}
+			}
+		})
+	}
+}
+
+// hasRetiredWhiteboardHint reports whether whiteboard.update output carries a
+// retired daemon-start hint or disk-page path, ignoring only the valid served
+// session URL segment (/s/<servedReplyID>) whose random 4-word reply ID can
+// legitimately contain the substring "start" (e.g. "starting", "restart").
+func hasRetiredWhiteboardHint(text, servedReplyID string) bool {
+	if servedReplyID != "" {
+		suffix := "/s/" + servedReplyID
+		lines := strings.Split(text, "\n")
+		for i, line := range lines {
+			for _, scheme := range []string{"full: http://", "full: https://"} {
+				if strings.HasPrefix(line, scheme) && strings.HasSuffix(line, suffix) {
+					host := strings.TrimSuffix(strings.TrimPrefix(line, scheme), suffix)
+					if host != "" && !strings.ContainsAny(host, " \t/") {
+						lines[i] = scheme + host + "/s/<reply-id>"
+						break
+					}
+				}
+			}
+		}
+		text = strings.Join(lines, "\n")
+	}
+	return strings.Contains(text, "start") || strings.Contains(text, "index.html")
+}
+
+func TestWhiteboardRetiredHintCheckAllowsStartInServedReplyID(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		text          string
+		servedReplyID string
+		want          bool
+	}{
+		{
+			name:          "served reply id containing starting",
+			text:          "full: http://127.0.0.1:12345/s/footballstartingderangedstiffness\ntopic added: result (state: discussing, default)\ninfo: applied to the whiteboard; the user sees this content there.\n",
+			servedReplyID: "footballstartingderangedstiffness",
+			want:          false,
+		},
+		{
+			name:          "served reply id containing restart",
+			text:          "full: http://127.0.0.1:12345/s/alpharestartbetagamma\ninfo: applied to the whiteboard.\n",
+			servedReplyID: "alpharestartbetagamma",
+			want:          false,
+		},
+		{
+			name:          "served reply id containing startle",
+			text:          "full: http://127.0.0.1:12345/s/startlefoxquickstone\ninfo: applied to the whiteboard.\n",
+			servedReplyID: "startlefoxquickstone",
+			want:          false,
+		},
+		{
+			name:          "retired daemon-start hint alongside valid served url",
+			text:          "full: http://127.0.0.1:12345/s/footballstartingderangedstiffness\nwarning: run ws-mcp daemon-start\n",
+			servedReplyID: "footballstartingderangedstiffness",
+			want:          true,
+		},
+		{
+			name:          "retired whiteboard.start hint",
+			text:          "full: page not yet served\nhint: call whiteboard.start\n",
+			servedReplyID: "",
+			want:          true,
+		},
+		{
+			name:          "retired start hint when unserved",
+			text:          "full: start the dashboard daemon\n",
+			servedReplyID: "",
+			want:          true,
+		},
+		{
+			name:          "retired index.html path",
+			text:          "full: ai-docs/whiteboards/footballstartingderangedstiffness/index.html\n",
+			servedReplyID: "footballstartingderangedstiffness",
+			want:          true,
+		},
+		{
+			name:          "extra start suffix on full line",
+			text:          "full: http://127.0.0.1:12345/s/footballstartingderangedstiffness; start daemon\n",
+			servedReplyID: "footballstartingderangedstiffness",
+			want:          true,
+		},
+		{
+			name:          "start in prefix path before /s/",
+			text:          "full: http://127.0.0.1:12345/start/s/footballstartingderangedstiffness\n",
+			servedReplyID: "footballstartingderangedstiffness",
+			want:          true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hasRetiredWhiteboardHint(tc.text, tc.servedReplyID); got != tc.want {
+				t.Fatalf("hasRetiredWhiteboardHint(%q, %q) = %v, want %v", tc.text, tc.servedReplyID, got, tc.want)
 			}
 		})
 	}
