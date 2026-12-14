@@ -484,7 +484,17 @@
       }
     },
     "261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp": {
-      "registered_at": "2026-12-14T13:43:47Z"
+      "registered_at": "2026-12-14T13:43:47Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/0.56",
+        "phase": "active",
+        "touched_at": "2026-12-14T14:22:21Z",
+        "impl": {
+          "branch": "impl/track/0.56/grove-afar-swell"
+        }
+      }
     },
     "261214-feat-windows-daemon-startup-splash-and-desktop-progress": {
       "registered_at": "2026-12-14T09:47:52Z",
