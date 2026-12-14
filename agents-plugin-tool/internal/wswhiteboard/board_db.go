@@ -65,38 +65,50 @@ type BoardDB struct {
 	db       *sql.DB
 	opts     BoardDBOptions
 
-	mu                 sync.Mutex
-	state              *State
-	full               bool
-	display            *boardDisplayCache
-	displayRead        atomic.Pointer[boardDisplayRead]
-	displayProjection  *BoardDisplayProjection
-	displayHeld        []int
-	entryLookup        *boardEntryLookup
-	inputTopics        map[string]map[int][]inputHeader
-	generation         int
-	importedGeneration int
-	revisionSlot       int
-	nextTopic          int
-	topicDirs          map[string]string
-	topicDirsRev       uint64
-	agentIndex         *agentRelationIndex
-	agentIndexRevision int
-	holds              map[int]boardItemHold
-	mockups            map[string]string
-	mockupRoots        map[string]string
-	mockupSizes        map[string]int64
-	checkpointTimer    *time.Timer
-	checkpointDue      time.Time
-	closed             bool
+	mu                    sync.Mutex
+	state                 *State
+	full                  bool
+	display               *boardDisplayCache
+	displayRead           atomic.Pointer[boardDisplayRead]
+	displayProjection     *BoardDisplayProjection
+	prevDisplayProjection *BoardDisplayProjection
+	dirtyDisplayTopics    map[string]bool
+	dirtyDisplayFull      bool
+	displayHeld           []int
+	entryLookup           *boardEntryLookup
+	inputTopics           map[string]map[int][]inputHeader
+	mergedInputs          map[int][]inputHeader
+	batchSeqTopics        map[int]map[string]bool
+	topicBatchSeqs        map[string]map[int]bool
+	generation            int
+	importedGeneration    int
+	revisionSlot          int
+	nextTopic             int
+	topicDirs             map[string]string
+	topicDirsRev          uint64
+	agentIndex            *agentRelationIndex
+	agentIndexRevision    int
+	holds                 map[int]boardItemHold
+	holdRev               uint64
+	topicRevSeq           uint64
+	topicEntryRev         map[string]uint64
+	topicItemsRev         map[string]uint64
+	mockups               map[string]string
+	mockupRoots           map[string]string
+	mockupSizes           map[string]int64
+	checkpointTimer       *time.Timer
+	checkpointDue         time.Time
+	closed                bool
 
-	noticeRevisionState *State
-	noticeRevision      string
-	stateEventsCache    *boardStateEventsCache
-	noticePlanHeader    noticePlanCacheHeader
-	noticePlans         map[string]cachedNoticePlan
-	stateEventsComputes uint64
-	planNoticeComputes  uint64
+	noticeRevisionState  *State
+	noticeRevision       string
+	stateEventsCache     *boardStateEventsCache
+	noticePlanHeader     noticePlanCacheHeader
+	noticePlans          map[string]cachedNoticePlan
+	stateEventsComputes  uint64
+	planNoticeComputes   uint64
+	displayTopicRebuilds uint64
+	timelineViewComputes atomic.Uint64
 }
 
 type boardDBTopic struct {
@@ -452,6 +464,7 @@ func CreateBoardDBWithBundles(dir string, initial *State, bundles []MockupBundle
 		b.state, b.generation, b.nextTopic, b.topicDirs = initial, 1, rows.NextTopic, rows.Dirs
 		b.topicDirsRev++
 		b.full = true
+		b.resetDisplayCachesLocked()
 		b.setMockupIndexLocked(rows, bundleMap)
 		if err := b.writeSentinel(f); err != nil {
 			b.logf("whiteboard board DB %s: write migration sentinel: %v", dir, err)

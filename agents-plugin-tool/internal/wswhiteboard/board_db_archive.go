@@ -159,10 +159,11 @@ func (b *BoardDB) LoadArchive(zipPath string, now time.Time) (backup string, top
 	b.full = true
 	b.stateEventsCache = nil
 	b.noticePlans = nil
-	b.display, b.displayProjection = display, nil
-	b.displayRead.Store(nil)
-	b.entryLookup, b.inputTopics = nil, nil
+	b.display = display
+	b.entryLookup = nil
 	b.holds = map[int]boardItemHold{}
+	b.holdRev++
+	b.resetDisplayCachesLocked()
 	b.setMockupIndexLocked(rows, bundles)
 	b.armCheckpointLocked()
 	return backup, len(next.Topics), nil

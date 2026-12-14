@@ -35,10 +35,23 @@ type topicDisplaySummary struct {
 	References ReferenceLookup
 }
 type boardDisplayCache struct {
-	Topics      map[string]*topicDisplaySummary `json:"-"`
-	inputTopics map[string]map[int][]inputHeader
-	References  ReferenceLookup
-	ImagePaths  []string
+	Topics     map[string]*topicDisplaySummary `json:"-"`
+	References ReferenceLookup
+	ImagePaths []string
+}
+
+type seqInputOverride struct {
+	headers []inputHeader
+	present bool
+}
+
+type preparedDisplay struct {
+	display          *boardDisplayCache
+	crossDirty       map[string]bool
+	resetIndexes     bool
+	updatedInputs    map[string]map[int][]inputHeader
+	updatedTopicSeqs map[string]map[int]bool
+	seqOverrides     map[int]seqInputOverride
 }
 
 func (b *BoardDB) observe(stage string) {
@@ -85,6 +98,10 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 	for _, path := range FileImagePaths(&meta) {
 		paths[path] = true
 	}
+	docsByName := make(map[string]*TopicDoc, len(state.Topics))
+	for i := range state.Topics {
+		docsByName[state.Topics[i].Name] = &state.Topics[i]
+	}
 	for _, name := range folderKeys(state) {
 		var summary *topicDisplaySummary
 		if prior != nil && !changed[name] && prior.Topics[name] != nil && prior.Topics[name].Range != nil {
@@ -106,7 +123,8 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 				full.Inputs = inputs[0]
 			}
 			var entries []Entry
-			if doc := folderDoc(state, name); doc != nil {
+			doc := docsByName[name]
+			if doc != nil {
 				entries = doc.Entries
 			}
 			summary = &topicDisplaySummary{Entries: topic.Entries, Facts: f, Range: buildRangeFacts(full, entries), References: ReferenceLookup{}, TailRows: timelineShells(entries)}
@@ -118,7 +136,7 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 			refState := meta
 			refState.Items = nil
 			refState.Topics = nil
-			if doc := folderDoc(state, name); doc != nil {
+			if doc != nil {
 				refState.Topics = []TopicDoc{*doc}
 			}
 			for key, ref := range NewReferenceLookup(&refState) {
@@ -317,49 +335,292 @@ func (b *BoardDB) ensureFullLocked() error {
 	return nil
 }
 
-func (b *BoardDB) prepareDisplayLocked(work *State, changed map[string]bool) *boardDisplayCache {
-	if b.display == nil {
-		return buildBoardDisplay(work, nil, nil)
+func (b *BoardDB) resetDisplayCachesLocked() {
+	b.displayProjection = nil
+	b.prevDisplayProjection = nil
+	b.dirtyDisplayTopics = nil
+	b.dirtyDisplayFull = true
+	b.displayHeld = nil
+	b.displayRead.Store(nil)
+	b.inputTopics = nil
+	b.mergedInputs = nil
+	b.batchSeqTopics = nil
+	b.topicBatchSeqs = nil
+	b.resetTopicRevsLocked()
+}
+
+func (b *BoardDB) resetTopicRevsLocked() {
+	b.topicEntryRev = nil
+	b.topicItemsRev = nil
+	b.ensureTopicRevsLocked()
+}
+
+func (b *BoardDB) ensureTopicRevsLocked() {
+	if b.state == nil {
+		return
 	}
-	if b.inputTopics == nil {
-		b.inputTopics = map[string]map[int][]inputHeader{}
-		for _, doc := range b.state.Topics {
-			b.inputTopics[doc.Name] = boardInputs(&State{Topics: []TopicDoc{doc}})
+	if b.topicEntryRev == nil {
+		b.topicEntryRev = map[string]uint64{}
+	}
+	if b.topicItemsRev == nil {
+		b.topicItemsRev = map[string]uint64{}
+	}
+	for _, name := range folderKeys(b.state) {
+		if b.topicEntryRev[name] == 0 {
+			b.topicRevSeq++
+			b.topicEntryRev[name] = b.topicRevSeq
+		}
+		if b.topicItemsRev[name] == 0 {
+			b.topicRevSeq++
+			b.topicItemsRev[name] = b.topicRevSeq
 		}
 	}
-	// Build a new index so a failed transaction cannot poison later writes.
-	inputTopics := map[string]map[int][]inputHeader{}
-	inputs := map[int][]inputHeader{}
-	for _, doc := range work.Topics {
-		bySeq := b.inputTopics[doc.Name]
-		if changed[doc.Name] || bySeq == nil {
-			bySeq = boardInputs(&State{Topics: []TopicDoc{doc}})
-		}
-		inputTopics[doc.Name] = bySeq
+}
+
+func (b *BoardDB) initInputIndexesLocked() {
+	b.inputTopics = make(map[string]map[int][]inputHeader, len(b.state.Topics))
+	b.mergedInputs = map[int][]inputHeader{}
+	b.batchSeqTopics = map[int]map[string]bool{}
+	b.topicBatchSeqs = make(map[string]map[int]bool, len(b.state.Topics))
+	for _, doc := range b.state.Topics {
+		bySeq := boardInputs(&State{Topics: []TopicDoc{doc}})
+		b.inputTopics[doc.Name] = bySeq
 		for seq, headers := range bySeq {
-			inputs[seq] = headers
+			b.mergedInputs[seq] = headers
+		}
+		var seqs map[int]bool
+		for _, e := range doc.Entries {
+			if e.Seq > 0 {
+				if seqs == nil {
+					seqs = map[int]bool{}
+				}
+				seqs[e.Seq] = true
+				topics := b.batchSeqTopics[e.Seq]
+				if topics == nil {
+					topics = map[string]bool{}
+					b.batchSeqTopics[e.Seq] = topics
+				}
+				topics[doc.Name] = true
+			}
+		}
+		b.topicBatchSeqs[doc.Name] = seqs
+	}
+}
+
+func (b *BoardDB) applyPreparedInputIndexesLocked(prepared preparedDisplay) {
+	for name, bySeq := range prepared.updatedInputs {
+		b.inputTopics[name] = bySeq
+	}
+	for seq, ov := range prepared.seqOverrides {
+		if ov.present {
+			b.mergedInputs[seq] = ov.headers
+		} else {
+			delete(b.mergedInputs, seq)
 		}
 	}
-	next := buildBoardDisplay(work, b.display, changed, inputs)
-	next.inputTopics = inputTopics
-	// A new batch can first carry input evidence in another topic. Propagate
-	// those selected headers without folding any untouched topic's history.
-	for name, summary := range next.Topics {
+	for name, newSeqs := range prepared.updatedTopicSeqs {
+		oldSeqs := b.topicBatchSeqs[name]
+		for seq := range oldSeqs {
+			if !newSeqs[seq] {
+				if topics := b.batchSeqTopics[seq]; topics != nil {
+					delete(topics, name)
+					if len(topics) == 0 {
+						delete(b.batchSeqTopics, seq)
+					}
+				}
+			}
+		}
+		for seq := range newSeqs {
+			if !oldSeqs[seq] {
+				topics := b.batchSeqTopics[seq]
+				if topics == nil {
+					topics = map[string]bool{}
+					b.batchSeqTopics[seq] = topics
+				}
+				topics[name] = true
+			}
+		}
+		b.topicBatchSeqs[name] = newSeqs
+	}
+}
+
+func inputHeaderMapsEqual(a, b map[int][]inputHeader) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+func (b *BoardDB) prepareDisplayLocked(work *State, changed map[string]bool, structural bool) preparedDisplay {
+	if b.display == nil || structural {
+		return preparedDisplay{
+			display:      buildBoardDisplay(work, nil, nil),
+			resetIndexes: true,
+		}
+	}
+	// Seed committed-state indexes once from already-committed b.state; safe
+	// even if this transaction later rolls back. Never mutate committed entries
+	// in place before tx.Commit().
+	if b.inputTopics == nil || b.mergedInputs == nil || b.batchSeqTopics == nil || b.topicBatchSeqs == nil {
+		b.initInputIndexesLocked()
+	}
+	updatedInputs := map[string]map[int][]inputHeader{}
+	updatedTopicSeqs := map[string]map[int]bool{}
+	affectedSeqs := map[int]bool{}
+	rebuiltTopics := map[string]bool{}
+
+	for _, doc := range work.Topics {
+		name := doc.Name
+		if changed[name] || b.display.Topics[name] == nil || b.display.Topics[name].Range == nil {
+			rebuiltTopics[name] = true
+		}
+		if !changed[name] && b.inputTopics[name] != nil {
+			continue
+		}
+		newBySeq := boardInputs(&State{Topics: []TopicDoc{doc}})
+		updatedInputs[name] = newBySeq
+
+		var newSeqs map[int]bool
+		for _, e := range doc.Entries {
+			if e.Seq > 0 {
+				if newSeqs == nil {
+					newSeqs = map[int]bool{}
+				}
+				newSeqs[e.Seq] = true
+			}
+		}
+		updatedTopicSeqs[name] = newSeqs
+
+		oldBySeq := b.inputTopics[name]
+		for seq, oldH := range oldBySeq {
+			if newH, ok := newBySeq[seq]; !ok || !reflect.DeepEqual(oldH, newH) {
+				affectedSeqs[seq] = true
+			}
+		}
+		for seq, newH := range newBySeq {
+			if oldH, ok := oldBySeq[seq]; !ok || !reflect.DeepEqual(oldH, newH) {
+				affectedSeqs[seq] = true
+			}
+		}
+	}
+
+	var seqOverrides map[int]seqInputOverride
+	var candidateCrossDirty map[string]bool
+	if len(affectedSeqs) > 0 {
+		topicIndex := make(map[string]int, len(work.Topics))
+		for i, doc := range work.Topics {
+			topicIndex[doc.Name] = i
+		}
+		seqOverrides = make(map[int]seqInputOverride, len(affectedSeqs))
+		for seq := range affectedSeqs {
+			var winner []inputHeader
+			bestIdx := -1
+			consider := func(t string) {
+				idx, ok := topicIndex[t]
+				if !ok || idx <= bestIdx {
+					return
+				}
+				var bySeq map[int][]inputHeader
+				if u, isUpdated := updatedInputs[t]; isUpdated {
+					bySeq = u
+				} else {
+					bySeq = b.inputTopics[t]
+				}
+				if h, ok := bySeq[seq]; ok {
+					bestIdx = idx
+					winner = h
+				}
+			}
+			for t := range b.batchSeqTopics[seq] {
+				consider(t)
+			}
+			for t := range updatedInputs {
+				consider(t)
+			}
+			ov := seqInputOverride{headers: winner, present: bestIdx >= 0}
+			seqOverrides[seq] = ov
+
+			prevH, prevPresent := b.mergedInputs[seq]
+			if ov.present != prevPresent || !reflect.DeepEqual(ov.headers, prevH) {
+				for topic := range b.batchSeqTopics[seq] {
+					if !changed[topic] {
+						if candidateCrossDirty == nil {
+							candidateCrossDirty = map[string]bool{}
+						}
+						candidateCrossDirty[topic] = true
+					}
+				}
+			}
+		}
+	}
+
+	lookupInput := func(seq int) ([]inputHeader, bool) {
+		if seqOverrides != nil {
+			if ov, ok := seqOverrides[seq]; ok {
+				return ov.headers, ov.present
+			}
+		}
+		v, ok := b.mergedInputs[seq]
+		return v, ok
+	}
+
+	var inputsForChanged map[int][]inputHeader
+	if len(affectedSeqs) == 0 {
+		// Read-only reuse of committed merged inputs avoids copying across all topics.
+		inputsForChanged = b.mergedInputs
+	} else {
+		inputsForChanged = map[int][]inputHeader{}
+		for name := range rebuiltTopics {
+			seqs, isUpdated := updatedTopicSeqs[name]
+			if !isUpdated {
+				seqs = b.topicBatchSeqs[name]
+			}
+			for seq := range seqs {
+				if h, ok := lookupInput(seq); ok {
+					inputsForChanged[seq] = h
+				}
+			}
+		}
+	}
+
+	next := buildBoardDisplay(work, b.display, changed, inputsForChanged)
+
+	// A batch can first carry input evidence in another topic. Propagate those
+	// selected headers ONLY to untouched topics sharing an affected batch Seq.
+	var actualCrossDirty map[string]bool
+	for name := range candidateCrossDirty {
+		summary := next.Topics[name]
+		if summary == nil {
+			continue
+		}
 		h := map[int][]inputHeader{}
 		for seq := range summary.Facts.Timeline.FirstBatch {
-			if v, ok := inputs[seq]; ok {
+			if v, ok := lookupInput(seq); ok {
 				h[seq] = v
 			}
 		}
-		rangeFacts := refreshRangeInputs(summary.Range, inputs)
-		if !reflect.DeepEqual(h, summary.Facts.Inputs) || !reflect.DeepEqual(rangeFacts, summary.Range) {
-			copy := *summary
-			copy.Facts.Inputs = h
-			copy.Range = rangeFacts
-			next.Topics[name] = &copy
+		rangeFacts := refreshRangeInputsLookup(summary.Range, lookupInput)
+		if !inputHeaderMapsEqual(h, summary.Facts.Inputs) || !reflect.DeepEqual(rangeFacts, summary.Range) {
+			cp := *summary
+			cp.Facts.Inputs = h
+			cp.Range = rangeFacts
+			next.Topics[name] = &cp
+			if actualCrossDirty == nil {
+				actualCrossDirty = map[string]bool{}
+			}
+			actualCrossDirty[name] = true
 		}
 	}
-	return next
+	return preparedDisplay{
+		display:          next,
+		crossDirty:       actualCrossDirty,
+		updatedInputs:    updatedInputs,
+		updatedTopicSeqs: updatedTopicSeqs,
+		seqOverrides:     seqOverrides,
+	}
 }
 
 // DisplayProjection returns an immutable default-tail projection, its board
@@ -388,6 +649,52 @@ func (b *BoardDB) DisplayTopics(names []string) (*BoardDisplayProjection, uint64
 	return b.displayProjectionLocked(names)
 }
 
+func (b *BoardDB) displayTopicsColdLocked(names []string, gen uint64, held []int) (*BoardDisplayProjection, uint64, []int, error) {
+	if b.display == nil {
+		b.display = buildBoardDisplay(b.state, nil, nil)
+	}
+	meta := boardMetadata(b.state)
+	metaByName := make(map[string]TopicDoc, len(meta.Topics))
+	for _, doc := range meta.Topics {
+		metaByName[doc.Name] = doc
+	}
+	wanted := make(map[string]bool, len(names))
+	for _, name := range names {
+		wanted[name] = true
+	}
+	keys := folderKeys(&meta)
+	lookup := b.generationLookupLocked()
+	b.ensureTopicRevsLocked()
+	var topics []displayTopic
+	topicRevs := make(map[string]topicRevision, len(names))
+	for _, name := range keys {
+		if !wanted[name] {
+			continue
+		}
+		summary := b.display.Topics[name]
+		entries, err := b.displayEntriesLocked(name, summary)
+		if err != nil {
+			return nil, gen, held, err
+		}
+		doc, ok := metaByName[name]
+		if !ok {
+			doc = TopicDoc{Name: name}
+		}
+		topics = append(topics, displayTopic{Metadata: doc, Entries: entries, Facts: summary.Facts})
+		topicRevs[name] = topicRevision{
+			entryRev: b.topicEntryRev[name],
+			itemsRev: b.topicItemsRev[name],
+		}
+		b.displayTopicRebuilds++
+	}
+	p := newDisplayProjection(meta, topics, b.display.References, lookup, slices.Clone(held), DisplayTail, b.display.ImagePaths)
+	p.topicRevs = topicRevs
+	p.holdRev = b.holdRev
+	p.warm = &timelineWarmCache{}
+	p.onTimelineCompute = func() { b.timelineViewComputes.Add(1) }
+	return p, gen, held, nil
+}
+
 func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjection, uint64, []int, error) {
 	gen, held := uint64(b.generation), b.heldIDsLocked()
 	if b.closed {
@@ -396,15 +703,50 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 	if names == nil && b.displayProjection != nil && slices.Equal(held, b.displayHeld) {
 		return b.displayProjection, gen, held, nil
 	}
+	if names != nil {
+		if b.displayProjection != nil && slices.Equal(held, b.displayHeld) {
+			return b.displayProjection.filterTopics(names), gen, held, nil
+		}
+		if b.prevDisplayProjection != nil && !b.dirtyDisplayFull {
+			full, gen, held, err := b.displayProjectionLocked(nil)
+			if err != nil {
+				return nil, gen, held, err
+			}
+			return full.filterTopics(names), gen, held, nil
+		}
+		return b.displayTopicsColdLocked(names, gen, held)
+	}
 	if b.display == nil {
 		b.display = buildBoardDisplay(b.state, nil, nil)
+		b.dirtyDisplayFull = true
+		b.prevDisplayProjection = nil
+		b.dirtyDisplayTopics = nil
+		b.resetTopicRevsLocked()
 	}
 	meta := boardMetadata(b.state)
+	metaByName := make(map[string]TopicDoc, len(meta.Topics))
+	for _, doc := range meta.Topics {
+		metaByName[doc.Name] = doc
+	}
 	keys := folderKeys(&meta)
 	lookup := b.generationLookupLocked()
-	var topics []displayTopic
-	for _, name := range keys {
-		if names != nil && !slices.Contains(names, name) {
+	b.ensureTopicRevsLocked()
+
+	prev := b.prevDisplayProjection
+	incremental := prev != nil && !b.dirtyDisplayFull && len(prev.topics) == len(keys)
+	if incremental {
+		for i, name := range keys {
+			if prev.topics[i].Metadata.Name != name {
+				incremental = false
+				break
+			}
+		}
+	}
+
+	topics := make([]displayTopic, len(keys))
+	for i, name := range keys {
+		if incremental && !b.dirtyDisplayTopics[name] {
+			topics[i] = prev.topics[i]
 			continue
 		}
 		summary := b.display.Topics[name]
@@ -412,17 +754,37 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 		if err != nil {
 			return nil, gen, held, err
 		}
-		doc := TopicDoc{Name: name}
-		if d := folderDoc(&meta, name); d != nil {
-			doc = *d
+		doc, ok := metaByName[name]
+		if !ok {
+			doc = TopicDoc{Name: name}
 		}
-		topics = append(topics, displayTopic{doc, entries, summary.Facts})
+		topics[i] = displayTopic{Metadata: doc, Entries: entries, Facts: summary.Facts}
+		b.displayTopicRebuilds++
 	}
+
+	topicRevs := make(map[string]topicRevision, len(keys))
+	for _, name := range keys {
+		topicRevs[name] = topicRevision{
+			entryRev: b.topicEntryRev[name],
+			itemsRev: b.topicItemsRev[name],
+		}
+	}
+	nextTimelineCache, nextTimelineLocs := harvestTimelineCache(prev, topicRevs, b.holdRev)
+
 	p := newDisplayProjection(meta, topics, b.display.References, lookup, slices.Clone(held), DisplayTail, b.display.ImagePaths)
-	if names == nil {
-		b.displayProjection, b.displayHeld = p, slices.Clone(held)
-		b.displayRead.Store(&boardDisplayRead{p, gen, slices.Clone(held)})
-	}
+	p.topicRevs = topicRevs
+	p.holdRev = b.holdRev
+	p.timelineCache = nextTimelineCache
+	p.timelineLocs = nextTimelineLocs
+	p.warm = &timelineWarmCache{}
+	p.onTimelineCompute = func() { b.timelineViewComputes.Add(1) }
+
+	b.displayProjection = p
+	b.prevDisplayProjection = p
+	b.dirtyDisplayTopics = nil
+	b.dirtyDisplayFull = false
+	b.displayHeld = slices.Clone(held)
+	b.displayRead.Store(&boardDisplayRead{p, gen, slices.Clone(held)})
 	return p, gen, held, nil
 }
 

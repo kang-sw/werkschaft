@@ -89,11 +89,11 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	// retains record.Whiteboard past fn) before sharing selected payloads with
 	// the immutable projection and generation lookup.
 	work = work.clone()
-	beforeRows, afterRows, changedTopics, err := boardRowsDelta(b.state, work, b.topicDirs, b.nextTopic)
+	beforeRows, afterRows, delta, err := boardRowsDelta(b.state, work, b.topicDirs, b.nextTopic)
 	if err != nil {
 		return err
 	}
-	display := b.prepareDisplayLocked(work, changedTopics)
+	prepared := b.prepareDisplayLocked(work, delta.changedTopics, delta.structural)
 	bundleMap := mockupBundleMap(bundles)
 	if err := b.hit("transaction-begin"); err != nil {
 		return err
@@ -115,7 +115,7 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	if err := boardApplyHoldClears(tx, clearAllHolds, clearHoldIDs); err != nil {
 		return err
 	}
-	if err := writeBoardDisplay(tx, display, b.display, afterRows.Dirs, b.generation+1); err != nil {
+	if err := writeBoardDisplay(tx, prepared.display, b.display, afterRows.Dirs, b.generation+1); err != nil {
 		return err
 	}
 	if err := b.hit("transaction-before-commit"); err != nil {
@@ -134,6 +134,9 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 			delete(b.holds, id)
 		}
 	}
+	if clearAllHolds || len(clearHoldIDs) > 0 {
+		b.holdRev++
+	}
 	b.generation++
 	b.nextTopic = afterRows.NextTopic
 	b.topicDirs = afterRows.Dirs
@@ -144,9 +147,44 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 		b.entryLookup.state = b.state
 	}
 	b.state = work
-	b.display, b.displayProjection = display, nil
+	if delta.structural || prepared.resetIndexes {
+		b.inputTopics = nil
+		b.mergedInputs = nil
+		b.batchSeqTopics = nil
+		b.topicBatchSeqs = nil
+		b.dirtyDisplayFull = true
+		b.prevDisplayProjection = nil
+		b.dirtyDisplayTopics = nil
+		b.resetTopicRevsLocked()
+	} else {
+		b.applyPreparedInputIndexesLocked(prepared)
+		b.ensureTopicRevsLocked()
+		if b.dirtyDisplayTopics == nil {
+			b.dirtyDisplayTopics = map[string]bool{}
+		}
+		for name := range delta.changedTopics {
+			b.dirtyDisplayTopics[name] = true
+		}
+		for name := range prepared.crossDirty {
+			b.dirtyDisplayTopics[name] = true
+		}
+		for name := range delta.changedEntryOrMetaTopics {
+			b.topicRevSeq++
+			b.topicEntryRev[name] = b.topicRevSeq
+		}
+		for name := range prepared.crossDirty {
+			if !delta.changedEntryOrMetaTopics[name] {
+				b.topicRevSeq++
+				b.topicEntryRev[name] = b.topicRevSeq
+			}
+		}
+		for name := range delta.changedItemTopics {
+			b.topicRevSeq++
+			b.topicItemsRev[name] = b.topicRevSeq
+		}
+	}
+	b.display, b.displayProjection = prepared.display, nil
 	b.displayRead.Store(nil)
-	b.inputTopics = display.inputTopics
 	for _, bundle := range insertedBundles {
 		b.mockups[bundle.EntryID] = bundle.SHA256
 		b.mockupRoots[bundle.EntryID] = bundle.RootFile
@@ -252,9 +290,23 @@ func entriesEqual(a, b Entry) bool {
 	return true
 }
 
-func buildTopicMeta(state *State, key string, itemsByTopic map[string][]Item) (boardDBTopic, []Entry) {
+type boardDeltaChanges struct {
+	changedTopics            map[string]bool
+	changedItemTopics        map[string]bool
+	changedEntryOrMetaTopics map[string]bool
+	structural               bool
+}
+
+func stringPtrEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func buildTopicMetaIndexed(state *State, key string, itemsByTopic map[string][]Item, docsByName map[string]*TopicDoc, closedSet map[string]bool) (boardDBTopic, []Entry) {
 	topic := boardDBTopic{
-		Closed: slices.Contains(state.ClosedTopics, key),
+		Closed: closedSet[key],
 		Items:  itemsByTopic[key],
 	}
 	if label, ok := state.Labels[key]; ok {
@@ -264,7 +316,7 @@ func buildTopicMeta(state *State, key string, itemsByTopic map[string][]Item) (b
 		topic.CloseResult = &result
 	}
 	var entries []Entry
-	if doc := folderDoc(state, key); doc != nil {
+	if doc := docsByName[key]; doc != nil {
 		cp := *doc
 		entries = cp.Entries
 		cp.Entries = nil
@@ -276,8 +328,9 @@ func buildTopicMeta(state *State, key string, itemsByTopic map[string][]Item) (b
 // boardRowsDelta computes only the changed topics and newly appended entries
 // between committed state before and candidate state after, avoiding O(N)
 // JSON marshaling of unchanged historical entries and topics on every write.
-func boardRowsDelta(before, after *State, known map[string]string, nextTopic int) (boardDBRows, boardDBRows, map[string]bool, error) {
+func boardRowsDelta(before, after *State, known map[string]string, nextTopic int) (boardDBRows, boardDBRows, boardDeltaChanges, error) {
 	beforeRows := boardDBRows{Topics: map[string]boardDBTopicRow{}, Dirs: map[string]string{}, NextTopic: nextTopic}
+	var emptyDelta boardDeltaChanges
 	type oldTopicMeta struct {
 		key      string
 		position int
@@ -291,6 +344,14 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 	for _, item := range before.Items {
 		oldItems[item.Topic] = append(oldItems[item.Topic], item)
 	}
+	beforeDocs := make(map[string]*TopicDoc, len(before.Topics))
+	for i := range before.Topics {
+		beforeDocs[before.Topics[i].Name] = &before.Topics[i]
+	}
+	beforeClosed := make(map[string]bool, len(before.ClosedTopics))
+	for _, name := range before.ClosedTopics {
+		beforeClosed[name] = true
+	}
 	oldTopics := make(map[string]oldTopicMeta, len(known))
 	oldEntries := map[string]oldEntryRef{}
 	beforeKeys := folderKeys(before)
@@ -302,11 +363,11 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 			dir = fmt.Sprintf("t%d", beforeRows.NextTopic)
 		}
 		if !folderDirID(dir) || beforeUsed[dir] {
-			return beforeRows, boardDBRows{}, nil, fmt.Errorf("whiteboard: invalid or duplicate topic mapping")
+			return beforeRows, boardDBRows{}, emptyDelta, fmt.Errorf("whiteboard: invalid or duplicate topic mapping")
 		}
 		beforeUsed[dir] = true
 		beforeRows.Dirs[key] = dir
-		meta, entries := buildTopicMeta(before, key, oldItems)
+		meta, entries := buildTopicMetaIndexed(before, key, oldItems, beforeDocs, beforeClosed)
 		oldTopics[dir] = oldTopicMeta{key: key, position: pos, meta: meta}
 		beforeRows.Topics[dir] = boardDBTopicRow{Dir: dir, Key: key, Position: pos, EntryCount: len(entries)}
 		for _, e := range entries {
@@ -325,18 +386,51 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 		newItems[item.Topic] = append(newItems[item.Topic], item)
 	}
 	afterRows.ItemOrder = folderJSON(order)
+	afterDocs := make(map[string]*TopicDoc, len(after.Topics))
+	for i := range after.Topics {
+		afterDocs[after.Topics[i].Name] = &after.Topics[i]
+	}
+	afterClosed := make(map[string]bool, len(after.ClosedTopics))
+	for _, name := range after.ClosedTopics {
+		afterClosed[name] = true
+	}
 
 	keys := folderKeys(after)
+	keySet := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		keySet[k] = true
+	}
+	type knownTopic struct{ key, dir string }
+	var goneKnown []knownTopic
+	for oldKey, oldDir := range known {
+		if !keySet[oldKey] && before.topicKnown(oldKey) {
+			goneKnown = append(goneKnown, knownTopic{oldKey, oldDir})
+		}
+	}
+
 	used := make(map[string]bool, len(keys))
 	entryIDs := make(map[string]bool, len(oldEntries)+4)
 	seenOld := 0
 	panelOwners := map[string]string{}
-	changedTopics := map[string]bool{}
+	delta := boardDeltaChanges{
+		changedTopics:            map[string]bool{},
+		changedItemTopics:        map[string]bool{},
+		changedEntryOrMetaTopics: map[string]bool{},
+		structural:               after.LoadedAt != before.LoadedAt || !slices.Equal(beforeKeys, keys) || len(before.Topics) != len(after.Topics),
+	}
+	if !delta.structural {
+		for i := range before.Topics {
+			if before.Topics[i].Name != after.Topics[i].Name {
+				delta.structural = true
+				break
+			}
+		}
+	}
 	for pos, key := range keys {
 		dir := ""
-		for oldKey, oldDir := range known {
-			if !used[oldDir] && !slices.Contains(keys, oldKey) && before.topicKnown(oldKey) && folderSameTopic(before, after, oldKey, key) {
-				dir = oldDir
+		for _, old := range goneKnown {
+			if !used[old.dir] && folderSameTopic(before, after, old.key, key) {
+				dir = old.dir
 				break
 			}
 		}
@@ -348,46 +442,61 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 			dir = fmt.Sprintf("t%d", afterRows.NextTopic)
 		}
 		if !folderDirID(dir) || used[dir] {
-			return beforeRows, afterRows, nil, fmt.Errorf("whiteboard: invalid or duplicate topic mapping")
+			return beforeRows, afterRows, emptyDelta, fmt.Errorf("whiteboard: invalid or duplicate topic mapping")
 		}
 		used[dir] = true
 		afterRows.Dirs[key] = dir
 
-		meta, entries := buildTopicMeta(after, key, newItems)
+		meta, entries := buildTopicMetaIndexed(after, key, newItems, afterDocs, afterClosed)
 		oldT, existedTopic := oldTopics[dir]
-		metaChanged := !existedTopic || oldT.key != key || oldT.position != pos || !reflect.DeepEqual(oldT.meta, meta)
+		if !existedTopic || oldT.key != key || oldT.position != pos || (oldT.meta.Doc == nil) != (meta.Doc == nil) {
+			delta.structural = true
+		}
+		itemsChanged := !existedTopic || !reflect.DeepEqual(oldT.meta.Items, meta.Items)
+		nonItemMetaChanged := !existedTopic || oldT.key != key || oldT.position != pos ||
+			oldT.meta.Closed != meta.Closed ||
+			!stringPtrEqual(oldT.meta.Label, meta.Label) ||
+			!stringPtrEqual(oldT.meta.CloseResult, meta.CloseResult) ||
+			!reflect.DeepEqual(oldT.meta.Doc, meta.Doc)
+		metaChanged := itemsChanged || nonItemMetaChanged
 		row := boardDBTopicRow{Dir: dir, Key: key, Position: pos, MetaChanged: metaChanged, EntryCount: len(entries)}
 		if metaChanged {
 			row.Data = folderJSON(meta)
-			changedTopics[key] = true
+			delta.changedTopics[key] = true
+		}
+		if itemsChanged {
+			delta.changedItemTopics[key] = true
+		}
+		if nonItemMetaChanged {
+			delta.changedEntryOrMetaTopics[key] = true
 		}
 
 		last := 0
 		for _, entry := range entries {
 			seq := folderNumber(entry.ID, "e")
 			if seq <= last || seq > after.EntrySeq || entryIDs[entry.ID] {
-				return beforeRows, afterRows, nil, fmt.Errorf("whiteboard: invalid entry sequence %q", entry.ID)
+				return beforeRows, afterRows, emptyDelta, fmt.Errorf("whiteboard: invalid entry sequence %q", entry.ID)
 			}
 			last = seq
 			entryIDs[entry.ID] = true
 			if err := folderValidEntry(entry, after.PanelCounter); err != nil {
-				return beforeRows, afterRows, nil, err
+				return beforeRows, afterRows, emptyDelta, err
 			}
 			if entry.Kind == EntryPanel {
 				if owner := panelOwners[entry.PanelID]; owner != "" && owner != key {
-					return beforeRows, afterRows, nil, fmt.Errorf("whiteboard: panel %s belongs to multiple topics", entry.PanelID)
+					return beforeRows, afterRows, emptyDelta, fmt.Errorf("whiteboard: panel %s belongs to multiple topics", entry.PanelID)
 				}
 				panelOwners[entry.PanelID] = key
 			}
 			if prior, existed := oldEntries[entry.ID]; existed {
 				if prior.dir != dir || !entriesEqual(prior.entry, entry) {
-					return beforeRows, afterRows, nil, fmt.Errorf("whiteboard topic %q: entries are append-only", key)
+					return beforeRows, afterRows, emptyDelta, fmt.Errorf("whiteboard topic %q: entries are append-only", key)
 				}
 				seenOld++
 				continue
 			}
 			if seq <= before.EntrySeq {
-				return beforeRows, afterRows, nil, fmt.Errorf("whiteboard: new entry reuses sequence %q", entry.ID)
+				return beforeRows, afterRows, emptyDelta, fmt.Errorf("whiteboard: new entry reuses sequence %q", entry.ID)
 			}
 			er := boardDBEntryRow{Seq: seq, ID: entry.ID, TopicDir: dir}
 			if entry.Kind == EntryPanel {
@@ -397,18 +506,19 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 			}
 			er.Data = folderJSON(entry)
 			row.Entries = append(row.Entries, er)
-			changedTopics[key] = true
+			delta.changedTopics[key] = true
+			delta.changedEntryOrMetaTopics[key] = true
 		}
 		afterRows.Topics[dir] = row
 	}
 	if seenOld != len(oldEntries) {
 		for id := range oldEntries {
 			if !entryIDs[id] {
-				return beforeRows, afterRows, nil, fmt.Errorf("whiteboard: entries are append-only; missing %s", id)
+				return beforeRows, afterRows, emptyDelta, fmt.Errorf("whiteboard: entries are append-only; missing %s", id)
 			}
 		}
 	}
-	return beforeRows, afterRows, changedTopics, nil
+	return beforeRows, afterRows, delta, nil
 }
 
 func boardRows(state *State, known map[string]string, nextTopic int, before *State) (boardDBRows, error) {

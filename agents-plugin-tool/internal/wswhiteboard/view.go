@@ -626,6 +626,10 @@ func buildViewTail(state *State, in ViewInput, tail int) View {
 // buildViewFacts consumes board metadata, selected entries, and complete-history
 // facts. Only the full-state adapter above performs history folds.
 func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, references ReferenceLookup, context ...*State) View {
+	return buildViewFactsWithTimelineCache(state, in, facts, references, nil, context...)
+}
+
+func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[string]topicFacts, references ReferenceLookup, tlCache *BoardDisplayProjection, context ...*State) View {
 	view := View{
 		observe:      in.Observe,
 		References:   references,
@@ -762,9 +766,51 @@ func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, ref
 			inputs[seq] = headers
 		}
 	}
+	loc := in.Location
+	if loc == nil {
+		loc = time.Local
+	}
+	var warm *timelineWarmSnapshot
+	var missed map[string]*cachedTimelineView
+	if tlCache != nil {
+		warm = tlCache.loadWarmSnapshot()
+	}
 	for _, name := range order {
 		block := blocks[name]
+		if tlCache != nil {
+			if rev, hasRev := tlCache.topicRevs[name]; hasRev {
+				if cached, ok := tlCache.lookupTimelineCached(warm, name, loc, rev); ok {
+					block.Timeline, block.Asks = cached.parts, cached.asks
+					continue
+				}
+				parts, asks := timelineViewFacts(*block, state.Items, inputs, in.Location, heldSet, facts[name].Timeline)
+				if tlCache.onTimelineCompute != nil {
+					tlCache.onTimelineCompute()
+				}
+				if len(parts) > 0 {
+					parts = parts[:len(parts):len(parts)]
+				}
+				if len(asks) > 0 {
+					asks = asks[:len(asks):len(asks)]
+				}
+				block.Timeline, block.Asks = parts, asks
+				if missed == nil {
+					missed = make(map[string]*cachedTimelineView)
+				}
+				missed[name] = &cachedTimelineView{
+					entryRev: rev.entryRev,
+					itemsRev: rev.itemsRev,
+					holdRev:  tlCache.holdRev,
+					parts:    parts,
+					asks:     asks,
+				}
+				continue
+			}
+		}
 		block.Timeline, block.Asks = timelineViewFacts(*block, state.Items, inputs, in.Location, heldSet, facts[name].Timeline)
+	}
+	if len(missed) > 0 {
+		tlCache.storeWarmedTimeline(loc, missed)
 	}
 	stampUpdatedFacts(state, blocks, in.Location, facts)
 
