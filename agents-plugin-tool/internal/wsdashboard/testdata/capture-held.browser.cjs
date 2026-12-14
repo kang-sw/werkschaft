@@ -435,5 +435,35 @@ const hook='window.captureHeld={ready:()=>draftLoaded,row:()=>draftTransaction(f
       return {associations:association};
     });
   }
+  await fixture('ordinary image draft after cached capture module mounts no recovery card',async f=>{
+    let {a}=await seed(f,'pending',false);
+    await act(a,'protected','discard');
+    assert.equal(await a.frame.evaluate(()=>Boolean(window.WsCaptureSerialization)),true,'capture module remains cached after discard');
+    assert.equal((await f.snapshot(a)).held,null,'discarded capture leaves no protected row');
+    await f.input(a,'ordinary live text ');
+    await a.frame.evaluate(()=>{
+      const bytes=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZ9kAAAAASUVORK5CYII='),c=>c.charCodeAt(0));
+      const transfer=new DataTransfer();
+      transfer.items.add(new File([bytes],'draft.png',{type:'image/png'}));
+      document.getElementById('ctext').dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
+    });
+    await a.frame.locator('#cimgs img[alt="draft.png"]').waitFor();
+    await f.save(a);
+    assert.equal(await a.frame.locator('.wcr, .wcr-item').count(),0,'ordinary image draft mounts no protected recovery card');
+    let state=await f.snapshot(a);
+    assert.equal(state.held,null,'ordinary image draft writes no ws.dashboard.recovery.capture row');
+    assert.match(state.text,/ordinary live text \[Image #1\]/);
+    const continued=state.text+' continued typing';
+    await f.input(a,continued);await f.save(a);
+    assert.equal(await a.frame.locator('.wcr, .wcr-item').count(),0);
+    state=await f.snapshot(a);assert.equal(state.held,null);
+    a=await f.reopen(a);
+    assert.equal(await a.frame.locator('.wcr, .wcr-item').count(),0);
+    state=await f.snapshot(a);
+    assert.equal(state.held,null);
+    assert.equal(state.images.length,1);
+    assert.equal(state.text,continued);
+    return {images:state.images.length};
+  });
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
