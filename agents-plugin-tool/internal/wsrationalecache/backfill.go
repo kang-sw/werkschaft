@@ -242,7 +242,7 @@ func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t ba
 	if t.truncatedAt > 0 {
 		return nil
 	}
-	return st.recordTip(ctx, t.head, t.fp, len(t.order), m.opts.Now())
+	return st.recordTip(ctx, t.head, t.fp, pos, m.opts.Now())
 }
 
 // renewLeases extends both leases in acquisition order.

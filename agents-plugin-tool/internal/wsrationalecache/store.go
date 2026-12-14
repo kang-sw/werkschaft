@@ -816,16 +816,25 @@ func decodePaths(ctx context.Context, ids []byte, dict map[uint64]string, budget
 }
 
 // recordTip marks head complete for fp and keeps only the newest
-// maxCompleteTips hints. It writes nothing when fp went stale.
-func (s *store) recordTip(ctx context.Context, head, fp string, count int, now time.Time) error {
+// maxCompleteTips hints. It writes nothing when fp went stale or when any
+// commit in pos is missing from the write transaction's snapshot (for example
+// if a concurrent trim deleted rows before this write began).
+func (s *store) recordTip(ctx context.Context, head, fp string, pos map[string]int, now time.Time) error {
 	return s.write(ctx, func(conn *sql.Conn) error {
 		if ok, err := checkShallow(ctx, conn, fp); err != nil || !ok {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, "INSERT OR REPLACE INTO complete_tips(head, shallow, commit_count, verified_at) VALUES(?, ?, ?, ?)", head, fp, count, now.Unix()); err != nil {
+		n, err := countPresent(ctx, conn, pos)
+		if err != nil {
 			return err
 		}
-		_, err := conn.ExecContext(ctx, "DELETE FROM complete_tips WHERE head IN (SELECT head FROM complete_tips ORDER BY verified_at DESC, head LIMIT -1 OFFSET ?)", maxCompleteTips)
+		if n != len(pos) {
+			return nil
+		}
+		if _, err := conn.ExecContext(ctx, "INSERT OR REPLACE INTO complete_tips(head, shallow, commit_count, verified_at) VALUES(?, ?, ?, ?)", head, fp, len(pos), now.Unix()); err != nil {
+			return err
+		}
+		_, err = conn.ExecContext(ctx, "DELETE FROM complete_tips WHERE head IN (SELECT head FROM complete_tips ORDER BY verified_at DESC, head LIMIT -1 OFFSET ?)", maxCompleteTips)
 		return err
 	})
 }
