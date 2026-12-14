@@ -1356,7 +1356,9 @@ postCompact:
 		c.submittedRemoteMail(c.rec.Mail...)
 		c.update(func(rec *Record) { rec.Mail = nil })
 		c.clearPendingNote()
-		c.compactInternalTurn, c.compactResumeInternal = c.compactResumeInternal, false
+		// Only workers keep compactInternalTurn on continuation to protect the
+		// parent-report contract; leads must stay steerable for user input and incoming mail.
+		c.compactInternalTurn, c.compactResumeInternal = c.compactResumeInternal && !c.rec.Lead, false
 		c.turnDaemonInternal = true
 		if c.rec.PendingCompaction != nil {
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
