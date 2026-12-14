@@ -56,6 +56,9 @@ type Anchor interface {
 	// Payload creation failures are diagnosed once on Stderr and return
 	// PayloadStartError; Wait then reports exit 126.
 	Admit(p StartGatePayload) error
+	// PayloadPID is zero until successful admission. It retains the admitted
+	// PID after exit, including a POSIX exec failure after the gate opened.
+	PayloadPID() int
 	// Abort withdraws admission before Admit: the identity process exits with
 	// code 125 and the payload never runs. Idempotent; a no-op after Admit.
 	Abort() error

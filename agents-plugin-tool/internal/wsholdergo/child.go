@@ -36,7 +36,7 @@ type child struct {
 	metadata, launchBytes                         int
 	expires                                       time.Time
 	proc                                          Process
-	pid                                           int
+	pid, payloadPID                               int
 	pty                                           bool
 	epoch                                         uint64
 	attachment                                    *subscription
