@@ -1701,17 +1701,22 @@ test("Messenger process badge stays separate from persona presence and gates eve
   h.M.applySnapshot(snapshotWith([], { seq: 2, state: "phone_active" }));
   const persona = h.find("ws-cm-status-dot");
   assert.equal(persona.dataset.state, "phone");
-  for (const [status, process, running, canControl, label, actions] of [
-    ["running", true, true, true, "running", [false, false, false]],
-    ["idle", true, false, true, "idle", [true, false, false]],
-    ["idle", false, false, true, "stopped", [true, false, false]],
-    ["running", true, true, false, "running", [false, true, true]],
-    ["closed", true, true, true, "closed", [true, true, true]],
-    ["handed_off", true, true, true, "handed-off", [true, true, true]]
+  for (const [status, process, running, compacting, canControl, label, actions] of [
+    ["running", true, true, false, true, "running", [false, false, false]],
+    ["idle", true, false, false, true, "idle", [true, false, false]],
+    ["idle", false, false, true, true, "compacting", [true, false, false]],
+    ["idle", false, false, false, true, "stopped", [true, false, false]],
+    ["running", true, true, false, false, "running", [false, true, true]],
+    ["closed", true, true, true, true, "closed", [true, true, true]],
+    ["handed_off", true, true, true, true, "handed-off", [true, true, true]]
   ]) {
-    h.message({ wsCompanionCompact: "agent-state", status, process, running, canControl });
+    h.message({ wsCompanionCompact: "agent-state", status, process, running, compacting, canControl });
     assert.equal(h.find("ws-cm-proc-badge").dataset.procState, label);
     assert.equal(h.find("ws-cm-proc-badge").hidden, false);
+    if (label === "compacting") {
+      assert.equal(h.find("ws-cm-proc-label").textContent, "Compacting");
+      assert.equal(h.button("stop-brain").disabled, true);
+    }
     assert.deepEqual(["interrupt-brain", "stop-brain", "close-brain"].map(a => h.button(a).hidden), actions);
     if (canControl && !process) {
       assert.equal(h.button("stop-brain").disabled, true);

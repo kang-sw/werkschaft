@@ -620,10 +620,14 @@
 
     // sessionInactive reads whether the viewed session is no longer live: a
     // history page, a stopped process, or an ended/store-only head chip.
+    // Retire-first compaction renders data-process-running="0" while active, so
+    // an active compacting marker keeps the session live until rotation ends.
     // The companion then browses her phone instead of typing on the laptop.
     function sessionInactive() {
-      return doc.documentElement?.dataset?.mode === "history" ||
-        !!doc.querySelector("#r-head .ended-chip, #r-head .nolive, #r-head .tph-id[data-process-running=\"0\"]");
+      if (doc.documentElement?.dataset?.mode === "history") return true;
+      var el = doc.querySelector("#r-head .ended-chip, #r-head .nolive, #r-head .tph-id[data-process-running=\"0\"]");
+      if (!el || el.getAttribute?.("data-compacting") === "1") return false;
+      return !doc.querySelector("#r-head .tph-id[data-compacting=\"1\"], #r-head .phase.compacting");
     }
 
     function rect(el) {

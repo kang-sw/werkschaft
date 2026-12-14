@@ -644,3 +644,36 @@ test("full relay dispose clears the trailing semantic timer", () => {
   assert.equal(h.posts.length, 0);
   assert.equal(h.state.collects, 0);
 });
+
+test("sessionInactive stays false when data-process-running=0 has an active compacting marker", () => {
+  const h = relayHarness({ sessionId: "session" });
+  let headStopped = true, compactingAttr = false, compactingBadge = false, history = false;
+  h.doc.documentElement.dataset = { get mode() { return history ? "history" : "live"; } };
+  h.doc.querySelector = sel => {
+    h.state.scans++;
+    if (sel.includes(".clive")) return { dataset: { phase: h.state.phase } };
+    if (sel === '#r-head .ended-chip, #r-head .nolive, #r-head .tph-id[data-process-running="0"]') {
+      return headStopped ? { getAttribute: k => k === "data-compacting" && compactingAttr ? "1" : "0" } : null;
+    }
+    if (sel === '#r-head .tph-id[data-compacting="1"], #r-head .phase.compacting') {
+      return (compactingAttr || compactingBadge) ? {} : null;
+    }
+    return null;
+  };
+  const flushChange = () => {
+    h.posts.length = 0;
+    h.dispatch(h.doc, "change");
+    h.advanceBy(250);
+    return h.posts.at(-1).sessionInactive;
+  };
+  assert.equal(flushChange(), true, "stopped non-compacting session is inactive");
+  compactingAttr = true;
+  assert.equal(flushChange(), false, "data-compacting=1 keeps session active");
+  compactingAttr = false;
+  assert.equal(flushChange(), true, "clearing data-compacting restores inactive");
+  compactingBadge = true;
+  assert.equal(flushChange(), false, ".phase.compacting badge keeps session active");
+  history = true;
+  assert.equal(flushChange(), true, "history mode stays inactive even if compacting marker exists");
+  h.relay.dispose();
+});
