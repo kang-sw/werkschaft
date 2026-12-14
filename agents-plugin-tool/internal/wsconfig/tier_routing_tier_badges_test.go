@@ -478,3 +478,85 @@ func TestTierRoutingTierBadgesWritersSnapshotAndRevision(t *testing.T) {
 		t.Fatalf("project scope populated TierBadges=%+v", storedProject.TierBadges)
 	}
 }
+
+func TestTierRoutingTierBadgesRawOnDiskPreservedAcrossRoutingOnlySaveAndRename(t *testing.T) {
+	t.Parallel()
+	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), ProjectRoot: t.TempDir()}
+	r := NewResolver(opts, nil, nil, nil)
+	path, err := r.StructuredScopePath(ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	initialRouting := json.RawMessage(`{"bundles":{"a":{"slots":{"small":{"harness":"codex","model":"m1"}}},"b":{"slots":{"small":{"harness":"claude","model":"m1"}}}}}`)
+	rawTierBadges := json.RawMessage(`{"a":{"small":{"mode":"custom","color":"#ABCDEF"}},"b":{"small":{"mode":"harness","future":7}}}`)
+	if _, err := updateConfigFile(path, func(cfg *Config) error {
+		cfg.StructuredOverrides = map[string]json.RawMessage{
+			ItemAgentTierRouting:           initialRouting,
+			ItemAgentTierRoutingTierBadges: rawTierBadges,
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	readDiskTierBadges := func() map[string]map[string]map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var disk struct {
+			StructuredOverrides map[string]json.RawMessage `json:"structured_overrides"`
+		}
+		if err := json.Unmarshal(raw, &disk); err != nil {
+			t.Fatal(err)
+		}
+		rawEntry, ok := disk.StructuredOverrides[ItemAgentTierRoutingTierBadges]
+		if !ok {
+			t.Fatalf("missing %s on disk: %s", ItemAgentTierRoutingTierBadges, raw)
+		}
+		var decoded map[string]map[string]map[string]any
+		if err := json.Unmarshal(rawEntry, &decoded); err != nil {
+			t.Fatalf("unmarshal %s: %v (%s)", ItemAgentTierRoutingTierBadges, err, rawEntry)
+		}
+		return decoded
+	}
+
+	// Step 1: Model-only change in bundle a with omitted tier_badges (nil).
+	initialCfg, _, err := ReadStoredConfig(opts, ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelUpdated := json.RawMessage(`{"bundles":{"a":{"slots":{"small":{"harness":"codex","model":"m2"}}},"b":{"slots":{"small":{"harness":"claude","model":"m1"}}}}}`)
+	if err := r.SetGlobalTierRoutingWithBadgesIf(modelUpdated, nil, nil, nil, TierRoutingAt(TierRoutingRevision(initialCfg))); err != nil {
+		t.Fatalf("model-only save: %v", err)
+	}
+	afterModel := readDiskTierBadges()
+	if got := afterModel["a"]["small"]; got["mode"] != "custom" || got["color"] != "#ABCDEF" || len(got) != 2 {
+		t.Fatalf("bundle a raw fields after model-only save = %+v", got)
+	}
+	if got := afterModel["b"]["small"]; got["mode"] != "harness" || got["future"] != float64(7) || len(got) != 2 {
+		t.Fatalf("bundle b raw fields after model-only save = %+v", got)
+	}
+
+	// Step 2: Rename a -> a-renamed with omitted tier_badges (nil).
+	afterModelCfg, _, err := ReadStoredConfig(opts, ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := json.RawMessage(`{"bundles":{"a-renamed":{"slots":{"small":{"harness":"codex","model":"m2"}}},"b":{"slots":{"small":{"harness":"claude","model":"m1"}}}}}`)
+	if err := r.SetGlobalTierRoutingWithBadgesIf(renamed, nil, nil, &TierBundleRename{From: "a", To: "a-renamed"}, TierRoutingAt(TierRoutingRevision(afterModelCfg))); err != nil {
+		t.Fatalf("rename save: %v", err)
+	}
+	afterRename := readDiskTierBadges()
+	if _, stillOld := afterRename["a"]; stillOld {
+		t.Fatalf("old slug a still present after rename: %+v", afterRename)
+	}
+	if got := afterRename["a-renamed"]["small"]; got["mode"] != "custom" || got["color"] != "#ABCDEF" || len(got) != 2 {
+		t.Fatalf("renamed bundle raw fields = %+v", got)
+	}
+	if got := afterRename["b"]["small"]; got["mode"] != "harness" || got["future"] != float64(7) || len(got) != 2 {
+		t.Fatalf("unrelated bundle b raw fields after rename = %+v", got)
+	}
+}
