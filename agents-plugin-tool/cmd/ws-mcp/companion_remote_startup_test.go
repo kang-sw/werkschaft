@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -135,8 +134,7 @@ func TestCompanionRemoteStartupReattachDirectory(t *testing.T) {
 			}
 			defer ws.Close()
 			// The bounded read waits on bridge publication, never elapsed settling time.
-			deadline := wstestutil.Deadline(t, 5*time.Second)
-			if err := ws.SetDeadline(deadline); err != nil {
+			if err := ws.SetDeadline(wstestutil.WaitDeadline(t)); err != nil {
 				t.Fatal(err)
 			}
 			receive := func() struct {

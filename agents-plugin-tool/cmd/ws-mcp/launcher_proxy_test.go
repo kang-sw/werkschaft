@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // The end-to-end smoke of the daemon-hosted path: the real Python launcher,
@@ -248,6 +249,8 @@ func (c *launcherClient) call(method string, params any) map[string]any {
 		line, err := c.out.ReadBytes('\n')
 		got <- lineResult{line, err}
 	}()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(c.t)))
+	defer timer.Stop()
 	select {
 	case r := <-got:
 		if r.err != nil {
@@ -261,8 +264,8 @@ func (c *launcherClient) call(method string, params any) map[string]any {
 			c.t.Fatalf("%s: answer id %v, want %d: %s", method, resp["id"], c.nextID, r.line)
 		}
 		return resp
-	case <-time.After(60 * time.Second):
-		c.t.Fatalf("%s: no answer in 60s\nstderr:\n%s", method, c.stderr.String())
+	case <-timer.C:
+		c.t.Fatalf("%s: no answer before wait deadline\nstderr:\n%s", method, c.stderr.String())
 		return nil
 	}
 }

@@ -212,34 +212,46 @@ func TestDashboardTestEnvIsolatesChildHome(t *testing.T) {
 }
 
 // waitForEndpoint polls dir until a healthy daemon of the wanted version (any
-// version when empty) answers, failing the test after the deadline.
-func waitForEndpoint(t *testing.T, dir, wantVersion string, deadline time.Duration) wsdashboard.Endpoint {
+// version when empty) answers, failing the test when the unified wait budget expires.
+func waitForEndpoint(t *testing.T, dir, wantVersion string, _ time.Duration) wsdashboard.Endpoint {
 	t.Helper()
-	end := wstestutil.Deadline(t, deadline)
-	for time.Now().Before(end) {
-		if ep, err := wsdashboard.ReadEndpoint(dir); err == nil {
-			if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep); err == nil && (wantVersion == "" || info.Version == wantVersion) {
-				trackDashboardTestDaemon(t, dir, ep)
-				return ep
-			}
-		}
-		time.Sleep(50 * time.Millisecond)
+	cond := "healthy daemon"
+	if wantVersion != "" {
+		cond = "healthy daemon of version " + wantVersion
 	}
-	t.Fatalf("no healthy daemon of version %q in %s", wantVersion, deadline)
-	return wsdashboard.Endpoint{}
+	var found wsdashboard.Endpoint
+	wstestutil.Wait(t, cond, func() (bool, string) {
+		ep, err := wsdashboard.ReadEndpoint(dir)
+		if err != nil {
+			return false, "ReadEndpoint: " + err.Error()
+		}
+		info, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep)
+		if err != nil {
+			return false, "Health: " + err.Error()
+		}
+		if wantVersion != "" && info.Version != wantVersion {
+			return false, "version=" + info.Version + " want=" + wantVersion
+		}
+		trackDashboardTestDaemon(t, dir, ep)
+		found = ep
+		return true, ""
+	})
+	return found
 }
 
-func waitExit(t *testing.T, cmd *exec.Cmd, deadline time.Duration) error {
+func waitExit(t *testing.T, cmd *exec.Cmd, _ time.Duration) error {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(time.Until(wstestutil.Deadline(t, deadline))):
+	case <-timer.C:
 		_ = cmd.Process.Kill()
 		<-done
-		t.Fatalf("%s did not exit in %s", cmd.Path, deadline)
+		t.Fatalf("%s did not exit before wait deadline", cmd.Path)
 		return nil
 	}
 }
@@ -304,6 +316,8 @@ func startServe(t *testing.T, bin string, env []string, stderr io.Writer) (*exec
 		}
 		_, _ = io.Copy(io.Discard, stdout)
 	}()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case line := <-answered:
 		var answer struct {
@@ -335,7 +349,7 @@ func startServe(t *testing.T, bin string, env []string, stderr io.Writer) (*exec
 		if !foundDoc {
 			t.Fatalf("tools/list lacks doc: %.300s", line)
 		}
-	case <-time.After(30 * time.Second):
+	case <-timer.C:
 		t.Fatal("serve did not answer tools/list")
 	}
 	return serve, stdin

@@ -122,7 +122,7 @@ func readDaemonServeResult(t *testing.T, reader io.Reader, hash string) daemonSe
 		}
 		done <- a
 	}()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, time.Minute)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case a := <-done:
