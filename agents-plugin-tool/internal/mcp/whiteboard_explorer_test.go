@@ -250,10 +250,16 @@ func TestWhiteboardExplorerMarkerPersistenceAndFailures(t *testing.T) {
 			if _, ok := f.s.sessions.boardExplorerBoardKey(key); ok {
 				t.Fatalf("malformed/blank board_explorer %v authorized key", raw)
 			}
-			if _, cached := f.s.sessions.boardExplorer.Load(key); cached {
-				t.Fatal("retired boardExplorer cache unexpectedly populated")
-			}
 		}
+		repairedPayload, err := json.Marshal(boardExplorerMarker{BoardKey: f.key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessionTestExec(t, f.s.sessions, key, `UPDATE sessions SET board_explorer = ? WHERE key = ?`, repairedPayload, key)
+		if got, ok := f.s.sessions.boardExplorerBoardKey(key); !ok || got != f.key {
+			t.Fatalf("retry after direct SQL repair = (%q, %v), want (%q, true)", got, ok, f.key)
+		}
+		sessionTestExec(t, f.s.sessions, key, `UPDATE sessions SET board_explorer = NULL WHERE key = ?`, key)
 		if err := f.s.sessions.writeBoardExplorerMarker(key, f.key); err != nil {
 			t.Fatal(err)
 		}
@@ -413,8 +419,8 @@ func TestWhiteboardExplorerDirectDBVisibilityAndReclaim(t *testing.T) {
 
 			// Clearing the SQL column is immediately visible to peers without stale cache hits.
 			sessionTestExec(t, s, key, `UPDATE sessions SET board_explorer = NULL WHERE key = ?`, key)
-			if _, cached := s.boardExplorer.Load(key); cached {
-				t.Fatal("retired boardExplorer cache unexpectedly populated")
+			if got, ok := s.boardExplorerBoardKey(key); ok || got != "" {
+				t.Fatalf("owner cleared boardExplorerBoardKey = (%q, %v), want empty/false", got, ok)
 			}
 			if got, ok := peer.boardExplorerBoardKey(key); ok || got != "" {
 				t.Fatalf("cleared boardExplorerBoardKey = (%q, %v), want empty/false", got, ok)
@@ -424,18 +430,21 @@ func TestWhiteboardExplorerDirectDBVisibilityAndReclaim(t *testing.T) {
 			if err := s.writeBoardExplorerMarker(key, lead); err != nil {
 				t.Fatal(err)
 			}
+			if _, ok := s.boardExplorerBoardKey(key); !ok {
+				t.Fatal("marker not visible on owner before reclaim")
+			}
 			if _, ok := peer.boardExplorerBoardKey(key); !ok {
 				t.Fatal("marker not visible before reclaim")
 			}
 			sessionTestDelete(t, s, key)
+			if _, ok := s.boardExplorerBoardKey(key); ok {
+				t.Fatal("deleted key retained explorer authority on owner")
+			}
 			if _, ok := peer.boardExplorerBoardKey(key); ok {
 				t.Fatal("deleted key retained explorer authority on peer")
 			}
 			if claimed, err := s.claimKey(d, key, childPayload); err != nil || !claimed {
 				t.Fatalf("reclaim = (%v, %v)", claimed, err)
-			}
-			if _, cached := s.boardExplorer.Load(key); cached {
-				t.Fatal("reclaim retained previous key's boardExplorer cache")
 			}
 			if _, ok := s.boardExplorerBoardKey(key); ok {
 				t.Fatal("reclaimed key inherited explorer authority")

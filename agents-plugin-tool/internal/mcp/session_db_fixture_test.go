@@ -77,10 +77,6 @@ func sessionTestTouched(t *testing.T, s *sessionStore, key string) time.Time {
 func sessionTestDelete(t *testing.T, s *sessionStore, key string) {
 	t.Helper()
 	sessionTestExec(t, s, key, `DELETE FROM sessions WHERE key = ?`, key)
-	s.sublead.Delete(key)
-	s.boardExplorer.Delete(key)
-	s.policyParent.Delete(key)
-	s.playbookMarker.Delete(key)
 }
 
 func sessionTestRow(t *testing.T, s *sessionStore, key string) sessionDBRowSnapshot {
