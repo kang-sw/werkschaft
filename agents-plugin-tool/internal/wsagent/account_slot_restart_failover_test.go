@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -1070,16 +1071,11 @@ func TestUsageLimitAutoFailoverAndPingPongGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		var reportMu sync.Mutex
-		var reports []TurnReport
+		got := &reports{}
 		b := &wsCompactBackend{}
 		runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendAgy: b}, func(opts *Options) {
 			opts.Now = func() time.Time { return now }
-			opts.Report = func(rep TurnReport) {
-				reportMu.Lock()
-				reports = append(reports, rep)
-				reportMu.Unlock()
-			}
+			opts.ChildMail = got.add
 			// Mark default slot exhausted in QuotaResetAtForSlot while slot-b is healthy!
 			opts.QuotaResetAtForSlot = func(backend, slotID, model string) int64 {
 				if backend == BackendAgy && slotID == wscred.DefaultAccountSlotID {
@@ -1114,13 +1110,13 @@ func TestUsageLimitAutoFailoverAndPingPongGuard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitWSCompact(t, "worker started", func() bool {
+		wstestutil.Wait(t, "worker started", func() (bool, string) {
 			p := b.latest()
 			if p == nil {
-				return false
+				return false, "no process yet"
 			}
 			sends, _ := p.sent()
-			return len(sends) == 1
+			return len(sends) == 1, fmt.Sprintf("sends=%d", len(sends))
 		})
 		p1 := b.latest()
 		p1.events <- Event{SessionID: "w-sid-1"}
@@ -1128,22 +1124,22 @@ func TestUsageLimitAutoFailoverAndPingPongGuard(t *testing.T) {
 		p1.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 on worker default"}}
 		p1.events <- Event{TurnEnd: true, TurnError: "429 on worker default"}
 
-		// Worker automatically fails over to healthy slot-b without sending a premature TurnFailed report!
-		waitWSCompact(t, "worker failed over to slot-b", func() bool {
+		// Worker automatically fails over to healthy slot-b without sending a premature TurnFailed child mail!
+		wstestutil.Wait(t, "worker failed over to slot-b", func() (bool, string) {
 			starts, _, _ := b.snapshot()
 			if len(starts) != 2 {
-				return false
+				return false, fmt.Sprintf("starts=%d", len(starts))
 			}
 			sends, _ := b.latest().sent()
-			return len(sends) == 1
+			return len(sends) == 1, fmt.Sprintf("sends=%d", len(sends))
 		})
-		reportMu.Lock()
-		premature := len(reports)
-		reportMu.Unlock()
-		if premature != 0 {
-			t.Fatalf("expected 0 premature reports after worker failover, got %d", premature)
+		wstestutil.Wait(t, "worker failover slot-b committed", func() (bool, string) {
+			rec := runner.conv(worker.ID).record()
+			return wscred.NormalizeAccountSlotID(rec.AccountSlotID) == "slot-b" && rec.PendingAccountSlotID == "", fmt.Sprintf("rec=%+v", rec)
+		})
+		if mails := got.list(); len(mails) != 0 {
+			t.Fatalf("expected 0 premature child mails after worker failover, got %+v", mails)
 		}
-		waitSlotRecord(t, runner, worker.ID, "slot-b", "worker failover")
 
 		// Now verify quota_hop distinguishes healthy parent slot-b from exhausted default slot:
 		// If worker ALSO hits 429 on slot-b (all slots exhausted), exhaustionRoute MUST deliver
@@ -1152,16 +1148,27 @@ func TestUsageLimitAutoFailoverAndPingPongGuard(t *testing.T) {
 		p2.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 on worker slot-b"}}
 		p2.events <- Event{TurnEnd: true, TurnError: "429 on worker slot-b"}
 
-		waitWSCompact(t, "worker exhaustion report delivered after all slots exhausted", func() bool {
-			reportMu.Lock()
-			defer reportMu.Unlock()
-			return len(reports) == 1
+		wstestutil.Wait(t, "worker exhaustion mail delivered after all slots exhausted", func() (bool, string) {
+			mails := got.forRecipient(lead.ID)
+			return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
 		})
-		reportMu.Lock()
-		rep := reports[0]
-		reportMu.Unlock()
-		if !strings.HasPrefix(rep.Text, "QUOTA EXHAUSTED:") || strings.HasPrefix(rep.Text, "ALL ANCESTORS") {
-			t.Fatalf("expected healthy parent on slot-b to receive QUOTA EXHAUSTED (not ALL ANCESTORS), got:\n%s", rep.Text)
+		if mails := got.list(); len(mails) != 1 {
+			t.Fatalf("unexpected total child mails = %+v", mails)
+		}
+		m := got.forRecipient(lead.ID)[0]
+		if m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || !strings.HasPrefix(m.env.Content, "QUOTA EXHAUSTED:") || strings.HasPrefix(m.env.Content, "ALL ANCESTORS") {
+			t.Fatalf("expected healthy parent on slot-b to receive QUOTA EXHAUSTED (not ALL ANCESTORS), got: %+v", m)
+		}
+		waitCtx, waitCancel := wstestutil.WaitContext(t)
+		defer waitCancel()
+		if res, err := runner.Wait(waitCtx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed || !strings.Contains(res.Error, "429 on worker slot-b") {
+			t.Fatalf("worker Wait after exhaustion = %+v, err=%v", res, err)
+		}
+		if rec := runner.conv(worker.ID).record(); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+			t.Fatalf("unexpected durable worker record after exhaustion: %+v", rec)
+		}
+		if st, err := runner.Get(worker.ID); err != nil || st.Holding {
+			t.Fatalf("unexpected worker state after exhaustion: %+v err=%v", st, err)
 		}
 	})
 }
@@ -1263,15 +1270,10 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			var reportMu sync.Mutex
-			var reports []TurnReport
+			got := &reports{}
 			runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendPiRPC: b}, func(opts *Options) {
 				opts.Now = func() time.Time { return now }
-				opts.Report = func(rep TurnReport) {
-					reportMu.Lock()
-					reports = append(reports, rep)
-					reportMu.Unlock()
-				}
+				opts.ChildMail = got.add
 				opts.QuotaResetAtForSlot = func(backend, slotID, model string) int64 {
 					if slotID == "slot-c" && !tc.localExhausted {
 						return now.Add(time.Hour).UnixMilli()
@@ -1302,13 +1304,13 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 					t.Fatal(err)
 				}
 			}
-			waitWSCompact(t, "initial task delivered", func() bool {
+			wstestutil.Wait(t, "initial task delivered", func() (bool, string) {
 				p := b.latest()
 				if p == nil {
-					return false
+					return false, "no process yet"
 				}
 				sends, _ := p.sent()
-				return len(sends) == initialSends
+				return len(sends) == initialSends, fmt.Sprintf("sends=%d want=%d", len(sends), initialSends)
 			})
 			p1 := b.latest()
 			p1.events <- Event{SessionID: "pi-interrupted-task"}
@@ -1323,10 +1325,10 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 				}
 				return len(held) + len(c.rec.Queued)
 			}
-			waitWSCompact(t, "task running", func() bool {
+			wstestutil.Wait(t, "task running", func() (bool, string) {
 				var running bool
 				c.do(func() { running = c.turn && c.rec.SessionID == "pi-interrupted-task" })
-				return running
+				return running, fmt.Sprintf("running=%v", running)
 			})
 			// Commit B without fan-out, then pin C at that revision. Automatic
 			// failover must consume B while retaining the newer explicit choice.
@@ -1346,13 +1348,13 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 			p1.events <- Event{TurnEnd: true, TurnError: "429 rate limited"}
 
 			if !tc.syncReject {
-				waitWSCompact(t, "Path 2a continuation delivered", func() bool {
+				wstestutil.Wait(t, "Path 2a continuation delivered", func() (bool, string) {
 					starts, _, _ := b.snapshot()
 					if len(starts) != 2 {
-						return false
+						return false, fmt.Sprintf("starts=%d", len(starts))
 					}
 					sends, _ := b.latest().sent()
-					return len(sends) == 1
+					return len(sends) == 1, fmt.Sprintf("sends=%d", len(sends))
 				})
 				var armed bool
 				c.do(func() { armed = c.slot2aVerifyPending })
@@ -1365,24 +1367,46 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 					if _, err := runner.Send(id, "queued follow-up input"); err != nil {
 						t.Fatal(err)
 					}
-					waitWSCompact(t, "follow-up queued", func() bool { return queuedCount() == 1 })
+					wstestutil.Wait(t, "follow-up queued", func() (bool, string) {
+						n := queuedCount()
+						return n == 1, fmt.Sprintf("queued=%d", n)
+					})
 				}
 				p2.events <- Event{TurnEnd: true, TurnError: "401 unauthorized: invalid session"}
 			}
 
+			waitCtx, waitCancel := wstestutil.WaitContext(t)
+			defer waitCancel()
 			if tc.failure == "rotation" || tc.failure == "send" {
-				waitWSCompact(t, "recovery failure settled", func() bool {
+				wstestutil.Wait(t, "recovery failure settled", func() (bool, string) {
 					var settled bool
+					var errText string
 					c.do(func() {
+						errText = c.lastErr
 						settled = !c.turn && strings.Contains(c.lastErr, map[string]string{"rotation": "simulated start failure", "send": "p3 continuation transport broken"}[tc.failure])
 					})
-					return settled
+					return settled, fmt.Sprintf("settled=%v lastErr=%q", settled, errText)
 				})
 				if tc.worker {
-					reportMu.Lock()
-					defer reportMu.Unlock()
-					if len(reports) != 1 || reports[0].Result.Status != TurnFailed {
-						t.Fatalf("recovery failure reports = %+v", reports)
+					wstestutil.Wait(t, "recovery failure child mail delivered", func() (bool, string) {
+						mails := got.forRecipient(lead.ID)
+						return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+					})
+					if mails := got.list(); len(mails) != 1 {
+						t.Fatalf("unexpected total child mails = %+v", mails)
+					}
+					m := got.forRecipient(lead.ID)[0]
+					if m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.HasPrefix(m.env.Content, "turn "+TurnFailed+": ") {
+						t.Fatalf("recovery failure child mail = %+v", m)
+					}
+					if res, err := runner.Wait(waitCtx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed {
+						t.Fatalf("recovery failure Wait = %+v, err=%v", res, err)
+					}
+					if rec := c.record(); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+						t.Fatalf("recovery failure record = %+v", rec)
+					}
+					if st, err := runner.Get(id); err != nil || st.Holding {
+						t.Fatalf("recovery failure state = %+v err=%v", st, err)
 					}
 				}
 				if tc.failure == "send" && c.record().PendingCompaction == nil {
@@ -1390,13 +1414,13 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 				}
 				return
 			}
-			waitWSCompact(t, "Path 2b continuation delivered", func() bool {
+			wstestutil.Wait(t, "Path 2b continuation delivered", func() (bool, string) {
 				starts, _, _ := b.snapshot()
 				if len(starts) != 3 {
-					return false
+					return false, fmt.Sprintf("starts=%d", len(starts))
 				}
 				sends, _ := b.latest().sent()
-				return len(sends) == 1
+				return len(sends) == 1, fmt.Sprintf("sends=%d", len(sends))
 			})
 			starts, _, procs := b.snapshot()
 			if starts[2].AccountSlotID != "slot-b" || starts[2].AccountConfigDir != slotBDir || starts[2].SessionID != "" {
@@ -1431,42 +1455,75 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 				t.Fatalf("stale fan-out = (%d, %d, %v)", q, s, err)
 			}
 			assertRevisionFailoverSlot(t, c, "slot-b", "slot-c", rev)
-			reportMu.Lock()
-			premature := len(reports)
-			reportMu.Unlock()
-			if premature != 0 {
-				t.Fatalf("premature parent reports before p3 completion: %d", premature)
+			if mails := got.list(); len(mails) != 0 {
+				t.Fatalf("premature parent child mails before p3 completion: %+v", mails)
 			}
 			if tc.queued && queuedCount() != 1 {
 				t.Fatal("recovery consumed queued follow-up")
 			}
 			end := Event{TurnEnd: true}
+			wantErr := ""
 			if tc.failure == "p3" {
 				end.TurnError = "p3 task failed"
+				wantErr = "p3 task failed"
 			}
 			p3.events <- end
 			if tc.worker {
-				waitWSCompact(t, "p3 completion reported", func() bool { reportMu.Lock(); defer reportMu.Unlock(); return len(reports) == 1 })
-				reportMu.Lock()
-				rep := reports[0]
-				reportMu.Unlock()
+				wstestutil.Wait(t, "p3 completion child mail delivered", func() (bool, string) {
+					mails := got.forRecipient(lead.ID)
+					return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+				})
 				want := TurnDone
 				if tc.failure == "p3" {
 					want = TurnFailed
 				}
-				if rep.Result.Status != want {
-					t.Fatalf("p3 report = %+v, want %s", rep, want)
+				m := got.forRecipient(lead.ID)[0]
+				if m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != childMailBody(TurnResult{Status: want, Error: wantErr}) {
+					t.Fatalf("p3 child mail = %+v, want %s", m, want)
+				}
+				if !tc.queued {
+					if res, err := runner.Wait(waitCtx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != want || res.Error != wantErr {
+						t.Fatalf("p3 Wait = %+v, err=%v (want status=%q err=%q)", res, err, want, wantErr)
+					}
+					if rec := c.record(); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != want {
+						t.Fatalf("p3 record = %+v, want %s", rec, want)
+					}
+					if st, err := runner.Get(id); err != nil || st.Holding {
+						t.Fatalf("p3 state = %+v err=%v", st, err)
+					}
 				}
 			}
 			if tc.queued {
-				waitWSCompact(t, "queued follow-up delivered after recovery completion", func() bool { sends, _ := p3.sent(); return len(sends) == 2 })
+				wstestutil.Wait(t, "queued follow-up delivered after recovery completion", func() (bool, string) {
+					sends, _ := p3.sent()
+					return len(sends) == 2, fmt.Sprintf("sends=%d", len(sends))
+				})
 				sends, _ := p3.sent()
 				if !strings.Contains(sends[1], "queued follow-up input") {
 					t.Fatalf("lost follow-up: %q", sends)
 				}
 				p3.events <- Event{TurnEnd: true}
 			}
-			waitWSCompact(t, "recovered task settled", func() bool { var idle bool; c.do(func() { idle = !c.turn }); return idle })
+			wstestutil.Wait(t, "recovered task settled", func() (bool, string) {
+				var idle bool
+				c.do(func() { idle = !c.turn })
+				return idle, fmt.Sprintf("idle=%v", idle)
+			})
+			if tc.worker && tc.queued {
+				wstestutil.Wait(t, "queued follow-up child mail delivered", func() (bool, string) {
+					mails := got.forRecipient(lead.ID)
+					return len(mails) == 2, fmt.Sprintf("mails=%+v", mails)
+				})
+				if res, err := runner.Wait(waitCtx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone {
+					t.Fatalf("queued follow-up Wait = %+v, err=%v", res, err)
+				}
+				if rec := c.record(); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+					t.Fatalf("queued follow-up record = %+v", rec)
+				}
+				if st, err := runner.Get(id); err != nil || st.Holding {
+					t.Fatalf("queued follow-up state = %+v err=%v", st, err)
+				}
+			}
 		})
 	}
 }
@@ -1552,19 +1609,14 @@ func TestReviewFinding2_FailoverContinuationSendErrorAndFreshTaskPreservation(t 
 			t.Fatal(err)
 		}
 
-		var reportMu sync.Mutex
-		var reports []TurnReport
+		got := &reports{}
 		b := &failSendBackend{
 			failSendOnStart: 2,
 			sendErr:         errors.New("worker failover pipe closed"),
 		}
 		runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendAgy: b}, func(opts *Options) {
 			opts.Now = func() time.Time { return now }
-			opts.Report = func(rep TurnReport) {
-				reportMu.Lock()
-				reports = append(reports, rep)
-				reportMu.Unlock()
-			}
+			opts.ChildMail = got.add
 		})
 		lead, err := runner.CreateLead(BackendAgy, root, LeadOptions{Model: "gemini-2.5-pro"})
 		if err != nil {
@@ -1583,13 +1635,13 @@ func TestReviewFinding2_FailoverContinuationSendErrorAndFreshTaskPreservation(t 
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitWSCompact(t, "worker started", func() bool {
+		wstestutil.Wait(t, "worker started", func() (bool, string) {
 			p := b.latest()
 			if p == nil {
-				return false
+				return false, "no process yet"
 			}
 			sends, _ := p.sent()
-			return len(sends) == 1
+			return len(sends) == 1, fmt.Sprintf("sends=%d", len(sends))
 		})
 		p1 := b.latest()
 		p1.events <- Event{SessionID: "w-f2-sid"}
@@ -1597,16 +1649,27 @@ func TestReviewFinding2_FailoverContinuationSendErrorAndFreshTaskPreservation(t 
 		p1.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 worker"}}
 		p1.events <- Event{TurnEnd: true, TurnError: "429 worker"}
 
-		waitWSCompact(t, "worker failure reported to parent", func() bool {
-			reportMu.Lock()
-			defer reportMu.Unlock()
-			return len(reports) == 1
+		wstestutil.Wait(t, "worker failure child mail delivered to parent", func() (bool, string) {
+			mails := got.forRecipient(lead.ID)
+			return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
 		})
-		reportMu.Lock()
-		rep := reports[0]
-		reportMu.Unlock()
-		if rep.Child.ID != worker.ID || !strings.HasPrefix(rep.Text, "QUOTA EXHAUSTED:") {
-			t.Fatalf("unexpected worker report after continuation send failure: %+v", rep)
+		if mails := got.list(); len(mails) != 1 {
+			t.Fatalf("unexpected total child mails = %+v", mails)
+		}
+		m := got.forRecipient(lead.ID)[0]
+		if m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || !strings.HasPrefix(m.env.Content, "QUOTA EXHAUSTED:") {
+			t.Fatalf("unexpected worker child mail after continuation send failure: %+v", m)
+		}
+		waitCtx, waitCancel := wstestutil.WaitContext(t)
+		defer waitCancel()
+		if res, err := runner.Wait(waitCtx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed {
+			t.Fatalf("worker Wait after continuation send failure = %+v, err=%v", res, err)
+		}
+		if rec := runner.conv(worker.ID).record(); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+			t.Fatalf("unexpected durable worker record after continuation send failure: %+v", rec)
+		}
+		if st, err := runner.Get(worker.ID); err != nil || st.Holding {
+			t.Fatalf("unexpected worker state after continuation send failure: %+v err=%v", st, err)
 		}
 	})
 

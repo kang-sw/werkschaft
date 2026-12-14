@@ -1,14 +1,15 @@
 package wsagent
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -52,15 +53,10 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 			if backendName == BackendClaude {
 				b = &idleNudgeSlot2aBackend{wsCompactBackend: base}
 			}
-			var mu sync.Mutex
-			var reports []TurnReport
+			got := &reports{}
 			runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{backendName: b}, func(opts *Options) {
 				opts.Now = func() time.Time { return now }
-				opts.Report = func(rep TurnReport) {
-					mu.Lock()
-					defer mu.Unlock()
-					reports = append(reports, rep)
-				}
+				opts.ChildMail = got.add
 			})
 
 			lead, err := runner.CreateLead(backendName, root, LeadOptions{Model: "fixture-model"})
@@ -111,11 +107,8 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 				t.Fatalf("unexpected native /compact command on ws-managed worker: %+v", cmds)
 			}
 
-			mu.Lock()
-			premature := len(reports)
-			mu.Unlock()
-			if premature != 0 {
-				t.Fatalf("premature reports while compacting=%d", premature)
+			if mails := got.list(); len(mails) != 0 {
+				t.Fatalf("premature child mails while compacting=%+v", mails)
 			}
 
 			var preCompactInternal, preCont, preLastNonReportable, preLastInternal, preTurnOpen bool
@@ -154,11 +147,8 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 			if starts[2].AccountSlotID != "slot-b" {
 				t.Fatalf("failover slot = %q, want slot-b", starts[2].AccountSlotID)
 			}
-			mu.Lock()
-			premature = len(reports)
-			mu.Unlock()
-			if premature != 0 {
-				t.Fatalf("premature reports after failover continuation=%d", premature)
+			if mails := got.list(); len(mails) != 0 {
+				t.Fatalf("premature child mails after failover continuation=%+v", mails)
 			}
 
 			var postCompactInternal, postCont, postLastNonReportable, postTurnOpen bool
@@ -179,27 +169,38 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 			p2.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "completed after failover", Final: true}}
 			p2.events <- Event{TurnEnd: true}
 
-			waitSlotFailover(t, "one worker completion report", func() bool {
-				mu.Lock()
-				defer mu.Unlock()
-				return len(reports) == 1
+			wstestutil.Wait(t, "one worker completion child mail", func() (bool, string) {
+				mails := got.forRecipient(lead.ID)
+				return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
 			})
-			mu.Lock()
-			rep := reports[0]
-			mu.Unlock()
-			if rep.Result.Status != TurnDone || rep.Result.Message != "completed after failover" {
-				t.Fatalf("worker report = %+v, want TurnDone with completed after failover", rep.Result)
+			if mails := got.list(); len(mails) != 1 {
+				t.Fatalf("unexpected total child mails = %+v", mails)
 			}
-			var settledTurnOpen, settledCont, settledLastNonReportable, settledLastInternal bool
+			m := got.forRecipient(lead.ID)[0]
+			if m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || m.env.Content != "completed after failover" {
+				t.Fatalf("worker child mail = %+v", m)
+			}
+			waitCtx, waitCancel := wstestutil.WaitContext(t)
+			defer waitCancel()
+			if res, err := runner.Wait(waitCtx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "completed after failover" {
+				t.Fatalf("worker Wait = %+v, err=%v", res, err)
+			}
+			var settledTurnOpen, settledCont, settledLastNonReportable, settledLastInternal, settledHolding bool
+			var settledLastTurn *lastTurn
 			c.do(func() {
 				settledTurnOpen = c.rec.TurnOpen
 				settledCont = c.idleNudge.continuationTurn
 				settledLastNonReportable = c.idleNudge.lastTurnNonReportable
 				settledLastInternal = c.idleNudge.lastTurnInternal
+				settledHolding = c.holding
+				settledLastTurn = c.rec.LastTurn
 			})
-			if settledTurnOpen || settledCont || settledLastNonReportable || !settledLastInternal {
-				t.Fatalf("unexpected settled state: turnOpen=%v cont=%v lastNonReportable=%v lastInternal=%v",
-					settledTurnOpen, settledCont, settledLastNonReportable, settledLastInternal)
+			if settledTurnOpen || settledCont || settledLastNonReportable || !settledLastInternal || settledHolding || settledLastTurn == nil || settledLastTurn.Result.Status != TurnDone {
+				t.Fatalf("unexpected settled state: turnOpen=%v cont=%v lastNonReportable=%v lastInternal=%v holding=%v lastTurn=%+v",
+					settledTurnOpen, settledCont, settledLastNonReportable, settledLastInternal, settledHolding, settledLastTurn)
+			}
+			if st, err := runner.Get(worker.ID); err != nil || st.Holding {
+				t.Fatalf("unexpected worker state after failover: %+v err=%v", st, err)
 			}
 		})
 	}
