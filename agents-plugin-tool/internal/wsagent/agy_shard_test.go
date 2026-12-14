@@ -115,6 +115,11 @@ func (f *shardFakeHolders) DrainShards(harness, slot string, credGen uint64) {
 		slot:    slot,
 		credGen: credGen,
 	})
+	for k := range f.shardBuckets {
+		if k.Harness == harness && k.Slot == slot && (credGen == 0 || k.CredGen < credGen) {
+			delete(f.shardBuckets, k)
+		}
+	}
 }
 
 func (f *shardFakeHolders) launches() []shardLaunchRecord {
@@ -518,19 +523,40 @@ func TestAgyShardBypasses(t *testing.T) {
 		}
 	}
 
-	t.Run("direct_phase1_lead_and_custom_lead_env", func(t *testing.T) {
+	t.Run("direct_lead_custom_env_and_frame_trace", func(t *testing.T) {
 		for _, tc := range []struct {
-			name    string
-			leadEnv map[string]string
+			name       string
+			lead       LeadSpec
+			wantCustom string
+			wantTrace  bool
 		}{
-			{name: "phase1_lead_no_env", leadEnv: nil},
-			{name: "custom_lead_env", leadEnv: map[string]string{"CUSTOM_SESSION_VAR": "custom-1"}},
+			{
+				name:       "custom_lead_env",
+				lead:       LeadSpec{Env: map[string]string{"CUSTOM_SESSION_VAR": "custom-1"}},
+				wantCustom: "custom-1",
+			},
+			{
+				name: "mixed_standard_and_custom_lead_env",
+				lead: LeadSpec{Env: map[string]string{
+					EnvHostedSession:     "1",
+					EnvHostedSessionKey:  "k-std",
+					EnvHostedSessionRow:  "/tmp/row.json",
+					"CUSTOM_SESSION_VAR": "custom-2",
+				}},
+				wantCustom: "custom-2",
+			},
+			{
+				name:      "lead_frame_trace",
+				lead:      LeadSpec{FrameTrace: filepath.Join(wstestutil.CanonicalTempDir(t), "lead-frames.log")},
+				wantTrace: true,
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				backend, shardHost, table, _ := newDirectAgyShardFixture(t)
 				workDir := wstestutil.CanonicalTempDir(t)
 				spec := directAgyStartSpec(t, shardHost, table, workDir, true)
-				spec.Lead = &LeadSpec{Env: tc.leadEnv}
+				spec.Holder.session.Kind = holderKindLead
+				spec.Lead = &tc.lead
 
 				proc, err := backend.Start(context.Background(), spec)
 				if err != nil {
@@ -539,12 +565,13 @@ func TestAgyShardBypasses(t *testing.T) {
 				t.Cleanup(func() { _ = proc.Close() })
 				assertBypassedTo1To1(t, shardHost, proc, workDir)
 
-				if tc.leadEnv != nil {
-					holderID, _, _ := proc.(holderProcess).HolderInfo()
-					sp := shardHost.spawned(holderID)
-					if sp.Env["CUSTOM_SESSION_VAR"] != "custom-1" {
-						t.Fatalf("Lead.Env lost in bypassed launch: %v", sp.Env)
-					}
+				holderID, _, _ := proc.(holderProcess).HolderInfo()
+				sp := shardHost.spawned(holderID)
+				if tc.wantCustom != "" && sp.Env["CUSTOM_SESSION_VAR"] != tc.wantCustom {
+					t.Fatalf("Lead.Env lost in bypassed launch: %v", sp.Env)
+				}
+				if tc.wantTrace && !strings.Contains(sp.Env["GODEBUG"], "http2debug=2") {
+					t.Fatalf("FrameTrace bypassed launch missing http2debug=2 in GODEBUG: %v", sp.Env)
 				}
 			})
 		}
@@ -652,12 +679,12 @@ func TestAgyShardBypasses(t *testing.T) {
 				return []string{"PATH=/usr/bin", "HOME=" + opts.Dir, "GODEBUG=http2debug=2"}
 			}
 		})
-		// Phase 1 Lead with agy.acp_multiplexer=true bypasses LaunchShard.
+		// Inherited GODEBUG=http2debug=2 forces both leads and workers to bypass LaunchShard even when agy.acp_multiplexer=true.
 		lead := h.lead(BackendAgy, LeadOptions{})
 		h.send(lead.ID, "hello lead")
 		leadHolder := h.holder(lead.ID)
 		if strings.HasPrefix(leadHolder, "gs-") {
-			t.Fatalf("Phase 1 lead used shard holder %q", leadHolder)
+			t.Fatalf("GODEBUG=http2debug=2 lead used shard holder %q", leadHolder)
 		}
 		spLead := shardHost.spawned(leadHolder)
 		if !slices.Contains(spLead.Argv, "--process-per-session") {
