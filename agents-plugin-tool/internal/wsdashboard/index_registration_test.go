@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -260,10 +261,11 @@ func TestIndexRegistrationPruneHidesBeforeReread(t *testing.T) {
 	reg := register(t, dir, "prunedrow", t.TempDir(), testNow.Add(-2*RegistryRetention))
 	x := registrationIndex(t, dir)
 	x.Refresh()
+	x.Settle() // Join deferred cold hydration before installing the held reread seam.
 	d := &Daemon{dir: dir, index: x}
-	scheduled := 0
+	var scheduled atomic.Int32
 	x.registrationReread = func(id string) {
-		scheduled++
+		scheduled.Add(1)
 		if _, ok := x.Session(id); ok {
 			t.Error("prune scheduled reread before hiding row")
 		}
@@ -271,7 +273,7 @@ func TestIndexRegistrationPruneHidesBeforeReread(t *testing.T) {
 	if n, handled := d.PruneRegistrationsFor(dir, testNow, RegistryRetention); !handled || n != 1 {
 		t.Fatalf("pruned=%d handled=%v", n, handled)
 	}
-	if scheduled == 0 {
+	if scheduled.Load() == 0 {
 		t.Fatal("prune did not reach held reread seam")
 	}
 	if _, ok := x.Session(reg.ReplyID); ok {
