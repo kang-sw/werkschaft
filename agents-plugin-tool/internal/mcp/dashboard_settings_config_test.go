@@ -154,6 +154,7 @@ func TestDashboardAdapterReadLimitsKeepHarnessKeyScopes(t *testing.T) {
 		{"agy.http2_frame_trace", false, true},
 		{"agy.prefer_native_subagent", false, true},
 		{"agy.avoid_agy_subagent", false, true},
+		{"agy.acp_multiplexer", false, true},
 		{DashboardPortKey, true, true},
 		// Global-only keys (manifestGlobalOnlyKeys) name no read limits: the
 		// resolver itself skips the session, project and repo layers.
