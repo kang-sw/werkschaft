@@ -3,6 +3,9 @@ package wsrationalecache
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite"
@@ -229,4 +232,128 @@ func (m *Manager) openHandles() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.handles)
+}
+
+type protectedKey struct {
+	dir  string
+	root string
+}
+
+// fifoMap is a bounded map with constant-time FIFO eviction at cap.
+type fifoMap[K comparable, V any] struct {
+	cap     int
+	entries map[K]V
+	ring    []K
+	head    int
+}
+
+func newFIFOMap[K comparable, V any](cap int) fifoMap[K, V] {
+	if cap <= 0 {
+		cap = maxNegativeEntries
+	}
+	return fifoMap[K, V]{
+		cap:     cap,
+		entries: make(map[K]V),
+		ring:    make([]K, 0, cap),
+	}
+}
+
+func (f *fifoMap[K, V]) get(k K) (V, bool) {
+	if f.entries == nil {
+		var zero V
+		return zero, false
+	}
+	v, ok := f.entries[k]
+	return v, ok
+}
+
+func (f *fifoMap[K, V]) set(k K, v V) {
+	limit := f.cap
+	if limit <= 0 {
+		limit = maxNegativeEntries
+	}
+	if f.entries == nil {
+		f.entries = make(map[K]V)
+		f.ring = make([]K, 0, limit)
+	}
+	if _, ok := f.entries[k]; ok {
+		f.entries[k] = v
+		return
+	}
+	if len(f.entries) >= limit {
+		oldest := f.ring[f.head]
+		delete(f.entries, oldest)
+		f.ring[f.head] = k
+		f.head = (f.head + 1) % limit
+	} else {
+		f.ring = append(f.ring, k)
+	}
+	f.entries[k] = v
+}
+
+func normalizeWorktreeRoot(root string) string {
+	if root == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	} else {
+		root = filepath.Clean(root)
+	}
+	if runtime.GOOS == "windows" {
+		root = strings.ToLower(root)
+	}
+	return root
+}
+
+// oversized reports whether dir is memoized as exceeding MaxDBBytes.
+func (m *Manager) oversized(dir string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.oversizedMemos.get(dir)
+	return ok
+}
+
+// markOversized records dir in the bounded FIFO oversized memo.
+func (m *Manager) markOversized(dir string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.oversizedMemos.set(dir, struct{}{})
+}
+
+// wasReset reports whether this Manager already reset dir's clone cache.
+func (m *Manager) wasReset(dir string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.resetDirs.get(dir)
+	return ok
+}
+
+// markReset records that this Manager has reset dir's clone cache.
+func (m *Manager) markReset(dir string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resetDirs.set(dir, struct{}{})
+}
+
+// protectedCount returns the cached trailing protected row count for
+// (dir, normalized root), or 0 when unknown.
+func (m *Manager) protectedCount(dir, root string) int {
+	key := protectedKey{dir: dir, root: normalizeWorktreeRoot(root)}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n, _ := m.protectedCounts.get(key)
+	return n
+}
+
+// setProtectedCount records the trailing protected row count for
+// (dir, normalized root) in the bounded FIFO map.
+func (m *Manager) setProtectedCount(dir, root string, n int) {
+	if n < 0 {
+		n = 0
+	}
+	key := protectedKey{dir: dir, root: normalizeWorktreeRoot(root)}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.protectedCounts.set(key, n)
 }

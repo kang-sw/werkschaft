@@ -7,9 +7,12 @@
 //   - Rows hold raw immutable per-commit data keyed by OID (wsrationale.Commit)
 //     and are shared by every worktree of the clone. Derived rationale is never
 //     stored.
-//   - Completeness is per queried HEAD: every OID of `git rev-list HEAD` is
-//     present. That rev-list order is the result order. A per-HEAD
-//     known-complete tip table is only a fast-path hint.
+//   - Completeness is per queried HEAD, up to MaxHistoryCommits newest commits:
+//     every OID of `git rev-list --max-count=<MaxHistoryCommits+1> HEAD` (or
+//     full history when within MaxHistoryCommits) is present, and that
+//     rev-list order is the result order. A per-HEAD known-complete tip table
+//     is only an uncapped fast-path hint; capped windows never read or write
+//     it, and background trims clear it.
 //   - Missing OIDs are fetched with `git log --no-walk=sorted --stdin` (OIDs on
 //     stdin, never argv) and written with INSERT OR REPLACE in chunked WAL
 //     transactions.
@@ -99,8 +102,9 @@ const (
 // Manager owns open cache handles and background backfills for one process.
 // Handles form a bounded pool keyed by clone project directory: reused while
 // active, closed after IdleClose without use, and capped at MaxHandles with
-// least-recently-used idle eviction. Nothing else (no commit rows) is retained
-// across calls.
+// least-recently-used idle eviction. It also retains bounded per-clone
+// open-failure, oversized, reset, and per-worktree protected-count state
+// across calls; no commit rows are retained in memory.
 type Manager struct {
 	opts Options
 
@@ -126,6 +130,15 @@ type Manager struct {
 	backfilling bool
 	// failed is the bounded negative cache of permanent open failures.
 	failed map[string]openFailure
+	// oversizedMemos records clones that exceeded MaxDBBytes after
+	// reclamation and rebuild, bounded by maxNegativeEntries (FIFO).
+	oversizedMemos fifoMap[string, struct{}]
+	// resetDirs records clones already reset once during this Manager's
+	// lifetime so the MaxDBBytes valve does not ping-pong across worktrees.
+	resetDirs fifoMap[string, struct{}]
+	// protectedCounts caches the trailing protected row count per
+	// (cloneDir, normalized worktree root) after background trims.
+	protectedCounts fifoMap[protectedKey, int]
 }
 
 // NewManager returns a Manager; it opens nothing until first use.
@@ -163,7 +176,15 @@ func NewManager(opts Options) *Manager {
 	if opts.Owner == "" {
 		opts.Owner = defaultOwner()
 	}
-	m := &Manager{opts: opts, open: openStore, handles: map[string]*handle{}, failed: map[string]openFailure{}}
+	m := &Manager{
+		opts:            opts,
+		open:            openStore,
+		handles:         map[string]*handle{},
+		failed:          map[string]openFailure{},
+		oversizedMemos:  newFIFOMap[string, struct{}](maxNegativeEntries),
+		resetDirs:       newFIFOMap[string, struct{}](maxNegativeEntries),
+		protectedCounts: newFIFOMap[protectedKey, int](maxNegativeEntries),
+	}
 	m.lazy.Store(opts.LazyBackfill)
 	m.bgCtx, m.bgCancel = context.WithCancel(context.Background())
 	return m
