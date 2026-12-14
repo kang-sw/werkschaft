@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
@@ -345,15 +346,13 @@ type Options struct {
 	// past ResetsAt + buffer when scheduling a quota continuation (clamped to
 	// [0, max]). Nil uses bounded random jitter.
 	QuotaContinuationJitter func(max time.Duration) time.Duration
-	// Report, when not nil, receives each settled turn of a conversation
-	// with a parent (Runner.Spawn): a turn's end, a failed start, a process
-	// lost mid-turn, and, when the next daemon loads the record, a turn
-	// this daemon's exit cut off. Closing the conversation reports nothing.
-	// It runs on the conversation's loop and must not block on the runner.
-	Report func(TurnReport)
+	// ChildMail enqueues runtime mail at a parent's reply ID, attaching
+	// hold in the same transaction. A nil hold means ordinary delivery.
+	// The runner wakes the mailbox and flushes the parent after enqueue.
+	ChildMail func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error
 	// SupervisorAlert, when not nil, delivers the worker supervisor's alert
 	// about a spawned worker to its external lead parent (ParentLead): a
-	// daemon notice, not a turn report, so it never goes through Report. Nil
+	// daemon notice independent of turn completion. Nil
 	// drops such alerts to the log. A hosted conversation parent takes its
 	// alert through its own loop instead (supervisor.go).
 	SupervisorAlert func(parent ParentRef, text string)
@@ -483,8 +482,6 @@ type Options struct {
 	// startup c.do no-op returns and before Mail.Watch/unpark return (tests).
 	afterUnparkStartupReconcile func(id string)
 	removeRetiredPiArchive      func(string) error // archive removal fault in tests
-	// suppressReportDelivery simulates loss after settlement commits in tests.
-	suppressReportDelivery func(Record) bool
 }
 
 // Runner hosts the agent conversations of one dashboard daemon.
@@ -576,7 +573,6 @@ type Runner struct {
 	collectionMu      sync.Mutex
 	collections       map[string]*spawnCollection
 	collectionMembers map[string]*collectionMember
-	collectionReports map[collectionReport]*spawnCollection
 	// liveOwners mirrors resident *conv entries and parked records
 	// (parkedOwnerSentinel) for lock-free OwnsLive lookups without r.mu or c.mu.
 	liveOwners sync.Map
