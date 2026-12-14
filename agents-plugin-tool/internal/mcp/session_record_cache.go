@@ -127,6 +127,45 @@ type sessionRecordCache struct {
 	// readFile is a test seam for deterministic load/write ordering.
 	readFile func(string) ([]byte, error)
 	stat     func(string) (os.FileInfo, error)
+	// lineage is this root's daemon-shared lineage index, created on first
+	// use (lineageIndex) and closed by SessionRecordCaches.Close.
+	lineage *sessionLineage
+}
+
+// lineageIndex returns this root's persistent lineage, creating it unloaded on
+// first use (no I/O).
+func (c *sessionRecordCache) lineageIndex() *sessionLineage {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lineage == nil {
+		c.lineage = newSessionLineage(c.dirs, true)
+	}
+	return c.lineage
+}
+
+// Close releases every root's lineage index handle (flushing queued index
+// writes best-effort and joining compaction). The daemon calls it at
+// shutdown; a later use runs on RAM plus listings and never reopens the
+// index.
+func (r *SessionRecordCaches) Close() error {
+	r.mu.Lock()
+	caches := make([]*sessionRecordCache, 0, len(r.roots))
+	for _, c := range r.roots {
+		caches = append(caches, c)
+	}
+	r.mu.Unlock()
+	var errs []error
+	for _, c := range caches {
+		c.mu.Lock()
+		l := c.lineage
+		c.mu.Unlock()
+		if l != nil {
+			if err := l.close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (c *sessionRecordCache) seqLocked(path string) uint64 {

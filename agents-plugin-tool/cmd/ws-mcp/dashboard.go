@@ -123,6 +123,9 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	defer closeDoStates()
 	boards := mcp.NewWhiteboardStores(dir, logw)
 	records, sessions, readers := newDaemonReaders(boards)
+	// Close the shared lineage index handles (flushing queued index writes)
+	// at shutdown.
+	defer records.Close()
 	enableDaemonProcessCaches()
 	// StartDaemon starts the runner before it returns the daemon, so the
 	// runner's daemon callbacks are bound once the daemon exists.
