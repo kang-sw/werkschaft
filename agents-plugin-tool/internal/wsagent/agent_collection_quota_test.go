@@ -10,6 +10,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestCollectionQuotaReportRoutesPastExhaustedParent(t *testing.T) {
@@ -27,19 +29,27 @@ func TestCollectionQuotaReportRoutesPastExhaustedParent(t *testing.T) {
 	leaf.nextSent(t)
 	resetsAt := env.currentNow().Add(10 * time.Minute).UnixMilli()
 	env.failWithUsageLimit(pp, "parent quota", resetsAt)
-	eventually(t, "parent quota exhausted", func() bool {
-		return len(env.reportsForChild(leadParent.ReplyID, parent.ID)) == 1
+	wstestutil.Wait(t, "parent quota exhausted", func() (bool, string) {
+		return len(env.mailsForChild(leadParent.ReplyID, parent.ID)) == 1, "waiting for parent exhaustion mail"
 	})
 	env.failWithUsageLimit(leaf, "member quota", resetsAt)
-	eventually(t, "handoff past parent and collection release", func() bool {
-		return len(env.reportsForChild(leadParent.ReplyID, member)) == 1 &&
-			env.h.runner.CollectionRestoreState(parent.ID) == ""
+	wstestutil.Wait(t, "handoff past parent and collection release", func() (bool, string) {
+		return len(env.mailsForChild(leadParent.ReplyID, member)) == 1 &&
+			env.h.runner.CollectionRestoreState(parent.ID) == "", "waiting for hopped child mail and collection release"
 	})
+	leadMails := env.mailsForChild(leadParent.ReplyID, member)
+	if len(leadMails) != 1 || leadMails[0].env.From != "" || leadMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+member || !strings.Contains(leadMails[0].env.Content, "QUOTA EXHAUSTED") || leadMails[0].hold != nil {
+		t.Fatalf("unexpected hopped child mail: %+v", leadMails)
+	}
+	env.h.runner.conv(parent.ID).do(func() {})
+	if mails := env.mailsFor(parent.ID); len(mails) != 0 {
+		t.Fatalf("the exhausted collecting parent received child mail: %+v", mails)
+	}
 	if reports := env.record(t, parent.ID).Reports; len(reports) != 0 {
 		t.Fatalf("the exhausted collecting parent received a report: %v", reports)
 	}
-	if pending := env.record(t, member).PendingReports; len(pending) != 0 {
-		t.Fatalf("the routed report stayed pending: %v", pending)
+	if rec := env.record(t, member); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("the routed member did not settle cleanly: %+v", rec)
 	}
 }
 
@@ -78,9 +88,9 @@ func TestCollectionQuotaAfterManualReleaseKeepsLegacyPark(t *testing.T) {
 	leadProc.nextSent(t)
 	resetsAt := env.currentNow().Add(10 * time.Minute).UnixMilli()
 	env.failWithUsageLimit(leadProc, "lead quota", resetsAt)
-	eventually(t, "lead scheduled quota continuation", func() bool {
+	wstestutil.Wait(t, "lead scheduled quota continuation", func() (bool, string) {
 		qc := env.h.state(lead.ID).QuotaContinuation
-		return qc != nil && qc.Status == QuotaContinuationScheduled
+		return qc != nil && qc.Status == QuotaContinuationScheduled, "waiting for scheduled continuation"
 	})
 
 	caller := LeadCaller(lead.ID, env.h.root, BackendClaude, env.h.config.Config)
@@ -95,38 +105,34 @@ func TestCollectionQuotaAfterManualReleaseKeepsLegacyPark(t *testing.T) {
 	childProc := env.h.backend.waitProc(t, 1)
 	childProc.nextSent(t)
 	env.failWithUsageLimit(childProc, "member quota", resetsAt)
-	select {
-	case <-routing:
-	case <-time.After(5 * time.Second):
-		t.Fatal("exhaustion report did not reach its routing step")
+	wstestutil.WaitSignal(t, "exhaustion report did not reach its routing step", routing)
+	if rec := env.record(t, member); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("expected settled failed member before release: %+v", rec)
 	}
-	pending := env.record(t, member).PendingReports
-	if len(pending) != 1 || pending[0].Result.collectionMember == nil {
-		t.Fatalf("expected a live collected exhaustion report before release: %+v", pending)
+	if state := r.CollectionRestoreState(lead.ID); !strings.Contains(state, member+": terminal, pending report") {
+		t.Fatalf("expected terminal collected member before release: %s", state)
 	}
 	if err := r.AgentCollectionRelease(caller, out.Collection.ID); err != nil {
 		t.Fatal(err)
 	}
 	unblock()
 	parent := r.conv(lead.ID)
-	eventually(t, "legacy quota handoff parks the report", func() bool {
+	wstestutil.Wait(t, "legacy quota handoff parks the report", func() (bool, string) {
 		var parked bool
 		parent.do(func() {
 			parked = parent.reportsParked() && len(parent.rec.Reports) == 1 &&
 				strings.Contains(parent.rec.Reports[0], "ALL ANCESTORS QUOTA-EXHAUSTED") &&
 				strings.Contains(parent.rec.Reports[0], AgentAddress(member))
 		})
-		return parked
+		return parked, "waiting for parked exhaustion report"
 	})
-	if len(env.record(t, member).PendingReports) != 0 || r.CollectionRestoreState(lead.ID) != "" {
-		t.Fatal("the released report remained queued on the child or in the collection")
+	if r.CollectionRestoreState(lead.ID) != "" {
+		t.Fatal("the released collection remained queued")
 	}
-	for _, report := range env.reportsFor(lead.ID) {
-		if report.Parent.Kind == ParentLead {
-			t.Fatal("the parked report produced an immediate lead notification")
-		}
+	if mails := env.mailsFor(lead.ID); len(mails) != 0 {
+		t.Fatalf("the parked report produced immediate child mail: %+v", mails)
 	}
-	noSend(t, leadProc, "parked report must wait for the scheduled continuation")
+	requireNoProcSend(t, env.h, lead.ID, leadProc, "parked report must wait for the scheduled continuation")
 }
 
 func TestCollectionQuotaRetryKeepsMemberPending(t *testing.T) {
@@ -140,12 +146,7 @@ func TestCollectionQuotaRetryKeepsMemberPending(t *testing.T) {
 	b := &wsCompactBackend{}
 	reported := &reports{}
 	r, _ := newMultiHarnessSlotRunner(t, root, slots, home, map[string]Backend{BackendAgy: b}, func(opts *Options) {
-		opts.Report = func(rep TurnReport) {
-			if hold := rep.CollectionHold(); hold != nil {
-				hold.Enqueued()
-			}
-			reported.add(rep)
-		}
+		opts.ChildMail = reported.add
 	})
 	g := r.newSpawnCollection(leadParent, CollectionTurnDone, 60)
 	st, err := r.Spawn(SpawnSpec{
@@ -157,13 +158,13 @@ func TestCollectionQuotaRetryKeepsMemberPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.seal()
-	waitWSCompact(t, "collected worker starts", func() bool {
+	wstestutil.Wait(t, "collected worker starts", func() (bool, string) {
 		p := b.latest()
 		if p == nil {
-			return false
+			return false, "waiting for process"
 		}
 		sent, _ := p.sent()
-		return len(sent) == 1
+		return len(sent) == 1, "waiting for first prompt"
 	})
 	first := b.latest()
 	first.events <- Event{TurnStart: true}
@@ -171,13 +172,13 @@ func TestCollectionQuotaRetryKeepsMemberPending(t *testing.T) {
 		Kind: wslive.NoticeUsageLimit, Text: "quota", ResetsAt: time.Now().Add(time.Hour).UnixMilli(),
 	}}
 	first.events <- Event{TurnEnd: true, TurnError: "quota"}
-	waitWSCompact(t, "collected worker continues on another account", func() bool {
+	wstestutil.Wait(t, "collected worker continues on another account", func() (bool, string) {
 		starts, _, _ := b.snapshot()
 		if len(starts) != 2 || starts[1].AccountSlotID != "alternate" {
-			return false
+			return false, "waiting for alternate slot start"
 		}
 		sent, _ := b.latest().sent()
-		return len(sent) == 1
+		return len(sent) == 1, "waiting for retry prompt"
 	})
 	if got := r.CollectionRestoreState(leadParent.ReplyID); !strings.Contains(got, st.ID+": pending") || len(reported.lead()) != 0 {
 		t.Fatalf("quota failure settled the collected generation: %s, %v", got, reported.lead())
@@ -185,8 +186,15 @@ func TestCollectionQuotaRetryKeepsMemberPending(t *testing.T) {
 	b.latest().events <- Event{TurnStart: true}
 	b.latest().events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "retry completed", Final: true}}
 	b.latest().events <- Event{TurnEnd: true}
-	eventually(t, "retry's report released the group", func() bool {
+	wstestutil.Wait(t, "retry's child mail released the group", func() (bool, string) {
 		got := reported.lead()
-		return len(got) == 1 && got[0].Result.Status == TurnDone && r.CollectionRestoreState(leadParent.ReplyID) == ""
+		return len(got) == 1 && r.CollectionRestoreState(leadParent.ReplyID) == "", "waiting for child mail and collection release"
 	})
+	got := reported.lead()
+	if len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.From != "" || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+st.ID || got[0].env.Content != "retry completed" || got[0].hold == nil || got[0].hold.Held() {
+		t.Fatalf("retry child mail = %+v", got)
+	}
+	if rec, ok := r.recordOf(st.ID); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("retry settled record = %+v (ok=%v)", rec, ok)
+	}
 }
