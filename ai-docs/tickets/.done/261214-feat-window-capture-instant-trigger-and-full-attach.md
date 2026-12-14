@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 2d05177e06a18435
+completed: 2026-12-14
 ---
 
 # Electron Desktop window capture instant trigger and full-window attach
@@ -134,3 +135,8 @@ Verification (integrated at `753115c`):
 - Full `go test ./internal/wsdashboard/`: the first run hit Go's 10m default timeout at 601 s and failed `TestExecJobsChangedReachesTheRailStream` (SSE budget). The rerun with `-timeout 40m` took 797 s and failed only `TestSwitchReadFreshValidation`. Each passes in isolation (the second 3/3), and neither touches the camera surface.
 
 Review (lite): code-review-lite found no Critical or Important issues. One Minor was left as is: the title of the `window-camera-shell.test.ts` test about `capture` being ignored lists `armed`, a state that test does not exercise. code-review-performance:medium was clean.
+
+
+## Resolution (2026-12-14)
+
+Electron always-on Ctrl+Shift+A / Cmd+Shift+A instant capture, one-click picker capture with T0 arm fallback, and full-window attach with 10 MiB size refusal landed (210b870..753115c).
