@@ -386,7 +386,14 @@
       }
     },
     "261214-bug-session-children-full-key-store-scan": {
-      "registered_at": "2026-12-14T07:35:10Z"
+      "registered_at": "2026-12-14T07:35:10Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T10:49:09Z"
+      }
     },
     "261214-bug-wsagent-held-turn-notice-and-reviewer-contract": {
       "registered_at": "2026-12-14T10:16:33Z"
