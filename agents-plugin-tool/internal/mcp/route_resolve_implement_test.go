@@ -102,11 +102,12 @@ func routeStateSnapshot(t *testing.T, server *Server, key string) string {
 }
 
 func TestRouteResolveWrappedCallsMatchTypedVerdictAndState(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	for _, tc := range []struct {
 		name string
@@ -135,14 +136,15 @@ func TestRouteResolveWrappedCallsMatchTypedVerdictAndState(t *testing.T) {
 }
 
 func TestRouteResolveWrappedMalformedEnvelopeDoesNotMutateState(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	for _, tool := range []string{"route.resolve_implement"} {
 		t.Run(tool, func(t *testing.T) {
-			server := NewServer(root, "test")
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			key, _ := parseLoginResponse(t, callLogin(t, server, 200, root, nil))
 			cases := []struct {
 				name string
@@ -174,11 +176,12 @@ func TestRouteResolveWrappedMalformedEnvelopeDoesNotMutateState(t *testing.T) {
 }
 
 func TestRouteResolveWrappedUsesOuterSessionKey(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 300, root, nil))
 
 	for _, tc := range []struct {
@@ -212,13 +215,14 @@ func readTodoInstruction(t *testing.T, server *Server, id int, key, todoKey stri
 }
 
 func TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	runGit(t, root, "switch", "-c", "feature/base")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	enableReviewPhase(t, server, key)
 	writeImplementReadyTicket(t, root, implementReadyFacts())
@@ -287,13 +291,14 @@ func TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda(t *testing.T) {
 // route shape for a ticket target: the installed list opens route -> edit -> review with no stage in between, and no todo mints or names a plan.
 // The target is the plan.
 func TestEnterImplementTicketTargetTodosCarryNoPlanningStage(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	runGit(t, root, "switch", "-c", "feature/base")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	enableReviewPhase(t, server, key)
 	writeImplementReadyTicket(t, root, implementReadyFacts())
@@ -318,12 +323,13 @@ func TestEnterImplementTicketTargetTodosCarryNoPlanningStage(t *testing.T) {
 }
 
 func TestEnterImplementAllocatesFullReviewForBoundedPublicExistingTestChange(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	enableReviewPhase(t, server, key)
 	facts := implementReadyFacts()
@@ -372,15 +378,16 @@ func TestEnterImplementAllocatesFullReviewForBoundedPublicExistingTestChange(t *
 // longer exists, so the same call now yields one execution mode, an independent
 // reviewer, and the standard branch and merge tail.
 func TestEnterImplementSkippedDocsOmitsDocTodos(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	mustWrite(t, root, "README.md", "initialized\n")
 	runGit(t, root, "add", "README.md")
 	runGit(t, root, "commit", "-m", "initial")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	enableReviewPhase(t, server, key)
 
@@ -424,12 +431,13 @@ func TestEnterImplementSkippedDocsOmitsDocTodos(t *testing.T) {
 }
 
 func TestEnterImplementUnbornRepositoryUsesStandardCreatePath(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	enableReviewPhase(t, server, key)
 	jsonText := callToolWithKey(t, server, 2, key, "route.resolve_implement", implementSkipDocsArgs("json"))
@@ -450,6 +458,7 @@ func TestEnterImplementUnbornRepositoryUsesStandardCreatePath(t *testing.T) {
 }
 
 func TestEnterImplementNearMissesPreserveStandardBranchAndMergeTodos(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		branch     string
@@ -478,8 +487,8 @@ func TestEnterImplementNearMissesPreserveStandardBranchAndMergeTodos(t *testing.
 			if tc.branch != "" {
 				runGit(t, root, "switch", "-c", tc.branch)
 			}
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			server := NewServer(root, "test")
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 			enableReviewPhase(t, server, key)
 
@@ -513,13 +522,14 @@ func TestEnterImplementNearMissesPreserveStandardBranchAndMergeTodos(t *testing.
 }
 
 func TestEnterImplementStopsOnImplementBranchWithoutMergeTarget(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	runGit(t, root, "switch", "-c", "implement/old-scope")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	writeImplementReadyTicket(t, root, implementReadyFacts())
@@ -557,6 +567,7 @@ func TestEnterImplementStopsOnImplementBranchWithoutMergeTarget(t *testing.T) {
 }
 
 func TestEnterImplementNewImplPrefixBranchTargetExists(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -572,9 +583,9 @@ func TestEnterImplementNewImplPrefixBranchTargetExists(t *testing.T) {
 	// shared helper (implementTargetBranchName) instead of drifting.
 	runGit(t, root, "switch", "-c", "impl/jot-pug-mossy")
 	runGit(t, root, "switch", "-c", "impl/old-scope")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	args := implementReadyArgs("json")
@@ -609,6 +620,7 @@ func TestEnterImplementNewImplPrefixBranchTargetExists(t *testing.T) {
 // (segments[:2] == "impl/ws-dashboard-dev") must rev-parse-verify a ref that
 // really exists on disk for the conflict to be detected.
 func TestEnterImplementCreatePathMergeRootRefConflictDetectedByRealGit(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -623,9 +635,9 @@ func TestEnterImplementCreatePathMergeRootRefConflictDetectedByRealGit(t *testin
 	// The current branch becomes the merge root the create path derives
 	// automatically; it must not itself be impl/- or implement/-prefixed.
 	runGit(t, root, "switch", "-c", "ws-dashboard-dev")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	args := implementReadyArgs("json")
@@ -715,6 +727,7 @@ func assertEditAnchorClause(t *testing.T, prep string, declared bool) {
 // route.resolve_implement path in handleEnterImplement: the clause is read from
 // record.Root's AGENTS.md.
 func TestEnterImplementTypedPathRendersDeclaredBindingAnchor(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		declared bool
@@ -727,13 +740,13 @@ func TestEnterImplementTypedPathRendersDeclaredBindingAnchor(t *testing.T) {
 			root := t.TempDir()
 			initGit(t, root)
 			runGit(t, root, "switch", "-c", "feature/base")
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 			if tc.declared {
 				writeBindingAnchorAGENTS(t, root)
 			} else {
 				writeSectionlessAGENTS(t, root)
 			}
-			server := NewServer(root, "test")
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 			writeImplementReadyTicket(t, root, implementReadyFacts())
 			callToolWithKey(t, server, 2, key, "route.resolve_implement", implementReadyArgs("text"))

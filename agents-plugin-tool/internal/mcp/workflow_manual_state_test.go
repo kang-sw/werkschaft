@@ -129,13 +129,13 @@ func callToolNoKey(t *testing.T, server *Server, id int, name string, args map[s
 // --- Phase 3a: ws.workflow_manual integration tests --------------------------
 
 func TestWorkflowManualFreshMode(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	// Fresh mode: call with the reserved sentinel key (not keyless). The sentinel
 	// is never minted, so the keyed lead-only gate sees a lookup-miss and skips;
@@ -152,13 +152,13 @@ func TestWorkflowManualFreshMode(t *testing.T) {
 }
 
 func TestWorkflowManualFreshModeWithRoot(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	// Fresh-with-root mode: sentinel key + root supplied. The handler must mint a
 	// lead session key inline and return Session Key
@@ -211,12 +211,13 @@ func TestWorkflowManualFreshModeWithRoot(t *testing.T) {
 }
 
 func TestWorkflowManualKeylessRejected(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	// Keyless call must be rejected with a required session_key error.
 	resp := callToolNoKey(t, server, 5002, "workflow_manual", nil)
@@ -227,12 +228,13 @@ func TestWorkflowManualKeylessRejected(t *testing.T) {
 }
 
 func TestWorkflowManualDelegateKeyBlocked(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	// Mint a delegate-scoped key directly.
 	delegateKey, err := server.sessions.mint(root, roleDelegate, "")
@@ -263,13 +265,13 @@ func TestWorkflowManualDelegateKeyBlocked(t *testing.T) {
 }
 
 func TestWorkflowManualContinueMode(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5100, root, nil))
 
 	// Enter implement mode to populate agenda+todos.
@@ -301,13 +303,13 @@ func TestWorkflowManualContinueMode(t *testing.T) {
 // TestWorkflowManualTodoInstructionFull pins the lead's recovery read: the
 // session-state todo section shows complete instructions, not the preview.
 func TestWorkflowManualTodoInstructionFull(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5110, root, nil))
 	longInstruction := "Restore this todo instruction through the workflow manual summary path with the extra full detail."
 
@@ -329,13 +331,14 @@ func TestWorkflowManualTodoInstructionFull(t *testing.T) {
 }
 
 func TestWorkflowManualUnknownKey(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	cacheDir := filepath.Join(t.TempDir(), "cache")
-	t.Setenv("WS_CACHE_HOME", cacheDir)
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheDir, "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	// Use a syntactically valid but never-minted key.
 	badKey := "no-such-key-here"
@@ -364,12 +367,13 @@ func TestWorkflowManualUnknownKey(t *testing.T) {
 }
 
 func TestWorkflowManualGitCommitReinjection(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5300, root, nil))
 
@@ -429,8 +433,8 @@ func TestWorkflowManualGitCommitReinjection(t *testing.T) {
 	// Create a new session with no todos, commit, and check the output shape.
 	root2 := t.TempDir()
 	initGit(t, root2)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server2 := NewServer(root2, "test")
+	env2 := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server2 := NewServerWithOptions(ServerOptions{Root: root2, Version: "test", Env: env2})
 	t.Cleanup(server2.Close)
 	key2, _ := parseLoginResponse(t, callLogin(t, server2, 5400, root2, nil))
 
@@ -474,11 +478,12 @@ func TestWorkflowManualGitCommitReinjection(t *testing.T) {
 }
 
 func TestGitCommitOmitsTodoReminderForAnAllDoneList(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5500, root, nil))
 
@@ -532,13 +537,13 @@ func TestAppendSessionKeyTip(t *testing.T) {
 // --- 260702: ws.workflow_state integration tests -----------------------------
 
 func TestWorkflowStateReturnsSessionStateOnly(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	ordinaryToolInventory(t, server)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5500, root, nil))
 
@@ -588,13 +593,13 @@ func TestWorkflowStateReturnsSessionStateOnly(t *testing.T) {
 // computeNotes(rec.Root) text workflow_manual's CONTINUE branch does, or the
 // two responses silently diverge only when a note actually exists.
 func TestWorkflowStateByteIdenticalToWorkflowManualWhenNotesPresent(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	ordinaryToolInventory(t, server)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5505, root, nil))
 
@@ -620,12 +625,13 @@ func TestWorkflowStateByteIdenticalToWorkflowManualWhenNotesPresent(t *testing.T
 }
 
 func TestWorkflowStateEmptySessionReturnsEmptyPayloadNotError(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5510, root, nil))
 
 	// The session has no agenda or todos.
@@ -645,12 +651,13 @@ func TestWorkflowStateEmptySessionReturnsEmptyPayloadNotError(t *testing.T) {
 }
 
 func TestWorkflowStateKeylessRejected(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	resp := callToolNoKey(t, server, 5520, "workflow_state", nil)
 
@@ -663,12 +670,13 @@ func TestWorkflowStateKeylessRejected(t *testing.T) {
 }
 
 func TestWorkflowStateDelegateKeyBlockedSameAsWorkflowManual(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	delegateKey, err := server.sessions.mint(root, roleDelegate, "")
 	if err != nil {
@@ -698,13 +706,14 @@ func TestWorkflowStateDelegateKeyBlockedSameAsWorkflowManual(t *testing.T) {
 }
 
 func TestWorkflowStateUnknownKeySameFailLoudAsWorkflowManual(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	cacheDir := filepath.Join(t.TempDir(), "cache")
-	t.Setenv("WS_CACHE_HOME", cacheDir)
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheDir, "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	badKey := "no-such-key-here"
 	manualResp := callToolWithKey(t, server, 5540, badKey, "workflow_manual", nil)
@@ -736,12 +745,13 @@ func TestWorkflowStateUnknownKeySameFailLoudAsWorkflowManual(t *testing.T) {
 }
 
 func TestWorkflowStateFreshSentinelIsFailLoudNotFresh(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	// The fresh-bootstrap sentinel is never a stored record; workflow_state has
 	// no FRESH mode, so it must fall through to the same fail-loud path as any

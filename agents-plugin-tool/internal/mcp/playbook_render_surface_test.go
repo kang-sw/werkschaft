@@ -408,14 +408,14 @@ func TestPlaybookRenderToolTierOverride(t *testing.T) {
 // workflow preference writers still require lead authority even though they
 // write global config.
 func TestWorkflowPreferenceWritersRequireLeadSessionKey(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	// Mint a delegate-scoped key directly (a delegate never logs in; it receives
 	// a render-minted key). The keyed gate must reject workflow preference writes.
 	delegateKey, err := server.sessions.mint(root, roleDelegate, "")

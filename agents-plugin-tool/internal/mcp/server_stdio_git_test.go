@@ -76,6 +76,7 @@ func TestActiveImplTicketFailsClosedOnUnreadableInventory(t *testing.T) {
 }
 
 func TestServeStdioGitStatusImplTicketContract(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	for _, status := range []string{"idea", "todo", "ready"} {
 		t.Run(status, func(t *testing.T) {
@@ -86,8 +87,8 @@ func TestServeStdioGitStatusImplTicketContract(t *testing.T) {
 			runGit(t, root, "add", ".")
 			runGit(t, root, "commit", "-m", "ticket")
 			runGit(t, root, "checkout", "-b", "impl/base/"+wskey.Derive(stem, 3))
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			server := NewServer(root, "test")
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 			text := callToolWithKey(t, server, 2, key, "git.status", nil)
 			jsonText := callToolWithKey(t, server, 3, key, "git.status", map[string]any{"format": "json"})
@@ -107,6 +108,7 @@ func TestServeStdioGitStatusImplTicketContract(t *testing.T) {
 }
 
 func TestServeStdioGitStatusJSONNudge(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 
 	t.Run("missing", func(t *testing.T) {
@@ -116,8 +118,8 @@ func TestServeStdioGitStatusJSONNudge(t *testing.T) {
 		runGit(t, root, "add", ".")
 		runGit(t, root, "commit", "-m", "ticket")
 		runGit(t, root, "checkout", "-b", "impl/base/no-match")
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		server := NewServer(root, "test")
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 		text := callToolWithKey(t, server, 2, key, "git.status", nil)
 		jsonText := callToolWithKey(t, server, 3, key, "git.status", map[string]any{"format": "json"})
@@ -148,8 +150,8 @@ func TestServeStdioGitStatusJSONNudge(t *testing.T) {
 		runGit(t, root, "add", ".")
 		runGit(t, root, "commit", "-m", "tickets")
 		runGit(t, root, "checkout", "-b", "impl/base/"+wskey.Derive(stem, 3))
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		server := NewServer(root, "test")
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 		text := callToolWithKey(t, server, 2, key, "git.status", nil)
 		jsonText := callToolWithKey(t, server, 3, key, "git.status", map[string]any{"format": "json"})
@@ -1073,6 +1075,7 @@ func TestFormatTicketChangeStatusDeletion(t *testing.T) {
 }
 
 func TestGitLogPathFilters(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -1081,8 +1084,8 @@ func TestGitLogPathFilters(t *testing.T) {
 		runGit(t, root, "add", "--", name)
 		runGit(t, root, "commit", "-m", name)
 	}
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	filtered := callToolWithKey(t, server, 2, key, "git.log", map[string]any{"paths": []string{"chosen.txt"}, "format": "json"})
 	var result struct {
@@ -1341,12 +1344,13 @@ func TestActiveImplTicketClosingAndEdgeCases(t *testing.T) {
 }
 
 func TestServeStdioGitStatusClosingContract(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 
 	assertClosingStdio := func(t *testing.T, root, stem, closeDir, relPath string) gitStatusResult {
 		t.Helper()
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		server := NewServer(root, "test")
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 		text := callToolWithKey(t, server, 2, key, "git.status", nil)
 		jsonText := callToolWithKey(t, server, 3, key, "git.status", map[string]any{"format": "json"})
@@ -1456,8 +1460,8 @@ func TestServeStdioGitStatusClosingContract(t *testing.T) {
 		runGit(t, root, "commit", "-m", "already closed ticket")
 		runGit(t, root, "checkout", "-b", "impl/base/"+wskey.Derive(stem, 3))
 
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		server := NewServer(root, "test")
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 		text := callToolWithKey(t, server, 2, key, "git.status", nil)
 		jsonText := callToolWithKey(t, server, 3, key, "git.status", map[string]any{"format": "json"})

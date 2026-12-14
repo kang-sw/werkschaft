@@ -11,12 +11,13 @@ import (
 )
 
 func TestServeStdioTodoKeyNormalization(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 903000, root, nil))
 
 	if got := callToolWithKey(t, server, 1, key, "todo.add", map[string]any{
@@ -50,12 +51,13 @@ func TestServeStdioTodoKeyNormalization(t *testing.T) {
 }
 
 func TestServeStdioTodoAddErrorBranches(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 903200, root, nil))
 
 	// title is advertised as required. Omitted and empty values must fail before
@@ -193,12 +195,13 @@ func TestServeStdioTodoAddErrorBranches(t *testing.T) {
 // behavior already proven by TestTodoInsertAndCheck. This verifies the
 // dispatch-level wiring reuses todoAppend/todoInsert unchanged.
 func TestServeStdioTodoAddReproducesOldPlacements(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 903300, root, nil))
 
 	// end (equivalent to the old plain-append tool): a, then c.
@@ -248,12 +251,13 @@ func TestServeStdioTodoAddReproducesOldPlacements(t *testing.T) {
 }
 
 func TestServeStdioTodoInstructionReadSurface(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 903100, root, nil))
 
 	if got := callToolWithKey(t, server, 1, key, "todo.add", map[string]any{
@@ -325,12 +329,13 @@ func TestServeStdioTodoInstructionReadSurface(t *testing.T) {
 }
 
 func TestServeStdioTodoListInstructionRendering(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 903150, root, nil))
 	longInstruction := "Render this instruction preview through summary mode while preserving full mode details beyond sixty characters."
 	wantPreview := "Render this instruction preview through summary mode while p"
@@ -359,12 +364,13 @@ func TestServeStdioTodoListInstructionRendering(t *testing.T) {
 }
 
 func TestServeStdioTodoCheckCheckpointRendering(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 903175, root, nil))
 
 	for i, item := range []struct {
@@ -443,12 +449,13 @@ func TestTodoCheckToolSchemaHasNoFormat(t *testing.T) {
 }
 
 func TestServeStdioTodoReorderHandler(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 901000, root, nil))
 
 	// Build a known list a,b,c,d via the append handler so the reorder handler
@@ -509,12 +516,13 @@ func TestServeStdioTodoReorderHandler(t *testing.T) {
 }
 
 func TestServeStdioAgendaHandler(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902000, root, nil))
 
 	// set: an arbitrary nested object value must JSON-marshal and round-trip.
@@ -556,12 +564,13 @@ func TestServeStdioAgendaHandler(t *testing.T) {
 }
 
 func TestServeStdioAgendaListHandler(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 903000, root, nil))
 
 	// empty agenda -> explicit no-blobs message, not an error.
@@ -630,12 +639,13 @@ func TestServeStdioAgendaListHandler(t *testing.T) {
 }
 
 func TestServeStdioAgendaSetMerge(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 904000, root, nil))
 
 	id := 4000
@@ -811,12 +821,13 @@ func TestRenderSessionStateAgendaSizeNoteCountsResolverBlobs(t *testing.T) {
 }
 
 func TestServeStdioAgendaSetSizeNote(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 904000, root, nil))
 
 	// A string value of m runes is stored as m+2 bytes (its JSON quotes).
@@ -865,14 +876,15 @@ func TestServeStdioAgendaSetSizeNote(t *testing.T) {
 }
 
 func TestServeStdioTodoListRequiresSessionKey(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	// Call ws.todo.list with no session_key at all: must be a compact error, not a panic.
 	var out bytes.Buffer
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	if err := server.ServeStdio(context.Background(), strings.NewReader(
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"todo.list","arguments":{}}}`+"\n",

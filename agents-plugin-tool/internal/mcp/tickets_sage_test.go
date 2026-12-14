@@ -425,6 +425,7 @@ func TestServeStdioSageGateDispatch(t *testing.T) {
 // since the stop writes nothing), and tickets.move's error, with the ticket
 // left in todo/.
 func TestServeStdioOpenDecisionQueueRefusals(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	stem := "260101-feat-odq"
@@ -432,10 +433,9 @@ func TestServeStdioOpenDecisionQueueRefusals(t *testing.T) {
 	mustWrite(t, root, ticketRel,
 		"---\ntitle: Sage\n---\n\n## Open Decision Queue\n\n(1) [open] Pick a bound.\n\n## Route Facts\n\n| fact | value |\n|---|---|\n| scope.span | single-file |\n\nBody.\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 9711, root, nil))
 
 	gate := callToolWithKey(t, server, 9712, key, "tickets.sage_gate", map[string]any{"stem": stem, "landing": "ready"})
@@ -455,6 +455,7 @@ func TestServeStdioOpenDecisionQueueRefusals(t *testing.T) {
 }
 
 func TestServeStdioSageGateDetectsStaleCompletedReview(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	ticketRel := filepath.Join("ai-docs", "tickets", "ready", "260101-feat-stale.md")
@@ -467,10 +468,9 @@ func TestServeStdioSageGateDetectsStaleCompletedReview(t *testing.T) {
 		"---\ntitle: Sage\nsage-review-design: completed\nsage-review-completeness: completed\n---\n\n## Route Facts\n\n| fact | value |\n|---|---|\n| scope.span | single-file |\n\nChanged body.\n")
 	runGit(t, root, "add", ticketRel)
 	runGit(t, root, "commit", "-m", "edit after review")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 9707, root, nil))
 
 	resp := callToolWithKey(t, server, 9708, key, "tickets.sage_gate", map[string]any{
@@ -498,6 +498,7 @@ func TestServeStdioSageGateDetectsStaleCompletedReview(t *testing.T) {
 // ws/git.commit call handed to the caller, whose `-A` staging sweeps the whole
 // uncommitted ticket into a commit describing only the posture flip).
 func TestServeStdioSageGateDeclineDoesNotAutoCommit(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	ticketRel := filepath.Join("ai-docs", "tickets", "todo", "260101-feat-decline.md")
@@ -507,10 +508,9 @@ func TestServeStdioSageGateDeclineDoesNotAutoCommit(t *testing.T) {
 	runGit(t, root, "add", ticketRel)
 	runGit(t, root, "commit", "-m", "initial ticket")
 	logBefore := runGitOutput(t, root, "log", "--oneline")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 9705, root, nil))
 
 	resp := callToolWithKey(t, server, 9706, key, "tickets.sage_gate", map[string]any{
@@ -552,6 +552,7 @@ func TestServeStdioSageGateDeclineDoesNotAutoCommit(t *testing.T) {
 }
 
 func TestServeStdioSageStampDispatch(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	ticketRel := filepath.Join("ai-docs", "tickets", "todo", "260101-feat-sr.md")
@@ -565,10 +566,9 @@ func TestServeStdioSageStampDispatch(t *testing.T) {
 	runGit(t, root, "add", ticketRel)
 	runGit(t, root, "commit", "-m", "initial ticket")
 	logBefore := runGitOutput(t, root, "log", "--oneline")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 9801, root, nil))
 
 	resp := callToolWithKey(t, server, 9802, key, "tickets.sage_stamp", map[string]any{
@@ -629,15 +629,15 @@ func TestServeStdioSageStampDispatch(t *testing.T) {
 // is genuinely new enforcement — the pre-rename tickets.sage_record carried
 // no isLeadOnlyTool entry, so a delegate key could reach it.
 func TestServeStdioSageStampDelegateKeyBlocked(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", "260101-feat-blocked.md"),
 		"---\ntitle: Sage\nsage-review-design: required\n---\n\n## Route Facts\n\n| fact | value |\n|---|---|\n| scope.span | single-file |\n\nBody.\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	delegateKey, err := server.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatalf("mint delegate key: %v", err)
@@ -671,12 +671,12 @@ func TestServeStdioSageStampDelegateKeyBlocked(t *testing.T) {
 }
 
 func TestServeStdioActionableTodoGateRejects(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 9800, root, nil))
 	for _, category := range []string{"feat", "bug", "refactor", "chore"} {
 		stem := "260101-" + category + "-todo"

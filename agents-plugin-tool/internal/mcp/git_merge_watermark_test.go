@@ -255,10 +255,11 @@ func TestWatermarkAndReleaseOverridesAreIndependent(t *testing.T) {
 }
 
 func TestWatermarkMCPMergeStructuredRefusal(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root, branch, _ := watermarkFixture(t, "develop")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	args := map[string]any{"branch": branch, "title": "merge(test): gated", "ai_context": []string{"Exercise explicit require."}, "format": "json"}
 	// Root-aware calls retain their mandatory authentication boundary.
 	keyless := callToolOnce(t, s, 1, "git.merge", args)

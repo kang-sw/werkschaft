@@ -896,15 +896,16 @@ func TestConfigPromptUnsetSessionScope(t *testing.T) {
 // (claude, codex, pi, *) rather than the old hard-coded
 // "claude, codex, or *".
 func TestConfigPromptSetRejectsUnresolvedEmptyHarness(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	// No s.observeHarness call: the session harness stays "" throughout.
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 920099, root, nil))
 
 	resp := callToolOnce(t, s, 1, "config.tune", map[string]any{
@@ -925,14 +926,15 @@ func TestConfigPromptSetRejectsUnresolvedEmptyHarness(t *testing.T) {
 // guards and the omitted-scope path (DefaultScope → project), which the happy-path
 // end-to-end test does not exercise.
 func TestConfigPromptSetValidationAndDefaultScope(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	s.observeHarness("test", "claude")
 	key, _ := parseLoginResponse(t, callLogin(t, s, 920100, root, nil))
 
@@ -1298,15 +1300,15 @@ func TestConfigTuningCatalogProjectsPromptAndSchemaKnobs(t *testing.T) {
 }
 
 func TestConfigTuneSageReviewScopesAndValidation(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 900450, root, nil))
 
 	for i, tc := range []struct {

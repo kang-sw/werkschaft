@@ -452,12 +452,12 @@ func TestImplMergeRequiresExactLocalRefsDespiteTagShadows(t *testing.T) {
 }
 
 func TestImplMergeReleaseMCPRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, noAgent := range []string{"0", "1"} {
 		t.Run(noAgent, func(t *testing.T) {
-			t.Setenv("WS_MCP_NO_AGENT", noAgent)
 			root, branch := mergeFixture(t, "main")
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			s := NewServer(root, "test")
+			env := parallelTestEnv(t, "WS_MCP_NO_AGENT="+noAgent, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+			s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			t.Cleanup(s.Close)
 			ordinaryToolInventory(t, s)
 			props := toolPropertiesByName(t, callToolsList(t, s), "git.merge")
@@ -1053,9 +1053,10 @@ func TestImplMergeRejectsCheckoutShorthand(t *testing.T) {
 }
 
 func TestImplMergeMCPAuthorityAndSchema(t *testing.T) {
+	t.Parallel()
 	root, branch := mergeFixture(t, "develop")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(s.Close)
 	ordinaryToolInventory(t, s)
 	props := toolPropertiesByName(t, callToolsList(t, s), "git.merge")
@@ -1085,9 +1086,10 @@ func TestImplMergeMCPAuthorityAndSchema(t *testing.T) {
 // ai_context" message stringList's silent nil-coercion would otherwise
 // produce (indistinguishable from an omitted field).
 func TestGitMergeRejectsNonArrayAIContext(t *testing.T) {
+	t.Parallel()
 	root, branch := mergeFixture(t, "develop")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -1200,14 +1202,14 @@ func TestGenericMergeRefusals(t *testing.T) {
 }
 
 func TestGenericMergeReleaseMCP(t *testing.T) {
+	t.Parallel()
 	for _, noAgent := range []string{"0", "1"} {
 		for _, branch := range []string{"goal/main/topic", "epic/topic", "develop"} {
 			t.Run(noAgent+"/"+branch, func(t *testing.T) {
-				t.Setenv("WS_MCP_NO_AGENT", noAgent)
 				root, old := mergeFixture(t, "main")
 				runGit(t, root, "branch", "-m", old, branch)
-				t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-				s := NewServer(root, "test")
+				env := parallelTestEnv(t, "WS_MCP_NO_AGENT="+noAgent, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+				s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 				t.Cleanup(s.Close)
 				key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 				if err != nil {
@@ -1404,11 +1406,12 @@ func TestImplMergeRefusesTargetHeldElsewhere(t *testing.T) {
 // response. See mkHeld's canonicalization comment above for why the pool
 // path is derived through canonicalRootForTest.
 func TestImplMergeDispatchClassifiesHeldTargetByPool(t *testing.T) {
+	t.Parallel()
 	t.Run("pool-holder", func(t *testing.T) {
 		root, branch := mergeFixture(t, "develop")
 		root = canonicalRootForTest(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		s := NewServer(root, "test")
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, err := s.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatal(err)
@@ -1458,8 +1461,8 @@ func TestImplMergeDispatchClassifiesHeldTargetByPool(t *testing.T) {
 	t.Run("legacy-pool-holder", func(t *testing.T) {
 		root, branch := mergeFixture(t, "develop")
 		root = canonicalRootForTest(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		s := NewServer(root, "test")
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, err := s.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatal(err)
@@ -1487,8 +1490,8 @@ func TestImplMergeDispatchClassifiesHeldTargetByPool(t *testing.T) {
 	t.Run("plain-holder", func(t *testing.T) {
 		root, branch := mergeFixture(t, "develop")
 		root = canonicalRootForTest(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		s := NewServer(root, "test")
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, err := s.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatal(err)

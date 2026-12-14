@@ -57,6 +57,7 @@ func implIdentityRouteArgs(stem, path, allowRename string) map[string]any {
 }
 
 func TestImplIdentityResolveProvisionRouteIntegration(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	for _, tc := range []struct {
 		name, base string
@@ -77,8 +78,8 @@ func TestImplIdentityResolveProvisionRouteIntegration(t *testing.T) {
 				runGit(t, root, "checkout", "-b", tc.base)
 			}
 
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			server := NewServer(root, "test")
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			ordinaryToolInventory(t, server)
 			key, err := server.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 			if err != nil {
@@ -157,14 +158,15 @@ func TestImplIdentityResolveProvisionRouteIntegration(t *testing.T) {
 }
 
 func TestResolveImplBranchRequestValidationAndDefaultFormat(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	root = canonicalRootForTest(t, root)
 	runGit(t, root, "checkout", "-b", "develop")
 	runGit(t, root, "commit", "--allow-empty", "-m", "fixture")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := server.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -203,6 +205,7 @@ func TestResolveImplBranchRequestValidationAndDefaultFormat(t *testing.T) {
 }
 
 func TestImplIdentityVouchedLandedTargetRoute(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	for _, base := range []string{"develop", "goal/develop/topic"} {
 		for _, uniqueTarget := range []bool{false, true} {
@@ -238,8 +241,8 @@ func TestImplIdentityVouchedLandedTargetRoute(t *testing.T) {
 				baseTip := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", base)))
 				upstream := string(runGitOutput(t, root, "config", "--get-regexp", "^branch\\."))
 
-				t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-				server := NewServer(root, "test")
+				env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+				server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 				key, err := server.sessions.mint(root, roleLead, "")
 				if err != nil {
 					t.Fatal(err)
@@ -338,6 +341,7 @@ func TestParseImplementPolicyRejectsMalformedIdentityVouch(t *testing.T) {
 }
 
 func TestImplIdentityVouchRouteConsumption(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -351,8 +355,8 @@ func TestImplIdentityVouchRouteConsumption(t *testing.T) {
 	runGit(t, root, "checkout", "-b", branch)
 	runGit(t, root, "commit", "--allow-empty", "-m", "unmerged fixture work")
 
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := server.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -398,6 +402,7 @@ func TestImplIdentityVouchRouteConsumption(t *testing.T) {
 // tip so route.resolve_implement continues cleanly, while an unlanded leftover
 // with unique commits is preserved rather than discarded.
 func TestImplIdentityMergedLeftoverResolveAcquireRoute(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -408,8 +413,8 @@ func TestImplIdentityMergedLeftoverResolveAcquireRoute(t *testing.T) {
 	runGit(t, root, "add", ".")
 	runGit(t, root, "commit", "-m", "fixture")
 
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := server.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -510,6 +515,7 @@ func TestImplIdentityMergedLeftoverResolveAcquireRoute(t *testing.T) {
 // silent recreate or discard without the lead's identity vouch, recreate once
 // vouched, and a leftover carrying unique commits is never recreated.
 func TestImplIdentityMergedLeftoverUnderDifferentProvisionedBranch(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	for _, tc := range []struct {
 		name         string
@@ -551,8 +557,8 @@ func TestImplIdentityMergedLeftoverUnderDifferentProvisionedBranch(t *testing.T)
 			provisioned := "impl/develop/permission-p3-codex"
 			runGit(t, root, "switch", "-c", provisioned)
 
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			server := NewServer(root, "test")
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			key, err := server.sessions.mint(root, roleLead, "")
 			if err != nil {
 				t.Fatal(err)
