@@ -69,6 +69,11 @@ Runs between **Route** and **Review** in the Worker Protocol below:
    suites to one integrated run at phase/ticket end. Each leaf records deferred
    commands under `omitted:` for you to run. Escalate leaf verification only
    for the explicit reasons in the Implementation Playbook.
+   A leaf's done report can cite a commit that never landed. Before the next
+   leaf or the Result, confirm each cited commit exists on your branch and
+   touches the leaf's assigned paths (`git show --stat <sha>`); on mismatch,
+   message the same leaf with the discrepancy, then spawn a fresh leaf if it
+   persists.
    Prose leaves run named prose checks and commit only when explicitly
    requested; otherwise you commit their returned files.
    You own review dispositions; assign non-trivial repair edits to a fresh
