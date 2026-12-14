@@ -13,6 +13,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestLauncherMailboxStreamEndsWhenPOSIXParentIsKilled(t *testing.T) {
@@ -45,12 +46,14 @@ func TestLauncherMailboxStreamEndsWhenPOSIXParentIsKilled(t *testing.T) {
 		}
 		first <- err
 	}()
+	firstTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer firstTimer.Stop()
 	select {
 	case err := <-first:
 		if err != nil {
 			t.Fatalf("first arrival: %v; stderr %s", err, parent.stderr.String())
 		}
-	case <-time.After(10 * time.Second):
+	case <-firstTimer.C:
 		t.Fatalf("no stream arrival; stderr %s", parent.stderr.String())
 	}
 	paths := wsmailbox.Paths{State: wsstate.Options{CacheHome: cache}}
@@ -75,29 +78,30 @@ func TestLauncherMailboxStreamEndsWhenPOSIXParentIsKilled(t *testing.T) {
 		_, err := io.Copy(io.Discard, parent.out)
 		ended <- err
 	}()
+	endTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer endTimer.Stop()
 	select {
 	case err := <-ended:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-endTimer.C:
 		t.Fatal("launcher survived its parent's SIGKILL with ignored stdin")
 	}
 	_ = waitExit(t, parent.cmd, 5*time.Second)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitListeningMarkerCleared(t, paths, key, "parent death left the daemon wait's marker alive")
+}
+
+// waitListeningMarkerCleared waits until key's listening marker is gone.
+func waitListeningMarkerCleared(t *testing.T, paths wsmailbox.Paths, key, condition string) {
+	t.Helper()
+	wstestutil.Wait(t, condition, func() (bool, string) {
 		_, ok, err := paths.ReadListeningMarker(key)
 		if err != nil {
-			t.Fatal(err)
+			return false, err.Error()
 		}
-		if !ok {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("parent death left the daemon wait's marker alive")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return !ok, "listening marker still present"
+	})
 }
 
 func TestLauncherMailboxStreamSurvivesArrivalsAndTimeoutThenSignal(t *testing.T) {
@@ -127,6 +131,8 @@ func TestLauncherMailboxStreamSurvivesArrivalsAndTimeoutThenSignal(t *testing.T)
 			line, err := client.out.ReadBytes('\n')
 			got <- result{line, err}
 		}()
+		timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+		defer timer.Stop()
 		select {
 		case r := <-got:
 			var arrival map[string]any
@@ -134,7 +140,7 @@ func TestLauncherMailboxStreamSurvivesArrivalsAndTimeoutThenSignal(t *testing.T)
 				t.Fatalf("arrival %q, err %v, stderr %s", r.line, r.err, client.stderr.String())
 			}
 			return string(r.line)
-		case <-time.After(10 * time.Second):
+		case <-timer.C:
 			t.Fatalf("no stream arrival; stderr %s", client.stderr.String())
 		}
 		return ""
@@ -161,18 +167,5 @@ func TestLauncherMailboxStreamSurvivesArrivalsAndTimeoutThenSignal(t *testing.T)
 		t.Fatal(err)
 	}
 	_ = waitExit(t, client.cmd, 5*time.Second)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		_, ok, err := paths.ReadListeningMarker(key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !ok {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("launcher signal left the daemon wait and marker alive")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitListeningMarkerCleared(t, paths, key, "launcher signal left the daemon wait and marker alive")
 }
