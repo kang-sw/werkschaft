@@ -49,9 +49,6 @@ func (s *Server) daemonUnavailableError(dir string, cause error) error {
 	if configRoot != "" {
 		rootDesc = fmt.Sprintf("cache root %s, config root %s", cacheRoot, configRoot)
 	}
-	if s.directStdio {
-		return fmt.Errorf("dashboard daemon is unavailable for %s (recoverable; start or enable the daemon with `ws-mcp daemon-start` for the same root and retry): %w", rootDesc, cause)
-	}
 	return fmt.Errorf("dashboard daemon is unavailable for %s: run `ws-mcp daemon-start` for the same root: %w", rootDesc, cause)
 }
 
@@ -82,11 +79,8 @@ func (s *Server) closeMetaHTTPClient() {
 	}
 }
 
-// withDaemonMeta runs fn against the verified daemon for dir. For direct
-// serve --stdio sessions, a daemon-unavailable error triggers EnsureDaemon once
-// under the existing dashboard policy and retries once before returning a
-// recoverable unavailable error. Raw out-of-daemon calls never auto-start a
-// daemon.
+// withDaemonMeta runs fn against the verified daemon for dir and wraps
+// ErrDaemonUnavailable with cache and config root diagnostics.
 func (s *Server) withDaemonMeta(dir string, fn func() error) error {
 	err := fn()
 	if err == nil {
@@ -94,25 +88,6 @@ func (s *Server) withDaemonMeta(dir string, fn func() error) error {
 	}
 	if !errors.Is(err, wsdashboard.ErrDaemonUnavailable) {
 		return err
-	}
-	if s.directStdio && s.ensureDaemon != nil {
-		ensured := false
-		s.ensureMetaOnce.Do(func() {
-			ensured = true
-			s.ensureDaemon()
-		})
-		if ensured {
-			// Ensure may publish from another process.
-			// Retry discovery without the failed endpoint read's lease.
-			wsstate.InvalidateReadCache(filepath.Join(dir, "endpoint.json"))
-			if retryErr := fn(); retryErr == nil {
-				return nil
-			} else if !errors.Is(retryErr, wsdashboard.ErrDaemonUnavailable) {
-				return retryErr
-			} else {
-				err = retryErr
-			}
-		}
 	}
 	return s.daemonUnavailableError(dir, err)
 }
