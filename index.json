@@ -619,7 +619,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T22:14:46Z"
+        "touched_at": "2026-12-14T22:15:14Z",
+        "impl": {
+          "branch": "impl/develop/urban-gory-plod"
+        }
       }
     },
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
