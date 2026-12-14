@@ -143,7 +143,7 @@ func TestSettingsTierRoutingTierBadgesAtomicSave(t *testing.T) {
 	opts.ProjectRoot = root
 	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
 	multiOld := json.RawMessage(`{"bundles":{"old":{"slots":{"small":{"harness":"codex","model":"m"},"medium":{"harness":"claude","model":"m"}}},"kept":{"slots":{"small":{"harness":"codex","model":"m"}}},"legacy":{"harness":"codex","model":"m"}}}`)
-	tierBadge := json.RawMessage(`{"old":{"small":{"mode":"custom","text":"AB","color":"#123456"},"medium":{"mode":"harness"}},"kept":{"small":{"mode":"harness"}}}`)
+	tierBadge := json.RawMessage(`{"old":{"small":{"mode":"custom","color":"#123456"},"medium":{"mode":"harness"}},"kept":{"small":{"mode":"harness"}}}`)
 	load := func() wsconfig.Config {
 		t.Helper()
 		cfg, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
