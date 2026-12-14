@@ -157,6 +157,42 @@ test('unassigned cancelled history stays in history without synthesizing a bare-
     assert.equal(JSON.stringify(multiInput), before);
   }
 });
+test('failed queued disconnect history is grouped without synthesizing slots, including exclusive attempts', () => {
+  for (const extra of [{}, { slots: [], slot_index: null }]) {
+    const history = [false, true].map((exclusive, i) => item(i ? 'b' : 'a', `disconnect-${i}`, {
+      lane: 'default', slot: 'default', outcome: 'fail', enqueued_at: 100,
+      started_at: 0, finished_at: 200, exclusive, ...extra,
+    }));
+    for (const capacity of [0, 1, 3]) {
+      const input = view([host('a', 'q', capacity), host('b', 'q', capacity)], [], [], history);
+      const before = JSON.stringify(input);
+      const out = groupLockView(input);
+      assert.equal(out.hosts.length, 1);
+      assert.deepEqual(out.history, history);
+      assert.deepEqual(out.hosts[0]!.slots, slots(capacity));
+      assert.equal(JSON.stringify(input), before);
+    }
+  }
+});
+test('failed enqueue history preserves synthesis when acquisition or queue identity conditions differ', () => {
+  const base = item('h', 'disconnect', {
+    lane: 'default', slot: 'default', outcome: 'fail', enqueued_at: 100, started_at: 0,
+  });
+  const controls = [
+    { started_at: 150 }, { slot_index: 0 }, { slots: [0, 1], exclusive: true },
+    { slot: 'default#5' }, { lane: 'build' }, { lane: '' }, { lane: undefined },
+    ...[undefined, 0, -1, '100', NaN].map(enqueued_at => ({ enqueued_at })),
+  ];
+  for (const extra of controls) {
+    const record = { ...base, ...extra };
+    const out = groupLockView(view([host('h', undefined, 2)], [], [], [record]));
+    assert.equal(out.history[0], record);
+    assert.equal(out.hosts[0]!.slots!.find(s => s.key === record.slot)?.capacity_known, false);
+  }
+  const out = groupLockView(view([host('h', undefined, 2)], [base]));
+  assert.equal(out.active[0], base);
+  assert.equal(out.hosts[0]!.slots!.find(s => s.key === base.slot)?.capacity_known, false);
+});
 test('missing slot synthesis still runs for active items, acquired or out-of-range history, and controls', () => {
   const baseHost = (id: string) => host(id, undefined, 2);
   // Active item with bare lane and zero start still synthesizes missing slot.

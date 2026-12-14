@@ -72,8 +72,8 @@ export function groupLockView(view: LockView): LockView & { hosts: PoolHost[] } 
   const queued = unique(view.queued).filter(it => !running.has(itemKey(it)));
   const pending = new Set(queued.map(itemKey));
   const history = unique(view.history).filter(it => !running.has(itemKey(it)) && !pending.has(itemKey(it)));
-  const isUnassignedCancelled = (it: LockItem) =>
-    it.outcome === 'cancelled' &&
+  const isQueueOnlyHistory = (it: LockItem) =>
+    (it.outcome === 'cancelled' || typeof it.enqueued_at === 'number' && it.enqueued_at > 0) &&
     typeof it.lane === 'string' && it.lane.length > 0 && it.slot === it.lane &&
     !(typeof it.started_at === 'number' && it.started_at > 0) &&
     it.slot_index == null &&
@@ -86,10 +86,10 @@ export function groupLockView(view: LockView): LockView & { hosts: PoolHost[] } 
     }
   };
   // Observed work outside a resized layout stays visible without claiming idle capacity.
-  // Unassigned cancellations carry the bare lane only as queue identity, never as a slot.
+  // Queue-only history carries the bare lane only as queue identity, never as a slot.
   for (const it of active) observeSlot(it);
   for (const it of history) {
-    if (!isUnassignedCancelled(it)) observeSlot(it);
+    if (!isQueueOnlyHistory(it)) observeSlot(it);
   }
   return { ...view, hosts, active, queued, history, summary: { ...view.summary,
     active: active.length, queued: queued.length,
