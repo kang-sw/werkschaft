@@ -122,6 +122,9 @@ func (s *Store) candidateRearm() {
 
 func (s *Store) rearmRetention() {
 	s.retentionStall = nil
+	if s.retentionCycle != nil {
+		s.retentionCycle.rearmAfter = true
+	}
 	s.scheduleRetention()
 }
 
@@ -193,6 +196,10 @@ func (s *Store) retentionStateFor(info *sessionInfo, alive bool) (retentionSessi
 	if cached := info.retentionMetadata; cached != nil && cached.key == s.retentionKey(info, alive) {
 		return cached.state, nil
 	}
+	return s.computeRetentionState(info, alive)
+}
+
+func (s *Store) computeRetentionState(info *sessionInfo, alive bool) (retentionSession, error) {
 	defer info.beginValidationPass()()
 	info.retentionMetadata = nil
 	if state, ok := s.tryColdStubRetentionState(info); ok {

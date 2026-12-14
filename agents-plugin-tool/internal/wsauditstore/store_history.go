@@ -132,19 +132,15 @@ func (s *Store) recoverHistoryTailMetadata(info *sessionInfo, dir string) *ring 
 }
 
 func (s *Store) inventoryRawSegments(dir string) []segment {
-	entries, _ := s.segments.snapshot(dir)
-	var segs []segment
+	entries, _ := s.segments.rawSnapshot(dir)
+	segs := make([]segment, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.raw {
-			continue
-		}
 		segs = append(segs, segment{
 			seq:      entry.id.seq,
 			size:     entry.rawSize,
 			modified: entry.sealTime(),
 		})
 	}
-	sort.Slice(segs, func(i, j int) bool { return segs[i].seq < segs[j].seq })
 	return segs
 }
 

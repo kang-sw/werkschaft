@@ -211,9 +211,9 @@ func (i *segmentInventory) forgetArchive(id segmentIdentity, name string) int64 
 		seg.archiveName = seg.archiveCopies[0].name
 	}
 	if !seg.raw && seg.archiveName == "" {
-		delete(i.entries, id)
+		i.deleteEntry(id)
 	} else {
-		i.entries[id] = seg
+		i.putEntry(seg)
 	}
 	i.changed(id.dir)
 	return size

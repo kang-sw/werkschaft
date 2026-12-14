@@ -61,7 +61,6 @@ func TestRetentionTimesliceConvergenceAndConcurrentAppends(t *testing.T) {
 	root, clock, coldNames := seedColdClosedSessions(t, 15)
 	var liveAppends atomic.Int64
 	var observedMidCycle atomic.Bool
-	sliceObserved := make(chan struct{}, 1)
 
 	s, _ := openTest(t, root, func(o *Options) {
 		o.Now = clock.Now
@@ -87,10 +86,6 @@ func TestRetentionTimesliceConvergenceAndConcurrentAppends(t *testing.T) {
 		s.opts.retentionRecover = func() {
 			if s.retentionSlices.Load() >= 1 && s.retentionPasses.Load() == 0 {
 				observedMidCycle.Store(true)
-				select {
-				case sliceObserved <- struct{}{}:
-				default:
-				}
 			}
 		}
 		s.retentionStarted = true
@@ -143,8 +138,8 @@ func TestRetentionTimesliceConvergenceAndConcurrentAppends(t *testing.T) {
 		if s.retentionPending {
 			return fmt.Errorf("retentionPending stayed true after pass completion")
 		}
-		if len(s.retentionCycleRecovered) != 0 {
-			return fmt.Errorf("retentionCycleRecovered not cleared: %v", s.retentionCycleRecovered)
+		if s.retentionCycle != nil {
+			return fmt.Errorf("retentionCycle not cleared after pass completion")
 		}
 		return nil
 	})
@@ -191,7 +186,11 @@ func TestRetentionTimesliceForwardProgressUnderKeyChurn(t *testing.T) {
 			completed := s.retentionPassBudget(budget)
 			slices++
 			if slices > len(coldNames)+2 {
-				return fmt.Errorf("livelock under key churn: exceeded %d slices (recovered=%d)", slices, len(s.retentionCycleRecovered))
+				nRec := 0
+				if s.retentionCycle != nil {
+					nRec = len(s.retentionCycle.recovered)
+				}
+				return fmt.Errorf("livelock under key churn: exceeded %d slices (recovered=%d)", slices, nRec)
 			}
 			if !completed {
 				if s.retentionPasses.Load() != beforePasses {
@@ -200,10 +199,13 @@ func TestRetentionTimesliceForwardProgressUnderKeyChurn(t *testing.T) {
 				if !s.retentionPending {
 					return fmt.Errorf("retentionPending cleared on incomplete slice %d", slices)
 				}
-				if len(s.retentionCycleRecovered) <= prevCovered {
-					return fmt.Errorf("slice %d made no forward progress: recovered=%d prev=%d", slices, len(s.retentionCycleRecovered), prevCovered)
+				if s.retentionCycle == nil {
+					return fmt.Errorf("retentionCycle missing on incomplete slice %d", slices)
 				}
-				prevCovered = len(s.retentionCycleRecovered)
+				if len(s.retentionCycle.recovered) <= prevCovered {
+					return fmt.Errorf("slice %d made no forward progress: recovered=%d prev=%d", slices, len(s.retentionCycle.recovered), prevCovered)
+				}
+				prevCovered = len(s.retentionCycle.recovered)
 				continue
 			}
 			if s.retentionPasses.Load() != beforePasses+1 {
@@ -212,8 +214,8 @@ func TestRetentionTimesliceForwardProgressUnderKeyChurn(t *testing.T) {
 			if s.retentionPending {
 				return fmt.Errorf("retentionPending remained set on completion")
 			}
-			if len(s.retentionCycleRecovered) != 0 {
-				return fmt.Errorf("retentionCycleRecovered leaked after completion")
+			if s.retentionCycle != nil {
+				return fmt.Errorf("retentionCycle leaked after completion")
 			}
 			break
 		}
@@ -438,7 +440,10 @@ func TestRetentionTimesliceHeaderCacheReleasedBetweenSlices(t *testing.T) {
 		// between slices; the resumed slice must detect it and fail closed.
 		var victim string
 		for _, name := range coldNames {
-			if _, seen := s.retentionCycleRecovered[name]; !seen {
+			if s.retentionCycle == nil {
+				return fmt.Errorf("expected active retentionCycle after paused slice")
+			}
+			if _, seen := s.retentionCycle.recovered[name]; !seen {
 				victim = name
 				break
 			}
@@ -522,10 +527,213 @@ func TestRetentionTimesliceCountersAccounting(t *testing.T) {
 	retentionAccounting(t, s)
 }
 
+func TestRefreshRetentionMetadataKeyGuardsDormancyTransition(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)}
+	root := tempRoot(t)
+	running := false
+
+	s, _ := openTest(t, root, func(o *Options) {
+		o.Now = clock.Now
+		o.IsAlive = func(string) bool { return true }
+		o.IsRunning = func(string) bool { return running }
+		o.DeferFirstSweep = true
+		o.SweepInterval = -1
+		o.IdleCheckInterval = -1
+		o.Limits = Limits{
+			SessionBytes: 64 << 20,
+			TotalBytes:   64 << 20,
+			RawBytes:     64 << 20,
+			Retention:    7 * 24 * time.Hour,
+			BodyBytes:    4096,
+		}
+	})
+	// Seg 1: pre-window segment.
+	ev1 := sourced("dormant-flip", 1, wsaudit.KindToolResult)
+	ev1.Out = strings.Repeat("a", 8*1024)
+	mustAppend(t, s, ev1)
+	if err := s.Finalize(context.Background(), "dormant-flip", "holder:1", 1); err != nil {
+		t.Fatal(err)
+	}
+	flush(t, s)
+	windowWriter(t, s, func() error {
+		s.sessions["dormant-flip"].ring.forceRotate = true
+		return nil
+	})
+	// Seg 2: compaction + post-window segment, fully covered so dormant sealing can succeed.
+	clock.Advance(time.Second)
+	comp := sourced("dormant-flip", 2, wsaudit.KindCompaction)
+	mustAppend(t, s, comp)
+	ev3 := sourced("dormant-flip", 3, wsaudit.KindToolResult)
+	ev3.Out = strings.Repeat("b", 8*1024)
+	mustAppend(t, s, ev3)
+	if err := s.Finalize(context.Background(), "dormant-flip", "holder:1", 3); err != nil {
+		t.Fatal(err)
+	}
+	flush(t, s)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, _ = openTest(t, root, func(o *Options) {
+		o.Now = clock.Now
+		o.IsAlive = func(string) bool { return true }
+		o.IsRunning = func(string) bool { return running }
+		o.DeferFirstSweep = true
+		o.SweepInterval = -1
+		o.IdleCheckInterval = -1
+		o.Limits = Limits{
+			SessionBytes: 64 << 20,
+			TotalBytes:   64 << 20,
+			RawBytes:     64 << 20,
+			Retention:    7 * 24 * time.Hour,
+			BodyBytes:    4096,
+		}
+	})
+	if err := s.WaitInventory(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Anchor fake clock 1s before dormancyGrace relative to the segment's live mtime
+	// so getState caches a non-dormant state before we cross dormancyGrace.
+	windowWriter(t, s, func() error {
+		s.runnersKnown = true
+		s.retentionStarted = true
+		info := s.sessions["dormant-flip"]
+		if info == nil {
+			return fmt.Errorf("missing sessionInfo for dormant-flip")
+		}
+		activity := s.lastRetentionActivity(info)
+		if activity.IsZero() {
+			return fmt.Errorf("expected non-zero lastRetentionActivity")
+		}
+		clock.mu.Lock()
+		clock.now = activity.Add(dormancyGrace - time.Second)
+		clock.mu.Unlock()
+		state, err := s.retentionState(info)
+		if err != nil {
+			return err
+		}
+		if info.retentionMetadata == nil || info.retentionMetadata.key.dormant || state.dormant {
+			return fmt.Errorf("expected non-dormant cached state before grace, got meta=%+v state=%+v", info.retentionMetadata, state)
+		}
+		// Cross dormancyGrace before refreshing the cache key after freezing pre-window seg 1.
+		clock.Advance(2 * time.Second)
+		if !s.dormant(info, true) {
+			return fmt.Errorf("expected session to be dormant after advancing past dormancyGrace")
+		}
+		rawSegs, _ := s.segments.rawSnapshot(info.dir)
+		if len(rawSegs) < 2 {
+			return fmt.Errorf("expected >=2 RAW segments, got %d", len(rawSegs))
+		}
+		if err := s.freezeSegment(rawSegs[0].id); err != nil {
+			return fmt.Errorf("freeze pre-window seg 1: %w", err)
+		}
+		if refreshed := s.refreshRetentionMetadataKey(state); refreshed {
+			return fmt.Errorf("refreshRetentionMetadataKey unexpectedly preserved cache across !dormant -> dormant transition")
+		}
+		if info.retentionMetadata != nil {
+			return fmt.Errorf("expected retentionMetadata cleared on dormancy transition, got %+v", info.retentionMetadata)
+		}
+		// Subsequent pass must observe dormancy, seal seg 2, and freeze it under RAW pressure.
+		s.limits.RawBytes = 1
+		s.retentionPass()
+		if info.retentionMetadata == nil || !info.retentionMetadata.key.dormant || !info.retentionMetadata.state.dormant {
+			return fmt.Errorf("subsequent pass did not validate dormant state: meta=%+v", info.retentionMetadata)
+		}
+		// Also verify the reverse transition (dormant -> running) invalidates cache.
+		running = true
+		if refreshed := s.refreshRetentionMetadataKey(info.retentionMetadata.state); refreshed {
+			return fmt.Errorf("refreshRetentionMetadataKey unexpectedly preserved cache across dormant -> running transition")
+		}
+		if info.retentionMetadata != nil {
+			return fmt.Errorf("expected retentionMetadata cleared on dormant -> running transition")
+		}
+		return nil
+	})
+	if raw, archive := retentionHasSeq(s, "dormant-flip", 2); raw || !archive {
+		t.Fatalf("post-window seg 2 was not sealed/frozen after dormancy transition: raw=%v archive=%v", raw, archive)
+	}
+	retentionAccounting(t, s)
+}
+
+func TestRetentionTimesliceLinearScalingAcrossSlices(t *testing.T) {
+	const count = 48
+	const budget = 6 // 8 slices for 48 cold sessions
+	root, clock, coldNames := seedColdClosedSessions(t, count)
+	s, _ := openTest(t, root, func(o *Options) {
+		o.Now = clock.Now
+		o.DeferFirstSweep = true
+		o.SweepInterval = -1
+		o.IdleCheckInterval = -1
+		o.IsAlive = closedSession
+		o.Limits = Limits{
+			SessionBytes: 64 << 20,
+			TotalBytes:   64 << 20,
+			RawBytes:     1,
+			Retention:    7 * 24 * time.Hour,
+			BodyBytes:    4096,
+		}
+	})
+	if err := s.WaitInventory(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	windowWriter(t, s, func() error {
+		s.limits.RawBytes = 1
+		s.retentionStarted = true
+		s.retentionPending = true
+		beforeSnaps := s.retentionSnapshots.Load()
+		slices := 0
+		for {
+			slices++
+			if s.retentionPassBudget(budget) {
+				break
+			}
+			if slices > count {
+				return fmt.Errorf("too many slices: %d", slices)
+			}
+		}
+		snaps := s.retentionSnapshots.Load() - beforeSnaps
+		if slices < 8 {
+			return fmt.Errorf("expected >=8 slices for %d sessions with budget=%d, got %d", count, budget, slices)
+		}
+		// Stateful cycle cursor must take O(1) store-wide inventory snapshots per
+		// cycle (initial + at most raw2/age refreshes), never one per slice.
+		if snaps > 3 {
+			return fmt.Errorf("expected O(1) store-wide inventory snapshots (<=3) across %d slices, got %d", slices, snaps)
+		}
+		// Verify per-dir secondary index matches full snapshot and maxRawSeq.
+		for _, name := range coldNames[:4] {
+			dirEntries, _ := s.segments.snapshot(name)
+			if len(dirEntries) == 0 {
+				return fmt.Errorf("per-dir snapshot(%q) returned empty", name)
+			}
+			maxSeq, ok := s.segments.maxRawSeq(name)
+			if !ok || maxSeq == 0 {
+				return fmt.Errorf("maxRawSeq(%q) = (%d, %v), want active tail", name, maxSeq, ok)
+			}
+			rawSegs, _ := s.segments.rawSnapshot(name)
+			if len(rawSegs) == 0 || rawSegs[len(rawSegs)-1].id.seq != maxSeq {
+				return fmt.Errorf("rawSnapshot(%q) tail mismatch vs maxRawSeq=%d: %+v", name, maxSeq, rawSegs)
+			}
+		}
+		return nil
+	})
+	for _, name := range coldNames {
+		if raw, archive := retentionHasSeq(s, name, 1); raw || !archive {
+			t.Fatalf("session %s seg 1 not frozen: raw=%v archive=%v", name, raw, archive)
+		}
+	}
+	retentionAccounting(t, s)
+}
+
 func BenchmarkRetentionSliceBudgets(b *testing.B) {
-	const sessions = 64
-	for _, budget := range []int{4, 8, 16, 32, 64} {
-		b.Run(fmt.Sprintf("budget=%d", budget), func(b *testing.B) {
+	for _, sessions := range []int{64, 256} {
+		for _, budget := range []int{4, 8, 16, 32, 64, 256} {
+			if budget > sessions {
+				continue
+			}
+			b.Run(fmt.Sprintf("sessions=%d/budget=%d", sessions, budget), func(b *testing.B) {
 			clock := &fakeClock{now: time.Now().Add(time.Hour)}
 			root := wstestutil.CanonicalTempDir(b)
 			s, err := Open(Options{
@@ -607,8 +815,7 @@ func BenchmarkRetentionSliceBudgets(b *testing.B) {
 					s.retentionStarted = true
 					s.retentionStall = nil
 					s.retentionPending = false
-					s.retentionCycleRecovered = nil
-					s.retentionCycleProgress = false
+					s.retentionCycle = nil
 					for _, info := range s.sessions {
 						info.retentionMetadata = nil
 						info.evictFailed = false
@@ -629,5 +836,6 @@ func BenchmarkRetentionSliceBudgets(b *testing.B) {
 				b.ReportMetric(float64(totalSlices)/float64(b.N), "slices/pass")
 			}
 		})
+		}
 	}
 }
