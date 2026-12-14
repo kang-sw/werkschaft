@@ -480,6 +480,9 @@
         }
       }
     },
+    "261214-feat-fs-grep-context-lines-arg": {
+      "registered_at": "2026-12-14T14:59:04Z"
+    },
     "261214-feat-js-ts-playwright-unified-test-timeout-and-guard": {
       "registered_at": "2026-12-14T10:47:52Z",
       "lease": {
