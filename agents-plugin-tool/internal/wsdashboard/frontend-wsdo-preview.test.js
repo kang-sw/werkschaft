@@ -6,10 +6,14 @@ const vm = require('node:vm');
 const winSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit-window.js', 'utf8');
 const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
 const motionSrc = fs.readFileSync(__dirname + '/assets/dashboard-conv-motion.js', 'utf8');
+const mdSrc = fs.readFileSync(__dirname + '/assets/md-parser.js', 'utf8');
 
-function loadInspector(extra) {
+// opts.noMd skips md-parser.js so window.WsMdParser stays absent.
+function loadInspector(extra, opts) {
   const ctx = Object.assign({ Math, Number, String, Array, Object, JSON, Map, Set, WeakMap, RegExp, isFinite, wsT: (k) => k }, extra || {});
+  if (!ctx.window) ctx.window = {};
   vm.createContext(ctx);
+  if (!(opts && opts.noMd)) vm.runInContext(mdSrc, ctx);
   vm.runInContext(winSrc.slice(0, winSrc.indexOf('  function auBuildWindowDOM(')), ctx);
   const start = winSrc.indexOf('  var WsDoInspect = (function () {');
   const end = winSrc.indexOf('\n  })();', start) + '\n  })();'.length;
@@ -881,6 +885,7 @@ function inspectorFixture(opts) {
   const docObj = {
     documentElement: root,
     createElement: (tag) => makeInspectEl(tag),
+    createTextNode: (s) => ({ nodeType: 3, textContent: String(s), children: [], parentNode: null }),
   };
   const clipResolvers = [];
   const nav = opts.clipboard ? {
@@ -903,7 +908,7 @@ function inspectorFixture(opts) {
       if (timers.delete(id)) cleared.push(id);
     },
   };
-  const I = loadInspector(ctx);
+  const I = loadInspector(ctx, opts.noMd ? { noMd: true } : null);
 
   function mountWindow(winId, blobs) {
     const panel = makeInspectEl('div', 'au-panel');
@@ -938,7 +943,7 @@ function inspectorFixture(opts) {
     return { win, panel, wd, copyBtn, ref, pop, focusBtn, card, toggle, scrolls, anims, focused, disposer };
   }
 
-  return { I, root, timers, cleared, q, clipResolvers, mountWindow };
+  return { I, root, timers, cleared, q, clipResolvers, mountWindow, winObj };
 }
 
 test('focusCard animates compositor-only transform/opacity and drops outlineColor', () => {
@@ -1146,4 +1151,246 @@ test('dashboard-audit.js invokes WsDoInspect disposer on re-render/early-return,
   const beforeClose = disposeCalls.length;
   ctx.WsAudit.closeUnpinned();
   assert.ok(disposeCalls.slice(beforeClose).includes(w2.id), 'auCloseWindow disposes closed window');
+});
+
+// --- BLOB classification, safe Markdown, Raw/Rendered toggle, display formatter ---
+
+const MINI = 'const r=await ws.agenda.list({key:"x"});for(let i=0;i<3;i++){if(i%2===0){console.log(`a${i}b${ {k:1}.k }`)}else{x=/a;b{/g.test("s;{")}}' +
+  '/* blk; */try{ws.blob("K1")}catch(e){throw e}finally{done()}const o={alpha:1,beta:"two",gamma:[1,2,3],delta:{epsilon:true,zeta:null},eta:"a much longer string value"};return r.map(x=>x*2/3);// tail';
+
+function doEvent(code, blobs) {
+  return { kind: 'tool_call', subkind: 'do', in: JSON.stringify({ code, blobs: blobs || {} }), out: '' };
+}
+function codePane(html) {
+  const m = /<section class="au-wd-codepane">([\s\S]*?)<\/section>/.exec(html);
+  assert.ok(m, 'code pane present');
+  return m[1];
+}
+function sigTokens(I, code) {
+  const toks = I.lexCode(code);
+  assert.ok(toks, 'lexes');
+  return Array.from(toks).filter((t) => t.t !== 'ws').map((t) => t.t + ':' + t.v);
+}
+// Builds the DOM render() emits for one prose blob card (the test DOM has no
+// HTML parser) and binds it with res from the real render().
+function mdCardWindow(f, key, text) {
+  const res = f.I.render(doEvent('return ws.blob(' + JSON.stringify(key) + ')', { [key]: text }), 'in', { wrap: true });
+  assert.ok(res && res.wsdo, 'In renders');
+  const panel = makeInspectEl('div', 'au-panel');
+  const wd = makeInspectEl('div', 'au-wd');
+  const card = makeInspectEl('div', 'au-wd-blob', { 'data-au-wd-card': key, 'data-au-wd-mode': 'md' });
+  const hd = makeInspectEl('div', 'au-wd-blobhd');
+  const view = makeInspectEl('button', 'au-wd-btn', { 'data-au-wd-view': key, 'aria-pressed': 'false' });
+  view.textContent = 'Raw';
+  const copyBtn = makeInspectEl('button', 'au-wd-btn', { 'data-au-wd-copy': 'blob', 'data-au-wd-key': key });
+  copyBtn.textContent = 'Copy';
+  hd.add(view, copyBtn);
+  const body = makeInspectEl('div', 'au-wd-blobbody');
+  const md = makeInspectEl('div', 'au-wd-md', { 'data-au-wd-md': key });
+  const raw = makeInspectEl('div', 'au-code au-wd-blobsrc au-wd-rawsrc');
+  body.add(md, raw);
+  card.add(hd, body);
+  wd.add(card);
+  panel.add(wd);
+  const win = { id: 'md-' + key };
+  f.I.bind(panel, win, res);
+  return { res, panel, card, view, copyBtn, md, win };
+}
+
+test('blob classification: json, markup, code, prose, and size guard', () => {
+  const I = loadInspector();
+  assert.equal(I.classifyBlob('{"a":[1,2]}'), 'json');
+  assert.equal(I.classifyBlob('[1, 2, 3]'), 'json');
+  assert.equal(I.classifyBlob('<?xml version="1.0"?>\n<root><a/></root>'), 'markup');
+  assert.equal(I.classifyBlob('<div class="x">hi</div>'), 'markup');
+  assert.equal(I.classifyBlob('<!DOCTYPE html>\n<html></html>'), 'markup');
+  assert.equal(I.classifyBlob('function f(a) {\n  return a + 1;\n}\nconst x = f(2);'), 'code');
+  assert.equal(I.classifyBlob('diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@'), 'code');
+  assert.equal(I.classifyBlob('# Plan\n\nShip the feature.\n- step one\n- step two'), 'prose');
+  assert.equal(I.classifyBlob('Plain sentence with (one) aside.'), 'prose');
+  assert.equal(I.classifyBlob('{not json at all'), 'prose');
+  assert.equal(I.classifyBlob('word '.repeat(14000)), 'plain', '> 64 KiB is plain');
+  assert.equal(I.classifyBlob('x\n'.repeat(4001)), 'plain', 'too many lines is plain');
+});
+
+test('prose blob renders a Markdown placeholder, Raw toggle and escaped raw lines', () => {
+  const I = loadInspector();
+  const text = '# Title <b>x</b>\n- a';
+  const res = I.render(doEvent('return ws.blob("P")', { P: text, J: '{"a":1}' }), 'in', { wrap: true });
+  assert.match(res.html, /data-au-wd-card="P"[^>]*data-au-wd-mode="md"/);
+  assert.match(res.html, /<div class="au-wd-md" data-au-wd-md="P"><\/div>/);
+  assert.match(res.html, /data-au-wd-view="P" aria-pressed="false"/);
+  assert.match(res.html, /au-wd-blobsrc au-wd-rawsrc/);
+  assert.ok(!res.html.includes('<b>x</b>'), 'raw blob text is escaped in HTML');
+  assert.match(res.html, /&lt;b&gt;x&lt;\/b&gt;/);
+  assert.ok(!/data-au-wd-card="J"[^>]*data-au-wd-mode/.test(res.html), 'json blob has no Markdown mode');
+  assert.ok(!/data-au-wd-view="J"/.test(res.html), 'json blob has no Raw toggle');
+  assert.match(res.html, /· json/);
+  assert.match(res.html, /· markdown/);
+});
+
+test('bind mounts prose blobs as .au-wd-md-* DOM', () => {
+  const f = inspectorFixture();
+  const text = '# Head\n\nSome **bold** and `code` text.\n- item one\n1. first\n> quoted\n```js\nlet a = 1;\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n---\n[site](https://example.com/x)';
+  const m = mdCardWindow(f, 'P', text);
+  assert.equal(m.md.getAttribute('data-au-wd-mounted'), '1');
+  const h = m.md.querySelector('.au-wd-md-h1');
+  assert.ok(h, 'heading mounted');
+  assert.equal(h.getAttribute('aria-level'), '1');
+  assert.equal(h.textContent, 'Head');
+  assert.ok(m.md.querySelector('strong'), 'strong');
+  assert.equal(m.md.querySelector('.au-wd-md-code').textContent, 'code');
+  assert.equal(m.md.querySelectorAll('.au-wd-md-li').length, 2);
+  assert.equal(m.md.querySelector('.au-wd-md-li .au-wd-md-bullet').textContent, '•');
+  assert.ok(m.md.querySelector('.au-wd-md-quote'), 'blockquote');
+  assert.equal(m.md.querySelector('.au-wd-md-pre').textContent, 'let a = 1;');
+  const cells = m.md.querySelectorAll('.au-wd-md-table td').map((c) => c.textContent.trim());
+  assert.deepEqual(cells, ['1', '2']);
+  assert.deepEqual(m.md.querySelectorAll('.au-wd-md-table th').map((c) => c.textContent.trim()), ['a', 'b']);
+  assert.ok(m.md.querySelector('.au-wd-md-hr'), 'hr');
+  const a = m.md.querySelector('a');
+  assert.equal(a.getAttribute('href'), 'https://example.com/x');
+  assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(a.getAttribute('target'), '_blank');
+  assert.ok(m.md.descendants().every((n) => !n.attrs || /^(?:au-wd-md-|$)/.test(n.className) || n.className === ''), 'only au-wd-md-* classes');
+});
+
+test('Markdown never turns raw HTML into elements and refuses unsafe links', () => {
+  const f = inspectorFixture();
+  const text = 'Hi <script>alert(1)</script>\n<img src=x onerror=alert(2)>\n[bad](javascript:alert(3)) [mail](mailto:a@b.co) [ok](http://ok.test)\n<iframe src="https://evil.test"></iframe>';
+  const m = mdCardWindow(f, 'X', text);
+  const all = m.md.descendants().filter((n) => n.tagName);
+  const tags = new Set(all.map((n) => n.tagName));
+  ['SCRIPT', 'IMG', 'IFRAME', 'B'].forEach((t) => assert.ok(!tags.has(t), 'no ' + t + ' element'));
+  all.forEach((n) => Object.keys(n.attrs).forEach((k) => assert.ok(!/^on/i.test(k), 'no handler attribute ' + k)));
+  assert.ok(m.md.textContent.includes('<script>alert(1)</script>'), 'script kept as text');
+  assert.ok(m.md.textContent.includes('<img src=x onerror=alert(2)>'), 'img kept as text');
+  const hrefs = m.md.querySelectorAll('a').map((x) => x.getAttribute('href'));
+  assert.deepEqual(hrefs, ['mailto:a@b.co', 'http://ok.test']);
+  assert.ok(m.md.textContent.includes('bad'), 'unsafe link label stays as text');
+});
+
+test('Raw/Rendered toggle round-trips and Copy copies the raw blob', () => {
+  const copied = [];
+  const f = inspectorFixture({ copyText: (t) => copied.push(t) });
+  const text = '## Notes\n- **one**\n- two <tag>';
+  const m = mdCardWindow(f, 'N', text);
+  m.view.dispatchEvent({ type: 'click' });
+  assert.equal(m.card.getAttribute('data-au-wd-mode'), 'raw');
+  assert.equal(m.view.getAttribute('aria-pressed'), 'true');
+  assert.equal(m.view.textContent, 'Rendered');
+  m.copyBtn.dispatchEvent({ type: 'click' });
+  assert.deepEqual(copied, [text], 'raw view copies the original blob');
+  m.view.dispatchEvent({ type: 'click' });
+  assert.equal(m.card.getAttribute('data-au-wd-mode'), 'md');
+  assert.equal(m.view.getAttribute('aria-pressed'), 'false');
+  assert.equal(m.view.textContent, 'Raw');
+  m.copyBtn.dispatchEvent({ type: 'click' });
+  assert.deepEqual(copied, [text, text], 'rendered view copies the original blob');
+  f.I.dispose(m.win);
+});
+
+test('prose degrades to plain numbered lines without WsMdParser', () => {
+  const I = loadInspector(null, { noMd: true });
+  const res = I.render(doEvent('return ws.blob("P")', { P: '# Title\n- a' }), 'in', { wrap: true });
+  assert.ok(!/data-au-wd-md=/.test(res.html), 'no Markdown placeholder');
+  assert.ok(!/data-au-wd-view=/.test(res.html), 'no Raw toggle');
+  assert.ok(!/data-au-wd-mode=/.test(res.html));
+  assert.match(res.html, /# Title/);
+
+  // Parser present at render time but gone at bind time: fall back to raw.
+  const f = inspectorFixture();
+  delete f.winObj.WsMdParser;
+  const m = mdCardWindow(f, 'P', '# Title');
+  assert.equal(m.card.getAttribute('data-au-wd-mode'), 'raw');
+  assert.equal(m.view.hidden, true);
+  assert.equal(m.md.getAttribute('data-au-wd-mounted'), null);
+});
+
+test('oversized blob stays plain escaped lines with no Markdown or toggle', () => {
+  const I = loadInspector();
+  const big = '# heading <x>\n' + 'lorem ipsum '.repeat(6000);
+  const res = I.render(doEvent('return ws.blob("B")', { B: big }), 'in', { wrap: true });
+  assert.ok(!/data-au-wd-md=/.test(res.html));
+  assert.ok(!/data-au-wd-view=/.test(res.html));
+  assert.match(res.html, /&lt;x&gt;/);
+  assert.match(res.html, /truncated preview/);
+});
+
+test('blob popover emits a Markdown placeholder for prose', () => {
+  const f = inspectorFixture();
+  const m = f.mountWindow(3, { A: '# Pop\n- item' });
+  m.ref.dispatchEvent({ type: 'click' });
+  assert.match(m.pop.innerHTML, /data-au-wd-mode="md"/);
+  assert.match(m.pop.innerHTML, /data-au-wd-md-pop="A"/);
+  const j = inspectorFixture().mountWindow(4, { A: '{"k":1}' });
+  j.ref.dispatchEvent({ type: 'click' });
+  assert.ok(!/data-au-wd-md-pop/.test(j.pop.innerHTML), 'json popover keeps code lines');
+});
+
+test('formatter: minified one-liner becomes indented multi-line', () => {
+  const I = loadInspector();
+  assert.equal(I.shouldFormat(MINI), true);
+  const out = I.formatCode(MINI);
+  const lines = out.split('\n');
+  assert.ok(lines.length > 10, 'broken into statements');
+  assert.ok(lines.some((l) => /^ {2}\S/.test(l)) && lines.some((l) => /^ {4}\S/.test(l)), 'nested indentation');
+  assert.ok(lines.includes('for(let i=0; i<3; i++) {'), 'for header keeps its ; inline');
+  assert.ok(lines.some((l) => /^ {2}delta:\{epsilon:true, zeta:null\},$/.test(l)), 'short object literal stays inline');
+  assert.ok(lines.some((l) => /^\} catch\(e\) \{$/.test(l)), 'catch joins the closing brace');
+});
+
+test('formatter preserves strings, templates, comments and regex verbatim', () => {
+  const I = loadInspector();
+  const out = I.formatCode(MINI);
+  assert.deepEqual(sigTokens(I, out), sigTokens(I, MINI), 'same token sequence apart from whitespace');
+  ['`a${i}b${ {k:1}.k }`', '/a;b{/g', '"s;{"', '/* blk; */', '// tail', '"two"'].forEach((s) => assert.ok(out.includes(s), 'verbatim ' + s));
+  assert.ok(out.includes('x*2/3'), 'division stays division');
+});
+
+test('formatter leaves multi-line scripts 1:1', () => {
+  const I = loadInspector();
+  const code = 'const a = 1;\nconst b = ws.blob("K");\n' + '// ' + 'x'.repeat(200) + '\nreturn a;';
+  assert.equal(I.shouldFormat(code), false);
+  const res = I.render(doEvent(code, { K: 'v' }), 'in', { wrap: true });
+  const pane = codePane(res.html);
+  assert.equal((pane.match(/class="au-line"/g) || []).length, code.split('\n').length, 'line count unchanged');
+  assert.ok(!/>formatted</.test(res.html));
+  assert.equal(I.shouldFormat('let a=1;'), false, 'short one-liner not formatted');
+});
+
+test('formatted code keeps ws.blob() chips and Copy uses the raw code', () => {
+  const copied = [];
+  const f = inspectorFixture({ copyText: (t) => copied.push(t) });
+  const res = f.I.render(doEvent(MINI, { K1: 'v' }), 'in', { wrap: true });
+  assert.match(res.html, />formatted</);
+  const pane = codePane(res.html);
+  assert.ok((pane.match(/class="au-line"/g) || []).length > 10);
+  assert.match(pane, /class="au-wd-ref"[^>]*data-au-wd-blob="K1"/);
+  assert.equal(res.wsdo.code, MINI);
+  assert.equal(res.plainText, MINI);
+  const panel = makeInspectEl('div', 'au-panel');
+  const wd = makeInspectEl('div', 'au-wd');
+  const copyBtn = makeInspectEl('button', 'au-wd-btn', { 'data-au-wd-copy': 'code' });
+  wd.add(copyBtn);
+  panel.add(wd);
+  f.I.bind(panel, { id: 'fmt' }, res);
+  copyBtn.dispatchEvent({ type: 'click' });
+  assert.deepEqual(copied, [MINI]);
+});
+
+test('formatter falls back on oversized, unbalanced or unterminated input', () => {
+  const I = loadInspector();
+  const huge = 'a=1;'.repeat(17000);
+  assert.ok(huge.length > 65536);
+  assert.equal(I.shouldFormat(huge), false);
+  const res = I.render(doEvent(huge), 'in', { wrap: true });
+  assert.ok(res && !/>formatted</.test(res.html), 'oversized renders unformatted');
+  assert.equal(I.formatCode('foo(a;{b}' + ';x'.repeat(100)), null, 'unbalanced');
+  assert.equal(I.formatCode('let s="abc;' + 'y;'.repeat(100)), null, 'unterminated string');
+  assert.equal(I.formatCode('let t=`a${b;' + 'z;'.repeat(100)), null, 'unterminated template');
+  const bad = 'if(x){y();' + 'z();'.repeat(60);
+  const badRes = I.render(doEvent(bad), 'in', { wrap: true });
+  assert.ok(badRes && !/>formatted</.test(badRes.html), 'unbalanced renders raw');
+  assert.equal((codePane(badRes.html).match(/class="au-line"/g) || []).length, 1);
 });
