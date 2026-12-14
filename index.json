@@ -454,7 +454,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T12:08:26Z"
+        "touched_at": "2026-12-14T12:08:44Z",
+        "impl": {
+          "branch": "impl/develop/herbs-mop-dork"
+        }
       }
     },
     "261214-feat-rail-user-exec-badge-variant-b": {
