@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 
 const [base, shots, idsRaw] = process.argv.slice(2);
 const ids = JSON.parse(idsRaw || '{}');
@@ -39,6 +40,7 @@ async function runTheme(browser, theme) {
   });
 
   const page = await context.newPage();
+  applyDefaultTimeouts(page);
   const errors = [];
   page.on('pageerror', e => { errors.push('pageerror: ' + e.message); console.error('PAGEERROR ' + e.message); });
   page.on('console', m => {
@@ -53,10 +55,60 @@ async function runTheme(browser, theme) {
   try {
     await page.goto(base + '/s/livesession');
     await page.locator('#locks-trigger').waitFor();
+    const locksResPromise = page.waitForResponse(r => {
+      const u = new URL(r.url());
+      return u.pathname === '/api/locks' && u.search === '' && r.request().method() === 'GET';
+    });
     await page.locator('#locks-trigger').click();
     await page.locator('#lk-modal').waitFor();
+    const locksRes = await locksResPromise;
+    assert.equal(locksRes.status(), 200, `${tag}: GET /api/locks succeeded`);
+    const apiView = await locksRes.json();
     await page.locator('.lk-host-group[data-host="multi-box"]').waitFor();
     await page.locator('.lk-host-group[data-host="elastic-box"]').waitFor();
+
+    // Unassigned cancelled waits (plain and legacy-zero exclusive on multi-slot and
+    // single-slot lanes) remain retained in /api/locks and groupLockView history
+    // while keeping host row keys unchanged.
+    const unassignedCancelIds = [ids.pCancel, ids.pExclCancel, ids.sCancel, ids.sExclCancel];
+    const apiById = new Map((apiView.history || []).map(item => [item.attempt_id, item]));
+    for (const id of [ids.p4, ids.pExcl, ids.s1, ids.sExcl, ...unassignedCancelIds]) {
+      assert.ok(apiById.has(id), `${tag}: /api/locks retains history entry ${id}`);
+    }
+    for (const [id, wantLane, wantExcl] of [
+      [ids.pCancel, 'parallel', false],
+      [ids.pExclCancel, 'parallel', true],
+      [ids.sCancel, 'solo', false],
+      [ids.sExclCancel, 'solo', true],
+    ]) {
+      const item = apiById.get(id);
+      assert.equal(item.outcome, 'cancelled', `${tag}: ${id} outcome`);
+      assert.equal(item.lane, wantLane, `${tag}: ${id} lane`);
+      assert.equal(item.slot, wantLane, `${tag}: ${id} bare slot`);
+      assert.equal(item.slot_index ?? null, null, `${tag}: ${id} nil slot_index`);
+      assert.deepEqual(item.slots || [], [], `${tag}: ${id} empty slots`);
+      assert.equal(item.started_at || 0, 0, `${tag}: ${id} zero started_at`);
+      assert.equal(Boolean(item.exclusive), wantExcl, `${tag}: ${id} exclusive`);
+    }
+    const expectedMultiSlots = [
+      'default', 'lite#0', 'lite#1', 'lite#2', 'lite#3',
+      'parallel#0', 'parallel#1', 'parallel#2', 'parallel#4', 'solo', 'solo#1',
+    ];
+    const apiMulti = (apiView.hosts || []).find(h => h.id === 'multi-box');
+    assert.ok(apiMulti, `${tag}: /api/locks contains multi-box`);
+    assert.deepEqual((apiMulti.slots || []).map(s => s.key), expectedMultiSlots, `${tag}: /api/locks multi-box row keys unchanged`);
+    const grouped = await page.evaluate(v => (window.WsLockPool ? window.WsLockPool.groupLockView(v) : null), apiView);
+    if (process.env.WS_REQUIRE_FRONTEND_BUILD === '1') {
+      assert.ok(grouped, `${tag}: window.WsLockPool.groupLockView present`);
+    }
+    if (grouped) {
+      const groupedIds = new Set((grouped.history || []).map(item => item.attempt_id));
+      for (const id of unassignedCancelIds) {
+        assert.ok(groupedIds.has(id), `${tag}: groupLockView retains unassigned cancelled history ${id}`);
+      }
+      const groupedMulti = (grouped.hosts || []).find(h => h.id === 'multi-box');
+      assert.deepEqual((groupedMulti.slots || []).map(s => s.key), expectedMultiSlots, `${tag}: groupLockView multi-box row keys unchanged`);
+    }
 
     // Seeded history entries span 2h-4h ago; switch from the 1h default to 9h.
     await page.locator('.lk-seg-btn[data-window-hours="9"]').click();
@@ -90,6 +142,7 @@ async function runTheme(browser, theme) {
           borderTopStyle: rcs.borderTopStyle,
           pillBg: pill ? getComputedStyle(pill).backgroundColor : '',
           barIds: [...r.querySelectorAll('.lk-bar.is-hist')].map(b => b.getAttribute('data-lk-id')),
+          exclFor: [...r.querySelectorAll('.lk-excl-span')].map(b => b.getAttribute('data-lk-excl-for')),
         };
       });
     });
@@ -155,6 +208,26 @@ async function runTheme(browser, theme) {
     assert.equal(bySlot['solo'].multi, false, `${tag}: solo active row stays single-slot`);
     assert.equal(bySlot['solo'].name, 'solo', `${tag}: solo active label keeps raw key`);
     assert.equal(bySlot['solo'].barIds.includes(ids.s1), false, `${tag}: solo#1 bar absent from active solo`);
+    // Genuine acquired exclusive history still renders on active rows, while
+    // unassigned cancelled waits draw neither history bars nor exclusive spans.
+    assert.equal(bySlot['parallel#0'].barIds.includes(ids.pExcl), true, `${tag}: parallel#0 keeps genuine acquired exclusive bar`);
+    assert.equal(bySlot['parallel#1'].exclFor.includes(ids.pExcl), true, `${tag}: parallel#1 keeps genuine acquired exclusive span`);
+    assert.equal(bySlot['solo'].barIds.includes(ids.sExcl), true, `${tag}: solo keeps genuine acquired exclusive bar`);
+    const assertUnassignedAbsent = async phase => {
+      for (const id of unassignedCancelIds) {
+        assert.equal(
+          await page.locator(`.lk-host-group[data-host="multi-box"] .lk-bar.is-hist[data-lk-id="${id}"]`).count(),
+          0,
+          `${tag}: unassigned cancelled bar ${id} absent ${phase}`
+        );
+        assert.equal(
+          await page.locator(`.lk-host-group[data-host="multi-box"] .lk-excl-span[data-lk-excl-for="${id}"]`).count(),
+          0,
+          `${tag}: unassigned cancelled excl span ${id} absent ${phase}`
+        );
+      }
+    };
+    await assertUnassignedAbsent('before retired expand');
 
     const foldBtn = page.locator('.lk-retired-fold[data-host="multi-box"]');
     await foldBtn.waitFor();
@@ -205,6 +278,8 @@ async function runTheme(browser, theme) {
     assert.equal(s1.tone, bySlot['solo'].tone, `${tag}: solo#1 keeps solo lane tone`);
     assert.deepEqual(s1.barIds, [ids.s1], `${tag}: solo#1 holds its history bar`);
     assert.deepEqual(s1.exclFor, [ids.sExcl], `${tag}: solo#1 admits exclusive span via lkExclCovers`);
+    assert.deepEqual(retired[0].exclFor, [ids.pExcl], `${tag}: parallel#2 keeps genuine acquired exclusive span`);
+    await assertUnassignedAbsent('after retired expand');
     // Lane runs restart inside the retired fold section.
     assert.deepEqual(
       retired.map(r => [r.slot, r.head, r.cont, r.brk, r.alt]),
