@@ -233,6 +233,9 @@ func (r leadGateRoots) allowlistAnchor(target string) string {
 				return r.cache
 			}
 		}
+		if len(parts) >= 2 && parts[0] == wsstate.ScratchDirName && wsstate.ValidScratchSegment(parts[1]) {
+			return r.cache
+		}
 	}
 	return ""
 }
