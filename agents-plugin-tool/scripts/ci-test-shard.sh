@@ -259,29 +259,188 @@ shard_log() {
   fi
 }
 
-# Print a bounded summary of failure/panic lines (plus brief context after
+# Print a bounded summary of failure/panic lines (preserving bounded per-test
+# assertion/log lines in both -v and non--v order, plus brief context after
 # panics/fatals) before tail-truncated logs so -test.v output cannot hide them.
 print_failure_summary() {
   local log_file="$1"
   [[ -s "$log_file" ]] || return 0
   awk -v max_lines=60 '
-    BEGIN { printed=0; ctx=0; header=0 }
+    function emit(line) {
+      if (!header) {
+        print "[ci-test-shard] failure summary (max " max_lines " lines):"
+        header = 1
+      }
+      if (printed >= max_lines) {
+        stopped = 1
+        exit 0
+      }
+      print line
+      printed++
+      if (printed >= max_lines) {
+        stopped = 1
+        exit 0
+      }
+    }
+    function buf_clear(k,    i) {
+      delete buf_cnt[k]
+      for (i = 1; i <= head_n; i++) delete buf_head[k, i]
+      for (i = 0; i < tail_n; i++) delete buf_tail[k, i]
+    }
+    function buf_push(k, line,    c, idx) {
+      c = buf_cnt[k] + 1
+      buf_cnt[k] = c
+      if (c <= head_n) {
+        buf_head[k, c] = line
+      } else {
+        idx = (c - head_n - 1) % tail_n
+        buf_tail[k, idx] = line
+      }
+    }
+    function buf_move(src, dst,    c, i, m) {
+      c = buf_cnt[src] + 0
+      if (c == 0) return
+      buf_cnt[dst] = c
+      m = (c < head_n ? c : head_n)
+      for (i = 1; i <= m; i++) {
+        buf_head[dst, i] = buf_head[src, i]
+      }
+      if (c > head_n) {
+        m = c - head_n
+        if (m > tail_n) m = tail_n
+        for (i = 0; i < m; i++) {
+          buf_tail[dst, i] = buf_tail[src, i]
+        }
+      }
+      buf_clear(src)
+    }
+    function buf_flush(k,    c, i, m, start_idx, omitted, idx) {
+      c = buf_cnt[k] + 0
+      if (c == 0) return
+      if (c <= head_n + tail_n) {
+        m = (c < head_n ? c : head_n)
+        for (i = 1; i <= m; i++) emit(buf_head[k, i])
+        if (c > head_n) {
+          m = c - head_n
+          for (i = 0; i < m; i++) emit(buf_tail[k, i])
+        }
+      } else {
+        for (i = 1; i <= head_n; i++) emit(buf_head[k, i])
+        omitted = c - head_n - (tail_n - 1)
+        emit("    ... (" omitted " indented lines omitted)")
+        start_idx = (c - head_n + 1) % tail_n
+        for (i = 0; i < tail_n - 1; i++) {
+          idx = (start_idx + i) % tail_n
+          emit(buf_tail[k, idx])
+        }
+      }
+      buf_clear(k)
+    }
+    BEGIN {
+      printed = 0
+      ctx = 0
+      header = 0
+      in_fail = 0
+      stopped = 0
+      cur_test = ""
+      head_n = 4
+      tail_n = 8
+    }
     { sub(/\r$/, "") }
-    /^[[:space:]]*--- FAIL:/ || /^FAIL(\t|$)/ {
-      if (!header) { print "[ci-test-shard] failure summary (max " max_lines " lines):"; header=1 }
-      print; printed++; ctx=0
-      if (printed >= max_lines) exit 0
+    /^[[:space:]]*--- FAIL:[[:space:]]+/ {
+      buf_flush("F")
+      in_fail = 0
+      ctx = 0
+      tname = $0
+      sub(/^[[:space:]]*--- FAIL:[[:space:]]+/, "", tname)
+      sub(/[[:space:]]+\([^)]*\)[[:space:]]*$/, "", tname)
+      sub(/[[:space:]]+$/, "", tname)
+      emit($0)
+      if ((buf_cnt["T:" tname] + 0) > 0) {
+        buf_move("T:" tname, "F")
+        buf_clear("T:")
+      } else {
+        buf_move("T:", "F")
+      }
+      in_fail = 1
+      cur_test = ""
+      next
+    }
+    /^[[:space:]]*--- (PASS|SKIP):[[:space:]]+/ {
+      buf_flush("F")
+      in_fail = 0
+      ctx = 0
+      tname = $0
+      sub(/^[[:space:]]*--- (PASS|SKIP):[[:space:]]+/, "", tname)
+      sub(/[[:space:]]+\([^)]*\)[[:space:]]*$/, "", tname)
+      sub(/[[:space:]]+$/, "", tname)
+      buf_clear("T:" tname)
+      buf_clear("T:")
+      cur_test = ""
+      next
+    }
+    /^FAIL(\t|$)/ {
+      buf_flush("F")
+      in_fail = 0
+      ctx = 0
+      buf_clear("T:")
+      cur_test = ""
+      emit($0)
       next
     }
     /^panic:/ || /^fatal error:/ {
-      if (!header) { print "[ci-test-shard] failure summary (max " max_lines " lines):"; header=1 }
-      print; printed++; ctx=5
-      if (printed >= max_lines) exit 0
+      buf_flush("F")
+      in_fail = 0
+      buf_clear("T:")
+      cur_test = ""
+      emit($0)
+      ctx = 5
       next
     }
     ctx > 0 {
-      print; printed++; ctx--
-      if (printed >= max_lines) exit 0
+      emit($0)
+      ctx--
+      next
+    }
+    /^===[[:space:]]+(RUN|CONT|NAME)[[:space:]]+/ {
+      buf_flush("F")
+      in_fail = 0
+      buf_clear("T:")
+      tname = $0
+      sub(/^===[[:space:]]+(RUN|CONT|NAME)[[:space:]]+/, "", tname)
+      sub(/[[:space:]]+$/, "", tname)
+      cur_test = "T:" tname
+      next
+    }
+    /^===[[:space:]]+PAUSE[[:space:]]+/ {
+      buf_flush("F")
+      in_fail = 0
+      buf_clear("T:")
+      cur_test = ""
+      next
+    }
+    /^[[:space:]]+/ {
+      if (in_fail) {
+        buf_push("F", $0)
+      } else if (cur_test != "") {
+        buf_push(cur_test, $0)
+      } else {
+        buf_push("T:", $0)
+      }
+      next
+    }
+    {
+      if (in_fail) {
+        buf_flush("F")
+        in_fail = 0
+      }
+      if (/^(PASS|ok[[:space:]]|\?[[:space:]])/) {
+        buf_clear("T:")
+        cur_test = ""
+      }
+    }
+    END {
+      if (!stopped) buf_flush("F")
     }
   ' "$log_file" || true
 }
