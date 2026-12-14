@@ -568,7 +568,14 @@
       "registered_at": "2026-12-14T07:00:40Z"
     },
     "261214-refactor-wsauditstore-metadata-retention-and-timeslice": {
-      "registered_at": "2026-12-14T06:59:30Z"
+      "registered_at": "2026-12-14T06:59:30Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T12:34:41Z"
+      }
     },
     "261214-refactor-wswhiteboard-generation-cache-and-cow-clone": {
       "registered_at": "2026-12-14T06:59:53Z",
