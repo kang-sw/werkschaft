@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type sessionGCRuntime map[string]ArchiveRuntimeFacts
@@ -629,4 +630,117 @@ func TestSessionGCRuntimeReadiness(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSessionGCStartDaemonForwardsCallback(t *testing.T) {
+	cfg := gcTestConfig()
+	cfg.Enabled = false
+	called := false
+	marker := errors.New("forwarded")
+	d, err := StartDaemon(DaemonOptions{Dir: filepath.Join(t.TempDir(), dirName), Home: t.TempDir(), Version: "0.56.0", noGitBadge: true, CacheGC: &cfg,
+		OnSessionGC: func(context.Context, time.Time, time.Duration, SessionGCCheck) error { called = true; return marker },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	if d.onSessionGC == nil {
+		t.Fatal("StartDaemon dropped OnSessionGC")
+	}
+	if err := d.onSessionGC(context.Background(), time.Time{}, 0, nil); !errors.Is(err, marker) || !called {
+		t.Fatalf("called=%v err=%v", called, err)
+	}
+}
+
+func TestSessionGCCachePassDispatch(t *testing.T) {
+	for _, name := range []string{"session-only", "both", "initial-refresh", "uncertain-registry", "stopped", "disabled"} {
+		t.Run(name, func(t *testing.T) {
+			f := newSessionGCFixture(t)
+			d := f.d
+			d.dir = filepath.Join(t.TempDir(), dirName)
+			d.stop = make(chan struct{})
+			cfg := gcTestConfig()
+			sessionCalls, cacheCalls := 0, 0
+			d.onSessionGC = func(ctx context.Context, now time.Time, retention time.Duration, check SessionGCCheck) error {
+				sessionCalls++
+				if now != gcTestNow || retention != d.sessionRetention() || check == nil {
+					t.Fatal("session GC arguments lost")
+				}
+				allowed, err := check(ctx, []SessionGCCandidate{f.candidate})
+				if err != nil || !allowed[f.candidate.ReplyID] {
+					t.Fatalf("check=%v err=%v", allowed, err)
+				}
+				return nil
+			}
+			if name != "session-only" {
+				d.onCacheGC = func(context.Context) { cacheCalls++ }
+			}
+			switch name {
+			case "initial-refresh":
+				d.initialRefreshDone = make(chan struct{})
+			case "uncertain-registry":
+				shadowOK(t, os.MkdirAll(SessionDir(d.dir, "broken"), 0o755))
+				shadowOK(t, os.WriteFile(filepath.Join(SessionDir(d.dir, "broken"), registrationFileName), []byte("{bad"), 0o600))
+			case "stopped":
+				close(d.stop)
+			case "disabled":
+				cfg.Enabled = false
+			}
+			d.runCacheGC(cfg)
+			wantSession := 0
+			if name == "session-only" || name == "both" {
+				wantSession = 1
+			}
+			wantCache := 1
+			if name == "session-only" || name == "stopped" || name == "disabled" {
+				wantCache = 0
+			}
+			if sessionCalls != wantSession || cacheCalls != wantCache {
+				t.Fatalf("session/cache=%d/%d want %d/%d", sessionCalls, cacheCalls, wantSession, wantCache)
+			}
+		})
+	}
+}
+
+func TestSessionGCCacheLoopStopCancelsAndJoins(t *testing.T) {
+	f := newSessionGCFixture(t)
+	d := f.d
+	d.dir = filepath.Join(t.TempDir(), dirName)
+	d.stop = make(chan struct{})
+	d.gcDone = make(chan struct{})
+	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	d.onSessionGC = func(ctx context.Context, _ time.Time, _ time.Duration, _ SessionGCCheck) error {
+		close(entered)
+		<-ctx.Done()
+		close(cancelled)
+		<-release
+		return ctx.Err()
+	}
+	cfg := gcTestConfig()
+	cfg.StartDelay = 0
+	t.Cleanup(func() {
+		select {
+		case <-d.stop:
+		default:
+			close(d.stop)
+		}
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		wstestutil.WaitSignal(t, "session GC loop cleanup", d.gcDone)
+	})
+	go d.cacheGCLoop(cfg)
+	wstestutil.WaitSignal(t, "session GC entered", entered)
+	close(d.stop)
+	wstestutil.WaitSignal(t, "session GC cancelled", cancelled)
+	// Cancellation reached the callback, which remains blocked on release.
+	select {
+	case <-d.gcDone:
+		t.Fatal("loop returned before callback completed")
+	default:
+	}
+	close(release)
+	wstestutil.WaitSignal(t, "session GC joined", d.gcDone)
 }
