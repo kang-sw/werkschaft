@@ -213,15 +213,21 @@
   }
 
   function auAssignCompactionOwners(sorted, owners, owned) {
+    var allDividers = [];
+    for (var ad = 0; ad < owners.length; ad++) {
+      var ao = owners[ad];
+      if (ao && ao.kind === "compaction" && ao.at) allDividers.push(ao);
+    }
+    if (!allDividers.length) return;
+    allDividers.sort(function (a, b) { return auCmpNs(a.at, b.at); });
+
     for (var f = 0; f < 2; f++) {
       var failed = f === 1;
       var dividers = [];
-      for (var d = 0; d < owners.length; d++) {
-        var o = owners[d];
-        if (o && o.kind === "compaction" && !!o.failed === failed && o.at) dividers.push(o);
+      for (var d = 0; d < allDividers.length; d++) {
+        if (!!allDividers[d].failed === failed) dividers.push(allDividers[d]);
       }
       if (!dividers.length) continue;
-      dividers.sort(function (a, b) { return auCmpNs(a.at, b.at); });
 
       var compEvents = [];
       for (var e = 0; e < sorted.length; e++) {
@@ -300,10 +306,19 @@
 
       // Step 2: Assign each whole cycle to at most one eligible unused divider.
       var usedDividers = new Set();
+      var divCursor = 0;
       for (var c = 0; c < cycles.length; c++) {
         var cyc = cycles[c];
         var anchor = cyc.endAt || cyc.lastAt;
         var minDivSkew = cyc.hasStart ? AU_COMPACT_START_SKEW_MS : AU_COMPACT_POST_SKEW_MS;
+        var nextCycleStart = c + 1 < cycles.length ? cycles[c + 1].startAt : null;
+        var firstDivAfterEnd = null;
+        if (cyc.closed) {
+          while (divCursor < allDividers.length && auCmpNs(allDividers[divCursor].at, cyc.endAt) <= 0) {
+            divCursor++;
+          }
+          if (divCursor < allDividers.length) firstDivAfterEnd = allDividers[divCursor];
+        }
         var best = null, bestDist = Infinity;
         for (var m = 0; m < dividers.length; m++) {
           var cand = dividers[m];
@@ -312,7 +327,14 @@
           if (auDeltaMs(cand.at, cyc.startAt) < -minDivSkew) continue;
           if (auDeltaMs(cand.at, cyc.lastAt) < -AU_COMPACT_POST_SKEW_MS) continue;
           if (auDeltaMs(cand.at, cyc.startAt) > AU_COMPACT_PRE_MS) continue;
-          if (cyc.closed && auDeltaMs(cand.at, cyc.endAt) > AU_COMPACT_POST_SKEW_MS) continue;
+          if (cyc.closed && auDeltaMs(cand.at, cyc.endAt) > AU_COMPACT_POST_SKEW_MS) {
+            // Historical slow rotations persisted before the backend re-stamp fix
+            // (16823feb99) can trail cyc.endAt past AU_COMPACT_POST_SKEW_MS; accept
+            // a trailing divider (within AU_COMPACT_PRE_MS) only with no later
+            // cycle or intervening compaction divider between cyc.endAt and cand.at.
+            if (nextCycleStart && auCmpNs(nextCycleStart, cand.at) <= 0) continue;
+            if (firstDivAfterEnd && auCmpNs(firstDivAfterEnd.at, cand.at) < 0) continue;
+          }
           var dist = Math.abs(auDeltaMs(cand.at, anchor));
           if (dist < bestDist) {
             bestDist = dist;
