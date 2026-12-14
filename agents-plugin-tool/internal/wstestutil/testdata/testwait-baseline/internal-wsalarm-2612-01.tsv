@@ -1,0 +1,2 @@
+# path	function	call	occurrence	category	owner	rationale
+internal/wsalarm/watcher_test.go	TestWatcherExpiredStage1PreservesPending	context.WithDeadline(context.Background(), time.Unix(0, 0))	1	B	261214-refactor-legacy-go-testwait-baseline-burndown	Frozen by the 261214 unified wait ratchet: context.WithDeadline outside the sanctioned WaitDeadline form; migrate to wstestutil.WaitContext.
