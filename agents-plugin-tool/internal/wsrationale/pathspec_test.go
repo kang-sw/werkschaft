@@ -69,7 +69,7 @@ func TestPathLimitAfterFiltering(t *testing.T) {
 	commitFixture(t, root, "2026-01-02", map[string]string{"src/b": "b"}, "change\n\n## AI Context\n- second\n")
 	commitFixture(t, root, "2026-01-03", map[string]string{"other": "a"}, "noise\n\n## AI Context\n- noise\n")
 	res := query(t, root, Options{Paths: []string{"src"}, Limit: 1})
-	if res.Truncated || totalRecords(res) != 1 || len(res.Omitted) != 1 || res.Omitted[0] != "1 records past limit" {
+	if !res.Truncated || totalRecords(res) != 1 || len(res.Omitted) != 1 || res.Omitted[0] != "1 records past limit" {
 		t.Fatalf("wrong limit accounting: %+v", res)
 	}
 }

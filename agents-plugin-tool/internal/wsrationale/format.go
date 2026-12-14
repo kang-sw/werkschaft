@@ -422,9 +422,7 @@ type recRef struct{ ti, ri int }
 // records trims the tail of the page's active sort order (Record.seq) before
 // thread grouping, never by thread-order skipping, so next_before taken from
 // the last retained record resumes exactly at the first cut record. Units are
-// the indivisible trim steps: under order "time" each (Date, Pointer) group
-// (a page never splits one, matching the cursor key), under "relevance" each
-// record (lowest-scored cut first; no cursor).
+// (Date, Pointer) groups in both orders. Only time order emits a cursor.
 type unitBounder struct {
 	res       Result
 	ordered   []recRef // records in active sort order
@@ -457,9 +455,12 @@ func newUnitBounder(res Result) *unitBounder {
 		}
 		return x.seq < y.seq
 	})
+	if allZero && !b.timeOrder {
+		groupRanked(b.ordered, at)
+	}
 	for pos, r := range b.ordered {
 		b.rank[r.ti][r.ri] = pos
-		if pos == 0 || !b.timeOrder || !sameGroup(at(r), at(b.ordered[pos-1])) {
+		if pos == 0 || !sameGroup(at(r), at(b.ordered[pos-1])) {
 			b.starts = append(b.starts, pos)
 		}
 	}

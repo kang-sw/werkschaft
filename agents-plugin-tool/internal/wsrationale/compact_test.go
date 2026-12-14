@@ -580,3 +580,103 @@ func TestInvalidSourceDateCursorRoundTrip(t *testing.T) {
 		t.Fatalf("invalid commit date: %+v", got)
 	}
 }
+
+func TestLimitTruncationBothOrders(t *testing.T) {
+	root := initRepo(t)
+	commitFixture(t, root, "2026-01-01", map[string]string{"file": "a"}, "old\n\n## AI Context\n- first\n")
+	hash := commitFixture(t, root, "2026-01-02", map[string]string{"file": "b"}, "new\n\n## AI Context\n- second\n")
+	for _, order := range []string{"time", "relevance"} {
+		t.Run(order, func(t *testing.T) {
+			cursor := "2026-01-02|" + hash
+			for _, before := range []string{"", cursor} {
+				res := query(t, root, Options{Order: order, Limit: 1, Before: before})
+				var got jsonResult
+				data := FormatJSONBounded(res, CompactByteCeiling-1)
+				wantCursor := ""
+				if order == "time" && before == "" {
+					wantCursor = cursor
+				}
+				if data != FormatJSON(res) || json.Unmarshal([]byte(data), &got) != nil || got.Truncated != (before == "") ||
+					got.NextBefore != wantCursor || totalRecords(res) != 1 {
+					t.Fatalf("before %q: %s", before, data)
+				}
+			}
+		})
+	}
+}
+
+func TestRelevanceWholeGroups(t *testing.T) {
+	for _, second := range []float64{3, 1} {
+		t.Run(fmt.Sprint(second), func(t *testing.T) {
+			records := []Record{
+				{Kind: "commit", Hash: "group", Score: 3, Text: "first"},
+				{Kind: "commit", Hash: "group", Score: second, Text: "second"},
+				{Kind: "commit", Hash: "middle", Score: 2, Text: strings.Repeat("x", 1200)},
+			}
+			opts := Options{Order: "relevance", Detail: DetailFull, Limit: 1}
+			page := assemble(records, opts, "", "")
+			got := pageRecords(page)
+			if len(got) != 2 || got[0].Text != "first" || got[1].Text != "second" || !page.Truncated || page.NextBefore != "" {
+				t.Fatalf("limit split group: %+v", page)
+			}
+			opts.Limit = 3
+			res := assemble(records, opts, "", "")
+			for _, high := range []bool{false, true} {
+				if high {
+					records[2].Score = 4
+					records[2].Text = "leader"
+					records[1].Text = strings.Repeat("y", 1200)
+					res = assemble(records, opts, "", "")
+				}
+				data := FormatJSONBounded(res, 700)
+				var bounded jsonResult
+				if json.Unmarshal([]byte(data), &bounded) != nil || !bounded.Truncated || bounded.NextBefore != "" || len(bounded.Threads) != 1 {
+					t.Fatalf("byte cut: %s", data)
+				}
+				rs := bounded.Threads[0].Records
+				if high {
+					if len(rs) != 1 || rs[0].Pointer != "middle" {
+						t.Fatalf("partial lower group: %s", data)
+					}
+				} else if len(rs) != 2 || rs[0].Text != "first" || rs[1].Text != "second" {
+					t.Fatalf("partial top group: %s", data)
+				}
+			}
+		})
+	}
+}
+
+func TestPermittedPrimaryBeforeLimit(t *testing.T) {
+	const a, b, c = "260101-feat-a", "260102-feat-b", "260103-feat-c"
+	records := []Record{
+		{Kind: "commit", Hash: "new", Date: "2026-01-02", Stems: []string{a, b}},
+		{Kind: "commit", Hash: "old", Date: "2026-01-01", Stems: []string{c}},
+	}
+	opts := Options{Stems: []string{a}, ExcludeStem: a, Limit: 1}
+	if res := assemble(records, opts, "", ""); len(res.Threads) != 0 {
+		t.Fatalf("contradictory filter: %+v", res)
+	}
+	opts.Stems = []string{a, c}
+	if res := assemble(records, opts, "", ""); len(res.Threads) != 1 || res.Threads[0].Stem != c || res.Truncated {
+		t.Fatalf("valid thread displaced: %+v", res)
+	}
+}
+
+func TestGroupSharesSiblingStemsAndPaths(t *testing.T) {
+	paths := []string{"a", "b"}
+	records := commitRecords(rawCommit{hash: "shared", paths: paths, body: "## AI Context\n- 260101-feat-a 260102-feat-b 260103-feat-c\n" + strings.Repeat("- more\n", 100)})
+	res := assemble(records, Options{Limit: 1}, "", "")
+	page := pageRecords(res)
+	if len(page) != 101 || len(page[0].OtherStems) != 2 {
+		t.Fatalf("unexpected group size %d", len(page))
+	}
+	for _, rec := range page {
+		if &rec.OtherStems[0] != &page[0].OtherStems[0] {
+			t.Fatal("sibling list copied for another bullet")
+		}
+	}
+	records[0].Paths = paths[:1]
+	if got := unionPaths(records, nil); !reflect.DeepEqual(got, paths) {
+		t.Fatalf("lost distinct path slice: %v", got)
+	}
+}
