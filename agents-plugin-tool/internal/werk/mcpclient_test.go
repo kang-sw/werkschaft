@@ -417,3 +417,80 @@ func TestMCPRetriesPreDispatch503WithRetryAfterAndFailsFastOn401(t *testing.T) {
 		}
 	})
 }
+
+func TestMCPDefaultClientDisablesKeepAliveAndRetriesAfterRestart(t *testing.T) {
+	t.Run("default_transport_disables_keepalive_and_proxy_and_is_reused", func(t *testing.T) {
+		m := &MCP{}
+		c1 := m.client()
+		c2 := m.client()
+		if c1.Transport == nil || c1.Transport != c2.Transport {
+			t.Fatalf("expected shared non-nil default transport, got %p and %p", c1.Transport, c2.Transport)
+		}
+		tr, ok := c1.Transport.(*http.Transport)
+		if !ok {
+			t.Fatalf("default transport = %T, want *http.Transport", c1.Transport)
+		}
+		if !tr.DisableKeepAlives {
+			t.Fatal("default transport DisableKeepAlives = false, want true")
+		}
+		if tr.Proxy != nil {
+			t.Fatal("default transport Proxy != nil, want nil")
+		}
+
+		custom := &http.Client{Transport: &http.Transport{}}
+		mCustom := &MCP{HTTP: custom}
+		if got := mCustom.client(); got.Transport != custom.Transport {
+			t.Fatalf("custom m.HTTP transport not honored: got %p, want %p", got.Transport, custom.Transport)
+		}
+	})
+
+	t.Run("restarts_between_posts_dial_fresh_and_retry", func(t *testing.T) {
+		ln1, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := ln1.Addr().String()
+		srv1 := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"first"}]}}`)
+		})}
+		go srv1.Serve(ln1)
+
+		m := &MCP{URL: "http://" + addr, Token: "t", ConnectWait: 100 * time.Millisecond}
+		m.inited = true
+
+		res1, err := m.Call(context.Background(), "exec.shell", nil)
+		if err != nil || res1.Text != "first" {
+			srv1.Close()
+			t.Fatalf("first Call = %+v, %v", res1, err)
+		}
+
+		// Shut down the first server completely before the second POST.
+		// With DisableKeepAlives: true, no idle socket remains in the pool,
+		// so the next POST dials fresh and classifies refusal as ErrNotDelivered.
+		srv1.Close()
+
+		_, err = m.Call(context.Background(), "exec.shell", nil)
+		if !errors.Is(err, ErrNotDelivered) {
+			t.Fatalf("second Call while down err = %v, want ErrNotDelivered", err)
+		}
+		if errors.Is(err, ErrDeliveryUnknown) {
+			t.Fatalf("second Call while down misclassified as ErrDeliveryUnknown: %v", err)
+		}
+
+		ln2, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv2 := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"second"}]}}`)
+		})}
+		defer srv2.Close()
+		go srv2.Serve(ln2)
+
+		m.ConnectWait = 5 * time.Second
+		res2, err := m.Call(context.Background(), "exec.shell", nil)
+		if err != nil || res2.Text != "second" {
+			t.Fatalf("third Call after restart = %+v, %v", res2, err)
+		}
+	})
+}
