@@ -3,6 +3,7 @@ title: "커스텀 번들 티어별 배지 분기(티어 커스텀·하네스·�
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 0fc69c7f996ea957
+completed: 2026-12-14
 ---
 
 # Custom Bundle Per-Tier Badge Precedence (Tier Custom, Tier Harness, and Bundle Fallback)
