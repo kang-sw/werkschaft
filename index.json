@@ -506,7 +506,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T14:42:13Z"
+        "touched_at": "2026-12-14T14:42:31Z",
+        "impl": {
+          "branch": "impl/develop/curvy-brook-flask"
+        }
       }
     },
     "261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp": {
