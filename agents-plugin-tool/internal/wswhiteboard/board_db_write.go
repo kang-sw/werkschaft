@@ -255,7 +255,13 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 	if err != nil {
 		return err
 	}
-	prepared := b.prepareDisplayLocked(work, delta.changedTopics, delta.structural)
+	prepared := b.prepareDisplayLocked(work, delta)
+	// Only a full summary reset rewrites every display_summary row; any other
+	// write, structural or not, skips rows whose summary pointer is unchanged.
+	priorDisplay := b.display
+	if prepared.fullSummaryReset {
+		priorDisplay = nil
+	}
 	bundleMap := mockupBundleMap(bundles)
 	if err := b.hit("transaction-begin"); err != nil {
 		return err
@@ -277,7 +283,7 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 	if err := boardApplyHoldClears(tx, clearAllHolds, clearHoldIDs); err != nil {
 		return err
 	}
-	if err := writeBoardDisplay(tx, prepared.display, b.display, afterRows.Dirs, b.generation+1); err != nil {
+	if err := writeBoardDisplay(tx, prepared.display, priorDisplay, afterRows.Dirs, b.generation+1); err != nil {
 		return err
 	}
 	if err := b.hit("transaction-before-commit"); err != nil {
@@ -309,18 +315,19 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 		b.entryLookup.state = b.state
 	}
 	b.state = work
-	if delta.structural || prepared.resetIndexes {
-		b.inputTopics = nil
-		b.mergedInputs = nil
-		b.batchSeqTopics = nil
-		b.topicBatchSeqs = nil
+	// Indexes change only after a successful commit.
+	if prepared.resetIndexes {
+		b.resetInputIndexesLocked()
+	} else {
+		b.applyPreparedInputIndexesLocked(prepared)
+	}
+	if delta.structural {
+		// Decision (3865): structural changes rebuild the published projection.
 		b.dirtyDisplayFull = true
 		b.prevDisplayProjection = nil
 		b.dirtyDisplayTopics = nil
-		b.resetTopicRevsLocked()
+		b.resetTopicRevsForKeysLocked(delta.afterKeys)
 	} else {
-		b.applyPreparedInputIndexesLocked(prepared)
-		b.ensureTopicRevsLocked()
 		if b.dirtyDisplayTopics == nil {
 			b.dirtyDisplayTopics = map[string]bool{}
 		}
@@ -330,19 +337,22 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 		for name := range prepared.crossDirty {
 			b.dirtyDisplayTopics[name] = true
 		}
-		for name := range delta.changedEntryOrMetaTopics {
-			b.topicRevSeq++
-			b.topicEntryRev[name] = b.topicRevSeq
-		}
-		for name := range prepared.crossDirty {
-			if !delta.changedEntryOrMetaTopics[name] {
-				b.topicRevSeq++
-				b.topicEntryRev[name] = b.topicRevSeq
+		if b.topicEntryRev == nil || b.topicItemsRev == nil {
+			b.ensureTopicRevsForKeysLocked(delta.afterKeys)
+		} else {
+			for name := range delta.changedEntryOrMetaTopics {
+				b.bumpTopicRevLocked(name, true, delta.changedItemTopics[name])
 			}
-		}
-		for name := range delta.changedItemTopics {
-			b.topicRevSeq++
-			b.topicItemsRev[name] = b.topicRevSeq
+			for name := range prepared.crossDirty {
+				if !delta.changedEntryOrMetaTopics[name] {
+					b.bumpTopicRevLocked(name, true, delta.changedItemTopics[name])
+				}
+			}
+			for name := range delta.changedItemTopics {
+				if !delta.changedEntryOrMetaTopics[name] && !prepared.crossDirty[name] {
+					b.bumpTopicRevLocked(name, false, true)
+				}
+			}
 		}
 	}
 	b.display, b.displayProjection = prepared.display, nil
@@ -456,7 +466,15 @@ type boardDeltaChanges struct {
 	changedTopics            map[string]bool
 	changedItemTopics        map[string]bool
 	changedEntryOrMetaTopics map[string]bool
-	structural               bool
+	// summaryTopics is changedTopics minus position-only moves: the topics
+	// whose persisted display summary must be rebuilt.
+	summaryTopics map[string]bool
+	structural    bool
+	// appendOnly marks a structural change that only appends new topics after
+	// an unchanged ordered key and topic-name prefix.
+	appendOnly bool
+	// afterKeys is folderKeys(after), computed once per write.
+	afterKeys []string
 }
 
 func stringPtrEqual(a, b *string) bool {
@@ -578,12 +596,23 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 		changedTopics:            map[string]bool{},
 		changedItemTopics:        map[string]bool{},
 		changedEntryOrMetaTopics: map[string]bool{},
+		summaryTopics:            map[string]bool{},
 		structural:               after.LoadedAt != before.LoadedAt || !slices.Equal(beforeKeys, keys) || len(before.Topics) != len(after.Topics),
+		afterKeys:                keys,
 	}
 	if !delta.structural {
 		for i := range before.Topics {
 			if before.Topics[i].Name != after.Topics[i].Name {
 				delta.structural = true
+				break
+			}
+		}
+	}
+	if after.LoadedAt == before.LoadedAt && len(keys) >= len(beforeKeys) && slices.Equal(beforeKeys, keys[:len(beforeKeys)]) && len(after.Topics) >= len(before.Topics) {
+		delta.appendOnly = true
+		for i := range before.Topics {
+			if before.Topics[i].Name != after.Topics[i].Name {
+				delta.appendOnly = false
 				break
 			}
 		}
@@ -615,12 +644,16 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 			delta.structural = true
 		}
 		itemsChanged := !existedTopic || !reflect.DeepEqual(oldT.meta.Items, meta.Items)
-		nonItemMetaChanged := !existedTopic || oldT.key != key || oldT.position != pos ||
+		contentMetaChanged := !existedTopic || oldT.key != key ||
 			oldT.meta.Closed != meta.Closed ||
 			!stringPtrEqual(oldT.meta.Label, meta.Label) ||
 			!stringPtrEqual(oldT.meta.CloseResult, meta.CloseResult) ||
 			!reflect.DeepEqual(oldT.meta.Doc, meta.Doc)
+		nonItemMetaChanged := contentMetaChanged || oldT.position != pos
 		metaChanged := itemsChanged || nonItemMetaChanged
+		if itemsChanged || contentMetaChanged {
+			delta.summaryTopics[key] = true
+		}
 		row := boardDBTopicRow{Dir: dir, Key: key, Position: pos, MetaChanged: metaChanged, EntryCount: len(entries)}
 		if metaChanged {
 			row.Data = folderJSON(meta)
@@ -669,6 +702,7 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 			er.Data = folderJSON(entry)
 			row.Entries = append(row.Entries, er)
 			delta.changedTopics[key] = true
+			delta.summaryTopics[key] = true
 			delta.changedEntryOrMetaTopics[key] = true
 		}
 		afterRows.Topics[dir] = row

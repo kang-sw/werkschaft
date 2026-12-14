@@ -1,6 +1,7 @@
 package wswhiteboard
 
 import (
+	"cmp"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -76,6 +77,19 @@ func ClampDisplayLimit(n int) int {
 // retained in a published projection's per-topic timeline cache.
 const maxCachedTimelineLocs = 4
 
+// Hard per-board budgets across a projection's inherited timelineCache plus
+// its warm snapshot. Closed idle topics (closed, nothing waiting) retire
+// first, oldest admission first; then active topics, oldest first.
+const (
+	maxCachedTimelineEntries       = 128
+	maxCachedClosedTimelineEntries = ClosedCap
+	maxCachedTimelineBytes         = 4 << 20
+)
+
+// timelineAdmitSeq orders cache admissions; projectionEpochSeq orders
+// published projections. Both are process-wide and monotonic.
+var timelineAdmitSeq, projectionEpochSeq atomic.Uint64
+
 type topicRevision struct {
 	entryRev uint64
 	itemsRev uint64
@@ -86,12 +100,117 @@ type timelineTopicLocKey struct {
 	loc   *time.Location
 }
 
+// cachedTimelineView is immutable once admitted except lastUse. parts and
+// asks are private deep clones; readers always receive a fresh deep clone.
 type cachedTimelineView struct {
-	entryRev uint64
-	itemsRev uint64
-	holdRev  uint64
-	parts    []timelinePart
-	asks     []askGroup
+	entryRev   uint64
+	itemsRev   uint64
+	holdRev    uint64
+	parts      []timelinePart
+	asks       []askGroup
+	estBytes   int
+	closedIdle bool
+	admitSeq   uint64
+	// lastUse is the newest projection epoch that admitted or hit the entry.
+	lastUse atomic.Uint64
+}
+
+func (v *cachedTimelineView) touch(epoch uint64) {
+	for {
+		cur := v.lastUse.Load()
+		if cur >= epoch || v.lastUse.CompareAndSwap(cur, epoch) {
+			return
+		}
+	}
+}
+
+func (v *cachedTimelineView) withClosedIdle(idle bool) *cachedTimelineView {
+	cp := &cachedTimelineView{
+		entryRev: v.entryRev, itemsRev: v.itemsRev, holdRev: v.holdRev,
+		parts: v.parts, asks: v.asks, estBytes: v.estBytes,
+		closedIdle: idle, admitSeq: v.admitSeq,
+	}
+	cp.lastUse.Store(v.lastUse.Load())
+	return cp
+}
+
+type timelineCacheUsage struct{ entries, closed, bytes int }
+
+func (u *timelineCacheUsage) add(v *cachedTimelineView, sign int) {
+	u.entries += sign
+	if v.closedIdle {
+		u.closed += sign
+	}
+	u.bytes += sign * v.estBytes
+}
+
+func (u timelineCacheUsage) over() bool {
+	return u.entries > maxCachedTimelineEntries || u.closed > maxCachedClosedTimelineEntries || u.bytes > maxCachedTimelineBytes
+}
+
+func timelineUsageOf(m map[timelineTopicLocKey]*cachedTimelineView) timelineCacheUsage {
+	var u timelineCacheUsage
+	for _, v := range m {
+		u.add(v, 1)
+	}
+	return u
+}
+
+// enforceTimelineBudget evicts from the caller-owned m until base plus m fits
+// every budget: closed idle entries oldest admission first, then active ones.
+// Entries counted in base are never evicted.
+func enforceTimelineBudget(m map[timelineTopicLocKey]*cachedTimelineView, base timelineCacheUsage) {
+	u := base
+	for _, v := range m {
+		u.add(v, 1)
+	}
+	if !u.over() {
+		return
+	}
+	keys := make([]timelineTopicLocKey, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b timelineTopicLocKey) int {
+		va, vb := m[a], m[b]
+		if va.closedIdle != vb.closedIdle {
+			if va.closedIdle {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(va.admitSeq, vb.admitSeq)
+	})
+	for _, k := range keys {
+		if !u.over() {
+			break
+		}
+		v := m[k]
+		if !v.closedIdle && u.entries <= maxCachedTimelineEntries && u.bytes <= maxCachedTimelineBytes {
+			// Only the closed cap is exceeded; active entries do not count.
+			continue
+		}
+		delete(m, k)
+		u.add(v, -1)
+	}
+}
+
+// closedIdleTopics mirrors TopicView's Closed && !waiting(): closed topics
+// with no open item. It only orders eviction, never decides validity.
+func closedIdleTopics(meta *State) map[string]bool {
+	if meta == nil || len(meta.ClosedTopics) == 0 {
+		return nil
+	}
+	idle := make(map[string]bool, len(meta.ClosedTopics))
+	for _, name := range meta.ClosedTopics {
+		idle[name] = true
+	}
+	for _, item := range meta.Items {
+		if item.Status == StatusOpen {
+			delete(idle, item.Topic)
+		}
+	}
+	return idle
 }
 
 type timelineWarmSnapshot struct {
@@ -105,6 +224,8 @@ type timelineWarmSnapshot struct {
 type timelineWarmCache struct {
 	warmMu   sync.Mutex // leaf lock; never acquires BoardDB.mu
 	warmSnap atomic.Pointer[timelineWarmSnapshot]
+	// rendered records a default-window (in.Closed == nil) view build.
+	rendered atomic.Bool
 }
 
 // BoardDisplayProjection owns board metadata and a bounded entry selection for
@@ -123,6 +244,7 @@ type BoardDisplayProjection struct {
 
 	topicRevs         map[string]topicRevision
 	holdRev           uint64
+	epoch             uint64
 	timelineCache     map[timelineTopicLocKey]*cachedTimelineView
 	timelineLocs      []*time.Location
 	warm              *timelineWarmCache
@@ -261,10 +383,16 @@ func newDisplayProjection(metadata State, topics []displayTopic, references Refe
 	return &BoardDisplayProjection{board: metadata, topics: topics, references: references, lookup: lookup, held: held, tail: tail, imagePaths: imagePaths}
 }
 
-func harvestTimelineCache(prev *BoardDisplayProjection, topicRevs map[string]topicRevision, holdRev uint64) (map[timelineTopicLocKey]*cachedTimelineView, []*time.Location) {
+// harvestTimelineCache carries prev's still-valid timeline entries into the
+// next projection under the per-board budgets. closedIdle is re-evaluated
+// from nextMeta. When prev rendered a default window, closed idle entries it
+// neither hit nor admitted have rotated out of that window and retire.
+func harvestTimelineCache(prev *BoardDisplayProjection, nextMeta *State, topicRevs map[string]topicRevision, holdRev uint64) (map[timelineTopicLocKey]*cachedTimelineView, []*time.Location) {
 	if prev == nil || prev.holdRev != holdRev {
 		return nil, nil
 	}
+	idleTopics := closedIdleTopics(nextMeta)
+	rendered := prev.warm != nil && prev.warm.rendered.Load()
 	var out map[timelineTopicLocKey]*cachedTimelineView
 	var locs []*time.Location
 	add := func(src map[timelineTopicLocKey]*cachedTimelineView) {
@@ -275,6 +403,13 @@ func harvestTimelineCache(prev *BoardDisplayProjection, topicRevs map[string]top
 			rev, ok := topicRevs[k.topic]
 			if !ok || v.entryRev != rev.entryRev || v.itemsRev != rev.itemsRev {
 				continue
+			}
+			idle := idleTopics[k.topic]
+			if idle && rendered && v.lastUse.Load() < prev.epoch {
+				continue
+			}
+			if idle != v.closedIdle {
+				v = v.withClosedIdle(idle)
 			}
 			if !slices.Contains(locs, k.loc) {
 				if len(locs) >= maxCachedTimelineLocs {
@@ -294,6 +429,7 @@ func harvestTimelineCache(prev *BoardDisplayProjection, topicRevs map[string]top
 			add(warm.entries)
 		}
 	}
+	enforceTimelineBudget(out, timelineCacheUsage{})
 	return out, locs
 }
 
@@ -342,6 +478,7 @@ func (p *BoardDisplayProjection) filterTopics(names []string) *BoardDisplayProje
 			copyWanted(warm.entries)
 		}
 	}
+	enforceTimelineBudget(tlCache, timelineCacheUsage{})
 	return &BoardDisplayProjection{
 		board:             p.board,
 		topics:            topics,
@@ -352,6 +489,7 @@ func (p *BoardDisplayProjection) filterTopics(names []string) *BoardDisplayProje
 		imagePaths:        p.imagePaths,
 		topicRevs:         filteredRevs,
 		holdRev:           p.holdRev,
+		epoch:             projectionEpochSeq.Add(1),
 		timelineCache:     tlCache,
 		timelineLocs:      tlLocs,
 		warm:              &timelineWarmCache{},
@@ -432,12 +570,20 @@ func (p *BoardDisplayProjection) storeWarmedTimeline(loc *time.Location, missed 
 			nextEntries[k] = v
 		}
 	}
+	added := false
 	for name, v := range missed {
 		key := timelineTopicLocKey{topic: name, loc: loc}
-		if p.timelineCache[key] == nil {
+		if p.timelineCache[key] == nil && v.estBytes <= maxCachedTimelineBytes {
 			nextEntries[key] = v
+			added = true
 		}
 	}
+	if !added {
+		return
+	}
+	// The published base map is immutable; only warm entries are evicted so
+	// the combined residency stays within every budget.
+	enforceTimelineBudget(nextEntries, timelineUsageOf(p.timelineCache))
 	p.warm.warmSnap.Store(&timelineWarmSnapshot{entries: nextEntries, locs: nextLocs})
 }
 

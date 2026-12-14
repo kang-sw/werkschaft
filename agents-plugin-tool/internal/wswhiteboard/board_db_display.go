@@ -45,13 +45,21 @@ type seqInputOverride struct {
 	present bool
 }
 
+// preparedDisplay stages one write's display and index changes; nothing in
+// it reaches BoardDB before tx.Commit().
 type preparedDisplay struct {
-	display          *boardDisplayCache
-	crossDirty       map[string]bool
-	resetIndexes     bool
-	updatedInputs    map[string]map[int][]inputHeader
-	updatedTopicSeqs map[string]map[int]bool
-	seqOverrides     map[int]seqInputOverride
+	display    *boardDisplayCache
+	crossDirty map[string]bool
+	// resetIndexes drops the committed input/batch indexes after commit.
+	resetIndexes bool
+	// fullSummaryReset rebuilt every summary with no prior (DELETE-all write).
+	fullSummaryReset bool
+	// inputDeltas: per topic, Seq headers stamped by its appended suffix.
+	inputDeltas  map[string]map[int][]inputHeader
+	seqOverrides map[int]seqInputOverride
+	// addedSeqs: per topic, new batch Seqs above batchSeqFloor.
+	addedSeqs     map[string][]int
+	newIndexedLen map[string]int
 }
 
 func (b *BoardDB) observe(stage string) {
@@ -342,30 +350,42 @@ func (b *BoardDB) resetDisplayCachesLocked() {
 	b.dirtyDisplayFull = true
 	b.displayHeld = nil
 	b.displayRead.Store(nil)
+	b.resetInputIndexesLocked()
+	// Revisions are reassigned lazily from the next ordered key walk; the
+	// monotonic topicRevSeq keeps them distinct from every retired value.
+	b.topicEntryRev = nil
+	b.topicItemsRev = nil
+}
+
+// resetInputIndexesLocked drops every committed input/batch index. The next
+// write reseeds them from committed State.
+func (b *BoardDB) resetInputIndexesLocked() {
 	b.inputTopics = nil
 	b.mergedInputs = nil
 	b.batchSeqTopics = nil
 	b.topicBatchSeqs = nil
-	b.resetTopicRevsLocked()
+	b.topicIndexedLen = nil
+	b.batchSeqFloor = 0
+	b.batchSeqBytes = 0
 }
 
-func (b *BoardDB) resetTopicRevsLocked() {
-	b.topicEntryRev = nil
-	b.topicItemsRev = nil
-	b.ensureTopicRevsLocked()
+// resetTopicRevsForKeysLocked assigns fresh revisions to every ordered key.
+func (b *BoardDB) resetTopicRevsForKeysLocked(keys []string) {
+	b.topicEntryRev = make(map[string]uint64, len(keys))
+	b.topicItemsRev = make(map[string]uint64, len(keys))
+	b.ensureTopicRevsForKeysLocked(keys)
 }
 
-func (b *BoardDB) ensureTopicRevsLocked() {
-	if b.state == nil {
-		return
-	}
+// ensureTopicRevsForKeysLocked assigns revisions only to keys that lack one.
+// Callers pass the ordered keys they already computed.
+func (b *BoardDB) ensureTopicRevsForKeysLocked(keys []string) {
 	if b.topicEntryRev == nil {
-		b.topicEntryRev = map[string]uint64{}
+		b.topicEntryRev = make(map[string]uint64, len(keys))
 	}
 	if b.topicItemsRev == nil {
-		b.topicItemsRev = map[string]uint64{}
+		b.topicItemsRev = make(map[string]uint64, len(keys))
 	}
-	for _, name := range folderKeys(b.state) {
+	for _, name := range keys {
 		if b.topicEntryRev[name] == 0 {
 			b.topicRevSeq++
 			b.topicEntryRev[name] = b.topicRevSeq
@@ -377,39 +397,152 @@ func (b *BoardDB) ensureTopicRevsLocked() {
 	}
 }
 
+// bumpTopicRevLocked advances one dirty topic's selected revisions and
+// initializes a missing counterpart so no published revision reads as zero.
+func (b *BoardDB) bumpTopicRevLocked(name string, entry, items bool) {
+	if entry || b.topicEntryRev[name] == 0 {
+		b.topicRevSeq++
+		b.topicEntryRev[name] = b.topicRevSeq
+	}
+	if items || b.topicItemsRev[name] == 0 {
+		b.topicRevSeq++
+		b.topicItemsRev[name] = b.topicRevSeq
+	}
+}
+
+// Hard bounds of the batch-Seq membership index (batchSeqTopics plus its
+// topicBatchSeqs reverse). Evicted batches fall at or below batchSeqFloor and
+// resolve their members from resident State, so invalidation stays exact.
+const (
+	maxBatchSeqIndexSeqs  = 256
+	maxBatchSeqIndexBytes = 64 * 1024
+)
+
+// Residency estimates: one batch Seq key, and one (Seq, topic) membership
+// held in both directions.
+const batchSeqKeyBytes = 64
+
+func batchSeqMemberBytes(name string) int { return 2 * (len(name) + 32) }
+
+// scanTopicSuffix folds entries' stamped input headers (a later entry wins a
+// Seq, as boardInputs does) and lists the distinct positive batch Seqs above
+// floor in first-appearance order.
+func scanTopicSuffix(entries []Entry, floor int) (map[int][]inputHeader, []int) {
+	var inputs map[int][]inputHeader
+	var seqs []int
+	var seen map[int]bool
+	for i := range entries {
+		e := &entries[i]
+		if e.Seq <= 0 {
+			continue
+		}
+		if len(e.Inputs) > 0 {
+			var headers []inputHeader
+			if json.Unmarshal(e.Inputs, &headers) == nil {
+				if inputs == nil {
+					inputs = map[int][]inputHeader{}
+				}
+				inputs[e.Seq] = headers
+			}
+		}
+		if e.Seq > floor && !seen[e.Seq] {
+			if seen == nil {
+				seen = map[int]bool{}
+			}
+			seen[e.Seq] = true
+			seqs = append(seqs, e.Seq)
+		}
+	}
+	return inputs, seqs
+}
+
+// initInputIndexesLocked seeds the indexes once from committed b.state. It
+// reads only committed data, so a later rollback of the triggering write
+// leaves them valid.
 func (b *BoardDB) initInputIndexesLocked() {
 	b.inputTopics = make(map[string]map[int][]inputHeader, len(b.state.Topics))
 	b.mergedInputs = map[int][]inputHeader{}
 	b.batchSeqTopics = map[int]map[string]bool{}
 	b.topicBatchSeqs = make(map[string]map[int]bool, len(b.state.Topics))
-	for _, doc := range b.state.Topics {
-		bySeq := boardInputs(&State{Topics: []TopicDoc{doc}})
-		b.inputTopics[doc.Name] = bySeq
-		for seq, headers := range bySeq {
+	b.topicIndexedLen = make(map[string]int, len(b.state.Topics))
+	b.batchSeqFloor, b.batchSeqBytes = 0, 0
+	for i := range b.state.Topics {
+		doc := &b.state.Topics[i]
+		inputs, seqs := scanTopicSuffix(doc.Entries, 0)
+		b.inputTopics[doc.Name] = inputs
+		for seq, headers := range inputs {
 			b.mergedInputs[seq] = headers
 		}
-		var seqs map[int]bool
-		for _, e := range doc.Entries {
-			if e.Seq > 0 {
-				if seqs == nil {
-					seqs = map[int]bool{}
-				}
-				seqs[e.Seq] = true
-				topics := b.batchSeqTopics[e.Seq]
-				if topics == nil {
-					topics = map[string]bool{}
-					b.batchSeqTopics[e.Seq] = topics
-				}
-				topics[doc.Name] = true
-			}
+		for _, seq := range seqs {
+			b.addBatchSeqLocked(seq, doc.Name)
 		}
-		b.topicBatchSeqs[doc.Name] = seqs
+		b.topicIndexedLen[doc.Name] = len(doc.Entries)
+	}
+	b.evictBatchSeqsLocked()
+}
+
+func (b *BoardDB) addBatchSeqLocked(seq int, name string) {
+	topics := b.batchSeqTopics[seq]
+	if topics == nil {
+		topics = map[string]bool{}
+		b.batchSeqTopics[seq] = topics
+		b.batchSeqBytes += batchSeqKeyBytes
+	}
+	if topics[name] {
+		return
+	}
+	topics[name] = true
+	seqs := b.topicBatchSeqs[name]
+	if seqs == nil {
+		seqs = map[int]bool{}
+		b.topicBatchSeqs[name] = seqs
+	}
+	seqs[seq] = true
+	b.batchSeqBytes += batchSeqMemberBytes(name)
+}
+
+// evictBatchSeqsLocked retires the smallest batch Seqs until both bounds
+// hold, advancing batchSeqFloor past each retired Seq.
+func (b *BoardDB) evictBatchSeqsLocked() {
+	if len(b.batchSeqTopics) <= maxBatchSeqIndexSeqs && b.batchSeqBytes <= maxBatchSeqIndexBytes {
+		return
+	}
+	order := make([]int, 0, len(b.batchSeqTopics))
+	for seq := range b.batchSeqTopics {
+		order = append(order, seq)
+	}
+	slices.Sort(order)
+	for _, seq := range order {
+		if len(b.batchSeqTopics) <= maxBatchSeqIndexSeqs && b.batchSeqBytes <= maxBatchSeqIndexBytes {
+			break
+		}
+		for name := range b.batchSeqTopics[seq] {
+			if seqs := b.topicBatchSeqs[name]; seqs != nil {
+				delete(seqs, seq)
+				if len(seqs) == 0 {
+					delete(b.topicBatchSeqs, name)
+				}
+			}
+			b.batchSeqBytes -= batchSeqMemberBytes(name)
+		}
+		delete(b.batchSeqTopics, seq)
+		b.batchSeqBytes -= batchSeqKeyBytes
+		b.batchSeqFloor = max(b.batchSeqFloor, seq)
 	}
 }
 
+// applyPreparedInputIndexesLocked publishes a prepared write's index deltas.
+// Call it only after tx.Commit().
 func (b *BoardDB) applyPreparedInputIndexesLocked(prepared preparedDisplay) {
-	for name, bySeq := range prepared.updatedInputs {
-		b.inputTopics[name] = bySeq
+	for name, delta := range prepared.inputDeltas {
+		bySeq := b.inputTopics[name]
+		if bySeq == nil {
+			bySeq = make(map[int][]inputHeader, len(delta))
+			b.inputTopics[name] = bySeq
+		}
+		for seq, headers := range delta {
+			bySeq[seq] = headers
+		}
 	}
 	for seq, ov := range prepared.seqOverrides {
 		if ov.present {
@@ -418,30 +551,17 @@ func (b *BoardDB) applyPreparedInputIndexesLocked(prepared preparedDisplay) {
 			delete(b.mergedInputs, seq)
 		}
 	}
-	for name, newSeqs := range prepared.updatedTopicSeqs {
-		oldSeqs := b.topicBatchSeqs[name]
-		for seq := range oldSeqs {
-			if !newSeqs[seq] {
-				if topics := b.batchSeqTopics[seq]; topics != nil {
-					delete(topics, name)
-					if len(topics) == 0 {
-						delete(b.batchSeqTopics, seq)
-					}
-				}
-			}
-		}
-		for seq := range newSeqs {
-			if !oldSeqs[seq] {
-				topics := b.batchSeqTopics[seq]
-				if topics == nil {
-					topics = map[string]bool{}
-					b.batchSeqTopics[seq] = topics
-				}
-				topics[name] = true
-			}
-		}
-		b.topicBatchSeqs[name] = newSeqs
+	for name, n := range prepared.newIndexedLen {
+		b.topicIndexedLen[name] = n
 	}
+	for name, seqs := range prepared.addedSeqs {
+		for _, seq := range seqs {
+			if seq > b.batchSeqFloor {
+				b.addBatchSeqLocked(seq, name)
+			}
+		}
+	}
+	b.evictBatchSeqsLocked()
 }
 
 func inputHeaderMapsEqual(a, b map[int][]inputHeader) bool {
@@ -454,144 +574,15 @@ func inputHeaderMapsEqual(a, b map[int][]inputHeader) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-func (b *BoardDB) prepareDisplayLocked(work *State, changed map[string]bool, structural bool) preparedDisplay {
-	if b.display == nil || structural {
-		return preparedDisplay{
-			display:      buildBoardDisplay(work, nil, nil),
-			resetIndexes: true,
-		}
-	}
-	// Seed committed-state indexes once from already-committed b.state; safe
-	// even if this transaction later rolls back. Never mutate committed entries
-	// in place before tx.Commit().
-	if b.inputTopics == nil || b.mergedInputs == nil || b.batchSeqTopics == nil || b.topicBatchSeqs == nil {
-		b.initInputIndexesLocked()
-	}
-	updatedInputs := map[string]map[int][]inputHeader{}
-	updatedTopicSeqs := map[string]map[int]bool{}
-	affectedSeqs := map[int]bool{}
-	rebuiltTopics := map[string]bool{}
+func summaryRebuilt(prior *boardDisplayCache, changed map[string]bool, name string) bool {
+	return changed[name] || prior.Topics[name] == nil || prior.Topics[name].Range == nil
+}
 
-	for _, doc := range work.Topics {
-		name := doc.Name
-		if changed[name] || b.display.Topics[name] == nil || b.display.Topics[name].Range == nil {
-			rebuiltTopics[name] = true
-		}
-		if !changed[name] && b.inputTopics[name] != nil {
-			continue
-		}
-		newBySeq := boardInputs(&State{Topics: []TopicDoc{doc}})
-		updatedInputs[name] = newBySeq
-
-		var newSeqs map[int]bool
-		for _, e := range doc.Entries {
-			if e.Seq > 0 {
-				if newSeqs == nil {
-					newSeqs = map[int]bool{}
-				}
-				newSeqs[e.Seq] = true
-			}
-		}
-		updatedTopicSeqs[name] = newSeqs
-
-		oldBySeq := b.inputTopics[name]
-		for seq, oldH := range oldBySeq {
-			if newH, ok := newBySeq[seq]; !ok || !reflect.DeepEqual(oldH, newH) {
-				affectedSeqs[seq] = true
-			}
-		}
-		for seq, newH := range newBySeq {
-			if oldH, ok := oldBySeq[seq]; !ok || !reflect.DeepEqual(oldH, newH) {
-				affectedSeqs[seq] = true
-			}
-		}
-	}
-
-	var seqOverrides map[int]seqInputOverride
-	var candidateCrossDirty map[string]bool
-	if len(affectedSeqs) > 0 {
-		topicIndex := make(map[string]int, len(work.Topics))
-		for i, doc := range work.Topics {
-			topicIndex[doc.Name] = i
-		}
-		seqOverrides = make(map[int]seqInputOverride, len(affectedSeqs))
-		for seq := range affectedSeqs {
-			var winner []inputHeader
-			bestIdx := -1
-			consider := func(t string) {
-				idx, ok := topicIndex[t]
-				if !ok || idx <= bestIdx {
-					return
-				}
-				var bySeq map[int][]inputHeader
-				if u, isUpdated := updatedInputs[t]; isUpdated {
-					bySeq = u
-				} else {
-					bySeq = b.inputTopics[t]
-				}
-				if h, ok := bySeq[seq]; ok {
-					bestIdx = idx
-					winner = h
-				}
-			}
-			for t := range b.batchSeqTopics[seq] {
-				consider(t)
-			}
-			for t := range updatedInputs {
-				consider(t)
-			}
-			ov := seqInputOverride{headers: winner, present: bestIdx >= 0}
-			seqOverrides[seq] = ov
-
-			prevH, prevPresent := b.mergedInputs[seq]
-			if ov.present != prevPresent || !reflect.DeepEqual(ov.headers, prevH) {
-				for topic := range b.batchSeqTopics[seq] {
-					if !changed[topic] {
-						if candidateCrossDirty == nil {
-							candidateCrossDirty = map[string]bool{}
-						}
-						candidateCrossDirty[topic] = true
-					}
-				}
-			}
-		}
-	}
-
-	lookupInput := func(seq int) ([]inputHeader, bool) {
-		if seqOverrides != nil {
-			if ov, ok := seqOverrides[seq]; ok {
-				return ov.headers, ov.present
-			}
-		}
-		v, ok := b.mergedInputs[seq]
-		return v, ok
-	}
-
-	var inputsForChanged map[int][]inputHeader
-	if len(affectedSeqs) == 0 {
-		// Read-only reuse of committed merged inputs avoids copying across all topics.
-		inputsForChanged = b.mergedInputs
-	} else {
-		inputsForChanged = map[int][]inputHeader{}
-		for name := range rebuiltTopics {
-			seqs, isUpdated := updatedTopicSeqs[name]
-			if !isUpdated {
-				seqs = b.topicBatchSeqs[name]
-			}
-			for seq := range seqs {
-				if h, ok := lookupInput(seq); ok {
-					inputsForChanged[seq] = h
-				}
-			}
-		}
-	}
-
-	next := buildBoardDisplay(work, b.display, changed, inputsForChanged)
-
-	// A batch can first carry input evidence in another topic. Propagate those
-	// selected headers ONLY to untouched topics sharing an affected batch Seq.
-	var actualCrossDirty map[string]bool
-	for name := range candidateCrossDirty {
+// refreshCrossDirty propagates selected input headers ONLY to untouched
+// topics sharing an affected batch Seq, copying each summary it changes.
+func refreshCrossDirty(next *boardDisplayCache, candidates map[string]bool, lookupInput func(int) ([]inputHeader, bool)) map[string]bool {
+	var actual map[string]bool
+	for name := range candidates {
 		summary := next.Topics[name]
 		if summary == nil {
 			continue
@@ -608,18 +599,273 @@ func (b *BoardDB) prepareDisplayLocked(work *State, changed map[string]bool, str
 			cp.Facts.Inputs = h
 			cp.Range = rangeFacts
 			next.Topics[name] = &cp
-			if actualCrossDirty == nil {
-				actualCrossDirty = map[string]bool{}
+			if actual == nil {
+				actual = map[string]bool{}
 			}
-			actualCrossDirty[name] = true
+			actual[name] = true
 		}
 	}
+	return actual
+}
+
+// prepareDisplayLocked derives the next persisted display summaries without
+// mutating committed indexes. Only an absent cache or a LoadedAt change
+// rebuilds every summary; structural topic changes keep unchanged summary
+// pointers so writeBoardDisplay skips their rows. The published projection
+// is invalidated separately by the caller.
+func (b *BoardDB) prepareDisplayLocked(work *State, delta boardDeltaChanges) preparedDisplay {
+	if b.display == nil || work.LoadedAt != b.state.LoadedAt {
+		return preparedDisplay{
+			display:          buildBoardDisplay(work, nil, nil),
+			resetIndexes:     true,
+			fullSummaryReset: true,
+		}
+	}
+	if b.inputTopics == nil || b.mergedInputs == nil || b.batchSeqTopics == nil || b.topicBatchSeqs == nil || b.topicIndexedLen == nil {
+		b.initInputIndexesLocked()
+	}
+	changed := delta.summaryTopics
+	if delta.structural && !delta.appendOnly {
+		return b.prepareRestructuredDisplayLocked(work, changed)
+	}
+
+	inputDeltas := map[string]map[int][]inputHeader{}
+	addedSeqs := map[string][]int{}
+	newIndexedLen := map[string]int{}
+	affectedSeqs := map[int]bool{}
+	rebuiltTopics := map[string]bool{}
+	for i := range work.Topics {
+		doc := &work.Topics[i]
+		name := doc.Name
+		if summaryRebuilt(b.display, changed, name) {
+			rebuiltTopics[name] = true
+		}
+		prevLen, indexed := b.topicIndexedLen[name]
+		if indexed && len(doc.Entries) == prevLen {
+			continue
+		}
+		if indexed && len(doc.Entries) < prevLen {
+			// Append-only validation forbids this; stay exact regardless.
+			return b.prepareRestructuredDisplayLocked(work, changed)
+		}
+		if !indexed {
+			prevLen = 0
+		}
+		// Only the appended suffix can add input headers or batch members.
+		inputs, seqs := scanTopicSuffix(doc.Entries[prevLen:], b.batchSeqFloor)
+		newIndexedLen[name] = len(doc.Entries)
+		if len(seqs) > 0 {
+			addedSeqs[name] = seqs
+		}
+		if len(inputs) > 0 {
+			old := b.inputTopics[name]
+			for seq, headers := range inputs {
+				if oldH, ok := old[seq]; !ok || !reflect.DeepEqual(oldH, headers) {
+					affectedSeqs[seq] = true
+				}
+			}
+			inputDeltas[name] = inputs
+		}
+	}
+
+	var seqOverrides map[int]seqInputOverride
+	var candidateCrossDirty map[string]bool
+	if len(affectedSeqs) > 0 {
+		topicIndex := make(map[string]int, len(work.Topics))
+		for i := range work.Topics {
+			topicIndex[work.Topics[i].Name] = i
+		}
+		// Members of this write's new batches.
+		addedBySeq := map[int][]string{}
+		for name, seqs := range addedSeqs {
+			for _, seq := range seqs {
+				if affectedSeqs[seq] {
+					addedBySeq[seq] = append(addedBySeq[seq], name)
+				}
+			}
+		}
+		// Evicted batches resolve members from resident State (exact).
+		var floorMembers map[int][]string
+		for seq := range affectedSeqs {
+			if seq <= b.batchSeqFloor {
+				if floorMembers == nil {
+					floorMembers = map[int][]string{}
+				}
+				floorMembers[seq] = nil
+			}
+		}
+		if floorMembers != nil {
+			for i := range work.Topics {
+				doc := &work.Topics[i]
+				var hit map[int]bool
+				for j := range doc.Entries {
+					seq := doc.Entries[j].Seq
+					if _, ok := floorMembers[seq]; !ok || hit[seq] {
+						continue
+					}
+					if hit == nil {
+						hit = map[int]bool{}
+					}
+					hit[seq] = true
+					floorMembers[seq] = append(floorMembers[seq], doc.Name)
+				}
+			}
+		}
+		members := func(seq int, visit func(string)) {
+			if seq <= b.batchSeqFloor {
+				for _, t := range floorMembers[seq] {
+					visit(t)
+				}
+				return
+			}
+			for t := range b.batchSeqTopics[seq] {
+				visit(t)
+			}
+			for _, t := range addedBySeq[seq] {
+				visit(t)
+			}
+		}
+		topicInput := func(t string, seq int) ([]inputHeader, bool) {
+			if h, ok := inputDeltas[t][seq]; ok {
+				return h, true
+			}
+			h, ok := b.inputTopics[t][seq]
+			return h, ok
+		}
+		seqOverrides = make(map[int]seqInputOverride, len(affectedSeqs))
+		for seq := range affectedSeqs {
+			var winner []inputHeader
+			bestIdx := -1
+			members(seq, func(t string) {
+				idx, ok := topicIndex[t]
+				if !ok || idx <= bestIdx {
+					return
+				}
+				if h, ok := topicInput(t, seq); ok {
+					bestIdx = idx
+					winner = h
+				}
+			})
+			ov := seqInputOverride{headers: winner, present: bestIdx >= 0}
+			seqOverrides[seq] = ov
+			prevH, prevPresent := b.mergedInputs[seq]
+			if ov.present != prevPresent || !reflect.DeepEqual(ov.headers, prevH) {
+				members(seq, func(t string) {
+					if !rebuiltTopics[t] {
+						if candidateCrossDirty == nil {
+							candidateCrossDirty = map[string]bool{}
+						}
+						candidateCrossDirty[t] = true
+					}
+				})
+			}
+		}
+	}
+
+	lookupInput := func(seq int) ([]inputHeader, bool) {
+		if ov, ok := seqOverrides[seq]; ok {
+			return ov.headers, ov.present
+		}
+		v, ok := b.mergedInputs[seq]
+		return v, ok
+	}
+
+	var inputsForChanged map[int][]inputHeader
+	if len(affectedSeqs) == 0 {
+		// Read-only reuse of committed merged inputs avoids copying across all topics.
+		inputsForChanged = b.mergedInputs
+	} else {
+		// Rebuilt topics' own entries name every Seq they render, including
+		// batches already evicted below batchSeqFloor.
+		inputsForChanged = map[int][]inputHeader{}
+		for i := range work.Topics {
+			doc := &work.Topics[i]
+			if !rebuiltTopics[doc.Name] {
+				continue
+			}
+			for j := range doc.Entries {
+				seq := doc.Entries[j].Seq
+				if seq <= 0 {
+					continue
+				}
+				if _, done := inputsForChanged[seq]; done {
+					continue
+				}
+				if h, ok := lookupInput(seq); ok {
+					inputsForChanged[seq] = h
+				}
+			}
+		}
+	}
+
+	next := buildBoardDisplay(work, b.display, changed, inputsForChanged)
 	return preparedDisplay{
-		display:          next,
-		crossDirty:       actualCrossDirty,
-		updatedInputs:    updatedInputs,
-		updatedTopicSeqs: updatedTopicSeqs,
-		seqOverrides:     seqOverrides,
+		display:       next,
+		crossDirty:    refreshCrossDirty(next, candidateCrossDirty, lookupInput),
+		inputDeltas:   inputDeltas,
+		seqOverrides:  seqOverrides,
+		addedSeqs:     addedSeqs,
+		newIndexedLen: newIndexedLen,
+	}
+}
+
+// prepareRestructuredDisplayLocked handles topic delete, rename and reorder
+// under an unchanged LoadedAt. It keeps every unchanged summary pointer,
+// recomputes the board-wide batch winners (topic order decides ties) and
+// refreshes only topics whose batch winner actually moved. Indexes are
+// reset after commit.
+func (b *BoardDB) prepareRestructuredDisplayLocked(work *State, changed map[string]bool) preparedDisplay {
+	merged := map[int][]inputHeader{}
+	for i := range work.Topics {
+		doc := &work.Topics[i]
+		var bySeq map[int][]inputHeader
+		if n, ok := b.topicIndexedLen[doc.Name]; ok && n == len(doc.Entries) {
+			bySeq = b.inputTopics[doc.Name]
+		} else {
+			bySeq, _ = scanTopicSuffix(doc.Entries, 0)
+		}
+		for seq, headers := range bySeq {
+			merged[seq] = headers
+		}
+	}
+	affected := map[int]bool{}
+	for seq, headers := range merged {
+		if old, ok := b.mergedInputs[seq]; !ok || !reflect.DeepEqual(old, headers) {
+			affected[seq] = true
+		}
+	}
+	for seq := range b.mergedInputs {
+		if _, ok := merged[seq]; !ok {
+			affected[seq] = true
+		}
+	}
+	var candidates map[string]bool
+	if len(affected) > 0 {
+		for i := range work.Topics {
+			doc := &work.Topics[i]
+			if summaryRebuilt(b.display, changed, doc.Name) {
+				continue
+			}
+			for j := range doc.Entries {
+				if affected[doc.Entries[j].Seq] {
+					if candidates == nil {
+						candidates = map[string]bool{}
+					}
+					candidates[doc.Name] = true
+					break
+				}
+			}
+		}
+	}
+	lookupInput := func(seq int) ([]inputHeader, bool) {
+		h, ok := merged[seq]
+		return h, ok
+	}
+	next := buildBoardDisplay(work, b.display, changed, merged)
+	return preparedDisplay{
+		display:      next,
+		crossDirty:   refreshCrossDirty(next, candidates, lookupInput),
+		resetIndexes: true,
 	}
 }
 
@@ -664,7 +910,7 @@ func (b *BoardDB) displayTopicsColdLocked(names []string, gen uint64, held []int
 	}
 	keys := folderKeys(&meta)
 	lookup := b.generationLookupLocked()
-	b.ensureTopicRevsLocked()
+	b.ensureTopicRevsForKeysLocked(keys)
 	var topics []displayTopic
 	topicRevs := make(map[string]topicRevision, len(names))
 	for _, name := range keys {
@@ -690,6 +936,7 @@ func (b *BoardDB) displayTopicsColdLocked(names []string, gen uint64, held []int
 	p := newDisplayProjection(meta, topics, b.display.References, lookup, slices.Clone(held), DisplayTail, b.display.ImagePaths)
 	p.topicRevs = topicRevs
 	p.holdRev = b.holdRev
+	p.epoch = projectionEpochSeq.Add(1)
 	p.warm = &timelineWarmCache{}
 	p.onTimelineCompute = func() { b.timelineViewComputes.Add(1) }
 	return p, gen, held, nil
@@ -716,12 +963,13 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 		}
 		return b.displayTopicsColdLocked(names, gen, held)
 	}
+	resetRevs := false
 	if b.display == nil {
 		b.display = buildBoardDisplay(b.state, nil, nil)
 		b.dirtyDisplayFull = true
 		b.prevDisplayProjection = nil
 		b.dirtyDisplayTopics = nil
-		b.resetTopicRevsLocked()
+		resetRevs = true
 	}
 	meta := boardMetadata(b.state)
 	metaByName := make(map[string]TopicDoc, len(meta.Topics))
@@ -730,7 +978,11 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 	}
 	keys := folderKeys(&meta)
 	lookup := b.generationLookupLocked()
-	b.ensureTopicRevsLocked()
+	if resetRevs {
+		b.resetTopicRevsForKeysLocked(keys)
+	} else {
+		b.ensureTopicRevsForKeysLocked(keys)
+	}
 
 	prev := b.prevDisplayProjection
 	incremental := prev != nil && !b.dirtyDisplayFull && len(prev.topics) == len(keys)
@@ -769,11 +1021,12 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 			itemsRev: b.topicItemsRev[name],
 		}
 	}
-	nextTimelineCache, nextTimelineLocs := harvestTimelineCache(prev, topicRevs, b.holdRev)
+	nextTimelineCache, nextTimelineLocs := harvestTimelineCache(prev, &meta, topicRevs, b.holdRev)
 
 	p := newDisplayProjection(meta, topics, b.display.References, lookup, slices.Clone(held), DisplayTail, b.display.ImagePaths)
 	p.topicRevs = topicRevs
 	p.holdRev = b.holdRev
+	p.epoch = projectionEpochSeq.Add(1)
 	p.timelineCache = nextTimelineCache
 	p.timelineLocs = nextTimelineLocs
 	p.warm = &timelineWarmCache{}

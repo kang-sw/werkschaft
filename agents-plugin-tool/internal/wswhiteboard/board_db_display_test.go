@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -672,7 +673,9 @@ func display500TopicFixture() State {
 		if i%50 == 0 {
 			s.Labels[name] = fmt.Sprintf("Topic %03d", i)
 		}
-		if i >= 450 {
+		// 50 open plus the 30-topic closed window shows 80 topics, within the
+		// timeline cache budget; the other 420 closed topics stay deferred.
+		if i >= 50 {
 			s.ClosedTopics = append(s.ClosedTopics, name)
 			s.CloseResults[name] = "Done."
 		}
@@ -703,7 +706,8 @@ func TestBoardDBDisplay500TopicIncrementalAndTimelineCache(t *testing.T) {
 		return b.timelineViewComputes.Load()
 	}
 
-	// 1. Initial DisplayProjection + BuildProjectedView builds all 500 topics once.
+	// 1. Initial DisplayProjection builds all 500 topics once; BuildProjectedView
+	// computes and caches timelines only for the 80 shown topics.
 	p0, _, held0, err := b.DisplayProjectionErr()
 	if err != nil {
 		t.Fatal(err)
@@ -712,14 +716,17 @@ func TestBoardDBDisplay500TopicIncrementalAndTimelineCache(t *testing.T) {
 		t.Fatalf("initial displayTopicRebuilds = %d, want 500", got)
 	}
 	assertDBProjection(t, p0, b.State(), held0)
-	if got := tlComputes(); got != 500 {
-		t.Fatalf("initial timelineViewComputes = %d, want 500", got)
+	if got := tlComputes(); got != 80 {
+		t.Fatalf("initial timelineViewComputes = %d, want 80", got)
 	}
 
 	// Repeat BuildProjectedView on the same projection hits warm cache (0 computes).
 	_ = BuildProjectedView(p0, ViewInput{ReplyID: "fixture", LazyHistory: true, Held: held0, Location: time.UTC})
-	if got := tlComputes(); got != 500 {
-		t.Fatalf("warm repeat timelineViewComputes = %d, want 500", got)
+	if got := tlComputes(); got != 80 {
+		t.Fatalf("warm repeat timelineViewComputes = %d, want 80", got)
+	}
+	if all := assertTimelineCacheBudget(t, p0); len(all) != 80 {
+		t.Fatalf("cached timelines = %d, want the 80 shown topics", len(all))
 	}
 
 	// 2. Single-topic entry update rebuilds ONLY 1 displayTopic and computes ONLY 1 timeline.
@@ -827,8 +834,8 @@ func TestBoardDBDisplay500TopicIncrementalAndTimelineCache(t *testing.T) {
 		t.Fatalf("topic create displayTopicRebuilds delta = %d, want 501", delta)
 	}
 	assertDBProjection(t, pCreate, b.State(), heldCreate)
-	if delta := tlComputes() - prevTL; delta != 501 {
-		t.Fatalf("topic create timelineViewComputes delta = %d, want 501", delta)
+	if delta := tlComputes() - prevTL; delta != 81 {
+		t.Fatalf("topic create timelineViewComputes delta = %d, want 81", delta)
 	}
 
 	// Delete the empty topic.
@@ -848,8 +855,8 @@ func TestBoardDBDisplay500TopicIncrementalAndTimelineCache(t *testing.T) {
 		t.Fatalf("topic delete displayTopicRebuilds delta = %d, want 500", delta)
 	}
 	assertDBProjection(t, pDelete, b.State(), heldDelete)
-	if delta := tlComputes() - prevTL; delta != 500 {
-		t.Fatalf("topic delete timelineViewComputes delta = %d, want 500", delta)
+	if delta := tlComputes() - prevTL; delta != 80 {
+		t.Fatalf("topic delete timelineViewComputes delta = %d, want 80", delta)
 	}
 
 	// Rename/adopt t020 -> t020-renamed while preserving its entry history.
@@ -878,8 +885,8 @@ func TestBoardDBDisplay500TopicIncrementalAndTimelineCache(t *testing.T) {
 		t.Fatalf("topic rename displayTopicRebuilds delta = %d, want 500", delta)
 	}
 	assertDBProjection(t, pRename, b.State(), heldRename)
-	if delta := tlComputes() - prevTL; delta != 500 {
-		t.Fatalf("topic rename timelineViewComputes delta = %d, want 500", delta)
+	if delta := tlComputes() - prevTL; delta != 80 {
+		t.Fatalf("topic rename timelineViewComputes delta = %d, want 80", delta)
 	}
 
 	// LoadArchive forces full rebuild and resets holds.
@@ -906,8 +913,8 @@ func TestBoardDBDisplay500TopicIncrementalAndTimelineCache(t *testing.T) {
 		t.Fatalf("LoadArchive displayTopicRebuilds delta = %d, want 500", delta)
 	}
 	assertDBProjection(t, pLoaded, b.State(), heldLoaded)
-	if delta := tlComputes() - prevTL; delta != 500 {
-		t.Fatalf("LoadArchive timelineViewComputes delta = %d, want 500", delta)
+	if delta := tlComputes() - prevTL; delta != 80 {
+		t.Fatalf("LoadArchive timelineViewComputes delta = %d, want 80", delta)
 	}
 }
 
@@ -1512,7 +1519,9 @@ func TestBoardDBDisplayTimelineCacheConcurrentRace(t *testing.T) {
 		}()
 	}
 
-	// Concurrent writer: entry appends, cross-topic input batch stamps, and intentional rollbacks.
+	// Concurrent writer: entry appends, positive-Seq cross-topic input batch
+	// stamps, and intentional rollbacks. committed is read only after wg.Wait.
+	committed := map[int]string{}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -1521,21 +1530,26 @@ func TestBoardDBDisplayTimelineCacheConcurrentRace(t *testing.T) {
 			if i%4 == 0 {
 				_ = b.Update(func(work *State) error {
 					work.Seq++
-					work.appendEntry("a", Entry{Kind: EntryAgent, Text: "rollback", Inputs: json.RawMessage(`[{"excerpt":"rolled"}]`)}, stateNow)
+					work.appendEntry("a", Entry{Kind: EntryAgent, Seq: work.Seq, Text: "rollback", Inputs: json.RawMessage(`[{"excerpt":"rolled"}]`)}, stateNow)
 					return errors.New("intentional rollback")
 				})
 				continue
 			}
+			var seq int
 			if err := b.Update(func(work *State) error {
 				work.Seq++
-				work.appendEntry("a", Entry{Kind: EntryAgent, Text: fmt.Sprintf("race-a-%d", i)}, stateNow.Add(time.Duration(i)*time.Second))
+				seq = work.Seq
+				work.appendEntry("a", Entry{Kind: EntryAgent, Seq: work.Seq, Text: fmt.Sprintf("race-a-%d", i)}, stateNow.Add(time.Duration(i)*time.Second))
 				if i%3 == 0 {
-					work.appendEntry("b", Entry{Kind: EntryAgent, Text: fmt.Sprintf("race-b-%d", i), Inputs: json.RawMessage(fmt.Sprintf(`[{"inbox_id":"r%d","excerpt":"race input %d"}]`, i, i))}, stateNow.Add(time.Duration(i)*time.Second))
+					work.appendEntry("b", Entry{Kind: EntryAgent, Seq: work.Seq, Text: fmt.Sprintf("race-b-%d", i), Inputs: json.RawMessage(fmt.Sprintf(`[{"inbox_id":"r%d","excerpt":"race input %d"}]`, i, i))}, stateNow.Add(time.Duration(i)*time.Second))
 				}
 				return nil
 			}); err != nil {
 				t.Errorf("Update: %v", err)
 				return
+			}
+			if i%3 == 0 {
+				committed[seq] = fmt.Sprintf("race input %d", i)
 			}
 		}
 	}()
@@ -1563,6 +1577,22 @@ func TestBoardDBDisplayTimelineCacheConcurrentRace(t *testing.T) {
 	close(start)
 	wg.Wait()
 
+	// Committed cross-topic headers stamped on "b" reached "a"'s shared batches.
+	if len(committed) == 0 {
+		t.Fatal("writer committed no cross-topic input stamps")
+	}
+	if _, _, _, err := b.DisplayProjectionErr(); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	aInputs := b.display.Topics["a"].Facts.Inputs
+	b.mu.Unlock()
+	for seq, excerpt := range committed {
+		if got := aInputs[seq]; len(got) != 1 || got[0].Excerpt != excerpt {
+			t.Fatalf("a Facts.Inputs[%d] = %+v, want %q", seq, got, excerpt)
+		}
+	}
+
 	// Exercise all 6 locations on the settled final projection and assert the 4-location cap + byte-for-byte parity.
 	finalP, _, finalHeld, err := b.DisplayProjectionErr()
 	if err != nil {
@@ -1587,4 +1617,642 @@ func TestBoardDBDisplayTimelineCacheConcurrentRace(t *testing.T) {
 	if len(distinctLocs) > maxCachedTimelineLocs {
 		t.Fatalf("cached timeline locations = %d, exceeds cap %d", len(distinctLocs), maxCachedTimelineLocs)
 	}
+}
+
+// countDisplaySummaryUpserts installs temporary triggers on the board's single
+// SQLite connection that count every display_summary row inserted or updated.
+func countDisplaySummaryUpserts(t *testing.T, b *BoardDB) func() int {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, stmt := range []string{
+		`CREATE TEMP TABLE IF NOT EXISTS summary_upserts(topic_dir TEXT NOT NULL)`,
+		`CREATE TEMP TRIGGER IF NOT EXISTS summary_upsert_insert AFTER INSERT ON main.display_summary BEGIN INSERT INTO summary_upserts VALUES(NEW.topic_dir); END`,
+		`CREATE TEMP TRIGGER IF NOT EXISTS summary_upsert_update AFTER UPDATE ON main.display_summary BEGIN INSERT INTO summary_upserts VALUES(NEW.topic_dir); END`,
+	} {
+		if _, err := b.db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() int {
+		t.Helper()
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		var n int
+		if err := b.db.QueryRow(`SELECT count(*) FROM summary_upserts`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+}
+
+func TestBoardDBDisplayTopicAppendSummaryUpsertsBounded(t *testing.T) {
+	s := display500TopicFixture()
+	dir := t.TempDir()
+	b, err := CreateBoardDB(dir, &s, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	p0, _, held0, err := b.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDBProjection(t, p0, b.State(), held0)
+	// One nonstructural write warms the input indexes too.
+	if err := b.Update(func(work *State) error {
+		work.Seq++
+		work.appendEntry("t001", Entry{Kind: EntryAgent, Seq: work.Seq, Text: "warm write"}, stateNow)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := b.DisplayProjectionErr(); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	priorSummaries := make(map[string]*topicDisplaySummary, len(b.display.Topics))
+	for name, summary := range b.display.Topics {
+		priorSummaries[name] = summary
+	}
+	rebuildsBefore := b.displayTopicRebuilds
+	b.mu.Unlock()
+
+	upserts := countDisplaySummaryUpserts(t, b)
+	if err := b.Update(func(work *State) error {
+		work.Seq++
+		work.appendEntry("t-new", Entry{Kind: EntryAgent, Seq: work.Seq, Text: "independent new topic"}, stateNow.Add(time.Minute))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := upserts(); n > 6 {
+		t.Fatalf("topic append upserted %d display_summary rows, want <= 6", n)
+	}
+	b.mu.Lock()
+	for name, summary := range priorSummaries {
+		if b.display.Topics[name] != summary {
+			b.mu.Unlock()
+			t.Fatalf("topic append replaced unchanged summary %s", name)
+		}
+	}
+	if b.display.Topics["t-new"] == nil {
+		b.mu.Unlock()
+		t.Fatal("new topic has no display summary")
+	}
+	b.mu.Unlock()
+
+	// Decision (3865): the published projection still rebuilds fully.
+	p1, _, held1, err := b.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	delta := b.displayTopicRebuilds - rebuildsBefore
+	b.mu.Unlock()
+	if delta != 501 {
+		t.Fatalf("topic append displayTopicRebuilds delta = %d, want 501", delta)
+	}
+	state := b.State()
+	assertDBProjection(t, p1, state, held1)
+
+	// The incrementally written summary rows reopen without a rebuild.
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var o displayObserver
+	reopened := openTestBoardDB(t, dir, nil, o.options())
+	p2, _, held2, err := reopened.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := o.count("display-summary-rebuild"); n != 0 {
+		t.Fatalf("reopen rebuilt display summaries %d times, want 0", n)
+	}
+	assertDBProjection(t, p2, state, held2)
+}
+
+func TestBoardDBDisplayBatchSeqIndexBoundedWithResidentFallback(t *testing.T) {
+	at := stateNow.Format(time.RFC3339Nano)
+	initial := State{
+		Seq:      5,
+		EntrySeq: 3,
+		LoadedAt: "2026-12-14T00:00:00.000Z",
+		Topics: []TopicDoc{
+			{Name: "alpha", Entries: []Entry{{ID: "e1", Seq: 5, Kind: EntryAgent, Text: "alpha shared batch", At: at}}},
+			{Name: "beta", Entries: []Entry{{ID: "e2", Seq: 5, Kind: EntryAgent, Text: "beta shared batch", At: at}}},
+			{Name: "gamma", Entries: []Entry{{ID: "e3", Seq: 4, Kind: EntryAgent, Text: "gamma first batch", At: at}}},
+		},
+	}
+	var failBeforeCommit atomic.Bool
+	b, err := CreateBoardDB(t.TempDir(), &initial, BoardDBOptions{
+		Fault: func(stage string) error {
+			if failBeforeCommit.Load() && stage == "transaction-before-commit" {
+				return folderCrash
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	p0, _, held0, err := b.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDBProjection(t, p0, b.State(), held0)
+
+	const gammaWrites = 420
+	for i := 0; i < gammaWrites; i++ {
+		if err := b.Update(func(work *State) error {
+			work.Seq++
+			work.appendEntry("gamma", Entry{Kind: EntryAgent, Seq: work.Seq, Text: fmt.Sprintf("gamma batch %d", i)}, stateNow.Add(time.Duration(i)*time.Second))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	type indexSnapshot struct {
+		indexedLen map[string]int
+		floor      int
+		bytes      int
+		seqs       int
+		inputs     map[string]map[int][]inputHeader
+		merged     map[int][]inputHeader
+	}
+	snapshot := func() indexSnapshot {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		inputs := map[string]map[int][]inputHeader{}
+		for name, bySeq := range b.inputTopics {
+			inputs[name] = maps.Clone(bySeq)
+		}
+		return indexSnapshot{maps.Clone(b.topicIndexedLen), b.batchSeqFloor, b.batchSeqBytes, len(b.batchSeqTopics), inputs, maps.Clone(b.mergedInputs)}
+	}
+	b.mu.Lock()
+	if n := len(b.batchSeqTopics); n == 0 || n > maxBatchSeqIndexSeqs {
+		b.mu.Unlock()
+		t.Fatalf("batchSeqTopics holds %d Seqs, want 1..%d", n, maxBatchSeqIndexSeqs)
+	}
+	if b.batchSeqBytes > maxBatchSeqIndexBytes {
+		b.mu.Unlock()
+		t.Fatalf("batchSeqBytes = %d, exceeds %d", b.batchSeqBytes, maxBatchSeqIndexBytes)
+	}
+	if b.batchSeqFloor < 5 {
+		b.mu.Unlock()
+		t.Fatalf("batchSeqFloor = %d, want >= 5 (shared Seq=5 evicted)", b.batchSeqFloor)
+	}
+	wantBytes := 0
+	for seq, topics := range b.batchSeqTopics {
+		if seq <= b.batchSeqFloor {
+			b.mu.Unlock()
+			t.Fatalf("batch Seq %d retained at or below floor %d", seq, b.batchSeqFloor)
+		}
+		wantBytes += batchSeqKeyBytes
+		for name := range topics {
+			wantBytes += batchSeqMemberBytes(name)
+			if !b.topicBatchSeqs[name][seq] {
+				b.mu.Unlock()
+				t.Fatalf("reverse index lacks %s@%d", name, seq)
+			}
+		}
+	}
+	if wantBytes != b.batchSeqBytes {
+		b.mu.Unlock()
+		t.Fatalf("batchSeqBytes = %d, recomputed %d", b.batchSeqBytes, wantBytes)
+	}
+	for i := range b.state.Topics {
+		doc := &b.state.Topics[i]
+		if got := b.topicIndexedLen[doc.Name]; got != len(doc.Entries) {
+			b.mu.Unlock()
+			t.Fatalf("topicIndexedLen[%s] = %d, want %d", doc.Name, got, len(doc.Entries))
+		}
+	}
+	b.mu.Unlock()
+
+	// A rolled-back write mutates no index.
+	before := snapshot()
+	failBeforeCommit.Store(true)
+	err = b.Update(func(work *State) error {
+		work.Seq++
+		work.appendEntry("gamma", Entry{Kind: EntryAgent, Seq: work.Seq, Text: "rolled back batch"}, stateNow)
+		work.appendEntry("alpha", Entry{Kind: EntryAgent, Seq: 5, Text: "rolled back stamp", Inputs: json.RawMessage(`[{"inbox_id":"bad","sent_at":1797210000000,"excerpt":"rolled back header"}]`)}, stateNow)
+		return nil
+	})
+	failBeforeCommit.Store(false)
+	if !errors.Is(err, folderCrash) {
+		t.Fatalf("expected folderCrash rollback, got %v", err)
+	}
+	if after := snapshot(); !reflect.DeepEqual(before, after) {
+		t.Fatalf("rolled-back write mutated indexes:\nbefore %+v\nafter  %+v", before, after)
+	}
+
+	// Stamping the evicted Seq=5 still invalidates beta through resident State.
+	b.mu.Lock()
+	betaRevBefore := b.topicEntryRev["beta"]
+	b.mu.Unlock()
+	if err := b.Update(func(work *State) error {
+		work.appendEntry("alpha", Entry{Kind: EntryAgent, Seq: 5, Text: "alpha stamps evicted seq 5", Inputs: json.RawMessage(`[{"inbox_id":"in-5","sent_at":1797210000000,"excerpt":"evicted batch header"}]`)}, stateNow.Add(time.Hour))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	betaRevAfter := b.topicEntryRev["beta"]
+	betaInputs := b.display.Topics["beta"].Facts.Inputs[5]
+	betaRange := b.display.Topics["beta"].Range["e2"].Inputs
+	alphaInputs := b.display.Topics["alpha"].Facts.Inputs[5]
+	b.mu.Unlock()
+	if betaRevAfter == betaRevBefore {
+		t.Fatal("evicted Seq=5 stamp did not invalidate beta")
+	}
+	if len(betaInputs) != 1 || betaInputs[0].Excerpt != "evicted batch header" {
+		t.Fatalf("beta Facts.Inputs[5] = %+v, want evicted batch header", betaInputs)
+	}
+	if len(betaRange) != 1 || betaRange[0].Excerpt != "evicted batch header" {
+		t.Fatalf("beta Range[e2].Inputs = %+v, want evicted batch header", betaRange)
+	}
+	if len(alphaInputs) != 1 || alphaInputs[0].Excerpt != "evicted batch header" {
+		t.Fatalf("alpha Facts.Inputs[5] = %+v, want evicted batch header", alphaInputs)
+	}
+	p1, _, held1, err := b.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDBProjection(t, p1, b.State(), held1)
+}
+
+// mutateViewTimelines scribbles over every nested timeline and ask field a
+// caller can reach and reports how many rows, items and asks it touched.
+// rawEntryBytes also overwrites the entry's raw input bytes in place; a
+// freshly computed (cache-miss) view shares those immutable bytes with the
+// projection exactly as BuildView shares them with State, so only cache-hit
+// clones own them.
+func mutateViewTimelines(v *View, rawEntryBytes bool) (rows, items, asks int) {
+	mutItem := func(iv *ItemView) {
+		items++
+		iv.Title = "MUTATED"
+		if len(iv.Options) > 0 {
+			iv.Options[0].Text = "MUTATED"
+		}
+		if len(iv.Links) > 0 {
+			iv.Links[0] = "MUTATED"
+		}
+		if iv.AnswerClock != nil {
+			iv.AnswerClock.Clock = "MUTATED"
+		}
+		if iv.ReaskClock != nil {
+			iv.ReaskClock.Clock = "MUTATED"
+		}
+	}
+	var mutRows func([]timelineRow)
+	mutRows = func(rs []timelineRow) {
+		for i := range rs {
+			r := &rs[i]
+			rows++
+			r.Key += "-mutated"
+			if r.Item != nil {
+				mutItem(r.Item)
+			}
+			for j := range r.Inputs {
+				r.Inputs[j].Excerpt = "MUTATED"
+				if len(r.Inputs[j].ChipIDs) > 0 {
+					r.Inputs[j].ChipIDs[0] = "999"
+				}
+				if len(r.Inputs[j].Chips) > 0 {
+					r.Inputs[j].Chips[0].Answer = "MUTATED"
+				}
+			}
+			for j := range r.Page.Runs {
+				run := &r.Page.Runs[j]
+				run.Entry.Text = "MUTATED"
+				if rawEntryBytes && len(run.Entry.Inputs) > 0 {
+					run.Entry.Inputs[0] = 'X'
+				}
+				if run.Entry.Item != nil {
+					mutItem(run.Entry.Item)
+				}
+				if run.Entry.PairedReply != nil {
+					run.Entry.PairedReply.Text = "MUTATED"
+				}
+				for k := range run.Systems {
+					run.Systems[k].Text = "MUTATED"
+				}
+				run.Systems = append(run.Systems, EntryView{})
+			}
+			mutRows(r.Created)
+			r.Created = append(r.Created, timelineRow{Key: "injected"})
+		}
+	}
+	for ti := range v.Topics {
+		topic := &v.Topics[ti]
+		for pi := range topic.Timeline {
+			mutRows(topic.Timeline[pi].Rows)
+			topic.Timeline[pi].Rows = append(topic.Timeline[pi].Rows, timelineRow{Key: "injected"})
+		}
+		topic.Timeline = append(topic.Timeline, timelinePart{Gap: true, Count: 99})
+		for gi := range topic.Asks {
+			g := &topic.Asks[gi]
+			for ai := range g.Asks {
+				asks++
+				mutItem(&g.Asks[ai].Item)
+				g.Asks[ai].Clock = "MUTATED"
+			}
+			g.Asks = append(g.Asks, openAsk{Entry: "injected"})
+		}
+		topic.Asks = append(topic.Asks, askGroup{Kind: "injected"})
+	}
+	return rows, items, asks
+}
+
+func TestBoardDBProjectedViewMutationIsolatedFromTimelineCache(t *testing.T) {
+	s := display500TopicFixture()
+	b, err := CreateBoardDB(t.TempDir(), &s, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	p0, _, held0, err := b.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := ViewInput{ReplyID: "fixture", LazyHistory: true, Held: held0, Location: time.UTC}
+	state := b.State()
+
+	// Miss: the returned view must not alias the admitted cache entries.
+	missView := BuildProjectedView(p0, in)
+	rows, items, asks := mutateViewTimelines(&missView, false)
+	if rows == 0 || items == 0 || asks == 0 {
+		t.Fatalf("fixture exercised rows=%d items=%d asks=%d, want all > 0", rows, items, asks)
+	}
+	for _, topic := range missView.Topics {
+		if len(topic.Asks) > 0 && len(topic.Asks[0].Asks) > 0 {
+			if topic.Asks[0].Asks[0].Item.Title != "MUTATED" {
+				t.Fatal("mutation did not reach the first ask")
+			}
+			break
+		}
+	}
+	// (a) Warm repeat hits the cache and still matches BuildView.
+	assertDBProjection(t, p0, state, held0)
+	// Hit: a returned clone must not alias the cache either.
+	hitView := BuildProjectedView(p0, in)
+	mutateViewTimelines(&hitView, true)
+	assertDBProjection(t, p0, state, held0)
+
+	// (b) DisplayTopics filters the same cache entries.
+	tlBefore := b.timelineViewComputes.Load()
+	filtered, _, fheld, err := b.DisplayTopics([]string{"t000", "t005"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fin := ViewInput{ReplyID: "fixture", LazyHistory: true, Held: fheld, Location: time.UTC}
+	fview := BuildProjectedView(filtered, fin)
+	if got := b.timelineViewComputes.Load() - tlBefore; got != 0 {
+		t.Fatalf("filtered view recomputed %d timelines, want 0 (cache hits)", got)
+	}
+	_, fUnits, err := RenderRegionsWithTopics(fview, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, wantUnits, err := RenderRegionsWithTopics(BuildView(state, in), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHTML := map[string]string{}
+	for _, u := range wantUnits.Topics {
+		wantHTML[u.ID] = string(u.HTML)
+	}
+	ids := make([]string, 0, len(fUnits.Topics))
+	for _, u := range fUnits.Topics {
+		ids = append(ids, u.ID)
+	}
+	if !slices.Contains(ids, "t000") || !slices.Contains(ids, "t005") {
+		t.Fatalf("filtered units %v miss t000/t005", ids)
+	}
+	for _, u := range fUnits.Topics {
+		if u.ID != "t000" && u.ID != "t005" {
+			continue // range neighbours render in the filtered context
+		}
+		if string(u.HTML) != wantHTML[u.ID] {
+			t.Fatalf("filtered topic %s differs from BuildView after mutations", u.ID)
+		}
+	}
+	mutateViewTimelines(&fview, true)
+
+	// (c) The next generation inherits the cache through harvestTimelineCache.
+	if err := b.Update(func(work *State) error {
+		work.Seq++
+		work.appendEntry("t011", Entry{Kind: EntryAgent, Seq: work.Seq, Text: "other topic update"}, stateNow.Add(time.Minute))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p1, _, held1, err := b.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlBefore = b.timelineViewComputes.Load()
+	nextView := BuildProjectedView(p1, ViewInput{ReplyID: "fixture", LazyHistory: true, Held: held1, Location: time.UTC})
+	if got := b.timelineViewComputes.Load() - tlBefore; got != 1 {
+		t.Fatalf("next generation recomputed %d timelines, want 1 (only t011)", got)
+	}
+	// t011 was a fresh miss and shares raw entry bytes with the projection.
+	mutateViewTimelines(&nextView, false)
+	assertDBProjection(t, p1, b.State(), held1)
+}
+
+// timelineCacheResidency is the combined inherited plus warm residency.
+func timelineCacheResidency(p *BoardDisplayProjection) map[timelineTopicLocKey]*cachedTimelineView {
+	out := maps.Clone(p.timelineCache)
+	if out == nil {
+		out = map[timelineTopicLocKey]*cachedTimelineView{}
+	}
+	if warm := p.loadWarmSnapshot(); warm != nil {
+		for k, v := range warm.entries {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func assertTimelineCacheBudget(t *testing.T, p *BoardDisplayProjection) map[timelineTopicLocKey]*cachedTimelineView {
+	t.Helper()
+	all := timelineCacheResidency(p)
+	u := timelineUsageOf(all)
+	if u.entries > maxCachedTimelineEntries || u.closed > maxCachedClosedTimelineEntries || u.bytes > maxCachedTimelineBytes {
+		t.Fatalf("timeline cache residency %+v exceeds budgets entries=%d closed=%d bytes=%d", u, maxCachedTimelineEntries, maxCachedClosedTimelineEntries, maxCachedTimelineBytes)
+	}
+	return all
+}
+
+func TestBoardDBTimelineCacheBudgetAndClosedRetirement(t *testing.T) {
+	const closedTopics = 230
+	at := stateNow.Format(time.RFC3339Nano)
+	s := State{Seq: 1, LoadedAt: "2026-12-14T00:00:00.000Z", CloseResults: map[string]string{}}
+	s.EntrySeq++
+	s.Topics = append(s.Topics, TopicDoc{Name: "live", Entries: []Entry{{ID: fmt.Sprintf("e%d", s.EntrySeq), Seq: 1, Kind: EntryAgent, Text: "live start", At: at}}})
+	for i := 0; i < closedTopics; i++ {
+		name := fmt.Sprintf("c%03d", i)
+		s.EntrySeq++
+		s.Topics = append(s.Topics, TopicDoc{Name: name, Entries: []Entry{{ID: fmt.Sprintf("e%d", s.EntrySeq), Seq: 1, Kind: EntryAgent, Text: "closed work " + name, At: at}}})
+		s.ClosedTopics = append(s.ClosedTopics, name)
+		s.CloseResults[name] = "Done."
+	}
+	b, err := CreateBoardDB(t.TempDir(), &s, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	liveKey := timelineTopicLocKey{topic: "live", loc: time.UTC}
+
+	const rounds = 210
+	for r := 0; r < rounds; r++ {
+		recent := fmt.Sprintf("c%03d", r)
+		if err := b.Update(func(work *State) error {
+			work.Seq++
+			work.appendEntry("live", Entry{Kind: EntryAgent, Seq: work.Seq, Text: fmt.Sprintf("live round %d", r)}, stateNow.Add(time.Duration(r)*time.Second))
+			work.appendEntry(recent, Entry{Kind: EntryAgent, Seq: work.Seq, Text: fmt.Sprintf("closed round %d", r)}, stateNow.Add(time.Duration(r)*time.Second))
+			// Re-closing moves the topic to the front of the closed window.
+			work.ClosedTopics = append(slices.DeleteFunc(work.ClosedTopics, func(n string) bool { return n == recent }), recent)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		p, _, held, err := b.DisplayProjectionErr()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = BuildProjectedView(p, ViewInput{ReplyID: "fixture", LazyHistory: true, Held: held, Location: time.UTC})
+		all := assertTimelineCacheBudget(t, p)
+		if v := all[liveKey]; v == nil || v.closedIdle {
+			t.Fatalf("round %d: active topic not cached as active (%v)", r, v)
+		}
+		if r >= 32 {
+			retired := timelineTopicLocKey{topic: fmt.Sprintf("c%03d", r-32), loc: time.UTC}
+			if all[retired] != nil {
+				t.Fatalf("round %d: %s left the closed window but stays cached", r, retired.topic)
+			}
+		}
+	}
+	p, _, held, err := b.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDBProjection(t, p, b.State(), held)
+	assertTimelineCacheBudget(t, p)
+}
+
+func TestTimelineCacheBudgetEvictionOrderAndClosedTransition(t *testing.T) {
+	entry := func(seq uint64, closed bool, size int) *cachedTimelineView {
+		return &cachedTimelineView{entryRev: 1, itemsRev: 1, estBytes: size, closedIdle: closed, admitSeq: seq}
+	}
+	key := func(name string) timelineTopicLocKey { return timelineTopicLocKey{topic: name, loc: time.UTC} }
+
+	// Byte budget: large entries evict oldest first; a single oversized entry
+	// is never admitted.
+	p := &BoardDisplayProjection{warm: &timelineWarmCache{}}
+	p.storeWarmedTimeline(time.UTC, map[string]*cachedTimelineView{
+		"big1":  entry(1, false, 1500<<10),
+		"big2":  entry(2, false, 1500<<10),
+		"big3":  entry(3, false, 1500<<10),
+		"big4":  entry(4, false, 1500<<10),
+		"giant": entry(5, false, maxCachedTimelineBytes+1),
+	})
+	all := timelineCacheResidency(p)
+	if u := timelineUsageOf(all); u.bytes > maxCachedTimelineBytes {
+		t.Fatalf("byte budget exceeded: %+v", u)
+	}
+	if all[key("giant")] != nil || all[key("big1")] != nil || all[key("big2")] != nil || all[key("big3")] == nil || all[key("big4")] == nil {
+		t.Fatalf("byte eviction kept %v, want big3 and big4", slices.Sorted(maps.Keys(topicsOf(all))))
+	}
+
+	// A base already at the entry cap admits nothing new.
+	base := map[timelineTopicLocKey]*cachedTimelineView{}
+	for i := 0; i < maxCachedTimelineEntries; i++ {
+		base[key(fmt.Sprintf("base%03d", i))] = entry(uint64(10+i), false, 100)
+	}
+	full := &BoardDisplayProjection{warm: &timelineWarmCache{}, timelineCache: base}
+	full.storeWarmedTimeline(time.UTC, map[string]*cachedTimelineView{"late": entry(1000, false, 100)})
+	if got := len(timelineCacheResidency(full)); got != maxCachedTimelineEntries {
+		t.Fatalf("full base residency = %d, want %d", got, maxCachedTimelineEntries)
+	}
+
+	// Harvest: closed idle entries retire first (oldest first), then active.
+	prevCache := map[timelineTopicLocKey]*cachedTimelineView{}
+	revs := map[string]topicRevision{}
+	meta := &State{}
+	for i := 0; i < 50; i++ {
+		name := fmt.Sprintf("closed%03d", i)
+		prevCache[key(name)] = entry(uint64(i), false, 100)
+		revs[name] = topicRevision{1, 1}
+		meta.ClosedTopics = append(meta.ClosedTopics, name)
+	}
+	for i := 0; i < 110; i++ {
+		name := fmt.Sprintf("active%03d", i)
+		prevCache[key(name)] = entry(uint64(100+i), false, 100)
+		revs[name] = topicRevision{1, 1}
+	}
+	// An open item keeps a closed topic waiting, so it is not closed idle.
+	meta.Items = []Item{{ID: 1, Topic: "closed049", Status: StatusOpen}}
+	prev := &BoardDisplayProjection{timelineCache: prevCache}
+	next, _ := harvestTimelineCache(prev, meta, revs, 0)
+	u := timelineUsageOf(next)
+	if u.entries > maxCachedTimelineEntries || u.closed > maxCachedClosedTimelineEntries {
+		t.Fatalf("harvest residency %+v exceeds budgets", u)
+	}
+	if v := next[key("closed049")]; v == nil || v.closedIdle {
+		t.Fatalf("waiting closed topic = %v, want retained as active", v)
+	}
+	if v := next[key("closed048")]; v == nil || !v.closedIdle {
+		t.Fatalf("newest closed idle topic = %v, want retained as closed idle", v)
+	}
+	if prevCache[key("closed048")].closedIdle {
+		t.Fatal("harvest mutated the previous generation's entry")
+	}
+	if next[key("closed000")] != nil {
+		t.Fatal("oldest closed idle topic survived the closed cap")
+	}
+	if next[key("active000")] == nil {
+		t.Fatal("active topic evicted before closed idle topics")
+	}
+}
+
+func topicsOf(m map[timelineTopicLocKey]*cachedTimelineView) map[string]bool {
+	out := map[string]bool{}
+	for k := range m {
+		out[k.topic] = true
+	}
+	return out
+}
+
+func TestBoardDBTimelineCacheByteBudgetWithLargeTopics(t *testing.T) {
+	at := stateNow.Format(time.RFC3339Nano)
+	s := State{Seq: 1, LoadedAt: "2026-12-14T00:00:00.000Z"}
+	big := strings.Repeat("x", 40_000)
+	for i := 0; i < 3; i++ {
+		doc := TopicDoc{Name: fmt.Sprintf("big%d", i)}
+		for j := 0; j < DisplayTail; j++ {
+			s.EntrySeq++
+			doc.Entries = append(doc.Entries, Entry{ID: fmt.Sprintf("e%d", s.EntrySeq), Seq: 1, Kind: EntryAgent, Text: fmt.Sprintf("%d %s", j, big), At: at})
+		}
+		s.Topics = append(s.Topics, doc)
+	}
+	b, err := CreateBoardDB(t.TempDir(), &s, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	p, _, held, err := b.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = BuildProjectedView(p, ViewInput{ReplyID: "fixture", LazyHistory: true, Held: held, Location: time.UTC})
+	all := assertTimelineCacheBudget(t, p)
+	if len(all) == 0 || len(all) >= 3 {
+		t.Fatalf("large topics cached %d entries, want 1..2 under the byte budget", len(all))
+	}
+	assertDBProjection(t, p, b.State(), held)
 }

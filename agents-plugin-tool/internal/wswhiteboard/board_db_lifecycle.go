@@ -187,6 +187,9 @@ func (b *BoardDB) Close() error {
 	b.mergedInputs = nil
 	b.batchSeqTopics = nil
 	b.topicBatchSeqs = nil
+	b.topicIndexedLen = nil
+	b.batchSeqFloor = 0
+	b.batchSeqBytes = 0
 	b.topicEntryRev = nil
 	b.topicItemsRev = nil
 	b.stateEventsCache = nil

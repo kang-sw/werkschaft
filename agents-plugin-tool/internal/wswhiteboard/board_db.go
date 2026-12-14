@@ -80,25 +80,33 @@ type BoardDB struct {
 	mergedInputs          map[int][]inputHeader
 	batchSeqTopics        map[int]map[string]bool
 	topicBatchSeqs        map[string]map[int]bool
-	generation            int
-	importedGeneration    int
-	revisionSlot          int
-	nextTopic             int
-	topicDirs             map[string]string
-	topicDirsRev          uint64
-	agentIndex            *agentRelationIndex
-	agentIndexRevision    int
-	holds                 map[int]boardItemHold
-	holdRev               uint64
-	topicRevSeq           uint64
-	topicEntryRev         map[string]uint64
-	topicItemsRev         map[string]uint64
-	mockups               map[string]string
-	mockupRoots           map[string]string
-	mockupSizes           map[string]int64
-	checkpointTimer       *time.Timer
-	checkpointDue         time.Time
-	closed                bool
+	// topicIndexedLen is each topic's entry count already folded into the
+	// input and batch indexes, so a write scans only its appended suffix.
+	topicIndexedLen map[string]int
+	// batchSeqFloor: every batch Seq at or below it was evicted from the
+	// bounded batchSeqTopics/topicBatchSeqs index; resident State answers it.
+	batchSeqFloor int
+	// batchSeqBytes estimates batchSeqTopics plus topicBatchSeqs residency.
+	batchSeqBytes      int
+	generation         int
+	importedGeneration int
+	revisionSlot       int
+	nextTopic          int
+	topicDirs          map[string]string
+	topicDirsRev       uint64
+	agentIndex         *agentRelationIndex
+	agentIndexRevision int
+	holds              map[int]boardItemHold
+	holdRev            uint64
+	topicRevSeq        uint64
+	topicEntryRev      map[string]uint64
+	topicItemsRev      map[string]uint64
+	mockups            map[string]string
+	mockupRoots        map[string]string
+	mockupSizes        map[string]int64
+	checkpointTimer    *time.Timer
+	checkpointDue      time.Time
+	closed             bool
 
 	noticeRevisionState  *State
 	noticeRevision       string
