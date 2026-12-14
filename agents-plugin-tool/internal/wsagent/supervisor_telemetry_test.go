@@ -426,6 +426,12 @@ func TestSupervisorRunningToolsHandOffToCompletedTimeline(t *testing.T) {
 			env := newSupervisorEnv(t, supEnabled, nil)
 			worker, _, start := env.worker(t, extLead, "tool-handoff")
 			c, r := env.h.runner.conv(worker.ID), env.h.runner
+			// env.worker returns once TurnStartedAt is persisted, before kickInput
+			// finishes c.applyLive(live) on the conv loop; drain the loop before
+			// pinning/reading the ring so ring dir creation cannot race.
+			if !c.do(func() {}) {
+				t.Fatal("worker conversation loop exited")
+			}
 			dir := wslive.RingDir(c.live.dir)
 			release := wslive.PinRing(dir)
 			t.Cleanup(func() { _ = release(); wslive.DropRing(dir) })
