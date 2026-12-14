@@ -96,6 +96,9 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 	if err := validateStartup(o.IdleGrace, o.UnconsumedGrace, o.StartupTimeout, o.Executable); err != nil {
 		return err
 	}
+	if _, err := instanceGeneration(o.Executable, o.Kind, o.InstanceID); err != nil {
+		return err
+	}
 	if _, err := o.Limits.normalized(); err != nil {
 		return err
 	}
@@ -140,7 +143,10 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 	if err != nil {
 		return err
 	}
-	gen := o.Executable.generation(holderKind(o.Kind))
+	gen, err := instanceGeneration(o.Executable, o.Kind, o.InstanceID)
+	if err != nil {
+		return err
+	}
 	var start *heldLock
 	replacement := o.Bootstrap != nil && o.Bootstrap.ExpectedHash != "" && o.Bootstrap.ExpectedHash != o.Executable.Hash
 	if o.Bootstrap == nil || replacement {
@@ -185,9 +191,12 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 	if err != nil {
 		return err
 	}
-	id, err := randomHex(16)
-	if err != nil {
-		return err
+	id := o.InstanceID
+	if !holderKind(o.Kind).isShard() {
+		id, err = randomHex(16)
+		if err != nil {
+			return err
+		}
 	}
 	token, err := randomHex(32)
 	if err != nil {

@@ -90,8 +90,14 @@ func normalizeSpecForKind(spec SpawnSpec, kind holderType) (SpawnSpec, [32]byte,
 		if spec.Kind != "lead" && spec.Kind != "worker" && spec.Kind != "exec" {
 			return spec, zero, 0, bad("unsupported child kind")
 		}
+		if kind.isShard() && spec.Kind == "exec" {
+			return spec, zero, 0, bad("shard holder does not support exec kind")
+		}
 		if spec.Mode != "" && spec.Mode != "pipe" {
 			return spec, zero, 0, bad("Core supports pipe mode only")
+		}
+		if kind.isShard() && spec.HTTP2Capture != nil {
+			return spec, zero, 0, bad("shard holder does not support http2_capture")
 		}
 	}
 	if spec.Coalesce && spec.Kind != "exec" {
@@ -115,7 +121,7 @@ func normalizeSpecForKind(spec SpawnSpec, kind holderType) (SpawnSpec, [32]byte,
 		}
 		spec.HTTP2Capture = &cfg
 	}
-	if kind == holderCore {
+	if !kind.isPTY() {
 		spec.Mode = "pipe"
 	}
 	if spec.Env == nil {
