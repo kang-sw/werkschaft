@@ -3,7 +3,6 @@ package mcp
 import (
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
@@ -188,88 +188,185 @@ func listedPiTools(s *Server) []string {
 	return out
 }
 
-func TestAgentTurnReporterMailsTheParent(t *testing.T) {
-	setupMailboxTestEnv(t)
-	root := t.TempDir()
-	initGit(t, root)
-	s := NewServer(root, "test")
-	key := mailboxLogin(t, s, 1, root)
-	sub := wswake.Mailbox.Subscribe()
-	defer sub.Close()
+func TestPostChildMailEnqueuesAndFormatsInMailboxRecv(t *testing.T) {
+	quotaBody := "QUOTA EXHAUSTED: worker (id:childone)\nbackend: claude\nmodel: claude-large\nerror: usage limit\nresets_at: unknown\nskipped_ancestors: none\naction:\n- the worker keeps its conversation: resume it with mailbox.send(to: \"id:childone\") once its quota is back\n"
+	cases := []struct {
+		name        string
+		emptyTarget bool
+		env         wsmailbox.Envelope
+		wantSubstrs []string
+		wantAbsent  []string
+		wantContact string
+	}{
+		{
+			name:        "empty_recipient_rejected",
+			emptyTarget: true,
+			env:         wsmailbox.Envelope{ReplyTo: "id:childone", Content: "ignored", SentAt: "2026-12-15T00:00:00Z"},
+		},
+		{
+			name:        "child_reply_envelope",
+			env:         wsmailbox.Envelope{ReplyTo: "id:childone", Content: "all green", SentAt: "2026-12-15T00:00:00Z"},
+			wantSubstrs: []string{"In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...})", "id:childone: all green"},
+			wantAbsent:  []string{"pi.send", "[subagent"},
+			wantContact: "id:childone",
+		},
+		{
+			name:        "system_label_notice",
+			env:         wsmailbox.Envelope{Label: wsmailbox.SystemLabel, Content: "turn interrupted: the dashboard daemon exited while the turn ran", SentAt: "2026-12-15T00:00:01Z"},
+			wantSubstrs: []string{"system: turn interrupted: the dashboard daemon exited while the turn ran"},
+			wantAbsent:  []string{"pi.send", "[subagent"},
+		},
+		{
+			name:        "custom_quota_body_preserved",
+			env:         wsmailbox.Envelope{ReplyTo: "id:childone", Content: quotaBody, SentAt: "2026-12-15T00:00:02Z"},
+			wantSubstrs: []string{"id:childone: QUOTA EXHAUSTED: worker (id:childone)\n", quotaBody},
+			wantAbsent:  []string{`Reply with mailbox.send(to: "id:childone").`, "[subagent"},
+			wantContact: "id:childone",
+		},
+	}
 
-	report := AgentTurnReporter(io.Discard)
-	report(wsagent.TurnReport{
-		Parent: wsagent.ParentRef{Kind: "pi", ReplyID: wsmailbox.ReplyID(key)},
-		Result: wsagent.TurnResult{ID: "childone", Status: wsagent.TurnDone},
-	})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupMailboxTestEnv(t)
+			if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = wsmailbox.ClosePersistent() })
+			root := t.TempDir()
+			initGit(t, root)
+			s := NewServer(root, "test")
+			t.Cleanup(s.Close)
+			key := mailboxLogin(t, s, 1, root)
+			replyID := wsmailbox.ReplyID(key)
+
+			if tc.emptyTarget {
+				sub := wswake.Mailbox.Subscribe()
+				defer sub.Close()
+				select {
+				case <-sub.Hard():
+				default:
+				}
+				if err := PostChildMail("", tc.env, nil); err == nil {
+					t.Fatal("PostChildMail accepted empty recipient")
+				}
+				select {
+				case <-sub.Hard():
+					t.Fatal("rejected PostChildMail woke mailbox")
+				default:
+				}
+				out := callToolWithKey(t, s, 2, key, "mailbox.recv", nil)
+				if !strings.Contains(out, "no unread mail") {
+					t.Fatalf("unexpected mail after error: %q", out)
+				}
+				if entry, _ := replyEntryFor(t, key); len(entry.Contacts) != 0 {
+					t.Fatalf("unexpected contacts: %+v", entry.Contacts)
+				}
+				return
+			}
+
+			if err := PostChildMail(replyID, tc.env, nil); err != nil {
+				t.Fatalf("PostChildMail: %v", err)
+			}
+			out := callToolWithKey(t, s, 2, key, "mailbox.recv", nil)
+			for _, want := range tc.wantSubstrs {
+				if !strings.Contains(out, want) {
+					t.Fatalf("mailbox.recv lacks %q: %q", want, out)
+				}
+			}
+			for _, unwanted := range tc.wantAbsent {
+				if strings.Contains(out, unwanted) {
+					t.Fatalf("mailbox.recv unexpectedly contained %q: %q", unwanted, out)
+				}
+			}
+			entry, _ := replyEntryFor(t, key)
+			if tc.wantContact == "" {
+				if len(entry.Contacts) != 0 {
+					t.Fatalf("display labels must not become contacts: %+v", entry.Contacts)
+				}
+			} else if _, ok := entry.Contacts[tc.wantContact]; !ok || len(entry.Contacts) != 1 {
+				t.Fatalf("contacts = %+v, want %q", entry.Contacts, tc.wantContact)
+			}
+		})
+	}
+}
+
+func TestRunnerChildMailWakesAndDeliversToParentMailbox(t *testing.T) {
+	bf := newBatchTestFixture(t)
+	parentID := wsmailbox.ReplyID(bf.key)
+	sub := wswake.Mailbox.Subscribe()
+	t.Cleanup(sub.Close)
 	select {
 	case <-sub.Hard():
-		t.Fatalf("a parent that is no lead gets no mail")
 	default:
 	}
-	report(wsagent.TurnReport{
-		Parent: wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: wsmailbox.ReplyID(key)},
-		Child:  wsagent.State{ID: "childone", Label: "worker", Status: wsagent.StatusClosed},
-		Result: wsagent.TurnResult{ID: "childone", Status: wsagent.TurnDone, Message: "all green"},
+
+	spawnOut := callToolWithKey(t, bf.server, 2, bf.key, "agent.spawn", map[string]any{
+		"prompt":    "work",
+		"tier":      "small",
+		"authority": "read-only",
+		"label":     "worker",
 	})
-	select {
-	case <-sub.Hard():
-	case <-time.After(time.Second):
-		t.Fatalf("the report did not wake the mailbox waits")
+	if !strings.Contains(spawnOut, "spawned agent ") {
+		t.Fatalf("agent.spawn = %q", spawnOut)
 	}
-	report(wsagent.TurnReport{
-		Parent: wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: wsmailbox.ReplyID(key)},
-		Result: wsagent.TurnResult{ID: "childone", Status: wsagent.TurnInterrupted, Error: "the dashboard daemon exited while the turn ran"},
+	proc := bf.backend.next(t)
+	childID := wsmailbox.ReplyID(proc.key)
+
+	bf.backend.finish(proc.proc, "all green")
+	m1 := bf.nextChildMail(t)
+	if m1.recipient != parentID || m1.env.From != "" || m1.env.ReplyTo != wsmailbox.ReplyIDPrefix+childID || m1.env.Content != "all green" || m1.hold != nil {
+		t.Fatalf("turn done child mail = %+v", m1)
+	}
+	wstestutil.WaitSignal(t, "turn done child mail woke mailbox", sub.Hard())
+	wstestutil.Wait(t, "child settled after TurnDone", func() (bool, string) {
+		st, err := bf.runner.Get(childID)
+		return err == nil && st.Status == wsagent.StatusIdle && !st.Holding, fmt.Sprintf("%+v %v", st, err)
 	})
-	out := callToolWithKey(t, s, 2, key, "mailbox.recv", nil)
-	for _, want := range []string{"In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...})", `agent:childone: Reply with mailbox.send(to: "id:childone").` + "\n" + `[subagent id:childone "worker"] turn done`, "all green", "[subagent id:childone] turn interrupted: the dashboard daemon exited while the turn ran"} {
+	if rec, ok := bf.runner.RecordByReplyID(childID); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != wsagent.TurnDone {
+		t.Fatalf("child record after TurnDone = %+v (ok=%v)", rec, ok)
+	}
+
+	if _, err := bf.runner.Send(childID, "retry"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	wstestutil.Wait(t, "retry sent to process", func() (bool, string) {
+		_, sends := bf.backend.counts()
+		for _, text := range sends {
+			if strings.Contains(text, "retry") {
+				return true, ""
+			}
+		}
+		return false, "retry not sent yet"
+	})
+	proc.proc.events <- wsagent.Event{TurnEnd: true, TurnError: "boom"}
+	m2 := bf.nextChildMail(t)
+	if m2.recipient != parentID || m2.env.From != "" || m2.env.ReplyTo != wsmailbox.ReplyIDPrefix+childID || m2.env.Content != "turn failed: boom" || m2.hold != nil {
+		t.Fatalf("turn failed child mail = %+v", m2)
+	}
+	wstestutil.WaitSignal(t, "turn failed child mail woke mailbox", sub.Hard())
+	wstestutil.Wait(t, "child settled after TurnFailed", func() (bool, string) {
+		st, err := bf.runner.Get(childID)
+		return err == nil && st.Status == wsagent.StatusIdle && !st.Holding, fmt.Sprintf("%+v %v", st, err)
+	})
+	if rec, ok := bf.runner.RecordByReplyID(childID); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != wsagent.TurnFailed {
+		t.Fatalf("child record after TurnFailed = %+v (ok=%v)", rec, ok)
+	}
+
+	out := callToolWithKey(t, bf.server, 3, bf.key, "mailbox.recv", nil)
+	for _, want := range []string{
+		"In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...})",
+		wsmailbox.ReplyIDPrefix + childID + ": all green",
+		wsmailbox.ReplyIDPrefix + childID + ": turn failed: boom",
+	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("mailbox.recv lacks %q: %q", want, out)
 		}
 	}
-	if strings.Contains(out, "pi.send") || strings.Count(out, "[subagent") != 2 {
-		t.Fatalf("one mail per lead report: %q", out)
+	if strings.Contains(out, "pi.send") || strings.Contains(out, "[subagent") {
+		t.Fatalf("mailbox.recv kept retired formatting: %q", out)
 	}
-	if entry, _ := replyEntryFor(t, key); len(entry.Contacts) != 0 {
-		t.Fatalf("display labels must not become contacts: %+v", entry.Contacts)
-	}
-}
-
-func TestAgentTurnReporterCustomTextPreservesFirstLine(t *testing.T) {
-	setupMailboxTestEnv(t)
-	root := t.TempDir()
-	initGit(t, root)
-	s := NewServer(root, "test")
-	key := mailboxLogin(t, s, 1, root)
-	sub := wswake.Mailbox.Subscribe()
-	defer sub.Close()
-
-	custom := "QUOTA EXHAUSTED: worker (id:childone)\nbackend: claude\nmodel: claude-large\nerror: usage limit\nresets_at: unknown\nskipped_ancestors: none\naction:\n- the worker keeps its conversation: resume it with mailbox.send(to: \"id:childone\") once its quota is back\n"
-	rep := wsagent.TurnReport{
-		Parent: wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: wsmailbox.ReplyID(key)},
-		Child:  wsagent.State{ID: "childone", Label: "worker"},
-		Result: wsagent.TurnResult{ID: "childone", Status: wsagent.TurnFailed, Error: "usage limit"},
-		Text:   custom,
-	}
-	if got := wsagent.ReportText(rep); got != custom {
-		t.Fatalf("ReportText(custom) = %q, want %q", got, custom)
-	}
-	report := AgentTurnReporter(io.Discard)
-	report(rep)
-	select {
-	case <-sub.Hard():
-	case <-time.After(time.Second):
-		t.Fatalf("custom report did not wake mailbox waits")
-	}
-	out := callToolWithKey(t, s, 2, key, "mailbox.recv", nil)
-	if !strings.Contains(out, "agent:childone: QUOTA EXHAUSTED: worker (id:childone)\n") {
-		t.Fatalf("custom report must start with QUOTA EXHAUSTED header, got: %q", out)
-	}
-	if strings.Contains(out, "Reply with mailbox.send(to: \"id:childone\").\nQUOTA EXHAUSTED") {
-		t.Fatalf("custom report must not get generic Reply prefix: %q", out)
-	}
-	if strings.Contains(out, "[subagent") {
-		t.Fatalf("custom report must replace generic [subagent] report: %q", out)
+	if entry, _ := replyEntryFor(t, bf.key); len(entry.Contacts) != 1 || entry.Contacts[wsmailbox.ReplyIDPrefix+childID] == (wsmailbox.Contact{}) {
+		t.Fatalf("contacts = %+v, want %q", entry.Contacts, wsmailbox.ReplyIDPrefix+childID)
 	}
 }
 
