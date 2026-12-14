@@ -638,7 +638,12 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if claimWidth == nil {
 		claimWidth = claimParent
 	}
-	c := r.startConvWith(rec, seed, spawnPending, claimWidth, nil)
+	var c *conv
+	if migrated && lead.migrationSeed.holdDuringMigration {
+		c = r.startConvWithMigrationHold(rec, seed, spawnPending, claimWidth)
+	} else {
+		c = r.startConvWith(rec, seed, spawnPending, claimWidth, nil)
+	}
 	if assignedLabel != "" {
 		if r.createdLeadLabels == nil {
 			r.createdLeadLabels = map[string]string{}

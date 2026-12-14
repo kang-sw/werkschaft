@@ -33,6 +33,10 @@ func registration(rec Record, now time.Time) wsdashboard.Registration {
 	if rec.ClosedAt != "" {
 		reg.EndedAt = rec.ClosedAt
 	}
+	if rec.RetiredNonRecoverable {
+		reg.RetiredNonRecoverable = true
+		reg.RedirectTo = rec.RedirectTo
+	}
 	return reg
 }
 

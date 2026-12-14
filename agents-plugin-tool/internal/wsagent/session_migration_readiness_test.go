@@ -11,6 +11,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
+type fakeTransferCall struct {
+	src     string
+	dst     string
+	claimed []string
+}
+
 type fakeMigrationStores struct {
 	mu           sync.Mutex
 	leased       []string
@@ -19,6 +25,35 @@ type fakeMigrationStores struct {
 	lastRoot     string
 	lastKeys     []string
 	discardCalls []MigrationSessionRef
+
+	calls               []string
+	boards              map[string]string
+	agendas             map[string]string
+	attachments         map[string][]string
+	mailQueues          map[string][]string
+	transferCalls       []fakeTransferCall
+	copyAgendaErr       error
+	copyWhiteboardErr   error
+	copyAttachmentsErr  error
+	transferMailErr     error
+	discardErr          error
+	onCopyAgenda        func(srcKey, dstKey string) error
+	onCopyWhiteboard    func(src, dst MigrationSessionRef) error
+	onCopyAttachments   func(srcReplyID, dstReplyID string) error
+	onTransferMail      func(srcReplyID, dstReplyID string, claimed []string) error
+	onDiscardDest       func(dst MigrationSessionRef) error
+}
+
+func (f *fakeMigrationStores) recordedCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+func (f *fakeMigrationStores) queueOf(replyID string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.mailQueues[replyID])
 }
 
 func (f *fakeMigrationStores) LeasedWorktrees(ctx context.Context, root string, keys []string) ([]string, error) {
@@ -36,27 +71,149 @@ func (f *fakeMigrationStores) LeasedWorktrees(ctx context.Context, root string, 
 	return slices.Clone(f.leased), nil
 }
 
-func (f *fakeMigrationStores) CopyWhiteboard(context.Context, MigrationSessionRef, MigrationSessionRef) error {
-	return nil
-}
-
-func (f *fakeMigrationStores) CopyAttachments(context.Context, string, string) error {
-	return nil
-}
-
-func (f *fakeMigrationStores) CopyAgenda(context.Context, string, string) error {
-	return nil
-}
-
-func (f *fakeMigrationStores) TransferMail(context.Context, string, string, []string) error {
-	return nil
-}
-
-func (f *fakeMigrationStores) DiscardDestination(_ context.Context, dst MigrationSessionRef) error {
+func (f *fakeMigrationStores) CopyWhiteboard(ctx context.Context, src, dst MigrationSessionRef) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.mu.Lock()
-	f.discardCalls = append(f.discardCalls, dst)
+	f.calls = append(f.calls, "CopyWhiteboard")
+	hook := f.onCopyWhiteboard
+	err := f.copyWhiteboardErr
+	f.mu.Unlock()
+	if hook != nil {
+		if hErr := hook(src, dst); hErr != nil {
+			return hErr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	if f.boards != nil {
+		if b, ok := f.boards[src.ReplyID]; ok {
+			f.boards[dst.ReplyID] = b
+		}
+	}
 	f.mu.Unlock()
 	return nil
+}
+
+func (f *fakeMigrationStores) CopyAttachments(ctx context.Context, srcReplyID, dstReplyID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, "CopyAttachments")
+	hook := f.onCopyAttachments
+	err := f.copyAttachmentsErr
+	f.mu.Unlock()
+	if hook != nil {
+		if hErr := hook(srcReplyID, dstReplyID); hErr != nil {
+			return hErr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	if f.attachments != nil {
+		if a, ok := f.attachments[srcReplyID]; ok {
+			f.attachments[dstReplyID] = slices.Clone(a)
+		}
+	}
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, "CopyAgenda")
+	hook := f.onCopyAgenda
+	err := f.copyAgendaErr
+	f.mu.Unlock()
+	if hook != nil {
+		if hErr := hook(srcKey, dstKey); hErr != nil {
+			return hErr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	if f.agendas != nil {
+		if ag, ok := f.agendas[srcKey]; ok {
+			f.agendas[dstKey] = ag
+		}
+	}
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeMigrationStores) TransferMail(ctx context.Context, srcReplyID, dstReplyID string, claimed []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, "TransferMail:"+srcReplyID+"->"+dstReplyID)
+	f.transferCalls = append(f.transferCalls, fakeTransferCall{
+		src:     srcReplyID,
+		dst:     dstReplyID,
+		claimed: slices.Clone(claimed),
+	})
+	hook := f.onTransferMail
+	err := f.transferMailErr
+	f.mu.Unlock()
+	if hook != nil {
+		if hErr := hook(srcReplyID, dstReplyID, slices.Clone(claimed)); hErr != nil {
+			return hErr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	if f.mailQueues == nil {
+		f.mailQueues = map[string][]string{}
+	}
+	if len(claimed) > 0 {
+		f.mailQueues[dstReplyID] = append(f.mailQueues[dstReplyID], claimed...)
+	}
+	if queued := f.mailQueues[srcReplyID]; len(queued) > 0 {
+		f.mailQueues[dstReplyID] = append(f.mailQueues[dstReplyID], queued...)
+		delete(f.mailQueues, srcReplyID)
+	}
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeMigrationStores) DiscardDestination(ctx context.Context, dst MigrationSessionRef) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, "DiscardDestination")
+	f.discardCalls = append(f.discardCalls, dst)
+	hook := f.onDiscardDest
+	err := f.discardErr
+	if f.boards != nil {
+		delete(f.boards, dst.ReplyID)
+	}
+	if f.attachments != nil {
+		delete(f.attachments, dst.ReplyID)
+	}
+	if f.agendas != nil {
+		delete(f.agendas, dst.WSKey)
+	}
+	f.mu.Unlock()
+	if hook != nil {
+		if hErr := hook(dst); hErr != nil {
+			return hErr
+		}
+	}
+	return err
 }
 
 func blockerKinds(bs []wsdashboard.SessionMigrationBlocker) []string {

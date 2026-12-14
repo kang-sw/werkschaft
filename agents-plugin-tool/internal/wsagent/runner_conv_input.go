@@ -21,7 +21,7 @@ import (
 // senders is told once per claim (Options.WakeRefused). It runs in the
 // loop.
 func (c *conv) mailChanged() {
-	if c.closed || c.hidden || c.r.opts.Mail == nil {
+	if c.closed || c.hidden || c.migrationHold.Load() || c.r.opts.Mail == nil {
 		return
 	}
 	if c.holdChildMail() {
@@ -466,7 +466,7 @@ func (c *conv) canKick() bool {
 	if c.proc == nil && c.execNotBound(rec) != nil {
 		return false
 	}
-	return !c.closed && !c.hidden && !c.quitting && !c.turn && !c.replaying &&
+	return !c.closed && !c.hidden && !c.migrationHold.Load() && !c.quitting && !c.turn && !c.replaying &&
 		(len(c.steered) == 0 || durable && rec.DurableTurn != nil) && c.leverC == nil &&
 		!(c.r.opts.Holders != nil && !c.r.scanDone())
 }

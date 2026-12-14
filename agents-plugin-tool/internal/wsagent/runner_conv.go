@@ -455,6 +455,10 @@ type conv struct {
 	// owner already holds its flock, without touching the lock file.
 	foreignRow atomic.Bool
 	rowHeld    atomic.Int32
+	// migrationHold defers mail draining and turn kicks on a newly created
+	// migration destination until ExecuteSessionMigration finishes copying
+	// stores (agenda, board, attachments) and committing Move retirement.
+	migrationHold atomic.Bool
 	// rowReads counts lockRowRead passes (the registration lock and file
 	// read); ownerProof is the hosted row identity the last one proved
 	// (lockSummaryWriter), which a RAM-only publish relies on
@@ -758,6 +762,19 @@ func (c *conv) signalMail() {
 	select {
 	case c.mailC <- struct{}{}:
 	default:
+	}
+}
+
+// releaseMigrationHold clears the destination hold installed while
+// ExecuteSessionMigration copies stores and commits Move retirement, then
+// wakes mail and inbox delivery for any waiting work.
+func (c *conv) releaseMigrationHold() {
+	if c == nil {
+		return
+	}
+	if c.migrationHold.Swap(false) {
+		c.signalMail()
+		c.signalInbox()
 	}
 }
 

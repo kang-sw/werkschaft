@@ -18,9 +18,10 @@ const migrationCompactionOrigin = "migration"
 // migrationSeed carries destination-lead initialization state into Runner.create
 // without widening the public CreateLead contract. Set only by createMigratedLead.
 type migrationSeed struct {
-	checkpoint string
-	notice     MigrationNotice
-	label      string
+	checkpoint          string
+	notice              MigrationNotice
+	label               string
+	holdDuringMigration bool
 }
 
 // formatRotationRereads counts worktree text lines for summary paths, filters
