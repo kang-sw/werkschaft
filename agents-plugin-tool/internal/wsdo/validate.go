@@ -22,6 +22,8 @@ const scriptHeader = "(async function __ws_do__() { \"use strict\";\n"
 const scriptFooter = "\n})()"
 const typescriptHint = "ws/do runs plain ES6+ JS, not TypeScript — remove TS type annotations and retry."
 const illegalTokenHint = "For raw or multiline text, pass it via blobs and ws.blob(\"KEY\"), or use a JavaScript template literal with String.raw."
+const templateBacktickHint = "If embedding raw text, markdown, or backticks (`) in a template literal, pass it via blobs and ws.blob(\"KEY\") instead of escaping."
+const maxSyntaxDiagnostics = 5
 
 // ValidatedScript retains the exact wrapped source and AST used for execution.
 type ValidatedScript struct {
@@ -56,16 +58,37 @@ func Validate(code string, check StaticCheckFunc, limits Limits) (ValidatedScrip
 	if err != nil {
 		var ds []Diagnostic
 		if es, ok := err.(parser.ErrorList); ok {
-			for _, e := range es {
+			limit := len(es)
+			if limit > maxSyntaxDiagnostics {
+				limit = maxSyntaxDiagnostics
+			}
+			rawTextHinted := false
+			for _, e := range es[:limit] {
 				line := userLine(e.Position.Line)
 				message := syntaxDiagnosticHint(e.Message)
+				if message != e.Message {
+					rawTextHinted = true
+				}
 				if hasTypeScriptSyntax(code, line, e.Position.Column) {
 					message += " " + typescriptHint
 				}
 				ds = append(ds, Diagnostic{Line: line, Message: message})
 			}
+			if !rawTextHinted && strings.Contains(code, "`") && len(ds) > 0 {
+				ds[0].Message += " " + templateBacktickHint
+			}
+			if len(es) > maxSyntaxDiagnostics {
+				ds = append(ds, Diagnostic{
+					Line:    userLine(es[maxSyntaxDiagnostics].Position.Line),
+					Message: fmt.Sprintf("... and %d more syntax error(s) omitted", len(es)-maxSyntaxDiagnostics),
+				})
+			}
 		} else {
-			ds = []Diagnostic{{Line: 1, Message: "invalid JavaScript: " + err.Error()}}
+			message := "invalid JavaScript: " + err.Error()
+			if strings.Contains(code, "`") {
+				message += " " + templateBacktickHint
+			}
+			ds = []Diagnostic{{Line: 1, Message: message}}
 		}
 		return ValidatedScript{}, ds, validationError(ds)
 	}
