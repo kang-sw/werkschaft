@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 70a4a7b26e4c1bd8
 sage-review-completeness-reviewed: 70a4a7b26e4c1bd8
+completed: 2026-12-14
 ---
 
 # Windows Read-Only Exec Built-In `bsdtar` Resolution and `tar`/`unzip` Write-Flag Guard
@@ -116,3 +117,22 @@ During live Windows dogfooding (inspecting a downstream diagnostic archive `C:\U
      * `GOMAXPROCS=8 go test -p 2 -parallel 4 ./internal/execjob/... ./internal/wsexec/...`
      * `GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./internal/execjob` and `GOOS=windows go vet ./internal/execjob/...` to verify Windows-tagged files compile cleanly!
    - Record `### Result` on the branch and report `next: merge`.
+
+### Result (b5339f1879) - 2026-12-14
+
+**Landed** (`6f0aef97c1..b5339f1879`: spine `59cd6a7a30`, impl `814cef3c9a`, `f35f2dd48a`, tests `8fcffd6da3`, review fix `b5339f1879`):
+- New `agents-plugin-tool/internal/execjob/readonly_archive.go`: default-deny `parseTarArgs`/`tarOperands`/`tarFallbackRefusal`, `parseUnzipArgs`/`unzipOperands`, the `resolveWindowsBuiltInTar` seam, and `resolveReadOnlyArgv`/`resolveReadOnlyArgvFor`. If the pin hits, the binary goes through `checkReadOnlyExecutable`. If a Windows `tar` misses the pin, any archive containing a colon is refused before the `PATH` lookup.
+- `checkReadOnlyArgvReach` sends `tar`/`unzip` to their grammars, and `readOnlyOperands` sends them to the dedicated extractors instead of `grantedOperands`. Both launch builders now resolve through `resolveReadOnlyArgv`. `resolveReadOnly`, `wsexec.LookPath` and `readOnlyPrograms` are unchanged, so `tar` and `unzip` still need a grant.
+- Tests: `readonly_archive_test.go` covers the grammar tables, OS-parameterized resolution, the no-blanket-grant check, launch-builder integration with stub executables, and `unzip` `.zip`/`.ZIP` symlink escapes. The new `//go:build windows` file `readonly_archive_windows_test.go` covers drive-letter confinement and the real `System32\tar.exe`.
+
+**Decisions:**
+- `tar` refuses any option after the first member word. This is stricter than the ticket's permutation rule: bsdtar stops parsing options at the first operand, so on the pinned binary `-xf a.tar m -O` would extract to disk. `-xf <archive> -O <member>` still passes.
+- `unzip -x` must follow the archive. In the option position, Info-ZIP SFX builds read `-x` as an extract-mode synonym.
+- `tarFallbackRefusal` parses with goos `windows`, so a drive-letter archive gets the GNU-tar message.
+- When `SystemRoot`/`WINDIR` appears more than once, the last entry wins.
+
+**Verification (w5090, `ws/exec.locked` incremental, `sync_dirs: ["agents-plugin-tool"]`):**
+- `GOMAXPROCS=8 go test -p 2 -parallel 4 -count=1 ./internal/execjob/... ./internal/wsexec/...`: ok at `8fcffd6da3`.
+- After the review fix (`b5339f1879`): focused `-run 'Tar|Unzip|Archive|ReadOnly|Operand|Confine' ./internal/execjob/` ok; `go vet ./internal/execjob/` ok; `GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./internal/execjob` ok; `GOOS=windows GOARCH=amd64 go vet ./internal/execjob/` ok; `gofmt -l` clean.
+- Review: `code-review-lite` raised one Important (an untested `-x` guard) and one Minor (empty-argv guard); both fixed in `b5339f1879`. `code-review-performance:medium` was clean.
+- Runtime `ALT_ZSUFX` probe not run: w5090 has no `unzip`, and the local Info-ZIP UnZip 6.00 runs on case-insensitive NTFS, which cannot tell `.zip` from `.ZIP`. The extractor emits `<archive>`, `<archive>.zip` and `<archive>.ZIP`, and the symlink-escape tests cover both suffixes.
