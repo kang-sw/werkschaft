@@ -404,6 +404,9 @@
         }
       }
     },
+    "261214-feat-rationale-query-bound-and-sqlite-cache": {
+      "registered_at": "2026-12-14T07:08:01Z"
+    },
     "261214-feat-session-rail-user-exec-green-badge": {
       "registered_at": "2026-12-14T06:37:48Z",
       "lease": {
