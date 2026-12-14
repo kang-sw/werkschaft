@@ -327,6 +327,9 @@ func (a *sessionArchive) retryExpiryMark(ctx context.Context, mark wsmeta.Expiry
 		release()
 		a.mu.Unlock()
 		if err := a.reconcileExpiredOwner(ctx, id, loc, a.isHostedForExpiry(ctx, id), false); err != nil {
+			if ctx.Err() == nil {
+				a.rotateExpiryPartial(ctx, id, mark.UpdatedAt)
+			}
 			return false, err
 		}
 		if err := a.meta.ExpireCommit(context.WithoutCancel(ctx), id); err != nil {
@@ -338,18 +341,14 @@ func (a *sessionArchive) retryExpiryMark(ctx context.Context, mark wsmeta.Expiry
 	release()
 	a.mu.Unlock()
 	if err := a.reconcileExpiredOwner(ctx, id, loc, a.isHostedForExpiry(ctx, id), false); err != nil {
+		if ctx.Err() == nil {
+			a.rotateExpiryPartial(ctx, id, mark.UpdatedAt)
+		}
 		return false, err
 	}
 	a.expiryDirsTouched.Add(1)
 	if err := a.removeTrash(trash); err != nil {
-		// Advancing updated_at monotonically rotates persistent failures to the
-		// tail of the partial queue even under a frozen test clock so other
-		// marks and candidates never starve.
-		at := a.now().UnixMilli()
-		if at <= mark.UpdatedAt {
-			at = mark.UpdatedAt + 1
-		}
-		_ = a.meta.MarkExpiryPartial(context.WithoutCancel(ctx), id, at)
+		a.rotateExpiryPartial(ctx, id, mark.UpdatedAt)
 		return false, nil
 	}
 	if err := a.meta.ExpireCommit(context.WithoutCancel(ctx), id); err != nil {
@@ -357,6 +356,17 @@ func (a *sessionArchive) retryExpiryMark(ctx context.Context, mark wsmeta.Expiry
 	}
 	a.finishExpiredCache(id)
 	return true, nil
+}
+
+// rotateExpiryPartial advances updated_at monotonically so persistent
+// reconcile or trash-removal failures move to the tail of the partial queue
+// even under a frozen test clock, preventing head-of-line starvation.
+func (a *sessionArchive) rotateExpiryPartial(ctx context.Context, id string, prevUpdatedAt int64) {
+	at := a.now().UnixMilli()
+	if at <= prevUpdatedAt {
+		at = prevUpdatedAt + 1
+	}
+	_ = a.meta.MarkExpiryPartial(context.WithoutCancel(ctx), id, at)
 }
 
 func (a *sessionArchive) finishExpiredCache(id string) {
@@ -584,13 +594,6 @@ func (a *sessionArchive) discoverExpiryGroup(ctx context.Context, cand wsmeta.Ex
 		if miniOwner != "" && row.GroupID == miniOwner {
 			add(miniOwner)
 		}
-		if rt.Lead {
-			if discovery, ok := a.rt.(SessionArchiveRelations); ok {
-				for _, rel := range discovery.ArchiveRelatedIDs([]string{id}) {
-					add(rel)
-				}
-			}
-		}
 	} else {
 		var isAgent bool
 		if s, ok := a.idx.PeekSession(id); ok {
@@ -611,28 +614,32 @@ func (a *sessionArchive) discoverExpiryGroup(ctx context.Context, cand wsmeta.Ex
 				}
 			}
 		}
-		discovery, _ := a.rt.(SessionArchiveRelations)
-		frontier := []string{id}
-		for len(frontier) > 0 && len(group) <= archiveExpiryDelBudget+1 {
-			if discovery == nil {
-				break
-			}
-			var next []string
-			for _, v := range discovery.ArchiveRelatedIDs(frontier) {
-				if isChild && v == parentLink {
-					// A closed subagent of an open/archived lead expires on its
-					// own subtree without pulling its parent into the group.
-					continue
-				}
-				if add(v) {
-					next = append(next, v)
-				}
-			}
-			frontier = next
-		}
 	}
+	a.expandExpiryRelated(id, isChild, parentLink, &group, add)
 	sort.Strings(group)
 	return group, parentLink, nil
+}
+
+func (a *sessionArchive) expandExpiryRelated(id string, isChild bool, parentLink string, group *[]string, add func(string) bool) {
+	discovery, ok := a.rt.(SessionArchiveRelations)
+	if !ok {
+		return
+	}
+	frontier := []string{id}
+	for len(frontier) > 0 && len(*group) <= archiveExpiryDelBudget+1 {
+		var next []string
+		for _, v := range discovery.ArchiveRelatedIDs(frontier) {
+			if isChild && v == parentLink {
+				// A closed subagent of an open/archived lead expires on its
+				// own subtree without pulling its parent into the group.
+				continue
+			}
+			if add(v) {
+				next = append(next, v)
+			}
+		}
+		frontier = next
+	}
 }
 
 type expiryMemberPlan struct {
@@ -698,6 +705,7 @@ func (a *sessionArchive) expireCandidate(ctx context.Context, cand wsmeta.Expiry
 		captured[parentLink] = true
 	}
 	var moved []expiryMemberPlan
+	var quarantineMs int64
 	for attempt := 0; attempt < 2; attempt++ {
 		a.mu.Lock()
 		release := a.lane(groupIDs)
@@ -966,6 +974,7 @@ func (a *sessionArchive) expireCandidate(ctx context.Context, cand wsmeta.Expiry
 			return 0, false, err
 		}
 		nowMs := now.UnixMilli()
+		quarantineMs = nowMs
 		rollbackQuarantine := func() {
 			noCancel := context.WithoutCancel(ctx)
 			for i := len(moved) - 1; i >= 0; i-- {
@@ -1008,12 +1017,15 @@ func (a *sessionArchive) expireCandidate(ctx context.Context, cand wsmeta.Expiry
 	deleted := 0
 	for _, p := range moved {
 		if err := a.reconcileExpiredOwner(ctx, p.id, p.loc, p.hosted, p.forgotAlready); err != nil {
+			if ctx.Err() == nil {
+				a.rotateExpiryPartial(ctx, p.id, quarantineMs)
+			}
 			a.logWorker(err)
 			continue
 		}
 		a.expiryDirsTouched.Add(1)
 		if err := a.removeTrash(p.trash); err != nil {
-			_ = a.meta.MarkExpiryPartial(context.WithoutCancel(ctx), p.id, a.now().UnixMilli())
+			a.rotateExpiryPartial(ctx, p.id, quarantineMs)
 			continue
 		}
 		if err := a.meta.ExpireCommit(context.WithoutCancel(ctx), p.id); err != nil {

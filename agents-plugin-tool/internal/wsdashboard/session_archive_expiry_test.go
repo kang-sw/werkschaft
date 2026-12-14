@@ -1029,6 +1029,138 @@ func TestArchiveExpiryGroupConsistency(t *testing.T) {
 	}
 }
 
+func TestArchiveExpiryArchivedDeepDescendants(t *testing.T) {
+	old := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := old.Add(RegistryRetention + 24*time.Hour)
+	f := newExpiryFixture(t, now, RegistryRetention)
+	ctx := context.Background()
+	proj := filepath.Join(f.dir, "ws")
+	bucket := "20250101"
+	oldStr := old.Format(time.RFC3339)
+
+	// 1. Archived retired lead -> archived closed child -> live hot grandchild.
+	// Lead and child are detached from runner RAM (durable SQLite records only),
+	// while ArchiveRelatedIDs still exposes the parent->child->grandchild chain.
+	f.putSQLiteRecord("arclead01", proj, map[string]any{"reply_id": "arclead01", "lead": true, "backend": "claude", "closed_at": oldStr})
+	f.seedArchived(Registration{ReplyID: "arclead01", Project: proj, Hosted: true, EndedAt: oldStr}, false, bucket, "retired_lead", old)
+	f.putSQLiteRecord("arcchld01", proj, map[string]any{"reply_id": "arcchld01", "backend": "claude", "closed_at": oldStr, "parent": map[string]any{"kind": "lead", "reply_id": "arclead01"}})
+	f.seedArchived(Registration{ReplyID: "arcchld01", Project: proj, Agent: true, EndedAt: oldStr}, false, bucket, "closed_subagent", old.Add(time.Minute))
+
+	f.rt.facts["arcgrnd01"] = ArchiveRuntimeFacts{Known: true, Parent: "arcchld01", Resident: true}
+	f.rt.records["arcgrnd01"] = AgentRecordSnapshot{ReplyID: "arcgrnd01", Backend: "claude", Parent: &AgentRecordParent{Kind: "subagent", ReplyID: "arcchld01"}}
+	f.seedHot(Registration{ReplyID: "arcgrnd01", Project: proj, Agent: true, HeartbeatAt: now.Format(time.RFC3339)}, "", now)
+	f.rt.children["arclead01"] = []string{"arcchld01"}
+	f.rt.children["arcchld01"] = []string{"arcgrnd01"}
+
+	// 2. Open lead with an archived closed subagent that still has a live child.
+	f.rt.facts["openp0001"] = ArchiveRuntimeFacts{Known: true, Lead: true, Resident: true}
+	f.rt.records["openp0001"] = AgentRecordSnapshot{ReplyID: "openp0001", Lead: true, Backend: "claude"}
+	f.seedHot(Registration{ReplyID: "openp0001", Project: proj, Hosted: true, HeartbeatAt: now.Format(time.RFC3339)}, "", now)
+
+	f.putSQLiteRecord("arcsub001", proj, map[string]any{"reply_id": "arcsub001", "backend": "claude", "closed_at": oldStr, "parent": map[string]any{"kind": "lead", "reply_id": "openp0001"}})
+	f.seedArchived(Registration{ReplyID: "arcsub001", Project: proj, Agent: true, EndedAt: oldStr}, false, bucket, "closed_subagent", old)
+	f.rt.facts["sublive01"] = ArchiveRuntimeFacts{Known: true, Parent: "arcsub001", Resident: true}
+	f.rt.records["sublive01"] = AgentRecordSnapshot{ReplyID: "sublive01", Backend: "claude", Parent: &AgentRecordParent{Kind: "subagent", ReplyID: "arcsub001"}}
+	f.seedHot(Registration{ReplyID: "sublive01", Project: proj, Agent: true, HeartbeatAt: now.Format(time.RFC3339)}, "", now)
+	// Include open parent in relations to prove closed subagent skips parentLink while still discovering its own live child.
+	f.rt.children["arcsub001"] = []string{"openp0001", "sublive01"}
+
+	// 3. Control: archived closed subagent under open parent with an expired closed child -> both expire, open parent untouched.
+	f.putSQLiteRecord("arcsub002", proj, map[string]any{"reply_id": "arcsub002", "backend": "claude", "closed_at": oldStr, "parent": map[string]any{"kind": "lead", "reply_id": "openp0001"}})
+	f.seedArchived(Registration{ReplyID: "arcsub002", Project: proj, Agent: true, EndedAt: oldStr}, false, bucket, "closed_subagent", old)
+	f.putSQLiteRecord("arcchld02", proj, map[string]any{"reply_id": "arcchld02", "backend": "claude", "closed_at": oldStr, "parent": map[string]any{"kind": "subagent", "reply_id": "arcsub002"}})
+	f.seedArchived(Registration{ReplyID: "arcchld02", Project: proj, Agent: true, EndedAt: oldStr}, false, bucket, "closed_subagent", old.Add(time.Minute))
+	f.rt.children["arcsub002"] = []string{"openp0001", "arcchld02"}
+
+	del, err := f.arch.expiryPass(ctx)
+	shadowOK(t, err)
+	if del != 2 {
+		t.Fatalf("deleted=%d, want 2 (arcsub002 + arcchld02)", del)
+	}
+	for _, keptArch := range []string{"arclead01", "arcchld01", "arcsub001"} {
+		if !archiveExists(ArchivedSessionDir(f.dir, bucket, keptArch)) {
+			t.Fatalf("archived %s should have survived due to live descendant", keptArch)
+		}
+	}
+	for _, keptHot := range []string{"arcgrnd01", "openp0001", "sublive01"} {
+		if !archiveExists(SessionDir(f.dir, keptHot)) {
+			t.Fatalf("hot %s should have survived", keptHot)
+		}
+	}
+	for _, gone := range []string{"arcsub002", "arcchld02"} {
+		if archiveExists(ArchivedSessionDir(f.dir, bucket, gone)) {
+			t.Fatalf("archived %s should have expired", gone)
+		}
+	}
+}
+
+func TestArchiveExpiryReconcileFailureRotatesPartialMark(t *testing.T) {
+	old := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := old.Add(RegistryRetention + 24*time.Hour)
+	f := newExpiryFixture(t, now, RegistryRetention)
+	ctx := context.Background()
+	bucket := "20250101"
+
+	// Seed 65 partial marks at the same UpdatedAt (frozen clock), where the head
+	// 64 ("busyp000".."busyp063") fail in ExpireArchived (reconcileExpiredOwner)
+	// and the 65th ("zzzzrec01") sorts behind them by reply_id.
+	const busyCount = 64
+	for i := 0; i < busyCount; i++ {
+		id := fmt.Sprintf("busyp%03d", i)
+		shadowOK(t, os.MkdirAll(f.arch.expiringDir(id), 0o755))
+		f.rt.expireErr[id] = ErrArchiveBusy
+		f.rt.facts[id] = ArchiveRuntimeFacts{Known: true, Lead: true, Closed: true, Retired: true, EndedAt: old}
+		shadowOK(t, f.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{{
+			ReplyID: id, Location: wsmeta.ArchiveArchived, BucketDate: bucket, ExpiryClass: "retired_lead", ExpiryBasisAt: old.Add(time.Duration(i) * time.Second).UnixMilli(),
+		}}, nil))
+		shadowOK(t, f.meta.MarkExpiry(ctx, wsmeta.ExpiryMark{
+			ReplyID:   id,
+			State:     wsmeta.ExpiryPartial,
+			Location:  string(wsmeta.ArchiveArchived),
+			Trash:     filepath.ToSlash(filepath.Join(sessionsExpiringDirName, id)),
+			CreatedAt: old.UnixMilli(),
+			UpdatedAt: now.UnixMilli(),
+		}))
+	}
+	recID := "zzzzrec01"
+	shadowOK(t, os.MkdirAll(f.arch.expiringDir(recID), 0o755))
+	f.rt.facts[recID] = ArchiveRuntimeFacts{Known: true, Lead: true, Closed: true, Retired: true, EndedAt: old}
+	shadowOK(t, f.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{{
+		ReplyID: recID, Location: wsmeta.ArchiveArchived, BucketDate: bucket, ExpiryClass: "retired_lead", ExpiryBasisAt: old.Add(time.Hour).UnixMilli(),
+	}}, nil))
+	shadowOK(t, f.meta.MarkExpiry(ctx, wsmeta.ExpiryMark{
+		ReplyID:   recID,
+		State:     wsmeta.ExpiryPartial,
+		Location:  string(wsmeta.ArchiveArchived),
+		Trash:     filepath.ToSlash(filepath.Join(sessionsExpiringDirName, recID)),
+		CreatedAt: old.UnixMilli(),
+		UpdatedAt: now.UnixMilli(),
+	}))
+
+	// Pass 1 (frozen clock!): 64 busy marks fail in reconcileExpiredOwner and
+	// rotate to updated_at = mark.UpdatedAt+1 (> zzzzrec01.UpdatedAt).
+	del1, err := f.arch.expiryPass(ctx)
+	shadowOK(t, err)
+	if del1 != 0 {
+		t.Fatalf("pass 1 deleted=%d, want 0", del1)
+	}
+	marks, err := f.meta.ExpiryMarked(ctx, []string{"busyp000"})
+	shadowOK(t, err)
+	if m := marks["busyp000"]; m.State != wsmeta.ExpiryPartial || m.UpdatedAt <= now.UnixMilli() {
+		t.Fatalf("busyp000 mark not rotated: %+v", m)
+	}
+
+	// Pass 2: zzzzrec01 is now at the head of ExpiryMarks and expires cleanly!
+	del2, err := f.arch.expiryPass(ctx)
+	shadowOK(t, err)
+	if del2 != 1 {
+		t.Fatalf("pass 2 deleted=%d, want 1", del2)
+	}
+	if archiveExists(f.arch.expiringDir(recID)) {
+		t.Fatal("recoverable partial mark behind busy reconcile marks was starved")
+	}
+}
+
 func TestArchiveExpiryPostMigrationEndedCLIUnderHotTarget(t *testing.T) {
 	t0 := time.Date(2026, 1, 10, 8, 0, 0, 0, time.UTC)
 	f := newExpiryFixture(t, t0, RegistryRetention)
