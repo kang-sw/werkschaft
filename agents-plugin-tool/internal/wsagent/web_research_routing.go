@@ -12,9 +12,9 @@ import (
 // WebResearchTarget is shared by direct playbook spawns and internal research
 // runners. Binding is concrete: no later resolver may redirect it to local Werk.
 type WebResearchTarget struct {
-	Harness, Size string
-	TierBundle    string
-	Binding       wsconfig.AgentTier
+	Harness, Size              string
+	TierBundle, TierBundleTier string
+	Binding                    wsconfig.AgentTier
 }
 
 func (r *Runner) webResearchCapable(caller AgentCaller, harness, provider string) bool {
@@ -124,11 +124,11 @@ func (r *Runner) ResolveWebResearchTarget(caller AgentCaller, tier string, ref A
 			return WebResearchTarget{}, webResearchRouteError(tier, h, binding.Provider)
 		}
 		h, rank, binding, tierBundle, err := r.resolveTierWithBundle(caller, tier)
-		return WebResearchTarget{Harness: h, Size: rank, Binding: binding, TierBundle: tierBundle}, err
+		return WebResearchTarget{Harness: h, Size: rank, Binding: binding, TierBundle: tierBundle.slug, TierBundleTier: tierBundle.slot}, err
 	}
 	h, rank, binding, tierBundle, err := r.resolveTierWithBundle(caller, tier)
 	if err == nil && r.webResearchTargetReady(caller, h, binding) {
-		return WebResearchTarget{Harness: h, Size: rank, Binding: binding, TierBundle: tierBundle}, nil
+		return WebResearchTarget{Harness: h, Size: rank, Binding: binding, TierBundle: tierBundle.slug, TierBundleTier: tierBundle.slot}, nil
 	}
 
 	candidate := func(h string) (WebResearchTarget, bool) {
@@ -166,6 +166,9 @@ func (r *Runner) ResolveWebResearchTarget(caller AgentCaller, tier string, ref A
 				}
 				if target, ok := usable(wsconfig.AgentTier{Backend: h, Provider: slot.Provider, Model: slot.Model, Effort: slot.Effort}); ok {
 					target.TierBundle = name
+					if bundle.Slots != nil {
+						target.TierBundleTier = size
+					}
 					return target, true
 				}
 			}

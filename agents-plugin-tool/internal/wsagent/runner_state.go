@@ -273,13 +273,7 @@ func (rec Record) bundleTier() string {
 	if rec.TierBundle == "" {
 		return ""
 	}
-	if rec.TierBundleTier != "" {
-		return rec.TierBundleTier
-	}
-	if !rec.Lead {
-		return rec.Tier
-	}
-	return ""
+	return rec.TierBundleTier
 }
 
 // Retained name check: ended state of retained Pi records (TestRetiredPiHoldersKeepRunning).

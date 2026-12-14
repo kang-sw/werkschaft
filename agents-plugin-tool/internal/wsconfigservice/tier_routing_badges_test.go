@@ -186,7 +186,7 @@ func TestTierRoutingTierBadgesMutationAndAfterWrite(t *testing.T) {
 	}
 	m.TierBundleRename = &wsconfig.TierBundleRename{From: "old", To: "new"}
 	m.TierRoutingBadges = json.RawMessage(`{"new":{"text":"NW","color":"#ffffff"}}`)
-	m.TierRoutingTierBadges = json.RawMessage(`{"new":{"small":{"mode":"custom","text":"S1","color":"#123456"},"medium":{"mode":"inherit"}},"empty":{}}`)
+	m.TierRoutingTierBadges = json.RawMessage(`{"new":{"small":{"mode":"custom","color":"#123456"},"medium":{"mode":"inherit"}},"empty":{}}`)
 
 	// Non-Global scope or non-routing/reset mutation rejects TierRoutingTierBadges.
 	if err := m.Apply(wsconfig.ScopeProject, opts, "", nil); !errors.Is(err, ErrInvalid) {
@@ -197,15 +197,20 @@ func TestTierRoutingTierBadgesMutationAndAfterWrite(t *testing.T) {
 		t.Fatalf("reset with TierRoutingTierBadges=%v", err)
 	}
 
-	// Invalid TierRoutingTierBadges aborts atomically before writing routing or badges.
+	// Invalid TierRoutingTierBadges (including legacy text field) aborts atomically before writing routing or badges.
 	before := read()
-	badTier := m
-	badTier.TierRoutingTierBadges = json.RawMessage(`{"new":{"large":{"mode":"harness"}}}`)
-	if err := badTier.Apply(wsconfig.ScopeGlobal, opts, "", nil); !errors.Is(err, wsconfig.ErrTierRoutingWrite) {
-		t.Fatalf("invalid tierBadges=%v", err)
-	}
-	if !reflect.DeepEqual(before, read()) {
-		t.Fatal("failed atomic apply wrote something")
+	for _, invalid := range []string{
+		`{"new":{"large":{"mode":"harness"}}}`,
+		`{"new":{"small":{"mode":"custom","text":"S1","color":"#123456"}}}`,
+	} {
+		badTier := m
+		badTier.TierRoutingTierBadges = json.RawMessage(invalid)
+		if err := badTier.Apply(wsconfig.ScopeGlobal, opts, "", nil); !errors.Is(err, wsconfig.ErrTierRoutingWrite) {
+			t.Fatalf("invalid tierBadges %s=%v", invalid, err)
+		}
+		if !reflect.DeepEqual(before, read()) {
+			t.Fatalf("failed atomic apply for %s wrote something", invalid)
+		}
 	}
 
 	m.Precondition = wsconfig.TierRoutingAt(wsconfig.TierRoutingRevision(before))
@@ -214,8 +219,9 @@ func TestTierRoutingTierBadgesMutationAndAfterWrite(t *testing.T) {
 	}
 	after := read()
 	gotTier := wsconfig.ReadTierRoutingTierBadges(after.StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges])
-	if len(gotTier) != 1 || len(gotTier["new"]) != 1 || gotTier["new"]["small"].Text != "S1" {
-		t.Fatalf("after tierBadges=%+v", gotTier)
+	wantTier := wsconfig.TierRoutingTierBadges{"new": {"small": {Mode: "custom", Color: "#123456"}}}
+	if !reflect.DeepEqual(gotTier, wantTier) {
+		t.Fatalf("after tierBadges=%+v, want %+v", gotTier, wantTier)
 	}
 	if err := m.Apply(wsconfig.ScopeGlobal, opts, "", nil); !errors.Is(err, wsconfig.ErrTierRoutingStale) {
 		t.Fatalf("stale=%v", err)
@@ -224,8 +230,8 @@ func TestTierRoutingTierBadgesMutationAndAfterWrite(t *testing.T) {
 	// AfterWrite mirrors normalization on Global routing set and preserves source snapshot.
 	projected := m.AfterWrite(wsconfig.ScopeGlobal, Layers{Files: map[wsconfig.Scope]wsconfig.Config{wsconfig.ScopeGlobal: before}})
 	projTier := wsconfig.ReadTierRoutingTierBadges(projected.Files[wsconfig.ScopeGlobal].StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges])
-	if len(projTier) != 1 || len(projTier["new"]) != 1 || projTier["new"]["small"].Text != "S1" {
-		t.Fatalf("projected tierBadges=%+v", projTier)
+	if !reflect.DeepEqual(projTier, wantTier) {
+		t.Fatalf("projected tierBadges=%+v, want %+v", projTier, wantTier)
 	}
 	if !jsonEqual(projected.Files[wsconfig.ScopeGlobal].StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges], after.StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges]) {
 		t.Fatalf("AfterWrite=%s != disk=%s", projected.Files[wsconfig.ScopeGlobal].StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges], after.StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges])
@@ -278,7 +284,7 @@ func TestTierRoutingTierBadgesTransfer(t *testing.T) {
 	r := wsconfig.NewResolver(opts, nil, nil, nil)
 	old := json.RawMessage(`{"bundles":{"old":{"slots":{"small":{"harness":"codex","model":"m"},"medium":{"harness":"claude","model":"m"}}},"kept":{"slots":{"small":{"harness":"codex","model":"m"},"medium":{"harness":"claude","model":"m"}}}}}`)
 	next := json.RawMessage(`{"bundles":{"new":{"slots":{"small":{"harness":"codex","model":"m"},"medium":{"harness":"claude","model":"m"}}},"kept":{"slots":{"small":{"harness":"codex","model":"m"}}}}}`)
-	replacement := json.RawMessage(`{"new":{"small":{"mode":"custom","text":"N1","color":"#123456"},"medium":{"mode":"inherit"}},"empty":{}}`)
+	replacement := json.RawMessage(`{"new":{"small":{"mode":"custom","color":"#123456"},"medium":{"mode":"inherit"}},"empty":{}}`)
 	read := func() (wsconfig.Config, string) {
 		t.Helper()
 		cfg, rev, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
@@ -334,7 +340,7 @@ func TestTierRoutingTierBadgesTransfer(t *testing.T) {
 				}
 				return
 			}
-			want := wsconfig.TierRoutingTierBadges{"new": {"small": {Mode: "custom", Text: "N1", Color: "#123456"}}}
+			want := wsconfig.TierRoutingTierBadges{"new": {"small": {Mode: "custom", Color: "#123456"}}}
 			if !reflect.DeepEqual(got, want) || strings.Contains(string(raw), "inherit") || strings.Contains(string(raw), "empty") {
 				t.Fatalf("ordered import got=%+v raw=%s", got, raw)
 			}
