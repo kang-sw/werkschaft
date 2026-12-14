@@ -1,350 +1,407 @@
 package mcp
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
+	"context"
 	"fmt"
-	"io/fs"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func sharedNudgeFixture(t *testing.T) (*WhiteboardNudges, *sessionRecordCache, nudgeTarget, string, *time.Time) {
+func sharedNudgeDBFixture(t *testing.T) (*WhiteboardNudges, *SessionRecordCaches, *sessionStore, nudgeTarget) {
 	t.Helper()
-	n, target, path := nudgeCacheFixture(t)
-	t.Cleanup(n.Close)
-	now := time.Now()
+	cacheRoot := wstestutil.CanonicalTempDir(t)
+	projectRoot := wstestutil.CanonicalTempDir(t)
+	n := NewWhiteboardNudges(filepath.Join(cacheRoot, "dashboard"), nil, io.Discard)
 	caches := NewSessionRecordCaches()
-	caches.now = func() time.Time { return now }
+	wstestutil.CloseBeforeTempDir(t, func() error {
+		n.Close()
+		return caches.Close()
+	})
+	if err := caches.BindSessions(n.cache); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
 	n.ShareSessionRecords(caches)
-	return n, caches.cache(n.dirs()), target, path, &now
+	target := nudgeTarget{"shared-nudge-lead", projectRoot}
+	mustClaimSessionDBKey(t, caches.sessionDB, target.key, sessionKeyRecord{
+		Scope: string(roleLead),
+		Root:  target.root,
+	}, "", nudgeNow)
+	return n, caches, &sessionStore{cacheHome: n.cache, records: caches}, target
 }
 
-func TestWhiteboardNudgeSharedPokesAndRecoveryUseRAM(t *testing.T) {
-	n, c, target, _, now := sharedNudgeFixture(t)
+func nudgeSessionDBIdentityCached(db *sessionDB, key string) bool {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	_, ok := db.getIdentityLocked(key)
+	return ok
+}
+
+func TestWhiteboardNudgeSharedDiscoveryAndActiveMemoryLookup(t *testing.T) {
+	n, caches, store, target := sharedNudgeDBFixture(t)
 	targets := []nudgeTarget{target}
 	for i := range 12 {
 		next := nudgeTarget{fmt.Sprintf("shared-nudge-%02d", i), target.root}
-		nudgeWriteJSON(t, n.dirs().partPath(next.key, partKey), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: next.root})
+		mustClaimSessionDBKey(t, caches.sessionDB, next.key, sessionKeyRecord{
+			Scope: string(roleLead),
+			Root:  next.root,
+		}, "", nudgeNow)
 		targets = append(targets, next)
 	}
-	for _, target := range targets {
-		ageNudgeKeyDir(t, n, target.key)
-		recordCacheRead(t, c, n.dirs().partPath(target.key, partKey))
+
+	beforeIO := wsstate.FileIOCounters()
+	if got := n.discover(); len(got) != len(targets) {
+		t.Fatalf("discovered %d targets, want %d", len(got), len(targets))
 	}
-	poke := func() {
-		t.Helper()
-		before := wsstate.FileIOCounters()
-		for _, target := range targets {
-			if !n.discoverTarget(target) {
-				t.Fatalf("warm poke rejected %v", target)
-			}
+	for _, item := range targets {
+		if !n.discoverTarget(item) {
+			t.Fatalf("discoverTarget rejected %v", item)
 		}
-		if got := recordIODelta(before, ""); got != 0 {
-			t.Fatalf("pokes over %d cached keys: all-site I/O=%d", len(targets), got)
+		if !nudgeSessionDBIdentityCached(caches.sessionDB, item.key) {
+			t.Fatalf("active identity cache missing %q", item.key)
 		}
 	}
-	poke()
-	if got := n.discover(); len(got) != len(targets) {
-		t.Fatalf("cold recovery found %d targets", len(got))
+	if got := recordIODelta(beforeIO, ""); got != 0 {
+		t.Fatalf("bound DB discovery/pokes touched filesystem: all-site I/O=%d", got)
 	}
-	*now = now.Add(c.ttl + time.Second)
-	before := wsstate.FileIOCounters()
-	if got := n.discover(); len(got) != len(targets) {
-		t.Fatalf("warm recovery found %d targets", len(got))
-	}
-	if total, dirs := recordIODelta(before, ""), recordIODelta(before, "read_dir"); total != 2 || dirs != 2 {
-		t.Fatalf("unchanged split recovery: all-site I/O=%d listings=%d, want 2 and 2", total, dirs)
-	}
-	poke()
-	// Pokes retain the discovery stamp, including its full-validation bound.
-	if len(n.identities) != len(targets) {
-		t.Fatalf("pokes discarded %d discovery stamps", len(targets)-len(n.identities))
-	}
-	*now = now.Add(c.ttl + time.Second)
-	before = wsstate.FileIOCounters()
-	n.discover()
-	if got := recordIODelta(before, ""); got != 2 {
-		t.Fatalf("recovery after pokes: all-site I/O=%d, want two listings", got)
-	}
-	poke()
-}
 
-func TestWhiteboardNudgeSharedStableStatRenews(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		t.Run(fmt.Sprint("legacy=", legacy), func(t *testing.T) {
-			n, c, target, path, now := sharedNudgeFixture(t)
-			if legacy {
-				data, err := os.ReadFile(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Remove(path); err != nil {
-					t.Fatal(err)
-				}
-				path = n.dirs().legacyPath(target.key)
-				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, data, 0600); err != nil {
-					t.Fatal(err)
-				}
-				old := time.Now().Add(-time.Hour)
-				if err := os.Chtimes(path, old, old); err != nil {
-					t.Fatal(err)
-				}
-			}
-			n.discover()
-			// Force the same-metadata gate instead of the split-directory gate.
-			prior := n.identities[target.key]
-			prior.dirInfo = nil
-			n.identities[target.key] = prior
-			*now = now.Add(c.ttl + time.Second)
-			before := wsstate.FileIOCounters()
-			n.discover()
-			if got := recordIODelta(before, "read_file"); got != 0 {
-				t.Fatalf("stable verification reread %d files", got)
-			}
-			before = wsstate.FileIOCounters()
-			if !n.discoverTarget(target) || recordIODelta(before, "") != 0 {
-				t.Fatal("stable verification failed to renew shared resolution")
-			}
-		})
+	// Direct SQL mutation without cache invalidation still hits active RAM;
+	// explicit invalidation via sessionTestExec forces a fresh SQLite read.
+	delegateJSON := fmt.Sprintf(`{"schema_version":%d,"root":%q,"scope":"delegate"}`, sessionRecordSchemaVersion, target.root)
+	caches.sessionDB.mu.Lock()
+	_, err := caches.sessionDB.db.ExecContext(context.Background(), `UPDATE sessions SET scope = 'delegate', identity = ? WHERE key = ?`, []byte(delegateJSON), target.key)
+	caches.sessionDB.mu.Unlock()
+	if err != nil {
+		t.Fatalf("raw SQL update: %v", err)
 	}
-}
-
-func TestWhiteboardNudgeSharedDiscoveryInstallOrdering(t *testing.T) {
-	for _, action := range []string{"install", "write-through", "forget"} {
-		t.Run(action, func(t *testing.T) {
-			n, c, target, path, _ := sharedNudgeFixture(t)
-			newer, err := json.Marshal(sessionKeyRecord{SchemaVersion: 2, Scope: string(roleDelegate), Root: target.root, Note: "newer"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			n.read = func(p string, newValue func() any) ([]byte, any, error) {
-				data, v, err := readRecordFile(p, newValue)
-				if err == nil {
-					switch action {
-					case "write-through":
-						c.put(p, newer)
-					case "forget":
-						c.forgetKey(target.key)
-					}
-				}
-				return data, v, err
-			}
-			n.discover()
-			c.mu.Lock()
-			entry := c.entries[path]
-			c.mu.Unlock()
-			if action == "forget" {
-				if entry != nil {
-					t.Fatal("discovery resurrected a forgotten entry")
-				}
-				return
-			}
-			if entry == nil || entry.missing {
-				t.Fatalf("missing cache entry: %+v", entry)
-			}
-			expected := newer
-			if action == "install" {
-				expected, err = os.ReadFile(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			if !bytes.Equal(entry.data, expected) {
-				t.Fatalf("cached bytes=%q want=%q", entry.data, expected)
-			}
-			reads := 0
-			c.readFile = func(p string) ([]byte, error) { reads++; return wsstate.ReadFile(p) }
-			before := wsstate.FileIOCounters()
-			got := recordCacheRead(t, c, path)
-			if reads != 0 {
-				t.Fatalf("read-through calls=%d; sites before=%v after=%v", reads, before, wsstate.FileIOCounters())
-			}
-
-			if action == "install" && got.Scope != string(roleLead) || action == "write-through" && got.Note != "newer" {
-				t.Fatalf("discovery overwrote newer evidence: %+v", got)
-			}
-		})
+	if !n.discoverTarget(target) {
+		t.Fatal("active memory cache did not serve cached identity before invalidation")
 	}
-}
 
-func TestWhiteboardNudgeSharedNegativePokeRechecksOnce(t *testing.T) {
-	for _, created := range []bool{true, false} {
-		t.Run(fmt.Sprint("created=", created), func(t *testing.T) {
-			n, c, target, path, _ := sharedNudgeFixture(t)
-			n.discover()
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			c.forgetKey(target.key)
-			if _, _, err := loadRecordWith(n.dirs(), target.key, partKey, nil, c.read); err != errSessionNotFound {
-				t.Fatalf("prime negative: %v", err)
-			}
-			if created {
-				// External creation after both cached negatives, without advancing TTL.
-				nudgeWriteJSON(t, path, sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
-			}
-			before := wsstate.FileIOCounters()
-			if got := n.discoverTarget(target); got != created {
-				t.Fatalf("poke=%v, want %v", got, created)
-			}
-			// Production missing loads cost one stat each; a created split key adds
-			// its read and post-stat after the pre-stat.
-			wantIO := int64(2)
-			if created {
-				wantIO = 3
-			}
-			wantReads := int64(0)
-			if created {
-				wantReads = 1
-			}
-			if recordIODelta(before, "") != wantIO || recordIODelta(before, "read_file") != wantReads {
-				t.Fatalf("negative recheck: all-site I/O=%d read_file=%d, want %d and %d", recordIODelta(before, ""), recordIODelta(before, "read_file"), wantIO, wantReads)
-			}
-			if _, known := n.known[target.key]; known != created {
-				t.Fatalf("known after recheck=%v, want %v", known, created)
-			}
-			if !created {
-				if _, retained := n.identities[target.key]; retained {
-					t.Fatal("true deletion retained identity stamp")
-				}
-				if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
-					t.Fatalf("deleted key resurrected: %v", err)
-				}
-			}
-		})
+	sessionTestExec(t, store, target.key, `UPDATE sessions SET scope = 'delegate', identity = ? WHERE key = ?`, []byte(delegateJSON), target.key)
+	if nudgeSessionDBIdentityCached(caches.sessionDB, target.key) {
+		t.Fatal("sessionTestExec did not invalidate active memory cache")
 	}
-}
-
-func TestWhiteboardNudgeSharedExpiredDeletionAndUnreadable(t *testing.T) {
-	for _, failure := range []string{"deleted", "transient", "malformed"} {
-		t.Run(failure, func(t *testing.T) {
-			n, c, target, path, now := sharedNudgeFixture(t)
-			n.discover()
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			*now = now.Add(c.ttl)
-			reads := 0
-			c.readFile = func(p string) ([]byte, error) {
-				reads++
-				switch failure {
-				case "transient":
-					return nil, fs.ErrPermission
-				case "malformed":
-					return []byte("{"), nil
-				default:
-					return wsstate.ReadFile(p)
-				}
-			}
-			if n.discoverTarget(target) {
-				t.Fatal("failed identity scheduled")
-			}
-			want := 1
-			if failure == "deleted" {
-				want = 4 // initial split/legacy miss, then exactly one split/legacy recheck
-			}
-			if reads != want || len(n.known) != 0 || len(n.identities) != 0 {
-				t.Fatalf("reads=%d known=%v stamps=%v", reads, n.known, n.identities)
-			}
-		})
+	if n.discoverTarget(target) {
+		t.Fatal("invalidated target retained stale lead identity")
 	}
-}
+	if n.known[target.key].Scope != string(roleDelegate) {
+		t.Fatalf("known scope = %q, want delegate", n.known[target.key].Scope)
+	}
+	if !nudgeSessionDBIdentityCached(caches.sessionDB, target.key) {
+		t.Fatal("discoverTarget did not repopulate active memory cache")
+	}
 
-func TestWhiteboardNudgeSharedDeliveryInitialCachedFinalFresh(t *testing.T) {
-	f := newNudgeFixture(t)
-	caches := NewSessionRecordCaches()
-	caches.now = func() time.Time { return nudgeNow }
-	f.n.ShareSessionRecords(caches)
-	c := caches.cache(f.n.dirs())
-	path := f.n.dirs().partPath(f.target.key, partKey)
-	recordCacheRead(t, c, path)
-	if _, err := wsdashboard.ReadRegistration(f.n.dir, f.row.ReplyID); err != nil {
+	// writeParts updates active memory in place with zero filesystem I/O.
+	d, err := store.dirs()
+	if err != nil {
 		t.Fatal(err)
 	}
-	before := wsstate.FileIOCounters()
+	beforeIO = wsstate.FileIOCounters()
+	if err := store.writeParts(d, target.key, &sessionRecord{
+		sessionKeyRecord: sessionKeyRecord{SchemaVersion: sessionRecordSchemaVersion, Root: target.root, Scope: string(roleLead)},
+	}, partKey); err != nil {
+		t.Fatalf("writeParts: %v", err)
+	}
+	if !n.discoverTarget(target) {
+		t.Fatal("writeParts did not update active identity cache")
+	}
+	if got := recordIODelta(beforeIO, ""); got != 0 {
+		t.Fatalf("writeParts + discoverTarget all-site I/O=%d, want 0", got)
+	}
+
+	// Deleting the session evicts active memory and clears known evidence.
+	sessionTestDelete(t, store, target.key)
+	if nudgeSessionDBIdentityCached(caches.sessionDB, target.key) {
+		t.Fatal("sessionTestDelete retained active memory entry")
+	}
+	if n.discoverTarget(target) {
+		t.Fatal("deleted key still discovered")
+	}
+	if _, ok := n.known[target.key]; ok {
+		t.Fatal("deleted key retained in known evidence")
+	}
+}
+
+func TestWhiteboardNudgeSharedIdentityAndMarkerAuthority(t *testing.T) {
+	t.Run("identity_validation", func(t *testing.T) {
+		n, caches, store, target := sharedNudgeDBFixture(t)
+		db := caches.sessionDB
+
+		mustClaimSessionDBKey(t, db, "delegate-key", sessionKeyRecord{Scope: string(roleDelegate), Root: target.root}, "", nudgeNow)
+		mustClaimSessionDBKey(t, db, "child-lead-key", sessionKeyRecord{Scope: string(roleLead), Parent: target.key, Root: target.root}, "", nudgeNow)
+		mustClaimSessionDBKey(t, db, "relative-root-key", sessionKeyRecord{Scope: string(roleLead), Root: "relative/root"}, "", nudgeNow)
+
+		for _, row := range []struct {
+			key      string
+			identity []byte
+		}{
+			{"future-schema-key", []byte(fmt.Sprintf(`{"schema_version":%d,"root":%q,"scope":"lead"}`, sessionRecordSchemaVersion+1, target.root))},
+			{"negative-schema-key", []byte(fmt.Sprintf(`{"schema_version":-1,"root":%q,"scope":"lead"}`, target.root))},
+			{"corrupt-json-key", []byte("{")},
+			{"../escape-key", []byte(fmt.Sprintf(`{"schema_version":%d,"root":%q,"scope":"lead"}`, sessionRecordSchemaVersion, target.root))},
+		} {
+			sessionTestExec(
+				t, store, row.key,
+				`INSERT INTO sessions (key, reply_id, parent, policy_parent, scope, root, last_touched_at, identity) VALUES (?, ?, '', '', 'lead', ?, ?, ?)`,
+				row.key, wsmailbox.ReplyID(row.key), target.root, nudgeNow.UnixNano(), row.identity,
+			)
+		}
+
+		want := map[nudgeTarget]time.Time{target: {}}
+		if got := n.discover(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("discover = %+v, want only valid lead %+v", got, want)
+		}
+		for _, bad := range []nudgeTarget{
+			{"delegate-key", target.root},
+			{"child-lead-key", target.root},
+			{"relative-root-key", "relative/root"},
+			{"future-schema-key", target.root},
+			{"negative-schema-key", target.root},
+			{"corrupt-json-key", target.root},
+			{"../escape-key", target.root},
+		} {
+			if n.discoverTarget(bad) {
+				t.Fatalf("discoverTarget accepted invalid identity %v", bad)
+			}
+		}
+	})
+
+	t.Run("import_marker_authority_and_no_unimported_scan", func(t *testing.T) {
+		cacheRoot := wstestutil.CanonicalTempDir(t)
+		projectRoot := wstestutil.CanonicalTempDir(t)
+		n := NewWhiteboardNudges(filepath.Join(cacheRoot, "dashboard"), nil, io.Discard)
+		caches := NewSessionRecordCaches()
+		wstestutil.CloseBeforeTempDir(t, func() error {
+			n.Close()
+			return caches.Close()
+		})
+
+		seeded := nudgeTarget{"pre-open-seeded-lead", projectRoot}
+		nudgeWriteJSON(t, n.dirs().partPath(seeded.key, partKey), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: projectRoot})
+
+		if err := caches.BindSessions(n.cache); err != nil {
+			t.Fatalf("BindSessions: %v", err)
+		}
+		n.ShareSessionRecords(caches)
+		if got := sessionDBMetaValue(t, caches.sessionDB.db, sessionMetaImportComplete); got != "0" {
+			t.Fatalf("import_complete before import = %q, want 0", got)
+		}
+
+		// Incomplete marker never triggers a directory scan during discover().
+		beforeIO := wsstate.FileIOCounters()
+		if got := n.discover(); len(got) != 0 {
+			t.Fatalf("pre-import discover = %+v, want empty", got)
+		}
+		if delta := recordIODelta(beforeIO, "read_dir") + recordIODelta(beforeIO, "read_file"); delta != 0 {
+			t.Fatalf("pre-import discover touched legacy disk: delta=%d", delta)
+		}
+
+		nudgeImportSessions(t, n)
+		if got := sessionDBMetaValue(t, caches.sessionDB.db, sessionMetaImportComplete); got != "1" {
+			t.Fatalf("import_complete after import = %q, want 1", got)
+		}
+
+		// Once import_complete=1 is committed, unimported legacy files are ignored.
+		late := nudgeTarget{"late-legacy-lead", projectRoot}
+		nudgeWriteJSON(t, n.dirs().legacyPath(late.key), sessionKeyRecord{Scope: string(roleLead), Root: projectRoot})
+		nudgeImportSessions(t, n)
+
+		beforeIO = wsstate.FileIOCounters()
+		if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{seeded: {}}) {
+			t.Fatalf("post-complete discover = %+v, want %v", got, seeded)
+		}
+		if n.discoverTarget(late) {
+			t.Fatal("post-complete discoverTarget imported late legacy key")
+		}
+		if delta := recordIODelta(beforeIO, ""); delta != 0 {
+			t.Fatalf("post-complete discovery touched filesystem: all-site I/O=%d", delta)
+		}
+	})
+
+	t.Run("newer_db_schema_fails_closed", func(t *testing.T) {
+		cacheRoot := wstestutil.CanonicalTempDir(t)
+		projectRoot := wstestutil.CanonicalTempDir(t)
+		d := sessionDirs{
+			sessions: filepath.Join(cacheRoot, sessionsDirName),
+			legacy:   filepath.Join(cacheRoot, legacyKeysDirName),
+		}
+		db := openTestSessionDB(t, d, false)
+		if _, err := db.db.Exec(`UPDATE session_meta SET value = ? WHERE key = ?`, strconv.Itoa(sessionDBSchemaVersion+1), sessionMetaSchemaVersion); err != nil {
+			t.Fatalf("bump schema_version: %v", err)
+		}
+		if err := db.close(); err != nil {
+			t.Fatalf("close newer DB: %v", err)
+		}
+
+		n := NewWhiteboardNudges(filepath.Join(cacheRoot, "dashboard"), nil, io.Discard)
+		defer n.Close()
+		if got := n.discover(); len(got) != 0 {
+			t.Fatalf("newer DB schema discover = %+v, want empty", got)
+		}
+		if n.discoverTarget(nudgeTarget{"any-lead", projectRoot}) {
+			t.Fatal("newer DB schema discoverTarget returned true")
+		}
+	})
+}
+
+func TestWhiteboardNudgeSharedDeliveryRevalidationBeforeEnqueue(t *testing.T) {
+	f := newNudgeFixture(t)
+	caches := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, caches.Close)
+	if err := caches.BindSessions(f.n.cache); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	f.n.ShareSessionRecords(caches)
+	nudgeImportSessions(t, f.n)
+
+	x := registrationLookupIndex(t, f.n.dir)
+	f.n.SetRegistrationLookup(x.Registration)
+
+	beforeIO := wsstate.FileIOCounters()
 	gate := f.n.deliveryGate(f.target)
-	if got := recordIODelta(before, ""); got != 0 {
-		t.Fatalf("warm initial gate: all-site I/O=%d, want zero", got)
+	if got := recordIODelta(beforeIO, ""); got != 0 {
+		t.Fatalf("warm initial gate: all-site I/O=%d, want 0", got)
 	}
 	if !gate() {
 		t.Fatal("fresh unchanged identity rejected")
 	}
-	f.record.HarnessSession = "external-replacement"
-	nudgeWriteJSON(t, path, f.record)
-	before = wsstate.FileIOCounters()
+
+	store := &sessionStore{cacheHome: f.n.cache, records: caches}
+	d, err := store.dirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origSession := f.record.HarnessSession
+	rec := sessionRecord{sessionKeyRecord: f.record}
+	rec.SchemaVersion = sessionRecordSchemaVersion
+	rec.HarnessSession = "external-replacement"
+	if err := store.writeParts(d, f.target.key, &rec, partKey); err != nil {
+		t.Fatalf("writeParts: %v", err)
+	}
 	if gate() {
-		t.Fatal("cached initial identity hid external harness replacement")
+		t.Fatal("cached initial identity hid harness replacement")
 	}
-	if got := recordIODelta(before, "read_file"); got != 1 {
-		t.Fatalf("final identity read %d files, want one fresh key read", got)
+
+	rec.HarnessSession = origSession
+	if err := store.writeParts(d, f.target.key, &rec, partKey); err != nil {
+		t.Fatalf("restore HarnessSession: %v", err)
 	}
-	if recordCacheRead(t, c, path).HarnessSession == f.record.HarnessSession {
-		t.Fatal("fixture did not retain the old cached identity")
+	if !gate() {
+		t.Fatal("restored identity rejected")
 	}
+
+	// Final gate must bypass cached registration lookup on removal.
+	regPath := wsdashboard.RegistrationPath(f.n.dir, f.row.ReplyID)
+	if err := os.Remove(regPath); err != nil {
+		t.Fatal(err)
+	}
+	if gate() {
+		t.Fatal("final gate accepted removed registration")
+	}
+	if err := wsdashboard.WriteRegistration(f.n.dir, f.row); err != nil {
+		t.Fatal(err)
+	}
+
+	// Vanished session row stops both final gate and process without resurrection.
+	sessionTestDelete(t, store, f.target.key)
+	if gate() {
+		t.Fatal("final gate accepted deleted session")
+	}
+	f.n.process(f.target, nudgeNow.Add(8*time.Hour))
+	if len(f.queue(t)) != 0 {
+		t.Fatal("deleted session enqueued")
+	}
+	assertSessionRowMissing(t, caches.sessionDB.db, f.target.key)
 }
 
-func TestWhiteboardNudgeSharedDiscoveryReplacementQuietAndPrecedence(t *testing.T) {
-	n, c, target, path, _ := sharedNudgeFixture(t)
-	ageNudgeKeyDir(t, n, target.key)
-	n.discover()
-	before, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replaced := append([]byte(nil), raw...)
-	for i := range replaced {
-		if i+6 <= len(replaced) && string(replaced[i:i+6]) == "\"lead\"" {
-			copy(replaced[i:i+6], "\"xxxx\"")
-			break
+func TestWhiteboardNudgeSharedCrossStoreAndVanishedSafety(t *testing.T) {
+	t.Run("shared_cache_cross_store_updates", func(t *testing.T) {
+		n, caches, _, target := sharedNudgeDBFixture(t)
+		s1 := &sessionStore{cacheHome: n.cache, records: caches}
+		s2 := &sessionStore{cacheHome: n.cache, records: caches}
+
+		minted, err := s1.mint(target.root, roleLead, "")
+		if err != nil {
+			t.Fatalf("s1.mint: %v", err)
 		}
-	}
-	tmp := path + ".new"
-	if err := os.WriteFile(tmp, replaced, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(tmp, before.ModTime(), before.ModTime()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		t.Fatal(err)
-	}
-	if got := n.discover(); len(got) != 0 || recordCacheRead(t, c, path).Scope != "xxxx" {
-		t.Fatal("same-size same-mtime replacement retained cached lead")
-	}
-	nudgeWriteJSON(t, path, sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
-	// Future metadata deterministically remains outside the quiet period.
-	future := time.Now().Add(time.Hour)
-	if err := os.Chtimes(path, future, future); err != nil {
-		t.Fatal(err)
-	}
-	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}}) || len(n.identities) != 0 {
-		t.Fatalf("quiet period changed: found=%v stamps=%v", got, n.identities)
-	}
-	nudgeWriteJSON(t, n.dirs().legacyPath(target.key), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
-	nudgeWriteJSON(t, path, sessionKeyRecord{SchemaVersion: 999, Scope: string(roleLead), Root: target.root})
-	if got := n.discover(); len(got) != 0 || n.discoverTarget(target) {
-		t.Fatal("unsupported split fell back to legacy or retained cached lead")
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	c.forgetKey(target.key)
-	if !n.discoverTarget(target) {
-		t.Fatal("missing split did not resolve valid legacy record")
-	}
+		mintedTarget := nudgeTarget{minted, target.root}
+
+		beforeIO := wsstate.FileIOCounters()
+		got := n.discover()
+		if !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, mintedTarget: {}}) {
+			t.Fatalf("discover after s1.mint = %+v", got)
+		}
+		if !n.discoverTarget(mintedTarget) {
+			t.Fatal("discoverTarget missed key minted by s1")
+		}
+		if delta := recordIODelta(beforeIO, ""); delta != 0 {
+			t.Fatalf("shared cross-store discovery all-site I/O=%d, want 0", delta)
+		}
+
+		if err := s2.mutateRecord(minted, partKey, func(r *sessionRecord) error {
+			r.Scope = string(roleDelegate)
+			return nil
+		}); err != nil {
+			t.Fatalf("s2.mutateRecord: %v", err)
+		}
+		if n.discoverTarget(mintedTarget) {
+			t.Fatal("discoverTarget missed cross-store demotion from s2")
+		}
+		if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}}) {
+			t.Fatalf("discover after s2 demotion = %+v", got)
+		}
+	})
+
+	t.Run("unbound_cross_store_updates_and_vanished_safety", func(t *testing.T) {
+		cacheRoot := wstestutil.CanonicalTempDir(t)
+		projectRoot := wstestutil.CanonicalTempDir(t)
+		unbound := NewWhiteboardNudges(filepath.Join(cacheRoot, "dashboard"), nil, io.Discard)
+		wstestutil.CloseBeforeTempDir(t, func() error { unbound.Close(); return nil })
+
+		writer := newSessionStore()
+		writer.cacheHome = unbound.cache
+		k, err := writer.mint(projectRoot, roleLead, "")
+		if err != nil {
+			t.Fatalf("writer.mint: %v", err)
+		}
+		kt := nudgeTarget{k, projectRoot}
+
+		if got := unbound.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{kt: {}}) {
+			t.Fatalf("unbound discover = %+v, want %v", got, kt)
+		}
+		if !unbound.discoverTarget(kt) {
+			t.Fatal("unbound discoverTarget missed minted key")
+		}
+
+		if err := writer.mutateRecord(k, partKey, func(r *sessionRecord) error {
+			r.Parent = "parent-key"
+			return nil
+		}); err != nil {
+			t.Fatalf("writer.mutateRecord: %v", err)
+		}
+		if unbound.discoverTarget(kt) {
+			t.Fatal("unbound discoverTarget missed cross-store parent update")
+		}
+
+		sessionTestDelete(t, writer, k)
+		if got := unbound.discover(); len(got) != 0 {
+			t.Fatalf("unbound discover after delete = %+v, want empty", got)
+		}
+		for _, bad := range []nudgeTarget{kt, {"../escape", projectRoot}, {"missing-key", projectRoot}} {
+			if unbound.discoverTarget(bad) || unbound.deliveryGate(bad)() {
+				t.Fatalf("invalid/vanished target %v accepted", bad)
+			}
+			unbound.process(bad, nudgeNow)
+		}
+	})
 }
