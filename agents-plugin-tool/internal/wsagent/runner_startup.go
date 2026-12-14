@@ -44,6 +44,9 @@ func NewRunner(opts Options) *Runner {
 	if opts.companionLiveDebounce <= 0 {
 		opts.companionLiveDebounce = defaultCompanionLiveDebounce
 	}
+	if opts.mailDebounce <= 0 {
+		opts.mailDebounce = subagentMailDebounce
+	}
 	if opts.Trusted == nil {
 		opts.Trusted = wsdashboard.TrustedWrite
 	}

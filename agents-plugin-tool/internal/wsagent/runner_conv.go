@@ -412,6 +412,8 @@ type conv struct {
 	mailC       chan struct{}
 	stopMail    func()
 	mailStopped bool
+	// mailDebounce holds child-only mail back (runner_mail_debounce.go).
+	mailDebounce mailDebounceState
 	// spawnC coalesces daemon-owned descendant changes for this writer.
 	spawnC     chan struct{}
 	spawnDirty bool
