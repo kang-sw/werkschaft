@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 176c9f9d5c83f992
 sage-review-design-reviewed: 176c9f9d5c83f992
+completed: 2026-12-14
 ---
 
 # Add `workflow_dispatch` Force-Publish Path for Owner-Approved CI Gate Overrides
@@ -161,3 +162,8 @@ Verification:
 - `code-review-lite` (large) over `bbb1d8c08a..3ddf2ec70e`: clean, with 2 Minor findings. Both are resolved: the runbook CLI check now uses the `gh run view` annotation (`6fcbb82767`), and the `(2943)` deviation is recorded above.
 
 Deferred per `(2948)` and `(2944)`: no live dispatch rehearsal and no `pages.yml` change. The first live exercises are the next ship's tag push (gated path) and the next owner-approved forced exception. The new tests have run only on macOS; the first native Windows run will be the `ws-mcp CI` Windows leg.
+
+
+## Resolution (2026-12-14)
+
+workflow_dispatch tag/force_skip_ci_gate/reason force-publish path with fail-closed CI gate, tag_sha plumbing, contract tests and ship runbook entry
