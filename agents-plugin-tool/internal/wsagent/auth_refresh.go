@@ -56,21 +56,24 @@ func (c *conv) authRefresh(mode string, confirmedBackgroundTasks int) error {
 		c.setAuthRefreshQueued(false)
 		return nil
 	}
-	if !c.authRefreshDue() {
+	if !c.authRefreshDue() && !c.authRefreshQueued {
 		// A repeated or late click after the refresh already happened.
-		c.setAuthRefreshQueued(false)
 		return nil
 	}
 	busy := c.turn || c.compacting || c.compactCommand
-	if c.proc == nil {
-		// A stopped session after a login failure: its next process
-		// starts with the current credentials, so start it now.
-		return c.authRefreshRestart()
-	}
+	compactionOwnsRestart := busy || c.summaryPending != nil || c.compactPending != nil || c.compactResume
 	switch mode {
 	case authRefreshQueue:
 		if !c.authRefreshQueued {
 			c.setAuthRefreshQueued(true)
+		}
+		if c.proc == nil {
+			if compactionOwnsRestart || c.bgTasks > confirmedBackgroundTasks {
+				return nil
+			}
+			// A stopped session after a login failure: its next process
+			// starts with the current credentials, so start it now.
+			return c.authRefreshRestart()
 		}
 		// Fires at once when the session already stands idle.
 		c.restartIfDue()
@@ -79,6 +82,9 @@ func (c *conv) authRefresh(mode string, confirmedBackgroundTasks int) error {
 		if busy {
 			return &requestError{status: http.StatusConflict, msg: "conversation_busy"}
 		}
+	}
+	if c.proc == nil && compactionOwnsRestart {
+		return &requestError{status: http.StatusConflict, msg: "conversation_busy"}
 	}
 	if c.bgTasks > confirmedBackgroundTasks {
 		return &requestError{status: http.StatusConflict, msg: fmt.Sprintf("background_tasks_unconfirmed: %d running", c.bgTasks)}
@@ -101,19 +107,20 @@ func (c *conv) loginFailure() bool {
 	return c.failure != nil && c.failure.Kind == wslive.NoticeLogin
 }
 
-// authRefreshPending reports a queued refresh restartIfDue should run, and
-// drops a queued one a live process no longer needs. Without a process the
-// flag stays until a fresh launch settles it (authRefreshLaunched), so a
-// failed restart or a stop loses no request. It runs in the loop.
+// authRefreshPending reports a queued refresh restartIfDue should run. Once
+// explicitly enqueued, it stays until the user cancels or a fresh launch settles
+// it (authRefreshLaunched), even if a login banner recovers first. Without a
+// process the flag stays so a failed restart or a stop loses no request. It
+// runs in the loop.
 func (c *conv) authRefreshPending() bool {
 	if !c.authRefreshQueued || c.proc == nil {
 		return false
 	}
-	if c.r.credSlotEligible(c.rec.Backend) && c.authRefreshDue() {
-		return true
+	if !c.r.credSlotEligible(c.rec.Backend) {
+		c.setAuthRefreshQueued(false)
+		return false
 	}
-	c.setAuthRefreshQueued(false)
-	return false
+	return true
 }
 
 // authRefreshAfterSettingsStop honors a queued refresh once when the turn
