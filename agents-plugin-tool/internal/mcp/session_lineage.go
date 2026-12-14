@@ -23,9 +23,10 @@ import (
 //     changes while the key exists; legacy->split migration keeps it.
 //   - Key-set membership is revalidated against the root stamps of sessions/
 //     and keys/ (keyStoreMods). Claim, prune and migration each add or remove
-//     a root entry, so a changed stamp triggers one re-listing (listKeys, two
-//     ReadDir) and a diff: only newly listed keys have their key.json read,
-//     and vanished keys drop out. A stamp taken inside
+//     a root entry, so a changed stamp triggers one re-listing
+//     (listKeysWithSplit, two ReadDir) and a diff: newly listed keys and
+//     cached keys whose layout changed (legacy vs split membership) have their
+//     record read, and vanished keys drop out. A stamp taken inside
 //     wsdashboard.FileCacheRacyWindow of its mtime counts as changed on the
 //     next validation, because a later change in the same mtime tick would not
 //     move it.
@@ -112,9 +113,11 @@ const (
 	lineageCompactMaxAge       = 30 * 24 * time.Hour
 )
 
-// lineageRow is one persisted edge: key's parent ("" for a parentless key)
-// and whether the key was last read from the legacy layout. legacy is
-// informational; membership comes from listKeys' union of both layouts.
+// lineageRow is one persisted edge: key's parent ("" for a parentless key),
+// claim-time scope and root, and whether the key was last read from the legacy
+// layout. On a listing diff, a cached row whose legacy flag disagrees with split
+// membership (split added over legacy, or split removed leaving legacy) is
+// dropped and reread.
 type lineageRow struct {
 	key    string
 	parent string
@@ -175,7 +178,7 @@ func (st lineageStamp) matches(current lineageStamp) bool {
 // diff two snapshots around one call.
 type lineageStats struct {
 	validations   int64 // validate calls
-	listings      int64 // listing diffs (listKeys calls)
+	listings      int64 // listing diffs (listKeysWithSplit calls)
 	discoverReads int64 // key records read by refreshes (new + pending keys)
 	pendingReads  int64 // the subset of discoverReads that retried a pending key
 	dbOpens       int64 // successful index opens (rebuilds included)
@@ -291,11 +294,13 @@ func newSessionLineage(d sessionDirs, persistent bool) *sessionLineage {
 //     a. When the index's rows were never merged, load them (one full-table
 //     read; persistent: open/keep the handle; otherwise a per-refresh open)
 //     and merge each row whose key RAM does not know yet. RAM wins.
-//     b. When not loaded, dirty, or the stamp does not match: listKeys once,
-//     then diff against edges+pending: vanished keys (not racing) drop
-//     from edges/kids/pending with a queued delete; newly listed keys are
-//     read. Due pending keys are re-read either way; pending keys not due
-//     yet are not.
+//     b. When not loaded, dirty, or the stamp does not match: listKeysWithSplit
+//     once (tolerating a missing sessions/ root when the stamp's sessions mtime
+//     is zero), then diff against edges+pending: vanished keys and cached
+//     edges whose legacy flag disagrees with split membership (not racing) drop
+//     from edges/kids (and vanished keys drop from pending) with a queued
+//     delete; newly listed keys and dropped layout-transition keys are read. Due
+//     pending keys are re-read either way; pending keys not due yet are not.
 //     c. Discovery reads go through the store's readFile seam when set,
 //     otherwise readRecordFile directly (never the shared record LRU, so a
 //     cold rebuild does not evict hot entries), key.json then the legacy
@@ -349,7 +354,7 @@ func (l *sessionLineage) validate(s *sessionStore) error {
 // it: the deferred landing releases the slot even when a discovery read
 // panics, so later validate and close callers never wait forever.
 func (l *sessionLineage) refresh(s *sessionStore, stamp lineageStamp, relist, mergeDB bool, done chan struct{}) (err error) {
-	r := &lineageRefresh{l: l}
+	r := &lineageRefresh{l: l, allowMissingSessions: stamp.mods[0].IsZero()}
 	completed := false
 	defer func() {
 		r.finish()
@@ -398,9 +403,10 @@ func (l *sessionLineage) openOptions() lineageDBOptions {
 // (the persistent one, or its own per-refresh handle) and whether the index
 // already failed it, so one refresh never retries a failed index.
 type lineageRefresh struct {
-	l     *sessionLineage
-	db    *lineageIndexDB
-	owned bool // db is a per-refresh handle finish closes
+	l                    *sessionLineage
+	db                   *lineageIndexDB
+	owned                bool // db is a per-refresh handle finish closes
+	allowMissingSessions bool // discovery stamp had zero sessions/ mtime
 	// unavailable: the index is not used for the rest of this refresh.
 	unavailable bool
 	// corrupted: one corrupt file was already discarded in this refresh.
@@ -425,17 +431,14 @@ func (r *lineageRefresh) run(s *sessionStore, relist, mergeDB bool) error {
 	now := l.clock()
 	if relist {
 		l.counters.listings.Add(1)
-		keys, err := s.listKeys(l.dirs)
+		keys, split, err := s.listKeysWithSplit(l.dirs, r.allowMissingSessions)
 		if err != nil {
 			return err
 		}
-		listed := make(map[string]struct{}, len(keys))
-		for _, key := range keys {
-			listed[key] = struct{}{}
-		}
 		l.mu.Lock()
 		for key, row := range l.edges {
-			if _, ok := listed[key]; ok {
+			inSplit, ok := split[key]
+			if ok && row.legacy != inSplit {
 				continue
 			}
 			if _, race := l.racing[key]; race {
@@ -445,7 +448,7 @@ func (r *lineageRefresh) run(s *sessionStore, relist, mergeDB bool) error {
 			l.unsynced[key] = lineageOp{row: lineageRow{key: key}, del: true}
 		}
 		for key := range l.pending {
-			if _, ok := listed[key]; !ok {
+			if _, ok := split[key]; !ok {
 				delete(l.pending, key)
 			}
 		}
@@ -478,7 +481,10 @@ func (r *lineageRefresh) run(s *sessionStore, relist, mergeDB bool) error {
 		sort.Strings(toRead)
 	}
 
-	read := s.readFile
+	var read recordFileReader
+	if s != nil {
+		read = s.readFile
+	}
 	if read == nil {
 		read = readRecordFile
 	}
