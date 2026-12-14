@@ -301,9 +301,9 @@ func formatAgentSpawn(res wsagent.AgentSpawnResult, worker bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "spawned agent %s (%s); its first turn runs now.\n", res.Address, res.Status)
 	if worker {
-		b.WriteString("Its report (status and final message) comes to you when each turn ends: steered into your running turn, or as your next message when you are idle. Your own report to your parent waits until every open child's report has reached you, so you may end your turn while it works.\n")
+		b.WriteString("Its completion mail (status and final message) arrives in your mailbox when a turn ends with no pending work or fails: steered into your running turn, or waking you when you are idle. Your own turn-end completion mail is suppressed while you have open children or other pending work, so you may end your turn while it works.\n")
 	} else {
-		b.WriteString("Its completion mail (status and final message) arrives in this session's mailbox when each turn ends: end your turn and let it arrive. It sleeps after its idle timer and wakes on its next message.\n")
+		b.WriteString("Its completion mail (status and final message) arrives in this session's mailbox when a turn ends with no pending work or fails: end your turn and let it arrive. It sleeps after its idle timer and wakes on its next message.\n")
 	}
 	b.WriteString(agentFollowUp(res.Address) + "\n")
 	return b.String()
@@ -353,9 +353,6 @@ func formatAgentList(children []wsagent.AgentChild) string {
 				fmt.Fprintf(&b, " +%d more", c.SubtreeGrantsMore)
 			}
 			b.WriteString("\n")
-		}
-		if c.LastReport != "" {
-			fmt.Fprintf(&b, "  last report: %s\n", c.LastReport)
 		}
 	}
 	return b.String()
@@ -492,10 +489,10 @@ func agentSpawnDescription(worker bool) string {
 	}
 	if worker {
 		parts = append(parts,
-			"Reports steer running parents or arrive next turn. Your report waits for children.")
+			"Completion mail steers running turns or wakes idle parents when clear or failed.")
 	} else {
 		parts = append(parts,
-			"Each ended or failed turn mails you a report; end your turn and let it arrive.")
+			"Completion mail arrives when clear or failed; end your turn to receive it.")
 	}
 	parts = append(parts,
 		"Mail steers supported turns; wakes idle children.")
