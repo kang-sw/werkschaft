@@ -445,7 +445,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T21:59:40Z"
+        "touched_at": "2026-12-14T21:59:56Z",
+        "impl": {
+          "branch": "impl/develop/sandy-mauve-whole"
+        }
       }
     },
     "261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp": {
