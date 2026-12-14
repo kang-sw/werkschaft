@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8a905fe488461d81
 sage-review-completeness-reviewed: 8a905fe488461d81
+completed: 2026-12-15
 ---
 
 # Add `context_lines` Argument (`rg -C` Convention) to `ws/fs.grep`
