@@ -25,7 +25,7 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 		default:
 			return false, nil
 		}
-		if d.index == nil || !d.index.Loaded() || d.meta == nil || d.archive == nil || d.archive.rt == nil {
+		if d.index == nil || !d.index.Loaded() || d.meta == nil || !d.archive.Enabled() || d.archive.rt == nil {
 			return false, nil
 		}
 		d.index.mu.Lock()
@@ -40,6 +40,11 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 	ok, err := ready(ctx)
 	if err != nil || !ok {
 		return err
+	}
+	if runtime, ok := d.archive.rt.(SessionArchiveReady); ok {
+		if err := runtime.WaitArchiveReady(ctx); err != nil {
+			return err
+		}
 	}
 	regs := make(map[string]Registration, len(registered))
 	for _, reg := range registered {
@@ -76,7 +81,7 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 		cutoff := now.Add(-retention)
 		for _, c := range candidates {
 			id := c.ReplyID
-			if !ValidReplyID(id) || support[id] || !sessionGCHarness(c.Harness) {
+			if !ValidReplyID(id) || support[id] || !d.sessionGCHarness(c.Harness) {
 				continue
 			}
 			row, cataloged := rows[id]
@@ -133,7 +138,7 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 				reg := s.Registration
 				hosted = hosted || reg.Hosted || reg.Agent
 				hostedLead = hostedLead || (reg.Hosted && !reg.Agent)
-				if reg.ReplyID != id || !sessionGCHarness(reg.Harness) || d.regLive(reg, now) || s.Live || s.OpenAskIDs != "" || s.OpenAckIDs != "" || s.CountPolicy > 0 || s.CountUnheldAcks > 0 {
+				if reg.ReplyID != id || !d.sessionGCHarness(reg.Harness) || d.regLive(reg, now) || s.Live || s.OpenAskIDs != "" || s.OpenAckIDs != "" || s.CountPolicy > 0 || s.CountUnheldAcks > 0 {
 					protected = true
 				}
 				if c.Harness != "" && reg.Harness != "" && c.Harness != reg.Harness {
@@ -184,7 +189,7 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 				if record.ReplyID != "" && record.ReplyID != id {
 					continue
 				}
-				if record.CompanionRole != "" || record.MiniOwnerReplyID != "" || !sessionGCHarness(record.Backend) {
+				if record.CompanionRole != "" || record.MiniOwnerReplyID != "" || !d.sessionGCHarness(record.Backend) || (c.Harness != "" && record.Backend != "" && c.Harness != record.Backend) {
 					continue
 				}
 				stamp(record.CreatedAt)
@@ -238,12 +243,12 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 }
 
 // Unknown harnesses have no established expiry contract. Empty is the legacy CLI identity.
-func sessionGCHarness(harness string) bool {
-	switch harness {
-	case "", "claude", "codex":
+func (d *Daemon) sessionGCHarness(harness string) bool {
+	if harness == "" {
 		return true
 	}
-	return false
+	_, registered := d.harnesses[harness]
+	return registered && !retainsPiHistory(harness)
 }
 
 // Persisted record projection: snapshot-only liveness fields cannot establish

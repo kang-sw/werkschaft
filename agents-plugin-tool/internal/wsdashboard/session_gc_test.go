@@ -45,7 +45,7 @@ func newSessionGCFixture(t *testing.T) *sessionGCFixture {
 	old := now.Add(-365 * 24 * time.Hour)
 	rt := sessionGCRuntime{}
 	d := &Daemon{dir: dir, meta: meta, index: idx, initialRefreshDone: done, harnesses: HarnessTraitSet{"claude": {}, "codex": {}}}
-	d.archive = &sessionArchive{rt: rt}
+	d.archive = &sessionArchive{rt: rt, meta: meta, idx: idx, dir: dir}
 	shadowOK(t, meta.PutArchiveMigration(context.Background(), wsmeta.ArchiveMigration{Complete: true, Classified: true, Phase: "done"}))
 	return &sessionGCFixture{d: d, now: now, old: old, runtime: rt,
 		candidate: SessionGCCandidate{ReplyID: "gcsession01", Harness: "codex", Missing: true},
@@ -82,7 +82,7 @@ func (f *sessionGCFixture) check(t *testing.T, regs []Registration, want bool) {
 }
 
 func TestSessionGCSourceReadiness(t *testing.T) {
-	for _, name := range []string{"nil-daemon", "nil-callback", "zero-clock", "initial-refresh", "nil-index", "unloaded", "uncertain", "nil-meta", "nil-archive", "nil-runtime", "incomplete", "unhealthy"} {
+	for _, name := range []string{"nil-daemon", "nil-callback", "zero-clock", "initial-refresh", "nil-index", "unloaded", "uncertain", "nil-meta", "nil-archive", "nil-runtime", "disabled-archive", "incomplete", "unhealthy"} {
 		t.Run(name, func(t *testing.T) {
 			f := newSessionGCFixture(t)
 			d := f.d
@@ -107,6 +107,8 @@ func TestSessionGCSourceReadiness(t *testing.T) {
 				d.meta = nil
 			case "nil-archive":
 				d.archive = nil
+			case "disabled-archive":
+				d.archive.meta = nil
 			case "nil-runtime":
 				d.archive.rt = nil
 			case "incomplete":
@@ -203,6 +205,14 @@ func TestSessionGCPersistedProtection(t *testing.T) {
 			f.check(t, nil, false)
 		})
 	}
+	t.Run("mismatched-registered-backend", func(t *testing.T) {
+		f := newSessionGCFixture(t)
+		f.putRow(t)
+		raw, err := json.Marshal(map[string]any{"backend": "claude", "closed_at": f.old.Format(time.RFC3339)})
+		shadowOK(t, err)
+		shadowOK(t, f.d.meta.PutRecord(context.Background(), f.candidate.ReplyID, "", raw))
+		f.check(t, nil, false)
+	})
 	t.Run("open-record", func(t *testing.T) {
 		f := newSessionGCFixture(t)
 		f.putRow(t)
@@ -555,4 +565,68 @@ func TestSessionGCClassificationBoundaries(t *testing.T) {
 		reg.Hosted = true
 		f.check(t, []Registration{reg}, false)
 	})
+}
+
+func TestSessionGCRegisteredHarnesses(t *testing.T) {
+	for _, name := range []string{"synthetic", "pi", "unknown", "SYNTHETIC", " synthetic"} {
+		t.Run(name, func(t *testing.T) {
+			f := newSessionGCFixture(t)
+			f.d.harnesses["synthetic"] = HarnessTraits{}
+			f.d.harnesses["pi"] = HarnessTraits{}
+			f.candidate.Harness = name
+			reg := f.reg()
+			reg.Harness = name
+			f.check(t, []Registration{reg}, name == "synthetic")
+		})
+	}
+}
+
+type sessionGCReadyRuntime struct {
+	sessionGCRuntime
+	calls int
+	err   error
+}
+
+func (r *sessionGCReadyRuntime) WaitArchiveReady(ctx context.Context) error {
+	r.calls++
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.err
+}
+func TestSessionGCRuntimeReadiness(t *testing.T) {
+	for _, name := range []string{"ready", "unavailable", "cancelled"} {
+		t.Run(name, func(t *testing.T) {
+			f := newSessionGCFixture(t)
+			rt := &sessionGCReadyRuntime{sessionGCRuntime: f.runtime}
+			f.d.archive.rt = rt
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if name == "unavailable" {
+				rt.err = errors.New("runtime unavailable")
+			}
+			if name == "cancelled" {
+				cancel()
+			}
+			called := false
+			f.d.onSessionGC = func(ctx context.Context, _ time.Time, _ time.Duration, check SessionGCCheck) error {
+				called = true
+				for i := 0; i < 2; i++ {
+					allowed, err := check(ctx, []SessionGCCandidate{f.candidate})
+					if err != nil || !allowed[f.candidate.ReplyID] {
+						t.Fatalf("check = %v, %v", allowed, err)
+					}
+				}
+				return nil
+			}
+			err := f.d.runSessionGC(ctx, f.now, nil)
+			if name == "ready" {
+				if err != nil || !called || rt.calls != 1 {
+					t.Fatalf("err=%v callback=%v readiness calls=%d", err, called, rt.calls)
+				}
+			} else if err == nil || called || (name == "unavailable" && rt.calls != 1) {
+				t.Fatalf("err=%v callback=%v readiness calls=%d", err, called, rt.calls)
+			}
+		})
+	}
 }
