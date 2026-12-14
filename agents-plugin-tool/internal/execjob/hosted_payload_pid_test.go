@@ -17,8 +17,9 @@ import (
 // status and the attachment-swap boundary independently of live audit events.
 type payloadPIDHolders struct {
 	*fakeExecHolders
-	payload atomic.Int64
-	replay  func(string)
+	payload  atomic.Int64
+	childPID atomic.Int64
+	replay   func(string)
 }
 
 func (f *payloadPIDHolders) List() wsholder.Listing {
@@ -26,6 +27,7 @@ func (f *payloadPIDHolders) List() wsholder.Listing {
 	for i := range l.Holders {
 		if c := l.Holders[i].Child; c != nil {
 			c.PayloadPID = int(f.payload.Load())
+			c.PID = int(f.childPID.Load())
 		}
 	}
 	return l
@@ -273,4 +275,69 @@ func TestHostedPayloadPIDIncompleteCensusRetry(t *testing.T) {
 	f.assertPID(4321)
 	f.restart()
 	f.assertPID(4321)
+}
+
+// Model a crash after the admission event persists but before Spawn hands its
+// result to the launcher. The reopened store must recover stdin readiness.
+func TestHostedPayloadPIDAdmissionBeforeSpawnHandoff(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retry=%v", retry), func(t *testing.T) {
+			f := newPayloadPIDFixture(t, 0, false)
+			s := hostedStoreTestOpen(t, f.path)
+			f.row.PID = 0
+			if err := s.Put(f.row); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			f.open()
+			f.h.HolderEvent(f.row.HolderID, wsholder.Event{Event: "payload_pid", PayloadPID: 4321})
+			f.assertPID(4321)
+			if err := f.h.Close(); err != nil {
+				t.Fatal(err)
+			}
+			f.holders.payload.Store(4321)
+			f.holders.childPID.Store(4242)
+			session := f.holders.live[f.row.HolderID]
+			if retry {
+				delete(f.holders.live, f.row.HolderID)
+				f.holders.incomplete = true
+			}
+			f.open()
+			f.h.Start()
+			if retry {
+				f.holders.mu.Lock()
+				f.holders.onScan = func() {
+					f.holders.mu.Lock()
+					defer f.holders.mu.Unlock()
+					f.holders.live[f.row.HolderID] = session
+					f.holders.incomplete = false
+				}
+				f.holders.mu.Unlock()
+			}
+			wstestutil.Wait(t, "both identities persisted", func() (bool, string) {
+				rows, err := f.store.LoadMeta()
+				if err != nil {
+					return false, err.Error()
+				}
+				for _, r := range rows {
+					if r.ID == f.row.ID {
+						return r.PID == 4242 && r.PayloadPID == 4321, fmt.Sprintf("row=%+v", r)
+					}
+				}
+				return false, "missing row"
+			})
+			f.row.PID = 4242
+			f.assertPID(4321)
+			f.write()
+			if n := f.store.meta.Load(); n != 1 {
+				t.Fatalf("recovery writes=%d, want 1", n)
+			}
+			f.holders.childPID.Store(9999)
+			f.restart()
+			f.assertPID(4321)
+			f.write()
+		})
+	}
 }

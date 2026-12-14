@@ -504,7 +504,7 @@ func (h *Hosted) Start() {
 		var pidRev uint64
 		if owned && !ended {
 			stdinFromHolderLocked(j, info)
-			if info.Child != nil && h.payloadPIDLocked(j, info.Child.PayloadPID) {
+			if h.holderPIDsLocked(j, info) {
 				pidRow, pidRev = h.snapLocked(j)
 			}
 		}
@@ -623,7 +623,7 @@ func (h *Hosted) reconcileUnlisted(jobs []*hostedJob) {
 			var pidRev uint64
 			if info, ok := live[holder]; ok && !ended {
 				stdinFromHolderLocked(j, info)
-				if info.Child != nil && h.payloadPIDLocked(j, info.Child.PayloadPID) {
+				if h.holderPIDsLocked(j, info) {
 					pidRow, pidRev = h.snapLocked(j)
 				}
 			}
@@ -823,6 +823,20 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 	h.save(j, row, rev)
 	h.dropExitCopy(j)
 	h.runningChanged()
+}
+
+// holderPIDsLocked repairs the Spawn handoff gap even when admission is unchanged.
+// The caller holds h.mu and saves one snapshot when either identity changes.
+func (h *Hosted) holderPIDsLocked(j *hostedJob, info wsholder.Info) bool {
+	if j.row.LockDomain == "" || info.ID != j.row.HolderID || info.Child == nil {
+		return false
+	}
+	changed := h.payloadPIDLocked(j, info.Child.PayloadPID)
+	if j.row.PID == 0 && info.Child.State == "running" && info.Child.PID > 0 {
+		j.row.PID = info.Child.PID
+		changed = true
+	}
+	return changed
 }
 
 // payloadPIDLocked merges admission identity without changing stdin readiness.
