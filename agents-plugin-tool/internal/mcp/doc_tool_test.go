@@ -892,3 +892,291 @@ func TestDocToolReadOnlyFSTiers(t *testing.T) {
 		assertDocVisibility(t, s, key, name, false)
 	}
 }
+
+func TestDocFormatDetailDescriptionDedup(t *testing.T) {
+	makeDetail := func(brief, desc string, params []ToolCatalogParameterDetail, returnShape string) ToolCatalogDetail {
+		return ToolCatalogDetail{
+			Name:          "sample.tool",
+			CanonicalName: "sample.tool",
+			Tier:          ToolTierCore,
+			Brief:         brief,
+			Description:   desc,
+			Signature:     "ws.sample.tool(args?: { x?: string }): string;",
+			ReturnType:    "string",
+			ReturnShape:   returnShape,
+			Parameters:    params,
+			InputSchema:   map[string]any{"type": "object", "properties": map[string]any{}},
+		}
+	}
+	paramX := ToolCatalogParameterDetail{
+		ToolCatalogParam: ToolCatalogParam{Name: "x", TSType: "string", Optional: true, Description: "Sample input."},
+		Schema:           map[string]any{"type": "string", "description": "Sample input."},
+	}
+	commonKey := ToolCatalogParameterDetail{
+		ToolCatalogParam: ToolCatalogParam{Name: "session_key", TSType: "string", Optional: false, Description: sessionKeyPropertyDescription},
+		Schema:           map[string]any{"type": "string", "description": sessionKeyPropertyDescription},
+	}
+
+	t.Run("exact equal omitted without stray blank lines", func(t *testing.T) {
+		detail := makeDetail("Inspect worktree state.", "Inspect worktree state.", []ToolCatalogParameterDetail{paramX}, "")
+		beforeJSON := catalogLiteral(docDetailPayload(detail))
+		got := formatDocDetail(detail)
+		want := strings.Join([]string{
+			"sample.tool T1 — Inspect worktree state.",
+			"",
+			"ws.sample.tool(args?: { x?: string }): string;",
+			"",
+			"Parameters:",
+			"",
+			"- x: string (optional) — Sample input.",
+		}, "\n")
+		if got != want {
+			t.Fatalf("got:\n%q\nwant:\n%q", got, want)
+		}
+		if payload := docDetailPayload(detail); payload["description"] != "Inspect worktree state." || catalogLiteral(payload) != beforeJSON {
+			t.Fatalf("JSON payload lost full description: %#v", payload)
+		}
+	})
+
+	t.Run("exact equal with common and returns only", func(t *testing.T) {
+		detail := makeDetail("Inspect worktree state.", "Inspect worktree state.", []ToolCatalogParameterDetail{commonKey}, "{ ok: boolean }")
+		got := formatDocDetail(detail)
+		want := strings.Join([]string{
+			"sample.tool T1 — Inspect worktree state.",
+			"",
+			"ws.sample.tool(args?: { x?: string }): string;",
+			"",
+			"Common: session_key: string (required)",
+			"",
+			"Returns:",
+			"{ ok: boolean }",
+		}, "\n")
+		if got != want {
+			t.Fatalf("got:\n%q\nwant:\n%q", got, want)
+		}
+	})
+
+	t.Run("prefix prints trimmed remainder", func(t *testing.T) {
+		fullDesc := "Stop a running job.   Answers non-error status while cleanup drains."
+		detail := makeDetail("Stop a running job.", fullDesc, []ToolCatalogParameterDetail{commonKey}, "")
+		got := formatDocDetail(detail)
+		want := strings.Join([]string{
+			"sample.tool T1 — Stop a running job.",
+			"",
+			"ws.sample.tool(args?: { x?: string }): string;",
+			"",
+			"Answers non-error status while cleanup drains.",
+			"",
+			"Common: session_key: string (required)",
+		}, "\n")
+		if got != want {
+			t.Fatalf("got:\n%q\nwant:\n%q", got, want)
+		}
+		if payload := docDetailPayload(detail); payload["description"] != fullDesc {
+			t.Fatalf("JSON payload altered description: %q", payload["description"])
+		}
+	})
+
+	t.Run("prefix with spaces-only remainder omits description block", func(t *testing.T) {
+		detail := makeDetail("Brief sentence.", "Brief sentence.   ", nil, "")
+		got := formatDocDetail(detail)
+		want := "sample.tool T1 — Brief sentence.\n\nws.sample.tool(args?: { x?: string }): string;"
+		if got != want {
+			t.Fatalf("got:\n%q\nwant:\n%q", got, want)
+		}
+	})
+
+	t.Run("empty description omitted cleanly", func(t *testing.T) {
+		detail := makeDetail("Brief only.", "", []ToolCatalogParameterDetail{paramX}, "")
+		got := formatDocDetail(detail)
+		want := strings.Join([]string{
+			"sample.tool T1 — Brief only.",
+			"",
+			"ws.sample.tool(args?: { x?: string }): string;",
+			"",
+			"Parameters:",
+			"",
+			"- x: string (optional) — Sample input.",
+		}, "\n")
+		if got != want {
+			t.Fatalf("got:\n%q\nwant:\n%q", got, want)
+		}
+	})
+
+	t.Run("mid-text brief and non-space prefix are not deduped", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			brief string
+			desc  string
+		}{
+			{"mid-text", "Read file.", "Helper. Read file. Returns UTF-8."},
+			{"no-space-boundary", "Read", "Reads a file safely."},
+			{"empty-brief-leading-space", "", " Leading detail."},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				detail := makeDetail(tc.brief, tc.desc, nil, "")
+				got := formatDocDetail(detail)
+				if !strings.Contains(got, "\n\n"+tc.desc) {
+					t.Fatalf("unexpected dedup for %s:\n%q", tc.name, got)
+				}
+				if payload := docDetailPayload(detail); payload["description"] != tc.desc {
+					t.Fatalf("JSON payload altered description: %q", payload["description"])
+				}
+			})
+		}
+	})
+}
+
+func TestDocCommonParameterFolding(t *testing.T) {
+	makeParam := func(name string, schema map[string]any, optional bool) ToolCatalogParameterDetail {
+		desc, _ := schema["description"].(string)
+		return ToolCatalogParameterDetail{
+			ToolCatalogParam: ToolCatalogParam{
+				Name:        name,
+				TSType:      catalogSchemaType(schema),
+				Optional:    optional,
+				Description: desc,
+			},
+			Schema: schema,
+		}
+	}
+
+	formatDescriptions := []string{
+		"",
+		"Output format.",
+		"Output format: text or json.",
+		"\"json\" for structured output.",
+		"json for structured output; compact text otherwise.",
+	}
+	formatSchemas := []struct {
+		label  string
+		schema map[string]any
+		wantTS string
+	}{
+		{"plain-string", map[string]any{"type": "string"}, "string"},
+		{"text-json-enum", map[string]any{"type": "string", "enum": []string{"text", "json"}}, "\"text\" | \"json\""},
+		{"json-text-enum", map[string]any{"type": "string", "enum": []string{"json", "text"}}, "\"json\" | \"text\""},
+	}
+	for _, shape := range formatSchemas {
+		for _, desc := range formatDescriptions {
+			schema := make(map[string]any, len(shape.schema)+1)
+			for k, v := range shape.schema {
+				schema[k] = v
+			}
+			if desc != "" {
+				schema["description"] = desc
+			}
+			param := makeParam("format", schema, true)
+			if !docCommonParameter(param) {
+				t.Errorf("format (%s, desc=%q) did not fold", shape.label, desc)
+			}
+			text := formatDocDetail(ToolCatalogDetail{
+				Name:       "t",
+				Brief:      "b",
+				Signature:  "ws.t(): string;",
+				Parameters: []ToolCatalogParameterDetail{param},
+			})
+			wantCommon := "Common: format: " + shape.wantTS + " (optional)"
+			if !strings.Contains(text, wantCommon) || strings.Contains(text, "Parameters:") {
+				t.Errorf("format (%s, desc=%q) output:\n%s", shape.label, desc, text)
+			}
+		}
+	}
+
+	sessionKeyDescriptions := []string{
+		"",
+		"Your ws session key.",
+		"Caller's ws session key.",
+		"Session key.",
+	}
+	for _, desc := range sessionKeyDescriptions {
+		for _, optional := range []bool{false, true} {
+			schema := map[string]any{"type": "string"}
+			if desc != "" {
+				schema["description"] = desc
+			}
+			param := makeParam("session_key", schema, optional)
+			if !docCommonParameter(param) {
+				t.Errorf("session_key (desc=%q, optional=%v) did not fold", desc, optional)
+			}
+			text := formatDocDetail(ToolCatalogDetail{
+				Name:       "t",
+				Brief:      "b",
+				Signature:  "ws.t(): string;",
+				Parameters: []ToolCatalogParameterDetail{param},
+			})
+			req := "required"
+			if optional {
+				req = "optional"
+			}
+			if !strings.Contains(text, "Common: session_key: string ("+req+")") || strings.Contains(text, "Parameters:") {
+				t.Errorf("session_key (desc=%q, optional=%v) output:\n%s", desc, optional, text)
+			}
+		}
+	}
+
+	negativeCases := []struct {
+		label  string
+		name   string
+		schema map[string]any
+	}{
+		{"format-explicit-default", "format", map[string]any{"type": "string", "enum": []string{"text", "json"}, "default": "text"}},
+		{"format-non-text-json-enum", "format", map[string]any{"type": "string", "enum": []string{"json", "xml"}}},
+		{"format-agent-list-caveat", "format", map[string]any{"type": "string", "description": "\"json\" for the full array. Set full=false for a compact JSON summary."}},
+		{"format-fs-caveat", "format", map[string]any{"type": "string", "enum": []string{"text", "json"}, "description": "Defaults to text. format: \"json\" returns a JSON object string."}},
+		{"format-doc-wording", "format", map[string]any{"type": "string", "description": "\"json\" for structured output; compact text by default."}},
+		{"format-pattern-constraint", "format", map[string]any{"type": "string", "pattern": "^(text|json)$", "description": "Output format."}},
+		{"format-unknown-schema", "format", map[string]any{"description": "Output format."}},
+		{"session-key-lead-caller", "session_key", map[string]any{"type": "string", "description": "Caller's lead session key."}},
+		{"session-key-lead-required", "session_key", map[string]any{"type": "string", "description": "Required. Your lead session key."}},
+		{"session-key-descendants", "session_key", map[string]any{"type": "string", "description": "Caller's lead session key whose descendants should be enumerated."}},
+		{"session-key-optional-semantic", "session_key", map[string]any{"type": "string", "description": "Optional ws session key for root-lead harness discovery."}},
+		{"session-key-dashboard-adapter", "session_key", map[string]any{"type": "string", "description": "The adapter's session key: the ws session key of the session it feeds."}},
+		{"session-key-cron-ignored", "session_key", map[string]any{"type": "string", "description": "Ignored."}},
+		{"session-key-worker-wording", "session_key", map[string]any{"type": "string", "description": "Your own ws session key, from your instructions."}},
+		{"session-key-residual-pattern", "session_key", map[string]any{"type": "string", "pattern": "^[a-z-]+$", "description": "Your ws session key."}},
+		{"session-key-non-string", "session_key", map[string]any{"type": "integer", "description": "Your ws session key."}},
+	}
+	for _, tc := range negativeCases {
+		t.Run(tc.label, func(t *testing.T) {
+			param := makeParam(tc.name, tc.schema, true)
+			if docCommonParameter(param) {
+				t.Fatalf("%s unexpectedly folded into Common:", tc.label)
+			}
+			text := formatDocDetail(ToolCatalogDetail{
+				Name:       "t",
+				Brief:      "b",
+				Signature:  "ws.t(): string;",
+				Parameters: []ToolCatalogParameterDetail{param},
+			})
+			if !strings.Contains(text, "Parameters:") || strings.Contains(text, "Common:") {
+				t.Fatalf("%s did not stay under Parameters:\n%s", tc.label, text)
+			}
+		})
+	}
+}
+
+func TestDocOverviewQueryMatchesWireDescFullProse(t *testing.T) {
+	meta := ToolCatalogEntry{
+		Name:           "fixture.slim",
+		Brief:          "Short brief.",
+		WireDesc:       "Compact ws/tool wire desc.",
+		DocDescription: "Detailed ws/tool explanation mentioning unicorn_keyword.",
+	}
+	opts := BriefCatalogOptions{}
+	if !docOverviewMatchesQuery("fixture.slim", "fixture.slim", meta.Brief, meta.WireDesc, meta, opts, "unicorn_keyword") {
+		t.Fatal("query did not match full DocDescription for @wireDesc tool")
+	}
+	if !docOverviewMatchesQuery("fixture.slim", "fixture.slim", meta.Brief, meta.WireDesc, meta, opts, "compact ws/tool") {
+		t.Fatal("query did not match visible WireDesc")
+	}
+	// A runtime-rewritten visible description takes precedence and does not consult DocDescription.
+	if docOverviewMatchesQuery("fixture.slim", "fixture.slim", meta.Brief, "Runtime override description.", meta, opts, "unicorn_keyword") {
+		t.Fatal("runtime-rewritten description unexpectedly matched static DocDescription")
+	}
+	// Non-ws namespace matches namespaced DocDescription when visible description matches namespaced WireDesc.
+	nsOpts := BriefCatalogOptions{Namespace: "wsflow"}
+	if !docOverviewMatchesQuery("fixture.slim", "fixture.slim", meta.Brief, "Compact wsflow/tool wire desc.", meta, nsOpts, "detailed wsflow/tool") {
+		t.Fatal("namespaced DocDescription did not match query")
+	}
+}

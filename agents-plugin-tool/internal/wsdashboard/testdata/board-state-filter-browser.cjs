@@ -7,11 +7,11 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, control, output, reference] = process.argv.slice(2);
 // Eight operational topics, one legacy topic, and no research topics or
 // framework roots. The asks filter counts topics, not individual items.
-const values = ['all', 'asks', 'researching', 'discussing', 'waiting', 'implementing', 'awaiting-confirmation', 'closed', 'cards', 'tickets'];
-const inlineValues = ['all', 'asks', 'closed', 'cards', 'tickets', 'researching', 'discussing', 'waiting', 'implementing', 'awaiting-confirmation'];
-const nonAskValues = values.filter(v => v !== 'asks');
-const labelsByValue = { all: '전체', asks: '미결', researching: '연구 중', discussing: '논의 중', waiting: '대기 중', implementing: '진행 중', 'awaiting-confirmation': '확인 대기', closed: '종료', cards: '카드', tickets: '열린 티켓' };
-const labels = nonAskValues.map(v => labelsByValue[v]);
+const values = ['all', 'asks', 'open', 'researching', 'discussing', 'waiting', 'implementing', 'awaiting-confirmation', 'closed', 'cards', 'tickets'];
+const inlineValues = ['all', 'asks', 'open', 'closed', 'cards', 'tickets', 'researching', 'discussing', 'waiting', 'implementing', 'awaiting-confirmation'];
+const nonAskValues = values.filter(v => v !== 'asks' && v !== 'open'); // count order; open is asserted separately
+const labelsByValue = { all: '전체', asks: '미결', open: '열림', researching: '연구 중', discussing: '논의 중', waiting: '대기 중', implementing: '진행 중', 'awaiting-confirmation': '확인 대기', closed: '종료', cards: '카드', tickets: '열린 티켓' };
+const labels = values.filter(v => v !== 'asks').map(v => labelsByValue[v]);
 for (const address of [base, control]) {
   const u = new URL(address);
   assert(['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname));
@@ -141,7 +141,7 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
         for (const n of nodes) {
           // 32dec7255 countTopics: Cards excludes every topic, including legacy
           // topics and topic-internal panels; only framework roots are eligible.
-          const visible = value !== 'cards' && (value === 'all' || (value === 'asks' ? n.asks : value === 'tickets' ? n.tickets : n.closed ? value === 'closed' : value !== 'closed' && n.state === value));
+          const visible = value !== 'cards' && (value === 'all' || (value === 'asks' ? n.asks : value === 'tickets' ? n.tickets : n.closed ? value === 'closed' : value === 'open' || (value !== 'closed' && n.state === value)));
           assert.equal(n.hidden, !visible, 'eligibility ' + n.name + ' under ' + value);
           if (!visible) assert.equal(n.display, 'none');
         }
@@ -177,7 +177,8 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
             actions,
             radios,
             selected: toolbar.querySelector('.board-state-radio[aria-checked="true"]').dataset.filter,
-            floating: toolbar.hasAttribute('data-floating')
+            floating: toolbar.hasAttribute('data-floating'),
+            fit: toolbar.getAttribute('data-toolbar-fit') || 'full', actCls: acts.map(n => n.className.replace('board-action ', '') + (n.getClientRects().length ? '' : '(hidden)'))
           };
         });
         measurements.push({ name, theme, ...result }); write('measurements', measurements);
@@ -190,8 +191,9 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
           assert(a.rect.x >= result.face.x && a.rect.right <= result.face.right, name + ' action within face');
         }
         if (inlineExpected) {
-          const row1 = [...result.actRects, ...(result.meta ? [result.meta] : [])];
-          assert(Math.max(...row1.map(r => r.y + r.height / 2)) - Math.min(...row1.map(r => r.y + r.height / 2)) <= 1.5, name + ' row 1 aligned');
+          const row1 = [...result.actRects.filter(r => r.width > 0), // display:none actions (e.g. stage-fill outside the stage layout) have no box
+             ...(result.meta ? [result.meta] : [])];
+          assert(Math.max(...row1.map(r => r.y + r.height / 2)) - Math.min(...row1.map(r => r.y + r.height / 2)) <= 1.5, name + ' row 1 aligned ' + JSON.stringify(row1.map(r => [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)])) + ' outer=' + Math.round(result.outer.width) + ' fit=' + result.fit + ' acts=' + result.actCls.join(','));
           const sorted1 = row1.slice().sort((a, b) => a.x - b.x);
           for (let i = 1; i < sorted1.length; i++) assert(sorted1[i - 1].right <= sorted1[i].x + 0.5, name + ' row 1 no overlap');
           if (result.overview && sorted1.length) assert(result.overview.right <= sorted1[0].x + 0.5, name + ' overview left of row 1');
@@ -242,12 +244,14 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
         assert.deepEqual(await page.locator('.board-state-option').evaluateAll(nodes => nodes.map(n => n.dataset.filter)), values, '.board-state-option exact lifecycle order');
         assert.deepEqual(await page.locator('.board-state-radio .board-state-label').allTextContents(), inlineValues.map(v => labelsByValue[v]), '.board-state-radio Korean labels follow 2-row order');
         assert.deepEqual(await page.locator('.board-state-option:not([data-filter="asks"]) .board-state-label').allTextContents(), labels, '.board-state-option Korean labels follow values');
+        assert.equal(await page.locator('.board-state-radio[aria-checked="true"]').getAttribute('data-filter'), 'open', 'fresh session defaults to open');
+        assert.equal(await page.locator('.board-state-radio[data-filter="open"] .board-state-count').textContent(), '9', 'open count excludes closed history and remainder');
         await select('discussing');
         const inlineCurrent = () => page.locator('.board-state-radio[aria-checked="true"]');
         for (const [key, value] of [
           ['ArrowRight', 'waiting'], ['ArrowDown', 'implementing'], ['ArrowLeft', 'waiting'],
           ['ArrowUp', 'discussing'], ['ArrowUp', 'researching'], ['ArrowLeft', 'tickets'],
-          ['ArrowLeft', 'cards'], ['ArrowLeft', 'closed'], ['ArrowLeft', 'asks'], ['ArrowRight', 'closed'],
+          ['ArrowLeft', 'cards'], ['ArrowLeft', 'closed'], ['ArrowLeft', 'open'], ['ArrowLeft', 'asks'], ['ArrowRight', 'open'], ['ArrowRight', 'closed'],
           ['Home', 'all'], ['ArrowLeft', 'awaiting-confirmation'], ['ArrowRight', 'all'],
           ['End', 'awaiting-confirmation'], ['ArrowDown', 'all'], ['ArrowUp', 'awaiting-confirmation'],
         ]) {
@@ -306,7 +310,7 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
         let shot = await capture(`${id}-${theme}-400-open`);
         await pair(`${id}-${theme}-400-open`, shot, refs[`v2-${theme}-1280`]);
         const current = () => page.locator('.board-state-option[aria-checked="true"]');
-        for (const [key, value] of [['ArrowDown', 'waiting'], ['ArrowUp', 'discussing'], ['ArrowRight', 'waiting'], ['ArrowLeft', 'discussing'], ['ArrowUp', 'researching'], ['ArrowLeft', 'asks'], ['ArrowLeft', 'all'], ['ArrowRight', 'asks'], ['ArrowRight', 'researching'], ['End', 'tickets'], ['ArrowUp', 'cards'], ['ArrowDown', 'tickets'], ['ArrowRight', 'all'], ['ArrowLeft', 'tickets'], ['Home', 'all'], ['ArrowUp', 'tickets'], ['ArrowDown', 'all']]) {
+        for (const [key, value] of [['ArrowDown', 'waiting'], ['ArrowUp', 'discussing'], ['ArrowRight', 'waiting'], ['ArrowLeft', 'discussing'], ['ArrowUp', 'researching'], ['ArrowLeft', 'open'], ['ArrowLeft', 'asks'], ['ArrowLeft', 'all'], ['ArrowRight', 'asks'], ['ArrowRight', 'open'], ['ArrowRight', 'researching'], ['End', 'tickets'], ['ArrowUp', 'cards'], ['ArrowDown', 'tickets'], ['ArrowRight', 'all'], ['ArrowLeft', 'tickets'], ['Home', 'all'], ['ArrowUp', 'tickets'], ['ArrowDown', 'all']]) {
           await current().press(key);
           assert.equal(await current().getAttribute('data-filter'), value);
           assert.equal(await current().evaluate(n => document.activeElement === n), true);

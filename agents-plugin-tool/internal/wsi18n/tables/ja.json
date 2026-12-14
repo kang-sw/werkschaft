@@ -598,6 +598,7 @@
   "js.board.filter.discuss": "議論中",
   "js.board.filter.implement": "実装中",
   "js.board.filter.label": "トピック状態フィルター",
+  "js.board.filter.open": "オープン",
   "js.board.filter.researching": "調査中",
   "js.board.filter.tickets": "未完了チケット",
   "js.board.filter.wait": "待機中",

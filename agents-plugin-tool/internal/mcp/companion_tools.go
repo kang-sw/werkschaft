@@ -30,8 +30,8 @@ const (
 	// delegate_work) per lease/turn (D11).
 	companionBurstMaxCalls = wsdashboard.CompanionBurstMaxCalls
 
-	companionRefusalHandsBusy   = "Hands busy holding smartphone — call ws/companion.phone_putdown first to use your laptop."
-	companionRefusalPhoneOnDesk = "Smartphone is on the desk — call ws/companion.phone_pickup first to check or reply."
+	companionRefusalHandsBusy   = "Hands busy holding smartphone — call ws/companion.act with gesture 'phone_putdown' first to use your laptop."
+	companionRefusalPhoneOnDesk = "Smartphone is on the desk — call ws/companion.act with gesture 'phone_pickup' first."
 )
 
 // CompanionHost bridges the MCP server to the dashboard daemon's in-memory
@@ -289,10 +289,10 @@ func (s *Server) companionPostureRefusal(name, sessionKey string, entry sessionE
 		if companionBodyPhonePostureAllows(name) {
 			return ""
 		}
-		return formatStructuredGateError("posture_locked", name, ns+"/"+companionPhonePutdownTool, namespaceText(companionRefusalHandsBusy, ns))
+		return formatStructuredGateError("posture_locked", name, ns+"/"+companionActTool, namespaceText(companionRefusalHandsBusy, ns))
 	}
 	if name == companionPhoneReadTool || name == companionPhoneSendTool {
-		return formatStructuredGateError("posture_locked", name, ns+"/"+companionPhonePickupTool, namespaceText(companionRefusalPhoneOnDesk, ns))
+		return formatStructuredGateError("posture_locked", name, ns+"/"+companionActTool, namespaceText(companionRefusalPhoneOnDesk, ns))
 	}
 	return ""
 }

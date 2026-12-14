@@ -1,6 +1,7 @@
 module github.com/kang-sw/devenv
 
 go 1.23.0
+toolchain go1.23.12
 
 require (
 	github.com/alecthomas/chroma/v2 v2.24.1

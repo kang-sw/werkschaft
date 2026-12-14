@@ -753,7 +753,9 @@ run_test_batches() {
   shift
   local go_args=("$@")
   local test_args=(-test.paniconexit0)
-  local arg name timeout=6m verbose=0
+  # 8m leaves the 3m CI wstestutil wait budget (clamped to t.Deadline()-5s)
+  # room for two serial stalls; watchdog 8m+60s stays inside the 840s shard.
+  local arg name timeout=8m verbose=0
   while (( $# > 0 )); do
     arg="$1"
     shift
@@ -853,7 +855,7 @@ run_pkg_shard() {
       run_go_phase go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
     fi
     local status=0
-    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 6m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
+    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 8m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
     exit "$status"
   fi
   run_packages "$pkg" "$@"

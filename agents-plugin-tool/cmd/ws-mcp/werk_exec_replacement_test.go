@@ -336,14 +336,11 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	})
 	wait := func(what string, ready func() bool) {
 		t.Helper()
-		// Cover Windows CI Core-holder cold-start (PrepareHolderLaunch + Defender scan ~35s).
-		until := wstestutil.Deadline(t, 30*time.Second)
-		for !ready() {
-			if time.Now().After(until) {
-				t.Fatalf("timed out waiting for %s (model calls %d, exec calls %d)", what, transport.modelCalls.Load(), transport.execCalls.Load())
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		// The global 1m local / 3m CI budget covers Windows CI Core-holder
+		// cold-start (PrepareHolderLaunch + Defender scan ~35s).
+		wstestutil.Wait(t, what, func() (bool, string) {
+			return ready(), fmt.Sprintf("model calls %d, exec calls %d", transport.modelCalls.Load(), transport.execCalls.Load())
+		})
 	}
 	old := fixture.open(nil)
 	id := fixture.spawn(old, "run one job", "workdir-write")
@@ -415,7 +412,7 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	next := fixture.open(nil)
 	// Register cleanup on the successor even if an assertion finds the
 	// original job still live. It must end before the test releases its files.
-	contTimer := time.NewTimer(time.Until(wstestutil.Deadline(t, 20*time.Second)))
+	contTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer contTimer.Stop()
 	select {
 	case req := <-transport.continuation:
@@ -445,7 +442,7 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	if _, err := next.jobs.Write(id, job.ID, []byte("continue\n"), true); err != nil {
 		t.Fatal(err)
 	}
-	reportTimer := time.NewTimer(time.Until(wstestutil.Deadline(t, 20*time.Second)))
+	reportTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer reportTimer.Stop()
 	select {
 	case rep := <-reports:

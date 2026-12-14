@@ -873,3 +873,50 @@ func TestSincePreservesRankingCorpus(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryExcludesZeroScore(t *testing.T) {
+	root := initRepo(t)
+	// Older matching record (higher term frequency), middle matching record
+	// (lower term frequency), and newest non-matching record (score == 0).
+	commitFixture(t, root, "2026-01-01", map[string]string{"a.txt": "1"},
+		"older\n\n## AI Context\n- alpha elephant elephant elephant decision for 260201-feat-one\n")
+	commitFixture(t, root, "2026-01-02", map[string]string{"b.txt": "2"},
+		"middle\n\n## AI Context\n- beta elephant decision for 260202-feat-two\n")
+	commitFixture(t, root, "2026-01-03", map[string]string{"c.txt": "3"},
+		"newest\n\n## AI Context\n- gamma unrelated whitespace cleanup for 260203-feat-three\n")
+
+	// 1. Query + Order: "time" excludes non-matching newer record and orders
+	// matching records newest-first.
+	byTime := query(t, root, Options{Query: "elephant", Order: "time", Limit: 10})
+	if got := totalRecords(byTime); got != 2 {
+		t.Fatalf("order=time: want 2 matching records, got %d: %+v", got, byTime.Threads)
+	}
+	if len(byTime.Threads) != 2 ||
+		byTime.Threads[0].Stem != "260202-feat-two" ||
+		byTime.Threads[1].Stem != "260201-feat-one" {
+		t.Fatalf("order=time: want [260202-feat-two, 260201-feat-one], got %+v", byTime.Threads)
+	}
+
+	// 2. Query + Order: "relevance" excludes score == 0 non-matches even when
+	// total matches < Limit.
+	byRel := query(t, root, Options{Query: "elephant", Order: "relevance", Limit: 10})
+	if got := totalRecords(byRel); got != 2 {
+		t.Fatalf("order=relevance: want 2 matching records, got %d: %+v", got, byRel.Threads)
+	}
+	if len(byRel.Threads) != 2 ||
+		byRel.Threads[0].Stem != "260201-feat-one" ||
+		byRel.Threads[1].Stem != "260202-feat-two" {
+		t.Fatalf("order=relevance: want [260201-feat-one, 260202-feat-two], got %+v", byRel.Threads)
+	}
+
+	// 3. Non-empty Query with zero matching records (and untokenizable
+	// non-blank Query) returns empty threads/records.
+	for _, q := range []string{"nonexistentterm", "x", "---"} {
+		for _, order := range []string{"", "time", "relevance"} {
+			empty := query(t, root, Options{Query: q, Order: order, Limit: 10})
+			if len(empty.Threads) != 0 || totalRecords(empty) != 0 {
+				t.Fatalf("query=%q order=%q: want empty threads/records, got %+v", q, order, empty.Threads)
+			}
+		}
+	}
+}

@@ -598,6 +598,7 @@
   "js.board.filter.discuss": "Обсуждаются",
   "js.board.filter.implement": "В реализации",
   "js.board.filter.label": "Фильтр по состоянию темы",
+  "js.board.filter.open": "Открыты",
   "js.board.filter.researching": "Исследуются",
   "js.board.filter.tickets": "Открытые тикеты",
   "js.board.filter.wait": "Ожидают",

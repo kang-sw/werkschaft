@@ -502,6 +502,13 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 		os.RemoveAll(dir) // do not leave a half-written claim behind
 		return false, err
 	}
+	// Write the claimed edge through to the lineage index (RAM only). Parent
+	// is written only here, so the edge never changes while the key exists;
+	// an undecodable payload is left to the next listing diff.
+	var claimed sessionKeyRecord
+	if json.Unmarshal(payload, &claimed) == nil {
+		s.lineage(d).noteClaimed(key, claimed.Parent)
+	}
 	return true, nil
 }
 
