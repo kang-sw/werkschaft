@@ -2,6 +2,7 @@ package wsrationalecache
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 
@@ -145,6 +146,9 @@ func (m *Manager) prepare(ctx context.Context, runner wsgit.StdinStreamRunner, r
 	if err != nil {
 		return backfillTarget{}, false, err
 	}
+	if m.oversized(dir) {
+		return backfillTarget{}, false, ErrRepoTooLarge
+	}
 	head, shallowPath, err := resolveHead(ctx, runner, root)
 	if err != nil {
 		return backfillTarget{}, false, err
@@ -171,13 +175,21 @@ func (m *Manager) prepare(ctx context.Context, runner wsgit.StdinStreamRunner, r
 		m.release(h)
 		return backfillTarget{}, false, err
 	}
+	if complete && m.opts.MaxDBBytes > 0 {
+		live, _, err := h.st.pageBytes(ctx)
+		if err != nil {
+			m.release(h)
+			return backfillTarget{}, false, err
+		}
+		complete = live <= m.opts.MaxDBBytes
+	}
 	return t, complete, nil
 }
 
 // fill runs the lease-guarded chunked backfill of t. Lease order: the
 // machine-wide lease first, then the per-clone row; release in reverse on
-// every exit path. Both are renewed before each chunk after the first (they
-// were just written with a full TTL), and losing either stops with
+// every exit path. Both are renewed before each chunk and before
+// destructive maintenance, and losing either stops with
 // ErrLeaseHeld. Each chunk is one git process and one write
 // transaction, so cancellation keeps every committed chunk (resumable) and
 // at most one chunk of parsed commits is resident.
@@ -210,25 +222,94 @@ func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t ba
 		return err
 	}
 	pos := orderIndex(t.order)
-	missing, err := st.missing(ctx, t.order, pos)
-	if err != nil {
-		return err
+	// Checks run under both leases, including when a capped Warm inserts
+	// nothing. An absent boundary cannot drive a stale-row trim yet.
+	checkLimits := func() (bool, error) {
+		if err := m.renewLeases(ctx, machine, st); err != nil {
+			return false, err
+		}
+		live, _, err := st.pageBytes(ctx)
+		if err != nil {
+			return false, err
+		}
+		over := m.opts.MaxDBBytes > 0 && live > m.opts.MaxDBBytes
+		boundary := ""
+		if len(t.order) > 0 {
+			boundary = t.order[len(t.order)-1]
+		}
+		stale := false
+		if t.truncatedAt > 0 {
+			stale, err = st.staleProbe(ctx, boundary, m.protectedCount(t.dir, t.root)+m.opts.TrimBatch)
+			if err != nil {
+				return false, err
+			}
+		}
+		present := false
+		if over {
+			err = st.read(ctx, func(conn *sql.Conn) error {
+				_, found, err := boundaryTime(ctx, conn, boundary)
+				present = found
+				return err
+			})
+			if err != nil {
+				return false, err
+			}
+		}
+		if stale || (over && present) {
+			// Other live HEADs may need protection even when an older binary
+			// populated this database with full history.
+			if err := m.trim(ctx, runner, t, machine); err != nil {
+				return false, err
+			}
+			live, _, err = st.pageBytes(ctx)
+			if err != nil {
+				return false, err
+			}
+		}
+		if m.opts.MaxDBBytes <= 0 || live <= m.opts.MaxDBBytes {
+			return false, nil
+		}
+		if err := m.renewLeases(ctx, machine, st); err != nil {
+			return false, err
+		}
+		alreadyReset := m.wasReset(t.dir)
+		if err := st.resetCache(ctx, t.fp); err != nil {
+			return false, err
+		}
+		if alreadyReset {
+			m.markOversized(t.dir)
+			return false, ErrRepoTooLarge
+		}
+		m.markReset(t.dir)
+		return true, nil
 	}
-	chunk := m.opts.ChunkSize
-	for start := 0; start < len(missing); start += chunk {
-		if err := ctx.Err(); err != nil {
+refill:
+	for {
+		missing, err := st.missing(ctx, t.order, pos)
+		if err != nil {
 			return err
 		}
-		// Both leases were just written with a full TTL before chunk 0.
-		if start > 0 {
-			if err := m.renewLeases(ctx, machine, st); err != nil {
+		chunk := m.opts.ChunkSize
+		for start := 0; ; start += chunk {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			restart, err := checkLimits()
+			if err != nil {
+				return err
+			}
+			if restart {
+				continue refill
+			}
+			if start >= len(missing) {
+				break
+			}
+			end := min(start+chunk, len(missing))
+			if err := st.fetchAndInsert(ctx, runner, t.root, t.fp, missing[start:end], chunk); err != nil {
 				return err
 			}
 		}
-		end := min(start+chunk, len(missing))
-		if err := st.fetchAndInsert(ctx, runner, t.root, t.fp, missing[start:end], chunk); err != nil {
-			return err
-		}
+		break
 	}
 	// Recheck from the database: the tip records completeness, so it must
 	// never be written over a gap (for example a commit git log skipped).
