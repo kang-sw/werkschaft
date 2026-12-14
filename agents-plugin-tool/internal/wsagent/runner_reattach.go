@@ -394,11 +394,13 @@ func (c *conv) replayDone(lost bool) {
 		}
 		if c.rec.TurnOpen && !c.turn {
 			if !lost && !boundary {
-				// A complete replay that shows no turn boundary after the
-				// open turn's start (its TurnStart already applied by the
-				// last daemon, or not yet sent by the harness) leaves that
-				// turn running in the live holder: it stays in flight until
-				// the harness ends it, rather than settling an empty result.
+				// A complete replay that shows no turn boundary for the open
+				// turn leaves it running in the live holder: it stays in
+				// flight until the harness ends it, rather than settling an
+				// empty result. Defensive: startConvWithCursor already marks
+				// a rejoining child's open turn running, and only a replayed
+				// boundary (endTurn) clears that on the rejoin path; this keeps
+				// the guard aligned with processExited's boundary gate.
 				// beginTurn clears the reply that quietly replayed records
 				// rebuilt for this same turn; it is kept for its TurnDone.
 				reply := c.reply
