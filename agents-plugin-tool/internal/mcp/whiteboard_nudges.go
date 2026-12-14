@@ -34,6 +34,7 @@ type nudgeTarget struct{ key, root string }
 type WhiteboardNudges struct {
 	records            *SessionRecordCaches
 	registrationLookup func(string) (wsdashboard.Registration, bool)
+	registrationReader func(string) (wsdashboard.Registration, error)
 	cache, dir         string
 	agents             WhiteboardNudgeAgents
 	log                io.Writer

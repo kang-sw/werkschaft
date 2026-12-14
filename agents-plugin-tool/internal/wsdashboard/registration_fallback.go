@@ -63,7 +63,7 @@ func (d *Daemon) registrationFallback(id string, insights bool) (Registration, e
 	}
 
 	storeEntry := func() {
-		if !cached || staleNegative || entry.negative.Identity != "" {
+		if !a.evicting(id) && (!cached || staleNegative || entry.negative.Identity != "") {
 			registrationFallbacks.store(key, a, epoch, entry)
 		}
 	}
@@ -164,7 +164,7 @@ func readHotRegistrationWithInsights(dir, id string, rowJSON []byte, insights bo
 	if err == nil {
 		return reg, nil
 	}
-	if insights && !errors.Is(err, os.ErrPermission) {
+	if insights {
 		if rowReg, ok := decodeArchiveRowRegistration(id, rowJSON); ok {
 			return rowReg, nil
 		}
