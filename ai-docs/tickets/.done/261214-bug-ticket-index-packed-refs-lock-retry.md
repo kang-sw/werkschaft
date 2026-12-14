@@ -3,6 +3,7 @@ title: "티켓 인덱스 로컬 갱신 시 packed-refs.lock 일시 경합 재시
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 369491a2d3bb5cc3
+completed: 2026-12-14
 ---
 
 # Retry Transient `packed-refs.lock` Contention and Diagnose Stale Locks in Ticket Index Refresh
