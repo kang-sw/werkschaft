@@ -3,16 +3,91 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"html"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 type panelSourceCandidate struct {
 	root  string
 	lease worktreeLease
+}
+
+// Conservative preflight covers raw panels and change patches. Apply remains
+// the parser and authority is still checked for each actual source read.
+var boardSourceAttribute = regexp.MustCompile(`(?i)\b(?:data-)?src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
+
+func (s *Server) boardSourcesNeedPool(commands, root string) bool {
+	for _, src := range wswhiteboard.PanelSources(commands) {
+		if filepath.IsAbs(src) && !pathUnder(root, filepath.Clean(src)) {
+			return true
+		}
+		// A Markdown file can contain chart sources invisible in commands.
+		if strings.EqualFold(filepath.Ext(src), ".md") {
+			return true
+		}
+	}
+	for _, match := range boardSourceAttribute.FindAllStringSubmatch(commands, -1) {
+		src := ""
+		for _, value := range match[1:] {
+			if value != "" {
+				src = html.UnescapeString(value)
+				break
+			}
+		}
+		clean := filepath.Clean(filepath.FromSlash(src))
+		if !filepath.IsAbs(clean) || pathUnder(root, clean) {
+			continue
+		}
+		if s.fileWrites != nil {
+			if _, ok := wsstate.ScratchRootReplyIDOf(s.fileWrites.Scratch.CacheRoot, clean); ok {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func (s *Server) chartSourceResolver(root string, pooled func(string) (string, string, func(), error)) func(string) (string, string, func(), error) {
+	return func(src string) (string, string, func(), error) {
+		clean := filepath.Clean(filepath.FromSlash(src))
+		if !filepath.IsAbs(clean) {
+			clean = filepath.Join(root, clean)
+		}
+		if s.fileWrites != nil {
+			scratch := s.fileWrites.Scratch
+			if id, ok := wsstate.ScratchRootReplyIDOf(scratch.CacheRoot, clean); ok {
+				if !scratch.Enabled() || id != scratch.RootReplyID {
+					return "", "", nil, fmt.Errorf("chart source requires the caller's session scratchpad")
+				}
+				rel, err := filepath.Rel(scratch.CacheRoot, clean)
+				if err != nil {
+					return "", "", nil, err
+				}
+				if err := wsfs.CheckScratchBoundary(scratch.CacheRoot, filepath.Dir(clean)); err != nil {
+					return "", "", nil, err
+				}
+				// Anchor below cache so the reader checks scratch and session ID
+				// components too, including its post-open and handle checks.
+				return scratch.CacheRoot, rel, func() {}, nil
+			}
+		}
+		if !filepath.IsAbs(src) || pathUnder(root, clean) {
+			return root, src, func() {}, nil
+		}
+		if pooled != nil {
+			return pooled(src)
+		}
+		return "", "", nil, fmt.Errorf("chart source requires the workspace, caller's scratchpad, or an owned pooled worktree")
+	}
 }
 
 // Prepare lineage authority before board mutation takes the session-store mutex.
