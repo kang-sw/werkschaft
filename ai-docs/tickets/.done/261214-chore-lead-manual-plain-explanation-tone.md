@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e385ab2e24f8fa34
 sage-review-completeness-reviewed: e385ab2e24f8fa34
+completed: 2026-12-15
 ---
 
 # Add Plain-Language Explanation Default to Lead Workflow Manual
