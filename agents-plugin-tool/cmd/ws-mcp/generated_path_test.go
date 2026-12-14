@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/mcp"
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
@@ -24,16 +25,19 @@ func TestGeneratedPathProxyAndHostedCLIUseDaemonStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: t.TempDir(), Port: 0, Log: io.Discard})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Close()
+	d, _, wiring := startMiniWiringFixtureWithOptions(t, t.TempDir(), func(_ *wsagent.Runner, w *miniChatWiring) {
+		w.host.logw = io.Discard
+	})
 	if d.Meta() == nil {
 		t.Fatal("daemon metadata store missing")
 	}
-	host := &proxyHost{logw: io.Discard}
-	host.live.Store(d)
+	host := wiring.host
+	if got := host.live.Load(); got != d {
+		t.Fatalf("host.live.Load() = %p, want %p before readers.bind", got, d)
+	}
+	if opts := host.mcpOptions(hello); opts.GeneratedPathTokens != d.Meta() {
+		t.Fatalf("opts.GeneratedPathTokens = %v, want %p before readers.bind", opts.GeneratedPathTokens, d.Meta())
+	}
 	hello.Mode = wsdashboard.ProxyModeMCP
 	session, err := host.Accept(hello)
 	if err != nil {

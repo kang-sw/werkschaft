@@ -69,10 +69,14 @@ type proxyHost struct {
 	// before it exits (it spawns the successor).
 	replacing  atomic.Bool
 	background sync.WaitGroup
-	// live is the daemon, bound once StartDaemon returned (the host is built
-	// before it): each hosted server hands its live snapshots to it in
-	// memory (mcp.ServerOptions.Live). A connection accepted before the
-	// binding writes its snapshot files as a ws-mcp of its own would.
+	// live is the daemon, bound before Serve via OnMetaReady (miniChat.bind)
+	// and OnAgentsReady (miniChat.start), and again via readers.bind once
+	// StartDaemon returns: each hosted server hands its live snapshots and
+	// shared daemon stores to it in memory (mcp.ServerOptions.Live,
+	// GeneratedPathTokens, etc.). When live is nil (such as on the legacy
+	// no-metadata fallback before readers.bind, or in an unbound host),
+	// connections fall back to process-local/file behavior as standalone
+	// ws-mcp does.
 	live atomic.Pointer[wsdashboard.Daemon]
 	// agents is the daemon's agent runner, where a hosted session's pi.*
 	// tools spawn its Pi subagents (mcp.ServerOptions.Agents); nil leaves
