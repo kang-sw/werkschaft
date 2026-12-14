@@ -89,7 +89,7 @@
 
     // ---- the draft
     const dirty = (scope) => !M.same(M.norm(S.scopes[scope].cur), M.norm(S.scopes[scope].saved)) || Boolean(S.scopes[scope].pendingRename) || (scope === "global" && Boolean(TB) && TB.dirty(S.scopes.global));
-    const snap = (s) => ({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label, badges: M.clone(s.badges) });
+    const snap = (s) => ({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label, badges: M.clone(s.badges), tierBadges: M.clone(s.tierBadges) });
     function ensureCur() {
       const s = sc();
       if (s.cur === null || s.cur === undefined) {
@@ -120,6 +120,7 @@
       s.cur = u.cur;
       s.pendingRename = u.pendingRename || null;
       s.badges = u.badges;
+      s.tierBadges = u.tierBadges;
       s.label = u.label;
       refresh();
     }
@@ -139,6 +140,7 @@
       s.cur = M.clone(s.saved);
       s.pendingRename = null;
       s.badges = M.clone(s.savedBadges);
+      s.tierBadges = M.clone(s.savedTierBadges);
       s.label = "";
       refresh();
     }
@@ -281,6 +283,8 @@
         }
         const badges = scope === "global" && TB ? TB.saveBody(s) : undefined;
         if (badges) request.badges = badges;
+        const tierBadges = scope === "global" && TB && TB.saveTierBody ? TB.saveTierBody(s) : undefined;
+        if (tierBadges) request.tier_badges = tierBadges;
       }
       const result = await call("/api/config/" + (value === null ? "reset" : "set"), request);
       if (!result.ok) {

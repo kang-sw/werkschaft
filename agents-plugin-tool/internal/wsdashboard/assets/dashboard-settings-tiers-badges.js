@@ -18,6 +18,7 @@
   const tr = (...args) => window.wsT(...args);
   const BB = () => window.WsBundleBadge || null;
   const copy = (value) => JSON.parse(JSON.stringify(value || {}));
+  const hasOwn = (obj, key) => Boolean(obj && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key));
   // Literal keys keep every lookup visible to the translation key sweep.
   const PRESET_KEYS = {
     red: "js.settings.tier_routing.badge.preset.red",
@@ -31,34 +32,68 @@
   };
 
   // ---- page draft (the Global scope state)
-  function bundleNames(s) {
-    return s && s.cur && s.cur.bundles && typeof s.cur.bundles === "object" ? Object.keys(s.cur.bundles) : [];
+  function bundleMap(s) {
+    return s && s.cur && s.cur.bundles && typeof s.cur.bundles === "object" ? s.cur.bundles : {};
+  }
+  function pruneTierSlots(bundles, slug, rawSlots) {
+    const b = hasOwn(bundles, slug) ? bundles[slug] : null;
+    if (!b || !b.slots || typeof b.slots !== "object") return null;
+    const kept = {};
+    for (const size of Object.keys(rawSlots || {})) {
+      if (hasOwn(b.slots, size) && b.slots[size]) kept[size] = rawSlots[size];
+    }
+    return Object.keys(kept).length ? kept : null;
   }
   // seed runs after s.cur restarts from the stored value. A stored badge whose
   // bundle is gone is not drafted, so it never reads as an unsaved change.
   function seed(s, json) {
     const B = BB();
     s.badges = B ? B.read(json && json.badges) : {};
+    s.tierBadges = B && B.readTiers ? B.readTiers(json && json.tier_badges) : {};
     reconcile(s);
     s.savedBadges = copy(s.badges);
+    s.savedTierBadges = copy(s.tierBadges);
   }
   // reconcile drops badges whose bundle left the draft: a delete, a reset, or
   // an undo-free path that removed the bundle. The daemon prunes the same way.
   function reconcile(s) {
-    if (!s || !s.badges) return;
-    const names = bundleNames(s);
-    for (const slug of Object.keys(s.badges)) {
-      if (names.indexOf(slug) < 0) delete s.badges[slug];
+    if (!s) return;
+    const bundles = bundleMap(s);
+    if (s.badges) {
+      for (const slug of Object.keys(s.badges)) {
+        if (!hasOwn(bundles, slug)) delete s.badges[slug];
+      }
+    }
+    if (s.tierBadges) {
+      for (const slug of Object.keys(s.tierBadges)) {
+        const kept = pruneTierSlots(bundles, slug, s.tierBadges[slug]);
+        if (kept) s.tierBadges[slug] = kept;
+        else delete s.tierBadges[slug];
+      }
     }
   }
   // expected is what the daemon keeps when a save omits badges.
   function expected(s) {
-    const out = {}, saved = s.savedBadges || {}, names = bundleNames(s), pr = s.pendingRename;
+    const out = {}, saved = s.savedBadges || {}, bundles = bundleMap(s), pr = s.pendingRename;
     for (const slug of Object.keys(saved)) {
       if (pr && slug === pr.from) continue;
-      if (names.indexOf(slug) >= 0) out[slug] = saved[slug];
+      if (hasOwn(bundles, slug)) out[slug] = saved[slug];
     }
-    if (pr && saved[pr.from] && names.indexOf(pr.to) >= 0) out[pr.to] = saved[pr.from];
+    if (pr && hasOwn(saved, pr.from) && hasOwn(bundles, pr.to)) out[pr.to] = saved[pr.from];
+    return out;
+  }
+  // expectedTiers is what the daemon keeps when a save omits tier_badges.
+  function expectedTiers(s) {
+    const out = {}, saved = s.savedTierBadges || {}, bundles = bundleMap(s), pr = s.pendingRename;
+    for (const slug of Object.keys(saved)) {
+      if (pr && slug === pr.from) continue;
+      const kept = pruneTierSlots(bundles, slug, saved[slug]);
+      if (kept) out[slug] = kept;
+    }
+    if (pr && hasOwn(saved, pr.from)) {
+      const kept = pruneTierSlots(bundles, pr.to, saved[pr.from]);
+      if (kept) out[pr.to] = kept;
+    }
     return out;
   }
   function same(a, b) {
@@ -66,31 +101,70 @@
     if (ka.join("\n") !== kb.join("\n")) return false;
     return ka.every(function (k) { return a[k].text === b[k].text && a[k].color === b[k].color; });
   }
-  function dirty(s) { return Boolean(s && s.badges) && !same(s.badges, expected(s)); }
-  function saveBody(s) { return dirty(s) ? copy(s.badges) : undefined; }
-  // stage applies the modal's badge to the draft inside its host.edit: the
-  // badge follows a rename; badge null removes it; undefined (no editor) only
-  // moves an existing badge with the rename.
-  function stage(s, orig, finalName, badge) {
+  function sameTiers(a, b) {
+    const ka = Object.keys(a || {}).sort(), kb = Object.keys(b || {}).sort();
+    if (ka.join("\n") !== kb.join("\n")) return false;
+    return ka.every(function (slug) {
+      const sa = a[slug] || {}, sb = b[slug] || {};
+      const sza = Object.keys(sa).sort(), szb = Object.keys(sb).sort();
+      if (sza.join("\n") !== szb.join("\n")) return false;
+      return sza.every(function (sz) {
+        const xa = sa[sz], xb = sb[sz];
+        return xa.mode === xb.mode && (xa.text || "") === (xb.text || "") && (xa.color || "") === (xb.color || "");
+      });
+    });
+  }
+  function dirtyBadges(s) { return Boolean(s && s.badges) && !same(s.badges, expected(s)); }
+  function dirtyTiers(s) { return Boolean(s && s.tierBadges) && !sameTiers(s.tierBadges, expectedTiers(s)); }
+  function dirty(s) { return dirtyBadges(s) || dirtyTiers(s); }
+  function saveBody(s) { return dirtyBadges(s) ? copy(s.badges) : undefined; }
+  function saveTierBody(s) { return dirtyTiers(s) ? copy(s.tierBadges) : undefined; }
+  // stage applies the modal's badge and optional per-tier map to the draft
+  // inside its host.edit: values follow a rename; null clears; undefined
+  // preserves/moves the existing entry across renames.
+  function stage(s, orig, finalName, badge, tiers) {
     if (!s) return;
+    const B = BB();
     s.badges = s.badges || {};
-    const prior = orig ? s.badges[orig] : undefined;
+    const prior = orig && hasOwn(s.badges, orig) ? s.badges[orig] : undefined;
     if (orig) delete s.badges[orig];
     const next = badge === undefined ? prior : badge;
     if (next) s.badges[finalName] = { text: next.text, color: next.color };
     else delete s.badges[finalName];
+
+    s.tierBadges = s.tierBadges || {};
+    const priorTiers = orig && hasOwn(s.tierBadges, orig) ? s.tierBadges[orig] : undefined;
+    if (orig) delete s.tierBadges[orig];
+    if (tiers === undefined) {
+      if (priorTiers) s.tierBadges[finalName] = copy(priorTiers);
+      else delete s.tierBadges[finalName];
+    } else if (tiers && typeof tiers === "object") {
+      const normalized = B && B.readTiers ? B.readTiers({ [finalName]: tiers })[finalName] : null;
+      if (normalized && Object.keys(normalized).length) s.tierBadges[finalName] = normalized;
+      else delete s.tierBadges[finalName];
+    } else {
+      delete s.tierBadges[finalName];
+    }
   }
 
   // ---- display
-  function lookup(S, slug) {
+  function lookup(S, slug, size, harness) {
     const B = BB(), g = S && S.scopes && S.scopes.global;
-    return B && g ? B.resolve(g.badges, slug) : null;
+    if (!B || !g) return null;
+    if (B.resolveTier) return B.resolveTier(g.badges, g.tierBadges, slug, size, harness);
+    return B.resolve(g.badges, slug);
   }
-  function paint(span, slug, harness, badge) {
+  function isHarness(S, slug, size, harness) {
+    const B = BB(), g = S && S.scopes && S.scopes.global;
+    return Boolean(B && B.isHarness && g && B.isHarness(g.tierBadges, slug, size, harness));
+  }
+  function paint(span, slug, harness, badge, size) {
     const B = BB();
     if (!B || !span) return span;
     const h = String(harness || "");
-    if (badge && B.apply(span, { slug: slug, text: badge.text, color: badge.color, harness: h, title: tr("js.hb.bundle.title", slug, h) })) {
+    const opts = badge ? { slug: slug, text: badge.text, color: badge.color, harness: h, title: tr("js.hb.bundle.title", slug, h) } : null;
+    if (opts && size) opts.tier = size;
+    if (opts && B.apply(span, opts)) {
       span.setAttribute("aria-label", span.getAttribute("title") || h);
     } else {
       B.clear(span);
@@ -99,21 +173,23 @@
     }
     return span;
   }
-  // decorate paints the Global badge stored for slug on a canonical span.hb;
-  // a Project bundle sharing a Global slug shows that badge (flat lookup).
-  function decorate(span, S, slug, harness) { return paint(span, slug, harness, lookup(S, slug)); }
+  // decorate paints the Global badge stored for (slug, size, harness) on a
+  // canonical span.hb; a Project bundle sharing a Global slug inherits it.
+  function decorate(span, S, slug, harness, size) {
+    return paint(span, slug, harness, lookup(S, slug, size, harness), size);
+  }
 
   // ---- reference carriers
   // A native <option> cannot hold a span, so a bundle reference <select> (an
   // inspector pointer row, a bare size row) and a bundle terminal carry one
-  // span.hb beside them. It shows the Global badge resolved by flat slug (also
-  // in Project scope) from the draft, so staged badge edits show at once, and
-  // hides for any other target or a bundle without a custom badge.
+  // span.hb beside them. It shows the Global badge resolved for (slug, size)
+  // from the draft, or the canonical harness emblem for explicit harness mode,
+  // and hides for any other target or a bundle without a resolved badge.
   function refHarness(view, slug, size) {
     const b = view && (view.bundles || []).find(function (x) { return x.name === slug; });
     if (!b) return "";
     if (!b.slots) return b.harness || "";
-    if (size && b.slots[size]) return b.slots[size].harness || "";
+    if (size) return b.slots[size] ? (b.slots[size].harness || "") : "";
     return Object.keys(b.slots).map(function (k) { return b.slots[k] && b.slots[k].harness; })
       .filter(function (h, i, all) { return h && all.indexOf(h) === i; }).join(" / ");
   }
@@ -124,12 +200,15 @@
   }
   function syncRef(span, S, slug, size) {
     if (!span) return span;
-    const badge = slug ? lookup(S, slug) : null;
-    const h = badge ? refHarness(S && S.view, slug, size) : "";
-    if (h && h.indexOf(" ") < 0) span.dataset.h = h;
+    const h = slug ? refHarness(S && S.view, slug, size) : "";
+    const concrete = h && h.indexOf(" ") < 0 ? h : "";
+    const badge = slug ? lookup(S, slug, size, concrete) : null;
+    const showHarness = Boolean(slug && !badge && concrete && isHarness(S, slug, size, concrete));
+    const show = Boolean(badge || showHarness);
+    if (show && concrete) span.dataset.h = concrete;
     else span.removeAttribute("data-h");
-    paint(span, slug, h, badge);
-    span.hidden = !badge;
+    paint(span, slug, show ? h : "", badge, size);
+    span.hidden = !show;
     return span;
   }
 
@@ -320,8 +399,8 @@
   }
 
   window.WsTierBadges = {
-    seed: seed, reconcile: reconcile, dirty: dirty, saveBody: saveBody, stage: stage,
-    lookup: lookup, decorate: decorate, decorateModal: decorateModal, refCarrier: refCarrier, syncRef: syncRef,
+    seed: seed, reconcile: reconcile, dirty: dirty, saveBody: saveBody, saveTierBody: saveTierBody, stage: stage,
+    lookup: lookup, isHarness: isHarness, decorate: decorate, decorateModal: decorateModal, refCarrier: refCarrier, syncRef: syncRef,
     mount: mount, sync: sync, editorOk: editorOk, take: take, suggest: suggest
   };
 })();
