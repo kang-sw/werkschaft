@@ -1,5 +1,5 @@
-// Custom Global tier bundle badges: the two-character label and #RRGGBB fill a
-// bundle shows on the canonical span.hb carrier. Pure helpers shared by the
+// Custom Global tier bundle badges: the two-character label and/or #RRGGBB fill
+// a bundle shows on the canonical span.hb carrier. Pure helpers shared by the
 // Settings bundle editor, the Settings badge displays, and the dashboard tier
 // picker. The text color rule is bit-identical to Go TierRoutingBadge.Foreground
 // (internal/wsconfig), pinned by testdata/tier_routing_badge_foreground.json.
@@ -18,17 +18,14 @@ export type TierMode = "harness" | "custom";
 /** One normalized per-tier override: agent.tier_routing_tier_badges[<slug>][<size>]. */
 export interface TierBadge {
   mode: TierMode;
-  text?: string;
   color?: string;
 }
 
 export type TierBadges = Record<string, Partial<Record<TierSize, TierBadge>>>;
 
-/** Options for apply(): the bundle slug, its badge, and the hover title. */
-export interface ApplyOptions {
+/** Options for apply(): the bundle slug, partial badge overrides, and hover metadata. */
+export interface ApplyOptions extends Partial<Badge> {
   slug: string;
-  text: string;
-  color: string;
   /** Actual harness the bundle runs on; informational, data-h stays the caller's. */
   harness?: string;
   title?: string;
@@ -87,6 +84,25 @@ export function valid(badge: unknown): badge is Badge {
   return !!b && typeof b === "object" && validText(b.text) && validColor(b.color);
 }
 
+function nonEmptyField(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== "";
+}
+
+/**
+ * Validates a rendered partial badge override: at least one of text or color
+ * is valid and no supplied non-empty field is invalid.
+ */
+export function validPartial(badge: unknown): badge is Partial<Badge> {
+  if (!badge || typeof badge !== "object" || Array.isArray(badge)) return false;
+  const b = badge as { text?: unknown; color?: unknown };
+  const okText = validText(b.text);
+  const okColor = validColor(b.color);
+  if (!okText && !okColor) return false;
+  if (nonEmptyField(b.text) && !okText) return false;
+  if (nonEmptyField(b.color) && !okColor) return false;
+  return true;
+}
+
 function channel(hex: string): number {
   const c = parseInt(hex, 16) / 255;
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
@@ -133,8 +149,9 @@ export function resolve(badges: unknown, slug: string): Badge | null {
 
 /**
  * Forgiving reader like Go ReadTierRoutingTierBadges: keeps every valid
- * harness/custom slot under a slug and valid tier size, drops inherit and
- * malformed entries, and strips unknown fields.
+ * harness/custom slot (color only; legacy text ignored) under a slug and
+ * valid tier size, drops inherit and malformed entries, and strips unknown
+ * fields.
  */
 export function readTiers(raw: unknown): TierBadges {
   const out: TierBadges = {};
@@ -153,8 +170,8 @@ export function readTiers(raw: unknown): TierBadges {
       if (mode === "harness") {
         slots[size] = { mode: "harness" };
         count++;
-      } else if (mode === "custom" && valid(entry)) {
-        slots[size] = { mode: "custom", text: entry.text, color: entry.color };
+      } else if (mode === "custom" && validColor((entry as { color?: unknown }).color)) {
+        slots[size] = { mode: "custom", color: (entry as { color: string }).color };
         count++;
       }
     }
@@ -174,9 +191,11 @@ export function isHarness(tiers: unknown, slug: unknown, size: unknown, harness:
 }
 
 /**
- * Resolves the effective custom badge for (slug, size, harness) using the
- * 3-level precedence: per-tier custom -> tier harness (returns null so native
- * harness shows) -> bundle fallback via resolve(badges, slug).
+ * Resolves the effective partial badge for (slug, size, harness) using the
+ * 6-case background-only matrix: per-tier custom (bundle text + tier color, or
+ * tier color alone when bundle is unset) -> per-tier harness (bundle text with
+ * native harness background, or null when bundle is unset) -> bundle fallback
+ * via resolve(badges, slug).
  */
 export function resolveTier(
   badges: unknown,
@@ -184,35 +203,51 @@ export function resolveTier(
   slug: unknown,
   size: unknown,
   harness: unknown,
-): Badge | null {
+): Partial<Badge> | null {
   if (typeof slug !== "string" || !slug || !SLUG.test(slug)) return null;
+  const base = resolve(badges, slug);
   const slot = lookupTierSlot(tiers, slug, size);
   if (slot) {
-    if (slot.mode === "custom") {
-      if (valid(slot)) return { text: slot.text, color: slot.color };
-    } else if (slot.mode === "harness") {
-      if (concreteHarness(harness)) return null;
+    if (slot.mode === "custom" && validColor(slot.color)) {
+      const color = slot.color as string;
+      return base ? { text: base.text, color } : { color };
+    }
+    if (slot.mode === "harness" && concreteHarness(harness)) {
+      return base ? { text: base.text } : null;
     }
   }
-  return resolve(badges, slug);
+  return base;
 }
 
 /**
- * Paints a custom badge on a canonical span.hb. data-h is never touched: it
- * keeps naming the actual harness. An invalid badge clears instead, so the
- * default harness badge shows. Returns whether a custom badge is shown.
+ * Paints a partial or full custom badge on a canonical span.hb. data-h is
+ * never touched: it keeps naming the actual harness. An invalid badge clears
+ * instead, so the default harness badge shows. Returns whether any custom
+ * badge axis (text and/or background) is shown.
  */
 export function apply(span: HTMLElement, opts: ApplyOptions): boolean {
-  if (!span || !opts || !valid(opts)) {
+  if (!span || !opts || !validPartial(opts)) {
     if (span) clear(span);
     return false;
   }
   span.setAttribute("data-tier-bundle", String(opts.slug || ""));
   if (validSize(opts.tier)) span.setAttribute("data-tier-bundle-tier", opts.tier);
   else span.removeAttribute("data-tier-bundle-tier");
-  span.setAttribute("data-hb-text", opts.text);
-  span.style.setProperty("--hb-bg", opts.color);
-  span.style.setProperty("--hb-fg", foreground(opts.color));
+  if (validText(opts.text)) {
+    span.setAttribute("data-hb-text", opts.text as string);
+  } else {
+    span.removeAttribute("data-hb-text");
+  }
+  if (validColor(opts.color)) {
+    const color = opts.color as string;
+    span.setAttribute("data-hb-bg", "1");
+    span.style.setProperty("--hb-bg", color);
+    span.style.setProperty("--hb-fg", foreground(color));
+  } else {
+    span.removeAttribute("data-hb-bg");
+    span.style.removeProperty("--hb-bg");
+    span.style.removeProperty("--hb-fg");
+  }
   if (opts.title) span.setAttribute("title", opts.title);
   else span.removeAttribute("title");
   return true;
@@ -224,13 +259,14 @@ export function clear(span: HTMLElement): void {
   span.removeAttribute("data-tier-bundle");
   span.removeAttribute("data-tier-bundle-tier");
   span.removeAttribute("data-hb-text");
+  span.removeAttribute("data-hb-bg");
   span.style.removeProperty("--hb-bg");
   span.style.removeProperty("--hb-fg");
   span.removeAttribute("title");
 }
 
-/** A badge together with the bundle slug and optional tier slot it belongs to. */
-export interface Carried extends Badge {
+/** A carried badge together with the bundle slug and optional tier slot it belongs to. */
+export interface Carried extends Partial<Badge> {
   slug: string;
   tier?: TierSize;
 }
@@ -241,10 +277,15 @@ export interface Carried extends Badge {
  */
 export function carried(span: HTMLElement): Carried | null {
   if (!span) return null;
-  const text = span.getAttribute("data-hb-text");
-  const color = span.style.getPropertyValue("--hb-bg").trim();
-  if (!validText(text) || !validColor(color)) return null;
-  const out: Carried = { slug: span.getAttribute("data-tier-bundle") || "", text: text as string, color };
+  const rawText = span.getAttribute("data-hb-text");
+  const hasText = validText(rawText);
+  const hasBgAttr = span.getAttribute("data-hb-bg") !== null;
+  const rawColor = hasBgAttr ? span.style.getPropertyValue("--hb-bg").trim() : "";
+  const hasColor = hasBgAttr && validColor(rawColor);
+  if (!hasText && !hasColor) return null;
+  const out: Carried = { slug: span.getAttribute("data-tier-bundle") || "" };
+  if (hasText) out.text = rawText as string;
+  if (hasColor) out.color = rawColor;
   const tier = span.getAttribute("data-tier-bundle-tier");
   if (validSize(tier)) out.tier = tier;
   return out;
@@ -253,29 +294,41 @@ export function carried(span: HTMLElement): Carried | null {
 /**
  * Shows badge for slug on span when both are valid, else the default harness
  * badge. Surfaces that rebuild from JSON call it on every update: it writes
- * nothing when the span already shows the wanted state. Returns whether a
- * custom badge is shown.
+ * nothing when the span already shows the wanted state. Returns whether any
+ * custom badge axis is shown.
  */
 export function sync(span: HTMLElement, slug: unknown, badge: unknown, title?: string, tier?: unknown): boolean {
   if (!span) return false;
   const s = typeof slug === "string" ? slug : "";
-  if (!s || !SLUG.test(s) || !valid(badge)) {
+  if (!s || !SLUG.test(s) || !validPartial(badge)) {
     if (
       span.getAttribute("data-tier-bundle") !== null ||
       span.getAttribute("data-tier-bundle-tier") !== null ||
-      span.getAttribute("data-hb-text") !== null
+      span.getAttribute("data-hb-text") !== null ||
+      span.getAttribute("data-hb-bg") !== null ||
+      span.style.getPropertyValue("--hb-bg") !== "" ||
+      span.style.getPropertyValue("--hb-fg") !== ""
     ) clear(span);
     return false;
   }
+  const wantText = validText(badge.text) ? (badge.text as string) : "";
+  const wantColor = validColor(badge.color) ? (badge.color as string) : "";
   const t = validSize(tier) ? tier : "";
   const cur = carried(span);
   if (
     cur &&
     cur.slug === s &&
-    cur.text === badge.text &&
-    cur.color.toLowerCase() === badge.color.toLowerCase() &&
+    (cur.text || "") === wantText &&
+    (cur.color || "").toLowerCase() === wantColor.toLowerCase() &&
+    (span.getAttribute("data-hb-text") || "") === wantText &&
+    (span.getAttribute("data-hb-bg") !== null) === Boolean(wantColor) &&
+    span.style.getPropertyValue("--hb-bg").trim().toLowerCase() === wantColor.toLowerCase() &&
+    (Boolean(wantColor) || span.style.getPropertyValue("--hb-fg").trim() === "") &&
     (span.getAttribute("title") || "") === (title || "") &&
     (span.getAttribute("data-tier-bundle-tier") || "") === t
   ) return true;
-  return apply(span, { slug: s, text: badge.text, color: badge.color, title, tier: t || undefined });
+  const opts: ApplyOptions = { slug: s, title, tier: t || undefined };
+  if (wantText) opts.text = wantText;
+  if (wantColor) opts.color = wantColor;
+  return apply(span, opts);
 }
