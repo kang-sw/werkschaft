@@ -21,6 +21,8 @@ import (
 // noShallow is the fingerprint of a clone without a shallow file.
 const noShallow = "none"
 
+const ctxCheckStride = 256
+
 // headState is one synced view of a clone for a resolved HEAD.
 type headState struct {
 	store *store
@@ -65,7 +67,7 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 		}
 		return wsrationale.CommitSet{}, false, nil
 	}
-	if !st.complete {
+	if !st.complete && st.truncatedAt == 0 {
 		// load verified every rev-list OID in its snapshot; the tip is only a
 		// fast-path hint, so failing to record it never fails the query.
 		if err := st.store.recordTip(ctx, st.head, st.fp, len(st.order), m.opts.Now()); err != nil {
@@ -105,15 +107,17 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 	if err := h.st.syncShallow(ctx, fp); err != nil {
 		return fail(err)
 	}
-	if st.order, err = revList(ctx, runner, root, head); err != nil {
+	if st.order, st.truncatedAt, err = m.window(ctx, runner, root, head); err != nil {
 		return fail(err)
 	}
 	st.pos = orderIndex(st.order)
-	if st.complete, err = h.st.tipComplete(ctx, head, fp); err != nil {
-		return fail(err)
-	}
-	if st.complete {
-		return st, release, nil
+	if st.truncatedAt == 0 {
+		if st.complete, err = h.st.tipComplete(ctx, head, fp); err != nil {
+			return fail(err)
+		}
+		if st.complete {
+			return st, release, nil
+		}
 	}
 	missing, err := h.st.missing(ctx, st.order, st.pos)
 	if err != nil {
@@ -166,12 +170,45 @@ func shallowFingerprint(path string) (string, error) {
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
-// revList streams `git rev-list <head>`; its order is git log's default order.
-func revList(ctx context.Context, runner wsgit.StreamRunner, root, head string) ([]string, error) {
+// window resolves head's rev-list window bounded by MaxHistoryCommits.
+// When history exceeds MaxHistoryCommits, it returns the newest
+// MaxHistoryCommits OIDs and truncatedAt == MaxHistoryCommits; otherwise it
+// returns the full order and truncatedAt == 0.
+func (m *Manager) window(ctx context.Context, runner wsgit.StreamRunner, root, head string) ([]string, int, error) {
+	limit := m.opts.MaxHistoryCommits
+	maxCount := 0
+	if limit > 0 {
+		maxCount = limit + 1
+	}
+	order, err := revList(ctx, runner, root, head, maxCount)
+	if err != nil {
+		return nil, 0, err
+	}
+	if limit > 0 && len(order) > limit {
+		return order[:limit], limit, nil
+	}
+	return order, 0, nil
+}
+
+// revList streams `git rev-list` for head (bounded to maxCount when > 0);
+// its order is git log's default order.
+func revList(ctx context.Context, runner wsgit.StreamRunner, root, head string, maxCount int) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	args := []string{"rev-list", head}
+	if maxCount > 0 {
+		args = []string{"rev-list", fmt.Sprintf("--max-count=%d", maxCount), head}
+	}
 	var order []string
 	err := runner.StreamGit(ctx, root, func(rd io.Reader) error {
 		sc := bufio.NewScanner(rd)
-		for sc.Scan() {
+		for n := 0; sc.Scan(); n++ {
+			if n%ctxCheckStride == 0 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
 			line := strings.TrimSpace(sc.Text())
 			if line == "" {
 				continue
@@ -182,7 +219,7 @@ func revList(ctx context.Context, runner wsgit.StreamRunner, root, head string) 
 			order = append(order, line)
 		}
 		return sc.Err()
-	}, "rev-list", head)
+	}, args...)
 	if err != nil {
 		return nil, err
 	}

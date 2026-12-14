@@ -13,6 +13,8 @@ import (
 // until the caller releases it.
 type backfillTarget struct {
 	root, dir, head, fp string
+	order               []string
+	truncatedAt         int
 	h                   *handle
 }
 
@@ -155,7 +157,15 @@ func (m *Manager) prepare(ctx context.Context, runner wsgit.StdinStreamRunner, r
 	if err != nil {
 		return backfillTarget{}, false, err
 	}
-	t := backfillTarget{root: root, dir: dir, head: head, fp: fp, h: h}
+	order, truncatedAt, err := m.window(ctx, runner, root, head)
+	if err != nil {
+		m.release(h)
+		return backfillTarget{}, false, err
+	}
+	t := backfillTarget{root: root, dir: dir, head: head, fp: fp, order: order, truncatedAt: truncatedAt, h: h}
+	if truncatedAt > 0 {
+		return t, false, nil
+	}
 	complete, err := h.st.tipComplete(ctx, head, fp)
 	if err != nil {
 		m.release(h)
@@ -199,12 +209,8 @@ func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t ba
 	if err := st.syncShallow(ctx, t.fp); err != nil {
 		return err
 	}
-	order, err := revList(ctx, runner, t.root, t.head)
-	if err != nil {
-		return err
-	}
-	pos := orderIndex(order)
-	missing, err := st.missing(ctx, order, pos)
+	pos := orderIndex(t.order)
+	missing, err := st.missing(ctx, t.order, pos)
 	if err != nil {
 		return err
 	}
@@ -226,14 +232,17 @@ func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t ba
 	}
 	// Recheck from the database: the tip records completeness, so it must
 	// never be written over a gap (for example a commit git log skipped).
-	still, err := st.missing(ctx, order, pos)
+	still, err := st.missing(ctx, t.order, pos)
 	if err != nil {
 		return err
 	}
 	if len(still) > 0 {
 		return fmt.Errorf("wsrationalecache: %d commits still missing after backfill", len(still))
 	}
-	return st.recordTip(ctx, t.head, t.fp, len(order), m.opts.Now())
+	if t.truncatedAt > 0 {
+		return nil
+	}
+	return st.recordTip(ctx, t.head, t.fp, len(t.order), m.opts.Now())
 }
 
 // renewLeases extends both leases in acquisition order.
