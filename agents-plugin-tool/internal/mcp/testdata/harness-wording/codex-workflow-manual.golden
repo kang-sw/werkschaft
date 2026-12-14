@@ -212,7 +212,7 @@ Ask unanswered items in order, omitting empty groups. Show each policy question 
 - Stop on unsettled queue items (except `auto_confirmed:`), a blocked handler, or unagreed persistence.
 - On occupied `impl/*` roots, use a `housekeeping` worktree (launch handler there); **`revise` writes on the worker's `impl` branch**.
 - Commit lead writes via `ws/git.commit` using `expected_branch`; the handler commits its own edits.
-- Suggest the next step (child for epic, Run for `ready/`). End standalone Ticket runs with `Ticket: ai-docs/tickets/<status>/<stem>.md` per written ticket, last on its own final line.
+- Next step: start Run for `ready/` or post a `wb:add` ask (child for epic). End standalone Ticket runs with `Ticket: ai-docs/tickets/<status>/<stem>.md` per written ticket, last on its own final line.
 
 ## Delegate (ws:lead-delegate)
 
