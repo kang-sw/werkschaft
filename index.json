@@ -369,9 +369,6 @@
     "261214-bug-compaction-checkpoint-timeout-and-ghost-cut": {
       "registered_at": "2026-12-14T09:43:57Z"
     },
-    "261214-bug-exec-stop-cleanup-pending-and-worker-commit-guard": {
-      "registered_at": "2026-12-14T09:44:07Z"
-    },
     "261214-bug-session-children-full-key-store-scan": {
       "registered_at": "2026-12-14T07:35:10Z",
       "lease": {
@@ -450,7 +447,14 @@
       }
     },
     "261214-feat-whiteboard-open-filter-default": {
-      "registered_at": "2026-12-14T08:54:32Z"
+      "registered_at": "2026-12-14T08:54:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T11:35:22Z"
+      }
     },
     "261214-feat-window-capture-instant-trigger-and-full-attach": {
       "registered_at": "2026-12-14T09:00:29Z"
