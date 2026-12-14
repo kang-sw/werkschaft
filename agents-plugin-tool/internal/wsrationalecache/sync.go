@@ -41,6 +41,8 @@ type headState struct {
 	// incomplete says more than the caller's limit was missing; nothing was
 	// fetched.
 	incomplete bool
+	// stale says capped delta inserts crossed the trim threshold.
+	stale bool
 }
 
 // commits serves one pathless scan: sync the small delta inline, then load
@@ -49,6 +51,9 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 	st, release, err := m.syncHead(ctx, runner, root, m.opts.DeltaLimit)
 	if err != nil {
 		return wsrationale.CommitSet{}, false, err
+	}
+	if release == nil {
+		return wsrationale.CommitSet{}, false, nil
 	}
 	defer release()
 	if st.incomplete {
@@ -67,7 +72,11 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 				fmt.Fprintf(m.opts.Log, "wsrationalecache: drop stale tip %s: %v\n", st.head, err)
 			}
 		}
+		m.onIncomplete(root, runner)
 		return wsrationale.CommitSet{}, false, nil
+	}
+	if st.stale {
+		m.onIncomplete(root, runner)
 	}
 	if !st.complete && st.truncatedAt == 0 {
 		// load verified every rev-list OID in its snapshot; the tip is only a
@@ -88,6 +97,18 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 	if err != nil {
 		return headState{}, nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return headState{}, nil, err
+	}
+	m.mu.Lock()
+	closed := m.closed
+	m.mu.Unlock()
+	if closed {
+		return headState{}, nil, ErrClosed
+	}
+	if m.oversized(dir) {
+		return headState{}, nil, nil
+	}
 	head, shallowPath, err := resolveHead(ctx, runner, root)
 	if err != nil {
 		return headState{}, nil, err
@@ -105,7 +126,18 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 		release()
 		return headState{}, nil, err
 	}
-	st := headState{store: h.st, head: head, fp: fp, maxDBBytes: m.opts.MaxDBBytes, olderLimit: m.protectedCount(dir, root) + 2*m.opts.TrimBatch}
+	p := m.protectedCount(dir, root)
+	st := headState{store: h.st, head: head, fp: fp, maxDBBytes: m.opts.MaxDBBytes, olderLimit: p + 2*m.opts.TrimBatch}
+	if m.opts.MaxDBBytes > 0 {
+		live, _, err := h.st.pageBytes(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		if live > m.opts.MaxDBBytes {
+			st.incomplete = true
+			return st, release, nil
+		}
+	}
 	if err := h.st.syncShallow(ctx, fp); err != nil {
 		return fail(err)
 	}
@@ -129,8 +161,27 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 		st.incomplete = true
 		return st, release, nil
 	}
-	if err := h.st.fetchAndInsert(ctx, runner, root, fp, missing, m.opts.ChunkSize); err != nil {
-		return fail(err)
+	if len(missing) > 0 {
+		if err := h.st.fetchAndInsert(ctx, runner, root, fp, missing, m.opts.ChunkSize); err != nil {
+			return fail(err)
+		}
+		if m.opts.MaxDBBytes > 0 {
+			live, _, err := h.st.pageBytes(ctx)
+			if err != nil {
+				return fail(err)
+			}
+			if live > m.opts.MaxDBBytes {
+				st.incomplete = true
+				return st, release, nil
+			}
+		}
+		if st.truncatedAt > 0 && len(st.order) > 0 {
+			stale, err := h.st.staleProbe(ctx, st.order[len(st.order)-1], p+m.opts.TrimBatch)
+			if err != nil {
+				return fail(err)
+			}
+			st.stale = stale
+		}
 	}
 	return st, release, nil
 }
