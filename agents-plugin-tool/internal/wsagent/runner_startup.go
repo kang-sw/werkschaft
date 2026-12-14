@@ -272,6 +272,8 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			}
 		}
 	}
+	var drainedParents []string
+	open, drainedParents = r.drainLegacyChildMail(all, open, dead)
 	open = r.expireBeforeServing(open, dead)
 	orphans := r.orphansAtStart(open)
 	startup := make([]*conv, 0, len(open))
@@ -327,7 +329,6 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			}
 			if r.durableProcess(c.rec.Backend) {
 				c.kick()
-				c.releaseHeld()
 				return
 			}
 			// Re-run only startup work whose earlier signal may have been
@@ -346,17 +347,14 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	// All records are loaded now, including children sorted after their lead.
 	for _, c := range startup {
 		c.do(func() {
-			// Release a persisted HeldTurn whose background work ended
-			// with the previous daemon (open children still hold it).
-			if c.rec.Parent != nil && c.rec.HolderID == "" && !r.durableProcess(c.rec.Backend) {
-				c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
 			}
 			c.spawnDirty = true
 			c.live.writeSnapshot()
 		})
 	}
-	// A child loaded before its parent found no parent to report to.
-	r.deliverPending()
+	r.flushDrainedLegacyParents(drainedParents)
 	r.startParkSweeper()
 	r.startSupervisor()
 	if r.opts.Holders == nil {
