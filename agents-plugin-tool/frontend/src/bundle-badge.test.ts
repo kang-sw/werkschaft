@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { PRESETS, TIER_SIZES, validText, validColor, validSize, valid, validPartial, foreground, contrastRatio, read, resolve, readTiers, resolveTier, isHarness, apply, clear, carried, sync, expectedBadges, expectedTiers, sameBadges, sameTiers } from "./bundle-badge.ts";
+import { PRESETS, TIER_SIZES, validText, validColor, validSize, valid, validPartial, foreground, contrastRatio, read, resolve, readTiers, resolveTier, isHarness, apply, clear, carried, sync, expectedBadges, expectedTiers, sameBadges, sameTiers, stageBadges } from "./bundle-badge.ts";
 import type { Badges, TierBadges, BundleMap } from "./bundle-badge.ts";
 
 interface Fixture {
@@ -747,4 +747,112 @@ test("sameBadges and sameTiers compare own keys without sorting, ignore color ca
     sameTiers({ alpha: { constructor: { mode: "harness" } } } as unknown as TierBadges, { alpha: {} }),
     false,
   );
+});
+
+test("stageBadges immutably handles saved vs edited, preserve, clear, and rename", () => {
+  const alphaBadge = Object.freeze({ text: "AL", color: "#ABCDEF" });
+  const betaBadge = Object.freeze({ text: "BE", color: "#112233" });
+  const savedBadges: Badges = Object.freeze({ alpha: alphaBadge, beta: betaBadge });
+
+  const alphaSmall = Object.freeze({ mode: "harness" as const });
+  const alphaMed = Object.freeze({ mode: "custom" as const, color: "#ABCDEF" });
+  const alphaSlots = Object.freeze({ small: alphaSmall, medium: alphaMed });
+  const betaSlots = Object.freeze({ large: Object.freeze({ mode: "custom" as const, color: "#223344" }) });
+  const savedTiers: TierBadges = Object.freeze({ alpha: alphaSlots, beta: betaSlots });
+
+  // Saved vs edited match (including hex case difference and legacy tier text): exact identity preserved.
+  const caseMatch = stageBadges(
+    savedBadges,
+    savedTiers,
+    "alpha",
+    "alpha",
+    { text: "AL", color: "#abcdef" },
+    { small: { mode: "harness", text: "XX" }, medium: { mode: "custom", text: "M2", color: "#abcdef" } },
+  );
+  assert.equal(caseMatch.badges, savedBadges);
+  assert.equal(caseMatch.tierBadges, savedTiers);
+
+  // Preserve mode (undefined badge and undefined tiers) on same name returns exact identity.
+  const preservedSame = stageBadges(savedBadges, savedTiers, "alpha", "alpha", undefined, undefined);
+  assert.equal(preservedSame.badges, savedBadges);
+  assert.equal(preservedSame.tierBadges, savedTiers);
+
+  // Edit badge only (tiers preserved via undefined): tierBadges keeps identity; sibling badge keeps identity.
+  const badgeEdited = stageBadges(savedBadges, savedTiers, "alpha", "alpha", { text: "AX", color: "#123456" }, undefined);
+  assert.notEqual(badgeEdited.badges, savedBadges);
+  assert.equal(badgeEdited.tierBadges, savedTiers);
+  assert.equal(badgeEdited.badges.beta, betaBadge);
+  assert.deepEqual(badgeEdited.badges.alpha, { text: "AX", color: "#123456" });
+
+  // Edit one tier slot only (badge preserved via undefined): badges keeps identity; unchanged slot and sibling keep identity.
+  const tierEdited = stageBadges(
+    savedBadges,
+    savedTiers,
+    "alpha",
+    "alpha",
+    undefined,
+    { small: { mode: "harness" }, medium: { mode: "custom", color: "#1d7348" } },
+  );
+  assert.equal(tierEdited.badges, savedBadges);
+  assert.notEqual(tierEdited.tierBadges, savedTiers);
+  assert.equal(tierEdited.tierBadges.beta, betaSlots);
+  assert.equal(tierEdited.tierBadges.alpha?.small, alphaSmall);
+  assert.deepEqual(tierEdited.tierBadges.alpha?.medium, { mode: "custom", color: "#1d7348" });
+
+  // Clear badge (null) while preserving tiers, and clear tiers (null or inherit-only) while preserving badge.
+  const badgeCleared = stageBadges(savedBadges, savedTiers, "alpha", "alpha", null, undefined);
+  assert.equal("alpha" in badgeCleared.badges, false);
+  assert.equal(badgeCleared.badges.beta, betaBadge);
+  assert.equal(badgeCleared.tierBadges, savedTiers);
+
+  const tiersCleared = stageBadges(savedBadges, savedTiers, "alpha", "alpha", undefined, { small: { mode: "inherit" } });
+  assert.equal(tiersCleared.badges, savedBadges);
+  assert.equal("alpha" in tiersCleared.tierBadges, false);
+  assert.equal(tiersCleared.tierBadges.beta, betaSlots);
+
+  // Clearing an already-absent entry is a no-op by identity.
+  const clearMissing = stageBadges(savedBadges, savedTiers, "missing", "missing", null, null);
+  assert.equal(clearMissing.badges, savedBadges);
+  assert.equal(clearMissing.tierBadges, savedTiers);
+
+  // Rename with preserve (undefined) moves both entries by identity without mutating saved maps.
+  const renamedPreserve = stageBadges(savedBadges, savedTiers, "alpha", "gamma", undefined, undefined);
+  assert.notEqual(renamedPreserve.badges, savedBadges);
+  assert.notEqual(renamedPreserve.tierBadges, savedTiers);
+  assert.equal("alpha" in renamedPreserve.badges, false);
+  assert.equal("alpha" in renamedPreserve.tierBadges, false);
+  assert.equal(renamedPreserve.badges.gamma, alphaBadge);
+  assert.equal(renamedPreserve.badges.beta, betaBadge);
+  assert.equal(renamedPreserve.tierBadges.gamma, alphaSlots);
+  assert.equal(renamedPreserve.tierBadges.beta, betaSlots);
+  assert.equal("alpha" in savedBadges, true);
+  assert.equal("alpha" in savedTiers, true);
+
+  // Rename + clear badge + edit tiers in one call.
+  const renameMixed = stageBadges(
+    savedBadges,
+    savedTiers,
+    "alpha",
+    "gamma",
+    null,
+    { small: { mode: "harness" } },
+  );
+  assert.equal("alpha" in renameMixed.badges, false);
+  assert.equal("gamma" in renameMixed.badges, false);
+  assert.equal(renameMixed.badges.beta, betaBadge);
+  assert.equal("alpha" in renameMixed.tierBadges, false);
+  assert.equal(renameMixed.tierBadges.gamma?.small, alphaSmall);
+  assert.deepEqual(renameMixed.tierBadges.gamma, { small: { mode: "harness" } });
+  assert.equal(renameMixed.tierBadges.beta, betaSlots);
+
+  // New bundle creation and null/undefined maps + prototype-safe keys.
+  const created = stageBadges(null, undefined, "", "constructor", { text: "CN", color: "#2457c5" }, { small: { mode: "custom", color: "#1d7348" } });
+  assert.equal(Object.hasOwn(created.badges, "constructor"), true);
+  assert.deepEqual(created.badges.constructor, { text: "CN", color: "#2457c5" });
+  assert.deepEqual(created.tierBadges.constructor, { small: { mode: "custom", color: "#1d7348" } });
+
+  // Deleting via empty finalName drops orig without touching sibling.
+  const deleted = stageBadges(savedBadges, savedTiers, "alpha", "", undefined, undefined);
+  assert.deepEqual(deleted.badges, { beta: betaBadge });
+  assert.deepEqual(deleted.tierBadges, { beta: betaSlots });
 });

@@ -58,18 +58,31 @@ const assertPainted = (span, slug, badge, harness = 'codex', tier = null, titleH
   assert.equal(span.getAttribute('data-h'), harness, 'data-h keeps the actual harness');
   assert.equal(span.getAttribute('data-tier-bundle'), slug);
   assert.equal(span.getAttribute('data-tier-bundle-tier'), tier);
-  assert.equal(span.getAttribute('data-hb-text'), badge.text);
-  assert.equal(span.style.getPropertyValue('--hb-bg'), badge.color);
-  assert.equal(span.style.getPropertyValue('--hb-fg'), BB.foreground(badge.color));
+  if (badge.text) {
+    assert.equal(span.getAttribute('data-hb-text'), badge.text);
+  } else {
+    assert.equal(span.getAttribute('data-hb-text'), null);
+  }
+  if (badge.color) {
+    assert.equal(span.getAttribute('data-hb-bg'), '1');
+    assert.equal(span.style.getPropertyValue('--hb-bg'), badge.color);
+    assert.equal(span.style.getPropertyValue('--hb-fg'), BB.foreground(badge.color));
+  } else {
+    assert.equal(span.getAttribute('data-hb-bg'), null);
+    assert.equal(span.style.getPropertyValue('--hb-bg'), '');
+    assert.equal(span.style.getPropertyValue('--hb-fg'), '');
+  }
   assert.equal(span.getAttribute('title'), slug + ' bundle · runs on ' + titleHarness);
 };
 const assertDefault = (span, harness = 'codex') => {
   assert.ok(span, 'span.hb exists');
   assert.equal(span.getAttribute('data-h'), harness);
   assert.equal(span.getAttribute('data-hb-text'), null);
+  assert.equal(span.getAttribute('data-hb-bg'), null);
   assert.equal(span.getAttribute('data-tier-bundle'), null);
   assert.equal(span.getAttribute('data-tier-bundle-tier'), null);
   assert.equal(span.style.getPropertyValue('--hb-bg'), '');
+  assert.equal(span.style.getPropertyValue('--hb-fg'), '');
 };
 
 test('seeded Global badge paints the matrix and the modal preview on canonical span.hb', async () => {
@@ -320,7 +333,7 @@ test('Project bare rows carry the Global badge of the selected bundle by flat sl
   const f = await mountEditor({scope: 'project', badges: {a: ax}, storedGlobal: {bundles: {a: single()}}, storedProject: {bare: {small: 'a'}}});
   const span = refBadge(f.card, '[data-bare="small"] .tr-ref-badge');
   assert.equal(span.hidden, false);
-  assertPainted(span, 'a', ax, 'codex', 'small');
+  assertPainted(span, 'a', ax, 'codex', null);
   follows(span, f.card.querySelector('[data-bare="small"] .bsel'));
   assertHiddenRef(refBadge(f.card, '[data-bare="medium"] .tr-ref-badge'));
   change(f.card.querySelector('[data-bare="small"] .bsel'), 'codex.small');
@@ -368,57 +381,70 @@ test('multi-tier badge editor modes, live modal previews, and bundle-level inher
     badges: {m: {text: 'MB', color: '#2457c5'}},
     tierBadges: {
       m: {
-        small: {mode: 'harness'},
+        small: {mode: 'harness', future: 'keep'},
         medium: {mode: 'custom', text: 'M2', color: '#1d7348'},
         xlarge: {mode: 'custom', text: 'XL', color: '#c0262d'}
       },
       gone: {small: {mode: 'harness'}}
     },
-    storedGlobal: {bundles: {m: multi(bundleSlots)}}
+    storedGlobal: {bundles: {m: multi(bundleSlots), u: multi(bundleSlots)}}
   });
   const s = f.state.scopes.global;
   assert.deepEqual(plain(s.tierBadges), {
-    m: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M2', color: '#1d7348'}}
-  }, 'prunes absent bundles and unconfigured xlarge slot on seed without dirtying');
+    m: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#1d7348'}}
+  }, 'strips legacy text, prunes absent bundles and unconfigured xlarge slot on seed without dirtying');
   assert.equal(f.card.querySelector('.tr-save').disabled, true);
 
   const d = openBundle(f, 'm');
+  assert.equal(d.querySelector('.bm-tier-badge-text'), null, 'no per-slot text input rendered in modal');
   assert.equal(slotRow(d, 'xlarge').querySelector('.bm-tier-badge-editor'), null, 'unset slot gets no tier badge editor');
 
   const smEd = slotRow(d, 'small').querySelector('.bm-tier-badge-editor');
   assert.equal(smEd.querySelector('.bm-tier-badge-mode').value, 'harness');
-  assert.equal(smEd.querySelector('.bm-tier-badge-text').hidden, true);
   assert.equal(smEd.querySelector('.bm-tier-badge-color').hidden, true);
-  assertDefault(smEd.querySelector('.bm-tier-badge-preview'), 'codex');
+  assertPainted(smEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MB'}, 'codex', 'small');
 
   const mdEd = slotRow(d, 'medium').querySelector('.bm-tier-badge-editor');
   assert.equal(mdEd.querySelector('.bm-tier-badge-mode').value, 'custom');
-  assert.equal(mdEd.querySelector('.bm-tier-badge-text').hidden, false);
-  assert.equal(mdEd.querySelector('.bm-tier-badge-text').value, 'M2');
   assert.equal(mdEd.querySelector('.bm-tier-badge-color').hidden, false);
   assert.equal(mdEd.querySelector('.bm-tier-badge-color').value, '#1d7348');
-  assertPainted(mdEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'M2', color: '#1d7348'}, 'claude', 'medium');
+  assertPainted(mdEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MB', color: '#1d7348'}, 'claude', 'medium');
 
   const lgEd = slotRow(d, 'large').querySelector('.bm-tier-badge-editor');
   assert.equal(lgEd.querySelector('.bm-tier-badge-mode').value, 'inherit');
-  assert.equal(lgEd.querySelector('.bm-tier-badge-text').hidden, true);
+  assert.equal(lgEd.querySelector('.bm-tier-badge-color').hidden, true);
   assertPainted(lgEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MB', color: '#2457c5'}, 'agy', 'large');
 
   // Updating the bundle-level badge refreshes inherit slots live while leaving overrides intact.
   d.querySelector('.bm-badge-swatch[data-color="#9a3a73"]').click();
   assertPainted(lgEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MB', color: '#9a3a73'}, 'agy', 'large');
-  assertDefault(smEd.querySelector('.bm-tier-badge-preview'), 'codex');
-  assertPainted(mdEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'M2', color: '#1d7348'}, 'claude', 'medium');
+  assertPainted(smEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MB'}, 'codex', 'small');
+  assertPainted(mdEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MB', color: '#1d7348'}, 'claude', 'medium');
+  change(d.querySelector('.bm-badge-text'), 'MX');
+  assertPainted(smEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MX'}, 'codex', 'small');
+  assertPainted(mdEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MX', color: '#1d7348'}, 'claude', 'medium');
 
   // Switching small from harness -> custom -> inherit updates preview and control visibility live.
   change(smEd.querySelector('.bm-tier-badge-mode'), 'custom');
-  assert.equal(smEd.querySelector('.bm-tier-badge-text').hidden, false);
-  change(smEd.querySelector('.bm-tier-badge-text'), 'S9');
+  assert.equal(smEd.querySelector('.bm-tier-badge-color').hidden, false);
   change(smEd.querySelector('.bm-tier-badge-color'), '#0e7a83');
-  assertPainted(smEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'S9', color: '#0e7a83'}, 'codex', 'small');
+  assertPainted(smEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MX', color: '#0e7a83'}, 'codex', 'small');
   change(smEd.querySelector('.bm-tier-badge-mode'), 'inherit');
-  assert.equal(smEd.querySelector('.bm-tier-badge-text').hidden, true);
-  assertPainted(smEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MB', color: '#9a3a73'}, 'codex', 'small');
+  assert.equal(smEd.querySelector('.bm-tier-badge-color').hidden, true);
+  assertPainted(smEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MX', color: '#9a3a73'}, 'codex', 'small');
+  d.querySelector('.bm-cancel-btn').click();
+  await tick();
+
+  // Unset bundle badge + custom slot renders bg-only (native harness glyph + tier custom color).
+  const du = openBundle(f, 'u');
+  const uSmEd = slotRow(du, 'small').querySelector('.bm-tier-badge-editor');
+  change(uSmEd.querySelector('.bm-tier-badge-mode'), 'custom');
+  change(uSmEd.querySelector('.bm-tier-badge-color'), '#6a4fc4');
+  assertPainted(uSmEd.querySelector('.bm-tier-badge-preview'), 'u', {color: '#6a4fc4'}, 'codex', 'small');
+  change(uSmEd.querySelector('.bm-tier-badge-mode'), 'harness');
+  assertDefault(uSmEd.querySelector('.bm-tier-badge-preview'), 'codex');
+  du.querySelector('.bm-cancel-btn').click();
+  await tick();
 });
 
 test('per-tier custom validation blocks Apply and clears on fix or mode switch', async () => {
@@ -428,35 +454,34 @@ test('per-tier custom validation blocks Apply and clears on fix or mode switch',
     storedGlobal: {bundles: {m: multi({small: {harness: 'codex', model: 'm-s'}, medium: {harness: 'claude', model: 'm-m'}})}}
   });
   const d = openBundle(f, 'm');
+  assert.equal(d.querySelectorAll('.bm-tier-badge-text').length, 0);
   const smRow = slotRow(d, 'small');
   const smEd = smRow.querySelector('.bm-tier-badge-editor');
 
+  // Switching to custom seeds presets[0] color immediately and retains bundle text.
   change(smEd.querySelector('.bm-tier-badge-mode'), 'custom');
-  assert.equal(d.querySelector('.bm-apply-btn').disabled, true, 'empty custom text blocks Apply');
-  assert.equal(smEd.querySelector('.bm-tier-badge-err').hidden, false);
-  assert.ok(smEd.querySelector('.bm-tier-badge-text').classList.contains('is-invalid'));
-  assert.ok(smRow.classList.contains('is-invalid-row'));
-  assertPainted(smEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MB', color: '#2457c5'}, 'codex', 'small');
-
-  for (const bad of ['A', 'ABC', 'A-', '한글']) {
-    change(smEd.querySelector('.bm-tier-badge-text'), bad);
-    assert.equal(d.querySelector('.bm-apply-btn').disabled, true, 'invalid tier text ' + bad);
-    assert.equal(smEd.querySelector('.bm-tier-badge-err').hidden, false);
-  }
-
-  change(smEd.querySelector('.bm-tier-badge-text'), 'S1');
   assert.equal(d.querySelector('.bm-apply-btn').disabled, false);
   assert.equal(smEd.querySelector('.bm-tier-badge-err').hidden, true);
-  assert.equal(smEd.querySelector('.bm-tier-badge-text').classList.contains('is-invalid'), false);
+  assertPainted(smEd.querySelector('.bm-tier-badge-preview'), 'm', {text: 'MB', color: BB.PRESETS[0].color}, 'codex', 'small');
 
   change(smEd.querySelector('.bm-tier-badge-color'), 'not-hex');
   assert.equal(d.querySelector('.bm-apply-btn').disabled, true, 'invalid tier hex blocks Apply');
+  assert.equal(smEd.querySelector('.bm-tier-badge-err').hidden, false);
   assert.ok(smEd.querySelector('.bm-tier-badge-color').classList.contains('is-invalid'));
+  assert.ok(smRow.classList.contains('is-invalid-row'));
+
+  change(smEd.querySelector('.bm-tier-badge-color'), '#1d7348');
+  assert.equal(d.querySelector('.bm-apply-btn').disabled, false);
+  assert.equal(smEd.querySelector('.bm-tier-badge-err').hidden, true);
+  assert.equal(smEd.querySelector('.bm-tier-badge-color').classList.contains('is-invalid'), false);
 
   // Switching back to harness clears validation block without needing valid custom inputs.
+  change(smEd.querySelector('.bm-tier-badge-color'), 'not-hex');
+  assert.equal(d.querySelector('.bm-apply-btn').disabled, true);
   change(smEd.querySelector('.bm-tier-badge-mode'), 'harness');
   assert.equal(d.querySelector('.bm-apply-btn').disabled, false);
   assert.equal(smEd.querySelector('.bm-tier-badge-err').hidden, true);
+  assert.equal(smEd.querySelector('.bm-tier-badge-color').hidden, true);
 });
 
 test('per-tier modal Cancel discards edits while Apply stages atomically without saving', async () => {
@@ -468,7 +493,7 @@ test('per-tier modal Cancel discards edits while Apply stages atomically without
   const s = f.state.scopes.global;
   let d = openBundle(f, 'm');
   change(slotRow(d, 'medium').querySelector('.bm-tier-badge-mode'), 'custom');
-  change(slotRow(d, 'medium').querySelector('.bm-tier-badge-text'), 'M2');
+  change(slotRow(d, 'medium').querySelector('.bm-tier-badge-color'), '#6a4fc4');
   d.querySelector('.bm-cancel-btn').click();
   await tick();
   assert.deepEqual(plain(s.tierBadges), {m: {small: {mode: 'harness'}}});
@@ -477,15 +502,15 @@ test('per-tier modal Cancel discards edits while Apply stages atomically without
 
   d = openBundle(f, 'm');
   change(slotRow(d, 'medium').querySelector('.bm-tier-badge-mode'), 'custom');
-  change(slotRow(d, 'medium').querySelector('.bm-tier-badge-text'), 'M2');
   change(slotRow(d, 'medium').querySelector('.bm-tier-badge-color'), '#6a4fc4');
   await applyBundle(f);
   assert.equal(f.saves.length, 0, 'Apply stages in draft without writing to server');
   assert.equal(f.card.querySelector('.tr-save').disabled, false);
   assert.deepEqual(plain(s.tierBadges), {
-    m: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M2', color: '#6a4fc4'}}
+    m: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#6a4fc4'}}
   });
-  assertPainted(slotCellBadge(f, 'm', 2), 'm', {text: 'M2', color: '#6a4fc4'}, 'claude', 'medium');
+  assertDefault(slotCellBadge(f, 'm', 1), 'codex');
+  assertPainted(slotCellBadge(f, 'm', 2), 'm', {color: '#6a4fc4'}, 'claude', 'medium');
 });
 
 test('readOnly, Project, legacy, and single-slot bundles hide tier editor; multi-to-single clears tier overrides', async () => {
@@ -493,23 +518,23 @@ test('readOnly, Project, legacy, and single-slot bundles hide tier editor; multi
   const fRo = await mountEditor({
     editable: false,
     badges: {m: {text: 'MB', color: '#2457c5'}},
-    tierBadges: {m: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M2', color: '#1d7348'}}},
+    tierBadges: {m: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#1d7348'}}},
     storedGlobal: {bundles: {m: multi(slots)}}
   });
-  assertDefault(slotCellBadge(fRo, 'm', 1), 'codex');
-  assertPainted(slotCellBadge(fRo, 'm', 2), 'm', {text: 'M2', color: '#1d7348'}, 'claude', 'medium');
+  assertPainted(slotCellBadge(fRo, 'm', 1), 'm', {text: 'MB'}, 'codex', 'small');
+  assertPainted(slotCellBadge(fRo, 'm', 2), 'm', {text: 'MB', color: '#1d7348'}, 'claude', 'medium');
   openBundle(fRo, 'm');
   assert.equal(modal(fRo).querySelector('.bm-tier-badge-editor'), null, 'read-only Global hides tier badge editor');
 
   const fProj = await mountEditor({
     scope: 'project',
     badges: {m: {text: 'MB', color: '#2457c5'}},
-    tierBadges: {m: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M2', color: '#1d7348'}}},
+    tierBadges: {m: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#1d7348'}}},
     storedGlobal: {bundles: {m: multi(slots)}},
     storedProject: {bundles: {leg: multi({small: {harness: 'agy', model: 'leg-s'}})}}
   });
-  assertDefault(slotCellBadge(fProj, 'm', 1), 'codex');
-  assertPainted(slotCellBadge(fProj, 'm', 2), 'm', {text: 'M2', color: '#1d7348'}, 'claude', 'medium');
+  assertPainted(slotCellBadge(fProj, 'm', 1), 'm', {text: 'MB'}, 'codex', 'small');
+  assertPainted(slotCellBadge(fProj, 'm', 2), 'm', {text: 'MB', color: '#1d7348'}, 'claude', 'medium');
   const legacyOpener = fProj.card.querySelector('[data-bundle-row="leg"] .bm-name-btn');
   legacyOpener.click();
   assert.equal(modal(fProj).querySelector('.bm-badge'), null, 'legacy project modal has no bundle badge editor');
@@ -517,7 +542,7 @@ test('readOnly, Project, legacy, and single-slot bundles hide tier editor; multi
 
   const fSingle = await mountEditor({
     badges: {},
-    tierBadges: {m: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M2', color: '#1d7348'}}},
+    tierBadges: {m: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#1d7348'}}},
     storedGlobal: {bundles: {s: single(), m: multi(slots)}}
   });
   let d = openBundle(fSingle, 's');
@@ -545,19 +570,20 @@ test('matrix, graph terminal .tchip badges, inspector refCarriers, and project b
     large: {harness: 'agy', model: 'm-l'}
   };
   const mb = {text: 'MB', color: '#2457c5'};
-  const m2 = {text: 'M2', color: '#1d7348'};
+  const mTextOnly = {text: 'MB'};
+  const mCustomBg = {text: 'MB', color: '#1d7348'};
   const f = await mountEditor({
     badges: {m: mb},
-    tierBadges: {m: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M2', color: '#1d7348'}}},
+    tierBadges: {m: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#1d7348'}}},
     storedGlobal: {
-      bundles: {m: multi(slots)},
+      bundles: {m: multi(slots), u: multi(slots)},
       nodes: {review: {'*': 'm', small: 'm:small', medium: 'm:medium', large: 'm:large'}}
     }
   });
 
-  // Matrix columns: 1=small (harness override), 2=medium (custom override), 3=large (inherit bundle).
-  assertDefault(slotCellBadge(f, 'm', 1), 'codex');
-  assertPainted(slotCellBadge(f, 'm', 2), 'm', m2, 'claude', 'medium');
+  // Matrix columns: 1=small (harness override retains glyph), 2=medium (custom bg), 3=large (inherit bundle).
+  assertPainted(slotCellBadge(f, 'm', 1), 'm', mTextOnly, 'codex', 'small');
+  assertPainted(slotCellBadge(f, 'm', 2), 'm', mCustomBg, 'claude', 'medium');
   assertPainted(slotCellBadge(f, 'm', 3), 'm', mb, 'agy', 'large');
 
   // Graph bundle terminal and .tchip badges.
@@ -567,18 +593,18 @@ test('matrix, graph terminal .tchip badges, inspector refCarriers, and project b
   assertPainted(topCarrier, 'm', mb, null, null, 'codex / claude / agy');
 
   const chipSmall = term.querySelector('.tchip[data-drop="bundle:m:small"] .tr-ref-badge');
-  assert.ok(chipSmall, 'harness override renders native span.hb in .tchip');
+  assert.ok(chipSmall, 'harness override renders retained-glyph span.hb in .tchip');
   assert.equal(chipSmall.hidden, false);
-  assertDefault(chipSmall, 'codex');
+  assertPainted(chipSmall, 'm', mTextOnly, 'codex', 'small');
 
   const chipMed = term.querySelector('.tchip[data-drop="bundle:m:medium"] .tr-ref-badge');
   assert.ok(chipMed, 'custom override renders custom span.hb in .tchip');
   assert.equal(chipMed.hidden, false);
-  assertPainted(chipMed, 'm', m2, 'claude', 'medium');
+  assertPainted(chipMed, 'm', mCustomBg, 'claude', 'medium');
 
   assert.equal(term.querySelector('.tchip[data-drop="bundle:m:large"] .tr-ref-badge'), null, 'inherit slot adds no .tchip badge');
 
-  // Inspector pointer rows show refCarrier precedence (including native harness span on harness override).
+  // Inspector pointer rows show refCarrier precedence (including retained-glyph span on harness override).
   selectNode(f.card, 'review');
   const insp = f.card.querySelector('[data-tier-inspector]');
   const starSpan = insp.querySelector('.prow .tr-ref-badge');
@@ -587,11 +613,11 @@ test('matrix, graph terminal .tchip badges, inspector refCarriers, and project b
 
   const excSmall = insp.querySelector('[data-exception="small"] .tr-ref-badge');
   assert.equal(excSmall.hidden, false);
-  assertDefault(excSmall, 'codex');
+  assertPainted(excSmall, 'm', mTextOnly, 'codex', 'small');
 
   const excMed = insp.querySelector('[data-exception="medium"] .tr-ref-badge');
   assert.equal(excMed.hidden, false);
-  assertPainted(excMed, 'm', m2, 'claude', 'medium');
+  assertPainted(excMed, 'm', mCustomBg, 'claude', 'medium');
 
   const excLarge = insp.querySelector('[data-exception="large"] .tr-ref-badge');
   assert.equal(excLarge.hidden, false);
@@ -601,23 +627,35 @@ test('matrix, graph terminal .tchip badges, inspector refCarriers, and project b
   const fProj = await mountEditor({
     scope: 'project',
     badges: {m: mb},
-    tierBadges: {m: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M2', color: '#1d7348'}}},
-    storedGlobal: {bundles: {m: multi(slots)}},
+    tierBadges: {m: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#1d7348'}}, u: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#c0262d'}}},
+    storedGlobal: {bundles: {m: multi(slots), u: multi(slots)}},
     storedProject: {bare: {small: 'm', medium: 'm:medium', large: 'm'}}
   });
   const bareSmall = refBadge(fProj.card, '[data-bare="small"] .tr-ref-badge');
   assert.equal(bareSmall.hidden, false);
-  assertDefault(bareSmall, 'codex');
+  assertPainted(bareSmall, 'm', mTextOnly, 'codex', 'small');
   const bareMed = refBadge(fProj.card, '[data-bare="medium"] .tr-ref-badge');
   assert.equal(bareMed.hidden, false);
-  assertPainted(bareMed, 'm', m2, 'claude', 'medium');
+  assertPainted(bareMed, 'm', mCustomBg, 'claude', 'medium');
   const bareLarge = refBadge(fProj.card, '[data-bare="large"] .tr-ref-badge');
   assert.equal(bareLarge.hidden, false);
   assertPainted(bareLarge, 'm', mb, 'agy', 'large');
   change(fProj.card.querySelector('[data-bare="large"] .bsel'), 'm:small');
   await tick();
   assert.equal(bareLarge.hidden, false);
-  assertDefault(bareLarge, 'codex');
+  assertPainted(bareLarge, 'm', mTextOnly, 'codex', 'small');
+
+  // Unset bundle + harness shows default span; unset bundle + custom shows bg-only span.
+  change(fProj.card.querySelector('[data-bare="small"] .bsel'), 'u:small');
+  await tick();
+  const bareSmallU = refBadge(fProj.card, '[data-bare="small"] .tr-ref-badge');
+  assert.equal(bareSmallU.hidden, false);
+  assertDefault(bareSmallU, 'codex');
+  change(fProj.card.querySelector('[data-bare="medium"] .bsel'), 'u:medium');
+  await tick();
+  const bareMedU = refBadge(fProj.card, '[data-bare="medium"] .tr-ref-badge');
+  assert.equal(bareMedU.hidden, false);
+  assertPainted(bareMedU, 'u', {color: '#c0262d'}, 'claude', 'medium');
 });
 
 test('per-tier Undo, Discard, Save, Omit, Clear, and Rename lifecycle', async () => {
@@ -632,7 +670,7 @@ test('per-tier Undo, Discard, Save, Omit, Clear, and Rename lifecycle', async ()
   // 1. Tier-only Apply is one undo step; Undo & Discard restore tierBadges.
   let d = openBundle(f, 'm');
   change(slotRow(d, 'medium').querySelector('.bm-tier-badge-mode'), 'custom');
-  change(slotRow(d, 'medium').querySelector('.bm-tier-badge-text'), 'M2');
+  change(slotRow(d, 'medium').querySelector('.bm-tier-badge-color'), '#1d7348');
   await applyBundle(f);
   assert.equal(s.undo.length, 1);
   assert.equal(f.card.querySelector('.tr-save').disabled, false);
@@ -644,7 +682,7 @@ test('per-tier Undo, Discard, Save, Omit, Clear, and Rename lifecycle', async ()
 
   d = openBundle(f, 'm');
   change(slotRow(d, 'medium').querySelector('.bm-tier-badge-mode'), 'custom');
-  change(slotRow(d, 'medium').querySelector('.bm-tier-badge-text'), 'M2');
+  change(slotRow(d, 'medium').querySelector('.bm-tier-badge-color'), '#1d7348');
   await applyBundle(f);
   f.card.querySelector('.tr-discard').click();
   await tick();
@@ -654,11 +692,10 @@ test('per-tier Undo, Discard, Save, Omit, Clear, and Rename lifecycle', async ()
   // 2. Tier-only Save sends tier_badges and omits unchanged badges.
   d = openBundle(f, 'm');
   change(slotRow(d, 'medium').querySelector('.bm-tier-badge-mode'), 'custom');
-  change(slotRow(d, 'medium').querySelector('.bm-tier-badge-text'), 'M2');
   change(slotRow(d, 'medium').querySelector('.bm-tier-badge-color'), '#1d7348');
   await applyBundle(f);
   let req = await saveRouting(f);
-  assert.deepEqual(req.tier_badges, {m: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M2', color: '#1d7348'}}});
+  assert.deepEqual(req.tier_badges, {m: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#1d7348'}}});
   assert.equal(Object.hasOwn(req, 'badges'), false);
   assert.deepEqual(plain(f.storedTierBadges()), req.tier_badges);
 
@@ -668,26 +705,26 @@ test('per-tier Undo, Discard, Save, Omit, Clear, and Rename lifecycle', async ()
   await applyBundle(f);
   req = await saveRouting(f);
   assert.equal(Object.hasOwn(req, 'tier_badges'), false, 'routing-only edit omits tier_badges');
-  assert.deepEqual(plain(f.storedTierBadges()), {m: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M2', color: '#1d7348'}}});
+  assert.deepEqual(plain(f.storedTierBadges()), {m: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#1d7348'}}});
 
   // 4. Rename-only moves tierBadges locally and leaves server move to daemon.
   d = openBundle(f, 'm');
   rename(f, 'm2');
   await applyBundle(f);
-  assert.deepEqual(plain(s.tierBadges), {m2: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M2', color: '#1d7348'}}});
+  assert.deepEqual(plain(s.tierBadges), {m2: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#1d7348'}}});
   req = await saveRouting(f);
   assert.deepEqual(req.bundle_rename, {from: 'm', to: 'm2'});
   assert.equal(Object.hasOwn(req, 'tier_badges'), false, 'rename-only leaves tier_badges sync to daemon');
-  assert.deepEqual(plain(f.storedTierBadges()), {m2: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M2', color: '#1d7348'}}});
+  assert.deepEqual(plain(f.storedTierBadges()), {m2: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#1d7348'}}});
 
   // 5. Rename + tier edit in one modal sends bundle_rename and post-rename tier_badges.
   d = openBundle(f, 'm2');
   rename(f, 'm3');
-  change(slotRow(d, 'medium').querySelector('.bm-tier-badge-text'), 'M3');
+  change(slotRow(d, 'medium').querySelector('.bm-tier-badge-color'), '#0e7a83');
   await applyBundle(f);
   req = await saveRouting(f);
   assert.deepEqual(req.bundle_rename, {from: 'm2', to: 'm3'});
-  assert.deepEqual(req.tier_badges, {m3: {small: {mode: 'harness'}, medium: {mode: 'custom', text: 'M3', color: '#1d7348'}}});
+  assert.deepEqual(req.tier_badges, {m3: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#0e7a83'}}});
   assert.deepEqual(plain(f.storedTierBadges()), req.tier_badges);
 
   // 6. Clearing a configured slot prunes its tier badge locally and on save via omission.
@@ -713,7 +750,7 @@ test('deleting a bundle or resetting Global scope prunes tierBadges locally and 
   const slots = {small: {harness: 'codex', model: 'm-s'}, medium: {harness: 'claude', model: 'm-m'}};
   const f = await mountEditor({
     badges: {},
-    tierBadges: {a: {small: {mode: 'harness'}}, b: {medium: {mode: 'custom', text: 'B2', color: '#2457c5'}}},
+    tierBadges: {a: {small: {mode: 'harness'}}, b: {medium: {mode: 'custom', color: '#2457c5'}}},
     storedGlobal: {bundles: {a: multi(slots), b: multi(slots)}}
   });
   const s = f.state.scopes.global;
@@ -722,10 +759,10 @@ test('deleting a bundle or resetting Global scope prunes tierBadges locally and 
   await tick();
   modal(f).querySelector('.tr-delete')._holdConfirm.confirm();
   await tick();
-  assert.deepEqual(plain(s.tierBadges), {b: {medium: {mode: 'custom', text: 'B2', color: '#2457c5'}}});
+  assert.deepEqual(plain(s.tierBadges), {b: {medium: {mode: 'custom', color: '#2457c5'}}});
   let req = await saveRouting(f);
   assert.equal(Object.hasOwn(req, 'tier_badges'), false, 'bundle delete leaves tier_badges pruning to daemon');
-  assert.deepEqual(plain(f.storedTierBadges()), {b: {medium: {mode: 'custom', text: 'B2', color: '#2457c5'}}});
+  assert.deepEqual(plain(f.storedTierBadges()), {b: {medium: {mode: 'custom', color: '#2457c5'}}});
 
   f.card.querySelector('[data-tier-reset="global"]').click();
   await tick();
@@ -733,4 +770,238 @@ test('deleting a bundle or resetting Global scope prunes tierBadges locally and 
   req = await saveRouting(f);
   assert.equal(Object.hasOwn(req, 'tier_badges'), false);
   assert.deepEqual(plain(f.storedTierBadges()), {});
+});
+
+test('routing-only model edit and rename with uppercase #ABCDEF colors and future fields omit badges and tier_badges', async () => {
+  const slots = {small: {harness: 'codex', model: 'm-s'}, medium: {harness: 'claude', model: 'm-m'}};
+  const rawBadges = {m: {text: 'MB', color: '#ABCDEF', futureBadge: 'keep'}};
+  const rawTiers = {
+    m: {
+      small: {mode: 'harness', futureHarness: 'keep'},
+      medium: {mode: 'custom', color: '#ABCDEF', text: 'LG', futureCustom: 1}
+    }
+  };
+  const f = await mountEditor({
+    badges: rawBadges,
+    tierBadges: rawTiers,
+    storedGlobal: {bundles: {m: multi(slots)}, nodes: {review: {'*': 'm'}}}
+  });
+  const s = f.state.scopes.global;
+  assert.equal(s.badges.m.color, '#ABCDEF', 'raw uppercase bundle color preserved in draft');
+  assert.equal(s.tierBadges.m.medium.color, '#ABCDEF', 'raw uppercase tier color preserved in draft');
+
+  // Opening and applying without edits stays clean despite uppercase #ABCDEF and lowercase <input type="color">.
+  let d = openBundle(f, 'm');
+  assert.equal(d.querySelector('.bm-tier-badge-text'), null);
+  assert.equal(d.querySelector('.bm-badge-picker').value, '#abcdef');
+  assert.equal(slotRow(d, 'medium').querySelector('.bm-tier-badge-color').value, '#abcdef');
+  await applyBundle(f);
+  assert.equal(f.card.querySelector('.tr-save').disabled, true, 'no-op apply keeps save disabled');
+
+  // Model-only routing edit omits both badges and tier_badges and retains raw server entries.
+  d = openBundle(f, 'm');
+  change(slotRow(d, 'small').querySelector('.tr-bundle-model'), 'm-s-v2');
+  await applyBundle(f);
+  assert.equal(s.badges.m.color, '#ABCDEF');
+  assert.equal(s.tierBadges.m.medium.color, '#ABCDEF');
+  let req = await saveRouting(f);
+  assert.equal(Object.hasOwn(req, 'badges'), false, 'model-only save omits badges');
+  assert.equal(Object.hasOwn(req, 'tier_badges'), false, 'model-only save omits tier_badges');
+  assert.deepEqual(plain(f.storedBadges()), rawBadges);
+  assert.deepEqual(plain(f.storedTierBadges()), rawTiers);
+
+  // Rename-only with uppercase #ABCDEF custom and unrelated future field on harness omits both on wire.
+  d = openBundle(f, 'm');
+  rename(f, 'm2');
+  await applyBundle(f);
+  assert.equal(s.badges.m2.color, '#ABCDEF');
+  assert.equal(s.tierBadges.m2.medium.color, '#ABCDEF');
+  req = await saveRouting(f);
+  assert.deepEqual(req.bundle_rename, {from: 'm', to: 'm2'});
+  assert.equal(Object.hasOwn(req, 'badges'), false, 'rename save omits badges');
+  assert.equal(Object.hasOwn(req, 'tier_badges'), false, 'rename save omits tier_badges');
+  assert.deepEqual(plain(f.storedBadges()), {m2: rawBadges.m});
+  assert.deepEqual(plain(f.storedTierBadges()), {m2: rawTiers.m});
+  assert.equal(f.card.querySelector('.tr-save').disabled, true);
+});
+
+test('inspector exact selector -> budget:*, pinned, absent slot, wildcards -> default, and Project single-slot shadow vs Global matrix', async () => {
+  const budgetSlots = {
+    small: {harness: 'codex', model: 'b-s'},
+    medium: {harness: 'claude', model: 'b-m'},
+    large: {harness: 'agy', model: 'b-l'}
+  };
+  const bg = {text: 'BG', color: '#2457c5'};
+  const f = await mountEditor({
+    badges: {budget: bg},
+    tierBadges: {
+      budget: {small: {mode: 'custom', color: '#1d7348'}, medium: {mode: 'custom', color: '#d95d16'}, large: {mode: 'harness'}},
+      quiet: {small: {mode: 'custom', color: '#c0262d'}, medium: {mode: 'harness'}}
+    },
+    storedGlobal: {
+      bundles: {budget: multi(budgetSlots), quiet: multi(budgetSlots)},
+      nodes: {
+        review: {'*': 'budget:*', small: 'budget:*', medium: 'budget:large', large: 'budget:medium', xlarge: 'budget:*'},
+        explore: {'*': 'quiet:*', small: 'quiet:*', medium: 'quiet:*', large: 'quiet:*', xlarge: 'quiet:*'}
+      }
+    }
+  });
+
+  // Badged bundle in inspector: exact small -> budget:*, pinned, absent slot, indeterminate wildcard -> default.
+  selectNode(f.card, 'review');
+  let insp = f.card.querySelector('[data-tier-inspector]');
+  assertPainted(refBadge(insp, '.prow .tr-ref-badge'), 'budget', bg, null, null, 'codex / claude / agy');
+  assertPainted(refBadge(insp, '[data-exception="small"] .tr-ref-badge'), 'budget', {text: 'BG', color: '#1d7348'}, 'codex', 'small');
+  assertPainted(refBadge(insp, '[data-exception="medium"] .tr-ref-badge'), 'budget', {text: 'BG'}, 'agy', 'large');
+  assertPainted(refBadge(insp, '[data-exception="large"] .tr-ref-badge'), 'budget', {text: 'BG', color: '#d95d16'}, 'claude', 'medium');
+  assertPainted(refBadge(insp, '[data-exception="xlarge"] .tr-ref-badge'), 'budget', bg, null, null, 'codex / claude / agy');
+
+  // Unbadged bundle in inspector: indeterminate wildcard / inherit / absent slot -> hidden default; exact small -> custom color.
+  selectNode(f.card, 'explore');
+  insp = f.card.querySelector('[data-tier-inspector]');
+  assertHiddenRef(refBadge(insp, '.prow .tr-ref-badge'));
+  assertPainted(refBadge(insp, '[data-exception="small"] .tr-ref-badge'), 'quiet', {color: '#c0262d'}, 'codex', 'small');
+  const qMed = refBadge(insp, '[data-exception="medium"] .tr-ref-badge');
+  assert.equal(qMed.hidden, false);
+  assertDefault(qMed, 'claude');
+  assertHiddenRef(refBadge(insp, '[data-exception="large"] .tr-ref-badge'));
+  assertHiddenRef(refBadge(insp, '[data-exception="xlarge"] .tr-ref-badge'));
+
+  // Project single-slot shadows suppress Global per-tier overrides on bare & inspector while Global matrix stays accurate.
+  const fProj = await mountEditor({
+    scope: 'project',
+    badges: {budget: bg},
+    tierBadges: {
+      budget: {small: {mode: 'custom', color: '#1d7348'}, medium: {mode: 'harness'}},
+      quiet: {small: {mode: 'custom', color: '#c0262d'}, medium: {mode: 'harness'}}
+    },
+    storedGlobal: {bundles: {budget: multi(budgetSlots), quiet: multi(budgetSlots)}},
+    storedProject: {
+      bundles: {
+        budget: {harness: 'werk', model: 'p-b', effort: 'low'},
+        quiet: {harness: 'agy', model: 'p-q', effort: 'medium'}
+      },
+      bare: {small: 'budget', medium: 'quiet'},
+      nodes: {review: {'*': 'budget', small: 'budget', medium: 'quiet'}}
+    }
+  });
+
+  // Bare rows resolve against single-slot Project shadows (no Global per-tier override).
+  assertPainted(refBadge(fProj.card, '[data-bare="small"] .tr-ref-badge'), 'budget', bg, 'werk', null);
+  assertHiddenRef(refBadge(fProj.card, '[data-bare="medium"] .tr-ref-badge'));
+
+  // Inspector rows resolve against single-slot Project shadows (no Global per-tier override).
+  selectNode(fProj.card, 'review');
+  const projInsp = fProj.card.querySelector('[data-tier-inspector]');
+  assertPainted(refBadge(projInsp, '.prow .tr-ref-badge'), 'budget', bg, 'werk', null);
+  assertPainted(refBadge(projInsp, '[data-exception="small"] .tr-ref-badge'), 'budget', bg, 'werk', null);
+  assertHiddenRef(refBadge(projInsp, '[data-exception="medium"] .tr-ref-badge'));
+
+  // Global matrix in the same Project view still paints multi-tier Global overrides accurately.
+  const globalMatrix = fProj.card.querySelector('[data-bundle-matrix="global"]');
+  assertPainted(globalMatrix.querySelectorAll('[data-bundle-row="budget"] td')[1].querySelector('.hb'), 'budget', {text: 'BG', color: '#1d7348'}, 'codex', 'small');
+  assertPainted(globalMatrix.querySelectorAll('[data-bundle-row="budget"] td')[2].querySelector('.hb'), 'budget', {text: 'BG'}, 'claude', 'medium');
+  assertPainted(globalMatrix.querySelectorAll('[data-bundle-row="quiet"] td')[1].querySelector('.hb'), 'quiet', {color: '#c0262d'}, 'codex', 'small');
+  assertDefault(globalMatrix.querySelectorAll('[data-bundle-row="quiet"] td')[2].querySelector('.hb'), 'claude');
+});
+
+test('palette renders 1000 unbadged bundles and four overrides with linear O(N) lookups', async () => {
+  const slots = {small: {harness: 'codex', model: 'm-s'}, medium: {harness: 'claude', model: 'm-m'}};
+  const f = await mountEditor({
+    badges: {},
+    tierBadges: {},
+    storedGlobal: {bundles: {seed: multi(slots)}}
+  });
+  const TB = f.win.WsTierBadges;
+  const BBWin = f.win.WsBundleBadge;
+  const Graph = f.win.WsTierGraph;
+
+  const makeBundles = n => Array.from({length: n}, (_, i) => ({
+    name: 'b-' + String(i).padStart(4, '0'),
+    slots,
+    refs: 0
+  }));
+
+  function measurePalette(n, tierOverrides) {
+    const rawBundles = makeBundles(n);
+    let bundleIndexReads = 0;
+    let bundleFindCalls = 0;
+    const bundlesProxy = new Proxy(rawBundles, {
+      get(target, prop, receiver) {
+        if (prop === 'find') {
+          return function () { bundleFindCalls++; return Array.prototype.find.apply(target, arguments); };
+        }
+        if (typeof prop === 'string' && /^\d+$/.test(prop)) bundleIndexReads++;
+        return Reflect.get(target, prop, receiver);
+      }
+    });
+
+    let badgeReads = 0;
+    let tierBadgeReads = 0;
+    const badgesProxy = new Proxy({}, {
+      get(target, prop, receiver) { badgeReads++; return Reflect.get(target, prop, receiver); },
+      getOwnPropertyDescriptor(target, prop) { badgeReads++; return Reflect.getOwnPropertyDescriptor(target, prop); }
+    });
+    const tierBadgesProxy = new Proxy(tierOverrides, {
+      get(target, prop, receiver) { tierBadgeReads++; return Reflect.get(target, prop, receiver); },
+      getOwnPropertyDescriptor(target, prop) { tierBadgeReads++; return Reflect.getOwnPropertyDescriptor(target, prop); }
+    });
+
+    let syncRefCalls = 0;
+    let resolveTierCalls = 0;
+    const origSyncRef = TB.syncRef;
+    const origResolveTier = BBWin.resolveTier;
+    TB.syncRef = function (...args) { syncRefCalls++; return origSyncRef.apply(this, args); };
+    f.win.WsBundleBadge = new Proxy(BBWin, {
+      get(target, prop, receiver) {
+        if (prop === 'resolveTier') {
+          return function (...args) { resolveTierCalls++; return origResolveTier.apply(target, args); };
+        }
+        return Reflect.get(target, prop, receiver);
+      }
+    });
+
+    try {
+      const host = {
+        S: {
+          ...f.state,
+          scopes: {
+            ...f.state.scopes,
+            global: {...f.state.scopes.global, badges: badgesProxy, tierBadges: tierBadgesProxy}
+          },
+          view: {...f.state.view, bundles: bundlesProxy, global_bundles: bundlesProxy}
+        },
+        root: f.card
+      };
+      const el = Graph.graph(host);
+      assert.equal(el.querySelectorAll('.term.bundle').length, n);
+      return {bundleIndexReads, bundleFindCalls, badgeReads, tierBadgeReads, syncRefCalls, resolveTierCalls};
+    } finally {
+      TB.syncRef = origSyncRef;
+      f.win.WsBundleBadge = BBWin;
+    }
+  }
+
+  const m100 = measurePalette(100, {});
+  const m1000 = measurePalette(1000, {});
+  assert.equal(m100.bundleFindCalls, 0);
+  assert.equal(m1000.bundleFindCalls, 0);
+  assert.equal(m100.syncRefCalls, 100);
+  assert.equal(m1000.syncRefCalls, 1000, 'exactly 1 syncRef per unbadged bundle');
+  assert.equal(m1000.resolveTierCalls, 1000);
+  assert.equal(m1000.bundleIndexReads, m100.bundleIndexReads * 10, '10x bundles -> exact 10x bundle array reads');
+  assert.equal(m1000.badgeReads, m100.badgeReads * 10);
+  assert.equal(m1000.tierBadgeReads, m100.tierBadgeReads * 10);
+
+  const fourOverrides = {
+    'b-0001': {small: {mode: 'custom', color: '#c0262d'}},
+    'b-0250': {medium: {mode: 'harness'}},
+    'b-0500': {small: {mode: 'custom', color: '#1d7348'}},
+    'b-0999': {medium: {mode: 'custom', color: '#2457c5'}}
+  };
+  const m1000Four = measurePalette(1000, fourOverrides);
+  assert.equal(m1000Four.bundleFindCalls, 0);
+  assert.equal(m1000Four.bundleIndexReads, m1000.bundleIndexReads, 'overrides add zero extra bundle array scans');
+  assert.equal(m1000Four.syncRefCalls, 1004, '1000 bundle headers + 4 overridden slot chips');
+  assert.equal(m1000Four.resolveTierCalls, 1004);
 });
