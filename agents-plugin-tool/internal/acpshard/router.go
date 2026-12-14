@@ -15,6 +15,7 @@ const (
 	defaultMaxTrackedRequests = 1024
 	defaultMaxTrackedBytes    = 1 << 20
 	defaultMaxInitResultBytes = 1 << 20
+	defaultMaxSessionIDBytes  = 512
 	trackedEntryOverheadBytes = 64
 	methodInitialize          = "initialize"
 	methodSessionNew          = "session/new"
@@ -22,6 +23,7 @@ const (
 	methodSessionClose        = "session/close"
 	methodRequestPermission   = "session/request_permission"
 	jsonRPCMethodNotFoundCode = -32601
+	jsonRPCInternalErrorCode  = -32603
 )
 
 type initPhase uint8
@@ -49,8 +51,9 @@ type route struct {
 }
 
 type childState struct {
-	sessionID string
-	opening   bool
+	sessionID   string
+	opening     bool
+	initPending bool
 }
 
 type initWaiter struct {
@@ -79,9 +82,10 @@ type pendingPerm struct {
 // physical host process. Its zero value is usable. Callers must serialize all
 // method calls on a single owner goroutine.
 type router struct {
-	maxRequests  int
-	maxBytes     int
-	maxInitBytes int
+	maxRequests     int
+	maxBytes        int
+	maxInitBytes    int
+	maxSessionIDLen int
 
 	seq          uint64
 	permSeq      uint64
@@ -116,6 +120,13 @@ func (r *router) initByteLimit() int {
 		return r.maxInitBytes
 	}
 	return defaultMaxInitResultBytes
+}
+
+func (r *router) sessionIDLimit() int {
+	if r.maxSessionIDLen > 0 {
+		return r.maxSessionIDLen
+	}
+	return defaultMaxSessionIDBytes
 }
 
 func (r *router) trackedCount() int {
@@ -194,12 +205,23 @@ func (r *router) fromChildRequest(child string, rawMap map[string]json.RawMessag
 		if curSID != "" || curOpening {
 			return nil, fmt.Errorf("acpshard: child %q already has or is opening a session", child)
 		}
+		paramsObj, err := inspectParamsObject(rawMap["params"])
+		if err != nil {
+			return nil, err
+		}
+		if _, hasSID := paramsObj["sessionId"]; hasSID {
+			return nil, fmt.Errorf("acpshard: child %q sent session/new carrying params.sessionId", child)
+		}
 		kind = reqNew
 	case methodSessionResume:
 		if curSID != "" || curOpening {
 			return nil, fmt.Errorf("acpshard: child %q already has or is opening a session", child)
 		}
-		resumeSID = extractSessionID(rawMap["params"])
+		var sidErr error
+		resumeSID, sidErr = extractValidatedSessionID(rawMap["params"], r.sessionIDLimit())
+		if sidErr != nil {
+			return nil, fmt.Errorf("acpshard: session/resume %w", sidErr)
+		}
 		if resumeSID == "" {
 			return nil, errors.New("acpshard: session/resume missing params.sessionId")
 		}
@@ -211,7 +233,7 @@ func (r *router) fromChildRequest(child string, rawMap map[string]json.RawMessag
 		}
 		kind = reqResume
 	default:
-		if err := validateChildSessionParam(child, curSID, method, rawMap["params"]); err != nil {
+		if err := validateChildSessionParam(child, curSID, method, rawMap["params"], r.sessionIDLimit()); err != nil {
 			return nil, err
 		}
 	}
@@ -256,7 +278,16 @@ func (r *router) fromChildRequest(child string, rawMap map[string]json.RawMessag
 }
 
 func (r *router) handleChildInitialize(child string, rawMap map[string]json.RawMessage, compactID []byte) ([]route, error) {
+	if r.children != nil {
+		if c := r.children[child]; c != nil && c.initPending {
+			return nil, fmt.Errorf("acpshard: child %q already has a pending initialize", child)
+		}
+	}
+
 	if r.initState == initCached {
+		if len(compactID)+len(child)+trackedEntryOverheadBytes > r.byteLimit() {
+			return nil, errors.New("acpshard: initialize id exceeds maximum size")
+		}
 		r.ensureChild(child)
 		resp, err := makeResultResponse(compactID, r.initResult)
 		if err != nil {
@@ -270,7 +301,8 @@ func (r *router) handleChildInitialize(child string, rawMap map[string]json.RawM
 		if !r.canTrack(waiterBytes) {
 			return nil, errors.New("acpshard: tracked request capacity exceeded")
 		}
-		r.ensureChild(child)
+		c := r.ensureChild(child)
+		c.initPending = true
 		r.initWaiters = append(r.initWaiters, initWaiter{
 			child: child,
 			rawID: bytes.Clone(compactID),
@@ -292,7 +324,8 @@ func (r *router) handleChildInitialize(child string, rawMap map[string]json.RawM
 		return nil, err
 	}
 
-	r.ensureChild(child)
+	c := r.ensureChild(child)
+	c.initPending = true
 	r.initState = initPending
 	r.initWaiters = append(r.initWaiters, initWaiter{
 		child: child,
@@ -311,13 +344,16 @@ func (r *router) handleChildInitialize(child string, rawMap map[string]json.RawM
 }
 
 func (r *router) fromChildNotification(child string, trimmed []byte, rawMap map[string]json.RawMessage, method string) ([]route, error) {
+	if method == methodSessionNew || method == methodSessionResume {
+		return nil, fmt.Errorf("acpshard: child %q sent %s without json-rpc id", child, method)
+	}
 	var curSID string
 	if r.children != nil {
 		if c := r.children[child]; c != nil {
 			curSID = c.sessionID
 		}
 	}
-	if err := validateChildSessionParam(child, curSID, method, rawMap["params"]); err != nil {
+	if err := validateChildSessionParam(child, curSID, method, rawMap["params"], r.sessionIDLimit()); err != nil {
 		return nil, err
 	}
 	r.ensureChild(child)
@@ -373,7 +409,7 @@ func (r *router) fromHostRequest(rawMap map[string]json.RawMessage, method strin
 		return []route{{child: "", line: resp}}, nil
 	}
 
-	sid := extractSessionID(rawMap["params"])
+	sid, _ := extractValidatedSessionID(rawMap["params"], r.sessionIDLimit())
 	child := ""
 	if sid != "" {
 		child = r.sessions[sid]
@@ -408,7 +444,7 @@ func (r *router) fromHostRequest(rawMap map[string]json.RawMessage, method strin
 }
 
 func (r *router) fromHostNotification(trimmed []byte, rawMap map[string]json.RawMessage) ([]route, error) {
-	sid := extractSessionID(rawMap["params"])
+	sid, _ := extractValidatedSessionID(rawMap["params"], r.sessionIDLimit())
 	if sid == "" {
 		return nil, nil
 	}
@@ -457,17 +493,28 @@ func (r *router) handleHostInitializeResponse(rawMap map[string]json.RawMessage,
 	r.initWaiters = nil
 	for _, w := range waiters {
 		r.trackedBytes -= w.bytes
+		if c := r.children[w.child]; c != nil {
+			c.initPending = false
+		}
 	}
 
 	if hasErr {
+		r.initResult = nil
 		r.initState = initNone
+		errPayload := compactRaw(rawMap["error"])
+		oversized := len(errPayload) > r.initByteLimit()
 		var out []route
 		for _, w := range waiters {
 			if r.children[w.child] == nil {
 				continue
 			}
-			rawMap["id"] = w.rawID
-			resp, err := marshalLine(rawMap)
+			var resp []byte
+			var err error
+			if oversized {
+				resp, err = makeErrorResponse(w.rawID, jsonRPCInternalErrorCode, "initialize error exceeds maximum size")
+			} else {
+				resp, err = makeErrorRawResponse(w.rawID, errPayload)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -480,13 +527,25 @@ func (r *router) handleHostInitializeResponse(rawMap map[string]json.RawMessage,
 	if len(res) == 0 {
 		res = []byte("{}")
 	}
-	if len(res) <= r.initByteLimit() {
-		r.initResult = bytes.Clone(res)
-		r.initState = initCached
-	} else {
+	if len(res) > r.initByteLimit() {
 		r.initResult = nil
 		r.initState = initNone
+		var out []route
+		for _, w := range waiters {
+			if r.children[w.child] == nil {
+				continue
+			}
+			resp, err := makeErrorResponse(w.rawID, jsonRPCInternalErrorCode, "initialize result exceeds maximum size")
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, route{child: w.child, line: resp})
+		}
+		return out, nil
 	}
+
+	r.initResult = bytes.Clone(res)
+	r.initState = initCached
 
 	var out []route
 	for _, w := range waiters {
@@ -505,13 +564,16 @@ func (r *router) handleHostInitializeResponse(rawMap map[string]json.RawMessage,
 func (r *router) handleHostNewSessionResponse(req *pendingReq, rawMap map[string]json.RawMessage, hasErr bool) ([]route, error) {
 	if req.stopped || r.children[req.child] == nil {
 		if !hasErr {
-			if sid := extractSessionID(rawMap["result"]); sid != "" {
-				closeID, _ := r.nextMuxID()
-				closeLine, err := makeSessionClose(closeID, sid)
-				if err != nil {
-					return nil, err
+			sid, err := extractValidatedSessionID(rawMap["result"], r.sessionIDLimit())
+			if err == nil && sid != "" {
+				if _, active := r.sessions[sid]; !active {
+					closeID, _ := r.nextMuxID()
+					closeLine, err := makeSessionClose(closeID, sid)
+					if err != nil {
+						return nil, err
+					}
+					return []route{{child: "", line: closeLine}}, nil
 				}
-				return []route{{child: "", line: closeLine}}, nil
 			}
 		}
 		return nil, nil
@@ -520,11 +582,14 @@ func (r *router) handleHostNewSessionResponse(req *pendingReq, rawMap map[string
 	c := r.children[req.child]
 	c.opening = false
 	if !hasErr {
-		sid := extractSessionID(rawMap["result"])
+		sid, err := extractValidatedSessionID(rawMap["result"], r.sessionIDLimit())
+		if err != nil {
+			return nil, fmt.Errorf("acpshard: session/new result %w", err)
+		}
 		if sid == "" {
 			return nil, errors.New("acpshard: session/new result missing sessionId")
 		}
-		if owner, exists := r.sessions[sid]; exists && owner != req.child {
+		if owner, exists := r.sessions[sid]; exists {
 			return nil, fmt.Errorf("acpshard: session/new returned sessionId %q already bound to %q", sid, owner)
 		}
 		c.sessionID = sid
@@ -556,8 +621,14 @@ func (r *router) handleHostResumeSessionResponse(req *pendingReq, rawMap map[str
 		if r.sessions[req.resumeSID] == req.child {
 			delete(r.sessions, req.resumeSID)
 		}
-	} else if sid := extractSessionID(rawMap["result"]); sid != "" && sid != c.sessionID {
-		return nil, fmt.Errorf("acpshard: session/resume returned mismatched sessionId %q (bound %q)", sid, c.sessionID)
+	} else {
+		sid, err := extractValidatedSessionID(rawMap["result"], r.sessionIDLimit())
+		if err != nil {
+			return nil, fmt.Errorf("acpshard: session/resume result %w", err)
+		}
+		if sid != "" && sid != c.sessionID {
+			return nil, fmt.Errorf("acpshard: session/resume returned mismatched sessionId %q (bound %q)", sid, c.sessionID)
+		}
 	}
 
 	rawMap["id"] = req.rawID
@@ -645,19 +716,19 @@ func (r *router) stop(child string) []route {
 	return out
 }
 
-func validateChildSessionParam(child, boundSID, method string, rawParams json.RawMessage) error {
-	paramSID := extractSessionID(rawParams)
-	if strings.HasPrefix(method, "session/") {
-		if boundSID == "" {
-			return fmt.Errorf("acpshard: child %q sent %s before session binding", child, method)
-		}
-		if paramSID == "" || paramSID != boundSID {
-			return fmt.Errorf("acpshard: child %q sent %s with sessionId %q (bound %q)", child, method, paramSID, boundSID)
-		}
-		return nil
+func validateChildSessionParam(child, boundSID, method string, rawParams json.RawMessage, maxSessionIDLen int) error {
+	if !strings.HasPrefix(method, "session/") {
+		return fmt.Errorf("acpshard: child %q sent unsupported non-session method %s", child, method)
 	}
-	if paramSID != "" && (boundSID == "" || paramSID != boundSID) {
-		return fmt.Errorf("acpshard: child %q sent %s with cross-sessionId %q (bound %q)", child, method, paramSID, boundSID)
+	paramSID, err := extractValidatedSessionID(rawParams, maxSessionIDLen)
+	if err != nil {
+		return fmt.Errorf("acpshard: child %q sent %s with %w", child, method, err)
+	}
+	if boundSID == "" {
+		return fmt.Errorf("acpshard: child %q sent %s before session binding", child, method)
+	}
+	if paramSID == "" || paramSID != boundSID {
+		return fmt.Errorf("acpshard: child %q sent %s with sessionId %q (bound %q)", child, method, paramSID, boundSID)
 	}
 	return nil
 }
@@ -697,17 +768,32 @@ func parseRPCMessage(line []byte) (map[string]json.RawMessage, string, []byte, b
 	return rawMap, method, compactID, hasID, nil
 }
 
-func extractSessionID(raw json.RawMessage) string {
+func inspectParamsObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	c := compactRaw(raw)
+	if len(c) == 0 || bytes.Equal(c, []byte("null")) {
+		return nil, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(c, &obj); err != nil {
+		return nil, errors.New("acpshard: params must be a json object")
+	}
+	return obj, nil
+}
+
+func extractValidatedSessionID(raw json.RawMessage, maxBytes int) (string, error) {
 	if len(raw) == 0 {
-		return ""
+		return "", nil
 	}
 	var p struct {
 		SessionID string `json:"sessionId"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
-		return ""
+		return "", nil
 	}
-	return p.SessionID
+	if maxBytes > 0 && len(p.SessionID) > maxBytes {
+		return "", fmt.Errorf("sessionId exceeds maximum length (%d > %d)", len(p.SessionID), maxBytes)
+	}
+	return p.SessionID, nil
 }
 
 func hasResponsePayload(rawMap map[string]json.RawMessage) bool {
@@ -747,77 +833,48 @@ func marshalLine(v any) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\r\n"), nil
 }
 
-func makeResultResponse(id json.RawMessage, result json.RawMessage) ([]byte, error) {
-	return marshalLine(struct {
-		JSONRPC string          `json:"jsonrpc"`
-		ID      json.RawMessage `json:"id"`
-		Result  json.RawMessage `json:"result"`
-	}{
-		JSONRPC: "2.0",
-		ID:      id,
-		Result:  result,
+var permCancelResult = json.RawMessage(`{"outcome":{"outcome":"cancelled"}}`)
+
+func makeResultResponse(id, result json.RawMessage) ([]byte, error) {
+	return marshalLine(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"result":  result,
 	})
 }
 
 func makePermCancel(id json.RawMessage) ([]byte, error) {
-	return marshalLine(struct {
-		JSONRPC string          `json:"jsonrpc"`
-		ID      json.RawMessage `json:"id"`
-		Result  struct {
-			Outcome struct {
-				Outcome string `json:"outcome"`
-			} `json:"outcome"`
-		} `json:"result"`
-	}{
-		JSONRPC: "2.0",
-		ID:      id,
-		Result: struct {
-			Outcome struct {
-				Outcome string `json:"outcome"`
-			} `json:"outcome"`
-		}{
-			Outcome: struct {
-				Outcome string `json:"outcome"`
-			}{Outcome: "cancelled"},
+	return makeResultResponse(id, permCancelResult)
+}
+
+func makeErrorResponse(id json.RawMessage, code int, message string) ([]byte, error) {
+	return marshalLine(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"error": map[string]any{
+			"code":    code,
+			"message": message,
 		},
+	})
+}
+
+func makeErrorRawResponse(id, rawErr json.RawMessage) ([]byte, error) {
+	return marshalLine(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"error":   rawErr,
 	})
 }
 
 func makeMethodNotFound(id json.RawMessage, method string) ([]byte, error) {
-	return marshalLine(struct {
-		JSONRPC string          `json:"jsonrpc"`
-		ID      json.RawMessage `json:"id"`
-		Error   struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}{
-		JSONRPC: "2.0",
-		ID:      id,
-		Error: struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
-		}{
-			Code:    jsonRPCMethodNotFoundCode,
-			Message: "method not found: " + method,
-		},
-	})
+	return makeErrorResponse(id, jsonRPCMethodNotFoundCode, "method not found: "+method)
 }
 
-func makeSessionClose(id string, sessionID string) ([]byte, error) {
-	return marshalLine(struct {
-		JSONRPC string `json:"jsonrpc"`
-		ID      string `json:"id"`
-		Method  string `json:"method"`
-		Params  struct {
-			SessionID string `json:"sessionId"`
-		} `json:"params"`
-	}{
-		JSONRPC: "2.0",
-		ID:      id,
-		Method:  methodSessionClose,
-		Params: struct {
-			SessionID string `json:"sessionId"`
-		}{SessionID: sessionID},
+func makeSessionClose(id, sessionID string) ([]byte, error) {
+	return marshalLine(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  methodSessionClose,
+		"params":  map[string]any{"sessionId": sessionID},
 	})
 }
