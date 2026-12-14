@@ -591,7 +591,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T12:34:19Z"
+        "touched_at": "2026-12-14T12:35:24Z",
+        "impl": {
+          "branch": "impl/develop/tint-hurt-droop"
+        }
       }
     },
     "261214-research-whiteboard-sidecar-agent": {
