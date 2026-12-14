@@ -255,7 +255,7 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 	if loaded != nil && rec.PendingCompaction != nil {
 		pc := rec.PendingCompaction
 		durable := r.durableProcess(rec.Backend)
-		c.compactCutResume = durable && pc.Resume && rec.HeldTurn != nil && rec.DurableTurn == nil &&
+		c.compactCutResume = durable && pc.Resume && rec.DurableTurn == nil &&
 			(pc.Stage == compactStageQueued || pc.Stage == compactStageCompleted)
 		deadWorkerStage := !c.compactCutResume && !rec.Lead && (durable || (rec.HolderID == "" && (pc.Stage == compactStageQueued || pc.Stage == compactStageRunning)))
 		if (pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || deadWorkerStage {
@@ -265,6 +265,7 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 			// compaction. Drop the stale handoff and fall through to normal
 			// restart restore.
 			stalePendingCompaction = true
+			c.compactCutResume = false
 			c.rec.PendingCompaction = nil
 		} else {
 			// Restore a carry-forward compaction handoff before the loop or
@@ -340,10 +341,6 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 	}
 	c.offeredCommands = slices.Clone(c.live.st.Snapshot(r.opts.Now().UnixMilli()).Commands)
 	c.sends, c.drained, c.turnMark, c.voided = rec.Sends, rec.Drained, rec.TurnMark, rec.Voided
-	c.heldRes, c.holding = rec.HeldTurn, rec.HeldTurn != nil
-	if c.heldRes != nil {
-		c.heldRes.mark = rec.TurnMark
-	}
 	c.steered = slices.Clone(rec.Steered)
 	for i := range c.steered {
 		c.steered[i].Mark = rec.SteerMarks[c.steered[i].Seq]
@@ -352,11 +349,7 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 	if last := rec.LastTurn; last != nil {
 		// Persisted coverage keeps a wait for queued input from taking a
 		// prior settlement. Legacy records retain their zero-count behavior.
-		c.settled, c.settledReport = last.Result, last.ID
-		c.settled.n, c.settled.mark = 1, last.Mark
-		if !rec.TurnOpen && (last.Result.Status == TurnFailed || last.Result.Status == TurnInterrupted) {
-			c.lastErr = last.Result.Error
-		}
+		c.settled = TurnResult{ID: rec.ReplyID, Status: last.Result.Status, n: 1, mark: last.Mark}
 	}
 	if refusal != nil {
 		// A cross-harness worker shows why it does not run,
