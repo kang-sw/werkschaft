@@ -514,6 +514,9 @@
         }
       }
     },
+    "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
+      "registered_at": "2026-12-14T20:51:35Z"
+    },
     "261215-bug-testmain-scrub-env-isolation-leak": {
       "registered_at": "2026-12-14T20:09:56Z",
       "lease": {
