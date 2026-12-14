@@ -523,7 +523,14 @@
       "registered_at": "2026-12-14T07:02:04Z"
     },
     "261214-refactor-whiteboard-500-topic-switch-and-pinned-freeze": {
-      "registered_at": "2026-12-14T07:00:40Z"
+      "registered_at": "2026-12-14T07:00:40Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T22:52:20Z"
+      }
     },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
