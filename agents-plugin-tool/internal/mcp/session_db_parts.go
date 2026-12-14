@@ -91,6 +91,45 @@ func (db *sessionDB) putIdentityLocked(key string, raw []byte) {
 	db.identityBytes += len(cp)
 }
 
+type sessionNewerSchemaError struct {
+	version   int
+	supported int
+}
+
+func (e sessionNewerSchemaError) Error() string {
+	return fmt.Sprintf("session schema_version %d is newer than supported %d", e.version, e.supported)
+}
+
+func isFutureSessionRecordVersionError(err error) bool {
+	var newerRec sessionNewerSchemaError
+	return errors.As(err, &newerRec) || strings.Contains(err.Error(), "is newer than supported")
+}
+
+type sessionPartDecodeError struct {
+	part recordPart
+	err  error
+}
+
+func (e sessionPartDecodeError) Error() string {
+	return fmt.Sprintf("read session %s: %v", e.part.fileName(), e.err)
+}
+
+func (e sessionPartDecodeError) Unwrap() error { return e.err }
+
+func wrapSessionDBLoadError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errSessionUnreadable) || errors.Is(err, errSessionNotFound) {
+		return err
+	}
+	var partErr sessionPartDecodeError
+	if errors.Is(err, errSessionDBNewerSchema) || isFutureSessionRecordVersionError(err) || errors.As(err, &partErr) {
+		return err
+	}
+	return sessionUnreadableError{err: err}
+}
+
 func parseSessionIdentity(data []byte) (sessionKeyRecord, error) {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -101,7 +140,7 @@ func parseSessionIdentity(data []byte) (sessionKeyRecord, error) {
 		return sessionKeyRecord{}, sessionUnreadableError{err: err}
 	}
 	if rec.SchemaVersion > sessionRecordSchemaVersion {
-		return sessionKeyRecord{}, fmt.Errorf("session schema_version %d is newer than supported %d", rec.SchemaVersion, sessionRecordSchemaVersion)
+		return sessionKeyRecord{}, sessionNewerSchemaError{version: rec.SchemaVersion, supported: sessionRecordSchemaVersion}
 	}
 	if rec.SchemaVersion < 0 {
 		return sessionKeyRecord{}, sessionUnreadableError{err: fmt.Errorf("invalid session schema_version %d", rec.SchemaVersion)}
@@ -126,12 +165,11 @@ func (db *sessionDB) readPartsWithRawBoard(key string, parts recordPart, raw io.
 	}
 
 	needNonID := parts&(partAgenda|partTodos|partWhiteboard) != 0 || fetchRawBoard
-	var cachedID []byte
-	if db.identity != nil {
+	if !needNonID && db.identity != nil {
 		db.mu.Lock()
-		cachedID, _ = db.getIdentityLocked(key)
+		cachedID, _ := db.getIdentityLocked(key)
 		db.mu.Unlock()
-		if cachedID != nil && !needNonID {
+		if cachedID != nil {
 			keyRec, err := parseSessionIdentity(cachedID)
 			if err != nil {
 				return sessionRecord{}, nil, err
@@ -141,14 +179,16 @@ func (db *sessionDB) readPartsWithRawBoard(key string, parts recordPart, raw io.
 		}
 	}
 
-	if cachedID == nil {
-		if err := db.ensureKey(key); err != nil {
-			return sessionRecord{}, nil, err
-		}
+	if err := db.ensureKey(key); err != nil {
+		return sessionRecord{}, nil, err
 	}
 
+	// Re-read the identity cache unconditionally under the same db.mu lock that
+	// serializes SQLite writes and reads so multi-part reads never pair a
+	// pre-unlock cached identity with newly committed part blobs.
 	db.mu.Lock()
-	if db.identity != nil && cachedID == nil {
+	var cachedID []byte
+	if db.identity != nil {
 		cachedID, _ = db.getIdentityLocked(key)
 	}
 	if cachedID != nil && !needNonID {
@@ -217,19 +257,19 @@ func (db *sessionDB) readPartsWithRawBoard(key string, parts recordPart, raw io.
 	writeRawPart(raw, partKey, idBlob)
 	if needAgenda && len(agendaBlob) > 0 {
 		if err := json.Unmarshal(agendaBlob, &rec.Agenda); err != nil {
-			return sessionRecord{}, nil, fmt.Errorf("read session %s: %w", partAgenda.fileName(), err)
+			return sessionRecord{}, nil, sessionPartDecodeError{part: partAgenda, err: err}
 		}
 		writeRawPart(raw, partAgenda, agendaBlob)
 	}
 	if needTodos && len(todosBlob) > 0 {
 		if err := json.Unmarshal(todosBlob, &rec.Todos); err != nil {
-			return sessionRecord{}, nil, fmt.Errorf("read session %s: %w", partTodos.fileName(), err)
+			return sessionRecord{}, nil, sessionPartDecodeError{part: partTodos, err: err}
 		}
 		writeRawPart(raw, partTodos, todosBlob)
 	}
 	if parts&partWhiteboard != 0 && len(boardBlob) > 0 {
 		if err := json.Unmarshal(boardBlob, &rec.Whiteboard); err != nil {
-			return sessionRecord{}, nil, fmt.Errorf("read session %s: %w", partWhiteboard.fileName(), err)
+			return sessionRecord{}, nil, sessionPartDecodeError{part: partWhiteboard, err: err}
 		}
 		writeRawPart(raw, partWhiteboard, boardBlob)
 	}
@@ -382,7 +422,7 @@ func (s *sessionStore) loadRecordWithBoard(
 		rec, wbBlob, err = db.readPartsWithRawBoard(key, parts&^partWhiteboard, raw, true)
 		return err
 	}); err != nil {
-		return sessionRecord{}, err
+		return sessionRecord{}, wrapSessionDBLoadError(err)
 	}
 
 	if !needBoardCallback {
@@ -403,4 +443,19 @@ func (s *sessionStore) loadRecordWithBoard(
 		return sessionRecord{}, err
 	}
 	return rec, nil
+}
+
+func (s *sessionStore) keysForReply(d sessionDirs, replyID string) ([]string, error) {
+	if strings.TrimSpace(replyID) == "" {
+		return nil, nil
+	}
+	var keys []string
+	if err := s.withSessionDB(d, func(db *sessionDB) error {
+		var err error
+		keys, err = db.keysForReply(replyID)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
