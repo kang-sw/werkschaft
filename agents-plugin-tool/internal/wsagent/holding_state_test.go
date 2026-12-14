@@ -1,0 +1,715 @@
+package wsagent
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+type errorMailPeeker struct{ *fakeMail }
+
+func (m *errorMailPeeker) PeekMailSenders(_, _ string) ([]string, error) {
+	return nil, errors.New("peek failed")
+}
+
+func TestDerivedHoldingEdges(t *testing.T) {
+	t.Parallel()
+
+	parentRef := ParentRef{Kind: ParentConversation, ReplyID: "parent-conv"}
+	leadRef := ParentRef{Kind: ParentLead, ReplyID: "lead-1"}
+
+	cases := []struct {
+		name      string
+		setup     func(t *testing.T, r *Runner, c *conv, jobs *fakeExecJobs)
+		wantHold  bool
+		wantShell bool
+	}{
+		{
+			name:      "clean idle child",
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "hosted lead stays false across all holding signals and open child",
+			setup: func(t *testing.T, r *Runner, c *conv, jobs *fakeExecJobs) {
+				c.rec.Lead = true
+				c.rec.Parent = nil
+				c.bgTasks = 1
+				timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+				t.Cleanup(func() { timer.Stop() })
+				c.bgGraceTimer = timer
+				jobs.set(c.rec.ReplyID, 1)
+				c.heldExec = 1
+				c.rec.Queued = []QueuedInput{{Text: "exec", Exec: true}}
+				c.rec.Mail = []string{"pending mail"}
+				c.mailDebounce.armed.Store(true)
+				c.signalMail()
+				c.steered = []steeredReport{{Text: "s"}}
+				c.rec.Reports = []string{"rep"}
+				c.cutoverNudge = "cutover"
+				c.cutoverInstructing = true
+				c.summaryPending = &pendingRotation{}
+				c.compactPending = &compactRequest{resume: true}
+				c.compacting = true
+				c.compactResume = true
+				kid := &conv{
+					r:   r,
+					rec: Record{ReplyID: "kid", Parent: &ParentRef{Kind: ParentConversation, ReplyID: c.rec.ReplyID}, TurnOpen: true},
+				}
+				r.convs[kid.rec.ReplyID] = kid
+				r.indexChildLocked(kid.rec)
+			},
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "closed child clears holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, jobs *fakeExecJobs) {
+				c.closed = true
+				c.bgTasks = 1
+				jobs.set(c.rec.ReplyID, 1)
+				c.rec.Mail = []string{"m"}
+				c.steered = []steeredReport{{Text: "s"}}
+			},
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "running turn clears holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, jobs *fakeExecJobs) {
+				c.turn = true
+				c.bgTasks = 1
+				jobs.set(c.rec.ReplyID, 1)
+				c.rec.Mail = []string{"m"}
+				c.steered = []steeredReport{{Text: "s"}}
+			},
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name:      "bgTasks sets holdingShell",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.bgTasks = 1 },
+			wantHold:  true,
+			wantShell: true,
+		},
+		{
+			name: "bgGraceTimer sets holdingShell",
+			setup: func(t *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+				t.Cleanup(func() { timer.Stop() })
+				c.bgGraceTimer = timer
+			},
+			wantHold:  true,
+			wantShell: true,
+		},
+		{
+			name:      "ownsLiveExec sets holdingShell",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, jobs *fakeExecJobs) { jobs.set(c.rec.ReplyID, 1) },
+			wantHold:  true,
+			wantShell: true,
+		},
+		{
+			name: "mixed shell and mail clears holdingShell",
+			setup: func(_ *testing.T, _ *Runner, c *conv, jobs *fakeExecJobs) {
+				jobs.set(c.rec.ReplyID, 1)
+				c.rec.Mail = []string{"m"}
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name:      "heldExec sets non-shell holding",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.heldExec = 1 },
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "wakeRefused clears heldExec holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.heldExec = 1
+				c.wakeRefused = true
+			},
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "queued exec sets non-shell holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.rec.Queued = []QueuedInput{{Text: "exec", Exec: true}}
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "wakeRefused clears queued exec holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.rec.Queued = []QueuedInput{{Text: "exec", Exec: true}}
+				c.wakeRefused = true
+			},
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "queued non-exec does not set holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.rec.Queued = []QueuedInput{{Text: "plain", Exec: false}}
+			},
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name:      "rec.Mail sets non-shell holding",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.rec.Mail = []string{"m"} },
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "wakeRefused clears rec.Mail holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.rec.Mail = []string{"m"}
+				c.wakeRefused = true
+			},
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name:      "mailDebounce armed sets non-shell holding",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.mailDebounce.armed.Store(true) },
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "wakeRefused clears mailDebounce armed holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.mailDebounce.armed.Store(true)
+				c.wakeRefused = true
+			},
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name:      "mailC signal without peeker sets non-shell holding",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.signalMail() },
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "wakeRefused clears mailC signal holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.signalMail()
+				c.wakeRefused = true
+			},
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "stale mailC signal cleared when MailPeeker sees empty queue",
+			setup: func(_ *testing.T, r *Runner, c *conv, _ *fakeExecJobs) {
+				r.opts.Mail = newPeekingMail()
+				c.signalMail()
+			},
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "mailC signal retained when MailPeeker sees pending sender",
+			setup: func(_ *testing.T, r *Runner, c *conv, _ *fakeExecJobs) {
+				pm := newPeekingMail()
+				pm.deliverFrom(c.rec.WSKey, "peer", "hello")
+				r.opts.Mail = pm
+				c.signalMail()
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "mailC signal retained on MailPeeker error",
+			setup: func(_ *testing.T, r *Runner, c *conv, _ *fakeExecJobs) {
+				r.opts.Mail = &errorMailPeeker{fakeMail: newFakeMail()}
+				c.signalMail()
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "steered sets non-shell holding even when wakeRefused",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.steered = []steeredReport{{Text: "s"}}
+				c.wakeRefused = true
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "rec.Reports sets non-shell holding even when wakeRefused",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.rec.Reports = []string{"r"}
+				c.wakeRefused = true
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name:      "cutoverNudge sets non-shell holding",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.cutoverNudge = "cut" },
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name:      "cutoverInstructing sets non-shell holding",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.cutoverInstructing = true },
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name:      "summaryPending sets non-shell holding",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.summaryPending = &pendingRotation{} },
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "compactPending resume sets non-shell holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.compactPending = &compactRequest{resume: true}
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "compactPending without resume does not hold",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.compactPending = &compactRequest{resume: false}
+			},
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "compacting with compactResume sets non-shell holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.compacting = true
+				c.compactResume = true
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name:      "compacting without compactResume does not hold",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.compacting = true },
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "compactCommand with compactResume sets non-shell holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.compactCommand = true
+				c.compactResume = true
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name:      "compactCommand without compactResume does not hold",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.compactCommand = true },
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "compactNote with compactResume sets non-shell holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.compactNote = "summary"
+				c.compactResume = true
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name:      "compactNote without compactResume does not hold",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.compactNote = "summary" },
+			wantHold:  false,
+			wantShell: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			jobs := newFakeExecJobs()
+			r := &Runner{
+				opts:  Options{Dir: t.TempDir(), Log: io.Discard, Now: time.Now},
+				convs: map[string]*conv{},
+			}
+			r.BindExecJobs(jobs)
+			c := &conv{
+				r: r,
+				rec: Record{
+					ReplyID: "worker-1",
+					WSKey:   "worker-key-1",
+					Root:    r.opts.Dir,
+					Parent:  &leadRef,
+				},
+				mailC: make(chan struct{}, 1),
+			}
+			r.convs[c.rec.ReplyID] = c
+			if tc.setup != nil {
+				tc.setup(t, r, c, jobs)
+				r.ExecJobsChanged()
+			}
+			changed := c.refreshHolding()
+			wantChanged := tc.wantHold || tc.wantShell
+			if changed != wantChanged || c.holding != tc.wantHold || c.holdingShell != tc.wantShell {
+				t.Fatalf("refreshHolding() changed=%v holding=%v holdingShell=%v, want changed=%v holding=%v holdingShell=%v",
+					changed, c.holding, c.holdingShell, wantChanged, tc.wantHold, tc.wantShell)
+			}
+			if c.refreshHolding() {
+				t.Fatal("second refreshHolding() unexpectedly reported a change")
+			}
+			st := c.state()
+			if st.Holding != tc.wantHold || st.HoldingShell != (tc.wantHold && tc.wantShell) {
+				t.Fatalf("state Holding=%v HoldingShell=%v, want %v/%v", st.Holding, st.HoldingShell, tc.wantHold, tc.wantShell)
+			}
+		})
+	}
+
+	// Open direct child (ParentConversation) edges and parent shellOnly suppression.
+	childCases := []struct {
+		name      string
+		parentBG  int
+		setupKid  func(kid *conv, jobs *fakeExecJobs)
+		wantHold  bool
+		wantShell bool
+	}{
+		{
+			name:      "child TurnOpen",
+			parentBG:  1,
+			setupKid:  func(kid *conv, _ *fakeExecJobs) { kid.rec.TurnOpen = true },
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name:     "child live turn",
+			setupKid: func(kid *conv, _ *fakeExecJobs) { kid.turn = true },
+			wantHold: true,
+		},
+		{
+			name:     "child bgTasks",
+			setupKid: func(kid *conv, _ *fakeExecJobs) { kid.bgTasks = 1 },
+			wantHold: true,
+		},
+		{
+			name:     "child derived holding",
+			setupKid: func(kid *conv, _ *fakeExecJobs) { kid.holding = true },
+			wantHold: true,
+		},
+		{
+			name:     "child spawnPending",
+			setupKid: func(kid *conv, _ *fakeExecJobs) { kid.spawnPending = true },
+			wantHold: true,
+		},
+		{
+			name:     "child ownsLiveExec",
+			setupKid: func(kid *conv, jobs *fakeExecJobs) { jobs.set(kid.rec.ReplyID, 1) },
+			wantHold: true,
+		},
+		{
+			name:     "child queued",
+			setupKid: func(kid *conv, _ *fakeExecJobs) { kid.rec.Queued = []QueuedInput{{Text: "q"}} },
+			wantHold: true,
+		},
+		{
+			name:     "child mail",
+			setupKid: func(kid *conv, _ *fakeExecJobs) { kid.rec.Mail = []string{"m"} },
+			wantHold: true,
+		},
+		{
+			name:     "child reports",
+			setupKid: func(kid *conv, _ *fakeExecJobs) { kid.rec.Reports = []string{"r"} },
+			wantHold: true,
+		},
+		{
+			name:     "child unsettled sends",
+			setupKid: func(kid *conv, _ *fakeExecJobs) { kid.sends = 2; kid.settled.mark = 1 },
+			wantHold: true,
+		},
+		{
+			name: "child wakeRefused clears queued/mail/reports/sends child hold",
+			setupKid: func(kid *conv, _ *fakeExecJobs) {
+				kid.wakeRefused = true
+				kid.rec.Queued = []QueuedInput{{Text: "q"}}
+				kid.rec.Mail = []string{"m"}
+				kid.rec.Reports = []string{"r"}
+				kid.sends = 2
+			},
+			wantHold: false,
+		},
+		{
+			name: "closed child ignored even with TurnOpen",
+			setupKid: func(kid *conv, _ *fakeExecJobs) {
+				kid.closed = true
+				kid.rec.TurnOpen = true
+			},
+			wantHold: false,
+		},
+		{
+			name: "grandchild alone does not hold grandparent",
+			setupKid: func(kid *conv, _ *fakeExecJobs) {
+				kid.rec.Parent = &ParentRef{Kind: ParentConversation, ReplyID: "other-parent"}
+				kid.rec.TurnOpen = true
+			},
+			wantHold: false,
+		},
+	}
+
+	for _, tc := range childCases {
+		t.Run("child/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			jobs := newFakeExecJobs()
+			r := &Runner{
+				opts:  Options{Dir: t.TempDir(), Log: io.Discard, Now: time.Now},
+				convs: map[string]*conv{},
+			}
+			r.BindExecJobs(jobs)
+			parent := &conv{
+				r:       r,
+				rec:     Record{ReplyID: parentRef.ReplyID, WSKey: "parent-key", Root: r.opts.Dir, Parent: &leadRef},
+				bgTasks: tc.parentBG,
+			}
+			kid := &conv{
+				r:   r,
+				rec: Record{ReplyID: "child-1", WSKey: "child-key", Root: r.opts.Dir, Parent: &parentRef},
+			}
+			r.convs[parent.rec.ReplyID] = parent
+			r.convs[kid.rec.ReplyID] = kid
+			r.indexChildLocked(kid.rec)
+			tc.setupKid(kid, jobs)
+			r.ExecJobsChanged()
+			parent.refreshHolding()
+			if parent.holding != tc.wantHold || parent.holdingShell != tc.wantShell {
+				t.Fatalf("parent holding=%v holdingShell=%v, want %v/%v",
+					parent.holding, parent.holdingShell, tc.wantHold, tc.wantShell)
+			}
+		})
+	}
+}
+
+func TestDerivedHoldingHostedLeadRemainsFalse(t *testing.T) {
+	t.Parallel()
+	h := newLeadHarness(t)
+	got := &reports{}
+	h.opts.ChildMail = h.recordChildMail(got)
+	ex := newFakeExecJobs()
+	h.execJobs = ex
+	h.start()
+
+	leadID, _ := h.runLead("lead task")
+	leadConv := h.runner.conv(leadID)
+	leadConv.do(func() { leadConv.endTurn("", false) })
+
+	// Give the idle hosted lead both a running child and a live exec job.
+	caller := LeadCaller(leadID, h.root, BackendClaude, h.opts.Config)
+	if _, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{
+		Prompt:    "child work",
+		Tier:      "small",
+		Authority: "read-only",
+	}); err != nil {
+		t.Fatalf("AgentSpawn: %v", err)
+	}
+	ex.set(leadID, 1)
+	h.runner.ExecJobsChanged()
+	leadConv.do(func() {})
+
+	st, err := h.runner.Get(leadID)
+	if err != nil {
+		t.Fatalf("Get(lead): %v", err)
+	}
+	if st.Holding || st.HoldingShell {
+		t.Fatalf("hosted lead State Holding=%v HoldingShell=%v, want false/false", st.Holding, st.HoldingShell)
+	}
+	snap, ok := h.runner.AgentRecord(leadID)
+	if !ok || snap.Holding {
+		t.Fatalf("hosted lead AgentRecord ok=%v Holding=%v, want true/false", ok, snap.Holding)
+	}
+
+	// Clearing exec jobs leaves safeStopSelfLocked unblocked by Holding even with an open child.
+	ex.set(leadID, 0)
+	h.runner.ExecJobsChanged()
+	var safe, holding bool
+	leadConv.do(func() {
+		leadConv.mu.Lock()
+		safe = leadConv.safeStopSelfLocked()
+		holding = leadConv.holding
+		leadConv.mu.Unlock()
+	})
+	if holding || !safe {
+		t.Fatalf("hosted lead holding=%v safeStopSelf=%v, want false/true", holding, safe)
+	}
+}
+
+func TestDerivedHoldingLoopTransitions(t *testing.T) {
+	t.Run("wakeRefused clears pending mail holding without mail", func(t *testing.T) {
+		t.Parallel()
+		h, got := agentHarness(t, nil)
+		parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+		w, wp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "worker", Tier: "small", Authority: "workdir-write"})
+		wp.reply("initial")
+		wstestutil.Wait(t, "initial turn settled", func() (bool, string) {
+			rec := h.record(w)
+			return !rec.TurnOpen && len(got.forRecipient(parent)) == 1, fmt.Sprintf("rec=%+v mails=%d", rec, len(got.forRecipient(parent)))
+		})
+		h.asleep(w)
+
+		if _, err := h.runner.SetPermissionLevel(parent, PermissionReadOnly); err != nil {
+			t.Fatalf("SetPermissionLevel(parent): %v", err)
+		}
+		if _, err := h.runner.Deliver(w, Delivery{Text: "refused wake"}); err != nil {
+			t.Fatalf("Deliver(w): %v", err)
+		}
+		wstestutil.Wait(t, "wake refused clears derived holding", func() (bool, string) {
+			st := h.state(w)
+			snap, ok := h.runner.AgentRecord(w)
+			return ok && !st.Process && strings.Contains(st.Error, "above the parent's current level read-only") && !st.Holding && !st.HoldingShell && !snap.Holding,
+				fmt.Sprintf("st=%+v snapHolding=%v", st, snap.Holding)
+		})
+		h.runner.conv(w).do(func() {})
+		if len(got.forRecipient(parent)) != 1 {
+			t.Fatalf("refused wake unexpectedly mailed parent: %+v", got.forRecipient(parent))
+		}
+	})
+
+	t.Run("compaction pending suppresses interim TurnDone until continuation completes", func(t *testing.T) {
+		t.Parallel()
+		b := &wsCompactBackend{}
+		got := &reports{}
+		runner, _ := newMultiHarnessSlotRunner(t, t.TempDir(), nil, t.TempDir(), map[string]Backend{BackendClaude: b}, func(opts *Options) {
+			opts.ChildMail = got.add
+		})
+		lead, err := runner.CreateLead(BackendClaude, t.TempDir(), LeadOptions{Model: "fixture-model"})
+		if err != nil {
+			t.Fatalf("CreateLead: %v", err)
+		}
+		worker, err := runner.Spawn(SpawnSpec{
+			Profile:            AgentWorkerProfile(BackendClaude),
+			Root:               lead.Root,
+			Prompt:             "compact task",
+			Parent:             &ParentRef{Kind: ParentLead, ReplyID: lead.ID},
+			spawnerBackend:     BackendClaude,
+			PermissionLevel:    PermissionReadOnly,
+			delegatedAuthority: true,
+		})
+		if err != nil {
+			t.Fatalf("Spawn: %v", err)
+		}
+		wstestutil.Wait(t, "worker initial prompt", func() (bool, string) {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if len(b.procs) == 0 {
+				return false, "no proc"
+			}
+			sends, _ := b.procs[0].sent()
+			return len(sends) == 1, fmt.Sprintf("sends=%d", len(sends))
+		})
+		b.mu.Lock()
+		p1 := b.procs[0]
+		b.mu.Unlock()
+		p1.events <- Event{SessionID: "sess-1", TurnStart: true}
+		p1.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "interim before rotation", Final: true}}
+
+		c := runner.conv(worker.ID)
+		rotGate := newGate(t, func() { b.setOnStart(nil) })
+		b.setOnStart(rotGate.wait)
+		if res := runner.Compact(c.record().WSKey, "", nil); res.Status != "queued" {
+			t.Fatalf("Compact = %+v, want queued", res)
+		}
+		p1.events <- Event{TurnEnd: true}
+		rotGate.awaitEntered(t)
+
+		st, err := runner.Get(worker.ID)
+		if err != nil {
+			t.Fatalf("Get(worker): %v", err)
+		}
+		if !st.Holding || st.HoldingShell {
+			t.Fatalf("during pending rotation Holding=%v HoldingShell=%v, want true/false", st.Holding, st.HoldingShell)
+		}
+		if mails := got.list(); len(mails) != 0 {
+			t.Fatalf("premature child mail before rotation: %+v", mails)
+		}
+
+		rotGate.release()
+		wstestutil.Wait(t, "continuation prompt sent", func() (bool, string) {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if len(b.procs) < 2 {
+				return false, "rotation proc not started"
+			}
+			sends, _ := b.procs[len(b.procs)-1].sent()
+			return len(sends) == 1 && strings.Contains(sends[0], "Continue the work that was pending."), fmt.Sprintf("sends=%v", sends)
+		})
+		b.mu.Lock()
+		p2 := b.procs[len(b.procs)-1]
+		b.mu.Unlock()
+		p2.events <- Event{TurnStart: true}
+		p2.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "post-compact done", Final: true}}
+		p2.events <- Event{TurnEnd: true}
+
+		wstestutil.Wait(t, "single child mail after continuation", func() (bool, string) {
+			mails := got.forRecipient(lead.ID)
+			return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+		})
+		m := got.forRecipient(lead.ID)[0]
+		if m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || m.env.Content != "post-compact done" {
+			t.Fatalf("child mail = %+v", m)
+		}
+		st, err = runner.Get(worker.ID)
+		if err != nil || st.Holding || st.HoldingShell {
+			t.Fatalf("post-continuation State=%+v err=%v", st, err)
+		}
+		snap, ok := runner.AgentRecord(worker.ID)
+		if !ok || snap.Holding {
+			t.Fatalf("post-continuation AgentRecord ok=%v Holding=%v", ok, snap.Holding)
+		}
+		rec, ok := runner.RecordByReplyID(worker.ID)
+		if !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+			t.Fatalf("post-continuation Record=%+v ok=%v", rec, ok)
+		}
+	})
+}
+
+func TestDerivedHoldingBgGraceExpiryClearsWithoutMail(t *testing.T) {
+	restoreGrace := bgResumeGrace
+	bgResumeGrace = 40 * time.Millisecond
+	t.Cleanup(func() { bgResumeGrace = restoreGrace })
+
+	h, got := agentHarness(t, nil)
+	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "bg task", Tier: "small", Authority: "workdir-write"})
+	one, zero := 1, 0
+	ap.events <- Event{BackgroundTasks: &one}
+	ap.reply("background started")
+
+	wstestutil.Wait(t, "idle child holds shell for bgTasks", func() (bool, string) {
+		st := h.state(a)
+		return st.Status == StatusIdle && st.Holding && st.HoldingShell, fmt.Sprintf("st=%+v", st)
+	})
+	if len(got.list()) != 0 {
+		t.Fatalf("unexpected TurnDone mail while bgTasks>0: %+v", got.list())
+	}
+
+	ap.events <- Event{BackgroundTasks: &zero}
+	wstestutil.Wait(t, "bgGrace expiry clears holdingShell without fallback mail", func() (bool, string) {
+		st := h.state(a)
+		snap, ok := h.runner.AgentRecord(a)
+		return ok && !st.Holding && !st.HoldingShell && !snap.Holding, fmt.Sprintf("st=%+v snapHolding=%v", st, snap.Holding)
+	})
+	h.runner.conv(a).do(func() {})
+	if len(got.list()) != 0 {
+		t.Fatalf("bgGrace expiry synthesized fallback mail: %+v", got.list())
+	}
+	if rec := h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("settled record = %+v", rec)
+	}
+}
