@@ -369,19 +369,6 @@
     "261214-bug-compaction-hard-cap-latch-and-post-cap-drain": {
       "registered_at": "2026-12-14T01:01:20Z"
     },
-    "261214-bug-compaction-ui-status-indicator": {
-      "registered_at": "2026-12-13T23:47:53Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-13T23:58:26Z",
-        "impl": {
-          "branch": "impl/develop/dwarf-swoop-sixth"
-        }
-      }
-    },
     "261214-feat-trim-compaction-mechanical-context": {
       "registered_at": "2026-12-14T00:36:51Z",
       "lease": {
