@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 4bb951408da8106d
 sage-review-design-reviewed: 4bb951408da8106d
+completed: 2026-12-14
 ---
 
 # ws/do Audit Inspector Rendering (BLOB Optimistic Markdown & JS Formatting) and Fluttering Neon Butterfly Spawn Motion
@@ -226,3 +227,8 @@ Phase 2 landed on `impl/develop/folk-slip-avid` (`6ee569d106..b77453b55a`). It a
   - `code-review-performance:medium`: clean, one Minor open — `drawSwoop` calls `spawnColors()` per swoop instead of reusing `drawSpawnFx`'s `colors`.
   - Still open from Phase 1 (Minor): `focusCard` calls `scrollIntoView` synchronously after DOM writes.
 - **Not done:** no worker-side live visual capture of the final build; the owner's live-preview review of `320183b45b` stands in for it.
+
+
+## Resolution (2026-12-14)
+
+Preset A + left-gutter robot badge + M1-M4 bag shuffle shipped; dev preview switcher removed.
