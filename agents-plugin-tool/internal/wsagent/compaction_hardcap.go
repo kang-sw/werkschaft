@@ -2,6 +2,8 @@ package wsagent
 
 import (
 	"fmt"
+
+	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
 // Hard-cap enforcement: Stage 1 staging at turn boundaries, the rotation
@@ -24,6 +26,11 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 		if c.compactPending.promptRefresh && c.compactHardForce {
 			c.compactPending.resume = true
 		}
+		return
+	}
+	// A native /compact that failed with a CommandError is not reissued
+	// before the next turn start or genuine input (no retry loop).
+	if c.compactNativeFailed {
 		return
 	}
 	if c.compactHardIssued {
@@ -147,6 +154,68 @@ func genuineExternalInput(inputs []QueuedInput, mail []string) bool {
 	return false
 }
 
+// preTurnHardCompaction runs in kickInput after nextTurn and before anything
+// is sent. Genuine external input restarts the hard-cap budget; when the
+// session is already at or above hard it stages a compaction first and
+// re-queues the drained input so it lands on the compacted session. The
+// re-queue is one-shot per batch (compactPreTurnStaged): staging that yields
+// no compactPending (rotation budget, unsupported compaction) delivers the
+// input on the current session instead. Reports true when kickInput returns.
+func (c *conv) preTurnHardCompaction(cmd *wsinbox.Command, durable bool, queue, inputs []QueuedInput, mail []string, orphanClaims map[string]bool) bool {
+	if cmd != nil || !genuineExternalInput(inputs, mail) {
+		return false
+	}
+	skip := c.compactPreTurnStaged
+	c.compactPreTurnStaged = false
+	c.noteGenuineExternalInput()
+	if skip || c.proc == nil || c.compactNote != "" || !c.compactUsageFresh || !c.aboveCompactHard() {
+		return false
+	}
+	c.stageHardCompaction(false, false)
+	if c.compactPending == nil {
+		return false
+	}
+	// A durable drain already persisted queue (commitInboxClaims); mail and
+	// reports stay on the record until a turn takes them.
+	if !durable {
+		c.update(func(rec *Record) {
+			rec.Queued = queue
+			rec.Drained, rec.Voided = c.drained, c.voided
+		})
+		if len(orphanClaims) > 0 {
+			c.checkedOrphanClaims = true
+		}
+	}
+	c.compactPreTurnStaged = true
+	if !c.compactIdle() {
+		c.signalInbox()
+	}
+	return true
+}
+
+// steeredGenuine reports whether steered inbox records carry genuine
+// external text: not a system notice, exec notice (EventID), or scheduled
+// prompt.
+func steeredGenuine(recs []wsinbox.Record) bool {
+	for _, rec := range recs {
+		if e := rec.Entry; e.EventID == "" && e.Cron == nil && !e.SystemNotice && e.Command == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// noteGenuineSteer restarts the hard-cap budget after a genuine mid-turn
+// steer, unless a daemon hard-cap interrupt is in flight: that interrupt
+// keeps its continuation intent and the turn end compacts as planned
+// (compactInterruptOwned covers compactHardInterrupt and compactHardAbort).
+func (c *conv) noteGenuineSteer() {
+	if c.compactInterruptOwned() {
+		return
+	}
+	c.noteGenuineExternalInput()
+}
+
 // escalateHardOverflow is Stage 2 of hard-cap enforcement. At a tool boundary
 // (never mid-tool, never during compaction) a turn that ignored the hard-cap
 // steer, or that reached 120% of hard, is interrupted so endTurn can compact
@@ -161,6 +230,11 @@ func (c *conv) escalateHardOverflow() {
 	}
 	c.refreshCompaction()
 	pendingFallbackRotate := c.compactPending != nil && c.compactPending.forceRotate && !c.compactPending.promptRefresh
+	// Turn-end compaction latched off (budget, no-shrink, cancel) must not
+	// interrupt repeatedly; a queued fallback rotation still escalates.
+	if c.compactHardHandled && !pendingFallbackRotate {
+		return
+	}
 	if !pendingFallbackRotate && !c.aboveCompactHard() {
 		return
 	}

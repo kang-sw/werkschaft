@@ -69,5 +69,8 @@ func (c *conv) steer() {
 	}
 	c.applyLive(liveEvents(parts))
 	c.compactionAmbientSettled(true)
+	if steeredGenuine(recs) {
+		c.noteGenuineSteer()
+	}
 	c.modelWaitSteered()
 }

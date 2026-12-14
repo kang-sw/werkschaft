@@ -203,6 +203,9 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 			steer.Mail = m.Text
 			queued = c.queueDurableSteer(p, steer, nil, []wslive.Event{*wakeEvent("mail", "mailbox", "", text).Live})
 		})
+		if queued {
+			c.noteGenuineSteer()
+		}
 		return queued
 	}
 	if c.rec.Lead {
@@ -240,6 +243,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
 				return false
 			}
+			c.noteGenuineSteer()
 			c.modelWaitExternalSteered()
 			return true
 		}
@@ -250,6 +254,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 		}
 		c.compactionAmbientSettled(true)
 		c.submittedRemoteMail(m.Text)
+		c.noteGenuineSteer()
 		c.modelWaitExternalSteered()
 		c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
 		return true
@@ -284,6 +289,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
 		return false
 	}
+	c.noteGenuineSteer()
 	c.apply(*wakeEvent("mail", "mailbox", "", text).Live)
 	c.changed(false)
 	return true
@@ -422,6 +428,9 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 			c.signalInbox()
 		}
 		return
+	}
+	if steeredGenuine(recs) {
+		c.noteGenuineSteer()
 	}
 	c.modelWaitSteered()
 }
@@ -736,6 +745,9 @@ func (c *conv) kickInput() {
 		return
 	}
 	cmd, inputs, rest := nextTurn(queue)
+	if c.preTurnHardCompaction(cmd, durable, queue, inputs, mail, orphanClaims) {
+		return
+	}
 	alarmCheckOnly := cmd == nil && c.alarmCheckPending && len(recs) == 0 && len(pending) == 0 && len(inputs) == 0 && len(rest) == 0 && len(mail) == 0 && len(reports) == 1 && reports[0] == c.alarmCheckReport
 	// A command preempts the pending report; mixed external input also loses
 	// alarm-only provenance. Failed sends may retry as ordinary activity.
@@ -999,9 +1011,7 @@ func (c *conv) kickInput() {
 	}
 	if ordinary {
 		c.clearPendingNote()
-		c.compactTurnRotations = 0
-		c.compactNoShrink = 0
-		c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
+		c.noteGenuineExternalInput()
 		c.passive.ack(c.passiveTook)
 		c.passiveTook = nil
 		if !c.compactNudge.standalone {
@@ -1012,6 +1022,7 @@ func (c *conv) kickInput() {
 		c.startModelWait(sentAt)
 	}
 	c.sendRetried = false
+	c.compactPreTurnStaged = false
 	c.acpRecoveryRetried = false
 	c.mu.Lock()
 	for send := range c.deliverySenders {

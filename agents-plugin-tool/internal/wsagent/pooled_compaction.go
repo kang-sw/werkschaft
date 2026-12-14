@@ -587,6 +587,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			select {
 			case <-c.r.quit:
 				log("outcome", "aborted")
+				// No CompactFailed without an emitted CompactStart: clear the
+				// staged hard-cap issue directly so a later boundary restages.
+				c.compactHardIssued = false
 				if in.earlyCompactStart {
 					c.failEarlyCompactStart("compaction summary aborted")
 				}
@@ -602,6 +605,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				log("outcome", "aborted")
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 				c.compactOrigin = ""
+				c.compactHardIssued = false
 				if in.earlyCompactStart {
 					c.failEarlyCompactStart("compaction summary aborted")
 				}
@@ -621,7 +625,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				err = errors.New("session rotation did not complete")
 			}
 			if err != nil {
-				c.compactCommand = false
+				c.compactCommand, c.compactHardIssued = false, false
 				if p.retired {
 					c.clearRetiredSummaryHandoff()
 				}
@@ -649,6 +653,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 // persisted retired handoff (compactEvent), so a restart still finishes it.
 func (c *conv) failEarlyCompactStart(text string) {
 	c.compactCommand = false
+	c.compactHardIssued = false
 	if c.compacting {
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: text})
@@ -722,6 +727,8 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 		req.err = err
 		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 		c.compactOrigin = ""
+		// Compacting or not, the failed rotation lets a later boundary restage.
+		c.compactHardIssued = false
 		c.stopCompactWatchdog()
 		if checkout, ok := releasedInput(err); ok {
 			c.dropReleasedInput("compaction", checkout)

@@ -622,6 +622,9 @@ func (c *conv) steerWorker() {
 		recordWorkerInstruction(rec, workerInstruction)
 	})
 	c.takeSteerLive(partsText(parts), covered, liveEvents(parts))
+	if steeredGenuine(recs) {
+		c.noteGenuineSteer()
+	}
 }
 
 // takeReport takes a child's report into the conversation: steered into

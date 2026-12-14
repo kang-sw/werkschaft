@@ -388,6 +388,9 @@ func (c *conv) handle(ev Event) {
 			c.setStatus(func() { c.lastErr = ev.CommandError })
 			c.changed(false)
 			if settledCompact {
+				// stageHardCompaction reissues no native /compact before the
+				// next turn start or genuine input (no CommandError loop).
+				c.compactNativeFailed = true
 				c.kick()
 				c.releaseHeld()
 				if !c.turn && !c.compacting && !c.compactCommand {

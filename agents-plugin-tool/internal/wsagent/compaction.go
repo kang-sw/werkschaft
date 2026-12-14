@@ -915,6 +915,7 @@ func (c *conv) observeCompaction(ev wslive.Event) {
 	}
 	if ev.Kind == wslive.KindTurnStart {
 		c.compactUsageFresh, c.compactAwaitTurn = false, false
+		c.compactNativeFailed = false
 		c.compactContinueAtIdle = false
 		c.compactHardInterrupt, c.compactHardAbort, c.compactHardBoundaries = false, false, 0
 		c.compactHardStepPending = false
@@ -1148,6 +1149,7 @@ func (c *conv) compactIdle() bool {
 			if !c.rec.Lead && c.rec.PendingCompaction != nil {
 				c.update(func(rec *Record) { rec.PendingCompaction = nil })
 			}
+			c.compactHardIssued = false
 			c.setStatus(func() { c.lastErr = "compaction requires a running harness" })
 			c.releaseHeld()
 			return false
@@ -1210,6 +1212,7 @@ func (c *conv) compactIdle() bool {
 				req.err = err
 				c.compactOrigin = ""
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
+				c.compactHardIssued = false
 				c.dropReleasedInput("compaction", checkout)
 				c.releaseHeld()
 				return false
@@ -1223,6 +1226,7 @@ func (c *conv) compactIdle() bool {
 					c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
 				} else {
 					c.compactResume, c.compactResumeInternal, c.compactOrigin = false, false, ""
+					c.compactHardIssued = false
 					c.publishCompaction(false)
 				}
 				c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
@@ -1265,6 +1269,7 @@ func (c *conv) compactIdle() bool {
 			req.err = err
 			c.compactOrigin = ""
 			c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
+			c.compactHardIssued = false
 			if !c.rec.Lead && c.rec.PendingCompaction != nil {
 				c.update(func(rec *Record) { rec.PendingCompaction = nil })
 			}
@@ -1951,7 +1956,8 @@ func (c *conv) compactEvent(ev wslive.Event) {
 	case wslive.CompactFailed:
 		c.compacting, c.compactResume = false, false
 		c.compactResumeInternal = false
-		c.compactHardAtStart = false
+		// A failed compaction lets the next turn boundary restage.
+		c.compactHardAtStart, c.compactHardIssued = false, false
 		c.compactOrigin = ""
 		if c.rec.PendingCompaction != nil && (c.compactCutResume || !c.rec.Lead && !c.replaying) {
 			c.compactCutResume = false
