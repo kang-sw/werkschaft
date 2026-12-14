@@ -71,7 +71,7 @@ const (
 	lineageDBName = "session-lineage.db"
 	// lineageSchemaVersion is the side-index schema this binary reads and
 	// writes (meta.schema_version).
-	lineageSchemaVersion = 1
+	lineageSchemaVersion = 2
 
 	// lineageReadBatch bounds how many discovered keys a refresh reads before
 	// applying them to RAM and committing them to the index, so a cold
