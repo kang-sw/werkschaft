@@ -1,7 +1,7 @@
 // Package wslock coordinates folder-queue locks in a per-lane directory.
 // Records are type-5 interprocess protocol files published atomically as
 // v1_<boot>_<ticket:020d>_<uuid>_<generation:020d>_<phase>, containing JSON
-// {version:1, identity, capacity, priority, exclusive, slot?, slots?}. Controllers
+// {version:1, identity, capacity, priority, owner?, exclusive, slot?, slots?}. Controllers
 // cache peer identities and slot metadata; unchanged generations never reopen.
 // Use one Lock instance per attempt: a second Acquire while it owns an
 // attempt returns ErrBusy by design.
@@ -72,6 +72,8 @@ type Options struct {
 	// per attempt (3293); nil selects wsostelemetry.NewHostSampler.
 	HostSampler     func() wsostelemetry.Sampler
 	elasticQoSTicks elasticQoSTicks
+	// Tests can force a second scan and publish a peer between gates.
+	beforeExtraGate func()
 }
 type Event struct {
 	Kind, Attempt string
@@ -363,7 +365,8 @@ func (l *Lock) loadPeer(e entry) (*peer, error) {
 	p.metaMu.Lock()
 	p.workspace = copyWorkspace(r.Workspace)
 	p.slotMeta = slotMeta{Legacy: r.Capacity <= 0, Slot: r.Slot, Slots: r.Slots,
-		Exclusive: r.Exclusive, Priority: r.Priority, Capacity: r.Capacity, AcquiredAt: r.AcquiredAt, Tier: r.Tier}
+		Exclusive: r.Exclusive, Priority: r.Priority, Owner: r.Owner, Capacity: r.Capacity,
+		AcquiredAt: r.AcquiredAt, Tier: r.Tier}
 	p.metaMu.Unlock()
 	p.generation, p.phase, p.epoch = e.generation, e.phase, loadSeq
 	return p, nil
@@ -519,13 +522,15 @@ func (a *Lease) publish(phase string) error {
 	next.phase = phase
 	next.name = next.filename()
 	if phase == "waiting" {
+		a.guardPath = false
 		a.Slots = nil
 		a.Slot = 0
 		a.AcquiredAt = 0
 		a.Tier = ""
 	}
 	data, err := json.Marshal(record{Version: 1, Identity: a.domain.Identity(), Workspace: a.lock.options.Workspace,
-		Capacity: a.Capacity, Priority: a.Priority, Exclusive: a.Exclusive, Slot: a.Slot, Slots: a.Slots, AcquiredAt: a.AcquiredAt, Tier: a.Tier})
+		Capacity: a.Capacity, Priority: a.Priority, Owner: a.Owner, Exclusive: a.Exclusive,
+		Slot: a.Slot, Slots: a.Slots, AcquiredAt: a.AcquiredAt, Tier: a.Tier})
 	if err != nil {
 		return err
 	}
@@ -658,7 +663,9 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 	if ticket == math.MaxUint64 {
 		return nil, errors.New("wslock: ticket overflow")
 	}
-	a := &Lease{BaseSlots: opts.BaseSlots, elastic: opts.Elastic, Capacity: opts.Capacity, Exclusive: opts.Exclusive, Priority: opts.Priority, lock: l, domain: d, entry: entry{boot: l.boot, ticket: ticket + 1, id: identity.Domain}, stop: make(chan struct{}), stopped: make(chan struct{})}
+	a := &Lease{BaseSlots: opts.BaseSlots, elastic: opts.Elastic, Capacity: opts.Capacity, Exclusive: opts.Exclusive,
+		Priority: opts.Priority, Owner: opts.Owner, lock: l, domain: d,
+		entry: entry{boot: l.boot, ticket: ticket + 1, id: identity.Domain}, stop: make(chan struct{}), stopped: make(chan struct{})}
 	defer func() {
 		if err != nil || !keepSamplerWhileHeld(a) {
 			a.closeSampler()
@@ -700,6 +707,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			return nil, err
 		}
 		var occupancy laneOccupancy
+		var queue ownerQueue
 		for _, other := range entries {
 			if other.id == a.entry.id {
 				continue
@@ -721,12 +729,11 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			meta := p.metadata()
 			if other.phase != "waiting" {
 				occupancy.addHeld(meta, a.Capacity, other.less(a.entry))
-			} else if other.less(a.entry) && !suspected {
-				if meta.Legacy || meta.Exclusive {
-					occupancy.ahead += a.Capacity
-				} else {
-					occupancy.ahead++
+				if a.entry.phase == "waiting" {
+					queue.addHeld(other, meta)
 				}
+			} else if a.entry.phase == "waiting" && !suspected {
+				queue.addWaiter(other, meta)
 			}
 		}
 		blocked := occupancy.conflicts(a.Slots, a.Capacity, a.Exclusive)
@@ -734,6 +741,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 		cooldownWithdrawal := a.entry.phase == "held" && a.cooldownConflict(occupancy)
 		withdraw = withdraw || cooldownWithdrawal
 		if a.entry.phase == "waiting" {
+			occupancy.ahead = queue.ahead(a)
 			blocked = occupancy.count+occupancy.ahead >= a.Capacity
 			if a.Exclusive {
 				blocked = occupancy.count != 0 || occupancy.ahead != 0
@@ -755,7 +763,6 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			l.event("Blocked", a.entry.id, identity)
 		}
 		if withdraw {
-			a.guardPath = false
 			if err = a.publish("waiting"); err != nil {
 				return nil, err
 			}
@@ -790,7 +797,14 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			}
 			// R2: Darwin performs a second fresh directory enumeration at the gate.
 			clean := true
-			for n := 1; n < gateScans(); n++ {
+			scans := gateScans()
+			if l.options.beforeExtraGate != nil {
+				scans = max(scans, 2)
+			}
+			for n := 1; n < scans; n++ {
+				if l.options.beforeExtraGate != nil {
+					l.options.beforeExtraGate()
+				}
 				extra, scanErr := l.list()
 				if scanErr != nil {
 					return nil, scanErr
@@ -809,7 +823,15 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 						extraOccupancy.addHeld(p.metadata(), a.Capacity, other.less(a.entry))
 					}
 				}
-				if extraOccupancy.conflicts(a.Slots, a.Capacity, a.Exclusive) || a.cooldownConflict(extraOccupancy) {
+				if a.cooldownConflict(extraOccupancy) {
+					clean = false
+					l.event("Blocked", a.entry.id, identity)
+					if err = a.publish("waiting"); err != nil {
+						return nil, err
+					}
+					break
+				}
+				if extraOccupancy.conflicts(a.Slots, a.Capacity, a.Exclusive) {
 					clean = false
 				}
 			}

@@ -85,7 +85,7 @@ func (a *Lease) elasticGuard(w *elasticWindow, acquiredAt int64) bool {
 
 func (a *Lease) cooldownConflict(o laneOccupancy) bool {
 	return a.guardPath && a.elastic != nil &&
-		withinCooldown(a.lock.options.Clock(), o.smallerMaxAcquiredAt, a.elastic.Cooldown)
+		withinCooldown(a.lock.options.Clock(), o.maxAcquiredAt, a.elastic.Cooldown)
 }
 
 func keepSamplerWhileHeld(l *Lease) bool {

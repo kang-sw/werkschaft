@@ -84,23 +84,19 @@ func slotsMask(slots []int, capacity int) uint64 {
 // laneOccupancy counts even slots outside a shrunken capacity.
 // Missing slot metadata cannot authorize gate progression.
 type laneOccupancy struct {
-	mask                 uint64
-	count                int
-	ahead                int
-	unknown              bool
-	smallerMask          uint64
-	smallerCount         int
-	smallerUnknown       bool
-	maxAcquiredAt        int64
-	smallerMaxAcquiredAt int64
+	mask           uint64
+	count          int
+	ahead          int
+	unknown        bool
+	smallerMask    uint64
+	smallerCount   int
+	smallerUnknown bool
+	maxAcquiredAt  int64
 }
 
 func (o *laneOccupancy) addHeld(meta slotMeta, capacity int, smaller bool) {
 	// Zero is legacy/past cooldown; heartbeat mtimes never participate.
 	o.maxAcquiredAt = max(o.maxAcquiredAt, meta.AcquiredAt)
-	if smaller {
-		o.smallerMaxAcquiredAt = max(o.smallerMaxAcquiredAt, meta.AcquiredAt)
-	}
 	if meta.Legacy || meta.Exclusive {
 		o.mask |= fullSlotMask(capacity)
 		o.count += capacity
