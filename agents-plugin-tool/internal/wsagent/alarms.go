@@ -121,7 +121,7 @@ func (r *Runner) ActiveChildrenSummary(leadReplyID string) []ActiveChildSummary 
 				state = "running"
 			case c.bgTasks > 0 || c.ownsLiveExec():
 				state = "background"
-			case c.holding || c.rec.TurnOpen || len(c.rec.PendingReports) > 0:
+			case c.holding || c.rec.TurnOpen:
 				state = "awaiting-report"
 			case c.held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 || c.rec.DurableTurn != nil || c.spawnPending || c.kickDeferred.Load():
 				state = "pending"

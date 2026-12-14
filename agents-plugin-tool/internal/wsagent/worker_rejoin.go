@@ -182,7 +182,7 @@ func (c *conv) crossHarnessRetired() {
 func downgradeSettledChild(child, parent Record) bool {
 	if !child.heldWorker() || !child.TurnOpen || child.TurnStartedAt == 0 ||
 		child.Parent == nil || child.Parent.Kind != ParentConversation ||
-		parent.TurnOpen || parent.HeldTurn != nil || parent.LastTurn == nil ||
+		parent.TurnOpen || parent.LastTurn == nil ||
 		parent.Sends > parent.LastTurn.Mark || len(parent.Mail) != 0 || len(parent.Queued) != 0 {
 		return false
 	}
@@ -260,6 +260,9 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 	c.workerRetiring = false
 	c.seqDirty, c.live.ringDirty = false, false
 	c.writeRegistration()
+	if parent := c.r.resident(rec.Parent.ReplyID); parent != nil {
+		parent.signalSpawn()
+	}
 	// Inbox signals consumed while retirement was retrying could not kick.
 	// Recheck the retained input now that this child may launch a new turn,
 	// unless a deliberate Stop or close ended it.
