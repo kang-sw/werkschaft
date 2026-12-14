@@ -2,6 +2,7 @@ package holderhub
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
@@ -1064,4 +1066,452 @@ func (c *stopAllListCrashConn) Write(b []byte) (int, error) {
 		}
 	}
 	return n, err
+}
+
+type shardOpCounter struct {
+	mu     sync.Mutex
+	counts map[core.FileOperation]int
+}
+
+func newShardOpCounter() *shardOpCounter {
+	return &shardOpCounter{counts: map[core.FileOperation]int{}}
+}
+
+func (c *shardOpCounter) observe(op core.FileOperation) {
+	c.mu.Lock()
+	c.counts[op]++
+	c.mu.Unlock()
+}
+
+func (c *shardOpCounter) snapshot() map[core.FileOperation]int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[core.FileOperation]int, len(c.counts))
+	for k, v := range c.counts {
+		out[k] = v
+	}
+	return out
+}
+
+func shardOpDelta(before, after map[core.FileOperation]int) map[core.FileOperation]int {
+	delta := map[core.FileOperation]int{}
+	for k, v := range after {
+		if d := v - before[k]; d != 0 {
+			delta[k] = d
+		}
+	}
+	return delta
+}
+
+func newObservedShardHub(t *testing.T, root string, configure func(*core.EnsureOptions)) *Hub {
+	t.Helper()
+	opts := core.EnsureOptions{
+		CacheDir:   root,
+		Executable: shardExecutableIdentity(t),
+	}
+	if configure != nil {
+		configure(&opts)
+	}
+	mgr, err := core.NewManager(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(Options{
+		Legacy: wsholder.New(wsholder.Options{Dir: filepath.Join(root, "holders")}),
+		Core:   mgr,
+		OnExit: func(wsholder.Descriptor, wsholder.Exit) error { return nil },
+	})
+	wstestutil.CloseBeforeTempDir(t, func() error {
+		h.Close()
+		return nil
+	})
+	return h
+}
+
+type shardLaunchResult struct {
+	id  string
+	err error
+}
+
+func awaitShardSignalOrEarlyResult(t *testing.T, what string, signal <-chan struct{}, early <-chan shardLaunchResult) {
+	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
+	select {
+	case <-signal:
+	case res := <-early:
+		t.Fatalf("%s returned before reaching barrier: id=%q err=%v", what, res.id, res.err)
+	case <-timer.C:
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+func awaitShardLaunchResult(t *testing.T, what string, ch <-chan shardLaunchResult) shardLaunchResult {
+	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		return res
+	case <-timer.C:
+		t.Fatalf("timed out waiting for %s", what)
+		return shardLaunchResult{}
+	}
+}
+
+type listStallGate struct {
+	once        sync.Once
+	entered     chan struct{}
+	releaseCh   chan struct{}
+	releaseOnce sync.Once
+}
+
+func newListStallGate() *listStallGate {
+	return &listStallGate{
+		entered:   make(chan struct{}),
+		releaseCh: make(chan struct{}),
+	}
+}
+
+func (g *listStallGate) release() {
+	g.releaseOnce.Do(func() { close(g.releaseCh) })
+}
+
+func (g *listStallGate) configure(o *core.Options) {
+	o.Hooks.WrapConn = func(c net.Conn) net.Conn {
+		return &stallListConn{
+			Conn:   c,
+			gate:   g,
+			closed: make(chan struct{}),
+		}
+	}
+}
+
+type stallListConn struct {
+	net.Conn
+	gate      *listStallGate
+	raw       []byte
+	out       []byte
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (c *stallListConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+func (c *stallListConn) Read(b []byte) (int, error) {
+	for len(c.out) == 0 {
+		if idx := bytes.IndexByte(c.raw, '\n'); idx >= 0 {
+			line := append([]byte(nil), c.raw[:idx+1]...)
+			c.raw = c.raw[idx+1:]
+			var req struct {
+				Op string `json:"op"`
+			}
+			if json.Unmarshal(bytes.TrimSpace(line), &req) == nil && req.Op == "list" {
+				stalledHere := false
+				c.gate.once.Do(func() {
+					stalledHere = true
+					close(c.gate.entered)
+				})
+				if stalledHere {
+					select {
+					case <-c.gate.releaseCh:
+					case <-c.closed:
+					}
+				}
+			}
+			c.out = append(c.out, line...)
+			break
+		}
+		tmp := make([]byte, max(len(b), 1024))
+		n, err := c.Conn.Read(tmp)
+		if n > 0 {
+			c.raw = append(c.raw, tmp[:n]...)
+			continue
+		}
+		if len(c.raw) > 0 {
+			c.out = append(c.out, c.raw...)
+			c.raw = nil
+			break
+		}
+		return 0, err
+	}
+	n := copy(b, c.out)
+	c.out = c.out[n:]
+	return n, nil
+}
+
+func TestShardIndependentSlotStartWhileInstanceStalled(t *testing.T) {
+	t.Run("ColdStartViaPrepareLaunch", func(t *testing.T) {
+		root := wstestutil.CanonicalTempDir(t)
+		exe := shardExecutableIdentity(t)
+		obs := newShardOpCounter()
+
+		stallEntered := make(chan struct{})
+		stallRelease := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseStall := func() { releaseOnce.Do(func() { close(stallRelease) }) }
+		var stallOnce sync.Once
+
+		h := newObservedShardHub(t, root, func(o *core.EnsureOptions) {
+			o.Observe = obs.observe
+			o.PrepareLaunch = func(ctx context.Context) (core.ExecutableIdentity, func(), error) {
+				stalledHere := false
+				stallOnce.Do(func() {
+					stalledHere = true
+					close(stallEntered)
+				})
+				if stalledHere {
+					select {
+					case <-stallRelease:
+					case <-ctx.Done():
+						return core.ExecutableIdentity{}, nil, ctx.Err()
+					}
+				}
+				return exe, func() {}, nil
+			}
+		})
+		sink := newShardRecorderSink()
+		h.AddSink(sink)
+
+		var launchAStarted, launchBStarted atomic.Bool
+		doneA := make(chan struct{})
+		doneB := make(chan struct{})
+		t.Cleanup(func() {
+			releaseStall()
+			h.Close()
+			if launchAStarted.Load() {
+				<-doneA
+			}
+			if launchBStarted.Load() {
+				<-doneB
+			}
+		})
+
+		keyA := wsholder.ShardKey{Harness: "agy", Slot: "slot-stalled", Profile: "default", CredGen: 1}
+		keyB := wsholder.ShardKey{Harness: "agy", Slot: "slot-independent", Profile: "default", CredGen: 1}
+
+		launchADone := make(chan shardLaunchResult, 1)
+		launchAStarted.Store(true)
+		go func() {
+			defer close(doneA)
+			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a1"}`)}, keyA)
+			launchADone <- shardLaunchResult{id: id, err: err}
+		}()
+
+		awaitShardSignalOrEarlyResult(t, "slot A stalled at PrepareLaunch", stallEntered, launchADone)
+
+		// Unrelated slot B must cold-start, ensure, spawn, and warm-reuse without waiting for slot A
+		// and without performing extraneous directory scans or process-table queries.
+		beforeColdB := obs.snapshot()
+		launchBDone := make(chan shardLaunchResult, 1)
+		launchBStarted.Store(true)
+		go func() {
+			defer close(doneB)
+			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b1"}`)}, keyB)
+			launchBDone <- shardLaunchResult{id: id, err: err}
+		}()
+		resB := awaitShardLaunchResult(t, "unrelated slot B cold LaunchShard", launchBDone)
+		if resB.err != nil {
+			t.Fatalf("unrelated slot B LaunchShard failed while slot A stalled: %v", resB.err)
+		}
+		if !IsShardID(resB.id) {
+			t.Fatalf("unexpected slot B child id %q", resB.id)
+		}
+		coldDeltaB := shardOpDelta(beforeColdB, obs.snapshot())
+		if got := coldDeltaB[core.FileOperation{Category: "state", Operation: "read_dir"}]; got != 0 {
+			t.Fatalf("slot B cold Ensure scanned shard directory: read_dir=%d delta=%+v", got, coldDeltaB)
+		}
+		if got := coldDeltaB[core.FileOperation{Category: "identity", Operation: "query_process"}]; got != 0 {
+			t.Fatalf("slot B cold Ensure queried sibling processes: query_process=%d delta=%+v", got, coldDeltaB)
+		}
+		if got := coldDeltaB[core.FileOperation{Category: "process", Operation: "start_service"}]; got != 1 {
+			t.Fatalf("slot B cold Ensure start_service=%d, want 1 (delta=%+v)", got, coldDeltaB)
+		}
+
+		cwdB := wstestutil.CanonicalTempDir(t)
+		stB, err := h.Spawn(resB.id, shardACPSpawnSpec(t, cwdB))
+		if err != nil {
+			t.Fatalf("slot B Spawn failed while slot A stalled: %v", err)
+		}
+		sendJSONRPC(t, h, resB.id, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": 1}})
+		wstestutil.Wait(t, "slot B acp initialize", func() (bool, string) {
+			out := sink.output(resB.id)
+			return strings.Contains(out, `"protocolVersion":1`), out
+		})
+		sendJSONRPC(t, h, resB.id, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]any{"cwd": cwdB}})
+		wstestutil.Wait(t, "slot B acp session/new", func() (bool, string) {
+			out := sink.output(resB.id)
+			return strings.Contains(out, `"sessionId":"sess-1"`), out
+		})
+		sendJSONRPC(t, h, resB.id, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      3,
+			"method":  "session/prompt",
+			"params":  map[string]any{"sessionId": "sess-1", "prompt": "while-a-stalled"},
+		})
+		wantChunkB := fmt.Sprintf("pid:%d:sess-1:while-a-stalled", stB.PID)
+		wstestutil.Wait(t, "slot B acp prompt while slot A stalled", func() (bool, string) {
+			out := sink.output(resB.id)
+			return strings.Contains(out, wantChunkB), out
+		})
+
+		// Warm reuse on slot B while slot A remains stalled performs zero holder file operations.
+		beforeWarmB := obs.snapshot()
+		idB2, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b2"}`)}, keyB)
+		if err != nil {
+			t.Fatalf("slot B warm LaunchShard failed while slot A stalled: %v", err)
+		}
+		if warmDeltaB := shardOpDelta(beforeWarmB, obs.snapshot()); len(warmDeltaB) != 0 {
+			t.Fatalf("slot B warm LaunchShard performed unexpected file ops: %+v", warmDeltaB)
+		}
+
+		select {
+		case earlyA := <-launchADone:
+			t.Fatalf("slot A completed before stall barrier release: %+v", earlyA)
+		default:
+		}
+
+		releaseStall()
+		resA := awaitShardLaunchResult(t, "slot A LaunchShard after barrier release", launchADone)
+		if resA.err != nil {
+			t.Fatalf("slot A LaunchShard after release failed: %v", resA.err)
+		}
+		if !IsShardID(resA.id) {
+			t.Fatalf("unexpected slot A child id %q", resA.id)
+		}
+
+		h.mu.Lock()
+		genA := h.entries[resA.id].generation
+		genB := h.entries[resB.id].generation
+		genB2 := h.entries[idB2].generation
+		h.mu.Unlock()
+		if genB != genB2 || genA == genB {
+			t.Fatalf("unexpected generations: genA=%s genB=%s genB2=%s", genA.record.ID, genB.record.ID, genB2.record.ID)
+		}
+
+		cwdA := wstestutil.CanonicalTempDir(t)
+		stA, err := h.Spawn(resA.id, shardACPSpawnSpec(t, cwdA))
+		if err != nil {
+			t.Fatalf("slot A Spawn failed: %v", err)
+		}
+		if stA.PID <= 0 || stA.PID == stB.PID {
+			t.Fatalf("slot A and slot B collided on host PID: A=%d B=%d", stA.PID, stB.PID)
+		}
+		for _, id := range []string{resA.id, resB.id} {
+			if err := h.Stop(id); err != nil {
+				t.Fatalf("stop %s: %v", id, err)
+			}
+		}
+		res, release := h.StopAllFenced()
+		release()
+		if len(res.Remaining) != 0 {
+			t.Fatalf("StopAllFenced remaining=%+v", res.Remaining)
+		}
+	})
+
+	t.Run("SeededInstanceEnsureStalledViaConn", func(t *testing.T) {
+		root := wstestutil.CanonicalTempDir(t)
+		obs := newShardOpCounter()
+		h := newObservedShardHub(t, root, func(o *core.EnsureOptions) {
+			o.Observe = obs.observe
+		})
+		sink := newShardRecorderSink()
+		h.AddSink(sink)
+
+		h.mu.Lock()
+		boot := h.ensureShardBootLocked()
+		h.mu.Unlock()
+		keyA := wsholder.ShardKey{Harness: "agy", Slot: "seeded-stalled", Profile: "default", CredGen: 1}
+		keyB := wsholder.ShardKey{Harness: "agy", Slot: "seeded-independent", Profile: "default", CredGen: 1}
+		genIDA := fmt.Sprintf("%s%016x", boot, 1)
+
+		gate := newListStallGate()
+		_ = seedInProcessShard(t, h, root, keyA, genIDA, 8400, gate.configure)
+
+		var launchAStarted, launchBStarted atomic.Bool
+		doneA := make(chan struct{})
+		doneB := make(chan struct{})
+		t.Cleanup(func() {
+			gate.release()
+			h.Close()
+			if launchAStarted.Load() {
+				<-doneA
+			}
+			if launchBStarted.Load() {
+				<-doneB
+			}
+		})
+
+		launchADone := make(chan shardLaunchResult, 1)
+		launchAStarted.Store(true)
+		go func() {
+			defer close(doneA)
+			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"sa1"}`)}, keyA)
+			launchADone <- shardLaunchResult{id: id, err: err}
+		}()
+
+		awaitShardSignalOrEarlyResult(t, "seeded slot A stalled on checkAccepting List", gate.entered, launchADone)
+
+		beforeB := obs.snapshot()
+		launchBDone := make(chan shardLaunchResult, 1)
+		launchBStarted.Store(true)
+		go func() {
+			defer close(doneB)
+			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"sb1"}`)}, keyB)
+			launchBDone <- shardLaunchResult{id: id, err: err}
+		}()
+		resB := awaitShardLaunchResult(t, "unrelated slot B LaunchShard while seeded slot A stalled", launchBDone)
+		if resB.err != nil {
+			t.Fatalf("unrelated slot B LaunchShard failed while seeded slot A stalled: %v", resB.err)
+		}
+		if !IsShardID(resB.id) {
+			t.Fatalf("unexpected slot B child id %q", resB.id)
+		}
+		deltaB := shardOpDelta(beforeB, obs.snapshot())
+		if got := deltaB[core.FileOperation{Category: "state", Operation: "read_dir"}]; got != 0 {
+			t.Fatalf("slot B Ensure scanned shard directory: read_dir=%d delta=%+v", got, deltaB)
+		}
+		if got := deltaB[core.FileOperation{Category: "identity", Operation: "query_process"}]; got != 0 {
+			t.Fatalf("slot B Ensure queried sibling processes: query_process=%d delta=%+v", got, deltaB)
+		}
+		if got := deltaB[core.FileOperation{Category: "process", Operation: "start_service"}]; got != 1 {
+			t.Fatalf("slot B Ensure start_service=%d, want 1 (delta=%+v)", got, deltaB)
+		}
+
+		cwdB := wstestutil.CanonicalTempDir(t)
+		if _, err := h.Spawn(resB.id, shardACPSpawnSpec(t, cwdB)); err != nil {
+			t.Fatalf("slot B Spawn failed while seeded slot A stalled: %v", err)
+		}
+		sendJSONRPC(t, h, resB.id, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": 1}})
+		wstestutil.Wait(t, "slot B acp initialize while seeded slot A stalled", func() (bool, string) {
+			out := sink.output(resB.id)
+			return strings.Contains(out, `"protocolVersion":1`), out
+		})
+
+		select {
+		case earlyA := <-launchADone:
+			t.Fatalf("seeded slot A completed before List stall release: %+v", earlyA)
+		default:
+		}
+
+		gate.release()
+		resA := awaitShardLaunchResult(t, "seeded slot A LaunchShard after barrier release", launchADone)
+		if resA.err != nil {
+			t.Fatalf("seeded slot A LaunchShard failed after release: %v", resA.err)
+		}
+		if !IsShardID(resA.id) {
+			t.Fatalf("unexpected seeded slot A child id %q", resA.id)
+		}
+		if _, err := h.Spawn(resA.id, wsholder.SpawnSpec{Argv: []string{"fixture"}, Mode: "pipe", Env: map[string]string{}}); err != nil {
+			t.Fatalf("seeded slot A Spawn failed: %v", err)
+		}
+		res, release := h.StopAllFenced()
+		release()
+		if len(res.Remaining) != 0 {
+			t.Fatalf("StopAllFenced remaining=%+v", res.Remaining)
+		}
+	})
 }
