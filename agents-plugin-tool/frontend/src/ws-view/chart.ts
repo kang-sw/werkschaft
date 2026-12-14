@@ -54,7 +54,8 @@ const GRATICULE_MAJOR_STEP: readonly [number, number] = [90, 360];
 const GRATICULE_MINOR_STEP: readonly [number, number] = [10, 10];
 const GRATICULE_PRECISION = 2.5;
 const CONFIG_VIEW_SIZE_KEYS = ["continuousWidth", "continuousHeight", "discreteWidth", "discreteHeight", "width", "height"];
-const EXPR_KEYS = new Set(["calculate", "expr", "filter", "test", "labelExpr", "toggle", "signal", "update", "on", "clear", "translate", "zoom"]);
+const FORMAT_TYPE_KEYS = new Set(["formatType", "numberFormatType", "timeFormatType", "normalizedNumberFormatType"]);
+const EXPR_KEYS = new Set([...FORMAT_TYPE_KEYS, "calculate", "expr", "filter", "test", "labelExpr", "toggle", "signal", "update", "on", "clear", "translate", "zoom"]);
 const EXPR_FORBIDDEN_CALL = /\b((?:time|utc)?sequence|pad|regexp)\s*\(/i;
 
 export type JsonObject = Record<string, unknown>;
@@ -243,7 +244,8 @@ function walkSpec(
     if ((key === "href" || (inHref && key === "value")) && !safeURL(v)) return "unsafe href URL";
     if ((key === "background" || inImage) && URL_LIKE.test(v)) return "remote URLs are not allowed in background or image settings";
     if (!inValues && (EXPR_KEYS.has(key) || (key === "legend" && inBind) || inPredicate)) {
-      const err = forbiddenExprCall(v);
+      // Vega-Lite compiles custom format types as function calls.
+      const err = forbiddenExprCall(FORMAT_TYPE_KEYS.has(key) ? v + "(" : v);
       if (err) return err;
     }
     return null;
@@ -320,6 +322,9 @@ function walkSpec(
     const nextPred = !nextValues && ((k === "filter" || k === "test") || (inPredicate && (k === "and" || k === "or" || k === "not")));
     if (!nextValues && k === "tickCount" && (!finiteNumber(child) || child < 0 || child > CHART_MAX_TICK_COUNT)) {
       return "tickCount must be a number from 0 to " + CHART_MAX_TICK_COUNT;
+    }
+    if (!nextValues && key === "scale" && k === "base" && (!finiteNumber(child) || child <= 1 || child > 100)) {
+      return "scale.base must be a finite number greater than 1 and at most 100";
     }
     const err = walkSpec(
       child, depth + 1, k, st,

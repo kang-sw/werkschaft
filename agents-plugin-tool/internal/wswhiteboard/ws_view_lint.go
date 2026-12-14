@@ -374,6 +374,7 @@ type chartLintSeen struct {
 	bin              bool
 	exprSequence     bool
 	tickCount        bool
+	scaleBase        bool
 }
 
 const (
@@ -388,6 +389,7 @@ var (
 	chartExprForbiddenRE = regexp.MustCompile(`(?i)\b((?:time|utc)?sequence|pad|regexp)\s*\(`)
 	chartUnicodeEscapeRE = regexp.MustCompile(`\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))`)
 	chartExprKeys        = map[string]bool{
+		"formatType": true, "numberFormatType": true, "timeFormatType": true, "normalizedNumberFormatType": true,
 		"calculate": true, "expr": true, "filter": true, "test": true,
 		"labelExpr": true, "toggle": true, "signal": true, "update": true,
 		"on": true, "clear": true, "translate": true, "zoom": true,
@@ -629,6 +631,11 @@ func lintChartSpecNode(node any, depth int, parentKey string, inBind, inPredicat
 	switch v := node.(type) {
 	case string:
 		if !seen.exprSequence && (chartExprKeys[parentKey] || (inBind && parentKey == "legend") || inPredicate) {
+			// Vega-Lite compiles custom format types as function calls.
+			switch parentKey {
+			case "formatType", "numberFormatType", "timeFormatType", "normalizedNumberFormatType":
+				v += "("
+			}
 			if m := chartExprForbiddenRE.FindStringSubmatch(chartUnescapeUnicode(v)); len(m) > 1 {
 				seen.exprSequence = true
 				warn("<v:chart> forbids " + strings.ToLower(m[1]) + "() in Vega expressions")
@@ -736,6 +743,12 @@ func lintChartSpecNode(node any, depth int, parentKey string, inBind, inPredicat
 				if n, finite := chartFiniteFloat(child); !finite || n < 0 || n > chartMaxTickCount {
 					seen.tickCount = true
 					warn("<v:chart> tickCount must be a number from 0 to " + strconv.Itoa(chartMaxTickCount))
+				}
+			}
+			if parentKey == "scale" && k == "base" && !seen.scaleBase {
+				if n, finite := chartFiniteFloat(child); !finite || n <= 1 || n > 100 {
+					seen.scaleBase = true
+					warn("<v:chart> scale.base must be a finite number greater than 1 and at most 100")
 				}
 			}
 			nextPred := (k == "filter" || k == "test") || (inPredicate && (k == "and" || k == "or" || k == "not"))
