@@ -19,32 +19,6 @@
   const BB = () => window.WsBundleBadge || null;
   const copy = (value) => JSON.parse(JSON.stringify(value || {}));
   const hasOwn = (obj, key) => Boolean(obj && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key));
-  function setOwn(obj, key, value) {
-    if (key === "__proto__") {
-      Object.defineProperty(obj, key, { value: value, enumerable: true, configurable: true, writable: true });
-    } else {
-      obj[key] = value;
-    }
-  }
-  function shallowCopyExcept(obj, omitKey) {
-    const out = {};
-    if (!obj || typeof obj !== "object") return out;
-    for (const k of Object.keys(obj)) {
-      if (k !== omitKey) setOwn(out, k, obj[k]);
-    }
-    return out;
-  }
-  function sameSlotMapExact(a, b) {
-    if (a === b) return true;
-    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
-    const ka = Object.keys(a), kb = Object.keys(b);
-    if (ka.length !== kb.length) return false;
-    return ka.every(function (k) {
-      if (!hasOwn(b, k)) return false;
-      const xa = a[k], xb = b[k];
-      return Boolean(xa && xb && xa.mode === xb.mode && (xa.color || "") === (xb.color || ""));
-    });
-  }
   // Literal keys keep every lookup visible to the translation key sweep.
   const PRESET_KEYS = {
     red: "js.settings.tier_routing.badge.preset.red",
@@ -101,78 +75,19 @@
   function dirty(s) { return dirtyBadges(s) || dirtyTiers(s); }
   function saveBody(s) { return dirtyBadges(s) ? copy(s.badges) : undefined; }
   function saveTierBody(s) { return dirtyTiers(s) ? copy(s.tierBadges) : undefined; }
-  // stage applies the modal's badge and optional per-tier map to the draft
-  // inside its host.edit: values follow a rename; null clears; undefined
-  // preserves/moves the existing entry across renames. Both maps and entries
-  // are treated immutably; unchanged maps keep identity so undo refs stay intact.
+  // stage delegates to WsBundleBadge.stageBadges so maps and entries stay
+  // immutable and unchanged maps keep identity for undo snapshots.
   function stage(s, orig, finalName, badge, tiers) {
     if (!s) return;
     const B = BB();
-
-    const curBadges = s.badges && typeof s.badges === "object" ? s.badges : null;
-    const hasOrigBadge = Boolean(orig && curBadges && hasOwn(curBadges, orig));
-    const priorBadge = hasOrigBadge ? curBadges[orig] : undefined;
-    const nextBadge = badge === undefined
-      ? priorBadge
-      : (badge && typeof badge === "object" ? { text: badge.text, color: badge.color } : null);
-    const finalBadge = finalName && curBadges && hasOwn(curBadges, finalName) ? curBadges[finalName] : undefined;
-    const badgeSameEntry = Boolean(
-      (!finalBadge && !nextBadge) ||
-      (finalBadge && nextBadge && finalBadge.text === nextBadge.text && finalBadge.color === nextBadge.color)
-    );
-    const badgeUnchanged = Boolean(curBadges) && (!hasOrigBadge || orig === finalName) && badgeSameEntry;
-    if (!badgeUnchanged) {
-      const nextBadges = shallowCopyExcept(curBadges, orig);
-      if (nextBadge) setOwn(nextBadges, finalName, nextBadge);
-      else if (finalName && hasOwn(nextBadges, finalName)) delete nextBadges[finalName];
-      s.badges = nextBadges;
-    } else if (!s.badges) {
-      s.badges = {};
+    if (!B || !B.stageBadges) {
+      s.badges = s.badges && typeof s.badges === "object" ? s.badges : {};
+      s.tierBadges = s.tierBadges && typeof s.tierBadges === "object" ? s.tierBadges : {};
+      return;
     }
-
-    const curTiers = s.tierBadges && typeof s.tierBadges === "object" ? s.tierBadges : null;
-    const hasOrigTiers = Boolean(orig && curTiers && hasOwn(curTiers, orig));
-    const priorTiers = hasOrigTiers ? curTiers[orig] : undefined;
-    let nextTiersEntry = null;
-    if (tiers === undefined) {
-      nextTiersEntry = priorTiers || null;
-    } else if (tiers && typeof tiers === "object" && B && B.readTiers) {
-      const readMap = B.readTiers({ [finalName]: tiers });
-      const normalized = readMap && hasOwn(readMap, finalName) ? readMap[finalName] : null;
-      if (normalized && Object.keys(normalized).length) {
-        if (priorTiers && typeof priorTiers === "object") {
-          const merged = {};
-          let reusedAll = Object.keys(priorTiers).length === Object.keys(normalized).length;
-          for (const sz of Object.keys(normalized)) {
-            const prevSlot = hasOwn(priorTiers, sz) ? priorTiers[sz] : null;
-            const nextSlot = normalized[sz];
-            if (prevSlot && prevSlot.mode === nextSlot.mode && (prevSlot.color || "") === (nextSlot.color || "")) {
-              merged[sz] = prevSlot;
-            } else {
-              merged[sz] = nextSlot;
-              reusedAll = false;
-            }
-          }
-          nextTiersEntry = reusedAll ? priorTiers : merged;
-        } else {
-          nextTiersEntry = normalized;
-        }
-      }
-    }
-    const finalTiers = finalName && curTiers && hasOwn(curTiers, finalName) ? curTiers[finalName] : undefined;
-    const tiersSameEntry = Boolean(
-      (!finalTiers && !nextTiersEntry) ||
-      (finalTiers && nextTiersEntry && sameSlotMapExact(finalTiers, nextTiersEntry))
-    );
-    const tiersUnchanged = Boolean(curTiers) && (!hasOrigTiers || orig === finalName) && tiersSameEntry;
-    if (!tiersUnchanged) {
-      const nextTiers = shallowCopyExcept(curTiers, orig);
-      if (nextTiersEntry) setOwn(nextTiers, finalName, nextTiersEntry);
-      else if (finalName && hasOwn(nextTiers, finalName)) delete nextTiers[finalName];
-      s.tierBadges = nextTiers;
-    } else if (!s.tierBadges) {
-      s.tierBadges = {};
-    }
+    const next = B.stageBadges(s.badges, s.tierBadges, orig, finalName, badge, tiers);
+    if (next.badges !== s.badges) s.badges = next.badges;
+    if (next.tierBadges !== s.tierBadges) s.tierBadges = next.tierBadges;
   }
 
   // ---- display

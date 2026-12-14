@@ -21,7 +21,15 @@ export interface TierBadge {
   color?: string;
 }
 
-export type TierBadges = Record<string, Partial<Record<TierSize, TierBadge>>>;
+export type TierSlotMap = Partial<Record<TierSize, TierBadge>>;
+
+export type TierBadges = Record<string, TierSlotMap>;
+
+/** Result of staging a bundle's badge and per-tier overrides onto the Global draft. */
+export interface StagedBadges {
+  badges: Badges;
+  tierBadges: TierBadges;
+}
 
 /** Minimal routing bundle shape needed for badge/tier draft pruning. */
 export interface BundleDescriptor {
@@ -64,11 +72,11 @@ export const PRESETS: readonly { id: string; color: string }[] = Object.freeze([
   { id: "plum", color: "#9a3a73" },
 ]);
 
-export function validText(text: unknown): boolean {
+export function validText(text: unknown): text is string {
   return typeof text === "string" && TEXT.test(text);
 }
 
-export function validColor(color: unknown): boolean {
+export function validColor(color: unknown): color is string {
   return typeof color === "string" && COLOR.test(color);
 }
 
@@ -84,7 +92,7 @@ function hasOwn(obj: unknown, key: string): obj is Record<string, unknown> {
   return isRecord(obj) && Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-function setOwn(obj: Record<string, unknown>, key: string, value: unknown): void {
+function setOwn<T>(obj: Record<string, T>, key: string, value: T): void {
   if (key === "__proto__") {
     Object.defineProperty(obj, key, { value, enumerable: true, configurable: true, writable: true });
   } else {
@@ -106,8 +114,8 @@ function lookupTierSlot(tiers: unknown, slug: unknown, size: unknown): Record<st
 }
 
 export function valid(badge: unknown): badge is Badge {
-  const b = badge as Badge | null;
-  return !!b && typeof b === "object" && validText(b.text) && validColor(b.color);
+  if (!isRecord(badge)) return false;
+  return validText(badge.text) && validColor(badge.color);
 }
 
 function nonEmptyField(value: unknown): boolean {
@@ -173,6 +181,25 @@ export function resolve(badges: unknown, slug: string): Badge | null {
   return valid(entry) ? { text: entry.text, color: entry.color } : null;
 }
 
+function readTierSlots(raw: unknown): TierSlotMap | null {
+  if (!isRecord(raw)) return null;
+  const slots: TierSlotMap = {};
+  let count = 0;
+  for (const size of Object.keys(raw)) {
+    if (!validSize(size)) continue;
+    const entry = raw[size];
+    if (!isRecord(entry)) continue;
+    if (entry.mode === "harness") {
+      slots[size] = { mode: "harness" };
+      count++;
+    } else if (entry.mode === "custom" && validColor(entry.color)) {
+      slots[size] = { mode: "custom", color: entry.color };
+      count++;
+    }
+  }
+  return count > 0 ? slots : null;
+}
+
 /**
  * Forgiving reader like Go ReadTierRoutingTierBadges: keeps every valid
  * harness/custom slot (color only; legacy text ignored) under a slug and
@@ -181,27 +208,11 @@ export function resolve(badges: unknown, slug: string): Badge | null {
  */
 export function readTiers(raw: unknown): TierBadges {
   const out: TierBadges = {};
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  if (!isRecord(raw)) return out;
   for (const slug of Object.keys(raw)) {
     if (!SLUG.test(slug)) continue;
-    const bundle = (raw as Record<string, unknown>)[slug];
-    if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) continue;
-    const slots: Partial<Record<TierSize, TierBadge>> = {};
-    let count = 0;
-    for (const size of Object.keys(bundle)) {
-      if (!validSize(size)) continue;
-      const entry = (bundle as Record<string, unknown>)[size];
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-      const mode = (entry as { mode?: unknown }).mode;
-      if (mode === "harness") {
-        slots[size] = { mode: "harness" };
-        count++;
-      } else if (mode === "custom" && validColor((entry as { color?: unknown }).color)) {
-        slots[size] = { mode: "custom", color: (entry as { color: string }).color };
-        count++;
-      }
-    }
-    if (count > 0) out[slug] = slots;
+    const slots = readTierSlots(raw[slug]);
+    if (slots) out[slug] = slots;
   }
   return out;
 }
@@ -359,40 +370,53 @@ export function sync(span: HTMLElement, slug: unknown, badge: unknown, title?: s
   return apply(span, opts);
 }
 
-function hasBundle(bundles: Record<string, unknown> | null, slug: string): boolean {
+function hasBundle(bundles: BundleMap | null, slug: string): boolean {
   return !!bundles && hasOwn(bundles, slug) && Boolean(bundles[slug]);
 }
 
+function activeRename(rename: BundleRename | null | undefined): BundleRename | null {
+  return rename && typeof rename.from === "string" && typeof rename.to === "string" && rename.from !== rename.to
+    ? rename
+    : null;
+}
+
 function pruneTierSlots(
-  bundles: Record<string, unknown> | null,
+  bundles: BundleMap | null,
   slug: string,
-  rawSlots: unknown,
-): Partial<Record<TierSize, TierBadge>> | null {
+  rawSlots: TierSlotMap | null | undefined,
+): TierSlotMap | null {
   if (!bundles || !hasOwn(bundles, slug) || !isRecord(rawSlots)) return null;
   const bundle = bundles[slug];
   if (!isRecord(bundle) || !isRecord(bundle.slots)) return null;
   const slots = bundle.slots;
   const sizes = Object.keys(rawSlots);
   if (sizes.length === 0) return null;
+  let kept: TierSlotMap | undefined;
   let changed = false;
-  const keptEntries: [TierSize, TierBadge][] = [];
-  for (const size of sizes) {
-    if (!validSize(size) || !hasOwn(slots, size) || !slots[size]) {
+  let keptCount = 0;
+  for (let i = 0; i < sizes.length; i++) {
+    const size = sizes[i];
+    if (size === undefined) continue;
+    const entry = validSize(size) && hasOwn(slots, size) && slots[size] ? rawSlots[size] : undefined;
+    if (validSize(size) && isRecord(entry)) {
+      if (changed) {
+        if (!kept) kept = {};
+        kept[size] = entry;
+      }
+      keptCount++;
+    } else if (!changed) {
       changed = true;
-      continue;
+      if (keptCount > 0) {
+        kept = {};
+        for (let j = 0; j < i; j++) {
+          const prev = sizes[j];
+          if (validSize(prev)) kept[prev] = rawSlots[prev];
+        }
+      }
     }
-    const entry = rawSlots[size];
-    if (!isRecord(entry)) {
-      changed = true;
-      continue;
-    }
-    keptEntries.push([size, entry as unknown as TierBadge]);
   }
-  if (!changed) return rawSlots as Partial<Record<TierSize, TierBadge>>;
-  if (keptEntries.length === 0) return null;
-  const kept: Partial<Record<TierSize, TierBadge>> = {};
-  for (const [size, entry] of keptEntries) kept[size] = entry;
-  return kept;
+  if (!changed) return rawSlots;
+  return kept ?? null;
 }
 
 /**
@@ -407,27 +431,44 @@ export function expectedBadges(
 ): Badges {
   if (!isRecord(saved)) return {};
   const bundleMap = isRecord(bundles) ? bundles : null;
-  const pr = rename && typeof rename.from === "string" && typeof rename.to === "string" ? rename : null;
-  const isRename = Boolean(pr && pr.from !== pr.to);
+  const pr = activeRename(rename);
+  const slugs = Object.keys(saved);
+  let out: Badges | undefined;
   let changed = false;
-  const keptEntries: [string, Badge][] = [];
-  for (const slug of Object.keys(saved)) {
-    if (isRename && pr && slug === pr.from) {
+  for (let i = 0; i < slugs.length; i++) {
+    const slug = slugs[i];
+    if (slug === undefined) continue;
+    const entry = (!pr || slug !== pr.from) && hasBundle(bundleMap, slug) ? saved[slug] : undefined;
+    if (entry) {
+      if (changed) {
+        if (!out) out = {};
+        setOwn(out, slug, entry);
+      }
+    } else if (!changed) {
       changed = true;
-      continue;
+      if (i > 0) {
+        out = {};
+        for (let j = 0; j < i; j++) {
+          const prev = slugs[j];
+          const prevEntry = prev !== undefined ? saved[prev] : undefined;
+          if (prev !== undefined && prevEntry) setOwn(out, prev, prevEntry);
+        }
+      }
     }
-    const entry = hasBundle(bundleMap, slug) ? saved[slug] : undefined;
-    if (entry) keptEntries.push([slug, entry]);
-    else changed = true;
   }
-  if (!changed) return saved;
-  const out: Badges = {};
-  for (const [slug, entry] of keptEntries) setOwn(out, slug, entry);
-  if (isRename && pr && hasOwn(saved, pr.from) && hasBundle(bundleMap, pr.to)) {
-    const moved = saved[pr.from];
-    if (moved) setOwn(out, pr.to, moved);
+  const moved = pr && hasOwn(saved, pr.from) && hasBundle(bundleMap, pr.to) ? saved[pr.from] : undefined;
+  if (moved && pr) {
+    if (!changed) {
+      out = {};
+      for (const prev of slugs) {
+        const prevEntry = saved[prev];
+        if (prevEntry) setOwn(out, prev, prevEntry);
+      }
+      changed = true;
+    }
+    setOwn(out ?? (out = {}), pr.to, moved);
   }
-  return out;
+  return changed ? (out ?? {}) : saved;
 }
 
 /**
@@ -442,34 +483,63 @@ export function expectedTiers(
 ): TierBadges {
   if (!isRecord(saved)) return {};
   const bundleMap = isRecord(bundles) ? bundles : null;
-  const pr = rename && typeof rename.from === "string" && typeof rename.to === "string" ? rename : null;
-  const isRename = Boolean(pr && pr.from !== pr.to);
+  const pr = activeRename(rename);
+  const slugs = Object.keys(saved);
+  let out: TierBadges | undefined;
   let changed = false;
-  const keptEntries: [string, Partial<Record<TierSize, TierBadge>>][] = [];
-  for (const slug of Object.keys(saved)) {
-    if (isRename && pr && slug === pr.from) {
-      changed = true;
-      continue;
-    }
+  for (let i = 0; i < slugs.length; i++) {
+    const slug = slugs[i];
+    if (slug === undefined) continue;
     const rawSlots = saved[slug];
-    const kept = pruneTierSlots(bundleMap, slug, rawSlots);
-    if (kept !== rawSlots) changed = true;
-    if (kept) keptEntries.push([slug, kept]);
+    const kept = pr && slug === pr.from ? null : pruneTierSlots(bundleMap, slug, rawSlots);
+    if (kept !== rawSlots) {
+      if (!changed) {
+        changed = true;
+        if (i > 0) {
+          out = {};
+          for (let j = 0; j < i; j++) {
+            const prev = slugs[j];
+            const prevSlots = prev !== undefined ? saved[prev] : undefined;
+            if (prev !== undefined && prevSlots) setOwn(out, prev, prevSlots);
+          }
+        }
+      }
+      if (kept) setOwn(out ?? (out = {}), slug, kept);
+    } else if (changed && kept) {
+      setOwn(out ?? (out = {}), slug, kept);
+    }
   }
-  if (!changed) return saved;
-  const out: TierBadges = {};
-  for (const [slug, slots] of keptEntries) setOwn(out, slug, slots);
-  if (isRename && pr && hasOwn(saved, pr.from)) {
-    const moved = pruneTierSlots(bundleMap, pr.to, saved[pr.from]);
-    if (moved) setOwn(out, pr.to, moved);
+  const moved = pr && hasOwn(saved, pr.from) ? pruneTierSlots(bundleMap, pr.to, saved[pr.from]) : null;
+  if (moved && pr) {
+    if (!changed) {
+      out = {};
+      for (const prev of slugs) {
+        const prevSlots = saved[prev];
+        if (prevSlots) setOwn(out, prev, prevSlots);
+      }
+      changed = true;
+    }
+    setOwn(out ?? (out = {}), pr.to, moved);
   }
-  return out;
+  return changed ? (out ?? {}) : saved;
 }
 
 function sameHex(a: unknown, b: unknown): boolean {
   const sa = typeof a === "string" ? a.toLowerCase() : "";
   const sb = typeof b === "string" ? b.toLowerCase() : "";
   return sa === sb;
+}
+
+function sameBadgeEntry(a: unknown, b: unknown): boolean {
+  if (!isRecord(a) || !isRecord(b)) return false;
+  const textA = typeof a.text === "string" ? a.text : "";
+  const textB = typeof b.text === "string" ? b.text : "";
+  return textA === textB && sameHex(a.color, b.color);
+}
+
+function sameTierSlot(a: unknown, b: unknown): boolean {
+  if (!isRecord(a) || !isRecord(b)) return false;
+  return a.mode === b.mode && sameHex(a.color, b.color);
 }
 
 function sameMapEntries(
@@ -499,12 +569,7 @@ function sameMapEntries(
  * exact and #RRGGBB color is case-insensitive.
  */
 export function sameBadges(a: Badges | null | undefined, b: Badges | null | undefined): boolean {
-  return sameMapEntries(a, b, (ba, bb) => {
-    if (!isRecord(ba) || !isRecord(bb)) return false;
-    const textA = typeof ba.text === "string" ? ba.text : "";
-    const textB = typeof bb.text === "string" ? bb.text : "";
-    return textA === textB && sameHex(ba.color, bb.color);
-  });
+  return sameMapEntries(a, b, sameBadgeEntry);
 }
 
 /**
@@ -512,10 +577,92 @@ export function sameBadges(a: Badges | null | undefined, b: Badges | null | unde
  * mode and case-insensitive #RRGGBB color (ignoring any legacy tier text).
  */
 export function sameTiers(a: TierBadges | null | undefined, b: TierBadges | null | undefined): boolean {
-  return sameMapEntries(a, b, (sa, sb) =>
-    sameMapEntries(sa, sb, (xa, xb) => {
-      if (!isRecord(xa) || !isRecord(xb)) return false;
-      return xa.mode === xb.mode && sameHex(xa.color, xb.color);
-    }),
-  );
+  return sameMapEntries(a, b, (sa, sb) => sameMapEntries(sa, sb, sameTierSlot));
+}
+
+function sameSingleBadge(a: Badge | undefined, b: Badge | undefined): boolean {
+  return a === b || sameBadges(a ? { _: a } : null, b ? { _: b } : null);
+}
+
+function sameSingleTiers(a: TierSlotMap | undefined, b: TierSlotMap | undefined): boolean {
+  return a === b || sameTiers(a ? { _: a } : null, b ? { _: b } : null);
+}
+
+function replaceEntry<T>(
+  map: Record<string, T> | null | undefined,
+  orig: string,
+  finalName: string,
+  resolveNext: (prior: T | undefined) => T | undefined,
+  sameEntry: (a: T | undefined, b: T | undefined) => boolean,
+): Record<string, T> {
+  const cur = isRecord(map) ? map : null;
+  const hasOrig = Boolean(orig && cur && hasOwn(cur, orig));
+  const prior = hasOrig && cur ? cur[orig] : undefined;
+  const nextValue = finalName ? resolveNext(prior) : undefined;
+  const curFinal = finalName && cur && hasOwn(cur, finalName) ? cur[finalName] : undefined;
+
+  if (cur && (!hasOrig || orig === finalName) && sameEntry(curFinal, nextValue)) {
+    return cur;
+  }
+
+  const out: Record<string, T> = {};
+  if (cur) {
+    for (const key of Object.keys(cur)) {
+      if ((orig && key === orig) || (finalName && key === finalName)) continue;
+      const val = cur[key];
+      if (val !== undefined) setOwn(out, key, val);
+    }
+  }
+  if (finalName && nextValue !== undefined) {
+    setOwn(out, finalName, nextValue);
+  }
+  return out;
+}
+
+function resolveStagedBadge(prior: Badge | undefined, badge: Badge | null | undefined): Badge | undefined {
+  if (badge === undefined) return prior;
+  if (!valid(badge)) return undefined;
+  const next: Badge = { text: badge.text, color: badge.color };
+  return prior && sameSingleBadge(prior, next) ? prior : next;
+}
+
+function resolveStagedTiers(
+  prior: TierSlotMap | undefined,
+  tiers: TierSlotMap | Record<string, unknown> | null | undefined,
+): TierSlotMap | undefined {
+  if (tiers === undefined) return prior;
+  const normalized = readTierSlots(tiers);
+  if (!normalized) return undefined;
+  if (!prior || !isRecord(prior)) return normalized;
+  if (sameSingleTiers(prior, normalized)) return prior;
+  const merged: TierSlotMap = {};
+  for (const size of Object.keys(normalized)) {
+    if (!validSize(size)) continue;
+    const nextSlot = normalized[size];
+    if (!nextSlot) continue;
+    const prevSlot = hasOwn(prior, size) ? prior[size] : undefined;
+    merged[size] = prevSlot && sameTierSlot(prevSlot, nextSlot) ? prevSlot : nextSlot;
+  }
+  return merged;
+}
+
+/**
+ * Immutably stages a bundle modal's badge and per-tier overrides onto the
+ * Global draft maps: values move across renames, null clears, and undefined
+ * preserves/moves the existing entry. Unchanged maps and entries keep identity.
+ */
+export function stageBadges(
+  badges: Badges | null | undefined,
+  tierBadges: TierBadges | null | undefined,
+  orig: string | null | undefined,
+  finalName: string,
+  badge?: Badge | null,
+  tiers?: TierSlotMap | Record<string, unknown> | null,
+): StagedBadges {
+  const from = typeof orig === "string" ? orig : "";
+  const to = typeof finalName === "string" ? finalName : "";
+  return {
+    badges: replaceEntry(badges, from, to, (prior) => resolveStagedBadge(prior, badge), sameSingleBadge),
+    tierBadges: replaceEntry(tierBadges, from, to, (prior) => resolveStagedTiers(prior, tiers), sameSingleTiers),
+  };
 }
