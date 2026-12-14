@@ -65,14 +65,16 @@ func TestSubleadMarkerSharedAndUnsharedProvenance(t *testing.T) {
 
 		// Clearing the SQL column immediately removes authority across all stores.
 		sessionTestExec(t, f.s.sessions, sub, `UPDATE sessions SET sublead = NULL WHERE key = ?`, sub)
-		if _, cached := f.s.sessions.sublead.Load(sub); cached {
-			t.Fatal("retired sublead cache unexpectedly populated")
+		if author, ok := f.s.sessions.subleadPlaybook(sub); ok || author != "" {
+			t.Fatalf("owner cleared subleadPlaybook = (%q, %v), want empty/false", author, ok)
 		}
 		if author, ok := peer.sessions.subleadPlaybook(sub); ok || author != "" {
 			t.Fatalf("cleared subleadPlaybook = (%q, %v), want empty/false", author, ok)
 		}
-		if resp := callToolOnce(t, peer, 3, "whiteboard.query", map[string]any{"session_key": sub}); !isToolError(resp) {
-			t.Fatalf("cleared sub-lead unexpectedly allowed: %s", toolText(t, resp))
+		for _, srv := range []*Server{f.s, peer} {
+			if resp := callToolOnce(t, srv, 3, "whiteboard.query", map[string]any{"session_key": sub}); !isToolError(resp) {
+				t.Fatalf("cleared sub-lead unexpectedly allowed: %s", toolText(t, resp))
+			}
 		}
 		assertNoLegacySessionDirs(t, f.s.sessions)
 	})
@@ -137,11 +139,12 @@ func TestSubleadMarkerRetriesReadError(t *testing.T) {
 			if _, ok := s.subleadPlaybook(key); ok {
 				t.Fatalf("malformed/blank SQL marker %q authorized key", bad)
 			}
-			if _, cached := s.sublead.Load(key); cached {
-				t.Fatal("read failure must not be memoized")
-			}
 		}
 
+		sessionTestExec(t, s, key, `UPDATE sessions SET sublead = ? WHERE key = ?`, []byte(`{"playbook":"sql-repaired"}`), key)
+		if author, ok := s.subleadPlaybook(key); !ok || author != "sql-repaired" {
+			t.Fatalf("retry after direct SQL repair = (%q, %v), want (sql-repaired, true)", author, ok)
+		}
 		if err := s.writeSubleadMarker(key, "ticket-runner"); err != nil {
 			t.Fatal(err)
 		}
@@ -192,9 +195,6 @@ func TestSubleadMarkerRetriesReadError(t *testing.T) {
 
 		if _, ok := s.subleadPlaybook(key); ok {
 			t.Fatal("an unreadable legacy marker authorized the key")
-		}
-		if _, cached := s.sublead.Load(key); cached {
-			t.Fatal("a read failure must not be cached as unmarked")
 		}
 		if err := s.withSessionDB(d, func(db *sessionDB) error {
 			assertSessionRowMissing(t, db.db, key)
@@ -259,6 +259,9 @@ func TestSubleadMarkerReclaimedKeyInvalidatesCache(t *testing.T) {
 				if _, ok := s.subleadPlaybook(key); ok != marked {
 					t.Fatalf("initial marker = %v, want %v", ok, marked)
 				}
+				if _, ok := s.playbookMarkerOf(key); ok != marked {
+					t.Fatalf("initial playbook marker = %v, want %v", ok, marked)
+				}
 				if _, ok := peer.subleadPlaybook(key); ok != marked {
 					t.Fatalf("peer initial marker = %v, want %v", ok, marked)
 				}
@@ -271,6 +274,12 @@ func TestSubleadMarkerReclaimedKeyInvalidatesCache(t *testing.T) {
 
 				// Model retention pruning removing the row in sessions.db.
 				sessionTestDelete(t, s, key)
+				if _, ok := s.subleadPlaybook(key); ok {
+					t.Fatal("deleted key retained sub-lead authority on owner")
+				}
+				if _, ok := s.playbookMarkerOf(key); ok {
+					t.Fatal("deleted key retained playbook marker on owner")
+				}
 				if _, ok := peer.subleadPlaybook(key); ok {
 					t.Fatal("deleted key retained sub-lead authority on peer")
 				}
@@ -281,15 +290,12 @@ func TestSubleadMarkerReclaimedKeyInvalidatesCache(t *testing.T) {
 				if claimed, err := s.claimKey(d, key, payload); err != nil || !claimed {
 					t.Fatalf("reclaim = %v, %v", claimed, err)
 				}
-				if _, cached := s.sublead.Load(key); cached {
-					t.Fatal("reclaim retained the previous key's marker cache")
-				}
-				if _, cached := s.playbookMarker.Load(key); cached {
-					t.Fatal("reclaim retained the previous key's playbook cache")
-				}
 				// An unmarked successor must not inherit the old key's authority.
 				if _, ok := s.subleadPlaybook(key); ok {
 					t.Fatal("reclaimed key inherited sub-lead authority")
+				}
+				if _, ok := s.playbookMarkerOf(key); ok {
+					t.Fatal("reclaimed key inherited playbook marker")
 				}
 				if _, ok := peer.subleadPlaybook(key); ok {
 					t.Fatal("reclaimed key inherited sub-lead authority on peer")

@@ -111,8 +111,11 @@ func TestPlaybookMarkerRenderAndResolution(t *testing.T) {
 				t.Fatalf("record override = %q, want record", got)
 			}
 			sessionTestExec(t, s.sessions, workerKey, `UPDATE sessions SET playbook = NULL WHERE key = ?`, workerKey)
-			if _, cached := s.sessions.playbookMarker.Load(workerKey); cached {
-				t.Fatal("retired playbookMarker cache unexpectedly populated")
+			if _, ok := s.sessions.playbookMarkerOf(workerKey); ok {
+				t.Fatal("cleared playbookMarkerOf unexpectedly succeeded on owner")
+			}
+			if _, ok := peer.sessions.playbookMarkerOf(workerKey); ok {
+				t.Fatal("cleared playbookMarkerOf unexpectedly succeeded on peer")
 			}
 			if got := s.callerPlaybookStem(workerKey, wsagent.Record{}, false); got != "fallback" {
 				t.Fatalf("after SQL playbook clear = %q, want fallback", got)
@@ -121,8 +124,11 @@ func TestPlaybookMarkerRenderAndResolution(t *testing.T) {
 				t.Fatalf("peer after SQL playbook clear = %q, want fallback", got)
 			}
 			sessionTestExec(t, s.sessions, workerKey, `UPDATE sessions SET sublead = NULL WHERE key = ?`, workerKey)
-			if got := peer.callerPlaybookStem(workerKey, wsagent.Record{}, false); got != "" {
+			if got := s.callerPlaybookStem(workerKey, wsagent.Record{}, false); got != "" {
 				t.Fatalf("after both markers cleared = %q, want empty", got)
+			}
+			if got := peer.callerPlaybookStem(workerKey, wsagent.Record{}, false); got != "" {
+				t.Fatalf("peer after both markers cleared = %q, want empty", got)
 			}
 			assertNoLegacySessionDirs(t, s.sessions)
 		})
