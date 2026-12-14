@@ -372,23 +372,10 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T01:30:16Z",
         "impl": {
           "branch": "impl/develop/wand-same-till"
-        }
-      }
-    },
-    "261214-feat-compaction-summarizer-sandwich-prompt": {
-      "registered_at": "2026-12-14T02:35:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T02:57:55Z",
-        "impl": {
-          "branch": "impl/develop/old-width-stash"
         }
       }
     },
