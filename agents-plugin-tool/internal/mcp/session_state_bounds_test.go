@@ -112,3 +112,32 @@ func TestRestoreChildrenPriority(t *testing.T) {
 		t.Fatalf("wrong omission count: %s", got)
 	}
 }
+
+func TestRestoreChildrenLiveOnlyMode(t *testing.T) {
+	if got := renderRestoreChildrenWithMode(nil, true); got != "" {
+		t.Fatalf("empty live-only = %q, want empty", got)
+	}
+	inactiveOnly := []wsagent.AgentChild{
+		{Address: "id:closed-1", State: wsagent.AgentClosed},
+		{Address: "id:waiting-1", State: wsagent.AgentWaiting},
+		{Address: "id:idle-1", State: wsagent.AgentIdle},
+	}
+	if got := renderRestoreChildrenWithMode(inactiveOnly, true); got != "" {
+		t.Fatalf("inactive-only live-only = %q, want empty", got)
+	}
+
+	children := childListFixture(30, 24)
+	children[0].Activity = &wsagent.AgentChildActivity{LastActiveAt: "2027-01-01T00:00:00Z"}
+	got := renderRestoreChildrenWithMode(children, true)
+	if strings.Count(got, "; tier=") != 15 || !strings.HasSuffix(got, "+9 more active children — call ws/agent.list\n") || !strings.HasPrefix(got, "- id:child-000 ") {
+		t.Fatalf("wrong live-only active bounds:\n%s", got)
+	}
+	if strings.Count(got, "\n- ") != 14 {
+		t.Fatalf("live-only included inactive lines:\n%s", got)
+	}
+	for _, unwanted := range []string{"id:child-024", "More children", fullAgentListHint} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("live-only unexpectedly included %q:\n%s", unwanted, got)
+		}
+	}
+}

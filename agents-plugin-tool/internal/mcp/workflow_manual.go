@@ -275,20 +275,25 @@ func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, chi
 		sb.WriteString("The daemon restarted. ")
 	}
 	sb.WriteString("This state was rendered immediately before delivery; keep using the same key.\n\n")
+	compaction := cause == "compaction"
 	sb.WriteString("<session-state>\n")
 	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderSessionStateWithAgenda(rec, sessionStateRender{whiteboardQuickCard: whiteboardQuickCard, agenda: renderRestoreAgenda(rec.Agenda, agendaSizeNote), agendaSizeNote: agendaSizeNote})), "\n"))
-	sb.WriteString("\n</session-state>\n\n")
+	sb.WriteString("\n</session-state>\n")
 	if target := renderHostedWorkTarget(rec.Agenda["implement"]); target != "none recorded\n" {
-		sb.WriteString("<work-target>\n## Work Target\n")
+		sb.WriteString("\n<work-target>\n## Work Target\n")
 		sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(target), "\n"))
-		sb.WriteString("\n</work-target>\n\n")
+		sb.WriteString("\n</work-target>\n")
 	}
-	sb.WriteString("<direct-children>\n## Direct Children\n")
-	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderRestoreChildren(children)), "\n"))
-	sb.WriteString("\n</direct-children>\n")
-	if mailSection := renderRecentMailRestoreSection(recentRecv, totalRecv); mailSection != "" {
-		sb.WriteString("\n")
-		sb.WriteString(mailSection)
+	if renderedChildren := renderRestoreChildrenWithMode(children, compaction); !compaction || renderedChildren != "" {
+		sb.WriteString("\n<direct-children>\n## Direct Children\n")
+		sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderedChildren), "\n"))
+		sb.WriteString("\n</direct-children>\n")
+	}
+	if !compaction {
+		if mailSection := renderRecentMailRestoreSection(recentRecv, totalRecv); mailSection != "" {
+			sb.WriteString("\n")
+			sb.WriteString(mailSection)
+		}
 	}
 	for _, catalog := range catalogs {
 		if catalog != "" {
