@@ -200,7 +200,8 @@ func TestAuthRefreshLeadsGlue(t *testing.T) {
 			posts.push({ url: url, body: body, cb: cb });
 		};
 		var fetches = 0;
-		var tkFetch = function () { fetches++; };
+		var fetchReqs = [];
+		var tkFetch = function (url, opts, cb) { fetches++; fetchReqs.push({ url: url, cb: cb }); };
 		window.fetch = function () {};
 		var toasts = [];
 		var toast = function (msg) { toasts.push(msg); };
@@ -347,6 +348,96 @@ func TestAuthRefreshLeadsGlue(t *testing.T) {
 		// Session reset resets authRefresh controller.
 		resetCallbacks.forEach(function (fn) { fn(); });
 		if (ctlResetCalls !== 1) throw new Error("onSessionReset did not reset authRefresh");
+
+		// Fresh auth-refresh 200 bumps leadEpoch and invalidates an older in-flight leadFetch GET.
+		fetches = 0;
+		fetchReqs.length = 0;
+		posts.length = 0;
+		toasts.length = 0;
+		liveFlag = true;
+		rid = "sess/1";
+		lead.busy = false;
+		lead.again = false;
+		var cardBase = { id: "sess/1", lead: true, backend: "codex", status: "running", credential_stale: true, model: "gpt-5" };
+		lead.st = cardBase;
+		leadFetch();
+		if (fetchReqs.length !== 1 || !lead.busy) throw new Error("expected in-flight leadFetch GET");
+		var cardPending = true;
+		capturedHost.post({ mode: "queue", confirmed_background_tasks: 0 }, function (st, v) {
+			cardPending = false;
+			if (st === 200 && v && v.id) capturedHost.apply(v);
+		});
+		var authAccepted = { id: "sess/1", lead: true, backend: "codex", status: "running", credential_stale: true, auth_refresh_queued: true, model: "gpt-5" };
+		posts[0].cb(200, authAccepted, "");
+		if (cardPending || lead.st !== authAccepted) {
+			throw new Error("fresh auth-refresh response must clear pending and apply state");
+		}
+		// Older GET now settles with pre-auth snapshot: leadEpoch mismatch drops it and schedules refetch.
+		fetchReqs[0].cb(200, { id: "sess/1", lead: true, backend: "codex", status: "running", credential_stale: true, auth_refresh_queued: false, model: "gpt-5" });
+		if (lead.st !== authAccepted || fetchReqs.length !== 2) {
+			throw new Error("stale in-flight GET must be invalidated by leadEpoch and refetch");
+		}
+		fetchReqs[1].cb(200, authAccepted);
+
+		// Delayed /auth-refresh queue 200 after fresh leadFetch settlement must not overwrite newer lead.st or model.
+		var queuedStart = { id: "sess/1", lead: true, backend: "codex", status: "running", credential_stale: true, model: "sonnet" };
+		lead.st = queuedStart;
+		cardPending = true;
+		capturedHost.post({ mode: "queue", confirmed_background_tasks: 0 }, function (st, v) {
+			cardPending = false;
+			if (st === 200 && v && v.id) capturedHost.apply(v);
+		});
+		leadFetch();
+		var newerFetched = { id: "sess/1", lead: true, backend: "codex", status: "idle", credential_stale: false, auth_refresh_queued: false, model: "opus" };
+		fetchReqs[fetchReqs.length - 1].cb(200, newerFetched);
+		if (lead.st !== newerFetched || lead.busy) {
+			throw new Error("expected newer leadFetch state to settle first");
+		}
+		var fetchCountBeforeLate = fetchReqs.length;
+		var lateQueuePayload = { id: "sess/1", lead: true, backend: "codex", status: "running", credential_stale: true, auth_refresh_queued: true, model: "sonnet" };
+		posts[1].cb(200, lateQueuePayload, "");
+		if (cardPending) throw new Error("delayed auth response must clear pending");
+		if (lead.st !== newerFetched || lead.st.model !== "opus") {
+			throw new Error("delayed auth response overwrote newer lead.st/model");
+		}
+		if (fetchReqs.length !== fetchCountBeforeLate + 1) {
+			throw new Error("delayed auth response after newer state must refetch authoritative state");
+		}
+		if (toasts.length !== 0) throw new Error("delayed auth supersession must not toast error");
+		fetchReqs[fetchReqs.length - 1].cb(200, newerFetched);
+
+		// Delayed /auth-refresh 200 after leadEpoch change (e.g. model switch) avoids apply and refetches.
+		var preModelSt = { id: "sess/1", lead: true, backend: "codex", status: "idle", credential_stale: true, model: "sonnet" };
+		lead.st = preModelSt;
+		cardPending = true;
+		capturedHost.post({ mode: "now", confirmed_background_tasks: 0 }, function (st, v) {
+			cardPending = false;
+			if (st === 200 && v && v.id) capturedHost.apply(v);
+		});
+		leadEpoch++;
+		fetchCountBeforeLate = fetchReqs.length;
+		posts[2].cb(200, { id: "sess/1", lead: true, backend: "codex", status: "idle", credential_stale: false, model: "sonnet" }, "");
+		if (cardPending || lead.st !== preModelSt || fetchReqs.length !== fetchCountBeforeLate + 1) {
+			throw new Error("leadEpoch change must suppress late auth payload, clear pending, and refetch");
+		}
+		fetchReqs[fetchReqs.length - 1].cb(200, preModelSt);
+
+		// Session switch/reset prevents late auth response from leaking snapshot or refetching new session.
+		lead.st = { id: "sess/1", lead: true, backend: "codex", credential_stale: true };
+		var leakedDone = false;
+		capturedHost.post({ mode: "queue", confirmed_background_tasks: 0 }, function (st, v) {
+			leakedDone = true;
+			if (st === 200 && v && v.id) capturedHost.apply(v);
+		});
+		resetCallbacks.forEach(function (fn) { fn(); });
+		rid = "sess/2";
+		var otherSessSt = { id: "sess/2", lead: true, backend: "claude", credential_stale: false };
+		lead.st = otherSessSt;
+		fetchCountBeforeLate = fetchReqs.length;
+		posts[3].cb(200, { id: "sess/1", lead: true, backend: "codex", auth_refresh_queued: true }, "");
+		if (leakedDone || lead.st !== otherSessSt || fetchReqs.length !== fetchCountBeforeLate) {
+			throw new Error("session reset must drop late auth response without leaking or refetching");
+		}
 	`)
 }
 
@@ -360,6 +451,9 @@ func TestAuthRefreshLeadMenu(t *testing.T) {
 		var hostedPage = true;
 		var handedPage = false;
 		var lead = { st: null };
+		var leadEpoch = 0;
+		var liveFlag = true;
+		var sessionCurrent = function () { return function () { return liveFlag; }; };
 		var wsT = function (key) {
 			var rest = Array.prototype.slice.call(arguments, 1);
 			return rest.length ? key + "(" + rest.join(",") + ")" : key;
@@ -393,7 +487,8 @@ func TestAuthRefreshLeadMenu(t *testing.T) {
 		var rpLive = function () { return true; };
 		var leadGone = function (st) { return !st || st.status === "closed" || st.status === "handed_off"; };
 		var leadDraw = function () { if (typeof menu !== "undefined" && menu && menu.draw) menu.draw(); };
-		var leadFetch = function () {};
+		var leadFetchCalls = 0;
+		var leadFetch = function () { leadFetchCalls++; };
 		var leadChoices = function () {};
 		var leadRows = function () {
 			return {
@@ -418,7 +513,8 @@ func TestAuthRefreshLeadMenu(t *testing.T) {
 		var archErr = leadErr;
 		var toast = function () {};
 		var railMarks = function () {};
-		var tkFetch = function () {};
+		var tkFetchReqs = [];
+		var tkFetch = function (url, opts, cb) { tkFetchReqs.push({ url: url, cb: cb }); };
 		var posts = [];
 		var railPost = function (url, body, cb) { posts.push({ url: url, body: body, cb: cb }); };
 		var confirmQueue = [];
@@ -558,6 +654,121 @@ func TestAuthRefreshLeadMenu(t *testing.T) {
 		restartBtn.dispatchEvent({ type: "click", target: restartBtn });
 		if (posts.length !== 5 || posts[4].url !== "/agents/lead-1/restart") {
 			throw new Error("expected /restart post, got " + JSON.stringify(posts[4]));
+		}
+		posts[4].cb(200, lead.st, "");
+
+		// Solo menu: fresh accepted auth-refresh bumps leadEpoch and updates lead.st.
+		lead.st = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: true, background_tasks: 0, status: "running", model: "sonnet" };
+		menu.draw();
+		var epochBefore = leadEpoch;
+		restartBtn.dispatchEvent({ type: "click", target: restartBtn });
+		if (posts.length !== 6 || posts[5].url !== "/agents/lead-1/auth-refresh" || !menu.busy) {
+			throw new Error("expected solo auth-refresh post and busy=true");
+		}
+		var soloFresh = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: false, auth_refresh_queued: true, background_tasks: 0, status: "running", model: "sonnet" };
+		posts[5].cb(200, soloFresh, "");
+		if (menu.busy || lead.st !== soloFresh || leadEpoch !== epochBefore + 1) {
+			throw new Error("fresh solo auth-refresh must clear busy, apply state, and bump leadEpoch");
+		}
+
+		// Solo menu: delayed /auth-refresh queue 200 after newer lead.st settled first.
+		lead.st = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: true, background_tasks: 0, status: "running", model: "sonnet" };
+		menu.draw();
+		restartBtn.dispatchEvent({ type: "click", target: restartBtn });
+		if (posts.length !== 7 || !menu.busy) throw new Error("expected solo queued auth post");
+		var soloNewer = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: false, auth_refresh_queued: false, background_tasks: 0, status: "idle", model: "opus" };
+		lead.st = soloNewer;
+		var fetchesBefore = leadFetchCalls;
+		var epochAtStale = leadEpoch;
+		posts[6].cb(200, { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: true, auth_refresh_queued: true, status: "running", model: "sonnet" }, "");
+		if (menu.busy || lead.st !== soloNewer || lead.st.model !== "opus" || leadFetchCalls !== fetchesBefore + 1 || leadEpoch !== epochAtStale) {
+			throw new Error("delayed solo auth response must not overwrite newer lead.st/model and must refetch");
+		}
+
+		// Solo menu: delayed /auth-refresh 200 after leadEpoch change (model change in flight).
+		lead.st = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: true, background_tasks: 0, status: "running" };
+		menu.draw();
+		restartBtn.dispatchEvent({ type: "click", target: restartBtn });
+		leadEpoch++;
+		fetchesBefore = leadFetchCalls;
+		posts[7].cb(200, { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", auth_refresh_queued: true, status: "running" }, "");
+		if (menu.busy || lead.st.auth_refresh_queued || leadFetchCalls !== fetchesBefore + 1) {
+			throw new Error("leadEpoch change in solo menu must suppress late auth payload and refetch");
+		}
+
+		// Solo menu: session switch before delayed /auth-refresh 200 never overwrites or refetches new session.
+		lead.st = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: true, background_tasks: 0, status: "running" };
+		menu.draw();
+		restartBtn.dispatchEvent({ type: "click", target: restartBtn });
+		liveFlag = false;
+		rid = "lead-2";
+		var otherLeadSt = { id: "lead-2", lead: true, is_child: false, can_control: true, backend: "codex", credential_stale: false };
+		lead.st = otherLeadSt;
+		fetchesBefore = leadFetchCalls;
+		posts[8].cb(200, { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", auth_refresh_queued: true }, "");
+		if (menu.busy || lead.st !== otherLeadSt || leadFetchCalls !== fetchesBefore) {
+			throw new Error("session switch must prevent solo menu late auth response from leaking");
+		}
+		liveFlag = true;
+		rid = "lead-1";
+
+		// inRow menu: delayed auth-refresh 200 after newer P.st (different row) and after newer lead.st (same viewed row).
+		var rowMenu = rpSessMake(true);
+		var rowRestartBtn = null;
+		var rowBtns = rowMenu.life.querySelectorAll("button.spact");
+		for (var rb = 0; rb < rowBtns.length; rb++) {
+			if (rowBtns[rb].querySelector("[data-icon='reload']")) { rowRestartBtn = rowBtns[rb]; break; }
+		}
+		if (!rowRestartBtn) throw new Error("inRow restart button not found");
+
+		rowMenu.open("row-other");
+		var rowStartSt = { id: "row-other", lead: true, is_child: false, can_control: true, backend: "codex", credential_stale: true, background_tasks: 0, status: "running", model: "sonnet" };
+		tkFetchReqs[tkFetchReqs.length - 1].cb(200, rowStartSt);
+		rowRestartBtn.dispatchEvent({ type: "click", target: rowRestartBtn });
+		if (posts.length !== 10 || posts[9].url !== "/agents/row-other/auth-refresh" || !rowMenu.busy) {
+			throw new Error("expected inRow auth-refresh post for row-other");
+		}
+		var rowNewerSt = { id: "row-other", lead: true, is_child: false, can_control: true, backend: "codex", credential_stale: false, background_tasks: 0, status: "idle", model: "opus" };
+		rowMenu.fetch();
+		tkFetchReqs[tkFetchReqs.length - 1].cb(200, rowNewerSt);
+		var tkBefore = tkFetchReqs.length;
+		fetchesBefore = leadFetchCalls;
+		posts[9].cb(200, { id: "row-other", lead: true, is_child: false, can_control: true, backend: "codex", auth_refresh_queued: true, status: "running", model: "sonnet" }, "");
+		if (rowMenu.busy || rowMenu.st !== rowNewerSt || tkFetchReqs.length !== tkBefore + 1 || leadFetchCalls !== fetchesBefore) {
+			throw new Error("delayed inRow auth response must keep newer P.st, clear busy, and call P.fetch");
+		}
+		tkFetchReqs[tkFetchReqs.length - 1].cb(200, rowNewerSt);
+
+		// inRow targeting currently viewed session (lead-1): newer lead.st first blocks late overwrite and refetches both.
+		rowMenu.open("lead-1");
+		var rowViewedStart = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: true, background_tasks: 0, status: "running", model: "sonnet" };
+		tkFetchReqs[tkFetchReqs.length - 1].cb(200, rowViewedStart);
+		lead.st = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: true, background_tasks: 0, status: "running", model: "sonnet" };
+		rowRestartBtn.dispatchEvent({ type: "click", target: rowRestartBtn });
+		if (posts.length !== 11 || posts[10].url !== "/agents/lead-1/auth-refresh") {
+			throw new Error("expected inRow auth-refresh post for lead-1");
+		}
+		var pageNewer = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: false, background_tasks: 0, status: "idle", model: "opus" };
+		lead.st = pageNewer;
+		tkBefore = tkFetchReqs.length;
+		fetchesBefore = leadFetchCalls;
+		posts[10].cb(200, { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", auth_refresh_queued: true, status: "running", model: "sonnet" }, "");
+		if (rowMenu.busy || lead.st !== pageNewer || rowMenu.st !== rowViewedStart || tkFetchReqs.length !== tkBefore + 1 || leadFetchCalls !== fetchesBefore + 1) {
+			throw new Error("inRow delayed auth response must not overwrite newer lead.st and must refetch P.fetch + leadFetch");
+		}
+		tkFetchReqs[tkFetchReqs.length - 1].cb(200, pageNewer);
+
+		// inRow targeting viewed session when fresh: updates both P.st and lead.st and bumps leadEpoch.
+		lead.st = pageNewer;
+		rowMenu.st = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: true, background_tasks: 0, status: "running" };
+		lead.st = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: true, background_tasks: 0, status: "running" };
+		rowMenu.draw();
+		epochBefore = leadEpoch;
+		rowRestartBtn.dispatchEvent({ type: "click", target: rowRestartBtn });
+		var rowFresh = { id: "lead-1", lead: true, is_child: false, can_control: true, backend: "claude", credential_stale: false, auth_refresh_queued: true, status: "running" };
+		posts[11].cb(200, rowFresh, "");
+		if (rowMenu.busy || rowMenu.st !== rowFresh || lead.st !== rowFresh || leadEpoch !== epochBefore + 1) {
+			throw new Error("fresh inRow auth response for viewed session must update P.st, lead.st, and leadEpoch");
 		}
 	`)
 }

@@ -265,6 +265,12 @@
     function act(action, body) {
       var target = P.rid, gen = P.gen;
       if (P.busy || leadActions.has(target)) return;
+      var isAuth = action === "auth-refresh";
+      var sentPage = isAuth && typeof rid !== "undefined" ? rid : "";
+      var sentLive = isAuth && typeof sessionCurrent === "function" ? sessionCurrent() : null;
+      var sentEpoch = isAuth && typeof leadEpoch === "number" ? leadEpoch : null;
+      var sentRowSt = isAuth && inRow ? P.st : null;
+      var sentLeadSt = isAuth && typeof lead !== "undefined" && lead ? lead.st : null;
       leadActions.add(target);
       P.busy = true;
       failed = "";
@@ -272,7 +278,49 @@
       railPost("/agents/" + encodeURIComponent(target) + "/" + action, body, function (st, v, s) {
         leadActions.delete(target);
         if (P.rid === target) P.busy = false;
-        if (st === 200 && v.id) {
+        if (st === 200 && v && v.id) {
+          if (isAuth) {
+            var curPage = typeof rid !== "undefined" ? rid : "";
+            var curLeadSt = typeof lead !== "undefined" && lead ? lead.st : null;
+            var curEpoch = typeof leadEpoch === "number" ? leadEpoch : null;
+            if (inRow) {
+              var rowSame = gen === P.gen && P.rid === target;
+              var rowStale = rowSame && P.st !== sentRowSt;
+              var viewingTarget = curPage === target && (hostedPage || handedPage);
+              var pageLive = viewingTarget && sentPage === target && (!sentLive || sentLive());
+              var pageStale = pageLive && (curLeadSt !== sentLeadSt || (sentEpoch !== null && curEpoch !== sentEpoch));
+              if (rowStale || pageStale) {
+                if (rowSame) P.fetch();
+                if (pageLive) leadFetch();
+                P.redraw();
+                return;
+              }
+              if (rowSame) P.st = v;
+              else if (P.rid === target) P.fetch();
+              if (pageLive) {
+                if (typeof leadEpoch === "number") leadEpoch++;
+                lead.st = v;
+              }
+              P.redraw();
+              return;
+            }
+            var sameSession = sentPage === target && curPage === target && (!sentLive || sentLive());
+            if (!sameSession) {
+              P.draw();
+              return;
+            }
+            if (curLeadSt !== sentLeadSt || (sentEpoch !== null && curEpoch !== sentEpoch)) {
+              P.fetch();
+              P.redraw();
+              return;
+            }
+            if (hostedPage || handedPage) {
+              if (typeof leadEpoch === "number") leadEpoch++;
+              lead.st = v;
+            }
+            P.redraw();
+            return;
+          }
           if (action === "stop") {
             stopNeedsHold.delete(target);
             if (body.safe_only && P.live(gen)) railPopClose(false);
@@ -302,7 +350,9 @@
         if (P.live(gen)) failed = msg;
         else toast(msg);
         P.redraw();
-        P.fetch();
+        if (!isAuth || (inRow ? (P.rid === target && gen === P.gen) : (sentPage === target && (typeof rid !== "undefined" ? rid : "") === target && (!sentLive || sentLive())))) {
+          P.fetch();
+        }
         if (refused) P.permSync(true);
       });
     }

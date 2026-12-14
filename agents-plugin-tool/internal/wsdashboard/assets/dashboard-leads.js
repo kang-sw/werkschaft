@@ -360,6 +360,8 @@
   // above the quota card. One controller serves the page; a session swap
   // resets it, so a click or answer from the previous session never lands.
   var authRefresh = null;
+  var authPostGen = 0;
+  var authPostSnap = null;
   function authRefreshCtl() {
     if (authRefresh) return authRefresh;
     var mod = window.WsAuthRefresh;
@@ -371,15 +373,43 @@
       wsTn: function (key, n) { return wsTn(key, n); },
       icon: function (name) { return gIcon(name); },
       post: function (body, done) {
-        railPost("/agents/" + encodeURIComponent(rid) + "/auth-refresh", body, function (status, v, txt) {
-          done(status, v && typeof v === "object" ? v : null, txt || "");
+        var page = rid, st = lead.st, epoch = leadEpoch, postGen = authPostGen;
+        var live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
+        var snap = { page: page, st: st, epoch: epoch, postGen: postGen, live: live };
+        railPost("/agents/" + encodeURIComponent(page) + "/auth-refresh", body, function (status, v, txt) {
+          var obj = v && typeof v === "object" ? v : null;
+          if (postGen !== authPostGen || page !== rid || (live && !live())) {
+            if (authPostSnap === snap) authPostSnap = null;
+            return;
+          }
+          authPostSnap = snap;
+          try {
+            done(status, obj, txt || "");
+          } finally {
+            if (authPostSnap === snap) authPostSnap = null;
+          }
         });
       },
       current: function () {
         var page = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
         return function () { return page === rid && (!live || live()); };
       },
-      apply: function (v) { leadEpoch++; lead.st = v; lead.gone = false; leadDraw(); },
+      apply: function (v) {
+        var snap = authPostSnap;
+        authPostSnap = null;
+        if (snap) {
+          if (snap.postGen !== authPostGen || snap.page !== rid || (snap.live && !snap.live())) return;
+          if (lead.st !== snap.st || leadEpoch !== snap.epoch) {
+            leadFetch();
+            leadDraw();
+            return;
+          }
+        }
+        leadEpoch++;
+        lead.st = v;
+        lead.gone = false;
+        leadDraw();
+      },
       refresh: function () { leadFetch(); },
       error: function (status, txt) { toast(leadErr(status, txt)); },
       openSettings: authRefreshSettings,
@@ -893,6 +923,8 @@
     if (qcbox) { qcbox.textContent = ""; qcbox.hidden = true; }
     quotaState.busy = false;
     quotaState.sig = "";
+    authPostGen++;
+    authPostSnap = null;
     if (authRefresh) authRefresh.reset();
     if (handedEl) { handedEl.remove(); handedEl = null; }
     if (typeof lead !== "undefined") {
