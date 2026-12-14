@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import { residencyLedgerFor } from "../lib/residency-ledger.ts";
 import { applyViewFallbacks } from "./view-fallbacks.ts";
 import {
-  VIEW_FRAME_CSP, VIEW_FRAME_MAX_HEIGHT, VIEW_FRAME_MIN_HEIGHT, VIEW_FRAME_ROOT_MARGIN,
+  VIEW_FRAME_CSP, VIEW_FRAME_MAX_HEIGHT, VIEW_FRAME_MAX_LIVE, VIEW_FRAME_MIN_HEIGHT, VIEW_FRAME_ROOT_MARGIN,
   buildViewSrcdoc, createViewFrameHost, type ViewTheme,
 } from "./view-frame.ts";
 
@@ -130,6 +135,14 @@ class FakeIO {
   unobserve(el: unknown): void { this.observed.delete(el); }
   disconnect(): void { this.disconnected = true; this.observed.clear(); }
   fire(el: unknown, isIntersecting: boolean): void { this.callback([{ target: el, isIntersecting }]); }
+  /** One observer batch; `distance` places the target that far below a 0..800 root (0 = on screen). */
+  fireBatch(entries: Array<{ el: unknown; near: boolean; distance?: number }>): void {
+    const rootBounds = { top: 0, bottom: 800 };
+    this.callback(entries.map(({ el, near, distance = 0 }) => ({
+      target: el, isIntersecting: near, rootBounds,
+      boundingClientRect: { top: 800 + distance - (distance ? 0 : 400), bottom: 900 + distance },
+    })));
+  }
 }
 
 class FakeMO {
@@ -221,23 +234,108 @@ test("height messages are accepted only from a live frame with origin null and a
   host.destroy();
 });
 
-test("maxLive caps live frames and parks the least recently near one at its remembered height", () => {
+test("without IntersectionObserver the cap queues later slots and a release mounts the oldest waiting one", () => {
   const { win, doc } = setup();
   const host = createViewFrameHost(doc.dom, { assets: ASSETS, maxLive: 2 });
   const a = host.slot("a", "<ws:view>a</ws:view>");
   const frameA = frameOf(a)!;
-  win.emit("message", heightMessage(frameA, 300));
   const b = host.slot("b", "<ws:view>b</ws:view>");
-  assert.equal(host.liveCount(), 2);
   const c = host.slot("c", "<ws:view>c</ws:view>");
+  const d = host.slot("d", "<ws:view>d</ws:view>");
   assert.equal(host.liveCount(), 2);
-  assert.equal(frameOf(a), undefined);
-  assert.equal(el(a).style.height, "300px");
-  assert.ok(frameOf(b) && frameOf(c));
-  // A parked frame's window is no longer trusted.
+  assert.ok(frameOf(a) === frameA && frameOf(b));
+  assert.equal(frameOf(c), undefined);
+  assert.equal(el(c).style.height, "120px");
+
+  host.release("a");
+  assert.equal(host.liveCount(), 2);
+  assert.ok(frameOf(c));
+  assert.equal(frameOf(d), undefined);
+  // A released frame's window is no longer trusted.
   win.emit("message", heightMessage(frameA, 500));
-  assert.equal(el(a).style.height, "300px");
+  assert.equal(el(a).style.height, undefined);
   host.destroy();
+});
+
+test("eight near slots with maxLive 6 never park a near frame; scrolling some out mounts the waiting ones", () => {
+  const { win, doc } = setup(true);
+  const host = createViewFrameHost(doc.dom, { assets: ASSETS, maxLive: 6 });
+  const io = FakeIO.last!;
+  const slots = Array.from({ length: 8 }, (_, i) => host.slot("s" + i, `<ws:view>${i}</ws:view>`));
+  const mounted = () => slots.map((s, i) => (frameOf(s) ? i : -1)).filter((i) => i >= 0);
+
+  // First paint: s6 and s7 are on screen, s0..s5 sit 700..200px into the margin.
+  io.fireBatch(slots.map((s, i) => ({ el: s, near: true, distance: i < 6 ? 700 - i * 100 : 0 })));
+  assert.deepEqual(mounted(), [2, 3, 4, 5, 6, 7]);
+  assert.equal(host.liveCount(), 6);
+  assert.equal(el(slots[0]!).style.height, "120px");
+  const frames = slots.map((s) => frameOf(s));
+  win.emit("message", heightMessage(frames[2], 260));
+
+  // Re-reported near slots neither evict nor rebuild live frames.
+  io.fireBatch([{ el: slots[6], near: true }, { el: slots[0], near: true }]);
+  assert.deepEqual(mounted(), [2, 3, 4, 5, 6, 7]);
+  assert.equal(doc.frames().length, 6);
+
+  // Scrolling s2 and s3 out frees capacity for the waiting s1 and s0.
+  io.fireBatch([{ el: slots[2], near: false }, { el: slots[3], near: false }]);
+  assert.deepEqual(mounted(), [0, 1, 4, 5, 6, 7]);
+  assert.equal(el(slots[2]!).style.height, "260px");
+  for (const i of [4, 5, 6, 7]) assert.equal(frameOf(slots[i]!), frames[i]);
+
+  // A newly near slot waits while every live frame is near, then mounts when one leaves.
+  const late = host.slot("late", "<ws:view>late</ws:view>");
+  io.fire(late, true);
+  assert.equal(frameOf(late), undefined);
+  assert.equal(host.liveCount(), 6);
+  io.fire(slots[0], false);
+  assert.ok(frameOf(late));
+  assert.equal(host.liveCount(), 6);
+
+  // A waiting slot that scrolls away leaves the queue; a release hands its capacity to the next waiting slot.
+  io.fireBatch([{ el: slots[2], near: true }, { el: slots[3], near: true }]);
+  io.fire(slots[2], false);
+  host.release("s4");
+  assert.deepEqual(mounted(), [1, 3, 5, 6, 7]);
+  assert.equal(host.liveCount(), 6);
+  host.destroy();
+  assert.equal(host.liveCount(), 0);
+});
+
+test("live frames count toward the shared residency ledger and stay within its composite frame budget", () => {
+  const { win, doc } = setup(true);
+  const ledgerSource = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)),
+    "../../../internal/wswhiteboard/assets/residency-ledger.js"), "utf8");
+  vm.runInContext(ledgerSource, vm.createContext({ window: win }));
+  const ledger = residencyLedgerFor(win as unknown as Window)!;
+  assert.ok(ledger);
+  // Budget fixture: the PWA cap stays at 4, and the drawer's cap plus the ledger's
+  // typical board/conversation frame residency (5-6, Decision 3748) fits its limit.
+  const TYPICAL_DOCUMENT_FRAMES = 6;
+  assert.ok(VIEW_FRAME_MAX_LIVE <= 4);
+  assert.ok(VIEW_FRAME_MAX_LIVE + TYPICAL_DOCUMENT_FRAMES <= ledger.limits().frames);
+
+  const host = createViewFrameHost(doc.dom, { assets: ASSETS });
+  const io = FakeIO.last!;
+  const slots = Array.from({ length: 8 }, (_, i) => host.slot("v" + i, `<ws:view>${i}</ws:view>`));
+  io.fireBatch(slots.map((s) => ({ el: s, near: true })));
+  assert.equal(host.liveCount(), VIEW_FRAME_MAX_LIVE);
+  assert.equal(ledger.snapshot().frames.mounted, VIEW_FRAME_MAX_LIVE);
+
+  // Parked slots keep only a sized placeholder: no iframe child, nothing counted,
+  // and slots leaving in the same batch are never remounted on the way out.
+  io.fireBatch(slots.map((s) => ({ el: s, near: false })));
+  assert.equal(ledger.snapshot().frames.mounted, 0);
+  assert.equal(doc.frames().length, VIEW_FRAME_MAX_LIVE);
+  for (const s of slots) {
+    assert.equal(el(s).children.length, 0);
+    assert.equal(el(s).style.height, "120px");
+  }
+
+  io.fire(slots[0], true);
+  assert.equal(ledger.snapshot().frames.mounted, 1);
+  host.destroy();
+  assert.equal(ledger.snapshot().frames.mounted, 0);
 });
 
 test("IntersectionObserver drives near/far residency and remounts at the remembered height", () => {

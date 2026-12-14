@@ -32,15 +32,26 @@
  * - a slot mounts its live iframe only near the viewport (IntersectionObserver
  *   with VIEW_FRAME_ROOT_MARGIN; without IntersectionObserver every slot is
  *   considered near);
- * - far slots hold a placeholder sized to the last reported height;
- * - at most `maxLive` (default VIEW_FRAME_MAX_LIVE) frames are live at once;
- *   past the cap the least recently near frame is parked first;
+ * - far slots hold a placeholder sized to the last reported height and keep
+ *   only scalar state (key, source, height), never a detached iframe;
+ * - at most `maxLive` (default VIEW_FRAME_MAX_LIVE) frames are live at once.
+ *   Eviction invariant: a frame parks the moment its slot is reported far, so
+ *   every live frame is near and the cap never evicts a near (possibly
+ *   visible) frame. Near slots past the cap wait in a FIFO pending queue as
+ *   placeholders; whenever a live frame parks or its slot is released, the
+ *   oldest pending near slot mounts. Within one IntersectionObserver batch,
+ *   entering slots queue nearest-to-the-root first, so the visible ones win
+ *   the free capacity on a jump or first paint;
+ * - when the document carries the shared residency ledger
+ *   (window.wsResidencyLedger, desktop drawer), every live frame is reported
+ *   through `setFrameMounted` so it counts toward the composite frame budget;
  * - `slot(key, source)` returns the same element for the same key and source,
  *   so re-rendering a row never reloads its frame; a changed source replaces
  *   the slot;
  * - `release(key)`/`sweep()`/`destroy()` disconnect observers, drop listeners
  *   and forget remembered heights, keeping memory bounded.
  */
+import { residencyLedgerFor } from "../lib/residency-ledger.ts";
 import { VIEW_FRAME_CSS, VIEW_FRAME_RUNTIME } from "./view-frame-assets.ts";
 import { applyViewFallbacks } from "./view-fallbacks.ts";
 
@@ -48,7 +59,13 @@ export type ViewTheme = "dark" | "light";
 
 export const VIEW_FRAME_MIN_HEIGHT = 24;
 export const VIEW_FRAME_MAX_HEIGHT = 6000;
-export const VIEW_FRAME_MAX_LIVE = 6;
+/**
+ * Live frame ceiling per timeline. Each frame is a separate JS realm that
+ * parses and compiles the ~164 KB inlined ws-view runtime and stylesheet, so
+ * the phone PWA keeps it at 4; the desktop drawer's frames also count toward
+ * the shared ledger's composite frame limit.
+ */
+export const VIEW_FRAME_MAX_LIVE = 4;
 export const VIEW_FRAME_ROOT_MARGIN = "800px 0px";
 
 /** Script and stylesheet text inlined into every frame document. */
@@ -71,15 +88,30 @@ export interface ViewSrcdocOptions {
 export function buildViewSrcdoc(source: string, options: ViewSrcdocOptions): string {
   const theme: ViewTheme = options.theme === "light" ? "light" : "dark";
   const lang = options.lang && /^[A-Za-z-]{1,16}$/.test(options.lang) ? options.lang : "en";
-  const assets = options.assets || defaultViewFrameAssets;
+  const inlined = inlinedAssets(options.assets || defaultViewFrameAssets);
   const json = JSON.stringify(applyViewFallbacks(source, lang))
     .replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   return "<!doctype html><html lang=\"" + lang + "\" data-theme=\"" + theme + "\"><head><meta charset=\"utf-8\">" +
     "<meta http-equiv=\"Content-Security-Policy\" content=\"" + VIEW_FRAME_CSP + "\">" +
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
-    "<style>" + neutralizeInline(assets.css + "\n" + VIEW_FRAME_BASE_CSS) + "</style></head>" +
+    "<style>" + inlined.css + "</style></head>" +
     "<body><div id=\"root\"></div><script type=\"application/json\" id=\"wsv-source\">" + json + "</script>" +
-    "<script>" + neutralizeInline(assets.runtime) + "</script></body></html>";
+    "<script>" + inlined.runtime + "</script></body></html>";
+}
+
+/**
+ * Neutralized asset text per (immutable) assets object, so the constant
+ * ~164 KB bundle is regex-scanned once rather than on every mount.
+ */
+const inlinedCache = new WeakMap<ViewFrameAssets, ViewFrameAssets>();
+
+function inlinedAssets(assets: ViewFrameAssets): ViewFrameAssets {
+  let inlined = inlinedCache.get(assets);
+  if (!inlined) {
+    inlined = { css: neutralizeInline(assets.css + "\n" + VIEW_FRAME_BASE_CSS), runtime: neutralizeInline(assets.runtime) };
+    inlinedCache.set(assets, inlined);
+  }
+  return inlined;
 }
 
 /** Content-Security-Policy of every frame document: no network, inline code only. */
@@ -128,7 +160,12 @@ export const VIEW_FRAME_BASE_CSS = [
   "@container wsv (min-width:280px) and (max-width:440px){.wsv-view .wsv-grid-4:not(:has(>:not(.wsv-metric))){grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}",
 ].join("\n");
 
-/** Inlined code must not end its element or open an HTML comment early. */
+/**
+ * Inlined code must not end its element or open an HTML comment early.
+ * `<\x21--` is only a valid rewrite inside JS strings and regex literals; CSS
+ * has no such escape, so stylesheet safety relies on build.mjs rejecting `<!--`
+ * in the inlined assets, and this pass is a backstop for the runtime script.
+ */
 function neutralizeInline(text: string): string {
   return text.replace(/<\/(script|style)/gi, "<\\/$1").replace(/<!--/g, "<\\x21--");
 }
@@ -166,8 +203,8 @@ interface SlotRecord {
   frame: HTMLIFrameElement | null;
   /** Last height the frame reported (clamped), or the default before any report. */
   height: number;
-  /** Sequence number of the last time the slot became near; orders cap eviction. */
-  nearAt: number;
+  /** Whether the slot is currently within the near zone (IntersectionObserver, or always without it). */
+  near: boolean;
 }
 
 /** Height of a frame that has not reported yet. */
@@ -178,14 +215,27 @@ type HostWindow = Window & {
   MutationObserver?: typeof MutationObserver;
 };
 
+let hostSeq = 0;
+
+/** Distance in px between an entry's target and its root bounds (0 when overlapping or unknown). */
+function rootDistance(entry: IntersectionObserverEntry): number {
+  const rect = entry.boundingClientRect;
+  const root = entry.rootBounds;
+  if (!rect || !root) return 0;
+  return Math.max(0, root.top - rect.bottom, rect.top - root.bottom);
+}
+
 export function createViewFrameHost(doc: Document, options: ViewFrameHostOptions = {}): ViewFrameHost {
   const win = doc.defaultView as HostWindow | null;
   const maxLive = Math.max(1, options.maxLive ?? VIEW_FRAME_MAX_LIVE);
   const assets = options.assets || defaultViewFrameAssets;
+  const ledger = residencyLedgerFor(win);
+  const ledgerPrefix = "rc-view#" + (++hostSeq) + ":";
   const slots = new Map<string, SlotRecord>();
   const byElement = new Map<Element, SlotRecord>();
   const live = new Set<SlotRecord>();
-  let nearSeq = 0;
+  /** Near slots without a frame because the cap is full, oldest first. */
+  const pending = new Set<SlotRecord>();
   let destroyed = false;
 
   function currentTheme(): ViewTheme { return doc.documentElement.dataset.theme === "light" ? "light" : "dark"; }
@@ -198,27 +248,36 @@ export function createViewFrameHost(doc: Document, options: ViewFrameHostOptions
     if (target) target.postMessage(message, "*");
   }
 
-  function park(rec: SlotRecord): void {
+  /** Replaces a live frame with its sized placeholder; returns whether capacity was freed. */
+  function park(rec: SlotRecord): boolean {
     rec.el.style.height = rec.height + "px";
-    if (!rec.frame) return;
+    if (!rec.frame) return false;
     const frame = rec.frame;
     rec.frame = null;
     live.delete(rec);
     frame.remove();
+    if (ledger) ledger.setFrameMounted(ledgerPrefix + rec.key, false);
+    return true;
   }
 
-  function evictFor(rec: SlotRecord): void {
-    while (live.size >= maxLive) {
-      let oldest: SlotRecord | null = null;
-      for (const other of live) if (other !== rec && (!oldest || other.nearAt < oldest.nearAt)) oldest = other;
-      if (!oldest) return;
-      park(oldest);
+  /** Mounts waiting near slots, oldest first, while capacity remains. */
+  function fill(): void {
+    for (const next of pending) {
+      if (destroyed || live.size >= maxLive) return;
+      pending.delete(next);
+      mount(next);
     }
+  }
+
+  /** A near slot mounts if the cap allows, else waits; live frames are never evicted for it. */
+  function place(rec: SlotRecord): void {
+    if (destroyed || !rec.near || rec.frame || pending.has(rec)) return;
+    if (live.size < maxLive) mount(rec);
+    else pending.add(rec);
   }
 
   function mount(rec: SlotRecord): void {
     if (destroyed || rec.frame) return;
-    evictFor(rec);
     const frame = doc.createElement("iframe");
     frame.className = "rc-view-frame";
     frame.setAttribute("sandbox", "allow-scripts");
@@ -233,22 +292,36 @@ export function createViewFrameHost(doc: Document, options: ViewFrameHostOptions
     frame.srcdoc = buildViewSrcdoc(rec.source, { theme, lang: frameLang(), assets });
     rec.frame = frame;
     live.add(rec);
+    if (ledger) ledger.setFrameMounted(ledgerPrefix + rec.key, true);
     rec.el.style.removeProperty("height");
     rec.el.appendChild(frame);
   }
 
-  function markNear(rec: SlotRecord): void {
-    rec.nearAt = ++nearSeq;
-    mount(rec);
-  }
-
   const IO = win && win.IntersectionObserver;
   const intersection = IO ? new IO(function (entries) {
+    // Park every leaving slot first (none of them may be remounted by this batch),
+    // hand freed capacity to the oldest waiting slots, then queue entering slots
+    // nearest-to-the-root first.
+    const entering: Array<{ rec: SlotRecord; distance: number }> = [];
+    const leaving: SlotRecord[] = [];
     for (const entry of entries) {
       const rec = byElement.get(entry.target);
       if (!rec) continue;
-      if (entry.isIntersecting) markNear(rec);
-      else park(rec);
+      if (entry.isIntersecting) {
+        entering.push({ rec, distance: rootDistance(entry) });
+      } else {
+        rec.near = false;
+        pending.delete(rec);
+        leaving.push(rec);
+      }
+    }
+    let freed = false;
+    for (const rec of leaving) if (park(rec)) freed = true;
+    if (freed) fill();
+    if (entering.length > 1) entering.sort((a, b) => a.distance - b.distance);
+    for (const { rec } of entering) {
+      rec.near = true;
+      place(rec);
     }
   }, { root: options.root || null, rootMargin: options.rootMargin || VIEW_FRAME_ROOT_MARGIN }) : null;
 
@@ -281,10 +354,12 @@ export function createViewFrameHost(doc: Document, options: ViewFrameHostOptions
 
   function forget(rec: SlotRecord): void {
     if (intersection) intersection.unobserve(rec.el);
-    park(rec);
+    pending.delete(rec);
+    const freed = park(rec);
     rec.el.style.removeProperty("height");
     slots.delete(rec.key);
     byElement.delete(rec.el);
+    if (freed) fill();
   }
 
   return {
@@ -294,13 +369,16 @@ export function createViewFrameHost(doc: Document, options: ViewFrameHostOptions
       if (existing) forget(existing);
       const el = doc.createElement("div");
       el.className = "rc-view-slot";
-      const rec: SlotRecord = { key, source, el, frame: null, height: VIEW_FRAME_DEFAULT_HEIGHT, nearAt: 0 };
+      const rec: SlotRecord = { key, source, el, frame: null, height: VIEW_FRAME_DEFAULT_HEIGHT, near: false };
       el.style.height = rec.height + "px";
       if (destroyed) return el;
       slots.set(key, rec);
       byElement.set(el, rec);
       if (intersection) intersection.observe(el);
-      else markNear(rec);
+      else {
+        rec.near = true;
+        place(rec);
+      }
       return el;
     },
     release(key) {
@@ -313,8 +391,9 @@ export function createViewFrameHost(doc: Document, options: ViewFrameHostOptions
     liveCount() { return live.size; },
     destroy() {
       if (destroyed) return;
-      for (const rec of [...slots.values()]) forget(rec);
       destroyed = true;
+      pending.clear();
+      for (const rec of [...slots.values()]) forget(rec);
       if (intersection) intersection.disconnect();
       if (themeWatch) themeWatch.disconnect();
       if (win) win.removeEventListener("message", onMessage);
