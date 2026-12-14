@@ -143,6 +143,26 @@ Implements `(3819)` runtime half, `(2926)`, `(2927)`, `(2939)`.
   - (f) `mail_routing_test.go:41-67` (`TestMailIsSteeredIntoARunningTurnWithItsRelation`) updated by shortening `subagentMailDebounce` through the seam and asserting the relation-tagged steer after the debounce fires.
 - Verification: `go test -race -count=1 ./internal/wsmailbox/... ./internal/wsagent/...` and the `lead_mail` tests under `./internal/mcp/...` (`-timeout 40m` for the full `./internal/mcp/...` race run, under `ws/exec.locked`), `go vet ./...` and `GOOS=windows go vet ./...` under `agents-plugin-tool/`, and `TestTestwaitRatchet` green with no new raw sleeps or unallowed timers.
 
+### Result (25f83022ca) - 2026-12-14
+
+- Landed in `9b8d977e2a` (spine), `0e22761964` (mcp), `25f83022ca` (wsagent).
+- `wsmailbox`: exported in-memory `NamedQueueAutomatic` / `ReplyQueueAutomatic` peek helpers (claim nothing, no disk I/O).
+- `mcp`: `LeadMailbox.PeekMailSenders` implements the new optional `wsagent.MailPeeker` (`""` for senderless/`agent:<id>`/remote/unresolvable senders, never `child`). `LeadMailbox.watch` holds one `m.wake` subscription for its lifetime and drains claim/wake signals right before `changed()`, so a wake in the `changed()`→`pause()` gap stays buffered and ends the pause early; failed-claim retries keep the 10s backoff.
+- `wsagent` (`runner_mail_debounce.go`): `mailChanged` runs the `holdChildMail` gate first. When every peeked sender is `child`, it arms a first-arrival timer (`Options.mailDebounce`, default `subagentMailDebounce = 5s`) once and claims nothing; any other sender flushes the whole queue at once. The gate also applies mid-turn and on the idle-nudge path (no `compaction*.go` edits).
+  - `flushMail` (bypass) is used by the timer fire, `admitCollectionInputs`, and the expiry unpark step.
+  - `deliver()` calls `takeReportsWithMail`: a steerable running parent gets mail steered, then the reports. Otherwise held mail is claimed with `noKick` and placed in `Record.Reports` ahead of the new report texts, so one turn carries both, mail first. `mailInReports` keeps `heldSenders` refusal bookkeeping correct.
+  - `parkEligibleLocked` refuses while the timer is armed. Expiry/worktree-release quiet checks use `mailWaitingLocked()` (watch signal or armed debounce; new worktree-release reason `mail_debounce`). The timer stops on loop exit, `release`, `finishClose` (shared tail of `closeIf`/`closeDurableIf`), and `letGo`.
+- Tests: new `runner_mail_debounce_test.go` (hold until fire; early flush on system notice; idle and running `ParentConversation` hand-off with mail before report; peer/remote immediate flush; first-arrival anchor plus mid-turn coalesce; park block and stop on close/release/shutdown), `lead_mail_peek_test.go` (peek claims nothing, held entries skipped, wake/nudge ends pause, wake in the `changed()`→`pause()` gap kept), and `TestMailIsSteeredIntoARunningTurnWithItsRelation` updated to see the child steer only after the debounce fires. Timer control uses `Options.mailDebounce` plus a wrapped `Options.Timer`; no wall-clock waits.
+- Verification (all under `agents-plugin-tool/`):
+  - `go test -race -count=1 -timeout 75m -v ./internal/wsagent/...`: 399s, about 5,500 passes. Two failures, both environment crashes unrelated to this change: a `git init` segfault in `TestCheckoutReleaseStartingConversationIsLive`, and a ThreadSanitizer CHECK failure inside a `git rev-parse` subprocess in `TestCloseSlotConcurrentWakeNoRaceOrPanic`. Both pass with `-race -count=3` in isolation.
+  - `go test -race -count=1 ./internal/wsmailbox/...`: ok.
+  - `go test -race -count=1 -run 'TestLeadMailbox|TestMailbox|LeadMail' ./internal/mcp/`: ok.
+  - `go vet ./...` and `GOOS=windows go vet ./...`: exit 0, 0 warnings.
+  - `TestTestwaitRatchet`: ok.
+  - `gofmt -l` on changed Go files: clean.
+- Deferred to Phase 3's integrated run: full `./internal/mcp/...` race run.
+- Not covered by dedicated tests (checked by reading the code only): durable-backend parent hand-off, the `heldSenders` refusal edge, and expiry/worktree-release quiet checks while armed.
+
 ### Phase 2: `mailbox.send`-first reporting instructions
 
 Implements `(3819)` reporting half, `(2928)`, `(2937)`, `(2938)`. Requires Phase 1.
