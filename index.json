@@ -370,7 +370,14 @@
       "registered_at": "2026-12-14T07:12:46Z"
     },
     "261214-bug-exec-locked-empty-sync-dirs-guard": {
-      "registered_at": "2026-12-14T05:07:45Z"
+      "registered_at": "2026-12-14T05:07:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T08:21:41Z"
+      }
     },
     "261214-bug-session-children-full-key-store-scan": {
       "registered_at": "2026-12-14T07:35:10Z"
