@@ -342,3 +342,52 @@ func TestArchiveDetachStaticPinsOnlyProtectNonEnded(t *testing.T) {
 		})
 	}
 }
+
+func TestRunnerExpireArchivedPurgesDetachedRecordAndRespectsRevival(t *testing.T) {
+	dir := t.TempDir()
+	store, snap := openCutoverTestMeta(t, dir)
+	r := NewRunner(Options{Dir: dir})
+	r.SetMeta(store, snap)
+	defer r.Close()
+
+	// 1. Detached closed lead: ArchiveDetach drops RAM only; ExpireArchived purges SQLite rows.
+	rec := archiveAgentRecord("expdetached")
+	rec.Lead = true
+	raw, _ := json.Marshal(rec)
+	if err := store.PutRecord(context.Background(), rec.ReplyID, "", raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AdoptArchived(rec.ReplyID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ArchiveDetach(rec.ReplyID); err != nil {
+		t.Fatalf("ArchiveDetach: %v", err)
+	}
+	if _, ok, err := store.Record(context.Background(), rec.ReplyID); err != nil || !ok {
+		t.Fatalf("expected SQLite record to survive ArchiveDetach: ok=%v err=%v", ok, err)
+	}
+	if err := r.ExpireArchived(rec.ReplyID); err != nil {
+		t.Fatalf("ExpireArchived detached: %v", err)
+	}
+	if _, ok, err := store.Record(context.Background(), rec.ReplyID); err != nil || ok {
+		t.Fatalf("SQLite record survived ExpireArchived: ok=%v err=%v", ok, err)
+	}
+
+	// 2. Parked (non-retired, revived) lead: ExpireArchived refuses with ErrArchiveBusy.
+	parked := archiveAgentRecord("expparked01")
+	parked.Lead = true
+	parked.ClosedAt = ""
+	rawParked, _ := json.Marshal(parked)
+	if err := store.PutRecord(context.Background(), parked.ReplyID, "", rawParked); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AdoptArchived(parked.ReplyID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ExpireArchived(parked.ReplyID); !errors.Is(err, wsdashboard.ErrArchiveBusy) {
+		t.Fatalf("ExpireArchived parked = %v, want ErrArchiveBusy", err)
+	}
+	if _, ok, err := store.Record(context.Background(), parked.ReplyID); err != nil || !ok {
+		t.Fatalf("parked SQLite record lost after ErrArchiveBusy: ok=%v err=%v", ok, err)
+	}
+}
