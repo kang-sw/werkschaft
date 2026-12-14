@@ -17,6 +17,10 @@ import (
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
+	// Process-local credential state, published with proc under mu.
+	startCredGen      uint64
+	authRefreshQueued bool
+
 	importHandoffCache
 	// tokenUsageParentID is immutable after construction; readable under r.mu.
 	tokenUsageParentID string
@@ -608,6 +612,11 @@ type conv struct {
 	// (canonicalWorktreePath), once, in startConv; both are fixed for a
 	// conversation's life. Immutable after startConv.
 	canonRoot, canonCwd string
+	// canonRootResolved and canonCwdResolved report that EvalSymlinks
+	// resolved canonRoot and canonCwd. They only feed maybePark, which
+	// retains a parked binding path only when resolved; resident occupancy
+	// uses canonRoot and canonCwd either way. Immutable after startConv.
+	canonRootResolved, canonCwdResolved bool
 	// checkouts are the checkouts this spawned conversation is bound to
 	// (resolveCheckouts), resolved once when it is loaded or spawned; nil for
 	// a conversation no release can end. Immutable after startConv.

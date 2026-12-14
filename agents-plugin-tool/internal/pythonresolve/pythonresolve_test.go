@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestResolveCustomLookPathDoesNotScanHost(t *testing.T) {
@@ -125,9 +127,11 @@ printf '3\n10\n'
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ok, err := probePython(path, []string{"-3"})
+	// Subprocess cold-start on loaded CI runners can exceed the 3s production
+	// probe timeout; this tests prefix forwarding and output parsing, not latency.
+	ok, err := probePythonWithTimeout(path, []string{"-3"}, time.Until(wstestutil.Deadline(t, 0)))
 	if !ok || err != nil {
-		t.Fatalf("probePython = %v, %v; want true, nil", ok, err)
+		t.Fatalf("probePythonWithTimeout = %v, %v; want true, nil", ok, err)
 	}
 }
 

@@ -114,6 +114,17 @@ func replaceEnvVar(env []string, key, value string) []string {
 	return setEnvVarFold(env, key, value, envFoldDefault())
 }
 
+// notifyAccountSignedIn forwards a committed, succeeded login to the agent host
+// without holding any login controller mutex.
+func (d *Daemon) notifyAccountSignedIn(harness, slotID string) {
+	if d == nil {
+		return
+	}
+	if host, ok := d.agents.(AgentSignInHost); ok {
+		host.AccountSignedIn(harness, slotID)
+	}
+}
+
 func (d *Daemon) handleAccountSlotSignIn(w http.ResponseWriter, r *http.Request, action string) {
 	s := &d.slotSignIn
 	if action == "slots/sign-in/status" {
@@ -571,6 +582,7 @@ func (d *Daemon) runSlotSignIn(
 		}
 		registered = true
 	}
+	d.notifyAccountSignedIn(harness, slotID)
 	activated := false
 	if activate && !reauth {
 		if err := d.accountSlots.SetActive(harness, slotID); err == nil {

@@ -238,6 +238,7 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		binding = r.resolveAgentBinding(rec)
 	}
 	c.canonRoot, c.canonCwd = binding.root, binding.cwd
+	c.canonRootResolved, c.canonCwdResolved = binding.rootResolved, binding.cwdResolved
 	c.checkouts, c.releasedCheckout = binding.checkouts, binding.ended()
 	// Derived from the record's immutable backend on every load, with no
 	// stored field, and before any profile or config read.

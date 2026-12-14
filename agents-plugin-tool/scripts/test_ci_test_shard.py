@@ -225,6 +225,205 @@ esac
         self.assertIn("panic: earlier panic", out)
         self.assertIn("=== RUN TestHungAfterFail", out)
 
+    def test_failure_summary_preserves_non_v_assertions_and_subtests(self):
+        body = (
+            'echo "--- FAIL: TestNonV (0.01s)"\n'
+            'echo "    alpha_test.go:42: expected 1"\n'
+            'echo "        got 2"\n'
+            'echo "    --- FAIL: TestNonV/sub (0.00s)"\n'
+            'echo "        sub_test.go:88: sub mismatch"\n'
+            'i=1\n'
+            'while [ "$i" -le 150 ]; do\n'
+            '  echo "trailing line $i"\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+            'echo captured-output\n'
+            'exit 2\n'
+        )
+        out = self.run_case(body, expected=2)
+        summary_end = out.index("trailing line 150")
+        summary = out[:summary_end]
+        self.assertIn("--- FAIL: TestNonV (0.01s)", summary)
+        self.assertIn("    alpha_test.go:42: expected 1", summary)
+        self.assertIn("        got 2", summary)
+        self.assertIn("    --- FAIL: TestNonV/sub (0.00s)", summary)
+        self.assertIn("        sub_test.go:88: sub mismatch", summary)
+
+    def test_failure_summary_preserves_verbose_pre_fail_and_drops_passing(self):
+        body = (
+            'echo "=== RUN   TestPass"\n'
+            'echo "    pass_test.go:10: passing log must stay hidden"\n'
+            'echo "--- PASS: TestPass (0.00s)"\n'
+            'echo "=== RUN   TestParPass"\n'
+            'echo "=== PAUSE TestParPass"\n'
+            'echo "=== RUN   TestParFail"\n'
+            'echo "=== PAUSE TestParFail"\n'
+            'echo "=== CONT  TestParPass"\n'
+            'echo "    par_test.go:12: parallel pass log hidden"\n'
+            'echo "=== CONT  TestParFail"\n'
+            'echo "    par_test.go:25: expected ready"\n'
+            'echo "        still pending"\n'
+            'echo "=== NAME  TestParPass"\n'
+            'echo "--- PASS: TestParPass (0.00s)"\n'
+            'echo "=== NAME  TestParFail"\n'
+            'echo "    par_test.go:28: final fatal"\n'
+            'echo "--- FAIL: TestParFail (0.01s)"\n'
+            'echo "=== RUN   TestSubWrap"\n'
+            'echo "=== RUN   TestSubWrap/ok"\n'
+            'echo "    sub_test.go:5: sub ok hidden"\n'
+            'echo "=== RUN   TestSubWrap/bad"\n'
+            'echo "    sub_test.go:9: sub bad assertion"\n'
+            'echo "--- FAIL: TestSubWrap (0.01s)"\n'
+            'echo "    --- PASS: TestSubWrap/ok (0.00s)"\n'
+            'echo "    --- FAIL: TestSubWrap/bad (0.00s)"\n'
+            'i=1\n'
+            'while [ "$i" -le 150 ]; do\n'
+            '  echo "trailing line $i"\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+            'echo captured-output\n'
+            'exit 2\n'
+        )
+        out = self.run_case(body, expected=2)
+        summary = out[:out.index("trailing line 150")]
+        self.assertNotIn("passing log must stay hidden", summary)
+        self.assertNotIn("parallel pass log hidden", summary)
+        self.assertNotIn("sub ok hidden", summary)
+        self.assertIn("--- FAIL: TestParFail (0.01s)", summary)
+        self.assertIn("    par_test.go:25: expected ready", summary)
+        self.assertIn("        still pending", summary)
+        self.assertIn("    par_test.go:28: final fatal", summary)
+        self.assertIn("    --- FAIL: TestSubWrap/bad (0.00s)", summary)
+        self.assertIn("    sub_test.go:9: sub bad assertion", summary)
+
+    def test_failure_summary_bounds_huge_dump_per_test(self):
+        body = (
+            'echo "=== RUN   TestHuge"\n'
+            'echo "    huge_test.go:10: first context line"\n'
+            'i=2\n'
+            'while [ "$i" -le 35 ]; do\n'
+            '  echo "    huge_test.go:20: dump line $i"\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+            'echo "    huge_test.go:99: final assertion message"\n'
+            'echo "--- FAIL: TestHuge (0.02s)"\n'
+            'echo "=== RUN   TestSecond"\n'
+            'echo "    second_test.go:7: second failure preserved"\n'
+            'echo "--- FAIL: TestSecond (0.01s)"\n'
+            'j=1\n'
+            'while [ "$j" -le 150 ]; do\n'
+            '  echo "trailing line $j"\n'
+            '  j=$((j + 1))\n'
+            'done\n'
+            'echo captured-output\n'
+            'exit 2\n'
+        )
+        out = self.run_case(body, expected=2)
+        summary = out[:out.index("trailing line 150")]
+        self.assertIn("--- FAIL: TestHuge (0.02s)", summary)
+        self.assertIn("    huge_test.go:10: first context line", summary)
+        self.assertIn("indented lines omitted)", summary)
+        self.assertIn("    huge_test.go:99: final assertion message", summary)
+        self.assertNotIn("dump line 15\n", summary)
+        self.assertIn("--- FAIL: TestSecond (0.01s)", summary)
+        self.assertIn("    second_test.go:7: second failure preserved", summary)
+
+    def test_failure_summary_preserves_run3_assertion_inside_log_forwarder_burst(self):
+        body = (
+            'echo "=== RUN   TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=wsmeta.Open ms=39"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=wsmeta.Cutover ms=40 site[wsmeta/capture_read.go:36:lstat]=18"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=wsmeta.Load ms=1"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=openAudit ms=0 site[wsauditstore/store.go:335:read_dir]=1"\n'
+            'i=1\n'
+            'while [ "$i" -le 15 ]; do\n'
+            '  echo "    werk_exec_replacement_test.go:35: dashboard: forwarder burst line $i"\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+            'echo "    werk_exec_replacement_test.go:358: timed out waiting for the first job\'s output (model calls 1, exec calls 1)"\n'
+            'echo "        detail: expected job state running"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=shutdown_agents ms=740"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=shutdown_index ms=0"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: MCP HTTP session closed (pid 0)"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=shutdown_meta ms=4951"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: shutdown setup_ms=0 close_total_ms=30996"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: stopped (pid 1384)"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=shutdown_total ms=30996"\n'
+            'echo "--- FAIL: TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement (42.95s)"\n'
+            'echo "FAIL"\n'
+            'j=1\n'
+            'while [ "$j" -le 150 ]; do\n'
+            '  echo "trailing line $j"\n'
+            '  j=$((j + 1))\n'
+            'done\n'
+            'echo captured-output\n'
+            'exit 2\n'
+        )
+        out = self.run_case(body, expected=2)
+        summary = out[:out.index("trailing line 150")]
+        self.assertIn("--- FAIL: TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement (42.95s)", summary)
+        self.assertIn("dashboard: startup phase=wsmeta.Open ms=39", summary)
+        self.assertIn("indented lines omitted)", summary)
+        self.assertNotIn("forwarder burst line 8\n", summary)
+        self.assertIn("werk_exec_replacement_test.go:358: timed out waiting for the first job's output (model calls 1, exec calls 1)", summary)
+        self.assertIn("        detail: expected job state running", summary)
+        self.assertIn("dashboard: startup phase=shutdown_total ms=30996", summary)
+        self.assertLess(
+            summary.index("dashboard: startup phase=wsmeta.Open ms=39"),
+            summary.index("werk_exec_replacement_test.go:358: timed out waiting"),
+        )
+        self.assertLess(
+            summary.index("werk_exec_replacement_test.go:358: timed out waiting"),
+            summary.index("dashboard: startup phase=shutdown_total ms=30996"),
+        )
+
+    def test_failure_summary_preserves_distinct_site_without_cues_and_same_site_cue(self):
+        body = (
+            'echo "=== RUN   TestPassBurst"\n'
+            'p=1\n'
+            'while [ "$p" -le 20 ]; do\n'
+            '  echo "    werk_exec_replacement_test.go:35: passing burst $p"\n'
+            '  p=$((p + 1))\n'
+            'done\n'
+            'echo "--- PASS: TestPassBurst (0.01s)"\n'
+            'echo "=== RUN   TestBurstWithDistinctAndSameSiteCue"\n'
+            'i=1\n'
+            'while [ "$i" -le 8 ]; do\n'
+            '  echo "    werk_exec_replacement_test.go:35: startup $i"\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+            'echo "    werk_exec_replacement_test.go:35: same-site panic: unexpected nil state"\n'
+            'k=1\n'
+            'while [ "$k" -le 8 ]; do\n'
+            '  echo "    helper_test.go:88: secondary helper step $k"\n'
+            '  k=$((k + 1))\n'
+            'done\n'
+            'echo "    werk_exec_replacement_test.go:358: the model continued before a job started: {}"\n'
+            'm=1\n'
+            'while [ "$m" -le 12 ]; do\n'
+            '  echo "    werk_exec_replacement_test.go:35: shutdown $m"\n'
+            '  m=$((m + 1))\n'
+            'done\n'
+            'echo "--- FAIL: TestBurstWithDistinctAndSameSiteCue (1.23s)"\n'
+            'echo "FAIL"\n'
+            'j=1\n'
+            'while [ "$j" -le 150 ]; do\n'
+            '  echo "trailing line $j"\n'
+            '  j=$((j + 1))\n'
+            'done\n'
+            'echo captured-output\n'
+            'exit 2\n'
+        )
+        out = self.run_case(body, expected=2)
+        summary = out[:out.index("trailing line 150")]
+        self.assertNotIn("passing burst", summary)
+        self.assertIn("werk_exec_replacement_test.go:35: same-site panic: unexpected nil state", summary)
+        self.assertIn("helper_test.go:88: secondary helper step 1", summary)
+        self.assertIn("helper_test.go:88: secondary helper step 8", summary)
+        self.assertNotIn("secondary helper step 4\n", summary)
+        self.assertIn("werk_exec_replacement_test.go:358: the model continued before a job started: {}", summary)
+        self.assertIn("werk_exec_replacement_test.go:35: shutdown 12", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

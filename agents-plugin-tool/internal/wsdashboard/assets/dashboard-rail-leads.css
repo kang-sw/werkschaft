@@ -116,6 +116,10 @@ html:not([data-sysopen]) .rail .drstop { display: none; }
    background-task count in the agents popover head and beside the composer's
    subagent badge; and the session menu's restart, shown only while broken */
 .chip.fail { background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); color: var(--wb-fail); cursor: help; }
+/* a login failure's chip is a button: it opens the session's re-authentication card */
+button.chip.chip-auth { border: 0; margin: 0; font-family: inherit; cursor: pointer; }
+button.chip.chip-auth:hover { background: color-mix(in srgb, var(--wb-fail) 22%, var(--wb-card)); }
+button.chip.chip-auth:focus-visible { outline: 2px solid var(--wb-fail); outline-offset: 1px; }
 .chip.qc-chip { font-variant-numeric: tabular-nums; }
 .chip.qc-chip.scheduled { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
 .chip.qc-chip.exhausted { background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card)); color: var(--wb-warn-ink); }
@@ -146,6 +150,40 @@ html:not([data-sysopen]) .rail .drstop { display: none; }
 .qccard .btn.go:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 86%, var(--wb-fg)); }
 .qccard .btn.qcswitch { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
 .qccard .btn.qcswitch:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); }
+/* Account re-authentication card (frontend/src/auth-refresh.ts): above the
+   quota card while the session's process runs on renewed credentials, the
+   harness reported a login failure, or a refresh waits for the turn. Tonal
+   and borderless like the quota card; only the interrupt action is filled
+   with the failure tone. */
+.arcard { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin: 0 12px 10px; padding: 10px 13px; border-radius: 12px; background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); box-shadow: var(--wb-shadow); font-size: 13px; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.arcard-login { background: color-mix(in srgb, var(--wb-fail) 8%, var(--wb-card)); }
+.arcard:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.arcard .arbody { display: grid; gap: 3px; min-width: 0; flex: 1 1 240px; max-width: 100%; }
+.arcard .arhd { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
+.arcard .arhd > .i { width: 14px; height: 14px; flex: none; color: var(--wb-primary); }
+.arcard-login .arhd > .i { color: var(--wb-fail); }
+.arcard .artitle { font-weight: 700; color: var(--wb-fg); }
+.arcard .ardesc, .arcard .arbg { font-size: 12px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.arcard .arask { font-size: 12px; font-weight: 600; color: var(--wb-fg); overflow-wrap: anywhere; }
+.arcard .aract { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.arcard .btn { border: 0; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; max-width: 100%; white-space: normal; text-align: center; overflow-wrap: anywhere; }
+.arcard .btn:disabled { opacity: .55; cursor: default; }
+.arcard .btn:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.arcard .btn.go { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.arcard .btn.go:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 86%, var(--wb-fg)); }
+.arcard .btn.arsoft { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
+.arcard .btn.arsoft:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); }
+.arcard .btn.ardanger { background: color-mix(in srgb, var(--wb-fail) 16%, var(--wb-card)); color: var(--wb-fail); }
+.arcard .btn.ardanger:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-fail) 26%, var(--wb-card)); }
+.arcard .btn.armuted { background: transparent; color: var(--wb-muted-fg); }
+.arcard .btn.armuted:hover:not(:disabled) { background: var(--wb-muted); color: var(--wb-fg); }
+.arcard .btn[aria-busy="true"] { cursor: progress; }
+@media (max-width: 520px) {
+  .arcard { margin: 0 8px 8px; padding: 10px 11px; }
+  .arcard .aract { width: 100%; }
+  .arcard .btn { flex: 1 1 auto; }
+  .arcard .btn.arhide { flex: none; }
+}
 .qccard .btn.qccancel { background: var(--wb-muted); color: var(--wb-fg); }
 .qccard .btn.qccancel:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-muted) 80%, var(--wb-fg)); }
 .qccard .btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }

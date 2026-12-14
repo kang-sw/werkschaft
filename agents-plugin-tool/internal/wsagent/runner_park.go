@@ -93,7 +93,7 @@ func (r *Runner) loadParked(rec Record, resolved ...resolvedAgentBinding) {
 	if len(resolved) > 0 {
 		binding = resolved[0]
 	} else {
-		binding.root, binding.cwd = canonicalBinding(rec)
+		binding = resolveBindingPaths(rec, resolveWorktreePath)
 	}
 	// Validate the cursor in memory, but keep the durable record until wake.
 	// Repairing every inactive record here makes restore writes scale with history.
@@ -110,7 +110,7 @@ func (r *Runner) loadParked(rec Record, resolved ...resolvedAgentBinding) {
 		r.closedRows = map[string]State{}
 	}
 	r.storeHydratedClosedLocked(rec, st)
-	r.noteParkedWorktreeBindingLocked(rec.ReplyID, binding.root, binding.cwd)
+	r.noteParkedWorktreeBindingLocked(rec.ReplyID, binding.root, binding.cwd, binding.rootResolved, binding.cwdResolved)
 	r.mu.Unlock()
 	r.watchParked(rec, gen)
 }
@@ -446,7 +446,7 @@ func (c *conv) maybePark() bool {
 		r.closedRows = map[string]State{}
 	}
 	r.storeHydratedClosedLocked(rec, st)
-	r.noteParkedWorktreeBindingLocked(rec.ReplyID, c.canonRoot, c.canonCwd)
+	r.noteParkedWorktreeBindingLocked(rec.ReplyID, c.canonRoot, c.canonCwd, c.canonRootResolved, c.canonCwdResolved)
 	c.mu.Unlock()
 	r.mu.Unlock()
 	r.watchParked(rec, gen)
@@ -515,14 +515,48 @@ func (r *Runner) startParkSweeper() {
 
 // boundParkedConvs rehydrates and returns the parked children whose canonical
 // root or working directory lies in target, for a checkout release.
+//
+// It reads the canonical paths retained when each record was parked or loaded
+// (closedIndex, noteParkedWorktreeBindingLocked), so a resolved binding costs
+// no file I/O per query and keeps its park-time symlink resolution until
+// unpark re-resolves it, as a resident conversation's canonRoot/canonCwd do.
+// Only an unretained slot (an unresolved path, or no closedIndex entry) is
+// resolved here, memoized for this query only and never on failure.
 func (r *Runner) boundParkedConvs(target string) []*conv {
-	var out []*conv
-	for _, rec := range r.parkedRecords() {
-		root, cwd := canonicalBinding(rec)
-		if !worktreePathContains(target, root) && !worktreePathContains(target, cwd) {
+	type parkedBinding struct {
+		rec       Record
+		root, cwd string
+	}
+	// One r.mu hold snapshots record and retained paths together; file
+	// I/O and unpark (which takes r.mu) happen after it is released.
+	r.mu.Lock()
+	parked := make([]parkedBinding, 0, len(r.parked))
+	for id := range r.parked {
+		rec, ok := r.closed[id]
+		if !ok {
 			continue
 		}
-		if c := r.unpark(rec.ReplyID); c != nil {
+		s := r.closedIndex[id]
+		parked = append(parked, parkedBinding{rec: rec, root: s.worktreeRoot, cwd: s.worktreeCwd})
+	}
+	r.mu.Unlock()
+	sort.Slice(parked, func(i, j int) bool { return parked[i].rec.ReplyID < parked[j].rec.ReplyID })
+	resolve := memoizeResolvedWorktreePath()
+	var out []*conv
+	for _, p := range parked {
+		root, cwd := p.root, p.cwd
+		if root == "" {
+			root = resolve(p.rec.Root)
+		}
+		if !worktreePathContains(target, root) {
+			if cwd == "" {
+				cwd = resolve(p.rec.workDir())
+			}
+			if !worktreePathContains(target, cwd) {
+				continue
+			}
+		}
+		if c := r.unpark(p.rec.ReplyID); c != nil {
 			out = append(out, c)
 		}
 	}

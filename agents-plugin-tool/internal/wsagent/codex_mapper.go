@@ -381,7 +381,10 @@ func (m *codexMapper) mapLine(line []byte, replies lineReplies) []Event {
 		m.texts[p.ItemID] += p.Delta
 		return []Event{
 			{RetryEnd: true},
-			{Live: &wslive.Event{Kind: wslive.KindReply, Text: m.texts[p.ItemID]}},
+			{
+				Live:            &wslive.Event{Kind: wslive.KindReply, Text: m.texts[p.ItemID]},
+				GenuineActivity: strings.TrimSpace(m.texts[p.ItemID]) != "",
+			},
 		}
 	case "item/started":
 		return m.item(p.TurnID, p.Item, false, now)
@@ -571,7 +574,10 @@ func (m *codexMapper) item(turn string, item codexItem, done bool, now int64) []
 			return nil
 		}
 		return []Event{
-			{Live: &wslive.Event{Kind: wslive.KindReply, Text: item.Text, Final: true, Source: source}},
+			{
+				Live:            &wslive.Event{Kind: wslive.KindReply, Text: item.Text, Final: true, Source: source},
+				GenuineActivity: true,
+			},
 			{RetryEnd: true},
 		}
 	case "commandExecution", "mcpToolCall", "fileChange", "webSearch", "imageView", "sleep":
@@ -595,6 +601,9 @@ func (m *codexMapper) item(turn string, item codexItem, done bool, now int64) []
 		failed := item.Status == "failed" || item.Status == "declined" ||
 			(item.ExitCode != nil && *item.ExitCode != 0) || codexPresent(item.Error)
 		out := m.batches.endCall(item.ID, failed, len(codexToolOutput(item.auditItem())), now)
+		if len(out) > 0 && out[0].Live != nil && out[0].Live.Kind == wslive.KindAgent {
+			out[0].GenuineActivity = true
+		}
 		if !failed && (item.Server == "ws" || item.Server == "wsflow") && slices.Contains(resultTools, item.Tool) {
 			var result struct {
 				Content []struct {
@@ -678,7 +687,13 @@ func (m *codexMapper) endTurn(turn codexTurn, now int64) []Event {
 	// the holder ring. Already completed messages are not emitted twice.
 	for _, item := range turn.Items {
 		if item.Type == "agentMessage" {
-			out = append(out, m.item(turn.ID, item, true, now)...)
+			evs := m.item(turn.ID, item, true, now)
+			if turn.Status == "failed" || turn.Error != nil {
+				for i := range evs {
+					evs[i].GenuineActivity = false
+				}
+			}
+			out = append(out, evs...)
 		}
 	}
 	if event := m.batches.finish(now, true); event != nil {

@@ -69,6 +69,9 @@ func (c *conv) handle(ev Event) {
 	if !quiet && len(ev.TokenUsages) > 0 {
 		c.emitTokenUsages(ev.Seq, ev.TokenUsages)
 	}
+	if ev.Alert == nil && !ev.LineEnd && !ev.ReplayDone && ev.Fatal == nil && (ev.GenuineActivity || ev.ToolBoundary) {
+		c.clearLoginFailureOnActivity(quiet)
+	}
 	switch {
 	case ev.LineEnd:
 		c.lineEnd(ev.Seq)
@@ -801,13 +804,16 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	if err := c.applyGrantLaunch(); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
 	}
+	hadProc := c.proc != nil
 	c.applySettings()
+	settingsStopped := hadProc && c.proc == nil
 	c.onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting)
 	if c.quotaFailoverSlot != "" && !c.turn {
 		c.executeQuotaSlotFailover(true)
 	}
 	compactionFirst := c.compactPending != nil || c.compactResume
 	c.restartIfDue()
+	c.authRefreshAfterSettingsStop(settingsStopped)
 	c.kick()
 	if compactionFirst {
 		c.restartIfDue()

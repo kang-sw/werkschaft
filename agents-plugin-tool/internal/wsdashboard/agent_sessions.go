@@ -223,6 +223,8 @@ type AgentSessionMeta struct {
 	LastActiveAt        string
 	TierBundle          string
 	HarnessInstructions *AgentHarnessInstructionsStatus
+	CredentialStale     bool
+	AuthRefreshQueued   bool
 }
 
 // AgentSessionMetaHost is an optional AgentHost that exposes in-memory
@@ -373,6 +375,12 @@ type AgentAccountSlotHost interface {
 	QueueHarnessAccountSlot(harness, slotID string) (queued, skipped int, err error)
 	QueueConversationAccountSlot(id, slotID string) (AccountSlotSwitchResult, error)
 	SwitchConversationAccountSlotNow(id, slotID string) (AccountSlotSwitchResult, error)
+}
+
+// AgentSignInHost receives successful sign-ins, including renewals of
+// the current slot. No credential material crosses this boundary.
+type AgentSignInHost interface {
+	AccountSignedIn(harness, slotID string)
 }
 
 // AgentAccountSlotRevisionHost is an optional AgentAccountSlotHost extension

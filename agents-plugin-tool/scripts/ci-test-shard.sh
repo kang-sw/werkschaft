@@ -259,29 +259,347 @@ shard_log() {
   fi
 }
 
-# Print a bounded summary of failure/panic lines (plus brief context after
+# Print a bounded summary of failure/panic lines (preserving bounded per-test
+# assertion/log lines in both -v and non--v order, distinct *.go:<line>: sites
+# and failure cues inside log-forwarder bursts, plus brief context after
 # panics/fatals) before tail-truncated logs so -test.v output cannot hide them.
 print_failure_summary() {
   local log_file="$1"
   [[ -s "$log_file" ]] || return 0
   awk -v max_lines=60 '
-    BEGIN { printed=0; ctx=0; header=0 }
+    function emit(line) {
+      if (!header) {
+        print "[ci-test-shard] failure summary (max " max_lines " lines):"
+        header = 1
+      }
+      if (printed >= max_lines) {
+        stopped = 1
+        exit 0
+      }
+      print line
+      printed++
+      if (printed >= max_lines) {
+        stopped = 1
+        exit 0
+      }
+    }
+    function extract_site(line,    s) {
+      s = line
+      sub(/^[[:space:]]+/, "", s)
+      if (match(s, "^[^[:space:]:/\\\\]+\\.go:[0-9]+:")) {
+        return substr(s, 1, RLENGTH - 1)
+      }
+      return ""
+    }
+    function has_cue(line) {
+      return (line ~ /(timed out|deadline exceeded|panic:|fatal error:|DATA RACE|SIGSEGV|SIGABRT|SIGQUIT|Error Trace:|Received unexpected error|assertion failed|AssertionError|unexpected |mismatch|FAIL[: ])/)
+    }
+    function pin_push(k, seq, line,    c, idx) {
+      c = buf_pin_cnt[k] + 1
+      buf_pin_cnt[k] = c
+      if (c <= pin_head_n) {
+        buf_pin_hseq[k, c] = seq
+        buf_pin_hline[k, c] = line
+      } else {
+        idx = (c - pin_head_n - 1) % pin_tail_n
+        buf_pin_tseq[k, idx] = seq
+        buf_pin_tline[k, idx] = line
+      }
+    }
+    function buf_clear(k,    i, n, site) {
+      if (k == "") return
+      delete buf_cnt[k]
+      for (i = 1; i <= head_n; i++) delete buf_head[k, i]
+      for (i = 0; i < tail_n; i++) delete buf_tail[k, i]
+      n = buf_site_n[k] + 0
+      for (i = 1; i <= n; i++) {
+        site = buf_sites[k, i]
+        delete buf_sites[k, i]
+        delete buf_site_cnt[k, site]
+        delete buf_site_first_seq[k, site]
+        delete buf_site_first_line[k, site]
+        delete buf_site_last1_seq[k, site]
+        delete buf_site_last1_line[k, site]
+        delete buf_site_last2_seq[k, site]
+        delete buf_site_last2_line[k, site]
+      }
+      delete buf_site_n[k]
+      delete buf_pin_cnt[k]
+      for (i = 1; i <= pin_head_n; i++) {
+        delete buf_pin_hseq[k, i]
+        delete buf_pin_hline[k, i]
+      }
+      for (i = 0; i < pin_tail_n; i++) {
+        delete buf_pin_tseq[k, i]
+        delete buf_pin_tline[k, i]
+      }
+      delete buf_prev_pin_ok[k]
+      delete buf_cont_n[k]
+    }
+    function buf_push(k, line,    c, idx, site, sc, sn, cue) {
+      c = buf_cnt[k] + 1
+      buf_cnt[k] = c
+      if (c <= head_n) {
+        buf_head[k, c] = line
+      } else {
+        idx = (c - head_n - 1) % tail_n
+        buf_tail[k, idx] = line
+      }
+      site = extract_site(line)
+      cue = has_cue(line)
+      if (site != "") {
+        sc = buf_site_cnt[k, site] + 1
+        buf_site_cnt[k, site] = sc
+        if (sc == 1) {
+          sn = buf_site_n[k] + 0
+          if (sn < max_sites) {
+            sn++
+            buf_site_n[k] = sn
+            buf_sites[k, sn] = site
+            buf_site_first_seq[k, site] = c
+            buf_site_first_line[k, site] = line
+          }
+        } else if ((k, site) in buf_site_first_seq) {
+          buf_site_last2_seq[k, site] = buf_site_last1_seq[k, site]
+          buf_site_last2_line[k, site] = buf_site_last1_line[k, site]
+          buf_site_last1_seq[k, site] = c
+          buf_site_last1_line[k, site] = line
+        }
+        buf_prev_pin_ok[k] = (cue || sc <= 2) ? 1 : 0
+        buf_cont_n[k] = 0
+      } else if (!cue) {
+        if (buf_prev_pin_ok[k] && buf_cont_n[k] < 3) {
+          buf_cont_n[k]++
+          pin_push(k, c, line)
+        } else {
+          buf_prev_pin_ok[k] = 0
+        }
+      }
+      if (cue) {
+        pin_push(k, c, line)
+        buf_prev_pin_ok[k] = 1
+        buf_cont_n[k] = 0
+      }
+    }
+    function buf_flush(k,    c, i, m, n, site, pc, s, kn, prev_s, kept_line, seqs, j, tmp, out_start) {
+      if (k == "") return
+      c = buf_cnt[k] + 0
+      if (c == 0) {
+        buf_clear(k)
+        return
+      }
+      if (c <= head_n + tail_n) {
+        m = (c < head_n ? c : head_n)
+        for (i = 1; i <= m; i++) emit(buf_head[k, i])
+        if (c > head_n) {
+          for (s = head_n + 1; s <= c; s++) {
+            emit(buf_tail[k, (s - head_n - 1) % tail_n])
+          }
+        }
+        buf_clear(k)
+        return
+      }
+      for (i = 1; i <= head_n; i++) {
+        kept_line[i] = buf_head[k, i]
+      }
+      for (s = c - tail_n + 1; s <= c; s++) {
+        kept_line[s] = buf_tail[k, (s - head_n - 1) % tail_n]
+      }
+      n = buf_site_n[k] + 0
+      for (i = 1; i <= n; i++) {
+        site = buf_sites[k, i]
+        s = buf_site_first_seq[k, site] + 0
+        if (s > 0) kept_line[s] = buf_site_first_line[k, site]
+        s = buf_site_last2_seq[k, site] + 0
+        if (s > 0) kept_line[s] = buf_site_last2_line[k, site]
+        s = buf_site_last1_seq[k, site] + 0
+        if (s > 0) kept_line[s] = buf_site_last1_line[k, site]
+      }
+      pc = buf_pin_cnt[k] + 0
+      if (pc > 0) {
+        m = (pc < pin_head_n ? pc : pin_head_n)
+        for (i = 1; i <= m; i++) {
+          s = buf_pin_hseq[k, i] + 0
+          if (s > 0) kept_line[s] = buf_pin_hline[k, i]
+        }
+        if (pc > pin_head_n) {
+          m = pc - pin_head_n
+          if (m > pin_tail_n) m = pin_tail_n
+          for (i = 0; i < m; i++) {
+            s = buf_pin_tseq[k, i] + 0
+            if (s > 0) kept_line[s] = buf_pin_tline[k, i]
+          }
+        }
+      }
+      kn = 0
+      for (s in kept_line) {
+        seqs[++kn] = s + 0
+      }
+      for (i = 2; i <= kn; i++) {
+        tmp = seqs[i]
+        j = i - 1
+        while (j >= 1 && seqs[j] > tmp) {
+          seqs[j + 1] = seqs[j]
+          j--
+        }
+        seqs[j + 1] = tmp
+      }
+      if (kn > max_test_lines) {
+        out_start = kn - (max_test_lines - head_n - 1) + 1
+        prev_s = 0
+        for (i = 1; i <= head_n; i++) {
+          s = seqs[i]
+          if (prev_s > 0 && s > prev_s + 1) {
+            emit("    ... (" (s - prev_s - 1) " indented lines omitted)")
+          }
+          emit(kept_line[s])
+          prev_s = s
+        }
+        s = seqs[out_start]
+        if (s > prev_s + 1) {
+          emit("    ... (" (s - prev_s - 1) " indented lines omitted)")
+        }
+        for (i = out_start; i <= kn; i++) {
+          s = seqs[i]
+          if (i > out_start && s > prev_s + 1) {
+            emit("    ... (" (s - prev_s - 1) " indented lines omitted)")
+          }
+          emit(kept_line[s])
+          prev_s = s
+        }
+      } else {
+        prev_s = 0
+        for (i = 1; i <= kn; i++) {
+          s = seqs[i]
+          if (prev_s > 0 && s > prev_s + 1) {
+            emit("    ... (" (s - prev_s - 1) " indented lines omitted)")
+          }
+          emit(kept_line[s])
+          prev_s = s
+        }
+      }
+      buf_clear(k)
+    }
+    BEGIN {
+      printed = 0
+      ctx = 0
+      header = 0
+      in_fail = 0
+      stopped = 0
+      cur_test = ""
+      fail_buf = ""
+      head_n = 4
+      tail_n = 7
+      max_sites = 64
+      pin_head_n = 4
+      pin_tail_n = 12
+      max_test_lines = 28
+    }
     { sub(/\r$/, "") }
-    /^[[:space:]]*--- FAIL:/ || /^FAIL(\t|$)/ {
-      if (!header) { print "[ci-test-shard] failure summary (max " max_lines " lines):"; header=1 }
-      print; printed++; ctx=0
-      if (printed >= max_lines) exit 0
+    /^[[:space:]]*--- FAIL:[[:space:]]+/ {
+      buf_flush(fail_buf)
+      fail_buf = ""
+      in_fail = 0
+      ctx = 0
+      tname = $0
+      sub(/^[[:space:]]*--- FAIL:[[:space:]]+/, "", tname)
+      sub(/[[:space:]]+\([^)]*\)[[:space:]]*$/, "", tname)
+      sub(/[[:space:]]+$/, "", tname)
+      emit($0)
+      if ((buf_cnt["T:" tname] + 0) > 0) {
+        fail_buf = "T:" tname
+        buf_clear("T:")
+      } else {
+        fail_buf = "T:"
+      }
+      in_fail = 1
+      cur_test = ""
+      next
+    }
+    /^[[:space:]]*--- (PASS|SKIP):[[:space:]]+/ {
+      buf_flush(fail_buf)
+      fail_buf = ""
+      in_fail = 0
+      ctx = 0
+      tname = $0
+      sub(/^[[:space:]]*--- (PASS|SKIP):[[:space:]]+/, "", tname)
+      sub(/[[:space:]]+\([^)]*\)[[:space:]]*$/, "", tname)
+      sub(/[[:space:]]+$/, "", tname)
+      buf_clear("T:" tname)
+      buf_clear("T:")
+      cur_test = ""
+      next
+    }
+    /^FAIL(\t|$)/ {
+      buf_flush(fail_buf)
+      fail_buf = ""
+      in_fail = 0
+      ctx = 0
+      buf_clear("T:")
+      cur_test = ""
+      emit($0)
       next
     }
     /^panic:/ || /^fatal error:/ {
-      if (!header) { print "[ci-test-shard] failure summary (max " max_lines " lines):"; header=1 }
-      print; printed++; ctx=5
-      if (printed >= max_lines) exit 0
+      buf_flush(fail_buf)
+      fail_buf = ""
+      in_fail = 0
+      buf_clear("T:")
+      cur_test = ""
+      emit($0)
+      ctx = 5
       next
     }
     ctx > 0 {
-      print; printed++; ctx--
-      if (printed >= max_lines) exit 0
+      emit($0)
+      ctx--
+      next
+    }
+    /^===[[:space:]]+(RUN|CONT|NAME)[[:space:]]+/ {
+      buf_flush(fail_buf)
+      fail_buf = ""
+      in_fail = 0
+      buf_clear("T:")
+      tname = $0
+      sub(/^===[[:space:]]+(RUN|CONT|NAME)[[:space:]]+/, "", tname)
+      sub(/[[:space:]]+$/, "", tname)
+      cur_test = "T:" tname
+      next
+    }
+    /^===[[:space:]]+PAUSE[[:space:]]+/ {
+      buf_flush(fail_buf)
+      fail_buf = ""
+      in_fail = 0
+      buf_clear("T:")
+      cur_test = ""
+      next
+    }
+    /^[[:space:]]+/ {
+      if (in_fail) {
+        buf_push(fail_buf, $0)
+      } else if (cur_test != "") {
+        buf_push(cur_test, $0)
+      } else {
+        buf_push("T:", $0)
+      }
+      next
+    }
+    {
+      if (in_fail) {
+        buf_flush(fail_buf)
+        fail_buf = ""
+        in_fail = 0
+      }
+      if (/^(PASS|ok[[:space:]]|\?[[:space:]])/) {
+        buf_clear("T:")
+        cur_test = ""
+      }
+    }
+    END {
+      if (!stopped && fail_buf != "") {
+        buf_flush(fail_buf)
+        fail_buf = ""
+      }
     }
   ' "$log_file" || true
 }

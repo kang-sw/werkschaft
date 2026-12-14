@@ -574,6 +574,8 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	hasProcess := false
 	selfSafe := false
 	wbOnlyRev := int64(0)
+	credentialStale := false
+	authRefreshQueued := false
 	if open {
 		c.mu.Lock()
 		rec = c.rec
@@ -583,6 +585,8 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		hasProcess = !closed && c.proc != nil
 		selfSafe = c.safeStopSelfLocked()
 		wbOnlyRev = c.wbOnlyRev
+		credentialStale = c.credentialStaleLocked()
+		authRefreshQueued = hasProcess && c.authRefreshQueued && r.credSlotEligible(rec.Backend)
 		c.mu.Unlock()
 	} else if !closed {
 		return wsdashboard.AgentSessionMeta{}, false
@@ -619,6 +623,8 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		LastActiveAt:        rec.LastActiveAt,
 		TierBundle:          rec.TierBundle,
 		HarnessInstructions: hiStatus,
+		CredentialStale:     credentialStale,
+		AuthRefreshQueued:   authRefreshQueued,
 	}, true
 }
 

@@ -67,6 +67,23 @@ func (m *claudeMapper) subagentReply(l claudeLine, now int64) []Event {
 	return []Event{{Live: &ev}}
 }
 
+// claudeRawPresent reports whether a raw JSON field carries a non-empty,
+// non-null, non-false value (catching object or string error markers alike).
+func claudeRawPresent(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s != "" && s != "null" && s != `""` && s != "false"
+}
+
+// claudeAssistantAuthentic reports whether a Claude assistant line reflects
+// real model output rather than a synthetic, local-command, or error line.
+func claudeAssistantAuthentic(l claudeLine, msg claudeMessage) bool {
+	return strings.TrimSpace(msg.Model) != "<synthetic>" &&
+		!l.IsSynthetic &&
+		(len(l.LocalCommandSource) == 0 || string(l.LocalCommandSource) == "null") &&
+		!claudeRawPresent(l.Error) &&
+		!claudeRawPresent(l.APIError)
+}
+
 // observation uses response identity and the stream's original evidence time,
 // never the init model, spawn effort, or receipt clock. Blocks of one response
 // share the message id even when their line UUIDs and timestamps differ.
@@ -75,7 +92,7 @@ func (m *claudeMapper) observation(l claudeLine, msg claudeMessage) *wslive.Mode
 	if id == "" {
 		id = l.UUID
 	}
-	if id == "" || strings.TrimSpace(msg.Model) == "" || msg.Model == "<synthetic>" || l.IsSynthetic || (len(l.LocalCommandSource) > 0 && string(l.LocalCommandSource) != "null") || rawString(l.Error) != "" || rawString(l.APIError) != "" {
+	if id == "" || strings.TrimSpace(msg.Model) == "" || !claudeAssistantAuthentic(l, msg) {
 		return nil
 	}
 	for _, observed := range m.evidence {

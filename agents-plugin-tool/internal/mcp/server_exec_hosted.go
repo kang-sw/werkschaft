@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/textreader"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
 // execToolNames are every exec tool callExec dispatches.
@@ -81,10 +82,17 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	case "exec.stop":
 		execID, _ := args["exec_id"].(string)
 		v, err := jobs.Stop(owner, execID)
-		if err != nil {
+		if err != nil && !stopCleanupPendingOnly(err) {
 			return toolTextResponse(id, "", err)
 		}
 		_, tail, _ := jobs.Tail(owner, execID, 0)
+		if err != nil {
+			header, statusOverride := "", ""
+			if !v.Terminal() {
+				header, statusOverride = stopPendingHeader, "stopping"
+			}
+			return toolTextResponse(id, formatHostedViewWithStatus(v, tail, header, statusOverride), nil)
+		}
 		return toolTextResponse(id, formatHostedView(v, tail, ""), nil)
 	case "exec.tail":
 		execID, _ := args["exec_id"].(string)
@@ -570,14 +578,48 @@ func hostedExecError(err error) error {
 	return err
 }
 
+const stopPendingHeader = "Stop accepted; the process tree is still draining. The job ends stopped once it drains: check exec.tail or exec.list (repeating exec.stop is safe)."
+
+// stopCleanupPendingOnly reports whether err is a non-empty error tree whose
+// every leaf is a wsholdergo cleanup_pending refusal. Joined fence or other
+// errors keep the stop response an error.
+func stopCleanupPendingOnly(err error) bool {
+	if err == nil {
+		return false
+	}
+	if refusal, ok := err.(*wsholdergo.Error); ok {
+		return refusal != nil && refusal.Code == "cleanup_pending"
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		children := joined.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !stopCleanupPendingOnly(child) {
+				return false
+			}
+		}
+		return true
+	}
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+		return stopCleanupPendingOnly(wrapped.Unwrap())
+	}
+	return false
+}
+
 // formatHostedView is one job's reply: an optional header line, its
 // fields, and its output tail with the offsets it covers.
 func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) string {
+	return formatHostedViewWithStatus(v, tail, header, "")
+}
+
+func formatHostedViewWithStatus(v execjob.HostedView, tail execjob.Slice, header, statusOverride string) string {
 	var b strings.Builder
 	if header != "" {
 		b.WriteString(header + "\n")
 	}
-	writeHostedMeta(&b, v, tail.Evicted)
+	writeHostedMetaWithStatus(&b, v, tail.Evicted, statusOverride)
 	written := v.Written[execjob.StreamCombined]
 	var hints []string
 	if tail.Below {
@@ -618,8 +660,16 @@ func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) s
 // reply the raw tail view and the pattern search share. evicted is the
 // offset below which the read window's output was evicted (0 when none).
 func writeHostedMeta(b *strings.Builder, v execjob.HostedView, evicted int64) {
+	writeHostedMetaWithStatus(b, v, evicted, "")
+}
+
+func writeHostedMetaWithStatus(b *strings.Builder, v execjob.HostedView, evicted int64, statusOverride string) {
+	status := hostedStatus(v)
+	if statusOverride != "" && !v.Terminal() {
+		status = statusOverride
+	}
 	fmt.Fprintf(b, "exec_id: %s\n", v.ID)
-	fmt.Fprintf(b, "status: %s\n", hostedStatus(v))
+	fmt.Fprintf(b, "status: %s\n", status)
 	formatHostedProbe(b, v)
 	formatHostedLock(b, v)
 	if v.DeadlineAt != 0 {

@@ -46,6 +46,7 @@ var (
 	ringMaxSegments          = 16
 	ringReadFile             = wsstate.ReadFileOnce
 	ringTruncate             = os.Truncate
+	ringAfterReadDirMissing  func(dir string)
 )
 
 var ringSegmentPattern = regexp.MustCompile(`^seg-([0-9]{16})\.jsonl$`)
@@ -545,12 +546,12 @@ func loadRingDir(dir string, cutTail bool) (loadedRing, error) {
 }
 
 func loadRingDirMode(dir string, cutTail, strict bool) (loadedRing, error) {
-	dirEntries, err := wsstate.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) && ringDirectoryMissing(dir) {
-		return loadedRing{}, nil
-	}
+	dirEntries, missing, err := readRingDirEntries(dir)
 	if err != nil {
 		return loadedRing{}, err
+	}
+	if missing {
+		return loadedRing{}, nil
 	}
 	var segSeqs []uint64
 	var legacy []string
@@ -1123,12 +1124,12 @@ func RingFingerprint(dir string) ([]string, error) {
 		}
 		rm.mu.Unlock()
 	}
-	dirEntries, err := wsstate.ReadDir(filepath.Clean(dir))
-	if errors.Is(err, fs.ErrNotExist) && ringDirectoryMissing(filepath.Clean(dir)) {
-		return nil, nil
-	}
+	dirEntries, missing, err := readRingDirEntries(filepath.Clean(dir))
 	if err != nil {
 		return nil, err
+	}
+	if missing {
+		return nil, nil
 	}
 	tokens := make([]string, 0, len(dirEntries))
 	for _, de := range dirEntries {
@@ -1153,12 +1154,12 @@ func RingFingerprint(dir string) ([]string, error) {
 // RingWatermarkFingerprint fingerprints the complete disk generation without
 // opening ring files. Errors never yield a usable partial fingerprint.
 func RingWatermarkFingerprint(dir string) (string, error) {
-	entries, err := wsstate.ReadDir(filepath.Clean(dir))
-	if errors.Is(err, fs.ErrNotExist) && ringDirectoryMissing(filepath.Clean(dir)) {
-		return "empty", nil
-	}
+	entries, missing, err := readRingDirEntries(filepath.Clean(dir))
 	if err != nil {
 		return "", err
+	}
+	if missing {
+		return "empty", nil
 	}
 	return ringWatermarkEntries(entries)
 }
@@ -1207,12 +1208,12 @@ func listRingNames(dir string) ([]string, error) {
 		}
 	}
 	clean := filepath.Clean(dir)
-	dirEntries, err := wsstate.ReadDir(clean)
-	if errors.Is(err, fs.ErrNotExist) && ringDirectoryMissing(clean) {
-		return nil, nil
-	}
+	dirEntries, missing, err := readRingDirEntries(clean)
 	if err != nil {
 		return nil, err
+	}
+	if missing {
+		return nil, nil
 	}
 	var segSeqs []uint64
 	seen := map[string]struct{}{}
@@ -1358,12 +1359,12 @@ func readRingPageWindow(dir, before string, n int) (RingPage, error) {
 	if n < 0 {
 		n = 0
 	}
-	dirEntries, err := wsstate.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) && ringDirectoryMissing(dir) {
-		return RingPage{End: true}, nil
-	}
+	dirEntries, missing, err := readRingDirEntries(dir)
 	if err != nil {
 		return RingPage{}, err
+	}
+	if missing {
+		return RingPage{End: true}, nil
 	}
 	var segSeqs []uint64
 	var legacy []string
@@ -1686,9 +1687,40 @@ func readRingByNames(dir string, names []string) []RingRecord {
 	return ordered()
 }
 
-// Windows may report an existing regular file as a missing directory.
-// Check only after ReadDir fails, keeping the happy path free of extra I/O.
-func ringDirectoryMissing(dir string) bool {
-	_, err := wsstate.Stat(dir)
-	return errors.Is(err, fs.ErrNotExist)
+// readRingDirEntries lists dir with zero extra I/O on the happy path.
+// Windows may report an existing regular file as fs.ErrNotExist from ReadDir,
+// so ErrNotExist is disambiguated with Stat; if a concurrent writer created
+// dir between ReadDir and Stat, ReadDir is retried once instead of returning
+// the stale ErrNotExist.
+func readRingDirEntries(dir string) ([]os.DirEntry, bool, error) {
+	dirEntries, err := wsstate.ReadDir(dir)
+	if err == nil {
+		return dirEntries, false, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, false, err
+	}
+	if hook := ringAfterReadDirMissing; hook != nil {
+		hook(dir)
+	}
+	info, statErr := wsstate.Stat(dir)
+	if errors.Is(statErr, fs.ErrNotExist) {
+		return nil, true, nil
+	}
+	if statErr != nil {
+		return nil, false, statErr
+	}
+	if !info.IsDir() {
+		return nil, false, err
+	}
+	dirEntries, retryErr := wsstate.ReadDir(dir)
+	if retryErr == nil {
+		return dirEntries, false, nil
+	}
+	if errors.Is(retryErr, fs.ErrNotExist) {
+		if _, checkErr := wsstate.Stat(dir); errors.Is(checkErr, fs.ErrNotExist) {
+			return nil, true, nil
+		}
+	}
+	return nil, false, retryErr
 }

@@ -746,6 +746,9 @@ func (d *Daemon) finishPiNative(att *piNativeAttempt, kind, code, msg string) {
 	default:
 		name, payload = "error", map[string]any{"code": code, "message": msg}
 	}
+	if kind == "success" {
+		d.notifyAccountSignedIn(piRPCHarnessName, att.slotID)
+	}
 	att.emit(name, payload)
 	if kind == "success" {
 		d.notifyPiRuntimeChanged()

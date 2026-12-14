@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -59,10 +60,20 @@ func rootFoldHarness(t *testing.T, worker ...*fakeBackend) (*leadHarness, *conv,
 	h.start()
 	rootState := h.lead(BackendClaude, LeadOptions{PermissionMode: "auto"})
 	h.send(rootState.ID, "root running")
-	h.holder(rootState.ID)
+	rootHolder := h.holder(rootState.ID)
 	childState := h.lead(BackendClaude, LeadOptions{PermissionMode: "auto"})
 	h.send(childState.ID, "child running")
-	h.holder(childState.ID)
+	childHolder := h.holder(childState.ID)
+	// A Claude lead's launch sends claudeCommandsAsk from its own goroutine;
+	// wait for both holders to receive it so its control_response cannot
+	// land after a later h.sync / record snapshot.
+	for _, holder := range []string{rootHolder, childHolder} {
+		eventually(t, "the launch's commands ask", func() bool {
+			return slices.ContainsFunc(h.holders.inputs(holder, "control_request"), func(line string) bool {
+				return strings.Contains(line, `"request_id":"`+claudeCommandsAsk+`"`)
+			})
+		})
+	}
 	root, child := h.runner.conv(rootState.ID), h.runner.conv(childState.ID)
 	var proc *rootFoldProc
 	child.do(func() {

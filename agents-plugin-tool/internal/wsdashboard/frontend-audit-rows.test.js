@@ -1184,6 +1184,129 @@ test('two unlabeled compaction completions 5s apart with dividers at t=0s and t=
   assert.equal(d1.getAttribute('data-audit-event-id'), 'cmp-5');
 });
 
+for (const tc of [
+  { label: 'auto +25s', subkind: 'auto', lagSec: 25 },
+  { label: 'manual +90s', subkind: 'manual', lagSec: 90 }
+]) {
+  test('historical slow rotation pairs trailing compaction divider (' + tc.label + ') with cut event', () => {
+    const secAt = (sec) => new Date(Date.parse('2026-11-20T10:00:00Z') + sec * 1000).toISOString().replace('.000Z', 'Z');
+    const ids = (root) => root.querySelector('.conv-audit-items').children.map((r) => r.getAttribute('data-event-id'));
+
+    const f = turnFixture(false);
+    const compact = f.owner('compaction', 0);
+    compact.className = 'sysline boundary-badge compaction';
+    compact.setAttribute('data-at', secAt(tc.lagSec));
+    f.ctx.auEventsById['cmp-cut'] = {
+      id: 'cmp-cut', seq: 1, kind: 'compaction', subkind: tc.subkind, at: secAt(0), out_bytes: 2048
+    };
+    f.ctx.auReconcileRows();
+
+    assert.deepEqual(ids(compact), ['cmp-cut'], 'trailing divider owns slow-rotation cut event');
+    assert.equal(compact.hasAttribute('data-has-audit'), true, 'trailing divider is clickable (data-has-audit)');
+    assert.equal(compact.getAttribute('data-audit-event-id'), 'cmp-cut');
+    assert.equal(f.dom.centries.querySelectorAll('.au-kind-compaction').length, 0, 'no standalone compaction row');
+  });
+}
+
+test('trailing compaction divider beyond AU_COMPACT_PRE_MS (300s) does not pair with closed cycle', () => {
+  const secAt = (sec) => new Date(Date.parse('2026-11-20T10:00:00Z') + sec * 1000).toISOString().replace('.000Z', 'Z');
+  const ids = (root) => root.querySelector('.conv-audit-items').children.map((r) => r.getAttribute('data-event-id'));
+
+  const f = turnFixture(false);
+  const compact = f.owner('compaction', 0);
+  compact.className = 'sysline boundary-badge compaction';
+  compact.setAttribute('data-at', secAt(301));
+  f.ctx.auEventsById['cmp-cut'] = {
+    id: 'cmp-cut', seq: 1, kind: 'compaction', subkind: 'auto', at: secAt(0), out_bytes: 1024
+  };
+  f.ctx.auReconcileRows();
+
+  assert.deepEqual(ids(compact), []);
+  assert.equal(compact.hasAttribute('data-has-audit'), false);
+  assert.equal(rowById(f.dom, 'cmp-cut')?.parentNode, f.dom.centries);
+});
+
+test('intervening compaction cycle prevents closed cycle A from claiming later divider', () => {
+  const secAt = (sec) => new Date(Date.parse('2026-11-20T10:00:00Z') + sec * 1000).toISOString().replace('.000Z', 'Z');
+  const ids = (root) => root.querySelector('.conv-audit-items').children.map((r) => r.getAttribute('data-event-id'));
+
+  const f = turnFixture(false);
+  const divB = f.owner('compaction', 0);
+  divB.className = 'sysline boundary-badge compaction';
+  divB.setAttribute('data-at', secAt(25));
+
+  f.ctx.auEventsById['a-cut'] = { id: 'a-cut', seq: 1, kind: 'compaction', subkind: 'auto', at: secAt(0), out_bytes: 512 };
+  f.ctx.auEventsById['b-pre'] = { id: 'b-pre', seq: 2, kind: 'compaction', subkind: 'pre_compact', at: secAt(20) };
+  f.ctx.auEventsById['b-cut'] = { id: 'b-cut', seq: 3, kind: 'compaction', subkind: 'manual', at: secAt(22), out_bytes: 1024 };
+  f.ctx.auReconcileRows();
+
+  assert.deepEqual(ids(divB), ['b-pre', 'b-cut'], 'divider at T+25s goes to cycle B only');
+  assert.equal(divB.getAttribute('data-audit-event-id'), 'b-cut');
+  assert.equal(rowById(f.dom, 'a-cut')?.parentNode, f.dom.centries, 'cycle A stays unattached');
+});
+
+test('intervening divider blocks cross-attach across cycles and limits single cycle to nearest trailing divider', () => {
+  const secAt = (sec) => new Date(Date.parse('2026-11-20T10:00:00Z') + sec * 1000).toISOString().replace('.000Z', 'Z');
+  const ids = (root) => root.querySelector('.conv-audit-items').children.map((r) => r.getAttribute('data-event-id'));
+
+  // Case 1: Cycle A closed at T, dividers at T+5s and T+40s, cycle B closed at ~T+40s -> A pairs with T+5s, B with T+40s.
+  {
+    const f = turnFixture(false);
+    const divA = f.owner('compaction', 0);
+    divA.className = 'sysline boundary-badge compaction';
+    divA.setAttribute('data-at', secAt(5));
+    const divB = f.owner('compaction', 0);
+    divB.className = 'sysline boundary-badge compaction';
+    divB.setAttribute('data-at', secAt(40));
+
+    f.ctx.auEventsById['a-cut'] = { id: 'a-cut', seq: 1, kind: 'compaction', subkind: 'auto', at: secAt(0), out_bytes: 512 };
+    f.ctx.auEventsById['b-cut'] = { id: 'b-cut', seq: 2, kind: 'compaction', subkind: 'manual', at: secAt(40), out_bytes: 1024 };
+    f.ctx.auReconcileRows();
+
+    assert.deepEqual(ids(divA), ['a-cut']);
+    assert.deepEqual(ids(divB), ['b-cut']);
+    assert.equal(divA.getAttribute('data-audit-event-id'), 'a-cut');
+    assert.equal(divB.getAttribute('data-audit-event-id'), 'b-cut');
+  }
+
+  // Case 2: Cycle A closes at T, dividers at T+20s and T+40s with no other cycle -> A takes T+20s only, T+40s stays unowned.
+  {
+    const f = turnFixture(false);
+    const divFirst = f.owner('compaction', 0);
+    divFirst.className = 'sysline boundary-badge compaction';
+    divFirst.setAttribute('data-at', secAt(20));
+    const divLater = f.owner('compaction', 0);
+    divLater.className = 'sysline boundary-badge compaction';
+    divLater.setAttribute('data-at', secAt(40));
+
+    f.ctx.auEventsById['a-cut'] = { id: 'a-cut', seq: 1, kind: 'compaction', subkind: 'auto', at: secAt(0), out_bytes: 512 };
+    f.ctx.auReconcileRows();
+
+    assert.deepEqual(ids(divFirst), ['a-cut']);
+    assert.equal(divFirst.hasAttribute('data-has-audit'), true);
+    assert.deepEqual(ids(divLater), [], 'second trailing divider stays unowned');
+    assert.equal(divLater.hasAttribute('data-has-audit'), false);
+  }
+
+  // Case 3: Intervening failed compaction divider at T+15s blocks non-failed cycle A (at T) from claiming T+30s divider.
+  {
+    const f = turnFixture(false);
+    const divFail = f.owner('compaction', 0);
+    divFail.className = 'sysline boundary-badge compaction fail';
+    divFail.setAttribute('data-at', secAt(15));
+    const divOk = f.owner('compaction', 0);
+    divOk.className = 'sysline boundary-badge compaction';
+    divOk.setAttribute('data-at', secAt(30));
+
+    f.ctx.auEventsById['a-cut'] = { id: 'a-cut', seq: 1, kind: 'compaction', subkind: 'auto', at: secAt(0), out_bytes: 512 };
+    f.ctx.auReconcileRows();
+
+    assert.deepEqual(ids(divFail), []);
+    assert.deepEqual(ids(divOk), [], 'failed divider at T+15s blocks crossing to T+30s');
+    assert.equal(rowById(f.dom, 'a-cut')?.parentNode, f.dom.centries);
+  }
+});
+
 test('turn summary click prevents details toggle, opens floating popup card, and click-through opens Audit UI', () => {
   const f = turnFixture();
   const openedAudit = [];

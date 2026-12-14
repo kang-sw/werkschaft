@@ -246,6 +246,13 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 		var msg claudeMessage
 		if json.Unmarshal(l.Message, &msg) == nil {
 			m.cacheToolInputs(msg)
+			if alert == nil && claudeAssistantAuthentic(l, msg) {
+				for i := range out {
+					if out[i].Live != nil && out[i].Live.Kind == wslive.KindReply {
+						out[i].GenuineActivity = true
+					}
+				}
+			}
 			if observed := m.observation(l, msg); observed != nil {
 				status := m.status()
 				status.Live.Observed = observed
@@ -269,7 +276,13 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 		if l.ParentToolUseID != "" {
 			return settled
 		}
-		return append(settled, m.toolResults(l.Message, now)...)
+		results := m.toolResults(l.Message, now)
+		for i := range results {
+			if results[i].ToolBoundary || (results[i].Live != nil && results[i].Live.Kind == wslive.KindAgent && len(results[i].Live.Batches) > 0) {
+				results[i].GenuineActivity = true
+			}
+		}
+		return append(settled, results...)
 	case "rate_limit_event":
 		if l.RateLimit != nil {
 			m.rateLimit(*l.RateLimit)

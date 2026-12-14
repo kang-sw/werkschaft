@@ -29,7 +29,7 @@ func releaseBound(rec Record) bool {
 // and keeps it in memory.
 //
 // root and cwd are rec's canonical Root and effective working directory
-// (conv.canonRoot, conv.canonCwd; canonicalBinding).
+// (conv.canonRoot, conv.canonCwd; resolveBindingPaths).
 func resolveCheckouts(rec Record, root, cwd string) []string {
 	if !releaseBound(rec) {
 		return nil
@@ -37,12 +37,16 @@ func resolveCheckouts(rec Record, root, cwd string) []string {
 	return bindingCheckouts(root, cwd)
 }
 
-// canonicalBinding is rec's canonical root and canonical effective working
+// resolveBindingPaths is rec's canonical root and canonical effective working
 // directory (Record.workDir: its cwd, or its root when it has none), the two
 // paths live occupancy (boundConvs, ActiveChildrenInWorktree) and the create
-// reservation (reserveBoundWorktrees) bind a conversation by.
-func canonicalBinding(rec Record) (root, cwd string) {
-	return canonicalWorktreePath(rec.Root), canonicalWorktreePath(rec.workDir())
+// reservation (reserveBoundWorktrees) bind a conversation by, each with
+// whether resolve (resolveWorktreePath or a memo of it) resolved it.
+func resolveBindingPaths(rec Record, resolve func(string) (string, bool)) resolvedAgentBinding {
+	var b resolvedAgentBinding
+	b.root, b.rootResolved = resolve(rec.Root)
+	b.cwd, b.cwdResolved = resolve(rec.workDir())
+	return b
 }
 
 // bindingCheckouts lists the checkouts a conversation with canonical root and
@@ -167,6 +171,10 @@ func (r *Runner) releasedBy(rec Record, checkouts []string, of func(string) chec
 
 type resolvedAgentBinding struct {
 	root, cwd, released string
+	// rootResolved and cwdResolved report that EvalSymlinks resolved root
+	// and cwd (resolveWorktreePath). A parked record retains only resolved
+	// paths (noteParkedWorktreeBindingLocked).
+	rootResolved, cwdResolved bool
 	// gone is the binding path that no longer exists (goneBinding), when
 	// no release ended the binding first.
 	gone      string
@@ -176,9 +184,10 @@ type resolvedAgentBinding struct {
 // resolveAgentBinding loads the paths and release evidence once per lifetime.
 // Startup reuses it for both reconciliation and serving wakeable records.
 func (r *Runner) resolveAgentBinding(rec Record) resolvedAgentBinding {
-	root, cwd := canonicalBinding(rec)
+	binding := resolveBindingPaths(rec, resolveWorktreePath)
+	root, cwd := binding.root, binding.cwd
 	checkouts := resolveCheckouts(rec, root, cwd)
-	binding := resolvedAgentBinding{root: root, cwd: cwd, checkouts: checkouts, released: r.releasedOnDisk(rec, checkouts)}
+	binding.checkouts, binding.released = checkouts, r.releasedOnDisk(rec, checkouts)
 	if binding.released == "" {
 		binding.gone = goneBinding(rec, root, cwd, checkouts)
 	}

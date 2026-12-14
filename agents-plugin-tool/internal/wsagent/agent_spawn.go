@@ -571,15 +571,47 @@ func (r *Runner) ActiveChildrenInWorktree(worktree string) []BoundWorktreeChild 
 }
 
 func canonicalWorktreePath(p string) string {
+	path, _ := resolveWorktreePath(p)
+	return path
+}
+
+// resolveWorktreePath is canonicalWorktreePath that also reports whether
+// EvalSymlinks resolved p. An unresolved path keeps its cleaned spelling,
+// which must never be retained across queries: worktree provisioning may
+// create that path later under a symlinked or junction ancestor, whose
+// canonical form then differs.
+func resolveWorktreePath(p string) (string, bool) {
 	p = strings.TrimSpace(p)
 	if p == "" {
-		return ""
+		return "", false
 	}
 	p = filepath.Clean(p)
 	if resolved, err := wsstate.EvalSymlinks(p); err == nil {
-		return filepath.Clean(resolved)
+		return filepath.Clean(resolved), true
 	}
-	return p
+	return p, false
+}
+
+// memoizeResolvedWorktreePath memoizes canonicalWorktreePath for one
+// occupancy query. Only resolved paths are memoized; a failed lookup is
+// retried, since the path may be created meanwhile.
+func memoizeResolvedWorktreePath() func(string) string {
+	resolved := map[string]string{}
+	return func(p string) string {
+		key := strings.TrimSpace(p)
+		if key == "" {
+			return ""
+		}
+		key = filepath.Clean(key)
+		if path, ok := resolved[key]; ok {
+			return path
+		}
+		path, ok := resolveWorktreePath(key)
+		if ok {
+			resolved[key] = path
+		}
+		return path
+	}
 }
 
 // CanonicalWorktreePath and WorktreePathContains expose the path comparison

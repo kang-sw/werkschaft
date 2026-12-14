@@ -432,8 +432,17 @@
     return { parts: null, pending: true, error: "" };
   }
 
+  function auDisposeWsDoInspect(win, clearRef) {
+    if (!win) return;
+    var fn = win.wsDoDispose;
+    if (clearRef) win.wsDoDispose = null;
+    if (typeof fn === "function") fn();
+    else if (typeof WsDoInspect !== "undefined" && WsDoInspect && typeof WsDoInspect.dispose === "function") WsDoInspect.dispose(win);
+  }
+
   function auRenderWindowBody(win) {
     if (!auWindowCurrent(win)) return;
+    auDisposeWsDoInspect(win, true);
     auSyncWindowHeader(win);
     var tbar = win.el.querySelector(".au-tbar");
     var panel = win.el.querySelector(".au-panel");
@@ -502,11 +511,17 @@
     if (win.tab === "raw") {
       res = auRenderRawTab(ev, opts);
     } else {
-      res = auRenderBodyContent(ev, win.tab, opts);
+      // ws/do calls get the inspector view; it declines (null) under search,
+      // truncation, redaction or unparsable bodies.
+      res = (typeof WsDoInspect !== "undefined" && WsDoInspect.render(ev, win.tab, win)) || auRenderBodyContent(ev, win.tab, opts);
     }
     panel.innerHTML = res.html;
     win.matchCount = res.matchCount;
     win.currentPlain = res.plainText || "";
+    if (res.wsdo) {
+      var wsDoDispose = WsDoInspect.bind(panel, win, res);
+      if (typeof wsDoDispose === "function") win.wsDoDispose = wsDoDispose;
+    }
 
     if (scntEl) {
       var scntErr = win.search && spans.error ? spans.error : "";
@@ -819,6 +834,7 @@
 
   function auCloseWindow(win) {
     if (!win) return;
+    auDisposeWsDoInspect(win, true);
     win.closed = true;
     win.reqToken++;
     clearTimeout(win.copyTimer);
@@ -1777,6 +1793,22 @@
       auQueueMutations();
     }).observe($("convo"), { childList: true, subtree: true });
   }
+  function auIsPageHidden() {
+    if (typeof docHidden === "function" && docHidden()) return true;
+    if (typeof shHidden !== "undefined" && shHidden) return true;
+    return !!(doc && (doc.hidden || (doc.documentElement && doc.documentElement.hasAttribute && doc.documentElement.hasAttribute("data-animation-paused"))));
+  }
+  function auOnVisibilityChange() {
+    if (!auIsPageHidden()) return;
+    for (var i = 0; i < auWindows.length; i++) {
+      auDisposeWsDoInspect(auWindows[i], false);
+    }
+  }
+  if (doc && typeof doc.addEventListener === "function") {
+    doc.addEventListener("visibilitychange", auOnVisibilityChange);
+    doc.addEventListener("ws-page-visibility", auOnVisibilityChange);
+  }
+
   auScheduleHydration();
 
   window.WsAudit = {

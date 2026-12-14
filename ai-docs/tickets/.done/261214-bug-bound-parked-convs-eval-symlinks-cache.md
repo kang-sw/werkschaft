@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e5d964903dd74d16
 sage-review-completeness-reviewed: e5d964903dd74d16
+completed: 2026-12-14
 ---
 
 # Reuse Retained Canonical Bindings in boundParkedConvs to Eliminate Repeated EvalSymlinks
@@ -95,3 +96,23 @@ Root-cause investigation traced the hotspot to `boundParkedConvs` (`agents-plugi
      - `wsstate.FileIOCounters()` (`wsstate/file_io_counts.go:55`) `eval_symlinks` delta across repeated occupancy queries is O(1) (only target canonicalization, zero per-parked-record `EvalSymlinks`): the counter is process-global, so the test must not run in parallel, must pin the exact delta of the entry point it calls, and must assert the delta is independent of the number of parked records (the `startup_residency_test.go:106` pattern).
      - Parked ids without a `closedIndex` entry still match occupancy via the fallback.
    - Run `go vet ./...` and `go test -race ./internal/wsagent ./internal/mcp` on `w5090`.
+
+### Result (8f9fa7a2) - 2026-12-14
+
+- **Landed (ace8c363, production):** `resolveWorktreePath` (`agent_spawn.go`) reports EvalSymlinks success (`canonicalWorktreePath`/`CanonicalWorktreePath` unchanged). `resolveBindingPaths(rec, resolve)` replaces `canonicalBinding` and fills `resolvedAgentBinding.rootResolved/cwdResolved`. The startup scan memoizes `(path, resolved)` behind the existing `canonical` memo. `conv.canonRootResolved/canonCwdResolved` are set in `startConvWithCursor` and feed only `maybePark`. `noteParkedWorktreeBindingLocked(id, root, cwd, rootResolved, cwdResolved)` stores `""` for unresolved slots. `boundParkedConvs` snapshots `(rec, closedIndex worktreeRoot/worktreeCwd)` under one `r.mu` hold. It then resolves only `""` slots, through `memoizeResolvedWorktreePath`, a per-call memo that never stores a failure; it resolves cwd lazily, only when root did not match. Unparking happens outside `r.mu`. `retainedWorktreePath` now trims before `Clean`, so `WorktreeChildrenSnapshot` output for unresolved bindings stays byte-identical.
+- **Landed (8f9fa7a2, tests):** `parked_occupancy_test.go` adds `TestParkedOccupancy*`:
+  - O(1) `eval_symlinks`: N=5 and N=40 give 0 for `boundParkedConvs` and 1 per query for `ActiveChildrenInWorktree` on non-matching targets. A matching query costs 3: 1 for the target plus 2 for the unparked record's re-resolution, independent of N.
+  - `loadParked` and runtime `maybePark` occupancy through symlink aliases, including `CheckoutReleased`.
+  - An absent path created later re-resolves (01).
+  - A retargeted symlink keeps its park-time target until unpark (02).
+  - Snapshot parity for whitespace-padded and `..` unresolved spellings, with zero I/O.
+  - Fallback for a parked id with no `closedIndex` entry.
+- **Entry-point audit:** every path into `r.parked` goes through `registerParkedLocked` (`loadParked` at startup and archive adoption, and `maybePark`), and both callers now note resolved bits. Test-only direct `r.parked` writers take the fallback. `unparkWithGen` re-resolves in `startConvWithCursor`. `indexClosedLocked` preserves retained paths. Re-parking overwrites them.
+- **Absent-target audit:** `worktree.acquire` never reuses a vanished pool slot, because `inspectReusableWorktree` skips it at `resolveWorktreeProvisionAdmin` or `git status` before any reuse. Release and remove on a vanished target now behave as resident `boundConvs` already did: a parked binding retained through a symlinked ancestor no longer matches the target's cleaned spelling. A child woken later is refused by `goneBinding`/`releasedOnDisk` when it re-resolves. No guard was added.
+- **Verification:**
+  - `go vet ./...`: pass.
+  - `GOOS=windows go vet ./internal/wsagent ./internal/mcp`: pass.
+  - `go test -race -count=1 -timeout 40m ./internal/mcp`: ok.
+  - `go test -race ./internal/wsagent` (full): failed in two runs on unrelated tests. Run 1: `TestCompactionHostedClaudeIgnoresLegacyAdvisory`, `TestCompactCutDurableWorkerSettlesAfterContinuation`, `TestPhase3ClaudeSlotPreflightTranscriptMigrationAnd2aRejection`. Run 2: `TestDurableWorkerStartsWithAuthenticatedMCPAndNoChild`, `TestChildWaitingExpiryRetriesAfterFailedClose`, and the Phase3 slot test again. Both runs show host trouble under full-suite load: a `git rev-parse` subprocess segfault, plus a ThreadSanitizer `CHECK failed` in run 1. All five tests pass under `-race -count=3/5` in isolation, and none touches the changed code.
+  - `TestParkedOccupancy*`: pass with `-race -count=3` and individually in isolation.
+- **Review (lite):** `code-review-lite` and `code-review-performance:medium` found no Critical or Important issues. Both raised the same Minor: the exact deltas on the process-global `FileIOCounters` could flake if background I/O from an earlier test lands in the measured window. This matches the existing `startup_residency_test.go`/`worktree_snapshot_test.go` pattern, so it was accepted.
