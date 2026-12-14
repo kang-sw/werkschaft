@@ -220,6 +220,26 @@ Verified codebase state on `develop` (`15fe437685`):
    - Update all 11 locale tables (`de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `pt-BR`, `ru`, `zh-Hans`, `zh-Hant`) for `js.settings.key.agent.tier_routing_tier_badges.{label,description}` and `js.settings.tier_routing.badge.mode.{label,inherit,harness,custom}` so wording accurately reflects per-tier background color selection (never badge text override).
    - Update `ai-docs/manuals/config-settings-ui.md:67` to document that `agent.tier_routing_tier_badges` controls per-slot background color (`inherit`, `harness`, or `custom` `#RRGGBB` color only).
 
+### Result (457fb33513) - 2026-12-15
+
+Implemented the three per-tier background modes. Custom accepts only a validated `#RRGGBB` color. Legacy reads ignore per-tier text. Bundle defaults keep their original text and color contract. The server, shared TypeScript helper, modal, picker, HUD and composers can carry text and background independently. The settings manual and 11 locale tables use the existing catalog IDs.
+
+The lead included Sweep 4 findings S4-02 through S4-07 in this phase. Routing-only edits and renames omit unchanged badge maps, preserving uppercase hex and unrelated raw fields. Spawn and web-research paths retain admission rank separately from the actual multi-tier slot. Project single-tier shadows cannot pick up a Global slot in graph or inspector previews. The Global matrix remains independent. Missing legacy slot metadata stays absent. No migration rewrites previously recorded development data.
+
+The palette reuses resolved bundles. The measured 1,000-bundle render made 1,000 lookups without overrides and 1,004 with four overrides. Draft projection, comparison and staging live in strict TypeScript. Undo retains the latest 50 snapshots per scope and shares immutable badge maps. The dashboard test harness now preserves `WS_BUNDLE_BADGE_SHOTS` for retained browser captures.
+
+#### Verification evidence
+
+- Both independent reviewers cleared `6045594ed7..457fb33513` with no findings.
+- The frontend build, both TypeScript checks and the source contract passed. Of 3,897 frontend tests, 3,894 passed and three unrelated Chromium opt-ins skipped. The build emitted zero diagnostics and one existing 1.0 MB size advisory for `remote-chat.mjs`. All 36 badge, picker and composer VM tests passed.
+- Both requested Chromium suites passed twice. The second run retained 17 captures. Inspected the native glyphs on custom backgrounds, bundle text with the native pi-rpc ring, HUD and composer fallback after deletion. Computed styles covered all four states, real save and reload, and modal overflow.
+- The package asset check, diff check, TestTestwaitRatchet and TestWindowsTestStaticGuards passed. The MCP race filter `TierRouting|Settings|Manifest|Transfer|TierBundle` passed. The aggregate race run passed wsconfig, wsconfigservice, wslive, wsi18n and wspackage.
+- The aggregate run exposed stale cached fixture data in TestWebResearchRoutingBundleSlots. The two new shadow fixtures now call InvalidatePath after writing raw legacy Project config. Both tests passed three times with and without the race detector.
+- The full wsagent race run failed in TestPooledSummaryActionIODelta (base still expects record.go:530, actual site :532), TestCloseSlotConcurrentWakeNoRaceOrPanic, TestLeverHoldWaitsForTheCompaction and TestRecoveryInstalledWhiteboardGuidance/companion_work (Git subprocess failures), plus the corrected fixture above. The independent rerun excluded only the known pooled test. Git segfaulted in TestWorktreeReleaseRefusesSpawnsThatResolveIntoIt and TestBuiltinAgentWorkerProfiles. TestChildWaitingExpiryRetriesAfterFailedClose timed out and TestAuthRefreshQueueWaitsForBackgroundTasks/queue failed. The rerun had zero routing failures and zero race warnings, plus two compaction fixture log warnings. The lead confirmed those unrelated failures are outside this phase.
+- The initial wsdashboard run hit Go's ten-minute package timeout. It reported two races in TestCompanionBrainUnreadRailSSE and TestCompanionDirectorNoOneShotChargesNothing against loadLockProfiles, plus failures in TestCompanionRemoteBindingAndDirectoryTransitions and TestEntryRowsStreams.
+- The independent wsdashboard race run with a 40-minute timeout finished in 2160.839s with zero routing failures, zero race warnings and five net/http cookie diagnostics. Only TestOutsideListingDoesNotExecuteGitFilters/{clean,process} (missing control marker) and TestProxyHTTPBodyLimitsAndShapes (client timeout) failed. The lead confirmed these are out of scope. Both passed together in isolation with `-race -count=1` in 14.061s, including clean and process, with no skips or warnings.
+- The final wsagent and wsdashboard race filter `TierBundle|TierBadge|TierRouting.*Badge|TierRoutingStylesAreScoped|WebResearchRouting|CompanionTier` passed all 45 top-level tests with zero skips and warnings. The two unfiltered package suites remain non-green as detailed above.
+
 ## Verification
 
 1. **Go unit, race, parity, i18n, and static-guard suites** (run heavy `-race` suites via `ws/exec.locked`, narrow checks via `ws/exec.shell`):
