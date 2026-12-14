@@ -445,6 +445,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		ClaudeImport:         claudeImportAdapter{agents: agents, pool: ephemeralPool},
+		SessionMigration:     agents,
 		AccountChanged:       func() { ephemeralPool.InvalidateHarness("") },
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnCacheGC: func(ctx context.Context) {

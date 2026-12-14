@@ -241,6 +241,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		boardAuditBackend:          opts.BoardAudit,
 		ephemeralCalls:             opts.EphemeralCalls,
 		claudeImport:               opts.ClaudeImport,
+		sessionMigration:           opts.SessionMigration,
 		accountChangedHook:         opts.AccountChanged,
 		hireNow:                    opts.hireNow,
 		auth:                       localhostAuth{now: opts.authNow},
