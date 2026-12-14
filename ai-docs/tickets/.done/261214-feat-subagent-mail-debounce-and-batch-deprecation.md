@@ -6,6 +6,7 @@ related:
   - 261117-feat-ws-agent-tools-mailbox-routing
 sage-review-design-reviewed: 25e97fd06e99fcaf
 sage-review-completeness-reviewed: 25e97fd06e99fcaf
+completed: 2026-12-14
 ---
 
 # Subagent 5s Mail Debounce, `mailbox.send`-First Reporting, and `spawn_batch` Soft Deprecation
@@ -208,3 +209,8 @@ Implements `(3821)`, `(2929)`. Independent of Phases 1-2.
   - `internal/mcp/toolgen`: ok.
   - `go vet ./...` and `GOOS=windows go vet ./...`: exit 0. `python3 -m unittest discover agents-plugin-wsflow/tests`: 251 tests OK (5 skipped). `generate-package-assets.py --check`: exit 0.
 - Not rerun: the full `./internal/mcp/...` race suite after `fc093c998c`. That commit changes only test files, goldens, and one rsrc sentence; the affected tests were rerun as listed above.
+
+
+## Resolution (2026-12-14)
+
+5s child-mail debounce with early turn-report flush, mailbox.send-first child reports, and T0 hide of agent.spawn_batch/agent.collection_release landed with per-phase Results.
