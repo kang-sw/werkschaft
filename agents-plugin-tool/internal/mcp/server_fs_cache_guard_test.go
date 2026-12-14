@@ -608,7 +608,17 @@ func TestFSCacheGuardStopFrontier(t *testing.T) {
 					if strings.Contains(out, "b-protected") {
 						t.Fatalf("protected frontier disclosed: %s", out)
 					}
-					if !strings.Contains(out, "stopped at z-unvisited") {
+					// When reason == "entries", fsGrepScanEntries=1 makes f.ReadDir(2) read two
+					// batches on a 3-entry directory; OS directory order (e.g. Linux ext4 htree)
+					// determines which admitted sibling lands in batch 2 and becomes the frontier.
+					// When reason == "time", fsGrepScanEntries=100000 fits all 3 in one sorted batch.
+					validFrontier := func(frontier string) bool {
+						if reason == "entries" {
+							return frontier == "a-admitted" || frontier == "z-unvisited"
+						}
+						return frontier == "z-unvisited"
+					}
+					if !(strings.Contains(out, "stopped at z-unvisited") || (reason == "entries" && strings.Contains(out, "stopped at a-admitted"))) {
 						t.Fatalf("missing admitted stop notice: %s", out)
 					}
 					if format == "json" {
@@ -620,7 +630,7 @@ func TestFSCacheGuardStopFrontier(t *testing.T) {
 						if err := json.Unmarshal([]byte(out), &result); err != nil {
 							t.Fatal(err)
 						}
-						if !result.Stopped || result.Frontier != "z-unvisited" || result.Stats.StopReason != reason {
+						if !result.Stopped || !validFrontier(result.Frontier) || result.Stats.StopReason != reason {
 							t.Fatalf("unexpected stop: %+v", result)
 						}
 					}
