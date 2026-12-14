@@ -8029,6 +8029,7 @@
   "js.camera.armed": "대기 중: {0}을 눌러 고정 · 클릭하면 취소",
   "js.camera.busy": "진행 중인 창 캡처를 먼저 마치세요",
   "js.camera.shortcut": "창을 고른 뒤 {0}을 눌러 고정하세요",
+  "js.camera.shortcut.instant": "창을 클릭하면 바로 캡처합니다 · {0}: 포커스된 Werkschaft 창 캡처",
   "js.camera.arm.failed": "창 캡처를 준비하지 못했습니다",
   "js.camera.failed": "창 캡처에 실패했습니다",
   "js.camera.cancelled": "세션이 바뀌어 창 캡처를 취소했습니다",

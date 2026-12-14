@@ -8029,6 +8029,7 @@
   "js.camera.armed": "Armed: press {0} to freeze · click to cancel",
   "js.camera.busy": "Finish the current window capture first",
   "js.camera.shortcut": "Pick a window, then press {0} to freeze it",
+  "js.camera.shortcut.instant": "Click a window to capture it now · {0} captures the focused Werkschaft window",
   "js.camera.arm.failed": "Could not arm the window",
   "js.camera.failed": "Window capture failed",
   "js.camera.cancelled": "Window capture cancelled: the session changed",

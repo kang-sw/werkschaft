@@ -8029,6 +8029,7 @@
   "js.camera.armed": "Listo: pulsa {0} para congelar · clic para cancelar",
   "js.camera.busy": "Termina primero la captura de ventana actual",
   "js.camera.shortcut": "Elige una ventana y pulsa {0} para congelarla",
+  "js.camera.shortcut.instant": "Haz clic en una ventana para capturarla ahora · {0} captura la ventana activa de Werkschaft",
   "js.camera.arm.failed": "No se pudo preparar la ventana",
   "js.camera.failed": "La captura de ventana falló",
   "js.camera.cancelled": "Captura de ventana cancelada: la sesión cambió",

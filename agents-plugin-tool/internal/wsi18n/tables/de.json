@@ -8029,6 +8029,7 @@
   "js.camera.armed": "Bereit: {0} zum Einfrieren · Klick bricht ab",
   "js.camera.busy": "Schließe zuerst die laufende Fensteraufnahme ab",
   "js.camera.shortcut": "Wähle ein Fenster und drücke {0} zum Einfrieren",
+  "js.camera.shortcut.instant": "Klicke auf ein Fenster zur sofortigen Aufnahme · {0} nimmt das fokussierte Werkschaft-Fenster auf",
   "js.camera.arm.failed": "Fenster konnte nicht vorbereitet werden",
   "js.camera.failed": "Fensteraufnahme fehlgeschlagen",
   "js.camera.cancelled": "Fensteraufnahme abgebrochen: Die Sitzung hat sich geändert",

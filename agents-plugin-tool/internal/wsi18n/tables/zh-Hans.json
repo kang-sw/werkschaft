@@ -8029,6 +8029,7 @@
   "js.camera.armed": "已就绪：按 {0} 冻结 · 点击取消",
   "js.camera.busy": "请先完成当前的窗口捕获",
   "js.camera.shortcut": "选择一个窗口，然后按 {0} 冻结",
+  "js.camera.shortcut.instant": "点击窗口立即捕获 · {0} 捕获当前聚焦的 Werkschaft 窗口",
   "js.camera.arm.failed": "无法准备该窗口",
   "js.camera.failed": "窗口捕获失败",
   "js.camera.cancelled": "会话已变化，窗口捕获已取消",

@@ -8029,6 +8029,7 @@
   "js.camera.armed": "待機中: {0} で固定 · クリックで取消",
   "js.camera.busy": "進行中のウィンドウキャプチャを先に完了してください",
   "js.camera.shortcut": "ウィンドウを選び、{0} を押して固定します",
+  "js.camera.shortcut.instant": "ウィンドウをクリックして今すぐキャプチャ · {0} でフォーカス中の Werkschaft ウィンドウをキャプチャ",
   "js.camera.arm.failed": "ウィンドウを準備できませんでした",
   "js.camera.failed": "ウィンドウキャプチャに失敗しました",
   "js.camera.cancelled": "セッションが変わったためウィンドウキャプチャを取り消しました",

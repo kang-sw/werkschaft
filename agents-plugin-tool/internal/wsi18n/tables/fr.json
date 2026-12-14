@@ -8029,6 +8029,7 @@
   "js.camera.armed": "Prêt : appuyez sur {0} pour figer · cliquez pour annuler",
   "js.camera.busy": "Terminez d’abord la capture de fenêtre en cours",
   "js.camera.shortcut": "Choisissez une fenêtre, puis appuyez sur {0} pour la figer",
+  "js.camera.shortcut.instant": "Cliquez sur une fenêtre pour la capturer maintenant · {0} capture la fenêtre Werkschaft active",
   "js.camera.arm.failed": "Impossible de préparer la fenêtre",
   "js.camera.failed": "Échec de la capture de fenêtre",
   "js.camera.cancelled": "Capture de fenêtre annulée : la session a changé",

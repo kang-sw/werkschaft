@@ -8029,6 +8029,7 @@
   "js.camera.armed": "已就緒：按 {0} 凍結 · 點擊取消",
   "js.camera.busy": "請先完成目前的視窗擷取",
   "js.camera.shortcut": "選擇視窗後按 {0} 凍結",
+  "js.camera.shortcut.instant": "點擊視窗立即擷取 · {0} 擷取目前聚焦的 Werkschaft 視窗",
   "js.camera.arm.failed": "無法準備該視窗",
   "js.camera.failed": "視窗擷取失敗",
   "js.camera.cancelled": "工作階段已變更，視窗擷取已取消",
