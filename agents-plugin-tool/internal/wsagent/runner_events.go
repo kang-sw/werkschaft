@@ -610,6 +610,8 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	// running turn would replace it.
 	defer c.sendCutoverInstruction()
 	defer c.publishCompaction(false)
+	// A milestone deferred behind an MCP call belongs to this turn only.
+	c.compactMilestoneDeferred = false
 	compactCommand, wasCompacting := c.compactCommand, c.compacting
 	if !quiet && c.summaryPending == nil {
 		c.compactCommand = false

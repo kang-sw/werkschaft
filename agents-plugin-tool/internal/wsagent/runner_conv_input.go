@@ -332,6 +332,8 @@ func (c *conv) inboxChanged() {
 	}
 	c.checkInterrupt()
 	c.steer()
+	// An MCP call's end signals the inbox: a milestone that call held goes now.
+	c.steerDeferredMilestone()
 	c.kick()
 	c.releaseHeld()
 }

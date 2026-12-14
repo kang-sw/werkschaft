@@ -308,8 +308,8 @@ func TestClaudeAutoCompactWindowBackstopCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := claudeAutoCompactEnv(adv, hard)
-	if env[claudeAutoCompactWindowEnv] != "625000" || env[claudeAutoCompactPctEnv] != "80" {
-		t.Fatalf("claudeAutoCompactEnv = %v, want window=625000 pct=80", env)
+	if env[claudeAutoCompactWindowEnv] != "625000" || env[claudeAutoCompactPctEnv] != "82" {
+		t.Fatalf("claudeAutoCompactEnv = %v, want window=625000 pct=82", env)
 	}
 	// Against the 625k backstop window, ws thresholds resolve identically to 200k / 500k / 600k (120% <= 625k).
 	const window = 625_000.0
@@ -366,7 +366,7 @@ func TestWerkWorkerDeliversMidTurnCompactionSteersViaDurableSteerProcess(t *test
 	tok := int64(210_000)
 	c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
 	c.steerCompaction(true)
-	if len(proc.steers) != 1 || !strings.Contains(proc.steers[0].Text, "ws/compact") || !strings.Contains(proc.steers[0].Text, "agenda.set") {
+	if len(proc.steers) != 1 || !strings.Contains(proc.steers[0].Text, "ws/compact") || strings.Contains(proc.steers[0].Text, "agenda.set") || strings.Contains(proc.steers[0].Text, "agenda.clear") {
 		t.Fatalf("Werk soft steer = %+v", proc.steers)
 	}
 	if c.compactWorkerBand != 1 {

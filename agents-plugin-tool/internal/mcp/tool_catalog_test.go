@@ -450,3 +450,26 @@ func TestTicketsQueryCatalogSignature(t *testing.T) {
 		t.Fatal(rendered)
 	}
 }
+
+func TestCompactDescriptorHasNoAgendaPreSave(t *testing.T) {
+	tool := compactTool()
+	desc, _ := tool["description"].(string)
+	meta, ok := ToolCatalogMetadata("compact")
+	if !ok {
+		t.Fatal("missing compact catalog metadata")
+	}
+	for _, field := range []struct {
+		label string
+		text  string
+	}{
+		{"description", desc},
+		{"brief", meta.Brief},
+	} {
+		if !strings.Contains(field.text, "compaction") {
+			t.Fatalf("compact %s missing compaction text: %q", field.label, field.text)
+		}
+		if strings.Contains(field.text, "agenda.set") || strings.Contains(field.text, "agenda.clear") || strings.Contains(field.text, "agenda") {
+			t.Fatalf("compact %s unexpectedly mentions agenda pre-save: %q", field.label, field.text)
+		}
+	}
+}
