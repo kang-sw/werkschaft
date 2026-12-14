@@ -580,7 +580,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T22:14:22Z"
+        "touched_at": "2026-12-14T22:14:56Z",
+        "impl": {
+          "branch": "impl/develop/elves-roman-left"
+        }
       }
     },
     "261215-fix-claude-http-mcp-empty-tools-and-recovery": {
