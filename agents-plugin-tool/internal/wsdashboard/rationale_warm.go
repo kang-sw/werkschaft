@@ -63,8 +63,8 @@ func (d *Daemon) startRationaleWarm(opts DaemonOptions) {
 // d.stop), warms each distinct indexed or stored repository clone in turn,
 // and only then lets later queries start lazy backfills: hosted queries before
 // the pass only fall back to the bounded scan, keeping the post-boot I/O delay
-// intact. Every per-clone failure (ErrLeaseHeld included) is logged and
-// skipped; a clone left incomplete fills lazily later.
+// intact. Every per-clone failure (ErrLeaseHeld and ErrRepoTooLarge included)
+// is logged and skipped; a clone left incomplete fills lazily later.
 func (d *Daemon) rationaleWarm(ctx context.Context, runner wsgit.StdinStreamRunner, after func(time.Duration) <-chan time.Time) {
 	defer close(d.rationaleWarmDone)
 	select {
@@ -88,9 +88,12 @@ func (d *Daemon) rationaleWarm(ctx context.Context, runner wsgit.StdinStreamRunn
 			if ctx.Err() != nil {
 				return
 			}
-			if errors.Is(err, wsrationalecache.ErrLeaseHeld) {
+			switch {
+			case errors.Is(err, wsrationalecache.ErrLeaseHeld):
 				fmt.Fprintf(d.log, "dashboard: rationale warm-up %s: lease held elsewhere; skipped\n", root)
-			} else {
+			case errors.Is(err, wsrationalecache.ErrRepoTooLarge):
+				fmt.Fprintf(d.log, "dashboard: rationale warm-up %s: repository exceeds cache size limit; skipped\n", root)
+			default:
 				fmt.Fprintf(d.log, "dashboard: rationale warm-up %s: %v\n", root, err)
 			}
 			continue
