@@ -261,7 +261,11 @@ type Store struct {
 	retentionStarted     bool            // registry startup gate, writer owned
 	retentionPending     bool            // coalesced byte-pressure work, writer owned
 	retentionStall       *retentionStall // writer-owned no-progress RAW latch
-	retentionPasses      atomic.Uint64   // completed retentionPass entries, read by Counters
+	retentionPasses      atomic.Uint64   // completed retentionPass cycles, read by Counters
+	retentionSlices      atomic.Uint64   // executed retentionPass slices (completed or budget-paused)
+	retentionSnapshots   atomic.Uint64   // store-wide inventory snapshots taken by retentionPass
+	retentionSliceBudget int             // writer-owned test override; <= 0 uses defaultRetentionSliceBudget
+	retentionCycle       *retentionCycle // writer-owned resumable pass cursor while paused between slices
 	retentionFastLatches uint64          // writer-owned diagnostic count
 	rawCapReported       bool            // writer owned; current RAW cap episode logged
 	inventoryReady       bool            // writer owned
