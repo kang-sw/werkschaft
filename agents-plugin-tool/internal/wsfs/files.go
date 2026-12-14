@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -380,21 +381,21 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 	var spans []span
 	for i, e := range a.Edits {
 		if e.New == nil {
-			return "", fmt.Errorf("edit %d: newText is required", i+1)
+			return "", fmt.Errorf("edit %d/%d (1-based): newText is required", i+1, len(a.Edits))
 		}
 		old := e.Old
 		if len(crlfOffsets) != 0 {
 			old = strings.ReplaceAll(old, "\r\n", "\n")
 		}
 		if old == "" {
-			return "", fmt.Errorf("edit %d: oldText is empty", i+1)
+			return "", fmt.Errorf("edit %d/%d (1-based): oldText is empty", i+1, len(a.Edits))
 		}
 		at := strings.Index(text, old)
 		if at < 0 {
-			return "", fmt.Errorf("edit %d: oldText was not found in %s; it must match the file exactly, whitespace included", i+1, a.Path)
+			return "", fmt.Errorf("edit %d/%d (1-based): oldText %s was not found in %s; it must match the file exactly, whitespace included", i+1, len(a.Edits), previewEditText(e.Old, 80), a.Path)
 		}
 		if n := countMatches(text[at:], old); !e.ReplaceAll && n > 1 {
-			return "", fmt.Errorf("edit %d: oldText matches %d places in %s; add surrounding text so it matches exactly one", i+1, n, a.Path)
+			return "", fmt.Errorf("edit %d/%d (1-based): oldText matches %d places in %s; add surrounding text so it matches exactly one", i+1, len(a.Edits), n, a.Path)
 		}
 		for {
 			spans = append(spans, span{at, at + len(old), i})
@@ -416,7 +417,7 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 	sort.Slice(order, func(x, y int) bool { return spans[order[x]].start < spans[order[y]].start })
 	for k := 1; k < len(order); k++ {
 		if spans[order[k]].start < spans[order[k-1]].end {
-			return "", fmt.Errorf("edits %d and %d overlap; merge them into one edit", spans[order[k-1]].edit+1, spans[order[k]].edit+1)
+			return "", fmt.Errorf("edits %d and %d of %d (1-based) overlap; merge them into one edit", spans[order[k-1]].edit+1, spans[order[k]].edit+1, len(a.Edits))
 		}
 	}
 	var out strings.Builder
@@ -497,6 +498,21 @@ func editLineUsesCRLF(orig string, start int) bool {
 		end = strings.LastIndexByte(orig[:start], '\n')
 	}
 	return end > 0 && orig[end-1] == '\r'
+}
+
+// previewEditText returns a bounded, single-line quoted preview of oldText for diagnostics.
+func previewEditText(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return `""`
+	}
+	count := 0
+	for idx := range s {
+		if count == maxRunes {
+			return strconv.Quote(s[:idx]) + "..."
+		}
+		count++
+	}
+	return strconv.Quote(s)
 }
 
 func countMatches(text, match string) int {

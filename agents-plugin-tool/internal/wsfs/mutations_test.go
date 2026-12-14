@@ -176,6 +176,77 @@ func TestEditRefusals(t *testing.T) {
 	}
 }
 
+func TestEditBatchErrorDiagnostics(t *testing.T) {
+	root := newTree(t)
+	f := &Files{Root: root, Cwd: root, Authority: AuthorityFull}
+	target := filepath.Join(root, "src", "deep", "b.txt")
+
+	t.Run("multi-edit miss reports 1-based index and short oldText preview atomically", func(t *testing.T) {
+		_, err := call(t, f, "edit", map[string]any{
+			"path": "src/deep/b.txt",
+			"edits": []map[string]string{
+				{"oldText": "alpha", "newText": "ALPHA"},
+				{"oldText": "missing-second", "newText": "BETA"},
+				{"oldText": "gamma", "newText": "GAMMA"},
+			},
+		})
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		msg := err.Error()
+		for _, want := range []string{"edit 2/3 (1-based):", `"missing-second"`, "was not found"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("err = %q, want substring %q", msg, want)
+			}
+		}
+		if b, _ := os.ReadFile(target); string(b) != "alpha\nbeta\ngamma\n" {
+			t.Errorf("atomic rejection failed, file changed: %q", b)
+		}
+	})
+
+	t.Run("long multiline oldText preview is single-line and bounded", func(t *testing.T) {
+		longOld := "first line\n" + strings.Repeat("x", 120) + "\nlast line"
+		_, err := call(t, f, "edit", map[string]any{
+			"path": "src/deep/b.txt",
+			"edits": []map[string]string{
+				{"oldText": longOld, "newText": "replacement"},
+			},
+		})
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		msg := err.Error()
+		if strings.Contains(msg, "\n") {
+			t.Errorf("expected single-line diagnostic, got %q", msg)
+		}
+		if !strings.Contains(msg, "edit 1/1 (1-based):") || !strings.Contains(msg, `\n`) || !strings.Contains(msg, `"...`) {
+			t.Errorf("err = %q, want 1-based index and bounded quoted preview with ...", msg)
+		}
+		if strings.Contains(msg, "last line") {
+			t.Errorf("err = %q, expected long oldText tail to be truncated", msg)
+		}
+		if b, _ := os.ReadFile(target); string(b) != "alpha\nbeta\ngamma\n" {
+			t.Errorf("atomic rejection failed, file changed: %q", b)
+		}
+	})
+
+	t.Run("overlap reports 1-based indices and total", func(t *testing.T) {
+		_, err := call(t, f, "edit", map[string]any{
+			"path": "src/deep/b.txt",
+			"edits": []map[string]string{
+				{"oldText": "alpha\nbeta", "newText": "a"},
+				{"oldText": "beta\ngamma", "newText": "b"},
+			},
+		})
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		if msg := err.Error(); !strings.Contains(msg, "edits 1 and 2 of 2 (1-based) overlap") {
+			t.Errorf("err = %q, want 1-based overlap diagnostic", msg)
+		}
+	})
+}
+
 func TestEditPreservesCRLF(t *testing.T) {
 	root := t.TempDir()
 	p := filepath.Join(root, "w.txt")
