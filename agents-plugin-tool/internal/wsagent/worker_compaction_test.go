@@ -258,7 +258,7 @@ func TestWSModeWorkerCompactWithSummaryAndRereads(t *testing.T) {
 		return err == nil && rec.HolderID != "" && rec.HolderID != holder
 	})
 	next := h.holder(id)
-	eventually(t, "continuation carries worker summary and inlined rereads", func() bool {
+	eventually(t, "continuation carries worker summary and reread index", func() bool {
 		in := h.userInputs(next)
 		return len(in) >= 1 && strings.Contains(in[0], "<compaction-checkpoint role=\"worker\">")
 	})
@@ -268,11 +268,16 @@ func TestWSModeWorkerCompactWithSummaryAndRereads(t *testing.T) {
 		"Implemented worker reread carry-forward.",
 		"Run full race suite on remote host.",
 		"<rereads>",
-		`<file path="notes.txt">`,
-		"worker carry-forward file content",
+		"- notes.txt (1 line)",
 	} {
 		if !strings.Contains(cp, want) {
 			t.Fatalf("worker checkpoint missing %q:\n%s", want, cp)
+		}
+	}
+	// Explicit summaries: no file bodies, no replayed dialog.
+	for _, banned := range []string{"<file path=", "worker carry-forward file content", "<dialog>", "<failed-tools>"} {
+		if strings.Contains(cp, banned) {
+			t.Fatalf("worker checkpoint contains %q:\n%s", banned, cp)
 		}
 	}
 }
@@ -340,13 +345,17 @@ func TestWSModeWorkerForcedRotationCarriesFallbackRereadsAndSummary(t *testing.T
 		"Recently inspected files: inspected.go",
 		"run_command go test ./internal/wsagent",
 		"<rereads>",
-		`<file path="edited.go">`,
-		"// edited by worker",
-		`<file path="inspected.go">`,
-		"// read by worker",
+		"- edited.go (2 lines)",
+		"- inspected.go (2 lines)",
 	} {
 		if !strings.Contains(cp, want) {
 			t.Fatalf("forced-rotation worker checkpoint missing %q:\n%s", want, cp)
+		}
+	}
+	// Auto-extracted fallback paths are indexed, never inlined.
+	for _, banned := range []string{"<file path=", "// edited by worker", "// read by worker", "<failed-tools>"} {
+		if strings.Contains(cp, banned) {
+			t.Fatalf("forced-rotation worker checkpoint contains %q:\n%s", banned, cp)
 		}
 	}
 }

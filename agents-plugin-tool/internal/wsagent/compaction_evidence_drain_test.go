@@ -167,14 +167,16 @@ func TestCompactionEvidenceExternalMechanicalAndExplicit(t *testing.T) {
 			}
 			h2 := waitHolderSwap(t, h, id, h1)
 			cp := waitFirstInput(t, h, h2)
-			if !strings.Contains(cp, "<dialog>") || strings.Contains(cp, "<transcript") || strings.Contains(cp, passing.Out) {
+			// Compaction checkpoints never carry <failed-tools>, even when the
+			// audit window holds failed results; only the mechanical fallback
+			// (pool disabled here) keeps <dialog> as its safety net.
+			if strings.Contains(cp, "<failed-tools>") || strings.Contains(cp, "<transcript") || strings.Contains(cp, passing.Out) {
 				t.Fatal(cp)
 			}
-			if explicit {
-				if !strings.Contains(cp, "authoritative state") || strings.Contains(cp, "<failed-tools>") || strings.Contains(cp, "verification failed") {
-					t.Fatal(cp)
-				}
-			} else if !strings.Contains(cp, "<failed-tools>") || !strings.Contains(cp, "verification failed") {
+			if strings.Contains(cp, "<dialog>") == explicit {
+				t.Fatalf("dialog presence want %v:\n%s", !explicit, cp)
+			}
+			if explicit && (!strings.Contains(cp, "authoritative state") || strings.Contains(cp, "verification failed")) {
 				t.Fatal(cp)
 			}
 		})

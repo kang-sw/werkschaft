@@ -200,11 +200,9 @@ func werkSummaryPromptWithHint(req werk.CompactionSummaryRequest, span *wscompac
 		PriorSummary *wscompact.SummarySnapshot `json:"prior_summary,omitempty"`
 		Task         werkSummaryTask            `json:"task"`
 		State        string                     `json:"state"`
-		RereadPaths  []string                   `json:"reread_paths"`
 	}{PriorSummary: priorSnap,
-		Task:        werkSummaryTask{wscompact.Scrub(req.Ticket, secret), wscompact.Scrub(req.Phase, secret), wscompact.Scrub(req.Playbook, secret)},
-		State:       new(wscompact.MailProjection).Project(wscompact.EscapeFramingCloseTags(wscompact.Scrub(state, secret))),
-		RereadPaths: []string{},
+		Task:  werkSummaryTask{wscompact.Scrub(req.Ticket, secret), wscompact.Scrub(req.Phase, secret), wscompact.Scrub(req.Playbook, secret)},
+		State: new(wscompact.MailProjection).Project(wscompact.EscapeFramingCloseTags(wscompact.Scrub(state, secret))),
 	}, hintSection, transcript), omitted
 }
 

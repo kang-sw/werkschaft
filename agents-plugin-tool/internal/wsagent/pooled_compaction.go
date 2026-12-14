@@ -252,8 +252,9 @@ func (c *conv) cancelSummaryRotation(cause ...error) {
 	}
 }
 
-// summaryPrompt only formats the captured inputs; reread contents are not
-// included. Project after budgets so mail references always have a survivor.
+// summaryPrompt only formats the captured inputs; it carries no reread paths
+// or file contents. Project after budgets so mail references always have a
+// survivor.
 func (c *conv) summaryPrompt(in externalRotationInput, share int) (string, *wscompact.OmittedRange) {
 	return c.summaryPromptWithHint(in, wscompact.HintSection(in.hint, in.rec.WSKey), share)
 }
@@ -272,8 +273,7 @@ func (c *conv) summaryPromptWithHint(in externalRotationInput, hintSection strin
 		Task         string                     `json:"task"`
 		State        string                     `json:"state"`
 		HeldMail     string                     `json:"held_mail"`
-		RereadPaths  []string                   `json:"reread_paths"`
-	}{priorSnap, task, state, held, []string{}}, hintSection, transcript), omitted
+	}{priorSnap, task, state, held}, hintSection, transcript), omitted
 }
 
 func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool) {
@@ -414,7 +414,6 @@ type externalRotationInput struct {
 	rp            ResolvedProfile
 	dialog        wscompact.RingDialogResult
 	postCutDialog wscompact.RingDialogResult
-	failedTools   []wscompact.ToolEvidence
 	// priorCutID is the leading cut the actor's capture saw (prev_cut_id).
 	priorCutID string
 	// spanCapture is what the actor fixed for the off-actor full-window read;
@@ -434,7 +433,6 @@ type externalRotationInput struct {
 	hasDelta                                 bool
 	initialPrompt, latestInstruction, ticket string
 	summary                                  *wscompact.LeadSummary
-	rereadBudget                             int
 	autoFallback                             bool
 	state                                    wscompact.CompactionState
 	// carryoverUnavailable keeps wscompact.CarryoverUnavailableNote in the

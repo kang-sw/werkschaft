@@ -336,18 +336,10 @@ func scrubRotationProse(summary *wscompact.LeadSummary) []string {
 	return prose
 }
 
-func rotationFallback(records []wslive.RingRecord, rec Record, tr *wscompact.Transcript, prior *wscompact.LeadDraft) (*wscompact.LeadSummary, int, bool) {
+func rotationFallback(records []wslive.RingRecord, rec Record, tr *wscompact.Transcript, prior *wscompact.LeadDraft) (*wscompact.LeadSummary, bool) {
 	fb := wscompact.BuildEvidenceFallbackSummary(records, rec.Root, tr, rec.WSKey)
 	if rec.Lead {
 		fb.Paths = nil
 	}
-	return wscompact.DraftFromSummary(fb).Overlay(prior).Summary(), wscompact.FallbackRereadBytes, len(fb.Paths) > 0
-}
-
-// rotationFailedTools excludes all tool bodies from explicit lead checkpoints.
-func rotationFailedTools(req *compactRequest, in externalRotationInput) []wscompact.ToolEvidence {
-	if req.lead != nil {
-		return nil
-	}
-	return in.failedTools
+	return wscompact.DraftFromSummary(fb).Overlay(prior).Summary(), len(fb.Paths) > 0
 }

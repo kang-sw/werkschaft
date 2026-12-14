@@ -73,7 +73,7 @@ func waitFirstInput(t *testing.T, h *leadHarness, holder string) string {
 	return out
 }
 
-func TestCompactionCarryoverRollingDialogAcrossThreeRapidCompactions(t *testing.T) {
+func TestCompactionCarryoverExplicitSummaryAcrossThreeRapidCompactions(t *testing.T) {
 	h, store := newCarryoverWSFixture(t, "")
 	id, h1 := h.runLead("turn-1: establish API boundary")
 	h.holders.out(h1,
@@ -131,14 +131,14 @@ func TestCompactionCarryoverRollingDialogAcrossThreeRapidCompactions(t *testing.
 		t.Fatal(err)
 	}
 
-	// All 3 turns' dialog entries survive in rolling <dialog>, without nesting checkpoints.
+	// Explicit summaries carry authored prose across rapid cuts; their
+	// checkpoints never replay <dialog> (transcript tools recover it).
+	for _, cp := range []string{cp1, cp3} {
+		if strings.Contains(cp, "<dialog>") || strings.Contains(cp, "turn-1: establish API boundary") {
+			t.Errorf("explicit checkpoint replayed dialog:\n%s", cp)
+		}
+	}
 	for _, want := range []string{
-		"turn-1: establish API boundary",
-		"reply-1: API boundary confirmed",
-		"turn-2: add zero-delta guard",
-		"reply-3: guard added",
-		"turn-3: third rapid compaction",
-		"reply-5: ready for cut 3",
 		"Prefer concise replies.",
 		"Phase 1 after cut 2",
 		"Run full race suite",
@@ -150,11 +150,6 @@ func TestCompactionCarryoverRollingDialogAcrossThreeRapidCompactions(t *testing.
 	if strings.Count(cp1, "<compaction-checkpoint") != 1 || strings.Count(cp3, "<compaction-checkpoint") != 1 {
 		t.Errorf("unexpected nested <compaction-checkpoint> in cp1=%d cp3=%d",
 			strings.Count(cp1, "<compaction-checkpoint"), strings.Count(cp3, "<compaction-checkpoint"))
-	}
-	if _, dialogPart, ok := strings.Cut(cp3, "<dialog>"); ok {
-		if len(dialogPart) > wscompact.DialogBytes+2048 {
-			t.Errorf("rolling dialog exceeded budget: %d bytes", len(dialogPart))
-		}
 	}
 }
 
@@ -226,12 +221,16 @@ func TestCompactionCarryoverZeroDeltaSurvivesColdDiskAuditReload(t *testing.T) {
 		"Always keep Korean explanations brief.",
 		"T0 only via Meta[compaction_summary].",
 		"Implementing carryover",
-		`path="carry.txt"`,
-		"carry-file-body",
-		"initial work before cold reload",
+		"- carry.txt (1 line)",
 	} {
 		if !strings.Contains(cp2, want) {
 			t.Errorf("zero-delta post-cold-reload checkpoint missing %q:\n%s", want, cp2)
+		}
+	}
+	// Reread paths are an index only; zero-delta rotations replay no dialog.
+	for _, banned := range []string{"carry-file-body", "<file path=", "<dialog>"} {
+		if strings.Contains(cp2, banned) {
+			t.Errorf("zero-delta post-cold-reload checkpoint contains %q:\n%s", banned, cp2)
 		}
 	}
 }
@@ -393,10 +392,13 @@ func TestCompactionPartialLeadDraftOverlayAndRereadLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, want := range []string{"Prefer Go table tests.", "Run -race on touched packages.", "Keep Meta T0.", "Step 1 refined", "Step 2", "sticky-reread-content"} {
+	for _, want := range []string{"Prefer Go table tests.", "Run -race on touched packages.", "Keep Meta T0.", "Step 1 refined", "Step 2", "- sticky.txt (1 line)"} {
 		if !strings.Contains(cp2, want) {
 			t.Errorf("zero-delta partial overlay checkpoint missing %q:\n%s", want, cp2)
 		}
+	}
+	if strings.Contains(cp2, "sticky-reread-content") {
+		t.Errorf("reread index inlined a file body:\n%s", cp2)
 	}
 	if strings.Contains(cp2, "Upbeat rapport") {
 		t.Errorf("explicitly cleared mood_rapport leaked into cp2:\n%s", cp2)
@@ -424,7 +426,7 @@ func TestCompactionPartialLeadDraftOverlayAndRereadLifetime(t *testing.T) {
 			t.Errorf("delta partial overlay checkpoint missing %q:\n%s", want, cp3)
 		}
 	}
-	if strings.Contains(cp3, "sticky-reread-content") || strings.Contains(cp3, `path="sticky.txt"`) {
+	if strings.Contains(cp3, "sticky-reread-content") || strings.Contains(cp3, "sticky.txt") {
 		t.Errorf("prior reread should be single-shot (stripped on hasDelta), leaked into cp3:\n%s", cp3)
 	}
 }
@@ -470,8 +472,9 @@ func TestCompactionZeroDeltaManualSlashCompactBypassesStage1WithoutPool(t *testi
 	if !strings.Contains(cp, "Zero-delta slash compact carryover") {
 		t.Errorf("manual /compact lost prior summary:\n%s", cp)
 	}
-	if !strings.Contains(cp, "initial work") {
-		t.Errorf("manual /compact lost rolling dialog:\n%s", cp)
+	// Zero-delta rotations carry the prior summary, never a replayed dialog.
+	if strings.Contains(cp, "<dialog>") {
+		t.Errorf("manual zero-delta /compact replayed dialog:\n%s", cp)
 	}
 }
 
@@ -534,10 +537,13 @@ func TestCompactionZeroDeltaPreservesSummaryAcrossPersonaRefreshAndHarnessSwitch
 	if err := store.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Sticky preference across refresh and switch.", "Unrecorded architecture decision.", "persona and switch base work"} {
+	for _, want := range []string{"Sticky preference across refresh and switch.", "Unrecorded architecture decision."} {
 		if !strings.Contains(cpRefresh, want) {
 			t.Errorf("persona refresh lost %q:\n%s", want, cpRefresh)
 		}
+	}
+	if strings.Contains(cpRefresh, "<dialog>") {
+		t.Errorf("zero-delta persona refresh replayed dialog:\n%s", cpRefresh)
 	}
 
 	// 2. Account-slot failover rotation with 0 delta (rotate=true, lead=nil, forceRotate=true).
@@ -553,10 +559,13 @@ func TestCompactionZeroDeltaPreservesSummaryAcrossPersonaRefreshAndHarnessSwitch
 	if err := store.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Sticky preference across refresh and switch.", "Unrecorded architecture decision.", "persona and switch base work"} {
+	for _, want := range []string{"Sticky preference across refresh and switch.", "Unrecorded architecture decision."} {
 		if !strings.Contains(cpFailover, want) {
 			t.Errorf("account-slot failover lost %q:\n%s", want, cpFailover)
 		}
+	}
+	if strings.Contains(cpFailover, "<dialog>") {
+		t.Errorf("zero-delta account-slot failover replayed dialog:\n%s", cpFailover)
 	}
 
 	// 3. Harness switch with 0 delta (using switchTestEnv with real audit store).
@@ -616,10 +625,13 @@ func TestCompactionZeroDeltaPreservesSummaryAcrossPersonaRefreshAndHarnessSwitch
 		cpSwitch = sends[0]
 		return true
 	})
-	for _, want := range []string{"Sticky preference across harness switch.", "Unrecorded architecture decision.", "switch base prompt"} {
+	for _, want := range []string{"Sticky preference across harness switch.", "Unrecorded architecture decision."} {
 		if !strings.Contains(cpSwitch, want) {
 			t.Errorf("harness switch lost %q:\n%s", want, cpSwitch)
 		}
+	}
+	if strings.Contains(cpSwitch, "<dialog>") {
+		t.Errorf("zero-delta harness switch replayed dialog:\n%s", cpSwitch)
 	}
 }
 

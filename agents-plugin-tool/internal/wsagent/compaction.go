@@ -1549,7 +1549,6 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	}
 	var summary *wscompact.LeadSummary
 	var priorProseSummary *wscompact.LeadSummary
-	rereadBudget := wscompact.RereadBytes
 	autoFallback := false
 	switch {
 	case req.lead != nil:
@@ -1573,18 +1572,18 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		priorProse := wscompact.ProseOnlyDraft(priorSummary)
 		priorProseSummary = priorProse.Summary()
 		fallbackIn := externalRotationInput{rec: rec, dialog: dialogRes, postCutDialog: postCutDialog}
-		summary, rereadBudget, autoFallback = rotationFallback(records, rec, rotationFallbackTranscript(fallbackIn, tools), priorProse)
+		summary, autoFallback = rotationFallback(records, rec, rotationFallbackTranscript(fallbackIn, tools), priorProse)
 	}
 	if summary == nil {
 		summary = emptyWorkerSummary()
 	}
 	in := externalRotationInput{
 		rec: rec, rp: rp, dialog: dialogRes, postCutDialog: postCutDialog,
-		failedTools: tools.Records, priorCutID: priorCutID,
+		priorCutID:   priorCutID,
 		spanCapture:  &rotationSpanCapture{session: rec.ReplyID, secret: rec.WSKey, ring: records, drainTimedOut: drainTimedOut},
 		priorSummary: priorProseSummary, hasDelta: hasDelta, hint: req.hint,
 		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
-		summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback,
+		summary: summary, autoFallback: autoFallback,
 		state:                c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
 		carryoverUnavailable: wscompact.HasCarryoverUnavailableNote(priorSummary),
 	}
@@ -1597,27 +1596,32 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string, in externalRotationInput) (bool, error) {
 	rec, rp, dialogRes := in.rec, in.rp, in.dialog
 	initialPrompt, latestInstruction, ticket := in.initialPrompt, in.latestInstruction, in.ticket
-	summary, rereadBudget, autoFallback := in.summary, in.rereadBudget, in.autoFallback
+	summary, autoFallback := in.summary, in.autoFallback
 	prose := wscompact.WithCarryoverUnavailableNote(scrubRotationProse(summary), in.carryoverUnavailable)
+	// <dialog> is only a safety net for the mechanical fallback (pool disabled
+	// or every ladder pass failed): an accepted pass sets summaryPass >= 1, and
+	// zero-delta or explicit (req.lead) rotations carry authored/prior prose.
+	dialog := ""
+	if usedFallback := in.hasDelta && req.lead == nil && in.summaryPass == 0; usedFallback {
+		dialog = dialogRes.Dialog
+	}
 	var rereads string
 	effectivePaths := summary.Paths
 	if len(summary.Paths) > 0 {
-		files := wsdashboard.ReadWorktreeTextFiles(rec.Root, summary.Paths, int64(rereadBudget))
+		counts := wsdashboard.CountWorktreeTextLines(rec.Root, summary.Paths, wscompact.RereadLineScanBytes)
 		paths := summary.Paths
 		if autoFallback {
-			// Inline only readable text from auto-extracted tool paths.
+			// Index only readable text among auto-extracted tool paths.
 			readable := make([]string, 0, len(paths))
 			for _, p := range paths {
-				if _, ok := files[p]; ok {
+				if _, ok := counts[p]; ok {
 					readable = append(readable, p)
 				}
 			}
 			paths = readable
 		}
 		effectivePaths = paths
-		if len(paths) > 0 {
-			rereads = wscompact.FormatRereadsWithBudget(paths, files, rereadBudget)
-		}
+		rereads = wscompact.FormatRereadIndex(paths, counts, rec.WSKey)
 	}
 	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:                rec.Lead,
@@ -1629,10 +1633,10 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		LatestInstruction:   latestInstruction,
 		State:               in.state,
 		OmitChildren:        rec.Lead && c.r.opts.RestoreBundle != nil,
+		LiveStateOnly:       true,
 		Prose:               prose,
 		Rereads:             rereads,
-		Dialog:              dialogRes.Dialog,
-		FailedTools:         rotationFailedTools(req, in),
+		Dialog:              dialog,
 		OmittedNotice:       wscompact.OmittedNotice(in.omitted),
 		Hint:                in.hint,
 		Secrets:             []string{rec.WSKey},
