@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: dc92871d89c49a9d
 sage-review-completeness-reviewed: dc92871d89c49a9d
+completed: 2026-12-14
 ---
 
 # Fix Windows Remote-Prune Identity Recheck Bug Caused by Lazy `os.SameFile` Path Resolution
@@ -116,3 +117,8 @@ Run `go` / `go vet` commands from `agents-plugin-tool/`.
 - `info` is kept on `remotePruneCandidate`, `remotePruneCacheEntry`, and `cacheRootInfo` for `ModTime`/`Mode` reads.
 - Intermediate path components still use plain `os.Lstat`; only stored leaves capture identity.
 - A zero Windows file index is not treated as a failure, matching the `os.SameFile` parity for exotic filesystems.
+
+
+## Resolution (2026-12-14)
+
+Eager no-follow remotePruneFileID replaces lazy os.SameFile at all four remote-prune recheck sites; native Windows -race verified.
