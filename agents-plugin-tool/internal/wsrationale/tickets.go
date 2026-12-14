@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // ticketStatusDirs enumerates every status directory a recorded decision may
@@ -46,6 +47,9 @@ var backtickTokenRE = regexp.MustCompile("`([^`]+)`")
 
 // extRE matches a path that ends in a file extension.
 var extRE = regexp.MustCompile(`\.[A-Za-z0-9]+$`)
+
+// numericExtRE matches a numeric-only trailing extension such as `track/0.56`.
+var numericExtRE = regexp.MustCompile(`\.[0-9]+$`)
 
 type rawTicket struct {
 	stem   string
@@ -136,15 +140,43 @@ func ticketBodyPaths(body string) []string {
 		if idx := strings.Index(p, "#L"); idx >= 0 {
 			p = p[:idx]
 		}
-		if !strings.Contains(p, "/") {
-			continue
-		}
-		if !extRE.MatchString(p) {
+		if !validTicketBodyPath(p) {
 			continue
 		}
 		add(p)
 	}
 	return out
+}
+
+// validTicketBodyPath rejects unambiguous non-path tokens (shell commands,
+// flags, URLs, placeholders, glob/shell metacharacters, npm @version suffixes,
+// and numeric-only version extensions) while keeping repo-relative paths and
+// framework route segments like app/[id]/page.tsx or app/@modal/page.tsx.
+func validTicketBodyPath(p string) bool {
+	if !strings.Contains(p, "/") {
+		return false
+	}
+	if !extRE.MatchString(p) || numericExtRE.MatchString(p) {
+		return false
+	}
+	if strings.HasPrefix(p, "-") || strings.HasPrefix(p, "~") {
+		return false
+	}
+	if strings.Contains(p, "://") {
+		return false
+	}
+	if strings.IndexFunc(p, unicode.IsSpace) >= 0 {
+		return false
+	}
+	if strings.ContainsAny(p, "<>=;|&'\"*?{}") {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] == '@' && i > 0 && p[i-1] != '/' {
+			return false
+		}
+	}
+	return true
 }
 
 // stemDate converts a stem's leading YYMMDD to 20YY-MM-DD.

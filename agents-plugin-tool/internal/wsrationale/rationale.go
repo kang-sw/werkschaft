@@ -382,6 +382,9 @@ func buildRecords(commits []rawCommit, tickets []rawTicket) []Record {
 	for _, c := range commits {
 		recs := commitRecords(c)
 		commitRecs = append(commitRecs, recs...)
+		if len(c.paths) > highFanoutPaths {
+			continue
+		}
 		for _, stem := range extractStems(c.body) {
 			if stemCommitPaths[stem] == nil {
 				stemCommitPaths[stem] = map[string]bool{}
