@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7dec4d47cb645b77
 sage-review-completeness-reviewed: 7dec4d47cb645b77
+completed: 2026-12-15
 ---
 
 # Daemon Reload Cold-Scan (WhiteboardNudges, cacheGCLoop, Archive Fallback) I/O and Cache Thrashing Elimination
@@ -151,3 +152,11 @@ Post-reload pprof and file-operation trace diagnosis on daemon PID 75942 observe
     - `cache_gc.go` tests verifying `GCProjects` dead-worktree protection (`TestDaemonRunCacheGCCoversRollbackBinAndProj`), `GCScratch` RAM + per-ID fail-closed path when `d.index` is clean (including non-empty `indexDeletes`, removed-project live sessions, externally-written registrations, and per-ID corrupt `registration.json`), full `readRegistrations` + `LiveUncertain` fallback when `d.index == nil` or unclean (`TestRunCacheGCScratchRegistryLiveness`), and zero unconditional full-registry disk scans (`(4076)`);
     - zero `ENOENT` stat storms and bounded SQLite `CatalogGet` lookups for archived/absent IDs across `readIndexedRegistration`, `insightsBackfill`, and `WhiteboardNudges.initialRegistration` (via `SetRegistrationReader`), `os.ErrNotExist` vs `CatalogRow.RowJSON` hydration (including empty `RowJSON` and `ArchiveConflict` hot-first fallback, `(4079)`), non-caching when `<dir>/sessions/<id>/` exists without `registration.json` or while `evicting(id)` is active, invalidation on `Promote`, `archiveGroup` commit/rollback, non-promote `recoverIntent`, `notifyRegistration`, `InvalidateSessionArchiveLocation`, and external `sessions/` `DirStamp` changes, and `ReadRegistrationFresh` bypass preservation (`(4090)`);
     - `go vet ./...`, `GOOS=windows go vet ./...`, `TestTestwaitRatchet`, and `TestWindowsTestStaticGuards` clean.
+
+### Result (1742fa7caa) - 2026-12-15
+
+- Added the schema-1 native-session census. SQLite extracts protection fields from complete records and Go merges fallback records after releasing the store mutex. The known-ID check eliminated registration reads for known sessions, including cutover records without sidecars. Query-plan inspection confirmed streaming extraction without temporary sorting.
+- Clean-index scratch cleanup now consults RAM and individual registrations. The RAM-only fixture measured zero registry I/O. Uncertain indexes and dead-worktree candidates retain the full disk check. Per-ID errors protect the affected scratch tree.
+- Added a shared 4,096-entry, 8 MiB registration fallback cache with archive identity and invalidation fencing. Warm archived misses need one root stat and no registration read. Initial nudge and liveness lookups exclude archive-only registrations, insights restores attribution from the catalog, and final delivery still reads fresh state.
+- Lite review was clean. Performance review found that concurrent readers could repopulate stale misses during archive repair. Commit `1742fa7caa` moved invalidation after the catalog write in `session_archive_repair.go` and added a repair regression. The sibling-owned files and regions remain unchanged.
+- The final targeted race run across mcp, wsagent, wsmeta, wsdashboard and cmd/ws-mcp passed 405 top-level tests. The toolgen subpackage emitted one no-matching-tests warning. The one skipped archive round trip passed separately with extracted v0.55.6 sources for SQLite and file storage both within and beyond retention. Both static guards, native and Windows `go vet ./...`, formatting and whitespace checks passed.
