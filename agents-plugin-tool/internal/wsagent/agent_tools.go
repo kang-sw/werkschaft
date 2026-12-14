@@ -660,13 +660,13 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 		harness, bare = caller.Harness, wsconfig.NormalizedTier(raw)
 		// A project routing's "bare" map can re-point the size off the caller's
 		// harness; the rest of the resolution is the routed tier's.
-		res, routed, rerr := r.routeBare(caller, raw)
+		res, graph, rerr := r.routeBare(caller, raw)
 		if rerr != nil {
 			return "", "", mapping, bundle, r.tierRefusal(caller, resolver, rerr.Error())
 		}
-		if routed {
+		if graph != nil {
 			if res.Bundle != "" {
-				return r.routedBundle(caller, resolver, tier, res)
+				return r.routedBundle(caller, resolver, tier, res, graph)
 			}
 			harness, bare = res.Harness, res.Size
 		}
@@ -689,7 +689,7 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 				return "", "", mapping, bundle, r.tierRefusal(caller, resolver, rerr.Error())
 			}
 			if res.Bundle != "" {
-				return r.routedBundle(caller, resolver, tier, res)
+				return r.routedBundle(caller, resolver, tier, res, graph)
 			}
 			harness, bare = res.Harness, res.Size
 			break
@@ -722,31 +722,31 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 }
 
 // routeBare resolves raw, a bare size, through the project routing's "bare"
-// map for caller. routed is false when nothing re-points the size (the common
+// map for caller. graph is nil when nothing re-points the size (the common
 // case: no file beyond the routing value is read) or the stored routing does
 // not parse, which leaves bare sizes on the caller's harness like every legacy
 // token. A re-pointed size whose routing is invalid is an error.
-func (r *Runner) routeBare(caller AgentCaller, raw string) (res wsconfig.TierResolution, routed bool, err error) {
+func (r *Runner) routeBare(caller AgentCaller, raw string) (res wsconfig.TierResolution, graph *wsconfig.TierGraph, err error) {
 	routing, lerr := wsconfig.LoadTierRouting(caller.Config)
 	if lerr != nil || !routing.RoutesBare(raw) {
-		return res, false, nil
+		return res, nil, nil
 	}
-	graph, err := r.tierGraph(caller)
+	graph, err = r.tierGraph(caller)
 	if err != nil {
-		return res, false, err
+		return res, nil, err
 	}
 	res, err = graph.Resolve(raw, caller.Harness, r.RootLeadHarness(caller))
 	if err != nil {
-		return res, false, err
+		return res, nil, err
 	}
-	return res, true, nil
+	return res, graph, nil
 }
 
 // routedBundle is resolveTier's result for a routing-graph bundle terminal:
 // its own model and effort on its harness, after the spawn's availability and
 // provider checks. The returned rank is the resolution's size, or xlarge for a
 // bare bundle name.
-func (r *Runner) routedBundle(caller AgentCaller, resolver *TierBindingResolver, tier string, res wsconfig.TierResolution) (harness, rank string, binding wsconfig.AgentTier, bundle bundleOrigin, err error) {
+func (r *Runner) routedBundle(caller AgentCaller, resolver *TierBindingResolver, tier string, res wsconfig.TierResolution, graph *wsconfig.TierGraph) (harness, rank string, binding wsconfig.AgentTier, bundle bundleOrigin, err error) {
 	harness = TierRuntimeHarness(res.Harness)
 	if why := r.spawnableHarness(caller.VerifiedBackend, harness); why != "" {
 		return "", "", binding, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
@@ -758,7 +758,11 @@ func (r *Runner) routedBundle(caller AgentCaller, resolver *TierBindingResolver,
 	if why := r.workerStartProviderGap(harness, binding.Provider); why != "" {
 		return "", "", binding, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
 	}
-	return harness, res.Rank(), binding, bundleOrigin{slug: res.Bundle}, nil
+	var slot string
+	if graph != nil && graph.Routing().Bundles[res.Bundle].Slots != nil {
+		slot = res.Size
+	}
+	return harness, res.Rank(), binding, bundleOrigin{slug: res.Bundle, slot: slot}, nil
 }
 
 // Worker discovery also checks provider readiness. Only an actual spawn
