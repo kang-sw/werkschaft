@@ -1501,22 +1501,29 @@
         };
         var w = typeof window !== "undefined" ? window : null;
         // Measure in the shared read phase; position in the write phase.
-        var measure = function () {
-          if (gen !== st.gen || !pop) return;
+        // The timer fallback stays outside the read callback so the
+        // frontendcontract read-phase analysis sees only geometry reads.
+        var compute = function () {
+          if (gen !== st.gen || !pop) return null;
           var rr = ref.getBoundingClientRect(), br = root.getBoundingClientRect();
           var wPx = Math.min(440, Math.max(220, br.width * .92));
-          var left = Math.max(4, Math.min(rr.left - br.left, br.width - wPx - 4));
-          var top = rr.bottom - br.top + 6;
-          if (w && typeof w.wsWritePhase === "function") w.wsWritePhase(function () { apply(left, top); }, { owner: popOwner, key: "place" });
-          else {
-            if (st.placeTimer) clearTimeout(st.placeTimer);
-            st.placeTimer = setTimeout(function () { st.placeTimer = 0; apply(left, top); }, 0);
-          }
+          return {
+            left: Math.max(4, Math.min(rr.left - br.left, br.width - wPx - 4)),
+            top: rr.bottom - br.top + 6
+          };
         };
-        if (w && typeof w.wsReadPhase === "function") w.wsReadPhase(measure, { owner: popOwner, key: "measure" });
-        else {
+        if (w && typeof w.wsReadPhase === "function" && typeof w.wsWritePhase === "function") {
+          w.wsReadPhase(function () {
+            var p = compute();
+            if (p) w.wsWritePhase(function () { apply(p.left, p.top); }, { owner: popOwner, key: "place" });
+          }, { owner: popOwner, key: "measure" });
+        } else {
           if (st.placeTimer) clearTimeout(st.placeTimer);
-          st.placeTimer = setTimeout(function () { st.placeTimer = 0; measure(); }, 0);
+          st.placeTimer = setTimeout(function () {
+            st.placeTimer = 0;
+            var p = compute();
+            if (p) apply(p.left, p.top);
+          }, 0);
         }
       }
       function show(ref, pinned) {
