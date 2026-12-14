@@ -373,7 +373,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T08:34:29Z"
+        "touched_at": "2026-12-14T08:34:49Z",
+        "impl": {
+          "branch": "impl/develop/flail-slept-spiny"
+        }
       }
     },
     "261214-bug-exec-locked-empty-sync-dirs-guard": {
