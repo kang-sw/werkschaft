@@ -8,8 +8,6 @@ Parameters:
 
 - session_id: string (required) — Target session reply-id (required).
 
-- format: string (optional) — "json" for structured output.
-
 - payload: Record<string, unknown> (optional) — Optional whiteboard.query payload (topic, ids, status, text, depth, offset, limit, max_bytes); omit for the overview.
 
-Common: session_key: string (optional)
+Common: format: string (optional), session_key: string (optional)

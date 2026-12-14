@@ -178,6 +178,24 @@ An older ws-mcp knows only `keys/`, so once a newer one has moved a session, the
 sight of moved sessions the same way; session keys are cache state, so a
 fresh key is the recovery.
 
+`session.children` walks an in-RAM `key -> parent` lineage index per key-store
+root instead of listing the store and reading every `key.json` on each call;
+membership is revalidated against the `sessions/` and `keys/` root stamps, so
+only newly listed (or still-pending) keys have `key.json` read. Across
+processes, `<cache root>/session-lineage.db` (placed at the cache root as a
+sibling of `sessions/` and `keys/`, never inside either, so its writes and
+`-wal`/`-shm` churn never move a root stamp) serves as a self-healing,
+best-effort cache of `key -> parent` rows while `key.json` remains
+authoritative; any database failure silently degrades to listing plus `key.json`
+reads. Older binaries never open `session-lineage.db`; a file with a newer
+schema is left untouched (this binary falls back and retries later), an older
+or foreign schema is rebuilt in place, a corrupt file is removed with its
+`-wal`/`-shm` sidecars and recreated, and deleting the file is always safe
+because it is rebuilt from `key.json`. The daemon keeps one handle open per
+root and compacts it (incremental vacuum plus WAL truncate checkpoint) when free
+pages cross the threshold ratio or after about 30 days, whereas standalone
+processes open it only during a refresh and never compact.
+
 ### Provider credential store
 
 Provider credentials for OpenRouter, Sign in with ChatGPT, and optional keys

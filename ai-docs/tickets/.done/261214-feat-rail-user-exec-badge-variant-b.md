@@ -3,6 +3,7 @@ title: "세션 레일 사용자 실행 배지 B안(둥근 재생·밝은 초록�
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: bff9bd1a2a852497
+completed: 2026-12-14
 ---
 
 # Session Rail User-Exec Badge Variant B & Sprite Parity
@@ -126,3 +127,9 @@ An initial 2-file surgical attempt uncovered two structural reasons this require
   - `node --test agents-plugin-tool/internal/wsdashboard/testdata/rail-worktree-fold.test.cjs agents-plugin-tool/internal/wsdashboard/frontend-rail-layout.test.js`
   - Targeted Go tests (`./internal/frontendcontract`, `./internal/wsdashboard -run "TestRail|TestAsset|TestSprite|TestBadge|TestFrame"`, `./internal/wswhiteboard -run "TestTopicHold|TestRegions|TestBoardPopup"`)
   - Side-by-side live visual check of `.rail .ubn` (1-digit & 2-digit counts, dark & light themes, collapsed worktree rollup) against `ai-docs/assets/mockups/261214/rail-user-exec-badge/index.html` Variant B (verifying the leftward `×` tuck refinement).
+
+### Result (0d2aadafd9) - 2026-12-14
+
+- Both `#i-play` sprites updated to the rounded path; Variant B tokens, sizing, glow and `padding-right: 3.5/7.5/11.5px` tuck applied in `dashboard-rail-leads.css`; `TestRailSubagentIconCSSContract` updated and `TestIPlaySpriteParity` added.
+- Verification: `frontendcontract` ok; `wsdashboard -run "TestRail|TestAsset|TestSprite|TestBadge|TestFrame|TestIPlay"` ok; `wswhiteboard -run "TestTopicHold|TestRegions|TestBoardPopup"` ok; `generate-package-assets.py --check` produced no output (no drift).
+- Not run: frontend build/verify, node tests (no TS/JS changed), and the side-by-side live browser visual check (no running dashboard in this worktree). Visual match to mockup is unverified.
