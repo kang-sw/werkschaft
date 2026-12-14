@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 80cf895ce171f0e5
 sage-review-completeness-reviewed: 80cf895ce171f0e5
+completed: 2026-12-15
 ---
 
 # Restore Optional `exec.locked` `reason` Argument, Empty-Reason Hint, and SQLite Persistence
