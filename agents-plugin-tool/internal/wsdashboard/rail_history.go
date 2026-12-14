@@ -211,13 +211,24 @@ func (d *Daemon) serveRailHistoryPage(w http.ResponseWriter, r *http.Request, tm
 	}
 	exhausted := len(catRows) < limit
 	next := ""
-	if !exhausted && len(catRows) > 0 {
+	var end *railHistoryBoundary
+	if len(catRows) > 0 {
+		// The raw catalog tail bounds the scanned range even when filtering
+		// dropped it, so the client can route later since rows into it.
 		last := catRows[len(catRows)-1]
-		next = encodeRailHistoryCursor(wsmeta.CatalogCursor{
-			BucketDate:      last.BucketDate,
-			ArchiveActivity: last.ArchiveActivity,
-			ReplyID:         last.ReplyID,
-		})
+		end = &railHistoryBoundary{
+			ID:         last.ReplyID,
+			Bucket:     last.BucketDate,
+			ActivityMS: last.ArchiveActivity,
+			Seq:        last.ArchiveSeq,
+		}
+		if !exhausted {
+			next = encodeRailHistoryCursor(wsmeta.CatalogCursor{
+				BucketDate:      last.BucketDate,
+				ArchiveActivity: last.ArchiveActivity,
+				ReplyID:         last.ReplyID,
+			})
+		}
 	}
 	writeRailHistoryJSON(w, r, http.StatusOK, railHistoryPage{
 		State:     railHistoryStateOK,
@@ -225,6 +236,7 @@ func (d *Daemon) serveRailHistoryPage(w http.ResponseWriter, r *http.Request, tm
 		Next:      next,
 		Exhausted: exhausted,
 		Seq:       seq,
+		End:       end,
 	})
 }
 
