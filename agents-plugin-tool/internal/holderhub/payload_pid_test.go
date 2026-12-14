@@ -130,6 +130,7 @@ func (s payloadPIDRecoverySink) HolderEvent(id string, ev wsholder.Event) {
 func TestPayloadPIDHostedFreshAttachAfterList(t *testing.T) {
 	const payloadPID = 713
 	admitted := make(chan int, 1)
+	defer close(admitted)
 	hub, _, _, g, _, _ := fixture(t, nil, func(o *core.Options) {
 		starter := o.Starter
 		o.Starter = core.StartFunc(func(ctx context.Context, spec core.SpawnSpec) (core.Process, error) {
