@@ -103,21 +103,34 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 }
 
 func (p remoteSessionDirectory) entryWithOwners(s Session, owned map[string]int) wsremote.SessionDirectoryEntry {
+	compacting := false
+	if host, ok := p.d.agents.(AgentSessionMetaHost); ok {
+		if meta, found := host.SessionMeta(s.ReplyID); found {
+			// Retire-first compaction drops the holder (HostStopped / !Live) while
+			// the summarizer owns the open hosted conversation in RAM.
+			compacting = sessionCompacting(s.Registration, s.Lifecycle, s.EndedAt == "" && !s.Hidden, meta.Compacting)
+		}
+	}
 	mode := wsremote.ManualPoll
 	stopped := s.EndedAt != "" || s.Lifecycle == SessionStopped || !s.Live
-	if p.classify != nil {
-		mode = p.classify(s.ReplyID)
-	} else if stopped {
-		mode = wsremote.Stopped
-	} else if s.Hosted {
-		mode = wsremote.AutoWake
-	}
 	wakeable := p.d.RemoteSessionWakeable(s.ReplyID)
-	if wakeable {
+	if compacting {
 		mode = wsremote.AutoWake
 		stopped = false
 	} else {
-		stopped = stopped || mode == wsremote.Stopped
+		if p.classify != nil {
+			mode = p.classify(s.ReplyID)
+		} else if stopped {
+			mode = wsremote.Stopped
+		} else if s.Hosted {
+			mode = wsremote.AutoWake
+		}
+		if wakeable {
+			mode = wsremote.AutoWake
+			stopped = false
+		} else {
+			stopped = stopped || mode == wsremote.Stopped
+		}
 	}
 	workspace, worktree, plain := p.workspace(s.Registration)
 	dir, branch, ok := p.d.rail.cachedWorktreeInfo(worktree)
@@ -126,9 +139,14 @@ func (p remoteSessionDirectory) entryWithOwners(s Session, owned map[string]int)
 	}
 	state, status := "stopped", "stopped"
 	if !stopped {
-		status, state = "active", "idle"
-		if p.d.snapshots != nil {
-			state = remoteTurnState(p.d.snapshots.lastKnown(p.d.dir, s.ReplyID))
+		status = "active"
+		if compacting {
+			state = "busy"
+		} else {
+			state = "idle"
+			if p.d.snapshots != nil {
+				state = remoteTurnState(p.d.snapshots.lastKnown(p.d.dir, s.ReplyID))
+			}
 		}
 	}
 	updated := s.SnapshotUpdatedAt
