@@ -193,6 +193,9 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 	if row.LockPriority != "" && row.LockPriority != wslock.PriorityNormal {
 		argv = append(argv, "--priority", row.LockPriority)
 	}
+	if row.Owner != "" {
+		argv = append(argv, "--owner", row.Owner)
+	}
 	if row.LockJobBreakaway {
 		argv = append(argv, "--job-breakaway")
 	}
