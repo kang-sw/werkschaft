@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -199,6 +200,8 @@ func TestPooledSummaryActionIODelta(t *testing.T) {
 				pool.err = context.DeadlineExceeded
 			}
 			_, _, _, c := pooledTestRunner(t, pool)
+			wsconfig.CloseWatchers()
+			t.Cleanup(wsconfig.CloseWatchers)
 			var before, after map[string]int64
 			c.do(func() {
 				in := externalRotationInput{rec: c.record(), summary: emptyWorkerSummary(), hasDelta: true}
@@ -222,11 +225,16 @@ func TestPooledSummaryActionIODelta(t *testing.T) {
 			}
 			want := map[string]int64{
 				"file_io_total": 6, "file_io_create_temp": 2, "file_io_atomic_replace": 2, "file_io_stat": 1, "file_io_read_file": 1,
-				"file_io_site:wsagent/record.go:530:create_temp":              1,
-				"file_io_site:wsstate/replace_file_unix.go:11:atomic_replace": 2,
-				"file_io_site:wsdashboard/registry.go:365:stat":               1,
-				"file_io_site:wsdashboard/registry.go:375:read_file":          1,
-				"file_io_site:wsdashboard/registry.go:501:create_temp":        1,
+				"file_io_site:wsagent/record.go:530:create_temp":       1,
+				"file_io_site:wsdashboard/registry.go:365:stat":        1,
+				"file_io_site:wsdashboard/registry.go:375:read_file":   1,
+				"file_io_site:wsdashboard/registry.go:501:create_temp": 1,
+			}
+			if runtime.GOOS == "windows" {
+				want["file_io_site:wsagent/replace_file_windows.go:26:atomic_replace"] = 1
+				want["file_io_site:wsstate/replace_file_windows.go:35:atomic_replace"] = 1
+			} else {
+				want["file_io_site:wsstate/replace_file_unix.go:11:atomic_replace"] = 2
 			}
 			if !reflect.DeepEqual(delta, want) {
 				t.Fatalf("summary setup/pool handoff I/O beyond the retire-first handoff: delta=%v want=%v", delta, want)

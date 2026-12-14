@@ -477,6 +477,8 @@ func TestMeshLegacyRestoreLeavesAdditions(t *testing.T) {
 // Keep the delta failure fixture SQL transactional and explicit.
 func meshSQL(t *testing.T, s *Store, stmt string) {
 	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, err := s.conn.ExecContext(context.Background(), stmt); err != nil {
 		t.Fatal(err)
 	}

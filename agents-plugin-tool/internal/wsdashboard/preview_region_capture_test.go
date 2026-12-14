@@ -9,15 +9,7 @@ import "testing"
 func previewRegionCaptureSource(t *testing.T) string {
 	t.Helper()
 	src := mustAsset(t, "preview-region.js")
-	out := "var window = {};\n" + mustAsset(t, "dashboard-desktop-caps.js") + `
-const compiled = require('../../frontend/node_modules/esbuild').buildSync({
-  entryPoints:['../../frontend/src/lib/capture-projection.ts'],bundle:true,write:false,
-  format:'cjs',platform:'node',logLevel:'silent'
-}).outputFiles[0].text;
-const projectionModule = {exports:{}};
-new Function('module','exports','require',compiled)(projectionModule,projectionModule.exports,require);
-var regionLineageSeq = 0;
-`
+	out := "var window = {};\n" + mustAsset(t, "dashboard-desktop-caps.js") + "\nvar regionLineageSeq = 0;\n"
 	for _, name := range []string{"regionWork", "regionInvalidate", "regionLineage", "regionLineageOutcome",
 		"regionLineageView", "regionCaptureClassify"} {
 		out += composerFunc(t, src, name)
@@ -79,7 +71,9 @@ assert.equal(cause(chain({}, crossOrigin, beyond)), 'unavailable', 'no host past
 func TestPreviewRegionCaptureLineageOutcome(t *testing.T) {
 	runNode(t, "preview capture lineage outcome", previewRegionCaptureSource(t)+`
 const assert = require('node:assert/strict');
-const {projectCaptureContext, legacyLineageProjection, captureLineageState} = projectionModule.exports;
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+let projectCaptureContext, legacyLineageProjection, captureLineageState;
 function session(deadline, frame) {
   const posted = [];
   return {resultSeq:0, closed:false, work:null, lineagePending:null, posted,
@@ -100,6 +94,8 @@ async function run(deadline, frame, answer) {
   return {s, reply};
 }
 (async () => {
+  ({projectCaptureContext, legacyLineageProjection, captureLineageState} =
+    await import(pathToFileURL(path.resolve('assets/generated/preview-region-capture.mjs')).href));
   // The deadline elapses with the job still current: timeout.
   let r = await run(20, true);
   assert.equal(r.reply.outcome, 'timeout');
