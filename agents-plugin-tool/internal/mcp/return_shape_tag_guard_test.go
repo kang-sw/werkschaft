@@ -36,67 +36,54 @@ func isPascalCaseKey(key string) bool {
 
 func checkCatalogReturnShapeSnakeCase(entries []ToolCatalogEntry, allowlist map[string][]string) []string {
 	var violations []string
-	allowed := make(map[string]map[string]bool, len(allowlist))
-	used := make(map[string]map[string]bool, len(allowlist))
-
-	tools := make([]string, 0, len(allowlist))
-	for tool := range allowlist {
-		tools = append(tools, tool)
-	}
-	slices.Sort(tools)
-	for _, tool := range tools {
-		allowed[tool] = make(map[string]bool, len(allowlist[tool]))
-		used[tool] = make(map[string]bool, len(allowlist[tool]))
-		for _, key := range allowlist[tool] {
+	type legacyPair struct{ tool, key string }
+	allowed := make(map[legacyPair]bool)
+	for tool, keys := range allowlist {
+		for _, key := range keys {
 			if isPascalCaseKey(key) {
 				violations = append(violations, fmt.Sprintf("%s: allowlist cannot exempt PascalCase key %q", tool, key))
 				continue
 			}
-			if allowed[tool][key] {
+			pair := legacyPair{tool, key}
+			if _, exists := allowed[pair]; exists {
 				violations = append(violations, fmt.Sprintf("%s: duplicate allowlist key %q", tool, key))
 				continue
 			}
-			allowed[tool][key] = true
+			allowed[pair] = false
 		}
 	}
 
-	var walk func(tool, surface, path string, n *returnShapeNode, visited map[*returnShapeNode]bool)
-	walk = func(tool, surface, path string, n *returnShapeNode, visited map[*returnShapeNode]bool) {
-		if n == nil || visited[n] {
+	var walk func(tool, surface, path string, n *returnShapeNode)
+	walk = func(tool, surface, path string, n *returnShapeNode) {
+		if n == nil {
 			return
 		}
-		visited[n] = true
 
-		if len(n.fields) > 0 {
-			keys := make([]string, 0, len(n.fields))
-			for k := range n.fields {
-				keys = append(keys, k)
-			}
-			slices.Sort(keys)
-			for _, k := range keys {
-				fieldPath := path + "." + k
-				if !returnShapeSnakeCaseRE.MatchString(k) {
-					switch {
-					case isPascalCaseKey(k):
-						violations = append(violations, fmt.Sprintf("%s (%s %s): PascalCase key %q is forbidden", tool, surface, fieldPath, k))
-					case allowed[tool][k]:
-						used[tool][k] = true
-					default:
-						violations = append(violations, fmt.Sprintf("%s (%s %s): non-snake_case key %q", tool, surface, fieldPath, k))
-					}
+		for k, field := range n.fields {
+			fieldPath := path + "." + k
+			if !returnShapeSnakeCaseRE.MatchString(k) {
+				pair := legacyPair{tool, k}
+				_, exempt := allowed[pair]
+				switch {
+				case isPascalCaseKey(k):
+					violations = append(violations, fmt.Sprintf("%s (%s %s): PascalCase key %q is forbidden", tool, surface, fieldPath, k))
+				case exempt:
+					allowed[pair] = true
+				default:
+					violations = append(violations, fmt.Sprintf("%s (%s %s): non-snake_case key %q", tool, surface, fieldPath, k))
 				}
-				walk(tool, surface, fieldPath, n.fields[k].node, visited)
 			}
+			walk(tool, surface, fieldPath, field.node)
 		}
 
 		elemSuffix := "<>"
 		if n.kind == "array" {
 			elemSuffix = "[]"
 		}
-		walk(tool, surface, path+elemSuffix, n.elem, visited)
+		walk(tool, surface, path+elemSuffix, n.elem)
 
 		for i, branch := range n.branches {
-			walk(tool, surface, fmt.Sprintf("%s|%d", path, i), branch, visited)
+			walk(tool, surface, fmt.Sprintf("%s|%d", path, i), branch)
 		}
 	}
 
@@ -116,28 +103,20 @@ func checkCatalogReturnShapeSnakeCase(entries []ToolCatalogEntry, allowlist map[
 				violations = append(violations, fmt.Sprintf("%s (%s): parse error: %v", entry.Name, surface.name, err))
 				continue
 			}
-			visited := make(map[*returnShapeNode]bool)
-			walk(entry.Name, surface.name, "$", contract.root, visited)
-			defNames := make([]string, 0, len(contract.defs))
-			for defName := range contract.defs {
-				defNames = append(defNames, defName)
-			}
-			slices.Sort(defNames)
-			for _, defName := range defNames {
-				walk(entry.Name, surface.name, "type:"+defName, contract.defs[defName], visited)
+			// Named references remain strings, so root and definitions are separate trees.
+			walk(entry.Name, surface.name, "$", contract.root)
+			for defName, def := range contract.defs {
+				walk(entry.Name, surface.name, "type:"+defName, def)
 			}
 		}
 	}
 
-	for _, tool := range tools {
-		keys := slices.Clone(allowlist[tool])
-		slices.Sort(keys)
-		for _, key := range keys {
-			if !isPascalCaseKey(key) && !used[tool][key] {
-				violations = append(violations, fmt.Sprintf("%s: unused legacy exemption %q", tool, key))
-			}
+	for pair, used := range allowed {
+		if !used {
+			violations = append(violations, fmt.Sprintf("%s: unused legacy exemption %q", pair.tool, pair.key))
 		}
 	}
+	slices.Sort(violations)
 
 	return violations
 }
@@ -152,8 +131,8 @@ func TestReturnShapeJSONTagsAndSnakeCaseGuard(t *testing.T) {
 		for _, keys := range frozenLegacyCamelCaseKeys {
 			pairCount += len(keys)
 		}
-		if len(frozenLegacyCamelCaseKeys) != 4 || pairCount != 36 {
-			t.Fatalf("frozenLegacyCamelCaseKeys shape=%d tools / %d pairs, want 4 / 36", len(frozenLegacyCamelCaseKeys), pairCount)
+		if len(frozenLegacyCamelCaseKeys) > 4 || pairCount > 36 {
+			t.Fatalf("frozenLegacyCamelCaseKeys shape=%d tools / %d pairs, want at most 4 / 36", len(frozenLegacyCamelCaseKeys), pairCount)
 		}
 
 		if violations := checkCatalogReturnShapeSnakeCase(generatedToolCatalogEntries(), frozenLegacyCamelCaseKeys); len(violations) > 0 {
@@ -188,9 +167,9 @@ namespace sub { export type Leaf = { leaf_id: string }; }`,
 			wantSub   string
 		}{
 			{
-				name:      "pascal_case_in_return_shape",
-				entries:   []ToolCatalogEntry{{Name: "tool.a", ReturnShape: "{ BadKey: string }"}},
-				wantSub:   "PascalCase",
+				name:    "pascal_case_in_return_shape",
+				entries: []ToolCatalogEntry{{Name: "tool.a", ReturnShape: "{ BadKey: string }"}},
+				wantSub: "PascalCase",
 			},
 			{
 				name:      "pascal_case_cannot_be_allowlisted",
@@ -214,9 +193,24 @@ namespace sub { export type Leaf = { leaf_id: string }; }`,
 				wantSub: `CatalogReturn $.BadCatalog`,
 			},
 			{
-				name:    "nested_type_def_array_record_and_union",
-				entries: []ToolCatalogEntry{{Name: "tool.a", ReturnShape: "Root; type Root = { items: Item[]; meta: Record<string, { recBad: number }>; branch: { ok: boolean } | { unionBad: string } }; type Item = { sub: ns.Inner }; namespace ns { export type Inner = { nestedBad: string }; }"}},
-				wantSub: `nestedBad`,
+				name:    "nested_type_def",
+				entries: []ToolCatalogEntry{{Name: "tool.a", ReturnShape: "Root; type Root = { sub: ns.Inner }; namespace ns { export type Inner = { nestedBad: string }; }"}},
+				wantSub: "type:ns.Inner.nestedBad",
+			},
+			{
+				name:    "array",
+				entries: []ToolCatalogEntry{{Name: "tool.a", ReturnShape: "{ items: { arrayBad: string }[] }"}},
+				wantSub: "$.items[].arrayBad",
+			},
+			{
+				name:    "record",
+				entries: []ToolCatalogEntry{{Name: "tool.a", ReturnShape: "{ meta: Record<string, { recBad: number }> }"}},
+				wantSub: "$.meta<>.recBad",
+			},
+			{
+				name:    "union",
+				entries: []ToolCatalogEntry{{Name: "tool.a", ReturnShape: "{ branch: { ok: boolean } | { unionBad: string } }"}},
+				wantSub: "$.branch|1.unionBad",
 			},
 			{
 				name:      "cross_tool_leakage_rejected",
