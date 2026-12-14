@@ -579,7 +579,10 @@ class RuntimeManager extends EventEmitter {
         await this._finish(result, lc);
         return true;
       }
-    } catch (error) { this.log(`Rollback to the last known good stage failed: ${error.message}`); }
+    } catch (error) {
+      this._setStartupProgress(null);
+      this.log(`Rollback to the last known good stage failed: ${error.message}`);
+    }
     try { await this.connect('connect', { bundledOnly: true, excludeSha }); return true; } catch (error) {
       this.log(`Rollback to the bundled daemon failed: ${error.message}`);
       this.emit('lost', error.message);

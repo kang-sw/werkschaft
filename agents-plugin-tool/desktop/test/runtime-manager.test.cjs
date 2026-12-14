@@ -6,11 +6,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { fixture } = require('../scripts/daemon-fixture.cjs');
 const identity = require('../electron/identity.cjs');
 const { RuntimeManager, QUARANTINE_CAP } = require('../electron/runtime-manager.cjs');
+const { LOCAL_CHANNELS, CONNECT_PAGE, installLocalPages } = require('../electron/local-pages.cjs');
 const lkg = require('../electron/lkg.cjs');
 const { PLATFORM, BINARY, World, autoClock, stageRuntime } = require('./runtime-harness.cjs');
+const { FakeIpcMain, FakeWebContents, FakeWindow } = require('./e1-fakes.cjs');
 
 function setup(t, options = {}) {
   const fx = fixture(t, PLATFORM);
@@ -134,21 +137,124 @@ test('python missing and an unusable package carry their codes', async (t) => {
   await assert.rejects(broken.manager.connect(), error => error.code === 'no-package' && error.payload.variant === 'HashMismatch');
 });
 
-test('a failed bundled start falls back to the LKG stage', async (t) => {
-  const { manager, world } = setup(t);
-  await manager.connect();
-  world.stop();
-  // The bundled package now fails to start; the recorded stage still works.
+test('a failed bundled start falls back to the LKG stage and clears stale startup progress', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  s.world.stop();
+
+  // Simulate a cold start (unpinned CONNECT_VIEW) with the LKG stage already
+  // recorded from the prior run.
+  const manager = new RuntimeManager({ ...devOptions(s), env: s.env });
+  const ipcMain = new FakeIpcMain();
+  const contents = new FakeWebContents(pathToFileURL(CONNECT_PAGE).href);
+  const window = new FakeWindow(contents);
+  const localPages = installLocalPages({ ipcMain, getMainWindow: () => window, runtime: manager });
+  t.after(() => localPages.dispose());
+
+  let lkgStarted, releaseLkg;
+  const lkgEntered = new Promise(resolve => { lkgStarted = resolve; });
+  const lkgGate = new Promise(resolve => { releaseLkg = resolve; });
+  t.after(() => releaseLkg());
+
+  // The bundled package emits metadata progress before failing; the recorded
+  // LKG stage is silent (emits no progress lines) and stays open until released.
   let first = true;
-  world.onStart = (ctx) => {
-    if (first) { first = false; return { code: 1, stderr: 'bundled broke' }; }
-    return world.startPackage(ctx);
+  s.world.onStart = async (ctx) => {
+    if (first) {
+      first = false;
+      if (ctx.env.WS_DASHBOARD_EXPECTED_HASH) {
+        ctx.child.stdout.write(`WS_EXECUTABLE_IDENTITY ${ctx.env.WS_DASHBOARD_EXPECTED_HASH}\n`);
+      }
+      ctx.child.stdout.write(JSON.stringify({ startup_progress: { stage: 'metadata', seq: 2, total: 7 } }) + '\n');
+      return { code: 1, stderr: 'bundled broke' };
+    }
+    lkgStarted();
+    await lkgGate;
+    return s.world.startPackage(ctx);
   };
-  const result = await manager.connect();
+
+  const pending = manager.connect();
+  await lkgEntered;
+
+  // During the silent LKG fallback attempt, stale metadata from the failed
+  // bundled candidate must already be cleared and must not replay on reload.
+  assert.equal(manager.startupProgress(), null);
+  assert.equal(localPages.startupProgress(), null);
+  assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
+    { stage: 'metadata', seq: 2, total: 7 },
+    null,
+  ]);
+  contents.emit('did-finish-load');
+  assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
+    { stage: 'metadata', seq: 2, total: 7 },
+    null,
+  ], 'connect-view reload during silent LKG fallback must not replay failed candidate progress');
+
+  releaseLkg();
+  const result = await pending;
   assert.equal(result.source, 'lkg');
   assert.equal(result.fallback.lkg, 'running');
   assert.equal(result.notice.kind, 'fallback');
   assert.match(result.notice.title, /Safe Fallback v0\.50\.1-dev/);
+  assert.equal(manager.startupProgress(), null);
+  assert.equal(localPages.startupProgress(), null);
+});
+
+test('a started bundled candidate that fails settle clears stale progress when entering silent LKG fallback', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  s.world.stop();
+
+  const manager = new RuntimeManager({ ...devOptions(s), env: s.env });
+  const ipcMain = new FakeIpcMain();
+  const contents = new FakeWebContents(pathToFileURL(CONNECT_PAGE).href);
+  const window = new FakeWindow(contents);
+  const localPages = installLocalPages({ ipcMain, getMainWindow: () => window, runtime: manager });
+  t.after(() => localPages.dispose());
+
+  let lkgStarted, releaseLkg;
+  const lkgEntered = new Promise(resolve => { lkgStarted = resolve; });
+  const lkgGate = new Promise(resolve => { releaseLkg = resolve; });
+  t.after(() => releaseLkg());
+
+  let first = true;
+  s.world.onStart = async (ctx) => {
+    if (first) {
+      first = false;
+      if (ctx.env.WS_DASHBOARD_EXPECTED_HASH) {
+        ctx.child.stdout.write(`WS_EXECUTABLE_IDENTITY ${ctx.env.WS_DASHBOARD_EXPECTED_HASH}\n`);
+      }
+      ctx.child.stdout.write(JSON.stringify({ startup_progress: { stage: 'server', seq: 5, total: 7 } }) + '\n');
+      // Report started outcome without bringing up an answering /health daemon so settle() fails into fallBack -> launchKept.
+      ctx.child.stdout.write(JSON.stringify({ outcome: 'started', pid: 9999, port: 49999, version: '0.50.1-dev' }) + '\n');
+      return { code: 0 };
+    }
+    lkgStarted();
+    await lkgGate;
+    return s.world.startPackage(ctx);
+  };
+
+  const pending = manager.connect();
+  await lkgEntered;
+
+  assert.equal(manager.startupProgress(), null);
+  assert.equal(localPages.startupProgress(), null);
+  assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
+    { stage: 'server', seq: 5, total: 7 },
+    null,
+  ]);
+  contents.emit('did-finish-load');
+  assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
+    { stage: 'server', seq: 5, total: 7 },
+    null,
+  ]);
+
+  releaseLkg();
+  const result = await pending;
+  assert.equal(result.source, 'lkg');
+  assert.equal(result.fallback.lkg, 'running');
+  assert.equal(manager.startupProgress(), null);
+  assert.equal(localPages.startupProgress(), null);
 });
 
 test('auto-fetch: 10 min after start, then 6 h +-10%; a newer runtime becomes pending', async (t) => {

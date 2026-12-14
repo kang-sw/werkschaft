@@ -60,9 +60,14 @@ class NativeLifecycle {
     return { name: candidate.stageName, version: candidate.version, binarySha256: candidate.binarySha256, candidate };
   }
 
+  _clearProgress() {
+    if (typeof this.onProgress === 'function') this.onProgress(null);
+  }
+
   // The stage is kept once a starter process exists, even if that start later
   // fails: the process may already run from it. A refused spawn drops it.
   async launch(staged, identity, replace) {
+    this._clearProgress();
     let launch;
     try {
       launch = await launchCandidate({
@@ -72,6 +77,7 @@ class NativeLifecycle {
     } catch { launch = emptyLaunch(); }
     if (!staged.kept) staged.discard();
     else this.lastLaunched = staged.candidate;
+    if (!launch.started) this._clearProgress();
     return launch;
   }
 
@@ -113,14 +119,17 @@ class NativeLifecycle {
   // LKG uses the same read-only canonical selection as a normal launch. A
   // null predecessor is not permission to publish; Go arbitrates late winners.
   async launchKept(candidate) {
+    this._clearProgress();
+    let launch;
     try {
-      const launch = await launchCandidate({
+      launch = await launchCandidate({
         candidate, cache: this.cache, identity: null, replace: false, platform: this.platform, env: this.env,
         spawn: this.spawn, timers: this.timers, now: this.now, onProgress: this.onProgress, log: this.log,
       });
-      if (launch.spawned) this.lastLaunched = candidate;
-      return launch;
-    } catch { return emptyLaunch(); }
+    } catch { launch = emptyLaunch(); }
+    if (launch.spawned) this.lastLaunched = candidate;
+    if (!launch.started) this._clearProgress();
+    return launch;
   }
 
   collect(launched, running) {
