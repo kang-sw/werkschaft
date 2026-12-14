@@ -405,7 +405,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T10:29:32Z"
+        "touched_at": "2026-12-14T10:29:52Z",
+        "impl": {
+          "branch": "impl/develop/study-bluff-aging"
+        }
       }
     },
     "261214-bug-wsagent-held-turn-notice-and-reviewer-contract": {
