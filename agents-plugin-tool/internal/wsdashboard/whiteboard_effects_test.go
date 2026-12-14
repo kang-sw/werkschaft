@@ -451,6 +451,12 @@ func TestWhiteboardPanelPreviewViewMetadata(t *testing.T) {
 			[]string{"Context", "Bounded article", "Short subtitle", "First important point & conclusion."}, []string{"BODY-SECRET"}},
 		{"nested diagram", `<ws:view><v:row><v:card><v:mermaid title="Architecture &amp; flow">graph TD; BODY-SECRET-->B</v:mermaid></v:card></v:row></ws:view>`,
 			[]string{"Architecture & flow"}, []string{"graph TD", "BODY-SECRET"}},
+		{"nested chart", `<ws:view><v:row><v:card><v:chart title="Latency &amp; throughput">{"mark":"bar","data":{"values":[{"phase":"BODY-SECRET","ms":42}]}}</v:chart></v:card></v:row></ws:view>`,
+			[]string{"Latency & throughput"}, []string{"BODY-SECRET", `"mark"`}},
+		{"untitled chart", `<ws:view><v:chart>{"mark":"bar","data":{"values":[{"phase":"BODY-SECRET","ms":42}]}}</v:chart></ws:view>`,
+			[]string{"Inline HTML content"}, []string{"BODY-SECRET", `"mark"`}},
+		{"chart inside lead", `<ws:view><v:lead>Before<v:chart title="Latency">{"mark":"bar","BODY-SECRET":1}</v:chart>after</v:lead></ws:view>`,
+			[]string{"Before after", "Latency"}, []string{"BODY-SECRET", `"mark"`}},
 		{"entities", `<ws:view><v:article title="A &amp; B &lt; C &#x96EA; &quot;quote&quot; &amp;amp;"><v:lead>One &amp; two &amp;lt;b&amp;gt;</v:lead></v:article></ws:view>`,
 			[]string{`A & B < C 雪 "quote" &amp;`, "One & two &lt;b&gt;"}, nil},
 		{"mixed", "Before **prose**.\n\n" + `<ws:view><v:article title="Middle"><v:lead>Summary</v:lead>BODY-SECRET</v:article></ws:view>` + "\n\nAfter prose.",
@@ -544,6 +550,10 @@ func TestWhiteboardPanelPreviewViewFormatting(t *testing.T) {
 		}
 		if !strings.Contains(out, `">`+label+`</span> <strong>Architecture &amp; flow</strong>`) {
 			t.Fatal(out)
+		}
+		chartOut := string(whiteboardPanelPreview(`<ws:view><v:chart title="Latency &amp; P95">{"BODY-SECRET":1}</v:chart></ws:view>`, lang))
+		if !strings.Contains(chartOut, `">`+label+`</span> <strong>Latency &amp; P95</strong>`) || strings.Contains(chartOut, "BODY-SECRET") {
+			t.Fatalf("chart preview (%s): %s", lang, chartOut)
 		}
 	}
 	for _, title := range []string{"雪の題", "!title!", "[title]", `\title\`, "*title*", "&title&"} {

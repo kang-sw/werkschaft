@@ -30,7 +30,7 @@ func originalBoard(t *testing.T, v View) string {
 			return boardLegacyTemplates.ReadFile("testdata/board-json-legacy/" + name)
 		}
 		return embeddedAsset(name)
-	}, loadGeneratedViewScript)
+	}, generatedScripts{view: loadGeneratedViewScript, chart: loadGeneratedChartScript})
 	if err != nil {
 		t.Fatal(err)
 	}

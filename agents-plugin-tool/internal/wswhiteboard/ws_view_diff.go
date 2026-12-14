@@ -31,10 +31,14 @@ type wsViewDiff struct {
 }
 
 var (
-	wsvMermaid   = regexp.MustCompile(`(?is)<v:mermaid(\b[^>]*)>(.*?)</v:mermaid>`)
-	wsvTermOpen  = regexp.MustCompile(`(?i)<v:term([\s/>])`)
-	wsvTermClose = regexp.MustCompile(`(?i)</v:term\s*>`)
-	wsvSelfOpen  = regexp.MustCompile(`(?i)<((?:ws|v):[a-z][a-z0-9-]*)([\s/>])`)
+	wsvMermaid      = regexp.MustCompile(`(?is)<v:mermaid(\b[^>]*)>(.*?)</v:mermaid>`)
+	wsvChart        = regexp.MustCompile(`(?is)<v:chart(\b[^>]*)>(.*?)</v:chart>`)
+	wsvOpaqueOpen   = regexp.MustCompile(`(?i)<(v:(?:mermaid|chart))([\s/>])`)
+	wsvMermaidClose = regexp.MustCompile(`(?i)</v:mermaid\s*>`)
+	wsvChartClose   = regexp.MustCompile(`(?i)</v:chart\s*>`)
+	wsvTermOpen     = regexp.MustCompile(`(?i)<v:term([\s/>])`)
+	wsvTermClose    = regexp.MustCompile(`(?i)</v:term\s*>`)
+	wsvSelfOpen     = regexp.MustCompile(`(?i)<((?:ws|v):[a-z][a-z0-9-]*)([\s/>])`)
 )
 
 func wsvSet(s string) map[string]bool {
@@ -47,7 +51,7 @@ func wsvSet(s string) map[string]bool {
 
 var wsvDangerous = wsvSet("script iframe object embed style link form base meta template foreignobject")
 var wsvWrappers = wsvSet("ws:view v:article v:steps v:split v:grid v:stack v:row v:compare v:tabs v:tab v:when v:drawer ul ol")
-var wsvAtomic = wsvSet("v:card v:callout v:deep v:mermaid v:figure v:metric v:kv v:lead v:badge v:trigger v:popover")
+var wsvAtomic = wsvSet("v:card v:callout v:deep v:mermaid v:chart v:figure v:metric v:kv v:lead v:badge v:trigger v:popover")
 var wsvLeaves = wsvSet("p h1 h2 h3 h4 h5 h6 li pre table blockquote div hr figure dl details")
 var wsvWords = wsvSet("p h1 h2 h3 h4 h5 h6 li pre blockquote table v:lead")
 
@@ -128,11 +132,13 @@ func wsvStripAttr(raw, target string) string {
 
 type wsvOpaque struct{ attrs, body string }
 type wsvTree struct {
-	root  *wsvUnit
-	nodes map[string]*xhtml.Node
-	locs  map[*xhtml.Node]string
-	mmd   []wsvOpaque
-	terms []string
+	root      *wsvUnit
+	nodes     map[string]*xhtml.Node
+	locs      map[*xhtml.Node]string
+	mmd       []wsvOpaque
+	charts    []wsvOpaque
+	terms     []string
+	findClose func(*regexp.Regexp, string) []int
 }
 type wsvUnit struct {
 	node                              *xhtml.Node
@@ -141,14 +147,68 @@ type wsvUnit struct {
 }
 
 func (t *wsvTree) protect(src string) string {
-	src = wsvMermaid.ReplaceAllStringFunc(src, func(raw string) string {
-		m := wsvMermaid.FindStringSubmatch(raw)
-		idx := len(t.mmd)
-		t.mmd = append(t.mmd, wsvOpaque{m[1], m[2]})
-		return "<v:mermaid" + m[1] + ` data-wsv-mmd-idx="` + strconv.Itoa(idx) + `"></v:mermaid>`
-	})
 	var out strings.Builder
 	pos, scan := 0, 0
+	findClose := t.findClose
+	if findClose == nil {
+		findClose = (*regexp.Regexp).FindStringIndex
+	}
+	mermaidClosable, chartClosable := true, true
+	for scan < len(src) {
+		m := wsvOpaqueOpen.FindStringSubmatchIndex(src[scan:])
+		if m == nil {
+			break
+		}
+		start := scan + m[0]
+		tag := strings.ToLower(src[scan+m[2] : scan+m[3]])
+		attrStart := start + 1 + len(tag)
+		end := wsvTagEnd(src, attrStart)
+		if end < 0 {
+			break
+		}
+		attrs := src[attrStart:end]
+		trimmed := strings.TrimRight(attrs, " \t\r\n\f")
+		idxAttr := "data-wsv-mmd-idx"
+		closeRE := wsvMermaidClose
+		store := &t.mmd
+		closable := &mermaidClosable
+		if tag == "v:chart" {
+			idxAttr = "data-wsv-chart-idx"
+			closeRE = wsvChartClose
+			store = &t.charts
+			closable = &chartClosable
+		}
+		out.WriteString(src[pos:start])
+		if strings.HasSuffix(trimmed, "/") {
+			out.WriteString("<" + tag + wsvStripAttr(trimmed[:len(trimmed)-1], idxAttr) + "/>")
+			pos, scan = end+1, end+1
+			continue
+		}
+		// Once a closing tag is absent from the remainder, later openings of that
+		// kind cannot match either; skip rescanning so protect stays O(N).
+		var close []int
+		if *closable {
+			close = findClose(closeRE, src[end+1:])
+			if close == nil {
+				*closable = false
+			}
+		}
+		if close == nil {
+			out.WriteString("<" + tag + wsvStripAttr(attrs, idxAttr) + ">")
+			pos, scan = end+1, end+1
+			continue
+		}
+		closeStart, closeEnd := end+1+close[0], end+1+close[1]
+		idx := len(*store)
+		cleanAttrs := wsvStripAttr(attrs, idxAttr)
+		*store = append(*store, wsvOpaque{cleanAttrs, src[end+1 : closeStart]})
+		out.WriteString("<" + tag + cleanAttrs + " " + idxAttr + `="` + strconv.Itoa(idx) + `"></` + tag + ">")
+		pos, scan = closeEnd, closeEnd
+	}
+	out.WriteString(src[pos:])
+	src = out.String()
+	out.Reset()
+	pos, scan = 0, 0
 	for scan < len(src) {
 		m := wsvTermOpen.FindStringIndex(src[scan:])
 		if m == nil {
@@ -232,7 +292,7 @@ func wsvHeaderAttrs(tag string) map[string]bool {
 func wsvAttrs(n *xhtml.Node, include func(string) bool) string {
 	var attrs []string
 	for _, a := range n.Attr {
-		if a.Key == "data-wsv-diff" || a.Key == "data-wsv-mmd-idx" || a.Key == "data-wsv-term-idx" {
+		if a.Key == "data-wsv-diff" || a.Key == "data-wsv-mmd-idx" || a.Key == "data-wsv-chart-idx" || a.Key == "data-wsv-term-idx" {
 			continue
 		}
 		if include == nil || include(a.Key) {
@@ -323,7 +383,7 @@ func (t *wsvTree) source(n *xhtml.Node, omitLists bool) string {
 		}
 		c := &xhtml.Node{Type: n.Type, Data: n.Data, DataAtom: n.DataAtom, Namespace: n.Namespace}
 		for _, a := range n.Attr {
-			if a.Key != "data-wsv-diff" && a.Key != "data-wsv-term-idx" && a.Key != "data-wsv-mmd-idx" {
+			if a.Key != "data-wsv-diff" && a.Key != "data-wsv-term-idx" && a.Key != "data-wsv-mmd-idx" && a.Key != "data-wsv-chart-idx" {
 				c.Attr = append(c.Attr, a)
 			}
 		}
@@ -332,6 +392,13 @@ func (t *wsvTree) source(n *xhtml.Node, omitLists bool) string {
 			if err == nil && i >= 0 && i < len(t.mmd) {
 				// RawNode is only serialized into escaped <pre> or sanitized HTML.
 				return &xhtml.Node{Type: xhtml.RawNode, Data: "<v:mermaid" + wsvStripAttr(t.mmd[i].attrs, "data-wsv-diff") + ">" + t.mmd[i].body + "</v:mermaid>"}
+			}
+		}
+		if n.Type == xhtml.ElementNode && n.Data == "v:chart" {
+			i, err := strconv.Atoi(wsvAttr(n, "data-wsv-chart-idx"))
+			if err == nil && i >= 0 && i < len(t.charts) {
+				// RawNode is only serialized into escaped <pre> or sanitized HTML.
+				return &xhtml.Node{Type: xhtml.RawNode, Data: "<v:chart" + wsvStripAttr(t.charts[i].attrs, "data-wsv-diff") + ">" + t.charts[i].body + "</v:chart>"}
 			}
 		}
 		if n.Type == xhtml.ElementNode && n.Data == "v:term" {
@@ -355,10 +422,10 @@ func (t *wsvTree) source(n *xhtml.Node, omitLists bool) string {
 	return b.String()
 }
 
-// Mermaid extraction precedes term extraction, so a protected term definition
-// can itself contain Mermaid placeholders. Restore those before serialization.
+// Mermaid and chart extraction precede term extraction, so a protected term
+// definition can itself contain those placeholders. Restore them before serialization.
 func (t *wsvTree) restoreTermBody(body string) string {
-	return wsvMermaid.ReplaceAllStringFunc(body, func(raw string) string {
+	body = wsvMermaid.ReplaceAllStringFunc(body, func(raw string) string {
 		z := xhtml.NewTokenizer(strings.NewReader(raw))
 		if z.Next() != xhtml.StartTagToken {
 			return raw
@@ -369,6 +436,18 @@ func (t *wsvTree) restoreTermBody(body string) string {
 			return raw
 		}
 		return "<v:mermaid" + t.mmd[i].attrs + ">" + t.mmd[i].body + "</v:mermaid>"
+	})
+	return wsvChart.ReplaceAllStringFunc(body, func(raw string) string {
+		z := xhtml.NewTokenizer(strings.NewReader(raw))
+		if z.Next() != xhtml.StartTagToken {
+			return raw
+		}
+		n := z.Token()
+		i, err := strconv.Atoi(wsvAttr(&xhtml.Node{Attr: n.Attr}, "data-wsv-chart-idx"))
+		if err != nil || i < 0 || i >= len(t.charts) {
+			return raw
+		}
+		return "<v:chart" + t.charts[i].attrs + ">" + t.charts[i].body + "</v:chart>"
 	})
 }
 
@@ -400,7 +479,7 @@ func (t *wsvTree) unit(n *xhtml.Node) *wsvUnit {
 	}
 	if !wsvWrappers[n.Data] && n.Data != "v:beat" && n.Data != "v:step" {
 		u.key = n.Data + " " + strings.Join(strings.Fields(t.source(n, false)), " ")
-		if n.Data == "v:mermaid" {
+		if n.Data == "v:mermaid" || n.Data == "v:chart" {
 			u.key = n.Data + " " + t.source(n, false)
 		}
 		return u
