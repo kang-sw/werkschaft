@@ -535,7 +535,14 @@
       }
     },
     "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
-      "registered_at": "2026-12-14T20:51:35Z"
+      "registered_at": "2026-12-14T20:51:35Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T22:12:57Z"
+      }
     },
     "261215-bug-sweep14-rail-history-boundary-and-wait-guard": {
       "registered_at": "2026-12-14T21:18:59Z",
