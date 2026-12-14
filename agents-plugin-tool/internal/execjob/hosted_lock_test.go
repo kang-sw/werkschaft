@@ -78,7 +78,7 @@ func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
 		t.Fatalf("view = %+v", v)
 	}
 	spawn := fx.holders.spawnOf(v.HolderID)
-	want := []string{"/native/ws-mcp", "lock", "--domain", v.LockDomain, "--lane", "build", "--eta", "15m", "--lock-root", root, "--profile-file", profile, "--"}
+	want := []string{"/native/ws-mcp", "lock", "--domain", v.LockDomain, "--lane", "build", "--eta", "15m", "--owner", "lead", "--lock-root", root, "--profile-file", profile, "--"}
 	want = append(want, v.Argv...)
 	if !reflect.DeepEqual(spawn.Argv, want) {
 		t.Fatalf("spawn=%q want=%q", spawn.Argv, want)
@@ -111,6 +111,16 @@ func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
 	defer projection.mu.Unlock()
 	if len(projection.untracked) != 1 || projection.untracked[0] != v.LockDomain {
 		t.Fatal(projection.untracked)
+	}
+}
+
+func TestHostedLockOmitsEmptyOwner(t *testing.T) {
+	h := &Hosted{opts: HostedOptions{LockBinary: "ws-mcp"}}
+	row := HostedJobRow{LockDomain: uuid.NewString(), LockLane: "default"}
+	got := h.lockedArgv(row, []string{"tool", "--owner", "payload"}, &LockSpec{})
+	want := []string{"ws-mcp", "lock", "--domain", row.LockDomain, "--lane", "default", "--", "tool", "--owner", "payload"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("argv=%q want=%q", got, want)
 	}
 }
 
@@ -236,7 +246,7 @@ func TestHostedLockWave2aOptionsPropagation(t *testing.T) {
 		t.Fatalf("view=%+v", v)
 	}
 	spawn := fx.holders.spawnOf(v.HolderID)
-	want := []string{"/native/ws-mcp", "lock", "--domain", v.LockDomain, "--lane", "build", "--exclusive", "--priority", "user", "--job-breakaway", "--lock-root", root, "--profile-file", filepath.Join(root, "absent"), "--"}
+	want := []string{"/native/ws-mcp", "lock", "--domain", v.LockDomain, "--lane", "build", "--exclusive", "--priority", "user", "--owner", "lead", "--job-breakaway", "--lock-root", root, "--profile-file", filepath.Join(root, "absent"), "--"}
 	want = append(want, v.Argv...)
 	if !reflect.DeepEqual(spawn.Argv, want) {
 		t.Fatalf("spawn=%q want=%q", spawn.Argv, want)
