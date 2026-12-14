@@ -48,6 +48,7 @@ func TestParseTarArgsAdmitted(t *testing.T) {
 		{"linux", []string{"-tf", "dir/x:y.tar"}, "dir/x:y.tar"},
 		{"windows", []string{"-tf", `C:\Users\u\a.zip`}, `C:\Users\u\a.zip`},
 		{"windows", []string{"-tf", "c:/a.tar"}, "c:/a.tar"},
+		{"windows", []string{"-tf", `dir\x:y.tar`}, `dir\x:y.tar`},
 	}
 	for _, tc := range cases {
 		got, err := parseTarArgs(tc.goos, tc.args)
@@ -102,6 +103,10 @@ func TestParseTarArgsRefused(t *testing.T) {
 		{"linux", []string{"-tf", "host:archive.tar"}, "remote host:path"},
 		{"linux", []string{"-tf", "user@host:archive.tar"}, "remote host:path"},
 		{"linux", []string{"-tf", `C:\a.tar`}, "remote host:path"},
+		{"linux", []string{"-tf", `x\y:a.tar`}, "remote host:path"},
+		{"linux", []string{"-tf", `x\y@h:a.tar`}, "remote host:path"},
+		{"darwin", []string{"-tf", `x\y:a.tar`}, "remote host:path"},
+		{"darwin", []string{"-tf", `x\y@h:a.tar`}, "remote host:path"},
 		{"windows", []string{"-tf", "C:archive.tar"}, "remote host:path"},
 		{"windows", []string{"-tf", "host:archive.tar"}, "remote host:path"},
 	}
@@ -562,6 +567,21 @@ func TestReadOnlyArchiveLaunchIntegration(t *testing.T) {
 	}
 }
 
+// fsCaseInsensitive reports whether dir sits on a case-insensitive filesystem
+// by creating a probe file and lstat'ing its upper-case spelling.
+func fsCaseInsensitive(t *testing.T, dir string) bool {
+	t.Helper()
+	lower := filepath.Join(dir, "caseprobe")
+	f, err := os.OpenFile(lower, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	defer func() { _ = os.Remove(lower) }()
+	_, err = os.Lstat(filepath.Join(dir, "CASEPROBE"))
+	return err == nil
+}
+
 func TestReadOnlyUnzipSymlinkEscapeLaunch(t *testing.T) {
 	t.Parallel()
 	for _, suffix := range []string{".zip", ".ZIP"} {
@@ -572,10 +592,15 @@ func TestReadOnlyUnzipSymlinkEscapeLaunch(t *testing.T) {
 			reach.Programs = []string{"unzip"}
 			writeConfineFile(t, filepath.Join(fx.root, "a"))
 			symlinkOrSkip(t, filepath.Join(fx.outside, "secret"), filepath.Join(fx.root, "a"+suffix))
+			caseInsensitive := suffix == ".ZIP" && fsCaseInsensitive(t, fx.root)
 			for _, entry := range []string{"run", "shell"} {
 				t.Run(entry, func(t *testing.T) {
 					_, err := archiveLaunch(t, entry, fx.root, "unzip -l a", []string{"unzip", "-l", "a"}, env, reach)
-					wantOperandRefusal(t, err, "a"+suffix, fx.outside)
+					op := "a" + suffix
+					if caseInsensitive && err != nil && strings.Contains(err.Error(), `"a.zip"`) {
+						op = "a.zip"
+					}
+					wantOperandRefusal(t, err, op, fx.outside)
 				})
 			}
 		})

@@ -150,14 +150,15 @@ func latencyEligible(r *http.Request) bool {
 		sceneryPacksRoute + "/events",
 		companionStudioRoute + "/events",
 		"/api/ext/chat/events",
-		accountPrefix + "pi/native-login/events",
-		accountPrefix + "pi/login/ws",
 		remoteChatPrefix + "local/ws":
 		return false
 	}
 	if strings.HasPrefix(p, "/holders/") || strings.HasPrefix(p, SupportRoutePrefix+"/") ||
 		strings.HasPrefix(p, AgentRoutePrefix+"/") || strings.HasPrefix(p, pprofPrefix) ||
 		strings.HasPrefix(p, "/internal/") || strings.HasPrefix(p, "/meta/") || isExtensionIngressPath(p) {
+		return false
+	}
+	if strings.HasPrefix(p, accountPrefix) && (strings.HasSuffix(p, "/events") || strings.HasSuffix(p, "/ws")) {
 		return false
 	}
 	if rest, ok := strings.CutPrefix(p, "/s/"); ok {

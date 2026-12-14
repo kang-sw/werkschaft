@@ -62,9 +62,9 @@ var tarLongReasons = map[string]string{
 
 // parseTarArgs checks args (argv[1:] of a tar launch) against the read-only
 // tar grammar and returns the archive it names. goos selects the host:path
-// rule: an archive with a ':' before its first '/' or '\' is refused unless
-// goos is "windows" and the archive starts with an absolute drive-letter
-// prefix (^[A-Za-z]:[\\/]).
+// rule: an archive with a ':' before its first path separator (only '/' on
+// non-Windows, '/' or '\' on Windows) is refused unless goos is "windows"
+// and the archive starts with an absolute drive-letter prefix (^[A-Za-z]:[\\/]).
 //
 // Admitted: exactly one mode, list (-t, --list) or extract (-x, --extract,
 // --get) together with -O/--to-stdout; exactly one -f/--file (value attached
@@ -213,7 +213,11 @@ func parseTarArgs(goos string, args []string) (tarArgs, error) {
 		return tarArgs{}, refuse("tar archive %q starts with '-', which reads as an option; name it as ./%s", archive, archive)
 	}
 	if colon := strings.IndexByte(archive, ':'); colon >= 0 {
-		sep := strings.IndexAny(archive, `/\`)
+		seps := "/"
+		if goos == "windows" {
+			seps = "/\\"
+		}
+		sep := strings.IndexAny(archive, seps)
 		if sep < 0 || colon < sep {
 			if !(goos == "windows" && windowsDriveAbsolute(archive)) {
 				return tarArgs{}, refuse("tar archive %q: a ':' before the first path separator reads as a remote host:path spec; use a local path without that colon", archive)
