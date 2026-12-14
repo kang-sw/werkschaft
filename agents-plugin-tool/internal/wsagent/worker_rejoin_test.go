@@ -16,6 +16,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -303,8 +304,19 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 	})
 	assertSleeping := func() {
 		rec := h.record(worker.ID)
-		if rec.TurnOpen || rec.TurnStartedAt != 0 || rec.HolderID != "" || rec.HostPID != 0 || rec.HolderSeq != 0 || rec.HandedOffAt != "" || rec.ClosedAt != "" || rec.LastTurn != nil {
+		if rec.TurnOpen || rec.TurnStartedAt != 0 || rec.HolderID != "" || rec.HostPID != 0 || rec.HolderSeq != 0 || rec.HandedOffAt != "" || rec.ClosedAt != "" || rec.LastTurn != nil || rec.Voided != child.TurnMark {
 			t.Fatalf("retirement did not preserve sleeping shape: %+v", rec)
+		}
+		var voided uint64
+		if c := h.runner.conv(worker.ID); c != nil {
+			c.do(func() {
+				c.mu.Lock()
+				voided = c.voided
+				c.mu.Unlock()
+			})
+		}
+		if voided != child.TurnMark {
+			t.Fatalf("loop c.voided = %d, want %d", voided, child.TurnMark)
 		}
 		if len(reports.list()) != 0 {
 			t.Fatalf("retirement reported again: %+v", reports.list())
@@ -975,4 +987,132 @@ func TestPendingMCPTokenSurvivesStartupPublicationWhileReattachIncomplete(t *tes
 	if got.reason != "" || got.transient || !strings.HasPrefix(got.attemptID, "rec-") {
 		t.Fatalf("post-publication restored token = %+v, want success with rec- attempt ID", got)
 	}
+}
+
+func TestDowngradeRetirementReconcilesCoveredSendsOnly(t *testing.T) {
+	setupDowngradePair := func(t *testing.T, editChild func(*Record)) (*leadHarness, *reports, State, string, Record) {
+		t.Helper()
+		h, reports := newHeldWorkerHarness(t)
+		worker, holder := spawnRecoveryWorker(t, h)
+		h.runner.Close()
+		h.holders.restart()
+		child := h.record(worker.ID)
+		now := h.opts.Now().UTC().Truncate(time.Second)
+		child.Parent = &ParentRef{Kind: ParentConversation, ReplyID: "zzparent"}
+		child.TurnStartedAt = now.Add(-2 * time.Second).UnixMilli()
+		if editChild != nil {
+			editChild(&child)
+		}
+		parent := Record{ReplyID: "zzparent", Root: h.root, Backend: BackendClaude, Profile: AgentWorkerProfile(BackendClaude), WSKey: "parent-key", Parent: &leadParent,
+			ResolvedDefinition: child.ResolvedDefinition, CreatedAt: now.Format(time.RFC3339), LastActiveAt: now.Format(time.RFC3339), Sends: 1, Drained: 1,
+			LastTurn: turnStamp(1, TurnDone)}
+		for _, rec := range []Record{child, parent} {
+			if err := writeRecord(wsdashboard.SessionDir(h.dir, rec.ReplyID), rec); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writePermissionSelection(wsdashboard.SessionDir(h.dir, parent.ReplyID), PermissionWorkdirWrite); err != nil {
+			t.Fatal(err)
+		}
+		return h, reports, worker, holder, child
+	}
+
+	t.Run("later queued input preserved", func(t *testing.T) {
+		h, reports, worker, holder, child := setupDowngradePair(t, func(rec *Record) {
+			rec.TurnMark = 1
+			rec.Drained = 2
+			rec.Sends = 2
+			rec.Queued = []QueuedInput{{Text: "later queued work", After: 1}}
+		})
+		h.holders.out(holder, recoveryWorkerReply("late result")...)
+		h.start()
+		wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+		wstestutil.Wait(t, "later queued input launches new turn", func() (bool, string) {
+			rec := h.record(worker.ID)
+			return rec.HolderID != "" && rec.HolderID != holder && rec.TurnOpen && rec.TurnMark > child.TurnMark && rec.Voided == 1,
+				fmt.Sprintf("rec=%+v", rec)
+		})
+		if len(reports.list()) != 0 {
+			t.Fatalf("unexpected notice before queued turn settled: %+v", reports.list())
+		}
+	})
+
+	t.Run("later held send cancelled emits notice", func(t *testing.T) {
+		h, reports, worker, _, _ := setupDowngradePair(t, nil)
+		h.opts.heartbeat = time.Hour
+		h.holders.set(func() { h.holders.stopErr = errors.New("fixture stop failure") })
+		h.start()
+		wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+
+		h.send(worker.ID, "later cancelled work")
+		inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, worker.ID))
+		held, err := wsinbox.Held(inbox)
+		if err != nil || len(held) != 1 {
+			t.Fatalf("held inbox = %v, err=%v", held, err)
+		}
+		if _, err := wsinbox.Cancel(inbox, held[0].Name); err != nil {
+			t.Fatal(err)
+		}
+		h.runner.InboxChanged(worker.ID)
+		h.holders.set(func() { h.holders.stopErr = nil })
+		c := h.runner.conv(worker.ID)
+		c.do(c.heartbeat)
+
+		wstestutil.Wait(t, "genuine cancelled notice delivered", func() (bool, string) {
+			mails := reports.list()
+			return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+		})
+		notice := reports.list()[0]
+		if notice.recipient != "zzparent" || notice.env.Label != wsmailbox.SystemLabel || !strings.Contains(notice.env.Content, "exited before normal settlement (cancelled)") {
+			t.Fatalf("unexpected cancel notice: %+v", notice)
+		}
+		if rec := h.record(worker.ID); rec.Voided != 1 {
+			t.Fatalf("Voided = %d, want 1", rec.Voided)
+		}
+	})
+
+	t.Run("later held send closed emits notice", func(t *testing.T) {
+		h, reports, worker, _, _ := setupDowngradePair(t, nil)
+		h.opts.heartbeat = time.Hour
+		h.holders.set(func() { h.holders.stopErr = errors.New("fixture stop failure") })
+		h.start()
+		wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+
+		h.send(worker.ID, "later unsettled work")
+		h.holders.set(func() { h.holders.stopErr = nil })
+		if _, err := h.runner.CloseConversation(worker.ID); err != nil {
+			t.Fatal(err)
+		}
+		wstestutil.Wait(t, "genuine close notice delivered", func() (bool, string) {
+			mails := reports.list()
+			return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+		})
+		notice := reports.list()[0]
+		if notice.recipient != "zzparent" || notice.env.Label != wsmailbox.SystemLabel || !strings.Contains(notice.env.Content, "exited before normal settlement (closed)") {
+			t.Fatalf("unexpected close notice: %+v", notice)
+		}
+		if rec := h.record(worker.ID); rec.Voided != 1 {
+			t.Fatalf("Voided = %d, want 1", rec.Voided)
+		}
+	})
+
+	t.Run("legacy drained without turn mark", func(t *testing.T) {
+		h, reports, worker, _, _ := setupDowngradePair(t, func(rec *Record) {
+			rec.TurnMark = 0
+			rec.Drained = 1
+			rec.Sends = 1
+		})
+		h.start()
+		wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+		wstestutil.Wait(t, "legacy drained retirement persisted", func() (bool, string) {
+			rec := h.record(worker.ID)
+			return rec.HolderID == "" && !rec.TurnOpen && rec.Voided == 1, fmt.Sprintf("rec=%+v", rec)
+		})
+		if _, err := h.runner.CloseConversation(worker.ID); err != nil {
+			t.Fatal(err)
+		}
+		if len(reports.list()) != 0 {
+			t.Fatalf("unexpected notice for legacy drained retirement: %+v", reports.list())
+		}
+	})
 }

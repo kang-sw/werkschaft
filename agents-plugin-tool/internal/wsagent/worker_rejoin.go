@@ -249,6 +249,23 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		rec.Capability = ""
 		rec.forgetMCP()
+		// Reconcile only sends covered by the retired turn so voidCancelled/Close
+		// emit no spurious abnormal-exit notice while later queued/held sends stay live.
+		covered := min(rec.TurnMark, rec.Sends)
+		if covered == 0 && len(rec.Queued) == 0 && len(rec.Steered) == 0 && rec.Drained > 0 {
+			covered = min(rec.Drained, rec.Sends)
+		}
+		if covered > rec.Voided {
+			rec.Voided = covered
+		}
+		if c.voided < rec.Voided {
+			c.voided = rec.Voided
+		}
+		for send := range c.deliverySenders {
+			if send <= c.voided {
+				delete(c.deliverySenders, send)
+			}
+		}
 	})
 	c.setStatus(func() { c.turn = false })
 	c.replaying, c.replayAsked = false, false
