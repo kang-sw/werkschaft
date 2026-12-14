@@ -19,6 +19,7 @@ raf	frontend/src/overview-agents.ts	createController.scheduleFit	debt	Existing f
 raf	frontend/src/remote-chat/ui-chat.ts	createTimeline.scrollToBottom	debt	Existing frame acquisition in createTimeline.scrollToBottom	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/remote-chat/ui-shell.ts	mountRemoteChat.syncViewport	debt	Existing frame acquisition in mountRemoteChat.syncViewport	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/scenery/scenery-host.ts	mount	debt	Existing frame acquisition in mount	migrate this component to the document scheduler in follow-up work
+raf	frontend/src/scenery/scenery-worker-main.ts	sceneryWorkerFrames.request	adapter	Worker-side OffscreenCanvas scenery render loop off the main thread	permanent designated adapter
 raf	frontend/src/ws-view/camera-render.ts	checkFallbackAfterPaint	debt	Existing frame acquisition in checkFallbackAfterPaint	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas	debt	Existing frame acquisition in buildInteractiveCanvas	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas.renderDetailViews	debt	Existing frame acquisition in buildInteractiveCanvas.renderDetailViews	migrate this component to the document scheduler in follow-up work

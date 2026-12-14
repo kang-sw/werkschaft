@@ -210,10 +210,11 @@
       bg = element("div", "gl-scenery-bg"); bg.setAttribute("aria-hidden", "true");
       var canvas = element("canvas", "gl-scenery-canvas"); canvas.setAttribute("aria-hidden", "true"); bg.appendChild(canvas);
       // Restore engagement before the host starts rebuilding its retained context.
-      canvas.addEventListener("webglcontextrestored", function () {
+      // Captured on bg: survives a fallback canvas swap and hears the worker proxy's event.
+      bg.addEventListener("webglcontextrestored", function () {
         if (dead || !handle) return;
         lost = false; ready = false; sync();
-      });
+      }, true);
       if (shellPortal) {
         portal = element("div", "gal-plus"); portal.id = "ws-scenery-portal"; portal.hidden = true;
         portal.setAttribute("data-scenery", ""); portal.setAttribute("data-active", "");
