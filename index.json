@@ -465,7 +465,14 @@
       "registered_at": "2026-12-14T14:37:17Z"
     },
     "261214-feat-custom-bundle-per-tier-bg-redesign": {
-      "registered_at": "2026-12-14T14:41:37Z"
+      "registered_at": "2026-12-14T14:41:37Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T15:01:36Z"
+      }
     },
     "261214-feat-exec-locked-reason-and-lock-history-persistence": {
       "registered_at": "2026-12-14T12:33:53Z",
