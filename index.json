@@ -452,6 +452,9 @@
     "261214-feat-window-capture-instant-trigger-and-full-attach": {
       "registered_at": "2026-12-14T09:00:29Z"
     },
+    "261214-feat-windows-daemon-startup-splash-and-desktop-progress": {
+      "registered_at": "2026-12-14T09:47:52Z"
+    },
     "261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker": {
       "registered_at": "2026-12-14T07:00:10Z"
     },
