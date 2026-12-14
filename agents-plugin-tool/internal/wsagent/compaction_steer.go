@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsaudit"
 )
 
 // Mid-turn compaction steering: hard-cap and pre-hard milestone guidance
@@ -140,8 +142,16 @@ func (c *conv) deliverCompactionSteer(st steerer, text string) (id string, err e
 	}
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer compaction guidance: %v\n", c.rec.ReplyID, err)
+		return id, err, false
 	}
-	return id, err, false
+	line, meta := fmt.Sprintf("agent %s: compaction guidance steer sent", c.rec.ReplyID), map[string]any{}
+	if id != "" {
+		line += " " + id
+		meta["id"] = id
+	}
+	fmt.Fprintln(c.r.opts.Log, line)
+	c.recordSystemAudit("compaction_steer_sent", meta)
+	return id, nil, false
 }
 
 // steerWorkerMilestone injects one non-destructive mid-turn steer per granular
@@ -232,9 +242,34 @@ func (c *conv) compactSteerAnswered(reply compactSteerReply) {
 			c.compactWorkerBand = band
 		}
 	}
+	meta, suffix := map[string]any{}, ""
+	if reply.id != "" {
+		meta["id"], suffix = reply.id, " "+reply.id
+	}
 	if reply.refusal != "" {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: the harness refused compaction guidance: %s\n", c.rec.ReplyID, reply.refusal)
+		meta["refusal"] = reply.refusal
+		c.recordSystemAudit("compaction_steer_refused", meta)
+		return
 	}
+	fmt.Fprintf(c.r.opts.Log, "agent %s: the harness accepted compaction guidance%s\n", c.rec.ReplyID, suffix)
+	c.recordSystemAudit("compaction_steer_accepted", meta)
+}
+
+// recordSystemAudit records one daemon-derived wsaudit.KindSystem envelope
+// when the process's capture takes synthetic events; otherwise it is a no-op.
+func (c *conv) recordSystemAudit(subkind string, meta map[string]any) {
+	recorder, ok := c.proc.(auditSyntheticRecorder)
+	if !ok {
+		return
+	}
+	ev, err := wsaudit.NewEnvelope(c.rec.ReplyID, c.rec.Backend, c.r.opts.Now(), wsaudit.KindSystem)
+	if err != nil {
+		return
+	}
+	ev.Subkind = subkind
+	ev.Meta = meta
+	recorder.recordAuditEvent("", ev)
 }
 
 func (c *conv) clearCompactionSteerReplies() {
