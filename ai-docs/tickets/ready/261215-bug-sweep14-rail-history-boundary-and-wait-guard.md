@@ -3,6 +3,10 @@ title: "스윕 14 rail-history 페이지네이션 원시 경계키(end) 보존 �
 related:
   261212-feat-session-index-hot-archive-buckets-and-lazy-load: Sweep 14 review of Phase 2 uncovered I1 (filtered tail boundary omission violating (3723)) and I2 (two new legacy waitFor call sites)
   261214-feat-unified-go-test-wait-criteria-and-static-guards: establishes rule.unified-test-wait-criteria enforced by I2
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-completeness-reviewed: b193e1f384927c69
+sage-review-design-reviewed: b193e1f384927c69
 ---
 
 # Repair Sweep 14 rail-history Raw Pagination Boundary and Legacy waitFor Call Sites
@@ -14,7 +18,7 @@ Immediate Review Sweep 14 (`b85cf4821642031f6a183ac4f1d93757c15c8fda..8356e66832
 1. **`I1` — `rail-history` pagination can permanently omit an archived row** (`agents-plugin-tool/internal/wsdashboard/rail_history.go:180-229`, `agents-plugin-tool/frontend/src/lib/rail-history-model.ts:62-102`):
    - `serveRailHistoryPage` skips `ArchivePendingHot` rows that still exist in `d.index` (`:192-196`), yet encodes `next` from `last := catRows[len(catRows)-1]` (`:212-221`) — the last *raw* catalog row.
    - `RailHistoryModel.page` instead computes `segment.end` solely from `page.rows.at(-1)` (`:67-69`) and returns without recording any boundary when zero rows survive filtering (`:96`).
-   - During first-upgrade migration, if `migrateStep` finishes archiving an `ArchivePendingHot` row that lay in a loaded page's filtered tail (or in a fully filtered page), `since` catch-up delivers it with `location: "archive"`. Because its key is past the last surviving row's `segment.end` (or `slots` is empty) while `!exhausted`, `range()` (`:119-132`) returns `undefined` and ignores the row while advancing the watermark, and the next Load More starts after `next` (past that row). The session disappears from both rails until page reload, violating `261212` Phase 2 `(3723)` ("concurrent archive or revive must not duplicate or silently omit retained history").
+   - During first-upgrade migration, if `migrateStep` finishes archiving an `ArchivePendingHot` row that lay in a loaded page's filtered tail (or in a fully filtered page), `since` catch-up delivers it with `location: "archive"`. Because its key is past the last surviving row's `segment.end` (or `slots` is empty) while `!exhausted`, `range()` (`:119-132`) returns `undefined` and ignores the row while advancing the watermark, and the next Load More starts after `next` (past that row). The session disappears from both rails until page reload, violating `261212` Phase 2 `(3723)` (`ai-docs/tickets/.done/261212-feat-session-index-hot-archive-buckets-and-lazy-load.md#L388`: "concurrent archive/revive must not duplicate or silently omit retained history").
 2. **`I2` — two newly added positive test waits use legacy `waitFor`** (`agents-plugin-tool/internal/wsdashboard/conv_host_test.go:474-477`, `agents-plugin-tool/internal/wsdashboard/rail_history_browser_test.go:236-246`):
    - Both sites call legacy `waitFor` (`index_test.go:498`), a hard-coded 5s `time.Now().Add` + `time.Sleep` loop that bypasses `TestTestwaitRatchet` because the helper body is baselined.
    - `conv_host_test.go:474` waits on an asynchronous expiry pass (`/meta/prune` -> `nudgeExpiry` -> `runExpiryLoop` gated on `expiryReady`), which can exceed 5s on loaded CI hosts or under `-race` and ignores the 1m local / 3m CI wait budget and `WS_TEST_WAIT_TIMEOUT`, violating `rule.unified-test-wait-criteria` and `ai-docs/manuals/testing.md`.
@@ -47,10 +51,10 @@ Immediate Review Sweep 14 (`b85cf4821642031f6a183ac4f1d93757c15c8fda..8356e66832
     ```
     Add `readonly end?: RailHistoryBoundary;` to `RailHistoryPage`.
 - **I1 — Preserve scanned boundary continuity in `RailHistoryModel` without inserting empty `Segment`s into `slots`:**
-  - Normalize optional `seq` in `key(...)` (`seq: row.seq ?? 0`); `compare(a, b)` already orders strictly by `(bucket desc, activity_ms desc, id asc)` and ignores `seq`.
+  - Widen `key(...)`'s parameter type to accept `RailHistoryRow | RailHistoryBoundary` (a `Pick` with optional `seq`) and normalize optional `seq` (`seq: row.seq ?? 0`) so `key(rawEnd)` typechecks; `compare(a, b)` already orders strictly by `(bucket desc, activity_ms desc, id asc)` and ignores `seq`.
   - Compute the page's raw boundary as `const rawEnd = page.end ?? page.rows.at(-1);` so responses from older servers omitting `end` preserve exact prior behavior.
   - Use `rawEnd` in `complete` (`gap && (page.exhausted || (rawEnd && compare(key(rawEnd), gap.end) >= 0))`) and `end` (`complete ? gap.end : rawEnd && key(rawEnd)`).
-  - Keep `this.slots` free of 0-row `Segment`s (`Segment.cursor` becomes mutable `cursor: string`; add `private covered?: { cursor: string; end: Key }` cleared in `reset()` and on materialization/absorption):
+  - Keep `this.slots` free of 0-row `Segment`s (`Segment.cursor` becomes mutable `cursor: string` and `Gap.end` becomes mutable `end: Key`, so boundary extensions mutate the existing slot objects in place — replacing a `Gap` object would make `rail-history.ts` `reconcile()` treat it as a new slot, recreate its `.rhist-gap` element, and drop focus on its "Earlier" button; add `private covered?: { cursor: string; end: Key }` cleared in `restart()` (`agents-plugin-tool/frontend/src/lib/rail-history-model.ts#L54-L60`) and on materialization/absorption):
     1. **Surviving rows (`segment.rows.length > 0`):** if `index === 0 && this.covered && (!gap || !complete)`, adopt `segment.cursor = this.covered.cursor` and clear `this.covered` before splicing `segment` at `index`, so evicting `segment` reloads from the true start cursor.
     2. **Zero surviving rows with a known boundary (`!segment?.rows.length && end`):**
        - If `index > 0` and `this.slots[index - 1]` is a `Segment`, extend `prev.end = end` when `compare(end, prev.end) > 0`.
@@ -60,8 +64,8 @@ Immediate Review Sweep 14 (`b85cf4821642031f6a183ac4f1d93757c15c8fda..8356e66832
     3. **`range(row: Key)`:**
        - When `!this.slots.length`: materialize a `head` `Segment` if `this.exhausted || (this.covered && compare(row, this.covered.end) <= 0)`, using `cursor: this.covered?.cursor ?? ""` and `end: (this.covered && compare(this.covered.end, row) > 0) ? this.covered.end : key(row)`, clear `this.covered`, push `head`, and return `head`.
        - When `this.slots.length > 0 && this.covered && compare(row, this.covered.end) <= 0` (e.g., partial leading gap refill before `slots[0]`): materialize `head` with `{ number: ++this.serial, cursor: this.covered.cursor, end: this.covered.end, rows: [] }`, `this.slots.unshift(head)`, clear `this.covered`, and return `head`.
-    4. **`remove(id)` (`:104-115`):** when removing the last row of a `Segment` splices it out at `at`, preserve its covered boundary using the same rules (extend preceding `Segment.end`, adopt `segment.cursor` on leading next `Segment`, save `this.covered` if `slots` is empty or leads with a `Gap`, or extend preceding `Gap.end` and `mergeGaps(at)`).
-  - Rejected: inserting empty `Segment` objects (`rows: []`) into `this.slots` — `rail-history.ts:148-179` `reconcile()` would emit empty `.rhist-seg` DOM nodes and broken focus targets, `trim()` (`:167-192`) would pick 0-row segments without reducing `this.byId.size`, and existing `rail-history-model.test.ts:65` requires `slots.length === 0` for an empty exhausted page.
+    4. **`remove(id)` (`:104-115`):** when removing the last row of a `Segment` splices it out at `at`, preserve its covered boundary using the same rules (extend preceding `Segment.end`, adopt `segment.cursor` on leading next `Segment`, save `this.covered` if `slots` is empty or leads with a `Gap`, or extend preceding `Gap.end` and `mergeGaps(at)`). Saving `this.covered` always uses the rule-2 merge form (`cursor: this.covered?.cursor ?? removed.cursor`, `end` = the later of `this.covered.end` and `removed.end`), never a plain overwrite, because rule 1's `!complete` exception can leave an earlier `covered` range in place before a leading `Segment`.
+  - Rejected: inserting empty `Segment` objects (`rows: []`) into `this.slots` — `agents-plugin-tool/frontend/src/rail-history.ts#L130-L180` `reconcile()` (loop `:148-179`) would emit empty `.rhist-seg` DOM nodes and broken focus targets, `trim()` (`:167-192`) would pick 0-row segments without reducing `this.byId.size`, and existing `rail-history-model.test.ts:65` requires `slots.length === 0` for an empty exhausted page.
 - **I2 — Replace both legacy `waitFor` call sites with `wstestutil.Wait`:**
   - `agents-plugin-tool/internal/wsdashboard/conv_host_test.go:474-477`: import `"github.com/kang-sw/devenv/internal/wstestutil"` and replace `waitFor(...)` with `wstestutil.Wait(t, "expiry pass deletes expiredID conv index", func() (bool, string) { ... })`, returning diagnostic `err` or remaining hit count when false.
   - `agents-plugin-tool/internal/wsdashboard/rail_history_browser_test.go:236-246`: import `"github.com/kang-sw/devenv/internal/wstestutil"` and replace `waitFor(...)` with `wstestutil.Wait(t, "browser fixture hot sessions indexed and archive classified", func() (bool, string) { ... })`, returning which readiness condition is still false.
@@ -76,10 +80,39 @@ Immediate Review Sweep 14 (`b85cf4821642031f6a183ac4f1d93757c15c8fda..8356e66832
 - Convention: `ai-docs/manuals/testing.md` (`agents-plugin-tool/`)
 - Convention: `ai-docs/manuals/frontend-authoring.md` (`agents-plugin-tool/frontend/`)
 - Convention: `ai-docs/manuals/live-ui-workflow.md` (`agents-plugin-tool/frontend/`)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/)
 - Do NOT commit generated frontend assets (`agents-plugin-tool/internal/wsdashboard/assets/generated/*` is gitignored except `PLACEHOLDER`); run `node build.mjs` only to refresh local embedded assets for browser verification.
 - Obey `rule.unified-test-wait-criteria` (`ai-docs/manuals/testing.md` and `ai-docs/manuals/frontend-authoring.md`): zero new `time.Sleep`, raw timers, or JS/TS timeout literals; `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` must pass.
 - Preserve Go 1.23.0 module compatibility (no Go 1.24+ APIs such as `t.Context()`).
 - Scope boundary: address only Sweep 14 `I1` and `I2`; Sweep 14 Minor items (`M1..M20`) and baseline flakes (`F1`) remain review-ledger follow-ups outside this ticket.
+- Out of scope (pre-existing): when the model ends in a trailing `Gap` while `exhausted` is true (reachable via `remove()` rule 4 extending a preceding `Gap`), `range()` still ignores `since()` rows past that `Gap` because it only absorbs past-the-end rows when the tail is a `Segment` (`rail-history-model.ts:129-131`). Do not widen `range()` for this here; the `remove()` + re-archive unit test must place the re-archived row inside a covered range and note this limitation in a comment.
+
+## Prior Decisions
+
+- 261212-feat-session-index-hot-archive-buckets-and-lazy-load (2026-12-15, Result (2f0908dfbe)): "Pending-hot rows already in the hot index are skipped, but the cursor advances from the last raw catalog row." — bearing: constrains
+- 0af981702e (2026-12-15, commit): "Exempted location=conflict from hot-set suppression while keeping location=hot removal signals active; added regression coverage in rail-history-model.test.ts." — bearing: constrains
+- 423f9a93df (2026-12-14, commit): "Filter-but-advance cursor rule: page mode skips pending-hot catalog rows already present in the hot index (checked via PeekSession to avoid promoting hydration)" — bearing: constrains
+- f50c354704 (2026-12-14, commit): "Panel internals frozen in RAIL_HISTORY_DOM: data-rail-history-close, data-rail-history-list, data-rail-history-more, data-rail-history-status." — bearing: constrains
+- 982bf02b4a (2026-12-15, commit): "Removed ledger.deleteSurfaceItemNodes from suspend() because hide() leaves segment nodes connected in the DOM; reconcile() remains the sole owner of deleting surface node counts when segments unmount." — bearing: constrains
+- b38121bf3d (2026-12-15, commit): "added untagged TestArchivePhase2RoundTripWithHistoryAndExpiry covering new->old->new reopen with Load More /rail/history pagination, layout edits, and bounded expiry." — bearing: supports
+- c0cdb8823a (2026-12-15, commit): "Uses wstestutil.Wait(t, ...) in stream_cache_test.go for predicate polling under the global 1m local / 3m CI wait budget." — bearing: supports
+- 6a5eb4b588 (2026-12-14, commit): "next cursor advances by the last CATALOG row even when the handler filters it; exhausted only when classified && catalog returned < limit; indexing state returns no rows." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | agents-plugin-tool/internal/wsdashboard/rail_history_contract.go, rail_history.go, rail_history_test.go, conv_host_test.go, rail_history_browser_test.go; agents-plugin-tool/frontend/src/lib/rail-history-contract.ts, rail-history-model.ts, rail-history-model.test.ts |
+| scope.surface | cross-module | GET /rail/history JSON payload contract shared across internal/wsdashboard (Go) and frontend/src/lib (TypeScript) |
+| scope.new_public_symbol | yes | RailHistoryBoundary and RailHistoryPage.end exported in agents-plugin-tool/frontend/src/lib/rail-history-contract.ts |
+| scope.new_type_contract | yes | railHistoryBoundary and railHistoryPage.End in rail_history_contract.go mirrored by RailHistoryBoundary and RailHistoryPage.end in rail-history-contract.ts |
+| scope.test_surface | existing | agents-plugin-tool/internal/wsdashboard/rail_history_test.go, conv_host_test.go, rail_history_browser_test.go; agents-plugin-tool/frontend/src/lib/rail-history-model.test.ts |
+| complexity.reuse_points | confirmed | catRows cursor encoding in rail_history.go:212-221; RailHistoryModel key/compare/mergeGaps/trim in rail-history-model.ts; wstestutil.Wait in internal/wstestutil/wait.go:178-181 |
+| complexity.side_effect_risk | moderate | RailHistoryModel boundary and covered-range transitions govern Load More cursors, gap refills, residency eviction, and since catch-up routing |
+| risk.correctness | moderate | Keyset boundary edge cases across partially/fully filtered pages, partial/complete gap refills, remove() emptying segments, and since() head materialization |
+| risk.fit | low | Additive T0 optional field end on existing /rail/history response plus localized RailHistoryModel and wstestutil.Wait updates |
+| risk.test | moderate | Requires browser fixture TestRailHistoryBrowser, unit tests in rail-history-model.test.ts and rail_history_test.go, and async expiry pass in TestDaemonConvHostIncrementalBackfillRevealAndPrune |
+| risk.security_or_contract | moderate | Extends shared HTTP/JSON contract in rail_history_contract.go and rail-history-contract.ts with backward-compatible T0 fallback page.end ?? page.rows.at(-1) |
 
 ## Phases
 
@@ -91,7 +124,7 @@ Immediate Review Sweep 14 (`b85cf4821642031f6a183ac4f1d93757c15c8fda..8356e66832
    - Add Go unit tests verifying `end` matches the raw catalog boundary when the page tail or entire page is filtered as `ArchivePendingHot`, and is omitted when the catalog returns zero rows.
 2. **Frontend contract & model (`rail-history-contract.ts`, `rail-history-model.ts`) & tests (`rail-history-model.test.ts`):**
    - Add `RailHistoryBoundary` and `readonly end?: RailHistoryBoundary` to `RailHistoryPage`.
-   - Update `RailHistoryModel` (`key`, `page`, `range`, `remove`, `reset`, `covered` empty-range cover, mutable `Segment.cursor`, and `rawEnd = page.end ?? page.rows.at(-1)` fallback) preserving `no empty Segment in slots`.
+   - Update `RailHistoryModel` (`key`, `page`, `range`, `remove`, `restart`, `covered` empty-range cover with merge-on-save, mutable `Segment.cursor` and `Gap.end`, widened `key()` input type, and `rawEnd = page.end ?? page.rows.at(-1)` fallback) preserving `no empty Segment in slots`.
    - Add unit tests covering:
      - filtered tail row delivered later via `since()` routed into the loaded segment (not dropped);
      - fully filtered first page (`rows: []`, `next`, `exhausted: false`, `end`) followed by a `since()` row in that covered range materializing a head segment, and followed by page 2 preserving `cursor: ""` on eviction;
@@ -103,5 +136,5 @@ Immediate Review Sweep 14 (`b85cf4821642031f6a183ac4f1d93757c15c8fda..8356e66832
    - Replace `waitFor` at `conv_host_test.go:474-477` and `rail_history_browser_test.go:236-246` with `wstestutil.Wait` and informative failure diagnostics.
 4. **Verification:**
    - Frontend: in `agents-plugin-tool/frontend/`, run `node build.mjs` and `npm run verify` (all tests including `rail-history-model.test.ts` and typecheck must pass).
-   - Go: run `gofmt -l` on touched Go files, `go vet ./...`, `GOOS=windows go vet ./...`, `go test -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...`, `go test -race -count=1 -run 'TestRailHistory|TestConvHost' ./internal/wsdashboard`, and `go test -tags=browser -c -o /dev/null ./internal/wsdashboard` (plus run `go test -tags=browser -count=1 -run TestRailHistoryBrowser ./internal/wsdashboard` with `NODE_PATH=/Users/kang-sw/.npm/_npx/e41f203b7505f1fb/node_modules` if Chromium/Playwright is accessible).
+   - Go: run `gofmt -l` on touched Go files, `go vet ./...`, `GOOS=windows go vet ./...`, `go test -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...`, `go test -race -count=1 -run 'TestRailHistory|TestDaemonConvHost' ./internal/wsdashboard`, and `go test -tags=browser -c -o /dev/null ./internal/wsdashboard` (plus run `go test -tags=browser -count=1 -run TestRailHistoryBrowser ./internal/wsdashboard` with `NODE_PATH=/Users/kang-sw/.npm/_npx/e41f203b7505f1fb/node_modules` if Chromium/Playwright is accessible).
    - Verify `git status` has no staged/committed files under `agents-plugin-tool/internal/wsdashboard/assets/generated/`.
