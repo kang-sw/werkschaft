@@ -2,6 +2,9 @@ import {
   MIN_SELECTION, adjustRect, captureScale, imageContentRect, intersectRect, intrinsicCrop, outwardInt, rectFromPoints,
 } from "../preview-region-capture.ts";
 import type { Handle, Rect, Size } from "../preview-region-capture.ts";
+import { compositeStrokesOnCanvas } from "./capture-annotation.ts";
+import { createAnnotationOverlay } from "./capture-annotation-ui.ts";
+import type { AnnotationLayoutSnapshot } from "./capture-annotation-ui.ts";
 import type {
   CaptureContext, CaptureEvent, CaptureResponder, CaptureTarget, FrozenDOM, FrozenWindow, WindowCamera, WindowSource,
 } from "./window-capture-contract.ts";
@@ -556,6 +559,31 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   x.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg>';
   bar.appendChild(x);
   layer.append(img, box, hint, bar);
+  let fromStep2 = false;
+  const readLayout = (): AnnotationLayoutSnapshot => ({
+    layerSize: { width: view.innerWidth, height: view.innerHeight },
+    layerOrigin: { x: 0, y: 0 },
+    layerScale: 1,
+    selectionClient: selClient(),
+    contentClient: ready ? content : null,
+    sourceSize: ready ? natural : null,
+    dpr: view.devicePixelRatio || 1,
+    topSafe: 44,
+  });
+  const annotate = createAnnotationOverlay({
+    doc,
+    layer,
+    t,
+    readLayout,
+    isNoteOpen: () => !!note,
+    isHostDragging: () => !!drag,
+    onNext: () => {
+      annotate.setProducing(true);
+      void produce();
+    },
+    onCancel: () => close("cancel"),
+    onMutate: () => invalidate(),
+  });
 
   let closed = false, ready = false, frame = 0;
   let natural: Size = { width: 0, height: 0 };
@@ -612,6 +640,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   }
   function render(): void {
     if (pointer && drag) { const p = pointer; pointer = null; moveSelection(p); }
+    const layout = readLayout();
     const r = selClient();
     layer.classList.toggle("has-selection", !!r);
     if (!r) box.hidden = true;
@@ -629,6 +658,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     hint.hidden = !!r && !warn;
     hint.classList.toggle("is-warn", warn);
     (hint.lastChild as HTMLElement).textContent = warn ? t("js.camera.overlay.invalid") : t("js.camera.overlay.hint");
+    annotate.sync(layout);
     if (note) {
       const shared = (view as unknown as { BoardPopupComposer?: { shared?: () => { reposition(): void } } }).BoardPopupComposer;
       shared?.shared?.().reposition();
@@ -638,7 +668,9 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     return { x: Math.max(content.x, Math.min(content.x + content.width, x)), y: Math.max(content.y, Math.min(content.y + content.height, y)) };
   }
   function onDown(e: PointerEvent): void {
-    if (!ready || drag || !e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (!ready || drag) return;
+    if (annotate.handlePointerDown(e)) return;
+    if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
     const tgt = e.target as Element | null;
     if (tgt && tgt.closest(".wcam-bar")) return;
     e.preventDefault();
@@ -655,6 +687,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     box.classList.toggle("is-moving", drag.handle === "move");
   }
   function onMove(e: PointerEvent): void {
+    if (annotate.handlePointerMove(e)) return;
     if (!drag || e.pointerId !== drag.id) return;
     e.preventDefault();
     pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -677,6 +710,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     sel = toNatural(r);
   }
   function onUp(e: PointerEvent): void {
+    if (annotate.handlePointerUp(e)) return;
     const d = drag;
     if (!d || e.pointerId !== d.id) return;
     if (e.type === "pointerup" && (pointer || d.moved)) pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -691,31 +725,46 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     applyAfterDrag = null;
     if (waiting) waiting();
   }
-  // Shared selection-entry seam for drag settle and full-window attach so a
-  // later annotation stage can slot in between selection and capture note.
-  function selectRegion(rect: Rect, resetNote = false): void {
-    if (resetNote) noteClose();
-    sel = rect;
+  function selectFull(): void {
+    if (closed || !ready || drag) return;
+    noteClose();
+    fromStep2 = false;
+    annotate.exit(true);
+    sel = { x: 0, y: 0, width: natural.width, height: natural.height };
     invalid = false;
     render();
     void produce();
   }
-  function selectFull(): void {
-    if (closed || !ready || drag) return;
-    selectRegion({ x: 0, y: 0, width: natural.width, height: natural.height }, true);
-  }
   function settle(d: { handle: Handle | null; moved: boolean }): void {
     if (!d.moved) { render(); return; }
     const r = selClient();
-    if (!d.handle && (!r || r.width < MIN_SELECTION || r.height < MIN_SELECTION)) { sel = null; render(); return; }
+    if (!d.handle && (!r || r.width < MIN_SELECTION || r.height < MIN_SELECTION)) {
+      sel = null;
+      fromStep2 = false;
+      annotate.exit(true);
+      render();
+      return;
+    }
     if (!sel) { render(); return; }
-    selectRegion(sel);
+    if (annotate.isActive()) {
+      invalid = false;
+      render();
+      return;
+    }
+    fromStep2 = true;
+    invalid = false;
+    annotate.enter("draw");
+    render();
   }
-  function invalidate(): void { resultSeq++; pending = null; }
+  function invalidate(keepProducing = false): void {
+    resultSeq++;
+    pending = null;
+    if (!keepProducing) annotate.setProducing(false);
+  }
   // produce crops the frozen PNG for the settled selection; only the latest
   // request may publish (resultSeq), as the card camera does.
   function produce(): Promise<void> {
-    invalidate();
+    invalidate(true);
     const seq = resultSeq;
     const p = Promise.resolve().then(() => crop()).then((res) => {
       if (closed || seq !== resultSeq) return;
@@ -741,11 +790,15 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     const ctx = cv.getContext("2d");
     if (!ctx) return null;
     ctx.drawImage(img, c.x, c.y, c.width, c.height, 0, 0, c.width, c.height);
+    if (annotate.strokes().length > 0) {
+      compositeStrokesOnCanvas(ctx, annotate.strokes(), c, { width: c.width, height: c.height });
+    }
     const image = await new Promise<Blob | null>((resolve) => cv.toBlob(resolve, "image/png"));
     if (!image || image.type !== "image/png" || !image.size) return null;
     return { rect: outwardInt(cssRect(c)), crop: c, image, context: regionContext(frozen.snapshot, selection, frozen.source), density: captureScale(frozen.viewport, natural) };
   }
   function setResult(res: Result | null): void {
+    annotate.setProducing(false);
     if (thumbURL) URL.revokeObjectURL(thumbURL);
     thumbURL = res ? URL.createObjectURL(res.image) : "";
     result = res;
@@ -753,6 +806,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     invalid = !res;
     render();
     if (!res) { noteClose(); return; }
+    if (fromStep2) annotate.enterNote();
     buildContent(res);
     noteOpen();
   }
@@ -767,8 +821,9 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     const r = res.rect, rc = mk("span", "pv-rc-rect", r.x + ", " + r.y + " · " + r.width + "×" + r.height + " css px");
     rc.title = rc.textContent || "";
     chips.appendChild(rc);
-    const again = mk("button", "pv-rc-reselect", t("js.camera.note.reselect"));
+    const again = mk("button", "pv-rc-reselect", t(fromStep2 ? "js.capture.annotate.back" : "js.camera.note.reselect"));
     again.type = "button";
+    if (fromStep2) again.title = t("js.capture.annotate.back.title");
     again.addEventListener("click", (e) => { e.preventDefault(); reselect(); });
     chips.appendChild(again);
     c.appendChild(chips);
@@ -831,8 +886,14 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     noteClose();
     invalidate();
     invalid = false;
-    sel = null;
     result = null;
+    if (fromStep2) {
+      annotate.enter("draw");
+      render();
+      return;
+    }
+    sel = null;
+    annotate.exit(true);
     render();
   }
   function apply(text: string): void {
@@ -882,6 +943,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (drag) { try { if (layer.hasPointerCapture(drag.id)) layer.releasePointerCapture(drag.id); } catch { /* detached */ } drag = null; }
     if (frame) { view.cancelAnimationFrame(frame); frame = 0; }
     cleanups.splice(0).forEach((fn) => { try { fn(); } catch { /* ignore */ } });
+    annotate.dispose();
     layer.remove();
     URL.revokeObjectURL(pngURL);
     if (thumbURL) { URL.revokeObjectURL(thumbURL); thumbURL = ""; }
@@ -899,12 +961,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   listen(x, "click", (e) => { e.preventDefault(); close("cancel"); });
   listen(view, "resize", () => { if (!ready) return; fit(); schedule(); });
   listen(doc, "keydown", (e) => {
-    const k = e as KeyboardEvent;
-    if (k.key !== "Escape" || note || k.defaultPrevented) return;
-    k.preventDefault();
-    k.stopPropagation();
-    if (drag) return;
-    close("cancel");
+    annotate.handleKeyDown(e as KeyboardEvent);
   }, true);
   img.addEventListener("load", () => {
     if (closed) return;
