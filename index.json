@@ -542,7 +542,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T12:31:29Z"
+        "touched_at": "2026-12-14T12:32:11Z",
+        "impl": {
+          "branch": "impl/develop/fetal-tutor-deed"
+        }
       }
     },
     "261214-refactor-hot-package-test-wait-migration": {
