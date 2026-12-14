@@ -141,17 +141,22 @@ func isoZoneOffset(iso string) string {
 }
 
 // SinceFilterUnix returns the committer-timestamp boundary git applies to the
-// uncached scan's `--since-as-filter=<since minus 7 days>` argument. Git reads
-// that bare date through approxidate: local timezone, with now's time of day
-// carried over into the date. since must be YYYY-MM-DD.
+// uncached scan's `--since-as-filter=<since minus 7 days>` argument; git
+// selects a commit when its committer timestamp is >= the boundary. Git reads
+// that bare date through approxidate, which starts from localtime(now), keeps
+// now's time of day, and converts with mktime under now's tm_isdst, so the
+// result is the cushion date at now's wall-clock time and now's UTC offset
+// (not the date's own DST offset). now's location stands in for git's local
+// zone; callers pass time.Now(). since must be YYYY-MM-DD.
 func SinceFilterUnix(since string, now time.Time) (int64, error) {
 	date, err := time.Parse("2006-01-02", since)
 	if err != nil {
 		return 0, err
 	}
-	now = now.In(time.Local)
 	cushion := date.AddDate(0, 0, -7)
-	return time.Date(cushion.Year(), cushion.Month(), cushion.Day(), now.Hour(), now.Minute(), now.Second(), 0, time.Local).Unix(), nil
+	_, offset := now.Zone()
+	zone := time.FixedZone("", offset)
+	return time.Date(cushion.Year(), cushion.Month(), cushion.Day(), now.Hour(), now.Minute(), now.Second(), 0, zone).Unix(), nil
 }
 
 // sourceCommits asks src for a pathless scan's commits, reporting served=false

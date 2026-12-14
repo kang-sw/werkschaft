@@ -24,7 +24,9 @@ package wsrationalecache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
@@ -76,38 +78,134 @@ type Options struct {
 	Log io.Writer
 }
 
+const (
+	defaultChunkSize  = 1000
+	defaultDeltaLimit = 1000
+	defaultLeaseTTL   = 2 * time.Minute
+	defaultIdleClose  = 60 * time.Second
+	defaultMaxHandles = 4
+)
+
 // Manager owns open cache handles and background backfills for one process.
+// Handles form a bounded pool keyed by clone project directory: reused while
+// active, closed after IdleClose without use, and capped at MaxHandles with
+// least-recently-used idle eviction. Nothing else (no commit rows) is retained
+// across calls.
 type Manager struct {
 	opts Options
+
+	mu      sync.Mutex
+	closed  bool
+	handles map[string]*handle
+	useSeq  uint64
 }
 
 // NewManager returns a Manager; it opens nothing until first use.
 func NewManager(opts Options) *Manager {
-	return &Manager{opts: opts}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.ChunkSize <= 0 {
+		opts.ChunkSize = defaultChunkSize
+	}
+	if opts.DeltaLimit <= 0 {
+		opts.DeltaLimit = defaultDeltaLimit
+	}
+	if opts.LeaseTTL <= 0 {
+		opts.LeaseTTL = defaultLeaseTTL
+	}
+	if opts.IdleClose <= 0 {
+		opts.IdleClose = defaultIdleClose
+	}
+	if opts.MaxHandles <= 0 {
+		opts.MaxHandles = defaultMaxHandles
+	}
+	if opts.Log == nil {
+		opts.Log = io.Discard
+	}
+	return &Manager{opts: opts, handles: map[string]*handle{}}
 }
 
 // Source binds the manager to a per-call git runner (the caller's
-// environment) as a wsrationale.CommitSource.
+// environment) as a wsrationale.CommitSource. A nil runner uses real git.
 func (m *Manager) Source(runner wsgit.StdinStreamRunner) wsrationale.CommitSource {
-	panic("wsrationalecache: Source not implemented")
+	if runner == nil {
+		runner = wsgit.ExecRunner{}
+	}
+	return source{m: m, runner: runner}
 }
 
 // EnableLazyBackfill lets later queries that find a large gap start a
 // detached backfill. The daemon calls it after its delayed warm-up.
-func (m *Manager) EnableLazyBackfill() {
-	panic("wsrationalecache: EnableLazyBackfill not implemented")
-}
+//
+// Minimal stub: lazy backfill is not implemented yet, so this is a no-op.
+func (m *Manager) EnableLazyBackfill() {}
 
 // Warm brings root's clone cache to completeness for root's HEAD in ctx,
 // taking both backfill leases and committing resumable chunks. It returns nil
 // at once when the cache is already complete for HEAD and ErrLeaseHeld when
 // another owner is backfilling.
+//
+// Minimal stub: it runs the full sync inline (ignoring DeltaLimit, chunked
+// commits) WITHOUT taking either lease; the lease-guarded backfill replaces it.
 func (m *Manager) Warm(ctx context.Context, runner wsgit.StdinStreamRunner, root string) error {
-	panic("wsrationalecache: Warm not implemented")
+	if runner == nil {
+		runner = wsgit.ExecRunner{}
+	}
+	st, release, err := m.syncHead(ctx, runner, root, -1)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if st.complete {
+		return nil
+	}
+	missing, err := st.store.missing(ctx, st.order)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("wsrationalecache: %d commits still missing after sync", len(missing))
+	}
+	return st.store.recordTip(ctx, st.head, st.fp, len(st.order), m.opts.Now())
 }
 
 // Close cancels background backfills, waits for them, and closes every open
-// handle. Close is idempotent.
+// handle. Close is idempotent; later calls return ErrClosed.
 func (m *Manager) Close() error {
-	panic("wsrationalecache: Close not implemented")
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil
+	}
+	m.closed = true
+	hs := make([]*handle, 0, len(m.handles))
+	for _, h := range m.handles {
+		h.stopIdle()
+		hs = append(hs, h)
+	}
+	m.handles = nil
+	m.mu.Unlock()
+	var errs []error
+	for _, h := range hs {
+		<-h.ready // an in-flight open is bounded by busy_timeout and its ctx
+		if h.st != nil {
+			errs = append(errs, h.st.close())
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// onIncomplete runs when a query finds more than DeltaLimit missing commits
+// and answers through the bounded git scan instead. It must never block the
+// query. No-op until the lease-guarded lazy backfill lands.
+func (m *Manager) onIncomplete(root string, runner wsgit.StdinStreamRunner) {}
+
+type source struct {
+	m      *Manager
+	runner wsgit.StdinStreamRunner
+}
+
+func (s source) Commits(ctx context.Context, root string, q wsrationale.CommitQuery) ([]wsrationale.Commit, bool, error) {
+	return s.m.commits(ctx, s.runner, root, q)
 }
