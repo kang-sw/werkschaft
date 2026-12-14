@@ -32,16 +32,14 @@ func overrideRetiredSummaryRestartBudgets(t *testing.T, maxPasses int, responseS
 	})
 }
 
-func awaitRestartSummaryRequest(t *testing.T, p *controlledSummaryPool) EphemeralRequest {
+func awaitRestartSummaryRequest(t *testing.T, p *controlledSummaryPool) {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer timer.Stop()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	select {
-	case req := <-p.called:
-		return req
-	case <-timer.C:
+	case <-p.called:
+	case <-ctx.Done():
 		t.Fatal("restart summary pool was not invoked")
-		return EphemeralRequest{}
 	}
 }
 
@@ -191,6 +189,21 @@ func assertRetiredRotationFallbackAndDelivery(t *testing.T, h *leadHarness, id, 
 	}
 	h.holders.out(h2, turnLines("sess-2", "u3", "held input done")...)
 	h.idle(id)
+}
+
+func TestRetiredSummaryRestartDefaults(t *testing.T) {
+	if retiredSummaryRestartMaxPasses != 2 {
+		t.Fatalf("retiredSummaryRestartMaxPasses = %d, want 2", retiredSummaryRestartMaxPasses)
+	}
+	if retiredSummaryRestartResponseStartBudget != 30*time.Second {
+		t.Fatalf("retiredSummaryRestartResponseStartBudget = %v, want 30s", retiredSummaryRestartResponseStartBudget)
+	}
+	if retiredSummaryRestartInferenceBudget != 2*time.Minute {
+		t.Fatalf("retiredSummaryRestartInferenceBudget = %v, want 2m", retiredSummaryRestartInferenceBudget)
+	}
+	if retiredSummaryRestartWallClockBudget != 5*time.Minute {
+		t.Fatalf("retiredSummaryRestartWallClockBudget = %v, want 5m", retiredSummaryRestartWallClockBudget)
+	}
 }
 
 func TestRetiredSummaryRestartPassCap(t *testing.T) {
