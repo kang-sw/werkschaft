@@ -608,7 +608,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 					c.failEarlyCompactStart("compaction summary aborted")
 				}
 				p.abortRotation()
-				c.releaseHeld()
+				if c.refreshHolding() {
+					c.watched()
+				}
 				return
 			}
 			if accepted && summary != nil {
@@ -634,7 +636,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if p.err == nil {
 				c.kick()
 			}
-			c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
+			}
 			if !c.turn && !c.compacting && !c.compactCommand {
 				c.armIdle()
 				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
@@ -741,7 +745,9 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 		if !c.rec.Lead && c.rec.PendingCompaction != nil {
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
 		}
-		c.releaseHeld()
+		if c.refreshHolding() {
+			c.watched()
+		}
 		c.publishCompaction(false)
 		return err
 	})
