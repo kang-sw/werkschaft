@@ -18,23 +18,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// sharedRecordFixture is retained for sibling sweep measurement tests pending cleanup.
-func sharedRecordFixture(t *testing.T) (*SessionRecordCaches, *sessionStore, sessionDirs, *time.Time) {
-	t.Helper()
-	t.Setenv("WS_CACHE_HOME", wstestutil.CanonicalTempDir(t))
-	t.Setenv("WS_CONFIG_HOME", wstestutil.CanonicalTempDir(t))
-	now := time.Now().Truncate(time.Second)
-	caches := NewSessionRecordCaches()
-	caches.now = func() time.Time { return now }
-	store := newSessionStore()
-	store.records, store.now = caches, caches.now
-	d, err := store.dirs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return caches, store, d, &now
-}
-
 func recordIOCount(counts map[string]int64, op string) int64 {
 	var total int64
 	for site, n := range counts {
@@ -47,16 +30,6 @@ func recordIOCount(counts map[string]int64, op string) int64 {
 
 func recordIODelta(before map[string]int64, op string) int64 {
 	return recordIOCount(wsstate.FileIOCounters(), op) - recordIOCount(before, op)
-}
-
-// recordCacheRead is retained for dashboard_sessions_sweep_test.go pending cleanup.
-func recordCacheRead(t *testing.T, c *sessionRecordCache, path string) *sessionKeyRecord {
-	t.Helper()
-	_, v, err := c.read(path, func() any { return new(sessionKeyRecord) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v.(*sessionKeyRecord)
 }
 
 func boundSessionFixture(t *testing.T) (string, *SessionRecordCaches, *sessionStore, sessionDirs, *time.Time) {

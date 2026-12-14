@@ -42,7 +42,7 @@ func sharedNudgeDBFixture(t *testing.T) (*WhiteboardNudges, *SessionRecordCaches
 func nudgeSessionDBIdentityCached(db *sessionDB, key string) bool {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	_, ok := db.getIdentityLocked(key)
+	_, ok := db.peekIdentityLocked(key)
 	return ok
 }
 
