@@ -132,9 +132,6 @@ func (s *sessionStore) loadRecord(d sessionDirs, key string, parts recordPart, r
 	return record, false, err
 }
 
-// recordFileReader is retained temporarily until session_auth.go drops readFile.
-type recordFileReader func(path string, newValue func() any) (data []byte, value any, err error)
-
 // writeRawPart frames one part's bytes into raw, so that moving bytes between
 // two parts never reads as the same content.
 func writeRawPart(raw io.Writer, part recordPart, data []byte) {

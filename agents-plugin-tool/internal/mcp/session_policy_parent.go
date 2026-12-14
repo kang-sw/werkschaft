@@ -26,9 +26,6 @@ type policyParentMarker struct {
 	Key string `json:"key"`
 }
 
-// policyParentEntry is retained until sessionStore.policyParent is retired.
-type policyParentEntry struct{ key string }
-
 // writePolicyParent records that key inherits session-scope overrides from
 // parentKey. A claim writes it before publishing the key record.
 func (s *sessionStore) writePolicyParent(d sessionDirs, key, parentKey string) error {
