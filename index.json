@@ -544,7 +544,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T13:19:45Z",
         "impl": {
           "branch": "impl/develop/veal-rival-level"
@@ -628,19 +628,6 @@
         "touched_at": "2026-12-14T15:42:06Z",
         "impl": {
           "branch": "impl/develop/slimy-duly-patio"
-        }
-      }
-    },
-    "261215-fix-frontmatter-flow-sequence-and-tickets-verify-blocked-by": {
-      "registered_at": "2026-12-14T15:16:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T15:26:18Z",
-        "impl": {
-          "branch": "impl/develop/grit-stoke-skies"
         }
       }
     },
