@@ -38,6 +38,14 @@ type StreamRunner interface {
 	StreamGit(ctx context.Context, root string, consume func(io.Reader) error, args ...string) error
 }
 
+// StdinStreamRunner is a StreamRunner that can also feed stdin to git, so
+// callers pass long revision lists (git log --stdin) without hitting the
+// Windows ~32 KB command-line limit.
+type StdinStreamRunner interface {
+	StreamRunner
+	StreamGitStdin(ctx context.Context, root string, stdin io.Reader, consume func(io.Reader) error, args ...string) error
+}
+
 // ExecRunner runs the user's git. Environ, when set, is the base
 // environment of every run (the caller process's, for a server the
 // dashboard daemon hosts for another process); nil means this process's.
@@ -103,6 +111,12 @@ func (r ExecRunner) RunGit(ctx context.Context, root string, args ...string) ([]
 // ErrStopStream from consume stops git early and returns nil unless ctx was
 // already canceled or expired.
 func (r ExecRunner) StreamGit(ctx context.Context, root string, consume func(io.Reader) error, args ...string) error {
+	return r.StreamGitStdin(ctx, root, nil, consume, args...)
+}
+
+// StreamGitStdin is StreamGit with stdin fed to git; a nil stdin reads from
+// the null device exactly as StreamGit does.
+func (r ExecRunner) StreamGitStdin(ctx context.Context, root string, stdin io.Reader, consume func(io.Reader) error, args ...string) error {
 	if consume == nil {
 		consume = func(rd io.Reader) error {
 			_, err := io.Copy(io.Discard, rd)
@@ -112,6 +126,7 @@ func (r ExecRunner) StreamGit(ctx context.Context, root string, consume func(io.
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := r.buildCmd(runCtx, root, args)
+	cmd.Stdin = stdin
 	if r.Stream != nil {
 		return r.Stream(ctx, cancel, cmd, args, consume)
 	}

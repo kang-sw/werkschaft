@@ -3,7 +3,9 @@
 // `## Ticket Updates` bullets and ticket decision sections — addressed by path
 // globs, a code site (git log -L), a pickaxe string (git log -S), or a text
 // query. It writes nothing: every source it reads (commit bodies, ticket files)
-// is ground truth that does not rot, so v1 has no cache.
+// is ground truth that does not rot. An optional CommitSource (implemented by
+// the SQLite-backed internal/wsrationalecache; this package stays SQLite-free)
+// may serve pathless scans from immutable per-commit records.
 package wsrationale
 
 import (
@@ -41,6 +43,11 @@ type Options struct {
 	Kinds       []string
 	Order       string
 	Limit       int
+
+	// CommitSource, when set, serves pathless queryScan commits (no scan cap)
+	// instead of a git walk; on any failure queryScan falls back to the
+	// bounded git scan. Pickaxe, site, and literal-pathspec scans ignore it.
+	CommitSource CommitSource
 }
 
 // Record is one bullet or paragraph of rationale with a pointer back to its
@@ -228,9 +235,22 @@ func scanSince(opts Options, since string, tickets bool) string {
 // queryScan handles default, path, and text-query modes: scan all of HEAD plus
 // every ticket, filter, rank, and group.
 func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Options, since, until string) (Result, error) {
-	commits, truncated, err := scanCommits(ctx, runner, root, "", scanSince(opts, since, true), scanPathspecs(opts))
-	if err != nil {
-		return Result{}, err
+	scanFrom := scanSince(opts, since, true)
+	pathspecs := scanPathspecs(opts)
+	var (
+		commits   []rawCommit
+		truncated bool
+		served    bool
+	)
+	if opts.CommitSource != nil && len(pathspecs) == 0 {
+		commits, served = sourceCommits(ctx, opts.CommitSource, root, scanFrom)
+	}
+	if !served {
+		var err error
+		commits, truncated, err = scanCommits(ctx, runner, root, "", scanFrom, pathspecs)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
