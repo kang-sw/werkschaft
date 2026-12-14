@@ -89,9 +89,11 @@ type Options struct {
 	// ScanPace controls the pause between inventory batches; nil uses time.After.
 	ScanPace func(time.Duration) <-chan time.Time
 	// scanBefore is a cancellable directory-scan seam for package tests.
-	scanBefore       func(context.Context, string) error
-	dormantSealScan  func() // test seam: candidate identity scans
-	retentionRecover func() // test seam: transient recovery attempts
+	scanBefore               func(context.Context, string) error
+	dormantSealScan          func() // test seam: candidate identity scans
+	retentionRecover         func() // test seam: transient recovery attempts
+	checkpointClaimed        func() // test seam: writer claimed a jobCheckpoint
+	checkpointWaitAfterClaim func() // test seam: caller entered post-claim reply wait
 	// Per-store metadata budget seams; zero selects the production constants.
 	pageSegmentBytes, pageSegmentAdmission int
 	pageReuseObserved                      func(bytes int)
@@ -129,6 +131,14 @@ const (
 	jobRunnersKnown
 )
 
+// Checkpoint cancellation state transitions via CAS:
+// queued -> running (writer claims) or queued -> cancelled (caller cancels).
+const (
+	jobStateQueued int32 = iota
+	jobStateRunning
+	jobStateCancelled
+)
+
 type job struct {
 	scan    scanResult
 	kind    jobKind
@@ -146,6 +156,9 @@ type job struct {
 	// fn, on a barrier, runs on the writer goroutine (tests reach writer
 	// state through it).
 	fn func()
+	// cancelState, on jobCheckpoint only, coordinates queued-only cancellation
+	// between Store.call and Store.handle via queued -> running|cancelled CAS.
+	cancelState *atomic.Int32
 }
 
 type jobResult struct {
@@ -429,13 +442,26 @@ func (s *Store) AppendSourced(_ context.Context, id, rec wsaudit.SourceID, ev ws
 }
 
 // AppendCheckpoint places a completed input replacement behind preceding audit
-// events. It is never dropped for queue depth, and waits for the writer.
+// events. It is never dropped for queue depth, and waits for the writer. If
+// ctx ends while the job is still queued, the checkpoint is cancelled before
+// the writer executes it; once the writer claims it, AppendCheckpoint waits for
+// the writer's real outcome rather than returning ctx.Err().
 func (s *Store) AppendCheckpoint(ctx context.Context, id wsaudit.SourceID, ev wsaudit.Envelope) error {
 	id = normalizeSourceID(id)
 	if ev.Kind != wsaudit.KindCompaction || id.Source == "" || id.Seq == 0 || id.Tee || id.Key != "" {
 		return errors.New("invalid audit checkpoint")
 	}
-	_, err := s.call(ctx, job{kind: jobCheckpoint, session: ev.Session, ev: ev, id: &id, rec: id})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := s.call(ctx, job{
+		kind:        jobCheckpoint,
+		session:     ev.Session,
+		ev:          ev,
+		id:          &id,
+		rec:         id,
+		cancelState: new(atomic.Int32),
+	})
 	return err
 }
 
@@ -669,6 +695,11 @@ func (s *Store) control(j job) error {
 }
 
 func (s *Store) call(ctx context.Context, j job) (jobResult, error) {
+	if j.cancelState != nil {
+		if err := ctx.Err(); err != nil {
+			return jobResult{}, err
+		}
+	}
 	j.reply = make(chan jobResult, 1)
 	if err := s.control(j); err != nil {
 		return jobResult{}, err
@@ -677,8 +708,30 @@ func (s *Store) call(ctx context.Context, j job) (jobResult, error) {
 	case res := <-j.reply:
 		return res, res.err
 	case <-ctx.Done():
+		if j.cancelState != nil && !j.cancelState.CompareAndSwap(jobStateQueued, jobStateCancelled) {
+			if s.opts.checkpointWaitAfterClaim != nil {
+				s.opts.checkpointWaitAfterClaim()
+			}
+			select {
+			case res := <-j.reply:
+				return res, res.err
+			case <-s.done:
+				return s.replyOrClosed(j.reply)
+			}
+		}
 		return jobResult{}, ctx.Err()
 	case <-s.done:
+		return s.replyOrClosed(j.reply)
+	}
+}
+
+// replyOrClosed prefers a reply already buffered before s.done closed (the
+// writer sends j.reply strictly before closing s.done on shutdown drain).
+func (s *Store) replyOrClosed(reply <-chan jobResult) (jobResult, error) {
+	select {
+	case res := <-reply:
+		return res, res.err
+	default:
 		return jobResult{}, ErrClosed
 	}
 }
