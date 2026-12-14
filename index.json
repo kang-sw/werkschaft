@@ -516,7 +516,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T12:08:55Z"
+        "touched_at": "2026-12-14T12:09:16Z",
+        "impl": {
+          "branch": "impl/develop/mouth-skype-gains"
+        }
       }
     },
     "261214-feat-windows-daemon-startup-splash-and-desktop-progress": {
