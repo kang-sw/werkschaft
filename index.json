@@ -386,7 +386,14 @@
       "registered_at": "2026-12-14T06:57:56Z"
     },
     "261214-feat-latency-log-ui-and-server-ring": {
-      "registered_at": "2026-12-14T06:44:08Z"
+      "registered_at": "2026-12-14T06:44:08Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T07:01:44Z"
+      }
     },
     "261214-feat-session-rail-user-exec-green-badge": {
       "registered_at": "2026-12-14T06:37:48Z",
