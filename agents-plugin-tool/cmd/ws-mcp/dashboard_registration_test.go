@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -70,5 +72,78 @@ func TestDaemonRegistrationWiringAndHolderExit(t *testing.T) {
 		if reflect.ValueOf(server).Elem().FieldByName("registrationLookup").IsNil() {
 			t.Fatalf("%s missing registration lookup", name)
 		}
+	}
+}
+
+func TestDaemonNudgeRegistrationReaderWiring(t *testing.T) {
+	dir, otherDir, project, otherProject := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	now := time.Now().UTC().Format(time.RFC3339)
+	row := wsdashboard.Registration{ReplyID: "nudgereg", Project: project, Hosted: true, HeartbeatAt: now}
+	if err := wsdashboard.WriteRegistration(dir, row); err != nil {
+		t.Fatal(err)
+	}
+	otherRow := wsdashboard.Registration{ReplyID: row.ReplyID, Project: otherProject, Hosted: false, HeartbeatAt: now}
+	if err := wsdashboard.WriteRegistration(otherDir, otherRow); err != nil {
+		t.Fatal(err)
+	}
+
+	var nilReaders *daemonReaders
+	if got, err := nilReaders.readRegistration(dir, row.ReplyID); err != nil || got.Project != project {
+		t.Fatalf("nil reader matched dir = %+v, %v; want project %q", got, err, project)
+	}
+	if _, err := nilReaders.readRegistration(dir, "missing"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("nil reader missing = %v, want os.ErrNotExist", err)
+	}
+
+	records, _, readers := newDaemonReaders(nil)
+	nudges := mcp.NewWhiteboardNudges(dir, nil, io.Discard)
+	t.Cleanup(nudges.Close)
+	readers.bindNudges(nudges, records, dir)
+	nudgesVal := reflect.ValueOf(nudges).Elem()
+	if nudgesVal.FieldByName("registrationReader").IsNil() {
+		t.Fatal("nudges missing registration reader")
+	}
+	if !nudgesVal.FieldByName("registrationLookup").IsNil() {
+		t.Fatal("nudges unexpectedly retained legacy registration lookup")
+	}
+
+	// Before bind, r.live.Load() is nil and readRegistration falls back to disk.
+	if got, err := readers.readRegistration(dir, row.ReplyID); err != nil || got.Project != project {
+		t.Fatalf("unbound reader = %+v, %v; want project %q", got, err, project)
+	}
+	if _, err := readers.readRegistration(dir, "missing"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unbound reader missing = %v, want os.ErrNotExist", err)
+	}
+
+	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: dir, Home: t.TempDir(), Sessions: daemonRegistrationSource{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	dirOnly := wsdashboard.Registration{ReplyID: "dironly", Project: project, Hosted: true, HeartbeatAt: now}
+	if err := wsdashboard.WriteRegistration(dir, dirOnly); err != nil {
+		t.Fatal(err)
+	}
+	d.Index().RefreshSession(row.ReplyID)
+	d.Index().RefreshSession(dirOnly.ReplyID)
+
+	readers.bind(&proxyHost{logw: io.Discard}, d)
+
+	if got, err := readers.readRegistration(dir, row.ReplyID); err != nil || got.Project != project {
+		t.Fatalf("bound reader matched dir = %+v, %v; want project %q", got, err, project)
+	}
+	if got, err := readers.readRegistration(filepath.Join(dir, "."), row.ReplyID); err != nil || got.Project != project {
+		t.Fatalf("bound reader cleaned dir = %+v, %v; want project %q", got, err, project)
+	}
+	if _, err := readers.readRegistration(dir, "missing"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("bound reader missing = %v, want os.ErrNotExist", err)
+	}
+	if got, err := readers.readRegistration(otherDir, row.ReplyID); err != nil || got.Project != otherProject {
+		t.Fatalf("bound reader mismatched dir = %+v, %v; want project %q", got, err, otherProject)
+	}
+	if _, err := readers.readRegistration(otherDir, dirOnly.ReplyID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("bound reader leaked dir-only session across roots: %v", err)
 	}
 }

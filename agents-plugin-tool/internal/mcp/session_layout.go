@@ -507,7 +507,7 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 	// an undecodable payload is left to the next listing diff.
 	var claimed sessionKeyRecord
 	if json.Unmarshal(payload, &claimed) == nil {
-		s.lineage(d).noteClaimed(key, claimed.Parent)
+		s.lineage(d).noteClaimed(key, claimed.Parent, claimed.Scope, claimed.Root)
 	}
 	return true, nil
 }
@@ -577,9 +577,18 @@ func (s *sessionStore) lockExistingRecord(d sessionDirs, key string) (func(), er
 // before trusting the key. A missing legacy root is empty; an unreadable root
 // is an error.
 func (s *sessionStore) listKeys(d sessionDirs) ([]string, error) {
+	keys, _, err := s.listKeysWithSplit(d, false)
+	return keys, err
+}
+
+// listKeysWithSplit lists the union of split and legacy keys in one pass,
+// returning them sorted alongside split membership (true when sessions/<key>/
+// exists, false when legacy-only). When allowMissingSessions is true, an absent
+// sessions root is treated as empty; all other read errors still fail.
+func (s *sessionStore) listKeysWithSplit(d sessionDirs, allowMissingSessions bool) ([]string, map[string]bool, error) {
 	entries, err := wsstate.ReadDir(d.sessions)
-	if err != nil {
-		return nil, fmt.Errorf("read session keys dir: %w", err)
+	if err != nil && (!allowMissingSessions || !errors.Is(err, fs.ErrNotExist)) {
+		return nil, nil, fmt.Errorf("read session keys dir: %w", err)
 	}
 	seen := map[string]bool{}
 	for _, entry := range entries {
@@ -589,12 +598,14 @@ func (s *sessionStore) listKeys(d sessionDirs) ([]string, error) {
 	}
 	legacy, err := wsstate.ReadDir(d.legacy)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("read legacy session keys dir: %w", err)
+		return nil, nil, fmt.Errorf("read legacy session keys dir: %w", err)
 	}
 	for _, entry := range legacy {
 		key, isJSON := strings.CutSuffix(entry.Name(), ".json")
 		if isJSON && !entry.IsDir() && sessionKeyFilenamePattern.MatchString(key) {
-			seen[key] = true
+			if !seen[key] {
+				seen[key] = false
+			}
 		}
 	}
 	keys := make([]string, 0, len(seen))
@@ -602,7 +613,7 @@ func (s *sessionStore) listKeys(d sessionDirs) ([]string, error) {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	return keys, nil
+	return keys, seen, nil
 }
 
 // activityMark returns the path and stat of key's activity mark: key.json, or
