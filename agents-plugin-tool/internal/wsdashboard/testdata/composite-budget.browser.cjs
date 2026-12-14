@@ -54,6 +54,85 @@ const DEFERRED = {
   'wswhiteboard/assets/rail.js': path.join(__dirname, '../../wswhiteboard/assets/rail.js'),
 };
 const NOT_DEFERRED = [path.join(__dirname, '../assets/rail.js')];
+const DEFERRED_BY_PATH = new Map(Object.entries(DEFERRED).map(([rel, abs]) => [abs, rel]));
+
+// hostDescriptor names the machine a run measured on (3989): the frozen
+// layout-duration ceilings were calibrated on calibration.host.
+function hostDescriptor(browser) {
+  const cpus = os.cpus();
+  return { os: os.platform() + ' ' + os.release() + ' ' + os.arch(), cpu: (cpus[0] && cpus[0].model) || '', cores: cpus.length, chromium: browser.version() };
+}
+
+// The served classic bundles are ordered source fragments joined without
+// rewriting, so a stack frame's bundle line is a verbatim source line.
+// sourceIndex maps each normalized source line of the dashboard and
+// whiteboard assets to the files (and line numbers) holding it.
+let sourceIndexCache = null;
+function sourceIndex() {
+  if (sourceIndexCache) return sourceIndexCache;
+  const lines = new Map(), byFile = new Map();
+  const walk = dir => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) { walk(p); continue; }
+      if (!/\.(js|mjs)$/.test(ent.name) || /\.test\./.test(ent.name)) continue;
+      const ls = fs.readFileSync(p, 'utf8').split('\n').map(norm);
+      byFile.set(p, ls);
+      ls.forEach((l, i) => { if (!l) return; if (!lines.has(l)) lines.set(l, []); lines.get(l).push([p, i]); });
+    }
+  };
+  walk(path.join(__dirname, '../assets'));
+  walk(path.join(__dirname, '../../wswhiteboard/assets'));
+  sourceIndexCache = { lines, byFile };
+  return sourceIndexCache;
+}
+function norm(s) { return String(s).trim().replace(/\s+/g, ' '); }
+
+// resolveFrame maps one trace stack frame to the single asset file holding
+// its served source line ('' when the line is absent, ambiguous or the
+// script is not fetchable, e.g. a srcdoc frame).
+const servedCache = new Map();
+const ASSET_ROOT = path.join(__dirname, '../..');
+async function resolveFrame(tab, fr) {
+  if (!fr || !/^https?:/.test(fr.url || '')) return { file: '', src: '' };
+  if (!servedCache.has(fr.url)) {
+    try { const res = await tab.context().request.get(fr.url); servedCache.set(fr.url, res.ok() ? (await res.text()).split('\n') : null); } catch (e) { servedCache.set(fr.url, null); }
+  }
+  const body = servedCache.get(fr.url);
+  // Trace stack frames carry 1-based line numbers.
+  const i = fr.lineNumber - 1;
+  if (!body || i < 0 || i >= body.length) return { file: '', src: '' };
+  const idx = sourceIndex();
+  const src = norm(body[i]);
+  const next = norm(body[i + 1] || '');
+  let hits = (idx.lines.get(src) || []).slice();
+  // A short line is ambiguous on its own: require the next line too.
+  if (src.length < 24) hits = hits.filter(([p, j]) => (idx.byFile.get(p)[j + 1] || '') === next);
+  const files = [...new Set(hits.map(h => h[0]))];
+  return { file: files.length === 1 ? files[0] : '', src: src + (files.length === 1 ? ' [' + path.relative(ASSET_ROOT, files[0]) + ']' : ' [' + files.length + ' files]') };
+}
+
+// classify splits a trace's script-forced layouts (3986): the scheduler's
+// own read pass (a stack frame inside layout-phase.js flush/run, bundled or
+// not), layouts whose top stack frame resolves to exactly one of the deferred
+// board/rail files (decrease-only ratchet), and hard ones (everything else,
+// including the unattributable).
+async function classify(tab, a) {
+  const out = { hard: [], scheduler: [], deferred: {}, deferredTotal: 0 };
+  for (const rel of Object.keys(DEFERRED)) out.deferred[rel] = 0;
+  for (const f of a.forced) {
+    let sched = false;
+    for (const fr of f.st) {
+      if (!/^(flush|run)$/.test(fr.functionName || '')) continue;
+      if (/layout-phase\.js$/.test(fr.url || '') || /layout-phase\.js$/.test((await resolveFrame(tab, fr)).file)) { sched = true; break; }
+    }
+    if (sched) { out.scheduler.push(f.where); continue; }
+    const r = await resolveFrame(tab, f.st[0]);
+    if (r.file && DEFERRED_BY_PATH.has(r.file) && !NOT_DEFERRED.includes(r.file)) { out.deferred[DEFERRED_BY_PATH.get(r.file)]++; out.deferredTotal++; continue; }
+    out.hard.push(f.where + (r.src ? ' :: ' + r.src.slice(0, 140) : ''));
+  }
+  return out;
+}
 
 // check records a ceiling comparison; the run fails after the report prints.
 function check(profile, name, ok, observed, limit) {
@@ -134,19 +213,28 @@ function pageCount() {
   };
 }
 
-function quietFrames(args) {
-  const [want, max] = args;
-  return new Promise(resolve => {
-    let last = window.__cmp ? window.__cmp.mut : 0, quiet = 0, seen = 0;
-    const step = () => {
-      const now = window.__cmp ? window.__cmp.mut : 0;
-      quiet = now === last ? quiet + 1 : 0; last = now; seen++;
-      if (quiet >= want) return resolve(true);
-      if (seen >= max) return resolve(false);
-      requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  });
+// settleProbe is one poll of the (3987) settle predicate in one document:
+// flush the frame scheduler, then report its live queue, the ledger's
+// in-flight transition nodes, cosmetic lease owners still holding rAF or
+// timers (companion owners exempt while opted in and visible) and the
+// mutation counter.
+function settleProbe(args) {
+  const [cosmeticSrc, exemptSrc] = args;
+  try { if (typeof wsLayoutFlush === 'function') wsLayoutFlush(); else if (window.wsLayoutScheduler) window.wsLayoutScheduler.flush(); } catch (e) { /* a flush step threw; the queue state still reports */ }
+  const S = window.wsLayoutScheduler;
+  const p = S && typeof S.pending === 'function' ? S.pending() : null;
+  const busy = !!(p && (p.reads || p.writes || p.postReads || p.trailingWrites || p.frame || p.holds || p.flushing));
+  const L = window.wsResidencyLedger;
+  const led = L && typeof L.snapshot === 'function' ? L.snapshot() : null;
+  const A = window.wsActivityLease;
+  const lease = A && typeof A.snapshot === 'function' ? A.snapshot() : null;
+  const cos = new RegExp(cosmeticSrc), ex = exemptSrc ? new RegExp(exemptSrc) : null;
+  const live = [];
+  for (const [name, o] of Object.entries((lease && lease.owners) || {})) {
+    if (!cos.test(name) || (ex && ex.test(name))) continue;
+    if (o.raf || o.timers) live.push(name + ' raf=' + o.raf + ' timers=' + o.timers);
+  }
+  return { mut: window.__cmp ? window.__cmp.mut : 0, pending: busy ? p : null, transitions: led ? led.detachedNodes.transitions : 0, live };
 }
 
 const twoFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
@@ -176,23 +264,83 @@ async function sessionFrame(tab) {
   return (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
 }
 
+// settleMode tells the settle predicate which lease owners must be idle:
+// cosmetic owners when hidden or opted out; opted in and visible, the
+// companion stage owners are exempt.
+const settleMode = { exempt: '' };
+
+// settle waits (testwait budget) until in every frame the scheduler queue is
+// empty, no transition nodes remain, the cosmetic lease owners are idle, and
+// the summed mutation counter holds for M.settleStablePolls polls taken
+// M.settlePollMs apart (3987).
 async function settle(tab, frame, label) {
-  await waitUntil(label + ': documents settle (' + M.settleQuietFrames + ' mutation-free frames)', async () => {
-    for (const f of [tab.mainFrame(), frame]) if (!(await f.evaluate(quietFrames, [M.settleQuietFrames, M.settleMaxFrames]))) return { ok: false, detail: f.url() };
-    return true;
-  });
+  let last = -1, stable = 0;
+  await waitUntil(label + ': documents settle', async () => {
+    let mut = 0;
+    const why = [];
+    for (const f of tab.frames()) {
+      let s;
+      try { s = await f.evaluate(settleProbe, [COSMETIC_OWNERS, settleMode.exempt]); } catch (e) { continue; /* detached, or not yet scriptable */ }
+      mut += s.mut;
+      const u = f.url().slice(0, 48);
+      if (s.pending) why.push(u + ' scheduler ' + JSON.stringify(s.pending));
+      if (s.transitions) why.push(u + ' transitions ' + s.transitions);
+      if (s.live.length) why.push(u + ' lease ' + s.live.join(','));
+    }
+    if (why.length) { stable = 0; last = mut; return { ok: false, detail: why.join('; ') }; }
+    stable = mut === last ? stable + 1 : 0;
+    last = mut;
+    return stable >= M.settleStablePolls ? true : { ok: false, detail: 'mutations still changing (' + mut + ', stable ' + stable + ')' };
+  }, { intervalMs: M.settlePollMs });
 }
 
-// measure counts every connected node of every frame and asks the renderer
-// for its node count after a full GC (3761).
+// frameSessions holds a CDP session per out-of-process frame (the sandboxed
+// doc frames run in their own renderer); in-process frames refuse one.
+const frameSessions = new Map();
+async function rendererSessions(tab, cdp) {
+  const out = [cdp];
+  for (const f of tab.frames()) {
+    if (f === tab.mainFrame() || f.isDetached()) continue;
+    if (!frameSessions.has(f)) {
+      let s = null;
+      try { s = await tab.context().newCDPSession(f); } catch (e) { /* in-process frame: the page session covers it */ }
+      frameSessions.set(f, s);
+    }
+    if (frameSessions.get(f)) out.push(frameSessions.get(f));
+  }
+  for (const f of [...frameSessions.keys()]) if (f.isDetached()) frameSessions.delete(f);
+  return out;
+}
+
+// domCounters asks every renderer target for its DOM counters after a full
+// GC (3761). The counters are per process, so targets sharing a process
+// report the identical tuple; it is counted once.
+async function domCounters(tab, cdp) {
+  const seen = new Set();
+  const sum = { nodes: 0, documents: 0, jsEventListeners: 0, targets: 0 };
+  for (const s of await rendererSessions(tab, cdp)) {
+    let d;
+    try {
+      await s.send('HeapProfiler.collectGarbage');
+      d = await s.send('Memory.getDOMCounters');
+    } catch (e) { continue; /* the frame went away */ }
+    sum.targets++;
+    const key = d.documents + '/' + d.nodes + '/' + d.jsEventListeners;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    sum.nodes += d.nodes; sum.documents += d.documents; sum.jsEventListeners += d.jsEventListeners;
+  }
+  return sum;
+}
+
+// measure counts every connected node of every frame and the renderers' node
+// counts after a full GC (3761).
 async function measure(tab, cdp) {
   const docs = [];
   for (const f of tab.frames()) {
     try { docs.push(await f.evaluate(pageCount)); } catch (e) { /* a frame detached while counting */ }
   }
-  await cdp.send('HeapProfiler.collectGarbage');
-  await cdp.send('HeapProfiler.collectGarbage');
-  const dom = await cdp.send('Memory.getDOMCounters');
+  const dom = await domCounters(tab, cdp);
   const connected = docs.reduce((s, d) => s + d.nodes, 0);
   const ledgers = docs.filter(d => d.ledger);
   const detachedLedger = ledgers.reduce((s, d) => s + d.ledger.detachedNodes.total, 0);
@@ -202,10 +350,11 @@ async function measure(tab, cdp) {
   return {
     connected, frames: docs.length, docFrames: docs.filter(d => d.url.startsWith('srcdoc') || d.url === '' || d.url.startsWith('blank')).length,
     perDoc: docs.map(d => ({ url: d.url.slice(0, 48), nodes: d.nodes })).filter(d => d.nodes > 200),
-    renderer: dom.nodes, documents: dom.documents, listeners: dom.jsEventListeners,
+    renderer: dom.nodes, documents: dom.documents, listeners: dom.jsEventListeners, rendererTargets: dom.targets,
     unexplained: dom.nodes - connected - detachedLedger,
     detachedLedger, transitions, templates,
-    boardBytes: sum('board'), boardEntries: sum('entries', 'board'), whiteboardBytes: sum('whiteboard'), conversationBytes: sum('conversation'),
+    boardBytes: sum('board'), boardEntries: sum('entries', 'board'), whiteboardBytes: sum('whiteboard'),
+    conversationBytes: sum('conversation'), conversationEntries: sum('entries', 'conversation'),
     nonDroppable: sum('nonDroppable'), cacheEntries: sum('entries', 'total'),
     leases: ledgers.map(d => d.lease).filter(Boolean),
     leaseDocs: docs.filter(d => d.lease).map(d => ({ url: d.url.slice(0, 40), lease: d.lease })),
@@ -214,13 +363,14 @@ async function measure(tab, cdp) {
 }
 
 // cosmetic sums the activity-lease rAF/timer counts of the cosmetic and
-// scheduler owners across documents.
-function cosmetic(leaseDocs) {
+// scheduler owners across documents (minus exempt owners).
+function cosmetic(leaseDocs, exempt) {
   const out = { raf: 0, timers: 0, activeLeases: 0, owners: {} };
+  const cos = new RegExp(COSMETIC_OWNERS), ex = exempt ? new RegExp(exempt) : null;
   for (const d of leaseDocs) {
     const owners = (d.lease && d.lease.owners) || {};
     for (const [name, o] of Object.entries(owners)) {
-      if (!/companion|vrm|scenery|gal-launch|relay|scheduler|stage|quip|tracker/.test(name)) continue;
+      if (!cos.test(name) || (ex && ex.test(name))) continue;
       out.raf += o.raf; out.timers += o.timers; out.activeLeases += o.activeLeases;
       out.owners[name] = (out.owners[name] || 0) + o.raf + o.timers;
     }
@@ -281,12 +431,11 @@ function analyze(events) {
       const st = (s[2].args && s[2].args.beginData && s[2].args.beginData.stackTrace) || [];
       if (!st.length && !js.some(j => j[0] <= s[0] && j[1] >= s[1])) continue;
       const where = st.slice(0, 4).map(frameOfStack).join(' < ') || '(nested in script)';
-      // Playwright's own evaluation is not the page's script.
-      if (/__playwright|pptr:|UtilityScript/.test(where)) continue;
-      // The scheduler's read pass: the first stack frames run inside the
-      // frame scheduler's flush (layout-phase.js run/flush).
-      if (st.some(f => /layout-phase\.js/.test(f.url || '') && /^(flush|run)$/.test(f.functionName || ''))) { out.scheduler.push(where); continue; }
-      out.forced.push(where);
+      // Playwright's own evaluation (the harness's settle polls) is not the
+      // page's script.
+      if (st.some(f => /__playwright|pptr:|UtilityScript/.test(String(f.url) + ' ' + String(f.functionName)))) continue;
+      // classify() tells the scheduler's read pass and the deferred files apart.
+      out.forced.push({ where, st });
     }
   }
   out.layoutMs = Math.round(out.layoutMs * 10) / 10; out.maxLayoutMs = Math.round(out.maxLayoutMs * 10) / 10;
@@ -399,6 +548,8 @@ async function expandHistory(frame) {
 async function runProfile(browser, name) {
   const optedIn = name === 'optedIn';
   const R = report.profiles[name] = { cycles: [] };
+  settleMode.exempt = optedIn ? COMPANION_OWNERS : '';
+  frameSessions.clear();
   const context = await browser.newContext({ viewport: B.fixture.viewport, reducedMotion: 'no-preference' });
   applyDefaultTimeouts(context);
   await context.addInitScript(probe, INJECT);
@@ -459,13 +610,35 @@ async function runProfile(browser, name) {
     const convo = await scroller(frame, '#convo');
 
     // Traversal cycles: peak aggregate connected DOM per cycle (plateau rule).
+    // Data caches (3778): the droppable board topic and conversation-entry
+    // caches with their bytes, entries, peaks and drops (an entry decrease
+    // between samples is eviction evidence; the ledger evicts only under its
+    // cache-byte pressure, so a run below it records zero drops), and the
+    // non-droppable row cache, bounded and flat.
+    const caches = R.caches = {
+      board: { bytes: 0, entries: 0, peakBytes: 0, peakEntries: 0, drops: 0 },
+      conversation: { bytes: 0, entries: 0, peakBytes: 0, peakEntries: 0, drops: 0 },
+      nonDroppable: { bytes: 0, peakBytes: 0 },
+    };
+    const cacheSample = m => {
+      for (const [k, bytes, entries] of [['board', m.boardBytes, m.boardEntries], ['conversation', m.conversationBytes, m.conversationEntries]]) {
+        const c = caches[k];
+        if (entries < c.entries) c.drops += c.entries - entries;
+        c.bytes = bytes; c.entries = entries;
+        c.peakBytes = Math.max(c.peakBytes, bytes); c.peakEntries = Math.max(c.peakEntries, entries);
+      }
+      caches.nonDroppable.bytes = m.nonDroppable;
+      caches.nonDroppable.peakBytes = Math.max(caches.nonDroppable.peakBytes, m.nonDroppable);
+    };
     const cycles = optedIn ? M.optedInCycles : M.cycles;
+    const traversalStart = Date.now();
     for (let c = 0; c < cycles; c++) {
       const cyc = { peak: 0, peakRenderer: 0, steps: 0, loading: 0, placeholders: [], affordance: 0 };
       await frame.evaluate(c => { window.__cmp.watchLoading = c > 0; window.__cmp.loading = 0; window.__cmp.loadingSeen = []; }, c);
       const sample = async () => {
         const m = await measure(tab, cdp);
         cyc.peak = Math.max(cyc.peak, m.connected); cyc.peakRenderer = Math.max(cyc.peakRenderer, m.renderer);
+        cacheSample(m);
       };
       const atEnd = async () => {
         await settle(tab, frame, name + ' cycle ' + c);
@@ -482,12 +655,17 @@ async function runProfile(browser, name) {
       await settle(tab, frame, name + ' cycle ' + c + ' end');
       const m = await measure(tab, cdp);
       cyc.peak = Math.max(cyc.peak, m.connected);
+      cacheSample(m);
       cyc.settled = m;
       const lw = await frame.evaluate(() => ({ loading: window.__cmp.loading, seen: window.__cmp.loadingSeen }));
       cyc.loading = lw.loading; cyc.loadingSeen = lw.seen;
       cyc.affordance = await frame.evaluate(() => document.querySelectorAll('.wb-residency-load').length);
       R.cycles.push(cyc);
     }
+    R.traversalMs = Date.now() - traversalStart;
+    check(name, 'traversal cycles within the suite budget', R.traversalMs <= suiteBudgetMs(), R.traversalMs, suiteBudgetMs());
+    check(name, 'board topic cache peak bytes', caches.board.peakBytes <= C.boardCacheBytes, caches.board, C.boardCacheBytes);
+    check(name, 'conversation-entries cache peak bytes', caches.conversation.peakBytes <= C.conversationCacheBytes, caches.conversation, C.conversationCacheBytes);
     const first = R.cycles[0];
     R.cycles.forEach((cyc, i) => {
       const s = cyc.settled;
@@ -523,9 +701,13 @@ async function runProfile(browser, name) {
         await wheelBlind(tab, frame, sc, -1, n);
       });
       const a = analyze(ev);
-      R['scroll ' + sc.selector] = { forced: a.forced, scheduler: a.scheduler, layouts: a.layouts, layoutMs: a.layoutMs, maxLayoutMs: a.maxLayoutMs };
-      const steady = a.forced.length - Math.min(a.scheduler.length, C.schedulerReadPassFlush);
-      check(name, `pure scroll ${sc.selector}: script-forced layouts`, steady === 0, a.forced, 0);
+      const k = await classify(tab, a);
+      R['scroll ' + sc.selector] = { steps: n, hard: k.hard, scheduler: k.scheduler, deferred: k.deferred, layouts: a.layouts, layoutMs: a.layoutMs, maxLayoutMs: a.maxLayoutMs };
+      check(name, `pure scroll ${sc.selector}: hard script-forced layouts`, k.hard.length === 0, k.hard, 0);
+      check(name, `pure scroll ${sc.selector}: scheduler read-pass flushes`, k.scheduler.length <= C.schedulerReadPassFlush, k.scheduler, C.schedulerReadPassFlush);
+      // Decrease-only ratchet: lower boardRailForced when the deferred files
+      // migrate (follow-up 261215-refactor-board-rail-scroll-scheduler-migration).
+      check(name, `pure scroll ${sc.selector}: deferred board/rail forced layouts (ratchet)`, k.deferredTotal <= C.boardRailForced, k.deferred, C.boardRailForced);
       check(name, `pure scroll ${sc.selector}: max layout ms`, a.maxLayoutMs <= C.maxLayoutMs, a.maxLayoutMs, C.maxLayoutMs);
       check(name, `pure scroll ${sc.selector}: total layout ms`, a.layoutMs <= C.scrollLayoutMs, a.layoutMs, C.scrollLayoutMs);
     }
@@ -557,6 +739,7 @@ async function runProfile(browser, name) {
 
     // Hide/reveal: hidden documents settle to zero cosmetic/scheduler work.
     await setHidden(tab, true);
+    settleMode.exempt = '';
     await frame.evaluate(() => new Promise(r => setTimeout(r, 0)));
     let hiddenTrace;
     const hiddenEvents = await trace(cdp, async () => { await idleWindow(); });
@@ -567,6 +750,7 @@ async function runProfile(browser, name) {
     check(name, 'hidden: cosmetic/scheduler lease rAF+timers', hiddenLease.raf + hiddenLease.timers === 0, hiddenLease.owners, {});
     check(name, 'hidden: timer callbacks', hiddenTrace.timers <= C.hiddenTimers, hiddenTrace.callbacks, C.hiddenTimers);
     await setHidden(tab, false);
+    settleMode.exempt = optedIn ? COMPANION_OWNERS : '';
     if (optedIn) {
       const wake = await tab.evaluate(() => new Promise(resolve => {
         const st0 = window.WsCompanion.debugStage().vrm.framesRendered;
@@ -584,9 +768,10 @@ async function runProfile(browser, name) {
     // Idle quiescence while visible.
     const idleEvents = await trace(cdp, async () => { await idleWindow(); });
     const idle = analyze(idleEvents);
-    const idleLease = cosmetic((await measure(tab, cdp)).leaseDocs);
-    R.idle = { raf: idle.raf, timers: idle.timers, maxRafMs: idle.maxRafMs, rafMs: idle.rafMs, forced: idle.forced, callbacks: idle.callbacks, lease: idleLease };
-    check(name, 'visible idle: script-forced layouts', idle.forced.length === 0, idle.forced, 0);
+    const idleK = await classify(tab, idle);
+    const idleLease = cosmetic((await measure(tab, cdp)).leaseDocs, optedIn ? COMPANION_OWNERS : '');
+    R.idle = { raf: idle.raf, timers: idle.timers, maxRafMs: idle.maxRafMs, rafMs: idle.rafMs, forced: idleK, callbacks: idle.callbacks, lease: idleLease };
+    check(name, 'visible idle: script-forced layouts', idle.forced.length === 0, idleK, 0);
     if (optedIn) {
       check(name, 'opted-in visible: animation stays alive', idle.raf >= C.optedInMinRaf, idle.raf, C.optedInMinRaf);
       check(name, 'opted-in visible: max frame callback ms', idle.maxRafMs <= C.optedInMaxFrameMs, idle.maxRafMs, C.optedInMaxFrameMs);
@@ -602,6 +787,12 @@ async function runProfile(browser, name) {
     await wheelTo(tab, frame, bcol, 1);
     await settle(tab, frame, name + ' pre-switch');
     const anchor = await frame.evaluate(topAnchor);
+    // (4274)=a: the saved draft text and the composer caret/selection come
+    // back on return.
+    const caretOf = () => frame.evaluate(() => { const t = document.getElementById('ctext'); return t ? { value: t.value, start: t.selectionStart, end: t.selectionEnd } : null; });
+    await frame.evaluate(() => { const t = document.getElementById('ctext'); if (t && t.value.length > 4) t.setSelectionRange(2, t.value.length - 2); });
+    const caret = await caretOf();
+    check(name, 'composer draft has a selection before A -> B -> A', !!caret && caret.end > caret.start, caret, 'value + range');
     const switchEvents = await trace(cdp, async () => {
       await switchTo(tab, 'livepeer');
       frame = await sessionFrame(tab);
@@ -611,10 +802,12 @@ async function runProfile(browser, name) {
       await settle(tab, frame, name + ' back on A');
     });
     const sw = analyze(switchEvents);
-    R.switch = { forced: sw.forced.length, where: sw.forced.slice(0, 12) };
+    R.switch = { forced: sw.forced.length, where: sw.forced.slice(0, 12).map(f => f.where) };
     check(name, 'A -> B -> A forced layouts (transition budget)', sw.forced.length <= C.switchForced, sw.forced.length, C.switchForced);
     const back = await frame.evaluate(() => ({ draft: document.querySelector('#composer .wsc-editor').textContent, docked: window.WsCards.list('panel').filter(c => c.pinned && window.WsCards.isDocked(c.el)).length }));
     check(name, 'draft survives A -> B -> A', back.draft === draft, back.draft, draft);
+    const caretBack = await caretOf();
+    check(name, 'composer text and selection restored after A -> B -> A', !!caretBack && !!caret && caretBack.value === caret.value && caretBack.start === caret.start && caretBack.end === caret.end, caretBack, caret);
     check(name, 'docked panel survives A -> B -> A', back.docked >= 1, back.docked, '>=1');
     check(name, 'open asks survive A -> B -> A', (await asks()) === asksBefore, await asks(), asksBefore);
     const anchorBack = await frame.evaluate(topAnchor);
@@ -630,9 +823,10 @@ async function runProfile(browser, name) {
 }
 
 (async () => {
-  // The renderer-wide DOM counter must cover the sandboxed doc frames too:
-  // keep them in the shell's renderer process.
-  const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-features=IsolateSandboxedIframes'] });
+  // Default site isolation: the sandboxed doc frames keep their own renderer
+  // and measure() sums every renderer target's counters (3761).
+  const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  report.host = hostDescriptor(browser);
   try {
     for (const name of ['optedOut', 'optedIn']) await runProfile(browser, name);
   } finally { await browser.close(); }

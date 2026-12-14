@@ -1,6 +1,10 @@
 {
   "version": 1,
-  "calibration": "PLACEHOLDER",
+  "calibration": {
+    "host": null,
+    "date": "",
+    "note": "uncalibrated"
+  },
   "fixture": {
     "topics": 12,
     "historyPerTopic": 60,
@@ -12,9 +16,9 @@
     "optedInCycles": 1,
     "wheelDeltaPx": 700,
     "maxWheelSteps": 120,
-    "settleQuietFrames": 6,
-    "settleMaxFrames": 600,
-    "idleWindowMs": 1500,
+    "settlePollMs": 100,
+    "settleStablePolls": 5,
+    "quiescenceWindowMs": 1500,
     "traceSteps": 10,
     "minTraceSteps": 4
   },
