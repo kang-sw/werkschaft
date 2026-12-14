@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type wsCompactBackend struct {
@@ -1568,16 +1569,22 @@ func pooledTestRunnerWith(t *testing.T, p *controlledSummaryPool, configure func
 	if _, err := r.Send(id, "original task"); err != nil {
 		t.Fatal(err)
 	}
-	waitWSCompact(t, "initial send", func() bool {
+	wstestutil.Wait(t, "initial send", func() (bool, string) {
 		q := b.latest()
 		if q == nil {
-			return false
+			return false, "no proc started"
 		}
 		s, _ := q.sent()
-		return len(s) == 1
+		return len(s) == 1, fmt.Sprintf("sent=%d", len(s))
 	})
 	b.latest().events <- Event{TurnEnd: true}
-	waitWSCompact(t, "initial idle", func() bool { s, e := r.Get(id); return e == nil && s.Status == StatusIdle })
+	wstestutil.Wait(t, "initial idle", func() (bool, string) {
+		s, err := r.Get(id)
+		if err != nil {
+			return false, fmt.Sprintf("Get err=%v", err)
+		}
+		return s.Status == StatusIdle, fmt.Sprintf("status=%v", s.Status)
+	})
 	c, err := r.open(id)
 	if err != nil {
 		t.Fatal(err)
