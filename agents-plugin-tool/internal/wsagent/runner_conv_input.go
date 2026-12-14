@@ -206,6 +206,9 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 			steer.Mail = m.Text
 			queued = c.queueDurableSteer(p, steer, nil, []wslive.Event{*wakeEvent("mail", "mailbox", "", text).Live})
 		})
+		if queued {
+			c.noteGenuineSteer()
+		}
 		return queued
 	}
 	if c.rec.Lead {
@@ -243,6 +246,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
 				return false
 			}
+			c.noteGenuineSteer()
 			c.modelWaitExternalSteered()
 			return true
 		}
@@ -253,6 +257,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 		}
 		c.compactionAmbientSettled(true)
 		c.submittedRemoteMail(m.Text)
+		c.noteGenuineSteer()
 		c.modelWaitExternalSteered()
 		c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
 		return true
@@ -287,6 +292,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
 		return false
 	}
+	c.noteGenuineSteer()
 	c.apply(*wakeEvent("mail", "mailbox", "", text).Live)
 	c.changed(false)
 	return true
@@ -425,6 +431,9 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 			c.signalInbox()
 		}
 		return
+	}
+	if steeredGenuine(recs) {
+		c.noteGenuineSteer()
 	}
 	c.modelWaitSteered()
 }
@@ -593,6 +602,13 @@ func (c *conv) kickInput() {
 	// Reports parked for a scheduled quota continuation (quota_hop.go) wait
 	// for its turn, or any other input's, and never start one alone.
 	reportsWake := len(reports) > 0 && !c.reportsParked()
+	// A worker fenced after a compaction rotation-cap abort keeps its child
+	// reports for the next genuine recovery turn; they wake none
+	// (compaction_cap_fence.go). Durable (Werk) workers are not fenced.
+	fenced := !c.rec.Lead && !durable && c.compactCapAborted != nil
+	if fenced {
+		reportsWake = false
+	}
 	if (err != nil || len(held) == 0) && len(mail) == 0 && len(c.rec.Queued) == 0 && !reportsWake && len(pending) == 0 {
 		c.voidCancelled()
 		return
@@ -607,6 +623,12 @@ func (c *conv) kickInput() {
 			c.closeDeadAfterRefusal(refused)
 		}
 		return
+	}
+	if fenced {
+		if c.applyCapAbortFence(pending) {
+			return
+		}
+		reportsWake = len(reports) > 0 && !c.reportsParked()
 	}
 	// A live holder can consume a pending slot on /clear or /compact while
 	// the newer registry generation's fan-out is still blocked elsewhere.
@@ -715,7 +737,7 @@ func (c *conv) kickInput() {
 			queue = append(queue, QueuedInput{Command: &cmd, After: from, Operator: operator, InboxClaims: claims, inboxIDs: []string{rec.ID()}})
 		} else if text := strings.TrimSpace(rec.Entry.Text()); text != "" {
 			_, exec := rec.Entry.ExecNotice()
-			queue = append(queue, QueuedInput{Text: text, After: from, Operator: operator, Exec: exec, inboxIDs: []string{rec.ID()}, WhiteboardFirst: rec.Entry.WhiteboardFirst, User: c.rec.Lead && userOriginEntry(rec.Entry), InboxClaims: claims})
+			queue = append(queue, QueuedInput{Text: text, After: from, Operator: operator, Exec: exec, SystemNotice: rec.Entry.SystemNotice, inboxIDs: []string{rec.ID()}, WhiteboardFirst: rec.Entry.WhiteboardFirst, User: c.rec.Lead && userOriginEntry(rec.Entry), InboxClaims: claims})
 		} else if len(claims) > 0 {
 			_ = wsinbox.AcknowledgeClaims(c.inbox, claims)
 		}
@@ -739,6 +761,9 @@ func (c *conv) kickInput() {
 		return
 	}
 	cmd, inputs, rest := nextTurn(queue)
+	if c.preTurnHardCompaction(cmd, durable, queue, inputs, mail, orphanClaims) {
+		return
+	}
 	alarmCheckOnly := cmd == nil && c.alarmCheckPending && len(recs) == 0 && len(pending) == 0 && len(inputs) == 0 && len(rest) == 0 && len(mail) == 0 && len(reports) == 1 && reports[0] == c.alarmCheckReport
 	// A command preempts the pending report; mixed external input also loses
 	// alarm-only provenance. Failed sends may retry as ordinary activity.
@@ -747,7 +772,8 @@ func (c *conv) kickInput() {
 	var workerInstructionParts []string
 	for i, input := range inputs {
 		parts[i] = input.Text
-		if !c.rec.Lead && cmd == nil && !input.Exec {
+		// Exec and daemon system notices are never a worker instruction.
+		if !c.rec.Lead && cmd == nil && !input.Exec && !input.SystemNotice {
 			if t := strings.TrimSpace(input.Text); t != "" {
 				workerInstructionParts = append(workerInstructionParts, t)
 			}
@@ -1002,9 +1028,15 @@ func (c *conv) kickInput() {
 	}
 	if ordinary {
 		c.clearPendingNote()
-		c.compactTurnRotations = 0
-		c.compactNoShrink = 0
-		c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
+		if genuineExternalInput(inputs, mail) {
+			c.noteGenuineExternalInput()
+		} else {
+			// A notice- or report-only turn keeps the hard-cap latches (only
+			// genuine external input clears them) yet, as every ordinary turn
+			// does, starts a new rotation budget.
+			c.compactTurnRotations, c.compactNoShrink = 0, 0
+			c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
+		}
 		c.passive.ack(c.passiveTook)
 		c.passiveTook = nil
 		if !c.compactNudge.standalone {
@@ -1015,6 +1047,7 @@ func (c *conv) kickInput() {
 		c.startModelWait(sentAt)
 	}
 	c.sendRetried = false
+	c.compactPreTurnStaged = false
 	c.acpRecoveryRetried = false
 	c.mu.Lock()
 	for send := range c.deliverySenders {

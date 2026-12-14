@@ -35,9 +35,14 @@ func reportSummary(res TurnResult) string {
 
 // Delivery is one message for the delivery seam: its text and the sender's
 // reply-id, told when the wake it asks is refused ("" tells no one).
+// SystemNotice marks a daemon notice (a capability grant change): it is
+// stored steered (Entry.Steer) so a running turn takes it at its next steer,
+// and as Entry.SystemNotice so it is never a worker instruction and never
+// wakes a worker fenced after a compaction rotation-cap abort.
 type Delivery struct {
-	From string
-	Text string
+	From         string
+	Text         string
+	SystemNotice bool
 }
 
 type pendingDelivery struct {
@@ -95,7 +100,7 @@ func (r *Runner) Deliver(id string, d Delivery) (State, error) {
 		// after enqueue. A later close only tells senders still owed notice.
 		sender = ""
 	}
-	st, err := r.sendFrom(id, d.Text, false, sender)
+	st, err := r.sendFrom(id, d.Text, false, sender, d.SystemNotice)
 	if err != nil {
 		return st, err
 	}

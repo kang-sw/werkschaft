@@ -93,7 +93,9 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 		}
 		parts := recordParts(recs)
 		c.noteSteerWhiteboard(recs)
-		c.queueDurableSteer(p, c.directedSteer(partsText(parts), recs, covered), names, liveEvents(parts))
+		if c.queueDurableSteer(p, c.directedSteer(partsText(parts), recs, covered), names, liveEvents(parts)) && steeredGenuine(recs) {
+			c.noteGenuineSteer()
+		}
 	})
 }
 

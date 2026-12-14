@@ -290,8 +290,8 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 			cfg.CompactionState = func(since time.Time) werk.CompactionState { return werk.CompactionState(spec.compactState(since)) }
 		}
 		if !spec.WebResearchOnly {
-			cfg.RereadFiles = func(paths []string, maxBytes int64) map[string]string {
-				return wsdashboard.ReadWorktreeTextFiles(spec.Root, paths, maxBytes)
+			cfg.RereadLineCounts = func(paths []string) map[string]wscompact.LineCount {
+				return wsdashboard.CountWorktreeTextLines(spec.Root, paths, wscompact.RereadLineScanBytes)
 			}
 		}
 		if cfg.Lead {

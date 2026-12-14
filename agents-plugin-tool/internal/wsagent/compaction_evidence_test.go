@@ -62,17 +62,33 @@ func evidenceRows(t *testing.T, text string) []map[string]any {
 	return rows
 }
 
-func summaryPromptParts(t *testing.T, prompt string) (snapshot, stream string) {
+func splitSummaryPrompt(t *testing.T, prompt string) (snapshot, stream, tail string) {
 	t.Helper()
 	_, rest, ok := strings.Cut(prompt, "\n")
 	if !ok {
 		t.Fatal("missing summary preamble")
 	}
-	snapshot, stream, ok = strings.Cut(rest, "\n<transcript format=\"xml-jsonl\">\n")
-	if !ok || !strings.HasSuffix(stream, "</transcript>\n") {
+	snapshot, afterOpen, ok := strings.Cut(rest, "\n<transcript format=\"xml-jsonl\">\n")
+	if !ok {
 		t.Fatal("missing raw transcript framing", prompt)
 	}
-	return snapshot, strings.TrimSuffix(stream, "</transcript>\n")
+	stream, tail, ok = strings.Cut(afterOpen, "</transcript>\n")
+	if !ok {
+		t.Fatal("missing raw transcript framing", prompt)
+	}
+	return snapshot, stream, tail
+}
+
+func summaryPromptParts(t *testing.T, prompt string) (snapshot, stream string) {
+	t.Helper()
+	snapshot, stream, _ = splitSummaryPrompt(t, prompt)
+	return snapshot, stream
+}
+
+func summaryPromptTail(t *testing.T, prompt string) string {
+	t.Helper()
+	_, _, tail := splitSummaryPrompt(t, prompt)
+	return tail
 }
 
 func appendEvidence(t *testing.T, s *wsauditstore.Store, ev wsaudit.Envelope) {
@@ -351,16 +367,10 @@ func TestCompactionEvidenceCheckpointSelectionPreservesSummary(t *testing.T) {
 		{Kind: wscompact.ToolEvidenceResult, Failed: true, Body: "failure"},
 		{Kind: wscompact.ToolEvidenceResult, Body: "passing"},
 	}}
-	in := externalRotationInput{failedTools: tools.Records}
-	tr := rotationFallbackTranscript(in, tools)
-	before := tr.Stream(100)
-	if got := rotationFailedTools(&compactRequest{lead: wscompact.NewLeadDraft()}, in); got != nil {
-		t.Fatal("explicit lead checkpoint retained tool evidence", got)
-	}
-	if got := rotationFailedTools(&compactRequest{}, in); len(got) != 2 {
-		t.Fatal("mechanical checkpoint lost source evidence", got)
-	}
-	if tr.Stream(100) != before || !strings.Contains(before, "failure") {
-		t.Fatal("checkpoint selection changed summary transcript")
+	// Compaction checkpoints never carry <failed-tools>; the captured tool
+	// evidence still feeds the mechanical fallback transcript.
+	tr := rotationFallbackTranscript(externalRotationInput{}, tools)
+	if got := tr.Stream(100); !strings.Contains(got, "failure") {
+		t.Fatal("fallback transcript lost captured tool evidence", got)
 	}
 }

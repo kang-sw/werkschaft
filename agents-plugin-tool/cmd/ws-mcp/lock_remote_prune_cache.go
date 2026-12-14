@@ -14,6 +14,7 @@ type remotePruneCacheEntry struct {
 	index int
 	bytes int64
 	info  os.FileInfo
+	id    remotePruneFileID
 }
 
 // Cache roots and their sizes are a sweep-local projection of type-5 build
@@ -24,12 +25,18 @@ func remotePruneCacheEntries(o remotePruneOptions, workspace string, notices *re
 	var entries []remotePruneCacheEntry
 next:
 	for i, sub := range o.CacheSubpaths {
+		parts := append([]string{"."}, strings.Split(sub, "/")...)
 		path := workspace
 		var info os.FileInfo
-		for _, part := range append([]string{"."}, strings.Split(sub, "/")...) {
+		var id remotePruneFileID
+		for j, part := range parts {
 			path = filepath.Join(path, part)
 			var err error
-			info, err = os.Lstat(path)
+			if j == len(parts)-1 {
+				info, id, err = remotePruneLstatIdentity(path)
+			} else {
+				info, err = os.Lstat(path)
+			}
 			if os.IsNotExist(err) {
 				continue next
 			}
@@ -49,7 +56,7 @@ next:
 		}
 		bytes, err := remotePruneSize(path)
 		notices.add(err)
-		entries = append(entries, remotePruneCacheEntry{path: path, index: i, bytes: bytes, info: info})
+		entries = append(entries, remotePruneCacheEntry{path: path, index: i, bytes: bytes, info: info, id: id})
 	}
 	return entries, nil
 }

@@ -218,7 +218,8 @@ production CI as an iterative debugging loop.
        CI-harness-only isolation, halt the release and fix properly. Even when
        `xlarge explore` proves complete isolation, NEVER auto-bypass the gate:
        escalate to Final Gate with the full disproof report attached and
-       require explicit Owner approval to publish.
+       require explicit Owner approval to publish (see Publish's Run 2
+       disproof exception).
 
 ## Build
 
@@ -247,6 +248,9 @@ showing version, tag, cut, branch, exact `<release-head>`, CI run (plus any
 Run 2 disproof report), and remaining sequence: main ff-only promotion,
 `git tag v<version> <release-head>`, `git push origin main`,
 `git push origin v<version>`, release watch, merge-back handoff and scoped cleanup.
+Under the Run 2 disproof exception, the remaining sequence (and Owner's
+approval scope) also lists the force-publish dispatch and, for a stable tag,
+the `pages.yml` refresh below.
 The launching Lead reviews the post-cut delta and relays Owner's explicit
 approval: `Approved: <release-head SHA>; scope: <publish sequence>` matching
 that sequence. Main Lead relays it when it launched the sublead; otherwise
@@ -271,6 +275,30 @@ rerun affected checks and CI, and return for fresh approval of the new head.
 3. Watch `ws-mcp release` for this tag to terminal green, checking all required
    Build jobs/publishers. Report a failure with its job/step and pushes already
    made; follow Release Branch recovery. Monitoring needs no further approval.
+
+**Run 2 disproof exception:** never commit temporary workflow edits or reverts
+on `main` (e.g., tag exemptions in `ws-mcp-release.yml`) for this exception;
+this dispatch is the only override path.
+
+1. After Promote pushes the tag, the tag-push `ws-mcp release` run is expected
+   to fail at `Require green ws-mcp CI on the tagged commit`; that failure is
+   the expected signal, not a release failure.
+2. Run `gh workflow run ws-mcp-release.yml --ref main -f tag=v<version> -f force_skip_ci_gate=true -f reason="<owner approval & disproof summary>"`.
+   `reason` is mandatory (recorded in the Actions job summary only, never in
+   release notes); the run fails fast without it or a valid existing tag.
+3. Find the run (`gh run list --workflow ws-mcp-release.yml --branch main --event workflow_dispatch`),
+   confirm `gh run view <run-id>` shows the build annotation
+   `force_skip_ci_gate: CI gate skipped for v<version> (<release-head>)`
+   (stop on mismatch; the web UI's job summary holds the full
+   `ws-mcp CI gate override` record with the reason), and watch it to terminal
+   green like step 3, checking the same required jobs.
+4. For a stable tag only, once green, run `gh workflow run pages.yml --ref main`
+   to refresh site download data (a dispatch skips `pages.yml`'s `workflow_run`
+   refresh, and a tagless dispatch resolves GitHub Latest; canary tags skip).
+
+Caveat: a dispatch runs `main`'s release YAML against the tag's source tree, so
+forcing an old tag works only while `main`'s release workflow still matches that
+tree's build scripts and layout.
 
 ## Post-ship
 

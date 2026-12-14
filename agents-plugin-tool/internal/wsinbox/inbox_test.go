@@ -255,6 +255,41 @@ func TestReadersIgnoreUnknownFieldsAndStrayFiles(t *testing.T) {
 	}
 }
 
+// SystemNotice (T0) survives Send, Normalize, and Held, and an older-shape
+// entry without the field decodes as an ordinary message.
+func TestSystemNoticeRoundTripsAndOldShapeDecodesFalse(t *testing.T) {
+	dir := Dir(t.TempDir())
+	name, _, err := Send(dir, Entry{Parts: []string{"Capability grant g1: added"}, Steer: true, SystemNotice: true}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	norm, err := Normalize(Entry{Parts: []string{"notice"}, SystemNotice: true})
+	if err != nil || !norm.SystemNotice {
+		t.Fatalf("Normalize dropped SystemNotice: %+v, %v", norm, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil || !strings.Contains(string(raw), `"systemNotice":true`) {
+		t.Fatalf("stored entry = %s, %v", raw, err)
+	}
+	old := "20261106T120000.000000000Z-0123abcd.json"
+	if err := os.WriteFile(filepath.Join(dir, old), []byte(`{"schemaVersion":1,"parts":["older binary"],"steer":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	held, err := Held(dir)
+	if err != nil || len(held) != 2 {
+		t.Fatalf("Held = %+v, %v", held, err)
+	}
+	for _, rec := range held {
+		if want := rec.Name == name; rec.Entry.SystemNotice != want {
+			t.Fatalf("%s SystemNotice = %v, want %v", rec.Name, rec.Entry.SystemNotice, want)
+		}
+	}
+	var decoded Entry
+	if err := json.Unmarshal([]byte(`{"parts":["x"]}`), &decoded); err != nil || decoded.SystemNotice {
+		t.Fatalf("older shape decoded %+v, %v", decoded, err)
+	}
+}
+
 // TestConcurrentClaimHasOneWinner races claimers on one entry directly, the
 // exclusive rename every state change starts with: exactly one holds it, its
 // claim file keeps the entry whole, and every other claimer gets ErrGone.

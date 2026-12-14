@@ -51,6 +51,7 @@ type remotePruneOptions struct {
 type remotePruneCandidate struct {
 	path, project, name string
 	info                os.FileInfo
+	id                  remotePruneFileID
 	used                time.Time
 	bytes               int64
 	auxiliary           bool
@@ -116,11 +117,11 @@ func remotePruneCandidates(o remotePruneOptions, notices *remotePruneNotices) ([
 		if err := remotePruneConfined(o.Root, path); err != nil {
 			return err
 		}
-		info, err := os.Lstat(path)
+		info, id, err := remotePruneLstatIdentity(path)
 		if err != nil {
 			return err
 		}
-		c := remotePruneCandidate{path: path, project: project, name: name, info: info, used: info.ModTime(), auxiliary: aux, staging: filepath.Base(filepath.Dir(path)) == ".ws-staging"}
+		c := remotePruneCandidate{path: path, project: project, name: name, info: info, id: id, used: info.ModTime(), auxiliary: aux, staging: filepath.Base(filepath.Dir(path)) == ".ws-staging"}
 		if !aux {
 			c.used, err = remoteWorkspaceLastUse(o.Root, project, name, c.used)
 			if err != nil {
@@ -350,7 +351,8 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
 		if err != nil {
 			return err
 		}
-		if !os.SameFile(c.info, info) {
+		// Compare eager scan-time identity (fail closed) rather than lazy path reopening.
+		if !remotePruneSameIdentity(c.path, info, c.id) {
 			continue
 		}
 		used := info.ModTime()
@@ -497,7 +499,7 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
 				errs = append(errs, err)
 				continue
 			}
-			if !os.SameFile(e.info, info) {
+			if !remotePruneSameIdentity(e.path, info, e.id) {
 				deductCache(e.bytes)
 				charge(c.path, e.bytes, false)
 				continue

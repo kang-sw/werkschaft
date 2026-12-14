@@ -137,10 +137,11 @@ func TestCompactionDirectRotationPreservesDialogAndMetadata(t *testing.T) {
 				}
 			}
 			if role == "worker" {
-				if !strings.Contains(checkpoint, "Edited files: retained.go") || !strings.Contains(checkpoint, "package retained") {
+				// Fallback rereads are a path + line-count index, never file bodies.
+				if !strings.Contains(checkpoint, "Edited files: retained.go") || !strings.Contains(checkpoint, "- retained.go (1 line)") || strings.Contains(checkpoint, "package retained") {
 					t.Errorf("worker rotation lost post-cut file activity:\n%s", checkpoint)
 				}
-				if strings.Contains(checkpoint, "Edited files: obsolete.go") || strings.Contains(checkpoint, "package obsolete") {
+				if strings.Contains(checkpoint, "Edited files: obsolete.go") || strings.Contains(checkpoint, "- obsolete.go (") {
 					t.Errorf("rotation must preserve the older useful cut for post-cut worker checkpoint:\n%s", checkpoint)
 				}
 			}

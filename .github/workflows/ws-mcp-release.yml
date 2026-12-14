@@ -23,18 +23,35 @@ on:
         type: boolean
         required: false
         default: false
+      tag:
+        description: "Existing vX.Y.Z or vX.Y.Z-canary.N tag to build from and publish, CI-gated unless force_skip_ci_gate; empty publishes nothing"
+        type: string
+        required: false
+        default: ""
+      force_skip_ci_gate:
+        description: "Owner-approved Run 2 disproof exception only (ai-docs/ship/ws.md Publish): publish tag without green ws-mcp CI; requires tag and reason"
+        type: boolean
+        required: false
+        default: false
+      reason:
+        description: "Required with force_skip_ci_gate: owner approval and disproof summary, recorded in this run's job summary only"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: write
   # The tag CI gate reads ws-mcp CI runs for the tagged commit.
   actions: read
 
-# One run per ref at a time. A tag push can start two runs for the same tag;
-# run concurrently they race `gh release upload` (HTTP 422 "asset already
-# exists"). Queued, not cancelled: the later run re-uploads with --clobber, so
-# the release never ends up half-published by a cancelled run.
+# One run per release target at a time. A tag push can start two runs for the
+# same tag, and a `tag` dispatch from main publishes that same tag; run
+# concurrently they race `gh release upload` (HTTP 422 "asset already
+# exists"). A `tag` dispatch therefore keys on refs/tags/<tag>, the tag-push
+# run's group. Queued, not cancelled: the later run re-uploads with --clobber,
+# so the release never ends up half-published by a cancelled run.
 concurrency:
-  group: ws-mcp-release-${{ github.ref }}
+  group: ws-mcp-release-${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -43,6 +60,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tauri_version: ${{ steps.route.outputs.tauri_version }}
+      checkout_ref: ${{ steps.target.outputs.checkout_ref }}
+      publish_tag: ${{ steps.target.outputs.publish_tag }}
+      tag_sha: ${{ steps.target.outputs.tag_sha }}
     # Normal duration ~2 min. Without a cap, a hung step burns runner time while
     # the run still reads as in-progress.
     timeout-minutes: 20
@@ -50,8 +70,128 @@ jobs:
       run:
         working-directory: agents-plugin-tool
     steps:
+      # Decides, before anything is checked out, which tag (if any) this run
+      # publishes. A tag push publishes its own tag; so does a dispatch run on
+      # a tag ref. A dispatch with `tag` publishes that existing tag: main's
+      # release YAML builds the tag's source tree (checkout_ref), CI-gated
+      # unless force_skip_ci_gate carries an owner-approved reason
+      # (ai-docs/ship/ws.md Publish). Plain and tauri_dry_run dispatches
+      # publish nothing and run no CI gate. tag_sha is the tag's peeled commit;
+      # every checkout of the release source must equal it.
+      - name: Resolve the release target
+        id: target
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_TAG: ${{ inputs.tag }}
+          DISPATCH_VERSION: ${{ inputs.version }}
+          FORCE_SKIP_CI_GATE: ${{ inputs.force_skip_ci_gate }}
+          FORCE_REASON: ${{ inputs.reason }}
+          TAURI_DRY_RUN: ${{ inputs.tauri_dry_run }}
+        run: |
+          set -euo pipefail
+          number='(0|[1-9][0-9]*)'
+          tag_pattern="^v$number\.$number\.$number(-canary\.$number)?$"
+          forced=false
+          if [[ "$EVENT_NAME" == workflow_dispatch && "$FORCE_SKIP_CI_GATE" == true ]]; then
+            forced=true
+          fi
+          checkout_ref=
+          publish_tag=
+          if [[ "$EVENT_NAME" == workflow_dispatch && ( -n "$DISPATCH_TAG" || "$forced" == true ) ]]; then
+            if [[ "$forced" == true && -z "${FORCE_REASON//[[:space:]]/}" ]]; then
+              echo '::error::force_skip_ci_gate requires a non-empty reason: the owner approval and disproof summary.'
+              exit 1
+            fi
+            if [[ -z "$DISPATCH_TAG" ]]; then
+              echo '::error::force_skip_ci_gate requires tag: the existing vX.Y.Z or vX.Y.Z-canary.N tag to publish.'
+              exit 1
+            fi
+            if [[ "$TAURI_DRY_RUN" == true ]]; then
+              echo '::error::tag publishes that release and tauri_dry_run publishes nothing; set only one.'
+              exit 1
+            fi
+            if [[ ! "$DISPATCH_TAG" =~ $tag_pattern ]]; then
+              echo "::error::tag must be vX.Y.Z or vX.Y.Z-canary.N; got '$DISPATCH_TAG'."
+              exit 1
+            fi
+            publish_tag=$DISPATCH_TAG
+            checkout_ref=refs/tags/$DISPATCH_TAG
+          elif [[ "$GITHUB_REF" == refs/tags/* && "$TAURI_DRY_RUN" != true ]]; then
+            publish_tag=$GITHUB_REF_NAME
+          fi
+          # A published tag builds its own version; a conflicting version input is an operator error.
+          version=${DISPATCH_VERSION//[[:space:]]/}
+          if [[ "$EVENT_NAME" == workflow_dispatch && -n "$publish_tag" && -n "$version" && "${version#v}" != "${publish_tag#v}" ]]; then
+            echo "::error::version '$DISPATCH_VERSION' conflicts with tag $publish_tag; leave version empty to build the tag's version."
+            exit 1
+          fi
+          tag_sha=
+          if [[ -n "$publish_tag" ]]; then
+            if ! object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$publish_tag"); then
+              echo "::error::Could not resolve tag $publish_tag in $GITHUB_REPOSITORY (missing tag or API error); push the tag first."
+              exit 1
+            fi
+            type=$(jq -r '.object.type' <<< "$object")
+            sha=$(jq -r '.object.sha' <<< "$object")
+            # An annotated tag names a tag object; peel to the commit it tags.
+            while [[ "$type" == tag ]]; do
+              object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha")
+              type=$(jq -r '.object.type' <<< "$object")
+              sha=$(jq -r '.object.sha' <<< "$object")
+            done
+            if [[ "$type" != commit || ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Tag $publish_tag does not name a commit (resolved '$type' '$sha')."
+              exit 1
+            fi
+            tag_sha=$sha
+          fi
+          ci_gate=false
+          if [[ -n "$publish_tag" && "$forced" != true ]]; then
+            ci_gate=true
+          fi
+          # The override audit record lives in this run's job summary only, never in release notes.
+          if [[ "$forced" == true ]]; then
+            reason=${FORCE_REASON//$'\r'/ }
+            reason=${reason//$'\n'/ }
+            {
+              echo '### ws-mcp CI gate override'
+              echo
+              echo 'force_skip_ci_gate published this tag without the green ws-mcp CI gate.'
+              echo
+              echo "- actor: $GITHUB_ACTOR"
+              echo "- triggering_actor: $GITHUB_TRIGGERING_ACTOR"
+              echo "- tag: $publish_tag"
+              echo "- tag_sha: $tag_sha"
+              echo "- reason: $reason"
+              echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::force_skip_ci_gate: CI gate skipped for $publish_tag ($tag_sha) by $GITHUB_ACTOR; the job summary records the reason."
+          fi
+          {
+            echo "checkout_ref=$checkout_ref"
+            echo "publish_tag=$publish_tag"
+            echo "tag_sha=$tag_sha"
+            echo "ci_gate=$ci_gate"
+          } >> "$GITHUB_OUTPUT"
+
+      # An empty checkout_ref keeps actions/checkout's event ref and SHA.
       - name: Check out repository
         uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.target.outputs.checkout_ref }}
+
+      - name: Confirm the checkout is the release tag commit
+        if: steps.target.outputs.tag_sha != ''
+        env:
+          TAG_SHA: ${{ steps.target.outputs.tag_sha }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if [[ "$head" != "$TAG_SHA" ]]; then
+            echo "::error::Checked out $head, but the release tag resolved to $TAG_SHA; the tag moved during this run."
+            exit 1
+          fi
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -69,6 +209,7 @@ jobs:
         env:
           TAURI_DRY_RUN: ${{ inputs.tauri_dry_run }}
           DISPATCH_VERSION: ${{ inputs.version }}
+          PUBLISH_TAG: ${{ steps.target.outputs.publish_tag }}
         run: |
           number='(0|[1-9][0-9]*)'
           core="$number\.$number\.$number"
@@ -80,8 +221,8 @@ jobs:
               exit 1
             fi
             echo "tauri_version=$version" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" =~ ^v($core|$canary)$ ]]; then
-            echo "tauri_version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          elif [[ "$PUBLISH_TAG" =~ ^v($core|$canary)$ ]]; then
+            echo "tauri_version=${PUBLISH_TAG#v}" >> "$GITHUB_OUTPUT"
           fi
 
       # The release does not re-run `go test`: ws-mcp CI already ran the full
@@ -93,23 +234,32 @@ jobs:
       # full matrix and every required job succeeded, with the desktop and
       # opt-in long legs allowed to skip only when not requested. Ship enforces
       # success for the long legs when the owner requests long tests.
+      # The gate runs whenever this run publishes a tag, unless an
+      # owner-approved force_skip_ci_gate dispatch skips it (Resolve the
+      # release target decides ci_gate). It checks the tag's commit, not
+      # GITHUB_SHA, which is main's head on a `tag` dispatch.
       - name: Require green ws-mcp CI on the tagged commit
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.target.outputs.ci_gate != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG_SHA: ${{ steps.target.outputs.tag_sha }}
         run: |
           # The verdict job is the CI run's only gate; shard names never appear here.
           predicate='
             any(.jobs[]; .name == "ws-mcp CI verdict" and .conclusion == "success") and
             all(.jobs[]; .conclusion == "success" or .conclusion == "skipped")
           '
+          if [[ ! "$TAG_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The CI gate needs the release tag commit; got '${TAG_SHA}'."
+            exit 1
+          fi
           green=0
-          for id in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ws-mcp-ci.yml/runs?head_sha=${GITHUB_SHA}&status=success" --jq '.workflow_runs[].id'); do
+          for id in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ws-mcp-ci.yml/runs?head_sha=${TAG_SHA}&status=success" --jq '.workflow_runs[].id'); do
             ran=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs?per_page=100" --jq "$predicate")
             if [ "$ran" = "true" ]; then green=1; break; fi
           done
           if [ "$green" -lt 1 ]; then
-            echo "::error::No successful ws-mcp CI run for ${GITHUB_SHA}; run ws-mcp CI on this commit (gh workflow run ws-mcp-ci.yml --ref release/<version>) before tagging."
+            echo "::error::No successful ws-mcp CI run for ${TAG_SHA}; run ws-mcp CI on this commit (gh workflow run ws-mcp-ci.yml --ref release/<version>) before tagging."
             exit 1
           fi
 
@@ -136,12 +286,13 @@ jobs:
       - name: Build release assets
         env:
           DISPATCH_VERSION: ${{ inputs.version }}
+          PUBLISH_TAG: ${{ steps.target.outputs.publish_tag }}
           WS_RUNTIME_DEFAULT_PUBKEY: ${{ (inputs.tauri_dry_run && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (!inputs.tauri_dry_run && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [[ -n "$PUBLISH_TAG" ]]; then
+            scripts/build-release-assets.sh "$PUBLISH_TAG"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             scripts/build-release-assets.sh "$DISPATCH_VERSION"
-          elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
-            scripts/build-release-assets.sh "${GITHUB_REF_NAME}"
           else
             scripts/build-release-assets.sh
           fi
@@ -174,6 +325,20 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.build.outputs.checkout_ref }}
+
+      - name: Confirm the checkout is the release tag commit
+        if: needs.build.outputs.tag_sha != ''
+        shell: bash
+        env:
+          TAG_SHA: ${{ needs.build.outputs.tag_sha }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if [[ "$head" != "$TAG_SHA" ]]; then
+            echo "::error::Checked out $head, but the release tag resolved to $TAG_SHA; the tag moved during this run."
+            exit 1
+          fi
 
       - name: Download release assets
         uses: actions/download-artifact@v5
@@ -202,7 +367,7 @@ jobs:
   publish:
     name: Publish ws-mcp release assets
     needs: [build, windows-smoke]
-    if: startsWith(github.ref, 'refs/tags/') && !inputs.tauri_dry_run && (needs.build.outputs.tauri_version == '' || contains(needs.build.outputs.tauri_version, '-canary.'))
+    if: needs.build.outputs.publish_tag != '' && !inputs.tauri_dry_run && (needs.build.outputs.tauri_version == '' || contains(needs.build.outputs.tauri_version, '-canary.'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -217,19 +382,23 @@ jobs:
           cd dist
           shasum -a 256 -c SHA256SUMS
 
+      # PUBLISH_TAG is the run's own tag on a tag push and inputs.tag on a
+      # `tag` dispatch, where GITHUB_REF_NAME is main. --verify-tag keeps gh
+      # from creating a missing tag at the default branch head.
       - name: Publish GitHub release assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          PUBLISH_TAG: ${{ needs.build.outputs.publish_tag }}
         run: |
-          notes="Automated ws-mcp release assets for ${GITHUB_REF_NAME}. Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
+          notes="Automated ws-mcp release assets for ${PUBLISH_TAG}. Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
           release_flags=()
-          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$ ]]; then
+          if [[ "$PUBLISH_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$ ]]; then
             release_flags=(--prerelease --latest=false)
           fi
-          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
-            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes "$notes" "${release_flags[@]}"
-          gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+          gh release view "${PUBLISH_TAG}" >/dev/null 2>&1 || \
+            gh release create "${PUBLISH_TAG}" --verify-tag --title "${PUBLISH_TAG}" --notes "$notes" "${release_flags[@]}"
+          gh release upload "${PUBLISH_TAG}" dist/* --clobber
 
   tauri-desktop:
     name: Electron desktop
@@ -240,6 +409,9 @@ jobs:
     with:
       version: ${{ needs.build.outputs.tauri_version }}
       dry_run: ${{ inputs.tauri_dry_run || false }}
+      checkout_ref: ${{ needs.build.outputs.checkout_ref }}
+      publish_tag: ${{ needs.build.outputs.publish_tag }}
+      tag_sha: ${{ needs.build.outputs.tag_sha }}
       updater_public_key: ${{ (inputs.tauri_dry_run && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (!inputs.tauri_dry_run && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
     secrets:
       signing_key: ${{ (inputs.tauri_dry_run && secrets.WERKSCHAFT_EVAL_UPDATER_PRIVATE_KEY) || (!inputs.tauri_dry_run && secrets.TAURI_SIGNING_PRIVATE_KEY) || '' }}

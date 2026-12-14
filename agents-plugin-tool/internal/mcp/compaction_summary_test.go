@@ -48,11 +48,7 @@ func TestCompactionSummaryStageLoadsSchemaAndRouting(t *testing.T) {
 			Type       string   `json:"type"`
 			Required   []string `json:"required"`
 			Properties map[string]struct {
-				Type     string `json:"type"`
-				MaxItems int    `json:"maxItems"`
-				Items    struct {
-					Type string `json:"type"`
-				} `json:"items"`
+				Type string `json:"type"`
 			} `json:"properties"`
 			AdditionalProperties bool `json:"additionalProperties"`
 		}
@@ -60,7 +56,7 @@ func TestCompactionSummaryStageLoadsSchemaAndRouting(t *testing.T) {
 			t.Fatal(err)
 		}
 		fields := wscompact.ProseFields()
-		if schema.Type != "object" || len(schema.Required) != 0 || len(schema.Properties) != len(fields)+1 || schema.AdditionalProperties {
+		if schema.Type != "object" || len(schema.Required) != 0 || len(schema.Properties) != len(fields) || schema.AdditionalProperties {
 			t.Fatalf("schema = %+v", schema)
 		}
 		for _, f := range fields {
@@ -68,8 +64,9 @@ func TestCompactionSummaryStageLoadsSchemaAndRouting(t *testing.T) {
 				t.Fatalf("missing prose field %s", f.Key)
 			}
 		}
-		if p := schema.Properties["reread"]; p.Type != "array" || p.MaxItems != 12 || p.Items.Type != "string" {
-			t.Fatal(p)
+		// The summarizer no longer selects reread paths; decode stays tolerant.
+		if _, ok := schema.Properties["reread"]; ok {
+			t.Fatal("summary schema must not advertise reread")
 		}
 		roles, err := wsrsrc.TierRoles(root)
 		if err != nil {

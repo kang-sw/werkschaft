@@ -55,6 +55,8 @@ on:
           - "mcp-1"
           - "mcp-2"
           - "mcp-3"
+          - "mcp-4"
+          - "mcp-5"
           - "ws-mcp-0"
           - "ws-mcp-1"
           - "wsagent-0"
@@ -93,10 +95,12 @@ jobs:
             {"os":"ubuntu-latest","shard":"ws-mcp","args":"ws-mcp"},
             {"os":"ubuntu-latest","shard":"wsdashboard-0","args":"wsdashboard 0 2"},
             {"os":"ubuntu-latest","shard":"wsdashboard-1","args":"wsdashboard 1 2"},
-            {"os":"windows-latest","shard":"mcp-0","args":"mcp 0 4"},
-            {"os":"windows-latest","shard":"mcp-1","args":"mcp 1 4"},
-            {"os":"windows-latest","shard":"mcp-2","args":"mcp 2 4"},
-            {"os":"windows-latest","shard":"mcp-3","args":"mcp 3 4"},
+            {"os":"windows-latest","shard":"mcp-0","args":"mcp 0 6"},
+            {"os":"windows-latest","shard":"mcp-1","args":"mcp 1 6"},
+            {"os":"windows-latest","shard":"mcp-2","args":"mcp 2 6"},
+            {"os":"windows-latest","shard":"mcp-3","args":"mcp 3 6"},
+            {"os":"windows-latest","shard":"mcp-4","args":"mcp 4 6"},
+            {"os":"windows-latest","shard":"mcp-5","args":"mcp 5 6"},
             {"os":"windows-latest","shard":"ws-mcp-0","args":"ws-mcp 0 2"},
             {"os":"windows-latest","shard":"ws-mcp-1","args":"ws-mcp 1 2"},
             {"os":"windows-latest","shard":"wsagent-0","args":"wsagent 0 4"},
@@ -202,8 +206,8 @@ jobs:
       #     test's package parallelism overlaps like the lite job's
       #     whole-module run. cmd/ws-mcp runs whole and internal/wsdashboard
       #     splits 2-way.
-      #   - Windows splits internal/mcp and internal/wsdashboard 4-way,
-      #     cmd/ws-mcp and internal/wsagent 4-way, and `rest` 2-way, with
+      #   - Windows splits internal/mcp 6-way, internal/wsdashboard and
+      #     internal/wsagent 4-way, and cmd/ws-mcp and `rest` 2-way, with
       #     heavy-package pins splitting the slowest rest packages across both
       #     shards. Deterministic mod assignment places every future package in
       #     exactly one `rest-*` shard.
@@ -273,6 +277,33 @@ jobs:
           logs="$RUNNER_TEMP/ci-shard-logs"
           if [[ -d "$logs" ]]; then
             cat "$logs/shard.log" || true
+            summary_logs=()
+            for log in "$logs"/*.log; do
+              [[ -f "$log" && "${log##*/}" != "shard.log" ]] && summary_logs+=("$log")
+            done
+            if (( ${#summary_logs[@]} > 0 )); then
+              awk -v max_lines=60 '
+                BEGIN { printed=0; ctx=0; header=0 }
+                FNR == 1 { ctx=0; fname=FILENAME; sub(/^.*\//, "", fname); sub(/^.*\\/, "", fname) }
+                { sub(/\r$/, "") }
+                /^[[:space:]]*--- FAIL:/ || /^FAIL(\t|$)/ {
+                  if (!header) { print "--- failure summary (max " max_lines " lines) ---"; header=1 }
+                  print fname ": " $0; printed++; ctx=0
+                  if (printed >= max_lines) exit 0
+                  next
+                }
+                /^panic:/ || /^fatal error:/ {
+                  if (!header) { print "--- failure summary (max " max_lines " lines) ---"; header=1 }
+                  print fname ": " $0; printed++; ctx=5
+                  if (printed >= max_lines) exit 0
+                  next
+                }
+                ctx > 0 {
+                  print fname ": " $0; printed++; ctx--
+                  if (printed >= max_lines) exit 0
+                }
+              ' "${summary_logs[@]}" || true
+            fi
             latest=$(ls -t "$logs"/*.log | sed '/\/shard[.]log$/d' | head -n 1) || true
             tail -n 120 "$latest" || true
             for log in "$logs"/*.log; do

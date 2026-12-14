@@ -20,7 +20,7 @@
 # Bare selectors use -tags=heavy,browser. Lite uses -tags=browser and -short.
 #
 # Linux partitions `all` as `mcp+wsagent+rest`, `ws-mcp`, and
-# `wsdashboard 0..1 2`. Windows uses `mcp 0..3 4`, `ws-mcp 0..1 2`,
+# `wsdashboard 0..1 2`. Windows uses `mcp 0..5 6`, `ws-mcp 0..1 2`,
 # `wsagent 0..3 4`, `wsdashboard 0..3 4`, and `rest 0..1 2`.
 # Each OS covers `all` with zero gaps and zero duplicates. Adding `long`
 # covers the entire module. Extra arguments after the selector are passed to
@@ -259,6 +259,33 @@ shard_log() {
   fi
 }
 
+# Print a bounded summary of failure/panic lines (plus brief context after
+# panics/fatals) before tail-truncated logs so -test.v output cannot hide them.
+print_failure_summary() {
+  local log_file="$1"
+  [[ -s "$log_file" ]] || return 0
+  awk -v max_lines=60 '
+    BEGIN { printed=0; ctx=0; header=0 }
+    { sub(/\r$/, "") }
+    /^[[:space:]]*--- FAIL:/ || /^FAIL(\t|$)/ {
+      if (!header) { print "[ci-test-shard] failure summary (max " max_lines " lines):"; header=1 }
+      print; printed++; ctx=0
+      if (printed >= max_lines) exit 0
+      next
+    }
+    /^panic:/ || /^fatal error:/ {
+      if (!header) { print "[ci-test-shard] failure summary (max " max_lines " lines):"; header=1 }
+      print; printed++; ctx=5
+      if (printed >= max_lines) exit 0
+      next
+    }
+    ctx > 0 {
+      print; printed++; ctx--
+      if (printed >= max_lines) exit 0
+    }
+  ' "$log_file" || true
+}
+
 # File-backed output prevents descendants retaining stdout from blocking us.
 # Timeout cleanup never waits for a stuck child or for taskkill.
 supervise() {
@@ -288,6 +315,7 @@ supervise() {
         taskkill //F //T //PID "$winpid" </dev/null >/dev/null 2>&1 &
       fi
       kill -KILL "$pid" 2>/dev/null || true
+      print_failure_summary "$output" >&2
       tail -n 120 "$output" >&2
       grep '^=== RUN' "$output" | tail -n 20 >&2 || true
       shard_log "$label end rc=124 elapsed=$((SECONDS - started))s"
@@ -464,6 +492,7 @@ run_test_batches() {
       rc=0
       supervise "$pkg batch $batches" "$watchdog_s" "$batch_log" run_binary "$pkg" "$bin" "${test_args[@]}" -test.run="^($batch)\$" || rc=$?
       if (( rc != 0 || verbose )); then
+        if (( rc != 0 )); then print_failure_summary "$batch_log"; fi
         tail -n 120 "$batch_log"
         if (( rc != 0 )); then grep '^=== RUN' "$batch_log" | tail -n 20 || true; fi
       else
@@ -569,7 +598,7 @@ verify_shards() {
 
   # Verify every test-level partition used by the Linux and Windows matrices.
   local pkg n i all_tests shard_tests
-  for spec in "./internal/mcp:4" "./internal/wsdashboard:2" "./internal/wsdashboard:4" "./cmd/ws-mcp:2" "./internal/wsagent:4"; do
+  for spec in "./internal/mcp:6" "./internal/wsdashboard:2" "./internal/wsdashboard:4" "./cmd/ws-mcp:2" "./internal/wsagent:4"; do
     pkg="${spec%%:*}"
     n="${spec##*:}"
     all_tests="$(list_pkg_tests "$pkg")"
@@ -595,7 +624,7 @@ verify_shards() {
   default_count="$(printf '%s\n' "$default_pkgs" | grep -c .)"
   r0_count="$(printf '%s\n' "$rest0" | grep -c .)"
   r1_count="$(printf '%s\n' "$rest1" | grep -c .)"
-  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/4, wsdashboard/2+4, ws-mcp/2, and wsagent/4 test shards verified with zero gaps and zero duplicates."
+  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/6, wsdashboard/2+4, ws-mcp/2, and wsagent/4 test shards verified with zero gaps and zero duplicates."
 }
 
 lane_tag="-tags=heavy,browser"

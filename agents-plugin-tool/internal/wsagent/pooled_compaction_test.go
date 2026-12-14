@@ -671,8 +671,8 @@ func TestPooledSummaryIncrementalMergeNoFallbackOnEmptyOrClearAll(t *testing.T) 
 				pending = c.summaryPending
 			})
 			req := awaitSummaryRequest(t, pool)
-			if !strings.Contains(req.Prompt, `"prior_summary"`) || !strings.Contains(req.Prompt, `"reread_paths":[]`) {
-				t.Fatalf("pooled prompt missing prior_summary or empty reread_paths:\n%s", req.Prompt)
+			if !strings.Contains(req.Prompt, `"prior_summary"`) || strings.Contains(req.Prompt, `"reread_paths"`) {
+				t.Fatalf("pooled prompt missing prior_summary or still carries reread_paths:\n%s", req.Prompt)
 			}
 			if strings.Contains(req.Prompt, "stale-reread.md") {
 				t.Fatalf("pooled prompt leaked stale prior reread path:\n%s", req.Prompt)
@@ -741,7 +741,7 @@ func TestPooledWorkerExplicitSummaryKeepsPostCutHistory(t *testing.T) {
 	}
 	var pending *pendingRotation
 	c.do(func() {
-		in := externalRotationInput{rec: c.record(), hasDelta: true, summary: explicit.Summary(), rereadBudget: wscompact.RereadBytes}
+		in := externalRotationInput{rec: c.record(), hasDelta: true, summary: explicit.Summary()}
 		in.rec.Lead = false
 		// The pooled prompt reads the flattened post-cut span: every audit kind, whole.
 		in.span = wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true, Audit: []wsaudit.Envelope{

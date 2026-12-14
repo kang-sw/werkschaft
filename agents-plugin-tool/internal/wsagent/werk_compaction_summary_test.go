@@ -331,8 +331,8 @@ func TestWerkPooledSummaryIncrementalMergeAndClearAll(t *testing.T) {
 	if prose[0] != "Sticky pref" || prose[1] != "Sticky practice" || prose[2] != "Decision 9a1b2c" || prose[3] != "New phase 2 work" || prose[4] != "Old next" || prose[5] != "" || prose[6] != "Anchor file.go" {
 		t.Fatalf("unexpected merged prose: %+v", prose)
 	}
-	if !strings.Contains(seenPrompt, `"prior_summary"`) || !strings.Contains(seenPrompt, `"reread_paths":[]`) || strings.Contains(seenPrompt, "stale.txt") {
-		t.Fatalf("prompt did not carry structured prose-only prior_summary with empty reread_paths:\n%s", seenPrompt)
+	if !strings.Contains(seenPrompt, `"prior_summary"`) || strings.Contains(seenPrompt, `"reread_paths"`) || strings.Contains(seenPrompt, "stale.txt") {
+		t.Fatalf("prompt did not carry structured prose-only prior_summary without reread_paths:\n%s", seenPrompt)
 	}
 
 	// 2. Empty {} preserves all prior prose without error.

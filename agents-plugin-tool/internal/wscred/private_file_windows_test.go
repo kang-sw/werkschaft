@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 	"unsafe"
 
@@ -89,16 +90,9 @@ func TestCredentialReplacementWindowsKeepsCurrentWhenScrubHandleIsBlocked(t *tes
 // fileAllAccess is FILE_ALL_ACCESS (SDDL "FA"); x/sys/windows has no name for it.
 const fileAllAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1FF
 
-// TestCredentialFileIsOwnerOnly reads the DACL structurally, not as an SDDL
-// string: the string form spells the user's SID as an alias when one exists
-// (the built-in administrator, RID 500, prints as "LA", which a CI runner's
-// account is) and adds the auto-inherited flag ("PAI") that
-// SetNamedSecurityInfo sets, so comparing text to "D:P(A;;FA;;;<sid>)" fails
-// on a file that is exactly owner-only.
-func TestCredentialFileIsOwnerOnly(t *testing.T) {
-	s := testStore(t)
-	setKey(t, s, fixtureKey)
-	sd, err := windows.GetNamedSecurityInfo(s.Path(), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+func assertOwnerOnlyProtectedDACL(t *testing.T, path string, wantACEFlags uint8) *windows.SID {
+	t.Helper()
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,14 +105,14 @@ func TestCredentialFileIsOwnerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if control&windows.SE_DACL_PROTECTED == 0 {
-		t.Fatalf("credential file DACL inherits from its directory: control %#x, DACL %s", control, sd.String())
+		t.Fatalf("%s DACL inherits from its parent: control %#x, DACL %s", path, control, sd.String())
 	}
 	dacl, _, err := sd.DACL()
 	if err != nil || dacl == nil {
-		t.Fatalf("credential file has no DACL: %v (%s)", err, sd.String())
+		t.Fatalf("%s has no DACL: %v (%s)", path, err, sd.String())
 	}
 	if dacl.AceCount != 1 {
-		t.Fatalf("credential file DACL has %d entries, want only the current user: %s", dacl.AceCount, sd.String())
+		t.Fatalf("%s DACL has %d entries, want only the current user: %s", path, dacl.AceCount, sd.String())
 	}
 	var ace *windows.ACCESS_ALLOWED_ACE
 	if err := windows.GetAce(dacl, 0, &ace); err != nil {
@@ -126,6 +120,75 @@ func TestCredentialFileIsOwnerOnly(t *testing.T) {
 	}
 	owner := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || !owner.Equals(user.User.Sid) || ace.Mask != fileAllAccess {
-		t.Fatalf("credential file DACL = %s, want one allow entry with full access for %s", sd.String(), user.User.Sid)
+		t.Fatalf("%s DACL = %s, want one allow entry with full access for %s", path, sd.String(), user.User.Sid)
+	}
+	if wantACEFlags != 0 && ace.Header.AceFlags&wantACEFlags != wantACEFlags {
+		t.Fatalf("%s ACE flags = %#x, want %#x (%s)", path, ace.Header.AceFlags, wantACEFlags, sd.String())
+	}
+	return user.User.Sid
+}
+
+// TestCredentialFileIsOwnerOnly reads the DACL structurally, not as an SDDL
+// string: the string form spells the user's SID as an alias when one exists
+// (the built-in administrator, RID 500, prints as "LA", which a CI runner's
+// account is) and adds the auto-inherited flag ("PAI") that
+// SetNamedSecurityInfo sets, so comparing text to "D:P(A;;FA;;;<sid>)" fails
+// on a file that is exactly owner-only.
+func TestCredentialFileIsOwnerOnly(t *testing.T) {
+	s := testStore(t)
+	setKey(t, s, fixtureKey)
+	assertOwnerOnlyProtectedDACL(t, s.Path(), 0)
+}
+
+func TestRestrictPrivateFileAppliesOwnerOnlyDACL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private.json")
+	if err := os.WriteFile(path, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RestrictPrivateFile(path); err != nil {
+		t.Fatalf("RestrictPrivateFile: %v", err)
+	}
+	assertOwnerOnlyProtectedDACL(t, path, 0)
+}
+
+func TestRestrictPrivateDirAppliesInheritableOwnerOnlyDACL(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private-dir")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := RestrictPrivateDir(dir); err != nil {
+		t.Fatalf("RestrictPrivateDir: %v", err)
+	}
+	const wantInherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	userSID := assertOwnerOnlyProtectedDACL(t, dir, wantInherit)
+
+	child := filepath.Join(dir, "inherited.txt")
+	if err := os.WriteFile(child, []byte("child"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sd, err := windows.GetNamedSecurityInfo(child, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil || dacl == nil {
+		t.Fatalf("%s has no DACL: %v (%s)", child, err, sd.String())
+	}
+	inheritedForUser := false
+	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, i, &ace); err != nil {
+			t.Fatal(err)
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			continue
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if sid.Equals(userSID) && ace.Header.AceFlags&windows.INHERITED_ACE != 0 && ace.Mask == fileAllAccess {
+			inheritedForUser = true
+		}
+	}
+	if !inheritedForUser {
+		t.Fatalf("%s did not inherit full-access ACE for %s: %s", child, userSID, sd.String())
 	}
 }

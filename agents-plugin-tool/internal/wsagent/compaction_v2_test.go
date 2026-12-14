@@ -85,10 +85,13 @@ func TestWSWorkerSummarylessRotationPreservesEditedFiles(t *testing.T) {
 	h.holders.out(holder, resultLine())
 	next := waitHolderSwap(t, h, id, holder)
 	input := waitFirstInput(t, h, next)
-	for _, want := range []string{"<worker-summary>", "Edited files: edited.go", "<file path=\"edited.go\">", "// retained edit"} {
+	for _, want := range []string{"<worker-summary>", "Edited files: edited.go", "- edited.go (2 lines)"} {
 		if !strings.Contains(input, want) {
 			t.Fatalf("checkpoint missing %q: %s", want, input)
 		}
+	}
+	if strings.Contains(input, "<file path=") || strings.Contains(input, "// retained edit") {
+		t.Fatalf("fallback reread index inlined a file body: %s", input)
 	}
 }
 

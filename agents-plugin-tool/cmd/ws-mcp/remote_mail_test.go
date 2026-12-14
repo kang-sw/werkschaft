@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsremote"
@@ -510,21 +512,31 @@ func TestRemoteMailPreparedRecoveryBeforeReconcile(t *testing.T) {
 
 func TestRemoteMailClassifyBranches(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		session wsdashboard.Session
-		indexed bool
-		owned   bool
-		want    wsremote.SessionClass
+		name       string
+		session    wsdashboard.Session
+		indexed    bool
+		compacting bool
+		owned      bool
+		want       wsremote.SessionClass
 	}{
-		{"hidden", wsdashboard.Session{Hidden: true, Live: true}, true, false, wsremote.Ineligible},
-		{"archived", wsdashboard.Session{Lifecycle: wsdashboard.SessionArchived, Live: true}, true, true, wsremote.Ineligible},
-		{"unindexed", wsdashboard.Session{Live: true}, false, false, wsremote.Ineligible},
-		{"not-live", wsdashboard.Session{}, true, false, wsremote.Stopped},
-		{"pending-deletion-hosted", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Lifecycle: wsdashboard.SessionPendingDeletion}, true, true, wsremote.Stopped},
-		{"hosted", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Live: true}, true, false, wsremote.Ineligible},
+		{"hidden", wsdashboard.Session{Hidden: true, Live: true}, true, false, false, wsremote.Ineligible},
+		{"archived", wsdashboard.Session{Lifecycle: wsdashboard.SessionArchived, Live: true}, true, false, true, wsremote.Ineligible},
+		{"unindexed", wsdashboard.Session{Live: true}, false, false, false, wsremote.Ineligible},
+		{"not-live", wsdashboard.Session{}, true, false, false, wsremote.Stopped},
+		{"pending-deletion-hosted", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Lifecycle: wsdashboard.SessionPendingDeletion}, true, false, true, wsremote.Stopped},
+		{"hosted", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Live: true}, true, false, false, wsremote.Ineligible},
+		{"compacting-hosted-stopped-owned", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true, HostStopped: true, HostExitReason: "child_exited"}, Lifecycle: wsdashboard.SessionStopped}, true, true, true, wsremote.AutoWake},
+		{"compacting-hosted-stopped-unowned", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true, HostStopped: true, HostExitReason: "child_exited"}, Lifecycle: wsdashboard.SessionStopped}, true, true, false, wsremote.AutoWake},
+		{"non-compacting-hosted-stopped", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true, HostStopped: true, HostExitReason: "child_exited"}, Lifecycle: wsdashboard.SessionStopped}, true, false, true, wsremote.Stopped},
+		{"compacting-archived", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Lifecycle: wsdashboard.SessionArchived}, true, true, true, wsremote.Ineligible},
+		{"compacting-pending-deletion", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Lifecycle: wsdashboard.SessionPendingDeletion}, true, true, true, wsremote.Stopped},
+		{"compacting-hidden", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Hidden: true, Live: true}, true, true, true, wsremote.Ineligible},
+		{"compacting-ended", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true, EndedAt: "2026-12-14T00:00:00Z"}, Lifecycle: wsdashboard.SessionStopped}, true, true, true, wsremote.Stopped},
+		{"compacting-non-hosted-stopped", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: false, HostStopped: true}, Lifecycle: wsdashboard.SessionStopped}, true, true, false, wsremote.Stopped},
+		{"compacting-non-hosted-live", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: false}, Live: true}, true, true, false, wsremote.ManualPoll},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := classifyRemoteSession(tc.session, tc.indexed, func() (wsremote.SessionClass, bool) {
+			got := classifyRemoteSession(tc.session, tc.indexed, tc.compacting, func() (wsremote.SessionClass, bool) {
 				if tc.owned {
 					return wsremote.AutoWake, true
 				}
@@ -535,4 +547,259 @@ func TestRemoteMailClassifyBranches(t *testing.T) {
 			}
 		})
 	}
+}
+
+type remoteTestSummaryPool struct {
+	called  chan wsagent.EphemeralRequest
+	release chan struct{}
+	once    sync.Once
+}
+
+func (p *remoteTestSummaryPool) SupportsHarness(string) bool { return true }
+
+func (p *remoteTestSummaryPool) Execute(ctx context.Context, req wsagent.EphemeralRequest) (string, error) {
+	select {
+	case p.called <- req:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	select {
+	case <-p.release:
+		return `{"current_work":"pooled checkpoint","next_step":"continue"}`, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (p *remoteTestSummaryPool) closeRelease() {
+	p.once.Do(func() { close(p.release) })
+}
+
+type remoteMailHeldBackend struct{ *companionTestBackend }
+
+type remoteMailHeldProc struct{ *companionTestProc }
+
+func (*remoteMailHeldProc) HolderInfo() (string, int, bool) { return "fixture-holder", 0, true }
+func (*remoteMailHeldProc) StopError() error                { return nil }
+func (*remoteMailHeldProc) HolderKilled() bool              { return false }
+func (*remoteMailHeldProc) ReplayUntil(uint64, uint64)      {}
+func (*remoteMailHeldProc) Detach() bool                    { return true }
+
+func (b *remoteMailHeldBackend) Start(ctx context.Context, spec wsagent.StartSpec) (wsagent.Process, error) {
+	proc, err := b.companionTestBackend.Start(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	return &remoteMailHeldProc{proc.(*companionTestProc)}, nil
+}
+
+func TestRemoteMailCompactingHostedClassifyAndAdmit(t *testing.T) {
+	hello := cliHello(t)
+	t.Setenv("WS_CACHE_HOME", hello.Env["WS_CACHE_HOME"])
+	t.Setenv("WS_CONFIG_HOME", hello.Env["WS_CONFIG_HOME"])
+	config := wsconfig.Options{CacheHome: hello.Env["WS_CACHE_HOME"], ConfigHome: hello.Env["WS_CONFIG_HOME"]}
+	cfg := wsconfig.NewResolver(config, nil, nil, nil)
+	if err := cfg.Set(wsconfig.ItemCompactionLeadMode, wsconfig.CompactionModeWS, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(wsconfig.ItemCompactionSummaryMode, wsconfig.CompactionSummaryPooled, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	wsagent.NotifyCompactionConfigChanged()
+
+	dir := filepath.Join(hello.Env["WS_CACHE_HOME"], "dashboard")
+	remote := newRemoteMailbox(io.Discard)
+	mail := mcp.NewLeadMailbox(dir).WithRemote(remote, remote)
+	keys := mcp.NewAgentKeyStore()
+	backend := &companionTestBackend{}
+	reg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
+	reg.Backend = &remoteMailHeldBackend{backend}
+	reg.ProcessKind = wsagent.ProcessExternal
+	holders := wsholder.New(wsholder.Options{Dir: filepath.Join(dir, "holders")})
+	t.Cleanup(holders.Close)
+	runner := wsagent.NewRunner(wsagent.Options{
+		Dir: dir, Config: config, Keys: keys, LeadKeys: keys, Holders: wsagent.ManagerHost{Manager: holders}, Log: io.Discard, RemoteMail: remote, Mail: mail, MailLegend: mail.Legend,
+		Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg},
+		WSMCP:    func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "/unused/ws-mcp"}, nil },
+		TierRoles: func() ([]wsconfig.TierRole, error) {
+			return []wsconfig.TierRole{{Name: wsagent.CompactionSummaryRole, Size: "medium"}}, nil
+		},
+		WakeRefused:       remote.wakeRefused(),
+		WakeUndeliverable: remote.undeliverable(),
+		CheckoutReleased:  remote.checkoutReleased(),
+	})
+	pool := &remoteTestSummaryPool{called: make(chan wsagent.EphemeralRequest, 4), release: make(chan struct{})}
+	t.Cleanup(pool.closeRelease)
+	runner.SetCompactionSummary(wsagent.CompactionSummaryWiring{
+		Pool:  pool,
+		Stage: wsagent.SupervisorStage{Role: wsagent.CompactionSummaryRole, Size: "medium", SystemPrompt: "Historical data only", Schema: json.RawMessage(`{"type":"object"}`)},
+		State: func(string) string { return `{"agenda":{},"todos":[]}` },
+	})
+
+	host := runnerProxyHost(t, runner)
+	host.remote = remote
+	wsmailbox.EnablePersistent()
+	t.Cleanup(func() { _ = wsmailbox.ClosePersistent() })
+	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir: dir, Port: 0, Version: version, Agents: runner, Log: io.Discard, Sessions: mcp.NewDashboardSessionSource(host.boards),
+		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+			if err := remote.open(dir, d, runner); err != nil {
+				t.Error(err)
+			}
+		},
+		BeforeUnlock: func() {
+			if err := remote.close(); err != nil {
+				t.Error(err)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(daemon.Close)
+	host.live.Store(daemon)
+	daemon.Index().Refresh()
+	if err := remote.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	lead, err := runner.CreateLead(wsagent.BackendClaude, hello.Cwd, wsagent.LeadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := lead.ID
+	if _, err := runner.Send(id, "initial turn"); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "initial turn delivered", func() (bool, string) {
+		ps := backend.procsFor("")
+		return len(ps) == 1 && len(ps[0].receivedSends()) == 1, fmt.Sprint(len(ps))
+	})
+	backend.procsFor("")[0].emitTurn("ack", "")
+	wstestutil.Wait(t, "initial turn settled", func() (bool, string) {
+		rec, ok := runner.RecordByReplyID(id)
+		return ok && !rec.TurnOpen, fmt.Sprint(rec.TurnOpen)
+	})
+
+	s := remote.store.Load()
+	if err := s.SetBinding(id, wsremote.RemoteBound); err != nil {
+		t.Fatal(err)
+	}
+
+	// Also verify a non-compacting stopped hosted session (HostStopped, !Live,
+	// HostExitReason != "idle_timeout") stays Stopped and rejects admission.
+	stoppedID := id
+	row, err := wsdashboard.ReadRegistration(dir, stoppedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stoppedAt := time.Now().UTC().Format(time.RFC3339)
+	row.HostStopped = true
+	row.HostExitReason = "child_exited"
+	row.HostStoppedAt = stoppedAt
+	row.HeartbeatAt = "2020-01-01T00:00:00Z"
+	if err := wsdashboard.WriteRegistration(dir, row); err != nil {
+		t.Fatal(err)
+	}
+	daemon.Index().Refresh()
+	if sess, ok := daemon.Index().PeekSession(id); !ok || sess.Lifecycle != wsdashboard.SessionStopped || !sess.HostStopped {
+		t.Fatalf("stopped projection=%+v ok=%v", sess, ok)
+	}
+	if daemon.RemoteSessionWakeable(id) {
+		t.Fatal("non-idle-timeout stopped session reported wakeable")
+	}
+	if got := remote.classify(id); got != wsremote.Stopped {
+		t.Fatalf("non-compacting stopped classify=%s, want %s", got, wsremote.Stopped)
+	}
+	// Guard m.runner == nil in classify.
+	nilRunnerRemote := newRemoteMailbox(io.Discard)
+	nilRunnerRemote.daemon.Store(daemon)
+	nilRunnerRemote.ready.Store(true)
+	if got := nilRunnerRemote.classify(id); got != wsremote.Stopped {
+		t.Fatalf("nil-runner classify=%s, want %s", got, wsremote.Stopped)
+	}
+
+	req := wsremote.InboundRequest{
+		ClientID: "dev-test", ConvID: "chat", EventID: "before-compact",
+		SessionReplyID: id, ConvKind: wsremote.DirectMessage, Content: "rejected while stopped",
+	}
+	_, err = s.AdmitInbound(context.Background(), req)
+	var typed *wsremote.Error
+	if !errors.As(err, &typed) || typed.Code != wsremote.SessionStopped {
+		t.Fatalf("non-compacting admission=%v, want SessionStopped", err)
+	}
+
+	// Start retire-first compaction: holder closes before the summarizer runs.
+	rec, _ := runner.RecordByReplyID(id)
+	if res := runner.Compact(rec.WSKey, "", nil); res.Status != "queued" {
+		t.Fatalf("compact=%+v", res)
+	}
+	dl := wstestutil.Deadline(t, 0)
+	timer := time.NewTimer(time.Until(dl))
+	defer timer.Stop()
+	select {
+	case <-pool.called:
+	case <-timer.C:
+		t.Fatal("summarizer pool was not invoked")
+	}
+	wstestutil.Wait(t, "runner enters retire-first compaction window", func() (bool, string) {
+		meta, ok := runner.SessionMeta(id)
+		return ok && meta.Compacting && !meta.HasProcess, fmt.Sprintf("%+v ok=%v", meta, ok)
+	})
+
+	// Re-stamp the retired registration row with HostStopped / !Live / non-idle
+	// HostExitReason so the index matches the production retire-first window.
+	row.HostStopped = true
+	row.HostExitReason = "child_exited"
+	row.HostStoppedAt = stoppedAt
+	row.HeartbeatAt = "2020-01-01T00:00:00Z"
+	if err := wsdashboard.WriteRegistration(dir, row); err != nil {
+		t.Fatal(err)
+	}
+	daemon.Index().Refresh()
+	if sess, ok := daemon.Index().PeekSession(id); !ok || sess.Lifecycle != wsdashboard.SessionStopped || !sess.HostStopped {
+		t.Fatalf("compacting retired projection=%+v ok=%v", sess, ok)
+	}
+	if daemon.RemoteSessionWakeable(id) {
+		t.Fatal("compacting non-idle-timeout session reported wakeable")
+	}
+
+	if got := remote.classify(id); got != wsremote.AutoWake {
+		t.Fatalf("compacting hosted classify=%s, want %s", got, wsremote.AutoWake)
+	}
+	req.EventID = "during-compact"
+	req.Content = "queued during compaction"
+	if _, err := s.AdmitInbound(context.Background(), req); err != nil {
+		t.Fatalf("compacting admission failed: %v", err)
+	}
+
+	// Confirm the queued remote message is drained into the conversation record
+	// without prematurely respawning a replacement process while compactIdle holds.
+	wstestutil.Wait(t, "remote mail drained into held record during compaction", func() (bool, string) {
+		r, ok := runner.RecordByReplyID(id)
+		return ok && len(r.Mail) > 0, fmt.Sprint(len(r.Mail))
+	})
+	if _, err := runner.Get(id); err != nil {
+		t.Fatal(err)
+	}
+	if ps := backend.procsFor(""); len(ps) != 1 {
+		t.Fatalf("premature respawn during retire-first compaction: procs=%d, want 1", len(ps))
+	}
+
+	// Finish compaction and verify the replacement process receives the queued mail.
+	pool.closeRelease()
+	wstestutil.Wait(t, "replacement process starts continuation turn", func() (bool, string) {
+		ps := backend.procsFor("")
+		return len(ps) >= 2 && len(ps[1].receivedSends()) > 0, fmt.Sprintf("procs=%d", len(ps))
+	})
+	ps := backend.procsFor("")
+	ps[1].emitTurn("resumed", "")
+	wstestutil.Wait(t, "replacement process delivers queued remote mail after compaction", func() (bool, string) {
+		for _, text := range ps[1].receivedSends() {
+			if strings.Contains(text, "queued during compaction") {
+				return true, text
+			}
+		}
+		return false, fmt.Sprintf("sends=%v", ps[1].receivedSends())
+	})
 }

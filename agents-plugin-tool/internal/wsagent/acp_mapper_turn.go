@@ -111,6 +111,7 @@ func (m *acpMapper) endTurn(msg acpMessage, now int64) []Event {
 	m.recoveryOrder = nil
 	clear(m.steerText)
 	m.steerOrder = nil
+	out = m.unansweredCompactionSteers(out, "turn ended before the harness answered")
 	ev := Event{TurnEnd: true, ModelFailure: modelFailure}
 	switch {
 	case msg.Error != nil:

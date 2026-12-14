@@ -914,3 +914,129 @@ func TestWindowsDomainPeerHandlePinsUntilExplicitFence(t *testing.T) {
 		t.Fatalf("fenced domain empty=%v err=%v", empty, err)
 	}
 }
+
+func TestWindowsDomainEmptyAfterCloseOnceProven(t *testing.T) {
+	s := startSupervisor(t)
+	if err := s.domain.Fence(testContext(t)); err != nil {
+		t.Fatalf("Fence failed: %v", err)
+	}
+	if err := s.domain.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	if empty, err := s.domain.Empty(); err != nil || !empty {
+		t.Fatalf("Empty() after Fence+Close = (%v, %v), want (true, nil)", empty, err)
+	}
+}
+
+func TestWindowsDomainEmptyAfterCloseUnproven(t *testing.T) {
+	s := startSupervisor(t)
+	if err := s.domain.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	empty, err := s.domain.Empty()
+	if empty || !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("Empty() after unproven Close = (%v, %v), want (false, os.ErrClosed)", empty, err)
+	}
+}
+
+func TestWindowsLeaseReleaseAfterDomainCloseOnceProven(t *testing.T) {
+	dir := t.TempDir()
+	s := startSupervisor(t)
+	l, err := New(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lease *Lease
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			if lease != nil {
+				_ = lease.Abandon()
+			}
+			_ = l.Close()
+		}
+	})
+
+	ctx := testContext(t)
+	lease, err = l.Acquire(ctx, s.domain)
+	if err != nil {
+		t.Fatalf("Acquire failed: %v", err)
+	}
+	if err := s.domain.Fence(ctx); err != nil {
+		t.Fatalf("Fence failed: %v", err)
+	}
+	if err := s.domain.Close(); err != nil {
+		t.Fatalf("domain.Close failed: %v", err)
+	}
+	if err := lease.ReleaseContext(ctx); err != nil {
+		t.Fatalf("ReleaseContext after domain Fence+Close failed: %v", err)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != ".tmp" {
+			t.Fatalf("unexpected entry %q remaining in lane dir after ReleaseContext", entry.Name())
+		}
+	}
+
+	closed = true
+	if err := l.Close(); err != nil {
+		t.Fatalf("Lock.Close failed: %v", err)
+	}
+}
+
+func TestWindowsFenceLatchesEmptyProvenOnlyOnProvenExit(t *testing.T) {
+	cases := []struct {
+		name      string
+		withEvent bool
+		procDead  bool
+		wantLatch bool
+	}{
+		{
+			name:      "signaled_proc_handle",
+			withEvent: true,
+			wantLatch: true,
+		},
+		{
+			name:      "zero_proc_handle_unproven",
+			wantLatch: false,
+		},
+		{
+			name:      "proc_dead_already_set",
+			procDead:  true,
+			wantLatch: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var proc windows.Handle
+			if tc.withEvent {
+				ev, err := windows.CreateEvent(nil, 1, 1, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer windows.CloseHandle(ev)
+				proc = ev
+			}
+			d := &windowsDomain{
+				job:      1,
+				proc:     proc,
+				procDead: tc.procDead,
+			}
+			err := d.fence(testContext(t), func(windows.Handle, uint32) error { return nil }, func() (bool, error) { return true, nil })
+			if err != nil {
+				t.Fatalf("fence failed: %v", err)
+			}
+			d.mu.Lock()
+			proven := d.emptyProven
+			d.mu.Unlock()
+			if proven != tc.wantLatch {
+				t.Fatalf("emptyProven = %v, want %v", proven, tc.wantLatch)
+			}
+		})
+	}
+}

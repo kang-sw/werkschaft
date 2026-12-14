@@ -60,6 +60,7 @@ func TestCapabilityGrantPendingAppliesAtTurnEnd(t *testing.T) {
 	if grant.Grant.Applied || p.isClosed() || h.runner.childLevel(id, c.dir) != PermissionReadOnly {
 		t.Fatal("pending elevation applied during work")
 	}
+	takeGrantSteer(t, h.runner.conv(id), p)
 	p.reply("done")
 	g := waitCapabilityLevel(t, h, id, PermissionWorkdirWrite)
 	if len(g.Active) != 1 || !g.Active[0].Applied {
@@ -149,8 +150,11 @@ func TestCapabilityGrantPendingRestartBeforeLaunch(t *testing.T) {
 				h.runner.Start(nil)
 				t.Cleanup(h.runner.Close)
 			}
-			id, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
+			id, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
 			mustCapabilityGrant(t, h, h.leadCaller(), id, AgentGrantRequest{Authority: "workdir-write"})
+			// The running worker takes the steered notice before the restart,
+			// so no unanswered steer resumes a turn on its own.
+			takeGrantSteer(t, h.runner.conv(id), p)
 			h.runner.Close()
 			dir := wsdashboard.SessionDir(h.dir, id)
 			if sqlite {
@@ -395,10 +399,16 @@ func TestCapabilityGrantCascadeAppliedNarrowing(t *testing.T) {
 	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
 	id, p := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "target", Tier: "small", Authority: "read-only"})
 	g := mustCapabilityGrant(t, h, h.leadCaller(), id, AgentGrantRequest{Authority: "workdir-write"})
+	takeGrantSteer(t, h.runner.conv(id), p)
 	p.reply("first done")
 	waitCapabilityLevel(t, h, id, PermissionWorkdirWrite)
+	// The notice was steered into the first turn; new input resumes at the
+	// applied level.
+	if _, err := h.runner.Send(id, "continue"); err != nil {
+		t.Fatal(err)
+	}
 	next := h.backend.waitProc(t, 2)
-	next.nextSent(t) // The grant notice resumes at the applied level.
+	next.nextSent(t)
 	c := h.runner.conv(id)
 	c.do(func() { c.setStatus(func() { c.bgTasks = 1 }) })
 	if _, err := h.runner.SetPermissionLevel(parent, PermissionReadOnly); err != nil {

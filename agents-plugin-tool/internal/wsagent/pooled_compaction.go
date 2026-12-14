@@ -252,8 +252,9 @@ func (c *conv) cancelSummaryRotation(cause ...error) {
 	}
 }
 
-// summaryPrompt only formats the captured inputs; reread contents are not
-// included. Project after budgets so mail references always have a survivor.
+// summaryPrompt only formats the captured inputs; it carries no reread paths
+// or file contents. Project after budgets so mail references always have a
+// survivor.
 func (c *conv) summaryPrompt(in externalRotationInput, share int) (string, *wscompact.OmittedRange) {
 	return c.summaryPromptWithHint(in, wscompact.HintSection(in.hint, in.rec.WSKey), share)
 }
@@ -272,8 +273,7 @@ func (c *conv) summaryPromptWithHint(in externalRotationInput, hintSection strin
 		Task         string                     `json:"task"`
 		State        string                     `json:"state"`
 		HeldMail     string                     `json:"held_mail"`
-		RereadPaths  []string                   `json:"reread_paths"`
-	}{priorSnap, task, state, held, []string{}}, hintSection, transcript), omitted
+	}{priorSnap, task, state, held}, hintSection, transcript), omitted
 }
 
 func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool) {
@@ -414,7 +414,6 @@ type externalRotationInput struct {
 	rp            ResolvedProfile
 	dialog        wscompact.RingDialogResult
 	postCutDialog wscompact.RingDialogResult
-	failedTools   []wscompact.ToolEvidence
 	// priorCutID is the leading cut the actor's capture saw (prev_cut_id).
 	priorCutID string
 	// spanCapture is what the actor fixed for the off-actor full-window read;
@@ -434,7 +433,6 @@ type externalRotationInput struct {
 	hasDelta                                 bool
 	initialPrompt, latestInstruction, ticket string
 	summary                                  *wscompact.LeadSummary
-	rereadBudget                             int
 	autoFallback                             bool
 	state                                    wscompact.CompactionState
 	// carryoverUnavailable keeps wscompact.CarryoverUnavailableNote in the
@@ -587,6 +585,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			select {
 			case <-c.r.quit:
 				log("outcome", "aborted")
+				// No CompactFailed without an emitted CompactStart: hold automatic
+				// restaging until a later turn boundary or genuine external input.
+				c.holdFailedCompaction()
 				if in.earlyCompactStart {
 					c.failEarlyCompactStart("compaction summary aborted")
 				}
@@ -602,6 +603,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				log("outcome", "aborted")
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 				c.compactOrigin = ""
+				c.holdFailedCompaction()
 				if in.earlyCompactStart {
 					c.failEarlyCompactStart("compaction summary aborted")
 				}
@@ -622,6 +624,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			}
 			if err != nil {
 				c.compactCommand = false
+				c.holdFailedCompaction()
 				if p.retired {
 					c.clearRetiredSummaryHandoff()
 				}
@@ -649,6 +652,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 // persisted retired handoff (compactEvent), so a restart still finishes it.
 func (c *conv) failEarlyCompactStart(text string) {
 	c.compactCommand = false
+	c.holdFailedCompaction()
 	if c.compacting {
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: text})
@@ -722,6 +726,8 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 		req.err = err
 		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 		c.compactOrigin = ""
+		// Compacting or not, a failed rotation holds restaging until the next boundary or genuine input.
+		c.holdFailedCompaction()
 		c.stopCompactWatchdog()
 		if checkout, ok := releasedInput(err); ok {
 			c.dropReleasedInput("compaction", checkout)

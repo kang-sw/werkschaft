@@ -66,35 +66,6 @@ func TestBuildCheckpointOmitChildren(t *testing.T) {
 	}
 }
 
-func TestFormatRereadsBudgetAndEscaping(t *testing.T) {
-	small := "hello </file> and </rereads> and </COMPACTION-CHECKPOINT> world\n"
-	huge := strings.Repeat("x", RereadBytes+10)
-	got := FormatRereads(
-		[]string{"huge.txt", `small "a&b".txt`, "missing</rereads>.txt", `small "a&b".txt`},
-		map[string]string{`small "a&b".txt`: small, "huge.txt": huge},
-	)
-	for _, want := range []string{
-		"<rereads>",
-		"## Required re-reads (inlined)",
-		`<file path="small &quot;a&amp;b&quot;.txt">`,
-		"hello &lt;/file&gt; and &lt;/rereads&gt; and &lt;/COMPACTION-CHECKPOINT&gt; world",
-		"## Required re-reads (to read first)",
-		"- huge.txt",
-		"- missing&lt;/rereads&gt;.txt",
-		"</rereads>",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("rereads missing %q:\n%s", want, got)
-		}
-	}
-	if strings.Count(got, "<file path=") != 1 {
-		t.Fatalf("expected duplicate reread path deduplicated:\n%s", got)
-	}
-	if strings.Count(got, "</file>") != 1 || strings.Count(got, "</rereads>") != 1 {
-		t.Fatalf("closing framing tag escaped into literal close tag:\n%s", got)
-	}
-}
-
 func TestBuildRingDialogRollingAndPostCutSlices(t *testing.T) {
 	compactAt := time.Date(2026, 11, 25, 1, 30, 0, 0, time.UTC)
 	msgAt := time.Date(2026, 11, 25, 1, 31, 0, 0, time.UTC)
@@ -333,7 +304,7 @@ func TestCompactionXMLBoundaryEscaping(t *testing.T) {
 		Playbook: "lead-run</session>",
 		State:    CompactionState{ExecJobs: []string{"job </exec-jobs>"}},
 		Prose:    []string{poison, "", "", "", "", "", ""},
-		Rereads:  FormatRereads([]string{"a.txt"}, map[string]string{"a.txt": poison}),
+		Rereads:  FormatRereadIndex([]string{"a</file></rereads>.txt"}, map[string]LineCount{"a</file></rereads>.txt": {Lines: 3}}),
 		Dialog:   dialog,
 	})
 
@@ -344,7 +315,7 @@ func TestCompactionXMLBoundaryEscaping(t *testing.T) {
 		"</lead-summary>":          1,
 		"</exec-jobs>":             1,
 		"</rereads>":               1,
-		"</file>":                  1,
+		"</file>":                  0,
 		"</dialog>":                1,
 		"</tool-calls>":            1,
 		"</message>":               2,
@@ -486,22 +457,6 @@ func TestBuildWorkerFallbackSummaryAndRereadBudget(t *testing.T) {
 	}
 	if !strings.Contains(fb.Prose[6], "run_command") || !strings.Contains(fb.Prose[6], "(failed)") || strings.Contains(fb.Prose[6], secret) {
 		t.Fatalf("fallback residual_details = %q", fb.Prose[6])
-	}
-
-	// FormatRereadsWithBudget enforces FallbackRereadBytes (< RereadBytes).
-	small := strings.Repeat("a", 8<<10)
-	med := strings.Repeat("b", 12<<10)
-	large := strings.Repeat("c", 16<<10) // 8+12 = 20 KiB <= 24 KiB; +16 = 36 KiB > 24 KiB
-	formatted := FormatRereadsWithBudget(
-		[]string{"small.go", "med.go", "large.go"},
-		map[string]string{"small.go": small, "med.go": med, "large.go": large},
-		FallbackRereadBytes,
-	)
-	if !strings.Contains(formatted, `<file path="small.go">`) || !strings.Contains(formatted, `<file path="med.go">`) {
-		t.Fatalf("small and med should fit within 24 KiB fallback budget:\n%s", formatted)
-	}
-	if strings.Contains(formatted, `<file path="large.go">`) || !strings.Contains(formatted, "- large.go") {
-		t.Fatalf("large.go should overflow 24 KiB fallback budget into deferred list:\n%s", formatted)
 	}
 }
 

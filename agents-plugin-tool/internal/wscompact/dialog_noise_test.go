@@ -212,7 +212,7 @@ func TestParseCheckpointSummaryAcrossDialogCleanup(t *testing.T) {
 	legacy := "## Dialog\n<dialog>\n<mail history-key=\"full-history-id.json\" direction=\"recv\" peer=\"id:peer\" title=\"[subagent id:peer] turn done\"/>\n<wake cause=\"mail\" caption=\"" + deliveryHead + "\">\n" + deliveryHead + "\n\n" + restoreEnvelope("id:peer", raw, restoreMailAt) + "\n</wake>\n</dialog>\n"
 	clean := BuildDialog("", restorePair(raw), DialogBytes)
 	for _, lead := range []bool{true, false} {
-		input := CheckpointInput{Lead: lead, Ticket: "261201-feat-example", Prose: []string{"preserved preference", "practice", "decision", "current", "next", "rapport", "residual"}, Rereads: FormatRereads([]string{"internal/example.go"}, map[string]string{"internal/example.go": "source"})}
+		input := CheckpointInput{Lead: lead, Ticket: "261201-feat-example", Prose: []string{"preserved preference", "practice", "decision", "current", "next", "rapport", "residual"}, Rereads: FormatRereadIndex([]string{"internal/example.go"}, map[string]LineCount{"internal/example.go": {Lines: 1}})}
 		input.Dialog = legacy
 		old := ParseCheckpointSummary(BuildCheckpoint(input))
 		input.Dialog = clean

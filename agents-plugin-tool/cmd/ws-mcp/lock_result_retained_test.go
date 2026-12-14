@@ -41,21 +41,21 @@ func installLockProofFault(fenceErr, releaseErr error) func() {
 func TestLockControllerRetainedResult(t *testing.T) {
 	churn := &wslock.ProofChurnError{Attempts: 5}
 	for _, tc := range []struct {
-		name                            string
-		fence, release                  error
-		retain, wantRetained, wantFetch bool
-		payload, wantCode               int
+		name                                            string
+		fence, release                                  error
+		retain, wantRetained, wantFetch, releasedInCore bool
+		payload, wantCode                               int
 	}{
-		{"fence-pass", churn, errors.Join(wslock.ErrDomainNotEmpty, churn), true, true, true, 0, 0},
-		{"fence-fail", churn, churn, true, true, true, 17, 17},
-		{"release-pass", nil, churn, true, true, true, 0, 0},
-		{"release-fail", nil, churn, true, true, true, 17, 17},
-		{"late-proof", churn, nil, true, false, true, 0, 0},
-		{"plain-error", errors.New("ambiguous"), nil, true, false, false, 0, 3},
-		{"not-empty", wslock.ErrDomainNotEmpty, nil, true, false, false, 0, 3},
-		{"untyped-churn", errors.New("process table churn prevented stable emptiness proof"), nil, true, false, false, 0, 3},
-		{"legacy", churn, nil, false, false, false, 0, 3},
-		{"release-ambiguous", nil, wslock.ErrDomainNotEmpty, true, false, true, 0, 3},
+		{"fence-pass", churn, errors.Join(wslock.ErrDomainNotEmpty, churn), true, true, true, false, 0, 0},
+		{"fence-fail", churn, churn, true, true, true, false, 17, 17},
+		{"release-pass", nil, churn, true, true, true, false, 0, 0},
+		{"release-fail", nil, churn, true, true, true, false, 17, 17},
+		{"late-proof", churn, nil, true, false, true, true, 0, 0},
+		{"plain-error", errors.New("ambiguous"), nil, true, false, false, false, 0, 3},
+		{"not-empty", wslock.ErrDomainNotEmpty, nil, true, false, false, false, 0, 3},
+		{"untyped-churn", errors.New("process table churn prevented stable emptiness proof"), nil, true, false, false, false, 0, 3},
+		{"legacy", churn, nil, false, false, false, false, 0, 3},
+		{"release-ambiguous", nil, wslock.ErrDomainNotEmpty, true, false, true, false, 0, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer installLockProofFault(tc.fence, tc.release)()
@@ -102,17 +102,20 @@ func TestLockControllerRetainedResult(t *testing.T) {
 				Fail:       func(int, error) { failed++ },
 				Result:     func(o string, c int) { resultOutcome, resultCode = o, c },
 			})
-			// All fixture paths close their lease handle, including fail-closed
-			// cases, after the production retention assertions have run.
-			defer func() {
-				bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
-				defer done()
-				if lease != nil {
-					if err := lease.ReleaseContext(bounded); err != nil {
-						t.Error(err)
+			bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
+			if lease == nil {
+				t.Error("lease not acquired")
+			} else {
+				err := lease.ReleaseContext(bounded)
+				if tc.releasedInCore {
+					if err != nil {
+						t.Errorf("late ReleaseContext after in-controller release: %v", err)
 					}
+				} else if !errors.Is(err, wslock.ErrLeaseAbandoned) {
+					t.Errorf("late ReleaseContext after Abandon: err=%v want ErrLeaseAbandoned", err)
 				}
-			}()
+			}
+			done()
 			wantRetained := 0
 			if tc.wantRetained {
 				wantRetained = 1

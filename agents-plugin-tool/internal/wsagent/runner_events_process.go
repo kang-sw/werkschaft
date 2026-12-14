@@ -598,7 +598,11 @@ func (c *conv) cancelTurn() (bool, error) {
 			c.compactHardBoundaries, c.compactHardStepPending = 0, false
 			c.compactIdleInternal = false
 			c.compactUsageFresh, c.compactContinueAtIdle = false, false
+			// Handled stays latched until genuine input; the issue/steer state
+			// clears so that input's boundary can restage.
 			c.compactHardHandled = true
+			c.compactHardIssued, c.compactHardSteered, c.compactHardSteerID = false, false, ""
+			c.resetZeroToolHardSteer()
 			c.clearPendingCompactionResume()
 			c.publishCompaction(false)
 		}

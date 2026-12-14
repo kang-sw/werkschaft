@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -56,11 +57,14 @@ type acpMapper struct {
 
 	// outstanding tracks this daemon's prompt IDs. inTurn spans first
 	// content through the prompt response or the unsolicited wakeup timer.
-	outstanding             map[string]bool
-	recoveryText            map[string]string
-	recoveryOrder           []string
-	steerText               map[string]string
-	steerOrder              []string
+	outstanding   map[string]bool
+	recoveryText  map[string]string
+	recoveryOrder []string
+	steerText     map[string]string
+	steerOrder    []string
+	// compactionSteers are the open compaction steers (empty steerText, so no
+	// SteerAnswer/UserTaken): each gets exactly one compactSteerReply.
+	compactionSteers        map[string]bool
 	recoveredSteers         []string
 	inTurn                  bool
 	unsolicitedTurn         bool
@@ -121,21 +125,22 @@ type acpMapper struct {
 // tool batches are tagged with the dialect's label.
 func newACPMapper(sessionID string, d acpDialect) *acpMapper {
 	return &acpMapper{
-		d:              d,
-		sessionID:      sessionID,
-		outstanding:    map[string]bool{},
-		steerText:      map[string]string{},
-		openCalls:      map[string]bool{},
-		pendingTools:   map[string]bool{},
-		openBg:         map[string]bool{},
-		bgCalls:        map[string]bool{},
-		batches:        batchTracker{epoch: newBatchTracker(d.label()).epoch, callIDs: true},
-		approvals:      map[string]*acpApproval{},
-		approvalOf:     map[string]string{},
-		requested:      map[string]bool{},
-		ranUnrequested: map[string]bool{},
-		warnedSubagent: map[string]bool{},
-		nativeLaunch:   map[string]bool{},
+		d:                d,
+		sessionID:        sessionID,
+		outstanding:      map[string]bool{},
+		steerText:        map[string]string{},
+		compactionSteers: map[string]bool{},
+		openCalls:        map[string]bool{},
+		pendingTools:     map[string]bool{},
+		openBg:           map[string]bool{},
+		bgCalls:          map[string]bool{},
+		batches:          batchTracker{epoch: newBatchTracker(d.label()).epoch, callIDs: true},
+		approvals:        map[string]*acpApproval{},
+		approvalOf:       map[string]string{},
+		requested:        map[string]bool{},
+		ranUnrequested:   map[string]bool{},
+		warnedSubagent:   map[string]bool{},
+		nativeLaunch:     map[string]bool{},
 	}
 }
 
@@ -369,10 +374,32 @@ func (m *acpMapper) beginCompactionSteerLocked(id string) (sid string, active bo
 	if len(m.outstanding) > 0 || m.reattachedPromptAfter != nil {
 		m.steerText[id] = ""
 		m.steerOrder = append(m.steerOrder, id)
+		m.compactionSteers[id] = true
 	}
 	m.outstanding[id] = true
 	m.rate.promptSent(id)
 	return sid, true
+}
+
+// compactionSteerReplied appends the one compactSteerReply a tracked
+// compaction steer gets (refusal empty when accepted) and stops tracking it,
+// so a late duplicate response cannot answer it again. Other ids pass through.
+func (m *acpMapper) compactionSteerReplied(out []Event, id, refusal string) []Event {
+	if !m.compactionSteers[id] {
+		return out
+	}
+	delete(m.compactionSteers, id)
+	return append(out, Event{compactSteerReply: &compactSteerReply{id: id, refusal: refusal}})
+}
+
+// unansweredCompactionSteers refuses every compaction steer still tracked
+// when its turn or session ends before the harness answered it.
+func (m *acpMapper) unansweredCompactionSteers(out []Event, reason string) []Event {
+	for _, id := range slices.Sorted(maps.Keys(m.compactionSteers)) {
+		out = append(out, Event{compactSteerReply: &compactSteerReply{id: id, refusal: reason}})
+	}
+	clear(m.compactionSteers)
+	return out
 }
 
 func (m *acpMapper) restoreUnsolicitedLocked(replaying bool) {
@@ -393,6 +420,7 @@ func (m *acpMapper) promptDropped(id string) {
 	}
 	delete(m.outstanding, id)
 	delete(m.steerText, id)
+	delete(m.compactionSteers, id)
 	m.steerOrder = slices.DeleteFunc(m.steerOrder, func(steerID string) bool { return steerID == id })
 	m.rate.promptDropped(id)
 	m.restoreUnsolicitedLocked(false)
@@ -633,6 +661,7 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 				if selfSteerText != "" {
 					out = append(out, Event{SteerAnswer: &SteerAnswer{Refusal: msg.Error.Message, Text: selfSteerText}})
 				}
+				out = m.compactionSteerReplied(out, id, cmp.Or(msg.Error.Message, "refused"))
 				// Keep the running turn open when another prompt is still
 				// active; only end the turn if no prompt remains. If the
 				// underlying turn was an unsolicited wakeup turn, restore its
@@ -680,6 +709,7 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 			if selfSteerText != "" {
 				steerEvents = append(steerEvents, Event{SteerAnswer: &SteerAnswer{Text: selfSteerText}}, Event{UserTaken: selfSteerText})
 			}
+			steerEvents = m.compactionSteerReplied(steerEvents, id, "")
 		} else {
 			for i, steerID := range m.steerOrder {
 				if m.outstanding[steerID] {
@@ -691,9 +721,14 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 						m.untrackedTurn = false
 						m.untrackedWasUnsolicited = false
 					}
+					// Finalize the superseded prompt's accumulated reply before
+					// the takeover steer's own reply chunks begin, so the two
+					// replies do not concatenate into a single entry.
+					steerEvents = m.flushReply(steerEvents)
 					if text != "" {
 						steerEvents = append(steerEvents, Event{SteerAnswer: &SteerAnswer{Text: text}}, Event{UserTaken: text})
 					}
+					steerEvents = m.compactionSteerReplied(steerEvents, steerID, "")
 					break
 				}
 			}

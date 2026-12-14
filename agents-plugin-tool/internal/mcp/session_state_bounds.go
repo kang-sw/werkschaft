@@ -119,8 +119,15 @@ func boundedRestoreChildren(active, children []wsagent.AgentChild) ([]wsagent.Ag
 }
 
 func renderRestoreChildren(children []wsagent.AgentChild) string {
+	return renderRestoreChildrenWithMode(children, false)
+}
+
+func renderRestoreChildrenWithMode(children []wsagent.AgentChild, liveOnly bool) string {
 	var childBuf strings.Builder
 	if len(children) == 0 {
+		if liveOnly {
+			return ""
+		}
 		childBuf.WriteString("none\n")
 	} else {
 		view := summarizeAgentChildrenWithLimit(children, 3)
@@ -139,15 +146,17 @@ func renderRestoreChildren(children []wsagent.AgentChild) string {
 			}
 			childBuf.WriteString("\n")
 		}
-		for _, name := range view.RecentInactive {
-			for _, child := range children {
-				if child.Address == name.Address {
-					fmt.Fprintf(&childBuf, "- %s: %s\n", name, child.State)
-					break
+		if !liveOnly {
+			for _, name := range view.RecentInactive {
+				for _, child := range children {
+					if child.Address == name.Address {
+						fmt.Fprintf(&childBuf, "- %s: %s\n", name, child.State)
+						break
+					}
 				}
 			}
+			childBuf.WriteString(view.summary())
 		}
-		childBuf.WriteString(view.summary())
 		if omitted > 0 {
 			fmt.Fprintf(&childBuf, "+%d more active children — call ws/agent.list\n", omitted)
 		}
