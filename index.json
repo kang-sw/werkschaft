@@ -413,7 +413,14 @@
       }
     },
     "261214-bug-worker-internal-recovery-turn-steer-and-mail-gate": {
-      "registered_at": "2026-12-14T11:51:00Z"
+      "registered_at": "2026-12-14T11:51:00Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-14T12:33:47Z"
+      }
     },
     "261214-bug-wsagent-held-turn-notice-and-reviewer-contract": {
       "registered_at": "2026-12-14T10:16:33Z"
