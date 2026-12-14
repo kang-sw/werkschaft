@@ -724,26 +724,42 @@ func TestAgyShardStallLogDisabledNormalTimeoutsActive(t *testing.T) {
 		writeHeaderlessWorkerLog(t, logDir, boundary)
 
 		// Verify shard disables stall-log check without reading c.agyLog, while 11m fallback is armed.
-		c.do(func() {
-			if !c.isShardHolder() {
-				t.Fatalf("c.isShardHolder() = false for %q", holder)
-			}
-			if c.silenceTimerEnabled() {
-				t.Fatal("c.silenceTimerEnabled() = true on sharded gs- worker, want false")
-			}
-			if c.headerlessStall() {
-				t.Fatal("c.headerlessStall() = true on sharded gs- worker, want false")
-			}
-			if c.agyLog != nil && c.agyLog.tried {
-				t.Fatal("sharded headerlessStall() located/read c.agyLog, want skipped")
-			}
-			if c.modelWaitC != nil {
-				t.Fatal("short 45s silence timer was armed on sharded worker")
-			}
-			if c.modelWaitFallbackC == nil {
-				t.Fatal("normal 11m modelWaitFallbackC was NOT armed on sharded worker")
-			}
-		})
+		var (
+			isShard        bool
+			silenceEnabled bool
+			headerless     bool
+			agyLogTried    bool
+			modelWaitArmed bool
+			fallbackArmed  bool
+		)
+		if !c.do(func() {
+			isShard = c.isShardHolder()
+			silenceEnabled = c.silenceTimerEnabled()
+			headerless = c.headerlessStall()
+			agyLogTried = c.agyLog != nil && c.agyLog.tried
+			modelWaitArmed = c.modelWaitC != nil
+			fallbackArmed = c.modelWaitFallbackC != nil
+		}) {
+			t.Fatal("sharded worker loop ended before stall state inspection")
+		}
+		if !isShard {
+			t.Fatalf("c.isShardHolder() = false for %q", holder)
+		}
+		if silenceEnabled {
+			t.Fatal("c.silenceTimerEnabled() = true on sharded gs- worker, want false")
+		}
+		if headerless {
+			t.Fatal("c.headerlessStall() = true on sharded gs- worker, want false")
+		}
+		if agyLogTried {
+			t.Fatal("sharded headerlessStall() located/read c.agyLog, want skipped")
+		}
+		if modelWaitArmed {
+			t.Fatal("short 45s silence timer was armed on sharded worker")
+		}
+		if !fallbackArmed {
+			t.Fatal("normal 11m modelWaitFallbackC was NOT armed on sharded worker")
+		}
 
 		// Advance past 45s short cutoff window: no short timer exists, no cancel sent.
 		clock.advance(2 * time.Minute)
@@ -865,13 +881,21 @@ func TestAgyShardStallLogDisabledNormalTimeoutsActive(t *testing.T) {
 			t.Fatalf("bypassed worker got gs- holder %q", holder)
 		}
 		c := h.runner.conv(id)
-		var boundary time.Time
-		c.do(func() {
-			if c.isShardHolder() || !c.silenceTimerEnabled() {
-				t.Fatalf("bypassed worker state: isShard=%v silenceEnabled=%v", c.isShardHolder(), c.silenceTimerEnabled())
-			}
+		var (
+			isShard        bool
+			silenceEnabled bool
+			boundary       time.Time
+		)
+		if !c.do(func() {
+			isShard = c.isShardHolder()
+			silenceEnabled = c.silenceTimerEnabled()
 			boundary = c.modelWaitBoundary
-		})
+		}) {
+			t.Fatal("bypassed worker loop ended before stall state inspection")
+		}
+		if isShard || !silenceEnabled {
+			t.Fatalf("bypassed worker state: isShard=%v silenceEnabled=%v", isShard, silenceEnabled)
+		}
 		writeHeaderlessWorkerLog(t, logDir, boundary)
 
 		var shortIdx int

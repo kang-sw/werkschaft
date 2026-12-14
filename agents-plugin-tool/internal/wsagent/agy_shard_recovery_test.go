@@ -350,6 +350,12 @@ func TestAgyShardSharedCrashNoReplayAndRevokesTokens(t *testing.T) {
 		seen[rep.Result.ID] = rep.Result
 	}
 	for _, id := range []string{id1, id2} {
+		// Wait for the worker loop to finish processGone (which revokes the MCP
+		// token after settleTurn delivers the TurnFailed report).
+		c := h.runner.conv(id)
+		if c == nil || !c.do(func() {}) {
+			t.Fatalf("worker %s loop ended before processGone completed", id)
+		}
 		res, ok := seen[id]
 		if !ok || res.Status != TurnFailed {
 			t.Fatalf("worker %s result = %+v (present=%v), want TurnFailed", id, res, ok)
@@ -422,17 +428,23 @@ func TestAgyShardRestartMCPRestorationForHeldWorker(t *testing.T) {
 	}
 
 	c := h.runner.conv(id)
-	c.do(func() {
-		if !c.isShardHolder() {
-			t.Fatalf("rejoined gs- worker c.isShardHolder() = false")
-		}
-		if c.silenceTimerEnabled() {
-			t.Fatal("rejoined gs- worker re-enabled silence timer")
-		}
-		if c.headerlessStall() {
-			t.Fatal("rejoined gs- worker ran headerlessStall")
-		}
-	})
+	var isShard, silenceEnabled, headerless bool
+	if !c.do(func() {
+		isShard = c.isShardHolder()
+		silenceEnabled = c.silenceTimerEnabled()
+		headerless = c.headerlessStall()
+	}) {
+		t.Fatal("rejoined gs- worker loop ended before state inspection")
+	}
+	if !isShard {
+		t.Fatalf("rejoined gs- worker c.isShardHolder() = false")
+	}
+	if silenceEnabled {
+		t.Fatal("rejoined gs- worker re-enabled silence timer")
+	}
+	if headerless {
+		t.Fatal("rejoined gs- worker ran headerlessStall")
+	}
 
 	prompt := agyPromptIDs(h, holder)[0]
 	shardHost.out(holder,
