@@ -623,14 +623,15 @@ type ChoicesAnswer struct {
 // SupportTier is one named bundle: its trace and the binding it resolves
 // to, or why it does not resolve. Availability is the harness's own.
 type SupportTier struct {
-	Bundle   string `json:"bundle,omitempty"`
-	Name     string `json:"name"`
-	Trace    string `json:"trace,omitempty"`
-	Harness  string `json:"harness,omitempty"`
-	Provider string `json:"provider,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Effort   string `json:"effort,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Bundle         string `json:"bundle,omitempty"`
+	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
+	Name           string `json:"name"`
+	Trace          string `json:"trace,omitempty"`
+	Harness        string `json:"harness,omitempty"`
+	Provider       string `json:"provider,omitempty"`
+	Model          string `json:"model,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 // namedTiers resolves every named bundle of the effective routing graph (the

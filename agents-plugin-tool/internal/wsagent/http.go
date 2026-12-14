@@ -159,8 +159,9 @@ type dashboardControlRequest struct {
 }
 
 type leadRequest struct {
-	Label      string `json:"label,omitempty"`
-	TierBundle string `json:"tier_bundle,omitempty"`
+	Label          string `json:"label,omitempty"`
+	TierBundle     string `json:"tier_bundle,omitempty"`
+	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
 	permissionRequest
 	Root                   string   `json:"root"`
 	Harness                string   `json:"harness"`

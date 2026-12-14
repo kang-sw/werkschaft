@@ -84,7 +84,7 @@ func (c *conv) consumeHeldRecordsLocked(recs []wsinbox.Record) {
 // companionChoiceReadback holds only immutable selection values, never pointers
 // into the provisional record or its process state.
 type companionChoiceReadback struct {
-	profile, backend, model, provider, effort, tier, tierBundle string
+	profile, backend, model, provider, effort, tier, tierBundle, tierBundleTier string
 }
 
 func (c *conv) state() State { return c.stateWithKeyCheck(true) }

@@ -185,8 +185,9 @@ type State struct {
 	Cwd    string     `json:"cwd,omitempty"`
 	// Tier is a spawned conversation's capability tier, when its spawner
 	// chose the model by one.
-	Tier       string `json:"tier,omitempty"`
-	TierBundle string `json:"tier_bundle,omitempty"`
+	Tier           string `json:"tier,omitempty"`
+	TierBundle     string `json:"tier_bundle,omitempty"`
+	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
 	// InjectedPromptBytes is the byte length of the Werkschaft-composed system
 	// prompt injected at the conversation's latest process launch, resume, or
 	// rotation. Additive T0 field so cold closedSummary preserves it.

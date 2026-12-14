@@ -178,10 +178,11 @@ func (e ConvEntry) WhiteboardFallback() string {
 
 // pageInputs is what buildSessionView reads.
 type pageInputs struct {
-	TierBundle string
-	Badges     wsconfig.TierRoutingBadges
-	Session    Session
-	Page       PageContent
+	TierBundle     string
+	TierBundleTier string
+	Badges         wsconfig.TierRoutingBadges
+	Session        Session
+	Page           PageContent
 	// Snapshot is the session's live snapshot; nil when it has none.
 	Snapshot *wslive.Snapshot
 	Ring     []wslive.RingRecord

@@ -18,6 +18,7 @@ type RailRow struct {
 	// Hover is presentation-only reuse of this session's existing snapshot.
 	Hover            railHover
 	TierBundle       string
+	TierBundleTier   string
 	Badge            *TierBadge
 	ReplyID, Harness string
 	Live             bool
