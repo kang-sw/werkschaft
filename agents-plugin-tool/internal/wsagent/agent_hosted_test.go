@@ -21,7 +21,7 @@ func agentLeadHarness(t *testing.T) (*leadHarness, *wakeRefusals) {
 	h := newLeadHarness(t)
 	refusals := &wakeRefusals{}
 	got := &reports{}
-	h.opts.ChildMail = got.add
+	h.opts.ChildMail = h.recordChildMail(got)
 	h.opts.WakeRefused = refusals.add
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
 	claude := h.opts.Backends[BackendClaude]
@@ -118,6 +118,12 @@ func TestRefusedWakeUnderAHostedLead(t *testing.T) {
 		st := h.state(x)
 		return !st.Process && st.Lifecycle == wsdashboard.SessionChildWaiting
 	})
+	leadHolder := h.holder(lead.ID)
+	eventually(t, "lead received child mail", func() bool {
+		return strings.Contains(strings.Join(h.userInputs(leadHolder), "\n"), "(child) x done")
+	})
+	h.holders.out(leadHolder, turnLines("lead-s1", "l1", "noted")...)
+	h.idle(lead.ID)
 
 	if err := writePermissionSelection(wsdashboard.SessionDir(h.dir, lead.ID), PermissionReadOnly); err != nil {
 		t.Fatal(err)
