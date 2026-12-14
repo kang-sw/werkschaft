@@ -43,7 +43,6 @@ func closeDeadRecord(rec *Record, now time.Time, refusal *admissionRefusal) {
 		rec.DurableClosedTurnID = rec.DurableTurn.ID
 	}
 	rec.DurableTurn, rec.DurableSteers = nil, nil
-	rec.HeldTurn, rec.DurableHeldReportID = nil, ""
 	rec.Queued, rec.Mail, rec.Reports, rec.DurableInboxClaims = nil, nil, nil, nil
 	rec.Capability = ""
 	rec.forgetMCP()
@@ -53,12 +52,17 @@ func (c *conv) closeDeadAfterRefusal(refusal *admissionRefusal) {
 	if c.closed || c.crossHarnessRejoin && c.rec.HolderID != "" {
 		return
 	}
+	reason := "dead binding"
+	if refusal != nil && refusal.reason != "" {
+		reason = refusal.reason
+	}
+	notify := c.prepareAbnormalExit(reason)
 	if err := c.closeDeadBinding(refusal); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
 		return
 	}
-	if parent := c.rec.Parent; parent != nil && parent.Kind == ParentConversation {
-		c.r.releaseLater(parent.ReplyID)
+	if notify != nil {
+		notify()
 	}
 }
 
