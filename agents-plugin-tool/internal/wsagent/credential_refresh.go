@@ -14,10 +14,7 @@ func (r *Runner) credSlotEligible(backend string) bool {
 		return false
 	}
 	backend = strings.TrimSpace(backend)
-	if !wscred.SupportedSlotHarness(backend) || backend == BackendWerk {
-		return false
-	}
-	return !r.durableProcess(backend)
+	return wscred.SupportedSlotHarness(backend) && !r.durableProcess(backend)
 }
 
 // slotCredGen returns the current in-memory credential generation for
