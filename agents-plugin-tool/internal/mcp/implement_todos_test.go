@@ -408,6 +408,7 @@ func TestDeriveImplementTodoInstructionsLiteReview(t *testing.T) {
 		"Lite is one pass with no re-review: fix Critical and Important findings once",
 		"An unfixable Critical stops the run (blocked / retry)",
 		"list any unfixed Important under unresolved with its reason",
+		"Do not call review.stamp on impl/* branches; stamping is lead-only on the configured review track.",
 	} {
 		if !strings.Contains(review, want) {
 			t.Fatalf("lite review instruction missing %q: %q", want, review)
@@ -450,6 +451,23 @@ func TestImplementReviewCarriesRangeAndTierCeiling(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestImplementReviewInstructionForbidsReviewStamp(t *testing.T) {
+	for _, alloc := range []string{"lite", "single", "partitioned: correctness, test", "partitioned"} {
+		t.Run(alloc, func(t *testing.T) {
+			todos := deriveImplementTodosFromVerdict(implementTodoVerdict{
+				Delegation:  "delegated",
+				BranchPlan:  implementBranchPlan{Action: "continue", CurrentBranch: "impl/demo/demo"},
+				ReviewAlloc: alloc,
+				NeedReview:  true,
+			})
+			review := requireInstruction(t, todoByKey(t, todos, "review"))
+			if !strings.Contains(review, "Do not call review.stamp on impl/* branches; stamping is lead-only on the configured review track.") {
+				t.Fatalf("%s review instruction missing review.stamp prohibition: %q", alloc, review)
+			}
+		})
 	}
 }
 
