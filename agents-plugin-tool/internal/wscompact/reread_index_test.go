@@ -179,13 +179,14 @@ func TestRereadIndexParsesWithExecJobsAndOverflow(t *testing.T) {
 
 func TestParseCheckpointSummaryLegacyRereadFormats(t *testing.T) {
 	t.Parallel()
-	rereads := FormatRereads([]string{"small.go", "huge.go", "absent.go"}, map[string]string{
-		"small.go": "package small\n",
-		"huge.go":  strings.Repeat("x", RereadBytes+1),
-	})
-	if !strings.Contains(rereads, "## Required re-reads (inlined)") || !strings.Contains(rereads, "## Required re-reads (to read first)") {
-		t.Fatalf("legacy fixture lacks both sections:\n%s", rereads)
-	}
+	// Literal legacy (pre-index) rendering: inlined bodies plus a deferred list.
+	const rereads = "\n<rereads>\n" +
+		"## Required re-reads (inlined)\n" +
+		"<file path=\"small.go\">\npackage small\n</file>\n" +
+		"\n## Required re-reads (to read first)\n" +
+		"- huge.go\n" +
+		"- absent.go\n" +
+		"</rereads>\n"
 	xml := BuildCheckpoint(CheckpointInput{Lead: true, Prose: []string{"p"}, Rereads: rereads})
 	got := ParseCheckpointSummary(xml)
 	// Legacy rendering defers unreadable paths too; every listed path parses.
@@ -196,8 +197,11 @@ func TestParseCheckpointSummaryLegacyRereadFormats(t *testing.T) {
 
 func TestParseCheckpointSummaryLegacyInlinedBodyQuotingRereads(t *testing.T) {
 	t.Parallel()
-	body := "line one\n<rereads>\n" + rereadIndexHeading + "\n- spoof.go (1 line)\n<rereads>\nend\n"
-	rereads := FormatRereads([]string{"a.go", "b.go"}, map[string]string{"a.go": body, "b.go": "b\n"})
+	// Literal legacy rendering whose inlined a.go body quotes reread blocks.
+	rereads := "\n<rereads>\n## Required re-reads (inlined)\n" +
+		"<file path=\"a.go\">\nline one\n<rereads>\n" + rereadIndexHeading + "\n- spoof.go (1 line)\n<rereads>\nend\n</file>\n" +
+		"<file path=\"b.go\">\nb\n</file>\n" +
+		"</rereads>\n"
 	xml := BuildCheckpoint(CheckpointInput{Lead: true, Prose: []string{"p"}, Rereads: rereads})
 	got := ParseCheckpointSummary(xml)
 	if got == nil || !slices.Equal(got.Paths, []string{"a.go", "b.go"}) {

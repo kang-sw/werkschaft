@@ -727,9 +727,10 @@ func TestCompactionLegacyAndOversizedEnvelopeOutFallbackAndEviction(t *testing.T
 	legacyProse[0] = "Legacy user preference."
 	legacyProse[3] = "Legacy current work."
 	legacyXML := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
-		Lead:    true,
-		Prose:   legacyProse,
-		Rereads: wscompact.FormatRereads([]string{"docs/plan.md"}, nil),
+		Lead:  true,
+		Prose: legacyProse,
+		// Literal legacy (pre-index) deferred-only rendering.
+		Rereads: "\n<rereads>\n## Required re-reads (to read first)\n- docs/plan.md\n</rereads>\n",
 	})
 	if err := store.Append(context.Background(), wsaudit.Envelope{
 		V:       wsaudit.SchemaVersion,
@@ -765,7 +766,7 @@ func TestCompactionLegacyAndOversizedEnvelopeOutFallbackAndEviction(t *testing.T
 	hugeXML := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:    true,
 		Prose:   hugeSummary.Prose,
-		Rereads: wscompact.FormatRereads([]string{"pkg/core.go"}, nil),
+		Rereads: wscompact.FormatRereadIndex([]string{"pkg/core.go"}, map[string]wscompact.LineCount{"pkg/core.go": {Lines: 1}}),
 	})
 	if err := store.Append(context.Background(), wsaudit.Envelope{
 		V:       wsaudit.SchemaVersion,

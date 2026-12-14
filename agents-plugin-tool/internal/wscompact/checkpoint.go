@@ -3,7 +3,6 @@ package wscompact
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -13,15 +12,6 @@ import (
 const (
 	// DialogBytes bounds the recent-dialog excerpt appended to a checkpoint.
 	DialogBytes = 16 << 10
-	// RereadBytes bounds the total inlined worktree text files in a checkpoint.
-	//
-	// Deprecated: callers migrate to FormatRereadIndex; removed with the last caller.
-	RereadBytes = 40 << 10
-	// FallbackRereadBytes bounds total inlined worktree files synthesized
-	// automatically when a worker rotates without submitting a manual summary.
-	//
-	// Deprecated: callers migrate to FormatRereadIndex; removed with the last caller.
-	FallbackRereadBytes = 24 << 10
 	// FailedToolsBytes bounds the total emitted body bytes of <failed-tools>.
 	FailedToolsBytes = ToolFailureReserveBytes
 	// FailedToolOutputBytes bounds one emitted failed-tool body.
@@ -142,90 +132,6 @@ func BoundedText(text string, limit int) string {
 		text = text[:len(text)-1]
 	}
 	return text + "…"
-}
-
-// FormatRereads formats the requested reread files within RereadBytes,
-// inlining the smallest readable files first and deferring the rest.
-//
-// Deprecated: callers migrate to FormatRereadIndex; removed with the last caller.
-func FormatRereads(paths []string, files map[string]string, secrets ...string) string {
-	return FormatRereadsWithBudget(paths, files, RereadBytes, secrets...)
-}
-
-// FormatRereadsWithBudget formats requested reread files within budget bytes
-// (clamped to RereadBytes), inlining the smallest readable files first and
-// deferring the rest.
-//
-// Deprecated: callers migrate to FormatRereadIndex; removed with the last caller.
-func FormatRereadsWithBudget(paths []string, files map[string]string, budget int, secrets ...string) string {
-	if len(paths) == 0 {
-		return ""
-	}
-	if budget <= 0 || budget > RereadBytes {
-		budget = RereadBytes
-	}
-	type candidate struct {
-		name, body string
-		ok, taken  bool
-	}
-	all := make([]candidate, 0, len(paths))
-	seen := make(map[string]bool)
-	for _, name := range paths {
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		text, ok := files[name]
-		all = append(all, candidate{
-			name: Scrub(name, secrets...),
-			body: Scrub(text, secrets...),
-			ok:   ok,
-		})
-	}
-	ordered := make([]*candidate, 0, len(all))
-	for i := range all {
-		if all[i].ok {
-			ordered = append(ordered, &all[i])
-		}
-	}
-	slices.SortStableFunc(ordered, func(a, b *candidate) int { return len(a.body) - len(b.body) })
-	left := budget
-	for _, item := range ordered {
-		if len(item.body) > left {
-			break
-		}
-		item.taken = true
-		left -= len(item.body)
-	}
-	var inlined, deferred strings.Builder
-	for _, item := range all {
-		if item.taken {
-			// Escape closing framing tags so file contents cannot terminate the
-			// enclosing <file>, <rereads>, or checkpoint block.
-			body := EscapeFramingCloseTags(strings.TrimSuffix(item.body, "\n"))
-			fmt.Fprintf(&inlined, "<file path=\"%s\">\n%s\n</file>\n", EscapeXMLAttr(item.name), body)
-		} else {
-			fmt.Fprintf(&deferred, "- %s\n", EscapeFramingCloseTags(item.name))
-		}
-	}
-	if inlined.Len() == 0 && deferred.Len() == 0 {
-		return ""
-	}
-	var out strings.Builder
-	out.WriteString("\n<rereads>\n")
-	if inlined.Len() > 0 {
-		out.WriteString("## Required re-reads (inlined)\n")
-		out.WriteString(inlined.String())
-	}
-	if deferred.Len() > 0 {
-		if inlined.Len() > 0 {
-			out.WriteString("\n")
-		}
-		out.WriteString("## Required re-reads (to read first)\n")
-		out.WriteString(deferred.String())
-	}
-	out.WriteString("</rereads>\n")
-	return out.String()
 }
 
 // FormatRereadIndex renders the <rereads> block as a path + line-count index:
