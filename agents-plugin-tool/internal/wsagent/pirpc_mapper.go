@@ -655,14 +655,17 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies) []Event {
 	trigger := pirpcCompactionTrigger(ev.Reason)
 	phase := wslive.CompactEnd
+	var text string
 	if ev.Aborted || strings.TrimSpace(ev.ErrorMessage) != "" {
 		phase = wslive.CompactFailed
+		text = strings.TrimSpace(ev.ErrorMessage)
 	}
 	m.requestStats(replies, false)
 	return []Event{{Live: &wslive.Event{
 		Kind:    wslive.KindCompact,
 		Phase:   phase,
 		Trigger: trigger,
+		Text:    text,
 	}}}
 }
 

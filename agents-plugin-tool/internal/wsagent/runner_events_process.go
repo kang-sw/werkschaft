@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -27,7 +28,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	}
 	if c.compacting {
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "agent process exited during compaction"})
 	}
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
 	c.compactOrigin = ""
@@ -296,6 +297,14 @@ func (c *conv) requestStop(reason string) {
 	c.stopProcess(reason)
 }
 
+func compactStopProcessText(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return "agent process stopped during compaction"
+	}
+	return "agent process stopped during compaction (" + reason + ")"
+}
+
 // stopProcess ends the process, if any; a running turn ends with it. During a
 // retired-holder summary there is no process to end, and an incidental stop
 // (an error path or cleanup dropping a process that does not exist now) leaves
@@ -314,7 +323,7 @@ func (c *conv) stopProcess(reason string) {
 	}
 	if c.compacting {
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: compactStopProcessText(reason)})
 	}
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
 	c.compactOrigin = ""
