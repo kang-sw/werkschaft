@@ -32,6 +32,14 @@ func (r *reports) add(recipient string, env wsmailbox.Envelope, hold *Collection
 		return nil
 	}
 	rec, ok := r.h.runner.memoryRecordOf(recipient)
+	if (!ok || rec.WSKey == "") && r.h.dir != "" {
+		// During runner startup a child loop can settle and post mail before
+		// later records in toStart register their parent in r.convs; resolve
+		// the parent's WSKey from its persisted record so fake mail queues it.
+		if persisted, err := ReadRecord(r.h.dir, recipient); err == nil {
+			rec, ok = persisted, true
+		}
+	}
 	if !ok || rec.WSKey == "" {
 		if hold != nil {
 			hold.Enqueued()

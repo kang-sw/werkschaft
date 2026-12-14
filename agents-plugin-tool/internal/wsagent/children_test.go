@@ -939,18 +939,71 @@ func TestCancelledMessageLeavesNoChildOpen(t *testing.T) {
 		h.runner.InboxChanged(gc.ID)
 		g.release()
 		wp.reply("interim")
-		eventually(t, "the worker idle and holding", func() bool {
+		wstestutil.Wait(t, "the worker idle and holding", func() (bool, string) {
 			st := h.state(w.ID)
-			return st.Status == StatusIdle && st.Holding
+			return st.Status == StatusIdle && st.Holding, "worker not yet idle and holding"
 		})
 		gp.reply("child result")
-		if turn := wp.nextSent(t); !strings.Contains(turn, "(child) child result") {
+		// Child settles Turn 1 and posts child mail, then kick's voidCancelled
+		// emits a SystemLabel cancellation notice for the voided send.
+		wstestutil.Wait(t, "child mail and cancel notice", func() (bool, string) {
+			return len(got.forRecipient(w.ID)) == 2, "child mail and cancel notice not yet posted"
+		})
+		h.runner.conv(gc.ID).do(func() {})
+		wMails := got.forRecipient(w.ID)
+		if wMails[0].env.From != "" || wMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+gc.ID || wMails[0].env.Content != "child result" {
+			t.Fatalf("child mail = %+v", wMails[0])
+		}
+		if wMails[1].env.From != "" || wMails[1].env.ReplyTo != "" || wMails[1].env.Label != wsmailbox.SystemLabel || !strings.Contains(wMails[1].env.Content, "exited before normal settlement (cancelled)") {
+			t.Fatalf("cancel notice = %+v", wMails[1])
+		}
+		if rec := h.record(gc.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+			t.Fatalf("settled child record = %+v", rec)
+		}
+		turn := wp.nextSent(t)
+		if !strings.Contains(turn, "(child) child result") {
 			t.Fatalf("the child mail's turn = %q", turn)
 		}
+		wConv := h.runner.conv(w.ID)
+		wKey := h.record(w.ID).WSKey
+		wstestutil.Wait(t, "worker drained child mail and cancel notice", func() (bool, string) {
+			return len(h.config.Mail.(*heldFakeMail).waiting(wKey)) == 0 && len(wConv.mailC) == 0, "mail or signal still pending"
+		})
+		wConv.do(func() {})
+		steered, _ := wp.steered()
+		switch {
+		case strings.Contains(turn, "exited before normal settlement (cancelled)"):
+			if len(steered) != 0 {
+				t.Fatalf("unexpected steers after coalesced cancel notice: %q", steered)
+			}
+		case len(steered) == 1:
+			if !strings.Contains(steered[0], "exited before normal settlement (cancelled)") {
+				t.Fatalf("steered cancel notice = %q", steered[0])
+			}
+			wp.events <- Event{SteerAnswer: &SteerAnswer{}}
+			wp.events <- Event{UserTaken: steered[0]}
+		case len(steered) == 0:
+			wp.reply("interim after child")
+			follow := wp.nextSent(t)
+			if !strings.Contains(follow, "exited before normal settlement (cancelled)") {
+				t.Fatalf("follow-up turn = %q, want cancel notice", follow)
+			}
+		default:
+			t.Fatalf("unexpected steers = %q", steered)
+		}
 		wp.reply("final")
-		eventually(t, "the worker's mail", func() bool { return len(got.lead()) == 1 })
+		wstestutil.Wait(t, "the worker's mail", func() (bool, string) {
+			return len(got.lead()) == 1, "worker lead mail not yet observed"
+		})
 		if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "final" {
 			t.Fatalf("the worker's mail = %+v", rep)
+		}
+		h.runner.conv(w.ID).do(func() {})
+		if n := len(got.lead()); n != 1 {
+			t.Fatalf("duplicate lead mail: %+v", got.lead())
+		}
+		if n := len(got.forRecipient(w.ID)); n != 2 {
+			t.Fatalf("unexpected extra worker mail: %+v", got.forRecipient(w.ID))
 		}
 		requireNoProcSend(t, h, gc.ID, gp, "a cancelled message")
 		// Normal close of a settled idle child emits no abnormal-exit notice.
