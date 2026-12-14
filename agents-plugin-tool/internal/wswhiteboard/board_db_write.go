@@ -46,6 +46,12 @@ func (b *BoardDB) State() *State {
 
 // Update applies one in-memory mutation and commits only changed rows in one
 // transaction. A byte-for-byte unchanged State opens no transaction.
+//
+// The callback receives a commit-path CoW working copy whose existing
+// TopicDoc.Entries slices share immutable committed backing with capacity
+// clipped ([:len:len]); appending is safe, and any in-place element edit must
+// first detach the topic's slice via TopicDoc.MutableEntries or
+// State.MutableTopicEntries.
 func (b *BoardDB) Update(fn func(*State) error) error {
 	return b.UpdateWithBundles(func(s *State) ([]MockupBundle, error) {
 		return nil, fn(s)
@@ -53,7 +59,8 @@ func (b *BoardDB) Update(fn func(*State) error) error {
 }
 
 // UpdateWithBundles applies one in-memory mutation and commits any new rows
-// plus accompanying mockup snapshot bundles in the same transaction.
+// plus accompanying mockup snapshot bundles in the same transaction. See Update
+// for the CoW TopicDoc.Entries callback contract.
 func (b *BoardDB) UpdateWithBundles(fn func(*State) ([]MockupBundle, error)) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

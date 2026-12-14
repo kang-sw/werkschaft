@@ -72,7 +72,7 @@ func TestBoardDBRejectsEntryRewriteOrRemoval(t *testing.T) {
 		name   string
 		mutate func(*State)
 	}{
-		{name: "rewrite", mutate: func(state *State) { state.Topics[0].Entries[0].Text = "changed" }},
+		{name: "rewrite", mutate: func(state *State) { state.Topics[0].MutableEntries()[0].Text = "changed" }},
 		{name: "remove", mutate: func(state *State) { state.Topics[0].Entries = state.Topics[0].Entries[1:] }},
 		{name: "move", mutate: func(state *State) {
 			moved := state.Topics[0].Entries[1]
