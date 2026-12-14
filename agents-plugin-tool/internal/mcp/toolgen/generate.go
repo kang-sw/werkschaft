@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type expr string
@@ -35,15 +36,19 @@ type parser struct {
 type param struct {
 	name, ts, description string
 	optional              bool
+	wireOmit              bool
 }
 type tool struct {
 	name, path, description, brief, ret string
+	wireDesc                            string
 	tier                                int
 	devOnly                             bool
 	schema                              map[string]any
 	params                              []param
 	origin                              string
 	returnsGo, returnShape              string
+	catalogReturn                       string
+	catalogReturnAuto                   bool
 }
 
 // GenerateDir reads sorted .d.ts files and returns formatted Go source for package
@@ -89,9 +94,13 @@ func GenerateDir(dir string) (out []byte, err error) {
 				return nil, fmt.Errorf("%s: %w", t.origin, e)
 			}
 		}
-		t.returnShape, e = shapes.extract(t.returnsGo)
+		var shallow string
+		t.returnShape, shallow, e = shapes.extractShapes(t.returnsGo, t.catalogReturnAuto)
 		if e != nil {
 			return nil, fmt.Errorf("%s: @returnsGo %s: %w", t.origin, t.returnsGo, e)
+		}
+		if t.catalogReturnAuto {
+			t.catalogReturn = shallow
 		}
 	}
 
@@ -109,8 +118,12 @@ func GenerateDir(dir string) (out []byte, err error) {
 	// Individual constructors keep validation of one tool independent of the
 	// size of the inventory while preserving fresh nested maps and slices.
 	for i, t := range tools {
+		wireDesc := t.description
+		if t.wireDesc != "" {
+			wireDesc = t.wireDesc
+		}
 		fmt.Fprintf(&body, "func generatedTool%d() map[string]any { return %s }\n", i,
-			emit(map[string]any{"name": t.name, "description": dynamic(t.description), "inputSchema": t.schema}))
+			emit(map[string]any{"name": t.name, "description": dynamic(wireDesc), "inputSchema": t.schema}))
 	}
 	body.WriteString("func generatedToolDefByName(name string) (map[string]any,bool) { switch name {\n")
 	for i, t := range tools {
@@ -131,11 +144,21 @@ func generatedToolCatalogEntries() []ToolCatalogEntry {return []ToolCatalogEntry
 		}
 		fmt.Fprintf(&body, "{%sName:%q,TSPath:%q,Tier:%d,Brief:%q,ReturnType:%q,HasFormatParam:%t,Params:[]ToolCatalogParam{", devField, t.name, t.path, t.tier, t.brief, t.ret, has)
 		for _, p := range t.params {
-			fmt.Fprintf(&body, "{Name:%q,TSType:%q,Optional:%t,Description:%s},", p.name, p.ts, p.optional, emit(dynamic(p.description)))
+			wireOmit := ""
+			if p.wireOmit {
+				wireOmit = ",WireOmit:true"
+			}
+			fmt.Fprintf(&body, "{Name:%q,TSType:%q,Optional:%t,Description:%s%s},", p.name, p.ts, p.optional, emit(dynamic(p.description)), wireOmit)
 		}
 		body.WriteString("}")
 		if t.returnShape != "" {
 			fmt.Fprintf(&body, ",ReturnShape:%q", t.returnShape)
+		}
+		if t.catalogReturn != "" {
+			fmt.Fprintf(&body, ",CatalogReturn:%q", t.catalogReturn)
+		}
+		if t.wireDesc != "" {
+			fmt.Fprintf(&body, ",WireDesc:%s,DocDescription:%s", emit(dynamic(t.wireDesc)), emit(dynamic(t.description)))
 		}
 		body.WriteString("},\n")
 	}
@@ -392,7 +415,7 @@ func (p *parser) function(ns []string, m metadata) {
 		p.pop()
 		p.eat("?")
 		p.need(":")
-		schema, params = p.objectType()
+		schema, params = p.objectType(true)
 		p.need(")")
 	}
 	p.need(":")
@@ -420,7 +443,7 @@ func (p *parser) function(ns []string, m metadata) {
 	inputMetadata.description = "" // Function prose describes the tool, not inputSchema.
 	inputMetadata.tags = make(map[string]string, len(m.tags))
 	for k, v := range m.tags {
-		if k != "returnsGo" && k != "returnShape" {
+		if k != "returnsGo" && k != "returnShape" && k != "catalogReturn" && k != "wireDesc" {
 			inputMetadata.tags[k] = v
 		}
 	}
@@ -435,6 +458,31 @@ func (p *parser) function(ns []string, m metadata) {
 	if hasShape && shape == "" {
 		panic("@returnShape requires TypeScript type text")
 	}
+	catalogReturnRaw, hasCatalogReturn := m.tags["catalogReturn"]
+	catalogReturn := ""
+	catalogReturnAuto := false
+	if hasCatalogReturn {
+		catalogReturn = singleLineTag(catalogReturnRaw)
+		if catalogReturn == "" {
+			panic("@catalogReturn requires auto or a TypeScript type expression")
+		}
+		if catalogReturn == "auto" {
+			if !hasGo {
+				panic("@catalogReturn auto requires @returnsGo")
+			}
+			catalogReturnAuto = true
+			catalogReturn = ""
+		} else {
+			validateCatalogReturnType(catalogReturn)
+		}
+	}
+	wireDesc, hasWireDesc := m.tags["wireDesc"]
+	if hasWireDesc {
+		wireDesc = strings.TrimSpace(wireDesc)
+		if wireDesc == "" {
+			panic("@wireDesc requires a non-empty description")
+		}
+	}
 	schema = apply(schema, inputMetadata)
 	path := strings.Join(append(append([]string{}, ns...), name), ".")
 	canonical := strings.TrimPrefix(path, "ws.")
@@ -443,15 +491,19 @@ func (p *parser) function(ns []string, m metadata) {
 	}
 	p.tools = append(p.tools, tool{
 		name: canonical, path: path, description: m.description, brief: m.tags["brief"],
-		ret: ret, tier: tier, devOnly: hasTag(m, "dev_only"), schema: schema, params: params,
-		origin:    fmt.Sprintf("%s:%d", p.filename, 1+strings.Count(p.src[:p.toks[start].start], "\n")),
-		returnsGo: goBinding, returnShape: shape,
+		wireDesc: wireDesc,
+		ret:      ret, tier: tier, devOnly: hasTag(m, "dev_only"), schema: schema, params: params,
+		origin:            fmt.Sprintf("%s:%d", p.filename, 1+strings.Count(p.src[:p.toks[start].start], "\n")),
+		returnsGo:         goBinding,
+		returnShape:       shape,
+		catalogReturn:     catalogReturn,
+		catalogReturnAuto: catalogReturnAuto,
 	})
 }
 func (p *parser) typeText(a, b int) string {
 	return strings.TrimSpace(p.src[p.toks[a].start:p.toks[b-1].end])
 }
-func (p *parser) objectType() (map[string]any, []param) {
+func (p *parser) objectType(topLevel bool) (map[string]any, []param) {
 	p.need("{")
 	props := map[string]any{}
 	required := []string{}
@@ -467,8 +519,28 @@ func (p *parser) objectType() (map[string]any, []param) {
 		if _, ok := props[name]; ok {
 			panic("duplicate property " + name)
 		}
-		props[name] = apply(s, m)
-		params = append(params, param{name, ts, m.description, optional})
+		propMeta := m
+		wireOmit := false
+		if topLevel {
+			if val, ok := m.tags["wireOmit"]; ok {
+				if strings.TrimSpace(val) != "" {
+					panic("@wireOmit takes no value")
+				}
+				if hasTag(m, "emptyDescription") {
+					panic("@wireOmit and @emptyDescription are mutually exclusive")
+				}
+				wireOmit = true
+				propMeta.description = ""
+				propMeta.tags = make(map[string]string, len(m.tags)-1)
+				for k, v := range m.tags {
+					if k != "wireOmit" {
+						propMeta.tags[k] = v
+					}
+				}
+			}
+		}
+		props[name] = apply(s, propMeta)
+		params = append(params, param{name: name, ts: ts, description: m.description, optional: optional, wireOmit: wireOmit})
 		if !optional {
 			required = append(required, name)
 		}
@@ -488,7 +560,7 @@ func (p *parser) typ() map[string]any {
 		var s map[string]any
 		switch p.peek() {
 		case "{":
-			s, _ = p.objectType()
+			s, _ = p.objectType(false)
 		case "(":
 			p.pop()
 			s = p.typ()
@@ -848,3 +920,67 @@ func parseDeclarations(p *parser, filename string) {
 }
 
 func hasTag(m metadata, name string) bool { _, ok := m.tags[name]; return ok }
+
+func singleLineTag(s string) string {
+	var lines []string
+	for _, line := range strings.Split(s, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	return strings.Join(lines, " ")
+}
+
+func isTSIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	r, size := utf8.DecodeRuneInString(s)
+	if !unicode.IsLetter(r) && r != '_' && r != '$' {
+		return false
+	}
+	for _, c := range s[size:] {
+		if !unicode.IsLetter(c) && !unicode.IsDigit(c) && c != '_' && c != '$' {
+			return false
+		}
+	}
+	return true
+}
+
+func validateCatalogReturnType(s string) {
+	p := parser{src: s}
+	p.lex()
+	braceDepth, parenDepth, bracketDepth := 0, 0, 0
+	for i, tok := range p.toks {
+		switch tok.text {
+		case "{":
+			braceDepth++
+		case "}":
+			if braceDepth > 0 {
+				braceDepth--
+			}
+		case "(":
+			parenDepth++
+		case ")":
+			if parenDepth > 0 {
+				parenDepth--
+			}
+		case "[":
+			bracketDepth++
+		case "]":
+			if bracketDepth > 0 {
+				bracketDepth--
+			}
+		default:
+			if braceDepth != 0 || parenDepth != 0 || bracketDepth != 0 {
+				continue
+			}
+			if tok.text == "interface" || tok.text == "namespace" {
+				panic("@catalogReturn must not contain named declarations (interface/namespace)")
+			}
+			if tok.text == "type" && i+2 < len(p.toks) && isTSIdent(p.toks[i+1].text) && (p.toks[i+2].text == "=" || p.toks[i+2].text == "<") {
+				panic("@catalogReturn must not contain named type declarations")
+			}
+		}
+	}
+}

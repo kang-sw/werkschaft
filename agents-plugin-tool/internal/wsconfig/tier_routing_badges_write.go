@@ -44,6 +44,15 @@ func storeTierRoutingBadges(structured map[string]json.RawMessage, raw json.RawM
 // Nil badges retains the synchronized badges; an empty object removes the key.
 // check runs first under the same lock, and any error publishes neither value.
 func (r *Resolver) SetGlobalTierRoutingIf(value, badges json.RawMessage, rename *TierBundleRename, check StructuredPrecondition) error {
+	return r.SetGlobalTierRoutingWithBadgesIf(value, badges, nil, rename, check)
+}
+
+// SetGlobalTierRoutingWithBadgesIf commits a routing replacement, rename
+// synchronization, and optional complete bundle and per-tier badge replacements
+// in one Global file transaction. Nil badges or tierBadges retains the
+// synchronized key; an empty object removes it. check runs first under the
+// same lock, and any error publishes no change.
+func (r *Resolver) SetGlobalTierRoutingWithBadgesIf(value, badges, tierBadges json.RawMessage, rename *TierBundleRename, check StructuredPrecondition) error {
 	path, err := r.StructuredScopePath(ScopeGlobal)
 	if err != nil {
 		return err
@@ -73,6 +82,11 @@ func (r *Resolver) SetGlobalTierRoutingIf(value, badges json.RawMessage, rename 
 		SyncTierRoutingBadges(cfg.StructuredOverrides, prior, rename)
 		if badges != nil {
 			storeTierRoutingBadges(cfg.StructuredOverrides, badges, parsed)
+		}
+		if tierBadges != nil {
+			if err := StoreTierRoutingTierBadges(cfg.StructuredOverrides, tierBadges); err != nil {
+				return err
+			}
 		}
 		return nil
 	})

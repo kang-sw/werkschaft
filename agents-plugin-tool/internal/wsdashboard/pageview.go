@@ -49,6 +49,7 @@ type SessionView struct {
 	// Project is the session root; ProjectName its base name.
 	Project, ProjectName string
 	TierBundle           string
+	TierBundleTier       string
 	Badge                *TierBadge
 	Harness              string
 	// Live is the served-session liveness rule (Registration.Live).

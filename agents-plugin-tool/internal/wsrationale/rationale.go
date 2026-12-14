@@ -362,9 +362,14 @@ func mergePaths(existing []string, extra map[string]bool) []string {
 // surviving records into ordered threads. It sets Omitted's records-past-limit
 // note and leaves scan-count/truncation to the caller.
 func assemble(records []Record, opts Options, since, until string) Result {
-	queryTokens := tokenize(opts.Query)
+	hasQuery := strings.TrimSpace(opts.Query) != ""
+	var queryTokens []string
 	var stats bm25
-	if len(queryTokens) > 0 {
+	if hasQuery {
+		queryTokens = tokenize(opts.Query)
+		if len(queryTokens) == 0 {
+			return Result{Threads: []Thread{}}
+		}
 		stats = newBM25(records)
 	}
 
@@ -392,6 +397,9 @@ func assemble(records []Record, opts Options, since, until string) Result {
 		}
 		if len(queryTokens) > 0 {
 			rec.Score = stats.score(queryTokens, rec)
+			if rec.Score == 0 {
+				continue
+			}
 		}
 		candidates = append(candidates, rec)
 	}

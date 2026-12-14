@@ -13,6 +13,19 @@ import (
 // children, regardless of their harness (TestAgentSpawnHostedWorkerRows).
 func spawnAgentID(replyID string) string { return "pi:" + replyID }
 
+func stateBundleTier(st State) string {
+	if st.TierBundle == "" {
+		return ""
+	}
+	if st.TierBundleTier != "" {
+		return st.TierBundleTier
+	}
+	if !st.Lead {
+		return st.Tier
+	}
+	return ""
+}
+
 // SpawnAgentEvent projects a daemon conversation onto the ordinary subagent
 // feed. The prefix separates daemon ids from the harness's own ids. Keep
 // legacy reducer statuses here; the dashboard derives Pi sleep/deleted labels
@@ -39,7 +52,7 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 	holding := showLiveness && st.Holding
 	ev := wslive.Event{Kind: wslive.KindAgent, AgentID: spawnAgentID(st.ID),
 		AgentKind: wslive.AgentKindPi, Harness: st.Backend, Label: label, Status: status,
-		Model: st.Model, Effort: st.Effort, TierBundle: st.TierBundle, Observed: st.Observed, SessionKey: key,
+		Model: st.Model, Effort: st.Effort, TierBundle: st.TierBundle, TierBundleTier: stateBundleTier(st), Observed: st.Observed, SessionKey: key,
 		ContextTokens: st.ContextTokens, OutputTps: st.OutputTps,
 		ContextCompaction: cloneUsageCompaction(st.ContextCompaction),
 		ActiveMs:          st.ActiveMs,

@@ -1284,7 +1284,7 @@ func (c *conv) compactIdle() bool {
 			c.compactCommand = false
 			c.stopCompactWatchdog()
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
 			req.err = err
 			if !c.rec.Lead && c.rec.PendingCompaction != nil {
 				c.update(func(rec *Record) { rec.PendingCompaction = nil })

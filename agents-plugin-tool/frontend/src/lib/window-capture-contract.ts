@@ -41,15 +41,23 @@ export type FrozenWindow = {
   png_base64: string;
   snapshot: FrozenDOM | null;
 };
+// "shortcut" is the host's in-app freeze key pressed from idle: target names
+// the focused eligible window. It carries no capture; the shell answers it
+// with capture(id, target) like a picker click, under the same guards.
 export type CaptureEvent =
   | { type: "frozen"; frame: FrozenWindow }
-  | { type: "cancelled" | "failed"; id: string; reason: string };
+  | { type: "cancelled" | "failed"; id: string; reason: string }
+  | { type: "shortcut"; target: number };
 export type CaptureResponder = {
   onCollect(collect: (id: string) => Promise<FrozenDOM | null>): () => void;
 };
 export type WindowCamera = CaptureResponder & {
   list(): Promise<CaptureTarget[]>;
   arm(id: string, target: number): Promise<boolean>;
+  // Instant capture: collect and freeze target now, answering with the same
+  // frozen/failed/cancelled events as an armed capture. Optional: an older
+  // Desktop host lacks it and the shell falls back to arm.
+  capture?(id: string, target: number): Promise<boolean>;
   cancel(id: string): void;
   onEvent(listener: (event: CaptureEvent) => void): () => void;
 };

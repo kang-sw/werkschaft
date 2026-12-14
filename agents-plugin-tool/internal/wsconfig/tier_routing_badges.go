@@ -101,26 +101,58 @@ type TierBundleRename struct {
 	To   string
 }
 
-// SyncTierRoutingBadges keeps structured[ItemAgentTierRoutingBadges] in step
-// with structured[ItemAgentTierRouting] inside the locked read-modify-write
-// of the Global config file that just set or removed the routing value. prior
-// is the routing value stored before this write (nil: the key was absent, an
-// empty graph). In order:
-// entries whose slug was not a bundle of prior are dropped as orphans (left by
-// an older binary's edit, so a recreated slug never inherits one); a rename
-// moves the From entry onto To; every entry whose slug is not a bundle of the
-// new value is dropped. A caller that also replaces the badges in the same
-// write stores its validated value after this call. Entries are moved as raw
-// JSON, preserving fields a newer binary wrote. A new routing value that does
-// not parse leaves the badges untouched; an unparseable prior skips only the
-// orphan pass. The key is removed when no entry is left.
+// SyncTierRoutingBadges keeps structured[ItemAgentTierRoutingBadges] and
+// structured[ItemAgentTierRoutingTierBadges] in step with
+// structured[ItemAgentTierRouting] inside the locked read-modify-write of the
+// Global config file that just set or removed the routing value. prior is the
+// routing value stored before this write (nil: the key was absent, an empty
+// graph). In order: entries (and, for per-tier badges, concrete multi-tier
+// slots) absent from prior are dropped as orphans (left by an older binary's
+// edit, so recreating a bundle or slot never inherits a stale override); a
+// rename moves From onto To; entries or slots absent from the new value (or on
+// legacy single-slot bundles for per-tier badges) are dropped. Entries and
+// unchanged slots are moved as raw JSON, preserving fields a newer binary
+// wrote. A new routing value that does not parse leaves both sibling keys
+// untouched; an unparseable prior skips only the orphan pass. A key is removed
+// when no entry is left.
 func SyncTierRoutingBadges(structured map[string]json.RawMessage, prior json.RawMessage, rename *TierBundleRename) {
-	raw, ok := structured[ItemAgentTierRoutingBadges]
-	if !ok {
+	_, hasBadges := structured[ItemAgentTierRoutingBadges]
+	_, hasTierBadges := structured[ItemAgentTierRoutingTierBadges]
+	if !hasBadges && !hasTierBadges {
 		return
 	}
 	routing, err := ParseTierRouting(structured[ItemAgentTierRouting])
 	if err != nil {
+		return
+	}
+	// An absent prior (nil) is a known empty graph: every caller reads it from
+	// the loaded file, so badges stored without routing are all orphans.
+	before, perr := ParseTierRouting(prior)
+	hasBefore := perr == nil
+
+	if hasBadges {
+		syncRawBadgeEntries(structured, ItemAgentTierRoutingBadges, before, hasBefore, routing, rename,
+			func(entry json.RawMessage, _ TierBundle) (json.RawMessage, bool, bool) {
+				return entry, true, false
+			},
+		)
+	}
+	if hasTierBadges {
+		syncRawBadgeEntries(structured, ItemAgentTierRoutingTierBadges, before, hasBefore, routing, rename, pruneRawTierBadgeSlots)
+	}
+}
+
+func syncRawBadgeEntries(
+	structured map[string]json.RawMessage,
+	key string,
+	before TierRouting,
+	hasBefore bool,
+	next TierRouting,
+	rename *TierBundleRename,
+	pruneEntry func(entry json.RawMessage, bundle TierBundle) (json.RawMessage, bool, bool),
+) {
+	raw, ok := structured[key]
+	if !ok {
 		return
 	}
 	var entries map[string]json.RawMessage
@@ -128,31 +160,39 @@ func SyncTierRoutingBadges(structured map[string]json.RawMessage, prior json.Raw
 		return
 	}
 	changed := false
-	// An absent prior (nil) is a known empty graph: every caller reads it from
-	// the loaded file, so badges stored without routing are all orphans.
-	if before, perr := ParseTierRouting(prior); perr == nil {
-		for slug := range entries {
-			if _, existed := before.Bundles[slug]; !existed {
+	pruneAgainst := func(bundles map[string]TierBundle) {
+		for slug, entry := range entries {
+			bundle, exists := bundles[slug]
+			if !exists {
 				delete(entries, slug)
+				changed = true
+				continue
+			}
+			updated, keep, entryChanged := pruneEntry(entry, bundle)
+			if !keep {
+				delete(entries, slug)
+				changed = true
+				continue
+			}
+			if entryChanged {
+				entries[slug] = updated
 				changed = true
 			}
 		}
 	}
-	if rename != nil {
+	if hasBefore {
+		pruneAgainst(before.Bundles)
+	}
+	if rename != nil && rename.From != rename.To {
 		if entry, has := entries[rename.From]; has {
 			entries[rename.To] = entry
 			delete(entries, rename.From)
 			changed = true
 		}
 	}
-	for slug := range entries {
-		if _, exists := routing.Bundles[slug]; !exists {
-			delete(entries, slug)
-			changed = true
-		}
-	}
+	pruneAgainst(next.Bundles)
 	if len(entries) == 0 {
-		delete(structured, ItemAgentTierRoutingBadges)
+		delete(structured, key)
 		return
 	}
 	if !changed {
@@ -162,7 +202,38 @@ func SyncTierRoutingBadges(structured map[string]json.RawMessage, prior json.Raw
 	if err != nil {
 		return
 	}
-	structured[ItemAgentTierRoutingBadges] = encoded
+	structured[key] = encoded
+}
+
+func pruneRawTierBadgeSlots(entry json.RawMessage, bundle TierBundle) (json.RawMessage, bool, bool) {
+	if len(bundle.Slots) == 0 {
+		return nil, false, true
+	}
+	var slots map[string]json.RawMessage
+	if json.Unmarshal(entry, &slots) != nil {
+		return entry, true, false
+	}
+	if slots == nil {
+		return nil, false, true
+	}
+	slotChanged := false
+	for size := range slots {
+		if _, ok := bundle.Slots[size]; !ok {
+			delete(slots, size)
+			slotChanged = true
+		}
+	}
+	if len(slots) == 0 {
+		return nil, false, true
+	}
+	if !slotChanged {
+		return entry, true, false
+	}
+	encoded, err := json.Marshal(slots)
+	if err != nil {
+		return entry, true, false
+	}
+	return encoded, true, true
 }
 
 // Foreground is the badge text color for b.Color: white when white text meets
@@ -192,26 +263,55 @@ func tierBadgeLuminance(color string) float64 {
 	return 0.2126*channel(color[1:3]) + 0.7152*channel(color[3:5]) + 0.0722*channel(color[5:7])
 }
 
-// GlobalTierRoutingBadges returns display badges for live Global bundles from
-// one watched config snapshot. The returned map is owned by the caller.
-func GlobalTierRoutingBadges(opts Options) TierRoutingBadges {
+// GlobalTierRoutingBadgeSnapshot returns display bundle and per-tier badges for
+// live Global bundles from one watched config snapshot. Both returned maps are
+// owned by the caller.
+func GlobalTierRoutingBadgeSnapshot(opts Options) (TierRoutingBadges, TierRoutingTierBadges) {
 	cfg, err := loadGlobalConfig(opts)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	// Display filtering only needs bundle names. Strict routing validation would
-	// hide valid badges when a newer writer adds unrelated routing fields.
+	// Display filtering only needs bundle names and live slot keys. Strict
+	// routing validation would hide valid badges when a newer writer adds
+	// unrelated routing fields.
 	var routing struct {
 		Bundles map[string]json.RawMessage `json:"bundles"`
 	}
 	if json.Unmarshal(cfg.StructuredOverrides[ItemAgentTierRouting], &routing) != nil {
-		return nil
+		return nil, nil
+	}
+	bundles := make(map[string]TierBundle, len(routing.Bundles))
+	for slug, bundleRaw := range routing.Bundles {
+		var bundle TierBundle
+		var slotHeader struct {
+			Slots map[string]json.RawMessage `json:"slots"`
+		}
+		if json.Unmarshal(bundleRaw, &slotHeader) == nil && len(slotHeader.Slots) > 0 {
+			for size, slotRaw := range slotHeader.Slots {
+				if trimmed := bytes.TrimSpace(slotRaw); len(trimmed) > 0 && trimmed[0] == '{' {
+					if bundle.Slots == nil {
+						bundle.Slots = make(map[string]TierSlot, len(slotHeader.Slots))
+					}
+					bundle.Slots[size] = TierSlot{}
+				}
+			}
+		}
+		bundles[slug] = bundle
 	}
 	badges := ReadTierRoutingBadges(cfg.StructuredOverrides[ItemAgentTierRoutingBadges])
 	for slug := range badges {
-		if _, live := routing.Bundles[slug]; !live {
+		if _, live := bundles[slug]; !live {
 			delete(badges, slug)
 		}
 	}
+	tierBadges := ReadTierRoutingTierBadges(cfg.StructuredOverrides[ItemAgentTierRoutingTierBadges])
+	tierBadges.Prune(bundles)
+	return badges, tierBadges
+}
+
+// GlobalTierRoutingBadges returns display badges for live Global bundles from
+// one watched config snapshot. The returned map is owned by the caller.
+func GlobalTierRoutingBadges(opts Options) TierRoutingBadges {
+	badges, _ := GlobalTierRoutingBadgeSnapshot(opts)
 	return badges
 }

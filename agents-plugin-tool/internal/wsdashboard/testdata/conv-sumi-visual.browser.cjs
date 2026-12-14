@@ -27,6 +27,27 @@ async function loadAllOlderEntries(page, target) {
   await target.waitForSelector('#r-entries summary.au-row[data-call="call-long-1"]', { timeout: 10000 });
 }
 
+async function waitPaintFrames(frame) {
+  await frame.evaluate(() => new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  }));
+}
+
+async function setThemeAndWaitPaint(frame, theme) {
+  await frame.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+  await frame.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+  await waitPaintFrames(frame);
+}
+
+async function scrollConvoBottomAndWaitPaint(frame) {
+  await frame.evaluate(() => { const c = document.getElementById('convo'); if (c) c.scrollTop = c.scrollHeight; });
+  await frame.waitForFunction(() => {
+    const c = document.getElementById('convo');
+    return !c || c.scrollTop >= Math.max(0, c.scrollHeight - c.clientHeight - 2);
+  });
+  await waitPaintFrames(frame);
+}
+
 async function measureStream(frame, mode) {
   return frame.evaluate((modeName) => {
     const convo = document.getElementById('convo');
@@ -47,11 +68,140 @@ async function measureStream(frame, mode) {
       return {
         id: row.getAttribute('data-call') || row.getAttribute('data-do-group') || '',
         sumi: row.getAttribute('data-sumi') || '',
+        paired: row.classList.contains('au-paired'),
         rowH: Math.round(rr.height * 100) / 100,
         hasLens: !!lens,
         lensDisplay: lens ? getComputedStyle(lens).display : 'none',
       };
     });
+
+    // 1b. Right-column X-alignment, empty .au-tok spacer, and standalone KindThinking .au-hid parity
+    const parseRGB = (str) => {
+      const s = String(str || '');
+      const m = s.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/);
+      if (m) return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] == null ? 1 : Number(m[4]) };
+      const srgb = s.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/);
+      if (srgb) return { r: Number(srgb[1]) * 255, g: Number(srgb[2]) * 255, b: Number(srgb[3]) * 255, a: srgb[4] == null ? 1 : Number(srgb[4]) };
+      return null;
+    };
+    const effectiveBg = (startEl) => {
+      for (let el = startEl; el; el = el.parentElement) {
+        const rgb = parseRGB(getComputedStyle(el).backgroundColor);
+        if (rgb && rgb.a > 0.05) return rgb;
+      }
+      return { r: 22, g: 24, b: 29, a: 1 };
+    };
+    const compositeOver = (fg, bg, opacity) => {
+      const a = Math.max(0, Math.min(1, (fg.a == null ? 1 : fg.a) * opacity));
+      return {
+        r: fg.r * a + bg.r * (1 - a),
+        g: fg.g * a + bg.g * (1 - a),
+        b: fg.b * a + bg.b * (1 - a),
+      };
+    };
+    const relLum = (c) => {
+      const chan = (v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * chan(c.r) + 0.7152 * chan(c.g) + 0.0722 * chan(c.b);
+    };
+    const contrastRatio = (c1, c2) => {
+      const l1 = relLum(c1), l2 = relLum(c2);
+      return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+    };
+    const measureRightRow = (label, row, axisSel) => {
+      if (!row) return null;
+      const rr = row.getBoundingClientRect();
+      const rowCS = getComputedStyle(row);
+      const rightEl = row.querySelector(':scope > .au-right');
+      const rightCS = rightEl ? getComputedStyle(rightEl) : null;
+      const axisEl = rightEl ? rightEl.querySelector(axisSel) : null;
+      const tokEl = rightEl ? rightEl.querySelector(':scope > .au-tok') : null;
+      const contentEl = row.querySelector(':scope > .row-content');
+      const ar = axisEl ? axisEl.getBoundingClientRect() : null;
+      const tr = tokEl ? tokEl.getBoundingClientRect() : null;
+      const cr = contentEl ? contentEl.getBoundingClientRect() : null;
+      const tokCS = tokEl ? getComputedStyle(tokEl) : null;
+      const clipTop = Math.min(
+        ar ? ar.top - rr.top : 0,
+        tr ? tr.top - rr.top : 0,
+        cr ? cr.top - rr.top : 0,
+      );
+      const clipBottom = Math.max(
+        ar ? ar.bottom - rr.bottom : 0,
+        tr ? tr.bottom - rr.bottom : 0,
+        cr ? cr.bottom - rr.bottom : 0,
+      );
+      return {
+        label,
+        height: Math.round(rr.height * 100) / 100,
+        rowRight: Math.round(rr.right * 100) / 100,
+        padRight: parseFloat(rowCS.paddingRight) || 0,
+        rightGap: rightCS ? (parseFloat(rightCS.columnGap || rightCS.gap) || 0) : NaN,
+        rightFontSize: rightCS ? parseFloat(rightCS.fontSize) : NaN,
+        rightFontFamily: rightCS ? rightCS.fontFamily : '',
+        axisText: axisEl ? axisEl.textContent.trim() : '',
+        axisRight: ar ? Math.round(ar.right * 100) / 100 : NaN,
+        axisWidth: ar ? Math.round(ar.width * 100) / 100 : NaN,
+        tokText: tokEl ? tokEl.textContent.trim() : '',
+        tokDisplay: tokCS ? tokCS.display : '',
+        tokVisibility: tokCS ? tokCS.visibility : '',
+        tokWidth: tr ? Math.round(tr.width * 100) / 100 : NaN,
+        tokBg: tokCS ? tokCS.backgroundColor : '',
+        contentWidth: cr ? Math.round(cr.width * 100) / 100 : NaN,
+        clipTop: Math.round(clipTop * 100) / 100,
+        clipBottom: Math.round(clipBottom * 100) / 100,
+      };
+    };
+    const toolTokRow = entries.querySelector('summary.au-row[data-call="call-align-tok"]');
+    const toolNoTokRow = entries.querySelector('summary.au-row[data-call="call-align-notok"]');
+    const thinkingRow = entries.querySelector(':scope > .au-hid[data-event-id="sumi-thinking-1"]');
+    const alignMailRows = [...entries.querySelectorAll('.mailline > .conv-row')]
+      .filter((r) => (r.querySelector('.mpeer')?.textContent || '').trim() === 'worker@align');
+    const mailTokRow = alignMailRows.find((r) => (r.querySelector('.au-tok')?.textContent || '').trim() !== '') || null;
+    const mailNoTokRow = alignMailRows.find((r) => (r.querySelector('.au-tok')?.textContent || '').trim() === '') || null;
+    const rightAxis = {
+      toolTok: measureRightRow('toolTok', toolTokRow, ':scope > .au-dur'),
+      toolNoTok: measureRightRow('toolNoTok', toolNoTokRow, ':scope > .au-dur'),
+      thinking: measureRightRow('thinking', thinkingRow, ':scope > time'),
+      mailTok: measureRightRow('mailTok', mailTokRow, ':scope > time.t'),
+      mailNoTok: measureRightRow('mailNoTok', mailNoTokRow, ':scope > time.t'),
+    };
+    const stageRGB = effectiveBg(convo);
+    const thinkingStyle = (() => {
+      if (!thinkingRow) return null;
+      const cs = getComputedStyle(thinkingRow);
+      const svg = thinkingRow.querySelector(':scope > .au-event-icon svg.i');
+      const svgR = svg ? svg.getBoundingClientRect() : null;
+      const badge = thinkingRow.querySelector('.au-hbadge');
+      const badgeCS = badge ? getComputedStyle(badge) : null;
+      const rightEl = thinkingRow.querySelector(':scope > .row-time.au-right');
+      const rightCS = rightEl ? getComputedStyle(rightEl) : null;
+      const op = parseFloat(cs.opacity);
+      const badgeRGB = badgeCS ? parseRGB(badgeCS.color) : null;
+      const badgeComposited = badgeRGB ? compositeOver(badgeRGB, stageRGB, op) : null;
+      const toolNameEl = toolTokRow ? toolTokRow.querySelector('.au-tool') : null;
+      const toolNameRGB = toolNameEl ? parseRGB(getComputedStyle(toolNameEl).color) : null;
+      const toolOp = toolTokRow ? parseFloat(getComputedStyle(toolTokRow).opacity) : op;
+      const toolNameComposited = toolNameRGB ? compositeOver(toolNameRGB, stageRGB, toolOp) : null;
+      return {
+        opacity: op,
+        fontSize: parseFloat(cs.fontSize),
+        lineHeight: parseFloat(cs.lineHeight),
+        iconW: svgR ? Math.round(svgR.width * 100) / 100 : NaN,
+        iconH: svgR ? Math.round(svgR.height * 100) / 100 : NaN,
+        rightFontSize: rightCS ? parseFloat(rightCS.fontSize) : NaN,
+        rightFontFamily: rightCS ? rightCS.fontFamily : '',
+        badgeColor: badgeCS ? badgeCS.color : '',
+        stageBg: `rgb(${Math.round(stageRGB.r)}, ${Math.round(stageRGB.g)}, ${Math.round(stageRGB.b)})`,
+        badgeContrastAtRest: badgeComposited ? contrastRatio(badgeComposited, stageRGB) : NaN,
+        badgeContrastFull: badgeRGB ? contrastRatio(compositeOver(badgeRGB, stageRGB, 1), stageRGB) : NaN,
+        toolNameContrastAtRest: toolNameComposited ? contrastRatio(toolNameComposited, stageRGB) : NaN,
+      };
+    })();
+    const cfootEl = document.querySelector('.cfoot');
+    const cfootH = cfootEl && cfootEl.getClientRects().length > 0 ? Math.round(cfootEl.getBoundingClientRect().height * 100) / 100 : null;
 
     // 2. WB effects card: clean single-line header (ellipsized title, @ mention pinned right, no wb: prefix, no stem, no header timestamp)
     const wbArticle = entries.querySelector('article.wbeffects.wbupdate');
@@ -163,6 +313,9 @@ async function measureStream(frame, mode) {
       },
       longRowH: Math.round(longRowRect.height * 100) / 100,
       lensChecks,
+      rightAxis,
+      thinkingStyle,
+      cfootH,
       wb: {
         artTop: Math.round(artR.top * 100) / 100,
         topicTop: Math.round(topR.top * 100) / 100,
@@ -226,16 +379,70 @@ function assertMetrics(m, isCompact) {
   assert(m.longArgs.scrollW > m.longArgs.clientW + 2, `${m.mode}: long args did not ellipsize: ${JSON.stringify(m.longArgs)}`);
   assert.equal(m.longArgs.textOverflow, 'ellipsis', `${m.mode}: args text-overflow must be ellipsis`);
   assert.equal(m.longArgs.whiteSpace, 'nowrap', `${m.mode}: args white-space must be nowrap`);
-  const maxRowH = isCompact ? 26 : 28;
-  assert(m.longRowH <= maxRowH, `${m.mode}: routine tool row must stay single-line (<= ${maxRowH}px), got ${m.longRowH}px`);
+  const expectedSumiH = isCompact ? 20 : 22;
+  assert(Math.abs(m.longRowH - expectedSumiH) <= 0.5, `${m.mode}: routine tool row expected ${expectedSumiH}px, got ${m.longRowH}px`);
 
-  // .au-lens is retired and visually hidden on every inspectable row; compact rows stay one line.
-  assert(m.lensChecks.length >= 9, `${m.mode}: expected >= 9 inspectable rows, got ${m.lensChecks.length}`);
+  // .au-lens is retired and visually hidden on every inspectable row; heights match
+  // tightened Sumi targets (22px normal / 20px compact, 19px paired in both modes,
+  // 34px desktop spawn card unchanged).
+  assert(m.lensChecks.length >= 11, `${m.mode}: expected >= 11 inspectable rows, got ${m.lensChecks.length}`);
+  let sawPaired = false;
   for (const row of m.lensChecks) {
     assert.equal(row.lensDisplay, 'none', `${m.mode}: .au-lens must be hidden on ${row.id} (${row.sumi}), got ${row.lensDisplay}`);
-    if (isCompact) {
-      assert(row.rowH <= 26, `${m.mode}: compact row ${row.id} (${row.sumi}) must stay one line (<= 26px), got ${row.rowH}px`);
+    if (row.paired) {
+      sawPaired = true;
+      assert(Math.abs(row.rowH - 19) <= 0.5, `${m.mode}: paired row ${row.id} (${row.sumi}) expected 19px, got ${row.rowH}px`);
+    } else if (row.sumi === 'spawn' && !isCompact) {
+      assert(Math.abs(row.rowH - 34) <= 0.5, `${m.mode}: spawn card ${row.id} expected 34px, got ${row.rowH}px`);
+    } else {
+      assert(Math.abs(row.rowH - expectedSumiH) <= 0.5, `${m.mode}: row ${row.id} (${row.sumi}) expected ${expectedSumiH}px, got ${row.rowH}px`);
     }
+  }
+  assert.equal(sawPaired, true, `${m.mode}: expected at least one paired demoted tool row (.au-paired)`);
+
+  // Right-column X-alignment across tool (tok/no-tok), standalone KindThinking .au-hid, and mail (tok/no-tok)
+  const expectedPadRight = isCompact ? 6 : 8;
+  const expectedRightGap = isCompact ? 4 : 7;
+  const axisRows = ['toolTok', 'toolNoTok', 'thinking', 'mailTok', 'mailNoTok'].map((k) => {
+    const r = m.rightAxis && m.rightAxis[k];
+    assert(r, `${m.mode}: missing rightAxis row ${k}`);
+    return r;
+  });
+  for (const r of axisRows) {
+    assert(Math.abs(r.height - expectedSumiH) <= 0.5, `${m.mode}: ${r.label} height expected ${expectedSumiH}px, got ${r.height}px`);
+    assert.equal(r.padRight, expectedPadRight, `${m.mode}: ${r.label} paddingRight expected ${expectedPadRight}px, got ${r.padRight}px`);
+    assert.equal(r.rightGap, expectedRightGap, `${m.mode}: ${r.label} .au-right gap expected ${expectedRightGap}px, got ${r.rightGap}px`);
+    assert(r.axisText.length > 0 && r.axisWidth > 0, `${m.mode}: ${r.label} axis text missing: ${JSON.stringify(r)}`);
+    assert(r.clipTop >= -1 && r.clipBottom <= 1, `${m.mode}: ${r.label} vertical clip detected (top ${r.clipTop}px, bottom ${r.clipBottom}px)`);
+  }
+  const refAxisRight = axisRows[0].axisRight;
+  const refTokWidth = axisRows[0].tokWidth;
+  for (const r of axisRows) {
+    assert(Math.abs(r.axisRight - refAxisRight) <= 1, `${m.mode}: right-column axis misaligned on ${r.label} (${r.axisRight} vs ${refAxisRight}): ${JSON.stringify(axisRows.map((x) => ({ label: x.label, axisRight: x.axisRight, tokWidth: x.tokWidth, rightGap: x.rightGap, padRight: x.padRight })))}`);
+    assert(Math.abs(r.tokWidth - refTokWidth) <= 1, `${m.mode}: .au-tok box width mismatch on ${r.label} (${r.tokWidth} vs ${refTokWidth})`);
+  }
+  for (const r of [m.rightAxis.toolTok, m.rightAxis.mailTok]) {
+    assert(r.tokText.startsWith('+'), `${m.mode}: ${r.label} expected populated +tok, got ${JSON.stringify(r.tokText)}`);
+    assert.equal(r.tokVisibility, 'visible', `${m.mode}: ${r.label} populated .au-tok must be visible`);
+  }
+  for (const r of [m.rightAxis.toolNoTok, m.rightAxis.thinking, m.rightAxis.mailNoTok]) {
+    assert.equal(r.tokText, '', `${m.mode}: ${r.label} expected empty .au-tok spacer, got ${JSON.stringify(r.tokText)}`);
+    assert.notEqual(r.tokDisplay, 'none', `${m.mode}: ${r.label} empty .au-tok spacer must not collapse to display:none`);
+    assert.equal(r.tokVisibility, 'hidden', `${m.mode}: ${r.label} empty .au-tok spacer must have visibility:hidden`);
+    assert(r.tokWidth >= 34, `${m.mode}: ${r.label} empty .au-tok spacer width expected >= 34px, got ${r.tokWidth}px`);
+    assert.equal(r.tokBg, 'rgba(0, 0, 0, 0)', `${m.mode}: ${r.label} empty .au-tok spacer must have no wash background, got ${r.tokBg}`);
+  }
+
+  // Standalone KindThinking .au-hid visual parity with tool rows
+  assert(m.thinkingStyle, `${m.mode}: missing standalone thinking row style measurements`);
+  assert(Math.abs(m.thinkingStyle.opacity - 0.6) <= 0.02, `${m.mode}: .au-hid rest opacity expected 0.60, got ${m.thinkingStyle.opacity}`);
+  assert.equal(m.thinkingStyle.fontSize, 11, `${m.mode}: .au-hid fontSize expected 11px, got ${m.thinkingStyle.fontSize}px`);
+  assert(Math.abs(m.thinkingStyle.lineHeight - 13.75) <= 0.5, `${m.mode}: .au-hid lineHeight expected 13.75px (1.25), got ${m.thinkingStyle.lineHeight}px`);
+  assert(Math.abs(m.thinkingStyle.iconW - 11) <= 0.5 && Math.abs(m.thinkingStyle.iconH - 11) <= 0.5, `${m.mode}: .au-hid icon expected 11x11px, got ${m.thinkingStyle.iconW}x${m.thinkingStyle.iconH}px`);
+  assert.equal(m.thinkingStyle.rightFontSize, isCompact ? 10 : 10.5, `${m.mode}: .au-hid right-column fontSize expected ${isCompact ? 10 : 10.5}px, got ${m.thinkingStyle.rightFontSize}px`);
+  assert.equal(m.thinkingStyle.rightFontFamily, m.rightAxis.toolTok.rightFontFamily, `${m.mode}: .au-hid right-column fontFamily must match tool row mono`);
+  if (m.cfootH != null) {
+    assert(m.cfootH >= 22, `${m.mode}: .cfoot min-height expected >= 22px, got ${m.cfootH}px`);
   }
 
   // WB effects card geometry (clean single-line header: ellipsized title, @ mention pinned right, no wb: prefix/stem/header time)
@@ -285,7 +492,7 @@ function assertMetrics(m, isCompact) {
   // Micro-footers: 3 turns (normal exact, zero-tool estimated, failed estimated)
   assert.equal(m.footers.length, 3, `${m.mode}: expected 3 completed turn footers`);
   for (const f of m.footers) {
-    assert(f.height <= 26, `${m.mode}: turn micro-footer must be single-line (<= 26px), got ${f.height}px`);
+    assert(Math.abs(f.height - 22) <= 0.5, `${m.mode}: turn micro-footer expected 22px unchanged, got ${f.height}px`);
     assert(f.rightOverflow <= 0.5, `${m.mode}: turn micro-footer overflows column by ${f.rightOverflow}px`);
     if (!f.failed) {
       assert(f.opacity < 0.8, `${m.mode}: normal turn micro-footer must be whisper-quiet (< 0.8 opacity), got ${f.opacity}`);
@@ -328,6 +535,7 @@ function assertMetrics(m, isCompact) {
       await frame.waitForSelector('#r-entries article.wbeffects.wbupdate');
       await loadAllOlderEntries(page, frame);
       await frame.waitForSelector('#r-entries .au-do-head');
+      await frame.waitForSelector('#r-entries .au-hid[data-event-id="sumi-thinking-1"]');
       await page.waitForTimeout(200);
 
       // Scroll to top so call-long-1 is in view before hover
@@ -359,11 +567,34 @@ function assertMetrics(m, isCompact) {
       assert(doHover.opacity >= 0.95, `desktop: hovered .au-do-head opacity expected >= 0.95, got ${doHover.opacity}`);
       assert.equal(doHover.lensDisplay, 'none', `desktop: .au-do-head .au-lens must stay hidden`);
 
-      // Move pointer away for resting screenshot
+      // Standalone KindThinking .au-hid row: opacity restores to 1 on :hover, .au-cur, and .au-sel independently.
+      const thinkLoc = frame.locator('#r-entries .au-hid[data-event-id="sumi-thinking-1"]');
+      await thinkLoc.scrollIntoViewIfNeeded();
+      await thinkLoc.hover();
+      await frame.waitForFunction(() => {
+        const el = document.querySelector('#r-entries .au-hid[data-event-id="sumi-thinking-1"]');
+        return el && parseFloat(getComputedStyle(el).opacity) >= 0.99;
+      });
+      // Move pointer away and verify opacity returns to resting 0.60 before checking .au-cur / .au-sel unhovered.
       await page.mouse.move(4, 4);
-      await page.waitForTimeout(80);
+      await frame.waitForFunction(() => {
+        const el = document.querySelector('#r-entries .au-hid[data-event-id="sumi-thinking-1"]');
+        return el && Math.abs(parseFloat(getComputedStyle(el).opacity) - 0.6) <= 0.02;
+      });
+      for (const cls of ['au-cur', 'au-sel']) {
+        await thinkLoc.evaluate((el, c) => el.classList.add(c), cls);
+        await frame.waitForFunction(() => {
+          const el = document.querySelector('#r-entries .au-hid[data-event-id="sumi-thinking-1"]');
+          return el && parseFloat(getComputedStyle(el).opacity) >= 0.99;
+        });
+        await thinkLoc.evaluate((el, c) => el.classList.remove(c), cls);
+        await frame.waitForFunction(() => {
+          const el = document.querySelector('#r-entries .au-hid[data-event-id="sumi-thinking-1"]');
+          return el && Math.abs(parseFloat(getComputedStyle(el).opacity) - 0.6) <= 0.02;
+        });
+      }
 
-      const m = await measureStream(frame, 'desktop-1440x900');
+      const m = await measureStream(frame, 'desktop-1440x900-dark');
       console.log(JSON.stringify(m));
       assertMetrics(m, false);
 
@@ -376,7 +607,19 @@ function assertMetrics(m, isCompact) {
         await frame.evaluate(() => { const c = document.getElementById('convo'); if (c) c.scrollTop = c.scrollHeight; });
         await page.waitForTimeout(100);
         await frame.locator('#convo').screenshot({ path: path.join(shotsDir, 'live-desktop-convo-bottom.png') });
+        await frame.locator('#convo').screenshot({ path: path.join(shotsDir, 'peek-normal-dark.png') });
       }
+
+      // Light theme check on the same desktop viewport
+      await setThemeAndWaitPaint(frame, 'light');
+      const mLight = await measureStream(frame, 'desktop-1440x900-light');
+      console.log(JSON.stringify(mLight));
+      assertMetrics(mLight, false);
+      if (shotsDir) {
+        await scrollConvoBottomAndWaitPaint(frame);
+        await frame.locator('#convo').screenshot({ path: path.join(shotsDir, 'peek-normal-light.png') });
+      }
+      await setThemeAndWaitPaint(frame, 'dark');
       // Empty-parent fragments separated by mail have independent exact-ID inspectors.
       await frame.locator('.au-do-head').first().click();
       await frame.locator('.au-win .au-panel [data-au-group-call="do-20-1"]').waitFor();
@@ -455,9 +698,10 @@ function assertMetrics(m, isCompact) {
       await cframe.waitForSelector('#r-entries article.wbeffects.wbupdate', { state: 'visible', timeout: 15000 });
       await loadAllOlderEntries(page, cframe);
       await cframe.waitForSelector('#r-entries .au-do-head');
+      await cframe.waitForSelector('#r-entries .au-hid[data-event-id="sumi-thinking-1"]');
       await page.waitForTimeout(200);
 
-      const m = await measureStream(cframe, 'compact-360');
+      const m = await measureStream(cframe, 'compact-360-dark');
       console.log(JSON.stringify(m));
       assertMetrics(m, true);
 
@@ -468,7 +712,19 @@ function assertMetrics(m, isCompact) {
         await cframe.evaluate(() => { const c = document.getElementById('convo'); if (c) c.scrollTop = c.scrollHeight; });
         await page.waitForTimeout(100);
         await page.screenshot({ path: path.join(shotsDir, 'live-compact-360-bottom.png') });
+        await page.screenshot({ path: path.join(shotsDir, 'peek-compact-dark.png') });
       }
+
+      // Light theme check on the same compact viewport
+      await setThemeAndWaitPaint(cframe, 'light');
+      const mCompactLight = await measureStream(cframe, 'compact-360-light');
+      console.log(JSON.stringify(mCompactLight));
+      assertMetrics(mCompactLight, true);
+      if (shotsDir) {
+        await scrollConvoBottomAndWaitPaint(cframe);
+        await page.screenshot({ path: path.join(shotsDir, 'peek-compact-light.png') });
+      }
+      await setThemeAndWaitPaint(cframe, 'dark');
       // Deterministic long-title WB header case on 360px compact: title ellipsizes on 1 line with @ mention pinned flush right.
       const ellipsizedWb = await cframe.evaluate(() => {
         const convo = document.getElementById('convo');

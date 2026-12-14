@@ -150,13 +150,13 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		`--sbn-accent:`,
 		`--sbn-num:`,
 		`font-weight: 800;`,
-		`.rail :is(.sbn, .ebn, .qbn, .ubn) {`,
+		`.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn) {`,
 		`position: relative;`,
 		`padding: 1px 6px 0 0;`,
-		`.rail :is(.sbn, .ebn, .qbn, .ubn)[data-digits="2"] { padding-right: 10px; }`,
-		`.rail :is(.sbn, .ebn, .qbn, .ubn)[data-digits="3"] { padding-right: 14px; }`,
-		`.rail :is(.sbn, .ebn, .qbn, .ubn) .i {`,
-		`.rail :is(.sbn, .ebn, .qbn, .ubn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub, .d-ubn-sub) {`,
+		`.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn)[data-digits="2"] { padding-right: 10px; }`,
+		`.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn)[data-digits="3"] { padding-right: 14px; }`,
+		`.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn) .i {`,
+		`.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub, .d-ubn-sub, .d-cbn-sub) {`,
 		`.rail { --ubn-accent: #86e39f; --ubn-glow: rgb(134 227 159 / .32); }`,
 		`:root[data-theme="light"] .rail { --ubn-accent: var(--wb-ok); --ubn-glow: transparent; }`,
 		`.rail .ubn { padding-right: 3.5px; }`,
@@ -164,6 +164,10 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		`.rail .ubn[data-digits="3"] { padding-right: 11.5px; }`,
 		`.rail .ubn .i { width: 14.5px; height: 14.5px; color: var(--ubn-accent); fill: currentColor; stroke: none; filter: drop-shadow(0 0 2px var(--ubn-glow)); }`,
 		`.rail .wthd .wt-rollup-ubn .i { width: 11.5px; height: 11.5px; color: var(--ubn-accent); fill: currentColor; stroke: none; filter: drop-shadow(0 0 1.5px var(--ubn-glow)); }`,
+		`.rail { --cbn-accent: var(--ubn-accent); --cbn-glow: var(--ubn-glow); }`,
+		`.rail .cbn:not([data-digits]) { padding-right: 0; }`,
+		`.rail .cbn .i { color: var(--cbn-accent); fill: none; stroke: currentColor; filter: drop-shadow(0 0 2px var(--cbn-glow)); }`,
+		`.rail .wthd .wt-rollup-cbn .i { width: 11px; height: 11px; color: var(--cbn-accent); fill: none; stroke: currentColor; filter: drop-shadow(0 0 1.5px var(--cbn-glow)); }`,
 		`position: absolute;`,
 		`right: 0;`,
 		`bottom: 0;`,
@@ -196,11 +200,18 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 	if !strings.Contains(rail, `.rail .rl { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 5px 0 5px 5px;`) {
 		t.Error("dashboard-rail.css lost the .rl left-gutter padding")
 	}
-	subscript := strings.Split(strings.Split(leads, ".rail :is(.sbn, .ebn, .qbn, .ubn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub, .d-ubn-sub) {")[1], "}")[0]
+	subscript := strings.Split(strings.Split(leads, ".rail :is(.sbn, .ebn, .qbn, .ubn, .cbn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub, .d-ubn-sub, .d-cbn-sub) {")[1], "}")[0]
 	for _, gone := range []string{`position: static;`, `flex: 0 0 auto;`, `text-shadow: none;`} {
 		if strings.Contains(subscript, gone) {
 			t.Errorf("dashboard-rail-leads.css still contains retired badge layout %q", gone)
 		}
+	}
+	overlaysBytes, err := dashboardTestAsset("dashboard-rail-overlays.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(overlaysBytes), `.rhc-metric.cron .i { color: var(--wb-ok); fill: none; stroke: currentColor; opacity: 1; }`) {
+		t.Error("dashboard-rail-overlays.css lacks stroke-based green .rhc-metric.cron .i rule")
 	}
 }
 
