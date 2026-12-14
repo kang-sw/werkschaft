@@ -318,7 +318,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .bgbadge .bg-cursor { opacity: 1; }
 .bgbadge.active .bg-cursor { animation: bg-term-cursor 1.1s steps(1, end) infinite; }
 @keyframes bg-term-cursor { 50% { opacity: 0; } }
-:root[data-animation-paused] .bgbadge .bg-cursor, html.rpop-open .bgbadge .bg-cursor { animation-play-state: paused !important; }
+:root[data-animation-paused] .bgbadge .bg-cursor { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) { .bgbadge.active .bg-cursor { animation: none !important; } }
 /* User commands: a green play glyph, the rightmost pill. */
 .cbadges .sbwrap > .ucmd-trigger .ucmd-play { width: 12px; height: 12px; color: var(--wb-ok); }

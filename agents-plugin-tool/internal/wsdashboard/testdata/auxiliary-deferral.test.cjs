@@ -109,12 +109,16 @@ test('terminal restoration and closed dock fetch retain ownership guards',()=>{
  assert.match(term,/sessionEpoch\+\+;\s+auxiliaryListRead = false;/);
  const closed=read('dashboard-board-mount');
  assert.match(closed,/var current = sessionCurrent\(\)/);
- assert.match(closed,/if \(current\(\)\) done\(frag/);
+ assert.match(closed,/function afterSwap\(run\) \{\s+if \(!current\(\)\) return;/);
+ assert.match(closed,/afterSwap\(function \(\) \{ done\(frag/);
 });
 test('background jobs: production fetch boot/open/idle and stale response',async()=>{
  const f=fixture(),pending=[];
  Object.assign(f.c,{rid:'one',hudXk:{},hudXkRoots:1,bgSt:{open:false},bgListRequest:null,bgListDirty:true,bgListFailed:false,
  bgPageHidden:()=>false,bgXkPull:()=>f.c.bgExecFetchList(),fetch:()=>new Promise(resolve=>pending.push(resolve))});
+ // The subtree model and its list read live outside the sliced range.
+ f.c.bgM={issueList:()=>1,listURL:()=>'/list',applyList:()=>({accepted:false})};
+ Object.assign(f.c,{bgModel:()=>f.c.bgM,bgListGet:(url,opts)=>f.c.fetch(url,opts)});
  vm.runInContext(functionSource('dashboard-bg-exec-monitor','bgExecFetchList','bgSelectJob'),f.c);
  f.c.bgExecFetchList();assert.equal(pending.length,0);f.settle();assert.equal(pending.length,1);
  f.c.bgListRequest=null;f.reset();

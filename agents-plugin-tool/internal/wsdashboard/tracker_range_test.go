@@ -46,6 +46,8 @@ function hideTip() {}
 function labelStepRedraw() {}
 function returnSel() { return '#opener'; }
 function closeDialog() {}
+// Closed-surface activity leases (tracker-mount.js) are not under test here.
+function trackerActivity() {}
 var AD = { dispatch: function (store, ev, cb) { sent.push(ev.map(function (e) { return [e.type, e.payload]; })); cb(refuse ? { ok: false, error: refuse } : { ok: true, results: [] }); } };
 // fake DOM: a node is inside the menu or the capsule when it says so
 function node(o) {

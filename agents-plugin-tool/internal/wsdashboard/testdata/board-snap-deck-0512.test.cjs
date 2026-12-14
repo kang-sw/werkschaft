@@ -32,6 +32,14 @@ function makeEl(tag, attrs = {}, children = []) {
       removeProperty() {},
       getPropertyValue() { return ''; },
     },
+    // The board body cache stores collapsed bodies as HTML (c35767713a).
+    get outerHTML() {
+      const t = tag.toLowerCase();
+      const esc = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      let a = '';
+      for (const [name, value] of map.entries()) if (name !== '_text') a += ` ${name}="${esc(value)}"`;
+      return `<${t}${a}>${esc(el.textContent || '')}${el.childNodes.map(c => c.outerHTML || '').join('')}</${t}>`;
+    },
     get attributes() {
       const out = [];
       for (const [name, value] of map.entries()) {
@@ -42,6 +50,7 @@ function makeEl(tag, attrs = {}, children = []) {
     },
     get children() { return this.childNodes.filter(c => c.nodeType === 1); },
     get firstChild() { return this.childNodes[0] || null; },
+    get firstElementChild() { return this.children[0] || null; },
     get nextSibling() {
       if (!this.parentNode) return null;
       const idx = this.parentNode.childNodes.indexOf(this);
@@ -70,6 +79,13 @@ function makeEl(tag, attrs = {}, children = []) {
       if (child.parentNode) child.parentNode.removeChild(child);
       child.parentNode = el;
       el.childNodes.push(child);
+      return child;
+    },
+    insertBefore(child, ref) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = el;
+      const idx = ref ? el.childNodes.indexOf(ref) : -1;
+      if (idx < 0) el.childNodes.push(child); else el.childNodes.splice(idx, 0, child);
       return child;
     },
     removeChild(child) {
@@ -146,7 +162,38 @@ function makeEl(tag, attrs = {}, children = []) {
     },
   };
   for (const c of children) el.appendChild(c);
+  if (el.tagName === 'TEMPLATE') {
+    // Board hydration parses cached body HTML through template.content.
+    el.content = makeEl('#fragment');
+    Object.defineProperty(el, 'innerHTML', {
+      get() { return el.content.childNodes.map(c => c.outerHTML || '').join(''); },
+      set(html) {
+        el.content = makeEl('#fragment');
+        parseHarnessHTML(String(html || '')).forEach(n => el.content.appendChild(n));
+      },
+    });
+  }
   return el;
+}
+
+// Minimal nested parser for the outerHTML produced above.
+function parseHarnessHTML(html) {
+  const root = makeEl('#fragment'), stack = [root];
+  const re = /<\/([a-zA-Z0-9-]+)\s*>|<([a-zA-Z0-9-]+)((?:\s+[^\s=>"/]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g;
+  const unesc = v => v.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
+  let m;
+  while ((m = re.exec(html))) {
+    const top = stack[stack.length - 1];
+    if (m[1]) { if (stack.length > 1) stack.pop(); continue; }
+    if (m[5] !== undefined) { top.textContent += unesc(m[5]); continue; }
+    const attrs = {}, ar = /([^\s=>"/]+)(?:="([^"]*)")?/g;
+    let a;
+    while ((a = ar.exec(m[3] || ''))) attrs[a[1]] = unesc(a[2] || '');
+    const n = makeEl(m[2], attrs);
+    top.appendChild(n);
+    if (!m[4] && !/^(input|br|img|hr|meta|link)$/i.test(m[2])) stack.push(n);
+  }
+  return root.childNodes.slice();
 }
 
 function makeTopic(name, opts = {}) {
@@ -184,6 +231,7 @@ function loadVirtualWorld(nodes = []) {
       activeElement: null,
       documentElement: makeEl('html'),
       body: makeEl('body', {}, [bcol]),
+      createElement: tag => makeEl(tag),
       querySelector: () => null,
       querySelectorAll: () => [],
     },
@@ -282,7 +330,10 @@ test('Finding #12: steady-state delta reconcile navigation is strictly O(1) acro
   // steps 1, 2 have 0 leaving slots (near window grows from [0..2] -> [0..3] -> [0..4]);
   // steps 3, 4, 5 each have exactly 1 leaving slot (slot 0, slot 1, slot 2) => 3 total describes!
   assert.equal(s12.describes, 3, 'N=12 should inspect only the 3 leaving slots across 5 steps');
-  assert.ok(s60.describes <= 3 + 3 * 21, 'LRU candidate checks stay bounded by cache size per leaving slot');
+  // Every store put (3 leaving collapses + 5 entering stub installs, since
+  // bodies are cached as HTML) runs one reclaim pass over the <=21-record LRU,
+  // describing each candidate for near-window and exemption checks.
+  assert.ok(s60.describes <= 3 + (3 + 5) * 2 * 21, `LRU candidate checks stay bounded by cache size per store put, got ${s60.describes}`);
   assert.equal(s12.slotVisits, s60.slotVisits, `slotVisits must be O(1) invariant across N=12 (${s12.slotVisits}) and N=60 (${s60.slotVisits})`);
   assert.ok(s60.slotVisits > 0 && s60.slotVisits <= 60, `slotVisits must stay O(1)-bounded across 5 steps, got ${s60.slotVisits}`);
   assert.equal(s12.frameIndexes, s60.frameIndexes, `frameIndexes must be O(1) invariant across N=12 (${s12.frameIndexes}) and N=60 (${s60.frameIndexes})`);
@@ -445,10 +496,18 @@ test('Important #4: entering SSE-updated stashed topic stays O(1) across board s
 
     assert.equal(nodes[targetIdx].hasAttribute('data-wb-virtual'), false, 'stashed target hydrated on navigation');
     assert.equal(calls.wbForm, 0, 'hydrating one stashed topic must never call whole-board wbForm()');
-    assert.deepEqual(calls.decorate, [nodes[targetIdx]], 'WsCards.decorate must be scoped to hydrated topic only');
-    assert.deepEqual(calls.wbBindBoard, [nodes[targetIdx]], 'wbBindBoard must be scoped to hydrated topic only');
-    assert.deepEqual(calls.bindCapsuleNotes, [nodes[targetIdx]], 'bindCapsuleNotes must be scoped to hydrated topic only');
-    assert.deepEqual(calls.applySent, [{ force: true, scope: nodes[targetIdx] }], 'applySent must be scoped to hydrated topic only');
+    // Cached bodies rehydrate from HTML, so each entering topic is rebound;
+    // every binding stays scoped to one entering topic, never the board.
+    const scoped = (list, label) => {
+      assert.ok(list.includes(nodes[targetIdx]), label + ' reaches the stashed target');
+      assert.ok(list.every(n => n !== null && wt.has(n)), label + ' must be scoped to hydrated entering topics only');
+      assert.equal(new Set(list).size, list.length, label + ' runs once per hydrated topic');
+    };
+    scoped(calls.decorate, 'WsCards.decorate');
+    scoped(calls.wbBindBoard, 'wbBindBoard');
+    scoped(calls.bindCapsuleNotes, 'bindCapsuleNotes');
+    assert.ok(calls.applySent.every(c => c.force === true), 'applySent forces its scoped refresh');
+    scoped(calls.applySent.map(c => c.scope), 'applySent');
     return stats;
   }
 
@@ -463,8 +522,11 @@ test('Important #4: entering SSE-updated stashed topic stays O(1) across board s
   }
   assert.equal(s12_2.slotVisits, s60_2.slotVisits, `slotVisits flat across board sizes N=12 (${s12_2.slotVisits}) vs N=60 (${s60_2.slotVisits})`);
   assert.equal(s60_2.slotVisits, s60_20.slotVisits, `slotVisits flat across far exempt counts 2 (${s60_2.slotVisits}) vs 20 (${s60_20.slotVisits})`);
-  assert.ok(s60_2.describes <= s12_2.describes + 3 * 21, 'LRU work is bounded by cache size');
-  assert.ok(s60_20.describes <= s12_2.describes + 3 * 21, 'far exemptions do not cause a board-wide scan');
+  // One reclaim pass over the <=21-record LRU per store put (3 leaving
+  // collapses + up to 5 entering stub installs), two describes per candidate.
+  const lruBound = s12_2.describes + (3 + 5) * 2 * 21;
+  assert.ok(s60_2.describes <= lruBound, `LRU work is bounded by cache size, got ${s60_2.describes}`);
+  assert.ok(s60_20.describes <= lruBound, `far exemptions do not cause a board-wide scan, got ${s60_20.describes}`);
   assert.ok(s60_2.frameIndexes <= s12_2.frameIndexes, `resident frameIndexes bounded across board sizes N=12 (${s12_2.frameIndexes}) vs N=60 (${s60_2.frameIndexes})`);
   assert.ok(s60_20.frameIndexes <= s12_2.frameIndexes, `resident frameIndexes bounded across far exempt counts 2 (${s60_2.frameIndexes}) vs 20 (${s60_20.frameIndexes})`);
 });

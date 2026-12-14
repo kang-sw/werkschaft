@@ -373,8 +373,12 @@ func TestSquadFoldCompatibilityStores(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				d.layout.file = filepath.Join(d.dir, "missing", "layout.json")
-				if err := os.WriteFile(filepath.Join(d.dir, "missing"), []byte("block directory"), 0600); err != nil {
+				// A directory where the layout file belongs fails the store's
+				// read on every platform. (A file blocking its parent reads as
+				// ENOTDIR on POSIX but as not-exist on Windows, which the store
+				// adopts as an externally deleted layout.)
+				d.layout.file = filepath.Join(d.dir, "blocked", "layout.json")
+				if err := os.MkdirAll(d.layout.file, 0700); err != nil {
 					t.Fatal(err)
 				}
 			}

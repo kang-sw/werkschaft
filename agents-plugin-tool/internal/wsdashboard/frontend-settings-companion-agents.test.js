@@ -398,7 +398,7 @@ test("the card is wired into the Companion core group and the settings bundle", 
   assert.match(companion, /roleBlock\(ctx, "work"\)/, "the Brain group hosts the work role");
   assert.match(companion, /roleBlock\(ctx, "body"\)/, "the Body group hosts the body role");
   assert.match(companion, /WsSettingsCompanionAgents\.resetState\(\)/);
-  const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
+  const pages = require("./testdata/pages-source.cjs").pagesSource();
   const agentsAt = pages.indexOf("\"dashboard-settings-companion-agents.js\"");
   assert.ok(agentsAt > 0 && agentsAt < pages.indexOf("\"dashboard-settings-companion.js\""), "the agents module loads before the companion panel");
   for (const key of [BODY, WORK]) {

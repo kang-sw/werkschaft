@@ -51,8 +51,10 @@ func selectionActualSource(t *testing.T, source string, variables, functions []s
 		pieces = append(pieces, piece{match[0], match[1]})
 	}
 	if composer {
-		// Preserve complete object and IIFE initializers with one-line declarations.
-		declaration := regexp.MustCompile(`(?m)^  var (?:[^\n]* = \(function \(\) \{\n(?s:.*?)^  \}\)\(\);\n|[^\n]* = \{\n(?s:.*?)^  \};\n|[^\n]*\n)`)
+		// Preserve complete object and IIFE initializers, wrapped initializers
+		// whose continuation lines are indented to four spaces and end with the
+		// declaration terminator, and one-line declarations.
+		declaration := regexp.MustCompile(`(?m)^  var (?:[^\n]* = \(function \(\) \{\n(?s:.*?)^  \}\)\(\);\n|[^\n]* = \{\n(?s:.*?)^  \};\n|[^\n]*,\n(?:    [^\n]*\n)*?    [^\n]*;\n|[^\n]*\n)`)
 		for _, p := range declaration.FindAllStringIndex(source, -1) {
 			pieces = append(pieces, piece{p[0], p[1]})
 		}
@@ -168,6 +170,9 @@ const prefix=fixture.slice(0,boundary);
 const host=new Function('require','__dirname',prefix+'\nreturn {context,doc,El,Evt,advance,selection};')(localRequire,path.resolve('testdata'));
 Object.assign(host.context,{require,process,TextEncoder,structuredClone,El:host.El,Event:host.Evt,CustomEvent:host.Evt,setImmediate,advance:host.advance});
 host.context.window.WsTextFile = require(path.resolve('../../frontend/src/textfile.ts'));
+// board-popup-composer coalesces its input UI sync into one animation frame;
+// drive it from the fixture clock so advance() flushes it.
+if(typeof host.context.window.requestAnimationFrame!=='function'){host.context.window.requestAnimationFrame=f=>host.context.setTimeout(()=>f(0),16);host.context.window.cancelAnimationFrame=id=>host.context.clearTimeout(id);}
 vm.runInContext(`+quoted(selectionRuntimeEnvironment)+`,host.context);
 ['toast.js','mention.js','capsules.js','ws-input.js','rail.js'].forEach(n=>vm.runInContext(fs.readFileSync(path.join('assets',n),'utf8'),host.context));
 vm.runInContext(fs.readFileSync('../wswhiteboard/assets/board-popup-composer.js','utf8'),host.context);

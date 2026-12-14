@@ -40,6 +40,15 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 	}
+	// Windows Job fixtures (process_windows_job_test.go) re-exec this binary as
+	// probe/root/leaf processes that only block on their owner and never touch a
+	// cache, so they skip suite isolation. Its `go env` child is not part of the
+	// contract under test and can fail to start inside a CREATE_BREAKAWAY_FROM_JOB
+	// leaf (seen as 0xc0000142 under a nested session-0 Job), panicking the leaf
+	// before the survival check observes it.
+	if os.Getenv("WS_HOLDER_JOB_FIXTURE") != "" {
+		os.Exit(m.Run())
+	}
 
 	if len(os.Args) > 1 && os.Args[1] == "holder" && os.Getenv("HOLDER_FORWARD_READY") != "" {
 		conn, err := net.Dial("tcp4", os.Getenv("HOLDER_FORWARD_READY"))

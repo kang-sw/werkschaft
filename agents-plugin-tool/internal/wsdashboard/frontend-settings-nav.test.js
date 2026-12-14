@@ -101,7 +101,7 @@ test("hiding only voice keeps the account group with its single child; active an
 });
 
 test("the nav module loads before dashboard-settings.js in the bundle", () => {
-  const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
+  const pages = require("./testdata/pages-source.cjs").pagesSource();
   const nav = pages.indexOf('get("dashboard-settings-nav.js")');
   assert.ok(nav > 0 && nav < pages.indexOf('get("dashboard-settings.js")'));
 });

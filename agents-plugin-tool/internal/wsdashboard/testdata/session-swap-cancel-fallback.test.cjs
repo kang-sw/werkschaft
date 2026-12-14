@@ -234,7 +234,7 @@ test('409 recovers full cancelled payload over the authoritative stamped IDB dra
   p.queue('held', { ...rich, text: p.c.selectionBlock(selection) + '\n\n' + rich.text });
   fragment.resolve(status409);
   await turn();
-  assert.deepEqual(copy(p.posted), [['swapped', { ok: false, rid: 'B' }]]);
+  assert.deepEqual(copy(p.posted), [['swapped', { ok: false, rid: 'B', reason: 'HTTP 409' }]]);
   assert.deepEqual(p.navigation, ['/s/B?frame=1']);
   assert.equal(p.c.pendingCancelRestores.size, 1, 'warm replay still has the durable payload in memory');
   assert.equal(p.c.draftStore.load('A').text, 'existing [Image #1]');
@@ -432,8 +432,9 @@ test('the shipped shell 4s timer waits for a late acknowledged cancel with local
   vm.createContext(shell);
   const start = host.indexOf('  var SH_SWAP_MS =');
   assert.ok(start >= 0);
-  vm.runInContext(host.slice(start, host.indexOf('\n', start)) + '\n' +
-    ['shCamBump', 'shCamSync', 'shSwap', 'shLoadIn', 'shSwapLoad'].map(name => fn(host, name)).join('\n'), shell);
+  // SH_SWAP_MS and the deferred rail-input state shSwapLoad flushes.
+  vm.runInContext(host.slice(start, host.indexOf('\n  function shRailFlush(', start)) + '\n' +
+    ['shRailFlush', 'shSwapFallback', 'shCamBump', 'shCamSync', 'shSwap', 'shLoadIn', 'shSwapLoad'].map(name => fn(host, name)).join('\n'), shell);
   const target = { rid: 'B', path: '/s/B?frame=1', hash: '' };
   const beforeSwapGen = ent.camGen || 0;
   shell.shSwap(ent, target, false);
@@ -534,7 +535,7 @@ test('an empty-RID abort during 409 journal writing reloads and cancels replacem
   p.queue('held', { text: 'cancelled' });
   fragment.resolve(status409);
   await turn();
-  assert.deepEqual(copy(p.posted), [['swapped', { ok: false, rid: 'B' }]]);
+  assert.deepEqual(copy(p.posted), [['swapped', { ok: false, rid: 'B', reason: 'HTTP 409' }]]);
   assert.deepEqual(p.navigation, []);
   const abort = p.c.swapSession({ rid: '' });
   await turn();

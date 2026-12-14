@@ -5,6 +5,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 
 const GALLERY_SRC = readAssetSource('wsdashboard', 'gallery.js');
 const CARDS_SRC = readAssetSource('wsdashboard', 'cards.js');
+const LAYOUT_PHASE_SRC = readAssetSource('wsdashboard', 'wb/layout-phase.js');
 
 function bootGallery(opts = {}) {
   const store = Object.assign({}, opts.store || {});
@@ -176,6 +177,11 @@ function bootGallery(opts = {}) {
   function cancelAnimationFrame(id) {
     frames.delete(id);
   }
+  // Production bundles install the shared layout scheduler ahead of the
+  // gallery; it frames on this fixture's queue, so flushFrames drives it too.
+  win.requestAnimationFrame = requestAnimationFrame;
+  win.cancelAnimationFrame = cancelAnimationFrame;
+  require('node:vm').runInNewContext(LAYOUT_PHASE_SRC, { window: win, setTimeout, clearTimeout });
 
   new Function(
     'document', 'window', 'wsT', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'module',

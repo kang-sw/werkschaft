@@ -36,30 +36,35 @@ boot({}, function () { return [topic("a", 300), topic("b", 200), reply()]; });
 var bar = page.W.toolbar(), row = bar.firstChild.firstChild, slot = bar.querySelector(".board-audit-slot");
 var watch = observed.filter(function (o) { return o.node === row; })[0];
 check("the toolbar row is observed", !!watch, true);
-// fitToolbar reads the bar's width first; zero makes it stop after that read,
-// so every read counts one refit.
-var reads = 0;
+// fitToolbar runs phased in the shared layout scheduler (d6ec863d75): a
+// refit spans frames (a recheck read, then a measure read). Settle boot's own
+// fit first, then drain after each observer callback and count a callback as
+// one refit when its drained frames read the bar's width at all.
+function drain() { for (var i = 0; i < 8; i++) page.win.wsLayoutFlush(); }
+drain();
+var reads = 0, refits = 0;
 bar.getBoundingClientRect = function () { reads++; return { width: 0, height: 0, top: 0, bottom: 0, left: 0, right: 0 }; };
 var clock = mk("span.board-audit-clock");
 slot.appendChild(clock);
-function tick(text) { clock.textContent = text; watch.fn([{ target: clock }]); }
+function notify(records) { var before = reads; watch.fn(records); drain(); if (reads > before) refits++; }
+function tick(text) { clock.textContent = text; notify([{ target: clock }]); }
 tick("0:01"); tick("0:02"); tick("0:03");
-check("clock ticks never refit the bar", reads, 0);
+check("clock ticks never refit the bar", refits, 0);
 slot.insertBefore(mk("span.board-audit-topic"), clock);
-watch.fn([{ target: clock }, { target: slot }]);
-check("a change beside the clock refits the bar once", reads, 1);
+notify([{ target: clock }, { target: slot }]);
+check("a change beside the clock refits the bar once", refits, 1);
 // The clock reserves four characters; only growth past the widest text seen
 // changes its width, so only that refits the bar.
 tick("9:59");
-check("a clock text within its reserved width does not refit", reads, 1);
+check("a clock text within its reserved width does not refit", refits, 1);
 tick("10:00");
-check("the clock growing wider than four characters refits once", reads, 2);
+check("the clock growing wider than four characters refits once", refits, 2);
 tick("10:01");
-check("a tick at the same wider width does not refit", reads, 2);
+check("a tick at the same wider width does not refit", refits, 2);
 tick("100:00");
-check("the clock growing wider again refits once", reads, 3);
+check("the clock growing wider again refits once", refits, 3);
 tick("100:01");
-check("a tick at the widest width does not refit", reads, 3);
+check("a tick at the widest width does not refit", refits, 3);
 process.stdout.write(bad.join("\n"));
 `)
 }

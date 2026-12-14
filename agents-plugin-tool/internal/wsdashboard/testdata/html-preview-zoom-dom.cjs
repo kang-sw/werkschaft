@@ -2,6 +2,7 @@
 
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
+const { installDocumentFragments } = require('./document-fragments.cjs');
 
 const gallerySrc = readAssetSource('wsdashboard', 'gallery.js');
 const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
@@ -446,7 +447,9 @@ function makeDomEnv() {
     isFinite,
     setTimeout,
     clearTimeout,
-    requestAnimationFrame: fn => { fn(0); return 1; },
+    // Frames run synchronously, so no frame stays pending: return 0 so the
+    // shared layout scheduler never waits on a frame that already ran.
+    requestAnimationFrame: fn => { fn(0); return 0; },
     cancelAnimationFrame: () => {},
     getComputedStyle: () => ({ paddingTop: '0px' }),
     matchMedia: () => ({ matches: false }),
@@ -472,6 +475,7 @@ function makeDomEnv() {
   win.parent = win;
 
   const ctx = vm.createContext(win);
+  installDocumentFragments(ctx);
   vm.runInContext(gallerySrc, ctx);
   vm.runInContext(cardsSrc, ctx);
   vm.runInContext(panelcardSrc, ctx);

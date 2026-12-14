@@ -335,8 +335,11 @@ func TestExecReadOnlyConfineNonOracle(t *testing.T) {
 					if strings.Contains(gotExisting, execReadOnlyConfineSecret) {
 						t.Fatalf("refusal leaked secret: %s", gotExisting)
 					}
-					normExisting := strings.ReplaceAll(gotExisting, tc.existing, "<PATH>")
-					normMissing := strings.ReplaceAll(gotMissing, tc.missing, "<PATH>")
+					// The refusal quotes the path (%q doubles Windows backslashes)
+					// and may resolve a temp dir's 8.3 short name, so normalize
+					// the base names: both paths share one directory.
+					normExisting := strings.ReplaceAll(gotExisting, filepath.Base(tc.existing), "<NAME>")
+					normMissing := strings.ReplaceAll(gotMissing, filepath.Base(tc.missing), "<NAME>")
 					if normExisting != normMissing {
 						t.Fatalf("non-oracle violation:\nexisting: %q\nmissing:  %q", gotExisting, gotMissing)
 					}

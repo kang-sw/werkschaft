@@ -294,9 +294,10 @@ func TestIdeShellPhase3AssetsAndTopbarJS(t *testing.T) {
 		`id="tkqs-kbd"`,
 		`class="tph tph-branch"`,
 		`class="worktree-branch"`,
-		// The alarm-history bell sits right after the search pill inside
-		// .top-center, hidden until its first history load.
-		`<div class="top-center" id="slot-top-center">{{template "shellqs"}}<button type="button" class="ah-btn" id="ah-btn" data-state="none" hidden aria-haspopup="dialog" aria-controls="ah-pop" aria-expanded="false"`,
+		// The alarm-history bell sits after the search pill (and the hiring
+		// badge, e4cad58b19) inside .top-center, hidden until its first
+		// history load.
+		`<div class="top-center" id="slot-top-center">{{template "shellqs"}}<button type="button" id="d-hire-badge" class="d-hire-badge" hidden data-hire-open=""></button><button type="button" class="ah-btn" id="ah-btn" data-state="none" hidden aria-haspopup="dialog" aria-controls="ah-pop" aria-expanded="false"`,
 		`{{if .Assets.AlertHistoryFile}} data-alert-history-module="/s/{{.Assets.AlertHistoryFile}}"{{end}}`,
 	} {
 		if !strings.Contains(tmpl, want) {

@@ -42,6 +42,10 @@ func TestHiddenFrameHoldsItsUpdatesUntilShown(t *testing.T) {
 	search := block("tkSearch", `(?s)\n  function tkSearch\(\) \{.*?\n  \}\n`)
 
 	runNode(t, "hidden frame", "(function () {\n"+animationFrameHarness+streamPageHarness(t)+hostGuard+`
+// Production bundles install the shared layout scheduler; it frames on the
+// harness queue, so flushAnimationFrames drives its read and write phases.
+window.requestAnimationFrame = requestAnimationFrame; window.cancelAnimationFrame = cancelAnimationFrame;
+eval(require('./testdata/asset-source.cjs').readAssetSource('wswhiteboard', 'layout-phase.js'));
 framed = true;
 var parentWin = { got: [], hashes: [], layouts: [], postMessage: function (m, o) { parentWin.got.push([m.wsShell, o]); if (m.wsShell === "hash") parentWin.hashes.push(m.hash); if (m.wsShell === "layout") parentWin.layouts.push(m); } }, otherWin = {};
 var listeners = {};
@@ -99,7 +103,7 @@ q = function (sel) {
   if (/time\[data-ms\]/.test(sel)) return [{}];
   if (sel === "#sse") return [indicator];
   if (sel === ".rpop:not([hidden])") return railPops;
-  if (sel === ".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])") return railPops.concat(linkMenus, tkDrawers);
+  if (sel === ".rpop:not([hidden]), .wcam-layer, .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])") return railPops.concat(linkMenus, tkDrawers);
   return [];
 };
 `+mustAsset(t, "shell.js")+dashboardFuncs(t, "docHidden", "syncPageVisibility")+open+connect+show+tick+post+search+frame+`

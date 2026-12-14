@@ -320,6 +320,10 @@ test('init and IO reveals defer fill to one shared later frame with one read rou
   topics.forEach(topic => h.seenMap.set(topic, {visible:false}));
   h.window.wbHistory.init(board);
   assert.ok(topics.every(t => t.querySelectorAll('.timeline-row').length === 1));
+  // Init's residency sweep rides the layout scheduler's own frame; settle it
+  // so the reveal batch below is measured alone.
+  h.stepFrame();
+  assert.ok(topics.every(t => t.querySelectorAll('.timeline-row').length === 1));
   // Scroller adoption is a separate one-time write/read before admission.
   h.window.historyKit.own([h.defaultScroller]);
   h.resetCounters();

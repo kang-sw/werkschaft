@@ -1,6 +1,8 @@
 package wsrationale
 
 import (
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -36,13 +38,19 @@ func TestPathScanPastCap(t *testing.T) {
 
 func TestPathScanWeirdPaths(t *testing.T) {
 	root := initRepo(t)
-	for _, p := range []string{"-dash", ":(exclude)file", "space name", "src/a.go"} {
+	paths := []string{"-dash", ":(exclude)file", "space name", "src/a.go"}
+	if runtime.GOOS == "windows" {
+		// Win32 file names cannot contain ':', so the magic-pathspec-looking
+		// file cannot exist there; its pattern is still queried below.
+		paths = slices.DeleteFunc(paths, func(p string) bool { return strings.Contains(p, ":") })
+	}
+	for _, p := range paths {
 		commitFixture(t, root, "2026-01-01", map[string]string{p: "content"}, "change\n\n## AI Context\n- decision\n")
 	}
 	for _, pattern := range []string{"-dash", ":(exclude)file", "space name", "**/*.go", "{src,else}/*.go", "src/[ab].go", "src/../else", "src//a.go"} {
 		t.Run(pattern, func(t *testing.T) {
 			res := query(t, root, Options{Paths: []string{pattern}})
-			if matchAnyGlob([]string{pattern}, []string{"-dash", ":(exclude)file", "space name", "src/a.go"}) && totalRecords(res) == 0 {
+			if matchAnyGlob([]string{pattern}, paths) && totalRecords(res) == 0 {
 				t.Fatalf("missing path: %+v", res)
 			}
 		})

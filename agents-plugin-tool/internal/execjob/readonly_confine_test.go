@@ -391,7 +391,20 @@ func TestReadOnlyLaunchConfinesOperandsPerProgram(t *testing.T) {
 				}
 				refusedArgv, allowedArgv := shellWords(t, tc.refused), shellWords(t, tc.allowed)
 				_, err := confineLaunch(entry, fx.root, tc.refused, refusedArgv, reach)
-				wantOperandRefusal(t, err, tc.op)
+				// Windows refuses a slash-leading sort word as a native sort.exe
+				// option (windowsSortRefusal) before operand confinement runs.
+				var sortErr *ErrReadOnlyLaunch
+				if goruntime.GOOS == "windows" && len(refusedArgv) > 0 && refusedArgv[0] == "sort" {
+					errors.As(windowsSortRefusal(refusedArgv[1:]), &sortErr)
+				}
+				if sortErr != nil {
+					var ro *ErrReadOnlyLaunch
+					if !errors.As(err, &ro) || ro.Reason != sortErr.Reason {
+						t.Fatalf("%q: err = %v, want %v", tc.refused, err, sortErr)
+					}
+				} else {
+					wantOperandRefusal(t, err, tc.op)
+				}
 				if absent := programsAbsent(t, tc.allowed); absent != "" {
 					t.Skipf("%s is absent", absent)
 				}

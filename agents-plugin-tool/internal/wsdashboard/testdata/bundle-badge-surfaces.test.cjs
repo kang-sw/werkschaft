@@ -129,7 +129,7 @@ function composerContext() {
     leadActions: new Set(), supChoices: { harnesses: [{ harness: 'claude' }, { harness: 'codex' }] },
     lead: { st: { id: 'sess1', lead: true, can_control: true, backend: 'claude', model: 'opus', effort: 'max', status: 'idle', tier_bundle: 'opus-max' }, gone: false },
     leadGone: st => st.status === 'closed', leadErr: (s, t) => t || 'HTTP ' + s, harnessSwitchErr: (s, t) => t || 'HTTP ' + s, toast: () => {},
-    leadFetch: () => fetches.push(1), lmenuHide: () => {}, lmenuFloat: () => {},
+    leadFetch: () => fetches.push(1), leadEpoch: 0, lmenuHide: () => {}, lmenuFloat: () => {},
     harnessSwitchCurrentSupported: () => true, harnessSwitchChoices: () => [{ harness: 'codex' }],
     supHarness: () => null, leadModelEntries: () => [], leadEfforts: () => [], leadChoices: () => {},
     railPost: (url, body, done) => posts.push({ url, body, done }),
