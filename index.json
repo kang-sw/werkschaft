@@ -651,7 +651,14 @@
       "registered_at": "2026-12-14T15:16:18Z"
     },
     "261215-fix-lead-compaction-restart-deadlock-and-budget": {
-      "registered_at": "2026-12-14T15:05:57Z"
+      "registered_at": "2026-12-14T15:05:57Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T15:24:49Z"
+      }
     }
   }
 }
