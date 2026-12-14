@@ -56,6 +56,8 @@ function load(options = {}) {
   const on = new Map();
   const observers = [];
   const timers = [];
+  let now = options.now ?? 1000;
+  const clock = { now: () => now, advance: (ms) => { now += ms; } };
   const electron = {
     webUtils: { getPathForFile: options.pathFor || (() => { throw new Error("not a File"); }) },
     contextBridge: { exposeInMainWorld: (key, value) => { exposed[key] = value; } },
@@ -88,6 +90,7 @@ function load(options = {}) {
   }
   const context = vm.createContext({
     window, document, location: new URL(options.route || '/', origin), URL, TextEncoder, navigator: { userActivation: activation },
+    performance: { now: () => now },
     Event, CustomEvent, MutationObserver, Promise, Array, Object, String, Number,
     setTimeout: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length - 1; },
     clearTimeout: (id) => { if (timers[id]) timers[id].cleared = true; },
@@ -99,7 +102,7 @@ function load(options = {}) {
     throw new Error(`preload required ${name}`);
   }, module, module.exports);
   return {
-    exposed, sent, invoked, on, observers, timers, document, window, activation, frames,
+    exposed, sent, invoked, on, observers, timers, clock, document, window, activation, frames,
     emit: (channel, payload) => { for (const fn of on.get(channel) || []) fn({}, payload); },
     fireTimers: () => { for (const t of timers) if (!t.cleared) { t.cleared = true; t.fn(); } },
   };
@@ -240,7 +243,7 @@ test('camera requires the dashboard document and arm needs transient user activa
   }
   const h = cameraPage({ activation: { isActive: false } });
   const camera = h.exposed.wsWindowCamera;
-  assert.deepEqual(Object.keys(camera).sort(), ['arm', 'cancel', 'list', 'onCollect', 'onEvent']);
+  assert.deepEqual(Object.keys(camera).sort(), ['arm', 'cancel', 'capture', 'list', 'onCollect', 'onEvent']);
   assert.ok(Object.isFrozen(camera));
   assert.equal(await camera.arm('a', 4), false);
   assert.equal(h.invoked.length, 0);
@@ -257,6 +260,51 @@ test('camera requires the dashboard document and arm needs transient user activa
   off();
   h.emit(DASHBOARD.CAMERA_EVENT, {});
   assert.deepEqual(events, [[{ type: 'cancelled' }]]);
+});
+
+test('camera capture accepts user activation or a single-use 5s shortcut grant for the granted target', async () => {
+  const h = cameraPage({ activation: { isActive: false } });
+  const camera = h.exposed.wsWindowCamera;
+  // Refused without user activation and without a shortcut grant.
+  assert.equal(await camera.capture('a', 4), false);
+  assert.equal(h.invoked.length, 0);
+
+  // User activation permits capture directly.
+  h.activation.isActive = true;
+  assert.equal(await camera.capture('a', 4), true);
+  assert.deepEqual(plain(h.invoked), [[DASHBOARD.CAMERA_CAPTURE, { id: 'a', target: 4 }]]);
+  h.activation.isActive = false;
+
+  // Main shortcut event grants one capture for the granted target before fan-out.
+  let syncInvoke;
+  camera.onEvent((ev) => {
+    if (ev.type === 'shortcut' && ev.target === 9) syncInvoke = camera.capture('sync', 9);
+  });
+  h.emit(DASHBOARD.CAMERA_EVENT, { type: 'shortcut', target: 9 });
+  assert.equal(await syncInvoke, true);
+  assert.deepEqual(plain(h.invoked.at(-1)), [DASHBOARD.CAMERA_CAPTURE, { id: 'sync', target: 9 }]);
+  assert.equal(await camera.capture('second', 9), false);
+
+  // Bad arguments and wrong targets do not consume a valid grant.
+  const before = h.invoked.length;
+  h.emit(DASHBOARD.CAMERA_EVENT, { type: 'shortcut', target: 4 });
+  assert.equal(await camera.capture(123, 4), false);
+  assert.equal(await camera.capture('x'.repeat(129), 4), false);
+  assert.equal(await camera.capture('bad', 4.5), false);
+  assert.equal(await camera.capture('wrong-target', 2), false);
+  assert.equal(h.invoked.length, before);
+  h.clock.advance(4999);
+  assert.equal(await camera.capture('ok', 4), true);
+  assert.deepEqual(plain(h.invoked.at(-1)), [DASHBOARD.CAMERA_CAPTURE, { id: 'ok', target: 4 }]);
+  // Consumed once: a repeat call fails.
+  assert.equal(await camera.capture('again', 4), false);
+  assert.equal(h.invoked.length, before + 1);
+
+  // Expired grant (at and past 5000 ms) is refused.
+  h.emit(DASHBOARD.CAMERA_EVENT, { type: 'shortcut', target: 7 });
+  h.clock.advance(5000);
+  assert.equal(await camera.capture('late', 7), false);
+  assert.equal(h.invoked.length, before + 1);
 });
 
 test('preload sends private paint confirmation only after two frames with camera controls hidden', async () => {
