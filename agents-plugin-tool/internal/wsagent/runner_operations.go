@@ -564,6 +564,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	rec, closed := r.closedRecordLocked(replyID)
 	r.mu.Unlock()
 	active := false
+	compacting := false
 	hasProcess := false
 	selfSafe := false
 	wbOnlyRev := int64(0)
@@ -572,6 +573,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		rec = c.rec
 		closed = c.closed
 		active = !closed && (c.turn || c.cmpActive || c.holding || len(c.approvals) != 0)
+		compacting = !closed && c.cmpActive
 		hasProcess = !closed && c.proc != nil
 		selfSafe = c.safeStopSelfLocked()
 		wbOnlyRev = c.wbOnlyRev
@@ -600,6 +602,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		IsCompanion:         isCompanion,
 		Closed:              closed,
 		Active:              active,
+		Compacting:          compacting,
 		HasProcess:          hasProcess,
 		SafeStop:            selfSafe,
 		WhiteboardOnly:      wbCapable && rec.WhiteboardOnly,

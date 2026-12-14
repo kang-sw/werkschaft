@@ -201,11 +201,18 @@ func (s *AgentHarnessInstructionsStatus) StaleKey() string {
 // AgentSessionMeta holds a runner conversation's in-memory metadata for
 // dashboard rendering without touching disk.
 type AgentSessionMeta struct {
-	Hosted              bool
-	IsChild             bool
-	IsCompanion         bool
-	Closed              bool
-	Active              bool
+	Hosted      bool
+	IsChild     bool
+	IsCompanion bool
+	Closed      bool
+	Active      bool
+	// Compacting is true while an open conversation's compaction is queued,
+	// running or rotating (wsagent State.Compacting), including the
+	// retire-first summarizer window in which the holder has already exited
+	// and the registration reads HostStopped. Views prefer it over
+	// HostStopped / SessionStopped so a compacting session never renders as
+	// stopped. RAM-only: never persisted to registration.json or agent.json.
+	Compacting          bool
 	HasProcess          bool
 	SafeStop            bool
 	WhiteboardOnly      bool
