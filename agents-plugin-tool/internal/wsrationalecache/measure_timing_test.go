@@ -67,7 +67,7 @@ func TestMeasureCachedQuery(t *testing.T) {
 			cachedDur := time.Since(start)
 
 			start = time.Now()
-			commits, ok, err := m.Source(runner).Commits(ctx, root, wsrationale.CommitQuery{})
+			set, ok, err := m.Source(runner).Commits(ctx, root, wsrationale.CommitQuery{})
 			if err != nil || !ok {
 				t.Fatalf("source not served: ok=%v err=%v", ok, err)
 			}
@@ -80,8 +80,8 @@ func TestMeasureCachedQuery(t *testing.T) {
 			if uncachedErr != nil {
 				uncachedNote = " err=" + uncachedErr.Error()
 			}
-			t.Logf("%s run %d: cached_query=%s (scanned=%d truncated=%v) source_commits_full=%s (%d) uncached_query=%s (scanned=%d truncated=%v)%s",
-				c.name, run, cachedDur, res.ScannedCommits, res.Truncated, sourceDur, len(commits), uncachedDur, uncachedRes.ScannedCommits, uncachedRes.Truncated, uncachedNote)
+			t.Logf("%s run %d: cached_query=%s (scanned=%d truncated=%v) source_commits_full=%s (%d truncatedAt=%d) uncached_query=%s (scanned=%d truncated=%v)%s",
+				c.name, run, cachedDur, res.ScannedCommits, res.Truncated, sourceDur, len(set.Commits), set.TruncatedAt, uncachedDur, uncachedRes.ScannedCommits, uncachedRes.Truncated, uncachedNote)
 		}
 	}
 }
