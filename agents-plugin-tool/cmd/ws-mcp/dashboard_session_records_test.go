@@ -88,13 +88,13 @@ func TestDaemonSessionRecordsEndpointWiring(t *testing.T) {
 	if got := sessionRecordsPointer(reflect.ValueOf(nudges)); got != want {
 		t.Fatalf("nudge cache = %x", got)
 	}
-	standalone := mcp.NewServerWithOptions(mcp.ServerOptions{DirectStdio: true, Env: []string{}})
-	t.Cleanup(standalone.Close)
-	if !reflect.ValueOf(standalone).Elem().FieldByName("endpoint").IsNil() {
-		t.Fatal("standalone received daemon endpoint")
+	unshared := mcp.NewServerWithOptions(mcp.ServerOptions{Env: []string{}})
+	t.Cleanup(unshared.Close)
+	if !reflect.ValueOf(unshared).Elem().FieldByName("endpoint").IsNil() {
+		t.Fatal("unshared server received daemon endpoint")
 	}
-	if got := serverSessionRecords(standalone); got != 0 {
-		t.Fatalf("standalone unexpectedly shared: %x", got)
+	if got := serverSessionRecords(unshared); got != 0 {
+		t.Fatalf("unshared server unexpectedly shared: %x", got)
 	}
 }
 
@@ -138,30 +138,18 @@ func TestDaemonSessionRecordsRenderAndStandaloneConstruction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "NewServerWithOptions" {
+		if !ok {
 			return true
 		}
-		found = true
-		options, ok := call.Args[0].(*ast.CompositeLit)
-		if !ok {
-			t.Fatal("standalone options are no longer directly inspectable")
-		}
-		for _, elt := range options.Elts {
-			kv := elt.(*ast.KeyValueExpr)
-			if kv.Key.(*ast.Ident).Name == "SessionRecords" {
-				t.Error("standalone received shared cache")
-			}
+		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "mcp" && (sel.Sel.Name == "NewServerWithOptions" || sel.Sel.Name == "NewServer") {
+			t.Errorf("main.go unexpectedly constructs %s outside daemon host", sel.Sel.Name)
 		}
 		return true
 	})
-	if !found {
-		t.Fatal("standalone construction not found")
-	}
 }
