@@ -2,28 +2,24 @@ package mcp
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
-	"io/fs"
-	"path/filepath"
 	"strings"
 	"sync"
-
-	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // A board explorer is the read-only leaf child whiteboard.explore spawns
-// from the whiteboard-explore playbook. Its key directory carries a marker
-// naming the spawning top-level lead's key, written by the explore handler's
-// playbook Bind right after the child key is minted and before the key is
-// handed out. The marker admits exactly the two explorer tools against that
-// lead's board (whiteboardToolAccess): whiteboard.query as a non-touching
-// snapshot read (no seen marks, no knob writes, no idle-lease renewal) and
+// from the whiteboard-explore playbook. Its session row carries a marker
+// naming the spawning top-level lead's key in sessions.db's board_explorer
+// column (legacy split files carry it in board-explorer.json and are imported
+// on demand by ensureKey), written by the explore handler's playbook Bind
+// right after the child key is minted and before the key is handed out. The
+// marker admits exactly the two explorer tools against that lead's board
+// (whiteboardToolAccess): whiteboard.query as a non-touching snapshot read
+// (no seen marks, no knob writes, no idle-lease renewal) and
 // whiteboard.read_referenced. A system-prompt marker alone grants nothing.
 //
-// Like the sub-lead marker (session_sublead.go), the file sits outside
-// recordParts, so key.json rewrites never drop it, and an older daemon never
-// opens it.
+// Like the sub-lead marker (session_sublead.go), the marker sits outside
+// recordParts, so identity or part rewrites never drop it.
 const boardExplorerMarkerName = "board-explorer.json"
 
 const (
@@ -102,36 +98,41 @@ func (s *sessionStore) writeBoardExplorerMarker(key, boardKey string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.writeFileAtomic(filepath.Join(d.keyDir(key), boardExplorerMarkerName), payload); err != nil {
-		return err
-	}
-	boardKey = strings.TrimSpace(boardKey)
-	s.boardExplorer.Store(key, boardExplorerCacheEntry{boardKey, boardKey != ""})
-	return nil
+	unlock := s.lockSessionKey(d, key)
+	defer unlock()
+
+	err = s.withSessionDB(d, func(db *sessionDB) error {
+		return db.writeMarker(key, "board_explorer", payload)
+	})
+	// Clear any per-instance entry rather than retaining store-local marker
+	// state that cannot observe writes or reclaims from other stores.
+	s.boardExplorer.Delete(key)
+	return err
 }
 
 func (s *sessionStore) boardExplorerBoardKey(key string) (string, bool) {
-	if v, ok := s.boardExplorer.Load(key); ok {
-		entry := v
-		return entry.boardKey, entry.ok
-	}
 	d, err := s.dirs()
 	if err != nil || !sessionKeyFilenamePattern.MatchString(key) {
 		return "", false
 	}
-	entry := boardExplorerCacheEntry{}
-	data, err := wsstate.ReadFileOnce(filepath.Join(d.keyDir(key), boardExplorerMarkerName))
-	switch {
-	case err == nil:
-		var marker boardExplorerMarker
-		if json.Unmarshal(data, &marker) == nil && strings.TrimSpace(marker.BoardKey) != "" {
-			entry = boardExplorerCacheEntry{strings.TrimSpace(marker.BoardKey), true}
-		}
-	case !errors.Is(err, fs.ErrNotExist):
+	var data []byte
+	err = s.withSessionDB(d, func(db *sessionDB) error {
+		var rerr error
+		data, rerr = db.readMarker(key, "board_explorer")
+		return rerr
+	})
+	if err != nil || len(data) == 0 {
 		return "", false
 	}
-	s.boardExplorer.Store(key, entry)
-	return entry.boardKey, entry.ok
+	var marker boardExplorerMarker
+	if json.Unmarshal(data, &marker) != nil {
+		return "", false
+	}
+	boardKey := strings.TrimSpace(marker.BoardKey)
+	if boardKey == "" {
+		return "", false
+	}
+	return boardKey, true
 }
 
 func (s *Server) boardExplorerFor(key string, entry sessionEntry) (*subleadBoard, bool) {
@@ -155,8 +156,7 @@ func (s *sessionStore) peekWhiteboard(key string) (sessionRecord, error) {
 	if err != nil {
 		return sessionRecord{}, err
 	}
-	rec, _, err := loadRecordWithBoard(d, key, partKey|partWhiteboard, nil, s.readOnlyReader(d), func(rec *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader) error {
+	return s.loadRecordWithBoard(d, key, partKey|partWhiteboard, nil, func(rec *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader) error {
 		return s.readWhiteboardMode(rec, key, raw, legacy, false, boardReadFull)
 	})
-	return rec, err
 }
