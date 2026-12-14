@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,16 +27,68 @@ type trackerSessionFixture struct {
 	bo     *wstrackerhost.Host
 }
 
+var (
+	trackerGitConfigOnce sync.Once
+	trackerGitConfigDir  string
+	trackerGitConfigPath string
+	trackerGitConfigErr  error
+)
+
+func trackerGitConfigFile(t *testing.T) string {
+	t.Helper()
+	trackerGitConfigOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "ws-mcp-tracker-gitconfig-")
+		if err != nil {
+			trackerGitConfigErr = err
+			return
+		}
+		path := filepath.Join(dir, "gitconfig")
+		if err := os.WriteFile(path, []byte("[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n"), 0o644); err != nil {
+			_ = os.RemoveAll(dir)
+			trackerGitConfigErr = err
+			return
+		}
+		trackerGitConfigDir = dir
+		trackerGitConfigPath = path
+	})
+	if trackerGitConfigErr != nil {
+		t.Fatalf("create tracker gitconfig: %v", trackerGitConfigErr)
+	}
+	return trackerGitConfigPath
+}
+
+func cleanupTrackerGitConfig() {
+	if trackerGitConfigDir != "" {
+		_ = os.RemoveAll(trackerGitConfigDir)
+	}
+}
+
 // setTrackerGitEnv isolates the tracker's git from the developer's config
 // and allows the file transport the local bare remotes use.
 func setTrackerGitEnv(t *testing.T) {
 	t.Helper()
-	global := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(global, []byte("[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_GLOBAL", trackerGitConfigFile(t))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
+func TestSetTrackerGitEnvSharesCacheKey(t *testing.T) {
+	if k, ok := testGitEnvKey("initGit"); !ok || k == "" {
+		t.Fatalf("default TestMain env testGitEnvKey returned ok=%t key=%q, want ok=true and non-empty", ok, k)
+	}
+	var keys [2]string
+	for i := range keys {
+		t.Run(string(rune('a'+i)), func(t *testing.T) {
+			setTrackerGitEnv(t)
+			k, ok := testGitEnvKey("initGit")
+			if !ok || k == "" {
+				t.Fatalf("testGitEnvKey returned ok=%t key=%q, want ok=true and non-empty", ok, k)
+			}
+			keys[i] = k
+		})
+	}
+	if keys[0] != keys[1] {
+		t.Fatalf("setTrackerGitEnv produced distinct cache keys across subtests: %q != %q", keys[0], keys[1])
+	}
 }
 
 // newTrackerLeadFixture is a lead fixture with a fresh tracker link whose

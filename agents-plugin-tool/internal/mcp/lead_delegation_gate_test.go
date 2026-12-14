@@ -218,6 +218,78 @@ func TestLeadDelegationAllowlist(t *testing.T) {
 	})
 }
 
+func TestLeadDelegationScratchAllowlist(t *testing.T) {
+	t.Run("do-out and note allowed", func(t *testing.T) {
+		f, _ := newLeadGateFixture(t)
+		roots := f.s.leadGateRoots(f.root)
+		replyID := f.s.conversation
+		if !wsstate.ValidScratchSegment(replyID) {
+			t.Fatalf("unexpected replyID %q", replyID)
+		}
+		spillDir := filepath.Join(roots.cache, wsstate.ScratchDirName, replyID, doSpillDirName)
+		spillFile := filepath.Join(spillDir, "do-20261214T002737-345-5fd0a00a.json")
+		noteFile := filepath.Join(roots.cache, wsstate.ScratchDirName, replyID, "note.md")
+		mustWrite(t, filepath.Dir(spillFile), filepath.Base(spillFile), "{\"ok\":true}\n")
+		mustWrite(t, filepath.Dir(noteFile), filepath.Base(noteFile), "scratch note\n")
+
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"fs.read", map[string]any{"path": spillFile}},
+			{"fs.grep", map[string]any{"path": spillFile, "pattern": "ok"}},
+			{"fs.list", map[string]any{"path": spillDir}},
+			{"fs.glob", map[string]any{"path": spillDir, "pattern": "*.json"}},
+			{"fs.read", map[string]any{"path": noteFile}},
+		} {
+			if text, failed := f.call(tc.tool, tc.args); failed {
+				t.Fatalf("%s(%v) failed: %s", tc.tool, tc.args, text)
+			}
+		}
+		assertLeadNudge(t, f)
+	})
+
+	t.Run("bare scratch and invalid segment rejected", func(t *testing.T) {
+		for _, sub := range []string{
+			wsstate.ScratchDirName,
+			filepath.Join(wsstate.ScratchDirName, "BAD!"),
+		} {
+			t.Run(sub, func(t *testing.T) {
+				f, _ := newLeadGateFixture(t)
+				roots := f.s.leadGateRoots(f.root)
+				target := filepath.Join(roots.cache, sub)
+				if err := os.MkdirAll(target, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				text, failed := f.call("fs.list", map[string]any{"path": target})
+				if want := fmt.Sprintf(leadDelegationNudge, "fs.list", f.s.runtimeNamespace()); !failed || text != want {
+					t.Fatalf("got %v %q; want %q", failed, text, want)
+				}
+			})
+		}
+	})
+
+	t.Run("symlink escape rejected", func(t *testing.T) {
+		f, _ := newLeadGateFixture(t)
+		roots := f.s.leadGateRoots(f.root)
+		scratchDir := filepath.Join(roots.cache, wsstate.ScratchDirName, f.s.conversation)
+		if err := os.MkdirAll(scratchDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(scratchDir, "link")
+		if err := os.Symlink(filepath.Join(f.root, "src", "foo.go"), link); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			t.Fatal(err)
+		}
+		text, failed := f.call("fs.read", map[string]any{"path": link})
+		if want := fmt.Sprintf(leadDelegationNudge, "fs.read", f.s.runtimeNamespace()); !failed || text != want {
+			t.Fatalf("got %v %q; want %q", failed, text, want)
+		}
+	})
+}
+
 func TestLeadDelegationDescendantRoot(t *testing.T) {
 	f, _ := newLeadGateFixture(t)
 	root := t.TempDir()

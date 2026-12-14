@@ -217,25 +217,27 @@ func TestDoFSReadDefaultBudgetKeepsJSONMetadata(t *testing.T) {
 	mustWrite(t, fx.root, "template.html", content)
 	wantHash := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
 
-	resp := runDo(t, fx.s, fx.key, `return ws.fs.read({path:"template.html",format:"json"});`)
+	// Omitted max_bytes inside ws/do reads the whole file losslessly (under
+	// the 4 MiB ceiling); the script inspects it, since the outer return
+	// stays capped.
+	resp := runDo(t, fx.s, fx.key, `const r = ws.fs.read({path:"template.html",format:"json"});
+return {len: r.content.length, tail: r.content.slice(-24), truncated: r.truncated, next: r.next_offset === undefined && r.next_byte_offset === undefined, lines: r.total_lines, returned: r.lines_returned, sha: r.sha256};`)
 	result, ok := doValue(t, resp).(map[string]any)
 	if !ok {
 		t.Fatalf("omitted max_bytes result = %T", doValue(t, resp))
 	}
-	if result["truncated"] != true {
-		t.Fatalf("omitted max_bytes result is not truncated: %+v", result)
+	if result["truncated"] != false || result["next"] != true {
+		t.Fatalf("omitted max_bytes result is truncated: %+v", result)
 	}
-	if got, ok := result["content"].(string); !ok || len(got) != doFSReadDefaultMaxBytes {
-		t.Fatalf("omitted max_bytes content length = %v, want %d", result["content"], doFSReadDefaultMaxBytes)
+	// The content is ASCII, so JS string length equals the byte length.
+	if result["len"] != float64(len(content)) || result["tail"] != content[len(content)-24:] {
+		t.Fatalf("omitted max_bytes content = %+v, want length %d", result, len(content))
 	}
-	if got, ok := result["next_offset"].(float64); !ok || got != 0 {
-		t.Fatalf("next_offset = %v, want 0", result["next_offset"])
+	if result["lines"] != float64(4001) || result["returned"] != float64(4001) {
+		t.Fatalf("line metadata = %+v, want 4001 lines", result)
 	}
-	if got, ok := result["next_byte_offset"].(float64); !ok || got != float64(doFSReadDefaultMaxBytes) {
-		t.Fatalf("next_byte_offset = %v, want %d", result["next_byte_offset"], doFSReadDefaultMaxBytes)
-	}
-	if result["sha256"] != wantHash {
-		t.Fatalf("sha256 = %v, want %s", result["sha256"], wantHash)
+	if result["sha"] != wantHash {
+		t.Fatalf("sha256 = %v, want %s", result["sha"], wantHash)
 	}
 	resp = runDo(t, fx.s, fx.key, `return typeof ws.fs.read({path:"template.html"});`)
 	if got := doValue(t, resp); got != "string" {
@@ -253,9 +255,9 @@ return [result.content.length, result.truncated, result.next_byte_offset];`)
 
 	// A non-positive budget is treated like an omitted budget inside ws/do.
 	resp = runDo(t, fx.s, fx.key, `const result = ws.fs.read({path:"template.html",format:"json",max_bytes:0});
-return result.content.length;`)
-	if got := doValue(t, resp); got != float64(doFSReadDefaultMaxBytes) {
-		t.Fatalf("zero max_bytes result = %v, want %d", got, doFSReadDefaultMaxBytes)
+return [result.content.length, result.truncated];`)
+	if got, ok := doValue(t, resp).([]any); !ok || len(got) != 2 || got[0] != float64(len(content)) || got[1] != false {
+		t.Fatalf("zero max_bytes result = %v, want [%d false]", got, len(content))
 	}
 
 	// Direct MCP retains the established 64 KiB default.

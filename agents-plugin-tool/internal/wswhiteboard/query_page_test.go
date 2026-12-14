@@ -293,7 +293,7 @@ func TestQueryPageZeroHeadersMatchGreedyRenderer(t *testing.T) {
 	for budget := 1024; budget <= 5000; budget++ {
 		r.MaxBytes = budget
 		want := render(nil, 0)
-		if len(want.Text) > budget {
+		if full := len(want.Text); full > budget {
 			zeros := map[int]bool{}
 			cut := 12
 			if len(render(zeros, cut).Text) > budget {
@@ -311,6 +311,7 @@ func TestQueryPageZeroHeadersMatchGreedyRenderer(t *testing.T) {
 				}
 			}
 			want = render(zeros, cut)
+			want.FullBytes = full
 		}
 		got := FormatQueryOutput(r)
 		if !reflect.DeepEqual(got, want) || len(got.Text) > budget || !utf8.ValidString(got.Text) {

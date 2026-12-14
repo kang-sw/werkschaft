@@ -291,14 +291,17 @@ func (r *Runner) serveToken(w http.ResponseWriter, req *http.Request, op string)
 		return
 	}
 	if op == "compact" {
+		// hint is additive (T0): an older daemon's body struct without it
+		// ignores the field under plain json.Unmarshal.
 		var body struct {
 			Target string `json:"target"`
 			Resume *bool  `json:"resume"`
+			Hint   string `json:"hint"`
 		}
 		if !decode(w, req, &body) {
 			return
 		}
-		writeAnswer(w, http.StatusOK, r.Compact(caller.record().WSKey, body.Target, body.Resume), nil)
+		writeAnswer(w, http.StatusOK, r.CompactWithHint(caller.record().WSKey, body.Target, body.Resume, body.Hint), nil)
 		return
 	}
 	if op == "worktree.children" {
@@ -593,7 +596,7 @@ func (c *conv) steerWorker() {
 	// the drain and its coverage against Send, as kick does for prompts.
 	c.mu.Lock()
 	recs, _ := wsinbox.DrainSteer(c.inbox)
-	c.held = max(0, c.held-len(recs))
+	c.consumeHeldRecordsLocked(recs)
 	covered := c.sends
 	c.mu.Unlock()
 	c.inboxMutated(len(recs))
@@ -901,7 +904,8 @@ func (c *conv) saveSteered() {
 // running background tasks or its children: background work still running on
 // a worker (a harness background task, or a hosted exec job it owns), an
 // exec cutover instruction a worker's turn owes and no turn took yet
-// (sendCutoverInstruction), a child's report it holds and no turn took yet
+// (sendCutoverInstruction), an unread or queued exec completion notice not
+// refused by wake admission, a child's report it holds and no turn took yet
 // (steered and not taken, or kept for the next turn), or a child of its own
 // that is open (openChildOf). It runs in the loop.
 func (c *conv) holdsReport() bool {
@@ -914,7 +918,25 @@ func (c *conv) shellHoldsReport() bool {
 
 func (c *conv) otherWorkHoldsReport() bool {
 	return (!c.rec.Lead && (c.cutoverNudge != "" || c.cutoverInstructing)) ||
-		len(c.steered) > 0 || len(c.rec.Reports) > 0 || c.compactHoldsReport()
+		len(c.steered) > 0 || len(c.rec.Reports) > 0 || c.compactHoldsReport() ||
+		c.pendingExecNoticeHoldsReport()
+}
+
+// pendingExecNoticeHoldsReport reports whether an unread or queued exec
+// completion notice awaits a turn in memory without touching disk. Ordinary
+// user/mail sends do not hold an already-completed turn's report. A refused
+// wake leaves the conversation asleep, so it releases any held report instead
+// of holding.
+func (c *conv) pendingExecNoticeHoldsReport() bool {
+	if c.rec.Lead {
+		return false
+	}
+	c.mu.Lock()
+	wakeRefused := c.wakeRefused
+	heldExec := c.heldExec
+	queuedExec := slices.ContainsFunc(c.rec.Queued, func(q QueuedInput) bool { return q.Exec })
+	c.mu.Unlock()
+	return !wakeRefused && (heldExec > 0 || queuedExec)
 }
 
 func (c *conv) hasOpenReportChild() bool {

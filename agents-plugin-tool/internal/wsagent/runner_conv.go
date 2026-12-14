@@ -78,6 +78,7 @@ type conv struct {
 	lastErr   string
 	closed    bool
 	held      int // inbox messages, maintained at inbox changes/drains under mu
+	heldExec  int // exec completion notices in c.inbox, maintained alongside held under mu
 	hidden    bool
 	// syncSlotOnStart tells loop() to run reconcileAdoptedAccountSlot before
 	// entering its select loop (before any kick, inbox, or mail is admitted),
@@ -203,8 +204,8 @@ type conv struct {
 	commands        []wslive.SlashCommand
 	offeredCommands []wslive.SlashCommand // under mu; roster command inheritance never reads the live writer
 	// heldKinds memoizes refreshHeld's reads under mu: held entry name ->
-	// whether it is a message (not an interrupt entry).
-	heldKinds map[string]bool
+	// message and exec-notice classification.
+	heldKinds map[string]heldKind
 
 	// Compaction state is loop-owned, never persisted per observation.
 	compactPending                                   *compactRequest
@@ -291,19 +292,17 @@ type conv struct {
 	// before the next tool boundary, daemon-initiated interrupt vs cap abort
 	// (both distinct from interruptAsked), direct-rotation request, per-turn
 	// auto-rotation count, and consecutive compactions that left usage >= hard.
-	compactHardBoundaries, compactNoShrink                                                                        int
-	compactHardStepPending                                                                                        bool
-	compactHardInterrupt, compactHardAbort                                                                        bool
-	compactHardForce                                                                                              bool
-	compactTurnRotations                                                                                          int
-	compactFloorCheck                                                                                             compactionFloorCheck
-	compactPostRotationCheck                                                                                      bool
-	compactPostRotationNoShrink                                                                                   int
-	compactNativeFallbackPercent                                                                                  int
-	compactStage1Reinduced, compactNativeFallbackDeferred                                                         bool
-	compactContinueAtIdle, compactIdleInternal                                                                    bool
-	replayCompactEnded, replayCompactFailed                                                                       bool
-	compactStage1Active, compactStage1Resume, compactStage1Internal, compactStage1Auto, compactStage1UsageLimited bool
+	compactHardBoundaries, compactNoShrink     int
+	compactHardStepPending                     bool
+	compactHardInterrupt, compactHardAbort     bool
+	compactHardForce                           bool
+	compactTurnRotations                       int
+	compactFloorCheck                          compactionFloorCheck
+	compactPostRotationCheck                   bool
+	compactPostRotationNoShrink                int
+	compactNativeFallbackPercent               int
+	compactContinueAtIdle, compactIdleInternal bool
+	replayCompactEnded, replayCompactFailed    bool
 	// Account-slot boundary state (loop-owned, in-memory only).
 	accountSlotBoundaryPending bool
 	slot2aVerifyPending        bool
@@ -756,7 +755,7 @@ func (c *conv) loop() {
 	// can establish absence or stop it; otherwise releaseHolder could forget
 	// a still-running process and a later unhide could launch a second one.
 	if c.hidden && c.r.scanDone() {
-		c.stopProcess("")
+		c.requestStop("")
 		if err := c.retireHolder(); err != nil {
 			c.setStatus(func() { c.lastErr = "archive process: " + err.Error() })
 		}

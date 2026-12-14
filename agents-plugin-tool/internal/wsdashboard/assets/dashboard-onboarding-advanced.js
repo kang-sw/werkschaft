@@ -406,18 +406,6 @@
           { value: "native", label: "js.onboarding.compaction.mode.native" }
         ]
       }));
-      modeList.appendChild(makeChoiceRow(ctx, isDisposed, {
-        key: "compaction.summary_mode",
-        scope: "global",
-        harness: "*",
-        label: "js.onboarding.compaction.summary_mode.label",
-        desc: "js.onboarding.compaction.summary_mode.desc",
-        fallback: "pooled",
-        options: [
-          { value: "self", label: "js.onboarding.compaction.summary.self" },
-          { value: "pooled", label: "js.onboarding.compaction.summary.pooled" }
-        ]
-      }));
       modeSection.appendChild(modeList);
       root.appendChild(modeSection);
 

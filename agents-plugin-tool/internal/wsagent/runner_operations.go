@@ -359,7 +359,7 @@ func (r *Runner) Interrupt(id string) (State, []string, error) {
 		c.mu.Lock()
 		held, _, err := wsinbox.Interrupt(c.inbox, r.opts.Now())
 		if err == nil {
-			c.held = 0
+			c.held, c.heldExec, c.heldKinds = 0, 0, nil
 		}
 		c.mu.Unlock()
 		if err != nil {
@@ -373,6 +373,7 @@ func (r *Runner) Interrupt(id string) (State, []string, error) {
 		c.cancelQuotaContinuation(false)
 		fencedGen = r.fenceWebResearchInterrupt(id, c.turnGen.Load())
 		c.checkInterrupt()
+		c.releaseHeld()
 		return nil
 	})
 	r.stopWebResearchUpTo(id, fencedGen)
@@ -393,7 +394,7 @@ func (r *Runner) stop(id string, safeOnly bool) (State, error) {
 		if safeOnly && !r.admitsSafeStop(id, c) {
 			return &requestError{status: http.StatusConflict, msg: "session no longer safe to stop"}
 		}
-		c.stopProcess("")
+		c.requestStop("")
 		return nil
 	})
 }

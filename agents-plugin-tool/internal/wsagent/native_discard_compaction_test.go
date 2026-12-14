@@ -140,15 +140,15 @@ func TestCompactionNativeDiscardWarning(t *testing.T) {
 }
 
 func TestCompactionNativeDiscardPooledCompletion(t *testing.T) {
-	for _, mode := range []string{"success", "late ID", "failed completion", "aborted", "superseded"} {
+	// Retire-first closes the holder before the summary starts, so no native
+	// session ID can arrive late from it; the record's ID at retirement is the
+	// one the completed rotation discards.
+	for _, mode := range []string{"success", "failed completion", "aborted", "superseded"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeDiscardMigrationFixture(t, BackendClaude)
 			pool := newControlledSummaryPool()
 			installPooledSummary(t, f.runner, pool)
 			c := f.runner.conv(f.id)
-			if mode == "late ID" {
-				c.do(func() { c.update(func(rec *Record) { rec.SessionID = "" }) })
-			}
 			var err error
 			c.do(func() {
 				c.refreshCompaction()
@@ -165,15 +165,9 @@ func TestCompactionNativeDiscardPooledCompletion(t *testing.T) {
 			case <-timer.C:
 				t.Fatal("summary pool was not entered")
 			}
-			// The entered pool is deliberately held: the old process is still live.
+			// The entered pool is deliberately held: the holder already retired,
+			// yet nothing is discarded before the rotation completes.
 			assertDiscardPresent(t, f.nativePath(f.source))
-			if mode == "late ID" {
-				f.backend.latest().events <- Event{SessionID: f.session}
-				wstestutil.Wait(t, "old process late native ID", func() (bool, string) {
-					rec := c.record()
-					return rec.SessionID == f.session, rec.SessionID
-				})
-			}
 			switch mode {
 			case "failed completion":
 				f.backend.mu.Lock()
@@ -186,7 +180,7 @@ func TestCompactionNativeDiscardPooledCompletion(t *testing.T) {
 			}
 			close(pool.release)
 			wstestutil.WaitSignal(t, "pooled rotation completion", pending.done)
-			wantDiscard := mode == "success" || mode == "late ID"
+			wantDiscard := mode == "success"
 			if (pending.err == nil) != wantDiscard {
 				t.Fatalf("completion=%v want discard=%v", pending.err, wantDiscard)
 			}

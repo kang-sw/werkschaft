@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdo"
 )
 
 const (
@@ -430,6 +431,15 @@ func (s *Server) handleConvRead(ctx context.Context, id json.RawMessage, args ma
 	if maxBytes < 0 {
 		return toolTextResponse(id, "", fmt.Errorf("%s: max_bytes must be 0 or greater", tool))
 	}
+	// Inside ws/do the call budget's ceiling replaces the 64 KiB clamp and an
+	// omitted (or 0) max_bytes reads up to it; only a positive max_bytes
+	// authorizes a truncated slice or clipped window.
+	budget, inDo := wsdo.CallBudgetFrom(ctx)
+	explicitMax, ceiling := maxBytes > 0, 0
+	if inDo {
+		ceiling = budget.Max()
+		maxBytes = budget.Clamp(maxBytes)
+	}
 	byteOffset, err := exactIntegerArgument(args, "byte_offset", 0)
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
@@ -455,9 +465,13 @@ func (s *Server) handleConvRead(ctx context.Context, id json.RawMessage, args ma
 		HasAfter:        hasAfter,
 		ByteOffset:      byteOffset,
 		MaxBytes:        maxBytes,
+		MaxBytesCeiling: ceiling,
 	})
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
+	}
+	if inDo && !explicitMax && (res.HasMore || res.WindowClipped) {
+		return toolTextResponse(id, "", budget.Exceeded(tool, -1, "byte_offset, context_before/context_after, or max_bytes for a truncated slice"))
 	}
 	if wantsJSON(args) {
 		return toolJSONResponse(id, res, nil)

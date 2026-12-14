@@ -175,7 +175,7 @@ func (r *Runner) IsConversationOpen(id string) bool {
 // fresh session.
 func (r *Runner) RotateCompanion(wsKey string) CompactResult {
 	resume := false
-	return r.compactSession(wsKey, "", &resume, nil, true)
+	return r.compactSession(wsKey, "", &resume, nil, true, "")
 }
 
 // SwitchCompanionHarness switches the hosted session identified by wsKey onto

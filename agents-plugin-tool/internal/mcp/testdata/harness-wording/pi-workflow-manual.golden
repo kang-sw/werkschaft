@@ -13,7 +13,7 @@ If the host shows this result truncated or saved to a file, read it in full befo
 
 Continue the invoking flow without acknowledgement. Core flows (`ws:lead-ticket`, `ws:lead-delegate`, `ws:lead-run`, `ws:lead-review`) live in the sections below; delegation preferences route through them and their handlers or workers, never around them. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
 
-MCP schemas govern parameters. **Read truncated or file-saved results in full before acting.** One key tracks one workflow in one worktree or plain folder; reuse it across calls and compaction.
+MCP schemas govern parameters. **Read truncated or file-saved instructions, tickets, and review findings in full before acting**; for large data or `ws/do` scratch spills, filter in JS or delegate the path instead of reading raw dumps in full. One key tracks one workflow in one worktree or plain folder; reuse it across calls and compaction.
 
 **Language boundary.**
 - User-facing text uses `workflow.lang` when set, else English: user replies (chat and whiteboard), ticket frontmatter `title:`, and user-facing agent labels.
@@ -129,7 +129,7 @@ On `<ws:ucmd-add>` or for repeatable shell commands, register or withdraw a dash
 ### Git
 
 - Prefer `ws/git.*`; use native Git only for unsupported operations or read-only diagnosis. Flow-owned `git.*` stays lead-owned.
-- Merge via `ws/git.merge` with release gates. On `review_watermark_sweep`, run the immediate sweep per `ws:lead-review` (`### Immediate sweep`). Alert the user via `ws/whiteboard.update` and `ws/session.call_user` on real merge/tool/ledger failures, `review_watermark_diverged`, explicit `require` (`review_watermark`) refusals, or issues needing user judgment; follow the diagnostic rather than replanning around a refusal.
+- Merge via `ws/git.merge` with release gates. On `review_watermark_sweep`, claim the reported range and run the immediate sweep per `ws:lead-review` (`### Immediate sweep`), including while earlier claimed sweeps run. Alert the user via `ws/whiteboard.update` and `ws/session.call_user` on real merge/tool/ledger failures, `review_watermark_diverged`, explicit `require` (`review_watermark`) refusals, or issues needing user judgment; follow the diagnostic rather than replanning around a refusal.
 - Root `HEAD` on `impl/*` is worker-owned (banner names parent). For housekeeping meanwhile, acquire a `housekeeping` worktree on `<parent>`, commit with its key, and release **before** parent checkout or merge.
 - Acquire checkouts via `worktree.acquire` (`full` unless a profile below fits; `housekeeping` is `ai-docs`-only and cannot build; reuse needs the same profile). Never run `git worktree add` or native switches; relay `nudge` entries (user owns removal).
 - Non-leaf write agents own pooled checkouts. Reuse children at unreleased paths or release via ancestor `worktree.release(path)`; `force` is root-lead-only.
@@ -262,7 +262,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 
 - Show raw output and stop on a malformed report. Digest status, landed work, decisions, open items, and tests; relay `tell_user` and `ask` in the user's language without adding or dropping anything.
 - Before any HEAD-relative write, check `git.status`: stay on `impl` if continuing, else commit or stash and restore the starting branch.
-- **`done` + `next: merge`:** release any checkout, then call `ws/git.merge` (auto on `merge_confirm: skip`, else on approval); in serial mode, sequence merges after any in-flight immediate sweep. Follow `### Git` on watermark diagnostics or any non-`merged` status (send conflicts to Delegate), and ask to close the parent epic if its last open child landed.
+- **`done` + `next: merge`:** release any checkout, then call `ws/git.merge` (auto on `merge_confirm: skip`, else on approval); in serial mode, sequence merges after any active immediate sweep. Follow `### Git` on watermark diagnostics or any non-`merged` status (send conflicts to Delegate), and ask to close the parent epic if its last open child landed.
 - **`done` + `next: keep-branch`:** keep `impl` and `HEAD`; merge mid-ticket only for a dependency via the same gate.
 - **`ask-user`:** answer with source if settled; else ask the user and resume or merge under the same gates.
 - **`blocked` + `next: retry`:** retry **once total per run** with the retry playbook on the same branch and `retry_context:`; a second retry or failed `xlarge` goes to the user.
@@ -276,7 +276,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 - Get approval once per run (worktree or parallel instructions count), run **Bundled launch** `ticket-batch-selector` (pass `not-assigned` if given), authority: "read-only", and show its batch unless approved (its size is the cap).
 - Per ticket: finish **Spawn 1–3**, call `ws/git.resolve_impl_branch` and `worktree.acquire(profile: "full")`, then launch with `worktree: <path>` (`root_override` plus `worktree` on fallback) and `Branch: <branch>`, handling arrivals as they land.
 - Follow any route verdict other than `continue` as reported, integrating per active parallel mode. When no parallel mode section is injected, plan two or more same-target branches with `ws/git.merge_plan(format: "json")` (32-branch batches, landing clean waves serially, replanning after each wave, and parallelizing conflict clusters only when mutually listed in `parallel_safe_with`), or land one branch at a time and compare any moved target against `git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch>` before `git.merge`, sending any interaction or conflict to Delegate.
-- On `review_watermark_sweep`, launch the parallel snapshot sweep per `ws:lead-review` (`### Immediate sweep`) and keep landing clean merges while it runs; follow `### Git` on any merge refusal or watermark diagnostic.
+- On `review_watermark_sweep`, claim and commit the reported range on the review track, launch the parallel snapshot sweep per `ws:lead-review` (`### Immediate sweep`) — including while earlier claimed sweeps run — and keep landing clean merges; follow `### Git` on any merge refusal or watermark diagnostic.
 
 ### End the turn
 
@@ -326,25 +326,28 @@ Dispatch **Bundled launch** `review-handler`, authority: "workdir-write", with c
 Scenario: branch | range. Mode: full | lite (default full; range always full). Range: <base>..<head>. Config: <path> | none.
 Authority: <ticket or inline contract> | none. Block ticket: <stem> | none.
 Release gate: yes | no. Stamp: track | return (default track). Accepted dispositions: <finding ID and disposition> | none.
-Retry: <prior findings artifact and prior reviewed SHA> | none.
+Retry: <prior findings artifact and prior reviewed SHA or repair range> | none.
 ```
 
-Relay findings, outcome, and the handler's `suite:` line(s) in the user's language; on `ask-user`, ask and resume the same handler. On ranges, commit the stamped ledger (after appending any returned `stamps:` via `ws/review.stamp`) via `ws/git.commit` with `followups` (`category: "review"`, `<path>:<line> <summary>` per level, plus `important` for accepted unfixed Important findings); `git.followups` reads them at ship. Record release-gate `concern` IDs and dispositions in `## AI Context`.
+Relay findings, outcome, and the handler's `suite:` line(s) in the user's language; on `ask-user`, ask and resume the same handler. On ranges, commit the stamped ledger (after appending any returned `stamps:` via `ws/review.stamp`) via `ws/git.commit` with `followups` (`category: "review"`, `<path>:<line> <summary>` per level, plus `important` for accepted unfixed Important findings); `git.followups` reads them at ship. Record release-gate `concern` IDs and dispositions in `## AI Context`. Only immediate sweeps stamp `claimed`; ordinary and release-gate range reviews stamp clearing verdicts only.
 
 ### Immediate sweep
 
-When `ws/git.merge` signals `review_watermark_sweep` or `ws/review.marker` reports due, dispatch `review-handler` over the range unless a sweep is already running on this track.
-- In parallel/worktree mode, use a separate pooled `full` checkout pinned to the range head with `Stamp: return` while merges continue; apply returned stamps via `ws/review.stamp`, commit the ledger on the review track, then release the worktree and scratch branch. In serial mode, use the current checkout with `Stamp: track` and wait before the next review-track merge.
-- On findings, own clearly bounded repairs that need no policy/design decision: delegate, verify, merge, and re-review without asking first; escalate design/policy calls, large changes, or hard failures to the user. Unfixed findings remain real debt; review followup notes are rarely revisited.
-- Before a release-gate review, wait for any in-flight immediate sweep to finish.
+When `ws/git.merge` signals `review_watermark_sweep` or `ws/review.marker` reports due, dispatch a sweep over `<claimed_head>..<head>` (or from the frontier head when `claimed_head` is unset) whenever due — including while earlier claimed sweeps still run:
+1. **Claim:** on the review track, record `ws/review.stamp(base: <base>, head: <orig>, verdict: "claimed")` and commit the ledger so `claimed_head` advances immediately while the release frontier stays at `<base>` (allowing disjoint parallel sweeps without overlap).
+2. **Review:** in parallel/worktree mode, run `review-handler` in a pooled `full` checkout pinned to `<orig>` with `Stamp: return` while review-track merges continue; apply returned stamps on the review track via `ws/review.stamp`, commit the ledger, and release the worktree and scratch branch. In serial mode, use the current checkout with `Stamp: track` and wait before the next review-track merge.
+3. **Repair and close:** on findings, own clearly bounded repairs autonomously without asking first (unfixed findings remain real debt; review followups are rarely revisited): repair on a normal `impl/<track>/*` branch, run targeted repair-diff re-review over `<repair-base>..<fix-head>` with the prior findings artifact, merge repair commit `M` onto the review track, and close the slice on the review track — stamp `<base>..<M>: pass` if `M`'s first parent is `<orig>` (no intervening review-track commits), else `<base>..<orig>: pass` with `ref: "fix:<M>"` (full 40-hex SHA). Close a blocked slice the same way after its repair merges rather than re-claiming. Escalate design/policy calls, large changes, or hard failures to the user.
+4. **Stalled claims:** an `open_claims` entry from `ws/review.marker(format: json)` is stalled when you have no live `review-handler` covering it (e.g., after compaction, host handoff, or an exit without a stamp — never by elapsed time). Re-dispatch `review-handler` once over the same `<base>..<orig>` (re-stamping the identical `claimed` line is an idempotent no-op); if re-dispatch is impossible or fails again, escalate to the user. Before a release-gate review, wait for or resolve any `open_claims`.
 
 ### Outcome
 
 - **`clear`:** on a branch, merge per Merge Approval Method (else ask "Merge?") and notify per Notification Method; on a range, the ledger commit ends the flow.
-- **`fix` (ordinary review):** ask whether to fix locally or pass to the contributor. Local repairs go to Delegate with findings path and target (`ws:lead-ticket` and `ws:lead-run` **only when Delegate's Gate requires a ticket**); contributor findings use Comment Method or hand over the path.
-- **Re-review:** pass the prior findings artifact **and prior reviewed SHA on every retry**, keeping the original base while extending head through repairs.
+- **`fix`:**
+  - *Ordinary review:* ask whether to fix locally or pass to the contributor. Local repairs go to Delegate with findings path and target (`ws:lead-ticket` and `ws:lead-run` **only when Delegate's Gate requires a ticket**); contributor findings use Comment Method or hand over the path.
+  - *Immediate sweep:* own bounded repairs autonomously per `### Immediate sweep` without asking; escalate design/policy calls, large changes, or hard failures.
+- **Re-review:** for repairs on an `impl/<track>/*` branch, run targeted repair-diff re-review over only `<repair-base>..<fix-head>` with `Retry:` supplying the prior findings artifact (never swallowing unrelated review-track merges); keep the original base while extending head only when re-reviewing a single branch PR itself.
 - **`judgment`:** discuss ordinary reviews under `### Discussion`; return unresolved release-gate decisions to Ship.
-- **Release gate (`yes` only):** allow one repair and re-review round; stop on repeated root cause, second failed repair, or scope growth, leaving blockers open. Return one terminal result to `ws:lead-ship` (`ws/playbook.read(name: "lead-ship")`) with reviewed SHA, eligible cut SHA or `none`, and open finding IDs.
+- **Release gate (`yes` only):** allow one repair and re-review round; stop on repeated root cause, second failed repair, or scope growth, leaving blockers open. Return one terminal result to `ws:lead-ship` (`ws/playbook.read(name: "lead-ship")`) with reviewed SHA, eligible cut SHA (the fully cleared `HEAD`, or the folded frontier head from `ws/review.marker(format: json)` only when `pending_fix_heads` is empty, else `none`), and open finding IDs.
 
 ### Stops and output
 

@@ -413,7 +413,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "session.children":
 		return s.handleSessionChildren(req.ID, params.Arguments)
 	case listUserCommandsTool, registerUserCommandTool, unregisterUserCommandTool:
-		return s.handleUserCommandTool(req.ID, params.Name, params.Arguments)
+		return s.handleUserCommandTool(ctx, req.ID, params.Name, params.Arguments)
 	case "session.request_hire", "session.roster":
 		return s.handleSessionHire(req.ID, params.Name, params.Arguments)
 	case sessionCallUserTool:
@@ -469,7 +469,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		"exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callExec(ctx, req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.read", "fs.grep", "fs.list", "fs.glob":
-		return s.callFS(req.ID, params.Name, params.Arguments, params.Meta)
+		return s.callFS(ctx, req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.edit", "fs.write":
 		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts)
 	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioMaterializeTool, studioInspectTool, studioPreviewTool, studioCaptureTool, studioViewAttachmentTool:
@@ -491,13 +491,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "git.status":
 		return s.handleGitStatus(req.ID, params.Arguments, params.Meta)
 	case "git.diff":
-		return s.handleGitDiff(req.ID, params.Arguments, params.Meta)
+		return s.handleGitDiff(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.log":
-		return s.handleGitLog(req.ID, params.Arguments, params.Meta)
+		return s.handleGitLog(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.followups":
 		return s.handleGitFollowups(req.ID, params.Arguments, params.Meta)
 	case "rationale.query":
-		return s.handleRationaleQuery(req.ID, params.Arguments, params.Meta)
+		return s.handleRationaleQuery(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.merge_plan":
 		return s.handleGitMergePlan(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.merge_base":
@@ -549,9 +549,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "whiteboard.update":
 		return s.handleWhiteboardUpdate(req.ID, params.Arguments, sublead)
 	case "whiteboard.query":
-		return s.handleWhiteboardQuery(req.ID, params.Arguments, sublead)
+		return s.handleWhiteboardQuery(ctx, req.ID, params.Arguments, sublead)
 	case whiteboardReadReferencedTool:
-		return s.handleWhiteboardReadReferenced(req.ID, params.Arguments, sublead)
+		return s.handleWhiteboardReadReferenced(ctx, req.ID, params.Arguments, sublead)
 	case whiteboardLoadTool:
 		return s.handleWhiteboardLoad(req.ID, params.Arguments)
 	case "tracker.update":
@@ -569,7 +569,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case wikiUpdateTool:
 		return s.handleWikiUpdate(ctx, req.ID, params.Arguments)
 	case "tickets.query":
-		return s.handleTicketsQuery(req.ID, params.Arguments, params.Meta)
+		return s.handleTicketsQuery(ctx, req.ID, params.Arguments, params.Meta)
 	case "tickets.close":
 		return s.handleTicketsClose(ctx, req.ID, params.Arguments, params.Meta, callerKey)
 	case "review.marker":
@@ -621,6 +621,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleDaemonTool(ctx, req.ID, params.Name, params.Arguments, callerFound && caller.companionRole == CompanionRoleWork)
 	case convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convRevealTool, convBoardTool, convWorkspaceTool:
 		return s.handleConvTool(ctx, req.ID, params.Name, params.Arguments, params.Meta)
+	case transcriptSearchTool, transcriptReadTool:
+		return s.handleTranscriptTool(ctx, req.ID, params.Name, params.Arguments)
 	case "mailbox.send":
 		return s.handleMailboxSend(req.ID, params.Arguments)
 	case "mailbox.recv":

@@ -41,7 +41,7 @@ func returnShapeGitWorktreeHandlers(t *testing.T, samples *returnShapeSamples) {
 	}
 	status := samples.response("git.status", s.handleGitStatus(id, args(map[string]any{}), nil))
 	nonempty("git.status", "changed_files", status)
-	diff := samples.response("git.diff", s.handleGitDiff(id, args(map[string]any{}), nil)).(map[string]any)
+	diff := samples.response("git.diff", s.handleGitDiff(context.Background(), id, args(map[string]any{}), nil)).(map[string]any)
 	if diff["output"] == "" {
 		t.Fatal("git.diff must exercise an actual changed file")
 	}
@@ -51,7 +51,7 @@ func returnShapeGitWorktreeHandlers(t *testing.T, samples *returnShapeSamples) {
 		"expected_branch": source,
 		"followups":       []any{map[string]any{"category": "review", "level": "minor", "content": "Contract fixture followup"}},
 	}), nil))
-	log := samples.response("git.log", s.handleGitLog(id, args(map[string]any{"include_body": true}), nil))
+	log := samples.response("git.log", s.handleGitLog(context.Background(), id, args(map[string]any{"include_body": true}), nil))
 	nonempty("git.log", "commits", log)
 	followups := samples.response("git.followups", s.handleGitFollowups(id, args(map[string]any{}), nil))
 	nonempty("git.followups", "followups", followups)

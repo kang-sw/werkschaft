@@ -60,6 +60,13 @@ func (a *werkAudit) checkpoint(l werk.Line) wsaudit.Envelope {
 			setMeta(&ev, wsaudit.MetaCompactionSummary, meta)
 		}
 	}
+	if link := l.CutLink; link != nil {
+		if ev.Meta == nil {
+			ev.Meta = map[string]any{}
+		}
+		// The same additive linkage the external rotation writes.
+		addCutLinkMeta(ev.Meta, link.PrevCutID, link.Pass, link.Omitted)
+	}
 	return ev
 }
 

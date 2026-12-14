@@ -30,20 +30,24 @@ func view(t *testing.T, s *Store, session string) View {
 // hook: a ring that dropped older segments to its cap reports Cut, live and
 // after a restart; whole-ring time retention leaves no evidence, so a ring
 // the session starts afterwards is uncut; an unknown session is empty.
-func TestViewReportsCapacityCutNotWholeRingRemoval(t *testing.T) {
+func TestViewReportsCapacityCutNotWholeRingRemovalSmall(t *testing.T) {
+	testViewReportsCapacityCutNotWholeRingRemoval(t, fastStress)
+}
+
+func testViewReportsCapacityCutNotWholeRingRemoval(t *testing.T, sc stressScale) {
 	ctx := context.Background()
 	root := tempRoot(t)
 	clock := &fakeClock{now: time.Now()}
-	lim := smallLimits(64 * mib)
-	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now })
+	lim := sc.lim(smallLimits(64 * mib))
+	s, _ := sc.open(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now })
 	if v := view(t, s, "nobody"); len(v.Events) != 0 || v.Cut {
 		t.Fatalf("unknown session view = %d events, cut %v", len(v.Events), v.Cut)
 	}
-	fill(t, s, "sess", 1, 20)
+	fillSized(t, s, "sess", 1, 20, sc.n(60*1024))
 	if v := view(t, s, "sess"); v.Cut || len(v.Events) != 20 {
 		t.Fatalf("uncut ring: %d events, cut %v", len(v.Events), v.Cut)
 	}
-	fill(t, s, "sess", 21, 130) // through the 4 MiB cap
+	fillSized(t, s, "sess", 21, 130, sc.n(60*1024)) // through the 4 MiB cap
 	v := view(t, s, "sess")
 	if !v.Cut || len(v.Events) == 0 || v.Events[0].Seq == 1 {
 		t.Fatalf("evicted ring: %d events from seq %d, cut %v", len(v.Events), v.Events[0].Seq, v.Cut)
@@ -55,7 +59,7 @@ func TestViewReportsCapacityCutNotWholeRingRemoval(t *testing.T) {
 	}
 	_ = s.Close()
 
-	s2, _ := openTest(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now })
+	s2, _ := sc.open(t, root, func(o *Options) { o.Limits = lim; o.Now = clock.Now })
 	if v := view(t, s2, "sess"); !v.Cut || len(v.Events) == 0 {
 		t.Fatalf("recovered evicted ring: %d events, cut %v", len(v.Events), v.Cut)
 	}
@@ -77,15 +81,19 @@ func TestViewReportsCapacityCutNotWholeRingRemoval(t *testing.T) {
 // for as long as it likes holds no lock the writer needs: appends and an
 // eviction land while the snapshot is still being read, and the snapshot
 // keeps the events it was taken with.
-func TestViewSnapshotNeverHoldsUpTheWriter(t *testing.T) {
-	s, _ := openTest(t, tempRoot(t), func(o *Options) { o.Limits = smallLimits(64 * mib) })
-	fill(t, s, "sess", 1, 10)
+func TestViewSnapshotNeverHoldsUpTheWriterSmall(t *testing.T) {
+	testViewSnapshotNeverHoldsUpTheWriter(t, fastStress)
+}
+
+func testViewSnapshotNeverHoldsUpTheWriter(t *testing.T, sc stressScale) {
+	s, _ := sc.open(t, tempRoot(t), func(o *Options) { o.Limits = sc.lim(smallLimits(64 * mib)) })
+	fillSized(t, s, "sess", 1, 10, sc.n(60*1024))
 	snap := view(t, s, "sess")
 	first := snap.Events[0].ID
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		fill(t, s, "sess", 11, 130) // appends and evicts while snap is held
+		fillSized(t, s, "sess", 11, 130, sc.n(60*1024)) // appends and evicts while snap is held
 	}()
 	select {
 	case <-done:

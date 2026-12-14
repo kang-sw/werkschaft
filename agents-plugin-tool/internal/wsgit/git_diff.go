@@ -21,10 +21,10 @@ type DiffResult struct {
 	Range  string   `json:"range,omitempty"`
 	Paths  []string `json:"paths,omitempty"`
 	Output string   `json:"output"`
-	// Truncated and OutputBytes report a bounded Output: ws/do byte-slices
-	// its formatted response, so the tool surface caps the diff before
-	// encoding and tells the caller how to narrow the request. Both are
-	// additive (T0): absent unless the output was truncated.
+	// Truncated and OutputBytes report a bounded Output: a direct tool call
+	// caps the diff before encoding and tells the caller how to narrow the
+	// request (inner ws/do calls are served whole or fail closed instead).
+	// Both are additive (T0): absent unless the output was truncated.
 	Truncated   bool `json:"truncated,omitempty"`
 	OutputBytes int  `json:"output_bytes,omitempty"`
 }
@@ -34,8 +34,8 @@ type DiffResult struct {
 // DiffJSONByteLimit in TruncateDiffResult.
 const DiffOutputByteLimit = 32768
 
-// DiffJSONByteLimit caps the compact JSON encoding of a served DiffResult,
-// safely below ws/do's 49152-byte MaxReturnBytes. JSON escaping inflates
+// DiffJSONByteLimit caps the compact JSON encoding of a directly served
+// DiffResult, safely below ws/do's 49152-byte outer MaxReturnBytes. JSON escaping inflates
 // quotes and backslashes (2 bytes each) and control bytes (6 bytes each as
 // \u00XX), so dense-escape diffs shrink below the raw cap until the whole
 // encoded result fits; the ws/do reply then stays parseable instead of being
@@ -91,8 +91,8 @@ func TruncateDiffResult(result DiffResult) DiffResult {
 	return result
 }
 
-// encodedDiffSize mirrors the ws/do success path: a compact JSON encoding
-// with HTML escaping disabled, the exact byte range ws/do slices at
+// encodedDiffSize mirrors the ws/do outer return path: a compact JSON
+// encoding with HTML escaping disabled, the exact byte range ws/do slices at
 // MaxReturnBytes. DiffResult holds only JSON-native fields, so encoding
 // cannot fail.
 func encodedDiffSize(result DiffResult) int {

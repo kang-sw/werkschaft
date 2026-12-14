@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,18 +160,50 @@ func newLockedMCPFixture(t *testing.T, binary string) *hostedExecFixture {
 	return &hostedExecFixture{t: t, s: s, root: root, key: key, hosted: hosted, manager: manager, sessions: sessions}
 }
 
+var (
+	sharedExecLockedBinOnce sync.Once
+	sharedExecLockedBinDir  string
+	sharedExecLockedBinPath string
+	sharedExecLockedBinErr  error
+)
+
+func cleanupSharedExecLockedBin() {
+	if sharedExecLockedBinDir != "" {
+		removeTestTreeAll(sharedExecLockedBinDir)
+	}
+}
+
+func sharedExecLockedTestBin(t *testing.T) string {
+	t.Helper()
+	sharedExecLockedBinOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "ws-mcp-exec-locked-bin-")
+		if err != nil {
+			sharedExecLockedBinErr = fmt.Errorf("create shared exec.locked test bin dir: %w", err)
+			return
+		}
+		sharedExecLockedBinDir = dir
+		bin := filepath.Join(dir, "ws-mcp")
+		if runtime.GOOS == "windows" {
+			bin += ".exe"
+		}
+		build := exec.Command("go", "build", "-o", bin, "../../cmd/ws-mcp")
+		if out, err := build.CombinedOutput(); err != nil {
+			sharedExecLockedBinErr = fmt.Errorf("build: %v\n%s", err, out)
+			return
+		}
+		sharedExecLockedBinPath = bin
+	})
+	if sharedExecLockedBinErr != nil {
+		t.Fatal(sharedExecLockedBinErr)
+	}
+	return sharedExecLockedBinPath
+}
+
 func TestExecLockedReadOnlyPayloadPolicy(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real controller and holder")
 	}
-	binary := filepath.Join(t.TempDir(), "ws-mcp")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, "../../cmd/ws-mcp")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	binary := sharedExecLockedTestBin(t)
 	for _, harness := range []string{"codex", "claude"} {
 		t.Run(harness, func(t *testing.T) {
 			fx := newLockedMCPFixture(t, binary)
@@ -354,13 +388,7 @@ func TestWave2aExecLockedValidationAndFormatting(t *testing.T) {
 }
 
 func TestExecLockedLegacyLaneTolerance(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "ws-mcp")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if out, err := exec.Command("go", "build", "-o", binary, "../../cmd/ws-mcp").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	binary := sharedExecLockedTestBin(t)
 	fx := newLockedMCPFixture(t, binary)
 	for _, lane := range []any{"parallel", "lite", "../lane", nil, 17} {
 		args := map[string]any{"cmd": "echo legacy", "lane": lane}

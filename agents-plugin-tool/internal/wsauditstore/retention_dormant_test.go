@@ -39,14 +39,19 @@ func dormantFinalize(t *testing.T, s *Store, session string, seq uint64) {
 	flush(t, s)
 }
 
-func TestDormantHundredSingleTailsFreezeAndRevive(t *testing.T) {
+func TestDormantHundredSingleTailsFreezeAndReviveSmall(t *testing.T) {
+	testDormantHundredSingleTailsFreezeAndRevive(t, fastStress)
+}
+
+func testDormantHundredSingleTailsFreezeAndRevive(t *testing.T, sc stressScale) {
+	sessions := sc.count(101, 13)
 	clock := &fakeClock{now: time.Now().Add(time.Hour)}
 	root := tempRoot(t)
-	s, _ := openTest(t, root, dormantOptions(clock))
+	s, _ := sc.open(t, root, dormantOptions(clock))
 	dormantPressure(t, s)
-	for i := 0; i < 101; i++ {
+	for i := 0; i < sessions; i++ {
 		session := fmt.Sprintf("sess-%03d", i)
-		retentionPayload(t, s, session, 1, false)
+		retentionPayload(t, s, session, 1, false) // over the 128 KiB RAW target alone
 		dormantFinalize(t, s, session, 1)
 		windowWriter(t, s, func() error {
 			// Model an inherited nonzero baseline whose keyed event has already
@@ -63,7 +68,7 @@ func TestDormantHundredSingleTailsFreezeAndRevive(t *testing.T) {
 	if got := s.segments.rawSize(); got > s.limits.EffectiveRawBytes() {
 		t.Fatalf("RAW bytes %d exceed cap %d", got, s.limits.EffectiveRawBytes())
 	}
-	for i := 0; i < 101; i++ {
+	for i := 0; i < sessions; i++ {
 		session := fmt.Sprintf("sess-%03d", i)
 		raw, zip := retentionHasSeq(s, session, 1)
 		if raw || !zip {
@@ -82,9 +87,9 @@ func TestDormantHundredSingleTailsFreezeAndRevive(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, _ = openTest(t, root, dormantOptions(clock))
+	s, _ = sc.open(t, root, dormantOptions(clock))
 	dormantPressure(t, s)
-	for i := 0; i < 101; i++ {
+	for i := 0; i < sessions; i++ {
 		session := fmt.Sprintf("sess-%03d", i)
 		loaded(t, s, session)
 		rec := s.Recover(session, "holder:1")

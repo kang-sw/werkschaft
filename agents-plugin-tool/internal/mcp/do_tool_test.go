@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -78,8 +79,13 @@ func TestDoAutoInjectJSONFormatParity(t *testing.T) {
 			}
 		}
 	}
-	if count != 30 || shouldAutoInjectJSONFormat("doc") || shouldAutoInjectJSONFormat("do") || shouldAutoInjectJSONFormat("missing") {
+	// compact no longer advertises format (zero-arg lever) but keeps it as a
+	// hidden alias, so Code Mode still receives its JSON result object.
+	if count != 29 || shouldAutoInjectJSONFormat("doc") || shouldAutoInjectJSONFormat("do") || shouldAutoInjectJSONFormat("missing") {
 		t.Fatalf("core format count=%d or string-return parity changed", count)
+	}
+	if !shouldAutoInjectJSONFormat("compact") {
+		t.Fatal("compact must keep JSON auto-injection through its hidden format alias")
 	}
 }
 
@@ -113,11 +119,11 @@ return [typeof a, typeof b, typeof c, typeof d, typeof e, d.canonical_name];`)
 	}
 }
 
-// A full-mode diff of a large file used to return a result whose JSON
-// encoding exceeded ws/do's 49152-byte formatted-response limit; the
-// byte-sliced reply was unparseable. The tool surface now caps the output
-// before encoding and reports the bound additively.
-func TestDoGitDiffLargeOutputStaysValidJSON(t *testing.T) {
+// gitDiffDoServer is a git-backed ws/do server whose rel stages before and
+// leaves after unstaged, so the unstaged full diff of rel is the fixture
+// payload. It returns that diff as git prints it.
+func gitDiffDoServer(t *testing.T, rel, before, after string) (*Server, string, string) {
+	t.Helper()
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
 	root := t.TempDir()
@@ -128,155 +134,111 @@ func TestDoGitDiffLargeOutputStaysValidJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Stage a first version, then rewrite it: the unstaged diff (index vs
-	// worktree) exceeds 64 KiB of dense-but-realistic content - quotes,
-	// backslashes and line breaks throughout.
+	mustWrite(t, root, rel, before)
+	runGit(t, root, "add", rel)
+	mustWrite(t, root, rel, after)
+	return s, key, string(runGitOutput(t, root, "diff", "--", rel))
+}
+
+// doGitDiffLossless asserts, inside the script, that both formats of a
+// full-mode git.diff of rel carry the whole diff: the direct-call 32 KiB raw
+// cap and escape-inflation bound do not apply to inner values. The outer
+// return stays a small object, so it is not subject to the outer return cap.
+func doGitDiffLossless(t *testing.T, s *Server, key, rel, original string) {
+	t.Helper()
+	value, ok := doValue(t, runDo(t, s, key, `const r = ws.git.diff({mode:"full", paths:[`+fmt.Sprintf("%q", rel)+`]});
+const t = ws.git.diff({mode:"full", format:"text", paths:[`+fmt.Sprintf("%q", rel)+`]});
+return {len: r.output.length, tail: r.output.slice(-64), truncated: r.truncated === true, bytes: r.output_bytes === undefined, text: typeof t, same: t === r.output};`)).(map[string]any)
+	if !ok {
+		t.Fatalf("ws/do result = %T, want object", value)
+	}
+	if value["len"] != float64(len(original)) || value["tail"] != original[len(original)-64:] {
+		t.Errorf("inner diff = %v bytes ending %q, want %d bytes ending %q", value["len"], value["tail"], len(original), original[len(original)-64:])
+	}
+	if value["truncated"] != false || value["bytes"] != true {
+		t.Errorf("inner diff reports truncation: truncated=%v output_bytes absent=%v", value["truncated"], value["bytes"])
+	}
+	if value["text"] != "string" || value["same"] != true {
+		t.Errorf("format=text diff = %v (same as JSON output: %v), want the identical whole string", value["text"], value["same"])
+	}
+}
+
+// Inside ws/do a large full-mode diff comes back whole; a direct call keeps
+// the 32 KiB cap and its truncation notice.
+func TestDoGitDiffLargeOutputIsLossless(t *testing.T) {
+	// Dense-but-realistic content well past 64 KiB: quotes, backslashes and
+	// line breaks throughout.
 	var before, after strings.Builder
 	for i := 0; i < 900; i++ {
 		fmt.Fprintf(&before, "const value_%04d = \"payload %04d with \\\"quoted\\\" words and a backslash \\\\ end\";\n", i, i)
 		fmt.Fprintf(&after, "const value_%04d = \"revised payload %04d with \\\"quoted\\\" words and a backslash \\\\ end\";\n", i, i)
 	}
-	mustWrite(t, root, "big.txt", before.String())
-	runGit(t, root, "add", "big.txt")
-	mustWrite(t, root, "big.txt", after.String())
+	s, key, original := gitDiffDoServer(t, "big.txt", before.String(), after.String())
+	if len(original) <= 128<<10 {
+		t.Fatalf("fixture diff is only %d bytes; want over 128 KiB", len(original))
+	}
+	doGitDiffLossless(t, s, key, "big.txt", original)
 
-	resp := runDo(t, s, key, `const r = ws.git.diff({mode:"full", paths:["big.txt"]});
-return r;`)
-	// doValue fails when the formatted reply is not complete JSON: the
-	// regression this test pins is a byte-sliced result.
-	value, ok := doValue(t, resp).(map[string]any)
-	if !ok {
-		t.Fatalf("git.diff result = %T, want object", doValue(t, resp))
-	}
-	if value["truncated"] != true {
-		t.Errorf("truncated = %v, want true", value["truncated"])
-	}
-	if outputBytes, ok := value["output_bytes"].(float64); !ok || outputBytes <= 32768 {
-		t.Errorf("output_bytes = %v, want > 32768", value["output_bytes"])
-	}
-	output, ok := value["output"].(string)
-	if !ok || len(output) > 32768 {
-		t.Errorf("output = %T of %d bytes, want a string of at most 32768 bytes", value["output"], len(output))
-	}
-	if !strings.Contains(output, "... [truncated: showing ") {
-		t.Error("output lacks the truncation notice")
-	}
-
-	// The text branch of the handler is bounded the same way.
-	parts, ok := doValue(t, runDo(t, s, key, `const t = ws.git.diff({mode:"full", format:"text", paths:["big.txt"]});
-return [typeof t, t.length, t.includes("[truncated:")];`)).([]any)
-	if !ok || len(parts) != 3 || parts[0] != "string" || parts[2] != true {
-		t.Fatalf("text diff = %v, want [string, length, true]", parts)
-	}
-	if length, ok := parts[1].(float64); !ok || length > 32768 {
-		t.Fatalf("text diff length = %v, want at most 32768", parts[1])
+	text, failed := callExecTool(t, s, key, "git.diff", map[string]any{"mode": "full", "paths": []any{"big.txt"}})
+	if failed || len(text) > wsgit.DiffOutputByteLimit || !strings.Contains(text, "... [truncated: showing ") {
+		t.Fatalf("direct git.diff changed: failed=%v %d bytes", failed, len(text))
 	}
 }
 
-// Review finding on 74ab6149: the raw 32 KiB cap alone does not bound the
-// ws/do response, because JSON escaping inflates quotes, backslashes and
-// control bytes (a control byte alone encodes to six bytes). A dense-escape
-// diff must shrink further so the complete JSON result stays parseable well
-// under the 49152-byte slice point.
-func TestDoGitDiffDenseEscapeOutputStaysUnderResponseLimit(t *testing.T) {
-	setupMailboxTestEnv(t)
-	t.Setenv(envAllowedTools, "")
-	root := t.TempDir()
-	initGit(t, root)
-	s := newCallTestServer(root)
-	t.Cleanup(s.Close)
-	key, err := s.sessions.mint(root, roleLead, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Dense escape payload: quotes, backslashes and raw control bytes on
-	// every line of an unstaged diff well past 64 KiB.
+// Escape-heavy diffs (quotes, backslashes, raw control bytes that encode to
+// six bytes each) are no longer shrunk below the raw cap inside ws/do: the
+// inner value is the whole diff in both formats.
+func TestDoGitDiffDenseEscapeOutputIsLossless(t *testing.T) {
 	var before, after strings.Builder
 	for i := 0; i < 300; i++ {
 		payload := strings.Repeat("\"q\" \\ \x01\x02\x03 ", 12)
 		fmt.Fprintf(&before, "line_%04d = %s tail\n", i, payload)
 		fmt.Fprintf(&after, "line_%04d = %s tail!\n", i, payload)
 	}
-	mustWrite(t, root, "dense.txt", before.String())
-	runGit(t, root, "add", "dense.txt")
-	mustWrite(t, root, "dense.txt", after.String())
-	original := runGitOutput(t, root, "diff", "--", "dense.txt")
+	s, key, original := gitDiffDoServer(t, "dense.txt", before.String(), after.String())
 	if len(original) <= 65536 {
 		t.Fatalf("fixture diff is only %d bytes; want over 64 KiB", len(original))
 	}
+	doGitDiffLossless(t, s, key, "dense.txt", original)
 
-	resp := runDo(t, s, key, `const r = ws.git.diff({mode:"full", paths:["dense.txt"]});
-return r;`)
-	// The JSON portion of the reply must be complete - a byte-sliced result
-	// fails to parse - and stay under the 49152-byte slice budget; the trace
-	// tail is appended after the budgeted result by design.
-	text, _, _ := strings.Cut(doResponseText(resp), "\n\n--- trace (")
-	if len(text) >= 49152 {
-		t.Fatalf("JSON result is %d bytes; want under the 49152 budget", len(text))
-	}
-	value, ok := doValue(t, resp).(map[string]any)
-	if !ok {
-		t.Fatalf("git.diff result = %T, want object", doValue(t, resp))
-	}
-	if value["truncated"] != true {
-		t.Errorf("truncated = %v, want true", value["truncated"])
-	}
-	if outputBytes, ok := value["output_bytes"].(float64); !ok || int(outputBytes) != len(original) {
-		t.Errorf("output_bytes = %v, want the original %d", value["output_bytes"], len(original))
-	}
-	if output, ok := value["output"].(string); !ok || !strings.Contains(output, "... [truncated: showing ") {
-		t.Errorf("output = %T, want a string carrying the truncation notice", value["output"])
+	// The direct JSON reply keeps the escape-inflation bound.
+	text, failed := callExecTool(t, s, key, "git.diff", map[string]any{"mode": "full", "format": "json", "paths": []any{"dense.txt"}})
+	if failed || len(text) > wsgit.DiffJSONByteLimit+1 || !strings.Contains(text, `"truncated":true`) {
+		t.Fatalf("direct git.diff JSON changed: failed=%v %d bytes", failed, len(text))
 	}
 }
 
-// Re-review finding on f30cd50c: ws/do JSON-encodes every returned value,
-// including the bare string the format="text" branch serves, then slices
-// the formatted response at 49152 bytes. A dense-escape text diff fits the
-// 32 KiB raw cap but expands past the slice point when encoded; the reply
-// must still arrive as one complete JSON string carrying the notice.
-func TestDoGitDiffDenseEscapeTextOutputStaysUnderResponseLimit(t *testing.T) {
-	setupMailboxTestEnv(t)
-	t.Setenv(envAllowedTools, "")
-	root := t.TempDir()
-	initGit(t, root)
-	s := newCallTestServer(root)
-	t.Cleanup(s.Close)
-	key, err := s.sessions.mint(root, roleLead, "")
-	if err != nil {
-		t.Fatal(err)
+// A diff over the ws/do ceiling fails closed in both formats, naming its
+// size and git.diff's narrowing arguments; a narrowed mode still answers.
+func TestDoGitDiffOverCeilingFailsClosed(t *testing.T) {
+	var after strings.Builder
+	for i := 0; after.Len() <= wsdo.DefaultCallPayloadBytes+(256<<10); i++ {
+		fmt.Fprintf(&after, "row %07d %s\n", i, strings.Repeat("y", 100))
 	}
-	// Same dense escape family as the JSON test: quotes, backslashes and
-	// raw control bytes on every line of an unstaged diff past 64 KiB.
-	var before, after strings.Builder
-	for i := 0; i < 300; i++ {
-		payload := strings.Repeat("\"q\" \\ \x01\x02\x03 ", 12)
-		fmt.Fprintf(&before, "line_%04d = %s tail\n", i, payload)
-		fmt.Fprintf(&after, "line_%04d = %s tail!\n", i, payload)
-	}
-	mustWrite(t, root, "dense.txt", before.String())
-	runGit(t, root, "add", "dense.txt")
-	mustWrite(t, root, "dense.txt", after.String())
-	original := runGitOutput(t, root, "diff", "--", "dense.txt")
-	if len(original) <= 65536 {
-		t.Fatalf("fixture diff is only %d bytes; want over 64 KiB", len(original))
-	}
+	s, key, original := gitDiffDoServer(t, "huge.txt", "seed\n", after.String())
 
-	resp := runDo(t, s, key, `return ws.git.diff({mode:"full", format:"text", paths:["dense.txt"]});`)
-	// doValue fails when the formatted reply is not complete JSON: a sliced
-	// escape sequence is exactly the failure this test pins.
-	text, _, _ := strings.Cut(doResponseText(resp), "\n\n--- trace (")
-	if len(text) >= 49152 {
-		t.Fatalf("text response is %d bytes; want under the 49152 budget", len(text))
-	}
-	value, ok := doValue(t, resp).(string)
+	value, ok := doValue(t, runDo(t, s, key, `const out = {};
+try { ws.git.diff({mode:"full", paths:["huge.txt"]}); out.json = "returned"; } catch (e) { out.json = String(e.message); }
+try { ws.git.diff({mode:"full", format:"text", paths:["huge.txt"]}); out.text = "returned"; } catch (e) { out.text = String(e.message); }
+out.stat = ws.git.diff({mode:"stat", format:"text", paths:["huge.txt"]}).includes("huge.txt");
+return out;`)).(map[string]any)
 	if !ok {
-		t.Fatalf("format=text result = %T, want string", doValue(t, resp))
+		t.Fatalf("ws/do result = %T, want object", value)
 	}
-	if len(value) >= 40960 {
-		t.Errorf("text output is %d raw bytes; want the encoded bound to shrink it well under 40960", len(value))
+	ceiling := fmt.Sprintf("exceeds %d bytes", wsdo.DefaultCallPayloadBytes)
+	for _, format := range []string{"json", "text"} {
+		msg, _ := value[format].(string)
+		for _, want := range []string{"git.diff: ", ceiling, "nothing was returned", gitDiffNarrowing} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("%s over-ceiling error lacks %q: %q", format, want, msg)
+			}
+		}
 	}
-	if !strings.Contains(value, "... [truncated: showing ") {
-		t.Error("text output lacks the truncation notice")
+	if msg, _ := value["text"].(string); !strings.Contains(msg, fmt.Sprintf("payload of %d bytes", len(original))) {
+		t.Errorf("text over-ceiling error does not name the diff size %d: %q", len(original), msg)
+	}
+	if value["stat"] != true {
+		t.Errorf("narrowed stat diff = %v, want the stat for huge.txt", value["stat"])
 	}
 }
 

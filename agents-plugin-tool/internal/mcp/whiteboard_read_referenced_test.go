@@ -260,7 +260,7 @@ func TestWhiteboardReferencedTextCapsAndCursors(t *testing.T) {
 		{name: "maximum cap", text: strings.Repeat("x", 70000), cap: 65536, want: strings.Repeat("x", 65536), lines: 1, byteNext: 65536, truncated: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result, err := readBoardReferencedText(strings.NewReader(test.text), "test.txt", test.offset, test.byteOffset, test.cap)
+			result, err := readBoardReferencedText(strings.NewReader(test.text), "test.txt", test.offset, test.byteOffset, test.cap, boardReferencedMaxLines)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -285,7 +285,7 @@ func TestWhiteboardReferencedTextCapsAndCursors(t *testing.T) {
 	var chunks strings.Builder
 	offset, byteOffset := 0, 0
 	for calls := 0; calls < 100; calls++ {
-		result, err := readBoardReferencedText(strings.NewReader(original), "long.txt", offset, byteOffset, 16384)
+		result, err := readBoardReferencedText(strings.NewReader(original), "long.txt", offset, byteOffset, 16384, boardReferencedMaxLines)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -303,12 +303,12 @@ func TestWhiteboardReferencedTextCapsAndCursors(t *testing.T) {
 		t.Fatal("cursor repeated or skipped bytes")
 	}
 	for _, text := range []string{"\x00", "a\n" + string([]byte{0xff}), "a\xe3\x81"} {
-		if _, err := readBoardReferencedText(strings.NewReader(text), "binary.bin", 0, 0, 10); err == nil || !strings.Contains(err.Error(), "binary.bin is binary") {
+		if _, err := readBoardReferencedText(strings.NewReader(text), "binary.bin", 0, 0, 10, boardReferencedMaxLines); err == nil || !strings.Contains(err.Error(), "binary.bin is binary") {
 			t.Fatal("binary accepted", err)
 		}
 	}
 	for _, cursor := range [][2]int{{0, 1}, {0, 100}, {10, 1}} {
-		if _, err := readBoardReferencedText(strings.NewReader("한글\n"), "utf8.txt", cursor[0], cursor[1], 10); err == nil {
+		if _, err := readBoardReferencedText(strings.NewReader("한글\n"), "utf8.txt", cursor[0], cursor[1], 10, boardReferencedMaxLines); err == nil {
 			t.Fatal("invalid cursor admitted", cursor)
 		}
 	}

@@ -177,7 +177,20 @@ func (r *Runner) BindExecJobs(src ExecJobs) {
 	for id := range r.convs {
 		all[id] = true
 	}
+	// A cold start parks quiet children from their records alone, before
+	// the jobs bind: one owning a surviving job must serve again, or its
+	// completion wakes and its parent's rows have no loop to reach.
+	var revive []string
+	for id := range r.parked {
+		if next[id] > 0 && r.convs[id] == nil {
+			revive = append(revive, id)
+		}
+	}
 	r.mu.Unlock()
+	slices.Sort(revive)
+	for _, id := range r.unparkExecOwners(revive) {
+		all[id] = true
+	}
 	r.execReconsider(all)
 	for id := range all {
 		// A durable conversation held its kick until now; any other may hold
@@ -187,6 +200,35 @@ func (r *Runner) BindExecJobs(src ExecJobs) {
 			c.signalInbox()
 		}
 	}
+}
+
+// unparkExecOwners rehydrates parked children that own live exec jobs, and
+// their parked conversation ancestors: coldParkable keeps a parent resident
+// while a child is, and the resident parent's spawn rows must refresh when
+// the child's liveness changes. It runs without r.mu or r.exec.mu (unpark
+// takes r.mu itself and starts the conversation loop) and returns the ids it
+// made resident.
+func (r *Runner) unparkExecOwners(ids []string) []string {
+	var out []string
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		for id != "" && !seen[id] {
+			seen[id] = true
+			if !r.isParked(id) {
+				break
+			}
+			if r.unpark(id) == nil {
+				break
+			}
+			out = append(out, id)
+			rec, ok := r.memoryRecordOf(id)
+			if !ok || rec.Parent == nil || rec.Parent.Kind != ParentConversation {
+				break
+			}
+			id = rec.Parent.ReplyID
+		}
+	}
+	return out
 }
 
 func (r *Runner) execJobs() ExecJobs {
@@ -527,6 +569,20 @@ func (r *Runner) BgExecCounts(rootID string) (self, desc int) {
 func (r *Runner) execLive(id string) int {
 	if r.exec.deferred.Load() && !r.exec.bound.Load() {
 		return 1
+	}
+	if p := r.exec.live.Load(); p != nil {
+		return (*p)[id]
+	}
+	return 0
+}
+
+// observedExecLive counts conversation id's live exec jobs as the last
+// bound or changed read observed them. Unlike execLive it never counts the
+// pre-bind sentinel, so read-only liveness projections do not flicker alive
+// for every conversation before BindExecJobs. Memory only (one atomic load).
+func (r *Runner) observedExecLive(id string) int {
+	if r == nil {
+		return 0
 	}
 	if p := r.exec.live.Load(); p != nil {
 		return (*p)[id]

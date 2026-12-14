@@ -906,14 +906,15 @@ func TestInfoColdReloadProtectsTombstoneFromForgetDuringUnloadFlush(t *testing.T
 }
 
 func TestInfoColdReloadProtectsRetainedEventsFromEvictDuringUnloadFlush(t *testing.T) {
+	sc := defaultStress // full scale under -tags heavy
 	for _, caller := range []string{"Append", "AppendSourced", "RecordLoss", "Finalize", "Events"} {
 		t.Run(caller, func(t *testing.T) {
 			root := tempRoot(t)
 			t0 := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 			clock := &fakeClock{now: t0}
-			lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
+			lim := sc.lim(Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour})
 
-			s, logBuf := openTest(t, root, func(o *Options) {
+			s, logBuf := sc.open(t, root, func(o *Options) {
 				o.Limits = lim
 				o.Now = clock.Now
 				o.MaxLoadedRings = 1
@@ -922,14 +923,14 @@ func TestInfoColdReloadProtectsRetainedEventsFromEvictDuringUnloadFlush(t *testi
 			ctx := context.Background()
 
 			// Create "cold" with one ~450 KiB retained event.
-			mustAppend(t, s, makeSizedRecord("cold", 1, 450*int(kib)))
+			mustAppend(t, s, makeSizedRecord("cold", 1, int(sc.n(450*kib))))
 			flush(t, s)
 
 			// Populate "active" with 4 segments totaling ~3.5 MiB (~890 KiB each),
 			// leaving total ~3.95 MiB <= 4 MiB so "cold" stays intact and unloaded.
 			clock.Advance(time.Minute)
 			for seq := uint64(1); seq <= 8; seq++ {
-				mustAppend(t, s, makeSizedRecord("active", seq, 440*int(kib)))
+				mustAppend(t, s, makeSizedRecord("active", seq, int(sc.n(440*kib))))
 			}
 			flush(t, s)
 
@@ -956,7 +957,7 @@ func TestInfoColdReloadProtectsRetainedEventsFromEvictDuringUnloadFlush(t *testi
 			<-entered
 
 			reason := strings.Repeat("r", 200)
-			for seq := uint64(100); seq < 700; seq++ {
+			for seq := uint64(100); seq < 100+uint64(sc.count(600, 300)); seq++ {
 				if err := s.RecordLoss(ctx, "active", wsaudit.SourceID{Source: "holder:1", Seq: seq}, reason); err != nil {
 					t.Fatal(err)
 				}
@@ -1053,10 +1054,14 @@ func TestInfoColdReloadProtectsRetainedEventsFromEvictDuringUnloadFlush(t *testi
 	}
 }
 
-func TestConcurrentColdReloadUnloadUnderTotalPressure(t *testing.T) {
+func TestConcurrentColdReloadUnloadUnderTotalPressureSmall(t *testing.T) {
+	testConcurrentColdReloadUnloadUnderTotalPressure(t, fastStress)
+}
+
+func testConcurrentColdReloadUnloadUnderTotalPressure(t *testing.T, sc stressScale) {
 	root := tempRoot(t)
-	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
-	s, _ := openTest(t, root, func(o *Options) {
+	lim := sc.lim(Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour})
+	s, _ := sc.open(t, root, func(o *Options) {
 		o.Limits = lim
 		o.QueueDepth = 64
 		o.MaxLoadedRings = 2
@@ -1069,9 +1074,9 @@ func TestConcurrentColdReloadUnloadUnderTotalPressure(t *testing.T) {
 	// TotalBytes eviction pressure without spending minutes redacting under -race.
 	sessions := []string{"s0", "s1", "s2", "s3", "s4"}
 	for i, sess := range sessions {
-		mustAppend(t, s, makeSizedRecord(sess, 1, 500*int(kib)))
+		mustAppend(t, s, makeSizedRecord(sess, 1, int(sc.n(500*kib))))
 		if i < 2 {
-			mustAppend(t, s, makeSizedRecord(sess, 2, 500*int(kib)))
+			mustAppend(t, s, makeSizedRecord(sess, 2, int(sc.n(500*kib))))
 		}
 	}
 	flush(t, s)

@@ -262,7 +262,12 @@ func TestEveryEnglishKeyIsUsed(t *testing.T) {
 			"js.conv.cluster.turns.other",
 			"js.rail.menu.star",
 			"js.rail.menu.unstar",
-			"js.rail.starred":
+			"js.rail.starred",
+			// Compatibility translations retained after deprecating compaction.summary_mode in onboarding.
+			"js.onboarding.compaction.summary.pooled",
+			"js.onboarding.compaction.summary.self",
+			"js.onboarding.compaction.summary_mode.desc",
+			"js.onboarding.compaction.summary_mode.label":
 			continue
 		}
 		if _, ok := keys[k]; !ok {

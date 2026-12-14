@@ -1,17 +1,13 @@
 package wsstate
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 // A plain folder is a directory Git explicitly reports as no repository. It
@@ -104,40 +100,52 @@ func cachedPlain(key string, noDotGit bool) (string, bool) {
 }
 
 // probePlain asks Git, under the C locale, whether path is in a repository,
-// and remembers a plain answer under key (when key is not empty).
+// and confirms and remembers a plain answer under key (when key is not empty).
 func probePlain(env []string, key, path string) (string, error) {
 	root, err := canonicalPath(path)
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Stat(root)
-	if err != nil {
-		return "", notPlainError{err}
+	if err := ensurePlainDirectory(root); err != nil {
+		return "", err
 	}
-	if !info.IsDir() {
-		return "", notPlainError{fmt.Errorf("%s is not a directory", root)}
-	}
-	cmd := wsexec.Command(cLocaleEnv(env), "git", "rev-parse", "--show-toplevel")
-	cmd.Dir = root
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	_, runErr := cmd.Output()
+	_, exit, runErr := gitWithExit(env, root, "rev-parse", "--show-toplevel")
 	if runErr == nil {
 		return "", notPlainError{fmt.Errorf("%s is inside a Git worktree", root)}
 	}
-	var exit *exec.ExitError
-	if !errors.As(runErr, &exit) || exit.ExitCode() != 128 || !IsNotRepositoryOutput(stderr.String()) {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = runErr.Error()
-		}
-		return "", notPlainError{fmt.Errorf("git rev-parse --show-toplevel: %s", msg)}
+	if !isExplicitNotGitRepository(exit) {
+		return "", notPlainError{runErr}
+	}
+	return confirmPlainRoot(key, root)
+}
+
+func ensurePlainDirectory(root string) error {
+	info, err := os.Stat(root)
+	if err != nil {
+		return notPlainError{err}
+	}
+	if !info.IsDir() {
+		return notPlainError{fmt.Errorf("%s is not a directory", root)}
+	}
+	return nil
+}
+
+// confirmPlainRoot finishes plain-folder verification after git rev-parse
+// --show-toplevel already confirmed an explicit non-repository exit under
+// LC_ALL=C, refusing folders with an unrecognized .git entry and recording
+// valid plain roots under key.
+func confirmPlainRoot(key, root string) (string, error) {
+	if err := ensurePlainDirectory(root); err != nil {
+		return "", err
 	}
 	// Git skips a .git entry it cannot use and keeps searching upward, so a
 	// corrupt repository in the folder itself also reads as no repository.
 	// That is doubt, not a plain folder.
 	if _, err := Lstat(filepath.Join(root, ".git")); !errors.Is(err, os.ErrNotExist) {
-		return "", notPlainError{fmt.Errorf("%s has a .git entry Git does not recognize as a repository", root)}
+		if err == nil {
+			return "", notPlainError{fmt.Errorf("%s has a .git entry Git does not recognize as a repository", root)}
+		}
+		return "", notPlainError{fmt.Errorf("stat %s: %w", filepath.Join(root, ".git"), err)}
 	}
 	if key != "" {
 		plainIdentities.Store(key, plainIdentityEntry{root: root, probedAt: plainNow()})

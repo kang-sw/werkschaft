@@ -51,7 +51,7 @@
           "type": "object"
         },
         "code": {
-          "description": "Plain ES6+ JS script calling ws.* tools (top-level return and await supported; no TS type annotations).",
+          "description": "ES6+ JS calling synchronous ws.* tools (they throw: try/catch, not .catch(); top-level return/await; not TS).",
           "type": "string"
         },
         "session_key": {
@@ -71,66 +71,15 @@
     "name": "do"
   },
   {
-    "description": "Queue compaction for the next hosted idle boundary, with optional agenda_updates. Queued means pending.",
+    "description": "Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint. Save any state needed to resume with agenda.set beforehand.",
     "inputSchema": {
       "properties": {
-        "agenda_updates": {
-          "description": "Self-only map: key -\u003e null (clear), a plain JSON value (replacement), or {value, merge?} (explicit replacement/merge).",
-          "type": "object"
-        },
-        "format": {
-          "enum": [
-            "text",
-            "json"
-          ],
+        "hint": {
+          "description": "Optional key context hint passed to the compactor.",
           "type": "string"
-        },
-        "resume": {
-          "description": "Continue turn after compaction; defaults true for self, false for descendant.",
-          "type": "boolean"
         },
         "session_key": {
           "description": "Your ws session key.",
-          "type": "string"
-        },
-        "summary": {
-          "additionalProperties": false,
-          "description": "Self-compaction summary: omit/null keeps prior carried fields, \"\" clears a field, non-empty updates it; reread paths.",
-          "properties": {
-            "current_work": {
-              "type": "string"
-            },
-            "mood_rapport": {
-              "type": "string"
-            },
-            "next_step": {
-              "type": "string"
-            },
-            "reread": {
-              "description": "Worktree text files to inline. Single-shot on delta compactions; kept on zero-delta reuse unless set ([] clears).",
-              "items": {
-                "type": "string"
-              },
-              "maxItems": 12,
-              "type": "array"
-            },
-            "residual_details": {
-              "type": "string"
-            },
-            "unrecorded_decisions": {
-              "type": "string"
-            },
-            "user_preferences": {
-              "type": "string"
-            },
-            "working_practices": {
-              "type": "string"
-            }
-          },
-          "type": "object"
-        },
-        "target": {
-          "description": "Self key or owned descendant key/id:\u003cid\u003e; default self.",
           "type": "string"
         }
       },
@@ -3814,7 +3763,7 @@
     "name": "tickets.close"
   },
   {
-    "description": "Read the review-watermark ledger's frontier entry — the last clearing (pass/concern/bootstrap) entry; a trailing block/routed tail does not advance it — as base..head: verdict[ -\u003e ref]. Optional bootstrap=true creates a baseline entry at current HEAD when no entry exists yet (idempotent on repeat) — the only caller-opted-in bootstrap trigger; a bare marker read never bootstraps. Defaults to compact text; use format=json for structured base/head/verdict/ref/found output.",
+    "description": "Read the review-watermark ledger's effective frontier at current HEAD as base..head: verdict[ -\u003e ref]. The frontier folds contiguous clearing (pass/concern) slices from the latest bootstrap; a claimed, block, or routed line never advances it, and a pass -\u003e fix:\u003csha\u003e slice counts only once its fix commit is reachable. Optional bootstrap=true creates a baseline entry at current HEAD when no entry exists yet (idempotent on repeat) — the only caller-opted-in bootstrap trigger; a bare marker read never bootstraps. Defaults to compact text (open claims and pending fix witnesses are summarized when present); use format=json for structured base/head/verdict/ref/found output plus optional claimed_head (the sweep trigger cursor when claims extend past the frontier), open_claims (unclosed claimed slices), and pending_fix_heads (fix witnesses the frontier head does not yet contain; while non-empty the frontier head is not a standalone release cut).",
     "inputSchema": {
       "properties": {
         "bootstrap": {
@@ -3838,7 +3787,7 @@
     "name": "review.marker"
   },
   {
-    "description": "Append a verdict entry to the review-watermark ledger, recording a completed sweep over base..head. Verdict is one of pass, concern, block, routed, bootstrap; ref is required when verdict is block. With user approval, bootstrap + ref debt-reset accepts accumulated history unreviewed, including at the release gate.",
+    "description": "Append a verdict entry to the review-watermark ledger, recording a completed sweep over base..head. Verdict is one of pass, concern, block, routed, bootstrap, claimed; ref is required when verdict is block. Immediate sweeps record claimed over their range at sweep start: it advances the sweep trigger cursor, never the release frontier. A pass or concern that closes a slice repaired by a later fix commit takes ref fix:\u003c40-hex-sha\u003e naming that commit. ref is a short token or ticket stem, never a local filesystem or cache path. With user approval, bootstrap + ref debt-reset accepts accumulated history unreviewed, including at the release gate.",
     "inputSchema": {
       "properties": {
         "base": {
@@ -3850,7 +3799,7 @@
           "type": "string"
         },
         "ref": {
-          "description": "Routed ticket stem for block; debt-reset with bootstrap for a user-approved acceptance of unreviewed history; optional otherwise.",
+          "description": "Routed ticket stem for block; debt-reset with bootstrap for a user-approved acceptance of unreviewed history; fix:\u003c40-hex-sha\u003e on pass/concern for a repaired slice; optional otherwise. Never a local filesystem or cache path.",
           "type": "string"
         },
         "session_key": {
@@ -3858,7 +3807,7 @@
           "type": "string"
         },
         "verdict": {
-          "description": "One of: pass, concern, block, routed, bootstrap.",
+          "description": "One of: pass, concern, block, routed, bootstrap, claimed.",
           "type": "string"
         }
       },
@@ -6497,5 +6446,136 @@
       "type": "object"
     },
     "name": "computer_use"
+  },
+  {
+    "description": "Search your own retained history across compactions (audit events and conversation ring), or an owned descendant's via target. Each snippet is at most 1 KiB. One call scans at most 64 MiB of audit history, then sets scan_capped; next_cursor continues. Hits carry source and id for transcript.read.",
+    "inputSchema": {
+      "properties": {
+        "cursor": {
+          "description": "next_cursor of the previous call.",
+          "type": "string"
+        },
+        "format": {
+          "description": "\"json\" for structured output.",
+          "type": "string"
+        },
+        "kinds": {
+          "description": "Event kinds, e.g. user, tool_result.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "description": "Hits. Default 20; max 50.",
+          "type": "integer"
+        },
+        "max_bytes": {
+          "description": "Snippet bytes total. Default 16 KiB; max 64 KiB.",
+          "type": "integer"
+        },
+        "order": {
+          "description": "Default newest.",
+          "enum": [
+            "newest",
+            "oldest"
+          ],
+          "type": "string"
+        },
+        "query": {
+          "description": "Words to match.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "since": {
+          "description": "RFC 3339 lower bound.",
+          "type": "string"
+        },
+        "sources": {
+          "description": "Default both.",
+          "items": {
+            "enum": [
+              "audit",
+              "ring"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target": {
+          "description": "Owned descendant's session key or id:\u003creply-id\u003e; default you.",
+          "type": "string"
+        },
+        "until": {
+          "description": "RFC 3339 upper bound.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key"
+      ],
+      "type": "object"
+    },
+    "name": "transcript.search"
+  },
+  {
+    "description": "Read verbatim records of your own retained history from one source, or an owned descendant's via target. With id: that record plus before/after neighbours (each max 20). Without id: forward pages from the oldest retained record (limit default 20, max 100). max_bytes default 64 KiB, max 1 MiB; a longer record continues via next_cursor. history_evicted: the id or span is older than retained history.",
+    "inputSchema": {
+      "properties": {
+        "after": {
+          "description": "Records after id. Max 20.",
+          "type": "integer"
+        },
+        "before": {
+          "description": "Records before id. Max 20.",
+          "type": "integer"
+        },
+        "cursor": {
+          "description": "next_cursor of the previous call.",
+          "type": "string"
+        },
+        "format": {
+          "description": "\"json\" for structured output.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Record id from a search hit or an omitted-range notice.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Records per page without id. Default 20; max 100.",
+          "type": "integer"
+        },
+        "max_bytes": {
+          "description": "Text bytes. Default 64 KiB; max 1 MiB.",
+          "type": "integer"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Store holding the records.",
+          "enum": [
+            "audit",
+            "ring"
+          ],
+          "type": "string"
+        },
+        "target": {
+          "description": "Owned descendant's session key or id:\u003creply-id\u003e; default you.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "source"
+      ],
+      "type": "object"
+    },
+    "name": "transcript.read"
   }
 ]

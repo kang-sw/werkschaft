@@ -23,6 +23,15 @@ const fixtureWorkerSummary = `{"user_preferences":"","working_practices":"","unr
 // These tests wait for durable writes and model callbacks on loaded runners.
 const werkCompactionWait = 30 * time.Second
 
+// installWerkFixtureSummary routes Werk compaction through a pooled fixture
+// that answers fixtureWorkerSummary; Werk never summarizes with its own model.
+func installWerkFixtureSummary(t *testing.T, r *Runner) {
+	t.Helper()
+	installWerkSummary(t, r, werkSummaryPool{run: func(context.Context, EphemeralRequest) (string, error) {
+		return fixtureWorkerSummary, nil
+	}})
+}
+
 type unavailableCutSink struct{ *storeSink }
 
 func (s unavailableCutSink) AppendCheckpoint(context.Context, wsaudit.SourceID, wsaudit.Envelope) error {
@@ -34,14 +43,15 @@ func TestWerkCompactionCommitsAtBoundaryAndRestoresAuditCut(t *testing.T) {
 	for _, mode := range []string{"committed", "failed summary", "missing audit cut"} {
 		t.Run(mode, func(t *testing.T) {
 			started, allow := make(chan struct{}), make(chan struct{})
-			requests := make(chan werk.Request, 1)
-			summarize := func(ctx context.Context, req werk.Request) (*werk.Response, error) {
+			// Every ladder attempt lands here; a failed summary walks all passes.
+			requests := make(chan EphemeralRequest, 16)
+			pool := werkSummaryPool{run: func(_ context.Context, req EphemeralRequest) (string, error) {
 				requests <- req
 				if mode == "failed summary" {
-					return nil, errors.New("fixture failed summary")
+					return "", errors.New("fixture failed summary")
 				}
-				return werkMessage(fixtureWorkerSummary)(ctx, req)
-			}
+				return fixtureWorkerSummary, nil
+			}}
 			model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 				func(ctx context.Context, req werk.Request) (*werk.Response, error) {
 					close(started)
@@ -52,7 +62,7 @@ func TestWerkCompactionCommitsAtBoundaryAndRestoresAuditCut(t *testing.T) {
 					}
 					return werkMessage("original answer")(ctx, req)
 				},
-				summarize, werkMessage("after replacement"),
+				werkMessage("after replacement"),
 			}}
 			h, fleet, reports := werkHarness(t, model)
 			h.runner.Close()
@@ -62,6 +72,7 @@ func TestWerkCompactionCommitsAtBoundaryAndRestoresAuditCut(t *testing.T) {
 				h.opts.AuditSink = unavailableCutSink{sink}
 			}
 			fleet.start(h)
+			installWerkSummary(t, h.runner, pool)
 			id := spawnWerk(t, h, "read-only")
 			select {
 			case <-started:
@@ -81,25 +92,23 @@ func TestWerkCompactionCommitsAtBoundaryAndRestoresAuditCut(t *testing.T) {
 			close(allow)
 			select {
 			case req := <-requests:
-				if len(req.Tools) != 0 || len(req.Input) != 1 || !strings.Contains(string(req.Input[0]), "original answer") {
-					t.Fatalf("summary request did not use the settled dialog (%d tools, %d items)", len(req.Tools), len(req.Input))
+				if !strings.Contains(req.Prompt, "original answer") {
+					t.Fatalf("summary request did not use the settled dialog:\n%s", req.Prompt)
 				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("the summary never reached the model")
+			case <-time.After(werkCompactionWait):
+				t.Fatal("the summary never reached the pool")
 			}
 			eventually(t, "the original report and compaction settlement", func() bool {
 				st := h.state(id)
 				if len(reports.list()) != 1 || st.Compacting {
 					return false
 				}
-				switch mode {
-				case "committed":
-					return st.Compactions == 1
-				case "failed summary":
-					return strings.Contains(st.Error, "fixture failed summary")
-				default:
+				// A failed summary lands on the deterministic fallback and
+				// still commits a checkpoint.
+				if mode == "missing audit cut" {
 					return !st.Process
 				}
+				return st.Compactions == 1
 			})
 			h.runner.Close()
 			ctx := context.Background()
@@ -111,7 +120,7 @@ func TestWerkCompactionCommitsAtBoundaryAndRestoresAuditCut(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := wsaudit.FindModelSeenCut(events)
-			if before.HasCompaction != (mode == "committed") {
+			if before.HasCompaction != (mode != "missing audit cut") {
 				t.Fatalf("unexpected pre-replacement audit cut: %+v", before)
 			}
 			h.opts.AuditSink = sink
@@ -131,11 +140,7 @@ func TestWerkCompactionCommitsAtBoundaryAndRestoresAuditCut(t *testing.T) {
 			model.mu.Lock()
 			last := model.reqs[len(model.reqs)-1]
 			model.mu.Unlock()
-			if mode == "failed summary" {
-				if len(last.Input) != 3 || strings.Contains(string(last.Input[0]), "Compacted worker conversation") {
-					t.Fatal("failed compaction changed the retained input")
-				}
-			} else if len(last.Input) != 2 || !strings.Contains(string(last.Input[0]), "Compacted worker conversation") {
+			if len(last.Input) != 2 || !strings.Contains(string(last.Input[0]), "Compacted worker conversation") {
 				t.Fatal("the successor did not first send the committed summary")
 			}
 			if err := sink.Flush(ctx); err != nil {
@@ -152,27 +157,21 @@ func TestWerkCompactionCommitsAtBoundaryAndRestoresAuditCut(t *testing.T) {
 					cuts++
 				}
 			}
-			if mode == "failed summary" {
-				if cuts != 0 {
-					t.Fatal("failed compaction published an audit cut")
-				}
-			} else {
-				if cuts != 1 || !after.HasCompaction || !strings.Contains(seen[after.Index].Out, "carry forward") {
-					t.Fatalf("audit restored %d cuts: %+v", cuts, after)
-				}
-				if before.HasCompaction && before.EventID != after.EventID {
-					t.Fatalf("replacement changed audit cut identity: %+v to %+v", before, after)
-				}
-				if !slices.ContainsFunc(seen[:after.Index], func(e wsaudit.Envelope) bool {
-					return e.Kind == wsaudit.KindSystem && e.Subkind == werk.LineUsage && !e.ModelSeen
-				}) {
-					t.Fatal("the original model response usage did not precede the cutoff")
-				}
-				if !slices.ContainsFunc(seen[after.Index+1:], func(e wsaudit.Envelope) bool {
-					return e.Kind == wsaudit.KindSystem && e.Subkind == werk.LineUsage && e.ModelSeen
-				}) {
-					t.Fatal("the replacement model response usage did not follow the cutoff")
-				}
+			if cuts != 1 || !after.HasCompaction || strings.Contains(seen[after.Index].Out, "carry forward") != (mode != "failed summary") {
+				t.Fatalf("audit restored %d cuts: %+v", cuts, after)
+			}
+			if before.HasCompaction && before.EventID != after.EventID {
+				t.Fatalf("replacement changed audit cut identity: %+v to %+v", before, after)
+			}
+			if !slices.ContainsFunc(seen[:after.Index], func(e wsaudit.Envelope) bool {
+				return e.Kind == wsaudit.KindSystem && e.Subkind == werk.LineUsage && !e.ModelSeen
+			}) {
+				t.Fatal("the original model response usage did not precede the cutoff")
+			}
+			if !slices.ContainsFunc(seen[after.Index+1:], func(e wsaudit.Envelope) bool {
+				return e.Kind == wsaudit.KindSystem && e.Subkind == werk.LineUsage && e.ModelSeen
+			}) {
+				t.Fatal("the replacement model response usage did not follow the cutoff")
 			}
 		})
 	}
@@ -196,13 +195,9 @@ func TestWerkCompactionUsesCachedModelWindow(t *testing.T) {
 			}))
 			t.Cleanup(picker.Close)
 			model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
-				werkMessage("first reply"),
+				werkMessage("first reply"), werkMessage("second reply"),
 			}}
 			hard := tc.name == "hard"
-			if hard {
-				model.steps = append(model.steps, werkMessage(fixtureWorkerSummary))
-			}
-			model.steps = append(model.steps, werkMessage("second reply"))
 			h, fleet, reports := werkHarness(t, model)
 			h.runner.Close()
 			reg := h.opts.Backends[BackendWerk]
@@ -214,12 +209,17 @@ func TestWerkCompactionUsesCachedModelWindow(t *testing.T) {
 			reg.Backend = backend
 			h.opts.Backends[BackendWerk] = reg
 			fleet.start(h)
+			var summaries atomic.Int32
+			installWerkSummary(t, h.runner, werkSummaryPool{run: func(context.Context, EphemeralRequest) (string, error) {
+				summaries.Add(1)
+				return fixtureWorkerSummary, nil
+			}})
 			id := spawnWerk(t, h, "read-only")
 			eventually(t, "first report", func() bool { return len(reports.list()) == 1 })
 			if hard {
 				eventually(t, "automatic compaction", func() bool { return h.state(id).Compactions == 1 })
-				if got := model.requestCount(); got != 2 {
-					t.Fatalf("hard threshold made %d requests before new input, want turn and summary", got)
+				if got := model.requestCount(); got != 1 || summaries.Load() != 1 {
+					t.Fatalf("hard threshold made %d model and %d summary requests before new input, want one each", got, summaries.Load())
 				}
 			} else if got := model.requestCount(); got != 1 {
 				t.Fatalf("advisory made %d requests before new input, want one turn", got)
@@ -228,9 +228,6 @@ func TestWerkCompactionUsesCachedModelWindow(t *testing.T) {
 			eventually(t, "second report", func() bool { return len(reports.list()) == 2 })
 			model.mu.Lock()
 			followUp := model.reqs[1]
-			if hard {
-				followUp = model.reqs[2]
-			}
 			model.mu.Unlock()
 			if !strings.Contains(string(followUp.Input[len(followUp.Input)-1]), "second question") {
 				t.Fatal("compaction discarded the next input")
@@ -264,7 +261,6 @@ func TestWerkCompactionResumeUsesSeparateDurableTurn(t *testing.T) {
 				return nil, ctx.Err()
 			}
 		},
-		werkMessage(fixtureWorkerSummary),
 		func(ctx context.Context, req werk.Request) (*werk.Response, error) {
 			continuation <- req
 			<-ctx.Done()
@@ -274,6 +270,7 @@ func TestWerkCompactionResumeUsesSeparateDurableTurn(t *testing.T) {
 		werkMessage("answer to real input"),
 	}}
 	h, fleet, reports := werkHarness(t, model)
+	installWerkFixtureSummary(t, h.runner)
 	id := spawnWerk(t, h, "read-only")
 	select {
 	case <-started:
@@ -309,9 +306,9 @@ func TestWerkCompactionResumeUsesSeparateDurableTurn(t *testing.T) {
 	eventually(t, "the later report", func() bool { return len(reports.list()) == 3 })
 	model.mu.Lock()
 	defer model.mu.Unlock()
-	if len(model.reqs) != 5 || !slices.EqualFunc(model.reqs[2].Input, model.reqs[3].Input, func(a, b json.RawMessage) bool {
+	if len(model.reqs) != 4 || !slices.EqualFunc(model.reqs[1].Input, model.reqs[2].Input, func(a, b json.RawMessage) bool {
 		return bytes.Equal(a, b)
-	}) || !strings.Contains(string(model.reqs[4].Input[len(model.reqs[4].Input)-1]), "a new input") {
+	}) || !strings.Contains(string(model.reqs[3].Input[len(model.reqs[3].Input)-1]), "a new input") {
 		t.Fatal("replacement changed the continuation or took the later ordinary input")
 	}
 }

@@ -1594,6 +1594,98 @@ func readRingByName(dir, name string) (RingRecord, bool) {
 	return RingRecord{}, false
 }
 
+// readRingByNames is readRingByName for many names with one directory listing
+// and at most one decode per segment. Precedence matches readRingByName: a
+// legacy per-entry file, then the newest segment holding the name.
+func readRingByNames(dir string, names []string) []RingRecord {
+	want := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if _, ok := parseRingNameStamp(name); ok {
+			want[name] = struct{}{}
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	found := make(map[string]RingRecord, len(want))
+	ordered := func() []RingRecord {
+		out := make([]RingRecord, 0, len(found))
+		for _, name := range names {
+			if rec, ok := found[name]; ok {
+				out = append(out, rec)
+				delete(found, name)
+			}
+		}
+		return out
+	}
+	if rm := pinnedRing(dir); rm != nil {
+		rm.mu.Lock()
+		if !rm.closed {
+			defer rm.mu.Unlock()
+			if err := rm.ensureLoadedLocked(false); err != nil {
+				return nil
+			}
+			for name := range want {
+				idx := sort.Search(len(rm.records), func(i int) bool { return rm.records[i].Name >= name })
+				if idx < len(rm.records) && rm.records[idx].Name == name {
+					found[name] = rm.records[idx]
+				}
+			}
+			return ordered()
+		}
+		rm.mu.Unlock()
+	}
+	clean := filepath.Clean(dir)
+	dirEntries, err := wsstate.ReadDir(clean)
+	if err != nil {
+		return nil
+	}
+	var segSeqs []uint64
+	for _, de := range dirEntries {
+		if de.IsDir() {
+			continue
+		}
+		if seq, ok := parseRingSegmentSeq(de.Name()); ok {
+			segSeqs = append(segSeqs, seq)
+		} else if _, ok := want[de.Name()]; ok {
+			if rec, ok := readLegacyRingEntry(clean, de.Name()); ok {
+				found[de.Name()] = rec
+			}
+		}
+	}
+	sort.Slice(segSeqs, func(i, j int) bool { return segSeqs[i] < segSeqs[j] })
+	for i := len(segSeqs) - 1; i >= 0 && len(found) < len(want); i-- {
+		recs, prevMax, _, _, rerr := readSegmentFileWithMeta(filepath.Join(clean, ringSegmentName(segSeqs[i])), false)
+		if rerr != nil {
+			continue
+		}
+		for _, rec := range recs {
+			if _, ok := want[rec.Name]; !ok {
+				continue
+			}
+			if _, ok := found[rec.Name]; !ok {
+				found[rec.Name] = rec
+			}
+		}
+		// prevMax bounds every earlier segment's names: stop once each name
+		// still missing sorts above it.
+		if prevMax == "" {
+			continue
+		}
+		earlier := false
+		for name := range want {
+			if _, ok := found[name]; !ok && name <= prevMax {
+				earlier = true
+				break
+			}
+		}
+		if !earlier {
+			break
+		}
+	}
+	return ordered()
+}
+
 // Windows may report an existing regular file as a missing directory.
 // Check only after ReadDir fails, keeping the happy path free of extra I/O.
 func ringDirectoryMissing(dir string) bool {

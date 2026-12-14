@@ -3,6 +3,7 @@ package mcp
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -149,12 +151,12 @@ func boardReferencesPath(state *wswhiteboard.State, root, path string, env []str
 	return false
 }
 
-func (s *Server) handleExplorerQuery(id json.RawMessage, args map[string]any, board *subleadBoard) response {
+func (s *Server) handleExplorerQuery(ctx context.Context, id json.RawMessage, args map[string]any, board *subleadBoard) response {
 	rec, err := s.sessions.peekWhiteboard(board.boardKey)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	return s.whiteboardQueryResponse(id, args, rec, board.boardKey, board)
+	return s.whiteboardQueryResponse(ctx, id, args, rec, board.boardKey, board)
 }
 
 // Pin before canonicalizing, then open relative to the pinned root with the
@@ -223,7 +225,11 @@ func referencedInteger(args map[string]any, name string, fallback int) (int, err
 	return n, nil
 }
 
-func (s *Server) handleWhiteboardReadReferenced(id json.RawMessage, args map[string]any, board *subleadBoard) response {
+// Inside ws/do an explicit max_bytes (clamped to the call budget's ceiling)
+// still authorizes a truncated slice; an omitted one reads the selected window
+// losslessly, without the 2000-line page cap, and fails closed past the
+// ceiling.
+func (s *Server) handleWhiteboardReadReferenced(ctx context.Context, id json.RawMessage, args map[string]any, board *subleadBoard) response {
 	fail := func(err error) response { return toolTextResponse(id, "", err) }
 	if board == nil || !board.explorer {
 		return fail(errors.New("whiteboard.read_referenced requires a board explorer session"))
@@ -250,8 +256,22 @@ func (s *Server) handleWhiteboardReadReferenced(id json.RawMessage, args map[str
 	if err != nil {
 		return fail(err)
 	}
-	if maxBytes < 1 || maxBytes > 65536 {
-		return fail(errors.New("max_bytes must be in 1..65536"))
+	maxLines := boardReferencedMaxLines
+	budget, inDo := wsdo.CallBudgetFrom(ctx)
+	_, explicitMax := args["max_bytes"]
+	switch {
+	case !inDo:
+		if maxBytes < 1 || maxBytes > 65536 {
+			return fail(errors.New("max_bytes must be in 1..65536"))
+		}
+	case explicitMax && maxBytes < 1:
+		return fail(errors.New("max_bytes must be at least 1"))
+	default:
+		maxLines = 0
+		maxBytes = budget.Max()
+		if explicitMax {
+			maxBytes = budget.Clamp(maxBytes)
+		}
 	}
 	if format, _ := args["format"].(string); format != "" && format != "text" && format != "json" {
 		return fail(errors.New("format must be text or json"))
@@ -297,9 +317,12 @@ func (s *Server) handleWhiteboardReadReferenced(id json.RawMessage, args map[str
 		}
 		return toolImageResponse(resp, localImageBlock(data, path))
 	}
-	result, err := readBoardReferencedText(file, resolved, offset, byteOffset, maxBytes)
+	result, err := readBoardReferencedText(file, resolved, offset, byteOffset, maxBytes, maxLines)
 	if err != nil {
 		return fail(err)
+	}
+	if inDo && !explicitMax && result.Truncated {
+		return fail(budget.Exceeded(whiteboardReadReferencedTool, -1, "offset/byte_offset, or max_bytes for a truncated slice"))
 	}
 	if args["format"] == "json" {
 		return toolJSONResponse(id, result, nil)
@@ -326,10 +349,14 @@ type boardReferencedText struct {
 	NextByteOffset *int   `json:"next_byte_offset,omitempty"`
 }
 
+// boardReferencedMaxLines is the direct-call line cap of one text page.
+const boardReferencedMaxLines = 2000
+
 // Each page scans only its skipped prefix and consumed text, plus a fixed
 // 4 KiB buffer/sniff and at most one page-sized line candidate. No validation
 // or scan of the rest of the file is needed to issue a continuation cursor.
-func readBoardReferencedText(file io.Reader, path string, offset, byteOffset, maxBytes int) (boardReferencedText, error) {
+// maxLines <= 0 lifts the line cap, leaving maxBytes as the only bound.
+func readBoardReferencedText(file io.Reader, path string, offset, byteOffset, maxBytes, maxLines int) (boardReferencedText, error) {
 	result := boardReferencedText{Path: path, Offset: offset, ByteOffset: byteOffset}
 	reader := bufio.NewReaderSize(file, 4096)
 	binaryError := func() (boardReferencedText, error) {
@@ -396,7 +423,7 @@ func readBoardReferencedText(file io.Reader, path string, offset, byteOffset, ma
 		}
 		return result, nil
 	}
-	for out.Len() < maxBytes && result.LinesReturned < 2000 {
+	for out.Len() < maxBytes && (maxLines <= 0 || result.LinesReturned < maxLines) {
 		remaining := maxBytes - out.Len()
 		candidate, err := readBoardTextLine(reader, remaining)
 		if err != nil && !errors.Is(err, io.EOF) {

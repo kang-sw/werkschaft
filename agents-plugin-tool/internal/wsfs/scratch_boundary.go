@@ -13,6 +13,13 @@ func strictlyWithin(root, target string) bool {
 	return err == nil && rel != "." && within(root, target)
 }
 
+// CheckScratchBoundary reports an error when any existing component of
+// boundary below the canonical cache root base is a link, reparse point or
+// non-directory. Missing trailing components are fine.
+func CheckScratchBoundary(base, boundary string) error {
+	return checkScratchBoundary(base, boundary)
+}
+
 // Inspect only the lexical boundary below the canonical cache root. Never
 // resolve a boundary link: its target cannot redefine the admitted folder.
 func checkScratchBoundary(base, boundary string) error {

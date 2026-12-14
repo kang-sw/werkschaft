@@ -3,7 +3,7 @@ declare namespace ws {
   /**
    * Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool. Example: ws.doc({ tool: "ws/path.generate" }).
    * @tier 0
-   * @brief Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool.
+   * @brief Search visible ws tools or fetch one tool's lossless documentation and TypeScript signature.
    * @additionalProperties false
    */
   function doc(args: {
@@ -30,7 +30,7 @@ declare namespace ws {
    * @additionalProperties false
    */
   function do_(args: {
-    /** Plain ES6+ JS script calling ws.* tools (top-level return and await supported; no TS type annotations). */
+    /** ES6+ JS calling synchronous ws.* tools (they throw: try/catch, not .catch(); top-level return/await; not TS). */
     code: string;
     /** Call-scoped raw text read through ws.blob(key); never persisted. */
     blobs?: Record<string, string>;
@@ -44,10 +44,10 @@ declare namespace ws {
 
 declare namespace ws {
   /**
-   * Queue compaction for the next hosted idle boundary, with optional agenda_updates. Queued means pending.
+   * Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint. Save any state needed to resume with agenda.set beforehand.
    * @returnsGo mcp.compactJSONResult
    * @tier 1
-   * @brief Queue compaction at the next hosted idle boundary; queued means pending. Defaults to self.
+   * @brief Trigger compaction; the session stops while a summarizer checkpoints. Save state with agenda.set first.
    */
   function compact(args: {
     /**
@@ -55,37 +55,9 @@ declare namespace ws {
      */
     session_key: string;
     /**
-     * Self-only map: key -> null (clear), a plain JSON value (replacement), or {value, merge?} (explicit replacement/merge).
+     * Optional key context hint passed to the compactor.
      */
-    agenda_updates?: object;
-    format?: "text" | "json";
-    /**
-     * Continue turn after compaction; defaults true for self, false for descendant.
-     */
-    resume?: boolean;
-    /**
-     * Self-compaction prose and reread paths. An omitted or null field keeps its previously carried value; an empty string clears it.
-     * @additionalProperties false
-     * @schemaRef wscompact.LeadSummarySchema()
-     */
-    summary?: {
-      current_work?: string;
-      mood_rapport?: string;
-      next_step?: string;
-      /**
-       * Worktree text files to inline within the byte budget.
-       * @maxItems 12
-       */
-      reread?: Array<string>;
-      residual_details?: string;
-      unrecorded_decisions?: string;
-      user_preferences?: string;
-      working_practices?: string;
-    };
-    /**
-     * Self key or owned descendant key/id:<id>; default self.
-     */
-    target?: string;
+    hint?: string;
   }): Record<string, unknown>;
 }
 
@@ -93,7 +65,7 @@ declare namespace ws {
   /**
    * Call a ws tool by name when it is missing from the client's tool list. No tool: list names. No arguments: show description and schema.
    * @tier 2
-   * @brief Call a tool missing from the client list; omit arguments for its schema or omit tool to discover visible names.
+   * @brief Call a tool missing from the client list; omit arguments for its schema, or tool to list visible names.
    */
   function call(args: {
     /**
@@ -150,7 +122,7 @@ declare namespace ws {
      * Return the descendant session-key subtree under a lead session key. Defaults to immediate live children; use depth 0 for the full subtree.
      * @returnShape { session_key: string; depth: number; children: { key: string; scope: string; parent: string; depth: number; live: boolean; root: string; note?: string }[] }
      * @tier 2
-     * @brief List a lead key's descendants; depth=0 reads the full subtree. Defaults to immediate live children.
+     * @brief List a lead key's descendants (default: immediate live children; depth=0: full subtree).
      */
     function children(args: {
       /**
@@ -374,7 +346,7 @@ declare namespace ws {
     /**
      * Mark a step on the session's ordered todo checklist as pending, wip, done, or defer. Session context and rationale belong in agenda.set, not todo. Successful raw/text output includes a full ordered checkpoint todo rendering with instructions only for adjacent actionable items; compact rows with hidden instructions get an indented ...+ marker.
      * @tier 1
-     * @brief Set a step to pending, wip, done, or defer; returns an ordered checkpoint. Context belongs in agenda.
+     * @brief Set a step to pending, wip, done, or defer; returns the checkpoint. Context belongs in agenda.
      */
     function check(args: {
       /**
@@ -398,7 +370,7 @@ declare namespace ws {
     /**
      * Remove a step from the session's todo checklist by key. The key becomes reusable afterwards.
      * @tier 2
-     * @brief Remove a step from the session's todo checklist by key.
+     * @brief Remove one todo step by key.
      */
     function erase(args: {
       /**
@@ -418,7 +390,7 @@ declare namespace ws {
     /**
      * Remove all steps from the session's todo checklist, or only done steps when done_only is true (leaving pending, wip, defer).
      * @tier 2
-     * @brief Remove all steps from the session's todo checklist, or only done steps when done_only is true.
+     * @brief Clear the todo checklist, or only done steps when done_only is true.
      */
     function clear(args: {
       /**
@@ -438,7 +410,7 @@ declare namespace ws {
     /**
      * Show the session's ordered checklist of steps with visible {key} tokens. Session context and rationale belong in agenda.set, not todo. Summary mode (default) shows all pending/wip items plus one adjacent context item on each side of each active block, collapsing the rest to '...'. Full mode shows every item in order.
      * @tier 1
-     * @brief Show the ordered checklist and keys; summary collapses inactive ranges, full shows every item.
+     * @brief Show the ordered checklist and keys; summary collapses inactive ranges, full shows all.
      */
     function list(args: {
       /**
@@ -459,7 +431,7 @@ declare namespace ws {
      * Return one step from the session's todo checklist as a full JSON payload, including nullable instruction.
      * @returnsGo mcp.todoReadPayload
      * @tier 2
-     * @brief Return one step from the session's todo checklist as a full JSON payload, including nullable instruction.
+     * @brief Return one todo step as full JSON, including its nullable instruction.
      */
     function read(args: {
       /**
@@ -479,7 +451,7 @@ declare namespace ws {
     /**
      * Reorder steps in the session's todo checklist: move the contiguous span [from_key … to_key] as a block to before or after ref_key. ref_key must lie outside the span.
      * @tier 2
-     * @brief Reorder steps in the session's todo checklist: move a contiguous span before or after ref_key. ref_key must lie outside the span.
+     * @brief Move a contiguous span of todo steps before or after ref_key, which must lie outside the span.
      */
     function reorder(args: {
       /**
@@ -521,7 +493,7 @@ declare namespace ws {
     /**
      * Return sorted local API documentation cache domain names under ai-docs/.deps.
      * @tier 2
-     * @brief Return sorted local API documentation cache domain names under ai-docs/.deps.
+     * @brief List cached local API documentation domains under ai-docs/.deps.
      */
     function list(args: {
       /**

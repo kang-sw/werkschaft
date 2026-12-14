@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -105,21 +106,24 @@ func TestPooledSummaryFutureChain(t *testing.T) {
 func TestPooledSummaryFormattingReadsNoFiles(t *testing.T) {
 	r := NewRunner(Options{})
 	r.SetCompactionSummary(CompactionSummaryWiring{State: func(string) string { return `{"agenda":{"work":"loaded"},"todos":[]}` }})
-	c := &conv{r: r, rec: Record{Backend: BackendWerk, Model: "self"}, summaryCache: compactionSummaryCache{wired: true, mode: map[string]bool{BackendWerk: true}, selfSupported: map[string]bool{BackendWerk: true}}}
-	in := externalRotationInput{summary: emptyWorkerSummary()}
+	c := &conv{r: r, rec: Record{Backend: BackendWerk, Model: "self"}, summaryCache: compactionSummaryCache{wired: true, mode: map[string]bool{BackendWerk: true}, large: map[string]AcquireSpec{BackendWerk: {Harness: BackendWerk}}}}
+	in := externalRotationInput{summary: emptyWorkerSummary(), span: wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true, Audit: []wsaudit.Envelope{
+		{ID: "a", Seq: 1, At: time.Unix(1, 0), Kind: wsaudit.KindAssistantText, Out: strings.Repeat("old ", 100)},
+		{ID: "b", Seq: 2, At: time.Unix(2, 0), Kind: wsaudit.KindAssistantText, Out: "newest"},
+	}})}
 	c.captureSummaryState(&in)
 	before := wsstate.FileIOCounters()
 	for range 100 {
-		prompt := c.summaryPrompt(in, 100)
-		if !strings.Contains(prompt, "loaded") {
-			t.Fatal(prompt)
+		for _, share := range []int{1, 2, 4} {
+			prompt, _ := c.summaryPrompt(in, share)
+			if !strings.Contains(prompt, "loaded") || !strings.Contains(prompt, "newest") {
+				t.Fatal(prompt)
+			}
 		}
 		parsePooledSummary(`{"current_work":"ready"}`, nil, nil)
-		self := c.summarySelfTuple(&compactRequest{}, "prompt")
-		if !c.pooledSummaryEnabled(nil) || self.AccountSlotID != "" {
+		if !c.pooledSummaryEnabled(nil) || c.summaryAccountSlot(&compactRequest{}, BackendWerk) != "" {
 			t.Fatal("cached effective mode/slot")
 		}
-		summaryTupleKey(self)
 		classifyPooledSummary(context.Background(), "{}", nil, nil, nil)
 	}
 	after := wsstate.FileIOCounters()
@@ -140,13 +144,16 @@ func TestPooledSummaryCachedRoutes(t *testing.T) {
 		{"alias-ceiling", `{"nodes":{"compaction-summary":{"*":"summary-hop:*"},"summary-hop":{"*":"codex.large"}}}`, "small", "summary-small"},
 		{"bundle-ceiling", `{"nodes":{"compaction-summary":{"*":"premium"}},"bundles":{"premium":{"harness":"codex","model":"bundle-model","effort":"high"}}}`, "small", "summary-small"},
 		{"tierless-bundle", `{"nodes":{"compaction-summary":{"*":"premium"}},"bundles":{"premium":{"harness":"codex","model":"bundle-model","effort":"high"}}}`, "", "bundle-model"},
+		// Passes 1-3 never exceed medium, even for large/xlarge sessions.
+		{"large-caps-medium", "", "large", "summary-medium"},
+		{"xlarge-caps-medium", "", "xlarge", "summary-medium"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newSwitchTestEnv(t, nil)
 			pool := newControlledSummaryPool()
 			installPooledSummary(t, env.runner, pool)
 			for _, h := range []string{BackendClaude, BackendCodex} {
-				for _, size := range []string{"small", "medium", "large"} {
+				for _, size := range []string{"small", "medium", "large", "xlarge"} {
 					if _, err := wsconfig.SetGlobalAgentsTierForHarness(env.runner.opts.Config, size, "", "summary-"+size, h, "low"); err != nil {
 						t.Fatal(err)
 					}
@@ -158,13 +165,19 @@ func TestPooledSummaryCachedRoutes(t *testing.T) {
 			st := env.createLead(BackendClaude, LeadOptions{})
 			env.sendAndSettle(st.ID, "load route cache", env.claude, "route-session")
 			c := env.runner.conv(st.ID)
-			var spec AcquireSpec
-			var found bool
+			var spec, large AcquireSpec
+			var found, largeFound bool
 			c.do(func() {
 				spec, found = c.summaryCache.targets[summaryTargetKey{BackendClaude, summaryTierCeiling(tc.tier)}]
+				large, largeFound = c.summaryCache.large[BackendClaude]
 			})
 			if !found || spec.Model != tc.model {
 				t.Fatalf("cached spec=%+v found=%v", spec, found)
+			}
+			// compaction-summary:large resolves uncapped by the session ceiling,
+			// never to the session's own (xlarge) tuple.
+			if tc.route == "" && (!largeFound || large.Model != "summary-large") {
+				t.Fatalf("cached large=%+v found=%v", large, largeFound)
 			}
 			if tc.route != "" && spec.Harness != BackendCodex {
 				t.Fatal(spec)
@@ -175,6 +188,9 @@ func TestPooledSummaryCachedRoutes(t *testing.T) {
 
 // Existing ring/state loading and holder lifecycle are outside this delta.
 // Hold the loop until the fake pool responds, so no replacement can add I/O.
+// Retire-first adds exactly one record write (cleared holder plus retired
+// handoff, batched) and the holder registry update; summary setup and the
+// pool handoff add nothing beyond that.
 func TestPooledSummaryActionIODelta(t *testing.T) {
 	for _, timeout := range []bool{false, true} {
 		t.Run(fmt.Sprintf("timeout=%v", timeout), func(t *testing.T) {
@@ -198,10 +214,24 @@ func TestPooledSummaryActionIODelta(t *testing.T) {
 				c.cancelSummaryRotation()
 				c.compactCommand = false
 			})
-			if !reflect.DeepEqual(before, after) {
-				t.Fatalf("summary setup/pool handoff added operations: before=%+v after=%+v", before, after)
+			delta := map[string]int64{}
+			for k, v := range after {
+				if d := v - before[k]; d != 0 {
+					delta[k] = d
+				}
 			}
-			t.Log("summary action setup and pool handoff: zero additional counted file operations; existing rotation and pool lifecycle excluded")
+			want := map[string]int64{
+				"file_io_total": 6, "file_io_create_temp": 2, "file_io_atomic_replace": 2, "file_io_stat": 1, "file_io_read_file": 1,
+				"file_io_site:wsagent/record.go:530:create_temp":              1,
+				"file_io_site:wsstate/replace_file_unix.go:11:atomic_replace": 2,
+				"file_io_site:wsdashboard/registry.go:365:stat":               1,
+				"file_io_site:wsdashboard/registry.go:375:read_file":          1,
+				"file_io_site:wsdashboard/registry.go:501:create_temp":        1,
+			}
+			if !reflect.DeepEqual(delta, want) {
+				t.Fatalf("summary setup/pool handoff I/O beyond the retire-first handoff: delta=%v want=%v", delta, want)
+			}
+			t.Log("summary action setup and pool handoff: only the batched retire-first record write and holder registry update; existing rotation and pool lifecycle excluded")
 		})
 	}
 }
@@ -219,96 +249,96 @@ func assertSummaryLog(t *testing.T, log *logBuffer, id, step, class string) {
 	wstestutil.Wait(t, want, func() (bool, string) { got := log.String(); return strings.Contains(got, want), got })
 }
 
+// A failed first attempt advances per the ladder rules; the session's own
+// (self) tuple is never used.
 func TestPooledSummaryAttemptChain(t *testing.T) {
 	failures := []struct {
 		name   string
 		result summaryPoolResult
+		// second attempt: role, share prompt relation, repair diagnostic
+		role   string
+		repair bool
+		pass   string
 	}{
-		{"phase1_timeout", summaryPoolResult{err: ErrResponseStartTimeout}},
-		{"phase2_timeout", summaryPoolResult{err: ErrInferenceTimeout}},
-		{"start_failed", summaryPoolResult{err: ephemeralStartError{fmt.Errorf("secret-token\ntranscript: %w", errors.New("claude_slot_unauthenticated"))}}},
-		{"invalid_json", summaryPoolResult{err: ErrInvalidJSONResponse}},
-		{"schema_violation", summaryPoolResult{err: ErrSchemaViolation}},
-		{"turn_failed", summaryPoolResult{err: errors.New("turn failed")}},
+		{"phase1_timeout", summaryPoolResult{err: ErrResponseStartTimeout}, summaryRolePrimary, false, "pass2"},
+		{"phase2_timeout", summaryPoolResult{err: ErrInferenceTimeout}, summaryRolePrimary, false, "pass2"},
+		{"context overflow", summaryPoolResult{err: overflowFixtureError()}, summaryRolePrimary, false, "pass2"},
+		{"turn_failed", summaryPoolResult{err: errors.New("turn failed")}, summaryRolePrimary, false, "pass2"},
+		{"start_failed", summaryPoolResult{err: ephemeralStartError{fmt.Errorf("secret-token\ntranscript: %w", errors.New("claude_slot_unauthenticated"))}}, summaryRoleLarge, false, "pass4"},
+		{"invalid_json", summaryPoolResult{err: ErrInvalidJSONResponse}, summaryRolePrimary, true, "pass1"},
+		{"schema_violation", summaryPoolResult{err: ErrSchemaViolation}, summaryRolePrimary, true, "pass1"},
 	}
 	for _, failure := range failures {
-		for _, fallbackOK := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/fallback=%v", failure.name, fallbackOK), func(t *testing.T) {
-				pool := newControlledSummaryPool()
-				fallback := summaryPoolResult{raw: `{"current_work":"self fallback unique checkpoint"}`}
-				if !fallbackOK {
-					fallback = summaryPoolResult{err: errors.New("self failed")}
-				}
-				pool.results = []summaryPoolResult{failure.result, fallback}
-				r, b, id, c := pooledTestRunner(t, pool)
-				log := pooledSummaryLogs(t, c)
-				// The recorded session tuple exceeds the primary's tier ceiling.
-				c.do(func() {
-					c.update(func(rec *Record) {
-						rec.Model, rec.Effort, rec.Provider, rec.Tier = " self-premium ", " high ", " provider ", "small"
-					})
+		t.Run(failure.name, func(t *testing.T) {
+			pool := newControlledSummaryPool()
+			pool.results = []summaryPoolResult{failure.result, {raw: `{"current_work":"second attempt unique checkpoint"}`}}
+			r, b, id, c := pooledTestRunner(t, pool)
+			log := pooledSummaryLogs(t, c)
+			c.do(func() {
+				c.update(func(rec *Record) {
+					rec.Model, rec.Effort, rec.Provider, rec.Tier = " self-premium ", " high ", " provider ", "small"
 				})
-				if result := r.Compact(c.record().WSKey, "", nil); result.Status != "queued" {
-					t.Fatal(result)
-				}
-				primary := awaitSummaryRequest(t, pool)
-				var pending *pendingRotation
-				c.do(func() { pending = c.summaryPending })
-				close(pool.release)
-				fallbackReq := awaitSummaryRequest(t, pool)
-				wstestutil.WaitSignal(t, "rotation complete", pending.done)
-				if err := awaitRotation(pending); err != nil {
-					t.Fatal(err)
-				}
-				c.do(func() {})
-				if primary.Attribution.Role != "compaction" || fallbackReq.Attribution.Role != "compaction-self-fallback" {
-					t.Fatalf("roles: %s/%s", primary.Attribution.Role, fallbackReq.Attribution.Role)
-				}
-				if fallbackReq.Acquire.Model != "self-premium" || fallbackReq.Acquire.Effort != "high" || fallbackReq.Acquire.Provider != "provider" || fallbackReq.Acquire.Mode != PureOneShot || fallbackReq.Acquire.SystemPrompt != primary.Acquire.SystemPrompt || string(fallbackReq.ResponseSchema) != string(primary.ResponseSchema) || fallbackReq.Prompt != primary.Prompt {
-					t.Fatalf("fallback tuple/request=%+v", fallbackReq)
-				}
-				starts, _, _ := b.snapshot()
-				if len(starts) != 2 {
-					t.Fatalf("rotations=%d", len(starts)-1)
-				}
-				_, audits := b.latest().audits()
-				if len(audits) != 1 || strings.Contains(audits[0].Out, "self fallback unique checkpoint") != fallbackOK {
-					t.Fatalf("audits=%+v", audits)
-				}
-				pool.mu.Lock()
-				count := len(pool.requests)
-				pool.mu.Unlock()
-				if count != 2 {
-					t.Fatalf("calls=%d", count)
-				}
-				class := failure.name
-				if class == "oversize" {
-					class = "rejected_summary"
-				}
-				assertSummaryLog(t, log, id, "primary", class)
-				if class == "start_failed" {
-					assertSummaryLog(t, log, id, "primary", "start_failed reason=claude_slot_unauthenticated")
-					if strings.Contains(log.String(), "secret-token") || strings.Contains(log.String(), "transcript:") {
-						t.Fatal("failure log leaked raw error")
-					}
-				}
-				assertSummaryLog(t, log, id, "fallback", "attempted")
-				outcome, result := "mechanical", "turn_failed"
-				if fallbackOK {
-					outcome, result = "self_fallback", "succeeded"
-				}
-				assertSummaryLog(t, log, id, "fallback result", result)
-				assertSummaryLog(t, log, id, "outcome", outcome)
 			})
-		}
+			if result := r.Compact(c.record().WSKey, "", nil); result.Status != "queued" {
+				t.Fatal(result)
+			}
+			first := awaitSummaryRequest(t, pool)
+			var pending *pendingRotation
+			c.do(func() { pending = c.summaryPending })
+			close(pool.release)
+			second := awaitSummaryRequest(t, pool)
+			wstestutil.WaitSignal(t, "rotation complete", pending.done)
+			if err := awaitRotation(pending); err != nil {
+				t.Fatal(err)
+			}
+			c.do(func() {})
+			if first.Attribution.Role != summaryRolePrimary || second.Attribution.Role != failure.role {
+				t.Fatalf("roles: %s/%s", first.Attribution.Role, second.Attribution.Role)
+			}
+			for _, req := range []EphemeralRequest{first, second} {
+				if strings.TrimSpace(req.Acquire.Model) == "self-premium" || req.Acquire.Mode != PureOneShot || req.Acquire.SystemPrompt != first.Acquire.SystemPrompt || string(req.ResponseSchema) != string(first.ResponseSchema) {
+					t.Fatalf("request tuple=%+v", req.Acquire)
+				}
+			}
+			if failure.repair != strings.Contains(second.Prompt, "field=summary rule=nonempty_usable") {
+				t.Fatalf("repair diagnostic mismatch: %s", second.Prompt)
+			}
+			starts, _, _ := b.snapshot()
+			if len(starts) != 2 {
+				t.Fatalf("rotations=%d", len(starts)-1)
+			}
+			_, audits := b.latest().audits()
+			if len(audits) != 1 || !strings.Contains(audits[0].Out, "second attempt unique checkpoint") {
+				t.Fatalf("audits=%+v", audits)
+			}
+			pool.mu.Lock()
+			count := len(pool.requests)
+			pool.mu.Unlock()
+			if count != 2 {
+				t.Fatalf("calls=%d", count)
+			}
+			if failure.name == "start_failed" {
+				assertSummaryLog(t, log, id, "pass1", "start_failed reason=claude_slot_unauthenticated")
+				assertSummaryLog(t, log, id, "pass2", "skipped:unavailable")
+				if strings.Contains(log.String(), "secret-token") || strings.Contains(log.String(), "transcript:") {
+					t.Fatal("failure log leaked raw error")
+				}
+			}
+			assertSummaryLog(t, log, id, failure.pass, "succeeded")
+			outcome := "pooled"
+			if failure.role == summaryRoleLarge {
+				outcome = "pooled_large"
+			}
+			assertSummaryLog(t, log, id, "outcome", outcome)
+		})
 	}
 }
 
-func TestPooledSummaryFallbackEligibility(t *testing.T) {
-	for _, kind := range []string{"same_tuple", "unsupported_harness", "unavailable", "success"} {
+func TestPooledSummaryTierAvailability(t *testing.T) {
+	for _, kind := range []string{"primary_unavailable", "large_unavailable", "none_available", "success"} {
 		t.Run(kind, func(t *testing.T) {
 			pool := newControlledSummaryPool()
-			if kind != "success" && kind != "unavailable" {
+			if kind == "large_unavailable" {
 				pool.err = errors.New("primary failed")
 			}
 			r, b, id, c := pooledTestRunner(t, pool)
@@ -316,44 +346,65 @@ func TestPooledSummaryFallbackEligibility(t *testing.T) {
 			c.do(func() {
 				key := summaryTargetKey{c.rec.Backend, summaryTierCeiling(c.rec.Tier)}
 				switch kind {
-				case "same_tuple":
-					c.summaryCache.targets[key] = c.summarySelfTuple(&compactRequest{}, "Historical data only")
-				case "unsupported_harness":
-					c.summaryCache.selfSupported[c.rec.Backend] = false
-				case "unavailable":
+				case "primary_unavailable":
 					delete(c.summaryCache.targets, key)
+				case "large_unavailable":
+					delete(c.summaryCache.large, c.rec.Backend)
+				case "none_available":
+					delete(c.summaryCache.targets, key)
+					delete(c.summaryCache.large, c.rec.Backend)
 				}
 			})
 			if res := r.Compact(c.record().WSKey, "", nil); res.Status != "queued" {
 				t.Fatal(res)
 			}
+			if kind == "none_available" {
+				// No summary tuple: the synchronous deterministic rotation runs.
+				wstestutil.Wait(t, "deterministic rotation", func() (bool, string) {
+					starts, _, _ := b.snapshot()
+					return len(starts) == 2, fmt.Sprint(len(starts))
+				})
+				pool.mu.Lock()
+				calls := len(pool.requests)
+				pool.mu.Unlock()
+				if calls != 0 {
+					t.Fatalf("calls=%d", calls)
+				}
+				return
+			}
 			req := awaitSummaryRequest(t, pool)
 			var p *pendingRotation
 			c.do(func() { p = c.summaryPending })
 			close(pool.release)
-			wstestutil.WaitSignal(t, "single attempt rotation", p.done)
+			wstestutil.WaitSignal(t, "ladder rotation", p.done)
 			c.do(func() {})
 			starts, _, _ := b.snapshot()
 			pool.mu.Lock()
 			calls := len(pool.requests)
 			pool.mu.Unlock()
-			if calls != 1 || len(starts) != 2 {
-				t.Fatalf("calls=%d starts=%d", calls, len(starts))
+			if len(starts) != 2 {
+				t.Fatalf("starts=%d", len(starts))
 			}
 			switch kind {
-			case "same_tuple", "unsupported_harness":
-				assertSummaryLog(t, log, id, "fallback", "skipped:"+kind)
-				assertSummaryLog(t, log, id, "outcome", "mechanical")
-			case "unavailable":
-				if req.Attribution.Role != "compaction-self-fallback" {
-					t.Fatal(req.Attribution)
+			case "primary_unavailable":
+				if calls != 1 || req.Attribution.Role != summaryRoleLarge {
+					t.Fatalf("calls=%d role=%s", calls, req.Attribution.Role)
 				}
-				assertSummaryLog(t, log, id, "primary", "unavailable")
-				assertSummaryLog(t, log, id, "outcome", "self_fallback")
+				assertSummaryLog(t, log, id, "pass1", "skipped:unavailable")
+				assertSummaryLog(t, log, id, "outcome", "pooled_large")
+			case "large_unavailable":
+				if calls != 3 {
+					t.Fatalf("calls=%d", calls)
+				}
+				assertSummaryLog(t, log, id, "pass4", "skipped:unavailable")
+				assertSummaryLog(t, log, id, "outcome", "mechanical")
 			case "success":
-				assertSummaryLog(t, log, id, "primary", "succeeded")
+				if calls != 1 || req.Attribution.Role != summaryRolePrimary {
+					t.Fatalf("calls=%d role=%s", calls, req.Attribution.Role)
+				}
+				assertSummaryLog(t, log, id, "pass1", "succeeded")
 				assertSummaryLog(t, log, id, "outcome", "pooled")
-				if strings.Contains(log.String(), "compaction summary fallback:") {
+				if strings.Contains(log.String(), "summary pass2") {
 					t.Fatal(log.String())
 				}
 			}
@@ -381,7 +432,7 @@ func TestPooledSummaryEffectiveModeAndTuples(t *testing.T) {
 			}
 			c.r.SetCompactionSummary(w)
 			c.loadCompactionSummary(c.summaryCache.gen + 1)
-			if !c.summaryCache.mode[c.rec.Backend] || c.pooledSummaryEnabled(nil) || !c.gatesAutoNativeFallback() {
+			if !c.summaryCache.mode[c.rec.Backend] || c.pooledSummaryEnabled(nil) {
 				t.Errorf("%s did not retain self semantics: %+v", kind, c.summaryCache)
 			}
 			pool.unsupported = false
@@ -389,11 +440,16 @@ func TestPooledSummaryEffectiveModeAndTuples(t *testing.T) {
 		}
 		c.summaryCache = original
 		req := &compactRequest{target: &harnessTarget{backend: BackendWerk, model: " destination ", effort: " high ", provider: " provider "}}
-		c.summaryCache.selfSupported[BackendWerk] = true
+		// Gating follows the source's configured mode and the destination's tuples.
 		delete(c.summaryCache.targets, summaryTargetKey{BackendWerk, summaryTierCeiling(c.rec.Tier)})
+		delete(c.summaryCache.large, BackendWerk)
 		c.summaryCache.mode[BackendWerk] = false
+		if c.pooledSummaryEnabled(req) {
+			t.Error("destination without summary tuples enabled")
+		}
+		c.summaryCache.large[BackendWerk] = AcquireSpec{Harness: BackendWerk}
 		if !c.pooledSummaryEnabled(req) {
-			t.Error("source configured mode/destination self support ignored")
+			t.Error("source configured mode/destination large tuple ignored")
 		}
 		c.summaryCache.mode[c.rec.Backend] = false
 		c.summaryCache.mode[BackendWerk] = true
@@ -401,35 +457,22 @@ func TestPooledSummaryEffectiveModeAndTuples(t *testing.T) {
 			t.Error("destination configured mode used")
 		}
 		c.summaryCache.mode[c.rec.Backend] = true
-		c.summaryCache.selfSupported[BackendWerk] = false
-		if c.pooledSummaryEnabled(req) {
-			t.Error("source support used for unsupported destination")
-		}
+		delete(c.summaryCache.large, BackendWerk)
 		c.summaryCache.targets[summaryTargetKey{BackendWerk, summaryTierCeiling(c.rec.Tier)}] = AcquireSpec{Harness: BackendClaude}
 		if !c.pooledSummaryEnabled(req) {
 			t.Error("destination primary not usable")
 		}
-		self := c.summarySelfTuple(req, "prompt")
-		if self.Harness != BackendWerk || self.Model != "destination" || self.Effort != "high" || self.Provider != "provider" || self.AccountSlotID != "" {
-			t.Errorf("destination self=%+v", self)
-		}
-		savedRecord := c.record()
-		c.update(func(rec *Record) { rec.Backend, rec.Model, rec.Effort = BackendWerk, "", "" })
-		defer c.update(func(rec *Record) { *rec = savedRecord })
-		self = c.summarySelfTuple(&compactRequest{targetSlotID: "default"}, "prompt")
-		if self.AccountSlotID != "" || self.Model != "" || self.Effort != "" || c.summaryAccountSlot(&compactRequest{}, BackendWerk) != "" {
-			t.Errorf("Werk self=%+v", self)
-		}
-		// Canonical tuple comparison excludes acquisition-only prompt/mode.
-		a := AcquireSpec{Harness: " claude ", Model: " model ", Effort: " high ", Provider: " provider ", AccountSlotID: " default ", SystemPrompt: "a", Mode: PureOneShot}
-		b := AcquireSpec{Harness: "claude", Model: "model", Effort: "high", Provider: "provider", AccountSlotID: "default", SystemPrompt: "b"}
-		if summaryTupleKey(a) != summaryTupleKey(b) {
-			t.Error("tuple canonicalization differs")
+		if c.summaryAccountSlot(&compactRequest{}, BackendWerk) != "" {
+			t.Error("Werk summary tuple carried an account slot")
 		}
 	})
 }
 
-func TestPooledSummaryInterruptRestoresIdle(t *testing.T) {
+// Retire-first successor of the interrupt-restores-idle case: the holder is
+// already retired, so an interrupt cuts the summarizer short and respawns on
+// the deterministic fallback without continuation, never back onto the old
+// holder.
+func TestPooledSummaryInterruptRespawnsWithoutContinuation(t *testing.T) {
 	pool := newControlledSummaryPool()
 	r, b, id, c := pooledTestRunner(t, pool)
 	log := pooledSummaryLogs(t, c)
@@ -442,7 +485,7 @@ func TestPooledSummaryInterruptRestoresIdle(t *testing.T) {
 	callback := false
 	c.do(func() {
 		p = c.summaryPending
-		afterRotation(p, func(err error) error { callback = errors.Is(err, context.Canceled); return err })
+		afterRotation(p, func(err error) error { callback = err == nil; return err })
 		p.abort = append(p.abort, func() { t.Error("Interrupt ran callback-less abort hooks") })
 		c.compactResume, c.compactResumeInternal, c.compactOrigin = true, true, "manual"
 	})
@@ -450,37 +493,36 @@ func TestPooledSummaryInterruptRestoresIdle(t *testing.T) {
 	if _, err := r.Send(id, "held during summary"); err != nil {
 		t.Fatal(err)
 	}
-	if _, returned, err := r.Interrupt(id); err != nil {
+	if _, _, err := r.Interrupt(id); err != nil {
 		t.Fatal(err)
-	} else if len(returned) != 1 || !strings.Contains(returned[0], "held during summary") {
-		t.Fatalf("held input not returned: %q", returned)
 	}
 	wstestutil.WaitSignal(t, "interrupted rotation complete", p.done)
 	wstestutil.WaitSignal(t, "pool canceled", pool.canceled)
+	if err := awaitRotation(p); err != nil {
+		t.Fatalf("interrupt aborted the retired rotation: %v", err)
+	}
+	waitWSCompact(t, "deterministic respawn", func() bool { starts, _, _ := b.snapshot(); return len(starts) == 2 })
 	c.do(func() {
-		if !callback || c.summaryPending != nil || c.compactCommand || c.compactResume || c.compactResumeInternal || c.compactOrigin != "" {
-			t.Errorf("incomplete Interrupt cleanup: callback=%v pending=%v command=%v resume=%v internal=%v origin=%s", callback, c.summaryPending, c.compactCommand, c.compactResume, c.compactResumeInternal, c.compactOrigin)
+		if !callback || c.summaryPending != nil || c.compactResume || c.compactResumeInternal {
+			t.Errorf("incomplete Interrupt cleanup: callback=%v pending=%v resume=%v internal=%v", callback, c.summaryPending, c.compactResume, c.compactResumeInternal)
 		}
 	})
+	replacement := b.latest()
 	if _, err := r.Send(id, "new after interrupt"); err != nil {
 		t.Fatal(err)
 	}
-	waitWSCompact(t, "new inbox delivered on original holder", func() bool {
-		sends, _ := old.sent()
-		return strings.Contains(strings.Join(sends, " "), "new after interrupt")
+	waitWSCompact(t, "new inbox delivered on the replacement", func() bool {
+		return strings.Contains(joinedSends(replacement), "new after interrupt")
 	})
-	old.events <- Event{TurnEnd: true}
-	waitWSCompact(t, "lead idle after interrupted summary", func() bool { st, err := r.Get(id); return err == nil && st.Status == StatusIdle })
-	starts, _, _ := b.snapshot()
-	pool.mu.Lock()
-	calls := len(pool.requests)
-	pool.mu.Unlock()
-	if len(starts) != 1 || calls != 1 || !errors.Is(awaitRotation(p), context.Canceled) {
-		t.Fatalf("starts=%d calls=%d err=%v", len(starts), calls, p.err)
+	if got := joinedSends(old); strings.Contains(got, "new after interrupt") || strings.Contains(got, "held during summary") {
+		t.Fatalf("retired holder received input: %q", got)
 	}
-	assertSummaryLog(t, log, id, "fallback", "skipped:canceled")
-	assertSummaryLog(t, log, id, "outcome", "aborted")
-	if strings.Contains(log.String(), "outcome: mechanical") {
+	if strings.Contains(joinedSends(replacement), "Continue the work that was pending.") {
+		t.Fatal("interrupted rotation continued the work")
+	}
+	assertSummaryLog(t, log, id, "pass1", "canceled")
+	assertSummaryLog(t, log, id, "outcome", "deterministic_after_retire")
+	if got := log.String(); strings.Contains(got, "outcome: aborted") || strings.Contains(got, "pass3: ") {
 		t.Fatal(log.String())
 	}
 }
@@ -502,10 +544,10 @@ func TestPooledSummaryForcedReleaseCancelTurnUnchanged(t *testing.T) {
 	})
 }
 
-func TestPooledSummarySwitchUsesDestinationFallback(t *testing.T) {
+func TestPooledSummarySwitchUsesDestinationTuples(t *testing.T) {
 	env := newSwitchTestEnv(t, nil)
 	pool := newControlledSummaryPool()
-	pool.results = []summaryPoolResult{{err: ErrSchemaViolation}, {raw: `{"current_work":"destination self checkpoint"}`}}
+	pool.results = []summaryPoolResult{{err: ErrSchemaViolation}, {raw: `{"current_work":"destination repaired checkpoint"}`}}
 	installPooledSummary(t, env.runner, pool)
 	cfg := wsconfig.NewResolver(env.runner.opts.Config, nil, nil, nil)
 	if err := cfg.Set(wsconfig.ItemCompactionSummaryMode+"."+BackendCodex, wsconfig.CompactionSummarySelf, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
@@ -526,7 +568,7 @@ func TestPooledSummarySwitchUsesDestinationFallback(t *testing.T) {
 	}()
 	primary := awaitSummaryRequest(t, pool)
 	close(pool.release)
-	fallback := awaitSummaryRequest(t, pool)
+	repair := awaitSummaryRequest(t, pool)
 	select {
 	case err := <-done:
 		if err != nil {
@@ -535,17 +577,19 @@ func TestPooledSummarySwitchUsesDestinationFallback(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("switch did not finish")
 	}
-	if primary.Acquire.Harness != BackendCodex || fallback.Acquire.Harness != BackendCodex || fallback.Acquire.Model != "destination-model" || fallback.Acquire.Effort != "high" || fallback.Attribution.Role != "compaction-self-fallback" {
-		t.Fatalf("primary=%+v fallback=%+v", primary, fallback)
+	// The rejected pass earns one repair on the destination's summary tuple,
+	// never the destination session's own model.
+	if primary.Acquire.Harness != BackendCodex || repair.Acquire != primary.Acquire || repair.Acquire.Model == "destination-model" || repair.Attribution.Role != summaryRolePrimary || !strings.Contains(repair.Prompt, "field=summary rule=nonempty_usable") {
+		t.Fatalf("primary=%+v repair=%+v", primary, repair)
 	}
 	if c.record().Backend != BackendCodex {
 		t.Fatal(c.record().Backend)
 	}
 	_, audits := env.codex.latest().audits()
-	if len(audits) != 1 || !strings.Contains(audits[0].Out, "destination self checkpoint") {
+	if len(audits) != 1 || !strings.Contains(audits[0].Out, "destination repaired checkpoint") {
 		t.Fatalf("audits=%+v", audits)
 	}
-	assertSummaryLog(t, log, st.ID, "outcome", "self_fallback")
+	assertSummaryLog(t, log, st.ID, "outcome", "pooled")
 }
 
 func TestPooledSummaryIncrementalMergeNoFallbackOnEmptyOrClearAll(t *testing.T) {
@@ -699,11 +743,11 @@ func TestPooledWorkerExplicitSummaryKeepsPostCutHistory(t *testing.T) {
 	c.do(func() {
 		in := externalRotationInput{rec: c.record(), hasDelta: true, summary: explicit.Summary(), rereadBudget: wscompact.RereadBytes}
 		in.rec.Lead = false
-		// Failed results retain body evidence; passing results intentionally carry metadata only.
-		in.summaryTranscript = wscompact.BuildTranscript(wscompact.TranscriptInput{
-			Dialog: []wscompact.DialogItem{{Kind: wscompact.DialogUser, Text: strings.Repeat("post-cut progress ", 200)}},
-			Tools:  wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: []wscompact.ToolEvidence{{Kind: wscompact.ToolEvidenceResult, Tool: "check", Failed: true, Body: "regression confirmed"}}},
-		})
+		// The pooled prompt reads the flattened post-cut span: every audit kind, whole.
+		in.span = wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true, Audit: []wsaudit.Envelope{
+			{ID: "u", Seq: 1, At: time.Unix(1, 0), Kind: wsaudit.KindUser, In: strings.Repeat("post-cut progress ", 200)},
+			{ID: "r", Seq: 2, At: time.Unix(2, 0), Kind: wsaudit.KindToolResult, CallID: "check", Out: "regression confirmed"},
+		}})
 		pending = rotationPending(c.startPooledRotation(&compactRequest{rotate: true, lead: explicit}, "manual", in))
 	})
 	if pending == nil {
@@ -774,23 +818,31 @@ func TestSummarySalvageConsumer(t *testing.T) {
 	spec := AcquireSpec{Harness: BackendClaude}
 	for _, repair := range []string{"keep raw", "", "{}"} {
 		calls := 0
-		result := runSummaryLadder(context.Background(), summaryLadder{Primary: &spec, Self: &spec, RetrySelfOnFailure: true,
-			Render: func(int) string { return "original" },
+		result := runSummaryLadder(context.Background(), summaryLadder{Primary: &spec,
+			Render: func(int) (string, *wscompact.OmittedRange) { return "original", nil },
 			Attempt: func(_ context.Context, s AcquireSpec, prompt, _ string) (string, error) {
 				calls++
 				if !s.summaryConsumer {
 					t.Fatal("raw boundary missing")
 				}
-				if calls == 1 {
+				switch calls {
+				case 1:
 					return "", nil
+				case 2:
+					if !strings.Contains(prompt, "field=summary rule=nonempty_usable") {
+						t.Fatal("diagnostic missing")
+					}
+					return repair, nil
 				}
-				if !strings.Contains(prompt, "field=summary rule=nonempty_usable") {
-					t.Fatal("diagnostic missing")
-				}
-				return repair, nil
+				// Later passes overflow so only Pass 1's single repair is observed.
+				return "", overflowFixtureError()
 			},
 		})
-		if calls != 2 || result.Accepted != (repair == "keep raw") {
+		wantCalls := 4 // Pass 1 + repair, then Passes 2-3 (no large tuple)
+		if repair == "keep raw" {
+			wantCalls = 2
+		}
+		if calls != wantCalls || result.Accepted != (repair == "keep raw") || result.Accepted && result.Pass != 1 {
 			t.Fatalf("calls=%d result=%+v", calls, result)
 		}
 	}

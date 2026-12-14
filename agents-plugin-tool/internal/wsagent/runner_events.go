@@ -684,32 +684,12 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		} else {
 			c.compactContinueAtIdle = turnErr == "" && (c.summaryReason != wslive.TurnAborted || hardInt || cut)
 			c.compactIdleInternal = c.compactInternalTurn
-			if c.compactStage1Active {
-				resume, internal, auto, usageLimited := c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited
-				c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
-				if c.compactPending != nil {
-					// Lead queued ws/compact during Stage 1; kick() below runs it.
-				} else if c.quotaFailoverSlot != "" {
-					// 429 slot failover is staged for this turn end and will
-					// rotate/switch directly without a redundant Stage 2 fallback.
-				} else if usageLimited && c.authenticatedPendingAccountSlot("stage1_fallback") == "" {
-					// Quota exhausted during Stage 1 with no authenticated pending slot:
-					// suppress immediate Stage 2 native /compact so quota continuation
-					// can recover cleanly.
-				} else if c.suppressAutoStage1Fallback(auto) {
-					c.markAutoNativeFallbackDeferred()
-				} else if c.proc != nil {
-					c.compactPending = &compactRequest{resume: resume, internal: internal, auto: auto, crossing: auto, triggerPath: "stage1_fallback"}
-					c.publishCompaction(false)
-				}
-			} else {
-				c.compactHardForce = hardInt
-				c.stageHardCompaction(c.compactContinueAtIdle, c.compactIdleInternal)
-				c.compactHardForce = false
-				if !c.rec.Lead && c.compactHardHandled && c.compactionBudgetError() != "" {
-					turnErr = c.compactionBudgetError()
-					c.compactInternalTurn = false
-				}
+			c.compactHardForce = hardInt
+			c.stageHardCompaction(c.compactContinueAtIdle, c.compactIdleInternal)
+			c.compactHardForce = false
+			if !c.rec.Lead && c.compactHardHandled && c.compactionBudgetError() != "" {
+				turnErr = c.compactionBudgetError()
+				c.compactInternalTurn = false
 			}
 		}
 

@@ -86,6 +86,15 @@ files for plugin or tooling code unless a ticket changes the layout.
   migration checklist semantics, deleting functionality, or changing protocol/API
   semantics.
 
+### Delegation Gate
+
+- **Surgical-only delegation gate.** Restrict `delegate-implementer` to 1-2 file
+  obvious surgical fixes or urgent hotfixes (with independent
+  `code-review-lite`), require a ticket and `ticket-worker-elevated` for
+  multi-file (`>2`), structural, contract, concurrency, Windows, or
+  `large`-tier code changes, and forbid playbook-less/untagged direct code
+  commits.
+
 ### Compatibility Tiers
 
 A change that touches a cross-version surface - an MCP tool or argument, the

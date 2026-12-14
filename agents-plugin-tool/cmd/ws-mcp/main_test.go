@@ -11,6 +11,7 @@ import (
 	goruntime "runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/mcp"
@@ -73,6 +74,7 @@ func runTestMain(m *testing.M) int {
 		return 1
 	}
 	defer os.RemoveAll(home)
+	defer cleanupSharedWsMCPTestBin()
 	for key, value := range testHomeOverrides(home) {
 		if value == "" {
 			_ = os.Unsetenv(key)
@@ -156,11 +158,7 @@ func TestRuntimeCapabilitiesCommandReportsLegacyCallerSurface(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	contract := readRuntimeContractTest(t)
 	cmd := exec.Command(bin, "runtime", "capabilities")
@@ -227,11 +225,7 @@ func TestRuntimeCapabilitiesCommandReportsNoAgentSurface(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	cmd := exec.Command(bin, "runtime", "capabilities")
 	cmd.Env = append(os.Environ(), "WS_MCP_NO_AGENT=1", "WS_MCP_NAMESPACE=wsflow", "WS_MCP_SETUP_TOOL=setup")
@@ -277,11 +271,7 @@ func TestRuntimeCapabilitiesCommandReportsWsflowContractSurface(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	contract := readRuntimeContractAtTest(t, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "runtime.json"))
 	cmd := exec.Command(bin, "runtime", "capabilities")
@@ -323,11 +313,7 @@ func TestTopLevelUsageListsTheWholeSubcommandSet(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	const wantUsage = "usage: ws-mcp <version|doctor|runtime|serve|smoke|config|path|git|tickets|mailbox|credential|dashboard|daemon-start>"
 	for _, tc := range []struct {
@@ -360,11 +346,7 @@ func TestNoAgentCLIConfigTuneSucceeds(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	project := t.TempDir()
 	cache := filepath.Join(t.TempDir(), "cache")
@@ -404,11 +386,7 @@ func TestSmokeCommandRunsExecutableChecksInOneProcess(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
@@ -432,11 +410,7 @@ func TestGitCLICommandsDefaultToTextAndKeepJSONFormat(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	root := t.TempDir()
 	runGit(t, root, "init")
@@ -549,11 +523,7 @@ func TestGitCommitCLIRejectsRetiredDocTrailerFlags(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	root := t.TempDir()
 	runGit(t, root, "init")
@@ -621,11 +591,7 @@ func TestGitCommitCLIExpectedBranchGuard(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	newRepo := func(t *testing.T) string {
 		t.Helper()
@@ -704,11 +670,7 @@ func TestDocumentationCLICommandsDefaultToTextAndKeepJSONFormat(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	root := t.TempDir()
 	mustWriteCLITest(t, filepath.Join(root, "ai-docs/tickets/todo/260504-demo-ticket.md"), "---\ntitle: Demo Ticket\n---\n# Demo Ticket\n")
@@ -767,11 +729,7 @@ func TestConfigCLICommandsReturnConfigView(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	cache := filepath.Join(t.TempDir(), "cache")
 	// Anchor the CLI to a throwaway root so the per-clone project path is
@@ -930,13 +888,56 @@ func sortedMapKeys(values map[string]string) []string {
 	return keys
 }
 
-func wsMCPTestBin(t *testing.T) string {
-	t.Helper()
+var (
+	sharedWsMCPBinOnce sync.Once
+	sharedWsMCPBinDir  string
+	sharedWsMCPBinPath string
+	sharedWsMCPBinErr  error
+)
+
+func cleanupSharedWsMCPTestBin() {
+	if sharedWsMCPBinDir != "" {
+		_ = os.RemoveAll(sharedWsMCPBinDir)
+	}
+}
+
+func wsMCPTestBinName() string {
 	name := "ws-mcp"
 	if goruntime.GOOS == "windows" {
 		name += ".exe"
 	}
-	return filepath.Join(t.TempDir(), name)
+	return name
+}
+
+// sharedWsMCPTestBin builds a single plain ws-mcp test binary once per test
+// process into a package-level temp dir cleaned up by runTestMain. Callers
+// must treat the returned path as read-only.
+func sharedWsMCPTestBin(t *testing.T) string {
+	t.Helper()
+	sharedWsMCPBinOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "ws-mcp-cmd-shared-bin-")
+		if err != nil {
+			sharedWsMCPBinErr = fmt.Errorf("create shared test bin dir: %w", err)
+			return
+		}
+		sharedWsMCPBinDir = dir
+		bin := filepath.Join(dir, wsMCPTestBinName())
+		build := exec.Command("go", "build", "-o", bin, ".")
+		if out, err := build.CombinedOutput(); err != nil {
+			sharedWsMCPBinErr = fmt.Errorf("go build failed: %v\n%s", err, string(out))
+			return
+		}
+		sharedWsMCPBinPath = bin
+	})
+	if sharedWsMCPBinErr != nil {
+		t.Fatal(sharedWsMCPBinErr)
+	}
+	return sharedWsMCPBinPath
+}
+
+func wsMCPTestBin(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), wsMCPTestBinName())
 }
 
 func mustWriteCLITest(t *testing.T, path, text string) {
@@ -1028,11 +1029,7 @@ func TestToolsCommandBareListMatchesToolsList(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	for _, tc := range []struct {
 		name string
@@ -1102,11 +1099,7 @@ func TestToolsCommandShowMatchesInputSchema(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	wantTools := inProcessToolsList(t)
 	var wantSchema map[string]any
@@ -1141,11 +1134,7 @@ func TestToolsCommandShowUnknownToolExitsNonZero(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	cmd := exec.Command(bin, "tools", "nonexistent-tool")
 	out, err := cmd.CombinedOutput()
@@ -1176,11 +1165,7 @@ func TestTicketsCloseCLIDeliversPartialMutationNotice(t *testing.T) {
 	if goruntime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("directory permissions do not block the move here")
 	}
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	root := t.TempDir()
 	mustWriteCLITest(t, filepath.Join(root, "ai-docs", "_index.md"), "# Index\n")
@@ -1221,11 +1206,7 @@ func TestCallCommandMalformedJSONExitsNonZero(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	cmd := exec.Command(bin, "call", "runtime.read", "not-json")
 	out, err := cmd.CombinedOutput()
@@ -1242,11 +1223,7 @@ func TestCallCommandUnknownToolExitsNonZero(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	cmd := exec.Command(bin, "call", "nonexistent-tool", "{}")
 	out, err := cmd.CombinedOutput()
@@ -1263,11 +1240,7 @@ func TestCallCommandCrossProcessSessionKeyRoundTrip(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	root := t.TempDir()
 	runGit(t, root, "init")
@@ -1322,11 +1295,7 @@ func TestCallCommandRejectsLeadOnlyToolForNonLeadSessionKey(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	root := t.TempDir()
 	runGit(t, root, "init")
@@ -1365,11 +1334,7 @@ func TestCallCommandColdStartWorkflowManualMintsLeadKey(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	bin := sharedWsMCPTestBin(t)
 
 	root := t.TempDir()
 	runGit(t, root, "init")

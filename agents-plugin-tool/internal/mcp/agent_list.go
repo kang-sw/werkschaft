@@ -48,14 +48,16 @@ func summarizeAgentChildrenWithLimit(children []wsagent.AgentChild, inactiveLimi
 	var inactive []inactiveChild
 	for _, c := range children {
 		activity := time.Time{}
-		awaitingReport, settledInterruptError := false, false
+		awaitingReport, settledInterruptError, activeDescendant := false, false, false
 		if c.Activity != nil {
 			awaitingReport = c.Activity.AwaitingReport
 			settledInterruptError = c.Activity.SettledInterruptError
+			// A child waiting on an active descendant is itself in use.
+			activeDescendant = c.Activity.HasActiveDescendant
 			activity, _ = time.Parse(time.RFC3339, c.Activity.LastActiveAt)
 		}
 		if c.ActiveExecJobs > 0 && c.State != wsagent.AgentClosed || c.State == wsagent.AgentRunning || c.State == wsagent.AgentStarting || c.State == wsagent.AgentBackground ||
-			len(c.Grants) > 0 || len(c.SubtreeGrants) > 0 || c.SubtreeGrantsMore > 0 || c.Held > 0 || awaitingReport || c.Error != "" && !settledInterruptError {
+			len(c.Grants) > 0 || len(c.SubtreeGrants) > 0 || c.SubtreeGrantsMore > 0 || c.Held > 0 || awaitingReport || c.Error != "" && !settledInterruptError || activeDescendant {
 			c.Activity = nil
 			view.Active = append(view.Active, c)
 			continue

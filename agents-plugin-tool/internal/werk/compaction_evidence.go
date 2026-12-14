@@ -70,22 +70,6 @@ func compactMedia(value any) bool {
 	return false
 }
 
-// summaryInput keeps prior prose and task separate from the raw transcript
-// stream. Both pooled and primary routes use the immutable captured transcript.
-func (req CompactionSummaryRequest) summaryInput(retainPercent int) string {
-	return wscompact.SummaryInput(struct {
-		PriorSummary *wscompact.SummarySnapshot `json:"prior_summary,omitempty"`
-		Task         compactionSummaryTask      `json:"task"`
-	}{wscompact.SnapshotFromSummary(wscompact.ProseOnlyDraft(req.PriorSummary).Summary()),
-		compactionSummaryTask{req.Ticket, req.Phase, req.Playbook}}, req.Transcript.Stream(retainPercent))
-}
-
-type compactionSummaryTask struct {
-	Ticket   string `json:"ticket,omitempty"`
-	Phase    string `json:"phase,omitempty"`
-	Playbook string `json:"playbook,omitempty"`
-}
-
 // Session-scoped host secrets are captured before replay. A standalone MCP
 // client may also hold a credential outside Config.SummarySecrets. Provider
 // Token callbacks stay lazy and are never invoked just to assemble evidence.

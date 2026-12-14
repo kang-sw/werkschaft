@@ -359,58 +359,6 @@ func TestWSNativeAutoCompactionIdleRotatesBeforeNextInput(t *testing.T) {
 	}
 }
 
-func TestWSNativeAutoCompactionLeadStage1Reconciles(t *testing.T) {
-	for _, tc := range []struct{ resume, natural bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
-		t.Run(fmt.Sprintf("resume=%v/natural=%v", tc.resume, tc.natural), func(t *testing.T) {
-			resume := tc.resume
-			r, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendCodex, wsconfig.CompactionModeWS,
-				func(string, string, string, RestoreCause, []AgentChild) (string, error) {
-					return `<ws-restore cause="compaction">lead recovery</ws-restore>`, nil
-				})
-			if _, err := r.Send(id, "lead work"); err != nil {
-				t.Fatal(err)
-			}
-			c := r.conv(id)
-			wstestutil.Wait(t, "lead turn", func() (bool, string) {
-				var turn bool
-				c.do(func() { turn = c.turn })
-				return turn, fmt.Sprintf("turn=%v", turn)
-			})
-			old := b.latest()
-			c.do(func() {
-				c.handle(Event{Harness: &HarnessReport{}})
-				c.compactStage1Active, c.compactStage1Resume = true, resume
-				c.compactStage1Internal = false
-				req := &compactRequest{stage1: true, crossing: true, triggerPath: "kept-trigger"}
-				c.compactPending = req
-				nativeAutoCompact(c)
-				if c.compactPending != req || req.resume != resume || !req.selfQueued || !req.stage1 || req.triggerPath != "kept-trigger" || c.compactStage1Active || c.compactNote != "" {
-					t.Errorf("Stage 1 intent was not preserved: req=%+v active=%v note=%q", req, c.compactStage1Active, c.compactNote)
-				}
-				if tc.natural {
-					c.handle(Event{TurnEnd: true})
-				} else {
-					nativeAutoBoundary(c)
-					c.handle(Event{TurnEnd: true, TurnReason: wslive.TurnAborted})
-				}
-			})
-			wstestutil.Wait(t, "lead rotation", func() (bool, string) {
-				starts, _, _ := b.snapshot()
-				return len(starts) == 2, fmt.Sprintf("starts=%d", len(starts))
-			})
-			oldInputs, commands := old.sent()
-			if len(oldInputs) != 1 || len(commands) != 0 {
-				t.Fatalf("Stage 1 repeated instructions in retained thread: %q %+v", oldInputs, commands)
-			}
-			c.do(func() {
-				if c.turn != resume {
-					t.Errorf("Stage 1 rotation turn=%v want resume=%v", c.turn, resume)
-				}
-			})
-		})
-	}
-}
-
 func TestWSNativeAutoCompactionEmptyTurnContinues(t *testing.T) {
 	_, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
 	old := b.latest()

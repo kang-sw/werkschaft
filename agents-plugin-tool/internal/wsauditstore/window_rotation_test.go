@@ -258,12 +258,16 @@ func TestCompactionSteadyAppendFileOperationsUnchanged(t *testing.T) {
 	}
 }
 
-func TestCompactionSizeRotationKeepsWindowUntilNextCut(t *testing.T) {
-	s, _ := openTest(t, tempRoot(t), func(o *Options) {
-		o.Limits = smallLimits(64 * mib)
+func TestCompactionSizeRotationKeepsWindowUntilNextCutSmall(t *testing.T) {
+	testCompactionSizeRotationKeepsWindowUntilNextCut(t, fastStress)
+}
+
+func testCompactionSizeRotationKeepsWindowUntilNextCut(t *testing.T, sc stressScale) {
+	s, _ := sc.open(t, tempRoot(t), func(o *Options) {
+		o.Limits = sc.lim(smallLimits(64 * mib))
 		o.IdleCheckInterval = -1
 	})
-	fill(t, s, "sess", 1, 40)
+	fillSized(t, s, "sess", 1, 40, sc.n(60*1024))
 	windowWriter(t, s, func() error {
 		r := s.sessions["sess"].ring
 		if len(r.segs) < 2 || r.windowSeq != 0 {
@@ -276,7 +280,7 @@ func TestCompactionSizeRotationKeepsWindowUntilNextCut(t *testing.T) {
 	flush(t, s)
 	var cutSeq uint64
 	windowWriter(t, s, func() error { cutSeq = s.sessions["sess"].ring.windowSeq; return nil })
-	fill(t, s, "sess", 42, 90) // trims the cut segment itself under SessionBytes
+	fillSized(t, s, "sess", 42, 90, sc.n(60*1024)) // trims the cut segment itself under SessionBytes
 	windowWriter(t, s, func() error {
 		info := s.sessions["sess"]
 		r := info.ring

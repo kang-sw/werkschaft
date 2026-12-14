@@ -126,7 +126,28 @@ func TestWerkHostedLeadProviders(t *testing.T) {
 					}
 					switch call := calls.Add(1); call {
 					case 1:
-						if !bytes.Contains(wire["tools"], []byte(`"name":"exec_shell"`)) || !bytes.Contains(wire["tools"], []byte(`"summary"`)) || bytes.Contains(wire["tools"], []byte(`"lead_summary"`)) {
+						var tools []struct {
+							Name       string `json:"name"`
+							Parameters struct {
+								Properties map[string]json.RawMessage `json:"properties"`
+							} `json:"parameters"`
+						}
+						if err := json.Unmarshal(wire["tools"], &tools); err != nil {
+							return nil, fmt.Errorf("decode tools: %w", err)
+						}
+						var hasExecShell, hasCompactHint, hasLegacySummary bool
+						for _, tool := range tools {
+							switch tool.Name {
+							case "exec_shell":
+								hasExecShell = true
+							case "compact":
+								_, hasCompactHint = tool.Parameters.Properties["hint"]
+								_, hasSummary := tool.Parameters.Properties["summary"]
+								_, hasLeadSummary := tool.Parameters.Properties["lead_summary"]
+								hasLegacySummary = hasSummary || hasLeadSummary
+							}
+						}
+						if !hasExecShell || !hasCompactHint || hasLegacySummary {
 							return nil, fmt.Errorf("lead did not discover tool and compaction controls")
 						}
 						return werkLeadFixtureCall("exec_shell", "exec-fixture", map[string]any{"session_key": key, "cmd": "printf fixture"})
@@ -144,18 +165,23 @@ func TestWerkHostedLeadProviders(t *testing.T) {
 							return nil, fmt.Errorf("model did not receive the exec result for %s", tc.id)
 						}
 						return werkLeadFixtureCall("compact", "compact-fixture", map[string]any{
-							"session_key": key, "resume": false, "summary": map[string]string{
-								"user_preferences": "Fixture preference", "working_practices": "", "unrecorded_decisions": "",
-								"current_work": "Fixture compaction", "next_step": "", "mood_rapport": "", "residual_details": "",
-							},
+							"session_key": key, "resume": false, "hint": "Fixture compaction",
 						})
 					case 3, 4:
 						if call == 3 && !bytes.Contains(wire["input"], []byte("queued")) {
 							return nil, fmt.Errorf("model did not receive compact acknowledgement")
 						}
-						if call == 4 && (!bytes.Contains(wire["input"], []byte("Fixture compaction")) ||
-							!bytes.Contains(wire["input"], []byte("Continue after replacement"))) {
-							return nil, fmt.Errorf("rejoined lead did not send its checkpoint and next prompt")
+						if call == 4 {
+							var inputAny any
+							if err := json.Unmarshal(wire["input"], &inputAny); err != nil {
+								return nil, err
+							}
+							joined := fmt.Sprint(inputAny)
+							if !strings.Contains(joined, "Fixture compaction") ||
+								!strings.Contains(joined, `<compaction-checkpoint role="lead">`) ||
+								!strings.Contains(joined, "Continue after replacement") {
+								return nil, fmt.Errorf("rejoined lead did not send its checkpoint and next prompt")
+							}
 						}
 						raw := fmt.Sprintf(`{"type":"response.completed","response":{"id":"lead-answer-%d","status":"completed","output":[{"type":"message","id":"msg_%d","role":"assistant","content":[{"type":"output_text","text":"Hosted lead answered."}]}],"usage":{"input_tokens":300,"output_tokens":8}}}`, call, call)
 						return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}},

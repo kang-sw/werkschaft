@@ -335,10 +335,18 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		} else if c.lastErr != "" {
 			snap.Status = TurnFailed
 		}
-		snap.Alive, snap.Holding = c.proc != nil && !c.closed, c.holding && !c.closed
+		// A waiting session owning observed live exec jobs stays alive even
+		// without a turn process (never the pre-bind sentinel).
+		snap.Alive = (c.proc != nil || r.observedExecLive(replyID) > 0) && !c.closed
+		snap.Holding = c.holding && !c.closed
 		c.mu.Unlock()
-	} else if snap.LastTurn != nil {
-		snap.Status = snap.LastTurn.Status
+	} else {
+		if snap.LastTurn != nil {
+			snap.Status = snap.LastTurn.Status
+		}
+		// A parked child can own a surviving job until BindExecJobs
+		// rehydrates it; the closed and handed-off overrides below win.
+		snap.Alive = r.observedExecLive(replyID) > 0
 	}
 	snap.Authority = r.projectedAuthority(rec, residentLevel)
 	if rec.ClosedAt != "" {

@@ -3,6 +3,7 @@ package mcp
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsbufio"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdo"
 )
 
 // server_fs.go is the fs.* read tools a cutover Codex session reads with in
@@ -68,8 +70,10 @@ var (
 // errFSBinary is fs.read's refusal of a binary file.
 var errFSBinary = errors.New("binary file (a NUL byte in its first 8 KiB); fs.read reads text files and PNG/JPEG/GIF/WebP images")
 
-// callFS runs the admitted fs.* read tools for a bound session.
-func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]any) response {
+// callFS runs the admitted fs.* read tools for a bound session. A ws/do
+// CallBudget on ctx lifts the text reply caps (fsLimits).
+func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, args, meta map[string]any) response {
+	lim := fsLimitsFrom(ctx)
 	var root string
 	var entry sessionEntry
 	var err error
@@ -133,15 +137,23 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 					break
 				}
 			}
+			if _, explicit := args["max_bytes"]; lim.inDo && !explicit {
+				// Only an explicit max_bytes authorizes a truncated slice in ws/do.
+				values[3] = 0
+			}
 			if err == nil {
-				text, err = fsReadJSON(guard, path, values[0], values[1], values[2], values[3])
+				text, err = fsReadJSON(lim, guard, path, values[0], values[1], values[2], values[3])
 			}
 		} else if _, hasByteOffset := args["byte_offset"]; hasByteOffset {
 			err = errors.New(`byte_offset and max_bytes require format: "json"`)
 		} else if _, hasMaxBytes := args["max_bytes"]; hasMaxBytes {
 			err = errors.New(`byte_offset and max_bytes require format: "json"`)
 		} else {
-			text, err = fsRead(guard, path, intFromArgument(args["offset"], 0), intFromArgument(args["limit"], fsReadDefaultLines))
+			defaultLines := fsReadDefaultLines
+			if lim.inDo {
+				defaultLines = 0 // the whole file
+			}
+			text, err = fsRead(lim, guard, path, intFromArgument(args["offset"], 0), intFromArgument(args["limit"], defaultLines))
 		}
 	case "fs.grep":
 		pattern, _ := args["pattern"].(string)
@@ -153,10 +165,10 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 			}
 		}
 		if !advanced {
-			text, err = fsGrep(grepRoot, path, pattern, glob, fsGrepOptions{guard: guard, allowGitSearch: s.toolAllowed(gitSearchTool)})
+			text, err = fsGrep(grepRoot, path, pattern, glob, fsGrepOptions{guard: guard, allowGitSearch: s.toolAllowed(gitSearchTool), limits: lim})
 			break
 		}
-		o := fsGrepOptions{guard: guard}
+		o := fsGrepOptions{guard: guard, limits: lim}
 		o.mode, _ = args["mode"].(string)
 		o.insensitive, _ = args["case_insensitive"].(bool)
 		o.literal, _ = args["literal"].(bool)
@@ -188,17 +200,21 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 			var limit int
 			limit, err = exactIntegerArgument(args, "limit", 200)
 			if err == nil {
-				text, err = fsGlob(guard, path, pattern, respectIgnore, offset, limit, args["format"] == "json", s.toolAllowed(gitSearchTool))
+				text, err = fsGlob(lim, guard, path, pattern, respectIgnore, offset, limit, args["format"] == "json", s.toolAllowed(gitSearchTool))
 			}
 		}
 	case "fs.list":
 		if format, _ := args["format"].(string); format == "json" {
-			text, err = fsListJSON(guard, path, glob)
+			text, err = fsListJSON(lim, guard, path, glob)
 		} else {
-			text, err = fsList(guard, path, glob)
+			text, err = fsList(lim, guard, path, glob)
 		}
 	default:
 		err = fmt.Errorf("unknown fs tool %s", name)
+	}
+	if errors.Is(err, wsdo.ErrPayloadCeiling) {
+		// CallBudget.Exceeded already names the tool.
+		return toolTextResponse(id, "", err)
 	}
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
@@ -275,15 +291,65 @@ func fsEvalWithMissingLeaf(target string) (string, error) {
 	}
 }
 
-// fsBudget collects one reply's text up to fsResultBudget bytes.
+// fsLimits is one fs.* call's reply bounds. The zero value is a direct MCP
+// call: fsResultBudget text replies, fsLineBytes line cuts and the fs.read
+// line and fs.list entry caps. A ws/do inner call (inDo) returns into the
+// script heap instead of the model context, so those caps lift to the
+// CallBudget ceiling and a reply over it fails closed rather than being cut.
+// Scan caps and count defaults that already report continuation stay.
+type fsLimits struct {
+	inDo   bool
+	budget wsdo.CallBudget
+}
+
+// fsLimitsFrom reads the ws/do CallBudget carried by ctx.
+func fsLimitsFrom(ctx context.Context) fsLimits {
+	b, ok := wsdo.CallBudgetFrom(ctx)
+	return fsLimits{inDo: ok, budget: b}
+}
+
+// cut is fsCutLine for a direct reply and line itself inside ws/do.
+func (l fsLimits) cut(line string) string {
+	if l.inDo {
+		return line
+	}
+	return fsCutLine(line)
+}
+
+// reply is an empty text reply bounded by fsResultBudget, or inside ws/do
+// by the CallBudget ceiling.
+func (l fsLimits) reply() fsBudget {
+	if l.inDo {
+		return fsBudget{ceiling: l.budget.Max()}
+	}
+	return fsBudget{}
+}
+
+// fit fails a finished ws/do reply over the ceiling closed; a direct reply
+// passes through.
+func (l fsLimits) fit(tool, text, narrowing string) (string, error) {
+	if l.inDo && !l.budget.Fits(len(text)) {
+		return "", l.budget.Exceeded(tool, len(text), narrowing)
+	}
+	return text, nil
+}
+
+// fsBudget collects one reply's text up to fsResultBudget bytes, or up to
+// ceiling when that is set (inside ws/do).
 type fsBudget struct {
 	b    strings.Builder
 	full bool
+	// ceiling, when positive, replaces fsResultBudget and every reserve: a
+	// line past it sets full and the reply fails closed instead of being cut.
+	ceiling int
 }
 
 // add appends line and a newline when it fits, and reports whether it did;
 // once a line does not fit, nothing more is added.
 func (f *fsBudget) add(line string, reserve int) bool {
+	if f.ceiling > 0 {
+		reserve = fsResultBudget - f.ceiling
+	}
 	if f.full || f.b.Len()+len(line)+1 > fsResultBudget-reserve {
 		f.full = true
 		return false
@@ -325,16 +391,29 @@ type fsReadJSONResult struct {
 	SHA256         string `json:"sha256"`
 }
 
+// fsReadJSONNarrowing names fs.read's JSON chunking arguments for a ws/do
+// fail-closed reply.
+const fsReadJSONNarrowing = `offset/byte_offset/limit for a smaller window, or max_bytes for a truncated slice`
+
 // fsReadJSON hashes and counts the whole file in one streaming pass. Even an
 // oversized line retains only maxBytes+1 candidate bytes, not the whole line.
-func fsReadJSON(guard *fsCacheGuard, path string, offset, byteOffset, limit, maxBytes int) (string, error) {
+// Inside ws/do maxBytes clamps to the CallBudget ceiling, and a non-positive
+// maxBytes asks for the window losslessly: a window over the ceiling fails
+// closed, sized by the same pass.
+func fsReadJSON(lim fsLimits, guard *fsCacheGuard, path string, offset, byteOffset, limit, maxBytes int) (string, error) {
 	if offset < 0 {
 		return "", errors.New("offset must not be negative")
 	}
 	if byteOffset < 0 {
 		return "", errors.New("byte_offset must not be negative")
 	}
-	maxBytes = max(1, min(maxBytes, 262144))
+	lossless := false
+	if lim.inDo {
+		lossless = maxBytes <= 0
+		maxBytes = lim.budget.Clamp(maxBytes)
+	} else {
+		maxBytes = max(1, min(maxBytes, 262144))
+	}
 	protection := newFSProtection(guard)
 	if err := protection.CheckPath(path); err != nil {
 		return "", err
@@ -377,6 +456,8 @@ func fsReadJSON(guard *fsCacheGuard, path string, offset, byteOffset, limit, max
 	var out strings.Builder
 	var candidate []byte
 	lineBytes := 0
+	// windowBytes sizes the requested window for a lossless overflow.
+	windowBytes, overflow := 0, false
 	stop := func(line int, resume *int) {
 		result.Truncated = true
 		result.NextOffset, result.NextByteOffset = &line, resume
@@ -415,12 +496,20 @@ func fsReadJSON(guard *fsCacheGuard, path string, offset, byteOffset, limit, max
 					return "", errors.New("byte_offset must be on a UTF-8 rune boundary")
 				}
 			}
+			if lossless && line >= offset && (limit <= 0 || line-offset < limit) {
+				windowBytes += lineBytes - start
+			}
 			if line >= offset && !result.Truncated {
 				segmentBytes := lineBytes - start
 				switch {
 				case limit > 0 && result.LinesReturned >= limit:
 					stop(line, nil)
 				case segmentBytes > maxBytes-out.Len():
+					if lossless {
+						// Stop collecting; the pass goes on to size the window.
+						overflow, result.Truncated = true, true
+						break
+					}
 					if result.LinesReturned > 0 {
 						stop(line, nil)
 						break
@@ -450,6 +539,9 @@ func fsReadJSON(guard *fsCacheGuard, path string, offset, byteOffset, limit, max
 	}
 	if offset >= result.TotalLines && byteOffset != 0 {
 		return "", errors.New("byte_offset must be 0 at EOF")
+	}
+	if overflow {
+		return "", lim.budget.Exceeded("fs.read", windowBytes, fsReadJSONNarrowing)
 	}
 	result.Content = out.String()
 	if !utf8.ValidString(result.Content) {
@@ -792,7 +884,7 @@ func fsGrep(root, path, pattern, glob string, options ...fsGrepOptions) (string,
 	if err != nil {
 		return "", err
 	}
-	var out fsBudget
+	out := o.limits.reply()
 	matches, skippedBinary, skippedLarge := 0, 0, 0
 	walk := &fsWalkOptions{respectIgnore: true, protection: protection, pruneDir: matcher.pruneDir}
 	allowGitSearch := o.allowGitSearch
@@ -865,7 +957,10 @@ func fsGrep(root, path, pattern, glob string, options ...fsGrepOptions) (string,
 					stop = fmt.Sprintf("stopped at %d matches", fsGrepMaxMatches)
 					return fs.SkipAll
 				}
-				if !out.add(fmt.Sprintf("%s:%d:%s", name, lineNo, fsCutLine(text)), fsGrepReserve(walk, path)) {
+				if !out.add(fmt.Sprintf("%s:%d:%s", name, lineNo, o.limits.cut(text)), fsGrepReserve(walk, path)) {
+					if o.limits.inDo {
+						return o.limits.budget.Exceeded("fs.grep", -1, fsGrepNarrowing)
+					}
 					stop = fmt.Sprintf("stopped at the %d-byte reply budget after %d matches", fsResultBudget, matches)
 					return fs.SkipAll
 				}
@@ -923,7 +1018,7 @@ func fsGrep(root, path, pattern, glob string, options ...fsGrepOptions) (string,
 	if len(notes) > 0 {
 		fmt.Fprintf(&out.b, "[%s]\n", strings.Join(notes, "; "))
 	}
-	return out.b.String(), nil
+	return o.limits.fit("fs.grep", out.b.String(), fsGrepNarrowing)
 }
 
 func fsCheckOpened(file *os.File, protection interface {
@@ -1072,9 +1167,14 @@ func fsWalk(root string, protection *fsProtection, visit func(path string, d fs.
 	return nil
 }
 
+// fsListNarrowing names fs.list's narrowing argument for a ws/do
+// fail-closed reply.
+const fsListNarrowing = "glob"
+
 // fsList lists directory path's entries whose name passes glob, sorted,
-// with a trailing slash on directories.
-func fsList(guard *fsCacheGuard, path, glob string) (string, error) {
+// with a trailing slash on directories. Inside ws/do every scanned entry is
+// listed and a reply over the CallBudget ceiling fails closed.
+func fsList(lim fsLimits, guard *fsCacheGuard, path, glob string) (string, error) {
 	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
@@ -1125,10 +1225,16 @@ func fsList(guard *fsCacheGuard, path, glob string) (string, error) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	var out fsBudget
+	out := lim.reply()
 	shown := 0
 	for _, name := range names {
-		if shown == fsListMaxEntries || !out.add(name, fsTruncNote) {
+		if !lim.inDo && shown == fsListMaxEntries {
+			break
+		}
+		if !out.add(name, fsTruncNote) {
+			if lim.inDo {
+				return "", lim.budget.Exceeded("fs.list", -1, fsListNarrowing)
+			}
 			break
 		}
 		shown++
@@ -1146,12 +1252,12 @@ func fsList(guard *fsCacheGuard, path, glob string) (string, error) {
 	if len(notes) > 0 {
 		fmt.Fprintf(&out.b, "[%s]\n", strings.Join(notes, "; "))
 	}
-	return out.b.String(), nil
+	return lim.fit("fs.list", out.b.String(), fsListNarrowing)
 }
 
 // fsListJSON uses the text listing's filters and scan cap. DirEntry.Info
 // supplies Lstat metadata, so a symlink's size and mtime describe the link itself.
-func fsListJSON(guard *fsCacheGuard, path, glob string) (string, error) {
+func fsListJSON(lim fsLimits, guard *fsCacheGuard, path, glob string) (string, error) {
 	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
@@ -1219,7 +1325,10 @@ func fsListJSON(guard *fsCacheGuard, path, glob string) (string, error) {
 	}
 	sort.Slice(result.Entries, func(i, j int) bool { return result.Entries[i].Name < result.Entries[j].Name })
 	encoded, err := json.Marshal(result)
-	return string(encoded), err
+	if err != nil {
+		return "", err
+	}
+	return lim.fit("fs.list", string(encoded), fsListNarrowing)
 }
 
 type fsGlobEntry struct {
@@ -1230,7 +1339,14 @@ type fsGlobEntry struct {
 	Mtime     string `json:"mtime,omitempty"`
 }
 
-func fsGlob(guard *fsCacheGuard, path, pattern string, respectIgnore bool, offset, limit int, jsonFormat bool, allowGitSearch ...bool) (string, error) {
+// fsGlobNarrowing names fs.glob's narrowing arguments for a ws/do
+// fail-closed reply.
+const fsGlobNarrowing = "limit/offset, a narrower path or pattern"
+
+// fsGlob pages the entries beneath directory path that match pattern.
+// Inside ws/do the text page is not byte-bounded and a page over the
+// CallBudget ceiling fails closed.
+func fsGlob(lim fsLimits, guard *fsCacheGuard, path, pattern string, respectIgnore bool, offset, limit int, jsonFormat bool, allowGitSearch ...bool) (string, error) {
 	if pattern == "" {
 		return "", errors.New("pattern is required")
 	}
@@ -1328,9 +1444,12 @@ func fsGlob(guard *fsCacheGuard, path, pattern string, respectIgnore bool, offse
 	}
 	if jsonFormat {
 		data, err := json.Marshal(result)
-		return string(data), err
+		if err != nil {
+			return "", err
+		}
+		return lim.fit("fs.glob", string(data), fsGlobNarrowing)
 	}
-	var out fsBudget
+	out := lim.reply()
 	shown := 0
 	for _, e := range result.Entries {
 		name := e.Path
@@ -1338,6 +1457,9 @@ func fsGlob(guard *fsCacheGuard, path, pattern string, respectIgnore bool, offse
 			name += "/"
 		}
 		if !out.add(name, 256) {
+			if lim.inDo {
+				return "", lim.budget.Exceeded("fs.glob", -1, fsGlobNarrowing)
+			}
 			break
 		}
 		shown++
@@ -1351,11 +1473,16 @@ func fsGlob(guard *fsCacheGuard, path, pattern string, respectIgnore bool, offse
 	if capped {
 		fmt.Fprintf(&out.b, "[truncated: %s; narrow the path or pattern]\n", walk.grepNotice(path, respectIgnore, len(allowGitSearch) > 0 && allowGitSearch[0]))
 	}
-	return out.b.String(), nil
+	return lim.fit("fs.glob", out.b.String(), fsGlobNarrowing)
 }
+
+// fsGrepNarrowing names fs.grep's narrowing arguments for a ws/do
+// fail-closed reply.
+const fsGrepNarrowing = `limit/offset, a narrower path or glob, or mode: "files" / "count"`
 
 type fsGrepOptions struct {
 	allowGitSearch                                  bool
+	limits                                          fsLimits
 	guard                                           *fsCacheGuard
 	mode                                            string
 	before, after, offset, limit                    int
@@ -1442,7 +1569,19 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 	}
 	records, skippedBinary, skippedLarge := 0, 0, 0
 	more, lineCut := false, false
+	// Inside ws/do collected bytes stop the search once past the ceiling, so
+	// an overflowing page fails closed without holding the whole scan.
+	collected, overflow := 0, false
+	charge := func(text string) {
+		if o.limits.inDo {
+			collected += len(text)
+			overflow = overflow || !o.limits.budget.Fits(collected)
+		}
+	}
 	cut := func(text string) string {
+		if o.limits.inDo {
+			return text
+		}
 		n := fsLineBytes
 		if o.jsonFormat {
 			n = 4096
@@ -1522,6 +1661,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 						break
 					}
 					matches[i].After = append(matches[i].After, fsGrepLine{Line: lineNo, Text: clipped})
+					charge(clipped)
 				}
 				if hit {
 					if records >= o.offset {
@@ -1529,6 +1669,10 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 							m := fsGrepMatch{Path: name, Line: lineNo, Text: clipped}
 							m.Before = append([]fsGrepLine(nil), history...)
 							matches = append(matches, m)
+							charge(clipped)
+							for _, l := range history {
+								charge(l.Text)
+							}
 						} else {
 							more = true
 						}
@@ -1541,7 +1685,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 						history = history[1:]
 					}
 				}
-				if more && (len(matches) == 0 || lineNo-matches[len(matches)-1].Line >= o.after) {
+				if overflow || (more && (len(matches) == 0 || lineNo-matches[len(matches)-1].Line >= o.after)) {
 					break
 				}
 			}
@@ -1569,7 +1713,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 			}
 			records++
 		}
-		if more || walk.stop != "" {
+		if more || overflow || walk.stop != "" {
 			return fs.SkipAll
 		}
 		return nil
@@ -1601,6 +1745,9 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 	if err != nil && !errors.Is(err, fs.SkipAll) {
 		return "", err
 	}
+	if overflow {
+		return "", o.limits.budget.Exceeded("fs.grep", -1, fsGrepNarrowing)
+	}
 	if walk.stop != "" {
 		result.ScanStopped = true
 		result.ScanFrontier = fsScanFrontier(path, walk.frontier)
@@ -1627,9 +1774,12 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 	}
 	if o.jsonFormat {
 		data, err := json.Marshal(result)
-		return string(data), err
+		if err != nil {
+			return "", err
+		}
+		return o.limits.fit("fs.grep", string(data), fsGrepNarrowing)
 	}
-	var out fsBudget
+	out := o.limits.reply()
 	emitted := 0
 	lastPath, lastLine := "", 0
 	contextCut := false
@@ -1657,7 +1807,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 		text := render(lines)
 		// Context may exceed a whole text reply. Keep the match reachable
 		// and trim the farthest context on the first record; JSON retains it.
-		if emitted == 0 {
+		if emitted == 0 && !o.limits.inDo {
 			for len(text)+1 > fsResultBudget-fsGrepReserve(walk, path) && len(lines) > 1 {
 				if m.Line-lines[0].Line >= lines[len(lines)-1].Line-m.Line && lines[0].Line < m.Line {
 					lines = lines[1:]
@@ -1669,6 +1819,9 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 			}
 		}
 		if text != "" && !out.add(text, fsGrepReserve(walk, path)) {
+			if o.limits.inDo {
+				return "", o.limits.budget.Exceeded("fs.grep", -1, fsGrepNarrowing)
+			}
 			more = true
 			break
 		}
@@ -1683,6 +1836,9 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 			line = fmt.Sprintf("%s:%d", f.Path, *f.Count)
 		}
 		if !out.add(line, fsGrepReserve(walk, path)) {
+			if o.limits.inDo {
+				return "", o.limits.budget.Exceeded("fs.grep", -1, fsGrepNarrowing)
+			}
 			more = true
 			break
 		}
@@ -1706,7 +1862,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 	if len(result.Notes) > 0 {
 		fmt.Fprintf(&out.b, "[%s]\n", strings.Join(result.Notes, "; "))
 	}
-	return out.b.String(), nil
+	return o.limits.fit("fs.grep", out.b.String(), fsGrepNarrowing)
 }
 
 func fsGrepRelative(root, path string) string {

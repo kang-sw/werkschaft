@@ -427,6 +427,8 @@ func TestSpawnAgentEventProjectsHoldingAndAlive(t *testing.T) {
 		{"holding alive", State{Status: StatusIdle, Process: true, Holding: true}, wslive.StatusDone, true, true},
 		{"alive idle", State{Status: StatusIdle, Process: true, Holding: false}, wslive.StatusDone, false, true},
 		{"asleep", State{Status: StatusIdle, Process: false, Holding: false}, wslive.StatusDone, false, false},
+		{"exec waiting without process", State{Status: StatusIdle, LiveExec: true}, wslive.StatusDone, false, true},
+		{"closed exec owner", State{Status: StatusClosed, LiveExec: true}, wslive.StatusDone, false, false},
 		{"running", State{Status: StatusRunning, Process: true, Holding: false}, wslive.StatusRunning, false, true},
 		{"failed alive", State{Status: StatusIdle, Error: "boom", Process: true}, wslive.StatusFailed, false, true},
 		{"closed clears liveness", State{Status: StatusClosed, Process: true, Holding: true}, wslive.StatusDone, false, false},

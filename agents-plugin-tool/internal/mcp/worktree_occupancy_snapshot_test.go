@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -120,5 +121,59 @@ func TestWorktreeListSnapshotKeepsRealParkedMetadataAndAddsNoIO(t *testing.T) {
 	}
 	if parked, resident, unparking := retainedCounts(); parked != 1 || resident != 0 || unparking != 0 {
 		t.Fatalf("listing mutated parked state: parked=%d resident=%d unparking=%d", parked, resident, unparking)
+	}
+}
+
+// ownerExecJobs reports fixed running exec counts by owner.
+type ownerExecJobs map[string]int
+
+func (o ownerExecJobs) RunningOwners() map[string]int { return maps.Clone(o) }
+func (ownerExecJobs) StopOwner(string) error          { return nil }
+func (ownerExecJobs) FenceOwner(string)               {}
+func (ownerExecJobs) UnfenceOwner(string)             {}
+
+// A waiting occupant with no turn process that owns a surviving exec job is
+// reported live in the worktree runtime snapshot once the exec jobs bind,
+// even though it was cold-parked at startup.
+func TestWorktreeListSnapshotMarksExecOwningOccupantLive(t *testing.T) {
+	s, _, base, key := worktreeListServer(t)
+	t.Cleanup(s.Close)
+	wt := acquireForTest(t, s, 1, key, base, "impl/test/exec-occupant")
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	const id = "execoccupant"
+	rec := wsagent.Record{SchemaVersion: 1, ReplyID: id, Profile: "chat", Backend: wsagent.BackendClaude,
+		Root: wt.Path, Cwd: wt.Path, WSKey: "exec-key", Parent: &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: "externalparent"},
+		CreatedAt: now.Add(-time.Minute).Format(time.RFC3339), CreatedUnixNano: now.Add(-time.Minute).UnixNano(), LastActiveAt: now.Format(time.RFC3339)}
+	data, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := wsdashboard.SessionDir(dir, id)
+	if err := os.MkdirAll(session, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(session, wsdashboard.AgentRecordFileName), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := wsagent.NewRunner(wsagent.Options{Dir: dir, ParkIdleChildren: true})
+	t.Cleanup(runner.Close)
+	runner.ExpectExecJobs()
+	runner.Start(nil)
+	s.worktreeChildren = runner
+	occupant := func() wsagent.BoundWorktreeChild {
+		t.Helper()
+		snap := describeWorktreeRuntime(context.Background(), worktreeEntry{Path: wt.Path}, "", nil, worktreeListRuntime{Occupancy: s.worktreeOccupancySnapshot})
+		if len(snap.Occupants) != 1 || snap.Occupants[0].Address != wsagent.AgentAddress(id) {
+			t.Fatalf("occupant missing: %+v", snap)
+		}
+		return snap.Occupants[0]
+	}
+	if got := occupant(); got.Live {
+		t.Fatalf("a parked occupant is live before the exec jobs bind: %+v", got)
+	}
+	runner.BindExecJobs(ownerExecJobs{id: 1})
+	if got := occupant(); !got.Live || got.State != wsagent.AgentWaiting {
+		t.Fatalf("an exec-owning occupant is not live after the bind: %+v", got)
 	}
 }

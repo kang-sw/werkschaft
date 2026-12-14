@@ -483,3 +483,26 @@ func TestOverviewCompactingIdleAndHoldingStayActive(t *testing.T) {
 		}
 	}
 }
+
+// An exec-waiting child has no turn process, so its live row is neither
+// running nor holding; the runner's Alive (driven by its observed live exec
+// job) alone keeps it in the active group. Without Alive it ends.
+func TestOverviewAgentsKeepsExecWaitingChildActive(t *testing.T) {
+	d, src, host := overviewFixture(t)
+	src.links["topic"] = []wswhiteboard.TopicAgentLink{{ReplyID: "execwait"}, {ReplyID: "settled"}}
+	host.records = map[string]AgentRecordSnapshot{
+		"execwait": {Status: "idle", Alive: true},
+		"settled":  {Status: "idle"},
+	}
+	d.snapshots.SetLive(d.dir, "owner", wslive.Snapshot{Agents: []wslive.Agent{
+		{ReplyID: "execwait", Status: "done", Alive: true},
+		{ReplyID: "settled", Status: "done", EndedAt: 400},
+	}})
+	group := overviewAnswer(t, overviewRequest(t, d, "GET", "owner", "", true)).Topics["topic"]
+	if len(group.Active) != 1 || group.Active[0].ReplyID != "execwait" {
+		t.Fatalf("active=%+v", group.Active)
+	}
+	if len(group.Ended) != 1 || group.Ended[0].ReplyID != "settled" {
+		t.Fatalf("ended=%+v", group.Ended)
+	}
+}

@@ -18,9 +18,15 @@ import (
 // fixture is complete. This avoids invoking the legacy whole-session policy.
 func retentionFixture(t *testing.T) (*Store, *fakeClock, *syncBuffer) {
 	t.Helper()
+	return retentionFixtureScaled(t, fullStress)
+}
+
+// retentionFixtureScaled is retentionFixture with its byte caps scaled by sc.
+func retentionFixtureScaled(t *testing.T, sc stressScale) (*Store, *fakeClock, *syncBuffer) {
+	t.Helper()
 	clock := &fakeClock{now: time.Now().Add(time.Hour)}
-	s, log := openTest(t, tempRoot(t), func(o *Options) {
-		o.Limits = Limits{SessionBytes: 8 * mib, TotalBytes: 64 * mib, RawBytes: mib, BodyBytes: 256 * kib, Retention: 24 * time.Hour}
+	s, log := sc.open(t, tempRoot(t), func(o *Options) {
+		o.Limits = sc.lim(Limits{SessionBytes: 8 * mib, TotalBytes: 64 * mib, RawBytes: mib, BodyBytes: 256 * kib, Retention: 24 * time.Hour})
 		o.Now = clock.Now
 		o.DeferFirstSweep = true
 		o.IdleCheckInterval = -1
@@ -30,12 +36,18 @@ func retentionFixture(t *testing.T) (*Store, *fakeClock, *syncBuffer) {
 
 func retentionPayload(t *testing.T, s *Store, session string, seq uint64, cut bool) {
 	t.Helper()
+	retentionPayloadSized(t, s, 250*1024, session, seq, cut)
+}
+
+// retentionPayloadSized appends one size-byte tool result or compaction cut.
+func retentionPayloadSized(t *testing.T, s *Store, size int64, session string, seq uint64, cut bool) {
+	t.Helper()
 	kind := wsaudit.KindToolResult
 	if cut {
 		kind = wsaudit.KindCompaction
 	}
 	it := sourced(session, seq, kind)
-	it.Out = strings.Repeat("x", 250*1024)
+	it.Out = strings.Repeat("x", int(size))
 	mustAppend(t, s, it)
 }
 

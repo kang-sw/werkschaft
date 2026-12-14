@@ -216,6 +216,8 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 		"dashboard.companion_eyes",
 		"dashboard.companion_attachments",
 		"dashboard.companion_palette",
+		// compaction.summary_mode is deprecated: compaction always uses the pooled summarizer.
+		wsconfig.ItemCompactionSummaryMode,
 		// git.merge's size guard is byte-based; the line keys stay declared.
 		wsconfig.ItemGitMergeSizeSoftLines,
 		wsconfig.ItemGitMergeSizeHardLines,

@@ -1,10 +1,13 @@
 package wsstate
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -228,6 +231,257 @@ func TestPlainFallbackRefusesEverythingButGitsExplicitNonRepository(t *testing.T
 			t.Fatalf("Resolve(repository) = plain %v, err %v", layout.Plain, err)
 		}
 	})
+	t.Run("missing git binary", func(t *testing.T) {
+		dir := plainFolder(t)
+		ForgetPlainRoot(dir)
+		noGit := NewManager(Options{CacheHome: filepath.Join(t.TempDir(), "cache"), Env: gitEnvWithoutGit(t)})
+		if _, _, _, err := noGit.Resolve(dir); err == nil {
+			t.Fatal("Resolve without git succeeded")
+		}
+	})
+	t.Run("invalid gitfile format", func(t *testing.T) {
+		dir := plainFolder(t)
+		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("not-a-gitdir\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := manager.Resolve(dir); err == nil {
+			t.Fatal("Resolve(invalid gitfile format) succeeded")
+		}
+	})
+	t.Run("bare repository", func(t *testing.T) {
+		bare := filepath.Join(t.TempDir(), "bare.git")
+		if err := os.MkdirAll(bare, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, bare, "init", "--bare")
+		if _, _, _, err := manager.Resolve(bare); err == nil {
+			t.Fatal("Resolve(bare repository) succeeded")
+		}
+	})
+	t.Run("unsearchable directory", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("POSIX non-root chmod permission check")
+		}
+		dir := plainFolder(t)
+		if err := os.Chmod(dir, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+		if _, _, _, err := manager.Resolve(dir); err == nil {
+			t.Fatal("Resolve(unsearchable directory) succeeded")
+		}
+	})
+}
+
+func TestPlainFolderResolveInvokesGitAtMostOnceAndUsesCLocale(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX git wrapper fixture")
+	}
+	dir := filepath.Join(t.TempDir(), "notes")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "git-invocations.log")
+	script := "#!/bin/sh\n" +
+		"printf '%s\\t%s\\n' \"${LC_ALL:-}\" \"$*\" >> \"$WS_TEST_GIT_LOG\"\n" +
+		"printf 'fatal: not a git repository (or any of the parent directories): .git\\n' >&2\n" +
+		"exit 128\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	env := []string{
+		"PATH=" + bin,
+		"LC_ALL=ko_KR.UTF-8",
+		"WS_TEST_GIT_LOG=" + logPath,
+	}
+	manager := NewManager(Options{
+		CacheHome: filepath.Join(t.TempDir(), "cache"),
+		Now:       func() time.Time { return fixedNow },
+		Env:       env,
+	})
+	layout, _, _, err := manager.Resolve(dir)
+	if err != nil {
+		t.Fatalf("Resolve(plain) = %v", err)
+	}
+	if !layout.Plain {
+		t.Fatal("Resolve(plain) did not report plain mode")
+	}
+	// Warm hit uses plainIdentities without spawning git again.
+	if layout2, _, _, err := manager.Resolve(dir); err != nil || !layout2.Plain || layout2.ProjectKey != layout.ProjectKey {
+		t.Fatalf("warm Resolve(plain) = %+v, %v", layout2, err)
+	}
+
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("git invoked %d times for plain folder Resolve, want 1:\n%s", len(lines), string(raw))
+	}
+	if got, want := lines[0], "C\trev-parse --show-toplevel"; got != want {
+		t.Fatalf("git invocation = %q, want %q", got, want)
+	}
+}
+
+func TestPlainResolutionFailsClosedOnNon128ExitAndDoesNotMaskPlainErrors(t *testing.T) {
+	t.Run("invalid .git directory preserves distinct plain error", func(t *testing.T) {
+		dir := plainFolder(t)
+		if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		manager := NewManager(Options{CacheHome: filepath.Join(t.TempDir(), "cache"), Now: func() time.Time { return fixedNow }})
+		_, _, _, err := manager.Resolve(dir)
+		if err == nil {
+			t.Fatal("Resolve(invalid .git dir) succeeded")
+		}
+		if strings.Contains(err.Error(), "fatal: not a git repository") {
+			t.Fatalf("Resolve masked distinct plain error with git non-repo error: %v", err)
+		}
+		if !strings.Contains(err.Error(), ".git entry Git does not recognize as a repository") {
+			t.Fatalf("Resolve error = %v, want unrecognized .git entry diagnostic", err)
+		}
+	})
+
+	t.Run("dangling .git symlink preserves distinct plain error", func(t *testing.T) {
+		dir := plainFolder(t)
+		if err := os.Symlink(filepath.Join(dir, "missing-target"), filepath.Join(dir, ".git")); err != nil {
+			t.Skipf("symlink: %v", err)
+		}
+		ForgetPlainRoot(dir)
+		manager := NewManager(Options{CacheHome: filepath.Join(t.TempDir(), "cache"), Now: func() time.Time { return fixedNow }})
+		_, _, _, err := manager.Resolve(dir)
+		if err == nil {
+			t.Fatal("Resolve(dangling .git symlink) succeeded")
+		}
+		if strings.Contains(err.Error(), "fatal: not a git repository") {
+			t.Fatalf("Resolve masked dangling .git symlink error: %v", err)
+		}
+		if !strings.Contains(err.Error(), ".git entry Git does not recognize as a repository") {
+			t.Fatalf("Resolve error = %v, want unrecognized .git entry diagnostic", err)
+		}
+	})
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	t.Run("non-128 exit fails closed in one invocation", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "notes")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		logPath := filepath.Join(t.TempDir(), "calls.log")
+		script := "#!/bin/sh\n" +
+			"echo call >> \"$WS_TEST_GIT_LOG\"\n" +
+			"printf 'fatal: transient fork failure\\n' >&2\n" +
+			"exit 1\n"
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		manager := NewManager(Options{
+			CacheHome: filepath.Join(t.TempDir(), "cache"),
+			Env:       []string{"PATH=" + bin, "WS_TEST_GIT_LOG=" + logPath},
+		})
+		_, _, _, err := manager.Resolve(dir)
+		if err == nil {
+			t.Fatal("Resolve(non-128 git exit) succeeded")
+		}
+		if !strings.Contains(err.Error(), "transient fork failure") {
+			t.Fatalf("Resolve error = %v, want transient git failure", err)
+		}
+		raw, readErr := os.ReadFile(logPath)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if count := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); count != 1 {
+			t.Fatalf("git invoked %d times on non-128 exit, want 1", count)
+		}
+	})
+
+	t.Run("stat failure after non-repo exit is not masked as not a git repository", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "vanishing")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		script := "#!/bin/sh\n" +
+			"rmdir \"$WS_TEST_TARGET\" || exit 99\n" +
+			"printf 'fatal: not a git repository (or any of the parent directories): .git\\n' >&2\n" +
+			"exit 128\n"
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		manager := NewManager(Options{
+			CacheHome: filepath.Join(t.TempDir(), "cache"),
+			Env:       []string{"PATH=" + bin + ":/bin:/usr/bin", "WS_TEST_TARGET=" + dir},
+		})
+		_, _, _, err := manager.Resolve(dir)
+		if err == nil {
+			t.Fatal("Resolve(vanished dir) succeeded")
+		}
+		if strings.Contains(err.Error(), "fatal: not a git repository") {
+			t.Fatalf("Resolve masked post-git stat failure as git non-repo error: %v", err)
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Resolve error = %v, want os.ErrNotExist", err)
+		}
+	})
+}
+
+func TestPlainFolderResolutionConcurrent(t *testing.T) {
+	dir := plainFolder(t)
+	canon := canonicalForTest(t, dir)
+	cache := filepath.Join(t.TempDir(), "cache")
+	manager := NewManager(Options{CacheHome: cache, Now: func() time.Time { return fixedNow }})
+	wantKeyHex := wantKey(canon)
+	ForgetPlainRoot(dir)
+
+	const workers = 16
+	start := make(chan struct{})
+	errs := make(chan error, workers*2)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			layout, _, _, err := manager.Resolve(dir)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if !layout.Plain || layout.ProjectKey != wantKeyHex || layout.WorktreeKey != wantKeyHex {
+				errs <- fmt.Errorf("unexpected layout %+v", layout)
+				return
+			}
+			if idx%2 == 0 {
+				root, err := PlainRoot(nil, dir)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if root != canon {
+					errs <- fmt.Errorf("PlainRoot = %q, want %q", root, canon)
+					return
+				}
+			} else if !IsPlainFolder(nil, dir) {
+				errs <- fmt.Errorf("IsPlainFolder(%q) = false", dir)
+				return
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent plain resolution failed: %v", err)
+		}
+	}
 }
 
 func TestIsNotRepositoryOutput(t *testing.T) {

@@ -833,3 +833,104 @@ func TestRemovedLegacyTokenOpsReturnNotFound(t *testing.T) {
 		t.Fatalf("token transcript = %d %s, want retained pi.transcript handler", code, body)
 	}
 }
+
+// TestWorkerWithSiblingsHoldsInterimOnFirstChildReport verifies (2892)=a on a
+// non-collection worker with sibling Child A and Child B: neither Turn 1's nor
+// Turn 2's interim c.heldRes is published when a child reports; only Turn 3
+// after all children settle is reported to the parent.
+func TestWorkerWithSiblingsHoldsInterimOnFirstChildReport(t *testing.T) {
+	t.Parallel()
+	h, got := agentHarness(t, nil)
+	w, wp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write"})
+	childA, gpA := h.agentRunning(h.holderOf(w), AgentSpawnRequest{Prompt: "task A", Tier: "small", Authority: "read-only"})
+	_, gpB := h.agentRunning(h.holderOf(w), AgentSpawnRequest{Prompt: "task B", Tier: "small", Authority: "read-only"})
+
+	// Turn 1 settles while Child A and Child B are both open -> held, not published.
+	wp.reply("waiting on A and B")
+	eventually(t, "the worker idle with held Turn 1", func() bool { return h.state(w).Status == StatusIdle })
+	noLeadReport(t, got, "both sibling children open")
+
+	// Child A finishes while Child B is still running: Turn 2 wakes with Child A's
+	// report, and Turn 1's interim result must NOT be published prematurely.
+	gpA.reply("child A done")
+	turn2 := wp.nextSent(t)
+	if !strings.Contains(turn2, "[subagent id:"+childA) || !strings.Contains(turn2, "child A done") {
+		t.Fatalf("Turn 2 prompt = %q, want child A report", turn2)
+	}
+	noLeadReport(t, got, "sibling Child B still open when Child A reports")
+	var heldAfterTurn2 bool
+	h.runner.conv(w).do(func() { heldAfterTurn2 = h.runner.conv(w).heldRes != nil })
+	if heldAfterTurn2 {
+		t.Fatal("Turn 1 heldRes remained set after Turn 2 superseded it")
+	}
+
+	// Turn 2 settles while Child B is still open -> held.
+	wp.reply("after A, waiting on B")
+	eventually(t, "the worker idle with held Turn 2", func() bool { return h.state(w).Status == StatusIdle })
+	noLeadReport(t, got, "Child B still open")
+
+	// Child B is the sole remaining child: when it finishes and opens Turn 3,
+	// Turn 2's interim c.heldRes is superseded without publishing per (2892)=a;
+	// only Turn 3 ("final") is reported once to the lead.
+	gpB.reply("child B done")
+	turn3 := wp.nextSent(t)
+	if !strings.Contains(turn3, "child B done") {
+		t.Fatalf("Turn 3 prompt = %q, want child B report", turn3)
+	}
+	var heldAfterTurn3 bool
+	h.runner.conv(w).do(func() { heldAfterTurn3 = h.runner.conv(w).heldRes != nil })
+	if heldAfterTurn3 {
+		t.Fatal("Turn 2 heldRes remained set after Turn 3 superseded it")
+	}
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("Turn 2 interim published when Child B opened Turn 3: %+v", reps)
+	}
+	wp.reply("final")
+	eventually(t, "worker final report published", func() bool { return len(got.lead()) == 1 })
+	if got.lead()[0].Result.Message != "final" {
+		t.Fatalf("lead report = %q, want \"final\"", got.lead()[0].Result.Message)
+	}
+}
+
+// TestNonCollectionWorkerSupersedesInterimOnSingleChildReport verifies (2892)=a
+// for a single-child non-collection AgentWorkerProfile worker: Turn 1 is held,
+// the child's report wakes Turn 2 and supersedes Turn 1 without publishing it,
+// and the parent receives only Turn 2 once.
+func TestNonCollectionWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
+	t.Parallel()
+	h, got := agentHarness(t, nil)
+	w, wp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write"})
+	child, cp := h.agentRunning(h.holderOf(w), AgentSpawnRequest{Prompt: "sub task", Tier: "small", Authority: "read-only"})
+
+	wp.reply("interim waiting on child")
+	eventually(t, "worker Turn 1 held", func() bool {
+		rec := h.record(w)
+		return h.state(w).Status == StatusIdle && rec.HeldTurn != nil && rec.HeldTurn.Message == "interim waiting on child"
+	})
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("Turn 1 published while child open: %+v", reps)
+	}
+
+	cp.reply("child done")
+	turn2 := wp.nextSent(t)
+	if !strings.Contains(turn2, "[subagent id:"+child) || !strings.Contains(turn2, "child done") {
+		t.Fatalf("Turn 2 prompt = %q, want child report", turn2)
+	}
+	var heldAfterTurn2 bool
+	h.runner.conv(w).do(func() { heldAfterTurn2 = h.runner.conv(w).heldRes != nil })
+	if heldAfterTurn2 {
+		t.Fatal("Turn 1 heldRes remained set after Turn 2 superseded it")
+	}
+	if rec := h.record(w); rec.HeldTurn != nil {
+		t.Fatalf("Turn 1 HeldTurn remained after Turn 2 opened: %+v", rec.HeldTurn)
+	}
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("Turn 1 interim published when Turn 2 opened: %+v", reps)
+	}
+
+	wp.reply("final")
+	eventually(t, "worker final report published", func() bool { return len(got.lead()) == 1 })
+	if rep := got.lead()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "final" {
+		t.Fatalf("lead report = %+v, want final TurnDone", rep.Result)
+	}
+}

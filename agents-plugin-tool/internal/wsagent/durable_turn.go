@@ -95,7 +95,13 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 	}
 	held := c.heldRes
 	continuingCollection := c.continuingCollectionTurn()
-	publishedHeld := isAgentWorkerProfile(c.rec.Profile) && held != nil && (reports || settleHeld) && !c.ownsLiveExec() && !(continuingCollection && c.holdsReport())
+	// Under (2892)=a, child reports opening Turn 2 (reports == true, settleHeld
+	// == false) supersede the held Turn 1 result without publishing an interim
+	// turn done; only compactDurableContinue sets settleHeld to flush a held
+	// turn before a standalone compaction continuation.
+	publishedHeld := isAgentWorkerProfile(c.rec.Profile) && held != nil && settleHeld &&
+		!c.ownsLiveExec() && !(continuingCollection && c.holdsReport()) &&
+		!c.hasOpenReportChild() && !c.shellHoldsReport() && !c.compactHoldsReport()
 	if publishedHeld {
 		err = c.publishWith(*c.heldRes, true, stage)
 	} else {

@@ -61,7 +61,7 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 
 ## Query
 
-For broad or open-ended board sweeps, prefer `{{.McpNamespace}}/whiteboard.explore` (top-level leads only); call `{{.McpNamespace}}/whiteboard.query` directly for known `panel`/`entry`/`id` fetches or exact queue-ID checks.
+For multi-entry log/timeline/history sweeps (even when the topic name is known), multi-topic sweeps, broad `text` searches, or `closed: true` / panel-body reconstruction, use `{{.McpNamespace}}/whiteboard.explore` (top-level leads only); call `{{.McpNamespace}}/whiteboard.query` directly only for known `panel`/`entry`/`id`/`ids` fetches, single-topic open item/queue-ID checks, or short recent tails (`last <= 20`).
 
 Run {{.McpNamespace}}/whiteboard.query before asks (`depth: "items"`, `topic` or `text`) to reuse or patch items; `full:` gives the board URL or a not-served note. Fetch verbatim panel payloads with `panel: "pN"` (latest) or `panel: "eN"` (exact version), and one log or reply entry with `entry: "eN"`. Page stream history with `entries` (`log|panel|all`), `kind` (`agent|system`), `since` (RFC 3339 or `eN`), and `last`, or query items with `id`/`ids`/`status` (`open|answered|assumed|withdrawn|superseded`) plus `depth`/`fields` (`options|recommendation|rationale|answer|answered_at|answer_quote|links`); never mix item and stream selectors. Do not nag `[open] [held]` deferrals unless new blocking facts arise.
 

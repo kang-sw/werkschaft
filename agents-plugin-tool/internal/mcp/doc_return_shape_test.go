@@ -128,13 +128,18 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 		}
 		// This is the same predicate ws/do uses; ReturnShape must never decide it.
 		meta, _ := ToolCatalogMetadata(detail.CanonicalName)
-		want := meta.HasFormatParam && baseline.Returns[detail.Name] != "" && baseline.Returns[detail.Name] != "string" && formatSchemaAcceptsJSON(toolInputSchema(detail.CanonicalName))
+		objectReturn := baseline.Returns[detail.Name] != "" && baseline.Returns[detail.Name] != "string"
+		want := meta.HasFormatParam && objectReturn && formatSchemaAcceptsJSON(toolInputSchema(detail.CanonicalName))
+		if detail.CanonicalName == "compact" {
+			// compact hides format (zero-arg lever) but keeps it as a T0 alias.
+			want = objectReturn
+		}
 		if got := shouldAutoInjectJSONFormat(detail.CanonicalName); got != want {
 			t.Errorf("%s JSON auto-injection changed", detail.Name)
 		}
 	}
-	if shaped != 90 {
-		t.Fatalf("shaped tools=%d want 90", shaped)
+	if shaped != 92 {
+		t.Fatalf("shaped tools=%d want 92", shaped)
 	}
 }
 
@@ -188,8 +193,8 @@ func TestDocReturnShapeBindings(t *testing.T) {
 		goTags += strings.Count(string(b), "@returnsGo ")
 		explicitTags += strings.Count(string(b), "@returnShape ")
 	}
-	if goTags != 62 || explicitTags != 28 {
-		t.Fatalf("bindings Go=%d explicit=%d want 62/28", goTags, explicitTags)
+	if goTags != 64 || explicitTags != 28 {
+		t.Fatalf("bindings Go=%d explicit=%d want 64/28", goTags, explicitTags)
 	}
 	generic := []string{"Record<string, unknown>", "Record<string, unknown>[]", "Record<string, unknown>[] | Record<string, unknown>"}
 	for _, entry := range toolCatalog {

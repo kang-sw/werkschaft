@@ -12,6 +12,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
+type heldKind struct {
+	message bool
+	exec    bool
+}
+
 // refreshHeld reads only this conversation's inbox, never a global listing.
 // It lists the inbox on every call, since another process may add or claim
 // an entry, but opens only names it has not read yet: a held entry file is
@@ -28,23 +33,52 @@ func (c *conv) refreshHeld() {
 	if err != nil {
 		return
 	}
-	kinds := make(map[string]bool, len(names))
-	held := 0
+	kinds := make(map[string]heldKind, len(names))
+	held, heldExec := 0, 0
 	for _, name := range names {
-		message, known := c.heldKinds[name]
+		kind, known := c.heldKinds[name]
 		if !known {
 			entry, err := wsinbox.ReadHeld(c.inbox, name)
 			if err != nil {
 				continue
 			}
-			message = !entry.Interrupt
+			_, exec := entry.ExecNotice()
+			kind = heldKind{message: !entry.Interrupt, exec: exec}
 		}
-		kinds[name] = message
-		if message {
+		kinds[name] = kind
+		if kind.message {
 			held++
 		}
+		if kind.exec {
+			heldExec++
+		}
 	}
-	c.heldKinds, c.held = kinds, held
+	c.heldKinds, c.held, c.heldExec = kinds, held, heldExec
+}
+
+func countExecNotices(recs []wsinbox.Record) int {
+	n := 0
+	for _, rec := range recs {
+		if _, ok := rec.Entry.ExecNotice(); ok {
+			n++
+		}
+	}
+	return n
+}
+
+func (c *conv) syncHeldSnapshotLocked(recs []wsinbox.Record) {
+	c.held = len(recs)
+	c.heldExec = countExecNotices(recs)
+}
+
+func (c *conv) consumeHeldRecordsLocked(recs []wsinbox.Record) {
+	c.held = max(0, c.held-len(recs))
+	c.heldExec = max(0, c.heldExec-countExecNotices(recs))
+	if c.heldKinds != nil {
+		for _, rec := range recs {
+			delete(c.heldKinds, rec.Name)
+		}
+	}
 }
 
 // companionChoiceReadback holds only immutable selection values, never pointers
@@ -76,6 +110,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.WakeBlocked = !c.closed && (c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil)
 	st.Process = c.proc != nil
+	st.LiveExec = !c.closed && c.r.observedExecLive(c.rec.ReplyID) > 0
 	if c.proc != nil && !c.closed {
 		st.HarnessInstructions = c.r.harnessInstructionsStatus(c.rec)
 	}
@@ -461,7 +496,7 @@ type rowStamp struct {
 // The row is the terminal's: nothing here writes it. The loop ends after
 // (settle), which stops the mail watch.
 func (c *conv) release() {
-	c.stopProcess("")
+	c.requestStop("")
 	if err := c.retireHolder(); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
 	}
@@ -523,7 +558,7 @@ func (c *conv) dropHeld() []wsinbox.Record {
 	}
 	c.inboxMutated(removed)
 	_, _ = wsinbox.DrainInterrupt(c.inbox)
-	c.setStatus(func() { c.held = 0 })
+	c.setStatus(func() { c.held, c.heldExec, c.heldKinds = 0, 0, nil })
 	return dropped
 }
 

@@ -273,7 +273,11 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		cfg.Lead = spec.Lead != nil
 		cfg.RigStudio = rigStudio
 		cfg.ClosedTurnID = spec.closedTurnID
-		cfg.SummarizeCompaction = spec.summarizeCompaction
+		if summarize := spec.summarizeCompaction; summarize != nil {
+			cfg.SummarizeCompaction = func(ctx context.Context, req werk.CompactionSummaryRequest) (werk.CompactionSummaryResult, error) {
+				return summarize(ctx, req, p.flushAudit)
+			}
+		}
 		cfg.PriorSummary = spec.priorSummary
 		if !rigStudio && !spec.WebResearchOnly && !boardExplorerSpec(spec) {
 			cfg.Skills = discoverWerkSkills(spec)
@@ -542,8 +546,17 @@ type leadSummaryCompactor interface {
 	compactWithSummary(*wscompact.LeadDraft) error
 }
 
+// hintCompactor is an in-process compactor that renders a compactor hint.
+type hintCompactor interface {
+	compactWithHint(*wscompact.LeadDraft, string) error
+}
+
 func (p *werkLoop) compactWithSummary(draft *wscompact.LeadDraft) error {
-	return p.command(werk.Command{Type: werk.CmdCompact, LeadDraft: draft})
+	return p.compactWithHint(draft, "")
+}
+
+func (p *werkLoop) compactWithHint(draft *wscompact.LeadDraft, hint string) error {
+	return p.command(werk.Command{Type: werk.CmdCompact, LeadDraft: draft, Hint: hint})
 }
 
 func (p *werkLoop) RunCommand(cmd wsinbox.Command) error {

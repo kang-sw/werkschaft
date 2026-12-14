@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/textreader"
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
@@ -88,6 +89,13 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	case "exec.tail":
 		execID, _ := args["exec_id"].(string)
 		bytes := intFromArgument(args["bytes"], 0)
+		// Inside ws/do an explicit bytes clamps to the call budget's ceiling
+		// instead of textreader.MaxReadLimit; the 4 KiB default stays, as
+		// every reply already reports its range and continuation.
+		ceiling := 0
+		if budget, inDo := wsdo.CallBudgetFrom(ctx); inDo {
+			ceiling = budget.Max()
+		}
 		// Route on key presence, not value: an explicitly empty pattern is a
 		// valid RE2 matching every line, while only an omitted pattern keeps
 		// the legacy raw-tail path. Both dispatches (MCP tools/call and ws/do)
@@ -129,7 +137,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 			from = int64(n)
 		}
 		if hasPattern {
-			v, res, err := jobs.Search(owner, execID, re, from, contextLines, bytes)
+			v, res, err := jobs.SearchWithin(owner, execID, re, from, contextLines, bytes, ceiling)
 			if err != nil {
 				return toolTextResponse(id, "", hostedExecError(err))
 			}
@@ -139,9 +147,9 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		var tail execjob.Slice
 		var err error
 		if from >= 0 {
-			v, tail, err = jobs.ReadSlice(owner, execID, from, bytes)
+			v, tail, err = jobs.ReadSliceWithin(owner, execID, from, bytes, ceiling)
 		} else {
-			v, tail, err = jobs.Tail(owner, execID, bytes)
+			v, tail, err = jobs.TailWithin(owner, execID, bytes, ceiling)
 		}
 		if err != nil {
 			return toolTextResponse(id, "", hostedExecError(err))

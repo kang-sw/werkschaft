@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -23,6 +24,27 @@ def write_runtime(root: Path, version: str, release_tag: str | None = None) -> N
         json.dumps({"plugin_version": version, "release_tag": tag}),
         encoding="utf-8",
     )
+
+
+def init_commit_chain(repo: Path, count: int) -> list[str]:
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+    shas: list[str] = []
+    for idx in range(1, count + 1):
+        (repo / "a.txt").write_text(f"{idx}\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", f"c{idx}"], check=True)
+        shas.append(
+            subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        )
+    return shas
+
+
+def write_ledger(repo: Path, content: str) -> None:
+    ledger = repo / "ai-docs" / ".review-ledger.md"
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_text(content, encoding="utf-8")
 
 
 class ResolveCanaryVersionTest(unittest.TestCase):
@@ -406,6 +428,276 @@ class ResolveCanaryVersionTest(unittest.TestCase):
             self.assertIn("version=0.53.3-canary.2\n", text)
             self.assertIn("tag=v0.53.3-canary.2\n", text)
             self.assertIn("bump_core=0.53.3\n", text)
+
+
+    def test_parser_accepts_claimed_and_fix_witness(self):
+        fix_sha = "a" * 40
+        content = "\n".join(
+            [
+                "# review-watermark ledger",
+                "",
+                "abcdef0..abcdef1: pass",
+                "abcdef1..abcdef2: claimed -> sweep-1",
+                "abcdef2..abcdef3: claimed",
+                f"abcdef1..abcdef2: pass -> fix:{fix_sha}",
+            ]
+        )
+        entries = MOD.parse_ledger_entries(content)
+        self.assertEqual(
+            entries,
+            [
+                MOD.LedgerEntry("abcdef0", "abcdef1", "pass", ""),
+                MOD.LedgerEntry("abcdef1", "abcdef2", "claimed", "sweep-1"),
+                MOD.LedgerEntry("abcdef2", "abcdef3", "claimed", ""),
+                MOD.LedgerEntry("abcdef1", "abcdef2", "pass", f"fix:{fix_sha}"),
+            ],
+        )
+        self.assertEqual(MOD.parse_fix_witness(f"fix:{fix_sha}"), fix_sha)
+        self.assertIsNone(MOD.parse_fix_witness("fix:abcdef0"))
+        self.assertIsNone(MOD.parse_fix_witness("fix:" + ("A" * 40)))
+        self.assertIsNone(MOD.parse_fix_witness(f"fix:{fix_sha}-extra"))
+
+        # Legacy parser keeps frontier behind trailing claimed lines.
+        frontier, latest = MOD.parse_review_ledger(
+            "\n".join(
+                [
+                    "abcdef0..abcdef1: pass",
+                    "abcdef1..abcdef2: claimed",
+                ]
+            )
+        )
+        self.assertEqual(frontier, MOD.LedgerEntry("abcdef0", "abcdef1", "pass", ""))
+        self.assertEqual(latest, MOD.LedgerEntry("abcdef1", "abcdef2", "claimed", ""))
+
+    def test_claim_free_ledger_matches_legacy_with_zero_git_calls(self):
+        a, b, c, d = "abcdef0", "abcdef1", "abcdef2", "abcdef3"
+        fix_sha = "e" * 40
+        cases = [
+            ("", None, False),
+            ("# comment only\n\n", None, False),
+            (
+                f"{a}..{b}: pass\n{b}..{c}: block -> 261214-bug-foo\n",
+                MOD.LedgerEntry(a, b, "pass", ""),
+                True,
+            ),
+            (
+                f"{a}..{b}: concern -> stem\n{a}..{b}: routed -> stem\n",
+                MOD.LedgerEntry(a, b, "concern", "stem"),
+                True,
+            ),
+            (
+                f"{a}..{b}: pass -> /Users/x/cache/findings.md\n",
+                MOD.LedgerEntry(a, b, "pass", "/Users/x/cache/findings.md"),
+                True,
+            ),
+            (
+                f"{a}..{b}: claimed\n{b}..{c}: pass -> fix:{fix_sha}\n{d}..{d}: bootstrap -> debt-reset\n",
+                MOD.LedgerEntry(d, d, "bootstrap", "debt-reset"),
+                True,
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            with mock.patch.object(MOD, "_run_git") as run_git:
+                for content, want_frontier, want_found in cases:
+                    with self.subTest(content=content):
+                        state = MOD.resolve_ledger_state(repo, content, "HEAD")
+                        self.assertEqual(state.effective_frontier, want_frontier)
+                        self.assertEqual(state.found, want_found)
+                        self.assertEqual(state.claimed_head, want_frontier.head if want_frontier else "")
+                        self.assertEqual(state.pending_fix_heads, ())
+                run_git.assert_not_called()
+
+    def test_out_of_order_pass_folds_only_after_prefix_pass_lands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            a, b, o1, o2 = init_commit_chain(repo, 4)
+
+            # Without a prefix seed, (2885) anchors at the first eligible entry's Base (b),
+            # so an out-of-order O1..O2 pass cannot establish a frontier.
+            write_ledger(repo, f"{b}..{o1}: claimed\n{o1}..{o2}: pass\n")
+            unseeded = MOD.resolve_ledger_state(repo, (repo / "ai-docs" / ".review-ledger.md").read_text(), "HEAD")
+            self.assertFalse(unseeded.found)
+            self.assertIsNone(unseeded.effective_frontier)
+            self.assertEqual(unseeded.claimed_head, o2)
+            warnings = MOD.evaluate_watermark_advisory(repo, "HEAD")
+            self.assertEqual(len(warnings), 1)
+            self.assertIn("no clearing frontier entry", warnings[0])
+
+            # With prefix seed a..b, out-of-order O1..O2 holds frontier at b until B..O1 lands.
+            write_ledger(
+                repo,
+                f"{a}..{b}: pass\n{b}..{o1}: claimed\n{o1}..{o2}: claimed\n{o1}..{o2}: pass\n",
+            )
+            held = MOD.resolve_ledger_state(repo, (repo / "ai-docs" / ".review-ledger.md").read_text(), "HEAD")
+            self.assertTrue(held.found)
+            self.assertEqual(held.effective_frontier, MOD.LedgerEntry(a, b, "pass", ""))
+            self.assertEqual(held.open_claims, (MOD.LedgerEntry(b, o1, "claimed", ""),))
+            warnings = MOD.evaluate_watermark_advisory(repo, "HEAD")
+            self.assertEqual(len(warnings), 1)
+            self.assertIn(f"2 commits ahead of the review-watermark frontier ({b[:9]}, pass)", warnings[0])
+
+            # Once B..O1: pass lands, the fixed-point fold advances frontier to O2.
+            write_ledger(
+                repo,
+                f"{a}..{b}: pass\n{b}..{o1}: claimed\n{o1}..{o2}: claimed\n{o1}..{o2}: pass\n{b}..{o1}: pass\n",
+            )
+            folded = MOD.resolve_ledger_state(repo, (repo / "ai-docs" / ".review-ledger.md").read_text(), "HEAD")
+            self.assertTrue(folded.found)
+            self.assertEqual(folded.effective_frontier, MOD.LedgerEntry(o1, o2, "pass", ""))
+            self.assertEqual(folded.open_claims, ())
+            self.assertEqual(MOD.evaluate_watermark_advisory(repo, "HEAD"), [])
+
+            # CLI watermark clear output also reflects the folded frontier O2, not raw last line O1.
+            stdout = io.StringIO()
+            with mock.patch.object(sys, "argv", ["resolve-canary-version.py", "watermark", "--repo", str(repo)]), \
+                 mock.patch("sys.stdout", stdout):
+                self.assertEqual(MOD.main(), 0)
+            self.assertIn(f"({o2[:9]}, pass) covers HEAD", stdout.getvalue())
+
+    def test_fix_witness_eligibility_and_pending_fix_advisory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            a, b, o1, m = init_commit_chain(repo, 4)
+            write_ledger(
+                repo,
+                f"{a}..{b}: pass\n{b}..{o1}: pass -> fix:{m}\n",
+            )
+
+            # At tip=o1, repair merge m is not an ancestor of tip, so the slice is ineligible.
+            before_m = MOD.evaluate_watermark_advisory(repo, o1)
+            self.assertEqual(len(before_m), 1)
+            self.assertIn(f"1 commit ahead of the review-watermark frontier ({b[:9]}, pass)", before_m[0])
+
+            # At tip=m, the slice is eligible and folds to o1, but m is pending (not yet <= o1).
+            at_m = MOD.evaluate_watermark_advisory(repo, m)
+            self.assertEqual(len(at_m), 2)
+            self.assertIn(f"1 commit ahead of the review-watermark frontier ({o1[:9]}, pass)", at_m[0])
+            self.assertIn(m[:9], at_m[1])
+            self.assertIn("not a standalone release cut until they are reached", at_m[1])
+
+            # Once a later pass reaches m, pending fix witnesses clear.
+            write_ledger(
+                repo,
+                f"{a}..{b}: pass\n{b}..{o1}: pass -> fix:{m}\n{o1}..{m}: pass\n",
+            )
+            self.assertEqual(MOD.evaluate_watermark_advisory(repo, m), [])
+
+    def test_bootstrap_epoch_rewritten_history_and_claimed_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            a, b, o1, o2 = init_commit_chain(repo, 4)
+            ghost = "ab" * 20
+
+            # Bootstrap drops earlier claimed and fix entries, keeping the active epoch claim-free.
+            ledger_after_reset = (
+                f"{a}..{b}: claimed\n"
+                f"{b}..{o1}: pass -> fix:{o2}\n"
+                f"{o1}..{o1}: bootstrap -> debt-reset\n"
+                f"{o1}..{o2}: pass\n"
+            )
+            with mock.patch.object(MOD, "_run_git") as run_git:
+                st = MOD.resolve_ledger_state(repo, ledger_after_reset, "HEAD")
+                run_git.assert_not_called()
+            self.assertTrue(st.found)
+            self.assertEqual(st.effective_frontier, MOD.LedgerEntry(o1, o2, "pass", ""))
+
+            # Claimed lines alone never advance the frontier.
+            write_ledger(repo, f"{a}..{b}: pass\n{b}..{o1}: claimed\n{o1}..{o2}: claimed\n")
+            warnings = MOD.evaluate_watermark_advisory(repo, "HEAD")
+            self.assertEqual(len(warnings), 1)
+            self.assertIn(f"2 commits ahead of the review-watermark frontier ({b[:9]}, pass)", warnings[0])
+
+            # Rewritten history fallback keeps the last clearing line visible as diverged.
+            write_ledger(repo, f"{a}..{ghost}: claimed\n{a}..{ghost}: pass\n")
+            fallback = MOD.evaluate_watermark_advisory(repo, "HEAD")
+            self.assertEqual(len(fallback), 1)
+            self.assertIn(f"Could not verify {o2[:9]} against review-watermark frontier ({ghost[:9]}, pass)", fallback[0])
+
+    def test_ancestry_cache_dedup_and_git_failure_handling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            a, b, o1, o2 = init_commit_chain(repo, 4)
+            content = f"{a}..{b}: pass\n{b}..{o1}: claimed\n{o1}..{o2}: pass\n{b}..{o1}: pass\n"
+            write_ledger(repo, content)
+
+            with mock.patch.object(MOD, "_run_git", wraps=MOD._run_git) as run_git:
+                st = MOD.resolve_ledger_state(repo, content, "HEAD")
+                self.assertTrue(st.found)
+                self.assertEqual(st.effective_frontier, MOD.LedgerEntry(o1, o2, "pass", ""))
+
+            rev_parse_refs = [
+                call.args[4]
+                for call in run_git.call_args_list
+                if len(call.args) >= 5 and call.args[1] == "rev-parse"
+            ]
+            # Each distinct raw ref/SHA is resolved at most once.
+            self.assertEqual(len(rev_parse_refs), len(set(rev_parse_refs)))
+
+            ancestry_pairs = [
+                (call.args[3], call.args[4])
+                for call in run_git.call_args_list
+                if len(call.args) >= 5 and call.args[1] == "merge-base"
+            ]
+            # Each distinct (a, b) pair is queried at most once.
+            self.assertEqual(len(ancestry_pairs), len(set(ancestry_pairs)))
+
+            # Inspection failure (exit 128 on merge-base --is-ancestor) emits a non-blocking warning.
+            real_run_git = MOD._run_git
+
+            def failing_merge_base(r: Path, *args: str) -> subprocess.CompletedProcess[str]:
+                if args[:2] == ("merge-base", "--is-ancestor"):
+                    return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: corrupt object")
+                return real_run_git(r, *args)
+
+            with mock.patch.object(MOD, "_run_git", side_effect=failing_merge_base):
+                warnings = MOD.evaluate_watermark_advisory(repo, "HEAD")
+            self.assertEqual(len(warnings), 1)
+            self.assertIn(f"Could not verify {o2[:9]} against review-watermark frontier ({b[:9]}, pass)", warnings[0])
+
+    def test_git_failure_uses_conservative_prefix_on_out_of_order_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            a, b, o1, o2 = init_commit_chain(repo, 4)
+            out_of_order = f"{a}..{b}: pass\n{b}..{o1}: claimed\n{o1}..{o2}: pass\n"
+            write_ledger(repo, out_of_order)
+
+            real_run_git = MOD._run_git
+
+            def fail_tip(r: Path, *args: str) -> subprocess.CompletedProcess[str]:
+                if args[:3] == ("rev-parse", "--verify", "--quiet"):
+                    return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: bad HEAD")
+                return real_run_git(r, *args)
+
+            with mock.patch.object(MOD, "_run_git", side_effect=fail_tip):
+                st = MOD.resolve_ledger_state(repo, out_of_order, "HEAD")
+                self.assertIsNotNone(st.error)
+                self.assertTrue(st.found)
+                self.assertEqual(st.effective_frontier, MOD.LedgerEntry(a, b, "pass", ""))
+                self.assertEqual(st.claimed_head, b)
+                warnings = MOD.evaluate_watermark_advisory(repo, "HEAD")
+            self.assertEqual(len(warnings), 1)
+            self.assertIn(f"Could not verify {o2[:9]} against review-watermark frontier ({b[:9]}, pass)", warnings[0])
+
+            no_prefix = f"{b}..{o1}: claimed\n{o1}..{o2}: pass\n"
+            with mock.patch.object(MOD, "_run_git", side_effect=fail_tip):
+                st_no_prefix = MOD.resolve_ledger_state(repo, no_prefix, "HEAD")
+            self.assertIsNotNone(st_no_prefix.error)
+            self.assertFalse(st_no_prefix.found)
+            self.assertIsNone(st_no_prefix.effective_frontier)
+
+    def test_trailing_block_warning_ignores_following_claimed_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            a, b, o1, o2 = init_commit_chain(repo, 4)
+            write_ledger(
+                repo,
+                f"{a}..{b}: pass\n{b}..{o1}: block -> 261214-bug-bar\n{o1}..{o2}: claimed\n",
+            )
+            warnings = MOD.evaluate_watermark_advisory(repo, "HEAD")
+            self.assertEqual(len(warnings), 2)
+            self.assertIn(f"review-watermark frontier ({b[:9]}, pass)", warnings[0])
+            self.assertIn(f"trailing block entry ({o1[:9]} -> 261214-bug-bar)", warnings[1])
 
 
 if __name__ == "__main__":

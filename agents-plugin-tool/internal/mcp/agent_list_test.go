@@ -177,3 +177,39 @@ func TestAgentListClosedExecChildStaysInactive(t *testing.T) {
 		t.Fatalf("closed child = %+v", view)
 	}
 }
+
+// A direct child waiting on an active or exec-waiting descendant stays in
+// the compact list's active section (text, JSON and the restore bundle)
+// without leaking the internal activity carrier.
+func TestAgentListKeepsChildrenWithActiveDescendants(t *testing.T) {
+	for _, state := range []string{wsagent.AgentIdle, wsagent.AgentWaiting} {
+		t.Run(state, func(t *testing.T) {
+			children := []wsagent.AgentChild{
+				{Address: "id:busy", Label: "busy parent", State: state, Tier: "pi.small", Authority: wsagent.PermissionReadOnly, CreatedAt: "2026-01-01T00:00:00Z",
+					Activity: &wsagent.AgentChildActivity{HasActiveDescendant: true, LastActiveAt: "2026-01-01T00:00:00Z"}},
+				{Address: "id:quiet", Label: "quiet", State: state, Tier: "pi.small", Authority: wsagent.PermissionReadOnly, CreatedAt: "2026-01-01T00:00:00Z",
+					Activity: &wsagent.AgentChildActivity{LastActiveAt: "2026-01-02T00:00:00Z"}},
+			}
+			agents := newFakePiAgents()
+			agents.agent.children = children
+			f := agentLeadFixture(t, wsManifests(), agents)
+			raw := callToolWithKey(t, f.server, 2, f.key, "agent.list", map[string]any{"full": false, "format": "json"})
+			var view compactAgentList
+			if err := json.Unmarshal([]byte(raw), &view); err != nil || len(view.Active) != 1 || view.Active[0].Address != "id:busy" ||
+				len(view.RecentInactive) != 1 || view.RecentInactive[0].Address != "id:quiet" {
+				t.Fatalf("compact JSON = %s (%v)", raw, err)
+			}
+			if strings.Contains(raw, "activity") || strings.Contains(raw, "has_active_descendant") {
+				t.Fatalf("compact JSON leaks the internal activity carrier: %s", raw)
+			}
+			text := callToolWithKey(t, f.server, 3, f.key, "agent.list", nil)
+			if !strings.Contains(text, "id:busy  "+state+"  pi.small") || !strings.Contains(text, "id:quiet (quiet)") {
+				t.Fatalf("compact text = %s", text)
+			}
+			restore := renderRestoreChildren(children)
+			if !strings.Contains(restore, "- id:busy (busy parent): "+state+"; tier=pi.small") || !strings.Contains(restore, "- id:quiet (quiet): "+state+"\n") {
+				t.Fatalf("restore children = %q", restore)
+			}
+		})
+	}
+}

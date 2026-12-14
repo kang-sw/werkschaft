@@ -238,6 +238,12 @@ func TestCompactCutSpawnedWorkerSettlement(t *testing.T) {
 						first, second := strings.Index(input, "first worker report"), strings.Index(input, "second worker report")
 						return first >= 0 && second > first && strings.Contains(input, "worker steer")
 					})
+					c.do(func() {})
+					if len(reports.list()) != 0 {
+						t.Fatalf("parent received interim continuation reply when held reports opened Turn 3: %+v", reports.list())
+					}
+					want = "final after held reports"
+					h.holders.out(holder, recoveryWorkerReply(want)...)
 				}
 			}
 			res, err := h.runner.Wait(context.Background(), child.ID, 3*time.Second)
@@ -253,6 +259,11 @@ func TestCompactCutSpawnedWorkerSettlement(t *testing.T) {
 }
 
 func cutResume(resume bool) *bool { return &resume }
+
+func cutDurableBackend(c *conv) {
+	c.rec.Backend = "durable-stub"
+	c.r.opts.Backends = map[string]BackendRegistration{"durable-stub": {ProcessKind: ProcessDurable}}
+}
 
 func assertCutWaitRunning(t *testing.T, r *Runner, id string) {
 	t.Helper()
@@ -375,8 +386,11 @@ func TestCompactCutOwnershipAndAttribution(t *testing.T) {
 		{name: "manual cancel", setup: func(c *conv, _ *fakeProc) { c.interruptAsked = true }},
 		{name: "watchdog cancel", setup: func(c *conv, _ *fakeProc) { c.modelWaitCancelling = true }},
 		{name: "hard-cap cancel", setup: func(c *conv, _ *fakeProc) { c.compactHardInterrupt = true }},
-		{name: "missing capability", setup: func(c *conv, _ *fakeProc) { c.caps = nil }},
-		{name: "unsupported capability", setup: func(c *conv, _ *fakeProc) { c.caps = &Capabilities{} }},
+		// Without interrupt a ws-managed self request stops at the boundary
+		// (TestRetireFirstNoInterruptWorkerStopsAtToolBoundary); a durable loop
+		// gates its own boundary, so neither path fires here.
+		{name: "missing capability", setup: func(c *conv, _ *fakeProc) { c.caps = nil; cutDurableBackend(c) }},
+		{name: "unsupported capability", setup: func(c *conv, _ *fakeProc) { c.caps = &Capabilities{}; cutDurableBackend(c) }},
 		{name: "descendant", setup: func(c *conv, _ *fakeProc) { c.compactPending.selfQueued = false }},
 		{name: "ended in stream", later: []Event{{TurnEnd: true}}},
 		{name: "later model output", later: []Event{{ModelContent: true}}},
@@ -428,13 +442,17 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	finishCompactTool := make(chan struct{})
 	continuing := make(chan struct{})
 	finish := make(chan struct{})
+	heldTurnStarted := make(chan struct{})
+	finishHeldTurn := make(chan struct{})
+	// The summary runs on the pooled ladder, never on this model; the
+	// continuation must open on the checkpoint that carries its prose.
 	next := func(ctx context.Context, req werk.Request) (*werk.Response, error) {
-		if len(req.Tools) == 0 {
-			return werkMessage(fixtureWorkerSummary)(ctx, req)
-		}
 		if slices.ContainsFunc(req.Input, func(input json.RawMessage) bool {
 			return strings.Contains(string(input), "Continue the work that was pending.")
 		}) {
+			if len(req.Input) == 0 || !strings.Contains(string(req.Input[0]), "carry forward") {
+				t.Error("continuation did not open on the pooled summary checkpoint")
+			}
 			close(continuing)
 			select {
 			case <-ctx.Done():
@@ -458,7 +476,16 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 				}}, nil
 			}
 		},
-		next, next,
+		next,
+		func(ctx context.Context, req werk.Request) (*werk.Response, error) {
+			close(heldTurnStarted)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-finishHeldTurn:
+				return werkMessage("final durable work")(ctx, req)
+			}
+		},
 		func(ctx context.Context, _ werk.Request) (*werk.Response, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -496,6 +523,7 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 		return nil
 	}
 	fleet.start(h)
+	installWerkFixtureSummary(t, h.runner)
 	id := spawnWerk(t, h, "read-only")
 	select {
 	case <-started:
@@ -577,8 +605,18 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	}
 	assertCutWaitRunning(t, h.runner, id)
 	close(finish)
+	select {
+	case <-heldTurnStarted:
+	case <-time.After(werkCompactionWait):
+		t.Fatalf("held durable report turn did not start: %s", h.log.String())
+	}
+	c.do(func() {})
+	if len(reports.list()) != 0 {
+		t.Fatalf("parent received interim continuation reply when held reports opened Turn 3: %+v", reports.list())
+	}
+	close(finishHeldTurn)
 	res, err := h.runner.Wait(context.Background(), id, 3*time.Second)
-	if err != nil || res.Status != TurnDone || res.Message != "continued durable work" {
+	if err != nil || res.Status != TurnDone || res.Message != "final durable work" {
 		t.Fatalf("durable result=%+v err=%v", res, err)
 	}
 	eventually(t, "one durable parent report", func() bool { return len(reports.list()) == 1 })

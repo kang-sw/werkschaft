@@ -2,15 +2,26 @@ package wsagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fakeExecJobs is the hosted exec jobs as the runner reads them: running
@@ -676,5 +687,537 @@ func TestExecGrandchildUpdatesRootLeadHostCountsInRealTime(t *testing.T) {
 	eventually(t, "root lead bg exec count back to zero", func() bool {
 		tot, self, desc := hostCounts()
 		return tot == 0 && self == 0 && desc == 0
+	})
+}
+
+// spawnRowAlive reads parent's own live spawn row for child from its loop.
+func spawnRowAlive(h *harness, parent, child string) (alive, found bool) {
+	c := h.runner.conv(parent)
+	if c == nil {
+		return false, false
+	}
+	var snap wslive.Snapshot
+	if !c.do(func() { snap = c.live.st.Snapshot(time.Now().UnixMilli()) }) {
+		return false, false
+	}
+	for _, a := range snap.Agents {
+		if a.ID == spawnAgentID(child) {
+			return a.Alive, true
+		}
+	}
+	return false, false
+}
+
+func boundChildLive(children []BoundWorktreeChild, id string) (live, found bool) {
+	for _, c := range children {
+		if c.Address == AgentAddress(id) {
+			return c.Live, true
+		}
+	}
+	return false, false
+}
+
+// A waiting child with no turn process that owns an observed live exec job
+// stays alive in every read-only liveness projection, while State.Process
+// keeps reporting the real process only. The pre-bind sentinel never makes
+// it alive, and the job's start and end refresh the parent's spawn row.
+func TestExecWaitingChildStaysAliveWithoutProcess(t *testing.T) {
+	t.Parallel()
+	h, _ := agentHarness(t, nil)
+	a, b := settledPair(t, h)
+	root := canonicalWorktreePath(h.root)
+	check := func(phase string, want bool) {
+		t.Helper()
+		st := h.state(b)
+		if st.Process {
+			t.Fatalf("%s: State.Process must stay c.proc != nil: %+v", phase, st)
+		}
+		if st.LiveExec != want || SpawnAgentEvent(st, "k").Alive != want {
+			t.Fatalf("%s: LiveExec=%v event alive=%v, want %v", phase, st.LiveExec, SpawnAgentEvent(st, "k").Alive, want)
+		}
+		if rec, ok := h.runner.AgentRecord(b); !ok || rec.Alive != want {
+			t.Fatalf("%s: AgentRecord alive=%v ok=%v, want %v", phase, rec.Alive, ok, want)
+		}
+		if live, ok := boundChildLive(h.runner.WorktreeChildrenSnapshot(root), b); !ok || live != want {
+			t.Fatalf("%s: WorktreeChildrenSnapshot live=%v found=%v, want %v", phase, live, ok, want)
+		}
+		if live, ok := boundChildLive(h.runner.ActiveChildrenInWorktree(h.root), b); !ok || live != want {
+			t.Fatalf("%s: ActiveChildrenInWorktree live=%v found=%v, want %v", phase, live, ok, want)
+		}
+	}
+	// Before the bind every conversation counts the conservative sentinel;
+	// the read-only projections must not flicker alive on it.
+	h.runner.ExpectExecJobs()
+	if h.runner.execLive(b) != 1 {
+		t.Fatal("fixture: the unbound runner does not hold the sentinel")
+	}
+	check("pre-bind", false)
+	jobs := newFakeExecJobs()
+	h.runner.BindExecJobs(jobs)
+	check("bound idle", false)
+
+	jobs.set(b, 1)
+	h.runner.ExecJobsChanged()
+	check("exec running", true)
+	eventually(t, "the parent's row shows the exec-waiting child alive", func() bool {
+		alive, ok := spawnRowAlive(h, a, b)
+		return ok && alive
+	})
+	jobs.set(b, 0)
+	h.runner.ExecJobsChanged()
+	check("exec ended", false)
+	eventually(t, "the parent's row settles once the job ends", func() bool {
+		alive, ok := spawnRowAlive(h, a, b)
+		return ok && !alive
+	})
+}
+
+// A daemon start parks quiet children from their records before the exec
+// jobs bind. Binding rehydrates the parked children that own a surviving job
+// (and their parked ancestors, so the parent's rows refresh), and leaves
+// children that own none parked.
+func TestExecBindUnparksColdParkedExecOwners(t *testing.T) {
+	t.Parallel()
+	h, _ := agentHarness(t, nil)
+	a, b := settledPair(t, h)
+	idle, ip := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "idle work", Tier: "small", Authority: "read-only"})
+	ip.reply("idle done")
+	eventually(t, "the idle child's turn settled", func() bool {
+		rec := h.record(idle)
+		return rec.LastTurn != nil && !rec.TurnOpen
+	})
+	h.asleep(idle)
+
+	h.runner.Close()
+	h.config.ParkIdleChildren = true
+	h.runner = NewRunner(h.config)
+	h.runner.SetEndpoint(h.endpoint)
+	h.runner.ExpectExecJobs()
+	h.runner.Start(nil)
+	t.Cleanup(h.runner.Close)
+	for _, id := range []string{a, b, idle} {
+		eventually(t, id+" cold-parked", func() bool { return h.runner.isParked(id) && !h.runner.residentConv(id) })
+	}
+	if rec, ok := h.runner.AgentRecord(b); !ok || rec.Alive {
+		t.Fatalf("a parked child is alive before the bind: %+v ok=%v", rec, ok)
+	}
+
+	jobs := newFakeExecJobs()
+	jobs.set(b, 1)
+	h.runner.BindExecJobs(jobs)
+	for _, id := range []string{b, a} {
+		if !h.runner.residentConv(id) || h.runner.isParked(id) {
+			t.Fatalf("%s was not rehydrated by the bind", id)
+		}
+	}
+	if !h.runner.isParked(idle) || h.runner.residentConv(idle) {
+		t.Fatal("a parked child owning no job left the cold park")
+	}
+	if st := h.state(b); st.Process || !st.LiveExec {
+		t.Fatalf("the rehydrated exec owner: %+v", st)
+	}
+	if rec, ok := h.runner.AgentRecord(b); !ok || !rec.Alive {
+		t.Fatalf("the rehydrated exec owner is not alive: %+v ok=%v", rec, ok)
+	}
+	eventually(t, "the parent's row shows the rehydrated child alive", func() bool {
+		alive, ok := spawnRowAlive(h, a, b)
+		return ok && alive
+	})
+}
+
+// descendantActive mirrors the compact agent.list classifier without its
+// grant terms.
+func TestDescendantActivePredicate(t *testing.T) {
+	t.Parallel()
+	r := &Runner{}
+	live := map[string]int{"exec": 1, "closed-exec": 1}
+	r.exec.live.Store(&live)
+	interrupted := &PendingReport{Result: TurnResult{Status: TurnInterrupted, Error: "stopped"}}
+	for _, tc := range []struct {
+		name string
+		st   State
+		rec  Record
+		want bool
+	}{
+		{"waiting", State{ID: "w", Status: StatusIdle}, Record{}, false},
+		{"running", State{ID: "r", Status: StatusRunning}, Record{}, true},
+		{"starting", State{ID: "s", Status: StatusIdle, Held: 1}, Record{}, true},
+		{"background", State{ID: "bg", Status: StatusIdle, BackgroundTasks: 1}, Record{}, true},
+		{"live exec", State{ID: "exec", Status: StatusIdle}, Record{}, true},
+		{"held with error", State{ID: "h", Status: StatusIdle, Held: 1, Error: "x"}, Record{}, true},
+		{"awaited", State{ID: "aw", Status: StatusIdle}, Record{PendingReports: []PendingReport{{ID: "p"}}}, true},
+		{"unsettled error", State{ID: "e", Status: StatusIdle, Error: "boom"}, Record{}, true},
+		{"settled interrupt", State{ID: "si", Status: StatusIdle, Error: "stopped"}, Record{LastTurn: interrupted}, false},
+		{"closed", State{ID: "closed-exec", Status: StatusClosed, Error: "boom"}, Record{}, false},
+	} {
+		if got := r.descendantActive(tc.st, tc.rec); got != tc.want {
+			t.Errorf("%s: descendantActive = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A direct child waiting on its own children is reported with an active
+// descendant across hops: an exec-waiting grandchild or a running one.
+func TestAgentListMarksActiveDescendants(t *testing.T) {
+	t.Parallel()
+	h, _ := agentHarness(t, nil)
+	jobs := newFakeExecJobs()
+	h.runner.BindExecJobs(jobs)
+	a, b := settledPair(t, h)
+	activeDescendant := func() bool {
+		t.Helper()
+		for _, c := range h.runner.AgentList(h.leadCaller()) {
+			if c.Address == AgentAddress(a) {
+				if c.State == AgentRunning || c.Activity == nil {
+					t.Fatalf("fixture: the direct child is %+v", c)
+				}
+				return c.Activity.HasActiveDescendant
+			}
+		}
+		t.Fatalf("agent.list lost %s", a)
+		return false
+	}
+	if activeDescendant() {
+		t.Fatal("a settled subtree reports an active descendant")
+	}
+	jobs.set(b, 1)
+	h.runner.ExecJobsChanged()
+	if !activeDescendant() {
+		t.Fatal("an exec-waiting grandchild is not an active descendant")
+	}
+	jobs.set(b, 0)
+	h.runner.ExecJobsChanged()
+	if activeDescendant() {
+		t.Fatal("the grandchild stays active after its job ended")
+	}
+	n := h.backend.startCount()
+	if _, err := h.runner.Send(b, "more work"); err != nil {
+		t.Fatal(err)
+	}
+	bp := h.backend.waitProc(t, n)
+	bp.nextSent(t)
+	eventually(t, "the running grandchild marks its parent", activeDescendant)
+}
+
+// TestExecEndFromExitDeliversNoticeBeforeReleaseHeld bridges real
+// execjob.Hosted (endFromExit via HolderGone) -> Sessions.Notify ->
+// wsagent.Runner.AdmitCompletion + ExecJobsChanged -> releaseHeld, pinning that
+// Turn 1's interim report ("Waiting for exec_...") is not published prematurely
+// when the async job finishes and wakes Turn 2.
+func TestExecEndFromExitDeliversNoticeBeforeReleaseHeld(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the job runs /bin/sh; Windows shell handling is covered separately")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatalf("python3: %v", err)
+	}
+	for _, backend := range []string{BackendClaude, BackendCodex} {
+		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
+			h, got := workerRecoveryHarness(t, backend, backend == BackendCodex)
+
+			stateDir := t.TempDir()
+			var hostedRef atomic.Pointer[execjob.Hosted]
+			var mgrRef atomic.Pointer[wsholdertest.Host]
+			mgr := wsholdertest.New(wsholder.Options{
+				Dir:    filepath.Join(stateDir, wsholder.DirName),
+				Python: python,
+				OnExit: func(desc wsholder.Descriptor, exit wsholder.Exit) error {
+					if _, ok := execjob.ExecHolderID(desc.Session); ok {
+						if hh := hostedRef.Load(); hh != nil {
+							hh.HolderGone(desc, exit)
+						}
+					}
+					return nil
+				},
+			})
+			mgrRef.Store(mgr)
+			var stopWG sync.WaitGroup
+			mgr.AddSink(endFromExitSink{hosted: &hostedRef, mgr: &mgrRef, stopWG: &stopWG})
+			mgr.Scan()
+			store, err := execjob.OpenHostedStore(filepath.Join(stateDir, "exec-jobs.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			hosted, err := execjob.NewHosted(execjob.HostedOptions{
+				Holders:   mgr,
+				Store:     store,
+				Sessions:  measureSessions{r: h.runner},
+				ExitDir:   filepath.Join(stateDir, "exec-exits"),
+				Window:    30 * time.Second,
+				OnRunning: h.runner.ExecJobsChanged,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hostedRef.Store(hosted)
+			hosted.Start()
+			h.runner.BindExecJobs(hosted)
+			t.Cleanup(func() {
+				h.runner.BindExecJobs(nil)
+				_ = hosted.Close()
+				for _, info := range mgr.List().Holders {
+					_ = mgr.Stop(info.ID)
+				}
+				mgr.Close()
+				stopWG.Wait()
+			})
+
+			id, holder := spawnHeldRecoveryWorker(t, h, backend, "workdir-write")
+			root := wstestutil.CanonicalTempDir(t)
+			req, err := execjob.ShellLaunch(id, "exec.shell", root, "", "cat", os.Environ(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Async, req.UserApproved, req.StdinOpen = true, true, true
+			job, err := hosted.Launch(context.Background(), make(chan struct{}), req)
+			if err != nil || job.Outcome != execjob.OutcomeAsync {
+				t.Fatalf("launch = %+v, %v", job, err)
+			}
+
+			// Complete Turn 1 while the async exec job is running: its interim
+			// report must be held, not published.
+			if backend == BackendClaude {
+				h.holders.out(holder, replyLine("u1", "Waiting for "+job.ID), resultLine(), stateLine(HarnessIdle))
+			} else {
+				h.holders.out(holder, codexSyntheticEnd("t1", "Waiting for "+job.ID, "completed"))
+			}
+			eventually(t, "Turn 1 held while exec runs", func() bool {
+				rec := h.record(id)
+				return !rec.TurnOpen && rec.HeldTurn != nil && strings.Contains(rec.HeldTurn.Message, "Waiting for ")
+			})
+			if reps := got.list(); len(reps) != 0 {
+				t.Fatalf("Turn 1 published while exec runs: %+v", reps)
+			}
+
+			// Close job stdin so the process exits and HolderGone -> endFromExit
+			// calls Notify (AdmitCompletion) before OnRunning (ExecJobsChanged).
+			if _, err := hosted.Write(id, job.ID, nil, true); err != nil {
+				t.Fatalf("close job stdin: %v", err)
+			}
+			wantNotice := "[ws exec] " + job.ID
+			if backend == BackendClaude {
+				eventually(t, "Turn 2 receives exec completion notice", func() bool {
+					return slices.ContainsFunc(h.holders.inputs(holder, ""), func(s string) bool {
+						return strings.Contains(s, wantNotice)
+					})
+				})
+			} else {
+				eventually(t, "Turn 2 receives exec completion notice", func() bool {
+					return slices.ContainsFunc(h.holders.acpInputs(holder, "turn/start"), func(s json.RawMessage) bool {
+						return strings.Contains(string(s), wantNotice)
+					})
+				})
+			}
+			// Sync the worker loop so any releaseLater/inboxChanged has run.
+			h.runner.conv(id).do(func() {})
+			if reps := got.list(); len(reps) != 0 {
+				t.Fatalf("Turn 1 interim body leaked on exec completion: %+v", reps)
+			}
+
+			if backend == BackendClaude {
+				h.holders.out(holder, stateLine(HarnessRunning), replyLine("u2", "Final report after exec"), resultLine(), stateLine(HarnessIdle))
+			} else {
+				h.holders.out(holder, codexSyntheticEnd("t2", "Final report after exec", "completed"))
+			}
+			eventually(t, "Turn 2 final report published", func() bool {
+				return len(got.lead()) == 1
+			})
+			if rep := got.lead()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "Final report after exec" {
+				t.Fatalf("published report = %+v, want Turn 2 final report", rep.Result)
+			}
+		})
+	}
+}
+
+// endFromExitSink forwards non-exit holder events to Hosted.HolderEvent and
+// routes exit events through Hosted.HolderGone so endFromExit runs directly.
+type endFromExitSink struct {
+	hosted *atomic.Pointer[execjob.Hosted]
+	mgr    *atomic.Pointer[wsholdertest.Host]
+	stopWG *sync.WaitGroup
+}
+
+func (s endFromExitSink) HolderEvent(id string, ev wsholder.Event) {
+	hh := s.hosted.Load()
+	if hh == nil {
+		return
+	}
+	if ev.Event == "exit" {
+		if mgr := s.mgr.Load(); mgr != nil {
+			for _, info := range mgr.List().Holders {
+				if info.ID == id {
+					hh.HolderGone(wsholder.Descriptor{ID: info.ID, Session: info.Session}, wsholder.Exit{
+						ExitCode:  ev.ExitCode,
+						Signal:    ev.Signal,
+						Reason:    ev.Reason,
+						Detail:    ev.Detail,
+						StoppedAt: ev.StoppedAt,
+					})
+					s.stopWG.Add(1)
+					go func() {
+						defer s.stopWG.Done()
+						_ = mgr.Stop(id)
+					}()
+					return
+				}
+			}
+		}
+	}
+	hh.HolderEvent(id, ev)
+}
+
+// TestRestartNonDurableHeldWorkerWakesOnInboxExecNotice verifies that a
+// processless non-durable child restarted with a saved HeldTurn and an unread
+// exec completion notice sitting only in c.inbox (empty Queued/Reports) wakes
+// Turn 2 on startup and supersedes HeldTurn instead of remaining stuck.
+func TestRestartNonDurableHeldWorkerWakesOnInboxExecNotice(t *testing.T) {
+	t.Parallel()
+	h, got := childHarness(t)
+	ex := newFakeExecJobs()
+	h.runner.BindExecJobs(ex)
+	w := h.spawnWorker("medium")
+	p1 := h.backend.waitProc(t, 0)
+	p1.nextSent(t)
+	ex.set(w.ID, 1)
+	h.runner.ExecJobsChanged()
+	p1.reply("Waiting for exec_restart_1")
+	eventually(t, "Turn 1 held on disk", func() bool {
+		rec := h.record(w.ID)
+		return !rec.TurnOpen && rec.HeldTurn != nil && rec.HeldTurn.Message == "Waiting for exec_restart_1"
+	})
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("Turn 1 published while exec ran: %+v", reps)
+	}
+	inbox := h.runner.conv(w.ID).inbox
+	h.runner.Close()
+
+	ex.set(w.ID, 0)
+	notice := sampleExecNotice("exec_restart_1", "echo done", "ok")
+	if _, _, err := wsinbox.Send(inbox, wsinbox.Entry{
+		Parts:   []string{notice},
+		Steer:   true,
+		EventID: "exec:exec_restart_1:exit",
+	}, h.config.Now()); err != nil {
+		t.Fatalf("wsinbox.Send: %v", err)
+	}
+
+	h.start()
+	h.runner.BindExecJobs(ex)
+	p2 := h.backend.waitProc(t, 1)
+	turn2 := p2.nextSent(t)
+	if !strings.Contains(turn2, "exec_restart_1") || !strings.Contains(turn2, "echo done") {
+		t.Fatalf("Turn 2 prompt = %q, want exec completion notice", turn2)
+	}
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("Turn 1 interim body leaked across restart: %+v", reps)
+	}
+	p2.reply("Final report after restart")
+	eventually(t, "Turn 2 final report published", func() bool { return len(got.lead()) == 1 })
+	if rep := got.lead()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "Final report after restart" {
+		t.Fatalf("published report = %+v, want Turn 2 final report", rep.Result)
+	}
+}
+
+// TestExecNoticeRefusedWakePublishesHeldReport verifies that when a held
+// worker with a pending or queued <ws:exec> completion notice has its wake
+// refused at admission, pendingExecNoticeHoldsReport (!wakeRefused) and
+// refuseStart/inboxChanged releaseHeld publish the held report to the parent
+// rather than wedging it forever.
+func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
+	t.Run("AdmitCompletionThenExecExit", func(t *testing.T) {
+		t.Parallel()
+		h, got := agentHarness(t, nil)
+		ex := newFakeExecJobs()
+		h.runner.BindExecJobs(ex)
+
+		parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+		w, wp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "worker", Tier: "small", Authority: "workdir-write"})
+
+		ex.set(w, 1)
+		h.runner.ExecJobsChanged()
+		wp.reply("Waiting for exec_refused_live")
+		eventually(t, "Turn 1 held while exec runs", func() bool {
+			rec := h.record(w)
+			return !rec.TurnOpen && rec.HeldTurn != nil && rec.HeldTurn.Message == "Waiting for exec_refused_live"
+		})
+		wp.exit()
+		eventually(t, "worker process exited", func() bool { return !h.state(w).Process })
+
+		if _, err := h.runner.SetPermissionLevel(parent, PermissionReadOnly); err != nil {
+			t.Fatalf("SetPermissionLevel(parent): %v", err)
+		}
+		owner, err := h.runner.ExecOwner(w)
+		if err != nil {
+			t.Fatalf("ExecOwner: %v", err)
+		}
+		notice := sampleExecNotice("exec_refused_live", "echo done", "ok")
+		if out, err := h.runner.AdmitCompletion(w, owner.Gen, "exec:exec_refused_live:exit", notice); err != nil || out != CompletionAccepted {
+			t.Fatalf("AdmitCompletion = %v, %v", out, err)
+		}
+		eventually(t, "exec notice wake refused", func() bool {
+			st := h.state(w)
+			return !st.Process && strings.Contains(st.Error, "above the parent's current level read-only")
+		})
+		if reps := got.list(); len(reps) != 0 {
+			t.Fatalf("held report published before exec job cleared: %+v", reps)
+		}
+
+		ex.set(w, 0)
+		h.runner.ExecJobsChanged()
+		eventually(t, "held report published after wake refusal", func() bool { return len(got.list()) == 1 })
+		rep := got.list()[0]
+		if rep.Parent.Kind != ParentConversation || rep.Parent.ReplyID != parent ||
+			rep.Result.ID != w || rep.Result.Status != TurnDone || rep.Result.Message != "Waiting for exec_refused_live" {
+			t.Fatalf("published report = %+v, want held Turn 1 report to parent %s", rep, parent)
+		}
+	})
+
+	t.Run("QueuedExecNoticeOnSendFailure", func(t *testing.T) {
+		t.Parallel()
+		h, got := agentHarness(t, nil)
+		ex := newFakeExecJobs()
+		h.runner.BindExecJobs(ex)
+
+		parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+		w, wp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "worker", Tier: "small", Authority: "workdir-write"})
+
+		ex.set(w, 1)
+		h.runner.ExecJobsChanged()
+		wp.reply("Waiting for exec_queued_refused")
+		eventually(t, "Turn 1 held while exec runs", func() bool {
+			rec := h.record(w)
+			return !rec.TurnOpen && rec.HeldTurn != nil && rec.HeldTurn.Message == "Waiting for exec_queued_refused"
+		})
+
+		if _, err := h.runner.SetPermissionLevel(parent, PermissionReadOnly); err != nil {
+			t.Fatalf("SetPermissionLevel(parent): %v", err)
+		}
+		gate := h.backend.gateSends(t)
+		h.backend.setFailSends(1)
+		owner, err := h.runner.ExecOwner(w)
+		if err != nil {
+			t.Fatalf("ExecOwner: %v", err)
+		}
+		notice := sampleExecNotice("exec_queued_refused", "echo done", "ok")
+		if out, err := h.runner.AdmitCompletion(w, owner.Gen, "exec:exec_queued_refused:exit", notice); err != nil || out != CompletionAccepted {
+			t.Fatalf("AdmitCompletion = %v, %v", out, err)
+		}
+		gate.awaitEntered(t)
+		ex.set(w, 0)
+		h.runner.ExecJobsChanged()
+		gate.release()
+
+		eventually(t, "queued exec notice wake refused", func() bool {
+			st := h.state(w)
+			return !st.Process && strings.Contains(st.Error, "above the parent's current level read-only")
+		})
+		eventually(t, "held report published after queued wake refusal", func() bool { return len(got.list()) == 1 })
+		rep := got.list()[0]
+		if rep.Parent.Kind != ParentConversation || rep.Parent.ReplyID != parent ||
+			rep.Result.ID != w || rep.Result.Status != TurnDone || rep.Result.Message != "Waiting for exec_queued_refused" {
+			t.Fatalf("published report = %+v, want held Turn 1 report to parent %s", rep, parent)
+		}
 	})
 }

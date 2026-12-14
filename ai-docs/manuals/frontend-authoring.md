@@ -209,7 +209,11 @@ the fast quantitative gates (~2–5 min):
 1. Frontend build (`node frontend/build.mjs --install`) and TypeScript + unit
    suite (`npm run --prefix frontend verify`).
 2. Generated package asset parity (`python3 scripts/generate-package-assets.py`).
-3. Static source contract gate (`go test ./internal/frontendcontract/...`).
+3. Static source contract gate. Step 1's `npm run --prefix frontend verify`
+   already runs every `TestFrontendSourceContract*` test, so do not rerun the
+   whole package; when the change touches post-write reads or source parsing,
+   run only the remaining tests
+   (`go test -count=1 -run 'TestPostWriteRead|TestParse' ./internal/frontendcontract`).
 4. Fast untagged Go tests (`go test` without `-tags browser`) and/or targeted
    fast unit/VM tests for the changed module.
 5. Live-source visual peek/look gate ([live-ui-workflow.md](live-ui-workflow.md))

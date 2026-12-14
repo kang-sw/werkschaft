@@ -406,6 +406,15 @@
     attrs();
     var attrObserver = new MutationObserver(attrs);
     attrObserver.observe(field, { attributes: true });
+    // offsets() maps a DOM caret to text positions with full read() walks; the
+    // input handler and the selectionchange right after it (plus paired
+    // selectionStart/selectionEnd reads) ask for the same caret. Any pending
+    // editor mutation record (takeRecords is synchronous) drops the memo.
+    var caretMemo = null, caretObserver = new MutationObserver(function () { caretMemo = null; });
+    // Observers without synchronous takeRecords cannot invalidate: no memo.
+    var caretMemoOk = typeof caretObserver.takeRecords === "function";
+    caretObserver.observe(editor, { childList: true, characterData: true, subtree: true,
+      attributeFilter: ["data-wsc-kind", "data-wsc-id", "data-wsc-label", "data-wsc-key", "data-wsc-payload", "data-voice-span", "data-wsc-pin"] });
     // Reading the editable DOM emits canonical text, never the displayed label.
     // Block boundaries also handle native IME/undo mutations without rewriting them.
     function isMeaningful(node) { return (node.nodeType === 1 && !node.hasAttribute("data-voice-span") && !node.hasAttribute("data-wsc-pin")) || (node.nodeType === 3 && node.nodeValue.length > 0); }
@@ -461,9 +470,14 @@
       var sel = window.getSelection();
       if (!sel || !sel.rangeCount || !editor.contains(sel.anchorNode) || !editor.contains(sel.focusNode)) return selection;
       seenCaret = true;
-      var r = sel.getRangeAt(0);
+      var r = sel.getRangeAt(0), sc = r.startContainer, so = r.startOffset, ec = r.endContainer, eo = r.endOffset;
+      if (!caretMemoOk || caretObserver.takeRecords().length) caretMemo = null;
+      var m = caretMemo;
+      if (m && m.sc === sc && m.so === so && m.ec === ec && m.eo === eo) { selection = [m.a, m.b]; return selection; }
       function offset(node, at) { return read(editor, { node: node, offset: at }).position; }
-      selection = [offset(r.startContainer, r.startOffset), offset(r.endContainer, r.endOffset)];
+      var a = offset(sc, so), b = sc === ec && so === eo ? a : offset(ec, eo);
+      caretMemo = caretMemoOk ? { sc: sc, so: so, ec: ec, eo: eo, a: a, b: b } : null;
+      selection = [a, b];
       return selection;
     }
     function point(at) {
@@ -860,7 +874,7 @@
         if (detached || field.wsc !== api) return false;
         cache();
         detached = true; mounted = false; composing = false;
-        attrObserver.disconnect();
+        attrObserver.disconnect(); caretObserver.disconnect(); caretMemo = null;
         if (revealFrame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(revealFrame);
         revealFrame = 0;
         if (typeof doc.removeEventListener === "function") doc.removeEventListener("selectionchange", rememberPin);

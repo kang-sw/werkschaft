@@ -35,7 +35,7 @@ async function countNonTransparentPixels(frame) {
   if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   try {
-    // 1. Dark mode (default) — full live motion, flights, +m popup, hover-revealed
+    // 1. Dark mode (default) — full live motion, in-place anchor pulse, hover-revealed
     // hold-to-mute pill, shell<->frame Settings sync
     const darkCtx = await browser.newContext({ viewport: { width: 1700, height: 900 }, colorScheme: 'dark', reducedMotion: 'no-preference' });
     darkCtx.setDefaultTimeout(10000);
@@ -72,11 +72,11 @@ async function countNonTransparentPixels(frame) {
     }
     await closeSettings();
 
-    // Trigger OK flight + exact +340 popup and hover .activity to reveal inline mute button
+    // Trigger OK anchor pulse and hover .activity to reveal inline mute button
     await frame.evaluate(() => {
       const eng = window.WsConvMotion && window.WsConvMotion.getInstance();
       if (!eng) throw new Error('WsConvMotion instance missing');
-      eng.launchFlight('exec', 'ok', 340);
+      eng.pulseAnchor('ok');
       eng.relayout();
     });
     await frame.hover('#r-convlive .clive .activity');
@@ -84,27 +84,21 @@ async function countNonTransparentPixels(frame) {
     const muteOpacity = await frame.locator('#r-convlive .clive .activity [data-motion-mute]').evaluate(el => parseFloat(getComputedStyle(el).opacity));
     assert.ok(muteOpacity > 0.85, `hovering .activity must reveal mute button, opacity=${muteOpacity}`);
     if (shotDir) {
-      await page.screenshot({ path: path.join(shotDir, 'dark-ok-flight-and-hover-mute.png') });
-    }
-    await page.waitForTimeout(680);
-    if (shotDir) {
-      await page.screenshot({ path: path.join(shotDir, 'dark-ok-impact-popup.png') });
+      await page.screenshot({ path: path.join(shotDir, 'dark-ok-pulse-and-hover-mute.png') });
     }
 
-    // Trigger FAIL flight + +180 popup
+    // Trigger FAIL anchor pulse
     await frame.evaluate(() => {
       const eng = window.WsConvMotion.getInstance();
-      eng.launchFlight('git', 'fail', 180);
+      eng.pulseAnchor('fail');
       eng.relayout();
     });
+    await page.waitForTimeout(140);
+    if (shotDir) {
+      await page.screenshot({ path: path.join(shotDir, 'dark-fail-pulse.png') });
+    }
     await page.waitForTimeout(520);
-    if (shotDir) {
-      await page.screenshot({ path: path.join(shotDir, 'dark-fail-flight.png') });
-    }
-    await page.waitForTimeout(760);
-    if (shotDir) {
-      await page.screenshot({ path: path.join(shotDir, 'dark-fail-impact-popup.png') });
-    }
+    assert.equal(await frame.evaluate(() => window.WsConvMotion.getInstance().getState().impacts), 0, 'anchor ring retires within its short lifetime');
 
     // Single short click on the inline pill must NOT mute (1s hold-gated)
     await frame.hover('#r-convlive .clive .activity');
@@ -177,10 +171,11 @@ async function countNonTransparentPixels(frame) {
     await page.waitForTimeout(160);
     await frame.evaluate(() => {
       const eng = window.WsConvMotion.getInstance();
-      eng.launchFlight('tickets', 'ok', 280);
+      eng.pulseAnchor('ok');
       eng.relayout();
     });
-    await page.waitForTimeout(420);
+    assert.ok(await frame.evaluate(() => window.WsConvMotion.getInstance().getState().impacts) >= 1, 'pulseAnchor emits a ring on the light theme');
+    await page.waitForTimeout(120);
     const lightPixels = await countNonTransparentPixels(frame);
     assert.ok(lightPixels > 40, `expected visible canvas paint on light theme, got ${lightPixels} pixels`);
     if (shotDir) {

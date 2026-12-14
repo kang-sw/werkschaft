@@ -106,7 +106,7 @@ declare namespace ws {
 declare namespace ws {
   namespace review {
     /**
-     * Read the review-watermark ledger's frontier entry — the last clearing (pass/concern/bootstrap) entry; a trailing block/routed tail does not advance it — as base..head: verdict[ -> ref]. Optional bootstrap=true creates a baseline entry at current HEAD when no entry exists yet (idempotent on repeat) — the only caller-opted-in bootstrap trigger; a bare marker read never bootstraps. Defaults to compact text; use format=json for structured base/head/verdict/ref/found output.
+     * Read the review-watermark ledger's effective frontier at current HEAD as base..head: verdict[ -> ref]. The frontier folds contiguous clearing (pass/concern) slices from the latest bootstrap; a claimed, block, or routed line never advances it, and a pass -> fix:<sha> slice counts only once its fix commit is reachable. Optional bootstrap=true creates a baseline entry at current HEAD when no entry exists yet (idempotent on repeat) — the only caller-opted-in bootstrap trigger; a bare marker read never bootstraps. Defaults to compact text (open claims and pending fix witnesses are summarized when present); use format=json for structured base/head/verdict/ref/found output plus optional claimed_head (the sweep trigger cursor when claims extend past the frontier), open_claims (unclosed claimed slices), and pending_fix_heads (fix witnesses the frontier head does not yet contain; while non-empty the frontier head is not a standalone release cut).
      * @returnsGo mcp.reviewMarkerJSON
      * @tier 1
      * @brief Read the review ledger's clearing frontier; a trailing block or routed entry does not advance it.
@@ -131,7 +131,7 @@ declare namespace ws {
 declare namespace ws {
   namespace review {
     /**
-     * Append a verdict entry to the review-watermark ledger, recording a completed sweep over base..head. Verdict is one of pass, concern, block, routed, bootstrap; ref is required when verdict is block. With user approval, bootstrap + ref debt-reset accepts accumulated history unreviewed, including at the release gate.
+     * Append a verdict entry to the review-watermark ledger, recording a completed sweep over base..head. Verdict is one of pass, concern, block, routed, bootstrap, claimed; ref is required when verdict is block. Immediate sweeps record claimed over their range at sweep start: it advances the sweep trigger cursor, never the release frontier. A pass or concern that closes a slice repaired by a later fix commit takes ref fix:<40-hex-sha> naming that commit. ref is a short token or ticket stem, never a local filesystem or cache path. With user approval, bootstrap + ref debt-reset accepts accumulated history unreviewed, including at the release gate.
      * @tier 1
      * @brief Append a completed review sweep's verdict over base..head to the review ledger.
      */
@@ -145,7 +145,7 @@ declare namespace ws {
        */
       head: string;
       /**
-       * One of: pass, concern, block, routed, bootstrap.
+       * One of: pass, concern, block, routed, bootstrap, claimed.
        */
       verdict: string;
       /**
@@ -153,7 +153,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Routed ticket stem for block; debt-reset with bootstrap for a user-approved acceptance of unreviewed history; optional otherwise.
+       * Routed ticket stem for block; debt-reset with bootstrap for a user-approved acceptance of unreviewed history; fix:<40-hex-sha> on pass/concern for a repaired slice; optional otherwise. Never a local filesystem or cache path.
        */
       ref?: string;
     }): string;
@@ -458,7 +458,7 @@ declare namespace ws {
     /**
      * Write a workflow artifact once per path.generate token under the same session key. A write attempt consumes the token; call path.generate for a fresh path before writing again. Repository paths, another session's paths, and generated plan or clone paths are refused.
      * @tier 2
-     * @brief Write a workflow artifact once per path.generate token (same session key). Any attempt consumes the token; regenerate before retrying.
+     * @brief Write a workflow artifact once per path.generate token; any attempt consumes it.
      */
     function write(args: {
       /**

@@ -26,6 +26,9 @@
   var boardLedger = window.wsResidencyLedger, virtualComposing = null;
   var virtualSearchParsed = new Map(), virtualPaletteLease = null;
   var virtualTransitionNodes = new Map(), virtualLeaseCounts = new Map(), virtualBoardCounts = new Map(), virtualLeaseRefreshQueued = false;
+  // Topics whose last lease sync held focus-ime: typing inside their focused
+  // editor cannot change any topic's lease, so keystrokes skip the rescan.
+  var virtualEditLeased = new WeakSet();
   // Full topic recounts are memoized per reconcile epoch: describe/near/cache
   // checks reuse the count, and collapse/drop/evict forget it.
   var virtualCountEpoch = 0, virtualCountStamp = new Map();
@@ -144,6 +147,7 @@
       ["nav-transaction", typeof boardLandingHoldsKey === "function" && boardLandingHoldsKey(d.key)]].forEach(function (r) {
       if (r[1]) reasons.push({ reason: r[0], nodes: nodes });
     });
+    if (d.hasActiveEdit) virtualEditLeased.add(n); else virtualEditLeased.delete(n);
     boardLedger.syncOwnerLeases("topic:" + topicKey(n), "board", reasons);
     boardLedger.setSurfaceItemNodes("board", topicKey(n), boardNodes);
   }
@@ -166,6 +170,7 @@
     doc.addEventListener("compositionend", function (e) { virtualComposing = null; virtualMarkExemptDirty(e.target); virtualQueueLeaseRefresh(); });
     ["focusin", "focusout", "input", "selectionchange"].forEach(function (type) {
       doc.addEventListener(type, function (e) {
+        if ((type === "input" || type === "selectionchange") && virtualTypingInLeased(e)) return;
         if (type === "selectionchange" || type === "focusout") virtualExemptSet.forEach(function (n) { virtualMarkExemptDirty(n); });
         virtualMarkExemptDirty(e.target);
         virtualQueueLeaseRefresh();
@@ -173,6 +178,16 @@
     });
   }
 
+  // Focus moves (focusin/focusout) and composition boundaries still refresh;
+  // only caret/input churn inside an already focus-ime leased topic is skipped.
+  function virtualTypingInLeased(e) {
+    var act = doc.activeElement;
+    if (!act || !(/^(INPUT|TEXTAREA)$/.test(act.tagName) || act.isContentEditable)) return false;
+    var s = act.closest ? act.closest("section.topic[data-topic]") : null;
+    if (!s || !virtualEditLeased.has(s)) return false;
+    var t = e && e.target;
+    return e.type !== "input" || !!(t && t.nodeType === 1 && s.contains(t));
+  }
   function virtualMarkExemptDirty(n) {
     if (!n || !virtualExemptSet.size) return;
     var s = n.nodeType === 1 && n.matches && n.matches("section.topic[data-topic]") ? n : (n.closest ? n.closest("section.topic[data-topic]") : null);

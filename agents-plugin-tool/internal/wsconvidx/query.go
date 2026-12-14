@@ -382,15 +382,26 @@ func (e *AmbiguousPrefixError) Unwrap() error { return ErrAmbiguousPrefix }
 // and the window budget all address the rewritten text. It must keep EntryID.
 type EntryTransform func(EntryRecord) EntryRecord
 
+// ReadOptions adjusts ReadEntryTransformed and ReadWindowTransformed.
+type ReadOptions struct {
+	// Transform (nil: none) rewrites each full stored entry before it is
+	// sliced or budgeted.
+	Transform EntryTransform
+	// MaxBytesCeiling, when positive, replaces MaxReadMaxBytes as the upper
+	// clamp of maxBytes. The default for maxBytes <= 0 stays
+	// DefaultReadMaxBytes; callers wanting the ceiling pass it explicitly.
+	MaxBytesCeiling int
+}
+
 // ReadEntry resolves entryIDOrPrefix (exact or unambiguous prefix) in sessionID
 // and returns a UTF-8 safe slice bounded by maxBytes starting at byteOffset.
 func (s *Store) ReadEntry(ctx context.Context, sessionID, entryIDOrPrefix string, byteOffset, maxBytes int) (ReadResult, error) {
-	return s.ReadEntryTransformed(ctx, sessionID, entryIDOrPrefix, byteOffset, maxBytes, nil)
+	return s.ReadEntryTransformed(ctx, sessionID, entryIDOrPrefix, byteOffset, maxBytes, ReadOptions{})
 }
 
-// ReadEntryTransformed is ReadEntry with transform (nil: none) applied to the
-// full stored entry before it is sliced.
-func (s *Store) ReadEntryTransformed(ctx context.Context, sessionID, entryIDOrPrefix string, byteOffset, maxBytes int, transform EntryTransform) (ReadResult, error) {
+// ReadEntryTransformed is ReadEntry with opts.Transform applied to the full
+// stored entry before it is sliced.
+func (s *Store) ReadEntryTransformed(ctx context.Context, sessionID, entryIDOrPrefix string, byteOffset, maxBytes int, opts ReadOptions) (ReadResult, error) {
 	if sessionID == "" {
 		return ReadResult{}, fmt.Errorf("session_id is required")
 	}
@@ -400,7 +411,7 @@ func (s *Store) ReadEntryTransformed(ctx context.Context, sessionID, entryIDOrPr
 	if byteOffset < 0 {
 		byteOffset = 0
 	}
-	maxBytes = clampReadMaxBytes(maxBytes)
+	maxBytes = clampReadMaxBytes(maxBytes, opts.MaxBytesCeiling)
 
 	var rec EntryRecord
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
@@ -411,8 +422,8 @@ func (s *Store) ReadEntryTransformed(ctx context.Context, sessionID, entryIDOrPr
 	if err != nil {
 		return ReadResult{}, err
 	}
-	if transform != nil {
-		rec = transform(rec)
+	if opts.Transform != nil {
+		rec = opts.Transform(rec)
 	}
 	return sliceEntry(rec, byteOffset, maxBytes), nil
 }
@@ -420,12 +431,12 @@ func (s *Store) ReadEntryTransformed(ctx context.Context, sessionID, entryIDOrPr
 // ReadWindow resolves aroundIDOrPrefix and returns up to contextBefore entries
 // before it and contextAfter entries after it, bounded in aggregate by maxBytes.
 func (s *Store) ReadWindow(ctx context.Context, sessionID, aroundIDOrPrefix string, contextBefore, contextAfter, maxBytes int) (ReadWindowResult, error) {
-	return s.ReadWindowTransformed(ctx, sessionID, aroundIDOrPrefix, contextBefore, contextAfter, maxBytes, nil)
+	return s.ReadWindowTransformed(ctx, sessionID, aroundIDOrPrefix, contextBefore, contextAfter, maxBytes, ReadOptions{})
 }
 
-// ReadWindowTransformed is ReadWindow with transform (nil: none) applied to
-// every full stored entry before the aggregate maxBytes budget is spent.
-func (s *Store) ReadWindowTransformed(ctx context.Context, sessionID, aroundIDOrPrefix string, contextBefore, contextAfter, maxBytes int, transform EntryTransform) (ReadWindowResult, error) {
+// ReadWindowTransformed is ReadWindow with opts.Transform applied to every
+// full stored entry before the aggregate maxBytes budget is spent.
+func (s *Store) ReadWindowTransformed(ctx context.Context, sessionID, aroundIDOrPrefix string, contextBefore, contextAfter, maxBytes int, opts ReadOptions) (ReadWindowResult, error) {
 	if sessionID == "" {
 		return ReadWindowResult{}, fmt.Errorf("session_id is required")
 	}
@@ -444,7 +455,7 @@ func (s *Store) ReadWindowTransformed(ctx context.Context, sessionID, aroundIDOr
 	if contextAfter > MaxWindowContext {
 		contextAfter = MaxWindowContext
 	}
-	maxBytes = clampReadMaxBytes(maxBytes)
+	maxBytes = clampReadMaxBytes(maxBytes, opts.MaxBytesCeiling)
 
 	var target EntryRecord
 	var beforeList, afterList []EntryRecord
@@ -507,8 +518,8 @@ func (s *Store) ReadWindowTransformed(ctx context.Context, sessionID, aroundIDOr
 			clipped = true
 			break
 		}
-		if transform != nil {
-			rec = transform(rec)
+		if opts.Transform != nil {
+			rec = opts.Transform(rec)
 		}
 		if len(rec.Text) > remaining {
 			trimmed, _ := clipUTF8(rec.Text, remaining)
@@ -624,15 +635,21 @@ func sliceEntry(rec EntryRecord, byteOffset, maxBytes int) ReadResult {
 	}
 }
 
-func clampReadMaxBytes(maxBytes int) int {
+// clampReadMaxBytes bounds maxBytes to [utf8.UTFMax, ceiling], where a
+// non-positive ceiling means MaxReadMaxBytes; maxBytes <= 0 selects
+// DefaultReadMaxBytes.
+func clampReadMaxBytes(maxBytes, ceiling int) int {
+	if ceiling <= 0 {
+		ceiling = MaxReadMaxBytes
+	}
 	if maxBytes <= 0 {
 		return DefaultReadMaxBytes
 	}
 	if maxBytes < utf8.UTFMax {
 		return utf8.UTFMax
 	}
-	if maxBytes > MaxReadMaxBytes {
-		return MaxReadMaxBytes
+	if maxBytes > ceiling {
+		return ceiling
 	}
 	return maxBytes
 }

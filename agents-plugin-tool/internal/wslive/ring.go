@@ -259,6 +259,15 @@ func ReadRingEntry(dir, name string) (RingRecord, bool) {
 	return readRingByName(dir, name)
 }
 
+// ReadRingEntries reads the committed entries names of the ring at dir in one
+// pass, in names order, omitting repeats and each name ReadRingEntry would
+// refuse. Served from RAM when PinRing is active for dir; otherwise it lists
+// dir once and decodes each segment file at most once, so a page of names
+// costs one scan instead of one per name.
+func ReadRingEntries(dir string, names []string) []RingRecord {
+	return readRingByNames(dir, names)
+}
+
 // readLegacyRingEntry reads one legacy per-entry .json file from disk.
 func readLegacyRingEntry(dir, name string) (RingRecord, bool) {
 	at, ok := parseRingNameStamp(name)

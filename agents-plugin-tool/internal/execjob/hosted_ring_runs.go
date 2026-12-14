@@ -175,18 +175,32 @@ func (j *JobOutput) tail(s Stream, maxBytes int, resident bool) Slice {
 	skip := runeAlign(buf, lead, start > 0)
 	return Slice{Stream: s, Data: buf[lead+skip:], Start: start + int64(skip), End: p.written, Written: p.written, Evicted: p.run.start, Below: p.below}
 }
-func readLimit(limit int64) int64 {
+func readLimit(limit int64) int64 { return readLimitWithin(limit, textreader.MaxReadLimit) }
+
+// readLimitWithin defaults a non-positive limit and clamps it to ceiling
+// (<= 0: textreader.MaxReadLimit).
+func readLimitWithin(limit, ceiling int64) int64 {
 	if limit <= 0 {
 		return textreader.DefaultReadLimit
 	}
-	return min(limit, textreader.MaxReadLimit)
+	if ceiling <= 0 {
+		ceiling = textreader.MaxReadLimit
+	}
+	return min(limit, ceiling)
 }
 func (j *JobOutput) Read(s Stream, offset, limit int64) Slice {
+	return j.ReadWithin(s, offset, limit, textreader.MaxReadLimit)
+}
+
+// ReadWithin is Read with ceiling (<= 0: textreader.MaxReadLimit) as the
+// upper clamp of limit instead of textreader.MaxReadLimit.
+func (j *JobOutput) ReadWithin(s Stream, offset, limit, ceiling int64) Slice {
 	if !s.valid() {
 		return Slice{Stream: s}
 	}
-	p := j.planRange(s, offset, false, readLimit(limit))
-	end := p.start + min(readLimit(limit), p.run.end-p.start)
+	limit = readLimitWithin(limit, ceiling)
+	p := j.planRange(s, offset, false, limit)
+	end := p.start + min(limit, p.run.end-p.start)
 	return Slice{Stream: s, Data: p.run.copy(p.start, end), Start: p.start, End: end, Written: p.written, Evicted: p.run.start, Below: p.below}
 }
 func (j *JobOutput) ReadSegments(offset, limit int64, holdPartial bool) SegmentRead {

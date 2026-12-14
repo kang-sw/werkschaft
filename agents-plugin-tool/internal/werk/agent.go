@@ -128,8 +128,9 @@ type Config struct {
 	// ends the turn at that boundary before any further model or tool work.
 	AfterToolBatch func(context.Context) bool
 	// SummarizeCompaction optionally supplies seven prose fields off the primary
-	// model. Unhandled, errored or invalid results fall back to self-summary.
-	SummarizeCompaction func(context.Context, CompactionSummaryRequest) ([]string, bool, error)
+	// model. The session's own model never summarizes: a missing hook, an error,
+	// a cancelled context or invalid prose lands on the deterministic fallback.
+	SummarizeCompaction func(context.Context, CompactionSummaryRequest) (CompactionSummaryResult, error)
 	// PriorSummary optionally supplies a prior structured summary (for example
 	// from wsauditstore) when no prior checkpoint exists in the werk segment.
 	PriorSummary func(context.Context) *wscompact.LeadSummary
@@ -542,7 +543,7 @@ func (a *Agent) ServeCommands(ctx context.Context, cmds <-chan Command) error {
 				result <- err
 			}()
 			if cmd.Type == CmdCompact {
-				a.reportCompaction(tctx, cmd.LeadDraft)
+				a.reportHintedCompaction(tctx, cmd.LeadDraft, cmd.Hint)
 				return
 			}
 			if cmd.TurnID != "" {

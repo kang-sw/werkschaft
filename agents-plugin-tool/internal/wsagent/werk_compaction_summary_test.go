@@ -42,14 +42,18 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 	for _, mode := range []string{"pooled", "self", "unwired", "error", "invalid-json", "schema", "empty", "raw-json", "slow"} {
 		t.Run(mode, func(t *testing.T) {
 			var calls atomic.Int32
-			var request EphemeralRequest
+			var first, request EphemeralRequest
+			// The session model answers only the turn: compaction never falls
+			// back to the session's own tuple (D3).
 			model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
-				werkMessage("original answer"), werkMessage(fixtureWorkerSummary),
+				werkMessage("original answer"),
 			}}
 			h, _, _ := werkHarness(t, model)
 			pool := werkSummaryPool{run: func(ctx context.Context, req EphemeralRequest) (string, error) {
+				if calls.Add(1) == 1 {
+					first = req
+				}
 				request = req
-				calls.Add(1)
 				switch mode {
 				case "error":
 					return "", errors.New("pool failed")
@@ -108,33 +112,39 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			})
 			h.runner.Close()
 			expected := int32(1)
-			// Empty output without a prior summary gets one same-tuple repair.
-			if mode == "empty" {
-				expected = 2
+			// Failures walk all five ladder passes (primary capped at the worker's
+			// small tier, then the uncapped large tier); rejected output adds
+			// exactly one same-tuple repair per pass.
+			switch mode {
+			case "error":
+				expected = 5
+			case "invalid-json", "schema", "empty":
+				expected = 10
 			}
 			// An already-expired whole-ladder deadline stops before pool invocation.
-			if mode == "self" || mode == "unwired" || mode == "slow" {
+			// Deprecated compaction.summary_mode=self now routes through the pooled path.
+			if mode == "unwired" || mode == "slow" {
 				expected = 0
 			}
 			if calls.Load() != expected {
 				t.Fatalf("pool calls=%d want %d", calls.Load(), expected)
 			}
-			wantRequests := 2
-			if mode == "pooled" || mode == "raw-json" {
-				wantRequests = 1
-			}
-			if model.requestCount() != wantRequests {
-				t.Fatalf("primary model calls=%d want %d", model.requestCount(), wantRequests)
+			// Unwired and failed ladders land on the deterministic fallback.
+			if model.requestCount() != 1 {
+				t.Fatalf("primary model calls=%d want 1", model.requestCount())
 			}
 			if expected > 0 {
-				if request.Acquire.Mode != PureOneShot || request.Acquire.Model != "vendor/some-model" || request.Attribution.Role != "compaction" ||
-					request.Attribution.Tier != "small" || request.Attribution.Session != id || request.Timeout != 0 || len(request.ResponseSchema) == 0 ||
-					!strings.Contains(request.Prompt, "original answer") || !strings.Contains(request.Prompt, "loaded agenda") {
-					t.Fatalf("wrong pooled request=%+v", request)
+				if first.Acquire.Mode != PureOneShot || first.Acquire.Model != "vendor/some-model" || first.Attribution.Role != "compaction" ||
+					first.Attribution.Tier != "small" || first.Attribution.Session != id || first.Timeout != 0 || len(first.ResponseSchema) == 0 ||
+					!strings.Contains(first.Prompt, "original answer") || !strings.Contains(first.Prompt, "loaded agenda") {
+					t.Fatalf("wrong pooled request=%+v", first)
 				}
-				if mode != "slow" && (request.ResponseStartTimeout != 30*time.Second || request.InferenceTimeout != 3*time.Minute) {
+				if mode != "slow" && (first.ResponseStartTimeout != 30*time.Second || first.InferenceTimeout != 3*time.Minute) {
 					t.Fatal("wrong werk budgets")
 				}
+			}
+			if expected >= 5 && (request.Attribution.Role != summaryRoleLarge || request.Acquire.Model != "expensive-summary" || !strings.Contains(request.Prompt, "loaded agenda")) {
+				t.Fatalf("final pass did not reach the uncapped large tier: %+v", request)
 			}
 			if mode == "empty" && !strings.Contains(request.Prompt, "field=summary rule=nonempty_usable") {
 				t.Fatal("empty summary repair omitted its safe diagnostic")
@@ -154,9 +164,9 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 func TestWerkPooledSummaryEphemeralGuard(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int32
-	spec := StartSpec{Ephemeral: true, PermissionLevel: PermissionReadOnly, Model: "fixture", summarizeCompaction: func(context.Context, werk.CompactionSummaryRequest) ([]string, bool, error) {
+	spec := StartSpec{Ephemeral: true, PermissionLevel: PermissionReadOnly, Model: "fixture", summarizeCompaction: func(context.Context, werk.CompactionSummaryRequest, func(context.Context) error) (werk.CompactionSummaryResult, error) {
 		calls.Add(1)
-		return nil, true, errors.New("recursive pool")
+		return werk.CompactionSummaryResult{}, errors.New("recursive pool")
 	}}
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){werkMessage(fixtureWorkerSummary)}}
 	p, err := startWerkLoop(context.Background(), spec, model)
@@ -202,16 +212,16 @@ func TestWerkPooledSummarySnapshotRefresh(t *testing.T) {
 	// Keep the callback fixture separate from process-global I/O measurement:
 	// this real runner may still append reports and scan its inbox after Wait.
 	for range 10 {
-		prose, handled, err := summarize(context.Background(), req)
-		if err != nil || !handled || len(prose) != 7 {
-			t.Fatalf("summary=%v %v %v", prose, handled, err)
+		res, err := summarize(context.Background(), req, nil)
+		if err != nil || len(res.Prose) != 7 {
+			t.Fatalf("summary=%+v %v", res, err)
 		}
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for range 50 {
-			_, _, _ = summarize(context.Background(), req)
+			_, _ = summarize(context.Background(), req, nil)
 		}
 	}()
 	t.Cleanup(func() { wstestutil.WaitSignal(t, "summary reads joined", done) })
@@ -232,11 +242,12 @@ func TestWerkPooledSummarySnapshotRefresh(t *testing.T) {
 	if calls.Load() != 60 {
 		t.Fatalf("calls=%d want 60", calls.Load())
 	}
-	// Missing snapshot/target and self mode must report unhandled.
+	// Missing snapshot/target and disabled mode report the unavailable route,
+	// which the agent answers with its deterministic fallback.
 	for _, s := range []*compactionSummaryCache{nil, {mode: map[string]bool{BackendWerk: false}, wired: true}, {mode: map[string]bool{BackendWerk: true}, wired: true}} {
 		c.summarySnapshot.Store(s)
-		if _, handled, err := summarize(context.Background(), req); handled || err != nil {
-			t.Fatal("unavailable route was handled")
+		if res, err := summarize(context.Background(), req, nil); res.Prose != nil || !errors.Is(err, errWerkSummaryUnavailable) {
+			t.Fatalf("unavailable route = %+v %v", res, err)
 		}
 	}
 }
@@ -269,9 +280,9 @@ func TestWerkPooledSummaryCallbackNoIO(t *testing.T) {
 	before := wsstate.FileIOCounters()
 	summarize := c.werkCompactionSummarizer()
 	for range 10 {
-		prose, handled, err := summarize(context.Background(), werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("dialog")})
-		if err != nil || !handled || len(prose) != 7 {
-			t.Fatalf("summary=%v %v %v", prose, handled, err)
+		res, err := summarize(context.Background(), werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("dialog")}, nil)
+		if err != nil || len(res.Prose) != 7 {
+			t.Fatalf("summary=%+v %v", res, err)
 		}
 	}
 	after := wsstate.FileIOCounters()
@@ -309,12 +320,13 @@ func TestWerkPooledSummaryIncrementalMergeAndClearAll(t *testing.T) {
 
 	// 1. Partial delta update preserves sticky fields & concrete anchors, clears mood_rapport, omits stale reread_paths.
 	reply = `{"current_work":"New phase 2 work","mood_rapport":"","next_step":null}`
-	prose, handled, err := summarize(context.Background(), werk.CompactionSummaryRequest{
+	res, err := summarize(context.Background(), werk.CompactionSummaryRequest{
 		Transcript:   werkSummaryTestTranscript("post-cut dialog only"),
 		PriorSummary: prior,
-	})
-	if err != nil || !handled || len(prose) != len(wscompact.ProseFields()) {
-		t.Fatalf("partial merge = (%v, %v, %v)", prose, handled, err)
+	}, nil)
+	prose := res.Prose
+	if err != nil || len(prose) != len(wscompact.ProseFields()) {
+		t.Fatalf("partial merge = (%v, %v)", prose, err)
 	}
 	if prose[0] != "Sticky pref" || prose[1] != "Sticky practice" || prose[2] != "Decision 9a1b2c" || prose[3] != "New phase 2 work" || prose[4] != "Old next" || prose[5] != "" || prose[6] != "Anchor file.go" {
 		t.Fatalf("unexpected merged prose: %+v", prose)
@@ -325,17 +337,19 @@ func TestWerkPooledSummaryIncrementalMergeAndClearAll(t *testing.T) {
 
 	// 2. Empty {} preserves all prior prose without error.
 	reply = `{}`
-	prose, handled, err = summarize(context.Background(), werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("minor note"), PriorSummary: prior})
-	if err != nil || !handled || prose[0] != "Sticky pref" || prose[5] != "Transient mood" {
-		t.Fatalf("noop {} = (%v, %v, %v)", prose, handled, err)
+	res, err = summarize(context.Background(), werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("minor note"), PriorSummary: prior}, nil)
+	prose = res.Prose
+	if err != nil || prose[0] != "Sticky pref" || prose[5] != "Transient mood" {
+		t.Fatalf("noop {} = (%v, %v)", prose, err)
 	}
 
-	// 3. Clearing the last remaining field succeeds (handled=true, err=nil, all-empty prose).
+	// 3. Clearing the last remaining field succeeds (accepted non-nil, all-empty prose).
 	onlyMood := &wscompact.LeadSummary{Prose: []string{"", "", "", "", "", "Transient mood", ""}}
 	reply = `{"mood_rapport":""}`
-	prose, handled, err = summarize(context.Background(), werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("mood expired"), PriorSummary: onlyMood})
-	if err != nil || !handled {
-		t.Fatalf("clear-all = (%v, %v, %v)", prose, handled, err)
+	res, err = summarize(context.Background(), werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("mood expired"), PriorSummary: onlyMood}, nil)
+	prose = res.Prose
+	if err != nil || prose == nil {
+		t.Fatalf("clear-all = (%v, %v)", prose, err)
 	}
 	for i, text := range prose {
 		if text != "" {

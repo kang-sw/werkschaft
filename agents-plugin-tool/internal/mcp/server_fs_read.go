@@ -10,16 +10,24 @@ import (
 	"github.com/kang-sw/devenv/internal/wsbufio"
 )
 
+// fsReadTextNarrowing names fs.read's text chunking arguments for a ws/do
+// fail-closed reply.
+const fsReadTextNarrowing = `offset/limit (lines), or format: "json" with max_bytes for a truncated slice`
+
 // fsRead returns the text lines of file path after skipping offset lines,
-// at most limit of them, each numbered from one.
-func fsRead(guard *fsCacheGuard, path string, offset, limit int) (string, error) {
+// at most limit of them, each numbered from one. Inside ws/do a
+// non-positive limit reads to the end, limit is not clamped, lines are not
+// cut, and a reply over the CallBudget ceiling fails closed.
+func fsRead(lim fsLimits, guard *fsCacheGuard, path string, offset, limit int) (string, error) {
 	if offset < 0 {
 		return "", errors.New("offset must not be negative")
 	}
-	if limit <= 0 {
+	switch {
+	case lim.inDo:
+		limit = max(limit, 0) // 0: no line limit
+	case limit <= 0:
 		limit = fsReadDefaultLines
-	}
-	if limit > fsReadMaxLines {
+	case limit > fsReadMaxLines:
 		limit = fsReadMaxLines
 	}
 	protection := newFSProtection(guard)
@@ -51,7 +59,7 @@ func fsRead(guard *fsCacheGuard, path string, offset, limit int) (string, error)
 	if fsIsBinary(head) {
 		return "", errFSBinary
 	}
-	var out fsBudget
+	out := lim.reply()
 	lineNo, shown, scanned := 0, 0, int64(0)
 	more, cutByBudget := false, false
 	cutLine := false
@@ -66,21 +74,25 @@ func fsRead(guard *fsCacheGuard, path string, offset, limit int) (string, error)
 		if lineNo <= offset {
 			continue
 		}
-		if shown == limit {
+		if shown == limit && limit > 0 {
 			more = true
 			break
 		}
 		raw := strings.TrimRight(line, "\r\n")
-		text := fsCutLine(raw)
+		text := lim.cut(raw)
+		long := !lim.inDo && len(raw) > fsLineBytes
 		reserve := fsTruncNote
-		if cutLine || len(raw) > fsLineBytes {
+		if cutLine || long {
 			reserve += len(cutRemedy)
 		}
 		if !out.add(fmt.Sprintf("%d\t%s", lineNo, text), reserve) {
+			if lim.inDo {
+				return "", lim.budget.Exceeded("fs.read", -1, fsReadTextNarrowing)
+			}
 			more, cutByBudget = true, true
 			break
 		}
-		cutLine = cutLine || len(raw) > fsLineBytes
+		cutLine = cutLine || long
 		shown++
 		if err != nil {
 			break
@@ -100,7 +112,7 @@ func fsRead(guard *fsCacheGuard, path string, offset, limit int) (string, error)
 	if cutLine {
 		out.b.WriteString(cutRemedy)
 	}
-	return out.b.String(), nil
+	return lim.fit("fs.read", out.b.String(), fsReadTextNarrowing)
 }
 
 // fsSize names a byte count for a reply.

@@ -331,7 +331,10 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			// consumed by the all-records-loaded barrier. A held inbox send on
 			// a processless conversation remains lazy until a new wake, as it
 			// did before restart restore existed.
-			if c.proc != nil || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 {
+			c.mu.Lock()
+			heldExec := c.heldExec
+			c.mu.Unlock()
+			if c.proc != nil || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 || heldExec > 0 {
 				c.kick()
 			}
 		})
@@ -591,7 +594,7 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]boo
 		c.do(func() {
 			c.checkReattach()
 			if c.hidden {
-				c.stopProcess("")
+				c.requestStop("")
 				if err := c.retireHolder(); err != nil {
 					c.setStatus(func() { c.lastErr = "archive process: " + err.Error() })
 				}

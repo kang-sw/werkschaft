@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -369,10 +371,10 @@ func whiteboardAcceptedResult(out wswhiteboard.Outcome) string {
 // whiteboardAppliedInfo accompanies committed, successfully published updates.
 const whiteboardAppliedInfo = "info: applied to the whiteboard; the user sees this content there. In whiteboard mode, do not repeat or summarize it in the conversation; write there only what the board does not carry."
 
-func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any, sublead *subleadBoard) response {
+func (s *Server) handleWhiteboardQuery(ctx context.Context, id json.RawMessage, args map[string]any, sublead *subleadBoard) response {
 	const tool = "whiteboard.query"
 	if sublead != nil && sublead.explorer {
-		return s.handleExplorerQuery(id, args, sublead)
+		return s.handleExplorerQuery(ctx, id, args, sublead)
 	}
 	key, err := sessionStateKey(tool, args)
 	if err != nil {
@@ -382,12 +384,17 @@ func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any, 
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
-	return s.whiteboardQueryResponse(id, args, rec, key, sublead)
+	return s.whiteboardQueryResponse(ctx, id, args, rec, key, sublead)
 }
 
 // Both snapshot readers use the same options, hold projection and formatting.
 // Only a top-level lead query records seen item titles.
-func (s *Server) whiteboardQueryResponse(id json.RawMessage, args map[string]any, rec sessionRecord, key string, sublead *subleadBoard) response {
+//
+// Inside ws/do the byte cap is the call budget's ceiling: an explicit
+// max_bytes (clamped to it) still authorizes a byte-truncated page, while an
+// omitted max_bytes fails closed instead. Count paging (showing A-B of T;
+// next: offset) is a complete page, not a truncation.
+func (s *Server) whiteboardQueryResponse(ctx context.Context, id json.RawMessage, args map[string]any, rec sessionRecord, key string, sublead *subleadBoard) response {
 	const tool = "whiteboard.query"
 	payload := args["payload"]
 	if _, explicit := args["payload"]; !explicit {
@@ -401,18 +408,29 @@ func (s *Server) whiteboardQueryResponse(id json.RawMessage, args map[string]any
 			payload = flat
 		}
 	}
-	result, problems := wswhiteboard.QueryWithHolds(rec.Whiteboard, rec.boardHeld, payload)
+	var opts wswhiteboard.QueryOptions
+	budget, inDo := wsdo.CallBudgetFrom(ctx)
+	if inDo {
+		opts.MaxBytesCeiling = budget.Max()
+	}
+	result, problems := wswhiteboard.QueryWithHoldsOptions(rec.Whiteboard, rec.boardHeld, payload, opts)
 	if len(problems) > 0 {
 		return toolErrorTextResponse(id, s.whiteboardRefusal(tool, problems))
+	}
+	out := wswhiteboard.FormatQueryOutput(result)
+	if inDo && !result.MaxBytesExplicit && out.FullBytes > 0 {
+		narrowing := "limit/offset, ids, fields, or max_bytes for a truncated page"
+		if result.Mode != "" {
+			narrowing = "topic, since, last, or max_bytes for a truncated page"
+		}
+		return toolTextResponse(id, "", budget.Exceeded(tool, out.FullBytes, narrowing))
 	}
 	// Only the item query prints item titles. A sub-lead reads this board
 	// under the lead's key, but cannot mark anything seen by that lead.
 	if sublead == nil && result.Mode == "" {
-		out := wswhiteboard.FormatQueryOutput(result)
 		s.whiteboardSeen.observe(key, out.PrintedIDs)
-		return toolTextResponse(id, out.Text, nil)
 	}
-	return toolTextResponse(id, wswhiteboard.FormatQuery(result), nil)
+	return toolTextResponse(id, out.Text, nil)
 }
 
 // whiteboardLoadTool replaces the caller's board with a board zip (the

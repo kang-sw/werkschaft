@@ -324,6 +324,7 @@ func (c *conv) inboxChanged() {
 	c.checkInterrupt()
 	c.steer()
 	c.kick()
+	c.releaseHeld()
 }
 
 // inboxMutated wakes readers only after an actual inbox mutation.
@@ -350,7 +351,7 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 	var toClaim []wsinbox.Record
 	var recs []wsinbox.Record
 	if heldErr == nil {
-		c.held = len(held)
+		c.syncHeldSnapshotLocked(held)
 		for _, rec := range held {
 			if !rec.Entry.Steer || rec.Entry.Command != nil {
 				continue
@@ -362,7 +363,7 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 		}
 		if len(toClaim) > 0 {
 			recs, _ = wsinbox.ClaimInputs(c.inbox, toClaim)
-			c.held = max(0, c.held-len(recs))
+			c.consumeHeldRecordsLocked(recs)
 		}
 	}
 	from := c.drained
@@ -464,7 +465,8 @@ func (c *conv) hasPendingKick() bool {
 	c.mu.Unlock()
 	return held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
 		c.rec.DurableTurn != nil || c.compactCutResume && c.compactPending != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
-		(c.compactResume && c.compactNote != "")
+		(c.compactResume && c.compactNote != "") ||
+		c.compactPending != nil && c.compactPending.triggerPath == retiredSummaryTriggerPath
 }
 
 // deferKickIfUnpublished defers a processless start kick until
@@ -538,6 +540,7 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 	// The senders of mail held since its claim hear the refusal now, also
 	// when the claim's own kick was deferred (the first holder scan).
 	c.tellHeldSenders(refused.checkout, refused.Error())
+	c.releaseHeld()
 }
 
 func (c *conv) kickInput() {
@@ -550,7 +553,7 @@ func (c *conv) kickInput() {
 	c.mu.Lock()
 	held, err := wsinbox.Held(c.inbox)
 	if err == nil {
-		c.held = len(held)
+		c.syncHeldSnapshotLocked(held)
 	}
 	c.mu.Unlock()
 	durable := c.r.durableProcess(c.rec.Backend)
@@ -647,7 +650,7 @@ func (c *conv) kickInput() {
 		// can take time and the earlier held snapshot is only advisory.
 		held, err = wsinbox.Held(c.inbox)
 		if err == nil {
-			c.held = len(held)
+			c.syncHeldSnapshotLocked(held)
 			c.withCronClaimConsent(pending, held, func(disposition wsinbox.CronClaimDisposition) {
 				if err = classifyCronClaims(c.inbox, pending, held, disposition); err != nil {
 					return
@@ -667,7 +670,7 @@ func (c *conv) kickInput() {
 				recs, err = wsinbox.ClaimInputs(c.inbox, held)
 			})
 		}
-		c.held = max(0, c.held-len(recs))
+		c.consumeHeldRecordsLocked(recs)
 		c.mu.Unlock()
 	} else {
 		c.beginInboxDrain()
@@ -784,12 +787,8 @@ func (c *conv) kickInput() {
 			if len(orphanClaims) > 0 {
 				c.checkedOrphanClaims = true
 			}
-			if c.compactPending == nil && !c.compacting && !c.compactCommand && !c.compactStage1Active {
-				if c.wsManagedWorkerCompaction() {
-					c.compactPending = &compactRequest{resume: false, rotate: true, triggerPath: "manual"}
-				} else {
-					c.compactPending = &compactRequest{resume: false, internal: false, auto: false, stage1: true}
-				}
+			if c.compactPending == nil && !c.compacting && !c.compactCommand {
+				c.compactPending = &compactRequest{resume: false, rotate: true, triggerPath: "manual"}
 				c.publishCompaction(false)
 			}
 			if !c.compactIdle() {
@@ -846,8 +845,6 @@ func (c *conv) kickInput() {
 	sentAt := c.r.opts.Now()
 	startedAt := sentAt.UnixMilli()
 	heldAgy := c.r.heldInternalWorker(c.record())
-	// Capture before AgY acceptance consumes Reports and clears HeldTurn.
-	collectionHolds := c.continuingCollectionTurn() && c.holdsReport()
 
 	if !durable && len(recs) > 0 {
 		// Keep drained input recoverable until the send succeeds.
@@ -938,7 +935,7 @@ func (c *conv) kickInput() {
 		// response and never submits its input again. Nothing is recorded
 		// before the holder accepts, so a send the holder never took leaves
 		// the input queued and no prompt for a successor to wait on.
-		accepted := func(rec *Record) {
+		c.update(func(rec *Record) {
 			rec.Queued = rest
 			rec.Drained, rec.TurnMark, rec.Voided = c.drained, mark, c.voided
 			if len(mail) > 0 {
@@ -953,25 +950,10 @@ func (c *conv) kickInput() {
 				rec.PendingCompaction = nil
 			}
 			recordWorkerInstruction(rec, workerInstruction)
-			// The open successor supersedes or publishes (below) a held
-			// turn; the record never keeps both.
+			// The open successor supersedes a held turn; the record never
+			// keeps both.
 			rec.HeldTurn = nil
-		}
-		if isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && len(reports) > 0 && !c.ownsLiveExec() && !collectionHolds {
-			// A worker that still owns a live exec job keeps holding (below).
-			// The reports open the held turn's successor, so the held turn
-			// is published in that same write (as below for other workers):
-			// a restart between two writes would restore the predecessor's
-			// HeldTurn beside the successor's open turn, mark and consumed
-			// reports.
-			res := *c.heldRes
-			c.turnMark, c.reply = mark, ""
-			c.snapshotBoardRevision()
-			c.hold(nil)
-			c.publishWith(res, true, accepted)
-		} else {
-			c.update(accepted)
-		}
+		})
 	}
 	if err != nil && cmd != nil && cmd.Name == "compact" {
 		c.setStatus(func() { c.turn, c.lastErr = false, "compaction: "+err.Error() })
@@ -1041,21 +1023,13 @@ func (c *conv) kickInput() {
 	c.stopBgGrace()
 	c.turnMark, c.reply = mark, ""
 	c.snapshotBoardRevision()
-	// A child report satisfies an agent worker's hold on the completed turn
-	// that waited for it. Publish that turn before opening the report's
-	// successor. Legacy pi-worker turns, and report-free successors such as
-	// background follow-ups, retain their interim-supersession behavior.
-	// A worker that still owns a live exec job keeps holding: its report
-	// waits for the job, and this successor's own turn reports later.
+	// Under (2892)=a, any successor turn (including one opened by a child
+	// report on a non-collection or collection worker) supersedes a held turn
+	// cleanly without publishing an interim turn done to the parent; only the
+	// final settled turn after children/execs finish reports.
 	if !durable {
-		if isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && len(reports) > 0 && !c.ownsLiveExec() && !collectionHolds {
-			res := *c.heldRes
-			c.hold(nil)
-			c.publish(res, heldAgy)
-		} else {
-			c.discardCollectionTurn()
-			c.hold(nil)
-		}
+		c.discardCollectionTurn()
+		c.hold(nil)
 	}
 	if !heldAgy && !durable {
 		// A held agy worker wrote all of this when its holder accepted

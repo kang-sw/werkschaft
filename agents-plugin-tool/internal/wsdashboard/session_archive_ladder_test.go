@@ -152,7 +152,6 @@ func archiveMigrationFixture(t *testing.T, n int) (*sessionArchive, *wsmeta.Snap
 	idx.HydrateFromSnapshot(snapshot)
 	return a, snapshot
 }
-
 // archiveCatalogHotForTest drives the one-shot hot-catalog backfill to
 // completion so eviction can select indexed candidates.
 func archiveCatalogHotForTest(t *testing.T, a *sessionArchive) {
@@ -166,8 +165,24 @@ func archiveCatalogHotForTest(t *testing.T, a *sessionArchive) {
 	}
 	t.Fatal("hot-catalog backfill stalled")
 }
-func TestArchiveMigration7515ResumeAndBoundedRestart(t *testing.T) {
-	a, _ := archiveMigrationFixture(t, 7515)
+
+// TestArchiveMigrationResumeAndBoundedRestart is the default-lane twin of the
+// heavy TestArchiveMigration7515ResumeAndBoundedRestart. n = 700 already
+// crosses every production bound the contract depends on: classification
+// batches of 64 (11 batches, crash/resume cursor fixture00063), eviction passes
+// capped at 32 groups (200 excess sessions need >= 7 passes), and
+// archiveHotTarget (500).
+func TestArchiveMigrationResumeAndBoundedRestart(t *testing.T) {
+	runArchiveMigrationResumeAndBoundedRestart(t, 700)
+}
+
+func runArchiveMigrationResumeAndBoundedRestart(t *testing.T, n int) {
+	t.Helper()
+	const classifyBatch, evictCap = 64, 32
+	if n <= classifyBatch || n-archiveHotTarget <= evictCap {
+		t.Fatalf("fixture %d does not cross batch=%d, evict cap=%d above hot target=%d", n, classifyBatch, evictCap, archiveHotTarget)
+	}
+	a, _ := archiveMigrationFixture(t, n)
 	ctx := context.Background()
 	crash := errors.New("injected after durable batch")
 	a.yield = func(context.Context) error { return crash }
@@ -192,15 +207,23 @@ func TestArchiveMigration7515ResumeAndBoundedRestart(t *testing.T) {
 		m, err = a.meta.ArchiveMigrationState(ctx)
 		shadowOK(t, err)
 	}
+	if want := (n + classifyBatch - 1) / classifyBatch; batches != want {
+		t.Fatalf("classification batches=%d, want %d", batches, want)
+	}
+	moveSteps := 0
 	for pass := 0; pass < 300; pass++ {
 		done, err = a.migrateStep(ctx)
 		shadowOK(t, err)
+		moveSteps++
 		if done {
 			break
 		}
 		if pass == 299 {
 			t.Fatal("migration stalled")
 		}
+	}
+	if minPasses := (n - archiveHotTarget + evictCap - 1) / evictCap; moveSteps < minPasses {
+		t.Fatalf("move steps=%d, want >= %d bounded eviction passes", moveSteps, minPasses)
 	}
 	if a.hotCount() != 500 {
 		t.Fatalf("hot=%d", a.hotCount())
@@ -213,7 +236,7 @@ func TestArchiveMigration7515ResumeAndBoundedRestart(t *testing.T) {
 	if len(snap.SessionIndex) != 500 || len(snap.Records) != 0 {
 		t.Fatalf("restart hydration hot=%d records=%d", len(snap.SessionIndex), len(snap.Records))
 	}
-	t.Logf("fixture=7515 classification_batches=%d registration_reads=%d restart_rows_hydrated=%d cold_records_decoded=%d promotions=%d rearchives=%d", batches, a.registrationReads.Load(), len(snap.SessionIndex), len(snap.Records), a.promotions.Load(), a.rearchives.Load())
+	t.Logf("fixture=%d classification_batches=%d move_steps=%d registration_reads=%d restart_rows_hydrated=%d cold_records_decoded=%d promotions=%d rearchives=%d", n, batches, moveSteps, a.registrationReads.Load(), len(snap.SessionIndex), len(snap.Records), a.promotions.Load(), a.rearchives.Load())
 }
 func TestArchiveEvictBoundedAndCooldown(t *testing.T) {
 	a, _ := archiveMigrationFixture(t, 540)

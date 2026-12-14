@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -554,4 +555,51 @@ func reviewTestRunGitOutput(t *testing.T, root string, args ...string) []byte {
 		t.Fatalf("git %s failed: %v\n%s", strings.Join(args, " "), err, string(out))
 	}
 	return out
+}
+
+func TestValidateEntryClaimedAndRefGuard(t *testing.T) {
+	base, head := "abcdef0", "abcdef1"
+	sha := strings.Repeat("0123456789", 4)
+	for _, e := range []Entry{
+		{Base: base, Head: head, Verdict: VerdictClaimed},
+		{Base: base, Head: head, Verdict: VerdictClaimed, Ref: "sweep-7"},
+		{Base: base, Head: head, Verdict: VerdictPass, Ref: "fix:" + sha},
+		{Base: base, Head: head, Verdict: VerdictConcern, Ref: "fix:" + sha},
+		{Base: base, Head: head, Verdict: VerdictBlock, Ref: "261214-feat-review-workflow"},
+		{Base: base, Head: head, Verdict: VerdictBootstrap, Ref: "debt-reset"},
+	} {
+		if err := ValidateEntry(e); err != nil {
+			t.Errorf("rejected %+v: %v", e, err)
+		}
+	}
+	for _, e := range []Entry{
+		{Base: base, Head: head, Verdict: VerdictPass, Ref: "/Users/x"},
+		{Base: base, Head: head, Verdict: VerdictPass, Ref: `C:\Users\x`},
+		{Base: base, Head: head, Verdict: VerdictPass, Ref: "C:findings"},
+		{Base: base, Head: head, Verdict: VerdictConcern, Ref: `\\host\share`},
+		{Base: base, Head: head, Verdict: VerdictBlock, Ref: "..stem"},
+		{Base: base, Head: head, Verdict: VerdictBlock, Ref: "~"},
+		{Base: base, Head: head, Verdict: VerdictClaimed, Ref: "a/b"},
+		{Base: base, Head: head, Verdict: VerdictPass, Ref: "fix:abc1234"},
+		{Base: base, Head: head, Verdict: VerdictPass, Ref: "fix:" + strings.ToUpper(strings.Repeat("abcdef1234", 4))},
+		{Base: base, Head: head, Verdict: VerdictClaimed, Ref: "fix:" + sha},
+		{Base: base, Head: head, Verdict: VerdictBlock, Ref: "fix:" + sha},
+		{Base: base, Head: head, Verdict: VerdictRouted, Ref: "fix:" + sha},
+		{Base: base, Head: head, Verdict: VerdictBootstrap, Ref: "fix:" + sha},
+	} {
+		err := ValidateEntry(e)
+		if err == nil {
+			t.Errorf("accepted %+v", e)
+			continue
+		}
+		if !strings.Contains(err.Error(), "fix:") {
+			t.Errorf("error for %+v is not actionable: %v", e, err)
+		}
+	}
+	// Reading stays permissive: legacy path refs and claimed lines still parse.
+	content := "abcdef0..abcdef1: pass -> /Users/x/cache\nabcdef1..abcdef2: claimed -> sweep\n"
+	want := []Entry{{Base: base, Head: head, Verdict: VerdictPass, Ref: "/Users/x/cache"}, {Base: head, Head: "abcdef2", Verdict: VerdictClaimed, Ref: "sweep"}}
+	if got := ParseEntries(content); !reflect.DeepEqual(got, want) {
+		t.Fatalf("entries = %+v, want %+v", got, want)
+	}
 }

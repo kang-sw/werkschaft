@@ -3,6 +3,7 @@ package wsdo
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -156,4 +157,114 @@ func TestRuntimeHardenHostDynamicMutation(t *testing.T) {
 	if err != nil || !v.ToBoolean() {
 		t.Fatalf("dynamic host mutation: %v %v", v, err)
 	}
+}
+
+func TestRuntimeHardenJoinLargeAndOrder(t *testing.T) {
+	t.Run("large-2000-lines", func(t *testing.T) {
+		lines := make([]string, 2000)
+		for i := range lines {
+			if i%10 == 0 {
+				lines[i] = fmt.Sprintf("line-%04d: status ok 界 🙂 padding-text-for-realistic-160kb-output-check", i)
+			} else {
+				lines[i] = fmt.Sprintf("line-%04d: status ok ASCII padding-text-for-realistic-160kb-output-check", i)
+			}
+		}
+		want := strings.Join(lines, "\n")
+		if len(want) < 120*1024 || len(want) > 200*1024 {
+			t.Fatalf("unexpected test fixture size: %d", len(want))
+		}
+		r := Run(context.Background(), RunOptions{
+			Blobs: map[string]string{"want": want},
+			Code: `const want = ws.blob('want');
+const parts = [];
+for (let i = 0; i < 2000; i++) {
+	const id = String(i).padStart(4, '0');
+	parts.push(i % 10 === 0
+		? 'line-' + id + ': status ok 界 🙂 padding-text-for-realistic-160kb-output-check'
+		: 'line-' + id + ': status ok ASCII padding-text-for-realistic-160kb-output-check');
+}
+const joined = parts.join('\n');
+return { match: joined === want, len: joined.length };`,
+		})
+		if r.Err != nil {
+			t.Fatalf("large join failed: %v\n%s", r.Err, r.Formatted)
+		}
+		m, ok := r.Value.(map[string]any)
+		if !ok || m["match"] != true {
+			t.Fatalf("unexpected join result: %#v", r.Value)
+		}
+	})
+
+	t.Run("exceeds-max-string-bytes", func(t *testing.T) {
+		r := Run(context.Background(), RunOptions{
+			Limits: Limits{MaxArrayLen: 5000, MaxStringBytes: 4096},
+			Code: `const parts = [];
+for (let i = 0; i < 2000; i++) parts.push('abc');
+try {
+	parts.join('\n');
+	return 'missed';
+} catch (e) {
+	return e instanceof RangeError;
+}`,
+		})
+		if r.Err != nil || r.Value != true {
+			t.Fatalf("expected RangeError, err=%v val=%v", r.Err, r.Value)
+		}
+	})
+
+	t.Run("single-coercion-order-and-sparse", func(t *testing.T) {
+		r := Run(context.Background(), RunOptions{
+			Limits: Limits{MaxArrayLen: 16, MaxStringBytes: 64},
+			Code: `const order = [];
+const sep = { toString() { order.push('sep'); return '|'; } };
+const mk = (tag, out) => ({ toString() { order.push(tag); return out; } });
+const arr = [mk('a', '1'), null, undefined, , mk('b', '2')];
+const joined = arr.join(sep);
+const defJoined = [mk('c', 'x'), mk('d', 'y')].join();
+let threw = false;
+try {
+	[mk('e', 'x'.repeat(40) + 'y'.repeat(30)), mk('f', 'should-not-run')].join('');
+} catch (e) {
+	threw = e instanceof RangeError;
+}
+return { joined, defJoined, order, threw };`,
+		})
+		if r.Err != nil {
+			t.Fatalf("unexpected error: %v", r.Err)
+		}
+		m := r.Value.(map[string]any)
+		if m["joined"] != "1||||2" || m["defJoined"] != "x,y" || m["threw"] != true {
+			t.Fatalf("unexpected result: %#v", m)
+		}
+		order := m["order"].([]any)
+		wantOrder := []any{"sep", "a", "b", "c", "d", "e"}
+		if fmt.Sprint(order) != fmt.Sprint(wantOrder) {
+			t.Fatalf("coercion order = %v, want %v", order, wantOrder)
+		}
+	})
+
+	t.Run("surrogates-and-hidden-helpers", func(t *testing.T) {
+		vm := hardenTestVM(t)
+		v, err := vm.RunString(`'use strict';
+const okEmoji = ['🙂','🙂','🙂','🙂'].join('') === '🙂🙂🙂🙂';
+let overEmoji = false;
+try { ['🙂','🙂','🙂','🙂','a'].join(''); } catch (e) { overEmoji = e instanceof RangeError; }
+const loneJoined = ['\ud800','x'].join('');
+const okLone = loneJoined.length === 2 && loneJoined.charCodeAt(0) === 0xd800 && loneJoined.charCodeAt(1) === 0x78;
+const loneSep = ['a','b'].join('\ud800');
+const okLoneSep = loneSep.length === 3 && loneSep.charCodeAt(1) === 0xd800;
+const splitPair = ['\ud83d','\ude00'].join('');
+const okSplitPair = splitPair === '\u{1F600}';
+let overSplitPair = false;
+try { ['\ud83d','\ude00','12345678901'].join(''); } catch (e) { overSplitPair = e instanceof RangeError; }
+let overLone = false;
+try { ['\ud800','\ud800','\ud800','\ud800','\ud800','ab'].join(''); } catch (e) { overLone = e instanceof RangeError; }
+const hidden = typeof utf8Bytes === 'undefined' && typeof origJoin === 'undefined'
+	&& !Object.getOwnPropertyNames(this).includes('utf8Bytes')
+	&& !Object.getOwnPropertyNames(this).includes('origJoin');
+okEmoji && overEmoji && okLone && okLoneSep && okSplitPair && overSplitPair && overLone && hidden`)
+		if err != nil || !v.ToBoolean() {
+			t.Fatalf("surrogate/helper check failed: val=%v err=%v", v, err)
+		}
+	})
 }

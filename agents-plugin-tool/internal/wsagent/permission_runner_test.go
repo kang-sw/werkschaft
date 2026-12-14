@@ -397,6 +397,14 @@ func TestPermissionLaunchCompactKeepsReadOnlyLegacyLevel(t *testing.T) {
 	}
 }
 
+func TestPermissionAgendaClearMarksLegacyWorkerMutable(t *testing.T) {
+	t.Parallel()
+	def := Profile{Backend: BackendClaude, Tools: []string{"read"}, WSTools: []string{"git.status", "agenda.clear"}}
+	if got := legacyWorkerPermission(def); got != PermissionWorkdirWrite {
+		t.Fatalf("legacyWorkerPermission with agenda.clear = %q, want %q", got, PermissionWorkdirWrite)
+	}
+}
+
 func TestPermissionCurrentParentAdmission(t *testing.T) {
 	t.Parallel()
 	h := permissionHarness(t).start()

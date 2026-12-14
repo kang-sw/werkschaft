@@ -80,7 +80,7 @@ func TestFSDeadlineGlobPartial(t *testing.T) {
 			}
 			// Initialization, directory, batch, first entry; expire at the next entry.
 			fsDeadlineClock(t, 4)
-			out, err := fsGlob(nil, root, "*.txt", false, 0, 100, jsonFormat)
+			out, err := fsGlob(fsLimits{}, nil, root, "*.txt", false, 0, 100, jsonFormat)
 			if err != nil {
 				t.Fatal(err)
 			}

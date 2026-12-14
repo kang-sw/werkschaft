@@ -396,21 +396,16 @@ class SkillDispatchContractsTest(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, handler)
 
-    def test_range_suite_requires_per_sha_evidence_for_retry_and_prefix(self):
+    def test_range_suite_requires_per_sha_evidence_for_retry(self):
         handler = " ".join(playbook_source("review-handler").split())
         for phrase in (
-            "On retry with an extended head, run the suite again at the new pinned head",
+            "On retry with a new pinned head, run the suite again at the new pinned head",
             "reuse a prior suite pass only when the pinned head SHA is identical",
             "passing suite at that stamp's end SHA",
-            "launch an `ops-runner` at `<cut>` in parallel with the fresh prefix reviewers",
-            "using the head's declaration and the same SHA proof",
-            "With an in-place contract the cut run is `not-run` by design",
-            "complete mandatory reviewer coverage AND a passing `<cut>` suite when declared",
-            "including a failed or `not-run` cut suite",
-            "report `eligible cut: none`, stamp only the full range `block`",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, handler)
+        self.assertNotIn("cleared-prefix", handler.lower())
 
     def test_range_suite_failure_grading_and_report(self):
         handler = " ".join(playbook_source("review-handler").split())
@@ -425,8 +420,9 @@ class SkillDispatchContractsTest(unittest.TestCase):
             "`status: blocked` with no clearing stamp",
             "Still write the full-range `block` when reviewer Critical/Important findings "
             "already earn it and a valid block-ticket `ref` is present",
-            "one `suite:` line per SHA tested or skipped",
+            "one `suite:` line for the pinned head tested or skipped (or `none`)",
             "suite: passed <sha> | failed <sha> <summary> | not-run <sha> <reason> | none",
+            "eligible cut: <cleared head SHA> | none",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, handler)

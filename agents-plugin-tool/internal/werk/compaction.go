@@ -27,6 +27,33 @@ type CompactionSummaryRequest struct {
 	Ticket          string
 	Phase           string
 	Playbook        string
+	// Hint is the raw compactor hint, carried whole; every rendered <hint>
+	// section scrubs and escapes it outside the flattened delta.
+	Hint string
+}
+
+// CompactionCutLink is the additive (T0) linkage of a committed checkpoint's
+// compaction cut: the preceding cut's audit ID, the accepted summary pass, and
+// the oldest events a trimmed pass left out.
+type CompactionCutLink struct {
+	PrevCutID string                  `json:"prev_cut_id,omitempty"`
+	Pass      int                     `json:"summary_pass,omitempty"`
+	Omitted   *wscompact.OmittedRange `json:"omitted,omitempty"`
+}
+
+func (l CompactionCutLink) ref() *CompactionCutLink {
+	if l.PrevCutID == "" && l.Pass == 0 && l.Omitted == nil {
+		return nil
+	}
+	return &l
+}
+
+// CompactionSummaryResult is the SummarizeCompaction verdict. Prose holds the
+// seven prose fields of an accepted summary; nil means no summary, and the
+// agent lands on its deterministic fallback. Link.PrevCutID is kept either way.
+type CompactionSummaryResult struct {
+	Prose []string
+	Link  CompactionCutLink
 }
 
 // CompactionState describes current scheduler state supplied by the owner at
@@ -40,6 +67,7 @@ type checkpointLine struct {
 	Sequence          uint64                     `json:"sequence"`
 	Summary           string                     `json:"summary"`
 	StructuredSummary *wscompact.SummarySnapshot `json:"structured_summary,omitempty"`
+	CutLink           *CompactionCutLink         `json:"cut_link,omitempty"`
 }
 
 func (c *checkpointLine) next() uint64 {
@@ -52,11 +80,15 @@ func (c *checkpointLine) next() uint64 {
 func (c *checkpointLine) event(replayed bool) Line {
 	return Line{
 		T: LineCheckpoint, ID: c.ID, At: c.At, Checkpoint: c.Sequence,
-		Text: c.Summary, CompactionSummary: c.StructuredSummary, Replayed: replayed,
+		Text: c.Summary, CompactionSummary: c.StructuredSummary, CutLink: c.CutLink, Replayed: replayed,
 	}
 }
 
 func (a *Agent) reportCompaction(ctx context.Context, draft *wscompact.LeadDraft) {
+	a.reportHintedCompaction(ctx, draft, "")
+}
+
+func (a *Agent) reportHintedCompaction(ctx context.Context, draft *wscompact.LeadDraft, hint string) {
 	var err error
 	defer func() {
 		if recover() != nil {
@@ -66,12 +98,18 @@ func (a *Agent) reportCompaction(ctx context.Context, draft *wscompact.LeadDraft
 			a.out.line(Line{T: LineCompactFailed, Error: Scrub(err.Error())})
 		}
 	}()
-	err = a.compactWithSummary(ctx, draft)
+	err = a.compactWithHint(ctx, draft, hint)
 }
 
-func (a *Agent) compact(ctx context.Context) error { return a.compactWithSummary(ctx, nil) }
+func (a *Agent) compact(ctx context.Context) error { return a.compactWithHint(ctx, nil, "") }
 
 func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDraft) error {
+	return a.compactWithHint(ctx, draft, "")
+}
+
+// compactWithHint commits a checkpoint; a non-empty hint renders in the
+// summarizer request and in every checkpoint, LLM-summarized or fallback.
+func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft, hint string) error {
 	if a.journal.id != "" && a.journal.end == nil {
 		return errors.New("compaction requires a finished turn")
 	}
@@ -109,6 +147,7 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 	var prose []string
 	var rereadPaths []string
 	var rereads string
+	var link CompactionCutLink
 	switch {
 	case draft != nil:
 		var base *wscompact.LeadDraft
@@ -155,13 +194,14 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 			Ticket:   Scrub(archive.effectiveTicket(), secrets...),
 			Phase:    Scrub(archive.effectivePhase(), secrets...),
 			Playbook: Scrub(archive.effectivePlaybook(), secrets...),
+			Hint:     Scrub(hint, secrets...),
 		}
 		if a.cfg.SummarizeCompaction != nil {
-			candidate, handled, hookErr := a.cfg.SummarizeCompaction(ctx, req)
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if hookErr == nil && handled && len(candidate) == len(wscompact.ProseFields()) {
+			res, hookErr := a.cfg.SummarizeCompaction(ctx, req)
+			link.PrevCutID = res.Link.PrevCutID
+			candidate := res.Prose
+			if hookErr == nil && ctx.Err() == nil && len(candidate) == len(wscompact.ProseFields()) {
+				link.Pass, link.Omitted = res.Link.Pass, res.Link.Omitted
 				// Authored continuity prose is carried whole; only scrubbing applies.
 				scrubbed := make([]string, len(candidate))
 				for i, text := range candidate {
@@ -174,15 +214,11 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 			}
 		}
 		if prose == nil {
-			var err error
-			prose, err = a.compactModelProse(ctx, req)
-			if err != nil {
-				return err
-			}
+			// Deterministic fallback (D3): never the session's own model, and
+			// never an error. It reads no context, so a cancelled or exhausted
+			// ladder still commits a checkpoint and replaces the transcript.
+			prose, rereadPaths, rereads = a.compactFallback(req.Transcript, priorSummary, secrets)
 		}
-	}
-	if err := ctx.Err(); err != nil {
-		return err
 	}
 	var state CompactionState
 	if a.cfg.CompactionState != nil {
@@ -196,8 +232,9 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 	}
 	checkpoint := &checkpointLine{
 		K: "checkpoint", ID: NewSessionID(), At: a.now().UnixMilli(), Sequence: a.store.checkpointLine().next(),
-		Summary:           archive.summary(state, prose, dialog, a.cfg.Lead, rereads),
+		Summary:           archive.summary(state, prose, dialog, a.cfg.Lead, rereads, wscompact.OmittedNotice(link.Omitted), hint),
 		StructuredSummary: structured,
+		CutLink:           link.ref(),
 	}
 	if err := a.log.commit(checkpoint); err != nil {
 		return fmt.Errorf("save the compaction checkpoint: %w", err)
@@ -230,39 +267,36 @@ func formatPriorProseJSON(prior *wscompact.LeadSummary, secrets []string) string
 	return strings.TrimSuffix(raw.String(), "\n")
 }
 
-func (a *Agent) compactModelProse(ctx context.Context, req CompactionSummaryRequest) ([]string, error) {
-	a.mu.Lock()
-	model := a.model
-	a.mu.Unlock()
-	if a.cfg.WrapTurnContext != nil {
-		ctx = a.cfg.WrapTurnContext(ctx)
+// compactFallback is Werk's deterministic (no-LLM) checkpoint prose, built by
+// the same evidence fallback the external rotation uses: tool and failure
+// evidence from the bounded legacy transcript overlaid on the prior prose,
+// rereading only auto-extracted paths that are readable text.
+func (a *Agent) compactFallback(tr *wscompact.Transcript, prior *wscompact.LeadSummary, secrets []string) ([]string, []string, string) {
+	fb := wscompact.BuildEvidenceFallbackSummary(nil, a.cfg.Root, tr, secrets...)
+	if a.cfg.Lead {
+		fb.Paths = nil
 	}
-	response, err := a.cfg.Endpoint.Respond(ctx, Request{
-		Model: model, Instructions: proseInstructions(a.cfg.Lead),
-		Input: []json.RawMessage{userItem(req.summaryInput(100))},
-	}, StreamHandler{})
-	if err != nil {
-		return nil, fmt.Errorf("obtain the model summary: %w", err)
-	}
-	if response != nil {
-		if response.Model == "" {
-			response.Model = model
+	summary := wscompact.DraftFromSummary(fb).Overlay(wscompact.ProseOnlyDraft(prior)).Summary()
+	prose := make([]string, len(wscompact.ProseFields()))
+	for i := range prose {
+		if i < len(summary.Prose) {
+			prose[i] = Scrub(summary.Prose[i], secrets...)
 		}
-		a.reportCompactionUsage(response)
 	}
-	return readCompactProse(response, req.PriorSummary, a.compactionSecrets())
-}
-
-func (a *Agent) reportCompactionUsage(resp *Response) {
-	if resp == nil || resp.UsageMissing {
-		return
+	if len(summary.Paths) == 0 || a.cfg.RereadFiles == nil {
+		return prose, nil, ""
 	}
-	u := resp.Usage
-	a.out.line(Line{
-		T: LineUsage, Compaction: true, Response: resp.ID, Model: resp.Model,
-		InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, ReasoningTokens: u.ReasoningTokens,
-		CostUSD: u.CostUSD, CacheWriteTokens: u.CacheWriteTokens,
-	})
+	files := a.cfg.RereadFiles(summary.Paths, wscompact.FallbackRereadBytes)
+	readable := make([]string, 0, len(summary.Paths))
+	for _, path := range summary.Paths {
+		if _, ok := files[path]; ok {
+			readable = append(readable, path)
+		}
+	}
+	if len(readable) == 0 {
+		return prose, nil, ""
+	}
+	return prose, readable, wscompact.FormatRereads(readable, files, a.cfg.SummarySecrets...)
 }
 
 func proseInstructions(lead bool) string {
@@ -508,16 +542,18 @@ func (a *compactArchive) postCutDialog(path string) string {
 	return wscompact.BuildDialog("Raw conversation log (relative to the session directory): "+path, a.items[a.postCutStart:], dialogBytes, a.secrets...)
 }
 
-func (a *compactArchive) summary(state CompactionState, prose []string, dialog string, lead bool, rereads string) string {
+func (a *compactArchive) summary(state CompactionState, prose []string, dialog string, lead bool, rereads, omittedNotice, hint string) string {
 	return wscompact.BuildCheckpoint(wscompact.CheckpointInput{
-		Lead:     lead,
-		Ticket:   a.effectiveTicket(),
-		Phase:    a.effectivePhase(),
-		Playbook: a.effectivePlaybook(),
-		State:    state,
-		Prose:    prose,
-		Rereads:  rereads,
-		Dialog:   dialog,
-		Secrets:  a.secrets,
+		Lead:          lead,
+		Ticket:        a.effectiveTicket(),
+		Phase:         a.effectivePhase(),
+		Playbook:      a.effectivePlaybook(),
+		State:         state,
+		Prose:         prose,
+		Rereads:       rereads,
+		Dialog:        dialog,
+		OmittedNotice: omittedNotice,
+		Hint:          hint,
+		Secrets:       a.secrets,
 	})
 }

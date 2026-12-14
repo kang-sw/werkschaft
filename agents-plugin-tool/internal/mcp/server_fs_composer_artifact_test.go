@@ -36,7 +36,7 @@ func TestFSReadsTheComposerOutputArtifact(t *testing.T) {
 		if err := os.WriteFile(path, text, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		got, err := fsRead(nil, path, 0, fsReadDefaultLines)
+		got, err := fsRead(fsLimits{}, nil, path, 0, fsReadDefaultLines)
 		if errors.Is(err, errFSBinary) || err != nil {
 			t.Fatalf("%s: fs.read refused the artifact: %v", name, err)
 		}
@@ -44,7 +44,7 @@ func TestFSReadsTheComposerOutputArtifact(t *testing.T) {
 			t.Fatalf("%s: fs.read returned no lines: %.80q", name, got)
 		}
 		// A later window of the file is reachable by offset.
-		if _, err := fsRead(nil, path, 1, fsReadDefaultLines); err != nil {
+		if _, err := fsRead(fsLimits{}, nil, path, 1, fsReadDefaultLines); err != nil {
 			t.Fatalf("%s: offset read: %v", name, err)
 		}
 	}
@@ -53,7 +53,7 @@ func TestFSReadsTheComposerOutputArtifact(t *testing.T) {
 	if err := os.WriteFile(raw, cases["nul"][:1<<20], 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fsRead(nil, raw, 0, 10); !errors.Is(err, errFSBinary) {
+	if _, err := fsRead(fsLimits{}, nil, raw, 0, 10); !errors.Is(err, errFSBinary) {
 		t.Fatalf("the raw NUL output was not refused as binary: %v", err)
 	}
 }

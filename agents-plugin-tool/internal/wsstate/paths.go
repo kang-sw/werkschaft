@@ -367,8 +367,12 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 	}
 	worktreeRoot, commonRoot, err = gitIdentityAt(env, abs)
 	if err != nil {
-		// Only on Git's failure path, so a repository pays nothing extra.
-		if root, plainErr := probePlain(env, key, repoPath); plainErr == nil {
+		var notRepo *notGitRepositoryError
+		if errors.As(err, &notRepo) {
+			root, plainErr := confirmPlainRoot(key, abs)
+			if plainErr != nil {
+				return "", "", false, plainErr
+			}
 			return root, root, true, nil
 		}
 		return "", "", false, err
@@ -379,9 +383,23 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 	return worktreeRoot, commonRoot, false, nil
 }
 
+type notGitRepositoryError struct {
+	err error
+}
+
+func (e *notGitRepositoryError) Error() string { return e.err.Error() }
+func (e *notGitRepositoryError) Unwrap() error { return e.err }
+
+func isExplicitNotGitRepository(exit *exec.ExitError) bool {
+	return exit != nil && exit.ExitCode() == 128 && IsNotRepositoryOutput(string(exit.Stderr))
+}
+
 func gitIdentityAt(env []string, abs string) (worktreeRoot string, commonRoot string, err error) {
-	root, err := git(env, abs, "rev-parse", "--show-toplevel")
+	root, exit, err := gitWithExit(env, abs, "rev-parse", "--show-toplevel")
 	if err != nil {
+		if isExplicitNotGitRepository(exit) {
+			return "", "", &notGitRepositoryError{err: err}
+		}
 		return "", "", err
 	}
 	root, err = canonicalPath(root)
@@ -432,24 +450,38 @@ func commonRootFromGitDir(gitDir string) (string, error) {
 var gitCommandTimeout = 15 * time.Second
 
 func git(env []string, dir string, args ...string) (string, error) {
+	out, _, err := gitWithExit(env, dir, args...)
+	return out, err
+}
+
+func gitWithExit(env []string, dir string, args ...string) (string, *exec.ExitError, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitCommandTimeout)
 	defer cancel()
-	cmd := wsexec.CommandContext(ctx, env, "git", args...)
+	// Run under LC_ALL=C so Git's non-repository diagnostic matches
+	// IsNotRepositoryOutput regardless of caller locale, avoiding a second probe.
+	cmd := wsexec.CommandContext(ctx, cLocaleEnv(env), "git", args...)
 	// Bound pipe draining if a descendant inherits stdout or stderr.
 	cmd.WaitDelay = gitCommandTimeout
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), ctx.Err())
+			return "", nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), ctx.Err())
+		}
+		if errors.Is(err, exec.ErrWaitDelay) {
+			return "", nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(string(exit.Stderr)))
+			msg := strings.TrimSpace(string(exit.Stderr))
+			if msg == "" {
+				msg = err.Error()
+			}
+			return "", exit, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
 		}
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		return "", nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(string(out)), nil, nil
 }
 
 func canonicalPath(path string) (string, error) {

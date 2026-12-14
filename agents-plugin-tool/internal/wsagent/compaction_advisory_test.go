@@ -26,7 +26,7 @@ func TestCompactionHardSteersAtParallelBoundariesUntilRequest(t *testing.T) {
 		}
 	})
 	got := h.userInputs(holder)
-	if len(got) != 2 || !strings.Contains(got[1], "agenda_updates when calling ws/compact") || !strings.Contains(got[1], "Wrap up the current step and end your turn") {
+	if len(got) != 2 || !strings.Contains(got[1], "Save resume state with agenda.set (or agenda.clear) before calling ws/compact.") || !strings.Contains(got[1], "Wrap up the current step and end your turn") {
 		t.Fatalf("initial hard steer = %q", got)
 	}
 
@@ -384,7 +384,7 @@ func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
 	if len(p.steers) != 1 || c.compactWorkerBand != 1 || c.compactHardInterrupt {
 		t.Fatalf("soft steer = %q band=%d interrupt=%v", p.steers, c.compactWorkerBand, c.compactHardInterrupt)
 	}
-	for _, want := range []string{"at your judgment", "summary", "reread", `{"<key>": {"value": ...}}`} {
+	for _, want := range []string{"at your judgment", "agenda.set", "ws/compact"} {
 		if !strings.Contains(p.steers[0], want) {
 			t.Fatalf("soft steer missing %q: %q", want, p.steers[0])
 		}
@@ -682,7 +682,7 @@ func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) 
 		return len(rc.snapshot()) == 3
 	})
 	steerPrompt := rc.snapshot()[2]
-	if !strings.Contains(steerPrompt.Text, "ws/compact") || !strings.Contains(steerPrompt.Text, "summary") || strings.Contains(steerPrompt.Text, "lead_summary") {
+	if !strings.Contains(steerPrompt.Text, "ws/compact") || strings.Contains(steerPrompt.Text, "agenda_updates") || strings.Contains(steerPrompt.Text, "lead_summary") {
 		t.Fatalf("unexpected ACP compaction steer text: %q", steerPrompt.Text)
 	}
 	var bandAfterSteer int
@@ -729,17 +729,17 @@ func TestDurableWerkWorkerCompactionGuidanceIncludesSummaryAndReread(t *testing.
 	if !c.workerAcceptsCompactionSummary() {
 		t.Fatal("durable Werk worker should accept summary + reread")
 	}
-	if hint := c.workerCompactCallHint(); !strings.Contains(hint, "summary") || !strings.Contains(hint, "reread") || strings.Contains(hint, "lead_summary") {
-		t.Fatalf("Werk workerCompactCallHint missing summary/reread guidance: %q", hint)
+	if hint := c.workerCompactCallHint(); !strings.Contains(hint, "agenda.set") || !strings.Contains(hint, "ws/compact") || strings.Contains(hint, "lead_summary") || strings.Contains(hint, "agenda_updates") {
+		t.Fatalf("Werk workerCompactCallHint missing agenda.set/ws/compact guidance: %q", hint)
 	}
 	tok := int64(210_000)
 	c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
-	if hardText := c.workerHardSteerText(500_000); !strings.Contains(hardText, "summary") || !strings.Contains(hardText, "reread") || strings.Contains(hardText, "lead_summary") {
-		t.Fatalf("Werk workerHardSteerText missing summary/reread guidance: %q", hardText)
+	if hardText := c.workerHardSteerText(500_000); !strings.Contains(hardText, "agenda.set") || !strings.Contains(hardText, "ws/compact") || strings.Contains(hardText, "lead_summary") || strings.Contains(hardText, "agenda_updates") {
+		t.Fatalf("Werk workerHardSteerText missing agenda.set/ws/compact guidance: %q", hardText)
 	}
 	c.stageCompactionNudge(500_000)
-	if !strings.Contains(c.compactNudge.text, "summary") || !strings.Contains(c.compactNudge.text, "reread") || strings.Contains(c.compactNudge.text, "lead_summary") || strings.Contains(c.compactNudge.text, "No summary prose is requested") {
-		t.Fatalf("Werk settle-time compaction nudge = %q, want summary/reread guidance", c.compactNudge.text)
+	if !strings.Contains(c.compactNudge.text, "agenda.set") || !strings.Contains(c.compactNudge.text, "ws/compact") || strings.Contains(c.compactNudge.text, "lead_summary") || strings.Contains(c.compactNudge.text, "agenda_updates") {
+		t.Fatalf("Werk settle-time compaction nudge = %q, want agenda.set/ws/compact guidance", c.compactNudge.text)
 	}
 }
 

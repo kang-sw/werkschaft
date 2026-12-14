@@ -59,15 +59,19 @@ func TestRetentionRuntimeWriterCoalescesPressure(t *testing.T) {
 	retentionAccounting(t, s)
 }
 
-func TestRetentionRuntimeHardSessionCapWithTiers(t *testing.T) {
+func TestRetentionRuntimeHardSessionCapWithTiersSmall(t *testing.T) {
+	testRetentionRuntimeHardSessionCapWithTiers(t, fastStress)
+}
+
+func testRetentionRuntimeHardSessionCapWithTiers(t *testing.T, sc stressScale) {
 	for _, windows := range []bool{false, true} {
 		t.Run(fmt.Sprint(windows), func(t *testing.T) {
-			s, _ := openTest(t, tempRoot(t), func(o *Options) {
-				o.Limits = Limits{SessionBytes: 4 * mib, TotalBytes: 6 * mib, RawBytes: mib, BodyBytes: 256 * kib, Retention: 365 * 24 * time.Hour}
+			s, _ := sc.open(t, tempRoot(t), func(o *Options) {
+				o.Limits = sc.lim(Limits{SessionBytes: 4 * mib, TotalBytes: 6 * mib, RawBytes: mib, BodyBytes: 256 * kib, Retention: 365 * 24 * time.Hour})
 				o.IdleCheckInterval = -1
 			})
 			for seq := uint64(1); seq <= 40; seq++ {
-				retentionPayload(t, s, "sess", seq, windows && seq%4 == 0)
+				retentionPayloadSized(t, s, sc.n(250*1024), "sess", seq, windows && seq%4 == 0)
 				if seq%4 == 0 {
 					flush(t, s)
 				}

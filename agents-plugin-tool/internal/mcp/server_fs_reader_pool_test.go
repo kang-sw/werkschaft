@@ -18,16 +18,16 @@ func TestFSReadersKeepOversizedLinesAndResetBetweenFiles(t *testing.T) {
 	path := filepath.Join(root, "long.txt")
 
 	// Stop after the first long line, then reopen with a different offset.
-	text, err := fsRead(nil, path, 0, 1)
+	text, err := fsRead(fsLimits{}, nil, path, 0, 1)
 	if err != nil || !strings.HasPrefix(text, "1\t"+fsCutLine(long)+"\n") || !strings.Contains(text, "more lines") {
 		t.Fatalf("long text read: %q, %v", text, err)
 	}
-	text, err = fsRead(nil, path, 1, 1)
+	text, err = fsRead(fsLimits{}, nil, path, 1, 1)
 	if err != nil || text != "2\tnext needle\n" {
 		t.Fatalf("read after early return: %q, %v", text, err)
 	}
 
-	text, err = fsReadJSON(nil, path, 0, 0, 0, 262144)
+	text, err = fsReadJSON(fsLimits{}, nil, path, 0, 0, 0, 262144)
 	if err != nil {
 		t.Fatal(err)
 	}

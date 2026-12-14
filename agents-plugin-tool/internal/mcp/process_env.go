@@ -128,6 +128,10 @@ type ServerOptions struct {
 	// host. When nil and Live implements ConvHost, NewServerWithOptions binds
 	// Live automatically.
 	Conv ConvHost
+	// Transcript is the dashboard daemon's caller-scoped transcript
+	// search/read host. When nil and Live implements TranscriptHost,
+	// NewServerWithOptions binds Live automatically.
+	Transcript TranscriptHost
 	// Studio is the Rig Studio pack host; nil binds Live when it implements StudioHost.
 	Studio StudioHost
 	// ConvHistoryAccess is the process start-time snapshot of the bound hosted
@@ -352,6 +356,12 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	if s.conv == nil && opts.Live != nil {
 		if host, ok := opts.Live.(ConvHost); ok {
 			s.conv = host
+		}
+	}
+	s.transcript = opts.Transcript
+	if s.transcript == nil && opts.Live != nil {
+		if host, ok := opts.Live.(TranscriptHost); ok {
+			s.transcript = host
 		}
 	}
 	s.studio = opts.Studio
@@ -749,7 +759,6 @@ func (s *Server) Close() {
 		s.whiteboardAgentQueue.close()
 	}
 	s.live.close()
-	s.compactDrafts.reset()
 	d := &s.dashboard
 	d.mu.Lock()
 	if d.nudges != nil && !d.nudgesClosed {

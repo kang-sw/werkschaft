@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/gitbatch"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
@@ -801,6 +802,10 @@ func (s *Server) handleGitSearch(ctx context.Context, id json.RawMessage, args m
 		return toolErrorTextResponse(id, fmt.Sprintf("%s: %v", tool, err))
 	}
 	text, err := runGitSearch(ctx, s.environ(), repo, matched, req)
+	if errors.Is(err, wsdo.ErrPayloadCeiling) {
+		// CallBudget.Exceeded already names the tool.
+		return toolTextResponse(id, "", err)
+	}
 	if err != nil {
 		return toolErrorTextResponse(id, fmt.Sprintf("%s: %v", tool, err))
 	}
@@ -809,8 +814,15 @@ func (s *Server) handleGitSearch(ctx context.Context, id json.RawMessage, args m
 
 // runGitSearch runs req in repo, discovery bounded by root, and returns its
 // output, capped, or git's stderr as the error. environ is the caller
-// process's environment; git is resolved from its PATH.
+// process's environment; git is resolved from its PATH. Inside ws/do (a
+// CallBudget on ctx) the output cap lifts to the budget ceiling and output
+// past it fails closed instead of being cut.
 func runGitSearch(ctx context.Context, environ []string, repo, root string, req gitSearchRequest) (string, error) {
+	budget, inDo := wsdo.CallBudgetFrom(ctx)
+	outputCap := gitSearchOutputCap
+	if inDo {
+		outputCap = budget.Max()
+	}
 	if req.readsWorktree() {
 		if err := wsdashboard.NewProviderCredentialProtection().CheckGitWorktreeCredentials(); err != nil {
 			return "", err
@@ -828,13 +840,17 @@ func runGitSearch(ctx context.Context, environ []string, repo, root string, req 
 	// The cap and the timeout cancel; Bound makes that end git's whole
 	// process tree, which a plain kill does not reach on Windows.
 	gitbatch.Bound(cmd)
-	stdout := &gitSearchBuffer{limit: gitSearchOutputCap, full: cancel}
+	stdout := &gitSearchBuffer{limit: outputCap, full: cancel}
 	stderr := &gitSearchBuffer{limit: gitSearchStderrCap}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	runErr := cmd.Run()
 	out := stdout.buf.String()
 	if stdout.truncated {
+		if inDo {
+			// git was stopped at the ceiling, so the full size is unknown.
+			return "", budget.Exceeded(gitSearchTool, -1, "paths, revisions, or options such as --max-count=<n>")
+		}
 		if i := strings.LastIndexByte(out, '\n'); i >= 0 {
 			out = out[:i+1]
 		}

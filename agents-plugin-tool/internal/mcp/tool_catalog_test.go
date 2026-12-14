@@ -13,15 +13,45 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp/toolgen"
 	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wscompact"
 )
 
-func TestCompactSummarySchemaParity(t *testing.T) {
-	tool := compactTool()
-	got := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)["summary"]
-	if !reflect.DeepEqual(got, wscompact.LeadSummarySchema()) {
-		t.Fatalf("summary schema drift:\n%s", mustGoldenJSON(t, got))
+// compactHintDescription is the exact advertised hint description (D5 f1).
+const compactHintDescription = "Optional key context hint passed to the compactor."
+
+// assertCompactSchema checks that a compact tool advertises exactly
+// session_key (required) plus the optional hint, so ws/compact() stays valid
+// without arguments.
+func assertCompactSchema(t *testing.T, tool map[string]any, label string) {
+	t.Helper()
+	schema, _ := tool["inputSchema"].(map[string]any)
+	props, _ := schema["properties"].(map[string]any)
+	if len(props) != 2 || props["session_key"] == nil || props["hint"] == nil {
+		t.Fatalf("%s compact schema properties = %v, want session_key and hint", label, props)
 	}
+	var hint map[string]any
+	if raw, err := json.Marshal(props["hint"]); err != nil || json.Unmarshal(raw, &hint) != nil {
+		t.Fatalf("%s compact hint property is not an object: %v", label, props["hint"])
+	}
+	if hint["type"] != "string" || hint["description"] != compactHintDescription {
+		t.Fatalf("%s compact hint property = %v, want string %q", label, hint, compactHintDescription)
+	}
+	var required []string
+	switch req := schema["required"].(type) {
+	case []string:
+		required = req
+	case []any:
+		for _, v := range req {
+			s, _ := v.(string)
+			required = append(required, s)
+		}
+	}
+	if slices.Contains(required, "hint") {
+		t.Fatalf("%s compact hint must stay optional; required = %v", label, required)
+	}
+}
+
+func TestCompactZeroArgSchemaParity(t *testing.T) {
+	assertCompactSchema(t, compactTool(), "compactTool")
 }
 
 func TestGeneratedToolsMutationIsolation(t *testing.T) {
@@ -126,7 +156,7 @@ const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.m
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 173 || len(entries) != len(defs) {
+	if len(defs) != 175 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -175,25 +205,25 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		t.Fatal("unknown metadata")
 	}
 	t.Run("visible transformed schemas", func(t *testing.T) {
-		compact := compactToolWithoutSummary(compactTool())
+		compact := compactTool()
 		rendered := RenderBriefCatalog([]map[string]any{compact}, BriefCatalogOptions{})
 		for _, hidden := range []string{"summary:", "summary?:", "session_key:", "format:"} {
 			if strings.Contains(rendered, hidden) {
-				t.Fatalf("stripped parameter %s:\n%s", hidden, rendered)
+				t.Fatalf("unexpected parameter %s:\n%s", hidden, rendered)
 			}
 		}
-		full := RenderBriefCatalog([]map[string]any{compactTool()}, BriefCatalogOptions{})
-		if !strings.Contains(full, "summary?:") {
-			t.Fatal("summary lost from full schema")
+		if !strings.Contains(rendered, "function compact(args?: { hint?: string }): Record<string, unknown>;") {
+			t.Fatalf("expected optional-args compact signature in catalog:\n%s", rendered)
 		}
 		detail, ok := ToolCatalogDetailForTool(compact, BriefCatalogOptions{})
 		if !ok || strings.Contains(detail.Signature, "summary") || !strings.Contains(detail.Signature, "session_key:") {
 			t.Fatalf("detail: %+v", detail)
 		}
-		for _, param := range detail.Parameters {
-			if param.Name == "summary" {
-				t.Fatal("detail resurrected summary")
-			}
+		hasParam := func(name string) bool {
+			return slices.ContainsFunc(detail.Parameters, func(p ToolCatalogParameterDetail) bool { return p.Name == name })
+		}
+		if len(detail.Parameters) != 2 || !hasParam("session_key") || !hasParam("hint") {
+			t.Fatalf("unexpected compact parameters: %+v", detail.Parameters)
 		}
 		visible := generatedToolDefsByNames("ext.chat.search", "git.status")
 		output := RenderBriefCatalog(visible, BriefCatalogOptions{})
@@ -242,6 +272,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		f.server.conv = &fakeConvHost{access: map[string]bool{"lead": true}}
 		f.server.extChat = extChatTestHost(t)
 		f.server.extChatListed = []string{"chat-test"}
+		f.server.transcript = newFakeTranscriptHost()
 		commands := &userCommandTestHost{leads: map[string]bool{"lead": true}}
 		f.server.userCommands = func() UserCommandHost { return commands }
 		f.server.descriptorResolved = true

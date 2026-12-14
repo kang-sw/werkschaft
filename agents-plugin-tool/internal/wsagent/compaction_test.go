@@ -655,7 +655,7 @@ func TestCompactionAdvisoryTurnAtIdle(t *testing.T) {
 	eventually(t, "idle advisory", func() bool { return len(h.userInputs(holder)) == 2 })
 	h.quiesce(id)
 	got := h.userInputs(holder)
-	const advisory = "Context usage is 72000 tokens (90%); advisory point 70000 tokens (88%). Call ws/compact directly at a safe boundary with the carry-forward fields in summary (and agenda_updates if your agenda needs updating)."
+	const advisory = "Context usage is 72000 tokens (90%); advisory point 70000 tokens (88%). Save resume state with agenda.set (or agenda.clear) before calling ws/compact at a safe boundary."
 	if got[1] != advisory {
 		t.Fatalf("advisory turn = %q", got[1])
 	}
@@ -687,7 +687,7 @@ func TestCompactionAdvisoryTurnAtIdle(t *testing.T) {
 		nh.runner.conv(nid).do(func() { nh.runner.conv(nid).handle(compactionUsage(72000)) })
 		nh.holders.out(nholder, turnLines("sess-1", "u1", "first")...)
 		eventually(t, "native idle advisory", func() bool { return len(nh.userInputs(nholder)) == 2 })
-		const nativeAdvisory = "Context usage is 72000 tokens (90%); advisory point 70000 tokens (88%). Call ws/compact directly at a safe boundary before continuing (include agenda_updates if your agenda needs updating). No summary prose is requested."
+		const nativeAdvisory = "Context usage is 72000 tokens (90%); advisory point 70000 tokens (88%). Save resume state with agenda.set (or agenda.clear) before calling ws/compact at a safe boundary. No summary prose is requested."
 		if got := nh.userInputs(nholder)[1]; got != nativeAdvisory {
 			t.Fatalf("native advisory turn = %q", got)
 		}

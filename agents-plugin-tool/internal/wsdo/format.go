@@ -11,12 +11,50 @@ import (
 	"github.com/dop251/goja"
 )
 
+// SpillThreshold is the outer return body size above which a hosted ws/do
+// run writes the body to a file and returns a one-line nudge (16 KiB).
+const SpillThreshold = 16 << 10
+
+// Spiller persists a complete outer return body. ext is "txt" for a JS string
+// (written verbatim) or "json" for any other value. It returns the absolute
+// path written.
+type Spiller func(content []byte, ext string) (path string, err error)
+
+// returnTruncateHint closes the truncation notice of an outer success body:
+// the caller can shrink the value itself before returning it.
+const returnTruncateHint = "; filter or slice the value in JS before returning"
+
 // FormatSuccess renders the return value followed by a bounded call trace.
 func FormatSuccess(val any, hasVal bool, trace []TraceEntry, totalMS int64, limits Limits) string {
 	return formatSuccess(val, hasVal, trace, totalMS, limits, true)
 }
 
+// FormatResult renders a finished Run like Run does, but spills a successful
+// return body larger than SpillThreshold through spill when spill != nil.
+// trace is the caller's RunOptions.Trace. Without a spill it returns exactly
+// what Run stored in Result.Formatted; a failed spill falls back to that.
+func FormatResult(result Result, trace bool, limits Limits, spill Spiller) string {
+	l := normalizeLimits(limits)
+	if result.Err != nil {
+		return FormatError(resultHeaderErr(result), result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
+	}
+	return formatSuccessSpill(result.Value, result.HasValue, result.Trace, result.TotalMS, l, retainTrace(result, trace), spill)
+}
+
+// resultHeaderErr mirrors Run's deferred error header: a static refusal with
+// diagnostics leads with their count, the diagnostics following it.
+func resultHeaderErr(result Result) error {
+	if result.StaticRefused && len(result.StaticDiagnostics) > 0 {
+		return fmt.Errorf("static validation failed (%d issue(s))", len(result.StaticDiagnostics))
+	}
+	return result.Err
+}
+
 func formatSuccess(val any, hasVal bool, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool) string {
+	return formatSuccessSpill(val, hasVal, trace, totalMS, limits, includeTrace, nil)
+}
+
+func formatSuccessSpill(val any, hasVal bool, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool, spill Spiller) string {
 	result := "(ok)"
 	if v, ok := val.(goja.Value); ok {
 		if goja.IsUndefined(v) {
@@ -37,9 +75,42 @@ func formatSuccess(val any, hasVal bool, trace []TraceEntry, totalMS int64, limi
 		if err := json.Compact(&compact, b.Bytes()); err != nil {
 			return FormatError(err, nil, nil, trace, totalMS, limits)
 		}
+		// The threshold measures the inlined body alone, never the trace.
+		if spill != nil && compact.Len() > SpillThreshold {
+			if nudge, ok := spillReturn(val, compact.Bytes(), spill); ok {
+				return formatResponse(nudge, "", trace, totalMS, limits, includeTrace)
+			}
+		}
 		result = compact.String()
 	}
-	return formatResponse(result, trace, totalMS, limits, includeTrace)
+	return formatResponse(result, returnTruncateHint, trace, totalMS, limits, includeTrace)
+}
+
+// spillReturn writes the complete body and returns the one-line nudge that
+// replaces it. A JS string is written as its raw text; any other value as
+// valid two-space indented JSON so line-oriented readers can page it.
+func spillReturn(val any, compact []byte, spill Spiller) (string, bool) {
+	var content []byte
+	ext := "json"
+	if s, ok := val.(string); ok {
+		// The JSON body replaced invalid UTF-8 the same way; valid text is verbatim.
+		content, ext = []byte(strings.ToValidUTF8(s, "\ufffd")), "txt"
+	} else {
+		var pretty bytes.Buffer
+		if err := json.Indent(&pretty, compact, "", "  "); err != nil {
+			return "", false
+		}
+		content = pretty.Bytes()
+	}
+	path, err := spill(content, ext)
+	if err != nil || path == "" {
+		return "", false
+	}
+	lines := bytes.Count(content, []byte("\n"))
+	if len(content) > 0 && content[len(content)-1] != '\n' {
+		lines++
+	}
+	return fmt.Sprintf("return value (%d bytes, %d lines) written to %s; filter or slice in JS before returning, delegate the path to a subagent, or inspect selectively with fs.grep/paged fs.read (avoid full-reading large raw dumps)", len(content), lines, path), true
 }
 
 // FormatError retains the primary error, secondary cleanup failure and static
@@ -58,10 +129,12 @@ func FormatError(err error, secondary error, diagnostics []Diagnostic, trace []T
 	for _, d := range diagnostics {
 		fmt.Fprintf(&b, "\nL%d %s", d.Line, formatOneLine(d.Message))
 	}
-	return formatResponse(b.String(), trace, totalMS, limits, true)
+	return formatResponse(b.String(), "", trace, totalMS, limits, true)
 }
 
-func formatResponse(result string, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool) string {
+// formatResponse truncates result to the return budget, closing its notice
+// with hint, then appends the bounded trace when includeTrace is set.
+func formatResponse(result, hint string, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool) string {
 	limits = normalizeLimits(limits)
 	total, ret := limits.MaxTotalBytes, limits.MaxReturnBytes
 	if total < 0 {
@@ -73,7 +146,7 @@ func formatResponse(result string, trace []TraceEntry, totalMS int64, limits Lim
 	if ret > total {
 		ret = total
 	}
-	result = formatTruncate(result, ret)
+	result = formatTruncateHint(result, ret, hint)
 	if !includeTrace {
 		return result
 	}
@@ -121,6 +194,12 @@ func formatOneLine(s string) string {
 // formatTruncate includes its notice in the byte budget. Very small budgets
 // cannot hold a full byte notice; they receive as much of that notice as fits.
 func formatTruncate(s string, budget int) string {
+	return formatTruncateHint(s, budget, "")
+}
+
+// formatTruncateHint is formatTruncate with hint appended inside the notice's
+// brackets; the hint counts against the budget like the rest of the notice.
+func formatTruncateHint(s string, budget int, hint string) string {
 	if budget <= 0 {
 		return ""
 	}
@@ -130,14 +209,14 @@ func formatTruncate(s string, budget int) string {
 	}
 	keep := budget
 	for {
-		notice := fmt.Sprintf("... [truncated %d bytes]", len(s)-keep)
+		notice := fmt.Sprintf("... [truncated %d bytes%s]", len(s)-keep, hint)
 		next := budget - len(notice)
 		if next < 0 {
 			return formatUTF8Prefix(notice, budget)
 		}
 		next = len(formatUTF8Prefix(s, next))
 		if next >= keep {
-			return s[:keep] + fmt.Sprintf("... [truncated %d bytes]", len(s)-keep)
+			return s[:keep] + fmt.Sprintf("... [truncated %d bytes%s]", len(s)-keep, hint)
 		}
 		keep = next
 	}

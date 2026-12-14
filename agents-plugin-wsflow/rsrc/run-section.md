@@ -26,7 +26,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 
 - Show raw output and stop on a malformed report. Digest status, landed work, decisions, open items, and tests; relay `tell_user` and `ask` in the user's language without adding or dropping anything.
 - Before any HEAD-relative write, check `git.status`: stay on `impl` if continuing, else commit or stash and restore the starting branch.
-- **`done` + `next: merge`:** release any checkout, then call `{{.McpNamespace}}/git.merge` (auto on `merge_confirm: skip`, else on approval); in serial mode, sequence merges after any in-flight immediate sweep. Follow `### Git` on watermark diagnostics or any non-`merged` status (send conflicts to Delegate), and ask to close the parent epic if its last open child landed.
+- **`done` + `next: merge`:** release any checkout, then call `{{.McpNamespace}}/git.merge` (auto on `merge_confirm: skip`, else on approval); in serial mode, sequence merges after any active immediate sweep. Follow `### Git` on watermark diagnostics or any non-`merged` status (send conflicts to Delegate), and ask to close the parent epic if its last open child landed.
 - **`done` + `next: keep-branch`:** keep `impl` and `HEAD`; merge mid-ticket only for a dependency via the same gate.
 - **`ask-user`:** answer with source if settled; else ask the user and resume or merge under the same gates.
 - **`blocked` + `next: retry`:** retry **once total per run** with the retry playbook on the same branch and `retry_context:`; a second retry or failed `xlarge` goes to the user.
@@ -40,7 +40,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 - Get approval once per run (worktree or parallel instructions count), run **Bundled launch** `ticket-batch-selector` (pass `not-assigned` if given), authority: "read-only", and show its batch unless approved (its size is the cap).
 - Per ticket: finish **Spawn 1–3**, call `{{.McpNamespace}}/git.resolve_impl_branch` and `worktree.acquire(profile: "full")`, then launch with `worktree: <path>` (`root_override` plus `worktree` on fallback) and `Branch: <branch>`, handling arrivals as they land.
 - Follow any route verdict other than `continue` as reported, integrating per active parallel mode. When no parallel mode section is injected, plan two or more same-target branches with `{{.McpNamespace}}/git.merge_plan(format: "json")` (32-branch batches, landing clean waves serially, replanning after each wave, and parallelizing conflict clusters only when mutually listed in `parallel_safe_with`), or land one branch at a time and compare any moved target against `git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch>` before `git.merge`, sending any interaction or conflict to Delegate.
-- On `review_watermark_sweep`, launch the parallel snapshot sweep per `{{.SkillNamespace}}:lead-review` (`### Immediate sweep`) and keep landing clean merges while it runs; follow `### Git` on any merge refusal or watermark diagnostic.
+- On `review_watermark_sweep`, claim and commit the reported range on the review track, launch the parallel snapshot sweep per `{{.SkillNamespace}}:lead-review` (`### Immediate sweep`) — including while earlier claimed sweeps run — and keep landing clean merges; follow `### Git` on any merge refusal or watermark diagnostic.
 
 ### End the turn
 

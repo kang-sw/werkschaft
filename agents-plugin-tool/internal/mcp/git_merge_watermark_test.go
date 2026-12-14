@@ -392,7 +392,7 @@ func TestWatermarkLandedMergeHandoffMatrix(t *testing.T) {
 					t.Fatalf("range must use full SHAs: %s..%s", frontier, r.Commit)
 				}
 				if tc.want == "review_watermark_sweep" {
-					for _, want := range []string{frontier + ".." + r.Commit, "Serial:", "Parallel route or parallel-worktree mode:", "Stamp: return", "Unless an immediate sweep is already in flight on " + track + " (then launch nothing)"} {
+					for _, want := range []string{frontier + ".." + r.Commit, "Serial:", "Parallel route or parallel-worktree mode:", "Stamp: return", "First record review.stamp(base: " + frontier + ", head: " + r.Commit + `, verdict: "claimed") on ` + track + " and commit it", "even while earlier claimed sweeps run"} {
 						if !strings.Contains(d.Resolution, want) {
 							t.Fatalf("missing %q: %+v", want, d)
 						}

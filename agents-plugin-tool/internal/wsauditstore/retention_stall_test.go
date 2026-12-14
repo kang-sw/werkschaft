@@ -14,9 +14,16 @@ import (
 
 func stalledRetentionFixture(t *testing.T) (*Store, *fakeClock, *syncBuffer) {
 	t.Helper()
-	s, clock, log := retentionFixture(t)
+	return stalledRetentionFixtureScaled(t, fullStress)
+}
+
+// stalledRetentionFixtureScaled is stalledRetentionFixture with its caps and
+// payloads scaled by sc.
+func stalledRetentionFixtureScaled(t *testing.T, sc stressScale) (*Store, *fakeClock, *syncBuffer) {
+	t.Helper()
+	s, clock, log := retentionFixtureScaled(t, sc)
 	for seq := uint64(1); seq <= 14; seq++ {
-		retentionPayload(t, s, "parked", seq, false)
+		retentionPayloadSized(t, s, sc.n(250*1024), "parked", seq, false)
 	}
 	flush(t, s)
 	retentionRun(t, s)
@@ -76,10 +83,14 @@ func TestRetentionStallCutRearmsAndFreezes(t *testing.T) {
 	retentionAccounting(t, s)
 }
 
-func TestRetentionStallSweepAndObservedCloseRearm(t *testing.T) {
+func TestRetentionStallSweepAndObservedCloseRearmSmall(t *testing.T) {
+	testRetentionStallSweepAndObservedCloseRearm(t, fastStress)
+}
+
+func testRetentionStallSweepAndObservedCloseRearm(t *testing.T, sc stressScale) {
 	for _, trigger := range []string{"explicit", "scheduled", "touch"} {
 		t.Run(trigger, func(t *testing.T) {
-			s, _, _ := stalledRetentionFixture(t)
+			s, _, _ := stalledRetentionFixtureScaled(t, sc)
 			var closed atomic.Bool
 			windowWriter(t, s, func() error {
 				s.opts.IsAlive = func(string) bool { return !closed.Load() }
@@ -148,10 +159,14 @@ func TestRetentionStallTotalCrossingEvictsProtected(t *testing.T) {
 	retentionAccounting(t, s)
 }
 
-func TestRetentionStallConfigAndDeleteRearm(t *testing.T) {
+func TestRetentionStallConfigAndDeleteRearmSmall(t *testing.T) {
+	testRetentionStallConfigAndDeleteRearm(t, fastStress)
+}
+
+func testRetentionStallConfigAndDeleteRearm(t *testing.T, sc stressScale) {
 	for _, trigger := range []string{"limits", "delete"} {
 		t.Run(trigger, func(t *testing.T) {
-			s, _, _ := stalledRetentionFixture(t)
+			s, _, _ := stalledRetentionFixtureScaled(t, sc)
 			start := retentionPassCount(t, s)
 			if trigger == "limits" {
 				windowWriter(t, s, func() error { s.limits.Retention += time.Hour; return nil })

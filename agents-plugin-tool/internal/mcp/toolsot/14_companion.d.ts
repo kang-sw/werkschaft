@@ -28,7 +28,7 @@ declare namespace ws {
     /**
      * Set the companion facial expression (idle, idle_doze, focused, half_lid, cry, happy, wink, merong, annoyed).
      * @tier 2
-     * @brief Set the companion facial expression (idle, idle_doze, focused, half_lid, cry, happy, wink, merong, annoyed).
+     * @brief Set the companion facial expression; ws/doc lists expression ids.
      */
     function face(args: {
       /**
@@ -52,7 +52,7 @@ declare namespace ws {
     /**
      * Trigger a companion gesture and optional prop (e.g. wave, point, headrub, coffee, knock_startle, annoyed_tap, wakeup_jolt, phone_buzz, phone_pickup, phone_typing, phone_putdown, phone_merong_facedown).
      * @tier 2
-     * @brief Trigger a companion gesture with an optional prop and duration; available actions depend on the active rig.
+     * @brief Trigger a companion gesture with optional prop and duration; actions depend on the active rig.
      */
     function motion(args: {
       /**

@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func compactionSlotRegistry(t *testing.T, harness string) (*wscred.AccountSlotRegistry, string) {
@@ -204,7 +205,7 @@ func TestCompactionSlotPinnedWorkerWithoutResumeStillRotates(t *testing.T) {
 	h.holders.set(func() { original = h.holders.holders[holder] })
 	c := h.runner.conv(id)
 	const rev = uint64(7)
-	req := &compactRequest{stage1: true, targetSlotID: "slot-next", slotOverrideRev: rev}
+	req := &compactRequest{targetSlotID: "slot-next", slotOverrideRev: rev}
 	c.do(func() {
 		c.commitHarnessSlotCursor(slotCursor{rev: rev})
 		c.compactPending = req
@@ -216,7 +217,7 @@ func TestCompactionSlotPinnedWorkerWithoutResumeStillRotates(t *testing.T) {
 	})
 	assertRevisionFailoverSlot(t, c, "slot-next", "", rev)
 	c.do(func() {
-		if req.err != nil || c.proc == nil || c.compactStage1Active || c.rec.PendingCompaction == nil ||
+		if req.err != nil || c.proc == nil || c.rec.PendingCompaction == nil ||
 			!strings.Contains(c.rec.PendingCompaction.Note, `<compaction-checkpoint role="worker">`) {
 			t.Errorf("pinned worker was retired without a replacement checkpoint: err=%v pending=%+v", req.err, c.rec.PendingCompaction)
 		}
@@ -235,7 +236,7 @@ func TestCompactionSlotPinnedWorkerWithoutResumeStillRotates(t *testing.T) {
 			}
 		}
 		if userInputs != 1 {
-			t.Errorf("pinned worker dispatched stage 1 or native compaction: user inputs=%d", userInputs)
+			t.Errorf("pinned worker dispatched a prompt or native compaction: user inputs=%d", userInputs)
 		}
 	})
 	if inputs := h.userInputs(h.holder(id)); len(inputs) != 0 {
@@ -255,11 +256,10 @@ func TestCompactionSlotPinnedRequestOverridesSummaryCompactor(t *testing.T) {
 		name   string
 		target string
 		rev    uint64
-		stage1 bool
 	}{
 		{name: "target_only", target: "slot-next"},
 		{name: "revision_only", rev: 7},
-		{name: "target_and_revision_skip_stage1", target: "slot-next", rev: 7, stage1: true},
+		{name: "target_and_revision", target: "slot-next", rev: 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg, slotDir := compactionSlotRegistry(t, BackendCodex)
@@ -282,7 +282,7 @@ func TestCompactionSlotPinnedRequestOverridesSummaryCompactor(t *testing.T) {
 			key := c.record().WSKey
 			const previousRev = uint64(3)
 			wantRev := max(previousRev, tc.rev)
-			req := &compactRequest{resume: true, stage1: tc.stage1, lead: testLeadSummary(), targetSlotID: tc.target, slotOverrideRev: tc.rev}
+			req := &compactRequest{resume: true, lead: testLeadSummary(), targetSlotID: tc.target, slotOverrideRev: tc.rev}
 			c.do(func() {
 				c.update(func(rec *Record) { rec.stampAccountSlot(previousRev) })
 				c.commitHarnessSlotCursor(slotCursor{rev: wantRev})
@@ -395,7 +395,7 @@ func TestPooledSummarySlotPeekAndCacheNoIO(t *testing.T) {
 }
 
 func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
-	for _, mode := range []string{"success", "failure", "self_success", "interrupt", "threshold_interrupt"} {
+	for _, mode := range []string{"success", "failure", "repair_success", "interrupt", "threshold_interrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			reg, _ := compactionSlotRegistry(t, BackendAgy)
 			// The shared helper writes Codex credentials for non-Claude harnesses.
@@ -417,8 +417,8 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			if mode == "failure" {
 				pool.err = context.DeadlineExceeded
 			}
-			if mode == "self_success" {
-				pool.results = []summaryPoolResult{{err: ErrSchemaViolation}, {raw: `{"current_work":"worker self checkpoint"}`}}
+			if mode == "repair_success" {
+				pool.results = []summaryPoolResult{{err: ErrSchemaViolation}, {raw: `{"current_work":"worker repaired checkpoint"}`}}
 			}
 			installPooledSummary(t, runner, pool)
 			lead, err := runner.CreateLead(BackendAgy, runner.opts.Config.RepoRoot, LeadOptions{})
@@ -468,19 +468,30 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 				t.Fatalf("retired before summary: %d", len(starts))
 			}
 			if strings.Contains(mode, "interrupt") {
+				// A threshold rotation retired its holder before the summary, so
+				// the interrupt lands on the deterministic fallback and respawns;
+				// the account-slot rotation keeps its holder and aborts in place.
+				retired := mode == "threshold_interrupt"
 				var pending *pendingRotation
 				c.do(func() { pending = c.summaryPending })
 				if _, _, err := runner.Interrupt(worker.ID); err != nil {
 					t.Fatal(err)
 				}
-				select {
-				case <-pending.done:
-				default:
-					t.Fatal("Interrupt returned without finishing rotation")
+				if retired {
+					wstestutil.WaitSignal(t, "retired rotation settled", pending.done)
+					if err := awaitRotation(pending); err != nil {
+						t.Fatalf("interrupted retired rotation failed: %v", err)
+					}
+				} else {
+					select {
+					case <-pending.done:
+					default:
+						t.Fatal("Interrupt returned without finishing rotation")
+					}
 				}
 				waitWSCompact(t, "interrupted worker report delivered", func() bool { mu.Lock(); defer mu.Unlock(); return len(reports) == 1 })
 				c.do(func() {
-					if c.rec.TurnOpen || c.rec.PendingCompaction != nil || c.summaryPending != nil || c.compactCommand || c.compactResume || c.compactResumeInternal || c.compactOrigin != "" {
+					if c.rec.TurnOpen || c.rec.PendingCompaction != nil && !retired || c.summaryPending != nil || c.compactCommand || c.compactResume || c.compactResumeInternal || c.compactOrigin != "" && !retired {
 						t.Errorf("worker not settled after interrupt: open=%v pending=%+v summary=%v command=%v", c.rec.TurnOpen, c.rec.PendingCompaction, c.summaryPending, c.compactCommand)
 					}
 				})
@@ -489,8 +500,11 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 					t.Fatalf("dashboard remains compacting: %+v err=%v", st, err)
 				}
 				starts, _, _ := b.snapshot()
-				if len(starts) != 1 {
-					t.Fatalf("interrupted worker replaced holder: %d", len(starts))
+				if want := map[bool]int{false: 1, true: 2}[retired]; len(starts) != want {
+					t.Fatalf("interrupted worker holders=%d want %d", len(starts), want)
+				}
+				if retired && c.record().SessionID != "" {
+					t.Fatal("interrupted retired rotation resumed the old session")
 				}
 				return
 			}
@@ -507,18 +521,30 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			if len(audit) != 1 || !strings.Contains(audit[0].Out, `<compaction-checkpoint role="worker">`) || (mode == "failure" && !strings.Contains(audit[0].Out, "worker task")) {
 				t.Fatalf("worker checkpoint missing: %+v", audit)
 			}
-			if mode == "self_success" && !strings.Contains(audit[0].Out, "worker self checkpoint") {
+			if mode == "repair_success" && !strings.Contains(audit[0].Out, "worker repaired checkpoint") {
 				t.Fatal(audit[0].Out)
 			}
 			pool.mu.Lock()
 			calls := append([]EphemeralRequest(nil), pool.requests...)
 			pool.mu.Unlock()
-			wantCalls := 1
-			if mode == "failure" || mode == "self_success" {
-				wantCalls = 2
+			// Success stops at pass 1; a rejected summary gets exactly one repair
+			// inside pass 1; per-pass timeouts walk every resolved pass (3 primary
+			// + 2 large when the large tier resolves). The session's own tuple is
+			// never used.
+			wantCalls := map[string][]int{"success": {1}, "repair_success": {2}, "failure": {3, 5}}[mode]
+			if !slices.Contains(wantCalls, len(calls)) {
+				t.Fatalf("worker attempts=%d want one of %v", len(calls), wantCalls)
 			}
-			if len(calls) != wantCalls || (wantCalls == 2 && calls[1].Attribution.Role != "compaction-self-fallback") {
-				t.Fatalf("worker attempts=%+v", calls)
+			for i, call := range calls {
+				if role := call.Attribution.Role; role != summaryRolePrimary && role != summaryRoleLarge {
+					t.Fatalf("attempt %d role=%q", i, role)
+				}
+				if i < 3 && call.Attribution.Role != summaryRolePrimary {
+					t.Fatalf("attempt %d left the primary tier early: %q", i, call.Attribution.Role)
+				}
+			}
+			if mode == "repair_success" && !strings.Contains(calls[1].Prompt, "field=summary rule=nonempty_usable") {
+				t.Fatalf("repair attempt lacks fixed diagnostic: %q", calls[1].Prompt)
 			}
 			mu.Lock()
 			n = len(reports)

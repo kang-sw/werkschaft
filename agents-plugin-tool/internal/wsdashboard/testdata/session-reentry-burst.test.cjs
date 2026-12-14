@@ -415,20 +415,20 @@ test("dashboard-conv-motion suppresses catch-up bursts during return settle wind
   const rectsBefore = rectReads;
   engine.syncEntries([entry("catch-up")], true);
   assert.deepEqual(Array.from(engine.getState().arrivals), [], "catch-up rows must not replay");
-  // Re-entry catch-up deltas during 1500ms settle window must NOT spawn flights or synchronous geometry reads.
+  // Re-entry catch-up deltas during 1500ms settle window must NOT pulse or synchronous geometry reads.
   engine.observe({ turn: "t1", phase: "tool", tool: "read_file", done: 3, failed: 0, exactTokens: 300, hasActivity: true });
   engine.observe({ turn: "t1", phase: "tool", tool: "edit_file", done: 6, failed: 1, exactTokens: 600, hasActivity: true });
-  assert.equal(engine.getState().flights, 0, "catch-up deltas must not launch flights during settle");
+  assert.equal(engine.getState().impacts, 0, "catch-up deltas must not pulse during settle");
   assert.equal(rectReads, rectsBefore, "catch-up tool switch must not force synchronous geometry reads");
 
-  // Once returnSettleMs expires, normal live delta launches flights and syncs geometry cleanly.
+  // Once returnSettleMs expires, fresh rows resume and geometry syncs geometry cleanly.
   now += 1600;
   engine.syncEntries([entry("live-after-settle")], true);
   assert.deepEqual(Array.from(engine.getState().arrivals), ["tool"], "fresh live rows resume after settle");
   engine.syncEntries([entry("catch-up")], true);
   assert.deepEqual(Array.from(engine.getState().arrivals), ["tool"], "seeded catch-up identity never replays");
   engine.observe({ turn: "t1", phase: "tool", tool: "run_command", done: 7, failed: 1, exactTokens: 700, hasActivity: true });
-  assert.equal(engine.getState().flights, 1, "post-settle live delta launches normal flight");
+  assert.equal(engine.getState().impacts, 0, "per-call rows already animated this turn suppress the counter-only pulse");
   assert.ok(rectReads > rectsBefore, "post-settle tool change measures geometry normally");
 });
 

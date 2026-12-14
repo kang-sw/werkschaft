@@ -596,7 +596,11 @@ func (r *Runner) Children(parent ParentRef) []State {
 		if c := r.convs[id]; c != nil {
 			open = append(open, c)
 		} else if rec, ok := r.closedRecordLocked(id); ok {
-			out = append(out, r.memoryClosedState(rec))
+			st := r.memoryClosedState(rec)
+			// A parked child can own a surviving job until BindExecJobs
+			// rehydrates it.
+			st.LiveExec = r.parked[id] && r.observedExecLive(id) > 0
+			out = append(out, st)
 		}
 	}
 	r.mu.Unlock()

@@ -30,12 +30,12 @@ func TestWerkCompactionCarryoverUnavailableNote(t *testing.T) {
 		PriorSummary: func(context.Context) *wscompact.LeadSummary {
 			return wscompact.CarryoverUnavailableSummary()
 		},
-		SummarizeCompaction: func(_ context.Context, req CompactionSummaryRequest) ([]string, bool, error) {
+		SummarizeCompaction: func(_ context.Context, req CompactionSummaryRequest) (CompactionSummaryResult, error) {
 			priors = append(priors, req.PriorSummary)
 			prose := make([]string, len(wscompact.ProseFields()))
 			prose[3] = fmt.Sprintf("work %d", len(priors))
 			prose[6] = fmt.Sprintf("residual %d", len(priors))
-			return prose, true, nil
+			return CompactionSummaryResult{Prose: prose}, nil
 		},
 	})
 	must(t, err)

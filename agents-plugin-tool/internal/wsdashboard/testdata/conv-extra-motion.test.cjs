@@ -91,6 +91,10 @@ function makeFakeElement(tag, opts = {}) {
       if (!el._ctx) el._ctx = makeCanvasCtx(el._ctxLog);
       return el._ctx;
     },
+    matches(sel) {
+      if (sel.includes("summary.au-row")) return (el.tagName === "SUMMARY" && classes.has("au-row")) || classes.has("au-do-head");
+      return false;
+    },
     closest(sel) {
       if (sel === "[data-motion-mute]" && attrs["data-motion-mute"]) return el;
       return el.parentNode && el.parentNode.closest ? el.parentNode.closest(sel) : null;
@@ -107,6 +111,8 @@ function makeFakeElement(tag, opts = {}) {
         if (sel === ".spin") return node.classList.contains("spin");
         if (sel === "[data-motion-mute]") return node.hasAttribute("data-motion-mute");
         if (sel === "[data-conv-turn] .turn-tok" || sel === "[data-conv-turn-tokens]") return node.classList.contains("turn-tok");
+        if (sel.includes("summary.au-row")) return (node.tagName === "SUMMARY" && node.classList.contains("au-row")) || node.classList.contains("au-do-head");
+        if (sel === ".au-tok:not(:empty)") return node.classList.contains("au-tok") && !!node.textContent;
         if (sel === "[data-conv-turn-summary]") return node.hasAttribute("data-conv-turn-summary");
         return false;
       }
@@ -137,6 +143,8 @@ function createHarness(opts = {}) {
   const grid = makeFakeElement("main", { id: "grid", classes: ["dgrid", "live"], attrs: { "data-layout": "auto", "data-tab": "convo", "data-ctab": "convo" }, rect: { left: 0, top: 0, width: 520, height: 320 } });
   const convo = makeFakeElement("section", { id: "convo", classes: ["convo"], rect: { left: 0, top: 0, width: 520, height: 320 } });
   const convlive = makeFakeElement("div", { id: "r-convlive" });
+  const entriesEl = makeFakeElement("div", { id: "r-entries" });
+  convo.appendChild(entriesEl);
   convo.appendChild(convlive);
   grid.appendChild(convo);
 
@@ -304,7 +312,7 @@ function createHarness(opts = {}) {
   assert.ok(canvas, "canvas mounted inside .d-conv-motion-overlay");
   canvas._rect = { left: 0, top: 0, width: 520, height: 320 };
 
-  function setLiveDOM({ phase = "idle", tool = "", done = 0, failed = 0, turn = "100", turnTokens = 0, estimated = false, activityAt = nowMs, hasActivity = false, tokenX = 300, tokenWidth = 60, hasFails = false }) {
+  function setLiveDOM({ phase = "idle", tool = "", done = 0, failed = 0, turn = "100", turnTokens = 0, estimated = false, activityAt = nowMs, hasActivity = false, spinTop = 122 }) {
     convlive.children.length = 0;
     const clive = makeFakeElement("div", {
       classes: ["conv", "clive"],
@@ -319,30 +327,9 @@ function createHarness(opts = {}) {
     });
     if (tool) clive.setAttribute("data-tool", tool);
 
-    if (done > 0 || failed > 0 || turnTokens > 0 || estimated) {
-      const turnEl = makeFakeElement("details", { classes: ["turnline"] });
-      const sumEl = makeFakeElement("summary", { classes: ["conv-row", "d-turn-sum"], attrs: { "data-conv-turn": "1" }, rect: { left: 12, top: 14, width: 420, height: 22 } });
-      if (hasFails) {
-        const failEl = makeFakeElement("span", { classes: ["d-turn-fails"], attrs: { "data-conv-turn-fails": "" }, textContent: "실패 " + failed });
-        sumEl.appendChild(failEl);
-      }
-      const tokAttrs = { "data-conv-turn-tokens": "" };
-      if (estimated) tokAttrs["data-estimated"] = "1";
-      else if (turnTokens > 0) tokAttrs["data-tokens"] = String(turnTokens);
-      const tokEl = makeFakeElement("span", {
-        classes: ["turn-tok"],
-        attrs: tokAttrs,
-        textContent: estimated ? "~+1.1k tok" : ("+" + turnTokens + " tok"),
-        rect: { left: tokenX, top: 14, width: tokenWidth, height: 20 }
-      });
-      sumEl.appendChild(tokEl);
-      turnEl.appendChild(sumEl);
-      clive.appendChild(turnEl);
-    }
-
     if (hasActivity) {
-      const act = makeFakeElement("div", { classes: ["activity"], rect: { left: 14, top: 120, width: 260, height: 22 } });
-      const spin = makeFakeElement("span", { classes: ["spin"], rect: { left: 16, top: 122, width: 24, height: 18 } });
+      const act = makeFakeElement("div", { classes: ["activity"], rect: { left: 14, top: spinTop - 2, width: 260, height: 22 } });
+      const spin = makeFakeElement("span", { classes: ["spin"], rect: { left: 16, top: spinTop, width: 24, height: 18 } });
       act.appendChild(spin);
       clive.appendChild(act);
     }
@@ -391,6 +378,29 @@ function createHarness(opts = {}) {
     gmenuBtnOff,
     setExtraMotion: setExtraMotionMock,
     setLiveDOM,
+    entriesEl,
+    // Historical completed-turn footer: lives in #r-entries, never in #r-convlive.
+    addHistoricalTurn(top = 14) {
+      const sum = makeFakeElement("summary", { classes: ["conv-row", "d-turn-sum"], attrs: { "data-conv-turn": "1" } });
+      const tok = makeFakeElement("span", { classes: ["turn-tok"], attrs: { "data-conv-turn-tokens": "" }, textContent: "+1.2k tok", rect: { left: 300, top, width: 60, height: 20 } });
+      const log = { adds: [], rectReads: 0 };
+      const add = tok.classList.add;
+      tok.classList.add = (...cs) => { log.adds.push(...cs); add(...cs); };
+      const rect = tok.getBoundingClientRect;
+      tok.getBoundingClientRect = () => { log.rectReads++; return rect(); };
+      sum.appendChild(tok);
+      entriesEl.appendChild(sum);
+      return { sum, tok, log };
+    },
+    // Per-call tool row as rendered in #r-entries (summary.au-row > .au-tok).
+    addToolRow(call, label = "+120") {
+      const row = makeFakeElement("summary", { classes: ["au-row"], attrs: { "data-call": call }, rect: { left: 20, top: 200, width: 400, height: 22 } });
+      const tok = makeFakeElement("span", { classes: ["au-tok"], textContent: label, rect: { left: 340, top: 202, width: 40, height: 18 } });
+      row.appendChild(tok);
+      entriesEl.appendChild(row);
+      sandbox.convMotionSync("entries", [row]);
+      return { row, tok };
+    },
     convMotionSync: sandbox.convMotionSync,
     timerStats,
     stepRaf,
@@ -435,13 +445,12 @@ test("classifyTool maps all 5 tool families and falls back unknown tools to file
   h.engine.destroy();
 });
 
-test("state machine transitions idle -> thinking -> pop-in -> sway -> OK/FAIL flights -> +m impact -> 0 rAF", t => {
+test("state machine transitions idle -> thinking -> pop-in -> sway -> counter-only anchor ring -> 0 rAF", t => {
   const h = createHarness();
   t.after(() => h.engine.destroy());
   assert.equal(h.rafQueue.size, 0, "idle starts at 0 rAF");
   assert.equal(h.engine.getState().canvasHidden, true);
 
-  // 1. Thinking state activates rAF and shows canvas
   h.setLiveDOM({ phase: "thinking", done: 1, failed: 0, turn: "t1", turnTokens: 1000, hasActivity: true });
   assert.equal(h.engine.getState().runnerMode, "thinking");
   assert.equal(h.engine.getState().catId, "thinking");
@@ -449,91 +458,136 @@ test("state machine transitions idle -> thinking -> pop-in -> sway -> OK/FAIL fl
   assert.equal(h.engine.getState().canvasHidden, false);
   h.stepRaf(5, 34);
 
-  // 2. Thinking -> tool triggers pop-in + sway
   h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 0, turn: "t1", turnTokens: 1000, hasActivity: true });
   assert.equal(h.engine.getState().runnerMode, "sway");
   assert.equal(h.engine.getState().catId, "exec");
   h.stepRaf(10, 16);
 
-  // 3. Tool completes OK with +340 exact token increase -> launches OK flight and next tool pops in
+  // Counter-only OK completion: one local ring, no flight, no +m popup.
   h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 2, failed: 0, turn: "t1", turnTokens: 1340, hasActivity: true });
-  assert.equal(h.engine.getState().flights, 1, "OK flight launched");
+  assert.equal(h.engine.getState().impacts, 1, "single local ring");
   assert.equal(h.engine.getState().catId, "git", "next tool category active");
-
-  // Advance until OK flight impacts and emits "+340" popup
-  let sawOkPopup = false;
-  for (let i = 0; i < 90; i++) {
+  let sawPopup = false;
+  for (let i = 0; i < 40; i++) {
     h.stepRaf(1, 16);
-    const pops = h.engine.getState().popups;
-    if (pops.some(p => p.text === "+340" && !p.jitter)) sawOkPopup = true;
+    if (h.engine.getState().popups.length) sawPopup = true;
   }
-  assert.equal(sawOkPopup, true, "OK impact spawns floating emerald +340 popup matching exact token delta");
+  assert.equal(sawPopup, false, "no +m popup for counter-only pulses");
+  assert.equal(h.engine.getState().impacts, 0, "ring is short-lived (<0.64s)");
 
-  // 4. Second tool FAILS with +180 exact token increase while turn transitions to idle
-  h.setLiveDOM({ phase: "idle", done: 2, failed: 1, turn: "t1", turnTokens: 1520, hasActivity: false, hasFails: true, tokenX: 355 });
-  assert.equal(h.engine.getState().flights, 1, "FAIL flight launched on completion");
+  // Spinner already gone (idle): anchor is hidden, so nothing fires.
+  h.setLiveDOM({ phase: "idle", done: 2, failed: 1, turn: "t1", turnTokens: 1520, hasActivity: false });
   assert.equal(h.engine.getState().runnerMode, "idle");
-
-  let sawFailPopup = false;
-  for (let i = 0; i < 160; i++) {
-    h.stepRaf(1, 20);
-    const pops = h.engine.getState().popups;
-    if (pops.some(p => p.text === "+180" && p.jitter)) sawFailPopup = true;
-  }
-  assert.equal(sawFailPopup, true, "FAIL impact spawns jittering coral-red +180 popup");
-  // Let popups/impacts finish completely
+  assert.equal(h.engine.getState().impacts, 0, "no ring without a visible anchor");
   h.stepRaf(120, 25);
-  assert.equal(h.rafQueue.size, 0, "rAF cancels back to 0 once flight, impact, and popup settle");
+  assert.equal(h.rafQueue.size, 0, "rAF cancels back to 0");
   assert.equal(h.engine.getState().canvasHidden, true, "canvas hides on idle");
-  h.engine.destroy();
 });
 
-test("mixed OK+FAIL completion batch still launches a FAIL flight (coral +m popup)", t => {
+test("counter-only deltas emit at most one local ring, only when the anchor is visible", t => {
   const h = createHarness();
   t.after(() => h.engine.destroy());
-  h.setLiveDOM({ phase: "thinking", done: 1, failed: 0, turn: "t9", turnTokens: 1000, hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "d1", hasActivity: true });
+  h.stepRaf(4, 16);
+
+  // Mixed OK+FAIL batch -> exactly one ring (fail priority), at the spinner.
+  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 3, failed: 2, turn: "d1", hasActivity: true });
+  assert.equal(h.engine.getState().impacts, 1);
+  const st = h.engine.getState();
+  assert.equal(st.anchorX, 28);
+  assert.equal(st.anchorY, 131);
+  assert.equal(st.popups.length, 0);
+  h.canvas._ctxLog.arcs.length = 0;
+  h.stepRaf(1, 16);
+  assert.ok(h.canvas._ctxLog.arcs.some(a => a.x === 28 && a.y === 131 && a.r > 4), "ring drawn at the spinner anchor");
+  h.stepRaf(40, 16);
+  assert.equal(h.engine.getState().impacts, 0);
+
+  // Anchor offscreen -> no ring, no phantom fallback coordinates.
+  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 4, failed: 2, turn: "d1", hasActivity: true, spinTop: 900 });
+  assert.equal(h.engine.getState().impacts, 0, "offscreen anchor never fires");
+  // Anchor missing -> no ring.
+  h.setLiveDOM({ phase: "idle", done: 5, failed: 2, turn: "d1", hasActivity: false });
+  assert.equal(h.engine.getState().impacts, 0, "hidden anchor never fires");
+});
+
+test("turnless snapshots stop being suppressed after the turn goes idle", t => {
+  const h = createHarness();
+  t.after(() => h.engine.destroy());
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 0, turn: "", hasActivity: true });
   h.stepRaf(3, 16);
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 0, turn: "t9", turnTokens: 1000, hasActivity: true });
-  h.stepRaf(5, 16);
-  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 2, failed: 1, turn: "t9", turnTokens: 1250, hasActivity: true, hasFails: true });
-  assert.equal(h.engine.getState().flights, 2, "one OK and one FAIL flight launched");
-  let sawFailPopup = false;
-  for (let i = 0; i < 200; i++) {
-    h.stepRaf(1, 16);
-    if (h.engine.getState().popups.some(p => p.text === "+250" && p.jitter)) sawFailPopup = true;
-  }
-  assert.equal(sawFailPopup, true, "last flight in a mixed batch is FAIL and carries the jittering +m popup");
+  h.addToolRow("call-n1");
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "", hasActivity: true });
+  assert.equal(h.engine.getState().impacts, 0, "covered by the arrival within the turn");
+  h.setLiveDOM({ phase: "idle", done: 1, turn: "", hasActivity: false });
+  h.stepRaf(60, 16);
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 2, turn: "", hasActivity: true });
+  assert.equal(h.engine.getState().impacts, 1, "next turnless turn pulses again");
 });
 
-test("+m popup is omitted when exact tokens did not advance or only ~ estimate exists", t => {
+test("counter-only pulse respects reduced motion and the animation gate", t => {
+  const h = createHarness({ reducedMotion: true });
+  t.after(() => h.engine.destroy());
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "r1", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 2, failed: 1, turn: "r1", hasActivity: true });
+  assert.equal(h.engine.getState().impacts, 0);
+  assert.equal(h.rafQueue.size, 0);
+});
+
+test("per-call arrivals still flash the tool row's own .au-tok and nothing else", t => {
   const h = createHarness();
   t.after(() => h.engine.destroy());
-  // Exact tokens unchanged (1000 -> 1000)
-  h.setLiveDOM({ phase: "tool", tool: "ws/tickets.query", done: 1, turn: "t2", turnTokens: 1000, hasActivity: true });
-  h.stepRaf(4, 16);
-  h.setLiveDOM({ phase: "idle", done: 2, turn: "t2", turnTokens: 1000, hasActivity: false });
-  assert.equal(h.engine.getState().flights, 1);
-  let sawAnyPopup = false;
-  for (let i = 0; i < 120; i++) {
-    h.stepRaf(1, 20);
-    if (h.engine.getState().popups.length > 0) sawAnyPopup = true;
+  const hist = h.addHistoricalTurn();
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 0, turn: "a1", hasActivity: true });
+  h.stepRaf(2, 16);
+  const { tok } = h.addToolRow("call-1", "+120");
+  assert.deepEqual(Array.from(h.engine.getState().arrivals), ["tool"]);
+  let flashed = false;
+  for (let i = 0; i < 120 && !flashed; i++) {
+    h.stepRaf(1, 16);
+    flashed = tok.classList.contains("d-motion-tok-flash");
   }
-  assert.equal(sawAnyPopup, false, "no +m popup when token counter did not advance");
-  assert.equal(h.rafQueue.size, 0);
+  assert.equal(flashed, true, "arrival lands on the row's own .au-tok");
+  h.stepRaf(160, 16);
+  assert.equal(tok.classList.contains("d-motion-tok-flash"), false, "flash is retired with the arrival");
+  assert.deepEqual(hist.log.adds, [], "historical turn footer is never touched");
+});
 
-  // Estimated (~) token header only
-  h.setLiveDOM({ phase: "tool", tool: "ws/agent.spawn", done: 0, turn: "t3", turnTokens: 500, estimated: true, hasActivity: true });
-  h.stepRaf(4, 16);
-  h.setLiveDOM({ phase: "idle", done: 1, turn: "t3", turnTokens: 900, estimated: true, hasActivity: false });
-  assert.equal(h.engine.getState().flights, 1);
-  sawAnyPopup = false;
-  for (let i = 0; i < 120; i++) {
-    h.stepRaf(1, 20);
-    if (h.engine.getState().popups.length > 0) sawAnyPopup = true;
-  }
-  assert.equal(sawAnyPopup, false, "no +m popup when only ~ estimate is present");
-  assert.equal(h.rafQueue.size, 0);
-  h.engine.destroy();
+test("counter deltas never chase or mutate historical [data-conv-turn] .turn-tok rows", t => {
+  const h = createHarness();
+  t.after(() => h.engine.destroy());
+  const hist = h.addHistoricalTurn(-500);
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "b1", turnTokens: 100, hasActivity: true });
+  h.stepRaf(3, 16);
+  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 2, failed: 0, turn: "b1", turnTokens: 300, hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 3, failed: 1, turn: "b1", turnTokens: 500, hasActivity: true });
+  h.stepRaf(80, 16);
+  assert.deepEqual(hist.log.adds, [], "no flash/shake classes on historical footers");
+  assert.equal(hist.log.rectReads, 0, "historical footer geometry is never measured");
+  assert.equal(hist.tok.classList.contains("d-motion-tok-flash"), false);
+  const st = h.engine.getState();
+  assert.equal("flights" in st, false, "legacy flights are retired");
+  assert.equal("targetX" in st, false);
+});
+
+test("counter deltas do not duplicate-fire once per-call rows were observed this turn", t => {
+  const h = createHarness();
+  t.after(() => h.engine.destroy());
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 0, turn: "c1", hasActivity: true });
+  h.stepRaf(3, 16);
+  h.addToolRow("call-c1");
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "c1", hasActivity: true });
+  assert.equal(h.engine.getState().impacts, 0, "ok delta covered by the arrival");
+  // Failures are not covered by the ok-ink arrival: one ring, never more.
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 1, turn: "c1", hasActivity: true });
+  assert.equal(h.engine.getState().impacts, 1);
+
+  // A new turn starts clean: a counter-only delta pulses again.
+  h.stepRaf(60, 16);
+  h.setLiveDOM({ phase: "thinking", done: 0, turn: "c2", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "c2", hasActivity: true });
+  assert.equal(h.engine.getState().impacts, 1, "counter-only turn pulses once");
 });
 
 test("0 rAF enforced on 1s hold-to-mute (plain click and early release never mute), Settings OFF, visibilitychange hidden, prefers-reduced-motion, and stale busy state", async t => {
@@ -615,31 +669,6 @@ test("0 rAF enforced on 1s hold-to-mute (plain click and early release never mut
   staleEng.destroy();
 });
 
-test("dynamic target X shifts smoothly when [data-conv-turn-fails] appears", t => {
-  const h = createHarness();
-  t.after(() => h.engine.destroy());
-  h.setLiveDOM({ phase: "tool", tool: "ws/git.commit", done: 1, failed: 0, turn: "t6", turnTokens: 1100, hasActivity: true, tokenX: 250, tokenWidth: 54 });
-  h.stepRaf(3, 16);
-  assert.equal(h.engine.getState().targetX, 277);
-
-  // Tool fails -> [data-conv-turn-fails] appears, shifting [data-conv-turn-tokens] rightward by +70px!
-  h.setLiveDOM({ phase: "idle", done: 1, failed: 1, turn: "t6", turnTokens: 1290, hasActivity: false, hasFails: true, tokenX: 320, tokenWidth: 54 });
-  assert.equal(h.engine.getState().targetX, 347, "targetX re-measured at shifted [data-conv-turn-tokens] position");
-
-  // Shift even further mid-flight and confirm impact popup tracks the live targetX
-  const tokEl = h.convlive.querySelector("[data-conv-turn-tokens]");
-  tokEl._rect = { left: 360, top: 14, width: 54, height: 20 };
-  h.engine.relayout();
-  let landedPopupX = 0;
-  for (let i = 0; i < 140; i++) {
-    h.stepRaf(1, 20);
-    const pops = h.engine.getState().popups;
-    if (pops.length) landedPopupX = pops[0].x;
-  }
-  assert.ok(landedPopupX > 380, `expected popup to converge near shifted targetX (387+), got ${landedPopupX}`);
-  h.engine.destroy();
-});
-
 test("legacy ws.dashboard.layout of tabs or split loads as auto and is never written", () => {
   for (const staleVal of ["tabs", "split"]) {
     const writes = [];
@@ -710,11 +739,11 @@ test("overlay wrapper syncs visibility, observes convoEl via ResizeObserver, and
   assert.equal(observed[0], h.convo);
 
   // Simulate #convo resize (e.g. composer image tray growing) -> markGeomDirty -> next step re-measures
-  const tokEl = h.convlive.querySelector("[data-conv-turn-tokens]");
-  tokEl._rect = { left: 220, top: 80, width: 60, height: 20 };
+  const spinEl = h.convlive.querySelector(".spin");
+  spinEl._rect = { left: 16, top: 80, width: 24, height: 18 };
   lastCallback();
   h.stepRaf(2, 16);
-  assert.equal(h.engine.getState().targetY, 90, "ResizeObserver invalidates cached geometry for next frame");
+  assert.equal(h.engine.getState().anchorY, 89, "ResizeObserver invalidates cached geometry for next frame");
 
   // Going idle drains any transient popIn/trails, disconnects ResizeObserver, and hides overlay+canvas
   h.setLiveDOM({ phase: "idle", done: 1, turn: "ro1", hasActivity: false });
@@ -838,13 +867,12 @@ for (const from of ["thinking", "tool", "idle"]) {
       assert.notEqual(h.engine, old);
       const state = h.engine.getState();
       assert.equal(state.runnerMode, to === "tool" ? "sway" : to);
-      assert.equal(state.flights, 0);
       assert.equal(state.impacts, 0);
       assert.equal(state.popups.length, 0);
       assert.equal(h.rafQueue.size, to === "idle" ? 0 : 1);
       assert.equal(h.grid.children.filter(c => c.className === "d-conv-motion-overlay").length, 1);
       h.setLiveDOM(b);
-      assert.equal(h.engine.getState().flights, 0, "first SSE update has no cross-session deltas");
+      assert.equal(h.engine.getState().impacts, 0, "first SSE update has no cross-session deltas");
       assert.equal(h.engine.getState().stale, false);
       if (to === "idle") {
         h.flushTimers();
@@ -855,6 +883,8 @@ for (const from of ["thinking", "tool", "idle"]) {
       const fresh = createHarness({ manualTimers: true });
       t.after(() => fresh.WsConvMotion.unmount());
       fresh.advanceNow(120000);
+      // Seed the cold engine at the same counters so only the first frame is compared.
+      fresh.setLiveDOM({ phase: "idle", done: b.done, failed: b.failed, turn: b.turn });
       fresh.setLiveDOM(b);
       const canvas = h.grid.children.find(c => c.className === "d-conv-motion-overlay").children[0];
       canvas._ctxLog.arcs.length = fresh.canvas._ctxLog.arcs.length = 0;

@@ -427,6 +427,10 @@
       }
       var active = popup && popup.isOpen() && popup.currentTarget();
       var activeKey = hasOwn(opts, "activeKey") ? opts.activeKey : active ? active.key : "";
+      // An open topic reply ribbon owns its key like an open popup: its slot
+      // stays cleared so typing never repaints the sticky header pill.
+      var TR = global.WsTopicReply;
+      var replyKey = !hasOwn(opts, "activeKey") && TR && typeof TR.activeKey === "function" ? TR.activeKey() || "" : "";
       var maxLen = opts.maxPreviewLen || 84;
       var tFn = typeof opts.t === "function"
         ? opts.t
@@ -464,7 +468,7 @@
         var trimmed = rawText.trim();
         var existingBtn = slot.firstElementChild || (slot.children && slot.children[0]) || null;
 
-        if (!trimmed || sKey === activeKey) {
+        if (!trimmed || sKey === activeKey || (replyKey && sKey === replyKey)) {
           if (existingBtn || (slot.children && slot.children.length > 0) || slot.textContent) {
             slotUpdates.push({ slot: slot, clear: true });
           }

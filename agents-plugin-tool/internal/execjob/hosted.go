@@ -701,11 +701,11 @@ func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
 	defer h.finishScriptCleanup(h.endAtLocked(j, stoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
-	h.runningChanged()
-	h.save(j, row, rev)
-	h.dropExitCopy(j)
 	h.deliver(j)
 	h.noticeStopped(j)
+	h.save(j, row, rev)
+	h.dropExitCopy(j)
+	h.runningChanged()
 	return true
 }
 
@@ -786,11 +786,11 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 	defer h.finishScriptCleanup(h.endAtLocked(j, exit.StoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
-	h.runningChanged()
-	h.save(j, row, rev)
-	h.dropExitCopy(j)
 	h.deliver(j)
 	h.noticeStopped(j)
+	h.save(j, row, rev)
+	h.dropExitCopy(j)
+	h.runningChanged()
 }
 
 // HolderEvent takes a job holder's records (wsholder.Sink): output into the
@@ -914,10 +914,10 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 	defer h.finishScriptCleanup(h.endAtLocked(j, ev.StoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
-	h.runningChanged()
-	h.save(j, row, rev)
 	h.deliver(j)
 	h.noticeStopped(j)
+	h.save(j, row, rev)
+	h.runningChanged()
 	// The process ended; its holder stays until stopped, and its stop takes
 	// the rest of the job's process group with it.
 	h.goBackground(func() { h.stopJobHolder(j, id) })

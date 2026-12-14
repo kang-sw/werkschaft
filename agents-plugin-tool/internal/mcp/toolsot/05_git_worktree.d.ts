@@ -26,7 +26,7 @@ declare namespace ws {
      * Return read-only Git diff output. Defaults to stat text; use mode=full for patch content or format=json for structured output.
      * @returnsGo wsgit.DiffResult
      * @tier 1
-     * @brief Inspect Git changes for a range or paths, including staged or unstaged differences; read-only.
+     * @brief Inspect Git changes for a range or paths, staged or unstaged; read-only.
      */
     function diff(args: {
       /**

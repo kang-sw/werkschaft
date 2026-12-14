@@ -460,7 +460,7 @@ func TestFSGlobDepthPruning(t *testing.T) {
 			}
 			t.Logf("pattern %q scanned entries: before=%d after=%d", tc.pattern, before, after)
 			setCap(t, &fsGrepScanEntries, 10)
-			text, err := fsGlob(nil, root, tc.pattern, true, 0, 200, true)
+			text, err := fsGlob(fsLimits{}, nil, root, tc.pattern, true, 0, 200, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -472,7 +472,7 @@ func TestFSGlobDepthPruning(t *testing.T) {
 			if result.Truncated || !reflect.DeepEqual(paths, tc.paths) {
 				t.Fatalf("result: %s", text)
 			}
-			text, err = fsGlob(nil, root, "**", true, 0, 200, true)
+			text, err = fsGlob(fsLimits{}, nil, root, "**", true, 0, 200, true)
 			if err != nil || !decodeGlob(t, text).Truncated {
 				t.Fatalf("recursive cap: %v %s", err, text)
 			}

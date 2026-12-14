@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dop251/goja"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -158,7 +159,7 @@ func TestRunPrimaryErrorPreservation(t *testing.T) {
 
 func TestRunDefaultLimitsAndMetrics(t *testing.T) {
 	l := DefaultLimits()
-	if l.MaxScriptBytes != 32768 || l.MaxCallStack != 256 || l.MaxMainCalls != 32 || l.MaxStateOps != 128 || l.MaxCleanupStateOps != 16 || l.MaxCleanupCalls != 8 || l.SoftDeadline != 110*time.Second || l.HardDeadline != 120*time.Second || l.CleanupGrace != 10*time.Second || l.CPUSliceLimit != 2*time.Second || l.HeapSamplePeriod != 50*time.Millisecond || l.HeapGrowthLimit != 128<<20 || l.MaxInnerArgBytes != 262144 || l.MaxReturnBytes != 49152 || l.MaxTotalBytes != 65536 || l.MaxStringBytes != 1048576 || l.MaxArrayLen != 100000 || l.Now == nil || l.ReadHeapObjects == nil {
+	if l.MaxScriptBytes != 32768 || l.MaxCallStack != 256 || l.MaxMainCalls != 32 || l.MaxStateOps != 128 || l.MaxCleanupStateOps != 16 || l.MaxCleanupCalls != 8 || l.SoftDeadline != 110*time.Second || l.HardDeadline != 120*time.Second || l.CleanupGrace != 10*time.Second || l.CPUSliceLimit != 2*time.Second || l.HeapSamplePeriod != 50*time.Millisecond || l.HeapGrowthLimit != 128<<20 || l.MaxInnerArgBytes != 262144 || l.MaxReturnBytes != 49152 || l.MaxTotalBytes != 65536 || l.MaxStringBytes != 4194304 || l.MaxArrayLen != 100000 || l.Now == nil || l.ReadHeapObjects == nil {
 		t.Fatal(l)
 	}
 	if l.ReadHeapObjects() == 0 {
@@ -610,4 +611,172 @@ func TestRunCallCapHints(t *testing.T) {
 			t.Fatal(r.Formatted)
 		}
 	}
+}
+
+func TestRunHeapWatchdogGCConfirmation(t *testing.T) {
+	if !isRealHeapSampler(DefaultLimits().ReadHeapObjects) {
+		t.Fatal("DefaultLimits().ReadHeapObjects must be recognized as real sampler")
+	}
+	if isRealHeapSampler(func() uint64 { return 1 }) {
+		t.Fatal("injected ReadHeapObjects must not be treated as real sampler")
+	}
+
+	t.Run("transient-spike-survives-after-gc", func(t *testing.T) {
+		var gcCalls, postSamples atomic.Int32
+		var gcRan, baselineTaken atomic.Bool
+		limits := normalizeLimits(Limits{
+			HeapSamplePeriod: time.Millisecond,
+			HeapGrowthLimit:  50,
+			CPUSliceLimit:    time.Until(wstestutil.Deadline(t, 0)),
+			ReadHeapObjects: func() uint64 {
+				if !baselineTaken.Swap(true) {
+					return 100
+				}
+				if !gcRan.Load() {
+					return 300 // Pre-GC transient garbage > 50 growth limit.
+				}
+				postSamples.Add(1)
+				return 120 // Post-GC heap drops back within growth limit.
+			},
+		})
+		vm := goja.New()
+		if err := vm.Set("postGCVerified", func() bool { return postSamples.Load() >= 3 }); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		s := newRunState(ctx, vm, limits)
+		s.heapConfirmGC = func() {
+			gcCalls.Add(1)
+			gcRan.Store(true)
+		}
+		var closeOnce sync.Once
+		closeState := func() { closeOnce.Do(s.close) }
+		t.Cleanup(closeState)
+		s.start()
+		_, err := vm.RunString("while (!postGCVerified()) {}")
+		closeState()
+		if err != nil {
+			t.Fatalf("transient pre-GC spike falsely aborted script: %v", err)
+		}
+		if gcCalls.Load() != 1 {
+			t.Fatalf("gcCalls = %d, want 1", gcCalls.Load())
+		}
+	})
+
+	t.Run("cooldown-guards-repeated-sawtooth-without-masking-leak", func(t *testing.T) {
+		var heap atomic.Uint64
+		heap.Store(100)
+		limits := normalizeLimits(Limits{
+			HeapSamplePeriod: 10 * time.Millisecond,
+			HeapGrowthLimit:  50,
+			ReadHeapObjects:  heap.Load,
+		})
+		s := newRunState(context.Background(), goja.New(), limits)
+		s.heapConfirmGC = func() {}
+		t0 := time.Now()
+		s.mu.Lock()
+		s.heapBaseline = 100
+		s.cpuStart = t0
+		s.heapSampleAt = t0
+		s.jsActive = true
+		s.jsEpoch = 1
+
+		const cooldown = 50 * time.Millisecond
+		heap.Store(300)
+		reason, needGC, _ := s.sampleWatchdogLocked(t0.Add(10*time.Millisecond), false, cooldown)
+		if reason != "" || !needGC {
+			s.mu.Unlock()
+			t.Fatalf("initial spike: reason=%q needGC=%v, want needGC=true", reason, needGC)
+		}
+		s.lastHeapGC = t0.Add(10 * time.Millisecond)
+		heap.Store(120)
+		reason, needGC, _ = s.sampleWatchdogLocked(t0.Add(10*time.Millisecond), true, cooldown)
+		if reason != "" || needGC {
+			s.mu.Unlock()
+			t.Fatalf("post-GC safe drop: reason=%q needGC=%v", reason, needGC)
+		}
+		// Repeated pre-GC sawtooth inside cooldown must neither spin GC nor abort.
+		heap.Store(300)
+		reason, needGC, _ = s.sampleWatchdogLocked(t0.Add(25*time.Millisecond), false, cooldown)
+		if reason != "" || needGC {
+			s.mu.Unlock()
+			t.Fatalf("spike inside cooldown: reason=%q needGC=%v", reason, needGC)
+		}
+		// Once cooldown elapses, a persistent growth triggers GC confirmation and aborts.
+		reason, needGC, _ = s.sampleWatchdogLocked(t0.Add(65*time.Millisecond), false, cooldown)
+		if reason != "" || !needGC {
+			s.mu.Unlock()
+			t.Fatalf("spike after cooldown: reason=%q needGC=%v, want needGC=true", reason, needGC)
+		}
+		reason, _, _ = s.sampleWatchdogLocked(t0.Add(65*time.Millisecond), true, cooldown)
+		s.mu.Unlock()
+		if !strings.Contains(reason, "memory growth") {
+			t.Fatalf("retained post-GC growth reason=%q, want memory growth", reason)
+		}
+	})
+
+	t.Run("retained-growth-aborts-after-gc", func(t *testing.T) {
+		var gcCalls atomic.Int32
+		var baselineTaken atomic.Bool
+		r := runBounded(t, RunOptions{
+			Code: `while(true){}`,
+			Limits: Limits{
+				HeapSamplePeriod: time.Millisecond,
+				HeapGrowthLimit:  50,
+				CPUSliceLimit:    time.Until(wstestutil.Deadline(t, 0)),
+				ReadHeapObjects: func() uint64 {
+					if !baselineTaken.Swap(true) {
+						return 100
+					}
+					return 300 // Retained live growth stays > 50 even after GC.
+				},
+			},
+			confirmHeapGC: func() { gcCalls.Add(1) },
+		})
+		if r.Err == nil || !strings.Contains(r.Err.Error(), "memory growth") {
+			t.Fatalf("expected memory growth abort, got %v", r.Err)
+		}
+		if gcCalls.Load() != 1 {
+			t.Fatalf("gcCalls = %d, want 1", gcCalls.Load())
+		}
+	})
+
+	t.Run("abort-reason-precedence", func(t *testing.T) {
+		var heap atomic.Uint64
+		heap.Store(300)
+		limits := normalizeLimits(Limits{
+			HeapSamplePeriod: time.Millisecond,
+			HeapGrowthLimit:  50,
+			CPUSliceLimit:    10 * time.Millisecond,
+			HardDeadline:     20 * time.Millisecond,
+			CleanupGrace:     time.Millisecond,
+			ReadHeapObjects:  heap.Load,
+		})
+		clock := &virtualClock{}
+		limits.Now = clock.now
+		s := newRunState(context.Background(), goja.New(), limits)
+		t0 := time.Now()
+		clock.add(30 * time.Millisecond)
+		s.mu.Lock()
+		s.heapBaseline = 100
+		s.cpuStart = t0.Add(-20 * time.Millisecond)
+		s.heapSampleAt = t0.Add(-5 * time.Millisecond)
+		s.jsActive = true
+		s.beginCleanupLocked(errors.New("cleanup"))
+		// Injected sampler (heapConfirmGC == nil): heap > CPU > cleanup > hard deadline.
+		reason, needGC, _ := s.sampleWatchdogLocked(t0, false, 5*time.Millisecond)
+		if reason != "script memory growth limit exceeded" || needGC {
+			s.mu.Unlock()
+			t.Fatalf("expected memory growth precedence, got reason=%q needGC=%v", reason, needGC)
+		}
+		// With GC confirm enabled and an already-expired CPU slice, CPU wins without running GC.
+		s.heapConfirmGC = func() { t.Fatal("unexpected GC when CPU slice already exceeded") }
+		s.heapSampleAt = t0.Add(-5 * time.Millisecond)
+		reason, needGC, _ = s.sampleWatchdogLocked(t0, false, 5*time.Millisecond)
+		s.mu.Unlock()
+		if !strings.Contains(reason, "CPU slice") || needGC {
+			t.Fatalf("expected CPU slice precedence, got reason=%q needGC=%v", reason, needGC)
+		}
+	})
 }

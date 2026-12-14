@@ -94,24 +94,14 @@ func TestLineUsageEmitsResponseModelAndFallsBackToRequestModel(t *testing.T) {
 	}
 }
 
-func TestCompactionEmitsLineUsageWithModelAndTokens(t *testing.T) {
+// TestCompactionNeverCallsSessionModel pins that Werk compaction without a
+// pooled summarizer hook never summarizes with the session's own model tuple
+// and so never emits a compaction LineUsage; the checkpoint is deterministic.
+func TestCompactionNeverCallsSessionModel(t *testing.T) {
 	ctx := context.Background()
 	dir, session := t.TempDir(), NewSessionID()
-	cost := 0.0085
-	type ctxKey struct{}
-	var sawWrapped bool
-
 	model := &scripted{steps: []func(context.Context, Request, StreamHandler) (*Response, error){
 		reply(msgItem("Initial reply.")),
-		func(rctx context.Context, req Request, _ StreamHandler) (*Response, error) {
-			sawWrapped, _ = rctx.Value(ctxKey{}).(bool)
-			return &Response{
-				ID:     "compact-r1",
-				Model:  req.Model + "-resolved",
-				Output: []json.RawMessage{json.RawMessage(compactProseReply("Summary prose."))},
-				Usage:  Usage{InputTokens: 900, OutputTokens: 180, CachedTokens: 400, ReasoningTokens: 50, CostUSD: &cost},
-			}, nil
-		},
 	}}
 
 	var lines []Line
@@ -121,10 +111,7 @@ func TestCompactionEmitsLineUsageWithModelAndTokens(t *testing.T) {
 		Model:     "anthropic/claude-sonnet-4",
 		Authority: AuthorityReadOnly,
 		Endpoint:  model,
-		WrapTurnContext: func(c context.Context) context.Context {
-			return context.WithValue(c, ctxKey{}, true)
-		},
-		Emit: func(line Line) { lines = append(lines, line) },
+		Emit:      func(line Line) { lines = append(lines, line) },
 	})
 	must(t, err)
 	defer a.Close()
@@ -133,27 +120,15 @@ func TestCompactionEmitsLineUsageWithModelAndTokens(t *testing.T) {
 	lines = nil
 	a.reportCompaction(ctx, nil)
 
-	if !sawWrapped {
-		t.Fatal("compactModelProse did not invoke WrapTurnContext")
+	if got := len(model.requests()); got != 1 {
+		t.Fatalf("session model requests = %d, want 1 (turn only)", got)
 	}
-	if len(lines) < 2 {
-		t.Fatalf("expected LineUsage + LineCheckpoint, got %+v", lines)
+	if len(lines) == 0 || lines[len(lines)-1].T != LineCheckpoint {
+		t.Fatalf("expected trailing LineCheckpoint, got %+v", lines)
 	}
-	u := lines[len(lines)-2]
-	cp := lines[len(lines)-1]
-	if cp.T != LineCheckpoint {
-		t.Fatalf("last line = %+v, want LineCheckpoint", cp)
-	}
-	if u.T != LineUsage || !u.Compaction {
-		t.Fatalf("penultimate line = %+v, want compaction LineUsage", u)
-	}
-	if u.Model != "anthropic/claude-sonnet-4-resolved" || u.Response != "compact-r1" {
-		t.Fatalf("compaction usage identity = %+v", u)
-	}
-	if u.InputTokens != 900 || u.OutputTokens != 180 || u.CachedTokens != 400 || u.ReasoningTokens != 50 {
-		t.Fatalf("compaction usage tokens = %+v", u)
-	}
-	if u.CostUSD == nil || *u.CostUSD != cost {
-		t.Fatalf("compaction usage cost = %v, want %v", u.CostUSD, cost)
+	for _, line := range lines {
+		if line.T == LineUsage {
+			t.Fatalf("compaction emitted usage line %+v", line)
+		}
 	}
 }

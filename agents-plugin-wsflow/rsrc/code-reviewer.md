@@ -46,7 +46,10 @@ Each blocking finding names the affected contract, a concrete trigger and conseq
 
 ### Re-review Scope
 
-Read the prior findings artifact. Apply delta-only inspection from the prior reviewed SHA to the candidate head **only when the candidate head descends from the prior reviewed SHA** (e.g., `git merge-base --is-ancestor <prior-reviewed-sha> <candidate-head>`); otherwise review the full supplied range. Check closure of the prior findings and regressions introduced by the repair, including effects on callers and persisted data.
+Read the prior findings artifact before inspecting the diff:
+
+- **Repair-branch re-review** (supplied range is a repair branch `<repair-base>..<fix-head>`): review only that repair range without pulling unrelated review-track commits. Verify every prior finding is resolved and check the repair diff for regressions, including effects on callers and persisted data.
+- **Descendant delta re-review** (same branch/PR continuing past a prior reviewed SHA): apply delta-only inspection from the prior reviewed SHA to the candidate head **only when the candidate head descends from the prior reviewed SHA** (e.g., `git merge-base --is-ancestor <prior-reviewed-sha> <candidate-head>`); otherwise review the full supplied range. Check closure of the prior findings and regressions introduced by the repair, including effects on callers and persisted data.
 
 ## Output
 

@@ -6,8 +6,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -157,7 +159,7 @@ func TestWorkerInstructionsLosslessAcrossRecordCheckpointAndEvidence(t *testing.
 		t.Fatalf("checkpoint cut worker task (%d bytes)", len(checkpoint))
 	}
 	in := externalRotationInput{rec: rec, initialPrompt: rec.InitialPrompt, latestInstruction: rec.LatestInstruction, summary: emptyWorkerSummary()}
-	task, _, _, _ := summaryPromptFields(in, 100)
+	task, _, _, _, _ := summaryPromptFields(in, 1)
 	if task != "<worker-task>\n"+wscompact.EscapeFramingCloseTags(original+"\n"+latest)+"\n</worker-task>" {
 		t.Fatalf("summarizer evidence cut worker task: %d bytes", len(task))
 	}
@@ -183,7 +185,8 @@ func TestSummarizerStateJSONStaysIntact(t *testing.T) {
 	if in.summaryState != source {
 		t.Fatalf("captured state cut: %d/%d bytes", len(in.summaryState), len(source))
 	}
-	raw, _ := summaryPromptParts(t, c.summaryPrompt(in, 100))
+	prompt, _ := c.summaryPrompt(in, 1)
+	raw, _ := summaryPromptParts(t, prompt)
 	var payload struct {
 		State string `json:"state"`
 	}
@@ -211,8 +214,9 @@ func TestWerkSummarizerStateJSONStaysIntact(t *testing.T) {
 		targets: map[summaryTargetKey]AcquireSpec{{BackendWerk, "small"}: {Harness: BackendWerk, Model: "summary", Mode: PureOneShot}},
 	})
 	req := werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("question")}
-	if _, handled, err := c.werkCompactionSummarizer()(context.Background(), req); err != nil || !handled || len(prompts) != 1 {
-		t.Fatalf("handled=%v err=%v prompts=%d", handled, err, len(prompts))
+	res, err := c.werkCompactionSummarizer()(context.Background(), req, nil)
+	if err != nil || len(res.Prose) != len(wscompact.ProseFields()) || len(prompts) != 1 {
+		t.Fatalf("res=%+v err=%v prompts=%d", res, err, len(prompts))
 	}
 	raw, _ := summaryPromptParts(t, prompts[0])
 	var payload struct {
@@ -224,101 +228,163 @@ func TestWerkSummarizerStateJSONStaysIntact(t *testing.T) {
 	assertSameJSON(t, "werk", payload.State, source)
 }
 
-// The overflow retry ladder re-renders with smaller retain percentages. Only
-// raw tool bodies may shed; prior summary, worker task and state stay whole.
-func TestOverflowLadderShedsOnlyRawToolEvidence(t *testing.T) {
+// The 5-pass overflow ladder halves only the flattened post-cut delta by byte
+// mass (wscompact.FlatSpan.Render(share)); prior compaction output, prior
+// summary prose, worker task, state JSON, and held mail stay whole and
+// byte-identical across every share.
+func TestOverflowLadderShedsOnlyFlattenedDelta(t *testing.T) {
 	t.Parallel()
-	toolBody := strings.Repeat("raw tool output ", 4<<10)
-	tr := wscompact.BuildTranscript(wscompact.TranscriptInput{
-		Dialog: []wscompact.DialogItem{{Kind: wscompact.DialogUser, Text: "question", Order: 1}},
-		Tools: wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: []wscompact.ToolEvidence{
-			{Kind: wscompact.ToolEvidenceCall, CallID: "call", Tool: "exec", Seq: 2, Body: `{}`},
-			{Kind: wscompact.ToolEvidenceResult, CallID: "call", Seq: 3, Failed: true, Body: toolBody},
-		}}, SharedOrder: true,
+	at := time.Unix(100, 0)
+	priorOut := losslessProse("prior-cut-output", 20<<10)
+	oldTool := strings.Repeat("raw tool output ", 4<<10) + "OLD-TOOL-END"
+	midUser := strings.Repeat("mid dialog ", 3<<10) + "MID-USER-END"
+	newestReply := "newest-reply-anchor"
+	span := wscompact.FlattenSpan(wscompact.FlattenInput{
+		PriorCut: &wsaudit.Envelope{ID: "cut-prev", Seq: 1, At: at, Kind: wsaudit.KindCompaction, Out: priorOut},
+		AuditOK:  true,
+		Audit: []wsaudit.Envelope{
+			{ID: "old-tool", Seq: 2, At: at.Add(1 * time.Second), Kind: wsaudit.KindToolResult, Subkind: "exec", CallID: "c1", Out: oldTool},
+			{ID: "mid-user", Seq: 3, At: at.Add(2 * time.Second), Kind: wsaudit.KindUser, Out: midUser},
+			{ID: "new-reply", Seq: 4, At: at.Add(3 * time.Second), Kind: wsaudit.KindAssistantText, Out: newestReply},
+		},
 	})
-	if tr.ToolBodyBytes() == 0 {
-		t.Fatal("fixture has no sheddable tool body")
-	}
 	prior := &wscompact.LeadSummary{Prose: make([]string, len(wscompact.ProseFields()))}
 	for i, f := range wscompact.ProseFields() {
 		prior.Prose[i] = losslessProse("prior-"+f.Key, 20<<10)
 	}
 	state := losslessStateJSON(t, 20<<10)
 	original := losslessProse("original", 20<<10)
+	held := losslessProse("held-mail", 20<<10)
 	r := NewRunner(Options{})
 	c := &conv{r: r}
-	in := externalRotationInput{summaryTranscript: tr, summaryState: state, priorSummary: prior, initialPrompt: original, summary: emptyWorkerSummary()}
-	req := werk.CompactionSummaryRequest{Transcript: tr, PriorSummary: prior}
+	in := externalRotationInput{
+		span:          span,
+		summaryState:  state,
+		heldMail:      held,
+		priorSummary:  prior,
+		initialPrompt: original,
+		summary:       emptyWorkerSummary(),
+	}
+	req := werk.CompactionSummaryRequest{
+		Ticket:       "261213-feat-compaction",
+		Phase:        "Phase 1",
+		Playbook:     original,
+		PriorSummary: prior,
+	}
 	type snapshot struct {
 		PriorSummary *wscompact.SummarySnapshot `json:"prior_summary"`
 		Task         json.RawMessage            `json:"task"`
 		State        string                     `json:"state"`
+		HeldMail     string                     `json:"held_mail"`
 	}
-	render := map[string]func(int) string{
-		"external": func(p int) string { return c.summaryPrompt(in, p) },
-		"werk":     func(p int) string { return werkSummaryPrompt(req, state, "", p) },
+	render := map[string]func(int) (string, *wscompact.OmittedRange){
+		"external": func(share int) (string, *wscompact.OmittedRange) { return c.summaryPrompt(in, share) },
+		"werk": func(share int) (string, *wscompact.OmittedRange) {
+			return werkSummaryPrompt(req, span, state, "", share)
+		},
 	}
+	priorBlock := "<prior-compaction-output id=\"cut-prev\">\n" + priorOut + "\n</prior-compaction-output>\n"
 	for name, fn := range render {
+		fullPrompt, fullOmitted := fn(1)
+		if fullOmitted != nil {
+			t.Fatalf("%s: share=1 omitted %+v, want nil", name, fullOmitted)
+		}
+		fullRaw, fullStream := summaryPromptParts(t, fullPrompt)
 		var full snapshot
-		fullRaw, fullStream := summaryPromptParts(t, fn(100))
 		if err := json.Unmarshal([]byte(fullRaw), &full); err != nil {
 			t.Fatal(err)
 		}
-		if full.PriorSummary == nil || full.PriorSummary.Summary().Prose[4] != prior.Prose[4] || !strings.Contains(fullStream, "raw tool output") {
-			t.Fatalf("%s: full render lost prose or evidence", name)
+		if full.PriorSummary == nil || full.PriorSummary.Summary().Prose[4] != prior.Prose[4] ||
+			!strings.HasPrefix(fullStream, priorBlock) ||
+			!strings.Contains(fullStream, oldTool) || !strings.Contains(fullStream, midUser) || !strings.Contains(fullStream, newestReply) ||
+			strings.Contains(fullStream, "<omitted-range>") {
+			t.Fatalf("%s: share=1 render lost prose, prior output, or delta evidence", name)
 		}
-		for _, p := range wscompact.ShedPercents {
-			raw, stream := summaryPromptParts(t, fn(p))
+		if name == "external" && full.HeldMail != held {
+			t.Fatalf("%s: share=1 lost held_mail (%d vs %d bytes)", name, len(full.HeldMail), len(held))
+		}
+		prevLen := len(fullStream)
+		for _, tc := range []struct {
+			share       int
+			wantCount   int
+			wantLastID  string
+			wantPresent []string
+			wantAbsent  []string
+		}{
+			{
+				share:       2,
+				wantCount:   1,
+				wantLastID:  "old-tool",
+				wantPresent: []string{midUser, newestReply},
+				wantAbsent:  []string{"OLD-TOOL-END"},
+			},
+			{
+				share:       4,
+				wantCount:   2,
+				wantLastID:  "mid-user",
+				wantPresent: []string{newestReply},
+				wantAbsent:  []string{"OLD-TOOL-END", "MID-USER-END"},
+			},
+		} {
+			prompt, omitted := fn(tc.share)
+			raw, stream := summaryPromptParts(t, prompt)
 			if raw != fullRaw {
-				t.Fatalf("%s: shed %d%% changed authored prior/task/state snapshot", name, p)
+				t.Fatalf("%s: share=1/%d changed authored prior/task/state/held_mail snapshot", name, tc.share)
 			}
-			if stream != tr.Stream(p) || !strings.Contains(stream, "question") {
-				t.Fatalf("%s: shed %d%% changed non-tool stream", name, p)
+			if !strings.HasPrefix(stream, priorBlock) {
+				t.Fatalf("%s: share=1/%d altered or clipped prior compaction output", name, tc.share)
 			}
-		}
-		_, zero := summaryPromptParts(t, fn(0))
-		if strings.Contains(zero, "raw tool output") {
-			t.Fatalf("%s: 0%% retain kept raw tool body", name)
+			if omitted == nil || omitted.FirstID != "old-tool" || omitted.LastID != tc.wantLastID || omitted.Count != tc.wantCount {
+				t.Fatalf("%s: share=1/%d omitted=%+v, want FirstID=old-tool LastID=%s Count=%d", name, tc.share, omitted, tc.wantLastID, tc.wantCount)
+			}
+			wantNotice := "<omitted-range>\n" + wscompact.OmittedNotice(omitted) + "\n</omitted-range>"
+			if !strings.Contains(stream, wantNotice) {
+				t.Fatalf("%s: share=1/%d missing omitted-range notice", name, tc.share)
+			}
+			for _, s := range tc.wantPresent {
+				if !strings.Contains(stream, s) {
+					t.Fatalf("%s: share=1/%d dropped kept event %.40q", name, tc.share, s)
+				}
+			}
+			for _, s := range tc.wantAbsent {
+				if strings.Contains(stream, s) {
+					t.Fatalf("%s: share=1/%d kept trimmed event marker %q", name, tc.share, s)
+				}
+			}
+			if len(stream) >= prevLen {
+				t.Fatalf("%s: share=1/%d stream did not shrink (%d >= %d)", name, tc.share, len(stream), prevLen)
+			}
+			prevLen = len(stream)
 		}
 	}
 }
 
 func TestCompactionPromptsAndSteersDetailedContinuity(t *testing.T) {
 	t.Parallel()
-	fields := wscompact.ProseFields()
-	assertDetailedPrompt := func(label, text string, requireReread bool) {
+	assertWorkerGuidance := func(label, text string, perm PermissionLevel) {
 		t.Helper()
 		lower := strings.ToLower(text)
-		for _, banned := range []string{"2,048", "2048", "32,768", "32768", "briefly"} {
+		for _, banned := range []string{"2,048", "2048", "32,768", "32768", "briefly", "lead_summary", "agenda_updates"} {
 			if strings.Contains(lower, banned) {
-				t.Fatalf("%s contains banned brevity/cap token %q: %q", label, banned, text)
+				t.Fatalf("%s contains banned brevity/cap/legacy token %q: %q", label, banned, text)
 			}
 		}
-		for _, want := range []string{
-			"detailed, thorough continuity prose",
-			"exact file paths",
-			"symbol anchors",
-			"commit hashes",
-			"ticket stems",
-			"agent IDs",
-			"settled decisions with their rationale",
-			"verification status",
-		} {
-			if !strings.Contains(text, want) {
-				t.Fatalf("%s missing %q: %q", label, want, text)
-			}
+		if !strings.Contains(text, "ws/compact") {
+			t.Fatalf("%s missing ws/compact call guidance: %q", label, text)
 		}
-		for _, f := range fields {
-			if !strings.Contains(text, f.Key) {
-				t.Fatalf("%s missing prose field %q: %q", label, f.Key, text)
+		switch perm {
+		case PermissionReadOnly:
+			if !strings.Contains(text, "report") {
+				t.Fatalf("%s missing read-only report guidance: %q", label, text)
 			}
-		}
-		if requireReread && !strings.Contains(text, "reread") {
-			t.Fatalf("%s missing reread guidance: %q", label, text)
+		case PermissionWorkdirWrite:
+			for _, want := range []string{"agenda.set", "agenda.clear"} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("%s missing %q guidance: %q", label, want, text)
+				}
+			}
 		}
 	}
-
-	assertDetailedPrompt("stage1CompactionPrompt", stage1CompactionPrompt(), true)
 
 	for _, perm := range []PermissionLevel{PermissionReadOnly, PermissionWorkdirWrite} {
 		c := &conv{
@@ -333,12 +399,12 @@ func TestCompactionPromptsAndSteersDetailedContinuity(t *testing.T) {
 		c.compactHard = wsconfig.Threshold{Tokens: 500_000}
 		tok := int64(210_000)
 		c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
-		assertDetailedPrompt("workerCompactCallHint/"+string(perm), c.workerCompactCallHint(), true)
-		assertDetailedPrompt("workerMilestoneSteerText/"+string(perm), c.workerMilestoneSteerText(200_000, 500_000, 1, []float64{200_000, 300_000, 400_000}), true)
-		assertDetailedPrompt("workerHardSteerText/"+string(perm), c.workerHardSteerText(500_000), true)
+		assertWorkerGuidance("workerCompactCallHint/"+string(perm), c.workerCompactCallHint(), perm)
+		assertWorkerGuidance("workerMilestoneSteerText/"+string(perm), c.workerMilestoneSteerText(200_000, 500_000, 1, []float64{200_000, 300_000, 400_000}), perm)
+		assertWorkerGuidance("workerHardSteerText/"+string(perm), c.workerHardSteerText(500_000), perm)
 		c.stageCompactionNudge(500_000)
 		if perm == PermissionWorkdirWrite {
-			assertDetailedPrompt("stageCompactionNudge/werk", c.compactNudge.text, true)
+			assertWorkerGuidance("stageCompactionNudge/werk", c.compactNudge.text, perm)
 		}
 	}
 }

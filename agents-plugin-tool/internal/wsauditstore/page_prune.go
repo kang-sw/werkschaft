@@ -16,7 +16,7 @@ func pageSourceEmpty(seg retainedSegment, c *pageSegment, q EventReadQuery, curs
 		return false, false
 	}
 	for _, e := range c.events {
-		if cursor != "" && e.ID == cursor && (q.CursorPosition == "" || q.CursorPosition == recordPosition(seg, e.offset)) {
+		if e.addressedBy(cursor) && (q.CursorPosition == "" || q.CursorPosition == recordPosition(seg, e.offset)) {
 			return false, true
 		}
 		if q.match(e) {

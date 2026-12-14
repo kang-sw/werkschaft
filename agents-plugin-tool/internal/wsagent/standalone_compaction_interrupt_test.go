@@ -104,7 +104,6 @@ func TestInterruptClearsQueuedCompactionIntent(t *testing.T) {
 			c.do(func() {
 				c.compactPending = &compactRequest{selfQueued: true, resume: true}
 				c.compactResume, c.compactResumeInternal, c.compactCutResume = true, true, true
-				c.compactStage1Active, c.compactStage1Resume = true, true
 				c.compactUsageFresh, c.compactContinueAtIdle = true, true
 				c.compactTokens = 1e9
 				c.publishCompaction(false)
@@ -113,7 +112,7 @@ func TestInterruptClearsQueuedCompactionIntent(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.do(func() {
-				if c.compactPending != nil || c.compactResume || c.compactResumeInternal || c.compactCutResume || c.compactStage1Active || c.compactStage1Resume || c.compactUsageFresh || c.compactContinueAtIdle || c.cmpActive {
+				if c.compactPending != nil || c.compactResume || c.compactResumeInternal || c.compactCutResume || c.compactUsageFresh || c.compactContinueAtIdle || c.cmpActive {
 					t.Error("interrupt retained queued compaction intent")
 				}
 			})
@@ -136,7 +135,7 @@ func TestExternalInterruptCancelsStage2BeforeTurnEnd(t *testing.T) {
 	c.doT(t, func(failf func(string, ...any)) {
 		c.compactUsageFresh, c.compactTokens = true, 300_000
 		c.executeHardOverflowEscalation(false)
-		if !c.compactHardInterrupt || c.interruptAsked || c.compactPending != nil || c.compactStage1Active || c.compactCommand {
+		if !c.compactHardInterrupt || c.interruptAsked || c.compactPending != nil || c.compactCommand {
 			failf("internal Stage 2 did not retain its own interrupt intent")
 		}
 	})

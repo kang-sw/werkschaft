@@ -456,31 +456,6 @@ func TestACPDeadPersistedResumeStartsFreshOnce(t *testing.T) {
 	finishDeadACPTurn(t, h, id, fresh, 0)
 }
 
-func TestACPDeadStageOneResumesTaskWithoutSecondRotation(t *testing.T) {
-	h, f := deadACPFixture(t)
-	id, old := startDeadACPLead(t, h, f)
-	finishDeadACPTurn(t, h, id, old, 0)
-	c := h.runner.conv(id)
-	var sendErr error
-	c.do(func() {
-		sendErr = c.sendStandalonePrompt(false, func() error { return c.proc.Send(stage1CompactionPrompt()) })
-		c.compactStage1Active, c.compactStage1Resume, c.compactInternalTurn = true, true, true
-		c.beginTurn(false)
-	})
-	if sendErr != nil {
-		t.Fatal(sendErr)
-	}
-	h.holders.out(old, acpFailureLine(agyPromptIDs(h, old)[1], -32602, "Session not found: "+old))
-	fresh := waitDeadACPReplacement(t, h, id, old)
-	if text := string(h.holders.acpInputs(fresh, "session/prompt")[0]); strings.Contains(text, stage1CompactionPrompt()) {
-		t.Fatal("replayed internal Stage 1 instruction")
-	}
-	finishDeadACPTurn(t, h, id, fresh, 0)
-	if h.holders.opCount("launch") != 2 || h.state(id).Compacting {
-		t.Fatalf("Stage 1 staged another rotation: %v", h.holders.opList())
-	}
-}
-
 func TestACPDeadWorkerRecoveryPublishesOnceAcrossDaemonRestart(t *testing.T) {
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	id, old := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")

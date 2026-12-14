@@ -80,8 +80,8 @@ func (h *Hosted) stop(j *hostedJob, cause stopCause) error {
 		defer h.finishScriptCleanup(h.endLocked(j))
 		row, rev := h.snapLocked(j)
 		h.mu.Unlock()
-		h.runningChanged()
 		h.save(j, row, rev)
+		h.runningChanged()
 		if holder != "" {
 			return h.finishStopAttempt(j, a, errors.Join(h.retireHolder(j, holder), h.fenceStoppedLockHUD(j)))
 		}
@@ -192,9 +192,10 @@ func (h *Hosted) stopHolderOf(j *hostedJob) error {
 	defer h.finishScriptCleanup(h.endLocked(j))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
-	h.runningChanged()
-	h.save(j, row, rev)
 	h.deliver(j)
+	h.noticeStopped(j)
+	h.save(j, row, rev)
+	h.runningChanged()
 	return nil
 }
 
@@ -300,34 +301,49 @@ func (h *Hosted) Get(owner, id string) (HostedView, error) {
 	return h.view(j, 0), nil
 }
 
+// hostedReadBytes defaults a non-positive read size to HostedPreviewBytes and
+// clamps it to ceiling (<= 0: textreader.MaxReadLimit).
+func hostedReadBytes(max, ceiling int) int {
+	if ceiling <= 0 {
+		ceiling = textreader.MaxReadLimit
+	}
+	if max <= 0 {
+		return HostedPreviewBytes
+	}
+	return min(max, ceiling)
+}
+
 // Tail returns the last max bytes of owner's job id's combined output.
 func (h *Hosted) Tail(owner, id string, max int) (HostedView, Slice, error) {
+	return h.TailWithin(owner, id, max, textreader.MaxReadLimit)
+}
+
+// TailWithin is Tail with ceiling (<= 0: textreader.MaxReadLimit) as the
+// upper clamp of max; a ws/do inner exec.tail passes its call budget.
+func (h *Hosted) TailWithin(owner, id string, max, ceiling int) (HostedView, Slice, error) {
 	j, err := h.owned(owner, id)
 	if err != nil {
 		return HostedView{}, Slice{}, err
 	}
-	if max <= 0 {
-		max = HostedPreviewBytes
-	} else if max > textreader.MaxReadLimit {
-		max = textreader.MaxReadLimit
-	}
-	return h.view(j, 0), j.out.Tail(StreamCombined, max), nil
+	return h.view(j, 0), j.out.Tail(StreamCombined, hostedReadBytes(max, ceiling)), nil
 }
 
 // ReadSlice reads forward from an absolute byte offset in owner's job id's
 // combined output. Evicted bytes clamp the start to the retained window,
 // including when only a terminal preview was restored after a restart.
 func (h *Hosted) ReadSlice(owner, id string, offset int64, max int) (HostedView, Slice, error) {
+	return h.ReadSliceWithin(owner, id, offset, max, textreader.MaxReadLimit)
+}
+
+// ReadSliceWithin is ReadSlice with ceiling (<= 0: textreader.MaxReadLimit)
+// as the upper clamp of max.
+func (h *Hosted) ReadSliceWithin(owner, id string, offset int64, max, ceiling int) (HostedView, Slice, error) {
 	j, err := h.owned(owner, id)
 	if err != nil {
 		return HostedView{}, Slice{}, err
 	}
-	if max <= 0 {
-		max = HostedPreviewBytes
-	} else if max > textreader.MaxReadLimit {
-		max = textreader.MaxReadLimit
-	}
-	return h.view(j, 0), j.out.Read(StreamCombined, offset, int64(max)), nil
+	max = hostedReadBytes(max, ceiling)
+	return h.view(j, 0), j.out.ReadWithin(StreamCombined, offset, int64(max), int64(max)), nil
 }
 
 // Search scans owner's job id's whole retained combined output for re and
@@ -336,16 +352,18 @@ func (h *Hosted) ReadSlice(owner, id string, offset int64, max int) (HostedView,
 // byte; contextLines clamps to SearchMaxContextLines and maxBytes follows
 // Tail's bounds.
 func (h *Hosted) Search(owner, id string, re *regexp.Regexp, fromByte int64, contextLines, maxBytes int) (HostedView, SearchResult, error) {
+	return h.SearchWithin(owner, id, re, fromByte, contextLines, maxBytes, textreader.MaxReadLimit)
+}
+
+// SearchWithin is Search with ceiling (<= 0: textreader.MaxReadLimit) as the
+// upper clamp of maxBytes.
+func (h *Hosted) SearchWithin(owner, id string, re *regexp.Regexp, fromByte int64, contextLines, maxBytes, ceiling int) (HostedView, SearchResult, error) {
 	j, err := h.owned(owner, id)
 	if err != nil {
 		return HostedView{}, SearchResult{}, err
 	}
-	if maxBytes <= 0 {
-		maxBytes = HostedPreviewBytes
-	} else if maxBytes > textreader.MaxReadLimit {
-		maxBytes = textreader.MaxReadLimit
-	}
-	return h.view(j, 0), j.out.Search(StreamCombined, re, fromByte, contextLines, maxBytes), nil
+	maxBytes = hostedReadBytes(maxBytes, ceiling)
+	return h.view(j, 0), j.out.SearchWithin(StreamCombined, re, fromByte, contextLines, maxBytes, maxBytes), nil
 }
 
 // RecoverModelJob reads an associated job from the same owner generation.

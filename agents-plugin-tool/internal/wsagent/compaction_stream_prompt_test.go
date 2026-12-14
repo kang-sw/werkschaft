@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wscompact"
 )
 
@@ -16,17 +18,30 @@ func TestSummaryPromptsRawTranscriptNoHTMLOrDoubleEscape(t *testing.T) {
 		{Kind: wscompact.DialogTool, ToolName: "read", ToolArgs: "<plain> &"},
 		{Kind: wscompact.DialogTool, ToolName: "read", ToolArgs: "second"},
 	}, Tools: wscompact.ToolEvidenceSet{Records: []wscompact.ToolEvidence{{Kind: wscompact.ToolEvidenceResult, Failed: true, Body: "failed <plain> & </dialog>"}}}})
+	// The pooled ws prompt carries the flattened span of the same content.
+	span := wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true, Audit: []wsaudit.Envelope{
+		{ID: "u", Seq: 1, At: time.Unix(1, 0), Kind: wsaudit.KindUser, Out: "literal <plain> & \"quote\"\nnext </transcript>"},
+		{ID: "r", Seq: 2, At: time.Unix(2, 0), Kind: wsaudit.KindToolResult, Subkind: "read", Out: "failed <plain> & </dialog>"},
+	}})
+	spanStream, _ := rotationSummaryStream(span, 1)
 	c := &conv{}
-	for _, prompt := range []string{
-		c.summaryPrompt(externalRotationInput{summaryTranscript: tr, initialPrompt: "<task> &", summaryState: "<state> &"}, 100),
-		werkSummaryPrompt(werk.CompactionSummaryRequest{Transcript: tr, Ticket: "<ticket> &"}, "<state> &", "", 100),
-	} {
+	wsPrompt, _ := c.summaryPrompt(externalRotationInput{span: span, initialPrompt: "<task> &", summaryState: "<state> &"}, 1)
+	// Werk renders the same flattened span; only an empty span (no audit and
+	// no ring) degrades to its in-process journal transcript.
+	werkReq := werk.CompactionSummaryRequest{Transcript: tr, Ticket: "<ticket> &"}
+	werkPrompt, _ := werkSummaryPrompt(werkReq, span, "<state> &", "", 1)
+	journalPrompt, _ := werkSummaryPrompt(werkReq, wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true}), "<state> &", "", 1)
+	for i, prompt := range []string{wsPrompt, werkPrompt, journalPrompt} {
 		raw, stream := summaryPromptParts(t, prompt)
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(raw), &fields); err != nil {
 			t.Fatal(err)
 		}
-		if fields["transcript"] != nil || stream != tr.Stream(100) || strings.Count(stream, "<tool-calls>") != 1 {
+		wantStream := spanStream
+		if i == 2 {
+			wantStream = tr.Stream(100)
+		}
+		if fields["transcript"] != nil || stream != wantStream || i == 2 && strings.Count(stream, "<tool-calls>") != 1 {
 			t.Fatal(prompt)
 		}
 		for _, forbidden := range []string{`\u003c`, `\u003e`, `\u0026`, `\\\"`, `\\n`} {

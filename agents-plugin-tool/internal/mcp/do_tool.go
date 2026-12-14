@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +28,25 @@ import (
 
 var doExecutionSeq atomic.Uint64
 
+// doAuditRunID is a per-process nonce that keeps the audit IDs of ws/do inner
+// calls unique across daemon restarts, where doExecutionSeq starts over.
+var doAuditRunID = sync.OnceValue(func() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+})
+
+// doInnerAuditID is the audit envelope ID of one ws/do inner call's call or
+// result record. The call_id ("do-<seq>-<step>") pairs the two; the ID names
+// each record on its own, so transcript reads and cursors can address it.
+func doInnerAuditID(seq uint64, step int, kind wsaudit.Kind) string {
+	tag := "call"
+	if kind != wsaudit.KindToolCall {
+		tag = "result"
+	}
+	return fmt.Sprintf("do/%s/%d-%d#%s", doAuditRunID(), seq, step, tag)
+}
+
 // doCallState belongs to one serialized ws/do invocation and is never persisted.
 type doCallState struct {
 	id, script string
@@ -37,7 +59,15 @@ type doUnknown struct{}
 
 func shouldAutoInjectJSONFormat(canonical string) bool {
 	meta, ok := ToolCatalogMetadata(canonical)
-	return ok && meta.HasFormatParam && meta.ReturnType != "" && meta.ReturnType != "string" && formatSchemaAcceptsJSON(toolInputSchema(canonical))
+	if !ok || meta.ReturnType == "" || meta.ReturnType == "string" {
+		return false
+	}
+	if meta.HasFormatParam {
+		return formatSchemaAcceptsJSON(toolInputSchema(canonical))
+	}
+	// compact advertises no format (zero-arg lever) but still accepts it as a
+	// hidden T0 alias; keep Code Mode returning its advertised result object.
+	return canonical == "compact" && isCompactHiddenAlias("format")
 }
 
 func formatSchemaAcceptsJSON(schema map[string]any) bool {
@@ -80,27 +110,6 @@ func doOuterSessionKeyGuidance(text, outerKey string) string {
 	return text + "\nPass caller session_key on the outer ws/do call."
 }
 
-// doFSReadDefaultMaxBytes leaves room below wsdo.MaxReturnBytes for JSON
-// escaping and fs.read's continuation metadata. Direct MCP keeps its 65536
-// byte default; this smaller default applies only when ws/do omits the budget.
-const doFSReadDefaultMaxBytes = 24 << 10
-
-func doFSReadNeedsDefault(value any, present bool) bool {
-	if !present {
-		return true
-	}
-	switch value := value.(type) {
-	case float64:
-		return value <= 0
-	case int:
-		return value <= 0
-	case int64:
-		return value <= 0
-	default:
-		return false
-	}
-}
-
 func doArguments(canonical string, args map[string]any, outerKey string) map[string]any {
 	args = maps.Clone(args)
 	if args == nil {
@@ -117,10 +126,8 @@ func doArguments(canonical string, args map[string]any, outerKey string) map[str
 			}
 		}
 	}
-	_, hasMaxBytes := args["max_bytes"]
-	if canonical == "fs.read" && args["format"] == "json" && doFSReadNeedsDefault(args["max_bytes"], hasMaxBytes) {
-		args["max_bytes"] = doFSReadDefaultMaxBytes
-	}
+	// Inner reads carry wsdo.CallBudget on ctx (invokeDoTool) instead of a
+	// smaller injected max_bytes, so fs.read stays lossless up to 4 MiB.
 	return args
 }
 
@@ -152,7 +159,7 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 		}
 		property, declared := properties[key]
 		if !declared {
-			allowed := key == "session_key" || name == "compact" && key == "lead_summary" ||
+			allowed := key == "session_key" || name == "compact" && isCompactHiddenAlias(key) ||
 				key == "context" && (name == "playbook.read" || name == "playbook.render") ||
 				name == "playbook.render" && key == "tier_override" ||
 				name == "exec.locked" && key == "lane"
@@ -407,6 +414,13 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req, callState, images)
 		},
 	})
+	// Formatted holds at least the (possibly truncated) body, so a short
+	// Formatted never needs a spill and small returns are not re-encoded.
+	if result.Err == nil && result.HasValue && len(result.Formatted) > wsdo.SpillThreshold {
+		if spill := s.doSpiller(seq); spill != nil {
+			result.Formatted = wsdo.FormatResult(result, trace, s.doLimits, spill)
+		}
+	}
 	if result.StaticRefused {
 		s.debugEvent("do.static_refused", map[string]any{"diagnostics": len(result.StaticDiagnostics)})
 	}
@@ -536,6 +550,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 			harness = "mcp"
 		}
 		ev, _ := wsaudit.NewEnvelope(session, harness, time.Now(), kind)
+		ev.ID = doInnerAuditID(seq, req.Step, kind)
 		ev.Subkind, ev.CallID = canonical, callID
 		// Only provider-supplied identity joins the outer harness audit row.
 		// The synthetic do execution id is local and proves no such relation.
@@ -556,6 +571,9 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	audit(wsaudit.KindToolCall, "", true)
 	s.debugEvent("do.inner_call", map[string]any{"tool": canonical, "line": req.Line, "step": req.Step, "finally": req.Finally, "call_id": callID})
+	// Data-read handlers lift their direct-MCP caps to this ceiling and fail
+	// closed beyond it; the value stays in the script heap unless returned.
+	ctx = wsdo.WithCallBudget(ctx, wsdo.DefaultCallBudget())
 	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &req, doCall: state})
 	for _, images := range collectors {
 		images.collect(resp)

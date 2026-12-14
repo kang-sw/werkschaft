@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -96,122 +97,213 @@ func TestCompactionOverflowPoolPreservesCause(t *testing.T) {
 	}
 }
 
-func TestCompactionLadderSequence(t *testing.T) {
+func ladderTestSpecs() (AcquireSpec, AcquireSpec) {
+	return AcquireSpec{Harness: BackendWerk, Model: "primary"}, AcquireSpec{Harness: BackendWerk, Model: "large"}
+}
+
+// ladderTestRender labels each share and reports a fixed omitted range for
+// trimmed shares, mirroring rotationSummaryStream's notice placement.
+func ladderTestRender(share int) (string, *wscompact.OmittedRange) {
+	if share == 1 {
+		return "share=1", nil
+	}
+	o := &wscompact.OmittedRange{FirstID: "old-1", LastID: fmt.Sprintf("old-%d", share), FirstSource: wscompact.FlatSourceAudit, LastSource: wscompact.FlatSourceRing, Count: share}
+	return fmt.Sprintf("share=%d\n%s", share, wscompact.OmittedNotice(o)), o
+}
+
+type ladderCall struct{ model, role, prompt string }
+
+func (c ladderCall) label() string {
+	share, _, _ := strings.Cut(strings.TrimPrefix(c.prompt, "share="), "\n")
+	label := c.model + ":1/" + share
+	if strings.Contains(c.prompt, "Repair summary:") {
+		label += "+repair"
+	}
+	return label
+}
+
+// runLadderFixture drives runSummaryLadder with fail(n, call) deciding each
+// attempt's outcome; a nil error from fail means the default overflow.
+func runLadderFixture(t *testing.T, ctx context.Context, primary, large *AcquireSpec, fail func(n int, c ladderCall) (string, error)) (summaryLadderResult, []ladderCall, []string) {
+	t.Helper()
+	var calls []ladderCall
+	var logs []string
+	r := runSummaryLadder(ctx, summaryLadder{
+		Primary: primary, Large: large, Render: ladderTestRender,
+		Log: func(step, class string) { logs = append(logs, step+":"+class) },
+		Attempt: func(_ context.Context, s AcquireSpec, prompt, role string) (string, error) {
+			if !s.summaryConsumer {
+				t.Fatal("raw summary boundary missing")
+			}
+			call := ladderCall{s.Model, role, prompt}
+			calls = append(calls, call)
+			if fail != nil {
+				if raw, err := fail(len(calls), call); raw != "" || err != nil {
+					return raw, err
+				}
+			}
+			return "", overflowFixtureError()
+		},
+	})
+	return r, calls, logs
+}
+
+func ladderLabels(calls []ladderCall) []string {
+	out := make([]string, len(calls))
+	for i, c := range calls {
+		out[i] = c.label()
+	}
+	return out
+}
+
+func TestSummaryLadderSequence(t *testing.T) {
 	t.Parallel()
-	primary := AcquireSpec{Harness: BackendWerk, Model: "tier"}
-	self := AcquireSpec{Harness: BackendWerk, Model: "session"}
-	for _, mode := range []string{"distinct", "identical", "unsupported", "no-primary", "nonoverflow-primary"} {
-		t.Run(mode, func(t *testing.T) {
-			l := summaryLadder{Primary: &primary, Self: &self, RetrySelfOnFailure: true, Render: func(p int) string { return fmt.Sprint(p) }}
-			want := []string{"tier:100", "session:100", "session:80", "session:60", "session:40", "session:20", "session:0"}
-			switch mode {
-			case "identical":
-				l.Self = &primary
-				want = []string{"tier:100", "tier:80", "tier:60", "tier:40", "tier:20", "tier:0"}
-			case "unsupported":
-				l.Self = nil
-				l.SkipSelfReason = "unsupported_harness"
-				want = []string{"tier:100", "tier:80", "tier:60", "tier:40", "tier:20", "tier:0"}
-			case "no-primary":
-				l.Primary = nil
-				want = want[1:]
+	primarySpec, largeSpec := ladderTestSpecs()
+	start := fmt.Errorf("spawn: %w", ErrEphemeralStartFailed)
+	full := []string{"primary:1/1", "primary:1/2", "primary:1/4", "large:1/1", "large:1/2"}
+	var repaired []string
+	for _, label := range full {
+		repaired = append(repaired, label, label+"+repair")
+	}
+	for _, tc := range []struct {
+		name               string
+		noPrimary, noLarge bool
+		fail               func(n int, c ladderCall) (string, error)
+		want               []string
+		class              string
+		skipped            bool
+	}{
+		{name: "overflow", want: full, class: "context overflow"},
+		{name: "no-primary", noPrimary: true, want: full[3:], class: "context overflow", skipped: true},
+		{name: "no-large", noLarge: true, want: full[:3], class: "context overflow", skipped: true},
+		{name: "none", noPrimary: true, noLarge: true, class: "unavailable", skipped: true},
+		{name: "primary-start-failed", fail: func(n int, _ ladderCall) (string, error) {
+			if n == 1 {
+				return "", start
 			}
-			var got, logs []string
-			l.Log = func(step, class string) { logs = append(logs, step+":"+class) }
-			l.Attempt = func(ctx context.Context, s AcquireSpec, prompt, role string) (string, error) {
-				if _, ok := ctx.Deadline(); ok {
-					t.Fatal("external ladder added deadline")
-				}
-				got = append(got, s.Model+":"+prompt)
-				if mode == "nonoverflow-primary" && len(got) == 1 {
-					return "", ErrSchemaViolation
-				}
-				return "", overflowFixtureError()
+			return "", nil
+		}, want: []string{"primary:1/1", "large:1/1", "large:1/2"}, class: "context overflow", skipped: true},
+		{name: "large-start-failed-ends", fail: func(_ int, c ladderCall) (string, error) {
+			if c.model == "large" {
+				return "", start
 			}
-			r := runSummaryLadder(context.Background(), l)
-			if r.Accepted || r.Outcome != "mechanical" || !isCompactionOverflow(r.Err) || r.Attempts != len(want) || !reflect.DeepEqual(got, want) {
-				t.Fatalf("got=%v result=%+v want=%v", got, r, want)
+			return "", nil
+		}, want: full[:4], class: "start_failed", skipped: true},
+		{name: "per-pass-timeout", fail: func(n int, _ ladderCall) (string, error) {
+			if n%2 == 1 {
+				return "", ErrResponseStartTimeout
+			}
+			return "", ErrInferenceTimeout
+		}, want: full, class: "phase1_timeout"},
+		{name: "turn-failures-advance", fail: func(n int, _ ladderCall) (string, error) {
+			return "", []error{&werk.HTTPError{Status: 401}, errors.New("connection refused"), &werk.HTTPError{Status: 400}, &werk.HTTPError{Status: 503}, errors.New("x")}[n-1]
+		}, want: full, class: "turn_failed"},
+		{name: "rejected-one-repair-per-pass", fail: func(n int, _ ladderCall) (string, error) {
+			if n%2 == 1 {
+				return "", ErrSchemaViolation
+			}
+			return "", ErrInvalidJSONResponse
+		}, want: repaired, class: "invalid_json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var primary, large *AcquireSpec
+			if !tc.noPrimary {
+				primary = &primarySpec
+			}
+			if !tc.noLarge {
+				large = &largeSpec
+			}
+			r, calls, logs := runLadderFixture(t, context.Background(), primary, large, tc.fail)
+			if got := ladderLabels(calls); r.Accepted || r.Outcome != "mechanical" || r.Pass != 0 || r.Omitted != nil || r.Attempts != len(tc.want) || r.Class != tc.class || !reflect.DeepEqual(got, tc.want) && len(tc.want)+len(got) > 0 {
+				t.Fatalf("got=%v result=%+v want=%v", got, r, tc.want)
+			}
+			for _, c := range calls {
+				wantRole := map[string]string{"primary": summaryRolePrimary, "large": summaryRoleLarge}[c.model]
+				if c.role != wantRole {
+					t.Fatalf("call %+v role=%q", c, c.role)
+				}
+				trimmed := !strings.HasPrefix(c.prompt, "share=1")
+				if trimmed != strings.Contains(c.prompt, "omitted from this view") {
+					t.Fatalf("omitted-range pointer mismatch: %q", c.prompt)
+				}
 			}
 			text := strings.Join(logs, "\n")
-			if strings.Contains(text, "secret-body") || !strings.Contains(text, "context overflow attempt=") {
+			if strings.Contains(text, "secret-body") || tc.skipped != strings.Contains(text, "skipped:unavailable") {
 				t.Fatalf("logs=%s", text)
+			}
+			if tc.name == "overflow" && (!strings.Contains(text, "pass1:context overflow attempt=1 share=1/1") || !strings.Contains(text, "pass5:context overflow attempt=5 share=1/2") || !isCompactionOverflow(r.Err)) {
+				t.Fatalf("logs=%s err=%v", text, r.Err)
 			}
 		})
 	}
 }
 
-func TestCompactionLadderStopsAtEveryStage(t *testing.T) {
+func TestSummaryLadderAcceptsOnPass(t *testing.T) {
 	t.Parallel()
-	primary := AcquireSpec{Harness: BackendWerk, Model: "tier"}
-	self := AcquireSpec{Harness: BackendWerk, Model: "self"}
-	for stage := 1; stage <= 7; stage++ {
-		for _, reason := range []string{"success", "empty", "clear", "auth", "network", "400", "5xx", "schema", "invalid-json", "canceled", "superseded"} {
-			t.Run(fmt.Sprintf("%d/%s", stage, reason), func(t *testing.T) {
-				ctx, cancel := context.WithCancelCause(context.Background())
-				defer cancel(nil)
-				entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-				count := 0
-				t.Cleanup(func() {
-					cancel(nil)
-					select {
-					case <-release:
-					default:
-						close(release)
-					}
-					wstestutil.WaitSignal(t, "ladder joined", done)
-				})
-				l := summaryLadder{Primary: &primary, Self: &self, Render: func(p int) string { return fmt.Sprint(p) }}
-				l.Attempt = func(ctx context.Context, _ AcquireSpec, _, _ string) (string, error) {
-					count++
-					if count != stage {
-						return "", overflowFixtureError()
-					}
-					close(entered)
-					<-release
-					switch reason {
-					case "success":
-						return `{"current_work":"ready"}`, nil
-					case "empty":
-						return `{"current_work":"ready"}`, nil
-					case "clear":
-						return `{"current_work":""}`, nil
-					case "auth":
-						return "", &werk.HTTPError{Status: 401}
-					case "network":
-						return "", errors.New("connection refused")
-					case "400":
-						return "", &werk.HTTPError{Status: 400}
-					case "5xx":
-						return "", &werk.HTTPError{Status: 503}
-					case "schema":
-						return "", ErrSchemaViolation
-					case "invalid-json":
-						return "", ErrInvalidJSONResponse
-					default:
-						return "", ctx.Err()
-					}
+	primarySpec, largeSpec := ladderTestSpecs()
+	const ok = `{"current_work":"ready"}`
+	for _, tc := range []struct {
+		name    string
+		accept  int // 1-based call that succeeds
+		fail    func(n int) error
+		pass    int
+		outcome string
+		share   int
+	}{
+		{name: "pass1", accept: 1, pass: 1, outcome: "pooled", share: 1},
+		{name: "pass2-trimmed", accept: 2, pass: 2, outcome: "pooled", share: 2},
+		{name: "pass4-large-whole", accept: 4, pass: 4, outcome: "pooled_large", share: 1},
+		{name: "pass5-large-trimmed", accept: 5, pass: 5, outcome: "pooled_large", share: 2},
+		{name: "repair-accepted", accept: 2, fail: func(int) error { return ErrSchemaViolation }, pass: 1, outcome: "pooled", share: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, calls, _ := runLadderFixture(t, context.Background(), &primarySpec, &largeSpec, func(n int, _ ladderCall) (string, error) {
+				if n == tc.accept {
+					return ok, nil
 				}
-				var result summaryLadderResult
-				go func() { defer close(done); result = runSummaryLadder(ctx, l) }()
-				// The fake reaches the chosen attempt before cancellation is delivered.
-				wstestutil.WaitSignal(t, "chosen attempt", entered)
-				if reason == "canceled" {
-					cancel(context.Canceled)
+				if tc.fail != nil {
+					return "", tc.fail(n)
 				}
-				if reason == "superseded" {
-					cancel(errSummarySuperseded)
-				}
-				close(release)
-				wstestutil.WaitSignal(t, "ladder stopped", done)
-				if count != stage || result.Attempts != stage {
-					t.Fatalf("calls=%d result=%+v", count, result)
-				}
-				success := reason == "success" || reason == "empty" || reason == "clear"
-				if result.Accepted != success {
-					t.Fatalf("result=%+v", result)
-				}
+				return "", nil
 			})
-		}
+			if !r.Accepted || r.Pass != tc.pass || r.Outcome != tc.outcome || r.Attempts != tc.accept || len(calls) != tc.accept {
+				t.Fatalf("result=%+v calls=%v", r, ladderLabels(calls))
+			}
+			if (tc.share > 1) != (r.Omitted != nil) || r.Omitted != nil && r.Omitted.Count != tc.share {
+				t.Fatalf("omitted=%+v", r.Omitted)
+			}
+		})
+	}
+}
+
+func TestSummaryLadderStopsOnLadderContext(t *testing.T) {
+	t.Parallel()
+	primarySpec, largeSpec := ladderTestSpecs()
+	for _, reason := range []string{"canceled", "superseded", "ladder_deadline"} {
+		t.Run(reason, func(t *testing.T) {
+			base, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			var ctx context.Context = base
+			if reason == "ladder_deadline" {
+				ctx = ladderDeadlineContext{base}
+			}
+			r, calls, logs := runLadderFixture(t, ctx, &primarySpec, &largeSpec, func(n int, _ ladderCall) (string, error) {
+				if n == 2 {
+					// The ladder context ends while Pass 2 is in flight.
+					cause := error(context.Canceled)
+					if reason == "superseded" {
+						cause = errSummarySuperseded
+					}
+					cancel(cause)
+					return "", ctx.Err()
+				}
+				return "", nil
+			})
+			text := strings.Join(logs, "\n")
+			if r.Accepted || r.Class != "canceled" || r.Attempts != 2 || len(calls) != 2 || r.Outcome != "mechanical" || !strings.Contains(text, "pass3:stopped:"+reason) || strings.Contains(text, "pass4") {
+				t.Fatalf("result=%+v logs=%s", r, text)
+			}
+		})
 	}
 }
 
@@ -225,58 +317,51 @@ func ladderTranscript() *wscompact.Transcript {
 	})
 }
 
-func TestCompactionLadderPayloadIdentity(t *testing.T) {
-	r := NewRunner(Options{})
-	c := &conv{r: r}
-	in := externalRotationInput{summaryTranscript: ladderTranscript(), summaryState: "fixed state", initialPrompt: "fixed task",
-		priorSummary: &wscompact.LeadSummary{Prose: []string{"sticky prior"}}}
-	req := werk.CompactionSummaryRequest{Transcript: in.summaryTranscript, PriorSummary: in.priorSummary}
-	for _, render := range []func(int) string{
-		func(p int) string { return c.summaryPrompt(in, p) },
-		func(p int) string { return werkSummaryPrompt(req, "fixed state", "", p) },
-	} {
-		var fixed map[string]json.RawMessage
-		var originalDialog json.RawMessage
-		before := wsstate.FileIOCounters()
-		for _, p := range []int{100, 80, 60, 40, 20, 0} {
-			raw, transcript := summaryPromptParts(t, render(p))
-			var fields map[string]json.RawMessage
-			if err := json.Unmarshal([]byte(raw), &fields); err != nil {
-				t.Fatal(err)
-			}
-			if fixed == nil {
-				fixed = fields
-			} else if !reflect.DeepEqual(fixed, fields) {
-				t.Fatal("non-tool payload changed")
-			}
-			var oldBody, newBody int
-			for _, record := range evidenceRows(t, transcript) {
-				if record["type"] == "dialog" {
-					line := record["text"].(string)
-					if originalDialog == nil {
-						originalDialog = json.RawMessage(line)
-					} else if string(originalDialog) != line {
-						t.Fatal("dialog changed")
-					}
-				}
-				body, _ := record["body"].(string)
-				if record["id"] == "old" {
-					oldBody = len(body)
-				}
-				if record["id"] == "new" {
-					newBody = len(body)
-				}
-			}
-			if oldBody+newBody != 2000*p/100 {
-				t.Fatalf("p=%d old=%d new=%d", p, oldBody, newBody)
-			}
-			if oldBody > 0 && newBody != 1000 {
-				t.Fatalf("new body shed before old p=%d", p)
-			}
+// Werk ladder passes render the unified flattened delta: the non-transcript
+// payload and the prior compaction output stay fixed across passes, trimmed
+// shares keep the newest events whole and name the omitted range, and
+// rendering touches no files.
+func TestWerkSummaryPromptPayloadIdentity(t *testing.T) {
+	// Serial: asserts process-wide file-operation counters, which parallel
+	// tests would perturb.
+	prior := &wscompact.LeadSummary{Prose: []string{"sticky prior"}}
+	req := werk.CompactionSummaryRequest{Transcript: ladderTranscript(), PriorSummary: prior}
+	span := wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true,
+		PriorCut: &wsaudit.Envelope{ID: "cut-prev", Seq: 1, At: time.Unix(1, 0), Kind: wsaudit.KindCompaction, Out: "PRIOR-CUT-OUTPUT"},
+		Audit: []wsaudit.Envelope{
+			{ID: "old", Seq: 2, At: time.Unix(2, 0), Kind: wsaudit.KindToolResult, Subkind: "read", Out: strings.Repeat("A", 1000)},
+			{ID: "new", Seq: 3, At: time.Unix(3, 0), Kind: wsaudit.KindToolResult, Subkind: "read", Out: strings.Repeat("B", 1000)},
+		}})
+	var fixed map[string]json.RawMessage
+	before := wsstate.FileIOCounters()
+	for _, share := range []int{1, 2, 4} {
+		prompt, omitted := werkSummaryPrompt(req, span, "fixed state", "", share)
+		raw, transcript := summaryPromptParts(t, prompt)
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(before, wsstate.FileIOCounters()) {
-			t.Fatal("render added file operations")
+		if fixed == nil {
+			fixed = fields
+		} else if !reflect.DeepEqual(fixed, fields) {
+			t.Fatal("non-transcript payload changed")
 		}
+		if !strings.HasPrefix(transcript, `<prior-compaction-output id="cut-prev">`+"\nPRIOR-CUT-OUTPUT\n") {
+			t.Fatalf("share=%d lost prior output: %s", share, transcript)
+		}
+		if !strings.Contains(transcript, strings.Repeat("B", 1000)) {
+			t.Fatalf("share=%d clipped the newest event", share)
+		}
+		switch {
+		case share == 1 && (omitted != nil || !strings.Contains(transcript, strings.Repeat("A", 1000)) || strings.Contains(transcript, "<omitted-range>")):
+			t.Fatalf("share=1 trimmed: %+v", omitted)
+		case share > 1 && (omitted == nil || omitted.FirstID != "old" || strings.Contains(transcript, strings.Repeat("A", 10)) ||
+			!strings.Contains(transcript, "<omitted-range>\n"+wscompact.OmittedNotice(omitted))):
+			t.Fatalf("share=%d omitted=%+v transcript=%s", share, omitted, transcript)
+		}
+	}
+	if !reflect.DeepEqual(before, wsstate.FileIOCounters()) {
+		t.Fatal("render added file operations")
 	}
 }
 
@@ -293,14 +378,24 @@ func TestPooledSummaryOverflowRotationLifecycle(t *testing.T) {
 	var p *pendingRotation
 	c.do(func() { p = c.summaryPending })
 	close(pool.release)
-	for range 6 {
-		_ = awaitSummaryRequest(t, pool)
-	}
 	wstestutil.WaitSignal(t, "mechanical rotation after overflow", p.done)
 	if err := awaitRotation(p); err != nil {
 		t.Fatal(err)
 	}
 	c.do(func() {})
+	pool.mu.Lock()
+	requests := append([]EphemeralRequest(nil), pool.requests...)
+	pool.mu.Unlock()
+	var roles []string
+	for _, req := range requests {
+		if req.Acquire.Model == "self-overflow" {
+			t.Fatal("ladder used the session self tuple")
+		}
+		roles = append(roles, req.Attribution.Role)
+	}
+	if want := []string{summaryRolePrimary, summaryRolePrimary, summaryRolePrimary, summaryRoleLarge, summaryRoleLarge}; !reflect.DeepEqual(roles, want) {
+		t.Fatalf("roles=%v want=%v", roles, want)
+	}
 	starts, _, _ := b.snapshot()
 	if len(starts) != 2 {
 		t.Fatalf("starts=%d", len(starts))
@@ -312,27 +407,6 @@ func TestPooledSummaryOverflowRotationLifecycle(t *testing.T) {
 	assertSummaryLog(t, logs, id, "outcome", "mechanical")
 	if strings.Contains(logs.String(), "secret-body") {
 		t.Fatal("error leaked")
-	}
-}
-
-func TestCompactionOverflowDestinationTuple(t *testing.T) {
-	t.Parallel()
-	c := &conv{rec: Record{Backend: BackendClaude, Model: "source"}, r: NewRunner(Options{})}
-	req := &compactRequest{target: &harnessTarget{backend: BackendWerk, model: "destination", provider: "endpoint"}}
-	self := c.summarySelfTuple(req, "historical")
-	tier := AcquireSpec{Harness: BackendCodex, Model: "tier"}
-	var models []string
-	result := runSummaryLadder(context.Background(), summaryLadder{Primary: &tier, Self: &self, Render: func(int) string { return "same" },
-		Attempt: func(_ context.Context, s AcquireSpec, _, _ string) (string, error) {
-			models = append(models, s.Model)
-			if len(models) == 1 {
-				return "", overflowFixtureError()
-			}
-			return `{"current_work":"ready"}`, nil
-		},
-	})
-	if !result.Accepted || !reflect.DeepEqual(models, []string{"tier", "destination"}) {
-		t.Fatalf("%v %+v", models, result)
 	}
 }
 

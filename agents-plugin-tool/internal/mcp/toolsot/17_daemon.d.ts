@@ -63,7 +63,7 @@ declare namespace ws {
      * Capture a bounded semantic/accessibility DOM snapshot of the targeted local dashboard tab (most recently focused visible tab by default, or explicit tab_id). Includes active route, framed session, modal state, stable data-ws-* attributes, and ephemeral ref handles bound to snapshot generation (invalidated by the next snapshot or navigation). Hard caps: 64 KiB and 1500 nodes. Excludes confirmation banners and masks password/secret inputs and credentials.
      * @returnsGo wsdashboard.DaemonDOMSnapshot
      * @tier 2
-     * @brief Read a bounded semantic snapshot of a dashboard tab; defaults to the most recently focused visible tab.
+     * @brief Read a bounded semantic snapshot of a dashboard tab; defaults to the last focused visible tab.
      */
     function dom(args: {
       /**

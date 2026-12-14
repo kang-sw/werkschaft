@@ -77,5 +77,15 @@ func (r *daemonReaders) runnerHooks(records *mcp.SessionRecordCaches, hooks comp
 	}
 	hooks.registrationLookup = r.registration
 	hooks.endpoint = r.endpoint
+	hooks.transcript = r.transcript
 	return hooks
+}
+
+// transcript is the bound daemon as the hosted renders' transcript host, or
+// nil before StartDaemon binds it. It never returns a typed-nil interface.
+func (r *daemonReaders) transcript() mcp.TranscriptHost {
+	if d := r.live.Load(); d != nil {
+		return d
+	}
+	return nil
 }

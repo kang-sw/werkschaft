@@ -468,16 +468,18 @@ func TestDocVisibleTransformations(t *testing.T) {
 			var detail map[string]any
 			raw := docJSON(t, f.server, f.key, map[string]any{"tool": "compact"}, &detail)
 			schema := detail["input_schema"].(map[string]any)
-			_, present := schema["properties"].(map[string]any)["summary"]
-			if present != enabled || strings.Contains(detail["signature"].(string), "summary?") != enabled {
-				t.Fatalf("summary visibility=%v want %v: %s", present, enabled, raw)
+			props := schema["properties"].(map[string]any)
+			hint, _ := props["hint"].(map[string]any)
+			if len(props) != 2 || props["session_key"] == nil || hint["description"] != "Optional key context hint passed to the compactor." ||
+				strings.Contains(detail["signature"].(string), "summary?") {
+				t.Fatalf("compact schema=%v signature=%q: %s", props, detail["signature"], raw)
 			}
 			// Search covers visible tool descriptions, not parameter text.
 			search := docList(t, f.server, f.key, map[string]any{"query": "Self-compaction prose and reread paths"})
 			if search.Count != 0 {
 				t.Fatal("search consulted parameter text")
 			}
-			search = docList(t, f.server, f.key, map[string]any{"query": "Queue compaction"})
+			search = docList(t, f.server, f.key, map[string]any{"query": "Trigger session compaction"})
 			if !slices.ContainsFunc(search.Tools, func(e docEntry) bool { return e.CanonicalName == "compact" }) {
 				t.Fatal("visible description not searchable")
 			}

@@ -183,7 +183,7 @@ func TestFSImageFallbackAndPagination(t *testing.T) {
 				if !strings.Contains(doResponseText(resp), errFSBinary.Error()) {
 					t.Fatal("binary error changed")
 				}
-				if _, err := fsRead(nil, path, 0, 1); !errors.Is(err, errFSBinary) {
+				if _, err := fsRead(fsLimits{}, nil, path, 0, 1); !errors.Is(err, errFSBinary) {
 					t.Fatal("binary identity lost", err)
 				}
 			}

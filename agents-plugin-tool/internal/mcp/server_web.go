@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsweb"
 )
 
@@ -48,9 +49,18 @@ func (s *Server) callWebFetch(ctx context.Context, id json.RawMessage, args map[
 		}()
 	}
 	opts := s.webFetchOpts
+	budget, inDo := wsdo.CallBudgetFrom(ctx)
+	if inDo {
+		// Inside ws/do the formatted page is served whole up to the ceiling
+		// (the raw download cap still applies); a larger page fails closed.
+		opts.MaxOutputBytes = budget.Max()
+	}
 	res, err := wsweb.Fetch(fetchCtx, rawURL, opts)
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("web.fetch: %w", err))
+	}
+	if inDo && res.Truncated {
+		return toolTextResponse(id, "", budget.Exceeded("web.fetch", res.OutputBytes, ""))
 	}
 	return toolTextResponse(id, res.Text, nil)
 }

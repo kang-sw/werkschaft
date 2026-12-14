@@ -291,8 +291,8 @@ func (c *conv) hasFreshDiskHeldLocked() bool {
 		return false
 	}
 	for _, name := range names {
-		if message, known := c.heldKinds[name]; known {
-			if message {
+		if kind, known := c.heldKinds[name]; known {
+			if kind.message {
 				return true
 			}
 			continue

@@ -318,16 +318,20 @@ func TestStoreFailedWriteIsLossNeverLateAppend(t *testing.T) {
 	}
 }
 
-func TestCheckpointRetriesAndKeepsWatermarkPastEviction(t *testing.T) {
+func TestCheckpointRetriesAndKeepsWatermarkPastEvictionSmall(t *testing.T) {
+	testCheckpointRetriesAndKeepsWatermarkPastEviction(t, fastStress)
+}
+
+func testCheckpointRetriesAndKeepsWatermarkPastEviction(t *testing.T, sc stressScale) {
 	root := tempRoot(t)
-	opts := func(o *Options) { o.Limits = smallLimits(64 * mib) }
+	opts := func(o *Options) { o.Limits = sc.lim(smallLimits(64 * mib)) }
 	ctx := context.Background()
 	id := wsaudit.SourceID{Source: "checkpoint-worker", Seq: 1}
 	cut := sourced("sess", 1, wsaudit.KindCompaction).Envelope
 	cut.ID = "checkpoint-one"
 	orig := writeFile
 	t.Cleanup(func() { writeFile = orig })
-	s, _ := openTest(t, root, opts)
+	s, _ := sc.open(t, root, opts)
 	writeFile = func(f *os.File, b []byte) (int, error) {
 		if bytes.Contains(b, []byte(`"id":"checkpoint-one"`)) {
 			return 0, errors.New("injected checkpoint write failure")
@@ -345,14 +349,14 @@ func TestCheckpointRetriesAndKeepsWatermarkPastEviction(t *testing.T) {
 	}
 	writeFile = orig
 
-	s, _ = openTest(t, root, opts)
+	s, _ = sc.open(t, root, opts)
 	if err := s.AppendCheckpoint(ctx, id, cut); err != nil {
 		t.Fatal(err)
 	}
 	if got := wsaudit.FindModelSeenCut(events(t, s, "sess")); got.EventID != cut.ID {
 		t.Fatalf("checkpoint retry did not publish its cut: %+v", got)
 	}
-	fill(t, s, "sess", 1, 150)
+	fillSized(t, s, "sess", 1, 150, sc.n(60*1024))
 	if got := wsaudit.FindModelSeenCut(events(t, s, "sess")); got.HasCompaction {
 		t.Fatal("expected the oldest checkpoint to be evicted")
 	}
@@ -360,7 +364,7 @@ func TestCheckpointRetriesAndKeepsWatermarkPastEviction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, _ = openTest(t, root, opts)
+	s, _ = sc.open(t, root, opts)
 	s.Preload("sess")
 	flush(t, s)
 	if got := s.Recover("sess", id.Source).Boundary; got != id.Seq {
@@ -693,10 +697,14 @@ func TestStoreSlowOrFailingWriterNeverDelaysProducer(t *testing.T) {
 // TestStoreFileOpsPerAppendedEvent measures file operations per appended
 // event (performance.md, Measuring): one write in steady state, and a
 // bounded handful at rotation and eviction.
-func TestStoreFileOpsPerAppendedEvent(t *testing.T) {
-	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 64 * mib, BodyBytes: 64 * kib, Retention: MinRetention}
-	s, _ := openTest(t, tempRoot(t), func(o *Options) { o.Limits = lim })
-	body := strings.Repeat("x", 60*1024)
+func TestStoreFileOpsPerAppendedEventSmall(t *testing.T) {
+	testStoreFileOpsPerAppendedEvent(t, fastStress)
+}
+
+func testStoreFileOpsPerAppendedEvent(t *testing.T, sc stressScale) {
+	lim := sc.lim(Limits{SessionBytes: 4 * mib, TotalBytes: 64 * mib, BodyBytes: 64 * kib, Retention: MinRetention})
+	s, _ := sc.open(t, tempRoot(t), func(o *Options) { o.Limits = lim })
+	body := strings.Repeat("x", int(sc.n(60*1024)))
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	flush(t, s)
 	before := wsstate.FileIOCounters()
@@ -917,8 +925,12 @@ func bigRecord(session string, seq uint64, lim Limits) item {
 // covered loss whose line lands after a rotation's header is counted once
 // after the segment before it wraps away and the store restarts, and a
 // replayed RecordLoss of that identity is not counted again.
-func TestStoreLossCountSurvivesWrapAndRestart(t *testing.T) {
-	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: MinRetention}
+func TestStoreLossCountSurvivesWrapAndRestartSmall(t *testing.T) {
+	testStoreLossCountSurvivesWrapAndRestart(t, fastStress)
+}
+
+func testStoreLossCountSurvivesWrapAndRestart(t *testing.T, sc stressScale) {
+	lim := sc.lim(Limits{SessionBytes: 4 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: MinRetention})
 	root := tempRoot(t)
 	orig := writeFile
 	t.Cleanup(func() { writeFile = orig })
@@ -929,7 +941,7 @@ func TestStoreLossCountSurvivesWrapAndRestart(t *testing.T) {
 		once.Do(func() { entered <- struct{}{}; <-hold })
 		return orig(f, b)
 	}
-	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim })
+	s, _ := sc.open(t, root, func(o *Options) { o.Limits = lim })
 	ctx := context.Background()
 	mustAppend(t, s, bigRecord("sess", 1, lim))
 	<-entered // queue the rest behind the first write, so no idle flush splits them
@@ -953,7 +965,7 @@ func TestStoreLossCountSurvivesWrapAndRestart(t *testing.T) {
 		t.Fatalf("loss before restart = %d", n)
 	}
 	_ = s.Close()
-	s2, _ := openTest(t, root, func(o *Options) { o.Limits = lim })
+	s2, _ := sc.open(t, root, func(o *Options) { o.Limits = lim })
 	loaded(t, s2, "sess")
 	if n := lossCount(t, s2, "sess"); n != 1 {
 		t.Fatalf("loss after wrap and restart = %d", n)
@@ -972,10 +984,14 @@ func TestStoreLossCountSurvivesWrapAndRestart(t *testing.T) {
 // set: thousands of covered losses fold into the lost floor, the rotation
 // header stays within the budget, and replays of folded identities are not
 // counted again across a restart.
-func TestStoreLostSetFoldsIntoABoundedHeader(t *testing.T) {
-	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: MinRetention}
+func TestStoreLostSetFoldsIntoABoundedHeaderSmall(t *testing.T) {
+	testStoreLostSetFoldsIntoABoundedHeader(t, fastStress)
+}
+
+func testStoreLostSetFoldsIntoABoundedHeader(t *testing.T, sc stressScale) {
+	lim := sc.lim(Limits{SessionBytes: 4 * mib, TotalBytes: 64 * mib, BodyBytes: 256 * kib, Retention: MinRetention})
 	root := tempRoot(t)
-	s, _ := openTest(t, root, func(o *Options) { o.Limits = lim })
+	s, _ := sc.open(t, root, func(o *Options) { o.Limits = lim })
 	ctx := context.Background()
 	mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolCall))
 	const n = 3000
@@ -1004,7 +1020,7 @@ func TestStoreLostSetFoldsIntoABoundedHeader(t *testing.T) {
 		t.Fatalf("rotation header is %d bytes", len(header))
 	}
 	_ = s.Close()
-	s2, _ := openTest(t, root, func(o *Options) { o.Limits = lim })
+	s2, _ := sc.open(t, root, func(o *Options) { o.Limits = lim })
 	loaded(t, s2, "sess")
 	if got := lossCount(t, s2, "sess"); got != n {
 		t.Fatalf("loss after restart = %d, want %d", got, n)

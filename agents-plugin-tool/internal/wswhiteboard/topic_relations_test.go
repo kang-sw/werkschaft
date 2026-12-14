@@ -87,7 +87,7 @@ func TestTopicReferencesDBQueryAndView(t *testing.T) {
 	if len(topicRelations(s.Topics[0])) != 1 {
 		t.Fatal("reload lost relation")
 	}
-	q, p := queryItems(s, map[string]any{"topic": "work", "depth": "topics"})
+	q, p := queryItems(s, map[string]any{"topic": "work", "depth": "topics"}, QueryOptions{})
 	if len(p) > 0 || !strings.Contains(FormatQuery(q), "related topic: future design") {
 		t.Fatalf("%v %s", p, FormatQuery(q))
 	}

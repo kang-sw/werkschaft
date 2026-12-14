@@ -107,7 +107,11 @@ func buildDashboardTestBin(t *testing.T, stampVersion string) string {
 	return buildDashboardTestBinLD(t, "-X main.version="+stampVersion)
 }
 
-// buildDashboardTestBinLD builds the binary with ldflags (empty for none).
+// buildDashboardTestBinLD returns a fresh t.TempDir() copy of the shared
+// plain ws-mcp test binary when ldflags is empty, or builds a fresh binary
+// with the requested ldflags otherwise. The copy keeps mode 0755 and gets a
+// fresh mtime so callers can os.Remove, os.Rename, write sidecars, or compare
+// against back-dated binaries without mutating the shared binary.
 func buildDashboardTestBinLD(t *testing.T, ldflags string) string {
 	t.Helper()
 	if testing.Short() {
@@ -115,15 +119,36 @@ func buildDashboardTestBinLD(t *testing.T, ldflags string) string {
 	}
 
 	bin := wsMCPTestBin(t)
-	args := []string{"build", "-o", bin}
-	if ldflags != "" {
-		args = append(args, "-ldflags", ldflags)
+	if ldflags == "" {
+		copyExecutableFile(t, sharedWsMCPTestBin(t), bin)
+		return bin
 	}
-	build := exec.Command("go", append(args, ".")...)
+	build := exec.Command("go", "build", "-o", bin, "-ldflags", ldflags, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build failed: %v\n%s", err, out)
 	}
 	return bin
+}
+
+func copyExecutableFile(t *testing.T, src, dst string) {
+	t.Helper()
+	in, err := os.Open(src)
+	if err != nil {
+		t.Fatalf("open shared test binary %s: %v", src, err)
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		t.Fatalf("create test binary copy %s: %v", dst, err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		t.Fatalf("copy test binary to %s: %v", dst, err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatalf("close test binary copy %s: %v", dst, err)
+	}
 }
 
 // dashboardTestEnv gives a daemon and its children their own home and ws

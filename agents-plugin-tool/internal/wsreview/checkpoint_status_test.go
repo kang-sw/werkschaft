@@ -159,3 +159,131 @@ func TestCheckpointStatusJSONShape(t *testing.T) {
 		}
 	}
 }
+
+func checkpointStatusPolicy(root, mode string) CheckpointPolicy {
+	return ResolveCheckpointPolicy(root, func(string) (string, bool) { return mode, true })
+}
+
+// TestCheckpointStatusClaimedCursorSplit: the frontier counts stay on the
+// effective frontier (require gates on them), while nudge mode triggers from
+// the claimed head.
+func TestCheckpointStatusClaimedCursorSplit(t *testing.T) {
+	root, h0 := checkpointStatusSeed(t, "main")
+	mustWriteReviewLocalConfig(t, root, "## Checkpoint Nudge\nmerges: 2\nlines: 99999\n")
+	ledgerStateMerge(t, root, "m1")
+	m2 := ledgerStateMerge(t, root, "m2")
+	ctx := context.Background()
+	status := func(mode string) CheckpointStatus {
+		t.Helper()
+		st := CheckpointStatusWithPolicy(ctx, wsgit.ExecRunner{}, root, checkpointStatusPolicy(root, mode))
+		if text := CheckpointNudgeWithPolicy(ctx, wsgit.ExecRunner{}, root, checkpointStatusPolicy(root, mode)); text != st.NudgeText {
+			t.Fatalf("%s nudge %q != status text %q", mode, text, st.NudgeText)
+		}
+		return st
+	}
+	if st := status(WatermarkNudge); st.State != CheckpointWarn || st.ClaimedHead != "" {
+		t.Fatalf("before claim: %+v, want warn without a claimed head", st)
+	}
+
+	ledgerStateStamp(t, root, Entry{Base: h0, Head: m2, Verdict: VerdictClaimed})
+	nudge := status(WatermarkNudge)
+	want := CheckpointStatus{
+		State: CheckpointOK, Mode: WatermarkNudge, HasLedger: true,
+		Frontier:     CheckpointFrontier{Base: h0, Head: h0, Verdict: VerdictPass},
+		Track:        "main",
+		MergesBehind: 2, LinesBehind: 2, MergesThreshold: 2, LinesThreshold: 99999,
+		ClaimedHead: m2, OpenClaimCount: 1,
+	}
+	if nudge != want {
+		t.Fatalf("nudge after claim = %+v, want calm %+v", nudge, want)
+	}
+	if off := status(WatermarkOff); off.State != CheckpointOK || off.Nudge {
+		t.Fatalf("off after claim = %+v, want ok", off)
+	}
+	req := status(WatermarkRequire)
+	if req.State != CheckpointWarn || !req.Nudge || !strings.Contains(req.NudgeText, h0+"..main") || strings.Contains(req.NudgeText, "claimed head") || req.ClaimedHead != m2 {
+		t.Fatalf("require after claim = %+v, want warn from the frontier", req)
+	}
+
+	ledgerStateMerge(t, root, "m3")
+	ledgerStateMerge(t, root, "m4")
+	nudge = status(WatermarkNudge)
+	if nudge.State != CheckpointWarn || nudge.MergesBehind != 4 || nudge.ClaimedMergesBehind != 2 || nudge.ClaimedLinesBehind != 2 {
+		t.Fatalf("nudge past claim = %+v", nudge)
+	}
+	wantText := fmt.Sprintf("review watermark is 2 merges, 2 net lines behind main past claimed head %s (thresholds: 2 merges / 99999 lines); run an immediate range sweep, stamping claimed over it first (lead-review range: %s..main).", m2, m2)
+	if nudge.NudgeText != wantText {
+		t.Fatalf("nudge text = %q, want %q", nudge.NudgeText, wantText)
+	}
+	if st := statusOf(t, root); st.TriggerCursor() != m2 {
+		t.Fatalf("trigger cursor = %q, want %s", st.TriggerCursor(), m2)
+	}
+}
+
+func TestCheckpointStatusLegacyModeClaimedCursor(t *testing.T) {
+	root, h0 := checkpointStatusSeed(t, "main")
+	mustWriteReviewLocalConfig(t, root, "## Checkpoint Nudge\nstaleness: 3 commits\n")
+	c1 := checkpointTestCommit(t, root, "c1")
+	ledgerStateStamp(t, root, Entry{Base: h0, Head: c1, Verdict: VerdictClaimed})
+	checkpointTestCommit(t, root, "c2")
+	checkpointTestCommit(t, root, "c3")
+	st := statusOf(t, root)
+	if st.State != CheckpointOK || st.LegacyCommitsBehind != 3 || st.ClaimedCommitsBehind != 2 || st.ClaimedHead != c1 {
+		t.Fatalf("status = %+v, want calm with 2 commits past the claim", st)
+	}
+	checkpointTestCommit(t, root, "c4")
+	st = statusOf(t, root)
+	if want := fmt.Sprintf("review watermark is 3 commits behind main past claimed head %s (threshold: 3 commits); run an immediate range sweep, stamping claimed over it first (lead-review range: %s..main).", c1, c1); st.NudgeText != want {
+		t.Fatalf("nudge = %q, want %q", st.NudgeText, want)
+	}
+}
+
+// TestCheckpointStatusAtCommitIgnoresUncommittedClaims: the committed ledger is
+// the only authority for commit-pinned status.
+func TestCheckpointStatusAtCommitIgnoresUncommittedClaims(t *testing.T) {
+	root, h0 := checkpointStatusSeed(t, "main")
+	reviewTestRunGit(t, root, "add", "ai-docs/.review-ledger.md")
+	reviewTestRunGit(t, root, "commit", "-m", "ledger")
+	m1 := ledgerStateMerge(t, root, "m1")
+	ledgerStateStamp(t, root, Entry{Base: h0, Head: m1, Verdict: VerdictClaimed})
+	ctx := context.Background()
+	policy := ResolveCheckpointPolicy(root, nil)
+	tip := strings.TrimSpace(string(reviewTestRunGitOutput(t, root, "rev-parse", "HEAD")))
+	if st := CheckpointStatusAtCommit(ctx, wsgit.ExecRunner{}, root, "main", tip, policy); st.ClaimedHead != "" || st.OpenClaimCount != 0 || st.Frontier.Head != h0 {
+		t.Fatalf("uncommitted claim leaked into commit status: %+v", st)
+	}
+	reviewTestRunGit(t, root, "add", "ai-docs/.review-ledger.md")
+	reviewTestRunGit(t, root, "commit", "-m", "claim")
+	tip = strings.TrimSpace(string(reviewTestRunGitOutput(t, root, "rev-parse", "HEAD")))
+	if st := CheckpointStatusAtCommit(ctx, wsgit.ExecRunner{}, root, "main", tip, policy); st.ClaimedHead != m1 || st.OpenClaimCount != 1 || st.Frontier.Head != h0 {
+		t.Fatalf("committed claim status = %+v", st)
+	}
+}
+
+func TestCheckpointStatusClaimFieldsJSON(t *testing.T) {
+	keys := func(st CheckpointStatus) map[string]any {
+		t.Helper()
+		raw, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	claimKeys := []string{"claimed_head", "open_claim_count", "pending_fix_count", "claimed_merges_behind", "claimed_lines_behind", "claimed_commits_behind"}
+	zero := keys(CheckpointStatus{State: CheckpointOK, Mode: WatermarkNudge})
+	for _, k := range claimKeys {
+		if _, ok := zero[k]; ok {
+			t.Errorf("claim-free JSON carries %q", k)
+		}
+	}
+	set := keys(CheckpointStatus{ClaimedHead: "abcdef0", OpenClaimCount: 1, PendingFixCount: 1, ClaimedMergesBehind: 1, ClaimedLinesBehind: 1, ClaimedCommitsBehind: 1})
+	for _, k := range claimKeys {
+		if _, ok := set[k]; !ok {
+			t.Errorf("JSON lacks %q", k)
+		}
+	}
+}
