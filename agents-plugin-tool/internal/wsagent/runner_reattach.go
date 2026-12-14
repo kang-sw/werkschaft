@@ -389,6 +389,7 @@ func (c *conv) replayDone(lost bool) {
 		if lost && c.rec.TurnOpen && deadACPFailure(c.proc) == nil {
 			c.wrapHold = true
 			c.setStatus(func() { c.turn = true })
+			c.refreshHolding()
 			c.probeWorkerRecovery()
 			return
 		}
@@ -411,11 +412,13 @@ func (c *conv) replayDone(lost bool) {
 				if c.replayTurnError != "" {
 					status = TurnFailed
 				}
-				c.settleTurn(status, c.replayTurnError, c.turnMark)
+				c.completeTurn(status, c.replayTurnError, c.turnMark)
 			}
 		}
 		c.unsteer(true)
-		c.releaseHeld()
+		if c.refreshHolding() {
+			c.watched()
+		}
 	}
 	if lost {
 		if boundary {
@@ -478,7 +481,7 @@ func (c *conv) recoveryFailed(reason string) {
 	text := "Worker recovery failed: " + reason
 	c.setStatus(func() { c.turn = false; c.lastErr = text })
 	if c.rec.TurnOpen {
-		c.settleTurn(TurnFailed, text, c.turnMark)
+		c.completeTurn(TurnFailed, text, c.turnMark)
 	}
 	hadProc := c.proc != nil
 	c.stopProcess("")
