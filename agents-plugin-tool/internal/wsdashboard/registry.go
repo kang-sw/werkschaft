@@ -149,6 +149,13 @@ type Registration struct {
 	// for a session nobody spawned, and from an older runner; the page then
 	// falls back to the rail layout's nesting.
 	ParentReplyID string `json:"parent_reply_id,omitempty"`
+	// RetiredNonRecoverable and RedirectTo mirror a Move-retired hosted
+	// lead's record flags for display only. Registration does not preserve
+	// unknown members, so an older writer may drop them; readers overlay the
+	// authoritative wsmeta session_redirects tombstone (via AgentSessionMeta)
+	// and never treat these as the sole source. Additive (T0 display).
+	RetiredNonRecoverable bool   `json:"retired_non_recoverable,omitempty"`
+	RedirectTo            string `json:"redirect_to,omitempty"`
 }
 
 // HostMayRun reports whether a hosted row's harness process may still run,

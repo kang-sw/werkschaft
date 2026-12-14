@@ -364,6 +364,10 @@ type Options struct {
 	// from memory when the child holds no tracked lease: it runs on every
 	// reported turn.
 	WorktreeNudge func(wsKey, replyID string) string
+	// SessionMigration, when not nil, supplies the out-of-runner stores a
+	// session Clone/Move inspects and copies (session_migration.go). Nil
+	// disables migration.
+	SessionMigration SessionMigrationStores
 	// OnCompanionTurnEnd, when not nil, is called when a companion-role
 	// conversation's turn settles (normal turn end, start failure, or
 	// process-loss turn failure). Must not block on the runner.
