@@ -528,11 +528,14 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	if *independent && runtime.GOOS != "windows" {
 		fatal("daemon-start", fmt.Errorf("--require-independent-lifetime is Windows-only"))
 	}
+	desktopCaller := *desktop || *independent
+	if desktopCaller {
+		// Suppress standalone Win32 splash for both in-process serve and any
+		// detached SpawnDetached/PrepareDetachedSuccessor child (which inherits os.Environ()).
+		_ = os.Setenv(wssplash.EnvNoSplash, "1")
+	}
 	var predecessor *wsdashboard.DaemonIdentity
 	if *desktop {
-		// Suppress standalone Win32 splash for both in-process serve and any
-		// detached SpawnDetached successor (which inherits os.Environ()).
-		_ = os.Setenv(wssplash.EnvNoSplash, "1")
 		var err error
 		predecessor, err = desktopPredecessor(os.Stdin)
 		if err != nil {
@@ -608,7 +611,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	}
 	var serving *daemonStartServe
 	if serveRequested && daemonServeImageAllowed(runtime.GOOS, exe, dir) && daemonServeLifetimeAllowed(runtime.GOOS, os.Getenv("WS_MCP_DAEMON_JOB_LIFETIME") == "1", daemonCurrentProcessInJob) {
-		serving = &daemonStartServe{ctx: ctx, dir: dir, desktopStart: *desktop, progressEnabled: progressRequested}
+		serving = &daemonStartServe{ctx: ctx, dir: dir, desktopStart: desktopCaller, progressEnabled: progressRequested}
 		opts.Log = daemonServeDiagnostics{}
 		opts.Spawn = serving.spawn
 		opts.PrepareSuccessor = serving.prepare

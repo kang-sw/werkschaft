@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -532,6 +533,114 @@ func waitDaemonCmdExit(t *testing.T, cmd *exec.Cmd) error {
 	return err
 }
 
+type blockingServeOutput struct {
+	mu          sync.Mutex
+	buf         bytes.Buffer
+	blockOnCall int
+	writes      int
+	closed      bool
+	entered     chan struct{}
+	enteredOnce sync.Once
+	release     chan struct{}
+	releaseOnce sync.Once
+	closeCh     chan struct{}
+	closeOnce   sync.Once
+}
+
+func newBlockingServeOutput(blockOnCall int) *blockingServeOutput {
+	return &blockingServeOutput{
+		blockOnCall: blockOnCall,
+		entered:     make(chan struct{}),
+		release:     make(chan struct{}),
+		closeCh:     make(chan struct{}),
+	}
+}
+
+func (b *blockingServeOutput) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return 0, io.ErrClosedPipe
+	}
+	b.writes++
+	shouldBlock := b.blockOnCall > 0 && b.writes == b.blockOnCall
+	b.mu.Unlock()
+
+	if shouldBlock {
+		b.enteredOnce.Do(func() { close(b.entered) })
+		select {
+		case <-b.release:
+		case <-b.closeCh:
+			return 0, io.ErrClosedPipe
+		}
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return 0, io.ErrClosedPipe
+	}
+	return b.buf.Write(p)
+}
+
+func (b *blockingServeOutput) Close() error {
+	b.mu.Lock()
+	b.closed = true
+	b.mu.Unlock()
+	b.closeOnce.Do(func() { close(b.closeCh) })
+	return nil
+}
+
+func (b *blockingServeOutput) unblock() {
+	b.releaseOnce.Do(func() { close(b.release) })
+}
+
+func (b *blockingServeOutput) bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.buf.Bytes()...)
+}
+
+func (b *blockingServeOutput) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
+
+type serveFakeTimer struct {
+	ch      chan time.Time
+	mu      sync.Mutex
+	stopped bool
+	fired   bool
+}
+
+func newServeFakeTimer() *serveFakeTimer {
+	return &serveFakeTimer{ch: make(chan time.Time, 1)}
+}
+
+func (f *serveFakeTimer) C() <-chan time.Time { return f.ch }
+
+func (f *serveFakeTimer) Stop() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stopped || f.fired {
+		return false
+	}
+	f.stopped = true
+	return true
+}
+
+func (f *serveFakeTimer) fire() {
+	f.mu.Lock()
+	if f.stopped || f.fired {
+		f.mu.Unlock()
+		return
+	}
+	f.fired = true
+	f.mu.Unlock()
+	f.ch <- time.Unix(0, 0)
+}
+
 func TestDaemonServeProgressPipe(t *testing.T) {
 	t.Run("ordered_progress_and_terminal_outcome", func(t *testing.T) {
 		var nilServe *daemonStartServe
@@ -604,55 +713,216 @@ func TestDaemonServeProgressPipe(t *testing.T) {
 	})
 
 	t.Run("concurrent_progress_and_outcome_race_free", func(t *testing.T) {
-		pr, pw, err := os.Pipe()
+		out := newBlockingServeOutput(1)
+		s := &daemonStartServe{
+			progressEnabled: true,
+			output:          out,
+			outcomeTimeout:  time.Minute,
+		}
+
+		// Synchronize entry into the first progress write so the writer is
+		// guaranteed active before concurrent producers and writeOutcome run.
+		s.writeProgress(wssplash.StageLock)
+		wstestutil.WaitSignal(t, "writer entered first progress write", out.entered)
+		s.writeProgress(wssplash.StageMetadata)
+
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for _, st := range []string{wssplash.StageSubsystems, wssplash.StageAgents, wssplash.StageServer} {
+				s.writeProgress(st)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if !s.hasOutput() {
+				t.Error("hasOutput returned false while output open")
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeStarted, "port": 1, "pid": 2, "version": "0.55.8"})
+			// A duplicate outcome call must stay a safe no-op.
+			s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeRunning})
+		}()
+
+		wstestutil.Wait(t, "writeOutcome marked outputClosed while writer blocked", func() (bool, string) {
+			s.outputMu.Lock()
+			closed := s.outputClosed
+			s.outputMu.Unlock()
+			return closed, "outputClosed=false"
+		})
+		out.unblock()
+
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		wstestutil.WaitSignal(t, "concurrent writers and outcome finished", done)
+		wstestutil.WaitSignal(t, "serve output writer exited", s.writerDone)
+
+		events, result, err := parseDaemonServeProgressStream(bytes.NewReader(out.bytes()), "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer pr.Close()
-
-		s := &daemonStartServe{progressEnabled: true, output: pw}
-
-		readDone := make(chan struct{})
-		var (
-			events  []wssplash.Event
-			result  daemonServeResult
-			readErr error
-		)
-		go func() {
-			defer close(readDone)
-			events, result, readErr = parseDaemonServeProgressStream(pr, "")
-		}()
-
-		var wg sync.WaitGroup
-		stageList := []string{wssplash.StageLock, wssplash.StageMetadata, wssplash.StageSubsystems, wssplash.StageAgents, wssplash.StageServer}
-		for i := 0; i < 8; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for _, st := range stageList {
-					s.writeProgress(st)
-				}
-			}()
+		if len(events) < 2 {
+			t.Fatalf("expected non-empty progress stream (>=2 events), got %+v", events)
 		}
-		s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeStarted, "port": 1, "pid": 2, "version": "0.55.8"})
-		writersDone := make(chan struct{})
-		go func() {
-			wg.Wait()
-			close(writersDone)
-		}()
-		wstestutil.WaitSignal(t, "concurrent writers finished", writersDone)
-		wstestutil.WaitSignal(t, "concurrent pipe reader finished", readDone)
-		if readErr != nil {
-			t.Fatal(readErr)
+		if events[0].Stage != wssplash.StageLock || events[1].Stage != wssplash.StageMetadata {
+			t.Fatalf("events prefix = %+v, want lock then metadata", events)
 		}
-		for _, ev := range events {
-			if ev.Total != wssplash.TotalStages || ev.Seq < 1 || ev.Seq > wssplash.TotalStages {
-				t.Fatalf("malformed concurrent event %+v", ev)
+		prevSeq := 0
+		for i, ev := range events {
+			canonical, ok := wssplash.EventForStage(ev.Stage)
+			if !ok || ev != canonical {
+				t.Fatalf("event[%d] = %+v, want canonical %+v (ok=%v)", i, ev, canonical, ok)
 			}
+			if ev.Seq <= prevSeq {
+				t.Fatalf("event[%d] seq %d not strictly increasing after %d (events=%+v)", i, ev.Seq, prevSeq, events)
+			}
+			prevSeq = ev.Seq
 		}
-		if result.Outcome != wsdashboard.OutcomeStarted {
+		if result.Outcome != wsdashboard.OutcomeStarted || result.Port != 1 || result.PID != 2 || result.Version != "0.55.8" {
 			t.Fatalf("outcome = %+v", result)
 		}
+		if !out.isClosed() {
+			t.Fatal("expected output writer to be closed after outcome")
+		}
+	})
+
+	t.Run("blocked_writer_resumes_ordered_stream_and_single_outcome", func(t *testing.T) {
+		out := newBlockingServeOutput(1)
+		timer := newServeFakeTimer()
+		timerArmed := make(chan time.Duration, 1)
+		s := &daemonStartServe{
+			progressEnabled: true,
+			output:          out,
+			outcomeTimeout:  250 * time.Millisecond,
+			newTimer: func(d time.Duration) wssplash.Timer {
+				timerArmed <- d
+				return timer
+			},
+		}
+
+		s.writeProgress(wssplash.StageLock)
+		wstestutil.WaitSignal(t, "writer blocked in first write", out.entered)
+
+		// While the writer is stalled on the pipe, hasOutput and additional
+		// writeProgress calls must return immediately without blocking.
+		if !s.hasOutput() {
+			t.Fatal("hasOutput returned false while writer blocked")
+		}
+		for _, st := range []string{wssplash.StageMetadata, wssplash.StageSubsystems, wssplash.StageAgents, wssplash.StageServer} {
+			s.writeProgress(st)
+		}
+
+		outcomeDone := make(chan struct{})
+		go func() {
+			defer close(outcomeDone)
+			s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeStarted, "port": 7777, "pid": 88, "version": "0.55.8"})
+		}()
+
+		var gotTimeout time.Duration
+		gotTimer := make(chan struct{})
+		go func() {
+			gotTimeout = <-timerArmed
+			close(gotTimer)
+		}()
+		wstestutil.WaitSignal(t, "writeOutcome armed bounded drain timer", gotTimer)
+		if gotTimeout != 250*time.Millisecond {
+			t.Fatalf("outcome timer duration = %v, want 250ms", gotTimeout)
+		}
+
+		// Resume the blocked reader before the timer fires: all queued stages
+		// must drain in order followed by exactly one outcome line.
+		out.unblock()
+		wstestutil.WaitSignal(t, "writeOutcome completed after reader resumed", outcomeDone)
+		wstestutil.WaitSignal(t, "writer goroutine exited", s.writerDone)
+
+		events, result, err := parseDaemonServeProgressStream(bytes.NewReader(out.bytes()), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantEvents := []wssplash.Event{
+			{Stage: wssplash.StageLock, Seq: 1, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageMetadata, Seq: 2, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageSubsystems, Seq: 3, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageAgents, Seq: 4, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageServer, Seq: 5, Total: wssplash.TotalStages},
+		}
+		if !reflect.DeepEqual(events, wantEvents) {
+			t.Fatalf("events = %+v, want %+v", events, wantEvents)
+		}
+		if result.Outcome != wsdashboard.OutcomeStarted || result.Port != 7777 || result.PID != 88 || result.Version != "0.55.8" {
+			t.Fatalf("outcome = %+v", result)
+		}
+		if !out.isClosed() {
+			t.Fatal("expected output closed after outcome delivery")
+		}
+	})
+
+	t.Run("blocked_writer_abandoned_on_outcome_timeout", func(t *testing.T) {
+		out := newBlockingServeOutput(1)
+		timer := newServeFakeTimer()
+		timerArmed := make(chan time.Duration, 1)
+		s := &daemonStartServe{
+			progressEnabled: true,
+			output:          out,
+			outcomeTimeout:  250 * time.Millisecond,
+			newTimer: func(d time.Duration) wssplash.Timer {
+				timerArmed <- d
+				return timer
+			},
+		}
+
+		s.writeProgress(wssplash.StageLock)
+		wstestutil.WaitSignal(t, "writer blocked in first write", out.entered)
+
+		// Overflow the bounded progress queue while blocked: must remain
+		// non-blocking and bounded at daemonServeProgressQueueCap.
+		for i := 0; i < daemonServeProgressQueueCap+8; i++ {
+			s.writeProgress(wssplash.StageMetadata)
+		}
+		s.outputMu.Lock()
+		qLen := len(s.progressQueue)
+		s.outputMu.Unlock()
+		if qLen > daemonServeProgressQueueCap {
+			t.Fatalf("progressQueue len = %d, exceeds cap %d", qLen, daemonServeProgressQueueCap)
+		}
+
+		outcomeDone := make(chan struct{})
+		go func() {
+			defer close(outcomeDone)
+			s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeStarted, "port": 9999, "pid": 42, "version": "0.55.8"})
+		}()
+
+		armed := make(chan struct{})
+		go func() {
+			<-timerArmed
+			close(armed)
+		}()
+		wstestutil.WaitSignal(t, "writeOutcome armed abandon timer", armed)
+
+		// Fire timeout without unblocking the stalled writer: writeOutcome
+		// must close/abandon the output and return cleanly.
+		timer.fire()
+		wstestutil.WaitSignal(t, "writeOutcome returned after abandoning stalled writer", outcomeDone)
+		wstestutil.WaitSignal(t, "abandoned writer goroutine exited", s.writerDone)
+
+		if !out.isClosed() {
+			t.Fatal("expected stalled output to be closed on abandon")
+		}
+		s.outputMu.Lock()
+		broken := s.progressBroken
+		s.outputMu.Unlock()
+		if !broken {
+			t.Fatal("expected progressBroken=true after abandon")
+		}
+		// Subsequent calls remain fail-open no-ops.
+		s.writeProgress(wssplash.StageServer)
+		s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeRunning})
 	})
 
 	t.Run("fail_open_on_write_error", func(t *testing.T) {
@@ -669,15 +939,16 @@ func TestDaemonServeProgressPipe(t *testing.T) {
 		s := &daemonStartServe{progressEnabled: true, output: pw}
 		s.writeProgress(wssplash.StageLock)
 
-		s.outputMu.Lock()
-		broken := s.progressBroken
-		s.outputMu.Unlock()
-		if !broken {
-			t.Fatal("expected progressBroken=true after broken-pipe write")
-		}
+		wstestutil.Wait(t, "async writer marked progressBroken on closed pipe", func() (bool, string) {
+			s.outputMu.Lock()
+			broken := s.progressBroken
+			s.outputMu.Unlock()
+			return broken, "progressBroken=false"
+		})
 		// Further progress and outcome calls must stay safe and fail-open.
 		s.writeProgress(wssplash.StageMetadata)
 		s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeStarted})
+		wstestutil.WaitSignal(t, "broken writer exited", s.writerDone)
 	})
 
 	t.Run("disabled_progress_writes_only_outcome", func(t *testing.T) {

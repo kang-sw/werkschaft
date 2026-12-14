@@ -375,11 +375,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	}
 	splash := wssplash.Launch(wssplash.LaunchOptions{
 		Executable: exe,
-		Guard: wssplash.GuardInput{
-			GOOS:         runtime.GOOS,
-			Getenv:       os.Getenv,
-			DesktopStart: *preflight || hooks.desktopStart,
-		},
+		Guard:      dashboardSplashGuardInput(runtime.GOOS, os.Getenv, hooks, nil),
 	})
 	if splash != nil {
 		defer splash.Close()
@@ -572,8 +568,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		postStartDone,
 		daemon.Done(),
 		func() {
-			reportStage(wssplash.StageReady)
-			splash.Close()
+			completeStartupReady(reportStage, splash, wssplash.DefaultReadyDrainTimeout)
 		},
 		func() {
 			splash.Close()
