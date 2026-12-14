@@ -120,11 +120,12 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 }
 
 type localHoldProcess struct {
-	identity wslock.Identity
-	cancel   context.CancelFunc
-	done     chan struct{}
-	code     int
-	err      error
+	identity   wslock.Identity
+	payloadPID int
+	cancel     context.CancelFunc
+	done       chan struct{}
+	code       int
+	err        error
 }
 
 // startLocalHold uses the same gated supervisor and OS containment as local
@@ -197,6 +198,9 @@ func startLocalHold(parent context.Context, opts lockControllerOptions, profile 
 	waited := make(chan error, 1)
 	go func() { waited <- d.Wait() }()
 	err = d.Admit(wslock.StartGatePayload{})
+	if err == nil {
+		p.payloadPID = d.PayloadPID()
+	}
 	if lockAnchorPayloadError(err) {
 		err = nil // Admit already diagnosed the payload's exit 127 or 126.
 	}

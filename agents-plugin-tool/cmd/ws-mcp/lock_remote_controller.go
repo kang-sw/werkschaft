@@ -55,6 +55,9 @@ func runLockRemoteController(parent context.Context, opts lockControllerOptions,
 }
 
 func runLockRemoteControllerWith(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, deps lockRemoteControllerDeps) (code int) {
+	if deps.OnPayloadPID == nil {
+		deps.OnPayloadPID = opts.lockRuntime().OnPayloadPID
+	}
 	if err := lockDomain(&opts); err != nil {
 		return lockError(opts.Stderr, 2, err)
 	}
@@ -719,6 +722,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					}
 					if deps.LocalStarted != nil {
 						deps.LocalStarted(heldLocal.identity)
+					}
+					if deps.OnPayloadPID != nil && heldLocal.payloadPID > 0 {
+						deps.OnPayloadPID(heldLocal.payloadPID)
 					}
 					localDone = heldLocal.done
 				case "syncing":
