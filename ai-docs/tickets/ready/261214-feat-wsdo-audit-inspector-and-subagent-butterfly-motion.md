@@ -142,6 +142,46 @@ Inspection of the preview branch against current `develop` identified five gaps 
      - Run `go test -count=1 ./internal/frontendcontract/...` (or `npm run --prefix agents-plugin-tool/frontend verify`, which invokes `TestFrontendSourceContract`) and targeted untagged `./internal/wsdashboard` asset/audit checks (`-run 'TestDashboardAssetSourceAssembly|TestGeneratedAssetEmbedSmoke|TestGeneratedAssetDevRoot|TestPagesAndStreamsCarryTheAssetID|TestAudit'`) from `agents-plugin-tool/` (dashboard asset parity is covered by these untagged `wsdashboard` asset tests; `generate-package-assets.py` checks only `agents-plugin-wsflow/`).
    - Record `### Result` on the branch and report `next: keep-branch` so the lead can hand off live-source preview to the owner and proceed to Phase 2 once the owner picks the final preset.
 
+### Result (bd4c256c27) - 2026-12-14
+
+Phase 1 landed on `impl/develop/folk-slip-avid` (`6f0aef97c1..bd4c256c27`). The worktree is built and ready for the lead's live-source preview swap. The `WsDoPreviewDev` A/B/C switcher stays mounted, with `PHASE 2` removal markers. Do not merge this phase to `develop`.
+
+- **Reconcile (`dcf547e539`):** Merge commit of `19ddd128da`, so the preview history is preserved. The three `dashboard-conv-motion.js` conflicts are resolved by keeping `spawnFx` and dropping the preview's `lastOkKind`/`lastFailKind`, `state.flights`, and `targetX`/`targetY`. `mixRgb` is back. The `4b9693e76b` retirement is intact: `pulseAnchor`/`turnToolRows` remain, and no flash/shake CSS returned.
+- **Neon butterfly (`b1d137bda4`):** Precomputed bezier forewing and hindwing pairs, plus body, antennae and thorax. The flap is eased and asymmetric: a fast 34% downstroke, a 5.4–7.4 Hz rate chosen per flight, and hindwings that lag the forewings. It draws in layers (halo stroke, fill, then two neon edge tones per theme; the light theme uses dark, saturated edges). Each butterfly is oriented along the flight tangent and clamped inside the canvas. It fires on spawn only; Sumi report arrivals are unchanged. The caps and the reduced-motion/hidden/paused gates still apply.
+- **Motion contract fixes (`b1d137bda4`, `bd4c256c27`):**
+  - `oneShot` keyframes are now transform/opacity only.
+  - Animations are retained in a Set and cancelled on hide, pause, reset (`cancelSpawnFx`) and destroy. `robotPreviewTimer` is cleared on the same paths.
+  - `latestDoGroup` reads in `wsReadPhase` (owner `conv-motion-preview`) and applies in `wsWritePhase`.
+  - `measureGeometry` computes the anchor before `measureSpawnFx` and writes the canvas size last.
+  - `previewSpawnFX(preset, opts, done)` invokes its callback exactly once, and `WsDoPreviewDev.replay` waits on it.
+  - `scanSpawns` groups in a single pass with a constant number of `querySelectorAll` calls, and skips re-parsing finished flat rows.
+  - The engine now also suspends under `:root[data-animation-paused]`.
+- **Inspector lifecycle (`0dd6f5f002`, `f35d38631d`, `bd4c256c27`):**
+  - `focusCard` uses transform/opacity only. Under reduced motion or pause it skips the animation and smooth scrolling.
+  - Popover scheduler owner is `au-wd-pop-<win.id>`. The read callback only measures; any timer fallback runs outside the read phase, which clears the `read-phase-unresolved` contract finding.
+  - New `WsDoInspect.dispose(win)` and `WsDoInspect.onDispose(win, fn)`; `bind` returns the disposer and stores it as `win.wsDoDispose`. Disposal is idempotent: it clears the copy/show/hide/place timers, restores pending Copy labels, cancels focus animations, and calls `cancelOwner`.
+  - `dashboard-audit.js` disposes in `auRenderWindowBody` (before overwriting and on early returns), in `auCloseWindow`, and on `visibilitychange`/`ws-page-visibility` hide.
+- **BLOB Markdown (`34d44fc1cf`):**
+  - `classifyBlob` checks in this order:
+    1. Larger than 64 KiB or 4000 lines → plain numbered lines.
+    2. Valid JSON → `auPrettyJSON`.
+    3. Markup or diff → code lines.
+    4. Otherwise a heuristic picks code or prose: more Markdown-signal lines than code lines → prose; at least 40% code lines or more than 8% code punctuation → code; anything else → prose.
+  - Prose gets a placeholder in `render`. `bind`/`show` mount an audit-local renderer built on `WsMdParser` (createElement/textContent only, raw HTML kept as text, links only for http(s)/mailto) with `.au-wd-md-*` styles.
+  - Each prose BLOB has a Raw/Rendered toggle. Copy always copies the raw BLOB. If `WsMdParser` is missing, the BLOB falls back to raw lines.
+- **JS display formatter (`34d44fc1cf`, `bd4c256c27`):**
+  - Gate: code ≤ 64 KiB, some line longer than 160 chars, and either ≤ 2 lines or an average line length over 400. Multi-line scripts pass 1:1, so `L<line>` trace rows stay aligned.
+  - The lexer keeps strings, templates with nested `${}`, comments and regex verbatim, and the output feeds the existing highlighter, so `ws.blob` chips still work.
+  - `braceMode` stops early, indentation is capped at 16 levels, and output is capped at `min(256 KiB, max(4 KiB, 4×input))`. Lex failure, unbalanced braces or exceeding the cap fall back to raw lines. Copy always copies the raw `obj.code`.
+- **Verification:**
+  - Local: `node frontend/build.mjs --install` built 74 bundles with exit 0; `npm run --prefix frontend typecheck` exited 0; `npm run --prefix frontend test` ran 3864 tests (3861 passed, 0 failed, 3 skipped); `node --test` over `frontend-wsdo-preview`, `frontend-audit`, `frontend-audit-spans` and `testdata/conv-extra-motion.test.cjs` passed 106/106.
+  - w5090: `go test -count=1 ./internal/frontendcontract/...` ok, with no `allowlist.tsv` changes. The targeted untagged `./internal/wsdashboard -run 'TestDashboardAssetSourceAssembly|TestGeneratedAssetEmbedSmoke|TestGeneratedAssetDevRoot|TestPagesAndStreamsCarryTheAssetID|TestAudit'` run was ok (46 PASS, 0 FAIL/SKIP).
+  - No browser-tag sweep was run.
+- **Review (lite):**
+  - `code-review-lite`: clean, with one Minor (Copy label stuck after a visibility pause), fixed in `bd4c256c27`.
+  - `code-review-performance:medium`: two Important findings, both fixed in `bd4c256c27`: the formatter's `braceMode` O(N²) scan and the O(H·S) query sweep in `scanSpawns`. Open Minor: `focusCard`/Preset C `scrollIntoView` runs synchronously after DOM writes on click.
+- **Pending:** No live visual check yet of the butterfly in both themes, the Markdown view, or the formatted code. That waits for the owner's A/B/C live-source preview.
+
 ### Phase 2: Lock Owner-Selected Preset, Remove Dev Switcher, and Finalize for Merge
 
 **Depends on:** Phase 1 `### Result` and owner selection of the final preset (`A: Quiet Ink`, `B: Signal Flow`, or `C: Split Inspector`) plus any visual polish notes from live-source preview.
