@@ -540,6 +540,9 @@
         }
       }
     },
+    "261215-bug-worker-hosted-prompt-mailbox-codemode-hint": {
+      "registered_at": "2026-12-14T21:53:14Z"
+    },
     "261215-bug-wsagent-three-preexisting-test-flakes": {
       "registered_at": "2026-12-14T21:08:55Z",
       "lease": {
