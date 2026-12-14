@@ -311,6 +311,8 @@ func TestImplIdentityVouchedLandedTargetRoute(t *testing.T) {
 }
 
 func TestParseImplementPolicyRejectsMalformedIdentityVouch(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name  string
 		vouch any

@@ -30,6 +30,8 @@ func docsCommit(t *testing.T, root, path, body string) {
 	runGit(t, root, "commit", "-m", "change")
 }
 func TestLinearDocsLanding(t *testing.T) {
+	t.Parallel()
+
 	for _, strategy := range []string{"", "merge", "linear_docs"} {
 		t.Run("strategy_"+strategy, func(t *testing.T) {
 			root, branch := linearDocsFixture(t)
@@ -66,6 +68,8 @@ func TestLinearDocsLanding(t *testing.T) {
 	}
 }
 func TestLinearDocsRefusals(t *testing.T) {
+	t.Parallel()
+
 	cases := []string{"outside", "prefix", "revert", "rename", "symlink", "gitlink", "merge_commit", "empty", "conflict", "stale_source", "stale_target", "release", "index", "unknown", "held", "outside_delete", "outside_mode"}
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -187,6 +191,8 @@ func (r *linearDocsMovedSource) RunGit(ctx context.Context, root string, args ..
 	return r.ExecRunner.RunGit(ctx, root, args...)
 }
 func TestLinearDocsCleanupMovedSource(t *testing.T) {
+	t.Parallel()
+
 	root, branch := linearDocsFixture(t)
 	docsCommit(t, root, "ai-docs/a", "a")
 	runner := &linearDocsMovedSource{branch: branch}
@@ -197,6 +203,8 @@ func TestLinearDocsCleanupMovedSource(t *testing.T) {
 	requireMergeDiagnostic(t, r, "cleanup_failed", "advisory")
 }
 func TestLinearDocsWatermark(t *testing.T) {
+	t.Parallel()
+
 	root, branch, _ := watermarkFixture(t, "develop")
 	mustWrite(t, root, "ai-docs/_review.local.md", "## Checkpoint Nudge\nmerges: 1\nlines: 5000\n")
 	r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", linearDocsMessage(), implMergeAcknowledgement{Strategy: "linear_docs"}, nil, mergeSizeGuard{}, watermarkLookup("require"))
@@ -207,6 +215,8 @@ func TestLinearDocsWatermark(t *testing.T) {
 }
 
 func TestLinearDocsThreeWay(t *testing.T) {
+	t.Parallel()
+
 	root, branch := linearDocsFixture(t)
 	docsCommit(t, root, "ai-docs/source", "source")
 	runGit(t, root, "switch", "develop")
@@ -228,6 +238,8 @@ func TestLinearDocsThreeWay(t *testing.T) {
 }
 
 func TestLinearDocsCustomReleaseBoundary(t *testing.T) {
+	t.Parallel()
+
 	root, branch := linearDocsFixture(t)
 	docsCommit(t, root, "ai-docs/a", "a")
 	runGit(t, root, "branch", "stable", "develop")
@@ -244,6 +256,8 @@ func TestLinearDocsCustomReleaseBoundary(t *testing.T) {
 
 // Branch mergeOptions must not turn a committed landing into a staged squash.
 func TestLinearDocsOverridesSquash(t *testing.T) {
+	t.Parallel()
+
 	for _, generic := range []bool{false, true} {
 		t.Run(fmt.Sprint(generic), func(t *testing.T) {
 			root, branch := linearDocsFixture(t)
@@ -286,6 +300,8 @@ func (r linearDocsUnmovedHead) RunGit(ctx context.Context, root string, args ...
 }
 
 func TestLinearDocsRejectsUnmovedHead(t *testing.T) {
+	t.Parallel()
+
 	root, branch := linearDocsFixture(t)
 	docsCommit(t, root, "ai-docs/a.md", "one\n")
 	r, err := mergeImplBranch(context.Background(), root, linearDocsUnmovedHead{}, branch, "", linearDocsMessage(), implMergeAcknowledgement{Strategy: "linear_docs"}, nil, mergeSizeGuard{})

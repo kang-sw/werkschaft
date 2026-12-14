@@ -29,6 +29,8 @@ var companionKeys = []string{
 }
 
 func TestCompanionConfigTypedValues(t *testing.T) {
+	t.Parallel()
+
 	catalog, err := DashboardConfigCatalog("ws")
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +78,8 @@ func TestCompanionConfigTypedValues(t *testing.T) {
 }
 
 func TestCompanionConfigMessengerTheme(t *testing.T) {
+	t.Parallel()
+
 	catalog, err := DashboardConfigCatalog("ws")
 	if err != nil {
 		t.Fatal(err)
@@ -104,6 +108,8 @@ func TestCompanionConfigMessengerTheme(t *testing.T) {
 }
 
 func TestCompanionWardrobeConfig(t *testing.T) {
+	t.Parallel()
+
 	catalog, err := DashboardConfigCatalog("ws")
 	if err != nil {
 		t.Fatal(err)
@@ -426,6 +432,8 @@ func expectCompanion(t *testing.T, conn *websocket.Conn, want wsdashboard.Compan
 }
 
 func TestCompanionSceneConfigValidationAndPreservation(t *testing.T) {
+	t.Parallel()
+
 	catalog, err := DashboardConfigCatalog("ws")
 	if err != nil {
 		t.Fatal(err)

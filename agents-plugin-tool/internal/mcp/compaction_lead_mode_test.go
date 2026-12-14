@@ -71,6 +71,8 @@ func TestCompactionLeadModeConfigResolutionAndWSOnlyGuard(t *testing.T) {
 }
 
 func TestDashboardCompactionModeProjectsHarnessPolicy(t *testing.T) {
+	t.Parallel()
+
 	catalog, err := DashboardConfigCatalog("ws")
 	if err != nil {
 		t.Fatal(err)

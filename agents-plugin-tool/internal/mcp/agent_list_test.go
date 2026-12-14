@@ -33,6 +33,8 @@ func childListFixture(total, running int) []wsagent.AgentChild {
 }
 
 func TestHostedRestoreBundleCapsInactiveChildren(t *testing.T) {
+	t.Parallel()
+
 	children := childListFixture(43, 3)
 	// An older waiting child recently settled a turn, so it outranks newer records.
 	children[3].Activity = &wsagent.AgentChildActivity{LastActiveAt: "2026-01-02T00:00:00Z"}
@@ -190,6 +192,8 @@ func TestAgentListActiveExecJobs(t *testing.T) {
 }
 
 func TestAgentListClosedExecChildStaysInactive(t *testing.T) {
+	t.Parallel()
+
 	children := []wsagent.AgentChild{{Address: "id:closed", State: wsagent.AgentClosed, ActiveExecJobs: 1}}
 	view := summarizeAgentChildren(children)
 	if len(view.Active) != 0 || len(view.RecentInactive) != 1 {

@@ -644,6 +644,8 @@ func TestDropHarnessSessionEnvLeavesNoSessionToInherit(t *testing.T) {
 }
 
 func TestWrappedHarnessPID(t *testing.T) {
+	t.Parallel()
+
 	table := map[int]struct {
 		parent int
 		image  string

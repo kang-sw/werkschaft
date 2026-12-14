@@ -22,6 +22,8 @@ func doImageResult(blocks ...contentBlock) response {
 }
 
 func TestDoImageTextPreserved(t *testing.T) {
+	t.Parallel()
+
 	for _, content := range []any{
 		[]map[string]string{{"type": "text", "text": "first"}, {"type": "text", "text": "second"}},
 		[]contentBlock{{Type: "text", Text: "first"}, doImageFixture(3), {Type: "text", Text: "second"}},
@@ -35,6 +37,8 @@ func TestDoImageTextPreserved(t *testing.T) {
 }
 
 func TestDoImageForwardingAndError(t *testing.T) {
+	t.Parallel()
+
 	for _, failed := range []bool{false, true} {
 		images := &doImages{}
 		first, second := doImageFixture(1), doImageFixture(2)
@@ -66,6 +70,8 @@ func TestDoImageForwardingAndError(t *testing.T) {
 }
 
 func TestDoImageLimits(t *testing.T) {
+	t.Parallel()
+
 	t.Run("count across calls", func(t *testing.T) {
 		images := &doImages{}
 		for i := 0; i < 6; i++ {
@@ -180,6 +186,8 @@ func TestDoImageStudioCaptureIntegration(t *testing.T) {
 }
 
 func TestAppendToolTextPreservesContentShape(t *testing.T) {
+	t.Parallel()
+
 	for _, content := range []any{
 		[]map[string]string{{"type": "text", "text": "original"}},
 		[]contentBlock{doImageFixture(1), {Type: "text", Text: "original"}},

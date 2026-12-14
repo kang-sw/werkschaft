@@ -56,6 +56,8 @@ func TestChildConfigReads(t *testing.T) {
 // These reads expose resolved values to child keys. A future credential-shaped
 // key must receive an explicit redaction decision before joining that surface.
 func TestChildConfigCredentialKeyAudit(t *testing.T) {
+	t.Parallel()
+
 	keys := builtinConfigKeySet()
 	for key := range builtinConfigAndPromptDefaults() {
 		keys[key] = struct{}{}

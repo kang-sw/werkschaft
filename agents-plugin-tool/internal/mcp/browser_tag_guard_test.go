@@ -13,6 +13,8 @@ import (
 // TestBrowserTagGuard keeps Playwright/Chromium tests out of the default Go
 // suite while allowing fast non-browser tests to stay untagged.
 func TestBrowserTagGuard(t *testing.T) {
+	t.Parallel()
+
 	paths, err := filepath.Glob("*_test.go")
 	if err != nil {
 		t.Fatal(err)

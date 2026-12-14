@@ -596,6 +596,8 @@ func TestPathGenerateReportKindFollowsPathWriteRoute(t *testing.T) {
 }
 
 func TestNormalizeGeneratedPathKeyForOS(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name      string
 		path      string

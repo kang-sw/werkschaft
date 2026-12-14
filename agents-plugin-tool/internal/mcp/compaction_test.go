@@ -69,6 +69,8 @@ func TestCompactionToolIsListedAndCallableForBuiltinProfiles(t *testing.T) {
 }
 
 func TestCompactionRegistryManifestParity(t *testing.T) {
+	t.Parallel()
+
 	legacy, _ := loadDeclaredConfig(claudeManifestPath).lookup("claude.compaction_advisory_percent")
 	if legacy.Pattern != wsconfig.ThresholdPattern {
 		t.Fatal("threshold grammar drifted from shipped manifests")
@@ -677,6 +679,8 @@ func TestCompactAgendaUpdatesNoMutationOnRunnerFailureOrUnsupported(t *testing.T
 }
 
 func TestWhiteboardAgendaProviderDirtiedByCompact(t *testing.T) {
+	t.Parallel()
+
 	if !whiteboardDirtyingTool("compact") {
 		t.Fatal("whiteboardDirtyingTool(\"compact\") = false, want true")
 	}

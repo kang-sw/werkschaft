@@ -36,6 +36,8 @@ func writeManifest(t *testing.T, name, body string) string {
 // TestLoadDeclaredConfigAcceptsValidManifest covers the typed defaults and
 // declared default scopes a valid manifest yields.
 func TestLoadDeclaredConfigAcceptsValidManifest(t *testing.T) {
+	t.Parallel()
+
 	declared := loadDeclaredConfig(writeManifest(t, "ok.json", testManifest))
 	if len(declared.rejected) != 0 {
 		t.Fatalf("valid manifest rejected: %v", declared.rejected)
@@ -61,6 +63,8 @@ func TestLoadDeclaredConfigAcceptsValidManifest(t *testing.T) {
 // TestLoadDeclaredConfigRejectsInvalidManifests: each malformed manifest is
 // rejected as a whole with a reason, and never panics or fails the load.
 func TestLoadDeclaredConfigRejectsInvalidManifests(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name, body, want string
 	}{
@@ -527,6 +531,8 @@ func TestConfigGetTypesAndFallbacks(t *testing.T) {
 // manifest would only log at startup and silently leave every adapter knob
 // untunable.
 func TestShippedAdapterManifestsLoad(t *testing.T) {
+	t.Parallel()
+
 	for _, path := range []string{claudeManifestPath, agyManifestPath} {
 		declared := loadDeclaredConfig(path)
 		if len(declared.rejected) != 0 {
@@ -566,6 +572,8 @@ func checkThresholdCorpus(t *testing.T, name string, key declaredConfigKey) {
 }
 
 func TestShippedClaudeAdvisoryThreshold(t *testing.T) {
+	t.Parallel()
+
 	const name = "claude.compaction_advisory_percent"
 	claude, ok := loadDeclaredConfig(claudeManifestPath).lookup(name)
 	if !ok || claude.Type != declaredTypeString || claude.Pattern == "" {
@@ -608,6 +616,8 @@ func TestConfigTuneValidatesClaudeAdvisory(t *testing.T) {
 // shows. The mod's test kit has no file access, so the pin reads the mod source
 // here.
 func TestShippedClaudeCaptionStyleMatchesMod(t *testing.T) {
+	t.Parallel()
+
 	const name = "claude.display_summary_style"
 	style, ok := loadDeclaredConfig(claudeManifestPath).lookup(name)
 	if !ok || style.Type != declaredTypeString {
@@ -686,6 +696,8 @@ func TestRetiredPiManifestKeysAreIgnored(t *testing.T) {
 }
 
 func TestManifestAllowsCustomMCPSibling(t *testing.T) {
+	t.Parallel()
+
 	declared := loadDeclaredConfig(writeManifest(t, "mcp.json", `{"schema_version":1,"namespace":"mcp.","keys":[{"key":"mcp.custom_setting","type":"string","default":"x","description":"Custom setting."}]}`))
 	if len(declared.rejected) != 0 {
 		t.Fatal(declared.rejected)

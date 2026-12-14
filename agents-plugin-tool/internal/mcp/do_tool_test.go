@@ -63,6 +63,8 @@ func doValue(t *testing.T, resp response) any {
 }
 
 func TestDoAutoInjectJSONFormatParity(t *testing.T) {
+	t.Parallel()
+
 	count := 0
 	for _, meta := range AllToolCatalogMetadata() {
 		if meta.Tier == ToolTierCore && meta.HasFormatParam {
@@ -311,6 +313,8 @@ func TestDoStaticFailureHasZeroSideEffects(t *testing.T) {
 }
 
 func TestDoDeclarationSchemaSize(t *testing.T) {
+	t.Parallel()
+
 	for _, namespace := range []string{"ws", "wsflow"} {
 		for _, tool := range tools() {
 			if tool["name"] != "do" {
@@ -403,6 +407,8 @@ func TestDoMissingOuterSessionKeyGuidance(t *testing.T) {
 }
 
 func TestDoOuterSessionKeyGuidanceBoundaries(t *testing.T) {
+	t.Parallel()
+
 	const guidance = "Pass caller session_key on the outer ws/do call."
 	cases := []struct {
 		name, text string
@@ -899,6 +905,8 @@ return [found.entries[0].path, typeof st];`)
 }
 
 func TestUnderscoreToolAliasGuards(t *testing.T) {
+	t.Parallel()
+
 	admitted := map[string]bool{"project_tree": true, "git_status": true, "a_b_c": true}
 	aliases := underscoreToolAliases([]string{
 		"fs.glob",      // unambiguous: admitted
@@ -918,6 +926,8 @@ func TestUnderscoreToolAliasGuards(t *testing.T) {
 }
 
 func TestUnderscoreToolAliasParitySweep(t *testing.T) {
+	t.Parallel()
+
 	paths, underscore := doStaticPaths(connectionDescriptor{})
 	admitted := make(map[string]bool, len(paths))
 	for _, path := range paths {

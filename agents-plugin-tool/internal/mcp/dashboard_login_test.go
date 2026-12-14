@@ -8,6 +8,8 @@ import (
 )
 
 func TestDashboardPageURLPlain(t *testing.T) {
+	t.Parallel()
+
 	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Env: []string{}})
 	t.Cleanup(s.Close)
 	s.dashboard.sessions = map[string]*dashboardSession{

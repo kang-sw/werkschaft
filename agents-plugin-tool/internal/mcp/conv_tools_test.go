@@ -165,6 +165,8 @@ func TestConvToolsListGatingAndAgyDirectTools(t *testing.T) {
 }
 
 func TestConvToolsLiveRevokeAndEnableBeforeRestart(t *testing.T) {
+	t.Parallel()
+
 	host := &fakeConvHost{
 		access: map[string]bool{"lead-live": true},
 		sessionsResp: wsdashboard.ConvSessionsResponse{
@@ -467,6 +469,8 @@ func lineWith(text, needle string) string {
 }
 
 func TestConvToolsAllFiveHandlersTextAndJSON(t *testing.T) {
+	t.Parallel()
+
 	host := &fakeConvHost{
 		access: map[string]bool{"lead-all": true},
 		sessionsResp: wsdashboard.ConvSessionsResponse{

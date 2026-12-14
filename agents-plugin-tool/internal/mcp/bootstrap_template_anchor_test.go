@@ -36,6 +36,8 @@ func bootstrapTemplatePaths() map[string]string {
 // keep its example keys out of column 0 and ship no filled-in fence. Both the
 // file as shipped and the comment-stripped fresh-mode body are checked.
 func TestBootstrapTemplateDeclaresNoBindingAnchor(t *testing.T) {
+	t.Parallel()
+
 	for pkg, path := range bootstrapTemplatePaths() {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -62,6 +64,8 @@ func TestBootstrapTemplateDeclaresNoBindingAnchor(t *testing.T) {
 // An optional policy scaffold must leave fresh projects on the parser defaults;
 // column-0 examples would activate policy even inside an HTML comment.
 func TestBootstrapTemplateDeclaresNoReviewPolicy(t *testing.T) {
+	t.Parallel()
+
 	for pkg, path := range bootstrapTemplatePaths() {
 		raw, err := os.ReadFile(path)
 		if err != nil {

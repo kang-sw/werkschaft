@@ -47,6 +47,8 @@ func TestDoTracePolicy(t *testing.T) {
 }
 
 func TestDoTraceSchemaAndDoc(t *testing.T) {
+	t.Parallel()
+
 	schema := toolInputSchema("do")
 	prop := catalogSchemaMap(schema["properties"].(map[string]any)["trace"])
 	if prop["type"] != "boolean" {
@@ -89,6 +91,8 @@ func TestDoTraceRetainsConfigWarnings(t *testing.T) {
 }
 
 func TestDoWarningSummary(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		text string
 		want bool
@@ -137,6 +141,8 @@ func TestDoTraceRetainsBulkTextConfigWarnings(t *testing.T) {
 // Exercise the host diagnostic boundary with the actual carrier formats, then
 // discard the result just as an orchestration script can.
 func TestDoTraceDiagnosticCarriers(t *testing.T) {
+	t.Parallel()
+
 	for _, payload := range []string{
 		`{"delivered":["ok"],"failed":[{"to":"missing","error":"no recipient"}]}`,
 		`{"sync":{"wikiWarnings":["wiki unavailable"]}}`,

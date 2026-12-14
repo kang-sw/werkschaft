@@ -8,6 +8,8 @@ import (
 )
 
 func TestExecAsyncTurnEndContract(t *testing.T) {
+	t.Parallel()
+
 	for _, outcome := range []execjob.HostedOutcome{execjob.OutcomeAsync, execjob.OutcomeConverted} {
 		text := launchHeader(execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "job"}, Outcome: outcome})
 		for _, want := range []string{"exec id job", "Do not call sleep or poll", "end your turn immediately", "daemon", "completion message"} {

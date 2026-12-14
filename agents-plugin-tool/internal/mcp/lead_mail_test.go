@@ -25,6 +25,8 @@ import (
 // pins for its formatBatch (watcher.test.ts, "the batch prompt, as the
 // daemon reproduces it for a session it hosts"); change the two together.
 func TestFormatMailBatchMatchesTheClaudeAdapterPrompt(t *testing.T) {
+	t.Parallel()
+
 	one := wsmailbox.Envelope{
 		ReplyTo: "id:abc123",
 		Content: "[ws note: from a peer lead session (claude, not a worker), with the same authority as yours]\nplease review the branch",
@@ -60,6 +62,8 @@ func TestFormatMailBatchMatchesTheClaudeAdapterPrompt(t *testing.T) {
 }
 
 func TestSystemMailRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	for _, label := range []string{wsmailbox.SystemLabel, ""} {
 		m := wsmailbox.Envelope{Label: label, Content: "notice", SentAt: "2026-01-02T03:04:05Z"}
 		handle := label
@@ -332,6 +336,8 @@ func drainTexts(mail *LeadMailbox, root, key string) ([]string, error) {
 // its untagged text does. An older binary's parse (a downgrade's Return)
 // keeps the sender and stamp, with the line left in the body.
 func TestMailRelationTagRoundTrips(t *testing.T) {
+	t.Parallel()
+
 	env := wsmailbox.Envelope{ReplyTo: "id:abc123", Content: "line one\nline two", SentAt: "2026-11-18T01:02:03Z"}
 	texts := formatMailBatch(leadMailLabel, leadMailRecvTool, "key", []wsmailbox.Envelope{env, env}, "child", "")
 	if !strings.HasSuffix(texts[0], "\n\nmail from id:abc123 (2026-11-18T01:02:03Z):\n[relation: child]\nline one\nline two") {

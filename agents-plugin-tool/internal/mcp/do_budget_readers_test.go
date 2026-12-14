@@ -161,6 +161,8 @@ return {array: Array.isArray(r), bytes: JSON.stringify(r).length, last: r[r.leng
 }
 
 func TestDoWebFetchLosslessAndFailsClosed(t *testing.T) {
+	t.Parallel()
+
 	mid := strings.Repeat("가나다라abcd\n", 10000) // 160 KB
 	huge := strings.Repeat("0123456789abcdef\n", (wsdo.DefaultCallPayloadBytes/17)+1024)
 	fetchOpts, closeTarget := newTestPublicFetchTarget(t, func(w http.ResponseWriter, r *http.Request) {

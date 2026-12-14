@@ -611,6 +611,8 @@ func TestLeadDelegationHotPathsAndConfigZeroIO(t *testing.T) {
 }
 
 func TestLeadDelegationLexicalAndCanonicalClassification(t *testing.T) {
+	t.Parallel()
+
 	base := t.TempDir()
 	roots := leadGateRoots{repo: filepath.Join(base, "repo"), attachments: filepath.Join(base, "attachments"), cache: filepath.Join(base, "cache")}
 	for _, path := range []string{
@@ -672,6 +674,8 @@ func TestLeadDelegationConfigErrorDefaultsOn(t *testing.T) {
 }
 
 func TestLeadDelegationAnchorResolutionLeavesEpochLockFree(t *testing.T) {
+	t.Parallel()
+
 	gate := NewLeadDelegationGate(&whiteboardCompactionCounter{})
 	entered, release := make(chan struct{}), make(chan struct{})
 	resolved, advanced := make(chan struct{}), make(chan struct{})
@@ -724,6 +728,8 @@ func TestLeadDelegationAnchorResolutionLeavesEpochLockFree(t *testing.T) {
 }
 
 func TestLeadDelegationAnchorConcurrentMissesPublishOnce(t *testing.T) {
+	t.Parallel()
+
 	gate := NewLeadDelegationGate(nil)
 	entered := make(chan struct{}, 2)
 	release, done := make(chan struct{}), make(chan struct{})

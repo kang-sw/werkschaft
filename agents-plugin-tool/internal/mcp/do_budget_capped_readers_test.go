@@ -134,6 +134,8 @@ return {len: o.content.length, lines: o.lines_returned, cut: !!o.truncated};`)).
 // index would, and the handler forwards the ceiling (the index-side clamp is
 // covered by wsconvidx and wsdashboard tests).
 func TestDoConvReadCeilingAndFailsClosed(t *testing.T) {
+	t.Parallel()
+
 	entryText := strings.Repeat("c", 60<<10)
 	var entries []wsconvidx.EntryRecord
 	for _, id := range []string{"1000-a", "1001-b", "1002-c"} {

@@ -232,6 +232,8 @@ func TestDashboardOffWithoutALoadedDashboardManifest(t *testing.T) {
 }
 
 func TestSplitManifestListAcceptsSemicolonOnEveryPlatform(t *testing.T) {
+	t.Parallel()
+
 	got := splitManifestList("a.json;b.json" + string(os.PathListSeparator) + "c.json")
 	if want := []string{"a.json", "b.json", "c.json"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("splitManifestList = %q, want %q", got, want)

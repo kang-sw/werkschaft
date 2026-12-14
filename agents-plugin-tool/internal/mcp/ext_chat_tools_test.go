@@ -143,6 +143,8 @@ func TestExtChatDiscoverySnapshotLiveEnableAndRevoke(t *testing.T) {
 }
 
 func TestExtChatUnboundUnavailableAndForgedAuthority(t *testing.T) {
+	t.Parallel()
+
 	host := extChatTestHost(t)
 	for _, tc := range []struct {
 		name string
@@ -277,6 +279,8 @@ func TestExtChatRecordAndScopedKeyRefusals(t *testing.T) {
 }
 
 func TestExtChatArgumentTypesAndWireSnapshot(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name string
 		args map[string]any

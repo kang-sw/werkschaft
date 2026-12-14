@@ -78,6 +78,8 @@ func TestDashboardInboxDrainThreeUserEnvelopesInOrder(t *testing.T) {
 }
 
 func TestDashboardInboxDrainDescriptionIsAdapterOnly(t *testing.T) {
+	t.Parallel()
+
 	var desc string
 	for _, tool := range tools() {
 		if tool["name"] == dashboardInboxDrainTool {
@@ -98,6 +100,8 @@ func TestDashboardInboxDrainDescriptionIsAdapterOnly(t *testing.T) {
 // wsflow rendering rewrites "ws:" to "wsflow:", but the serializer writes the
 // same <ws:cron> tag for both, so the description must not spell the tag.
 func TestDashboardInboxDrainDescriptionNamesTheCronEnvelopeInBothProducts(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range tools() {
 		if tool["name"] != dashboardInboxDrainTool {
 			continue

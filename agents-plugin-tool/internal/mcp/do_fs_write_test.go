@@ -260,6 +260,8 @@ func TestDoFileWriteLoweringWithHeldApproval(t *testing.T) {
 }
 
 func TestDoFileWriteApprovalTimerAndReacquire(t *testing.T) {
+	t.Parallel()
+
 	for _, outcome := range []string{"approved", "refused", "lowered"} {
 		t.Run(outcome, func(t *testing.T) {
 			var pauses, resumes, approvals, held int

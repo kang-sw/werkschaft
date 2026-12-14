@@ -552,6 +552,8 @@ func TestDocMailboxPiggyback(t *testing.T) {
 }
 
 func TestCompanionAllowlistCanonicalNames(t *testing.T) {
+	t.Parallel()
+
 	if !companionBodyBaseAllows("project_tree") || !companionWorkAllowsWithoutApproval("project_tree", nil) {
 		t.Fatal("canonical project_tree must be companion-accessible")
 	}
@@ -638,6 +640,8 @@ func TestDocPreservesRootAdditionalPropertiesInSignature(t *testing.T) {
 }
 
 func TestDocTextCompaction(t *testing.T) {
+	t.Parallel()
+
 	makeParam := func(name string, schema map[string]any, optional bool) ToolCatalogParameterDetail {
 		return ToolCatalogParameterDetail{ToolCatalogParam: ToolCatalogParam{Name: name, TSType: catalogSchemaType(schema), Description: func() string { v, _ := schema["description"].(string); return v }(), Optional: optional}, Schema: schema}
 	}
@@ -725,6 +729,8 @@ func TestDocTextCompaction(t *testing.T) {
 }
 
 func TestDocTextPreservesJSON(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range []string{"note.write", "conv.board"} {
 		tools := generatedToolDefsByNames(name)
 		if len(tools) == 0 {
@@ -892,6 +898,8 @@ func TestDocToolReadOnlyFSTiers(t *testing.T) {
 }
 
 func TestDocFormatDetailDescriptionDedup(t *testing.T) {
+	t.Parallel()
+
 	makeDetail := func(brief, desc string, params []ToolCatalogParameterDetail, returnShape string) ToolCatalogDetail {
 		return ToolCatalogDetail{
 			Name:          "sample.tool",
@@ -1026,6 +1034,8 @@ func TestDocFormatDetailDescriptionDedup(t *testing.T) {
 }
 
 func TestDocCommonParameterFolding(t *testing.T) {
+	t.Parallel()
+
 	makeParam := func(name string, schema map[string]any, optional bool) ToolCatalogParameterDetail {
 		desc, _ := schema["description"].(string)
 		return ToolCatalogParameterDetail{
@@ -1155,6 +1165,8 @@ func TestDocCommonParameterFolding(t *testing.T) {
 }
 
 func TestDocOverviewQueryMatchesWireDescFullProse(t *testing.T) {
+	t.Parallel()
+
 	meta := ToolCatalogEntry{
 		Name:           "fixture.slim",
 		Brief:          "Short brief.",
