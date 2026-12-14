@@ -151,6 +151,37 @@ func TestGeneratedPathDurableRestartReplacement(t *testing.T) {
 		})
 	}
 }
+func TestGeneratedPathDurableParentSymlinkSameInodeRefused(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		name := "held"
+		if restart {
+			name = "restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newDurablePathFixture(t)
+			p := f.artifact("target")
+			f.grant("owner", p)
+			if restart {
+				f.restart()
+			}
+			parent := filepath.Dir(p.Path)
+			saved := filepath.Join(f.dir, "saved")
+			if err := os.Rename(parent, saved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(saved, parent); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+			if err := f.g.write("owner", p.Path, "tampered"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+				t.Fatalf("parent symlink write = %v, want not a regular file refusal", err)
+			}
+			assertDurableContents(t, filepath.Join(saved, filepath.Base(p.Path)), "original")
+			if err := f.g.write("owner", p.Path, "retry"); err == nil || !strings.Contains(err.Error(), "already consumed") {
+				t.Fatalf("failed attempt not consumed: %v", err)
+			}
+		})
+	}
+}
 func TestGeneratedPathDurableConcurrentWrite(t *testing.T) {
 	f := newDurablePathFixture(t)
 	p := f.artifact("race")

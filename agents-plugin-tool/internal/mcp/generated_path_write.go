@@ -185,6 +185,13 @@ func (g generatedPathWrites) write(sessionKey, path, content string) error {
 	if !grant.Valid() || grant.Path != path || !generatedPathKindMatches(path, grant.Kind) {
 		return fmt.Errorf("path.write refused: generated target is not a regular file")
 	}
+	parentInfo, err := lstatGeneratedPath(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("path.write inspect target: %w", err)
+	}
+	if parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() {
+		return fmt.Errorf("path.write refused: generated target is not a regular file")
+	}
 	pathInfo, err := lstatGeneratedPath(path)
 	if err != nil {
 		return fmt.Errorf("path.write inspect target: %w", err)
