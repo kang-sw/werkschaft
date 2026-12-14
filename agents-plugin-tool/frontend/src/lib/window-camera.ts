@@ -751,6 +751,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
       render();
       return;
     }
+    noteClose();
     fromStep2 = true;
     invalid = false;
     annotate.enter("draw");
