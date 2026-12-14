@@ -52,6 +52,26 @@ func hintDeltaSpan(prior string) *wscompact.FlatSpan {
 	return wscompact.FlattenSpan(in)
 }
 
+// assertHintInTail checks that prompt places the scrubbed/escaped hint
+// section in the post-</transcript>\n tail ahead of the closing anchor and never
+// inside the JSON snapshot or transcript stream.
+func assertHintInTail(t *testing.T, label, prompt, hint, key string) {
+	t.Helper()
+	snapshot, stream := summaryPromptParts(t, prompt)
+	if strings.Contains(snapshot, "<hint>") || strings.Contains(stream, "<hint>") {
+		t.Fatalf("%s: hint leaked into snapshot or transcript stream", label)
+	}
+	tail := summaryPromptTail(t, prompt)
+	section := wscompact.HintSection(hint, key)
+	if !strings.HasPrefix(tail, section) {
+		t.Fatalf("%s: hint does not sit directly after </transcript>\\n:\n%s", label, tail)
+	}
+	afterHint := strings.TrimPrefix(tail, section)
+	if !strings.HasPrefix(afterHint, "Closing reminder: ") || !strings.Contains(afterHint, "The <hint> block") {
+		t.Fatalf("%s: closing anchor does not follow </hint>\\n:\n%s", label, afterHint)
+	}
+}
+
 // D5 (f2)/(2870): an External pass prompt renders the hint outside the
 // flattened delta, whole in trimmed passes, without changing the delta share.
 func TestExternalSummaryPromptHintOutsideDeltaShare(t *testing.T) {
@@ -67,17 +87,20 @@ func TestExternalSummaryPromptHintOutsideDeltaShare(t *testing.T) {
 		withHint, hintOmitted := c.summaryPrompt(hinted, share)
 		label := fmt.Sprintf("share=%d", share)
 		assertHintSection(t, label, withHint, hint, key)
-		if strings.Contains(plain, "<hint>") {
+		if strings.Contains(plain, "<hint>") || strings.Contains(plain, "The <hint> block") {
 			t.Fatalf("%s: hint-less prompt renders <hint>", label)
 		}
-		_, plainStream := summaryPromptParts(t, plain)
+		plainSnapshot, plainStream := summaryPromptParts(t, plain)
 		snapshot, hintStream := summaryPromptParts(t, withHint)
 		if plainStream != hintStream || fmt.Sprint(plainOmitted) != fmt.Sprint(hintOmitted) {
 			t.Fatalf("%s: the hint changed the delta share", label)
 		}
-		// The transcript separator consumes the section's trailing newline.
-		if !strings.Contains(snapshot, strings.TrimSuffix(wscompact.HintSection(hint, key), "\n")) {
-			t.Fatalf("%s: hint is not outside the transcript", label)
+		if snapshot != plainSnapshot {
+			t.Fatalf("%s: the hint changed the JSON snapshot", label)
+		}
+		assertHintInTail(t, label, withHint, hint, key)
+		if plainTail := summaryPromptTail(t, plain); !strings.HasPrefix(plainTail, "Closing reminder: ") {
+			t.Fatalf("%s: hint-less tail missing closing anchor: %s", label, plainTail)
 		}
 		if share > 1 && (hintOmitted == nil || strings.Contains(hintStream, strings.Repeat("A", 10))) {
 			t.Fatalf("%s: fixture pass was not trimmed: %+v", label, hintOmitted)
@@ -105,6 +128,7 @@ func TestWerkSummaryPromptHintOutsideDeltaShare(t *testing.T) {
 		if plainStream != hintStream || fmt.Sprint(plainOmitted) != fmt.Sprint(hintOmitted) {
 			t.Fatalf("%s: the hint changed the delta share", label)
 		}
+		assertHintInTail(t, label, withHint, hint, key)
 	}
 }
 
@@ -128,8 +152,26 @@ func TestWerkSummaryLadderHintInEveryPass(t *testing.T) {
 	if len(prompts) != 5*summaryLadderAttemptsPerPass {
 		t.Fatalf("attempts=%d want %d", len(prompts), 5*summaryLadderAttemptsPerPass)
 	}
+	sawRepair := false
 	for i, prompt := range prompts {
-		assertHintSection(t, fmt.Sprintf("werk ladder attempt %d", i+1), prompt, hint, key)
+		label := fmt.Sprintf("werk ladder attempt %d", i+1)
+		assertHintSection(t, label, prompt, hint, key)
+		assertHintInTail(t, label, prompt, hint, key)
+		tail := summaryPromptTail(t, prompt)
+		if i%summaryLadderAttemptsPerPass == 1 {
+			sawRepair = true
+			hintCloseAt := strings.Index(tail, "</hint>\n")
+			anchorAt := strings.Index(tail, "Closing reminder: ")
+			repairAt := strings.Index(tail, "Repair summary:")
+			if hintCloseAt < 0 || anchorAt <= hintCloseAt || repairAt <= anchorAt {
+				t.Fatalf("%s: repair tail out of order (hintClose=%d anchor=%d repair=%d):\n%s", label, hintCloseAt, anchorAt, repairAt, tail)
+			}
+		} else if strings.Contains(tail, "Repair summary:") {
+			t.Fatalf("%s: primary attempt carries repair suffix:\n%s", label, tail)
+		}
+	}
+	if !sawRepair {
+		t.Fatal("expected at least one repair attempt in exhausted ladder")
 	}
 }
 
@@ -150,8 +192,14 @@ func TestPriorCompactionOutputCarriesEscapedHint(t *testing.T) {
 	werkPrompt, _ := werkSummaryPrompt(werk.CompactionSummaryRequest{Transcript: ladderTranscript()}, span, "state", key, 1)
 	for label, prompt := range map[string]string{"external": external, "werk": werkPrompt} {
 		snapshot, stream := summaryPromptParts(t, prompt)
-		if strings.Contains(snapshot, "<hint>") {
-			t.Fatalf("%s: hint-less follow-up re-emitted the earlier hint as its own section", label)
+		tail := summaryPromptTail(t, prompt)
+		preamble, _, _ := strings.Cut(prompt, "\n")
+		if strings.Contains(preamble, "<hint>") || strings.Contains(snapshot, "<hint>") ||
+			strings.Contains(tail, "<hint>") || strings.Contains(tail, "The <hint> block") {
+			t.Fatalf("%s: hint-less follow-up emitted <hint> outside stream", label)
+		}
+		if !strings.HasPrefix(tail, "Closing reminder: ") {
+			t.Fatalf("%s: hint-less follow-up tail missing closing anchor:\n%s", label, tail)
 		}
 		block := priorCompactionOutputBlock(span)
 		if !strings.HasPrefix(stream, block) || !strings.Contains(block, "END-OF-HINT") ||

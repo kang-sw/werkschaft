@@ -35,31 +35,85 @@ func TestHintSectionScrubsEscapesAndKeepsWhole(t *testing.T) {
 	}
 }
 
+func assertAnchorKeys(t *testing.T, anchor string) {
+	t.Helper()
+	if !strings.HasPrefix(anchor, "Closing reminder: ") || !strings.HasSuffix(anchor, ".\n") {
+		t.Fatalf("closing anchor missing framing:\n%s", anchor)
+	}
+	if strings.Contains(anchor, "</transcript>") {
+		t.Fatalf("closing anchor must not contain </transcript>:\n%s", anchor)
+	}
+	for _, field := range ProseFields() {
+		if !strings.Contains(anchor, field.Key) {
+			t.Fatalf("closing anchor missing prose field %q:\n%s", field.Key, anchor)
+		}
+	}
+}
+
 func TestHintSectionEmptyOmits(t *testing.T) {
 	for _, hint := range []string{"", " \n\t"} {
 		if got := HintSection(hint, hintTestKey); got != "" {
 			t.Fatalf("HintSection(%q) = %q, want empty", hint, got)
 		}
 	}
-	if got := SummaryInput(map[string]string{"k": "v"}, "", "stream\n"); strings.Contains(got, "<hint>") || strings.Contains(got, "The <hint> block") {
+	got := SummaryInput(map[string]string{"k": "v"}, "", "stream\n")
+	if strings.Contains(got, "<hint>") || strings.Contains(got, "The <hint> block") {
 		t.Fatalf("empty hint rendered: %s", got)
 	}
+	_, tail, ok := strings.Cut(got, "</transcript>\n")
+	if !ok {
+		t.Fatalf("missing </transcript>\\n:\n%s", got)
+	}
+	assertAnchorKeys(t, tail)
+}
+
+func TestSummaryInputNoHintPlacesClosingAnchorAfterTranscript(t *testing.T) {
+	got := SummaryInput(map[string]string{"k": "v"}, "", "stream body\n")
+	if strings.Contains(got, "<hint>") || strings.Contains(got, "</hint>") || strings.Contains(got, "The <hint> block") {
+		t.Fatalf("no-hint prompt rendered hint framing:\n%s", got)
+	}
+	if strings.Count(got, "</transcript>") != 1 {
+		t.Fatalf("transcript close count = %d, want 1:\n%s", strings.Count(got, "</transcript>"), got)
+	}
+	_, tail, ok := strings.Cut(got, "</transcript>\n")
+	if !ok {
+		t.Fatalf("missing </transcript>\\n:\n%s", got)
+	}
+	assertAnchorKeys(t, tail)
 }
 
 func TestSummaryInputPlacesHintOutsideTranscript(t *testing.T) {
 	section := HintSection("remember the migration order", hintTestKey)
 	got := SummaryInput(map[string]string{"k": "v"}, section, "stream body\n")
-	hintAt, transcriptAt := strings.Index(got, "<hint>\n"), strings.Index(got, "<transcript format=")
-	if hintAt < 0 || transcriptAt < 0 || hintAt > transcriptAt {
-		t.Fatalf("hint must precede the transcript block:\n%s", got)
+	const openTag = "<transcript format=\"xml-jsonl\">\n"
+	const closeTag = "</transcript>\n"
+	if strings.Count(got, "</transcript>") != 1 {
+		t.Fatalf("transcript close count = %d, want 1:\n%s", strings.Count(got, "</transcript>"), got)
 	}
-	inside := got[transcriptAt:]
-	if strings.Contains(inside, "remember the migration order") {
+	openAt := strings.Index(got, openTag)
+	closeAt := strings.Index(got, closeTag)
+	if openAt < 0 || closeAt <= openAt {
+		t.Fatalf("transcript framing missing or out of order:\n%s", got)
+	}
+	inside := got[openAt+len(openTag) : closeAt]
+	if strings.Contains(inside, "remember the migration order") || strings.Contains(inside, "<hint>") {
 		t.Fatalf("hint leaked into the transcript block:\n%s", got)
 	}
-	if !strings.Contains(got, section) {
-		t.Fatalf("hint section not carried whole:\n%s", got)
+	if strings.Contains(got[:openAt], "The <hint> block") {
+		t.Fatalf("preamble must not duplicate <hint> guidance:\n%s", got[:openAt])
 	}
+	tail := got[closeAt+len(closeTag):]
+	if !strings.HasPrefix(tail, section) {
+		t.Fatalf("hint section must sit directly after </transcript>\\n:\n%s", tail)
+	}
+	_, anchor, ok := strings.Cut(tail, "</hint>\n")
+	if !ok {
+		t.Fatalf("missing </hint>\\n in post-transcript tail:\n%s", tail)
+	}
+	if !strings.Contains(anchor, "The <hint> block") {
+		t.Fatalf("closing anchor missing <hint> guidance:\n%s", anchor)
+	}
+	assertAnchorKeys(t, anchor)
 }
 
 func TestBuildCheckpointRendersHintVerbatimAfterSummary(t *testing.T) {

@@ -62,17 +62,33 @@ func evidenceRows(t *testing.T, text string) []map[string]any {
 	return rows
 }
 
-func summaryPromptParts(t *testing.T, prompt string) (snapshot, stream string) {
+func splitSummaryPrompt(t *testing.T, prompt string) (snapshot, stream, tail string) {
 	t.Helper()
 	_, rest, ok := strings.Cut(prompt, "\n")
 	if !ok {
 		t.Fatal("missing summary preamble")
 	}
-	snapshot, stream, ok = strings.Cut(rest, "\n<transcript format=\"xml-jsonl\">\n")
-	if !ok || !strings.HasSuffix(stream, "</transcript>\n") {
+	snapshot, afterOpen, ok := strings.Cut(rest, "\n<transcript format=\"xml-jsonl\">\n")
+	if !ok {
 		t.Fatal("missing raw transcript framing", prompt)
 	}
-	return snapshot, strings.TrimSuffix(stream, "</transcript>\n")
+	stream, tail, ok = strings.Cut(afterOpen, "</transcript>\n")
+	if !ok {
+		t.Fatal("missing raw transcript framing", prompt)
+	}
+	return snapshot, stream, tail
+}
+
+func summaryPromptParts(t *testing.T, prompt string) (snapshot, stream string) {
+	t.Helper()
+	snapshot, stream, _ = splitSummaryPrompt(t, prompt)
+	return snapshot, stream
+}
+
+func summaryPromptTail(t *testing.T, prompt string) string {
+	t.Helper()
+	_, _, tail := splitSummaryPrompt(t, prompt)
+	return tail
 }
 
 func appendEvidence(t *testing.T, s *wsauditstore.Store, ev wsaudit.Envelope) {

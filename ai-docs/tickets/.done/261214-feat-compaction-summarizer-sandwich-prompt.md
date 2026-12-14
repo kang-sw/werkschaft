@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f8003fd58b4c36dc
 sage-review-completeness-reviewed: f8003fd58b4c36dc
+completed: 2026-12-14
 ---
 
 # Add Closing Sandwich Directive and Post-Transcript `<hint>` Placement to Compaction Summarizer Input
@@ -122,3 +123,15 @@ Intended behavior: every compaction summarizer pass across all 5 harnesses (Clau
      - `go test -race ./internal/wsagent/... -run 'Test.*Summary|Test.*Hint|Test.*Compaction|Test.*Rotation'`
      - `go test -race ./internal/mcp/... -run 'TestCompactionSummary'`
    - Run `go vet ./internal/wscompact/... ./internal/wsagent/... ./internal/mcp/...`.
+
+### Result (f3f0a44e53) - 2026-12-14
+
+- **Landed:** `8be16f3ea5` reorders `wscompact.SummaryInput` to `preamble -> JSON snapshot -> <transcript format="xml-jsonl">..</transcript> -> HintSection -> closing anchor`. It removes the conditional `The <hint> block ...` sentence from the top preamble. It adds the unexported `summaryClosingAnchor(hasHint bool)` with five parts: the data-only / no-tools / do-not-continue guard, the hint sentence (only when a hint is present), incremental merge rules, lossless English continuity prose, and a JSON-only reply "using only these continuity keys" built from `ProseFields()`. The anchor ends with a newline and contains no literal transcript close tag.
+- **Tests:** `f3f0a44e53` (written by a delegate leaf) rewrites `TestSummaryInputPlacesHintOutsideTranscript`, extends `TestHintSectionEmptyOmits`, and adds `TestSummaryInputNoHintPlacesClosingAnchorAfterTranscript`. In wsagent, `summaryPromptParts` now cuts on the first `</transcript>\n` and keeps its 2-value signature, with a new sibling `summaryPromptTail`. The `compaction_hint_test.go` hint tests now check where the hint sits in the tail, and `TestWerkSummaryLadderHintInEveryPass` checks `</hint>` < `Closing reminder: ` < `Repair summary:` on repair attempts. The new `internal/mcp/compaction_summary_sandwich_test.go` (`TestCompactionSummarySandwichAnchorMatchesSchemaKeys`) checks that the `ProseFields()` keys equal the packaged schema keys other than `reread`, and that the anchor contains every key.
+- **Verification:**
+  - `go test -race -count=1 ./internal/wscompact/...`: ok
+  - `go test -race -count=1 ./internal/mcp/... -run 'TestCompactionSummary'`: ok
+  - `go vet ./internal/wscompact/... ./internal/wsagent/... ./internal/mcp/...`: exit 0
+  - `go test -race -count=1 ./internal/wsagent/... -run 'Test.*Summary|Test.*Hint|Test.*Compaction|Test.*Rotation'`: FAIL. The only failures are `TestCompanionForcedRotationIncludesAuditEvidence`, `TestWSManagedLeadRotationAuditOrderAndChildDedup`, and `TestWSManagedLeadRotationRealProtocolRestartAndAuditStore`. All three fail identically with this branch's files reverted to base `c1e9a0692f`. They come from the restore-format changes in `d3b6905f38` (261214-feat-trim-compaction-mechanical-context) and live in files this ticket does not touch.
+- **Review:** `code-review-lite` CLEAR, with one minor note: the anchor is about 900 B with a hint, against the advisory ~400 B. `code-review-performance:medium` CLEAR, with one optional pre-existing minor: the `bytes.Buffer` is not pre-sized.
+- **Boundary:** `compaction-summary.md`, `rsrc/manifest.json`, and `internal/mcp/compaction_summary_test.go` are untouched. T0: no wire, MCP, or persisted-shape change.
