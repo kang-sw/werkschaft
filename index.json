@@ -466,7 +466,14 @@
       }
     },
     "261214-feat-exec-locked-reason-and-lock-history-persistence": {
-      "registered_at": "2026-12-14T12:33:53Z"
+      "registered_at": "2026-12-14T12:33:53Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T13:12:26Z"
+      }
     },
     "261214-feat-js-ts-playwright-unified-test-timeout-and-guard": {
       "registered_at": "2026-12-14T10:47:52Z"
