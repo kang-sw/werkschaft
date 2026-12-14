@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type rootFoldAnswer struct {
@@ -141,13 +142,22 @@ func TestRootEscalationRunnerLiveNonceAndTimeout(t *testing.T) {
 			for _, c := range []*conv{root, child} {
 				if rec := c.record(); rec.HolderID != "" {
 					h.sync(c.id, rec.HolderID)
-					delivered := make(chan struct{})
-					h.holders.mu.Lock()
-					h.holders.holders[rec.HolderID].stream.push(func() { close(delivered) })
-					h.holders.mu.Unlock()
-					wait(t, "holder callbacks drained", delivered)
-					// Cursor-only lines persist lazily; flush before comparing records.
-					c.do(func() { c.persistSeq() })
+					target := uint64(h.holders.records(rec.HolderID))
+					// Cursor-only lines persist lazily; wait until all holder
+					// line-ends are applied and flush before comparing records.
+					wstestutil.Wait(t, "holder line-ends applied and persisted", func() (bool, string) {
+						var ready bool
+						var seq uint64
+						var dirty bool
+						c.do(func() {
+							if c.seq >= target {
+								c.persistSeq()
+							}
+							seq, dirty = c.seq, c.seqDirty
+							ready = c.seq >= target && !c.seqDirty
+						})
+						return ready, fmt.Sprintf("conv %s seq=%d dirty=%v target=%d", c.id, seq, dirty, target)
+					})
 				}
 				h.quiesce(c.id)
 			}
