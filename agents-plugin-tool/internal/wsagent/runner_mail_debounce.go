@@ -47,4 +47,125 @@ type mailDebounceState struct {
 	// mail with no turn running: the claimed mail waits in the record so
 	// the report's kick starts one turn that carries both, mail first.
 	noKick bool
+	// mailInReports is set while claimed mail that hand-off moved into
+	// Record.Reports waits there: the turn that takes those reports
+	// delivers mail, so it clears heldSenders as a turn with mail does.
+	mailInReports bool
+}
+
+// holdChildMail is the debounce gate mailChanged runs before it claims
+// anything: it reports whether the waiting mail stays in the mailbox for
+// now. It holds mail only through a MailPeeker, and only while every
+// message a claim would take is from the conversation's own spawned
+// children; then it arms the debounce timer once, at the first such
+// arrival, and a later call (more child mail, the watch's retry) neither
+// re-arms nor extends it. Anything else (mail from anyone not a child, an
+// empty or failed peek, a flush that must not wait) ends the debounce and
+// lets mailChanged claim the whole mailbox at once, held child mail
+// included. It runs in the loop, mid-turn or not.
+func (c *conv) holdChildMail() bool {
+	if c.mailDebounce.bypass {
+		c.stopMailDebounce()
+		return false
+	}
+	peeker, ok := c.r.opts.Mail.(MailPeeker)
+	if !ok {
+		return false
+	}
+	rec := c.record()
+	senders, err := peeker.PeekMailSenders(rec.Root, rec.WSKey)
+	if err != nil || len(senders) == 0 {
+		c.stopMailDebounce()
+		return false
+	}
+	for _, sender := range senders {
+		if c.r.mailRelation(rec, sender) != "child" {
+			c.stopMailDebounce()
+			return false
+		}
+	}
+	if c.mailDebounce.timerC == nil {
+		c.mailDebounce.timerC, c.mailDebounce.stop = c.r.opts.Timer(c.r.opts.mailDebounce)
+		c.mailDebounce.armed.Store(true)
+	}
+	return true
+}
+
+// stopMailDebounce disarms the debounce timer, if armed. It runs in the
+// loop.
+func (c *conv) stopMailDebounce() {
+	if stop := c.mailDebounce.stop; stop != nil {
+		stop()
+	}
+	c.mailDebounce.timerC, c.mailDebounce.stop = nil, nil
+	c.mailDebounce.armed.Store(false)
+}
+
+// mailDebounceFired takes the held child mail once the debounce window
+// ends. It runs in the loop.
+func (c *conv) mailDebounceFired() {
+	c.mailDebounce.timerC, c.mailDebounce.stop = nil, nil
+	c.mailDebounce.armed.Store(false)
+	c.flushMail()
+}
+
+// flushMail is mailChanged past the debounce gate: whatever waits in the
+// mailbox is claimed now, child mail included. It runs in the loop.
+func (c *conv) flushMail() {
+	c.stopMailDebounce()
+	c.mailDebounce.bypass = true
+	c.mailChanged()
+	c.mailDebounce.bypass = false
+}
+
+// mailWaitingLocked reports whether mail waits for the conversation
+// outside its record: a watch signal the loop has not taken, or child mail
+// the debounce leaves in the mailbox. Caller holds c.mu.
+func (c *conv) mailWaitingLocked() bool {
+	return len(c.mailC) != 0 || c.mailDebounce.armed.Load()
+}
+
+// takeReportsWithMail takes a child's report texts (deliver) together with
+// the conversation's waiting mail, so a child's mailbox.send report and the
+// report of its turn reach the conversation as one wake, the mail first. A
+// running turn that takes mail mid-turn gets the mail steered, then each
+// report through takeReport. Otherwise the mail is claimed without its own
+// kick and moved to the end of the waiting reports, before texts, so the
+// one turn that starts carries both in that order; kickInput's own order
+// (reports, then mail) is unchanged. With no texts it is flushMail. It runs
+// in the loop.
+func (c *conv) takeReportsWithMail(texts []string) {
+	if len(texts) == 0 {
+		c.flushMail()
+		return
+	}
+	c.stopMailDebounce()
+	if c.steersMail() {
+		c.flushMail()
+	} else {
+		c.mailDebounce.bypass, c.mailDebounce.noKick = true, true
+		c.mailChanged()
+		c.mailDebounce.bypass, c.mailDebounce.noKick = false, false
+	}
+	if len(c.rec.Mail) == 0 {
+		for _, text := range texts {
+			c.takeReport(text)
+		}
+		return
+	}
+	// The held mail and the reports behind it wait for one turn, as
+	// takeSteerLive's fallback keeps a report: steering a report now would
+	// put it ahead of mail that could not be steered.
+	var split []string
+	for _, text := range texts {
+		split = append(split, splitReportTexts(text)...)
+	}
+	c.parkedReports = 0
+	c.mailDebounce.mailInReports = true
+	c.update(func(rec *Record) {
+		rec.Reports = append(append(rec.Reports, rec.Mail...), split...)
+		rec.Mail = nil
+	})
+	c.kick()
+	c.changed(false)
 }

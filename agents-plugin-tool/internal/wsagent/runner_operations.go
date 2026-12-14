@@ -809,7 +809,8 @@ func (r *Runner) closeExpiryCascade(id string, plan expiryPlan) (State, error) {
 			if c.hasHeldInbox() {
 				c.inboxChanged()
 			}
-			c.mailChanged()
+			// Past the debounce: held child mail makes the tree non-quiet.
+			c.flushMail()
 		}) {
 			return abort(0)
 		}

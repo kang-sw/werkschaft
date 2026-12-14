@@ -751,6 +751,7 @@ func (c *conv) loop() {
 		}
 		c.stopBgGrace()
 		c.stopMailWatch()
+		c.stopMailDebounce()
 	}()
 	// Before the first scan, Stop can report an existing holder unknown.
 	// Keep its rejoined transport and persisted identity until holdersScanned
@@ -801,6 +802,7 @@ func (c *conv) loop() {
 		c.syncModelWaitFallback()
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time
 		idleNudgeC := c.idleNudge.timerC
+		mailDebounceC := c.mailDebounce.timerC
 		leverC = c.leverC
 		compactC = c.compactC
 		modelWaitC = c.modelWaitC
@@ -838,6 +840,8 @@ func (c *conv) loop() {
 			c.inboxChanged()
 		case <-c.mailC:
 			c.mailChanged()
+		case <-mailDebounceC:
+			c.mailDebounceFired()
 		case <-c.spawnC:
 			if c.refreshShellHold() {
 				c.watched()

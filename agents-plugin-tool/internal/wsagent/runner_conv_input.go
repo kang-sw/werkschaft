@@ -24,6 +24,9 @@ func (c *conv) mailChanged() {
 	if c.closed || c.hidden || c.r.opts.Mail == nil {
 		return
 	}
+	if c.holdChildMail() {
+		return
+	}
 	rec := c.record()
 	relation := func(sender string) string { return c.r.mailRelation(rec, sender) }
 	var mail []ClaimedMail
@@ -100,7 +103,7 @@ func (c *conv) mailChanged() {
 	}
 	// Mail claimed earlier and not yet delivered (a start that failed, a
 	// daemon that ended) goes with it: nothing else would submit it.
-	if len(c.rec.Mail) > 0 {
+	if len(c.rec.Mail) > 0 && !c.mailDebounce.noKick {
 		c.kick()
 	}
 	if released == "" {
@@ -1068,9 +1071,9 @@ func (c *conv) kickInput() {
 			}
 		}
 	}
-	if len(mail) > 0 {
+	if len(mail) > 0 || (len(reports) > 0 && c.mailDebounce.mailInReports) {
 		// The held mail reached a turn: no refusal is owed its senders.
-		c.heldSenders = nil
+		c.heldSenders, c.mailDebounce.mailInReports = nil, false
 	}
 	// Mail shows on the page through the session's mail history, so only
 	// the dashboard's own text is a user entry; a turn of mail alone is

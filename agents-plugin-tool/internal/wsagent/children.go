@@ -493,9 +493,9 @@ func (r *Runner) deliver(id string) {
 				return
 			}
 			taken := child.takePendingReports(ready)
-			for _, text := range child.reportTexts(taken, nudge, func(id string) string { return texts[id] }) {
-				parent.takeReport(text)
-			}
+			// The parent's waiting mail (a child's mailbox.send report the
+			// debounce holds) goes in the same wake, ahead of the reports.
+			parent.takeReportsWithMail(child.reportTexts(taken, nudge, func(id string) string { return texts[id] }))
 		})
 	})
 }

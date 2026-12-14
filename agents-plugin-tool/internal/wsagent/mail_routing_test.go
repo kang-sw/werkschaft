@@ -38,9 +38,11 @@ func (h *harness) keyOf(id string) string {
 // Every spawned child's mailbox is watched, awake or asleep, and mail to a
 // running child reaches its turn as a steer, tagged with how its sender
 // relates to it through the spawn lineage; system mail carries no tag.
+// Mail from the conversation's own child waits for the debounce to end;
+// mail from anyone else is steered at once.
 func TestMailIsSteeredIntoARunningTurnWithItsRelation(t *testing.T) {
 	t.Parallel()
-	h, mail := mailHarness(t, nil)
+	h, mail, timers := debounceHarness(t, nil)
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent work", Tier: "medium", Authority: "workdir-write"})
 	b, bp := h.agentRunning(h.holderOf(a), AgentSpawnRequest{Prompt: "child work", Tier: "small", Authority: "workdir-write"})
 	aKey, bKey := h.keyOf(a), h.keyOf(b)
@@ -49,12 +51,18 @@ func TestMailIsSteeredIntoARunningTurnWithItsRelation(t *testing.T) {
 	mail.deliverFrom(bKey, a, "from the parent")
 	mail.deliverFrom(bKey, "peerreplyid", "from a peer")
 	mail.deliver(bKey, "a system notice")
-	mail.deliverFrom(aKey, b, "from the child")
-	mail.deliverFrom(aKey, leadParent.ReplyID, "from the lead")
+	h.deliverPeeked(mail, a, aKey, b, "from the child")
+	timers.waitStarted(t, 1)
 	eventually(t, "b's steers", func() bool {
 		got, _ := bp.steered()
 		return slices.Equal(got, []string{"(parent) from the parent", "(peer) from a peer", "a system notice"})
 	})
+	if got, _ := ap.steered(); len(got) != 0 {
+		t.Fatalf("child mail was steered before the debounce ended: %q", got)
+	}
+	timers.fire(t, 0)
+	steeredEventually(t, ap, "a's child steer", []string{"(child) from the child"})
+	mail.deliverFrom(aKey, leadParent.ReplyID, "from the lead")
 	eventually(t, "a's steers", func() bool {
 		got, _ := ap.steered()
 		return slices.Equal(got, []string{"(child) from the child", "(parent) from the lead"})

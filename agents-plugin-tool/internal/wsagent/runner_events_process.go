@@ -392,6 +392,8 @@ func (c *conv) stopProcess(reason string) {
 // persistSeq, where the turn state is the loop's own.
 func (c *conv) letGo() {
 	c.quitting = true
+	// Held child mail stays in the mailbox for the next daemon.
+	c.stopMailDebounce()
 	c.drainCompaction()
 	c.finishLine()
 	c.persistSeq()

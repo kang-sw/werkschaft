@@ -32,7 +32,7 @@ func (r *Runner) CloseIdleWorktreeChildren(worktree, callerKey string) error {
 	// Validate every occupant before the first close. Closure rechecks the
 	// actual turn/queue/start state atomically with marking each node closed.
 	quiet := func(c *conv) bool {
-		return !c.closed && !c.parkedOut && len(c.inboxC) == 0 && len(c.mailC) == 0 &&
+		return !c.closed && !c.parkedOut && len(c.inboxC) == 0 && !c.mailWaitingLocked() &&
 			c.held == 0 && !c.hasFreshDiskHeldLocked() && r.execLive(c.id) == 0 && !c.turn && !c.starting && !c.spawnPending && c.bgTasks <= 0 &&
 			c.sends <= max(c.settled.mark, c.voided) && len(c.rec.Mail) == 0
 	}
@@ -59,6 +59,9 @@ func (r *Runner) CloseIdleWorktreeChildren(worktree, callerKey string) error {
 			}
 			if len(c.mailC) != 0 {
 				reasons = append(reasons, fmt.Sprintf("mail_queue=%d", len(c.mailC)))
+			}
+			if c.mailDebounce.armed.Load() {
+				reasons = append(reasons, "mail_debounce")
 			}
 			if c.held != 0 {
 				reasons = append(reasons, fmt.Sprintf("held=%d", c.held))

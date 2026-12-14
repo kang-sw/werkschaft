@@ -977,6 +977,42 @@ func (m *fakeMail) stopped() int {
 	return m.stops
 }
 
+// peekingMail is a fakeMail that is also a MailPeeker, so the runner
+// debounces child-only mail through it; plain fakeMail is never debounced.
+// It counts the peeks per key: a peek is the fixture event proving that
+// mailChanged ran its debounce gate.
+type peekingMail struct {
+	*fakeMail
+	peekMu sync.Mutex
+	peeks  map[string]int
+}
+
+func newPeekingMail() *peekingMail {
+	return &peekingMail{fakeMail: newFakeMail(), peeks: map[string]int{}}
+}
+
+// PeekMailSenders is key's queued senders, oldest first, as Drain would
+// claim them.
+func (m *peekingMail) PeekMailSenders(_, key string) ([]string, error) {
+	m.mu.Lock()
+	var senders []string
+	for _, cm := range m.queued[key] {
+		senders = append(senders, cm.Sender)
+	}
+	m.mu.Unlock()
+	m.peekMu.Lock()
+	m.peeks[key]++
+	m.peekMu.Unlock()
+	return senders, nil
+}
+
+// peekCount is how often key's mailbox was peeked.
+func (m *peekingMail) peekCount(key string) int {
+	m.peekMu.Lock()
+	defer m.peekMu.Unlock()
+	return m.peeks[key]
+}
+
 // logBuffer is a daemon log several goroutines write.
 type logBuffer struct {
 	mu  sync.Mutex
