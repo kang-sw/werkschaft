@@ -829,7 +829,9 @@ func darwinSessionWindow(ctx context.Context, targetSID int, leaderStart uint64,
 		if len(members) > 0 || !requireStableEmpty {
 			return members, nil
 		}
-		if sawVanished && len(checkedStarts) == 0 && len(checkedForeign) == 0 {
+		// Preserve the drain budget when only foreign checks succeeded.
+		// Their cache entries can wait for a pass that needs S2.
+		if sawVanished && len(checkedStarts) == 0 {
 			elapsed = now().Sub(started)
 			continue
 		}
