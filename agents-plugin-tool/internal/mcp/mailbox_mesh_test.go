@@ -20,7 +20,7 @@ func (g *mailboxMeshGate) LoopCheck(wsremote.MeshEdge, string) wsremote.LoopVerd
 func (g *mailboxMeshGate) LoopRecord(wsremote.MeshEdge, string) {}
 
 func TestMailboxMeshDiscoveryOptionalAndRemoteRelation(t *testing.T) {
-	f := newRemoteMailboxFixture(t, wsremote.ManualPoll)
+	f := newProcessEnvRemoteMailboxFixture(t, wsremote.ManualPoll)
 	gate := &mailboxMeshGate{}
 	f.remote.SetMeshContext(wsremote.MeshContext{HostID: "host-local"})
 	f.remote.SetMeshGate(gate)

@@ -186,6 +186,7 @@ func TestWsflowConfigAgentsTierWriteRoundTripsIntoPlaybookRenderRecommendedModel
 }
 
 func TestSubqueryToolRemovedFromListAndCallRejected(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -207,6 +208,7 @@ func TestSubqueryToolRemovedFromListAndCallRejected(t *testing.T) {
 }
 
 func TestAPIListDomains(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	useLeadProfile(t)
 	initGit(t, root)

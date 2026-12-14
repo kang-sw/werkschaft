@@ -213,7 +213,8 @@ func TestAppendToolTextPreservesContentShape(t *testing.T) {
 }
 
 func TestDoImageCompanionPhoneDecorator(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	host := &testCompanionHost{}
 	s.companion = host
 	if _, _, err := host.store.EnqueueUserMessage("phone ping"); err != nil {

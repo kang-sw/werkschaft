@@ -8,6 +8,7 @@ import (
 )
 
 func TestConfigRejectBareSpawnTier(t *testing.T) {
+	t.Parallel()
 	s, root, key := tierManualFixture(t)
 	const item = wsconfig.ItemAgentRejectBareSpawnTier
 	entry := registryEntryByKey(item)

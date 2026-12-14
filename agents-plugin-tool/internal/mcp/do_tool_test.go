@@ -29,9 +29,22 @@ func doTestServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
+	return doTestServerWithEnv(t, nil)
+}
+
+// newParallelDoTestServer is doTestServer for t.Parallel tests: its state
+// roots live in the server's connection environment (parallelMailboxEnv), so
+// any further server of the test must be built from s.environ().
+func newParallelDoTestServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	return doTestServerWithEnv(t, parallelMailboxEnv(t))
+}
+
+func doTestServerWithEnv(t *testing.T, env []string) (*Server, string) {
+	t.Helper()
 	root := t.TempDir()
 	initGit(t, root)
-	s := newCallTestServer(root)
+	s := newCallTestServerWithEnv(root, env)
 	t.Cleanup(s.Close)
 	key, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {
@@ -330,7 +343,8 @@ func TestDoDeclarationSchemaSize(t *testing.T) {
 }
 
 func TestDoStrictDynamicArguments(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	for _, tc := range []struct{ tool, args, want string }{
 		{"todo.add", `{}`, "missing required"},
 		{"doc", `{unknown:true}`, "unknown argument"},
@@ -355,7 +369,8 @@ func TestDoStrictDynamicArguments(t *testing.T) {
 }
 
 func TestDoMissingOuterSessionKeyGuidance(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	cases := []struct {
 		name, outerKey, code, want string
 		wantGuidance               bool
@@ -459,7 +474,8 @@ func TestDoOuterSessionKeyGuidanceBoundaries(t *testing.T) {
 }
 
 func TestDoStrictSchemaTypesAndExceptions(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	_ = s
 	for _, tc := range []struct {
 		name string
@@ -556,7 +572,8 @@ func TestDoHostedKeysAndDescendantRoot(t *testing.T) {
 }
 
 func TestDoRoleParityAndPreflightHooks(t *testing.T) {
-	s, lead := doTestServer(t)
+	t.Parallel()
+	s, lead := newParallelDoTestServer(t)
 	for _, tc := range []struct {
 		role toolRole
 		tool string
@@ -586,7 +603,8 @@ func TestDoRoleParityAndPreflightHooks(t *testing.T) {
 }
 
 func TestDoCompanionSecurityParity(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	host := &testCompanionHost{}
 	s.companion = host
 	body := mintCompanionTestKey(t, s, s.root, CompanionRoleBody)
@@ -707,7 +725,8 @@ func TestDoObservabilityInMemory(t *testing.T) {
 }
 
 func TestDoCleanupAuditAndApprovalTimerCallbacks(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	var records []wsaudit.Envelope
 	s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error { records = append(records, ev); return nil })
 	paths := []string{"doc"}
@@ -724,7 +743,8 @@ func TestDoCleanupAuditAndApprovalTimerCallbacks(t *testing.T) {
 }
 
 func TestDoApprovalWaitDoesNotConsumeWallDeadline(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	key := mintCompanionTestKey(t, s, s.root, CompanionRoleWork)
 	var elapsed atomic.Int64
 	var waiting atomic.Bool
@@ -762,7 +782,8 @@ func TestDoApprovalWaitDoesNotConsumeWallDeadline(t *testing.T) {
 }
 
 func TestDoCompanionBurstAndPhonePiggyback(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	host := &testCompanionHost{}
 	s.companion = host
 	key := mintCompanionTestKey(t, s, s.root, CompanionRoleBody)
@@ -828,7 +849,8 @@ ws.agenda.set({key:"denied",value:{}});`)
 }
 
 func TestDoAliasesAndThreeSegmentTools(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	names := make([]string, 0, len(toolCatalog))
 	for _, meta := range toolCatalog {
 		names = append(names, meta.Name)
@@ -985,7 +1007,8 @@ func TestDoAuditSinkServerOptions(t *testing.T) {
 }
 
 func TestDoRejectedUnreadableValuesReturnToolError(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	scripts := []string{
 		`ws.doc({tool:"doc"});
 throw Object.create(null);`,

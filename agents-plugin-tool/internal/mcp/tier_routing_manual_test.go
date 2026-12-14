@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -13,13 +12,14 @@ import (
 )
 
 // tierManualFixture is a top-level lead on a fresh repository, with the
-// workflow-manual render environment isolated (setupWorkflowManualNoteEnv).
+// workflow-manual render environment isolated per test through the server's
+// connection environment (parallelMailboxEnv), so callers may run in parallel.
 func tierManualFixture(t *testing.T) (s *Server, root, key string) {
 	t.Helper()
-	setupWorkflowManualNoteEnv(t)
+	env := parallelMailboxEnv(t)
 	root = t.TempDir()
 	initGit(t, root)
-	s = NewServer(root, "test")
+	s = NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(s.Close)
 	key, _ = parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 	return s, root, key
@@ -54,12 +54,12 @@ func mustTune(t *testing.T, s *Server, id int, key string, args map[string]any) 
 func leadManualRenders(t *testing.T, s *Server, root, key string, id int) (manual, hosted, read string) {
 	t.Helper()
 	t.Cleanup(func() { drainMCPBackground(t) })
-	manual, err := RenderLeadManual(os.Environ(), root, HostedRender{}, key)
+	manual, err := RenderLeadManual(s.environ(), root, HostedRender{}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { drainMCPBackground(t) })
-	hosted, err = RenderLeadPlaybook(os.Environ(), root, HostedRender{}, key, workflowManualPlaybookName)
+	hosted, err = RenderLeadPlaybook(s.environ(), root, HostedRender{}, key, workflowManualPlaybookName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +84,7 @@ func tierSection(t *testing.T, body string) string {
 // bundle in the graph, every lead-manual surface is byte-identical to the
 // unconfigured render: the feature costs zero tokens until it has content.
 func TestWorkflowManualTierRoutingDefaultAddsNothing(t *testing.T) {
+	t.Parallel()
 	s, root, key := tierManualFixture(t)
 	// The first render may spend one-shot nudges stored on the session;
 	// the baseline is the settled second render.
@@ -118,6 +119,7 @@ func TestWorkflowManualTierRoutingDefaultAddsNothing(t *testing.T) {
 // tier section, on every lead-manual surface; built-in groups and playbook
 // roles, even re-pointed ones, never appear.
 func TestWorkflowManualTierRoutingExposesOnlyUserNodesAndBundles(t *testing.T) {
+	t.Parallel()
 	s, root, key := tierManualFixture(t)
 	// Re-point one packaged playbook role of this server's package, so the
 	// listing is shown to skip overridden roles as well as groups.
@@ -190,6 +192,7 @@ func TestWorkflowManualTierRoutingExposesOnlyUserNodesAndBundles(t *testing.T) {
 // quoted line by line, from a non-global scope too; with expose on, the list
 // comes first and the guidance follows.
 func TestWorkflowManualTierRoutingGuidance(t *testing.T) {
+	t.Parallel()
 	s, root, key := tierManualFixture(t)
 	guidance := "Prefer mockup:large for UI mockups.\n\n## Not a heading\nUse agy.small for quick lookups."
 	mustTune(t, s, 30, key, map[string]any{"key": wsconfig.ItemAgentTierRoutingGuidance, "value": "  " + guidance + "\n", "scope": "project"})
@@ -227,6 +230,7 @@ func TestWorkflowManualTierRoutingGuidance(t *testing.T) {
 // config.tune accepts the expose toggle's on/off domain (normalized) at
 // every scope and keeps guidance text as written; config.list lists both.
 func TestConfigTuneTierRoutingExposeAndGuidance(t *testing.T) {
+	t.Parallel()
 	s, _, key := tierManualFixture(t)
 	if text, isErr := tuneKnob(t, s, 40, key, map[string]any{"key": wsconfig.ItemAgentTierRoutingExpose, "value": "maybe"}); !isErr || !strings.Contains(text, "on, off") {
 		t.Fatalf("expose maybe = error %v: %s", isErr, text)

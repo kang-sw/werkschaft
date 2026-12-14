@@ -11,7 +11,8 @@ import (
 )
 
 func TestCompactionWorkerModeConfigResolutionAndWerkFixedWS(t *testing.T) {
-	s, _, key := manifestServer(t)
+	t.Parallel()
+	s, _, key := newParallelManifestServer(t)
 	s.observeHarness("test", wsagent.BackendClaude)
 
 	rv, err := s.resolveConfigGet(key, wsconfig.ItemCompactionWorkerMode)

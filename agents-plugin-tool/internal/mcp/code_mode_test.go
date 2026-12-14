@@ -18,7 +18,8 @@ import (
 )
 
 func TestCodeModeDefaultAndLatch(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	if !s.codeModeEnabled() {
 		t.Fatal("default must be on")
 	}
@@ -29,7 +30,7 @@ func TestCodeModeDefaultAndLatch(t *testing.T) {
 	if !s.codeModeEnabled() {
 		t.Fatal("live connection changed after disk edit")
 	}
-	optedOut := newCallTestServer(s.root)
+	optedOut := newCallTestServerWithEnv(s.root, s.environ())
 	defer optedOut.Close()
 	if optedOut.codeModeEnabled() {
 		t.Fatal("explicit off must opt out")
@@ -40,7 +41,7 @@ func TestCodeModeDefaultAndLatch(t *testing.T) {
 	if optedOut.codeModeEnabled() {
 		t.Fatal("opt-out latch changed")
 	}
-	fresh := newCallTestServer(s.root)
+	fresh := newCallTestServerWithEnv(s.root, s.environ())
 	defer fresh.Close()
 	if !fresh.codeModeEnabled() {
 		t.Fatal("new connection did not pick up change")
@@ -68,7 +69,8 @@ func TestCodeModeDefaultAndLatch(t *testing.T) {
 }
 
 func TestCodeModeTier0ExcludesIndirectTools(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	for _, name := range []string{"call", "conv.sessions", "daemon.tabs", "ext.chat.list", "web.fetch", "config.get", "workflow_manual"} {
 		if s.isCodeModeTier0Tool(name) {
 			t.Errorf("%s must stay indirect", name)
@@ -359,7 +361,8 @@ func TestCodeModeRoleWhiteboard(t *testing.T) {
 }
 
 func TestCodeModeHarnessArrivesAfterInitialize(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	s.sessionHarness = ""
 	r := s.sessionResolver("", builtinConfigDefaults())
 	if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "off", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
@@ -385,7 +388,8 @@ func TestCodeModeHarnessArrivesAfterInitialize(t *testing.T) {
 }
 
 func TestCodeModeStandaloneRepoScopeAndForeignKey(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	s.sessionHarness = "claude"
 	opts := s.configOptions()
 	opts.RepoRoot = s.root
@@ -413,7 +417,8 @@ func TestCodeModeStandaloneRepoScopeAndForeignKey(t *testing.T) {
 }
 
 func TestCodeModeReadErrorsFailClosedAndDoNotInvalidateLatch(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	s.sessionHarness = "claude"
 	r := s.sessionResolver("", builtinConfigDefaults())
 	if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
@@ -436,7 +441,7 @@ func TestCodeModeReadErrorsFailClosedAndDoNotInvalidateLatch(t *testing.T) {
 			t.Fatal("live connection reread corrupt config")
 		}
 	}
-	fresh := newCallTestServer(s.root)
+	fresh := newCallTestServerWithEnv(s.root, s.environ())
 	defer fresh.Close()
 	if fresh.codeModeEnabled() {
 		t.Fatal("new connection must fail closed")
@@ -562,10 +567,11 @@ func TestCodeModeWorkerConnectionSessionAndRepoScopes(t *testing.T) {
 
 // Explicit opt-outs keep the same scope and harness resolution on upgrade.
 func TestCodeModeOffAcrossScopesAndHarnesses(t *testing.T) {
+	t.Parallel()
 	for _, harness := range []string{"claude", "codex", "pi", "pi-rpc", "agy", "werk"} {
 		for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeRepo, wsconfig.ScopeProject, wsconfig.ScopeSession} {
 			t.Run(harness+"/"+string(scope), func(t *testing.T) {
-				s, key := doTestServer(t)
+				s, key := newParallelDoTestServer(t)
 				s.sessionHarness = harness
 				if !s.resolveCodeMode(key) {
 					t.Fatal("builtin must be on")

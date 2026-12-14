@@ -172,6 +172,7 @@ func TestServeStdioGitStatusJSONNudge(t *testing.T) {
 }
 
 func TestServeStdioGitToolCalls(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -306,6 +307,7 @@ func TestServeStdioGitToolCalls(t *testing.T) {
 }
 
 func TestServeStdioGitCommitUpdatedTicketsPresence(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	for _, tc := range []struct {
 		name  string
@@ -421,6 +423,7 @@ const unresolvedPhaseTicketBody = "---\ntitle: Closed with open phase\ncompleted
 // dispatch case into wsgit.Commit, a believed/actual mismatch is refused with a
 // believed-vs-actual message, and no commit lands.
 func TestServeStdioGitCommitRefusesBranchMismatch(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -463,6 +466,7 @@ func TestServeStdioGitCommitRefusesBranchMismatch(t *testing.T) {
 // carries a `json:"-"` tag (see {#260626-git-commit-todo-reinjection}
 // precedent).
 func TestServeStdioGitCommitSurfacesTicketVerifyWarningsAsAdvisories(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -676,6 +680,7 @@ func TestVerifyAdapterDegradesToSilenceOnGraphLoadFailure(t *testing.T) {
 // format:"json" stays advisory-free, since CommitResult.Advisories is tagged
 // json:"-".
 func TestServeStdioGitCommitSurfacesTicketGraphParentBoard(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -1008,6 +1013,7 @@ func TestServeStdioGitCommitRejectsNonArrayAIContext(t *testing.T) {
 // the three entry shapes: a move keeps from->to, while an edit or an addition
 // has no source status and is worded as such instead of "-->.done".
 func TestGitCommitTextTicketChangesLinesReadAsEdits(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)

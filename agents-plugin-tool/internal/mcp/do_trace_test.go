@@ -11,7 +11,8 @@ import (
 )
 
 func TestDoTracePolicy(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	for _, value := range []string{"null", "false", "0", `""`, "[]", "{}", "42"} {
 		for _, flag := range []any{nil, false, true} {
 			args := map[string]any{"session_key": key, "code": "ws.doc({tool:'do'}); return " + value + ";"}
@@ -73,7 +74,8 @@ func TestDoTraceSchemaAndDoc(t *testing.T) {
 }
 
 func TestDoTraceRetainsConfigWarnings(t *testing.T) {
-	s, root, key := manifestServer(t)
+	t.Parallel()
+	s, root, key := newParallelManifestServer(t)
 	mustWrite(t, root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"acme.limit":"lots"}}`)
 	for _, format := range []string{"json", "text"} {
 		for _, flag := range []any{nil, false} {
@@ -120,7 +122,8 @@ func TestDoWarningSummary(t *testing.T) {
 }
 
 func TestDoTraceRetainsBulkTextConfigWarnings(t *testing.T) {
-	s, root, key := manifestServer(t)
+	t.Parallel()
+	s, root, key := newParallelManifestServer(t)
 	mustWrite(t, root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"acme.limit":"lots"}}`)
 	for _, flag := range []any{nil, false} {
 		args := map[string]any{"session_key": key, "code": "ws.config.get({keys:['acme.limit'],format:'text'}); return 1;"}

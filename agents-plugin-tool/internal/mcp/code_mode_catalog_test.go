@@ -305,7 +305,7 @@ func TestCodeModeCatalogDaemonSurfaceAndSuppression(t *testing.T) {
 			}
 		})
 	}
-	s, key := doTestServer(t)
+	s, key := newParallelDoTestServer(t)
 	ordinaryToolInventory(t, s)
 	entry, _ := s.lookupSession(key)
 	s.setLastSurfaceHash(key, "stale")
@@ -316,7 +316,8 @@ func TestCodeModeCatalogDaemonSurfaceAndSuppression(t *testing.T) {
 }
 
 func TestCodeModeCatalogOuterDoNoticeOnly(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	enableCatalogMode(t, s, key)
 	_ = s.codeModeEnabled()
 	entry, _ := s.lookupSession(key)
@@ -661,7 +662,8 @@ func TestCodeModeCatalogTier1ChangesRemainFull(t *testing.T) {
 }
 
 func TestCodeModeCatalogPiggybackExclusions(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	enableCatalogMode(t, s, key)
 	_ = s.codeModeEnabled()
 	entry, _ := s.lookupSession(key)
@@ -780,7 +782,8 @@ func TestCodeModeCatalogReadOnlyWorkerDiscoveryAndRuntime(t *testing.T) {
 }
 
 func TestCodeModeCatalogStatePreamble(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	entry, found := s.lookupSession(key)
 	block, hash, _ := s.codeModeCatalog(key, entry, found)
 	preamble, _, ok := strings.Cut(block, "```ts")
@@ -1135,11 +1138,13 @@ func TestCodeModeCatalogExecParity(t *testing.T) {
 }
 
 func TestWorkerCutoverDirectToolsParity(t *testing.T) {
+	t.Parallel()
 	for _, permission := range []wsagent.PermissionLevel{wsagent.PermissionReadOnly, wsagent.PermissionWorkdirWrite} {
 		t.Run(string(permission), func(t *testing.T) {
-			fx := newFSFixture(t, wsagent.BackendClaude)
+			fx := newParallelFSFixture(t, wsagent.BackendClaude)
 			enableCatalogMode(t, fx.s, fx.key)
-			env := append(os.Environ(), envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","), wsagent.EnvPermissionLevel+"="+string(permission))
+			env := parallelTestEnv(t, wsstate.EnvCacheHome+"="+fx.s.getenv(wsstate.EnvCacheHome), wsconfig.EnvConfigHome+"="+fx.s.getenv(wsconfig.EnvConfigHome),
+				envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","), wsagent.EnvPermissionLevel+"="+string(permission))
 			files := &wsfs.FileWriteSession{Root: fx.root, Cwd: fx.root, Authority: wsfs.Authority(permission)}
 			render := HostedRender{Harness: wsagent.BackendClaude, Conversation: "child", ExecCutover: wsagent.BackendClaude, NativeReadsRemoved: true, FileWrites: files}
 			got, err := RenderWorkerDirectTools(env, fx.root, render, fx.key, wsagent.AgentWSTools)

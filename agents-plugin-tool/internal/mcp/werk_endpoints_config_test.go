@@ -15,7 +15,8 @@ import (
 )
 
 func TestWerkEndpointsDiscoveryKeepsLegacyDirectCalls(t *testing.T) {
-	s, _, lead := manifestServer(t)
+	t.Parallel()
+	s, _, lead := newParallelManifestServer(t)
 	const item = wsconfig.ItemWerkEndpoints
 	const value = `{"fixture":{"base_url":"https://endpoint.example/v1","kind":"ollama"}}`
 
@@ -83,7 +84,8 @@ func TestWerkEndpointsDiscoveryKeepsLegacyDirectCalls(t *testing.T) {
 }
 
 func TestWerkEndpointsLegacyTuneUsesCredentialWriter(t *testing.T) {
-	s, _, lead := manifestServer(t)
+	t.Parallel()
+	s, _, lead := newParallelManifestServer(t)
 	opts := s.configOptions()
 	dir, err := wsdashboard.Dir(opts.CacheHome)
 	if err != nil {

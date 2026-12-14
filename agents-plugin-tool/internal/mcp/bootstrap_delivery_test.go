@@ -2,11 +2,9 @@ package mcp
 
 import (
 	"io/fs"
-	"os"
 	"strings"
 	"testing"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
@@ -25,13 +23,13 @@ func TestBootstrapTemplateDelivery(t *testing.T) {
 	bodies := map[string]string{"read": read}
 	for _, harness := range []string{"agy", "codex", "claude"} {
 		t.Cleanup(func() { drainMCPBackground(t) })
-		body, err := RenderLeadPlaybook(os.Environ(), root, HostedRender{Harness: harness, PlaybookCommands: true}, key, "lead-bootstrap")
+		body, err := RenderLeadPlaybook(s.environ(), root, HostedRender{Harness: harness, PlaybookCommands: true}, key, "lead-bootstrap")
 		if err != nil {
 			t.Fatal(err)
 		}
 		bodies[harness] = body
 	}
-	rendered, _, err := renderPlaybookBody(s, resources, "lead-bootstrap", nil, wsconfig.Options{}, "", "", "", nil, "")
+	rendered, _, err := renderPlaybookBody(s, resources, "lead-bootstrap", nil, s.configOptions(), "", "", "", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

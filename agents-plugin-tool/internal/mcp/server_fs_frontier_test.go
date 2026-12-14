@@ -61,7 +61,8 @@ func TestFSGrepIgnoreDefaultAndFrontier(t *testing.T) {
 }
 
 func TestFSGrepPaginationIsNotScanStop(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, "a.txt", "hit\nhit\n")
 	text, _ := fx.call("fs.grep", map[string]any{"path": "a.txt", "pattern": "hit", "limit": 1, "format": "json"})
 	var r fsGrepResult

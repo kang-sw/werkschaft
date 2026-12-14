@@ -160,7 +160,8 @@ func TestCompactionRegistryManifestParity(t *testing.T) {
 }
 
 func TestCompactionConfigGetTuneAndLegacy(t *testing.T) {
-	s, _, key := manifestServer(t)
+	t.Parallel()
+	s, _, key := newParallelManifestServer(t)
 	s.observeHarness("test", "agy")
 	tune := func(k, v, harness, scope string) {
 		t.Helper()
@@ -696,7 +697,8 @@ func TestWhiteboardAgendaProviderDirtiedByCompact(t *testing.T) {
 }
 
 func TestCompactionSummaryConfigGetTuneAndInvalid(t *testing.T) {
-	s, _, key := manifestServer(t)
+	t.Parallel()
+	s, _, key := newParallelManifestServer(t)
 	s.observeHarness("test", "codex")
 	for _, tc := range []struct {
 		value, harness, scope, want string
@@ -803,7 +805,8 @@ func TestCompactionSummaryRoutingTuneInvalidatesCachedConfig(t *testing.T) {
 }
 
 func TestNativeFallbackConfigAndDashboard(t *testing.T) {
-	s, _, session := manifestServer(t)
+	t.Parallel()
+	s, _, session := newParallelManifestServer(t)
 	s.observeHarness("test", "codex")
 	key := wsconfig.ItemCompactionNativeFallbackPercent
 	listed := keyedCall(t, s, 1, session, "config.list", nil)
@@ -865,7 +868,8 @@ func TestNativeFallbackConfigAndDashboard(t *testing.T) {
 }
 
 func TestIdleNudgeTokensConfigAndDashboard(t *testing.T) {
-	s, _, session := manifestServer(t)
+	t.Parallel()
+	s, _, session := newParallelManifestServer(t)
 	s.observeHarness("test", "codex")
 	key := wsconfig.ItemCompactionIdleNudgeTokens
 	listed := keyedCall(t, s, 1, session, "config.list", nil)
@@ -928,7 +932,8 @@ func TestIdleNudgeTokensConfigAndDashboard(t *testing.T) {
 }
 
 func TestIdleNudgeSecondsConfigAndDashboard(t *testing.T) {
-	s, _, session := manifestServer(t)
+	t.Parallel()
+	s, _, session := newParallelManifestServer(t)
 	s.observeHarness("test", "codex")
 	key := wsconfig.ItemCompactionIdleNudgeSeconds
 	listed := keyedCall(t, s, 1, session, "config.list", nil)

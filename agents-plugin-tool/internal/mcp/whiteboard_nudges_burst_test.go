@@ -107,7 +107,8 @@ func TestWhiteboardNudgePokeDuringDiscoveryRetainsNewBoard(t *testing.T) {
 }
 
 func TestWhiteboardNudgeRecoveryIsIndependentOfPokes(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	start := time.Now()
 	var clock atomic.Int64
 	clock.Store(start.UnixNano())

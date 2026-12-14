@@ -507,6 +507,7 @@ func TestPolicyParentSurvivesAnOlderWritersKeyRewrite(t *testing.T) {
 // `route_facts: missing`, while one with the section, a non-ready ticket and a
 // board-artifact category carry none.
 func TestTicketsQueryTextFlagsReadyTicketWithoutRouteFacts(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")

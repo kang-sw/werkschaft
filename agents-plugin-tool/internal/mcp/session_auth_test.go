@@ -266,6 +266,7 @@ func sessionKeyFileCount(t *testing.T, server *Server) int {
 // --- Test 2: valid session_key resolves the bound root; concurrent calls do not clobber ---
 
 func TestSessionKeyResolvesRoot(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root1 := t.TempDir()
 	root2 := t.TempDir()
@@ -398,6 +399,7 @@ func TestSessionKeyResolvesRoot(t *testing.T) {
 // --- Test 3: unknown session_key returns the unknown_session re-login contract ---
 
 func TestUnknownSessionKeyReturnsError(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -440,6 +442,7 @@ func TestUnknownSessionKeyReturnsError(t *testing.T) {
 // --- Test 4: capability-scoped keys restrict tools; lead key allows all ---
 
 func TestCapabilityScopedKeyGatesTools(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -573,6 +576,7 @@ func TestCapabilityScopedKeyGatesTools(t *testing.T) {
 }
 
 func TestKeylessRootAwareCallRequiresSessionKey(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -594,6 +598,7 @@ func TestKeylessRootAwareCallRequiresSessionKey(t *testing.T) {
 }
 
 func TestSetupCallsReturnUnknownTool(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)

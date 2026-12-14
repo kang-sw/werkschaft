@@ -7,7 +7,8 @@ import (
 )
 
 func TestHarnessInstructionsRegistryAndTuneRefusal(t *testing.T) {
-	server, _, key := manifestServer(t)
+	t.Parallel()
+	server, _, key := newParallelManifestServer(t)
 	name := wsconfig.HarnessInstructionsKey("codex")
 	entry, ok := resolveConfigEntryForKey(name)
 	if !ok || !entry.Structured || !entry.GlobalOnly() || entry.HarnessApplicable || entry.HarnessBucketed() || entry.DefaultScope() != wsconfig.ScopeGlobal {

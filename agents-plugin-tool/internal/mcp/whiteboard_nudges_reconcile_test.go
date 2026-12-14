@@ -94,7 +94,8 @@ func TestWhiteboardNudgeProbeErrorRemainsUnknown(t *testing.T) {
 }
 
 func TestWhiteboardNudgeSafetyScanCadenceAndMissedPoke(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	start := time.Now()
 	var clock atomic.Int64
 	clock.Store(start.UnixNano())
@@ -141,7 +142,8 @@ func TestWhiteboardNudgeSafetyScanCadenceAndMissedPoke(t *testing.T) {
 }
 
 func TestWhiteboardNudgeRefreshUsesLiveBoard(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	start := time.Now().Truncate(time.Second)
 	f.board(t, `<wb:topic name="Work"><wb:state value="waiting"/><wb:state value="implementing" owner="first" eta_minutes="10"/></wb:topic>`, start)
 	first := f.n.process(f.target, start)

@@ -531,9 +531,15 @@ func TestExplicitAllowedToolsCannotBypassEffectiveRole(t *testing.T) {
 	}
 }
 
+// useLeadProfile asserts the lead tool profile: no WS_MCP_ALLOWED_TOOLS
+// allowlist in the process environment. TestMain scrubs every inherited WS_*
+// variable and no caller sets an allowlist before this check, so it reads
+// instead of t.Setenv and stays callable from t.Parallel tests.
 func useLeadProfile(t *testing.T) {
 	t.Helper()
-	t.Setenv("WS_MCP_ALLOWED_TOOLS", "")
+	if v := os.Getenv(envAllowedTools); v != "" {
+		t.Fatalf("useLeadProfile: %s=%q is set; the lead profile needs no allowlist", envAllowedTools, v)
+	}
 }
 
 func mustWrite(t *testing.T, root, rel, text string) {

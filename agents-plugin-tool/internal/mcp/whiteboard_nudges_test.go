@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswake"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -45,7 +46,25 @@ func nudgeWriteJSON(t *testing.T, path string, v any) {
 func newNudgeFixture(t *testing.T) *nudgeFixture {
 	t.Helper()
 	setupMailboxTestEnv(t)
-	dir, err := wsdashboard.Dir("")
+	return newNudgeFixtureAt(t, "")
+}
+
+// newParallelNudgeFixture is newNudgeFixture for t.Parallel tests: the
+// scheduler and every fixture reader resolve the per-test cache root from
+// the scheduler's own cache path, never the process environment.
+func newParallelNudgeFixture(t *testing.T) *nudgeFixture {
+	t.Helper()
+	cacheHome := filepath.Join(t.TempDir(), "cache")
+	// The cache root exists before it is resolved (see newLiveFixture).
+	if err := os.MkdirAll(cacheHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return newNudgeFixtureAt(t, cacheHome)
+}
+
+func newNudgeFixtureAt(t *testing.T, cacheHome string) *nudgeFixture {
+	t.Helper()
+	dir, err := wsdashboard.Dir(cacheHome)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +100,7 @@ func (f *nudgeFixture) board(t *testing.T, commands string, now time.Time) {
 }
 func (f *nudgeFixture) queue(t *testing.T) []wsmailbox.Envelope {
 	t.Helper()
-	store, err := (wsmailbox.Paths{}).Store().LoadReply()
+	store, err := (wsmailbox.Paths{State: wsstate.Options{CacheHome: f.n.cache}}).Store().LoadReply()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +195,7 @@ func TestWhiteboardNudgeAbsentBoardDoesNotBlockCreation(t *testing.T) {
 }
 
 func TestWhiteboardNudgeTerminalPositiveProcessGate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(*nudgeFixture)
@@ -194,7 +214,7 @@ func TestWhiteboardNudgeTerminalPositiveProcessGate(t *testing.T) {
 		{"unknown-harness", func(f *nudgeFixture) { f.record.Harness = "" }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newNudgeFixture(t)
+			f := newParallelNudgeFixture(t)
 			tc.change(f)
 			f.save(t)
 			if got := f.n.deliveryGate(f.target)(); got != tc.want {
@@ -202,7 +222,7 @@ func TestWhiteboardNudgeTerminalPositiveProcessGate(t *testing.T) {
 			}
 		})
 	}
-	f := newNudgeFixture(t)
+	f := newParallelNudgeFixture(t)
 	if err := os.Remove(wsdashboard.RegistrationPath(f.n.dir, f.row.ReplyID)); err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +282,8 @@ func TestWhiteboardNudgeHostedOpenOwningRunnerAndRow(t *testing.T) {
 }
 
 func TestWhiteboardNudgeRevalidatesImmediatelyBeforeEnqueue(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	_, _ = f.hosted(t)
 	gate := f.n.deliveryGate(f.target)
 	f.row.HostStopped = true
@@ -402,7 +423,7 @@ func TestWhiteboardNudgeActualMailboxWatchDrainAndManualRecv(t *testing.T) {
 }
 
 func TestWhiteboardNudgePreciseTimerAndPokeWithoutPages(t *testing.T) {
-	f := newNudgeFixture(t)
+	f := newParallelNudgeFixture(t)
 	// Deadline is about 200ms away; the recovery scan is deliberately an hour.
 	start := time.Now().Add(-time.Minute + 200*time.Millisecond)
 	// A new run gives the precise timer an independently controlled start.
@@ -493,7 +514,8 @@ func TestWhiteboardNudgePokeResolvesCreatedCacheParents(t *testing.T) {
 }
 
 func TestWhiteboardNudgeSchedulerCloseBeforeStart(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	f.n.Close()
 	f.n.Start()
 	f.n.Close()

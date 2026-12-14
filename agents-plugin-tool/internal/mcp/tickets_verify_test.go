@@ -12,6 +12,7 @@ import (
 // path) for an identical invalid ticket fixture, and the blocked commit must
 // never land.
 func TestTicketsVerifyGitCommitCallSiteParityBlocksInvalidTicket(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -67,6 +68,7 @@ func TestTicketsVerifyGitCommitCallSiteParityBlocksInvalidTicket(t *testing.T) {
 // PASS must also commit cleanly through git.commit, and a ready ticket
 // missing only spec addressing must warn (not block) in both.
 func TestTicketsVerifyGitCommitCallSiteParityAllowsValidTicket(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -106,6 +108,7 @@ func TestTicketsVerifyGitCommitCallSiteParityAllowsValidTicket(t *testing.T) {
 // spec addressing at all verifies clean — no finding and no warning — and
 // git.commit still succeeds.
 func TestTicketsVerifyNoSpecAddressingIsClean(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -145,6 +148,7 @@ func TestTicketsVerifyNoSpecAddressingIsClean(t *testing.T) {
 }
 
 func TestTicketsVerifySageFreshnessWarningDoesNotBlockCommit(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -197,6 +201,7 @@ func TestTicketsVerifySageFreshnessWarningDoesNotBlockCommit(t *testing.T) {
 }
 
 func TestTicketsVerifyResultAppendKeepsSageReviewFresh(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -236,6 +241,7 @@ func TestTicketsVerifyResultAppendKeepsSageReviewFresh(t *testing.T) {
 }
 
 func TestTicketsVerifyResultAndBlockedAppendKeepsSageReviewFresh(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -267,6 +273,7 @@ func TestTicketsVerifyResultAndBlockedAppendKeepsSageReviewFresh(t *testing.T) {
 }
 
 func TestGitCommitIgnoresStaleSageReviewOnUntouchedTicket(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)

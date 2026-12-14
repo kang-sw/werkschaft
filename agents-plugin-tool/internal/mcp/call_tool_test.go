@@ -16,8 +16,13 @@ import (
 
 // Synthetic descriptor isolates discovery's authority tests from hosted
 // lead identity. Production enables fallback only on an opted-in lead.
-func newCallTestServer(root string) *Server {
-	s := NewServer(root, "test")
+func newCallTestServer(root string) *Server { return newCallTestServerWithEnv(root, nil) }
+
+// newCallTestServerWithEnv is newCallTestServer over a connection environment
+// (nil: the process environment); parallel tests pass parallelTestEnv roots or
+// an existing server's environ() so every server shares its state roots.
+func newCallTestServerWithEnv(root string, env []string) *Server {
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	s.descriptor = connectionDescriptor{callFallback: true}
 	s.descriptorResolved = true
 	return s

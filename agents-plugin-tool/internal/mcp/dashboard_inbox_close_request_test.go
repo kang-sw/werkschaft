@@ -9,7 +9,8 @@ import (
 )
 
 func TestDashboardInboxDrainCloseRequestsInsideEnvelope(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	_, _, err := wsinbox.Send(f.inboxDir(f.replyA), wsinbox.Entry{CloseRequests: []wsinbox.CloseRequest{{Topic: "a", Reason: "done <now>"}, {Topic: "gone"}}}, time.Now())
 	if err != nil {
 		t.Fatal(err)

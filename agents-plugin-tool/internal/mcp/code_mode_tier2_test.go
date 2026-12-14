@@ -56,7 +56,8 @@ func TestCodeModeTier2BriefIndex(t *testing.T) {
 }
 
 func TestCodeModeTier2RestrictedWorker(t *testing.T) {
-	s, parent := doTestServer(t)
+	t.Parallel()
+	s, parent := newParallelDoTestServer(t)
 	key, err := s.sessions.mint(s.root, roleLeaf, parent)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +87,8 @@ func TestCodeModeTier2RestrictedWorker(t *testing.T) {
 }
 
 func TestCodeModeTier2StudioPromotions(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	index := s.renderTier2BriefIndex(tools(), CompanionRoleRigStudio)
 	for _, tool := range tools() {
 		name := tool["name"].(string)

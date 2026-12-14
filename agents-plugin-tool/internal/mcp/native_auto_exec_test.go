@@ -90,7 +90,8 @@ func TestNativeAutoAllowedToolsMatchAuthorizedInventory(t *testing.T) {
 	}
 }
 func TestNativeAutoIndirectExecRefusedBeforeExecution(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	s.approvalStrategy = func() string { return "native_auto" }
 	for _, canonical := range []string{"exec.shell", "exec.run", "exec.locked", "exec.write", "exec.spawn"} {
 		for _, spelling := range []string{canonical, strings.ReplaceAll(canonical, ".", "_"), "ws/" + canonical, "mcp__ws__" + strings.ReplaceAll(canonical, ".", "_")} {

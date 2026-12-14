@@ -272,6 +272,7 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 }
 
 func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
+	t.Parallel()
 	if !(configKeyEntry{Unimplemented: true}).HiddenFromDiscovery() {
 		t.Fatal("Unimplemented: true must imply HiddenFromDiscovery()")
 	}
@@ -282,7 +283,7 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 		}
 	}
 
-	s, _, lead := manifestServer(t)
+	s, _, lead := newParallelManifestServer(t)
 
 	assertHidden := func(id int) {
 		t.Helper()

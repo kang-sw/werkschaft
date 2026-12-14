@@ -17,7 +17,7 @@ import (
 // envelopes it recorded.
 func captureDoAudit(t *testing.T, code string) []wsaudit.Envelope {
 	t.Helper()
-	s, key := doTestServer(t)
+	s, key := newParallelDoTestServer(t)
 	var mu sync.Mutex
 	var envelopes []wsaudit.Envelope
 	s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error {
@@ -37,6 +37,7 @@ func captureDoAudit(t *testing.T, code string) []wsaudit.Envelope {
 // Every ws/do inner call and result carries its own non-empty audit ID, while
 // the call_id still pairs the two records of one step.
 func TestDoInnerAuditIDsAreDistinct(t *testing.T) {
+	t.Parallel()
 	first := captureDoAudit(t, `ws.doc({tool:"doc"}); return ws.doc({tool:"do"});`)
 	second := captureDoAudit(t, `return ws.doc({tool:"doc"});`)
 	if len(first) != 4 || len(second) != 2 {

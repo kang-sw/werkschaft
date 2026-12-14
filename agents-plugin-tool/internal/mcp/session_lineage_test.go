@@ -41,13 +41,29 @@ func lineageCacheHome(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 }
 
+// parallelLineageCacheHome is lineageCacheHome for t.Parallel tests: it
+// returns a fresh cache root for lineageStoreAt instead of setting
+// WS_CACHE_HOME.
+func parallelLineageCacheHome(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "cache")
+}
+
 // lineageStore returns a store on the current WS_CACHE_HOME sharing records
 // (nil: standalone), its dirs and its lineage. A nonzero skew runs the
 // lineage clock that far ahead, so fresh root mtimes never make the stamp
 // racy; zero keeps the real clock.
 func lineageStore(t *testing.T, records *SessionRecordCaches, skew time.Duration) (*sessionStore, sessionDirs, *sessionLineage) {
 	t.Helper()
+	return lineageStoreAt(t, "", records, skew)
+}
+
+// lineageStoreAt is lineageStore on cacheHome (empty: the process
+// WS_CACHE_HOME), the store's own cache root rather than the environment.
+func lineageStoreAt(t *testing.T, cacheHome string, records *SessionRecordCaches, skew time.Duration) (*sessionStore, sessionDirs, *sessionLineage) {
+	t.Helper()
 	s := newSessionStore()
+	s.cacheHome = cacheHome
 	s.records = records
 	d, err := s.dirs()
 	if err != nil {
@@ -302,14 +318,15 @@ func TestLineageLiveStatDedupedPerUniqueRoot(t *testing.T) {
 // mid-flight inside a discovery read; the build then lands, and the next call
 // sees the minted child.
 func TestLineageMintNotBlockedByColdBuild(t *testing.T) {
+	t.Parallel()
 	for _, shared := range []bool{false, true} {
 		t.Run(fmt.Sprintf("shared=%v", shared), func(t *testing.T) {
-			lineageCacheHome(t)
+			cache := parallelLineageCacheHome(t)
 			var records *SessionRecordCaches
 			if shared {
 				records = sharedLineageRecords(t)
 			}
-			s, _, l := lineageStore(t, records, time.Hour)
+			s, _, l := lineageStoreAt(t, cache, records, time.Hour)
 			root := t.TempDir()
 			const lead = "block-lead-00"
 			writeSessionRecordForTest(t, s, lead, root, roleLead, "")
@@ -395,11 +412,12 @@ func TestLineageMintNotBlockedByColdBuild(t *testing.T) {
 // Two standalone stores sharing no records over the same key store observe
 // each other's mints and prunes, and a standalone mint creates no index.
 func TestLineageStandaloneStoresObserveEachOther(t *testing.T) {
-	lineageCacheHome(t)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
 	// Real clocks: fresh stamps are racy, so correctness here never depends
 	// on mtime granularity.
-	a, d, _ := lineageStore(t, nil, 0)
-	b, _, _ := lineageStore(t, nil, 0)
+	a, d, _ := lineageStoreAt(t, cache, nil, 0)
+	b, _, _ := lineageStoreAt(t, cache, nil, 0)
 	root := t.TempDir()
 	lead, err := a.mint(root, roleLead, "")
 	if err != nil {
@@ -444,14 +462,15 @@ func TestLineageStandaloneStoresObserveEachOther(t *testing.T) {
 // With root stamps unchanged, steady-state children does no listing, no
 // discovery read and no index open, load or write, standalone or shared.
 func TestLineageSteadyStateSkipsListingAndIndexLoads(t *testing.T) {
+	t.Parallel()
 	for _, shared := range []bool{false, true} {
 		t.Run(fmt.Sprintf("shared=%v", shared), func(t *testing.T) {
-			lineageCacheHome(t)
+			cache := parallelLineageCacheHome(t)
 			var records *SessionRecordCaches
 			if shared {
 				records = sharedLineageRecords(t)
 			}
-			s, _, l := lineageStore(t, records, time.Hour)
+			s, _, l := lineageStoreAt(t, cache, records, time.Hour)
 			root := t.TempDir()
 			lead, err := s.mint(root, roleLead, "")
 			if err != nil {
@@ -486,9 +505,10 @@ func TestLineageSteadyStateSkipsListingAndIndexLoads(t *testing.T) {
 // sessions/ and keys/, and index writes and checkpoints leave the root
 // stamps alone.
 func TestLineageIndexPlacementLeavesRootStampsUnchanged(t *testing.T) {
-	lineageCacheHome(t)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
 	records := sharedLineageRecords(t)
-	s, d, l := lineageStore(t, records, time.Hour)
+	s, d, l := lineageStoreAt(t, cache, records, time.Hour)
 	root := t.TempDir()
 	lead, err := s.mint(root, roleLead, "")
 	if err != nil {
@@ -566,8 +586,9 @@ func TestLineageIndexPlacementLeavesRootStampsUnchanged(t *testing.T) {
 // A newer-schema index is left byte-identical; children degrades to listing
 // plus key reads and stays correct, including for later out-of-band keys.
 func TestLineageNewerSchemaIndexUntouchedAndChildrenCorrect(t *testing.T) {
-	lineageCacheHome(t)
-	builder, d, _ := lineageStore(t, nil, time.Hour)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
+	builder, d, _ := lineageStoreAt(t, cache, nil, time.Hour)
 	root := t.TempDir()
 	writeLineageNoise(t, builder, 20, root)
 	sub := writeLineageSubtree(t, builder, root)
@@ -596,7 +617,7 @@ func TestLineageNewerSchemaIndexUntouchedAndChildrenCorrect(t *testing.T) {
 		assertNoLineageSidecars(t, path)
 	}
 
-	s, _, l := lineageStore(t, nil, time.Hour)
+	s, _, l := lineageStoreAt(t, cache, nil, time.Hour)
 	// Backdate sessions/ before s warms so the out-of-band mkdir below always
 	// advances its mtime past coarse filesystem ticks.
 	backdateMtime(t, d.sessions, time.Minute)
@@ -620,6 +641,7 @@ func TestLineageNewerSchemaIndexUntouchedAndChildrenCorrect(t *testing.T) {
 // children stays correct, and the next fresh store reads the rebuilt rows
 // instead of key files.
 func TestLineageDamagedIndexRebuilt(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		damage func(t *testing.T, path string)
@@ -652,8 +674,8 @@ func TestLineageDamagedIndexRebuilt(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			lineageCacheHome(t)
-			builder, d, _ := lineageStore(t, nil, time.Hour)
+			cache := parallelLineageCacheHome(t)
+			builder, d, _ := lineageStoreAt(t, cache, nil, time.Hour)
 			root := t.TempDir()
 			writeLineageNoise(t, builder, 12, root)
 			sub := writeLineageSubtree(t, builder, root)
@@ -661,10 +683,10 @@ func TestLineageDamagedIndexRebuilt(t *testing.T) {
 			path := lineageDBPath(d)
 			tc.damage(t, path)
 
-			s, _, _ := lineageStore(t, nil, time.Hour)
+			s, _, _ := lineageStoreAt(t, cache, nil, time.Hour)
 			assertChildKeys(t, mustChildren(t, s, sub.lead, 0), sub.members...)
 
-			fresh, _, l := lineageStore(t, nil, time.Hour)
+			fresh, _, l := lineageStoreAt(t, cache, nil, time.Hour)
 			assertChildKeys(t, mustChildren(t, fresh, sub.lead, 0), sub.members...)
 			all := int64(12 + 1 + len(sub.members))
 			if st := l.stats(); st.discoverReads != 0 || st.dbRowsRead != all {
@@ -685,8 +707,9 @@ func TestLineageDamagedIndexRebuilt(t *testing.T) {
 // re-read on later calls until it lands, though its write moves no root
 // stamp.
 func TestLineagePendingKeyPickedUpWithoutRootStampMove(t *testing.T) {
-	lineageCacheHome(t)
-	s, d, l := lineageStore(t, nil, 0)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
+	s, d, l := lineageStoreAt(t, cache, nil, 0)
 	// A pinned clock an hour ahead (stamps never racy): every call below
 	// lies inside lineagePendingGrace of the key's first failed read, where
 	// a pending key is re-read on every validation. A real clock would let
@@ -744,8 +767,9 @@ func TestLineagePendingKeyPickedUpWithoutRootStampMove(t *testing.T) {
 // nothing, the key is retried once per lineagePendingRetryAfter, and a key
 // that becomes readable is picked up at its next due retry.
 func TestLineagePendingKeyBacksOffAfterGrace(t *testing.T) {
-	lineageCacheHome(t)
-	s, _, l := lineageStore(t, nil, 0)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
+	s, _, l := lineageStoreAt(t, cache, nil, 0)
 	clock := time.Now().Add(time.Hour)
 	l.now = func() time.Time { return clock }
 	root := t.TempDir()
@@ -851,10 +875,11 @@ func TestLineagePendingKeyBacksOffAfterGrace(t *testing.T) {
 // write, and once the lock is gone and the backoff elapsed a refresh
 // commits every queued op.
 func TestLineageBusyIndexFailsOncePerRefreshAndBacksOff(t *testing.T) {
-	lineageCacheHome(t)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
 	// A current index already exists, so the cold store's open writes
 	// nothing and succeeds under the held lock.
-	builder, d, _ := lineageStore(t, nil, time.Hour)
+	builder, d, _ := lineageStoreAt(t, cache, nil, time.Hour)
 	root := t.TempDir()
 	const lead = "busy-lead-00"
 	writeSessionRecordForTest(t, builder, lead, root, roleLead, "")
@@ -867,7 +892,7 @@ func TestLineageBusyIndexFailsOncePerRefreshAndBacksOff(t *testing.T) {
 		want = append(want, key)
 	}
 
-	s, _, l := lineageStore(t, nil, 0)
+	s, _, l := lineageStoreAt(t, cache, nil, 0)
 	clock := time.Now().Add(time.Hour)
 	l.now = func() time.Time { return clock }
 	l.dbOptions.writeBusy = 20 * time.Millisecond
@@ -933,7 +958,7 @@ func TestLineageBusyIndexFailsOncePerRefreshAndBacksOff(t *testing.T) {
 		t.Fatalf("%d ops still queued after the flush", n)
 	}
 
-	fresh, _, fl := lineageStore(t, nil, time.Hour)
+	fresh, _, fl := lineageStoreAt(t, cache, nil, time.Hour)
 	assertChildKeys(t, mustChildren(t, fresh, lead, 0), want...)
 	if st := fl.stats(); st.discoverReads != 0 || st.dbRowsRead != kids+1 {
 		t.Fatalf("fresh store: %+v; want %d index rows and no key reads", st, kids+1)
@@ -944,9 +969,10 @@ func TestLineageBusyIndexFailsOncePerRefreshAndBacksOff(t *testing.T) {
 // still finds an out-of-band child through the listing, and no handle is
 // left open.
 func TestLineageClosedPersistentLineageDoesNotReopenIndex(t *testing.T) {
-	lineageCacheHome(t)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
 	records := sharedLineageRecords(t)
-	s, d, l := lineageStore(t, records, time.Hour)
+	s, d, l := lineageStoreAt(t, cache, records, time.Hour)
 	root := t.TempDir()
 	lead, err := s.mint(root, roleLead, "")
 	if err != nil {
@@ -981,9 +1007,10 @@ func TestLineageClosedPersistentLineageDoesNotReopenIndex(t *testing.T) {
 // A panic inside a discovery read still releases the refresh slot: the
 // next call refreshes (re-listing) and close returns.
 func TestLineageRefreshPanicReleasesSlot(t *testing.T) {
-	lineageCacheHome(t)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
 	records := sharedLineageRecords(t)
-	s, _, l := lineageStore(t, records, time.Hour)
+	s, _, l := lineageStoreAt(t, cache, records, time.Hour)
 	root := t.TempDir()
 	writeSessionRecordForTest(t, s, "panic-lead-00", root, roleLead, "")
 	writeSessionRecordForTest(t, s, "panic-kid-00", root, roleDelegate, "panic-lead-00")
@@ -1013,8 +1040,9 @@ func TestLineageRefreshPanicReleasesSlot(t *testing.T) {
 // the next call, so a change that keeps the same mtime is still found; once
 // a stamp is taken outside the window, steady state stops listing.
 func TestLineageRacyStampRevalidatedNextCall(t *testing.T) {
-	lineageCacheHome(t)
-	s, d, l := lineageStore(t, nil, 0)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
+	s, d, l := lineageStoreAt(t, cache, nil, 0)
 	root := t.TempDir()
 	writeSessionRecordForTest(t, s, "racy-lead-00", root, roleLead, "")
 	writeSessionRecordForTest(t, s, "racy-kid0-00", root, roleDelegate, "racy-lead-00")
@@ -1063,8 +1091,9 @@ func TestLineageRacyStampRevalidatedNextCall(t *testing.T) {
 // Over the index, children keeps BFS depth order, the depth bound, subtree
 // roots, dead-root and note fields, and terminates on a self-parent.
 func TestLineageChildrenBFSOrderAndFields(t *testing.T) {
-	lineageCacheHome(t)
-	s, _, _ := lineageStore(t, nil, time.Hour)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
+	s, _, _ := lineageStoreAt(t, cache, nil, time.Hour)
 	root := t.TempDir()
 	deadRoot := filepath.Join(t.TempDir(), "missing")
 	writeSessionRecordForTest(t, s, "bfs-lead-00", root, roleLead, "")
@@ -1120,8 +1149,9 @@ func TestLineageChildrenBFSOrderAndFields(t *testing.T) {
 // A walk over a warm index touches only the queried parent's record, never
 // the visited children's.
 func TestLineageWarmWalkTouchesOnlyParent(t *testing.T) {
-	lineageCacheHome(t)
-	s, d, l := lineageStore(t, nil, time.Hour)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
+	s, d, l := lineageStoreAt(t, cache, nil, time.Hour)
 	root := t.TempDir()
 	lead, err := s.mint(root, roleLead, "")
 	if err != nil {
@@ -1164,8 +1194,9 @@ func TestLineageWarmWalkTouchesOnlyParent(t *testing.T) {
 // An index edge whose child record names another parent is skipped and
 // repaired to the record's parent.
 func TestLineageParentMismatchSkipsAndRepairsEdge(t *testing.T) {
-	lineageCacheHome(t)
-	s, _, l := lineageStore(t, nil, time.Hour)
+	t.Parallel()
+	cache := parallelLineageCacheHome(t)
+	s, _, l := lineageStoreAt(t, cache, nil, time.Hour)
 	root := t.TempDir()
 	writeSessionRecordForTest(t, s, "mis-lead-00", root, roleLead, "")
 	writeSessionRecordForTest(t, s, "mis-other-00", root, roleLead, "")

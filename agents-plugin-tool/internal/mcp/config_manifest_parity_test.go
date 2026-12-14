@@ -58,6 +58,7 @@ var claudePackageDefaults = []struct {
 // TestShippedClaudePackageDefaults pins the shipped knob defaults, both as
 // loaded and as a keyless config.get answers them on an untuned server.
 func TestShippedClaudePackageDefaults(t *testing.T) {
+	t.Parallel()
 	for _, pkg := range []struct {
 		name string
 		path string
@@ -66,7 +67,7 @@ func TestShippedClaudePackageDefaults(t *testing.T) {
 	} {
 		t.Run(pkg.name, func(t *testing.T) {
 			declared := loadDeclaredConfig(pkg.path)
-			server, _, sessionKey := manifestServer(t, pkg.path)
+			server, _, sessionKey := newParallelManifestServer(t, pkg.path)
 			for i, want := range claudePackageDefaults {
 				key, ok := declared.lookup(want.key)
 				if !ok {
@@ -101,6 +102,7 @@ func TestShippedClaudePackageDefaults(t *testing.T) {
 // positive-integer default of 10 minutes, as loaded and as a
 // keyless config.get answers it, and a tune below 1 refused.
 func TestShippedClaudeWatchdogInterval(t *testing.T) {
+	t.Parallel()
 	const key = "claude.mcp_watchdog_interval_minutes"
 	for _, path := range []string{claudeManifestPath} {
 		t.Run(path, func(t *testing.T) {
@@ -112,7 +114,7 @@ func TestShippedClaudeWatchdogInterval(t *testing.T) {
 			if k.DefaultValue != int64(10) {
 				t.Errorf("%s default = %v (%T), want 10", key, k.DefaultValue, k.DefaultValue)
 			}
-			server, _, sessionKey := manifestServer(t, path)
+			server, _, sessionKey := newParallelManifestServer(t, path)
 			if got := configGetJSON(t, server, 932000, map[string]any{"key": key}); got.Value != float64(10) || got.Scope != "builtin" {
 				t.Errorf("config.get(%s) = %+v, want 10 from builtin", key, got)
 			}
@@ -129,6 +131,7 @@ func TestShippedClaudeWatchdogInterval(t *testing.T) {
 // TestShippedAgyStallCutoffConfig pins the log-confirmed cutoff on and HTTP/2
 // frame trace off. Both are booleans, and a non-boolean tune is refused.
 func TestShippedAgyStallCutoffConfig(t *testing.T) {
+	t.Parallel()
 	defaults := map[string]bool{"agy.stall_log_check": true, "agy.http2_frame_trace": false}
 	for _, pkg := range []struct {
 		name string
@@ -139,7 +142,7 @@ func TestShippedAgyStallCutoffConfig(t *testing.T) {
 			if len(declared.rejected) != 0 {
 				t.Fatalf("%s rejected %v", pkg.path, declared.rejected)
 			}
-			server, _, sessionKey := manifestServer(t, pkg.path)
+			server, _, sessionKey := newParallelManifestServer(t, pkg.path)
 			callID := 934000
 			for key, want := range defaults {
 				k, ok := declared.lookup(key)
@@ -170,6 +173,7 @@ func TestShippedAgyStallCutoffConfig(t *testing.T) {
 // waiting stays off, retries default to three, and both keys are
 // non-negative integers with explicit opt-in available through config.tune.
 func TestShippedAgyModelWaitConfig(t *testing.T) {
+	t.Parallel()
 	defaults := map[string]int64{
 		"agy.model_wait_timeout_seconds": 0,
 		"agy.model_wait_retries":         3,
@@ -183,7 +187,7 @@ func TestShippedAgyModelWaitConfig(t *testing.T) {
 			if len(declared.rejected) != 0 {
 				t.Fatalf("%s rejected %v", pkg.path, declared.rejected)
 			}
-			server, _, sessionKey := manifestServer(t, pkg.path)
+			server, _, sessionKey := newParallelManifestServer(t, pkg.path)
 			callID := 933000
 			for key, want := range defaults {
 				k, ok := declared.lookup(key)

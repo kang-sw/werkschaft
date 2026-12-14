@@ -10,9 +10,10 @@ import (
 )
 
 func TestChildConfigReads(t *testing.T) {
+	t.Parallel()
 	for _, role := range []toolRole{roleLeaf, roleDelegate} {
 		t.Run(string(role), func(t *testing.T) {
-			s, parent := doTestServer(t)
+			s, parent := newParallelDoTestServer(t)
 			enableCatalogMode(t, s, parent)
 			key, err := s.sessions.mint(s.root, role, parent)
 			if err != nil {

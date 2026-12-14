@@ -25,10 +25,27 @@ type remoteMailboxFixture struct {
 
 func newRemoteMailboxFixture(t *testing.T, class wsremote.SessionClass) *remoteMailboxFixture {
 	t.Helper()
+	// Per-test cache and config roots reach only the fixture server (callers
+	// run in parallel); the mailbox store resolves from that server.
+	return newRemoteMailboxFixtureWithEnv(t, class, parallelMailboxEnv(t))
+}
+
+// newProcessEnvRemoteMailboxFixture is newRemoteMailboxFixture for sequential
+// tests that also open a NewLeadMailbox, whose server always resolves the
+// mailbox from the process environment.
+func newProcessEnvRemoteMailboxFixture(t *testing.T, class wsremote.SessionClass) *remoteMailboxFixture {
+	t.Helper()
 	setupMailboxTestEnv(t)
+	return newRemoteMailboxFixtureWithEnv(t, class, nil)
+}
+
+func newRemoteMailboxFixtureWithEnv(t *testing.T, class wsremote.SessionClass, env []string) *remoteMailboxFixture {
+	t.Helper()
 	root := t.TempDir()
 	initGit(t, root)
-	paths := wsmailbox.Paths{}
+	probe := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	paths := probe.mailboxPaths()
+	probe.Close()
 	persistent, err := wsmailbox.OpenPersistent(paths)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +77,7 @@ func newRemoteMailboxFixture(t *testing.T, class wsremote.SessionClass) *remoteM
 			t.Error(err)
 		}
 	})
-	f.server = NewServerWithOptions(ServerOptions{Root: root, Version: "test", RemotePeers: f.remote, RemoteClaims: f.remote})
+	f.server = NewServerWithOptions(ServerOptions{Root: root, Version: "test", RemotePeers: f.remote, RemoteClaims: f.remote, Env: env})
 	f.key = mailboxLogin(t, f.server, 1, root)
 	f.otherKey = mailboxLogin(t, f.server, 2, root)
 	return f
@@ -89,6 +106,7 @@ func (f *remoteMailboxFixture) pending(t *testing.T) []wsremote.OutboxRow {
 }
 
 func TestMailboxRemoteRoundTripAndExplicitClaimReceipt(t *testing.T) {
+	t.Parallel()
 	f := newRemoteMailboxFixture(t, wsremote.ManualPoll)
 	req, admit := f.inbound(t, f.key, "dm", "original-event", wsremote.DirectMessage)
 	if rows := f.pending(t); len(rows) != 1 {
@@ -165,7 +183,7 @@ func TestMailboxRemoteRoundTripAndExplicitClaimReceipt(t *testing.T) {
 }
 
 func TestMailboxRemoteLookupIsolationAndLeadClassification(t *testing.T) {
-	f := newRemoteMailboxFixture(t, wsremote.AutoWake)
+	f := newProcessEnvRemoteMailboxFixture(t, wsremote.AutoWake)
 	_, dm := f.inbound(t, f.key, "dm", "one", wsremote.DirectMessage)
 	_, group := f.inbound(t, f.key, "group", "two", wsremote.Group)
 	_, other := f.inbound(t, f.otherKey, "private", "three", wsremote.DirectMessage)
@@ -221,6 +239,7 @@ func TestMailboxRemoteLookupIsolationAndLeadClassification(t *testing.T) {
 }
 
 func TestMailboxRemoteRejectsBeforeMailboxMutation(t *testing.T) {
+	t.Parallel()
 	for _, which := range []string{"missing-hooks", "unknown", "revoked", "cross-owner", "malformed"} {
 		t.Run(which, func(t *testing.T) {
 			f := newRemoteMailboxFixture(t, wsremote.AutoWake)
@@ -274,6 +293,7 @@ func TestMailboxRemoteRejectsBeforeMailboxMutation(t *testing.T) {
 }
 
 func TestMailboxRemoteFanOutPartialFailuresAndDistinctRoutes(t *testing.T) {
+	t.Parallel()
 	f := newRemoteMailboxFixture(t, wsremote.AutoWake)
 	_, dm := f.inbound(t, f.key, "dm", "one", wsremote.DirectMessage)
 	_, room := f.inbound(t, f.key, "room", "two", wsremote.Group)
@@ -399,6 +419,7 @@ func (h *mailboxReadingRemoteHooks) Claimed(session string, envelopes []wsmailbo
 }
 
 func TestMailboxRemoteHooksRunAfterUnlockAndClaimFailureReturnsMail(t *testing.T) {
+	t.Parallel()
 	f := newRemoteMailboxFixture(t, wsremote.ManualPoll)
 	_, admit := f.inbound(t, f.key, "dm", "one", wsremote.DirectMessage)
 	hooks := &mailboxReadingRemoteHooks{PeerHooks: f.remote, ClaimHook: f.remote, store: f.store, claimError: true}
@@ -486,6 +507,7 @@ func TestRemoteSendReplyContentHeaders(t *testing.T) {
 }
 
 func TestMailboxRemoteSendFailureLeavesNoHistory(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"transport unavailable", "mesh_unavailable", "peer_unsupported: Office-PC"} {
 		t.Run(reason, func(t *testing.T) {
 			f := newRemoteMailboxFixture(t, wsremote.ManualPoll)
@@ -516,6 +538,7 @@ func TestMailboxRemoteSendFailureLeavesNoHistory(t *testing.T) {
 }
 
 func TestMailboxRemoteAcceptedDespiteHistoryTransactionFailure(t *testing.T) {
+	t.Parallel()
 	f := newRemoteMailboxFixture(t, wsremote.ManualPoll)
 	_, admit := f.inbound(t, f.key, "dm", "one", wsremote.DirectMessage)
 	ring := f.store.RingIdentity()

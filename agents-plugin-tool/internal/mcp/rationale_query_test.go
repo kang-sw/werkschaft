@@ -538,7 +538,8 @@ func TestRationaleQueryDoInnerRemainingBudgetPropagation(t *testing.T) {
 }
 
 func TestRationaleQueryDoBudgetCancelsLongScan(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	s.doLimits = wsdo.Limits{
 		SoftDeadline: 120 * time.Millisecond,
 		HardDeadline: 500 * time.Millisecond,

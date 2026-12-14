@@ -462,7 +462,8 @@ func TestMaybePruneDoStates(t *testing.T) {
 }
 
 func TestMaybePruneDoesNotAllocateDoStateRegistry(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	dir := doStateProjectDir(t, s, s.root)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)

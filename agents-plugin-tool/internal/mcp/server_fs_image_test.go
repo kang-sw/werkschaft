@@ -73,10 +73,11 @@ func checkFSImage(t *testing.T, resp response, path, mime string, data []byte, j
 }
 
 func TestFSImageDirectAndDo(t *testing.T) {
+	t.Parallel()
 	for ext, data := range fsImageTestData(t) {
 		for _, jsonFormat := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/json=%v", ext, jsonFormat), func(t *testing.T) {
-				fx := newFSFixture(t, wsagent.BackendCodex)
+				fx := newParallelFSFixture(t, wsagent.BackendCodex)
 				fx.s.sessionHarness = wsagent.BackendCodex
 				path := filepath.Join(fx.root, "tiny"+ext)
 				if err := os.WriteFile(path, data, 0600); err != nil {
@@ -125,9 +126,10 @@ func TestFSImageDirectAndDo(t *testing.T) {
 }
 
 func TestFSImageCaps(t *testing.T) {
+	t.Parallel()
 	for _, harness := range []string{wsagent.BackendClaude, wsagent.BackendPi, wsagent.BackendPiRPC, " Claude ", " PI-RPC ", wsagent.BackendCodex, wsagent.BackendAgy, wsagent.BackendWerk, "unknown", ""} {
 		t.Run(harness, func(t *testing.T) {
-			fx := newFSFixture(t, wsagent.BackendCodex)
+			fx := newParallelFSFixture(t, wsagent.BackendCodex)
 			fx.s.sessionHarness = harness
 			capBytes := studioImageMaxBytes
 			limitText := "10 MiB"
@@ -159,7 +161,8 @@ func TestFSImageCaps(t *testing.T) {
 }
 
 func TestFSImageFallbackAndPagination(t *testing.T) {
-	fx := newFSFixture(t, wsagent.BackendCodex)
+	t.Parallel()
+	fx := newParallelFSFixture(t, wsagent.BackendCodex)
 	cases := map[string][]byte{
 		"binary.dat": []byte("MZ\x00executable"), "fake.png": []byte("text\x00not png"),
 		"real.bin": studioTestPNG(t), "mismatch.jpg": studioTestPNG(t),
