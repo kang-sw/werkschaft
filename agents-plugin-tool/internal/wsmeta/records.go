@@ -1,12 +1,14 @@
 package wsmeta
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // NativeSessionCensus includes every known record, even when its backend
@@ -297,6 +299,222 @@ func (s *Store) Record(ctx context.Context, replyID string) (AgentRecord, bool, 
 		return nil
 	})
 	return rec, found, err
+}
+
+// ProtectedNativeSessionRefs returns every known agent record ID alongside the
+// protection fields needed by orphan native-session cleanup. Complete zero-delta
+// rows are extracted in SQL without copying snapshot_json; rows with deltas or
+// failing the SQL completeness check are merged and validated after Store.mu is
+// released.
+func (s *Store) ProtectedNativeSessionRefs(ctx context.Context) (NativeSessionCensus, error) {
+	return s.protectedNativeSessionRefs(ctx, nil)
+}
+
+type nativeSessionFallback struct {
+	replyID  string
+	snapshot []byte
+	deltas   [][]byte
+}
+
+type nativeSessionRecord struct {
+	NativeSessionRef
+	WSKey string `json:"ws_session_key"`
+	Root  string `json:"root"`
+}
+
+var protectedNativeSessionQuery = func() string {
+	const textExpr = "CAST(r.snapshot_json AS TEXT)"
+	const optionalText = `(json_type(` + textExpr + `, '%[1]s') IS NULL OR json_type(` + textExpr + `, '%[1]s') IN ('text', 'null'))`
+	fastPred := `NOT EXISTS (SELECT 1 FROM agent_record_deltas d WHERE d.reply_id = r.reply_id)
+		AND json_valid(` + textExpr + `) = 1`
+	objectChecks := `json_type(` + textExpr + `) = 'object'
+			AND json_type(` + textExpr + `, '$.reply_id') = 'text'
+			AND json_extract(` + textExpr + `, '$.reply_id') = r.reply_id
+			AND json_type(` + textExpr + `, '$.ws_session_key') = 'text'
+			AND json_extract(` + textExpr + `, '$.ws_session_key') != ''
+			AND json_type(` + textExpr + `, '$.root') = 'text'
+			AND json_extract(` + textExpr + `, '$.root') != ''
+			AND ` + fmt.Sprintf(optionalText, "$.backend_session_id") + `
+			AND ` + fmt.Sprintf(optionalText, "$.backend") + `
+			AND ` + fmt.Sprintf(optionalText, "$.holder_id") + `
+			AND ` + fmt.Sprintf(optionalText, "$.closed_at") + `
+			AND ` + fmt.Sprintf(optionalText, "$.handed_off_at") + `
+			AND ` + fmt.Sprintf(optionalText, "$.native_discarded_at")
+
+	fastCase := func(thenVal, elseVal string) string {
+		return fmt.Sprintf(`CASE
+		WHEN %s
+		THEN CASE
+			WHEN %s
+			THEN %s
+			ELSE %s
+		END
+		ELSE %s
+	END`, fastPred, objectChecks, thenVal, elseVal, elseVal)
+	}
+
+	scalarField := func(path string) string {
+		return fmt.Sprintf(`CASE
+		WHEN json_valid(%[1]s) = 1
+			AND json_type(%[1]s) = 'object'
+			AND json_type(%[1]s, '$.backend_session_id') = 'text'
+			AND json_extract(%[1]s, '$.backend_session_id') != ''
+			AND json_type(%[1]s, '%[2]s') = 'text'
+		THEN json_extract(%[1]s, '%[2]s')
+		ELSE ''
+	END`, textExpr, path)
+	}
+
+	return fmt.Sprintf(`SELECT
+		r.reply_id,
+		%s,
+		%s,
+		%s,
+		%s,
+		%s,
+		%s,
+		%s,
+		%s
+	FROM agent_records r
+	ORDER BY r.reply_id`,
+		fastCase("1", "0"),
+		scalarField("$.backend"),
+		scalarField("$.backend_session_id"),
+		scalarField("$.holder_id"),
+		scalarField("$.closed_at"),
+		scalarField("$.handed_off_at"),
+		scalarField("$.native_discarded_at"),
+		fastCase("NULL", "r.snapshot_json"),
+	)
+}()
+
+// protectedNativeSessionRefs is the testable implementation of
+// ProtectedNativeSessionRefs. When probe is non-nil, it is called after
+// Store.mu is released: once per SQL fast-path row with fast=true, and once
+// immediately before each fallback row's mergeRecord and validation with
+// fast=false.
+func (s *Store) protectedNativeSessionRefs(ctx context.Context, probe func(fast bool, replyID string)) (NativeSessionCensus, error) {
+	var census NativeSessionCensus
+	var fallbacks []nativeSessionFallback
+	err := s.read(ctx, func(q querier) error {
+		if err := s.requireImported(ctx, q); err != nil {
+			return err
+		}
+		var (
+			knownIDs    []string
+			refs        []NativeSessionRef
+			fbList      []nativeSessionFallback
+			fallbackIdx map[string]int
+		)
+		if err := each(ctx, q, protectedNativeSessionQuery, func(row scanner) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			var (
+				id       string
+				fast     int
+				ref      NativeSessionRef
+				snapshot []byte
+			)
+			if err := row.Scan(
+				&id,
+				&fast,
+				&ref.Backend,
+				&ref.SessionID,
+				&ref.HolderID,
+				&ref.ClosedAt,
+				&ref.HandedOffAt,
+				&ref.NativeDiscardedAt,
+				&snapshot,
+			); err != nil {
+				return err
+			}
+			if fast == 1 {
+				knownIDs = append(knownIDs, id)
+				if ref.SessionID != "" {
+					ref.ReplyID = id
+					refs = append(refs, ref)
+				}
+				return nil
+			}
+			if fallbackIdx == nil {
+				fallbackIdx = map[string]int{}
+			}
+			fallbackIdx[id] = len(fbList)
+			fbList = append(fbList, nativeSessionFallback{
+				replyID:  id,
+				snapshot: snapshot,
+			})
+			return nil
+		}); err != nil {
+			return err
+		}
+		if len(fbList) > 0 {
+			if err := each(ctx, q, `SELECT reply_id, patch_json FROM agent_record_deltas ORDER BY reply_id, seq`, func(row scanner) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				var id string
+				var delta []byte
+				if err := row.Scan(&id, &delta); err != nil {
+					return err
+				}
+				if idx, ok := fallbackIdx[id]; ok {
+					fbList[idx].deltas = append(fbList[idx].deltas, delta)
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		census = NativeSessionCensus{
+			KnownIDs: knownIDs,
+			Refs:     refs,
+		}
+		fallbacks = fbList
+		return nil
+	})
+	if err != nil {
+		return NativeSessionCensus{}, err
+	}
+	if probe != nil {
+		for _, id := range census.KnownIDs {
+			if err := ctx.Err(); err != nil {
+				return NativeSessionCensus{}, err
+			}
+			probe(true, id)
+		}
+	}
+	for _, fb := range fallbacks {
+		if err := ctx.Err(); err != nil {
+			return NativeSessionCensus{}, err
+		}
+		if probe != nil {
+			probe(false, fb.replyID)
+		}
+		assembled, err := mergeRecord(fb.snapshot, fb.deltas, nil)
+		if err != nil {
+			return NativeSessionCensus{}, fmt.Errorf("agent record %s: %w", fb.replyID, err)
+		}
+		var rec nativeSessionRecord
+		if err := json.Unmarshal(assembled, &rec); err != nil {
+			return NativeSessionCensus{}, fmt.Errorf("agent record %s: %w", fb.replyID, err)
+		}
+		if rec.ReplyID != fb.replyID || rec.WSKey == "" || rec.Root == "" {
+			return NativeSessionCensus{}, fmt.Errorf("agent record %s is not a complete agent record", fb.replyID)
+		}
+		census.KnownIDs = append(census.KnownIDs, fb.replyID)
+		if rec.SessionID != "" {
+			census.Refs = append(census.Refs, rec.NativeSessionRef)
+		}
+	}
+	if len(fallbacks) > 0 {
+		slices.Sort(census.KnownIDs)
+		slices.SortFunc(census.Refs, func(a, b NativeSessionRef) int {
+			return cmp.Compare(a.ReplyID, b.ReplyID)
+		})
+	}
+	return census, nil
 }
 
 // Records reads and assembles every agent record from the store's snapshot,
