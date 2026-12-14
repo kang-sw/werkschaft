@@ -51,6 +51,9 @@ type generatedPathWrites struct {
 	fds    *generatedPathFDCache
 	// fileID is an isolated grant test seam. Writes always use the OS helper.
 	fileID func(*os.File, os.FileInfo, os.FileInfo) (wsstate.FileID, error)
+	// afterParentPinned is a write-path test barrier that runs after the
+	// parent directory handle is pinned and before any leaf access.
+	afterParentPinned func()
 }
 
 var processGeneratedWrites = generatedPathWrites{tokens: &processGeneratedPathTokens, fds: &processGeneratedPathFDs}
@@ -185,22 +188,35 @@ func (g generatedPathWrites) write(sessionKey, path, content string) error {
 	if !grant.Valid() || grant.Path != path || !generatedPathKindMatches(path, grant.Kind) {
 		return fmt.Errorf("path.write refused: generated target is not a regular file")
 	}
-	parentInfo, err := lstatGeneratedPath(filepath.Dir(path))
+	refused := fmt.Errorf("path.write refused: generated target is not a regular file")
+	dir, name := filepath.Dir(path), filepath.Base(path)
+	parentInfo, err := lstatGeneratedPath(dir)
 	if err != nil {
 		return fmt.Errorf("path.write inspect target: %w", err)
 	}
-	if parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() {
-		return fmt.Errorf("path.write refused: generated target is not a regular file")
+	if parentInfo.Mode().Type() != os.ModeDir {
+		return refused
 	}
-	pathInfo, err := lstatGeneratedPath(path)
+	// Every leaf lookup below resolves through this no-follow directory handle,
+	// never through the mutable pathname, so a parent swapped after this point
+	// cannot redirect the lookup; the binding is re-verified before mutation.
+	parent, err := openGeneratedPathParent(dir)
 	if err != nil {
 		return fmt.Errorf("path.write inspect target: %w", err)
 	}
-	if !pathInfo.Mode().IsRegular() {
-		return fmt.Errorf("path.write refused: generated target is not a regular file")
+	defer parent.Close()
+	pinnedInfo, err := parent.Stat()
+	if err != nil || !pinnedInfo.IsDir() || !os.SameFile(parentInfo, pinnedInfo) {
+		return refused
+	}
+	if g.afterParentPinned != nil {
+		g.afterParentPinned()
+	}
+	if !generatedPathMatchesAt(parent, name, grant.ID) {
+		return refused
 	}
 	if file == nil {
-		file, err = openGeneratedPathGrant(path)
+		file, err = openGeneratedPathAt(parent, name)
 		if err != nil {
 			return fmt.Errorf("path.write open artifact: %w", err)
 		}
@@ -210,12 +226,23 @@ func (g generatedPathWrites) write(sessionKey, path, content string) error {
 	if err != nil {
 		return fmt.Errorf("path.write inspect granted artifact: %w", err)
 	}
-	if !fileInfo.Mode().IsRegular() || !os.SameFile(pathInfo, fileInfo) {
-		return fmt.Errorf("path.write refused: generated target is not a regular file")
+	if !fileInfo.Mode().IsRegular() {
+		return refused
 	}
-	id, err := generatedPathFileID(file, pathInfo, fileInfo)
+	// The leaf name was matched to grant.ID through the pinned parent above, so
+	// the descriptor's own identity stands in for the path-side probe here.
+	id, err := generatedPathFileID(file, fileInfo, fileInfo)
 	if err != nil || id.Index == 0 || id != grant.ID {
-		return fmt.Errorf("path.write refused: generated target is not a regular file")
+		return refused
+	}
+	// Re-verify, immediately before mutation, that the pathname's parent is still
+	// the pinned directory and that its leaf is still the granted file.
+	currentParent, err := lstatGeneratedPath(dir)
+	if err != nil || currentParent.Mode().Type() != os.ModeDir || !os.SameFile(currentParent, pinnedInfo) {
+		return refused
+	}
+	if !generatedPathMatchesAt(parent, name, grant.ID) {
+		return refused
 	}
 	if err := file.Truncate(0); err != nil {
 		return fmt.Errorf("path.write truncate artifact: %w", err)
