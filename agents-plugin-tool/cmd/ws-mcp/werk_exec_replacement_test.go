@@ -91,9 +91,14 @@ func (w *werkReplacementTransport) RoundTrip(req *http.Request) (*http.Response,
 			w.continuation <- input.Input
 			item = map[string]any{"type": "message", "id": "msg_1", "role": "assistant",
 				"content": []map[string]string{{"type": "output_text", "text": "the exec job was recovered"}}}
+		case 3:
+			item = map[string]any{"type": "message", "id": "msg_2", "role": "assistant",
+				"content": []map[string]string{{"type": "output_text", "text": "the exec job completed after recovery"}}}
 		default:
-			// Job completion can supply input for the next turn. Leave that
-			// turn pending so the original report is the only one expected.
+			select {
+			case w.failure <- fmt.Sprintf("unexpected model call %d", w.modelCalls.Load()):
+			default:
+			}
 			<-req.Context().Done()
 			return nil, req.Context().Err()
 		}
@@ -439,11 +444,13 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	}
 	select {
 	case rep := <-reports:
-		if rep.Result.ID != id || rep.Result.Message != "the exec job was recovered" {
+		if rep.Result.ID != id || rep.Result.Message != "the exec job completed after recovery" {
 			t.Fatalf("settled the wrong result: %+v", rep.Result)
 		}
+	case failure := <-transport.failure:
+		t.Fatal(failure)
 	case <-time.After(10 * time.Second):
-		t.Fatal("the report stayed held after the job ended")
+		t.Fatal("the continuation report did not settle after the job ended")
 	}
 
 	unfence, err := next.jobs.FenceRoot(root)
@@ -453,11 +460,11 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	unfence()
 	next.daemon.Close()
 	history, err = fixture.readRecord(nil, id)
-	if err != nil || history.LastReportedTurn != turnID {
-		t.Fatalf("the projected delivered report lost its original turn identity: %v", err)
+	if err != nil || history.ReportID == "" || history.LastReportedTurn != history.ReportID || history.LastReportedTurn == turnID {
+		t.Fatalf("expected continuation turn to settle and report: err=%v report=%q last_reported=%q original=%q", err, history.ReportID, history.LastReportedTurn, turnID)
 	}
-	if transport.execCalls.Load() != 1 || len(reports) != 0 {
-		t.Fatal("replacement repeated the launch or reported the turn twice")
+	if transport.execCalls.Load() != 1 || transport.modelCalls.Load() != 3 || len(reports) != 0 {
+		t.Fatalf("unexpected calls or duplicate report: exec=%d model=%d reports=%d", transport.execCalls.Load(), transport.modelCalls.Load(), len(reports))
 	}
 }
 

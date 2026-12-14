@@ -78,6 +78,13 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 	if _, err = first.Spawn(coreID, pipe); err != nil {
 		t.Fatal(err)
 	}
+	wstestutil.Wait(t, "core child reaches TestHolderPTYWiringChild", func() (bool, string) {
+		var out strings.Builder
+		for _, ev := range events.snapshot(coreID) {
+			out.Write(ev.Data)
+		}
+		return strings.Contains(out.String(), "READY"), out.String()
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Until(wstestutil.Deadline(t, 10*time.Second)))
 	defer cancel()
 	coreRecords, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: liveDir})
