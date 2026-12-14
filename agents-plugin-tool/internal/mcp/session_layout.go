@@ -383,13 +383,6 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 	} else {
 		s.policyParent.Store(key, policyParentEntry{})
 	}
-	// Write the claimed edge through to the lineage index (RAM only). Parent
-	// is written only here, so the edge never changes while the key exists;
-	// an undecodable payload is left to the next listing diff.
-	var rec sessionKeyRecord
-	if json.Unmarshal(payload, &rec) == nil {
-		s.lineage(d).noteClaimed(key, rec.Parent)
-	}
 	return true, nil
 }
 
