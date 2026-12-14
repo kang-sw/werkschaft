@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -77,6 +78,10 @@ type hostedExecFixture struct {
 // newHostedExecFixture is a server whose connection is bound to the hosted
 // conversation "lead", over real session holders.
 func newHostedExecFixture(t *testing.T, window time.Duration) *hostedExecFixture {
+	return newHostedExecFixtureWithHolders(t, window, nil)
+}
+
+func newHostedExecFixtureWithHolders(t *testing.T, window time.Duration, wrap func(execjob.HostedHolders) execjob.HostedHolders) *hostedExecFixture {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess or external harness")
@@ -97,12 +102,16 @@ func newHostedExecFixture(t *testing.T, window time.Duration) *hostedExecFixture
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	state := t.TempDir()
 	m := wsholdertest.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName), Python: python})
+	var holders execjob.HostedHolders = m
+	if wrap != nil {
+		holders = wrap(m)
+	}
 	store, err := execjob.OpenHostedStore(filepath.Join(state, "exec-jobs.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	sessions := &execTestSessions{seen: map[string]bool{}}
-	hosted, err := execjob.NewHosted(execjob.HostedOptions{Holders: m, Store: store, Sessions: sessions, ExitDir: filepath.Join(state, "exec-exits"), Window: window})
+	hosted, err := execjob.NewHosted(execjob.HostedOptions{Holders: holders, Store: store, Sessions: sessions, ExitDir: filepath.Join(state, "exec-exits"), Window: window})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -756,5 +765,116 @@ func TestHostedSearchContinuesAtHeadRunEnd(t *testing.T) {
 	}
 	if text = formatHostedSearch(execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "search"}}, next, ".", 1); strings.Contains(text, "continue:") {
 		t.Fatal(text)
+	}
+}
+
+type emptyMultiUnwrapError struct{}
+
+func (emptyMultiUnwrapError) Error() string   { return "empty multi unwrap" }
+func (emptyMultiUnwrapError) Unwrap() []error { return nil }
+
+func TestStopCleanupPendingOnly(t *testing.T) {
+	cleanupErr := &wsholdergo.Error{Code: "cleanup_pending", Message: "owned child has not completed cleanup"}
+	wrapped := fmt.Errorf("stop exec job exec_a: %w", cleanupErr)
+	var typedNil *wsholdergo.Error
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"bare cleanup_pending", cleanupErr, true},
+		{"fmt-wrapped cleanup_pending", wrapped, true},
+		{"errors.Join(wrapped, nil)", errors.Join(wrapped, nil), true},
+		{"joined with fence error", errors.Join(wrapped, errors.New("lock fence failed")), false},
+		{"other wsholdergo code", &wsholdergo.Error{Code: "busy", Message: "busy"}, false},
+		{"plain error", errors.New("boom"), false},
+		{"nil error", nil, false},
+		{"typed nil wsholdergo error", typedNil, false},
+		{"empty multi-unwrap", emptyMultiUnwrapError{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stopCleanupPendingOnly(tc.err); got != tc.want {
+				t.Fatalf("stopCleanupPendingOnly(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFormatHostedStopPendingView(t *testing.T) {
+	running := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "exec_run", State: execjob.HostedRunning}}
+	got := formatHostedViewWithStatus(running, execjob.Slice{}, stopPendingHeader, "stopping")
+	if !strings.Contains(got, stopPendingHeader) || !strings.Contains(got, "status: stopping\n") || strings.Contains(got, "status: running\n") {
+		t.Fatalf("non-terminal stopping view = %q", got)
+	}
+
+	stopped := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "exec_done", State: execjob.HostedStopped}}
+	gotTerminal := formatHostedViewWithStatus(stopped, execjob.Slice{}, "", "stopping")
+	if !strings.Contains(gotTerminal, "status: stopped\n") || strings.Contains(gotTerminal, "status: stopping\n") {
+		t.Fatalf("terminal view = %q", gotTerminal)
+	}
+}
+
+type stopOverrideHolders struct {
+	execjob.HostedHolders
+	mu      sync.Mutex
+	stopErr error
+}
+
+func (h *stopOverrideHolders) Stop(id string) error {
+	h.mu.Lock()
+	err := h.stopErr
+	h.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return h.HostedHolders.Stop(id)
+}
+
+func TestHostedExecStopCleanupPending(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
+	var holders *stopOverrideHolders
+	fx := newHostedExecFixtureWithHolders(t, 10*time.Second, func(base execjob.HostedHolders) execjob.HostedHolders {
+		holders = &stopOverrideHolders{HostedHolders: base}
+		return holders
+	})
+
+	text, isErr := fx.call("exec.run", map[string]any{"exe": "cat", "async": true, "stdin_open": true})
+	if isErr {
+		t.Fatalf("async launch failed: %s", text)
+	}
+	id := lineValue(t, execIDLine, text)
+
+	holders.mu.Lock()
+	holders.stopErr = &wsholdergo.Error{Code: "cleanup_pending", Message: "owned child has not completed cleanup"}
+	holders.mu.Unlock()
+
+	text, isErr = fx.call("exec.stop", map[string]any{"exec_id": id})
+	if isErr {
+		t.Fatalf("cleanup_pending exec.stop returned isError=true: %s", text)
+	}
+	if !strings.Contains(text, stopPendingHeader) || !strings.Contains(text, "status: stopping\n") || strings.Contains(text, "status: running\n") {
+		t.Fatalf("cleanup_pending exec.stop reply = %s", text)
+	}
+
+	holders.mu.Lock()
+	holders.stopErr = errors.New("holder stop refused")
+	holders.mu.Unlock()
+
+	text, isErr = fx.call("exec.stop", map[string]any{"exec_id": id})
+	if !isErr || !strings.Contains(text, "holder stop refused") {
+		t.Fatalf("genuine exec.stop failure = %v %s", isErr, text)
+	}
+
+	holders.mu.Lock()
+	holders.stopErr = nil
+	holders.mu.Unlock()
+
+	text, isErr = fx.call("exec.stop", map[string]any{"exec_id": id})
+	if isErr || !strings.Contains(text, "status: stopped\n") || strings.Contains(text, stopPendingHeader) {
+		t.Fatalf("normal exec.stop reply = %v %s", isErr, text)
 	}
 }

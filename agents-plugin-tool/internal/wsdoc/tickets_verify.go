@@ -163,6 +163,9 @@ func verifyTicketFile(env []string, root, path, status, stem string, result *Ver
 		if missingRouteFacts(absPath, stem) {
 			addWarning("route-facts", routeFactsMissingWarning)
 		}
+		if err := invalidRouteFactValues(absPath, stem); err != nil {
+			addFinding("route-facts", err.Error())
+		}
 		designRequired, completenessRequired := sageReviewStageRequirement(stem)
 		design, completeness := effectiveSageReviewPostures(frontmatter(absPath))
 		for _, problem := range readyPostureProblems(designRequired, design, completenessRequired, completeness) {
@@ -183,6 +186,12 @@ func verifyTicketFile(env []string, root, path, status, stem string, result *Ver
 		}
 		if freshness, err := sageReviewFreshnessCheck(env, root, "ai-docs/tickets/"+status+"/"+stem+".md", completed); err == nil && len(freshness.Stages) > 0 {
 			addWarning("sage-review-freshness", sageReviewFreshnessWarningMessage(freshness))
+		}
+	}
+
+	if status == "todo" || status == "idea" {
+		if err := invalidRouteFactValues(absPath, stem); err != nil {
+			addWarning("route-facts", err.Error())
 		}
 	}
 
