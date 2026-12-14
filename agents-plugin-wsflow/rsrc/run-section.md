@@ -24,7 +24,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 
 ### Handle the report
 
-- Show raw output and stop on a malformed report. Digest status, landed work, decisions, open items, and tests; relay `tell_user` and `ask` in the user's language without adding or dropping anything.
+- Read the worker's mailed report for the structured fields (followed in the same wake by a one-line turn report; fall back to the final output when no mail came). Show raw output and stop on a malformed report. Digest status, landed work, decisions, open items, and tests; relay `tell_user` and `ask` in the user's language without adding or dropping anything.
 - Before any HEAD-relative write, check `git.status`: stay on `impl` if continuing, else commit or stash and restore the starting branch.
 - **`done` + `next: merge`:** release any checkout, then call `{{.McpNamespace}}/git.merge` (auto on `merge_confirm: skip`, else on approval); in serial mode, sequence merges after any active immediate sweep. Follow `### Git` on watermark diagnostics or any non-`merged` status (send conflicts to Delegate), and ask to close the parent epic if its last open child landed.
 - **`done` + `next: keep-branch`:** keep `impl` and `HEAD`; merge mid-ticket only for a dependency via the same gate.
