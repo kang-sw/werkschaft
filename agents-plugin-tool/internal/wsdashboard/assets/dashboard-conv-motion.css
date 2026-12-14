@@ -200,59 +200,60 @@
   text-overflow: ellipsis;
   vertical-align: middle;
 }
-/* Robot badges: one dimmed #sbadge-style #i-agents pill per spawned agent
-   (capped at 5 plus a "+N" overflow pill). Dark palette by default. */
+/* Robot badge: one bare #i-agents icon hung in the far-left trace gutter
+   of the spawning ws/do row, left of the ✓ mark, on the same column as
+   mail rows' direction arrows (.row-icon > .arr: right edge 1px left of
+   the icon cell, which starts at the row's 2px inline padding). Two or more
+   agents add a session-rail-style bottom-right count subscript
+   (.d-sbn-sub metrics). No pill, border or background. */
+.au-calls > li[data-wsdp-spawn] summary.au-row,
+.au-calls > li[data-wsdp-spawn] > .au-do-head { position: relative; overflow: visible; }
 .d-wsdp-robots {
+  position: absolute;
+  right: calc(100% - 1px);
+  top: 50%;
+  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  flex: 0 0 auto;
-  vertical-align: middle;
+  justify-content: flex-end;
+  height: 16px;
+  line-height: 1;
+  color: #8ab4ff;
+  pointer-events: auto;
 }
 .d-wsdp-robots[hidden] { display: none; }
 .d-wsdp-robot {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-sizing: border-box;
-  height: 18px;
-  min-width: 24px;
-  padding: 0 5px;
-  border: 1px solid rgba(118, 162, 255, .42);
-  border-radius: 999px;
-  background: rgba(92, 134, 220, .18);
-  color: #8ab4ff;
-  transition: background-color .16s ease, border-color .16s ease;
+  position: relative;
+  width: 13px;
+  height: 13px;
 }
 .d-wsdp-robot .i {
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.45;
+  overflow: visible;
   opacity: .85;
   transition: opacity .16s ease;
 }
-.d-wsdp-robot-more {
-  min-width: 0;
-  font: 700 10px/1 var(--wb-mono);
+.d-wsdp-robot-sub {
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  font-family: var(--wb-sans);
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -.03em;
   font-variant-numeric: tabular-nums;
-  opacity: .85;
-}
-.au-calls > li[data-wsdp-spawn] summary.au-row:hover .d-wsdp-robot,
-.au-calls > li[data-wsdp-spawn] > .au-do-head:hover .d-wsdp-robot {
-  border-color: rgba(138, 180, 255, .62);
-  background: rgba(92, 134, 220, .28);
+  color: var(--wb-fg);
+  pointer-events: none;
 }
 .au-calls > li[data-wsdp-spawn] summary.au-row:hover .d-wsdp-robot .i,
 .au-calls > li[data-wsdp-spawn] > .au-do-head:hover .d-wsdp-robot .i { opacity: 1; }
-:root[data-theme="light"] .d-wsdp-robot {
-  border-color: rgba(45, 91, 209, .34);
-  background: rgba(45, 91, 209, .09);
-  color: #2d5bd1;
-}
-:root[data-theme="light"] .au-calls > li[data-wsdp-spawn] summary.au-row:hover .d-wsdp-robot,
-:root[data-theme="light"] .au-calls > li[data-wsdp-spawn] > .au-do-head:hover .d-wsdp-robot {
-  border-color: rgba(45, 91, 209, .55);
-  background: rgba(45, 91, 209, .15);
-}
+:root[data-theme="light"] .d-wsdp-robots { color: #2d5bd1; }
 .d-wsdp-chip {
   color: color-mix(in srgb, var(--wb-fg) 78%, var(--wsdp-accent, var(--wb-primary)));
   background: color-mix(in srgb, var(--wb-fg) 7%, transparent);
@@ -319,10 +320,7 @@
 }
 /* A · Quiet Ink: robot badges and playbook only, quieter badges */
 :root[data-wsdp-preset="a"] .d-wsdp-chip:not([data-wsdp-kind="playbook"]) { display: none; }
-:root[data-wsdp-preset="a"] .d-wsdp-robot {
-  background: transparent;
-  opacity: .8;
-}
+:root[data-wsdp-preset="a"] .d-wsdp-robot { opacity: .9; }
 /* C · Split Inspector: subagent card strip under the head */
 :root[data-wsdp-preset="c"] .d-wsdp-chip { display: none; }
 :root[data-wsdp-preset="c"] .au-calls > li[data-wsdp-spawn] > .d-wsdp-cards:not(:empty) { display: flex; }

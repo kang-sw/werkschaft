@@ -832,7 +832,9 @@
           : preset === "c"
           ? [{ transform: "translateY(0)" }, { transform: "translateY(-1.5px)", offset: .3 }, { transform: "translateY(0)" }]
           : bots
-          ? [{ transform: "translateX(0) scale(1)", opacity: 1 }, { transform: "translateX(2px) scale(1.12)", opacity: .7, offset: .18 }, { transform: "translateX(0) scale(1)", opacity: 1 }]
+          // The gutter robot is centered with translateY(-50%); keep it in
+          // every keyframe so the pulse never drops the icon off its row.
+          ? [{ transform: "translateY(-50%) scale(1)", opacity: 1 }, { transform: "translateY(-50%) scale(1.18)", opacity: .7, offset: .18 }, { transform: "translateY(-50%) scale(1)", opacity: 1 }]
           : [{ transform: "translateX(0)" }, { transform: "translateX(3px)", offset: .18 }, { transform: "translateX(0)" }];
         oneShot(bots || head, frames, { duration: preset === "c" ? 420 : 950, easing: "cubic-bezier(.22,1,.36,1)" });
       }
@@ -848,9 +850,10 @@
         // duration, pacing, loop shape, flutter and wing rhythm, and later
         // butterflies launch after random gaps, so no two share a track.
         var n = Math.min(BUTTERFLY_MAX, count), swoops = [], delay = 0, end = 0;
+        var motion = spawnMotionOf(info && info.motion);
         for (var i = 0; i < n; i++) {
-          if (i) delay += butterflyGap(rng);
-          var fl = butterflyFlight(rng, i);
+          if (i) delay += butterflyGap(rng, motion);
+          var fl = butterflyFlight(rng, i, motion);
           swoops.push({ delay: delay, dur: fl.dur, knots: fl.knots, v: fl.v, flutter: fl.flutter, wing: fl.wing, path: null });
           end = Math.max(end, delay + fl.dur);
         }
@@ -1091,6 +1094,19 @@
         var ex = path.xs[path.xs.length - 1], ey = path.ys[path.ys.length - 1];
         if (fx.badgeIn) {
           ringAt(c, ex, ey, 4 + 13 * easeOut(land), 1.6 * (1 - land) + .4, tone.head, (1 - land) * .85 * tone.alpha);
+          if (sw.v && sw.v.motion === "m4") {
+            // Breeze Hop: a subtle four-ray arrival sparkle.
+            var sc = spawnColors();
+            for (var q = 0; q < 4; q++) {
+              var qa = Math.PI / 4 + q * Math.PI / 2, q0 = 3 + 7 * easeOut(land), q1 = q0 + 3.5 * (1 - land);
+              c.beginPath();
+              c.moveTo(ex + Math.cos(qa) * q0, ey + Math.sin(qa) * q0);
+              c.lineTo(ex + Math.cos(qa) * q1, ey + Math.sin(qa) * q1);
+              c.lineWidth = 1.3;
+              c.strokeStyle = rgba(q % 2 ? sc.spark : sc.hi, (1 - land) * .9 * tone.alpha);
+              c.stroke();
+            }
+          }
           return;
         }
         for (var j = 0; j < 5; j++) {
@@ -1778,11 +1794,49 @@
     // g: { x, y, tx, ty, bw, bh } start/end in canvas px; v: { dx, dy, dr }
     // per-swoop loop offsets. Returns an arc-length table of points kept
     // inside the canvas.
+    // PHASE 2: keep only the owner-selected trajectory. Dev preview motion
+    // candidates as Catmull-Rom control points in a chord frame: s runs
+    // along start->target, h along the upward chord normal; fan offsets
+    // later butterflies of a multi-spawn so a flock never shares a line.
+    var SPAWN_MOTIONS = { m1: 1, m2: 1, m3: 1, m4: 1 };
+    function motionCtrl(m, sx, sy, ex, ey, v) {
+      var dx = ex - sx, dy = ey - sy, L = Math.hypot(dx, dy);
+      if (!SPAWN_MOTIONS[m] || !(L > 1)) return null;
+      var ux = dx / L, uy = dy / L, nx = -uy, ny = ux;
+      if (ny > 0 || (ny === 0 && nx < 0)) { nx = -nx; ny = -ny; }
+      var fan = v.fan || 0;
+      var P = function (s, h) { return [sx + ux * s * L + nx * h, sy + uy * s * L + ny * h]; };
+      var Q = function (along, h) { return [sx + ux * along + nx * h, sy + uy * along + ny * h]; };
+      var a;
+      if (m === "m1") {
+        // Flutter Rise: lifts off the icon, crests, crosses the chord and
+        // eases back up into the target (an S), plus a lateral weave.
+        a = clamp(L * .16, 22, 80);
+        return [P(0, 0), P(.05, a * .55 + fan * .4), P(.27, a + fan), P(.5, a * .2 + fan * .5), P(.74, -a * .32 + fan * .3), P(.92, -a * .1), P(1, 0)];
+      }
+      if (m === "m2") {
+        // Silk Glide: one clean sweeping arc with a soft landing flare.
+        a = clamp(L * .2, 26, 110);
+        return [P(0, 0), P(.28, a * .8 + fan), P(.6, a * .8 + fan * .6), P(.88, a * .26 + fan * .2), P(1, 0)];
+      }
+      if (m === "m3") {
+        // Spiral Lift: a small takeoff loop over the icon, then a crisp
+        // upward arc darting to the target.
+        var r = clamp(L * .05, 9, 16);
+        a = clamp(L * .22, 30, 110);
+        return [Q(0, 0), Q(r * 1.2, r * .9), Q(r * .4, r * 2.4), Q(-r * .9, r * 1.6), Q(-r * .3, r * .5), Q(r * 1.5, r * 1.2 + fan * .3), P(.45, a + fan), P(.8, a * .55 + fan * .5), P(1, 0)];
+      }
+      // m4 Breeze Hop: a quick low hop that never lingers over text.
+      a = clamp(L * .07, 8, 26);
+      return [P(0, 0), P(.3, a * .9 + fan * .5), P(.66, a + fan * .4), P(1, 0)];
+    }
     function butterflyPath(g, v) {
       v = v || {};
       var W = Math.max(40, g.bw || 0), H = Math.max(40, g.bh || 0), pad = 10;
       var sx = clamp(g.x, pad, W - pad), sy = clamp(g.y, pad, H - pad);
       var ex = clamp(g.tx, pad, W - pad), ey = clamp(g.ty, pad, H - pad);
+      var ctrl = v.motion ? motionCtrl(v.motion, sx, sy, ex, ey, v) : null;
+      if (!ctrl) {
       // ecc stretches the loop vertically, lift tilts the entry climb,
       // rise scales the crest height, and curl < 1 opens the loop into a
       // high-crest swoop that does not cross itself.
@@ -1803,6 +1857,7 @@
         [ex + (cx - ex) * .1, (cy + ry * .85 + ey) / 2],
         [ex, ey]
       ];
+      }
       var xs = [], ys = [], cum = [0], per = 12;
       for (var i = 0; i < ctrl.length - 1; i++) {
         var p0 = ctrl[Math.max(0, i - 1)], p1 = ctrl[i], p2 = ctrl[i + 1], p3 = ctrl[Math.min(ctrl.length - 1, i + 2)];
@@ -1821,9 +1876,10 @@
     // One randomized flight: duration, hover pacing (monotone Hermite
     // knots), loop geometry, flutter harmonics and wing rhythm. rng
     // defaults to Math.random; i > 0 offsets later butterflies.
-    function butterflyFlight(rng, i) {
+    function butterflyFlight(rng, i, motion) {
       var r = typeof rng === "function" ? rng : Math.random;
       var lerp = function (lo, hi) { return lo + (hi - lo) * r(); };
+      if (motion && SPAWN_MOTIONS[motion]) return motionFlight(motion, i, lerp);
       var t1 = lerp(.27, .33), p1 = lerp(.4, .46), t2 = lerp(.58, .66);
       var p2 = p1 + (t2 - t1) * lerp(.5, .72);
       var d0 = p1 / t1, d1 = (p2 - p1) / (t2 - t1), d2 = (1 - p2) / (1 - t2);
@@ -1848,9 +1904,32 @@
       flight.wing.jitterHz = lerp(.9, 1.8);
       return flight;
     }
-    // Gap before the next butterfly of a multi-spawn.
-    function butterflyGap(rng) {
+    // Dev preview motion flights (see motionCtrl). Every knot table stays
+    // inside the Fritsch-Carlson bound, so progress is monotone.
+    function motionFlight(m, i, lerp) {
+      var side = i ? (i % 2 ? 1 : -1) * Math.ceil(i / 2) : 0;
+      var spec = m === "m1"
+        ? { dur: [1.15, 1.3], knots: [[0, 0, 1.2], [.5, .52, 1.05], [1, 1, .8]], a1: [3.5, 6], f1: [2.2, 3.2], a2: [1, 2], f2: [4, 5.5], flap: [5.5, 6.5] }
+        : m === "m2"
+        ? { dur: [1, 1.15], knots: [[0, 0, 2.2], [.55, .8, .7], [1, 1, .25]], a1: [.5, 1.1], f1: [1.2, 1.8], a2: [.2, .5], f2: [2.5, 3.5], flap: [4.6, 5.4] }
+        : m === "m3"
+        ? { dur: [1.2, 1.35], knots: [[0, 0, 1.6], [.38, .4, .75], [1, 1, 1.4]], a1: [1, 2], f1: [1.6, 2.4], a2: [.4, 1], f2: [3.2, 4.2], flap: [6.5, 7.5] }
+        : { dur: [.48, .55], knots: [[0, 0, 1.5], [1, 1, .6]], a1: [.4, .8], f1: [1, 1.4], a2: [.1, .3], f2: [2, 2.6], flap: null };
+      var dur = lerp(spec.dur[0], spec.dur[1]);
+      return {
+        dur: dur,
+        knots: spec.knots,
+        v: { motion: m, fan: side * lerp(12, 18) },
+        flutter: { a1: lerp(spec.a1[0], spec.a1[1]), f1: lerp(spec.f1[0], spec.f1[1]), p1: lerp(0, 6.283), a2: lerp(spec.a2[0], spec.a2[1]), f2: lerp(spec.f2[0], spec.f2[1]), p2: lerp(0, 6.283) },
+        // Breeze Hop beats exactly twice per flight with no wobble.
+        wing: { hz: lerp(8.5, 11.5), phase: lerp(0, 6.283), breathe: lerp(.4, .9), flap: spec.flap ? lerp(spec.flap[0], spec.flap[1]) : 2 / dur, jitter: spec.flap ? lerp(.04, .1) : 0, jitterHz: lerp(.9, 1.8) }
+      };
+    }
+    // Gap before the next butterfly of a multi-spawn; motion flocks launch
+    // on a tight 75-90ms stagger.
+    function butterflyGap(rng, motion) {
       var r = typeof rng === "function" ? rng : Math.random;
+      if (motion && SPAWN_MOTIONS[motion]) return .075 + .015 * r();
       return BUTTERFLY_DELAY_MIN + (BUTTERFLY_DELAY_MAX - BUTTERFLY_DELAY_MIN) * r();
     }
     // butterflyPoint plus an air-drift offset along the normal: two
@@ -1878,8 +1957,16 @@
     }
     function spawnPresetOf(p) {
       var r = typeof document !== "undefined" && document ? document.documentElement : null;
-      p = String(p || (r && r.getAttribute && r.getAttribute("data-wsdp-preset")) || "b").toLowerCase();
-      return SPAWN_PRESETS[p] ? p : "b";
+      p = String(p || (r && r.getAttribute && r.getAttribute("data-wsdp-preset")) || "a").toLowerCase();
+      return SPAWN_PRESETS[p] ? p : "a";
+    }
+    // PHASE 2: remove with WsDoPreviewDev once a trajectory is chosen.
+    // :root[data-wsdp-motion] selects m1..m4; anything else keeps the
+    // original organic loop flight ("").
+    function spawnMotionOf(m) {
+      var r = typeof document !== "undefined" && document ? document.documentElement : null;
+      m = String(m || (r && r.getAttribute && r.getAttribute("data-wsdp-motion")) || "").toLowerCase();
+      return SPAWN_MOTIONS[m] ? m : "";
     }
     function parseSpawnArgs(tool, text) {
       var src = String(text || "").trim();
@@ -2009,7 +2096,7 @@
       }
       return -1;
     }
-    var MAX_INDIVIDUAL_BADGES = 5;
+
     var ROBOT_ICON = '<svg class="i" aria-hidden="true"><use href="#i-agents"></use></svg>';
     // A dimmed #sbadge-style robot pill per spawned agent (capped, with a
     // "+N" overflow pill); the cluster title names the count and who.
@@ -2024,13 +2111,12 @@
         : total + " subagent spawn" + (total === 1 ? "" : "s");
       if (who.length) label += ": " + who.join(", ");
       var wrap = spawnEl(d, "span", "d-wsdp-robots", null, { role: "img", title: label, "aria-label": label, "data-wsdp-count": String(total), "data-wsdp-preview": preview ? "1" : null });
-      var shown = Math.min(total, MAX_INDIVIDUAL_BADGES);
-      for (var i = 0; i < shown; i++) {
-        var pill = spawnEl(d, "span", "d-wsdp-robot", null, { "aria-hidden": "true" });
-        pill.innerHTML = ROBOT_ICON;
-        wrap.appendChild(pill);
-      }
-      if (total > shown) wrap.appendChild(spawnEl(d, "span", "d-wsdp-robot d-wsdp-robot-more", "+" + (total - shown), { "aria-hidden": "true" }));
+      // One bare gutter icon; two or more agents add a session-rail-style
+      // bottom-right count subscript.
+      var bot = spawnEl(d, "span", "d-wsdp-robot", null, { "aria-hidden": "true" });
+      bot.innerHTML = ROBOT_ICON;
+      if (total >= 2) bot.appendChild(spawnEl(d, "span", "d-wsdp-robot-sub", String(total), { "aria-hidden": "true" }));
+      wrap.appendChild(bot);
       return wrap;
     }
     function decorateSpawnGroup(head, infos, owner) {
@@ -2052,9 +2138,13 @@
         if (tool && tool.nextSibling) content.insertBefore(chips, tool.nextSibling);
         else content.appendChild(chips);
       }
+      // The robot hangs in the far-left gutter as a direct child of the
+      // head (absolutely positioned; see dashboard-conv-motion.css).
+      var oldBots = head.querySelectorAll ? head.querySelectorAll(".d-wsdp-robots:not([data-wsdp-preview])") : [];
+      for (var ob = 0; ob < oldBots.length; ob++) if (oldBots[ob].parentNode) oldBots[ob].parentNode.removeChild(oldBots[ob]);
+      head.insertBefore(robotCluster(d, total, infos, inferred, false), head.firstChild || null);
       if (chips) {
         chips.textContent = "";
-        chips.appendChild(robotCluster(d, total, infos, inferred, false));
         infos.slice(0, 3).forEach(function (i) {
           if (i.playbook) chips.appendChild(spawnEl(d, "span", "d-wsdp-chip", i.playbook, { "data-wsdp-kind": "playbook", title: "playbook" }));
           if (i.label && i.label !== i.playbook) chips.appendChild(spawnEl(d, "span", "d-wsdp-chip", i.label, { "data-wsdp-kind": "label", title: "label" }));
@@ -2362,7 +2452,7 @@
       syncSpawns: syncSpawns,
       resetSpawns: resetSpawns,
       previewSpawnFX: previewSpawnFX,
-      MAX_INDIVIDUAL_BADGES: MAX_INDIVIDUAL_BADGES,
+      spawnMotionOf: spawnMotionOf,
       BUTTERFLY_DUR: BUTTERFLY_DUR,
       butterflyTime: butterflyTime,
       butterflyFlight: butterflyFlight,

@@ -1414,8 +1414,11 @@
 // PHASE 2: remove WsDoPreviewDev (this whole block; never merge it ungated).
 var WsDoPreviewDev = (function () {
   // PHASE 2: remove WsDoPreviewDev - sessionStorage preset/open state.
-  var KEY = "ws.wsdoPreview.preset", OPEN_KEY = "ws.wsdoPreview.open";
+  var KEY = "ws.wsdoPreview.preset", OPEN_KEY = "ws.wsdoPreview.open", MOTION_KEY = "ws.wsdoPreview.motion";
   var PRESETS = [["a", "A", "Quiet Ink"], ["b", "B", "Signal Flow"], ["c", "C", "Split Inspector"]];
+  // PHASE 2: remove WsDoPreviewDev - butterfly trajectory candidates
+  // (:root[data-wsdp-motion], read by WsConvMotion.spawnMotionOf).
+  var MOTIONS = [["m1", "M1", "Flutter Rise"], ["m2", "M2", "Silk Glide"], ["m3", "M3", "Spiral Lift"], ["m4", "M4", "Breeze Hop"]];
   function store(k, v) {
     try {
       if (v === undefined) return window.sessionStorage.getItem(k);
@@ -1424,8 +1427,21 @@ var WsDoPreviewDev = (function () {
     return null;
   }
   function current() {
-    var p = String(store(KEY) || "b").toLowerCase();
-    return p === "a" || p === "c" ? p : "b";
+    // Owner picked A (Quiet Ink) on 2026-12-14; it is the default.
+    var p = String(store(KEY) || "a").toLowerCase();
+    return p === "b" || p === "c" ? p : "a";
+  }
+  function currentMotion() {
+    var m = String(store(MOTION_KEY) || "m1").toLowerCase();
+    return MOTIONS.some(function (x) { return x[0] === m; }) ? m : "m1";
+  }
+  function applyMotion(m) {
+    document.documentElement.setAttribute("data-wsdp-motion", m);
+    store(MOTION_KEY, m);
+    var root = document.querySelector(".d-wsdp-dev");
+    if (root) root.querySelectorAll("[data-wsdp-motion-btn]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-wsdp-motion-btn") === m ? "true" : "false");
+    });
   }
   function apply(p) {
     document.documentElement.setAttribute("data-wsdp-preset", p);
@@ -1506,7 +1522,8 @@ var WsDoPreviewDev = (function () {
   function replay(count) {
     var M = window.WsConvMotion;
     var name = PRESETS.filter(function (x) { return x[0] === current(); })[0];
-    var prefix = name ? name[2] + " · " : "";
+    var mo = MOTIONS.filter(function (x) { return x[0] === currentMotion(); })[0];
+    var prefix = (name ? name[2] + " · " : "") + (mo ? mo[1] + " " + mo[2] + " · " : "");
     var gen = ++replayGen;
     var report = function (r) {
       if (gen !== replayGen) return;
@@ -1539,6 +1556,10 @@ var WsDoPreviewDev = (function () {
       body.appendChild(el("button", "d-wsdp-dev-btn", p[1], { type: "button", "data-wsdp-preset-btn": p[0], "aria-pressed": "false", title: "Preset " + p[1] + ": " + p[2], "aria-label": "Preset " + p[1] + " " + p[2] }));
     });
     body.appendChild(el("span", "d-wsdp-dev-sep", null, { "aria-hidden": "true" }));
+    MOTIONS.forEach(function (m) {
+      body.appendChild(el("button", "d-wsdp-dev-btn", m[1], { type: "button", "data-wsdp-motion-btn": m[0], "aria-pressed": "false", title: "Butterfly motion " + m[1] + ": " + m[2] + " (select + replay one butterfly)", "aria-label": "Motion " + m[1] + " " + m[2] }));
+    });
+    body.appendChild(el("span", "d-wsdp-dev-sep", null, { "aria-hidden": "true" }));
     body.appendChild(el("button", "d-wsdp-dev-btn", "▶ FX", { type: "button", "data-wsdp-act": "fx", title: "Replay the spawn swoop on the latest spawning ws/do row (its own agent count)" }));
     body.appendChild(el("button", "d-wsdp-dev-btn", "×3", { type: "button", "data-wsdp-act": "fx3", title: "Replay a 3-agent spawn swoop and preview 3 robot badges on the row" }));
     body.appendChild(el("button", "d-wsdp-dev-btn", "Sample", { type: "button", "data-wsdp-act": "sample", title: "Sample ws/do Audit: open the latest ws/do call, or a synthetic sample" }));
@@ -1560,6 +1581,8 @@ var WsDoPreviewDev = (function () {
       }
       var p = t.getAttribute("data-wsdp-preset-btn");
       if (p) { apply(p); replay(); return; }
+      var mv = t.getAttribute("data-wsdp-motion-btn");
+      if (mv) { applyMotion(mv); replay(1); return; }
       var act = t.getAttribute("data-wsdp-act");
       if (act === "fx") replay();
       else if (act === "fx3") replay(3);
@@ -1567,13 +1590,15 @@ var WsDoPreviewDev = (function () {
     });
     (gal || document.body).appendChild(root);
     apply(current());
+    applyMotion(currentMotion());
   }
   // PHASE 2: remove WsDoPreviewDev - :root[data-wsdp-preset] styles hook
   // (and its .d-wsdp-dev* / preset rules in dashboard-conv-motion.css).
   if (typeof document !== "undefined" && document && document.documentElement && typeof document.documentElement.setAttribute === "function") {
     document.documentElement.setAttribute("data-wsdp-preset", current());
+    document.documentElement.setAttribute("data-wsdp-motion", currentMotion());
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount, { once: true });
     else mount();
   }
-  return { apply: apply, current: current, openSample: openSample, replay: replay };
+  return { apply: apply, current: current, applyMotion: applyMotion, currentMotion: currentMotion, openSample: openSample, replay: replay };
 })();

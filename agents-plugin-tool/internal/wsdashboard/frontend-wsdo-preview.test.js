@@ -229,7 +229,9 @@ test('spawn args parse playbook, label, tier and batch count', () => {
   const cut = M.parseSpawnArgs('agent.spawn', '{"prompt":"long…","label":"cut-off","tier":"sm');
   assert.equal(cut.label, 'cut-off');
   assert.equal(M.spawnPresetOf('C'), 'c');
-  assert.equal(M.spawnPresetOf('zzz'), 'b');
+  assert.equal(M.spawnPresetOf('zzz'), 'a', 'owner-selected Quiet Ink is the fallback preset');
+  assert.equal(M.spawnMotionOf('M3'), 'm3');
+  assert.equal(M.spawnMotionOf('zzz'), '', 'unknown motion keeps the original loop flight');
 });
 
 test('spawn scan decorates the owning ws/do group once and counts subagents', () => {
@@ -255,8 +257,14 @@ test('spawn scan decorates the owning ws/do group once and counts subagents', ()
   assert.equal(group.getAttribute('data-wsdp-spawn'), '3');
   const chips = head.querySelector('.d-wsdp-chips');
   assert.ok(chips, 'head chips inserted');
-  assert.equal(chips.querySelector('.d-wsdp-robots').getAttribute('data-wsdp-count'), '3');
-  assert.equal(chips.querySelectorAll('.d-wsdp-robot').length, 3);
+  // One bare gutter robot hung on the head (not in the chips) with a count
+  // subscript.
+  assert.equal(chips.querySelector('.d-wsdp-robots'), null, 'robot left the chip strip');
+  const headBots = head.querySelector('.d-wsdp-robots');
+  assert.equal(headBots.parentNode, head, 'robot is a direct gutter child of the head');
+  assert.equal(headBots.getAttribute('data-wsdp-count'), '3');
+  assert.equal(headBots.querySelectorAll('.d-wsdp-robot').length, 1);
+  assert.equal(headBots.querySelector('.d-wsdp-robot-sub').textContent, '3');
   assert.equal(group.querySelectorAll('.d-wsdp-card').length, 2);
   assert.equal(a.row.getAttribute('data-wsdp-spawn-row'), '1');
   assert.equal(b.row.getAttribute('data-wsdp-spawn-row'), 'batch');
@@ -290,8 +298,10 @@ test('spawn scan decorates flat mcp_ws_do rows from code or summary', () => {
   assert.equal(liCoded.getAttribute('data-wsdp-spawn'), '2');
   assert.equal(liCoded.getAttribute('data-wsdp-flat'), '1');
   const chips = coded.row.querySelector('.d-wsdp-chips');
-  assert.equal(chips.querySelectorAll('.d-wsdp-robot').length, 2);
-  assert.match(chips.querySelector('.d-wsdp-robots').getAttribute('title'), /^2 subagent spawns: delegate-implementer/);
+  const codedBots = coded.row.querySelector('.d-wsdp-robots');
+  assert.equal(codedBots.querySelectorAll('.d-wsdp-robot').length, 1);
+  assert.equal(codedBots.querySelector('.d-wsdp-robot-sub').textContent, '2');
+  assert.match(codedBots.getAttribute('title'), /^2 subagent spawns: delegate-implementer/);
   assert.equal(chips.querySelector('.d-wsdp-chip').textContent, 'delegate-implementer');
   assert.equal(liCoded.querySelectorAll('.d-wsdp-card').length, 1);
   assert.equal(liSummed.getAttribute('data-wsdp-spawn'), '1');
@@ -309,9 +319,8 @@ test('spawn scan decorates flat mcp_ws_do rows from code or summary', () => {
   assert.equal(fx.length, 2, 're-scan fires no new effect');
 });
 
-test('robot badges: one #i-agents pill per agent, capped at 5 with +N, data-spawn-count wins', () => {
+test('robot badges: one bare #i-agents icon, count subscript from 2, data-spawn-count wins', () => {
   const { M, root, byId } = loadMotion();
-  assert.equal(M.MAX_INDIVIDUAL_BADGES, 5);
   const list = new El('ol', 'au-calls');
   const mk = (call, summary, attrs) => {
     const r = callRow('mcp_ws_do', summary, 'tool', call);
@@ -331,16 +340,16 @@ test('robot badges: one #i-agents pill per agent, capped at 5 with +N, data-spaw
 
   const bots = (x) => x.row.querySelector('.d-wsdp-robots');
   assert.equal(bots(one).querySelectorAll('.d-wsdp-robot').length, 1);
-  assert.equal(bots(three).querySelectorAll('.d-wsdp-robot').length, 3);
+  assert.equal(bots(one).querySelector('.d-wsdp-robot-sub'), null, 'single spawn: bare icon, no subscript');
+  assert.equal(bots(three).querySelectorAll('.d-wsdp-robot').length, 1);
+  assert.equal(bots(three).querySelector('.d-wsdp-robot-sub').textContent, '3');
   assert.equal(three.li.getAttribute('data-wsdp-spawn'), '3');
   assert.match(bots(three).getAttribute('title'), /^3 subagent spawns/, 'hydrated count is exact, not inferred');
   const sevenPills = bots(seven).querySelectorAll('.d-wsdp-robot');
-  assert.equal(sevenPills.length, 6, '5 robots + 1 overflow pill');
-  const more = sevenPills.filter((p) => p.classList.contains('d-wsdp-robot-more'));
-  assert.equal(more.length, 1);
-  assert.equal(more[0].textContent, '+2');
+  assert.equal(sevenPills.length, 1, 'one icon regardless of count');
+  assert.equal(bots(seven).querySelector('.d-wsdp-robot-sub').textContent, '7');
   assert.equal(bots(seven).getAttribute('aria-label'), '7 subagent spawns');
-  sevenPills.filter((p) => !p.classList.contains('d-wsdp-robot-more')).forEach((p) => {
+  sevenPills.forEach((p) => {
     assert.match(p.innerHTML, /<svg class="i" aria-hidden="true"><use href="#i-agents"><\/use><\/svg>/);
   });
   assert.equal(zero.li.getAttribute('data-wsdp-spawn'), null, 'data-spawn-count=0 suppresses an inferred spawn');
@@ -350,7 +359,8 @@ test('robot badges: one #i-agents pill per agent, capped at 5 with +N, data-spaw
   one.li.setAttribute('data-spawn-count', '2');
   M.scanSpawns([convo], false, null);
   assert.equal(one.row.querySelectorAll('.d-wsdp-robots').length, 1);
-  assert.equal(bots(one).querySelectorAll('.d-wsdp-robot').length, 2);
+  assert.equal(bots(one).querySelectorAll('.d-wsdp-robot').length, 1);
+  assert.equal(bots(one).querySelector('.d-wsdp-robot-sub').textContent, '2');
 });
 
 test('butterfly swoop: 1.5s, monotone non-linear timing, loop crest above both ends', () => {
@@ -789,7 +799,8 @@ test('preview robot badges: robotPreviewTimer clears and restores on resetSpawns
   f.M.previewSpawnFX('b', { count: 3 }, () => {});
   q.flush();
   assert.ok(preview(), 'preview cluster shown');
-  assert.equal(preview().querySelectorAll('.d-wsdp-robot').length, 3);
+  assert.equal(preview().querySelectorAll('.d-wsdp-robot').length, 1);
+  assert.equal(preview().querySelector('.d-wsdp-robot-sub').textContent, '3');
   assert.equal(real.hidden, true);
   assert.equal(f.timers.size, 1, 'restore timer armed');
 
@@ -1540,4 +1551,34 @@ test('WsDoInspect.dispose restores Copy button label from data-au-wd-label when 
   IFail.dispose(win);
   assert.equal(fFail.timers.size, 0);
   assert.equal(btn.textContent, 'Copy code', 'Copy failed label restored on dispose');
+});
+
+test('dev motion presets M1-M4: monotone timing, in-canvas paths, M4 hop is short with two beats, flocks fan out', () => {
+  const { M } = loadMotion();
+  const g = { x: 14, y: 220, tx: 380, ty: 24, bw: 420, bh: 260 };
+  ['m1', 'm2', 'm3', 'm4'].forEach((m) => {
+    let seed = 7;
+    const rng = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const fl = M.butterflyFlight(rng, 0, m);
+    assert.equal(fl.v.motion, m);
+    let prev = -1;
+    for (let u = 0; u <= 1.0001; u += 0.02) {
+      const p = M.butterflyTime(u, fl.knots);
+      assert.ok(p >= prev - 1e-9, m + ' progress is monotone');
+      prev = p;
+    }
+    const path = M.butterflyPath(g, fl.v);
+    path.xs.forEach((x, i) => {
+      assert.ok(x >= 0 && x <= g.bw && path.ys[i] >= 0 && path.ys[i] <= g.bh, m + ' path stays inside the canvas');
+    });
+    assert.ok(Math.abs(path.xs[0] - 14) < 1 && Math.abs(path.ys[0] - 220) < 1, m + ' launches from the robot icon');
+    if (m === 'm4') {
+      assert.ok(fl.dur >= 0.48 && fl.dur <= 0.55, 'Breeze Hop is ~480-550ms');
+      assert.ok(Math.abs(fl.wing.flap * fl.dur - 2) < 1e-9, 'exactly two wingbeats');
+    }
+    const gap = M.butterflyGap(rng, m);
+    assert.ok(gap >= 0.075 && gap <= 0.09, m + ' flock stagger 75-90ms');
+    const b1 = M.butterflyFlight(rng, 1, m), b2 = M.butterflyFlight(rng, 2, m);
+    assert.ok(b1.v.fan > 0 && b2.v.fan < 0, m + ' later butterflies fan to opposite sides');
+  });
 });
