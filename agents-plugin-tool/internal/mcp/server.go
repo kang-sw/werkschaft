@@ -25,6 +25,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsdostate"
+	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsnote"
@@ -146,6 +147,7 @@ type Server struct {
 	fileWrites         *FileWriteSession
 	webFetchOpts       wsweb.Options
 	webResearch        WebResearchHost
+	rationaleRunner    wsgit.Runner
 	recordExecLaunch   func(context.Context, execjob.ModelLaunch) (bool, error)
 	approvalStrategy   func() string
 	// agentBackendSource exposes the daemon's registered backend descriptors
