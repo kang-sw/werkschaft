@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -197,6 +199,15 @@ func TestGitStreamChild(t *testing.T) {
 	case "oversized-stderr":
 		fmt.Fprint(os.Stderr, "cannot read https://user:secret@example.org/repo\n"+strings.Repeat("e", 33<<10)+"\n")
 		os.Exit(1)
+	case "hold-conn":
+		conn, err := net.Dial("tcp", os.Getenv("WS_TEST_HOLD_ADDR"))
+		if err != nil {
+			os.Exit(3)
+		}
+		defer conn.Close()
+		fmt.Fprintln(os.Stdout, os.Getpid())
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
 	default:
 		os.Exit(2)
 	}
@@ -228,9 +239,52 @@ func TestRunStreamEarlyStopKillsGitDescendantHoldingPipes(t *testing.T) {
 	runCtx, cancel := context.WithCancel(waitCtx)
 	defer cancel()
 
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		connMu       sync.Mutex
+		acceptedConn net.Conn
+		acceptErr    error
+	)
+	accepted := make(chan struct{})
+	connClosed := make(chan struct{})
+	t.Cleanup(func() {
+		_ = ln.Close()
+		connMu.Lock()
+		c := acceptedConn
+		connMu.Unlock()
+		if c != nil {
+			_ = c.Close()
+		}
+		<-connClosed
+	})
+
+	go func() {
+		defer close(connClosed)
+		conn, err := ln.Accept()
+		if err != nil {
+			connMu.Lock()
+			acceptErr = err
+			connMu.Unlock()
+			close(accepted)
+			return
+		}
+		connMu.Lock()
+		acceptedConn = conn
+		connMu.Unlock()
+		close(accepted)
+		_, _ = io.Copy(io.Discard, conn)
+		_ = conn.Close()
+	}()
+
 	child := ShellQuote(filepath.ToSlash(os.Args[0]))
-	cmd := exec.CommandContext(runCtx, git, "-c", "alias.hold=!"+child+" -test.run=^TestGitPipeChild$", "hold")
-	cmd.Env = append(os.Environ(), "WS_TEST_GIT_PIPE_CHILD=1")
+	cmd := exec.CommandContext(runCtx, git, "-c", "alias.hold=!"+child+" -test.run=^TestGitStreamChild$", "hold")
+	cmd.Env = append(os.Environ(),
+		"WS_TEST_GIT_STREAM=hold-conn",
+		"WS_TEST_HOLD_ADDR="+ln.Addr().String(),
+	)
 	input, hold, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -252,14 +306,26 @@ func TestRunStreamEarlyStopKillsGitDescendantHoldingPipes(t *testing.T) {
 			if parseErr != nil || pid <= 0 {
 				return fmt.Errorf("git descendant did not report a PID: %q", first)
 			}
-			return wsgit.ErrStopStream
+			select {
+			case <-accepted:
+				return wsgit.ErrStopStream
+			case <-waitCtx.Done():
+				return waitCtx.Err()
+			}
 		})
 	}()
 
-	wstestutil.WaitSignal(t, "RunStream early stop kills descendant", done)
+	wstestutil.WaitSignal(t, "RunStream early stop", done)
 	if err := <-errCh; err != nil {
 		t.Fatalf("RunStream early stop err = %v, want nil", err)
 	}
+	connMu.Lock()
+	aErr := acceptErr
+	connMu.Unlock()
+	if aErr != nil {
+		t.Fatalf("accept hold-conn: %v", aErr)
+	}
+	wstestutil.WaitSignal(t, "git descendant exited and closed socket before stdin closed", connClosed)
 }
 
 func TestRunStreamCancelAndDeadline(t *testing.T) {

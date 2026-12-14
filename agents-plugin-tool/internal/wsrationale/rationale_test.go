@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -1224,4 +1225,120 @@ func TestQueryExcludesZeroScore(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestParseCommitStreamReaderBoundariesAndParity(t *testing.T) {
+	t.Run("oversized body past 64KiB scanner boundary", func(t *testing.T) {
+		largeBody := "## AI Context\n- " + strings.Repeat("x", 96<<10) + "\n"
+		smallBody := "## AI Context\n- second small decision\n"
+		raw := formatStreamCommit("aaaa1111", "2026-01-01", "large commit", largeBody, "a/large.go", "b/small.go") +
+			formatStreamCommit("bbbb2222", "2026-01-02", "second commit", smallBody, "c/second.go")
+
+		got, truncated, err := parseCommitStreamReader(strings.NewReader(raw), 0)
+		if err != nil {
+			t.Fatalf("parseCommitStreamReader err = %v, want nil", err)
+		}
+		if truncated {
+			t.Fatalf("truncated = true, want false")
+		}
+		want := []rawCommit{
+			{
+				hash:    "aaaa1111",
+				date:    "2026-01-01",
+				subject: "large commit",
+				body:    largeBody,
+				paths:   []string{"a/large.go", "b/small.go"},
+			},
+			{
+				hash:    "bbbb2222",
+				date:    "2026-01-02",
+				subject: "second commit",
+				body:    smallBody,
+				paths:   []string{"c/second.go"},
+			},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+		if batch := parseCommitStream([]byte(raw)); !reflect.DeepEqual(got, batch) {
+			t.Fatalf("stream vs batch mismatch: stream=%+v batch=%+v", got, batch)
+		}
+	})
+
+	t.Run("malformed chunks skipped and uncounted against cap", func(t *testing.T) {
+		v1 := formatStreamCommit("1111aaaa", "2026-01-01", "valid one", "## AI Context\n- one\n", "one.go")
+		v2 := formatStreamCommit("2222bbbb", "2026-01-02", "valid two", "## AI Context\n- two\n", "two.go")
+		v3 := formatStreamCommit("3333cccc", "2026-01-03", "valid three", "## AI Context\n- three\n", "three.go")
+
+		leadingBlank := recSep + "   \n\t\n"
+		tooFewFields := recSep + "deadbeef" + fieldSep + "2026-01-01" + fieldSep + "missing-body" + bodyEnd + "ignored.go\n"
+		interleavedBlank := recSep + "\n  \n"
+		emptyHash := recSep + "   " + fieldSep + "2026-01-02" + fieldSep + "empty-hash" + fieldSep + "## AI Context\n- skip\n" + bodyEnd + "skip.go\n"
+
+		rawTwo := leadingBlank + v1 + tooFewFields + interleavedBlank + emptyHash + v2 + recSep + "  "
+		wantTwo := parseCommitStream([]byte(rawTwo))
+		if len(wantTwo) != 2 || wantTwo[0].hash != "1111aaaa" || wantTwo[1].hash != "2222bbbb" {
+			t.Fatalf("parseCommitStream unexpected result: %+v", wantTwo)
+		}
+
+		gotUnbounded, trunc0, err0 := parseCommitStreamReader(strings.NewReader(rawTwo), 0)
+		if err0 != nil || trunc0 {
+			t.Fatalf("cap=0: truncated=%v err=%v, want false/nil", trunc0, err0)
+		}
+		if !reflect.DeepEqual(gotUnbounded, wantTwo) {
+			t.Fatalf("cap=0 mismatch: got=%+v want=%+v", gotUnbounded, wantTwo)
+		}
+
+		gotCapped, trunc2, err2 := parseCommitStreamReader(strings.NewReader(rawTwo), 2)
+		if err2 != nil || trunc2 {
+			t.Fatalf("cap=2 with 2 valid: truncated=%v err=%v, want false/nil", trunc2, err2)
+		}
+		if !reflect.DeepEqual(gotCapped, wantTwo) {
+			t.Fatalf("cap=2 with 2 valid mismatch: got=%+v want=%+v", gotCapped, wantTwo)
+		}
+
+		rawThree := rawTwo + v3
+		gotStopped, trunc3, err3 := parseCommitStreamReader(strings.NewReader(rawThree), 2)
+		if !errors.Is(err3, wsgit.ErrStopStream) || !trunc3 {
+			t.Fatalf("cap=2 with 3 valid: truncated=%v err=%v, want true/ErrStopStream", trunc3, err3)
+		}
+		if !reflect.DeepEqual(gotStopped, wantTwo) {
+			t.Fatalf("cap=2 with 3 valid mismatch: got=%+v want=%+v", gotStopped, wantTwo)
+		}
+	})
+
+	t.Run("EOF parity with and without trailing recSep and empty input", func(t *testing.T) {
+		c1 := formatStreamCommit("aaaa0001", "2026-01-01", "first", "## AI Context\n- first\n", "f1.go")
+		c2 := formatStreamCommit("bbbb0002", "2026-01-02", "second", "## AI Context\n- second\n")
+
+		normalize := func(s []rawCommit) []rawCommit {
+			if s == nil {
+				return []rawCommit{}
+			}
+			return s
+		}
+
+		for _, tc := range []struct {
+			name string
+			raw  string
+		}{
+			{name: "empty", raw: ""},
+			{name: "without trailing recSep", raw: c1 + c2},
+			{name: "with trailing recSep", raw: c1 + c2 + recSep},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got, truncated, err := parseCommitStreamReader(strings.NewReader(tc.raw), 0)
+				if err != nil {
+					t.Fatalf("parseCommitStreamReader err = %v, want nil", err)
+				}
+				if truncated {
+					t.Fatalf("truncated = true, want false")
+				}
+				want := parseCommitStream([]byte(tc.raw))
+				if !reflect.DeepEqual(normalize(got), normalize(want)) {
+					t.Fatalf("stream vs batch mismatch: stream=%+v batch=%+v", got, want)
+				}
+			})
+		}
+	})
 }

@@ -432,7 +432,7 @@ func TestRationaleQueryStrictArraysAndBraces(t *testing.T) {
 type blockingRationaleStreamRunner struct {
 	mu          sync.Mutex
 	hasDeadline bool
-	remaining   time.Duration
+	deadline    time.Time
 	startedOnce sync.Once
 	started     chan struct{}
 	canceled    chan struct{}
@@ -442,9 +442,7 @@ func (r *blockingRationaleStreamRunner) record(ctx context.Context) {
 	r.mu.Lock()
 	deadline, ok := ctx.Deadline()
 	r.hasDeadline = ok
-	if ok {
-		r.remaining = time.Until(deadline)
-	}
+	r.deadline = deadline
 	r.mu.Unlock()
 	if r.started != nil {
 		r.startedOnce.Do(func() { close(r.started) })
@@ -504,6 +502,7 @@ func TestRationaleQueryDoInnerRemainingBudgetPropagation(t *testing.T) {
 		t.Fatalf("mint key: %v", err)
 	}
 
+	before := time.Now()
 	resp := s.callToolInternal(
 		context.Background(),
 		doRequest(json.RawMessage("1"), "rationale.query", map[string]any{"session_key": key}, nil),
@@ -520,11 +519,11 @@ func TestRationaleQueryDoInnerRemainingBudgetPropagation(t *testing.T) {
 	)
 
 	runner.mu.Lock()
-	hasDeadline, remaining := runner.hasDeadline, runner.remaining
+	hasDeadline, deadline := runner.hasDeadline, runner.deadline
 	runner.mu.Unlock()
 
-	if !hasDeadline || remaining <= 0 || remaining > 2*time.Second {
-		t.Fatalf("propagated deadline ok=%v remaining=%v, want (0, 2s]", hasDeadline, remaining)
+	if !hasDeadline || deadline.Before(before) || deadline.Sub(before) > 2*time.Second {
+		t.Fatalf("propagated deadline ok=%v deadline=%v before=%v, want within (0, 2s]", hasDeadline, deadline, before)
 	}
 	if !responseIsError(resp) {
 		t.Fatalf("expected error response, got %+v", resp)
