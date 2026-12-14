@@ -185,7 +185,7 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 
 func (c *conv) clearPendingCompactionResume() {
 	pc := c.rec.PendingCompaction
-	if pc == nil {
+	if pc == nil || c.quitKeepsRetiredHandoff() {
 		return
 	}
 	if c.clearQueuedPendingCompaction() {
@@ -610,6 +610,9 @@ func (c *conv) retireBeforeSummary(hint string) error {
 // clearRetiredSummaryHandoff drops a retired handoff whose rotation failed on
 // the live loop; the failure path already reported it.
 func (c *conv) clearRetiredSummaryHandoff() {
+	if c.quitKeepsRetiredHandoff() {
+		return
+	}
 	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired {
 		c.update(func(rec *Record) { rec.PendingCompaction = nil })
 	}
@@ -1299,7 +1302,9 @@ func (c *conv) compactIdle() bool {
 					c.publishCompaction(false)
 					c.clearQueuedPendingCompaction()
 				}
-				c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
+				if !errors.Is(err, errRunnerStopping) || !c.quitKeepsRetiredHandoff() {
+					c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
+				}
 				c.releaseHeld()
 				return false
 			}
@@ -2114,28 +2119,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		if !c.compactRotated && !reconcile && !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.compactResume && !c.replaying && c.rec.PendingCompaction != nil {
 			c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 		}
-	}
-}
-
-// quitKeepsRetiredHandoff reports a daemon quit during a retire-first summary:
-// the persisted retired handoff must survive it so restorePendingCompaction
-// finishes the rotation after restart. The runner's quit can reach a summary's
-// completion on the loop before letGo marks the conversation quitting.
-func (c *conv) quitKeepsRetiredHandoff() bool {
-	if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageRetired {
-		return false
-	}
-	if c.quitting {
-		return true
-	}
-	if c.r == nil {
-		return false
-	}
-	select {
-	case <-c.r.quit:
-		return true
-	default:
-		return false
 	}
 }
 
