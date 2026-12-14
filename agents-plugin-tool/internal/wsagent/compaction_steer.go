@@ -104,11 +104,11 @@ func (c *conv) steerCompaction(boundary bool) {
 		// ending the turn lets it run.
 		text = fmt.Sprintf("Context usage is %s and has passed the hard point of %s. Your ws/compact request is queued and cannot run while your turn is open: stop calling tools and end your turn now so compaction can run and work can continue.", compactTokenCount(c.compactTokens), compactTokenCount(hard))
 	} else if c.compactHardSteered {
-		text = fmt.Sprintf("Hard %s, +%.0f%% (%s). STOP starting any new reads, edits, or tool calls: call ws/compact or end your turn immediately for auto-compaction and continuation (abrupt forced cut at 120%% or after the next model step).", compactTokenCount(hard), (c.compactTokens/hard-1)*100, compactTokenCount(c.compactTokens))
+		text = fmt.Sprintf("Hard %s, +%.0f%% (%s). STOP starting any new reads, edits, or other tool calls: call ws/compact or end your turn immediately for auto-compaction and continuation (abrupt forced cut at 120%% or after two more model steps).", compactTokenCount(hard), (c.compactTokens/hard-1)*100, compactTokenCount(c.compactTokens))
 	} else if !c.rec.Lead {
 		text = c.workerHardSteerText(hard)
 	} else {
-		text = fmt.Sprintf("Context usage is %s and has reached the hard point of %s. STOP starting any new reads, edits, or tool calls. %s End your turn immediately so compaction can run and work can continue (abrupt forced cut triggers at 120%% or after the next model step).", compactTokenCount(c.compactTokens), compactTokenCount(hard), c.compactionStateInstruction())
+		text = fmt.Sprintf("Context usage is %s and has reached the hard point of %s. STOP starting any new reads, edits, or other tool calls. %s End your turn immediately so compaction can run and work can continue (abrupt forced cut triggers at 120%% or after two more model steps).", compactTokenCount(c.compactTokens), compactTokenCount(hard), c.compactionStateInstruction())
 	}
 	id, err, refused := c.deliverCompactionSteer(st, text)
 	if refused || err != nil {
@@ -249,7 +249,7 @@ func (c *conv) workerMilestoneSteerText(soft, hard float64, bandIdx int, bands [
 		if c.workerPermissionLevel == PermissionReadOnly {
 			return fmt.Sprintf("Context is getting close to the hard cap (~%s / %s; checkpoint %d/%d). Finish only the current atomic step — do not start another batch of reads or tool calls. Only finish your report if all gathering is already complete and only the final answer remains; otherwise call ws/compact now and end your turn.", cur, hardLabel, bandIdx, len(bands))
 		}
-		return fmt.Sprintf("Context is getting close to the hard cap (~%s / %s; checkpoint %d/%d). Finish only the current atomic step — do not start another batch of reads, edits, or tool calls; call ws/compact now and end your turn.", cur, hardLabel, bandIdx, len(bands))
+		return fmt.Sprintf("Context is getting close to the hard cap (~%s / %s; checkpoint %d/%d). Finish only the current atomic step — do not start another batch of reads, edits, or other tool calls; call ws/compact now and end your turn.", cur, hardLabel, bandIdx, len(bands))
 	default:
 		return fmt.Sprintf("Context has reached ~%s (soft %s, hard %s; checkpoint %d/%d). If you have more than a quick step left, wrap up at the next clean boundary and %s so the next segment starts clean.", cur, softLabel, hardLabel, bandIdx, len(bands), callHint)
 	}
@@ -259,9 +259,9 @@ func (c *conv) workerHardSteerText(hard float64) string {
 	cur := compactTokenCount(c.compactTokens)
 	hardLabel := compactTokenCount(hard)
 	if c.workerPermissionLevel == PermissionReadOnly {
-		return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). STOP starting any new reads or tool calls: call ws/compact now (or finish emitting an already-ready report) and end your turn immediately; abrupt forced cut triggers at 120%% or after the next model step.", cur, hardLabel)
+		return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). STOP starting any new reads or other tool calls: call ws/compact now (or finish emitting an already-ready report) and end your turn immediately; abrupt forced cut triggers at 120%% or after two more model steps.", cur, hardLabel)
 	}
-	return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). STOP starting any new reads, edits, or tool calls: call ws/compact now and end your turn immediately; abrupt forced cut triggers at 120%% or after the next model step.", cur, hardLabel)
+	return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). STOP starting any new reads, edits, or other tool calls: call ws/compact now and end your turn immediately; abrupt forced cut triggers at 120%% or after two more model steps.", cur, hardLabel)
 }
 
 func (c *conv) compactSteerAnswered(reply compactSteerReply) {

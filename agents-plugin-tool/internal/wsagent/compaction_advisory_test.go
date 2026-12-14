@@ -26,7 +26,7 @@ func TestCompactionHardSteersAtParallelBoundariesUntilRequest(t *testing.T) {
 		}
 	})
 	got := h.userInputs(holder)
-	if len(got) != 2 || !strings.Contains(got[1], "STOP starting any new reads, edits, or tool calls.") || !strings.Contains(got[1], "Call ws/compact now.") || !strings.Contains(got[1], "End your turn immediately") || !strings.Contains(got[1], "120%") || strings.Contains(got[1], "agenda.set") || strings.Contains(got[1], "agenda.clear") {
+	if len(got) != 2 || !strings.Contains(got[1], "STOP starting any new reads, edits, or other tool calls.") || !strings.Contains(got[1], "Call ws/compact now.") || !strings.Contains(got[1], "End your turn immediately") || !strings.Contains(got[1], "120%") || strings.Contains(got[1], "agenda.set") || strings.Contains(got[1], "agenda.clear") {
 		t.Fatalf("initial hard steer = %q", got)
 	}
 
@@ -46,7 +46,7 @@ func TestCompactionHardSteersAtParallelBoundariesUntilRequest(t *testing.T) {
 	}
 	feed(batch.endCall("b", false, 0, 4))
 	got = h.userInputs(holder)
-	if len(got) != 3 || !strings.HasPrefix(got[2], "Hard 250k, +6% (265k).") || !strings.Contains(got[2], "STOP starting any new reads, edits, or tool calls") || !strings.Contains(got[2], "120%") || strings.Contains(got[2], "\n") {
+	if len(got) != 3 || !strings.HasPrefix(got[2], "Hard 250k, +6% (265k).") || !strings.Contains(got[2], "STOP starting any new reads, edits, or other tool calls") || !strings.Contains(got[2], "120%") || strings.Contains(got[2], "\n") {
 		t.Fatalf("parallel boundary steer = %q", got)
 	}
 
@@ -151,7 +151,7 @@ func TestCompactionHardGuidanceFailureLeavesCrossingUnsteered(t *testing.T) {
 		}
 		c.steerCompaction(true)
 	})
-	if got := h.userInputs(holder); len(got) != 2 || !strings.Contains(got[1], "STOP starting any new reads, edits, or tool calls.") || !strings.Contains(got[1], "Call ws/compact now.") {
+	if got := h.userInputs(holder); len(got) != 2 || !strings.Contains(got[1], "STOP starting any new reads, edits, or other tool calls.") || !strings.Contains(got[1], "Call ws/compact now.") {
 		t.Fatalf("next boundary did not deliver first guidance: %q", got)
 	}
 }
@@ -422,7 +422,7 @@ func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
 	if len(p.steers) != 4 || !c.compactHardSteered || c.compactHardInterrupt {
 		t.Fatalf("hard steer = %q hardSteered=%v interrupt=%v", p.steers, c.compactHardSteered, c.compactHardInterrupt)
 	}
-	if !strings.Contains(p.steers[3], "Hard compaction threshold reached") || !strings.Contains(p.steers[3], "STOP starting any new reads, edits, or tool calls") || !strings.Contains(p.steers[3], "120%") || strings.Contains(p.steers[3], "agenda.set") || strings.Contains(p.steers[3], "Stop exploring") {
+	if !strings.Contains(p.steers[3], "Hard compaction threshold reached") || !strings.Contains(p.steers[3], "STOP starting any new reads, edits, or other tool calls") || !strings.Contains(p.steers[3], "120%") || strings.Contains(p.steers[3], "agenda.set") || strings.Contains(p.steers[3], "Stop exploring") {
 		t.Fatalf("unexpected hard steer text: %q", p.steers[3])
 	}
 
@@ -1049,7 +1049,7 @@ func TestWorkerMilestoneLateThresholdAndWording(t *testing.T) {
 
 		c.compactTokens = bands[2] + 100
 		band3 := c.workerMilestoneSteerText(soft, hard, 3, bands)
-		for _, want := range []string{"Finish only the current atomic step", "do not start another batch of reads, edits, or tool calls", "call ws/compact now and end your turn"} {
+		for _, want := range []string{"Finish only the current atomic step", "do not start another batch of reads, edits, or other tool calls", "call ws/compact now and end your turn"} {
 			if !strings.Contains(band3, want) {
 				t.Fatalf("band 3 missing late firm directive %q: %q", want, band3)
 			}
@@ -1075,7 +1075,7 @@ func TestWorkerMilestoneLateThresholdAndWording(t *testing.T) {
 
 		c.compactTokens = bands[4] + 100 // 400k, progress = 2/3 (band 5 of 6)
 		band5 := c.workerMilestoneSteerText(soft, hard, 5, bands)
-		for _, want := range []string{"checkpoint 5/6", "Finish only the current atomic step", "do not start another batch of reads, edits, or tool calls", "call ws/compact now"} {
+		for _, want := range []string{"checkpoint 5/6", "Finish only the current atomic step", "do not start another batch of reads, edits, or other tool calls", "call ws/compact now"} {
 			if !strings.Contains(band5, want) {
 				t.Fatalf("band 5 (2/3 progress) missing late firm directive %q: %q", want, band5)
 			}
@@ -1132,7 +1132,7 @@ func TestCompactionSteerImperativeHardWordingAndAgendaRemoval(t *testing.T) {
 		first, repeat := p.steers[0], p.steers[1]
 		assertNoLegacyPhrases("workerHardSteer/"+string(perm), first)
 		assertNoLegacyPhrases("workerRepeatHardSteer/"+string(perm), repeat)
-		for _, want := range []string{"STOP starting any new reads", "ws/compact", "end your turn immediately", "120%", "next model step"} {
+		for _, want := range []string{"STOP starting any new reads", "ws/compact", "end your turn immediately", "120%", "two more model steps"} {
 			if !strings.Contains(first, want) {
 				t.Fatalf("worker first hard steer (%s) missing %q: %q", perm, want, first)
 			}
@@ -1140,7 +1140,7 @@ func TestCompactionSteerImperativeHardWordingAndAgendaRemoval(t *testing.T) {
 		if perm == PermissionReadOnly && !strings.Contains(first, "already-ready report") {
 			t.Fatalf("read-only worker hard steer missing trimmed report clause: %q", first)
 		}
-		for _, want := range []string{"Hard 500k, +4% (520k).", "STOP starting any new reads, edits, or tool calls", "end your turn immediately", "120%", "next model step"} {
+		for _, want := range []string{"Hard 500k, +4% (520k).", "STOP starting any new reads, edits, or other tool calls", "end your turn immediately", "120%", "two more model steps"} {
 			if !strings.Contains(repeat, want) {
 				t.Fatalf("repeat hard steer (%s) missing %q: %q", perm, want, repeat)
 			}
@@ -1164,7 +1164,7 @@ func TestCompactionSteerImperativeHardWordingAndAgendaRemoval(t *testing.T) {
 		t.Fatalf("lead hard steer count = %d, want 1", len(leadProc.steers))
 	}
 	assertNoLegacyPhrases("leadHardSteer", leadProc.steers[0])
-	for _, want := range []string{"STOP starting any new reads, edits, or tool calls.", "Call ws/compact now.", "End your turn immediately", "120%", "next model step"} {
+	for _, want := range []string{"STOP starting any new reads, edits, or other tool calls.", "Call ws/compact now.", "End your turn immediately", "120%", "two more model steps"} {
 		if !strings.Contains(leadProc.steers[0], want) {
 			t.Fatalf("lead first hard steer missing %q: %q", want, leadProc.steers[0])
 		}
