@@ -227,7 +227,7 @@ func TestPooledSummaryActionIODelta(t *testing.T) {
 			}
 			want := map[string]int64{
 				"file_io_total": 6, "file_io_create_temp": 2, "file_io_atomic_replace": 2, "file_io_stat": 1, "file_io_read_file": 1,
-				"file_io_site:wsagent/record.go:530:create_temp":       1,
+				"file_io_site:wsagent/record.go:517:create_temp":       1,
 				"file_io_site:wsdashboard/registry.go:365:stat":        1,
 				"file_io_site:wsdashboard/registry.go:375:read_file":   1,
 				"file_io_site:wsdashboard/registry.go:501:create_temp": 1,

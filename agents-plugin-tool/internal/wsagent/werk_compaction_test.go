@@ -16,6 +16,8 @@ import (
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const fixtureWorkerSummary = `{"user_preferences":"","working_practices":"","unrecorded_decisions":"","current_work":"carry forward","next_step":"","mood_rapport":"","residual_details":""}`
@@ -272,11 +274,7 @@ func TestWerkCompactionResumeUsesSeparateDurableTurn(t *testing.T) {
 	h, fleet, reports := werkHarness(t, model)
 	installWerkFixtureSummary(t, h.runner)
 	id := spawnWerk(t, h, "read-only")
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("first turn did not start")
-	}
+	wstestutil.WaitSignal(t, "first turn did not start", started)
 	first := werkRecord(t, h, id)
 	if first.DurableTurn == nil {
 		t.Fatal("first turn has no durable identity")
@@ -286,24 +284,48 @@ func TestWerkCompactionResumeUsesSeparateDurableTurn(t *testing.T) {
 		t.Fatalf("compact = %+v", got)
 	}
 	close(release)
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case req := <-continuation:
 		if len(req.Input) != 2 || !strings.Contains(string(req.Input[0]), "carry forward") ||
 			!strings.Contains(string(req.Input[1]), "Continue the work that was pending") {
 			t.Fatal("the continuation did not use the summary and its own prompt")
 		}
-	case <-time.After(werkCompactionWait):
+	case <-timer.C:
 		t.Fatalf("compaction never opened its continuation (%d model requests)", model.requestCount())
 	}
 	second := werkRecord(t, h, id)
-	if second.DurableTurn == nil || second.DurableTurn.ID == first.DurableTurn.ID || len(reports.list()) != 1 {
-		t.Fatal("the continuation did not preserve the first report and journal a distinct turn")
+	if second.DurableTurn == nil || second.DurableTurn.ID == first.DurableTurn.ID {
+		t.Fatalf("continuation did not journal a distinct durable turn: first=%+v second=%+v", first.DurableTurn, second.DurableTurn)
+	}
+	if mails := reports.list(); len(mails) != 0 {
+		t.Fatalf("interim held turn during resume unexpectedly emitted mail: %+v", mails)
 	}
 	h.runner.Close()
 	fleet.start(h)
-	eventually(t, "the resumed continuation report", func() bool { return len(reports.list()) == 2 })
+	wstestutil.Wait(t, "the resumed continuation mail", func() (bool, string) {
+		mails := reports.list()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if mails := reports.list(); len(mails) != 1 || mails[0].recipient != leadParent.ReplyID ||
+		mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id ||
+		mails[0].env.Content != "resumed continuation" || mails[0].hold != nil {
+		t.Fatalf("unexpected resumed continuation mail: %+v", mails)
+	}
 	h.send(id, "a new input")
-	eventually(t, "the later report", func() bool { return len(reports.list()) == 3 })
+	wstestutil.Wait(t, "the later mail", func() (bool, string) {
+		mails := reports.list()
+		return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if mails := reports.list(); len(mails) != 2 || mails[1].recipient != leadParent.ReplyID ||
+		mails[1].env.From != "" || mails[1].env.ReplyTo != wsmailbox.ReplyIDPrefix+id ||
+		mails[1].env.Content != "answer to real input" || mails[1].hold != nil {
+		t.Fatalf("unexpected later mail: %+v", mails)
+	}
+	if final := werkRecord(t, h, id); final.TurnOpen || final.DurableTurn != nil || final.LastTurn == nil || final.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("unexpected final record after completion: %+v", final)
+	}
 	model.mu.Lock()
 	defer model.mu.Unlock()
 	if len(model.reqs) != 4 || !slices.EqualFunc(model.reqs[1].Input, model.reqs[2].Input, func(a, b json.RawMessage) bool {
