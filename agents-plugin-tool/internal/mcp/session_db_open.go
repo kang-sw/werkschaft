@@ -1,0 +1,363 @@
+package mcp
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wssqlite"
+	_ "modernc.org/sqlite"
+)
+
+const (
+	sessionDBName             = "sessions.db"
+	sessionDBSchemaVersion    = 1
+	sessionMetaSchemaVersion  = "schema_version"
+	sessionMetaImportCursor   = "import_cursor"
+	sessionMetaImportComplete = "import_complete"
+
+	sessionDBExclusiveBusyMS  = 250
+	sessionDBUnboundBusyMS    = 5000
+	sessionDBJournalSizeLimit = 64 << 20
+)
+
+var (
+	errSessionDBClosed      = errors.New("session db is closed")
+	errSessionDBNewerSchema = errors.New("session db has a newer schema")
+)
+
+type sessionSchemaKind int
+
+const (
+	sessionSchemaEmpty sessionSchemaKind = iota
+	sessionSchemaCurrent
+	sessionSchemaNewer
+)
+
+// openSessionDB opens <cache>/sessions.db for d without scanning legacy
+// directories or repairing/deleting an existing database file.
+func openSessionDB(d sessionDirs, exclusive bool) (_ *sessionDB, retErr error) {
+	if d.sessions == "" {
+		return nil, errors.New("session store directory is empty")
+	}
+	cacheRoot := d.cacheRoot()
+	if cacheRoot == "" {
+		return nil, errors.New("session store cache root is empty")
+	}
+	if err := os.MkdirAll(cacheRoot, 0o700); err != nil {
+		return nil, fmt.Errorf("create session cache root: %w", err)
+	}
+	dbPath := filepath.Join(cacheRoot, sessionDBName)
+	if runtime.GOOS != "windows" {
+		f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+		if err == nil {
+			if cerr := f.Close(); cerr != nil {
+				return nil, cerr
+			}
+		} else if !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+	}
+
+	sqlDB, err := sql.Open("sqlite", wssqlite.FileURI(dbPath)+"?_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
+	sqlDB.SetConnMaxLifetime(0)
+	sqlDB.SetConnMaxIdleTime(0)
+	defer func() {
+		if retErr != nil {
+			_ = sqlDB.Close()
+		}
+	}()
+
+	ctx := context.Background()
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	busyMS := sessionDBUnboundBusyMS
+	if exclusive {
+		busyMS = sessionDBExclusiveBusyMS
+	}
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout=%d", busyMS)); err != nil {
+		return nil, err
+	}
+
+	// Inspect the schema read-only before any PRAGMA that modifies the header
+	// or takes an exclusive lock so a newer-version file stays untouched.
+	kind, err := classifySessionSchema(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	if kind == sessionSchemaNewer {
+		return nil, errSessionDBNewerSchema
+	}
+
+	var complete bool
+	switch kind {
+	case sessionSchemaEmpty:
+		// Only probe existence on initial creation; never read directories here.
+		legacyExists, err := legacyDirsExist(d)
+		if err != nil {
+			return nil, err
+		}
+		if err := ensureSessionAutoVacuum(ctx, conn); err != nil {
+			return nil, err
+		}
+		if err := applySessionPragmas(ctx, conn, exclusive); err != nil {
+			return nil, err
+		}
+		complete, err = initSessionSchema(ctx, conn, legacyExists)
+		if err != nil {
+			return nil, err
+		}
+	case sessionSchemaCurrent:
+		if err := applySessionPragmas(ctx, conn, exclusive); err != nil {
+			return nil, err
+		}
+		complete, err = readSessionImportComplete(ctx, conn)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	sdb := &sessionDB{
+		db:   sqlDB,
+		dirs: d,
+	}
+	sdb.complete.Store(complete)
+	if exclusive {
+		sdb.identity = make(map[string][]byte)
+	}
+	return sdb, nil
+}
+
+func (db *sessionDB) close() error {
+	if db == nil || db.db == nil {
+		return nil
+	}
+	return db.db.Close()
+}
+
+type sessionDBQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func classifySessionSchema(ctx context.Context, q sessionDBQuerier) (sessionSchemaKind, error) {
+	objects, err := sessionUserObjects(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	if len(objects) == 0 {
+		return sessionSchemaEmpty, nil
+	}
+	if objects["session_meta"] != "table" {
+		return 0, errors.New("sessions.db has unexpected schema: missing session_meta table")
+	}
+	var raw string
+	err = q.QueryRowContext(ctx, `SELECT value FROM session_meta WHERE key = ?`, sessionMetaSchemaVersion).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, errors.New("sessions.db missing schema_version")
+	}
+	if err != nil {
+		return 0, err
+	}
+	version, perr := strconv.Atoi(raw)
+	if perr != nil {
+		return 0, fmt.Errorf("sessions.db invalid schema_version %q: %w", raw, perr)
+	}
+	if version > sessionDBSchemaVersion {
+		return sessionSchemaNewer, fmt.Errorf("%w: got %d, supported %d", errSessionDBNewerSchema, version, sessionDBSchemaVersion)
+	}
+	if version < sessionDBSchemaVersion {
+		return 0, fmt.Errorf("sessions.db unsupported schema_version %d (supported %d)", version, sessionDBSchemaVersion)
+	}
+	if objects["sessions"] != "table" {
+		return 0, errors.New("sessions.db missing sessions table")
+	}
+	return sessionSchemaCurrent, nil
+}
+
+func sessionUserObjects(ctx context.Context, q sessionDBQuerier) (map[string]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!'`)
+	if err != nil {
+		return nil, err
+	}
+	objects := map[string]string{}
+	for rows.Next() {
+		var typ, name string
+		if err := rows.Scan(&typ, &name); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		objects[name] = typ
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	return objects, nil
+}
+
+func legacyDirsExist(d sessionDirs) (bool, error) {
+	for _, dir := range []string{d.sessions, d.legacy} {
+		if dir == "" {
+			continue
+		}
+		_, err := wsstate.Stat(dir)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+func ensureSessionAutoVacuum(ctx context.Context, conn *sql.Conn) error {
+	if _, err := conn.ExecContext(ctx, `PRAGMA auto_vacuum=INCREMENTAL`); err != nil {
+		return err
+	}
+	var mode int
+	if err := conn.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&mode); err != nil {
+		return err
+	}
+	if mode != 2 {
+		if _, err := conn.ExecContext(ctx, `VACUUM`); err != nil {
+			return err
+		}
+		if err := conn.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&mode); err != nil {
+			return err
+		}
+		if mode != 2 {
+			return fmt.Errorf("sessions.db auto_vacuum is %d, want 2", mode)
+		}
+	}
+	return nil
+}
+
+// applySessionPragmas keeps locking_mode=EXCLUSIVE ahead of journal_mode=WAL
+// so an exclusive daemon handle retains its WAL index in memory without -shm.
+func applySessionPragmas(ctx context.Context, conn *sql.Conn, exclusive bool) error {
+	if exclusive {
+		if _, err := conn.ExecContext(ctx, `PRAGMA locking_mode=EXCLUSIVE`); err != nil {
+			return err
+		}
+	}
+	var mode string
+	if err := conn.QueryRowContext(ctx, `PRAGMA journal_mode=WAL`).Scan(&mode); err != nil {
+		return err
+	}
+	if !strings.EqualFold(mode, "wal") {
+		return fmt.Errorf("sessions.db journal_mode is %q, not wal", mode)
+	}
+	stmts := []string{
+		`PRAGMA synchronous=NORMAL`,
+		fmt.Sprintf("PRAGMA journal_size_limit=%d", sessionDBJournalSizeLimit),
+	}
+	if exclusive {
+		stmts = append(stmts, `PRAGMA wal_autocheckpoint=0`)
+	}
+	for _, stmt := range stmts {
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func initSessionSchema(ctx context.Context, conn *sql.Conn, legacyExists bool) (bool, error) {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	kind, err := classifySessionSchema(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if kind == sessionSchemaNewer {
+		return false, errSessionDBNewerSchema
+	}
+	var complete bool
+	if kind == sessionSchemaCurrent {
+		complete, err = readSessionImportComplete(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if err := tx.Commit(); err != nil {
+			return false, err
+		}
+		return complete, nil
+	}
+
+	if _, err := tx.ExecContext(ctx, sessionSchemaSQL); err != nil {
+		return false, err
+	}
+	complete = !legacyExists
+	importCompleteVal := "0"
+	if complete {
+		importCompleteVal = "1"
+	}
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO session_meta (key, value) VALUES (?, ?), (?, ''), (?, ?)`,
+		sessionMetaSchemaVersion, strconv.Itoa(sessionDBSchemaVersion),
+		sessionMetaImportCursor,
+		sessionMetaImportComplete, importCompleteVal,
+	); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return complete, nil
+}
+
+func readSessionImportComplete(ctx context.Context, q sessionDBQuerier) (bool, error) {
+	var raw string
+	err := q.QueryRowContext(ctx, `SELECT value FROM session_meta WHERE key = ?`, sessionMetaImportComplete).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	switch raw {
+	case "0":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		return false, fmt.Errorf("sessions.db invalid %s value %q", sessionMetaImportComplete, raw)
+	}
+}
+
+func canonicalSessionCacheRoot(cacheRoot string) (string, error) {
+	if strings.TrimSpace(cacheRoot) == "" {
+		return "", errors.New("session store cache root is empty")
+	}
+	return wsstate.CacheRoot(wsstate.Options{CacheHome: cacheRoot})
+}
+
+func canonicalSessionDirsRoot(d sessionDirs) (string, error) {
+	if d.sessions == "" {
+		return "", errors.New("session store directory is empty")
+	}
+	return canonicalSessionCacheRoot(d.cacheRoot())
+}

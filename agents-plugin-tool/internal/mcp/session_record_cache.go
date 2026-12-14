@@ -4,6 +4,8 @@ import (
 	"container/list"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"hash/fnv"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -29,6 +31,14 @@ type SessionRecordCaches struct {
 	maxEntries    int
 	maxBytes      int64
 	maxSeqEntries int
+
+	sessionMu     sync.Mutex
+	sessionClosed bool
+	sessionBound  bool
+	boundRoot     string
+	sessionDB     *sessionDB
+	bindCh        chan struct{}
+	activeDBOps   sync.WaitGroup
 }
 
 func NewSessionRecordCaches() *SessionRecordCaches { return &SessionRecordCaches{} }
@@ -83,6 +93,14 @@ func (s *sessionStore) recordCache(d sessionDirs) *sessionRecordCache {
 		return nil
 	}
 	return s.records.cache(d)
+}
+
+func (s *sessionStore) withSessionDB(d sessionDirs, fn func(db *sessionDB) error) error {
+	var records *SessionRecordCaches
+	if s != nil {
+		records = s.records
+	}
+	return records.withSessionDB(d, fn)
 }
 
 type sessionRecordEntry struct {
@@ -143,18 +161,166 @@ func (c *sessionRecordCache) lineageIndex() *sessionLineage {
 	return c.lineage
 }
 
-// Close releases every root's lineage index handle (flushing queued index
-// writes best-effort and joining compaction). The daemon calls it at
-// shutdown; a later use runs on RAM plus listings and never reopens the
-// index.
-func (r *SessionRecordCaches) Close() error {
+// BindSessions opens and pins the daemon's exclusive sessions.db for
+// cacheRoot. It refuses to reopen a closed registry or rebind a different root.
+func (r *SessionRecordCaches) BindSessions(cacheRoot string) error {
+	if r == nil {
+		return errors.New("session record caches is nil")
+	}
+	root, err := canonicalSessionCacheRoot(cacheRoot)
+	if err != nil {
+		return err
+	}
+	r.sessionMu.Lock()
+	defer r.sessionMu.Unlock()
+
 	r.mu.Lock()
+	if r.sessionClosed {
+		r.mu.Unlock()
+		return errSessionDBClosed
+	}
+	if r.sessionBound {
+		bound := r.boundRoot
+		r.mu.Unlock()
+		if bound != root {
+			return fmt.Errorf("session store already bound to %q, cannot bind %q", bound, root)
+		}
+		return nil
+	}
+	bindCh := make(chan struct{})
+	r.bindCh = bindCh
+	r.mu.Unlock()
+
+	defer func() {
+		r.mu.Lock()
+		r.bindCh = nil
+		r.mu.Unlock()
+		close(bindCh)
+	}()
+
+	r.activeDBOps.Wait()
+
+	d := sessionDirs{
+		sessions: filepath.Join(root, sessionsDirName),
+		legacy:   filepath.Join(root, legacyKeysDirName),
+	}
+	db, err := openSessionDB(d, true)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.sessionBound = true
+	r.boundRoot = root
+	r.sessionDB = db
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *SessionRecordCaches) withSessionDB(d sessionDirs, fn func(db *sessionDB) error) error {
+	if fn == nil {
+		return nil
+	}
+	root, err := canonicalSessionDirsRoot(d)
+	if err != nil {
+		return err
+	}
+	if r == nil {
+		return withUnboundSessionDB(d, root, fn)
+	}
+	for {
+		r.mu.Lock()
+		if r.sessionClosed {
+			r.mu.Unlock()
+			return errSessionDBClosed
+		}
+		if ch := r.bindCh; ch != nil {
+			r.mu.Unlock()
+			<-ch
+			continue
+		}
+		if r.sessionBound {
+			if r.boundRoot != root {
+				bound := r.boundRoot
+				r.mu.Unlock()
+				return fmt.Errorf("session store bound to %q, cannot access %q", bound, root)
+			}
+			db := r.sessionDB
+			if db == nil {
+				r.mu.Unlock()
+				return errSessionDBClosed
+			}
+			r.activeDBOps.Add(1)
+			r.mu.Unlock()
+			defer r.activeDBOps.Done()
+			return fn(db)
+		}
+		r.activeDBOps.Add(1)
+		r.mu.Unlock()
+		defer r.activeDBOps.Done()
+		return withUnboundSessionDB(d, root, fn)
+	}
+}
+
+const unboundSessionDBShards = 64
+
+var unboundSessionDBMu [unboundSessionDBShards]sync.Mutex
+
+func lockUnboundSessionDBRoot(root string) func() {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(root))
+	mu := &unboundSessionDBMu[h.Sum32()%unboundSessionDBShards]
+	mu.Lock()
+	return mu.Unlock
+}
+
+func withUnboundSessionDB(d sessionDirs, root string, fn func(db *sessionDB) error) (retErr error) {
+	unlock := lockUnboundSessionDBRoot(root)
+	defer unlock()
+	db, err := openSessionDB(d, false)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := db.close(); closeErr != nil {
+			if retErr == nil {
+				retErr = closeErr
+			} else {
+				retErr = errors.Join(retErr, closeErr)
+			}
+		}
+	}()
+	return fn(db)
+}
+
+// Close releases the bound sessions.db handle and every root's lineage index
+// handle (flushing queued index writes best-effort and joining compaction).
+// The daemon calls it before releasing its singleton lock; closed registries
+// never reopen sessions.db.
+func (r *SessionRecordCaches) Close() error {
+	if r == nil {
+		return nil
+	}
+	r.sessionMu.Lock()
+	defer r.sessionMu.Unlock()
+
+	r.mu.Lock()
+	r.sessionClosed = true
+	db := r.sessionDB
+	r.sessionDB = nil
 	caches := make([]*sessionRecordCache, 0, len(r.roots))
 	for _, c := range r.roots {
 		caches = append(caches, c)
 	}
 	r.mu.Unlock()
+
+	r.activeDBOps.Wait()
+
 	var errs []error
+	if db != nil {
+		if err := db.close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	for _, c := range caches {
 		c.mu.Lock()
 		l := c.lineage
