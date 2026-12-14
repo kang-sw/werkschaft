@@ -99,11 +99,14 @@ the main checkout. The sublead acquires, owns and releases its worktree with
    frontend, generate package assets, then check them and run Go suites in
    the CI-parity environment documented in
    [ws-mcp](../manuals/ws-mcp.md#development-verification), without Playwright.
-   Per `pref.local-and-thinkpad-verify-before-ci`, require `CI=1` pre-verification
-   on Mac, ThinkPad Windows and OrbStack Linux before freezing the branch,
-   including the tiered release-preflight suite and `WS_SHARD_LOG_DIR` isolation
-   in [testing](../manuals/testing.md#tiered-2-vcpu-contention-stress) and
-   [Host and environment isolation](../manuals/testing.md#host-and-environment-isolation).
+   Per `pref.local-and-thinkpad-verify-before-ci`, require targeted `CI=1`
+   3-OS preflight on changed/touched packages and OS-sensitive seams across
+   Mac, ThinkPad Windows, and OrbStack Linux before freezing the branch,
+   including `WS_SHARD_LOG_DIR` isolation in
+   [testing](../manuals/testing.md#tiered-2-vcpu-contention-stress) and
+   [Host and environment isolation](../manuals/testing.md#host-and-environment-isolation),
+   rather than duplicating the entire full 3-OS CI matrix locally; GHA CI
+   remains the authoritative full 3-OS matrix.
    Baseline drift needing a code fix uses Fix handoff; Main Lead lands it on
    `develop`, then the launching Lead revalidates the eligible cut. If the cut
    changes before freezing, release the provisional checkout and reacquire
@@ -176,9 +179,10 @@ non-target branch destinations are authorized for pushing: the
 for Final Gate approval.
 
 **2-Run CI Cap:** A release attempt allows at most **2 production CI runs**:
-Run 1 on `<release-head>` after full local 3-OS preflight, and at most one
-Fix-handoff cherry-pick, staging re-push, and rerun (Run 2) if Run 1 uncovers a
-genuine issue. Never use production CI as an iterative debugging loop.
+Run 1 on `<release-head>` after targeted local 3-OS preflight (with GHA CI as
+the authoritative full 3-OS matrix), and at most one Fix-handoff cherry-pick,
+staging re-push, and rerun (Run 2) if Run 1 uncovers a genuine issue. Never use
+production CI as an iterative debugging loop.
 
 1. `git push --force-with-lease origin release/<version>`.
    To replace a confirmed abandoned attempt, first fetch its remote branch and
