@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 2d05177e06a18435
+completed: 2026-12-14
 ---
 
 # Electron Desktop window capture instant trigger and full-window attach
@@ -105,3 +106,37 @@ Because `window-camera.cjs` captures app-owned Electron windows (`main` and `sec
    - Add Electron unit tests covering always-on `Ctrl+Shift+A` / `⌘⇧A` from idle (main window, secondary window, forwarded browser card), guard skips (repeat, IME, Alt, DevTools focused, ineligible window, already collecting/overlay open), the `shortcut` event reaching only the main dashboard renderer, one-click `capture(id, target)` on main and secondary windows, `ws:window-camera:capture` sender-predicate rejection and updated preload/IPC key pins, listener disposal on window close, and T0 `arm()` compatibility.
    - Add frontend unit tests (`window-camera` tests) covering `#wcam-pop` one-click capture + T0 fallback (no `capture` key -> `arm`), the shell `shortcut` event (lazy mount on first press, `nosession` toast with no receiver, ignored while not idle), the >`IMG_BYTES` `toolarge` refusal for crop and full-window results, 2-rAF chrome-hide sequencing, full-window attach button producing full-frame payload to `openCaptureNote` -> `addPreviewRegionCapture`, and unchanged drag-to-crop / `reselect` / `Escape` behavior.
    - Run `node frontend/build.mjs --install` (0 warnings), `npm run --prefix frontend typecheck`, `npm run --prefix frontend test`, Electron desktop unit tests, `python scripts/generate-package-assets.py --check`, `go test ./internal/wsi18n/... ./internal/frontendcontract/...`, and targeted `wsdashboard` asset/shell tests.
+
+### Result (753115c) - 2026-12-14
+
+Landed in four commits on `impl/develop/mouth-skype-gains` (`df2bfc1217..753115c`):
+
+- `210b870` contract spine: optional `WindowCamera.capture?(id, target)` and `CaptureEvent { type: "shortcut", target }` in `window-capture-contract.ts`. `ipc-channels.cjs` and `preload.cjs` gain `CAMERA_CAPTURE` (`ws:window-camera:capture`).
+- `f0437b6` Electron: `window-camera.cjs` attaches one persistent `before-input-event` listener per trusted dashboard `webContents` in `ready()` and removes it on `destroyed` or `dispose()`. `idleShortcut` keeps the repeat, IME, Alt, DevTools, eligibility and re-entrancy guards, and forwarded browser cards still go through `cardInput`. A shortcut press from idle emits `shortcut` to the main renderer only. `capture(id, target)` reuses the arm path's `begin()` and `collect()` without the 120 s arm timer. It refuses while collecting or in review and supersedes an armed session. A late `true` never releases the live armed or review id. `native-bridges.cjs` registers `DASHBOARD.CAMERA_CAPTURE` with the sender predicate and calls `camera.dispose()`. `preload.cjs` exposes `capture` plus a 5 s single-use, target-matched shortcut grant.
+- `e8efe81` shell: `mountShellCamera` gains `capture(target, entry)`. `.wcam-opt` calls `select()`, which uses instant capture when `camera.capture` exists and falls back to `arm()` otherwise (T0). `reset` bumps `armSeq`. `dashboard-shell-controls.js` adds `shCamMount`/`shCamShortcut` and one page-lifetime `onEvent` subscription. `js.camera.shortcut.instant` is added in 11 locales.
+- `753115c` overlay: `button.wcam-full` sits in `.wcam-bar` before `.wcam-x`, disabled until the image loads, and its listener is registered through `listen()`. Full-window attach is the degenerate full-frame selection through the shared `selectRegion()` entry, the same seam drag settle uses and where the annotation sibling will slot in. It then runs the same `crop()`/`toBlob` path. `CAPTURE_IMAGE_MAX_BYTES` (10 MiB, equal to `IMG_BYTES`) is checked at Apply before `addPreviewRegionCapture`: an oversized result shows the `js.camera.apply.toolarge` toast and keeps the note open, with no downscaling. The `.wcam-layer .wcam-full` tonal pill has text contrast of 5.80:1 in dark and 5.68:1 in light. `js.camera.overlay.full` and `js.camera.apply.toolarge` are added in 11 locales. There is a new browser scenario `full`.
+
+Decisions:
+
+- The shortcut is accepted while the controller is `idle` or `picking`, and in `picking` it closes the picker. The plan said `idle` only; `picking` was widened because the picker is a pre-capture state with nothing in flight.
+- The preload shortcut grant is needed because main `preventDefault`s the key, so the page gets no user activation for the follow-up `capture()`.
+- The renderer resolves label and source for the shortcut target via `list()`, so the event stays `{ type, target }` and frozen-request matching is unchanged.
+- The old `js.camera.shortcut` hint is kept for the T0 arm fallback.
+- The shell shortcut vm runner is `//go:build browser` because `TestBrowserTagGuard` requires Node-subprocess tests to carry the browser tag.
+
+Verification (integrated at `753115c`):
+
+- `node frontend/build.mjs --install`: 76 bundles, 0 warnings.
+- `npm run --prefix frontend verify`: 3890/3890 pass, frontendcontract ok.
+- `python3 scripts/generate-package-assets.py --check`: no drift.
+- `go test ./internal/wsi18n/... ./internal/frontendcontract/...`: ok.
+- `go test -tags browser -run 'TestWindowCameraBrowser|TestShellCameraShortcutContracts|TestBrowserTagGuard' ./internal/wsdashboard`: ok, all window-camera scenarios including `full` and `flow`. The dark and light overlay-bar captures were inspected: single row, 24px pills aligned with `.wcam-src`/`.wcam-x`.
+- Desktop `npm test`: 708 pass and 7 fail. Every failure is `Cannot find module 'resedit'` in the Windows packaging tests, because `desktop/node_modules` is not installed in this worktree. That gap comes from the environment, not this change; the window-camera, preload and native-bridges tests pass.
+- Full `go test ./internal/wsdashboard/`: the first run hit Go's 10m default timeout at 601 s and failed `TestExecJobsChangedReachesTheRailStream` (SSE budget). The rerun with `-timeout 40m` took 797 s and failed only `TestSwitchReadFreshValidation`. Each passes in isolation (the second 3/3), and neither touches the camera surface.
+
+Review (lite): code-review-lite found no Critical or Important issues. One Minor was left as is: the title of the `window-camera-shell.test.ts` test about `capture` being ignored lists `armed`, a state that test does not exercise. code-review-performance:medium was clean.
+
+
+## Resolution (2026-12-14)
+
+Electron always-on Ctrl+Shift+A / Cmd+Shift+A instant capture, one-click picker capture with T0 arm fallback, and full-window attach with 10 MiB size refusal landed (210b870..753115c).

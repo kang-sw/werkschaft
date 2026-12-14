@@ -931,6 +931,25 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.wcam-layer .wcam-full {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  color: color-mix(in srgb, var(--wb-primary) 78%, var(--wb-fg));
+  font: 600 11.5px/1 var(--wb-sans);
+  white-space: nowrap;
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 28%, transparent);
+  cursor: pointer;
+  flex: none;
+}
+.wcam-layer .wcam-full:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); }
+.wcam-layer .wcam-full:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.wcam-layer .wcam-full:disabled { opacity: .5; cursor: default; }
 .wcam-layer .wcam-x {
   display: grid;
   place-items: center;

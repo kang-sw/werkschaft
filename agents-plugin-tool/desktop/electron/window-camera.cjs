@@ -89,6 +89,7 @@ function createWindowCamera({
   timers = { setTimeout, clearTimeout }, now = timers.now || (() => performance.now()),
 }) {
   const documents = new WeakMap();
+  const shortcuts = new Map();
   let active = null;
 
   function trusted(sender, frame, origin = pinOrigin(pinned())) {
@@ -102,12 +103,26 @@ function createWindowCamera({
     } catch { return false; }
   }
 
+  function listenShortcut(wc) {
+    if (shortcuts.has(wc)) return;
+    const onInput = (event, key) => idleShortcut(wc, event, key);
+    const off = () => {
+      if (!shortcuts.delete(wc)) return;
+      try { wc.removeListener('before-input-event', onInput); } catch {}
+      try { wc.removeListener('destroyed', off); } catch {}
+    };
+    wc.on('before-input-event', onInput);
+    wc.once('destroyed', off);
+    shortcuts.set(wc, off);
+  }
+
   function ready(event) {
     const wc = event.sender, frame = event.senderFrame;
     if (!trusted(wc, frame) || documents.get(wc) === frame) return;
     documents.set(wc, frame);
     // Even a same-origin reload may reuse a WebFrameMain.
     wc.once('did-navigate', () => documents.delete(wc));
+    listenShortcut(wc);
   }
 
   function eligible(win) {
@@ -156,6 +171,10 @@ function createWindowCamera({
 
   const invalidate = () => end(active, 'invalidated');
 
+  function dispose() {
+    for (const off of [...shortcuts.values()]) off();
+  }
+
   function cancel(event, id) {
     if (active && active.id === id && senderIs(event, mainWindow())) end(active);
   }
@@ -178,19 +197,20 @@ function createWindowCamera({
     s.cleanup.push(() => emitter.removeListener(name, fn));
   }
 
-  function arm(event, request) {
+  function begin(event, request, instant) {
+    if (instant && active && active.stage !== 'armed') return null;
     const main = mainWindow();
     if (!onlyKeys(request, ['id', 'target']) || typeof request.id !== 'string' ||
         !/^[a-zA-Z0-9_-]{1,128}$/.test(request.id) || !Number.isSafeInteger(request.target) ||
-        !senderIs(event, main) || !eligible(main)) return false;
+        !senderIs(event, main) || !eligible(main)) return null;
     const target = targets().find(win => win.id === request.target);
-    if (!target) return false;
+    if (!target) return null;
     const wc = target.webContents;
     const s = { main, target, wc, owner: event.sender, receiver: event.senderFrame, frame: wc.mainFrame,
       origin: pinOrigin(pinned()), id: request.id, stage: 'armed', cleanup: [] };
     try {
       s.geometry = geometry(target, screen);
-      if (!s.geometry) return false;
+      if (!s.geometry) return null;
       end(active, active?.id === s.id ? null : 'superseded');
       active = s;
       const stop = () => end(s, 'invalidated');
@@ -206,9 +226,20 @@ function createWindowCamera({
       watch(s, wc, 'zoom-changed', stop);
       watch(s, screen, 'display-metrics-changed', () => valid(s));
       watch(s, wc, 'before-input-event', (e, key) => input(s, e, key));
+      return s;
+    } catch {
+      end(s);
+      return null;
+    }
+  }
+
+  function arm(event, request) {
+    const s = begin(event, request, false);
+    if (!s) return false;
+    try {
       s.timer = timers.setTimeout(() => end(s, 'timeout'), ARM_MS);
-      target.focus();
-      wc.focus();
+      s.target.focus();
+      s.wc.focus();
       return active === s;
     } catch {
       end(s);
@@ -216,16 +247,39 @@ function createWindowCamera({
     }
   }
 
-  function cardInput(dashboard, event, key) {
-    if (active && active.wc === dashboard && active.main === active.target) input(active, event, key);
+  function capture(event, request) {
+    const s = begin(event, request, true);
+    if (!s) return false;
+    try {
+      collect(s);
+      return active === s && s.stage === 'collecting';
+    } catch {
+      end(s);
+      return false;
+    }
   }
 
-  function input(s, event, key) {
-    if (s.stage === 'review') return;
-    const action = shortcut(key, platform);
-    if (!action || (action === 'freeze' && s.stage !== 'armed') || !valid(s) || s.wc.isDevToolsFocused()) return;
+  function idleShortcut(wc, event, key) {
+    if (active || shortcut(key, platform) !== 'freeze') return;
+    let receiver, target;
+    try {
+      const main = mainWindow();
+      const win = getWindows().find(w => w && w.webContents === wc);
+      if (!wc || !eligible(main) || !eligible(win) || wc.isDevToolsFocused()) return;
+      receiver = documents.get(main.webContents);
+      if (!trusted(main.webContents, receiver)) return;
+      target = win.id;
+    } catch { return; }
     event.preventDefault();
-    if (action === 'cancel') return end(s, 'escape');
+    safeSend(receiver, DASHBOARD.CAMERA_EVENT, { type: 'shortcut', target });
+  }
+
+  function cardInput(dashboard, event, key) {
+    if (!active) return idleShortcut(dashboard, event, key);
+    if (active.wc === dashboard && active.main === active.target) input(active, event, key);
+  }
+
+  function collect(s) {
     s.stage = 'collecting';
     s.token = randomUUID();
     s.deadline = now() + COLLECT_MS;
@@ -241,6 +295,15 @@ function createWindowCamera({
       }
     }, COLLECT_MS);
     if (!safeSend(s.frame, DASHBOARD.CAMERA_COLLECT, { id: s.id, token: s.token })) end(s, 'collect', 'failed');
+  }
+
+  function input(s, event, key) {
+    if (s.stage === 'review') return;
+    const action = shortcut(key, platform);
+    if (!action || (action === 'freeze' && s.stage !== 'armed') || !valid(s) || s.wc.isDevToolsFocused()) return;
+    event.preventDefault();
+    if (action === 'cancel') return end(s, 'escape');
+    collect(s);
   }
 
   function collecting(event, payload) {
@@ -306,7 +369,7 @@ function createWindowCamera({
     }
   }
 
-  return { list, arm, cancel, ready, prepared, result, cardInput, invalidate };
+  return { list, arm, capture, cancel, ready, prepared, result, cardInput, invalidate, dispose };
 }
 
 module.exports = { createWindowCamera };

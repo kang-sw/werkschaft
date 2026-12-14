@@ -59,6 +59,7 @@ function setup(t, platform = 'linux') {
   const ready = win => ipc.deliver(C.CAMERA_READY, event(win));
   windows.forEach(ready);
   const arm = (win = main, id = 'a') => ipc.invoke(C.CAMERA_ARM, event(main), { id, target: win.id });
+  const capture = (win = main, id = 'a') => ipc.invoke(C.CAMERA_CAPTURE, event(main), { id, target: win.id });
   const cancel = (id = 'a', sender = main) => ipc.deliver(C.CAMERA_CANCEL, event(sender), id);
   const key = (win, input = control, card = false) => {
     let count = 0;
@@ -72,7 +73,7 @@ function setup(t, platform = 'linux') {
   const reply = (win, data = snapshot, request = collect(win)) =>
     ipc.deliver(C.CAMERA_RESULT, event(win), { ...request, snapshot: JSON.stringify(data) });
   const events = () => main.webContents.sentOn(C.CAMERA_EVENT);
-  return { ipc, timers, runtime, screen, main, aux, windows, ready, arm, cancel, key, prepare,
+  return { ipc, timers, runtime, screen, main, aux, windows, ready, arm, capture, cancel, key, prepare,
     collect, reply, calls, event, events, cards, bridges };
 }
 
@@ -124,7 +125,10 @@ test('only eligible tracked documents can be listed and armed, and controls stay
 test('exclusive target keyDown captures once before suppression and returns only to main', async t => {
   for (const platform of ['linux', 'win32', 'darwin']) {
     const { main, aux, arm, cancel, key, collect, prepare, reply, calls, events, timers } = setup(t, platform);
-    assert.equal(key(aux), 0);
+    assert.equal(key(aux), 1);
+    assert.deepEqual(events(), [{ type: 'shortcut', target: 2 }]);
+    assert.equal(aux.webContents.sentOn(C.CAMERA_EVENT).length, 0);
+    assert.equal(collect(aux), undefined);
     assert.equal(await arm(aux), true);
     assert.deepEqual(calls, ['focus2']);
     assert.equal(key(main), 0);
@@ -147,9 +151,12 @@ test('exclusive target keyDown captures once before suppression and returns only
     reply(aux);
     await tick();
     assert.deepEqual(calls, ['focus2', ['capture', 2], 'hide', 'focus1']);
-    assert.deepEqual(events(), [{ type: 'frozen', frame: {
-      id: 'a', target: 2, source: 'secondary', viewport, snapshot, png_base64: png().toString('base64'),
-    } }]);
+    assert.deepEqual(events(), [
+      { type: 'shortcut', target: 2 },
+      { type: 'frozen', frame: {
+        id: 'a', target: 2, source: 'secondary', viewport, snapshot, png_base64: png().toString('base64'),
+      } },
+    ]);
     assert.equal(aux.webContents.sentOn(C.CAMERA_EVENT).length, 0);
     timers.advance(200000);
     cancel('wrong');
@@ -159,7 +166,7 @@ test('exclusive target keyDown captures once before suppression and returns only
     cancel();
     assert.deepEqual(calls.slice(4), ['restore']);
     assert.equal(timers.pending, 0);
-    assert.equal(aux.webContents.listenerCount('before-input-event'), 0);
+    assert.equal(aux.webContents.listenerCount('before-input-event'), 1);
   }
 });
 
@@ -361,7 +368,11 @@ test('navigation, target loss, timeout and geometry changes retire in-flight cap
   }
   await arm();
   timers.advance(120000);
-  assert.equal(key(main), 0);
+  assert.deepEqual(events().at(-1), { type: 'cancelled', id: 'a', reason: 'timeout' });
+  const collects = main.webContents.sentOn(C.CAMERA_COLLECT).length;
+  assert.equal(key(main), 1);
+  assert.deepEqual(events().at(-1), { type: 'shortcut', target: 1 });
+  assert.equal(main.webContents.sentOn(C.CAMERA_COLLECT).length, collects);
 });
 
 test('review releases native views on hide, close, runtime loss and bridge disposal', async t => {
@@ -421,7 +432,10 @@ test('logical letters isolate camera from reload and DevTools across layouts and
       for (const fields of [{ key: 'ㅁ' }, { key: '' }, { key: 'Unidentified' },
         { key: undefined }, { key: 'a', code: 'KeyQ' }, { key: 'A', code: 'KeyI' }]) {
         const input = { ...variant, ...fields };
-        assert.equal(h.key(h.main, input), 0);
+        const beforeCollect = wc.sentOn(C.CAMERA_COLLECT).length;
+        assert.equal(h.key(h.main, input), 1);
+        assert.deepEqual(h.events().at(-1), { type: 'shortcut', target: 1 });
+        assert.equal(wc.sentOn(C.CAMERA_COLLECT).length, beforeCollect);
         assert.equal(await h.arm(), true);
         assert.equal(h.key(h.main, input), 1);
         const request = h.collect(h.main);
@@ -439,4 +453,228 @@ test('logical letters isolate camera from reload and DevTools across layouts and
       }
     }
   }
+});
+
+test('idle shortcut emits shortcut event to main only for main, secondary and forwarded card', t => {
+  for (const platform of ['linux', 'win32', 'darwin']) {
+    const triggers = platform === 'darwin' ? [control, command] : [control];
+    for (const trigger of triggers) {
+      const { main, aux, key, collect, calls, events } = setup(t, platform);
+      assert.equal(key(main, trigger), 1);
+      assert.equal(key(aux, trigger), 1);
+      assert.equal(key(main, trigger, true), 1);
+      assert.deepEqual(events(), [
+        { type: 'shortcut', target: 1 },
+        { type: 'shortcut', target: 2 },
+        { type: 'shortcut', target: 1 },
+      ]);
+      for (const ev of events()) assert.deepEqual(Object.keys(ev).sort(), ['target', 'type']);
+      assert.equal(aux.webContents.sentOn(C.CAMERA_EVENT).length, 0);
+      assert.equal(collect(main), undefined);
+      assert.equal(collect(aux), undefined);
+      assert.deepEqual(calls, []);
+    }
+  }
+});
+
+test('idle shortcut respects input, focus, eligibility, ready and active-stage guards', async t => {
+  const { main, aux, capture, cancel, key, prepare, reply, events, ready } = setup(t, 'linux');
+  for (const bad of [
+    { ...control, isAutoRepeat: true },
+    { ...control, isComposing: true },
+    { ...control, alt: true },
+    { ...control, type: 'keyUp' },
+    { ...control, meta: true },
+    { ...control, key: 'R', code: 'KeyR' },
+    command,
+    escape,
+  ]) {
+    assert.equal(key(main, bad), 0);
+    assert.equal(key(aux, bad), 0);
+    assert.equal(key(main, bad, true), 0);
+  }
+  assert.deepEqual(events(), []);
+
+  // DevTools focused suppresses idle shortcut on direct and forwarded inputs.
+  main.webContents.isDevToolsFocused = () => true;
+  assert.equal(key(main), 0);
+  assert.equal(key(main, control, true), 0);
+  main.webContents.isDevToolsFocused = () => false;
+  aux.webContents.isDevToolsFocused = () => true;
+  assert.equal(key(aux), 0);
+  aux.webContents.isDevToolsFocused = () => false;
+  assert.deepEqual(events(), []);
+
+  // Eligibility and readiness guards on target and main windows.
+  const auxUrl = aux.webContents.getURL();
+  for (const [apply, restore] of [
+    [() => { aux.isVisible = () => false; }, () => { aux.isVisible = () => true; }],
+    [() => { aux.minimized = true; }, () => { aux.minimized = false; }],
+    [() => { aux.webContents.isLoadingMainFrame = () => true; }, () => { aux.webContents.isLoadingMainFrame = () => false; }],
+    [() => { aux.webContents.navigate('https://evil.test/'); }, () => { aux.webContents.navigate(auxUrl); }],
+    [() => { aux.webContents.mainFrame.origin = 'null'; }, () => { aux.webContents.mainFrame.origin = ORIGIN; }],
+    [() => { aux.webContents.emit('did-navigate'); }, () => { ready(aux); }],
+    [() => { main.minimized = true; }, () => { main.minimized = false; }],
+    [() => { main.webContents.emit('did-navigate'); }, () => { ready(main); }],
+  ]) {
+    apply();
+    assert.equal(key(aux), 0);
+    restore();
+  }
+  assert.deepEqual(events(), []);
+
+  // Active stages (collecting and review) block idle shortcuts on all windows.
+  assert.equal(await capture(main, 'c1'), true);
+  assert.equal(key(main), 0);
+  assert.equal(key(aux), 0);
+  assert.equal(key(main, control, true), 0);
+  prepare(main);
+  reply(main);
+  await tick();
+  assert.equal(events().length, 1);
+  assert.equal(events()[0].type, 'frozen');
+  assert.equal(key(main), 0);
+  assert.equal(key(aux), 0);
+  assert.equal(key(main, control, true), 0);
+  assert.equal(events().length, 1);
+  cancel('c1');
+  assert.equal(key(aux), 1);
+  assert.deepEqual(events().at(-1), { type: 'shortcut', target: 2 });
+});
+
+test('instant capture collects immediately on main and secondary with the same frozen frame shape as arm', async t => {
+  const { main, aux, capture, cancel, key, collect, prepare, reply, calls, events, timers } = setup(t);
+  // Main window: immediate COLLECT without focusing, capturePage only at PREPARED.
+  assert.equal(await capture(main, 'm1'), true);
+  assert.deepEqual(calls, []);
+  assert.equal(collect(main).id, 'm1');
+  prepare(main);
+  assert.deepEqual(calls, [['capture', 1]]);
+  reply(main);
+  await tick();
+  assert.deepEqual(calls, [['capture', 1], 'hide', 'focus1']);
+  assert.deepEqual(events(), [{ type: 'frozen', frame: {
+    id: 'm1', target: 1, source: 'main', viewport, snapshot, png_base64: png().toString('base64'),
+  } }]);
+  assert.equal(aux.webContents.sentOn(C.CAMERA_EVENT).length, 0);
+  cancel('m1');
+  assert.equal(calls.at(-1), 'restore');
+  assert.equal(timers.pending, 0);
+
+  // Main window without PREPARED fails with chrome.
+  assert.equal(await capture(main, 'm2'), true);
+  reply(main);
+  timers.advance(750);
+  assert.deepEqual(events().at(-1), { type: 'failed', id: 'm2', reason: 'chrome' });
+
+  // Secondary window: immediate COLLECT without focusing aux, same frozen frame shape.
+  calls.length = 0;
+  assert.equal(await capture(aux, 's1'), true);
+  assert.deepEqual(calls, []);
+  assert.equal(collect(aux).id, 's1');
+  prepare(aux);
+  reply(aux);
+  await tick();
+  assert.deepEqual(calls, [['capture', 2], 'hide', 'focus1']);
+  assert.deepEqual(events().at(-1), { type: 'frozen', frame: {
+    id: 's1', target: 2, source: 'secondary', viewport, snapshot, png_base64: png().toString('base64'),
+  } });
+  cancel('s1');
+
+  // Secondary without PREPARED falls back to native geometry.
+  assert.equal(await capture(aux, 's2'), true);
+  timers.advance(750);
+  await tick();
+  assert.equal(events().at(-1).type, 'frozen');
+  assert.equal(events().at(-1).frame.id, 's2');
+  assert.deepEqual(events().at(-1).frame.viewport, viewport);
+  assert.equal(events().at(-1).frame.snapshot, null);
+  cancel('s2');
+
+  // Escape cancels while collecting (direct target and forwarded card for main).
+  assert.equal(await capture(aux, 's3'), true);
+  assert.equal(key(aux, escape), 1);
+  assert.deepEqual(events().at(-1), { type: 'cancelled', id: 's3', reason: 'escape' });
+  assert.equal(timers.pending, 0);
+  assert.equal(await capture(main, 'm3'), true);
+  assert.equal(key(main, escape, true), 1);
+  assert.deepEqual(events().at(-1), { type: 'cancelled', id: 'm3', reason: 'escape' });
+  assert.equal(timers.pending, 0);
+});
+
+test('instant capture enforces main-only gate, validation, active-stage refusal and armed superseding', async t => {
+  const { ipc, main, aux, arm, capture, cancel, collect, prepare, reply, calls, events, event, timers } = setup(t);
+  // Secondary sender refused by main-only predicate.
+  assert.equal(await ipc.invoke(C.CAMERA_CAPTURE, event(aux), { id: 'a', target: 1 }), false);
+  // Bad payloads refused with no side effects.
+  for (const req of [
+    null, undefined, {}, { id: '', target: 1 }, { id: 'a'.repeat(129), target: 1 },
+    { id: 'bad id', target: 1 }, { id: 'a', target: 7 }, { id: 'a', target: 1.5 },
+    { id: 'a', target: 1, extra: true },
+  ]) assert.equal(await ipc.invoke(C.CAMERA_CAPTURE, event(main), req), false);
+  assert.equal(collect(main), undefined);
+  assert.deepEqual(events(), []);
+
+  // Capture supersedes an armed session (emitting superseded for different id, silent for same id).
+  assert.equal(await arm(aux, 'arm1'), true);
+  assert.equal(await capture(main, 'cap1'), true);
+  assert.deepEqual(events(), [{ type: 'cancelled', id: 'arm1', reason: 'superseded' }]);
+  assert.equal(collect(main).id, 'cap1');
+  assert.equal(collect(aux), undefined);
+
+  // Refused while collecting: active capture continues undisturbed.
+  assert.equal(await capture(aux, 'cap2'), false);
+  assert.equal(collect(aux), undefined);
+  prepare(main);
+  reply(main);
+  await tick();
+  assert.equal(events().at(-1).type, 'frozen');
+  assert.equal(events().at(-1).frame.id, 'cap1');
+
+  // Refused while review (overlay open): no side effects, cards stay suppressed.
+  const eventCount = events().length;
+  const callCount = calls.length;
+  assert.equal(await capture(main, 'cap3'), false);
+  assert.equal(await capture(aux, 'cap4'), false);
+  assert.equal(events().length, eventCount);
+  assert.equal(calls.length, callCount);
+  cancel('cap1');
+
+  // Superseding armed with the same id emits no superseded event.
+  assert.equal(await arm(main, 'same'), true);
+  const beforeSame = events().length;
+  assert.equal(await capture(main, 'same'), true);
+  assert.equal(events().length, beforeSame);
+  cancel('same');
+  assert.equal(timers.pending, 0);
+});
+
+test('persistent shortcut listeners detach on webContents destroyed and bridge dispose', t => {
+  const { main, aux, ready, key, events, bridges } = setup(t);
+  assert.equal(main.webContents.listenerCount('before-input-event'), 1);
+  assert.equal(main.webContents.listenerCount('destroyed'), 1);
+  assert.equal(aux.webContents.listenerCount('before-input-event'), 1);
+  assert.equal(aux.webContents.listenerCount('destroyed'), 1);
+
+  // Repeat ready on same webContents (even after did-navigate) stays a single listener.
+  ready(aux);
+  aux.webContents.emit('did-navigate');
+  ready(aux);
+  assert.equal(aux.webContents.listenerCount('before-input-event'), 1);
+  assert.equal(aux.webContents.listenerCount('destroyed'), 1);
+
+  // Destroying a secondary webContents removes its persistent listeners only.
+  aux.webContents.emit('destroyed');
+  assert.equal(aux.webContents.listenerCount('before-input-event'), 0);
+  assert.equal(aux.webContents.listenerCount('destroyed'), 0);
+  assert.equal(main.webContents.listenerCount('before-input-event'), 1);
+
+  // Disposing bridges detaches remaining persistent listeners and is idempotent.
+  bridges.dispose();
+  bridges.dispose();
+  bridges.camera.dispose();
+  assert.equal(main.webContents.listenerCount('before-input-event'), 0);
+  assert.equal(main.webContents.listenerCount('destroyed'), 0);
+  assert.equal(key(main), 0);
+  assert.deepEqual(events(), []);
 });
