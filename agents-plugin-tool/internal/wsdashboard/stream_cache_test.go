@@ -310,7 +310,21 @@ func withRefresh(o *DaemonOptions) {
 func (f *pageFixture) waitSkipping(t *testing.T) {
 	t.Helper()
 	skips := f.d.stats.RefreshSkips.Load()
-	waitFor(t, "the refresh tick to skip", func() bool { return f.d.stats.RefreshSkips.Load() >= skips+2 })
+	wstestutil.WaitFor(t, 10*time.Second, "the refresh tick to skip", func() (bool, string) {
+		got := f.d.stats.RefreshSkips.Load()
+		return got >= skips+2, fmt.Sprintf("skips=%d want >=%d", got, skips+2)
+	})
+}
+
+func startStaticRefreshFixture(t *testing.T) *pageFixture {
+	t.Helper()
+	f := startPageFixture(t, withRefresh, func(o *DaemonOptions) { o.noArchiveWorker = true })
+	if f.d.archive != nil {
+		wstestutil.WaitSignal(t, "archive startup ready", f.d.archive.expiryReady)
+	}
+	f.d.hudTiers.close()
+	f.d.tierBadges.close()
+	return f
 }
 
 // TestRefreshTickSkipsUntilAKeyPartChanges pins the refresh skip: a tick
@@ -322,7 +336,7 @@ func TestRefreshTickSkipsUntilAKeyPartChanges(t *testing.T) {
 		t.Skip("heavy fixture: repeated real-time stream settling")
 	}
 
-	f := startPageFixture(t, withRefresh)
+	f := startStaticRefreshFixture(t)
 	ready := filepath.Join(t.TempDir(), "ready")
 	if err := os.MkdirAll(ready, 0o755); err != nil {
 		t.Fatal(err)
@@ -385,7 +399,7 @@ func TestRefreshTickRereadsContactLiveness(t *testing.T) {
 		t.Skip("heavy fixture: repeated real-time stream settling")
 	}
 
-	f := startPageFixture(t, withRefresh)
+	f := startStaticRefreshFixture(t)
 	page := f.src.page("livesession")
 	page.Contacts = append(page.Contacts, Contact{Address: "far@machine", LastExchange: time.Now()})
 	f.src.setPage("livesession", page)
@@ -555,7 +569,7 @@ func TestWokenPageSkipsTheNextTick(t *testing.T) {
 		t.Skip("heavy fixture: repeated real-time stream settling")
 	}
 
-	f := startPageFixture(t, withRefresh)
+	f := startStaticRefreshFixture(t)
 	events := openStream(t, f.base+"/s/boardsession/events")
 	quiet(t, events)
 	f.waitSkipping(t)

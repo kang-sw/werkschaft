@@ -508,14 +508,19 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	r.planUsage.projectContextUsage(view.Band.Context, replyID, r.clock().UnixMilli())
 	r.planUsage.projectHUDUsage(view.Tree.HUD.Roots, r.clock().UnixMilli())
 	if r.tiers != nil {
-		r.tiers.project(view.Tree.HUD.Roots, s.Registration.Project, r.tierOptions, r.clock(), func(id string) string {
-			if r.index != nil {
-				if session, ok := r.index.Session(id); ok {
-					return session.Registration.Project
+		now := r.clock()
+		if len(view.Tree.HUD.Roots) > 0 {
+			r.tiers.project(view.Tree.HUD.Roots, s.Registration.Project, r.tierOptions, now, func(id string) string {
+				if r.index != nil {
+					if session, ok := r.index.Session(id); ok {
+						return session.Registration.Project
+					}
 				}
-			}
-			return ""
-		})
+				return ""
+			})
+		} else {
+			r.tiers.get(s.Registration.Project, r.tierOptions, now)
+		}
 	}
 	r.timing.End("conv", started, "")
 	metaStart := r.timing.Start()
