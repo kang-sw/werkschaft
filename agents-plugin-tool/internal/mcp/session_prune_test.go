@@ -39,36 +39,38 @@ func mtimeOf(t *testing.T, path string) time.Time {
 }
 
 // TestLookupTouchesStaleRecordAndGuardsRepeat covers the touch-guard
-// requirement: lookup() on a stale record (mtime older than touchGuardWindow)
-// refreshes the mtime, but an immediate second lookup does not advance it
-// again (throttled within the guard window).
+// requirement: lookup() on a stale record (last_touched_at older than
+// touchGuardWindow) refreshes SQLite last_touched_at, while a repeat lookup
+// within touchGuardWindow is throttled and does not advance it again.
 func TestLookupTouchesStaleRecordAndGuardsRepeat(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	now := time.Now().Truncate(time.Second)
 	s := newSessionStore()
+	s.now = func() time.Time { return now }
 	key, err := s.mint("/some/root", roleLead, "")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	path := splitKeyPath(t, s, key)
-	backdateMtime(t, path, touchGuardWindow+time.Minute)
-	staleMtime := mtimeOf(t, path)
+	stale := now.Add(-(touchGuardWindow + time.Minute))
+	sessionTestSetTouched(t, s, key, stale)
 
 	if _, ok := s.lookup(key); !ok {
 		t.Fatalf("lookup(%q) failed", key)
 	}
-	refreshed := mtimeOf(t, path)
-	if !refreshed.After(staleMtime) {
-		t.Fatalf("lookup on stale record did not refresh mtime: before=%v after=%v", staleMtime, refreshed)
+	refreshed := sessionTestTouched(t, s, key)
+	if !refreshed.Equal(now) {
+		t.Fatalf("lookup on stale record did not refresh last_touched_at: got=%v want=%v (stale=%v)", refreshed, now, stale)
 	}
 
-	// Immediate second lookup: within touchGuardWindow of the first touch, so
-	// the mtime must not advance again.
+	// Subsequent lookup within touchGuardWindow: throttled, so last_touched_at
+	// must not advance to the newer clock value.
+	now = now.Add(time.Minute)
 	if _, ok := s.lookup(key); !ok {
 		t.Fatalf("second lookup(%q) failed", key)
 	}
-	again := mtimeOf(t, path)
+	again := sessionTestTouched(t, s, key)
 	if !again.Equal(refreshed) {
-		t.Fatalf("lookup within touch guard window advanced mtime again: first=%v second=%v", refreshed, again)
+		t.Fatalf("lookup within touch guard window advanced last_touched_at again: first=%v second=%v", refreshed, again)
 	}
 }
 
@@ -77,41 +79,37 @@ func TestLookupTouchesStaleRecordAndGuardsRepeat(t *testing.T) {
 // must get its own touch call.
 func TestReadStateTouchesRecord(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	now := time.Now().Truncate(time.Second)
 	s := newSessionStore()
+	s.now = func() time.Time { return now }
 	key, err := s.mint("/some/root", roleLead, "")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	path := splitKeyPath(t, s, key)
-	backdateMtime(t, path, touchGuardWindow+time.Minute)
-	staleMtime := mtimeOf(t, path)
+	stale := now.Add(-(touchGuardWindow + time.Minute))
+	sessionTestSetTouched(t, s, key, stale)
 
 	if _, ok := s.readState(key, partAll); !ok {
 		t.Fatalf("readState(%q) failed", key)
 	}
-	refreshed := mtimeOf(t, path)
-	if !refreshed.After(staleMtime) {
-		t.Fatalf("readState did not refresh mtime: before=%v after=%v", staleMtime, refreshed)
+	if refreshed := sessionTestTouched(t, s, key); !refreshed.Equal(now) {
+		t.Fatalf("readState did not refresh last_touched_at: got=%v want=%v (stale=%v)", refreshed, now, stale)
 	}
 }
 
 // Note: an MCP-surface variant of the readState touch test (driving it via
 // ws.todo.list) was deliberately not added here. server.go's pre-dispatch
-// keyed-capability gate (server.go:512-518) calls s.sessions.lookup(keyStr)
-// for every keyed call, and lookup() itself touches — so a record's mtime is
-// already refreshed by the gate before readState's own touch call in the
-// dispatched tool handler runs. That would make such a test pass even if
-// readState's own s.touch line were deleted, i.e. false confidence in
-// exactly the line it claims to cover. TestReadStateTouchesRecord above
-// calls readState directly, independent of the gate, and is the correct
-// place to pin this seam's behavior.
+// keyed-capability gate calls s.sessions.lookup(keyStr) for every keyed call,
+// and lookup() itself touches — so last_touched_at is already refreshed by the
+// gate before readState's own touch call in the dispatched tool handler runs.
+// TestReadStateTouchesRecord above calls readState directly, independent of the
+// gate, and is the correct place to pin this seam's behavior.
 
 // TestGetOverrideAndListOverrideKeysTouchRecord covers the two override-read
-// seams (session_config_adapter's wsconfig.SessionReader path) named
-// explicitly by the ticket as bypass seams.
+// seams (session_config_adapter's wsconfig.SessionReader path).
 func TestGetOverrideAndListOverrideKeysTouchRecord(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	now := time.Now()
+	now := time.Now().Truncate(time.Second)
 	s := newSessionStore()
 	s.now = func() time.Time { return now }
 	key, err := s.mint("/some/root", roleLead, "")
@@ -121,38 +119,35 @@ func TestGetOverrideAndListOverrideKeysTouchRecord(t *testing.T) {
 	if err := s.setOverride(key, "some.item", "value"); err != nil {
 		t.Fatalf("setOverride: %v", err)
 	}
-	path := splitKeyPath(t, s, key)
 
 	// getOverride
-	backdateMtime(t, path, touchGuardWindow+time.Minute)
-	staleMtime := mtimeOf(t, path)
+	stale := now.Add(-(touchGuardWindow + time.Minute))
+	sessionTestSetTouched(t, s, key, stale)
 	if _, ok := s.getOverride(key, "some.item"); !ok {
 		t.Fatalf("getOverride did not find the item")
 	}
-	refreshed := mtimeOf(t, path)
-	if !refreshed.After(staleMtime) {
-		t.Fatalf("getOverride did not refresh mtime: before=%v after=%v", staleMtime, refreshed)
+	if refreshed := sessionTestTouched(t, s, key); !refreshed.Equal(now) {
+		t.Fatalf("getOverride did not refresh last_touched_at: got=%v want=%v (stale=%v)", refreshed, now, stale)
 	}
 
 	// listOverrideKeys (after touchGuardWindow elapses)
 	now = now.Add(touchGuardWindow + time.Minute)
-	backdateMtime(t, path, touchGuardWindow+time.Minute)
-	staleMtime = mtimeOf(t, path)
 	if keys := s.listOverrideKeys(key); len(keys) != 1 {
 		t.Fatalf("listOverrideKeys = %v, want 1 entry", keys)
 	}
-	refreshed = mtimeOf(t, path)
-	if !refreshed.After(staleMtime) {
-		t.Fatalf("listOverrideKeys did not refresh mtime: before=%v after=%v", staleMtime, refreshed)
+	if refreshed := sessionTestTouched(t, s, key); !refreshed.Equal(now) {
+		t.Fatalf("listOverrideKeys did not refresh last_touched_at: got=%v want=%v", refreshed, now)
 	}
 }
 
 // TestChildrenTouchesOnlyParentKey confirms children() touches parentKey's own
-// record but does not touch every record visited while walking the directory
-// to build the adjacency map.
+// record in sessions.db but does not touch descendant records visited during
+// the walk.
 func TestChildrenTouchesOnlyParentKey(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	now := time.Now().Truncate(time.Second)
 	s := newSessionStore()
+	s.now = func() time.Time { return now }
 	parentKey, err := s.mint("/parent/root", roleLead, "")
 	if err != nil {
 		t.Fatalf("mint parent: %v", err)
@@ -161,23 +156,24 @@ func TestChildrenTouchesOnlyParentKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint child: %v", err)
 	}
-	parentPath := splitKeyPath(t, s, parentKey)
-	childPath := splitKeyPath(t, s, childKey)
+	stale := now.Add(-(touchGuardWindow + time.Minute))
+	sessionTestSetTouched(t, s, parentKey, stale)
+	sessionTestSetTouched(t, s, childKey, stale)
 
-	backdateMtime(t, parentPath, touchGuardWindow+time.Minute)
-	backdateMtime(t, childPath, touchGuardWindow+time.Minute)
-	staleParent := mtimeOf(t, parentPath)
-	staleChild := mtimeOf(t, childPath)
-
-	if _, err := s.children(parentKey, 0); err != nil {
+	children, err := s.children(parentKey, 0)
+	if err != nil {
 		t.Fatalf("children: %v", err)
 	}
-
-	if refreshed := mtimeOf(t, parentPath); !refreshed.After(staleParent) {
-		t.Fatalf("children did not touch parentKey's own record: before=%v after=%v", staleParent, refreshed)
+	if len(children) != 1 || children[0].key != childKey {
+		t.Fatalf("children = %#v, want [%s]", children, childKey)
 	}
-	if still := mtimeOf(t, childPath); !still.Equal(staleChild) {
-		t.Fatalf("children must not touch scanned child records: before=%v after=%v", staleChild, still)
+
+	// Causal barrier: parentKey's touch committed before asserting childKey stayed untouched.
+	if refreshed := sessionTestTouched(t, s, parentKey); !refreshed.Equal(now) {
+		t.Fatalf("children did not touch parentKey's own record: got=%v want=%v (stale=%v)", refreshed, now, stale)
+	}
+	if still := sessionTestTouched(t, s, childKey); !still.Equal(stale) {
+		t.Fatalf("children must not touch scanned child records: got=%v want=%v", still, stale)
 	}
 }
 
@@ -185,8 +181,8 @@ func TestChildrenTouchesOnlyParentKey(t *testing.T) {
 
 // TestSessionPruneMaybePruneNoOpProtectsLegacyAndSkipsMarker verifies that
 // synchronous maybePrune (and ws.ferrule calling it) writes no .prune-marker
-// and preserves stale split, legacy, malformed, and mailbox-history files on
-// disk for rollback safety.
+// and preserves stale split, legacy, malformed, mailbox-history, and DB rows
+// for rollback safety.
 func TestSessionPruneMaybePruneNoOpProtectsLegacyAndSkipsMarker(t *testing.T) {
 	useLeadProfile(t)
 	cache := wstestutil.CanonicalTempDir(t)
@@ -199,24 +195,24 @@ func TestSessionPruneMaybePruneNoOpProtectsLegacyAndSkipsMarker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dirs: %v", err)
 	}
-	staleKey, err := server.sessions.mint("/stale/root", roleLead, "")
-	if err != nil {
-		t.Fatalf("mint stale: %v", err)
-	}
-	staleSplit := splitKeyPath(t, server.sessions, staleKey)
-	backdateMtime(t, staleSplit, keyRetentionAge+time.Hour)
+	staleAt := time.Now().Add(-(keyRetentionAge + time.Hour)).Truncate(time.Second)
 
-	staleLegacy := writeRawLegacyRecordForTest(t, server.sessions, "stale-legacy-00", `{"schema_version":1,"root":"/stale","scope":"lead"}`)
-	backdateMtime(t, staleLegacy, keyRetentionAge+time.Hour)
-
-	malformedLegacy := writeRawLegacyRecordForTest(t, server.sessions, "not-valid-json", "{not valid json")
-	backdateMtime(t, malformedLegacy, keyRetentionAge+time.Hour)
+	// Genuine legacy import/rollback fixtures seeded on disk before opening sessions.db.
+	staleSplit := writeSplitFixtureFile(t, d, "stale-split-00", partKey.fileName(), []byte(`{"schema_version":2,"root":"/stale","scope":"lead"}`), staleAt)
+	staleLegacy := writeSingleLegacyFixtureFile(t, d, "stale-legacy-00", []byte(`{"schema_version":1,"root":"/stale","scope":"lead"}`), staleAt)
+	malformedLegacy := writeSingleLegacyFixtureFile(t, d, "not-valid-json", []byte("{not valid json"), staleAt)
 
 	staleHistory := filepath.Join(cache, wsmailbox.HistoryDirName, "stale-history")
 	if err := os.MkdirAll(staleHistory, 0o755); err != nil {
 		t.Fatalf("mkdir history: %v", err)
 	}
 	backdateMtime(t, staleHistory, keyRetentionAge+time.Hour)
+
+	staleDBKey, err := server.sessions.mint("/stale/db", roleLead, "")
+	if err != nil {
+		t.Fatalf("mint stale: %v", err)
+	}
+	sessionTestSetTouched(t, server.sessions, staleDBKey, staleAt)
 
 	for i := 1; i <= 2; i++ {
 		resp := callLogin(t, server, i, root, nil)
@@ -234,6 +230,9 @@ func TestSessionPruneMaybePruneNoOpProtectsLegacyAndSkipsMarker(t *testing.T) {
 		if _, err := os.Stat(keep); err != nil {
 			t.Fatalf("legacy artifact %q was deleted by no-op maybePrune: %v", keep, err)
 		}
+	}
+	if got := sessionTestTouched(t, server.sessions, staleDBKey); !got.Equal(staleAt) {
+		t.Fatalf("stale DB row altered by no-op maybePrune: got %v, want %v", got, staleAt)
 	}
 }
 
