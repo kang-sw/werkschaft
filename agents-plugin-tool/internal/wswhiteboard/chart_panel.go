@@ -11,7 +11,8 @@ import (
 // Replay only bodies that could contain entity-originated chart markup.
 // Raw and CDATA content are authored markup, not entity examples.
 func panelChartEntities(cmd command) ([]int, error) {
-	if !chartHasOpening(cmd.Body) {
+	// A replacement may supply only the opening '<' of a tag.
+	if !strings.Contains(cmd.Body, "<") || (cmd.Tag != "wb:new" && !chartHasOpening(cmd.Body)) {
 		return nil, nil
 	}
 	if cmd.Source == "" {

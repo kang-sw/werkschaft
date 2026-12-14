@@ -70,9 +70,14 @@ func TestChartPanelSplicedEntityOpeningNoRead(t *testing.T) {
 	if len(calls) != 0 {
 		t.Fatalf("entity-generated opening read source after splicing: %v", calls)
 	}
-	es := entries(t, st, "t")
-	if !strings.Contains(es[len(es)-1].Text, `<v:chart src="spec.json"/>`) {
-		t.Fatal("escaped example was expanded")
+	var latest string
+	for _, e := range entries(t, st, "t") {
+		if e.Kind == EntryPanel {
+			latest = e.Text
+		}
+	}
+	if latest != `<ws:view><v:chart src="spec.json"/></ws:view>` {
+		t.Fatalf("escaped example changed: %q", latest)
 	}
 }
 
