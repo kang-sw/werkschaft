@@ -141,3 +141,55 @@ Checkpoint: land steps 1–2 (backend state + emission) with the `internal/wsage
   - `node agents-plugin-tool/frontend/build.mjs` (and TS typecheck / embedded asset parity checks).
   - `gofmt`, `go vet`, `GOOS=windows go vet`, `TestTestwaitRatchet`.
   - Heavy package `-race` suites via `ws/exec.locked` (without `lane`): `./internal/wsagent/...`, `./internal/wsdashboard/...`, `./internal/wslive/...`, `./internal/wsi18n/...`.
+
+### Result (1b7bdbfb62) - 2026-12-14
+
+Landed in `5a182ee861..1b7bdbfb62` on `impl/develop/dwarf-swoop-sixth`:
+
+- **Backend (`5a182ee861`, `ee42880ad6`):**
+  - `AgentSessionMeta.Compacting` is set from `!closed && c.cmpActive`. It stays RAM-only.
+  - `startPooledRotation` emits `CompactStart` inside `if retired`, before `retireBeforeSummary`, and sets the per-rotation flag `externalRotationInput.earlyCompactStart`. This start goes to the live slot only, via the new `conv.applyRAM`, so the pooled-summary I/O budget is unchanged.
+  - `finishExternalSessionRotation` emits its own start only when `!in.earlyCompactStart || !c.compacting`.
+  - Each of these paths emits exactly one `CompactFailed` and clears `cmpActive`: retire error, quit abort, closed/quitting abort, and a finish failure before or after `started`. The helpers are `failEarlyCompactStart` and `failStartedRotation`.
+  - `compactEvent(CompactFailed)` no longer clears a `Stage == retired` handoff during a daemon quit (`quitKeepsRetiredHandoff`), so a restart still completes the rotation.
+  - `publishCompaction` calls `c.changed(false)` only when `cmpActive` flips.
+- **Dashboard (`3c856dafb7`):**
+  - New `Compacting` on `RailRow`, `SessionView` and `IndexRow`, gated by the `sessionCompacting` helper: hosted, live, not archived, not `pending_deletion`.
+  - While compacting, `Exit` is masked, `Stopped()` is false, and the row has `Working` and `RailActCompacting`; this holds even when the snapshot lags.
+  - Hover: `Stale` is false.
+  - Templates: `rrow` gets no `.stopped` and no `rstate`. The hover shows `rhc-pill compact`. `srow` shows the compacting phase. `r-head` shows `phase compacting` plus a spinner, hides `nolive`, and sets `data-compacting="1"` on the `.tph-id[data-process-running]` span.
+  - `sessionStamp` includes the compacting bit, so SSE re-renders on a flip.
+  - New `.rhc-pill.compact` style, using `--wb-ph-compact` / `--wb-on-ph-compact`.
+- **Secondary surfaces (`5145cac420`, `36d1ae6ee4`, `1b7bdbfb62`):**
+  - Remote chat: in `entryWithOwners`, a hosted compacting session reports `active` / `busy` / `AutoWake` (Go only; `broker.ts` is unchanged).
+  - Companion relay: `sessionInactive()` ignores `data-process-running="0"` while compacting.
+  - `dashboard-leads.js` adds `compacting` to the `agent-state` payload.
+  - Brain: `syncBrainControls` checks `compacting` before `running`/`idle`/`stopped` and labels it with `js.hud.compacting`. Stop is disabled and Interrupt is hidden while compacting.
+  - `ko.json`: `rail.act.compacting` is now `"압축 중"`.
+
+Verification:
+- Static: `gofmt -l` on the changed Go files is clean apart from `pageview.go`. Its `activeChild` one-liner already fails gofmt at base `bf501292dd`, and no line this ticket added is affected.
+- `go vet` and `GOOS=windows go vet` on wsagent, wsdashboard, wslive and wsi18n: ok, 0 warnings.
+- `TestTestwaitRatchet`: ok.
+- Frontend: `node frontend/build.mjs` built 74 bundles with no tracked diff. `npm run typecheck`: ok. `broker.test.ts`: 33/33.
+- wsdashboard JS: relay, messenger, harness-switch, compact-agent-state and testdata suites pass 92/93. The one failure, `delegated Interrupt validates parent...` (`inlineRows` ReferenceError), also fails on the base tree.
+- `go test -race ./internal/wslive/... ./internal/wsi18n/...`: ok.
+- `go test -race ./internal/wsagent/...`: 0 data races. `TestBoardNoticeEmptyIncarnationAndReopen` and `TestAgyCrossHarnessCallersSpawnOnEveryRoute` failed because the `git rev-parse` subprocess crashed (segfault / TSAN CHECK). Both pass when re-run alone with `-race`.
+- `go test -race ./internal/wsdashboard/...`:
+  - `TestScriptBundlesExposeServingParts` failed because the messenger JS was edited while the suite was running.
+  - `TestCompanionDirectorBrainPuppeteerBusAndTriggers` failed on a test-harness race on `f.d.config` in `companion_puppeteer_test.go:32`, a file this ticket did not touch.
+  - Both pass when re-run alone with `-race`.
+- New tests:
+  - `retire_first_compaction_ui_test.go`: early start before retire; abort paths; quit keeps the handoff, for lead and worker; dedup on the sync path; notify only on a flip.
+  - `rail_compacting_test.go`.
+  - `TestRemoteSessionDirectoryCompactingOverridesStopped`.
+  - JS cases in the relay, leads and messenger tests.
+- Review (lite): `code-review-lite` and `code-review-performance:medium` were both clean, with Minors only. Fixed in `1b7bdbfb62`: Brain Interrupt is hidden while compacting, and the remote-directory `SessionMeta` lookup is gated on Hosted.
+
+Decisions:
+- The early `CompactStart` is published RAM-only, because a snapshot write there would exceed the pooled-summary I/O budget.
+- A daemon quit still emits an in-memory `CompactFailed`, but it keeps the retired handoff.
+- The `session_peers.go` peer list (`railRow` without `AgentMeta`) still shows a compacting peer as stopped. That list is out of scope.
+- Review Minors left open:
+  - Worker conversations now also call `r.notify` when `cmpActive` flips. This only happens on a flip, so the cost is small.
+  - The summarizer's `summaryPending != p` early return relies on every canceller ending compaction itself. All current cancellers do.
