@@ -11,10 +11,11 @@
     var headEl = doc.querySelector("#r-head .tph-id[data-process-running]");
     var status = st ? String(st.status || "") : gone ? "closed" : running ? "running" : "idle";
     var process = st ? !!st.process : headEl ? headEl.getAttribute("data-process-running") === "1" : running;
-    if (status === "closed" || status === "handed_off") { running = false; process = false; }
+    var compacting = st ? !!st.compacting : !!(headEl && headEl.getAttribute("data-compacting") === "1");
+    if (status === "closed" || status === "handed_off") { running = false; process = false; compacting = false; }
     var payload = {
       wsCompanionCompact: "agent-state", rid: String(rid || ""), status: status,
-      process: process, running: running,
+      process: process, running: running, compacting: compacting,
       canControl: st ? !!st.can_control : !!(root && root.hasAttribute("data-can-edit-settings")),
       safeStop: st ? !!st.safe_stop : false
     };

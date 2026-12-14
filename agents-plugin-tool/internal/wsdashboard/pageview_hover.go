@@ -88,8 +88,11 @@ const hoverMessageRunes = 280
 // hoverArgsRunes bounds the activity line's argument preview (one chip).
 const hoverArgsRunes = 120
 
-func sessionHover(reg Registration, snap *wslive.Snapshot, live bool, now time.Time) railHover {
-	h := railHover{Stale: !live || reg.HostStopped || snap == nil}
+// sessionHover reads the hover's live part from the snapshot. compacting is
+// RailRow.Compacting: a retire-first compaction stops the harness, so the
+// registration's HostStopped does not make the hover stale meanwhile.
+func sessionHover(reg Registration, snap *wslive.Snapshot, live, compacting bool, now time.Time) railHover {
+	h := railHover{Stale: !live || (reg.HostStopped && !compacting) || snap == nil}
 	if at, err := time.Parse(time.RFC3339Nano, reg.RegisteredAt); err == nil {
 		h.RegisteredAt = at.UnixMilli()
 	}
@@ -102,6 +105,10 @@ func sessionHover(reg Registration, snap *wslive.Snapshot, live bool, now time.T
 	h.Observed = snap.Lead.Observed
 	if !h.Stale {
 		h.Phase = snap.Lead.Phase
+		if compacting {
+			// Compaction overrides the lead's phase, as wslive does.
+			h.Phase = wslive.PhaseCompacting
+		}
 		if leadWorking(h.Phase) || h.Phase == wslive.PhasePermission {
 			h.TurnStartedAt = snap.Lead.TurnStartedAt
 		}

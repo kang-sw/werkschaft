@@ -579,3 +579,17 @@ test("disconnected send stays terminal after reconnect and timeline reload", asy
   check((await f.broker.getTimeline(f.room.conv_id)).find((m) => m.event_id === message.event_id)!);
   assert.equal(f.remote.messages().length, 0, "reconnect must not imply the failed message was resent");
 });
+
+test("compacting busy auto-wake contact stays active, writable, and delivers human messages", async (t) => {
+  const f = await fixture([entry("a"), entry("cmp", { status: "active", turn_state: "busy", delivery_mode: "auto-wake" })], []);
+  t.after(() => f.broker.close());
+  const dm = await f.broker.openOrCreateDM({ host_id: "local", session_reply_id: "cmp" });
+  const listed = f.broker.listConversations().find((room) => room.conv_id === dm.conv_id);
+  assert.equal(listed?.section, "active");
+  assert.equal(listed?.read_only, false);
+  const sent = await f.broker.sendHumanMessage(dm.conv_id, "queued during compaction");
+  assert.equal(sent.receipts.length, 1);
+  assert.equal(sent.receipts[0]?.status, "queued");
+  assert.equal(f.local.messages().at(-1)?.session_reply_id, "cmp");
+  assert.equal(f.local.messages().at(-1)?.text, "queued during compaction");
+});

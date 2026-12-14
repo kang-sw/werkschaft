@@ -303,10 +303,12 @@
       let state = "stopped";
       if (st?.status === "closed") state = "closed";
       else if (st?.status === "handed_off") state = "handed-off";
+      else if (st?.compacting) state = "compacting";
       else if (st?.running) state = "running";
       else if (st?.process) state = "idle";
       const labels = {
         running: t("js.companion.messenger.process.running", "Running"),
+        compacting: t("js.hud.compacting", "Compacting"),
         idle: t("js.companion.messenger.process.idle", "Idle"),
         stopped: t("js.companion.messenger.process.stopped", "Stopped"),
         closed: t("js.companion.messenger.process.closed", "Closed"),
@@ -319,13 +321,15 @@
         S.brainProcLabel.textContent = labels[state];
       }
       [
-        [S.brainInterruptBtn, st?.running],
+        // Like the composer's interrupt badge, Interrupt stays hidden while
+        // compacting so a click never cuts the compaction short.
+        [S.brainInterruptBtn, st?.running && !st?.compacting],
         [S.brainStopBtn, st?.canControl],
         [S.brainCloseBtn, st?.canControl]
       ].forEach(([btn, allowed]) => {
         if (!btn) return;
         btn.hidden = !visible || gone || !allowed;
-        btn.disabled = !!S.brainActionBusy || (btn === S.brainStopBtn && !st?.process);
+        btn.disabled = !!S.brainActionBusy || (btn === S.brainStopBtn && (!st?.process || !!st?.compacting));
         if (btn === S.brainStopBtn) {
           btn.title = st?.process ? t("js.companion.messenger.stop_process", "Stop process") : t("js.companion.messenger.process_stopped_asleep", "Process stopped (asleep)");
           btn.setAttribute("aria-label", btn.title);
@@ -348,6 +352,7 @@
       S.brainAgentState = {
         rid, status, process: !gone && !!data.process,
         running: !gone && (status === "running" || (relay && !!data.running)),
+        compacting: !gone && !!data.compacting,
         canControl: relay ? !!data.canControl : !!data.can_control,
         safeStop: relay ? !!data.safeStop : !!data.safe_stop
       };

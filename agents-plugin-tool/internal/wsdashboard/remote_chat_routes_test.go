@@ -893,3 +893,61 @@ func TestRemotePairAndRevokeErrorMappings(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteSessionDirectoryCompactingOverridesStopped(t *testing.T) {
+	d := authFixture(t)
+	d.index = NewIndex(IndexOptions{Dir: d.dir})
+	d.snapshots = &SnapshotCache{load: func(string) (parsedSnapshot, error) { panic("snapshot disk read") }}
+	d.rail = newRailLister(func(string, []Registration) (RepoWorktrees, error) { panic("git read") }, nil, nil)
+	hosts := &stubWhiteboardAgentHost{meta: map[string]AgentSessionMeta{
+		"cmp":      {Compacting: true},
+		"unhosted": {Compacting: true},
+	}}
+	d.agents = hosts
+
+	cmp := remoteTestSession("cmp", filepath.Join(d.dir, "repo"))
+	cmp.Hosted, cmp.HostStopped, cmp.HostExitReason = true, true, "child_exited"
+	cmp.HostStoppedAt = "2026-01-01T00:00:00Z"
+	cmp.HeartbeatAt = "2020-01-01T00:00:00Z" // !Live
+	remotePutSession(d, cmp)
+	// Seed a stale cached idle snapshot in RAM so only direct meta.Compacting yields busy.
+	d.snapshots.SetLive(d.dir, "cmp", wslive.Snapshot{Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}})
+
+	unhosted := remoteTestSession("unhosted", filepath.Join(d.dir, "plain"))
+	remotePutSession(d, unhosted)
+
+	beforeFiles := wsstate.FileIOCounters()
+	beforeHits, beforeMisses := d.snapshots.Counts()
+	for name, provider := range map[string]wsremote.SessionDirectoryProvider{
+		"default":          d.RemoteSessionDirectory(nil),
+		"classify-stopped": d.RemoteSessionDirectory(func(string) wsremote.SessionClass { return wsremote.Stopped }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, ok := provider.GetSession("cmp")
+			if !ok {
+				t.Fatal("compacting hosted session missing from directory")
+			}
+			if got.Status != "active" || got.TurnState != "busy" || got.DeliveryMode != wsremote.AutoWake {
+				t.Fatalf("got=%+v, want active/busy/auto-wake", got)
+			}
+		})
+	}
+	if other, ok := d.RemoteSessionDirectory(nil).GetSession("unhosted"); !ok || other.DeliveryMode != wsremote.ManualPoll || other.TurnState != "idle" {
+		t.Fatalf("unhosted=%+v, want manual-poll/idle", other)
+	}
+	afterHits, afterMisses := d.snapshots.Counts()
+	if afterHits != beforeHits || afterMisses != beforeMisses || !reflect.DeepEqual(beforeFiles, wsstate.FileIOCounters()) {
+		t.Fatal("compacting directory lookup touched snapshot cache or filesystem")
+	}
+
+	hosts.mu.Lock()
+	hosts.meta["cmp"] = AgentSessionMeta{Compacting: false}
+	hosts.mu.Unlock()
+	reverted, ok := d.RemoteSessionDirectory(nil).GetSession("cmp")
+	if !ok {
+		t.Fatal("reverted session missing from directory")
+	}
+	if reverted.Status != "stopped" || reverted.TurnState != "stopped" || reverted.DeliveryMode != wsremote.Stopped {
+		t.Fatalf("reverted=%+v, want stopped/stopped/stopped", reverted)
+	}
+}

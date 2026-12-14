@@ -1645,7 +1645,9 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	}
 	cut, err := wsaudit.NewEnvelope(rec.ReplyID, rec.Backend, at, wsaudit.KindCompaction)
 	if err != nil {
-		return false, fmt.Errorf("build compaction audit envelope: %w", err)
+		err = fmt.Errorf("build compaction audit envelope: %w", err)
+		c.failStartedRotation(in.earlyCompactStart, err)
+		return false, err
 	}
 	cut.Subkind, cut.Out = trigger, checkpoint
 	cutMeta := map[string]any{"mode": wsconfig.CompactionModeWS, "trigger": trigger}
@@ -1691,8 +1693,12 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			}
 		}
 		started = true
-		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
-		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart, Trigger: trigger})
+		// A retire-first rotation published its start before retiring the
+		// holder; one whose start was undone meanwhile starts again.
+		if !in.earlyCompactStart || !c.compacting {
+			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
+			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart, Trigger: trigger})
+		}
 
 		// A pooled summary may outlive the old process's first SessionID event.
 		old = c.record()
@@ -1849,17 +1855,23 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		return nil
 	})
 	if err != nil {
-		if started && c.compacting {
-			c.compactCommand = false
-			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
-		}
+		c.failStartedRotation(started || in.earlyCompactStart, err)
 		return false, err
 	}
 	if old.SessionID != "" && old.SessionID != c.record().SessionID {
 		c.r.discardRotatedNativeSession(old.ReplyID, old.Backend, old.SessionID, old.AccountSlotID)
 	}
 	return true, nil
+}
+
+// failStartedRotation reports a rotation that failed after its CompactStart
+// (in the send callback, or early before a retire-first summary) exactly once.
+func (c *conv) failStartedRotation(started bool, err error) {
+	if started && c.compacting {
+		c.compactCommand = false
+		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
+	}
 }
 
 func (c *conv) retireCompactionProcess() error {
@@ -2322,7 +2334,9 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactOrigin = ""
 		if c.rec.PendingCompaction != nil && (c.compactCutResume || !c.rec.Lead && !c.replaying) {
 			c.compactCutResume = false
-			c.update(func(rec *Record) { rec.PendingCompaction = nil })
+			if !c.quitKeepsRetiredHandoff() {
+				c.update(func(rec *Record) { rec.PendingCompaction = nil })
+			}
 		}
 	case wslive.CompactEnd:
 		// Duplicate ends carry neither a second note nor another continue turn.
@@ -2374,6 +2388,28 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		if !c.compactRotated && !reconcile && !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.compactResume && !c.replaying && c.rec.PendingCompaction != nil {
 			c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 		}
+	}
+}
+
+// quitKeepsRetiredHandoff reports a daemon quit during a retire-first summary:
+// the persisted retired handoff must survive it so restorePendingCompaction
+// finishes the rotation after restart. The runner's quit can reach a summary's
+// completion on the loop before letGo marks the conversation quitting.
+func (c *conv) quitKeepsRetiredHandoff() bool {
+	if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageRetired {
+		return false
+	}
+	if c.quitting {
+		return true
+	}
+	if c.r == nil {
+		return false
+	}
+	select {
+	case <-c.r.quit:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -2450,14 +2486,19 @@ func (c *conv) reconcileWorkerCompactionReplay() {
 // one completed (completed).
 func (c *conv) publishCompaction(completed bool) {
 	active := c.compactPending != nil || c.compacting || c.compactCommand
-	changed := completed
+	flipped := false
 	c.setStatus(func() {
 		if c.cmpActive != active {
-			c.cmpActive, changed = active, true
+			c.cmpActive, flipped = active, true
 		}
 	})
-	if changed {
+	if flipped || completed {
 		c.watched()
+	}
+	if flipped {
+		// Dashboard rows read Compacting from RAM (SessionMeta), which no
+		// file write announces: wake them on the transition itself.
+		c.changed(false)
 	}
 }
 

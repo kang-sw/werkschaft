@@ -598,6 +598,7 @@ test('harness consumers follow session metadata through A/B/A without a topbar p
       documentElement: { dataset: { mode: 'live' } },
       querySelector(sel) {
         if (sel === '.tph-id[data-h]') return identity;
+        if (sel === '#r-head .tph-id[data-compacting="1"], #r-head .phase.compacting') return null;
         assert.equal(sel, '#r-head .ended-chip, #r-head .nolive, #r-head .tph-id[data-process-running="0"]');
         return identity.running === '0' ? identity : null;
       }

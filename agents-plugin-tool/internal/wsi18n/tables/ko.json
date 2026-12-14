@@ -7566,7 +7566,7 @@
   "phase.tool": "도구",
   "quota.chip.exhausted": "자동 재시도 종료",
   "quota.chip.scheduled": "이어서 진행 예약됨",
-  "rail.act.compacting": "컴팩션 중",
+  "rail.act.compacting": "압축 중",
   "rail.act.reply": "응답 중",
   "rail.act.subagent": "서브에이전트",
   "rail.act.tool": "도구 실행",

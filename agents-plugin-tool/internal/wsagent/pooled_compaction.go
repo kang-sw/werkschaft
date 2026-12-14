@@ -440,6 +440,10 @@ type externalRotationInput struct {
 	// carryoverUnavailable keeps wscompact.CarryoverUnavailableNote in the
 	// rendered summary even when new prose replaced the prior residual.
 	carryoverUnavailable bool
+	// earlyCompactStart marks a retire-first rotation that already emitted
+	// CompactStart before its holder retired; finishExternalSessionRotation
+	// then emits only the matching end (or failure), never a second start.
+	earlyCompactStart bool
 }
 
 // startPooledRotation returns a pendingRotation only when an off-loop call was
@@ -490,7 +494,16 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	// inbox stay set across retire -> summarize -> respawn.
 	retired := c.retiresFirst(req)
 	if retired {
+		// The holder is gone for the whole summarizer window: publish the
+		// compaction before retiring it so the session reads as compacting,
+		// not stopped. compactEvent cancels a pending summary, so this runs
+		// before summaryPending is set below. The phase is published to the
+		// live slot only: its recovery write rides the next snapshot write.
+		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
+		c.applyRAM(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart, Trigger: trigger})
+		in.earlyCompactStart = true
 		if err := c.retireBeforeSummary(req.hint); err != nil {
+			c.failEarlyCompactStart(err.Error())
 			return err
 		}
 	}
@@ -574,6 +587,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			select {
 			case <-c.r.quit:
 				log("outcome", "aborted")
+				if in.earlyCompactStart {
+					c.failEarlyCompactStart("compaction summary aborted")
+				}
 				p.abortRotation()
 				return
 			default:
@@ -586,6 +602,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				log("outcome", "aborted")
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 				c.compactOrigin = ""
+				if in.earlyCompactStart {
+					c.failEarlyCompactStart("compaction summary aborted")
+				}
 				p.abortRotation()
 				c.releaseHeld()
 				return
@@ -622,6 +641,19 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		}
 	}()
 	return p
+}
+
+// failEarlyCompactStart ends a retire-first rotation's early CompactStart on
+// a path that never reaches finishExternalSessionRotation: one CompactFailed,
+// then the cleared command lets cmpActive drop. A daemon quit keeps the
+// persisted retired handoff (compactEvent), so a restart still finishes it.
+func (c *conv) failEarlyCompactStart(text string) {
+	c.compactCommand = false
+	if c.compacting {
+		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: text})
+	}
+	c.publishCompaction(false)
 }
 
 // pooledSummaryFailureDetail emits only fixed diagnostic codes. Error strings can

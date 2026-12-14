@@ -196,16 +196,20 @@ type IndexRow struct {
 	CountPolicy   int
 	// LastSeen is the registration's latest stamp (epoch ms).
 	LastSeen int64
-	// Hosted and Approval are the rail row's (RailRow).
-	Hosted   bool
-	Exit     *HostExit
-	Approval *ApprovalWait
+	// Hosted, Approval, and Compacting are the rail row's (RailRow); Exit
+	// is nil while Compacting.
+	Hosted     bool
+	Exit       *HostExit
+	Approval   *ApprovalWait
+	Compacting bool
 }
 
-// indexInput is one indexed session with what / shows of it.
+// indexInput is one indexed session with what / shows of it. Compacting is
+// the runner's in-memory compaction state (AgentSessionMeta.Compacting).
 type indexInput struct {
-	Session  Session
-	Snapshot *wslive.Snapshot
+	Session    Session
+	Snapshot   *wslive.Snapshot
+	Compacting bool
 }
 
 // buildIndexView groups sessions by project. Inactive registrations are
@@ -232,7 +236,10 @@ func buildIndexView(sessions []indexInput, now time.Time, version string) IndexV
 			CountPolicy: in.Session.CountPolicy,
 			LastSeen:    reg.LastSeen().UnixMilli(),
 			Hosted:      reg.Hosted,
-			Exit:        hostExit(reg),
+		}
+		row.Compacting = sessionCompacting(reg, row.Lifecycle, row.Live, in.Compacting)
+		if !row.Compacting {
+			row.Exit = hostExit(reg)
 		}
 		if row.Exit == nil && adapterPresent(in.Snapshot, now) {
 			row.Adapter = true
@@ -261,7 +268,7 @@ func buildIndexView(sessions []indexInput, now time.Time, version string) IndexV
 		case row.Live:
 			group.Sessions = append(group.Sessions, row)
 			view.Live++
-			if row.Adapter && row.Phase != wslive.PhaseIdle {
+			if row.Compacting || (row.Adapter && row.Phase != wslive.PhaseIdle) {
 				view.Busy++
 			}
 		case now.Sub(reg.LastSeen()) <= endedSessionWindow:

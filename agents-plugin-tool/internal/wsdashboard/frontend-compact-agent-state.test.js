@@ -13,10 +13,10 @@ function functionSource(file, name) {
 
 function compactHarness({ compact = true, parent = true } = {}) {
   const posted = [], requests = [], leadRequests = [], resets = [], messages = [], notices = [];
-  let phase = "thinking", process = "1", canControl = true, head = true, sessionEpoch = 1;
+  let phase = "thinking", process = "1", compacting = "0", canControl = true, head = true, sessionEpoch = 1;
   const clive = { getAttribute: k => k === "data-phase" ? phase : "turn-1" };
   const doc = {
-    querySelector: sel => sel === "#r-convlive .clive" ? clive : sel === "#r-head .tph-id[data-process-running]" && head ? { getAttribute: () => process } : null,
+    querySelector: sel => sel === "#r-convlive .clive" ? clive : sel === "#r-head .tph-id[data-process-running]" && head ? { getAttribute: k => k === "data-compacting" ? compacting : process } : null,
     querySelectorAll: () => [], addEventListener() {}, dispatchEvent() {}
   };
   const win = { fetch: true, addEventListener(type, fn) { if (type === "message") messages.push(fn); } };
@@ -52,7 +52,7 @@ function compactHarness({ compact = true, parent = true } = {}) {
   Object.assign(c, { composerSync() {}, harnessPopoverDraw() {}, handedDraw() {}, harnessDraw() {}, quotaDraw() {} });
   const send = (extra = {}) => messages.forEach(fn => fn({ origin: "http://localhost:1234", source: win.parent, data: { wsCompanionCompact: "interrupt" }, ...extra }));
   return { c, text, notices, posted, requests, leadRequests, resets, messages, send,
-    setPhase: value => { phase = value; }, setProcess: value => { process = value; }, setHead: value => { head = value; }, setCan: value => { canControl = value; },
+    setPhase: value => { phase = value; }, setProcess: value => { process = value; }, setCompacting: value => { compacting = value; }, setHead: value => { head = value; }, setCan: value => { canControl = value; },
     advanceSession: () => { sessionEpoch++; } };
 }
 
@@ -61,17 +61,23 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 test("compact agent relay uses initial head/phase fallbacks, deduplicates, handles terminal states, and resets on session change", () => {
   const h = compactHarness();
   h.setPhase("idle"); h.c.syncBadge();
-  assert.deepEqual(h.posted.at(-1), { wsCompanionCompact: "agent-state", rid: "brain-one", status: "idle", process: true, running: false, canControl: true, safeStop: false, origin: "http://localhost:1234" });
+  assert.deepEqual(h.posted.at(-1), { wsCompanionCompact: "agent-state", rid: "brain-one", status: "idle", process: true, running: false, compacting: false, canControl: true, safeStop: false, origin: "http://localhost:1234" });
   h.c.leadDraw(); h.c.syncBadge(); assert.equal(h.posted.length, 1);
-  h.setProcess("0"); h.c.leadSwapped("head"); assert.equal(h.posted.at(-1).process, false);
+  h.setProcess("0"); h.setCompacting("1"); h.c.leadSwapped("head");
+  assert.equal(h.posted.at(-1).process, false);
+  assert.equal(h.posted.at(-1).compacting, true);
+  h.setCompacting("0"); h.c.leadSwapped("head");
+  assert.equal(h.posted.at(-1).compacting, false);
   h.setPhase("tool"); h.c.syncBadge(); assert.equal(h.posted.at(-1).running, true); assert.equal(h.posted.at(-1).status, "running");
   h.setHead(false); h.c.syncBadge(); assert.equal(h.posted.at(-1).process, true, "phase fallback with no header element");
   h.setCan(false); h.c.syncBadge(); assert.equal(h.posted.at(-1).canControl, false);
-  h.c.lead.st = { status: "idle", process: true, can_control: true, safe_stop: true }; h.c.leadDraw();
+  h.c.lead.st = { status: "idle", process: false, compacting: true, can_control: true, safe_stop: true }; h.c.leadDraw();
   assert.equal(h.posted.at(-1).running, true, "live convlive remains working before agent fetch catches up");
+  assert.equal(h.posted.at(-1).compacting, true);
   assert.equal(h.posted.at(-1).safeStop, true);
   for (const status of ["closed", "handed_off"]) {
-    h.c.lead.st.status = status; h.c.leadDraw(); assert.equal(h.posted.at(-1).running, false); assert.equal(h.posted.at(-1).process, false);
+    h.c.lead.st.status = status; h.c.lead.st.compacting = true; h.c.leadDraw();
+    assert.equal(h.posted.at(-1).running, false); assert.equal(h.posted.at(-1).process, false); assert.equal(h.posted.at(-1).compacting, false);
   }
   h.c.lead.st = null; h.c.lead.gone = true; h.c.leadDraw(); assert.equal(h.posted.at(-1).status, "closed");
   h.c.lead.gone = false; h.c.syncBadge(); const count = h.posted.length;
@@ -89,7 +95,7 @@ test("compact relay refreshes persistent brain state across turn and process edg
   h.leadRequests[0].answer(200, { id: "brain-one", status: "running", process: true, can_control: true, safe_stop: false });
   assert.deepEqual(h.posted.at(-1), {
     wsCompanionCompact: "agent-state", rid: "brain-one", status: "running",
-    process: true, running: true, canControl: true, safeStop: false,
+    process: true, running: true, compacting: false, canControl: true, safeStop: false,
     origin: "http://localhost:1234"
   });
 
@@ -99,7 +105,7 @@ test("compact relay refreshes persistent brain state across turn and process edg
   h.leadRequests[1].answer(200, { id: "brain-one", status: "idle", process: true, can_control: true, safe_stop: false });
   assert.deepEqual(h.posted.at(-1), {
     wsCompanionCompact: "agent-state", rid: "brain-one", status: "idle",
-    process: true, running: false, canControl: true, safeStop: false,
+    process: true, running: false, compacting: false, canControl: true, safeStop: false,
     origin: "http://localhost:1234"
   });
   assert.equal(h.c.lead.st.process, true);

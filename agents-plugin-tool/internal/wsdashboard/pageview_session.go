@@ -211,6 +211,9 @@ type pageInputs struct {
 	Model, Effort string
 	// HarnessInstructions is the live process's harness/model instruction status.
 	HarnessInstructions *AgentHarnessInstructionsStatus
+	// Compacting is the runner's in-memory compaction state
+	// (AgentSessionMeta.Compacting); SessionView.Compacting gates it.
+	Compacting bool
 	// Lookup resolves the other sessions this daemon serves that the view
 	// names.
 	Lookup sessionLookup
@@ -270,6 +273,12 @@ func harnessRunning(reg Registration, now time.Time) bool {
 	return reg.Live(now)
 }
 
+// sessionCompacting gates the runner's compaction state (meta) to a live,
+// hosted session that is neither archived nor deleted, as railRow does.
+func sessionCompacting(reg Registration, lifecycle SessionLifecycle, live, meta bool) bool {
+	return meta && reg.Hosted && live && lifecycle != SessionArchived && lifecycle != SessionPendingDeletion
+}
+
 func buildSessionView(in pageInputs) SessionView {
 	reg := in.Session.Registration
 	v := SessionView{
@@ -312,6 +321,7 @@ func buildSessionView(in pageInputs) SessionView {
 	if v.WhiteboardCapable {
 		v.WhiteboardOnlyRev = in.WhiteboardOnlyRev
 	}
+	v.Compacting = sessionCompacting(reg, v.Lifecycle, v.Live, in.Compacting)
 	if in.HarnessInstructions != nil {
 		v.HarnessInstructions = &AgentHarnessInstructionsStatus{
 			State:        in.HarnessInstructions.State,
