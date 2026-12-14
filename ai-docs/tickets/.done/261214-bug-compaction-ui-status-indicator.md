@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f4df57316a61037f
 sage-review-completeness-reviewed: f4df57316a61037f
+completed: 2026-12-14
 ---
 
 # Fix Retire-First Compaction UI Stopped Misreporting and Mobile/Companion Fallout
