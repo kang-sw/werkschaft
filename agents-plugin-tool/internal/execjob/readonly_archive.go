@@ -300,7 +300,7 @@ var unzipReasons = map[rune]string{
 // Normal mode needs at least one read-only mode letter: -l -v -z (list),
 // -t (in-memory CRC test), -p -c (extract to stdout); the modifiers -q
 // (repeatable) and -C may join them in a cluster; a standalone -x starts the
-// member exclude list. ZipInfo mode is a first option starting with -Z,
+// member exclude list after the archive. ZipInfo mode is a first option starting with -Z,
 // after which the letters 1 2 s m l v h t z C (in that cluster or later
 // clusters) and a standalone -x are admitted. Every dash-leading word
 // anywhere in args is checked (Info-ZIP reads -d and -x after the archive
@@ -319,6 +319,12 @@ func parseUnzipArgs(args []string) (unzipArgs, error) {
 		case strings.HasPrefix(w, "--"):
 			return unzipArgs{}, refuse("unzip option %q: a word starting with \"--\" is refused; %s", w, unzipModeHint)
 		case w == "-x":
+			// Info-ZIP reads -x as the exclude-list start only after the
+			// archive; in the option position some builds take it as an
+			// extraction mode, so it must follow the archive here.
+			if !haveArchive {
+				return unzipArgs{}, refuse("unzip option %q: -x starts the member exclude list and must follow the archive; %s", w, unzipModeHint)
+			}
 			continue
 		case strings.HasPrefix(w, "-"):
 			letters := w[1:]
