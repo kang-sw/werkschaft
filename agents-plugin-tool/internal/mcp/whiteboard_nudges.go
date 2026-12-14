@@ -34,6 +34,8 @@ type nudgeTarget struct{ key, root string }
 type WhiteboardNudges struct {
 	records            *SessionRecordCaches
 	registrationLookup func(string) (wsdashboard.Registration, bool)
+	rosterReady        <-chan struct{}
+	rosterMemberIDs    func() []string
 	cache, dir         string
 	agents             WhiteboardNudgeAgents
 	log                io.Writer
@@ -140,10 +142,25 @@ func (n *WhiteboardNudges) identity(t nudgeTarget) (sessionRecord, bool) {
 	return r, err == nil && isLeadNudgeIdentity(r, t.root)
 }
 
+// SetSessionRoster binds the daemon's initial-refresh barrier and current
+// registration reply-ID roster before Start. When set, recovery scans only
+// those reply IDs (plus pending pokes) instead of scanning historical leads.
+func (n *WhiteboardNudges) SetSessionRoster(ready <-chan struct{}, memberIDs func() []string) {
+	if n == nil {
+		return
+	}
+	n.rosterReady = ready
+	n.rosterMemberIDs = memberIDs
+}
+
 // discover queries sessions.db via the shared SessionRecordCaches handle
 // without scanning legacy directories or creating missing cache roots.
 func (n *WhiteboardNudges) discover() map[nudgeTarget]time.Time {
-	return n.discoverSessionRecords()
+	return n.discoverSessionRecords(nil)
+}
+
+func (n *WhiteboardNudges) discoverForPending(pending map[nudgeTarget]bool) map[nudgeTarget]time.Time {
+	return n.discoverSessionRecords(pending)
 }
 
 // ReplyID is intentionally readable, not collision-free. Conflicting key
@@ -157,7 +174,8 @@ func nudgeSuppressCollisions(out map[nudgeTarget]time.Time, associations map[str
 }
 
 // discoverTarget checks only a poked identity. Collision checks use
-// the in-memory discovery evidence, never an enumeration of unrelated keys.
+// the in-memory discovery evidence plus a targeted reply-ID index lookup,
+// never an enumeration of unrelated keys.
 func (n *WhiteboardNudges) discoverTarget(t nudgeTarget) bool {
 	r, ok := n.pokedRecord(t)
 	if !ok {
@@ -169,6 +187,9 @@ func (n *WhiteboardNudges) discoverTarget(t nudgeTarget) bool {
 	}
 	n.known[t.key] = r
 	if r.Scope != string(roleLead) || r.Parent != "" || r.Root != t.root || !filepath.IsAbs(r.Root) {
+		return false
+	}
+	if !n.refreshReplyCollisionEvidence(t.key, wsmailbox.ReplyID(t.key)) {
 		return false
 	}
 	if !n.uniqueTarget(t) {
@@ -428,6 +449,23 @@ func (n *WhiteboardNudges) recoverSchedule(found, boards map[nudgeTarget]time.Ti
 
 func (n *WhiteboardNudges) run() {
 	defer close(n.exited)
+	if n.rosterReady != nil {
+		select {
+		case <-n.stop:
+			return
+		default:
+		}
+		select {
+		case <-n.stop:
+			return
+		case <-n.rosterReady:
+		}
+		select {
+		case <-n.stop:
+			return
+		default:
+		}
+	}
 	scan := n.now()
 	boards := map[nudgeTarget]time.Time{}
 	presence := map[nudgeTarget]nudgePresence{}
@@ -457,7 +495,7 @@ func (n *WhiteboardNudges) run() {
 		recovery := refreshRequested || !now.Before(scan)
 		var refresh map[nudgeTarget]bool
 		if recovery {
-			found := n.discover()
+			found := n.discoverForPending(pending)
 			refresh = n.recoverSchedule(found, boards, presence, pending)
 			boards = found
 			scan = now.Add(whiteboardNudgeRecoveryInterval)
