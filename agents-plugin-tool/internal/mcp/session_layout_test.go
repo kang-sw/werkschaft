@@ -531,61 +531,161 @@ func TestPartWritesAreIndependent(t *testing.T) {
 	}
 }
 
-func TestMaybePruneCoversBothLayouts(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := newSessionStore()
-	d, _ := s.dirs()
-	stale := keyRetentionAge + time.Hour
-
-	staleLegacy := writeLegacyRecordForTest(t, s, "stale-legacy-00", fullLegacyRecord("/w", ""))
-	backdateMtime(t, staleLegacy, stale)
-	freshLegacy := writeLegacyRecordForTest(t, s, "fresh-legacy-00", fullLegacyRecord("/w", ""))
-
-	staleSplit, err := s.mint("/w", roleLead, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.setAgenda(staleSplit, "a", json.RawMessage(`{}`)); err != nil {
-		t.Fatal(err)
-	}
-	backdateMtime(t, d.partPath(staleSplit, partKey), stale)
-	freshSplit, err := s.mint("/w", roleLead, "")
-	if err != nil {
-		t.Fatal(err)
+// TestBackgroundImportPreservesBothLayouts pins non-destructive background
+// import across truly stale (>180d) and fresh split/legacy records, malformed
+// identities, and orphan directories: valid rows land in sessions.db with
+// preserved timestamps while all legacy bytes, mtimes, and dirs stay intact.
+func TestBackgroundImportPreservesBothLayouts(t *testing.T) {
+	cache := wstestutil.CanonicalTempDir(t)
+	t.Setenv("WS_CACHE_HOME", cache)
+	d := sessionDirs{
+		sessions: filepath.Join(cache, sessionsDirName),
+		legacy:   filepath.Join(cache, legacyKeysDirName),
 	}
 
-	malformed := "malformed-key-00"
-	if err := os.MkdirAll(d.keyDir(malformed), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(d.partPath(malformed, partKey), []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	backdateMtime(t, d.partPath(malformed, partKey), stale)
+	now := time.Now().Truncate(time.Second)
+	staleTime := now.Add(-200 * 24 * time.Hour)
+	freshTime := now.Add(-time.Hour)
 
-	orphanOld, orphanNew := "orphan-old-00", "orphan-new-00"
-	for _, k := range []string{orphanOld, orphanNew} {
-		if err := os.MkdirAll(d.keyDir(k), 0o755); err != nil {
-			t.Fatal(err)
+	staleLegacyBody := []byte(`{"schema_version":1,"root":"/w/stale-legacy","scope":"lead"}`)
+	freshLegacyBody := []byte(`{"schema_version":1,"root":"/w/fresh-legacy","scope":"lead"}`)
+	staleSplitID := []byte(`{"schema_version":2,"root":"/w/stale-split","scope":"lead"}`)
+	staleSplitAgenda := []byte(`{"implement":{"stage":"legacy"}}`)
+	freshSplitID := []byte(`{"schema_version":2,"root":"/w/fresh-split","scope":"delegate"}`)
+	badBody := []byte("{not json")
+
+	type fileSnapshot struct {
+		path  string
+		bytes []byte
+		mtime time.Time
+	}
+	files := []fileSnapshot{
+		{
+			path:  writeSingleLegacyFixtureFile(t, d, "stale-legacy-00", staleLegacyBody, staleTime),
+			bytes: staleLegacyBody,
+			mtime: staleTime,
+		},
+		{
+			path:  writeSingleLegacyFixtureFile(t, d, "fresh-legacy-00", freshLegacyBody, freshTime),
+			bytes: freshLegacyBody,
+			mtime: freshTime,
+		},
+		{
+			path:  writeSplitFixtureFile(t, d, "stale-split-00", partAgenda.fileName(), staleSplitAgenda, staleTime),
+			bytes: staleSplitAgenda,
+			mtime: staleTime,
+		},
+		{
+			path:  writeSplitFixtureFile(t, d, "stale-split-00", partKey.fileName(), staleSplitID, staleTime),
+			bytes: staleSplitID,
+			mtime: staleTime,
+		},
+		{
+			path:  writeSplitFixtureFile(t, d, "fresh-split-00", partKey.fileName(), freshSplitID, freshTime),
+			bytes: freshSplitID,
+			mtime: freshTime,
+		},
+		{
+			path:  writeSplitFixtureFile(t, d, "malformed-key-00", partKey.fileName(), badBody, staleTime),
+			bytes: badBody,
+			mtime: staleTime,
+		},
+		{
+			path:  writeSingleLegacyFixtureFile(t, d, "malformed-legacy-00", badBody, staleTime),
+			bytes: badBody,
+			mtime: staleTime,
+		},
+	}
+
+	orphanTimes := map[string]time.Time{
+		"orphan-old-00": staleTime,
+		"orphan-new-00": freshTime,
+	}
+	for k, mtime := range orphanTimes {
+		dir := d.keyDir(k)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+		if err := os.Chtimes(dir, mtime, mtime); err != nil {
+			t.Fatalf("chtimes %s: %v", dir, err)
 		}
 	}
-	backdateMtime(t, d.keyDir(orphanOld), stale)
 
-	s.maybePrune()
+	records := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, records.Close)
+	if err := records.BindSessions(cache); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if err := records.ImportSessions(ctx); err != nil {
+		t.Fatalf("ImportSessions: %v", err)
+	}
+	if !records.sessionDB.complete.Load() {
+		t.Fatal("ImportSessions did not mark complete=true")
+	}
+	if got := sessionDBMetaValue(t, records.sessionDB.db, sessionMetaImportComplete); got != "1" {
+		t.Fatalf("import_complete = %q, want 1", got)
+	}
 
-	for path, want := range map[string]bool{
-		staleLegacy:            false,
-		freshLegacy:            true,
-		d.keyDir(staleSplit):   false,
-		d.keyDir(freshSplit):   true,
-		d.keyDir(malformed):    false,
-		d.keyDir(orphanOld):    false,
-		d.keyDir(orphanNew):    true,
-		d.keyDir("absent-key"): false,
+	for _, f := range files {
+		if got := readFileForTest(t, f.path); !bytes.Equal(got, f.bytes) {
+			t.Fatalf("legacy file %s bytes changed during import", f.path)
+		}
+		if got := mtimeOf(t, f.path); !got.Equal(f.mtime) {
+			t.Fatalf("legacy file %s mtime = %v, want %v", f.path, got, f.mtime)
+		}
+	}
+	for _, k := range []string{"stale-split-00", "fresh-split-00", "malformed-key-00"} {
+		if !exists(d.keyDir(k)) {
+			t.Fatalf("split directory %s removed during import", k)
+		}
+	}
+	for k, wantMtime := range orphanTimes {
+		dir := d.keyDir(k)
+		if !exists(dir) {
+			t.Fatalf("orphan directory %s removed during import", k)
+		}
+		if got := mtimeOf(t, dir); !got.Equal(wantMtime) {
+			t.Fatalf("orphan directory %s mtime = %v, want %v", dir, got, wantMtime)
+		}
+	}
+	if exists(filepath.Join(d.sessions, pruneMarkerName)) {
+		t.Fatal("background import must not create .prune-marker")
+	}
+
+	var count int
+	if err := records.sessionDB.db.QueryRow(`SELECT count(*) FROM sessions`).Scan(&count); err != nil {
+		t.Fatalf("count sessions: %v", err)
+	}
+	if count != 4 {
+		t.Fatalf("imported session count = %d, want 4", count)
+	}
+
+	for _, tc := range []struct {
+		key   string
+		root  string
+		scope string
+		mtime time.Time
+	}{
+		{"stale-legacy-00", "/w/stale-legacy", "lead", staleTime},
+		{"fresh-legacy-00", "/w/fresh-legacy", "lead", freshTime},
+		{"stale-split-00", "/w/stale-split", "lead", staleTime},
+		{"fresh-split-00", "/w/fresh-split", "delegate", freshTime},
 	} {
-		if got := exists(path); got != want {
-			t.Errorf("after prune, exists(%s) = %v, want %v", path, got, want)
+		row := readSessionDBRow(t, records.sessionDB.db, tc.key)
+		if row.root != tc.root || row.scope != tc.scope || row.lastTouchedAt != tc.mtime.UnixNano() {
+			t.Fatalf("%s row = (root=%q, scope=%q, touched=%d), want (%q, %q, %d)",
+				tc.key, row.root, row.scope, row.lastTouchedAt, tc.root, tc.scope, tc.mtime.UnixNano())
 		}
+	}
+	staleSplitRow := readSessionDBRow(t, records.sessionDB.db, "stale-split-00")
+	if !staleSplitRow.agenda.Valid || staleSplitRow.agenda.String != string(staleSplitAgenda) {
+		t.Fatalf("stale-split-00 agenda = %+v, want %s", staleSplitRow.agenda, staleSplitAgenda)
+	}
+
+	for _, badKey := range []string{"malformed-key-00", "malformed-legacy-00", "orphan-old-00", "orphan-new-00", "absent-key"} {
+		assertSessionRowMissing(t, records.sessionDB.db, badKey)
 	}
 }
 
