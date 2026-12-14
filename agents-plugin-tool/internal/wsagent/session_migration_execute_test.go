@@ -791,13 +791,13 @@ func TestExecuteSessionMigrationMoveAbortsWhenTurnStartsBeforeRetirement(t *test
 		t.Fatalf("move finished before hook fired: %+v", r)
 	}
 
-	// Start a turn on the source between preflight and step 6 retirement.
+	// Send to the source between the checkpoint and step 6 retirement. The
+	// Move's source hold defers the turn, but the admitted send changes the
+	// turn generation the checkpoint captured.
 	h.send(src.ID, "turn racing with move")
-	holder := h.holder(src.ID)
-	_ = waitFirstInput(t, h, holder)
-	eventually(t, "source turn becomes open", func() bool {
-		return h.state(src.ID).Status == StatusRunning
-	})
+	if st := h.state(src.ID); st.Status == StatusRunning {
+		t.Fatalf("source started a turn under the migration hold: %+v", st)
+	}
 
 	// Release the move; step 6 re-validation inside c.do must abort with BlockTurn.
 	close(release)
@@ -818,7 +818,11 @@ func TestExecuteSessionMigrationMoveAbortsWhenTurnStartsBeforeRetirement(t *test
 		t.Fatal("aborted move left redirect behind")
 	}
 
-	// Source's running turn completes normally.
+	// Releasing the hold kicks the deferred send; its turn runs and completes.
+	holder := h.holder(src.ID)
+	if got := waitFirstInput(t, h, holder); !strings.Contains(got, "turn racing with move") {
+		t.Fatalf("first input after abort = %q, want the deferred send", got)
+	}
 	h.holders.out(holder,
 		stateLine(HarnessRunning),
 		initLine("sid-racing-turn", "auto"),

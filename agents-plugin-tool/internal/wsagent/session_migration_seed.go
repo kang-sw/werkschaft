@@ -56,8 +56,31 @@ func formatRotationRereads(root, wsKey string, paths []string, autoFallback bool
 // record snapshot run on the actor; ring/audit reads and flattening run off the
 // actor.
 func (c *conv) migrationCheckpoint() (string, error) {
+	checkpoint, _, err := c.migrationCheckpointSnapshot()
+	return checkpoint, err
+}
+
+// migrationTurnSnap is the source's input/turn generation captured on its
+// actor together with the checkpoint's record snapshot. A Move commits only
+// while it is unchanged, so the destination's checkpoint covers every turn
+// and input the source admitted.
+type migrationTurnSnap struct {
+	sends      uint64
+	pageInputs uint64
+	turnGen    uint64
+}
+
+// changedLocked reports whether c admitted a send or page input, or started
+// a turn, since s was captured. Caller holds c.mu.
+func (s migrationTurnSnap) changedLocked(c *conv) bool {
+	return c.sends != s.sends || c.pageInputs != s.pageInputs || c.turnGen.Load() != s.turnGen
+}
+
+// migrationCheckpointSnapshot is migrationCheckpoint that also answers the
+// source's turn generation captured in the same actor step as the record.
+func (c *conv) migrationCheckpointSnapshot() (string, migrationTurnSnap, error) {
 	if c == nil || c.r == nil {
-		return "", errors.New("migration checkpoint: conversation is nil")
+		return "", migrationTurnSnap{}, errors.New("migration checkpoint: conversation is nil")
 	}
 
 	var (
@@ -67,11 +90,13 @@ func (c *conv) migrationCheckpoint() (string, error) {
 		reusedNote    string
 		drainErr      error
 		closed        bool
+		snap          migrationTurnSnap
 	)
 	ok := c.do(func() {
 		c.mu.Lock()
 		rec = c.rec
 		closed = c.closed || c.parkedOut || c.rec.ClosedAt != "" || c.rec.handedOff()
+		snap = migrationTurnSnap{sends: c.sends, pageInputs: c.pageInputs, turnGen: c.turnGen.Load()}
 		c.mu.Unlock()
 		if closed {
 			return
@@ -89,10 +114,10 @@ func (c *conv) migrationCheckpoint() (string, error) {
 		cancel()
 	})
 	if !ok || closed {
-		return "", errClosed
+		return "", migrationTurnSnap{}, errClosed
 	}
 	if reusedNote != "" {
-		return reusedNote, nil
+		return reusedNote, snap, nil
 	}
 
 	// Off-actor mechanical checkpoint build matching rotateExternalSession with
@@ -177,7 +202,7 @@ func (c *conv) migrationCheckpoint() (string, error) {
 		Dialog:              dialog,
 		Secrets:             []string{rec.WSKey},
 	})
-	return checkpoint, nil
+	return checkpoint, snap, nil
 }
 
 // createMigratedLead opens a fresh idle hosted lead at targetRoot copying the
@@ -252,17 +277,23 @@ func (r *Runner) discardMigratedLead(id string) error {
 	c := r.convs[id]
 	r.mu.Unlock()
 
+	var closeErr error
 	if c != nil {
-		var closeErr error
 		c.do(func() {
 			closeErr = c.close()
 		})
 		if closeErr != nil {
-			return closeErr
+			// Keep discarding: a partial destination must not survive a
+			// rollback because its close failed. A conversation whose close
+			// failed stays open and its loop keeps running, so do not wait
+			// for it; the in-memory maps and durable records still go.
+			closeErr = fmt.Errorf("close destination: %w", closeErr)
+		} else {
+			// Wait for the conversation loop to exit (stopping mail watch,
+			// timers, and closing its live slot) before removing its
+			// directory and records.
+			<-c.done
 		}
-		// Wait for the conversation loop to exit (stopping mail watch, timers,
-		// and closing its live slot) before removing its directory and records.
-		<-c.done
 	}
 
 	l := r.summaryLock(id)
@@ -299,7 +330,7 @@ func (r *Runner) discardMigratedLead(id string) error {
 	r.leadLabelMu.Unlock()
 
 	dir := wsdashboard.SessionDir(r.opts.Dir, id)
-	err := r.rollbackImportedLead(id, dir)
+	err := errors.Join(closeErr, r.rollbackImportedLead(id, dir))
 	if r.durableRecords != nil && r.durableRecords != r.meta {
 		err = errors.Join(err, r.durableRecords.DeleteDurableAgentRecord(context.Background(), id))
 	}

@@ -239,6 +239,19 @@ func TestCreateMigratedLeadOptionsFirstTurnAndNoticeLifecycle(t *testing.T) {
 		t.Fatalf("dst MigrationNotice = %+v", dstRec.MigrationNotice)
 	}
 
+	// Commit the Move as step 6 does (source closed, retired, redirected to the
+	// destination); otherwise startup reconciliation closes the destination as
+	// an abandoned Move.
+	if _, err := h.runner.CloseConversation(srcSt.ID); err != nil {
+		t.Fatalf("close source: %v", err)
+	}
+	retired := h.record(srcSt.ID)
+	retired.RetiredNonRecoverable = true
+	retired.RedirectTo = dstSt.ID
+	if err := writeRecord(wsdashboard.SessionDir(h.dir, srcSt.ID), retired); err != nil {
+		t.Fatal(err)
+	}
+
 	// Restart daemon BEFORE the first turn: both PendingCompaction and MigrationNotice
 	// must survive and deliver on the first post-restart turn.
 	h.restart()

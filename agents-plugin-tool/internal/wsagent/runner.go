@@ -528,27 +528,29 @@ type Runner struct {
 	// until all conversations have drained.
 	// meta and metaSnap bind the shared daemon SQLite metadata store when
 	// cutover is active (SetMeta); the daemon owns closing meta.
-	meta               *wsmeta.Store
-	metaSnap           *wsmeta.Snapshot
-	recordBaseMu       sync.Mutex
-	recordBase         map[string][]byte // reply-id -> last persisted JSON in SQLite
-	perms              sync.Map          // reply-id -> *permissionSelection (when meta != nil)
-	hiredByReqMu       sync.Mutex
-	hiredByReq         map[string]string // request-id -> reply-id (when meta != nil)
-	// sessionRedirects caches durable Move redirect tombstones (source -> target
-	// reply-id) for O(1) lock-free reads on mailbox sends and revival checks.
-	// Writers serialize under sessionRedirectMu (never nested with mu or c.mu)
-	// and publish copy-on-write maps via atomic pointer swap.
-	sessionRedirectMu  sync.Mutex
-	sessionRedirects   atomic.Pointer[map[string]string]
-	durableRecords     *wsmeta.Store
-	durableRecordsErr  error
-	durableProjections sync.Map   // reply-id -> last published projection digest
-	deadClosureMu      sync.Mutex // serializes persistence of holder-backed dead closures
-	piPurgeMu          sync.Mutex
-	piPurgeStore       *wsmeta.Store
-	piPurges           map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
-	piPurgeLoadErr     error
+	meta         *wsmeta.Store
+	metaSnap     *wsmeta.Snapshot
+	recordBaseMu sync.Mutex
+	recordBase   map[string][]byte // reply-id -> last persisted JSON in SQLite
+	perms        sync.Map          // reply-id -> *permissionSelection (when meta != nil)
+	hiredByReqMu sync.Mutex
+	hiredByReq   map[string]string // request-id -> reply-id (when meta != nil)
+	// sessionRedirectCache is the bounded LRU of Move redirect answers for ids
+	// with no resident record and for retirements not yet on a record
+	// (lookupSessionRedirect). Writers (record/forget) serialize under
+	// sessionRedirectMu, never nested with mu or c.mu; the cache's own mutex
+	// is a leaf. sessionRedirectColdReads counts cold wsmeta lookups.
+	sessionRedirectMu        sync.Mutex
+	sessionRedirectCache     sessionRedirectCache
+	sessionRedirectColdReads atomic.Int64
+	durableRecords           *wsmeta.Store
+	durableRecordsErr        error
+	durableProjections       sync.Map   // reply-id -> last published projection digest
+	deadClosureMu            sync.Mutex // serializes persistence of holder-backed dead closures
+	piPurgeMu                sync.Mutex
+	piPurgeStore             *wsmeta.Store
+	piPurges                 map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
+	piPurgeLoadErr           error
 	// Full Quit refuses durable starts and input before draining transitions
 	// that already hold admission.
 	durableStopping    atomic.Bool

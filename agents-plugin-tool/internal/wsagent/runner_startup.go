@@ -226,7 +226,9 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		}
 	}
 	recordsPhase.Count("decoded", int64(len(all)))
-	r.mergeSessionRedirectsFromRecords(all)
+	// Fold wsmeta Move tombstones onto the decoded records and settle any
+	// Move a crash interrupted, before any record is loaded or started.
+	r.reconcileSessionMigrationsAtStart(all)
 	// Startup record decoding has consumed all metadata from
 	// metaSnap; release it so the full snapshot can be collected.
 	r.metaSnap = nil
@@ -489,7 +491,6 @@ func (r *Runner) expireBeforeServing(open []Record, dead map[string]*admissionRe
 
 // loadClosed lists closed (or handed-off) record rec at Start.
 func (r *Runner) loadClosed(rec Record) {
-	r.mergeSessionRedirectFromRecord(rec)
 	closure := rec.DeadBindingClosure
 	dead := rec.ClosedAt != "" && closure != nil && closure.Reason != ""
 	if dead && rec.HolderID != "" {
@@ -517,24 +518,34 @@ func (r *Runner) loadClosed(rec Record) {
 // closeAtStart closes open record rec at Start, with no loop started, and
 // reports whether it did.
 func (r *Runner) closeAtStart(rec Record) bool {
+	if !r.persistClosedAtStart(&rec) {
+		return false
+	}
+	r.loadClosed(rec)
+	return true
+}
+
+// persistClosedAtStart stamps open record rec closed and writes its record
+// and registration, with no loop started and without listing it (loadClosed).
+// It reports whether the record write succeeded; rec is stamped either way.
+func (r *Runner) persistClosedAtStart(rec *Record) bool {
 	now := r.opts.Now()
 	// An orphan's cut-off turn ends here, as close ends a running one.
-	stampClosed(&rec, now)
+	stampClosed(rec, now)
 	if !rec.Lead && (rec.HolderID == "" || r.opts.Holders == nil) {
 		if r.opts.Holders == nil {
 			rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		}
-		r.discardChildNativeSession(&rec, now)
+		r.discardChildNativeSession(rec, now)
 	}
-	if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec); err != nil {
+	if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), *rec); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: record write: %v\n", rec.ReplyID, err)
 		return false
 	}
-	if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(rec, now)); err != nil {
+	if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(*rec, now)); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: registration write: %v\n", rec.ReplyID, err)
 	}
 	r.notify(rec.ReplyID, rec.Root)
-	r.loadClosed(rec)
 	return true
 }
 

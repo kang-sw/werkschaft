@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -15,24 +16,39 @@ import (
 
 var _ wsdashboard.SessionMigrationBridge = (*Runner)(nil)
 
+// migrationSweepTimeout bounds the post-close 6(d) mail sweep, which runs on
+// a detached context so a dropped request cannot skip it.
+const migrationSweepTimeout = 30 * time.Second
+
 // ExecuteSessionMigration clones or moves an open top-level hosted lead session
 // to req.TargetRoot. It enforces strict ordering:
 //  1. Reserve source in r.migrating (409 BlockTransition on concurrent migrate).
+//     For Move, the same r.mu step installs the source's migration hold, so
+//     the source starts no turn and drains no mail until the Move commits or
+//     aborts. Sends and page input are still admitted (held in its inbox);
+//     they abort the Move at step 6 and run once the hold is released.
 //  2. Evaluate readiness for req.Mode (and reject TargetRoot == source Root).
-//  3. Snapshot the source Record and build a read-only checkpoint.
+//  3. Snapshot the source Record and build a read-only checkpoint, capturing
+//     the source's send/page-input/turn generation in the same actor step.
 //  4. Create the idle destination lead with migrationHold + r.migrating set
 //     atomically on publish so no turn/mail or re-migration can start early.
 //  5. Copy external stores in strict order: agenda -> whiteboard -> attachments.
-//  6. Move only, atomically on the source conversation actor: re-validate all
-//     Move guards, record the durable redirect tombstone (6a), transfer claimed
-//     + queued mail and clear rec.Mail + mark retirement flags (6b), close the
-//     source via the normal hosted close path (6c), wait for its loop to stop,
-//     run a post-close mail sweep (6d), and rename the destination label if
-//     creation had to dedupe it.
+//  6. Move only. First re-query pooled worktree leases for the source and its
+//     descendants (BlockWorktree refusal if any appeared). Then, atomically on
+//     the source conversation actor, re-check every readiness Move guard
+//     except worktree leases (turn, compaction, holding, transition,
+//     approvals, untransferable mail, open children, exec jobs) and require
+//     the step-3 generation unchanged; record the durable redirect tombstone
+//     (6a), transfer claimed + queued mail and clear rec.Mail + mark
+//     retirement flags (6b), close the source via the normal hosted close
+//     path re-checking the same guards under wmu+mu (6c), wait for its loop to
+//     stop, run a post-close mail sweep on a detached context (6d), and rename
+//     the destination label if creation had to dedupe it.
 //  7. Roll back on any failure before commit: before (6a) discard the partial
 //     destination; after (6a) forget the redirect, return transferred mail,
 //     restore source flags/mail inside the same actor turn, and discard the
-//     destination.
+//     destination. Either way release the source hold, which kicks any input
+//     it deferred.
 //  8. Release the destination hold and return the created destination summary.
 func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.SessionMigrationRequest) (wsdashboard.SessionMigrationResult, error) {
 	if r == nil || r.opts.SessionMigration == nil {
@@ -60,13 +76,24 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationUnknown}
 	}
 
-	// Step 1: Reserve the source for an in-flight migration.
-	if !r.beginSessionMigration(sourceID) {
+	// Step 1: Reserve the source for an in-flight migration; a Move also holds
+	// the source's turns and mail drain in the same step.
+	isMove := req.Mode == wsdashboard.MigrationMove
+	heldSrc, reserved := r.beginSessionMigrationHolding(sourceID, isMove)
+	if !reserved {
 		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{
 			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
 		}
 	}
-	defer r.endSessionMigration(sourceID)
+	committed := false
+	defer func() {
+		// Release the hold before the reservation so a following migration's
+		// hold is never cleared by this one.
+		if heldSrc != nil && !committed {
+			heldSrc.releaseMigrationHold()
+		}
+		r.endSessionMigration(sourceID)
+	}()
 
 	// Step 2: Readiness check for the requested mode (excluding our own in-flight
 	// reservation) and same-root validation.
@@ -96,11 +123,17 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	if srcConv == nil {
 		return wsdashboard.SessionMigrationResult{}, r.closedMigrationRefusal(sourceID)
 	}
+	if isMove && srcConv != heldSrc {
+		// The conversation was replaced after step 1, so the hold is not on it.
+		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{
+			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
+		}
+	}
 	srcRec := srcConv.record()
 	if r.sameMigrationRoot(srcRec.Root, targetRoot) {
 		return wsdashboard.SessionMigrationResult{}, badRequest("target_root %q must differ from source root", targetRoot)
 	}
-	checkpoint, err := srcConv.migrationCheckpoint()
+	checkpoint, turnSnap, err := srcConv.migrationCheckpointSnapshot()
 	if err != nil {
 		if errors.Is(err, errClosed) {
 			return wsdashboard.SessionMigrationResult{}, r.closedMigrationRefusal(sourceID)
@@ -174,7 +207,16 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		}, nil
 	}
 
-	// Step 6: Move only — atomically re-validate and retire the source on its actor.
+	// Step 6: Move only. Leases are re-queried off the actor first: the source
+	// is held (no turn can acquire one) and open children block the Move, so a
+	// lease cannot appear between this check and the actor section below.
+	if refusal, err := r.moveLeaseRefusal(ctx, srcRec, sourceID); err != nil {
+		return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
+	} else if refusal != nil {
+		return wsdashboard.SessionMigrationResult{}, rollbackDestination(refusal)
+	}
+
+	// Atomically re-validate and retire the source on its actor.
 	r.resumeMu.Lock()
 	r.fenceExec([]string{sourceID})
 
@@ -187,7 +229,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	)
 
 	ran := srcConv.do(func() {
-		sendsSnap, pageInputsSnap, refusal := r.revalidateMoveInActor(srcConv)
+		refusal := r.revalidateMoveInActor(srcConv, turnSnap)
 		if refusal != nil {
 			stepErr = refusal
 			return
@@ -261,7 +303,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		// 6(c): Close the source through the normal hosted-lead close path,
 		// atomically re-verifying under wmu+mu that no Send/PageInput raced in.
 		closed, closeErr := srcConv.closeIfPermitted(func() bool {
-			return moveStillPermittedLocked(srcConv, sendsSnap, pageInputsSnap)
+			return moveStillPermittedLocked(srcConv, turnSnap)
 		})
 		if closeErr != nil {
 			stepErr = fmt.Errorf("close retired source: %w", closeErr)
@@ -314,12 +356,17 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		fmt.Fprintf(r.opts.Log, "agent %s: migration close owned mini: %v\n", sourceID, err)
 	}
 
+	committed = true
+
 	// 6(d): Sweep any envelope a concurrent send enqueued before 6(a) took effect.
 	// Source is already durably retired and closed; log sweep failures without
-	// leaving a half-retired source.
-	if err := r.opts.SessionMigration.TransferMail(ctx, sourceID, dstID, nil); err != nil && r.opts.Log != nil {
+	// leaving a half-retired source. The sweep uses a detached, bounded context:
+	// a dropped request or route timeout must not skip it.
+	sweepCtx, cancelSweep := context.WithTimeout(context.Background(), migrationSweepTimeout)
+	if err := r.opts.SessionMigration.TransferMail(sweepCtx, sourceID, dstID, nil); err != nil && r.opts.Log != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: post-close migration mail sweep to %s: %v\n", sourceID, dstID, err)
 	}
+	cancelSweep()
 
 	// Move label continuity: once the source is closed, restore the source's
 	// label on the destination if creation had to dedupe it.
@@ -336,10 +383,34 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	}, nil
 }
 
-// revalidateMoveInActor re-checks all Move eligibility and active-resource
-// guards inside c's actor loop before recording the Move redirect tombstone.
-// Must run on c's loop without holding r.mu or c.mu.
-func (r *Runner) revalidateMoveInActor(c *conv) (sendsSnap uint64, pageInputsSnap uint64, refusal *wsdashboard.SessionMigrationRefusal) {
+// moveLeaseRefusal re-queries pooled worktree leases held by the Move source
+// and its descendants, answering a BlockWorktree refusal when any exists.
+func (r *Runner) moveLeaseRefusal(ctx context.Context, srcRec Record, sourceID string) (*wsdashboard.SessionMigrationRefusal, error) {
+	keys := r.migrationWorktreeKeys(srcRec, r.DescendantIDs(sourceID))
+	leased, err := r.opts.SessionMigration.LeasedWorktrees(ctx, srcRec.Root, keys)
+	if err != nil {
+		return nil, err
+	}
+	if len(leased) == 0 {
+		return nil, nil
+	}
+	items := slices.Clone(leased)
+	slices.Sort(items)
+	return &wsdashboard.SessionMigrationRefusal{
+		Blockers: []wsdashboard.SessionMigrationBlocker{{
+			Kind:  wsdashboard.BlockWorktree,
+			Count: len(items),
+			Items: items,
+		}},
+	}, nil
+}
+
+// revalidateMoveInActor re-checks the Move eligibility and active-resource
+// guards (all but worktree leases, re-queried just before) inside c's actor
+// loop before recording the Move redirect tombstone, and refuses with
+// BlockTurn when c admitted input or started a turn since snap (the
+// checkpoint). Must run on c's loop without holding r.mu or c.mu.
+func (r *Runner) revalidateMoveInActor(c *conv, snap migrationTurnSnap) (refusal *wsdashboard.SessionMigrationRefusal) {
 	c.mu.Lock()
 	rec := c.rec
 	loopClosed := c.closed || c.parkedOut || rec.ClosedAt != "" || rec.handedOff()
@@ -350,8 +421,7 @@ func (r *Runner) revalidateMoveInActor(c *conv) (sendsSnap uint64, pageInputsSna
 	convStarting := c.starting
 	convHeld := c.held
 	convHeldExec := c.heldExec
-	sendsSnap = c.sends
-	pageInputsSnap = c.pageInputs
+	genChanged := snap.changedLocked(c)
 	var convApprovals []ApprovalRequest
 	if len(c.approvals) > 0 {
 		convApprovals = make([]ApprovalRequest, len(c.approvals))
@@ -361,13 +431,13 @@ func (r *Runner) revalidateMoveInActor(c *conv) (sendsSnap uint64, pageInputsSna
 
 	id := rec.ReplyID
 	if loopRetired || r.RetiredByMove(id) {
-		return 0, 0, &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationRetired}
+		return &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationRetired}
 	}
 	if loopClosed {
-		return 0, 0, &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationClosed}
+		return &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationClosed}
 	}
 	if !rec.Lead || c.isForeign() {
-		return 0, 0, &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationNotHosted}
+		return &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationNotHosted}
 	}
 
 	r.mu.Lock()
@@ -375,7 +445,9 @@ func (r *Runner) revalidateMoveInActor(c *conv) (sendsSnap uint64, pageInputsSna
 	closing := r.closing
 	r.mu.Unlock()
 
-	loopTurn := convTurn || rec.TurnOpen || rec.DurableTurn != nil || c.wrapHold || c.quotaInjecting
+	// A turn or input since the checkpoint (even one that already settled)
+	// would be missing from the destination's restore checkpoint.
+	loopTurn := convTurn || rec.TurnOpen || rec.DurableTurn != nil || c.wrapHold || c.quotaInjecting || genChanged
 	loopCompacting := convCmpActive || c.compacting || c.compactCommand ||
 		c.compactPending != nil || c.summaryPending != nil ||
 		pendingCompactionInFlight(rec.PendingCompaction)
@@ -453,14 +525,15 @@ func (r *Runner) revalidateMoveInActor(c *conv) (sendsSnap uint64, pageInputsSna
 	}
 
 	if len(blockers) > 0 {
-		return 0, 0, &wsdashboard.SessionMigrationRefusal{Blockers: blockers}
+		return &wsdashboard.SessionMigrationRefusal{Blockers: blockers}
 	}
-	return sendsSnap, pageInputsSnap, nil
+	return nil
 }
 
 // moveStillPermittedLocked runs inside closeIf / closeDurableIf under wmu+mu so
-// no concurrent Send or PageInput can commit before c.closed becomes true.
-func moveStillPermittedLocked(c *conv, sendsSnap, pageInputsSnap uint64) bool {
+// no concurrent Send or PageInput can commit before c.closed becomes true, and
+// requires the checkpoint's turn generation (snap) to be unchanged.
+func moveStillPermittedLocked(c *conv, snap migrationTurnSnap) bool {
 	if c.closed || c.parkedOut || c.rec.ClosedAt != "" || c.rec.handedOff() {
 		return false
 	}
@@ -471,7 +544,7 @@ func moveStillPermittedLocked(c *conv, sendsSnap, pageInputsSnap uint64) bool {
 		len(c.rec.DurableSteers) > 0 || len(c.rec.Reports) > 0 || len(c.rec.Steered) > 0 {
 		return false
 	}
-	if c.held > 0 || c.heldExec > 0 || c.sends != sendsSnap || c.pageInputs != pageInputsSnap || len(c.inboxC) > 0 {
+	if c.held > 0 || c.heldExec > 0 || snap.changedLocked(c) || len(c.inboxC) > 0 {
 		return false
 	}
 	return true

@@ -1,162 +1,214 @@
 package wsagent
 
 import (
+	"container/list"
 	"context"
 	"fmt"
-	"maps"
+	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
-// MailRedirect resolves replyID's single-hop Move redirect target from the
-// runner's in-memory index without touching disk or wsmeta. Safe to call from
-// any goroutine on the hot mailbox-send path.
+// sessionRedirectCacheCap bounds the resident Move redirect cache. Ids the
+// runner holds a record for never need an entry (their record carries the
+// retirement), so the cache only serves recent retirements and lookups of
+// ids with no resident record (purged sessions, other ids a sender names).
+const sessionRedirectCacheCap = 1024
+
+// sessionRedirectColdTimeout bounds one cold wsmeta tombstone lookup.
+const sessionRedirectColdTimeout = 5 * time.Second
+
+// sessionRedirectCache is a bounded LRU of Move redirect answers keyed by
+// source reply-id. A non-empty target is a tombstone; an empty target is a
+// cached "no tombstone" answer of a cold lookup. Insert and lookup cost does
+// not grow with the number of lifetime tombstones. gen advances on every
+// record/forget so a cold lookup that raced one never caches a stale answer.
+type sessionRedirectCache struct {
+	mu      sync.Mutex
+	cap     int // 0 means sessionRedirectCacheCap
+	gen     uint64
+	entries map[string]*list.Element
+	lru     list.List // front = most recently used; values are *sessionRedirectEntry
+}
+
+type sessionRedirectEntry struct {
+	id     string
+	target string
+}
+
+func (c *sessionRedirectCache) limit() int {
+	if c.cap > 0 {
+		return c.cap
+	}
+	return sessionRedirectCacheCap
+}
+
+// get answers id's cached target and whether id is cached at all.
+func (c *sessionRedirectCache) get(id string) (target string, cached bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.entries[id]
+	if !ok {
+		return "", false
+	}
+	c.lru.MoveToFront(el)
+	return el.Value.(*sessionRedirectEntry).target, true
+}
+
+// generation answers the write generation a cold lookup must still match
+// when it stores its answer (putIfGen).
+func (c *sessionRedirectCache) generation() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gen
+}
+
+// put stores id's answer as a write (advancing gen).
+func (c *sessionRedirectCache) put(id, target string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	c.storeLocked(id, target)
+}
+
+// putIfGen stores a cold lookup's answer unless a record/forget ran since gen.
+func (c *sessionRedirectCache) putIfGen(id, target string, gen uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gen != gen {
+		return
+	}
+	c.storeLocked(id, target)
+}
+
+// remove drops id as a write (advancing gen).
+func (c *sessionRedirectCache) remove(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	if el, ok := c.entries[id]; ok {
+		c.lru.Remove(el)
+		delete(c.entries, id)
+	}
+}
+
+func (c *sessionRedirectCache) storeLocked(id, target string) {
+	if c.entries == nil {
+		c.entries = make(map[string]*list.Element)
+	}
+	if el, ok := c.entries[id]; ok {
+		el.Value.(*sessionRedirectEntry).target = target
+		c.lru.MoveToFront(el)
+		return
+	}
+	c.entries[id] = c.lru.PushFront(&sessionRedirectEntry{id: id, target: target})
+	for c.lru.Len() > c.limit() {
+		oldest := c.lru.Back()
+		c.lru.Remove(oldest)
+		delete(c.entries, oldest.Value.(*sessionRedirectEntry).id)
+	}
+}
+
+func (c *sessionRedirectCache) len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lru.Len()
+}
+
+// MailRedirect resolves replyID's single-hop Move redirect target. An id the
+// runner holds a record for (open, parked or closed) is answered from memory
+// with zero disk or wsmeta reads; only an id with no resident record and no
+// cached answer costs one primary-key wsmeta lookup, whose answer is cached.
+// Safe to call from any goroutine on the mailbox-send path.
 func (r *Runner) MailRedirect(replyID string) (target string, ok bool) {
 	if r == nil || replyID == "" {
 		return "", false
 	}
-	m := r.sessionRedirects.Load()
-	if m == nil {
-		return "", false
-	}
-	target, ok = (*m)[replyID]
-	return target, ok && target != ""
+	target, retired := r.lookupSessionRedirect(replyID)
+	return target, retired && target != ""
 }
 
 // RetiredByMove reports whether replyID was permanently retired by a session
-// Move, checking both the in-memory redirect index and the in-memory record
-// flag of any resident or closed conversation. Never performs disk or wsmeta I/O.
+// Move: a recorded tombstone or the retirement flag on its record. Like
+// MailRedirect it answers resident ids from memory and costs one cached
+// primary-key wsmeta lookup otherwise, so a purged session stays refused.
 func (r *Runner) RetiredByMove(replyID string) bool {
 	if r == nil || replyID == "" {
 		return false
 	}
-	if _, ok := r.MailRedirect(replyID); ok {
-		return true
+	_, retired := r.lookupSessionRedirect(replyID)
+	return retired
+}
+
+// lookupSessionRedirect answers replyID's redirect target and retirement.
+// Order: a cached tombstone (it covers a Move between its durable tombstone
+// and the source's record flags); then the resident record, which is
+// authoritative for any id the runner holds (startup reconciliation folds
+// wsmeta tombstones onto records); then a cached negative answer; then one
+// cold wsmeta lookup. Takes cache, r.mu and c.mu one at a time, never nested.
+func (r *Runner) lookupSessionRedirect(replyID string) (target string, retired bool) {
+	cachedTarget, cached := r.sessionRedirectCache.get(replyID)
+	if cached && cachedTarget != "" {
+		return cachedTarget, true
 	}
 	r.mu.Lock()
 	c := r.convs[replyID]
-	if c != nil {
-		r.mu.Unlock()
-		c.mu.Lock()
-		retired := c.rec.RetiredNonRecoverable
-		c.mu.Unlock()
-		return retired
+	if c == nil {
+		if rec, ok := r.closed[replyID]; ok {
+			r.mu.Unlock()
+			return rec.RedirectTo, rec.RetiredNonRecoverable
+		}
+		if s, ok := r.closedIndex[replyID]; ok {
+			r.mu.Unlock()
+			return s.redirectTo, s.retiredNonRecoverable
+		}
+		if r.parked[replyID] {
+			r.mu.Unlock()
+			return "", false
+		}
 	}
-	if rec, ok := r.closed[replyID]; ok {
-		retired := rec.RetiredNonRecoverable
-		r.mu.Unlock()
-		return retired
-	}
-	summary, ok := r.closedIndex[replyID]
 	r.mu.Unlock()
-	return ok && summary.retiredNonRecoverable
+	if c != nil {
+		c.mu.Lock()
+		target, retired = c.rec.RedirectTo, c.rec.RetiredNonRecoverable
+		c.mu.Unlock()
+		return target, retired
+	}
+	if cached {
+		return "", false
+	}
+	return r.coldSessionRedirect(replyID)
 }
 
-// loadSessionRedirectsFromMeta populates the in-memory redirect index from
-// wsmeta's durable session_redirects table once during SetMeta. Store entries
-// are authoritative over any record-local copies.
-func (r *Runner) loadSessionRedirectsFromMeta(store *wsmeta.Store) {
-	if r == nil || store == nil {
-		return
+// coldSessionRedirect looks replyID's tombstone up in wsmeta by primary key
+// and caches the answer (positive or negative). Without wsmeta no durable
+// tombstone exists beyond the resident records, so the answer is negative.
+func (r *Runner) coldSessionRedirect(replyID string) (string, bool) {
+	if r.meta == nil || !wsdashboard.ValidReplyID(replyID) {
+		return "", false
 	}
-	rows, err := store.SessionRedirects(context.Background())
+	gen := r.sessionRedirectCache.generation()
+	r.sessionRedirectColdReads.Add(1)
+	ctx, cancel := context.WithTimeout(context.Background(), sessionRedirectColdTimeout)
+	row, found, err := r.meta.SessionRedirect(ctx, replyID)
+	cancel()
 	if err != nil {
-		if r.opts.Log != nil {
-			fmt.Fprintf(r.opts.Log, "agent: load session redirects: %v\n", err)
-		}
-		return
+		// Not cached: the next lookup retries.
+		fmt.Fprintf(r.opts.Log, "agent %s: session redirect lookup: %v\n", replyID, err)
+		return "", false
 	}
-	if len(rows) == 0 {
-		return
+	target := ""
+	if found {
+		target = row.TargetReplyID
 	}
-	r.sessionRedirectMu.Lock()
-	defer r.sessionRedirectMu.Unlock()
-	cur := r.sessionRedirects.Load()
-	next := make(map[string]string, len(rows)+redirectMapLen(cur))
-	if cur != nil {
-		maps.Copy(next, *cur)
-	}
-	for _, row := range rows {
-		if row.SourceReplyID != "" && row.TargetReplyID != "" && row.SourceReplyID != row.TargetReplyID {
-			next[row.SourceReplyID] = row.TargetReplyID
-		}
-	}
-	r.sessionRedirects.Store(&next)
-}
-
-// mergeSessionRedirectsFromRecords merges record-local Move redirects from a
-// startup record batch without overwriting authoritative wsmeta entries already
-// loaded into the index.
-func (r *Runner) mergeSessionRedirectsFromRecords(records []Record) {
-	if r == nil || len(records) == 0 {
-		return
-	}
-	var additions []Record
-	cur := r.sessionRedirects.Load()
-	for _, rec := range records {
-		if !rec.RetiredNonRecoverable || rec.ReplyID == "" || rec.RedirectTo == "" || rec.ReplyID == rec.RedirectTo {
-			continue
-		}
-		if cur != nil {
-			if _, exists := (*cur)[rec.ReplyID]; exists {
-				continue
-			}
-		}
-		additions = append(additions, rec)
-	}
-	if len(additions) == 0 {
-		return
-	}
-	r.sessionRedirectMu.Lock()
-	defer r.sessionRedirectMu.Unlock()
-	cur = r.sessionRedirects.Load()
-	next := make(map[string]string, len(additions)+redirectMapLen(cur))
-	if cur != nil {
-		maps.Copy(next, *cur)
-	}
-	changed := false
-	for _, rec := range additions {
-		if _, exists := next[rec.ReplyID]; !exists {
-			next[rec.ReplyID] = rec.RedirectTo
-			changed = true
-		}
-	}
-	if changed {
-		r.sessionRedirects.Store(&next)
-	}
-}
-
-// mergeSessionRedirectFromRecord merges one loaded record's Move redirect when
-// not already present in the index. Must not be called while holding r.mu or c.mu.
-func (r *Runner) mergeSessionRedirectFromRecord(rec Record) {
-	if r == nil || !rec.RetiredNonRecoverable || rec.ReplyID == "" || rec.RedirectTo == "" || rec.ReplyID == rec.RedirectTo {
-		return
-	}
-	if cur := r.sessionRedirects.Load(); cur != nil {
-		if _, exists := (*cur)[rec.ReplyID]; exists {
-			return
-		}
-	}
-	r.sessionRedirectMu.Lock()
-	defer r.sessionRedirectMu.Unlock()
-	cur := r.sessionRedirects.Load()
-	if cur != nil {
-		if _, exists := (*cur)[rec.ReplyID]; exists {
-			return
-		}
-	}
-	next := make(map[string]string, redirectMapLen(cur)+1)
-	if cur != nil {
-		maps.Copy(next, *cur)
-	}
-	next[rec.ReplyID] = rec.RedirectTo
-	r.sessionRedirects.Store(&next)
+	r.sessionRedirectCache.putIfGen(replyID, target, gen)
+	return target, target != ""
 }
 
 // recordSessionRedirect durably writes a Move redirect tombstone to wsmeta
-// (when wired) before publishing src -> dst into the in-memory redirect index.
+// (when wired) before publishing src -> dst into the redirect cache.
 // Must not be called while holding r.mu or c.mu.
 func (r *Runner) recordSessionRedirect(src, dst string, at time.Time) error {
 	if !wsdashboard.ValidReplyID(src) {
@@ -187,18 +239,13 @@ func (r *Runner) recordSessionRedirect(src, dst string, at time.Time) error {
 			return err
 		}
 	}
-	cur := r.sessionRedirects.Load()
-	next := make(map[string]string, redirectMapLen(cur)+1)
-	if cur != nil {
-		maps.Copy(next, *cur)
-	}
-	next[src] = dst
-	r.sessionRedirects.Store(&next)
+	r.sessionRedirectCache.put(src, dst)
 	return nil
 }
 
 // forgetSessionRedirect removes a Move redirect tombstone during rollback of a
-// failed Move, deleting from wsmeta first (when wired) and then from memory.
+// failed Move (or startup reconciliation of a tombstone whose destination is
+// gone), deleting from wsmeta first (when wired) and then from the cache.
 // Must not be called while holding r.mu or c.mu.
 func (r *Runner) forgetSessionRedirect(src string) error {
 	if !wsdashboard.ValidReplyID(src) {
@@ -211,28 +258,8 @@ func (r *Runner) forgetSessionRedirect(src string) error {
 			return err
 		}
 	}
-	cur := r.sessionRedirects.Load()
-	if cur == nil {
-		return nil
-	}
-	if _, exists := (*cur)[src]; !exists {
-		return nil
-	}
-	next := make(map[string]string, len(*cur)-1)
-	for k, v := range *cur {
-		if k != src {
-			next[k] = v
-		}
-	}
-	r.sessionRedirects.Store(&next)
+	r.sessionRedirectCache.remove(src)
 	return nil
-}
-
-func redirectMapLen(m *map[string]string) int {
-	if m == nil {
-		return 0
-	}
-	return len(*m)
 }
 
 // retiredByMoveError returns a 409 Conflict when id was permanently retired by

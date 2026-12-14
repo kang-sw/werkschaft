@@ -15,22 +15,40 @@ var errSessionMigrationDisabled = errors.New("session migration is disabled")
 // under r.mu. Returns false when the runner is closing or id is already
 // undergoing migration.
 func (r *Runner) beginSessionMigration(id string) bool {
+	_, ok := r.beginSessionMigrationHolding(id, false)
+	return ok
+}
+
+// beginSessionMigrationHolding reserves id like beginSessionMigration and,
+// when hold is set, installs the migration hold on id's resident conversation
+// in the same r.mu critical section, so no turn kick or mail drain can start
+// on the source once the reservation is visible. It answers the held
+// conversation (nil when hold is unset or id has no resident conversation);
+// the caller releases that hold on abort before endSessionMigration.
+func (r *Runner) beginSessionMigrationHolding(id string, hold bool) (*conv, bool) {
 	if r == nil || id == "" {
-		return false
+		return nil, false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closing {
-		return false
+		return nil, false
 	}
 	if _, busy := r.migrating[id]; busy {
-		return false
+		return nil, false
 	}
 	if r.migrating == nil {
 		r.migrating = make(map[string]struct{})
 	}
 	r.migrating[id] = struct{}{}
-	return true
+	if !hold {
+		return nil, true
+	}
+	c := r.convs[id]
+	if c != nil {
+		c.migrationHold.Store(true)
+	}
+	return c, true
 }
 
 // endSessionMigration releases the in-flight migration reservation for id.
