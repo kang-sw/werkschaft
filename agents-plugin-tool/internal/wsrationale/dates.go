@@ -32,6 +32,13 @@ func normalizeDate(name, value string) (string, error) {
 	return value, nil
 }
 
+// sourceDate puts invalid source dates at the undated tail so cursor dates
+// always satisfy the same validation as query input.
+func sourceDate(value string) string {
+	date, _ := normalizeDate("date", value)
+	return date
+}
+
 // beforeCursor is a parsed Options.Before value. A zero value filters nothing.
 type beforeCursor struct {
 	set bool

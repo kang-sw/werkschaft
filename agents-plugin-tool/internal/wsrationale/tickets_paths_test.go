@@ -13,6 +13,8 @@ func TestTicketBodyPathsHygiene(t *testing.T) {
 		want  []string
 	}{
 		// Rejects
+		{name: "version_prerelease", token: "lib/pkg@v1.0-beta.1/index.js"},
+		{name: "version_range", token: "pkg@^2/index.js"},
 		{name: "npm_scoped_version_pixiv", token: "@pixiv/three-vrm@3.6.0"},
 		{name: "npm_scoped_version", token: "@scope/pkg@1.5.2"},
 		{name: "pkg_version_segment", token: "pkg@1.2.3/index.js"},
@@ -33,6 +35,8 @@ func TestTicketBodyPathsHygiene(t *testing.T) {
 		{name: "metachar_braces", token: "a/{b}.go"},
 
 		// Keeps
+		{name: "retina_asset", token: "assets/icon@2x.png", want: []string{"assets/icon@2x.png"}},
+		{name: "embedded_at", token: "src/user@host.go", want: []string{"src/user@host.go"}},
 		{name: "plain_repo_path", token: "internal/a/b.go", want: []string{"internal/a/b.go"}},
 		{name: "line_anchor_stripped", token: "docs/x.md#L10-L20", want: []string{"docs/x.md"}},
 		{name: "framework_bracket_route", token: "app/[id]/page.tsx", want: []string{"app/[id]/page.tsx"}},
@@ -52,42 +56,33 @@ func TestTicketBodyPathsHygiene(t *testing.T) {
 }
 
 func TestHighFanoutCommitDoesNotPolluteStemCommitPaths(t *testing.T) {
-	root := initRepo(t)
+	for _, tc := range []struct {
+		count   int
+		donates bool
+	}{{50, true}, {51, false}, {276, false}} {
+		t.Run(fmt.Sprint(tc.count), func(t *testing.T) {
+			root := initRepo(t)
+			args := []string{"add", "--"}
+			for i := 0; i < tc.count; i++ {
+				path := fmt.Sprintf("bulk/file%03d.go", i)
+				writeFile(t, root, path, "package bulk\n")
+				args = append(args, path)
+			}
+			runGit(t, root, args...)
+			runGit(t, root, "commit", "-m", "sync\n\n## AI Context\n- bulk sync touching 260111-feat-other\n")
+			writeFile(t, root, "ai-docs/tickets/ready/260111-feat-other.md",
+				"---\ntitle: other\n---\n\n## Decisions\n\n- ticket decision\n")
 
-	// Normal feature commit (<= 50 paths) donates its touched path to its ticket.
-	commitFixture(t, root, "2026-01-01",
-		map[string]string{"internal/feature/a.go": "package feature\n"},
-		"feat\n\n## AI Context\n- implemented 260110-feat-normal\n")
-	writeFile(t, root, "ai-docs/tickets/ready/260110-feat-normal.md",
-		"---\ntitle: normal\n---\n\n## Decisions\n\n- normal ticket decision\n")
-
-	// High-fanout commit (> 50 paths) mentioning an unrelated ticket stem must
-	// not donate its paths to that ticket's records, while its own commit
-	// record still carries its paths.
-	bulkFiles := make(map[string]string, highFanoutPaths+1)
-	for i := 0; i <= highFanoutPaths; i++ {
-		bulkFiles[fmt.Sprintf("bulk/file%02d.go", i)] = "package bulk\n"
-	}
-	commitFixture(t, root, "2026-01-02", bulkFiles,
-		"sync\n\n## AI Context\n- bulk sync touching 260111-feat-unrelated\n")
-	writeFile(t, root, "ai-docs/tickets/ready/260111-feat-unrelated.md",
-		"---\ntitle: unrelated\n---\n\n## Decisions\n\n- unrelated ticket decision\n")
-
-	// Normal feature commit path still matches its ticket's records.
-	normalRes := query(t, root, Options{Paths: []string{"internal/feature/a.go"}})
-	normalTexts := allRecordTexts(normalRes)
-	if !normalTexts["normal ticket decision"] {
-		t.Fatalf("expected normal ticket decision to match via commit path, got %v", normalTexts)
-	}
-
-	// Bulk file path matches the high-fanout commit record itself, but NOT the
-	// unrelated ticket's records.
-	bulkRes := query(t, root, Options{Paths: []string{"bulk/file00.go"}})
-	bulkTexts := allRecordTexts(bulkRes)
-	if !bulkTexts["bulk sync touching 260111-feat-unrelated"] {
-		t.Fatalf("expected high-fanout commit record to retain its own paths, got %v", bulkTexts)
-	}
-	if bulkTexts["unrelated ticket decision"] {
-		t.Fatalf("high-fanout commit polluted unrelated ticket paths: %v", bulkTexts)
+			res := query(t, root, Options{Paths: []string{"bulk/file000.go"}})
+			texts := allRecordTexts(res)
+			if !texts["bulk sync touching 260111-feat-other"] || texts["ticket decision"] != tc.donates {
+				t.Fatalf("%d paths: direct commit missing or wrong ticket inheritance: %v", tc.count, texts)
+			}
+			for _, r := range pageRecords(res) {
+				if r.Kind == "commit" && len(r.Paths) != tc.count {
+					t.Fatalf("commit has %d paths, want %d", len(r.Paths), tc.count)
+				}
+			}
+		})
 	}
 }

@@ -196,6 +196,7 @@ func parseCommitChunk(chunk string) (rawCommit, bool) {
 // canonical priority order (see prioritizeStems).
 func commitRecords(c rawCommit) []Record {
 	c.body = stripTrailerBlock(c.body)
+	date := sourceDate(c.date)
 	stems := prioritizeStems(extractStems(c.body), c.body, c.paths)
 	var records []Record
 	for _, sec := range commitSections {
@@ -204,7 +205,7 @@ func commitRecords(c rawCommit) []Record {
 				records = append(records, Record{
 					Kind:    "commit",
 					Hash:    c.hash,
-					Date:    c.date,
+					Date:    date,
 					Subject: c.subject,
 					Text:    text,
 					Paths:   c.paths,

@@ -51,6 +51,9 @@ var extRE = regexp.MustCompile(`\.[A-Za-z0-9]+$`)
 // numericExtRE matches a numeric-only trailing extension such as `track/0.56`.
 var numericExtRE = regexp.MustCompile(`\.[0-9]+$`)
 
+// An embedded @ alone is common in filenames such as icon@2x.png.
+var packageVersionRE = regexp.MustCompile(`[^/]@[~^v]?\d+(\.\d+)*(-[0-9A-Za-z.-]+)?(/|$)`)
+
 type rawTicket struct {
 	stem   string
 	status string
@@ -171,12 +174,7 @@ func validTicketBodyPath(p string) bool {
 	if strings.ContainsAny(p, "<>=;|&'\"*?{}") {
 		return false
 	}
-	for i := 0; i < len(p); i++ {
-		if p[i] == '@' && i > 0 && p[i-1] != '/' {
-			return false
-		}
-	}
-	return true
+	return !packageVersionRE.MatchString(p)
 }
 
 // stemDate converts a stem's leading YYMMDD to 20YY-MM-DD.
@@ -185,12 +183,7 @@ func stemDate(stem string) string {
 		return ""
 	}
 	d := stem[:6]
-	for i := 0; i < 6; i++ {
-		if d[i] < '0' || d[i] > '9' {
-			return ""
-		}
-	}
-	return "20" + d[0:2] + "-" + d[2:4] + "-" + d[4:6]
+	return sourceDate("20" + d[0:2] + "-" + d[2:4] + "-" + d[4:6])
 }
 
 // ticketRecords turns one ticket into its rationale records, one per bullet or
@@ -204,7 +197,7 @@ func ticketRecords(t rawTicket) []Record {
 			sectionText := strings.TrimSpace(strings.TrimLeft(sec.heading, "#"))
 			date := fallbackDate
 			if d := dateInTextRE.FindString(sec.heading); d != "" {
-				date = d
+				date = sourceDate(d)
 			}
 			for _, text := range splitRecords(sec.lines) {
 				records = append(records, Record{

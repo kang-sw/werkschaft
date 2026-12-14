@@ -556,3 +556,27 @@ func TestRelevanceByteCeilingKeepsTopScored(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidSourceDateCursorRoundTrip(t *testing.T) {
+	root := initRepo(t)
+	commitFixture(t, root, "2026-01-01", map[string]string{"file": "x"}, "change\n\n## AI Context\n- dated\n")
+	writeFile(t, root, "ai-docs/tickets/ready/260199-feat-other.md",
+		"## Decisions\n- invalid stem\n")
+	writeFile(t, root, "ai-docs/tickets/ready/260201-feat-heading.md",
+		"### Result (abc) - 2026-02-31\n- invalid heading\n")
+
+	opts := Options{Limit: 1}
+	for i, want := range []string{"dated", "invalid stem", "invalid heading"} {
+		res := query(t, root, opts)
+		if totalRecords(res) != 1 || !allRecordTexts(res)[want] {
+			t.Fatalf("page %d after %q: %+v", i, opts.Before, res)
+		}
+		if i == 1 && res.NextBefore != "|260199-feat-other#Decisions" || i == 2 && res.NextBefore != "" {
+			t.Fatalf("page %d cursor %q", i, res.NextBefore)
+		}
+		opts.Before = res.NextBefore
+	}
+	if got := commitRecords(rawCommit{date: "2026-13-01", body: "## AI Context\n- invalid\n"}); len(got) != 1 || got[0].Date != "" {
+		t.Fatalf("invalid commit date: %+v", got)
+	}
+}
