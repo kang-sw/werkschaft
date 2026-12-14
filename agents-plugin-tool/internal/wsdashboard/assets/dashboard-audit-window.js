@@ -1135,7 +1135,7 @@
       var f = formatBlob(text, BLOB_LINES);
       return '<div class="au-wd-blob" data-au-wd-card="' + auEsc(key) + '"' + (used ? "" : ' data-au-wd-unused="1"') + (f.md ? ' data-au-wd-mode="md"' : "") + ">" +
         '<div class="au-wd-blobhd">' +
-          '<button type="button" class="au-wd-blobkey" data-au-wd-toggle="' + auEsc(key) + '" aria-expanded="true">' + auEsc(key) + "</button>" +
+          '<button type="button" class="au-wd-blobkey" data-au-wd-toggle="' + auEsc(key) + '" aria-expanded="false">' + auEsc(key) + "</button>" +
           '<span class="au-wd-blobmeta">' + auEsc(fmtBytes(utf8Len(text)) + " · " + plural(lineCount(text), "line") + kindLabel(f) + (used ? "" : " · unused")) + "</span>" +
           (f.md ? btn("Raw", 'data-au-wd-view="' + auEsc(key) + '" aria-pressed="false" title="show raw source"') : "") +
           btn("Copy", 'data-au-wd-copy="blob" data-au-wd-key="' + auEsc(key) + '"') +
@@ -1614,15 +1614,8 @@
         }
       });
       function activate(ref) {
-        var key = ref.getAttribute("data-au-wd-blob");
         if (st.ref === ref && st.pinned) { hide(); return; }
         show(ref, true);
-        // The split rail keeps its card in view alongside the code.
-        if (spawnPreset() === "c") focusCardQuiet(key);
-      }
-      function focusCardQuiet(key) {
-        var card = cardFor(root, key);
-        if (card && typeof card.scrollIntoView === "function") { try { card.scrollIntoView({ block: "nearest" }); } catch (e) {} }
       }
       root.addEventListener("click", function (e) {
         var t = e.target;
@@ -1655,7 +1648,8 @@
           e.stopPropagation();
           var card = tg.closest(".au-wd-blob");
           var cur = card.getAttribute("data-au-wd-open");
-          var open = cur ? cur !== "1" : !cardDefaultOpen();
+          // Blobs start collapsed (no data-au-wd-open yet).
+          var open = cur !== "1";
           card.setAttribute("data-au-wd-open", open ? "1" : "0");
           tg.setAttribute("aria-expanded", open ? "true" : "false");
           return;
@@ -1690,16 +1684,10 @@
         var key = box.getAttribute("data-au-wd-md"), blobs = data.blobs || {};
         if (Object.prototype.hasOwnProperty.call(blobs, key)) mountInto(box, headLines(String(blobs[key]), BLOB_LINES));
       });
-      // Preset A collapses blob bodies by default; B and C show them.
-      root.querySelectorAll("[data-au-wd-toggle]").forEach(function (b) { b.setAttribute("aria-expanded", cardDefaultOpen() ? "true" : "false"); });
       var disposeWin = function () { disposeState(state); };
       if (win && typeof win === "object") win.wsDoDispose = disposeWin;
       return disposeWin;
     }
-    function spawnPreset() {
-      return typeof WsConvMotion !== "undefined" && WsConvMotion.spawnPresetOf ? WsConvMotion.spawnPresetOf() : "b";
-    }
-    function cardDefaultOpen() { return spawnPreset() !== "a"; }
 
     return { isDoName: isDoName, isDoEvent: isDoEvent, highlight: highlight, splitTrace: splitTrace, parseInput: parseInput, render: render, bind: bind, dispose: dispose, onDispose: onDispose,
       classifyBlob: classifyBlob, mountMarkdown: mountMarkdown, formatCode: formatJs, shouldFormat: shouldFormat, lexCode: jsLex };

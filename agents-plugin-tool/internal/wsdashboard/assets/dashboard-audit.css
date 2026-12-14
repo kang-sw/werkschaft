@@ -820,8 +820,8 @@
 .au-json-literal { color: color-mix(in srgb, var(--wb-accent-assumed) 35%, var(--wb-fg)); }
 .au-json-punct { color: var(--wb-muted-fg); }
 
-/* ws/do inspector (audit window In/Out). Layout follows :root[data-wsdp-preset]: A stacked +
-   collapsed blobs bar, B (default) blobs grid under code, C two-column split with a blobs rail. */
+/* ws/do inspector (audit window In/Out): code stacked over a compact bar of
+   collapsed blobs. */
 .au-wd {
   position: relative;
   display: flex;
@@ -930,10 +930,9 @@
 .au-wd-ref[aria-expanded="true"] { background: color-mix(in srgb, #8a6cf0 26%, transparent); }
 .au-wd-ref:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .au-wd-bloblist {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  align-items: start;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   padding: 8px;
 }
 .au-wd-blob {
@@ -1036,7 +1035,8 @@
 .au-wd-md-table td { padding: 2px 8px; text-align: start; vertical-align: top; }
 .au-wd-md-table th { font-weight: 650; color: var(--wb-muted-fg); background: color-mix(in srgb, var(--wb-fg) 6%, transparent); }
 .au-wd-md-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--wb-fg) 3%, transparent); }
-.au-wd-blob[data-au-wd-open="0"] > .au-wd-blobbody { display: none; }
+/* Blobs stay collapsed until opened. */
+.au-wd-blob:not([data-au-wd-open="1"]) > .au-wd-blobbody { display: none; }
 .au-wd-more {
   padding: 4px 10px 6px;
   font: italic 500 10.5px/1.3 var(--wb-sans);
@@ -1116,20 +1116,3 @@
   color: color-mix(in srgb, var(--wb-fg) 76%, transparent);
 }
 .au-wd-tnote td { color: var(--wb-muted-fg); font-style: italic; }
-/* A · Quiet Ink: compact blob bar */
-:root[data-wsdp-preset="a"] .au-wd-bloblist { display: flex; flex-direction: column; gap: 4px; }
-:root[data-wsdp-preset="a"] .au-wd-blob:not([data-au-wd-open="1"]) > .au-wd-blobbody { display: none; }
-/* C · Split Inspector: code left, blobs rail right */
-:root[data-wsdp-preset="c"] .au-wd[data-au-wd-tab="in"] > .au-wd-main {
-  display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(240px, .95fr);
-  align-items: start;
-}
-:root[data-wsdp-preset="c"] .au-wd-blobs .au-wd-blobhd { flex-wrap: wrap; }
-:root[data-wsdp-preset="c"] .au-wd-blobs .au-wd-blobmeta { white-space: normal; overflow-wrap: anywhere; }
-:root[data-wsdp-preset="c"] .au-wd-blobs .au-code.au-wrap { overflow-wrap: anywhere; }
-:root[data-wsdp-preset="c"] .au-wd-blobs { position: sticky; top: 0; max-height: min(70vh, 820px); overflow: auto; }
-:root[data-wsdp-preset="c"] .au-wd-bloblist { display: flex; flex-direction: column; }
-@media (max-width: 900px) {
-  :root[data-wsdp-preset="c"] .au-wd[data-au-wd-tab="in"] > .au-wd-main { grid-template-columns: minmax(0, 1fr); }
-}

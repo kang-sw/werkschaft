@@ -228,10 +228,6 @@ test('spawn args parse playbook, label, tier and batch count', () => {
   assert.equal(batch.playbook, 'x');
   const cut = M.parseSpawnArgs('agent.spawn', '{"prompt":"long…","label":"cut-off","tier":"sm');
   assert.equal(cut.label, 'cut-off');
-  assert.equal(M.spawnPresetOf('C'), 'c');
-  assert.equal(M.spawnPresetOf('zzz'), 'a', 'owner-selected Quiet Ink is the fallback preset');
-  assert.equal(M.spawnMotionOf('M3'), 'm3');
-  assert.equal(M.spawnMotionOf('zzz'), '', 'unknown motion keeps the original loop flight');
 });
 
 test('spawn scan decorates the owning ws/do group once and counts subagents', () => {
@@ -252,7 +248,7 @@ test('spawn scan decorates the owning ws/do group once and counts subagents', ()
   root.add(convo);
 
   const fx = [];
-  const eng = { spawnFX: (li, preset, info) => { fx.push([li, info.count]); return true; } };
+  const eng = { spawnFX: (li, info) => { fx.push([li, info.count]); return true; } };
   assert.equal(M.scanSpawns([convo], true, eng), 1);
   assert.equal(group.getAttribute('data-wsdp-spawn'), '3');
   const chips = head.querySelector('.d-wsdp-chips');
@@ -265,7 +261,9 @@ test('spawn scan decorates the owning ws/do group once and counts subagents', ()
   assert.equal(headBots.getAttribute('data-wsdp-count'), '3');
   assert.equal(headBots.querySelectorAll('.d-wsdp-robot').length, 1);
   assert.equal(headBots.querySelector('.d-wsdp-robot-sub').textContent, '3');
-  assert.equal(group.querySelectorAll('.d-wsdp-card').length, 2);
+  // Quiet Ink names spawns by playbook only: no label chips, no card strip.
+  assert.deepEqual(chips.querySelectorAll('.d-wsdp-chip').map((c) => [c.textContent, c.getAttribute('data-wsdp-kind')]), [['code-review-fit', 'playbook']]);
+  assert.equal(group.querySelector('.d-wsdp-cards'), null, 'no subagent card strip');
   assert.equal(a.row.getAttribute('data-wsdp-spawn-row'), '1');
   assert.equal(b.row.getAttribute('data-wsdp-spawn-row'), 'batch');
   assert.equal(other.row.getAttribute('data-wsdp-spawn-row'), null);
@@ -293,7 +291,7 @@ test('spawn scan decorates flat mcp_ws_do rows from code or summary', () => {
   root.add(convo);
 
   const fx = [];
-  const eng = { spawnFX: (li, preset, info) => { fx.push([li, info.count]); return true; } };
+  const eng = { spawnFX: (li, info) => { fx.push([li, info.count]); return true; } };
   assert.equal(M.scanSpawns([convo], true, eng), 2);
   assert.equal(liCoded.getAttribute('data-wsdp-spawn'), '2');
   assert.equal(liCoded.getAttribute('data-wsdp-flat'), '1');
@@ -303,13 +301,14 @@ test('spawn scan decorates flat mcp_ws_do rows from code or summary', () => {
   assert.equal(codedBots.querySelector('.d-wsdp-robot-sub').textContent, '2');
   assert.match(codedBots.getAttribute('title'), /^2 subagent spawns: delegate-implementer/);
   assert.equal(chips.querySelector('.d-wsdp-chip').textContent, 'delegate-implementer');
-  assert.equal(liCoded.querySelectorAll('.d-wsdp-card').length, 1);
+  assert.equal(chips.querySelectorAll('.d-wsdp-chip').length, 1, 'playbook chip only');
+  assert.equal(liCoded.querySelector('.d-wsdp-cards'), null);
   assert.equal(liSummed.getAttribute('data-wsdp-spawn'), '1');
   const inferredBots = summed.row.querySelector('.d-wsdp-robots');
   assert.equal(inferredBots.querySelectorAll('.d-wsdp-robot').length, 1, 'summary-only row gets one robot');
   assert.match(inferredBots.getAttribute('aria-label'), /count from the call summary/);
   assert.ok(!/spawn/.test(inferredBots.textContent), 'no text word in the badge');
-  assert.equal(liSummed.querySelectorAll('.d-wsdp-card').length, 0, 'no card for an inferred spawn');
+  assert.equal(liSummed.querySelector('.d-wsdp-cards'), null);
   assert.equal(liPlain.getAttribute('data-wsdp-spawn'), null);
   assert.equal(liNotDo.getAttribute('data-wsdp-spawn'), null);
   assert.deepEqual(fx, [[liCoded, 2], [liSummed, 1]]);
@@ -335,7 +334,7 @@ test('robot badges: one bare #i-agents icon, count subscript from 2, data-spawn-
   const convo = byId(new El('div'), 'convo').add(list);
   root.add(convo);
   const fx = [];
-  const eng = { spawnFX: (li, preset, info) => { fx.push(info.count); return true; } };
+  const eng = { spawnFX: (li, info) => { fx.push(info.count); return true; } };
   assert.equal(M.scanSpawns([convo], true, eng), 3);
 
   const bots = (x) => x.row.querySelector('.d-wsdp-robots');
@@ -363,7 +362,7 @@ test('robot badges: one bare #i-agents icon, count subscript from 2, data-spawn-
   assert.equal(bots(one).querySelector('.d-wsdp-robot-sub').textContent, '2');
 });
 
-test('butterfly swoop: 1.5s, monotone non-linear timing, loop crest above both ends', () => {
+test('butterfly swoop: 1.5s, monotone non-linear timing, motion paths land exactly and stay inside', () => {
   const { M } = loadMotion();
   assert.equal(M.BUTTERFLY_DUR, 1.5);
   assert.equal(M.butterflyTime(0), 0);
@@ -380,23 +379,31 @@ test('butterfly swoop: 1.5s, monotone non-linear timing, loop crest above both e
   assert.ok(rate(.9, 1) > rate(.62, .72), 'the dive accelerates');
 
   const g = { x: 140, y: 520, tx: 450, ty: 700, bw: 537, bh: 721 };
-  const path = M.butterflyPath(g);
-  const ys = Array.from(path.ys), xs = Array.from(path.xs);
-  assert.ok(Math.min(...ys) < Math.min(g.y, g.ty) - 60, 'crest rises well above both ends');
-  xs.concat(ys).forEach((v) => assert.ok(Number.isFinite(v)));
-  assert.ok(Math.min(...xs) >= 10 && Math.max(...xs) <= g.bw - 10, 'x stays inside the canvas');
-  assert.ok(Math.min(...ys) >= 10 && Math.max(...ys) <= g.bh - 10, 'y stays inside the canvas');
-  const crest = ys.indexOf(Math.min(...ys));
-  assert.ok(xs.slice(crest).some((x, i, a) => i > 0 && x < a[i - 1] - .5), 'the path curls back left over the crest');
-  const end = M.butterflyPoint(path, 1), start = M.butterflyPoint(path, 0);
-  assert.ok(Math.abs(end.x - g.tx) < .5 && Math.abs(end.y - g.ty) < .5, 'lands on the badge');
-  assert.ok(Math.abs(start.x - g.x) < .5 && Math.abs(start.y - g.y) < .5, 'launches from the row');
-  const mid = M.butterflyPoint(path, .5);
-  assert.ok(Math.abs(Math.hypot(mid.ax, mid.ay) - 1) < 1e-9, 'unit tangent');
-  // A cramped canvas still clamps every point inside.
-  const tight = M.butterflyPath({ x: 5, y: 30, tx: 300, ty: 2, bw: 320, bh: 90 }, { dx: 40, dy: -30, dr: 3 });
-  Array.from(tight.ys).forEach((y) => assert.ok(y >= 10 && y <= 80));
-  Array.from(tight.xs).forEach((x) => assert.ok(x >= 10 && x <= 310));
+  M.SPAWN_MOTIONS.forEach((motion) => {
+    const path = M.butterflyPath(g, { motion, fan: 0 });
+    const ys = Array.from(path.ys), xs = Array.from(path.xs);
+    xs.concat(ys).forEach((v) => assert.ok(Number.isFinite(v)));
+    assert.ok(Math.min(...xs) >= 10 && Math.max(...xs) <= g.bw - 10, motion + ' x stays inside the canvas');
+    assert.ok(Math.min(...ys) >= 10 && Math.max(...ys) <= g.bh - 10, motion + ' y stays inside the canvas');
+    const end = M.butterflyPoint(path, 1), start = M.butterflyPoint(path, 0);
+    assert.ok(Math.abs(end.x - g.tx) < .5 && Math.abs(end.y - g.ty) < .5, motion + ' lands on the badge');
+    assert.ok(Math.abs(start.x - g.x) < .5 && Math.abs(start.y - g.y) < .5, motion + ' launches from the row');
+    const mid = M.butterflyPoint(path, .5);
+    assert.ok(Math.abs(Math.hypot(mid.ax, mid.ay) - 1) < 1e-9, motion + ' unit tangent');
+    // A cramped canvas still clamps every point inside.
+    const tight = M.butterflyPath({ x: 5, y: 30, tx: 300, ty: 2, bw: 320, bh: 90 }, { motion, fan: 18 });
+    Array.from(tight.ys).forEach((y) => assert.ok(y >= 10 && y <= 80));
+    Array.from(tight.xs).forEach((x) => assert.ok(x >= 10 && x <= 310));
+  });
+  // No motion (or a degenerate chord) flies the straight two-point path;
+  // the old organic loop is gone.
+  const straight = M.butterflyPath(g);
+  const sx = Array.from(straight.xs), sy = Array.from(straight.ys);
+  sx.forEach((x, i) => {
+    const t = (x - g.x) / (g.tx - g.x);
+    assert.ok(Math.abs(sy[i] - (g.y + t * (g.ty - g.y))) < 1e-6, 'straight fallback stays on the chord');
+  });
+  assert.ok(Math.abs(straight.len - Math.hypot(g.tx - g.x, g.ty - g.y)) < 1e-6);
 });
 
 function seeded(seed) {
@@ -410,16 +417,20 @@ function seeded(seed) {
   };
 }
 
-test('butterfly flights are organic: randomized per flight, deterministic per seed', () => {
+test('butterfly flights: randomized per flight, deterministic per seed, unknown motion flies M1', () => {
   const { M } = loadMotion();
   const g = { x: 140, y: 520, tx: 450, ty: 700, bw: 537, bh: 721 };
-  assert.deepEqual(JSON.parse(JSON.stringify(M.butterflyFlight(seeded(7), 0))), JSON.parse(JSON.stringify(M.butterflyFlight(seeded(7), 0))), 'same seed, same flight');
+  assert.deepEqual(JSON.parse(JSON.stringify(M.butterflyFlight(seeded(7), 0, 'm2'))), JSON.parse(JSON.stringify(M.butterflyFlight(seeded(7), 0, 'm2'))), 'same seed, same flight');
+  assert.equal(M.butterflyFlight(seeded(7), 0).v.motion, 'm1', 'no motion flies M1');
+  assert.equal(M.butterflyFlight(seeded(7), 0, 'zzz').v.motion, 'm1', 'unknown motion flies M1');
+  const DUR = { m1: [1.15, 1.3], m2: [1, 1.15], m3: [1.2, 1.35], m4: [.48, .55] };
   const rng = seeded(42);
-  const flights = [], crests = new Set(), ends = [];
+  const ends = [];
   for (let i = 0; i < 40; i++) {
-    const f = M.butterflyFlight(rng, i % 4);
-    flights.push(f);
-    assert.ok(f.dur >= 1.35 && f.dur <= 1.65, 'duration ' + f.dur);
+    const motion = M.SPAWN_MOTIONS[i % 4];
+    const f = M.butterflyFlight(rng, i % 4, motion);
+    assert.equal(f.v.motion, motion);
+    assert.ok(f.dur >= DUR[motion][0] && f.dur <= DUR[motion][1], motion + ' duration ' + f.dur);
     assert.ok(f.wing.hz >= 8.5 && f.wing.hz <= 11.5);
     let prev = 0;
     for (let k = 0; k <= 100; k++) {
@@ -431,9 +442,7 @@ test('butterfly flights are organic: randomized per flight, deterministic per se
     assert.equal(M.butterflyTime(1, f.knots), 1);
     const path = M.butterflyPath(g, f.v);
     const ys = Array.from(path.ys), xs = Array.from(path.xs);
-    assert.ok(Math.min(...ys) < Math.min(g.y, g.ty) - 40, 'every flight still rises above both ends');
     assert.ok(Math.min(...xs) >= 10 && Math.max(...xs) <= g.bw - 10 && Math.min(...ys) >= 10 && Math.max(...ys) <= g.bh - 10);
-    crests.add(Math.round(Math.min(...ys)));
     // Flutter leaves launch and landing exact, drifts mid-flight, stays inside.
     const a = M.flutterPoint(path, 0, f.flutter), b = M.flutterPoint(path, 1, f.flutter);
     assert.ok(Math.hypot(a.x - g.x, a.y - g.y) < .5 && Math.hypot(b.x - g.tx, b.y - g.ty) < .5, 'clean launch and landing');
@@ -443,14 +452,12 @@ test('butterfly flights are organic: randomized per flight, deterministic per se
       drift = Math.max(drift, Math.hypot(p.x - q.x, p.y - q.y));
       assert.ok(p.x >= 0 && p.x <= g.bw && p.y >= 0 && p.y <= g.bh);
     }
-    assert.ok(drift > .5 && drift <= 7.5, 'gentle air drift ' + drift);
+    assert.ok(drift > .05 && drift <= 8.5, 'gentle air drift ' + drift);
     ends.push(f.dur);
     const gap = M.butterflyGap(rng);
-    assert.ok(gap >= .09 && gap <= .22, 'stagger gap ' + gap);
+    assert.ok(gap >= .075 && gap <= .09, 'stagger gap ' + gap);
   }
-  assert.ok(crests.size > 20, 'crest heights vary across flights');
   assert.ok(new Set(ends.map((d) => d.toFixed(3))).size > 30, 'durations vary');
-  assert.ok(flights.some((f) => f.v.curl < .6) && flights.some((f) => f.v.curl > .8), 'both high-crest swoops and full loops occur');
 });
 
 test('spawn FX never paints a rectangular sweep or an arbitrary fallback point', () => {
@@ -561,6 +568,18 @@ function spawnFixture(opts) {
   return { M, root, eng, group, head, bots, badge, anims, timers, rec, rectCalls, fly, emit, W, H };
 }
 
+// A fixture whose first spawn draws motion first (the bag is the first rng
+// consumer of a fresh engine).
+function spawnFixtureFlying(motion, opts) {
+  const { M } = loadMotion();
+  for (let seed = 1; seed < 200; seed++) {
+    if (M.shuffleMotionBag(seeded(seed))[0] === motion) return spawnFixture(Object.assign({}, opts, { seed }));
+  }
+  throw new Error('no seed opens with ' + motion);
+}
+// Motions an engine flew per spawn, in draw order.
+function flown(f) { return f.eng.getState().spawnFx.map((m) => Array.from(m)); }
+
 // Butterfly passes per frame: halo (all four wings, 8 curves), forewings and
 // hindwings (4 curves each, filled and edge-stroked).
 function butterflyPasses(frame) {
@@ -575,7 +594,7 @@ function butterflyPasses(frame) {
 
 test('spawn butterfly: distinct forewing/hindwing silhouette, body and antennae, inside the canvas', () => {
   const f = spawnFixture({ W: 400, H: 300 });
-  assert.equal(f.eng.spawnFX(f.group, 'b', { count: 3 }), true);
+  assert.equal(f.eng.spawnFX(f.group, { count: 3 }), true);
   f.fly(2.6);
   let seen = 0;
   f.rec.frames.forEach((frame) => {
@@ -604,7 +623,7 @@ test('spawn butterfly: distinct forewing/hindwing silhouette, body and antennae,
 
 test('spawn butterfly: a cramped canvas with an edge badge still keeps every draw inside', () => {
   const f = spawnFixture({ W: 220, H: 120, badgeRect: { left: 205, top: 0, width: 30, height: 18, right: 235, bottom: 18 }, headRect: { left: 0, top: 96, width: 200, height: 22, right: 200, bottom: 118 } });
-  assert.equal(f.eng.spawnFX(f.group, 'c', { count: 4 }), true);
+  assert.equal(f.eng.spawnFX(f.group, { count: 4 }), true);
   f.fly(3);
   let n = 0;
   f.rec.frames.forEach((frame) => frame.points.forEach(([x, y]) => {
@@ -617,7 +636,7 @@ test('spawn butterfly: a cramped canvas with an edge badge still keeps every dra
 test('spawn butterfly: dark and light themes use distinct neon edge tones', () => {
   const edges = (theme) => {
     const f = spawnFixture({ theme });
-    f.eng.spawnFX(f.group, 'b', { count: 1 });
+    f.eng.spawnFX(f.group, { count: 1 });
     f.fly(1.2);
     const set = new Set();
     f.rec.frames.forEach((frame) => butterflyPasses(frame).forEach((b) => { set.add(rgbOf(b.fore.style)); set.add(rgbOf(b.hind.style)); }));
@@ -635,8 +654,9 @@ test('spawn butterfly: dark and light themes use distinct neon edge tones', () =
 });
 
 test('spawn butterfly: body follows the flight direction', () => {
-  const f = spawnFixture({});
-  f.eng.spawnFX(f.group, 'b', { count: 1 });
+  const f = spawnFixtureFlying('m1');
+  f.eng.spawnFX(f.group, { count: 1 });
+  assert.equal(flown(f)[0][0], 'm1');
   f.fly(1.3);
   const bodies = [];
   f.rec.frames.forEach((frame) => {
@@ -670,8 +690,9 @@ test('spawn butterfly: wing flap is eased, asymmetric, jittered per flight and v
   assert.notEqual(M.butterflyBeat(.5, a.wing).toFixed(4), M.butterflyBeat(.5, b.wing).toFixed(4));
 
   // Drawn: the forewing tip span (2 * 1.02 * flap * size) swings over the flight.
-  const f = spawnFixture({});
-  f.eng.spawnFX(f.group, 'b', { count: 1 });
+  const f = spawnFixtureFlying('m1');
+  f.eng.spawnFX(f.group, { count: 1 });
+  assert.equal(flown(f)[0][0], 'm1');
   const flaps = [];
   for (let i = 0; i < 80; i++) {
     f.rec.frame();
@@ -689,7 +710,7 @@ test('spawn butterfly: wing flap is eased, asymmetric, jittered per flight and v
 test('spawn FX: the live anchor is measured before spawn geometry on the first frame', () => {
   const anchorRect = { left: 120, top: 140, width: 10, height: 10, right: 130, bottom: 150 };
   const f = spawnFixture({ anchorRect });
-  f.eng.spawnFX(null, 'b', { count: 1 });
+  f.eng.spawnFX(null, { count: 1 });
   f.rec.frame();
   f.eng.stepFrame(1 / 60);
   const arcs = f.rec.cur.strokes.flatMap((s) => s.path.filter((p) => p[0] === 'A'));
@@ -699,9 +720,9 @@ test('spawn FX: the live anchor is measured before spawn geometry on the first f
 
 test('spawn pulses animate transform/opacity only', () => {
   const f = spawnFixture({});
-  ['a', 'b', 'c'].forEach((p) => assert.equal(f.eng.spawnFX(f.group, p, { count: 1 }), true));
+  for (let i = 0; i < 3; i++) assert.equal(f.eng.spawnFX(f.group, { count: 1 }), true);
   assert.equal(f.anims.length, 6, 'one #sbadge and one row pulse per spawn');
-  assert.ok(f.anims.some((a) => a.name === 'bots'), 'B pulses the robot badges');
+  assert.ok(f.anims.every((a) => a.name === 'badge' || a.name === 'head'), 'the row breathes; the gutter robot never moves');
   f.anims.forEach((a) => a.frames.forEach((k) => Object.keys(k).forEach((prop) => {
     assert.ok(['transform', 'opacity', 'offset', 'easing'].includes(prop), a.name + ' animates ' + prop);
   })));
@@ -710,7 +731,7 @@ test('spawn pulses animate transform/opacity only', () => {
 
 test('spawn pulses are retained and cancelled on resetSpawns, hide and pause', () => {
   const f = spawnFixture({});
-  f.eng.spawnFX(f.group, 'b', { count: 2 });
+  f.eng.spawnFX(f.group, { count: 2 });
   assert.equal(f.eng.getState().spawnAnims, 2);
   f.anims[0].onfinish();
   assert.equal(f.eng.getState().spawnAnims, 1, 'a finished pulse is released');
@@ -719,25 +740,25 @@ test('spawn pulses are retained and cancelled on resetSpawns, hide and pause', (
   assert.equal(f.eng.getState().spawnAnims, 0);
   assert.equal(f.eng.getState().spawnFx.length, 0, 'reset drops in-flight butterflies');
 
-  f.eng.spawnFX(f.group, 'a', { count: 1 });
+  f.eng.spawnFX(f.group, { count: 1 });
   f.eng.setHidden(true);
   assert.ok(f.anims.slice(2).every((a) => a.cancelled), 'hide cancels');
   assert.equal(f.eng.getState().spawnAnims, 0);
   f.eng.setHidden(false);
 
-  f.eng.spawnFX(f.group, 'c', { count: 1 });
+  f.eng.spawnFX(f.group, { count: 1 });
   const live = f.anims.slice(4);
   assert.equal(live.length, 2);
   f.root.setAttribute('data-animation-paused', '');
   f.emit('ws-page-visibility');
   assert.ok(live.every((a) => a.cancelled), 'activity pause cancels');
   assert.equal(f.eng.getState().hidden, true, 'pause suspends the engine');
-  assert.equal(f.eng.spawnFX(f.group, 'b', { count: 1 }), false);
+  assert.equal(f.eng.spawnFX(f.group, { count: 1 }), false);
   assert.equal(f.eng.spawnBlockReason(), 'paused');
 
   f.root.removeAttribute('data-animation-paused');
   f.emit('ws-page-visibility');
-  f.eng.spawnFX(f.group, 'b', { count: 1 });
+  f.eng.spawnFX(f.group, { count: 1 });
   const last = f.anims.slice(-2);
   f.M.unmount();
   assert.ok(last.every((a) => a.cancelled), 'destroy cancels');
@@ -759,78 +780,6 @@ function layoutQueue() {
   };
   return q;
 }
-
-test('previewSpawnFX measures the target in the read phase, never synchronously', () => {
-  const q = layoutQueue();
-  const f = spawnFixture({ window: q.window });
-  const results = [];
-  const r = f.M.previewSpawnFX('b', { count: 3 }, (res) => results.push(res));
-  assert.equal(r.pending, true);
-  assert.deepEqual(f.rectCalls, [], 'no synchronous getBoundingClientRect');
-  assert.equal(results.length, 0);
-  assert.equal(q.reads.length, 1);
-  assert.equal(q.reads[0].job.owner, 'conv-motion-preview');
-
-  const reads = q.reads.splice(0);
-  reads.forEach((j) => j.fn());
-  assert.deepEqual(f.rectCalls, ['head'], 'measured in the read phase');
-  assert.equal(results.length, 0, 'applied only in the write phase');
-  assert.equal(q.writes.length, 1);
-  q.writes.splice(0).forEach((j) => j.fn());
-  assert.equal(results.length, 1);
-  assert.deepEqual(JSON.parse(JSON.stringify(results[0])), { ok: true, reason: '', target: 'group', count: 3 });
-  assert.equal(f.eng.getState().spawnFx.length, 1);
-
-  // Without a scheduler the latest row is used unmeasured.
-  const g = spawnFixture({});
-  const sync = g.M.previewSpawnFX('a', null, () => {});
-  assert.equal(sync.ok, true);
-  assert.equal(sync.target, 'group');
-  assert.deepEqual(g.rectCalls, []);
-  const pre = motionSrc.slice(motionSrc.indexOf('function latestDoGroup('), motionSrc.indexOf('w.wsReadPhase(function () {'));
-  assert.ok(pre.length > 0 && !/getBoundingClientRect/.test(pre), 'no rect read before the read phase');
-});
-
-test('preview robot badges: robotPreviewTimer clears and restores on resetSpawns and hide', () => {
-  const q = layoutQueue();
-  const f = spawnFixture({ window: q.window });
-  const real = f.bots;
-  const preview = () => f.head.querySelector('.d-wsdp-robots[data-wsdp-preview]');
-  f.M.previewSpawnFX('b', { count: 3 }, () => {});
-  q.flush();
-  assert.ok(preview(), 'preview cluster shown');
-  assert.equal(preview().querySelectorAll('.d-wsdp-robot').length, 1);
-  assert.equal(preview().querySelector('.d-wsdp-robot-sub').textContent, '3');
-  assert.equal(real.hidden, true);
-  assert.equal(f.timers.size, 1, 'restore timer armed');
-
-  f.M.resetSpawns();
-  assert.equal(f.timers.size, 0, 'reset clears robotPreviewTimer');
-  assert.equal(preview(), null, 'preview cluster removed');
-  assert.equal(real.hidden, false, 'real cluster restored');
-  assert.ok(q.cancelled.includes('conv-motion-preview'), 'pending scheduler jobs cancelled');
-
-  f.M.previewSpawnFX('b', { count: 4 }, () => {});
-  q.flush();
-  assert.equal(f.timers.size, 1);
-  f.eng.setHidden(true);
-  assert.equal(f.timers.size, 0, 'hide clears robotPreviewTimer');
-  assert.equal(preview(), null);
-  assert.equal(real.hidden, false);
-});
-
-test('a pending preview measurement reports cancelled and never applies after reset', () => {
-  const q = layoutQueue();
-  const f = spawnFixture({ window: q.window });
-  const results = [];
-  f.M.previewSpawnFX('b', null, (r) => results.push(r));
-  f.M.resetSpawns();
-  assert.equal(results.length, 1);
-  assert.equal(results[0].reason, 'cancelled');
-  q.flush();
-  assert.equal(results.length, 1, 'the stale write phase does not apply');
-  assert.equal(f.eng.getState().spawnFx.length, 0);
-});
 
 // --- WsDoInspect lifecycle, reduced-motion, scheduler scoping, and disposal ---
 
@@ -1466,7 +1415,7 @@ test('scanSpawns groups children in one pass so querySelectorAll count is O(1) a
     list.querySelector = (sel) => { listQs++; return origListQs(sel); };
 
     const fx = [];
-    const eng = { spawnFX: (li, preset, info) => { fx.push([li, info.count]); return true; } };
+    const eng = { spawnFX: (li, info) => { fx.push([li, info.count]); return true; } };
     const decorated = M.scanSpawns([convo], true, eng);
     return { decorated, groups, fx, convoQsa, convoQs, listQsa, listQs };
   }
@@ -1479,7 +1428,7 @@ test('scanSpawns groups children in one pass so querySelectorAll count is O(1) a
   many.groups.forEach(({ groupLi, head, rows }) => {
     assert.equal(groupLi.getAttribute('data-wsdp-spawn'), '3');
     assert.equal(head.querySelector('.d-wsdp-robots').getAttribute('data-wsdp-count'), '3');
-    assert.equal(groupLi.querySelectorAll('.d-wsdp-card').length, 3);
+    assert.equal(groupLi.querySelector('.d-wsdp-cards'), null);
     rows.forEach((r) => assert.equal(r.getAttribute('data-wsdp-spawn-row'), '1'));
   });
   assert.equal(many.convoQsa, one.convoQsa, 'convo querySelectorAll count is constant across group counts');
@@ -1553,7 +1502,7 @@ test('WsDoInspect.dispose restores Copy button label from data-au-wd-label when 
   assert.equal(btn.textContent, 'Copy code', 'Copy failed label restored on dispose');
 });
 
-test('dev motion presets M1-M4: monotone timing, in-canvas paths, M4 hop is short with two beats, flocks fan out', () => {
+test('motions M1-M4: monotone timing, in-canvas paths, M4 hop is short with two beats, flocks fan out', () => {
   const { M } = loadMotion();
   const g = { x: 14, y: 220, tx: 380, ty: 24, bw: 420, bh: 260 };
   ['m1', 'm2', 'm3', 'm4'].forEach((m) => {
@@ -1576,9 +1525,121 @@ test('dev motion presets M1-M4: monotone timing, in-canvas paths, M4 hop is shor
       assert.ok(fl.dur >= 0.48 && fl.dur <= 0.55, 'Breeze Hop is ~480-550ms');
       assert.ok(Math.abs(fl.wing.flap * fl.dur - 2) < 1e-9, 'exactly two wingbeats');
     }
-    const gap = M.butterflyGap(rng, m);
+    const gap = M.butterflyGap(rng);
     assert.ok(gap >= 0.075 && gap <= 0.09, m + ' flock stagger 75-90ms');
     const b1 = M.butterflyFlight(rng, 1, m), b2 = M.butterflyFlight(rng, 2, m);
     assert.ok(b1.v.fan > 0 && b2.v.fan < 0, m + ' later butterflies fan to opposite sides');
   });
+});
+
+// --- Quiet Ink lock-in and the M1-M4 trajectory bag ---
+
+test('no dev preview switcher or preset hooks remain in the shipped assets', () => {
+  const read = (n) => fs.readFileSync(__dirname + '/assets/' + n, 'utf8');
+  const files = ['dashboard-conv-motion.js', 'dashboard-conv-motion.css', 'dashboard-audit-rows.js', 'dashboard-audit.css', 'dashboard-audit-window.js', 'dashboard-audit.js'];
+  files.forEach((n) => {
+    const src = read(n);
+    assert.ok(!/WsDoPreviewDev|wsdoPreview|d-wsdp-dev|d-wsdp-card|data-wsdp-preset|data-wsdp-motion|data-wsdp-preview|PHASE 2/.test(src), n + ' carries no preview scaffolding');
+  });
+  // Runtime: loading the motion and inspector scripts mounts no switcher.
+  const { M, root } = loadMotion();
+  const I = loadInspector();
+  assert.ok(I && M);
+  ['SPAWN_PRESETS', 'spawnPresetOf', 'spawnMotionOf', 'previewSpawnFX'].forEach((k) => assert.equal(M[k], undefined, k + ' is gone'));
+  assert.equal(root.querySelector('.d-wsdp-dev'), null);
+  assert.equal(root.getAttribute('data-wsdp-preset'), null);
+  assert.equal(root.getAttribute('data-wsdp-motion'), null);
+});
+
+test('shuffleMotionBag: a permutation of all four that never opens with an avoided motion', () => {
+  const { M } = loadMotion();
+  assert.deepEqual(Array.from(M.SPAWN_MOTIONS), ['m1', 'm2', 'm3', 'm4']);
+  assert.ok(Object.isFrozen(M.SPAWN_MOTIONS));
+  const sorted = (b) => Array.from(b).sort().join(',');
+  const fronts = new Set();
+  for (let seed = 1; seed <= 200; seed++) {
+    const bag = M.shuffleMotionBag(seeded(seed));
+    assert.equal(sorted(bag), 'm1,m2,m3,m4', 'permutation');
+    fronts.add(bag[0]);
+    M.SPAWN_MOTIONS.forEach((x) => {
+      const b = M.shuffleMotionBag(seeded(seed), [x]);
+      assert.equal(sorted(b), 'm1,m2,m3,m4');
+      assert.notEqual(b[0], x, 'avoid=[' + x + '] never leads, seed ' + seed);
+    });
+    const three = M.shuffleMotionBag(seeded(seed), ['m1', 'm3', 'm4']);
+    assert.equal(three[0], 'm2', 'with three avoided the remaining one leads');
+    assert.equal(sorted(three), 'm1,m2,m3,m4');
+  }
+  assert.equal(fronts.size, 4, 'every motion can open a bag');
+  assert.notEqual(M.shuffleMotionBag(seeded(1)), M.SPAWN_MOTIONS, 'returns a new array');
+  // A degenerate rng (always 1 or 0) still yields a permutation.
+  assert.equal(sorted(M.shuffleMotionBag(() => 1)), 'm1,m2,m3,m4');
+  assert.equal(sorted(M.shuffleMotionBag(() => 0)), 'm1,m2,m3,m4');
+});
+
+test('spawn bag: consecutive butterflies never repeat and every aligned window of four plays all four', () => {
+  for (const seed of [3, 11, 29, 47]) {
+    const f = spawnFixture({ seed });
+    const draws = [];
+    for (let i = 0; i < 16; i++) {
+      assert.equal(f.eng.spawnFX(f.group, { count: 1 }), true);
+      const all = flown(f);
+      draws.push(all[all.length - 1][0]);
+      f.eng.cancelSpawnFx();
+    }
+    for (let i = 1; i < draws.length; i++) assert.notEqual(draws[i], draws[i - 1], 'seed ' + seed + ' repeats at ' + i + ': ' + draws.join(' '));
+    for (let i = 0; i < draws.length; i += 4) assert.equal(draws.slice(i, i + 4).sort().join(','), 'm1,m2,m3,m4', 'window ' + i + ' of seed ' + seed);
+  }
+});
+
+test('spawn bag: a flock straddling a bag boundary still flies distinct motions', () => {
+  for (const seed of [3, 11, 29, 47, 83]) {
+    const f = spawnFixture({ seed });
+    // Two singles leave two motions in the bag; the 3-butterfly flock takes
+    // them and draws its third from a fresh bag.
+    f.eng.spawnFX(f.group, { count: 1 });
+    f.eng.spawnFX(f.group, { count: 1 });
+    f.eng.spawnFX(f.group, { count: 3 });
+    const all = flown(f);
+    const flock = all[2];
+    assert.equal(flock.length, 3);
+    assert.equal(new Set(flock).size, 3, 'seed ' + seed + ' flock ' + flock.join(' '));
+    assert.notEqual(flock[0], all[1][0], 'no repeat across spawns');
+    // A single after three leftovers: bag of one, then a 4-flock straddles.
+    const g = spawnFixture({ seed });
+    for (let i = 0; i < 3; i++) g.eng.spawnFX(g.group, { count: 1 });
+    g.eng.spawnFX(g.group, { count: 4 });
+    const four = flown(g)[3];
+    assert.equal(four.slice().sort().join(','), 'm1,m2,m3,m4', 'seed ' + seed + ' 4-flock ' + four.join(' '));
+  }
+});
+
+test('spawn bag: a 4-butterfly spawn flies all four motions and never more than BUTTERFLY_MAX', () => {
+  const f = spawnFixture({ seed: 5 });
+  assert.equal(f.eng.spawnFX(f.group, { count: 4 }), true);
+  assert.equal(flown(f)[0].slice().sort().join(','), 'm1,m2,m3,m4');
+  assert.equal(f.eng.spawnFX(f.group, { count: 9 }), true);
+  const nine = flown(f)[1];
+  assert.equal(nine.length, 4, 'capped at four butterflies');
+  assert.equal(new Set(nine).size, 4);
+});
+
+test('spawn FX is blocked by reduced motion and draws no motion while blocked', () => {
+  const f = spawnFixture({ seed: 7 });
+  f.eng.setReducedMotion(true);
+  assert.equal(f.eng.spawnFX(f.group, { count: 2 }), false);
+  assert.equal(f.eng.spawnBlockReason(), 'reduced-motion');
+  assert.equal(f.eng.getState().spawnFx.length, 0);
+  assert.equal(f.anims.length, 0, 'no WAAPI pulse under reduced motion');
+  f.eng.setReducedMotion(false);
+  // The bag did not advance while blocked: the first allowed spawn opens the
+  // same bag a fresh engine with this seed opens.
+  const fresh = spawnFixture({ seed: 7 });
+  fresh.eng.spawnFX(fresh.group, { count: 4 });
+  const g = spawnFixture({ seed: 7 });
+  g.eng.setReducedMotion(true);
+  g.eng.spawnFX(g.group, { count: 4 });
+  g.eng.setReducedMotion(false);
+  g.eng.spawnFX(g.group, { count: 4 });
+  assert.deepEqual(flown(g)[0], flown(fresh)[0]);
 });

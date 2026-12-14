@@ -583,11 +583,9 @@
         state.swayTrail.length = 0;
         state.swayWeave.length = 0;
         state.popIn = null;
-        // Spawn WAAPI pulses, the preview robot-badge timer and a pending
-        // preview measurement die with the canvas particles (hide, pause,
+        // Spawn WAAPI pulses die with the canvas particles (hide, pause,
         // stale, disable, reduced motion, destroy).
         cancelSpawnAnims();
-        cancelSpawnPreview();
       }
 
       function isReturnSettling(now) {
@@ -799,17 +797,13 @@
         spawnAnims.clear();
         live.forEach(function (a) { try { a.cancel(); } catch (e) { /* already gone */ } });
       }
-      function pulseSpawnBadge(preset, delayMs) {
+      // #sbadge breathes softly as the swoop lands.
+      function pulseSpawnBadge(delayMs) {
         if (spawnBlockReason()) return false;
         var badge = d && d.getElementById ? d.getElementById("sbadge") : null;
         if (!badge || badge.hidden) return false;
-        preset = spawnPresetOf(preset);
-        var frames = preset === "a"
-          ? [{ opacity: 1, transform: "scale(1)" }, { opacity: .62, transform: "scale(1.04)", offset: .4 }, { opacity: 1, transform: "scale(1)" }]
-          : preset === "c"
-          ? [{ transform: "scale(1)" }, { transform: "scale(1.24)", offset: .28 }, { transform: "scale(.95)", offset: .62 }, { transform: "scale(1)" }]
-          : [{ transform: "scale(1)", opacity: 1 }, { transform: "scale(1.1)", opacity: .78, offset: .32 }, { transform: "scale(.98)", opacity: 1, offset: .7 }, { transform: "scale(1)", opacity: 1 }];
-        oneShot(badge, frames, { duration: preset === "a" ? 1100 : preset === "c" ? 520 : 760, delay: Math.max(0, delayMs || 0), easing: "cubic-bezier(.22,1,.36,1)" });
+        var frames = [{ opacity: 1, transform: "scale(1)" }, { opacity: .62, transform: "scale(1.04)", offset: .4 }, { opacity: 1, transform: "scale(1)" }];
+        oneShot(badge, frames, { duration: 1100, delay: Math.max(0, delayMs || 0), easing: "cubic-bezier(.22,1,.36,1)" });
         return true;
       }
       // Largest launch-ring radius (px); anchors keep this clearance from
@@ -821,54 +815,52 @@
         if (!el || !el.querySelector) return el || null;
         return el.querySelector(".au-do-head") || el.querySelector("summary.au-row") || el;
       }
-      // A: the row breathes (opacity); B: the robot badges the butterflies
-      // launch from kick and pop; C: the row hops.
-      function pulseSpawnGroup(group, preset) {
+      // The spawning row breathes (opacity only).
+      function pulseSpawnGroup(group) {
         var head = spawnHeadEl(group);
         if (!head) return;
-        var bots = preset === "b" && head.querySelector ? head.querySelector(".d-wsdp-robots:not([hidden])") : null;
-        var frames = preset === "a"
-          ? [{ opacity: 1 }, { opacity: .55, offset: .3 }, { opacity: 1 }]
-          : preset === "c"
-          ? [{ transform: "translateY(0)" }, { transform: "translateY(-1.5px)", offset: .3 }, { transform: "translateY(0)" }]
-          : bots
-          // The gutter robot is centered with translateY(-50%); keep it in
-          // every keyframe so the pulse never drops the icon off its row.
-          ? [{ transform: "translateY(-50%) scale(1)", opacity: 1 }, { transform: "translateY(-50%) scale(1.18)", opacity: .7, offset: .18 }, { transform: "translateY(-50%) scale(1)", opacity: 1 }]
-          : [{ transform: "translateX(0)" }, { transform: "translateX(3px)", offset: .18 }, { transform: "translateX(0)" }];
-        oneShot(bots || head, frames, { duration: preset === "c" ? 420 : 950, easing: "cubic-bezier(.22,1,.36,1)" });
+        oneShot(head, [{ opacity: 1 }, { opacity: .55, offset: .3 }, { opacity: 1 }], { duration: 950, easing: "cubic-bezier(.22,1,.36,1)" });
+      }
+      // Trajectory bag (see shuffleMotionBag): every butterfly draws the
+      // next motion, so consecutive flights never repeat, each run of four
+      // draws plays all four, and one flock never shares a trajectory.
+      var motionBag = [], lastMotion = "";
+      function drawSpawnMotion(flockUsed) {
+        if (!motionBag.length) motionBag = shuffleMotionBag(rng, [lastMotion].concat(flockUsed || []).filter(Boolean));
+        lastMotion = motionBag.shift();
+        return lastMotion;
       }
       // Play one spawn effect. target is a spawning ws/do li (grouped or
       // flat); null anchors on the live activity spinner when it is visible
       // and otherwise plays only the #sbadge pulse. Returns false when
       // motion is gated off; spawnBlockReason() names why.
-      function spawnFX(target, preset, info) {
-        preset = spawnPresetOf(preset);
+      function spawnFX(target, info) {
         if (spawnBlockReason()) return false;
         var count = Math.max(1, Math.min(9, (info && info.count) || 1));
-        // One butterfly per agent (capped). Every flight draws its own
-        // duration, pacing, loop shape, flutter and wing rhythm, and later
-        // butterflies launch after random gaps, so no two share a track.
-        var n = Math.min(BUTTERFLY_MAX, count), swoops = [], delay = 0, end = 0;
-        var motion = spawnMotionOf(info && info.motion);
+        // One butterfly per agent (capped). Each draws its trajectory from
+        // the bag, plus its own duration, flutter and wing rhythm, and later
+        // butterflies launch on a tight stagger.
+        var n = Math.min(BUTTERFLY_MAX, count), swoops = [], used = [], delay = 0, end = 0;
         for (var i = 0; i < n; i++) {
-          if (i) delay += butterflyGap(rng, motion);
+          var motion = drawSpawnMotion(used);
+          used.push(motion);
+          if (i) delay += butterflyGap(rng);
           var fl = butterflyFlight(rng, i, motion);
           swoops.push({ delay: delay, dur: fl.dur, knots: fl.knots, v: fl.v, flutter: fl.flutter, wing: fl.wing, path: null });
           end = Math.max(end, delay + fl.dur);
         }
         if (state.spawnFx.length >= 6) state.spawnFx.shift();
         state.spawnFx.push({
-          el: target || null, preset: preset, count: count, preview: !!(info && info.preview),
-          t: 0, dur: end + BUTTERFLY_LAND, seed: rng() * Math.PI * 2,
+          el: target || null, count: count,
+          t: 0, dur: end + BUTTERFLY_LAND,
           swoops: swoops, pathKey: "",
           visible: false, x: 0, y: 0, left: 0, top: 0, w: 0, h: 0, tx: 0, ty: 0
         });
         spawnFxLastAt = nowFn();
-        if (target) pulseSpawnGroup(target, preset);
+        if (target) pulseSpawnGroup(target);
         // The badge lands the first swoop; with nothing to fly from it
         // pulses at once.
-        pulseSpawnBadge(preset, target || state.anchorVisible ? Math.round(swoops[0].dur * 1000) : 0);
+        pulseSpawnBadge(target || state.anchorVisible ? Math.round(swoops[0].dur * 1000) : 0);
         if (frameTimer) { clearTimeout(frameTimer); frameTimer = 0; }
         ensureLoop();
         return true;
@@ -902,7 +894,7 @@
             ax = br.left - base.left + br.width / 2; ay = br.top - base.top + br.height / 2;
           } else if (onScreen) {
             ax = r.left - base.left + Math.min(24, r.width / 2); ay = top + r.height / 2;
-          } else if ((!fx.el || fx.preview) && state.anchorVisible) {
+          } else if (!fx.el && state.anchorVisible) {
             // No spawning row on screen: the live activity spinner only.
             ax = state.anchorX; ay = state.anchorY;
           } else {
@@ -930,7 +922,7 @@
         for (var i = state.spawnFx.length - 1; i >= 0; i--) {
           var fx = state.spawnFx[i];
           fx.t += dt;
-          if (fx.t >= fx.dur || (fx.el && fx.el.isConnected === false && !fx.preview)) state.spawnFx.splice(i, 1);
+          if (fx.t >= fx.dur || (fx.el && fx.el.isConnected === false)) state.spawnFx.splice(i, 1);
         }
       }
       function easeOut(u) { return 1 - Math.pow(1 - clamp(u, 0, 1), 3); }
@@ -972,10 +964,8 @@
         c.fillStyle = rgba(col, alpha);
         c.fill();
       }
-      function swoopTone(preset, colors) {
-        if (preset === "a") return { tail: colors.violet, lead: colors.blue, head: colors.hi, alpha: .62 };
-        if (preset === "c") return { tail: colors.blue, lead: colors.hi, head: colors.spark, alpha: .95 };
-        return { tail: colors.violet, lead: colors.blue, head: colors.hi, alpha: 1 };
+      function swoopTone(colors) {
+        return { tail: colors.violet, lead: colors.blue, head: colors.hi, alpha: .62 };
       }
       // Traces one wing outline (a BFLY_* shape) of a butterfly centered at
       // (cx, cy) heading along the unit vector (ax, ay). Unit-space x spans
@@ -1115,45 +1105,21 @@
           dotAt(c, clamp(ex + Math.cos(ang) * rr, 1.2, Math.max(1.2, state.W - 1.2)), clamp(ey + Math.sin(ang) * rr, 1.2, Math.max(1.2, state.H - 1.2)), 1.2, tone.head, (1 - land) * .7 * tone.alpha);
         }
       }
-      function drawSpawnSparks(c, fx, u, colors) {
-        var n = 10 + 2 * Math.min(fx.count, 4);
-        var q = easeOut(u);
-        c.lineCap = "round";
-        for (var i = 0; i < n; i++) {
-          var ang = fx.seed + i * Math.PI * 2 / n;
-          var reach = 7 + 13 * q + (i % 3) * 3 * q;
-          var len = 5 * (1 - u) + 1;
-          var x0 = fx.x + Math.cos(ang) * reach, y0 = fx.y + Math.sin(ang) * reach * .78;
-          c.beginPath();
-          c.moveTo(x0, y0);
-          c.lineTo(x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len * .78);
-          c.lineWidth = 1.7;
-          c.strokeStyle = rgba(i % 2 ? colors.spark : colors.violet, (1 - u) * .95);
-          c.stroke();
-        }
-        if (u < .4) ringAt(c, fx.x, fx.y, 4 + 14 * (u / .4), 2, colors.hi, (1 - u / .4) * .9);
-      }
       function drawSpawnFx(c) {
         if (!state.spawnFx.length) return;
         var colors = spawnColors();
         state.spawnFx.forEach(function (fx) {
           if (!fx.visible) return;
-          // Preset launch ornament at the row (A ripple, B dual ring, C
-          // spark burst), then the shared butterfly swoops.
-          var u = clamp(fx.t / (fx.preset === "a" ? 1.1 : fx.preset === "c" ? .8 : 1), 0, 1);
+          // Ink ripple launch ornament at the row, then the butterfly
+          // swoops.
+          var u = clamp(fx.t / 1.1, 0, 1);
           c.save();
-          if (u < 1 && fx.preset === "a") {
+          if (u < 1) {
             var ink = mixRgb(colors.violet, colors.blue, .45);
             ringAt(c, fx.x, fx.y, 5 + (SPAWN_RING_MAX - 6) * easeOut(u), 2.2 * (1 - u) + .5, ink, Math.pow(1 - u, 1.6) * .5);
             ringAt(c, fx.x, fx.y, 3 + 12 * easeOut(u), 1.2, colors.hi, Math.pow(1 - u, 2) * .35);
-          } else if (u < 1 && fx.preset === "c") {
-            drawSpawnSparks(c, fx, u, colors);
-          } else if (u < 1) {
-            ringAt(c, fx.x, fx.y, 5 + 15 * easeOut(u / .7), 2.4 * (1 - u) + .4, colors.violet, Math.pow(clamp(1 - u / .7, 0, 1), 1.4) * .75);
-            var u2 = clamp((u - .16) / .7, 0, 1);
-            if (u2 > 0) ringAt(c, fx.x, fx.y, 5 + (SPAWN_RING_MAX - 5) * easeOut(u2), 1.6 * (1 - u2) + .3, colors.blue, Math.pow(1 - u2, 1.6) * .55);
           }
-          var tone = swoopTone(fx.preset, colors);
+          var tone = swoopTone(colors);
           (fx.swoops || []).forEach(function (sw) { drawSwoop(c, fx, sw, tone); });
           c.restore();
         });
@@ -1715,7 +1681,7 @@
             arrivals: state.arrivals.map(function (a) { return a.kind; }),
             impacts: state.impacts.length,
             popups: state.popups.slice(),
-            spawnFx: state.spawnFx.map(function (fx) { return fx.preset; }),
+            spawnFx: state.spawnFx.map(function (fx) { return fx.swoops.map(function (s) { return s.v.motion; }); }),
             spawnAnims: spawnAnims.size,
             anchorX: state.anchorX,
             anchorY: state.anchorY,
@@ -1731,17 +1697,11 @@
     // li.au-do-child rows sharing its data-do-id. Spawn children carry
     // data-sumi="spawn"; their ArgsPreview (pre.au-call-input) is raw input
     // JSON, possibly cut, or a one-line tool summary.
-    var SPAWN_PRESETS = { a: "Quiet Ink", b: "Signal Flow", c: "Split Inspector" };
 
-    // --- Butterfly-loop spawn swoop (pure geometry/timing; exported for tests) ---
-    // Each spawned agent flies from the row's robot badge, sweeps right,
-    // rises into an airy oval loop in the upper right, curls over its crest
-    // back across the climb, then dives into #sbadge.
+    // --- Butterfly spawn swoop (pure geometry/timing; exported for tests) ---
+    // Each spawned agent flies from the row's robot badge into #sbadge along
+    // one of four trajectories (SPAWN_MOTIONS), drawn from a shuffled bag.
     var BUTTERFLY_DUR = 1.5;
-    var BUTTERFLY_DUR_MIN = 1.35;
-    var BUTTERFLY_DUR_MAX = 1.65;
-    var BUTTERFLY_DELAY_MIN = .09;
-    var BUTTERFLY_DELAY_MAX = .22;
     var BUTTERFLY_MAX = 4;
     var BUTTERFLY_LAND = .4;
     // Butterfly silhouette in unit body space (head toward -y, right wings
@@ -1791,17 +1751,37 @@
       }
       return 1;
     }
-    // g: { x, y, tx, ty, bw, bh } start/end in canvas px; v: { dx, dy, dr }
-    // per-swoop loop offsets. Returns an arc-length table of points kept
-    // inside the canvas.
-    // PHASE 2: keep only the owner-selected trajectory. Dev preview motion
-    // candidates as Catmull-Rom control points in a chord frame: s runs
+    // Butterfly trajectories, in bag order: M1 Flutter Rise, M2 Silk Glide,
+    // M3 Spiral Lift, M4 Breeze Hop.
+    var SPAWN_MOTIONS = Object.freeze(["m1", "m2", "m3", "m4"]);
+    // A Fisher-Yates permutation of SPAWN_MOTIONS (rng defaults to
+    // Math.random). Motions in avoid sink behind every other motion, so
+    // the bag never opens with one of them: avoid=[last] never repeats the
+    // previous flight, and a flock's own motions stay out of the slots its
+    // remaining butterflies draw next.
+    function shuffleMotionBag(rng, avoid) {
+      var r = typeof rng === "function" ? rng : Math.random;
+      var bag = SPAWN_MOTIONS.slice(), skip = Array.isArray(avoid) ? avoid : [];
+      for (var i = bag.length - 1; i > 0; i--) {
+        var j = Math.floor(r() * (i + 1));
+        if (j > i) j = i;
+        var t = bag[i]; bag[i] = bag[j]; bag[j] = t;
+      }
+      for (var k = 0; k < bag.length; k++) {
+        if (skip.indexOf(bag[k]) < 0) continue;
+        var m = k + 1;
+        while (m < bag.length && skip.indexOf(bag[m]) >= 0) m++;
+        if (m >= bag.length) break;
+        var s = bag[k]; bag[k] = bag[m]; bag[m] = s;
+      }
+      return bag;
+    }
+    // Catmull-Rom control points of a trajectory in a chord frame: s runs
     // along start->target, h along the upward chord normal; fan offsets
     // later butterflies of a multi-spawn so a flock never shares a line.
-    var SPAWN_MOTIONS = { m1: 1, m2: 1, m3: 1, m4: 1 };
     function motionCtrl(m, sx, sy, ex, ey, v) {
       var dx = ex - sx, dy = ey - sy, L = Math.hypot(dx, dy);
-      if (!SPAWN_MOTIONS[m] || !(L > 1)) return null;
+      if (SPAWN_MOTIONS.indexOf(m) < 0 || !(L > 1)) return null;
       var ux = dx / L, uy = dy / L, nx = -uy, ny = ux;
       if (ny > 0 || (ny === 0 && nx < 0)) { nx = -nx; ny = -ny; }
       var fan = v.fan || 0;
@@ -1830,34 +1810,15 @@
       a = clamp(L * .07, 8, 26);
       return [P(0, 0), P(.3, a * .9 + fan * .5), P(.66, a + fan * .4), P(1, 0)];
     }
+    // g: { x, y, tx, ty, bw, bh } start/end in canvas px; v: { motion, fan }
+    // from butterflyFlight. Returns an arc-length table of points kept
+    // inside the canvas; a degenerate chord flies straight.
     function butterflyPath(g, v) {
       v = v || {};
       var W = Math.max(40, g.bw || 0), H = Math.max(40, g.bh || 0), pad = 10;
       var sx = clamp(g.x, pad, W - pad), sy = clamp(g.y, pad, H - pad);
       var ex = clamp(g.tx, pad, W - pad), ey = clamp(g.ty, pad, H - pad);
-      var ctrl = v.motion ? motionCtrl(v.motion, sx, sy, ex, ey, v) : null;
-      if (!ctrl) {
-      // ecc stretches the loop vertically, lift tilts the entry climb,
-      // rise scales the crest height, and curl < 1 opens the loop into a
-      // high-crest swoop that does not cross itself.
-      var ecc = v.ecc || 1.25, lift = v.lift == null ? .12 : v.lift, curl = v.curl == null ? 1 : v.curl;
-      var R = clamp(W * .075, 20, 34) + (v.dr || 0);
-      var rx = R, ry = R * ecc;
-      var rise = clamp(H * .3, 70, 220) * (v.rise || 1);
-      var cx = clamp(Math.max(sx, ex) - R * .2 + (v.dx || 0), Math.min(W - rx - pad, sx + 2 * R), W - rx - pad);
-      var cy = clamp(Math.min(sy, ey) - rise + (v.dy || 0), ry + pad + 4, H - ry - pad);
-      var ctrl = [
-        [sx, sy],
-        [sx + (cx - sx) * .45, sy - (sy - cy) * lift],
-        [cx + rx * .95, cy + ry * .55],
-        [cx + rx * .55, cy - ry * .85],
-        [cx + rx * (.55 - .9 * curl), cy - ry * .95],
-        [cx + rx * (.55 - 1.5 * curl), cy - ry * .05],
-        [cx + rx * (.55 - .7 * curl), cy + ry * .85],
-        [ex + (cx - ex) * .1, (cy + ry * .85 + ey) / 2],
-        [ex, ey]
-      ];
-      }
+      var ctrl = motionCtrl(v.motion, sx, sy, ex, ey, v) || [[sx, sy], [ex, ey]];
       var xs = [], ys = [], cum = [0], per = 12;
       for (var i = 0; i < ctrl.length - 1; i++) {
         var p0 = ctrl[Math.max(0, i - 1)], p1 = ctrl[i], p2 = ctrl[i + 1], p3 = ctrl[Math.min(ctrl.length - 1, i + 2)];
@@ -1873,38 +1834,16 @@
       for (var j = 1; j < xs.length; j++) cum.push(cum[j - 1] + Math.hypot(xs[j] - xs[j - 1], ys[j] - ys[j - 1]));
       return { xs: xs, ys: ys, cum: cum, len: cum[cum.length - 1] || 0 };
     }
-    // One randomized flight: duration, hover pacing (monotone Hermite
-    // knots), loop geometry, flutter harmonics and wing rhythm. rng
-    // defaults to Math.random; i > 0 offsets later butterflies.
+    // One randomized flight along trajectory motion (an unknown motion
+    // flies M1): duration, pacing (monotone Hermite knots), flock fan,
+    // flutter harmonics and wing rhythm. rng defaults to Math.random;
+    // i > 0 fans later butterflies of a flock.
     function butterflyFlight(rng, i, motion) {
       var r = typeof rng === "function" ? rng : Math.random;
       var lerp = function (lo, hi) { return lo + (hi - lo) * r(); };
-      if (motion && SPAWN_MOTIONS[motion]) return motionFlight(motion, i, lerp);
-      var t1 = lerp(.27, .33), p1 = lerp(.4, .46), t2 = lerp(.58, .66);
-      var p2 = p1 + (t2 - t1) * lerp(.5, .72);
-      var d0 = p1 / t1, d1 = (p2 - p1) / (t2 - t1), d2 = (1 - p2) / (1 - t2);
-      // Slopes within the Fritsch-Carlson bound keep progress monotone.
-      var knots = [[0, 0, 1.4 * d0], [t1, p1, .7 * Math.min(d0, d1)], [t2, p2, .6 * Math.min(d1, d2)], [1, 1, 1.9 * d2]];
-      var crest = r() < .25, side = i ? (i % 2 ? 1 : -1) : 0;
-      var flight = {
-        dur: lerp(BUTTERFLY_DUR_MIN, BUTTERFLY_DUR_MAX),
-        knots: knots,
-        v: {
-          dx: side * lerp(8, 22) + lerp(-10, 10), dy: lerp(-18, 16), dr: lerp(-5, 5),
-          ecc: crest ? lerp(.9, 1.1) : lerp(1.05, 1.5), lift: lerp(.04, .26), rise: lerp(.82, 1.2),
-          curl: crest ? lerp(.3, .5) : lerp(.8, 1.05)
-        },
-        flutter: { a1: lerp(2.5, 5), f1: lerp(1.6, 2.6), p1: lerp(0, 6.283), a2: lerp(1, 2.5), f2: lerp(3.1, 4.7), p2: lerp(0, 6.283) },
-        wing: { hz: lerp(8.5, 11.5), phase: lerp(0, 6.283), breathe: lerp(.4, .9) }
-      };
-      // Wing-beat rhythm (butterflyBeat): flap rate in Hz plus a slow phase
-      // wobble. Drawn last so earlier per-seed flight fields keep their draws.
-      flight.wing.flap = lerp(5.4, 7.4);
-      flight.wing.jitter = lerp(.04, .12);
-      flight.wing.jitterHz = lerp(.9, 1.8);
-      return flight;
+      return motionFlight(SPAWN_MOTIONS.indexOf(motion) >= 0 ? motion : "m1", i, lerp);
     }
-    // Dev preview motion flights (see motionCtrl). Every knot table stays
+    // Per-trajectory flight specs (see motionCtrl). Every knot table stays
     // inside the Fritsch-Carlson bound, so progress is monotone.
     function motionFlight(m, i, lerp) {
       var side = i ? (i % 2 ? 1 : -1) * Math.ceil(i / 2) : 0;
@@ -1925,12 +1864,11 @@
         wing: { hz: lerp(8.5, 11.5), phase: lerp(0, 6.283), breathe: lerp(.4, .9), flap: spec.flap ? lerp(spec.flap[0], spec.flap[1]) : 2 / dur, jitter: spec.flap ? lerp(.04, .1) : 0, jitterHz: lerp(.9, 1.8) }
       };
     }
-    // Gap before the next butterfly of a multi-spawn; motion flocks launch
-    // on a tight 75-90ms stagger.
-    function butterflyGap(rng, motion) {
+    // Gap before the next butterfly of a multi-spawn: a tight 75-90ms
+    // stagger.
+    function butterflyGap(rng) {
       var r = typeof rng === "function" ? rng : Math.random;
-      if (motion && SPAWN_MOTIONS[motion]) return .075 + .015 * r();
-      return BUTTERFLY_DELAY_MIN + (BUTTERFLY_DELAY_MAX - BUTTERFLY_DELAY_MIN) * r();
+      return .075 + .015 * r();
     }
     // butterflyPoint plus an air-drift offset along the normal: two
     // incommensurate sines enveloped by sin(pi*s)^1.4, so launch and
@@ -1954,19 +1892,6 @@
       var seg = path.cum[hi] - path.cum[lo], f = seg > 0 ? (target - path.cum[lo]) / seg : 0;
       var dx = path.xs[hi] - path.xs[lo], dy = path.ys[hi] - path.ys[lo], dl = Math.hypot(dx, dy) || 1;
       return { x: path.xs[lo] + dx * f, y: path.ys[lo] + dy * f, ax: dx / dl, ay: dy / dl };
-    }
-    function spawnPresetOf(p) {
-      var r = typeof document !== "undefined" && document ? document.documentElement : null;
-      p = String(p || (r && r.getAttribute && r.getAttribute("data-wsdp-preset")) || "a").toLowerCase();
-      return SPAWN_PRESETS[p] ? p : "a";
-    }
-    // PHASE 2: remove with WsDoPreviewDev once a trajectory is chosen.
-    // :root[data-wsdp-motion] selects m1..m4; anything else keeps the
-    // original organic loop flight ("").
-    function spawnMotionOf(m) {
-      var r = typeof document !== "undefined" && document ? document.documentElement : null;
-      m = String(m || (r && r.getAttribute && r.getAttribute("data-wsdp-motion")) || "").toLowerCase();
-      return SPAWN_MOTIONS[m] ? m : "";
     }
     function parseSpawnArgs(tool, text) {
       var src = String(text || "").trim();
@@ -2026,9 +1951,6 @@
       if (text != null) n.textContent = text;
       if (attrs) Object.keys(attrs).forEach(function (k) { if (attrs[k] != null) n.setAttribute(k, attrs[k]); });
       return n;
-    }
-    function spawnTitle(info) {
-      return info.label || info.playbook || (info.batch ? "batch" : "agent");
     }
     // ws/do tool names across harnesses: do, ws/do, ws.do, ws_do, Claude's
     // mcp__<srv>__do, and Gemini's single-underscore mcp_<srv>_do.
@@ -2098,9 +2020,9 @@
     }
 
     var ROBOT_ICON = '<svg class="i" aria-hidden="true"><use href="#i-agents"></use></svg>';
-    // A dimmed #sbadge-style robot pill per spawned agent (capped, with a
-    // "+N" overflow pill); the cluster title names the count and who.
-    function robotCluster(d, total, infos, inferred, preview) {
+    // One gutter robot per spawning row; the cluster title names the count
+    // and who.
+    function robotCluster(d, total, infos, inferred) {
       var who = [];
       infos.forEach(function (i) {
         var w = i.playbook || i.label;
@@ -2110,7 +2032,7 @@
         ? "Subagent spawn (count from the call summary)"
         : total + " subagent spawn" + (total === 1 ? "" : "s");
       if (who.length) label += ": " + who.join(", ");
-      var wrap = spawnEl(d, "span", "d-wsdp-robots", null, { role: "img", title: label, "aria-label": label, "data-wsdp-count": String(total), "data-wsdp-preview": preview ? "1" : null });
+      var wrap = spawnEl(d, "span", "d-wsdp-robots", null, { role: "img", title: label, "aria-label": label, "data-wsdp-count": String(total) });
       // One bare gutter icon; two or more agents add a session-rail-style
       // bottom-right count subscript.
       var bot = spawnEl(d, "span", "d-wsdp-robot", null, { "aria-hidden": "true" });
@@ -2140,32 +2062,16 @@
       }
       // The robot hangs in the far-left gutter as a direct child of the
       // head (absolutely positioned; see dashboard-conv-motion.css).
-      var oldBots = head.querySelectorAll ? head.querySelectorAll(".d-wsdp-robots:not([data-wsdp-preview])") : [];
+      var oldBots = head.querySelectorAll ? head.querySelectorAll(".d-wsdp-robots") : [];
       for (var ob = 0; ob < oldBots.length; ob++) if (oldBots[ob].parentNode) oldBots[ob].parentNode.removeChild(oldBots[ob]);
-      head.insertBefore(robotCluster(d, total, infos, inferred, false), head.firstChild || null);
+      head.insertBefore(robotCluster(d, total, infos, inferred), head.firstChild || null);
+      // Only the playbook names its spawns on the row.
       if (chips) {
         chips.textContent = "";
         infos.slice(0, 3).forEach(function (i) {
           if (i.playbook) chips.appendChild(spawnEl(d, "span", "d-wsdp-chip", i.playbook, { "data-wsdp-kind": "playbook", title: "playbook" }));
-          if (i.label && i.label !== i.playbook) chips.appendChild(spawnEl(d, "span", "d-wsdp-chip", i.label, { "data-wsdp-kind": "label", title: "label" }));
         });
-        if (infos.length > 3) chips.appendChild(spawnEl(d, "span", "d-wsdp-chip", "+" + (infos.length - 3), { "data-wsdp-kind": "more" }));
       }
-      var cards = li.querySelector(".d-wsdp-cards");
-      if (!cards) {
-        cards = spawnEl(d, "div", "d-wsdp-cards", null, { "aria-hidden": "true" });
-        li.appendChild(cards);
-      }
-      cards.textContent = "";
-      infos.slice(0, 8).forEach(function (i) {
-        if (i.inferred) return;
-        var card = spawnEl(d, "span", "d-wsdp-card", null, { "data-wsdp-state": i.failed ? "fail" : i.running ? "run" : "done" });
-        card.appendChild(spawnEl(d, "span", "d-wsdp-card-dot"));
-        card.appendChild(spawnEl(d, "b", "d-wsdp-card-name", spawnTitle(i)));
-        var meta = [i.label && i.playbook ? i.playbook : "", i.tier, i.count > 1 ? "\u00d7" + i.count : ""].filter(Boolean).join(" \u00b7 ");
-        if (meta) card.appendChild(spawnEl(d, "span", "d-wsdp-card-meta", meta));
-        cards.appendChild(card);
-      });
     }
     function decorateSpawnRow(row, info) {
       if (row.getAttribute("data-wsdp-spawn-row") && row.querySelector(".d-wsdp-rowchip")) return;
@@ -2272,7 +2178,7 @@
         var drop = 512;
         spawnSeen.forEach(function (k) { if (drop-- > 0) spawnSeen.delete(k); });
       }
-      if (eng && fresh) burst.slice(-2).forEach(function (b) { eng.spawnFX(b.li, null, { count: b.count }); });
+      if (eng && fresh) burst.slice(-2).forEach(function (b) { eng.spawnFX(b.li, { count: b.count }); });
       return groups.size + flatCount;
     }
     var subLast = { tree: -1, convlive: -1 };
@@ -2306,120 +2212,15 @@
       if (!eng || !fresh || prev < 0 || n <= prev) return;
       var last = eng.lastSpawnFxAt();
       if (last && Date.now() - last < 1600) return;
-      eng.spawnFX(latestLiveSpawnGroup(), null, { count: n - prev });
+      eng.spawnFX(latestLiveSpawnGroup(), { count: n - prev });
     }
-    // Session reset / conversation switch: forget seen spawns and drop any
-    // pending preview measurement, robot-badge preview timer and spawn
-    // WAAPI pulses.
+    // Session reset / conversation switch: forget seen spawns and drop
+    // in-flight spawn butterflies and WAAPI pulses.
     function resetSpawns() {
       spawnSeen.clear();
       subLast.tree = -1;
       subLast.convlive = -1;
-      cancelSpawnPreview();
       if (singleton) singleton.cancelSpawnFx();
-    }
-    // PHASE 2: remove WsDoPreviewDev - the preview-only helpers below
-    // (latestDoGroup, previewRobots, previewSpawnFX) exist for its replay.
-    var PREVIEW_OWNER = "conv-motion-preview";
-    var previewGen = 0, previewPending = null;
-    function layoutWin() {
-      return typeof window !== "undefined" && window ? window : null;
-    }
-    // Latest spawning ws/do li (grouped or flat), preferring one whose row
-    // is on screen; null when none exists (the effect then anchors on the
-    // live spinner or #sbadge, never on an unrelated row). Row geometry is
-    // read in the shared scheduler's read phase and done(li) runs in its
-    // write phase; a newer request or cancelSpawnPreview() drops a pending
-    // one. Without a scheduler it picks the latest row without measuring.
-    function latestDoGroup(done) {
-      var convo = typeof document !== "undefined" && document ? document.getElementById("convo") : null;
-      var g = convo ? convo.querySelectorAll(".au-calls > li[data-wsdp-spawn]") : [];
-      var w = layoutWin();
-      if (!g.length || !w || typeof w.wsReadPhase !== "function" || typeof w.wsWritePhase !== "function") {
-        done(g.length ? g[g.length - 1] : null);
-        return;
-      }
-      var gen = ++previewGen;
-      w.wsReadPhase(function () {
-        var pick = g[g.length - 1], vh = w.innerHeight || 0;
-        for (var i = g.length - 1; i >= 0 && vh; i--) {
-          var row = g[i].querySelector(".au-do-head") || g[i].querySelector("summary.au-row");
-          var r = row && row.getBoundingClientRect ? row.getBoundingClientRect() : null;
-          if (r && r.height > 0 && r.top >= 0 && r.bottom <= vh) { pick = g[i]; break; }
-        }
-        w.wsWritePhase(function () {
-          if (gen !== previewGen) return;
-          done(pick && pick.isConnected !== false ? pick : null);
-        }, { owner: PREVIEW_OWNER, key: "apply" });
-      }, { owner: PREVIEW_OWNER, key: "measure" });
-    }
-    // Temporarily shows n robot pills on li's cluster, restoring the real
-    // cluster after the swoop. robotPreviewTimer and its restore are
-    // retained so hide, pause, reset and destroy restore at once.
-    var robotPreviewTimer = 0, robotPreviewRestore = null;
-    function clearRobotPreview() {
-      if (robotPreviewTimer) { clearTimeout(robotPreviewTimer); robotPreviewTimer = 0; }
-      var restore = robotPreviewRestore;
-      robotPreviewRestore = null;
-      if (restore) restore();
-    }
-    function previewRobots(li, n) {
-      var real = li && li.querySelector ? li.querySelector(".d-wsdp-robots:not([data-wsdp-preview])") : null;
-      if (!real || !real.parentNode || typeof setTimeout !== "function") return;
-      clearRobotPreview();
-      li.querySelectorAll(".d-wsdp-robots[data-wsdp-preview]").forEach(function (old) { if (old.parentNode) old.parentNode.removeChild(old); });
-      var tmp = robotCluster(real.ownerDocument, n, [], false, true);
-      real.parentNode.insertBefore(tmp, real);
-      real.hidden = true;
-      robotPreviewRestore = function () {
-        if (tmp.parentNode) tmp.parentNode.removeChild(tmp);
-        real.hidden = false;
-      };
-      robotPreviewTimer = setTimeout(function () {
-        robotPreviewTimer = 0;
-        clearRobotPreview();
-      }, Math.round((BUTTERFLY_DUR_MAX + BUTTERFLY_LAND + (Math.min(n, BUTTERFLY_MAX) - 1) * BUTTERFLY_DELAY_MAX) * 1000) + 600);
-    }
-    // Drops a pending preview measurement (its callback reports
-    // "cancelled") and restores any robot-badge preview.
-    function cancelSpawnPreview() {
-      previewGen++;
-      var w = layoutWin();
-      if (w && w.wsLayoutScheduler && typeof w.wsLayoutScheduler.cancelOwner === "function") w.wsLayoutScheduler.cancelOwner(PREVIEW_OWNER);
-      var pending = previewPending;
-      previewPending = null;
-      if (pending) pending({ ok: false, reason: "cancelled", target: "", count: 0 });
-      clearRobotPreview();
-    }
-    // Dev preview: replay the exact spawn effect on the latest ws/do group
-    // (or the live anchor), under the same motion gates as live spawns.
-    // opts.count overrides the row's own agent count and previews that many
-    // robot badges on the row. The target is measured through the layout
-    // scheduler, so the result arrives through done(result) exactly once;
-    // the return value is that result when it resolved synchronously, else
-    // { pending: true }.
-    function previewSpawnFX(preset, opts, done) {
-      var settled = null;
-      var finish = function (r) {
-        settled = r;
-        if (typeof done === "function") done(r);
-      };
-      if (!singleton) { finish({ ok: false, reason: "no-engine", target: "", count: 0 }); return settled; }
-      var blocked = singleton.spawnBlockReason();
-      if (blocked) { finish({ ok: false, reason: blocked, target: "", count: 0 }); return settled; }
-      if (previewPending) cancelSpawnPreview();
-      previewPending = finish;
-      latestDoGroup(function (target) {
-        if (previewPending !== finish) return;
-        previewPending = null;
-        if (!singleton) { finish({ ok: false, reason: "no-engine", target: "", count: 0 }); return; }
-        var own = target ? parseInt(target.getAttribute("data-wsdp-spawn"), 10) || 1 : 1;
-        var n = opts && opts.count > 0 ? Math.min(9, Math.round(opts.count)) : own;
-        if (target && n !== own) previewRobots(target, n);
-        var ok = singleton.spawnFX(target, preset, { count: n, preview: true });
-        finish({ ok: ok, reason: ok ? "" : singleton.spawnBlockReason(), target: target ? (target.getAttribute("data-wsdp-flat") ? "row" : "group") : "badge", count: n });
-      });
-      return settled || { ok: false, pending: true, reason: "measuring", target: "", count: 0 };
     }
 
     var singleton = null;
@@ -2444,15 +2245,13 @@
       mount: mount,
       unmount: unmount,
       getInstance: getInstance,
-      SPAWN_PRESETS: SPAWN_PRESETS,
-      spawnPresetOf: spawnPresetOf,
       parseSpawnArgs: parseSpawnArgs,
       isDoToolName: isDoToolName,
       scanSpawns: scanSpawns,
       syncSpawns: syncSpawns,
       resetSpawns: resetSpawns,
-      previewSpawnFX: previewSpawnFX,
-      spawnMotionOf: spawnMotionOf,
+      SPAWN_MOTIONS: SPAWN_MOTIONS,
+      shuffleMotionBag: shuffleMotionBag,
       BUTTERFLY_DUR: BUTTERFLY_DUR,
       butterflyTime: butterflyTime,
       butterflyFlight: butterflyFlight,
