@@ -249,7 +249,7 @@ type pageData struct {
 	// load Mermaid for those regions. Each body frame loads its own assets.
 	Mermaid                        bool
 	hasMath                        bool
-	hasView, viewMermaid, viewMath bool
+	hasView, viewMermaid, viewMath, viewChart bool
 	replyViewKey                   string
 	replyViews                     []replyView
 	// noMermaid renders a mermaid fence as a plain code block (RenderText
@@ -422,6 +422,8 @@ func FrameAssetFor(snap *wsdevassets.Snapshot, name string) (data []byte, conten
 		return a.viewCSSFile.data, "text/css; charset=utf-8", true
 	case a.viewJSFile.name:
 		return a.viewJSFile.data, "text/javascript; charset=utf-8", true
+	case a.chartJSFile.name:
+		return a.chartJSFile.data, "text/javascript; charset=utf-8", true
 	case a.frameJSFile.name:
 		return a.frameJSFile.data, "text/javascript; charset=utf-8", true
 	}
@@ -483,7 +485,7 @@ func (p *pageData) framedDoc(topic, entry string, body template.HTML, stale, mer
 	if p.projection != nil {
 		p.frameSpec = &FramedDocSpec{Key: key, Topic: topic, Entry: entry, Sandbox: frameSandbox, Relay: append([]string(nil), relays...)}
 	}
-	doc := p.frameDocument(key, body, stale, mermaid || entry != "" && p.viewMermaid, math || entry != "" && p.viewMath, entry != "" && p.hasView, a, bodyAt)
+	doc := p.frameDocument(key, body, stale, mermaid || entry != "" && p.viewMermaid, math || entry != "" && p.viewMath, entry != "" && p.viewChart, entry != "" && p.hasView, a, bodyAt)
 	relay := ""
 	if len(relays) > 0 {
 		relay = ` data-relay="` + template.HTMLEscapeString(strings.Join(relays, " ")) + `"`

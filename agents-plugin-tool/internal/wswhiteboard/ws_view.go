@@ -83,13 +83,14 @@ func (r *wsViewRenderer) render(w util.BufWriter, src []byte, node ast.Node, ent
 	}
 	v := node.(*wsViewBlock)
 	raw := v.source(src)
-	resolved, mermaid, viewMath, actToken := preprocessViewActions(raw, r.page)
+	resolved, mermaid, viewMath, viewChart, actToken := preprocessViewActions(raw, r.page)
 	r.page.hasView = true
 	r.page.viewMermaid = r.page.viewMermaid || mermaid
 	r.page.viewMath = r.page.viewMath || viewMath
+	r.page.viewChart = r.page.viewChart || viewChart
 	if r.page.replyViewKey != "" {
 		i := len(r.page.replyViews)
-		r.page.replyViews = append(r.page.replyViews, replyView{source: resolved, mermaid: mermaid, math: viewMath, actToken: actToken})
+		r.page.replyViews = append(r.page.replyViews, replyView{source: resolved, mermaid: mermaid, math: viewMath, chart: viewChart, actToken: actToken})
 		_, err := w.WriteString(`<div data-wbref="` + r.page.refTrustPrefix + "V" + strconv.Itoa(i) + `"></div>
 `)
 		return ast.WalkSkipChildren, err
@@ -231,11 +232,11 @@ func resolveViewReferences(source string, lookup ReferenceLookup) (string, bool)
 // between block <v:*> boundaries render with viewArticleMarkdown(), keeping
 // <v:mermaid> diagram source and literal HTML elements intact.
 func preprocessView(source string, p *pageData) (string, bool, bool) {
-	resolved, mermaid, math, _ := preprocessViewActions(source, p)
+	resolved, mermaid, math, _, _ := preprocessViewActions(source, p)
 	return resolved, mermaid, math
 }
 
-func preprocessViewActions(source string, p *pageData) (string, bool, bool, string) {
+func preprocessViewActions(source string, p *pageData) (string, bool, bool, bool, string) {
 	if p == nil {
 		p = &pageData{}
 	}
@@ -253,7 +254,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 	var b strings.Builder
 	var stack []string
 	var articleCtx *viewArticleCtx
-	last, mermaid, math := 0, false, false
+	last, mermaid, math, chart := 0, false, false, false
 	for i := 0; i < len(source); {
 		if !stackHasLiteral(stack) && !stackDiagramSource(stack) {
 			if i == 0 || source[i-1] == '\n' {
@@ -344,6 +345,9 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 				if tag == "v:mermaid" && !literal {
 					mermaid = true
 				}
+				if tag == "v:chart" && !literal && !inDiagramSource {
+					chart = true
+				}
 				if tag == "v:term" && !literal && !inDiagramSource {
 					for _, a := range token.Attr {
 						if a.Key == "formula" && strings.TrimSpace(a.Val) != "" {
@@ -375,6 +379,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 	if articleCtx != nil {
 		mermaid = mermaid || articleCtx.mermaid || articleCtx.child.Mermaid
 		math = math || articleCtx.math || articleCtx.child.hasMath
+		chart = chart || articleCtx.chart
 		for _, relay := range articleCtx.child.relays {
 			p.recordImageRelay(relay)
 		}
@@ -385,7 +390,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 	if !usedAction {
 		actToken = ""
 	}
-	return b.String(), mermaid, math, actToken
+	return b.String(), mermaid, math, chart, actToken
 }
 
 type viewArticleCtx struct {
@@ -393,6 +398,7 @@ type viewArticleCtx struct {
 	controls *inlineRestoreContext
 	mermaid  bool
 	math     bool
+	chart    bool
 	runSeq   int
 }
 
@@ -588,6 +594,9 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 				if tag == "v:mermaid" {
 					c.mermaid = true
 				}
+				if tag == "v:chart" {
+					c.chart = true
+				}
 				if stopAtArticleClose && tag == "v:article" {
 					articleDepth++
 				}
@@ -595,6 +604,9 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 			case xhtml.SelfClosingTagToken:
 				if tag == "v:mermaid" {
 					c.mermaid = true
+				}
+				if tag == "v:chart" {
+					c.chart = true
 				}
 			case xhtml.EndTagToken:
 				if stopAtArticleClose && tag == "v:article" {
