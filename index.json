@@ -389,7 +389,14 @@
       "registered_at": "2026-12-14T07:35:10Z"
     },
     "261214-bug-ticket-index-packed-refs-lock-retry": {
-      "registered_at": "2026-12-14T09:26:27Z"
+      "registered_at": "2026-12-14T09:26:27Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T10:29:32Z"
+      }
     },
     "261214-bug-wsagent-held-turn-notice-and-reviewer-contract": {
       "registered_at": "2026-12-14T10:16:33Z"
