@@ -374,7 +374,14 @@
       "registered_at": "2026-12-13T02:34:52Z"
     },
     "261214-bug-compaction-checkpoint-timeout-and-ghost-cut": {
-      "registered_at": "2026-12-14T09:43:57Z"
+      "registered_at": "2026-12-14T09:43:57Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T12:09:16Z"
+      }
     },
     "261214-bug-git-status-post-close-impl-ticket-nudge": {
       "registered_at": "2026-12-14T11:49:45Z",
