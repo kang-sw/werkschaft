@@ -421,6 +421,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if lead != nil {
 		rec.Lead = true
 		rec.TierBundle = lead.TierBundle
+		if lead.TierBundle != "" {
+			rec.TierBundleTier = lead.TierBundleTier
+		}
 		rec.WhiteboardOnly = lead.WhiteboardFirst == nil || *lead.WhiteboardFirst
 		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
