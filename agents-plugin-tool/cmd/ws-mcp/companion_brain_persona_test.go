@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -26,6 +27,30 @@ func writeRepoWorkflowLang(t *testing.T, root, lang string) {
 	}
 }
 
+func (f *companionFixture) brainDiag(replyID string) string {
+	f.backend.mu.Lock()
+	procCount := len(f.backend.procs)
+	var last *companionTestProc
+	if procCount > 0 {
+		last = f.backend.procs[procCount-1]
+	}
+	f.backend.mu.Unlock()
+
+	var lastSends, lastInstrLen int
+	if last != nil {
+		lastSends = len(last.receivedSends())
+		lastInstrLen = len(last.instructions)
+	}
+	lang := f.rt.scopedWorkflowLang(f.daemon, f.root)
+	st, err := f.agents.Get(replyID)
+	if err != nil {
+		return fmt.Sprintf("replyID=%s agents.Get err=%v procs=%d lastSends=%d lastInstrLen=%d lang=%q",
+			replyID, err, procCount, lastSends, lastInstrLen, lang)
+	}
+	return fmt.Sprintf("replyID=%s status=%s process=%v held=%d lastError=%q procs=%d lastSends=%d lastInstrLen=%d lang=%q",
+		replyID, st.Status, st.Process, st.Held, st.Error, procCount, lastSends, lastInstrLen, lang)
+}
+
 // lastInstructions sends one message to the Brain replyID (a hosted lead
 // launches its process on first input), waits for the process, and returns the
 // instructions.md text of the newest one.
@@ -35,7 +60,7 @@ func (f *companionFixture) lastInstructions(t *testing.T, replyID string) string
 		t.Fatalf("send to Brain: %v", err)
 	}
 	var text string
-	waitCompanionUntil(t, 5*time.Second, "a hosted process launched", func() bool {
+	waitCompanionUntilDiag(t, 5*time.Second, "a hosted process launched", func() bool {
 		f.backend.mu.Lock()
 		defer f.backend.mu.Unlock()
 		if len(f.backend.procs) == 0 {
@@ -43,7 +68,7 @@ func (f *companionFixture) lastInstructions(t *testing.T, replyID string) string
 		}
 		text = f.backend.procs[len(f.backend.procs)-1].instructions
 		return text != ""
-	})
+	}, func() string { return f.brainDiag(replyID) })
 	return text
 }
 
@@ -233,25 +258,25 @@ func TestCompanionBrainPersonaChangeHookRotatesLiveBrainMechanically(t *testing.
 	f.backend.mu.Lock()
 	p1 := f.backend.procs[len(f.backend.procs)-1]
 	f.backend.mu.Unlock()
-	waitCompanionUntil(t, 5*time.Second, "initial turn delivered", func() bool {
+	waitCompanionUntilDiag(t, 5*time.Second, "initial turn delivered", func() bool {
 		return len(p1.receivedSends()) == 1
-	})
+	}, func() string { return f.brainDiag(info.ReplyID) })
 	p1.emitEvent(wsagent.Event{TurnEnd: true})
-	waitCompanionUntil(t, 5*time.Second, "brain settled idle", func() bool {
+	waitCompanionUntilDiag(t, 5*time.Second, "brain settled idle", func() bool {
 		st, err := f.agents.Get(info.ReplyID)
 		return err == nil && st.Status == wsagent.StatusIdle
-	})
+	}, func() string { return f.brainDiag(info.ReplyID) })
 
 	// Change repo workflow.lang -> triggers OnPersonaChanged -> mechanical
 	// rotation spawns a fresh process carrying the Korean voice_by_lang sheet
 	// without emitting any autonomous turn (resume=false).
 	writeRepoWorkflowLang(t, f.root, "Korean")
 	f.rt.OnPersonaChanged()
-	waitCompanionUntil(t, 5*time.Second, "mechanical rotation launched fresh Brain process", func() bool {
+	waitCompanionUntilDiag(t, 5*time.Second, "mechanical rotation launched fresh Brain process", func() bool {
 		f.backend.mu.Lock()
 		defer f.backend.mu.Unlock()
 		return len(f.backend.procs) == 2
-	})
+	}, func() string { return f.brainDiag(info.ReplyID) })
 	f.backend.mu.Lock()
 	p2 := f.backend.procs[1]
 	f.backend.mu.Unlock()
