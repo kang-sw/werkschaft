@@ -356,4 +356,3 @@ func TestTierRoutingTierBadgesTransfer(t *testing.T) {
 		t.Fatal("invalid tier badge import wrote something")
 	}
 }
-
