@@ -535,7 +535,7 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	if d.log != nil && scratch.Entries > 0 {
 		fmt.Fprintf(d.log, "dashboard: cache gc removed %d scratch entries (%d bytes)\n", scratch.Entries, scratch.Bytes)
 	}
-	if d.onCacheGC == nil || stopped() {
+	if (d.onCacheGC == nil && d.onSessionGC == nil) || stopped() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -549,10 +549,19 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 		case <-watchStop:
 		}
 	}()
-	d.onCacheGC(ctx)
-	cancel()
-	close(watchStop)
-	<-watchDone
+	defer func() {
+		cancel()
+		close(watchStop)
+		<-watchDone
+	}()
+	if d.onCacheGC != nil {
+		d.onCacheGC(ctx)
+	}
+	if !registeredUncertain && !stopped() {
+		if err := d.runSessionGC(ctx, now, registered); err != nil && d.log != nil {
+			fmt.Fprintf(d.log, "dashboard: session gc: %v\n", err)
+		}
+	}
 }
 
 // cacheGCLoop runs one pass shortly after startup and then every cfg.Interval.

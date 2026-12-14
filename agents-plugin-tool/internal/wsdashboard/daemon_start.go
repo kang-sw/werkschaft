@@ -255,6 +255,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		contentHash:                opts.ContentHash,
 		executable:                 opts.Executable,
 		onCacheGC:                  opts.OnCacheGC,
+		onSessionGC:                opts.OnSessionGC,
 		sessionPruneEvery:          opts.sessionPruneEvery,
 		proxy:                      opts.Proxy,
 		openSystem:                 opts.openSystem,
