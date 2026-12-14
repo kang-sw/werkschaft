@@ -1289,6 +1289,56 @@ func TestActiveImplTicketClosingAndEdgeCases(t *testing.T) {
 		}
 	})
 
+	t.Run("ambiguous_distinct_stems_closing_to_done", func(t *testing.T) {
+		useLeadProfile(t)
+		root := setupBoard(t)
+		stem1 := "261214-feat-close-18913"
+		stem2 := "261214-feat-close-95538"
+		const slug = "dice-flock-putt"
+		if s1, s2 := implTicketSuffix(stem1), implTicketSuffix(stem2); s1 != slug || s2 != slug {
+			t.Fatalf("derived suffixes = (%q, %q), want both %q", s1, s2, slug)
+		}
+		for _, stem := range []string{stem1, stem2} {
+			mustWrite(t, root, filepath.Join("ai-docs", "tickets", "ready", stem+".md"), "---\ntitle: Colliding close target\n---\n")
+		}
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-m", "tickets")
+		runGit(t, root, "checkout", "-b", "impl/base/"+slug)
+		if err := os.MkdirAll(filepath.Join(root, "ai-docs", "tickets", ".done"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, stem := range []string{stem1, stem2} {
+			runGit(t, root, "mv", "ai-docs/tickets/ready/"+stem+".md", "ai-docs/tickets/.done/"+stem+".md")
+		}
+
+		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+		server := NewServer(root, "test")
+		key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+		text := callToolWithKey(t, server, 2, key, "git.status", nil)
+		jsonText := callToolWithKey(t, server, 3, key, "git.status", map[string]any{"format": "json"})
+
+		var result gitStatusResult
+		if err := json.Unmarshal([]byte(jsonText), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.ImplTicket == nil || result.ImplTicket.State != "ambiguous" || result.ImplTicket.Stem != "" || result.ImplTicket.Path != "" || result.ImplTicket.Status != "" {
+			t.Fatalf("JSON impl_ticket = %#v, want ambiguous with empty stem/path/status", result.ImplTicket)
+		}
+		if result.Nudge != implTicketAmbiguousNudge {
+			t.Fatalf("JSON nudge = %q, want %q", result.Nudge, implTicketAmbiguousNudge)
+		}
+		if !strings.Contains(jsonText, `"state":"ambiguous"`) {
+			t.Fatalf("JSON status missing state:ambiguous: %s", jsonText)
+		}
+		wantText := "nudge: " + implTicketAmbiguousNudge + "\n"
+		if !strings.HasSuffix(text, wantText) {
+			t.Fatalf("text status missing exact ambiguous nudge %q: %q", wantText, text)
+		}
+		if strings.Contains(text, "closing ticket:") || strings.Contains(text, "active ticket:") {
+			t.Fatalf("ambiguous staged close must not report closing or active: %q", text)
+		}
+	})
+
 	for _, tc := range []struct {
 		name      string
 		closeStem string
