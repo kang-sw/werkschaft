@@ -216,9 +216,16 @@ func TestIPlaySpriteParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, b := re.Find(wb), re.Find(db)
-	if a == nil || b == nil {
-		t.Fatalf("missing #i-play symbol: whiteboard=%v dashboard=%v", a != nil, b != nil)
+	wbAll, dbAll := re.FindAll(wb, -1), re.FindAll(db, -1)
+	if len(wbAll) != 1 || len(dbAll) != 1 {
+		t.Fatalf("want exactly one #i-play symbol per sprite: whiteboard=%d dashboard=%d", len(wbAll), len(dbAll))
+	}
+	a, b := wbAll[0], dbAll[0]
+	// Callers pick fill or stroke; an inline paint would break stroked .wb-hold-play/#hd-pause.
+	for _, sym := range [][]byte{a, b} {
+		if strings.Contains(string(sym), "fill=") || strings.Contains(string(sym), "stroke=") {
+			t.Errorf("#i-play must not carry inline fill/stroke: %s", sym)
+		}
 	}
 	if string(a) != string(b) {
 		t.Errorf("#i-play differs between sprites:\nwhiteboard: %s\ndashboard: %s", a, b)
