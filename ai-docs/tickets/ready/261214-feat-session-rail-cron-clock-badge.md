@@ -111,3 +111,22 @@ On the frontend side, `261214-feat-session-rail-user-exec-green-badge` establish
    - Add targeted unit tests covering `wscron` RAM summary lifecycle, `Daemon.CronChanged` waking rail updates, `railRow`/`session-hover` rendering for `0`, `1` (icon-only, no subscript), and `>= 2` (subscript `×N`, recurring + one-shot combined), collapsed worktree `.wt-rollup-cbn` rollup, `railRename` hiding `.cbn`, `railParallelToggle` behavior after extraction, CSS animation/selector contracts, and 11-locale i18n key/placeholder parity.
    - Run `node agents-plugin-tool/frontend/build.mjs --install`, `npm run --prefix agents-plugin-tool/frontend verify`, `python agents-plugin-tool/scripts/generate-package-assets.py --check`, and targeted `w5090` `ws/exec.locked` (`sync_dirs: ["agents-plugin-tool", "agents-plugin-wsflow"]`) Go tests for `internal/wscron`, `internal/wsdashboard`, `internal/wsi18n`, `internal/frontendcontract`, and `cmd/ws-mcp`.
    - Verify `dashboard-rail.js` byte size is comfortably below `40,960 B`, record `### Result`, and report `next: merge`.
+
+### Result (1fa49b5b8c) - 2026-12-14
+
+**Landed** (`df2bfc1217..1fa49b5b8c`):
+- `44624b50f2` — `wscron.OwnerSummary{Recurring, Once}` + `Total()`, `Scheduler.Summaries()` (bulk, RAM-only under `s.mu`); optional `wsdashboard.CronSummaryService` extension on the bound `CronService` (implemented by `cmd/ws-mcp` `cronDashboard`); `railBaseView` snapshots `cronSummaries()` once per render outside `d.railInputs.sessions`; `railInput.OwnCronRecurring/OwnCronOnce`, `RailRow.OwnCronJobs/OwnCronRecurring/OwnCronOnce`, `railHover` same; `SetCron`/`CronChanged` wake `railListRepoKey`.
+- `196c929ff0` — green `.cbn` `#i-clock` row badge (count 1 icon-only, no `data-digits`/subscript/right padding; ≥2 `×N` + `data-digits`), localized breakdown tooltip (`rail.cron.summary`, never prompt bodies), `session-hover` `.rhc-metric.cron` with `hover.cron.breakdown`, collapsed worktree `.wt-rollup-cbn` (cron total in `data-sig`, `js.rail.cron.count`), stroke-based `var(--wb-ok)` CSS with narrow-container hide and no animations, `.cbn` in `railRename` hide list, `railParallelToggle` moved verbatim to `dashboard-rail-worktree-actions.js` (allowlist-pinned `railBarQueue`/`railMarks`/`railScrollTo` and `railReveal*` untouched), 4 new keys in all 11 locale tables.
+- `e2b6418a65` — performance review repair: `Scheduler.Summary(owner)`; `CronChanged` wakes the rail only when that owner's counts change (cron rev bump + `signalAll()` stay unconditional for the composer `#cronbadge`); `wtRollup` scopes the `.cbn svg` lookup.
+- `1fa49b5b8c` — `SetCron` seeds the comparison baseline from `Summaries()` so removing a boot-loaded schedule still wakes the rail.
+
+**Sizes:** `dashboard-rail.js` 39,173 B (was 40,811 B; cap 40,960 B), `dashboard-rail-worktree-actions.js` 23,272 B.
+
+**Verification (integrated, local `ws/exec.locked`; `exec.lock_profiles` is empty so no remote profile):** `go vet` (wscron, wsdashboard, cmd/ws-mcp, wsi18n) 0 warnings; `go test -count=1 -timeout 40m ./internal/wscron ./internal/wsi18n ./internal/frontendcontract ./cmd/ws-mcp ./internal/wsdashboard ./internal/wstestutil` all ok (untagged; no `-tags browser` sweep); `node agents-plugin-tool/frontend/build.mjs --install` ok; `npm run --prefix agents-plugin-tool/frontend verify` 3869 pass / 0 fail / 3 pre-existing skips + `TestFrontendSourceContract` ok; `generate-package-assets.py --check` ok.
+
+**Decisions:**
+- Summary access goes through an optional `CronSummaryService` on the `SetCron`-bound service, not a new `DaemonOptions` field: the scheduler opens after `StartDaemon`, and existing `CronService` fakes keep compiling.
+- The tooltip shows total plus the recurring/one-shot split, with no soonest fire time (a timestamp would go stale between renders).
+- Rail wakes are gated on per-owner count changes because the scheduler notifies on every fire, inbox drain and retry.
+
+**Notes:** `testdata/rail-worktree-toggle.test.cjs` already fails at base `df2bfc1217` (`.rficons` `margin-left: 0` vs expected `auto`); this change does not touch it.
