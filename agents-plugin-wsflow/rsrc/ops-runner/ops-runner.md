@@ -21,6 +21,10 @@ is the governing contract; the rules below are the floor.
   failures, skips, or warnings; on large or truncated logs, inspect the
   tail/summary and filter for errors or warnings instead of reading verbose
   passing output in full.
+- Never mask a command's exit status with a trailing `echo`, `true`, `|| true`,
+  or unguarded `;` or pipeline: invoke commands directly when possible, or for
+  compound shell runs use `set -euo pipefail` or capture `rc=$?` and `exit "$rc"`
+  so `exec` / `exec.locked` exit codes always reflect failure.
 - Commands may write their own outputs in the checkout: build artifacts,
   regenerated assets, and command-produced lockfile updates. Never hand-edit
   source, tests, docs, or configuration. A source or design fix belongs to
