@@ -369,3 +369,110 @@ func TestRelativeLinkThroughDirectoryLinkAndDotDot(t *testing.T) {
 		t.Errorf("write to an existing target through the link: err = %v", err)
 	}
 }
+
+func TestEditAndWriteNormalizeDisplayPath(t *testing.T) {
+	root := newTree(t)
+	f := &Files{Root: root, Cwd: root, Authority: AuthorityWorkdirWrite}
+
+	t.Run("edit diff header, no-change text, json path, and error path", func(t *testing.T) {
+		dirty := "  ./src/deep/../a.go  "
+		out, err := call(t, f, "edit", map[string]any{
+			"path":  dirty,
+			"edits": []map[string]string{{"oldText": "return 1", "newText": "return 10"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(out, "--- src/a.go\n+++ src/a.go\n") {
+			t.Errorf("diff header not normalized: %q", out)
+		}
+
+		noChange, err := call(t, f, "edit", map[string]any{
+			"path":  dirty,
+			"edits": []map[string]string{{"oldText": "return 10", "newText": "return 10"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if noChange != "edited src/a.go (no change)" {
+			t.Errorf("no-change = %q, want %q", noChange, "edited src/a.go (no change)")
+		}
+
+		raw, err := call(t, f, "edit", map[string]any{
+			"path":   dirty,
+			"format": "json",
+			"edits":  []map[string]string{{"oldText": "return 2", "newText": "return 20"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Path string `json:"path"`
+			Diff string `json:"diff"`
+		}
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("json unmarshal: %v (%s)", err, raw)
+		}
+		if got.Path != "src/a.go" {
+			t.Errorf("json path = %q, want %q", got.Path, "src/a.go")
+		}
+		if !strings.HasPrefix(got.Diff, "--- src/a.go\n+++ src/a.go\n") {
+			t.Errorf("json diff header not normalized: %q", got.Diff)
+		}
+
+		_, err = call(t, f, "edit", map[string]any{
+			"path":  dirty,
+			"edits": []map[string]string{{"oldText": "nonexistent", "newText": "x"}},
+		})
+		if err == nil || !strings.Contains(err.Error(), "in src/a.go;") {
+			t.Errorf("error path = %v, want substring %q", err, "in src/a.go;")
+		}
+	})
+
+	t.Run("write text status and json path for relative and absolute paths", func(t *testing.T) {
+		dirty := "  ./src/deep/../new.txt  "
+		out, err := call(t, f, "write", map[string]any{
+			"path":    dirty,
+			"content": "hello",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != "created src/new.txt (5 bytes)" {
+			t.Errorf("created = %q, want %q", out, "created src/new.txt (5 bytes)")
+		}
+
+		raw, err := call(t, f, "write", map[string]any{
+			"path":    dirty,
+			"content": "updated",
+			"format":  "json",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Path    string `json:"path"`
+			Created bool   `json:"created"`
+			Bytes   int    `json:"bytes"`
+		}
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("json unmarshal: %v (%s)", err, raw)
+		}
+		if got.Path != "src/new.txt" || got.Created || got.Bytes != 7 {
+			t.Errorf("json = %+v, want path=src/new.txt created=false bytes=7", got)
+		}
+
+		absDirty := filepath.Join(root, "src", "deep", "..", "abs.txt")
+		absOut, err := call(t, f, "write", map[string]any{
+			"path":    absDirty,
+			"content": "ok",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantAbs := "created " + filepath.ToSlash(filepath.Join(root, "src", "abs.txt")) + " (2 bytes)"
+		if absOut != wantAbs {
+			t.Errorf("abs created = %q, want %q", absOut, wantAbs)
+		}
+	})
+}
