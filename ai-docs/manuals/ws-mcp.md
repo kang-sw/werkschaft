@@ -2836,7 +2836,7 @@ From `agents-plugin-tool`, `bash scripts/ci-test-shard.sh lite all` runs
 the default group with `-tags=browser -short`. Bare selectors add
 `-tags=heavy,browser`. The heavy matrix partitions the default group per OS: Ubuntu runs `mcp+wsagent+rest` as
 one joined `go test` invocation, whole `ws-mcp`, and `wsdashboard` 2-way;
-Windows runs `mcp` 6-way, `wsdashboard` and `wsagent` 4-way, and `ws-mcp` and
+Windows runs `mcp` 6-way, `wsdashboard` 6-way, `wsagent` 4-way, and `ws-mcp` and
 `rest` 2-way. A joined selector (`A+B...` of the whole selectors `mcp`,
 `wsdashboard`, `ws-mcp`, `wsagent`, `rest`) runs their packages in one
 `go test` invocation. Run `long` separately when requested. `verify` checks

@@ -73,16 +73,17 @@ func TestCaptureClientDeliveryAndReturn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	captureSerialization, err := os.ReadFile("assets/generated/capture-serialization.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
 	runNode(t, "capture send and return", captureDeliveryCodecSource(t)+`
 const assert = require('node:assert/strict');
 const fixtures = `+string(fixture)+`;
-const compiled = require('../../frontend/node_modules/esbuild').buildSync({
-  entryPoints:['../../frontend/src/lib/capture-serialization.ts'],bundle:true,write:false,
-  format:'cjs',platform:'node',logLevel:'silent'
-}).outputFiles[0].text;
-var window = {}, mod = {exports:{}};
-new Function('module','exports','require',compiled)(mod,mod.exports,require);
-window.WsCaptureSerialization = mod.exports;
+var window = {};
+(function(){
+`+string(captureSerialization)+`
+})();
 const base = {card:'frame',path:'/p.html',rect:{x:1,y:2,width:3,height:4},image:null,
   raster:'browser-fallback',lineage:null,lineageState:'unavailable',note:'\r\n Why?\r\n'};
 const read = c => {
