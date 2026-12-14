@@ -82,7 +82,7 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 				return []Event{{Fatal: errors.New("launch refused: unreadable claude init message")}}
 			}
 			if m.lead() {
-				return m.leadInit(init, replies)
+				return m.leadInit(init, replies, replayInit)
 			}
 			if init.PermissionMode == "auto" {
 				m.observedAutoWorker = true
@@ -113,7 +113,7 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 				m.askContextUsage(replies)
 			}
 			out := []Event{m.harnessReport(init)}
-			out = append(out, claudeMCPEvents(init)...)
+			out = append(out, m.initMCPEvents(init, replayInit)...)
 			if init.PermissionMode != "" {
 				out = append(out, Event{PermissionMode: init.PermissionMode})
 			}
@@ -397,7 +397,7 @@ func (m *claudeMapper) closeTurn(now int64) []Event {
 // later init repeats it). It
 // also asks for the compaction window when none is known for the init's
 // model (askContextUsage).
-func (m *claudeMapper) leadInit(init claudeInit, replies lineReplies) []Event {
+func (m *claudeMapper) leadInit(init claudeInit, replies lineReplies, replayInit bool) []Event {
 	m.model = init.Model
 	m.askContextUsage(replies)
 	// The report goes first: the command list below is offered by it.
@@ -409,7 +409,7 @@ func (m *claudeMapper) leadInit(init claudeInit, replies lineReplies) []Event {
 	if init.PermissionMode != "" {
 		out = append(out, Event{PermissionMode: init.PermissionMode})
 	}
-	out = append(out, claudeMCPEvents(init)...)
+	out = append(out, m.initMCPEvents(init, replayInit)...)
 	if init.SlashCommands != nil {
 		list := make([]wslive.SlashCommand, 0, len(*init.SlashCommands))
 		for _, name := range *init.SlashCommands {
@@ -418,6 +418,88 @@ func (m *claudeMapper) leadInit(init claudeInit, replies lineReplies) []Event {
 		out = append(out, Event{Live: &wslive.Event{Kind: wslive.KindCommands, Commands: list}})
 	}
 	return out
+}
+
+// initMCPEvents maps an init's MCP server report together with what its
+// tool list says about the attached ws-mcp's tools (initWSTools). A live
+// init whose ws server reports connected while its expected tools are
+// absent keeps that connected status back: it would clear the broken
+// server before the forced check could see the evicted table.
+func (m *claudeMapper) initMCPEvents(init claudeInit, replayInit bool) []Event {
+	state := m.initWSTools(init, replayInit)
+	out := claudeMCPEvents(init)
+	if state == initWSToolsMissing && len(out) > 0 {
+		servers := slices.DeleteFunc(out[0].MCPServers, func(s MCPServer) bool { return s.Name == ReservedMCPServer })
+		out = nil
+		if len(servers) > 0 {
+			out = []Event{{MCPServers: servers}}
+		}
+	}
+	switch state {
+	case initWSToolsMissing:
+		out = append(out, Event{MCPCheck: true, MCPRefresh: ReservedMCPServer, MCPToolsMissing: ReservedMCPServer})
+	case initWSToolsPresent:
+		out = append(out, Event{MCPInitToolsPresent: ReservedMCPServer})
+	}
+	return out
+}
+
+// initWSToolsState is what a live init's tool list says about ws tools.
+type initWSToolsState int
+
+const (
+	// initWSToolsUnknown: no expectation, a replayed init, an omitted
+	// tool list, or ws not reported connected; also legacy-only lead
+	// tools, which count as present but signal nothing.
+	initWSToolsUnknown initWSToolsState = iota
+	// initWSToolsPresent: the init lists mcp__ws__* tools.
+	initWSToolsPresent
+	// initWSToolsMissing: ws reports connected without its expected tools.
+	initWSToolsMissing
+)
+
+// initWSTools reads a live init's tool list against the ws tools this
+// process expects. A replayed init (replayInit) was checked by the daemon
+// that launched the process and its list may predate retired tools; an
+// omitted list (nil) proves nothing. A lead an older daemon started runs
+// the hosted bundle's servers instead, whose tools count as present but
+// name no ws server the status report knows. Missing tools count only when
+// the same init reports ws connected: a failed or still-connecting server
+// is left to the server status rules (mcpReported).
+func (m *claudeMapper) initWSTools(init claudeInit, replayInit bool) initWSToolsState {
+	if replayInit || init.Tools == nil {
+		return initWSToolsUnknown
+	}
+	var prefixes []string
+	if m.lead() {
+		if m.spec.MCPSession == nil && m.spec.WSMCP == nil {
+			return initWSToolsUnknown
+		}
+		for _, pkg := range hostedPluginPackages {
+			prefixes = append(prefixes, claudeMCPToolName(claudePluginServer(pkg, pkg), ""))
+		}
+	} else if m.spec.WSMCP == nil || len(m.spec.Profile.WSTools) == 0 || m.spec.workerDirectTools != nil && len(m.spec.workerDirectTools) == 0 {
+		return initWSToolsUnknown
+	}
+	wsPrefix := claudeMCPToolName(ReservedMCPServer, "")
+	legacy := false
+	for _, tool := range init.Tools {
+		if strings.HasPrefix(tool, wsPrefix) {
+			return initWSToolsPresent
+		}
+		if slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(tool, p) }) {
+			legacy = true
+		}
+	}
+	if legacy {
+		return initWSToolsUnknown
+	}
+	for _, s := range init.MCPServers {
+		if s.Name == ReservedMCPServer && s.Status == MCPConnected {
+			return initWSToolsMissing
+		}
+	}
+	return initWSToolsUnknown
 }
 
 func claudeMCPEvents(init claudeInit) []Event {

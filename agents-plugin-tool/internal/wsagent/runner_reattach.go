@@ -460,6 +460,12 @@ func (c *conv) replayDone(lost bool) {
 	if (c.mcpStale || c.cutoverStoreGone()) && c.restartIfDue() {
 		return
 	}
+	// A ws-mcp request the process sent before its route was restored
+	// (rejoinMCPCheck) may have evicted its ws tools: refresh them once.
+	if c.rejoinMCPCheck && c.proc != nil {
+		c.rejoinMCPCheck = false
+		c.checkMCP(nil, ReservedMCPServer)
+	}
 	if !c.turn {
 		c.unsteer(true)
 		c.settleQuotaInFlightAfterReplay()

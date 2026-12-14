@@ -267,15 +267,24 @@ func (c *conv) mcpChecked(proc Process, status []MCPServer, recovered map[string
 		fmt.Fprintf(c.r.opts.Log, "agent %s: mcp status: %v\n", c.rec.ReplyID, err)
 	}
 	for _, s := range status {
-		if s.Status == MCPConnected {
+		// Connected transport cannot prove an init-evicted tool table came back.
+		if s.Status == MCPConnected && !c.mcpInitToolsMissing[s.Name] {
 			c.mcpConnected(s.Name)
 		}
 	}
 	for name, ok := range recovered {
-		if ok {
+		switch {
+		case ok && c.mcpInitToolsMissing[name]:
+			fmt.Fprintf(c.r.opts.Log, "agent %s: mcp server %s reconnected without its tools\n", c.rec.ReplyID, name)
+			if c.mcpToolBroken == nil {
+				c.mcpToolBroken = map[string]bool{}
+			}
+			c.mcpToolBroken[name] = true
+		case ok:
 			continue
+		default:
+			fmt.Fprintf(c.r.opts.Log, "agent %s: mcp server %s did not reconnect\n", c.rec.ReplyID, name)
 		}
-		fmt.Fprintf(c.r.opts.Log, "agent %s: mcp server %s did not reconnect\n", c.rec.ReplyID, name)
 		if !slices.Contains(c.mcpBroken, name) {
 			c.setStatus(func() {
 				c.mcpBroken = append(slices.Clone(c.mcpBroken), name)
