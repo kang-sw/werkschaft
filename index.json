@@ -403,7 +403,14 @@
       "registered_at": "2026-12-14T01:33:39Z"
     },
     "261214-feat-subagent-mail-debounce-and-batch-deprecation": {
-      "registered_at": "2026-12-14T01:19:14Z"
+      "registered_at": "2026-12-14T01:19:14Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T01:38:48Z"
+      }
     },
     "261214-feat-trim-compaction-mechanical-context": {
       "registered_at": "2026-12-14T00:36:51Z",
