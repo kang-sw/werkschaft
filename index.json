@@ -552,6 +552,9 @@
           "branch": "impl/develop/tag-vixen-wrist"
         }
       }
+    },
+    "261215-fix-claude-http-mcp-empty-tools-and-recovery": {
+      "registered_at": "2026-12-14T21:47:16Z"
     }
   }
 }
