@@ -18,7 +18,7 @@ var catalogBuildVersion = func() string {
 	return codeModeHash(string(raw))
 }()
 
-const codeModeStateGuidance = "Persistent JSON state (positional args): `ws.local` (session-scoped): `get(key)`, `set(key, value)`, `del(key)`, `keys(prefix?)`, `clear()`; `ws.global` (project-scoped, CAS via `expectedRev` or `update`): `get(key)`, `getWithRev(key)`, `set(key, value, expectedRev?)`, `del(key, expectedRev?)`, `update(key, fn, maxRetries?)`, `keys(prefix?)`."
+const codeModeStateGuidance = "Persistent JSON state (positional args): `ws.local` (session-scoped): `get(key)`, `set(key, value)`, `del(key)`, `keys(prefix?)`, `clear()`; `ws.global` (project-scoped, CAS via `expectedRev` or `update`): `get(key)`, `getWithRev(key)`, `set(key, value, {expectedRev}?)`, `del(key, {expectedRev}?)`, `update(key, fn, {maxRetries}?)`, `keys(prefix?)`."
 
 const codeModeBlobGuidance = "ws/do: 32 KiB script, 32 main tool calls; split larger work. Raw text: pass multiline or backtick/${...} payloads as ws/do blobs and read them with ws.blob(\"KEY\"); use String.raw for short backslash-heavy strings."
 
@@ -296,7 +296,7 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 			auth := s.doStateAuthority(stateCaller)
 			if !auth.GlobalWrite {
 				stateGuidance = strings.Replace(stateGuidance,
-					"(project-scoped, CAS via `expectedRev` or `update`): `get(key)`, `getWithRev(key)`, `set(key, value, expectedRev?)`, `del(key, expectedRev?)`, `update(key, fn, maxRetries?)`, `keys(prefix?)`",
+					"(project-scoped, CAS via `expectedRev` or `update`): `get(key)`, `getWithRev(key)`, `set(key, value, {expectedRev}?)`, `del(key, {expectedRev}?)`, `update(key, fn, {maxRetries}?)`, `keys(prefix?)`",
 					"(project-scoped, read-only): `get(key)`, `getWithRev(key)`, `keys(prefix?)`", 1)
 			}
 			if !auth.LocalWrite {
