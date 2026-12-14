@@ -383,3 +383,245 @@ func TestMailDebounceBlocksParkAndStopsOnLetGo(t *testing.T) {
 		stoppedAndDisarmed(t, c, timers)
 	})
 }
+
+// deferringMail extends peekingMail with DeferringWatcher, recording each
+// key's deferring predicate and letting tests sample it inside PeekMailSenders.
+type deferringMail struct {
+	*peekingMail
+	dmMu       sync.Mutex
+	watchCalls int
+	deferCalls int
+	predicates map[string]func() bool
+	onPeek     func(key string, pred func() bool)
+}
+
+func newDeferringMail() *deferringMail {
+	return &deferringMail{
+		peekingMail: newPeekingMail(),
+		predicates:  map[string]func() bool{},
+	}
+}
+
+func (m *deferringMail) Watch(root, key string, changed func()) func() {
+	m.dmMu.Lock()
+	m.watchCalls++
+	m.dmMu.Unlock()
+	return m.peekingMail.Watch(root, key, changed)
+}
+
+func (m *deferringMail) WatchDeferring(root, key string, changed func(), deferring func() bool) func() {
+	m.dmMu.Lock()
+	m.deferCalls++
+	m.predicates[key] = deferring
+	m.dmMu.Unlock()
+	return m.peekingMail.Watch(root, key, changed)
+}
+
+func (m *deferringMail) PeekMailSenders(root, key string) ([]string, error) {
+	senders, err := m.peekingMail.PeekMailSenders(root, key)
+	m.dmMu.Lock()
+	onPeek := m.onPeek
+	pred := m.predicates[key]
+	m.dmMu.Unlock()
+	if onPeek != nil {
+		onPeek(key, pred)
+	}
+	return senders, err
+}
+
+func (m *deferringMail) predicate(key string) func() bool {
+	m.dmMu.Lock()
+	defer m.dmMu.Unlock()
+	return m.predicates[key]
+}
+
+func (m *deferringMail) watchCounts() (watch, deferring int) {
+	m.dmMu.Lock()
+	defer m.dmMu.Unlock()
+	return m.watchCalls, m.deferCalls
+}
+
+// watchOnlyMail implements only LeadMail (never DeferringWatcher) so tests
+// can verify the plain Watch fallback.
+type watchOnlyMail struct {
+	base       *fakeMail
+	mu         sync.Mutex
+	watchCalls int
+}
+
+func (m *watchOnlyMail) Watch(root, key string, changed func()) func() {
+	m.mu.Lock()
+	m.watchCalls++
+	m.mu.Unlock()
+	return m.base.Watch(root, key, changed)
+}
+
+func (m *watchOnlyMail) Drain(root, key string, relation func(string) string) ([]ClaimedMail, error) {
+	return m.base.Drain(root, key, relation)
+}
+
+func (m *watchOnlyMail) Return(root, key string, texts []string) error {
+	return m.base.Return(root, key, texts)
+}
+
+func (m *watchOnlyMail) watchCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.watchCalls
+}
+
+func TestMailDeferringWatchInstallAndFallback(t *testing.T) {
+	t.Parallel()
+	t.Run("DeferringWatcher", func(t *testing.T) {
+		t.Parallel()
+		mail := newDeferringMail()
+		timers := &debounceTimers{}
+		h, _ := agentHarness(t, func(o *Options) {
+			o.Mail = mail
+			o.mailDebounce = debounceWindow
+			o.Timer = timers.start
+		})
+		a, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+		aKey := h.keyOf(a)
+		eventually(t, "DeferringWatcher installed", func() bool { return mail.predicate(aKey) != nil })
+		watchCalls, deferCalls := mail.watchCounts()
+		if watchCalls != 0 || deferCalls != 1 {
+			t.Fatalf("watchCalls=%d deferCalls=%d, want 0 and 1", watchCalls, deferCalls)
+		}
+		if pred := mail.predicate(aKey); pred() {
+			t.Fatal("predicate was true before any mail")
+		}
+	})
+	t.Run("plain Watch fallback", func(t *testing.T) {
+		t.Parallel()
+		plain := &watchOnlyMail{base: newFakeMail()}
+		h, _ := agentHarness(t, func(o *Options) {
+			o.Mail = plain
+		})
+		a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "worker", Tier: "small", Authority: "workdir-write"})
+		aKey := h.keyOf(a)
+		eventually(t, "plain Watch installed", func() bool { return plain.base.watched(aKey) })
+		if got := plain.watchCount(); got != 1 {
+			t.Fatalf("watchCount=%d, want 1", got)
+		}
+		plain.base.deliver(aKey, "fallback mail")
+		steeredEventually(t, ap, "plain Watch delivered mail", []string{"fallback mail"})
+	})
+}
+
+func TestMailDeferringPredicateTracksArmedAndFlushOrFire(t *testing.T) {
+	t.Parallel()
+	mail := newDeferringMail()
+	timers := &debounceTimers{}
+	h, _ := agentHarness(t, func(o *Options) {
+		o.Mail = mail
+		o.mailDebounce = debounceWindow
+		o.Timer = timers.start
+	})
+	a, ap, b, _ := runningPair(t, h, mail.peekingMail)
+	aKey := h.keyOf(a)
+	pred := mail.predicate(aKey)
+	if pred == nil {
+		t.Fatal("expected WatchDeferring predicate to be installed")
+	}
+	if pred() {
+		t.Fatal("predicate was true initially")
+	}
+
+	h.deliverPeeked(mail.peekingMail, a, aKey, b, "first")
+	timers.waitStarted(t, 1)
+	h.settledLoop(a)
+	if !pred() {
+		t.Fatal("predicate was false while child-only mail was armed")
+	}
+
+	timers.fire(t, 0)
+	steeredEventually(t, ap, "first child mail steered on fire", []string{"(child) first"})
+	h.settledLoop(a)
+	if pred() {
+		t.Fatal("predicate remained true after debounce fired")
+	}
+
+	h.deliverPeeked(mail.peekingMail, a, aKey, b, "second")
+	timers.waitStarted(t, 2)
+	h.settledLoop(a)
+	if !pred() {
+		t.Fatal("predicate was false while second debounce was armed")
+	}
+
+	mail.deliver(aKey, "[subagent] turn done")
+	steeredEventually(t, ap, "flushed mail steered", []string{"(child) first", "(child) second", "[subagent] turn done"})
+	h.settledLoop(a)
+	if pred() {
+		t.Fatal("predicate remained true after non-child flush")
+	}
+}
+
+func TestMailDeferringPredicateTrueDuringPeekDecidingWindow(t *testing.T) {
+	t.Parallel()
+	mail := newDeferringMail()
+	timers := &debounceTimers{}
+	h, _ := agentHarness(t, func(o *Options) {
+		o.Mail = mail
+		o.mailDebounce = debounceWindow
+		o.Timer = timers.start
+	})
+	a, _, b, _ := runningPair(t, h, mail.peekingMail)
+	aKey := h.keyOf(a)
+	c := h.settledLoop(a)
+	pred := mail.predicate(aKey)
+	if pred == nil {
+		t.Fatal("expected WatchDeferring predicate to be installed")
+	}
+
+	inPeek := make(chan struct{})
+	releasePeek := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releasePeek) }) }
+	defer release()
+
+	var insidePred, insideArmed, insideDeciding bool
+	var peekOnce sync.Once
+	mail.dmMu.Lock()
+	mail.onPeek = func(key string, installedPred func() bool) {
+		if key != aKey {
+			return
+		}
+		peekOnce.Do(func() {
+			insidePred = installedPred != nil && installedPred()
+			insideArmed = c.mailDebounce.armed.Load()
+			insideDeciding = c.mailDebounce.deciding.Load()
+			close(inPeek)
+			<-releasePeek
+		})
+	}
+	mail.dmMu.Unlock()
+
+	mail.deliverFrom(aKey, b, "child note")
+	wait(t, "PeekMailSenders entered", inPeek)
+	if !pred() {
+		release()
+		t.Fatal("predicate returned false from external goroutine during PeekMailSenders")
+	}
+	if c.mailDebounce.armed.Load() {
+		release()
+		t.Fatal("armed became true before PeekMailSenders returned")
+	}
+	if !c.mailDebounce.deciding.Load() {
+		release()
+		t.Fatal("deciding was false during PeekMailSenders")
+	}
+	release()
+
+	timers.waitStarted(t, 1)
+	h.settledLoop(a)
+	if !insidePred || insideArmed || !insideDeciding {
+		t.Fatalf("inside PeekMailSenders: pred=%v armed=%v deciding=%v, want true/false/true", insidePred, insideArmed, insideDeciding)
+	}
+	if c.mailDebounce.deciding.Load() {
+		t.Fatal("deciding remained true after holdChildMail returned")
+	}
+	if !c.mailDebounce.armed.Load() || !pred() {
+		t.Fatalf("after arming: armed=%v pred=%v, want true/true", c.mailDebounce.armed.Load(), pred())
+	}
+}

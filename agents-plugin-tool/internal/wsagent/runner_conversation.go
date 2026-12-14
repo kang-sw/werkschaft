@@ -466,7 +466,12 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		// Mail that waited while no daemon ran is found by the first check.
 		// A spawned child is watched asleep too: mail to its address wakes
 		// it.
-		stop := r.opts.Mail.Watch(rec.Root, rec.WSKey, c.signalMail)
+		var stop func()
+		if dw, ok := r.opts.Mail.(DeferringWatcher); ok {
+			stop = dw.WatchDeferring(rec.Root, rec.WSKey, c.signalMail, c.mailDeferring)
+		} else {
+			stop = r.opts.Mail.Watch(rec.Root, rec.WSKey, c.signalMail)
+		}
 		if c.installMailStop(stop) {
 			c.signalMail()
 		}
