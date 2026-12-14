@@ -130,6 +130,7 @@ type record struct {
 	Identity  Identity   `json:"identity"`
 	Capacity  int        `json:"capacity"`
 	Priority  string     `json:"priority"`
+	Owner     string     `json:"owner,omitempty"`
 	Exclusive bool       `json:"exclusive"`
 	Slot      int        `json:"slot,omitempty"`
 	Slots     []int      `json:"slots,omitempty"`
@@ -487,6 +488,7 @@ type Lease struct {
 	Capacity  int
 	Exclusive bool
 	Priority  string
+	Owner     string
 	// BaseSlots is the guaranteed base capacity (Capacity on static lanes).
 	BaseSlots int
 	// AcquiredAt (Unix ms) and Tier describe the held claim; both are zero

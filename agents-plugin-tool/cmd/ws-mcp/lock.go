@@ -38,6 +38,7 @@ type lockControllerOptions struct {
 	Remote                                   lockRemoteOptions
 	Lane, ETA, Domain, LockRoot, ProfileFile string
 	Priority                                 string
+	Owner                                    string
 	DisableLaneFallback                      bool
 	Exclusive, JobBreakaway                  bool
 	Executable, Cwd                          string

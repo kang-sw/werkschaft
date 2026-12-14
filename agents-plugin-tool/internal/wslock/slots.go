@@ -15,6 +15,8 @@ type AcquireOptions struct {
 	Capacity  int
 	Exclusive bool
 	Priority  string
+	// Owner groups queued work for fair admission. Empty preserves FIFO order.
+	Owner string
 	// Elastic enables guard-path admission above BaseSlots up to Capacity.
 	// Nil keeps static admission.
 	Elastic *EffectiveElastic
@@ -54,6 +56,7 @@ type slotMeta struct {
 	Slots     []int
 	Exclusive bool
 	Priority  string
+	Owner     string
 	Capacity  int
 	// AcquiredAt is the held record's acquired_at (Unix ms); 0 on waiting and
 	// legacy records.
