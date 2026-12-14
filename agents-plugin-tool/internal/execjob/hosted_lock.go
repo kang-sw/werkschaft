@@ -328,7 +328,9 @@ func mergeLockNotice(stored, runtime string) string {
 		return runtime
 	case runtime == "":
 		return stored
-	case strings.Contains(stored, runtime):
+	case stored == runtime || strings.HasPrefix(stored, runtime+"; ") || strings.HasSuffix(stored, "; "+runtime) || strings.Contains(stored, "; "+runtime+"; "):
+		// Match whole "; "-joined segments only; a bare substring of a longer
+		// stored notice is a distinct notice.
 		return stored
 	default:
 		return stored + "; " + runtime

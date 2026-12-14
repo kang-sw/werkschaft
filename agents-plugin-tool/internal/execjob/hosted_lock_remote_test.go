@@ -266,6 +266,9 @@ func TestMergeLockNotice(t *testing.T) {
 		{"duplicate_exact", "worker notice", "worker notice", "worker notice"},
 		{"duplicate_substring", "stored notice; worker notice", "worker notice", "stored notice; worker notice"},
 		{"merge_distinct", "stored notice", "worker notice", "stored notice; worker notice"},
+		{"duplicate_leading_segment", "worker notice; stored notice", "worker notice", "worker notice; stored notice"},
+		{"duplicate_middle_segment", "a; worker notice; b", "worker notice", "a; worker notice; b"},
+		{"substring_is_distinct", "nothing was synced here", "synced", "nothing was synced here; synced"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := mergeLockNotice(tc.stored, tc.runtime); got != tc.want {
