@@ -379,6 +379,9 @@
         }
       }
     },
+    "261214-bug-windows-wslock-holder-leak-and-wscred-dacl-keepalive": {
+      "registered_at": "2026-12-14T01:33:26Z"
+    },
     "261214-feat-subagent-mail-debounce-and-batch-deprecation": {
       "registered_at": "2026-12-14T01:19:14Z"
     },
