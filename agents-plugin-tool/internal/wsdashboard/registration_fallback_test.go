@@ -1208,3 +1208,70 @@ func TestRegistrationFallbackCacheBoundsAndEpochFencing(t *testing.T) {
 		}
 	})
 }
+
+func TestRegistrationFallbackArchiveRepairInvalidatesAndFences(t *testing.T) {
+	f := newRegistrationFallbackFixture(t, false)
+	f.ageSessionsRoot(t)
+	ctx := context.Background()
+
+	id := "orphanrepair1"
+	wantReg := Registration{
+		SchemaVersion: registrationSchemaVersion,
+		ReplyID:       id,
+		Project:       filepath.Join(f.dir, "orphan-proj"),
+		Harness:       "codex",
+		Agent:         true,
+		RegisteredAt:  stampFor(testNow),
+		HeartbeatAt:   stampFor(testNow),
+	}
+	coldDir := ArchivedSessionDir(f.dir, "20261211", id)
+	if err := os.MkdirAll(coldDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%s): %v", coldDir, err)
+	}
+	raw, err := json.Marshal(wantReg)
+	if err != nil {
+		t.Fatalf("marshal registration: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(coldDir, registrationFileName), raw, 0o600); err != nil {
+		t.Fatalf("WriteFile(registration): %v", err)
+	}
+
+	// Warm the missing-ID fallback cache (both catalog miss and aged negative DirStamp).
+	if _, err := f.daemon.registrationFallback(id, true); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pre-repair insights lookup err = %v, want os.ErrNotExist", err)
+	}
+	if _, err := f.daemon.registrationFallback(id, true); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("warm missing insights lookup err = %v, want os.ErrNotExist", err)
+	}
+	if got := f.archive.registrationCatalogReads.Load(); got != 1 {
+		t.Fatalf("warm missing catalog reads = %d, want 1", got)
+	}
+
+	key := registrationFallbackKey{dir: filepath.Clean(f.dir), id: id}
+	preEntry, preRepairEpoch, cached := registrationFallbacks.get(key, f.archive)
+	if !cached || preEntry.location != "" || preEntry.negative.Identity == "" {
+		t.Fatalf("pre-repair cache = (%+v, cached=%v), want catalog miss with negative stamp", preEntry, cached)
+	}
+
+	if err := f.meta.RequestArchiveRepair(ctx); err != nil {
+		t.Fatalf("RequestArchiveRepair: %v", err)
+	}
+	if err := f.archive.repairStep(ctx); err != nil {
+		t.Fatalf("repairStep: %v", err)
+	}
+
+	// Pre-repair epoch must be fenced and unable to repopulate the cache.
+	registrationFallbacks.store(key, f.archive, preRepairEpoch, preEntry)
+	if _, _, ok := registrationFallbacks.get(key, f.archive); ok {
+		t.Fatal("pre-repair epoch store bypassed archive repair invalidation")
+	}
+
+	// Insights lookup now hydrates from the repaired catalog row.
+	gotReg, err := f.daemon.registrationFallback(id, true)
+	if err != nil || !gotReg.equal(wantReg) {
+		t.Fatalf("post-repair insights lookup = (%+v, %v), want %+v", gotReg, err, wantReg)
+	}
+	if got := f.archive.registrationCatalogReads.Load(); got != 2 {
+		t.Fatalf("post-repair catalog reads = %d, want 2", got)
+	}
+}
