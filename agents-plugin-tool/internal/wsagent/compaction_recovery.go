@@ -20,21 +20,57 @@ func (c *conv) replayCompactionSeq(ev wslive.Event, seq uint64) {
 	switch ev.Phase {
 	case wslive.CompactStart:
 		c.compacting = true
+		c.replayOpenedCompaction = true
 		c.replayCompactEnded, c.replayCompactFailed = false, false
 	case wslive.CompactEnd:
 		c.compacting = false
+		c.replayOpenedCompaction = false
 		c.replayCompactEnded, c.replayCompactFailed = !c.rec.Lead, false
 	case wslive.CompactFailed:
 		c.compacting = false
+		c.replayOpenedCompaction = false
 		c.replayCompactFailed, c.replayCompactEnded = !c.rec.Lead, false
 	}
+}
+
+func (c *conv) compactCommandConfirmed(turnErr string, compactCommand bool) bool {
+	if turnErr != "" || c.summaryReason == wslive.TurnAborted || (!compactCommand && !c.turn) || c.r == nil {
+		return false
+	}
+	return c.r.opts.Backends[c.rec.Backend].CompactionProtocol().CommandEndConfirms
+}
+
+// settleQuietReplayedCompaction closes a compaction lifecycle opened during
+// quiet holder replay without emitting live ring entries or inferred-compaction
+// restores. It returns true when it cleared c.compactCommand or c.compacting.
+func (c *conv) settleQuietReplayedCompaction(confirmed bool) bool {
+	if !c.replayOpenedCompaction {
+		return false
+	}
+	c.replayOpenedCompaction = false
+	settled := false
+	if c.compactCommand && c.summaryPending == nil {
+		c.compactCommand = false
+		settled = true
+	}
+	if c.compacting {
+		c.compacting = false
+		if c.live != nil {
+			c.live.clearReplayedCompaction()
+		}
+		if !c.rec.Lead {
+			c.replayCompactEnded, c.replayCompactFailed = confirmed, !confirmed
+		}
+		settled = true
+	}
+	return settled
 }
 
 // Both normal rejoin and dead-session recovery end replay here. Workers
 // first reconcile the persisted command with the replayed outcome.
 func (c *conv) reconcileCompactionReplay() {
 	c.replayOpenedCompaction = false
-	if c.r.durableProcess(c.rec.Backend) {
+	if c.r != nil && c.r.durableProcess(c.rec.Backend) {
 		return
 	}
 	defer c.publishCompaction(false)
@@ -42,6 +78,9 @@ func (c *conv) reconcileCompactionReplay() {
 		c.reconcileWorkerCompactionReplay()
 	}
 	if !c.compacting {
+		if c.live != nil {
+			c.live.clearReplayedCompaction()
+		}
 		return
 	}
 	if c.turn || c.compactCommand {
