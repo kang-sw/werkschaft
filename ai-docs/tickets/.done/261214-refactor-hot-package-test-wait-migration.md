@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 45bfb169644dcc74
 sage-review-completeness-reviewed: 45bfb169644dcc74
+completed: 2026-12-15
 ---
 
 # High-Risk Go Hot-Package and Arbitrary `WaitFor` Migration
