@@ -421,6 +421,9 @@
     "261214-feat-conv-chain-thinking-alignment-and-density": {
       "registered_at": "2026-12-14T09:07:16Z"
     },
+    "261214-feat-custom-bundle-per-tier-badge-precedence": {
+      "registered_at": "2026-12-14T09:47:39Z"
+    },
     "261214-feat-harness-reauth-process-refresh": {
       "registered_at": "2026-12-14T06:52:42Z",
       "lease": {
