@@ -116,13 +116,17 @@ func EnsureHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	isShard := holderKind(o.Kind).isShard()
 	for {
 		start, err := acquireLock(ctx, filepath.Join(dir, gen+".start.lock"), true, o.Observe)
 		if err != nil {
 			return nil, err
 		}
-		c, waitOwner, waitErr := ensureLocked(ctx, dir, o)
+		c, waitOwner, cleanupShardLocks, waitErr := ensureLockedResult(ctx, dir, o)
 		start.Close()
+		if isShard && cleanupShardLocks {
+			removeShardLocks(dir, gen, o.Observe)
+		}
 		if !waitOwner {
 			return c, waitErr
 		}
@@ -136,13 +140,18 @@ func EnsureHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
 	}
 }
 func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bool, error) {
+	c, waitOwner, _, err := ensureLockedResult(ctx, dir, o)
+	return c, waitOwner, err
+}
+
+func ensureLockedResult(ctx context.Context, dir string, o EnsureOptions) (*Client, bool, bool, error) {
 	gen, err := instanceGeneration(o.Executable, o.Kind, o.InstanceID)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	r, readErr := readRecord(filepath.Join(dir, gen+".json"), o.Observe)
 	if readErr == nil && holderKind(r.Kind) != holderKind(o.Kind) {
-		return nil, false, refusal("identity", "holder kind does not match namespace")
+		return nil, false, false, refusal("identity", "holder kind does not match namespace")
 	}
 	var attachErr error
 	if readErr == nil {
@@ -150,36 +159,36 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 		if err == nil {
 			err = checkAccepting(ctx, c)
 			if err == nil {
-				return c, false, nil
+				return c, false, false, nil
 			}
 			c.Close()
 			var draining *ErrHolderDraining
 			if errors.As(err, &draining) && len(draining.RemainingChildIDs) == 0 {
 				if holderKind(o.Kind).isShard() {
-					return nil, false, err
+					return nil, false, false, err
 				}
-				return nil, true, nil
+				return nil, true, false, nil
 			}
-			return nil, false, err
+			return nil, false, false, err
 		}
 		var wire *Error
 		var replaced *ErrBinaryReplaced
 		if errors.As(err, &replaced) {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		if errors.As(err, &wire) {
-			return nil, false, err
+			return nil, false, false, err
 		} // Authentication/identity uncertainty is never stale proof.
 		attachErr = err
 	} else if !errors.Is(readErr, os.ErrNotExist) {
-		return nil, false, readErr
+		return nil, false, false, readErr
 	}
 	owner, err := acquireLock(ctx, filepath.Join(dir, gen+".owner.lock"), false, o.Observe)
 	if errors.Is(err, errLockBusy) {
 		if attachErr != nil && !retryOwnerAttach(attachErr) {
 			// Authentication, malformed replies and capacity EOFs are not
 			// evidence of retirement. Preserve them for the caller.
-			return nil, false, attachErr
+			return nil, false, false, attachErr
 		}
 		if attachErr != nil && !errors.Is(attachErr, os.ErrNotExist) {
 			// A live listener can transiently refuse connections. Retry sockets
@@ -194,54 +203,57 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 				if err != nil {
 					c.Close()
 					if holderKind(o.Kind).isShard() {
-						return nil, false, err
+						return nil, false, false, err
 					}
-					return nil, emptyDraining(err), err
+					return nil, emptyDraining(err), false, err
 				}
-				return c, false, nil
+				return c, false, false, nil
 			}
 			if ctx.Err() == nil && retryOwnerAttach(err) {
 				if holderKind(o.Kind).isShard() {
-					return nil, false, errors.Join(refusal("shard_exited", "shard holder has exited"), err)
+					return nil, false, false, errors.Join(refusal("shard_exited", "shard holder has exited"), err)
 				}
-				return nil, true, err
+				return nil, true, false, err
 			}
-			return nil, false, err
+			return nil, false, false, err
 		}
-		return nil, true, nil
+		return nil, true, false, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	if readErr == nil {
 		dead, identityErr := processDeadOrReused(r, o.Observe)
 		if identityErr != nil {
 			owner.Close()
-			return nil, false, identityErr
+			return nil, false, false, identityErr
 		}
 		if !dead {
 			owner.Close()
-			return nil, false, refusal("identity_uncertain", "recorded holder process is still alive; preserved")
+			return nil, false, false, refusal("identity_uncertain", "recorded holder process is still alive; preserved")
 		}
 		if err = guardedUnlink(dir, r, o.Observe); err != nil {
 			owner.Close()
-			return nil, false, err
+			return nil, false, false, err
 		}
 		if holderKind(o.Kind).isShard() {
 			owner.Close()
-			return nil, false, refusal("shard_exited", "shard holder has exited")
+			return nil, false, true, refusal("shard_exited", "shard holder has exited")
 		}
 	}
 	owner.Close()
 	ready, err := launchCore(ctx, dir, o)
 	if err != nil {
-		return nil, false, err
+		if holderKind(o.Kind).isShard() && unpublishedShardSafe(dir, gen, o.Observe) {
+			return nil, false, true, err
+		}
+		return nil, false, false, err
 	}
 	if holderKind(ready.Kind) != holderKind(o.Kind) {
-		return nil, false, refusal("identity", "bootstrap holder kind does not match request")
+		return nil, false, false, refusal("identity", "bootstrap holder kind does not match request")
 	}
 	if holderKind(o.Kind).isShard() && ready.ID != o.InstanceID {
-		return nil, false, refusal("identity", "bootstrap shard id does not match request")
+		return nil, false, false, refusal("identity", "bootstrap shard id does not match request")
 	}
 	if ready.BinaryHash != o.Executable.Hash {
 		replaced := &ErrBinaryReplaced{ExpectedHash: o.Executable.Hash, ObservedHash: ready.BinaryHash, ExpectedGeneration: gen, ObservedGeneration: ready.Generation()}
@@ -249,7 +261,7 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 		if observed != nil {
 			observed.Close()
 		}
-		return nil, false, errors.Join(replaced, authErr)
+		return nil, false, false, errors.Join(replaced, authErr)
 	}
 	c, err := Attach(ctx, ready)
 	if err == nil {
@@ -259,7 +271,17 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 			c = nil
 		}
 	}
-	return c, false, err
+	return c, false, false, err
+}
+
+func unpublishedShardSafe(dir, gen string, observe Observer) bool {
+	owner, err := acquireLock(context.Background(), filepath.Join(dir, gen+".owner.lock"), false, observe)
+	if err != nil {
+		return false
+	}
+	defer owner.Close()
+	_, err = readRecord(filepath.Join(dir, gen+".json"), observe)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // A bounded retry preserves the last dial error rather than hiding it behind
@@ -659,17 +681,28 @@ func (m *Manager) reclaimDead(ctx context.Context, r Record) {
 	if err != nil {
 		return
 	}
-	start, err := acquireLock(ctx, filepath.Join(dir, r.Generation()+".start.lock"), false, m.opts.Observe)
+	gen := r.Generation()
+	var unlinkedShard bool
+	if holderKind(m.opts.Kind).isShard() && holderKind(r.Kind).isShard() {
+		defer func() {
+			if unlinkedShard {
+				removeShardLocks(dir, gen, m.opts.Observe)
+			}
+		}()
+	}
+	start, err := acquireLock(ctx, filepath.Join(dir, gen+".start.lock"), false, m.opts.Observe)
 	if err != nil {
 		return
 	}
 	defer start.Close()
-	owner, err := acquireLock(ctx, filepath.Join(dir, r.Generation()+".owner.lock"), false, m.opts.Observe)
+	owner, err := acquireLock(ctx, filepath.Join(dir, gen+".owner.lock"), false, m.opts.Observe)
 	if err != nil {
 		return
 	}
 	defer owner.Close()
 	if dead, err := processDeadOrReused(r, m.opts.Observe); err == nil && dead {
-		_ = guardedUnlink(dir, r, m.opts.Observe)
+		if err := guardedUnlink(dir, r, m.opts.Observe); err == nil {
+			unlinkedShard = true
+		}
 	}
 }

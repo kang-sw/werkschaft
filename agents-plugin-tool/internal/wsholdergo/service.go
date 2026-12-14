@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
@@ -148,6 +149,22 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 		return err
 	}
 	var start *heldLock
+	isShard := holderKind(o.Kind).isShard()
+	reclaimed := false
+	var shardUnlinked atomic.Bool
+	if isShard {
+		defer func() {
+			cleanup := shardUnlinked.Load()
+			if !cleanup && reclaimed && start != nil {
+				publication.Lock()
+				cleanup = !published
+				publication.Unlock()
+			}
+			if cleanup {
+				removeShardLocks(dir, gen, o.Observe)
+			}
+		}()
+	}
 	replacement := o.Bootstrap != nil && o.Bootstrap.ExpectedHash != "" && o.Bootstrap.ExpectedHash != o.Executable.Hash
 	if o.Bootstrap == nil || replacement {
 		start, err = acquireLock(startup, filepath.Join(dir, gen+".start.lock"), true, o.Observe)
@@ -183,6 +200,7 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 	if err = reclaimRecord(dir, gen, o.Observe); err != nil {
 		return err
 	}
+	reclaimed = true
 	if err = reclaimTemps(dir, gen, o.Observe); err != nil {
 		return err
 	}
@@ -256,7 +274,11 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 		// Direct startup failure still owns startup. Ready releases it before
 		// accepting, so normal retirement always takes it outside runtime mu.
 		if start != nil {
-			return guardedUnlink(dir, r, o.Observe)
+			if err := guardedUnlink(dir, r, o.Observe); err != nil {
+				return err
+			}
+			shardUnlinked.Store(true)
+			return nil
 		}
 		lock, err := acquireLock(cleanup, filepath.Join(dir, gen+".start.lock"), true, o.Observe)
 		// Cache removal can retire discovery before shutdown. Nothing remains
@@ -268,7 +290,11 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 			return err
 		}
 		defer lock.Close()
-		return guardedUnlink(dir, r, o.Observe)
+		if err := guardedUnlink(dir, r, o.Observe); err != nil {
+			return err
+		}
+		shardUnlinked.Store(true)
+		return nil
 	}
 	s, err := NewService(Options{Endpoint: e, IdleGrace: o.IdleGrace, UnconsumedGrace: o.UnconsumedGrace, Limits: o.Limits, Clock: o.Clock, Starter: o.Starter, Hooks: hooks})
 	if err != nil {
@@ -300,6 +326,13 @@ func reclaimRecord(dir, gen string, observe Observer) error {
 		return refusal("identity_uncertain", "recorded holder process is still alive; preserved")
 	}
 	return guardedUnlink(dir, r, observe)
+}
+
+func removeShardLocks(dir, gen string, observe Observer) {
+	for _, suffix := range []string{".start.lock", ".owner.lock"} {
+		observe.emit("state", "unlink_lock")
+		_ = os.Remove(filepath.Join(dir, gen+suffix))
+	}
 }
 
 func reclaimTemps(dir, gen string, observe Observer) error {
