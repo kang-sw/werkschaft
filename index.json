@@ -367,7 +367,14 @@
       "registered_at": "2026-12-13T02:34:52Z"
     },
     "261214-bug-ci-test-harness-races-and-shard-diagnostics": {
-      "registered_at": "2026-12-14T01:33:42Z"
+      "registered_at": "2026-12-14T01:33:42Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T01:36:27Z"
+      }
     },
     "261214-bug-compaction-hard-cap-latch-and-post-cap-drain": {
       "registered_at": "2026-12-14T01:01:20Z",
