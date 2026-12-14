@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 176c9f9d5c83f992
 sage-review-design-reviewed: 176c9f9d5c83f992
+completed: 2026-12-14
 ---
 
 # Add `workflow_dispatch` Force-Publish Path for Owner-Approved CI Gate Overrides
@@ -116,3 +117,53 @@ Intended behavior: an owner-approved Run 2 disproof exception publishes an exist
    - Update existing `TestCIReleaseLongSkipGate`, `TestCIReleaseElectronVersion`, and `TestCIReleasePublication` assertions for the plumbed `publish_tag`/`checkout_ref`/`tag_sha` expressions; extend the script-execution harnesses in `TestCIReleaseElectronVersion` and `TestCIReleasePublication` (they drive scripts through `GITHUB_REF`/`GITHUB_REF_NAME`) with the new env vars rather than relying on string assertions alone.
    - Add contract tests verifying: tag push still runs the CI gate against `tag_sha`; non-forced tag dispatch runs the gate; plain and `tauri_dry_run` dispatches run no gate and publish nothing; forced dispatch requires non-empty `reason` and a valid, existing `tag`, and rejects `tauri_dry_run`; the audit record is written to `$GITHUB_STEP_SUMMARY` only and never to release notes; the `(2945)` concurrency expression; and `werkschaft-tauri-build.yml` wires `checkout_ref`/`publish_tag`/`tag_sha` with the `(2946)` defaults without loosening non-tag publication checks (`ws-canary.yml` callers unchanged).
    - Verify with `go test ./internal/wsrsrc/...` (targeted `ws/exec.shell` is enough for `wsrsrc`) plus a YAML parse of both workflows (`actionlint` when available).
+
+### Result (6fcbb82767) - 2026-12-14
+
+What landed (`bbb1d8c08a..6fcbb82767`):
+
+- `d7703055e1` (workflows): `ws-mcp-release.yml` adds the `tag`, `force_skip_ci_gate` and `reason` dispatch inputs and uses the `(2945)` concurrency group.
+  - A new first `build` step, `Resolve the release target` (id `target`, runs in the workspace before checkout, uses only `gh api` and `jq`), is the single decision point. It validates the inputs and emits `checkout_ref`, `publish_tag`, `tag_sha` (peeled per `(2947)`) and `ci_gate`. When forced, it writes the audit record to `$GITHUB_STEP_SUMMARY` only.
+  - Downstream, `build`, `windows-smoke`, `publish` and `tauri-desktop` read only these outputs and never `GITHUB_REF`, `GITHUB_REF_NAME` or `GITHUB_SHA`. The Electron version selector, the build version and the native release create/upload use `publish_tag`.
+  - Every checkout of the release source asserts `HEAD == tag_sha`. The CI gate queries `head_sha=<tag_sha>`.
+  - `werkschaft-tauri-build.yml` takes `checkout_ref`, `publish_tag` and `tag_sha`, all defaulting to empty per `(2946)`. `package` and `combine` check out `checkout_ref` and assert `tag_sha`. `publish` also allows `inputs.publish_tag == v<version>`, and its script uses `PUBLISH_TAG`/`TAG_SHA`, falling back to `github.ref_name`/`github.sha`; runtime-canary `--target` uses `TAG_SHA`.
+- `bb32a9def9` (tests, `ci_contract_test.go`): updates `TestCIReleaseElectronVersion` and `TestCIReleasePublication` to drive the scripts through `PUBLISH_TAG`, with `GITHUB_REF_NAME=main` set to prove it is ignored. Adds six tests that run the real scripts with a fixture-backed fake `gh` and real `jq`/`git`:
+  - `TestCIReleaseTargetResolution` (43 cases)
+  - `TestCIReleaseCIGateTagSHA`
+  - `TestCIReleaseTagCheckout`
+  - `TestCIReleaseOverrideAuditIsolation`
+  - `TestCIReleaseDispatchInputsAndConcurrency`
+  - `TestCIReleaseWerkschaftTagPublication`, which includes the check that the `ws-canary.yml` caller is unchanged.
+- `3ddf2ec70e`, `6fcbb82767` (runbook): `ai-docs/ship/ws.md` `## Publish` documents the Run 2 disproof exception path:
+  - the Final Gate scope covers the dispatch and the pages refresh;
+  - the tag-push run is expected to fail at the gate;
+  - the forced `gh workflow run ws-mcp-release.yml --ref main ...` dispatch, confirmed through the `gh run view` annotation;
+  - `gh workflow run pages.yml --ref main` for stable tags;
+  - no temporary workflow edit or revert commits on `main`;
+  - the caveat that `main`'s YAML runs against the tag's source tree.
+  `lead-ship.md` and `ship-handler.md` are untouched.
+
+Decisions:
+
+- **`(2943)` implemented through a computed `ci_gate`, not the literal expression.** The gate step uses `if: steps.target.outputs.ci_gate != 'false'` (fail-closed), and the resolve script computes `ci_gate = publish_tag != '' && !forced`. `forced` requires `workflow_dispatch` and `force_skip_ci_gate == true`. Publication now keys on `publish_tag`, so the literal `(2943)` expression would have let a `--ref vX.Y.Z` dispatch without `tag` publish ungated. Do not restore the literal expression. The code review confirmed this honors the `(2943)` rule and the Constraints.
+- **Native `gh release create` adds `--verify-tag`.** On a `tag` dispatch, gh's default target is `main`'s head, and a missing tag must never be created there.
+- **A dispatch `version` that conflicts with the published tag is rejected.** The tag decides the build version.
+- **Intentional behavior change:** a `tauri_dry_run` dispatch run on a tag ref publishes nothing, so it no longer runs the CI gate. Tag pushes, plain dispatches, `tauri_dry_run` dispatches from branches, and `ws-canary.yml` are otherwise unchanged.
+- **Non-conforming `v*` tag pushes still publish native assets and are gated.** No regex is applied on push, which preserves current behavior.
+
+Verification:
+
+- `actionlint` 1.7.12 with shellcheck: 0 errors on `ws-mcp-release.yml`, `werkschaft-tauri-build.yml` and `ws-canary.yml`. Ruby YAML parse OK.
+- `go vet ./internal/wsrsrc/...`: OK.
+- `go test ./internal/wsrsrc/... -count=1`: ok (170.9s).
+- Each new test passes in isolation with `-run '^Name$'`.
+- `python3 -m unittest discover -s scripts -p test_bump_ws_version.py` (Python 3.15.2): 5 OK. The system Python 3.9 hits an existing `write_text(newline=)` TypeError, which is unrelated to this change.
+- `node --test scripts/release-version.test.cjs`: 2 pass.
+- `code-review-lite` (large) over `bbb1d8c08a..3ddf2ec70e`: clean, with 2 Minor findings. Both are resolved: the runbook CLI check now uses the `gh run view` annotation (`6fcbb82767`), and the `(2943)` deviation is recorded above.
+
+Deferred per `(2948)` and `(2944)`: no live dispatch rehearsal and no `pages.yml` change. The first live exercises are the next ship's tag push (gated path) and the next owner-approved forced exception. The new tests have run only on macOS; the first native Windows run will be the `ws-mcp CI` Windows leg.
+
+
+## Resolution (2026-12-14)
+
+workflow_dispatch tag/force_skip_ci_gate/reason force-publish path with fail-closed CI gate, tag_sha plumbing, contract tests and ship runbook entry
