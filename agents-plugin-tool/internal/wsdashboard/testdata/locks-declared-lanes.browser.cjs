@@ -107,7 +107,10 @@ async function runTheme(browser, theme) {
         assert.ok(groupedIds.has(id), `${tag}: groupLockView retains unassigned cancelled history ${id}`);
       }
       const groupedMulti = (grouped.hosts || []).find(h => h.id === 'multi-box');
-      assert.deepEqual((groupedMulti.slots || []).map(s => s.key), expectedMultiSlots, `${tag}: groupLockView multi-box row keys unchanged`);
+      // Pool grouping places current rows first, then the sparse retired rows.
+      const groupedKeys = ['default', 'lite#0', 'lite#1', 'lite#2', 'lite#3',
+        'parallel#0', 'parallel#1', 'solo', 'parallel#2', 'parallel#4', 'solo#1'];
+      assert.deepEqual(groupedMulti.slots.map(s => s.key), groupedKeys, `${tag}: groupLockView multi-box row keys unchanged`);
     }
 
     // Seeded history entries span 2h-4h ago; switch from the 1h default to 9h.
