@@ -1,6 +1,8 @@
 package wsdashboard
 
 import (
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -155,13 +157,17 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		`.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn)[data-digits="3"] { padding-right: 14px; }`,
 		`.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn) .i {`,
 		`.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub, .d-ubn-sub, .d-cbn-sub) {`,
-		`--ubn-accent: var(--wb-ok);`,
-		`.rail .ubn .i { color: var(--ubn-accent); fill: currentColor; stroke: none; }`,
-		`.rail .wthd .wt-rollup-ubn .i { width: 11px; height: 11px; color: var(--ubn-accent); fill: currentColor; stroke: none; }`,
-		`--cbn-accent: var(--wb-ok);`,
+		`.rail { --ubn-accent: #86e39f; --ubn-glow: rgb(134 227 159 / .32); }`,
+		`:root[data-theme="light"] .rail { --ubn-accent: var(--wb-ok); --ubn-glow: transparent; }`,
+		`.rail .ubn { padding-right: 3.5px; }`,
+		`.rail .ubn[data-digits="2"] { padding-right: 7.5px; }`,
+		`.rail .ubn[data-digits="3"] { padding-right: 11.5px; }`,
+		`.rail .ubn .i { width: 14.5px; height: 14.5px; color: var(--ubn-accent); fill: currentColor; stroke: none; filter: drop-shadow(0 0 2px var(--ubn-glow)); }`,
+		`.rail .wthd .wt-rollup-ubn .i { width: 11.5px; height: 11.5px; color: var(--ubn-accent); fill: currentColor; stroke: none; filter: drop-shadow(0 0 1.5px var(--ubn-glow)); }`,
+		`.rail { --cbn-accent: var(--ubn-accent); --cbn-glow: var(--ubn-glow); }`,
 		`.rail .cbn:not([data-digits]) { padding-right: 0; }`,
-		`.rail .cbn .i { color: var(--cbn-accent); fill: none; stroke: currentColor; }`,
-		`.rail .wthd .wt-rollup-cbn .i { width: 11px; height: 11px; color: var(--cbn-accent); fill: none; stroke: currentColor; }`,
+		`.rail .cbn .i { color: var(--cbn-accent); fill: none; stroke: currentColor; filter: drop-shadow(0 0 2px var(--cbn-glow)); }`,
+		`.rail .wthd .wt-rollup-cbn .i { width: 11px; height: 11px; color: var(--cbn-accent); fill: none; stroke: currentColor; filter: drop-shadow(0 0 1.5px var(--cbn-glow)); }`,
 		`position: absolute;`,
 		`right: 0;`,
 		`bottom: 0;`,
@@ -206,6 +212,34 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 	}
 	if !strings.Contains(string(overlaysBytes), `.rhc-metric.cron .i { color: var(--wb-ok); fill: none; stroke: currentColor; opacity: 1; }`) {
 		t.Error("dashboard-rail-overlays.css lacks stroke-based green .rhc-metric.cron .i rule")
+	}
+}
+
+// dashboard.tmpl emits the whiteboard sprite ahead of the dashboard sprite, so
+// the first #i-play wins; both definitions must stay identical.
+func TestIPlaySpriteParity(t *testing.T) {
+	re := regexp.MustCompile(`<symbol id="i-play"[^>]*>.*?</symbol>`)
+	wb, err := os.ReadFile("../wswhiteboard/assets/sprite.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := os.ReadFile("assets/sprite.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wbAll, dbAll := re.FindAll(wb, -1), re.FindAll(db, -1)
+	if len(wbAll) != 1 || len(dbAll) != 1 {
+		t.Fatalf("want exactly one #i-play symbol per sprite: whiteboard=%d dashboard=%d", len(wbAll), len(dbAll))
+	}
+	a, b := wbAll[0], dbAll[0]
+	// Callers pick fill or stroke; an inline paint would break stroked .wb-hold-play/#hd-pause.
+	for _, sym := range [][]byte{a, b} {
+		if strings.Contains(string(sym), "fill=") || strings.Contains(string(sym), "stroke=") {
+			t.Errorf("#i-play must not carry inline fill/stroke: %s", sym)
+		}
+	}
+	if string(a) != string(b) {
+		t.Errorf("#i-play differs between sprites:\nwhiteboard: %s\ndashboard: %s", a, b)
 	}
 }
 

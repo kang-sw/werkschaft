@@ -227,6 +227,31 @@ file-wide exemptions; entries name their symbol, reason, and removal condition.
 Unclassifiable changed code fails closed. The gate lives in
 `internal/frontendcontract` and runs from `npm run verify`.
 
+**Mandatory JS/TS/Playwright wait and timeout rule (owner directive 2026-12-14, `(3961)` / `(3963)`):**
+Every NEW JS/TS/Playwright test (including `frontend/src/**/*.test.ts`
+`node:test` suites, `.js` `vm` tests, and `*_browser_test.go` Playwright specs)
+MUST obey the following ahead of the automated guard in
+`261214-feat-js-ts-playwright-unified-test-timeout-and-guard`:
+
+- **Forbidden:** hardcoded `<=15s` `setDefaultTimeout(...)`, fixed
+  `page.waitForTimeout(...)` sleeps (outside the settle/quiescence exception
+  below), and `node:test` per-test timeout literals such as `{ timeout: 5000 }`.
+- **Compliant form (`(3961)`):** use condition-based waits (`expect.poll(...)`,
+  `waitFor*` on a target state or selector) and inherit the harness/config
+  default timeout. Write **no new literal per-test timeout values of any size**
+  until the child ticket's unified helper lands. If a long scenario genuinely
+  exceeds the inherited default (for example, a multi-cycle composite
+  accumulation traversal), set its timeout from a **shared named harness
+  constant** (never a per-test literal) so the child guard can sweep it
+  mechanically.
+- **Settle / quiescence exception (`(3963)`):** mirroring Go's class-2
+  negative/quiescence escape hatch, a fixed wait (such as
+  `page.waitForTimeout(...)`) is allowed **only** when its duration is a
+  **shared named settle/measurement constant** (never a per-test literal) and
+  the call carries an inline `// testwait:allow-negative <reason>` comment with
+  a non-empty reason. The child guard recognizes and mechanically sweeps these
+  markers.
+
 **Composite long-lived accumulation browser budget & targeted `-tags browser` policy:**
 When exercising heavy history traversal, bidirectional scrolling, companion
 opted-in and opted-out, scenery, a docked panel, and an A -> B -> A switch

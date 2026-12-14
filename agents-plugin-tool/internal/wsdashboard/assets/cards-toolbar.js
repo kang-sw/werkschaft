@@ -243,11 +243,11 @@
     var root = mk("div", "board-state-filter"), inline = mk("div", "board-state-inline");
     var meta = mk("div", "board-state-meta"), pipeline = mk("div", "board-state-pipeline");
     var trigger = mk("button", "board-action board-state-trigger"), pop = mk("div", "tpop board-state-pop");
-    var labels = [wsT("js.board.filter.all"), wsT("js.board.filter.asks"), wsT("js.board.filter.researching"), wsT("js.board.filter.discuss"), wsT("js.board.filter.wait"), wsT("js.board.filter.implement"), wsT("js.board.filter.confirm"), wsT("js.board.filter.closed"), wsT("js.board.filter.cards"), wsT("js.board.filter.tickets")];
+    var labels = [wsT("js.board.filter.all"), wsT("js.board.filter.asks"), wsT("js.board.filter.open"), wsT("js.board.filter.researching"), wsT("js.board.filter.discuss"), wsT("js.board.filter.wait"), wsT("js.board.filter.implement"), wsT("js.board.filter.confirm"), wsT("js.board.filter.closed"), wsT("js.board.filter.cards"), wsT("js.board.filter.tickets")];
     var asksShort = wsT("js.board.filter.asks.short");
     var label = wsT("js.board.filter.label");
     stateFilter = opt.load(opt.key + ".state-filter");
-    if (filterValues.indexOf(stateFilter) < 0) stateFilter = "all";
+    if (filterValues.indexOf(stateFilter) < 0) stateFilter = "open";
     stateUI = { root: root, inline: inline, meta: meta, pipeline: pipeline, trigger: trigger, pop: pop, labels: labels, radios: [], totals: {} };
     trigger.type = "button";
     trigger.hidden = true;
@@ -496,6 +496,17 @@
     if (hide) { if (!has) n.setAttribute("data-state-filtered", ""); }
     else if (has) n.removeAttribute("data-state-filtered");
   }
+  // True when the board filter hides a topic. "open" is handled before the
+  // generic pipeline-state match so it never compares against data-state.
+  function topicHidden(closed, state, asks, tickets) {
+    if (stateFilter === "asks") return !asks;
+    if (stateFilter === "tickets") return !tickets;
+    if (stateFilter === "cards") return true;
+    if (stateFilter === "all") return false;
+    if (stateFilter === "open") return closed;
+    if (closed) return stateFilter !== "closed";
+    return stateFilter === "closed" || stateFilter !== state;
+  }
   function countTopics() {
     var scrollOwner = window.WsBoardScroll, scrollUpdate = scrollOwner && scrollOwner.beginUpdate("filter");
     try {
@@ -510,14 +521,15 @@
       var onBoard = box === board;
       Array.prototype.forEach.call(box.querySelectorAll("section.topic[data-topic]"), function (n) {
         var closed = n.classList.contains("closed"), state = n.getAttribute("data-state"), name = n.getAttribute("data-topic"), asks = n.getAttribute("data-open-asks") === "true", tickets = n.getAttribute("data-open-tickets") === "true";
-        filtered(n, onBoard && (stateFilter === "asks" ? !asks : stateFilter === "tickets" ? !tickets : stateFilter === "cards" || stateFilter !== "all" && (closed ? stateFilter !== "closed" : stateFilter === "closed" || stateFilter !== state)));
+        filtered(n, onBoard && topicHidden(closed, state, asks, tickets));
         if (seen.has(name)) return;
         seen.add(name);
         totals.all++;
         if (asks) totals.asks++;
         if (tickets) totals.tickets++;
         if (closed) totals.closed++;
-        else if (filterValues.indexOf(state) > 0 && state !== "closed" && state !== "cards" && state !== "asks" && state !== "tickets") totals[state]++;
+        else totals.open++;
+        if (!closed && state !== "open" && filterValues.indexOf(state) > 0 && state !== "closed" && state !== "cards" && state !== "asks" && state !== "tickets") totals[state]++;
       });
     });
     // Registry entries are framework roots, never panels or logs within a topic.
@@ -525,7 +537,7 @@
     cards.forEach(function (c) {
       totals.cards++;
       var isDocked = c.pinned > 0 || !!c.convo;
-      filtered(c.el, !isDocked && stateFilter !== "all" && stateFilter !== "cards");
+      filtered(c.el, !isDocked && stateFilter !== "all" && stateFilter !== "open" && stateFilter !== "cards");
     });
     var more = board.querySelector("button.closed-more[data-closed-more]");
     if (more) {

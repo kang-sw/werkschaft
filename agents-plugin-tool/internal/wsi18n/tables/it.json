@@ -600,6 +600,7 @@
   "js.board.filter.discuss": "In discussione",
   "js.board.filter.implement": "In fase di implementazione",
   "js.board.filter.label": "Filtra per stato dell'argomento",
+  "js.board.filter.open": "Aperti",
   "js.board.filter.researching": "In ricerca",
   "js.board.filter.tickets": "Ticket aperti",
   "js.board.filter.wait": "In attesa",

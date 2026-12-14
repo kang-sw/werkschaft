@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -86,8 +88,9 @@ func TestConvSumiVisualBrowser(t *testing.T) {
 		Seq:      5,
 		Board:    boardRegions(t, "Sumi visual verification board"),
 		MailBodies: map[string]string{
-			"m-send-1": "Dispatching focused visual verification pass for Sumi tiers.",
-			"m-recv-1": "Completed geometry inspection; all five tiers aligned.",
+			"m-send-1":    "Dispatching focused visual verification pass for Sumi tiers.",
+			"m-recv-1":    "Completed geometry inspection; all five tiers aligned.",
+			"m-align-tok": "Mail payload with token delta for right-column alignment verification.",
 		},
 	})
 
@@ -155,11 +158,69 @@ func TestConvSumiVisualBrowser(t *testing.T) {
 				}},
 			},
 		},
+
+		// Active Turn 4 (no RingTurn): interleaved tool/thinking/mail chain with
+		// and without token deltas so right-column X-alignment, empty .au-tok
+		// placeholders, and standalone KindThinking .au-hid styling can be verified.
+		{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: "Verify right-column timestamp alignment and compact chain density across tool, thinking, and mail rows."},
+		{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{
+			Calls: 1, DurationMs: 180, InBytes: 200, OutBytes: 600,
+			Batches: []wslive.ToolBatch{{
+				Calls: 1, DurationMs: 180,
+				CallArgs: []wslive.ToolCallArgs{
+					{ID: "call-align-tok", Name: "Read", ArgsPreview: "agents-plugin-tool/internal/wsdashboard/assets/dashboard-conv-trace.css — tool row with duration and token delta for right-column axis check", InBytes: 200, OutBytes: 600},
+				},
+			}},
+		}},
+		{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{
+			Calls: 1, DurationMs: 140,
+			Batches: []wslive.ToolBatch{{
+				Calls: 1, DurationMs: 140,
+				CallArgs: []wslive.ToolCallArgs{
+					{ID: "call-align-notok", Name: "Grep", ArgsPreview: "agents-plugin-tool/internal/wsdashboard/assets/dashboard-audit-rows.css — tok-less tool row verifying invisible spacer width and preview ellipsizing", InBytes: 0, OutBytes: 0},
+				},
+			}},
+		}},
+		{Kind: wslive.RingMail, Direction: wslive.MailSent, Peer: "worker@align", Title: "Mail row with token delta verifying shared right-column timestamp axis across desktop and compact", HistoryKey: "m-align-tok", BodyBytes: 320},
+		{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: "worker@align", Title: "Tok-less mail row verifying empty placeholder alignment and preview truncation across desktop and compact", BodyBytes: 0},
 	}
 
 	if err := wslive.AppendRing(wslive.RingDir(SessionDir(dir, "sumivisual")), ringEntries); err != nil {
 		t.Fatal(err)
 	}
+	records, err := wslive.ReadRing(wslive.RingDir(SessionDir(dir, "sumivisual")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var thinkAt time.Time
+	for _, rec := range records {
+		if rec.Kind == wslive.RingTools && rec.Tools != nil {
+			for _, b := range rec.Tools.Batches {
+				for _, c := range b.CallArgs {
+					if c.ID == "call-align-notok" {
+						thinkAt = rec.At
+					}
+				}
+			}
+		}
+	}
+	if thinkAt.IsZero() {
+		t.Fatal("failed to locate call-align-notok timestamp in ring")
+	}
+	fx := &fixtureAudit{}
+	fx.set("sumivisual", wsauditstore.View{
+		Events: []wsaudit.Envelope{{
+			V:       1,
+			ID:      "sumi-thinking-1",
+			Seq:     1,
+			Session: "sumivisual",
+			At:      thinkAt,
+			Harness: "claude",
+			Kind:    wsaudit.KindThinking,
+			Subkind: "reasoning",
+			Out:     "Checking standalone thinking row right-column alignment, muted opacity, and compact vertical density beside tool and mail rows.",
+		}},
+	})
 	writeSnapshot(t, dir, "sumivisual", &wslive.Snapshot{
 		SchemaVersion: 1,
 		Adapter:       "claude",
@@ -173,6 +234,7 @@ func TestConvSumiVisualBrowser(t *testing.T) {
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) {
 		o.noGitBadge = true
 		o.Home = t.TempDir()
+		o.auditRead = fx
 		o.Agents = &sumiVisualAgentHost{stubWhiteboardAgentHost: stubWhiteboardAgentHost{
 			project: project, meta: map[string]AgentSessionMeta{"sumivisual": {Hosted: true}},
 		}}

@@ -600,6 +600,7 @@
   "js.board.filter.discuss": "讨论中",
   "js.board.filter.implement": "实现中",
   "js.board.filter.label": "话题状态筛选",
+  "js.board.filter.open": "未关闭",
   "js.board.filter.researching": "研究中",
   "js.board.filter.tickets": "未完成工单",
   "js.board.filter.wait": "等待中",

@@ -203,7 +203,7 @@ function assertSingleRow(m, label) {
       assertSingleRow(wide, `${lang} w=${wideTarget}`);
       assert.equal(wide.mode, 'full', `${lang} ${wideTarget} must be in full mode`);
       assert.equal(wide.filterMode, 'inline', `${lang} ${wideTarget} must use inline filter`);
-      assert.equal(wide.filterLabelsVisible, 10, `${lang} ${wideTarget} must show all 10 filter labels`);
+      assert.equal(wide.filterLabelsVisible, 11, `${lang} ${wideTarget} must show all 11 filter labels`);
       assert.equal(wide.faceHeight, 50, `${lang} ${wideTarget} faceHeight must be 50px`);
       assert.equal(wide.slotHeight, 56, `${lang} ${wideTarget} slotHeight must be 56px`);
       assert.deepEqual(wide.overviewRect, { width: 38, height: 44 }, `${lang} ${wideTarget} overview anchor must be 38x44`);
@@ -218,7 +218,7 @@ function assertSingleRow(m, label) {
           await page.mouse.click(x, y);
           assert.equal(hit, true, selector + ' is covered by the Files scrim');
           assert.equal(await page.locator('#toolbar-files').isVisible(), false, 'the outside click dismisses Files');
-          assert.equal(await page.locator('.board-state-radio[aria-checked="true"]').getAttribute('data-filter'), 'all');
+          assert.equal(await page.locator('.board-state-radio[aria-checked="true"]').getAttribute('data-filter'), 'open', 'default filter is open');
         }
 
         await setExactToolbarWidth(page, 400);
@@ -244,8 +244,9 @@ function assertSingleRow(m, label) {
         await page.locator('html[data-overview]').waitFor({ state: 'detached' });
       }
 
-      // Verify 680px (and 500px for Korean) stays inline with zero overflow/clipping.
-      for (const target of (lang === 'ko' ? [680, 500] : [680])) {
+      // Verify 680px (and 520px for Korean) stays inline with zero overflow/clipping.
+      // The 11th (open) chip lifts the Korean inline floor from 500px to ~520px (measured: 520 inline, 500 dropdown).
+      for (const target of (lang === 'ko' ? [680, 520] : [680])) {
         await setExactToolbarWidth(page, target);
         await resetScroll(page);
         const m = await measureToolbar(page);

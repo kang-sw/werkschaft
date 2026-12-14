@@ -22,11 +22,23 @@ type testwaitLegacy struct {
 	category, owner, reason string
 }
 
+// Migration owners. The first three label pre-261214 rows; the 261214 child
+// stems own the rows frozen by the unified wait ratchet per (3959).
+var testwaitBaselineOwners = map[string]bool{
+	"Phase 2":              true,
+	"Phase 3":              true,
+	"outside-scope legacy": true,
+	"261214-refactor-hot-package-test-wait-migration":      true,
+	"261214-refactor-legacy-go-testwait-baseline-burndown": true,
+}
+
 func readTestwaitBaseline(data string) ([]testwaitLegacy, error) {
 	r := csv.NewReader(strings.NewReader(data))
 	r.Comma = '\t'
 	r.Comment = '#'
 	r.FieldsPerRecord = 7
+	// Call keys may contain string literals; fields are never quoted.
+	r.LazyQuotes = true
 	var entries []testwaitLegacy
 	for {
 		fields, err := r.Read()
@@ -46,7 +58,7 @@ func readTestwaitBaseline(data string) ([]testwaitLegacy, error) {
 		if fields[4] != "B" && fields[4] != "C" && fields[4] != "fixture" {
 			return nil, fmt.Errorf("invalid category %q", fields[4])
 		}
-		if fields[5] != "Phase 2" && fields[5] != "Phase 3" && fields[5] != "outside-scope legacy" {
+		if !testwaitBaselineOwners[fields[5]] {
 			return nil, fmt.Errorf("invalid migration owner %q", fields[5])
 		}
 		if strings.TrimSpace(fields[6]) == "" {
