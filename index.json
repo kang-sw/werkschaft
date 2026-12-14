@@ -382,6 +382,9 @@
     "261214-bug-compaction-badge-split-after-slow-rotation": {
       "registered_at": "2026-12-14T08:51:51Z"
     },
+    "261214-bug-reattach-premature-child-turn-done": {
+      "registered_at": "2026-12-14T09:26:21Z"
+    },
     "261214-bug-session-children-full-key-store-scan": {
       "registered_at": "2026-12-14T07:35:10Z"
     },
