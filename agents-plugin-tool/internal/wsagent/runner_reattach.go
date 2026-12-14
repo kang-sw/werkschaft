@@ -393,11 +393,24 @@ func (c *conv) replayDone(lost bool) {
 			return
 		}
 		if c.rec.TurnOpen && !c.turn {
-			status := TurnDone
-			if c.replayTurnError != "" {
-				status = TurnFailed
+			if !lost && !boundary {
+				// A complete replay that shows no turn boundary after the
+				// open turn's start (its TurnStart already applied by the
+				// last daemon, or not yet sent by the harness) leaves that
+				// turn running in the live holder: it stays in flight until
+				// the harness ends it, rather than settling an empty result.
+				// beginTurn clears the reply that quietly replayed records
+				// rebuilt for this same turn; it is kept for its TurnDone.
+				reply := c.reply
+				c.beginTurn(true)
+				c.reply = reply
+			} else {
+				status := TurnDone
+				if c.replayTurnError != "" {
+					status = TurnFailed
+				}
+				c.settleTurn(status, c.replayTurnError, c.turnMark)
 			}
-			c.settleTurn(status, c.replayTurnError, c.turnMark)
 		}
 		c.unsteer(true)
 		c.releaseHeld()
