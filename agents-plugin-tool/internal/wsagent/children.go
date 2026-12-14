@@ -592,8 +592,10 @@ func (c *conv) steerWorker() {
 		c.steerDurableInbox(p)
 		return
 	}
-	// Every Runner.Send to this worker is marked for steering. Serialize
-	// the drain and its coverage against Send, as kick does for prompts.
+	// Only entries marked Steer (user-promoted steers, daemon system and exec
+	// notices) are drained mid-turn; ordinary sends wait for the turn end.
+	// Serialize the drain and its coverage against Send, as kick does for
+	// prompts.
 	c.mu.Lock()
 	recs, _ := wsinbox.DrainSteer(c.inbox)
 	c.consumeHeldRecordsLocked(recs)
@@ -609,7 +611,7 @@ func (c *conv) steerWorker() {
 	var workerInstructionParts []string
 	if !c.rec.Lead {
 		for _, p := range parts {
-			if !p.Exec {
+			if !p.Exec && !p.SystemNotice {
 				if t := strings.TrimSpace(p.Text); t != "" {
 					workerInstructionParts = append(workerInstructionParts, t)
 				}

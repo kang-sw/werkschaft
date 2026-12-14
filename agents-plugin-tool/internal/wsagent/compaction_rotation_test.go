@@ -16,11 +16,18 @@ const rotationStaticPrompt = "unique-worker-static-instructions-rotation"
 
 func rotationWorker(t *testing.T, backend, mode string) (*Runner, *wsCompactBackend, *conv) {
 	t.Helper()
+	return rotationWorkerWith(t, backend, mode, nil)
+}
+
+// rotationWorkerWith is rotationWorker with the runner options adjusted by
+// configure (when set).
+func rotationWorkerWith(t *testing.T, backend, mode string, configure func(*Options)) (*Runner, *wsCompactBackend, *conv) {
+	t.Helper()
 	root := t.TempDir()
-	r, b, parentID := newWSCompactTestRunner(t, root, backend, wsconfig.CompactionModeWS,
+	r, b, parentID := newWSCompactTestRunnerWith(t, root, backend, wsconfig.CompactionModeWS,
 		func(string, string, string, RestoreCause, []AgentChild) (string, error) {
 			return "<ws-restore cause=\"compaction\">dynamic session recovery</ws-restore>\n", nil
-		})
+		}, configure, nil)
 	resolver := wsconfig.NewResolver(r.opts.Config, nil, nil, nil)
 	if err := resolver.Set(wsconfig.ItemCompactionWorkerMode+"."+backend, mode, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)

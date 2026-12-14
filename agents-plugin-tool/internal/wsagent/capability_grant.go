@@ -543,7 +543,7 @@ func (r *Runner) capabilityGrantNotice(target, by string, g capabilityGrant, cha
 		text += ". Native harness tools keep their launch reach; use ws exec.* / fs.* for the granted reach."
 	}
 	fmt.Fprintf(r.opts.Log, "agent %s: capability grant %s by %s: %s %s; native %s; note %s\n", target, g.ID, by, change, grantSummary(g), native, strings.Join(strings.Fields(g.Note), " "))
-	if _, err := r.Deliver(target, Delivery{From: AgentAddress(by), Text: text}); err != nil {
+	if _, err := r.Deliver(target, Delivery{From: AgentAddress(by), Text: text, SystemNotice: true}); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: capability notice delivery: %v\n", target, err)
 	}
 }

@@ -684,6 +684,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			}
 			c.compactContinueAtIdle = false
 			c.compactIdleInternal = false
+			c.recordCapAbortFence()
 		} else {
 			c.compactContinueAtIdle = turnErr == "" && (c.summaryReason != wslive.TurnAborted || hardInt || cut)
 			c.compactIdleInternal = c.compactInternalTurn
@@ -693,6 +694,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			if !c.rec.Lead && c.compactHardHandled && c.compactionBudgetError() != "" {
 				turnErr = c.compactionBudgetError()
 				c.compactInternalTurn = false
+				c.recordCapAbortFence()
 			}
 		}
 

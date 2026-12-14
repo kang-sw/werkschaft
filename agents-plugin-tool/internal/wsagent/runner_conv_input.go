@@ -599,6 +599,13 @@ func (c *conv) kickInput() {
 	// Reports parked for a scheduled quota continuation (quota_hop.go) wait
 	// for its turn, or any other input's, and never start one alone.
 	reportsWake := len(reports) > 0 && !c.reportsParked()
+	// A worker fenced after a compaction rotation-cap abort keeps its child
+	// reports for the next genuine recovery turn; they wake none
+	// (compaction_cap_fence.go). Durable (Werk) workers are not fenced.
+	fenced := !c.rec.Lead && !durable && c.compactCapAborted != nil
+	if fenced {
+		reportsWake = false
+	}
 	if (err != nil || len(held) == 0) && len(mail) == 0 && len(c.rec.Queued) == 0 && !reportsWake && len(pending) == 0 {
 		c.voidCancelled()
 		return
@@ -613,6 +620,12 @@ func (c *conv) kickInput() {
 			c.closeDeadAfterRefusal(refused)
 		}
 		return
+	}
+	if fenced {
+		if c.applyCapAbortFence(pending) {
+			return
+		}
+		reportsWake = len(reports) > 0 && !c.reportsParked()
 	}
 	// A live holder can consume a pending slot on /clear or /compact while
 	// the newer registry generation's fan-out is still blocked elsewhere.
@@ -721,7 +734,7 @@ func (c *conv) kickInput() {
 			queue = append(queue, QueuedInput{Command: &cmd, After: from, Operator: operator, InboxClaims: claims, inboxIDs: []string{rec.ID()}})
 		} else if text := strings.TrimSpace(rec.Entry.Text()); text != "" {
 			_, exec := rec.Entry.ExecNotice()
-			queue = append(queue, QueuedInput{Text: text, After: from, Operator: operator, Exec: exec, inboxIDs: []string{rec.ID()}, WhiteboardFirst: rec.Entry.WhiteboardFirst, User: c.rec.Lead && userOriginEntry(rec.Entry), InboxClaims: claims})
+			queue = append(queue, QueuedInput{Text: text, After: from, Operator: operator, Exec: exec, SystemNotice: rec.Entry.SystemNotice, inboxIDs: []string{rec.ID()}, WhiteboardFirst: rec.Entry.WhiteboardFirst, User: c.rec.Lead && userOriginEntry(rec.Entry), InboxClaims: claims})
 		} else if len(claims) > 0 {
 			_ = wsinbox.AcknowledgeClaims(c.inbox, claims)
 		}
@@ -756,7 +769,8 @@ func (c *conv) kickInput() {
 	var workerInstructionParts []string
 	for i, input := range inputs {
 		parts[i] = input.Text
-		if !c.rec.Lead && cmd == nil && !input.Exec {
+		// Exec and daemon system notices are never a worker instruction.
+		if !c.rec.Lead && cmd == nil && !input.Exec && !input.SystemNotice {
 			if t := strings.TrimSpace(input.Text); t != "" {
 				workerInstructionParts = append(workerInstructionParts, t)
 			}

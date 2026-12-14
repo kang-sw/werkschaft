@@ -151,6 +151,7 @@ func queuedFromRecords(recs []wsinbox.Record, from uint64, lead, keepClaims bool
 				inboxIDs:        []string{rec.ID()},
 				After:           from,
 				Exec:            exec,
+				SystemNotice:    rec.Entry.SystemNotice,
 				WhiteboardFirst: rec.Entry.WhiteboardFirst,
 				User:            lead && userOriginEntry(rec.Entry),
 				InboxClaims:     claims,

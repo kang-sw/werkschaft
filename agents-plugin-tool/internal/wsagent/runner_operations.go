@@ -270,18 +270,20 @@ func (r *Runner) sendUser(id, text string, operator bool) (State, error) {
 }
 
 // sendFrom serves Deliver, whose open already passed archive admission.
-func (r *Runner) sendFrom(id, text string, operator bool, sender string) (State, error) {
-	return r.sendAdmitted(id, text, operator, false, sender, true)
+// systemNotice stores a daemon notice (Entry.Steer and Entry.SystemNotice):
+// it reaches a running turn at its next steer, never as an instruction.
+func (r *Runner) sendFrom(id, text string, operator bool, sender string, systemNotice bool) (State, error) {
+	return r.sendAdmitted(id, text, operator, false, sender, true, systemNotice)
 }
 
 func (r *Runner) sendWithSender(id, text string, operator, user bool, sender string) (State, error) {
-	return r.sendAdmitted(id, text, operator, user, sender, false)
+	return r.sendAdmitted(id, text, operator, user, sender, false, false)
 }
 
 // sendAdmitted asks for archive admission once per action: admitted callers
 // and the parked-out retry reuse it, as the daemon's admission stamp keeps an
 // admitted session hot.
-func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender string, admitted bool) (State, error) {
+func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender string, admitted, systemNotice bool) (State, error) {
 	if strings.TrimSpace(text) == "" {
 		return State{}, badRequest("text is empty")
 	}
@@ -303,7 +305,7 @@ func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender strin
 		// open rehydrates it, and the send goes to the new conversation.
 		c.mu.Unlock()
 		c.wmu.Unlock()
-		return r.sendAdmitted(id, text, operator, user, sender, true)
+		return r.sendAdmitted(id, text, operator, user, sender, true, systemNotice)
 	}
 	defer c.wmu.Unlock()
 	if c.closed {
@@ -311,7 +313,11 @@ func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender strin
 		c.mu.Unlock()
 		return State{}, err
 	}
-	name, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Parts: []string{text}, Operator: operator && c.rec.Lead, User: user}, r.opts.Now())
+	entry := wsinbox.Entry{Parts: []string{text}, Operator: operator && c.rec.Lead, User: user}
+	if systemNotice {
+		entry.Steer, entry.SystemNotice = true, true
+	}
+	name, _, err := wsinbox.Send(c.inbox, entry, r.opts.Now())
 	if err == nil {
 		// After the write, under the lock kick drains with: a turn whose
 		// drain counted this send holds its message (Wait). These rec

@@ -428,8 +428,10 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 				return
 			}
 		} else {
-			// An explicit parent recovery starts a new external budget.
+			// An explicit parent recovery starts a new external budget and
+			// lifts a worker's cap-abort fence.
 			dest.compactTurnRotations = 0
+			dest.compactCapAborted = nil
 			dest.resetHardOverflow()
 		}
 		req := &compactRequest{
@@ -1361,6 +1363,13 @@ postCompact:
 		}
 		c.markIdleCompactionContinuationTurn()
 		c.beginTurn(false)
+		// A steered notice held through the rotation joins this turn now.
+		c.mu.Lock()
+		held := c.held
+		c.mu.Unlock()
+		if held > 0 {
+			c.signalInbox()
+		}
 		return true
 	}
 	// A restart marker restores context on the next real input (compactInput).

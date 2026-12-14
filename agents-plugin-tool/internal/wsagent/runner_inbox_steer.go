@@ -30,12 +30,12 @@ func (c *conv) steer() {
 	if st == nil || c.holdsSteer(ctl) {
 		return
 	}
-	// A system notice or scheduled prompt waits out the ws MCP calls in flight
-	// on a harness whose steer replaces the running turn (holdsNotices); the
-	// user's own steered messages still go.
+	// A system notice (exec, daemon SystemNotice) or scheduled prompt waits
+	// out the ws MCP calls in flight on a harness whose steer replaces the
+	// running turn (holdsNotices); the user's own steered messages still go.
 	var take func(wsinbox.Entry) bool
 	if c.holdsNotices(ctl) {
-		take = func(e wsinbox.Entry) bool { return e.EventID == "" && e.Cron == nil }
+		take = func(e wsinbox.Entry) bool { return e.EventID == "" && e.Cron == nil && !e.SystemNotice }
 	}
 	if ctl.confirmSteer {
 		c.steerConfirmedLead(st, take)
