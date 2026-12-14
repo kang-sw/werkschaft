@@ -45,6 +45,27 @@ func TestPlaybookMailboxProfileAndInstructions(t *testing.T) {
 						t.Errorf("instructions hint %q: disabled=%v, body=%s", hint, disabled, body)
 					}
 				}
+				if disabled {
+					if got := strings.Count(body, wantMailboxCodeModeHint); got != 0 {
+						t.Errorf("disabled mailbox Code Mode hint count = %d, want 0:\n%s", got, body)
+					}
+					for _, absent := range []string{
+						"Your direct parent's mailbox address",
+						"Unless your playbook defines its own final-output contract",
+						"Continue a hosted child",
+					} {
+						if strings.Contains(body, absent) {
+							t.Errorf("disabled mailbox unexpectedly contains %q:\n%s", absent, body)
+						}
+					}
+				} else {
+					if got := strings.Count(body, wantMailboxCodeModeHint); got != 1 {
+						t.Errorf("enabled mailbox Code Mode hint count = %d, want 1:\n%s", got, body)
+					}
+					if !strings.Contains(body, "while continuing work. "+wantMailboxCodeModeHint) {
+						t.Errorf("enabled mailbox missing Code Mode hint adjacent to parent report:\n%s", body)
+					}
+				}
 				if !strings.Contains(body, "Your ws session key is `child`") || !strings.Contains(body, "Never use native subagents.") {
 					t.Fatalf("unrelated instructions lost: %s", body)
 				}
@@ -105,6 +126,12 @@ func TestPlaybookNoDelegatesProfileAndPrompt(t *testing.T) {
 			if strings.Contains(text, "Use ws") || strings.Contains(text, "Continue a hosted child") || !strings.Contains(text, "Never use the native tool.") {
 				t.Fatal(text)
 			}
+			if got := strings.Count(text, wantMailboxCodeModeHint); got != 1 {
+				t.Errorf("no-delegates child Code Mode hint count = %d, want 1:\n%s", got, text)
+			}
+			if !strings.Contains(text, "while continuing work. "+wantMailboxCodeModeHint) {
+				t.Errorf("no-delegates child missing Code Mode hint adjacent to parent report:\n%s", text)
+			}
 			for _, want := range []string{"Unless your playbook defines its own final-output contract", "with `mailbox.send` first", "one-line final output that starts with that status", hostedAsyncWaitGuidance} {
 				if !strings.Contains(text, want) {
 					t.Errorf("missing %q: %s", want, text)
@@ -137,18 +164,21 @@ func TestComposeInstructionsSpawnSteerByPermissionLevel(t *testing.T) {
 	baseSteer := "Never use the native `Agent` tool. " + hostedSpawnSteer
 
 	cases := []struct {
-		name      string
-		tools     []string
-		level     PermissionLevel
-		wantAll   []string
-		wantNoAny []string
+		name              string
+		tools             []string
+		level             PermissionLevel
+		wantCodeModeCount int
+		wantAll           []string
+		wantNoAny         []string
 	}{
 		{
-			name:  "read-only with delegates keeps spawn_playbook and mailbox, omits agent.spawn",
-			tools: AgentWSTools,
-			level: PermissionReadOnly,
+			name:              "read-only with delegates keeps spawn_playbook and mailbox, omits agent.spawn",
+			tools:             AgentWSTools,
+			level:             PermissionReadOnly,
+			wantCodeModeCount: 1,
 			wantAll: []string{
-				"Never use the native `Agent` tool. " + wantHostedReadOnlySpawnSteer,
+				"while continuing work. " + wantMailboxCodeModeHint,
+				"Never use the native `Agent` tool. " + wantChildReadOnlySpawnSteer,
 			},
 			wantNoAny: []string{
 				"Use ws `agent.spawn`",
@@ -156,23 +186,29 @@ func TestComposeInstructionsSpawnSteerByPermissionLevel(t *testing.T) {
 			},
 		},
 		{
-			name:  "read-only with delegates and no mailbox omits both agent.spawn and mailbox steer",
-			tools: []string{AgentSpawnPlaybookTool, "agent.spawn"},
-			level: PermissionReadOnly,
+			name:              "read-only with delegates and no mailbox omits both agent.spawn and mailbox steer",
+			tools:             []string{AgentSpawnPlaybookTool, "agent.spawn"},
+			level:             PermissionReadOnly,
+			wantCodeModeCount: 0,
 			wantAll: []string{
 				"Never use the native `Agent` tool. " + hostedSpawnPlaybookSteer,
 			},
 			wantNoAny: []string{
 				"Use ws `agent.spawn`",
 				"explicit render path",
+				"Your direct parent's mailbox address",
+				"Unless your playbook defines its own final-output contract",
 				"Continue a hosted child",
+				wantMailboxCodeModeHint,
 			},
 		},
 		{
-			name:  "read-only with agent.spawn only strips entire spawn steer",
-			tools: []string{"agent.spawn", "mailbox.send"},
-			level: PermissionReadOnly,
+			name:              "read-only with agent.spawn only strips entire spawn steer",
+			tools:             []string{"agent.spawn", "mailbox.send"},
+			level:             PermissionReadOnly,
+			wantCodeModeCount: 1,
 			wantAll: []string{
+				"while continuing work. " + wantMailboxCodeModeHint,
 				"Never use the native `Agent` tool.",
 			},
 			wantNoAny: []string{
@@ -182,26 +218,32 @@ func TestComposeInstructionsSpawnSteerByPermissionLevel(t *testing.T) {
 			},
 		},
 		{
-			name:  "workdir-write with delegates keeps full spawn steer",
-			tools: AgentWSTools,
-			level: PermissionWorkdirWrite,
+			name:              "workdir-write with delegates keeps full spawn steer",
+			tools:             AgentWSTools,
+			level:             PermissionWorkdirWrite,
+			wantCodeModeCount: 1,
 			wantAll: []string{
-				"Never use the native `Agent` tool. " + wantHostedSpawnSteer,
+				"while continuing work. " + wantMailboxCodeModeHint,
+				"Never use the native `Agent` tool. " + wantChildSpawnSteer,
 			},
 		},
 		{
-			name:  "full with delegates keeps full spawn steer",
-			tools: AgentWSTools,
-			level: PermissionFull,
+			name:              "full with delegates keeps full spawn steer",
+			tools:             AgentWSTools,
+			level:             PermissionFull,
+			wantCodeModeCount: 1,
 			wantAll: []string{
-				"Never use the native `Agent` tool. " + wantHostedSpawnSteer,
+				"while continuing work. " + wantMailboxCodeModeHint,
+				"Never use the native `Agent` tool. " + wantChildSpawnSteer,
 			},
 		},
 		{
-			name:  "workdir-write with agent.spawn only keeps raw spawn steer and omits spawn_playbook",
-			tools: []string{"agent.spawn", "mailbox.send"},
-			level: PermissionWorkdirWrite,
+			name:              "workdir-write with agent.spawn only keeps raw spawn steer and omits spawn_playbook",
+			tools:             []string{"agent.spawn", "mailbox.send"},
+			level:             PermissionWorkdirWrite,
+			wantCodeModeCount: 1,
 			wantAll: []string{
+				"while continuing work. " + wantMailboxCodeModeHint,
 				"Never use the native `Agent` tool. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`.",
 			},
 			wantNoAny: []string{
@@ -221,6 +263,9 @@ func TestComposeInstructionsSpawnSteerByPermissionLevel(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := string(raw)
+			if got := strings.Count(text, wantMailboxCodeModeHint); got != tc.wantCodeModeCount {
+				t.Errorf("Code Mode hint count = %d, want %d:\n%s", got, tc.wantCodeModeCount, text)
+			}
 			for _, want := range tc.wantAll {
 				if !strings.Contains(text, want) {
 					t.Errorf("missing %q in:\n%s", want, text)
