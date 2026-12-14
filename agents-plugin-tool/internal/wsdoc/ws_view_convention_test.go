@@ -27,6 +27,7 @@ func TestReadConventionWsView(t *testing.T) {
 			"popovers/side-sheets", "overview + beats",
 			"single-escaped entities", "editorial",
 			"flowchart TD", "360–720px", "440–720px", `height="auto"`,
+			"v:chart", `height?="auto|360"`, "Vega-Lite JSON", "data.values", "data.url", "literal body like `v:mermaid`",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s missing %q", name, want)

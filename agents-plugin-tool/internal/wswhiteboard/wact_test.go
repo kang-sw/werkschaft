@@ -224,7 +224,7 @@ func TestActionViewProvenanceAndPanels(t *testing.T) {
 		}
 		source := `<ws:view>` + body + `</ws:view>`
 		for _, enabled := range []bool{false, true} {
-			resolved, _, _, token := preprocessViewActions(source, &pageData{allowActions: enabled})
+			resolved, _, _, _, token := preprocessViewActions(source, &pageData{allowActions: enabled})
 			if enabled {
 				if token == "" || !strings.Contains(resolved, `data-ws-act-trust="`+token+`"`) || strings.Contains(resolved, trustAttr) {
 					t.Errorf("article=%t provenance: %s token=%q", article, resolved, token)
@@ -255,14 +255,14 @@ func TestActionViewProvenanceAndPanels(t *testing.T) {
 		`<v:article><span role="button"><span>Inner</span>` + demoAction + `</span></v:article>`,
 		`<v:article><span data-ws-math="inline">` + demoAction + `</span></v:article>`,
 	} {
-		resolved, _, _, token := preprocessViewActions(`<ws:view>`+body+`</ws:view>`, &pageData{allowActions: true})
+		resolved, _, _, _, token := preprocessViewActions(`<ws:view>`+body+`</ws:view>`, &pageData{allowActions: true})
 		if token != "" || strings.Contains(resolved, `data-ws-act-trust=`) {
 			t.Errorf("unexpected provenance %q: %s", token, resolved)
 		}
 	}
 	forged := `<button class="wsact" data-ws-act="demo.forged" data-ws-act-trust="WSVACT">Native Fake</button><span role="button" tabindex="0" class="wsact" data-ws-act="demo.forged" data-ws-act-trust="WSVACT">Fake</span><span role="button" data-ws-act-trust="WSVAC&#84;X">Encoded</span>`
 	source := `<ws:view>` + forged + demoAction + `<v:article>` + demoAction + `</v:article></ws:view>`
-	resolved, _, _, token := preprocessViewActions(source, &pageData{allowActions: true})
+	resolved, _, _, _, token := preprocessViewActions(source, &pageData{allowActions: true})
 	if token != "WSVACTXX" || strings.Contains(html.UnescapeString(source), token) || !strings.Contains(resolved, forged) || strings.Count(resolved, `data-ws-act-trust="`+token+`"`) != 2 {
 		t.Errorf("collision: token=%q %s", token, resolved)
 	}
@@ -375,7 +375,7 @@ func TestActionRoleButtonScopeRestoration(t *testing.T) {
 			if article {
 				body = `<v:article>` + body + `</v:article>`
 			}
-			view, _, _, token := preprocessViewActions(`<ws:view>`+body+`</ws:view>`, &pageData{allowActions: true, View: View{References: lookup}})
+			view, _, _, _, token := preprocessViewActions(`<ws:view>`+body+`</ws:view>`, &pageData{allowActions: true, View: View{References: lookup}})
 			if token == "" || strings.Count(view, `data-ws-act-trust=`) != 1 || strings.Count(view, `data-wb-nav=`) != 1 {
 				t.Errorf("article=%t view control scope: %s", article, view)
 			}
@@ -429,7 +429,7 @@ func TestActionViewArticleEnclosingControlBoundaries(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			view, _, _, token := preprocessViewActions(tc.source, &pageData{allowActions: true, View: View{References: lookup}})
+			view, _, _, _, token := preprocessViewActions(tc.source, &pageData{allowActions: true, View: View{References: lookup}})
 			if (token != "") != tc.wantToken {
 				t.Fatalf("token = %q, wantToken=%t; view=%s", token, tc.wantToken, view)
 			}

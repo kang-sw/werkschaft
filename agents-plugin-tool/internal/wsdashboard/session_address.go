@@ -1,14 +1,15 @@
 package wsdashboard
 
 import (
-	"os"
 	"path/filepath"
-	"strings"
 )
 
 // SessionAddressContext reads already-loaded identity evidence and resolves the
 // worktree's live HEAD from disk when available. The runner supplies fallback
-// values before its registration has reached the index.
+// values before its registration has reached the index. It runs on every
+// hosted turn admission and steer, so the HEAD lookup goes through a bounded
+// worktree -> <admin>/HEAD cache: warm calls cost one ReadFile, cold calls at
+// most three file operations, and never a git process or metadata walk.
 func (d *Daemon) SessionAddressContext(id, root, label string) (string, string, string) {
 	if d == nil {
 		return "", "", label
@@ -41,7 +42,7 @@ func (d *Daemon) SessionAddressContext(id, root, label string) (string, string, 
 	if worktree == "" {
 		worktree = root
 	}
-	if liveBranch, ok := liveWorktreeBranch(worktree); ok {
+	if liveBranch, ok := d.liveWorktreeBranch(worktree); ok {
 		branch = liveBranch
 	}
 	if repo != "" {
@@ -50,20 +51,19 @@ func (d *Daemon) SessionAddressContext(id, root, label string) (string, string, 
 	return repo, branch, label
 }
 
-func liveWorktreeBranch(worktree string) (string, bool) {
-	if worktree == "" {
-		return "", false
-	}
-	dirs, err := resolveGitDirs(worktree)
-	if err != nil {
-		return "", false
-	}
-	raw, err := os.ReadFile(filepath.Join(dirs.admin, "HEAD"))
-	if err != nil {
-		return "", false
-	}
-	if branch, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "ref: refs/heads/"); ok {
+// liveWorktreeBranch reports the worktree's live branch. A readable detached or
+// non-branch HEAD reports ("", true) so it overrides a stale rail branch; only
+// unknown HEAD evidence (missing, unreadable, empty, or the reftable
+// refs/heads/.invalid placeholder) reports false for the rail/registry
+// fallback.
+func (d *Daemon) liveWorktreeBranch(worktree string) (string, bool) {
+	branch, kind := d.worktreeHeads.lookup(worktree)
+	switch kind {
+	case worktreeHeadBranch:
 		return branch, true
+	case worktreeHeadNonBranch:
+		return "", true
+	default:
+		return "", false
 	}
-	return "", true
 }

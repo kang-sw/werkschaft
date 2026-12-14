@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 79553fd179533110
 sage-review-completeness-reviewed: 79553fd179533110
+completed: 2026-12-15
 ---
 
 # Cancel In-Flight Child startBackend on Daemon Shutdown and Defer Unstarted Turns Across Swap
@@ -539,3 +540,35 @@ Commands (host-neutral, D6):
   - `go test ./internal/... -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' -count=1`;
   - `GOOS=windows go vet ./...` from `agents-plugin-tool/`.
 - Record warning counts. Any new warning is resolved, not baselined.
+
+### Result (c42fa7622f) - 2026-12-15
+
+Landed in 80f23ab35b..c42fa7622f on `impl/develop/slimy-duly-patio`.
+
+- `49f833a0bc` adds the spine (D1/D2). It adds the `wsdashboard.AgentShutdownHost` interface; `Daemon.Close` calls it right after `close(d.stop)`, before any teardown and before the HTTP drain. It adds `Runner.BeginShutdown`, which sets `stopping` before calling `cancelStart`, and `Close` calls `BeginShutdown` first. `NewRunner` creates `startCtx`/`cancelStart`, and both are nil-guarded for test runners built as struct literals. It adds the `errRunnerStopping` sentinel in `durable_close.go`. In `startBackend`:
+  - Non-durable starts check `stopping` before they begin and use `startCtx`.
+  - Durable starts keep `context.Background()`. So does any backend that implements `durableStarter`: `WerkBackend.Start` calls `startLoop`, which stores the context as the loop's lifetime.
+  - A non-durable start error while stopping is normalized to `errRunnerStopping: <err>`. It is not categorized as `ErrLaunchFailed`, because a shutdown deferral is not a launch failure.
+- `814e33b2d3` implements D3 sites 1–6. Deviations:
+  - Site 2: the `startProcessOnce` guard applies to non-durable backends only. Durable start callers (`resumeDurableTurn`, durable compaction start) tolerate only `errDurableStopping`, and durable admission stays under `durableStopping`.
+  - Site 5: the send-failure branch writes `Queued` plus `Drained`/`Voided` itself while stopping. The pre-send write covers only `len(recs) > 0` and leaves out `Drained`/`Voided`, so a queue that existed only in memory would have been lost. `lastErr` keeps the real send error.
+- `b189af04e1` follows the intent of site 6: the slot2a→2b fallback on send failure is skipped while stopping, so the slot rotation cannot commit while its restart is refused.
+- `3ba2ba1764`, `51ea3e44a1` and `c42fa7622f` add the tests:
+  - Items 1, 2, 6 and 7 are in `wsagent/shutdown_start_cancel_test.go`.
+  - Items 4, 5, 8 and 9 are in `wsagent/shutdown_defer_sites_test.go`.
+  - Item 3 is in `wsdashboard/daemon_shutdown_order_test.go`.
+- D2 mapping re-verified: AGY, Codex and Pi-RPC use the start context only for the pre-start `ctx.Err()` check and the `open` handshake. Claude ignores it. No `Start` keeps the context or passes it to a goroutine.
+
+Verification:
+- The new tests pass individually, and pass 15/15 and 21/21 under `-race -count=3` with no data race.
+- `TestTestwaitRatchet|TestWindowsTestStaticGuards` over `./internal/...` passes.
+- `GOOS=windows go vet ./...` is clean, with 0 warnings.
+- `go test -race -count=1 ./internal/wsagent/ ./internal/wsdashboard/ -timeout 40m` failed only in tests this change does not touch:
+  - wsdashboard: `TestCompanionDirectorPublishes` and `TestCompanionBrainActivityStaleUpdatesNeverResurrectAfterClearHandoffOrABA` hit the `loadLockProfiles` data race already tracked by `261215-fix-wsdashboard-test-post-start-config-race`.
+  - wsdashboard: `TestProxyHTTPBodyLimitsAndShapes` hit a client timeout under load and passes with `-race -count=2` when run alone.
+  - wsagent: `TestKeepAwakeSettingChangesApplyToLiveTurns`, `TestDeleteIdleWorktreeParkedChild` and `TestAgyStallCutoffLateDeliveredToolCompletionNeverCuts` failed under full-suite load and pass with `-race -count=3` when run alone.
+  - wsagent: `TestPooledSummaryActionIODelta` fails deterministically on develop as well. It hardcodes the I/O site `wsagent/record.go:530`, which `f4eb5f859b` moved to `:532`, and this branch does not touch `record.go`.
+
+Out of scope, left as follow-ups:
+- A rotation that was already pending before `BeginShutdown` and completes with an error while stopping still settles `TurnFailed`: the `afterRotation` callback in `holdPendingProcessStart` and the `deferCompactRotation` callback. New rotations cannot start once stopping is set.
+- Recovery of an open turn after its native session goes missing (`native_session_recovery.go`). It is the same class as the ACP dead-session recovery that the ticket already excludes.

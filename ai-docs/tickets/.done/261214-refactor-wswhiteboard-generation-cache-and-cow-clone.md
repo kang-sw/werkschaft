@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d1a99bccecc980e7
 sage-review-completeness-reviewed: d1a99bccecc980e7
+completed: 2026-12-14
 ---
 
 # wswhiteboard Generation-Cached State Events, CoW TopicDoc Clone, and Per-Topic Timeline Cache
@@ -104,3 +105,109 @@ A live 30-second Go CPU/alloc pprof capture on the Office PC daemon (`PID 34764`
 4. **Tests, benchmarks, and verification (`w5090`):**
    - Unit + `-race` tests verifying: `PeekNotify` and `stateEvents` hit cache without `ensureFullLocked` on unchanged generation and immediately reflect mutations; `holdRev` advances on every hold change (`SetHold`, `SetHolds`, commit-time clears, `LoadArchive`) and refreshes affected timeline facts; cross-topic input batch changes refresh dependent topics; `coalesceCreated` leaves unmutated topics' `Entries` backing untouched; CoW clone rollback leaves prior snapshot immutable under concurrent reads (`-race`); incremental `displayProjectionLocked` / `timelineViewFacts` match full-recompute output identically across a 500-topic fixture; benchmark confirming major alloc/op and ns/op reduction on 500-topic single-topic update and `PeekNotify`.
    - Run `go vet ./...` and `go test -race ./internal/wswhiteboard`, plus targeted `go test -race ./internal/mcp -run Whiteboard` because `mcp/whiteboard_inputs.go` adopts the CoW accessor, from `agents-plugin-tool` on `w5090` (skipping unfiltered `-tags browser` per fast-verification policy).
+
+### Result (f12b19cc) - 2026-12-14
+
+What landed:
+- `76fba057` (Workstream 1 — generation-cached `stateEvents` & `PeekNotify` per `(3863)`):
+  - Added `boardStateEventsCache` on `BoardDB` keyed by `(generation, full)` caching parsed `stateEvent` slices, topic states, waiting declarations, hourly epoch, unblocked receipts, and open owner asks; cleared on write commits, `LoadArchive`, and `ensureFullLocked` (which also clears `noticeRevisionState`).
+  - Added `topicDirsRev` bumped on every `b.topicDirs` assignment/mutation (`CreateBoardDBWithBundles`, `openBoardDBHandle`, `LoadArchive`, `importState`, `loadMode`, `updateLockedWithBundles`).
+  - Cached non-due `planNotice` results per `(generation, full, noticeRevisionLocked(), topicDirsRev, reply)` with valid `[notBefore, next)` window reuse while keeping `planUnblocked` live per call over cached `stateEvents` with the caller's `TicketResolver`.
+  - Refactored `State.planNotice` and `State.planUnblocked` to scan `stateEvents` once instead of 6× and guarded `json.Unmarshal` on empty `BoardNotice`/`UnblockedReceipt`.
+  - Added cache-hit, cold-lazy load, invalidation, clock-skew, live `TicketResolver`, and uncached parity tests in `board_notice_test.go`.
+- `66867f11` (Workstream 2 — commit-path CoW `TopicDoc.Entries` clone per `(3862)`):
+  - Preserved `State.clone()` and `TopicDoc.clone()` as zero-aliasing deep copies (`TestStateCloneSharesNothing` and `Snapshot()`/`State()` contracts untouched).
+  - Added commit-path-only `TopicDoc.cloneCoW()` and `State.cloneCoW()` clipping non-empty `Entries` via `[:len:len]` and copy-on-first-write `TopicDoc.MutableEntries()` / `State.MutableTopicEntries(topic)`.
+  - Adopted `cloneCoW()` in `updateLockedWithBundles` (`board_db_write.go:76`, keeping `work.clone()` at line 91 per `(3862)`), `applyCommands` when `!state.shared` (`store.go:725`), and `update_summaries.go:187`.
+  - Routed in-place `Entry` mutations through `MutableEntries()`/`MutableTopicEntries()` in `topic_state.go`, `reply_pairing.go`, and `mcp/whiteboard_inputs.go`; optimized `coalesceCreated` (`history_items.go`) to skip unmutated topics with zero entry-slice allocations.
+  - Added CoW sharing/clipping, mutation isolation, `coalesceCreated` skip, rollback `-race` tests (`state_clone_test.go`), and `TestStampBoardInputsCoWIsolation` (`mcp/whiteboard_inputs_test.go`).
+- `43c633b1` (Workstream 3 — `holdRev`, incremental `displayProjectionLocked`, and immutable per-topic `timelineViewFacts` cache per `(3864)`/`(3865)`):
+  - Added `holdRev` bumped on every hold mutation without bumping `generation` (`SetHold`, `SetHolds`, commit-time hold clears, `LoadArchive`, `loadHoldsLocked`), plus monotonic per-topic `topicEntryRev` and `topicItemsRev`.
+  - Added complete `batchSeqTopics` / `topicBatchSeqs` index updated only after `tx.Commit` so cross-topic input batch `Seq` updates dirty only dependent topics without 500-topic DeepEqual sweeps.
+  - Made `displayProjectionLocked` incremental for non-structural updates and hold changes (rebuilding only dirty `displayTopic` rows and recomputing `boardMetadata` with map-indexed doc lookups), forcing full rebuild on create/rename/delete/reorder/`LoadArchive`/reset, and filtering warm projections in `DisplayTopics(names)` while keeping cold lazy `DisplayTopics` scoped to requested rows.
+  - Added immutable per-topic `timelineViewFacts` caching on `BoardDisplayProjection` keyed by `(entryRev, itemsRev, holdRev, loc)` (bounded to 4 distinct `*time.Location`s, lock-free warm snapshot publication via `atomic.Pointer`, clipped cached slices).
+  - Added 500-topic full-vs-incremental HTML/View golden parity, `holdRev`, cross-topic batch `Seq` invalidation + rollback, warm/cold `DisplayTopics`, and concurrent `-race` tests (`board_db_display_test.go`).
+- `2239b120` & `baa8b58f` (500-topic benchmarks):
+  - Added `board_500_bench_test.go` (`BenchmarkBoardDB500Clone`, `BenchmarkBoardDB500PeekNotify`, `BenchmarkBoardDB500SingleTopicUpdate`, `BenchmarkBoardDB500BuildView`) with pre-migrated legacy content panels and per-topic batch sequences.
+- `f12b19cc` (CoW callback contract & test alignment):
+  - Documented the `BoardDB.Update`/`UpdateWithBundles` CoW `TopicDoc.Entries` callback contract in `board_db_write.go` and updated `TestBoardDBRejectsEntryRewriteOrRemoval/rewrite` (`board_db_write_test.go`) to detach via `MutableEntries()` before testing append-only rewrite rejection.
+
+Decisions & deviations:
+- Local `exec.lock_profiles` is empty on this host (`""`), so all verification and benchmark commands ran locally via `ws/exec.locked` without a machine-local `profile` (standing host-neutral guidance `(3909)=a`).
+- `TestBoardDBRejectsEntryRewriteOrRemoval/rewrite` previously wrote directly to `state.Topics[0].Entries[0].Text` inside `board.Update`, which bypassed the `(3862)` CoW callback contract and mutated committed `b.state` in place; updated to call `state.Topics[0].MutableEntries()[0].Text = "changed"` and documented the contract on `BoardDB.Update`/`UpdateWithBundles`.
+
+Verification (from `agents-plugin-tool/`, `env -u WS_MCP_NAMESPACE`, on `f12b19cc`):
+- `go vet ./...` && `GOOS=windows go vet ./...`: PASS
+- `go test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil`: PASS (`3.976s`)
+- `go test -race -count=1 -timeout 25m ./internal/wswhiteboard`: PASS (`633.781s`)
+- `go test -race -count=1 -timeout 20m ./internal/mcp -run Whiteboard`: PASS (`126.926s`)
+- `go test -race -count=1 -timeout 15m ./internal/wsdashboard -run Whiteboard`: PASS (`11.630s`)
+- `GOMAXPROCS=2 go test -race -count=5 -timeout 20m -run 'TestBoardDBDisplay(500Topic|CrossTopic|TopicsFilters|TimelineCache|OwnsSelected|ScopeAndLookup)|TestBoardDBHoldRev|TestBoardDBPeekNotify|TestCoW|TestCoalesceCreated|TestBoardDBRejects|TestBoardDBUpdateDelta|TestBoardDBHolds' ./internal/wswhiteboard`: PASS (`196.246s`)
+- `go test -bench=BenchmarkBoardDB500 -benchmem -benchtime=200ms -run=^$ ./internal/wswhiteboard` (Apple M3 Max):
+  - `BenchmarkBoardDB500Clone/full_clone-16`: `1440903 ns/op`, `4472441 B/op`, `4822 allocs/op`
+  - `BenchmarkBoardDB500Clone/cow_clone-16`: `119666 ns/op`, `283928 B/op`, `1820 allocs/op` (~12.0× faster, ~15.8× less alloc bytes)
+  - `BenchmarkBoardDB500PeekNotify/uncached_state-16`: `23490796 ns/op`, `34944714 B/op`, `103144 allocs/op`
+  - `BenchmarkBoardDB500PeekNotify/cached_board_db-16`: `8619 ns/op`, `936 B/op`, `7 allocs/op` (~2725× faster, ~37334× less alloc bytes)
+  - `BenchmarkBoardDB500BuildView/full_build_view-16`: `64444354 ns/op`, `199477174 B/op`, `410618 allocs/op`
+  - `BenchmarkBoardDB500BuildView/projected_cached-16`: `12774632 ns/op`, `65802262 B/op`, `57671 allocs/op` (~5.0× faster, ~7.1× fewer allocs)
+  - `BenchmarkBoardDB500SingleTopicUpdate/update_only-16`: `104704469 ns/op`, `70417436 B/op`, `244965 allocs/op`
+  - `BenchmarkBoardDB500SingleTopicUpdate/update_and_projected_view-16`: `75902528 ns/op`, `140309816 B/op`, `305202 allocs/op`
+- Reviews: parallel `code-review-lite` (`clean`, Remaining: none) and `code-review-performance:medium` (`clean`, Remaining: none) over `5d479160e246..f12b19cc37e3`.
+
+#### Edition (7cc0248f) - 2026-12-14
+
+Independent lead delta review remediation (`b4fc7b2f5c22..7cc0248f750b`, all 14 findings from `code-review-lite:large` C1–C2/I1–I3/M1–M2 and `code-review-performance:large` P1–P7):
+
+- `fcdefca5` (C1, C2, I3, P6 — CoW isolation & controlled `BoardDB.Apply` path):
+  - Restored full deep-copy isolation (`b.state.clone()` on entry + post-no-op detach clone before commit) at unrestricted `BoardDB.Update` / `UpdateWithBundles` and restored the direct `rewrite` rejection test alongside `rewrite-mutable`, plus error/no-op/retained-pointer isolation tests (`board_db_write_test.go`).
+  - Restricted `cloneCoW()` to controlled internal paths (`updateLockedCoW`/`updateCoW` for `Notify`, `RecordAgentLifecycle`, `RecordDashboardAnswer`) and added `BoardDB.Apply(commands, env, afterApply)` wired into MCP `whiteboard.update` (`sessionStore.applyWhiteboardObserved`, sharing core inbox stamping logic with `stampBoardInputs`).
+  - Made `TopicDoc.MutableEntries()` deep-clone every `Entry` via `Entry.clone()` (C2); constructed `WaitingOn` prior to `appendEntry` (`appendStateEventWaiting`) and skipped `MutableEntries()` in `finishReplyPairingsWithOwned` for already-detached topic slices (P6).
+  - Hardened `TestCoWBoardDBUpdateRollbackRace` with pre-assertion `t.Cleanup`, populated projection/lookup checks, nested payload coverage, and causal `wstestutil.WaitSignal` reader synchronization during live callback edits (I3).
+- `4b5e60a8` & `7cc0248f` (I2, P3, M2 — notice cache clock & residency):
+  - Normalized `nowWall := now.Round(0)` in `BoardDB.PeekNotify` and `planNoticeFromParsed` so monotonic-bearing `time.Now()` cannot mask backward wall-clock jumps; added wall-only bound regression test (I2).
+  - Dropped raw `parsed.events`, `boardNotices`, and `unblockedReceipts` after two-pass folding in `buildParsedStateEvents`; retained only active implementing run coverage, current hourly epoch, active `waitingCandidates`, per-reply `maxNoticeSent` (for future-clock diagnostics), and up to `maxCachedReplyStates=64` most-recently-seen replies with exact single-reply overflow fallback (P3; 0 allocs/op on warm `PeekNotify` hits).
+  - Replaced tautological parity checks in `TestBoardDBPeekNotifyMatchesUncachedPlanParity` with independent scenario expectations (M2).
+- `38f83b64` (P1, P2, P4, P5, I1, M1 — display summaries, `folderKeys`, bounded batch/timeline caches):
+  - Separated published projection invalidation (`dirtyDisplayFull = true` per `(3865)`) from persisted SQLite `display_summary` invalidation (`prior = b.display` preserved on structural create/delete/rename/reorder; full `DELETE` reset only when `b.display == nil` or `LoadedAt` changes), verified via SQLite triggers (`<= 6` upserts when adding topic 501; P1).
+  - Replaced `slices.Contains` in `folderKeys` with a seen-set, reused ordered keys across `boardDeltaChanges` / `displayProjectionLocked` / `displayTopicsColdLocked`, and updated only dirty topic revisions on nonstructural commits (P2).
+  - Maintained `batchSeqTopics` / `topicBatchSeqs` incrementally from appended entry suffixes (`topicIndexedLen`), bounded by `maxBatchSeqIndexSeqs = 256` and `maxBatchSeqIndexBytes = 64 KiB` with `batchSeqFloor` resident-authority fallback for evicted sequences (P4).
+  - Added deep-clone isolation (`cloneTimelineParts` / `cloneAskGroups`) on both cache miss admission and cache hit return so caller view mutations cannot corrupt cached or harvested timelines (I1).
+  - Moved timeline cache lookup/admission after `shown`/`capped` window selection (admitting only `shown` topics; deferred topics remain computed for history/hydration parity without cache admission) and bounded combined inherited + warmed residency to `4` locations, `128` entries, `ClosedCap` (30) closed-idle entries, and `4 MiB`, retiring idle closed topics oldest-first (P5).
+  - Fixed `TestBoardDBDisplayTimelineCacheConcurrentRace` to set positive `Entry.Seq = work.Seq` and assert cross-topic input header propagation (M1).
+- `a8536334` (P7 — valid 500-topic fixture & apples-to-apples base-vs-head benchmarks):
+  - Fixed `benchBoard500()` (50 open + 450 closed = 80 shown + 420 deferred, valid `TopicRun.ID` matching entry IDs, valid RFC3339Nano timestamps, valid `[]inputHeader` JSON objects, valid `boardNotice` receipts) with `TestBenchBoard500FixtureValid` verifying zero diagnostics.
+  - Split strictly base-compatible warm `BoardDB` benchmarks (`board_500_bench_test.go`) from HEAD-only CoW `Apply` and `cloneCoW` helper microbenchmarks (`board_500_cow_bench_test.go`).
+
+Matched base (`5d479160e246`, temporary leased worktree via `ws/worktree.acquire`, subsequently released) vs HEAD (`a8536334` uncontended / `7cc0248f` identical benchmark code under concurrent `-race` load) on Apple M3 Max (`env -u WS_MCP_NAMESPACE go test -bench=BenchmarkBoardDB500 -benchmem -benchtime=200ms -run=^$ ./internal/wswhiteboard`):
+- Warm `BoardDB.PeekNotify` (`warm_board_db`):
+  - Base `5d479160`: `9,127,003 ns/op`, `18,307,716 B/op`, `103,550 allocs/op`
+  - HEAD `a8536334` (`7cc0248f`): `56,503 ns/op` (`34,603 ns/op`), `0 B/op`, `0 allocs/op` (**161×–264× faster, 0 B/op, 0 allocs/op**)
+- Single-topic stamped update (`update_stamped` on base vs production MCP `ApplyCoW/apply_stamped` and unrestricted `update_stamped` on HEAD):
+  - Base `5d479160` (`update_stamped`): `148.05 ms/op`, `103.92 MB/op`, `348,317 allocs/op`
+  - HEAD `a8536334` (`ApplyCoW/apply_stamped`): `62.08 ms/op`, `69.23 MB/op`, `298,554 allocs/op` (**2.38× faster, -33.4% alloc bytes**; `7cc0248f`: `66.53 MB/op`, `299,582 allocs/op`)
+  - HEAD `a8536334` (`SingleTopicUpdate/update_stamped`, unrestricted full isolation): `68.10 ms/op`, `78.99 MB/op`, `309,168 allocs/op` (**2.17× faster, -24.0% alloc bytes**)
+- Stamped update + `DisplayProjection` + `BuildProjectedView`:
+  - Base `5d479160` (`update_and_projected_view`): `178.70 ms/op`, `242.17 MB/op`, `474,679 allocs/op`
+  - HEAD `a8536334` (`ApplyCoW/apply_and_projected_view`): `90.93 ms/op`, `200.55 MB/op`, `419,441 allocs/op` (**1.97× faster, -17.2% alloc bytes**)
+- Stamped update + `DisplayTopics` + `BuildProjectedView`:
+  - Base `5d479160` (`update_and_display_topics`): `146.47 ms/op`, `105.62 MB/op`, `357,189 allocs/op`
+  - HEAD `a8536334` (`ApplyCoW/apply_and_display_topics`): `66.05 ms/op`, `72.99 MB/op`, `310,687 allocs/op` (**2.22× faster, -30.9% alloc bytes**)
+- Warm `DisplayProjection` + `BuildProjectedView`:
+  - `projected_warm_100_open` (100 open topics within 128-entry timeline cache budget): Base `6.18 ms/op`, `27.03 MB/op`, `24,161 allocs/op` -> HEAD `3.29 ms/op`, `15.01 MB/op`, `13,619 allocs/op` (**1.88× faster, -44.5% alloc bytes**)
+  - `projected_warm_500` (50 open + 450 closed; 80 shown cached, 420 deferred uncached per P5 budget): Base `27.07 ms/op`, `137.08 MB/op`, `124,000 allocs/op` -> HEAD `26.59 ms/op`, `127.44 MB/op`, `115,620 allocs/op` (**1.02× faster, -7.0% alloc bytes**)
+  - `display_topics_warm` (3 requested topics on 500-topic board): Base `3.19 ms/op`, `3.74 MB/op`, `11,049 allocs/op` -> HEAD `2.31 ms/op`, `3.94 MB/op`, `11,628 allocs/op` (**1.38× faster**)
+- Topic append (`TopicAppend/add_topic` adding topic 501 to warm 500-topic board):
+  - Base `5d479160`: `196.01 ms/op`, `159.46 MB/op`, `514,794 allocs/op`
+  - HEAD `a8536334`: `104.20 ms/op`, `114.70 MB/op`, `446,779 allocs/op` (**1.88× faster, -28.1% alloc bytes**)
+- Isolated helper microbenchmark (`BenchmarkBoardDB500HelperClone`, HEAD only):
+  - `full_clone`: `997,592 ns/op`, `4,669,536 B/op`, `4,827 allocs/op` vs `cow_clone`: `76,396 ns/op`, `333,168 B/op`, `1,825 allocs/op` (**13.1× faster, -92.9% alloc bytes**)
+
+Verification on `7cc0248f` (from `agents-plugin-tool/`, `env -u WS_MCP_NAMESPACE`, local `ws/exec.locked` without `profile`/`lane`):
+- `gofmt -l` on all Go files changed across `5d479160e246..7cc0248f750b`: empty (clean)
+- `go vet ./...` && `GOOS=windows go build ./...` && `GOOS=windows go vet ./...`: PASS
+- `go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: PASS (`3.579s`)
+- `go test -race -count=1 -timeout 25m ./internal/wswhiteboard`: PASS (`717.461s`)
+- `GOMAXPROCS=2 go test -race -count=5 -timeout 25m ./internal/wswhiteboard -run 'TestCoW|TestBoardDB|TestStateClone|TestTimelineCache|TestApply|TestBenchBoard500'`: PASS (`744.332s`)
+- `go test -race -count=1 -timeout 15m ./internal/mcp -run 'TestWhiteboard|TestStampBoardInputs|TestNudge'`: PASS (`109.850s`)
+- `go test -race -count=1 -timeout 15m ./internal/wsdashboard -run Whiteboard`: PASS (`10.195s`)
+- Note: an earlier broader `go test -race -count=1 ./internal/mcp -run 'TestWhiteboard|TestStampBoardInputs|TestDashboard|TestNudge'` hit a single unrelated `TempDir RemoveAll cleanup` flake on `TestDashboardIntakeKeepsTheTurnEndReason`, which subsequently passed 5/5 in isolation (`go test -race -count=5 -run '^TestDashboardIntakeKeepsTheTurnEndReason$' ./internal/mcp`: PASS, `3.142s`).

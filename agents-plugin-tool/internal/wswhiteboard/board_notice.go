@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -47,54 +48,353 @@ func eligibleState(v TopicStateView) bool {
 // Epochs follow numeric global history, including closed topics. Neither topic
 // order, equal timestamps nor late imported recaps can establish an epoch.
 func (s *State) hourlyEpoch() (string, time.Time) {
-	views := map[string]TopicStateView{}
-	id := ""
-	var at time.Time
-	count := 0
-	for _, event := range s.stateEvents() {
-		was := eligibleState(views[event.topic])
-		foldStateEvent(views, event)
-		is := eligibleState(views[event.topic])
-		if was && !is {
-			count--
-		}
-		if !was && is {
-			count++
-			if count == 1 {
-				id = event.entry.ID
-				at, _ = time.Parse(time.RFC3339Nano, event.entry.At)
-			}
-		}
-		if count == 0 {
-			id, at = "", time.Time{}
-		}
-	}
-	return id, at
+	return hourlyEpochFromEvents(s.stateEvents())
 }
 
-func parseBoardNotice(e Entry, reply string) (boardNotice, bool) {
+func parseAnyBoardNotice(e Entry) (boardNotice, time.Time, bool) {
 	var n boardNotice
-	if json.Unmarshal(e.BoardNotice, &n) != nil || n.V != 1 || n.ReplyID != reply || len(n.Reasons) == 0 {
-		return n, false
+	if len(e.BoardNotice) == 0 || json.Unmarshal(e.BoardNotice, &n) != nil || n.V != 1 || len(n.Reasons) == 0 {
+		return n, time.Time{}, false
 	}
 	at, err := time.Parse(time.RFC3339Nano, n.SentAt)
 	if canonical, ok := stateTimestamp(at); err != nil || !ok || canonical != n.SentAt || n.SentAt != e.At {
-		return n, false
+		return n, time.Time{}, false
 	}
 	for i, reason := range n.Reasons {
 		if reason != "hourly" && reason != "overdue" || slices.Contains(n.Reasons[:i], reason) {
-			return n, false
+			return n, time.Time{}, false
 		}
 	}
 	if slices.Contains(n.Reasons, "hourly") && folderNumber(n.HourlyEpoch, "e") == 0 {
-		return n, false
+		return n, time.Time{}, false
 	}
 	for _, c := range n.Covered {
 		if !folderDirID(c.TopicDir) || folderNumber(c.RunID, "e") == 0 || folderNumber(c.ETAEntry, "e") == 0 {
-			return n, false
+			return n, time.Time{}, false
 		}
 	}
+	return n, at, true
+}
+
+func parseBoardNotice(e Entry, reply string) (boardNotice, bool) {
+	n, _, ok := parseAnyBoardNotice(e)
+	if !ok || n.ReplyID != reply {
+		return n, false
+	}
 	return n, true
+}
+
+const (
+	maxCachedReplyStates = 64
+	replyBloomWords      = 16
+	replyBloomBits       = replyBloomWords * 64
+	replyBloomProbes     = 4
+)
+
+func replyBloomHashes(reply string) (uint64, uint64) {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	h1 := uint64(offset64)
+	h2 := uint64(0x9e3779b97f4a7c15) ^ uint64(len(reply))
+	for i := 0; i < len(reply); i++ {
+		b := uint64(reply[i])
+		h1 ^= b
+		h1 *= prime64
+		h2 ^= b + 0x9e3779b97f4a7c15 + (h2 << 6) + (h2 >> 2)
+		h2 *= 0xbf58476d1ce4e5b9
+	}
+	h1 ^= h1 >> 30
+	h1 *= 0xbf58476d1ce4e5b9
+	h1 ^= h1 >> 27
+	h1 *= 0x94d049bb133111eb
+	h1 ^= h1 >> 31
+
+	h2 ^= h2 >> 30
+	h2 *= 0xbf58476d1ce4e5b9
+	h2 ^= h2 >> 27
+	h2 *= 0x94d049bb133111eb
+	h2 ^= h2 >> 31
+	h2 |= 1
+	return h1, h2
+}
+
+func addReplyBloom(bits *[replyBloomWords]uint64, reply string) {
+	h1, h2 := replyBloomHashes(reply)
+	for k := uint64(0); k < replyBloomProbes; k++ {
+		bit := (h1 + k*h2) & (replyBloomBits - 1)
+		bits[bit>>6] |= uint64(1) << (bit & 63)
+	}
+}
+
+func replyBloomMayContain(bits *[replyBloomWords]uint64, reply string) bool {
+	h1, h2 := replyBloomHashes(reply)
+	for k := uint64(0); k < replyBloomProbes; k++ {
+		bit := (h1 + k*h2) & (replyBloomBits - 1)
+		if bits[bit>>6]&(uint64(1)<<(bit&63)) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+type coveredReceipt struct {
+	id       int
+	revision string
+	sent     time.Time
+}
+
+type activeRunKey struct {
+	runID    string
+	etaEntry string
+}
+
+type unblockedReceiptKey struct {
+	topic       string
+	declaration string
+}
+
+type replyNoticeState struct {
+	covered        map[noticeCoverage]coveredReceipt
+	hourly         time.Time
+	hourlyID       int
+	hourlyRevision string
+	maxNoticeSent  time.Time
+	hasNoticeSent  bool
+	unblockedSent  map[unblockedReceiptKey]struct{}
+}
+
+type waitingCandidate struct {
+	topic       string
+	label       string
+	decl        waitingDeclaration
+	ticketStems []string
+	targetsText string
+}
+
+type parsedStateEvents struct {
+	topicStates         map[string]TopicStateView
+	waitingDecls        map[string]waitingDeclaration
+	hourlyEpoch         string
+	hourlyAt            time.Time
+	openOwnerAsks       map[string]int
+	waitingCandidates   []waitingCandidate
+	activeRuns          map[activeRunKey]struct{}
+	activeWaitingDecls  map[string]struct{}
+	replies             map[string]replyNoticeState
+	repliesOverflowed   bool
+	evictedRepliesBloom [replyBloomWords]uint64
+
+	fallbackMu         sync.Mutex
+	fallbackReplies    map[string]replyNoticeState
+	replyFallbackScans uint64
+}
+
+func foldBoardNoticeIntoReply(rs *replyNoticeState, id int, n boardNotice, sent time.Time, epoch string, activeRuns map[activeRunKey]struct{}) {
+	if !rs.hasNoticeSent || sent.After(rs.maxNoticeSent) {
+		rs.maxNoticeSent = sent
+		rs.hasNoticeSent = true
+	}
+	// Every full overdue section covers its entries, including hourly-only sends.
+	for _, c := range n.Covered {
+		if _, active := activeRuns[activeRunKey{runID: c.RunID, etaEntry: c.ETAEntry}]; !active {
+			continue
+		}
+		if rs.covered == nil {
+			rs.covered = map[noticeCoverage]coveredReceipt{}
+		}
+		if id > rs.covered[c].id {
+			rs.covered[c] = coveredReceipt{id: id, revision: n.Revision, sent: sent}
+		}
+	}
+	if n.HourlyEpoch == epoch && slices.Contains(n.Reasons, "hourly") {
+		if sent.After(rs.hourly) {
+			rs.hourly = sent
+		}
+		if id > rs.hourlyID {
+			rs.hourlyID, rs.hourlyRevision = id, n.Revision
+		}
+	}
+}
+
+func foldUnblockedIntoReply(rs *replyNoticeState, r unblockedReceipt, activeWaitingDecls map[string]struct{}) {
+	if _, active := activeWaitingDecls[r.Declaration]; !active {
+		return
+	}
+	if rs.unblockedSent == nil {
+		rs.unblockedSent = map[unblockedReceiptKey]struct{}{}
+	}
+	rs.unblockedSent[unblockedReceiptKey{topic: r.Topic, declaration: r.Declaration}] = struct{}{}
+}
+
+func (p *parsedStateEvents) replyState(s *State, reply string) replyNoticeState {
+	if rs, ok := p.replies[reply]; ok {
+		return rs
+	}
+	if !p.repliesOverflowed || s == nil {
+		return replyNoticeState{}
+	}
+	if !replyBloomMayContain(&p.evictedRepliesBloom, reply) {
+		return replyNoticeState{}
+	}
+	p.fallbackMu.Lock()
+	defer p.fallbackMu.Unlock()
+	if rs, ok := p.fallbackReplies[reply]; ok {
+		return rs
+	}
+	p.replyFallbackScans++
+	var rs replyNoticeState
+	for _, doc := range s.Topics {
+		for _, e := range doc.Entries {
+			if e.Kind != EntrySystem || e.Imported || e.ItemID != 0 {
+				continue
+			}
+			if len(e.BoardNotice) > 0 {
+				if n, sent, ok := parseAnyBoardNotice(e); ok && n.ReplyID == reply {
+					foldBoardNoticeIntoReply(&rs, folderNumber(e.ID, "e"), n, sent, p.hourlyEpoch, p.activeRuns)
+				}
+			}
+			if len(e.UnblockedReceipt) > 0 {
+				if r, ok := parseUnblockedReceipt(e); ok && r.ReplyID == reply {
+					foldUnblockedIntoReply(&rs, r, p.activeWaitingDecls)
+				}
+			}
+		}
+	}
+	if p.fallbackReplies == nil {
+		p.fallbackReplies = make(map[string]replyNoticeState)
+	} else if len(p.fallbackReplies) >= maxCachedReplyStates {
+		clear(p.fallbackReplies)
+	}
+	p.fallbackReplies[reply] = rs
+	return rs
+}
+
+func buildParsedStateEvents(s *State) *parsedStateEvents {
+	events := s.stateEvents()
+	epoch, at := hourlyEpochFromEvents(events)
+	topicStates := topicStatesFromEvents(events)
+	waitingDecls := waitingDeclarationsFromEvents(events)
+	openOwnerAsks := s.openOwnerAsks()
+
+	var activeRuns map[activeRunKey]struct{}
+	for topic, v := range topicStates {
+		if s.topicClosed(topic) || !eligibleState(v) || v.State.Value != StateImplementing || v.State.Run == nil {
+			continue
+		}
+		if activeRuns == nil {
+			activeRuns = map[activeRunKey]struct{}{}
+		}
+		activeRuns[activeRunKey{runID: v.State.Run.ID, etaEntry: v.State.Entry}] = struct{}{}
+	}
+
+	waitingCandidates, activeWaitingDecls := buildWaitingCandidates(s, topicStates, waitingDecls, openOwnerAsks)
+
+	var (
+		lastSeen          map[string]int
+		replies           map[string]replyNoticeState
+		repliesOverflowed bool
+		evictedBloom      [replyBloomWords]uint64
+	)
+	for i, event := range events {
+		e := event.entry
+		if len(e.BoardNotice) > 0 {
+			if n, sent, ok := parseAnyBoardNotice(e); ok {
+				if lastSeen == nil {
+					lastSeen = map[string]int{}
+					replies = map[string]replyNoticeState{}
+				}
+				lastSeen[n.ReplyID] = i
+				rs := replies[n.ReplyID]
+				foldBoardNoticeIntoReply(&rs, folderNumber(e.ID, "e"), n, sent, epoch, activeRuns)
+				replies[n.ReplyID] = rs
+			}
+		}
+		if len(e.UnblockedReceipt) > 0 {
+			if r, ok := parseUnblockedReceipt(e); ok {
+				if lastSeen == nil {
+					lastSeen = map[string]int{}
+					replies = map[string]replyNoticeState{}
+				}
+				lastSeen[r.ReplyID] = i
+				rs := replies[r.ReplyID]
+				foldUnblockedIntoReply(&rs, r, activeWaitingDecls)
+				replies[r.ReplyID] = rs
+			}
+		}
+	}
+	if len(lastSeen) > maxCachedReplyStates {
+		repliesOverflowed = true
+		type replyOrder struct {
+			id      string
+			lastIdx int
+		}
+		ranked := make([]replyOrder, 0, len(lastSeen))
+		for id, idx := range lastSeen {
+			ranked = append(ranked, replyOrder{id: id, lastIdx: idx})
+		}
+		slices.SortFunc(ranked, func(a, b replyOrder) int {
+			if a.lastIdx != b.lastIdx {
+				return b.lastIdx - a.lastIdx
+			}
+			return strings.Compare(b.id, a.id)
+		})
+		kept := make(map[string]replyNoticeState, maxCachedReplyStates)
+		for _, item := range ranked[:maxCachedReplyStates] {
+			kept[item.id] = replies[item.id]
+		}
+		for _, item := range ranked[maxCachedReplyStates:] {
+			addReplyBloom(&evictedBloom, item.id)
+		}
+		replies = kept
+	}
+
+	return &parsedStateEvents{
+		topicStates:         topicStates,
+		waitingDecls:        waitingDecls,
+		hourlyEpoch:         epoch,
+		hourlyAt:            at,
+		openOwnerAsks:       openOwnerAsks,
+		waitingCandidates:   waitingCandidates,
+		activeRuns:          activeRuns,
+		activeWaitingDecls:  activeWaitingDecls,
+		replies:             replies,
+		repliesOverflowed:   repliesOverflowed,
+		evictedRepliesBloom: evictedBloom,
+	}
+}
+
+type boardStateEventsCache struct {
+	generation int
+	full       bool
+	parsed     *parsedStateEvents
+}
+
+type noticePlanCacheHeader struct {
+	generation     int
+	full           bool
+	noticeRevision string
+	topicDirsRev   uint64
+}
+
+type cachedNoticePlan struct {
+	notBefore time.Time
+	next      time.Time
+}
+
+func (b *BoardDB) stateEventsCacheLocked() *parsedStateEvents {
+	if b.stateEventsCache != nil && b.stateEventsCache.generation == b.generation && b.stateEventsCache.full == b.full {
+		return b.stateEventsCache.parsed
+	}
+	parsed := buildParsedStateEvents(b.state)
+	b.stateEventsCache = &boardStateEventsCache{
+		generation: b.generation,
+		full:       b.full,
+		parsed:     parsed,
+	}
+	b.stateEventsComputes++
+	return parsed
 }
 
 func sooner(a, b time.Time) time.Time {
@@ -112,50 +412,35 @@ func (s *State) planNotice(reply string, dirs map[string]string, now time.Time, 
 	if revision == "" {
 		revision = s.boardRevision()
 	}
+	if _, ok := stateTimestamp(now); !ok {
+		return noticePlan{receipt: boardNotice{V: 1, ReplyID: reply, Revision: revision, Covered: []noticeCoverage{}}}
+	}
+	return s.planNoticeFromParsed(reply, dirs, now, revision, buildParsedStateEvents(s))
+}
+
+func (s *State) planNoticeFromParsed(reply string, dirs map[string]string, now time.Time, revision string, parsed *parsedStateEvents) noticePlan {
+	if revision == "" {
+		revision = s.boardRevision()
+	}
+	now = now.Round(0)
 	p := noticePlan{receipt: boardNotice{V: 1, ReplyID: reply, Revision: revision, Covered: []noticeCoverage{}}}
 	if _, ok := stateTimestamp(now); !ok {
 		return p
 	}
-	views := s.TopicStates()
-	epoch, activation := s.hourlyEpoch()
+	if parsed == nil {
+		parsed = buildParsedStateEvents(s)
+	}
+	views := parsed.topicStates
+	epoch, activation := parsed.hourlyEpoch, parsed.hourlyAt
 	// A matching older receipt is not evidence that the current revision was
 	// notified: authority can return to an earlier fingerprint after a revert.
 	// Retain only the newest receipt for each covered run and hourly epoch.
-	type coveredReceipt struct {
-		id       int
-		revision string
-		sent     time.Time
-	}
-	covered := map[noticeCoverage]coveredReceipt{}
-	var hourly time.Time
-	var hourlyID int
-	hourlyRevision := ""
-	future := false
-	for _, event := range s.stateEvents() {
-		n, ok := parseBoardNotice(event.entry, reply)
-		if !ok {
-			continue
-		}
-		sent, _ := time.Parse(time.RFC3339Nano, n.SentAt)
-		if sent.After(now) {
-			future = true
-		}
-		// Every full overdue section covers its entries, including hourly-only sends.
-		id := folderNumber(event.entry.ID, "e")
-		for _, c := range n.Covered {
-			if id > covered[c].id {
-				covered[c] = coveredReceipt{id, n.Revision, sent}
-			}
-		}
-		if n.HourlyEpoch == epoch && slices.Contains(n.Reasons, "hourly") {
-			if sent.After(hourly) {
-				hourly = sent
-			}
-			if id > hourlyID {
-				hourlyID, hourlyRevision = id, n.Revision
-			}
-		}
-	}
+	rs := parsed.replyState(s, reply)
+	covered := rs.covered
+	hourly := rs.hourly
+	hourlyID := rs.hourlyID
+	hourlyRevision := rs.hourlyRevision
+	future := rs.hasNoticeSent && rs.maxNoticeSent.After(now)
 	topics := make([]string, 0, len(dirs))
 	for topic := range dirs {
 		if !s.topicClosed(topic) {
@@ -334,16 +619,43 @@ func (b *BoardDB) PeekNotify(reply string, now time.Time, tickets ...TicketResol
 	if err := b.ensureFullLocked(); err != nil {
 		return time.Time{}, false, err
 	}
-	p := b.state.planNotice(reply, b.topicDirs, now, b.noticeRevisionLocked())
-	next = p.next
-	if p.message != "" {
-		return next, true, nil
+	parsed := b.stateEventsCacheLocked()
+	rev := b.noticeRevisionLocked()
+	header := noticePlanCacheHeader{
+		generation:     b.generation,
+		full:           b.full,
+		noticeRevision: rev,
+		topicDirsRev:   b.topicDirsRev,
+	}
+	if b.noticePlanHeader != header || b.noticePlans == nil {
+		b.noticePlanHeader = header
+		b.noticePlans = map[string]cachedNoticePlan{}
+	}
+	nowWall := now.Round(0)
+	if utcYear := nowWall.UTC().Year(); utcYear < 0 || utcYear > 9999 {
+		next = time.Time{}
+	} else if cached, ok := b.noticePlans[reply]; ok && !nowWall.Before(cached.notBefore) && (cached.next.IsZero() || nowWall.Before(cached.next)) {
+		next = cached.next
+	} else if _, tsOK := stateTimestamp(nowWall); !tsOK {
+		next = time.Time{}
+	} else {
+		delete(b.noticePlans, reply)
+		b.planNoticeComputes++
+		p := b.state.planNoticeFromParsed(reply, b.topicDirs, nowWall, rev, parsed)
+		next = p.next
+		if p.message != "" {
+			return next, true, nil
+		}
+		if len(b.noticePlans) >= 64 {
+			clear(b.noticePlans)
+		}
+		b.noticePlans[reply] = cachedNoticePlan{notBefore: nowWall, next: p.next.Round(0)}
 	}
 	var resolver TicketResolver
 	if len(tickets) > 0 {
 		resolver = tickets[0]
 	}
-	if len(b.state.planUnblocked(reply, b.topicDirs, resolver)) > 0 {
+	if len(b.state.planUnblockedFromParsed(reply, b.topicDirs, resolver, parsed)) > 0 {
 		return next, true, nil
 	}
 	return next, false, nil
@@ -362,7 +674,7 @@ func (b *BoardDB) Notify(reply string, now time.Time, eligible func() bool, enqu
 		return next, err
 	}
 	revision := b.noticeRevisionLocked()
-	err = b.updateLocked(func(work *State) error {
+	err = b.updateLockedCoW(func(work *State) error {
 		var changed bool
 		next, changed, err = mutateBoardNoticeRevision(work, b.topicDirs, reply, now, eligible, enqueue, wake, b.hit, revision, tickets...)
 		if err == nil && changed {

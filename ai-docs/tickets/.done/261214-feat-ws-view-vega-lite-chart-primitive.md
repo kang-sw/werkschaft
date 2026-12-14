@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c00ea27c9f7c6d55
 sage-review-completeness-reviewed: c00ea27c9f7c6d55
+completed: 2026-12-15
 ---
 
 # Add `<v:chart>` Vega-Lite Chart Primitive to `ws:view`
@@ -273,3 +274,41 @@ Run from `agents-plugin-tool/` (using host-neutral `ws/exec.locked` for heavy bu
      - Non-chart `<ws:view>` frames load zero `wb-vega-lite-*.js` requests.
      - Remote Chat renders `<v:chart>` as a collapsed `<details>` card with `Fallback` badge and raw JSON `<pre><code>` under `VIEW_FRAME_CSP`.
    - Inspect live-rendered dark/light and compact-300px screenshots via the live-source visual check (`ai-docs/manuals/live-ui-workflow.md`) to confirm Material tonal visual alignment.
+
+### Result (0dd8040213) - 2026-12-15
+
+Landed on `impl/develop/shame-evict-cause` (`ef969d79097c..0dd8040213`):
+
+- **Lazy bundle spine (`ded045a`):** pinned `vega@5.33.1`, `vega-lite@5.23.0`, `vega-interpreter@1.2.1` (the 1.x line pairs with `vega-util` 1.x / vega 5; 2.x targets vega 6). `src/ws-view/vega-lite-classic.ts` builds as the separate minified IIFE `ws-view-vega-lite-classic.mjs` (not in `inlined`, kept by `pruneStale`, wired into `--watch` and `secondaryBuilds`) and publishes `window.__wbVegaLite`.
+- **Go asset pipeline (`d206477`):** `generatedScripts{view, chart}` replaces `readViewJS` per `(4850)`; `RegisterGeneratedChartScript` / `loadGeneratedChartScript` / `a.chartJSFile` named `wb-vega-lite-<12hex>.js`; served via `FrameAssetFor`; `pageData.viewChart` / `replyView.chart` plumbing; `frameDocument(..., chart, ...)` injects the chart script before the ws-view script only when a view contains `<v:chart>`; `panel_diff.go` resets the flag; `build-release-assets.sh` checks the bundle.
+- **Server parse/lint/diff/preview (`e6ad812`, `0dd8040`):** verbatim `<v:chart>` bodies inside and outside `<v:article>` (`stackChartSource`, zero-allocation `</v:chart` fast-path `matchChartEndTag`); advisory lint (attrs, empty/invalid/non-object JSON, non-Vega-Lite `$schema`, `data.url`/`datasets.*.url`, remote image/background, bad `height`) that never blocks storage; atomic diff with a linear quote-aware opaque scanner (per-kind closable flags) and `data-wsv-chart-idx` stripping; preview skips chart JSON and uses the chart title as the diagram title/badge.
+- **Frontend runtime (`f5aac51`, `3c5d008`, `ef61e24`, `5a31e29`):** `dsl.ts` raw-body extraction (`chartBlocks`, `data-wsv-chart-idx`), `v:chart` in `EMBED_BLOCK_TAGS`; `chart.ts` sanitizer (256 KiB, depth 32, proto keys, `data.url`/datasets URL, image marks, remote image/background, Vega-Lite-only `$schema`, `safeURL` hrefs, 10k-row cap, size clamps, `(4848)` height precedence, and an allowlist for `params[].bind` / selection binds: input types, binding keys, `element` rejected at any depth); render path always `compile` -> `parse({ast:true})` -> `View({renderer:"svg", expr: expressionInterpreter, loader: rejectingLoader})`; `rejectingLoader.sanitize` admits only `safeURL` hrefs `(4849)`; `buildVegaThemeConfig` from live `--wb-*` tokens with the `(4851)` dark categorical range, themed rule/tick ink, and compact (<400px) config; ResizeObserver/visibility gating with coalesced one-task deferral (avoids RO loop errors), finalize on re-render/destroy; `.wsv-chart-*` styles; `.wsv-chart-err` card.
+- **Remote Chat & prompts (`e746752`, `d25d7c1`):** collapsed `<details>` fallback card (EN/KO, `Fallback`/`폴백` badge, escaped JSON) with a `chartClosable` linear guard; one-line `<v:chart>` additions in `ws-view.md`, `runner_instructions.go`, `mini_assistant.go`, and the `companion_brain_prompt.go` fallback note.
+- **Browser acceptance (`d062b48`):** `ws_view_chart_browser_test.go` + `testdata/ws-view-chart.browser.cjs` cover bar/line/layered at 760px and 300/340px, the dark<->light toggle, the `(4847)` harness CSP (no `'unsafe-eval'`, `connect-src 'none'`, throwing `Function`/`eval` stubs after the bundle loads, positive control), error cards with zero outbound requests, a refused `javascript:` field-bound href, a hostile bind rejection, `display:none` deferral, zero chart-bundle requests from non-chart frames, and the Remote Chat fallback under `VIEW_FRAME_CSP`.
+
+Verification (integrated, after the final commit):
+- `node frontend/build.mjs --install`, `node frontend/build.mjs --target=site --check`: pass (0 warnings; existing `app.mjs 1.1mb` size note).
+- `npm run --prefix frontend verify`: pass (tsc both configs, node --test, `TestFrontendSourceContract`; 0 warnings, matched "warning" lines are test names).
+- `python3 scripts/generate-package-assets.py && --check`, clean tree: pass.
+- `go build ./...`, `GOOS=windows go vet ./...`: pass (0 warnings).
+- `go test -count=1 -timeout 40m ./internal/wswhiteboard`: ok (323s); `./internal/wsdoc`, `./internal/wstestutil` (incl. `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`): ok. The first run without `-timeout` hit Go's 10m default under load.
+- `go test -run 'TestGenerated|TestWSView|TestMermaid|TestKaTeX|TestFrameAsset|TestFramedSessionAssets|TestCompanionBrainPrompt|TestMiniChat|TestMiniColdSnapshot|TestWhiteboardPanelPreview' ./internal/wsdashboard`: ok.
+- `go test -tags browser -run TestWSViewChartBrowser ./internal/wswhiteboard` (Playwright module set): PASS (not skipped).
+- `go test ./internal/wsagent`: only `TestPooledSummaryActionIODelta` fails (expects `record.go:530`, observes `:532`); `record.go` and the test are unchanged from the base commit, so it is pre-existing and unrelated.
+- Bundle sizes: `ws-view-classic.mjs` 165,178 -> 169,436 bytes (extraction + fallback card only); `ws-view-vega-lite-classic.mjs` 850,511 bytes, loaded only by chart frames; Remote Chat bundles carry no Vega or chart-runtime code.
+- Visual: harness screenshots (dark/light 760px, compact 300px) show borderless tonal `--wb-card` surfaces, muted dark ink (no pure `#fff`), readable hairline grids, and a bottom legend in compact mode.
+
+Decisions:
+- The chart runtime (`chart.ts`) ships inside the lazy bundle and is exposed as `window.__wbVegaLite.mountChart`; `compiler.ts` keeps only the placeholder and a missing-renderer card. This extends the ticket's minimal `VegaLiteBridge` so non-chart frames and Remote Chat parse no chart code.
+- Bind allowlist added beyond the ticket's sanitizer list: Vega's generic `form()` binding writes every bind key as an `<input>` attribute, which allowed `onerror`/`src` injection in frames without `script-src` CSP.
+- Chart error-card text is plain English, because adding `js.*` i18n keys requires every locale.
+
+Known minor follow-ups (not fixed): Vega's default temporal tick format can repeat labels (`12 PM`) on narrow time axes; rotated nominal labels can touch the axis title at 300px because the SVG renderer estimates text width without canvas.
+
+#### Edition (d16f784e58) - 2026-12-15
+
+Lead review fixes (1 Important, 3 Minor), commits `20b72c2`, `d16f784`:
+- **Generator bounds (Important):** `chart.ts` `walkSpec` counts `data.sequence` and `impute.keyvals` sequences into the 10k row cap and rejects non-finite, zero, or never-terminating steps. It bounds `data.graticule` steps, precision and extents (estimated coordinates <= 10x the cap); `density`/`loess`/`regression` `steps`/`minsteps`/`maxsteps` (per group; groupby products stay data-dependent); `regression.order <= 20`; and `bin.maxbins`/`bin.step` with literal extents. Vega `sequence(...)` calls in expression-bearing strings (`calculate`, `expr`, `filter`, `test`, `labelExpr`, `toggle`, `signal`, `update`, predicate compositions) are rejected. Inline data rows stay inert. `ws_view_lint.go` mirrors each bound as an advisory.
+- **Size clamps:** step-based `width`/`height` and `config.view.step` clamp to `2..200`. `config.view.{continuous,discrete}{Width,Height}` clamp to `120..1200`. Non-finite numbers are rejected.
+- **Go/TS scanner parity:** `matchChartEndTag` is a zero-allocation byte scan for exactly `</v:chart\s*>`, linear on repeated unclosed fragments; `</v:chart foo>` and `</v:chart/>` no longer close. `dsl.ts` `extractChartBodies` uses one linear tag-stack pass that matches Go: charts inside `code`/`pre`/`script`/`style`/`textarea`, raw `v:mermaid` source, or comments are not extracted. Go and TS parity tests cover both.
+- Known residual (not bounded): data-dependent products (groupby x steps, keyvals x groups, step x category count).

@@ -700,6 +700,10 @@ type Daemon struct {
 	labels   map[string]string
 	hiringMu sync.RWMutex
 	hiring   map[string]HiringMetadata
+	// worktreeHeads is SessionAddressContext's bounded worktree ->
+	// <admin>/HEAD cache (worktree_head.go); it owns its leaf mutex and its
+	// zero value is ready.
+	worktreeHeads worktreeHeadCache
 	// latencyLog is the daemon-global slow dashboard HTTP request ring
 	// (latency_log.go); its zero value is ready, so it needs no setup.
 	latencyLog serverLatencyRing

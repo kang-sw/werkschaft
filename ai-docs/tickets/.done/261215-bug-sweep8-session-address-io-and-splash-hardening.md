@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7b77e5adf080b890
 sage-review-completeness-reviewed: 7b77e5adf080b890
+completed: 2026-12-15
 ---
 
 # Sweep 8 Repair: SessionAddressContext File I/O Budget, Windows Splash Test Guard, and Launcher Runbook Docs
@@ -116,3 +117,15 @@ Immediate Review Sweep 8 (`9c82f0d3416717c3e334d74cc834a08cafec24d7..ebdcb4bbdea
    - Fix `gofmt` alignment on `Proxy:` and `Pprof:` (`dashboard.go:407-409`) and move `type dashboardServeHooks struct` above `// dashboardCommand runs...` in `agents-plugin-tool/cmd/ws-mcp/dashboard.go`.
 5. **Verification:**
    - Run `gofmt -l` on all touched Go files, `go vet ./...`, `GOOS=windows go vet ./...`, `GOOS=windows go test -c -o /dev/null ./internal/wsdashboard`, `go test -race -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...` (incl. `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`), and targeted `go test -race -count=5 ./internal/wsdashboard -run 'TestSessionAddress|TestWorkspaceDrop|TestRailRenderWarmParallelWorktreeAliasesMakeNoFileIO'` plus `go test -race -count=1 ./cmd/ws-mcp/...`.
+
+### Result (12a6be539d) - 2026-12-15
+
+Landed on `impl/develop/wish-ninja-chive` (`3d1abf4fd0..12a6be539d`):
+
+- `4e4877d82d` — New `internal/wsdashboard/worktree_head.go`: `worktreeHeadPath` resolves `<worktree>/.git` (directory or `gitdir:` file, relative pointers against the worktree) via `wsstate.Stat`/`wsstate.ReadFile` with no parent walk, `commondir`, `WalkDir`, or SHA-256; `parseWorktreeHead` classifies branch / readable non-branch / unknown (reftable `refs/heads/.invalid` and empty HEAD are unknown); `worktreeHeadCache` (own mutex, 256-entry LRU, no negative caching, read-failure-driven invalidation with compare-and-drop) is held as `Daemon.worktreeHeads`. `liveWorktreeBranch` became a `Daemon` method that maps non-branch to `("", true)` (preserves 0363b946) and only unknown to fallback; `workspaceDropBranch` reuses the uncached `worktreeHead` (gains main-worktree support and `.invalid` filtering). `wsagent.Options.SessionAddressContext` comment updated (M6). `canonical_launch_windows_test.go` sets `WS_MCP_DAEMON_NO_SPLASH=1` as a literal (F3). `dashboard.go` gofmt alignment and `dashboardServeHooks` moved above the `dashboardCommand` doc comment (M3, M4).
+- `8b508c7195` — `session_address_test.go`: per-subtest independent fixtures; linked (absolute/relative `gitdir:`) and main `.git`-dir worktrees, detached override, missing/unreadable/empty/`.invalid` HEAD fallback, synthetic paths, `reg.Project == ""` and unknown-id fallbacks, stale cache invalidation; `TestSessionAddressContextFileIOBudget` asserts site-keyed deltas (warm == 1 `read_file`, cold <= 3 on `wsdashboard/worktree_head.go`, zero `git_metadata.go` and zero `read_dir`/`lstat`/`eval_symlinks` wsdashboard sites). New `worktree_head_test.go` covers parsing, path resolution, LRU eviction/drop/negative-no-cache, and `workspaceDropBranch`.
+- `12a6be539d` — `ws-mcp.md`: Launcher Environment rows for `WS_MCP_DAEMON_NO_SPLASH` (incl. descendant inheritance from `proxy.go`) and `WS_MCP_DAEMON_START_PROGRESS`; daemon-start protocol documents optional `startup_progress` lines between identity and outcome lines and the internal `startup-splash` helper (F1, M7).
+
+Verification: `gofmt -l` on touched Go files clean; `go vet ./...`, `GOOS=windows go vet ./...`, `GOOS=windows go test -c -o /dev/null ./internal/wsdashboard` all exit 0; `go test -race -count=5 ./internal/wsdashboard -run 'TestSessionAddress|TestWorktreeHead|TestWorkspaceDrop|TestRailRenderWarmParallelWorktreeAliasesMakeNoFileIO'` ok; `go test -race -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...` ok (incl. `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`); `go test -race -count=1 ./cmd/ws-mcp -run 'Dashboard|DaemonStart|Splash|StartupProgress'` ok. Unfiltered `go test -race ./cmd/ws-mcp/...` hit the 10m default timeout with `TestRemoteClaim*`/`TestRemoteWorker*`/`TestLockRemoteController*` failures under load (`TestRemoteClaimSingleIncrementalThroughFetch` passes alone), and unfiltered `./internal/wsagent/...` failed `TestWorkerMilestoneLateThresholdAndWording` (passes `-race -count=3` alone); this ticket's edits in those packages are a comment and a gofmt/declaration move only, so both are pre-existing order/load issues outside scope. Reviews: `code-review-lite` and `code-review-performance:medium` both clean.
+
+Decisions: the helper reads only `<worktree>/.git` (no parent walk, per ticket), so a registration whose `Project` is a subdirectory of a worktree falls back to rail/registry branch evidence (one `Stat` per call) instead of live HEAD.

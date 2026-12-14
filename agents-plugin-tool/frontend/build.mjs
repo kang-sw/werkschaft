@@ -80,6 +80,7 @@ function pruneStale(entries) {
   keep.add("textfile-classic.mjs");
   keep.add("macos-word-nav-classic.mjs");
   keep.add("ws-view-classic.mjs");
+  keep.add("ws-view-vega-lite-classic.mjs");
   keep.add("voice-chunker-classic.mjs");
   keep.add("overview-agents-classic.mjs");
   keep.add("ws-overlay-broker-classic.mjs");
@@ -271,6 +272,16 @@ const wsViewClassicOptions = {
   format: "iife",
 };
 
+// <v:chart> loads Vega-Lite as its own lazy classic script (wb-vega-lite-<hash>.js),
+// only in frames that contain a chart. Never inlined into HTML, so it stays out
+// of `inlined`; it publishes window.__wbVegaLite itself.
+const wsViewVegaLiteClassicOptions = {
+  ...options,
+  entryPoints: { "ws-view-vega-lite-classic": path.join(srcDir, "ws-view", "vega-lite-classic.ts") },
+  format: "iife",
+  minify: true,
+};
+
 // The mention bundle inlines the silence-chunked voice helpers as a classic
 // script; its AudioWorklet processor rides inside as a worker-source string.
 const voiceChunkerOptions = {
@@ -407,6 +418,7 @@ if (args.has("--watch")) {
     await classic.watch();
     await wordNav.watch();
     await wsViewClassic.watch();
+    await (await esbuild.context(wsViewVegaLiteClassicOptions)).watch();
     await voiceChunker.watch();
     await overviewAgents.watch();
     const overlay = await esbuild.context(overlayBrokerOptions);
@@ -438,6 +450,7 @@ if (args.has("--watch")) {
     classicOptions,
     wordNavOptions,
     wsViewClassicOptions,
+    wsViewVegaLiteClassicOptions,
     voiceChunkerOptions,
     overviewAgentsOptions,
     overlayBrokerOptions,

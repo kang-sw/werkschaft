@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"bytes"
 	"errors"
+	"html"
 	"io/fs"
 	"net/http"
 	"os"
@@ -29,7 +30,7 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
 	for name, symbol := range map[string]string{remoteChatModule: "bootstrapDesktopRemoteChat", userAlertModule: "mountUserAlerts", alarmCommandModule: "mountUserAlarms", boardAuditModule: "mount", boardJSONModule: "createBoardJson", gallerySceneryModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", voiceChunkerModule: "WsVoiceChunker =", hudExecBadgesModule: "WsHudExecBadges =", hudCardModule: "WsHudCard =", cardScrollStoreModule: "WsCardScrollStore =", companionStageModule: "mount", companionClipV2Module: "createMixer", companionStateMachineModule: "createSandboxHost", ephemeralAuditModule: "mount", topbarGitDiffModule: "mount", contextBarModule: "mount", sessionUsageModalModule: "mount", railFolderDropModule: "mount", railHistoryModule: "mount", claudeImportPickerModule: "mount", settingsProjectNoticeModule: "renderLegacyCopyNotice",
-		wsViewModule: "createView", wsViewClassicModule: "WsView",
+		wsViewModule: "createView", wsViewClassicModule: "WsView", wsViewVegaLiteClassicModule: "__wbVegaLite",
 		"companion-scene-engine.mjs": "mount", "companion-scene-colosseum.mjs": "createScene", "companion-scene-moraine.mjs": "createScene",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -542,13 +543,18 @@ func TestWSViewModuleDevRoot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// When the chart module is absent from both live root and embedded, reading degrades cleanly with fs.ErrNotExist.
+	if _, err := readGeneratedAsset(root, wsViewVegaLiteClassicModule, func(string) ([]byte, error) { return nil, fs.ErrNotExist }); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("absent chart from both should return fs.ErrNotExist, got %v", err)
+	}
 	wsdevassets.Swap(root)
 	t.Cleanup(func() { wsdevassets.Revert() })
-	var previous string
+	var previous, previousChart string
 	for _, version := range []string{"first", "rebuilt"} {
 		for name, body := range map[string]string{
-			wsViewModule:        "export function createView() {} // " + version,
-			wsViewClassicModule: "window.WsView = {}; // " + version,
+			wsViewModule:                "export function createView() {} // " + version,
+			wsViewClassicModule:         "window.WsView = {}; // " + version,
+			wsViewVegaLiteClassicModule: "window.__wbVegaLite = {}; // " + version,
 		} {
 			if err := writeLiveAsset(t, filepath.Join(gen, name), []byte(body), 0o644); err != nil {
 				t.Fatal(err)
@@ -562,6 +568,9 @@ func TestWSViewModuleDevRoot(t *testing.T) {
 		if name == "" || name == previous {
 			t.Fatalf("rebuilt classic bundle must have a fresh frame asset name: %q (previous %q)", name, previous)
 		}
+		if strings.Contains(string(rendered), "wb-vega-lite-") {
+			t.Fatalf("non-chart view must not reference chart bundle: %s", rendered)
+		}
 		got, kind, ok := wswhiteboard.FrameAsset(name)
 		if !ok || kind != "text/javascript; charset=utf-8" || string(got) != "window.WsView = {}; // "+version {
 			t.Fatalf("live frame asset = %q, %q, %t", got, kind, ok)
@@ -572,6 +581,37 @@ func TestWSViewModuleDevRoot(t *testing.T) {
 			}
 		}
 		previous = name
+
+		chartRendered := wswhiteboard.RenderText(`<ws:view><v:chart>{"mark":"bar"}</v:chart></ws:view>`, wswhiteboard.TextTargets{HTML: true, ViewKey: "reply:chart:0"})
+		chartName := regexp.MustCompile(`wb-vega-lite-[0-9a-f]{12}\.js`).FindString(string(chartRendered))
+		if chartName == "" || chartName == previousChart {
+			t.Fatalf("rebuilt chart bundle must have a fresh frame asset name: %q (previous %q)", chartName, previousChart)
+		}
+		unescapedChart := html.UnescapeString(string(chartRendered))
+		if !strings.Contains(unescapedChart, `<script src="`+chartName+`"></script><script src="`+name+`"></script>`) {
+			t.Fatalf("chart bundle must precede view bundle in %s", unescapedChart)
+		}
+		chartGot, chartKind, chartOK := wswhiteboard.FrameAsset(chartName)
+		if !chartOK || chartKind != "text/javascript; charset=utf-8" || string(chartGot) != "window.__wbVegaLite = {}; // "+version {
+			t.Fatalf("live chart asset = %q, %q, %t", chartGot, chartKind, chartOK)
+		}
+		if previousChart != "" {
+			if _, _, ok := wswhiteboard.FrameAsset(previousChart); ok {
+				t.Fatal("stale chart bundle hash still resolves")
+			}
+		}
+		previousChart = chartName
+	}
+	if err := os.Remove(filepath.Join(gen, wsViewVegaLiteClassicModule)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = generatedAssetFrom(root, wsViewVegaLiteClassicModule)
+	assertMissingGeneratedModule(t, wsViewVegaLiteClassicModule, err)
+	if generatedModuleOptional(wsViewVegaLiteClassicModule) {
+		chartRendered := wswhiteboard.RenderText(`<ws:view><v:chart>{"mark":"bar"}</v:chart></ws:view>`, wswhiteboard.TextTargets{HTML: true, ViewKey: "reply:chart-absent:0"})
+		if strings.Contains(string(chartRendered), "wb-vega-lite-") || strings.Contains(string(chartRendered), `src=""`) {
+			t.Fatalf("absent chart bundle in live root did not degrade cleanly: %s", chartRendered)
+		}
 	}
 }
 

@@ -6,7 +6,7 @@ export const SVG_SAFE_TAGS = new Set("svg g path circle ellipse rect line polyli
 export const SVG_SAFE_ATTRS = /^(?:viewbox|width|height|d|cx|cy|r|rx|ry|x|y|x1|x2|y1|y2|dx|dy|points|fill|fill-opacity|stroke|stroke-width|stroke-dasharray|stroke-linecap|stroke-linejoin|stroke-opacity|opacity|font-size|font-family|font-weight|text-anchor|transform|aria-hidden|role)$/;
 export const TONE_ALIASES: Record<string, ViewTone> = { danger: "red", accent: "blue", ok: "green", warn: "amber" };
 export const VALID_TONES: Record<string, boolean> = { default: true, blue: true, amber: true, green: true, purple: true, red: true, muted: true };
-export const EMBED_BLOCK_TAGS = new Set("v:deep v:mermaid v:compare v:split v:grid v:figure v:callout v:card v:tabs v:steps v:stack v:row v:drawer v:when v:metric".split(" "));
+export const EMBED_BLOCK_TAGS = new Set("v:deep v:mermaid v:chart v:compare v:split v:grid v:figure v:callout v:card v:tabs v:steps v:stack v:row v:drawer v:when v:metric".split(" "));
 
 /** Code styling is inert and restricted to the renderer's exact vocabulary. */
 export function safeClasses(el: Element, value: string, chip: boolean, act: boolean, math: boolean): string {
