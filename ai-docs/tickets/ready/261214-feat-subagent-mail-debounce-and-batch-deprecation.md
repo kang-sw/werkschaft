@@ -172,6 +172,19 @@ Implements `(3819)` reporting half, `(2928)`, `(2937)`, `(2938)`. Requires Phase
 - Regenerate `agents-plugin-wsflow/rsrc/manifest.json` (`python3 agents-plugin-tool/scripts/generate-package-assets.py --regen-manifest`) and update the pinned prompt tests (`agent_prompt_test.go:45,73`, `hosted_prompt_test.go:313`, `playbook_mailbox_test.go:108`) and `agents-plugin-wsflow/tests/`.
 - Verification: `go test -race -count=1 ./internal/wsagent/...`, `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`, `python3 -m unittest discover agents-plugin-wsflow/tests`.
 
+### Result (cf36545019) - 2026-12-14
+
+- Landed in `0dd46dece8` (runtime instruction) and `cf36545019` (wsflow prose).
+- `runner_instructions.go`: the child `mailbox.send` guidance (same `rec.Parent != nil && mailbox.send` guard) now reads: "Unless your playbook defines its own final-output contract, send your structured `done`, `blocked`, or `ask-user` report to your parent with `mailbox.send` first, then end your turn with a one-line final output that starts with that status and a short gist; your final output also reaches your parent automatically, so do not repeat the report there. Use `mailbox.send` for mid-turn updates or non-final questions while continuing work." The pinned literals in `agent_prompt_test.go`, `hosted_prompt_test.go`, and `playbook_mailbox_test.go` were updated. No other copy of the old phrases exists under `agents-plugin-tool/`.
+- `agents-plugin-wsflow/rsrc/`: the producer side (`delegate-report.md`, `worker-stop-protocol.md`) now sends the report block with `mailbox.send` first, then a one-line status+gist final output. Without `mailbox.send` or a parent mailbox address, the full report is still the final output. The consumer side (`delegate-section.md`, `run-section.md`, `review-handler/review-handler.md`) reads the mailed report for the structured fields and falls back to the final output; `manifest.json` was regenerated.
+- Left unchanged because no passage contradicted the new contract: `ticket-handler.md` (its children define their own verdict/output contracts), `wsflow-guide/wsflow-guide.md` (own `## Report shape` final-output contract), and `wsflow-guide-capabilities-and-flows.md` (it only describes parent-to-child follow-ups). The `mailbox: false` and own-contract playbooks are unchanged as decided.
+- Verification (under `agents-plugin-tool/` unless noted):
+  - `go test -race -count=1 -timeout 60m ./internal/wsagent/...` at `cf36545019`: 389s. Two failures, both environment-only: a `git rev-parse` segfault in `TestCapabilityGrantPendingRestartBeforeLaunch`, and `TestPhase3ClaudeSlotPreflightTranscriptMigrationAnd2aRejection` reading `auth_unreadable`. Both pass with `-race -count=3` in isolation.
+  - `go test -count=1 -run 'Prompt|Mailbox|Instruction|Hosted' ./internal/wsagent/`: ok.
+  - From the repo root: `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` exit 0; `python3 -m unittest discover agents-plugin-wsflow/tests` ran 251 tests, OK (5 skipped).
+  - `go vet ./...` and `GOOS=windows go vet ./...`: exit 0. `TestTestwaitRatchet`: ok. `gofmt -l` on changed Go files: clean.
+- Note: other parent playbooks (`review-section.md`, `lead-ship`, `lead-mockup`, `ticket-worker-elevated`) don't forbid mailed reports but don't mention them either; the runtime delivers the mail ahead of the turn report in the same wake.
+
 ### Phase 3: T0 soft deprecation of `agent.spawn_batch` and `agent.collection_release`
 
 Implements `(3821)`, `(2929)`. Independent of Phases 1-2.
