@@ -145,7 +145,8 @@ func (c *sessionRecordCache) lineageIndex() *sessionLineage {
 
 // Close releases every root's lineage index handle (flushing queued index
 // writes best-effort and joining compaction). The daemon calls it at
-// shutdown; a later use reopens on demand.
+// shutdown; a later use runs on RAM plus listings and never reopens the
+// index.
 func (r *SessionRecordCaches) Close() error {
 	r.mu.Lock()
 	caches := make([]*sessionRecordCache, 0, len(r.roots))

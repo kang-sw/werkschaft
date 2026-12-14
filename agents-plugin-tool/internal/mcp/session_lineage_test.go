@@ -683,7 +683,13 @@ func TestLineageDamagedIndexRebuilt(t *testing.T) {
 // stamp.
 func TestLineagePendingKeyPickedUpWithoutRootStampMove(t *testing.T) {
 	lineageCacheHome(t)
-	s, d, l := lineageStore(t, nil, time.Hour)
+	s, d, l := lineageStore(t, nil, 0)
+	// A pinned clock an hour ahead (stamps never racy): every call below
+	// lies inside lineagePendingGrace of the key's first failed read, where
+	// a pending key is re-read on every validation. A real clock would let
+	// a loaded runner drift past the grace into the retry backoff.
+	pinned := time.Now().Add(time.Hour)
+	l.now = func() time.Time { return pinned }
 	root := t.TempDir()
 	writeSessionRecordForTest(t, s, "pend-lead-00", root, roleLead, "")
 	assertChildKeys(t, mustChildren(t, s, "pend-lead-00", 0))
@@ -723,6 +729,274 @@ func TestLineagePendingKeyPickedUpWithoutRootStampMove(t *testing.T) {
 	assertChildKeys(t, mustChildren(t, s, "pend-lead-00", 0), "pend-kid-00")
 	if st = l.stats(); st.discoverReads != before.discoverReads {
 		t.Fatalf("resolved key still re-read: %+v -> %+v", before, st)
+	}
+}
+
+// A permanently unreadable listed key (a crash-cut directory, a malformed
+// key.json) is re-read on every call only within lineagePendingGrace of its
+// first failed read; after that, steady calls take no refresh and read
+// nothing, the key is retried once per lineagePendingRetryAfter, and a key
+// that becomes readable is picked up at its next due retry.
+func TestLineagePendingKeyBacksOffAfterGrace(t *testing.T) {
+	lineageCacheHome(t)
+	s, _, l := lineageStore(t, nil, 0)
+	clock := time.Now().Add(time.Hour)
+	l.now = func() time.Time { return clock }
+	root := t.TempDir()
+	const lead, kid, cut, bad = "back-lead-00", "back-kid-00", "back-cut-00", "back-bad-00"
+	writeSessionRecordForTest(t, s, lead, root, roleLead, "")
+	writeSessionRecordForTest(t, s, kid, root, roleDelegate, lead)
+	cutPath := splitKeyPath(t, s, cut)
+	if err := os.MkdirAll(filepath.Dir(cutPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	badPath := splitKeyPath(t, s, bad)
+	if err := os.MkdirAll(filepath.Dir(badPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badPath, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := &recordingReader{}
+	s.readFile = rec.read
+	badReads := func() int {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		return rec.keys[cut] + rec.keys[bad]
+	}
+	call := func(want ...string) lineageStats {
+		t.Helper()
+		assertChildKeys(t, mustChildren(t, s, lead, 0), want...)
+		return l.stats()
+	}
+
+	st := call(kid)
+	l.mu.Lock()
+	pending := len(l.pending)
+	l.mu.Unlock()
+	if st.listings != 1 || pending != 2 {
+		t.Fatalf("cold call: %+v, %d pending; want one listing and both bad keys pending", st, pending)
+	}
+
+	// Inside the grace (clock unchanged): each call re-reads both.
+	before, reads := st, badReads()
+	st = call(kid)
+	if st.listings != before.listings || st.pendingReads-before.pendingReads != 2 || badReads() == reads {
+		t.Fatalf("within grace: %+v -> %+v, bad-key file reads %d -> %d; want two pending re-reads, no listing",
+			before, st, reads, badReads())
+	}
+
+	// The grace has passed: the due re-read fails once more and starts the
+	// backoff.
+	clock = clock.Add(lineagePendingGrace)
+	before = st
+	st = call(kid)
+	if st.pendingReads-before.pendingReads != 2 {
+		t.Fatalf("grace boundary: %+v -> %+v; want two pending re-reads", before, st)
+	}
+
+	// Steady state inside the backoff: no refresh, no listing, no read.
+	before, reads = st, badReads()
+	for i := 0; i < 3; i++ {
+		st = call(kid)
+	}
+	clock = clock.Add(lineagePendingRetryAfter - time.Millisecond)
+	st = call(kid)
+	if st.listings != before.listings || st.discoverReads != before.discoverReads || badReads() != reads {
+		t.Fatalf("steady calls in backoff: %+v -> %+v, bad-key file reads %d -> %d; want no refresh or read",
+			before, st, reads, badReads())
+	}
+
+	// The backoff elapses: one retry of both, still without a listing.
+	clock = clock.Add(time.Millisecond)
+	before = st
+	st = call(kid)
+	if st.listings != before.listings || st.pendingReads-before.pendingReads != 2 || badReads() == reads {
+		t.Fatalf("due retry: %+v -> %+v; want two pending re-reads, no listing", before, st)
+	}
+
+	// The crash-cut key lands: not read before its next due retry, picked
+	// up at it.
+	writeSessionRecordForTest(t, s, cut, root, roleDelegate, lead)
+	before = st
+	st = call(kid)
+	if st.discoverReads != before.discoverReads {
+		t.Fatalf("landed key read before its retry: %+v -> %+v", before, st)
+	}
+	clock = clock.Add(lineagePendingRetryAfter)
+	before = st
+	st = call(cut, kid)
+	if st.listings != before.listings || st.pendingReads-before.pendingReads != 2 {
+		t.Fatalf("landed key's retry: %+v -> %+v; want two pending re-reads, no listing", before, st)
+	}
+	l.mu.Lock()
+	_, cutPending := l.pending[cut]
+	_, badPending := l.pending[bad]
+	l.mu.Unlock()
+	if cutPending || !badPending {
+		t.Fatalf("after retry: cut pending %v, bad pending %v; want only the malformed key", cutPending, badPending)
+	}
+}
+
+// A cold rebuild spanning several read batches against an index another
+// connection holds write-locked attempts exactly one write (the first
+// batch's flush fails busy and ends index use for the refresh), children
+// stays correct, later refreshes inside lineageWriteRetryAfter attempt no
+// write, and once the lock is gone and the backoff elapsed a refresh
+// commits every queued op.
+func TestLineageBusyIndexFailsOncePerRefreshAndBacksOff(t *testing.T) {
+	lineageCacheHome(t)
+	// A current index already exists, so the cold store's open writes
+	// nothing and succeeds under the held lock.
+	builder, d, _ := lineageStore(t, nil, time.Hour)
+	root := t.TempDir()
+	const lead = "busy-lead-00"
+	writeSessionRecordForTest(t, builder, lead, root, roleLead, "")
+	assertChildKeys(t, mustChildren(t, builder, lead, 0))
+	const kids = 2*lineageReadBatch + 10
+	want := make([]string, 0, kids)
+	for i := 0; i < kids; i++ {
+		key := fmt.Sprintf("busy-kid%04d-00", i)
+		writeSessionRecordForTest(t, builder, key, root, roleDelegate, lead)
+		want = append(want, key)
+	}
+
+	s, _, l := lineageStore(t, nil, 0)
+	clock := time.Now().Add(time.Hour)
+	l.now = func() time.Time { return clock }
+	l.dbOptions.writeBusy = 20 * time.Millisecond
+
+	ctx := context.Background()
+	holder := rawLineageDB(t, lineageDBPath(d))
+	hconn, err := holder.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hconn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			_, _ = hconn.ExecContext(ctx, `ROLLBACK`)
+			_ = hconn.Close()
+		}
+	}
+	t.Cleanup(release)
+	queued := func() int {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return len(l.unsynced)
+	}
+
+	assertChildKeys(t, mustChildren(t, s, lead, 0), want...)
+	st := l.stats()
+	if st.dbOpens != 1 || st.dbLoads != 1 || st.discoverReads != kids {
+		t.Fatalf("cold rebuild stats %+v; want one open, one load, %d discovery reads", st, kids)
+	}
+	if st.dbWriteSkips != 1 || st.dbWrites != 0 {
+		t.Fatalf("cold rebuild over %d batches: %d failed and %d committed writes, want exactly one failed",
+			(kids+lineageReadBatch-1)/lineageReadBatch, st.dbWriteSkips, st.dbWrites)
+	}
+	if n := queued(); n != kids {
+		t.Fatalf("%d ops queued after the failed flush, want %d", n, kids)
+	}
+
+	// A forced refresh inside the write backoff: no write attempt, no open.
+	l.invalidate()
+	before := st
+	assertChildKeys(t, mustChildren(t, s, lead, 0), want...)
+	st = l.stats()
+	if st.listings-before.listings != 1 || st.dbWriteSkips != before.dbWriteSkips ||
+		st.dbWrites != before.dbWrites || st.dbOpens != before.dbOpens {
+		t.Fatalf("refresh in write backoff: %+v -> %+v; want one listing and no index use", before, st)
+	}
+
+	// Lock released, backoff elapsed: the next refresh flushes the queue.
+	release()
+	clock = clock.Add(lineageWriteRetryAfter)
+	l.invalidate()
+	before = st
+	assertChildKeys(t, mustChildren(t, s, lead, 0), want...)
+	st = l.stats()
+	if st.dbWrites-before.dbWrites != 1 || st.dbWriteSkips != before.dbWriteSkips {
+		t.Fatalf("refresh after backoff: %+v -> %+v; want one committed write", before, st)
+	}
+	if n := queued(); n != 0 {
+		t.Fatalf("%d ops still queued after the flush", n)
+	}
+
+	fresh, _, fl := lineageStore(t, nil, time.Hour)
+	assertChildKeys(t, mustChildren(t, fresh, lead, 0), want...)
+	if st := fl.stats(); st.discoverReads != 0 || st.dbRowsRead != kids+1 {
+		t.Fatalf("fresh store: %+v; want %d index rows and no key reads", st, kids+1)
+	}
+}
+
+// After close, a persistent lineage never reopens the index: a late call
+// still finds an out-of-band child through the listing, and no handle is
+// left open.
+func TestLineageClosedPersistentLineageDoesNotReopenIndex(t *testing.T) {
+	lineageCacheHome(t)
+	records := sharedLineageRecords(t)
+	s, _, l := lineageStore(t, records, time.Hour)
+	root := t.TempDir()
+	lead, err := s.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kid, err := s.mint(root, roleDelegate, lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertChildKeys(t, mustChildren(t, s, lead, 0), kid)
+	if err := records.Close(); err != nil {
+		t.Fatalf("records.Close: %v", err)
+	}
+
+	writeSessionRecordForTest(t, s, "late-kid-00", root, roleDelegate, lead)
+	want := []string{kid, "late-kid-00"}
+	sort.Strings(want)
+	before := l.stats()
+	assertChildKeys(t, mustChildren(t, s, lead, 0), want...)
+	st := l.stats()
+	l.mu.Lock()
+	open := l.db != nil
+	l.mu.Unlock()
+	if open || st.dbOpens != before.dbOpens || st.listings-before.listings != 1 {
+		t.Fatalf("late call after close: handle open %v, %+v -> %+v; want one listing and no open", open, before, st)
+	}
+}
+
+// A panic inside a discovery read still releases the refresh slot: the
+// next call refreshes (re-listing) and close returns.
+func TestLineageRefreshPanicReleasesSlot(t *testing.T) {
+	lineageCacheHome(t)
+	records := sharedLineageRecords(t)
+	s, _, l := lineageStore(t, records, time.Hour)
+	root := t.TempDir()
+	writeSessionRecordForTest(t, s, "panic-lead-00", root, roleLead, "")
+	writeSessionRecordForTest(t, s, "panic-kid-00", root, roleDelegate, "panic-lead-00")
+	l.beforeRead = func(string) { panic("discovery read panicked") }
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the discovery read's panic did not reach the caller")
+			}
+		}()
+		_, _ = s.children("panic-lead-00", 0)
+	}()
+	l.beforeRead = nil
+	l.mu.Lock()
+	inFlight, dirty := l.refreshing != nil, l.dirty
+	l.mu.Unlock()
+	if inFlight || !dirty {
+		t.Fatalf("after the panic: refreshing %v, dirty %v; want released and dirty", inFlight, dirty)
+	}
+	assertChildKeys(t, mustChildren(t, s, "panic-lead-00", 0), "panic-kid-00")
+	if err := records.Close(); err != nil {
+		t.Fatalf("records.Close: %v", err)
 	}
 }
 

@@ -30,8 +30,14 @@ import (
 //     next validation, because a later change in the same mtime tick would not
 //     move it.
 //   - A listed key whose record is not readable yet (a claim in progress, a
-//     crash-cut directory) stays pending and is re-read on every validation:
-//     its later key.json write moves no root stamp.
+//     crash-cut directory, a malformed key.json) stays pending: its later
+//     key.json write moves no root stamp, so the key is re-read without a
+//     re-listing. Within lineagePendingGrace of when a refresh first found it
+//     unreadable (a claim in progress) it is re-read on every validation;
+//     after that at most once per lineagePendingRetryAfter, so a permanently
+//     unreadable key never costs steady-state calls a refresh. A key that
+//     becomes readable is picked up at its next due retry (an in-process
+//     claim is written through at once by noteClaimed).
 //   - Mutable child fields (Root, Scope, Note) are not indexed: children reads
 //     them for visited subtree members only, through the normal record reader.
 //
@@ -39,7 +45,12 @@ import (
 // caches the edges across processes, so a cold process reads the index plus
 // one listing diff instead of every key.json. It is a best-effort cache: RAM
 // plus the listing is always sufficient, and every DB failure degrades to
-// listing plus key.json reads without surfacing an error.
+// listing plus key.json reads without surfacing an error. A refresh stops
+// using the index at its first failure, so it waits at most one busy timeout;
+// a failed (non-corrupt) write also defers further flushes for
+// lineageWriteRetryAfter, keeping its ops queued until a later refresh's
+// flush commits them. After close (daemon shutdown) the lineage never opens
+// the index again: later refreshes run on RAM plus the listing.
 //
 // Ownership: the daemon holds one sessionLineage per key-store root in the
 // shared SessionRecordCaches (persistent: its DB handle stays open and it runs
@@ -69,6 +80,19 @@ const (
 	// failed rebuild, failed remove, busy open) stays unused before a later
 	// refresh tries it again; never once per call.
 	lineageRetryAfter = 5 * time.Minute
+	// lineageWriteRetryAfter is how long flushes stay deferred after a failed
+	// (busy or other non-corrupt) index write; the ops stay queued, so a busy
+	// index costs at most one write busy timeout per this interval rather than
+	// one per refresh.
+	lineageWriteRetryAfter = 30 * time.Second
+	// lineagePendingRetryAfter is how often a pending key (listed, record not
+	// readable) is re-read once lineagePendingGrace has passed since a
+	// refresh first found it unreadable.
+	lineagePendingRetryAfter = 30 * time.Second
+	// lineagePendingGrace is how long after first finding a pending key a
+	// refresh re-reads it on every validation: a claim in progress writes
+	// key.json right after creating its directory.
+	lineagePendingGrace = wsdashboard.FileCacheRacyWindow
 
 	// lineageOpenBusyTimeout bounds the wait for SQLite locks while opening,
 	// creating or rebuilding the index.
@@ -101,6 +125,13 @@ type lineageRow struct {
 type lineageOp struct {
 	row lineageRow
 	del bool
+}
+
+// lineagePending is one pending key's retry schedule (lineage clock): when a
+// refresh first found it unreadable, and when it is next due for a re-read.
+type lineagePending struct {
+	firstSeen time.Time
+	due       time.Time
 }
 
 // lineageStamp is the key store's membership stamp: keyStoreMods' root
@@ -202,8 +233,11 @@ type sessionLineage struct {
 	// kids is parent -> child-key set for non-empty parents (derived from
 	// edges, maintained incrementally).
 	kids map[string]map[string]struct{}
-	// pending is listed keys whose record was not readable yet.
-	pending map[string]struct{}
+	// pending is listed keys whose record was not readable yet, with their
+	// retry schedule. pendingDue is the earliest due time among them as of
+	// the last refresh (conservative: a key resolved since may have set it).
+	pending    map[string]lineagePending
+	pendingDue time.Time
 	// unsynced is index writes not yet committed, newest op per key.
 	unsynced map[string]lineageOp
 	// refreshing is closed when the in-flight refresh lands (single-flight).
@@ -213,9 +247,13 @@ type sessionLineage struct {
 	racing map[string]struct{}
 
 	// db is the persistent handle (persistent lineages only); nil when not
-	// open. dbRetryAt defers reopening an unavailable index.
-	db        *lineageIndexDB
-	dbRetryAt time.Time
+	// open. dbRetryAt defers reopening an unavailable index; writeRetryAt
+	// defers flushes after a failed write. closed (set by close) ends index
+	// use for good.
+	db           *lineageIndexDB
+	dbRetryAt    time.Time
+	writeRetryAt time.Time
+	closed       bool
 	// dbOptions are the index open seams (session_lineage_db.go); a nil now
 	// takes the lineage clock.
 	dbOptions lineageDBOptions
@@ -232,7 +270,7 @@ func newSessionLineage(d sessionDirs, persistent bool) *sessionLineage {
 		persistent: persistent,
 		edges:      map[string]lineageRow{},
 		kids:       map[string]map[string]struct{}{},
-		pending:    map[string]struct{}{},
+		pending:    map[string]lineagePending{},
 		unsynced:   map[string]lineageOp{},
 	}
 }
@@ -242,9 +280,9 @@ func newSessionLineage(d sessionDirs, persistent bool) *sessionLineage {
 // a failed listing); index failures never surface. Protocol:
 //
 //  1. Take the stamp (takeLineageStamp) outside l.mu.
-//  2. Under l.mu: when loaded, not dirty, stamp matches and pending is
-//     empty, return (no listing, no read, no DB access). When a refresh is in
-//     flight, wait for it to land and start over at 1.
+//  2. Under l.mu: when loaded, not dirty, stamp matches and no pending key
+//     is due, return (no listing, no read, no DB access). When a refresh is
+//     in flight, wait for it to land and start over at 1.
 //  3. Otherwise claim the refresh (refreshing, fresh racing set, dirty
 //     cleared) and run it outside l.mu:
 //     a. When the index's rows were never merged, load them (one full-table
@@ -253,26 +291,31 @@ func newSessionLineage(d sessionDirs, persistent bool) *sessionLineage {
 //     b. When not loaded, dirty, or the stamp does not match: listKeys once,
 //     then diff against edges+pending: vanished keys (not racing) drop
 //     from edges/kids/pending with a queued delete; newly listed keys are
-//     read. Pending keys are re-read either way.
+//     read. Due pending keys are re-read either way; pending keys not due
+//     yet are not.
 //     c. Discovery reads go through the store's readFile seam when set,
 //     otherwise readRecordFile directly (never the shared record LRU, so a
 //     cold rebuild does not evict hot entries), key.json then the legacy
 //     file (loadRecordWith). Read in batches of lineageReadBatch; after
 //     each batch, apply results under l.mu (skipping racing keys): readable
-//     -> edge + queued upsert, pending removed; unreadable -> pending. Then
-//     flush the queue outside l.mu.
+//     -> edge + queued upsert, pending removed; unreadable -> pending with
+//     its next due time. Then flush the queue outside l.mu.
 //     d. Store the stamp taken in 1 and mark loaded; clear racing; close
-//     refreshing.
+//     refreshing. The slot is released even when the refresh panics (it
+//     then counts as failed: the next validation re-lists).
 //
 // A flush (persistent or per-refresh handle) commits the queued ops in one
 // transaction with lineageWriteBusyTimeout; a failed flush re-queues ops
-// whose key was not superseded meanwhile. After a flush that deleted rows,
+// whose key was not superseded meanwhile, ends index use for the refresh and
+// (unless the file was corrupt) defers flushes for lineageWriteRetryAfter,
+// so a refresh waits at most one busy timeout. After a flush that deleted rows,
 // and once after a persistent open, a persistent lineage triggers the
 // index's asynchronous compaction check (never on the caller's goroutine).
 func (l *sessionLineage) validate(s *sessionStore) error {
 	l.counters.validations.Add(1)
 	for {
-		stamp, err := takeLineageStamp(l.dirs, l.clock())
+		now := l.clock()
+		stamp, err := takeLineageStamp(l.dirs, now)
 		if err != nil {
 			return err
 		}
@@ -282,7 +325,8 @@ func (l *sessionLineage) validate(s *sessionStore) error {
 			<-wait
 			continue
 		}
-		if l.loaded && !l.dirty && l.stamp.matches(stamp) && len(l.pending) == 0 {
+		pendingDue := len(l.pending) > 0 && !now.Before(l.pendingDue)
+		if l.loaded && !l.dirty && l.stamp.matches(stamp) && !pendingDue {
 			l.mu.Unlock()
 			return nil
 		}
@@ -294,25 +338,42 @@ func (l *sessionLineage) validate(s *sessionStore) error {
 		l.dirty = false
 		l.mu.Unlock()
 
-		r := &lineageRefresh{l: l}
-		err = r.run(s, relist, mergeDB)
-		r.finish()
+		return l.refresh(s, stamp, relist, mergeDB, done)
+	}
+}
 
+// refresh runs a claimed refresh (validate's steps 3a-3d) and always lands
+// it: the deferred landing releases the slot even when a discovery read
+// panics, so later validate and close callers never wait forever.
+func (l *sessionLineage) refresh(s *sessionStore, stamp lineageStamp, relist, mergeDB bool, done chan struct{}) (err error) {
+	r := &lineageRefresh{l: l}
+	completed := false
+	defer func() {
+		r.finish()
 		l.mu.Lock()
-		if err == nil {
+		if completed && err == nil {
 			l.stamp = stamp
 			l.loaded = true
 			l.dbLoaded = true
 		} else {
-			// A failed listing leaves membership unknown: re-list next time.
+			// A failed listing (or a panic) leaves membership unknown:
+			// re-list next time.
 			l.dirty = true
+		}
+		l.pendingDue = time.Time{}
+		for _, p := range l.pending {
+			if l.pendingDue.IsZero() || p.due.Before(l.pendingDue) {
+				l.pendingDue = p.due
+			}
 		}
 		l.racing = nil
 		l.refreshing = nil
 		close(done)
 		l.mu.Unlock()
-		return err
-	}
+	}()
+	err = r.run(s, relist, mergeDB)
+	completed = true
+	return err
 }
 
 func (l *sessionLineage) clock() time.Time {
@@ -358,6 +419,7 @@ func (r *lineageRefresh) run(s *sessionStore, relist, mergeDB bool) error {
 	}
 	var toRead []string
 	pendingSet := map[string]struct{}{}
+	now := l.clock()
 	if relist {
 		l.counters.listings.Add(1)
 		keys, err := s.listKeys(l.dirs)
@@ -391,7 +453,10 @@ func (r *lineageRefresh) run(s *sessionStore, relist, mergeDB bool) error {
 			if _, race := l.racing[key]; race {
 				continue
 			}
-			if _, wasPending := l.pending[key]; wasPending {
+			if p, wasPending := l.pending[key]; wasPending {
+				if now.Before(p.due) {
+					continue
+				}
 				pendingSet[key] = struct{}{}
 			}
 			toRead = append(toRead, key)
@@ -399,7 +464,10 @@ func (r *lineageRefresh) run(s *sessionStore, relist, mergeDB bool) error {
 		l.mu.Unlock()
 	} else {
 		l.mu.Lock()
-		for key := range l.pending {
+		for key, p := range l.pending {
+			if now.Before(p.due) {
+				continue
+			}
 			pendingSet[key] = struct{}{}
 			toRead = append(toRead, key)
 		}
@@ -429,13 +497,14 @@ func (r *lineageRefresh) run(s *sessionStore, relist, mergeDB bool) error {
 				ok:  err == nil,
 			})
 		}
+		readAt := l.clock()
 		l.mu.Lock()
 		for _, res := range results {
 			if _, race := l.racing[res.key]; race {
 				continue
 			}
 			if !res.ok {
-				l.pending[res.key] = struct{}{}
+				l.notePendingLocked(res.key, readAt)
 				continue
 			}
 			delete(l.pending, res.key)
@@ -449,6 +518,22 @@ func (r *lineageRefresh) run(s *sessionStore, relist, mergeDB bool) error {
 	// Deletes from the diff, and ops written through since the last flush.
 	r.flush()
 	return nil
+}
+
+// notePendingLocked schedules key's next re-read after a failed read at now:
+// due again at once within lineagePendingGrace of when it was first found
+// unreadable, otherwise after lineagePendingRetryAfter. The caller holds l.mu.
+func (l *sessionLineage) notePendingLocked(key string, now time.Time) {
+	p, seen := l.pending[key]
+	if !seen {
+		p.firstSeen = now
+	}
+	if now.Sub(p.firstSeen) < lineagePendingGrace {
+		p.due = now
+	} else {
+		p.due = now.Add(lineagePendingRetryAfter)
+	}
+	l.pending[key] = p
 }
 
 // merge is step 3a: one full-table read, merging each row whose key RAM does
@@ -488,18 +573,24 @@ func (r *lineageRefresh) merge() {
 }
 
 // index returns the handle this refresh uses, opening one when the index is
-// not deferred (dbRetryAt) and nothing failed it yet in this refresh; nil
-// means fall back.
+// not deferred (dbRetryAt), the lineage is not closed, and nothing failed it
+// yet in this refresh (a failure ends index use even while a handle is
+// kept); nil means fall back.
 func (r *lineageRefresh) index() *lineageIndexDB {
-	if r.db != nil {
-		return r.db
-	}
 	if r.unavailable {
 		return nil
+	}
+	if r.db != nil {
+		return r.db
 	}
 	l := r.l
 	now := l.clock()
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		r.markUnavailable()
+		return nil
+	}
 	if l.persistent && l.db != nil {
 		r.db = l.db
 		l.mu.Unlock()
@@ -596,14 +687,17 @@ func (r *lineageRefresh) dropHandle(db *lineageIndexDB) {
 // flush commits the queued ops in one transaction (validate's flush rule).
 // A failed write re-queues ops not superseded meanwhile and ends index use
 // for this refresh, so a busy index costs one write busy timeout per
-// refresh, not one per batch.
+// refresh, not one per batch; a non-corrupt failure also defers flushes for
+// lineageWriteRetryAfter (writeRetryAt), so not every refresh waits again.
 func (r *lineageRefresh) flush() {
 	l := r.l
 	for {
+		now := l.clock()
 		l.mu.Lock()
 		queued := len(l.unsynced)
+		deferred := now.Before(l.writeRetryAt)
 		l.mu.Unlock()
-		if queued == 0 {
+		if queued == 0 || deferred {
 			return
 		}
 		db := r.index()
@@ -614,6 +708,9 @@ func (r *lineageRefresh) flush() {
 		err := db.apply(context.Background(), ops)
 		if err == nil {
 			l.counters.dbWrites.Add(1)
+			l.mu.Lock()
+			l.writeRetryAt = time.Time{}
+			l.mu.Unlock()
 			if deletes && l.persistent {
 				db.compactAsync(l.clock())
 			}
@@ -621,6 +718,11 @@ func (r *lineageRefresh) flush() {
 		}
 		l.counters.dbWriteSkips.Add(1)
 		l.requeue(ops)
+		if !errors.Is(err, errLineageCorrupt) {
+			l.mu.Lock()
+			l.writeRetryAt = l.clock().Add(lineageWriteRetryAfter)
+			l.mu.Unlock()
+		}
 		if !r.fail(db, err) {
 			return
 		}
@@ -768,11 +870,14 @@ func (l *sessionLineage) invalidate() {
 func (l *sessionLineage) stats() lineageStats { return l.counters.snapshot() }
 
 // close flushes queued ops best-effort, then closes a persistent handle and
-// joins its compaction. Idempotent; a later validate reopens on demand.
+// joins its compaction. Idempotent. Afterwards the lineage never opens the
+// index again (nothing would close it): a late validate still refreshes on
+// RAM plus the listing.
 //
 // close holds the refresh slot for its duration, so no refresh uses or
-// reopens the handle while it closes. It never opens the index itself: a
-// lineage whose handle is not open keeps its queue for a later refresh.
+// reopens the handle while it closes. It never opens the index itself: ops
+// queued while the handle was not open are not persisted (the index is a
+// cache; the next process re-reads those keys).
 func (l *sessionLineage) close() error {
 	l.mu.Lock()
 	for l.refreshing != nil {
@@ -781,6 +886,7 @@ func (l *sessionLineage) close() error {
 		<-wait
 		l.mu.Lock()
 	}
+	l.closed = true
 	db := l.db
 	if db == nil {
 		l.mu.Unlock()
