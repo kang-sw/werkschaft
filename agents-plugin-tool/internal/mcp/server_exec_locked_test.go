@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -40,7 +41,7 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 			t.Fatalf("%s must be integer", field)
 		}
 	}
-	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "profile", "eta", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway"}
+	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "profile", "eta", "reason", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway"}
 	var got []string
 	for name := range props {
 		got = append(got, name)
@@ -49,6 +50,10 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 	slices.Sort(got)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parameters=%v want=%v", got, want)
+	}
+	reasonProp, ok := props["reason"].(map[string]string)
+	if !ok || reasonProp["type"] != "string" || reasonProp["description"] != "Why this lock is needed; always pass." {
+		t.Fatalf("reason schema=%#v", props["reason"])
 	}
 	if required := schemaStringList(schema["required"]); !reflect.DeepEqual(required, []string{"session_key"}) {
 		t.Fatal(required)
@@ -90,6 +95,9 @@ func TestExecLockedValidation(t *testing.T) {
 		{"priority upper", map[string]any{"exe": "echo", "priority": "USER"}, "invalid priority"},
 		{"breakaway non-bool", map[string]any{"exe": "echo", "job_breakaway": "true"}, "job_breakaway must be a boolean"},
 		{"breakaway null", map[string]any{"exe": "echo", "job_breakaway": nil}, "job_breakaway must be a boolean"},
+		{"reason non-string", map[string]any{"exe": "echo", "reason": 42}, "reason must be a string"},
+		{"reason bool", map[string]any{"exe": "echo", "reason": true}, "reason must be a string"},
+		{"reason null", map[string]any{"exe": "echo", "reason": nil}, "reason must be a string"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -388,6 +396,9 @@ func TestWave2aExecLockedValidationAndFormatting(t *testing.T) {
 }
 
 func TestExecLockedLegacyLaneTolerance(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping ws-mcp binary build in -short mode")
+	}
 	binary := sharedExecLockedTestBin(t)
 	fx := newLockedMCPFixture(t, binary)
 	for _, lane := range []any{"parallel", "lite", "../lane", nil, 17} {
@@ -424,5 +435,235 @@ func TestExecLockedFetchErrorFormatting(t *testing.T) {
 				t.Fatalf("line order: %s", out)
 			}
 		}
+	}
+}
+
+func TestExecLockedNormalizeReason(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"whitespace collapse", "  run\tunit\n\r tests  ", "run unit tests"},
+		{"control chars", "build\x00\x07\x1fapp", "build app"},
+		{"unicode Cf", "\ufeffzero\u200bwidth\u2060join", "zero width join"},
+		{"blank and Cf only", " \t\n\u200b\ufeff\x00 ", ""},
+		{"invalid utf8", "bad\xff\xfeutf8", "badutf8"},
+		{"512 byte multibyte boundary", strings.Repeat("a", 510) + "한글", strings.Repeat("a", 510)},
+		{"512 byte trailing space after rune trim", strings.Repeat("a", 509) + " 한", strings.Repeat("a", 509)},
+		{"all multibyte truncation", strings.Repeat("한", 200), strings.Repeat("한", 170)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := normalizeLockedReason(tc.in)
+			if got != tc.want {
+				t.Fatalf("normalizeLockedReason(%q) = %q (len %d), want %q (len %d)", tc.in, got, len(got), tc.want, len(tc.want))
+			}
+			if len(got) > 512 || !utf8.ValidString(got) {
+				t.Fatalf("invalid normalized result: len=%d valid=%v", len(got), utf8.ValidString(got))
+			}
+		})
+	}
+}
+
+func TestExecLockedReasonPrecheckAndFormatting(t *testing.T) {
+	s := &Server{}
+	for _, tc := range []struct {
+		name    string
+		args    map[string]any
+		wantErr bool
+	}{
+		{"with reason", map[string]any{"session_key": "owner", "cmd": "echo ok", "reason": "Run race suite"}, false},
+		{"without reason", map[string]any{"session_key": "owner", "cmd": "echo ok"}, false},
+		{"non-string reason", map[string]any{"session_key": "owner", "cmd": "echo ok", "reason": 123}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !tc.wantErr {
+				if refusal, ok := s.precheckToolArguments("exec.locked", map[string]any{
+					"session_key": tc.args["session_key"],
+					"cmd":         tc.args["cmd"],
+				}); !ok {
+					t.Fatalf("precheck rejected base args: %s", refusal)
+				}
+				directArgs := map[string]any{}
+				for k, v := range tc.args {
+					directArgs[k] = v
+				}
+				if refusal, ok := s.precheckToolArguments("exec.locked", directArgs); !ok {
+					t.Fatalf("precheckToolArguments rejected valid args: %s", refusal)
+				}
+				if refusal := strictDoArguments("exec.locked", tc.args, true); refusal != "" {
+					t.Fatalf("strictDoArguments rejected valid args: %s", refusal)
+				}
+				return
+			}
+			if refusal := strictDoArguments("exec.locked", tc.args, true); !strings.Contains(refusal, "reason") {
+				t.Fatalf("strictDoArguments accepted invalid reason: %q", refusal)
+			}
+		})
+	}
+
+	// Launch-only empty-reason hint preserves lock_outcome/lock_notice and never
+	// leaks into non-launch views (exec.tail, exec.stop, exec.list) or unlocked jobs.
+	lockedEmpty := execjob.HostedView{
+		HostedJobRow: execjob.HostedJobRow{
+			ID: "exec_locked_empty", State: execjob.HostedExited, EndedAt: 1,
+			Argv: []string{"echo", "ok"}, Cwd: "/work",
+			LockDomain: "domain", LockLane: "default", LockOutcome: wslock.OutcomePass, LockNotice: "profile notice",
+		},
+		LockState: "done",
+	}
+	launchOut := formatHostedLaunchView(lockedEmpty, execjob.Slice{}, "")
+	wantOrder := "lock_outcome: pass\nlock_notice: profile notice\n" + lockedEmptyReasonHint
+	if !strings.Contains(launchOut, wantOrder) {
+		t.Fatalf("launch reply missing hint after lock metadata:\n%s", launchOut)
+	}
+	for label, nonLaunch := range map[string]string{
+		"formatHostedView":           formatHostedView(lockedEmpty, execjob.Slice{}, ""),
+		"formatHostedViewWithStatus": formatHostedViewWithStatus(lockedEmpty, execjob.Slice{}, stopPendingHeader, "stopping"),
+		"formatHostedSearch":         formatHostedSearch(lockedEmpty, execjob.SearchResult{}, "ok", 0),
+		"formatHostedList":           formatHostedList([]execjob.HostedView{lockedEmpty}, 0),
+	} {
+		if strings.Contains(nonLaunch, "hint: pass reason") {
+			t.Fatalf("%s leaked empty-reason hint:\n%s", label, nonLaunch)
+		}
+	}
+
+	lockedWithReason := lockedEmpty
+	lockedWithReason.CallReason = "Run unit tests"
+	if got := formatHostedLaunchView(lockedWithReason, execjob.Slice{}, ""); strings.Contains(got, "hint: pass reason") {
+		t.Fatalf("populated reason emitted hint:\n%s", got)
+	}
+
+	unlockedEmpty := execjob.HostedView{
+		HostedJobRow: execjob.HostedJobRow{ID: "exec_unlocked", State: execjob.HostedExited, EndedAt: 1, Argv: []string{"echo", "ok"}, Cwd: "/work"},
+	}
+	if got := formatHostedLaunchView(unlockedEmpty, execjob.Slice{}, ""); strings.Contains(got, "hint: pass reason") {
+		t.Fatalf("unlocked launch emitted hint:\n%s", got)
+	}
+}
+
+func TestExecLockedReasonEndToEndPrecedenceAndLaunchOnlyHint(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real controller and holder")
+	}
+	binary := sharedExecLockedTestBin(t)
+	fx := newLockedMCPFixture(t, binary)
+
+	findJob := func(execID string) execjob.HostedView {
+		t.Helper()
+		views, _ := fx.hosted.List("lead")
+		for _, v := range views {
+			if v.ID == execID {
+				return v
+			}
+		}
+		t.Fatalf("job %s not found in hosted list", execID)
+		return execjob.HostedView{}
+	}
+
+	// 1. Empty reason + empty toolSummary: hint on launch only, never on tail/stop/list.
+	out, bad := fx.call("exec.locked", map[string]any{"cmd": "echo empty-reason"})
+	if bad || !strings.Contains(out, "lock_outcome: pass\n") || !strings.Contains(out, lockedEmptyReasonHint) {
+		t.Fatalf("empty-reason launch = %v\n%s", bad, out)
+	}
+	emptyID := lineValue(t, execIDLine, out)
+	if got := findJob(emptyID).CallReason; got != "" {
+		t.Fatalf("empty-reason job CallReason = %q, want empty", got)
+	}
+	for name, args := range map[string]map[string]any{
+		"exec.tail":        {"exec_id": emptyID},
+		"exec.tail search": {"exec_id": emptyID, "pattern": "empty-reason"},
+		"exec.stop":        {"exec_id": emptyID},
+		"exec.list":        {},
+	} {
+		toolName := name
+		if toolName == "exec.tail search" {
+			toolName = "exec.tail"
+		}
+		reply, isErr := fx.call(toolName, args)
+		if isErr {
+			t.Fatalf("%s failed: %s", name, reply)
+		}
+		if strings.Contains(reply, "hint: pass reason") {
+			t.Fatalf("%s leaked empty-reason hint:\n%s", name, reply)
+		}
+	}
+
+	// Verify exec.stop on an active empty-reason locked job also omits the hint.
+	asyncOut, asyncBad := fx.call("exec.locked", map[string]any{"cmd": "read _", "async": true, "stdin_open": true})
+	if asyncBad || !strings.Contains(asyncOut, lockedEmptyReasonHint) {
+		t.Fatalf("async empty-reason launch = %v\n%s", asyncBad, asyncOut)
+	}
+	asyncID := lineValue(t, execIDLine, asyncOut)
+	stopOut, stopBad := fx.call("exec.stop", map[string]any{"exec_id": asyncID})
+	if stopBad || strings.Contains(stopOut, "hint: pass reason") {
+		t.Fatalf("exec.stop on running empty-reason job = %v\n%s", stopBad, stopOut)
+	}
+
+	// 2. Explicit reason beats toolSummary and suppresses the hint.
+	out, bad = fx.call("exec.locked", map[string]any{
+		"cmd":         "echo explicit",
+		"reason":      "  explicit\treason\u200bwin  ",
+		"toolSummary": "fallback summary",
+	})
+	if bad || strings.Contains(out, "hint: pass reason") {
+		t.Fatalf("explicit reason launch = %v\n%s", bad, out)
+	}
+	if got := findJob(lineValue(t, execIDLine, out)).CallReason; got != "explicit reason win" {
+		t.Fatalf("explicit reason CallReason = %q, want %q", got, "explicit reason win")
+	}
+
+	// 3. Blank/control-only reason falls back to normalized toolSummary.
+	out, bad = fx.call("exec.locked", map[string]any{
+		"cmd":         "echo blank-fallback",
+		"reason":      " \t\n\u200b ",
+		"toolSummary": "  summary\x00fallback\u200btext  ",
+	})
+	if bad || strings.Contains(out, "hint: pass reason") {
+		t.Fatalf("blank-reason fallback launch = %v\n%s", bad, out)
+	}
+	if got := findJob(lineValue(t, execIDLine, out)).CallReason; got != "summary fallback text" {
+		t.Fatalf("blank-reason fallback CallReason = %q, want %q", got, "summary fallback text")
+	}
+
+	// 4. Omitted reason falls back to normalized toolSummary.
+	out, bad = fx.call("exec.locked", map[string]any{
+		"cmd":         "echo omitted-fallback",
+		"toolSummary": "  omitted\tfallback  ",
+	})
+	if bad || strings.Contains(out, "hint: pass reason") {
+		t.Fatalf("omitted-reason fallback launch = %v\n%s", bad, out)
+	}
+	if got := findJob(lineValue(t, execIDLine, out)).CallReason; got != "omitted fallback" {
+		t.Fatalf("omitted-reason fallback CallReason = %q, want %q", got, "omitted fallback")
+	}
+
+	// 5. ws/do accepts explicit reason and omits hint; omitting reason still succeeds with hint.
+	doWithReason := runDo(t, fx.s, fx.key, `return ws.exec.locked({cmd: "echo via-do", reason: "Run via ws/do"});`)
+	var doText string
+	if err := json.Unmarshal([]byte(doResponseText(doWithReason)), &doText); err != nil {
+		t.Fatalf("decode ws/do with reason output: %v (%s)", err, doResponseText(doWithReason))
+	}
+	if responseIsError(doWithReason) || strings.Contains(doText, "hint: pass reason") || !strings.Contains(doText, "status: exited 0") {
+		t.Fatalf("ws/do with reason = %s", doText)
+	}
+	if got := findJob(lineValue(t, execIDLine, doText)).CallReason; got != "Run via ws/do" {
+		t.Fatalf("ws/do CallReason = %q, want %q", got, "Run via ws/do")
+	}
+
+	doNoReason := runDo(t, fx.s, fx.key, `return ws.exec.locked({cmd: "echo via-do-empty"});`)
+	var doEmptyText string
+	if err := json.Unmarshal([]byte(doResponseText(doNoReason)), &doEmptyText); err != nil {
+		t.Fatalf("decode ws/do without reason output: %v (%s)", err, doResponseText(doNoReason))
+	}
+	if responseIsError(doNoReason) || !strings.Contains(doEmptyText, lockedEmptyReasonHint) || !strings.Contains(doEmptyText, "status: exited 0") {
+		t.Fatalf("ws/do without reason = %s", doEmptyText)
+	}
+
+	// 6. Unlocked exec.shell with empty summary never emits the locked hint.
+	shellOut, shellBad := fx.call("exec.shell", map[string]any{"cmd": "echo unlocked"})
+	if shellBad || strings.Contains(shellOut, "hint: pass reason") {
+		t.Fatalf("unlocked exec.shell = %v\n%s", shellBad, shellOut)
 	}
 }

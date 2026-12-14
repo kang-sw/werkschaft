@@ -120,6 +120,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	if d.hostedUserExecJobs != nil {
 		userOwned = d.hostedUserExecJobs() // once per render, from memory
 	}
+	cronOwned := d.cronSummaries() // once per render, from memory
 	d.railInputs.mu.Lock()
 	defer d.railInputs.mu.Unlock()
 	if d.railInputs.sessions == nil {
@@ -214,6 +215,9 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		in.OwnExecJobs = owned[reg.ReplyID]
 		in.OwnAgentExecJobs = agentOwned[reg.ReplyID]
 		in.OwnUserExecJobs = userOwned[reg.ReplyID]
+		cronSummary := cronOwned[reg.ReplyID]
+		in.OwnCronRecurring = cronSummary.Recurring
+		in.OwnCronOnce = cronSummary.Once
 		if tree != nil {
 			rollup, have := d.railInputs.exec[reg.ReplyID]
 			if !have || rollup.service != svc || rollup.execRev != execRev || rollup.treeRev != treeRev {

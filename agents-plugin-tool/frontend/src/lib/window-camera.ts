@@ -2,6 +2,9 @@ import {
   MIN_SELECTION, adjustRect, captureScale, imageContentRect, intersectRect, intrinsicCrop, outwardInt, rectFromPoints,
 } from "../preview-region-capture.ts";
 import type { Handle, Rect, Size } from "../preview-region-capture.ts";
+import { compositeStrokesOnCanvas } from "./capture-annotation.ts";
+import { createAnnotationOverlay } from "./capture-annotation-ui.ts";
+import type { AnnotationLayoutSnapshot } from "./capture-annotation-ui.ts";
 import type {
   CaptureContext, CaptureEvent, CaptureResponder, CaptureTarget, FrozenDOM, FrozenWindow, WindowCamera, WindowSource,
 } from "./window-capture-contract.ts";
@@ -24,6 +27,8 @@ export type Translate = (key: string, ...args: (string | number)[]) => string;
 
 // A frozen PNG is a viewport capture; anything larger is not one of ours.
 export const FROZEN_MAX_PNG_BYTES = 64 * 1024 * 1024;
+// Mirrors IMG_BYTES in dashboard-composer-images.js (10 MiB); keep equal.
+export const CAPTURE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const CAPTURE_WINDOW_CAP = "capture.window.v1";
 export const CAPTURE_CONTEXT_CAP = "capture.region-context.v1";
 export const CHROME_RESTORE_MS = 4000;
@@ -150,6 +155,9 @@ export type ShellCamera = {
   // toggle opens the picker for the receiver pinned at the click (entry); a
   // pin that is no longer alive cancels instead of following a new receiver.
   toggle(entry?: CameraPin | null): void;
+  // capture starts an instant capture for the target window named by the
+  // host's always-on shortcut, resolving target metadata through list() first.
+  capture(target: number, entry?: CameraPin | null): void;
   check(): void;
   frameState(id: string, state: string): void;
   state(): CameraState;
@@ -197,6 +205,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
     root.removeAttribute("data-camera-chrome");
   }
   function reset(): void {
+    armSeq++;
     armed = null;
     review = null;
     pin = null;
@@ -264,7 +273,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
     list.appendChild(mk("div", "wcam-empty", t("js.camera.picker.loading")));
     box.appendChild(list);
     const hint = mk("div", "wcam-hint");
-    hint.appendChild(doc.createTextNode(t("js.camera.shortcut", keys)));
+    hint.appendChild(doc.createTextNode(t(typeof camera.capture === "function" ? "js.camera.shortcut.instant" : "js.camera.shortcut", keys)));
     box.appendChild(hint);
     doc.body.appendChild(box);
     place();
@@ -317,7 +326,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
         b.setAttribute("data-source", target.source);
         b.appendChild(mk("span", "wcam-opt-lbl", target.label || t(target.source === "main" ? "js.camera.source.main" : "js.camera.source.secondary")));
         b.appendChild(mk("span", "wcam-opt-src", t(target.source === "main" ? "js.camera.source.main" : "js.camera.source.secondary")));
-        b.addEventListener("click", (e) => { e.preventDefault(); arm(target); });
+        b.addEventListener("click", (e) => { e.preventDefault(); select(target); });
         list.appendChild(b);
       });
       place();
@@ -329,7 +338,35 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
     });
   }
 
-  // Arm --------------------------------------------------------------------
+  // Capture / Arm ----------------------------------------------------------
+  function select(target: CaptureTarget): void {
+    if (typeof camera.capture === "function") instant(target);
+    else arm(target);
+  }
+  function instant(target: CaptureTarget): void {
+    const captureFn = camera.capture;
+    if (typeof captureFn !== "function") { arm(target); return; }
+    if (!pin || !host.alive(pin)) { abort("js.camera.cancelled"); return; }
+    closePicker(false);
+    const id = newCaptureId(), seq = ++armSeq;
+    armed = { id, target: target.id, label: target.label, source: target.source };
+    set("arming");
+    Promise.resolve().then(() => captureFn.call(camera, id, target.id)).then((ok) => {
+      // The frozen event can arrive before the invoke reply, moving this
+      // request from armed into review. Never release the live request.
+      if (ok) {
+        if (armed?.id !== id && review !== id) release(id);
+        return;
+      }
+      if (seq !== armSeq || !armed || armed.id !== id) return;
+      reset();
+      host.toast(t("js.camera.failed"));
+    }, () => {
+      if (seq !== armSeq || !armed || armed.id !== id) return;
+      reset();
+      host.toast(t("js.camera.failed"));
+    });
+  }
   function arm(target: CaptureTarget): void {
     if (!pin || !host.alive(pin)) { abort("js.camera.cancelled"); return; }
     closePicker(false);
@@ -350,7 +387,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
 
   // Host events --------------------------------------------------------------
   const offEvent = camera.onEvent((ev: CaptureEvent) => {
-    if (!record(ev)) return;
+    if (!record(ev) || ev.type === "shortcut") return;
     if (ev.type === "frozen") {
       if (!armed || !record(ev.frame) || ev.frame.id !== armed.id) return; // stale or foreign
       const a = armed, p = pin;
@@ -368,7 +405,6 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
       return;
     }
     if ((ev.type === "cancelled" || ev.type === "failed") && armed && ev.id === armed.id) {
-      armSeq++;
       reset();
       if (ev.type === "failed") host.toast(t("js.camera.failed"));
       return;
@@ -390,6 +426,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
     // the 750 ms deadline alongside that readback before sending the result.
     const deadline = performance.now() + COLLECT_DEADLINE_MS;
     await chromeHide();
+    if (!armed || armed.id !== id) return null;
     try {
       return await collect(doc, { deadline, maxNodes: CONTEXT_MAX_NODES, exclude: (el) => el.closest(CHROME_SELECTOR) !== null });
     } catch {
@@ -404,6 +441,27 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
       if (state === "armed" || state === "arming" || state === "collecting") { abort(null); return; }
       if (state === "review") { host.toast(t("js.camera.busy")); return; }
       openPicker(entry);
+    },
+    capture(targetId: number, entry?: CameraPin | null) {
+      if (state !== "idle" && state !== "picking") return;
+      if (typeof camera.capture !== "function" || !Number.isSafeInteger(targetId)) return;
+      if (state === "picking") closePicker(false);
+      if (entry && !host.alive(entry)) { pin = null; host.toast(t("js.camera.cancelled")); return; }
+      const p = entry || host.pin();
+      if (!p) { pin = null; host.toast(t("js.camera.nosession")); return; }
+      pin = p;
+      const seq = ++armSeq;
+      set("arming");
+      Promise.resolve().then(() => camera.list()).then((raw) => {
+        if (seq !== armSeq || state !== "arming") return;
+        const found = validTargets(raw).find((target) => target.id === targetId);
+        if (!found) { reset(); host.toast(t("js.camera.failed")); return; }
+        instant(found);
+      }, () => {
+        if (seq !== armSeq || state !== "arming") return;
+        reset();
+        host.toast(t("js.camera.failed"));
+      });
     },
     check() {
       if (state === "idle") return;
@@ -490,6 +548,10 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   hint.setAttribute("role", "status");
   const bar = mk("div", "wcam-bar");
   bar.appendChild(mk("span", "wcam-src", frozen.label || t(frozen.source === "main" ? "js.camera.source.main" : "js.camera.source.secondary")));
+  const full = mk("button", "wcam-full", t("js.camera.overlay.full"));
+  full.type = "button";
+  full.disabled = true;
+  bar.appendChild(full);
   const x = mk("button", "wcam-x");
   x.type = "button";
   x.title = t("js.camera.overlay.close");
@@ -497,6 +559,31 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   x.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg>';
   bar.appendChild(x);
   layer.append(img, box, hint, bar);
+  let fromStep2 = false;
+  const readLayout = (): AnnotationLayoutSnapshot => ({
+    layerSize: { width: view.innerWidth, height: view.innerHeight },
+    layerOrigin: { x: 0, y: 0 },
+    layerScale: 1,
+    selectionClient: selClient(),
+    contentClient: ready ? content : null,
+    sourceSize: ready ? natural : null,
+    dpr: view.devicePixelRatio || 1,
+    topSafe: 44,
+  });
+  const annotate = createAnnotationOverlay({
+    doc,
+    layer,
+    t,
+    readLayout,
+    isNoteOpen: () => !!note,
+    isHostDragging: () => !!drag,
+    onNext: () => {
+      annotate.setProducing(true);
+      void produce();
+    },
+    onCancel: () => close("cancel"),
+    onMutate: () => invalidate(),
+  });
 
   let closed = false, ready = false, frame = 0;
   let natural: Size = { width: 0, height: 0 };
@@ -553,6 +640,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   }
   function render(): void {
     if (pointer && drag) { const p = pointer; pointer = null; moveSelection(p); }
+    const layout = readLayout();
     const r = selClient();
     layer.classList.toggle("has-selection", !!r);
     if (!r) box.hidden = true;
@@ -570,6 +658,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     hint.hidden = !!r && !warn;
     hint.classList.toggle("is-warn", warn);
     (hint.lastChild as HTMLElement).textContent = warn ? t("js.camera.overlay.invalid") : t("js.camera.overlay.hint");
+    annotate.sync(layout);
     if (note) {
       const shared = (view as unknown as { BoardPopupComposer?: { shared?: () => { reposition(): void } } }).BoardPopupComposer;
       shared?.shared?.().reposition();
@@ -579,7 +668,9 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     return { x: Math.max(content.x, Math.min(content.x + content.width, x)), y: Math.max(content.y, Math.min(content.y + content.height, y)) };
   }
   function onDown(e: PointerEvent): void {
-    if (!ready || drag || !e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (!ready || drag) return;
+    if (annotate.handlePointerDown(e)) return;
+    if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
     const tgt = e.target as Element | null;
     if (tgt && tgt.closest(".wcam-bar")) return;
     e.preventDefault();
@@ -596,6 +687,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     box.classList.toggle("is-moving", drag.handle === "move");
   }
   function onMove(e: PointerEvent): void {
+    if (annotate.handlePointerMove(e)) return;
     if (!drag || e.pointerId !== drag.id) return;
     e.preventDefault();
     pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -618,6 +710,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     sel = toNatural(r);
   }
   function onUp(e: PointerEvent): void {
+    if (annotate.handlePointerUp(e)) return;
     const d = drag;
     if (!d || e.pointerId !== d.id) return;
     if (e.type === "pointerup" && (pointer || d.moved)) pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -632,18 +725,47 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     applyAfterDrag = null;
     if (waiting) waiting();
   }
+  function selectFull(): void {
+    if (closed || !ready || drag) return;
+    noteClose();
+    fromStep2 = false;
+    annotate.exit(true);
+    sel = { x: 0, y: 0, width: natural.width, height: natural.height };
+    invalid = false;
+    render();
+    void produce();
+  }
   function settle(d: { handle: Handle | null; moved: boolean }): void {
     if (!d.moved) { render(); return; }
     const r = selClient();
-    if (!d.handle && (!r || r.width < MIN_SELECTION || r.height < MIN_SELECTION)) { sel = null; render(); return; }
+    if (!d.handle && (!r || r.width < MIN_SELECTION || r.height < MIN_SELECTION)) {
+      sel = null;
+      fromStep2 = false;
+      annotate.exit(true);
+      render();
+      return;
+    }
+    if (!sel) { render(); return; }
+    if (annotate.isActive()) {
+      invalid = false;
+      render();
+      return;
+    }
+    noteClose();
+    fromStep2 = true;
+    invalid = false;
+    annotate.enter("draw");
     render();
-    produce();
   }
-  function invalidate(): void { resultSeq++; pending = null; }
+  function invalidate(keepProducing = false): void {
+    resultSeq++;
+    pending = null;
+    if (!keepProducing) annotate.setProducing(false);
+  }
   // produce crops the frozen PNG for the settled selection; only the latest
   // request may publish (resultSeq), as the card camera does.
   function produce(): Promise<void> {
-    invalidate();
+    invalidate(true);
     const seq = resultSeq;
     const p = Promise.resolve().then(() => crop()).then((res) => {
       if (closed || seq !== resultSeq) return;
@@ -669,11 +791,15 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     const ctx = cv.getContext("2d");
     if (!ctx) return null;
     ctx.drawImage(img, c.x, c.y, c.width, c.height, 0, 0, c.width, c.height);
+    if (annotate.strokes().length > 0) {
+      compositeStrokesOnCanvas(ctx, annotate.strokes(), c, { width: c.width, height: c.height });
+    }
     const image = await new Promise<Blob | null>((resolve) => cv.toBlob(resolve, "image/png"));
     if (!image || image.type !== "image/png" || !image.size) return null;
     return { rect: outwardInt(cssRect(c)), crop: c, image, context: regionContext(frozen.snapshot, selection, frozen.source), density: captureScale(frozen.viewport, natural) };
   }
   function setResult(res: Result | null): void {
+    annotate.setProducing(false);
     if (thumbURL) URL.revokeObjectURL(thumbURL);
     thumbURL = res ? URL.createObjectURL(res.image) : "";
     result = res;
@@ -681,6 +807,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     invalid = !res;
     render();
     if (!res) { noteClose(); return; }
+    if (fromStep2) annotate.enterNote();
     buildContent(res);
     noteOpen();
   }
@@ -695,8 +822,9 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     const r = res.rect, rc = mk("span", "pv-rc-rect", r.x + ", " + r.y + " · " + r.width + "×" + r.height + " css px");
     rc.title = rc.textContent || "";
     chips.appendChild(rc);
-    const again = mk("button", "pv-rc-reselect", t("js.camera.note.reselect"));
+    const again = mk("button", "pv-rc-reselect", t(fromStep2 ? "js.capture.annotate.back" : "js.camera.note.reselect"));
     again.type = "button";
+    if (fromStep2) again.title = t("js.capture.annotate.back.title");
     again.addEventListener("click", (e) => { e.preventDefault(); reselect(); });
     chips.appendChild(again);
     c.appendChild(chips);
@@ -759,8 +887,14 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     noteClose();
     invalidate();
     invalid = false;
-    sel = null;
     result = null;
+    if (fromStep2) {
+      annotate.enter("draw");
+      render();
+      return;
+    }
+    sel = null;
+    annotate.exit(true);
     render();
   }
   function apply(text: string): void {
@@ -768,6 +902,11 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
       if (closed) return;
       const res = result && resultAt === resultSeq ? result : null;
       if (!res) { invalid = true; render(); return; }
+      if (res.image.size > CAPTURE_IMAGE_MAX_BYTES) {
+        o.toast(t("js.camera.apply.toolarge"));
+        noteOpen();
+        return;
+      }
       const projection = projectCaptureContext(res.context);
       // Partial also covers unavailable frames and bounded work, so it cannot
       // prove a deadline elapsed. Only complete zero-hit replies mean empty.
@@ -805,6 +944,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (drag) { try { if (layer.hasPointerCapture(drag.id)) layer.releasePointerCapture(drag.id); } catch { /* detached */ } drag = null; }
     if (frame) { view.cancelAnimationFrame(frame); frame = 0; }
     cleanups.splice(0).forEach((fn) => { try { fn(); } catch { /* ignore */ } });
+    annotate.dispose();
     layer.remove();
     URL.revokeObjectURL(pngURL);
     if (thumbURL) { URL.revokeObjectURL(thumbURL); thumbURL = ""; }
@@ -818,21 +958,18 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   listen(layer, "lostpointercapture", (e) => onUp(e as PointerEvent));
   listen(layer, "selectstart", (e) => e.preventDefault());
   listen(layer, "dragstart", (e) => e.preventDefault());
+  listen(full, "click", (e) => { e.preventDefault(); selectFull(); });
   listen(x, "click", (e) => { e.preventDefault(); close("cancel"); });
   listen(view, "resize", () => { if (!ready) return; fit(); schedule(); });
   listen(doc, "keydown", (e) => {
-    const k = e as KeyboardEvent;
-    if (k.key !== "Escape" || note || k.defaultPrevented) return;
-    k.preventDefault();
-    k.stopPropagation();
-    if (drag) return;
-    close("cancel");
+    annotate.handleKeyDown(e as KeyboardEvent);
   }, true);
   img.addEventListener("load", () => {
     if (closed) return;
     natural = { width: img.naturalWidth, height: img.naturalHeight };
     if (!natural.width || !natural.height) { o.toast(t("js.camera.failed")); close("decode"); return; }
     ready = true;
+    full.disabled = false;
     fit();
     layer.setAttribute("data-ready", "");
     render();

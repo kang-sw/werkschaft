@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wspackage"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Real stdio launchers, real isolated daemons, no installed workflow package.
@@ -135,20 +136,24 @@ func TestHostedLauncherSurvivesReplacementAndRestartsRecordedBuild(t *testing.T)
 			}
 			_ = process.Release()
 			// Wait for a different healthy PID, not the killed endpoint's file.
-			var restarted wsdashboard.Endpoint
-			for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
-				if ep, err := wsdashboard.ReadEndpoint(dir); err == nil && ep.PID != replaced.PID {
-					if health, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep); err == nil && health.Version == successorVersion {
-						trackDashboardTestDaemon(t, dir, ep)
-						restarted = ep
-						break
-					}
+			wstestutil.Wait(t, "hosted launcher restarts recorded build", func() (bool, string) {
+				ep, err := wsdashboard.ReadEndpoint(dir)
+				if err != nil {
+					return false, fmt.Sprintf("ReadEndpoint: %v\nstderr:\n%s", err, client.stderr.String())
 				}
-				time.Sleep(50 * time.Millisecond)
-			}
-			if restarted.PID == 0 {
-				t.Fatalf("hosted launcher did not restart the recorded build\n%s", client.stderr.String())
-			}
+				if ep.PID == replaced.PID {
+					return false, fmt.Sprintf("still killed PID %d\nstderr:\n%s", ep.PID, client.stderr.String())
+				}
+				health, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep)
+				if err != nil {
+					return false, fmt.Sprintf("Health(pid=%d): %v\nstderr:\n%s", ep.PID, err, client.stderr.String())
+				}
+				if health.Version != successorVersion {
+					return false, fmt.Sprintf("version=%q want=%q", health.Version, successorVersion)
+				}
+				trackDashboardTestDaemon(t, dir, ep)
+				return true, ""
+			})
 			assertRead(successorVersion)
 			if _, err := os.Stat(filepath.Join(root, ".runtime")); !os.IsNotExist(err) {
 				t.Fatalf("hosted package acquired a plugin runtime: %v", err)

@@ -326,7 +326,7 @@
     zoomByKey.clear(); openN = 0; openTick = null;
     gal = null; overviewOn = false;
     if (stateUI) { stateUI.close(false); stateUI.totals = {}; }
-    stateFilter = "all"; toolbarFitSeq++;
+    stateFilter = "open"; toolbarFitSeq++;
     toolbarFit.probing = toolbarFit.pending = toolbarFit.pendingForce = false;
     toolbarFit.width = 0; toolbarFit.actsWidth = 0; toolbarFit.contentSig = "";
     board.inert = true; galEl.inert = true;
@@ -382,7 +382,7 @@
         if (o.split) splitHandle(o.split);
       } else {
         stateFilter = o.load(o.key + ".state-filter");
-        if (filterValues.indexOf(stateFilter) < 0) stateFilter = "all";
+        if (filterValues.indexOf(stateFilter) < 0) stateFilter = "open";
       }
       auditStart();
       cvLoading = !!o.convo;

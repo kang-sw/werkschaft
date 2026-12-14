@@ -14,18 +14,32 @@ type ToolCatalogParam struct {
 	Name        string
 	TSType      string
 	Optional    bool
-	Description string
+	Description string // Full .d.ts prose, also when WireOmit drops it from tools/list.
+	// WireOmit marks a @wireOmit parameter: tools/list omits its schema
+	// description, while ws/doc restores Description when the visible schema
+	// still lacks one (any visible description is a runtime rewrite and wins).
+	WireOmit bool
 }
 
 // ToolCatalogEntry is compiled metadata shared by discovery and documentation.
 type ToolCatalogEntry struct {
-	Name           string
-	TSPath         string
-	Tier           ToolTier
-	DevOnly        bool
-	Brief          string
-	ReturnType     string
-	ReturnShape    string // Response documentation only; signatures retain ReturnType.
+	Name        string
+	TSPath      string
+	Tier        ToolTier
+	DevOnly     bool
+	Brief       string
+	ReturnType  string
+	ReturnShape string // Response documentation only; signatures retain ReturnType.
+	// CatalogReturn is the opt-in (@catalogReturn) anonymous inline TS return
+	// type that only RenderBriefCatalog (<tool-catalog>) renders. Empty keeps
+	// ReturnType there; ws/doc signatures, ReturnType and ws/do JSON format
+	// injection never read it.
+	CatalogReturn string
+	// WireDesc is the static @wireDesc tools/list description and DocDescription
+	// the full .d.ts prose ws/doc shows instead. Both are empty without the tag,
+	// in which case the wire description is the full prose.
+	WireDesc       string
+	DocDescription string
 	HasFormatParam bool
 	Params         []ToolCatalogParam
 }

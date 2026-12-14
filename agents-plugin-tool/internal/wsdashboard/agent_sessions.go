@@ -222,6 +222,7 @@ type AgentSessionMeta struct {
 	Effort              string
 	LastActiveAt        string
 	TierBundle          string
+	TierBundleTier      string
 	HarnessInstructions *AgentHarnessInstructionsStatus
 	CredentialStale     bool
 	AuthRefreshQueued   bool
@@ -299,6 +300,7 @@ type AgentRecordSnapshot struct {
 	HostPID             int                `json:"host_pid,omitempty"`
 	Tier                string             `json:"tier,omitempty"`
 	TierBundle          string             `json:"tier_bundle,omitempty"`
+	TierBundleTier      string             `json:"tier_bundle_tier,omitempty"`
 	Parent              *AgentRecordParent `json:"parent,omitempty"`
 	// Playbook (bare stem) and Role mirror the record's display-only
 	// playbook metadata, empty for a legacy or non-playbook session.

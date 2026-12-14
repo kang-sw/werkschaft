@@ -8,23 +8,60 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
+type tierBadgeMap map[string]tierBadgeEntry
+
+// A slug can carry a bundle default, slot overrides, or both.
+type tierBadgeEntry struct {
+	wsconfig.TierRoutingBadge
+	Slots map[string]wsconfig.TierRoutingTierBadge
+}
+
 // TierBadge is the render-only badge payload shared by HTML and the HUD JSON.
 // Execution identity remains in Harness even when a bundle supplies the emblem.
 type TierBadge struct {
-	Text  string `json:"text"`
-	Color string `json:"color"`
-	FG    string `json:"fg"`
+	Text  string `json:"text,omitempty"`
+	Color string `json:"color,omitempty"`
+	FG    string `json:"fg,omitempty"`
 }
 
-func resolveTierBadge(slug string, badges wsconfig.TierRoutingBadges) *TierBadge {
+func resolveTierBadge(slug, size, harness string, badges tierBadgeMap) *TierBadge {
 	if slug == "" {
 		return nil
 	}
-	b, ok := badges[slug]
-	if !ok || !b.Valid() {
+	entry, ok := badges[slug]
+	if !ok {
 		return nil
 	}
-	return &TierBadge{Text: b.Text, Color: b.Color, FG: b.Foreground()}
+	hasBundle := entry.Valid()
+	if size != "" {
+		if slot, hasSlot := entry.Slots[size]; hasSlot {
+			switch slot.Mode {
+			case "custom":
+				if wsconfig.ValidTierBadgeColor(slot.Color) {
+					var text string
+					if hasBundle {
+						text = entry.Text
+					}
+					return &TierBadge{
+						Text:  text,
+						Color: slot.Color,
+						FG:    wsconfig.TierRoutingBadge{Color: slot.Color}.Foreground(),
+					}
+				}
+			case "harness":
+				if harness != "" {
+					if !hasBundle {
+						return nil
+					}
+					return &TierBadge{Text: entry.Text}
+				}
+			}
+		}
+	}
+	if !hasBundle {
+		return nil
+	}
+	return &TierBadge{Text: entry.Text, Color: entry.Color, FG: entry.Foreground()}
 }
 
 // tierBadgeCache holds one immutable Global map, shared across project roots.
@@ -35,18 +72,31 @@ type tierBadgeCache struct {
 	mu         sync.Mutex
 	loads      sync.WaitGroup
 	closed     bool
-	badges     wsconfig.TierRoutingBadges
+	badges     tierBadgeMap
 	next       time.Time
 	loading    bool
 	epoch, rev uint64
-	load       func(wsconfig.Options) wsconfig.TierRoutingBadges
+	load       func(wsconfig.Options) tierBadgeMap
 }
 
-func loadTierBadges(opts wsconfig.Options) wsconfig.TierRoutingBadges {
-	return wsconfig.GlobalTierRoutingBadges(opts)
+func loadTierBadges(opts wsconfig.Options) tierBadgeMap {
+	bundleBadges, tierBadges := wsconfig.GlobalTierRoutingBadgeSnapshot(opts)
+	if len(bundleBadges) == 0 && len(tierBadges) == 0 {
+		return nil
+	}
+	out := make(tierBadgeMap, len(bundleBadges)+len(tierBadges))
+	for slug, badge := range bundleBadges {
+		out[slug] = tierBadgeEntry{TierRoutingBadge: badge}
+	}
+	for slug, slots := range tierBadges {
+		entry := out[slug]
+		entry.Slots = slots
+		out[slug] = entry
+	}
+	return out
 }
 
-func (c *tierBadgeCache) get(opts wsconfig.Options, now time.Time) wsconfig.TierRoutingBadges {
+func (c *tierBadgeCache) get(opts wsconfig.Options, now time.Time) tierBadgeMap {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.closed && !c.loading && !now.Before(c.next) {
@@ -70,7 +120,9 @@ func (c *tierBadgeCache) get(opts wsconfig.Options, now time.Time) wsconfig.Tier
 			c.next = now.Add(30 * time.Second)
 			// Page stamps fold rev in: an identical (or still empty) map must
 			// not advance it, or every idle page re-renders on each refresh.
-			if !maps.Equal(c.badges, badges) {
+			if !maps.EqualFunc(c.badges, badges, func(a, b tierBadgeEntry) bool {
+				return a.TierRoutingBadge == b.TierRoutingBadge && maps.Equal(a.Slots, b.Slots)
+			}) {
 				c.badges = badges
 				c.rev++
 			}
@@ -94,20 +146,20 @@ func (c *tierBadgeCache) revision() uint64 {
 	return c.rev
 }
 
-func (r pageReader) badgeSnapshot() wsconfig.TierRoutingBadges {
+func (r pageReader) badgeSnapshot() tierBadgeMap {
 	if r.badges == nil {
 		return nil
 	}
 	return r.badges.get(r.tierOptions, r.clock())
 }
 
-func (v *SessionView) projectTierBadges(badges wsconfig.TierRoutingBadges) {
-	v.Badge = resolveTierBadge(v.TierBundle, badges)
+func (v *SessionView) projectTierBadges(badges tierBadgeMap) {
+	v.Badge = resolveTierBadge(v.TierBundle, v.TierBundleTier, v.Harness, badges)
 	var agents func([]AgentNode)
 	agents = func(nodes []AgentNode) {
 		for i := range nodes {
 			n := &nodes[i]
-			n.Badge = resolveTierBadge(n.TierBundle, badges)
+			n.Badge = resolveTierBadge(n.TierBundle, n.TierBundleTier, n.Harness, badges)
 			agents(n.Children)
 		}
 	}
@@ -123,7 +175,7 @@ func (v *SessionView) projectTierBadges(badges wsconfig.TierRoutingBadges) {
 	hud = func(nodes []HUDNode) {
 		for i := range nodes {
 			n := &nodes[i]
-			n.Badge = resolveTierBadge(n.TierBundle, badges)
+			n.Badge = resolveTierBadge(n.TierBundle, n.TierBundleTier, n.Harness, badges)
 			hud(n.Children)
 		}
 	}

@@ -11,6 +11,7 @@ import type { StateMachineEvent } from "./types.ts";
 import { createUserAlertController } from "../../user-alert.ts";
 import type { UserAlertMetadata } from "../../user-alert.ts";
 import { mountUserAlarms } from "../../alarm-command.ts";
+import { waitUntil } from "../../../../internal/wstestutil/js/testwait.mjs";
 
 class FakeEl {
   tagName: string;
@@ -171,25 +172,32 @@ test("privacy allowlist: real user-alert and alarm-command hooks emit metadata o
   });
 
   alarmHandle.wake(2);
-  await new Promise(r => setTimeout(r, 10));
+  await waitUntil(
+    "first alarm fetch and alarm:state event",
+    () => getCount === 1 && events.some(e => e.kind === "alarm:state" && (e.payload as { armedCount: number }).armedCount === 2),
+  );
   assert.equal(getCount, 1);
 
-  // Same rev: no extra fetch, no duplicate event.
+  // Same rev: no extra fetch, no duplicate event (mountUserAlarms uses promises only, no timers).
   alarmHandle.wake(2);
-  await new Promise(r => setTimeout(r, 10));
+  await new Promise(r => setTimeout(r, 0));
   assert.equal(getCount, 1);
 
   // Higher rev with unchanged count: 1 reload fetch, 0 duplicate alarm:state events.
   serverRev = 3;
   alarmHandle.wake(3);
-  await new Promise(r => setTimeout(r, 10));
+  await waitUntil("alarm rev 3 fetch", () => getCount === 2);
+  await new Promise(r => setTimeout(r, 0));
   assert.equal(getCount, 2);
 
   // Higher rev with fewer alarms: emits updated count.
   serverAlarms = [serverAlarms[0]!];
   serverRev = 4;
   alarmHandle.wake(4);
-  await new Promise(r => setTimeout(r, 10));
+  await waitUntil(
+    "alarm rev 4 fetch and alarm:state update",
+    () => getCount === 3 && events.some(e => e.kind === "alarm:state" && (e.payload as { armedCount: number }).armedCount === 1),
+  );
   assert.equal(getCount, 3);
 
   alarmHandle.reset();

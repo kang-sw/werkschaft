@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -64,7 +63,7 @@ func (f *fakeSupportChoicesHost) invalidatedHarnesses() []string {
 
 func waitSSEAccountChanged(t *testing.T, rail <-chan sseEvent, wantRev string) {
 	t.Helper()
-	wstestutil.WaitFor(t, 5*time.Second, "SSE account-changed rev="+wantRev, func() (bool, string) {
+	wstestutil.Wait(t, "SSE account-changed rev="+wantRev, func() (bool, string) {
 		for {
 			select {
 			case ev, ok := <-rail:
@@ -84,7 +83,7 @@ func waitSSEAccountChanged(t *testing.T, rail <-chan sseEvent, wantRev string) {
 func waitEnteredHarness(t *testing.T, desc string, ch <-chan string) string {
 	t.Helper()
 	var got string
-	wstestutil.WaitFor(t, 5*time.Second, desc, func() (bool, string) {
+	wstestutil.Wait(t, desc, func() (bool, string) {
 		select {
 		case v := <-ch:
 			got = v
@@ -336,7 +335,7 @@ exit 1
 	if got := waitEnteredHarness(t, "RefreshChoices after slot sign-in", sup.entered); got != "codex" {
 		t.Fatalf("slot sign-in RefreshChoices = %q, want codex", got)
 	}
-	wstestutil.WaitFor(t, 5*time.Second, "slot sign-in status succeeded", func() (bool, string) {
+	wstestutil.Wait(t, "slot sign-in status succeeded", func() (bool, string) {
 		sw := requestAccount(t, f.d, http.MethodGet, "slots/sign-in/status", "")
 		var st struct {
 			State string `json:"state"`

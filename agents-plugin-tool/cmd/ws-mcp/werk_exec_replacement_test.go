@@ -232,7 +232,7 @@ func (f *werkDaemonFixture) cleanupHolders() {
 					t.Errorf("close fixture owner lock: %v", err)
 				}
 			}()
-			wstestutil.WaitFor(t, 30*time.Second, "fixture Core owner release", func() (bool, string) {
+			wstestutil.Wait(t, "fixture Core owner release", func() (bool, string) {
 				ok, err := lock.TryLock()
 				if err != nil {
 					t.Fatalf("acquire fixture owner lock: %v", err)
@@ -336,14 +336,11 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	})
 	wait := func(what string, ready func() bool) {
 		t.Helper()
-		// Cover Windows CI Core-holder cold-start (PrepareHolderLaunch + Defender scan ~35s).
-		until := wstestutil.Deadline(t, 30*time.Second)
-		for !ready() {
-			if time.Now().After(until) {
-				t.Fatalf("timed out waiting for %s (model calls %d, exec calls %d)", what, transport.modelCalls.Load(), transport.execCalls.Load())
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		// The global 1m local / 3m CI budget covers Windows CI Core-holder
+		// cold-start (PrepareHolderLaunch + Defender scan ~35s).
+		wstestutil.Wait(t, what, func() (bool, string) {
+			return ready(), fmt.Sprintf("model calls %d, exec calls %d", transport.modelCalls.Load(), transport.execCalls.Load())
+		})
 	}
 	old := fixture.open(nil)
 	id := fixture.spawn(old, "run one job", "workdir-write")
@@ -415,7 +412,7 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	next := fixture.open(nil)
 	// Register cleanup on the successor even if an assertion finds the
 	// original job still live. It must end before the test releases its files.
-	contTimer := time.NewTimer(time.Until(wstestutil.Deadline(t, 20*time.Second)))
+	contTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer contTimer.Stop()
 	select {
 	case req := <-transport.continuation:
@@ -445,7 +442,7 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	if _, err := next.jobs.Write(id, job.ID, []byte("continue\n"), true); err != nil {
 		t.Fatal(err)
 	}
-	reportTimer := time.NewTimer(time.Until(wstestutil.Deadline(t, 20*time.Second)))
+	reportTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer reportTimer.Stop()
 	select {
 	case rep := <-reports:
@@ -480,9 +477,13 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 func (f *werkDaemonFixture) run0511(binary, id string, job execjob.HostedView) {
 	t := f.t
 	t.Helper()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestWerk0511DowngradeFixture$", "-test.v", "-test.timeout="+time.Until(wstestutil.Deadline(t, 15*time.Second)).String())
+	// The release binary's own -test.timeout ends inside this context so it
+	// reports its timeout before the context kills it.
+	deadline, _ := ctx.Deadline()
+	childTimeout := (time.Until(deadline) * 3 / 4).Round(time.Millisecond)
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestWerk0511DowngradeFixture$", "-test.v", "-test.timeout="+childTimeout.String())
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "WS_WERK_0511_") {
 			cmd.Env = append(cmd.Env, entry)

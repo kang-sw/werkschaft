@@ -34,6 +34,20 @@ func (fakePiAgentsLeadModeWS) LeadCompactionMode(string) string {
 	return wsconfig.CompactionModeWS
 }
 
+// marshalToolDefinitionSize measures a tool definition with the same
+// encoding/json defaults as listedToolSizes.
+func marshalToolDefinitionSize(name, description string, inputSchema any) (int, error) {
+	encoded, err := json.Marshal(struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		InputSchema any    `json:"inputSchema"`
+	}{name, description, inputSchema})
+	if err != nil {
+		return 0, err
+	}
+	return len(encoded), nil
+}
+
 // listedToolSizes measures every tool a server's tools/list answer shows.
 func listedToolSizes(t *testing.T, s *Server) []listedToolSize {
 	t.Helper()
@@ -55,11 +69,7 @@ func listedToolSizes(t *testing.T, s *Server) []listedToolSize {
 	}
 	sizes := make([]listedToolSize, 0, len(resp.Result.Tools))
 	for _, tool := range resp.Result.Tools {
-		encoded, err := json.Marshal(struct {
-			Name        string `json:"name"`
-			Description string `json:"description"`
-			InputSchema any    `json:"inputSchema"`
-		}{tool.Name, tool.Description, tool.InputSchema})
+		encodedLen, err := marshalToolDefinitionSize(tool.Name, tool.Description, tool.InputSchema)
 		if err != nil {
 			t.Fatalf("%s: %v", tool.Name, err)
 		}
@@ -84,7 +94,7 @@ func listedToolSizes(t *testing.T, s *Server) []listedToolSize {
 			if _, advertised := props["tier_override"]; advertised {
 				t.Fatal("playbook.render advertises legacy tier_override")
 			}
-			t.Logf("playbook.render: %d B", len(encoded))
+			t.Logf("playbook.render: %d B", encodedLen)
 		}
 		if tool.Name == "compact" {
 			if _, hasLegacy := props["lead_summary"]; hasLegacy {
@@ -92,7 +102,7 @@ func listedToolSizes(t *testing.T, s *Server) []listedToolSize {
 			}
 		}
 		_, hasSummary := props["summary"]
-		sizes = append(sizes, listedToolSize{tool.Name, len(encoded), hasSummary})
+		sizes = append(sizes, listedToolSize{tool.Name, encodedLen, hasSummary})
 	}
 	sort.Slice(sizes, func(i, j int) bool {
 		if sizes[i].size != sizes[j].size {
@@ -209,5 +219,92 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 				t.Errorf("%d listed tool(s) over the %d B cap, largest first:\n%s", len(over), toolSchemaByteCap, strings.Join(over, "\n"))
 			}
 		})
+	}
+}
+
+// Children 2-7 of epic 261214-epic-mcp-schema-diet-and-gap-audit shrink this
+// allowlist to zero. Entries may only be lowered or removed.
+var allToolSchemaByteCapAllowlist = map[string]int{
+	"daemon.curl":      1466,
+	"daemon.highlight": 5437,
+	"daemon.ui":        2604,
+	"fs.glob":          2087,
+	"fs.grep":          2511,
+	"fs.read":          2570,
+	"git.search":       1816,
+	"studio.capture":   1850,
+	"tracker.ui":       1896,
+}
+
+func maxToolSchemaDefinitionSize(tool map[string]any) (int, string, error) {
+	name, _ := tool["name"].(string)
+	variants := []struct {
+		label string
+		def   map[string]any
+	}{
+		{label: "ws", def: tool},
+		{label: "wsflow", def: publicToolDefinition(tool, "", "wsflow")},
+	}
+	if isAgentTool(name) {
+		worker := agentWorkerTool(tool)
+		variants = append(variants,
+			struct {
+				label string
+				def   map[string]any
+			}{label: "ws-worker", def: worker},
+			struct {
+				label string
+				def   map[string]any
+			}{label: "wsflow-worker", def: publicToolDefinition(worker, "", "wsflow")},
+		)
+	}
+	maxSize := -1
+	maxLabel := ""
+	for _, v := range variants {
+		vName, _ := v.def["name"].(string)
+		vDesc, _ := v.def["description"].(string)
+		sz, err := marshalToolDefinitionSize(vName, vDesc, v.def["inputSchema"])
+		if err != nil {
+			return 0, "", err
+		}
+		if sz > maxSize {
+			maxSize = sz
+			maxLabel = v.label
+		}
+	}
+	return maxSize, maxLabel, nil
+}
+
+// TestAllToolSchemasFitByteCapRatchet checks every generated tool in tools()
+// (including gated/direct tools not in ordinary tools/list) across ws and
+// wsflow namespace rewrites (plus agentWorkerTool rewrites for agent.* tools)
+// against toolSchemaByteCap, using a strictly shrinking allowlist for existing
+// offenders.
+func TestAllToolSchemasFitByteCapRatchet(t *testing.T) {
+	defs := tools()
+	measured := make(map[string]ratchetMeasurement, len(defs))
+	var violations []string
+
+	for _, tool := range defs {
+		name, _ := tool["name"].(string)
+		if _, dup := measured[name]; dup {
+			violations = append(violations, fmt.Sprintf("%s: duplicate tool in tools()", name))
+			continue
+		}
+		actual, surface, err := maxToolSchemaDefinitionSize(tool)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		measured[name] = ratchetMeasurement{
+			actual:    actual,
+			targetCap: toolSchemaByteCap,
+			surface:   surface,
+		}
+	}
+
+	violations = append(violations, evaluateShrinkingCeilingRatchet(measured, allToolSchemaByteCapAllowlist, "schema")...)
+	sort.Strings(violations)
+	if len(violations) > 0 {
+		t.Fatalf("%d schema byte cap ratchet violation(s):\n%s", len(violations), strings.Join(violations, "\n"))
 	}
 }

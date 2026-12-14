@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
@@ -74,7 +75,9 @@ func TestRunMailboxWaitStreamJSONAndLifetimeMarker(t *testing.T) {
 
 func TestRunMailboxWaitStreamDoesNotExitOrEmitOnEmptyTimeout(t *testing.T) {
 	env := mailboxTestEnv(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	// Intentional timeout path: only the cancelled context may end a stream
+	// whose own 1ms --timeout keeps expiring on the empty queue.
+	ctx, cancel := wstestutil.ShortTimeoutContext(t, 30*time.Millisecond)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	code := runMailboxWait(ctx, []string{"--session-key", "amber-tide-fox", "--stream", "--timeout", "1ms"}, &stdout, &stderr, "", os.Getpid(), env, mailboxStreamGetenv(env), &wswake.Hub{}, nil)
@@ -104,7 +107,7 @@ func TestProxyMailboxWaitStreamFramesBeforeExitAndDisconnectClearsMarker(t *test
 	reader := bufio.NewReader(client)
 	readArrival := func(want string) {
 		t.Helper()
-		_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_ = client.SetReadDeadline(wstestutil.WaitDeadline(t))
 		line, err := reader.ReadBytes('\n')
 		if err != nil {
 			t.Fatal(err)
@@ -119,11 +122,7 @@ func TestProxyMailboxWaitStreamFramesBeforeExitAndDisconnectClearsMarker(t *test
 	wswake.Mailbox.Wake()
 	readArrival("two")
 	client.Close() // A terminated launcher (signal/parent death) closes this socket.
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("disconnected stream still running")
-	}
+	wstestutil.WaitSignal(t, "disconnected stream ends", done)
 	paths := wsmailbox.Paths{State: wsstate.Options{CacheHome: mailboxStreamGetenv(env)("WS_CACHE_HOME")}}
 	if _, ok, err := paths.ReadListeningMarker(key); err != nil || ok {
 		t.Fatalf("marker after disconnect: %v, %v", ok, err)

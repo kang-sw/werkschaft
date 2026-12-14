@@ -195,7 +195,7 @@ func TestAgySlotSignInDeliversCodeOrCallbackURLToStdin(t *testing.T) {
 
 			slotHome := filepath.Join(env.d.dir, "slots", "agy", "work")
 			info, err := os.Stat(slotHome)
-			if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+			if err != nil || !info.IsDir() || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
 				t.Fatalf("slot home %q: %v %v", slotHome, err, info)
 			}
 			inDeny := false
@@ -239,7 +239,7 @@ func TestAgySlotSignInDeliversCodeOrCallbackURLToStdin(t *testing.T) {
 				t.Fatal("registered slot is not auth-ready")
 			}
 			tokenPath := filepath.Join(wscred.AgyGeminiDir(slot.ConfigDir), "antigravity-cli", "antigravity-oauth-token")
-			if fi, err := os.Stat(tokenPath); err != nil || fi.Mode().Perm()&0o077 != 0 {
+			if fi, err := os.Stat(tokenPath); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0) {
 				t.Fatalf("token file %s: %v %v", tokenPath, fi, err)
 			}
 			// Nothing written outside the slot home.

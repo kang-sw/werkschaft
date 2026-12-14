@@ -252,6 +252,10 @@ type DaemonOptions struct {
 	// returns wsmeta.ErrCutoverUnsupported, so deferred legacy stores load
 	// from legacy JSON files instead.
 	OnLegacyFallback func()
+	// OnStartupProgress is an optional non-blocking callback invoked as
+	// StartDaemon advances through pre-HTTP startup stages ("lock",
+	// "metadata", "subsystems", "agents", "server"). Nil disables reporting.
+	OnStartupProgress func(stage string)
 	// ScreenshotPlaywrightModule optionally configures a runtime Playwright
 	// module path for ws/daemon.screenshot Tier B headless route rendering
 	// (distinct from test-only WS_PLAYWRIGHT_MODULE; empty falls back to

@@ -12,6 +12,7 @@ const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { EventEmitter, once } = require('node:events');
 const http = require('node:http');
+const { suiteBudgetMs, waitBudgetMs, waitUntil } = require('../../../internal/wstestutil/js/testwait.cjs');
 const desktop = path.resolve(__dirname, '../..');
 const repo = path.resolve(desktop, '../..');
 const OLD = '3de23e63b4';
@@ -46,7 +47,7 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   const noSandbox = process.platform === 'linux' && process.env.WS_ELECTRON_NO_SANDBOX === '1';
   const electronArgs = [__filename, base, out, old];
   if (noSandbox) electronArgs.unshift('--no-sandbox');
-  const child = spawnSync(binary, electronArgs, { cwd: desktop, env, encoding: 'utf8', timeout: 240000, maxBuffer: 8 * 1024 * 1024 });
+  const child = spawnSync(binary, electronArgs, { cwd: desktop, env, encoding: 'utf8', timeout: suiteBudgetMs(), maxBuffer: 8 * 1024 * 1024 });
   const log = (child.stdout || '') + (child.stderr || '') + (child.error ? String(child.error) : '');
   fs.writeFileSync(path.join(out, 'execution.log'), log);
   fs.writeFileSync(path.join(out, 'source.json'), JSON.stringify({ head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(), old: OLD, binary, noSandbox }, null, 2));
@@ -71,32 +72,31 @@ async function runElectron() {
   console.log('VERSIONS', JSON.stringify(process.versions), process.platform, process.arch);
   const results = [];
   const pass = (name, detail = {}) => { results.push({ name, ...detail }); console.log('PASS', name, JSON.stringify(detail)); };
-  async function deadline(label, work, budget = 20000) {
+  async function deadline(label, work, budget = waitBudgetMs()) {
     let timer;
     try {
       return await Promise.race([Promise.resolve().then(work), new Promise((_, reject) => {
+        // testwait:allow deadline guard racing executeJavaScript/work against waitBudgetMs()
         timer = setTimeout(() => reject(new Error('stalled at ' + label)), budget);
       })]);
     } finally { clearTimeout(timer); }
   }
   const js = async (wc, source, gesture = false) => {
-    try { return await deadline('executeJavaScript ' + source.slice(0, 100), () => wc.executeJavaScript(source, gesture), 10000); }
+    try { return await deadline('executeJavaScript ' + source.slice(0, 100), () => wc.executeJavaScript(source, gesture)); }
     catch (error) { throw new Error('renderer '+wc.id+' at '+wc.getURL()+': '+source.slice(0,180)+'; '+error.message); }
   };
   async function until(name, predicate) {
-    const deadline = Date.now() + (process.env.CI ? 30000 : 15000);
     let value;
-    do {
+    await waitUntil(name, async () => {
       try { value = await predicate(); }
       catch (error) {
         if (!error.message.includes('Render frame was disposed')) throw error;
         value = false; // initial shell redirect retires its first document
       }
-      if (value) return value;
-      // Condition polling only; no timing assertions or fixed settle sleeps.
-      await new Promise(resolve => setTimeout(resolve, 20));
-    } while (Date.now() < deadline);
-    throw new Error(`timeout: ${name}; last=${JSON.stringify(value)}`);
+      if (value) return true;
+      return { ok: false, detail: `last=${JSON.stringify(value)}` };
+    }, { intervalMs: 20 });
+    return value;
   }
   const paint = wc => js(wc, 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
   function key(wc, mod = 'control', repeat = true, keyCode = 'A') {

@@ -18,6 +18,7 @@
   const tr = (...args) => window.wsT(...args);
   const BB = () => window.WsBundleBadge || null;
   const copy = (value) => JSON.parse(JSON.stringify(value || {}));
+  const hasOwn = (obj, key) => Boolean(obj && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key));
   // Literal keys keep every lookup visible to the translation key sweep.
   const PRESET_KEYS = {
     red: "js.settings.tier_routing.badge.preset.red",
@@ -31,66 +32,82 @@
   };
 
   // ---- page draft (the Global scope state)
-  function bundleNames(s) {
-    return s && s.cur && s.cur.bundles && typeof s.cur.bundles === "object" ? Object.keys(s.cur.bundles) : [];
+  function bundleMap(s) {
+    return s && s.cur && s.cur.bundles && typeof s.cur.bundles === "object" ? s.cur.bundles : {};
   }
   // seed runs after s.cur restarts from the stored value. A stored badge whose
   // bundle is gone is not drafted, so it never reads as an unsaved change.
   function seed(s, json) {
     const B = BB();
     s.badges = B ? B.read(json && json.badges) : {};
+    s.tierBadges = B && B.readTiers ? B.readTiers(json && json.tier_badges) : {};
     reconcile(s);
     s.savedBadges = copy(s.badges);
+    s.savedTierBadges = copy(s.tierBadges);
   }
   // reconcile drops badges whose bundle left the draft: a delete, a reset, or
   // an undo-free path that removed the bundle. The daemon prunes the same way.
+  // Delegates to WsBundleBadge's copy-on-write helpers so unchanged maps keep
+  // identity and prior undo snapshots are never mutated.
   function reconcile(s) {
-    if (!s || !s.badges) return;
-    const names = bundleNames(s);
-    for (const slug of Object.keys(s.badges)) {
-      if (names.indexOf(slug) < 0) delete s.badges[slug];
+    const B = BB();
+    if (!s || !B) return;
+    const bundles = bundleMap(s);
+    if (s.badges && B.expectedBadges) {
+      const nextBadges = B.expectedBadges(s.badges, bundles);
+      if (nextBadges !== s.badges) s.badges = nextBadges;
+    }
+    if (s.tierBadges && B.expectedTiers) {
+      const nextTiers = B.expectedTiers(s.tierBadges, bundles);
+      if (nextTiers !== s.tierBadges) s.tierBadges = nextTiers;
     }
   }
-  // expected is what the daemon keeps when a save omits badges.
-  function expected(s) {
-    const out = {}, saved = s.savedBadges || {}, names = bundleNames(s), pr = s.pendingRename;
-    for (const slug of Object.keys(saved)) {
-      if (pr && slug === pr.from) continue;
-      if (names.indexOf(slug) >= 0) out[slug] = saved[slug];
-    }
-    if (pr && saved[pr.from] && names.indexOf(pr.to) >= 0) out[pr.to] = saved[pr.from];
-    return out;
+  function dirtyBadges(s) {
+    const B = BB();
+    if (!B || !B.expectedBadges || !B.sameBadges || !s || !s.badges) return false;
+    return !B.sameBadges(s.badges, B.expectedBadges(s.savedBadges, bundleMap(s), s.pendingRename));
   }
-  function same(a, b) {
-    const ka = Object.keys(a || {}).sort(), kb = Object.keys(b || {}).sort();
-    if (ka.join("\n") !== kb.join("\n")) return false;
-    return ka.every(function (k) { return a[k].text === b[k].text && a[k].color === b[k].color; });
+  function dirtyTiers(s) {
+    const B = BB();
+    if (!B || !B.expectedTiers || !B.sameTiers || !s || !s.tierBadges) return false;
+    return !B.sameTiers(s.tierBadges, B.expectedTiers(s.savedTierBadges, bundleMap(s), s.pendingRename));
   }
-  function dirty(s) { return Boolean(s && s.badges) && !same(s.badges, expected(s)); }
-  function saveBody(s) { return dirty(s) ? copy(s.badges) : undefined; }
-  // stage applies the modal's badge to the draft inside its host.edit: the
-  // badge follows a rename; badge null removes it; undefined (no editor) only
-  // moves an existing badge with the rename.
-  function stage(s, orig, finalName, badge) {
+  function dirty(s) { return dirtyBadges(s) || dirtyTiers(s); }
+  function saveBody(s) { return dirtyBadges(s) ? copy(s.badges) : undefined; }
+  function saveTierBody(s) { return dirtyTiers(s) ? copy(s.tierBadges) : undefined; }
+  // stage delegates to WsBundleBadge.stageBadges so maps and entries stay
+  // immutable and unchanged maps keep identity for undo snapshots.
+  function stage(s, orig, finalName, badge, tiers) {
     if (!s) return;
-    s.badges = s.badges || {};
-    const prior = orig ? s.badges[orig] : undefined;
-    if (orig) delete s.badges[orig];
-    const next = badge === undefined ? prior : badge;
-    if (next) s.badges[finalName] = { text: next.text, color: next.color };
-    else delete s.badges[finalName];
+    const B = BB();
+    if (!B || !B.stageBadges) {
+      s.badges = s.badges && typeof s.badges === "object" ? s.badges : {};
+      s.tierBadges = s.tierBadges && typeof s.tierBadges === "object" ? s.tierBadges : {};
+      return;
+    }
+    const next = B.stageBadges(s.badges, s.tierBadges, orig, finalName, badge, tiers);
+    if (next.badges !== s.badges) s.badges = next.badges;
+    if (next.tierBadges !== s.tierBadges) s.tierBadges = next.tierBadges;
   }
 
   // ---- display
-  function lookup(S, slug) {
+  function lookup(S, slug, size, harness) {
     const B = BB(), g = S && S.scopes && S.scopes.global;
-    return B && g ? B.resolve(g.badges, slug) : null;
+    if (!B || !g) return null;
+    if (B.resolveTier) return B.resolveTier(g.badges, g.tierBadges, slug, size, harness);
+    return B.resolve(g.badges, slug);
   }
-  function paint(span, slug, harness, badge) {
+  function isHarness(S, slug, size, harness) {
+    const B = BB(), g = S && S.scopes && S.scopes.global;
+    return Boolean(B && B.isHarness && g && B.isHarness(g.tierBadges, slug, size, harness));
+  }
+  function paint(span, slug, harness, badge, size) {
     const B = BB();
     if (!B || !span) return span;
     const h = String(harness || "");
-    if (badge && B.apply(span, { slug: slug, text: badge.text, color: badge.color, harness: h, title: tr("js.hb.bundle.title", slug, h) })) {
+    const opts = badge ? { slug: slug, text: badge.text, color: badge.color, harness: h, title: tr("js.hb.bundle.title", slug, h) } : null;
+    if (opts && size) opts.tier = size;
+    if (opts && B.apply(span, opts)) {
       span.setAttribute("aria-label", span.getAttribute("title") || h);
     } else {
       B.clear(span);
@@ -99,21 +116,22 @@
     }
     return span;
   }
-  // decorate paints the Global badge stored for slug on a canonical span.hb;
-  // a Project bundle sharing a Global slug shows that badge (flat lookup).
-  function decorate(span, S, slug, harness) { return paint(span, slug, harness, lookup(S, slug)); }
+  // decorate paints the Global badge stored for (slug, size, harness) on a
+  // canonical span.hb; a Project bundle sharing a Global slug inherits it.
+  function decorate(span, S, slug, harness, size) {
+    return paint(span, slug, harness, lookup(S, slug, size, harness), size);
+  }
 
   // ---- reference carriers
   // A native <option> cannot hold a span, so a bundle reference <select> (an
   // inspector pointer row, a bare size row) and a bundle terminal carry one
-  // span.hb beside them. It shows the Global badge resolved by flat slug (also
-  // in Project scope) from the draft, so staged badge edits show at once, and
-  // hides for any other target or a bundle without a custom badge.
-  function refHarness(view, slug, size) {
-    const b = view && (view.bundles || []).find(function (x) { return x.name === slug; });
+  // span.hb beside them. It shows the Global badge resolved for (slug, size)
+  // from the draft, or the canonical harness emblem for explicit harness mode,
+  // and hides for any other target or a bundle without a resolved badge.
+  function refHarness(b, size) {
     if (!b) return "";
     if (!b.slots) return b.harness || "";
-    if (size && b.slots[size]) return b.slots[size].harness || "";
+    if (size) return b.slots[size] ? (b.slots[size].harness || "") : "";
     return Object.keys(b.slots).map(function (k) { return b.slots[k] && b.slots[k].harness; })
       .filter(function (h, i, all) { return h && all.indexOf(h) === i; }).join(" / ");
   }
@@ -122,14 +140,24 @@
     span.hidden = true;
     return span;
   }
-  function syncRef(span, S, slug, size) {
+  function syncRef(span, S, slug, size, bundle) {
     if (!span) return span;
-    const badge = slug ? lookup(S, slug) : null;
-    const h = badge ? refHarness(S && S.view, slug, size) : "";
-    if (h && h.indexOf(" ") < 0) span.dataset.h = h;
+    const view = S && S.view;
+    const b = slug
+      ? (bundle && typeof bundle === "object"
+        ? bundle
+        : ((view && view.bundles) || []).find(function (x) { return x && x.name === slug; }) || null)
+      : null;
+    const effectiveSize = size && b && b.slots && hasOwn(b.slots, size) && b.slots[size] ? size : "";
+    const h = slug ? refHarness(b, effectiveSize) : "";
+    const concrete = h && h.indexOf(" ") < 0 ? h : "";
+    const badge = slug ? lookup(S, slug, effectiveSize, concrete) : null;
+    const showHarness = Boolean(slug && !badge && concrete && isHarness(S, slug, effectiveSize, concrete));
+    const show = Boolean(badge || showHarness);
+    if (show && concrete) span.dataset.h = concrete;
     else span.removeAttribute("data-h");
-    paint(span, slug, h, badge);
-    span.hidden = !badge;
+    paint(span, slug, show ? h : "", badge, effectiveSize);
+    span.hidden = !show;
     return span;
   }
 
@@ -143,6 +171,24 @@
     if (parts.length < 2) text = text.charAt(0).toUpperCase() + text.slice(1);
     return B && B.validText(text) ? text : "";
   }
+  function sizesList() {
+    const B = BB();
+    return (window.WsTierModel && window.WsTierModel.SIZES) || (B && B.TIER_SIZES) || ["small", "medium", "large", "xlarge"];
+  }
+  function tierShort(size) {
+    return window.WsTierModel && window.WsTierModel.sh ? window.WsTierModel.sh(size) : String(size || "");
+  }
+  function defaultTierEntry() {
+    const B = BB();
+    return { mode: "inherit", color: B ? B.PRESETS[0].color : "#000000" };
+  }
+  function ensureTierEntry(state, size) {
+    state.tierBadges = state.tierBadges || {};
+    if (!hasOwn(state.tierBadges, size) || !state.tierBadges[size]) {
+      state.tierBadges[size] = defaultTierEntry();
+    }
+    return state.tierBadges[size];
+  }
   function seedModal(host, state) {
     const B = BB();
     state.badgeSeeded = true;
@@ -152,6 +198,22 @@
     state.badge = found
       ? { on: true, text: found.text, color: found.color, hex: found.color }
       : { on: false, text: "", color: fallback, hex: fallback };
+    state.tierBadges = {};
+    const g = host && host.S && host.S.scopes && host.S.scopes.global;
+    const storedTiers = !state.isNew && g && g.tierBadges && hasOwn(g.tierBadges, state.originalName)
+      ? g.tierBadges[state.originalName]
+      : null;
+    sizesList().forEach(function (size) {
+      const src = storedTiers && hasOwn(storedTiers, size) ? storedTiers[size] : null;
+      const def = defaultTierEntry();
+      if (src && src.mode === "harness") {
+        state.tierBadges[size] = { mode: "harness", color: def.color };
+      } else if (src && src.mode === "custom" && B && B.validColor(src.color)) {
+        state.tierBadges[size] = { mode: "custom", color: src.color };
+      } else {
+        state.tierBadges[size] = def;
+      }
+    });
   }
   function errors(state) {
     const B = BB(), b = state && state.badge;
@@ -161,15 +223,66 @@
       hex: B.validColor(b.hex) ? "" : tr("js.settings.tier_routing.badge.hex_invalid")
     };
   }
-  function editorOk(state) {
+  function bundleBadgeOk(state) {
     const e = errors(state);
     return !e.text && !e.hex;
+  }
+  function tierErrors(state) {
+    const out = {}, B = BB();
+    if (!B || !state || !state.badgeEditor || state.mode !== "multi" || !state.slots || !state.tierBadges) return out;
+    sizesList().forEach(function (size) {
+      if (!state.slots[size]) return;
+      const entry = hasOwn(state.tierBadges, size) ? state.tierBadges[size] : null;
+      if (!entry || entry.mode !== "custom") return;
+      if (!B.validColor(entry.color)) out[size] = tr("js.settings.tier_routing.badge.hex_invalid");
+    });
+    return out;
+  }
+  function editorOk(state) {
+    return bundleBadgeOk(state) && Object.keys(tierErrors(state)).length === 0;
+  }
+  function firstError(state) {
+    const e = errors(state);
+    if (e.text || e.hex) return e.text || e.hex;
+    const te = tierErrors(state);
+    for (const size of Object.keys(te)) {
+      if (te[size]) return te[size];
+    }
+    return "";
   }
   // take reads the modal's badge before Apply closes it: undefined when the
   // editor is not shown, null for no badge, else the badge to store.
   function take(state) {
     if (!state || !state.badgeEditor || !state.badge) return undefined;
     return state.badge.on ? { text: state.badge.text, color: state.badge.color } : null;
+  }
+  // takeTiers reads only active configured multi-tier overrides before Apply:
+  // undefined when hidden, null when single or all slots inherit, else map.
+  function takeTiers(state) {
+    const B = BB();
+    if (!state || !state.badgeEditor) return undefined;
+    if (state.mode !== "multi" || !state.slots) return null;
+    const out = {};
+    let count = 0;
+    sizesList().forEach(function (size) {
+      if (!state.slots[size]) return;
+      const entry = state.tierBadges && hasOwn(state.tierBadges, size) ? state.tierBadges[size] : null;
+      if (!entry) return;
+      if (entry.mode === "harness") {
+        out[size] = { mode: "harness" };
+        count++;
+      } else if (entry.mode === "custom" && B && B.validColor(entry.color)) {
+        out[size] = { mode: "custom", color: entry.color };
+        count++;
+      }
+    });
+    return count ? out : null;
+  }
+  function clearTierSlot(state, size) {
+    if (state && state.tierBadges) delete state.tierBadges[size];
+  }
+  function clearAllTierSlots(state) {
+    if (state) state.tierBadges = {};
   }
   function stateHarness(state) {
     if (state.mode !== "multi") return (state.single && state.single.harness) || "";
@@ -180,8 +293,24 @@
     return "";
   }
   function modalBadge(host, state) {
-    if (state.badgeEditor && state.badge) return state.badge.on && editorOk(state) ? state.badge : null;
+    if (state.badgeEditor && state.badge) return state.badge.on && bundleBadgeOk(state) ? state.badge : null;
     return state.isNew ? null : lookup(host.S, state.originalName);
+  }
+  function resolveModalSlotBadge(host, state, size, harness) {
+    const B = BB();
+    const base = modalBadge(host, state);
+    if (!B || !B.resolveTier) return base;
+    const entry = state.tierBadges && hasOwn(state.tierBadges, size) ? state.tierBadges[size] : null;
+    if (!entry || entry.mode === "inherit") return base;
+    const key = "preview";
+    const badgesMap = base ? { [key]: { text: base.text, color: base.color } } : {};
+    const tiersMap = {};
+    if (entry.mode === "harness") {
+      tiersMap[key] = { [size]: { mode: "harness" } };
+    } else if (entry.mode === "custom" && B.validColor(entry.color)) {
+      tiersMap[key] = { [size]: { mode: "custom", color: entry.color } };
+    }
+    return B.resolveTier(badgesMap, tiersMap, key, size, harness);
   }
   // decorateModal paints the modal's own previews from the live editor state.
   function decorateModal(span, host, state, harness) {
@@ -297,6 +426,99 @@
     sync(bodyEl, host, state);
   }
 
+  function syncSlot(rowEl, host, state, size) {
+    const editor = rowEl && state && state.badgeEditor && rowEl.querySelector(".bm-tier-badge-editor");
+    if (!editor) return;
+    const B = BB(), entry = ensureTierEntry(state, size), isCustom = entry.mode === "custom";
+    const preview = editor.querySelector(".bm-tier-badge-preview");
+    const modeSel = editor.querySelector(".bm-tier-badge-mode");
+    const color = editor.querySelector(".bm-tier-badge-color");
+    const err = editor.querySelector(".bm-tier-badge-err");
+
+    const slug = String(state.draftName || state.originalName || "").trim();
+    const harness = (state.slots && state.slots[size] && state.slots[size].harness) || "";
+    if (preview) {
+      preview.setAttribute("data-h", harness);
+      paint(preview, slug, harness, resolveModalSlotBadge(host, state, size, harness), size);
+    }
+    if (modeSel) {
+      if (modeSel.value !== entry.mode) modeSel.value = entry.mode;
+      modeSel.disabled = Boolean(state.readOnly);
+    }
+    if (color) {
+      color.hidden = !isCustom;
+      color.disabled = Boolean(state.readOnly);
+      if (B && B.validColor(entry.color)) {
+        const lower = String(entry.color).toLowerCase();
+        if (color.value !== lower) color.value = lower;
+      }
+    }
+    const msg = isCustom ? (tierErrors(state)[size] || "") : "";
+    if (color) color.classList.toggle("is-invalid", isCustom && Boolean(msg));
+    if (err) {
+      err.textContent = msg;
+      err.hidden = !msg;
+    }
+    if (msg) rowEl.classList.add("is-invalid-row");
+  }
+
+  function mountSlot(rowEl, host, state, size, onChange) {
+    if (!rowEl || !state) return;
+    if (!state.badgeSeeded) seedModal(host, state);
+    if (!state.badgeEditor || state.mode !== "multi" || !state.slots || !state.slots[size]) return;
+    const B = BB(), entry = ensureTierEntry(state, size), sh = tierShort(size);
+    const box = el("div", "bm-tier-badge-editor");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", tr("js.settings.tier_routing.badge.mode.label") + " " + sh);
+
+    const lbl = el("span", "bm-tier-badge-lbl", tr("js.settings.tier_routing.badge.mode.label"));
+    const preview = el("span", "hb sm bm-tier-badge-preview");
+
+    const modeSel = el("select", "sel bm-tier-badge-mode");
+    modeSel.setAttribute("aria-label", tr("js.settings.tier_routing.badge.mode.label") + " " + sh);
+    [
+      { value: "inherit", label: tr("js.settings.tier_routing.badge.mode.inherit") },
+      { value: "harness", label: tr("js.settings.tier_routing.badge.mode.harness") },
+      { value: "custom", label: tr("js.settings.tier_routing.badge.mode.custom") }
+    ].forEach(function (opt) {
+      const o = el("option", "", opt.label);
+      o.value = opt.value;
+      modeSel.append(o);
+    });
+    modeSel.value = entry.mode;
+
+    const color = el("input", "bm-tier-badge-color");
+    color.type = "color";
+    color.setAttribute("aria-label", tr("js.settings.tier_routing.badge.color") + " " + sh);
+    color.value = (B && B.validColor(entry.color) ? String(entry.color) : (B ? B.PRESETS[0].color : "#000000")).toLowerCase();
+
+    const err = el("span", "bm-row-err bm-tier-badge-err");
+    err.setAttribute("role", "alert");
+    err.hidden = true;
+
+    modeSel.addEventListener("change", function () {
+      const next = modeSel.value;
+      entry.mode = next === "harness" || next === "custom" ? next : "inherit";
+      if (entry.mode === "custom" && B && !B.validColor(entry.color)) {
+        entry.color = B.PRESETS[0].color;
+        color.value = entry.color;
+      }
+      onChange();
+    });
+    function onColorChange() {
+      entry.mode = "custom";
+      modeSel.value = "custom";
+      entry.color = String(color.value || "").trim().toLowerCase();
+      onChange();
+    }
+    color.addEventListener("input", onColorChange);
+    color.addEventListener("change", onColorChange);
+
+    box.append(lbl, preview, modeSel, color, err);
+    rowEl.append(box);
+    syncSlot(rowEl, host, state, size);
+  }
+
   // sync refreshes the editor's preview, validation and swatch state after any
   // modal change (badge input, rename, harness change).
   function sync(bodyEl, host, state) {
@@ -317,11 +539,19 @@
     box.querySelectorAll(".bm-badge-swatch").forEach(function (sw) {
       sw.setAttribute("aria-pressed", b.on && String(sw.dataset.color).toLowerCase() === String(b.color).toLowerCase() ? "true" : "false");
     });
+    if (state.mode === "multi" && state.slots) {
+      sizesList().forEach(function (size) {
+        if (!state.slots[size]) return;
+        const row = bodyEl.querySelector('[data-editor-row="' + size + '"]');
+        if (row) syncSlot(row, host, state, size);
+      });
+    }
   }
 
   window.WsTierBadges = {
-    seed: seed, reconcile: reconcile, dirty: dirty, saveBody: saveBody, stage: stage,
-    lookup: lookup, decorate: decorate, decorateModal: decorateModal, refCarrier: refCarrier, syncRef: syncRef,
-    mount: mount, sync: sync, editorOk: editorOk, take: take, suggest: suggest
+    seed: seed, reconcile: reconcile, dirty: dirty, saveBody: saveBody, saveTierBody: saveTierBody, stage: stage,
+    lookup: lookup, isHarness: isHarness, decorate: decorate, decorateModal: decorateModal, refCarrier: refCarrier, syncRef: syncRef,
+    mount: mount, mountSlot: mountSlot, sync: sync, editorOk: editorOk, firstError: firstError,
+    take: take, takeTiers: takeTiers, clearTierSlot: clearTierSlot, clearAllTierSlots: clearAllTierSlots, suggest: suggest
   };
 })();

@@ -62,6 +62,7 @@ test('a deadline armed at spawn does not fire while behave does real I/O', async
       await fs.promises.readFile(file);
       await fs.promises.rm(file);
     }
+    // testwait:allow deliberate real-time timer fixture exercising autoClock holding across thread-pool I/O + timer
     await new Promise(resolve => setTimeout(resolve, 20));
     return { code: 0, stdout: 'started\n' };
   });

@@ -11,7 +11,7 @@ const { sanitizeLocale, parseSpeechCommand } = require('../electron/speech-forwa
 const { FakeIpcMain, FakeWebContents, FakeWindow, FakeNotification, FakeClock, senderEvent, drive } = require('./e1-fakes.cjs');
 
 const ORIGIN = 'http://127.0.0.1:39417';
-const INVOKE = ['CAMERA_LIST', 'CAMERA_ARM', 'DUMP_COPY', 'NOTIFY', 'CAPTURE', 'DRAG', 'SPEECH', 'AUDIO_DUCK', 'RUNTIME_STATE', 'RUNTIME_APPLY', 'LOGIN_COPY', 'DAEMON_INFO', 'DAEMON_REPLACE'];
+const INVOKE = ['CAMERA_LIST', 'CAMERA_ARM', 'CAMERA_CAPTURE', 'DUMP_COPY', 'NOTIFY', 'CAPTURE', 'DRAG', 'SPEECH', 'AUDIO_DUCK', 'RUNTIME_STATE', 'RUNTIME_APPLY', 'LOGIN_COPY', 'DAEMON_INFO', 'DAEMON_REPLACE'];
 const SEND = ['CAMERA_READY', 'CAMERA_CANCEL', 'CAMERA_PREPARED', 'CAMERA_RESULT', 'BROWSER', 'THEME', 'UPDATE', 'RUNTIME_DISMISS', 'NOTIFY_CLEAR_ATTENTION'];
 
 function setup(overrides = {}) {
@@ -82,6 +82,7 @@ test('a sender that is not the dashboard gets refusals and causes nothing', asyn
   const stranger = senderEvent(new FakeWebContents('https://evil.test/'));
   assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.CAMERA_LIST, stranger), []);
   assert.equal(await s.ipcMain.invoke(DASHBOARD.CAMERA_ARM, stranger, { id: 'x', target: 1 }), false);
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.CAMERA_CAPTURE, stranger, { id: 'x', target: 1 }), false);
   assert.equal(await s.ipcMain.invoke(DASHBOARD.NOTIFY, stranger, { title: 'T', tag: 'x' }), false);
   assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.CAPTURE, stranger), { ok: false, error: 'screenshot_unavailable' });
   assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.DRAG, stranger, '0'.repeat(32)), { ok: false, error: 'drag_unavailable' });
@@ -466,6 +467,7 @@ test('capture uses its dedicated gate and retains strict request keys', async ()
   await s.ipcMain.invoke(DASHBOARD.CAPTURE, s.event, {});
   assert.equal(calls, 1);
   assert.equal(await s.ipcMain.invoke(DASHBOARD.CAMERA_ARM, event, {}), false);
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.CAMERA_CAPTURE, event, {}), false);
   s.bridges.dispose();
   const fallback = setup({ isAudioDuckSender: () => true });
   await fallback.ipcMain.invoke(DASHBOARD.CAPTURE, event, {});

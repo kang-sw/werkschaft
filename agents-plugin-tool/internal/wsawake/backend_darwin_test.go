@@ -34,8 +34,8 @@ func readWhenWritten(t *testing.T, path string) string {
 	t.Helper()
 	var got string
 	// Helper startup is scheduler-dependent on loaded CI runners. Keep the
-	// condition immediate, with a CI-scaled budget for process launch.
-	wstestutil.WaitFor(t, 15*time.Second, "fixture file "+path, func() (bool, string) {
+	// condition immediate under the global positive-wait budget.
+	wstestutil.Wait(t, "fixture file "+path, func() (bool, string) {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return false, err.Error()

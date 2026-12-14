@@ -96,10 +96,10 @@
   var pageEls = {}, paneEls = {}, splitEls = {}, divEls = {}, dotEls = {}, dotWrapEls = {}, boardRailNav = null, rg = null, railMoved = false, resizeBound = false;
   var bgalW = BGAL_W_DEF, bgalRaf = 0, convow = 0, convoWanted = 0, convoFreeze = 0, edgeDragging = false, pendingSyncPrefs = false;
   var toolbar = null, overviewOn = false;
-  var stateFilter = "all", stateUI = null;
+  var stateFilter = "open", stateUI = null;
   var toolbarFit = { width: 0, actsWidth: 0, contentSig: "", probing: false, modes: ["", "compact", "dropdown", "tight"] };
-  var filterValues = ["all", "asks", "researching", "discussing", "waiting", "implementing", "awaiting-confirmation", "closed", "cards", "tickets"];
-  var metaFilterValues = ["all", "asks", "closed", "cards", "tickets"];
+  var filterValues = ["all", "asks", "open", "researching", "discussing", "waiting", "implementing", "awaiting-confirmation", "closed", "cards", "tickets"];
+  var metaFilterValues = ["all", "asks", "open", "closed", "cards", "tickets"];
   var pipelineFilterValues = ["researching", "discussing", "waiting", "implementing", "awaiting-confirmation"];
 
   function licon(name) { return '<svg class="li" aria-hidden="true"><use href="#l-' + name + '"/></svg>'; }

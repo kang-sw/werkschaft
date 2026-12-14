@@ -136,7 +136,7 @@ func (f *cutoverFixture) close(stop bool) {
 }
 func (f *cutoverFixture) launch(line string, async, open bool) execjob.HostedView {
 	f.t.Helper()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(f.t, 30*time.Second))
+	ctx, cancel := wstestutil.WaitContext(f.t)
 	defer cancel()
 	v, err := f.jobs.Launch(ctx, nil, execjob.HostedLaunch{Owner: "lead", Tool: "exec.run", Root: f.dir, Cwd: f.dir, Argv: []string{"/bin/sh", "-c", line}, Environ: os.Environ(), Async: async, StdinOpen: open, Window: 20 * time.Second})
 	if err != nil {
@@ -147,7 +147,7 @@ func (f *cutoverFixture) launch(line string, async, open bool) execjob.HostedVie
 func (f *cutoverFixture) ended(id string, code int) execjob.HostedView {
 	f.t.Helper()
 	var v execjob.HostedView
-	wstestutil.WaitFor(f.t, 10*time.Second, "durable exec exit", func() (bool, string) {
+	wstestutil.Wait(f.t, "durable exec exit", func() (bool, string) {
 		var err error
 		v, err = f.jobs.Get("lead", id)
 		return err == nil && v.Terminal(), fmt.Sprintf("%+v %v", v, err)
@@ -452,14 +452,14 @@ func TestProductionCoreDetachedTail(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tcp, ok := listener.(*net.TCPListener); ok {
-				_ = tcp.SetDeadline(wstestutil.Deadline(t, 10*time.Second))
+				_ = tcp.SetDeadline(wstestutil.WaitDeadline(t))
 			}
 			conn, err := listener.Accept()
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			_ = conn.SetDeadline(wstestutil.Deadline(t, 20*time.Second))
+			_ = conn.SetDeadline(wstestutil.WaitDeadline(t))
 			reader := bufio.NewReader(conn)
 			if line, err := reader.ReadString('\n'); err != nil || line != "ready\n" {
 				t.Fatalf("ready %q %v", line, err)

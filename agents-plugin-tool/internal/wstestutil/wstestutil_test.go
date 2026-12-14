@@ -165,7 +165,8 @@ func walkGoFiles(t *testing.T, modRoot string, fn func(rel string, file *ast.Fil
 			if !strings.HasSuffix(d.Name(), ".go") {
 				return nil
 			}
-			file, err := parser.ParseFile(fset, path, nil, 0)
+			// Comments carry build constraints and ci-parity markers.
+			file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
 			if err != nil {
 				return fmt.Errorf("parse %s: %w", path, err)
 			}
@@ -209,39 +210,56 @@ func TestWindowsTestStaticGuards(t *testing.T) {
 		if !isTest {
 			return
 		}
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-
-			// 1. Disallow raw filepath.EvalSymlinks(<x>.TempDir()); use wstestutil.CanonicalTempDir.
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok || len(call.Args) != 1 || !isSelectorCall(call.Fun, "filepath", "EvalSymlinks") {
-					return true
-				}
-				inner, ok := call.Args[0].(*ast.CallExpr)
-				if ok && isMethodNamed(inner.Fun, "TempDir") {
-					pos := fset.Position(call.Pos())
-					t.Errorf("%s:%d: use wstestutil.CanonicalTempDir instead of raw filepath.EvalSymlinks(TempDir())", rel, pos.Line)
-				}
-				return true
-			})
-
-			// 2. Enforce CloseBeforeTempDir appears after the first TempDir/CanonicalTempDir
-			// in functions that allocate their own TempDir directly before any helper taking `t`.
-			checkDirectCloseBeforeTempDirOrder(t, rel, fset, fn)
-
-			// 3. Flag top-level Test*/Benchmark* functions that open SQLite handles
-			// directly without any Close/Cleanup/defer in the same function.
-			checkDirectSQLiteOpenHasClose(t, rel, fset, fn)
+		for _, diag := range windowsStaticGuardDiagnostics(rel, file, fset) {
+			t.Error(diag)
 		}
 	})
 }
 
-func checkDirectCloseBeforeTempDirOrder(t *testing.T, rel string, fset *token.FileSet, fn *ast.FuncDecl) {
-	t.Helper()
+// windowsStaticGuardDiagnostics runs every per-file Windows and OS/CI-parity
+// check on one parsed test file (parsed with comments) and returns its
+// diagnostics, so fixtures can exercise the same checks on in-memory sources.
+func windowsStaticGuardDiagnostics(rel string, file *ast.File, fset *token.FileSet) []string {
+	var diags []string
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		// 1. Disallow raw filepath.EvalSymlinks(<x>.TempDir()); use wstestutil.CanonicalTempDir.
+		diags = append(diags, checkRawEvalSymlinksTempDir(rel, fset, fn)...)
+
+		// 2. Enforce CloseBeforeTempDir appears after the first TempDir/CanonicalTempDir
+		// in functions that allocate their own TempDir directly before any helper taking `t`.
+		diags = append(diags, checkDirectCloseBeforeTempDirOrder(rel, fset, fn)...)
+
+		// 3. Flag top-level Test*/Benchmark* functions that open SQLite handles
+		// directly without any Close/Cleanup/defer in the same function.
+		diags = append(diags, checkDirectSQLiteOpenHasClose(rel, fset, fn)...)
+	}
+	// 4-6. OS/CI-parity guards (ciparity_guard_test.go).
+	diags = append(diags, ciParityDiagnostics(rel, file, fset)...)
+	return diags
+}
+
+func checkRawEvalSymlinksTempDir(rel string, fset *token.FileSet, fn *ast.FuncDecl) []string {
+	var diags []string
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 || !isSelectorCall(call.Fun, "filepath", "EvalSymlinks") {
+			return true
+		}
+		inner, ok := call.Args[0].(*ast.CallExpr)
+		if ok && isMethodNamed(inner.Fun, "TempDir") {
+			pos := fset.Position(call.Pos())
+			diags = append(diags, fmt.Sprintf("%s:%d: use wstestutil.CanonicalTempDir instead of raw filepath.EvalSymlinks(TempDir())", rel, pos.Line))
+		}
+		return true
+	})
+	return diags
+}
+
+func checkDirectCloseBeforeTempDirOrder(rel string, fset *token.FileSet, fn *ast.FuncDecl) []string {
 	var (
 		hasHelperWithT    bool
 		firstCloseBeforeT token.Pos
@@ -284,14 +302,14 @@ func checkDirectCloseBeforeTempDirOrder(t *testing.T, rel string, fset *token.Fi
 	}
 	if !hasHelperWithT && firstCloseBeforeT != token.NoPos && firstTempDirPos != token.NoPos && firstCloseBeforeT < firstTempDirPos {
 		pos := fset.Position(firstCloseBeforeT)
-		t.Errorf("%s:%d: CloseBeforeTempDir registered before first TempDir() in %s (must follow TempDir for LIFO close-before-remove on Windows)", rel, pos.Line, fn.Name.Name)
+		return []string{fmt.Sprintf("%s:%d: CloseBeforeTempDir registered before first TempDir() in %s (must follow TempDir for LIFO close-before-remove on Windows)", rel, pos.Line, fn.Name.Name)}
 	}
+	return nil
 }
 
-func checkDirectSQLiteOpenHasClose(t *testing.T, rel string, fset *token.FileSet, fn *ast.FuncDecl) {
-	t.Helper()
+func checkDirectSQLiteOpenHasClose(rel string, fset *token.FileSet, fn *ast.FuncDecl) []string {
 	if !strings.HasPrefix(fn.Name.Name, "Test") && !strings.HasPrefix(fn.Name.Name, "Benchmark") {
-		return
+		return nil
 	}
 	var openPos token.Pos
 	hasClose := false
@@ -320,8 +338,9 @@ func checkDirectSQLiteOpenHasClose(t *testing.T, rel string, fset *token.FileSet
 	})
 	if openPos != token.NoPos && !hasClose {
 		pos := fset.Position(openPos)
-		t.Errorf("%s:%d: SQLite/store open in %s without Close/Cleanup/CloseBeforeTempDir (risks Windows TempDir sharing violation)", rel, pos.Line, fn.Name.Name)
+		return []string{fmt.Sprintf("%s:%d: SQLite/store open in %s without Close/Cleanup/CloseBeforeTempDir (risks Windows TempDir sharing violation)", rel, pos.Line, fn.Name.Name)}
 	}
+	return nil
 }
 
 func isSelectorCall(expr ast.Expr, pkg, fn string) bool {

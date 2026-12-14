@@ -73,10 +73,27 @@ type archiveMember struct {
 	DirStamp   wsstate.DirStamp // optional classification directory identity
 }
 
+type registrationFallbackKey struct {
+	dir, id string
+}
+
+// A catalog miss is reusable until invalidation. Only a stable sessions
+// stamp proves the hot directory is still absent across external writes.
+type registrationFallbackEntry struct {
+	location wsmeta.ArchiveLocation
+	rowJSON  []byte // immutable, retained only for archived and conflicting rows
+	negative wsstate.DirStamp
+}
+
 // Lock order is archive.mu, then sorted index lanes. Runner callbacks must
 // enter without runner locks. Hold mu for one group or promotion only, never
 // across an eviction pass; interactive promotion waits at most one group.
 type sessionArchive struct {
+	// The fallback cache owns this token under its leaf mutex. Its entries
+	// must never retain the entire daemon or survive an archive replacement.
+	registrationIdentity     *byte
+	registrationCatalogReads atomic.Int64
+
 	dir                                       string
 	meta                                      *wsmeta.Store
 	idx                                       *Index
@@ -246,7 +263,7 @@ func (a *sessionArchive) evicting(id string) bool {
 	_, ok := a.evictions.Load(id)
 	return ok
 }
-func (a *sessionArchive) invalidate(id string) {
+func (a *sessionArchive) evictLocation(id string) {
 	if a == nil {
 		return
 	}
@@ -258,9 +275,16 @@ func (a *sessionArchive) invalidate(id string) {
 		}
 	}
 }
+func (a *sessionArchive) invalidate(id string) {
+	if a == nil {
+		return
+	}
+	a.evictLocation(id)
+	registrationFallbacks.invalidate(a.dir, id)
+}
 func (a *sessionArchive) row(ctx context.Context, id string) (wsmeta.CatalogRow, error) {
 	if r, ok := a.cache[id]; ok {
-		a.invalidate(id)
+		a.evictLocation(id)
 		a.remember(r)
 		return r, nil
 	}
@@ -271,9 +295,9 @@ func (a *sessionArchive) remember(r wsmeta.CatalogRow) {
 	if r.Location != wsmeta.ArchiveArchived && r.Location != wsmeta.ArchiveConflict {
 		return
 	}
-	a.invalidate(r.ReplyID)
+	a.evictLocation(r.ReplyID)
 	if len(a.order) >= 256 {
-		a.invalidate(a.order[0])
+		a.evictLocation(a.order[0])
 	}
 	a.cache[r.ReplyID] = r
 	a.order = append(a.order, r.ReplyID)
@@ -389,6 +413,7 @@ func (a *sessionArchive) put(ctx context.Context, r wsmeta.CatalogRow) error {
 			return err
 		}
 	}
+	a.invalidate(r.ReplyID)
 	if r.Location == wsmeta.ArchiveMissing {
 		if err := a.meta.RequestArchiveRepair(ctx); err != nil {
 			return err
@@ -530,6 +555,11 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 	if err := a.meta.ArchiveBegin(ctx, intents, a.layout.shadowRowsFor(ids)); err != nil {
 		return err
 	}
+	defer func() {
+		for _, id := range ids {
+			a.invalidate(id)
+		}
+	}()
 	var detached []string
 	var moved []wsmeta.ArchiveIntent
 	rollback := func(cause error) error {

@@ -40,6 +40,13 @@ func daemonRegistration(d *wsdashboard.Daemon, dir, id string) (wsdashboard.Regi
 	return d.Registration(dir, id)
 }
 
+func (r *daemonReaders) readRegistration(dir, id string) (wsdashboard.Registration, error) {
+	if r == nil {
+		return wsdashboard.ReadRegistration(dir, id)
+	}
+	return r.live.Load().ReadIndexedRegistration(dir, id)
+}
+
 func (r *daemonReaders) bind(h *proxyHost, d *wsdashboard.Daemon) {
 	r.live.Store(d)
 	h.live.Store(d)
@@ -47,8 +54,8 @@ func (r *daemonReaders) bind(h *proxyHost, d *wsdashboard.Daemon) {
 
 func (r *daemonReaders) bindNudges(n *mcp.WhiteboardNudges, records *mcp.SessionRecordCaches, dir string) {
 	n.ShareSessionRecords(records)
-	n.SetRegistrationLookup(func(id string) (wsdashboard.Registration, bool) {
-		return r.registration(dir, id)
+	n.SetRegistrationReader(func(id string) (wsdashboard.Registration, error) {
+		return r.readRegistration(dir, id)
 	})
 }
 

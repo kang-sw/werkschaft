@@ -179,6 +179,16 @@ func liveReturnDocBaseline(t *testing.T, hash func(string) string) returnDocBase
 	return baseline
 }
 
+func returnShapeCoveragePolicy(entry ToolCatalogEntry, generic []string) (allowed, required bool) {
+	if slices.Contains(generic, entry.ReturnType) {
+		return true, true
+	}
+	if entry.ReturnType == "string" && entry.HasFormatParam {
+		return true, false
+	}
+	return false, false
+}
+
 func TestDocReturnShapeBindings(t *testing.T) {
 	files, err := filepath.Glob("toolsot/*.d.ts")
 	if err != nil {
@@ -198,8 +208,34 @@ func TestDocReturnShapeBindings(t *testing.T) {
 	}
 	generic := []string{"Record<string, unknown>", "Record<string, unknown>[]", "Record<string, unknown>[] | Record<string, unknown>"}
 	for _, entry := range toolCatalog {
-		if got, want := entry.ReturnShape != "", slices.Contains(generic, entry.ReturnType); got != want {
-			t.Errorf("%s shape coverage=%v want %v", entry.Name, got, want)
+		allowed, required := returnShapeCoveragePolicy(entry, generic)
+		hasShape := entry.ReturnShape != ""
+		if required && !hasShape {
+			t.Errorf("%s generic return %q is missing ReturnShape", entry.Name, entry.ReturnType)
+		}
+		if !allowed && hasShape {
+			t.Errorf("%s return %q (HasFormatParam=%v) unexpectedly carries ReturnShape", entry.Name, entry.ReturnType, entry.HasFormatParam)
+		}
+		if entry.ReturnType == "string" && entry.HasFormatParam && shouldAutoInjectJSONFormat(entry.Name) {
+			t.Errorf("%s string-return tool with format param must not auto-inject JSON format", entry.Name)
+		}
+	}
+	// Verify the relaxed policy directly for synthetic entries: string + format
+	// may carry a ReturnShape, while string without format or concrete objects may not.
+	for _, tc := range []struct {
+		name         string
+		entry        ToolCatalogEntry
+		wantAllowed  bool
+		wantRequired bool
+	}{
+		{"generic", ToolCatalogEntry{ReturnType: "Record<string, unknown>"}, true, true},
+		{"string-with-format", ToolCatalogEntry{ReturnType: "string", HasFormatParam: true}, true, false},
+		{"string-without-format", ToolCatalogEntry{ReturnType: "string", HasFormatParam: false}, false, false},
+		{"concrete-object", ToolCatalogEntry{ReturnType: "{ ok: boolean }", HasFormatParam: true}, false, false},
+	} {
+		allowed, required := returnShapeCoveragePolicy(tc.entry, generic)
+		if allowed != tc.wantAllowed || required != tc.wantRequired {
+			t.Errorf("%s: got allowed=%v required=%v, want %v/%v", tc.name, allowed, required, tc.wantAllowed, tc.wantRequired)
 		}
 	}
 }

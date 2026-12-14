@@ -18,7 +18,7 @@ var catalogBuildVersion = func() string {
 	return codeModeHash(string(raw))
 }()
 
-const codeModeStateGuidance = "Persistent JSON state: `ws.local.{get,set,del,keys,clear}` (session-scoped) and `ws.global.{get,getWithRev,set,del,update,keys}` (project-scoped, CAS via `expectedRev` or `update`)."
+const codeModeStateGuidance = "Persistent JSON state (positional args): `ws.local` (session-scoped): `get(key)`, `set(key, value)`, `del(key)`, `keys(prefix?)`, `clear()`; `ws.global` (project-scoped, CAS via `expectedRev` or `update`): `get(key)`, `getWithRev(key)`, `set(key, value, {expectedRev}?)`, `del(key, {expectedRev}?)`, `update(key, fn, {maxRetries}?)`, `keys(prefix?)`."
 
 const codeModeBlobGuidance = "ws/do: 32 KiB script, 32 main tool calls; split larger work. Raw text: pass multiline or backtick/${...} payloads as ws/do blobs and read them with ws.blob(\"KEY\"); use String.raw for short backslash-heavy strings."
 
@@ -190,7 +190,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 	var visible []map[string]any
 	for _, tool := range tools() {
 		name := tool["name"].(string)
-		if !s.toolSchemaVisible(name) || isDeprecatedHiddenTool(name) || s.nativeAutoIndirectRefusal(name) != "" {
+		if !s.toolSchemaVisible(name) || isDeprecatedHiddenTool(name) || isAdapterOnlyTool(name) || s.nativeAutoIndirectRefusal(name) != "" {
 			continue
 		}
 		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || isWebResearchTool(name) && sk.WebResearch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.locked" && name != "exec.shell" && name != "exec.write")
@@ -295,11 +295,14 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 			}
 			auth := s.doStateAuthority(stateCaller)
 			if !auth.GlobalWrite {
-				stateGuidance = strings.Replace(stateGuidance, "get,getWithRev,set,del,update,keys", "get,getWithRev,keys", 1)
-				stateGuidance = strings.Replace(stateGuidance, "project-scoped, CAS via `expectedRev` or `update`", "project-scoped, read-only", 1)
+				stateGuidance = strings.Replace(stateGuidance,
+					"(project-scoped, CAS via `expectedRev` or `update`): `get(key)`, `getWithRev(key)`, `set(key, value, {expectedRev}?)`, `del(key, {expectedRev}?)`, `update(key, fn, {maxRetries}?)`, `keys(prefix?)`",
+					"(project-scoped, read-only): `get(key)`, `getWithRev(key)`, `keys(prefix?)`", 1)
 			}
 			if !auth.LocalWrite {
-				stateGuidance = strings.Replace(stateGuidance, "get,set,del,keys,clear", "get,keys", 1)
+				stateGuidance = strings.Replace(stateGuidance,
+					"(session-scoped): `get(key)`, `set(key, value)`, `del(key)`, `keys(prefix?)`, `clear()`",
+					"(session-scoped, read-only): `get(key)`, `keys(prefix?)`", 1)
 			}
 			if !auth.GlobalRead && !auth.LocalRead {
 				stateGuidance = "Persistent JSON state is unavailable for this role."

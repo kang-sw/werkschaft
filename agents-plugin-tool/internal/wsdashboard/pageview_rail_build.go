@@ -5,7 +5,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -16,7 +15,7 @@ import (
 // railInput is one listed session with what the rail shows of it.
 type railInput struct {
 	// Badges is the immutable Global map snapshotted once for this render.
-	Badges        wsconfig.TierRoutingBadges
+	Badges        tierBadgeMap
 	AskContext    railAskContext
 	Session       Session
 	Retention     time.Duration
@@ -51,6 +50,10 @@ type railInput struct {
 	OwnUserExecJobs    int
 	DescendantExecJobs int
 	ExecDescendantIDs  string
+	// OwnCronRecurring and OwnCronOnce count this session's active recurring
+	// crons and unsettled one-shot timers snapshotted from memory per render.
+	OwnCronRecurring int
+	OwnCronOnce      int
 }
 
 // railExecJobs sums the live exec jobs (DaemonOptions.ExecJobs, by root)

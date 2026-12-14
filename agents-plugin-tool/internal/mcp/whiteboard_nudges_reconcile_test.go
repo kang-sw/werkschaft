@@ -1,16 +1,18 @@
 package mcp
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
-	"testing"
-	"time"
 )
 
 func TestWhiteboardNudgeAbsentMemoryAndPoke(t *testing.T) {
@@ -24,22 +26,15 @@ func TestWhiteboardNudgeAbsentMemoryAndPoke(t *testing.T) {
 	start := time.Now()
 	var clock, calls atomic.Int64
 	clock.Store(start.UnixNano())
-	turns := make(chan int64, 16)
-	n.now = func() time.Time { turns <- calls.Add(1); return time.Unix(0, clock.Load()) }
+	n.now = func() time.Time { calls.Add(1); return time.Unix(0, clock.Load()) }
 	processed := make(chan struct{}, 8)
 	n.tickets = func(string) wswhiteboard.TicketResolver { processed <- struct{}{}; return nil }
 	waitTurn := func(want int64) {
 		t.Helper()
-		for {
-			select {
-			case got := <-turns:
-				if got >= want {
-					return
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("scheduler did not finish turn")
-			}
-		}
+		wstestutil.Wait(t, fmt.Sprintf("scheduler turn calls >= %d", want), func() (bool, string) {
+			got := calls.Load()
+			return got >= want, fmt.Sprintf("calls=%d want=%d", got, want)
+		})
 	}
 	n.Start()
 	waitTurn(3)
@@ -91,46 +86,68 @@ func TestWhiteboardNudgeProbeErrorRemainsUnknown(t *testing.T) {
 
 func TestWhiteboardNudgeSafetyScanCadenceAndMissedPoke(t *testing.T) {
 	f := newNudgeFixture(t)
+	caches := NewSessionRecordCaches()
+	t.Cleanup(func() { _ = caches.Close() })
+	f.n.ShareSessionRecords(caches)
+	cache := caches.cache(f.n.dirs())
 	start := time.Now()
-	var clock atomic.Int64
+	var clock, calls atomic.Int64
 	clock.Store(start.UnixNano())
-	f.n.now = func() time.Time { return time.Unix(0, clock.Load()) }
+	f.n.now = func() time.Time {
+		calls.Add(1)
+		return time.Unix(0, clock.Load())
+	}
 	f.board(t, `<wb:topic name="Work"><wb:state value="waiting"/><wb:state value="implementing" owner="executor" eta_minutes="10"/></wb:topic>`, start)
-	var stats atomic.Int64
-	f.n.stat = func(path string) (os.FileInfo, error) { stats.Add(1); return os.Stat(path) }
+	var reads atomic.Int64
+	f.n.read = func(path string, newValue func() any) ([]byte, any, error) {
+		reads.Add(1)
+		return readRecordFile(path, newValue)
+	}
 	processed := make(chan struct{}, 8)
 	f.n.tickets = func(string) wswhiteboard.TicketResolver { processed <- struct{}{}; return nil }
+	waitCalls := func(want int64) {
+		t.Helper()
+		wstestutil.Wait(t, fmt.Sprintf("scheduler turn calls >= %d", want), func() (bool, string) {
+			got := calls.Load()
+			return got >= want, fmt.Sprintf("calls=%d want=%d", got, want)
+		})
+	}
 	f.n.Start()
 	defer f.n.Close()
-	wait := func() {
-		t.Helper()
-		select {
-		case <-processed:
-		case <-time.After(5 * time.Second):
-			t.Fatal("board not processed")
-		}
+	wstestutil.WaitSignal(t, "startup board processed", processed)
+	waitCalls(3)
+	beforeReads := reads.Load()
+	if beforeReads == 0 {
+		t.Fatal("startup did not read key identity")
 	}
-	wait()
+	beforeValidations := cache.lineageIndex().stats().validations
+	if beforeValidations == 0 {
+		t.Fatal("startup did not validate lineage index")
+	}
 	// No scheduled deadline is due yet. Merely waking the scheduler at the
 	// former 30-second cadence must not rediscover every key or board.
-	before := stats.Load()
 	clock.Store(start.Add(30 * time.Second).UnixNano())
 	f.n.changed <- struct{}{}
+	waitCalls(5)
 	select {
 	case <-processed:
 		t.Fatal("idle board processed at 30 seconds")
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
-	if stats.Load() != before {
-		t.Fatal("idle wake rediscovered the filesystem")
+	if reads.Load() != beforeReads {
+		t.Fatal("idle wake reread key files")
+	}
+	if cache.lineageIndex().stats().validations != beforeValidations {
+		t.Fatal("idle wake rediscovered the key store")
 	}
 	// An external transaction whose poke was lost is still recovered by the
 	// five-minute safety scan, even though its old deadline was ten minutes.
 	f.board(t, `<wb:topic name="Work"><wb:state value="waiting"/><wb:state value="implementing" owner="replacement" eta_minutes="1"/></wb:topic>`, start)
 	clock.Store(start.Add(whiteboardNudgeRecoveryInterval).UnixNano())
 	f.n.changed <- struct{}{}
-	wait()
-	if stats.Load() <= before {
+	wstestutil.WaitSignal(t, "safety scan recovered missed poke board", processed)
+	waitCalls(7)
+	if cache.lineageIndex().stats().validations <= beforeValidations {
 		t.Fatal("safety scan did not rediscover boards")
 	}
 	t.Log("idle discovery cadence: 10 scans / 5 minutes -> 1; exact deadlines and explicit pokes remain separate")

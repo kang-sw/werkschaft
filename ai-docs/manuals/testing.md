@@ -1,129 +1,238 @@
 ---
-summary: Required before changing Go tests or support code - event-driven synchronization, CI-aware bounded waits, exact AST timer debt, and opt-in real-time measurements
+summary: Required before changing Go tests or support code - unified 1m/3m wait criteria, 3-class escape taxonomy, full-surface AST wait ratchet, OS/CI-parity static guards, and opt-in timing/browser lanes
 ---
 
 # Testing
 
-Use fixture events to establish ordering in Go tests. Loaded Ubuntu and Windows
-runners exposed sleeps and short failure windows that asserted scheduler speed
-instead of correctness. This manual applies to tests and test support under
-`agents-plugin-tool/`; production timers retain their own contracts.
+Every new or modified Go test under `agents-plugin-tool/` MUST use the unified
+`internal/wstestutil` wait primitives and the 3-class escape taxonomy below.
+Loaded Ubuntu and Windows runners exposed raw sleeps, arbitrary per-call
+timeouts, and OS/toolchain assumptions that tested scheduler speed or host
+quirks instead of correctness. Production timers retain their own contracts.
 
-## Synchronization and measurement
+## Synchronization and 3-class escape taxonomy
 
 - **Category B: correctness.** Keep completion, publication, cancellation,
-  ordering and liveness assertions in the default or existing heavy suite.
-  Wait for entered/released/completed events when the fixture exposes them.
-  Otherwise use bounded condition polling with synchronized reads. Predicates
-  must return promptly; a timeout cannot interrupt a blocked predicate.
-- Give scheduling-sensitive waits a bounded helper budget rather than a
-  hardcoded sub-second failure window. This applies to `time.NewTimer`,
-  `time.Tick`, `time.AfterFunc`, `context.WithTimeout` and ticker loops as well
-  as `Sleep`/`After`: changing the timer form does not establish ordering.
-  Fake-clock tests of timer arithmetic can use small simulated durations.
-- A negative assertion needs a known fixture state proving the competing work
-  reached the relevant boundary. When an observation window is essential,
-  record why that window observes the behavior and how cleanup completes.
-  Merely launching a goroutine or seeing no callback before a timeout is not
-  evidence that the callback was blocked.
+  ordering, and liveness assertions in the default or existing heavy suite.
+  Wait for entered/released/completed fixture events when available, or use
+  `wstestutil.Wait` / `WaitSignal` / `WaitContext` / `WaitDeadline`. Predicates
+  must return promptly with synchronized reads; a timeout cannot interrupt a
+  blocked predicate.
+- Never replace a wait with a raw `time.Sleep`, `time.After`, `time.NewTimer`,
+  `time.NewTicker`, `time.Tick`, `time.AfterFunc`, `time.Now().Add` poll loop,
+  `context.WithTimeout`, arbitrary `context.WithDeadline`, or positive-budget
+  `WaitFor`/`Deadline`: changing the timer form does not establish ordering.
 - Release fixture locks before waiting for callbacks that need those locks.
   Register release/cancel cleanup before a wait can fail, then join spawned
   work before removing its stores or temporary directory.
-- **Category C: real elapsed time.** An irreducible latency, SLA, stall,
-  debounce or budget measurement belongs in a file whose build expression
-  requires `timing`. Conjoin existing platform/heavy constraints, retain
-  reusable fixtures in every lane using them, and retain a default correctness
-  companion for mixed tests. Mockable timer logic stays in Category B.
-- **Deliberate fixture blocking.** A child kept alive so cancellation must
-  terminate it remains correctness coverage. Explain that purpose at the
-  exact timer call; its long duration is not a test failure budget.
+
+When a positive causal wait primitive does not fit, use one of **three explicit
+escape classes**:
+
+1. **Intentional timeout-error paths** (asserting `ErrTimeout` or
+   `context.DeadlineExceeded`): prefer an injected fake clock. When a real
+   timer is unavoidable, use `wstestutil.ShortTimeoutContext(t, d)` or
+   `wstestutil.ShortTimeoutTimer(t, d)` with `0 < d <= 2s` (values outside
+   `(0, 2s]` fail immediately via `t.Fatalf`).
+2. **Negative / quiescence assertions** (asserting X does *not* happen):
+   first prove the competing work reached the relevant boundary via a causal
+   barrier, sentinel, flush hook, or fake clock. Merely launching a goroutine or
+   seeing no callback before a timeout is not evidence that the callback was
+   blocked. Only when a causal barrier is genuinely infeasible, annotate the
+   single adjacent raw call with `// testwait:allow-negative <reason>` (non-empty
+   reason required; unused markers fail the scan). Existing
+   `// testwait:allow <reason>` annotations stay valid for legacy fixture sites
+   only; new negative/quiescence exemptions must use `// testwait:allow-negative`.
+3. **Elapsed-time measurements (Category C):** an irreducible real-time
+   latency, SLA, stall, debounce, or retry-delay measurement belongs in a file
+   whose `//go:build` constraint logically requires `timing` (conjoin existing
+   platform/heavy tags such as `heavy && timing`). Retain reusable fixtures in
+   every lane using them and keep a default correctness companion for mixed
+   tests. Mockable timer logic stays in Category B.
 
 ## Shared waits
 
-`internal/wstestutil` is test-only in use and depends only on the standard
-library. Its existing isolation guard prohibits production imports.
+`internal/wstestutil` is test-only in use and depends only on the Go standard
+library (`TestWSTestUtilIsolationAndStdlibOnlyImports` prohibits production
+imports and non-stdlib internal dependencies).
 
-`Wait(t, condition, predicate)` evaluates the predicate immediately, then polls
-every 10ms. The predicate returns readiness and a description of the current
-state or error. `WaitFor` accepts an explicit maximum budget. The default is
-5 seconds, multiplied by 3 when `CI` is nonempty except case-insensitive
-`false` or `0`. Only the maximum budget scales; successful calls return
-immediately and polling cadence stays unchanged.
+### Global positive-wait contract (`internal/wstestutil/wait.go`)
 
-All helpers clamp their deadline to 100ms before an available test deadline
-to leave cleanup time. With no usable budget they fail before evaluating the
-predicate or receiving a signal. Failures name the condition, effective budget,
-CI scale and last observed state. Helpers start no goroutines and stop timers
-on return or predicate panic.
+- **Budgets:**
+  - **Local default:** `1m` (`60s`), when `CI` is unset, empty, `"0"`, or
+    `"false"` (case-insensitively).
+  - **CI / remote default:** `3m` (`180s`), for any other non-empty `CI` value.
+  - **Override (`WS_TEST_WAIT_TIMEOUT`):** parsed via `time.ParseDuration`.
+    Any non-empty invalid or `<= 0` value fails the test immediately via
+    `t.Fatalf` rather than falling back silently.
+- **Deadline clamping:** when `t.Deadline()` is set, the effective budget is
+  clamped to `remaining - 5s` (`waitDeadlineReserve = 5s`) whenever more than
+  `5s` remains so failed waits report through `t.Fatal` and run cleanup before
+  `-test.timeout` panics. When `0 < remaining <= 5s`, the budget is clamped to
+  `min(100ms, remaining/4)` (`waitTightBudgetCap = 100ms`). If no usable budget
+  remains, the wait fails immediately before evaluating the predicate or waiting.
+- **Periodic stall breadcrumbs:** while `Wait`, `WaitSignal`, or `WaitContext`
+  remains unsatisfied, it emits a `t.Logf` breadcrumb every `30s` reporting
+  elapsed time, effective budget, mode (`local`, `CI`, or `override`, plus
+  `, clamped by test deadline`), condition name, and latest predicate state
+  (for `Wait`). Failures name the condition, effective budget, mode, and last
+  observed state.
 
-Use `WaitSignal` to receive one `struct{}` signal or closure directly. Use
-`Deadline(t, budget)` with a stopped timer when an existing select must keep
-its value-receive or closed-channel semantics. These are positive waits;
-they do not prove that later work cannot happen. Keep a useful condition name
-and observed error rather than returning an unexplained boolean.
+### Primitives
 
-## AST ratchet and migration inventory
+- **`Wait(t, condition, predicate)`:** evaluates `predicate() (bool, string)`
+  immediately, then polls every `10ms` until ready or the global budget expires.
+  Starts no goroutines and stops its polling timer on return or panic. Prefer a
+  fixture signal when one exists; never hold a lock the producer needs.
+- **`WaitSignal(t, condition, signal)`:** receives one `struct{}` signal (or
+  channel closure) directly under the global budget with `30s` breadcrumbs.
+  Starts no goroutines and makes no negative assertion about later work.
+- **`WaitContext(t)`:** returns `(context.Context, context.CancelFunc)` bounded
+  by the global budget. Unlike `Wait`/`WaitSignal`, it starts **one joined
+  breadcrumb goroutine** that logs every `30s` until the budget ends or the
+  context is cancelled; both the returned `CancelFunc` (idempotent) and a
+  registered `t.Cleanup` cancel the context and wait for that goroutine to exit
+  before returning, so no `t.Logf` runs after test completion.
+- **`WaitDeadline(t)`:** returns the absolute `time.Time` deadline of the global
+  budget.
+- **Sanctioned typed-channel receive and deadline forms:** when an existing
+  `select` must retain typed value-receive or closed-channel semantics that
+  `WaitSignal` (`<-chan struct{}`) cannot express, use:
 
-`TestTestwaitRatchet` runs in ordinary and `-short` tests. It finds the module
-from its own source location, reads each on-disk `_test.go` source once and
-parses each once per test process, independent of cwd, host OS and build tags.
-VCS, dependency `vendor` and `node_modules` directories are excluded. The scan
-has zero writes; its source reads and directory traversal are test startup I/O,
-not an interactive runtime path. Support waits perform zero file operations.
-Baseline and inventory files are tracked source (storage type 5).
+  ```go
+  timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+  defer timer.Stop()
+  select {
+  case v := <-ch:
+      ...
+  case <-timer.C:
+      t.Fatal(...)
+  }
+  ```
 
-The guard rejects raw `time.Sleep` calls and provably constant `time.After`
-durations below one second. It recognizes named/aliased `time` imports; dot
-imports are rejected. Constant evaluation uses only scanned test declarations,
-including local/package arithmetic. Production declarations, variables and
-conflicting platform test constants remain unresolved and appear in the
-inventory. An `After` of at least one second passes this narrow syntax check;
-it still needs the synchronization review above.
+  or `context.WithDeadline(ctx, wstestutil.WaitDeadline(t))` (likewise
+  `WithDeadlineCause`, or with `wstestutil.Deadline(t, 0)`). These sanctioned
+  forms inherit the `1m`/`3m` global budget (and `WS_TEST_WAIT_TIMEOUT` /
+  deadline clamp) **but do NOT emit 30s stall breadcrumbs** — prefer
+  `WaitSignal` or `Wait` whenever a `struct{}` signal or predicate fits.
+- **Legacy compatibility helpers (`WaitFor`, `Deadline`):** retained only for
+  unmigrated baseline callers. With `budget <= 0`, they select the global
+  `1m`/`3m` budget (and `WS_TEST_WAIT_TIMEOUT`). With a positive `budget > 0`,
+  they keep the legacy `requested × ciWaitScale(CI)` value (`1×` local, `3×`
+  when `CI` is nonempty other than `"false"`/`"0"`), ignore
+  `WS_TEST_WAIT_TIMEOUT`, and apply only the `t.Deadline() - 5s` clamp (with
+  the small-remaining reserve). **New positive-budget `WaitFor`/`Deadline` calls
+  are forbidden** by `TestTestwaitRatchet`.
 
-A parsed build expression exempts a source only when it logically requires
-`timing`: `heavy && timing` qualifies, `heavy || timing` does not. A filename
-ending in `_timing_test.go` alone provides no exemption. A same-line or
-immediately preceding `// testwait:allow <reason>` exempts one adjacent raw
-timer call. Empty reasons and unused markers fail. Give the fixture-specific
-reason; a package-wide timer allowance would hide new races.
+## AST ratchet and baseline
 
-Exact legacy entries live in
-`internal/wstestutil/testdata/testwait-baseline/*.tsv`. Each row records module
-relative path, enclosing named function (including receiver for methods),
-normalized call, occurrence index among identical calls, B/C/fixture category,
-migration owner and rationale. New unmatched calls, duplicate entries and
-unused entries fail. Remove the corresponding row when migrating or extracting
-a call. Review added rows individually; the existing baseline is migration
-debt, not permission to add similar waits. The non-`_test.go` helper
-implementation needs no baseline entry.
+`TestTestwaitRatchet` (`internal/wstestutil/testwait_scan_test.go`,
+`testwait_guard_test.go`) runs in ordinary and `-short` tests. It locates the
+module root, reads each on-disk `*_test.go` file once, and parses each once per
+test process independent of cwd, host OS, and build tags (`.git`,
+`node_modules`, `vendor`, and `testdata` are skipped; zero writes). Named or
+aliased imports of `time`, `context`, and `internal/wstestutil` are tracked; dot
+imports are rejected.
 
-Owners are `Phase 2` for priority-package synchronization/fixture debt,
-`Phase 3` for identified elapsed-time extraction candidates, and
-`outside-scope legacy` elsewhere. The last value keeps other packages ratcheted
-without promising their migration in this bounded four-package sweep. Initial B
-classification keeps coverage in correctness lanes until assertion-level
-inspection establishes an irreducible C measurement. Phase 2 reviews the entire
-remaining priority-package table, including calls outside this guard's syntax.
+### Guarded rules
 
-The separate `testdata/testwait-inventory/unresolved.tsv` records the initial
-nonconstant `After` sites for review; it is an inventory snapshot, not an
-exception list or a claim that these durations are safe. To inspect the current
-complete package/function/call inventory, including long and unresolved waits:
+1. **`sleep`:** all `time.Sleep(...)` calls.
+2. **`after`:** **all** `time.After(...)` calls regardless of duration or
+   constancy (the former `<1s`, `>=1s`, and unresolved duration exemptions are
+   removed).
+3. **`timer`:** raw `time.NewTimer(...)`, `time.NewTicker(...)`,
+   `time.Tick(...)`, and `time.AfterFunc(...)`, except the sanctioned
+   `time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))` (or `Deadline(t, 0)`)
+   form.
+4. **`now-add` (flow-sensitive):** `time.Now().Add(d)` where `d` is **not**
+   provably negative or `<= 0` (syntactically negated forms like `-time.Hour`
+   or `-2 * window`, or constant `<= 0`) **and** the result flows—directly or
+   through a single local variable assignment (`:=`, `=`, or `var`) in the same
+   function—into a wait use:
+   - compared against a fresh `time.Now()` via `.Before(...)`, `.After(...)`,
+     or `.Sub(...)` (either side), or
+   - passed to `time.Until(...)`, `context.WithDeadline(...)` /
+     `WithDeadlineCause(...)`, or `SetDeadline` / `SetReadDeadline` /
+     `SetWriteDeadline`.
+   Negative fixture offsets, data assertions against non-`time.Now()` times
+   (e.g., `got.After(now.Add(budget))`), struct/map/composite literals, and
+   values passed to other calls as data are not flagged.
+5. **`context-timeout` and `context-deadline`:** `context.WithTimeout(...)`,
+   `WithTimeoutCause(...)`, `WithDeadline(...)`, and `WithDeadlineCause(...)`,
+   except:
+   - the sanctioned `context.WithDeadline(ctx, wstestutil.WaitDeadline(t))` (or
+     `WithDeadlineCause` / `Deadline(t, 0)`) form, and
+   - files whose parsed `//go:build` expression logically requires `browser`
+     (browser E2E subprocess timeouts are owned by
+     `261214-feat-js-ts-playwright-unified-test-timeout-and-guard`; all other
+     rules still apply to `browser` files).
+6. **`positive-budget`:** `wstestutil.WaitFor(t, >0, ...)` and
+   `wstestutil.Deadline(t, >0)` calls (`0` or non-positive constant budgets
+   stay allowed).
+   (`ShortTimeoutContext` and `ShortTimeoutTimer` are recorded as non-violation
+   `short-timeout` inventory sites.)
+
+### Exemptions and build-tag rules
+
+- **Build-tag exemptions:** a parsed `//go:build` (or legacy `// +build`)
+  expression exempts a file for `timing` (all rules) or `browser` (`context-*`
+  rules only) only when the tag is logically **required** (`heavy && timing`
+  qualifies; `heavy || timing` and `!timing` do not). Filenames such as
+  `*_timing_test.go` or `*_browser_test.go` alone grant no exemption.
+- **Inline markers:** a same-line or immediately preceding
+  `// testwait:allow-negative <reason>` (for new negative/quiescence checks) or
+  legacy `// testwait:allow <reason>` (for existing fixture sites) exempts one
+  adjacent violation/timing call. Empty reasons and unused markers fail the
+  scan.
+
+### Baseline format, owners, and hard rule
+
+Exact baselined exceptions live in
+`internal/wstestutil/testdata/testwait-baseline/*.tsv` (legacy `*-01.tsv` /
+`*-02.tsv` and frozen 261214 `*-2612-NN.tsv` files). Each 7-column TSV row
+records: `path` (module-relative `*_test.go`), `function` (enclosing named
+function/method or `<package>`), `call` (normalized or compacted call key),
+`occurrence` (1-based index within the function), `category` (`B`, `C`, or
+`fixture`), `owner`, and `rationale`.
+
+Allowed `owner` values are:
+- Legacy pre-261214 rows: `Phase 2`, `Phase 3`, `outside-scope legacy`
+- 261214 unified-ratchet freeze rows:
+  `261214-refactor-hot-package-test-wait-migration`,
+  `261214-refactor-legacy-go-testwait-baseline-burndown`
+
+**Post-freeze baseline totals (`1472` rows):** `442` legacy rows (`Phase 2`
+`318`, `outside-scope legacy` `124`) + `1030` newly frozen rows (`after` `351`,
+`timer` `118`, `now-add` `131`, `context-timeout` `88`, `context-deadline` `93`,
+`positive-budget` `249` [`WaitFor` `27` + `Deadline` `222`]; owners:
+`261214-refactor-hot-package-test-wait-migration` `248`,
+`261214-refactor-legacy-go-testwait-baseline-burndown` `782`).
+
+**Hard rule:** **never add baseline rows for new code.** New unmatched calls,
+duplicate entries, and unused entries all fail `TestTestwaitRatchet`. Baseline
+edits may only **remove** rows as the two burn-down child tickets migrate
+legacy sites; the existing baseline is debt to eliminate, not permission to add
+new raw timers.
+
+`testdata/testwait-inventory/unresolved.tsv` is a historical Phase 1
+initial-inventory snapshot that `TestTestwaitRatchet` and
+`TestTestwaitInventory` no longer use. To inspect the current module-wide
+inventory (including `sanctioned`, `short-timeout`, `timing`, `browser`, and
+allow-marked sites):
 
 ```bash
 env -u WS_MCP_NAMESPACE go test -count=1 -v -run '^TestTestwaitInventory$' ./internal/wstestutil
 ```
 
-The initial exact violation baseline has 480 sites: wsagent 139, ws-mcp 42,
-wsdashboard 148, execjob 22 and other packages 129. There are 20 unresolved
-`After` sites. These counts describe the Phase 1 snapshot; the TSV entries and
-current inventory command carry the individual sites as migration progresses.
+## Priority migration worklist (historical Phase 1 snapshot, 2026-12-01)
 
-## Priority migration worklist (Phase 1 snapshot)
-
-These initial candidates identify the phase handoffs. Completed extractions and
-current filenames are recorded under Extracted timing tests below.
-Paths below are relative to `agents-plugin-tool/`.
+This table records the initial `261201-chore-ci-timing-reform` Phase 1 handoff
+candidates; completed timing extractions appear under Extracted timing tests
+below. Active burn-down of all `1472` current baseline rows—including the
+`1030` rows frozen under the expanded AST ratchet—is owned by
+`261214-refactor-hot-package-test-wait-migration` (`248` rows) and
+`261214-refactor-legacy-go-testwait-baseline-burndown` (`782` new rows plus
+remaining legacy debt). Paths below are relative to `agents-plugin-tool/`.
 
 | Phase | Family | Classification and retained assertion |
 |---|---|---|
@@ -134,29 +243,99 @@ Paths below are relative to `agents-plugin-tool/`.
 | 3 | `TestSendLatencyEvidenceFixture` in `internal/wsdashboard/send_latency_measure_test.go` | C: paced wall/CPU/render sampling; preserve its platform constraint. |
 | 3 | `TestExecHUDStopAndReadsThroughProductionPaths` in `internal/wsagent/exec_hud_measure_test.go` | C candidate: split its real idle control from the default operation-count assertions. |
 | 3 | `TestWebSocketStreamDropsASilentPeer` in `internal/wsdashboard/stream_ws_test.go` | C candidate: real keepalive/read-window behavior; preserve default subscription and cleanup correctness. |
-| 3 | `TestHostedMailboxWaitWakesOnNamedMail`, `TestResultWithContextEndsAWaitWhenTheContextEnds` | Mixed tests: inspect the named-mail latency and cancellation-to-return measurements separately from default correctness, including the latter's `AfterFunc` outside guard coverage. |
+| 3 | `TestHostedMailboxWaitWakesOnNamedMail`, `TestResultWithContextEndsAWaitWhenTheContextEnds` | Mixed tests: inspect the named-mail latency and cancellation-to-return measurements separately from default correctness, including the latter's `AfterFunc`. |
+
+## OS and CI parity (`TestWindowsTestStaticGuards` & checklist)
+
+`TestWindowsTestStaticGuards` (`internal/wstestutil/wstestutil_test.go`,
+`ciparity_guard_test.go`) runs over every `*_test.go` file under `internal/` and
+`cmd/`. **It has no baseline** — every violation must be fixed in place or use
+one of the recognized guard forms:
+
+1. **TempDir symlink canonicalization:** use `wstestutil.CanonicalTempDir(t)`
+   instead of raw `filepath.EvalSymlinks(<x>.TempDir())`.
+2. **LIFO `CloseBeforeTempDir` order:** in functions allocating their own
+   `TempDir` / `CanonicalTempDir` directly before a helper taking `t`, register
+   `wstestutil.CloseBeforeTempDir` *after* the first `TempDir` call so open
+   handles close before Windows `os.RemoveAll` runs.
+3. **SQLite/store handles closed in `Test*`/`Benchmark*`:** functions calling
+   `wsmeta.Open`, `wsusercmd.Open`, `wscron.OpenStore`, or `sql.Open` directly
+   must include `Close`, `Cleanup`, `defer`, or `wstestutil.CloseBeforeTempDir`
+   in the same function.
+4. **Raw `runtime.GOROOT()` (`checkGOROOTFallback`):** `-trimpath` CI builds
+   report an empty `runtime.GOROOT()`. Every `runtime.GOROOT()` call must have
+   a PATH-based `go` fallback (`exec.LookPath("go")`, `exec.Command("go", ...)`,
+   or `exec.CommandContext(ctx, "go", ...)`) in the same enclosing function, or
+   an adjacent `// ci-parity:allow-goroot <reason>` marker (same line or
+   immediately preceding line; non-empty reason required; unused markers fail).
+5. **Unguarded POSIX `Mode().Perm()` assertions (`checkPOSIXPermGuard`):**
+   Windows synthesizes file mode bits. Comparisons or bitmask tests (`&`, `&^`,
+   `|`) of `.Perm()` against POSIX octal literals (`0o600`, `0600`, `0o700`,
+   `0o644`, `0o755`, `0o077`, `os.FileMode(0o...)`) in Windows-buildable files
+   are flagged unless the enclosing function checks `runtime.GOOS` or compares
+   `os.PathSeparator`, or the file is excluded from Windows via
+   `//go:build !windows` / `unix` or a non-Windows `_GOOS[_GOARCH]_test.go`
+   filename (`_unix_test.go` alone is not a Go filename tag). Passing `.Perm()`
+   as data is not flagged.
+6. **Node/npm/npx/esbuild/`node_modules` in default-buildable tests
+   (`checkNodeToolchainGuard`):** `exec.Command`, `exec.CommandContext`,
+   `exec.LookPath`, `os.Stat`, or `os.Lstat` targeting `node`, `npm`, `npx`,
+   `esbuild`, or `node_modules` (excluding a fixture-owned leaf like
+   `filepath.Join(tmp, "node_modules")`) in files buildable without
+   `//go:build browser` are flagged unless the enclosing function calls
+   `t.Skip`/`t.Skipf`/`t.SkipNow` or checks `CI_TEST_SHARD_PREPARED_ASSETS`.
+   Never invoke `exec.Command("node", ...)` in untagged Go tests.
+
+Additional **non-AST OS/CI-parity requirements** (enforced by code review and
+CI):
+
+- **Sort `os.ReadDir` results** before asserting entry order; APFS, ext4, and
+  NTFS do not return entries in identical order.
+- **Tar archive entry paths:** always use forward slashes `/` via `path.Join` or
+  `filepath.ToSlash`, never `filepath.Join` on Windows.
+- **No zero-wait immediate reads** of asynchronous state; wait on a causal
+  signal, `Wait`, or `WaitContext`.
+- **Go toolchain compatibility:** match `agents-plugin-tool/go.mod`
+  (`go 1.23.0`), which `.github/workflows/ws-mcp-ci.yml` installs via
+  `go-version-file`. Do not use Go 1.24+ APIs (such as `t.Context()`) even if
+  your local machine has a newer Go toolchain installed.
 
 ## Commands and lanes
 
-Run from `agents-plugin-tool/`. The review-sweep full suite runs these five
-commands in order:
+Run from `agents-plugin-tool/`. The review-sweep full suite runs these commands
+in order (five logical steps, with step 5 split into three gap-free `lite`
+shards):
 
 ```bash
 node frontend/build.mjs --install
 npm run --prefix frontend verify
 python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check
 env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 bash scripts/ci-test-shard.sh verify
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite all
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite wsdashboard+ws-mcp+wsagent+rest
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 0 2
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 1 2
 ```
 
 Step 3 generates and checks the package assets once. `CI_TEST_SHARD_PREPARED_ASSETS=1`
-then tells both shard runs to only confirm the assets exist instead of
-regenerating them. Without it, each shard run repeats the generation and check. Run
-the shard commands without that variable when you invoke them on their own.
+then tells the `verify` and `lite` shard runs to only confirm the assets exist
+instead of regenerating them. Without it, each shard run repeats the generation
+and check. Run the shard commands without that variable when you invoke them on
+their own.
 
 Unset `WS_RSRC_DEV_CHECKOUT` prevents live dev-daemon override leakage into
-golden/playbook tests; `WS_SHARD_DEADLINE_SEC=2400` gives aggregate `lite all`
-enough budget beyond the 840s single-CI-shard default.
+golden/playbook tests; `WS_SHARD_DEADLINE_SEC=2400` gives each shard run room
+beyond the 840s single-CI-shard default. Step 5 replaces monolithic `lite all`
+with `lite wsdashboard+ws-mcp+wsagent+rest` (the 100 non-`mcp` packages) plus
+`lite mcp 0 2` and `lite mcp 1 2` (halves of `internal/mcp` via the batched
+`-timeout 8m` runner): this eliminates 101-package contention against serial
+`internal/mcp` and avoids the `WS_SHARD_DEADLINE_SEC` vs Go `-timeout 20m`
+mismatch while preserving 100% `lite all` coverage (`verify_shards` validates
+`mcp+wsdashboard+ws-mcp+wsagent+rest == all` and `mcp 0..1 2` is gap-free).
+Each shard may run in its own `ws/exec.locked` call per
+`policy.exec-locked-discipline`. GitHub Actions CI
+(`.github/workflows/ws-mcp-ci.yml`) still runs `lite all` until a future
+shard-contract task changes both `scripts/ci-test-shard.sh` and
+`internal/wsrsrc/ci_contract_test.go` in lockstep.
 
 The build, frontend verification, asset generation, and both shard lanes provide
 module-wide review evidence; heavy/long `-race` suites, timing lanes, and
@@ -199,6 +378,23 @@ they run. Existing required jobs, heavy/lite/long selection and release skip
 rules remain the verification contract. Local repeated and race tests support
 correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
 
+### CI test timeouts
+
+- **Batched shard binaries (`agents-plugin-tool/scripts/ci-test-shard.sh`):**
+  `run_test_batches` defaults to `-timeout 8m` so two serial `3m` CI
+  `wstestutil` waits (clamped to `t.Deadline() - 5s`) can execute within one
+  batch. Its batch watchdog tracks `timeout_s + 60` (`540s` = `9m`), staying
+  safely inside the `840s` (`14m`) shard budget (`long` shards use `1320s` /
+  `22m`; an explicit zero Go timeout falls back to `360 + 60 = 420s`).
+  `internal/wsrsrc/ci_contract_test.go` locks `shard_budget=840` and `-timeout 8m`
+  in `TestCIWaitBudgetTimeoutAlignment`.
+- **Lite race step (`.github/workflows/ws-mcp-ci.yml`):** `"Race-check
+  in-memory routing and serialization"` uses `go test -short -race -count=1
+  -timeout 7m` (owner decision `(3910)=b`). Because the `lite` job has
+  `timeout-minutes: 25`, raising the step to `8m` would push the worst case
+  (setup `~0.4m` + `ci-test-shard.sh lite all` `<=14m` + python `~0.5m` + race
+  compile `~2.2m` + `8m`) to `~25.2m`, whereas `-timeout 7m` fits at `~24.2m`.
+
 ### Heavy `-race` runs and macOS TSan flakes
 
 - **Heavy package `-race` timeout (`-timeout 40m`):** Under `-race -count=1`,
@@ -218,6 +414,20 @@ correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
   or pre-exec `SIGSEGV` under parallel `-race` load, rerun the affected test
   in isolation (`-race -count=2` and/or without `-race`) to confirm whether it
   is environmental TSan load contention rather than a code regression.
+
+### Host-neutral `exec.lock_profiles`
+
+Per owner decision `(3909)=a`:
+
+- **No hardcoded machine-local profile names:** Never hardcode machine-local
+  `exec.lock_profiles` profile names (such as `w5090`, `thinkpad`, or personal
+  host aliases) in tracked tickets, manuals, scripts, or verification commands.
+- **Host-neutral verification commands:** Write verification commands using
+  `ws/exec.locked` without a machine-specific `profile`, or reference
+  runtime-discovered profiles via `ws/config.get(key: "exec.lock_profiles")`.
+- **Where machine-specific profiles belong:** Machine-specific remote profile
+  names and host endpoints belong only in gitignored `*.local.md` files or
+  machine-layer notes, never in tracked repository files.
 
 ## Host and environment isolation
 
@@ -340,3 +550,28 @@ verification (~2–5 min):
   verification is distinct from CI and review-sweep shard lanes. Do NOT modify
   `scripts/ci-test-shard.sh` or `ci_contract_test.go` contracts unless changing
   both in lockstep for an explicit shard-contract task.
+
+## JS/TS and Playwright test timeouts
+
+JS/TS/Playwright tests use the zero-dependency shared helpers in
+`internal/wstestutil/js/testwait.{cjs,mjs,d.mts}` (`waitBudgetMs`,
+`suiteBudgetMs`, `waitMode`, `applyDefaultTimeouts`, `shortTimeoutMs`,
+`waitUntil`), which propagate `WS_TEST_WAIT_TIMEOUT` (Go duration such as
+`2m`/`90s`/`500ms` or positive integer ms) and match Go's `CI` truthiness
+(`60_000` ms local / `180_000` ms CI; `240_000` / `480_000` ms for
+`suiteBudgetMs`).
+
+The automated AST guard `TestJSTestwaitRatchet` (`internal/frontendcontract`,
+wired into default Go CI and `frontend`'s `npm run verify`) rejects numeric
+timeout literals, local numeric constants, and `CI ? A : B` ternaries across
+Playwright (`setDefaultTimeout`, `setDefaultNavigationTimeout`, action/locator/expect
+`{ timeout }`), `node:test` (`test`/`describe`/`it` `{ timeout }`), and
+child-process (`spawnSync`/`execFileSync`/`execSync`/`execFile`/`exec`
+`{ timeout }`), as well as `page.waitForTimeout(...)` and non-zero
+`setTimeout(..., >0)` (`0`-delay yields, `vm` CPU-loop `{ timeout }`, and
+fake-clock `setTimeout` methods are exempt). Only omitted/inherited defaults,
+sanctioned helpers, `// testwait:allow-negative <reason>` (with a shared named
+constant, never a numeric literal), and `// testwait:allow <reason>` (for
+real-timer-mechanism fixtures) are permitted. See
+[frontend-authoring.md](frontend-authoring.md) for the full helper API and scan
+surface details.

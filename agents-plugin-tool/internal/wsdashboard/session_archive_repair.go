@@ -108,11 +108,13 @@ func (a *sessionArchive) repairStep(ctx context.Context) error {
 			state.Entry = "\xff"
 		}
 		// The location lock protects resolver caches, but never spans a scan/pass.
+		// registrationFallback bypasses a.mu, so pre-write invalidation can allow
+		// stale catalog repopulation; invalidate after PutArchiveRepairSeq even on error.
 		a.mu.Lock()
+		seq, err := a.meta.PutArchiveRepairSeq(ctx, state, rows)
 		for _, r := range rows {
 			a.invalidate(r.ReplyID)
 		}
-		seq, err := a.meta.PutArchiveRepairSeq(ctx, state, rows)
 		a.mu.Unlock()
 		if err != nil {
 			return err

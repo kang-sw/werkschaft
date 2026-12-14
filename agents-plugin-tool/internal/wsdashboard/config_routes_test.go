@@ -2,13 +2,16 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
@@ -16,30 +19,57 @@ import (
 
 func settingsTestBackend(t *testing.T) *ConfigBackend {
 	t.Helper()
+	tierBadgeRule := func(
+		key string,
+		parse func(json.RawMessage) (any, error),
+		validate func(raw, routingRaw json.RawMessage) error,
+	) wsconfigservice.Rule {
+		return wsconfigservice.Rule{
+			Key: key, Type: "object", Structured: true, GlobalOnly: true, Editable: true,
+			NormalizeObject: func(value any, scope wsconfig.Scope) (json.RawMessage, error) {
+				if _, ok := value.(map[string]any); !ok {
+					return nil, wsconfigservice.ErrInvalid
+				}
+				if scope != wsconfig.ScopeGlobal {
+					return nil, fmt.Errorf("is stored in global scope only")
+				}
+				raw, err := json.Marshal(value)
+				if err != nil {
+					return nil, err
+				}
+				parsed, err := parse(raw)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(parsed)
+			},
+			CheckObject: func(_ wsconfig.Options, _ wsconfig.Scope, raw json.RawMessage, current wsconfig.Config) error {
+				return validate(raw, current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
+			},
+		}
+	}
 	catalog, err := wsconfigservice.NewCatalog([]wsconfigservice.Rule{
 		{Key: "workflow.profile", Default: "direct", Harnesses: []string{"codex", "*"}},
 		{Key: "global.test", Default: "a", GlobalOnly: true},
 		{Key: "agents.tier", Harnesses: []string{"codex", "default"}},
 		{Key: "agent.profile.*", Structured: true, ValidateName: func(string) error { return nil },
 			NormalizeObject: func(any, wsconfig.Scope) (json.RawMessage, error) { return nil, wsconfigservice.ErrInvalid }},
-		{Key: wsconfig.ItemAgentTierRoutingBadges, Type: "object", Structured: true, GlobalOnly: true, Editable: true,
-			NormalizeObject: func(value any, _ wsconfig.Scope) (json.RawMessage, error) {
-				if _, ok := value.(map[string]any); !ok {
-					return nil, wsconfigservice.ErrInvalid
-				}
-				raw, err := json.Marshal(value)
-				if err != nil {
-					return nil, err
-				}
-				parsed, err := wsconfig.ParseTierRoutingBadges(raw)
-				if err != nil {
-					return nil, err
-				}
-				return json.Marshal(parsed)
-			}, CheckObject: func(_ wsconfig.Options, _ wsconfig.Scope, raw json.RawMessage, current wsconfig.Config) error {
-				_, err := wsconfig.ValidateTierRoutingBadgesForRouting(raw, current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
+		tierBadgeRule(
+			wsconfig.ItemAgentTierRoutingBadges,
+			func(raw json.RawMessage) (any, error) { return wsconfig.ParseTierRoutingBadges(raw) },
+			func(raw, routingRaw json.RawMessage) error {
+				_, err := wsconfig.ValidateTierRoutingBadgesForRouting(raw, routingRaw)
 				return err
-			}},
+			},
+		),
+		tierBadgeRule(
+			wsconfig.ItemAgentTierRoutingTierBadges,
+			func(raw json.RawMessage) (any, error) { return wsconfig.ParseTierRoutingTierBadges(raw) },
+			func(raw, routingRaw json.RawMessage) error {
+				_, err := wsconfig.ValidateTierRoutingTierBadgesForRouting(raw, routingRaw)
+				return err
+			},
+		),
 		{Key: "preference.*"},
 		{Key: wsconfig.ItemAgentTierRouting, Type: "object", Structured: true, GlobalOnly: true, Editable: true, ProjectStored: true,
 			NormalizeObject: func(value any, _ wsconfig.Scope) (json.RawMessage, error) { return json.Marshal(value) }},
@@ -444,4 +474,121 @@ func TestSettingsProjectScopeWithoutWorkspaceTarget(t *testing.T) {
 	if err != nil || files[wsconfig.ScopeGlobal].Agents.ModelAliases["small"]["default"].Model != "global-default" {
 		t.Fatalf("refusal changed global config: %+v %v", files, err)
 	}
+}
+
+func TestSettingsTierRoutingTierBadgesDirectWriteResetAndInvalidation(t *testing.T) {
+	d := authFixture(t)
+	d.config = settingsTestBackend(t)
+	opts := d.config.Options
+	root := settingsTestWorkspace(t, d)
+	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+	routing := json.RawMessage(`{"bundles":{"multi":{"slots":{"small":{"harness":"codex","model":"m"},"medium":{"harness":"claude","model":"m"},"large":{"harness":"agy","model":"m"}}},"legacy":{"harness":"codex","model":"m"}}}`)
+	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, routing, wsconfig.ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	load := func() wsconfig.Config {
+		t.Helper()
+		cfg, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	send := func(action, body string, want int) string {
+		t.Helper()
+		got := settingsRequest(t, d, http.MethodPost, "/api/config/"+action, body, "http://127.0.0.1:43210")
+		if got.Code != want {
+			t.Fatalf("%s %s = %d %s want %d", action, body, got.Code, got.Body.String(), want)
+		}
+		return got.Body.String()
+	}
+	primeCache := func() {
+		d.tierBadges.mu.Lock()
+		d.tierBadges.badges = badgeTestMap()
+		d.tierBadges.next = testNow.Add(time.Hour)
+		d.tierBadges.mu.Unlock()
+	}
+	assertInvalidated := func(label string) {
+		t.Helper()
+		d.tierBadges.mu.Lock()
+		defer d.tierBadges.mu.Unlock()
+		if d.tierBadges.badges != nil || !d.tierBadges.next.IsZero() {
+			t.Fatalf("%s did not invalidate tier badge cache", label)
+		}
+	}
+
+	staleRev := wsconfig.TierRoutingRevision(load())
+	primeCache()
+	send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":{"multi":{"small":{"mode":"harness"},"medium":{"mode":"custom","color":"#aB09Ff"},"large":{"mode":"inherit"}}}}`, 200)
+	assertInvalidated("direct set")
+	want := wsconfig.TierRoutingTierBadges{
+		"multi": {
+			"small":  {Mode: "harness"},
+			"medium": {Mode: "custom", Color: "#aB09Ff"},
+		},
+	}
+	cfg := load()
+	if got := wsconfig.ReadTierRoutingTierBadges(cfg.StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges]); !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored tier badges=%+v want=%+v", got, want)
+	}
+	currentRev := wsconfig.TierRoutingRevision(cfg)
+	if currentRev == staleRev {
+		t.Fatal("tier-badge write did not advance graph revision")
+	}
+
+	// Conditional revision fence and validation refusals keep stored state unchanged.
+	send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":{},"revision":"`+staleRev+`"}`, 409)
+	send("reset", `{"scope":"global","key":"agent.tier_routing_tier_badges","revision":"`+staleRev+`"}`, 409)
+	for _, badValue := range []string{
+		`[]`,
+		`{"legacy":{"small":{"mode":"harness"}}}`,
+		`{"missing":{"small":{"mode":"harness"}}}`,
+		`{"multi":{"xlarge":{"mode":"harness"}}}`,
+		`{"multi":{"small":{"mode":"custom","text":"AB","color":"#123456"}}}`,
+		`{"multi":{"small":{"mode":"harness","text":"AB","color":"#123456"}}}`,
+		`{"multi":{"small":{"mode":"custom"}}}`,
+	} {
+		send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":`+badValue+`}`, 400)
+	}
+	for _, scope := range []string{"project", "repo", "session"} {
+		target := ""
+		if scope == "project" {
+			target = `,"target":"` + settingsID("workspace", root) + `"`
+		}
+		for _, action := range []string{"set", "reset"} {
+			value := ""
+			if action == "set" {
+				value = `,"value":{}`
+			}
+			got := settingsRequest(t, d, http.MethodPost, "/api/config/"+action, `{"scope":"`+scope+`","key":"agent.tier_routing_tier_badges"`+target+value+`}`, "http://127.0.0.1:43210")
+			if got.Code == 200 {
+				t.Fatalf("accepted %s %s", scope, action)
+			}
+		}
+	}
+	if wsconfig.TierRoutingRevision(load()) != currentRev {
+		t.Fatal("refused write or reset mutated stored state")
+	}
+
+	// Direct reset with current revision removes the key and invalidates cache.
+	primeCache()
+	send("reset", `{"scope":"global","key":"agent.tier_routing_tier_badges","revision":"`+currentRev+`"}`, 200)
+	assertInvalidated("direct reset")
+	if load().StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges] != nil {
+		t.Fatal("reset retained tier badges key")
+	}
+
+	// Setting inherit-only / empty normalizes to empty and removes the key, and un-fenced reset succeeds.
+	primeCache()
+	send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":{"multi":{"small":{"mode":"custom","color":"#112233"}}},"revision":"`+wsconfig.TierRoutingRevision(load())+`"}`, 200)
+	assertInvalidated("revision-fenced set")
+	primeCache()
+	send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":{"multi":{"small":{"mode":"inherit"}}}}`, 200)
+	assertInvalidated("inherit-only set")
+	if load().StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges] != nil {
+		t.Fatal("inherit-only set retained tier badges key")
+	}
+	primeCache()
+	send("reset", `{"scope":"global","key":"agent.tier_routing_tier_badges"}`, 200)
+	assertInvalidated("unfenced reset")
 }

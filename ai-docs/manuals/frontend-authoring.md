@@ -59,7 +59,7 @@ Run from `agents-plugin-tool/frontend/`:
 | --- | --- |
 | `npm ci` | Install the pinned toolchain (esbuild, typescript, @types/node). |
 | `npm run typecheck` | Typecheck browser modules and tests with their separate tsconfigs. |
-| `npm test` | Run `node --test "src/**/*.test.ts"`. |
+| `npm test` | Run `node --test "src/**/*.test.ts" "../internal/wstestutil/js/testwait.test.cjs" "../internal/wstestutil/js/testwait.test.mjs"`. |
 | `npm run verify` | `tsc` on `tsconfig.json` (browser modules, no Node types) and `tsconfig.test.json` (tests, Node types), the unit tests, and the Go static source contract (`internal/frontendcontract`). CI and release run it. |
 | `node build.mjs [--install]` | Build once; `--install` runs `npm ci` first unless a content stamp (package files, OS, CPU) matches. |
 | `node build.mjs --watch` | Rebuild on save; with dev assets on, the next request serves it. |
@@ -207,12 +207,15 @@ cheap and live dogfooding supplies traces for visual/UX anomalies), prioritize
 the fast quantitative gates (~2–5 min):
 
 1. Frontend build (`node frontend/build.mjs --install`) and TypeScript + unit
-   suite (`npm run --prefix frontend verify`).
+   + contract suite (`npm run --prefix frontend verify`, which runs `typecheck`,
+   `npm test` including `internal/wstestutil/js/testwait.test.{cjs,mjs}`, and
+   `npm run contract` executing both `TestFrontendSourceContract*` and
+   `TestJSTestwaitRatchet`).
 2. Generated package asset parity (`python3 scripts/generate-package-assets.py`).
 3. Static source contract gate. Step 1's `npm run --prefix frontend verify`
-   already runs every `TestFrontendSourceContract*` test, so do not rerun the
-   whole package; when the change touches post-write reads or source parsing,
-   run only the remaining tests
+   already runs `TestFrontendSourceContract*` and `TestJSTestwaitRatchet`, so do
+   not rerun the whole package; when the change touches post-write reads or
+   source parsing, run only the remaining tests
    (`go test -count=1 -run 'TestPostWriteRead|TestParse' ./internal/frontendcontract`).
 4. Fast untagged Go tests (`go test` without `-tags browser`) and/or targeted
    fast unit/VM tests for the changed module.
@@ -226,6 +229,64 @@ loops outside a shrinking symbol-level allowlist of designated adapters. No
 file-wide exemptions; entries name their symbol, reason, and removal condition.
 Unclassifiable changed code fails closed. The gate lives in
 `internal/frontendcontract` and runs from `npm run verify`.
+
+**Shared JS/TS/Playwright wait helper & `TestJSTestwaitRatchet`:**
+Every JS/TS/Playwright test uses the zero-dependency helper in
+`internal/wstestutil/js/` (`testwait.cjs` CommonJS canonical implementation,
+`testwait.mjs` ESM wrapper, `testwait.d.mts` strict TypeScript declarations;
+unit tests `testwait.test.cjs` and `testwait.test.mjs` wired into
+`frontend/package.json` `test` and `verify`):
+
+- `waitBudgetMs(env?)`: `60_000` local / `180_000` CI / `WS_TEST_WAIT_TIMEOUT`
+  override (supports Go durations such as `2m`, `90s`, `500ms` or positive
+  integer ms; invalid or `<= 0` throws immediately). Matches Go `CI` truthiness
+  (`CI` unset, `""`, `"0"`, or `"false"` case-insensitively -> local; any other
+  non-empty -> CI).
+- `suiteBudgetMs(env?)`: `240_000` (`4m`) local / `480_000` (`8m`) CI,
+  overridden directly by `WS_TEST_WAIT_TIMEOUT` (for multi-minute
+  whole-process acceptance or multi-cycle scenarios).
+- `waitMode(env?)`: `'local' | 'ci' | 'override'`.
+- `applyDefaultTimeouts(target, env?)`: sets `setDefaultTimeout` and
+  `setDefaultNavigationTimeout` when present to `waitBudgetMs(env)`.
+- `shortTimeoutMs(ms)`: requires `0 < ms <= 2000`, throwing otherwise (mirrors
+  Go `ShortTimeout*` for intentional timeout-error tests).
+- `waitUntil(condition, predicate, opts?)`: async causal poller using
+  `waitBudgetMs()` with `30s` stall-progress diagnostic logs (`condition` string
+  label; `predicate` returns boolean or `{ ok: boolean; detail?: string }`,
+  sync or `Promise`).
+
+**Automated static guard (`TestJSTestwaitRatchet`):** Lives in
+`internal/frontendcontract` (pure-Go `goja` + `esbuild` AST parser), runs in
+default Go CI and in `frontend`'s `npm run contract` / `npm run verify`:
+
+- **Scan surface:** `frontend/src/**/*.test.ts`, `internal/**/*.test.{js,mjs,cjs}`,
+  `internal/**/*.browser.cjs`, `internal/**/testdata/*.cjs`,
+  `desktop/test/**/*.{cjs,js,mjs}`, `desktop/scripts/*.test.{js,cjs}` +
+  `test-*.cjs` + `smoke-*.cjs` + `runtime-manifest-e2e.cjs`, `scripts/test-*.mjs`,
+  and inline Playwright JS across all `internal/` and `cmd/` `*_browser_test.go`
+  plus `internal/wswhiteboard/wref_appearance_test.go`.
+- **Guarded timeout APIs & compliant forms:** `setDefaultTimeout`,
+  `setDefaultNavigationTimeout`, Playwright action/locator/expect `{ timeout }`,
+  `node:test` (`test`/`describe`/`it`) `{ timeout }`, and child-process
+  `spawnSync`/`execFileSync`/`execSync`/`execFile`/`exec` `{ timeout }`. Allow
+  **only** omitted/inherited defaults (omit per-test `{ timeout }` on in-memory
+  `node:test` unit tests; pass `waitBudgetMs()` or `suiteBudgetMs()` on
+  multi-process/OS integration tests) or sanctioned helpers (`waitBudgetMs`,
+  `suiteBudgetMs`, `shortTimeoutMs`). Numeric literals of any size, local
+  numeric constants (`const T = 5000`), and `CI ? A : B` ternaries are rejected.
+- **Guarded fixed waits & exemptions:** Rejects `page.waitForTimeout(...)` and
+  non-zero `setTimeout(..., >0)`. Exempts `vm.runInNewContext` / `vm.Script`
+  CPU-loop safety `{ timeout }`, literal `0`-delay yields (`setTimeout(fn, 0)`),
+  and object/class method declarations named `setTimeout` (fake clocks).
+- **Escape hatches (matched against pre-esbuild raw source; empty reasons and
+  unused markers fail the scan):**
+  - `// testwait:allow-negative <reason>` with a shared named constant (never a
+    numeric literal) for irreducible negative/quiescence waits on both
+    `page.waitForTimeout(...)` and Node `setTimeout(..., >0)`.
+  - `// testwait:allow <reason>` for real-timer-mechanism fixture tests (for
+    example, `desktop/test/runtime-harness.test.cjs`).
+- **Frozen legacy baseline:** `internal/frontendcontract/testdata/jstestwait-baseline.tsv`
+  (zero stale-row tolerance; never add baseline rows for new code).
 
 **Composite long-lived accumulation browser budget & targeted `-tags browser` policy:**
 When exercising heavy history traversal, bidirectional scrolling, companion

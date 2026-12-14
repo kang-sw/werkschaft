@@ -139,7 +139,7 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 	if strings.HasPrefix(itemKey, HarnessInstructionsPrefix) {
 		return fmt.Errorf("use Settings to edit harness instructions one level at a time")
 	}
-	if itemKey == ItemAgentTierRoutingBadges && scope != ScopeGlobal {
+	if (itemKey == ItemAgentTierRoutingBadges || itemKey == ItemAgentTierRoutingTierBadges) && scope != ScopeGlobal {
 		return fmt.Errorf("%s is stored in global scope only", itemKey)
 	}
 	if itemKey == ItemAgentTierRouting && scope == ScopeGlobal {
@@ -210,6 +210,9 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 			storeTierRoutingBadges(cfg.StructuredOverrides, value, badges)
 			return nil
 		}
+		if itemKey == ItemAgentTierRoutingTierBadges {
+			return StoreTierRoutingTierBadges(cfg.StructuredOverrides, value)
+		}
 		cfg.StructuredOverrides[itemKey] = value
 		return nil
 	})
@@ -236,7 +239,7 @@ func (r *Resolver) UnsetStructuredIf(itemKey string, scope Scope, check Structur
 	if strings.HasPrefix(itemKey, HarnessInstructionsPrefix) {
 		return fmt.Errorf("use Settings to reset harness instructions one level at a time")
 	}
-	if itemKey == ItemAgentTierRoutingBadges && scope != ScopeGlobal {
+	if (itemKey == ItemAgentTierRoutingBadges || itemKey == ItemAgentTierRoutingTierBadges) && scope != ScopeGlobal {
 		return fmt.Errorf("%s is stored in global scope only", itemKey)
 	}
 	path, err := r.StructuredScopePath(scope)
@@ -269,7 +272,8 @@ func (r *Resolver) UnsetStructuredIf(itemKey string, scope Scope, check Structur
 			}
 			syncBadges := itemKey == ItemAgentTierRouting && scope == ScopeGlobal
 			_, hasBadges := cfg.StructuredOverrides[ItemAgentTierRoutingBadges]
-			if _, exists := cfg.StructuredOverrides[itemKey]; !exists && !(syncBadges && hasBadges) {
+			_, hasTierBadges := cfg.StructuredOverrides[ItemAgentTierRoutingTierBadges]
+			if _, exists := cfg.StructuredOverrides[itemKey]; !exists && !(syncBadges && (hasBadges || hasTierBadges)) {
 				return errConfigUnchanged
 			}
 			prior := cfg.StructuredOverrides[itemKey]

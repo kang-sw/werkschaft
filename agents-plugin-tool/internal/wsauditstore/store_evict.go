@@ -119,6 +119,7 @@ func (s *Store) enforceCaps() {
 		info.mu.Unlock()
 	}
 	s.reconcileArchives()
+	s.retentionCycle = nil
 	s.retentionPass()
 }
 
@@ -178,6 +179,9 @@ func ringBytes(dir string) (int64, error) {
 func (s *Store) deleteSession(session string) error {
 	dir := sessionDirName(wsaudit.NormalizeID(session))
 	s.archiveDeleted[dir] = true
+	if s.retentionCycle != nil {
+		s.retentionCycle.dropSession(dir)
+	}
 	s.mu.Lock()
 	info := s.sessions[dir]
 	s.mu.Unlock()

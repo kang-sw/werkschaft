@@ -108,15 +108,22 @@ func TestRetentionPolicyColdUnreadableTailBackoff(t *testing.T) {
 			newest = max(newest, seg.id.seq)
 		}
 		path := filepath.Join(s.opts.Root, "cold", segmentName(newest))
-		original := readFile
-		defer func() { readFile = original }()
+		originalFile, originalTail := readFile, openTailReader
+		defer func() { readFile, openTailReader = originalFile, originalTail }()
 		reads := 0
 		readFile = func(name string) ([]byte, error) {
 			if name == path {
 				reads++
 				return nil, errors.New("tail read failed")
 			}
-			return original(name)
+			return originalFile(name)
+		}
+		openTailReader = func(name string) (*os.File, error) {
+			if name == path {
+				reads++
+				return nil, errors.New("tail read failed")
+			}
+			return originalTail(name)
 		}
 		s.retentionStarted = true
 		s.limits.TotalBytes = 1
@@ -126,7 +133,7 @@ func TestRetentionPolicyColdUnreadableTailBackoff(t *testing.T) {
 		if reads != 1 || s.total != before || !info.evictFailed || info.ring != nil {
 			return fmt.Errorf("unreadable cold tail: reads=%d total=%d before=%d failed=%v loaded=%v", reads, s.total, before, info.evictFailed, info.ring != nil)
 		}
-		readFile = original
+		readFile, openTailReader = originalFile, originalTail
 		info.evictFailed = false // sweep retry boundary
 		s.retentionPass()
 		if s.total >= before {

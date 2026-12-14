@@ -259,6 +259,14 @@ shard_log() {
   fi
 }
 
+log_shard_dir() {
+  if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
+    shard_log "log_dir=$log_dir (WS_SHARD_LOG_DIR)"
+  else
+    shard_log "log_dir=$log_dir (ephemeral phase_tmp; set WS_SHARD_LOG_DIR to retain)"
+  fi
+}
+
 # Print a bounded summary of failure/panic lines (preserving bounded per-test
 # assertion/log lines in both -v and non--v order, distinct *.go:<line>: sites
 # and failure cues inside log-forwarder bursts, plus brief context after
@@ -710,8 +718,16 @@ list_pkg_tests() {
 
 run_go_phase() {
   local rc=0
+  log_shard_dir
   supervise "package tests" "$shard_budget" "$log_dir/packages.log" "$@" || rc=$?
   cat "$log_dir/packages.log"
+  if (( rc != 0 )); then
+    print_failure_summary "$log_dir/packages.log"
+    if [[ -s "$log_dir/packages.log" ]] && grep -qE '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log"; then
+      echo "[ci-test-shard] failing tests/packages (last 40):"
+      grep -E '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log" | tail -n 40 || true
+    fi
+  fi
   exit "$rc"
 }
 
@@ -745,6 +761,7 @@ run_binary() { cd "$1" && shift && exec "$@"; }
 run_test_batches() {
   local pkg="$1"
   shift
+  log_shard_dir
   local names=()
   while (( $# > 0 )) && [[ "$1" != -- ]]; do
     names+=("$1")
@@ -753,7 +770,9 @@ run_test_batches() {
   shift
   local go_args=("$@")
   local test_args=(-test.paniconexit0)
-  local arg name timeout=6m verbose=0
+  # 8m leaves the 3m CI wstestutil wait budget (clamped to t.Deadline()-5s)
+  # room for two serial stalls; watchdog 8m+60s stays inside the 840s shard.
+  local arg name timeout=8m verbose=0
   while (( $# > 0 )); do
     arg="$1"
     shift
@@ -853,7 +872,7 @@ run_pkg_shard() {
       run_go_phase go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
     fi
     local status=0
-    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 6m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
+    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 8m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
     exit "$status"
   fi
   run_packages "$pkg" "$@"

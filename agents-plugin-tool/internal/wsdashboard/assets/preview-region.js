@@ -120,7 +120,11 @@
             var cv = doc.createElement("canvas");
             cv.width = crop.width;
             cv.height = crop.height;
-            cv.getContext("2d").drawImage(img, crop.x, crop.y, crop.width, crop.height, 0, 0, crop.width, crop.height);
+            var ctx = cv.getContext("2d");
+            ctx.drawImage(img, crop.x, crop.y, crop.width, crop.height, 0, 0, crop.width, crop.height);
+            if (s.annotate && s.annotate.strokes().length > 0) {
+              s.mod.compositeStrokesOnCanvas(ctx, s.annotate.strokes(), crop, { width: crop.width, height: crop.height });
+            }
             cv.toBlob(function (blob) {
               if (blob && blob.type === "image/png" && blob.size) { out.image = blob; out.raster = "ok"; }
               resolve(out);
@@ -157,12 +161,13 @@
   }
   // Invalidate as soon as a drag changes the selection, not just at pointerup.
   // A frame reload and every camera exit take this same cancellation path.
-  function regionInvalidate(s) {
+  function regionInvalidate(s, keepProducing) {
     s.resultSeq++;
     if (s.work) { s.work.stop(); s.work = null; }
     if (s.lineagePending) s.lineagePending.finish(null);
     s.result = null;
     s.pending = null;
+    if (!keepProducing && s.annotate) s.annotate.setProducing(false);
   }
   function regionWork(s) {
     var resolve, job = { seq: s.resultSeq, end: performance.now() + s.mod.CAPTURE_DEADLINE_MS, stopped: false };
@@ -324,8 +329,28 @@
       publish();
     });
     var raster = host ? regionLiveCapture(s, job, host, rect).then(function (value) {
+      if (!job.current()) return;
+      if (value && value.image) {
+        var strokes = s.annotate ? s.annotate.strokes() : [];
+        if (strokes.length > 0) {
+          return s.mod.compositeStrokesOnBlob(doc, value.image, strokes, selection).then(function (baked) {
+            if (!job.current()) return;
+            out.rasterPending = false;
+            out.image = baked;
+            out.density = value.density;
+            out.raster = "ok";
+            publish();
+          });
+        }
+        out.rasterPending = false;
+        out.image = value.image;
+        out.density = value.density;
+        out.raster = "ok";
+        publish();
+        return;
+      }
       out.rasterPending = false;
-      if (value) { out.image = value.image; out.density = value.density; out.raster = "ok"; }
+      if (s.annotate && s.annotate.hasStrokes()) s.annotate.clearSilent();
       publish();
     }) : Promise.resolve();
     return Promise.all([lineage, raster]).then(function () {
@@ -335,6 +360,34 @@
     });
   }
 
+  function regionCanAnnotate(s) {
+    return !!(s.mod && s.annotate && (s.kind === "image" || !!regionCaptureHost().host));
+  }
+  function regionLayoutSnapshot(s, geometry) {
+    var g = geometry || regionRead(s);
+    var sourceSize = null;
+    if (s.kind === "image") {
+      sourceSize = s.anchor && s.anchor.naturalWidth && s.anchor.naturalHeight
+        ? { width: s.anchor.naturalWidth, height: s.anchor.naturalHeight }
+        : null;
+    } else if (s.kind === "frame" && g.content) {
+      var z = s.card._previewZoom || 1;
+      sourceSize = { width: (g.content.width * g.scale) / z, height: (g.content.height * g.scale) / z };
+    }
+    return {
+      layerSize: { width: g.width, height: g.height },
+      layerOrigin: { x: g.layer.x, y: g.layer.y },
+      layerScale: g.scale,
+      selectionClient: g.rect !== undefined ? g.rect : regionRect(s, g.anchor),
+      contentClient: g.content,
+      sourceSize: sourceSize,
+      visibleBoundsClient: g.visibleLayer !== undefined
+        ? g.visibleLayer
+        : (s.annotate && s.annotate.isActive() ? regionVisibleLayerRect(s, g) : null),
+      dpr: window.devicePixelRatio || 1
+    };
+  }
+
   function regionOpen(card) {
     var kind = regionKind(card);
     if (card._pvRegion || !kind || !regionSupported() || !regionSessionOK(card)) return null;
@@ -342,6 +395,7 @@
     if (!anchor) return null;
     var s = {
       card: card, kind: kind, spec: spec, anchor: anchor, seq: ++regionSeq, mod: null, closed: false,
+      annotate: null, fromStep2: false,
       layer: mk("div", "pv-rc-layer"), hint: mk("div", "pv-rc-hint"), box: mk("div", "pv-rc-box"), dims: mk("div", "pv-rc-dims"),
       sel: null, drag: null, result: null, resultSeq: 0, pending: null, invalid: false,
       note: null, noteGen: 0, noteText: "", content: null, thumbURL: "", chromeHidden: 0, frame: 0, cleanups: []
@@ -389,6 +443,19 @@
     regionLoad().then(function (mod) {
       if (s.closed) return;
       s.mod = mod;
+      if (typeof mod.createAnnotationOverlay === "function") {
+        s.annotate = mod.createAnnotationOverlay({
+          doc: doc,
+          layer: s.layer,
+          t: wsT,
+          readLayout: function () { return regionLayoutSnapshot(s, null); },
+          isNoteOpen: function () { return !!s.note; },
+          isHostDragging: function () { return !!s.drag; },
+          onNext: function () { regionNext(s); },
+          onCancel: function () { regionTeardown(s.card, "escape"); },
+          onMutate: function () { regionInvalidate(s); }
+        });
+      }
       layer.setAttribute("data-ready", "");
       regionPlace(s);
     }, function () {
@@ -433,9 +500,13 @@
         p.finish({ outcome: "answered", lineage: response.lineage, context: s.mod.validFrameContext(e.data.wsPreviewLineage.context) });
       });
       regionListen(s, s.anchor, "load", function () {
+        var hadNote = !!s.note;
         regionInvalidate(s);
         regionNoteClose(s);
-        if (s.sel) regionProduce(s);
+        if (s.sel) {
+          if (s.fromStep2 && s.annotate && !hadNote) regionPlace(s);
+          else regionProduce(s);
+        }
       });
     }
     if (typeof ResizeObserver === "function") {
@@ -444,11 +515,13 @@
       s.cleanups.push(function () { ro.disconnect(); });
     }
     regionListen(s, doc, "keydown", function (e) {
-      if (e.key !== "Escape" || e.isComposing) return;
+      if (s.annotate && s.annotate.handleKeyDown(e)) return;
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
       // An open note popup owns Esc; its cancel ends camera mode.
       if (s.note) return;
       e.preventDefault();
       e.stopPropagation();
+      if (s.drag) return;
       regionTeardown(s.card, "escape");
     }, true);
   }
@@ -539,6 +612,15 @@
     var projected = r && regionProjectRect(s, r, null);
     return projected ? projected.pageRect : null;
   }
+  function regionVisibleLayerRect(s, geometry) {
+    if (!s.mod || !s.layer || !s.layer.isConnected) return null;
+    var g = geometry || regionRead(s);
+    var r = s.mod.intersectRect(g.layer,
+      { x: 0, y: 0, width: window.innerWidth || root.clientWidth, height: window.innerHeight || root.clientHeight });
+    if (r) r = regionClipAncestors(s, r, s.layer, window);
+    var projected = r && regionProjectRect(s, r, null);
+    return projected ? projected.pageRect : null;
+  }
   function regionPlace(s) {
     var g = regionRead(s);
     if (s.pointer) {
@@ -548,6 +630,7 @@
     }
     g.rect = regionRect(s, g.anchor);
     g.measured = s.mod && g.rect ? s.spec.measure(s, g.rect, g) : null;
+    g.visibleLayer = s.annotate && s.annotate.isActive() ? regionVisibleLayerRect(s, g) : null;
     s.popupRect = g.rect;
     // The shared popup does its own measuring; run it before writing overlay
     // styles so those writes cannot invalidate its read pass.
@@ -579,13 +662,16 @@
     s.hint.hidden = !!r && !warn;
     s.hint.classList.toggle("is-warn", warn);
     s.hint.lastChild.textContent = warn ? wsT("js.preview.capture.invalid") : wsT("js.preview.capture.hint");
+    if (s.annotate) s.annotate.sync(regionLayoutSnapshot(s, geometry));
   }
 
   function regionClampPoint(b, x, y) {
     return { x: Math.max(b.x, Math.min(b.x + b.width, x)), y: Math.max(b.y, Math.min(b.y + b.height, y)) };
   }
   function regionDown(s, e) {
-    if (!s.mod || s.drag || !e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (!s.mod || s.drag) return;
+    if (s.annotate && s.annotate.handlePointerDown(e)) return;
+    if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
     e.preventDefault();
     e.stopPropagation();
     var geometry = regionRead(s), bounds = regionVisibleRect(s, geometry);
@@ -605,6 +691,7 @@
     s.box.classList.toggle("is-moving", s.drag.handle === "move");
   }
   function regionMove(s, e) {
+    if (s.annotate && s.annotate.handlePointerMove(e)) return;
     if (!s.drag || e.pointerId !== s.drag.id) return;
     e.preventDefault();
     s.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -628,6 +715,7 @@
     regionSetRect(s, r, geometry.anchor);
   }
   function regionUp(s, e) {
+    if (s.annotate && s.annotate.handlePointerUp(e)) return;
     var d = s.drag;
     if (!d || e.pointerId !== d.id) return;
     // Pointerup may carry a newer coordinate than the last move. Cancel and
@@ -647,17 +735,38 @@
     var r = s.popupRect;
     if (!d.handle && (!r || r.width < s.mod.MIN_SELECTION || r.height < s.mod.MIN_SELECTION)) {
       regionSetRect(s, null);
+      if (s.annotate) s.annotate.exit(true);
+      s.fromStep2 = false;
       regionRender(s);
       return;
     }
+    if (regionCanAnnotate(s)) {
+      if (s.annotate.isActive()) {
+        s.invalid = false;
+        regionRender(s);
+        return;
+      }
+      s.fromStep2 = true;
+      s.invalid = false;
+      s.annotate.enter("draw");
+      regionRender(s);
+      return;
+    }
+    s.fromStep2 = false;
     // A cancelled pointer still leaves the selection it drew; settle it.
+    regionProduce(s);
+  }
+
+  function regionNext(s) {
+    if (s.closed || !s.sel) return;
+    if (s.annotate) s.annotate.setProducing(true);
     regionProduce(s);
   }
 
   // regionProduce runs the kind's produce hook for the settled selection;
   // only the latest request may publish (resultSeq).
   function regionProduce(s) {
-    regionInvalidate(s);
+    regionInvalidate(s, true);
     var seq = s.resultSeq;
     var p = Promise.resolve().then(function () {
       return s.closed || seq !== s.resultSeq ? null : s.spec.produce(s);
@@ -674,6 +783,7 @@
     return p;
   }
   function regionSetResult(s, res) {
+    if (s.annotate) s.annotate.setProducing(false);
     var image = res && res.image;
     if (image !== s.thumbBlob) {
       if (s.thumbURL) URL.revokeObjectURL(s.thumbURL);
@@ -684,6 +794,7 @@
     s.invalid = !res;
     regionRender(s);
     if (!res) { regionNoteClose(s); return; }
+    if (s.fromStep2 && s.annotate) s.annotate.enterNote();
     regionContent(s);
     regionNoteOpen(s);
   }
@@ -705,9 +816,9 @@
     var r = res.rect, rectChip = mk("span", "pv-rc-rect", r.x + ", " + r.y + " · " + r.width + "×" + r.height + " " + s.spec.unit);
     rectChip.title = rectChip.textContent;
     chips.appendChild(rectChip);
-    var again = mk("button", "pv-rc-reselect", wsT("js.preview.capture.reselect"));
+    var again = mk("button", "pv-rc-reselect", wsT(s.fromStep2 ? "js.capture.annotate.back" : "js.preview.capture.reselect"));
     again.type = "button";
-    again.title = wsT("js.preview.capture.reselect.title");
+    again.title = wsT(s.fromStep2 ? "js.capture.annotate.back.title" : "js.preview.capture.reselect.title");
     again.addEventListener("click", function (e) {
       e.preventDefault();
       regionReselect(s);
@@ -830,6 +941,11 @@
     regionNoteClose(s);
     regionInvalidate(s);
     s.invalid = false;
+    if (s.fromStep2 && s.annotate) {
+      s.annotate.enter("draw");
+      regionRender(s);
+      return;
+    }
     regionSetRect(s, null);
     regionRender(s);
   }
@@ -917,6 +1033,7 @@
     }
     s.cleanups.splice(0).forEach(function (fn) { try { fn(); } catch (err) {} });
     if (s.chromeHidden) { s.chromeHidden = 1; regionChromeShow(s); }
+    if (s.annotate) { s.annotate.dispose(); s.annotate = null; }
     if (s.layer.parentNode) s.layer.parentNode.removeChild(s.layer);
     if (card.body && card.body.removeAttribute) card.body.removeAttribute("data-pv-capture");
     if (s.thumbURL) { URL.revokeObjectURL(s.thumbURL); s.thumbURL = ""; }

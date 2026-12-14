@@ -1,13 +1,11 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"golang.org/x/sys/unix"
 	"os/exec"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func dashboardProcessIdentity(pid int) (string, error) {
@@ -22,8 +20,6 @@ func dashboardProcessIdentity(pid int) (string, error) {
 }
 
 func dashboardProcessImage(pid int) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
 	return strings.TrimSpace(string(out)), err
 }

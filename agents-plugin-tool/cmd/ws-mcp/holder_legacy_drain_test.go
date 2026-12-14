@@ -104,7 +104,7 @@ func startPreCutoverHolder(t *testing.T, dir, kind, digit string) (*core.Service
 	if err := os.WriteFile(recordPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	callCtx, stop := context.WithTimeout(context.Background(), time.Until(wstestutil.Deadline(t, 10*time.Second)))
+	callCtx, stop := wstestutil.WaitContext(t)
 	defer stop()
 	c, err := core.Dial(callCtx, svc.Endpoint())
 	if err != nil {
