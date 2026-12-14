@@ -59,7 +59,7 @@ Run from `agents-plugin-tool/frontend/`:
 | --- | --- |
 | `npm ci` | Install the pinned toolchain (esbuild, typescript, @types/node). |
 | `npm run typecheck` | Typecheck browser modules and tests with their separate tsconfigs. |
-| `npm test` | Run `node --test "src/**/*.test.ts"`. |
+| `npm test` | Run `node --test "src/**/*.test.ts" "../internal/wstestutil/js/testwait.test.cjs" "../internal/wstestutil/js/testwait.test.mjs"`. |
 | `npm run verify` | `tsc` on `tsconfig.json` (browser modules, no Node types) and `tsconfig.test.json` (tests, Node types), the unit tests, and the Go static source contract (`internal/frontendcontract`). CI and release run it. |
 | `node build.mjs [--install]` | Build once; `--install` runs `npm ci` first unless a content stamp (package files, OS, CPU) matches. |
 | `node build.mjs --watch` | Rebuild on save; with dev assets on, the next request serves it. |

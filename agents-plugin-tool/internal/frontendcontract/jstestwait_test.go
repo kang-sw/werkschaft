@@ -683,12 +683,18 @@ func TestJSTestwaitDiscoveryExcludesNonTestFiles(t *testing.T) {
 		"internal/wsdashboard/testdata/spec.browser.cjs":    "const x = 1;\n",
 		"internal/wsdashboard/testdata/helper.cjs":          "const x = 1;\n",
 		"internal/wsdashboard/assets/generated/out.test.js": "const x = 1;\n",
+		"internal/wsdashboard/assets/lucide/foo.test.js":    "setTimeout(() => {}, 9999);\n",
+		"internal/wswhiteboard/assets/mermaid/bar.test.mjs": "setTimeout(() => {}, 9999);\n",
 		"internal/wspackage/generated/out.test.cjs":         "const x = 1;\n",
+		"desktop/native/target/debug/a.test.js":             "setTimeout(() => {}, 9999);\n",
+		"deploy/smoke.test.js":                              "setTimeout(() => {}, 9999);\n",
 		"desktop/test/unit.test.cjs":                        "const x = 1;\n",
 		"desktop/scripts/smoke-app.cjs":                     "const x = 1;\n",
 		"desktop/scripts/runtime-manifest-e2e.cjs":          "const x = 1;\n",
+		"desktop/scripts/nested/test-foo.cjs":               "setTimeout(() => {}, 9999);\n",
 		"desktop/scripts/package.cjs":                       "const x = 1;\n",
 		"scripts/test-remote.mjs":                           "export const x = 1;\n",
+		"scripts/nested/test-foo.mjs":                       "setTimeout(() => {}, 9999);\n",
 		"scripts/build-companion-vrm-runtime.mjs":           "setTimeout(() => {}, 9999);\n",
 		"node_modules/pkg/a.test.js":                        "setTimeout(() => {}, 9999);\n",
 	}
@@ -729,8 +735,14 @@ func TestJSTestwaitDiscoveryExcludesNonTestFiles(t *testing.T) {
 	wantExcluded := []string{
 		"frontend/src/a.ts",
 		"internal/wsdashboard/assets/generated/out.test.js",
+		"internal/wsdashboard/assets/lucide/foo.test.js",
+		"internal/wswhiteboard/assets/mermaid/bar.test.mjs",
 		"internal/wspackage/generated/out.test.cjs",
+		"desktop/native/target/debug/a.test.js",
+		"deploy/smoke.test.js",
+		"desktop/scripts/nested/test-foo.cjs",
 		"desktop/scripts/package.cjs",
+		"scripts/nested/test-foo.mjs",
 		"scripts/build-companion-vrm-runtime.mjs",
 		"node_modules/pkg/a.test.js",
 	}
@@ -739,6 +751,24 @@ func TestJSTestwaitDiscoveryExcludesNonTestFiles(t *testing.T) {
 			t.Errorf("expected %q excluded, got %d", p, got[p])
 		}
 	}
+
+	t.Run("missing optional roots do not fail", func(t *testing.T) {
+		sparse := t.TempDir()
+		only := filepath.Join(sparse, "scripts", "test-only.mjs")
+		if err := os.MkdirAll(filepath.Dir(only), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(only, []byte("export const ok = true;\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gotInputs, err := fc.DiscoverJSTestwaitSources(sparse)
+		if err != nil {
+			t.Fatalf("DiscoverJSTestwaitSources failed on sparse root: %v", err)
+		}
+		if len(gotInputs) != 1 || gotInputs[0].Path != "scripts/test-only.mjs" {
+			t.Fatalf("want [scripts/test-only.mjs], got %+v", gotInputs)
+		}
+	})
 }
 
 func TestJSTestwaitFallbackModernSyntaxAndLineNumbers(t *testing.T) {

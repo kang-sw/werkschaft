@@ -1,6 +1,7 @@
 package frontendcontract
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	goast "go/ast"
@@ -13,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -136,13 +139,32 @@ var jsTestwaitSkippedDirs = map[string]bool{
 }
 
 var jsTestwaitSkippedRelDirs = map[string]bool{
-	"internal/wsdashboard/assets/generated": true,
-	"internal/wspackage/generated":          true,
+	"internal/wsdashboard/assets/generated":   true,
+	"internal/wsdashboard/assets/lucide":      true,
+	"internal/wsdashboard/assets/nerdfont":    true,
+	"internal/wsdashboard/assets/vrm-runtime": true,
+	"internal/wsdashboard/assets/xterm":       true,
+	"internal/wswhiteboard/assets/katex":      true,
+	"internal/wswhiteboard/assets/mermaid":    true,
+	"internal/wspackage/generated":            true,
 }
 
-// DiscoverJSTestwaitSources walks module root once and returns all JS/TS test
-// files and inline Go browser-test JS snippets on the Day-1 scan surface,
-// deterministically sorted by slash-normalized module-relative path.
+var jsTestwaitWalkSubtrees = []string{
+	"frontend/src",
+	"internal",
+	"cmd",
+	"desktop/test",
+}
+
+var jsTestwaitDepth1Dirs = []string{
+	"desktop/scripts",
+	"scripts",
+}
+
+// DiscoverJSTestwaitSources walks only the targeted subtrees and depth-1 script
+// directories under root, returning all JS/TS test files and inline Go
+// browser-test JS snippets on the Day-1 scan surface, deterministically sorted
+// by slash-normalized module-relative path.
 func DiscoverJSTestwaitSources(root string) ([]JSTestwaitInput, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -152,33 +174,65 @@ func DiscoverJSTestwaitSources(root string) ([]JSTestwaitInput, error) {
 	var jsPaths []string
 	var goPaths []string
 
-	err = filepath.WalkDir(absRoot, func(full string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	for _, subtree := range jsTestwaitWalkSubtrees {
+		dir := filepath.Join(absRoot, filepath.FromSlash(subtree))
+		info, statErr := os.Stat(dir)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				continue
+			}
+			return nil, statErr
 		}
-		rel, relErr := filepath.Rel(absRoot, full)
-		if relErr != nil {
-			return relErr
+		if !info.IsDir() {
+			continue
 		}
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if rel == "." {
+		err = filepath.WalkDir(dir, func(full string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			rel, relErr := filepath.Rel(absRoot, full)
+			if relErr != nil {
+				return relErr
+			}
+			rel = filepath.ToSlash(rel)
+			if d.IsDir() {
+				if jsTestwaitSkippedDirs[d.Name()] || jsTestwaitSkippedRelDirs[rel] {
+					return fs.SkipDir
+				}
 				return nil
 			}
-			if jsTestwaitSkippedDirs[d.Name()] || jsTestwaitSkippedRelDirs[rel] {
-				return fs.SkipDir
+			if isJSTestwaitFile(rel) {
+				jsPaths = append(jsPaths, rel)
+			} else if isGoInlineJSTestFile(rel) {
+				goPaths = append(goPaths, rel)
 			}
 			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		if isJSTestwaitFile(rel) {
-			jsPaths = append(jsPaths, rel)
-		} else if isGoInlineJSTestFile(rel) {
-			goPaths = append(goPaths, rel)
+	}
+
+	for _, flatDir := range jsTestwaitDepth1Dirs {
+		dir := filepath.Join(absRoot, filepath.FromSlash(flatDir))
+		entries, readErr := os.ReadDir(dir)
+		if readErr != nil {
+			if os.IsNotExist(readErr) {
+				continue
+			}
+			return nil, readErr
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		for _, d := range entries {
+			if d.IsDir() {
+				continue
+			}
+			rel := flatDir + "/" + d.Name()
+			if isJSTestwaitFile(rel) {
+				jsPaths = append(jsPaths, rel)
+			} else if isGoInlineJSTestFile(rel) {
+				goPaths = append(goPaths, rel)
+			}
+		}
 	}
 
 	sort.Strings(jsPaths)
@@ -376,10 +430,17 @@ var jsTestwaitInterestTokens = []string{
 	"testwait:",
 }
 
+var jsTestwaitInterestTokenBytes = func() [][]byte {
+	out := make([][]byte, len(jsTestwaitInterestTokens))
+	for i, tok := range jsTestwaitInterestTokens {
+		out[i] = []byte(tok)
+	}
+	return out
+}()
+
 func hasJSTestwaitInterestBytes(data []byte) bool {
-	s := string(data)
-	for _, tok := range jsTestwaitInterestTokens {
-		if strings.Contains(s, tok) {
+	for _, tok := range jsTestwaitInterestTokenBytes {
+		if bytes.Contains(data, tok) {
 			return true
 		}
 	}
@@ -432,79 +493,69 @@ func isCandidateInlineJS(body string) bool {
 	return false
 }
 
-// ScanJSTestwait parses and analyzes all supplied JS/TS inputs using the shared
-// ParseAll worker pool (bounded to 4 workers) and returns all guarded sites and
-// scan errors.
+// ScanJSTestwait parses and analyzes all supplied JS/TS inputs using a bounded
+// streaming worker pool (4 workers) so only O(workers) parsed ASTs and
+// sourcemaps stay resident simultaneously, returning all guarded sites and scan
+// errors.
 func ScanJSTestwait(inputs []JSTestwaitInput) JSTestwaitScan {
 	var result JSTestwaitScan
 	distinctFiles := make(map[string]bool, len(inputs))
-	units := make([]Unit, len(inputs))
-	for i, in := range inputs {
+	for _, in := range inputs {
 		distinctFiles[in.Path] = true
-		units[i] = Unit{
-			Name:  in.unitName(),
-			Parts: []Part{{File: in.unitFile(), Body: in.Body}},
-		}
 	}
 	result.Files = len(distinctFiles)
 	result.Snippets = len(inputs)
 
-	// Parse in parallel using ParseAll while retaining exact input mapping.
-	byName := make(map[string]int, len(inputs))
-	for i, in := range inputs {
-		byName[in.unitName()] = i
-	}
-	parsedList, parseErrs := ParseAll(units)
-
-	parsedByIdx := make([]*Parsed, len(inputs))
-	for _, p := range parsedList {
-		if idx, ok := byName[p.Unit.Name]; ok {
-			parsedByIdx[idx] = p
-		}
-	}
-
-	// Report parse errors for standalone JS/TS files (fail-closed).
-	// For InlineGo candidates, ignore strings that are not valid JS (e.g.
-	// regexes or diagnostic text mentioning JS keywords).
-	parseErrByIdx := make([]error, len(inputs))
-	for _, err := range parseErrs {
-		// Map error back to its input if possible; ParseAll formats unit.Name
-		// quoted in the error string.
-		matched := false
-		msg := err.Error()
-		for i, in := range inputs {
-			if parsedByIdx[i] == nil && parseErrByIdx[i] == nil &&
-				(strings.Contains(msg, fmt.Sprintf("%q", in.unitName())) || strings.Contains(msg, fmt.Sprintf("%q", in.unitFile()))) {
-				parseErrByIdx[i] = err
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			result.Errors = append(result.Errors, msg)
-		}
-	}
-
-	for i, in := range inputs {
-		parsed := parsedByIdx[i]
-		lineShift := 0
-		if parsed == nil {
-			if parseErrByIdx[i] != nil {
-				fbParsed, fbShift, fbErr := parseJSTestwaitFallback(in)
-				if fbErr == nil {
-					parsed = fbParsed
-					lineShift = fbShift
-				} else if !in.InlineGo {
-					result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", in.Path, parseErrByIdx[i]))
-					continue
-				} else {
-					continue
+	if len(inputs) > 0 {
+		workers := min(4, len(inputs))
+		perUnit := make([]JSTestwaitScan, len(inputs))
+		var nextIdx atomic.Int64
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					i := int(nextIdx.Add(1) - 1)
+					if i >= len(inputs) {
+						return
+					}
+					in := inputs[i]
+					unit := Unit{
+						Name:  in.unitName(),
+						Parts: []Part{{File: in.unitFile(), Body: in.Body}},
+					}
+					parsed, err := Parse(unit)
+					lineShift := 0
+					if err != nil {
+						fbParsed, fbShift, fbErr := parseJSTestwaitFallback(in)
+						if fbErr == nil {
+							parsed = fbParsed
+							lineShift = fbShift
+						} else {
+							// Report parse errors for standalone JS/TS files (fail-closed).
+							// For InlineGo candidates, ignore strings that are not valid JS (e.g.
+							// regexes or diagnostic text mentioning JS keywords).
+							if !in.InlineGo {
+								perUnit[i].Errors = append(perUnit[i].Errors, fmt.Sprintf("%s: %v", in.Path, err))
+							}
+							continue
+						}
+					}
+					scanParsedJSTestwait(in, parsed, lineShift, &perUnit[i])
 				}
-			} else {
-				continue
+			}()
+		}
+		wg.Wait()
+
+		for i := range perUnit {
+			if len(perUnit[i].Sites) > 0 {
+				result.Sites = append(result.Sites, perUnit[i].Sites...)
+			}
+			if len(perUnit[i].Errors) > 0 {
+				result.Errors = append(result.Errors, perUnit[i].Errors...)
 			}
 		}
-		scanParsedJSTestwait(in, parsed, lineShift, &result)
 	}
 
 	// Sort deterministically and assign 1-based Index per (Path, Symbol, Rule, Call)
@@ -938,7 +989,13 @@ func scanParsedJSTestwait(in JSTestwaitInput, parsed *Parsed, lineShift int, res
 	if len(parsed.Unit.Parts) > 0 && lineShift == 0 {
 		rawBody = parsed.Unit.Parts[0].Body
 	}
-	markers, markerOrder := extractJSTestwaitMarkers(rawBody)
+	var (
+		markers     map[int]*jsTestwaitMarker
+		markerOrder []int
+	)
+	if strings.Contains(rawBody, "testwait:") {
+		markers, markerOrder = extractJSTestwaitMarkers(rawBody)
+	}
 	for _, line := range markerOrder {
 		m := markers[line]
 		if m.reason == "" {
