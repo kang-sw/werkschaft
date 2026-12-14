@@ -125,11 +125,65 @@ run session and tool calls through the Python launcher
 
 ### Session key store
 
-Each session key is a directory, `<cache root>/sessions/<key>/`, holding
-`key.json` (the identity - root, scope, parent - plus the session-scope
-config overrides, the child note, and the once-only flags), `agenda.json`,
-and `todos.json`. A pre-0.50 `whiteboard.json` remains an immutable rollback
-snapshot. Active whiteboards live in the daemon cache at
+Session keys, identities, parts, and playbook/board markers live in one SQLite
+database per cache root, `<cache root>/sessions.db` (`internal/mcp/session_db*.go`,
+schema version `1` in `session_meta`, `PRAGMA auto_vacuum=INCREMENTAL` set
+before table creation, `PRAGMA locking_mode=EXCLUSIVE`, `PRAGMA journal_mode=WAL`,
+`PRAGMA synchronous=NORMAL`, `PRAGMA journal_size_limit=64 MiB`).
+`cmd/ws-mcp/dashboard_session_records.go` creates an unbound `SessionRecordCaches`
+(`newDaemonReaders`) without opening `sessions.db` before locking. Under
+`dashboard.lock`, `wsdashboard.StartDaemon` opens and binds the daemon's single
+persistent `EXCLUSIVE` handle via `SessionRecordCaches.BindSessions`, shares it
+across daemon consumers (`DashboardSessionSource`, `WhiteboardStores`,
+`WhiteboardNudges`, `AgentKeyStore`, `LeadMailbox`, `proxyHost`), starts
+background legacy import post-`Serve` (`servingListener.first`), and
+`BeforeUnlock` joins import and calls `SessionRecordCaches.Close()` before
+releasing `dashboard.lock`. Unbound callers (`SessionRecordCaches == nil` or
+unbound, such as in-process unit tests) serialize per canonical cache root across
+64 mutex shards (`unboundSessionDBMu`), open `sessions.db` per operation in
+non-exclusive WAL mode (`PRAGMA busy_timeout=5000`) without the in-memory
+identity cache, and close before returning.
+
+- **Ownership and lock boundaries:** `SessionRecordCaches.BindSessions` and
+  `Close` serialize on `sessionMu` and drain `activeDBOps`. Inside `sessionDB`,
+  `db.mu` serializes SQLite statements with the in-memory identity cache
+  (`db.identity`). Across `sessionStore` instances in-process, `lockSessionKey`
+  (64 mutex shards keyed by canonical cache root and key) serializes
+  read-modify-write sequences (`claimKeyWithPolicyParent`,
+  `mutateRecordPartsObserved`, `writePlaybookColumnMarker`, `writePolicyParent`,
+  `writeBoardExplorerMarker`) outside `withSessionDB`/`db.mu`, and board
+  callbacks (`openWhiteboard` / `mutateWhiteboard`) run only after `db.mu` and
+  SQLite handles are released.
+- **Schema, indexes, and identity cache:** `sessions` stores `key`
+  (`PRIMARY KEY`), `reply_id`, `parent`, `policy_parent`, `scope`, `root`,
+  `last_touched_at`, `identity` (`sessionKeyRecord` JSON at `schema_version: 2`
+  holding root, scope, parent, overrides, child note, once-only flags, harness
+  resume metadata, and `companion_role`), plus optional blobs `agenda`, `todos`,
+  `whiteboard` (legacy snapshot), `sublead`, `playbook`, and `board_explorer`.
+  Secondary indexes cover `sessions_reply(reply_id, key)`,
+  `sessions_parent(parent, key)`, `sessions_policy(policy_parent, key)`,
+  `sessions_scope(scope)`, `sessions_root(root)`, and
+  `sessions_activity(last_touched_at, key)`. On the daemon's bound `EXCLUSIVE`
+  handle, `db.identity` caches up to 2048 entries / 4 MiB of raw `identity`
+  blobs under `db.mu` (updated on reads, claims, and `partKey` writes;
+  invalidated on missing rows or errors). `intakeCache` (used only by
+  `dashboard.intake` and the live snapshot writer's activity check) holds
+  `{root, scope, parent, companionRole}` in memory and re-queries
+  `last_touched_at` in `sessions.db` at most every 10 s (`intakeRecheck`), while
+  every other keyed call reads through `sessionDB` so revocation takes effect at
+  once. Keyed calls refresh `last_touched_at` at most hourly
+  (`touchGuardWindow = 1 h`); `inspect` and `recordMtime` do not touch.
+- **Independent part and marker authority:** `readParts` and `writeParts`
+  selectively read and atomically update only the requested `recordPart` columns
+  (`partKey` -> `identity` + `parent`/`scope`/`root`, `partAgenda` -> `agenda`,
+  `partTodos` -> `todos`, `partWhiteboard` -> `whiteboard`) plus
+  `last_touched_at`; an absent `agenda` or `todos` is empty (`NULL`). The four
+  marker columns (`policy_parent`, `sublead`, `playbook`, `board_explorer`) sit
+  outside `recordParts` (`writeParts` never modifies them) and are read/written
+  independently via `readMarker` / `writeMarker` without modifying `identity` or
+  `last_touched_at`.
+
+Active whiteboards live in the daemon cache at
 `<cache root>/dashboard/whiteboards/<reply-id>/.board.sqlite` (SQLite-only
 active storage holding board state and snapshotted `mockup_bundles`; authoring
 mockup files remain under `ai-docs/assets/mockups/`). Opening or mutating a
@@ -147,62 +201,66 @@ the cache board exists; leftover legacy copies cannot resurrect retired
 sessions.
 
 The daemon's first board open schedules one cache-root artifact sweep of
-`<cache root>/dashboard/whiteboards/` (liveness comes from the daemon's own
-cache root; aged backups, retired boards, and stale migration staging
-directories) and one per-project legacy retirement sweep on existing
-`<root>/ai-docs/whiteboards/` directories (retired index/stamp/Mermaid/embed
-files and aged retired legacy boards). It uses no recovery marker. The first
-board open (queries and dashboard reads included) converts the pre-0.50 snapshot
-only when neither cache nor legacy board exists. New writes never update the old
-snapshot, and key expiry does not delete active board databases. An absent agenda/todo part is empty. A write replaces only the part files it changes, each atomically, and
-the lookup every keyed call makes reads `key.json` alone, except
-`dashboard.intake`'s: intake and the live snapshot writer's activity check
-keep each key's identity (root, scope, parent, written only at mint) in
-memory and stat `key.json` at most every 10 s, so a removed key stops intake
-within 10 s while every other tool's gate sees it at once. Every content write,
-mint's claim included, holds the key's record lock (`key.json.lock` in its
-directory) across its read-modify-write, so ws processes serving one key do
-not lose each other's updates; a lock not acquired within 2 s fails the tool
-call. Readers take no lock, so a write of two parts (a mode switch's agenda
-and todos) can be seen half-applied from another process. `key.json` is also
-the key's claim (mint creates the directory exclusively) and its activity
-mark: keyed calls refresh its mtime at most hourly, and the prune that
-`ws.ferrule` runs at most daily deletes a key directory whose `key.json` is
-older than 30 days.
+`<cache root>/dashboard/whiteboards/` (liveness comes from `sessions.db` via
+`listLiveReplyIDsInCache` / `liveReplyIDsInCache`, failing closed `(nil, false)`
+while legacy import is incomplete; aged backups, retired boards, and stale
+migration staging directories) and one per-project legacy retirement sweep on
+existing `<root>/ai-docs/whiteboards/` directories (retired
+index/stamp/Mermaid/embed files and aged retired legacy boards). It uses no
+recovery marker. The first board open (queries and dashboard reads included)
+converts an imported pre-0.50 `sessions.whiteboard` snapshot only when neither
+cache nor legacy board exists; new writes never update `sessions.whiteboard`,
+and key expiry does not delete active board databases.
 
-The older layout, one `<cache root>/keys/<key>.json` per key, is still read:
-a key with no `key.json` is served whole from its legacy file, and the
-session's first write moves its session metadata into `sessions/<key>/`.
-A board-bearing legacy file is retained byte-for-byte, and its original board
-is copied into split `whiteboard.json` for rollback; boardless legacy files
-are deleted. Reads never migrate session metadata, and no pass moves the rest;
-an unwritten legacy file ages out through the same prune.
-
-Restart every ws process after updating ws, as an install update already
-expects: the session MCP servers (a host restart or MCP reconnect) and the
-dashboard daemon (a newer numeric core replaces it; an equal-core build
-requires explicit `daemon-start --replace`, or `POST /shutdown` then startup).
-An older ws-mcp knows only `keys/`, so once a newer one has moved a session, the older one reports that key unknown. Downgrading loses
-sight of moved sessions the same way; session keys are cache state, so a
-fresh key is the recovery.
-
-`session.children` walks an in-RAM `key -> parent` lineage index per key-store
-root instead of listing the store and reading every `key.json` on each call;
-membership is revalidated against the `sessions/` and `keys/` root stamps, so
-only newly listed (or still-pending) keys have `key.json` read. Across
-processes, `<cache root>/session-lineage.db` (placed at the cache root as a
-sibling of `sessions/` and `keys/`, never inside either, so its writes and
-`-wal`/`-shm` churn never move a root stamp) serves as a self-healing,
-best-effort cache of `key -> parent` rows while `key.json` remains
-authoritative; any database failure silently degrades to listing plus `key.json`
-reads. Older binaries never open `session-lineage.db`; a file with a newer
-schema is left untouched (this binary falls back and retries later), an older
-or foreign schema is rebuilt in place, a corrupt file is removed with its
-`-wal`/`-shm` sidecars and recreated, and deleting the file is always safe
-because it is rebuilt from `key.json`. The daemon keeps one handle open per
-root and compacts it (incremental vacuum plus WAL truncate checkpoint) when free
-pages cross the threshold ratio or after about 30 days, whereas standalone
-processes open it only during a refresh and never compact.
+- **Pre-`Serve` no scan and cursored post-`Serve` legacy import:**
+  `openSessionDB` inspects `sqlite_master` read-only first (refusing newer
+  `schema_version > 1` without modifying the file). On initial DB creation,
+  `legacyDirsExist` only `Stat`s `<cache root>/sessions` and
+  `<cache root>/keys` (zero directory scans before `/health`/`Serve`),
+  committing `import_complete = 1` immediately when neither exists and
+  `import_complete = 0` otherwise. Post-`Serve`, `sessionKeyLifecycle` runs
+  resumable `ImportSessions` (`importMu`): lists path-safe keys from
+  `<cache root>/sessions/` and `<cache root>/keys/` in sorted lexicographic
+  order, skips keys `<= import_cursor`, loads legacy files outside SQL
+  transactions in `64`-key batches (`sessionImportBatchSize = 64`) using
+  split-over-legacy precedence (`sessions/<key>/key.json` + split parts/markers
+  falling back to `keys/<key>.json`'s `whiteboard` field when split
+  `whiteboard.json` is absent, else `keys/<key>.json`; `last_touched_at` from
+  `key.json` mtime, else `keyDir` mtime, else `<key>.json` mtime), inserts via
+  `INSERT OR IGNORE`, advances `import_cursor` per batch transaction with
+  `runtime.Gosched()` yield and context-cancel stop/resume (exponential backoff
+  100 ms..30 s on transient error), and commits `import_complete = 1` on the
+  final batch before calling `WhiteboardNudges.RefreshSessions()`. Batch import
+  skips invalid or future-schema legacy identities so migration finishes without
+  granting authority, whereas on-demand lookups surface unreadable/future-schema
+  records.
+- **Incomplete-import fallback and authority after completion:** While
+  `!import_complete`, on-demand per-key read-through (`ensureKey` on DB miss
+  before reads, writes, markers, or `touch`) imports that key via
+  `INSERT OR IGNORE` so legacy files never overwrite `0.56+` rows; `claimKey`
+  checks `legacyKeyExists` (`Lstat`) to avoid colliding with unimported legacy
+  keys; `listKeys` unions `sessions.db` with `legacyKeys`; `keysForReply`
+  (`DashboardSessionSource.keysFor`, `AgentKeyStore.LeadSession`) queries
+  indexed `reply_id` first and falls back to `legacyKeys` + `ensureKey` on miss;
+  `session.children` merges `sessions.db` (`childrenOf`) with `legacyChildren`;
+  `listLiveReplyIDsInCache` / `liveReplyIDsInCache` and `do-state.db`
+  `sessionKeyLiveInDB` fail closed (`(nil, false)` and `true`, respectively);
+  and `WhiteboardNudges.discover()` queries `sessions.db` directly and refreshes
+  once `import_complete = 1` commits. Once `import_complete = 1` commits,
+  `sessions.db` is the sole authority with zero legacy filesystem scans.
+- **No legacy writes, no lineage index, and no Phase 3 GC yet:** No operation
+  ever writes, mutates, or deletes `<cache root>/sessions/<key>/*` or
+  `<cache root>/keys/<key>.json`; legacy files stay untouched on disk for
+  rollback safety. `<cache root>/session-lineage.db`, `key.json.lock`, and
+  `sessionRecordCache` filesystem polling are retired (`session.children` and
+  `isAncestor` / `walkLineage` query `sessions.db` directly). Destructive legacy
+  file pruning (`maybePrune` in `internal/mcp/session_prune.go`) is a no-op
+  stub; automated `sessions.db` retention GC is not yet shipped.
+- **Cross-minor visibility (`0.56.0` T3):** `0.56.0` enforces a T3 minor
+  boundary (`daemon-minor-floor`, `/mcp` hello `SameMinor`, launcher
+  `DaemonNewerMinor`). `0.55.x` binaries only access `<cache root>/sessions/`
+  and `<cache root>/keys/`, never open `sessions.db`, and do not see
+  post-cutover writes (see `ai-docs/manuals/release-compatibility.md` Row 61).
 
 ### Provider credential store
 
@@ -3342,7 +3400,7 @@ When editing `agents-plugin-tool/internal/mcp/toolsot/*.d.ts`, catalog rendering
   the plugin so Codex rematerializes the MCP entry.
 - Routing or implementation context lost after context compaction: expected — the
   transcript is summarized, but session state persists in
-  `<cache-root>/sessions/<session-key>/` (see Session key store). Recover by calling
+  `<cache root>/sessions.db` (see Session key store). Recover by calling
   `ws.workflow_manual(session_key: <key preserved in the compaction summary>)`,
   which reloads the manual primitives and restores the agenda/todo Session State.
   Do not call `ws.ferrule` to "re-enter" — it is non-idempotent and mints a new key,
