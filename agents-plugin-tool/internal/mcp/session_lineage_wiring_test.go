@@ -77,9 +77,12 @@ func TestLineageWiringMintWritesThroughAndSteadyStateSkipsListing(t *testing.T) 
 }
 
 func TestLineageWiringOutOfBandChildIsDiscovered(t *testing.T) {
-	s, _, l := lineageWiringStore(t)
+	s, d, l := lineageWiringStore(t)
 	root := t.TempDir()
 	writeSessionRecordForTest(t, s, "oob-lead-00", root, roleLead, "")
+	// Backdate sessions/ before warming so the out-of-band mkdir below always
+	// advances its mtime past coarse filesystem ticks.
+	backdateMtime(t, d.sessions, time.Minute)
 	if got, err := s.children("oob-lead-00", 1); err != nil || len(got) != 0 {
 		t.Fatalf("children before = %v, %v; want empty", got, err)
 	}

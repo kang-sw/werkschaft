@@ -143,6 +143,12 @@ func (s *Store) handle(j job) {
 	case jobAppend:
 		_ = s.appendEvent(j.ev, j.id, j.rec, false)
 	case jobCheckpoint:
+		if j.cancelState != nil && !j.cancelState.CompareAndSwap(jobStateQueued, jobStateRunning) {
+			return
+		}
+		if s.opts.checkpointClaimed != nil {
+			s.opts.checkpointClaimed()
+		}
 		res.err = s.appendEvent(j.ev, j.id, j.rec, true)
 		if res.err == nil {
 			s.finalize(j.session, j.id.Source, j.id.Seq)

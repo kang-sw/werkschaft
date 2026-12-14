@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -586,7 +587,12 @@ func (c *conv) applyCoalesced(ev wslive.Event, quiet bool) {
 	c.applyMode(ev, quiet, true, false)
 }
 
+const compactFailedFallbackText = "compaction failed without a reported reason"
+
 func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd, ramOnly bool) {
+	if ev.Kind == wslive.KindCompact && ev.Phase == wslive.CompactFailed && strings.TrimSpace(ev.Text) == "" {
+		ev.Text = compactFailedFallbackText
+	}
 	if ev.Kind == wslive.KindCommands {
 		c.setStatus(func() { c.offeredCommands = slices.Clone(ev.Commands) })
 	}

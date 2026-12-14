@@ -691,7 +691,7 @@
     var at = row.querySelector(".drtail");
     if (!id || !s1 || !nm || !pen || !at) return;
     labelStart({
-      box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".sbn"), row.querySelector(".ebn"), row.querySelector(".ubn"), row.querySelector(".rbt"), row.querySelector(".ract")], route: "/s/" + encodeURIComponent(id) + "/label",
+      box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".sbn"), row.querySelector(".ebn"), row.querySelector(".ubn"), row.querySelector(".cbn"), row.querySelector(".rbt"), row.querySelector(".ract")], route: "/s/" + encodeURIComponent(id) + "/label",
       label: pen.getAttribute("data-label") || "", max: +(list && list.getAttribute("data-max")) || 64,
       ph: id, aria: pen.getAttribute("aria-label") || "",
       saved: function (label) {
@@ -704,55 +704,6 @@
         if (sn) labelShow(sn, label);
       },
       ended: railRelease
-    });
-  }
-  function railParallelToggle(btn) {
-    if (!btn || !window.fetch || btn.disabled) return;
-    var wtPath = btn.getAttribute("data-path") || "";
-    if (!wtPath) return;
-    var was = btn.getAttribute("aria-pressed") === "true";
-    var next = !was;
-    function apply(on) {
-      btn.classList.toggle("on", on);
-      btn.setAttribute("aria-pressed", on ? "true" : "false");
-      var label = btn.getAttribute(on ? "data-title-on" : "data-title-off") || "";
-      if (label) {
-        btn.title = label;
-        btn.setAttribute("aria-label", label);
-      }
-    }
-    apply(next);
-    btn.disabled = true;
-    railSaving++;
-    fetch("/api/worktree/parallel-mode", {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: wtPath, enabled: next })
-    }).then(function (r) {
-      return r.text().then(function (s) {
-        var v = {};
-        try { v = s ? JSON.parse(s) : {}; } catch (_) { v = {}; }
-        return { ok: r.ok && v.ok === true, enabled: !!v.enabled, status: r.status };
-      });
-    }).then(function (res) {
-      btn.disabled = false;
-      railSaving--;
-      if (res.ok) {
-        apply(res.enabled);
-        railSay(wsT(res.enabled ? "js.rail.wt.parallel.enabled" : "js.rail.wt.parallel.disabled"));
-      } else {
-        apply(was);
-        toast(res.status ? wsT("js.rail.wt.parallel.failed") : wsT("js.post.unreachable"));
-      }
-      railRelease();
-    }).catch(function () {
-      btn.disabled = false;
-      railSaving--;
-      apply(was);
-      toast(wsT("js.post.unreachable"));
-      railRelease();
     });
   }
   // railMove shows the session row's move z (WsRail.keyMove's, or the row

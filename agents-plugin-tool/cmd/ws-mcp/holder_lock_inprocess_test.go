@@ -115,6 +115,10 @@ func newInProcessHolderFixture(t *testing.T) *inProcessHolderFixture {
 		defer cancel()
 		shutdown := false
 		if f.client != nil {
+			if t.Failed() {
+				inv, listErr := f.client.List(ctx, core.ListOptions{})
+				t.Logf("Core holder children on failure: %+v err=%v", inv, listErr)
+			}
 			result, err := f.client.Shutdown(ctx, core.ShutdownOptions{})
 			shutdown = err == nil && result.ShuttingDown
 			_ = f.client.Close()
@@ -135,6 +139,9 @@ func newInProcessHolderFixture(t *testing.T) *inProcessHolderFixture {
 		}
 		if waitErr != nil {
 			t.Logf("Core holder exit: %v", waitErr)
+		}
+		if t.Failed() && stderr.Len() > 0 {
+			t.Logf("Core holder stderr on failure:\n%s", stderr.String())
 		}
 	})
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
@@ -289,7 +296,11 @@ func (f *inProcessHolderFixture) waitText(t *testing.T, id, text string) {
 	t.Helper()
 	wstestutil.Wait(t, "payload output "+text, func() (bool, string) {
 		got := f.events.text(id, "stdout")
-		return strings.Contains(got, text), got
+		if strings.Contains(got, text) {
+			return true, got
+		}
+		stderr := f.events.text(id, "stderr")
+		return false, fmt.Sprintf("child=%s stdout=%q stderr=%q client=%v", id, got, stderr, f.client.Err())
 	})
 }
 
@@ -363,8 +374,12 @@ func TestInProcessCoreHolderGatePIDSlotsAndTrailer(t *testing.T) {
 func TestInProcessCoreHolderTERMKILLSOnlyTarget(t *testing.T) {
 	f := newInProcessHolderFixture(t)
 	first, _, _ := f.spawn(t, "term")
-	second, _, _ := f.spawn(t, "kill")
+	// Wait for first to commit its slot before spawning second: under wslock's
+	// admission protocol (internal/wslock/slots_concurrent_test.go, ca5df291e3),
+	// a concurrent higher-ticket peer can commit slot 0 while first holds a
+	// tentative claim on slot 0, blocking first until second exits.
 	f.waitText(t, first, "READY")
+	second, _, _ := f.spawn(t, "kill")
 	f.waitText(t, second, "READY")
 	if runtime.GOOS == "windows" {
 		// The Core service admits only KILL on Windows: Service.signal validates

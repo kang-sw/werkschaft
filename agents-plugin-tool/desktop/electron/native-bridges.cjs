@@ -3,8 +3,8 @@
 // ipc-channels.cjs, all but ws:init which main.cjs answers). Each handler
 // re-checks the main pinned-origin top frame (tracked shell frames for
 // audio, recording, rect capture and camera responses), and validates the payload's shape and size
-// as the Rust bridges did. User activation for arm/apply/replace is enforced by
-// the preload; this side only validates.
+// as the Rust bridges did. User activation for arm/capture/apply/replace is
+// enforced by the preload; this side only validates.
 //
 // installNativeBridges({ ipcMain, isDashboardSender, getMainWindow, runtime,
 //   updater, cards, speech, audioDuck, Notification, clipboard, shell, dialog,
@@ -194,6 +194,7 @@ function installNativeBridges(options = {}) {
   });
   handle(DASHBOARD.CAMERA_LIST, () => [], camera.list);
   handle(DASHBOARD.CAMERA_ARM, false, camera.arm);
+  handle(DASHBOARD.CAMERA_CAPTURE, false, camera.capture);
   on(DASHBOARD.CAMERA_CANCEL, camera.cancel);
   subscribe(ipcMain, DASHBOARD.CAMERA_READY, camera.ready);
   subscribe(ipcMain, DASHBOARD.CAMERA_PREPARED, camera.prepared);
@@ -343,6 +344,7 @@ function installNativeBridges(options = {}) {
     if (disposed) return;
     disposed = true;
     camera.invalidate();
+    camera.dispose();
     ducker.dispose();
     recorder.dispose();
     for (const channel of handled) {

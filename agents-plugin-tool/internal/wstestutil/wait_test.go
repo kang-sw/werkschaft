@@ -514,6 +514,9 @@ func TestWaitContextBreadcrumbsUntilBudgetEnds(t *testing.T) {
 		t.Fatalf("final delay %s", d)
 	}
 	clock.fire(t, 30*time.Second) // reaches the budget end; no breadcrumb
+	Wait(t, "breadcrumb goroutine exited at budget end", func() (bool, string) {
+		return clock.timerStopped(), "still running"
+	})
 	cancel()
 	r.markReturned()
 	logs, late := r.snapshot()

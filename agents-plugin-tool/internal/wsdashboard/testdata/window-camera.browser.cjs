@@ -24,12 +24,13 @@ function installHost(opt) {
   const listeners = new Set();
   let collector = null;
   const mock = window.__camMock = {
-    log: [], armed: null, snapshot: null, chromeDuring: null,
+    log: [], armed: null, snapshot: null, chromeDuring: null, popDuring: null,
     emit(ev) { listeners.forEach(fn => fn(ev)); },
     collect(id) {
       const a = id || (mock.armed && mock.armed.id);
       const p = collector ? collector(a) : Promise.resolve(null);
       mock.chromeDuring = document.documentElement.getAttribute('data-camera-chrome');
+      mock.popDuring = !!document.getElementById('wcam-pop');
       return p.then(s => { mock.snapshot = s; return s; });
     },
     freeze(b64, extra) {
@@ -44,7 +45,7 @@ function installHost(opt) {
     window.wsWindowCamera = { onCollect(fn) { collector = fn; return () => { collector = null; }; } };
     return;
   }
-  window.wsWindowCamera = {
+  const api = {
     list: () => Promise.resolve(opt.targets),
     arm: (id, target) => {
       mock.log.push(['arm', id, target]);
@@ -56,6 +57,15 @@ function installHost(opt) {
     onEvent: fn => { listeners.add(fn); return () => listeners.delete(fn); },
     onCollect: fn => { collector = fn; return () => { if (collector === fn) collector = null; }; }
   };
+  if (opt.instant) {
+    api.capture = (id, target) => {
+      mock.log.push(['capture', id, target]);
+      const t = opt.targets.find(x => x.id === target) || {};
+      mock.armed = { id, target, source: t.source };
+      return Promise.resolve(true);
+    };
+  }
+  window.wsWindowCamera = api;
 }
 
 async function shot(target, name) {
@@ -1265,6 +1275,146 @@ const scenarios = {
     assert.deepEqual(await frame.evaluate(() => window.__acts), [['p1', 'discard'], ['r1', 'keep']], 'one action per version');
     assert.equal(await card('r1').getAttribute('data-acted'), 'keep');
     await shot(tab, 'recovery-acted');
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  },
+
+  // Instant capture + full-window attach + dark/light overlay bar contrast.
+  async full(browser) {
+    const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true, instant: true }, { width: 1280, height: 800, dsf: 2 });
+    await exposeCameraDraft(tab);
+    await tab.goto(base + '/s/livesession');
+    const { frame } = await sessionFrame(tab);
+    await ready(tab);
+
+    const instantFreeze = async expectedCaptures => {
+      await cam(tab).click();
+      await tab.locator('#wcam-pop .wcam-opt').first().waitFor();
+      await tab.locator('#wcam-pop .wcam-opt[data-target="1"]').click();
+      await tab.waitForFunction(n => __camMock.log.filter(e => e[0] === 'capture').length === n, expectedCaptures);
+      const afterClick = await tab.evaluate(() => ({
+        log: __camMock.log.slice(),
+        popPresent: !!document.getElementById('wcam-pop'),
+      }));
+      assert.equal(afterClick.log.filter(e => e[0] === 'arm').length, 0, 'instant capture never calls arm');
+      assert.equal(afterClick.popPresent, false, '#wcam-pop removed before host capture');
+
+      await tab.evaluate(() => { window.__camCollect = __camMock.collect(); });
+      const collectState = await tab.evaluate(async () => {
+        const b = document.getElementById('camera');
+        const snap = await window.__camCollect;
+        return {
+          chromeDuring: __camMock.chromeDuring,
+          popDuring: __camMock.popDuring,
+          st: b.getAttribute('data-camera-state'),
+          ctlVis: getComputedStyle(b).visibility,
+          nodes: snap ? snap.nodes.length : 0,
+        };
+      });
+      assert.equal(collectState.chromeDuring, 'hidden', 'chrome hidden during collect');
+      assert.equal(collectState.popDuring, false, '#wcam-pop absent from DOM at collect time');
+      assert.equal(collectState.st, 'collecting');
+      assert.equal(collectState.ctlVis, 'hidden');
+
+      await tab.evaluate(b64 => __camMock.freeze(b64), (await tab.screenshot()).toString('base64'));
+      await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'review');
+      await frame.locator('.wcam-layer[data-ready]').waitFor();
+      assert.equal(await tab.evaluate(() => document.documentElement.getAttribute('data-camera-chrome')), null, 'chrome restored after freeze');
+      return tab.evaluate(() => __camMock.armed.id);
+    };
+
+    const inspectBar = async themeName => {
+      const m = await frame.evaluate(() => {
+        const bar = document.querySelector('.wcam-layer .wcam-bar');
+        const kids = Array.from(bar.children);
+        const src = bar.querySelector('.wcam-src');
+        const fullBtn = bar.querySelector('.wcam-full');
+        const closeBtn = bar.querySelector('.wcam-x');
+        const sr = src.getBoundingClientRect(), fr = fullBtn.getBoundingClientRect(), xr = closeBtn.getBoundingClientRect();
+        const cs = getComputedStyle(fullBtn);
+        const sample = color => {
+          const cv = document.createElement('canvas');
+          cv.width = 1; cv.height = 1;
+          const ctx2d = cv.getContext('2d');
+          ctx2d.fillStyle = color;
+          ctx2d.fillRect(0, 0, 1, 1);
+          return Array.from(ctx2d.getImageData(0, 0, 1, 1).data);
+        };
+        const lum = ([r, g, b]) => {
+          const f = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const fg = sample(cs.color), bg = sample(cs.backgroundColor);
+        const l1 = lum(fg), l2 = lum(bg);
+        const contrast = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        return {
+          theme: document.documentElement.getAttribute('data-theme') || 'dark',
+          order: kids.map(k => k.className),
+          disabled: fullBtn.disabled,
+          text: fullBtn.textContent.trim(),
+          src: { l: sr.left, r: sr.right, h: sr.height, cy: sr.top + sr.height / 2 },
+          full: { l: fr.left, r: fr.right, h: fr.height, cy: fr.top + fr.height / 2 },
+          x: { l: xr.left, r: xr.right, h: xr.height, cy: xr.top + xr.height / 2 },
+          fg, bg, contrast,
+        };
+      });
+      assert.equal(m.theme, themeName, themeName + ': iframe theme matches');
+      assert.deepEqual(m.order, ['wcam-src', 'wcam-full', 'wcam-x'], themeName + ': bar pill order');
+      assert.equal(m.disabled, false, themeName + ': full button enabled once ready');
+      assert.equal(m.text, 'Attach full window');
+      assert(Math.abs(m.full.h - 24) <= 0.5, themeName + ': 24px pill height ' + JSON.stringify(m.full));
+      assert(m.src.r < m.full.l && m.full.r < m.x.l, themeName + ': single-row non-overlapping pills ' + JSON.stringify(m));
+      assert(Math.abs(m.src.cy - m.full.cy) <= 1.5 && Math.abs(m.full.cy - m.x.cy) <= 1.5, themeName + ': vertically aligned ' + JSON.stringify(m));
+      assert(m.contrast >= 4.5, themeName + ': WCAG AA contrast >= 4.5 (got ' + m.contrast.toFixed(2) + ') ' + JSON.stringify({ fg: m.fg, bg: m.bg }));
+      return m;
+    };
+
+    // Dark theme: instant capture -> verify bar -> click Attach full window -> Apply attaches 1 image.
+    const id1 = await instantFreeze(1);
+    await inspectBar('dark');
+    await shot(frame.locator('.wcam-bar'), 'full-overlay-bar-dark');
+    await shot(tab, 'full-overlay-dark');
+
+    await frame.locator('.wcam-layer .wcam-full').click();
+    await note(frame).waitFor();
+    assert.equal(await note(frame).locator('.pv-rc-rect').textContent(), '0, 0 · 1280×800 css px');
+    await note(frame).locator('.bpc-input').fill('full window check');
+    await note(frame).locator('.bpc-input').press('Control+Enter');
+    await frame.waitForFunction(() => !document.querySelector('.wcam-layer'));
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
+
+    const attached = await frame.evaluate(async () => {
+      const live = cameraTest.read();
+      const bm = await createImageBitmap(live.images[0].blob);
+      const dims = { w: bm.width, h: bm.height };
+      bm.close();
+      return { images: live.images.length, capsules: live.draft.capsules.length, rect: live.draft.capsules[0].payload.capture.rect, dims };
+    });
+    assert.equal(attached.images, 1, 'Apply attaches exactly one image');
+    assert.equal(attached.capsules, 1, 'Apply inserts exactly one capture capsule');
+    assert.deepEqual(attached.rect, { x: 0, y: 0, width: 1280, height: 800 });
+    assert.deepEqual(attached.dims, { w: 2560, h: 1600 });
+    const logAfterDark = await tab.evaluate(() => __camMock.log.slice());
+    assert.deepEqual(logAfterDark[logAfterDark.length - 1], ['cancel', id1]);
+
+    // Light theme via the real gear-menu theme switcher -> instant capture -> verify bar & screenshot.
+    await tab.locator('#gear').click();
+    await tab.locator('#gmenu [data-theme-set="light"]').click();
+    await tab.keyboard.press('Escape');
+    await tab.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'light');
+    await frame.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'light');
+
+    const id2 = await instantFreeze(2);
+    await inspectBar('light');
+    await shot(frame.locator('.wcam-bar'), 'full-overlay-bar-light');
+    await shot(tab, 'full-overlay-light');
+
+    await frame.locator('.wcam-layer .wcam-x').click();
+    await frame.waitForFunction(() => !document.querySelector('.wcam-layer'));
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
+    const logAfterLight = await tab.evaluate(() => __camMock.log.slice());
+    assert.deepEqual(logAfterLight[logAfterLight.length - 1], ['cancel', id2]);
+    assert.equal(logAfterLight.filter(e => e[0] === 'arm').length, 0);
     assert.deepEqual(errors, []);
     await ctx.close();
   }
