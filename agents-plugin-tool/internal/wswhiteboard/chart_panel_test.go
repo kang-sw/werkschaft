@@ -3,9 +3,12 @@ package wswhiteboard
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	xhtml "golang.org/x/net/html"
 )
 
 func chartPanelXML(body string) string {
@@ -39,8 +42,8 @@ func TestChartPanelExamplesAndChanges(t *testing.T) {
 	st := &State{}
 	body := "\n    <ws:view>\n    <v:chart src=\"spec.json\"/>\n    <wb:raw><v:chart data-src=\"rows.json\">{}</v:chart></wb:raw>\n    &lt;v:chart src=\"escaped.json\"/&gt;\n    `<v:chart src=\"code.json\"/>`\n    </ws:view>\n    FIRST\n    SECOND"
 	chartPanelApply(t, st, env, chartPanelXML(body))
-	// Creation validates a preview before applying the accepted command.
-	if !reflect.DeepEqual(calls, []string{"spec.json", "rows.json", "spec.json", "rows.json"}) {
+	// Fresh topic creation replays defaults, but memoizes chart source expansion.
+	if !reflect.DeepEqual(calls, []string{"spec.json", "rows.json"}) {
 		t.Fatalf("reads: %v", calls)
 	}
 	stored := entries(t, st, "t")[0].Text
@@ -138,6 +141,121 @@ TOKEN`)
 		t.Fatal(err)
 	}
 	assertBoardDBArchiveState(t, archive, want)
+
+	var allViews []string
+	for _, e := range entries(t, reopened.State(), "t") {
+		if e.Kind != EntryPanel {
+			continue
+		}
+		p := &pageData{}
+		rendered := string(p.renderPanel(EntryView{Entry: e}))
+		if !p.hasView || !p.viewChart {
+			t.Fatalf("expected viewChart on reopened panel: hasView=%t viewChart=%t", p.hasView, p.viewChart)
+		}
+		allViews = append(allViews, chartPanelCapturedViews(t, rendered)...)
+	}
+	if len(allViews) != 4 {
+		t.Fatalf("captured views = %d, want 4: %v", len(allViews), allViews)
+	}
+	for _, v := range allViews {
+		if strings.Contains(v, "src=") || strings.Contains(v, "data-src=") {
+			t.Fatalf("rendered view still references source: %s", v)
+		}
+	}
+	wantAll(t, allViews[0],
+		`"mark":"bar"`,
+		`\u003c/v:chart\u003e\u003c/ws:view\u003e\u003c\u003e\u0026`,
+		`<v:article><p>Sibling</p></v:article>`,
+	)
+	wantAll(t, allViews[1],
+		`"mark":"point"`,
+		`\u003c/v:chart\u003e\u003c/ws:view\u003e`,
+		`<v:article><p>Sibling</p></v:article>`,
+	)
+	wantAll(t, allViews[2],
+		`"mark":"point"`,
+		`\u003c/v:chart\u003e\u003c/ws:view\u003e`,
+		`<v:article><p>Sibling</p></v:article>`,
+	)
+	wantAll(t, allViews[3],
+		`"mark":"bar"`,
+		`\u003c/v:chart\u003e\u003c/ws:view\u003e\u003c\u003e\u0026`,
+	)
+}
+
+func chartPanelCapturedViews(t *testing.T, out string) []string {
+	t.Helper()
+	var views []string
+	z := xhtml.NewTokenizer(strings.NewReader(out))
+	for {
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			return views
+		}
+		if tt != xhtml.StartTagToken {
+			continue
+		}
+		tok := z.Token()
+		if tok.Data != "script" {
+			continue
+		}
+		typ, escape := "", ""
+		for _, a := range tok.Attr {
+			if a.Key == "type" {
+				typ = a.Val
+			}
+			if a.Key == "data-wsv-escape" {
+				escape = a.Val
+			}
+		}
+		if typ != "text/ws-view" {
+			continue
+		}
+		if z.Next() != xhtml.TextToken {
+			t.Fatal("capture has no source")
+		}
+		views = append(views, strings.ReplaceAll(string(z.Text()), escape, "<"))
+	}
+}
+
+func TestChartPanelDefaultsReplayMemoAndLaterApply(t *testing.T) {
+	b := newSrcBoard(t)
+	specPath := b.write(t, "spec.json", `{"mark":"bar"}`)
+	var calls []string
+	env := b.env
+	env.ResolveChartSource = func(path string) (string, string, func(), error) {
+		calls = append(calls, path)
+		return b.root, path, func() {
+			_ = os.Remove(filepath.Join(b.root, filepath.FromSlash(path)))
+		}, nil
+	}
+	st := &State{}
+	chartPanelApply(t, st, env, chartPanelXML(`<ws:view><v:chart src="spec.json"/></ws:view>`))
+	if !reflect.DeepEqual(calls, []string{"spec.json"}) {
+		t.Fatalf("creation reads: %v", calls)
+	}
+	if got := entries(t, st, "t")[0].Text; !strings.Contains(got, `"mark":"bar"`) {
+		t.Fatalf("unexpected initial snapshot: %s", got)
+	}
+	if _, err := os.Stat(specPath); !os.IsNotExist(err) {
+		t.Fatalf("expected release to remove %s, stat err=%v", specPath, err)
+	}
+
+	b.write(t, "spec.json", `{"mark":"line"}`)
+	calls = nil
+	chartPanelApply(t, st, env, chartPanelXML(`<ws:view><v:chart src="spec.json"/></ws:view>`))
+	if !reflect.DeepEqual(calls, []string{"spec.json"}) {
+		t.Fatalf("later Apply reads: %v", calls)
+	}
+	var latest string
+	for _, e := range entries(t, st, "t") {
+		if e.Kind == EntryPanel {
+			latest = e.Text
+		}
+	}
+	if !strings.Contains(latest, `"mark":"line"`) || strings.Contains(latest, `"mark":"bar"`) {
+		t.Fatalf("later Apply did not read recreated file: %s", latest)
+	}
 }
 
 func TestChartPanelRefusalAndAdvisory(t *testing.T) {
