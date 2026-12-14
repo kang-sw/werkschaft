@@ -379,6 +379,9 @@
         }
       }
     },
+    "261214-bug-compaction-badge-split-after-slow-rotation": {
+      "registered_at": "2026-12-14T08:51:51Z"
+    },
     "261214-bug-exec-locked-empty-sync-dirs-guard": {
       "registered_at": "2026-12-14T05:07:45Z",
       "lease": {
