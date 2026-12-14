@@ -504,6 +504,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		c.replaying, c.seq = true, rec.HolderSeq
 		return nil
 	}
+	c.authRefreshLaunched()
 	// A pending restore already carries state. Queue startup state for the
 	// first model turn after a launch, including when the harness resumes.
 	if (rec.CompanionRole == "" || rec.CompanionRole == companionRoleWork) && c.r.opts.LeadSessionState != nil &&

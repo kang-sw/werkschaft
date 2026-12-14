@@ -801,13 +801,16 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	if err := c.applyGrantLaunch(); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
 	}
+	hadProc := c.proc != nil
 	c.applySettings()
+	settingsStopped := hadProc && c.proc == nil
 	c.onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting)
 	if c.quotaFailoverSlot != "" && !c.turn {
 		c.executeQuotaSlotFailover(true)
 	}
 	compactionFirst := c.compactPending != nil || c.compactResume
 	c.restartIfDue()
+	c.authRefreshAfterSettingsStop(settingsStopped)
 	c.kick()
 	if compactionFirst {
 		c.restartIfDue()

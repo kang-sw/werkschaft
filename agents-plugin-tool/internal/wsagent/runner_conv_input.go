@@ -561,6 +561,10 @@ func (c *conv) kickInput() {
 	// Checked before anything is sent: a released binding gets no
 	// compaction nudge, and no new turn or start below.
 	released := c.released()
+	// Before the compaction nudge too: no turn starts on stale credentials.
+	if c.recycleStaleChild(released) {
+		return
+	}
 	if released == "" && !c.quotaInjecting && c.sendCompactionNudge() {
 		return
 	}

@@ -310,10 +310,11 @@ func (c *conv) mcpRestartDue() bool {
 	return false
 }
 
-// restartIfDue restarts the process when a broken MCP connection or a
-// stale ws-mcp route (mcpStale) asked for it and the session stands at an
-// idle point with no background task, and reports whether a new process
-// runs; a failed start leaves none, with its error on the session.
+// restartIfDue restarts the process when a broken MCP connection, a
+// stale ws-mcp route (mcpStale) or a queued credential refresh asked for it
+// and the session stands at an idle point with no background task, and
+// reports whether a new process runs; a failed start leaves none, with its
+// error on the session.
 func (c *conv) restartIfDue() bool {
 	// The idle kick settles accepted compaction work before a process stop
 	// can clear it. A dispatched compaction or continuation holds idle.
@@ -321,7 +322,8 @@ func (c *conv) restartIfDue() bool {
 		return false
 	}
 	storeGone := c.cutoverStoreGone()
-	if !(c.mcpStale || storeGone || c.mcpRestartDue()) || c.proc == nil || !c.idleNow() {
+	authDue := c.authRefreshPending()
+	if !(c.mcpStale || storeGone || c.mcpRestartDue() || authDue) || c.proc == nil || !c.idleNow() {
 		return false
 	}
 	// Held, not dropped: mcpStale and the broken list stay as they are, and
@@ -333,6 +335,8 @@ func (c *conv) restartIfDue() bool {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: restart for its stale ws-mcp route\n", c.rec.ReplyID)
 	} else if storeGone {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: restart without the exec cutover: its hosted exec jobs are not open\n", c.rec.ReplyID)
+	} else if authDue && len(c.mcpBroken) == 0 {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: restart to refresh credentials (queued)\n", c.rec.ReplyID)
 	} else {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: restart for MCP servers %v\n", c.rec.ReplyID, c.mcpBroken)
 	}

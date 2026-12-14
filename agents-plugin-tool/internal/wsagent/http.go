@@ -222,7 +222,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		return st
 	}
-	if req.Method == http.MethodPost && (id == leadsRoute || id == sleepIdleRoute || action == "settings" || action == "settings/permission" || action == "settings/dashboard-control" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "companion-choice" || leadMove(action) || (r.IsLead(id) && leadControl(action))) {
+	if req.Method == http.MethodPost && (id == leadsRoute || id == sleepIdleRoute || action == "settings" || action == "settings/permission" || action == "settings/dashboard-control" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "companion-choice" || action == "auth-refresh" || leadMove(action) || (r.IsLead(id) && leadControl(action))) {
 		if !local {
 			http.Error(w, "unknown agent route", http.StatusNotFound)
 			return
@@ -338,6 +338,17 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		writeAnswer(w, http.StatusOK, view(st), err)
 	case action == "restart":
 		st, err := r.Restart(id)
+		writeAnswer(w, http.StatusOK, view(st), err)
+	case action == "auth-refresh":
+		var body authRefreshRequest
+		if !decodeStrictFields(w, req, &body, "mode", "confirmed_background_tasks") {
+			return
+		}
+		confirmed := 0
+		if body.ConfirmedBackgroundTasks != nil {
+			confirmed = *body.ConfirmedBackgroundTasks
+		}
+		st, err := r.AuthRefresh(id, body.Mode, confirmed)
 		writeAnswer(w, http.StatusOK, view(st), err)
 	case action == "close":
 		st, err := r.CloseConversation(id)
@@ -587,7 +598,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 // leadControl reports whether action is one of a lead session's control
 // writes, which take the trusted gate; send and interrupt do not.
 func leadControl(action string) bool {
-	return action == "stop" || action == "restart" || action == "close" || action == "settings" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || strings.HasPrefix(action, "approvals/")
+	return action == "stop" || action == "restart" || action == "auth-refresh" || action == "close" || action == "settings" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || strings.HasPrefix(action, "approvals/")
 }
 
 // leadMove reports whether action moves a lead session between the daemon
