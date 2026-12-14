@@ -1,4 +1,21 @@
+import type { compile as vegaLiteCompile } from "vega-lite";
+import type { parse as vegaParse, View as VegaView } from "vega";
+import type { expressionInterpreter } from "vega-interpreter";
+
 export type Rgb = [number, number, number, number];
+
+/**
+ * Published on window.__wbVegaLite by the lazy wb-vega-lite bundle
+ * (vega-lite-classic.ts). Charts must run through expressionInterpreter so
+ * Vega never generates code with Function/eval.
+ */
+export interface VegaLiteBridge {
+  compile: typeof vegaLiteCompile;
+  parse: typeof vegaParse;
+  View: typeof VegaView;
+  expressionInterpreter: typeof expressionInterpreter;
+  warnLogLevel: number;
+}
 
 export interface Palette {
   bg: string; fg: string; card: string; muted: string; mutedFg: string;
@@ -136,6 +153,7 @@ export interface WsViewGlobal {
   };
   WsMath?: { render(target: Element): void };
   WsView?: WsViewApi;
+  __wbVegaLite?: VegaLiteBridge;
   WbFrameHost?: unknown;
   parent?: WsViewGlobal;
   top?: WsViewGlobal;
