@@ -372,6 +372,9 @@
     "261214-bug-windows-readonly-tar-resolution-and-archive-flag-guard": {
       "registered_at": "2026-12-14T06:41:03Z"
     },
+    "261214-feat-latency-log-ui-and-server-ring": {
+      "registered_at": "2026-12-14T06:44:08Z"
+    },
     "261214-feat-session-rail-user-exec-green-badge": {
       "registered_at": "2026-12-14T06:37:48Z"
     },
