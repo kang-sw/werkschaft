@@ -19,6 +19,7 @@ type LockOutcomeSource interface {
 // declared launch paths across daemon replacement.
 type LockFinish struct {
 	ExecID, Owner, Domain, Lane, Profile, Outcome string
+	CallReason                                    string
 	ExitCode                                      *int
 	Signal, Command, Cwd                          string
 	StartedAt, FinishedAt                         time.Time
@@ -99,7 +100,7 @@ func lockFetchStatus(raw string) *wslock.FetchStatus {
 func lockFinish(row HostedJobRow, syncPaths, fetchPaths []string) LockFinish {
 	f := LockFinish{
 		ExecID: row.ID, Owner: row.Owner, Domain: row.LockDomain, Lane: row.LockLane,
-		Profile: row.LockProfile, Outcome: row.LockOutcome,
+		Profile: row.LockProfile, Outcome: row.LockOutcome, CallReason: row.CallReason,
 		Command: displayCommand(row), Cwd: row.Cwd, TimeoutSec: row.LockTimeoutSec,
 		Sync: append([]string(nil), syncPaths...), Fetch: append([]string(nil), fetchPaths...),
 		FetchStatus: lockFetchStatus(row.LockFetchStatus),
