@@ -386,7 +386,14 @@
       }
     },
     "261214-feat-wsdo-audit-inspector-and-subagent-butterfly-motion": {
-      "registered_at": "2026-12-14T06:16:39Z"
+      "registered_at": "2026-12-14T06:16:39Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T06:50:56Z"
+      }
     },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
