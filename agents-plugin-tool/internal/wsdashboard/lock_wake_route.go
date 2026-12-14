@@ -114,6 +114,10 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 	before := p.Revision()
 	// Attribution is sampled before Wake: a release can remove the projection.
 	if wslockview.TerminalWake(body.Event) {
+		unacquiredCancellation := body.Event == "canceled" && body.StartedAt <= 0 && body.Slot <= 0 && len(body.Slots) == 0
+		if unacquiredCancellation && body.Outcome == "" {
+			body.Outcome = wslock.OutcomeCancelled
+		}
 		var slotIdx *int
 		if len(body.Slots) > 0 {
 			idx := body.Slot
@@ -121,7 +125,7 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 				idx = body.Slots[0]
 			}
 			slotIdx = &idx
-		} else if body.Slot > 0 || body.Capacity > 1 {
+		} else if body.Slot > 0 || body.Capacity > 1 && !unacquiredCancellation {
 			idx := body.Slot
 			slotIdx = &idx
 		}
