@@ -186,6 +186,7 @@ func (c *conv) reattach() {
 				c.setStatus(func() { c.turn = false })
 				c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnEnd})
 			}
+			c.dropFailedRejoinLeadQueuedCompaction(true)
 			if c.requeueSteered() && !c.closed && !c.quitting {
 				c.signalInbox()
 			}
