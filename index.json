@@ -586,6 +586,9 @@
         }
       }
     },
+    "261215-feat-ws-view-chart-local-json-snapshot": {
+      "registered_at": "2026-12-14T22:19:01Z"
+    },
     "261215-fix-claude-http-mcp-empty-tools-and-recovery": {
       "registered_at": "2026-12-14T21:47:16Z",
       "lease": {
