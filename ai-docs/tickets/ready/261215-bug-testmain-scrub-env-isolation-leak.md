@@ -96,3 +96,25 @@ In addition, subtest `read_only_late_milestone_trims_escape_hatch` (`agents-plug
    - Run `gofmt -l` on all four files, `go vet ./...`, `GOOS=windows go vet ./...`, and `go test -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...`.
    - Run full-package `go test -count=1 -timeout 20m -tags=browser -short ./internal/wsagent` **3 consecutive times** (matching Sweep 10 Step 5a flags) and confirm 3/3 PASS with zero config leakage from host `~/.ws/config.json`.
    - Run targeted `-race` tests covering the scrubber and previously failing tests in `./internal/wsagent`, plus `TestScrubInheritedWSEnv` in `./internal/mcp` and `./cmd/ws-mcp`.
+
+### Result (86fe141751) - 2026-12-15
+
+Landed (test-only, 4 files):
+
+- `internal/wsagent/standin_test.go`, `internal/mcp/server_test.go`, `cmd/ws-mcp/main_test.go`: `scrubInheritedWSEnv(exempt...)` now delegates to package-private `scrubWSEnv(env []string, unset func(string) error, exempt ...string)` with `os.Environ()`/`os.Unsetenv`. Each package keeps its own filter rule; `internal/mcp` keeps the `WS_REGEN_*` carve-out and the mutable `inheritedWSEnvExemptions` var used by the browser `WS_PLAYWRIGHT_MODULE` append. `TestMain` call sites are unchanged.
+- `TestScrubInheritedWSEnvPreservesTestWaitTimeout` (all three packages) is `t.Parallel()` and runs `scrubWSEnv` on a synthetic env (`WS_TEST_WAIT_TIMEOUT`, `WS_TEST_EMBEDDED_PACKAGES`, `WS_UNRELATED_SCRUB_CHECK`, `PATH`, plus `WS_REGEN_FIXTURES` in `internal/mcp`) with a recording `unset`. It asserts exactly `WS_UNRELATED_SCRUB_CHECK` is unset and `os.Getenv("WS_CONFIG_HOME")` is unchanged. It never mutates the process env.
+- `internal/wsagent/compaction_advisory_test.go`: `read_only_late_milestone_trims_escape_hatch` checks `len(bands) != 6` before indexing `bands[4]`.
+
+Verification:
+
+- `gofmt -l` (4 files): empty. `go vet ./...`: exit 0. `GOOS=windows go vet ./...`: exit 0.
+- `go test -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...`: ok. This package set includes `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
+- `go test -race -count=1 -run '<scrubber + all previously failing S-1 tests>' ./internal/wsagent`: ok. `go test -race -count=1 -run 'TestScrubInheritedWSEnv|TestInheritedWSEnvIsScrubbed' ./internal/mcp ./cmd/ws-mcp`: ok.
+- Full-package `go test -count=1 -timeout 20m -tags=browser -short ./internal/wsagent` (`ws/exec.locked`), 7 runs: 3 PASS, 4 FAIL. In all 7 runs the S-1 config-leak tests (`TestWerkShipsNoDefaultTierModel`, `TestAgySubagentConfigOverridesSteer`, `TestNativeFirstSteerForPreferNativeSubagentLead`, `TestCompactionRatioDefaultsAcrossContextWindows`, `TestWorkerCompactionBands*`, `TestWorkerCompactionEscalatingSteersAndReset`, `TestWorkerMilestoneLateThresholdAndWording`) and the scrubber test had 0 failures and 0 panics. Each of the 4 failures came from a pre-existing timing flake that this ticket does not touch:
+  - `TestAuthRefreshQueueWaitsForBackgroundTasks/queue` (`auth_refresh_test.go:111`), 2 runs. The test waits only for `starts()==2` and then asserts `AuthRefreshQueued==false`, which races with the runner clearing that flag. It also failed 1 of 300 runs in isolation (`-count=300 -run`).
+  - `TestCollectionAnyMailAndExplicitPull` (`agent_collection_test.go:99`, "unexpected mailbox wake"), 1 run. It subscribes to the process-global `wswake.Mailbox`, so sibling parallel tests can wake it. It passed 300 of 300 runs in isolation.
+  - `TestPermissionHTTPRegistryAbsentAndLegacy` (`permission_http_test.go:189`, a `.snapshot.json.*.tmp` file missing during temp-dir teardown), 1 run.
+  - The literal "3 consecutive PASS" gate was therefore not met, because of these unrelated flakes. They are out of this ticket's four-file scope and are left for follow-up.
+- Review: `code-review-lite` found no issues (0 Critical, 0 Important, 0 Minor).
+
+Decisions: one bounded leaf implemented the spine as specified. `scrubWSEnv` ignores the `unset` error, matching the previous `_ = os.Unsetenv(key)` behavior.
