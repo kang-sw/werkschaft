@@ -44,6 +44,7 @@ func hostedStoreFullRow() HostedJobRow {
 		StartedAt:  1700000000000,
 		DeadlineAt: 1700000005000,
 		Origin:     OriginUser,
+		CallReason: "verify full row round-trip",
 		EndedAt:    1700000001234,
 		Notify:     true,
 		Notice:     NoticeDelivered,
@@ -342,5 +343,88 @@ func TestHostedStoreDeadlineMigratesV1AndSurvivesOldWriter(t *testing.T) {
 	rows, err = reopened.Load()
 	if err != nil || len(rows) != 1 || rows[0].DeadlineAt != 2500 || rows[0].Timeout().Milliseconds() != 1500 {
 		t.Fatalf("new reopen lost deadline: %+v, %v", rows, err)
+	}
+}
+
+// TestHostedStoreCallReasonMigratesV1AndSurvivesOldWriter verifies a pre-call_reason
+// schema-1 database opens cleanly at user_version=1, defaults legacy rows to "",
+// persists CallReason across Put/PutMeta, and survives older named-column updates.
+func TestHostedStoreCallReasonMigratesV1AndSurvivesOldWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "exec.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(hostedStoreSchema); err != nil {
+		t.Fatal(err)
+	}
+	for _, col := range hostedStoreAddedColumns {
+		if col.name == "call_reason" {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE exec_jobs ADD COLUMN ` + col.sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`PRAGMA user_version=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO exec_jobs (
+		id, legacy, owner, gen, tool, root, cwd, argv, command, shell,
+		holder_id, pid, state, exit_code, signal, error, started_at, ended_at,
+		notify, notice, stdin_bytes, written_combined, written_stdout,
+		written_stderr, tail_combined, tail_stdout, tail_stderr
+	) VALUES (
+		'exec_legacy', 0, 'lead', 1, 'exec.run', '/repo', '/repo', '["sleep","60"]', '', '',
+		'holder-legacy', 99, 'running', NULL, NULL, '', 1000, 0,
+		1, '', 0, 0, 0, 0, NULL, NULL, NULL
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s := hostedStoreTestOpen(t, path)
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+		t.Fatalf("schema version = %d, err = %v", version, err)
+	}
+	rows, err := s.Load()
+	if err != nil || len(rows) != 1 || rows[0].CallReason != "" {
+		t.Fatalf("legacy row after migration = %+v, err = %v", rows, err)
+	}
+
+	newRow := hostedStoreRunningRow("exec_with_reason", 2000)
+	newRow.CallReason = "run unit tests"
+	if err := s.Put(newRow); err != nil {
+		t.Fatal(err)
+	}
+	newRow.CallReason = "run focused tests"
+	if err := s.PutMeta(newRow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE exec_jobs SET state=?, ended_at=? WHERE id=?", HostedExited, 3000, newRow.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := hostedStoreTestOpen(t, path)
+	got, err := reopened.Load()
+	if err != nil || len(got) != 2 {
+		t.Fatalf("reopen Load = %+v, err = %v", got, err)
+	}
+	if got[0].ID != "exec_legacy" || got[0].CallReason != "" {
+		t.Fatalf("legacy row = %+v", got[0])
+	}
+	if got[1].ID != newRow.ID || got[1].CallReason != "run focused tests" || got[1].State != HostedExited {
+		t.Fatalf("updated row = %+v", got[1])
+	}
+	metaRows, err := reopened.LoadMeta()
+	if err != nil || len(metaRows) != 2 || metaRows[1].CallReason != "run focused tests" {
+		t.Fatalf("LoadMeta = %+v, err = %v", metaRows, err)
 	}
 }
