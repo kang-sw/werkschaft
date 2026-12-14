@@ -47,9 +47,11 @@ func (m *Manager) liveWindows(ctx context.Context, runner wsgit.StdinStreamRunne
 		protected[oid] = true
 	}
 
-	windows := make(map[string][]string)
-	if t.head != "" {
-		windows[t.head] = t.order
+	// Retain one boundary per HEAD. Keeping every order here would multiply
+	// memory by the number of worktrees even when their histories overlap.
+	windows := make(map[string]string)
+	if len(t.order) > 0 {
+		windows[t.head] = t.order[len(t.order)-1]
 	}
 
 	boundaries = make(map[string]string, len(worktrees)+1)
@@ -57,13 +59,17 @@ func (m *Manager) liveWindows(ctx context.Context, runner wsgit.StdinStreamRunne
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		order, ok := windows[wt.head]
+		last, ok := windows[wt.head]
 		if !ok {
-			order, err = revList(ctx, runner, t.root, wt.head, m.opts.MaxHistoryCommits)
+			order, err := revList(ctx, runner, t.root, wt.head, m.opts.MaxHistoryCommits)
 			if err != nil {
 				return nil, nil, err
 			}
-			windows[wt.head] = order
+			if len(order) == 0 {
+				return nil, nil, fmt.Errorf("wsrationalecache: empty history for worktree %q", wt.path)
+			}
+			last = order[len(order)-1]
+			windows[wt.head] = last
 			for i, oid := range order {
 				if i%ctxCheckStride == 0 {
 					if err := ctx.Err(); err != nil {
@@ -73,9 +79,7 @@ func (m *Manager) liveWindows(ctx context.Context, runner wsgit.StdinStreamRunne
 				protected[oid] = true
 			}
 		}
-		if len(order) > 0 {
-			boundaries[wt.path] = order[len(order)-1]
-		}
+		boundaries[wt.path] = last
 	}
 	if t.root != "" && len(t.order) > 0 {
 		if _, ok := boundaries[t.root]; !ok {
