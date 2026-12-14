@@ -3193,8 +3193,12 @@ subprocess.run(["bash", "scripts/ci-test-shard.sh", "lite", "all"],
 PY
 ```
 
-Pre-verify full `CI=1` suites on Mac, ThinkPad Windows and OrbStack Linux
-before triggering release CI (`pref.local-and-thinkpad-verify-before-ci`).
+Run targeted `CI=1` 3-OS preflight on changed/touched packages and OS-sensitive
+seams across Mac, ThinkPad Windows, and OrbStack Linux before triggering release
+CI (`pref.local-and-thinkpad-verify-before-ci`), rather than duplicating the
+entire full 3-OS CI matrix locally; GHA CI remains the authoritative full 3-OS
+matrix (see [ws ship](../ship/ws.md#pre-flight) and
+[Pre-Final-Gate CI](../ship/ws.md#pre-final-gate-ci)).
 GitHub Actions Windows runners may supply NTFS 8.3 paths in `TEMP`, `TMP`
 or `USERPROFILE`, such as `C:\Users\RUNNER~1\AppData\Local\Temp`.
 On ThinkPad Windows, exercise short-path `TEMP` when pre-verifying or changing
