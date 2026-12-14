@@ -43,6 +43,7 @@ Start `<ws:view>` at column 0 (indented/fenced stays literal); in `<wb:panel>`, 
 
 - Default `flowchart TD` (auto-sized 3-tier inline cards; omit `w`/`h`, no popover); `LR` for 2-3 nodes. Native SVG (`stateDiagram-v2|classDiagram|erDiagram|sequenceDiagram|gantt`): popovers/side-sheets; others: overview + beats.
 - `height`: omit/`height="auto"` (`360–720px`; `440–720px` with beats) or numeric px. Declare IDs before referencing (`active`: initial node, no beats). `v:beat`: diagram beat in `v:mermaid`, editorial (`num` `title`) outside.
+- **Charts:** `<v:chart title? height?="auto|360">{Vega-Lite JSON}</v:chart>` — inline `data.values` only (no `data.url`; `height` `"auto"` or `120..1200`px), literal body like `v:mermaid` (no `<ws:wref>`).
 
 ## Gotchas
 
