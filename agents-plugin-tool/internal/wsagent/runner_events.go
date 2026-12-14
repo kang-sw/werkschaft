@@ -69,6 +69,9 @@ func (c *conv) handle(ev Event) {
 	if !quiet && len(ev.TokenUsages) > 0 {
 		c.emitTokenUsages(ev.Seq, ev.TokenUsages)
 	}
+	if ev.Alert == nil && !ev.LineEnd && !ev.ReplayDone && ev.Fatal == nil && (ev.GenuineActivity || ev.ToolBoundary) {
+		c.clearLoginFailureOnActivity(quiet)
+	}
 	switch {
 	case ev.LineEnd:
 		c.lineEnd(ev.Seq)

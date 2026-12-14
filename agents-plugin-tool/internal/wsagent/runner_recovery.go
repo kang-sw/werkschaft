@@ -82,6 +82,17 @@ func (c *conv) alert(n wslive.Notice, manualOnly, quiet bool) {
 	c.changed(quiet)
 }
 
+// clearLoginFailureOnActivity clears a stale NoticeLogin once a resumed,
+// non-alerted live event proves genuine assistant output or tool completion.
+func (c *conv) clearLoginFailureOnActivity(quiet bool) {
+	if quiet || c.alerted || !c.loginFailure() {
+		return
+	}
+	c.setStatus(func() { c.failure = nil })
+	c.syncHost(quiet)
+	c.changed(quiet)
+}
+
 // turnSettled clears what a turn's end settles: a retry still shown, and
 // the failure state once a turn ended with no failure of any kind.
 func (c *conv) turnSettled(turnErr string, quiet, compactCommand bool) {
