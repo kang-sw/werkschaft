@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -84,7 +85,7 @@ func (f *fakePiAgents) AgentTiers(caller wsagent.AgentCaller) (wsagent.AgentTier
 	return f.agent.tiers, f.agent.err
 }
 
-var agentToolNames = []string{"agent.collection_release", "agent.grant", "agent.interrupt", "agent.list", "agent.revoke", "agent.spawn", "agent.spawn_batch", "agent.spawn_playbook", "agent.tiers"}
+var agentToolNames = []string{"agent.grant", "agent.interrupt", "agent.list", "agent.revoke", "agent.spawn", "agent.spawn_playbook", "agent.tiers"}
 
 func listedAgentTools(s *Server) []string {
 	var out []string
@@ -160,7 +161,7 @@ func TestAgentToolsListedWhereARunnerAnswers(t *testing.T) {
 
 func TestAgentToolsAreLeadOnlyToAKey(t *testing.T) {
 	f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
-	for _, name := range agentToolNames {
+	for _, name := range append(slices.Clone(agentToolNames), spawnBatchTool, collectionReleaseTool) {
 		if !isLeadOnlyTool(name) {
 			t.Fatalf("%s is lead-only to a key", name)
 		}

@@ -171,10 +171,10 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * Launch children in one call with ordered per-item results. Collect to deliver the group's mail and reports together. For interactive children use any_mail or a timeout.
+     * [Deprecated] Use agent.spawn or agent.spawn_playbook instead. Launch children in one call with ordered per-item results. Collect to deliver the group's mail and reports together. For interactive children use any_mail or a timeout.
      * @returnsGo wsagent.AgentBatchResult
      * @tier 2
-     * @brief Launch an ordered batch; collect holds reports. Use any_mail or a timeout for interactive children.
+     * @brief [Deprecated] Use agent.spawn / agent.spawn_playbook instead. Launch an ordered batch; collect holds reports.
      */
     function spawn_batch(args: {
       /**
@@ -206,10 +206,10 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * Release your active collection and deliver held messages together.
+     * [Deprecated] Use agent.spawn or agent.spawn_playbook instead; child reports arrive directly by mail. Release your active collection and deliver held messages together.
      * @returnShape { id: string }
      * @tier 2
-     * @brief Release a collection's held reports using the id returned by agent.spawn_batch.
+     * @brief [Deprecated] Use agent.spawn / agent.spawn_playbook instead. Release a collection's held reports using the id returned by agent.spawn_batch.
      */
     function collection_release(args: {
       /**
