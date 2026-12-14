@@ -382,6 +382,9 @@
         }
       }
     },
+    "261214-feat-worker-compaction-steer-reliability-and-wording": {
+      "registered_at": "2026-12-14T03:55:32Z"
+    },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
     }
