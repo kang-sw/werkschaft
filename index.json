@@ -372,6 +372,9 @@
     "261214-bug-compaction-checkpoint-timeout-and-ghost-cut": {
       "registered_at": "2026-12-14T09:43:57Z"
     },
+    "261214-bug-exec-stop-cleanup-pending-and-worker-commit-guard": {
+      "registered_at": "2026-12-14T09:44:07Z"
+    },
     "261214-bug-reattach-premature-child-turn-done": {
       "registered_at": "2026-12-14T09:26:21Z"
     },
