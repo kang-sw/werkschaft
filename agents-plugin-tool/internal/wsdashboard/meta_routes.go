@@ -258,6 +258,10 @@ func (d *Daemon) PruneRegistrationsFor(stateDir string, now time.Time, retention
 }
 
 func (d *Daemon) pruneRegistrationsInMeta(now time.Time, retention time.Duration) int {
+	if d.archive.expiryEnabled() {
+		d.archive.nudgeExpiry()
+		return 0
+	}
 	checker, _ := d.agents.(AgentForgetChecker)
 	forgetter, _ := d.agents.(AgentForgetter)
 	return pruneRegistrationsWith(d.dir, now, retention, func(replyID string) (agentRecordEnd, bool) {

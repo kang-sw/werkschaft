@@ -209,3 +209,53 @@ func (r *Runner) ArchiveRelatedIDs(ids []string) []string {
 }
 
 var _ wsdashboard.SessionArchiveRelations = (*Runner)(nil)
+var _ wsdashboard.SessionArchiveExpirer = (*Runner)(nil)
+
+// ExpireArchived purges durable runner state for a retention-expired archived
+// session after its directory has been quarantined. Refuses with ErrArchiveBusy
+// if the session was revived, has active exec jobs, or still has live descendants.
+func (r *Runner) ExpireArchived(id string) error {
+	if err := r.closeOwnedMini(id); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	if r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil || r.expiring[id] != nil || r.execLive(id) != 0 || r.closing {
+		r.mu.Unlock()
+		return wsdashboard.ErrArchiveBusy
+	}
+	rec, ok, canDrop := r.canDropClosedLocked(id)
+	if !canDrop || (!ok && (r.hasLiveDescendantsLocked(safeStopParent(id, false), nil) || r.hasLiveDescendantsLocked(safeStopParent(id, true), nil))) {
+		r.mu.Unlock()
+		return wsdashboard.ErrArchiveBusy
+	}
+	r.removeClosedLocked(id)
+	delete(r.deadRefusals, id)
+	r.dropParkedLocked(id)
+	if ok {
+		r.unindexChildLocked(rec)
+	}
+	r.mu.Unlock()
+	r.pruneClosedBase()
+	if !ok && r.meta != nil {
+		if ar, found, err := r.meta.Record(context.Background(), id); err == nil && found {
+			if decoded, err := decodeRecord("expired archived record", id, ar.JSON); err == nil {
+				rec = decoded
+				ok = true
+			}
+		}
+	}
+	if !r.CronKnown(id) {
+		r.cronGone(id)
+		if ok && rec.ReplyID != "" {
+			r.removeWebResearchScratchOnPurge(rec)
+			r.deleteDurableRecord(rec)
+		} else if r.durableRecords != nil {
+			r.durableProjections.Delete(id)
+			if err := r.durableRecords.DeleteDurableAgentRecord(context.Background(), id); err != nil {
+				fmt.Fprintf(r.opts.Log, "agent %s: delete durable record: %v\n", id, err)
+			}
+		}
+		r.deleteMetaSession(id)
+	}
+	return nil
+}

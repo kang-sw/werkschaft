@@ -755,6 +755,7 @@ var schema = []string{
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_location ON session_archive_catalog(location)`,
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_expiry ON session_archive_catalog(expiry_basis_at) WHERE expiry_class != ''`,
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_seq ON session_archive_catalog(archive_seq) WHERE archive_seq > 0`,
+	`CREATE INDEX IF NOT EXISTS session_archive_catalog_seq_key ON session_archive_catalog(archive_seq, reply_id) WHERE archive_seq > 0`,
 	// (3792-r1) bounded eviction candidates in ladder order; additive schema-1 (T0).
 	// Trailing location makes the candidate read covering (the partial-index
 	// predicate's IN term still references the column).
@@ -805,6 +806,17 @@ var schema = []string{
   complete INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0
 )`,
+	// 261212 Phase 2 indexed retention expiry candidates and delete marks; additive schema-1 (T0).
+	`CREATE INDEX IF NOT EXISTS session_archive_catalog_expiry_key ON session_archive_catalog(expiry_basis_at, reply_id, location) WHERE expiry_class != ''`,
+	`CREATE TABLE IF NOT EXISTS session_archive_expiry (
+  reply_id TEXT PRIMARY KEY,
+  state TEXT NOT NULL CHECK(state IN ('pending','partial')),
+  location TEXT NOT NULL DEFAULT '',
+  trash TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+)`,
+	`CREATE INDEX IF NOT EXISTS session_archive_expiry_order ON session_archive_expiry(state, updated_at, reply_id)`,
 }
 
 // keyedTables are the imported-state tables, children before parents, which

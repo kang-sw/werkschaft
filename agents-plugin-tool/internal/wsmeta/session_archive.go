@@ -171,6 +171,40 @@ func (s *Store) CatalogPutBatch(ctx context.Context, rows []CatalogRow, mig *Arc
 		return nil
 	})
 }
+
+// CatalogPutBatchSeq writes rows stamped with a fresh archive_seq (MAX+1) and
+// an optional migration checkpoint atomically. When rows is empty, no sequence
+// is allocated and 0 is returned.
+func (s *Store) CatalogPutBatchSeq(ctx context.Context, rows []CatalogRow, mig *ArchiveMigration) (int64, error) {
+	d := relaxed
+	if mig != nil {
+		d = durable
+	}
+	var seq int64
+	err := s.archiveWrite(ctx, d, func(tx *sql.Tx) error {
+		if len(rows) > 0 {
+			var err error
+			seq, err = nextArchiveSeqTx(ctx, tx)
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				r.ArchiveSeq = seq
+				if err := putCatalogTx(ctx, tx, r); err != nil {
+					return err
+				}
+			}
+		}
+		if mig != nil {
+			return s.putArchiveMigrationTx(ctx, tx, *mig)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return seq, nil
+}
 func (s *Store) catalogQuery(ctx context.Context, suffix string, args ...any) ([]CatalogRow, error) {
 	var out []CatalogRow
 	err := s.archiveRead(ctx, func(q querier) error {
@@ -205,8 +239,31 @@ func (s *Store) CatalogPage(ctx context.Context, after *CatalogCursor, limit int
 	args = append(args, archiveLimit(limit))
 	return s.catalogQuery(ctx, where+" ORDER BY bucket_date DESC, archive_activity DESC, reply_id ASC LIMIT ?", args...)
 }
+
+const (
+	catalogArchivedSinceSQL = `INDEXED BY session_archive_catalog_seq_key
+ WHERE archive_seq > 0 AND archive_seq > ?
+ ORDER BY archive_seq, reply_id
+ LIMIT ?`
+	catalogSeqTailSQL = `INDEXED BY session_archive_catalog_seq_key
+ WHERE archive_seq > 0 AND archive_seq = ? AND reply_id > ?
+ ORDER BY reply_id`
+	nextArchiveSeqSQL = `SELECT COALESCE(MAX(archive_seq),0)+1 FROM session_archive_catalog INDEXED BY session_archive_catalog_seq_key WHERE archive_seq > 0`
+	maxArchiveSeqSQL  = `SELECT COALESCE(MAX(archive_seq),0) FROM session_archive_catalog INDEXED BY session_archive_catalog_seq_key WHERE archive_seq > 0`
+)
+
 func (s *Store) CatalogArchivedSince(ctx context.Context, seq int64, limit int) ([]CatalogRow, error) {
-	return s.catalogQuery(ctx, "WHERE archive_seq > ? ORDER BY archive_seq, reply_id LIMIT ?", seq, archiveLimit(limit))
+	return s.catalogQuery(ctx, catalogArchivedSinceSQL, seq, archiveLimit(limit))
+}
+
+// CatalogSeqTail returns any remaining catalog rows sharing archive_seq == seq
+// strictly after afterID in reply_id order so since-mode pagination never splits
+// a multi-member archive commit across a sequence watermark.
+func (s *Store) CatalogSeqTail(ctx context.Context, seq int64, afterID string) ([]CatalogRow, error) {
+	if err := validReplyID(afterID); err != nil {
+		return nil, err
+	}
+	return s.catalogQuery(ctx, catalogSeqTailSQL, seq, afterID)
 }
 func (s *Store) CatalogSetCounts(ctx context.Context, id string, unread, asks, acks int) (bool, error) {
 	if err := validReplyID(id); err != nil {
@@ -298,12 +355,22 @@ func (s *Store) ArchiveBegin(ctx context.Context, intents []ArchiveIntent, shado
 }
 func nextArchiveSeqTx(ctx context.Context, q querier) (int64, error) {
 	var seq int64
-	err := q.QueryRowContext(driverCtx(ctx), "SELECT COALESCE(MAX(archive_seq),0)+1 FROM session_archive_catalog").Scan(&seq)
+	err := q.QueryRowContext(driverCtx(ctx), nextArchiveSeqSQL).Scan(&seq)
 	return seq, err
 }
 func (s *Store) NextArchiveSeq(ctx context.Context) (int64, error) {
 	var seq int64
 	err := s.archiveRead(ctx, func(q querier) error { var err error; seq, err = nextArchiveSeqTx(ctx, q); return err })
+	return seq, err
+}
+
+// MaxArchiveSeq returns the highest archive_seq recorded in the catalog, or 0
+// when no sequenced rows exist.
+func (s *Store) MaxArchiveSeq(ctx context.Context) (int64, error) {
+	var seq int64
+	err := s.archiveRead(ctx, func(q querier) error {
+		return q.QueryRowContext(driverCtx(ctx), maxArchiveSeqSQL).Scan(&seq)
+	})
 	return seq, err
 }
 func (s *Store) ArchiveCommit(ctx context.Context, groupID string, rows []CatalogRow) (int64, error) {
@@ -360,11 +427,12 @@ func (s *Store) ArchiveAbort(ctx context.Context, groupID string) error {
 func (s *Store) PromoteBegin(ctx context.Context, intent ArchiveIntent) error {
 	return s.archiveWrite(ctx, durable, func(tx *sql.Tx) error { return insertIntentTx(ctx, tx, intent, "promote") })
 }
-func (s *Store) PromoteCommit(ctx context.Context, id string, promotedAt int64, layout *RailLayoutPatch) error {
+func (s *Store) PromoteCommit(ctx context.Context, id string, promotedAt int64, layout *RailLayoutPatch) (int64, error) {
 	if err := validReplyID(id); err != nil {
-		return err
+		return 0, err
 	}
-	return s.archiveWrite(ctx, durable, func(tx *sql.Tx) error {
+	var seq int64
+	err := s.archiveWrite(ctx, durable, func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(driverCtx(ctx), "SELECT count(*) FROM session_archive_intents WHERE reply_id=? AND op='promote'", id).Scan(&n); err != nil {
 			return err
@@ -372,8 +440,13 @@ func (s *Store) PromoteCommit(ctx context.Context, id string, promotedAt int64, 
 		if n == 0 {
 			return fmt.Errorf("%w: %s", ErrNoIntent, id)
 		}
-		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO session_archive_catalog(reply_id,location,promoted_at) VALUES(?,'hot',?)
-  ON CONFLICT(reply_id) DO UPDATE SET location='hot',promoted_at=excluded.promoted_at`, id, promotedAt); err != nil {
+		var err error
+		seq, err = nextArchiveSeqTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO session_archive_catalog(reply_id,location,promoted_at,archive_seq) VALUES(?,'hot',?,?)
+  ON CONFLICT(reply_id) DO UPDATE SET location='hot',promoted_at=excluded.promoted_at,archive_seq=excluded.archive_seq`, id, promotedAt, seq); err != nil {
 			return err
 		}
 		if layout != nil {
@@ -383,6 +456,10 @@ func (s *Store) PromoteCommit(ctx context.Context, id string, promotedAt int64, 
 		}
 		return deleteArchiveIDsTx(ctx, tx, []string{id}, "session_layout_shadow", "session_archive_intents")
 	})
+	if err != nil {
+		return 0, err
+	}
+	return seq, nil
 }
 
 const intentColumns = "reply_id,group_id,op,src,dst,bucket_date,created_at"

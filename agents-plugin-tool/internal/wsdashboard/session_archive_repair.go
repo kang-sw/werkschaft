@@ -12,7 +12,7 @@ import (
 )
 
 // archiveRepairBeforePutHook runs inside repairStep under a.mu immediately
-// before PutArchiveRepair so tests can exercise concurrent fallback readers.
+// before PutArchiveRepairSeq so tests can exercise concurrent fallback readers.
 // It is nil in production.
 var archiveRepairBeforePutHook atomic.Pointer[func()]
 
@@ -67,12 +67,19 @@ func (a *sessionArchive) repairStep(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		marked, err := a.meta.ExpiryMarked(ctx, ids)
+		if err != nil {
+			return err
+		}
 		var rows []wsmeta.CatalogRow
 		for _, e := range batch {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			id := e.Name()
+			if _, expiring := marked[id]; expiring {
+				continue
+			}
 			row, ok := existing[id]
 			if ok && row.Location != wsmeta.ArchiveMissing {
 				continue
@@ -108,18 +115,21 @@ func (a *sessionArchive) repairStep(ctx context.Context) error {
 		}
 		// The location lock protects resolver caches, but never spans a scan/pass.
 		// registrationFallback bypasses a.mu, so pre-write invalidation can allow
-		// stale catalog repopulation; invalidate after PutArchiveRepair even on error.
+		// stale catalog repopulation; invalidate after PutArchiveRepairSeq even on error.
 		a.mu.Lock()
 		if hook := archiveRepairBeforePutHook.Load(); hook != nil && *hook != nil {
 			(*hook)()
 		}
-		err = a.meta.PutArchiveRepair(ctx, state, rows)
+		seq, err := a.meta.PutArchiveRepairSeq(ctx, state, rows)
 		for _, r := range rows {
 			a.invalidate(r.ReplyID)
 		}
 		a.mu.Unlock()
 		if err != nil {
 			return err
+		}
+		if seq > 0 {
+			a.raiseSeqHigh(seq)
 		}
 		if len(batch) == 64 {
 			a.notifyArchive("")

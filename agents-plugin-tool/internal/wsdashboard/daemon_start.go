@@ -226,6 +226,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		stats:                      stats,
 		refreshInterval:            opts.refreshInterval,
 		keepAlive:                  opts.keepAlive,
+		noArchiveWorker:            opts.noArchiveWorker,
 		entries:                    newEntryCache(),
 		entryFiles:                 newEntryFiles(),
 		snapshots:                  &SnapshotCache{},

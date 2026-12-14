@@ -214,7 +214,8 @@ func TestRailLayoutShadowPromotion(t *testing.T) {
 	}
 	shadowOK(t, s.meta.PromoteBegin(ctx, wsmeta.ArchiveIntent{ReplyID: "p1", GroupID: "promote", Src: "sessions-archive/20261212/p1", Dst: "sessions/p1"}))
 	shadowOK(t, s.commitPromotion(ctx, "p1", func(p *wsmeta.RailLayoutPatch) error {
-		return s.meta.PromoteCommit(ctx, "p1", 123, p)
+		_, err := s.meta.PromoteCommit(ctx, "p1", 123, p)
+		return err
 	}))
 	if !slices.Contains(s.doc.Workspaces["/w/plain"].Order, "p1") || len(shadowRead(t, s)) != 0 || s.gen != gen+1 {
 		t.Fatal("promotion did not restore and clear")
