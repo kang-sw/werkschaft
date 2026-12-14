@@ -3,7 +3,6 @@ package acpshard
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -253,6 +252,22 @@ func buildLiveSlotEnv(base []string) []string {
 	return append(out, agyForceFileEnv+"=1")
 }
 
+func matchChildResponseEvent(t *testing.T, label string, ev childLineEvent, wantKey string) map[string]any {
+	t.Helper()
+	if ev.eof || ev.err != nil {
+		t.Fatalf("%s unexpected stdout end waiting for response id=%s (eof=%v err=%v)", label, wantKey, ev.eof, ev.err)
+	}
+	msg := mustUnmarshalMap(t, ev.line)
+	rawID, hasID := msg["id"]
+	if !hasID || rawID == nil {
+		return nil
+	}
+	if fmt.Sprint(rawID) != wantKey {
+		t.Fatalf("%s unexpected response id %v (want %s): %s", label, rawID, wantKey, ev.line)
+	}
+	return msg
+}
+
 func readChildResponseByID(t *testing.T, lr *childLineReader, wantID any) map[string]any {
 	t.Helper()
 	wantKey := fmt.Sprint(wantID)
@@ -261,23 +276,43 @@ func readChildResponseByID(t *testing.T, lr *childLineReader, wantID any) map[st
 	for {
 		select {
 		case ev := <-lr.ch:
-			if ev.eof || ev.err != nil {
-				t.Fatalf("unexpected stdout end waiting for response id=%v (eof=%v err=%v)", wantID, ev.eof, ev.err)
+			if msg := matchChildResponseEvent(t, "child", ev, wantKey); msg != nil {
+				return msg
 			}
-			msg := mustUnmarshalMap(t, ev.line)
-			rawID, hasID := msg["id"]
-			if !hasID || rawID == nil {
-				continue
-			}
-			if fmt.Sprint(rawID) != wantKey {
-				t.Fatalf("unexpected response id %v (want %v): %s", rawID, wantID, ev.line)
-			}
-			return msg
 		case <-timer.C:
 			t.Fatalf("timed out waiting for response id=%v", wantID)
 			return nil
 		}
 	}
+}
+
+func readTwoChildResponsesByID(t *testing.T, lr1, lr2 *childLineReader, wantID any) (map[string]any, map[string]any) {
+	t.Helper()
+	wantKey := fmt.Sprint(wantID)
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
+
+	var resp1, resp2 map[string]any
+	ch1 := lr1.ch
+	ch2 := lr2.ch
+	for resp1 == nil || resp2 == nil {
+		select {
+		case ev := <-ch1:
+			if msg := matchChildResponseEvent(t, "w1", ev, wantKey); msg != nil {
+				resp1 = msg
+				ch1 = nil
+			}
+		case ev := <-ch2:
+			if msg := matchChildResponseEvent(t, "w2", ev, wantKey); msg != nil {
+				resp2 = msg
+				ch2 = nil
+			}
+		case <-timer.C:
+			t.Fatalf("timed out waiting for responses id=%v (w1=%v w2=%v)", wantID, resp1 != nil, resp2 != nil)
+			return nil, nil
+		}
+	}
+	return resp1, resp2
 }
 
 func drainChildUntilEOF(t *testing.T, lr *childLineReader) {
@@ -367,8 +402,30 @@ func TestMuxLiveIsolation(t *testing.T) {
 
 	s1Ch := startWorker("live-w1", cwd1)
 	s2Ch := startWorker("live-w2", cwd2)
-	s1 := <-s1Ch
-	s2 := <-s2Ch
+	var s1, s2 startResult
+	var got1, got2 bool
+	startTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer startTimer.Stop()
+	for !got1 || !got2 {
+		select {
+		case s1 = <-s1Ch:
+			got1 = true
+			s1Ch = nil
+		case s2 = <-s2Ch:
+			got2 = true
+			s2Ch = nil
+		case <-startTimer.C:
+			if got1 && s1.vp != nil {
+				_ = s1.vp.Close()
+				_ = waitExitWithDeadline(t, s1.vp)
+			}
+			if got2 && s2.vp != nil {
+				_ = s2.vp.Close()
+				_ = waitExitWithDeadline(t, s2.vp)
+			}
+			t.Fatalf("timed out waiting for concurrent host.Start (w1_done=%v w2_done=%v)", got1, got2)
+		}
+	}
 	if s1.err != nil || s2.err != nil {
 		if s1.vp != nil {
 			_ = s1.vp.Close()
@@ -381,11 +438,16 @@ func TestMuxLiveIsolation(t *testing.T) {
 		t.Fatalf("host.Start failed: w1=%v w2=%v", s1.err, s2.err)
 	}
 	vp1, vp2 := s1.vp, s2.vp
+	var vp1Waited, vp2Waited bool
 	t.Cleanup(func() {
 		_ = vp1.Close()
 		_ = vp2.Close()
-		_ = waitExitWithDeadline(t, vp1)
-		_ = waitExitWithDeadline(t, vp2)
+		if !vp1Waited {
+			_ = waitExitWithDeadline(t, vp1)
+		}
+		if !vp2Waited {
+			_ = waitExitWithDeadline(t, vp2)
+		}
 	})
 
 	sharedPID := vp1.PID()
@@ -410,24 +472,9 @@ func TestMuxLiveIsolation(t *testing.T) {
 			"clientInfo": map[string]any{"name": "ws", "title": "ws", "version": "0.0.0"},
 		},
 	}
-	var initWG sync.WaitGroup
-	initWG.Add(2)
-	go func() {
-		defer initWG.Done()
-		writeChildJSON(t, vp1, initReq)
-	}()
-	go func() {
-		defer initWG.Done()
-		writeChildJSON(t, vp2, initReq)
-	}()
-	initWG.Wait()
-
-	initReplyCh1 := make(chan map[string]any, 1)
-	initReplyCh2 := make(chan map[string]any, 1)
-	go func() { initReplyCh1 <- readChildResponseByID(t, lr1, 1) }()
-	go func() { initReplyCh2 <- readChildResponseByID(t, lr2, 1) }()
-	initResp1 := <-initReplyCh1
-	initResp2 := <-initReplyCh2
+	writeChildJSON(t, vp1, initReq)
+	writeChildJSON(t, vp2, initReq)
+	initResp1, initResp2 := readTwoChildResponsesByID(t, lr1, lr2, 1)
 
 	for label, resp := range map[string]map[string]any{"w1": initResp1, "w2": initResp2} {
 		if resp["error"] != nil {
@@ -462,24 +509,9 @@ func TestMuxLiveIsolation(t *testing.T) {
 		}
 	}
 
-	var newWG sync.WaitGroup
-	newWG.Add(2)
-	go func() {
-		defer newWG.Done()
-		writeChildJSON(t, vp1, newSessionReq(cwd1, ep1))
-	}()
-	go func() {
-		defer newWG.Done()
-		writeChildJSON(t, vp2, newSessionReq(cwd2, ep2))
-	}()
-	newWG.Wait()
-
-	newReplyCh1 := make(chan map[string]any, 1)
-	newReplyCh2 := make(chan map[string]any, 1)
-	go func() { newReplyCh1 <- readChildResponseByID(t, lr1, 2) }()
-	go func() { newReplyCh2 <- readChildResponseByID(t, lr2, 2) }()
-	newResp1 := <-newReplyCh1
-	newResp2 := <-newReplyCh2
+	writeChildJSON(t, vp1, newSessionReq(cwd1, ep1))
+	writeChildJSON(t, vp2, newSessionReq(cwd2, ep2))
+	newResp1, newResp2 := readTwoChildResponsesByID(t, lr1, lr2, 2)
 
 	extractSessionID := func(label string, resp map[string]any) string {
 		if resp["error"] != nil {
@@ -504,11 +536,12 @@ func TestMuxLiveIsolation(t *testing.T) {
 		return ok1 && ok2, fmt.Sprintf("ep1=(%s) ep2=(%s)", st1, st2)
 	})
 
-	// Stop worker 1 cleanly and verify worker 2 stays alive on the same OS PID.
-	if err := vp1.Close(); err != nil && !errors.Is(err, io.ErrClosedPipe) {
-		t.Fatalf("vp1.Close failed: %v", err)
+	// Stop worker 1 cleanly via stdin EOF and verify worker 2 stays alive on the same OS PID.
+	if err := vp1.Stdin().Close(); err != nil {
+		t.Fatalf("vp1.Stdin().Close failed: %v", err)
 	}
 	drainChildUntilEOF(t, lr1)
+	vp1Waited = true
 	if st1 := waitExitWithDeadline(t, vp1); st1.Code != 0 {
 		t.Fatalf("vp1 exit status = %+v, want Code 0", st1)
 	}
@@ -524,7 +557,7 @@ func TestMuxLiveIsolation(t *testing.T) {
 		"method":  "session/set_mode",
 		"params": map[string]any{
 			"sessionId": sid2,
-			"modeId":    "accept-edits",
+			"modeId":    "default",
 		},
 	})
 	modeResp := readChildResponseByID(t, lr2, 3)
@@ -532,10 +565,11 @@ func TestMuxLiveIsolation(t *testing.T) {
 		t.Fatalf("preserved w2 session/set_mode failed after stopping w1: %v", modeResp["error"])
 	}
 
-	if err := vp2.Close(); err != nil && !errors.Is(err, io.ErrClosedPipe) {
-		t.Fatalf("vp2.Close failed: %v", err)
+	if err := vp2.Stdin().Close(); err != nil {
+		t.Fatalf("vp2.Stdin().Close failed: %v", err)
 	}
 	drainChildUntilEOF(t, lr2)
+	vp2Waited = true
 	if st2 := waitExitWithDeadline(t, vp2); st2.Code != 0 {
 		t.Fatalf("vp2 exit status = %+v, want Code 0", st2)
 	}
