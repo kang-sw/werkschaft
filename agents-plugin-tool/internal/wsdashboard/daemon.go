@@ -55,6 +55,15 @@ const (
 type DaemonOptions struct {
 	ArchiveRuntime SessionArchiveRuntime
 
+	// SessionKeys owns the session database for this daemon. StartDaemon
+	// binds it under the singleton lock, starts legacy import only after
+	// Serve begins accepting, and closes it before releasing the lock.
+	SessionKeys interface {
+		BindSessions(cacheRoot string) error
+		ImportSessions(context.Context) error
+		Close() error
+	}
+
 	// Dir is the state directory (Dir's result); it is created when absent.
 	Dir string
 	// Home isolates the daemon's local account-usage reader, including its
