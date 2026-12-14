@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9665bc49a791cfc1
 sage-review-completeness-reviewed: 9665bc49a791cfc1
+completed: 2026-12-15
 ---
 
 # Fix Lead Compaction Restart Deadlock, Lost Queued Compaction, and Restart Summary Budget
