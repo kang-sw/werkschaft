@@ -1607,8 +1607,9 @@
           !(protectedMeta && (protectedMeta.held && protectedMeta.held.length || gone.size))) return null;
       // stamp marks this write: a second pass applies only to the row as
       // this one left it (an older page's write drops the field).
-      writtenProtected = Object.assign({}, protectedMeta || {}, { active: pass.active, deliveries: merged, removed: pass.removed, stamp: stamp });
-      return writtenProtected;
+      var result = Object.assign({}, protectedMeta || {}, { active: pass.active, deliveries: merged, removed: pass.removed, stamp: stamp });
+      if (protectedMeta) writtenProtected = result;
+      return result;
     }
     var superseded = false;
     // A session swap since leaves the write its own row and nothing else:
@@ -1719,7 +1720,7 @@
       // shared row. Reusing that unseen row as its next base loses edits.
       draftCaptureBase = ownSnapshot;
       if (uncertainExit) { draftExitHeld = true; draftActiveAmbiguity = heldWrite; }
-      if (writtenProtected) captureShowHeld(writtenProtected, row, live);
+      if (writtenProtected && !superseded) captureShowHeld(writtenProtected, row, live);
       if (protectedMeta) {
         draftCaptureKnown = new Set(draftCaptureModule.captureKeys(ownSnapshot));
         draftCaptureRefs = new Set((ownSnapshot.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
