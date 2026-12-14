@@ -415,7 +415,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T01:38:48Z"
+        "touched_at": "2026-12-14T01:39:04Z",
+        "impl": {
+          "branch": "impl/develop/neon-hertz-roast"
+        }
       }
     },
     "261214-feat-trim-compaction-mechanical-context": {
