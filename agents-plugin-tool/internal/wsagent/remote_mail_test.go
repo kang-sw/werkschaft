@@ -141,10 +141,12 @@ func TestRemoteMailConfirmedSteersAndMultiDM(t *testing.T) {
 		p.events <- Event{UserTaken: text}
 	}
 	c := h.runner.conv(id)
-	c.do(func() {}) // orders the loop's queued work; wait below confirms receipt coverage
 	wstestutil.Wait(t, "accepted mail removed from staged steers", func() (bool, string) {
-		rec, _ := h.runner.RecordByReplyID(id)
-		return len(rec.Steered) == 0, fmt.Sprint(len(rec.Steered))
+		var n int
+		if !c.do(func() { n = len(c.steered) }) {
+			return false, "conversation loop stopped"
+		}
+		return n == 0, fmt.Sprint(n)
 	})
 	if err := f.store.SendReply(id, a, "reply"); err != nil {
 		t.Fatal(err)
