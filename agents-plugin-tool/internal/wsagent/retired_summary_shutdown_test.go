@@ -26,7 +26,6 @@ type retiredShutdownFixture struct {
 	hint          string
 	oldHolder     string
 	c             *conv
-	pool1         *controlledSummaryPool
 	release1      func()
 	cancelBackend *cancelRetiredClaudeBackend
 }
@@ -130,7 +129,6 @@ func setupRetiredSummaryShutdownFixture(t *testing.T, role string, wrapCancel bo
 		hint:          hint,
 		oldHolder:     h1,
 		c:             c,
-		pool1:         pool1,
 		release1:      release1,
 		cancelBackend: cancelBackend,
 	}
@@ -165,6 +163,12 @@ func assertRetiredPendingPreserved(t *testing.T, f *retiredShutdownFixture, when
 	}
 	if rec.PendingCompaction == nil || rec.PendingCompaction.Stage != compactStageRetired || !rec.PendingCompaction.Resume || rec.PendingCompaction.Hint != f.hint {
 		t.Fatalf("%s: persisted PendingCompaction = %+v, want stage=%q resume=true hint=%q", when, rec.PendingCompaction, compactStageRetired, f.hint)
+	}
+	if got := f.c.lastError(); got != "" {
+		t.Fatalf("%s: unexpected lastErr = %q, want empty", when, got)
+	}
+	if st := f.h.state(f.id); st.Error != "" {
+		t.Fatalf("%s: unexpected State.Error = %q, want empty", when, st.Error)
 	}
 }
 
@@ -217,7 +221,21 @@ func assertRetiredHandoffSurvivesCloseAndRestoresOnRestart(t *testing.T, f *reti
 			t.Fatalf("resumed continuation missing %q:\n%s", want, cont)
 		}
 	}
-	assertCheckpointHint(t, "restarted retired checkpoint", cont, f.hint, f.key)
+	const (
+		checkpointOpenPrefix = `<compaction-checkpoint role="`
+		checkpointCloseTag   = `</compaction-checkpoint>`
+	)
+	openIdx := strings.Index(cont, checkpointOpenPrefix)
+	if openIdx < 0 {
+		t.Fatalf("resumed continuation missing %s...> delimiter:\n%s", checkpointOpenPrefix, cont)
+	}
+	tagEndRel := strings.IndexByte(cont[openIdx:], '>')
+	closeRel := strings.Index(cont[openIdx:], checkpointCloseTag)
+	if tagEndRel < 0 || closeRel < 0 || closeRel < tagEndRel {
+		t.Fatalf("resumed continuation missing framed <compaction-checkpoint role=...>...</compaction-checkpoint> delimiters:\n%s", cont)
+	}
+	checkpoint := cont[openIdx : openIdx+closeRel+len(checkpointCloseTag)]
+	assertCheckpointHint(t, "restarted retired checkpoint", checkpoint, f.hint, f.key)
 
 	if pc := f.h.record(f.id).PendingCompaction; pc != nil {
 		t.Fatalf("PendingCompaction after restart continuation = %+v, want nil", pc)
