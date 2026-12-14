@@ -302,12 +302,15 @@ func (i *segmentInventory) forgetRaw(id segmentIdentity) {
 	entry.raw = false
 	i.rawBytes -= entry.rawSize
 	if entry.archiveName == "" {
-		delete(i.entries, id)
+		i.deleteEntry(id)
 	} else {
-		i.entries[id] = entry
+		i.putEntry(entry)
 	}
 	if i.raw[id.dir][id.seq] == id {
 		delete(i.raw[id.dir], id.seq)
+		if len(i.raw[id.dir]) == 0 {
+			delete(i.raw, id.dir)
+		}
 	}
 	i.changed(id.dir)
 	i.recountCandidates(id.dir)

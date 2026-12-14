@@ -41,7 +41,7 @@ func TestTierBadgeGlobalForgivingLoader(t *testing.T) {
 	if len(badges) != 1 || badges["work"].Text != "G2" {
 		t.Fatal(badges)
 	}
-	if got := resolveTierBadge("work", badges); got == nil || got.FG != "#000000" {
+	if got := resolveTierBadge("work", "", "codex", badges); got == nil || got.FG != "#000000" {
 		t.Fatal(got)
 	}
 	if err = os.WriteFile(path, []byte(`{`), 0600); err != nil {
@@ -157,7 +157,7 @@ func TestTierBadgeRealLoaderRefreshAndOldWriterDeletion(t *testing.T) {
 	write(`{"future":true,"bundles":{"work":{},"keep":{}}}`)
 	c := &tierBadgeCache{}
 	t.Cleanup(c.close)
-	refresh := func(now time.Time) wsconfig.TierRoutingBadges {
+	refresh := func(now time.Time) tierBadgeMap {
 		c.get(opts, now)
 		waitBadgeCache(t, c)
 		return c.get(opts, now)
@@ -180,7 +180,7 @@ func TestTierBadgeRealLoaderRefreshAndOldWriterDeletion(t *testing.T) {
 	// An old writer leaves the badge sibling untouched when removing routing.
 	write(`{"future":{"new":true},"bundles":{"keep":{}}}`)
 	got := refresh(testNow.Add(150 * time.Second))
-	if len(got) != 1 || got["keep"].Text != "CD" || resolveTierBadge("work", got) != nil {
+	if len(got) != 1 || got["keep"].Text != "CD" || resolveTierBadge("work", "", "codex", got) != nil {
 		t.Fatal(got)
 	}
 	wsconfig.CloseWatchers()
@@ -199,5 +199,132 @@ func TestTierBadgeRealLoaderRefreshAndOldWriterDeletion(t *testing.T) {
 	wsconfig.InvalidatePath(path)
 	if got := loadTierBadges(opts); len(got) != 0 {
 		t.Fatal(got)
+	}
+}
+
+func TestTierBadgePageReaderSlotProvenance(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		source      string
+		wantSize    string
+		wantText    string
+		hudSize     string
+		hudWantText string
+	}{
+		{"session-meta-custom", "session-meta", "small", "S1", "small", "S1"},
+		{"session-meta-harness", "session-meta", "medium", "", "medium", ""},
+		{"record-snapshot-custom", "record-snapshot", "small", "S1", "small", "S1"},
+		{"disk-record-fallback", "disk-record", "large", "DF", "large", "DF"},
+		{"cleared-meta", "cleared-meta", "", "", "small", "S1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, project := t.TempDir(), t.TempDir()
+			writeTestReg(t, dir, Registration{ReplyID: "badgelead", Harness: "codex", Agent: true, Hosted: true, Project: project, RegisteredAt: stampFor(testNow)})
+			snap := liveSnap(testNow, wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}})
+			snap.Agents = []wslive.Agent{{ID: "pi:child", AgentKind: wslive.AgentKindPi, Harness: "claude", TierBundle: "multi", TierBundleTier: tc.hudSize, Status: wslive.StatusRunning}}
+			writeSnapshot(t, dir, "badgelead", snap)
+			raw := []byte(`{"id":"badgelead","lead":true,"backend":"codex","tier_bundle":"multi","tier_bundle_tier":"` + tc.wantSize + `"}`)
+			if err := os.WriteFile(filepath.Join(SessionDir(dir, "badgelead"), AgentRecordFileName), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			pages := newPageFake()
+			pages.setPage("badgelead", PageContent{})
+			index := NewIndex(IndexOptions{Dir: dir, Source: pages, Now: func() time.Time { return testNow }})
+			index.Refresh()
+			cache := tierBadgeCache{badges: badgeSlotTestMap(), next: testNow.Add(time.Hour)}
+			r := pageReader{dir: dir, index: index, source: pages, now: func() time.Time { return testNow }, snapshots: &SnapshotCache{}, badges: &cache, harnesses: hudTestHarnesses()}
+			wantSlug := "multi"
+			switch tc.source {
+			case "session-meta":
+				r.agents = bootstrapMetaHost{meta: AgentSessionMeta{TierBundle: "multi", TierBundleTier: tc.wantSize}, found: true}
+			case "record-snapshot":
+				r.agents = &stubAgentMetaHost{records: map[string]AgentRecordSnapshot{"badgelead": {TierBundle: "multi", TierBundleTier: tc.wantSize, Lead: true}}}
+			case "cleared-meta":
+				r.agents = bootstrapMetaHost{found: true}
+				wantSlug = ""
+			}
+			v, ok := r.session("badgelead")
+			if !ok {
+				t.Fatal("missing view")
+			}
+			wantBadge := tc.wantText != ""
+			if v.TierBundle != wantSlug || v.TierBundleTier != tc.wantSize || (v.Badge != nil) != wantBadge {
+				t.Fatalf("view = (%q,%q,%+v), want (%q,%q,badge=%v)", v.TierBundle, v.TierBundleTier, v.Badge, wantSlug, tc.wantSize, wantBadge)
+			}
+			if wantBadge && v.Badge.Text != tc.wantText {
+				t.Fatalf("view badge text = %q, want %q", v.Badge.Text, tc.wantText)
+			}
+			if len(v.Tree.HUD.Roots) != 1 || v.Tree.HUD.Roots[0].TierBundle != "multi" || v.Tree.HUD.Roots[0].TierBundleTier != tc.hudSize {
+				t.Fatalf("hud node provenance = %+v", v.Tree.HUD.Roots)
+			}
+			hudWantBadge := tc.hudWantText != ""
+			if (v.Tree.HUD.Roots[0].Badge != nil) != hudWantBadge || (hudWantBadge && v.Tree.HUD.Roots[0].Badge.Text != tc.hudWantText) {
+				t.Fatalf("hud node badge = %+v, want text=%q", v.Tree.HUD.Roots[0].Badge, tc.hudWantText)
+			}
+		})
+	}
+}
+
+func TestTierBadgeRealLoaderTierOnlyAndLegacyDeletion(t *testing.T) {
+	t.Cleanup(wsconfig.CloseWatchers)
+	opts := wsconfig.Options{ConfigHome: wstestutil.CanonicalTempDir(t)}
+	path, err := wsconfig.GlobalPath(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(routing string) {
+		t.Helper()
+		raw := `{"structured_overrides":{"agent.tier_routing":` + routing + `,"agent.tier_routing_badges":{"multi":{"text":"DF","color":"#123456"}},"agent.tier_routing_tier_badges":{"multi":{"small":{"mode":"custom","text":"S1","color":"#abcdef"},"medium":{"mode":"harness"}},"tieronly":{"small":{"mode":"custom","text":"T1","color":"#223344"}}}}}`
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		wsconfig.InvalidatePath(path)
+	}
+	write(`{"bundles":{"multi":{"slots":{"small":{},"medium":{}}},"tieronly":{"slots":{"small":{}}}}}`)
+	c := &tierBadgeCache{}
+	t.Cleanup(c.close)
+	refresh := func(now time.Time) tierBadgeMap {
+		c.get(opts, now)
+		waitBadgeCache(t, c)
+		return c.get(opts, now)
+	}
+	got := refresh(testNow)
+	if b := resolveTierBadge("tieronly", "small", "codex", got); b == nil || b.Text != "T1" {
+		t.Fatalf("tier-only slug = %+v", b)
+	}
+	if b := resolveTierBadge("multi", "small", "codex", got); b == nil || b.Text != "S1" {
+		t.Fatalf("multi custom slot = %+v", b)
+	}
+	if b := resolveTierBadge("multi", "medium", "codex", got); b != nil {
+		t.Fatalf("multi harness slot = %+v, want nil", b)
+	}
+
+	// Unchanged refreshes perform zero file I/O.
+	wsconfig.InvalidatePath(path)
+	loadTierBadges(opts)
+	before := wsstate.FileIOCounters()["file_io_total"]
+	for i := 1; i <= 4; i++ {
+		if m := refresh(testNow.Add(time.Duration(i) * 30 * time.Second)); len(m) != 2 {
+			t.Fatalf("unchanged refresh %d: %+v", i, m)
+		}
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("unchanged refreshes performed %d file ops", delta)
+	}
+
+	// Legacy writer removes medium slot from multi and turns tieronly into single-slot without touching tier_badges.
+	write(`{"bundles":{"multi":{"slots":{"small":{}}},"tieronly":{"harness":"codex","model":"m"}}}`)
+	got = refresh(testNow.Add(150 * time.Second))
+	if _, hasTierOnly := got["tieronly"]; hasTierOnly {
+		t.Fatalf("legacy single-slot kept tier-only override: %+v", got)
+	}
+	if _, hasMedium := got["multi"].Slots["medium"]; hasMedium {
+		t.Fatalf("deleted slot remained: %+v", got["multi"])
+	}
+	if b := resolveTierBadge("multi", "small", "codex", got); b == nil || b.Text != "S1" {
+		t.Fatalf("remaining slot lost: %+v", b)
+	}
+	if b := resolveTierBadge("multi", "medium", "codex", got); b == nil || b.Text != "DF" {
+		t.Fatalf("removed slot did not fall back to bundle default: %+v", b)
 	}
 }

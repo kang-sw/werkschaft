@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process');
 const { tmp } = require('./runtime-harness.cjs');
 const { zipArchive, peExecutable } = require('./e1-fakes.cjs');
 const portable = require('../electron/update-portable.cjs');
+const { waitBudgetMs } = require('../../internal/wstestutil/js/testwait.cjs');
 
 function archive({ marker = 'portable', exe = peExecutable() } = {}) {
   return zipArchive([{ name: 'Werkschaft/' }, { name: 'Werkschaft/werkschaft-desktop.exe', body: exe },
@@ -125,7 +126,7 @@ test('invalid marker/exe/archive and helper-spawn failures leave old install and
 });
 
 test('native Windows helper waits for running exe, retains data, rolls back failed swap and relaunches',
-  { skip: process.platform !== 'win32', timeout: 30000 }, async t => {
+  { skip: process.platform !== 'win32', timeout: waitBudgetMs() }, async t => {
     for (const failSwap of [false, true]) {
       const root = tmp(t, 'desktop-update-'), target = path.join(root, 'App with spaces'), work = path.join(root, 'update');
       fs.mkdirSync(target); fs.mkdirSync(work);
@@ -185,7 +186,7 @@ test('junction install and canonical selected cache retain the custom root', asy
 });
 
 test('native rollback preserves live data during a transient target lock and restores the old install',
-  { skip: process.platform !== 'win32', timeout: 30000 }, async t => {
+  { skip: process.platform !== 'win32', timeout: waitBudgetMs() }, async t => {
     const root = tmp(t, 'desktop-rollback-'), target = path.join(root, 'App'), work = path.join(root, 'update');
     fs.mkdirSync(target); fs.mkdirSync(work);
     fs.copyFileSync(process.execPath, path.join(target, 'werkschaft-desktop.exe'));

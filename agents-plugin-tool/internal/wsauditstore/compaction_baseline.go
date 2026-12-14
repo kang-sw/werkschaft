@@ -110,17 +110,20 @@ func (i *segmentInventory) sessionFence(dir string) (sessionRev, globalRev uint6
 
 func (i *segmentInventory) rawSnapshot(dir string) ([]retainedSegment, uint64) {
 	i.mu.RLock()
-	var raw []retainedSegment
-	for _, seg := range i.entries {
-		if seg.raw && seg.id.dir == dir {
-			raw = append(raw, retainedSegment{
-				id:      seg.id,
-				session: seg.session,
-				rawSize: seg.rawSize,
-				raw:     true,
-				sealed:  seg.sealed,
-			})
+	bySeq := i.raw[dir]
+	raw := make([]retainedSegment, 0, len(bySeq))
+	for _, id := range bySeq {
+		seg := i.entries[id]
+		if !seg.raw {
+			continue
 		}
+		raw = append(raw, retainedSegment{
+			id:      seg.id,
+			session: seg.session,
+			rawSize: seg.rawSize,
+			raw:     true,
+			sealed:  seg.sealed,
+		})
 	}
 	sessionRev := i.sessionRevisions[dir]
 	i.mu.RUnlock()

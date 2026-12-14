@@ -107,20 +107,40 @@ func (s *Store) recoverHistoryTail(info *sessionInfo, dir string) *ring {
 	return r
 }
 
-func (s *Store) inventoryRawSegments(dir string) []segment {
-	entries, _ := s.segments.snapshot(dir)
-	var segs []segment
-	for _, entry := range entries {
-		if !entry.raw {
-			continue
+func (s *Store) recoverHistoryTailMetadata(info *sessionInfo, dir string) *ring {
+	if s.opts.retentionRecover != nil {
+		s.opts.retentionRecover()
+	}
+	var r *ring
+	if info.scanned {
+		if segs := s.inventoryRawSegments(info.dir); len(segs) > 0 {
+			var notExist bool
+			r, notExist = recoverTailMetadataFromSegments(info.session, dir, segs, true, info.history.Load())
+			if r == nil && notExist {
+				r = recoverTailMetadata(info.session, dir, info.history.Load())
+			}
+		} else {
+			r = recoverTailMetadata(info.session, dir, info.history.Load())
 		}
+	} else {
+		r = recoverTailMetadata(info.session, dir, info.history.Load())
+	}
+	if r != nil {
+		s.restoreHistory(info, r, r.segs)
+	}
+	return r
+}
+
+func (s *Store) inventoryRawSegments(dir string) []segment {
+	entries, _ := s.segments.rawSnapshot(dir)
+	segs := make([]segment, 0, len(entries))
+	for _, entry := range entries {
 		segs = append(segs, segment{
 			seq:      entry.id.seq,
 			size:     entry.rawSize,
 			modified: entry.sealTime(),
 		})
 	}
-	sort.Slice(segs, func(i, j int) bool { return segs[i].seq < segs[j].seq })
 	return segs
 }
 

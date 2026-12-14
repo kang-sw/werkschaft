@@ -148,6 +148,7 @@ func TestDashboardSettingsUICatalogTierRoutingSection(t *testing.T) {
 	want := []string{
 		wsconfig.ItemAgentTierRouting + "/tier_routing/",
 		wsconfig.ItemAgentTierRoutingBadges + "/text/tier_routing",
+		wsconfig.ItemAgentTierRoutingTierBadges + "/text/tier_routing",
 		wsconfig.ItemAgentTierRoutingExpose + "/toggle/",
 		wsconfig.ItemAgentTierRoutingGuidance + "/textarea/",
 		wsconfig.ItemAgentRejectBareSpawnTier + "/toggle/",

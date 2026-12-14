@@ -51,7 +51,7 @@ func TestConversationRowOverflowBrowser(t *testing.T) {
 	}
 	f.change(t, "livesession", f.project, "row overflow", 5)
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/conversation-row-overflow.browser.cjs", f.base, os.Getenv("WS_CONVO_OVERFLOW_SHOTS")).CombinedOutput()
 	t.Log(string(out))

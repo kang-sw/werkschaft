@@ -235,6 +235,9 @@ func TestDoExecLaunchLargeStdoutKeepsPreview(t *testing.T) {
 }
 
 func TestDoExecLockedLargeStdoutKeepsPreview(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping ws-mcp binary build in -short mode")
+	}
 	binary := filepath.Join(t.TempDir(), "ws-mcp")
 	if runtime.GOOS == "windows" {
 		binary += ".exe"

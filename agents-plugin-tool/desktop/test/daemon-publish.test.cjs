@@ -9,6 +9,7 @@ const cp = require('node:child_process');
 const { tmp, manualClock } = require('./runtime-harness.cjs');
 const { EXLOCK, hashFile, acquirePublisher, selectWindowsBinary } = require('../electron/daemon-publish.cjs');
 const { launchCandidate, runStarter } = require('../electron/daemon-launch.cjs');
+const { waitBudgetMs } = require('../../internal/wstestutil/js/testwait.cjs');
 const timers = { setTimeout, clearTimeout };
 
 function fixture(t) {
@@ -154,7 +155,7 @@ test('real serving process returns at outcome, remains alive, and is never timed
 });
 
 
-test('native Windows CreateFile share zero excludes Node EXLOCK until close', { skip: process.platform !== 'win32', timeout: 15000 }, async t => {
+test('native Windows CreateFile share zero excludes Node EXLOCK until close', { skip: process.platform !== 'win32', timeout: waitBudgetMs() }, async t => {
   const f = fixture(t), lock = path.join(f.bin, 'ws-mcp-dashboard.publish.lock');
   const script = "$ErrorActionPreference='Stop';$f=[IO.File]::Open($env:WS_TEST_PUBLISH_LOCK,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None);[Console]::WriteLine('held');[Console]::ReadLine()|Out-Null;$f.Dispose()";
   const holder = cp.spawn('powershell.exe', ['-NoProfile', '-Command', script], {

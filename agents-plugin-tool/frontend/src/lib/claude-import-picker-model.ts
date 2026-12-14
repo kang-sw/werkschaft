@@ -22,6 +22,7 @@ export interface ClaudeImportLaunchSpec {
   conversation_history: boolean;
   dashboard_control: boolean;
   tier_bundle: string;
+  tier_bundle_tier?: string;
 }
 
 export interface ClaudeImportOpenDetail {
@@ -345,25 +346,31 @@ export function buildJobRequestBody(
     source.kind === "manual_id"
       ? { file_path: "", session_id: source.session_id }
       : { file_path: source.file_path, session_id: "" };
+  const tierBundle = String(launch.tier_bundle ?? "");
+  const tierBundleTier = String(launch.tier_bundle_tier ?? "").trim();
+  const normalizedLaunch: ClaudeImportLaunchSpec = {
+    root: String(launch.root ?? ""),
+    harness: String(launch.harness ?? ""),
+    provider: String(launch.provider ?? ""),
+    model: String(launch.model ?? ""),
+    effort: String(launch.effort ?? ""),
+    label: String(launch.label ?? ""),
+    permission_level: String(launch.permission_level ?? ""),
+    permission_full_ack: Boolean(launch.permission_full_ack),
+    approval_strategy: String(launch.approval_strategy ?? ""),
+    permission_mode: String(launch.permission_mode ?? ""),
+    isolation: Boolean(launch.isolation),
+    whiteboard_first: Boolean(launch.whiteboard_first),
+    conversation_history: Boolean(launch.conversation_history),
+    dashboard_control: Boolean(launch.dashboard_control),
+    tier_bundle: tierBundle,
+  };
+  if (tierBundle.trim() && tierBundleTier) {
+    normalizedLaunch.tier_bundle_tier = tierBundleTier;
+  }
   return {
     source: wireSource,
-    launch: {
-      root: String(launch.root ?? ""),
-      harness: String(launch.harness ?? ""),
-      provider: String(launch.provider ?? ""),
-      model: String(launch.model ?? ""),
-      effort: String(launch.effort ?? ""),
-      label: String(launch.label ?? ""),
-      permission_level: String(launch.permission_level ?? ""),
-      permission_full_ack: Boolean(launch.permission_full_ack),
-      approval_strategy: String(launch.approval_strategy ?? ""),
-      permission_mode: String(launch.permission_mode ?? ""),
-      isolation: Boolean(launch.isolation),
-      whiteboard_first: Boolean(launch.whiteboard_first),
-      conversation_history: Boolean(launch.conversation_history),
-      dashboard_control: Boolean(launch.dashboard_control),
-      tier_bundle: String(launch.tier_bundle ?? ""),
-    },
+    launch: normalizedLaunch,
   };
 }
 

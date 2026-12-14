@@ -47,6 +47,7 @@ type archiveCopyInfo struct {
 type segmentInventory struct {
 	mu                sync.RWMutex
 	entries           map[segmentIdentity]retainedSegment
+	byDir             map[string]map[segmentIdentity]struct{}
 	raw               map[string]map[uint64]segmentIdentity
 	revision          uint64
 	candidateRevision uint64
@@ -59,7 +60,81 @@ type segmentInventory struct {
 
 func newSegmentInventory() *segmentInventory {
 	return &segmentInventory{sessionRevisions: map[string]uint64{}, entries: map[segmentIdentity]retainedSegment{},
-		raw: map[string]map[uint64]segmentIdentity{}, floors: map[string]uint64{}, sessionCandidates: map[string]int{}}
+		byDir: map[string]map[segmentIdentity]struct{}{}, raw: map[string]map[uint64]segmentIdentity{},
+		floors: map[string]uint64{}, sessionCandidates: map[string]int{}}
+}
+
+// putEntry stores seg in entries and maintains the per-dir secondary index.
+// Caller must hold i.mu.Lock().
+func (i *segmentInventory) putEntry(seg retainedSegment) {
+	i.entries[seg.id] = seg
+	ids := i.byDir[seg.id.dir]
+	if ids == nil {
+		ids = make(map[segmentIdentity]struct{}, 4)
+		i.byDir[seg.id.dir] = ids
+	}
+	ids[seg.id] = struct{}{}
+}
+
+// deleteEntry removes id from entries and the per-dir secondary index.
+// Caller must hold i.mu.Lock().
+func (i *segmentInventory) deleteEntry(id segmentIdentity) {
+	delete(i.entries, id)
+	if ids := i.byDir[id.dir]; ids != nil {
+		delete(ids, id)
+		if len(ids) == 0 {
+			delete(i.byDir, id.dir)
+		}
+	}
+}
+
+// maxRawSeq returns the highest RAW segment sequence for dir without allocating
+// or scanning other sessions' entries.
+func (i *segmentInventory) maxRawSeq(dir string) (uint64, bool) {
+	i.mu.RLock()
+	bySeq := i.raw[dir]
+	var maxSeq uint64
+	found := false
+	for seq, id := range bySeq {
+		if i.entries[id].raw && (!found || seq > maxSeq) {
+			maxSeq = seq
+			found = true
+		}
+	}
+	i.mu.RUnlock()
+	return maxSeq, found
+}
+
+// lookupRaw returns the live RAW entry for id if it still exists as RAW.
+func (i *segmentInventory) lookupRaw(id segmentIdentity) (retainedSegment, bool) {
+	i.mu.RLock()
+	seg, ok := i.entries[id]
+	i.mu.RUnlock()
+	if !ok || !seg.raw {
+		return retainedSegment{}, false
+	}
+	return seg, true
+}
+
+// lookupLive resolves the current inventory entry for seg (falling back to the
+// live RAW identity for (dir, seq) if sealing replaced an unsealed tail's mtime)
+// and clones archiveCopies so callers can iterate safely after releasing mu.
+func (i *segmentInventory) lookupLive(seg retainedSegment) (retainedSegment, bool) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	current, ok := i.entries[seg.id]
+	if !ok && seg.raw {
+		if id, ok2 := i.raw[seg.id.dir][seg.id.seq]; ok2 {
+			current, ok = i.entries[id]
+		}
+	}
+	if !ok {
+		return retainedSegment{}, false
+	}
+	if len(current.archiveCopies) > 0 {
+		current.archiveCopies = append([]archiveCopyInfo(nil), current.archiveCopies...)
+	}
+	return current, true
 }
 
 func (i *segmentInventory) snapshot(dir string) ([]retainedSegment, uint64) {
@@ -69,18 +144,29 @@ func (i *segmentInventory) snapshot(dir string) ([]retainedSegment, uint64) {
 
 func (i *segmentInventory) snapshotWithSessionRev(dir string) ([]retainedSegment, uint64, uint64) {
 	i.mu.RLock()
-	out := make([]retainedSegment, 0)
-	for _, seg := range i.entries {
-		if dir == "" || seg.id.dir == dir {
-			seg.archiveCopies = append([]archiveCopyInfo(nil), seg.archiveCopies...)
+	var out []retainedSegment
+	var sessionRev uint64
+	if dir == "" {
+		out = make([]retainedSegment, 0, len(i.entries))
+		for _, seg := range i.entries {
+			if len(seg.archiveCopies) > 0 {
+				seg.archiveCopies = append([]archiveCopyInfo(nil), seg.archiveCopies...)
+			}
 			out = append(out, seg)
 		}
-	}
-	rev := i.revision
-	sessionRev := uint64(0)
-	if dir != "" {
+	} else {
+		ids := i.byDir[dir]
+		out = make([]retainedSegment, 0, len(ids))
+		for id := range ids {
+			seg := i.entries[id]
+			if len(seg.archiveCopies) > 0 {
+				seg.archiveCopies = append([]archiveCopyInfo(nil), seg.archiveCopies...)
+			}
+			out = append(out, seg)
+		}
 		sessionRev = i.sessionRevisions[dir]
 	}
+	rev := i.revision
 	i.mu.RUnlock()
 	sort.Slice(out, func(a, b int) bool {
 		x, y := out[a].id, out[b].id
@@ -179,7 +265,7 @@ func (i *segmentInventory) syncRawFloor(dir, session string, segs []segment, flo
 		entry.id, entry.session = id, session
 		entry.raw, entry.rawSize, entry.sealed = true, seg.size, sealed
 		i.rawBytes += seg.size
-		i.entries[id] = entry
+		i.putEntry(entry)
 	}
 	for seq, id := range old {
 		if replacement, ok := next[seq]; ok && replacement == id {
@@ -190,9 +276,9 @@ func (i *segmentInventory) syncRawFloor(dir, session string, segs []segment, flo
 			entry.raw = false
 			i.changedFor(dir, all)
 			if entry.archiveName == "" {
-				delete(i.entries, id)
+				i.deleteEntry(id)
 			} else {
-				i.entries[id] = entry
+				i.putEntry(entry)
 			}
 		}
 	}
@@ -222,7 +308,7 @@ func (i *segmentInventory) addArchive(seg retainedSegment) bool {
 	}
 	entry.archiveCopies = append(entry.archiveCopies, archiveCopyInfo{seg.archiveName, seg.archiveSize})
 	entry.archiveSize += seg.archiveSize
-	i.entries[seg.id] = entry
+	i.putEntry(entry)
 	i.changed(seg.id.dir)
 	return true
 }
@@ -231,15 +317,15 @@ func (i *segmentInventory) removeSession(dir string) int64 {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	var bytes int64
-	for id, seg := range i.entries {
-		if id.dir == dir {
-			bytes += seg.archiveSize
-			if seg.raw {
-				i.rawBytes -= seg.rawSize
-			}
-			delete(i.entries, id)
+	for id := range i.byDir[dir] {
+		seg := i.entries[id]
+		bytes += seg.archiveSize
+		if seg.raw {
+			i.rawBytes -= seg.rawSize
 		}
+		delete(i.entries, id)
 	}
+	delete(i.byDir, dir)
 	delete(i.raw, dir)
 	i.candidateCount -= i.sessionCandidates[dir]
 	delete(i.sessionCandidates, dir)

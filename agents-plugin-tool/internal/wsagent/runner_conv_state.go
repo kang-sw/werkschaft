@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -84,7 +85,7 @@ func (c *conv) consumeHeldRecordsLocked(recs []wsinbox.Record) {
 // companionChoiceReadback holds only immutable selection values, never pointers
 // into the provisional record or its process state.
 type companionChoiceReadback struct {
-	profile, backend, model, provider, effort, tier, tierBundle string
+	profile, backend, model, provider, effort, tier, tierBundle, tierBundleTier string
 }
 
 func (c *conv) state() State { return c.stateWithKeyCheck(true) }
@@ -211,7 +212,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	if accepted := c.pendingCompanionChoice; accepted != nil {
 		st.Profile, st.Backend = accepted.profile, accepted.backend
 		st.Model, st.Provider, st.Effort = accepted.model, accepted.provider, accepted.effort
-		st.Tier, st.TierBundle = accepted.tier, accepted.tierBundle
+		st.Tier, st.TierBundle, st.TierBundleTier = accepted.tier, accepted.tierBundle, accepted.tierBundleTier
 	}
 	c.mu.Unlock()
 	if c.r.escalations != nil && st.Parent == nil && st.Lead {
@@ -586,7 +587,12 @@ func (c *conv) applyCoalesced(ev wslive.Event, quiet bool) {
 	c.applyMode(ev, quiet, true, false)
 }
 
+const compactFailedFallbackText = "compaction failed without a reported reason"
+
 func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd, ramOnly bool) {
+	if ev.Kind == wslive.KindCompact && ev.Phase == wslive.CompactFailed && strings.TrimSpace(ev.Text) == "" {
+		ev.Text = compactFailedFallbackText
+	}
 	if ev.Kind == wslive.KindCommands {
 		c.setStatus(func() { c.offeredCommands = slices.Clone(ev.Commands) })
 	}

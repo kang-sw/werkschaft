@@ -388,6 +388,9 @@ func TestWave2aExecLockedValidationAndFormatting(t *testing.T) {
 }
 
 func TestExecLockedLegacyLaneTolerance(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping ws-mcp binary build in -short mode")
+	}
 	binary := sharedExecLockedTestBin(t)
 	fx := newLockedMCPFixture(t, binary)
 	for _, lane := range []any{"parallel", "lite", "../lane", nil, 17} {
