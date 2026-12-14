@@ -1,10 +1,10 @@
 package mcp
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io/fs"
 	"os"
 	"regexp"
 	"slices"
@@ -263,13 +263,12 @@ func newSessionStore() *sessionStore {
 	return &sessionStore{}
 }
 
-// mint generates a unique session key and writes its key.json.
+// mint generates a unique session key and stores its identity in sessions.db.
 //
-// Uniqueness is claimed at the filesystem level (claimKey): creating the key's
-// directory is atomic, so two processes (or goroutines) generating the same
-// candidate cannot both succeed — the loser retries with a fresh candidate. A
-// candidate a legacy record file already holds is taken too. Only the split
-// layout is ever minted into.
+// Uniqueness is claimed atomically in sessions.db (claimKey), checking any
+// unimported legacy record paths while migration is incomplete so two callers
+// generating the same candidate cannot both succeed — the loser retries with a
+// fresh candidate. No legacy files are ever written.
 func (s *sessionStore) mint(root string, scope toolRole, parent string) (string, error) {
 	return s.mintWithPolicyParent(root, scope, parent, "")
 }
@@ -287,10 +286,6 @@ func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent
 	if err != nil {
 		return "", err
 	}
-	// dirs creates the split root once per store; the claim needs it now.
-	if err := os.MkdirAll(d.sessions, 0o755); err != nil {
-		return "", fmt.Errorf("create session keys dir: %w", err)
-	}
 	payload, err := json.Marshal(sessionKeyRecord{
 		SchemaVersion: sessionRecordSchemaVersion,
 		Root:          root,
@@ -302,8 +297,6 @@ func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent
 		return "", err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	const maxAttempts = 64
 	for i := 0; i < maxAttempts; i++ {
 		candidate, err := wskey.Generate()
@@ -360,7 +353,7 @@ func (s *sessionStore) inspect(key string) (entry sessionEntry, found, transient
 	if err != nil {
 		return sessionEntry{}, false, true
 	}
-	record, _, err := loadRecordWith(d, key, partKey, nil, s.readOnlyReader(d))
+	record, err := s.loadRecordWithBoard(d, key, partKey, nil, nil)
 	if errors.Is(err, errSessionUnreadable) {
 		return sessionEntry{}, false, true
 	}
@@ -429,9 +422,9 @@ func (s *sessionStore) intakeInspect(key string) (entry sessionEntry, found, tra
 // intakeEntry resolves key through the intake cache. A key not cached is
 // read from its record (inspect's answer) and cached when found; a cached
 // key is served as is until intakeRecheck passed since it was last seen,
-// and then its activity mark is stat-ed: gone drops it (not found), present
-// renews it, and a failed stat (a transient read) keeps serving it and
-// retries on the next call. touch marks the call as activity.
+// and then its activity mark is checked in sessions.db: gone drops it (not
+// found), present renews it, and a failed read (a transient error) keeps
+// serving it and retries on the next call. touch marks the call as activity.
 func (s *sessionStore) intakeEntry(key string, touch bool) (entry sessionEntry, found, transient bool) {
 	now := s.clock()
 	c := &s.intake
@@ -454,7 +447,7 @@ func (s *sessionStore) intakeEntry(key string, touch bool) (entry sessionEntry, 
 		if err != nil {
 			return cached.entry, true, false
 		}
-		mtime, present, ok := statActivityMark(d, key)
+		mtime, present, ok := s.readActivityMark(d, key, false)
 		if !ok {
 			return cached.entry, true, false
 		}
@@ -473,68 +466,191 @@ func (s *sessionStore) intakeEntry(key string, touch bool) (entry sessionEntry, 
 	return cached.entry, true, false
 }
 
-// statActivityMark stats key's activity mark (key.json, or a legacy record
-// file): its mtime when one exists, present false when neither does, and ok
-// false when a stat failed otherwise, which is neither present nor gone.
-func statActivityMark(d sessionDirs, key string) (mtime time.Time, present, ok bool) {
-	info, err := os.Stat(d.partPath(key, partKey))
-	if errors.Is(err, fs.ErrNotExist) {
-		info, err = os.Stat(d.legacyPath(key))
-	}
-	switch {
-	case err == nil:
-		return info.ModTime(), true, true
-	case errors.Is(err, fs.ErrNotExist):
+// readActivityMark reads key's last_touched_at from sessions.db (with
+// read-through import when incomplete). When validateIdentity is true it also
+// checks that identity parses, reusing any cached identity blob when present.
+func (s *sessionStore) readActivityMark(d sessionDirs, key string, validateIdentity bool) (mtime time.Time, present, ok bool) {
+	if !sessionKeyFilenamePattern.MatchString(key) {
 		return time.Time{}, false, true
 	}
-	return time.Time{}, false, false
+	var lastTouchedNS int64
+	err := s.withSessionDB(d, func(db *sessionDB) error {
+		if db == nil || db.db == nil {
+			return errSessionDBClosed
+		}
+		if err := db.ensureKey(key); err != nil {
+			return err
+		}
+		ctx := context.Background()
+		db.mu.Lock()
+		defer db.mu.Unlock()
+
+		if validateIdentity {
+			var cachedID []byte
+			if db.identity != nil {
+				cachedID, _ = db.getIdentityLocked(key)
+			}
+			if cachedID != nil {
+				if _, err := parseSessionIdentity(cachedID); err != nil {
+					return err
+				}
+				err := db.db.QueryRowContext(ctx, `SELECT last_touched_at FROM sessions WHERE key = ?`, key).Scan(&lastTouchedNS)
+				if errors.Is(err, sql.ErrNoRows) {
+					db.invalidateLocked(key)
+					return errSessionNotFound
+				}
+				return err
+			}
+			var idBlob []byte
+			err := db.db.QueryRowContext(ctx, `SELECT last_touched_at, identity FROM sessions WHERE key = ?`, key).Scan(&lastTouchedNS, &idBlob)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errSessionNotFound
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := parseSessionIdentity(idBlob); err != nil {
+				return err
+			}
+			db.putIdentityLocked(key, idBlob)
+			return nil
+		}
+
+		err := db.db.QueryRowContext(ctx, `SELECT last_touched_at FROM sessions WHERE key = ?`, key).Scan(&lastTouchedNS)
+		if errors.Is(err, sql.ErrNoRows) {
+			db.invalidateLocked(key)
+			return errSessionNotFound
+		}
+		return err
+	})
+	switch {
+	case err == nil:
+		return time.Unix(0, lastTouchedNS), true, true
+	case err == errSessionNotFound:
+		return time.Time{}, false, true
+	case isFutureSessionRecordVersionError(err) || errors.Is(err, errSessionDBNewerSchema):
+		return time.Time{}, false, true
+	default:
+		return time.Time{}, false, false
+	}
 }
 
-// recordMtime returns the mtime of key's activity mark (key.json, or a legacy
-// record file) and whether the record exists and parses. Unlike lookup it
-// never touches the record: an inspection read (such as worktree.list
-// reporting a lease holder) must not fabricate activity on the keys it
-// reports.
+// recordMtime returns key's last_touched_at from sessions.db and whether the
+// record exists and parses. Unlike lookup it never touches the record: an
+// inspection read (such as worktree.list reporting a lease holder) must not
+// fabricate activity on the keys it reports.
 func (s *sessionStore) recordMtime(key string) (time.Time, bool) {
 	d, err := s.dirs()
 	if err != nil {
 		return time.Time{}, false
 	}
-	if _, ok := s.readRecord(d, key, partKey); !ok {
+	mtime, present, ok := s.readActivityMark(d, key, true)
+	if !ok || !present {
 		return time.Time{}, false
 	}
-	_, info, ok := activityMark(d, key)
-	if !ok {
-		return time.Time{}, false
-	}
-	return info.ModTime(), true
+	return mtime, true
 }
 
-// children returns the descendants of parentKey from the key store (both
-// layouts; key.json alone per split record), ordered deterministically
-// (depth, then key). maxDepth bounds the walk: maxDepth >= 1 returns that
-// many levels; maxDepth <= 0 returns the full subtree. The queried key itself
-// is not included. A cycle guard prevents infinite loops on malformed parent
-// edges.
+// children returns the descendants of parentKey from sessions.db (merging
+// unimported legacy identities once per traversal while import is incomplete),
+// ordered deterministically (depth, then key). maxDepth bounds the walk:
+// maxDepth >= 1 returns that many levels; maxDepth <= 0 returns the full
+// subtree. The queried key itself is not included. A cycle guard prevents
+// infinite loops on malformed parent edges.
 //
-// The walk follows the lineage index (session_lineage.go) and reads only the
-// visited subtree's records, takes no s.mu, and stats each distinct child
-// root once. parentKey's own record is read first, so an unknown or
-// unreadable key answers empty without building the index. A child whose
-// record no longer names the edge's parent is skipped and its edge repaired
-// for the next call.
+// parentKey's own record is checked first, so an unknown key answers empty
+// without scanning legacy directories. Only parentKey is touched (outside
+// withSessionDB), and each distinct child root is statted once.
 func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild, error) {
 	d, err := s.dirs()
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := s.readRecord(d, parentKey, partKey); !ok {
+	if !sessionKeyFilenamePattern.MatchString(parentKey) {
 		return []sessionChild{}, nil
 	}
-	lineage := s.lineage(d)
-	if err := lineage.validate(s); err != nil {
+
+	var parentFound bool
+	children := []sessionChild{}
+	err = s.withSessionDB(d, func(db *sessionDB) error {
+		if db == nil || db.db == nil {
+			return errSessionDBClosed
+		}
+		if _, err := db.readParts(parentKey, partKey, nil); err != nil {
+			if err == errSessionNotFound {
+				return nil
+			}
+			return err
+		}
+		parentFound = true
+
+		legacyMap, err := db.legacyChildren()
+		if err != nil {
+			return err
+		}
+
+		type queued struct {
+			key   string
+			depth int
+		}
+		queue := []queued{{key: parentKey, depth: 0}}
+		visited := map[string]bool{parentKey: true}
+		for len(queue) > 0 {
+			current := queue[0]
+			queue = queue[1:]
+			if maxDepth >= 1 && current.depth == maxDepth {
+				continue
+			}
+			dbKids, err := db.childrenOf(current.key)
+			if err != nil {
+				return err
+			}
+			candidates := dbKids
+			if legacyKids := legacyMap[current.key]; len(legacyKids) > 0 {
+				candidates = make([]string, 0, len(dbKids)+len(legacyKids))
+				candidates = append(candidates, dbKids...)
+				for _, k := range legacyKids {
+					if !slices.Contains(dbKids, k) {
+						candidates = append(candidates, k)
+					}
+				}
+			}
+			for _, childKey := range candidates {
+				if visited[childKey] {
+					continue
+				}
+				record, err := db.readParts(childKey, partKey, nil)
+				if err != nil {
+					if err == errSessionNotFound {
+						continue
+					}
+					return err
+				}
+				if record.Parent != current.key {
+					continue
+				}
+				visited[childKey] = true
+				childDepth := current.depth + 1
+				children = append(children, sessionChild{
+					key:    childKey,
+					root:   record.Root,
+					scope:  toolRole(record.Scope),
+					parent: record.Parent,
+					depth:  childDepth,
+					note:   record.Note,
+				})
+				queue = append(queue, queued{key: childKey, depth: childDepth})
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
+	if !parentFound {
+		return []sessionChild{}, nil
+	}
+
 	// Touch only parentKey's own record: this is a read of parentKey's activity,
 	// not of every other session visited while walking its subtree.
 	s.touch(d, parentKey)
@@ -548,46 +664,8 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 		rootLive[root] = err == nil
 		return err == nil
 	}
-
-	type queued struct {
-		key   string
-		depth int
-	}
-	queue := []queued{{key: parentKey, depth: 0}}
-	visited := map[string]bool{parentKey: true}
-	children := []sessionChild{}
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-		if maxDepth >= 1 && current.depth == maxDepth {
-			continue
-		}
-		for _, childKey := range lineage.childrenOf(current.key) {
-			if visited[childKey] {
-				continue
-			}
-			record, ok := s.readRecord(d, childKey, partKey)
-			if !ok {
-				continue
-			}
-			if record.Parent != current.key {
-				lineage.repairEdge(childKey, record.Parent)
-				continue
-			}
-			visited[childKey] = true
-			childDepth := current.depth + 1
-			child := sessionChild{
-				key:    childKey,
-				root:   record.Root,
-				scope:  toolRole(record.Scope),
-				parent: record.Parent,
-				depth:  childDepth,
-				live:   live(record.Root),
-				note:   record.Note,
-			}
-			children = append(children, child)
-			queue = append(queue, queued{key: childKey, depth: childDepth})
-		}
+	for i := range children {
+		children[i].live = live(children[i].root)
 	}
 
 	sort.Slice(children, func(i, j int) bool {
