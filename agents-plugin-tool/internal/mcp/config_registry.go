@@ -307,6 +307,7 @@ var leadIdleTimeoutKey = declaredConfigKey{
 
 var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 	tierRoutingBadgesEntry(),
+	tierRoutingTierBadgesEntry(),
 	leadIdleTimeoutKey.entry(),
 	computerUsePathKey.entry(),
 	computerUseMirrorKey.entry(),

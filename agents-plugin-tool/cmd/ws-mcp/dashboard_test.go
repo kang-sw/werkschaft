@@ -19,6 +19,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wssplash"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -158,6 +159,7 @@ func dashboardTestEnv(t *testing.T) (env []string, dir string) {
 	overrides := testHomeOverrides(t.TempDir())
 	// CI Job Objects may deny breakaway; test daemons may live in the job.
 	overrides["WS_MCP_DAEMON_JOB_LIFETIME"] = "1"
+	overrides[wssplash.EnvNoSplash] = "1"
 	env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		_, replaced := overrides[testEnvKey(entry)]
 		return replaced

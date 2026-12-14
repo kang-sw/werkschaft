@@ -11,6 +11,7 @@ import (
 type sealedTailState struct {
 	recovered bool
 	rawData   bool
+	keepRAW   uint64
 }
 
 // sealClosedTail leaves a complete RAW recovery snapshot after the final data
@@ -52,7 +53,7 @@ func (s *Store) sealClosedTailState(info *sessionInfo) (sealedTailState, error) 
 	r := info.ring
 	cold := r == nil
 	if cold {
-		r = s.recoverHistoryTail(info, filepath.Join(s.opts.Root, info.dir))
+		r = s.recoverHistoryTailMetadata(info, filepath.Join(s.opts.Root, info.dir))
 		if r == nil {
 			info.evictFailed = true
 			return sealedTailState{}, errors.New("cannot recover the closed session tail")
@@ -61,6 +62,14 @@ func (s *Store) sealClosedTailState(info *sessionInfo) (sealedTailState, error) 
 	}
 	if dormant {
 		if err := s.dormantSealCovered(info, r); err != nil {
+			if errors.Is(err, errDormantUncovered) {
+				// freezeRingReadable already validated all RAW headers into
+				// info.retentionHeaders and r already holds the tail's metadata.
+				return sealedTailState{
+					recovered: true,
+					rawData:   len(r.segs) > 1 || (len(r.segs) == 1 && r.segs[0].content),
+				}, err
+			}
 			return sealedTailState{}, err
 		}
 	}
@@ -97,6 +106,7 @@ func (s *Store) sealClosedTailState(info *sessionInfo) (sealedTailState, error) 
 	defer func() { r.seal = seal }()
 	// The header snapshots pending boundaries and losses as well as events.
 	// It must land before clearing pending state or unlinking any data.
+	var keepRAW uint64
 	if tail.content || r.forceRotate || len(r.pendingLines()) > 0 {
 		r.forceRotate = true
 		_, err := r.write(nil, s.limits.SegmentBytes(), math.MaxInt64, nil)
@@ -129,10 +139,12 @@ func (s *Store) sealClosedTailState(info *sessionInfo) (sealedTailState, error) 
 			info.evictFailed = true
 			return sealedTailState{}, fmt.Errorf("seal closed session data: %w", sealErr)
 		}
+		keepRAW = r.segs[len(r.segs)-1].seq
 	}
 	res := sealedTailState{
-		recovered: cold,
+		recovered: true,
 		rawData:   len(r.segs) > 1 || (len(r.segs) == 1 && r.segs[0].content),
+		keepRAW:   keepRAW,
 	}
 	r.close()
 	info.markScanned()

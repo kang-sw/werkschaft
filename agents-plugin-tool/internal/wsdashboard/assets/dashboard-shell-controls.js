@@ -1,13 +1,16 @@
 
   // --- status-bar window camera --------------------------------
-  // #camera (right of #gear) arms an app-owned window through the Desktop
-  // bridge window.wsWindowCamera (WindowCamera: list, arm, cancel, onEvent,
-  // onCollect) when the host declares capture.window.v1; an older Desktop
-  // shows it disabled, a plain browser hides it. Entry pins the shown session
-  // frame and its generation (camGen, bumped on every swap, load, reload or
-  // drop); the frozen generation goes only to that frame (camera-frozen), and
-  // any change cancels. The controller lives in the lazily imported
-  // preview-region-capture module (mountShellCamera).
+  // #camera (right of #gear) captures an app-owned window through the Desktop
+  // bridge window.wsWindowCamera (WindowCamera: list, arm, optional capture,
+  // cancel, onEvent, onCollect) when the host declares capture.window.v1; an
+  // older Desktop shows it disabled, a plain browser hides it. Clicking a
+  // window in the picker captures immediately (falling back to arm on hosts
+  // without capture), and the always-on in-app freeze shortcut triggers the
+  // same instant capture from idle via a host "shortcut" event. Entry pins
+  // the shown session frame and its generation (camGen, bumped on every swap,
+  // load, reload or drop); the frozen generation goes only to that frame
+  // (camera-frozen), and any change cancels. The controller lives in the
+  // lazily imported preview-region-capture module (mountShellCamera).
   var shCamBtn = shell ? $("camera") : null, shCamCtl = null, shCamLoading = null;
   function shCamAvail() {
     var caps = window.WsDesktopCaps, cam = window.wsWindowCamera, present = !!(caps && caps.present());
@@ -59,21 +62,11 @@
   function shCamToast(text) {
     if (window.WsToast && typeof window.WsToast.show === "function") window.WsToast.show(text, { kind: "warn" });
   }
-  function shCamToggle() {
-    var st = shCamBtn.getAttribute("data-camera");
-    if ((!shCamCtl || shCamCtl.state() === "idle") && st !== "ready") {
-      if (st === "unavailable") shCamToast(wsT("js.camera.unavailable"));
-      else if (st === "nosession") shCamToast(wsT("js.camera.nosession"));
-      return;
-    }
-    // The receiver is pinned at the click, before any lazy import, so a
-    // session change while the module loads cancels rather than retargets.
-    var entry = shCamCtl && shCamCtl.state() !== "idle" ? null : shCamPin();
-    if (shCamCtl) { shCamCtl.toggle(entry); return; }
-    if (!entry) { shCamToast(wsT("js.camera.nosession")); return; }
+  function shCamMount() {
+    if (shCamCtl) return Promise.resolve(shCamCtl);
+    if (shCamLoading) return shCamLoading;
     var url = root.getAttribute("data-preview-region-module");
-    if (!url) { shCamToast(wsT("js.camera.failed")); return; }
-    if (shCamLoading) return; // the first click's load opens the picker
+    if (!url) { shCamToast(wsT("js.camera.failed")); return Promise.resolve(null); }
     shCamLoading = import(url).then(function (mod) {
       shCamCtl = mod.mountShellCamera({
         collect: function (target, guards) { return dcCollectCamera(mod, target, guards); },
@@ -98,12 +91,45 @@
         }
       });
       return shCamCtl;
-    }, function () {
+    }).catch(function () {
       shCamLoading = null;
       shCamToast(wsT("js.camera.failed"));
       return null;
     });
-    shCamLoading.then(function (ctl) { if (ctl) ctl.toggle(entry); });
+    return shCamLoading;
+  }
+  function shCamToggle() {
+    var st = shCamBtn.getAttribute("data-camera");
+    if ((!shCamCtl || shCamCtl.state() === "idle") && st !== "ready") {
+      if (st === "unavailable") shCamToast(wsT("js.camera.unavailable"));
+      else if (st === "nosession") shCamToast(wsT("js.camera.nosession"));
+      return;
+    }
+    // The receiver is pinned at the click, before any lazy import, so a
+    // session change while the module loads cancels rather than retargets.
+    var entry = shCamCtl && shCamCtl.state() !== "idle" ? null : shCamPin();
+    if (shCamCtl) { shCamCtl.toggle(entry); return; }
+    if (!entry) { shCamToast(wsT("js.camera.nosession")); return; }
+    if (shCamLoading) return; // the first click's load opens the picker
+    shCamMount().then(function (ctl) { if (ctl) ctl.toggle(entry); });
+  }
+  function shCamShortcut(target) {
+    if (!Number.isSafeInteger(target)) return;
+    if (shCamCtl) {
+      var st = shCamCtl.state();
+      if (st !== "idle" && st !== "picking") return;
+    } else if (shCamLoading) {
+      return; // first press is still loading the controller
+    }
+    var avail = shCamAvail();
+    if (avail === "unavailable") { shCamToast(wsT("js.camera.unavailable")); return; }
+    if (avail !== "ready") return;
+    // Pin the receiver before any lazy import so a session change while the
+    // module loads cancels rather than capturing into a different session.
+    var entry = shCamPin();
+    if (!entry) { shCamToast(wsT("js.camera.nosession")); return; }
+    if (shCamCtl) { shCamCtl.capture(target, entry); return; }
+    shCamMount().then(function (ctl) { if (ctl) ctl.capture(target, entry); });
   }
   // shCamFrameState takes the pinned frame's overlay report (camera-state).
   function shCamFrameState(ent, m) {
@@ -112,6 +138,13 @@
   if (shCamBtn) {
     shCamBtn.addEventListener("click", function (e) { e.preventDefault(); shCamToggle(); });
     doc.addEventListener("ws-shell-route", shCamSync);
+    if (window.wsWindowCamera && typeof window.wsWindowCamera.onEvent === "function") {
+      // Page-lifetime subscription: the shell document and its preload
+      // listener share a lifetime.
+      window.wsWindowCamera.onEvent(function (ev) {
+        if (ev && ev.type === "shortcut") shCamShortcut(ev.target);
+      });
+    }
     shCamSync();
   }
 

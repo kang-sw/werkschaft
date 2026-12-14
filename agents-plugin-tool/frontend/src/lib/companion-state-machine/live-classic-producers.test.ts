@@ -4,6 +4,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { createLiveSignals } from "./live-signals.ts";
 import type { StateMachineEvent } from "./types.ts";
+import { waitUntil } from "../../../../internal/wstestutil/js/testwait.mjs";
 
 function readAsset(name: string): string {
   return fs.readFileSync(new URL("../../../../internal/wsdashboard/assets/" + name, import.meta.url), "utf8");
@@ -147,7 +148,9 @@ test("dashboard-companion-stage-window.js reports real windowMode, scenery, weat
   });
 
   stageWindow.sync();
-  await new Promise(r => setTimeout(r, 15));
+  await waitUntil("stageWindow mount and weather subscription", () =>
+    signals.context().ui.windowMode === "menu-slot" && weatherCb !== null
+  );
 
   assert.equal(signals.context().ui.windowMode, "menu-slot");
   assert.equal(signals.context().scenery.sceneKind, "ocean");

@@ -22,7 +22,14 @@ function setup(t, overrides = {}) {
   const ipcMain = new FakeIpcMain();
   const contents = new FakeWebContents(CONNECT);
   const window = new FakeWindow(contents);
-  const runtime = { pin: null, pinned() { return this.pin; }, connects: [], async connect(intent) { this.connects.push(intent); } };
+  const runtime = Object.assign(new EventEmitter(), {
+    pin: null,
+    progress: null,
+    pinned() { return this.pin; },
+    startupProgress() { return this.progress; },
+    connects: [],
+    async connect(intent) { this.connects.push(intent); },
+  });
   const updater = Object.assign(new EventEmitter(), {
     current: { state: 'phase', phase: { phase: 'none' } },
     commands: [],
@@ -154,7 +161,35 @@ test('dispose removes every listener', (t) => {
   s.pages.dispose();
   for (const channel of [LOCAL_CHANNELS.INIT, LOCAL_CHANNELS.ACTION, LOCAL_CHANNELS.UPDATE]) assert.equal(s.ipcMain.listenerCount(channel), 0);
   assert.equal(s.updater.listenerCount('status'), 0);
+  assert.equal(s.runtime.listenerCount('startup-progress'), 0);
   assert.equal(s.contents.listenerCount('did-finish-load'), 0);
+});
+
+test('startup progress forwards runtime events, replays active state on reload, and suppresses when pinned', (t) => {
+  assert.equal(LOCAL_CHANNELS.STARTUP_PROGRESS, 'ws:local:startup-progress');
+  const s = setup(t);
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [], 'idle reload does not push null progress');
+
+  const step1 = { stage: 'lock', seq: 1, total: 7 };
+  s.runtime.emit('startup-progress', step1);
+  assert.deepEqual(s.pages.startupProgress(), step1);
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [step1, step1]);
+
+  s.runtime.pin = { url: 'http://127.0.0.1:39417/', origin: 'http://127.0.0.1:39417' };
+  s.runtime.emit('startup-progress', { stage: 'metadata', seq: 2, total: 7 });
+  assert.equal(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS).length, 2, 'nothing is pushed when pinned');
+
+  s.runtime.pin = null;
+  const normalized = s.pages.showStartupProgress({ stage: '  agents ', seq: 'bad', total: 7 });
+  assert.deepEqual(normalized, { stage: 'agents', seq: null, total: 7 });
+  s.runtime.emit('startup-progress', null);
+  assert.equal(s.pages.startupProgress(), null);
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS).slice(-2), [
+    { stage: 'agents', seq: null, total: 7 },
+    null,
+  ]);
 });
 
 // --- preload ---------------------------------------------------------------
@@ -206,14 +241,25 @@ test('werkschaftLocal sends actions on a live activation and replays pushes', (t
   local.action('retry');
   assert.equal(p.sent.length, 1, 'no activation, no action');
   p.push(LOCAL_CHANNELS.RECOVERY, { reason: 'early' });
+  p.push(LOCAL_CHANNELS.STARTUP_PROGRESS, { stage: 'metadata', seq: 2, total: 7 });
   const got = [];
   local.onRecovery((value) => got.push(value));
+  local.onStartupProgress((value) => got.push(['progress', value]));
   p.push(LOCAL_CHANNELS.RECOVERY, null);
+  p.push(LOCAL_CHANNELS.STARTUP_PROGRESS, null);
   local.onNotice((value) => got.push(['notice', value]));
   p.push(LOCAL_CHANNELS.NOTICE, 'copied');
-  assert.deepEqual(got, [{ reason: 'early' }, null, ['notice', 'copied']]);
+  assert.deepEqual(got, [
+    { reason: 'early' },
+    ['progress', { stage: 'metadata', seq: 2, total: 7 }],
+    null,
+    ['progress', null],
+    ['notice', 'copied'],
+  ]);
   local.onRecovery(() => { throw new Error('page bug'); });
   p.push(LOCAL_CHANNELS.RECOVERY, {});
+  local.onStartupProgress(() => { throw new Error('progress bug'); });
+  p.push(LOCAL_CHANNELS.STARTUP_PROGRESS, { stage: 'lock', seq: 1, total: 7 });
 });
 
 test('the update API appears with an offer and sends the fixed commands', (t) => {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
@@ -112,14 +113,36 @@ const (
 	// (its Conn would be unknown), so they are never refused for the lines
 	// filling the queue. Past it they coalesce (auditCapture.over).
 	auditControlItems = 64
-	// auditSinkTimeout bounds one sink call's context; the Sink contract
-	// already requires a prompt return.
+	// auditSinkTimeout bounds one routine sink call's context; the Sink
+	// contract already requires a prompt return.
 	auditSinkTimeout = time.Second
+	// auditCheckpointTimeout bounds the overall budget across all retry
+	// attempts and backoffs for committing one compaction checkpoint.
+	auditCheckpointTimeout = 15 * time.Second
 )
 
 // auditFenceWait bounds how long a kept line waits for the fence that
 // releases it; a test shortens it.
 var auditFenceWait = 2 * time.Second
+
+// auditCheckpointBackoff waits d between checkpoint commit retries unless ctx
+// ends first; a test replaces it to record backoffs without sleeping.
+var auditCheckpointBackoff = func(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
 
 // auditPendingBytes bounds the tee lines held for intervals no fence closed
 // yet. Without a kept line nothing waits on them, so no timer runs; one
@@ -328,26 +351,49 @@ func (c *auditCapture) commitCheckpoint(ctx context.Context, id wsaudit.SourceID
 	}
 }
 
+// writeCheckpoint commits one compaction checkpoint within a single
+// auditCheckpointTimeout budget, making up to 3 attempts on transient errors
+// with 250 ms and 500 ms backoffs. Non-retryable errors (context.Canceled,
+// context.DeadlineExceeded, wsauditstore.ErrClosed) abort immediately,
+// wsaudit.ErrDuplicateSource counts as success without advancing nextSeq, and
+// a context expiration during backoff aborts without further attempts and
+// returns the wait context error.
 func (c *auditCapture) writeCheckpoint(cut *auditCheckpoint) error {
 	ev := cut.ev
 	ev.ID, ev.Seq = cut.id.String(), c.nextSeq
-	ctx, cancel := context.WithTimeout(context.Background(), auditSinkTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), auditCheckpointTimeout)
 	defer cancel()
-	var err error
-	if sink, ok := c.sink.(wsaudit.CheckpointSink); ok {
-		err = sink.AppendCheckpoint(ctx, cut.id, ev)
-	} else if c.sourced != nil {
-		err = c.sourced.AppendSourced(ctx, cut.id, cut.id, ev)
-	} else {
-		err = c.sink.Append(ctx, ev)
+
+	backoffs := [...]time.Duration{250 * time.Millisecond, 500 * time.Millisecond}
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			if waitErr := auditCheckpointBackoff(ctx, backoffs[attempt-1]); waitErr != nil {
+				return waitErr
+			}
+		}
+		var err error
+		if sink, ok := c.sink.(wsaudit.CheckpointSink); ok {
+			err = sink.AppendCheckpoint(ctx, cut.id, ev)
+		} else if c.sourced != nil {
+			err = c.sourced.AppendSourced(ctx, cut.id, cut.id, ev)
+		} else {
+			err = c.sink.Append(ctx, ev)
+		}
+		if errors.Is(err, wsaudit.ErrDuplicateSource) {
+			return nil
+		}
+		if err == nil {
+			c.nextSeq++
+			return nil
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, wsauditstore.ErrClosed) {
+			return err
+		}
+		if attempt == len(backoffs) {
+			return err
+		}
 	}
-	if errors.Is(err, wsaudit.ErrDuplicateSource) {
-		return nil
-	}
-	if err == nil {
-		c.nextSeq++
-	}
-	return err
+	return nil
 }
 
 // holderEvent hands one audit channel event to capture. It never blocks.

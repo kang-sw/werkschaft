@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,7 +15,7 @@ import (
 )
 
 type stallProbeCounts struct {
-	head, dir, file atomic.Int64
+	head, dir, file, tail atomic.Int64
 }
 
 // Install and restore on the joined writer so hook replacement cannot race
@@ -22,7 +23,7 @@ type stallProbeCounts struct {
 func countStallProbes(t *testing.T, s *Store) (*stallProbeCounts, func()) {
 	t.Helper()
 	counts := &stallProbeCounts{}
-	originalHead, originalDir, originalFile := readHead, readDir, readFile
+	originalHead, originalDir, originalFile, originalTail := readHead, readDir, readFile, openTailReader
 	windowWriter(t, s, func() error {
 		readHead = func(path string, n int) ([]byte, error) {
 			counts.head.Add(1)
@@ -36,6 +37,10 @@ func countStallProbes(t *testing.T, s *Store) (*stallProbeCounts, func()) {
 			counts.file.Add(1)
 			return originalFile(path)
 		}
+		openTailReader = func(path string) (*os.File, error) {
+			counts.tail.Add(1)
+			return originalTail(path)
+		}
 		return nil
 	})
 	restored := false
@@ -44,7 +49,7 @@ func countStallProbes(t *testing.T, s *Store) (*stallProbeCounts, func()) {
 			return
 		}
 		windowWriter(t, s, func() error {
-			readHead, readDir, readFile = originalHead, originalDir, originalFile
+			readHead, readDir, readFile, openTailReader = originalHead, originalDir, originalFile, originalTail
 			return nil
 		})
 		restored = true
@@ -94,8 +99,8 @@ func TestRetentionStallFastRelatchWithoutCandidates(t *testing.T) {
 	if diff["file_io_total"] != 4 || diff["file_io_close"] != 2 || diff["file_io_remove_all"] != 2 {
 		t.Fatalf("delete I/O=%v, want two closes + two remove_all operations", diff)
 	}
-	if probes.head.Load() != 0 || probes.dir.Load() != 0 || probes.file.Load() != 0 {
-		t.Fatalf("fast re-latch probed disk: head=%d dir=%d file=%d", probes.head.Load(), probes.dir.Load(), probes.file.Load())
+	if probes.head.Load() != 0 || probes.dir.Load() != 0 || probes.file.Load() != 0 || probes.tail.Load() != 0 {
+		t.Fatalf("fast re-latch probed disk: head=%d dir=%d file=%d tail=%d", probes.head.Load(), probes.dir.Load(), probes.file.Load(), probes.tail.Load())
 	}
 	restore()
 	clock.Advance(48 * time.Hour)
@@ -313,8 +318,8 @@ func testRetentionStallProtectedRotationsPreserveLatch(t *testing.T, sc stressSc
 	})
 	diff := diffIOCounters(beforeIO, wsstate.FileIOCounters())
 	assertRetentionPassDelta(t, s, start, 0)
-	if probes.head.Load() != 0 || probes.dir.Load() != 0 || probes.file.Load() != 0 {
-		t.Fatalf("protected rotations probed disk: head=%d dir=%d file=%d", probes.head.Load(), probes.dir.Load(), probes.file.Load())
+	if probes.head.Load() != 0 || probes.dir.Load() != 0 || probes.file.Load() != 0 || probes.tail.Load() != 0 {
+		t.Fatalf("protected rotations probed disk: head=%d dir=%d file=%d tail=%d", probes.head.Load(), probes.dir.Load(), probes.file.Load(), probes.tail.Load())
 	}
 	// Each rotation adds two opens, one close, one seal timestamp and one
 	// header write. No retention probes or other file operations are allowed.

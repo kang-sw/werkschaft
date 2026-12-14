@@ -379,3 +379,274 @@ func TestDevOnlyAnnotation(t *testing.T) {
 		}
 	}
 }
+
+func TestWireDescTag(t *testing.T) {
+	// Untagged tools omit WireDesc and DocDescription.
+	plain, err := generate(t, "declare namespace ws { "+header+" function plain(): string; }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), "WireDesc:") || strings.Contains(string(plain), "DocDescription:") {
+		t.Fatalf("untagged tool emitted WireDesc/DocDescription:\n%s", plain)
+	}
+
+	// Static @wireDesc overrides generatedTool0 wire description while keeping
+	// full prose in DocDescription and recording WireDesc.
+	docWithWire := strings.Replace(header, "*/", "* @wireDesc Short wire desc.\n */", 1)
+	out, err := generate(t, "declare namespace ws { "+docWithWire+" function sample(): string; }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"description": "Short wire desc."`) {
+		t.Fatalf("wire description did not use @wireDesc:\n%s", out)
+	}
+	if strings.Contains(string(out), `"description": "Full tool description."`) {
+		t.Fatalf("full prose leaked into wire description:\n%s", out)
+	}
+	if got, ok := generatedCatalogStringField(t, out, "WireDesc"); !ok || got != "Short wire desc." {
+		t.Fatalf("WireDesc: ok=%v got=%q", ok, got)
+	}
+	if got, ok := generatedCatalogStringField(t, out, "DocDescription"); !ok || got != "Full tool description." {
+		t.Fatalf("DocDescription: ok=%v got=%q", ok, got)
+	}
+
+	// Interpolation works in DocDescription even when @wireDesc is static, and
+	// in both WireDesc and DocDescription when interpolated.
+	docInterpOnlyFull := `/** Full prose up to ${wsusercmd.MaxCommands}.
+ * @wireDesc Compact static wire desc.
+ * @tier 1
+ * @brief Brief summary.
+ */`
+	outInterp, err := generate(t, "declare namespace ws { "+docInterpOnlyFull+" function interp(): string; }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"fmt"`, `"github.com/kang-sw/devenv/internal/wsusercmd"`, `"description": "Compact static wire desc."`} {
+		if !strings.Contains(string(outInterp), want) {
+			t.Errorf("missing %s in:\n%s", want, outInterp)
+		}
+	}
+	if expr, ok := generatedCatalogFieldExpr(t, outInterp, "DocDescription"); !ok || !strings.Contains(expr, "fmt.Sprint(wsusercmd.MaxCommands)") {
+		t.Fatalf("DocDescription interpolation lost: ok=%v expr=%s", ok, expr)
+	}
+
+	docInterpBoth := `/** Full limit ${wsusercmd.MaxCommands}.
+ * @wireDesc Short limit ${wsusercmd.MaxCommands}.
+ * @tier 1
+ * @brief Brief summary.
+ */`
+	outBoth, err := generate(t, "declare namespace ws { "+docInterpBoth+" function interpBoth(): string; }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expr, ok := generatedCatalogFieldExpr(t, outBoth, "WireDesc"); !ok || !strings.Contains(expr, "fmt.Sprint(wsusercmd.MaxCommands)") {
+		t.Fatalf("WireDesc interpolation lost: ok=%v expr=%s", ok, expr)
+	}
+
+	// Empty @wireDesc and param-level @wireDesc must fail.
+	for _, tc := range []struct {
+		name      string
+		source    string
+		wantError string
+	}{
+		{
+			name:      "empty_wireDesc",
+			source:    "declare namespace ws { " + strings.Replace(header, "*/", "* @wireDesc\n */", 1) + " function x(): string; }",
+			wantError: "@wireDesc requires a non-empty description",
+		},
+		{
+			name:      "param_wireDesc",
+			source:    "declare namespace ws { " + header + " function x(args: { /** @wireDesc Short. */ a: string }): string; }",
+			wantError: "unknown JSDoc tag @wireDesc",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := generate(t, tc.source)
+			if b != nil || err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("wanted error containing %q, got out=%s err=%v", tc.wantError, b, err)
+			}
+		})
+	}
+}
+
+func TestWireOmitTag(t *testing.T) {
+	source := "declare namespace ws { " + header + ` function sample(args: {
+  /** Detailed string param up to ` + "${wsusercmd.MaxCommands}" + `.
+   * @wireOmit
+   */
+  secret: string;
+  /** Detailed numeric param.
+   * @wireOmit
+   * @minimum 1
+   */
+  count?: int;
+  /** Visible param. */
+  visible?: string;
+}): string; }`
+	out, err := generate(t, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{
+		`"secret": map[string]string{"type": "string"}`,
+		`"count": map[string]any{"minimum": 1, "type": "integer"}`,
+		`"visible": stringProperty("Visible param.")`,
+		`{Name: "secret", TSType: "string", Optional: false, Description: "Detailed string param up to " + fmt.Sprint(wsusercmd.MaxCommands) + ".", WireOmit: true}`,
+		`{Name: "count", TSType: "int", Optional: true, Description: "Detailed numeric param.", WireOmit: true}`,
+		`{Name: "visible", TSType: "string", Optional: true, Description: "Visible param."}`,
+		`"fmt"`,
+		`"github.com/kang-sw/devenv/internal/wsusercmd"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %s in:\n%s", want, s)
+		}
+	}
+
+	// Misplaced or invalid @wireOmit usages must fail.
+	for _, tc := range []struct {
+		name      string
+		source    string
+		wantError string
+	}{
+		{
+			name:      "value_given",
+			source:    "declare namespace ws { " + header + " function x(args: { /** Prose.\n * @wireOmit extra\n */ a: string }): string; }",
+			wantError: "@wireOmit takes no value",
+		},
+		{
+			name:      "with_emptyDescription",
+			source:    "declare namespace ws { " + header + " function x(args: { /** Prose.\n * @wireOmit\n * @emptyDescription\n */ a: string }): string; }",
+			wantError: "@wireOmit and @emptyDescription are mutually exclusive",
+		},
+		{
+			name:      "tool_level",
+			source:    "declare namespace ws { " + strings.Replace(header, "*/", "* @wireOmit\n */", 1) + " function x(): string; }",
+			wantError: "unknown JSDoc tag @wireOmit",
+		},
+		{
+			name:      "nested_object_property",
+			source:    "declare namespace ws { " + header + " function x(args: { nested?: { /** Prose.\n * @wireOmit\n */ inner: string } }): string; }",
+			wantError: "unknown JSDoc tag @wireOmit",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := generate(t, tc.source)
+			if b != nil || err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("wanted error containing %q, got out=%s err=%v", tc.wantError, b, err)
+			}
+		})
+	}
+}
+
+func TestCatalogReturnWireDescWireOmitTypeCheckAndRuntime(t *testing.T) {
+	source := `declare namespace ws {
+/** Full tool prose for ws/doc.
+ * @wireDesc Compact wire desc.
+ * @catalogReturn { id: string; count?: number }
+ * @tier 1
+ * @brief Brief summary.
+ */
+function sample(args: {
+  /** Omitted on wire, kept in catalog.
+   * @wireOmit
+   */
+  hidden: string;
+  /** Kept on wire and catalog. */
+  shown?: int;
+}): Record<string, unknown>;
+}`
+	out, err := generate(t, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	f, err := goparser.ParseFile(fset, "generated.go", out, goparser.AllErrors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub, err := goparser.ParseFile(fset, "stub.go", `package mcp
+type ToolTier int
+type ToolCatalogEntry struct {
+	Name, TSPath, Brief, ReturnType, ReturnShape, CatalogReturn, WireDesc, DocDescription string
+	Tier ToolTier
+	HasFormatParam, DevOnly bool
+	Params []ToolCatalogParam
+}
+type ToolCatalogParam struct {
+	Name, TSType, Description string
+	Optional, WireOmit bool
+}
+func stringProperty(description string) map[string]string { return map[string]string{"type": "string", "description": description} }`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := new(types.Config).Check("mcp", fset, []*ast.File{f, stub}, nil); err != nil {
+		t.Fatalf("generated code failed type check: %v\n%s", err, out)
+	}
+
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":       "module generatedfixture\ngo 1.23\n",
+		"generated.go": string(out),
+		"runtime_test.go": `package mcp
+import "testing"
+type ToolTier int
+type ToolCatalogEntry struct {
+	Name, TSPath, Brief, ReturnType, ReturnShape, CatalogReturn, WireDesc, DocDescription string
+	Tier ToolTier
+	HasFormatParam, DevOnly bool
+	Params []ToolCatalogParam
+}
+type ToolCatalogParam struct {
+	Name, TSType, Description string
+	Optional, WireOmit bool
+}
+func stringProperty(description string) map[string]string { return map[string]string{"type": "string", "description": description} }
+func TestWireAndCatalogMetadata(t *testing.T) {
+	def := generatedToolDefs()[0]
+	if def["description"] != "Compact wire desc." {
+		t.Fatalf("wire description = %v", def["description"])
+	}
+	props := def["inputSchema"].(map[string]any)["properties"].(map[string]any)
+	hidden := props["hidden"].(map[string]string)
+	if _, hasDesc := hidden["description"]; hasDesc {
+		t.Fatalf("wireOmit param kept description: %#v", hidden)
+	}
+	if hidden["type"] != "string" {
+		t.Fatalf("wireOmit param type = %q", hidden["type"])
+	}
+	shown := props["shown"].(map[string]string)
+	if shown["description"] != "Kept on wire and catalog." {
+		t.Fatalf("shown description = %q", shown["description"])
+	}
+	entry := generatedToolCatalogEntries()[0]
+	if entry.CatalogReturn != "{ id: string; count?: number }" {
+		t.Fatalf("CatalogReturn = %q", entry.CatalogReturn)
+	}
+	if entry.WireDesc != "Compact wire desc." || entry.DocDescription != "Full tool prose for ws/doc." {
+		t.Fatalf("WireDesc=%q DocDescription=%q", entry.WireDesc, entry.DocDescription)
+	}
+	if len(entry.Params) != 2 {
+		t.Fatalf("params = %#v", entry.Params)
+	}
+	if !entry.Params[0].WireOmit || entry.Params[0].Description != "Omitted on wire, kept in catalog." {
+		t.Fatalf("param[0] = %#v", entry.Params[0])
+	}
+	if entry.Params[1].WireOmit || entry.Params[1].Description != "Kept on wire and catalog." {
+		t.Fatalf("param[1] = %#v", entry.Params[1])
+	}
+}
+`,
+	}
+	for name, contents := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("go", "test", ".")
+	cmd.Dir = dir
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+}

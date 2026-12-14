@@ -144,8 +144,18 @@ func TestBindCronDashboardObservesBeforeBinding(t *testing.T) {
 	if err != nil || len(jobs) != 1 || jobs[0].ID != id {
 		t.Fatalf("bound service list = %+v, %v (want %s)", jobs, err, id)
 	}
+	summarySvc, ok := svc.(wsdashboard.CronSummaryService)
+	if !ok {
+		t.Fatalf("bound service %T does not implement wsdashboard.CronSummaryService", svc)
+	}
+	if got := summarySvc.Summaries(); len(got) != 1 || got["lead"] != (wscron.OwnerSummary{Recurring: 1}) {
+		t.Fatalf("bound service summaries = %+v, want lead={Recurring:1}", got)
+	}
 	if err := svc.Delete("lead", id); err != nil {
 		t.Fatal(err)
+	}
+	if got := summarySvc.Summaries(); len(got) != 0 {
+		t.Fatalf("bound service summaries after delete = %+v, want empty", got)
 	}
 	rec.mu.Lock()
 	defer rec.mu.Unlock()

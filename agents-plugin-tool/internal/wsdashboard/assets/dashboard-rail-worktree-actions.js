@@ -395,6 +395,55 @@
     rsleep = rsleep || rsleepMake();
     rsleep.open(btn);
   }
+  function railParallelToggle(btn) {
+    if (!btn || !window.fetch || btn.disabled) return;
+    var wtPath = btn.getAttribute("data-path") || "";
+    if (!wtPath) return;
+    var was = btn.getAttribute("aria-pressed") === "true";
+    var next = !was;
+    function apply(on) {
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      var label = btn.getAttribute(on ? "data-title-on" : "data-title-off") || "";
+      if (label) {
+        btn.title = label;
+        btn.setAttribute("aria-label", label);
+      }
+    }
+    apply(next);
+    btn.disabled = true;
+    railSaving++;
+    fetch("/api/worktree/parallel-mode", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: wtPath, enabled: next })
+    }).then(function (r) {
+      return r.text().then(function (s) {
+        var v = {};
+        try { v = s ? JSON.parse(s) : {}; } catch (_) { v = {}; }
+        return { ok: r.ok && v.ok === true, enabled: !!v.enabled, status: r.status };
+      });
+    }).then(function (res) {
+      btn.disabled = false;
+      railSaving--;
+      if (res.ok) {
+        apply(res.enabled);
+        railSay(wsT(res.enabled ? "js.rail.wt.parallel.enabled" : "js.rail.wt.parallel.disabled"));
+      } else {
+        apply(was);
+        toast(res.status ? wsT("js.rail.wt.parallel.failed") : wsT("js.post.unreachable"));
+      }
+      railRelease();
+    }).catch(function () {
+      btn.disabled = false;
+      railSaving--;
+      apply(was);
+      toast(wsT("js.post.unreachable"));
+      railRelease();
+    });
+  }
   if (railEl && WsRail) {
     // Escape closes the delete modal before anything else hears it (the
     // rail overlay would close on it too).

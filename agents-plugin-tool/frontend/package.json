@@ -5,11 +5,11 @@
   "description": "TypeScript sources for the Werkschaft dashboard frontend; compiled into the git-ignored internal/wsdashboard/assets/generated/ by build.mjs and embedded by the daemon.",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
-    "test": "node --test \"src/**/*.test.ts\"",
+    "test": "node --test \"src/**/*.test.ts\" \"../internal/wstestutil/js/testwait.test.cjs\" \"../internal/wstestutil/js/testwait.test.mjs\"",
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
-    "contract": "cd .. && go test -count=1 -run TestFrontendSourceContract ./internal/frontendcontract",
-    "verify": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && node --test \"src/**/*.test.ts\" && npm run contract"
+    "contract": "cd .. && go test -count=1 -run \"TestFrontendSourceContract|TestJSTestwaitRatchet\" ./internal/frontendcontract",
+    "verify": "npm run typecheck && npm test && npm run contract"
   },
   "devDependencies": {
     "@noble/ciphers": "2.4.0",

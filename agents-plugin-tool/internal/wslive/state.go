@@ -101,9 +101,10 @@ type Event struct {
 	AgentKind string `json:"agentKind,omitempty"`
 	// Harness is the backend running a daemon-spawned subagent (e.g. "claude",
 	// "pi", "codex", "agy"); absent for native subagents or legacy producers.
-	Harness    string `json:"harness,omitempty"`
-	TierBundle string `json:"tier_bundle,omitempty"`
-	Status     string `json:"status,omitempty"`
+	Harness        string `json:"harness,omitempty"`
+	TierBundle     string `json:"tier_bundle,omitempty"`
+	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
+	Status         string `json:"status,omitempty"`
 	// EndUnknown, on a subagent's terminal status, ends a running row as
 	// observation ended with the outcome unknown: the adapter stopped
 	// observing it and does not know when, or whether, it finished (an agy
@@ -236,6 +237,7 @@ type agentState struct {
 	id, parentID, label, replyID, status string
 	kind, harness                        string
 	tierBundle                           string
+	tierBundleTier                       string
 	startedAt, endedAt, touched          int64
 	activeMs, turnStartedAt              int64
 	model, effort                        string

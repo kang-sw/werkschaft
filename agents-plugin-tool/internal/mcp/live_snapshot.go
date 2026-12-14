@@ -63,6 +63,13 @@ import (
 
 const dashboardIntakeTool = "dashboard.intake"
 
+// isAdapterOnlyTool reports host-adapter-only dashboard tools hidden from
+// agent-facing discovery (<tool-catalog>, ws/doc) while remaining in
+// tools/list and callable for adapters per (72).
+func isAdapterOnlyTool(name string) bool {
+	return name == dashboardIntakeTool || name == dashboardInboxDrainTool
+}
+
 // A revoked registration proof forces the next generation to re-admit. Its
 // current generation may finish inside the daemon's 24h archiveAdmissionCooldown
 // (wsdashboard/session_archive_admission.go); leave a one-hour safety margin.

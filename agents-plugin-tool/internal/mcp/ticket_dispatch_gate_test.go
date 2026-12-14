@@ -278,3 +278,27 @@ func TestTicketsQueryPointResolveTerminalScanError(t *testing.T) {
 		t.Fatalf("point-resolve did not report the terminal scan error:\n%s", resp)
 	}
 }
+
+// TestTicketsQueryPointResolveDispatchFlowSequenceBlockedBy verifies that a
+// single-line YAML flow-sequence blocked-by entry passes tickets.verify and
+// triggers dispatch_blocked in tickets.query point-resolve.
+func TestTicketsQueryPointResolveDispatchFlowSequenceBlockedBy(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
+	mustWrite(t, root, "ai-docs/tickets/ready/260101-feat-prereq.md", "---\ntitle: Prereq\n---\n# Prereq\n")
+	consumerPath := "ai-docs/tickets/ready/260101-feat-consumer.md"
+	mustWrite(t, root, consumerPath,
+		"---\ntitle: Consumer\nsage-review-design: completed\nsage-review-completeness: completed\nblocked-by: [260101-feat-prereq]\n---\n# Consumer\n\n## Route Facts\n\n| fact | value |\n|---|---|\n| scope.span | single-file |\n\n## Phases\n\n### Phase 1: X\n")
+	initGit(t, root)
+
+	verifyResp := callScopedTool(t, root, 1, "tickets.verify", map[string]any{"paths": []string{consumerPath}})
+	if !strings.Contains(verifyResp, "verify: PASS") || strings.Contains(verifyResp, "FAIL") || strings.Contains(verifyResp, "WARN") {
+		t.Fatalf("tickets.verify on flow-sequence blocked-by unexpected:\n%s", verifyResp)
+	}
+
+	blocked := callScopedTool(t, root, 2, "tickets.query", map[string]any{"ticket_stem": "260101-feat-consumer"})
+	if !strings.Contains(blocked, "dispatch_blocked: 260101-feat-prereq") {
+		t.Fatalf("point-resolve of a flow-sequence blocked consumer missing dispatch_blocked:\n%s", blocked)
+	}
+}

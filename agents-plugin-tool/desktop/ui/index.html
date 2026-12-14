@@ -12,8 +12,15 @@
 <div class="desktop-caps" id="desktop-caps" aria-label="Window controls"><button type="button" class="desktop-cap min" tabindex="-1" data-cap="minimize" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button><button type="button" class="desktop-cap max" tabindex="-1" data-cap="toggle-maximize" aria-label="Maximize"><svg class="maximize" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9"/></svg><svg class="restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2"/><rect x=".5" y="2.5" width="7" height="7"/></svg></button><button type="button" class="desktop-cap desktop-cap-close" tabindex="-1" data-cap="close" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" shape-rendering="geometricPrecision"/></svg></button></div>
 <main class="stack">
   <section class="card" data-k="idle">
-    <h1 class="h2">Connect to your dashboard</h1>
-    <p class="copy">Choose <strong>Connection → Retry</strong> to start or reconnect to the dashboard.</p>
+    <h1 class="h2" data-k="idleTitle">Connect to your dashboard</h1>
+    <p class="copy" data-k="idleCopy">Choose <strong>Connection → Retry</strong> to start or reconnect to the dashboard.</p>
+    <div class="progress startup-progress" data-k="startupProgress" hidden>
+      <div class="progress-head">
+        <span class="progress-label" data-k="startupLabel"></span>
+        <span class="progress-meta num" data-k="startupStep"></span>
+      </div>
+      <div class="progress-track"><div class="progress-fill startup-fill" data-k="startupFill"></div></div>
+    </div>
     <div class="actions">
       <button type="button" class="btn btn-tonal" data-act="retry">Retry</button>
     </div>

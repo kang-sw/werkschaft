@@ -1,6 +1,7 @@
 package wslive
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 )
@@ -136,5 +137,88 @@ func TestMergeSpawnAgentsPreservesDaemonHoldingAndAlive(t *testing.T) {
 	a := snap.Agents[0]
 	if a.ID != "pi:child" || !a.Holding || !a.Alive || a.Model != "native-model" || a.ContextTokens != 99 {
 		t.Fatalf("merged row = %+v, want Holding=true Alive=true and native telemetry", a)
+	}
+}
+
+func TestSpawnAgentTierBundleTierSnapshotAndReload(t *testing.T) {
+	st := NewState("lead-key")
+	apply := func(ev Event, at int64) {
+		t.Helper()
+		if _, err := st.Apply(ev, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Lead rejects TierBundleTier just as it rejects TierBundle.
+	if _, err := st.Apply(Event{Kind: KindAgent, AgentID: "", TierBundleTier: "medium"}, 90); err == nil {
+		t.Fatal("expected lead TierBundleTier rejection")
+	}
+	apply(Event{
+		Kind: KindAgent, AgentID: "pi:child", AgentKind: AgentKindPi, SessionKey: "child-key",
+		Harness: "claude", TierBundle: "budget", TierBundleTier: "medium", Status: StatusDone,
+	}, 100)
+	// Native telemetry and merged alias updates must preserve daemon bundle/size.
+	apply(Event{Kind: KindAgent, AgentID: "pi:child", Model: "telemetry"}, 101)
+	apply(Event{Kind: KindAgent, AgentID: "pi:child", TierBundleTier: "large"}, 102)
+	apply(Event{Kind: KindAgent, AgentID: "native-child", SessionKey: "child-key", Status: StatusRunning, Model: "native-model"}, 103)
+	// Non-Pi event with no slug must never attach an orphan size.
+	apply(Event{Kind: KindAgent, AgentID: "native-orphan", TierBundleTier: "small", Status: StatusDone}, 104)
+
+	snap := st.Snapshot(105)
+	rows := map[string]Agent{}
+	for _, a := range snap.Agents {
+		rows[a.ID] = a
+	}
+	if a := rows["pi:child"]; a.TierBundle != "budget" || a.TierBundleTier != "medium" {
+		t.Fatalf("merged daemon row = %+v", a)
+	}
+	if a := rows["native-orphan"]; a.TierBundle != "" || a.TierBundleTier != "" {
+		t.Fatalf("orphan native size retained = %+v", a)
+	}
+
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Snapshot
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := NewState("lead-key")
+	reloaded.SeedFinished(decoded)
+	var reloadedChild Agent
+	for _, a := range reloaded.Snapshot(106).Agents {
+		if a.ID == "pi:child" {
+			reloadedChild = a
+		}
+	}
+	if reloadedChild.TierBundle != "budget" || reloadedChild.TierBundleTier != "medium" {
+		t.Fatalf("reloaded row = %+v", reloadedChild)
+	}
+
+	// Authoritative daemon update with bare slug clears TierBundleTier.
+	apply(Event{Kind: KindAgent, AgentID: "pi:child", AgentKind: AgentKindPi, Harness: "claude", TierBundle: "budget", Status: StatusDone}, 107)
+	for _, a := range st.Snapshot(108).Agents {
+		if a.ID == "pi:child" && (a.TierBundle != "budget" || a.TierBundleTier != "") {
+			t.Fatalf("bare slug update did not clear size = %+v", a)
+		}
+	}
+	// Authoritative daemon update with empty slug clears both fields even if size is sent.
+	apply(Event{Kind: KindAgent, AgentID: "pi:child", AgentKind: AgentKindPi, Harness: "codex", TierBundleTier: "small", Status: StatusDone}, 109)
+	for _, a := range st.Snapshot(110).Agents {
+		if a.ID == "pi:child" && (a.TierBundle != "" || a.TierBundleTier != "") {
+			t.Fatalf("empty slug did not clear paired fields = %+v", a)
+		}
+	}
+
+	// Reload drops orphan tier_bundle_tier when tier_bundle is absent.
+	var corrupt Snapshot
+	if err := json.Unmarshal([]byte(`{"replyId":"corrupt","agents":[{"id":"pi:orphan","agentKind":"pi","harness":"claude","tier_bundle_tier":"medium","status":"done"}]}`), &corrupt); err != nil {
+		t.Fatal(err)
+	}
+	clean := NewState("corrupt")
+	corrupt.ReplyID = clean.ReplyID()
+	clean.SeedFinished(corrupt)
+	if got := clean.Snapshot(111).Agents; len(got) != 1 || got[0].TierBundle != "" || got[0].TierBundleTier != "" {
+		t.Fatalf("corrupt reload retained orphan size: %+v", got)
 	}
 }
