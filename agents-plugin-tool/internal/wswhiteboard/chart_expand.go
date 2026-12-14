@@ -15,8 +15,7 @@ import (
 // expandChartSources snapshots only authored chart openings in parser-owned views.
 // Provenance offsets refer to the original body throughout this pass.
 func expandChartSources(env Env, body string, inert []int, prior []int) (string, error) {
-	lower := strings.ToLower(body)
-	if !strings.Contains(lower, "<v:chart") || !strings.Contains(lower, "src") {
+	if !chartHasOpening(body) {
 		return body, nil
 	}
 	src := []byte(body)
@@ -37,14 +36,23 @@ func expandChartSources(env Env, body string, inert []int, prior []int) (string,
 		if blocked(start, inert) {
 			return ast.WalkSkipChildren, nil
 		}
-		var stack []string
+		// The block parser closes views even inside quoted tags, comments and code.
+		// Bound every lexical skip to that same original-byte boundary.
+		if close := viewClose.FindStringIndex(body[start:end]); close != nil {
+			end = start + close[0]
+		}
+		type frame struct {
+			tag              string
+			literal, diagram bool
+		}
+		var stack []frame
+		positions := make(map[string][]int)
+		literal, diagram := false, false
 		codeEnds := chartCodeEnds(body, start, end)
 		mathMissing := false
 		missingFence := map[byte]int{}
 		// A single forward pass consumes chart bodies, comments and malformed tags.
 		for i := start; i < end; {
-			literal := stackHasLiteral(stack)
-			diagram := stackDiagramSource(stack)
 			if !literal && !diagram {
 				if i == start || body[i-1] == '\n' {
 					p := i
@@ -99,13 +107,15 @@ func expandChartSources(env Env, body string, inert []int, prior []int) (string,
 						mathMissing = true
 					}
 				}
-				if _, n := ParseAction(body[i:end]); n > 0 {
-					i += n
-					continue
-				}
-				if _, n := ParseReference(body[i:end]); n > 0 {
-					i += n
-					continue
+				if body[i] == '<' {
+					if _, n := ParseAction(body[i:end]); n > 0 {
+						i += n
+						continue
+					}
+					if _, n := ParseReference(body[i:end]); n > 0 {
+						i += n
+						continue
+					}
 				}
 			}
 			if body[i] != '<' || !startsTagLike(body, i, end) {
@@ -135,14 +145,14 @@ func expandChartSources(env Env, body string, inert []int, prior []int) (string,
 			token := z.Token()
 			tag := token.Data
 			if tt == xhtml.EndTagToken {
-				if tag == "ws:view" && !literal && !diagram {
-					break
-				}
-				for j := len(stack) - 1; j >= 0; j-- {
-					if stack[j] == tag {
-						stack = stack[:j]
-						break
+				if matches := positions[tag]; len(matches) > 0 {
+					j := matches[len(matches)-1]
+					for k := len(stack) - 1; k >= j; k-- {
+						name := stack[k].tag
+						positions[name] = positions[name][:len(positions[name])-1]
 					}
+					literal, diagram = stack[j].literal, stack[j].diagram
+					stack = stack[:j]
 				}
 				i = stop
 				continue
@@ -156,9 +166,6 @@ func expandChartSources(env Env, body string, inert []int, prior []int) (string,
 						if body[contentEnd] == '<' {
 							if _, n, ok := matchChartEndTag(body[contentEnd:end]); ok {
 								closeEnd = contentEnd + n
-								break
-							}
-							if strings.HasPrefix(lower[contentEnd:end], "</ws:view") {
 								break
 							}
 						}
@@ -214,7 +221,15 @@ func expandChartSources(env Env, body string, inert []int, prior []int) (string,
 				continue
 			}
 			if tt != xhtml.SelfClosingTagToken && !voidTags[tag] {
-				stack = append(stack, tag)
+				positions[tag] = append(positions[tag], len(stack))
+				stack = append(stack, frame{tag, literal, diagram})
+				literal = literal || isLiteralHTMLTag(tag)
+				switch tag {
+				case "v:mermaid":
+					diagram = true
+				case "v:node", "v:scene", "v:beat":
+					diagram = false
+				}
 			}
 			i = stop
 		}
@@ -284,4 +299,28 @@ func chartCodeEnds(s string, start, end int) map[int]int {
 		previous[size] = begin
 	}
 	return ends
+}
+
+// chartHasOpening compares ASCII tag bytes without case-folding Unicode text.
+func chartHasOpening(body string) bool {
+	const opening = "<v:chart"
+	for i := 0; i+len(opening) <= len(body); i++ {
+		if body[i] != '<' {
+			continue
+		}
+		j := 1
+		for ; j < len(opening); j++ {
+			c := body[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != opening[j] {
+				break
+			}
+		}
+		if j == len(opening) {
+			return true
+		}
+	}
+	return false
 }

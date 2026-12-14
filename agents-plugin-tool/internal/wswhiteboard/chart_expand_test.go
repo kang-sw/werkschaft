@@ -79,3 +79,70 @@ func TestExpandChartSourcesPanelLimit(t *testing.T) {
 		t.Fatal("accepted oversized expansion")
 	}
 }
+
+func TestExpandChartSourcesUnicodeAndViewBoundaries(t *testing.T) {
+	b := newSrcBoard(t)
+	b.write(t, "spec.json", "{}")
+	b.write(t, "rows.json", "[]")
+	for _, tc := range []struct {
+		name, source        string
+		wantError, expanded bool
+	}{
+		{"kelvin", "<ws:view>" + strings.Repeat("K", 100) + `<v:chart src="spec.json"></v:chart></ws:view>`, false, true},
+		{"dotted-I", `<ws:view><v:chart data-src="rows.json">{"title":"İK"}</v:chart></ws:view>`, false, true},
+		{"viewpoint", `<ws:view><v:chart data-src="rows.json">{"title":"</ws:viewpoint>"}</v:chart></ws:view>`, false, true},
+		{"view-close", `<ws:view><v:chart data-src="rows.json">{"title":"</WS:VIEW >"}</v:chart></ws:view>`, true, false},
+		{"unicode-unclosed", "<ws:view>" + strings.Repeat("K", 100) + `<v:chart src="spec.json">x</ws:view>`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := expandChartSources(b.env, tc.source, nil, nil)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("got %q, %v; wantError %v", got, err, tc.wantError)
+			}
+			if err == nil && (strings.Contains(got, "src=") == tc.expanded) {
+				t.Fatalf("got %q; expanded %v", got, tc.expanded)
+			}
+		})
+	}
+	const chart = `<v:chart src="missing.json"/>`
+	for _, pair := range [][2]string{
+		{"<!--", "-->"}, {"<pre>", "</pre>"}, {"<v:mermaid>", "</v:mermaid>"},
+		{"<div title='", "'>"}, {"`", "`"}, {"$", "$"},
+		{"<ws:act name=\"test\">", "</ws:act>"}, {"<ws:wref q=\"1\">", "</ws:wref>"},
+		{"\n```\n", "\n```\n"}, {"\n$$\n", "\n$$\n"},
+	} {
+		source := "<ws:view>" + pair[0] + "</ws:view>" + pair[1] + chart
+		got, err := expandChartSources(b.env, source, nil, nil)
+		if err != nil || got != source {
+			t.Errorf("%q: got %q, %v", source, got, err)
+		}
+	}
+}
+
+func TestExpandChartSourcesStackState(t *testing.T) {
+	b := newSrcBoard(t)
+	b.write(t, "spec.json", "{}")
+	const chart = `<v:chart src="spec.json"/>`
+	for _, inside := range []string{
+		"<v:mermaid><v:node>" + chart + "</v:node></v:mermaid>",
+		"<pre><div></pre>" + chart,
+		strings.Repeat("<div>", 2000) + strings.Repeat("</span>", 2000) + strings.Repeat("x", 20000) + chart,
+		"<div><div></div>" + chart + "</div>",
+	} {
+		got, err := expandChartSources(b.env, "<ws:view>"+inside+"</ws:view>", nil, nil)
+		if err != nil || strings.Contains(got, "src=") {
+			t.Fatalf("expansion failed: %v, remaining src %v", err, strings.Contains(got, "src="))
+		}
+	}
+	for _, inside := range []string{
+		"<pre><div></div>" + chart + "</pre>",
+		"<v:mermaid><v:node></v:node>" + chart + "</v:mermaid>",
+		"<v:mermaid><v:node><v:mermaid>" + chart + "</v:mermaid></v:node></v:mermaid>",
+	} {
+		source := "<ws:view>" + inside + "</ws:view>"
+		got, err := expandChartSources(b.env, source, nil, nil)
+		if err != nil || got != source {
+			t.Fatalf("literal expansion: got %q, %v", got, err)
+		}
+	}
+}
