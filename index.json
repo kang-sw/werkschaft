@@ -501,6 +501,9 @@
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
     },
+    "261215-bug-sweep12-chart-expression-tickcount-and-test-hardening": {
+      "registered_at": "2026-12-14T20:30:24Z"
+    },
     "261215-bug-testmain-scrub-env-isolation-leak": {
       "registered_at": "2026-12-14T20:09:56Z",
       "lease": {
