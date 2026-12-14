@@ -89,6 +89,8 @@ type mailboxRuntimeState struct {
 
 	conflictMu sync.Mutex
 	conflict   bool
+
+	redirectNudges mailRedirectNudgeSet
 }
 
 func (s *Server) mailboxIdentityResolved() mailboxIdentity {

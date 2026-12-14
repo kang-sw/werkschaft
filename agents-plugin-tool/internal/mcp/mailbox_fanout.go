@@ -167,6 +167,7 @@ type mailboxFanOutResult struct {
 	Role           string `json:"role"`
 	Stamp          string `json:"stamp,omitempty"`
 	StampValue     string `json:"stamp_value,omitempty"`
+	RedirectedTo   string `json:"redirected_to,omitempty"`
 	Error          string `json:"error,omitempty"`
 }
 
@@ -195,8 +196,8 @@ func (s *Server) handleMailboxFanOut(id json.RawMessage, args map[string]any, se
 	sender := s.mailboxSendIdentity(sessionKey, entry)
 	now := mailboxNowString()
 	s.resolveMailboxFanOutPaths(f, entry.root)
-	gid := s.recordMailGroup(sessionKey, entry, sender, f, now)
-	marker := mailboxGroupMarker(namespace, gid, len(f.to)+len(f.cc))
+	gid, publicCount := s.recordMailGroup(sessionKey, entry, sender, f, now)
+	marker := mailboxGroupMarker(namespace, gid, publicCount)
 	// Stamp the sender note exactly as a one-recipient send does
 	// (stampSenderNote), then let compose keep that line first ahead of the
 	// marker: a regular lead relaying a Brain-noted body gains its own
@@ -208,8 +209,9 @@ func (s *Server) handleMailboxFanOut(id json.RawMessage, args map[string]any, se
 	wake := false
 	var history []mailboxHistoryEntry
 	var historyNames []string
+	deliveredTargets := make(map[string]mailboxDelivery, len(f.recipients))
 	for _, r := range f.recipients {
-		d, err := s.deliverMailboxCopyAt(sessionKey, entry, sender, r.addr, r.path, r.pathErr, content, now)
+		d, err := s.deliverMailboxCopyWithDedupe(sessionKey, entry, sender, r.addr, r.path, r.pathErr, content, now, deliveredTargets)
 		if err != nil {
 			s.debugEvent("mailbox.fanout_copy_error", map[string]any{"role": r.role, "error": err.Error()})
 			failed = append(failed, mailboxFanOutResult{Address: r.address, Role: r.role, Error: err.Error()})
@@ -217,7 +219,11 @@ func (s *Server) handleMailboxFanOut(id json.RawMessage, args map[string]any, se
 		}
 		wake = wake || !d.held
 		label, value := d.stamp()
-		delivered = append(delivered, mailboxFanOutResult{TransferID: d.transfer.TransferID, TransferStatus: d.transfer.TransferStatus, Address: r.address, Role: r.role, Stamp: label, StampValue: value})
+		redirectedTo := ""
+		if d.redirected && d.redirectTarget != "" {
+			redirectedTo = wsmailbox.ReplyIDPrefix + d.redirectTarget
+		}
+		delivered = append(delivered, mailboxFanOutResult{TransferID: d.transfer.TransferID, TransferStatus: d.transfer.TransferStatus, Address: r.address, Role: r.role, Stamp: label, StampValue: value, RedirectedTo: redirectedTo})
 		history = append(history, d.history...)
 		historyNames = append(historyNames, d.historyNames...)
 	}
@@ -253,6 +259,9 @@ func (s *Server) handleMailboxFanOut(id json.RawMessage, args map[string]any, se
 func writeMailboxFanOutResults(b *strings.Builder, delivered, failed []mailboxFanOutResult) {
 	for _, r := range delivered {
 		fmt.Fprintf(b, "delivered %s [%s] %s: %s\n", r.Address, r.Role, r.Stamp, r.StampValue)
+		if r.RedirectedTo != "" {
+			fmt.Fprintf(b, "redirected_to: %s\n", r.RedirectedTo)
+		}
 		b.WriteString(mailboxTransferText(wsremote.AttachSendResult{TransferID: r.TransferID, TransferStatus: r.TransferStatus}))
 	}
 	for _, r := range failed {
