@@ -26,10 +26,10 @@ import (
 // claimed records that an immediate sweep started over its range (it advances
 // the trigger cursor, never the clearing frontier; see LedgerState).
 type Entry struct {
-	Base    string
-	Head    string
-	Verdict string
-	Ref     string
+	Base    string `json:"base"`
+	Head    string `json:"head"`
+	Verdict string `json:"verdict"`
+	Ref     string `json:"ref"`
 }
 
 const (
