@@ -59,7 +59,8 @@ function boundedSequence(orig: AnyFn): AnyFn {
 
 function boundedTimeSequence(fn: string, orig: AnyFn): AnyFn {
   return function (this: unknown, ...args: unknown[]) {
-    const unitMs = TIME_UNIT_MIN_MS[String(args[0])];
+    const unit = String(args[0]);
+    const unitMs = Object.hasOwn(TIME_UNIT_MIN_MS, unit) ? TIME_UNIT_MIN_MS[unit] : undefined;
     // Unknown units make Vega return undefined without allocating.
     if (unitMs !== undefined) {
       // d3-time interval.range() floors the step and defaults it to 1.
