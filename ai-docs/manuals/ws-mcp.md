@@ -83,7 +83,13 @@ path when matching; on Linux, its own launch image—and with
 `WS_MCP_DAEMON_START_SERVE=1`, a winning `daemon-start` already running from
 that target image serves as the daemon in-process instead of spawning a second
 process. There are no executable version/capability probes or direct server/CLI
-fallbacks.
+fallbacks: direct `ws-mcp` session/MCP commands (`serve --stdio`, `smoke`,
+`tools`, `call`) are retired and rejected without a running daemon, while
+non-session process CLI subcommands (`version`, `runtime info|capabilities|fetch`,
+`doctor`, `daemon-start`, `dashboard`, `holder`, `lock*`, `mailbox wait`,
+`mailbox codex-stop-hook`, `credential`) remain directly callable without a
+daemon. Use `python3 <plugin>/bin/ws-mcp-launcher.py` via the daemon `/mcp`
+endpoint for all session and tool calls.
 
 `doctor` is a host-independent smoke check. It verifies the repository root,
 `ai-docs/`, and `AGENTS.md`; downstream projects should rely on MCP tools for
@@ -110,10 +116,12 @@ is delivered twice) and writes them back at a graceful daemon shutdown, so a
 downgrade keeps its mail; the old version's changes are imported at the next
 open. `mailbox-listening/` is no longer read or written.
 
-The daemon holds the ring's lock. A directly run ws-mcp binary may still
-read the ring (lock-free: every committed call is already in it), but its
-mailbox writes fail while the daemon runs: direct mailbox calls are
-unsupported, like direct `serve --stdio`.
+The daemon holds the ring's lock. The non-session process CLI subcommands
+(`ws-mcp mailbox wait` and `ws-mcp mailbox codex-stop-hook`) still read the
+ring lock-free, while direct `ws-mcp` session/MCP execution (`serve --stdio`,
+`smoke`, `tools`, `call`) is retired and rejected without a running daemon;
+run session and tool calls through the Python launcher
+(`bin/ws-mcp-launcher.py`) via the daemon `/mcp` endpoint.
 
 ### Session key store
 
@@ -444,14 +452,15 @@ under `<cache root>/dashboard/`:
     committed, SQLite is authoritative, the surviving legacy files remain as
     the frozen cutover snapshot, and the daemon makes zero further bundled-file
     publications.
-  - **Direct Go callers (`/meta/*`):** Raw `ws-mcp call` and `serve --stdio`
-    never open `metadata.sqlite` directly; they query daemon-owned state over
-    authenticated loopback routes (`/meta/agent-record`,
-    `/meta/hosted-descendant`, `/meta/unregister-check`, `/meta/prune`). When
-    no daemon is running, an affected `ws-mcp call` fails immediately with an
-    error naming `ws-mcp daemon-start` for the same cache/config root, while
-    `serve --stdio` ensures the daemon once under dashboard policy and
-    otherwise returns a recoverable unavailable error.
+  - **Session and `/meta/*` access:** Production sessions and tool calls run
+    inside the daemon via the Python launcher (`bin/ws-mcp-launcher.py` over
+    `/mcp`), so handlers read daemon-owned state in-process and never open
+    `metadata.sqlite` from an external process. Raw `ws-mcp call`, `tools`,
+    `smoke`, and `serve --stdio` are retired and fail without a running daemon
+    instead of opening `metadata.sqlite` or ensuring the daemon directly; the
+    authenticated loopback `/meta/*` routes (`/meta/agent-record`,
+    `/meta/hosted-descendant`, `/meta/unregister-check`, `/meta/prune`) remain
+    for `mcp.Server` callers configured with a daemon `Endpoint`.
   - **Offline SQLite recovery (schema/error protection):** Legacy files that
     failed import as invalid JSON or a newer schema version are recorded in
     `legacy_captures` (`import_status` of `invalid` or `future`) and surfaced
@@ -2006,7 +2015,7 @@ refused).
 Swap checks run in this order: local viewer (404), POST (405), same origin
 (403), the gate (403 with the reason), then the body (400). The gate allows a
 dev build, meaning a version whose SemVer prerelease is exactly `dev` (for
-example `0.55.4-dev`; `dev.1`, `canary.N`, and a plain `0.55.4` are release
+example `0.56.0-dev`; `dev.1`, `canary.N`, and a plain `0.56.0` are release
 builds). A release build needs the global-only setting
 `dashboard.dev_source_swap_enabled`, read on each call, so toggling it needs no
 restart. A missing config counts as off. Revert and `/dev/ems` are never gated.
@@ -2512,8 +2521,8 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    Plain `daemon-start` leaves `launcher-start.lock` to its caller, including
    same-minor launchers that predate `WS_MCP_LAUNCHER_START_LOCK_HELD=1`. When
    supplied, the Go starter consumes the marker before spawning a child.
-   Direct `ws-mcp serve` and daemon-initiated LAN changes acquire the lock in
-   Go. Electron cannot take the byte-range `launcher-start.lock`; its Go child
+   Daemon-initiated LAN changes acquire the lock in Go (direct `ws-mcp serve`
+   is retired). Electron cannot take the byte-range `launcher-start.lock`; its Go child
    joins it (`JoinStarterLock`) when `--desktop-start` or
    `--require-independent-lifetime` is set and `WS_MCP_LAUNCHER_START_LOCK_HELD=1`
    is absent. Electron invokes `daemon-start --desktop-start` through its native
@@ -2762,7 +2771,7 @@ Current launcher inputs:
 | `WS_MCP_BOOTSTRAP_URL` | Download a prebuilt binary when no runtime binary exists. |
 | `WS_MCP_BOOTSTRAP_SHA256` | Optional SHA-256 checksum for `WS_MCP_BOOTSTRAP_URL`. |
 | `WS_MCP_RELEASE_REPOSITORY` | Override the GitHub release repository from `runtime.json`. |
-| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.55.7`. |
+| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.56.0`. |
 | `WS_MCP_RELEASE_BASE_URL` | Override the full release asset base URL; useful for local file or HTTP smoke tests. |
 | `WS_MCP_LAUNCHER_DEBUG` | Print launcher diagnostics to stderr when set to `1`. |
 | `WS_CODESIGN_IDENTITY` | macOS local dev builds only: code-signing identity name or SHA-1 passed to `codesign --force -s "$WS_CODESIGN_IDENTITY" -i dev.ws.mcp <binary>` before SHA-256 metadata generation; unset leaves builds untouched, and a signing failure aborts the build. |
@@ -2777,7 +2786,7 @@ Current launcher inputs:
 | `WS_HOSTED_SESSION` | `1`/`true`/`yes`/`on` marks a session the dashboard daemon hosts; the daemon sets it, with `WS_HOSTED_SESSION_KEY` and `WS_HOSTED_SESSION_ROW`, on the harness it spawns. Every process below that harness inherits the three, so each reader (this ws-mcp and the Claude mod) honours them only when the row names its own harness process (see `WS_HOSTED_SESSION_ROW`), resolves that once, and never becomes hosted later. Hosted, this ws-mcp neither registers, heartbeats, nor prunes (the daemon writes the session's registration) but still nudges the daemon and names the daemon's page in `whiteboard.update`; `ferrule` returns the hosted key for a parent-less lead bootstrap and refuses a re-login with any other key; every tool call that omits `session_key` runs with the hosted key, and one that passes a key other than the hosted key or a descendant session's (Key rule above) is refused, `workflow_manual` included; child mints are unchanged. Set without a key, it changes nothing here. Unset is off. |
 | `WS_HOSTED_SESSION_KEY` | The parent-less lead key the daemon minted for the session it hosts, read only while `WS_HOSTED_SESSION` is on; the session's key stays fixed to it. |
 | `WS_HOSTED_SESSION_ROW` | Absolute path of the hosted session's `registration.json`. Its `host_pid` is the one harness process the flag holds for: equal to the reader's harness PID, hosted; another nonzero PID, an ordinary session, silently (a nested harness, a CLI call from the session's shell); 0, absent, or unreadable, read again about every 100 ms for about 3 s, then an ordinary session with one warning. Unset (an older daemon, a stray flag) is not hosted. The harness PID is `WS_MCP_HARNESS_PID` for ws-mcp (with a Windows `cmd.exe` wrapper skipped, see that row), the mod's own process for Claude (read as the parent of a host command; on Windows, when that parent is the `cmd.exe` shell the host command ran through, that shell's parent, by the same one-level rule). |
-| `WS_MCP_HARNESS_PID` | Set by the launcher on every start to its own parent PID, over any inherited value: the harness that started this ws-mcp. The runtime reads it as that harness's PID, except on Windows when that process is a `cmd.exe` (the wrapper a harness commonly starts a stdio server through): then its parent. Exactly one level is skipped, so a harness nested under another still tells itself from the outer one, and a failed process lookup keeps the PID as set. It reaches the runtime on both paths (the direct child's environment, and the hello's `env` for a daemon-hosted connection, so it is per caller). A ws-mcp started without the launcher has none and is never hosted; `ws-mcp dashboard` drops it, with the three `WS_HOSTED_SESSION*` variables, from its own environment at start, so the conversations it spawns inherit no session's. |
+| `WS_MCP_HARNESS_PID` | Set by the launcher on every start to its own parent PID, over any inherited value: the harness that started this ws-mcp. The runtime reads it as that harness's PID, except on Windows when that process is a `cmd.exe` (the wrapper a harness commonly starts a stdio server through): then its parent. Exactly one level is skipped, so a harness nested under another still tells itself from the outer one, and a failed process lookup keeps the PID as set. It reaches the runtime via the `/mcp` hello's `env` for a daemon-hosted connection, so it is per caller. A ws-mcp started without the launcher has none and is never hosted; `ws-mcp dashboard` drops it, with the three `WS_HOSTED_SESSION*` variables, from its own environment at start, so the conversations it spawns inherit no session's. |
 | `WS_MCP_ALLOWED_TOOLS` | Comma list of ws tool names; when set, `tools/list` advertises and `tools/call` accepts only these. A hosted lead whose descriptor opts into `CallFallback` also gets `call`; naming `call` in an allowlist alone never enables it. Its inner tool still obeys this allowlist and the normal dispatch gates. Fallback discovery applies permission and role gates using its optional `session_key` (implicit on hosted connections); without a known key it hides role-gated tools. The agent runner sets the allowlist to a profile's ws tools. `tracker.show`, `tracker.ui`, and `git.search` are listed and callable only when it names them. |
 | `WS_MCP_PI_TOKEN` | Per-process worker-delegation capability for the daemon's `POST /agents/by-token/<op>` route. With `WS_MCP_PI_ENDPOINT` and no local runner, ws-mcp forwards `agent.*` and authorized legacy Pi history calls to that route. The variable keeps its historical name for installed readers. |
 | `WS_MCP_PI_ENDPOINT` | Set beside `WS_MCP_PI_TOKEN`: the dashboard daemon's loopback base URL. `WS_MCP_PI_TOKEN`, `WS_MCP_PI_ENDPOINT`, and `WS_MCP_AGENT_SESSION_KEY` are scrubbed from child process environments. |
@@ -2821,7 +2830,7 @@ agents-plugin-tool/scripts/bump-ws-version.sh <X.Y.Z>
 
 The helper updates plugin manifests, runtime contracts, Go runtime development
 defaults, release workflow references, build script defaults, and selected
-documentation references. Development binaries such as `0.55.8-dev` satisfy the
+documentation references. Development binaries such as `0.56.0-dev` satisfy the
 plugin version the helper just set; older or newer minor releases are stale. The
 concrete range lives in `runtime.json.required_mcp` — read it there rather than
 restating a version here, which froze at `0.29.2` for seven minor releases
@@ -3285,7 +3294,7 @@ Level 2 validates local release assets:
 
 ```bash
 cd agents-plugin-tool
-scripts/build-release-assets.sh 0.55.8-dev
+scripts/build-release-assets.sh 0.56.0-dev
 python3 ../agents-plugin-wsflow/bin/ws-mcp-launcher.py version
 cd dist
 shasum -a 256 -c SHA256SUMS
