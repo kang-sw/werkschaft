@@ -438,19 +438,6 @@
     "261214-feat-codex-app-server-multiplexer": {
       "registered_at": "2026-12-14T14:37:17Z"
     },
-    "261214-feat-custom-bundle-per-tier-bg-redesign": {
-      "registered_at": "2026-12-14T14:41:37Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T15:02:11Z",
-        "impl": {
-          "branch": "impl/develop/polo-most-boxer"
-        }
-      }
-    },
     "261214-feat-pi-sdk-wsholdergo-shard-host-and-pirpc-cutover": {
       "registered_at": "2026-12-14T13:17:37Z"
     },
@@ -565,6 +552,9 @@
     },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
+    },
+    "261215-bug-sweep8-session-address-io-and-splash-hardening": {
+      "registered_at": "2026-12-14T18:10:02Z"
     },
     "261215-fix-daemon-swap-start-backend-cancel-and-defer": {
       "registered_at": "2026-12-14T15:22:16Z",
