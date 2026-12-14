@@ -660,8 +660,7 @@ func TestRailHistorySeqRegionPreservesKeyedRailRows(t *testing.T) {
 
 	waitForEvent := func(t *testing.T, events <-chan sseEvent, match func(sseEvent) bool) ([]sseEvent, sseEvent) {
 		t.Helper()
-		deadline := wstestutil.Deadline(t, 5*time.Second)
-		timer := time.NewTimer(time.Until(deadline))
+		timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 		defer timer.Stop()
 		var seen []sseEvent
 		for {
@@ -765,8 +764,7 @@ func TestRailHistorySeqRegionPreservesKeyedRailRows(t *testing.T) {
 	wantAttr2 := fmt.Sprintf(`data-archive-seq="%d"`, seq2)
 	gotRailRows := false
 	gotRhseq2 := false
-	deadline := wstestutil.Deadline(t, 5*time.Second)
-	timer := time.NewTimer(time.Until(deadline))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	for !(gotRailRows && gotRhseq2) {
 		select {

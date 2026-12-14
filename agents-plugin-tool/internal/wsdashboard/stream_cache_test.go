@@ -310,7 +310,7 @@ func withRefresh(o *DaemonOptions) {
 func (f *pageFixture) waitSkipping(t *testing.T) {
 	t.Helper()
 	skips := f.d.stats.RefreshSkips.Load()
-	wstestutil.WaitFor(t, 10*time.Second, "the refresh tick to skip", func() (bool, string) {
+	wstestutil.Wait(t, "the refresh tick to skip", func() (bool, string) {
 		got := f.d.stats.RefreshSkips.Load()
 		return got >= skips+2, fmt.Sprintf("skips=%d want >=%d", got, skips+2)
 	})
