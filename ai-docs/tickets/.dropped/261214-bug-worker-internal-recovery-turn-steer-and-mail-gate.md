@@ -1,5 +1,6 @@
 ---
 title: "워커 내부 복구 턴 메일·steer 승격 및 children.go:588 보류 메일 게이트 정리"
+dropped: 2026-12-14
 ---
 
 # Promote worker internal compaction recovery turns on steer and untangle children.go mail gate
@@ -76,3 +77,8 @@ Last ID: (3977)
      - `children.go:588` (`len(c.rec.Mail) > 0`) ordering and steer delivery per `(3976)`.
      - Post-advisory 429 quota failover before and after promotion.
    - Run targeted tests via `ws/exec.shell` and `go test -race ./internal/wsagent` via host-neutral `ws/exec.locked` (omitting `profile` unless a local `exec.lock_profiles` entry is configured).
+
+
+## Resolution (2026-12-14)
+
+Superseded by 261214-refactor-retire-turn-done-report-contract-and-unify-mail per owner decision (3979)=a to retire the turn_done report contract instead of patching worker recovery turn workarounds.
