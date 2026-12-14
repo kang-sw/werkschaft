@@ -129,6 +129,42 @@ func TestPreTurnHardCompactionUnavailableDeliversOnce(t *testing.T) {
 	})
 }
 
+// A turn started only by a daemon system notice is not genuine external
+// input: it keeps the hard-cap latches (so the notice cannot reopen
+// automatic compaction on its own) while, as every ordinary turn does,
+// starting a new rotation budget.
+func TestNoticeOnlyTurnKeepsHardCapLatches(t *testing.T) {
+	r, b, c := idleRotationWorker(t)
+	c.do(func() {
+		latchAboveHard(c)
+		c.compactTurnRotations = compactTurnRotationCap - 1
+	})
+	const notice = "Capability grant g1 applied (system notice)"
+	if _, err := r.Deliver(c.record().ReplyID, Delivery{Text: notice, SystemNotice: true}); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "notice delivered on the current session", func() (bool, string) {
+		sends, _ := b.latest().sent()
+		return countContaining(sends, notice) == 1, fmt.Sprintf("sends=%q", sends)
+	})
+	// The delivered turn runs (canKick needs !turn), so the state read below
+	// is final for this batch.
+	c.doT(t, func(failf func(string, ...any)) {
+		if starts, _, _ := b.snapshot(); len(starts) != 1 {
+			failf("notice-only input rotated the session: starts=%d", len(starts))
+		}
+		if !c.turn {
+			failf("notice turn not running")
+		}
+		if !c.compactHardHandled || !c.compactHardIssued || !c.compactHardSteered {
+			failf("notice-only turn cleared latches: handled=%v issued=%v steered=%v", c.compactHardHandled, c.compactHardIssued, c.compactHardSteered)
+		}
+		if c.compactTurnRotations != 0 {
+			failf("ordinary notice turn kept the rotation budget: %d", c.compactTurnRotations)
+		}
+	})
+}
+
 func TestSteeredGenuineExcludesNotices(t *testing.T) {
 	t.Parallel()
 	rec := func(e wsinbox.Entry) wsinbox.Record { return wsinbox.Record{Name: "x.json", Entry: e} }

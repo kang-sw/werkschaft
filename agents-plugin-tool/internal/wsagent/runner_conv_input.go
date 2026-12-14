@@ -1025,7 +1025,15 @@ func (c *conv) kickInput() {
 	}
 	if ordinary {
 		c.clearPendingNote()
-		c.noteGenuineExternalInput()
+		if genuineExternalInput(inputs, mail) {
+			c.noteGenuineExternalInput()
+		} else {
+			// A notice- or report-only turn keeps the hard-cap latches (only
+			// genuine external input clears them) yet, as every ordinary turn
+			// does, starts a new rotation budget.
+			c.compactTurnRotations, c.compactNoShrink = 0, 0
+			c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
+		}
 		c.passive.ack(c.passiveTook)
 		c.passiveTook = nil
 		if !c.compactNudge.standalone {
