@@ -379,19 +379,6 @@
         }
       }
     },
-    "261214-bug-windows-prune-samefile-lazy-fileid": {
-      "registered_at": "2026-12-14T02:16:15Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T02:19:13Z",
-        "impl": {
-          "branch": "impl/develop/chomp-tiny-blurb"
-        }
-      }
-    },
     "261214-feat-ci-release-force-publish-workflow-dispatch": {
       "registered_at": "2026-12-14T01:33:39Z",
       "lease": {
@@ -399,7 +386,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T02:38:22Z"
+        "touched_at": "2026-12-14T02:40:13Z",
+        "impl": {
+          "branch": "impl/develop/nape-geek-myth"
+        }
       }
     },
     "261214-feat-compaction-summarizer-sandwich-prompt": {
