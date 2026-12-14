@@ -63,10 +63,14 @@ func generatedPathFileID(file *os.File, _, _ os.FileInfo) (wsstate.FileID, error
 	if err != nil {
 		return wsstate.FileID{}, err
 	}
-	if stamp.ID.Index == 0 {
+	return validateWindowsGeneratedPathFileID(stamp.ID)
+}
+
+func validateWindowsGeneratedPathFileID(id wsstate.FileID) (wsstate.FileID, error) {
+	if id.Index == 0 {
 		return wsstate.FileID{}, fmt.Errorf("Windows file identity has zero file index")
 	}
-	return stamp.ID, nil
+	return id, nil
 }
 
 // extendedLengthPath is path in the extended-length (\\?\ or \\?\UNC\) form

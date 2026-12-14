@@ -171,4 +171,18 @@ func TestGeneratedPathFileIDWindows(t *testing.T) {
 	if got != want.ID || got.Index == 0 {
 		t.Fatalf("generatedPathFileID = %+v, want %+v with non-zero Index", got, want.ID)
 	}
+
+	t.Run("zero serial nonzero index", func(t *testing.T) {
+		wantID := wsstate.FileID{Volume: 0, Index: 7}
+		gotID, err := validateWindowsGeneratedPathFileID(wantID)
+		if err != nil || gotID != wantID {
+			t.Fatalf("validateWindowsGeneratedPathFileID(%+v) = %+v, %v; want %+v, nil", wantID, gotID, err, wantID)
+		}
+	})
+
+	t.Run("nonzero serial zero index", func(t *testing.T) {
+		if gotID, err := validateWindowsGeneratedPathFileID(wsstate.FileID{Volume: 1, Index: 0}); err == nil {
+			t.Fatalf("validateWindowsGeneratedPathFileID(Volume:1 Index:0) = %+v, nil; want error", gotID)
+		}
+	})
 }
