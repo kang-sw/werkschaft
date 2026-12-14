@@ -454,6 +454,9 @@
     "261214-feat-codex-app-server-multiplexer": {
       "registered_at": "2026-12-14T14:37:17Z"
     },
+    "261214-feat-custom-bundle-per-tier-bg-redesign": {
+      "registered_at": "2026-12-14T14:41:37Z"
+    },
     "261214-feat-exec-locked-reason-and-lock-history-persistence": {
       "registered_at": "2026-12-14T12:33:53Z",
       "lease": {
