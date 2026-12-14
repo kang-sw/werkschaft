@@ -252,15 +252,6 @@ type AgentRecordParent struct {
 	ReplyID string `json:"reply_id"`
 }
 
-// AgentTurnSnapshot is the last settled turn's resident report.
-type AgentTurnSnapshot struct {
-	Status     string    `json:"status,omitempty"`
-	Outcome    string    `json:"outcome,omitempty"`
-	Summary    string    `json:"summary,omitempty"`
-	Error      string    `json:"error,omitempty"`
-	FinishedAt time.Time `json:"finished_at,omitempty"`
-}
-
 // AgentRecordSnapshot is the daemon-owned metadata snapshot served over the
 // authenticated loopback /meta/* routes and read in-process by page rendering
 // and registry pruning. WSKey is retained in memory for caller authentication
@@ -272,9 +263,7 @@ type AgentRecordSnapshot struct {
 	CreatedAt           time.Time          `json:"created_at,omitempty"`
 	LastActiveAt        time.Time          `json:"last_active_at,omitempty"`
 	ActiveMs            int64              `json:"active_ms,omitempty"`
-	LastTurn            *AgentTurnSnapshot `json:"last_turn,omitempty"`
 	UnreadMail          int                `json:"unread_mail,omitempty"`
-	PendingReports      int                `json:"pending_reports,omitempty"`
 	Status              string             `json:"status,omitempty"`
 	Alive               bool               `json:"alive,omitempty"`
 	Holding             bool               `json:"holding,omitempty"`
