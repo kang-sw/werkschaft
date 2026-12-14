@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -83,7 +84,60 @@ func parseBoardNotice(e Entry, reply string) (boardNotice, bool) {
 	return n, true
 }
 
-const maxCachedReplyStates = 64
+const (
+	maxCachedReplyStates = 64
+	replyBloomWords      = 16
+	replyBloomBits       = replyBloomWords * 64
+	replyBloomProbes     = 4
+)
+
+func replyBloomHashes(reply string) (uint64, uint64) {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	h1 := uint64(offset64)
+	h2 := uint64(0x9e3779b97f4a7c15) ^ uint64(len(reply))
+	for i := 0; i < len(reply); i++ {
+		b := uint64(reply[i])
+		h1 ^= b
+		h1 *= prime64
+		h2 ^= b + 0x9e3779b97f4a7c15 + (h2 << 6) + (h2 >> 2)
+		h2 *= 0xbf58476d1ce4e5b9
+	}
+	h1 ^= h1 >> 30
+	h1 *= 0xbf58476d1ce4e5b9
+	h1 ^= h1 >> 27
+	h1 *= 0x94d049bb133111eb
+	h1 ^= h1 >> 31
+
+	h2 ^= h2 >> 30
+	h2 *= 0xbf58476d1ce4e5b9
+	h2 ^= h2 >> 27
+	h2 *= 0x94d049bb133111eb
+	h2 ^= h2 >> 31
+	h2 |= 1
+	return h1, h2
+}
+
+func addReplyBloom(bits *[replyBloomWords]uint64, reply string) {
+	h1, h2 := replyBloomHashes(reply)
+	for k := uint64(0); k < replyBloomProbes; k++ {
+		bit := (h1 + k*h2) & (replyBloomBits - 1)
+		bits[bit>>6] |= uint64(1) << (bit & 63)
+	}
+}
+
+func replyBloomMayContain(bits *[replyBloomWords]uint64, reply string) bool {
+	h1, h2 := replyBloomHashes(reply)
+	for k := uint64(0); k < replyBloomProbes; k++ {
+		bit := (h1 + k*h2) & (replyBloomBits - 1)
+		if bits[bit>>6]&(uint64(1)<<(bit&63)) == 0 {
+			return false
+		}
+	}
+	return true
+}
 
 type coveredReceipt struct {
 	id       int
@@ -120,16 +174,21 @@ type waitingCandidate struct {
 }
 
 type parsedStateEvents struct {
-	topicStates        map[string]TopicStateView
-	waitingDecls       map[string]waitingDeclaration
-	hourlyEpoch        string
-	hourlyAt           time.Time
-	openOwnerAsks      map[string]int
-	waitingCandidates  []waitingCandidate
-	activeRuns         map[activeRunKey]struct{}
-	activeWaitingDecls map[string]struct{}
-	replies            map[string]replyNoticeState
-	repliesOverflowed  bool
+	topicStates         map[string]TopicStateView
+	waitingDecls        map[string]waitingDeclaration
+	hourlyEpoch         string
+	hourlyAt            time.Time
+	openOwnerAsks       map[string]int
+	waitingCandidates   []waitingCandidate
+	activeRuns          map[activeRunKey]struct{}
+	activeWaitingDecls  map[string]struct{}
+	replies             map[string]replyNoticeState
+	repliesOverflowed   bool
+	evictedRepliesBloom [replyBloomWords]uint64
+
+	fallbackMu         sync.Mutex
+	fallbackReplies    map[string]replyNoticeState
+	replyFallbackScans uint64
 }
 
 func foldBoardNoticeIntoReply(rs *replyNoticeState, id int, n boardNotice, sent time.Time, epoch string, activeRuns map[activeRunKey]struct{}) {
@@ -176,6 +235,15 @@ func (p *parsedStateEvents) replyState(s *State, reply string) replyNoticeState 
 	if !p.repliesOverflowed || s == nil {
 		return replyNoticeState{}
 	}
+	if !replyBloomMayContain(&p.evictedRepliesBloom, reply) {
+		return replyNoticeState{}
+	}
+	p.fallbackMu.Lock()
+	defer p.fallbackMu.Unlock()
+	if rs, ok := p.fallbackReplies[reply]; ok {
+		return rs
+	}
+	p.replyFallbackScans++
 	var rs replyNoticeState
 	for _, doc := range s.Topics {
 		for _, e := range doc.Entries {
@@ -194,6 +262,12 @@ func (p *parsedStateEvents) replyState(s *State, reply string) replyNoticeState 
 			}
 		}
 	}
+	if p.fallbackReplies == nil {
+		p.fallbackReplies = make(map[string]replyNoticeState)
+	} else if len(p.fallbackReplies) >= maxCachedReplyStates {
+		clear(p.fallbackReplies)
+	}
+	p.fallbackReplies[reply] = rs
 	return rs
 }
 
@@ -217,84 +291,77 @@ func buildParsedStateEvents(s *State) *parsedStateEvents {
 
 	waitingCandidates, activeWaitingDecls := buildWaitingCandidates(s, topicStates, waitingDecls, openOwnerAsks)
 
-	lastSeen := map[string]int{}
+	var (
+		lastSeen          map[string]int
+		replies           map[string]replyNoticeState
+		repliesOverflowed bool
+		evictedBloom      [replyBloomWords]uint64
+	)
 	for i, event := range events {
 		e := event.entry
 		if len(e.BoardNotice) > 0 {
-			if n, _, ok := parseAnyBoardNotice(e); ok {
+			if n, sent, ok := parseAnyBoardNotice(e); ok {
+				if lastSeen == nil {
+					lastSeen = map[string]int{}
+					replies = map[string]replyNoticeState{}
+				}
 				lastSeen[n.ReplyID] = i
+				rs := replies[n.ReplyID]
+				foldBoardNoticeIntoReply(&rs, folderNumber(e.ID, "e"), n, sent, epoch, activeRuns)
+				replies[n.ReplyID] = rs
 			}
 		}
 		if len(e.UnblockedReceipt) > 0 {
 			if r, ok := parseUnblockedReceipt(e); ok {
+				if lastSeen == nil {
+					lastSeen = map[string]int{}
+					replies = map[string]replyNoticeState{}
+				}
 				lastSeen[r.ReplyID] = i
+				rs := replies[r.ReplyID]
+				foldUnblockedIntoReply(&rs, r, activeWaitingDecls)
+				replies[r.ReplyID] = rs
 			}
 		}
 	}
-
-	var replies map[string]replyNoticeState
-	var repliesOverflowed bool
-	if len(lastSeen) > 0 {
-		capHint := len(lastSeen)
-		if capHint > maxCachedReplyStates {
-			repliesOverflowed = true
-			capHint = maxCachedReplyStates
-			type replyOrder struct {
-				id      string
-				lastIdx int
-			}
-			ranked := make([]replyOrder, 0, len(lastSeen))
-			for id, idx := range lastSeen {
-				ranked = append(ranked, replyOrder{id: id, lastIdx: idx})
-			}
-			slices.SortFunc(ranked, func(a, b replyOrder) int {
-				if a.lastIdx != b.lastIdx {
-					return b.lastIdx - a.lastIdx
-				}
-				return strings.Compare(b.id, a.id)
-			})
-			replies = make(map[string]replyNoticeState, capHint)
-			for _, item := range ranked[:maxCachedReplyStates] {
-				replies[item.id] = replyNoticeState{}
-			}
-		} else {
-			replies = make(map[string]replyNoticeState, capHint)
-			for id := range lastSeen {
-				replies[id] = replyNoticeState{}
-			}
+	if len(lastSeen) > maxCachedReplyStates {
+		repliesOverflowed = true
+		type replyOrder struct {
+			id      string
+			lastIdx int
 		}
-		for _, event := range events {
-			e := event.entry
-			if len(e.BoardNotice) > 0 {
-				if n, sent, ok := parseAnyBoardNotice(e); ok {
-					if rs, keep := replies[n.ReplyID]; keep {
-						foldBoardNoticeIntoReply(&rs, folderNumber(e.ID, "e"), n, sent, epoch, activeRuns)
-						replies[n.ReplyID] = rs
-					}
-				}
-			}
-			if len(e.UnblockedReceipt) > 0 {
-				if r, ok := parseUnblockedReceipt(e); ok {
-					if rs, keep := replies[r.ReplyID]; keep {
-						foldUnblockedIntoReply(&rs, r, activeWaitingDecls)
-						replies[r.ReplyID] = rs
-					}
-				}
-			}
+		ranked := make([]replyOrder, 0, len(lastSeen))
+		for id, idx := range lastSeen {
+			ranked = append(ranked, replyOrder{id: id, lastIdx: idx})
 		}
+		slices.SortFunc(ranked, func(a, b replyOrder) int {
+			if a.lastIdx != b.lastIdx {
+				return b.lastIdx - a.lastIdx
+			}
+			return strings.Compare(b.id, a.id)
+		})
+		kept := make(map[string]replyNoticeState, maxCachedReplyStates)
+		for _, item := range ranked[:maxCachedReplyStates] {
+			kept[item.id] = replies[item.id]
+		}
+		for _, item := range ranked[maxCachedReplyStates:] {
+			addReplyBloom(&evictedBloom, item.id)
+		}
+		replies = kept
 	}
 
 	return &parsedStateEvents{
-		topicStates:        topicStates,
-		waitingDecls:       waitingDecls,
-		hourlyEpoch:        epoch,
-		hourlyAt:           at,
-		openOwnerAsks:      openOwnerAsks,
-		waitingCandidates:  waitingCandidates,
-		activeRuns:         activeRuns,
-		activeWaitingDecls: activeWaitingDecls,
-		replies:            replies,
-		repliesOverflowed:  repliesOverflowed,
+		topicStates:         topicStates,
+		waitingDecls:        waitingDecls,
+		hourlyEpoch:         epoch,
+		hourlyAt:            at,
+		openOwnerAsks:       openOwnerAsks,
+		waitingCandidates:   waitingCandidates,
+		activeRuns:          activeRuns,
+		activeWaitingDecls:  activeWaitingDecls,
+		replies:             replies,
+		repliesOverflowed:   repliesOverflowed,
+		evictedRepliesBloom: evictedBloom,
 	}
 }
 

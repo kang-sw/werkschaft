@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1266,7 +1267,11 @@ func TestBoardDBPeekNotifyStripsMonotonicClock(t *testing.T) {
 		t.Fatalf("cached.notBefore = %v, want wall-clock equal to %v", cached.notBefore, seedNow)
 	}
 
-	// Simulate a backward wall-clock shift below notBefore and before the stamped receipt.
+	// Monotonic stripping itself is verified directly above (no "m=" in cached
+	// timestamps), ensuring wall-clock comparisons even when OS clock jumps
+	// diverge from the monotonic clock. Here, passing an earlier timestamp
+	// verifies that a backward shift below notBefore misses noticePlans and
+	// re-runs planNotice to surface the future-clock diagnostic.
 	shifted := seedNow.Add(-2 * time.Minute)
 	_, due, err = b.PeekNotify("lead", shifted)
 	if err != nil || !due {
@@ -1542,9 +1547,13 @@ func TestBoardDBPeekNotifyReplyOverflowFallback(t *testing.T) {
 		t.Fatal("expected old bulk-01 evicted from parsed.replies")
 	}
 
-	// Evicted early-reply must still produce exact planNoticeFromParsed, planUnblockedFromParsed, and PeekNotify via fallback.
+	// Evicted early-reply must still produce exact planNoticeFromParsed, planUnblockedFromParsed, and PeekNotify via fallback,
+	// scanning at most once per generation thanks to generation-scoped fallback memoization.
 	if pEarly := snap.planNoticeFromParsed("early-reply", dirs, cooldownAt, rev, parsed); pEarly.message != "" || !pEarly.next.Equal(cooldownEnd) {
 		t.Fatalf("early-reply cooldown plan = (msg=%q, next=%v), want (empty, %v)", pEarly.message, pEarly.next, cooldownEnd)
+	}
+	if parsed.replyFallbackScans != 1 {
+		t.Fatalf("replyFallbackScans after first evicted lookup = %d, want 1", parsed.replyFallbackScans)
 	}
 	if uEarly := snap.planUnblockedFromParsed("early-reply", dirs, doneTickets, parsed); len(uEarly) != 0 {
 		t.Fatalf("early-reply unblocked = %+v, want empty (already receipted)", uEarly)
@@ -1553,8 +1562,11 @@ func TestBoardDBPeekNotifyReplyOverflowFallback(t *testing.T) {
 	if err != nil || dueEarly || !nextEarly.Equal(cooldownEnd) {
 		t.Fatalf("early-reply PeekNotify(cooldown) = (%v, %v, %v), want (%v, false, nil)", nextEarly, dueEarly, err, cooldownEnd)
 	}
+	if parsed.replyFallbackScans != 1 {
+		t.Fatalf("replyFallbackScans after memoized unblocked + PeekNotify = %d, want 1", parsed.replyFallbackScans)
+	}
 
-	// Once cooldown expires, early-reply detects overdue notice via fallback.
+	// Once cooldown expires, early-reply detects overdue notice via memoized fallback without re-scanning.
 	if pEarlyDue := snap.planNoticeFromParsed("early-reply", dirs, cooldownEnd, rev, parsed); !reflect.DeepEqual(pEarlyDue.receipt.Reasons, []string{"overdue"}) || !pEarlyDue.next.Equal(cooldownEnd) {
 		t.Fatalf("early-reply due plan = (%+v), want reasons=[overdue] next=%v", pEarlyDue.receipt, cooldownEnd)
 	}
@@ -1562,12 +1574,170 @@ func TestBoardDBPeekNotifyReplyOverflowFallback(t *testing.T) {
 	if err != nil || !dueEarlyNow || !nextEarlyDue.Equal(cooldownEnd) {
 		t.Fatalf("early-reply PeekNotify(due) = (%v, %v, %v), want (%v, true, nil)", nextEarlyDue, dueEarlyNow, err, cooldownEnd)
 	}
+	if parsed.replyFallbackScans != 1 {
+		t.Fatalf("replyFallbackScans after due checks = %d, want 1", parsed.replyFallbackScans)
+	}
 
-	// Never-seen reply with zero receipts triggers both overdue and unblocked.
+	// Never-seen reply with zero receipts triggers both overdue and unblocked with 0 fallback scans (bloom rejects absent IDs).
+	if replyBloomMayContain(&parsed.evictedRepliesBloom, "never-seen") {
+		t.Fatal("expected evictedRepliesBloom to reject never-seen reply")
+	}
 	if pFresh := snap.planNoticeFromParsed("never-seen", dirs, cooldownAt, rev, parsed); !reflect.DeepEqual(pFresh.receipt.Reasons, []string{"overdue"}) {
 		t.Fatalf("never-seen plan reasons = %v, want [overdue]", pFresh.receipt.Reasons)
 	}
 	if uFresh := snap.planUnblockedFromParsed("never-seen", dirs, doneTickets, parsed); len(uFresh) != 1 || uFresh[0].topic != "Wait" || uFresh[0].receipt.Declaration != waitDecl {
 		t.Fatalf("never-seen unblocked = %+v, want Wait/%s", uFresh, waitDecl)
+	}
+	if parsed.replyFallbackScans != 1 {
+		t.Fatalf("replyFallbackScans after never-seen checks = %d, want 1 (0 scans for absent reply)", parsed.replyFallbackScans)
+	}
+}
+
+func TestBoardDBPeekNotifyReplyOverflowMemoAndAbsentZeroAllocs(t *testing.T) {
+	s := &State{}
+	// Work topic with 60m ETA (not overdue at warmAt) and Wait topic waiting on an active ticket.
+	noticeTopic(t, s, "Work", StateImplementing, 60, stateNow)
+	stateApply(t, s, `<wb:topic name="Wait"><wb:log>waiting</wb:log><wb:state value="waiting" on="ticket:261128-feat-example"/></wb:topic>`, stateNow)
+	workState := s.TopicStates()["Work"].State
+	waitDecl := s.TopicStates()["Wait"].State.Entry
+
+	sent := stateNow.Add(5 * time.Minute)
+	sentStr, _ := stateTimestamp(sent)
+	stampForReply := func(reply string, includeUnblocked bool) {
+		nData, err := json.Marshal(boardNotice{
+			V:        1,
+			ReplyID:  reply,
+			SentAt:   sentStr,
+			Reasons:  []string{"overdue"},
+			Revision: "pre-bump-rev",
+			Covered:  []noticeCoverage{{TopicDir: "t1", RunID: workState.Run.ID, ETAEntry: workState.Entry}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.appendEntry("Work", Entry{Kind: EntrySystem, Text: "Lead nudge sent", BoardNotice: nData}, sent)
+		if includeUnblocked {
+			uData, err := json.Marshal(unblockedReceipt{
+				V:           1,
+				ReplyID:     reply,
+				Topic:       "t2",
+				Declaration: waitDecl,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.appendEntry("Wait", Entry{Kind: EntrySystem, Text: "Unblocked nudge sent", UnblockedReceipt: uData}, sent)
+		}
+	}
+
+	// Seed 135 distinct replies (> 2 * maxCachedReplyStates) so 71 are evicted into evictedRepliesBloom.
+	const totalReplies = maxCachedReplyStates + 71
+	for i := 0; i < totalReplies; i++ {
+		stampForReply(fmt.Sprintf("reply-%03d", i), true)
+	}
+	stateApply(t, s, `<wb:topic name="Work"><wb:log>revision bump</wb:log></wb:topic>`, stateNow.Add(6*time.Minute))
+
+	b, err := CreateBoardDB(filepath.Join(t.TempDir(), "board"), s, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	warmAt := stateNow.Add(10 * time.Minute)
+	doneTickets := stubTicketResolver{"261128-feat-example": "done"}
+	unreadyTickets := stubTicketResolver{"261128-feat-example": "ready"}
+
+	// Prime stateEventsCache via the newest retained reply.
+	newestReply := fmt.Sprintf("reply-%03d", totalReplies-1)
+	if _, due, err := b.PeekNotify(newestReply, warmAt, doneTickets); err != nil || due {
+		t.Fatalf("newest PeekNotify = (due=%v, err=%v), want (false, nil)", due, err)
+	}
+
+	b.mu.Lock()
+	parsed := b.stateEventsCache.parsed
+	snap := b.state.clone()
+	dirs := make(map[string]string, len(b.topicDirs))
+	for k, v := range b.topicDirs {
+		dirs[k] = v
+	}
+	rev := b.noticeRevisionLocked()
+	b.mu.Unlock()
+
+	if !parsed.repliesOverflowed || len(parsed.replies) != maxCachedReplyStates {
+		t.Fatalf("overflow state = (overflowed=%v, len=%d), want (true, %d)", parsed.repliesOverflowed, len(parsed.replies), maxCachedReplyStates)
+	}
+
+	// (a) Never-seen reply: bloom rejects with 0 fallback scans and 0 warm PeekNotify allocs.
+	const absentReply = "brand-new-lead-session"
+	if replyBloomMayContain(&parsed.evictedRepliesBloom, absentReply) {
+		t.Fatalf("expected evictedRepliesBloom to reject %q", absentReply)
+	}
+	if _, due, err := b.PeekNotify(absentReply, warmAt, unreadyTickets); err != nil || due {
+		t.Fatalf("absent cold PeekNotify = (due=%v, err=%v), want (false, nil)", due, err)
+	}
+	if parsed.replyFallbackScans != 0 {
+		t.Fatalf("replyFallbackScans after absent cold PeekNotify = %d, want 0", parsed.replyFallbackScans)
+	}
+	absentAllocs := testing.AllocsPerRun(50, func() {
+		_, due, err := b.PeekNotify(absentReply, warmAt, unreadyTickets)
+		if err != nil || due {
+			t.Fatalf("absent warm PeekNotify = (due=%v, err=%v), want (false, nil)", due, err)
+		}
+	})
+	if absentAllocs != 0 {
+		t.Fatalf("absent warm PeekNotify allocs = %v, want 0", absentAllocs)
+	}
+	if parsed.replyFallbackScans != 0 {
+		t.Fatalf("replyFallbackScans after absent warm PeekNotify = %d, want 0", parsed.replyFallbackScans)
+	}
+
+	// (b) Evicted seen reply ("reply-000"): scans once on first PeekNotify, then +0 scans and 0 allocs on warm calls.
+	if _, ok := parsed.replies["reply-000"]; ok {
+		t.Fatal("expected reply-000 evicted from parsed.replies")
+	}
+	if !replyBloomMayContain(&parsed.evictedRepliesBloom, "reply-000") {
+		t.Fatal("expected evictedRepliesBloom to contain reply-000")
+	}
+	if _, due, err := b.PeekNotify("reply-000", warmAt, doneTickets); err != nil || due {
+		t.Fatalf("evicted cold PeekNotify = (due=%v, err=%v), want (false, nil) (unblocked already receipted)", due, err)
+	}
+	if parsed.replyFallbackScans != 1 {
+		t.Fatalf("replyFallbackScans after evicted cold PeekNotify = %d, want 1", parsed.replyFallbackScans)
+	}
+	evictedAllocs := testing.AllocsPerRun(50, func() {
+		_, due, err := b.PeekNotify("reply-000", warmAt, doneTickets)
+		if err != nil || due {
+			t.Fatalf("evicted warm PeekNotify = (due=%v, err=%v), want (false, nil)", due, err)
+		}
+	})
+	if evictedAllocs != 0 {
+		t.Fatalf("evicted warm PeekNotify allocs = %v, want 0", evictedAllocs)
+	}
+	if parsed.replyFallbackScans != 1 {
+		t.Fatalf("replyFallbackScans after evicted warm PeekNotify = %d, want 1 (+0 scans on warm calls)", parsed.replyFallbackScans)
+	}
+
+	// (c) Concurrent callers sharing parsed across evicted and absent replies must stay race-free and bounded.
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := 0; i < 71; i++ {
+				id := fmt.Sprintf("reply-%03d", (i+worker*7)%71)
+				_ = snap.planNoticeFromParsed(id, dirs, warmAt, rev, parsed)
+				if got := snap.planUnblockedFromParsed(id, dirs, doneTickets, parsed); len(got) != 0 {
+					t.Errorf("concurrent evicted %s unblocked = %+v, want empty", id, got)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	parsed.fallbackMu.Lock()
+	fallbackLen := len(parsed.fallbackReplies)
+	parsed.fallbackMu.Unlock()
+	if fallbackLen == 0 || fallbackLen > maxCachedReplyStates {
+		t.Fatalf("len(parsed.fallbackReplies) = %d, want in [1, %d]", fallbackLen, maxCachedReplyStates)
 	}
 }
