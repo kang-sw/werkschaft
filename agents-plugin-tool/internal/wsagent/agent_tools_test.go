@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -90,19 +91,30 @@ func settledPair(t *testing.T, h *harness) (a, b string) {
 	t.Helper()
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent work", Tier: "medium", Authority: "workdir-write"})
 	b, bp := h.agentRunning(h.holderOf(a), AgentSpawnRequest{Prompt: "child work", Tier: "small", Authority: "workdir-write"})
+	ca := h.runner.conv(a)
+	settledCount := func() uint64 {
+		ca.mu.Lock()
+		defer ca.mu.Unlock()
+		return ca.settled.n
+	}
 	ap.reply("interim")
-	eventually(t, "a idle and holding for b", func() bool {
+	wstestutil.Wait(t, "a idle and holding for b", func() (bool, string) {
 		st := h.state(a)
-		return st.Status == StatusIdle && st.Holding
+		n := settledCount()
+		return st.Status == StatusIdle && st.Holding && n == 1, fmt.Sprintf("status=%q holding=%v settled=%d", st.Status, st.Holding, n)
 	})
+	firstSettled := settledCount()
 	bp.reply("b done")
 	if text := ap.nextSent(t); !strings.Contains(text, "(child) b done") {
 		t.Fatalf("b's child mail turn = %q", text)
 	}
 	ap.reply("a done")
-	eventually(t, "a's turn settled", func() bool {
+	wstestutil.Wait(t, "a's turn settled", func() (bool, string) {
+		n := settledCount()
 		rec := h.record(a)
-		return rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && !rec.TurnOpen && !h.state(a).Holding
+		holding := h.state(a).Holding
+		return n > firstSettled && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && !rec.TurnOpen && !holding,
+			fmt.Sprintf("settled=%d turnOpen=%v lastTurn=%+v holding=%v", n, rec.TurnOpen, rec.LastTurn, holding)
 	})
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()

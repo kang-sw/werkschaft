@@ -32,26 +32,30 @@ func claudeWorkerWithTask(t *testing.T) (h *leadHarness, got *reports, id, holde
 	return h, got, id, holder
 }
 
-func workerIdleState(h *leadHarness, id string) (proc bool, bg int, idle bool) {
+func workerIdleState(h *leadHarness, id string) (proc bool, bg int, idleNow bool) {
 	c := h.runner.conv(id)
-	c.do(func() { proc, bg, idle = c.proc != nil, c.bgTasks, c.idle != nil })
+	c.do(func() { proc, bg, idleNow = c.proc != nil, c.bgTasks, c.idleNow() })
 	return
 }
 
 // TestClaudeWorkerBackgroundTaskKeepsItAlive: a worker whose harness still
-// runs a background task is not idle: the idle timer is not armed and its
-// TurnDone mail is suppressed while shell-only derived holding stays true.
-// Once the task ends, idle-only grace preserves holding until expiry, then
-// holding clears without synthesizing fallback mail and the idle timer stops
-// the process.
+// runs a background task is not idleNow: even when an idle timer is armed and
+// fires, it does not stop the process, and its TurnDone mail is suppressed
+// while shell-only derived holding stays true. Once the task ends, idle-only
+// grace preserves holding until expiry, then holding clears without
+// synthesizing fallback mail and the idle timer stops the process.
 func TestClaudeWorkerBackgroundTaskKeepsItAlive(t *testing.T) {
 	h, got, id, holder := claudeWorkerWithTask(t)
 	c := h.runner.conv(id)
-	c.do(func() {})
-	proc, bg, idle := workerIdleState(h, id)
+	wstestutil.Wait(t, "armed idle timer to fire without stopping worker", func() (bool, string) {
+		var idleTimer bool
+		c.do(func() { idleTimer = c.idle != nil })
+		return !idleTimer, fmt.Sprintf("idleTimer=%v", idleTimer)
+	})
+	proc, bg, idleNow := workerIdleState(h, id)
 	st := h.state(id)
-	if !proc || bg != 1 || idle || h.holders.opCount("stop") != 0 || !st.Holding || !st.HoldingShell {
-		t.Fatalf("worker with running background task: proc=%v bg=%d idle=%v ops=%v st=%+v", proc, bg, idle, h.holders.opList(), st)
+	if !proc || bg != 1 || idleNow || h.holders.opCount("stop") != 0 || !st.Holding || !st.HoldingShell {
+		t.Fatalf("worker with running background task: proc=%v bg=%d idleNow=%v ops=%v st=%+v", proc, bg, idleNow, h.holders.opList(), st)
 	}
 	if n := len(got.list()); n != 0 {
 		t.Fatalf("the worker's turn was mailed while its task runs: %+v", got.list())
@@ -69,9 +73,11 @@ func TestClaudeWorkerBackgroundTaskKeepsItAlive(t *testing.T) {
 	// clears without fallback mail synthesis, and the idle timer stops the process.
 	h.holders.out(holder, tasksLine(0))
 	wstestutil.Wait(t, "background grace clears holding and idle timer stops finished worker", func() (bool, string) {
+		var grace bool
+		c.do(func() { grace = c.bgGraceTimer != nil })
 		st := h.state(id)
 		stops := h.holders.opCount("stop")
-		return stops == 1 && !st.Process && !st.Holding && !st.HoldingShell, fmt.Sprintf("stops=%d st=%+v", stops, st)
+		return !grace && stops == 1 && !st.Process && !st.Holding && !st.HoldingShell, fmt.Sprintf("grace=%v stops=%d st=%+v", grace, stops, st)
 	})
 	c.do(func() {})
 	if n := len(got.list()); n != 0 {
@@ -123,22 +129,32 @@ func TestClaudeWorkerBackgroundTaskBlocksStaleRouteRestart(t *testing.T) {
 	h.holders.restart()
 	h.startAt("http://127.0.0.1:2") // not the route the worker's token was drawn on
 	wstestutil.WaitSignal(t, "the rejoin", h.runner.rejoined)
-	h.quiesce(id)
-	proc, bg, idle := workerIdleState(h, id)
+	c := h.runner.conv(id)
+	wstestutil.Wait(t, "rejoined replay with background task", func() (bool, string) {
+		var replaying bool
+		var bg int
+		c.do(func() { replaying, bg = c.replaying, c.bgTasks })
+		st := h.state(id)
+		return !replaying && bg == 1 && st.Holding && st.HoldingShell, fmt.Sprintf("replaying=%v bg=%d st=%+v", replaying, bg, st)
+	})
+	proc, bg, idleNow := workerIdleState(h, id)
 	st := h.state(id)
-	if !proc || bg != 1 || idle || h.holders.opCount("stop") != 0 || !st.Holding || !st.HoldingShell {
-		t.Fatalf("a rejoined worker with a running task was restarted: process %v, tasks %d, idle=%v ops %v st=%+v", proc, bg, idle, h.holders.opList(), st)
+	if !proc || bg != 1 || idleNow || h.holders.opCount("stop") != 0 || h.holders.opCount("spawn") != 1 || !st.Holding || !st.HoldingShell {
+		t.Fatalf("a rejoined worker with a running task was restarted: process %v, tasks %d, idleNow=%v ops %v st=%+v", proc, bg, idleNow, h.holders.opList(), st)
 	}
 	if n := len(got.list()); n != 0 {
 		t.Fatalf("unexpected mail during rejoin with running task = %+v", got.list())
 	}
 	h.holders.out(holder, tasksLine(0))
 	wstestutil.Wait(t, "the stale route's restart once the task ended", func() (bool, string) {
+		var grace bool
+		c.do(func() { grace = c.bgGraceTimer != nil })
 		st := h.state(id)
 		stops := h.holders.opCount("stop")
-		return stops == 1 && !st.Holding && !st.HoldingShell, fmt.Sprintf("stops=%d st=%+v", stops, st)
+		spawns := h.holders.opCount("spawn")
+		return !grace && stops == 1 && spawns == 2 && !st.Holding && !st.HoldingShell, fmt.Sprintf("grace=%v stops=%d spawns=%d st=%+v", grace, stops, spawns, st)
 	})
-	h.runner.conv(id).do(func() {})
+	c.do(func() {})
 	if n := len(got.list()); n != 0 {
 		t.Fatalf("unexpected fallback mail = %+v", got.list())
 	}
