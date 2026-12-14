@@ -40,12 +40,17 @@ const (
 
 	wmDestroy       = 0x0002
 	wmPaint         = 0x000F
+	wmQuit          = 0x0012
 	wmEraseBkgnd    = 0x0014
 	wmMouseActivate = 0x0021
 	wmTimer         = 0x0113
 	wmApp           = 0x8000
 	wmSplashUpdate  = wmApp + 1
 	wmSplashClose   = wmApp + 2
+
+	pmRemove   = 0x0001
+	qsAllInput = 0x04FF
+	waitFailed = 0xFFFFFFFF
 
 	maNoActivate = 3
 
@@ -158,10 +163,12 @@ var (
 	procShowWindow                    = splashUser32DLL.NewProc("ShowWindow")
 	procUpdateWindow                  = splashUser32DLL.NewProc("UpdateWindow")
 	procInvalidateRect                = splashUser32DLL.NewProc("InvalidateRect")
-	procPostMessageW                  = splashUser32DLL.NewProc("PostMessageW")
-	procPostQuitMessage               = splashUser32DLL.NewProc("PostQuitMessage")
-	procGetMessageW                   = splashUser32DLL.NewProc("GetMessageW")
-	procTranslateMessage              = splashUser32DLL.NewProc("TranslateMessage")
+	procPostMessageW              = splashUser32DLL.NewProc("PostMessageW")
+	procPostQuitMessage           = splashUser32DLL.NewProc("PostQuitMessage")
+	procGetMessageW               = splashUser32DLL.NewProc("GetMessageW")
+	procPeekMessageW              = splashUser32DLL.NewProc("PeekMessageW")
+	procMsgWaitForMultipleObjects = splashUser32DLL.NewProc("MsgWaitForMultipleObjects")
+	procTranslateMessage          = splashUser32DLL.NewProc("TranslateMessage")
 	procDispatchMessageW              = splashUser32DLL.NewProc("DispatchMessageW")
 	procDefWindowProcW                = splashUser32DLL.NewProc("DefWindowProcW")
 	procBeginPaint                    = splashUser32DLL.NewProc("BeginPaint")
@@ -208,6 +215,7 @@ func Main(r io.Reader) int {
 	_ = RunController(r, ControllerOptions{
 		Grace:   DefaultGraceDelay,
 		Session: &win32Session{},
+		CanShow: osInteractiveSession,
 	})
 	return 0
 }
@@ -240,10 +248,11 @@ func (s *win32Session) Start(initial Event) (SessionHandle, error) {
 }
 
 type win32Handle struct {
-	mu     sync.Mutex
-	hwnd   uintptr
-	event  Event
-	closed bool
+	mu         sync.Mutex
+	hwnd       uintptr
+	closeEvent windows.Handle
+	event      Event
+	closed     bool
 
 	// UI-thread-only fields (accessed exclusively inside runUI / splashWndProc).
 	dpi       uint32
@@ -254,6 +263,13 @@ type win32Handle struct {
 	metaFont  uintptr
 
 	done chan struct{}
+}
+
+func (h *win32Handle) isClosed() bool {
+	h.mu.Lock()
+	closed := h.closed
+	h.mu.Unlock()
+	return closed
 }
 
 func (h *win32Handle) Update(ev Event) {
@@ -271,21 +287,68 @@ func (h *win32Handle) Update(ev Event) {
 }
 
 func (h *win32Handle) Close() {
-	h.mu.Lock()
-	already := h.closed
-	h.closed = true
-	hwnd := h.hwnd
-	h.mu.Unlock()
-	if !already && hwnd != 0 {
-		_, _, _ = procPostMessageW.Call(hwnd, wmSplashClose, 0, 0)
-	}
-	<-h.done
+	var hwnd uintptr
+	closeWithFallback(closeFallbackOps{
+		markClosed: func() (already bool, active bool) {
+			h.mu.Lock()
+			already = h.closed
+			h.closed = true
+			hwnd = h.hwnd
+			// Signal the manual-reset kernel event while holding h.mu so runUI
+			// cannot concurrently CloseHandle it; SetEvent never fails due to
+			// Win32 message-queue saturation.
+			if !already && h.closeEvent != 0 {
+				_ = windows.SetEvent(h.closeEvent)
+			}
+			active = hwnd != 0
+			h.mu.Unlock()
+			return already, active
+		},
+		postClose: func() bool {
+			if hwnd == 0 {
+				return false
+			}
+			r, _, _ := procPostMessageW.Call(hwnd, wmSplashClose, 0, 0)
+			return r != 0
+		},
+		done:        h.done,
+		waitTimeout: defaultCloseWaitTimeout,
+	})
 }
 
 func (h *win32Handle) runUI(ready chan<- error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer close(h.done)
+
+	// Re-check desktop input status on the locked UI thread right before
+	// creating/showing the window so a secure desktop switch during grace
+	// never creates or displays a window on an inactive desktop.
+	if !osInteractiveSession() {
+		ready <- fmt.Errorf("non-interactive desktop")
+		return
+	}
+
+	ev, evErr := windows.CreateEvent(nil, 1, 0, nil)
+	if evErr == nil && ev != 0 {
+		h.mu.Lock()
+		h.closeEvent = ev
+		alreadyClosed := h.closed
+		h.mu.Unlock()
+		defer func() {
+			h.mu.Lock()
+			toClose := h.closeEvent
+			h.closeEvent = 0
+			h.mu.Unlock()
+			if toClose != 0 {
+				_ = windows.CloseHandle(toClose)
+			}
+		}()
+		if alreadyClosed {
+			ready <- fmt.Errorf("splash closed before window creation")
+			return
+		}
+	}
 
 	hInstance, _, _ := procGetModuleHandleW.Call(0)
 	className, err := windows.UTF16PtrFromString(splashClassName)
@@ -366,6 +429,7 @@ func (h *win32Handle) runUI(ready chan<- error) {
 
 	h.mu.Lock()
 	h.hwnd = hwnd
+	closedBeforeShow := h.closed
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
@@ -373,20 +437,80 @@ func (h *win32Handle) runUI(ready chan<- error) {
 		h.mu.Unlock()
 	}()
 
+	if closedBeforeShow || !osInteractiveSession() {
+		_, _, _ = procDestroyWindow.Call(hwnd)
+		ready <- fmt.Errorf("splash suppressed before show")
+		return
+	}
+
 	_, _, _ = procSetTimer.Call(hwnd, splashTimerID, splashTimerMS, 0)
 	_, _, _ = procShowWindow.Call(hwnd, swShowNoActivate)
 	_, _, _ = procUpdateWindow.Call(hwnd)
 
 	ready <- nil
 
+	useMsgWait := ev != 0 && procPeekMessageW.Find() == nil && procMsgWaitForMultipleObjects.Find() == nil
 	var msg winMsg
-	for {
-		ret, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
-		if ret == 0 || int32(ret) == -1 {
-			break
+	if useMsgWait {
+		quit := false
+		for !quit {
+			for {
+				ret, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, pmRemove)
+				if ret == 0 {
+					break
+				}
+				if msg.message == wmQuit {
+					quit = true
+					break
+				}
+				_, _, _ = procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
+				_, _, _ = procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+				if h.isClosed() && !h.destroyed {
+					_, _, _ = procDestroyWindow.Call(hwnd)
+				}
+			}
+			if quit {
+				break
+			}
+			if h.isClosed() {
+				if !h.destroyed {
+					if r, _, _ := procDestroyWindow.Call(hwnd); r == 0 {
+						h.destroyed = true
+						break
+					}
+					continue
+				}
+				break
+			}
+			evHandle := ev
+			waitRes, _, _ := procMsgWaitForMultipleObjects.Call(
+				1,
+				uintptr(unsafe.Pointer(&evHandle)),
+				0,
+				uintptr(windows.INFINITE),
+				qsAllInput,
+			)
+			runtime.KeepAlive(&evHandle)
+			if waitRes == waitFailed {
+				break
+			}
 		}
-		_, _, _ = procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
-		_, _, _ = procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+	} else {
+		for {
+			if h.isClosed() && !h.destroyed {
+				_, _, _ = procDestroyWindow.Call(hwnd)
+				break
+			}
+			ret, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
+			if ret == 0 || int32(ret) == -1 {
+				break
+			}
+			_, _, _ = procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
+			_, _, _ = procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+			if h.isClosed() && !h.destroyed {
+				_, _, _ = procDestroyWindow.Call(hwnd)
+			}
+		}
 	}
 	if !h.destroyed {
 		_, _, _ = procDestroyWindow.Call(hwnd)
@@ -428,12 +552,20 @@ func splashWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	case wmTimer:
 		if wParam == splashTimerID {
 			if h := lookupSplashHandle(hwnd); h != nil {
+				if h.isClosed() {
+					_, _, _ = procDestroyWindow.Call(hwnd)
+					return 0
+				}
 				h.tick++
 			}
 			_, _, _ = procInvalidateRect.Call(hwnd, 0, 0)
 		}
 		return 0
 	case wmSplashUpdate:
+		if h := lookupSplashHandle(hwnd); h != nil && h.isClosed() {
+			_, _, _ = procDestroyWindow.Call(hwnd)
+			return 0
+		}
 		_, _, _ = procInvalidateRect.Call(hwnd, 0, 0)
 		return 0
 	case wmSplashClose:

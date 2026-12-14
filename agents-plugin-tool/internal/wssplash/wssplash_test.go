@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -444,7 +445,7 @@ func TestLaunchSuppressedAndFailOpen(t *testing.T) {
 	}
 
 	missingExe := filepath.Join(t.TempDir(), "does-not-exist-ws-mcp")
-	if s := Launch(LaunchOptions{
+	s := Launch(LaunchOptions{
 		Executable: missingExe,
 		Guard: GuardInput{
 			GOOS:               "windows",
@@ -452,10 +453,15 @@ func TestLaunchSuppressedAndFailOpen(t *testing.T) {
 			InteractiveSession: func() bool { return true },
 		},
 		Env: []string{"PATH=" + os.Getenv("PATH")},
-	}); s != nil {
-		s.Close()
-		t.Fatal("Launch returned non-nil Sink for missing executable; expected fail-open nil")
+	})
+	if s == nil {
+		t.Fatal("expected non-nil async Sink when guards allow; start failure must happen off startup goroutine")
 	}
+	s.Report(StageLock)
+	wstestutil.WaitSignal(t, "async Launch failed open on missing executable", s.Done())
+	// Subsequent calls after async start failure must remain safe no-ops.
+	s.Report(StageMetadata)
+	s.Close()
 }
 
 // --- Deterministic RunController fixtures (zero wall-clock timers/sleeps) ---
@@ -1016,6 +1022,14 @@ func (w *recordingWriteCloser) isClosed() bool {
 	return w.closed
 }
 
+func (w *recordingWriteCloser) snapshotLines() []string {
+	raw := strings.TrimSpace(string(w.bytes()))
+	if raw == "" {
+		return nil
+	}
+	return strings.Split(raw, "\n")
+}
+
 // blockingWriteCloser stalls the first Write until release or Close is called.
 type blockingWriteCloser struct {
 	entered   chan struct{}
@@ -1070,6 +1084,12 @@ func (b *blockingWriteCloser) snapshotLines() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]string(nil), b.lines...)
+}
+
+func (b *blockingWriteCloser) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
 }
 
 func TestSinkNilSafe(t *testing.T) {
@@ -1222,4 +1242,485 @@ func TestSinkCloseIdempotentConcurrently(t *testing.T) {
 	if got := onCloseCount.Load(); got != 1 {
 		t.Fatalf("onClose invoked %d times, want 1", got)
 	}
+}
+
+func TestLaunchAsyncBlocksOffStartupGoroutine(t *testing.T) {
+	allowGuard := GuardInput{
+		GOOS:               "windows",
+		Getenv:             func(string) string { return "" },
+		InteractiveSession: func() bool { return true },
+	}
+
+	t.Run("boot_proceeds_and_delivers_bounded_reports_after_release", func(t *testing.T) {
+		startEntered := make(chan struct{})
+		releaseStart := make(chan struct{})
+		waitDone := make(chan struct{})
+		rec := &recordingWriteCloser{}
+
+		s := launchWithStarter(
+			LaunchOptions{Executable: "ws-mcp.exe", Guard: allowGuard, Env: []string{"PATH=/bin"}},
+			func(exe string, args []string, env []string) (startedProcess, error) {
+				close(startEntered)
+				<-releaseStart
+				return startedProcess{
+					stdin: rec,
+					wait: func() error {
+						close(waitDone)
+						return nil
+					},
+				}, nil
+			},
+			nil,
+		)
+		if s == nil {
+			t.Fatal("launchWithStarter returned nil")
+		}
+		wstestutil.WaitSignal(t, "async starter entered before boot", startEntered)
+
+		// While process creation is blocked, boot proceeds and reports stay bounded.
+		s.Report(StageLock)
+		for i := 0; i < 40; i++ {
+			s.Report(StageMetadata)
+		}
+		s.Report(StageServer)
+
+		// Now unblock process creation; queued stages must begin delivering
+		// before StageReady closes the sink.
+		close(releaseStart)
+		wstestutil.Wait(t, "queued stages delivered after starter release", func() (bool, string) {
+			n := len(rec.snapshotLines())
+			return n > 0, fmt.Sprintf("delivered=%d", n)
+		})
+		s.Report(StageReady)
+
+		wstestutil.WaitSignal(t, "async sink drained and exited", s.Done())
+		wstestutil.WaitSignal(t, "async child reaped via wait", waitDone)
+
+		lines := rec.snapshotLines()
+		if len(lines) == 0 || len(lines) > sinkQueueCap+1 {
+			t.Fatalf("delivered %d lines, want 1..%d", len(lines), sinkQueueCap+1)
+		}
+		last, err := DecodeEvent([]byte(lines[len(lines)-1]))
+		if err != nil {
+			t.Fatalf("DecodeEvent last line: %v", err)
+		}
+		if last.Stage != StageReady {
+			t.Fatalf("last delivered event = %+v, want StageReady", last)
+		}
+		if !rec.isClosed() {
+			t.Fatal("expected stdin pipe closed after StageReady")
+		}
+	})
+
+	t.Run("abort_close_proceeds_before_release_and_reaps_late_child", func(t *testing.T) {
+		startEntered := make(chan struct{})
+		releaseStart := make(chan struct{})
+		var killed, waited atomic.Bool
+		rec := &recordingWriteCloser{}
+
+		s := launchWithStarter(
+			LaunchOptions{Executable: "ws-mcp.exe", Guard: allowGuard, Env: []string{"PATH=/bin"}},
+			func(exe string, args []string, env []string) (startedProcess, error) {
+				close(startEntered)
+				<-releaseStart
+				return startedProcess{
+					stdin: rec,
+					kill: func() error {
+						killed.Store(true)
+						return nil
+					},
+					wait: func() error {
+						waited.Store(true)
+						return nil
+					},
+				}, nil
+			},
+			nil,
+		)
+		wstestutil.WaitSignal(t, "async starter entered", startEntered)
+
+		// Boot reports and aborts (Close) BEFORE process creation unblocks.
+		s.Report(StageLock)
+		s.Close()
+
+		// Release the slow scanner/process start; late child must be closed, killed, and reaped.
+		close(releaseStart)
+		wstestutil.WaitSignal(t, "async sink finished after late child cleanup", s.Done())
+
+		if !rec.isClosed() {
+			t.Fatal("late child stdin was not closed")
+		}
+		if len(rec.snapshotLines()) != 0 {
+			t.Fatalf("late child received %d lines after abort, want 0", len(rec.snapshotLines()))
+		}
+		if !killed.Load() || !waited.Load() {
+			t.Fatalf("late child cleanup killed=%v waited=%v, want both true", killed.Load(), waited.Load())
+		}
+	})
+
+	t.Run("ready_before_start_returns_reaps_late_child", func(t *testing.T) {
+		startEntered := make(chan struct{})
+		releaseStart := make(chan struct{})
+		var killed, waited atomic.Bool
+		rec := &recordingWriteCloser{}
+
+		s := launchWithStarter(
+			LaunchOptions{Executable: "ws-mcp.exe", Guard: allowGuard, Env: []string{"PATH=/bin"}},
+			func(exe string, args []string, env []string) (startedProcess, error) {
+				close(startEntered)
+				<-releaseStart
+				return startedProcess{
+					stdin: rec,
+					kill: func() error {
+						killed.Store(true)
+						return nil
+					},
+					wait: func() error {
+						waited.Store(true)
+						return nil
+					},
+				}, nil
+			},
+			nil,
+		)
+		wstestutil.WaitSignal(t, "async starter entered", startEntered)
+
+		// Fast boot reaches StageReady before process creation even finishes.
+		s.Report(StageLock)
+		s.Report(StageReady)
+
+		close(releaseStart)
+		wstestutil.WaitSignal(t, "async sink exited after late child cleanup", s.Done())
+
+		if !rec.isClosed() {
+			t.Fatal("late child stdin was not closed")
+		}
+		if len(rec.snapshotLines()) != 0 {
+			t.Fatalf("late child received %d lines after fast boot, want 0", len(rec.snapshotLines()))
+		}
+		if !killed.Load() || !waited.Load() {
+			t.Fatalf("late child cleanup killed=%v waited=%v, want both true", killed.Load(), waited.Load())
+		}
+	})
+}
+
+func TestSinkFinishDrainsReadyAndFallsBackWhenStalled(t *testing.T) {
+	t.Run("drains_queued_ready_after_held_write_unblocks", func(t *testing.T) {
+		bw := newBlockingWriteCloser()
+		s := NewSink(bw)
+		ft := newFakeTimer()
+
+		s.Report(StageIndex)
+		wstestutil.WaitSignal(t, "writer entered blocked Write for StageIndex", bw.entered)
+
+		// Enqueue StageReady and arm bounded Finish; neither may block or drop StageReady.
+		s.Report(StageReady)
+		s.finishWithTimer(DefaultReadyDrainTimeout, func(time.Duration) Timer { return ft })
+
+		if bw.isClosed() {
+			t.Fatal("Finish closed writer immediately while StageReady was still queued")
+		}
+
+		bw.unblock()
+		wstestutil.WaitSignal(t, "sink auto-closed after delivering StageReady", s.Done())
+		wstestutil.WaitSignal(t, "fallback timer stopped after clean drain", ft.stopped)
+
+		lines := bw.snapshotLines()
+		if len(lines) != 2 {
+			t.Fatalf("delivered %d lines (%v), want [index, ready]", len(lines), lines)
+		}
+		first, err := DecodeEvent([]byte(lines[0]))
+		if err != nil || first.Stage != StageIndex {
+			t.Fatalf("first event = %+v (err=%v), want StageIndex", first, err)
+		}
+		second, err := DecodeEvent([]byte(lines[1]))
+		if err != nil || second.Stage != StageReady {
+			t.Fatalf("second event = %+v (err=%v), want StageReady", second, err)
+		}
+	})
+
+	t.Run("stalled_writer_closed_by_fallback_timer", func(t *testing.T) {
+		bw := newBlockingWriteCloser()
+		s := NewSink(bw)
+		ft := newFakeTimer()
+
+		s.Report(StageIndex)
+		wstestutil.WaitSignal(t, "writer entered blocked Write", bw.entered)
+
+		s.Report(StageReady)
+		s.finishWithTimer(DefaultReadyDrainTimeout, func(time.Duration) Timer { return ft })
+		if bw.isClosed() {
+			t.Fatal("writer closed before fallback timer fired")
+		}
+
+		ft.fire()
+		wstestutil.WaitSignal(t, "stalled sink closed after fallback timer", s.Done())
+		if !bw.isClosed() {
+			t.Fatal("expected writer closed after fallback timer fired")
+		}
+	})
+}
+
+func TestInteractiveSessionProbes(t *testing.T) {
+	okSession := func() (uint32, bool) { return 1, true }
+	zeroSession := func() (uint32, bool) { return 0, true }
+	errSession := func() (uint32, bool) { return 0, false }
+	visibleStation := func() (bool, bool) { return true, true }
+	hiddenStation := func() (bool, bool) { return false, true }
+	errStation := func() (bool, bool) { return false, false }
+	activeDesktop := func() (bool, bool) { return true, true }
+	inactiveDesktop := func() (bool, bool) { return false, true }
+	errDesktop := func() (bool, bool) { return false, false }
+
+	cases := []struct {
+		name   string
+		probes InteractiveSessionProbes
+		want   bool
+	}{
+		{
+			name:   "interactive_session_visible_station_active_desktop",
+			probes: InteractiveSessionProbes{SessionID: okSession, StationVisible: visibleStation, DesktopHasInput: activeDesktop},
+			want:   true,
+		},
+		{
+			name:   "visible_station_with_inactive_desktop_fails_closed",
+			probes: InteractiveSessionProbes{SessionID: okSession, StationVisible: visibleStation, DesktopHasInput: inactiveDesktop},
+			want:   false,
+		},
+		{
+			name:   "visible_station_with_unavailable_desktop_probe_fails_closed",
+			probes: InteractiveSessionProbes{SessionID: okSession, StationVisible: visibleStation, DesktopHasInput: errDesktop},
+			want:   false,
+		},
+		{
+			name:   "session_zero_fails_closed",
+			probes: InteractiveSessionProbes{SessionID: zeroSession, StationVisible: visibleStation, DesktopHasInput: activeDesktop},
+			want:   false,
+		},
+		{
+			name:   "session_probe_error_fails_closed",
+			probes: InteractiveSessionProbes{SessionID: errSession, StationVisible: visibleStation, DesktopHasInput: activeDesktop},
+			want:   false,
+		},
+		{
+			name:   "invisible_station_fails_closed",
+			probes: InteractiveSessionProbes{SessionID: okSession, StationVisible: hiddenStation, DesktopHasInput: activeDesktop},
+			want:   false,
+		},
+		{
+			name:   "station_probe_error_fails_closed",
+			probes: InteractiveSessionProbes{SessionID: okSession, StationVisible: errStation, DesktopHasInput: activeDesktop},
+			want:   false,
+		},
+		{
+			name:   "nil_desktop_probe_fails_closed",
+			probes: InteractiveSessionProbes{SessionID: okSession, StationVisible: visibleStation, DesktopHasInput: nil},
+			want:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := evaluateInteractiveSession(tc.probes); got != tc.want {
+				t.Fatalf("evaluateInteractiveSession = %v, want %v", got, tc.want)
+			}
+			res := ShouldShow(GuardInput{
+				GOOS:               "windows",
+				Getenv:             func(string) string { return "" },
+				InteractiveSession: func() bool { return evaluateInteractiveSession(tc.probes) },
+			})
+			if res.Allow != tc.want {
+				t.Fatalf("ShouldShow.Allow = %v (reason=%q), want %v", res.Allow, res.Reason, tc.want)
+			}
+		})
+	}
+}
+
+func TestControllerSuppressesWhenDesktopBecomesInactiveDuringGrace(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pr.Close()
+
+	ft := newFakeTimer()
+	sess := newFakeSession()
+	var desktopActive atomic.Bool
+	desktopActive.Store(true)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- RunController(pr, ControllerOptions{
+			Grace:    DefaultGraceDelay,
+			NewTimer: func(time.Duration) Timer { return ft },
+			Session:  sess,
+			CanShow: func() bool {
+				return evaluateInteractiveSession(InteractiveSessionProbes{
+					SessionID:       func() (uint32, bool) { return 1, true },
+					StationVisible:  func() (bool, bool) { return true, true },
+					DesktopHasInput: func() (bool, bool) { return desktopActive.Load(), true },
+				})
+			},
+		})
+	}()
+
+	// Daemon starts while desktop is active, then user switches to secure desktop
+	// during grace before the grace timer fires.
+	if err := EncodeEvent(pw, Event{Stage: StageLock, Seq: 1, Total: TotalStages}); err != nil {
+		t.Fatal(err)
+	}
+	desktopActive.Store(false)
+	ft.fire()
+
+	var runErr error
+	gotDone := make(chan struct{})
+	go func() {
+		runErr = <-done
+		close(gotDone)
+	}()
+	wstestutil.WaitSignal(t, "controller exited without showing window", gotDone)
+	_ = pw.Close()
+
+	if runErr != nil {
+		t.Fatalf("RunController returned error: %v", runErr)
+	}
+	if starts, _, _, _ := sess.snapshot(); starts != 0 {
+		t.Fatalf("Session.Start called %d times on inactive desktop, want 0", starts)
+	}
+}
+
+type simulatedCloseFailHandle struct {
+	mu          sync.Mutex
+	closed      bool
+	wakeCh      chan struct{}
+	wakeOnce    sync.Once
+	done        chan struct{}
+	postAttempt atomic.Int32
+	wakeSignal  atomic.Int32
+	timedOut    atomic.Bool
+	newTimer    TimerFactory
+}
+
+func newSimulatedCloseFailHandle(wedged bool, newTimer TimerFactory) *simulatedCloseFailHandle {
+	h := &simulatedCloseFailHandle{
+		wakeCh:   make(chan struct{}),
+		done:     make(chan struct{}),
+		newTimer: newTimer,
+	}
+	if !wedged {
+		go func() {
+			defer close(h.done)
+			<-h.wakeCh
+		}()
+	}
+	return h
+}
+
+func (h *simulatedCloseFailHandle) Update(Event) {}
+
+func (h *simulatedCloseFailHandle) Close() {
+	timedOut := closeWithFallback(closeFallbackOps{
+		markClosed: func() (already bool, active bool) {
+			h.mu.Lock()
+			already = h.closed
+			h.closed = true
+			h.mu.Unlock()
+			return already, true
+		},
+		signalWake: func() bool {
+			h.wakeSignal.Add(1)
+			h.wakeOnce.Do(func() { close(h.wakeCh) })
+			return true
+		},
+		postClose: func() bool {
+			h.postAttempt.Add(1)
+			// Simulate PostMessageW failing due to full Win32 message queue.
+			return false
+		},
+		done:        h.done,
+		waitTimeout: defaultCloseWaitTimeout,
+		newTimer:    h.newTimer,
+		onTimeout: func() {
+			h.timedOut.Store(true)
+		},
+	})
+	if timedOut {
+		h.timedOut.Store(true)
+	}
+}
+
+func TestCloseWithFallbackHandlesFailedPostMessage(t *testing.T) {
+	t.Run("failed_post_wakes_live_handle_on_eof", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		defer pr.Close()
+
+		ft := newFakeTimer()
+		handle := newSimulatedCloseFailHandle(false, nil)
+		started := make(chan struct{})
+		sess := &funcSession{start: func(Event) (SessionHandle, error) {
+			close(started)
+			return handle, nil
+		}}
+
+		ctrlDone := make(chan error, 1)
+		go func() {
+			ctrlDone <- RunController(pr, ControllerOptions{
+				Grace:    DefaultGraceDelay,
+				NewTimer: func(time.Duration) Timer { return ft },
+				Session:  sess,
+			})
+		}()
+
+		if err := EncodeEvent(pw, Event{Stage: StageMetadata, Seq: 2, Total: TotalStages}); err != nil {
+			t.Fatal(err)
+		}
+		ft.fire()
+		wstestutil.WaitSignal(t, "live splash handle started before EOF", started)
+		// Close pipe (daemon exit / EOF): PostMessageW fails, but reliable wake
+		// shuts down the live handle cleanly without waiting for timeout.
+		_ = pw.Close()
+
+		doneSig := make(chan struct{})
+		var err error
+		go func() {
+			err = <-ctrlDone
+			close(doneSig)
+		}()
+		wstestutil.WaitSignal(t, "controller terminated after failed PostMessageW", doneSig)
+		if err != nil {
+			t.Fatalf("RunController err = %v", err)
+		}
+		if handle.postAttempt.Load() != 1 || handle.wakeSignal.Load() != 1 {
+			t.Fatalf("postAttempt=%d wakeSignal=%d, want 1/1", handle.postAttempt.Load(), handle.wakeSignal.Load())
+		}
+		if handle.timedOut.Load() {
+			t.Fatal("expected clean wake before fallback timeout")
+		}
+	})
+
+	t.Run("failed_post_and_wedged_ui_exits_on_bounded_fallback", func(t *testing.T) {
+		ft := newFakeTimer()
+		handle := newSimulatedCloseFailHandle(true, func(time.Duration) Timer { return ft })
+
+		closeDone := make(chan struct{})
+		go func() {
+			defer close(closeDone)
+			handle.Close()
+		}()
+
+		// Fire bounded fallback timer while done remains unclosed (wedged UI thread).
+		ft.fire()
+		wstestutil.WaitSignal(t, "Close returned via bounded fallback when UI thread wedged", closeDone)
+		if !handle.timedOut.Load() {
+			t.Fatal("expected timedOut=true on wedged UI thread fallback")
+		}
+		if handle.postAttempt.Load() != 1 {
+			t.Fatalf("postAttempt=%d, want 1", handle.postAttempt.Load())
+		}
+	})
+}
+
+type funcSession struct {
+	start func(Event) (SessionHandle, error)
+}
+
+func (f *funcSession) Start(initial Event) (SessionHandle, error) {
+	return f.start(initial)
 }

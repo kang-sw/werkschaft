@@ -32,6 +32,10 @@ type ControllerOptions struct {
 	Grace    time.Duration
 	NewTimer TimerFactory
 	Session  Session
+	// CanShow, when non-nil, is re-evaluated right after Grace elapses and
+	// before calling Session.Start so a secure-desktop switch or session change
+	// during the grace delay suppresses the window.
+	CanShow func() bool
 }
 
 type stdTimer struct {
@@ -120,6 +124,10 @@ func RunController(r io.Reader, opts ControllerOptions) error {
 		default:
 			draining = false
 		}
+	}
+
+	if opts.CanShow != nil && !opts.CanShow() {
+		return nil
 	}
 
 	handle, err := opts.Session.Start(latest)

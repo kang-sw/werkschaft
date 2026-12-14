@@ -69,6 +69,38 @@ func ShouldShow(in GuardInput) GuardResult {
 	return GuardResult{Allow: true}
 }
 
+// InteractiveSessionProbes decomposes the interactive desktop check into
+// session ID, window-station visibility, and thread-desktop input status so
+// every fail-closed path (including a visible station during an inactive/secure
+// desktop switch) is unit-testable on every OS.
+type InteractiveSessionProbes struct {
+	SessionID       func() (uint32, bool)
+	StationVisible  func() (bool, bool)
+	DesktopHasInput func() (bool, bool)
+}
+
+// evaluateInteractiveSession returns true only when all three probes succeed
+// and confirm a non-zero session, a visible window station, and an active
+// thread desktop receiving input. Any nil or failing probe fails closed.
+func evaluateInteractiveSession(p InteractiveSessionProbes) bool {
+	if p.SessionID == nil || p.StationVisible == nil || p.DesktopHasInput == nil {
+		return false
+	}
+	sid, ok := p.SessionID()
+	if !ok || sid == 0 {
+		return false
+	}
+	visible, ok := p.StationVisible()
+	if !ok || !visible {
+		return false
+	}
+	hasInput, ok := p.DesktopHasInput()
+	if !ok || !hasInput {
+		return false
+	}
+	return true
+}
+
 func isEnvExplicitTrue(v string) bool {
 	trimmed := strings.TrimSpace(v)
 	return trimmed == "1" || strings.EqualFold(trimmed, "true")
