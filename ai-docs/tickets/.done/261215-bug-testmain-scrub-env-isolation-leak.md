@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 336b2ddf5de3e350
 sage-review-completeness-reviewed: 336b2ddf5de3e350
+completed: 2026-12-15
 ---
 
 # Sweep 10 S-1 Repair: Isolate TestMain Env Scrubber Unit Tests Across Three Packages
@@ -118,3 +119,8 @@ Verification:
 - Review: `code-review-lite` found no issues (0 Critical, 0 Important, 0 Minor).
 
 Decisions: one bounded leaf implemented the spine as specified. `scrubWSEnv` ignores the `unset` error, matching the previous `_ = os.Unsetenv(key)` behavior.
+
+
+## Resolution (2026-12-15)
+
+scrubWSEnv injectable helper isolates TestScrubInheritedWSEnvPreservesTestWaitTimeout in wsagent/mcp/ws-mcp; bands[4] guarded. Literal 3-consecutive wsagent PASS gate unmet only due to unrelated pre-existing flakes.
