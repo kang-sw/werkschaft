@@ -644,6 +644,9 @@
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
     },
+    "261215-fix-daemon-swap-start-backend-cancel-and-defer": {
+      "registered_at": "2026-12-14T15:22:16Z"
+    },
     "261215-fix-frontmatter-flow-sequence-and-tickets-verify-blocked-by": {
       "registered_at": "2026-12-14T15:16:18Z"
     },
