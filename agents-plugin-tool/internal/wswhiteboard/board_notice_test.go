@@ -1014,8 +1014,51 @@ func TestBoardDBPeekNotifyLiveTicketResolverOnCacheHit(t *testing.T) {
 	}
 }
 
+type noticeExpectation struct {
+	due           bool
+	next          time.Time
+	reasons       []string
+	covered       []noticeCoverage
+	unblocked     []unblockedReceipt
+	unblockedTopics []string
+	futureDiag    bool
+}
+
+func assertPlanExpectation(t *testing.T, name string, p noticePlan, unblocked []unblockedPlan, want noticeExpectation) {
+	t.Helper()
+	gotDue := p.message != "" || len(unblocked) > 0
+	if gotDue != want.due {
+		t.Fatalf("%s: due = %v, want %v (msg=%q, unblocked=%+v)", name, gotDue, want.due, p.message, unblocked)
+	}
+	if !p.next.Equal(want.next) {
+		t.Fatalf("%s: next = %v, want %v", name, p.next, want.next)
+	}
+	if !reflect.DeepEqual(p.receipt.Reasons, want.reasons) {
+		t.Fatalf("%s: reasons = %v, want %v", name, p.receipt.Reasons, want.reasons)
+	}
+	wantCovered := want.covered
+	if wantCovered == nil {
+		wantCovered = []noticeCoverage{}
+	}
+	if !reflect.DeepEqual(p.receipt.Covered, wantCovered) {
+		t.Fatalf("%s: covered = %+v, want %+v", name, p.receipt.Covered, wantCovered)
+	}
+	if len(unblocked) != len(want.unblocked) {
+		t.Fatalf("%s: len(unblocked) = %d, want %d (%+v)", name, len(unblocked), len(want.unblocked), unblocked)
+	}
+	for i, u := range unblocked {
+		if u.topic != want.unblockedTopics[i] || u.receipt != want.unblocked[i] {
+			t.Fatalf("%s: unblocked[%d] = (topic=%q, receipt=%+v), want (topic=%q, receipt=%+v)", name, i, u.topic, u.receipt, want.unblockedTopics[i], want.unblocked[i])
+		}
+	}
+	hasDiag := strings.Contains(p.message, "Clock diagnostic: future stored timestamp")
+	if hasDiag != want.futureDiag {
+		t.Fatalf("%s: futureDiag = %v, want %v (msg=%q)", name, hasDiag, want.futureDiag, p.message)
+	}
+}
+
 func TestBoardDBPeekNotifyMatchesUncachedPlanParity(t *testing.T) {
-	checkParity := func(t *testing.T, name string, b *BoardDB, reply string, at time.Time, tickets TicketResolver) {
+	checkCase := func(t *testing.T, name string, b *BoardDB, reply string, at time.Time, tickets TicketResolver, want noticeExpectation, wantPlanComputes uint64) {
 		t.Helper()
 		b.mu.Lock()
 		snap := b.state.clone()
@@ -1026,35 +1069,30 @@ func TestBoardDBPeekNotifyMatchesUncachedPlanParity(t *testing.T) {
 		rev := b.noticeRevisionLocked()
 		b.mu.Unlock()
 
-		wantPlan := snap.planNotice(reply, dirs, at, rev)
-		parsed := buildParsedStateEvents(snap)
-		gotFromParsed := snap.planNoticeFromParsed(reply, dirs, at, rev, parsed)
-		if !reflect.DeepEqual(gotFromParsed, wantPlan) {
-			t.Fatalf("%s: planNoticeFromParsed != planNotice\ngot:  %+v\nwant: %+v", name, gotFromParsed, wantPlan)
-		}
-		wantUnblocked := snap.planUnblocked(reply, dirs, tickets)
-		gotUnblocked := snap.planUnblockedFromParsed(reply, dirs, tickets, parsed)
-		if !reflect.DeepEqual(gotUnblocked, wantUnblocked) {
-			t.Fatalf("%s: planUnblockedFromParsed != planUnblocked\ngot:  %+v\nwant: %+v", name, gotUnblocked, wantUnblocked)
-		}
-		wantDue := wantPlan.message != "" || len(wantUnblocked) > 0
+		// Verify uncached direct planNotice/planUnblocked and cached PeekNotify against independent expectations.
+		directPlan := snap.planNotice(reply, dirs, at, rev)
+		directUnblocked := snap.planUnblocked(reply, dirs, tickets)
+		assertPlanExpectation(t, name+"(direct)", directPlan, directUnblocked, want)
 
 		next, due, err := b.PeekNotify(reply, at, tickets)
 		if err != nil {
 			t.Fatalf("%s: PeekNotify error: %v", name, err)
 		}
-		if due != wantDue || !next.Equal(wantPlan.next) {
-			t.Fatalf("%s: PeekNotify(%v) = (%v, %v), want (%v, %v)", name, at, next, due, wantPlan.next, wantDue)
+		if due != want.due || !next.Equal(want.next) {
+			t.Fatalf("%s: PeekNotify(%v) = (%v, %v), want (%v, %v)", name, at, next, due, want.next, want.due)
+		}
+		if b.planNoticeComputes != wantPlanComputes {
+			t.Fatalf("%s: planNoticeComputes = %d, want %d", name, b.planNoticeComputes, wantPlanComputes)
 		}
 	}
 
 	// Scenario 1: overdue, cooldown, hourly, and unblocked with live TicketResolver.
 	s := &State{}
-	noticeTopic(t, s, "Work", StateImplementing, 10, stateNow)
-	stateApply(t, s, `<wb:topic name="Wait"><wb:log>waiting</wb:log><wb:state value="waiting" on="ticket:261128-feat-example"/></wb:topic>`, stateNow)
+	noticeTopic(t, s, "Work", StateImplementing, 10, stateNow) // e1=log, e2=state/run
+	stateApply(t, s, `<wb:topic name="Wait"><wb:log>waiting</wb:log><wb:state value="waiting" on="ticket:261128-feat-example"/></wb:topic>`, stateNow) // e3=log, e4=waiting
 	sent := stateNow.Add(12 * time.Minute)
 	p := s.planNotice("lead", map[string]string{"Work": "t1", "Wait": "t2"}, sent)
-	noticeStamp(t, s, p, sent)
+	noticeStamp(t, s, p, sent) // e5=receipt
 	stateApply(t, s, `<wb:topic name="Work"><wb:log>revision bump</wb:log></wb:topic>`, stateNow.Add(13*time.Minute))
 
 	b, err := CreateBoardDB(filepath.Join(t.TempDir(), "board"), s, BoardDBOptions{})
@@ -1063,28 +1101,473 @@ func TestBoardDBPeekNotifyMatchesUncachedPlanParity(t *testing.T) {
 	}
 	defer b.Close()
 
+	workCovered := []noticeCoverage{{TopicDir: "t1", RunID: "e2", ETAEntry: "e2"}}
+	waitUnblocked := []unblockedReceipt{{V: 1, ReplyID: "lead", Topic: "t2", Declaration: "e4"}}
+	waitTopics := []string{"Wait"}
+	cooldownUntil := sent.Add(overdueRenudgeCooldown) // stateNow + 22m
+	hourlyAt := stateNow.Add(time.Hour)
+
 	openTickets := stubTicketResolver{"261128-feat-example": "ready"}
 	doneTickets := stubTicketResolver{"261128-feat-example": "done"}
-	// Cold miss -> cooldown active -> cache hit -> unblocked on hit -> cooldown end -> hourly.
-	checkParity(t, "cooldown-start", b, "lead", stateNow.Add(14*time.Minute), openTickets)
-	checkParity(t, "cooldown-hit-open", b, "lead", stateNow.Add(15*time.Minute), openTickets)
-	checkParity(t, "cooldown-hit-done", b, "lead", stateNow.Add(15*time.Minute), doneTickets)
-	checkParity(t, "cooldown-end", b, "lead", sent.Add(overdueRenudgeCooldown), openTickets)
-	checkParity(t, "hourly-due", b, "lead", stateNow.Add(time.Hour), openTickets)
-	// Invalid timestamp outside RFC3339Nano bounds.
-	checkParity(t, "invalid-now", b, "lead", time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), doneTickets)
+
+	// Cold miss -> cooldown active (1 compute).
+	checkCase(t, "cooldown-start", b, "lead", stateNow.Add(14*time.Minute), openTickets, noticeExpectation{
+		due:     false,
+		next:    cooldownUntil,
+		covered: workCovered,
+	}, 1)
+	// Warm cache hit while blocked (still 1 compute).
+	checkCase(t, "cooldown-hit-open", b, "lead", stateNow.Add(15*time.Minute), openTickets, noticeExpectation{
+		due:     false,
+		next:    cooldownUntil,
+		covered: workCovered,
+	}, 1)
+	// Warm notice cache hit, live TicketResolver unblocks Wait (still 1 compute).
+	checkCase(t, "cooldown-hit-done", b, "lead", stateNow.Add(15*time.Minute), doneTickets, noticeExpectation{
+		due:             true,
+		next:            cooldownUntil,
+		covered:         workCovered,
+		unblocked:       waitUnblocked,
+		unblockedTopics: waitTopics,
+	}, 1)
+	// Cooldown boundary reached -> overdue recomputes (2 computes).
+	checkCase(t, "cooldown-end", b, "lead", cooldownUntil, openTickets, noticeExpectation{
+		due:     true,
+		next:    cooldownUntil,
+		reasons: []string{"overdue"},
+		covered: workCovered,
+	}, 2)
+	// Hourly boundary reached -> overdue + hourly (3 computes; due plans aren't cached).
+	checkCase(t, "hourly-due", b, "lead", hourlyAt, openTickets, noticeExpectation{
+		due:     true,
+		next:    hourlyAt,
+		reasons: []string{"overdue", "hourly"},
+		covered: workCovered,
+	}, 3)
+	// Invalid timestamp outside RFC3339Nano bounds skips notice plan, still evaluates unblocked.
+	checkCase(t, "invalid-now", b, "lead", time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), doneTickets, noticeExpectation{
+		due:             true,
+		next:            time.Time{},
+		unblocked:       waitUnblocked,
+		unblockedTopics: waitTopics,
+	}, 3)
+
+	// Verify Notify against the same independent expectations at hourlyAt with doneTickets.
+	var notified []string
+	notifyNext, err := b.Notify("lead", hourlyAt, func() bool { return true }, func(msg string) error {
+		notified = append(notified, msg)
+		return nil
+	}, func() {}, doneTickets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !notifyNext.IsZero() || len(notified) != 2 || !strings.Contains(notified[0], "(overdue, hourly)") || !strings.Contains(notified[1], "(unblocked)") {
+		t.Fatalf("Notify = (next=%v, msgs=%v, err=%v)", notifyNext, notified, err)
+	}
+	// Post-Notify PeekNotify is covered and non-due.
+	nextAfter, dueAfter, err := b.PeekNotify("lead", hourlyAt.Add(time.Minute), doneTickets)
+	if err != nil || dueAfter || !nextAfter.IsZero() {
+		t.Fatalf("post-Notify PeekNotify = (%v, %v, %v), want (zero, false, nil)", nextAfter, dueAfter, err)
+	}
 
 	// Scenario 2: future stored timestamp (StartedAt > now) and future receipt clock skew.
 	future := &State{}
-	noticeTopic(t, future, "Wait", StateWaiting, 0, stateNow.Add(-2*time.Hour))
-	noticeTopic(t, future, "FutureRun", StateImplementing, 1, stateNow.Add(time.Hour))
+	noticeTopic(t, future, "Wait", StateWaiting, 0, stateNow.Add(-2*time.Hour))        // e1=log, e2=waiting (hourly epoch)
+	noticeTopic(t, future, "FutureRun", StateImplementing, 1, stateNow.Add(time.Hour)) // e3=log, e4=state/run (deadline +61m)
 	bf, err := CreateBoardDB(filepath.Join(t.TempDir(), "future"), future, BoardDBOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer bf.Close()
 
-	checkParity(t, "future-hourly", bf, "lead", stateNow, nil)
-	checkParity(t, "future-before-deadline", bf, "lead", stateNow.Add(30*time.Minute), nil)
-	checkParity(t, "future-after-deadline", bf, "lead", stateNow.Add(61*time.Minute), nil)
+	futureHourlyDue := stateNow.Add(-time.Hour)
+	futureRunDeadline := stateNow.Add(61 * time.Minute)
+	futureCovered := []noticeCoverage{{TopicDir: "t2", RunID: "e4", ETAEntry: "e4"}}
+
+	checkCase(t, "future-hourly", bf, "lead", stateNow, nil, noticeExpectation{
+		due:        true,
+		next:       futureHourlyDue,
+		reasons:    []string{"hourly"},
+		futureDiag: true,
+	}, 1)
+	checkCase(t, "future-before-deadline", bf, "lead", stateNow.Add(30*time.Minute), nil, noticeExpectation{
+		due:        true,
+		next:       futureHourlyDue,
+		reasons:    []string{"hourly"},
+		futureDiag: true,
+	}, 2)
+	checkCase(t, "future-after-deadline", bf, "lead", futureRunDeadline, nil, noticeExpectation{
+		due:        true,
+		next:       futureHourlyDue,
+		reasons:    []string{"overdue", "hourly"},
+		covered:    futureCovered,
+		futureDiag: false,
+	}, 3)
+
+	// Stamp the hourly notice via Notify at stateNow, then verify cold & warm PeekNotify waits for FutureRun's deadline.
+	var futureMsgs []string
+	notifyFutureNext, err := bf.Notify("lead", stateNow, func() bool { return true }, func(msg string) error {
+		futureMsgs = append(futureMsgs, msg)
+		return nil
+	}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !notifyFutureNext.Equal(futureRunDeadline) || len(futureMsgs) != 1 || !strings.Contains(futureMsgs[0], "Clock diagnostic: future stored timestamp") {
+		t.Fatalf("future Notify = (next=%v, msgs=%v)", notifyFutureNext, futureMsgs)
+	}
+	coldNext, coldDue, err := bf.PeekNotify("lead", stateNow.Add(10*time.Minute))
+	if err != nil || coldDue || !coldNext.Equal(futureRunDeadline) || bf.planNoticeComputes != 4 {
+		t.Fatalf("post-Notify cold PeekNotify = (%v, %v, %v, computes=%d)", coldNext, coldDue, err, bf.planNoticeComputes)
+	}
+	warmNext, warmDue, err := bf.PeekNotify("lead", stateNow.Add(20*time.Minute))
+	if err != nil || warmDue || !warmNext.Equal(futureRunDeadline) || bf.planNoticeComputes != 4 {
+		t.Fatalf("post-Notify warm PeekNotify = (%v, %v, %v, computes=%d)", warmNext, warmDue, err, bf.planNoticeComputes)
+	}
+}
+
+func TestBoardDBPeekNotifyStripsMonotonicClock(t *testing.T) {
+	seedNow := time.Now()
+	if !strings.Contains(seedNow.String(), "m=") {
+		t.Fatalf("expected time.Now() to carry a monotonic reading, got %q", seedNow.String())
+	}
+	base := seedNow.Add(-10 * time.Minute)
+	s := &State{}
+	noticeTopic(t, s, "A", StateImplementing, 1, base)
+	sent := seedNow.Add(-1 * time.Minute)
+	p := s.planNotice("lead", map[string]string{"A": "t1"}, sent)
+	noticeStamp(t, s, p, sent)
+	stateApply(t, s, `<wb:topic name="A"><wb:log>revision change</wb:log></wb:topic>`, seedNow.Add(-30*time.Second))
+
+	b, err := CreateBoardDB(filepath.Join(t.TempDir(), "board"), s, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	next, due, err := b.PeekNotify("lead", seedNow)
+	if err != nil || due || !next.Equal(sent.Add(overdueRenudgeCooldown)) {
+		t.Fatalf("seed PeekNotify = (%v, %v, %v), want (%v, false, nil)", next, due, err, sent.Add(overdueRenudgeCooldown))
+	}
+
+	b.mu.Lock()
+	cached, ok := b.noticePlans["lead"]
+	b.mu.Unlock()
+	if !ok {
+		t.Fatal("expected noticePlans entry after non-due PeekNotify")
+	}
+	if strings.Contains(cached.notBefore.String(), "m=") {
+		t.Fatalf("cached.notBefore retained monotonic reading: %q", cached.notBefore.String())
+	}
+	if strings.Contains(cached.next.String(), "m=") {
+		t.Fatalf("cached.next retained monotonic reading: %q", cached.next.String())
+	}
+	if !cached.notBefore.Equal(seedNow) {
+		t.Fatalf("cached.notBefore = %v, want wall-clock equal to %v", cached.notBefore, seedNow)
+	}
+
+	// Simulate a backward wall-clock shift below notBefore and before the stamped receipt.
+	shifted := seedNow.Add(-2 * time.Minute)
+	_, due, err = b.PeekNotify("lead", shifted)
+	if err != nil || !due {
+		t.Fatalf("backward wall-clock PeekNotify = (due=%v, err=%v), want (true, nil)", due, err)
+	}
+	if b.planNoticeComputes != 2 {
+		t.Fatalf("planNoticeComputes = %d, want 2 after backward wall-clock miss", b.planNoticeComputes)
+	}
+	b.mu.Lock()
+	snap := b.state.clone()
+	dirs := map[string]string{"A": b.topicDirs["A"]}
+	b.mu.Unlock()
+	if got := snap.planNotice("lead", dirs, shifted); !strings.Contains(got.message, "Clock diagnostic: future stored timestamp") {
+		t.Fatalf("expected future-clock diagnostic at shifted time, got %q", got.message)
+	}
+}
+
+func TestBoardDBPeekNotifyResidencyAndZeroObsoleteRetention(t *testing.T) {
+	s := &State{}
+	// Historical closed implementing topic with 600 obsolete boardNotice entries (including one future-stamped).
+	noticeTopic(t, s, "OldRun", StateImplementing, 5, stateNow)
+	oldRunID := s.TopicStates()["OldRun"].State.Run.ID
+	futureObsoleteAt := stateNow.Add(10 * time.Hour)
+	for i := 0; i < 600; i++ {
+		at := stateNow.Add(time.Duration(i+1) * time.Second)
+		if i == 250 {
+			at = futureObsoleteAt
+		}
+		sentStr, _ := stateTimestamp(at)
+		data, err := json.Marshal(boardNotice{
+			V:           1,
+			ReplyID:     "lead",
+			SentAt:      sentStr,
+			Reasons:     []string{"overdue", "hourly"},
+			HourlyEpoch: oldRunID,
+			Revision:    fmt.Sprintf("old-rev-%d", i),
+			Covered:     []noticeCoverage{{TopicDir: "t1", RunID: oldRunID, ETAEntry: oldRunID}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.appendEntry("OldRun", Entry{Kind: EntrySystem, Text: "Lead nudge sent", BoardNotice: data}, at)
+	}
+	stateApply(t, s, `<wb:topic name="OldRun"><wb:close result="done"/></wb:topic>`, stateNow.Add(20*time.Minute))
+
+	// Superseded waiting declaration + 500 obsolete unblocked receipts.
+	stateApply(t, s, `<wb:topic name="SupersededWait"><wb:log>wait</wb:log><wb:state value="waiting" on="ticket:261128-feat-old"/></wb:topic>`, stateNow.Add(21*time.Minute))
+	supersededDecl := s.TopicStates()["SupersededWait"].State.Entry
+	for i := 0; i < 500; i++ {
+		decl := supersededDecl
+		if i > 0 {
+			decl = fmt.Sprintf("e%d", 90000+i)
+		}
+		data, err := json.Marshal(unblockedReceipt{V: 1, ReplyID: "lead", Topic: "t2", Declaration: decl})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.appendEntry("SupersededWait", Entry{Kind: EntrySystem, Text: "Unblocked nudge sent", UnblockedReceipt: data}, stateNow.Add(22*time.Minute))
+	}
+	stateApply(t, s, `<wb:topic name="SupersededWait"><wb:state value="discussing"/></wb:topic>`, stateNow.Add(23*time.Minute))
+
+	// Active implementing topic establishing a fresh hourly epoch and 1 active covered receipt in cooldown.
+	noticeTopic(t, s, "ActiveRun", StateImplementing, 10, stateNow.Add(30*time.Minute))
+	activeState := s.TopicStates()["ActiveRun"].State
+	activeSent := stateNow.Add(42 * time.Minute)
+	activeSentStr, _ := stateTimestamp(activeSent)
+	activeNoticeData, err := json.Marshal(boardNotice{
+		V:        1,
+		ReplyID:  "lead",
+		SentAt:   activeSentStr,
+		Reasons:  []string{"overdue"},
+		Revision: "prior-active-rev",
+		Covered:  []noticeCoverage{{TopicDir: "t3", RunID: activeState.Run.ID, ETAEntry: activeState.Entry}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.appendEntry("ActiveRun", Entry{Kind: EntrySystem, Text: "Lead nudge sent", BoardNotice: activeNoticeData}, activeSent)
+	stateApply(t, s, `<wb:topic name="ActiveRun"><wb:log>bump</wb:log></wb:topic>`, stateNow.Add(43*time.Minute))
+
+	bNoWait, err := CreateBoardDB(filepath.Join(t.TempDir(), "no-wait"), s.clone(), BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bNoWait.Close()
+
+	// Warm the cache on the no-waiting board.
+	warmAt := stateNow.Add(44 * time.Minute)
+	next, due, err := bNoWait.PeekNotify("lead", warmAt)
+	if err != nil || due || !next.Equal(activeSent.Add(overdueRenudgeCooldown)) {
+		t.Fatalf("no-wait PeekNotify = (%v, %v, %v), want (%v, false, nil)", next, due, err, activeSent.Add(overdueRenudgeCooldown))
+	}
+
+	bNoWait.mu.Lock()
+	parsed := bNoWait.stateEventsCache.parsed
+	bNoWait.mu.Unlock()
+	rs, ok := parsed.replies["lead"]
+	if !ok {
+		t.Fatal("expected lead reply state in parsed.replies")
+	}
+	if len(rs.covered) != 1 {
+		t.Fatalf("len(rs.covered) = %d, want 1 active run only", len(rs.covered))
+	}
+	if len(rs.unblockedSent) != 0 {
+		t.Fatalf("len(rs.unblockedSent) = %d, want 0 obsolete unblocked receipts", len(rs.unblockedSent))
+	}
+	if rs.hourlyID != 0 {
+		t.Fatalf("rs.hourlyID = %d, want 0 (old-epoch hourly notices dropped)", rs.hourlyID)
+	}
+	if !rs.hasNoticeSent || !rs.maxNoticeSent.Equal(futureObsoleteAt) {
+		t.Fatalf("rs.maxNoticeSent = (%v, %v), want (%v, true) from obsolete future notice", rs.maxNoticeSent, rs.hasNoticeSent, futureObsoleteAt)
+	}
+	if len(parsed.waitingCandidates) != 0 {
+		t.Fatalf("len(waitingCandidates) = %d, want 0", len(parsed.waitingCandidates))
+	}
+
+	// Verify future-clock diagnostic still triggers from obsolete notice's maxNoticeSent when cooldown expires.
+	bNoWait.mu.Lock()
+	snapNoWait := bNoWait.state.clone()
+	dirsNoWait := map[string]string{"OldRun": bNoWait.topicDirs["OldRun"], "SupersededWait": bNoWait.topicDirs["SupersededWait"], "ActiveRun": bNoWait.topicDirs["ActiveRun"]}
+	bNoWait.mu.Unlock()
+	duePlan := snapNoWait.planNoticeFromParsed("lead", dirsNoWait, activeSent.Add(overdueRenudgeCooldown), "", parsed)
+	if !strings.Contains(duePlan.message, "Clock diagnostic: future stored timestamp") {
+		t.Fatalf("expected future-clock diagnostic preserved from obsolete notice, got: %s", duePlan.message)
+	}
+
+	// Warm no-waiting PeekNotify hit must allocate 0 bytes/op.
+	allocsNoWait := testing.AllocsPerRun(50, func() {
+		_, _, err := bNoWait.PeekNotify("lead", warmAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	if allocsNoWait != 0 {
+		t.Fatalf("warm no-waiting PeekNotify allocs = %v, want 0", allocsNoWait)
+	}
+
+	// Add 1 active waiting topic (unready ticket) plus 1 active unblocked receipt on an unrelated declaration,
+	// and verify residency stays <= 1 and warm hit allocs stay O(1) independent of 1100+ historical receipts.
+	sWithWait := s.clone()
+	stateApply(t, sWithWait, `<wb:topic name="ActiveWait"><wb:log>waiting</wb:log><wb:state value="waiting" on="ticket:261128-feat-active"/></wb:topic>`, stateNow.Add(44*time.Minute))
+	stateApply(t, sWithWait, `<wb:topic name="ActiveWaitSent"><wb:log>waiting</wb:log><wb:state value="waiting" on="ticket:261128-feat-sent"/></wb:topic>`, stateNow.Add(44*time.Minute))
+	sentDecl := sWithWait.TopicStates()["ActiveWaitSent"].State.Entry
+	bWithWait, err := CreateBoardDB(filepath.Join(t.TempDir(), "with-wait"), sWithWait, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bWithWait.Close()
+	if err := bWithWait.Update(func(work *State) error {
+		sentDir := bWithWait.topicDirs["ActiveWaitSent"]
+		data, err := json.Marshal(unblockedReceipt{V: 1, ReplyID: "lead", Topic: sentDir, Declaration: sentDecl})
+		if err != nil {
+			return err
+		}
+		work.appendEntry("ActiveWaitSent", Entry{Kind: EntrySystem, Text: "Unblocked nudge sent", UnblockedReceipt: data}, stateNow.Add(44*time.Minute))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resolver := stubTicketResolver{"261128-feat-active": "ready", "261128-feat-sent": "done"}
+	next, due, err = bWithWait.PeekNotify("lead", warmAt, resolver)
+	if err != nil || due || !next.Equal(activeSent.Add(overdueRenudgeCooldown)) {
+		t.Fatalf("with-wait PeekNotify = (%v, %v, %v)", next, due, err)
+	}
+	bWithWait.mu.Lock()
+	parsedWait := bWithWait.stateEventsCache.parsed
+	bWithWait.mu.Unlock()
+	if len(parsedWait.replies["lead"].unblockedSent) != 1 {
+		t.Fatalf("len(rs.unblockedSent) = %d, want 1 active receipt only", len(parsedWait.replies["lead"].unblockedSent))
+	}
+	if len(parsedWait.replies["lead"].covered) != 1 {
+		t.Fatalf("len(rs.covered) = %d, want 1 active run only", len(parsedWait.replies["lead"].covered))
+	}
+	allocsWithWait := testing.AllocsPerRun(50, func() {
+		_, due, err := bWithWait.PeekNotify("lead", warmAt, resolver)
+		if err != nil || due {
+			t.Fatalf("warm with-wait PeekNotify = (due=%v, err=%v), want (false, nil)", due, err)
+		}
+	})
+	if allocsWithWait != 0 {
+		t.Fatalf("warm PeekNotify with 1 unready waiting topic allocs = %v, want 0 (constant, independent of history)", allocsWithWait)
+	}
+}
+
+func TestBoardDBPeekNotifyReplyOverflowFallback(t *testing.T) {
+	s := &State{}
+	noticeTopic(t, s, "Work", StateImplementing, 10, stateNow)
+	stateApply(t, s, `<wb:topic name="Wait"><wb:log>waiting</wb:log><wb:state value="waiting" on="ticket:261128-feat-example"/></wb:topic>`, stateNow)
+	workState := s.TopicStates()["Work"].State
+	waitDecl := s.TopicStates()["Wait"].State.Entry
+
+	sent := stateNow.Add(12 * time.Minute)
+	sentStr, _ := stateTimestamp(sent)
+	stampForReply := func(reply string, includeUnblocked bool) {
+		nData, err := json.Marshal(boardNotice{
+			V:        1,
+			ReplyID:  reply,
+			SentAt:   sentStr,
+			Reasons:  []string{"overdue"},
+			Revision: "pre-bump-rev",
+			Covered:  []noticeCoverage{{TopicDir: "t1", RunID: workState.Run.ID, ETAEntry: workState.Entry}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.appendEntry("Work", Entry{Kind: EntrySystem, Text: "Lead nudge sent", BoardNotice: nData}, sent)
+		if includeUnblocked {
+			uData, err := json.Marshal(unblockedReceipt{
+				V:           1,
+				ReplyID:     reply,
+				Topic:       "t2",
+				Declaration: waitDecl,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.appendEntry("Wait", Entry{Kind: EntrySystem, Text: "Unblocked nudge sent", UnblockedReceipt: uData}, sent)
+		}
+	}
+
+	// Early reply (index 0): has both overdue cooldown receipt and unblocked receipt.
+	stampForReply("early-reply", true)
+	// 70 intermediate distinct replies (> maxCachedReplyStates = 64).
+	for i := 1; i <= 70; i++ {
+		stampForReply(fmt.Sprintf("bulk-%02d", i), i%2 == 0)
+	}
+	// Active lead reply (newest): has overdue cooldown receipt, no unblocked receipt.
+	stampForReply("active-lead", false)
+
+	// Bump revision so prior receipts are in cooldown rather than matching revision.
+	stateApply(t, s, `<wb:topic name="Work"><wb:log>revision bump</wb:log></wb:topic>`, stateNow.Add(13*time.Minute))
+
+	b, err := CreateBoardDB(filepath.Join(t.TempDir(), "board"), s, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	doneTickets := stubTicketResolver{"261128-feat-example": "done"}
+	cooldownAt := stateNow.Add(14 * time.Minute)
+	cooldownEnd := sent.Add(overdueRenudgeCooldown)
+
+	// Active lead hits O(1) cache for notice (cooldown) and sees unblocked Wait.
+	next, due, err := b.PeekNotify("active-lead", cooldownAt, doneTickets)
+	if err != nil || !due || !next.Equal(cooldownEnd) {
+		t.Fatalf("active-lead PeekNotify = (%v, %v, %v), want (%v, true, nil)", next, due, err, cooldownEnd)
+	}
+
+	b.mu.Lock()
+	parsed := b.stateEventsCache.parsed
+	snap := b.state.clone()
+	dirs := make(map[string]string, len(b.topicDirs))
+	for k, v := range b.topicDirs {
+		dirs[k] = v
+	}
+	rev := b.noticeRevisionLocked()
+	b.mu.Unlock()
+
+	if !parsed.repliesOverflowed || len(parsed.replies) != maxCachedReplyStates {
+		t.Fatalf("overflow state = (overflowed=%v, len=%d), want (true, %d)", parsed.repliesOverflowed, len(parsed.replies), maxCachedReplyStates)
+	}
+	if _, ok := parsed.replies["active-lead"]; !ok {
+		t.Fatal("expected newest active-lead in parsed.replies")
+	}
+	if _, ok := parsed.replies["bulk-70"]; !ok {
+		t.Fatal("expected recent bulk-70 in parsed.replies")
+	}
+	if _, ok := parsed.replies["early-reply"]; ok {
+		t.Fatal("expected oldest early-reply evicted from parsed.replies")
+	}
+	if _, ok := parsed.replies["bulk-01"]; ok {
+		t.Fatal("expected old bulk-01 evicted from parsed.replies")
+	}
+
+	// Evicted early-reply must still produce exact planNoticeFromParsed, planUnblockedFromParsed, and PeekNotify via fallback.
+	if pEarly := snap.planNoticeFromParsed("early-reply", dirs, cooldownAt, rev, parsed); pEarly.message != "" || !pEarly.next.Equal(cooldownEnd) {
+		t.Fatalf("early-reply cooldown plan = (msg=%q, next=%v), want (empty, %v)", pEarly.message, pEarly.next, cooldownEnd)
+	}
+	if uEarly := snap.planUnblockedFromParsed("early-reply", dirs, doneTickets, parsed); len(uEarly) != 0 {
+		t.Fatalf("early-reply unblocked = %+v, want empty (already receipted)", uEarly)
+	}
+	nextEarly, dueEarly, err := b.PeekNotify("early-reply", cooldownAt, doneTickets)
+	if err != nil || dueEarly || !nextEarly.Equal(cooldownEnd) {
+		t.Fatalf("early-reply PeekNotify(cooldown) = (%v, %v, %v), want (%v, false, nil)", nextEarly, dueEarly, err, cooldownEnd)
+	}
+
+	// Once cooldown expires, early-reply detects overdue notice via fallback.
+	if pEarlyDue := snap.planNoticeFromParsed("early-reply", dirs, cooldownEnd, rev, parsed); !reflect.DeepEqual(pEarlyDue.receipt.Reasons, []string{"overdue"}) || !pEarlyDue.next.Equal(cooldownEnd) {
+		t.Fatalf("early-reply due plan = (%+v), want reasons=[overdue] next=%v", pEarlyDue.receipt, cooldownEnd)
+	}
+	nextEarlyDue, dueEarlyNow, err := b.PeekNotify("early-reply", cooldownEnd, doneTickets)
+	if err != nil || !dueEarlyNow || !nextEarlyDue.Equal(cooldownEnd) {
+		t.Fatalf("early-reply PeekNotify(due) = (%v, %v, %v), want (%v, true, nil)", nextEarlyDue, dueEarlyNow, err, cooldownEnd)
+	}
+
+	// Never-seen reply with zero receipts triggers both overdue and unblocked.
+	if pFresh := snap.planNoticeFromParsed("never-seen", dirs, cooldownAt, rev, parsed); !reflect.DeepEqual(pFresh.receipt.Reasons, []string{"overdue"}) {
+		t.Fatalf("never-seen plan reasons = %v, want [overdue]", pFresh.receipt.Reasons)
+	}
+	if uFresh := snap.planUnblockedFromParsed("never-seen", dirs, doneTickets, parsed); len(uFresh) != 1 || uFresh[0].topic != "Wait" || uFresh[0].receipt.Declaration != waitDecl {
+		t.Fatalf("never-seen unblocked = %+v, want Wait/%s", uFresh, waitDecl)
+	}
 }

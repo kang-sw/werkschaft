@@ -210,32 +210,136 @@ type unblockedPlan struct {
 	receipt        unblockedReceipt
 }
 
+func parseUnblockedReceipt(e Entry) (unblockedReceipt, bool) {
+	if len(e.UnblockedReceipt) == 0 {
+		return unblockedReceipt{}, false
+	}
+	var r unblockedReceipt
+	if json.Unmarshal(e.UnblockedReceipt, &r) != nil || r.V != 1 || !folderDirID(r.Topic) || folderNumber(r.Declaration, "e") <= 0 {
+		return unblockedReceipt{}, false
+	}
+	return r, true
+}
+
+func buildWaitingCandidates(s *State, states map[string]TopicStateView, declarations map[string]waitingDeclaration, asks map[string]int) ([]waitingCandidate, map[string]struct{}) {
+	var candidates []waitingCandidate
+	var activeDecls map[string]struct{}
+	for topic, v := range states {
+		if s.topicClosed(topic) || v.State == nil || v.State.Value != StateWaiting {
+			continue
+		}
+		d := declarations[topic]
+		if len(d.Targets) == 0 || d.Entry == "" || asks[topic] > 0 {
+			continue
+		}
+		var ticketStems []string
+		possible := true
+		for _, token := range d.Targets {
+			switch {
+			case strings.HasPrefix(token, "topic:"):
+				depTopic := s.resolveTopic(strings.TrimPrefix(token, "topic:"))
+				if !s.topicKnown(depTopic) || !s.topicClosed(depTopic) {
+					possible = false
+				}
+			case strings.HasPrefix(token, "ticket:"):
+				ticketStems = append(ticketStems, strings.TrimPrefix(token, "ticket:"))
+			case token == "owner":
+				// asks[topic] == 0 already verified above
+			default:
+				// Unresolved target classes (such as exec:<label>) stay blocked for this generation.
+				possible = false
+			}
+			if !possible {
+				break
+			}
+		}
+		if !possible {
+			continue
+		}
+		if activeDecls == nil {
+			activeDecls = map[string]struct{}{}
+		}
+		activeDecls[d.Entry] = struct{}{}
+		candidates = append(candidates, waitingCandidate{
+			topic:       topic,
+			label:       s.TopicLabel(topic),
+			decl:        d,
+			ticketStems: ticketStems,
+			targetsText: strings.Join(d.Targets, ", "),
+		})
+	}
+	slices.SortFunc(candidates, func(a, b waitingCandidate) int { return strings.Compare(a.topic, b.topic) })
+	return candidates, activeDecls
+}
+
 func (s *State) planUnblocked(reply string, dirs map[string]string, tickets TicketResolver) []unblockedPlan {
 	return s.planUnblockedFromParsed(reply, dirs, tickets, buildParsedStateEvents(s))
 }
 
 func (s *State) planUnblockedFromParsed(reply string, dirs map[string]string, tickets TicketResolver, parsed *parsedStateEvents) []unblockedPlan {
-	sent := map[unblockedReceipt]bool{}
-	for _, r := range parsed.unblockedReceipts {
-		if r.ReplyID == reply {
-			sent[r] = true
-		}
+	if parsed == nil {
+		parsed = buildParsedStateEvents(s)
 	}
+	if len(parsed.waitingCandidates) == 0 {
+		return nil
+	}
+	rs := parsed.replyState(s, reply)
+	var firstStem string
+	var firstResolved, hasFirst bool
+	var seen map[string]bool
 	var out []unblockedPlan
-	for topic, w := range s.waitingTopicsFromAsks(tickets, parsed.topicStates, parsed.waitingDecls, parsed.openOwnerAsks) {
-		dir := dirs[topic]
-		if !w.Ready || w.Declaration == "" || !folderDirID(dir) {
+	for _, c := range parsed.waitingCandidates {
+		dir := dirs[c.topic]
+		if !folderDirID(dir) {
 			continue
 		}
-		r := unblockedReceipt{1, reply, dir, w.Declaration}
-		if sent[r] {
+		if _, alreadySent := rs.unblockedSent[unblockedReceiptKey{topic: dir, declaration: c.decl.Entry}]; alreadySent {
 			continue
 		}
-		var targets []string
-		for _, dep := range w.Targets {
-			targets = append(targets, dep.Token)
+		if len(c.ticketStems) > 0 {
+			if tickets == nil {
+				continue
+			}
+			ready := true
+			for _, stem := range c.ticketStems {
+				var resolved, ok bool
+				if hasFirst && stem == firstStem {
+					resolved, ok = firstResolved, true
+				} else if seen != nil {
+					resolved, ok = seen[stem]
+				}
+				if !ok {
+					if st, found := tickets.TicketStatus(stem); found && (st == TicketDone || st == TicketDropped) {
+						resolved = true
+					}
+					if !hasFirst {
+						firstStem, firstResolved, hasFirst = stem, resolved, true
+					} else {
+						if seen == nil {
+							seen = map[string]bool{firstStem: firstResolved}
+						}
+						seen[stem] = resolved
+					}
+				}
+				if !resolved {
+					ready = false
+					break
+				}
+			}
+			if !ready {
+				continue
+			}
 		}
-		out = append(out, unblockedPlan{topic, fmt.Sprintf("Whiteboard lead nudge (unblocked).\n- %s: ready to proceed; resolved targets: %s\nReconcile the waiting declaration with actual progress; the topic remains waiting until you declare its next state.", s.TopicLabel(topic), strings.Join(targets, ", ")), r})
+		r := unblockedReceipt{1, reply, dir, c.decl.Entry}
+		out = append(out, unblockedPlan{
+			topic: c.topic,
+			message: fmt.Sprintf(
+				"Whiteboard lead nudge (unblocked).\n- %s: ready to proceed; resolved targets: %s\nReconcile the waiting declaration with actual progress; the topic remains waiting until you declare its next state.",
+				c.label,
+				c.targetsText,
+			),
+			receipt: r,
+		})
 	}
 	slices.SortFunc(out, func(a, b unblockedPlan) int { return strings.Compare(a.receipt.Topic, b.receipt.Topic) })
 	return out
