@@ -7,6 +7,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 050b182f6bbd35f1
+completed: 2026-12-14
 ---
 
 # Session Rail Cron and One-Shot Timer Green Clock Badge
@@ -130,3 +131,8 @@ On the frontend side, `261214-feat-session-rail-user-exec-green-badge` establish
 - Rail wakes are gated on per-owner count changes because the scheduler notifies on every fire, inbox drain and retry.
 
 **Notes:** `testdata/rail-worktree-toggle.test.cjs` already fails at base `df2bfc1217` (`.rficons` `margin-left: 0` vs expected `auto`); this change does not touch it.
+
+
+## Resolution (2026-12-14)
+
+Green session-rail #i-clock badge for active crons + pending one-shot timers (RAM-only wscron summaries, count-gated rail wake, hover metric, collapsed rollup, 11 locales); dashboard-rail.js trimmed to 39,173 B by moving railParallelToggle.
