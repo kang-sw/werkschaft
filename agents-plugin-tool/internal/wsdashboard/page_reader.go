@@ -337,6 +337,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			in.WhiteboardOnly = meta.Hosted && !meta.IsCompanion && meta.WhiteboardOnly
 			in.WhiteboardOnlyRev = meta.WhiteboardOnlyRev
 			in.TierBundle = meta.TierBundle
+			in.TierBundleTier = meta.TierBundleTier
 			in.Model, in.Effort = meta.Model, meta.Effort
 			in.HarnessInstructions = meta.HarnessInstructions
 			in.CredentialStale = meta.CredentialStale
@@ -354,6 +355,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				in.WhiteboardCapable = snap.Lead && snap.CompanionRole == ""
 				in.WhiteboardOnly = snap.Lead && snap.CompanionRole == "" && snap.WhiteboardOnly
 				in.TierBundle = snap.TierBundle
+				in.TierBundleTier = snap.TierBundleTier
 				in.Model, in.Effort = snap.Model, snap.Effort
 			}
 		} else if r.agents == nil {
@@ -366,6 +368,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				in.WhiteboardCapable = record.Lead && record.CompanionRole == ""
 				in.WhiteboardOnly = record.Lead && record.CompanionRole == "" && record.WhiteboardOnly
 				in.TierBundle = record.TierBundle
+				in.TierBundleTier = record.TierBundleTier
 				in.Model, in.Effort = record.Model, record.Effort
 			}
 		}
@@ -375,6 +378,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			if snap, found := recordHost.AgentRecord(replyID); found {
 				if !hasSessionMeta {
 					in.TierBundle = snap.TierBundle
+					in.TierBundleTier = snap.TierBundleTier
 				}
 				in.HandedOff = snap.Lead && snap.HandedOffAt != ""
 				if in.Session.ParentReplyID == "" && snap.Parent != nil {
@@ -394,6 +398,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			record, _ := readAgentRecordEnd(r.sessionDirFor(replyID))
 			if !hasSessionMeta {
 				in.TierBundle = record.TierBundle
+				in.TierBundleTier = record.TierBundleTier
 			}
 			in.HandedOff = record.Lead && record.HandedOffAt != ""
 			// An ended child's row may predate ParentReplyID; this record is
