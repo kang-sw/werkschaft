@@ -502,7 +502,14 @@
       "registered_at": "2026-12-14T01:33:34Z"
     },
     "261215-bug-testmain-scrub-env-isolation-leak": {
-      "registered_at": "2026-12-14T20:09:56Z"
+      "registered_at": "2026-12-14T20:09:56Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T20:17:45Z"
+      }
     }
   }
 }
