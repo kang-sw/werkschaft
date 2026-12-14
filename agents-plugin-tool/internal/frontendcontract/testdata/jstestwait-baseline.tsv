@@ -1053,7 +1053,6 @@ internal/wsdashboard/testdata/frontend-dump.browser.cjs	(top)	playwright-timeout
 internal/wsdashboard/testdata/frontend-dump.browser.cjs	prepare	playwright-timeout	page.waitForFunction({timeout:20000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/frontend-dump.browser.cjs	prepare	wait-for-timeout	page.waitForTimeout(400)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/frontend-dump.test.cjs	quietTimeout	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/fullscreen-width.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(4000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/gallery-dock.browser.cjs	(top)	set-timeout	setTimeout(1000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/gallery-dock.browser.cjs	(top)	set-timeout	setTimeout(250)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/gallery-dom.browser.cjs	expectDomPages	playwright-timeout	page.waitForFunction({timeout:8000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
@@ -1195,8 +1194,6 @@ internal/wsdashboard/testdata/jank-inline.browser.cjs	(top)	node-test-timeout	te
 internal/wsdashboard/testdata/jank-inline.browser.cjs	(top)	set-timeout	setTimeout(100)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/jank-inline.browser.cjs	(top)	set-timeout	setTimeout(100)	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/jank-inline.browser.cjs	(top)	set-timeout	setTimeout(1500)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/landing.browser.cjs	ctx	set-default-timeout	page.setDefaultTimeout(10000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/landing.browser.cjs	wheel	set-timeout	setTimeout(2000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/link-folder.browser.cjs	(top)	set-default-timeout	ctx.setDefaultTimeout(12000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/link-folder.browser.cjs	sleep	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/link-folder.browser.cjs	waitFrame	playwright-timeout	loc.waitFor({timeout:15000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
@@ -1662,5 +1659,3 @@ internal/wswhiteboard/testdata/ws-view.browser.cjs	pause	set-timeout	setTimeout(
 internal/wswhiteboard/testdata/ws-view.browser.cjs	ready	playwright-timeout	frame.waitForFunction({timeout:20000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/wref_appearance_test.go	TestWrefTonalAppearanceBrowser	wait-for-timeout	page.waitForTimeout(180)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/wref_appearance_test.go	TestWrefTonalAppearanceBrowser.snapshot	wait-for-timeout	page.waitForTimeout(180)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-scripts/test-companion-remote-browser.mjs	(top)	set-default-timeout	page.setDefaultTimeout(5000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-scripts/test-companion-remote-browser.mjs	(top)	set-default-timeout	reload.setDefaultTimeout(5000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

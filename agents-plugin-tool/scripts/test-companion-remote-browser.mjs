@@ -2,13 +2,14 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.WS_PLAYWRIGHT_MODULE || 'playwright');
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
+import { applyDefaultTimeouts } from '../internal/wstestutil/js/testwait.mjs';
 const root = new URL('../', import.meta.url);
 const read = p => fs.readFileSync(new URL(p, root), 'utf8');
 const browser = await chromium.launch({headless:true});
 try {
 for (const theme of ['dark','light']) {
  const page = await browser.newPage({viewport:{width:1700,height:900},colorScheme:theme});
- page.setDefaultTimeout(5000);
+ applyDefaultTimeouts(page);
  const writes=[]; let id='brain-a', lateOff=null;
  await page.route('http://fixture/**', async route => {
   const url=new URL(route.request().url());
@@ -71,7 +72,7 @@ for (const theme of ['dark','light']) {
  // Reload scenarios with persisted remote_bound Brain and Messenger unopened.
  for (const mode of ['passive-sse', 'shell-init', 'click-before-sse']) {
   const reload = await browser.newPage({viewport:{width:1700,height:900},colorScheme:theme});
-  reload.setDefaultTimeout(5000);
+  applyDefaultTimeouts(reload);
   const reloadWrites=[]; let brainFetches=0; const activeId='brain-'+mode;
   await reload.route('http://fixture/**', async route => {
    const url=new URL(route.request().url());
