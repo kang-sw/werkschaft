@@ -392,19 +392,6 @@
     "261214-chore-frontendcontract-receiver-disambiguation-and-helper-allowlist": {
       "registered_at": "2026-12-14T14:14:06Z"
     },
-    "261214-chore-lead-manual-plain-explanation-tone": {
-      "registered_at": "2026-12-14T14:41:06Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T14:55:14Z",
-        "impl": {
-          "branch": "impl/develop/walk-pep-murky"
-        }
-      }
-    },
     "261214-chore-mcp-schema-diet-companion-conv-final-lock": {
       "registered_at": "2026-12-14T08:23:10Z"
     },
@@ -491,7 +478,14 @@
       }
     },
     "261214-feat-fs-grep-context-lines-arg": {
-      "registered_at": "2026-12-14T14:59:04Z"
+      "registered_at": "2026-12-14T14:59:04Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T15:09:16Z"
+      }
     },
     "261214-feat-js-ts-playwright-unified-test-timeout-and-guard": {
       "registered_at": "2026-12-14T10:47:52Z",
