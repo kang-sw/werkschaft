@@ -50,12 +50,10 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	defer r.resumeMu.Unlock()
 	convs := r.boundConvs(target)
 	var ids []string
-	ownerIDs := make(map[*conv]string)
 	for _, c := range convs {
 		r.atParkBoundary("deleteSnapshot", c)
 		rec := c.record()
-		ownerIDs[c] = rec.ReplyID
-		if !c.closedMirror.Load() && !rec.handedOff() {
+		if !c.closedOrParked.Load() && !rec.handedOff() {
 			ids = append(ids, rec.ReplyID)
 		}
 	}
@@ -113,7 +111,6 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 					return false, fmt.Errorf("worktree owner unavailable during deletion: %s", id)
 				}
 				convs[i] = next
-				ownerIDs[next] = id
 				// Hosted store locks must be taken outside every c.mu.
 				if !fenced[id] {
 					r.fenceExec([]string{id})
@@ -187,10 +184,9 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 			if c.closedMirror.Load() {
 				break
 			}
-			id := ownerIDs[candidate]
 			accepted, timedOut, closeErr := waitForWorktreeClose(c.reqs, c.done, r.opts.Timer, func() error {
 				defer c.syncLoopBusy()
-				if !c.closed && !c.rec.handedOff() {
+				if !c.closed && !c.quitting && !c.rec.handedOff() {
 					return c.closeDeadBinding(checkoutReleasedRefusal(target))
 				}
 				return nil
@@ -199,9 +195,9 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 				return false, closeErr
 			}
 			if !accepted && c.isParkedOut() {
-				current = r.retryUnpark(id, retries)
+				current = r.retryUnpark(candidate.id, retries)
 				if current == nil {
-					return false, fmt.Errorf("deleted worktree owner unavailable for closure: %s", id)
+					return false, fmt.Errorf("deleted worktree owner unavailable for closure: %s", candidate.id)
 				}
 				continue
 			}
