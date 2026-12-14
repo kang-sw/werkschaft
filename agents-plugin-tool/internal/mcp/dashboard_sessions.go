@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -344,50 +345,48 @@ func (s *Server) dashboardReconnect() {
 	if err != nil {
 		return
 	}
-	keys, err := s.sessions.listKeys(paths)
-	if err != nil {
-		return
-	}
-	for _, key := range keys {
-		reg, ok := wanted[wsmailbox.ReplyID(key)]
-		if !ok {
+	for replyID, reg := range wanted {
+		keys, err := s.sessions.keysForReply(paths, replyID)
+		if err != nil {
 			continue
 		}
-		entry, ok := s.lookupSession(key)
-		if !ok || !entry.isTopLevelLead() || entry.root != reg.Project {
-			continue
-		}
-		lastCall, _ := time.Parse(time.RFC3339, reg.LastCallAt)
-		d.mu.Lock()
-		if d.sessions == nil {
-			d.sessions = map[string]*dashboardSession{}
-		}
-		var unregisterSess *dashboardSession
-		var unregisterReplyID string
-		var unregisterSeq uint64
-		if _, known := d.sessions[key]; !known {
-			// Keep registration/order and activity age, clearing only the
-			// old serve loop's end mark and refreshing its heartbeat. Keep
-			// this live copy even if the first write fails, so a tick retries.
-			reg.HeartbeatAt, reg.EndedAt = dashboardStamp(now), ""
-			sess := &dashboardSession{replyID: reg.ReplyID, project: reg.Project, reg: reg, lastCall: lastCall, checkedAt: now}
-			sess.enabled = s.dashboardSessionEnabled(key)
-			d.sessions[key] = sess
-			if !sess.enabled {
-				if seq, ok := sess.beginUnregisterLocked(); ok {
-					unregisterSess = sess
-					unregisterReplyID = sess.replyID
-					unregisterSeq = seq
-				}
-			} else {
-				if written, err := dashboardWriteRow(dir, sess, reg, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err == nil && written {
-					s.queueDashboardNudge(sess)
+		for _, key := range keys {
+			entry, ok := s.lookupSession(key)
+			if !ok || !entry.isTopLevelLead() || entry.root != reg.Project {
+				continue
+			}
+			lastCall, _ := time.Parse(time.RFC3339, reg.LastCallAt)
+			d.mu.Lock()
+			if d.sessions == nil {
+				d.sessions = map[string]*dashboardSession{}
+			}
+			var unregisterSess *dashboardSession
+			var unregisterReplyID string
+			var unregisterSeq uint64
+			if _, known := d.sessions[key]; !known {
+				// Keep registration/order and activity age, clearing only the
+				// old serve loop's end mark and refreshing its heartbeat. Keep
+				// this live copy even if the first write fails, so a tick retries.
+				reg.HeartbeatAt, reg.EndedAt = dashboardStamp(now), ""
+				sess := &dashboardSession{replyID: reg.ReplyID, project: reg.Project, reg: reg, lastCall: lastCall, checkedAt: now}
+				sess.enabled = s.dashboardSessionEnabled(key)
+				d.sessions[key] = sess
+				if !sess.enabled {
+					if seq, ok := sess.beginUnregisterLocked(); ok {
+						unregisterSess = sess
+						unregisterReplyID = sess.replyID
+						unregisterSeq = seq
+					}
+				} else {
+					if written, err := dashboardWriteRow(dir, sess, reg, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err == nil && written {
+						s.queueDashboardNudge(sess)
+					}
 				}
 			}
-		}
-		d.mu.Unlock()
-		if unregisterSess != nil {
-			s.dashboardUnregister(dir, key, unregisterSess, unregisterReplyID, unregisterSeq)
+			d.mu.Unlock()
+			if unregisterSess != nil {
+				s.dashboardUnregister(dir, key, unregisterSess, unregisterReplyID, unregisterSeq)
+			}
 		}
 	}
 }
@@ -958,16 +957,11 @@ type DashboardSessionSource struct {
 	// now is the clock that judges snapshot staleness; nil uses time.Now.
 	now func() time.Time
 
-	// mu guards byReply, scanned, dirMods, and scan, and is never held
-	// across a key directory scan: scan is the rescan in flight, which
-	// concurrent misses share (keysFor).
+	// mu guards byReply and prints.
 	mu      sync.Mutex
 	byReply map[string][]string
-	scanned time.Time
-	dirMods [2]time.Time
-	scan    *keyScan
-	// listKeys replaces the key store's listing, so a test can hold a
-	// rescan; nil lists the store.
+	scanned time.Time // retained for test compilation until test cleanup
+	// listKeys replaces the key store's reply-id lookup in tests; nil queries sessions.db.
 	listKeys func(d sessionDirs) ([]string, error)
 	// nonLiveRead is an instance-local test counter for authoritative read
 	// groups, separate from parsed-file cache hit/miss counters.
@@ -1083,7 +1077,8 @@ func (src *DashboardSessionSource) invalidateSessionMode(reg wsdashboard.Registr
 func (src *DashboardSessionSource) ForgetSession(replyID string) {
 	src.mu.Lock()
 	delete(src.prints, replyID)
-	keys := src.byReply[replyID]
+	keys := append([]string(nil), src.byReply[replyID]...)
+	delete(src.byReply, replyID)
 	src.mu.Unlock()
 	src.boards.forget(replyID)
 	src.history.forget(replyID)
@@ -1120,13 +1115,7 @@ func NewDashboardSessionSource(boards ...*WhiteboardStores) *DashboardSessionSou
 	return &DashboardSessionSource{store: store, Notes: wsnote.NewCache()}
 }
 
-// dashboardRescanAfter bounds how stale the reply-id map may be before a
-// reply-id it does not know triggers a rescan even when the key directories'
-// modification times look unchanged.
-const dashboardRescanAfter = 5 * time.Second
-
-// readRecordFile is the source's recordFileReader: readRecordFile through
-// the record cache, so an unchanged part file costs a stat.
+// readRecordFile is retained only for test compilation until record-cache test cleanup.
 func (src *DashboardSessionSource) readRecordFile(path string, newValue func() any) ([]byte, any, error) {
 	if src.store.records != nil {
 		d, err := src.store.dirs()
@@ -1158,70 +1147,46 @@ func (src *DashboardSessionSource) resolveStateDir() (string, error) {
 	return wsdashboard.Dir("")
 }
 
-// keyScan is one rescan of the key store; done is closed when it landed.
-type keyScan struct {
-	done chan struct{}
-	err  error // published before done closes
-}
-
-// keysFor returns the session keys whose reply-id is replyID. A miss, or
-// rescan, rebuilds the map when a key directory changed or the map is older
-// than dashboardRescanAfter. The rebuild lists the key directories without
-// holding mu, so a lookup of a known reply-id never waits on it; a miss
-// while a rebuild runs waits for that one instead of starting another.
-func (src *DashboardSessionSource) keysFor(d sessionDirs, replyID string, rescan bool) ([]string, error) {
+// keysFor returns the session keys whose reply-id is replyID using indexed
+// SQLite lookup on sessions.db (with legacy read-through while import is
+// incomplete). Updates byReply for mail print memos without holding mu across DB I/O.
+func (src *DashboardSessionSource) keysFor(d sessionDirs, replyID string, _ bool) ([]string, error) {
+	if strings.TrimSpace(replyID) == "" {
+		return nil, nil
+	}
+	var keys []string
+	var err error
+	if src.listKeys != nil {
+		listed, listErr := src.listKeys(d)
+		if listErr != nil {
+			return nil, listErr
+		}
+		for _, key := range listed {
+			if wsmailbox.ReplyID(key) == replyID {
+				keys = append(keys, key)
+			}
+		}
+	} else {
+		keys, err = src.store.keysForReply(d, replyID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	src.mu.Lock()
-	keys, known := src.byReply[replyID]
+	if len(keys) > 0 {
+		if src.byReply == nil {
+			src.byReply = map[string][]string{}
+		}
+		src.byReply[replyID] = slices.Clone(keys)
+	} else if src.byReply != nil {
+		delete(src.byReply, replyID)
+	}
 	src.mu.Unlock()
-	if known && !rescan {
-		return keys, nil
-	}
-	mods, err := keyStoreMods(d)
-	if err != nil {
-		return nil, err
-	}
-	src.mu.Lock()
-	if src.byReply != nil && mods == src.dirMods && time.Since(src.scanned) < dashboardRescanAfter {
-		keys := src.byReply[replyID]
-		src.mu.Unlock()
-		return keys, nil
-	}
-	if scan := src.scan; scan != nil {
-		src.mu.Unlock()
-		<-scan.done
-		src.mu.Lock()
-		defer src.mu.Unlock()
-		return src.byReply[replyID], scan.err
-	}
-	scan := &keyScan{done: make(chan struct{})}
-	src.scan = scan
-	src.mu.Unlock()
-	defer close(scan.done)
-
-	list := src.listKeys
-	if list == nil {
-		list = src.store.listKeys
-	}
-	listed, err := list(d)
-	src.mu.Lock()
-	defer src.mu.Unlock()
-	src.scan = nil
-	if err != nil {
-		scan.err = err
-		return nil, err
-	}
-	byReply := map[string][]string{}
-	for _, key := range listed {
-		id := wsmailbox.ReplyID(key)
-		byReply[id] = append(byReply[id], key)
-	}
-	src.byReply, src.scanned, src.dirMods = byReply, time.Now(), mods
-	return byReply[replyID], nil
+	return keys, nil
 }
 
 // keyStoreMods returns the modification times of the key store's two roots,
-// zero for a missing legacy root: a key added to or removed from either
-// changes one. Other stat errors must not masquerade as an absent identity.
+// zero for a missing legacy root. Retained while session_lineage.go uses it.
 func keyStoreMods(d sessionDirs) ([2]time.Time, error) {
 	info, err := wsstate.Stat(d.sessions)
 	if err != nil {
