@@ -504,17 +504,7 @@
       }
     },
     "261214-feat-whiteboard-open-filter-default": {
-      "registered_at": "2026-12-14T08:54:32Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T11:35:42Z",
-        "impl": {
-          "branch": "impl/develop/pulse-wispy-scuba"
-        }
-      }
+      "registered_at": "2026-12-14T08:54:32Z"
     },
     "261214-feat-window-capture-instant-trigger-and-full-attach": {
       "registered_at": "2026-12-14T09:00:29Z",
