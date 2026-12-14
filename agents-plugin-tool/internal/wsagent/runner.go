@@ -636,6 +636,9 @@ type Runner struct {
 	parkStop  map[string]func()
 	unparking map[string]chan struct{}
 	expiring  map[string]chan struct{}
+	// migrating tracks source reply-ids with an active Clone/Move execution in
+	// flight (beginSessionMigration / endSessionMigration). Guarded by mu.
+	migrating map[string]struct{}
 	// slotEpoch/harnessSlotCursor/harnessSlotTarget record the latest
 	// QueueHarnessAccountSlot broadcast per harness combining durable registry
 	// revisions with a runner-wide monotonic in-memory epoch so parked children

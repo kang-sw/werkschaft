@@ -15,7 +15,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
-	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -160,6 +159,14 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 			c.compactNote = compactionRestoreMarker + note
 		} else {
 			c.compactNote = compactionRestoreMarker
+		}
+	} else if pc.RestoreBundle && pc.Origin == migrationCompactionOrigin {
+		fallback := strings.TrimSpace(c.compactionFallbackRestoreNote())
+		note := strings.TrimSpace(strings.TrimPrefix(pc.Note, compactionRestoreMarker))
+		if note != "" {
+			c.compactNote = fallback + "\n\n" + note
+		} else {
+			c.compactNote = fallback
 		}
 	} else {
 		c.compactNote = pc.Note
@@ -1489,24 +1496,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	if usedFallback := in.hasDelta && req.lead == nil && in.summaryPass == 0; usedFallback {
 		dialog = dialogRes.Dialog
 	}
-	var rereads string
-	effectivePaths := summary.Paths
-	if len(summary.Paths) > 0 {
-		counts := wsdashboard.CountWorktreeTextLines(rec.Root, summary.Paths, wscompact.RereadLineScanBytes)
-		paths := summary.Paths
-		if autoFallback {
-			// Index only readable text among auto-extracted tool paths.
-			readable := make([]string, 0, len(paths))
-			for _, p := range paths {
-				if _, ok := counts[p]; ok {
-					readable = append(readable, p)
-				}
-			}
-			paths = readable
-		}
-		effectivePaths = paths
-		rereads = wscompact.FormatRereadIndex(paths, counts, rec.WSKey)
-	}
+	rereads, effectivePaths := formatRotationRereads(rec.Root, rec.WSKey, summary.Paths, autoFallback)
 	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:                rec.Lead,
 		WorkerRotation:      c.compactTurnRotations + 1,

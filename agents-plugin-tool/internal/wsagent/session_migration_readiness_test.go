@@ -1,0 +1,607 @@
+package wsagent
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+)
+
+type fakeMigrationStores struct {
+	mu           sync.Mutex
+	leased       []string
+	leasedErr    error
+	leasedCalls  int
+	lastRoot     string
+	lastKeys     []string
+	discardCalls []MigrationSessionRef
+}
+
+func (f *fakeMigrationStores) LeasedWorktrees(ctx context.Context, root string, keys []string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.leasedCalls++
+	f.lastRoot = root
+	f.lastKeys = slices.Clone(keys)
+	if f.leasedErr != nil {
+		return nil, f.leasedErr
+	}
+	return slices.Clone(f.leased), nil
+}
+
+func (f *fakeMigrationStores) CopyWhiteboard(context.Context, MigrationSessionRef, MigrationSessionRef) error {
+	return nil
+}
+
+func (f *fakeMigrationStores) CopyAttachments(context.Context, string, string) error {
+	return nil
+}
+
+func (f *fakeMigrationStores) CopyAgenda(context.Context, string, string) error {
+	return nil
+}
+
+func (f *fakeMigrationStores) TransferMail(context.Context, string, string, []string) error {
+	return nil
+}
+
+func (f *fakeMigrationStores) DiscardDestination(_ context.Context, dst MigrationSessionRef) error {
+	f.mu.Lock()
+	f.discardCalls = append(f.discardCalls, dst)
+	f.mu.Unlock()
+	return nil
+}
+
+func blockerKinds(bs []wsdashboard.SessionMigrationBlocker) []string {
+	out := make([]string, len(bs))
+	for i, b := range bs {
+		out[i] = b.Kind
+	}
+	return out
+}
+
+func findBlocker(bs []wsdashboard.SessionMigrationBlocker, kind string) (wsdashboard.SessionMigrationBlocker, bool) {
+	for _, b := range bs {
+		if b.Kind == kind {
+			return b, true
+		}
+	}
+	return wsdashboard.SessionMigrationBlocker{}, false
+}
+
+func TestSessionMigrationReadinessDisabledBridge(t *testing.T) {
+	t.Parallel()
+	h := newLeadHarness(t)
+	h.start()
+	st := h.lead(BackendClaude, LeadOptions{Label: "alpha"})
+
+	if _, err := h.runner.SessionMigrationReadiness(context.Background(), st.ID); err == nil {
+		t.Fatal("SessionMigrationReadiness with nil Options.SessionMigration returned nil error")
+	}
+}
+
+func TestSessionMigrationReadinessEligibilityCodes(t *testing.T) {
+	t.Parallel()
+	stores := &fakeMigrationStores{}
+	cardBoundID := ""
+	h := newLeadHarness(t)
+	h.opts.SessionMigration = stores
+	h.opts.CardBound = func(id string) bool { return cardBoundID != "" && id == cardBoundID }
+	h.opts.SessionAddressContext = func(replyID, root, label string) (string, string, string) {
+		if label != "" {
+			return root, "main", label
+		}
+		return root, "main", ""
+	}
+	h.start()
+
+	// 1. Unknown id -> MigrationUnknown, nil error.
+	got, err := h.runner.SessionMigrationReadiness(context.Background(), "nonexistent-reply")
+	if err != nil {
+		t.Fatalf("unknown readiness err = %v", err)
+	}
+	if got.Eligible || got.CloneReady || got.MoveReady || got.Ineligible != wsdashboard.MigrationUnknown {
+		t.Fatalf("unknown readiness = %+v, want ineligible=%s", got, wsdashboard.MigrationUnknown)
+	}
+
+	// 2. Eligible idle/asleep hosted lead (no process started yet).
+	lead := h.lead(BackendClaude, LeadOptions{Label: "Source Lead"})
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("eligible asleep lead readiness err = %v", err)
+	}
+	if !got.Eligible || !got.CloneReady || !got.MoveReady || got.Ineligible != "" {
+		t.Fatalf("asleep lead readiness = %+v, want eligible+clone+move ready", got)
+	}
+	if got.SourceRoot != lead.Root || got.Label != "Source Lead" {
+		t.Fatalf("readiness metadata = root=%q label=%q, want root=%q label=%q", got.SourceRoot, got.Label, lead.Root, "Source Lead")
+	}
+
+	// 3. Closed lead -> MigrationClosed.
+	closedLead := h.lead(BackendClaude, LeadOptions{Label: "Closed Lead"})
+	if _, err := h.runner.CloseConversation(closedLead.ID); err != nil {
+		t.Fatalf("CloseConversation: %v", err)
+	}
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), closedLead.ID)
+	if err != nil {
+		t.Fatalf("closed readiness err = %v", err)
+	}
+	if got.Eligible || got.Ineligible != wsdashboard.MigrationClosed || got.SourceRoot != closedLead.Root {
+		t.Fatalf("closed readiness = %+v, want ineligible=%s root=%q", got, wsdashboard.MigrationClosed, closedLead.Root)
+	}
+
+	// 4. Retired by Move -> MigrationRetired (both for closed record and purged redirect-only id).
+	dstLead := h.lead(BackendClaude, LeadOptions{Label: "Target Lead"})
+	if err := h.runner.recordSessionRedirect(closedLead.ID, dstLead.ID, time.Now()); err != nil {
+		t.Fatalf("recordSessionRedirect: %v", err)
+	}
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), closedLead.ID)
+	if err != nil {
+		t.Fatalf("retired readiness err = %v", err)
+	}
+	if got.Eligible || got.Ineligible != wsdashboard.MigrationRetired {
+		t.Fatalf("retired readiness = %+v, want ineligible=%s", got, wsdashboard.MigrationRetired)
+	}
+	if err := h.runner.recordSessionRedirect("purgedsrc", dstLead.ID, time.Now()); err != nil {
+		t.Fatalf("recordSessionRedirect(purged): %v", err)
+	}
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), "purgedsrc")
+	if err != nil {
+		t.Fatalf("purged retired readiness err = %v", err)
+	}
+	if got.Eligible || got.Ineligible != wsdashboard.MigrationRetired {
+		t.Fatalf("purged retired readiness = %+v, want ineligible=%s", got, wsdashboard.MigrationRetired)
+	}
+
+	// 5. Child (Parent != nil) and card-bound subordinate lead -> MigrationChild.
+	childLead := h.lead(BackendClaude, LeadOptions{Label: "Child Marker"})
+	childConv := h.runner.resident(childLead.ID)
+	childConv.do(func() {
+		childConv.mu.Lock()
+		childConv.rec.Parent = &ParentRef{Kind: ParentLead, ReplyID: lead.ID}
+		childConv.mu.Unlock()
+	})
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), childLead.ID)
+	if err != nil {
+		t.Fatalf("child readiness err = %v", err)
+	}
+	if got.Eligible || got.Ineligible != wsdashboard.MigrationChild {
+		t.Fatalf("child readiness = %+v, want ineligible=%s", got, wsdashboard.MigrationChild)
+	}
+
+	cardLead := h.lead(BackendClaude, LeadOptions{Label: "Card Bound"})
+	cardBoundID = cardLead.ID
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), cardLead.ID)
+	if err != nil {
+		t.Fatalf("card-bound readiness err = %v", err)
+	}
+	if got.Eligible || got.Ineligible != wsdashboard.MigrationChild {
+		t.Fatalf("card-bound readiness = %+v, want ineligible=%s", got, wsdashboard.MigrationChild)
+	}
+	cardBoundID = ""
+
+	// 6. Companion, mini-assistant, and web-research-only -> MigrationCompanion.
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Record)
+	}{
+		{"companion_role", func(rec *Record) { rec.CompanionRole = "companion-work" }},
+		{"mini_owner", func(rec *Record) { rec.MiniOwnerReplyID = lead.ID }},
+		{"web_research", func(rec *Record) { rec.WebResearchOnly = true }},
+	} {
+		comp := h.lead(BackendClaude, LeadOptions{Label: tc.name})
+		cc := h.runner.resident(comp.ID)
+		cc.do(func() {
+			cc.mu.Lock()
+			tc.mutate(&cc.rec)
+			cc.mu.Unlock()
+		})
+		got, err = h.runner.SessionMigrationReadiness(context.Background(), comp.ID)
+		if err != nil {
+			t.Fatalf("%s readiness err = %v", tc.name, err)
+		}
+		if got.Eligible || got.Ineligible != wsdashboard.MigrationCompanion {
+			t.Fatalf("%s readiness = %+v, want ineligible=%s", tc.name, got, wsdashboard.MigrationCompanion)
+		}
+	}
+
+	// 7. Non-lead and foreign (terminal-owned) sessions -> MigrationNotHosted.
+	nonLead := h.lead(BackendClaude, LeadOptions{Label: "NonLead"})
+	nlc := h.runner.resident(nonLead.ID)
+	nlc.do(func() {
+		nlc.mu.Lock()
+		nlc.rec.Lead = false
+		nlc.mu.Unlock()
+	})
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), nonLead.ID)
+	if err != nil {
+		t.Fatalf("non-lead readiness err = %v", err)
+	}
+	if got.Eligible || got.Ineligible != wsdashboard.MigrationNotHosted {
+		t.Fatalf("non-lead readiness = %+v, want ineligible=%s", got, wsdashboard.MigrationNotHosted)
+	}
+
+	foreignLead := h.lead(BackendClaude, LeadOptions{Label: "Foreign"})
+	fc := h.runner.resident(foreignLead.ID)
+	fc.foreignRow.Store(true)
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), foreignLead.ID)
+	if err != nil {
+		t.Fatalf("foreign readiness err = %v", err)
+	}
+	if got.Eligible || got.Ineligible != wsdashboard.MigrationNotHosted {
+		t.Fatalf("foreign readiness = %+v, want ineligible=%s", got, wsdashboard.MigrationNotHosted)
+	}
+}
+
+func TestSessionMigrationReadinessCloneBlockersAndIdleProcess(t *testing.T) {
+	t.Parallel()
+	stores := &fakeMigrationStores{}
+	h := newLeadHarness(t)
+	h.opts.SessionMigration = stores
+	h.start()
+
+	// Start a live process and run one turn so the process is running but idle.
+	id, holder := h.runLead("hello idle")
+	// While turn is open, BlockTurn blocks both Clone and Move.
+	got, err := h.runner.SessionMigrationReadiness(context.Background(), id)
+	if err != nil {
+		t.Fatalf("open-turn readiness err = %v", err)
+	}
+	if !got.Eligible || got.CloneReady || got.MoveReady {
+		t.Fatalf("open-turn readiness = %+v, want eligible with clone/move blocked", got)
+	}
+	if !slices.Equal(blockerKinds(got.CloneBlockers), []string{wsdashboard.BlockTurn}) {
+		t.Fatalf("open-turn CloneBlockers = %+v, want [turn]", got.CloneBlockers)
+	}
+
+	// Finish turn: running idle process must NOT block Clone or Move.
+	h.holders.out(holder, stateLine(HarnessRunning), initLine("sid-idle", "auto"), replyLine("u1", "done"), resultLine(), stateLine(HarnessIdle))
+	h.idle(id)
+
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), id)
+	if err != nil {
+		t.Fatalf("idle running process readiness err = %v", err)
+	}
+	if !got.Eligible || !got.CloneReady || !got.MoveReady {
+		t.Fatalf("idle running process readiness = %+v, want ready for clone and move", got)
+	}
+
+	// Completed unconsumed PendingCompaction must NOT trigger BlockCompacting.
+	c := h.runner.resident(id)
+	c.do(func() {
+		c.mu.Lock()
+		c.rec.PendingCompaction = &PendingCompaction{Note: "carried note", RestoreBundle: true, Stage: compactStageCompleted}
+		c.mu.Unlock()
+	})
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), id)
+	if err != nil {
+		t.Fatalf("completed pending compaction err = %v", err)
+	}
+	if !got.CloneReady || !got.MoveReady {
+		t.Fatalf("completed PendingCompaction blocked readiness: %+v", got)
+	}
+	c.do(func() {
+		c.mu.Lock()
+		c.rec.PendingCompaction = nil
+		c.mu.Unlock()
+	})
+
+	// Loop-owned compactPending blocks Clone & Move with BlockCompacting.
+	c.do(func() { c.compactPending = &compactRequest{} })
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), id)
+	if err != nil {
+		t.Fatalf("compacting readiness err = %v", err)
+	}
+	if got.CloneReady || got.MoveReady || !slices.Equal(blockerKinds(got.CloneBlockers), []string{wsdashboard.BlockCompacting}) {
+		t.Fatalf("compacting readiness = %+v, want [compacting]", got)
+	}
+	c.do(func() { c.compactPending = nil })
+
+	// beginSessionMigration blocks external preflight with BlockTransition, while
+	// migrationReadinessExcludingSelf ignores self migration.
+	if !h.runner.beginSessionMigration(id) {
+		t.Fatal("beginSessionMigration returned false")
+	}
+	if h.runner.beginSessionMigration(id) {
+		t.Fatal("duplicate beginSessionMigration succeeded")
+	}
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), id)
+	if err != nil {
+		t.Fatalf("migrating readiness err = %v", err)
+	}
+	if got.CloneReady || !slices.Equal(blockerKinds(got.CloneBlockers), []string{wsdashboard.BlockTransition}) {
+		t.Fatalf("migrating readiness = %+v, want [transition]", got)
+	}
+	selfGot, err := h.runner.migrationReadinessExcludingSelf(context.Background(), id)
+	if err != nil {
+		t.Fatalf("migrationReadinessExcludingSelf err = %v", err)
+	}
+	if !selfGot.CloneReady || !selfGot.MoveReady {
+		t.Fatalf("migrationReadinessExcludingSelf = %+v, want ready", selfGot)
+	}
+	h.runner.endSessionMigration(id)
+}
+
+func TestSessionMigrationReadinessMoveBlockersAndOrdering(t *testing.T) {
+	t.Parallel()
+	stores := &fakeMigrationStores{}
+	h := newLeadHarness(t)
+	h.opts.SessionMigration = stores
+	h.start()
+
+	lead := h.lead(BackendClaude, LeadOptions{Label: "Move Source"})
+	c := h.runner.resident(lead.ID)
+	srcRec := c.record()
+
+	// Transferable rec.Mail alone must NOT block Move.
+	c.do(func() {
+		c.mu.Lock()
+		c.rec.Mail = []string{"hello from peer"}
+		c.mu.Unlock()
+	})
+	got, err := h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("transferable mail readiness err = %v", err)
+	}
+	if !got.CloneReady || !got.MoveReady {
+		t.Fatalf("transferable rec.Mail blocked Move: %+v", got)
+	}
+
+	// Approvals block Move only (Clone stays ready).
+	c.do(func() {
+		c.mu.Lock()
+		c.approvals = []ApprovalRequest{{ID: "req-1", Tool: "Bash"}, {ID: "req-2", Tool: ""}}
+		c.mu.Unlock()
+	})
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("approvals readiness err = %v", err)
+	}
+	if !got.CloneReady || got.MoveReady {
+		t.Fatalf("approvals readiness = %+v, want clone=true move=false", got)
+	}
+	if b, ok := findBlocker(got.MoveBlockers, wsdashboard.BlockApprovals); !ok || b.Count != 2 || !slices.Equal(b.Items, []string{"Bash", "req-2"}) {
+		t.Fatalf("approvals blocker = %+v (ok=%v)", b, ok)
+	}
+	c.do(func() {
+		c.mu.Lock()
+		c.approvals = nil
+		c.mu.Unlock()
+	})
+
+	// Mail in flight (Queued, Reports, active collection hold) blocks Move only.
+	c.do(func() {
+		c.mu.Lock()
+		c.rec.Queued = []QueuedInput{{Text: "pending"}}
+		c.mu.Unlock()
+	})
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("queued mail readiness err = %v", err)
+	}
+	if !got.CloneReady || got.MoveReady || !slices.Equal(blockerKinds(got.MoveBlockers), []string{wsdashboard.BlockMail}) {
+		t.Fatalf("queued input readiness = %+v, want MoveBlockers=[mail]", got)
+	}
+	c.do(func() {
+		c.mu.Lock()
+		c.rec.Queued = nil
+		c.mu.Unlock()
+	})
+
+	// Active collection hold also triggers BlockMail.
+	coll := h.runner.newSpawnCollection(ParentRef{Kind: ParentLead, ReplyID: lead.ID}, CollectionTurnDone, 0)
+	coll.members = []*collectionMember{{group: coll, id: "m1"}}
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("collection hold readiness err = %v", err)
+	}
+	if !got.CloneReady || got.MoveReady || !slices.Equal(blockerKinds(got.MoveBlockers), []string{wsdashboard.BlockMail}) {
+		t.Fatalf("collection hold readiness = %+v, want MoveBlockers=[mail]", got)
+	}
+	h.runner.collectionMu.Lock()
+	delete(h.runner.collections, coll.id)
+	h.runner.collectionMu.Unlock()
+
+	// Active child blocks Move with sorted reply-ids; closed child does not block
+	// Move (though its WSKey is still forwarded to LeasedWorktrees).
+	openChild := h.lead(BackendClaude, LeadOptions{Label: "open-child"})
+	closedChild := h.lead(BackendClaude, LeadOptions{Label: "closed-child"})
+	openChildRec := h.runner.resident(openChild.ID).record()
+	closedChildRec := h.runner.resident(closedChild.ID).record()
+	h.runner.mu.Lock()
+	h.runner.ensureChildrenIndexLocked()
+	h.runner.indexChildEdgeLocked(&ParentRef{Kind: ParentLead, ReplyID: lead.ID}, openChild.ID)
+	h.runner.indexChildEdgeLocked(&ParentRef{Kind: ParentLead, ReplyID: lead.ID}, closedChild.ID)
+	h.runner.mu.Unlock()
+	if _, err := h.runner.CloseConversation(closedChild.ID); err != nil {
+		t.Fatalf("CloseConversation(closedChild): %v", err)
+	}
+
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("children readiness err = %v", err)
+	}
+	if !got.CloneReady || got.MoveReady {
+		t.Fatalf("children readiness = %+v, want clone=true move=false", got)
+	}
+	if b, ok := findBlocker(got.MoveBlockers, wsdashboard.BlockChildren); !ok || b.Count != 1 || !slices.Equal(b.Items, []string{openChild.ID}) {
+		t.Fatalf("children blocker = %+v, want [%s]", b, openChild.ID)
+	}
+
+	// Verify LeasedWorktrees received keys for source + both open and closed descendants.
+	stores.mu.Lock()
+	gotKeys := slices.Clone(stores.lastKeys)
+	gotRoot := stores.lastRoot
+	stores.mu.Unlock()
+	if gotRoot != srcRec.Root {
+		t.Fatalf("LeasedWorktrees root = %q, want %q", gotRoot, srcRec.Root)
+	}
+	for _, wantKey := range []string{srcRec.WSKey, openChildRec.WSKey, closedChildRec.WSKey} {
+		if !slices.Contains(gotKeys, wantKey) {
+			t.Fatalf("LeasedWorktrees keys = %v, missing %q", gotKeys, wantKey)
+		}
+	}
+
+	// Live agent exec job on descendant blocks Move with exact count.
+	split := &fakeSplitExecJobs{
+		fakeExecJobs: newFakeExecJobs(),
+		agentCounts:  map[string]int{openChild.ID: 2},
+		userCounts:   map[string]int{},
+	}
+	split.set(openChild.ID, 2)
+	h.runner.BindExecJobs(split)
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("agent exec readiness err = %v", err)
+	}
+	if b, ok := findBlocker(got.MoveBlockers, wsdashboard.BlockExec); !ok || b.Count != 2 {
+		t.Fatalf("agent exec blocker = %+v, want count=2", b)
+	}
+
+	// Live user exec job on self + agent job on child: exact sum, no double-count.
+	split.mu.Lock()
+	split.userCounts[lead.ID] = 3
+	split.counts[lead.ID] = 3
+	split.mu.Unlock()
+	h.runner.ExecJobsChanged()
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("user+agent exec readiness err = %v", err)
+	}
+	if b, ok := findBlocker(got.MoveBlockers, wsdashboard.BlockExec); !ok || b.Count != 5 {
+		t.Fatalf("user+agent exec blocker = %+v, want count=5", b)
+	}
+
+	// User-only exec job (without agent job) also blocks Move.
+	split.mu.Lock()
+	delete(split.agentCounts, openChild.ID)
+	delete(split.counts, openChild.ID)
+	split.counts[lead.ID] = 1
+	split.userCounts[lead.ID] = 1
+	split.mu.Unlock()
+	h.runner.ExecJobsChanged()
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("user-only exec readiness err = %v", err)
+	}
+	if b, ok := findBlocker(got.MoveBlockers, wsdashboard.BlockExec); !ok || b.Count != 1 {
+		t.Fatalf("user-only exec blocker = %+v, want count=1", b)
+	}
+
+	// Worktree leases reported by SessionMigrationStores block Move with sorted items.
+	stores.mu.Lock()
+	stores.leased = []string{"/tmp/wt-b", "/tmp/wt-a"}
+	stores.mu.Unlock()
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("worktree readiness err = %v", err)
+	}
+	if b, ok := findBlocker(got.MoveBlockers, wsdashboard.BlockWorktree); !ok || b.Count != 2 || !slices.Equal(b.Items, []string{"/tmp/wt-a", "/tmp/wt-b"}) {
+		t.Fatalf("worktree blocker = %+v, want sorted [/tmp/wt-a /tmp/wt-b]", b)
+	}
+
+	// Trigger ALL 10 blocker kinds at once and verify canonical declaration order + uniqueness.
+	h.runner.exec.deferred.Store(true)
+	h.runner.exec.bound.Store(false)
+	h.runner.beginSessionMigration(lead.ID)
+	c.do(func() {
+		c.mu.Lock()
+		c.turn = true
+		c.cmpActive = true
+		c.holding = true
+		c.approvals = []ApprovalRequest{{ID: "req-all", Tool: "Edit"}}
+		c.rec.Queued = []QueuedInput{{Text: "q"}}
+		c.rec.Reports = []string{"rep"}
+		c.mu.Unlock()
+		c.compactPending = &compactRequest{}
+		c.replaying = true
+	})
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("all-blockers readiness err = %v", err)
+	}
+	wantClone := []string{
+		wsdashboard.BlockTurn,
+		wsdashboard.BlockCompacting,
+		wsdashboard.BlockHolding,
+		wsdashboard.BlockTransition,
+	}
+	wantMove := []string{
+		wsdashboard.BlockTurn,
+		wsdashboard.BlockCompacting,
+		wsdashboard.BlockHolding,
+		wsdashboard.BlockTransition,
+		wsdashboard.BlockApprovals,
+		wsdashboard.BlockMail,
+		wsdashboard.BlockChildren,
+		wsdashboard.BlockExec,
+		wsdashboard.BlockExecUnbound,
+		wsdashboard.BlockWorktree,
+	}
+	if !slices.Equal(blockerKinds(got.CloneBlockers), wantClone) {
+		t.Fatalf("CloneBlockers order = %v, want %v", blockerKinds(got.CloneBlockers), wantClone)
+	}
+	if !slices.Equal(blockerKinds(got.MoveBlockers), wantMove) {
+		t.Fatalf("MoveBlockers order = %v, want %v", blockerKinds(got.MoveBlockers), wantMove)
+	}
+
+	// Clean up before LeasedWorktrees error check.
+	h.runner.endSessionMigration(lead.ID)
+	c.do(func() {
+		c.mu.Lock()
+		c.turn, c.cmpActive, c.holding, c.approvals, c.rec.Queued, c.rec.Reports = false, false, false, nil, nil, nil
+		c.mu.Unlock()
+		c.compactPending = nil
+		c.replaying = false
+	})
+
+	// LeasedWorktrees error propagates.
+	stores.mu.Lock()
+	stores.leasedErr = errors.New("git worktree list failed")
+	stores.mu.Unlock()
+	if _, err := h.runner.SessionMigrationReadiness(context.Background(), lead.ID); err == nil {
+		t.Fatal("expected error from LeasedWorktrees, got nil")
+	}
+}
+
+func TestSessionMigrationReadinessExecUnboundDoesNotFakeExecCount(t *testing.T) {
+	t.Parallel()
+	stores := &fakeMigrationStores{}
+	h := newLeadHarness(t)
+	h.opts.SessionMigration = stores
+	h.runner = NewRunner(h.opts)
+	h.runner.ExpectExecJobs()
+	h.runner.Start(func(string, string) {})
+	t.Cleanup(h.runner.Close)
+	t.Cleanup(h.holders.drain)
+
+	lead := h.lead(BackendClaude, LeadOptions{Label: "Unbound Exec Lead"})
+	got, err := h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("unbound exec readiness err = %v", err)
+	}
+	if !got.Eligible || !got.CloneReady || got.MoveReady {
+		t.Fatalf("unbound exec readiness = %+v, want eligible=true clone=true move=false", got)
+	}
+	// Must report only BlockExecUnbound, never double-count execLive's sentinel 1 as BlockExec.
+	if !slices.Equal(blockerKinds(got.MoveBlockers), []string{wsdashboard.BlockExecUnbound}) {
+		t.Fatalf("unbound MoveBlockers = %+v, want [exec_unbound]", got.MoveBlockers)
+	}
+
+	// Once bound with zero running jobs, Move becomes ready.
+	h.runner.BindExecJobs(newFakeExecJobs())
+	got, err = h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+	if err != nil {
+		t.Fatalf("bound empty exec readiness err = %v", err)
+	}
+	if !got.MoveReady || len(got.MoveBlockers) != 0 {
+		t.Fatalf("bound empty exec readiness = %+v, want move ready with no blockers", got)
+	}
+}

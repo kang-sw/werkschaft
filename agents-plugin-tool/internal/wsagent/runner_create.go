@@ -103,6 +103,8 @@ type LeadOptions struct {
 	importStagingDir       string
 	// prepareImport returns after all create preflight checks, before key minting.
 	prepareImport *ResolvedProfile
+	// migrationSeed is set only by createMigratedLead for cross-workspace Clone/Move.
+	migrationSeed *migrationSeed
 }
 
 // leadPluginIsolation supplies the additive field's legacy default.
@@ -499,7 +501,8 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		return State{}, err
 	}
 	imported := lead != nil && lead.importStagingDir != ""
-	if imported {
+	migrated := lead != nil && lead.migrationSeed != nil
+	if imported || migrated {
 		defer func() {
 			if createErr != nil {
 				createErr = errors.Join(createErr, r.rollbackImportedLead(rec.ReplyID, dir))
@@ -587,8 +590,23 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, err
 		}
 	}
+	if migrated {
+		seed := lead.migrationSeed
+		checkpoint := seed.checkpoint
+		if seed.notice.SourceReplyID != "" && rec.ReplyID != "" && seed.notice.SourceReplyID != rec.ReplyID {
+			checkpoint, _ = rewriteMigrationAttachmentURLs(checkpoint, seed.notice.SourceReplyID, rec.ReplyID)
+		}
+		rec.PendingCompaction = &PendingCompaction{
+			Note:          strings.TrimSpace(checkpoint),
+			RestoreBundle: true,
+			Origin:        migrationCompactionOrigin,
+		}
+		notice := seed.notice
+		notice.TargetRoot = rec.Root
+		rec.MigrationNotice = &notice
+	}
 	if err := r.persistAgentRecord(dir, rec); err != nil {
-		if assignedLabel != "" && !imported {
+		if assignedLabel != "" && !imported && !migrated {
 			var cleanup error
 			if r.rollbackLeadLabel != nil {
 				cleanup = r.rollbackLeadLabel(rec.ReplyID)

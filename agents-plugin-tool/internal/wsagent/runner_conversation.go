@@ -273,6 +273,10 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 			// order delivery after holder reconciliation.
 			c.restorePendingCompaction(pc)
 		}
+	} else if loaded == nil && rec.PendingCompaction != nil {
+		// Newly created migrated leads carry a seeded checkpoint so their
+		// first turn renders <ws-restore> with the checkpoint.
+		c.restorePendingCompaction(rec.PendingCompaction)
 	}
 	if loaded != nil && (rec.PendingCompaction == nil || stalePendingCompaction) && r.opts.RestoreBundle != nil {
 		// Install the marker before the loop or any inbox/mail signal can
