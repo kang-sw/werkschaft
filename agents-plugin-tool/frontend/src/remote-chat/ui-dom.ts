@@ -156,16 +156,28 @@ function parseListItem(expanded: string): {
   return { indent, ordered, start, contentIndent, text: rest };
 }
 
+/**
+ * Mirrors renderInline's top-level `_`/`__` decision. A failed closing scan
+ * runs to the end of the string, so (as renderInline's deadDelims) each
+ * delimiter kind scans at most once and the check stays linear.
+ */
 function hasUnderscoreEmphasis(text: string): boolean {
+  const scan = new InlineText(text);
+  let deadSingle = false;
+  let deadDouble = false;
   for (let i = 0; i < text.length; i++) {
     if (text[i] !== "_") continue;
     const prev = i > 0 ? text[i - 1]! : "";
     if (isWordChar(prev)) continue;
     if (text[i + 1] === "_") {
-      if (i + 2 < text.length && !/\s/.test(text[i + 2]!) && findClosingDouble(text, i + 2, "_") !== undefined) return true;
+      if (!deadDouble && i + 2 < text.length && !/\s/.test(text[i + 2]!)) {
+        if (findClosingDouble(scan, i + 2, "_") !== undefined) return true;
+        deadDouble = true;
+      }
       while (i + 1 < text.length && text[i + 1] === "_") i++;
-    } else if (i + 1 < text.length && !/\s/.test(text[i + 1]!) && findClosingSingle(text, i + 1, "_") !== undefined) {
-      return true;
+    } else if (!deadSingle && i + 1 < text.length && !/\s/.test(text[i + 1]!)) {
+      if (findClosingSingle(scan, i + 1, "_") !== undefined) return true;
+      deadSingle = true;
     }
   }
   return false;
@@ -182,34 +194,108 @@ export function needsMarkdown(text: string): boolean {
   return hasUnderscoreEmphasis(text);
 }
 
-function findClosingTicks(s: string, from: number, count: number): number | undefined {
+let inlineScanSteps = 0;
+
+/**
+ * Cumulative characters visited by inline closing-delimiter, code-span and
+ * link scans (including backtick-run table builds). Diagnostics only: tests
+ * bound its growth to prove inline rendering stays linear.
+ */
+export function inlineScanStepCount(): number { return inlineScanSteps; }
+
+interface LinkScan { label: string; url: string; end: number }
+interface TickRun { len: number; close: number }
+
+/**
+ * One string's inline scan state. Linear-scan invariants:
+ * - code-span closers come from a backtick-run table built once in O(n): each
+ *   run maps to the start of the next run of the same length (or -1), which is
+ *   exactly the first closer any scan from that run's end would find, so a
+ *   lookup is O(1) and unmatched runs never rescan to the end of the string;
+ * - scanLink results are memoized per `[` position, so repeated delimiter
+ *   scans passing the same `[` never re-walk its bounded link window;
+ * - callers keep a delimiter kind dead after its first failed closing scan
+ *   (renderInline's deadDelims, hasUnderscoreEmphasis), because a failed scan
+ *   already walked to the end of the string.
+ */
+class InlineText {
+  readonly s: string;
+  private ticks: Map<number, TickRun> | null = null;
+  private readonly links = new Map<number, LinkScan | null>();
+  constructor(s: string) { this.s = s; }
+
+  /** First backtick run of exactly `count` ticks at or after `from`, where `from` ends a run of `count` ticks. */
+  closeTicks(from: number, count: number): number | undefined {
+    if (!this.ticks) this.ticks = buildTickRuns(this.s);
+    const run = this.ticks.get(from);
+    if (run && run.len === count) return run.close < 0 ? undefined : run.close;
+    return scanClosingTicks(this.s, from, count);
+  }
+
+  link(start: number): LinkScan | undefined {
+    let found = this.links.get(start);
+    if (found === undefined) {
+      found = scanLink(this, start) ?? null;
+      this.links.set(start, found);
+    }
+    return found ?? undefined;
+  }
+}
+
+/** Keys every maximal backtick run by its end index. */
+function buildTickRuns(s: string): Map<number, TickRun> {
+  const starts: number[] = [];
+  const ends: number[] = [];
+  for (let i = s.indexOf("`"); i >= 0; i = s.indexOf("`", i)) {
+    let j = i + 1;
+    while (j < s.length && s[j] === "`") j++;
+    starts.push(i);
+    ends.push(j);
+    i = j;
+  }
+  inlineScanSteps += s.length;
+  const runs = new Map<number, TickRun>();
+  const nextByLen = new Map<number, number>();
+  for (let r = starts.length - 1; r >= 0; r--) {
+    const len = ends[r]! - starts[r]!;
+    runs.set(ends[r]!, { len, close: nextByLen.get(len) ?? -1 });
+    nextByLen.set(len, starts[r]!);
+  }
+  return runs;
+}
+
+/** Direct scan for callers whose `from` is not a run end (unreachable from current call sites). */
+function scanClosingTicks(s: string, from: number, count: number): number | undefined {
   for (let i = from; i < s.length;) {
     if (s[i] !== "`") { i++; continue; }
     let j = i + 1;
     while (j < s.length && s[j] === "`") j++;
-    if (j - i === count) return i;
+    if (j - i === count) { inlineScanSteps += i - from; return i; }
     i = j;
   }
+  inlineScanSteps += s.length - from;
   return undefined;
 }
 
-function scanLink(s: string, start: number): { label: string; url: string; end: number } | undefined {
+function scanLink(text: InlineText, start: number): LinkScan | undefined {
+  const s = text.s;
   const limit = Math.min(s.length, start + MAX_LINK_SCAN + 2);
   let bracketDepth = 0;
   let j = start + 1;
   while (j < limit) {
     const ch = s[j]!;
-    if (ch === "\n") return undefined;
+    if (ch === "\n") break;
     if (ch === "`") {
       let tickEnd = j + 1;
-      while (tickEnd < limit && s[tickEnd] === "`") tickEnd++;
-      const close = findClosingTicks(s, tickEnd, tickEnd - j);
+      while (tickEnd < s.length && s[tickEnd] === "`") tickEnd++;
+      // A run reaching the limit cannot close inside the window.
+      const close = tickEnd < limit ? text.closeTicks(tickEnd, tickEnd - j) : undefined;
       if (close !== undefined && close < limit) { j = close + (tickEnd - j); continue; }
       j = tickEnd;
       continue;
     }
     if (ch === "[") {
-      if (++bracketDepth > 4) return undefined;
+      if (++bracketDepth > 4) break;
       j++;
       continue;
     }
@@ -219,44 +305,61 @@ function scanLink(s: string, start: number): { label: string; url: string; end: 
     }
     j++;
   }
+  inlineScanSteps += Math.min(j, limit) - start;
   if (j >= limit || s[j] !== "]" || j === start + 1 || s[j + 1] !== "(") return undefined;
   const label = s.slice(start + 1, j);
   const urlLimit = Math.min(s.length, j + 2 + MAX_LINK_SCAN + 1);
   let parenDepth = 0;
   let k = j + 2;
+  let ok = true;
   while (k < urlLimit) {
     const ch = s[k]!;
-    if (ch === "\n" || /\s/.test(ch)) return undefined;
+    if (ch === "\n" || /\s/.test(ch)) { ok = false; break; }
     if (ch === "(") {
-      if (++parenDepth > 2) return undefined;
+      if (++parenDepth > 2) { ok = false; break; }
     } else if (ch === ")") {
       if (parenDepth === 0) break;
       parenDepth--;
     }
     k++;
   }
-  if (k >= urlLimit || s[k] !== ")" || k === j + 2) return undefined;
+  inlineScanSteps += k - j;
+  if (!ok || k >= urlLimit || s[k] !== ")" || k === j + 2) return undefined;
   return { label, url: s.slice(j + 2, k), end: k + 1 };
 }
 
-function skipCodeOrLink(s: string, k: number): number | undefined {
+function skipCodeOrLink(text: InlineText, k: number): number | undefined {
+  const s = text.s;
   if (s[k] === "`") {
     let t = k + 1;
     while (t < s.length && s[t] === "`") t++;
-    const close = findClosingTicks(s, t, t - k);
+    const close = text.closeTicks(t, t - k);
     return close !== undefined ? close + (t - k) : t;
   }
   if (s[k] === "[") {
-    const link = scanLink(s, k);
+    const link = text.link(k);
     if (link) return link.end;
   }
   return undefined;
 }
 
-function findClosingDouble(s: string, from: number, ch: string): number | undefined {
+function findClosingDouble(text: InlineText, from: number, ch: string): number | undefined {
+  const close = scanClosingDouble(text, from, ch);
+  inlineScanSteps += (close ?? text.s.length) - from;
+  return close;
+}
+
+function findClosingSingle(text: InlineText, from: number, ch: string): number | undefined {
+  const close = scanClosingSingle(text, from, ch);
+  inlineScanSteps += (close ?? text.s.length) - from;
+  return close;
+}
+
+function scanClosingDouble(text: InlineText, from: number, ch: string): number | undefined {
+  const s = text.s;
   let openSingle = false;
   for (let k = from; k < s.length;) {
-    const skipped = skipCodeOrLink(s, k);
+    const skipped = skipCodeOrLink(text, k);
     if (skipped !== undefined) { k = skipped; continue; }
     if (s[k] !== ch) { k++; continue; }
     let run = 1;
@@ -286,9 +389,10 @@ function findClosingDouble(s: string, from: number, ch: string): number | undefi
   return undefined;
 }
 
-function findClosingSingle(s: string, from: number, ch: string): number | undefined {
+function scanClosingSingle(text: InlineText, from: number, ch: string): number | undefined {
+  const s = text.s;
   for (let k = from; k < s.length;) {
-    const skipped = skipCodeOrLink(s, k);
+    const skipped = skipCodeOrLink(text, k);
     if (skipped !== undefined) { k = skipped; continue; }
     if (s[k] !== ch) { k++; continue; }
     let run = 1;
@@ -312,8 +416,8 @@ function renderInline(doc: Document, parent: HTMLElement, value: string, depth: 
     parent.append(doc.createTextNode(value));
     return;
   }
+  const text = new InlineText(value);
   const deadDelims = new Set<string>();
-  const deadTicks = new Set<number>();
   let pos = 0;
   let textStart = 0;
   const flushText = (upTo: number) => {
@@ -325,27 +429,24 @@ function renderInline(doc: Document, parent: HTMLElement, value: string, depth: 
     if (ch === "`") {
       let tickLen = 1;
       while (pos + tickLen < value.length && value[pos + tickLen] === "`") tickLen++;
-      if (!deadTicks.has(tickLen)) {
-        const close = findClosingTicks(value, pos + tickLen, tickLen);
-        if (close !== undefined) {
-          flushText(pos);
-          let codeText = value.slice(pos + tickLen, close);
-          if (codeText.length >= 2 && codeText.startsWith(" ") && codeText.endsWith(" ") && /[^ ]/.test(codeText)) {
-            codeText = codeText.slice(1, -1);
-          }
-          parent.append(el(doc, "code", "", codeText));
-          pos = close + tickLen;
-          textStart = pos;
-          continue;
+      const close = text.closeTicks(pos + tickLen, tickLen);
+      if (close !== undefined) {
+        flushText(pos);
+        let codeText = value.slice(pos + tickLen, close);
+        if (codeText.length >= 2 && codeText.startsWith(" ") && codeText.endsWith(" ") && /[^ ]/.test(codeText)) {
+          codeText = codeText.slice(1, -1);
         }
-        deadTicks.add(tickLen);
+        parent.append(el(doc, "code", "", codeText));
+        pos = close + tickLen;
+        textStart = pos;
+        continue;
       }
       pos += tickLen;
       continue;
     }
 
     if (ch === "[") {
-      const link = scanLink(value, pos);
+      const link = text.link(pos);
       if (link) {
         flushText(pos);
         let url: URL | undefined;
@@ -373,7 +474,7 @@ function renderInline(doc: Document, parent: HTMLElement, value: string, depth: 
       const prev = pos > 0 ? value[pos - 1]! : "";
       const next = pos + 2 < value.length ? value[pos + 2]! : "";
       if (next !== "" && !/\s/.test(next) && (ch !== "_" || !isWordChar(prev)) && !deadDelims.has(delim)) {
-        const close = findClosingDouble(value, pos + 2, ch);
+        const close = findClosingDouble(text, pos + 2, ch);
         if (close !== undefined) {
           flushText(pos);
           const strong = el(doc, "strong");
@@ -393,7 +494,7 @@ function renderInline(doc: Document, parent: HTMLElement, value: string, depth: 
       const prev = pos > 0 ? value[pos - 1]! : "";
       const next = pos + 1 < value.length ? value[pos + 1]! : "";
       if (next !== "" && !/\s/.test(next) && (ch !== "_" || !isWordChar(prev)) && !deadDelims.has(ch)) {
-        const close = findClosingSingle(value, pos + 1, ch);
+        const close = findClosingSingle(text, pos + 1, ch);
         if (close !== undefined) {
           flushText(pos);
           const em = el(doc, "em");

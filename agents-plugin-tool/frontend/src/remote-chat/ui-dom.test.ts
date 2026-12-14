@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { icon } from "./ui-icons.ts";
-import { markdown, needsMarkdown, reconcileKeyedChildren } from "./ui-dom.ts";
+import { inlineScanStepCount, markdown, needsMarkdown, reconcileKeyedChildren } from "./ui-dom.ts";
 import { documentFixture } from "./ui-fixture.test.ts";
 import type { FixtureNode } from "./ui-fixture.test.ts";
 import { createChat, createTimeline, receiptText } from "./ui-chat.ts";
@@ -52,6 +52,15 @@ class StubNode {
   }
   setAttribute(name: string, value: string): void { this.attributes[name] = value; this.updates++; }
 }
+/** A StubNode with the classList every real HTMLElement has (icon fallbacks still test without it). */
+class StubElement extends StubNode {
+  classList = {
+    add: (name: string) => { if (!this.classList.contains(name)) this.className = (this.className + " " + name).trim(); },
+    remove: (name: string) => { this.className = this.className.split(" ").filter((c) => c && c !== name).join(" "); },
+    toggle: (name: string, force?: boolean) => { const next = force ?? !this.classList.contains(name); if (next) this.classList.add(name); else this.classList.remove(name); return next; },
+    contains: (name: string) => this.className.split(" ").includes(name),
+  };
+}
 function asNode(node: StubNode): Node { return node as unknown as Node; }
 function patch(parent: StubNode, records: { id: string; text: string }[], updates: string[]) {
   reconcileKeyedChildren(asNode(parent), records, (r) => r.id, () => asNode(new StubNode()), (node, record) => {
@@ -84,7 +93,7 @@ function message(index: number): ChatMessage {
 
 test("real timeline appending one message creates exactly one element, removes zero and preserves all 50 identities; a receipt patches only its row", () => {
   let created = 0;
-  const doc = { documentElement: { dataset: {} }, createElement() { created++; return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { created++; return new StubElement(); } } as unknown as Document;
   const timeline = createTimeline(doc, t); const container = timeline.element as unknown as StubNode;
   const records = Array.from({ length: 50 }, (_, index) => message(index));
   const data = { contacts: [contact], hosts: [host] };
@@ -136,7 +145,7 @@ test("manual-poll receipts distinguish pending, CLI-consumed, and rejected deliv
 });
 
 test("neutral turn-end notices remain absent in group timelines", () => {
-  const doc = { documentElement: { dataset: {} }, createElement() { return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { return new StubElement(); } } as unknown as Document;
   const timeline = createTimeline(doc, t);
   const divider = { ...message(0), role: "divider" as const, text: "turn_ended_no_reply" };
   timeline.update([divider], { ...room, conv_kind: "group" }, { contacts: [contact], hosts: [host] });
@@ -147,7 +156,7 @@ test("neutral turn-end notices remain absent in group timelines", () => {
 
 
 test("timeline headers show local HH:MM, retain the exact timestamp tooltip and fall back for invalid dates", () => {
-  const doc = { documentElement: { dataset: {} }, createElement() { return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { return new StubElement(); } } as unknown as Document;
   const timeline = createTimeline(doc, t);
   const iso = "2026-12-02T20:26:33.719685Z", date = new Date(iso);
   const expected = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
@@ -160,7 +169,7 @@ test("timeline headers show local HH:MM, retain the exact timestamp tooltip and 
 });
 
 test("switching between groups that share a member removes from the currently selected group", () => {
-  const doc = { documentElement: { dataset: {} }, createElement() { return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { return new StubElement(); } } as unknown as Document;
   const removed: { convId: string; member: string }[] = [];
   const broker = {
     getRoomFanoutEligibility: () => ({ eligible: false, reason: "host_unsupported" as const, hosts: ["desk"] }),
@@ -398,7 +407,7 @@ test("rejected receipts preserve transport hints and safely display future reaso
     for (const reason of ["future_reason", "<img src=x onerror=alert(1)>", "constructor", "__proto__"]) {
       m.receipts[0]!.reason = `  ${reason}  `;
       assert.equal(receiptText(m, [contact], translate), `${base} (${reason})`);
-      const doc = { documentElement: { dataset: {} }, createElement() { return new StubNode(); } } as unknown as Document;
+      const doc = { documentElement: { dataset: {} }, createElement() { return new StubElement(); } } as unknown as Document;
       const timeline = createTimeline(doc, translate);
       timeline.update([m], room, { contacts: [contact], hosts: [host] });
       const row = (timeline.element as unknown as StubNode).children[0]!;
@@ -592,4 +601,50 @@ test("markdown keeps raw HTML and unsafe links as literal text and handles repea
   const pathological = "**a ".repeat(500) + "_a ".repeat(500) + "[a](".repeat(500);
   const stress = markdown(doc, pathological) as unknown as FixtureNode;
   assert.equal(stress.textContent, pathological);
+});
+
+// Scan work is an operation count, not wall time: a quadratic scan of these
+// ~40-60 KB inputs would visit 10^8+ characters, a linear one a small multiple of n.
+function scanStepsFor(run: () => void): number {
+  const before = inlineScanStepCount();
+  run();
+  return inlineScanStepCount() - before;
+}
+
+test("needsMarkdown underscore detection stays linear on adversarial unclosed openers", () => {
+  for (const text of ["_a ".repeat(20000), "__a ".repeat(15000), "_a __a ".repeat(8000)]) {
+    let result = true;
+    const steps = scanStepsFor(() => { result = needsMarkdown(text); });
+    assert.equal(result, false, text.slice(0, 12));
+    assert.ok(steps <= 4 * text.length, `${text.slice(0, 12)}: ${steps} steps for ${text.length} chars`);
+  }
+  // A real closer after many unclosed openers is still found.
+  assert.equal(needsMarkdown("_a ".repeat(5000) + "_b_"), true);
+});
+
+test("markdown inline scans stay linear on unmatched backtick runs and brackets", () => {
+  const { doc } = documentFixture();
+  let distinctRuns = "";
+  for (let len = 1; distinctRuns.length < 40000; len++) distinctRuns += "`".repeat(len) + "x ";
+  let bracketRuns = "";
+  for (let len = 1; bracketRuns.length < 40000; len++) bracketRuns += "[" + "`".repeat(len) + "a ";
+  const emphasisRuns = "*a `" + "_b [".repeat(10000);
+  for (const text of [distinctRuns, bracketRuns, emphasisRuns]) {
+    let root: FixtureNode | undefined;
+    const steps = scanStepsFor(() => { root = markdown(doc, text) as unknown as FixtureNode; });
+    assert.equal(root!.textContent, text);
+    assert.equal(root!.querySelectorAll("code,a,em,strong").length, 0);
+    // Each `[` may walk up to five bracket segments of its bounded link window
+    // once (memoized), so the linear constant is ~8; quadratic would be >100.
+    assert.ok(steps <= 16 * text.length, `${text.slice(0, 12)}: ${steps} steps for ${text.length} chars`);
+  }
+});
+
+test("code spans still pair with the next run of equal length after memoized lookups", () => {
+  const { doc } = documentFixture();
+  const root = markdown(doc, "[`` a `b` c `` x](https://e.test) ``` y `` z ``` and `q` _[`u`]_") as unknown as FixtureNode;
+  const codes = root.querySelectorAll("code").map((c) => c.textContent);
+  assert.deepEqual(codes, ["a `b` c", "y `` z", "q", "u"]);
+  assert.equal(root.querySelector("a")?.getAttribute("href"), "https://e.test/");
+  assert.equal(root.querySelector("em")?.textContent, "[u]");
 });

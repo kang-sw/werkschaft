@@ -79,8 +79,8 @@ export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCa
     if (keep.length) slotKeys.set(eventId, [...keep]); else slotKeys.delete(eventId);
   }
   function fillBubble(bubble: HTMLElement, text: string) {
-    if (needsMarkdown(text)) { bubble.textContent = ""; bubble.append(markdown(doc, text)); bubble.classList?.add("rc-msg-md"); }
-    else { bubble.textContent = text; bubble.classList?.remove("rc-msg-md"); }
+    if (needsMarkdown(text)) { bubble.textContent = ""; bubble.append(markdown(doc, text)); bubble.classList.add("rc-msg-md"); }
+    else { bubble.textContent = text; bubble.classList.remove("rc-msg-md"); }
   }
   /** Places `nodes` between the head and the receipt without moving nodes already in place. */
   function placeParts(row: HTMLElement, view: RowView, nodes: HTMLElement[], previous: HTMLElement[]) {
