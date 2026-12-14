@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1b2c47b56241b68d
 sage-review-completeness-reviewed: 1b2c47b56241b68d
+completed: 2026-12-15
 ---
 
 # Unify `@returnsGo` PascalCase JSON Tags to `snake_case` (`tickets.verify`, `git.merge`, `companion.recall_memory`) and Add Static Guard (T3)
