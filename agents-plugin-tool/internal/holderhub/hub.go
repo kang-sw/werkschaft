@@ -344,8 +344,14 @@ func (h *Hub) ensure(ctx context.Context) (*generation, error) {
 	return h.ensureManager(ctx, h.opts.Core, "core")
 }
 func (h *Hub) ensureManager(ctx context.Context, manager *core.Manager, kind string) (*generation, error) {
-	h.ensureMu.Lock()
-	defer h.ensureMu.Unlock()
+	return h.ensureManagerScoped(ctx, manager, kind, &h.ensureMu)
+}
+func (h *Hub) ensureManagerScoped(ctx context.Context, manager *core.Manager, kind string, ensureMu *sync.Mutex) (*generation, error) {
+	if ensureMu == nil {
+		ensureMu = &h.ensureMu
+	}
+	ensureMu.Lock()
+	defer ensureMu.Unlock()
 	if manager == nil {
 		return nil, errors.New(kind + " holder manager is unavailable")
 	}
@@ -491,7 +497,11 @@ func (h *Hub) launchManaged(spec wsholder.LaunchSpec, manager *core.Manager, kin
 	}()
 	ctx, cancel := h.callContext()
 	defer cancel()
-	g, err := h.ensureManager(ctx, manager, kind)
+	ensureMu := &h.ensureMu
+	if shard != nil {
+		ensureMu = &shard.ensureMu
+	}
+	g, err := h.ensureManagerScoped(ctx, manager, kind, ensureMu)
 	if err != nil {
 		return "", err
 	}
@@ -719,7 +729,8 @@ func signalNumber(name string) *int {
 }
 
 // Lock order: lifecycleMu -> scanMu -> generation.setupMu -> mu; selection
-// takes ensureMu -> generation.setupMu -> mu, then mu for registration.
+// takes ensureMu (Hub.ensureMu for Core/PTY or shardInstance.ensureMu for
+// shards) -> generation.setupMu -> mu, then mu for registration.
 // Retirement never takes ensureMu/setupMu. client.eventMu -> mu remains unchanged. Never wait for
 // admissions while holding scanMu/ensureMu: they may need census to finish.
 func (h *Hub) waitAdmissionsLocked() {

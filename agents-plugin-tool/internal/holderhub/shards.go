@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -28,6 +29,7 @@ type shardSlotKey struct {
 }
 
 type shardInstance struct {
+	ensureMu   sync.Mutex
 	key        wsholder.ShardKey
 	instanceID string
 	manager    *core.Manager
