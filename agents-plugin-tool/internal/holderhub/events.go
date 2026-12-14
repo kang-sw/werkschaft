@@ -481,7 +481,7 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 		h.dispatchEvent(g, c, ev)
 	}
 	h.mu.Lock()
-	if h.closed || g.clients[role] != c {
+	if h.closed || h.generations[g.record.ID] != g || g.clients[role] != c {
 		h.mu.Unlock()
 		return
 	}
@@ -612,7 +612,7 @@ func (h *Hub) deliver(id string, e *entry) {
 func (h *Hub) resync(e *entry) {
 	h.mu.Lock()
 	c := e.overflowClient
-	if !e.resyncPending || len(e.queue) != 0 || c == nil || e.clientLocked() != c || c.Err() != nil {
+	if !e.resyncPending || len(e.queue) != 0 || c == nil || e.clientLocked() != c || c.Err() != nil || h.entries[e.id] != e {
 		h.mu.Unlock()
 		return
 	}
@@ -787,6 +787,23 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		_ = h.persistExit(e)
 	}
 }
+type onExitPersistError struct{ err error }
+
+func (e onExitPersistError) Error() string { return e.err.Error() }
+func (e onExitPersistError) Unwrap() error { return e.err }
+
+func fallbackShardStartedAt(genStartedAt, stoppedAt string) string {
+	for _, candidate := range []string{genStartedAt, stoppedAt} {
+		if candidate == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, candidate); err == nil && !t.IsZero() {
+			return candidate
+		}
+	}
+	return ""
+}
+
 func (h *Hub) persistExit(e *entry) error {
 	e.persistMu.Lock()
 	defer e.persistMu.Unlock()
@@ -813,19 +830,33 @@ func (h *Hub) persistExit(e *entry) error {
 		return wsholder.ErrDetached
 	}
 	if st.StartedAt == "" {
-		ctx, cancel := h.callContext()
-		current, err := c.Status(ctx, e.raw)
-		cancel()
-		if err != nil {
-			return err
+		var current core.Status
+		var err error
+		if c.Err() == nil {
+			ctx, cancel := h.callContext()
+			current, err = c.Status(ctx, e.raw)
+			cancel()
+		} else {
+			err = c.Err()
 		}
-		h.mu.Lock()
-		e.updateStatusLocked(current)
-		st = e.status
-		h.mu.Unlock()
+		if err == nil {
+			h.mu.Lock()
+			e.updateStatusLocked(current)
+			st = e.status
+			h.mu.Unlock()
+		} else if e.generation.record.Kind != "shard" || c.Err() == nil {
+			return err
+		} else {
+			st.StartedAt = fallbackShardStartedAt(e.generation.record.StartedAt, exit.StoppedAt)
+		}
 	}
-	started, _ := time.Parse(time.RFC3339Nano, st.StartedAt)
-	desc := wsholder.Descriptor{ID: e.id, Session: st.Session, StartedAt: float64(started.UnixNano()) / float64(time.Second)}
+	var startedAt float64
+	if st.StartedAt != "" {
+		if started, parseErr := time.Parse(time.RFC3339Nano, st.StartedAt); parseErr == nil && !started.IsZero() {
+			startedAt = float64(started.UnixNano()) / float64(time.Second)
+		}
+	}
+	desc := wsholder.Descriptor{ID: e.id, Session: st.Session, StartedAt: startedAt}
 	durable := wsholder.Exit{ExitCode: &exit.Code, Signal: signalNumber(exit.Signal), Reason: exit.Reason, StoppedAt: exit.StoppedAt, Detail: exit.Detail}
 	if exit.Signal != "" && durable.Signal == nil {
 		durable.Reason = exit.Signal
@@ -833,6 +864,9 @@ func (h *Hub) persistExit(e *entry) error {
 	var err error
 	if e.generation.record.Kind != "pty" && h.opts.OnExit != nil {
 		err = h.opts.OnExit(desc, durable)
+		if err != nil && e.generation.record.Kind == "shard" {
+			err = onExitPersistError{err: err}
+		}
 	}
 	if err == nil {
 		ctx, cancel := h.callContext()
