@@ -257,9 +257,10 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		durable := r.durableProcess(rec.Backend)
 		c.compactCutResume = durable && pc.Resume && rec.HeldTurn != nil && rec.DurableTurn == nil &&
 			(pc.Stage == compactStageQueued || pc.Stage == compactStageCompleted)
-		deadHolderStage := !c.compactCutResume && ((!rec.Lead && (durable || (rec.HolderID == "" && (pc.Stage == compactStageQueued || pc.Stage == compactStageRunning)))) ||
-			(rec.Lead && !durable && rec.HolderID == "" && pc.Stage == compactStageQueued))
-		if (pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || deadHolderStage {
+		staleDurableWorker := durable && !rec.Lead && !c.compactCutResume
+		deadHolderStage := !durable && rec.HolderID == "" &&
+			(pc.Stage == compactStageQueued || !rec.Lead && pc.Stage == compactStageRunning)
+		if (pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || staleDurableWorker || deadHolderStage {
 			// An older daemon (which preserves unknown Record fields as T0)
 			// ran at least one newer turn after rotation without consuming
 			// PendingCompaction, or a holder exited before completing

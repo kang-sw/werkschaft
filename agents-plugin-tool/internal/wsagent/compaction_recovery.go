@@ -34,7 +34,7 @@ func (c *conv) replayCompactionSeq(ev wslive.Event, seq uint64) {
 }
 
 func (c *conv) compactCommandConfirmed(turnErr string, compactCommand bool) bool {
-	if turnErr != "" || c.summaryReason == wslive.TurnAborted || (!compactCommand && !c.turn) || c.r == nil {
+	if turnErr != "" || c.summaryReason == wslive.TurnAborted || (!compactCommand && !c.turn) {
 		return false
 	}
 	return c.r.opts.Backends[c.rec.Backend].CompactionProtocol().CommandEndConfirms
@@ -55,9 +55,7 @@ func (c *conv) settleQuietReplayedCompaction(confirmed bool) bool {
 	}
 	if c.compacting {
 		c.compacting = false
-		if c.live != nil {
-			c.live.clearReplayedCompaction()
-		}
+		c.live.clearReplayedCompaction()
 		if !c.rec.Lead {
 			c.replayCompactEnded, c.replayCompactFailed = confirmed, !confirmed
 		}
@@ -70,7 +68,7 @@ func (c *conv) settleQuietReplayedCompaction(confirmed bool) bool {
 // first reconcile the persisted command with the replayed outcome.
 func (c *conv) reconcileCompactionReplay() {
 	c.replayOpenedCompaction = false
-	if c.r != nil && c.r.durableProcess(c.rec.Backend) {
+	if c.r.durableProcess(c.rec.Backend) {
 		return
 	}
 	defer c.publishCompaction(false)
@@ -78,9 +76,6 @@ func (c *conv) reconcileCompactionReplay() {
 		c.reconcileWorkerCompactionReplay()
 	}
 	if !c.compacting {
-		if c.live != nil {
-			c.live.clearReplayedCompaction()
-		}
 		return
 	}
 	if c.turn || c.compactCommand {

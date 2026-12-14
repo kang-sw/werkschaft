@@ -127,7 +127,7 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 		}
 		return
 	}
-	if pc.Stage == compactStageQueued && (!c.rec.Lead || c.compactCutResume || c.r == nil || !c.r.durableProcess(c.rec.Backend)) {
+	if pc.Stage == compactStageQueued && (!c.rec.Lead || c.compactCutResume || !c.r.durableProcess(c.rec.Backend)) {
 		triggerPath := "manual"
 		if pc.Origin == wslive.TriggerAuto {
 			triggerPath = "auto_hard_cap"
