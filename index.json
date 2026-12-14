@@ -586,6 +586,9 @@
         }
       }
     },
+    "261215-feat-exec-locked-per-owner-fair-queue": {
+      "registered_at": "2026-12-14T22:42:13Z"
+    },
     "261215-feat-ws-view-chart-local-json-snapshot": {
       "registered_at": "2026-12-14T22:19:01Z",
       "lease": {
