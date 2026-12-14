@@ -380,7 +380,14 @@
       }
     },
     "261214-bug-windows-prune-samefile-lazy-fileid": {
-      "registered_at": "2026-12-14T02:16:15Z"
+      "registered_at": "2026-12-14T02:16:15Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T02:18:55Z"
+      }
     },
     "261214-feat-ci-release-force-publish-workflow-dispatch": {
       "registered_at": "2026-12-14T01:33:39Z"
