@@ -229,7 +229,7 @@ var allToolSchemaByteCapAllowlist = map[string]int{
 	"daemon.highlight": 5437,
 	"daemon.ui":        2604,
 	"fs.glob":          2087,
-	"fs.grep":          2512,
+	"fs.grep":          2511,
 	"fs.read":          2570,
 	"git.search":       1816,
 	"studio.capture":   1850,

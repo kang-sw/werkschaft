@@ -288,7 +288,7 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Search text (RE2), skipping binaries and .git directories. Legacy: path:line:text, max 100 matches/4 KiB. Scan caps: 10000 files, 256 MiB, 100000 entries, 8 MiB/file, 25 seconds. With respect_gitignore, uses scoped .gitignore and repository info/exclude, not global core.excludesFile. For broad searches, narrow path/glob or use git.search when listed.
+     * Search text (RE2), skipping binaries and .git dirs. Legacy: path:line:text, max 100 matches/4 KiB. Scan caps: 10000 files, 256 MiB, 100000 entries, 8 MiB/file, 25s. respect_gitignore reads scoped .gitignore and repo info/exclude, not global core.excludesFile. For broad searches, narrow path/glob or use git.search when listed.
      * @tier 2
      * @brief Search text files with optional context, file/count modes, and structured paging.
      */
@@ -303,9 +303,9 @@ declare namespace ws {
       glob?: string;
       /** Default content; count gives matching-line counts per file. */
       mode?: "content" | "files" | "count";
-      /** Content lines; clamped 0..20. */
+      /** Lines per side, clamped 0..20; before/after override their side. */
+      context_lines?: int;
       before?: int;
-      /** Content lines; clamped 0..20. */
       after?: int;
       /** Default false. */
       case_insensitive?: boolean;
