@@ -64,6 +64,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 
 	// Register tracker store "me" and create one item via a top-level lead key.
 	topLeadKey := mintKeyWithEnv(t, env, repo, true)
+	pruneKey := mintKeyWithEnv(t, env, repo, true)
 	registerCmd := `<tk:register store="me" member="ada" given="Ada"/>`
 	regArgs, _ := json.Marshal(map[string]any{"session_key": topLeadKey, "commands": registerCmd})
 	if out, errOut, err := runWSMCP(t, oldBin, env, repo, "call", "tracker.update", string(regArgs)); err != nil {
@@ -375,6 +376,15 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, wsmeta.TrackerHooksWitnessName)); err != nil {
 		t.Fatalf("tracker-hooks-v2.json missing after cutover: %v", err)
 	}
+	// Register store "later" through the live newBin daemon proxy before stopping newD1
+	// (Step 2 relocates the registered store dir while no daemon is running).
+	regLaterArgs, _ := json.Marshal(map[string]any{
+		"session_key": topLeadKey,
+		"commands":    `<tk:register store="later" member="ada" given="Ada"/>`,
+	})
+	if out, errOut, code := runHostedCLICall(t, newD1.ep, env, repo, "call", "tracker.update", string(regLaterArgs)); code != 0 {
+		t.Fatalf("register post-cutover store later: code=%d\nstdout=%s\nstderr=%s", code, out, errOut)
+	}
 	// Stop newD1 while its live holders stay running.
 	newD1.stop(t)
 
@@ -402,16 +412,8 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 			},
 		},
 	})
-	// Register a brand-new tracker store "later" AFTER cutover and point its
-	// store dir at the pre-existing laterStoreDir so childLaterStore now sits at
-	// a real registered store root!
-	regLaterArgs, _ := json.Marshal(map[string]any{
-		"session_key": topLeadKey,
-		"commands":    `<tk:register store="later" member="ada" given="Ada"/>`,
-	})
-	if out, errOut, err := runWSMCP(t, newBin, env, repo, "call", "tracker.update", string(regLaterArgs)); err != nil {
-		t.Fatalf("register post-cutover store later: %v\nstdout=%s\nstderr=%s", err, out, errOut)
-	}
+	// Point store "later"'s dir at the pre-existing laterStoreDir so childLaterStore
+	// now sits at a real registered store root!
 	relocateRegisteredStoreDir(t, env, "later", laterStoreDir)
 	if gotLaterDir := findTrackerStoreDir(t, env, "later"); gotLaterDir != laterStoreDir {
 		t.Fatalf("post-cutover store later dir = %q, want %q", gotLaterDir, laterStoreDir)
@@ -508,13 +510,14 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	if out, errOut, err := runWSMCP(t, oldBin, env, repo, "call", "tracker.update", string(writeWhileOldArgs)); err != nil {
 		t.Fatalf("top-level lead tracker write during old daemon: %v\n%s\n%s", err, out, errOut)
 	}
+	// testwait:allow-negative pinned old binary has no poll-cycle barrier to prove tracker hooks stayed disabled
 	time.Sleep(600 * time.Millisecond)
 	if hookLogAfter, _ := os.ReadFile(hookLog); !bytes.Equal(hookLogAfter, hookLogBefore) {
 		t.Fatalf("old daemon ran tracker hooks while legacy tracker-hooks.json was absent: %q", hookLogAfter)
 	}
 
 	// 3f. Old prune keeps fenced child directories after retention!
-	triggerOldPrune(t, oldBin, env, repo)
+	triggerOldPrune(t, oldBin, env, repo, pruneKey)
 	if _, err := os.Stat(wsdashboard.SessionDir(dir, childAtStoreID)); err != nil {
 		t.Fatalf("old prune deleted fenced open child directory %s: %v", childAtStoreID, err)
 	}
@@ -554,10 +557,10 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		"session_key": topLeadKey,
 		"commands":    fmt.Sprintf(`<tk:store name="me"><tk:comment.add item="%s">post-reupgrade-hook-fire</tk:comment.add></tk:store>`, meItemID),
 	})
-	if out, errOut, err := runWSMCP(t, newBin, env, repo, "call", "tracker.update", string(fireArgs)); err != nil {
-		t.Fatalf("post-reupgrade tracker.update: %v\n%s\n%s", err, out, errOut)
+	if out, errOut, code := runHostedCLICall(t, newD2.ep, env, repo, "call", "tracker.update", string(fireArgs)); code != 0 {
+		t.Fatalf("post-reupgrade hosted tracker.update: code=%d\n%s\n%s", code, out, errOut)
 	}
-	waitForFileContains(t, hookLog, "post-reupgrade-hook-fire", 15*time.Second)
+	waitForFileContains(t, hookLog, "post-reupgrade-hook-fire", 0)
 
 	// Edit tracker-hooks-v2.json (change due_soon_hours) and wait for the 10s
 	// fileCheckInterval reload, then confirm reload fires only the NEW event
@@ -574,23 +577,22 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	}
 	hooksBytes2, _ := json.Marshal(hooksDoc2)
 	writeLegacyFile(t, filepath.Join(dir, wsmeta.TrackerHooksWitnessName), append(hooksBytes2, '\n'))
-	for end := wstestutil.Deadline(t, 15*time.Second); time.Now().Before(end); {
-		if raw, err := os.ReadFile(dlogPath); err == nil && strings.Count(string(raw), "tracker-hooks-v2.json loaded") > loadsBefore {
-			break
+	wstestutil.Wait(t, "tracker-hooks-v2.json reload", func() (bool, string) {
+		raw, err := os.ReadFile(dlogPath)
+		if err != nil {
+			return false, err.Error()
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if raw, _ := os.ReadFile(dlogPath); strings.Count(string(raw), "tracker-hooks-v2.json loaded") <= loadsBefore {
-		t.Fatalf("timed out waiting for tracker-hooks-v2.json reload (loadsBefore=%d)", loadsBefore)
-	}
+		count := strings.Count(string(raw), "tracker-hooks-v2.json loaded")
+		return count > loadsBefore, fmt.Sprintf("loads=%d want >%d", count, loadsBefore)
+	})
 	fireArgs2, _ := json.Marshal(map[string]any{
 		"session_key": topLeadKey,
 		"commands":    fmt.Sprintf(`<tk:store name="me"><tk:comment.add item="%s">post-reload-hook-fire</tk:comment.add></tk:store>`, meItemID),
 	})
-	if out, errOut, err := runWSMCP(t, newBin, env, repo, "call", "tracker.update", string(fireArgs2)); err != nil {
-		t.Fatalf("post-reload tracker.update: %v\n%s\n%s", err, out, errOut)
+	if out, errOut, code := runHostedCLICall(t, newD2.ep, env, repo, "call", "tracker.update", string(fireArgs2)); code != 0 {
+		t.Fatalf("post-reload hosted tracker.update: code=%d\n%s\n%s", code, out, errOut)
 	}
-	waitForFileContains(t, hookLog, "post-reload-hook-fire", 15*time.Second)
+	waitForFileContains(t, hookLog, "post-reload-hook-fire", 0)
 	rawLog, _ := os.ReadFile(hookLog)
 	if strings.Count(string(rawLog), "post-reupgrade-hook-fire") != 1 {
 		t.Fatalf("hook reload replayed earlier event (progress not preserved):\n%s", rawLog)
@@ -695,7 +697,7 @@ func TestMetaCutoverZeroLegacyWritesAndReupgradeFromSQLite(t *testing.T) {
 
 	// Wait for the daemon's async initial index refresh to load leadID before
 	// calling session-indexed routes (/s/<id>/label).
-	wstestutil.WaitFor(t, 15*time.Second, "lead session indexed after cutover", func() (bool, string) {
+	wstestutil.Wait(t, "lead session indexed after cutover", func() (bool, string) {
 		code, body := daemonJSON(t, d1.ep, cookie, http.MethodGet, "/s/"+leadID+"/manuals", nil)
 		return code == http.StatusOK, fmt.Sprintf("%d %s", code, strings.TrimSpace(string(body)))
 	})
