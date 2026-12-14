@@ -367,7 +367,14 @@
       "registered_at": "2026-12-13T02:34:52Z"
     },
     "261214-feat-remote-chat-pwa-readability-and-ws-view": {
-      "registered_at": "2026-12-14T03:53:19Z"
+      "registered_at": "2026-12-14T03:53:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T04:22:23Z"
+      }
     },
     "261214-feat-subagent-mail-debounce-and-batch-deprecation": {
       "registered_at": "2026-12-14T01:19:14Z",
