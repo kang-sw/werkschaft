@@ -249,7 +249,7 @@ func TestDurableSettlementCommitsBeforeWaitAndReport(t *testing.T) {
 					t.Fatal(err)
 				}
 				if childMails != 0 || !c.holding || c.holdingShell || c.rec.TurnOpen || c.rec.DurableTurn != nil ||
-					c.rec.LastTurn == nil || c.rec.LastTurn.Mark != 2 || c.rec.LastTurn.Result.Status != TurnDone ||
+					c.rec.LastTurn != nil || c.rec.Voided != 2 ||
 					len(c.rec.DurableSteers) != 0 || !slices.Equal(c.rec.Reports, []string{"held report", "original mail"}) {
 					t.Fatalf("held Turn 1 state mismatch: childMails=%d holding=%v shell=%v rec=%+v", childMails, c.holding, c.holdingShell, c.rec)
 				}
@@ -394,6 +394,9 @@ func TestDurableExecHoldClearsWithoutFallbackMail(t *testing.T) {
 	}
 	if childMails != 0 || !c.holding || !c.holdingShell {
 		t.Fatalf("exec-held turn state = childMails:%d holding:%v shell:%v, want 0/true/true", childMails, c.holding, c.holdingShell)
+	}
+	if rec := c.record(); rec.TurnOpen || rec.LastTurn != nil || rec.Voided != 1 {
+		t.Fatalf("exec-held settlement record = %+v", rec)
 	}
 	r.BindExecJobs(nil)
 	c.refreshHolding()
@@ -721,7 +724,9 @@ func TestDurableCutSettlementSuppressesInterimMailAndRecovers(t *testing.T) {
 	c := h.runner.conv(child.ID)
 	var cutErr error
 	var holdingBeforeClose bool
+	var signal chan struct{}
 	c.do(func() {
+		signal = c.settleC
 		c.reply = "interim before cut"
 		c.compactCutResume = true
 		c.compactPending = &compactRequest{resume: true, hint: "cut checkpoint"}
@@ -734,11 +739,17 @@ func TestDurableCutSettlementSuppressesInterimMailAndRecovers(t *testing.T) {
 	if cutErr != nil {
 		t.Fatalf("cut completeTurn: %v", cutErr)
 	}
+	wstestutil.WaitSignal(t, "cut interim turn settled", signal)
+	c.doT(t, func(failf func(string, ...any)) {
+		if c.settled.mark != 1 || c.settled.Status != TurnDone || c.settled.Message != "interim before cut" {
+			failf("cut interim settlement = %+v", c.settled)
+		}
+	})
 	if !holdingBeforeClose || len(got.list()) != 0 {
 		t.Fatalf("cut settlement did not suppress interim mail: holding=%v mails=%+v", holdingBeforeClose, got.list())
 	}
 	rec := c.record()
-	if rec.TurnOpen || rec.DurableTurn != nil || rec.LastTurn == nil || rec.LastTurn.Mark != 1 || rec.LastTurn.Result.Status != TurnDone ||
+	if rec.TurnOpen || rec.DurableTurn != nil || rec.LastTurn != nil || rec.Voided != 1 ||
 		rec.PendingCompaction == nil || rec.PendingCompaction.Stage != compactStageQueued || !rec.PendingCompaction.Resume || rec.PendingCompaction.Hint != "cut checkpoint" {
 		t.Fatalf("cut settlement record = %+v", rec)
 	}

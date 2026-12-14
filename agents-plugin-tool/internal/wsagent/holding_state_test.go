@@ -812,8 +812,18 @@ func TestDerivedHoldingBgGraceExpiryClearsWithoutMail(t *testing.T) {
 	h, got := agentHarness(t, nil)
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "bg task", Tier: "small", Authority: "workdir-write"})
 	one, zero := 1, 0
+	c := h.runner.conv(a)
+	var signal chan struct{}
+	var mark uint64
+	c.do(func() { signal, mark = c.settleC, c.turnMark })
 	ap.events <- Event{BackgroundTasks: &one}
 	ap.reply("background started")
+	wstestutil.WaitSignal(t, "background interim turn settled", signal)
+	c.doT(t, func(failf func(string, ...any)) {
+		if c.settled.mark != mark || c.settled.Status != TurnDone || c.settled.Message != "background started" {
+			failf("background interim settlement = %+v", c.settled)
+		}
+	})
 
 	wstestutil.Wait(t, "idle child holds shell for bgTasks", func() (bool, string) {
 		st := h.state(a)
@@ -833,7 +843,7 @@ func TestDerivedHoldingBgGraceExpiryClearsWithoutMail(t *testing.T) {
 	if len(got.list()) != 0 {
 		t.Fatalf("bgGrace expiry synthesized fallback mail: %+v", got.list())
 	}
-	if rec := h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+	if rec := h.record(a); rec.TurnOpen || rec.LastTurn != nil || rec.Voided != mark {
 		t.Fatalf("settled record = %+v", rec)
 	}
 }
