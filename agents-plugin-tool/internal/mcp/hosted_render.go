@@ -219,7 +219,11 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 			whiteboardOn = on
 		}
 	}
-	recentRecv, totalRecv := recentRecvMailForRestore(s.getenv(wsstate.EnvCacheHome), key)
+	var recentRecv []mailboxHistoryRecord
+	totalRecv := 0
+	if cause != "compaction" {
+		recentRecv, totalRecv = recentRecvMailForRestore(s.getenv(wsstate.EnvCacheHome), key)
+	}
 	catalog := ""
 	if s.codeModeEnabledForKey(key) {
 		entry, found := s.lookupSession(key)
@@ -243,8 +247,10 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardOn, s.agendaClearCallable(key), recentRecv, totalRecv, catalog, standing), nil
 }
 
+var restoreMailboxHistory = readMailboxHistory
+
 func recentRecvMailForRestore(cacheHome, key string) ([]mailboxHistoryRecord, int) {
-	records, err := readMailboxHistory(cacheHome, key)
+	records, err := restoreMailboxHistory(cacheHome, key)
 	if err != nil {
 		return nil, 0
 	}

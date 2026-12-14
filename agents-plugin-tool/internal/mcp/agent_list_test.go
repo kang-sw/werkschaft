@@ -36,7 +36,7 @@ func TestHostedRestoreBundleCapsInactiveChildren(t *testing.T) {
 	children := childListFixture(43, 3)
 	// An older waiting child recently settled a turn, so it outranks newer records.
 	children[3].Activity = &wsagent.AgentChildActivity{LastActiveAt: "2026-01-02T00:00:00Z"}
-	got := renderHostedRestoreBundle("session-key", "compaction", sessionRecord{}, children, false)
+	got := renderHostedRestoreBundle("session-key", "restart", sessionRecord{}, children, false)
 	_, afterHeading, ok := strings.Cut(got, "<direct-children>\n## Direct Children\n")
 	if !ok {
 		t.Fatalf("missing <direct-children> section:\n%s", got)
@@ -54,6 +54,25 @@ func TestHostedRestoreBundleCapsInactiveChildren(t *testing.T) {
 	}
 	if lines[6] != "More children (19 closed, 18 waiting). "+fullAgentListHint {
 		t.Fatalf("remainder = %q", lines[6])
+	}
+
+	compacted := renderHostedRestoreBundle("session-key", "compaction", sessionRecord{}, children, false)
+	_, afterCompactionHeading, ok := strings.Cut(compacted, "<direct-children>\n## Direct Children\n")
+	if !ok {
+		t.Fatalf("compaction missing <direct-children> section:\n%s", compacted)
+	}
+	compactionSection, _, ok := strings.Cut(afterCompactionHeading, "\n</direct-children>")
+	if !ok {
+		t.Fatalf("compaction missing </direct-children> closing tag:\n%s", compacted)
+	}
+	compactionLines := strings.Split(strings.TrimSpace(compactionSection), "\n")
+	if len(compactionLines) != 3 || strings.Count(compactionSection, "; tier=pi.small; authority=read-only; last=done:") != 3 {
+		t.Fatalf("compaction want only 3 active rows, got %q", compactionSection)
+	}
+	for _, unwanted := range []string{"id:child-003", "id:child-042", "id:child-041", "More children", fullAgentListHint} {
+		if strings.Contains(compactionSection, unwanted) {
+			t.Fatalf("compaction unexpectedly included %q:\n%s", unwanted, compactionSection)
+		}
 	}
 }
 

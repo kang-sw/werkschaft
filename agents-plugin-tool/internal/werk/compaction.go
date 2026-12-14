@@ -122,7 +122,6 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 	if err != nil {
 		return err
 	}
-	dialog := archive.dialog(reference)
 	postCutDialog := archive.postCutDialog(reference)
 	hasDelta := archive.hasPostCutDelta()
 
@@ -148,6 +147,10 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 	var rereadPaths []string
 	var rereads string
 	var link CompactionCutLink
+	// usedFallback marks the deterministic compactFallback branch, the only
+	// checkpoint that retains <dialog>. It is set there, never derived from
+	// link.Pass: a hook may return valid prose with Pass == 0.
+	usedFallback := false
 	switch {
 	case draft != nil:
 		var base *wscompact.LeadDraft
@@ -167,7 +170,7 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 	case !hasDelta:
 		// Zero meaningful post-cut delta: skip LLM summarization and carry
 		// prior prose and reread paths verbatim while refreshing machine state
-		// and rolling dialog.
+		// and the reread index; no <dialog> is carried.
 		prose = make([]string, len(wscompact.ProseFields()))
 		if priorSummary != nil {
 			for i := range prose {
@@ -218,7 +221,12 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 			// never an error. It reads no context, so a cancelled or exhausted
 			// ladder still commits a checkpoint and replaces the transcript.
 			prose, rereadPaths, rereads = a.compactFallback(req.Transcript, priorSummary, secrets)
+			usedFallback = true
 		}
+	}
+	var dialog string
+	if usedFallback {
+		dialog = archive.dialog(reference)
 	}
 	var state CompactionState
 	if a.cfg.CompactionState != nil {
@@ -270,7 +278,7 @@ func formatPriorProseJSON(prior *wscompact.LeadSummary, secrets []string) string
 // compactFallback is Werk's deterministic (no-LLM) checkpoint prose, built by
 // the same evidence fallback the external rotation uses: tool and failure
 // evidence from the bounded legacy transcript overlaid on the prior prose,
-// rereading only auto-extracted paths that are readable text.
+// indexing (never inlining) only auto-extracted paths that are readable text.
 func (a *Agent) compactFallback(tr *wscompact.Transcript, prior *wscompact.LeadSummary, secrets []string) ([]string, []string, string) {
 	fb := wscompact.BuildEvidenceFallbackSummary(nil, a.cfg.Root, tr, secrets...)
 	if a.cfg.Lead {
@@ -283,20 +291,20 @@ func (a *Agent) compactFallback(tr *wscompact.Transcript, prior *wscompact.LeadS
 			prose[i] = Scrub(summary.Prose[i], secrets...)
 		}
 	}
-	if len(summary.Paths) == 0 || a.cfg.RereadFiles == nil {
+	if len(summary.Paths) == 0 || a.cfg.RereadLineCounts == nil {
 		return prose, nil, ""
 	}
-	files := a.cfg.RereadFiles(summary.Paths, wscompact.FallbackRereadBytes)
+	counts := a.cfg.RereadLineCounts(summary.Paths)
 	readable := make([]string, 0, len(summary.Paths))
 	for _, path := range summary.Paths {
-		if _, ok := files[path]; ok {
+		if _, ok := counts[path]; ok {
 			readable = append(readable, path)
 		}
 	}
 	if len(readable) == 0 {
 		return prose, nil, ""
 	}
-	return prose, readable, wscompact.FormatRereads(readable, files, a.cfg.SummarySecrets...)
+	return prose, readable, wscompact.FormatRereadIndex(readable, counts, a.cfg.SummarySecrets...)
 }
 
 func proseInstructions(lead bool) string {
@@ -549,6 +557,7 @@ func (a *compactArchive) summary(state CompactionState, prose []string, dialog s
 		Phase:         a.effectivePhase(),
 		Playbook:      a.effectivePlaybook(),
 		State:         state,
+		LiveStateOnly: true,
 		Prose:         prose,
 		Rereads:       rereads,
 		Dialog:        dialog,

@@ -351,16 +351,10 @@ func TestCompactionEvidenceCheckpointSelectionPreservesSummary(t *testing.T) {
 		{Kind: wscompact.ToolEvidenceResult, Failed: true, Body: "failure"},
 		{Kind: wscompact.ToolEvidenceResult, Body: "passing"},
 	}}
-	in := externalRotationInput{failedTools: tools.Records}
-	tr := rotationFallbackTranscript(in, tools)
-	before := tr.Stream(100)
-	if got := rotationFailedTools(&compactRequest{lead: wscompact.NewLeadDraft()}, in); got != nil {
-		t.Fatal("explicit lead checkpoint retained tool evidence", got)
-	}
-	if got := rotationFailedTools(&compactRequest{}, in); len(got) != 2 {
-		t.Fatal("mechanical checkpoint lost source evidence", got)
-	}
-	if tr.Stream(100) != before || !strings.Contains(before, "failure") {
-		t.Fatal("checkpoint selection changed summary transcript")
+	// Compaction checkpoints never carry <failed-tools>; the captured tool
+	// evidence still feeds the mechanical fallback transcript.
+	tr := rotationFallbackTranscript(externalRotationInput{}, tools)
+	if got := tr.Stream(100); !strings.Contains(got, "failure") {
+		t.Fatal("fallback transcript lost captured tool evidence", got)
 	}
 }

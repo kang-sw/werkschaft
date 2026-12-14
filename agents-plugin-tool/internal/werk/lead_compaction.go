@@ -2,15 +2,12 @@ package werk
 
 import "github.com/kang-sw/devenv/internal/wscompact"
 
-const rereadBytes = wscompact.RereadBytes
-
+// compactRereads renders the <rereads> path + line-count index for paths; it
+// never inlines file contents.
 func (a *Agent) compactRereads(paths []string) string {
-	if len(paths) == 0 {
+	if len(paths) == 0 || a.cfg.RereadLineCounts == nil {
 		return ""
 	}
-	var files map[string]string
-	if a.cfg.RereadFiles != nil {
-		files = a.cfg.RereadFiles(paths, rereadBytes)
-	}
-	return wscompact.FormatRereads(paths, files, a.cfg.SummarySecrets...)
+	counts := a.cfg.RereadLineCounts(paths)
+	return wscompact.FormatRereadIndex(paths, counts, a.cfg.SummarySecrets...)
 }

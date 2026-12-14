@@ -789,7 +789,7 @@ func TestHostedRestoreBundleSessionStateTargetsAndChildren(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := renderHostedRestoreBundle("session-key", "compaction", sessionRecord{Agenda: tc.agenda, Todos: todos}, tc.children, false)
+			compacted := renderHostedRestoreBundle("session-key", "compaction", sessionRecord{Agenda: tc.agenda, Todos: todos}, tc.children, false)
 			for _, want := range []string{
 				`<ws-restore cause="compaction">`,
 				"## Hosted Session Restore",
@@ -797,28 +797,49 @@ func TestHostedRestoreBundleSessionStateTargetsAndChildren(t *testing.T) {
 				"<session-state>\n## Session State",
 				"### Todos\n- [ ] {restore} Restore state",
 				"</session-state>",
-				"<direct-children>\n## Direct Children",
-				"</direct-children>\n</ws-restore>",
 			} {
-				if !strings.Contains(got, want) {
-					t.Fatalf("restore bundle lacks %q:\n%s", want, got)
+				if !strings.Contains(compacted, want) {
+					t.Fatalf("compaction restore bundle lacks %q:\n%s", want, compacted)
 				}
 			}
 
 			if tc.wantTarget == "none recorded" {
-				if strings.Contains(got, "<work-target>") {
-					t.Fatalf("empty target retained:\n%s", got)
+				if strings.Contains(compacted, "<work-target>") {
+					t.Fatalf("empty target retained:\n%s", compacted)
 				}
-			} else if !strings.Contains(got, "<work-target>\n## Work Target\n"+tc.wantTarget+"\n</work-target>") {
-				t.Fatalf("missing target:\n%s", got)
+			} else if !strings.Contains(compacted, "<work-target>\n## Work Target\n"+tc.wantTarget+"\n</work-target>") {
+				t.Fatalf("missing target:\n%s", compacted)
 			}
-			for _, want := range tc.wantChild {
-				if !strings.Contains(got, want) {
-					t.Fatalf("restore bundle lacks child projection %q:\n%s", want, got)
+			if len(tc.children) == 0 {
+				for _, unwanted := range []string{"<direct-children>", "## Direct Children", "\nnone\n"} {
+					if strings.Contains(compacted, unwanted) {
+						t.Fatalf("compaction with zero children retained %q:\n%s", unwanted, compacted)
+					}
+				}
+				if strings.Contains(compacted, "\n\n</ws-restore>") {
+					t.Fatalf("compaction with zero children left extra blank line before </ws-restore>:\n%s", compacted)
+				}
+			} else {
+				for _, want := range append([]string{"<direct-children>\n## Direct Children", "</direct-children>\n</ws-restore>"}, tc.wantChild...) {
+					if !strings.Contains(compacted, want) {
+						t.Fatalf("compaction restore bundle lacks child projection %q:\n%s", want, compacted)
+					}
 				}
 			}
-			if tc.wantTarget == "none recorded" && strings.Contains(got, "must-not-be-inferred.md") && strings.Contains(got, "## Work Target\nticket:") {
-				t.Fatalf("work target was inferred from arbitrary agenda:\n%s", got)
+			if tc.wantTarget == "none recorded" && strings.Contains(compacted, "must-not-be-inferred.md") && strings.Contains(compacted, "## Work Target\nticket:") {
+				t.Fatalf("work target was inferred from arbitrary agenda:\n%s", compacted)
+			}
+
+			restarted := renderHostedRestoreBundle("session-key", "restart", sessionRecord{Agenda: tc.agenda, Todos: todos}, tc.children, false)
+			for _, want := range append([]string{
+				`<ws-restore cause="restart">`,
+				"The daemon restarted.",
+				"<direct-children>\n## Direct Children",
+				"</direct-children>\n</ws-restore>",
+			}, tc.wantChild...) {
+				if !strings.Contains(restarted, want) {
+					t.Fatalf("restart restore bundle lacks %q:\n%s", want, restarted)
+				}
 			}
 		})
 	}
@@ -1254,6 +1275,127 @@ func TestRecoveryRecentMailCrossSourceProjection(t *testing.T) {
 		}
 		if p.Project(projected) != projected {
 			t.Fatal("live projection not idempotent")
+		}
+	}
+}
+
+func TestHostedRestoreBundleCompactionOmitsRecentMailAndLiveOnlyChildren(t *testing.T) {
+	mail := []mailboxHistoryRecord{{
+		mailboxHistoryEntry: mailboxHistoryEntry{Direction: mailboxHistoryRecv, Counterparty: "id:peer", Body: "defense-in-depth mail body"},
+		Name:                "mail-1.json",
+		Time:                "2026-12-14T00:00:00Z",
+	}}
+	mixedChildren := childListFixture(24, 17)
+	mixedChildren[0].Activity = &wsagent.AgentChildActivity{LastActiveAt: "2027-01-01T00:00:00Z"}
+	catalog := `<tool-catalog hash="abc123def456" status="current"/>`
+
+	compacted := renderHostedRestoreBundleWithMail("key-1", "compaction", sessionRecord{}, mixedChildren, false, true, mail, 1, catalog)
+	if strings.Contains(compacted, "<recent-mail>") || strings.Contains(compacted, "defense-in-depth mail body") {
+		t.Fatalf("compaction must never render <recent-mail>:\n%s", compacted)
+	}
+	if strings.Count(compacted, "; tier=") != 15 || !strings.Contains(compacted, "+2 more active children — call ws/agent.list\n") {
+		t.Fatalf("compaction did not preserve bounded active children:\n%s", compacted)
+	}
+	for _, unwanted := range []string{"id:child-023", "id:child-022", "id:child-021", "id:child-017", "More children", fullAgentListHint} {
+		if strings.Contains(compacted, unwanted) {
+			t.Fatalf("compaction retained inactive child detail %q:\n%s", unwanted, compacted)
+		}
+	}
+	if !strings.Contains(compacted, "</direct-children>\n\n"+catalog+"\n</ws-restore>\n") {
+		t.Fatalf("unexpected framing before catalog with active children:\n%s", compacted)
+	}
+
+	restarted := renderHostedRestoreBundleWithMail("key-1", "restart", sessionRecord{}, mixedChildren, false, true, mail, 1, catalog)
+	for _, want := range []string{"<recent-mail>", "defense-in-depth mail body", "id:child-023 (worker 023): waiting", "id:child-022 (worker 022): closed", "id:child-021 (worker 021): waiting", "More children (2 closed, 2 waiting).", "</recent-mail>\n\n" + catalog + "\n</ws-restore>\n"} {
+		if !strings.Contains(restarted, want) {
+			t.Fatalf("restart lost %q:\n%s", want, restarted)
+		}
+	}
+
+	inactiveOnly := []wsagent.AgentChild{
+		{Address: "id:done-1", State: wsagent.AgentClosed},
+		{Address: "id:wait-1", State: wsagent.AgentWaiting},
+	}
+	for _, tc := range []struct {
+		name        string
+		children    []wsagent.AgentChild
+		wantRestart []string
+	}{
+		{name: "zero children", children: nil, wantRestart: []string{"<direct-children>\n## Direct Children\nnone\n</direct-children>", "<recent-mail>"}},
+		{name: "inactive only", children: inactiveOnly, wantRestart: []string{"<direct-children>\n## Direct Children\n", "- id:done-1: closed", "- id:wait-1: waiting", "<recent-mail>"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withCatalog := renderHostedRestoreBundleWithMail("key-1", "compaction", sessionRecord{}, tc.children, false, true, mail, 1, catalog)
+			for _, unwanted := range []string{"<direct-children>", "## Direct Children", "<recent-mail>", "\nnone\n", "\n\n\n"} {
+				if strings.Contains(withCatalog, unwanted) {
+					t.Fatalf("compaction (%s with catalog) contained %q:\n%s", tc.name, unwanted, withCatalog)
+				}
+			}
+			if !strings.Contains(withCatalog, "</session-state>\n\n"+catalog+"\n</ws-restore>\n") {
+				t.Fatalf("compaction (%s with catalog) bad framing:\n%s", tc.name, withCatalog)
+			}
+
+			noCatalog := renderHostedRestoreBundleWithMail("key-1", "compaction", sessionRecord{}, tc.children, false, true, mail, 1)
+			if strings.Contains(noCatalog, "<direct-children>") || strings.Contains(noCatalog, "\n\n</ws-restore>") {
+				t.Fatalf("compaction (%s without catalog) bad framing:\n%s", tc.name, noCatalog)
+			}
+			if !strings.Contains(noCatalog, "</session-state>\n</ws-restore>\n") {
+				t.Fatalf("compaction (%s without catalog) missing clean closing framing:\n%s", tc.name, noCatalog)
+			}
+
+			restartedCase := renderHostedRestoreBundleWithMail("key-1", "restart", sessionRecord{}, tc.children, false, true, mail, 1, catalog)
+			for _, want := range tc.wantRestart {
+				if !strings.Contains(restartedCase, want) {
+					t.Fatalf("restart (%s) missing %q:\n%s", tc.name, want, restartedCase)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderHostedRestoreBundleCompactionSkipsMailboxHistoryRead(t *testing.T) {
+	t0 := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	f := newHistoryFixture(t, t0)
+	mustSend(t, f.serverB, 10, f.keyB, "alice@worktree", "seeded compaction skip check")
+	setMailboxClock(t, t0.Add(time.Minute))
+	callToolWithKey(t, f.serverA, 11, f.keyA, "mailbox.recv", nil)
+
+	origRead := restoreMailboxHistory
+	var calls int
+	restoreMailboxHistory = func(cacheHome, key string) ([]mailboxHistoryRecord, error) {
+		calls++
+		return origRead(cacheHome, key)
+	}
+	t.Cleanup(func() { restoreMailboxHistory = origRead })
+
+	inactiveOnly := []wsagent.AgentChild{{Address: "id:inactive-0", State: wsagent.AgentClosed}}
+	render := HostedRender{Harness: "claude"}
+
+	t.Cleanup(func() { drainMCPBackground(t) })
+	compaction, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, f.keyA, "compaction", inactiveOnly)
+	if err != nil {
+		t.Fatalf("RenderHostedRestoreBundle (compaction): %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("compaction read mailbox history %d times, want 0", calls)
+	}
+	for _, unwanted := range []string{"<recent-mail>", "seeded compaction skip check", "<direct-children>", "## Direct Children", "\n\n\n", "\n\n</ws-restore>"} {
+		if strings.Contains(compaction, unwanted) {
+			t.Fatalf("compaction bundle unexpectedly contained %q:\n%s", unwanted, compaction)
+		}
+	}
+
+	t.Cleanup(func() { drainMCPBackground(t) })
+	restart, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, f.keyA, "restart", inactiveOnly)
+	if err != nil {
+		t.Fatalf("RenderHostedRestoreBundle (restart): %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("restart read mailbox history %d times, want 1", calls)
+	}
+	for _, want := range []string{"<recent-mail>", "seeded compaction skip check", "<direct-children>", "id:inactive-0: closed"} {
+		if !strings.Contains(restart, want) {
+			t.Fatalf("restart bundle missing %q:\n%s", want, restart)
 		}
 	}
 }

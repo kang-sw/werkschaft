@@ -112,8 +112,10 @@ type Config struct {
 	// CompactionState snapshots the current child and exec records. A zero
 	// time asks for all finished children.
 	CompactionState func(since time.Time) CompactionState
-	// RereadFiles supplies bounded text from the current worktree at compaction.
-	RereadFiles func(paths []string, maxBytes int64) map[string]string
+	// RereadLineCounts counts referenced worktree text files for the compaction
+	// <rereads> index; a path absent from the result is unreadable, denied, or
+	// not text and is dropped. Nil renders no index.
+	RereadLineCounts func(paths []string) map[string]wscompact.LineCount
 	// SummarySecrets adds session-specific credentials to the usual summary
 	// redaction.
 	SummarySecrets []string

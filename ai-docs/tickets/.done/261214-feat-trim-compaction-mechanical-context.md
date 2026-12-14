@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 24e15007643199fd
 sage-review-completeness-reviewed: 24e15007643199fd
+completed: 2026-12-14
 ---
 
 # Trim Mechanical Compaction History Replay and Refine Live Restore State
@@ -127,3 +128,52 @@ Now that `ws/transcript.search` and `ws/transcript.read` (from `261213-feat-comp
      - Werk hook returning valid prose with `Pass 0` does not retain `<dialog>`; the `compactFallback` branch does (2909).
      - Daemon `restart` / `native_session_recovery.go` / `runner_companion.go`: non-compaction recovery behavior preserved.
    - Run `gofmt`, `go vet`, `GOOS=windows go vet`, `TestTestwaitRatchet`, package asset sync check (`python3 agents-plugin-tool/scripts/generate-package-assets.py` / `agents-plugin-wsflow/tests/`), and heavy `-race` suites via `ws/exec.locked` (without `lane`).
+
+### Result (9760bc4596) - 2026-12-14
+
+Landed in 4 commits (`e1ea3e5dfc..9760bc4596`):
+
+- `acac098567` wscompact/wsdashboard spine:
+  - `LineCount`, `RereadIndexEntries` (32), `RereadLineScanBytes` (4 MiB), and `FormatRereadIndex`, which renders `## Files to re-read yourself (contents not inlined)` followed by `- <path> (N lines)`, `(1 line)`, `(>N lines)`, and `- (+K more paths)`.
+  - `CheckpointInput.LiveStateOnly`.
+  - `ParseCheckpointSummary` now anchors on the last `<rereads>` block that follows a framing close tag, so it survives an omitted `<exec-jobs>`. It strips the count suffix and still reads the legacy inlined and deferred formats.
+  - Reworded `WorkerConvergenceDirective` and the `LeadSummarySchema` `reread` description.
+  - `wsdashboard.CountWorktreeTextLines` streams 32 KiB chunks up to the per-file cap, reusing the deny set and `openLocal` containment. It drops non-text paths.
+- `56f39c47fa` wsagent rotation:
+  - `<dialog>` is kept only when `hasDelta && req.lead == nil && summaryPass == 0`.
+  - `FailedTools` is no longer passed; `rotationFailedTools` is removed.
+  - Rereads use the line-count index. `LiveStateOnly` is set.
+  - `compactionState` keeps only in-flight children and `HostedRunning` exec jobs.
+  - `reread_paths` is removed from `summaryPromptWithHint` and `werkSummaryPromptWithHint`. Decoding a returned `reread` stays tolerant (T0).
+  - The `reread` schema property and instruction are removed from `compaction-summary.md`, and `manifest.json` is regenerated.
+- `51fa781a5c` werk:
+  - `usedFallback` is set only inside the `prose == nil` / `compactFallback` branch. A mutation check confirmed that deriving it from `link.Pass` fails the Pass-0 test.
+  - `Config.RereadFiles` is replaced by `RereadLineCounts`, and `compactRereads` and `compactFallback` render the index.
+  - `LiveStateOnly` is set.
+  - The deprecated `FormatRereads*`, `RereadBytes`, and `FallbackRereadBytes` are removed; legacy-format parse tests now use literal XML fixtures.
+- `9760bc4596` mcp restore:
+  - On `cause == "compaction"`, `RenderHostedRestoreBundle` skips `recentRecvMailForRestore` entirely. A seam test proves zero mailbox-history reads.
+  - `<recent-mail>` is never rendered on compaction.
+  - `<direct-children>` is live-only (`renderRestoreChildrenWithMode`): it keeps the 15-entry bound and the `+N more` line, has no inactive or summary lines, and is omitted when there are no active children.
+  - Restart output is byte-identical; the existing restart tests are unchanged.
+
+Verification on the integrated tree, run from `agents-plugin-tool/` with `env -u WS_MCP_NAMESPACE`; heavy suites ran via `ws/exec.locked`:
+
+- `go test -race -count=1 -timeout 40m ./internal/mcp/...` passed (mcp 1564.6s, toolgen ok). The first full run failed only `TestGenericMergePromotion/feature/topic/true`, where a git subprocess segfaulted under TSan. A clean full rerun passed.
+- `./internal/werk` passed (59.0s), as did `./internal/wscompact` (59.6s).
+- In the full `./internal/wsagent` race run, all tests passed except two macOS flakes: `TestCheckoutReleaseDirectDeliveryNoticesSkipCancelledInboxEntry` (TSan `CHECK failed`, git exit 66) and `TestPhase3ClaudeSlotPreflightTranscriptMigrationAnd2aRejection`. Both pass when rerun in isolation with `-race`.
+- In the full `./internal/wsdashboard` race run, all tests passed except `TestCompanionBrainUnreadRailSSE` and `TestWorktreeDeleteForce`. The first is a data race already present in that test (it writes `f.d.config` at `companion_brain_unread_test.go:190` while the daemon config reload reads it); the second is a TSan git exit 66. Both pass in isolation, as do the three `TestCountWorktreeTextLines*` tests.
+- Focused `cmd/ws-mcp` restore/compact/hosted race tests passed.
+- gofmt on the changed Go files was clean. `go vet ./...` and `GOOS=windows go vet ./...` reported 0 warnings. `TestTestwaitRatchet` passed.
+- `generate-package-assets.py` and its `--check` passed with a clean tree. `python3 -m unittest discover agents-plugin-wsflow/tests` ran 251 tests OK, 5 skipped.
+
+Review (lite):
+
+- `code-review-lite`: clean, 2 Minor. `ReadWorktreeTextFiles` now has no callers. Werk `compactRereads` emits nothing when `RereadLineCounts` is nil, which only happens for WebResearchOnly agents with no worktree.
+- `code-review-performance:medium`: clean, 3 Minor. The worst-case bounded scan is 12 × 4 MiB on fallback/carryover only; the counter does not guard against a `(0, nil)` reader, which is theoretical; and the test seam var.
+
+Decisions:
+
+- Zero-delta, account-slot-failover, and harness-switch rotations go through `rotateExternalSession` and now omit `<dialog>` per (2909)/(2914).
+- Werk drafts carry no `<dialog>`, so the boundary-escaping test now reaches the fallback to keep dialog escaping covered.
+- `ReadWorktreeTextFiles` is left in place as dead code; it can be removed later.
