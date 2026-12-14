@@ -17,7 +17,9 @@ import (
 // drained through the normal drain bookkeeping and dropped, so neither the
 // worker restarts on an uncompacted session nor its parent stays pinned
 // awake (keepsAwakeLocked). Genuine post-abort owner/parent input, or an
-// explicit parent ws/compact, clears the fence. Loop-owned, in-memory only.
+// explicit parent ws/compact, clears the fence. Loop-written under conv.mu so
+// cross-conv readers (such as parent refreshHolding scans) can inspect it
+// safely under conv.mu; in-memory only.
 type compactCapAbort struct {
 	// at is the abort instant (Runner opts.Now); inbox entries whose SentAt
 	// is not after it are pre-abort.
@@ -43,7 +45,12 @@ func (c *conv) recordCapAbortFence() {
 	if c.mailDebounce.armed.Load() {
 		c.claimMailNoKick()
 	}
-	c.compactCapAborted = &compactCapAbort{at: c.r.opts.Now(), sends: c.sendCount(), mail: slices.Clone(c.fenceMail())}
+	// Compute the snapshot before locking c.mu because sendCount acquires c.mu.
+	fence := &compactCapAbort{at: c.r.opts.Now(), sends: c.sendCount(), mail: slices.Clone(c.fenceMail())}
+	// Write under c.mu so cross-conv readers (parent refreshHolding) never race.
+	c.mu.Lock()
+	c.compactCapAborted = fence
+	c.mu.Unlock()
 	fmt.Fprintf(c.r.opts.Log, "agent %s: compaction cap fence: rotation cap reached; stale and system input will not restart the worker until genuine parent input or ws/compact\n", c.rec.ReplyID)
 }
 
@@ -204,9 +211,11 @@ func (c *conv) applyCapAbortFence(pending []wsinbox.Record) bool {
 }
 
 // liftCapAbortFence clears the fence on genuine recovery input (why names
-// it). It runs in the loop.
+// it). It runs in the loop and takes c.mu for cross-conv readers.
 func (c *conv) liftCapAbortFence(why string) {
+	c.mu.Lock()
 	c.compactCapAborted = nil
+	c.mu.Unlock()
 	fmt.Fprintf(c.r.opts.Log, "agent %s: compaction cap fence lifted by genuine %s\n", c.rec.ReplyID, why)
 }
 

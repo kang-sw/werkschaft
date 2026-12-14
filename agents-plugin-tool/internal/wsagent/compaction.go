@@ -429,9 +429,12 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			}
 		} else {
 			// An explicit parent recovery starts a new external budget and
-			// lifts a worker's cap-abort fence.
+			// lifts a worker's cap-abort fence. Hold dest.mu around the clear
+			// so cross-conv readers (parent refreshHolding scans) do not race.
 			dest.compactTurnRotations = 0
+			dest.mu.Lock()
 			dest.compactCapAborted = nil
+			dest.mu.Unlock()
 			dest.resetHardOverflow()
 		}
 		req := &compactRequest{
