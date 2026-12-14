@@ -471,7 +471,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T15:01:36Z"
+        "touched_at": "2026-12-14T15:02:11Z",
+        "impl": {
+          "branch": "impl/develop/polo-most-boxer"
+        }
       }
     },
     "261214-feat-exec-locked-reason-and-lock-history-persistence": {
