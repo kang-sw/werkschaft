@@ -15,6 +15,7 @@ type subscription struct {
 	child                *child
 	epoch, cursor, fence uint64
 	replayDone, ready    bool
+	payloadPIDPending    bool
 }
 type outbound struct {
 	data  []byte
@@ -266,10 +267,17 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 		id := c.order[c.turn]
 		c.turn++
 		sub := c.subs[id]
-		if sub == nil || !sub.ready {
+		if sub == nil {
 			continue
 		}
 		ch := sub.child
+		if sub.payloadPIDPending {
+			sub.payloadPIDPending = false
+			return outbound{value: Event{Op: "payload_pid", ChildID: ch.id, AttachmentEpoch: sub.epoch, PayloadPID: ch.payloadPID}}, true
+		}
+		if !sub.ready {
+			continue
+		}
 		if len(ch.audit) > 0 {
 			event := ch.audit[0]
 			ch.audit[0] = Event{}
