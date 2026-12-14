@@ -13,6 +13,9 @@ import { createRoomModeControl, isDaemonRoom, messageStatus } from "./ui-room-mo
 import { clearSessionAvatar, renderSessionAvatar } from "./session-avatar.ts";
 import { harnessShort, memberContact, memberContext, memberKey, memberSessionPath, roomTitle } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
+import { splitMessageParts } from "./message-parts.ts";
+import type { MessagePart } from "./message-parts.ts";
+import { createViewFrameHost } from "./view-frame.ts";
 
 export interface ChatData { contacts: ContactSession[]; hosts: HostRecord[]; colors?: HostColors; }
 const rejectionLabels: Readonly<Record<string, string>> = {
@@ -43,10 +46,17 @@ export function receiptText(message: ChatMessage, contacts: ContactSession[], t:
   }).filter((v, i, a) => a.indexOf(v) === i).join(" · ");
 }
 
-/** Both bulk hydration and single receipt changes use this same keyed patch path. */
-export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCards) {
+/**
+ * Both bulk hydration and single receipt changes use this same keyed patch path.
+ * Agent messages split into prose bubbles and sandboxed <ws:view> slots inside
+ * one row (one head, one receipt); human messages stay a single bubble. Parts
+ * re-render only when the message text changes, and an unchanged view slot is
+ * never detached, so its live iframe does not reload.
+ */
+export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCards, locale?: string) {
   const element = el(doc, "div", "rc-messages");
   element.setAttribute("role", "log"); element.setAttribute("aria-live", "polite");
+  const frames = createViewFrameHost(doc, { root: element, lang: locale });
   let frame: number | undefined;
   const nearBottom = () => element.scrollHeight - element.scrollTop - element.clientHeight < 80;
   function scrollToBottom() {
@@ -55,10 +65,62 @@ export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCa
     else element.scrollTop = element.scrollHeight;
   }
   let roomId: string | undefined;
-  interface RowView { path: HTMLElement; meta: HTMLElement; bubble: HTMLElement; receipt: HTMLElement; badge?: HTMLElement }
+  interface PartNode { node: HTMLElement; view: boolean; text: string }
+  interface RowView {
+    head: HTMLElement; path: HTMLElement; meta: HTMLElement; receipt: HTMLElement; badge?: HTMLElement;
+    /** Rendered parts in row order; `bubbles` is the reusable prose-bubble pool. */
+    parts: PartNode[]; bubbles: HTMLElement[]; aux?: HTMLElement; text?: string; agent?: boolean;
+  }
   const views = new WeakMap<HTMLElement, RowView>();
+  /** View-slot keys per event id, so removed rows and dropped parts release their frames. */
+  const slotKeys = new Map<string, string[]>();
+  function releaseSlots(eventId: string, keep: readonly string[] = []) {
+    for (const key of slotKeys.get(eventId) ?? []) if (!keep.includes(key)) frames.release(key);
+    if (keep.length) slotKeys.set(eventId, [...keep]); else slotKeys.delete(eventId);
+  }
+  function fillBubble(bubble: HTMLElement, text: string) {
+    if (needsMarkdown(text)) { bubble.textContent = ""; bubble.append(markdown(doc, text)); bubble.classList?.add("rc-msg-md"); }
+    else { bubble.textContent = text; bubble.classList?.remove("rc-msg-md"); }
+  }
+  /** Places `nodes` between the head and the receipt without moving nodes already in place. */
+  function placeParts(row: HTMLElement, view: RowView, nodes: HTMLElement[], previous: HTMLElement[]) {
+    const keep = new Set(nodes);
+    for (const node of previous) if (!keep.has(node) && node.parentNode === row) row.removeChild(node);
+    let cursor = view.head.nextSibling;
+    for (const node of nodes) {
+      if (node !== cursor) row.insertBefore(node, cursor);
+      else cursor = node.nextSibling;
+    }
+  }
+  function renderParts(row: HTMLElement, view: RowView, message: ChatMessage, agent: boolean): void {
+    if (view.text === message.text && view.agent === agent) return;
+    const split: MessagePart[] = agent ? splitMessageParts(message.text) : [];
+    const parts: MessagePart[] = split.length ? split : [{ kind: "prose", text: message.text }];
+    let prose = 0;
+    const keys: string[] = [];
+    const next: PartNode[] = parts.map((part, index) => {
+      if (part.kind === "view") {
+        const key = `${message.event_id}:${index}`; keys.push(key);
+        return { node: frames.slot(key, part.source), view: true, text: "" };
+      }
+      let bubble = view.bubbles[prose];
+      if (!bubble) { bubble = el(doc, "div", "rc-msg-bubble"); view.bubbles.push(bubble); }
+      prose++;
+      fillBubble(bubble, part.text);
+      return { node: bubble, view: false, text: part.text };
+    });
+    view.bubbles.length = prose;
+    const previous = view.parts.map((p) => p.node);
+    view.parts = next; view.text = message.text; view.agent = agent;
+    placeParts(row, view, next.map((p) => p.node), previous);
+    releaseSlots(message.event_id, keys);
+  }
+  function forgetRow(row: HTMLElement, eventId: string | undefined) {
+    if (eventId) releaseSlots(eventId);
+    views.delete(row);
+  }
   return { element, scrollToBottom, nearBottom,
-    destroy() { if (frame !== undefined) doc.defaultView?.cancelAnimationFrame(frame); },
+    destroy() { if (frame !== undefined) doc.defaultView?.cancelAnimationFrame(frame); frames.destroy(); slotKeys.clear(); },
     update(messages: ChatMessage[], room: ConversationRecord, data: ChatData) {
       const stick = nearBottom() || roomId !== room.conv_id;
       roomId = room.conv_id;
@@ -83,7 +145,8 @@ export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCa
       }, (row, { message, sender, path, receipt, status }) => {
         applyHostColor(row, message.host_id, data.colors);
         const gapMarker = message.marker === "gap";
-        row.className = `rc-msg-row rc-msg-${message.role}${gapMarker ? " rc-msg-gap" : ""}`; row.dataset.eventId = message.event_id;
+        const baseClass = `rc-msg-row rc-msg-${message.role}${gapMarker ? " rc-msg-gap" : ""}`;
+        row.className = baseClass; row.dataset.eventId = message.event_id;
         const date = new Date(message.ts);
         const time = Number.isNaN(date.getTime()) ? message.ts : `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
         row.dataset.meta = message.role === "divider" || gapMarker ? "" : `${sender} · ${time}`;
@@ -92,7 +155,7 @@ export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCa
         // Dividers and gap notices are bare pills; every other row is head / bubble / receipt in normal flow.
         let view = views.get(row);
         if (message.role === "divider" || gapMarker) {
-          if (view) { row.textContent = ""; views.delete(row); }
+          if (view) { row.textContent = ""; forgetRow(row, message.event_id); }
           setText(row, message.role === "divider" ? t("응답 없이 작업이 완료되었습니다") : t("이 기기에서 이전 메시지를 볼 수 없습니다")); delete row.dataset.markdown;
           row.dataset.receipt = receipt;
           row.setAttribute("aria-label", `${row.dataset.meta}\n${row.textContent}\n${receipt}`);
@@ -100,25 +163,36 @@ export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCa
         }
         if (!view) {
           row.textContent = ""; delete row.dataset.markdown;
-          view = { path: el(doc, "span", "rc-msg-path"), meta: el(doc, "span", "rc-msg-meta"), bubble: el(doc, "div", "rc-msg-bubble"), receipt: el(doc, "div", "rc-msg-receipt") };
-          const head = el(doc, "div", "rc-msg-head"); head.setAttribute("aria-hidden", "true"); head.append(view.path, view.meta);
+          view = { head: el(doc, "div", "rc-msg-head"), path: el(doc, "span", "rc-msg-path"), meta: el(doc, "span", "rc-msg-meta"),
+            receipt: el(doc, "div", "rc-msg-receipt"), parts: [], bubbles: [] };
+          view.head.setAttribute("aria-hidden", "true"); view.head.append(view.path, view.meta);
           view.receipt.setAttribute("aria-hidden", "true");
-          row.append(head, view.bubble, view.receipt); views.set(row, view);
+          row.append(view.head, view.receipt); views.set(row, view);
         }
-        const bubble = view.bubble;
         setText(view.path, path); view.path.hidden = !path; view.path.title = path;
         setText(view.meta, row.dataset.meta); setText(view.receipt, receipt); view.receipt.hidden = !receipt;
         view.badge?.remove(); view.badge = undefined;
-        if (!needsMarkdown(message.text)) { setText(bubble, message.text); delete row.dataset.markdown; }
-        else if (row.dataset.markdown !== message.text) {
-          bubble.textContent = ""; bubble.append(markdown(doc, message.text)); row.dataset.markdown = message.text;
-        }
-        cards?.render(row, message, bubble);
-        if (status) { view.badge = el(doc, "span", "rc-msg-badge", status); bubble.append(view.badge); }
+        renderParts(row, view, message, message.role !== "human");
+        const proseParts = view.parts.filter((p) => !p.view);
+        // Attachment cards and the status badge live in the last prose bubble; a view-only reply gets a trailing aux bubble for them.
+        const needsAux = !proseParts.length && (!!message.attachments?.length || !!status);
+        if (needsAux && !view.aux) { view.aux = el(doc, "div", "rc-msg-bubble rc-msg-aux"); row.insertBefore(view.aux, view.receipt); }
+        else if (!needsAux && view.aux) { view.aux.remove(); view.aux = undefined; }
+        const bubble = proseParts.length ? proseParts[proseParts.length - 1]!.node : view.aux;
+        if (bubble) cards?.render(row, message, bubble);
+        if (status && bubble) { view.badge = el(doc, "span", "rc-msg-badge", status); bubble.append(view.badge); }
+        const hasView = view.parts.some((p) => p.view);
+        row.className = `${baseClass}${view.parts.length > 1 ? " rc-split-row" : ""}${hasView ? " rc-view-row" : ""}`;
         row.dataset.receipt = receipt;
-        row.setAttribute("aria-label", `${path ? `${path}\n` : ""}${row.dataset.meta}\n${bubble.textContent}\n${receipt}`);
+        const spoken = view.parts.map((p) => p.view ? t("인터랙티브 카드") : p.node.textContent ?? "");
+        if (view.aux) spoken.push(view.aux.textContent ?? "");
+        row.setAttribute("aria-label", `${path ? `${path}\n` : ""}${row.dataset.meta}\n${spoken.join("\n")}\n${receipt}`);
       });
       cards?.sweep(element);
+      const present = new Set(items.map(({ message }) => message.event_id));
+      for (const eventId of [...slotKeys.keys()]) if (!present.has(eventId)) releaseSlots(eventId);
+      // Slots detached by a re-render are already released by key; sweep only once attached, since an unattached timeline has no connected slots.
+      if (element.isConnected) frames.sweep();
       if (stick) scrollToBottom();
     },
   };
@@ -176,6 +250,8 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   dismissGap?(): void; syncGap?(): void;
   capabilities?: Pick<RemoteHostCapabilities, "serve" | "railDragDrop">;
   attachments?: ChatAttachmentHooks;
+  /** UI locale for <ws:view> frame documents (fallback strings); defaults to the host document's lang. */
+  locale?: string;
 }) {
   const element = el(doc, "section", "rc-chat-col"); element.setAttribute("aria-label", t("채팅"));
   const header = el(doc, "header", "rc-chat-header"); const titleBox = el(doc, "div", "rc-chat-heading");
@@ -260,7 +336,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const loop = el(doc, "div", "rc-loop-banner");
   loop.append(el(doc, "span", "rc-loop-title", t("연속 응답 일시정지")), button(doc, t("+4 hops 계속"), () => { if (current) actions.run(() => broker.continueHops(current!.conv_id)); }),
     button(doc, t("음소거"), () => { if (current) actions.run(() => broker.setMuted(current!.conv_id, true)); }));
-  const timeline = createTimeline(doc, t, actions.attachments?.cards);
+  const timeline = createTimeline(doc, t, actions.attachments?.cards, actions.locale);
   const files = actions.attachments?.composer;
   const working = el(doc, "div", "rc-working", "Working");
   working.hidden = true; working.setAttribute("role", "status"); working.setAttribute("aria-live", "polite");

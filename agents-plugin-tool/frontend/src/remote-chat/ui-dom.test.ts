@@ -84,7 +84,7 @@ function message(index: number): ChatMessage {
 
 test("real timeline appending one message creates exactly one element, removes zero and preserves all 50 identities; a receipt patches only its row", () => {
   let created = 0;
-  const doc = { createElement() { created++; return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { created++; return new StubNode(); } } as unknown as Document;
   const timeline = createTimeline(doc, t); const container = timeline.element as unknown as StubNode;
   const records = Array.from({ length: 50 }, (_, index) => message(index));
   const data = { contacts: [contact], hosts: [host] };
@@ -136,7 +136,7 @@ test("manual-poll receipts distinguish pending, CLI-consumed, and rejected deliv
 });
 
 test("neutral turn-end notices remain absent in group timelines", () => {
-  const doc = { createElement() { return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { return new StubNode(); } } as unknown as Document;
   const timeline = createTimeline(doc, t);
   const divider = { ...message(0), role: "divider" as const, text: "turn_ended_no_reply" };
   timeline.update([divider], { ...room, conv_kind: "group" }, { contacts: [contact], hosts: [host] });
@@ -147,7 +147,7 @@ test("neutral turn-end notices remain absent in group timelines", () => {
 
 
 test("timeline headers show local HH:MM, retain the exact timestamp tooltip and fall back for invalid dates", () => {
-  const doc = { createElement() { return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { return new StubNode(); } } as unknown as Document;
   const timeline = createTimeline(doc, t);
   const iso = "2026-12-02T20:26:33.719685Z", date = new Date(iso);
   const expected = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
@@ -160,7 +160,7 @@ test("timeline headers show local HH:MM, retain the exact timestamp tooltip and 
 });
 
 test("switching between groups that share a member removes from the currently selected group", () => {
-  const doc = { createElement() { return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { return new StubNode(); } } as unknown as Document;
   const removed: { convId: string; member: string }[] = [];
   const broker = {
     getRoomFanoutEligibility: () => ({ eligible: false, reason: "host_unsupported" as const, hosts: ["desk"] }),
@@ -195,7 +195,7 @@ test("switching between groups that share a member removes from the currently se
 
 test("SVG icon fallback works without SVG, classList, style or other optional DOM methods", () => {
   let tag = "";
-  const doc = { createElement(value: string) { tag = value; return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement(value: string) { tag = value; return new StubNode(); } } as unknown as Document;
   const fallback = icon(doc, "chat") as unknown as StubNode;
   assert.equal(tag, "span"); assert.equal(fallback.className, "rc-icon-fallback");
   assert.equal(fallback.attributes["aria-hidden"], "true");
@@ -398,7 +398,7 @@ test("rejected receipts preserve transport hints and safely display future reaso
     for (const reason of ["future_reason", "<img src=x onerror=alert(1)>", "constructor", "__proto__"]) {
       m.receipts[0]!.reason = `  ${reason}  `;
       assert.equal(receiptText(m, [contact], translate), `${base} (${reason})`);
-      const doc = { createElement() { return new StubNode(); } } as unknown as Document;
+      const doc = { documentElement: { dataset: {} }, createElement() { return new StubNode(); } } as unknown as Document;
       const timeline = createTimeline(doc, translate);
       timeline.update([m], room, { contacts: [contact], hosts: [host] });
       const row = (timeline.element as unknown as StubNode).children[0]!;
