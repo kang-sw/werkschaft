@@ -52,6 +52,8 @@ const GRATICULE_MAJOR_STEP: readonly [number, number] = [90, 360];
 const GRATICULE_MINOR_STEP: readonly [number, number] = [10, 10];
 const GRATICULE_PRECISION = 2.5;
 const CONFIG_VIEW_SIZE_KEYS = ["continuousWidth", "continuousHeight", "discreteWidth", "discreteHeight", "width", "height"];
+const EXPR_KEYS = new Set(["calculate", "expr", "filter", "test", "labelExpr", "toggle", "signal", "update"]);
+const EXPR_SEQUENCE_CALL = /\bsequence\s*\(/;
 
 export type JsonObject = Record<string, unknown>;
 
@@ -217,16 +219,20 @@ function validateParamBind(bind: unknown, selection: boolean): string | null {
   return null;
 }
 
-function walkSpec(v: unknown, depth: number, key: string, st: WalkState, inHref: boolean, inImage: boolean, inBind: boolean): string | null {
+function walkSpec(
+  v: unknown, depth: number, key: string, st: WalkState,
+  inHref: boolean, inImage: boolean, inBind: boolean, inPredicate: boolean, inValues: boolean
+): string | null {
   if (depth > CHART_MAX_DEPTH) return "specification nests deeper than " + CHART_MAX_DEPTH + " levels";
   if (typeof v === "string") {
     if ((key === "href" || (inHref && key === "value")) && !safeURL(v)) return "unsafe href URL";
     if ((key === "background" || inImage) && URL_LIKE.test(v)) return "remote URLs are not allowed in background or image settings";
+    if (!inValues && (EXPR_KEYS.has(key) || inPredicate) && EXPR_SEQUENCE_CALL.test(v)) return "sequence() expressions are not allowed";
     return null;
   }
   if (Array.isArray(v)) {
     for (const item of v) {
-      const err = walkSpec(item, depth + 1, key, st, inHref, inImage, inBind);
+      const err = walkSpec(item, depth + 1, key, st, inHref, inImage, inBind, inPredicate, inValues);
       if (err) return err;
     }
     return null;
@@ -292,7 +298,16 @@ function walkSpec(v: unknown, depth: number, key: string, st: WalkState, inHref:
   for (const k of keys) {
     const child = v[k];
     if (k === "mark" && child === "image") return "image marks are not allowed";
-    const err = walkSpec(child, depth + 1, k, st, inHref || k === "href", inImage || (k === "image" && key === "config"), inBind || k === "bind");
+    const nextValues = inValues || (k === "values" && (key === "data" || key === "datasets")) || (key === "datasets" && Array.isArray(child));
+    const nextPred = !nextValues && ((k === "filter" || k === "test") || (inPredicate && (k === "and" || k === "or" || k === "not")));
+    const err = walkSpec(
+      child, depth + 1, k, st,
+      inHref || k === "href",
+      inImage || (k === "image" && key === "config"),
+      inBind || k === "bind",
+      nextPred,
+      nextValues
+    );
     if (err) return err;
   }
   return null;
@@ -385,7 +400,7 @@ export function validateAndSanitizeChartSpec(raw: string, attrs: Record<string, 
     return { ok: false, reason: "$schema must be a Vega-Lite v4-v6 schema URL" };
   }
   const st: WalkState = { rows: 0 };
-  const err = walkSpec(spec, 0, "", st, false, false, false);
+  const err = walkSpec(spec, 0, "", st, false, false, false, false, false);
   if (err) return { ok: false, reason: err };
   const sizeErr = clampViewSizes(spec, 0) || clampConfigView(spec);
   if (sizeErr) return { ok: false, reason: sizeErr };

@@ -201,3 +201,55 @@ func TestViewSchemaChartDatasetsRowsAndURL(t *testing.T) {
 		t.Fatalf("mixed datasets warnings = %v, want single external data.url warning", got)
 	}
 }
+
+func TestViewSchemaChartGeneratorAndExpressionAdvisories(t *testing.T) {
+	for _, tc := range []struct{ name, spec, want string }{
+		{"sequence > 10000", `{"data":{"sequence":{"start":0,"stop":200000,"as":"x"}},"mark":"tick"}`, "data.sequence generates more than 10000 rows"},
+		{"sequence step 0", `{"data":{"sequence":{"start":0,"stop":10,"step":0}},"mark":"tick"}`, "data.sequence step must not be 0"},
+		{"sequence wrong direction", `{"data":{"sequence":{"start":0,"stop":10,"step":-1}},"mark":"tick"}`, "data.sequence step never reaches stop"},
+		{"graticule tiny step", `{"data":{"graticule":{"step":[0.01,0.01]}},"mark":"geoshape"}`, "data.graticule is too dense"},
+		{"graticule non-positive step", `{"data":{"graticule":{"stepMinor":[0,10]}},"mark":"geoshape"}`, "data.graticule steps and precision must be positive"},
+		{"impute keyvals > 10000", `{"data":{"values":[{"a":1}]},"transform":[{"impute":"b","key":"a","keyvals":{"start":0,"stop":20000}}],"mark":"bar"}`, "impute keyvals generates more than 10000 rows"},
+		{"density steps > 10000", `{"data":{"values":[{"b":1}]},"transform":[{"density":"b","steps":100000}],"mark":"area"}`, "transform steps must be a finite number of at most 10000"},
+		{"loess steps > 10000", `{"data":{"values":[{"a":1,"b":2}]},"transform":[{"loess":"b","on":"a","steps":100000}],"mark":"line"}`, "transform steps must be a finite number of at most 10000"},
+		{"regression steps > 10000", `{"data":{"values":[{"a":1,"b":2}]},"transform":[{"regression":"b","on":"a","steps":100000}],"mark":"line"}`, "transform steps must be a finite number of at most 10000"},
+		{"regression order > 20", `{"data":{"values":[{"a":1,"b":2}]},"transform":[{"regression":"b","on":"a","method":"poly","order":50}],"mark":"line"}`, "regression order must be at most 20"},
+		{"bin maxbins > 10000", `{"data":{"values":[{"b":1}]},"mark":"bar","encoding":{"x":{"field":"b","type":"quantitative","bin":{"maxbins":20000}}}}`, "bin maxbins"},
+		{"bin step tiny with extent", `{"data":{"values":[{"b":1}]},"transform":[{"bin":{"step":0.001,"extent":[0,100]},"field":"b","as":"bb"}],"mark":"bar"}`, "bin step yields more than 10000 bins"},
+		{"calculate sequence()", `{"data":{"values":[{"a":1}]},"transform":[{"calculate":"sequence(0,1e9)","as":"s"},{"flatten":["s"]}],"mark":"bar"}`, "forbids sequence() in Vega expressions"},
+		{"filter sequence()", `{"data":{"values":[{"a":1}]},"transform":[{"filter":"length(sequence(0,1e8)) > 0"}],"mark":"bar"}`, "forbids sequence() in Vega expressions"},
+		{"test sequence()", `{"data":{"values":[{"a":1}]},"mark":"bar","encoding":{"color":{"condition":{"test":"sequence(0,1e6)","value":"red"},"value":"gray"}}}`, "forbids sequence() in Vega expressions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := strings.Join(viewSchemaWarnings("<ws:view><v:chart>"+tc.spec+"</v:chart></ws:view>"), "\n")
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("%s: warnings=%q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+
+	// Valid bounded generators, ordinary expressions, and literal "sequence" fields produce zero warnings.
+	for _, validSpec := range []string{
+		`{"data":{"sequence":{"start":0,"stop":100,"step":0.5,"as":"x"}},"mark":"tick"}`,
+		`{"data":{"graticule":{"step":[15,15]}},"mark":"geoshape"}`,
+		`{"data":{"values":[{"a":"x","b":1}]},"transform":[{"impute":"b","key":"a","keyvals":{"start":0,"stop":50,"step":5}}],"mark":"bar"}`,
+		`{"data":{"values":[{"b":1}]},"transform":[{"density":"b","steps":200}],"mark":"area"}`,
+		`{"data":{"values":[{"sequence":"a","calculate":"sequence(0,1e9)","b":1}]},"transform":[{"calculate":"datum.b * 2","as":"b2"},{"calculate":"datum.sequence + 1","as":"s2"}],"mark":"bar","encoding":{"x":{"field":"sequence","type":"nominal"},"y":{"field":"b2","type":"quantitative"}}}`,
+		`{"data":{"values":[{"a":1}]},"usermeta":{"steps":100000},"mark":"bar"}`,
+	} {
+		if got := viewSchemaWarnings("<ws:view><v:chart>" + validSpec + "</v:chart></ws:view>"); len(got) != 0 {
+			t.Fatalf("unexpected warnings for valid spec %s: %v", validSpec, got)
+		}
+	}
+
+	// Generator/expression advisories remain non-blocking in Apply.
+	st := &State{}
+	badChart := `<ws:view><v:chart>{"data":{"sequence":{"start":0,"stop":1000000}},"transform":[{"calculate":"sequence(0,1e9)","as":"s"}],"mark":"bar"}</v:chart></ws:view>`
+	out, problems := Apply(st, panelXML("chart-gen-lint", "test", "<wb:raw>"+badChart+"</wb:raw>"), Env{Now: time.Unix(0, 0)})
+	if len(problems) > 0 || out.Accepted == 0 || len(out.Warnings) < 2 {
+		t.Fatalf("expected non-blocking warnings, got out=%+v problems=%v", out, problems)
+	}
+	if !strings.Contains(st.Topics[0].Entries[0].Text, badChart) {
+		t.Fatal("authored chart source changed on generator advisory warning")
+	}
+}

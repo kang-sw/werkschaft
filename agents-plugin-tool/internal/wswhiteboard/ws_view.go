@@ -230,25 +230,21 @@ func stackChartSource(stack []string) bool {
 	return false
 }
 
-// matchChartEndTag checks whether s starts with </v:chart> (case-insensitive)
-// using a zero-allocation prefix check before invoking the HTML tokenizer.
+// matchChartEndTag checks whether s starts with </v:chart\s*> (case-insensitive)
+// using a zero-allocation byte scan so repeated unclosed fragments stay O(N).
 func matchChartEndTag(s string) (xhtml.Token, int, bool) {
 	const prefix = "</v:chart"
 	if len(s) <= len(prefix) || s[0] != '<' || s[1] != '/' || !strings.EqualFold(s[:len(prefix)], prefix) {
 		return xhtml.Token{}, 0, false
 	}
-	next := s[len(prefix)]
-	if next != '>' && next != '/' && !refSpace(next) && next != '\f' {
+	i := len(prefix)
+	for i < len(s) && (refSpace(s[i]) || s[i] == '\f') {
+		i++
+	}
+	if i >= len(s) || s[i] != '>' {
 		return xhtml.Token{}, 0, false
 	}
-	z := xhtml.NewTokenizer(strings.NewReader(s))
-	if z.Next() == xhtml.EndTagToken {
-		name, _ := z.TagName()
-		if string(name) == "v:chart" {
-			return z.Token(), len(z.Raw()), true
-		}
-	}
-	return xhtml.Token{}, 0, false
+	return xhtml.Token{Type: xhtml.EndTagToken, Data: "v:chart"}, i + 1, true
 }
 
 func tokenizerHasNonEmptyAttr(z *xhtml.Tokenizer, hasAttr bool, want string) bool {

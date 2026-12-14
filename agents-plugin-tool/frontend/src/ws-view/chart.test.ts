@@ -198,6 +198,29 @@ test("sanitizer bounds density, loess and regression sampling and bin counts", (
   accepts(tf({ bin: { step: 1, extent: [0, 100] }, field: "b", as: "bb" }));
 });
 
+test("sanitizer rejects Vega sequence() calls in expression fields without blocking ordinary fields", () => {
+  rejects({ ...BAR, transform: [{ calculate: "sequence(0, 1e9)", as: "s" }, { flatten: ["s"] }] }, /sequence\(\) expressions/);
+  rejects({ ...BAR, transform: [{ filter: "length(sequence (0, 1e8)) > 0" }] }, /sequence\(\) expressions/);
+  rejects({ ...BAR, transform: [{ filter: { and: ["sequence(0, 1e6)", { field: "b", gt: 0 }] } }] }, /sequence\(\) expressions/);
+  rejects({ ...BAR, params: [{ name: "p", expr: "sequence(0, 1e9)" }] }, /sequence\(\) expressions/);
+  rejects({ ...BAR, params: [{ name: "p", value: { expr: "sequence(0, 1e9)" } }] }, /sequence\(\) expressions/);
+  rejects({ ...BAR, params: [{ name: "sel", select: { type: "point", toggle: "sequence(0, 1e9)" } }] }, /sequence\(\) expressions/);
+  rejects({ ...BAR, encoding: { ...BAR.encoding, color: { condition: { test: "sequence(0, 1e9)", value: "red" }, value: "gray" } } }, /sequence\(\) expressions/);
+  rejects({ ...BAR, encoding: { ...BAR.encoding, x: { ...BAR.encoding.x, axis: { labelExpr: "sequence(0, 1e9)" } } } }, /sequence\(\) expressions/);
+  rejects({ ...BAR, signals: [{ name: "s", update: "sequence(0, 1e9)" }] }, /sequence\(\) expressions/);
+  rejects({ ...BAR, encoding: { ...BAR.encoding, tooltip: { signal: "sequence(0, 1e9)" } } }, /sequence\(\) expressions/);
+
+  accepts({ ...BAR, transform: [{ calculate: "datum.b * 2", as: "b2" }] });
+  accepts({ ...BAR, transform: [{ calculate: "datum.sequence + 1", as: "s2" }] });
+  accepts({ ...BAR, transform: [{ calculate: "my_sequence(datum.b)", as: "s3" }] });
+  accepts({
+    data: { values: [{ sequence: "a", calculate: "sequence(0, 1e9)", b: 1 }] },
+    mark: "bar",
+    encoding: { x: { field: "sequence", type: "nominal" }, y: { field: "b", type: "quantitative" } }
+  });
+  accepts({ ...BAR, transform: [{ filter: { field: "a", equal: "sequence(0, 1)" } }] });
+});
+
 test("sanitizer clamps step sizes and config.view sizes and rejects non-finite sizes", () => {
   const stepped = accepts({ ...BAR, width: { step: 1e6 }, height: { step: 0.1 } });
   assert.deepEqual(stepped.spec.width, { step: 200 });

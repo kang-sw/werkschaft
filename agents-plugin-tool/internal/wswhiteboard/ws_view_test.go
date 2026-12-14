@@ -902,11 +902,17 @@ func TestWSViewChartFlagAndScriptInjection(t *testing.T) {
 		{"multi-view second has chart", "<ws:view><v:card>a</v:card></ws:view>\n\n<ws:view><v:chart>{\"mark\":\"bar\"}</v:chart></ws:view>", true},
 		{"multi-view first has chart", "<ws:view><v:chart>{\"mark\":\"bar\"}</v:chart></ws:view>\n\n<ws:view><v:card>b</v:card></ws:view>", true},
 		{"pre literal chart", `<ws:view><pre><v:chart>x</v:chart></pre></ws:view>`, false},
+		{"nested tag inside pre literal chart", `<ws:view><pre><b><v:chart/></b></pre></ws:view>`, false},
 		{"code literal chart", `<ws:view><code><v:chart>x</v:chart></code></ws:view>`, false},
+		{"textarea uppercase literal chart", `<ws:view><TEXTAREA><v:chart>{"mark":"bar"}</v:chart></TEXTAREA></ws:view>`, false},
+		{"html comment literal chart", `<ws:view><!-- <v:chart>{"mark":"bar"}</v:chart> --></ws:view>`, false},
 		{"attr text chart", `<ws:view><v:card title="<v:chart>">x</v:card></ws:view>`, false},
 		{"fenced code chart", "```xml\n<ws:view><v:chart/></ws:view>\n```", false},
 		{"similar tag prefix", `<ws:view><v:charts>nope</v:charts></ws:view>`, false},
 		{"chart text inside mermaid", "<ws:view><v:mermaid>flowchart LR\nA[\"<v:chart>\"]-->B</v:mermaid></ws:view>", false},
+		{"full chart inside mermaid source", `<ws:view><v:mermaid>flowchart LR; A-->B %% <v:chart>{"mark":"bar"}</v:chart></v:mermaid></ws:view>`, false},
+		{"literal and mermaid chart inside article", `<ws:view><v:article><pre><v:chart>{"mark":"bar"}</v:chart></pre><v:mermaid>flowchart LR; A-->B %% <v:chart>{"mark":"bar"}</v:chart></v:mermaid></v:article></ws:view>`, false},
+		{"chart inside mermaid node annotation", `<ws:view><v:mermaid>flowchart LR; A<v:node for="A"><v:chart>{"mark":"bar"}</v:chart></v:node></v:mermaid></ws:view>`, true},
 	}
 
 	p := &pageData{}
@@ -1033,6 +1039,8 @@ func TestWSViewChartBodyPreservedVerbatim(t *testing.T) {
 }
 
 func TestWSViewChartEndTagFastPrefix(t *testing.T) {
+	manySpaces := "</v:chart" + strings.Repeat(" ", 5000)
+	manyOpenFragments := strings.Repeat("</v:chart ", 1000)
 	for _, nonClose := range []string{
 		"</script>",
 		"</div",
@@ -1040,7 +1048,12 @@ func TestWSViewChartEndTagFastPrefix(t *testing.T) {
 		"</v:charts>",
 		"</v:chart",
 		"</v:chartx>",
+		"</v:chart foo>",
+		"</v:chart/>",
+		"</v:chart />",
 		strings.Repeat("</not-chart", 50),
+		manySpaces,
+		manyOpenFragments,
 	} {
 		if _, _, ok := matchChartEndTag(nonClose); ok {
 			t.Fatalf("unexpected match for %q", nonClose)
@@ -1051,26 +1064,49 @@ func TestWSViewChartEndTagFastPrefix(t *testing.T) {
 			t.Fatalf("matchChartEndTag(%q) allocated %.1f times", nonClose, allocs)
 		}
 	}
-	for _, valid := range []string{"</v:chart>", "</V:CHART >", "</v:chart\n>", "</v:chart/>"} {
+	for _, valid := range []string{"</v:chart>", "</V:CHART >", "</v:chart\n>", "</v:chart\t\r\f >"} {
 		_, rawLen, ok := matchChartEndTag(valid + "trailing")
 		if !ok || rawLen != len(valid) {
 			t.Fatalf("matchChartEndTag(%q) = ok:%t rawLen:%d, want true/%d", valid, ok, rawLen, len(valid))
 		}
+		if allocs := testing.AllocsPerRun(100, func() {
+			_, _, _ = matchChartEndTag(valid + "trailing")
+		}); allocs != 0 {
+			t.Fatalf("matchChartEndTag(%q) allocated %.1f times", valid, allocs)
+		}
 	}
 
-	// Non-closing </ sequences and malformed </div inside <v:chart> stay verbatim in both article and non-article paths.
-	body := `{"html":"</script></div</v:charts></"}`
+	// Non-closing </ sequences, attribute-bearing close tags and self-closing </v:chart/> inside <v:chart>
+	// must NOT end the opaque region in article, non-article, or lint paths.
+	const ref = `<ws:wref q='123'/>`
+	const act = `<ws:act name='demo.item.focus' label='Focus'/>`
+	body := `{"html":"</script></div</v:charts></ </v:chart foo> </v:chart/> *not-md* ` + ref + ` ` + act + `","mark":"bar"}`
 	for _, src := range []string{
 		"<ws:view><v:chart>" + body + "</v:chart></ws:view>",
 		"<ws:view><v:article><v:chart>" + body + "</v:chart></v:article></ws:view>",
 	} {
-		p := &pageData{}
+		p := &pageData{View: View{References: NewReferenceLookup(wrefState())}, allowActions: true}
 		got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "end-tag", Text: src}})))
 		if !strings.Contains(got, body) || !p.viewChart {
 			t.Fatalf("chart body corrupted or flag lost for %s: %s", src, got)
 		}
+		if strings.Contains(got, "<em>not-md</em>") || strings.Contains(got, "data-wbref") || strings.Contains(got, "WSVACT") {
+			t.Fatalf("chart body leaked markdown/ref/action processing after </v:chart foo> or </v:chart/>: %s", got)
+		}
 		if warns := viewSchemaWarnings(src); len(warns) != 0 {
 			t.Fatalf("unexpected warnings for %s: %v", src, warns)
+		}
+	}
+
+	// Many repeated "</v:chart " fragments without '>' inside an unclosed chart body stay intact and linear.
+	unclosedFragments := strings.Repeat("</v:chart ", 2000) + `{"mark":"bar"}`
+	for _, src := range []string{
+		"<ws:view><v:chart>" + unclosedFragments + "</ws:view>",
+		"<ws:view><v:article><v:chart>" + unclosedFragments + "</v:article></ws:view>",
+	} {
+		resolved, _, _, chartFlag, _ := preprocessViewActions(src, &pageData{})
+		if !chartFlag || !strings.Contains(resolved, unclosedFragments) {
+			t.Fatalf("unclosed repeated fragments altered or chartFlag=%t", chartFlag)
 		}
 	}
 }

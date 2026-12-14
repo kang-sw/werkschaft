@@ -2,6 +2,7 @@ package wswhiteboard
 
 import (
 	"encoding/json"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -363,10 +364,30 @@ func isValidChartHeight(v string) bool {
 }
 
 type chartLintSeen struct {
-	dataURL   bool
-	imageMark bool
-	remoteBG  bool
+	dataURL          bool
+	imageMark        bool
+	remoteBG         bool
+	sequence         bool
+	graticule        bool
+	imputeKeyvals    bool
+	sampledTransform bool
+	bin              bool
+	exprSequence     bool
 }
+
+const (
+	chartMaxRows            = 10000
+	chartMaxGraticulePoints = 10 * chartMaxRows
+	chartMaxRegressionOrder = 20
+	chartGraticulePrecision = 2.5
+)
+
+var (
+	chartExprSequenceRE    = regexp.MustCompile(`\bsequence\s*\(`)
+	chartExprKeys          = map[string]bool{"calculate": true, "expr": true, "filter": true, "test": true, "labelExpr": true, "toggle": true, "signal": true, "update": true}
+	chartSampledTransforms = []string{"density", "loess", "regression"}
+	chartSampleStepKeys    = []string{"steps", "minsteps", "maxsteps"}
+)
 
 func lintChartBody(body string, warn func(string)) {
 	trimmed := strings.TrimSpace(body)
@@ -391,7 +412,182 @@ func lintChartBody(body string, warn func(string)) {
 		}
 	}
 	var seen chartLintSeen
-	lintChartSpecNode(spec, 0, &seen, warn)
+	lintChartSpecNode(spec, 0, "", false, &seen, warn)
+}
+
+func chartFiniteFloat(v any) (float64, bool) {
+	f, ok := v.(float64)
+	return f, ok && !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+func chartSequenceWarning(seq any, what string) string {
+	m, ok := seq.(map[string]any)
+	if !ok || m == nil {
+		return what + " must be {start, stop, step}"
+	}
+	start, okStart := chartFiniteFloat(m["start"])
+	stop, okStop := chartFiniteFloat(m["stop"])
+	step := 1.0
+	okStep := true
+	if stepVal, hasStep := m["step"]; hasStep {
+		step, okStep = chartFiniteFloat(stepVal)
+	}
+	if !okStart || !okStop || !okStep {
+		return what + " start, stop and step must be finite numbers"
+	}
+	if step == 0 {
+		return what + " step must not be 0"
+	}
+	if stop != start && (stop > start) != (step > 0) {
+		return what + " step never reaches stop"
+	}
+	if n := math.Ceil(math.Abs(stop-start) / math.Abs(step)); !(n <= chartMaxRows) {
+		return what + " generates more than 10000 rows"
+	}
+	return ""
+}
+
+func chartDegreePair(v any, present bool, dflt [2]float64) ([2]float64, bool) {
+	if !present {
+		return dflt, true
+	}
+	if n, ok := chartFiniteFloat(v); ok {
+		return [2]float64{n, n}, true
+	}
+	if arr, ok := v.([]any); ok && len(arr) == 2 {
+		if a, okA := chartFiniteFloat(arr[0]); okA {
+			if b, okB := chartFiniteFloat(arr[1]); okB {
+				return [2]float64{a, b}, true
+			}
+		}
+	}
+	return [2]float64{}, false
+}
+
+func chartExtentSpan(v any, present bool, dflt [2]float64) ([2]float64, bool) {
+	if !present {
+		return dflt, true
+	}
+	arr, ok := v.([]any)
+	if !ok || len(arr) != 2 {
+		return [2]float64{}, false
+	}
+	lo, okLo := chartDegreePair(arr[0], true, [2]float64{})
+	hi, okHi := chartDegreePair(arr[1], true, [2]float64{})
+	if _, loArr := arr[0].([]any); !loArr || !okLo {
+		return [2]float64{}, false
+	}
+	if _, hiArr := arr[1].([]any); !hiArr || !okHi {
+		return [2]float64{}, false
+	}
+	return [2]float64{math.Abs(hi[0] - lo[0]), math.Abs(hi[1] - lo[1])}, true
+}
+
+func chartGraticulePoints(span, step [2]float64, prec float64) float64 {
+	return (span[0]/step[0]+1)*(span[1]/prec+1) + (span[1]/step[1]+1)*(span[0]/prec+1)
+}
+
+func chartGraticuleWarning(g any) string {
+	if _, ok := g.(bool); ok {
+		return ""
+	}
+	gm, ok := g.(map[string]any)
+	if !ok || gm == nil {
+		return "data.graticule must be true or an object"
+	}
+	extVal, hasExt := gm["extent"]
+	extMajVal, hasExtMaj := gm["extentMajor"]
+	if !hasExtMaj {
+		extMajVal, hasExtMaj = extVal, hasExt
+	}
+	extMinVal, hasExtMin := gm["extentMinor"]
+	if !hasExtMin {
+		extMinVal, hasExtMin = extVal, hasExt
+	}
+	majorSpan, okMajSpan := chartExtentSpan(extMajVal, hasExtMaj, [2]float64{360, 180})
+	minorSpan, okMinSpan := chartExtentSpan(extMinVal, hasExtMin, [2]float64{360, 160})
+	if !okMajSpan || !okMinSpan {
+		return "data.graticule extents must be [[x0, y0], [x1, y1]] finite numbers"
+	}
+	stepMajVal, hasStepMaj := gm["stepMajor"]
+	majorStep, okMajStep := chartDegreePair(stepMajVal, hasStepMaj, [2]float64{90, 360})
+	stepMinVal, hasStepMin := gm["stepMinor"]
+	if !hasStepMin {
+		stepMinVal, hasStepMin = gm["step"]
+	}
+	minorStep, okMinStep := chartDegreePair(stepMinVal, hasStepMin, [2]float64{10, 10})
+	prec := chartGraticulePrecision
+	okPrec := true
+	if precVal, hasPrec := gm["precision"]; hasPrec {
+		prec, okPrec = chartFiniteFloat(precVal)
+	}
+	if !okMajStep || !okMinStep || !okPrec {
+		return "data.graticule steps and precision must be finite numbers"
+	}
+	if min(majorStep[0], majorStep[1], minorStep[0], minorStep[1], prec) <= 0 {
+		return "data.graticule steps and precision must be positive"
+	}
+	points := chartGraticulePoints(majorSpan, majorStep, prec) + chartGraticulePoints(minorSpan, minorStep, prec)
+	if !(points <= chartMaxGraticulePoints) {
+		return "data.graticule is too dense (step or precision too small)"
+	}
+	return ""
+}
+
+func chartSampledTransformWarning(t map[string]any) string {
+	sampled := false
+	for _, k := range chartSampledTransforms {
+		if _, ok := t[k]; ok {
+			sampled = true
+			break
+		}
+	}
+	if !sampled {
+		return ""
+	}
+	for _, k := range chartSampleStepKeys {
+		val, ok := t[k]
+		if !ok {
+			continue
+		}
+		if n, finite := chartFiniteFloat(val); !finite || n < 0 || n > chartMaxRows {
+			return "transform " + k + " must be a finite number of at most 10000"
+		}
+	}
+	if _, hasReg := t["regression"]; hasReg {
+		if ordVal, hasOrd := t["order"]; hasOrd {
+			if ord, finite := chartFiniteFloat(ordVal); !finite || ord < 0 || ord > chartMaxRegressionOrder {
+				return "regression order must be at most 20"
+			}
+		}
+	}
+	return ""
+}
+
+func chartBinWarning(bin map[string]any) string {
+	if maxVal, hasMax := bin["maxbins"]; hasMax {
+		if n, finite := chartFiniteFloat(maxVal); !finite || n > chartMaxRows {
+			return "bin maxbins must be a finite number of at most 10000"
+		}
+	}
+	stepVal, hasStep := bin["step"]
+	if !hasStep {
+		return ""
+	}
+	step, finite := chartFiniteFloat(stepVal)
+	if !finite || step <= 0 {
+		return "bin step must be a positive finite number"
+	}
+	if ext, ok := bin["extent"].([]any); ok && len(ext) == 2 {
+		if e0, ok0 := chartFiniteFloat(ext[0]); ok0 {
+			if e1, ok1 := chartFiniteFloat(ext[1]); ok1 {
+				if !(math.Abs(e1-e0)/step <= chartMaxRows) {
+					return "bin step yields more than 10000 bins"
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func hasRemoteURLValue(s string) bool {
@@ -402,28 +598,65 @@ func hasRemoteURLValue(s string) bool {
 		strings.Contains(lower, "url(")
 }
 
-func lintChartSpecNode(node any, depth int, seen *chartLintSeen, warn func(string)) {
+func lintChartSpecNode(node any, depth int, parentKey string, inPredicate bool, seen *chartLintSeen, warn func(string)) {
 	if depth > 64 {
 		return
 	}
 	switch v := node.(type) {
+	case string:
+		if !seen.exprSequence && (chartExprKeys[parentKey] || inPredicate) && chartExprSequenceRE.MatchString(v) {
+			seen.exprSequence = true
+			warn("<v:chart> forbids sequence() in Vega expressions")
+		}
 	case map[string]any:
 		if dataVal, ok := v["data"]; ok {
-			checkDataURL := func(d map[string]any) {
+			checkData := func(d map[string]any) {
 				if _, hasURL := d["url"]; hasURL && !seen.dataURL {
 					seen.dataURL = true
 					warn("<v:chart> forbids external data.url; use inline data.values")
 				}
+				if seqVal, hasSeq := d["sequence"]; hasSeq && !seen.sequence {
+					if msg := chartSequenceWarning(seqVal, "data.sequence"); msg != "" {
+						seen.sequence = true
+						warn("<v:chart> " + msg)
+					}
+				}
+				if gratVal, hasGrat := d["graticule"]; hasGrat && !seen.graticule {
+					if msg := chartGraticuleWarning(gratVal); msg != "" {
+						seen.graticule = true
+						warn("<v:chart> " + msg)
+					}
+				}
 			}
 			switch dv := dataVal.(type) {
 			case map[string]any:
-				checkDataURL(dv)
+				checkData(dv)
 			case []any:
 				for _, item := range dv {
 					if dm, ok := item.(map[string]any); ok {
-						checkDataURL(dm)
+						checkData(dm)
 					}
 				}
+			}
+		}
+		if kvVal, hasKV := v["keyvals"]; hasKV && !seen.imputeKeyvals {
+			if kvm, ok := kvVal.(map[string]any); ok && kvm != nil {
+				if msg := chartSequenceWarning(kvm, "impute keyvals"); msg != "" {
+					seen.imputeKeyvals = true
+					warn("<v:chart> " + msg)
+				}
+			}
+		}
+		if parentKey == "transform" && !seen.sampledTransform {
+			if msg := chartSampledTransformWarning(v); msg != "" {
+				seen.sampledTransform = true
+				warn("<v:chart> " + msg)
+			}
+		}
+		if parentKey == "bin" && !seen.bin {
+			if msg := chartBinWarning(v); msg != "" {
+				seen.bin = true
+				warn("<v:chart> " + msg)
 			}
 		}
 		if dsVal, ok := v["datasets"]; ok {
@@ -473,11 +706,12 @@ func lintChartSpecNode(node any, depth int, seen *chartLintSeen, warn func(strin
 			if k == "values" || k == "datasets" {
 				continue
 			}
-			lintChartSpecNode(child, depth+1, seen, warn)
+			nextPred := (k == "filter" || k == "test") || (inPredicate && (k == "and" || k == "or" || k == "not"))
+			lintChartSpecNode(child, depth+1, k, nextPred, seen, warn)
 		}
 	case []any:
 		for _, item := range v {
-			lintChartSpecNode(item, depth+1, seen, warn)
+			lintChartSpecNode(item, depth+1, parentKey, inPredicate, seen, warn)
 		}
 	}
 }
