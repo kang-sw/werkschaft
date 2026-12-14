@@ -3,6 +3,7 @@ title: "커스텀 번들 티어별 배지 분기(티어 커스텀·하네스·�
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 0fc69c7f996ea957
+completed: 2026-12-14
 ---
 
 # Custom Bundle Per-Tier Badge Precedence (Tier Custom, Tier Harness, and Bundle Fallback)
@@ -113,3 +114,15 @@ Verified codebase state on `develop` (`77def82db968`):
    - Go unit tests (on `w5090` with `-race -p 2 -parallel 4` and explicit `sync_dirs: ["agents-plugin-tool", "agents-plugin-wsflow"]`): config parsing/validation/stale-slug pruning, T0 backward compatibility (old `agent.tier_routing_badges` unchanged, missing tier size degrades to bundle fallback), 3-level precedence matrix (`custom` > `harness` > `bundle fallback`), lead + subagent provenance plumbing, config registry/catalog parity tests, `wsi18n`, and `frontendcontract`.
    - Frontend fast gates: `node agents-plugin-tool/frontend/build.mjs --install` (0 warnings), `npm run --prefix agents-plugin-tool/frontend verify`, `python agents-plugin-tool/scripts/generate-package-assets.py --check`, plus unit tests covering tier-picker badge resolution, bundle modal per-tier badge controls, and `composerSync` / HUD badge sync.
    - Record `### Result` and report `next: merge`.
+
+### Result (c8a341135e) - 2026-12-14
+
+The Global routing editor now offers Bundle default, Tier harness and Custom badge on configured multi-tier slots. The matrix, routing graph, lead picker, session rail, header, compact composer and HUD use the same precedence. Invalid or missing slot hints fall back to the bundle badge. Updated the settings manual and all eleven locale tables.
+
+- Added `agent.tier_routing_tier_badges` as a Global sibling with strict writes, forgiving display reads, normalized inheritance and stale-slot pruning. The dashboard revision includes both maps. Tuning and transfer support the new key. Omission synchronizes renames and removals, while an explicit `{}` clears the map. Included `internal/wsconfigservice` for atomic mutation and transfer. The dashboard adapters live in `internal/mcp`. The existing registry lookup handles static entries.
+- Kept the bare slug and added optional `tier_bundle_tier` display metadata. Lead and import requests retain a size only for an exact slot match. Spawn limits still use the existing rank. Settings changes and harness switches clear or restore both fields together. Each render reuses one cached snapshot.
+- T0 evidence at `df2bfc1217` spans `internal/wsconfig/config.go:54,847` (raw structured overrides survive older updates) and `internal/wsagent/record.go:351,388` (unknown record fields survive rewrites). On reopen, `internal/wsconfig/tier_routing_badges.go:118,269` filters stale slots against routing and `internal/wsagent/runner_state.go:272` uses the recorded tier only for bundled children without explicit size. Old-writer config tests and the pinned legacy record round trip passed.
+
+Verification included the frontend install build (76 bundles), npm verify (3,872 passed, three unrelated skips), package asset check, 154 dashboard Node tests and two focused Chromium tests. The multi-tier capture showed all three previews without overflow. Local locked Go race checks with `GOMAXPROCS=8 -p 2 -parallel 4` passed across nine packages (210 top-level tests, no skips). No remote lock profile was configured. All checks emitted zero warnings.
+
+Independent correctness and performance reviews found no Critical or Important issues. The settings preview for a bare route to a single-tier bundle may carry the row size as a DOM attribute. Launch metadata still omits it. The reported missing harness tooltip was ruled out because `paint` restores the title immediately after clearing the custom badge.
