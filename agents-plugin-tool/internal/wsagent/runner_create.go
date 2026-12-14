@@ -788,12 +788,28 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		spec.audit = &auditTap{Session: wsaudit.Session{ID: c.rec.ReplyID, Class: class}, Sink: sink, Log: c.r.opts.Log}
 	}
 	start := backend.Start
-	if c.r.durableProcess(c.rec.Backend) {
-		durable, ok := backend.(durableStarter)
+	// Non-durable starts use the runner's start context, which BeginShutdown
+	// cancels; their backends use it only for the open handshake. A durable
+	// loop keeps context.Background(): startLoop stores it as the in-process
+	// loop's lifetime, which only the durable Full Quit fence may end. A
+	// loop backend supplied without ProcessDurable (WerkBackend.Start) keeps
+	// it for the same reason.
+	ctx := context.Background()
+	durable := c.r.durableProcess(c.rec.Backend)
+	if !durable {
+		if c.r.stopping.Load() {
+			return nil, errRunnerStopping
+		}
+		if _, loop := backend.(durableStarter); !loop && c.r.startCtx != nil {
+			ctx = c.r.startCtx
+		}
+	}
+	if durable {
+		ds, ok := backend.(durableStarter)
 		if !ok {
 			return nil, categorized(ErrLaunchFailed, errors.New("the backend has no durable process"))
 		}
-		start = durable.startLoop
+		start = ds.startLoop
 		spec.closedTurnID = c.rec.DurableClosedTurnID
 		spec.recoverExec = c.r.recoverModelExec(c.rec.ReplyID, c.rec.OpenGen)
 		spec.compactState = c.r.compactionState(c.rec.ReplyID)
@@ -805,7 +821,13 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		spec.sessionSecret = c.rec.WSKey
 		spec.sessionConfig = c.sessionConfigProvider()
 	}
-	proc, err := start(context.Background(), spec)
+	proc, err := start(ctx, spec)
+	if err != nil && !durable && c.r.stopping.Load() {
+		// Once stopping, every start failure is a shutdown deferral whatever
+		// the backend returned (ctx.Err(), an exit while opening, an MCP
+		// connect timeout against the closing listener).
+		return nil, fmt.Errorf("%w: %w", errRunnerStopping, err)
+	}
 	return proc, categorized(ErrLaunchFailed, err)
 }
 
