@@ -362,7 +362,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T12:09:44Z"
+        "touched_at": "2026-12-14T12:10:18Z",
+        "impl": {
+          "branch": "impl/develop/step-badly-envy"
+        }
       }
     },
     "261212-research-s138-suite-failure-evidence": {
