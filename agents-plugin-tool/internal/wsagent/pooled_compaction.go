@@ -738,9 +738,7 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 			}
 			c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
 		}
-		if !c.rec.Lead && c.rec.PendingCompaction != nil {
-			c.update(func(rec *Record) { rec.PendingCompaction = nil })
-		}
+		c.clearDroppedPendingCompaction()
 		c.releaseHeld()
 		c.publishCompaction(false)
 		return err

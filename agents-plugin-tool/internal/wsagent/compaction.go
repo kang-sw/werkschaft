@@ -182,24 +182,63 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 }
 
 func (c *conv) clearPendingCompactionResume() {
-	if c.rec.PendingCompaction == nil {
+	pc := c.rec.PendingCompaction
+	if pc == nil {
 		return
 	}
-	if !c.rec.Lead && c.rec.PendingCompaction.Stage != compactStageCompleted {
+	if pc.Stage == compactStageQueued {
+		if c.compactPending == nil {
+			c.update(func(rec *Record) { rec.PendingCompaction = nil })
+			return
+		}
+	} else if !c.rec.Lead && pc.Stage != compactStageCompleted {
 		c.update(func(rec *Record) { rec.PendingCompaction = nil })
 		return
 	}
-	if !c.rec.PendingCompaction.Resume && !c.rec.PendingCompaction.ResumeInternal {
+	if !pc.Resume && !pc.ResumeInternal {
 		return
 	}
 	c.update(func(rec *Record) {
 		if rec.PendingCompaction == nil {
 			return
 		}
-		pc := clonePendingCompaction(rec.PendingCompaction)
-		pc.Resume, pc.ResumeInternal = false, false
-		rec.PendingCompaction = pc
+		cp := clonePendingCompaction(rec.PendingCompaction)
+		cp.Resume, cp.ResumeInternal = false, false
+		rec.PendingCompaction = cp
 	})
+}
+
+// clearQueuedPendingCompaction clears a persisted Stage==compactStageQueued
+// record once c.compactPending no longer holds the request.
+func (c *conv) clearQueuedPendingCompaction() {
+	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageQueued && c.compactPending == nil {
+		c.update(func(rec *Record) {
+			if rec.PendingCompaction != nil && rec.PendingCompaction.Stage == compactStageQueued {
+				rec.PendingCompaction = nil
+			}
+		})
+	}
+}
+
+// clearDroppedPendingCompaction clears persisted PendingCompaction on drop or
+// failure: a Stage==compactStageQueued record whose request is no longer in
+// c.compactPending (lead or worker), plus non-completed worker records,
+// preserving completed notes and quit-kept retired handoffs.
+func (c *conv) clearDroppedPendingCompaction() {
+	pc := c.rec.PendingCompaction
+	if pc == nil {
+		return
+	}
+	if pc.Stage == compactStageQueued {
+		if c.compactPending == nil {
+			c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		}
+		return
+	}
+	if c.rec.Lead || pc.Stage == compactStageCompleted || c.quitKeepsRetiredHandoff() {
+		return
+	}
+	c.update(func(rec *Record) { rec.PendingCompaction = nil })
 }
 
 func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
@@ -1140,6 +1179,7 @@ func (c *conv) compactIdle() bool {
 			// The process already stopped before the queued persona refresh ran;
 			// Record.CompanionSystemPrompt is already updated for the next start.
 			c.compactPending = nil
+			c.clearQueuedPendingCompaction()
 			c.releaseHeld()
 			return false
 		}
@@ -1155,6 +1195,7 @@ func (c *conv) compactIdle() bool {
 				if err := c.restartProcess(); err != nil {
 					req.err = err
 				}
+				c.clearQueuedPendingCompaction()
 				return false
 			}
 			// A real compaction was coalesced with the persona refresh: refresh
@@ -1163,9 +1204,11 @@ func (c *conv) compactIdle() bool {
 			c.compactPending = nil
 			if err := c.restartProcess(); err != nil {
 				req.err = err
+				c.clearQueuedPendingCompaction()
 				return false
 			}
 			if c.proc == nil {
+				c.clearQueuedPendingCompaction()
 				return false
 			}
 			c.compactPending = req
@@ -1181,9 +1224,7 @@ func (c *conv) compactIdle() bool {
 		pendingAccountSwitch := !c.r.durableProcess(c.rec.Backend) && c.authenticatedPendingAccountSlot("compact") != ""
 		if c.proc == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !req.forceRotate {
 			c.compactPending = nil
-			if !c.rec.Lead && c.rec.PendingCompaction != nil {
-				c.update(func(rec *Record) { rec.PendingCompaction = nil })
-			}
+			c.clearDroppedPendingCompaction()
 			c.holdFailedCompaction()
 			c.setStatus(func() { c.lastErr = "compaction requires a running harness" })
 			c.releaseHeld()
@@ -1201,6 +1242,7 @@ func (c *conv) compactIdle() bool {
 		if req.lead == nil && req.auto && !req.nativeReconcile && !req.crossing && !c.aboveCompactHard() && !c.compactHardForce &&
 			!req.forceRotate && !req.promptRefresh && req.target == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !hasDelta && req.hint == "" {
 			c.compactPending = nil
+			c.clearQueuedPendingCompaction()
 			c.compactCommand = false
 			c.publishCompaction(false)
 			c.releaseHeld()
@@ -1218,6 +1260,7 @@ func (c *conv) compactIdle() bool {
 					req.err = err
 					c.setStatus(func() { c.lastErr = "account slot switch: " + err.Error() })
 				}
+				c.clearQueuedPendingCompaction()
 				c.releaseHeld()
 				return false
 			}
@@ -1248,6 +1291,7 @@ func (c *conv) compactIdle() bool {
 				c.compactOrigin = ""
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 				c.holdFailedCompaction()
+				c.clearQueuedPendingCompaction()
 				c.dropReleasedInput("compaction", checkout)
 				c.releaseHeld()
 				return false
@@ -1264,6 +1308,7 @@ func (c *conv) compactIdle() bool {
 					c.holdFailedCompaction()
 					c.publishCompaction(false)
 				}
+				c.clearQueuedPendingCompaction()
 				c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
 				c.releaseHeld()
 				return false
@@ -1305,9 +1350,7 @@ func (c *conv) compactIdle() bool {
 			c.compactOrigin = ""
 			c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 			c.holdFailedCompaction()
-			if !c.rec.Lead && c.rec.PendingCompaction != nil {
-				c.update(func(rec *Record) { rec.PendingCompaction = nil })
-			}
+			c.clearDroppedPendingCompaction()
 			c.dropReleasedInput("compaction", checkout)
 			c.releaseHeld()
 			return false
@@ -1318,9 +1361,7 @@ func (c *conv) compactIdle() bool {
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
 			req.err = err
-			if !c.rec.Lead && c.rec.PendingCompaction != nil {
-				c.update(func(rec *Record) { rec.PendingCompaction = nil })
-			}
+			c.clearDroppedPendingCompaction()
 			c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
 			c.releaseHeld()
 			return false
@@ -1331,6 +1372,8 @@ func (c *conv) compactIdle() bool {
 			} else {
 				c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 			}
+		} else if !c.r.durableProcess(c.rec.Backend) {
+			c.clearQueuedPendingCompaction()
 		}
 		return true
 	}
@@ -2019,10 +2062,14 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactHardAtStart = false
 		c.holdFailedCompaction()
 		c.compactOrigin = ""
-		if c.rec.PendingCompaction != nil && (c.compactCutResume || !c.rec.Lead && !c.replaying) {
-			c.compactCutResume = false
-			if !c.quitKeepsRetiredHandoff() {
+		if pc := c.rec.PendingCompaction; pc != nil {
+			clearQueued := pc.Stage == compactStageQueued && c.compactPending == nil
+			clearWorker := !c.rec.Lead && !c.replaying && pc.Stage != compactStageQueued && pc.Stage != compactStageCompleted
+			if (c.compactCutResume || clearQueued || clearWorker) && !c.quitKeepsRetiredHandoff() {
+				c.compactCutResume = false
 				c.update(func(rec *Record) { rec.PendingCompaction = nil })
+			} else {
+				c.compactCutResume = false
 			}
 		}
 	case wslive.CompactEnd:
@@ -2045,6 +2092,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		} else if c.compactPending != nil && c.compactPending.crossing && !c.compactPending.promptRefresh {
 			// Native compaction already handled the queued request's crossing.
 			c.compactPending = nil
+			c.clearQueuedPendingCompaction()
 		}
 		// A compaction that began at or above hard counts as no-shrink until a
 		// later sample drops below hard (disarmCompactionLatches resets it).
