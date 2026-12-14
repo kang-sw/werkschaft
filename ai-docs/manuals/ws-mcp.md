@@ -3099,9 +3099,10 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 - **Fetch destination:** `fetch_dest: "."` and `"./"` normalize to the empty worktree-root prefix; both still require `profile` and `fetch_paths`.
 - **Working directory:** Relative `cwd` resolves from the session root. For remote locked runs, it maps into the synced remote workspace and must stay inside the session root (`remote cwd must be inside session root`). Unlocked remote probes (`exec.shell`/`exec.run` with `profile`) use the existing remote workspace without syncing or creating it; if that workspace is missing, an omitted `cwd` falls back to the remote root, while a supplied subdirectory `cwd` errors.
 - **Timing & output bounds:** `eta` is a Go duration string (e.g., `"15m"`, `"1h30m"`); `timeout_sec` is an integer `0..604800` (`0` disables); `max_bytes` is an integer inline preview limit (default `4096`, max `65536` — schema is `"integer"`, runtime conversion stays tolerant like `exec.shell`/`exec.run`, while `ws/do` static preflight rejects fractional values).
+- **Reason:** optional `reason` string (T0 additive; callers should always pass a brief explanation of why the lock is needed). Precedence: normalized explicit `reason` > normalized `toolCallReason(ctx)` fallback (`summary`, `toolSummary`, `tool_summary`). `normalizeLockedReason` strips invalid UTF-8, collapses whitespace, control, and Unicode `Cf` format runes to single spaces, and truncates to at most 512 valid UTF-8 bytes. Persisted as additive schema-1 `call_reason` columns on `exec_jobs` and `lock_history`, and projected to the dashboard Locks view as `call_reason` (distinct from lock outcome/guard `reason`).
 - **Scheduling:** `exclusive` (boolean), `priority` (`"normal"` default | `"user"`), `job_breakaway` (boolean, Windows-only).
 
-**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`):
+**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`, launch hint in `formatHostedLaunchView` in `agents-plugin-tool/internal/mcp/server_exec_hosted.go`):
 
 `exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run`, plus these lock lines in order (emitted only for locked jobs; unlocked `exec.shell`/`exec.run` replies are byte-identical with no lock lines):
 
@@ -3116,6 +3117,7 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 9. `timeout_sec: <n>` (only when `> 0`)
 10. Ended jobs only: `lock_outcome: <outcome>`, `fetch_status: <json>`, and `fetch_error: <err>` (only when the fetch reported an error)
 11. `lock_notice: <notice>` (when non-empty)
+12. `hint: pass reason with a brief explanation of why this job needs the lock.` (launch reply only, when resolved `CallReason` is empty; never replaces `lock_outcome` or `lock_notice`, and omitted from `exec.tail`, `exec.stop`, `exec.list`, and unlocked `exec.shell`/`exec.run` replies)
 
 `fetch_error:` is a T0 additive line (older parsers ignore unknown lines), and `lock_notice:` now always preserves the lane-profile/stored notice instead of being overwritten by a fetch error.
 
