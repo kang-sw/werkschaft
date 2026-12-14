@@ -91,6 +91,7 @@ func (b *BoardDB) SetHold(itemID int, held bool) ([]int, error) {
 			return nil, err
 		}
 		b.holds[itemID] = want
+		b.holdRev++
 		b.displayRead.Store(nil)
 		b.displayProjection = nil
 		b.armCheckpointLocked()
@@ -111,6 +112,7 @@ func (b *BoardDB) SetHold(itemID int, held bool) ([]int, error) {
 		return nil, err
 	}
 	delete(b.holds, itemID)
+	b.holdRev++
 	b.displayRead.Store(nil)
 	b.displayProjection = nil
 	b.armCheckpointLocked()
@@ -143,6 +145,7 @@ func (b *BoardDB) heldIDsLocked() []int {
 // (e.g., after a write by an older binary that ignores item_holds).
 func (b *BoardDB) loadHoldsLocked() error {
 	b.holds = map[int]boardItemHold{}
+	b.holdRev++
 	if b.state == nil {
 		return nil
 	}
@@ -292,6 +295,7 @@ func (b *BoardDB) SetHolds(itemIDs []int, held bool) (changedIDs []int, heldIDs 
 			delete(b.holds, id)
 		}
 	}
+	b.holdRev++
 	b.displayRead.Store(nil)
 	b.displayProjection = nil
 	b.armCheckpointLocked()
