@@ -2,7 +2,6 @@ package wsrationalecache
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -223,7 +222,7 @@ func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t ba
 	}
 	pos := orderIndex(t.order)
 	// Checks run under both leases, including when a capped Warm inserts
-	// nothing. An absent boundary cannot drive a stale-row trim yet.
+	// nothing. The steady-state stale probe still requires its own boundary.
 	checkLimits := func() (bool, error) {
 		if err := m.renewLeases(ctx, machine, st); err != nil {
 			return false, err
@@ -244,18 +243,9 @@ func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t ba
 				return false, err
 			}
 		}
-		present := false
-		if over {
-			err = st.read(ctx, func(conn *sql.Conn) error {
-				_, found, err := boundaryTime(ctx, conn, boundary)
-				present = found
-				return err
-			})
-			if err != nil {
-				return false, err
-			}
-		}
-		if stale || (over && present) {
+		// Byte pressure must try every available live-worktree boundary before
+		// resetting: this root may be cold while another has reclaimable history.
+		if stale || over {
 			// Other live HEADs may need protection even when an older binary
 			// populated this database with full history.
 			if err := m.trim(ctx, runner, t, machine); err != nil {
