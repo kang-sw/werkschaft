@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -384,5 +385,239 @@ func TestBeginShutdownLeavesDurableStartContext(t *testing.T) {
 	h.backend.waitProc(t, 0)
 	if err := ctx.Err(); err != nil {
 		t.Fatalf("the durable loop's context ended after its start: %v", err)
+	}
+}
+
+type capturedAttachStart struct {
+	ctx      context.Context
+	holderID string
+	err      error
+}
+
+// captureStartBackend records every Start call's context, holder ID, and error
+// while delegating to its wrapped Backend.
+type captureStartBackend struct {
+	Backend
+	mu    sync.Mutex
+	calls []capturedAttachStart
+}
+
+func (b *captureStartBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
+	holderID := ""
+	if spec.Holder != nil {
+		holderID = spec.Holder.id
+	}
+	proc, err := b.Backend.Start(ctx, spec)
+	b.mu.Lock()
+	b.calls = append(b.calls, capturedAttachStart{ctx: ctx, holderID: holderID, err: err})
+	b.mu.Unlock()
+	return proc, err
+}
+
+func (b *captureStartBackend) snapshot() []capturedAttachStart {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]capturedAttachStart, len(b.calls))
+	copy(out, b.calls)
+	return out
+}
+
+type failAttachStartBackend struct {
+	Backend
+	err error
+}
+
+func (b failAttachStartBackend) Start(context.Context, StartSpec) (Process, error) {
+	return nil, b.err
+}
+
+// TestBeginShutdownAllowsHolderAttachRejoin: a holder attach (rejoin of a
+// live process across daemon restart) is never refused or cancelled by
+// BeginShutdown, keeps its holder and MCP/worker tokens without settling
+// TurnFailed, and does not normalize a real attach failure as errRunnerStopping.
+func TestBeginShutdownAllowsHolderAttachRejoin(t *testing.T) {
+	t.Parallel()
+	t.Run("rejoin_after_begin_shutdown", func(t *testing.T) {
+		t.Parallel()
+		h, got := workerRecoveryHarness(t, BackendCodex, true)
+		id, holder := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
+		before := h.record(id)
+		if before.HolderID != holder || !before.TurnOpen || before.MCPToken == "" {
+			t.Fatalf("spawned worker missing live holder/turn/MCP state: %+v", before)
+		}
+		if workerBefore, mcpBefore := startTokens(h.runner, id); !workerBefore || !mcpBefore {
+			t.Fatalf("launched worker tokens: worker=%v mcp=%v, want both", workerBefore, mcpBefore)
+		}
+
+		h.runner.Close()
+		h.holders.restart()
+
+		capture := &captureStartBackend{Backend: h.opts.Backends[BackendCodex].Backend}
+		reg := h.opts.Backends[BackendCodex]
+		reg.Backend = capture
+		h.opts.Backends[BackendCodex] = reg
+
+		h.runner = NewRunner(h.opts)
+		h.runner.SetEndpoint("http://127.0.0.1:1")
+		t.Cleanup(h.runner.Close)
+		t.Cleanup(h.holders.drain)
+		// Order BeginShutdown before Start so startConvWith -> reattach ->
+		// startBackend runs with stopping=true and startCtx already cancelled.
+		h.runner.BeginShutdown()
+		h.runner.Start(func(string, string) { h.notes.Add(1) })
+		wait(t, "the rejoin holder scan", h.runner.rejoined)
+		h.quiesce(id)
+
+		calls := capture.snapshot()
+		if len(calls) != 1 {
+			t.Fatalf("Start calls during attach rejoin = %d, want 1", len(calls))
+		}
+		if calls[0].holderID != holder {
+			t.Fatalf("attach Start holderID = %q, want %q", calls[0].holderID, holder)
+		}
+		if calls[0].ctx == nil || calls[0].ctx.Err() != nil {
+			t.Fatalf("attach Start received cancelled/nil ctx: %v", calls[0].ctx)
+		}
+		if calls[0].err != nil || errors.Is(calls[0].err, errRunnerStopping) {
+			t.Fatalf("attach Start error = %v, want nil", calls[0].err)
+		}
+
+		wstestutil.Wait(t, "the mid-turn worker rejoined", func() (bool, string) {
+			c := h.runner.conv(id)
+			if c == nil {
+				return false, "no resident conversation"
+			}
+			ready := false
+			c.do(func() { ready = c.proc != nil && !c.replaying && c.turn })
+			if !ready {
+				return false, "still replaying or not in turn"
+			}
+			return true, ""
+		})
+
+		c := h.runner.conv(id)
+		var rejoinErr string
+		c.do(func() { rejoinErr = c.rejoinErr })
+		if rejoinErr != "" || c.lastError() != "" {
+			t.Fatalf("rejoin recorded error: rejoinErr=%q lastErr=%q", rejoinErr, c.lastError())
+		}
+		if reps := got.list(); len(reps) != 0 {
+			t.Fatalf("rejoin settled parent reports while live holder ran: %+v", reps)
+		}
+		rec := h.record(id)
+		if rec.HolderID != holder || !rec.TurnOpen || rec.LastTurn != nil {
+			t.Fatalf("rejoined record lost holder or settled turn: before %+v, after %+v", before, rec)
+		}
+		if rec.MCPToken != before.MCPToken || rec.MCPHolder != holder || rec.Capability != before.Capability {
+			t.Fatalf("rejoined record lost credentials: before %+v, after %+v", before, rec)
+		}
+		if workerAfter, mcpAfter := startTokens(h.runner, id); !workerAfter || !mcpAfter {
+			t.Fatalf("rejoined tokens revoked: worker=%v mcp=%v, want both", workerAfter, mcpAfter)
+		}
+		if _, _, ok := h.runner.ResolveMCPToken(before.MCPToken); !ok {
+			t.Fatal("rejoined worker MCP token no longer resolves")
+		}
+		if n := h.holders.opCount("stop"); n != 0 {
+			t.Fatalf("attach rejoin stopped %d holders: %v", n, h.holders.opList())
+		}
+	})
+
+	t.Run("attach_error_not_normalized_as_stopping", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, map[string]string{"chat": chatProfile})
+		h.runner.Close()
+		reg := h.config.Backends[suiteBackend]
+		sentinel := errors.New("holder attach boom")
+		reg.Backend = failAttachStartBackend{Backend: reg.Backend, err: sentinel}
+		h.config.Backends[suiteBackend] = reg
+		h.start()
+
+		c := h.runner.conv(h.create("chat").ID)
+		h.runner.BeginShutdown()
+		var err error
+		c.do(func() {
+			_, err = c.startBackend(StartSpec{Holder: &holderChild{id: "holder-live"}})
+		})
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("attach start error = %v, want %v", err, sentinel)
+		}
+		if errors.Is(err, errRunnerStopping) {
+			t.Fatalf("attach start error was normalized as errRunnerStopping: %v", err)
+		}
+	})
+}
+
+// blockingLoopWithoutDurableKind implements durableStarter even when
+// registered without ProcessKind=ProcessDurable (matching WerkBackend.Start ->
+// startLoop). Its Start delegates to startLoop, announces ctx on entered, and
+// waits for release or ctx cancellation.
+type blockingLoopWithoutDurableKind struct {
+	*fakeBackend
+	entered chan context.Context
+	release chan struct{}
+}
+
+func (b blockingLoopWithoutDurableKind) Start(ctx context.Context, spec StartSpec) (Process, error) {
+	return b.startLoop(ctx, spec)
+}
+
+func (b blockingLoopWithoutDurableKind) startLoop(ctx context.Context, spec StartSpec) (Process, error) {
+	b.entered <- ctx
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return b.fakeBackend.Start(ctx, spec)
+}
+
+// TestBeginShutdownLeavesNonDurableLoopStartContext: a backend implementing
+// durableStarter keeps context.Background() even when registered without
+// ProcessDurable, so BeginShutdown does not cancel the in-flight start's
+// context.
+func TestBeginShutdownLeavesNonDurableLoopStartContext(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, map[string]string{"chat": chatProfile})
+	h.runner.Close()
+	backend := blockingLoopWithoutDurableKind{
+		fakeBackend: h.backend,
+		entered:     make(chan context.Context, 1),
+		release:     make(chan struct{}),
+	}
+	reg := h.config.Backends[suiteBackend]
+	reg.Backend = backend
+	reg.ProcessKind = ProcessExternal
+	h.config.Backends[suiteBackend] = reg
+	h.endpoint = "http://127.0.0.1:1"
+	h.start()
+	var released atomic.Bool
+	release := func() {
+		if released.CompareAndSwap(false, true) {
+			close(backend.release)
+		}
+	}
+	// Registered after start's Close cleanup, so it runs first.
+	t.Cleanup(release)
+
+	st := h.create("chat")
+	if _, err := h.runner.Send(st.ID, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	var ctx context.Context
+	got := make(chan struct{})
+	go func() { ctx = <-backend.entered; close(got) }()
+	wstestutil.WaitSignal(t, "the loop-capable start entered Start", got)
+
+	h.runner.BeginShutdown()
+	if h.runner.startCtx == nil || h.runner.startCtx.Err() == nil {
+		t.Fatal("BeginShutdown left the runner's start context live")
+	}
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("the loop-capable non-durable start's context ended with BeginShutdown: %v", err)
+	}
+	release()
+	h.backend.waitProc(t, 0)
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("the loop-capable non-durable start's context ended after Start returned: %v", err)
 	}
 }
