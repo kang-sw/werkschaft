@@ -395,6 +395,9 @@
     "261214-feat-ci-release-force-publish-workflow-dispatch": {
       "registered_at": "2026-12-14T01:33:39Z"
     },
+    "261214-feat-compaction-summarizer-sandwich-prompt": {
+      "registered_at": "2026-12-14T02:35:19Z"
+    },
     "261214-feat-subagent-mail-debounce-and-batch-deprecation": {
       "registered_at": "2026-12-14T01:19:14Z",
       "lease": {
