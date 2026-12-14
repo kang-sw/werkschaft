@@ -393,7 +393,14 @@
       "registered_at": "2026-12-14T14:14:06Z"
     },
     "261214-chore-lead-manual-plain-explanation-tone": {
-      "registered_at": "2026-12-14T14:41:06Z"
+      "registered_at": "2026-12-14T14:41:06Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T14:54:29Z"
+      }
     },
     "261214-chore-mcp-schema-diet-companion-conv-final-lock": {
       "registered_at": "2026-12-14T08:23:10Z"
