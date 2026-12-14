@@ -414,6 +414,9 @@ type Options struct {
 	beforeExpiryCascade func(id string)
 	// beforeExpiryNodeClose pauses expiry right before closing node id (tests).
 	beforeExpiryNodeClose func(id string)
+	// parkRace runs outside conversation and runner locks at lookup and
+	// admission boundaries where a test can drive a parking transition.
+	parkRace func(point string, c *conv)
 	// beforeWorktreeIdleClose pauses after quiet validation, before atomic close (tests).
 	beforeWorktreeIdleClose func(id string)
 	// beforeOwnerCloseCascade pauses CloseConversation after mini teardown (tests).
@@ -587,7 +590,8 @@ type Runner struct {
 	// knows of, keyed by releaseKey: fed by worktree.release's notice and by
 	// every marker a cold check reads. It holds only releases found, never
 	// their absence, and only ever moves later (worktree_release.go). Under
-	// relMu, never held with mu.
+	// relMu, a leaf lock that may be taken under r.mu or c.mu and never
+	// takes either lock or performs file I/O.
 	relMu    sync.Mutex
 	releases map[string]time.Time
 	// expiry is childWaitingExpiry's value, read once (expiryOnce).
