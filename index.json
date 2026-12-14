@@ -426,7 +426,14 @@
       "registered_at": "2026-12-14T10:03:17Z"
     },
     "261214-feat-conv-chain-thinking-alignment-and-density": {
-      "registered_at": "2026-12-14T09:07:16Z"
+      "registered_at": "2026-12-14T09:07:16Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T12:08:14Z"
+      }
     },
     "261214-feat-custom-bundle-per-tier-badge-precedence": {
       "registered_at": "2026-12-14T09:47:39Z"
