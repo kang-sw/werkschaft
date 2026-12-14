@@ -378,6 +378,9 @@
           "branch": "impl/develop/dwarf-swoop-sixth"
         }
       }
+    },
+    "261214-feat-trim-compaction-mechanical-context": {
+      "registered_at": "2026-12-14T00:36:51Z"
     }
   }
 }
