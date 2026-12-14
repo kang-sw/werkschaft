@@ -31,6 +31,8 @@ type headState struct {
 	// order is `git rev-list <head>`: the result order (parity with git log).
 	order       []string
 	truncatedAt int // zero for full history
+	maxDBBytes  int64
+	olderLimit  int
 	// pos is orderIndex(order), built once per call and shared by the
 	// missing-OID scan and the load.
 	pos map[string]int
@@ -103,7 +105,7 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 		release()
 		return headState{}, nil, err
 	}
-	st := headState{store: h.st, head: head, fp: fp}
+	st := headState{store: h.st, head: head, fp: fp, maxDBBytes: m.opts.MaxDBBytes, olderLimit: m.protectedCount(dir, root) + 2*m.opts.TrimBatch}
 	if err := h.st.syncShallow(ctx, fp); err != nil {
 		return fail(err)
 	}
