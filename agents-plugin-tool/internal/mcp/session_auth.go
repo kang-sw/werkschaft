@@ -230,9 +230,6 @@ type sessionStore struct {
 	// called both with and without s.mu held.
 	sessionTouchGuard
 	records *SessionRecordCaches
-	// ownLineage is this store's lineage index when it shares no records
-	// (session_lineage.go lineage); the daemon's lives in records.
-	ownLineage atomic.Pointer[sessionLineage]
 }
 
 // knownCompanionReplyIDs caches reply-ids known to belong to companion-body or
