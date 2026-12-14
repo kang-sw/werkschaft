@@ -67,10 +67,27 @@ type archiveMember struct {
 	DirStamp   wsstate.DirStamp // optional classification directory identity
 }
 
+type registrationFallbackKey struct {
+	dir, id string
+}
+
+// A catalog miss is reusable until invalidation. Only a stable sessions
+// stamp proves the hot directory is still absent across external writes.
+type registrationFallbackEntry struct {
+	location wsmeta.ArchiveLocation
+	rowJSON  []byte // immutable, retained only for archived and conflicting rows
+	negative wsstate.DirStamp
+}
+
 // Lock order is archive.mu, then sorted index lanes. Runner callbacks must
 // enter without runner locks. Hold mu for one group or promotion only, never
 // across an eviction pass; interactive promotion waits at most one group.
 type sessionArchive struct {
+	// The fallback cache owns this token under its leaf mutex. Its entries
+	// must never retain the entire daemon or survive an archive replacement.
+	registrationIdentity     *byte
+	registrationCatalogReads atomic.Int64
+
 	dir                                       string
 	meta                                      *wsmeta.Store
 	idx                                       *Index
