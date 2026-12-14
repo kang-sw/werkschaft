@@ -336,7 +336,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T12:09:07Z"
+        "touched_at": "2026-12-14T12:09:28Z",
+        "impl": {
+          "branch": "impl/develop/dance-ocean-lent"
+        }
       }
     },
     "261212-feat-lead-hotfix-mode-and-reconciliation": {
