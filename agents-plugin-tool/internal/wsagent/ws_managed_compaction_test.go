@@ -427,8 +427,8 @@ func TestWSManagedLeadRotationAuditOrderAndChildDedup(t *testing.T) {
 				t.Fatalf("invalid audit SourceID: %+v", ids[0])
 			}
 
-			// Verify continuation prompt carries RestoreBundle + XML-framed checkpoint + reread,
-			// Continuation stays outside the checkpoint, with one children section.
+			// Verify continuation prompt carries RestoreBundle + XML-framed checkpoint + reread index,
+			// continuation stays outside the checkpoint, with mechanical replay omitted.
 			sends2, _ := procs[1].sent()
 			prompt := sends2[0]
 			for _, want := range []string{
@@ -437,20 +437,27 @@ func TestWSManagedLeadRotationAuditOrderAndChildDedup(t *testing.T) {
 				"<lead-summary>\n## Carried forward by the lead",
 				"### Current work\nimplementing phase 1",
 				"</lead-summary>",
-				"<exec-jobs>\n## Exec jobs",
-				"<rereads>\n## Required re-reads (inlined)\n<file path=\"notes.txt\">\ncarry me forward\n</file>\n</rereads>",
-				"<dialog>",
-				`<message role="user" timestamp=`,
-				"hello world",
-				`<message role="assistant" timestamp=`,
-				"initial reply\n</message>\n</dialog>\n</compaction-checkpoint>\n\nContinue the work that was pending.",
+				"<rereads>\n## Files to re-read yourself (contents not inlined)",
+				"- notes.txt (1 line)",
+				"</rereads>\n</compaction-checkpoint>\n\nContinue the work that was pending.",
 			} {
 				if !strings.Contains(prompt, want) {
 					t.Fatalf("continuation prompt missing %q:\n%s", want, prompt)
 				}
 			}
-			if strings.Contains(prompt, "<children>") || strings.Contains(prompt, "## Child agents in flight") || strings.Contains(prompt, "## Child agents finished") {
-				t.Fatalf("expected checkpoint children sections omitted when RestoreBundle is present:\n%s", prompt)
+			for _, forbid := range []string{
+				"<exec-jobs>",
+				"<file path=",
+				"carry me forward",
+				"<dialog>",
+				"<failed-tools>",
+				"<children>",
+				"## Child agents in flight",
+				"## Child agents finished",
+			} {
+				if strings.Contains(prompt, forbid) {
+					t.Fatalf("continuation prompt unexpectedly contained %q:\n%s", forbid, prompt)
+				}
 			}
 
 			// Verify identity preserved and compaction counter incremented.
@@ -910,6 +917,9 @@ func TestWSManagedLeadRotationRealProtocolRestartAndAuditStore(t *testing.T) {
 
 	t.Run("resume_false_restart_before_first_prompt", func(t *testing.T) {
 		h, store := newFixture(t)
+		if err := os.WriteFile(filepath.Join(h.root, "notes.txt"), []byte("carry me forward\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		id, h1 := h.runLead("initial work")
 		h.holders.out(h1,
 			stateLine(HarnessRunning),
@@ -984,8 +994,7 @@ func TestWSManagedLeadRotationRealProtocolRestartAndAuditStore(t *testing.T) {
 			"## Hosted Session Restore",
 			"cause=compaction",
 			"implementing phase 1",
-			"- notes.txt",
-			"initial reply",
+			"- notes.txt (1 line)",
 			"follow up after restart",
 		} {
 			if !strings.Contains(prompt, want) {
@@ -997,6 +1006,11 @@ func TestWSManagedLeadRotationRealProtocolRestartAndAuditStore(t *testing.T) {
 		}
 		if strings.Contains(prompt, "## Child agents in flight") || strings.Contains(prompt, "## Child agents finished") {
 			t.Fatalf("duplicate child sections present with RestoreBundle:\n%s", prompt)
+		}
+		for _, forbid := range []string{"<dialog>", "<failed-tools>", "<file path=", "<exec-jobs>"} {
+			if strings.Contains(prompt, forbid) {
+				t.Fatalf("post-restart prompt unexpectedly contained %q:\n%s", forbid, prompt)
+			}
 		}
 
 		eventually(t, "PendingCompaction cleared after delivery", func() bool {
