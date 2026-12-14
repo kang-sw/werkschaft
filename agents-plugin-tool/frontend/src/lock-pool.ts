@@ -72,13 +72,24 @@ export function groupLockView(view: LockView): LockView & { hosts: PoolHost[] } 
   const queued = unique(view.queued).filter(it => !running.has(itemKey(it)));
   const pending = new Set(queued.map(itemKey));
   const history = unique(view.history).filter(it => !running.has(itemKey(it)) && !pending.has(itemKey(it)));
-  // Observed work outside a resized layout stays visible without claiming idle capacity.
-  for (const it of [...active, ...history]) {
+  const isUnassignedCancelled = (it: LockItem) =>
+    it.outcome === 'cancelled' &&
+    typeof it.lane === 'string' && it.lane.length > 0 && it.slot === it.lane &&
+    !(typeof it.started_at === 'number' && it.started_at > 0) &&
+    it.slot_index == null &&
+    (!Array.isArray(it.slots) || it.slots.length === 0);
+  const observeSlot = (it: LockItem) => {
     const host = byAlias.get(it.host_id);
     if (host && it.slot && !host.slots!.some(s => s.key === it.slot)) {
       const original = view.hosts.find(h => h.id === it.host_id)?.slots?.find(s => s.key === it.slot);
       host.slots!.push({ ...original, key: it.slot, capacity_known: false });
     }
+  };
+  // Observed work outside a resized layout stays visible without claiming idle capacity.
+  // Unassigned cancellations carry the bare lane only as queue identity, never as a slot.
+  for (const it of active) observeSlot(it);
+  for (const it of history) {
+    if (!isUnassignedCancelled(it)) observeSlot(it);
   }
   return { ...view, hosts, active, queued, history, summary: { ...view.summary,
     active: active.length, queued: queued.length,

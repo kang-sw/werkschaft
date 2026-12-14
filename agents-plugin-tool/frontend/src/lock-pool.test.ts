@@ -125,3 +125,63 @@ test('prototype-named aliases select only owned telemetry observations', () => {
     assert.equal(poolMetric(h, { [id]: owned }), owned);
   }
 });
+test('unassigned cancelled history stays in history without synthesizing a bare-lane slot', () => {
+  const singleHost: LockHost = {
+    id: 'single', name: 'single', domain: 'local', capacity_known: true,
+    slots: [{ key: 'default', lane: 'default', capacity: 1, capacity_known: true }],
+  };
+  const emptySingleHost: LockHost = { id: 'empty', name: 'empty', domain: 'local', capacity_known: false, slots: [] };
+  const cancelled = (host_id: string, attempt_id: string, extra: Record<string, unknown> = {}): LockItem => ({
+    host_id, attempt_id, lane: 'default', slot: 'default', outcome: 'cancelled', state: 'cancelled',
+    started_at: 0, enqueued_at: 100, finished_at: 200, ...extra,
+  });
+  for (const extra of [{}, { slots: [], slot_index: null }]) {
+    // Single-slot (existing slot row kept intact; missing slot row not synthesized).
+    const singleOut = groupLockView(view([singleHost, emptySingleHost], [], [], [
+      cancelled('single', 's1', extra),
+      cancelled('empty', 's2', extra),
+    ]));
+    assert.deepEqual(singleOut.history.map(it => it.attempt_id), ['s1', 's2']);
+    assert.deepEqual(singleOut.hosts[0]!.slots!.map(s => [s.key, s.capacity_known]), [['default', true]]);
+    assert.deepEqual(singleOut.hosts[1]!.slots, []);
+
+    // Multi-slot and exclusive normalized cancellations never synthesize a bare-lane row.
+    const multiInput = view([host('a', 'q', 3), host('b', 'q', 3)], [], [], [
+      cancelled('a', 'm1', extra),
+      cancelled('b', 'e1', { exclusive: true, ...extra }),
+    ]);
+    const before = JSON.stringify(multiInput);
+    const multiOut = groupLockView(multiInput);
+    assert.deepEqual(multiOut.history.map(it => it.attempt_id), ['m1', 'e1']);
+    assert.deepEqual(multiOut.hosts[0]!.slots!.map(s => s.key), ['default#0', 'default#1', 'default#2']);
+    assert.equal(JSON.stringify(multiInput), before);
+  }
+});
+test('missing slot synthesis still runs for active items, acquired or out-of-range history, and controls', () => {
+  const baseHost = (id: string) => host(id, undefined, 2);
+  // Active item with bare lane and zero start still synthesizes missing slot.
+  const activeOut = groupLockView(view([baseHost('act')], [{
+    host_id: 'act', attempt_id: 'a1', lane: 'default', slot: 'default', outcome: 'cancelled', started_at: 0,
+  }]));
+  assert.deepEqual(activeOut.hosts[0]!.slots!.map(s => [s.key, s.capacity_known]), [
+    ['default#0', true], ['default#1', true], ['default', false],
+  ]);
+
+  // Controls: any missing condition preserves missing-slot synthesis for history.
+  const controls: Array<[string, LockItem]> = [
+    ['acquired positive start', { host_id: 'h', attempt_id: 'c1', lane: 'default', slot: 'default', outcome: 'cancelled', started_at: 150 }],
+    ['explicit slot_index zero', { host_id: 'h', attempt_id: 'c2', lane: 'default', slot: 'default', outcome: 'cancelled', started_at: 0, slot_index: 0 }],
+    ['explicit slots array', { host_id: 'h', attempt_id: 'c3', lane: 'default', slot: 'default', exclusive: true, outcome: 'cancelled', started_at: 0, slots: [0, 1] }],
+    ['non-cancelled outcome', { host_id: 'h', attempt_id: 'c4', lane: 'default', slot: 'default', outcome: 'pass', started_at: 0 }],
+    ['out-of-range cancelled history', { host_id: 'h', attempt_id: 'c5', lane: 'default', slot: 'default#5', outcome: 'cancelled', started_at: 100, slot_index: 5 }],
+    ['non-matching lane', { host_id: 'h', attempt_id: 'c6', lane: 'build', slot: 'default', outcome: 'cancelled', started_at: 0 }],
+    ['missing lane', { host_id: 'h', attempt_id: 'c7', slot: 'default', outcome: 'cancelled', started_at: 0 }],
+  ];
+  for (const [label, histItem] of controls) {
+    const out = groupLockView(view([baseHost('h')], [], [], [histItem]));
+    const keys = out.hosts[0]!.slots!.map(s => s.key);
+    assert.ok(keys.includes(histItem.slot!), `${label}: expected ${histItem.slot} in ${JSON.stringify(keys)}`);
+    const added = out.hosts[0]!.slots!.find(s => s.key === histItem.slot);
+    assert.equal(added?.capacity_known, false, `${label}: capacity_known should be false`);
+  }
+});
