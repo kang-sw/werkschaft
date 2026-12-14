@@ -237,38 +237,43 @@ func remotePruneSize(path string) (int64, error) {
 	return size, nil
 }
 
-func remotePruneGoCacheDirConfined(root, cacheRoot, resolvedCacheRoot, dir string) (os.FileInfo, error) {
+func remotePruneGoCacheDirConfined(root, cacheRoot, resolvedCacheRoot, dir string) (remotePruneFileID, error) {
 	root, cacheRoot, dir = filepath.Clean(root), filepath.Clean(cacheRoot), filepath.Clean(dir)
 	rel, err := filepath.Rel(root, dir)
 	if err != nil || remotePruneProtected(cacheRoot) || remotePruneProtected(dir) ||
 		rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("unsafe go cache directory: %q", dir)
+		return remotePruneFileID{}, fmt.Errorf("unsafe go cache directory: %q", dir)
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	if parts[0] != remoteGoCacheDirName || cacheRoot != remoteGoCacheDir(root) {
-		return nil, fmt.Errorf("unsafe go cache directory: %q", dir)
+		return remotePruneFileID{}, fmt.Errorf("unsafe go cache directory: %q", dir)
 	}
 	cur := root
-	var info os.FileInfo
-	for _, part := range parts {
+	var id remotePruneFileID
+	for i, part := range parts {
 		cur = filepath.Join(cur, part)
-		info, err = os.Lstat(cur)
+		var info os.FileInfo
+		if i == len(parts)-1 {
+			info, id, err = remotePruneLstatIdentity(cur)
+		} else {
+			info, err = os.Lstat(cur)
+		}
 		if err != nil {
-			return nil, err
+			return remotePruneFileID{}, err
 		}
 		if info.Mode().Type() != fs.ModeDir {
-			return nil, fmt.Errorf("unsafe go cache directory: %q", cur)
+			return remotePruneFileID{}, fmt.Errorf("unsafe go cache directory: %q", cur)
 		}
 	}
 	resolvedDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, err
+		return remotePruneFileID{}, err
 	}
 	rel, err = filepath.Rel(resolvedCacheRoot, resolvedDir)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("go cache directory outside root: %q", dir)
+		return remotePruneFileID{}, fmt.Errorf("go cache directory outside root: %q", dir)
 	}
-	return info, nil
+	return id, nil
 }
 
 func remotePruneGoCacheConfined(root, path string) error {
