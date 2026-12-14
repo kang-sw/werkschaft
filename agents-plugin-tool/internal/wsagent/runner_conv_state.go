@@ -211,7 +211,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	if accepted := c.pendingCompanionChoice; accepted != nil {
 		st.Profile, st.Backend = accepted.profile, accepted.backend
 		st.Model, st.Provider, st.Effort = accepted.model, accepted.provider, accepted.effort
-		st.Tier, st.TierBundle = accepted.tier, accepted.tierBundle
+		st.Tier, st.TierBundle, st.TierBundleTier = accepted.tier, accepted.tierBundle, accepted.tierBundleTier
 	}
 	c.mu.Unlock()
 	if c.r.escalations != nil && st.Parent == nil && st.Lead {
