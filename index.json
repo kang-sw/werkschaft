@@ -398,19 +398,6 @@
     "261214-bug-session-children-full-key-store-scan": {
       "registered_at": "2026-12-14T07:35:10Z"
     },
-    "261214-bug-sweep-wsi18n-key-and-lead-mail-backoff": {
-      "registered_at": "2026-12-14T07:05:48Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T08:11:17Z",
-        "impl": {
-          "branch": "impl/develop/kiln-evict-tibia"
-        }
-      }
-    },
     "261214-bug-v0558-ci-test-parity-and-windows-shards": {
       "registered_at": "2026-12-14T08:14:59Z",
       "lease": {
