@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -10,13 +11,23 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
+	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
-const daemonStartServeEnvironment = "WS_MCP_DAEMON_START_SERVE"
+const (
+	daemonStartServeEnvironment    = "WS_MCP_DAEMON_START_SERVE"
+	daemonStartProgressEnvironment = wssplash.EnvStartProgress
+)
 
 func consumeDaemonServeEnvironment() bool {
 	enabled := os.Getenv(daemonStartServeEnvironment) == "1"
 	_ = os.Unsetenv(daemonStartServeEnvironment)
+	return enabled
+}
+
+func consumeDaemonStartProgressEnvironment() bool {
+	enabled := os.Getenv(daemonStartProgressEnvironment) == "1"
+	_ = os.Unsetenv(daemonStartProgressEnvironment)
 	return enabled
 }
 
@@ -31,11 +42,67 @@ func daemonServeLifetimeAllowed(platform string, jobLifetime bool, inJob func() 
 	return err == nil && !member
 }
 
+type daemonStartupProgressLine struct {
+	StartupProgress wssplash.Event `json:"startup_progress"`
+}
+
 type daemonStartServe struct {
-	ctx    context.Context
-	dir    string
-	output *os.File
-	done   chan int
+	ctx             context.Context
+	dir             string
+	desktopStart    bool
+	progressEnabled bool
+	outputMu        sync.Mutex
+	output          *os.File
+	outputClosed    bool
+	progressBroken  bool
+	done            chan int
+}
+
+func (s *daemonStartServe) hasOutput() bool {
+	if s == nil {
+		return false
+	}
+	s.outputMu.Lock()
+	defer s.outputMu.Unlock()
+	return s.output != nil
+}
+
+func (s *daemonStartServe) writeProgress(stage string) {
+	if s == nil || !s.progressEnabled {
+		return
+	}
+	ev, ok := wssplash.EventForStage(stage)
+	if !ok {
+		return
+	}
+	s.outputMu.Lock()
+	defer s.outputMu.Unlock()
+	if s.output == nil || s.outputClosed || s.progressBroken {
+		return
+	}
+	line, err := json.Marshal(daemonStartupProgressLine{StartupProgress: ev})
+	if err != nil {
+		s.progressBroken = true
+		return
+	}
+	line = append(line, '\n')
+	if _, err := s.output.Write(line); err != nil {
+		s.progressBroken = true
+	}
+}
+
+func (s *daemonStartServe) writeOutcome(result map[string]any) {
+	if s == nil {
+		return
+	}
+	s.outputMu.Lock()
+	defer s.outputMu.Unlock()
+	if s.output == nil || s.outputClosed {
+		return
+	}
+	s.outputClosed = true
+	_ = json.NewEncoder(s.output).Encode(result)
+	_ = s.output.Close()
 }
 
 func (s *daemonStartServe) launch(args []string, admission func() bool) error {
@@ -46,12 +113,17 @@ func (s *daemonStartServe) launch(args []string, admission func() bool) error {
 			return fmt.Errorf("dashboard: in-process successor already active")
 		}
 	}
-	if s.output == nil {
+	s.outputMu.Lock()
+	needsRedirect := s.output == nil
+	s.outputMu.Unlock()
+	if needsRedirect {
 		output, err := daemonServeRedirect(s.dir)
 		if err != nil {
 			return err
 		}
+		s.outputMu.Lock()
 		s.output = output
+		s.outputMu.Unlock()
 		// Match the detached daemon's cwd before any runtime paths are resolved.
 		if err := os.Chdir(s.dir); err != nil {
 			return err
@@ -64,7 +136,14 @@ func (s *daemonStartServe) launch(args []string, admission func() bool) error {
 	// Ensure owns only the starter lifetime; the daemon runs until its normal
 	// signal/shutdown path completes, independently of Ensure's context.
 	go func() {
-		done <- dashboardServeCommand(append(append([]string(nil), args[1:]...), "--lock-wait", wsdashboard.SuccessorLockWait.String()), admission)
+		done <- dashboardServeCommand(
+			append(append([]string(nil), args[1:]...), "--lock-wait", wsdashboard.SuccessorLockWait.String()),
+			dashboardServeHooks{
+				admission:    admission,
+				onProgress:   s.writeProgress,
+				desktopStart: s.desktopStart,
+			},
+		)
 	}()
 	return nil
 }

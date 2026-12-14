@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
 func TestDesktopPredecessor(t *testing.T) {
@@ -154,5 +155,67 @@ func TestDaemonStartBelowFloorFlagWiring(t *testing.T) {
 		if !called {
 			t.Fatal("Ensure not called")
 		}
+	}
+}
+
+func TestDaemonStartDesktopStartSetsNoSplash(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("WS_CACHE_HOME", filepath.Join(root, "cache"))
+	t.Setenv("WS_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv(wssplash.EnvNoSplash, "")
+	_ = os.Unsetenv(wssplash.EnvNoSplash)
+
+	oldStdin := os.Stdin
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pw.WriteString("null"); err != nil {
+		_ = pr.Close()
+		_ = pw.Close()
+		t.Fatal(err)
+	}
+	_ = pw.Close()
+	os.Stdin = pr
+	defer func() {
+		os.Stdin = oldStdin
+		_ = pr.Close()
+	}()
+
+	called := false
+	daemonStartWithEnsure([]string{"--desktop-start"}, func(_ context.Context, opts wsdashboard.EnsureOptions) (wsdashboard.Outcome, error) {
+		called = true
+		if !opts.DesktopStart {
+			t.Fatalf("DesktopStart = false, want true")
+		}
+		if got := os.Getenv(wssplash.EnvNoSplash); got != "1" {
+			t.Fatalf("%s = %q, want %q", wssplash.EnvNoSplash, got, "1")
+		}
+		return wsdashboard.OutcomeRunning, nil
+	})
+	if !called {
+		t.Fatal("Ensure not called")
+	}
+}
+
+func TestDaemonStartConsumesStartProgressEnvBeforeEnsure(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("WS_CACHE_HOME", filepath.Join(root, "cache"))
+	t.Setenv("WS_CONFIG_HOME", filepath.Join(root, "config"))
+	// Ensure detached fallback runs (serving == nil).
+	t.Setenv(daemonStartServeEnvironment, "")
+	_ = os.Unsetenv(daemonStartServeEnvironment)
+	t.Setenv(daemonStartProgressEnvironment, "1")
+
+	called := false
+	daemonStartWithEnsure(nil, func(_ context.Context, _ wsdashboard.EnsureOptions) (wsdashboard.Outcome, error) {
+		called = true
+		if val, present := os.LookupEnv(daemonStartProgressEnvironment); present {
+			t.Fatalf("%s leaked into Ensure environment with value %q", daemonStartProgressEnvironment, val)
+		}
+		return wsdashboard.OutcomeRunning, nil
+	})
+	if !called {
+		t.Fatal("Ensure not called")
 	}
 }

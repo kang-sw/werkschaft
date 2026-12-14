@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
@@ -61,4 +62,64 @@ func startRemoteMailAfterRefreshWithWaitHook(parent context.Context, refreshed <
 		}
 	}()
 	return func() { cancel(); <-done }
+}
+
+// startStartupReadyBarrier waits for both initialRefreshDone and postStartDone
+// (in either order) before calling onReady once. If daemonDone or stop closes
+// before both finish, onAbort is called once (if non-nil) and the goroutine
+// exits cleanly. The returned stop function is idempotent and joins the worker.
+func startStartupReadyBarrier(initialRefreshDone, postStartDone, daemonDone <-chan struct{}, onReady, onAbort func()) func() {
+	return startStartupReadyBarrierWithWaitHook(initialRefreshDone, postStartDone, daemonDone, nil, onReady, onAbort)
+}
+
+func startStartupReadyBarrierWithWaitHook(initialRefreshDone, postStartDone, daemonDone <-chan struct{}, onWait, onReady, onAbort func()) func() {
+	stopCh := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for initialRefreshDone != nil || postStartDone != nil {
+			if onWait != nil {
+				onWait()
+			}
+			select {
+			case <-daemonDone:
+				if onAbort != nil {
+					onAbort()
+				}
+				return
+			case <-stopCh:
+				if onAbort != nil {
+					onAbort()
+				}
+				return
+			case <-initialRefreshDone:
+				initialRefreshDone = nil
+			case <-postStartDone:
+				postStartDone = nil
+			}
+		}
+		select {
+		case <-daemonDone:
+			if onAbort != nil {
+				onAbort()
+			}
+			return
+		case <-stopCh:
+			if onAbort != nil {
+				onAbort()
+			}
+			return
+		default:
+		}
+		if onReady != nil {
+			onReady()
+		}
+	}()
+	var stopOnce sync.Once
+	return func() {
+		stopOnce.Do(func() {
+			close(stopCh)
+			<-done
+		})
+	}
 }

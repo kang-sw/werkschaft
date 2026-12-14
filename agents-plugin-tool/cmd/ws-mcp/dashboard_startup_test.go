@@ -130,3 +130,188 @@ func TestRemoteMailAfterRefreshStopJoinsReconcile(t *testing.T) {
 		t.Fatal("stop did not join reconcile")
 	}
 }
+
+func TestStartupReadyBarrier(t *testing.T) {
+	t.Run("initial_refresh_before_post_start", func(t *testing.T) {
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		waits := make(chan struct{}, 4)
+		readyCh := make(chan struct{})
+		var readyCalls, abortCalls atomic.Int32
+
+		stop := startStartupReadyBarrierWithWaitHook(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() { waits <- struct{}{} },
+			func() {
+				select {
+				case <-initialRefreshDone:
+				default:
+					t.Error("onReady fired before initialRefreshDone closed")
+				}
+				select {
+				case <-postStartDone:
+				default:
+					t.Error("onReady fired before postStartDone closed")
+				}
+				if readyCalls.Add(1) == 1 {
+					close(readyCh)
+				}
+			},
+			func() { abortCalls.Add(1) },
+		)
+		defer stop()
+
+		wstestutil.WaitSignal(t, "barrier entered first wait", waits)
+		close(initialRefreshDone)
+		wstestutil.WaitSignal(t, "barrier advanced to second wait after initialRefreshDone", waits)
+		if readyCalls.Load() != 0 || abortCalls.Load() != 0 {
+			t.Fatalf("callbacks fired early: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+
+		close(postStartDone)
+		wstestutil.WaitSignal(t, "onReady fired after both channels closed", readyCh)
+		stop()
+		if readyCalls.Load() != 1 || abortCalls.Load() != 0 {
+			t.Fatalf("unexpected callback counts: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+	})
+
+	t.Run("post_start_before_initial_refresh", func(t *testing.T) {
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		waits := make(chan struct{}, 4)
+		readyCh := make(chan struct{})
+		var readyCalls, abortCalls atomic.Int32
+
+		stop := startStartupReadyBarrierWithWaitHook(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() { waits <- struct{}{} },
+			func() {
+				select {
+				case <-initialRefreshDone:
+				default:
+					t.Error("onReady fired before initialRefreshDone closed")
+				}
+				select {
+				case <-postStartDone:
+				default:
+					t.Error("onReady fired before postStartDone closed")
+				}
+				if readyCalls.Add(1) == 1 {
+					close(readyCh)
+				}
+			},
+			func() { abortCalls.Add(1) },
+		)
+		defer stop()
+
+		wstestutil.WaitSignal(t, "barrier entered first wait", waits)
+		close(postStartDone)
+		wstestutil.WaitSignal(t, "barrier advanced to second wait after postStartDone", waits)
+		if readyCalls.Load() != 0 || abortCalls.Load() != 0 {
+			t.Fatalf("callbacks fired early: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+
+		close(initialRefreshDone)
+		wstestutil.WaitSignal(t, "onReady fired after both channels closed", readyCh)
+		stop()
+		if readyCalls.Load() != 1 || abortCalls.Load() != 0 {
+			t.Fatalf("unexpected callback counts: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+	})
+
+	t.Run("daemon_done_aborts_before_both_complete", func(t *testing.T) {
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		waits := make(chan struct{}, 4)
+		abortCh := make(chan struct{})
+		var readyCalls, abortCalls atomic.Int32
+
+		stop := startStartupReadyBarrierWithWaitHook(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() { waits <- struct{}{} },
+			func() { readyCalls.Add(1) },
+			func() {
+				if abortCalls.Add(1) == 1 {
+					close(abortCh)
+				}
+			},
+		)
+		defer stop()
+
+		wstestutil.WaitSignal(t, "barrier entered first wait", waits)
+		close(initialRefreshDone)
+		wstestutil.WaitSignal(t, "barrier advanced to second wait", waits)
+		close(daemonDone)
+		wstestutil.WaitSignal(t, "onAbort fired on daemonDone", abortCh)
+		stop()
+		if readyCalls.Load() != 0 || abortCalls.Load() != 1 {
+			t.Fatalf("unexpected callback counts: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+	})
+
+	t.Run("stop_before_both_complete", func(t *testing.T) {
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		var readyCalls, abortCalls atomic.Int32
+
+		stop := startStartupReadyBarrier(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() { readyCalls.Add(1) },
+			func() { abortCalls.Add(1) },
+		)
+
+		joined := make(chan struct{})
+		go func() {
+			stop()
+			// Repeated stop must remain idempotent.
+			stop()
+			close(joined)
+		}()
+		wstestutil.WaitSignal(t, "stop joined barrier cleanly", joined)
+		if readyCalls.Load() != 0 || abortCalls.Load() != 1 {
+			t.Fatalf("unexpected callback counts: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+	})
+
+	t.Run("production_wrapper_completes", func(t *testing.T) {
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		readyCh := make(chan struct{})
+		var readyCalls, abortCalls atomic.Int32
+
+		stop := startStartupReadyBarrier(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() {
+				if readyCalls.Add(1) == 1 {
+					close(readyCh)
+				}
+			},
+			func() { abortCalls.Add(1) },
+		)
+		defer stop()
+
+		close(initialRefreshDone)
+		close(postStartDone)
+		wstestutil.WaitSignal(t, "wrapper fired onReady", readyCh)
+		stop()
+		if readyCalls.Load() != 1 || abortCalls.Load() != 0 {
+			t.Fatalf("unexpected callback counts: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+	})
+}
