@@ -593,7 +593,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T22:20:16Z"
+        "touched_at": "2026-12-14T22:20:47Z",
+        "impl": {
+          "branch": "impl/develop/grove-unzip-clang"
+        }
       }
     },
     "261215-fix-claude-http-mcp-empty-tools-and-recovery": {
