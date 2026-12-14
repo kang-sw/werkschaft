@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { PRESETS, TIER_SIZES, validText, validColor, validSize, valid, validPartial, foreground, contrastRatio, read, resolve, readTiers, resolveTier, isHarness, apply, clear, carried, sync } from "./bundle-badge.ts";
+import { PRESETS, TIER_SIZES, validText, validColor, validSize, valid, validPartial, foreground, contrastRatio, read, resolve, readTiers, resolveTier, isHarness, apply, clear, carried, sync, expectedBadges, expectedTiers, sameBadges, sameTiers } from "./bundle-badge.ts";
+import type { Badges, TierBadges, BundleMap } from "./bundle-badge.ts";
 
 interface Fixture {
   presets: { id: string; color: string }[];
@@ -495,4 +496,255 @@ test("apply, carried, clear, and sync manage four DOM states, transitions, and d
   clear(el);
   assert.deepEqual([...span.attrs], [["data-h", "claude"]]);
   assert.equal(span.props.size, 0);
+});
+
+test("expectedBadges supports empty maps, null/undefined rename, prune/rename COW identity, and own keys", () => {
+  const empty: Badges = {};
+  const bundles: BundleMap = {
+    alpha: { harness: "claude", model: "m-a" },
+    beta: { slots: { small: { harness: "codex", model: "m-s" } } },
+  };
+  assert.equal(expectedBadges(empty, bundles), empty);
+  assert.equal(expectedBadges(empty, bundles, null), empty);
+  assert.equal(expectedBadges(empty, bundles, undefined), empty);
+  assert.equal(expectedBadges(empty, bundles, { from: "missing", to: "beta" }), empty);
+  assert.deepEqual(expectedBadges(null, bundles), {});
+  assert.deepEqual(expectedBadges(undefined, null), {});
+
+  const saved: Badges = Object.freeze({
+    alpha: Object.freeze({ text: "AL", color: "#123456" }),
+    beta: Object.freeze({ text: "BE", color: "#ABCDEF" }),
+  });
+  // Unchanged inputs return exact saved identity across null/undefined/noop/unrelated rename.
+  assert.equal(expectedBadges(saved, bundles), saved);
+  assert.equal(expectedBadges(saved, bundles, null), saved);
+  assert.equal(expectedBadges(saved, bundles, { from: "missing", to: "gamma" }), saved);
+  assert.equal(expectedBadges(saved, bundles, { from: "alpha", to: "alpha" }), saved);
+
+  // Pruned bundle creates a new map, reuses retained entries, and never mutates saved.
+  const pruned = expectedBadges(saved, { alpha: { harness: "claude" } });
+  assert.notEqual(pruned, saved);
+  assert.deepEqual(pruned, { alpha: { text: "AL", color: "#123456" } });
+  assert.equal(pruned.alpha, saved.alpha);
+  assert.deepEqual(Object.keys(saved), ["alpha", "beta"]);
+
+  // Null/empty bundles prunes everything without mutating saved.
+  assert.deepEqual(expectedBadges(saved, {}), {});
+  assert.deepEqual(expectedBadges(saved, null), {});
+  assert.deepEqual(Object.keys(saved), ["alpha", "beta"]);
+
+  // Rename to an existing target bundle moves entry by identity and keeps siblings by identity.
+  const renamed = expectedBadges(
+    saved,
+    { alpha: { harness: "claude" }, beta: { harness: "codex" }, gamma: { harness: "agy" } },
+    { from: "alpha", to: "gamma" },
+  );
+  assert.notEqual(renamed, saved);
+  assert.deepEqual(renamed, {
+    beta: { text: "BE", color: "#ABCDEF" },
+    gamma: { text: "AL", color: "#123456" },
+  });
+  assert.equal(renamed.gamma, saved.alpha);
+  assert.equal(renamed.beta, saved.beta);
+  assert.equal("alpha" in saved, true);
+
+  // Rename to a missing target bundle drops source without adding target.
+  const droppedRename = expectedBadges(saved, bundles, { from: "alpha", to: "missing" });
+  assert.notEqual(droppedRename, saved);
+  assert.deepEqual(droppedRename, { beta: { text: "BE", color: "#ABCDEF" } });
+  assert.equal(droppedRename.beta, saved.beta);
+
+  // Own-keys check: prototype "constructor" is pruned unless owned by bundles.
+  const ctorSaved: Badges = { constructor: { text: "CN", color: "#112233" } };
+  assert.deepEqual(expectedBadges(ctorSaved, {}), {});
+  assert.equal(expectedBadges(ctorSaved, { constructor: { harness: "codex" } }), ctorSaved);
+});
+
+test("expectedTiers supports empty maps, null/undefined rename, slot prune/rename COW identity, and own keys", () => {
+  const empty: TierBadges = {};
+  const bundles: BundleMap = {
+    multi: {
+      slots: {
+        small: { harness: "codex", model: "m-s" },
+        medium: { harness: "claude", model: "m-m" },
+      },
+    },
+    other: {
+      slots: {
+        large: { harness: "agy", model: "o-l" },
+      },
+    },
+    single: { harness: "codex", model: "s" },
+  };
+  assert.equal(expectedTiers(empty, bundles), empty);
+  assert.equal(expectedTiers(empty, bundles, null), empty);
+  assert.equal(expectedTiers(empty, bundles, undefined), empty);
+  assert.deepEqual(expectedTiers(null, bundles), {});
+  assert.deepEqual(expectedTiers(undefined, null), {});
+
+  const smallEntry = Object.freeze({ mode: "harness" as const });
+  const medEntry = Object.freeze({ mode: "custom" as const, color: "#AbCdEf" });
+  const otherEntry = Object.freeze({ mode: "custom" as const, color: "#223344" });
+  const multiSlots = Object.freeze({ small: smallEntry, medium: medEntry });
+  const otherSlots = Object.freeze({ large: otherEntry });
+  const saved: TierBadges = Object.freeze({ multi: multiSlots, other: otherSlots });
+
+  // Unchanged inputs return exact saved identity across null/undefined/noop/unrelated rename.
+  assert.equal(expectedTiers(saved, bundles), saved);
+  assert.equal(expectedTiers(saved, bundles, null), saved);
+  assert.equal(expectedTiers(saved, bundles, { from: "missing", to: "next" }), saved);
+  assert.equal(expectedTiers(saved, bundles, { from: "multi", to: "multi" }), saved);
+
+  // Empty slot map on saved is pruned even when the bundle exists.
+  assert.deepEqual(expectedTiers({ multi: {} }, bundles), {});
+
+  // Removing a single slot creates a new slot map for multi, reuses retained entry & sibling slot map.
+  const slotPruned = expectedTiers(saved, {
+    multi: { slots: { small: { harness: "codex" }, medium: null } },
+    other: { slots: { large: { harness: "agy" } } },
+  });
+  assert.notEqual(slotPruned, saved);
+  assert.notEqual(slotPruned.multi, saved.multi);
+  assert.equal(slotPruned.multi?.small, smallEntry);
+  assert.equal(slotPruned.other, otherSlots);
+  assert.deepEqual(slotPruned, { multi: { small: { mode: "harness" } }, other: { large: { mode: "custom", color: "#223344" } } });
+  assert.deepEqual(Object.keys(saved.multi!), ["small", "medium"]);
+
+  // Converting multi to single-slot drops its tier overrides while reusing unaffected bundles.
+  const bundlePruned = expectedTiers(saved, {
+    multi: { harness: "codex" },
+    other: { slots: { large: { harness: "agy" } } },
+  });
+  assert.notEqual(bundlePruned, saved);
+  assert.equal("multi" in bundlePruned, false);
+  assert.equal(bundlePruned.other, otherSlots);
+
+  // Renaming when all slots survive reuses the entire slot map by identity.
+  const fullRenamed = expectedTiers(
+    saved,
+    {
+      renamed: { slots: { small: { harness: "codex" }, medium: { harness: "claude" } } },
+      other: { slots: { large: { harness: "agy" } } },
+    },
+    { from: "multi", to: "renamed" },
+  );
+  assert.notEqual(fullRenamed, saved);
+  assert.equal(fullRenamed.renamed, multiSlots);
+  assert.equal(fullRenamed.other, otherSlots);
+  assert.equal("multi" in saved, true);
+
+  // Renaming when only a subset of slots exists on target prunes cleanly without mutating saved.
+  const partialRenamed = expectedTiers(
+    saved,
+    {
+      renamed: { slots: { small: { harness: "codex" } } },
+      other: { slots: { large: { harness: "agy" } } },
+    },
+    { from: "multi", to: "renamed" },
+  );
+  assert.notEqual(partialRenamed, saved);
+  assert.notEqual(partialRenamed.renamed, multiSlots);
+  assert.equal(partialRenamed.renamed?.small, smallEntry);
+  assert.equal("medium" in (partialRenamed.renamed ?? {}), false);
+  assert.equal(partialRenamed.other, otherSlots);
+
+  // Renaming to a single-slot or absent bundle drops source tiers.
+  const singleRenamed = expectedTiers(saved, { ...bundles, dest: { harness: "codex" } }, { from: "multi", to: "dest" });
+  assert.deepEqual(singleRenamed, { other: { large: { mode: "custom", color: "#223344" } } });
+  assert.equal(singleRenamed.other, otherSlots);
+
+  // Own-keys check: prototype "constructor" is ignored as both bundle slug and slot size.
+  const ctorTiers: TierBadges = { constructor: { small: { mode: "harness" as const } } };
+  assert.deepEqual(expectedTiers(ctorTiers, {}), {});
+  assert.equal(expectedTiers(ctorTiers, { constructor: { slots: { small: { harness: "codex" } } } }), ctorTiers);
+});
+
+test("sameBadges and sameTiers compare own keys without sorting, ignore color case and tier text", () => {
+  // Empty / null / undefined equivalence and identity.
+  assert.equal(sameBadges({}, {}), true);
+  assert.equal(sameBadges(null, undefined), true);
+  assert.equal(sameBadges({}, null), true);
+  assert.equal(sameTiers({}, {}), true);
+  assert.equal(sameTiers(null, undefined), true);
+  assert.equal(sameTiers({}, null), true);
+
+  // Badge comparison: insertion order independent, color case-insensitive, text case-sensitive.
+  const b1: Badges = {
+    alpha: { text: "AL", color: "#AbCdEf" },
+    beta: { text: "BE", color: "#112233" },
+  };
+  const b2: Badges = {
+    beta: { text: "BE", color: "#112233" },
+    alpha: { text: "AL", color: "#abcdef" },
+  };
+  assert.equal(sameBadges(b1, b1), true);
+  assert.equal(sameBadges(b1, b2), true);
+  assert.equal(sameBadges(b1, { alpha: { text: "al", color: "#abcdef" }, beta: b1.beta! }), false);
+  assert.equal(sameBadges(b1, { alpha: { text: "AL", color: "#000000" }, beta: b1.beta! }), false);
+  assert.equal(sameBadges(b1, { alpha: b1.alpha! }), false);
+  assert.equal(sameBadges({ constructor: { text: "CN", color: "#123456" } }, {}), false);
+  assert.equal(
+    sameBadges({ constructor: { text: "CN", color: "#123456" } }, { constructor: { text: "CN", color: "#123456" } }),
+    true,
+  );
+
+  // Tier comparison: insertion order independent, color case-insensitive, legacy tier text ignored.
+  const t1: TierBadges = {
+    alpha: {
+      small: { mode: "harness" },
+      medium: { mode: "custom", color: "#AbCdEf" },
+    },
+    beta: {
+      large: { mode: "custom", color: "#123456" },
+    },
+  };
+  const t2: TierBadges = {
+    beta: {
+      large: { mode: "custom", color: "#123456" },
+    },
+    alpha: {
+      medium: { mode: "custom", color: "#abcdef" },
+      small: { mode: "harness" },
+    },
+  };
+  assert.equal(sameTiers(t1, t1), true);
+  assert.equal(sameTiers(t1, t2), true);
+
+  // Legacy tier text property attached at runtime does not affect equality.
+  const legacyText = {
+    alpha: {
+      small: { mode: "harness", text: "S1" },
+      medium: { mode: "custom", text: "M2", color: "#abcdef" },
+    },
+    beta: {
+      large: { mode: "custom", text: "L3", color: "#123456" },
+    },
+  } as unknown as TierBadges;
+  assert.equal(sameTiers(t1, legacyText), true);
+
+  // Mode, color, slot key, and prototype key mismatches return false.
+  assert.equal(
+    sameTiers(t1, {
+      alpha: { small: { mode: "custom", color: "#123456" }, medium: t1.alpha!.medium },
+      beta: t1.beta!,
+    }),
+    false,
+  );
+  assert.equal(
+    sameTiers(t1, {
+      alpha: { small: { mode: "harness" }, medium: { mode: "custom", color: "#654321" } },
+      beta: t1.beta!,
+    }),
+    false,
+  );
+  assert.equal(sameTiers(t1, { alpha: { small: { mode: "harness" } }, beta: t1.beta! }), false);
+  assert.equal(sameTiers({ constructor: { small: { mode: "harness" as const } } }, {}), false);
+  assert.equal(
+    sameTiers({ constructor: { small: { mode: "harness" as const } } }, { other: { small: { mode: "harness" } } }),
+    false,
+  );
+  assert.equal(
+    sameTiers({ alpha: { constructor: { mode: "harness" } } } as unknown as TierBadges, { alpha: {} }),
+    false,
+  );
 });

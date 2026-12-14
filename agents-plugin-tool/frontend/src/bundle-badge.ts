@@ -23,6 +23,20 @@ export interface TierBadge {
 
 export type TierBadges = Record<string, Partial<Record<TierSize, TierBadge>>>;
 
+/** Minimal routing bundle shape needed for badge/tier draft pruning. */
+export interface BundleDescriptor {
+  slots?: Record<string, unknown> | null;
+  [key: string]: unknown;
+}
+
+export type BundleMap = Record<string, BundleDescriptor | null | undefined>;
+
+/** Pending bundle rename staged in the Settings tier-routing draft. */
+export interface BundleRename {
+  from: string;
+  to: string;
+}
+
 /** Options for apply(): the bundle slug, partial badge overrides, and hover metadata. */
 export interface ApplyOptions extends Partial<Badge> {
   slug: string;
@@ -62,8 +76,20 @@ export function validSize(size: unknown): size is TierSize {
   return size === "small" || size === "medium" || size === "large" || size === "xlarge";
 }
 
+function isRecord(obj: unknown): obj is Record<string, unknown> {
+  return !!obj && typeof obj === "object" && !Array.isArray(obj);
+}
+
 function hasOwn(obj: unknown, key: string): obj is Record<string, unknown> {
-  return !!obj && typeof obj === "object" && !Array.isArray(obj) && Object.prototype.hasOwnProperty.call(obj, key);
+  return isRecord(obj) && Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function setOwn(obj: Record<string, unknown>, key: string, value: unknown): void {
+  if (key === "__proto__") {
+    Object.defineProperty(obj, key, { value, enumerable: true, configurable: true, writable: true });
+  } else {
+    obj[key] = value;
+  }
 }
 
 function concreteHarness(harness: unknown): boolean {
@@ -331,4 +357,165 @@ export function sync(span: HTMLElement, slug: unknown, badge: unknown, title?: s
   if (wantText) opts.text = wantText;
   if (wantColor) opts.color = wantColor;
   return apply(span, opts);
+}
+
+function hasBundle(bundles: Record<string, unknown> | null, slug: string): boolean {
+  return !!bundles && hasOwn(bundles, slug) && Boolean(bundles[slug]);
+}
+
+function pruneTierSlots(
+  bundles: Record<string, unknown> | null,
+  slug: string,
+  rawSlots: unknown,
+): Partial<Record<TierSize, TierBadge>> | null {
+  if (!bundles || !hasOwn(bundles, slug) || !isRecord(rawSlots)) return null;
+  const bundle = bundles[slug];
+  if (!isRecord(bundle) || !isRecord(bundle.slots)) return null;
+  const slots = bundle.slots;
+  const sizes = Object.keys(rawSlots);
+  if (sizes.length === 0) return null;
+  let changed = false;
+  const keptEntries: [TierSize, TierBadge][] = [];
+  for (const size of sizes) {
+    if (!validSize(size) || !hasOwn(slots, size) || !slots[size]) {
+      changed = true;
+      continue;
+    }
+    const entry = rawSlots[size];
+    if (!isRecord(entry)) {
+      changed = true;
+      continue;
+    }
+    keptEntries.push([size, entry as unknown as TierBadge]);
+  }
+  if (!changed) return rawSlots as Partial<Record<TierSize, TierBadge>>;
+  if (keptEntries.length === 0) return null;
+  const kept: Partial<Record<TierSize, TierBadge>> = {};
+  for (const [size, entry] of keptEntries) kept[size] = entry;
+  return kept;
+}
+
+/**
+ * Projects what the daemon keeps when a save omits badges (saved badges moved
+ * by rename and pruned to bundles). Copy-on-write: returns saved by identity
+ * when unchanged and reuses retained badge entries.
+ */
+export function expectedBadges(
+  saved: Badges | null | undefined,
+  bundles: BundleMap | null | undefined,
+  rename?: BundleRename | null,
+): Badges {
+  if (!isRecord(saved)) return {};
+  const bundleMap = isRecord(bundles) ? bundles : null;
+  const pr = rename && typeof rename.from === "string" && typeof rename.to === "string" ? rename : null;
+  const isRename = Boolean(pr && pr.from !== pr.to);
+  let changed = false;
+  const keptEntries: [string, Badge][] = [];
+  for (const slug of Object.keys(saved)) {
+    if (isRename && pr && slug === pr.from) {
+      changed = true;
+      continue;
+    }
+    const entry = hasBundle(bundleMap, slug) ? saved[slug] : undefined;
+    if (entry) keptEntries.push([slug, entry]);
+    else changed = true;
+  }
+  if (!changed) return saved;
+  const out: Badges = {};
+  for (const [slug, entry] of keptEntries) setOwn(out, slug, entry);
+  if (isRename && pr && hasOwn(saved, pr.from) && hasBundle(bundleMap, pr.to)) {
+    const moved = saved[pr.from];
+    if (moved) setOwn(out, pr.to, moved);
+  }
+  return out;
+}
+
+/**
+ * Projects what the daemon keeps when a save omits tier_badges (saved tier
+ * badges moved by rename and pruned to multi-tier bundle slots). Copy-on-write:
+ * returns saved by identity when unchanged and reuses retained slot maps/entries.
+ */
+export function expectedTiers(
+  saved: TierBadges | null | undefined,
+  bundles: BundleMap | null | undefined,
+  rename?: BundleRename | null,
+): TierBadges {
+  if (!isRecord(saved)) return {};
+  const bundleMap = isRecord(bundles) ? bundles : null;
+  const pr = rename && typeof rename.from === "string" && typeof rename.to === "string" ? rename : null;
+  const isRename = Boolean(pr && pr.from !== pr.to);
+  let changed = false;
+  const keptEntries: [string, Partial<Record<TierSize, TierBadge>>][] = [];
+  for (const slug of Object.keys(saved)) {
+    if (isRename && pr && slug === pr.from) {
+      changed = true;
+      continue;
+    }
+    const rawSlots = saved[slug];
+    const kept = pruneTierSlots(bundleMap, slug, rawSlots);
+    if (kept !== rawSlots) changed = true;
+    if (kept) keptEntries.push([slug, kept]);
+  }
+  if (!changed) return saved;
+  const out: TierBadges = {};
+  for (const [slug, slots] of keptEntries) setOwn(out, slug, slots);
+  if (isRename && pr && hasOwn(saved, pr.from)) {
+    const moved = pruneTierSlots(bundleMap, pr.to, saved[pr.from]);
+    if (moved) setOwn(out, pr.to, moved);
+  }
+  return out;
+}
+
+function sameHex(a: unknown, b: unknown): boolean {
+  const sa = typeof a === "string" ? a.toLowerCase() : "";
+  const sb = typeof b === "string" ? b.toLowerCase() : "";
+  return sa === sb;
+}
+
+function sameMapEntries(
+  a: unknown,
+  b: unknown,
+  equalEntry: (va: unknown, vb: unknown) => boolean,
+): boolean {
+  const mapA = isRecord(a) ? a : null;
+  const mapB = isRecord(b) ? b : null;
+  if (mapA === mapB) return true;
+  const keysA = mapA ? Object.keys(mapA) : [];
+  const keysB = mapB ? Object.keys(mapB) : [];
+  if (keysA.length !== keysB.length) return false;
+  if (keysA.length === 0) return true;
+  if (!mapA || !mapB) return false;
+  for (const key of keysA) {
+    if (!hasOwn(mapB, key)) return false;
+    const va = mapA[key];
+    const vb = mapB[key];
+    if (va !== vb && !equalEntry(va, vb)) return false;
+  }
+  return true;
+}
+
+/**
+ * Compares two bundle badge maps using own keys without sorting; text is
+ * exact and #RRGGBB color is case-insensitive.
+ */
+export function sameBadges(a: Badges | null | undefined, b: Badges | null | undefined): boolean {
+  return sameMapEntries(a, b, (ba, bb) => {
+    if (!isRecord(ba) || !isRecord(bb)) return false;
+    const textA = typeof ba.text === "string" ? ba.text : "";
+    const textB = typeof bb.text === "string" ? bb.text : "";
+    return textA === textB && sameHex(ba.color, bb.color);
+  });
+}
+
+/**
+ * Compares two per-tier badge maps using own keys without sorting; compares
+ * mode and case-insensitive #RRGGBB color (ignoring any legacy tier text).
+ */
+export function sameTiers(a: TierBadges | null | undefined, b: TierBadges | null | undefined): boolean {
+  return sameMapEntries(a, b, (sa, sb) =>
+    sameMapEntries(sa, sb, (xa, xb) => {
+      if (!isRecord(xa) || !isRecord(xb)) return false;
+      return xa.mode === xb.mode && sameHex(xa.color, xb.color);
+    }),
+  );
 }
