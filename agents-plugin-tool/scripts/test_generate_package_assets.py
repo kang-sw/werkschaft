@@ -316,7 +316,9 @@ class GenerationTests(unittest.TestCase):
         args = [sys.executable, str(SCRIPT), '--checkout', str(self.repo), '--output', str(self.output)]
         proc = subprocess.run(args + ['--check'], capture_output=True)
         self.assertEqual(proc.returncode, 1)
-        self.assertIn(b'generate-package-assets.py', proc.stderr)
+        self.assertIn(b'embedded package assets missing/stale/extra', proc.stderr)
+        self.assertIn(b'gitignored', proc.stderr)
+        self.assertIn(b'python3 agents-plugin-tool/scripts/generate-package-assets.py', proc.stderr)
         data = subprocess.check_output(args + ['--inventory'])
         self.assertEqual(data, generator.inventory_bytes(generator.package_files(self.repo)))
         self.assertFalse(self.output.exists())
