@@ -366,19 +366,6 @@
     "261213-feat-frontend-composite-accumulation-budget-gate": {
       "registered_at": "2026-12-13T02:34:52Z"
     },
-    "261214-bug-ci-test-harness-races-and-shard-diagnostics": {
-      "registered_at": "2026-12-14T01:33:42Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T01:38:56Z",
-        "impl": {
-          "branch": "impl/develop/duo-dizzy-flap"
-        }
-      }
-    },
     "261214-bug-compaction-hard-cap-latch-and-post-cap-drain": {
       "registered_at": "2026-12-14T01:01:20Z",
       "lease": {
@@ -391,6 +378,9 @@
           "branch": "impl/develop/wand-same-till"
         }
       }
+    },
+    "261214-bug-windows-prune-samefile-lazy-fileid": {
+      "registered_at": "2026-12-14T02:16:15Z"
     },
     "261214-feat-ci-release-force-publish-workflow-dispatch": {
       "registered_at": "2026-12-14T01:33:39Z"
