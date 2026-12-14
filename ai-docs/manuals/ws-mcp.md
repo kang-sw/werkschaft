@@ -3126,9 +3126,9 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 - **Reason:** optional `reason` string (T0 additive; callers should always pass a brief explanation of why the lock is needed). Precedence: normalized explicit `reason` > normalized `toolCallReason(ctx)` fallback (`summary`, `toolSummary`, `tool_summary`). `normalizeLockedReason` strips invalid UTF-8, collapses whitespace, control, and Unicode `Cf` format runes to single spaces, and truncates to at most 512 valid UTF-8 bytes. Persisted as additive schema-1 `call_reason` columns on `exec_jobs` and `lock_history`, and projected to the dashboard Locks view as `call_reason` (distinct from lock outcome/guard `reason`).
 - **Scheduling:** `exclusive` (boolean), `priority` (`"normal"` default | `"user"`), `job_breakaway` (boolean, Windows-only).
 
-**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`; `writeHostedMetaWithOptions`, `writeHostedLockedPIDs`, `formatHostedList`, and launch hint in `agents-plugin-tool/internal/mcp/server_exec_hosted.go`):
+**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`, metadata, list, and launch hint in `agents-plugin-tool/internal/mcp/server_exec_hosted.go`):
 
-`exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run` (except the PID split below), plus these lock lines in order (emitted only for locked jobs; unlocked `exec.shell`/`exec.run` replies remain byte-identical with plain `pid:` when non-zero, no lock lines, and no PID lines in `exec.list`):
+`exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run` (with `holder_pid` and optional `payload_pid` replacing `pid`), plus these lock lines in order (emitted only for locked jobs, while unlocked `exec.shell`/`exec.run` replies remain byte-identical with plain `pid` when known, no lock lines, and no PID lines in `exec.list`):
 
 1. `lock_state: <state>` (`queued` | `syncing` | `running` | `fetching` | `done` | `stopped`)
 2. `queue_position: <n>` (only when `lock_state` is `queued`)
@@ -3143,16 +3143,15 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 11. `lock_notice: <notice>` (when non-empty)
 12. `hint: pass reason with a brief explanation of why this job needs the lock.` (launch reply only, when resolved `CallReason` is empty; never replaces `lock_outcome` or `lock_notice`, and omitted from `exec.tail`, `exec.stop`, `exec.list`, and unlocked `exec.shell`/`exec.run` replies)
 
-**Locked PID split (`holder_pid:` / `payload_pid:`):** For locked jobs (`LockDomain != ""`), `exec.locked`, `exec.tail` (including pattern search), and `exec.stop` replace plain `pid:` after `cwd:` with `writeHostedLockedPIDs`, and `exec.list` (`formatHostedList`) emits the same lines immediately after `formatHostedLock`:
+For locked jobs, `exec.locked`, `exec.tail` (including pattern search), and `exec.stop` emit `holder_pid` and optional `payload_pid` after `cwd` replacing `pid`. `exec.list` emits the same `holder_pid` and optional `payload_pid` lines immediately after the lock fields for locked jobs. Both PIDs appear only when known and are omitted when unknown. After a job exits, any reported `holder_pid` and `payload_pid` are historical values retained for inspection.
 
-- `holder_pid: <n>` — emitted when `v.PID != 0` (the Core holder PID for in-process `ws-mcp lock`, or the native lock controller PID under native fallback).
-- `payload_pid: <n>` — optional; emitted when `v.PayloadPID != 0` and omitted cleanly when `0`:
-  - **Local `run` and remote `mode: "hold"`:** populated once local lock admission (`Admit`) returns `nil` — the `/bin/sh` gate `Identity.PID` (exec'd in place) on POSIX or `payloadCmd.Process.Pid` on Windows (for remote `--hold`, the local anchor's admitted payload PID from `startLocalHold`).
-  - **Queued and pre-admission failures:** stays `0` (omitted) while queued, after `Abort`, or on pre-admission launch failures (`LookPath` exit `127`, `PayloadStartError` exit `126`).
-  - **Remote `run` (and remote `probe`):** stays `0` (omitted) because the payload runs on the remote host rather than a local anchor.
-  - **Native `ws-mcp lock` fallback:** when `holderLockStarter.matches` fails and `ws-mcp lock` runs as a separate native child, no `PayloadPIDNotifier` is attached, so `holder_pid:` reports the native controller PID and `payload_pid:` is omitted.
-  - **POSIX late `exec` failure:** on POSIX, `unixAnchor.Admit` succeeds once `"G\n"` is written; if the gate's runtime `exec "$@"` fails afterward (past the `anchorExecutableFormat` pre-check), the job exits `126` while `payload_pid:` already reports the gate PID.
-  - **Exit and daemon restart durability:** `payload_pid` is persisted in SQLite `exec_jobs` (T0 additive `payload_pid INTEGER NOT NULL DEFAULT 0` at `hostedStoreSchemaVersion = 1`) and retained on `wsholdergo.Status` / `wsholder.ChildStatus` across child exit and daemon restarts (`Hosted.Start`, `reconcileUnlisted`, and replay/attach status refresh), so `exec.tail`, `exec.stop`, and `exec.list` keep reporting `holder_pid:` and `payload_pid:` after exit or restart.
+- `holder_pid: <n>` reports the Core holder PID for in-process `ws-mcp lock` jobs, or the native lock controller PID under the native fallback.
+- `payload_pid: <n>` is optional and appears once local lock admission succeeds for local `run` and remote `mode: "hold"` jobs (reporting the admitted local payload PID on POSIX or Windows, or the admitted local hold PID for remote `hold`).
+- `payload_pid` is omitted while a job is queued, after lock abort (`125`), or on pre-admission launch failures (executable lookup failure `127` or pre-admission start failure `126`).
+- `payload_pid` is omitted for remote `run` and remote `probe` jobs because the payload runs on the remote host.
+- `payload_pid` is omitted under the native `ws-mcp lock` fallback when `ws-mcp lock` runs as a separate native child, leaving `holder_pid` as the native controller PID.
+- On POSIX, once the admission gate opens, a late runtime `exec` failure exits with a nonzero, shell-specific code (for example, macOS can return `1` for a missing interpreter) while `payload_pid` already reports the gate PID.
+- `payload_pid` is persisted in the job store and retained across child exit and daemon restarts, so `exec.tail`, `exec.stop`, and `exec.list` continue to report `holder_pid` and `payload_pid` after exit or restart.
 
 `fetch_error:` is a T0 additive line (older parsers ignore unknown lines), and `lock_notice:` now always preserves the lane-profile/stored notice instead of being overwritten by a fetch error.
 
