@@ -64,7 +64,6 @@ func TestArchiveRealRunnerHostedClosure(t *testing.T) {
 					if id == "a" && mode == "static-pins" {
 						rec.ClosedAt = "2026-12-02T00:00:00Z"
 						rec.Mail = []string{"retained mail"}
-						rec.PendingReports = []wsagent.PendingReport{{ID: "retained-report"}}
 					}
 					if id == "b" {
 						rec.ClosedAt = "2026-12-02T00:00:00Z"
