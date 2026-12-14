@@ -233,6 +233,11 @@ func (s *SessionMigrationStores) resolveWorktreePoolValue(root string, keys []st
 	}
 	adapter := sessionConfigAdapter{s: s.sessions}
 	resolver := wsconfig.NewResolver(wsconfig.Options{RepoRoot: root}, builtinConfigDefaults(), adapter, adapter)
+	// Validate the config files once: a malformed file would otherwise be
+	// re-read and re-rejected for every key below.
+	if err := resolver.Check(); err != nil {
+		return ""
+	}
 	for _, raw := range keys {
 		k := strings.TrimSpace(raw)
 		if k == "" {
@@ -351,20 +356,27 @@ func (s *SessionMigrationStores) CopyWhiteboard(ctx context.Context, src, dst ws
 		return err
 	}
 
-	rewritten, err := rewriteWhiteboardArchive(archiveBytes, srcReplyID, dstReplyID)
-	if err != nil {
-		return fmt.Errorf("copy whiteboard: rewrite archive: %w", err)
-	}
-
 	tmpDir, err := os.MkdirTemp("", "ws-board-migrate-*")
 	if err != nil {
 		return fmt.Errorf("copy whiteboard: create temp dir: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
 	zipPath := filepath.Join(tmpDir, "board.zip")
-	if err := writePrivateFileExclusive(zipPath, rewritten); err != nil {
-		return fmt.Errorf("copy whiteboard: write temp archive: %w", err)
+	zf, err := os.OpenFile(zipPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("copy whiteboard: create temp archive: %w", err)
 	}
+	rewriteErr := rewriteWhiteboardArchive(zf, archiveBytes, srcReplyID, dstReplyID, whiteboardMigrationArchiveMaxBytes)
+	closeErr := zf.Close()
+	if rewriteErr != nil {
+		return fmt.Errorf("copy whiteboard: rewrite archive: %w", rewriteErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("copy whiteboard: write temp archive: %w", closeErr)
+	}
+	// The rewritten archive is on disk; drop the export before the load
+	// reads it back so the two copies are never resident together.
+	archiveBytes = nil
 
 	dstDir := s.boards.boardDirForReplyID(dstReplyID)
 	err = s.boards.useDirectoryQuiet(dstDir, dst.Root, dst.WSKey, nil, false, func(slot *whiteboardSlot) error {
@@ -384,39 +396,66 @@ func (s *SessionMigrationStores) CopyWhiteboard(ctx context.Context, src, dst ws
 	return nil
 }
 
-func writePrivateFileExclusive(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+// whiteboardMigrationArchiveMaxBytes bounds the total inflated size of a
+// whiteboard archive a migration rewrites. It mirrors wswhiteboard's own
+// archive limit (archiveMaxBytes), which ExportArchive and the archive load
+// already enforce, so a board that exports and loads also migrates.
+const whiteboardMigrationArchiveMaxBytes int64 = 128 << 20
+
+// errWhiteboardArchiveTooLarge refuses an archive that inflates past the
+// migration limit.
+var errWhiteboardArchiveTooLarge = errors.New("whiteboard archive inflates past the migration limit")
+
+// rewriteWhiteboardArchive streams archiveBytes' members into a new zip
+// written to out: exact /s/<srcReplyID>/attachment/<name> URLs inside
+// <topic>/log.jsonl and <topic>/panels/*.json are rewritten, reserved
+// revision receipts under t2147483647/panels/ are omitted, meta.json has
+// metadata_revision and stale_nudge_revision cleared (so LoadNewBoardDB
+// starts with clean revision_receipts) and topics[i].log_bytes updated when a
+// log's byte length changed, and every other member (including
+// _mockups/*.zip) is copied byte-identical. Only one rewritten member and
+// meta.json are resident at a time; meta.json is written last, once the
+// rewritten log lengths are known. Members inflating past limit in total are
+// refused with errWhiteboardArchiveTooLarge.
+func rewriteWhiteboardArchive(out io.Writer, archiveBytes []byte, srcReplyID, dstReplyID string, limit int64) error {
+	zr, err := zip.NewReader(bytes.NewReader(archiveBytes), int64(len(archiveBytes)))
 	if err != nil {
 		return err
 	}
-	_, writeErr := f.Write(data)
-	closeErr := f.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	return closeErr
-}
-
-// rewriteWhiteboardArchive rewrites exact /s/<srcReplyID>/attachment/<name>
-// URLs inside <topic>/log.jsonl and <topic>/panels/*.json, omits reserved
-// revision receipts under t2147483647/panels/ and clears metadata_revision and
-// stale_nudge_revision in meta.json so LoadNewBoardDB starts with clean
-// revision_receipts, updates meta.json's topics[i].log_bytes when a log's
-// byte length changed, and copies all other members (including _mockups/*.zip)
-// byte-identical.
-func rewriteWhiteboardArchive(archiveBytes []byte, srcReplyID, dstReplyID string) ([]byte, error) {
-	zr, err := zip.NewReader(bytes.NewReader(archiveBytes), int64(len(archiveBytes)))
-	if err != nil {
-		return nil, err
-	}
-
-	type member struct {
-		name string
-		data []byte
-	}
-	members := make([]member, 0, len(zr.File))
+	zw := zip.NewWriter(out)
 	logLens := make(map[string]int64)
-	metaIdx := -1
+	var metaName string
+	var metaRaw []byte
+	var total int64
+
+	// readMember reads f whole, counting it against limit.
+	readMember := func(f *zip.File) ([]byte, error) {
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("open archive member %s: %w", f.Name, err)
+		}
+		raw, readErr := io.ReadAll(&io.LimitedReader{R: rc, N: limit - total + 1})
+		closeErr := rc.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("read archive member %s: %w", f.Name, readErr)
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("close archive member %s: %w", f.Name, closeErr)
+		}
+		total += int64(len(raw))
+		if total > limit {
+			return nil, fmt.Errorf("archive member %s: %w (%d bytes)", f.Name, errWhiteboardArchiveTooLarge, limit)
+		}
+		return raw, nil
+	}
+	writeMember := func(name string, data []byte) error {
+		w, err := zw.Create(name)
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(data)
+		return err
+	}
 
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
@@ -428,63 +467,78 @@ func rewriteWhiteboardArchive(archiveBytes []byte, srcReplyID, dstReplyID string
 		if len(parts) == 3 && parts[0] == whiteboardRevisionDir && parts[1] == "panels" {
 			continue
 		}
-		rc, err := f.Open()
-		if err != nil {
-			return nil, fmt.Errorf("open archive member %s: %w", f.Name, err)
-		}
-		raw, readErr := io.ReadAll(rc)
-		closeErr := rc.Close()
-		if readErr != nil {
-			return nil, fmt.Errorf("read archive member %s: %w", f.Name, readErr)
-		}
-		if closeErr != nil {
-			return nil, fmt.Errorf("close archive member %s: %w", f.Name, closeErr)
-		}
-
-		data := raw
 		switch {
 		case name == "meta.json":
-			metaIdx = len(members)
+			raw, err := readMember(f)
+			if err != nil {
+				return err
+			}
+			metaName, metaRaw = f.Name, raw
 		case len(parts) == 2 && isWhiteboardTopicDir(parts[0]) && parts[1] == "log.jsonl":
-			rewritten, err := rewriteJSONLAttachmentURLs(raw, srcReplyID, dstReplyID)
+			raw, err := readMember(f)
 			if err != nil {
-				return nil, fmt.Errorf("rewrite %s: %w", name, err)
+				return err
 			}
-			data = rewritten
+			data, err := rewriteJSONLAttachmentURLs(raw, srcReplyID, dstReplyID)
+			if err != nil {
+				return fmt.Errorf("rewrite %s: %w", name, err)
+			}
 			logLens[parts[0]] = int64(len(data))
-		case len(parts) == 3 && isWhiteboardTopicDir(parts[0]) && parts[1] == "panels" && strings.HasSuffix(parts[2], ".json"):
-			rewritten, err := rewriteJSONDocAttachmentURLs(raw, srcReplyID, dstReplyID)
-			if err != nil {
-				return nil, fmt.Errorf("rewrite %s: %w", name, err)
+			if err := writeMember(f.Name, data); err != nil {
+				return err
 			}
-			data = rewritten
+		case len(parts) == 3 && isWhiteboardTopicDir(parts[0]) && parts[1] == "panels" && strings.HasSuffix(parts[2], ".json"):
+			raw, err := readMember(f)
+			if err != nil {
+				return err
+			}
+			data, err := rewriteJSONDocAttachmentURLs(raw, srcReplyID, dstReplyID)
+			if err != nil {
+				return fmt.Errorf("rewrite %s: %w", name, err)
+			}
+			if err := writeMember(f.Name, data); err != nil {
+				return err
+			}
+		default:
+			if err := copyArchiveMember(zw, f, limit, &total); err != nil {
+				return err
+			}
 		}
-		members = append(members, member{name: f.Name, data: data})
 	}
 
-	if metaIdx >= 0 {
-		updated, err := rewriteBoardMetaJSON(members[metaIdx].data, logLens)
+	if metaName != "" {
+		updated, err := rewriteBoardMetaJSON(metaRaw, logLens)
 		if err != nil {
-			return nil, fmt.Errorf("rewrite meta.json: %w", err)
+			return fmt.Errorf("rewrite meta.json: %w", err)
 		}
-		members[metaIdx].data = updated
+		if err := writeMember(metaName, updated); err != nil {
+			return err
+		}
 	}
+	return zw.Close()
+}
 
-	var out bytes.Buffer
-	zw := zip.NewWriter(&out)
-	for _, m := range members {
-		w, err := zw.Create(m.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := w.Write(m.data); err != nil {
-			return nil, err
-		}
+// copyArchiveMember streams f unchanged into a new zw member, counting its
+// inflated bytes against limit in *total.
+func copyArchiveMember(zw *zip.Writer, f *zip.File, limit int64, total *int64) error {
+	rc, err := f.Open()
+	if err != nil {
+		return fmt.Errorf("open archive member %s: %w", f.Name, err)
 	}
-	if err := zw.Close(); err != nil {
-		return nil, err
+	defer rc.Close()
+	w, err := zw.Create(f.Name)
+	if err != nil {
+		return err
 	}
-	return out.Bytes(), nil
+	n, err := io.Copy(w, &io.LimitedReader{R: rc, N: limit - *total + 1})
+	*total += n
+	if err != nil {
+		return fmt.Errorf("copy archive member %s: %w", f.Name, err)
+	}
+	if *total > limit {
+		return fmt.Errorf("archive member %s: %w (%d bytes)", f.Name, errWhiteboardArchiveTooLarge, limit)
+	}
+	return nil
 }
 
 func isWhiteboardTopicDir(dir string) bool {
@@ -920,11 +974,11 @@ func (s *SessionMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey 
 	})
 }
 
-// TransferMail atomically moves srcReplyID's pending mail onto dstReplyID's
-// mailbox queue: claimed texts (older, already claimed earlier) parsed back
-// via parseMailText and enqueued first, then every still-queued envelope from
-// srcReplyID's queue, all in one Store().Update transaction, followed by a
-// mailbox wake. Empty claimed and empty source queue is a no-op.
+// TransferMail atomically moves srcReplyID's pending mail onto the head of
+// dstReplyID's mailbox queue (see LeadMailbox.TransferMail): claimed texts
+// parsed back via parseMailText, then srcReplyID's reply-id queue, then the
+// queues of named inboxes srcReplyID owns, all in one Store().Update
+// transaction, followed by a mailbox wake. Nothing pending is a no-op.
 func (s *SessionMigrationStores) TransferMail(ctx context.Context, srcReplyID, dstReplyID string, claimed []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -936,10 +990,15 @@ func (s *SessionMigrationStores) TransferMail(ctx context.Context, srcReplyID, d
 }
 
 // TransferMail atomically moves srcReplyID's pending mail onto dstReplyID's
-// reply-id queue in a single mailbox store transaction: parsed claimed texts
-// first (preserving their order), followed by every still-queued envelope
-// claimed from srcReplyID (preserving queue order), then wakes the mailbox.
-// Empty claimed and empty source queue is a no-op without waking.
+// reply-id queue in a single mailbox store transaction, then wakes the
+// mailbox. The moved mail goes ahead of anything already queued for
+// dstReplyID (mail redirected there once the Move's redirect was recorded is
+// newer), in this order: parsed claimed texts (preserving their order), every
+// envelope still queued for srcReplyID (preserving queue order), then every
+// envelope queued in a named inbox whose presence owner is srcReplyID's
+// session (store path, then name order; each queue's order preserved). Named
+// queues other sessions own are untouched. Moved envelopes lose any
+// collection hold. Nothing pending is a no-op without waking.
 func (m *LeadMailbox) TransferMail(srcReplyID, dstReplyID string, claimed []string) error {
 	if m == nil || m.server == nil {
 		return fmt.Errorf("transfer mail: mailbox is not configured")
@@ -958,24 +1017,48 @@ func (m *LeadMailbox) TransferMail(srcReplyID, dstReplyID string, claimed []stri
 		parsed = append(parsed, parseMailText(text))
 	}
 
+	store := m.server.mailboxPaths().Store()
+	// The named stores the state holds. A named inbox the source owns was
+	// written (its presence registered) long before the Move, so it is listed.
+	_, namedPaths, err := store.QueuePaths()
+	if err != nil {
+		return err
+	}
+
 	moved := false
-	if err := m.server.mailboxPaths().Store().Update("migrate", func(tx *wsmailbox.Tx) error {
-		for _, env := range parsed {
-			if err := tx.Enqueue("", dstReplyID, env, nil); err != nil {
-				return err
-			}
-			moved = true
-		}
+	if err := store.Update("migrate", func(tx *wsmailbox.Tx) error {
+		moved = false
+		transferred := append([]wsmailbox.Envelope(nil), parsed...)
 		queued, err := tx.ClaimQueue("", srcReplyID, false)
 		if err != nil {
 			return err
 		}
-		for _, env := range queued {
-			if err := tx.Enqueue("", dstReplyID, env, nil); err != nil {
+		transferred = append(transferred, queued...)
+		for _, path := range namedPaths {
+			named, err := tx.Named(path)
+			if err != nil {
 				return err
 			}
-			moved = true
+			var owned []string
+			for name, p := range named.Presence {
+				if p.Owner != "" && len(named.Queues[name]) > 0 && wsmailbox.ReplyID(p.Owner) == srcReplyID {
+					owned = append(owned, name)
+				}
+			}
+			sort.Strings(owned)
+			for _, name := range owned {
+				envs, err := tx.ClaimQueue(path, name, false)
+				if err != nil {
+					return err
+				}
+				transferred = append(transferred, envs...)
+			}
 		}
+		if len(transferred) == 0 {
+			return nil
+		}
+		tx.PrependReply(dstReplyID, transferred)
+		moved = true
 		return nil
 	}); err != nil {
 		return err

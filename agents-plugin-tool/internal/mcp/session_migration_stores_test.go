@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"database/sql"
@@ -906,5 +907,199 @@ func TestSessionMigrationDiscardDestination(t *testing.T) {
 	// Idempotent second call succeeds.
 	if err := stores.DiscardDestination(ctx, dst); err != nil {
 		t.Fatalf("second DiscardDestination: %v", err)
+	}
+}
+
+// TestSessionMigrationTransferMailMovesOwnedNamedInboxAhead pins that a Move's
+// mail transfer also drains the named inboxes whose presence owner is the
+// source, leaves other owners' named queues alone, and puts all moved mail
+// ahead of mail already redirected to the destination; a repeat sweep finds
+// nothing left.
+func TestSessionMigrationTransferMailMovesOwnedNamedInboxAhead(t *testing.T) {
+	setupMailboxTestEnv(t)
+	dashDir := t.TempDir()
+	mail := NewLeadMailbox(dashDir)
+	stores := NewSessionMigrationStores(SessionMigrationStoresOptions{
+		DashboardDir: dashDir,
+		Mailbox:      mail,
+	})
+	ctx := context.Background()
+
+	paths := mail.server.mailboxPaths()
+	mbStore := paths.Store()
+	p, err := wsmailbox.OpenPersistent(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+
+	srcKey, otherKey := "src-named-owner-key", "other-named-owner-key"
+	srcReplyID := wsmailbox.ReplyID(srcKey)
+	dstReplyID := "dstnamed2"
+	namedPath, err := paths.Machine()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	queued := wsmailbox.Envelope{From: "id:peerone", Content: "queued-first", SentAt: "2026-12-14T11:01:00Z"}
+	named1 := wsmailbox.Envelope{From: "id:peertwo", Content: "named-first", SentAt: "2026-12-14T11:02:00Z"}
+	named2 := wsmailbox.Envelope{From: "id:peerthree", Content: "named-second", SentAt: "2026-12-14T11:03:00Z"}
+	foreign := wsmailbox.Envelope{From: "id:peerfour", Content: "other-owner", SentAt: "2026-12-14T11:04:00Z"}
+	early := wsmailbox.Envelope{From: "id:peerfive", Content: "redirected-early", SentAt: "2026-12-14T11:05:00Z"}
+	if err := mbStore.Update("seed", func(tx *wsmailbox.Tx) error {
+		store, err := tx.Named(namedPath)
+		if err != nil {
+			return err
+		}
+		if store.Presence == nil {
+			store.Presence = map[string]wsmailbox.Presence{}
+		}
+		store.Presence["srcname"] = wsmailbox.Presence{Name: "srcname", Scope: wsmailbox.ScopeMachine, Owner: srcKey, LastSeen: "2026-12-14T11:00:00Z"}
+		store.Presence["othername"] = wsmailbox.Presence{Name: "othername", Scope: wsmailbox.ScopeMachine, Owner: otherKey, LastSeen: "2026-12-14T11:00:00Z"}
+		for _, step := range []struct {
+			path, name string
+			env        wsmailbox.Envelope
+		}{
+			{namedPath, "srcname", named1},
+			{namedPath, "srcname", named2},
+			{namedPath, "othername", foreign},
+			{"", srcReplyID, queued},
+			{"", dstReplyID, early},
+		} {
+			if err := tx.Enqueue(step.path, step.name, step.env, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	claimed := formatMailBatch(leadMailLabel, leadMailRecvTool, srcKey, []wsmailbox.Envelope{
+		{From: "id:olderone", Content: "claimed-first", SentAt: "2026-12-14T10:58:00Z"},
+	})
+	if err := stores.TransferMail(ctx, srcReplyID, dstReplyID, claimed); err != nil {
+		t.Fatalf("TransferMail: %v", err)
+	}
+
+	readQueues := func() (dst, src []wsmailbox.Envelope, named wsmailbox.StoreFile) {
+		t.Helper()
+		if err := mbStore.WithReplyLock(func(rs *wsmailbox.ReplyStore) error {
+			dst = append([]wsmailbox.Envelope(nil), rs.Queues[dstReplyID]...)
+			src = append([]wsmailbox.Envelope(nil), rs.Queues[srcReplyID]...)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		named, err := mbStore.Load(namedPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dst, src, named
+	}
+	dst, src, named := readQueues()
+	if len(src) != 0 {
+		t.Fatalf("source reply queue not empty: %+v", src)
+	}
+	if q := named.Queues["srcname"]; len(q) != 0 {
+		t.Fatalf("owned named queue not drained: %+v", q)
+	}
+	if q := named.Queues["othername"]; len(q) != 1 || q[0].Content != "other-owner" {
+		t.Fatalf("other owner's named queue = %+v, want untouched", q)
+	}
+	want := []string{"claimed-first", "queued-first", "named-first", "named-second", "redirected-early"}
+	if len(dst) != len(want) {
+		t.Fatalf("dst queue len = %d, want %d: %+v", len(dst), len(want), dst)
+	}
+	for i, c := range want {
+		if dst[i].Content != c {
+			t.Fatalf("dst[%d].Content = %q, want %q (all=%+v)", i, dst[i].Content, c, dst)
+		}
+	}
+	if dst[2].From != "id:peertwo" || dst[3].SentAt != named2.SentAt {
+		t.Fatalf("named envelope metadata mismatch: %+v %+v", dst[2], dst[3])
+	}
+
+	// The post-close sweep repeats the transfer: nothing is left to move.
+	revBefore, err := mbStore.Revisions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stores.TransferMail(ctx, srcReplyID, dstReplyID, nil); err != nil {
+		t.Fatalf("sweep TransferMail: %v", err)
+	}
+	revAfter, err := mbStore.Revisions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revAfter.State != revBefore.State {
+		t.Fatalf("empty sweep advanced store revision: %+v -> %+v", revBefore, revAfter)
+	}
+}
+
+// TestSessionMigrationRewriteWhiteboardArchiveRefusesOversize pins the inflated
+// size bound on a migrated whiteboard archive, for a member copied unchanged
+// and for one the rewrite reads whole, and that an archive within the bound
+// streams through with meta.json present.
+func TestSessionMigrationRewriteWhiteboardArchiveRefusesOversize(t *testing.T) {
+	const limit = 1024
+	big := bytes.Repeat([]byte("x"), 4*limit)
+	buildZip := func(t *testing.T, members map[string][]byte) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		names := make([]string, 0, len(members))
+		for name := range members {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			w, err := zw.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write(members[name]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	meta := []byte(`{"topics":[]}` + "\n")
+
+	for _, tc := range []struct {
+		name    string
+		members map[string][]byte
+	}{
+		{"copied mockup bundle", map[string][]byte{"meta.json": meta, "_mockups/m1.zip": big}},
+		{"rewritten topic log", map[string][]byte{"meta.json": meta, "t1/log.jsonl": big}},
+		{"total across members", map[string][]byte{"meta.json": meta, "_mockups/a.zip": big[:limit/2], "_mockups/b.zip": big[:limit/2]}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := rewriteWhiteboardArchive(&out, buildZip(t, tc.members), "srcreply1", "dstreply2", limit)
+			if !errors.Is(err, errWhiteboardArchiveTooLarge) {
+				t.Fatalf("rewrite err = %v, want errWhiteboardArchiveTooLarge", err)
+			}
+		})
+	}
+
+	var out bytes.Buffer
+	archive := buildZip(t, map[string][]byte{"meta.json": meta, "_mockups/m1.zip": big[:limit/2]})
+	if err := rewriteWhiteboardArchive(&out, archive, "srcreply1", "dstreply2", limit); err != nil {
+		t.Fatalf("rewrite within limit: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range zr.File {
+		got[f.Name] = true
+	}
+	if !got["meta.json"] || !got["_mockups/m1.zip"] || len(got) != 2 {
+		t.Fatalf("rewritten members = %v, want meta.json and _mockups/m1.zip", got)
 	}
 }

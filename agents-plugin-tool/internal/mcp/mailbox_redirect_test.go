@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 var (
@@ -763,5 +764,84 @@ func TestMailboxRedirectNudgeSetBoundedAndConcurrent(t *testing.T) {
 	nudges := recvEnvelopes(t, s, 201, senderKey)
 	if len(nudges) != 1 || nudges[0].Label != wsmailbox.SystemLabel {
 		t.Fatalf("concurrent redirected sends emitted %d nudges, want exactly 1: %#v", len(nudges), nudges)
+	}
+}
+
+// TestMailboxRedirectResolvedInsideSendTx pins that a reply-id send resolves
+// its Move redirect inside its enqueue transaction: a send that started
+// before the redirect was recorded, but whose enqueue runs after the Move
+// moved the source's mail, lands at the destination instead of stranding in
+// the already drained source queue.
+func TestMailboxRedirectResolvedInsideSendTx(t *testing.T) {
+	root, s, host := newMailboxRedirectFixture(t)
+	senderKey := mailboxLogin(t, s, 1, root)
+	sourceKey := mailboxLogin(t, s, 2, root)
+	targetKey := mailboxLogin(t, s, 3, root)
+	sourceID := wsmailbox.ReplyID(sourceKey)
+	targetID := wsmailbox.ReplyID(targetKey)
+
+	entry, found := s.lookupSession(senderKey)
+	if !found {
+		t.Fatal("sender session not found")
+	}
+	addr, err := wsmailbox.ParseAddress(wsmailbox.ReplyIDPrefix + sourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce sync.Once
+	s.mailbox.sendTxHook = func() {
+		enterOnce.Do(func() {
+			close(entered)
+			<-release
+		})
+	}
+	releaseSend := sync.OnceFunc(func() { close(release) })
+
+	type sendResult struct {
+		d   mailboxDelivery
+		err error
+	}
+	done := make(chan sendResult, 1)
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		d, err := s.deliverMailboxCopy(senderKey, entry, s.mailboxSendIdentity(senderKey, entry), addr, "raced send", mailboxNowString())
+		done <- sendResult{d: d, err: err}
+	}()
+	t.Cleanup(func() {
+		releaseSend()
+		<-joined
+	})
+
+	// The send is past its start, before its enqueue transaction, with no
+	// redirect recorded yet.
+	wstestutil.WaitSignal(t, "send reached its enqueue transaction", entered)
+
+	// The Move records its redirect, then moves the source's mail.
+	host.mu.Lock()
+	host.redirects[sourceID] = targetID
+	host.retired[sourceID] = true
+	host.mu.Unlock()
+	if err := (&LeadMailbox{server: s}).TransferMail(sourceID, targetID, nil); err != nil {
+		t.Fatalf("TransferMail: %v", err)
+	}
+
+	releaseSend()
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("send: %v", res.err)
+	}
+	if !res.d.redirected || res.d.redirectSource != sourceID || res.d.redirectTarget != targetID || res.d.targetReplyID != targetID {
+		t.Fatalf("delivery = %+v, want redirected %s -> %s", res.d, sourceID, targetID)
+	}
+	if q, err := s.mailboxPaths().Store().ReplyQueue(sourceID); err != nil || len(q) != 0 {
+		t.Fatalf("source queue = %#v, err=%v; want empty", q, err)
+	}
+	got := recvEnvelopes(t, s, 10, targetKey)
+	if len(got) != 1 || !strings.Contains(got[0].Content, "raced send") {
+		t.Fatalf("target received %#v, want the raced send", got)
 	}
 }

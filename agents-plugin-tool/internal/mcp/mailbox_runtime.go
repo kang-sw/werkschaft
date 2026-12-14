@@ -91,6 +91,10 @@ type mailboxRuntimeState struct {
 	conflict   bool
 
 	redirectNudges mailRedirectNudgeSet
+
+	// sendTxHook, when set, runs just before a delivered copy's enqueue
+	// transaction. Test seam, set before sends start; nil in production.
+	sendTxHook func()
 }
 
 func (s *Server) mailboxIdentityResolved() mailboxIdentity {
