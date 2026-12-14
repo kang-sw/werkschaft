@@ -42,7 +42,7 @@ func benchBoard500() *State {
 	st := &State{
 		Counter:      numItems,
 		EntrySeq:     numTopics * entriesPerTopic,
-		PanelCounter: numTopics,
+		PanelCounter: numTopics * 2,
 		Seq:          1200,
 		SettleSeq:    300,
 		AnswerSeq:    1100,
@@ -106,16 +106,24 @@ func benchBoard500() *State {
 				Kind: EntryAgent,
 				Text: logText,
 				At:   baseAt,
-				Seq:  j + 1,
+				Seq:  i*2 + j/9 + 1,
 			}
 			switch j {
 			case 0:
+				// Match doc.Body with an already-migrated legacy content panel so
+				// Apply does not rewrite all 500 topics via migrateLegacyContent.
 				e.Kind = EntryPanel
-				e.PanelID = fmt.Sprintf("p%d", i+1)
+				e.PanelID = fmt.Sprintf("p%d", i*2+1)
+				e.LegacyContent = true
+				e.Recap = legacyContentRecap
+				e.Text = body
+			case 1:
+				e.Kind = EntryPanel
+				e.PanelID = fmt.Sprintf("p%d", i*2+2)
 				e.PanelName = "main"
 				e.Text = panelHTML
 				e.Mockup = &MockupMeta{Root: "index.html", SHA256: sha}
-			case 1:
+			case 2:
 				e.Kind = EntrySystem
 				e.Text = "Topic state updated"
 				switch {
@@ -127,12 +135,12 @@ func benchBoard500() *State {
 				default:
 					e.TopicState = json.RawMessage(`{"v":1,"op":"state","run":{"phase":"working","note":"active"}}`)
 				}
-			case 2:
+			case 3:
 				e.Kind = EntrySystem
 				e.Text = "Lead notice sent"
 				e.BoardNotice = json.RawMessage(`{"v":1,"reply_id":"lead-other","reasons":["stale"]}`)
 				e.Inputs = json.RawMessage(`["i1","i2"]`)
-			case 3:
+			case 4:
 				e.Inputs = json.RawMessage(`["i3"]`)
 			}
 			doc.Entries = append(doc.Entries, e)
