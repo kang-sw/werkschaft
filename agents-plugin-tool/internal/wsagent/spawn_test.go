@@ -12,32 +12,181 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// reports collects Options.Report's calls.
+// reports collects Options.ChildMail calls and routes hosted-parent envelopes
+// through the harness's fakeMail when present.
 type reports struct {
-	mu  sync.Mutex
-	got []TurnReport
+	childMailRecorder
+	h *harness
 }
 
-func (r *reports) add(rep TurnReport) {
-	r.mu.Lock()
-	r.got = append(r.got, rep)
-	r.mu.Unlock()
+func (r *reports) add(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error {
+	_ = r.childMailRecorder.add(recipient, env, hold)
+	if r.h == nil || r.h.runner == nil {
+		if hold != nil {
+			hold.Enqueued()
+		}
+		return nil
+	}
+	rec, ok := r.h.runner.memoryRecordOf(recipient)
+	if !ok || rec.WSKey == "" {
+		if hold != nil {
+			hold.Enqueued()
+		}
+		return nil
+	}
+	sender, _ := strings.CutPrefix(env.ReplyTo, wsmailbox.ReplyIDPrefix)
+	if sender == "" {
+		sender, _ = strings.CutPrefix(env.From, wsmailbox.ReplyIDPrefix)
+	}
+	switch m := r.h.config.Mail.(type) {
+	case *heldFakeMail:
+		m.deliverEnvelope(rec.WSKey, sender, env.Content, hold)
+	case *fakeMail:
+		if hold != nil {
+			hold.Enqueued()
+		}
+		m.deliverFrom(rec.WSKey, sender, env.Content)
+	case *peekingMail:
+		if hold != nil {
+			hold.Enqueued()
+		}
+		m.deliverFrom(rec.WSKey, sender, env.Content)
+	default:
+		if hold != nil {
+			hold.Enqueued()
+		}
+	}
+	return nil
 }
 
-func (r *reports) list() []TurnReport {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]TurnReport(nil), r.got...)
+type heldFakeSlot struct {
+	cm   ClaimedMail
+	hold *CollectionMailHold
 }
 
-// spawnHarness is a harness whose runner reports to the returned reports.
+// heldFakeMail extends fakeMail with CollectionMailHold gating so tests
+// exercise the actual CollectionMailHold enqueue, held-visibility, and removal
+// protocol.
+type heldFakeMail struct {
+	*fakeMail
+	holdMu sync.Mutex
+	holds  map[string][]heldFakeSlot
+}
+
+func newHeldFakeMail() *heldFakeMail {
+	return &heldFakeMail{
+		fakeMail: newFakeMail(),
+		holds:    make(map[string][]heldFakeSlot),
+	}
+}
+
+func (m *heldFakeMail) deliverEnvelope(key, sender, text string, hold *CollectionMailHold) {
+	if hold == nil {
+		m.deliverFrom(key, sender, text)
+		return
+	}
+	m.holdMu.Lock()
+	m.holds[key] = append(m.holds[key], heldFakeSlot{
+		cm:   ClaimedMail{Text: text, Sender: sender},
+		hold: hold,
+	})
+	m.holdMu.Unlock()
+	hold.Enqueued()
+	if !hold.Held() {
+		m.mu.Lock()
+		changed := m.watches[key]
+		m.mu.Unlock()
+		if changed != nil {
+			changed()
+		}
+	}
+}
+
+func (m *heldFakeMail) Drain(root, key string, relation func(string) string) ([]ClaimedMail, error) {
+	out, err := m.fakeMail.Drain(root, key, relation)
+	m.holdMu.Lock()
+	slots := m.holds[key]
+	if len(slots) == 0 {
+		m.holdMu.Unlock()
+		return out, err
+	}
+	groupHeld := make(map[string]bool)
+	isHeld := func(h *CollectionMailHold) bool {
+		if h == nil {
+			return false
+		}
+		if g := h.HoldGroup(); g != "" {
+			if held, ok := groupHeld[g]; ok {
+				return held
+			}
+			held := h.Held()
+			groupHeld[g] = held
+			return held
+		}
+		return h.Held()
+	}
+	var kept, released []heldFakeSlot
+	for _, s := range slots {
+		if isHeld(s.hold) {
+			kept = append(kept, s)
+		} else {
+			released = append(released, s)
+		}
+	}
+	if len(kept) == 0 {
+		delete(m.holds, key)
+	} else {
+		m.holds[key] = kept
+	}
+	m.holdMu.Unlock()
+	for _, s := range released {
+		if s.hold != nil {
+			s.hold.Removed()
+		}
+		cm := s.cm
+		if relation != nil {
+			if rel := relation(cm.Sender); rel != "" {
+				cm.Text = "(" + rel + ") " + cm.Text
+			}
+		}
+		out = append(out, cm)
+	}
+	return out, err
+}
+
+func (m *heldFakeMail) waiting(key string) []string {
+	out := m.fakeMail.waiting(key)
+	m.holdMu.Lock()
+	for _, s := range m.holds[key] {
+		out = append(out, s.cm.Text)
+	}
+	m.holdMu.Unlock()
+	return out
+}
+
+func waitTurnResult(t *testing.T, ch <-chan TurnResult, what string) TurnResult {
+	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		return res
+	case <-timer.C:
+		t.Fatalf("timed out waiting for %s", what)
+		return TurnResult{}
+	}
+}
+
+// spawnHarness is a harness whose runner posts child mail to the returned reports.
 func spawnHarness(t *testing.T) (*harness, *reports) {
 	t.Helper()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
-	got := &reports{}
-	h.config.Report = got.add
+	got := &reports{h: h}
+	h.config.ChildMail = got.add
 	h.runner.Close()
 	h.start()
 	return h, got
@@ -145,23 +294,35 @@ func TestSpawnReportsSettledTurns(t *testing.T) {
 	p.nextSent(t)
 	p.events <- Event{Live: nil, SessionID: "s-1"}
 	p.reply("the answer")
-	eventually(t, "one report", func() bool { return len(got.list()) == 1 })
+	eventually(t, "one child mail", func() bool { return len(got.list()) == 1 })
 	rep := got.list()[0]
-	if rep.Parent != leadParent || rep.Result.ID != id || rep.Result.Status != TurnDone || rep.Result.Message != "the answer" || rep.Child.ID != id {
-		t.Fatalf("report = %+v", rep)
+	if rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "the answer" {
+		t.Fatalf("child mail = %+v", rep)
 	}
 	rec, _ := readRecord(wsdashboard.SessionDir(h.dir, id))
-	if rec.TurnOpen {
-		t.Fatalf("a settled turn is not open on the record")
+	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("settled record = %+v", rec)
+	}
+
+	// Empty or whitespace-only TurnDone posts "(no final message)".
+	h.runner.Send(id, "empty")
+	p.nextSent(t)
+	p.reply("   \n\t ")
+	eventually(t, "empty-text child mail", func() bool { return len(got.list()) == 2 })
+	if rep := got.list()[1]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "(no final message)" {
+		t.Fatalf("empty-text child mail = %+v", rep)
 	}
 
 	// A process lost mid-turn settles the turn as failed.
 	h.runner.Send(id, "second")
 	p.nextSent(t)
 	p.exit()
-	eventually(t, "the failure report", func() bool { return len(got.list()) == 2 })
-	if rep := got.list()[1]; rep.Result.Status != TurnFailed || rep.Result.Error == "" || rep.Result.Message != "" {
-		t.Fatalf("lost process report = %+v", rep)
+	eventually(t, "the failure mail", func() bool { return len(got.list()) == 3 })
+	if rep := got.list()[2]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.HasPrefix(rep.env.Content, "turn "+TurnFailed+": ") {
+		t.Fatalf("lost process child mail = %+v", rep)
+	}
+	if rec, _ := readRecord(wsdashboard.SessionDir(h.dir, id)); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("lost process record = %+v", rec)
 	}
 
 	// A start that fails settles the turn as failed too.
@@ -169,9 +330,12 @@ func TestSpawnReportsSettledTurns(t *testing.T) {
 	h.backend.startErr = errNoPi
 	h.backend.mu.Unlock()
 	h.runner.Send(id, "third")
-	eventually(t, "the start failure report", func() bool { return len(got.list()) == 3 })
-	if rep := got.list()[2]; rep.Result.Status != TurnFailed || !strings.Contains(rep.Result.Error, errNoPi.Error()) {
-		t.Fatalf("start failure report = %+v", rep)
+	eventually(t, "the start failure mail", func() bool { return len(got.list()) == 4 })
+	if rep := got.list()[3]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.HasPrefix(rep.env.Content, "turn "+TurnFailed+": ") || !strings.Contains(rep.env.Content, errNoPi.Error()) {
+		t.Fatalf("start failure child mail = %+v", rep)
+	}
+	if rec, _ := readRecord(wsdashboard.SessionDir(h.dir, id)); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("start failure record = %+v", rec)
 	}
 
 	mu.Lock()
@@ -194,55 +358,57 @@ func TestWaitWaitsForTheTurnAfterTheLastSend(t *testing.T) {
 	id := h.spawn("first", leadParent).ID
 	p := h.backend.waitProc(t, 0)
 	p.nextSent(t)
+	ctx, _ := wstestutil.WaitContext(t)
 
 	if res, err := h.runner.Wait(context.Background(), id, 50*time.Millisecond); err != nil || res.Status != TurnRunning {
 		t.Fatalf("a wait that times out reports running: %+v, %v", res, err)
 	}
 	done := make(chan TurnResult, 1)
 	go func() {
-		res, _ := h.runner.Wait(context.Background(), id, 5*time.Second)
+		res, _ := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t)))
 		done <- res
 	}()
 	p.reply("one")
-	if res := <-done; res.Status != TurnDone || res.Message != "one" {
+	if res := waitTurnResult(t, done, "first turn wait"); res.Status != TurnDone || res.Message != "one" {
 		t.Fatalf("the wait returns the settled turn: %+v", res)
 	}
-	if res, _ := h.runner.Wait(context.Background(), id, time.Second); res.Message != "one" {
+	if res, _ := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); res.Message != "one" {
 		t.Fatalf("a turn settled before the wait returns at once: %+v", res)
 	}
 
 	h.runner.Send(id, "second")
-	if res, _ := h.runner.Wait(context.Background(), id, 100*time.Millisecond); res.Status != TurnRunning {
+	if res, _ := h.runner.Wait(context.Background(), id, 50*time.Millisecond); res.Status != TurnRunning {
 		t.Fatalf("after a send the wait must not return the previous turn: %+v", res)
 	}
 	p.nextSent(t)
 	// A send held during the turn: the wait needs the turn that takes it.
 	h.runner.Send(id, "third")
 	go func() {
-		res, _ := h.runner.Wait(context.Background(), id, 5*time.Second)
+		res, _ := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t)))
 		done <- res
 	}()
 	p.reply("two")
-	select {
-	case res := <-done:
-		t.Fatalf("the turn before the held send answered the wait: %+v", res)
-	case <-time.After(100 * time.Millisecond):
-	}
 	if got := p.nextSent(t); got != h.envelope("third") {
 		t.Fatalf("the held send's turn = %q", got)
 	}
+	h.runner.conv(id).do(func() {})
+	select {
+	case res := <-done:
+		t.Fatalf("the turn before the held send answered the wait: %+v", res)
+	default:
+	}
 	p.reply("three")
-	if res := <-done; res.Message != "three" {
+	if res := waitTurnResult(t, done, "held send turn wait"); res.Message != "three" {
 		t.Fatalf("the wait returns the held send's turn: %+v", res)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	cancelCtx, cancel := context.WithCancel(context.Background())
 	h.runner.Send(id, "fourth")
 	cancel()
-	if res, _ := h.runner.Wait(ctx, id, 5*time.Second); res.Status != TurnRunning {
+	if res, _ := h.runner.Wait(cancelCtx, id, time.Until(wstestutil.WaitDeadline(t))); res.Status != TurnRunning {
 		t.Fatalf("an ended context ends the wait as running: %+v", res)
 	}
-	if _, err := h.runner.Wait(context.Background(), "nosuchagent", time.Second); err == nil {
+	if _, err := h.runner.Wait(ctx, "nosuchagent", time.Until(wstestutil.WaitDeadline(t))); err == nil {
 		t.Fatalf("a wait on an unknown id fails")
 	}
 }
@@ -253,23 +419,24 @@ func TestCloseReportsNothingAndEndsWaits(t *testing.T) {
 	id := h.spawn("first", leadParent).ID
 	p := h.backend.waitProc(t, 0)
 	p.nextSent(t)
+	c := h.runner.conv(id)
+	ctx, _ := wstestutil.WaitContext(t)
 	done := make(chan TurnResult, 1)
 	go func() {
-		res, _ := h.runner.Wait(context.Background(), id, 5*time.Second)
+		res, _ := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t)))
 		done <- res
 	}()
-	time.Sleep(20 * time.Millisecond)
 	if _, err := h.runner.CloseConversation(id); err != nil {
 		t.Fatal(err)
 	}
-	if res := <-done; res.Status != TurnClosed {
+	wstestutil.WaitSignal(t, "closed conversation loop exit", c.done)
+	if res := waitTurnResult(t, done, "close ends wait"); res.Status != TurnClosed {
 		t.Fatalf("a close ends a wait as closed: %+v", res)
 	}
-	time.Sleep(50 * time.Millisecond)
 	if n := len(got.list()); n != 0 {
-		t.Fatalf("a closed conversation reports nothing: %+v", got.list())
+		t.Fatalf("a closed conversation posts nothing to lead: %+v", got.list())
 	}
-	if res, _ := h.runner.Wait(context.Background(), id, time.Second); res.Status != TurnClosed {
+	if res, _ := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); res.Status != TurnClosed {
 		t.Fatalf("a wait on a closed conversation: %+v", res)
 	}
 	if st := h.runner.Children(leadParent); len(st) != 1 || st[0].Status != StatusClosed || st[0].Parent == nil {
@@ -291,24 +458,28 @@ func TestDaemonExitReportsTheCutTurnAsInterrupted(t *testing.T) {
 	})
 	h.runner.Close()
 	if n := len(got.list()); n != 0 {
-		t.Fatalf("the exiting daemon reports nothing: %+v", got.list())
+		t.Fatalf("the exiting daemon posts nothing: %+v", got.list())
 	}
 
 	h.start()
-	eventually(t, "the interrupted report", func() bool { return len(got.list()) == 1 })
+	eventually(t, "the interrupted mail", func() bool { return len(got.list()) == 1 })
 	rep := got.list()[0]
-	if rep.Result.Status != TurnInterrupted || rep.Result.Error == "" || rep.Parent != leadParent || rep.Result.ID != id {
-		t.Fatalf("report = %+v", rep)
+	if rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.HasPrefix(rep.env.Content, "turn "+TurnInterrupted) {
+		t.Fatalf("interrupted mail = %+v", rep)
 	}
 	rec, _ := readRecord(wsdashboard.SessionDir(h.dir, id))
-	if rec.TurnOpen {
-		t.Fatalf("the reported turn is no longer open")
+	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnInterrupted {
+		t.Fatalf("interrupted record = %+v", rec)
 	}
 	h.runner.Close()
 	h.start()
-	time.Sleep(50 * time.Millisecond)
+	ctx, _ := wstestutil.WaitContext(t)
+	if err := h.runner.WaitStartupLoaded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.runner.Close()
 	if n := len(got.list()); n != 1 {
-		t.Fatalf("a turn is reported once: %+v", got.list())
+		t.Fatalf("a turn is posted once: %+v", got.list())
 	}
 }
 
@@ -348,25 +519,27 @@ func TestCommandTurnDoesNotAnswerAWaitForTheTextBehindIt(t *testing.T) {
 	if _, err := h.runner.Send(id, "the text"); err != nil {
 		t.Fatal(err)
 	}
+	ctx, _ := wstestutil.WaitContext(t)
 	done := make(chan TurnResult, 1)
 	go func() {
-		res, _ := h.runner.Wait(context.Background(), id, 5*time.Second)
+		res, _ := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t)))
 		done <- res
 	}()
 	if got := p.nextSent(t); got != "/compact" {
 		t.Fatalf("the command's turn = %q", got)
 	}
 	p.reply("compacted")
-	select {
-	case res := <-done:
-		t.Fatalf("the command's turn answered the wait for the text: %+v", res)
-	case <-time.After(100 * time.Millisecond):
-	}
 	if got := p.nextSent(t); got != h.envelope("the text") {
 		t.Fatalf("the text's turn = %q", got)
 	}
+	h.runner.conv(id).do(func() {})
+	select {
+	case res := <-done:
+		t.Fatalf("the command's turn answered the wait for the text: %+v", res)
+	default:
+	}
 	p.reply("answered")
-	if res := <-done; res.Message != "answered" {
+	if res := waitTurnResult(t, done, "text turn wait"); res.Message != "answered" {
 		t.Fatalf("the wait takes the text's turn: %+v", res)
 	}
 }

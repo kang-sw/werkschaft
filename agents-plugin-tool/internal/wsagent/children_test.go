@@ -15,9 +15,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// childHarness provides Claude and werk tiers, steered reports, and an MCP endpoint.
+// childHarness provides Claude and werk tiers, steered child mail, and an MCP endpoint.
 const customWorkerProfile = `{"backend":"claude","tools":["Read","Edit"],"ws_tools":["agent.spawn"],"idle_timeout_seconds":1}`
 
 func childHarness(t *testing.T) (*harness, *reports) {
@@ -30,8 +32,9 @@ func childHarness(t *testing.T) (*harness, *reports) {
 	})
 	h.config.lookPath = func(file string) (string, error) { return file, nil }
 	h.config.binaryResolver = stubHarnessResolver(h.config.lookPath)
-	got := &reports{}
-	h.config.Report = got.add
+	got := &reports{h: h}
+	h.config.Mail = newHeldFakeMail()
+	h.config.ChildMail = got.add
 	h.config.Backends[BackendWerk] = BackendRegistration{Backend: h.backend, WorkerCapable: true, WorkerProfile: AgentWorkerProfile(BackendWerk)}
 	h.backend.steers = true
 	h.endpoint = "http://127.0.0.1:1"
@@ -122,18 +125,51 @@ func (h *harness) spawnChild(token, tier, prompt string) State {
 	return h.state(agentID(result.Address))
 }
 
-// leadReports are the reports to the lead parent (leadParent).
-func (r *reports) lead() []TurnReport {
-	var out []TurnReport
+// lead returns child mail addressed to leadParent.
+func (r *reports) lead() []capturedChildMail {
+	var out []capturedChildMail
 	for _, rep := range r.list() {
-		if rep.Parent == leadParent {
+		if rep.recipient == leadParent.ReplyID {
 			out = append(out, rep)
 		}
 	}
 	return out
 }
 
+func (r *reports) forRecipient(recipient string) []capturedChildMail {
+	var out []capturedChildMail
+	for _, rep := range r.list() {
+		if rep.recipient == recipient {
+			out = append(out, rep)
+		}
+	}
+	return out
+}
+
+func requireNoLeadMail(t *testing.T, h *harness, got *reports, id, why string) {
+	t.Helper()
+	if c := h.runner.conv(id); c != nil {
+		c.do(func() {})
+	}
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("%s: the lead got %d mail(s): %+v", why, len(reps), reps)
+	}
+}
+
+func requireNoProcSend(t *testing.T, h *harness, id string, p *fakeProc, why string) {
+	t.Helper()
+	if c := h.runner.conv(id); c != nil {
+		c.do(func() {})
+	}
+	select {
+	case s := <-p.sent:
+		t.Fatalf("%s: a turn was sent: %q", why, s)
+	default:
+	}
+}
+
 // noLeadReport fails when the lead got a report within a short while.
+// Retained for out-of-scope test files migrating serially.
 func noLeadReport(t *testing.T, got *reports, why string) {
 	t.Helper()
 	time.Sleep(60 * time.Millisecond)
@@ -143,6 +179,7 @@ func noLeadReport(t *testing.T, got *reports, why string) {
 }
 
 // noSend fails when the process was sent a turn within a short while.
+// Retained for out-of-scope test files migrating serially.
 func noSend(t *testing.T, p *fakeProc, why string) {
 	t.Helper()
 	select {
@@ -239,24 +276,33 @@ func TestChildReportIsSteeredIntoTheRunningParentTurn(t *testing.T) {
 	w, wp, _, gc, gp := workerWithChild(t, h)
 	gp.reply("child result")
 	var steered []string
-	eventually(t, "the steered report", func() bool {
+	eventually(t, "the steered child mail", func() bool {
 		steered, _ = wp.steered()
 		return len(steered) == 1
 	})
-	if s := steered[0]; !strings.Contains(s, "[subagent id:"+gc.ID) || !strings.Contains(s, "] turn done") || !strings.Contains(s, "child result") {
-		t.Fatalf("steered report = %q", s)
+	if steered[0] != "(child) child result" {
+		t.Fatalf("steered mail = %q, want %q", steered[0], "(child) child result")
 	}
-	if rec := h.record(gc.ID); len(rec.PendingReports) != 0 {
-		t.Fatalf("a delivered report leaves the child's record: %+v", rec.PendingReports)
+	if childMails := got.forRecipient(w.ID); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+gc.ID || childMails[0].env.Content != "child result" {
+		t.Fatalf("child mail = %+v", childMails)
+	}
+	if rec := h.record(gc.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("child record = %+v", rec)
+	}
+	if waiting := h.config.Mail.(*heldFakeMail).waiting(h.record(w.ID).WSKey); len(waiting) != 0 {
+		t.Fatalf("steered mail stayed in mailbox: %q", waiting)
+	}
+	if rec := h.record(w.ID); len(rec.Mail) != 0 {
+		t.Fatalf("steered mail stayed on parent record: %q", rec.Mail)
 	}
 	wp.events <- Event{SteerAnswer: &SteerAnswer{}}
 	wp.events <- Event{UserTaken: steered[0]}
 	wp.reply("worker done")
-	eventually(t, "the worker's report", func() bool { return len(got.lead()) == 1 })
-	if rep := got.lead()[0]; rep.Result.ID != w.ID || rep.Result.Status != TurnDone || rep.Result.Message != "worker done" {
-		t.Fatalf("the worker's report = %+v", rep)
+	eventually(t, "the worker's mail", func() bool { return len(got.lead()) == 1 })
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "worker done" {
+		t.Fatalf("the worker's mail = %+v", rep)
 	}
-	noSend(t, wp, "a report the run took")
+	requireNoProcSend(t, h, w.ID, wp, "mail the run already took")
 	if _, cleared := wp.steered(); cleared != 0 {
 		t.Fatalf("nothing to drop: %d", cleared)
 	}
@@ -310,28 +356,38 @@ func TestChildReportPromptsAnIdleParentThatHeldItsReport(t *testing.T) {
 	h, got := childHarness(t)
 	w, wp, _, gc, gp := workerWithChild(t, h)
 	wp.reply("interim")
-	eventually(t, "the worker idle", func() bool { return h.state(w.ID).Status == StatusIdle })
-	noLeadReport(t, got, "a worker with an open child")
-	if res, err := h.runner.Wait(context.Background(), w.ID, 50*time.Millisecond); err != nil || res.Status != TurnRunning {
-		t.Fatalf("a wait on a held worker = %+v, %v", res, err)
+	eventually(t, "the worker idle and holding", func() bool {
+		st := h.state(w.ID)
+		return st.Status == StatusIdle && st.Holding
+	})
+	requireNoLeadMail(t, h, got, w.ID, "a worker with an open child")
+	// Wait still returns the settled interim turn without intercepting held suppression.
+	ctx, _ := wstestutil.WaitContext(t)
+	if res, err := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "interim" {
+		t.Fatalf("wait on held worker = %+v, %v", res, err)
 	}
+	requireNoLeadMail(t, h, got, w.ID, "wait does not release suppressed interim mail")
 
 	gp.reply("child result")
 	turn := wp.nextSent(t)
-	if !strings.Contains(turn, "[subagent id:"+gc.ID) || !strings.Contains(turn, "child result") {
-		t.Fatalf("the report's turn = %q", turn)
+	if !strings.Contains(turn, "(child) child result") {
+		t.Fatalf("the child mail's turn = %q", turn)
+	}
+	if childMails := got.forRecipient(w.ID); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+gc.ID || childMails[0].env.Content != "child result" {
+		t.Fatalf("child mail = %+v", childMails)
 	}
 	if steered, _ := wp.steered(); len(steered) != 0 {
 		t.Fatalf("an idle parent is not steered: %q", steered)
 	}
-	noLeadReport(t, got, "the report's turn runs")
+	eventually(t, "worker holding cleared on Turn 2", func() bool { return !h.state(w.ID).Holding })
+	requireNoLeadMail(t, h, got, w.ID, "the child mail's turn runs")
 	wp.reply("final")
-	eventually(t, "the worker's report", func() bool { return len(got.lead()) == 1 })
-	if rep := got.lead()[0]; rep.Result.Message != "final" {
-		t.Fatalf("the reported turn = %+v", rep.Result)
+	eventually(t, "the worker's mail", func() bool { return len(got.lead()) == 1 })
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "final" {
+		t.Fatalf("the reported mail = %+v", rep)
 	}
-	if res, err := h.runner.Wait(context.Background(), w.ID, time.Second); err != nil || res.Status != TurnDone || res.Message != "final" {
-		t.Fatalf("a wait returns the reported turn: %+v, %v", res, err)
+	if res, err := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "final" {
+		t.Fatalf("a wait returns the settled turn: %+v, %v", res, err)
 	}
 }
 
@@ -349,85 +405,101 @@ func TestSteeredReportTheRunMissedGoesAsTheNextTurn(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, got := childHarness(t)
-			_, wp, _, gc, gp := workerWithChild(t, h)
+			w, wp, _, gc, gp := workerWithChild(t, h)
 			gp.reply("child result")
 			eventually(t, "the steer", func() bool { s, _ := wp.steered(); return len(s) == 1 })
+			if childMails := got.forRecipient(w.ID); len(childMails) != 1 || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+gc.ID || childMails[0].env.Content != "child result" {
+				t.Fatalf("child mail = %+v", childMails)
+			}
 			if tc.before != nil {
 				wp.events <- Event{SteerAnswer: tc.before}
 			}
 			wp.reply("interim")
 			if tc.after != nil {
-				noSend(t, wp, "a steer not yet answered")
+				eventually(t, "worker idle before steer answer", func() bool { return h.state(w.ID).Status == StatusIdle })
+				requireNoProcSend(t, h, w.ID, wp, "a steer not yet answered")
 				wp.events <- Event{SteerAnswer: tc.after}
 			}
 			turn := wp.nextSent(t)
-			if !strings.Contains(turn, "[subagent id:"+gc.ID) || !strings.Contains(turn, "child result") {
-				t.Fatalf("the report's turn = %q", turn)
+			if !strings.Contains(turn, "(child) child result") {
+				t.Fatalf("the child mail's turn = %q", turn)
 			}
 			if _, cleared := wp.steered(); cleared != tc.cleared {
 				t.Fatalf("dropped from the harness's queue %d times, want %d", cleared, tc.cleared)
 			}
-			noLeadReport(t, got, "the report's turn runs")
+			requireNoLeadMail(t, h, got, w.ID, "the child mail's turn runs")
 			wp.reply("final")
-			eventually(t, "the worker's report", func() bool { return len(got.lead()) == 1 })
-			if rep := got.lead()[0]; rep.Result.Message != "final" {
-				t.Fatalf("the reported turn = %+v", rep.Result)
+			eventually(t, "the worker's mail", func() bool { return len(got.lead()) == 1 })
+			if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "final" {
+				t.Fatalf("the reported mail = %+v", rep)
 			}
 		})
 	}
 }
 
-func TestParentWaitIsTheReportsDelivery(t *testing.T) {
+func TestParentWaitDoesNotInterceptChildMail(t *testing.T) {
 	h, got := childHarness(t)
 	w, wp, _, gc, gp := workerWithChild(t, h)
 	type answer struct {
 		code int
 		body string
 	}
+	entered := make(chan struct{})
+	var once sync.Once
+	waitChecked = func() {
+		once.Do(func() { close(entered) })
+	}
+	t.Cleanup(func() { waitChecked = nil })
 	done := make(chan answer, 1)
 	go func() {
-		code, body := h.parentWait(gc.ID, 5*time.Second)
+		code, body := h.parentWait(gc.ID, time.Until(wstestutil.WaitDeadline(t)))
 		done <- answer{code, body}
 	}()
-	c := h.runner.conv(gc.ID)
-	eventually(t, "the parent's wait", func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return len(c.parentWaits) == 1
-	})
+	wstestutil.WaitSignal(t, "parent wait blocked on child turn", entered)
 	gp.reply("child result")
-	a := <-done
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
+	var a answer
+	select {
+	case a = <-done:
+	case <-timer.C:
+		t.Fatal("timed out waiting for parent wait")
+	}
 	var res TurnResult
 	if a.code != http.StatusOK || json.Unmarshal([]byte(a.body), &res) != nil || res.Status != TurnDone || res.Message != "child result" || res.ID != gc.ID {
 		t.Fatalf("the wait = %d %s", a.code, a.body)
 	}
-	time.Sleep(60 * time.Millisecond)
-	if steered, _ := wp.steered(); len(steered) != 0 {
-		t.Fatalf("a waited report is not steered too: %q", steered)
-	}
-	if rec := h.record(w.ID); len(rec.Reports) != 0 {
-		t.Fatalf("a waited report is not kept for a turn: %q", rec.Reports)
-	}
-	if rec := h.record(gc.ID); len(rec.PendingReports) != 0 {
-		t.Fatalf("a waited report is delivered: %+v", rec.PendingReports)
-	}
-	wp.reply("worker done")
-	eventually(t, "the worker's report", func() bool { return len(got.lead()) == 1 })
-
-	// A wait that comes after the settle takes the pending report, if it
-	// is still there.
-	ch := h.runner.conv(gc.ID)
-	ch.update(func(rec *Record) {
-		rec.PendingReports = append(rec.PendingReports, PendingReport{ID: "later", Result: TurnResult{ID: gc.ID, Status: TurnDone}})
+	var steered []string
+	eventually(t, "steered child mail delivered alongside wait", func() bool {
+		steered, _ = wp.steered()
+		return len(steered) == 1
 	})
-	ch.mu.Lock()
-	ch.settledReport = "later"
-	ch.mu.Unlock()
-	if code, body := h.parentWait(gc.ID, 1*time.Second); code != http.StatusOK {
+	if steered[0] != "(child) child result" {
+		t.Fatalf("steered mail = %q, want %q", steered[0], "(child) child result")
+	}
+	if childMails := got.forRecipient(w.ID); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+gc.ID || childMails[0].env.Content != "child result" {
+		t.Fatalf("child mail = %+v", childMails)
+	}
+	if rec := h.record(gc.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Mark != 1 || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("settled child record = %+v", rec)
+	}
+	wp.events <- Event{SteerAnswer: &SteerAnswer{}}
+	wp.events <- Event{UserTaken: steered[0]}
+	wp.reply("worker done")
+	eventually(t, "the worker's mail", func() bool { return len(got.lead()) == 1 })
+
+	// Closing the settled child makes late waits answer status-only from closedTurn
+	// without stale payload or duplicate child mail.
+	if _, err := h.runner.CloseConversation(gc.ID); err != nil {
+		t.Fatal(err)
+	}
+	code, body := h.parentWait(gc.ID, time.Until(wstestutil.WaitDeadline(t)))
+	var late TurnResult
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &late) != nil || late.ID != gc.ID || late.Status != TurnDone || late.Message != "" {
 		t.Fatalf("the late wait = %d %s", code, body)
 	}
-	if rec := h.record(gc.ID); len(rec.PendingReports) != 0 {
-		t.Fatalf("the late wait takes the pending report: %+v", rec.PendingReports)
+	if childMails := got.forRecipient(w.ID); len(childMails) != 1 {
+		t.Fatalf("late wait duplicated child mail: %+v", childMails)
 	}
 }
 
@@ -435,9 +507,12 @@ func TestFailedWorkerTurnIsNotHeld(t *testing.T) {
 	h, got := childHarness(t)
 	w, wp, _, _, _ := workerWithChild(t, h)
 	wp.events <- Event{TurnEnd: true, TurnError: "boom"}
-	eventually(t, "the failed turn's report", func() bool { return len(got.lead()) == 1 })
-	if rep := got.lead()[0]; rep.Result.ID != w.ID || rep.Result.Status != TurnFailed || rep.Result.Error != "boom" {
-		t.Fatalf("the report = %+v", rep.Result)
+	eventually(t, "the failed turn's mail", func() bool { return len(got.lead()) == 1 })
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "turn failed: boom" {
+		t.Fatalf("the mail = %+v", rep)
+	}
+	if rec := h.record(w.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("failed record = %+v", rec)
 	}
 }
 
@@ -446,59 +521,66 @@ func TestHeldReportSurvivesARestart(t *testing.T) {
 		h, got := childHarness(t)
 		w, wp, _, gc, _ := workerWithChild(t, h)
 		wp.reply("interim")
-		eventually(t, "the worker idle", func() bool { return h.state(w.ID).Status == StatusIdle })
+		eventually(t, "the worker idle and holding", func() bool {
+			st := h.state(w.ID)
+			return st.Status == StatusIdle && st.Holding
+		})
 		h.runner.Close()
-		noLeadReport(t, got, "before the restart")
+		requireNoLeadMail(t, h, got, w.ID, "before the restart")
 
 		h.start()
 		turn := h.backend.waitProc(t, 2).nextSent(t)
-		if !strings.Contains(turn, "[subagent id:"+gc.ID) || !strings.Contains(turn, "turn interrupted") {
-			t.Fatalf("the interrupted child's report resumes the worker: %q", turn)
+		if !strings.Contains(turn, "(child) turn interrupted") {
+			t.Fatalf("the interrupted child's mail resumes the worker: %q", turn)
 		}
-		noLeadReport(t, got, "the resumed worker's turn runs")
+		requireNoLeadMail(t, h, got, w.ID, "the resumed worker's turn runs")
 		h.backend.proc(2).reply("final")
-		eventually(t, "the worker's report", func() bool { return len(got.lead()) == 1 })
-		if rep := got.lead()[0]; rep.Result.ID != w.ID || rep.Result.Message != "final" {
-			t.Fatalf("the report = %+v", rep.Result)
+		eventually(t, "the worker's mail", func() bool { return len(got.lead()) == 1 })
+		if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "final" {
+			t.Fatalf("the mail = %+v", rep)
 		}
-		if rec := h.record(gc.ID); len(rec.PendingReports) != 0 || rec.TurnOpen {
-			t.Fatalf("the child's report is delivered: %+v", rec)
+		if rec := h.record(gc.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnInterrupted {
+			t.Fatalf("interrupted child record = %+v", rec)
 		}
 	})
-	t.Run("pending report", func(t *testing.T) {
+	t.Run("pending mail across restart", func(t *testing.T) {
 		h, got := childHarness(t)
 		w, wp, _, gc, _ := workerWithChild(t, h)
 		wp.reply("interim")
-		eventually(t, "the worker idle", func() bool { return h.state(w.ID).Status == StatusIdle })
+		eventually(t, "the worker idle and holding", func() bool {
+			st := h.state(w.ID)
+			return st.Status == StatusIdle && st.Holding
+		})
 		h.runner.Close()
-		// The child's turn settled and its report waited for the handover
-		// when the daemon exited.
-		dir := wsdashboard.SessionDir(h.dir, gc.ID)
-		rec, err := readRecord(dir)
+		wRec, err := readRecord(wsdashboard.SessionDir(h.dir, w.ID))
 		if err != nil {
 			t.Fatal(err)
 		}
-		rec.TurnOpen = false
-		rec.PendingReports = []PendingReport{{ID: "p1", Result: TurnResult{ID: gc.ID, Status: TurnDone, Message: "persisted result"}}}
-		// publish persists the settlement's send coverage with its pending report.
-		rec.LastTurn = &PendingReport{ID: "p1", Result: rec.PendingReports[0].Result, Mark: rec.TurnMark}
-		if err := writeRecord(dir, rec); err != nil {
+		gcDir := wsdashboard.SessionDir(h.dir, gc.ID)
+		gcRec, err := readRecord(gcDir)
+		if err != nil {
 			t.Fatal(err)
 		}
+		gcRec.TurnOpen = false
+		gcRec.LastTurn = turnStamp(gcRec.TurnMark, TurnDone)
+		if err := writeRecord(gcDir, gcRec); err != nil {
+			t.Fatal(err)
+		}
+		h.config.Mail.(*heldFakeMail).deliverFrom(wRec.WSKey, gc.ID, "persisted result")
 
 		h.start()
 		turn := h.backend.waitProc(t, 2).nextSent(t)
-		if !strings.Contains(turn, "[subagent id:"+gc.ID) || !strings.Contains(turn, "persisted result") {
-			t.Fatalf("the persisted report resumes the worker: %q", turn)
+		if !strings.Contains(turn, "(child) persisted result") {
+			t.Fatalf("the persisted mail resumes the worker: %q", turn)
 		}
-		noLeadReport(t, got, "the resumed worker's turn runs")
+		requireNoLeadMail(t, h, got, w.ID, "the resumed worker's turn runs")
 		h.backend.proc(2).reply("final")
-		eventually(t, "the worker's report", func() bool { return len(got.lead()) == 1 })
-		if rep := got.lead()[0]; rep.Result.ID != w.ID || rep.Result.Message != "final" {
-			t.Fatalf("the report = %+v", rep.Result)
+		eventually(t, "the worker's mail", func() bool { return len(got.lead()) == 1 })
+		if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "final" {
+			t.Fatalf("the mail = %+v", rep)
 		}
-		if rec := h.record(gc.ID); len(rec.PendingReports) != 0 {
-			t.Fatalf("the persisted report is delivered once: %+v", rec.PendingReports)
+		if waiting := h.config.Mail.(*heldFakeMail).waiting(wRec.WSKey); len(waiting) != 0 {
+			t.Fatalf("the persisted mail stayed waiting: %q", waiting)
 		}
 	})
 }
@@ -534,7 +616,10 @@ func TestStoppedWorkerResumesOnItsChildsReport(t *testing.T) {
 	h, got := childHarness(t)
 	w, wp, _, gc, gp := workerWithChild(t, h)
 	wp.reply("interim")
-	eventually(t, "the worker idle", func() bool { return h.state(w.ID).Status == StatusIdle })
+	eventually(t, "the worker idle and holding", func() bool {
+		st := h.state(w.ID)
+		return st.Status == StatusIdle && st.Holding
+	})
 	if _, err := h.runner.Stop(w.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -543,28 +628,40 @@ func TestStoppedWorkerResumesOnItsChildsReport(t *testing.T) {
 	}
 	gp.reply("child result")
 	turn := h.backend.waitProc(t, 2).nextSent(t)
-	if !strings.Contains(turn, "[subagent id:"+gc.ID) || !strings.Contains(turn, "child result") {
-		t.Fatalf("the report resumes the stopped worker: %q", turn)
+	if !strings.Contains(turn, "(child) child result") {
+		t.Fatalf("the mail resumes the stopped worker: %q", turn)
+	}
+	if childMails := got.forRecipient(w.ID); len(childMails) != 1 || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+gc.ID || childMails[0].env.Content != "child result" {
+		t.Fatalf("child mail = %+v", childMails)
 	}
 	h.backend.proc(2).reply("final")
-	eventually(t, "the worker's report", func() bool { return len(got.lead()) == 1 })
+	eventually(t, "the worker's mail", func() bool { return len(got.lead()) == 1 })
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "final" {
+		t.Fatalf("the lead mail = %+v", rep)
+	}
 }
 
 func TestReportToAClosedParentStays(t *testing.T) {
-	h, _ := childHarness(t)
+	h, got := childHarness(t)
 	w, _, _, gc, gp := workerWithChild(t, h)
 	// The parent alone closes (a cascade closes its children with it).
 	if _, err := h.runner.closeOne(w.ID); err != nil {
 		t.Fatal(err)
 	}
 	gp.reply("late result")
-	eventually(t, "the pending report", func() bool { return len(h.record(gc.ID).PendingReports) == 1 })
-	time.Sleep(60 * time.Millisecond)
-	if rec := h.record(gc.ID); len(rec.PendingReports) != 1 || rec.PendingReports[0].Result.Message != "late result" {
-		t.Fatalf("the report stays in the child's record: %+v", rec.PendingReports)
+	eventually(t, "late mail posted to closed parent's mailbox", func() bool { return len(got.forRecipient(w.ID)) == 1 })
+	h.runner.conv(gc.ID).do(func() {})
+	if rep := got.forRecipient(w.ID)[0]; rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+gc.ID || rep.env.Content != "late result" {
+		t.Fatalf("late child mail = %+v", rep)
 	}
-	if rec := h.record(w.ID); len(rec.Reports) != 0 {
-		t.Fatalf("a closed parent takes no report: %q", rec.Reports)
+	if rec := h.record(gc.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("settled child record = %+v", rec)
+	}
+	if waiting := h.config.Mail.(*heldFakeMail).waiting(h.record(w.ID).WSKey); !slices.Equal(waiting, []string{"late result"}) {
+		t.Fatalf("closed parent mailbox = %q, want [\"late result\"]", waiting)
+	}
+	if rec := h.record(w.ID); len(rec.Mail) != 0 {
+		t.Fatalf("a closed parent takes no mail: %q", rec.Mail)
 	}
 }
 
@@ -572,23 +669,36 @@ func TestHeldReportIsReleasedWhenTheChildCloses(t *testing.T) {
 	h, got := childHarness(t)
 	w, wp, _, gc, _ := workerWithChild(t, h)
 	wp.reply("interim")
-	eventually(t, "the worker idle", func() bool { return h.state(w.ID).Status == StatusIdle })
-	noLeadReport(t, got, "a worker with an open child")
+	eventually(t, "the worker idle and holding", func() bool {
+		st := h.state(w.ID)
+		return st.Status == StatusIdle && st.Holding
+	})
+	requireNoLeadMail(t, h, got, w.ID, "a worker with an open child")
 	if _, err := h.runner.CloseConversation(gc.ID); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the held report", func() bool { return len(got.lead()) == 1 })
-	if rep := got.lead()[0]; rep.Result.ID != w.ID || rep.Result.Message != "interim" {
-		t.Fatalf("the released report = %+v", rep.Result)
+	turn := wp.nextSent(t)
+	if !strings.Contains(turn, "exited before normal settlement (closed)") {
+		t.Fatalf("forced child close notice turn = %q", turn)
+	}
+	if notices := got.forRecipient(w.ID); len(notices) != 1 || notices[0].env.From != "" || notices[0].env.ReplyTo != "" || notices[0].env.Label != wsmailbox.SystemLabel || !strings.Contains(notices[0].env.Content, "exited before normal settlement (closed)") {
+		t.Fatalf("forced child close notice = %+v", notices)
+	}
+	eventually(t, "holding cleared after child closed", func() bool { return !h.state(w.ID).Holding })
+	requireNoLeadMail(t, h, got, w.ID, "interim turn is suppressed, not buffered")
+	wp.reply("final")
+	eventually(t, "the worker's final mail", func() bool { return len(got.lead()) == 1 })
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "final" {
+		t.Fatalf("the final mail = %+v", rep)
 	}
 }
 
 // TestWaitTakesATurnThatSettlesRightAfterItsCheck: a turn that settles
 // between a wait's check and its block still answers the wait at once,
-// a parent's token wait (the report's only delivery) and the lead's alike.
+// a parent's wait and the lead's alike, without intercepting child mail.
 func TestWaitTakesATurnThatSettlesRightAfterItsCheck(t *testing.T) {
-	h, _ := childHarness(t)
-	_, wp, _, gc, gp := workerWithChild(t, h)
+	h, got := childHarness(t)
+	w, wp, _, gc, gp := workerWithChild(t, h)
 	c := h.runner.conv(gc.ID)
 	settledCount := func() uint64 {
 		c.mu.Lock()
@@ -622,9 +732,16 @@ func TestWaitTakesATurnThatSettlesRightAfterItsCheck(t *testing.T) {
 	if took := time.Since(start); took > timeout/2 {
 		t.Fatalf("the parent's wait answered after %v: it missed the settle", took)
 	}
-	time.Sleep(60 * time.Millisecond)
-	if steered, _ := wp.steered(); len(steered) != 0 {
-		t.Fatalf("the waited report is not steered too: %q", steered)
+	var steered []string
+	eventually(t, "steered child mail delivered alongside parent wait", func() bool {
+		steered, _ = wp.steered()
+		return len(steered) == 1
+	})
+	if steered[0] != "(child) first" {
+		t.Fatalf("steered mail = %q, want %q", steered[0], "(child) first")
+	}
+	if childMails := got.forRecipient(w.ID); len(childMails) != 1 || childMails[0].env.Content != "first" {
+		t.Fatalf("child mail = %+v", childMails)
 	}
 
 	if _, err := h.runner.Send(gc.ID, "again"); err != nil {
@@ -642,8 +759,8 @@ func TestWaitTakesATurnThatSettlesRightAfterItsCheck(t *testing.T) {
 }
 
 // TestRestartSettlesTheCutTurnBeforeTheNextStarts: a worker whose turn the
-// daemon's exit cut off, with input waiting for its next turn (a child's
-// kept report, a queued message), reports the cut turn as interrupted
+// daemon's exit cut off, with input waiting for its next turn (persisted
+// child mail or a queued message), posts the cut turn as interrupted
 // before the restart starts that next turn, which then stays open.
 func TestRestartSettlesTheCutTurnBeforeTheNextStarts(t *testing.T) {
 	for _, tc := range []struct {
@@ -651,7 +768,7 @@ func TestRestartSettlesTheCutTurnBeforeTheNextStarts(t *testing.T) {
 		set  func(*Record)
 		want string
 	}{
-		{name: "kept report", set: func(rec *Record) { rec.Reports = []string{"[Pi subagent x] turn done\n\nkept report\n"} }, want: "kept report"},
+		{name: "kept mail", set: func(rec *Record) { rec.Mail = []string{"(child) kept mail"} }, want: "kept mail"},
 		{name: "queued message", set: func(rec *Record) { rec.Queued = []QueuedInput{{Text: "queued message"}} }, want: "queued message"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -675,94 +792,111 @@ func TestRestartSettlesTheCutTurnBeforeTheNextStarts(t *testing.T) {
 			if turn := p.nextSent(t); !strings.Contains(turn, tc.want) {
 				t.Fatalf("the restart's turn = %q", turn)
 			}
-			eventually(t, "the interrupted report", func() bool { return len(got.lead()) == 1 })
-			if rep := got.lead()[0]; rep.Result.Status != TurnInterrupted {
-				t.Fatalf("the cut turn's report = %+v", rep.Result)
+			eventually(t, "the interrupted mail", func() bool { return len(got.lead()) == 1 })
+			if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || !strings.HasPrefix(rep.env.Content, "turn "+TurnInterrupted) {
+				t.Fatalf("the cut turn's mail = %+v", rep)
 			}
-			time.Sleep(60 * time.Millisecond)
+			h.runner.conv(w.ID).do(func() {})
 			if !h.record(w.ID).TurnOpen || h.state(w.ID).Status != StatusRunning {
 				t.Fatalf("the new turn is open: %+v", h.record(w.ID))
 			}
-			if n := len(got.lead()); n != 1 {
-				t.Fatalf("the new turn is not settled: %+v", got.lead())
+			if reps := got.lead(); len(reps) != 1 {
+				t.Fatalf("the new turn settled early: %+v", reps)
 			}
 			p.reply("next done")
-			eventually(t, "the new turn's report", func() bool { return len(got.lead()) == 2 })
-			if rep := got.lead()[1]; rep.Result.Status != TurnDone || rep.Result.Message != "next done" {
-				t.Fatalf("the new turn's report = %+v", rep.Result)
+			eventually(t, "the new turn's mail", func() bool { return len(got.lead()) == 2 })
+			if rep := got.lead()[1]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "next done" {
+				t.Fatalf("the new turn's mail = %+v", rep)
 			}
 		})
 	}
 }
 
-// TestParentWaitDoesNotRepeatAHandedReport: a parent's wait on a child
-// turn whose report already reached it (steered into its running turn, or
-// sent as its next turn) answers with the status alone, marked delivered.
+// TestParentWaitDoesNotRepeatAHandedReport: after a restart, Record.LastTurn
+// carries only durable status (no stale message payload) for a settled child.
 func TestParentWaitDoesNotRepeatAHandedReport(t *testing.T) {
-	wait := func(h *harness, token, id string) TurnResult {
+	waitStatusOnly := func(h *harness, id string) TurnResult {
 		t.Helper()
-		code, body := h.parentWait(id, 2*time.Second)
+		code, body := h.parentWait(id, time.Until(wstestutil.WaitDeadline(t)))
 		var res TurnResult
 		if code != http.StatusOK || json.Unmarshal([]byte(body), &res) != nil {
 			t.Fatalf("the wait = %d %s", code, body)
 		}
 		if strings.Contains(body, "child result") {
-			t.Fatalf("the wait repeats the report: %s", body)
+			t.Fatalf("the wait repeats stale payload across restart: %s", body)
 		}
 		return res
 	}
-	t.Run("steered", func(t *testing.T) {
-		h, _ := childHarness(t)
-		_, wp, token, gc, gp := workerWithChild(t, h)
-		gp.reply("child result")
-		eventually(t, "the steered report", func() bool { s, _ := wp.steered(); return len(s) == 1 })
-		if res := wait(h, token, gc.ID); res.ID != gc.ID || res.Status != TurnDone || !res.Delivered || res.Message != "" {
-			t.Fatalf("the wait = %+v", res)
-		}
-	})
-	t.Run("next turn", func(t *testing.T) {
-		h, _ := childHarness(t)
-		w, wp, token, gc, gp := workerWithChild(t, h)
-		wp.reply("interim")
-		eventually(t, "the worker idle", func() bool { return h.state(w.ID).Status == StatusIdle })
-		gp.reply("child result")
-		if turn := wp.nextSent(t); !strings.Contains(turn, "child result") {
-			t.Fatalf("the report's turn = %q", turn)
-		}
-		if res := wait(h, token, gc.ID); res.Status != TurnDone || !res.Delivered || res.Message != "" {
-			t.Fatalf("the wait = %+v", res)
-		}
-	})
+	for _, mode := range []string{"steered", "next turn"} {
+		t.Run(mode, func(t *testing.T) {
+			h, got := childHarness(t)
+			w, wp, _, gc, gp := workerWithChild(t, h)
+			if mode == "next turn" {
+				wp.reply("interim")
+				eventually(t, "the worker idle and holding", func() bool {
+					st := h.state(w.ID)
+					return st.Status == StatusIdle && st.Holding
+				})
+			}
+			gp.reply("child result")
+			if mode == "steered" {
+				var steered []string
+				eventually(t, "the steered child mail", func() bool {
+					steered, _ = wp.steered()
+					return len(steered) == 1
+				})
+				wp.events <- Event{SteerAnswer: &SteerAnswer{}}
+				wp.events <- Event{UserTaken: steered[0]}
+			} else {
+				if turn := wp.nextSent(t); !strings.Contains(turn, "(child) child result") {
+					t.Fatalf("the child mail's turn = %q", turn)
+				}
+			}
+			wp.reply("worker done")
+			eventually(t, "the worker's mail", func() bool { return len(got.lead()) == 1 })
+			h.runner.Close()
+			h.start()
+			if res := waitStatusOnly(h, gc.ID); res.ID != gc.ID || res.Status != TurnDone || res.Message != "" {
+				t.Fatalf("the wait after restart = %+v", res)
+			}
+			if childMails := got.forRecipient(w.ID); len(childMails) != 1 {
+				t.Fatalf("restart duplicated child mail: %+v", childMails)
+			}
+		})
+	}
 }
 
 // TestWaitAfterARestartAnswersASettledTurnAtOnce: a turn that settled
-// before a daemon restart answers a wait after it at once: the lead's,
-// with the turn, and a parent's on a report it already got, as delivered.
+// before a daemon restart answers a wait after it at once from Record.LastTurn
+// with its status alone and no stale payload.
 func TestWaitAfterARestartAnswersASettledTurnAtOnce(t *testing.T) {
 	h, got := childHarness(t)
 	w, wp, _, gc, gp := workerWithChild(t, h)
 	gp.reply("child result")
 	var steered []string
-	eventually(t, "the steered report", func() bool { steered, _ = wp.steered(); return len(steered) == 1 })
+	eventually(t, "the steered child mail", func() bool {
+		steered, _ = wp.steered()
+		return len(steered) == 1
+	})
 	wp.events <- Event{SteerAnswer: &SteerAnswer{}}
 	wp.events <- Event{UserTaken: steered[0]}
 	wp.reply("worker done")
-	eventually(t, "the worker's report", func() bool { return len(got.lead()) == 1 })
+	eventually(t, "the worker's mail", func() bool { return len(got.lead()) == 1 })
 	h.runner.Close()
 
 	h.start()
 	const timeout = 3 * time.Second
 	start := time.Now()
 	res, err := h.runner.Wait(context.Background(), w.ID, timeout)
-	if err != nil || res.Status != TurnDone || res.Message != "worker done" {
+	if err != nil || res.Status != TurnDone || res.Message != "" {
 		t.Fatalf("the lead's wait after the restart = %+v, %v", res, err)
 	}
 	if took := time.Since(start); took > timeout/2 {
 		t.Fatalf("the lead's wait answered after %v", took)
 	}
 
-	// The worker's next process holds a new token; its wait on the child
-	// whose report it got before the restart answers at once.
+	// The worker's next process holds a new token; its wait on the settled
+	// child answers at once with durable status alone.
 	if _, err := h.runner.Send(w.ID, "go on"); err != nil {
 		t.Fatal(err)
 	}
@@ -771,7 +905,7 @@ func TestWaitAfterARestartAnswersASettledTurnAtOnce(t *testing.T) {
 	start = time.Now()
 	code, body := h.parentWait(gc.ID, timeout)
 	var child TurnResult
-	if code != http.StatusOK || json.Unmarshal([]byte(body), &child) != nil || child.Status != TurnDone || !child.Delivered {
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &child) != nil || child.Status != TurnDone || child.Message != "" {
 		t.Fatalf("the parent's wait after the restart = %d %s", code, body)
 	}
 	if took := time.Since(start); took > timeout/2 {
@@ -781,40 +915,110 @@ func TestWaitAfterARestartAnswersASettledTurnAtOnce(t *testing.T) {
 
 // TestCancelledMessageLeavesNoChildOpen: a message a worker sent its child
 // that the page cancelled before any turn took it does not keep the child
-// open, so the worker's done turn is reported.
+// open, so the worker's done turn is posted. Also verifies idle cancel notices
+// and that normal idle child close emits no abnormal-exit notice.
 func TestCancelledMessageLeavesNoChildOpen(t *testing.T) {
-	h, got := childHarness(t)
-	w, wp, _, gc, gp := workerWithChild(t, h)
-	// pi.send now steers a running child immediately. Hold its loop so
-	// this test really cancels before the drain, rather than racing it.
-	g := newGate(t, func() {})
-	go h.runner.conv(gc.ID).do(g.wait)
-	g.awaitEntered(t)
-	if _, err := h.runner.Send(gc.ID, "more"); err != nil {
-		t.Fatal(err)
-	}
-	inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, gc.ID))
-	held, err := wsinbox.Held(inbox)
-	if err != nil || len(held) != 1 {
-		t.Fatalf("the held message: %v %v", held, err)
-	}
-	if _, err := wsinbox.Cancel(inbox, held[0].Name); err != nil {
-		t.Fatal(err)
-	}
-	h.runner.InboxChanged(gc.ID)
-	g.release()
-	wp.reply("interim")
-	eventually(t, "the worker idle", func() bool { return h.state(w.ID).Status == StatusIdle })
-	gp.reply("child result")
-	if turn := wp.nextSent(t); !strings.Contains(turn, "child result") {
-		t.Fatalf("the report's turn = %q", turn)
-	}
-	wp.reply("final")
-	eventually(t, "the worker's report", func() bool { return len(got.lead()) == 1 })
-	if rep := got.lead()[0]; rep.Result.Message != "final" {
-		t.Fatalf("the worker's report = %+v", rep.Result)
-	}
-	noSend(t, gp, "a cancelled message")
+	t.Run("cancelled queued send while turn open", func(t *testing.T) {
+		h, got := childHarness(t)
+		w, wp, _, gc, gp := workerWithChild(t, h)
+		// Send steers a running child immediately; hold its loop so cancel wins.
+		g := newGate(t, func() {})
+		go h.runner.conv(gc.ID).do(g.wait)
+		g.awaitEntered(t)
+		if _, err := h.runner.Send(gc.ID, "more"); err != nil {
+			t.Fatal(err)
+		}
+		inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, gc.ID))
+		held, err := wsinbox.Held(inbox)
+		if err != nil || len(held) != 1 {
+			t.Fatalf("the held message: %v %v", held, err)
+		}
+		if _, err := wsinbox.Cancel(inbox, held[0].Name); err != nil {
+			t.Fatal(err)
+		}
+		h.runner.InboxChanged(gc.ID)
+		g.release()
+		wp.reply("interim")
+		eventually(t, "the worker idle and holding", func() bool {
+			st := h.state(w.ID)
+			return st.Status == StatusIdle && st.Holding
+		})
+		gp.reply("child result")
+		if turn := wp.nextSent(t); !strings.Contains(turn, "(child) child result") {
+			t.Fatalf("the child mail's turn = %q", turn)
+		}
+		wp.reply("final")
+		eventually(t, "the worker's mail", func() bool { return len(got.lead()) == 1 })
+		if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "final" {
+			t.Fatalf("the worker's mail = %+v", rep)
+		}
+		requireNoProcSend(t, h, gc.ID, gp, "a cancelled message")
+		// Normal close of a settled idle child emits no abnormal-exit notice.
+		before := len(got.forRecipient(w.ID))
+		childConv := h.runner.conv(gc.ID)
+		if _, err := h.runner.CloseConversation(gc.ID); err != nil {
+			t.Fatal(err)
+		}
+		wstestutil.WaitSignal(t, "idle child closed", childConv.done)
+		h.runner.conv(w.ID).do(func() {})
+		if after := got.forRecipient(w.ID); len(after) != before {
+			t.Fatalf("normal idle close posted unexpected notice: %+v", after[before:])
+		}
+	})
+
+	t.Run("cancelled send on idle child sends SystemLabel notice", func(t *testing.T) {
+		h, got := childHarness(t)
+		w, wp, _, gc, gp := workerWithChild(t, h)
+		gp.reply("first done")
+		var steered []string
+		eventually(t, "first child steer", func() bool {
+			steered, _ = wp.steered()
+			return len(steered) == 1
+		})
+		wp.events <- Event{SteerAnswer: &SteerAnswer{}}
+		wp.events <- Event{UserTaken: steered[0]}
+		eventually(t, "child settled idle", func() bool {
+			return h.state(gc.ID).Status == StatusIdle && !h.record(gc.ID).TurnOpen
+		})
+
+		g := newGate(t, func() {})
+		go h.runner.conv(gc.ID).do(g.wait)
+		g.awaitEntered(t)
+		if _, err := h.runner.Send(gc.ID, "cancelled work"); err != nil {
+			t.Fatal(err)
+		}
+		inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, gc.ID))
+		held, err := wsinbox.Held(inbox)
+		if err != nil || len(held) != 1 {
+			t.Fatalf("the held message: %v %v", held, err)
+		}
+		if _, err := wsinbox.Cancel(inbox, held[0].Name); err != nil {
+			t.Fatal(err)
+		}
+		h.runner.InboxChanged(gc.ID)
+		g.release()
+
+		eventually(t, "cancel parent notice", func() bool { return len(got.forRecipient(w.ID)) == 2 })
+		notice := got.forRecipient(w.ID)[1]
+		if notice.env.From != "" || notice.env.ReplyTo != "" || notice.env.Label != wsmailbox.SystemLabel || !strings.Contains(notice.env.Content, "exited before normal settlement (cancelled)") {
+			t.Fatalf("cancel notice = %+v", notice)
+		}
+		eventually(t, "parent steered cancel notice", func() bool {
+			steered, _ = wp.steered()
+			return len(steered) == 2
+		})
+		if !strings.Contains(steered[1], "exited before normal settlement (cancelled)") {
+			t.Fatalf("steered cancel notice = %q", steered[1])
+		}
+		wp.events <- Event{SteerAnswer: &SteerAnswer{}}
+		wp.events <- Event{UserTaken: steered[1]}
+		wp.reply("final")
+		eventually(t, "worker final mail", func() bool { return len(got.lead()) == 1 })
+		if got.lead()[0].env.Content != "final" {
+			t.Fatalf("lead mail = %+v", got.lead()[0])
+		}
+		requireNoProcSend(t, h, gc.ID, gp, "cancelled send on idle child")
+	})
 }
 
 func TestRemovedLegacyTokenOpsReturnNotFound(t *testing.T) {
@@ -834,68 +1038,71 @@ func TestRemovedLegacyTokenOpsReturnNotFound(t *testing.T) {
 	}
 }
 
-// TestWorkerWithSiblingsHoldsInterimOnFirstChildReport verifies (2892)=a on a
-// non-collection worker with sibling Child A and Child B: neither Turn 1's nor
-// Turn 2's interim c.heldRes is published when a child reports; only Turn 3
-// after all children settle is reported to the parent.
+// TestWorkerWithSiblingsHoldsInterimOnFirstChildReport verifies on a
+// non-collection worker with sibling Child A and Child B that Turn 1 and
+// Turn 2 interim completions while holding=true are suppressed (not buffered
+// or posted) when a child delivers mail; only Turn 3 after all children
+// settle is posted to the parent.
 func TestWorkerWithSiblingsHoldsInterimOnFirstChildReport(t *testing.T) {
 	t.Parallel()
 	h, got := agentHarness(t, nil)
 	w, wp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write"})
 	childA, gpA := h.agentRunning(h.holderOf(w), AgentSpawnRequest{Prompt: "task A", Tier: "small", Authority: "read-only"})
-	_, gpB := h.agentRunning(h.holderOf(w), AgentSpawnRequest{Prompt: "task B", Tier: "small", Authority: "read-only"})
+	childB, gpB := h.agentRunning(h.holderOf(w), AgentSpawnRequest{Prompt: "task B", Tier: "small", Authority: "read-only"})
 
-	// Turn 1 settles while Child A and Child B are both open -> held, not published.
+	// Turn 1 settles while Child A and Child B are both open -> holding=true, suppressed.
 	wp.reply("waiting on A and B")
-	eventually(t, "the worker idle with held Turn 1", func() bool { return h.state(w).Status == StatusIdle })
-	noLeadReport(t, got, "both sibling children open")
+	eventually(t, "the worker idle with holding Turn 1", func() bool {
+		st := h.state(w)
+		return st.Status == StatusIdle && st.Holding
+	})
+	requireNoLeadMail(t, h, got, w, "both sibling children open")
 
 	// Child A finishes while Child B is still running: Turn 2 wakes with Child A's
-	// report, and Turn 1's interim result must NOT be published prematurely.
+	// mail, and Turn 1's interim result must NOT be posted.
 	gpA.reply("child A done")
 	turn2 := wp.nextSent(t)
-	if !strings.Contains(turn2, "[subagent id:"+childA) || !strings.Contains(turn2, "child A done") {
-		t.Fatalf("Turn 2 prompt = %q, want child A report", turn2)
+	if !strings.Contains(turn2, "(child) child A done") {
+		t.Fatalf("Turn 2 prompt = %q, want child A mail", turn2)
 	}
-	noLeadReport(t, got, "sibling Child B still open when Child A reports")
-	var heldAfterTurn2 bool
-	h.runner.conv(w).do(func() { heldAfterTurn2 = h.runner.conv(w).heldRes != nil })
-	if heldAfterTurn2 {
-		t.Fatal("Turn 1 heldRes remained set after Turn 2 superseded it")
+	if childMails := got.forRecipient(w); len(childMails) != 1 || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+childA || childMails[0].env.Content != "child A done" {
+		t.Fatalf("Child A mail = %+v", childMails)
 	}
+	eventually(t, "worker holding cleared on Turn 2", func() bool { return !h.state(w).Holding })
+	requireNoLeadMail(t, h, got, w, "sibling Child B still open when Child A mails")
 
-	// Turn 2 settles while Child B is still open -> held.
+	// Turn 2 settles while Child B is still open -> holding=true, suppressed.
 	wp.reply("after A, waiting on B")
-	eventually(t, "the worker idle with held Turn 2", func() bool { return h.state(w).Status == StatusIdle })
-	noLeadReport(t, got, "Child B still open")
+	eventually(t, "the worker idle with holding Turn 2", func() bool {
+		st := h.state(w)
+		return st.Status == StatusIdle && st.Holding
+	})
+	requireNoLeadMail(t, h, got, w, "Child B still open")
 
 	// Child B is the sole remaining child: when it finishes and opens Turn 3,
-	// Turn 2's interim c.heldRes is superseded without publishing per (2892)=a;
-	// only Turn 3 ("final") is reported once to the lead.
+	// Turn 2's interim remains suppressed; only Turn 3 ("final") is posted once to the lead.
 	gpB.reply("child B done")
 	turn3 := wp.nextSent(t)
-	if !strings.Contains(turn3, "child B done") {
-		t.Fatalf("Turn 3 prompt = %q, want child B report", turn3)
+	if !strings.Contains(turn3, "(child) child B done") {
+		t.Fatalf("Turn 3 prompt = %q, want child B mail", turn3)
 	}
-	var heldAfterTurn3 bool
-	h.runner.conv(w).do(func() { heldAfterTurn3 = h.runner.conv(w).heldRes != nil })
-	if heldAfterTurn3 {
-		t.Fatal("Turn 2 heldRes remained set after Turn 3 superseded it")
+	if childMails := got.forRecipient(w); len(childMails) != 2 || childMails[1].env.ReplyTo != wsmailbox.ReplyIDPrefix+childB || childMails[1].env.Content != "child B done" {
+		t.Fatalf("Child B mail = %+v", childMails)
 	}
-	if reps := got.lead(); len(reps) != 0 {
-		t.Fatalf("Turn 2 interim published when Child B opened Turn 3: %+v", reps)
-	}
+	eventually(t, "worker holding cleared on Turn 3", func() bool { return !h.state(w).Holding })
+	requireNoLeadMail(t, h, got, w, "Turn 2 interim suppressed when Child B opened Turn 3")
+
 	wp.reply("final")
-	eventually(t, "worker final report published", func() bool { return len(got.lead()) == 1 })
-	if got.lead()[0].Result.Message != "final" {
-		t.Fatalf("lead report = %q, want \"final\"", got.lead()[0].Result.Message)
+	eventually(t, "worker final mail posted", func() bool { return len(got.lead()) == 1 })
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w || rep.env.Content != "final" {
+		t.Fatalf("lead mail = %+v, want \"final\"", rep)
 	}
 }
 
-// TestNonCollectionWorkerSupersedesInterimOnSingleChildReport verifies (2892)=a
-// for a single-child non-collection AgentWorkerProfile worker: Turn 1 is held,
-// the child's report wakes Turn 2 and supersedes Turn 1 without publishing it,
-// and the parent receives only Turn 2 once.
+// TestNonCollectionWorkerSupersedesInterimOnSingleChildReport verifies for a
+// single-child non-collection worker that Turn 1 is suppressed while holding=true,
+// the child's mail wakes Turn 2 and clears holding, and the parent receives
+// only Turn 2 once.
 func TestNonCollectionWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
 	t.Parallel()
 	h, got := agentHarness(t, nil)
@@ -903,34 +1110,29 @@ func TestNonCollectionWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
 	child, cp := h.agentRunning(h.holderOf(w), AgentSpawnRequest{Prompt: "sub task", Tier: "small", Authority: "read-only"})
 
 	wp.reply("interim waiting on child")
-	eventually(t, "worker Turn 1 held", func() bool {
-		rec := h.record(w)
-		return h.state(w).Status == StatusIdle && rec.HeldTurn != nil && rec.HeldTurn.Message == "interim waiting on child"
+	eventually(t, "worker Turn 1 idle and holding", func() bool {
+		st := h.state(w)
+		return st.Status == StatusIdle && st.Holding
 	})
-	if reps := got.lead(); len(reps) != 0 {
-		t.Fatalf("Turn 1 published while child open: %+v", reps)
-	}
+	requireNoLeadMail(t, h, got, w, "Turn 1 suppressed while child open")
 
 	cp.reply("child done")
 	turn2 := wp.nextSent(t)
-	if !strings.Contains(turn2, "[subagent id:"+child) || !strings.Contains(turn2, "child done") {
-		t.Fatalf("Turn 2 prompt = %q, want child report", turn2)
+	if !strings.Contains(turn2, "(child) child done") {
+		t.Fatalf("Turn 2 prompt = %q, want child mail", turn2)
 	}
-	var heldAfterTurn2 bool
-	h.runner.conv(w).do(func() { heldAfterTurn2 = h.runner.conv(w).heldRes != nil })
-	if heldAfterTurn2 {
-		t.Fatal("Turn 1 heldRes remained set after Turn 2 superseded it")
+	if childMails := got.forRecipient(w); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+child || childMails[0].env.Content != "child done" {
+		t.Fatalf("child mail = %+v", childMails)
 	}
-	if rec := h.record(w); rec.HeldTurn != nil {
-		t.Fatalf("Turn 1 HeldTurn remained after Turn 2 opened: %+v", rec.HeldTurn)
-	}
-	if reps := got.lead(); len(reps) != 0 {
-		t.Fatalf("Turn 1 interim published when Turn 2 opened: %+v", reps)
-	}
+	eventually(t, "worker holding cleared on Turn 2", func() bool { return !h.state(w).Holding })
+	requireNoLeadMail(t, h, got, w, "Turn 1 interim suppressed when Turn 2 opened")
 
 	wp.reply("final")
-	eventually(t, "worker final report published", func() bool { return len(got.lead()) == 1 })
-	if rep := got.lead()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "final" {
-		t.Fatalf("lead report = %+v, want final TurnDone", rep.Result)
+	eventually(t, "worker final mail posted", func() bool { return len(got.lead()) == 1 })
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w || rep.env.Content != "final" {
+		t.Fatalf("lead mail = %+v, want final TurnDone", rep)
+	}
+	if rec := h.record(w); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("worker record = %+v", rec)
 	}
 }
