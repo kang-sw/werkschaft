@@ -320,6 +320,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "rail-history-") {
+		if name, data := railHistoryAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "claude-import-picker-") {
 		if name, data := claudeImportPickerAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
