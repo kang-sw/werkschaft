@@ -217,6 +217,8 @@ func TestTierBundleProjectSingleSlotShadow(t *testing.T) {
 	if err := os.WriteFile(projectPath, []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// Raw os.WriteFile bypasses wsconfig's write-through invalidation after prior resolution cached absence.
+	wsconfig.InvalidatePath(projectPath)
 
 	assertProjections := func(t *testing.T, id, wantModel, wantTier, wantBundle, wantSlot string) {
 		t.Helper()

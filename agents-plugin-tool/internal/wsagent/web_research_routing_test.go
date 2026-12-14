@@ -395,6 +395,8 @@ func TestWebResearchRoutingBundleSlots(t *testing.T) {
 		if err := os.WriteFile(projectPath, []byte(`{"schema_version":1,"structured_overrides":{"agent.tier_routing":`+raw+`}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		// Raw os.WriteFile bypasses wsconfig's write-through invalidation after prior resolution cached absence.
+		wsconfig.InvalidatePath(projectPath)
 	}
 
 	t.Run("direct_multi_and_single_slot_bundles", func(t *testing.T) {
