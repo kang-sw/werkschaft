@@ -73,7 +73,7 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 	direct := map[string]bool{}
 	for _, tool := range s.callDiscoveryTools(key, caller, found) {
 		name := catalogCanonicalName(tool["name"].(string), opts)
-		if !s.cutoverListedForRole(name, caller) {
+		if isAdapterOnlyTool(name) || !s.cutoverListedForRole(name, caller) {
 			continue
 		}
 		direct[name] = true
