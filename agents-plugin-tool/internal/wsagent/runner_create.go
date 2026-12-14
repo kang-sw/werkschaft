@@ -793,10 +793,14 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 	// loop keeps context.Background(): startLoop stores it as the in-process
 	// loop's lifetime, which only the durable Full Quit fence may end. A
 	// loop backend supplied without ProcessDurable (WerkBackend.Start) keeps
-	// it for the same reason.
+	// it for the same reason. A holder attach (a rejoin of a live process)
+	// runs no handshake and is never refused or cancelled: failing it would
+	// settle the open turn and revoke the live holder's credentials
+	// (recoveryFailed), which is the harm shutdown deferral avoids.
 	ctx := context.Background()
 	durable := c.r.durableProcess(c.rec.Backend)
-	if !durable {
+	attach := spec.Holder != nil && spec.Holder.id != ""
+	if !durable && !attach {
 		if c.r.stopping.Load() {
 			return nil, errRunnerStopping
 		}
@@ -822,7 +826,7 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		spec.sessionConfig = c.sessionConfigProvider()
 	}
 	proc, err := start(ctx, spec)
-	if err != nil && !durable && c.r.stopping.Load() {
+	if err != nil && !durable && !attach && c.r.stopping.Load() {
 		// Once stopping, every start failure is a shutdown deferral whatever
 		// the backend returned (ctx.Err(), an exit while opening, an MCP
 		// connect timeout against the closing listener).
