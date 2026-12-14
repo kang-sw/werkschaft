@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func writeTestMinorFloor(t *testing.T, dir, content string) string {
@@ -409,6 +411,177 @@ func TestMinorFloorBelowFloorRollbackLowersFloorAndLeavesLiveNewerAlone(t *testi
 		}
 		if got := readTestMinorFloor(t, dir); got != "0.52\n" {
 			t.Fatalf("floor changed: %q", got)
+		}
+	})
+}
+
+func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
+	t.Run("0.56.0-dev advances floor from 0.55 under lock after init before publish", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.55\n")
+		agents := &floorOrderAgents{dir: dir}
+		d, err := StartDaemon(DaemonOptions{
+			Dir:       dir,
+			Home:      t.TempDir(),
+			Port:      0,
+			Version:   "0.56.0-dev",
+			LockWait:  200 * time.Millisecond,
+			Agents:    agents,
+			Harnesses: testHarnessTraits(),
+		})
+		if err != nil {
+			t.Fatalf("StartDaemon(0.56.0-dev): %v", err)
+		}
+		d.Close()
+		waitDone(t, d)
+
+		if agents.floorAtStart != "0.55\n" {
+			t.Fatalf("floor advanced before startup init finished: %q, want 0.55\\n", agents.floorAtStart)
+		}
+		if agents.endpointAtStartErr == nil {
+			t.Fatal("endpoint already written before startup init finished")
+		}
+		if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+			t.Fatalf("floor after 0.56.0-dev = %q, want 0.56\\n", got)
+		}
+
+		// Subsequent 0.56.0 start keeps 0.56 without rewriting.
+		floorPath := filepath.Join(dir, MinorFloorFile)
+		oldTime := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+		if err := os.Chtimes(floorPath, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+		d2, err := StartDaemon(DaemonOptions{
+			Dir:       dir,
+			Home:      t.TempDir(),
+			Port:      0,
+			Version:   "0.56.0",
+			LockWait:  200 * time.Millisecond,
+			Harnesses: testHarnessTraits(),
+		})
+		if err != nil {
+			t.Fatalf("StartDaemon(0.56.0): %v", err)
+		}
+		d2.Close()
+		waitDone(t, d2)
+		st, err := os.Stat(floorPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !st.ModTime().Equal(oldTime) {
+			t.Fatalf("same-minor 0.56.0 rewrote %s (mtime %v != %v)", MinorFloorFile, st.ModTime(), oldTime)
+		}
+	})
+
+	t.Run("0.55.x candidates locked out across CheckMinorFloor, Ensure, and StartDaemon", func(t *testing.T) {
+		dir := t.TempDir()
+		d, err := StartDaemon(DaemonOptions{
+			Dir:       dir,
+			Home:      t.TempDir(),
+			Port:      0,
+			Version:   "0.56.0-dev",
+			LockWait:  200 * time.Millisecond,
+			Harnesses: testHarnessTraits(),
+		})
+		if err != nil {
+			t.Fatalf("StartDaemon(0.56.0-dev): %v", err)
+		}
+		d.Close()
+		waitDone(t, d)
+		if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+			t.Fatalf("floor after 0.56.0-dev = %q, want 0.56\\n", got)
+		}
+
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		for _, cand := range []string{"0.55.0", "0.55.7", "0.55.8-dev"} {
+			opts := ensureOpts(dir, cand, func([]string) error {
+				t.Fatalf("Ensure(%s) spawned despite 0.56 floor", cand)
+				return nil
+			})
+			outcome, err := Ensure(ctx, opts)
+			if outcome != OutcomeUnavailable || !errors.Is(err, ErrBelowMinorFloor) {
+				t.Fatalf("Ensure(%s) = (%s, %v), want unavailable + ErrBelowMinorFloor", cand, outcome, err)
+			}
+			if !strings.Contains(err.Error(), "0.56") || !strings.Contains(err.Error(), "update this plugin") {
+				t.Fatalf("Ensure(%s) error = %v, want 0.56 floor + update guidance", cand, err)
+			}
+			for _, intent := range []StartIntent{StartIntentAbsence, StartIntentUpgrade, StartIntentReplace} {
+				if err := CheckMinorFloor(dir, cand, intent, false); !errors.Is(err, ErrBelowMinorFloor) {
+					t.Fatalf("CheckMinorFloor(%s, %s) = %v, want ErrBelowMinorFloor", cand, intent, err)
+				}
+				dLow, startErr := StartDaemon(DaemonOptions{
+					Dir:         dir,
+					Home:        t.TempDir(),
+					Port:        0,
+					Version:     cand,
+					StartIntent: intent,
+					LockWait:    200 * time.Millisecond,
+					Harnesses:   testHarnessTraits(),
+				})
+				if dLow != nil {
+					dLow.Close()
+					waitDone(t, dLow)
+					t.Fatalf("StartDaemon(%s, %s) succeeded under 0.56 floor", cand, intent)
+				}
+				if !errors.Is(startErr, ErrBelowMinorFloor) {
+					t.Fatalf("StartDaemon(%s, %s) = %v, want ErrBelowMinorFloor", cand, intent, startErr)
+				}
+				if _, statErr := os.Stat(filepath.Join(dir, endpointFileName)); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("refused StartDaemon(%s, %s) wrote endpoint", cand, intent)
+				}
+			}
+		}
+		if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+			t.Fatalf("floor changed after 0.55.x refusals: %q", got)
+		}
+	})
+
+	t.Run("Ensure upgrade from live 0.55.8-dev to 0.56.0-dev advances floor and locks out 0.55.x", func(t *testing.T) {
+		dir := t.TempDir()
+		old := startTestDaemon(t, dir, "0.55.8-dev")
+		if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+			t.Fatalf("initial floor = %q, want 0.55\\n", got)
+		}
+		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.56.0-dev"}}
+		closeSpawned := func() {
+			sp.closeAll()
+			sp.mu.Lock()
+			daemons := append([]*Daemon(nil), sp.daemons...)
+			sp.mu.Unlock()
+			for _, d := range daemons {
+				waitDone(t, d)
+			}
+		}
+		defer closeSpawned()
+
+		opts, logBuf := positiveEnsureOpts(dir, "0.56.0-dev", sp)
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		outcome, err := Ensure(ctx, opts)
+		if err != nil || outcome != OutcomeReplaced {
+			t.Fatalf("Ensure(0.56.0-dev) = (%s, %v) (%s), want replaced", outcome, err, ensureFailureDetails(sp, logBuf))
+		}
+		waitDone(t, old)
+		if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+			t.Fatalf("floor after Ensure upgrade = %q, want 0.56\\n", got)
+		}
+
+		keepOpts := ensureOpts(dir, "0.55.8-dev", func([]string) error {
+			t.Fatal("unexpected spawn while live 0.56.0-dev runs")
+			return nil
+		})
+		if keepOutcome, keepErr := Ensure(ctx, keepOpts); keepErr != nil || keepOutcome != OutcomeRunning {
+			t.Fatalf("Ensure(0.55.8-dev vs live 0.56.0-dev) = (%s, %v), want running", keepOutcome, keepErr)
+		}
+
+		closeSpawned()
+		coldOpts := ensureOpts(dir, "0.55.8-dev", func([]string) error {
+			t.Fatal("unexpected spawn of 0.55.8-dev under 0.56 floor")
+			return nil
+		})
+		if coldOutcome, coldErr := Ensure(ctx, coldOpts); coldOutcome != OutcomeUnavailable || !errors.Is(coldErr, ErrBelowMinorFloor) {
+			t.Fatalf("Ensure(0.55.8-dev after 0.56.0-dev stop) = (%s, %v), want unavailable + ErrBelowMinorFloor", coldOutcome, coldErr)
 		}
 	})
 }
