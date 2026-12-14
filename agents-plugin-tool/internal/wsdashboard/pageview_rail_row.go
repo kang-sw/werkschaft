@@ -54,13 +54,20 @@ type RailRow struct {
 	// root is the row's Project or holds it (railExecJobs). A job counts on
 	// every row of its worktree, not only the session that launched it.
 	ExecJobs int
-	// OwnExecJobs counts the hosted exec jobs this session owns that still
-	// run. Unlike ExecJobs they are known by their owning conversation, so
-	// they count on this row alone.
+	// OwnExecJobs counts the hosted exec jobs (combined agent + user) this
+	// session owns that still run. Unlike ExecJobs they are known by their
+	// owning conversation, so they count on this row alone.
 	OwnExecJobs int
-	// DescendantExecJobs counts recursively owned hosted jobs, including user jobs.
+	// OwnAgentExecJobs counts the agent-origin hosted exec jobs this session
+	// owns that still run (feeding SubtreeExecJobs and Hover.OwnExecJobs).
+	OwnAgentExecJobs int
+	// OwnUserExecJobs counts the user-origin hosted exec jobs this session
+	// owns that still run (no descendant rollup).
+	OwnUserExecJobs int
+	// DescendantExecJobs counts recursively owned agent-origin hosted jobs (excluding user jobs).
 	DescendantExecJobs int
-	// SubtreeExecJobs is the rail badge total, excluding worktree-wide jobs.
+	// SubtreeExecJobs is the amber rail badge total for agent-origin jobs,
+	// excluding worktree-wide and user-origin jobs.
 	SubtreeExecJobs int
 	// ExecDescendantIDs lets a folded worktree deduplicate listed runner descendants.
 	ExecDescendantIDs string
@@ -322,8 +329,10 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		Hover:              sessionHover(reg, in.Snapshot, live, compacting, now),
 		ExecJobs:           in.ExecJobs,
 		OwnExecJobs:        in.OwnExecJobs,
+		OwnAgentExecJobs:   in.OwnAgentExecJobs,
+		OwnUserExecJobs:    in.OwnUserExecJobs,
 		DescendantExecJobs: in.DescendantExecJobs,
-		SubtreeExecJobs:    in.OwnExecJobs + in.DescendantExecJobs,
+		SubtreeExecJobs:    in.OwnAgentExecJobs + in.DescendantExecJobs,
 		ExecDescendantIDs:  in.ExecDescendantIDs,
 	}
 	row.Hover.OpenAsks = row.CountRailOpen()
@@ -444,7 +453,8 @@ func railActStage(row RailRow, snap *wslive.Snapshot) string {
 func railRowHover(row *RailRow, in railInput, snap *wslive.Snapshot, cfgModel, cfgEffort string, now time.Time) {
 	h := &row.Hover
 	h.Execs = row.SubtreeExecJobs
-	h.OwnExecJobs, h.DescendantExecJobs = row.OwnExecJobs, row.DescendantExecJobs
+	h.OwnExecJobs, h.DescendantExecJobs = row.OwnAgentExecJobs, row.DescendantExecJobs
+	h.OwnUserExecJobs = row.OwnUserExecJobs
 	h.Model, h.ModelSource, h.Effort, h.EffortConfigured = hoverModel(snap, cfgModel, cfgEffort)
 	if !h.Stale && snap != nil && row.Exit == nil && (row.Compacting || row.Lifecycle != SessionStopped) && adapterPresent(snap, now) {
 		h.Children = row.Subagents

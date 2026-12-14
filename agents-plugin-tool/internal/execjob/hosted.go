@@ -448,6 +448,22 @@ func (h *Hosted) RunningAgentOwners() map[string]int {
 	return out
 }
 
+// RunningUserOwners counts the user-origin jobs still running by their
+// owning conversation (HostedJobRow.Owner), strictly excluding agent-origin
+// jobs. It reads memory only; a nil h counts none.
+func (h *Hosted) RunningUserOwners() map[string]int {
+	out := map[string]int{}
+	if h == nil {
+		return out
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for owner, count := range h.hud.userRunning {
+		out[owner] = count
+	}
+	return out
+}
+
 // runningChanged calls OnRunning; h.mu must not be held.
 func (h *Hosted) runningChanged() {
 	h.syncLockJobs()

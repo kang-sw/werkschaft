@@ -100,12 +100,20 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	// Read the revision before its owner snapshot: a concurrent job change
 	// must leave this pass stamped old so the next render repairs it.
 	execRev := d.execRev.Load()
-	var jobs, owned map[string]int
+	var jobs, owned, agentOwned, userOwned map[string]int
 	if d.execJobs != nil {
 		jobs = d.execJobs() // once per render, from memory
 	}
 	if d.hostedExecJobs != nil {
 		owned = d.hostedExecJobs() // once per render, from memory
+	}
+	if d.hostedAgentExecJobs != nil {
+		agentOwned = d.hostedAgentExecJobs() // once per render, from memory
+	} else {
+		agentOwned = owned
+	}
+	if d.hostedUserExecJobs != nil {
+		userOwned = d.hostedUserExecJobs() // once per render, from memory
 	}
 	d.railInputs.mu.Lock()
 	defer d.railInputs.mu.Unlock()
@@ -196,12 +204,14 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		in.Harnesses = d.harnesses
 		in.ExecJobs = railExecJobs(jobs, reg.Project)
 		in.OwnExecJobs = owned[reg.ReplyID]
+		in.OwnAgentExecJobs = agentOwned[reg.ReplyID]
+		in.OwnUserExecJobs = userOwned[reg.ReplyID]
 		if tree != nil {
 			rollup, have := d.railInputs.exec[reg.ReplyID]
 			if !have || rollup.service != svc || rollup.execRev != execRev || rollup.treeRev != treeRev {
 				ids := tree.DescendantIDs(reg.ReplyID)
 				rollup = cachedRailExec{service: svc, execRev: execRev, treeRev: treeRev,
-					count: railDescendantExecJobs(reg.ReplyID, ids, owned), ids: strings.Join(ids, " ")}
+					count: railDescendantExecJobs(reg.ReplyID, ids, agentOwned), ids: strings.Join(ids, " ")}
 				d.railInputs.exec[reg.ReplyID] = rollup
 			}
 			in.DescendantExecJobs, in.ExecDescendantIDs = rollup.count, rollup.ids
@@ -402,7 +412,7 @@ func (d *Daemon) handleRailRefresh(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// railDescendantExecJobs sums the hosted owner snapshot, regardless of origin.
+// railDescendantExecJobs sums the agent-origin hosted owner snapshot.
 // Identity-only traversal is memory-only; deduplication also excludes self.
 func railDescendantExecJobs(self string, ids []string, owned map[string]int) int {
 	seen := map[string]bool{self: true, "": true}

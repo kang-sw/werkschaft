@@ -1221,3 +1221,106 @@ func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
 		}
 	})
 }
+
+type fakeSplitExecJobs struct {
+	*fakeExecJobs
+	agentCounts map[string]int
+	userCounts  map[string]int
+}
+
+func (f *fakeSplitExecJobs) RunningAgentOwners() map[string]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.agentCounts)
+}
+
+func (f *fakeSplitExecJobs) RunningUserOwners() map[string]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.userCounts)
+}
+
+func TestExecLiveAgentAndUserCountsSeparation(t *testing.T) {
+	t.Parallel()
+
+	var nilRunner *Runner
+	if got := nilRunner.ExecLiveAgentCounts(); got == nil || len(got) != 0 {
+		t.Fatalf("nil ExecLiveAgentCounts = %#v, want empty map", got)
+	}
+	if got := nilRunner.ExecLiveUserCounts(); got == nil || len(got) != 0 {
+		t.Fatalf("nil ExecLiveUserCounts = %#v, want empty map", got)
+	}
+
+	// Runner with plain ExecJobs (lacking userExecJobs/agentExecJobs):
+	// agent falls back to RunningOwners, user stays empty.
+	plain := newFakeExecJobs()
+	plain.set("lead", 2)
+	rPlain := &Runner{convs: map[string]*conv{}}
+	rPlain.BindExecJobs(plain)
+	if got := rPlain.ExecLiveCounts(); got["lead"] != 2 {
+		t.Fatalf("plain ExecLiveCounts = %v", got)
+	}
+	if got := rPlain.ExecLiveAgentCounts(); got["lead"] != 2 {
+		t.Fatalf("plain ExecLiveAgentCounts = %v, want fallback 2", got)
+	}
+	if got := rPlain.ExecLiveUserCounts(); len(got) != 0 {
+		t.Fatalf("plain ExecLiveUserCounts = %v, want empty", got)
+	}
+
+	// Runner with split ExecJobs + active web research:
+	// web research merges into live + liveAgent, never into liveUser.
+	f := newResearchTestFixture(t, nil)
+	call := startResearchTestCall(f, context.Background(), nil, f.req)
+	start := receiveResearch(t, "research start", f.backend.starts)
+	wstestutil.WaitSignal(t, "research prompt", start.proc.sent)
+
+	split := &fakeSplitExecJobs{
+		fakeExecJobs: newFakeExecJobs(),
+		agentCounts:  map[string]int{f.owner: 1, "child": 2},
+		userCounts:   map[string]int{f.owner: 3, "child": 1},
+	}
+	split.set(f.owner, 4)
+	split.set("child", 3)
+	f.h.runner.BindExecJobs(split)
+
+	if got := f.h.runner.ExecLiveCounts(); got[f.owner] != 5 || got["child"] != 3 {
+		t.Fatalf("ExecLiveCounts = %v, want owner=5 (4+1 research) child=3", got)
+	}
+	if got := f.h.runner.ExecLiveAgentCounts(); got[f.owner] != 2 || got["child"] != 2 {
+		t.Fatalf("ExecLiveAgentCounts = %v, want owner=2 (1+1 research) child=2", got)
+	}
+	users := f.h.runner.ExecLiveUserCounts()
+	if users[f.owner] != 3 || users["child"] != 1 {
+		t.Fatalf("ExecLiveUserCounts = %v, want owner=3 child=1 (no research)", users)
+	}
+	// Cloned snapshot: mutating returned maps does not affect runner state.
+	users[f.owner] = 99
+	if f.h.runner.ExecLiveUserCounts()[f.owner] != 3 {
+		t.Fatal("ExecLiveUserCounts returned mutable shared map")
+	}
+
+	// ExecJobsChanged updates liveUser when user job drops.
+	split.mu.Lock()
+	split.counts[f.owner] = 1
+	split.userCounts[f.owner] = 0
+	delete(split.userCounts, f.owner)
+	split.mu.Unlock()
+	f.h.runner.ExecJobsChanged()
+
+	if got := f.h.runner.ExecLiveCounts()[f.owner]; got != 2 {
+		t.Fatalf("ExecLiveCounts after drop = %d, want 2 (1 agent + 1 research)", got)
+	}
+	if got := f.h.runner.ExecLiveAgentCounts()[f.owner]; got != 2 {
+		t.Fatalf("ExecLiveAgentCounts after user drop = %d, want 2", got)
+	}
+	if got := f.h.runner.ExecLiveUserCounts()[f.owner]; got != 0 {
+		t.Fatalf("ExecLiveUserCounts after user drop = %d, want 0", got)
+	}
+
+	start.proc.reply(researchAnswer)
+	reply := receiveResearch(t, "research done", call)
+	if reply.err != nil {
+		t.Fatalf("research reply err = %v", reply.err)
+	}
+	assertResearchCleaned(t, start)
+}

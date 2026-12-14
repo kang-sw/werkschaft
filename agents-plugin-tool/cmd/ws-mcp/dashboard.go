@@ -430,7 +430,9 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		ExecJobs: execjob.ActiveRoots,
 		// The runner merges hosted exec and isolated research jobs by owner,
 		// including research started before hosted exec jobs bind.
-		HostedExecJobs: agents.ExecLiveCounts,
+		HostedExecJobs:      agents.ExecLiveCounts,
+		HostedAgentExecJobs: agents.ExecLiveAgentCounts,
+		HostedUserExecJobs:  agents.ExecLiveUserCounts,
 		// A session that left the index may have ended for good: its
 		// scheduled prompts go once the runner no longer knows it.
 		SessionForgotten: func(id string) {

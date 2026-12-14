@@ -40,10 +40,14 @@ type railInput struct {
 	Harnesses HarnessTraitSet
 	// ExecJobs is the live exec job count under the session's project
 	// (railExecJobs), as RailRow.ExecJobs; OwnExecJobs is the session's own
-	// running hosted exec jobs (DaemonOptions.HostedExecJobs), as
-	// RailRow.OwnExecJobs.
+	// combined running hosted exec jobs (DaemonOptions.HostedExecJobs), as
+	// RailRow.OwnExecJobs; OwnAgentExecJobs and OwnUserExecJobs split own
+	// running hosted exec jobs by origin (HostedAgentExecJobs /
+	// HostedUserExecJobs).
 	ExecJobs           int
 	OwnExecJobs        int
+	OwnAgentExecJobs   int
+	OwnUserExecJobs    int
 	DescendantExecJobs int
 	ExecDescendantIDs  string
 }

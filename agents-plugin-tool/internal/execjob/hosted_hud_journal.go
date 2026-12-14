@@ -59,6 +59,7 @@ type hostedHUD struct {
 	active         map[string]*hostedJob
 	running        map[string]int
 	agentRunning   map[string]int
+	userRunning    map[string]int
 	domains        map[string]map[string]*hostedJob
 	pendingOutput  map[string]*hostedJob
 	remote         map[string]*hostedJob
@@ -71,6 +72,7 @@ func (h *Hosted) initHUD() {
 	h.hud.active = map[string]*hostedJob{}
 	h.hud.running = map[string]int{}
 	h.hud.agentRunning = map[string]int{}
+	h.hud.userRunning = map[string]int{}
 	h.hud.domains = map[string]map[string]*hostedJob{}
 	h.hud.pendingOutput = map[string]*hostedJob{}
 	h.hud.remote = map[string]*hostedJob{}
@@ -110,6 +112,8 @@ func (h *Hosted) hudIndexLocked(j *hostedJob, s HostedSummary, delta int) {
 		hudAdjustCount(h.hud.running, s.Owner, delta)
 		if origin == 0 {
 			hudAdjustCount(h.hud.agentRunning, s.Owner, delta)
+		} else if origin == 1 {
+			hudAdjustCount(h.hud.userRunning, s.Owner, delta)
 		}
 	}
 	if delta > 0 {

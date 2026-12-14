@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 86df5047e597e1cd
 sage-review-design-reviewed: 86df5047e597e1cd
+completed: 2026-12-14
 ---
 
 # Session Rail User-Exec Green Play Badge and Agent/User Exec Badge Separation
@@ -112,3 +113,16 @@ The backend already maintains incremental in-memory per-origin running counters 
    - Run targeted Go unit tests for `internal/execjob`, `internal/wsagent`, `internal/wsdashboard` (rail counts, simultaneous agent+user badge rendering without double-counting, own-only user scope, non-badge combined behavior for `r.Active`/`data-bg`/`hoverActivity`/`brainExecJobCount`/`remoteTaskCounts`, collapsed worktree `.wt-rollup-ubn` rollup, `session-hover` user-exec metric and agent breakdown math, inline rename hiding, delta updates, CSS animation & selector contracts), `internal/wsi18n`, and `internal/frontendcontract` on `w5090` via `ws/exec.locked` with explicit `sync_dirs`.
    - Run `node agents-plugin-tool/frontend/build.mjs --install`, `npm run --prefix agents-plugin-tool/frontend verify`, and `python agents-plugin-tool/scripts/generate-package-assets.py --check`.
    - Record `### Result` and report `next: merge` for independent `code-review-lite` and Ready-to-Merge handoff.
+
+### Result (4df25e856f) - 2026-12-14
+
+**Landed** (`18a0bc2465..4df25e856f`):
+- `cca8a6ca20` backend: `hostedHUD.userRunning` maintained incrementally in `hudIndexLocked` (OriginUser only) and `Hosted.RunningUserOwners()` (memory-only); `wsagent` optional `userExecJobs` interface, `execState.liveUser` populated in `BindExecJobs`/`ExecJobsChanged` under `exec.mu` without merging web-research counts, plus `Runner.ExecLiveAgentCounts()`/`ExecLiveUserCounts()` (`ExecLiveCounts()` stays combined); `cmd/ws-mcp/dashboard.go` wires `DaemonOptions.HostedAgentExecJobs`/`HostedUserExecJobs` (agent falls back to `HostedExecJobs` when nil). Rail: `railInput`/`RailRow.OwnAgentExecJobs`/`OwnUserExecJobs`; descendant rollup, `SubtreeExecJobs` (amber `.ebn`), `Hover.Execs` and `Hover.OwnExecJobs` are agent-only (`own + desc == Execs`); `Hover.OwnUserExecJobs` added; `OwnExecJobs` stays combined for `r.Active`, `data-bg`, `hoverActivity`, `brainExecJobCount`, `remoteTaskCounts` (`(3852)=a`). Live refresh rides the existing `execRev` bump + `railSource` `reflect.DeepEqual` compare (no new disk I/O).
+- `4df25e856f` frontend: green `.ubn` badge (`#i-play`, `data-userexec`, `data-digits`, `aria-hidden` `.d-ubn-sub` `×N`, `js.rail.userexec.count` title/aria-label) after `.ebn` in `rrow`; `session-hover` `.rhc-metric.uexec` metric (`hover.metric.userexec`) with guard; `wtRollup` `.wt-rollup-ubn` summing own user counts with `userExec` in `data-sig`; `railRename` hides `.ebn`/`.ubn`; `dashboard-rail-leads.css` joins `.ubn` into shared layout/digit/narrow-hide selectors with `--wb-ok` and `fill: currentColor; stroke: none`; overlays CSS styles the hover icon; both new keys in all 11 locale tables (en/ko amber copy clarified as agent exec); tests in `hosted_rail_counts_test.go`, `exec_lifecycle_test.go`, `rail_exec_badge_test.go`, `rail_kid_busy_test.go`, `frontend-rail-layout.test.js`, `testdata/rail-worktree-fold.test.cjs`.
+
+**Verification:**
+- w5090 (`sync_dirs: agents-plugin-tool, agents-plugin-wsflow`): `go build ./...` + `go vet` (execjob, wsagent, wsdashboard, cmd/ws-mcp, wsi18n) OK; `go test ./internal/execjob ./internal/frontendcontract` ok; `./internal/wsagent -run 'Exec|WebResearch|BgExec'` ok; `./cmd/ws-mcp -run 'Dashboard|Composer|Alarm'` ok; `./internal/wsdashboard -run 'Rail|Hover|ExecJobsChanged|PerfHotfix|RemoteTaskCount|RemoteDirectory|CompanionBrain|SafeStop|CSS|DashboardAssetSource|WtRollup|Rename'` ok (86.98s); leaf `-race` targeted runs + `GOOS=windows go vet` ok.
+- `./internal/wsi18n` unfiltered: only `TestEveryUsedKeyIsInTheEnglishTable` fails on pre-existing `js.remote.text.인터랙티브 카드` (`frontend/src/remote-chat/ui-strings.ts`, untouched by this branch); the leaf's `TestOtherTablesHoldEveryEnglishKey|TestPlaceholdersMatchEnglish|TestPluralKeysComeInPairs|TestAllEnglishKeysAreUsed` pass.
+- Local: `node frontend/build.mjs --install` exit 0 (0 warnings); `npm --prefix frontend run typecheck` exit 0; `npm --prefix frontend test` 3864 tests, 3861 pass, 3 skipped, 0 fail; rail node tests 36/36 pass; `generate-package-assets.py --check` exit 0.
+- Review: `code-review-lite` clean; `code-review-performance:medium` clean with 2 Minor (redundant `maps.Clone` in `userExecCounts`; `.ubn svg` query unguarded like sibling badges in `wtRollup`), left as-is for consistency. `dashboard-rail.js` is 40,811 B of the 40,960 B budget.
+- Omitted: unfiltered untagged `./internal/wsagent`, `./cmd/ws-mcp`, `./internal/wsdashboard` sweeps (lead directive + fast-verify policy) and all `-tags browser` suites; no live visual capture (no approved visual reference linked).
