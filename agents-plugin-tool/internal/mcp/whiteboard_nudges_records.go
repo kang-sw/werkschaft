@@ -37,12 +37,12 @@ func (n *WhiteboardNudges) initialIdentity(t nudgeTarget) (sessionRecord, bool) 
 	return n.identity(t)
 }
 
-func (n *WhiteboardNudges) pokedRecord(t nudgeTarget) (nudgeKeyIdentity, *nudgeIdentity, bool) {
+func (n *WhiteboardNudges) pokedRecord(t nudgeTarget) (nudgeKeyIdentity, bool) {
 	r, err := n.readIdentityRecord(t.key)
 	if err != nil {
-		return nudgeKeyIdentity{}, nil, false
+		return nudgeKeyIdentity{}, false
 	}
-	return nudgeKeyIdentity{Root: r.Root, Scope: r.Scope, Parent: r.Parent}, nil, true
+	return nudgeKeyIdentity{Root: r.Root, Scope: r.Scope, Parent: r.Parent}, true
 }
 
 // sessionDBNeedsCreateSkip prevents unbound discovery on an absent cache root
@@ -99,7 +99,6 @@ func discoverSessionLeads(db *sessionDB) ([]discoveredSessionLead, error) {
 
 func (n *WhiteboardNudges) discoverSessionRecords() map[nudgeTarget]time.Time {
 	d := n.dirs()
-	n.identities = map[string]nudgeIdentity{}
 	n.known = map[string]nudgeKeyIdentity{}
 
 	skip, err := n.sessionDBNeedsCreateSkip(d)

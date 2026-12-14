@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -49,11 +48,7 @@ type WhiteboardNudges struct {
 	pending            map[nudgeTarget]bool
 	refresh            bool
 	// Discovery is serialized by run; deliveryGate deliberately never uses it.
-	known map[string]nudgeKeyIdentity // collision evidence retained between recovery scans
-	// Retained only for unmigrated nudge cache/filetouch test compilation until cleanup.
-	identities  map[string]nudgeIdentity
-	stat        func(string) (os.FileInfo, error)
-	read        recordFileReader
+	known       map[string]nudgeKeyIdentity // collision evidence retained between recovery scans
 	stores      *WhiteboardStores
 	ownStores   bool
 	storesClose sync.Once
@@ -67,22 +62,13 @@ type nudgeBoardCheck struct {
 	tickets  bool
 }
 
-// Retained only for test compilation until record-cache nudge test cleanup.
-type nudgeIdentity struct {
-	path     string
-	info     os.FileInfo
-	key      nudgeKeyIdentity
-	dirInfo  os.FileInfo
-	verified time.Time
-}
-
 type nudgeKeyIdentity struct{ Root, Scope, Parent string }
 
 func NewWhiteboardNudges(dir string, agents WhiteboardNudgeAgents, log io.Writer, stores ...*WhiteboardStores) *WhiteboardNudges {
 	if log == nil {
 		log = io.Discard
 	}
-	n := &WhiteboardNudges{cache: filepath.Dir(dir), dir: dir, agents: agents, log: log, now: time.Now, alive: wsstate.ProcessAlive, tickets: func(root string) wswhiteboard.TicketResolver { return &whiteboardTickets{root: root} }, interval: whiteboardReconcileInterval, stop: make(chan struct{}), exited: make(chan struct{}), changed: make(chan struct{}, 1), pending: map[nudgeTarget]bool{}, identities: map[string]nudgeIdentity{}}
+	n := &WhiteboardNudges{cache: filepath.Dir(dir), dir: dir, agents: agents, log: log, now: time.Now, alive: wsstate.ProcessAlive, tickets: func(root string) wswhiteboard.TicketResolver { return &whiteboardTickets{root: root} }, interval: whiteboardReconcileInterval, stop: make(chan struct{}), exited: make(chan struct{}), changed: make(chan struct{}, 1), pending: map[nudgeTarget]bool{}}
 	if len(stores) > 0 && stores[0] != nil {
 		n.stores = stores[0]
 	} else {
@@ -154,9 +140,6 @@ func (n *WhiteboardNudges) identity(t nudgeTarget) (sessionRecord, bool) {
 	return r, err == nil && isLeadNudgeIdentity(r, t.root)
 }
 
-// Retained only for test compilation until record-cache nudge test cleanup.
-const nudgeFullValidateInterval = time.Hour
-
 // discover queries sessions.db via the shared SessionRecordCaches handle
 // without scanning legacy directories or creating missing cache roots.
 func (n *WhiteboardNudges) discover() map[nudgeTarget]time.Time {
@@ -176,9 +159,8 @@ func nudgeSuppressCollisions(out map[nudgeTarget]time.Time, associations map[str
 // discoverTarget checks only a poked identity. Collision checks use
 // the in-memory discovery evidence, never an enumeration of unrelated keys.
 func (n *WhiteboardNudges) discoverTarget(t nudgeTarget) bool {
-	r, stamp, ok := n.pokedRecord(t)
+	r, ok := n.pokedRecord(t)
 	if !ok {
-		delete(n.identities, t.key)
 		delete(n.known, t.key)
 		return false
 	}
@@ -186,11 +168,6 @@ func (n *WhiteboardNudges) discoverTarget(t nudgeTarget) bool {
 		n.known = map[string]nudgeKeyIdentity{}
 	}
 	n.known[t.key] = r
-	if stamp != nil {
-		n.identities[t.key] = *stamp
-	} else {
-		delete(n.identities, t.key)
-	}
 	if r.Scope != string(roleLead) || r.Parent != "" || r.Root != t.root || !filepath.IsAbs(r.Root) {
 		return false
 	}
