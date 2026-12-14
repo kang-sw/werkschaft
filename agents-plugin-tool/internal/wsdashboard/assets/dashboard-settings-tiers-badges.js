@@ -139,7 +139,8 @@
       if (priorTiers) s.tierBadges[finalName] = copy(priorTiers);
       else delete s.tierBadges[finalName];
     } else if (tiers && typeof tiers === "object") {
-      const normalized = B && B.readTiers ? B.readTiers({ [finalName]: tiers })[finalName] : null;
+      const readMap = B && B.readTiers ? B.readTiers({ [finalName]: tiers }) : null;
+      const normalized = readMap && hasOwn(readMap, finalName) ? readMap[finalName] : null;
       if (normalized && Object.keys(normalized).length) s.tierBadges[finalName] = normalized;
       else delete s.tierBadges[finalName];
     } else {
@@ -222,6 +223,24 @@
     if (parts.length < 2) text = text.charAt(0).toUpperCase() + text.slice(1);
     return B && B.validText(text) ? text : "";
   }
+  function sizesList() {
+    const B = BB();
+    return (window.WsTierModel && window.WsTierModel.SIZES) || (B && B.TIER_SIZES) || ["small", "medium", "large", "xlarge"];
+  }
+  function tierShort(size) {
+    return window.WsTierModel && window.WsTierModel.sh ? window.WsTierModel.sh(size) : String(size || "");
+  }
+  function defaultTierEntry() {
+    const B = BB();
+    return { mode: "inherit", text: "", color: B ? B.PRESETS[0].color : "#000000" };
+  }
+  function ensureTierEntry(state, size) {
+    state.tierBadges = state.tierBadges || {};
+    if (!hasOwn(state.tierBadges, size) || !state.tierBadges[size]) {
+      state.tierBadges[size] = defaultTierEntry();
+    }
+    return state.tierBadges[size];
+  }
   function seedModal(host, state) {
     const B = BB();
     state.badgeSeeded = true;
@@ -231,6 +250,22 @@
     state.badge = found
       ? { on: true, text: found.text, color: found.color, hex: found.color }
       : { on: false, text: "", color: fallback, hex: fallback };
+    state.tierBadges = {};
+    const g = host && host.S && host.S.scopes && host.S.scopes.global;
+    const storedTiers = !state.isNew && g && g.tierBadges && hasOwn(g.tierBadges, state.originalName)
+      ? g.tierBadges[state.originalName]
+      : null;
+    sizesList().forEach(function (size) {
+      const src = storedTiers && hasOwn(storedTiers, size) ? storedTiers[size] : null;
+      const def = defaultTierEntry();
+      if (src && src.mode === "harness") {
+        state.tierBadges[size] = { mode: "harness", text: "", color: def.color };
+      } else if (src && src.mode === "custom" && B && B.valid(src)) {
+        state.tierBadges[size] = { mode: "custom", text: src.text, color: String(src.color).toLowerCase() };
+      } else {
+        state.tierBadges[size] = def;
+      }
+    });
   }
   function errors(state) {
     const B = BB(), b = state && state.badge;
@@ -240,15 +275,68 @@
       hex: B.validColor(b.hex) ? "" : tr("js.settings.tier_routing.badge.hex_invalid")
     };
   }
-  function editorOk(state) {
+  function bundleBadgeOk(state) {
     const e = errors(state);
     return !e.text && !e.hex;
+  }
+  function tierErrors(state) {
+    const out = {}, B = BB();
+    if (!B || !state || !state.badgeEditor || state.mode !== "multi" || !state.slots || !state.tierBadges) return out;
+    sizesList().forEach(function (size) {
+      if (!state.slots[size]) return;
+      const entry = hasOwn(state.tierBadges, size) ? state.tierBadges[size] : null;
+      if (!entry || entry.mode !== "custom") return;
+      const textErr = B.validText(entry.text) ? "" : tr("js.settings.tier_routing.badge.text_invalid");
+      const colorErr = B.validColor(entry.color) ? "" : tr("js.settings.tier_routing.badge.hex_invalid");
+      if (textErr || colorErr) out[size] = { text: textErr, color: colorErr };
+    });
+    return out;
+  }
+  function editorOk(state) {
+    return bundleBadgeOk(state) && Object.keys(tierErrors(state)).length === 0;
+  }
+  function firstError(state) {
+    const e = errors(state);
+    if (e.text || e.hex) return e.text || e.hex;
+    const te = tierErrors(state);
+    for (const size of Object.keys(te)) {
+      if (te[size].text || te[size].color) return te[size].text || te[size].color;
+    }
+    return "";
   }
   // take reads the modal's badge before Apply closes it: undefined when the
   // editor is not shown, null for no badge, else the badge to store.
   function take(state) {
     if (!state || !state.badgeEditor || !state.badge) return undefined;
     return state.badge.on ? { text: state.badge.text, color: state.badge.color } : null;
+  }
+  // takeTiers reads only active configured multi-tier overrides before Apply:
+  // undefined when hidden, null when single or all slots inherit, else map.
+  function takeTiers(state) {
+    const B = BB();
+    if (!state || !state.badgeEditor) return undefined;
+    if (state.mode !== "multi" || !state.slots) return null;
+    const out = {};
+    let count = 0;
+    sizesList().forEach(function (size) {
+      if (!state.slots[size]) return;
+      const entry = state.tierBadges && hasOwn(state.tierBadges, size) ? state.tierBadges[size] : null;
+      if (!entry) return;
+      if (entry.mode === "harness") {
+        out[size] = { mode: "harness" };
+        count++;
+      } else if (entry.mode === "custom" && B && B.valid(entry)) {
+        out[size] = { mode: "custom", text: entry.text, color: String(entry.color).toLowerCase() };
+        count++;
+      }
+    });
+    return count ? out : null;
+  }
+  function clearTierSlot(state, size) {
+    if (state && state.tierBadges) delete state.tierBadges[size];
+  }
+  function clearAllTierSlots(state) {
+    if (state) state.tierBadges = {};
   }
   function stateHarness(state) {
     if (state.mode !== "multi") return (state.single && state.single.harness) || "";
@@ -259,8 +347,24 @@
     return "";
   }
   function modalBadge(host, state) {
-    if (state.badgeEditor && state.badge) return state.badge.on && editorOk(state) ? state.badge : null;
+    if (state.badgeEditor && state.badge) return state.badge.on && bundleBadgeOk(state) ? state.badge : null;
     return state.isNew ? null : lookup(host.S, state.originalName);
+  }
+  function resolveModalSlotBadge(host, state, size, harness) {
+    const B = BB();
+    const base = modalBadge(host, state);
+    if (!B || !B.resolveTier) return base;
+    const entry = state.tierBadges && hasOwn(state.tierBadges, size) ? state.tierBadges[size] : null;
+    if (!entry || entry.mode === "inherit") return base;
+    const key = "preview";
+    const badgesMap = base ? { [key]: { text: base.text, color: base.color } } : {};
+    const tiersMap = {};
+    if (entry.mode === "harness") {
+      tiersMap[key] = { [size]: { mode: "harness" } };
+    } else if (entry.mode === "custom" && B.valid(entry)) {
+      tiersMap[key] = { [size]: { mode: "custom", text: entry.text, color: String(entry.color).toLowerCase() } };
+    }
+    return B.resolveTier(badgesMap, tiersMap, key, size, harness);
   }
   // decorateModal paints the modal's own previews from the live editor state.
   function decorateModal(span, host, state, harness) {
@@ -376,6 +480,126 @@
     sync(bodyEl, host, state);
   }
 
+  function syncSlot(rowEl, host, state, size) {
+    const editor = rowEl && state && state.badgeEditor && rowEl.querySelector(".bm-tier-badge-editor");
+    if (!editor) return;
+    const B = BB(), entry = ensureTierEntry(state, size), isCustom = entry.mode === "custom";
+    const preview = editor.querySelector(".bm-tier-badge-preview");
+    const modeSel = editor.querySelector(".bm-tier-badge-mode");
+    const text = editor.querySelector(".bm-tier-badge-text");
+    const color = editor.querySelector(".bm-tier-badge-color");
+    const err = editor.querySelector(".bm-tier-badge-err");
+
+    const slug = String(state.draftName || state.originalName || "").trim();
+    const harness = (state.slots && state.slots[size] && state.slots[size].harness) || "";
+    if (preview) {
+      preview.setAttribute("data-h", harness);
+      paint(preview, slug, harness, resolveModalSlotBadge(host, state, size, harness), size);
+    }
+    if (modeSel) {
+      if (modeSel.value !== entry.mode) modeSel.value = entry.mode;
+      modeSel.disabled = Boolean(state.readOnly);
+    }
+    if (text) {
+      text.hidden = !isCustom;
+      text.disabled = Boolean(state.readOnly);
+      text.placeholder = suggest(state.draftName || state.originalName) || "AB";
+      if (text.value !== entry.text) text.value = entry.text;
+    }
+    if (color) {
+      color.hidden = !isCustom;
+      color.disabled = Boolean(state.readOnly);
+      if (B && B.validColor(entry.color)) {
+        const lower = String(entry.color).toLowerCase();
+        if (color.value !== lower) color.value = lower;
+      }
+    }
+    const te = tierErrors(state)[size] || { text: "", color: "" };
+    if (text) text.classList.toggle("is-invalid", isCustom && Boolean(te.text));
+    if (color) color.classList.toggle("is-invalid", isCustom && Boolean(te.color));
+    const msg = isCustom ? (te.text || te.color) : "";
+    if (err) {
+      err.textContent = msg;
+      err.hidden = !msg;
+    }
+    if (msg) rowEl.classList.add("is-invalid-row");
+  }
+
+  function mountSlot(rowEl, host, state, size, onChange) {
+    if (!rowEl || !state) return;
+    if (!state.badgeSeeded) seedModal(host, state);
+    if (!state.badgeEditor || state.mode !== "multi" || !state.slots || !state.slots[size]) return;
+    const B = BB(), entry = ensureTierEntry(state, size), sh = tierShort(size);
+    const box = el("div", "bm-tier-badge-editor");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", tr("js.settings.tier_routing.badge.mode.label") + " " + sh);
+
+    const lbl = el("span", "bm-tier-badge-lbl", tr("js.settings.tier_routing.badge.mode.label"));
+    const preview = el("span", "hb sm bm-tier-badge-preview");
+
+    const modeSel = el("select", "sel bm-tier-badge-mode");
+    modeSel.setAttribute("aria-label", tr("js.settings.tier_routing.badge.mode.label") + " " + sh);
+    [
+      { value: "inherit", label: tr("js.settings.tier_routing.badge.mode.inherit") },
+      { value: "harness", label: tr("js.settings.tier_routing.badge.mode.harness") },
+      { value: "custom", label: tr("js.settings.tier_routing.badge.mode.custom") }
+    ].forEach(function (opt) {
+      const o = el("option", "", opt.label);
+      o.value = opt.value;
+      modeSel.append(o);
+    });
+    modeSel.value = entry.mode;
+
+    const text = el("input", "inp mono bm-tier-badge-text");
+    text.type = "text";
+    text.maxLength = 2;
+    text.setAttribute("maxlength", "2");
+    text.setAttribute("autocomplete", "off");
+    text.setAttribute("spellcheck", "false");
+    text.setAttribute("aria-label", tr("js.settings.tier_routing.badge.text") + " " + sh);
+    text.placeholder = suggest(state.draftName || state.originalName) || "AB";
+    text.value = entry.text || "";
+
+    const color = el("input", "bm-tier-badge-color");
+    color.type = "color";
+    color.setAttribute("aria-label", tr("js.settings.tier_routing.badge.color") + " " + sh);
+    color.value = (B && B.validColor(entry.color) ? String(entry.color) : (B ? B.PRESETS[0].color : "#000000")).toLowerCase();
+
+    const err = el("span", "bm-row-err bm-tier-badge-err");
+    err.setAttribute("role", "alert");
+    err.hidden = true;
+
+    modeSel.addEventListener("change", function () {
+      const next = modeSel.value;
+      entry.mode = next === "harness" || next === "custom" ? next : "inherit";
+      if (entry.mode === "custom" && B && !B.validColor(entry.color)) {
+        entry.color = B.PRESETS[0].color;
+        color.value = entry.color;
+      }
+      onChange();
+    });
+    function onTextChange() {
+      entry.mode = "custom";
+      modeSel.value = "custom";
+      entry.text = String(text.value || "");
+      onChange();
+    }
+    text.addEventListener("input", onTextChange);
+    text.addEventListener("change", onTextChange);
+    function onColorChange() {
+      entry.mode = "custom";
+      modeSel.value = "custom";
+      entry.color = String(color.value || "").trim().toLowerCase();
+      onChange();
+    }
+    color.addEventListener("input", onColorChange);
+    color.addEventListener("change", onColorChange);
+
+    box.append(lbl, preview, modeSel, text, color, err);
+    rowEl.append(box);
+    syncSlot(rowEl, host, state, size);
+  }
+
   // sync refreshes the editor's preview, validation and swatch state after any
   // modal change (badge input, rename, harness change).
   function sync(bodyEl, host, state) {
@@ -396,11 +620,19 @@
     box.querySelectorAll(".bm-badge-swatch").forEach(function (sw) {
       sw.setAttribute("aria-pressed", b.on && String(sw.dataset.color).toLowerCase() === String(b.color).toLowerCase() ? "true" : "false");
     });
+    if (state.mode === "multi" && state.slots) {
+      sizesList().forEach(function (size) {
+        if (!state.slots[size]) return;
+        const row = bodyEl.querySelector('[data-editor-row="' + size + '"]');
+        if (row) syncSlot(row, host, state, size);
+      });
+    }
   }
 
   window.WsTierBadges = {
     seed: seed, reconcile: reconcile, dirty: dirty, saveBody: saveBody, saveTierBody: saveTierBody, stage: stage,
     lookup: lookup, isHarness: isHarness, decorate: decorate, decorateModal: decorateModal, refCarrier: refCarrier, syncRef: syncRef,
-    mount: mount, sync: sync, editorOk: editorOk, take: take, suggest: suggest
+    mount: mount, mountSlot: mountSlot, sync: sync, editorOk: editorOk, firstError: firstError,
+    take: take, takeTiers: takeTiers, clearTierSlot: clearTierSlot, clearAllTierSlots: clearAllTierSlots, suggest: suggest
   };
 })();
