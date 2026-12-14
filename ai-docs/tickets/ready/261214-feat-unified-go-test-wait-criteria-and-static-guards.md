@@ -96,6 +96,7 @@ Because parallel implementation across worktrees is expanding rapidly, this tick
 - **(3963) Interim frontend settle/quiescence escape hatch (owner-confirmed option (a), 2026-12-14):** mirroring Go escape class 2 from (3951), a new JS/TS/Playwright test may use a fixed wait (e.g. `page.waitForTimeout`) only when its duration is a shared named settle/measurement constant (never a per-test literal) and the call carries an inline `// testwait:allow-negative <reason>` marker (non-empty reason). Child 2's guard recognizes and mechanically sweeps these, so `261213-feat-frontend-composite-accumulation-budget-gate`'s frozen settle interval (3754) stays compliant without a second migration wave. `frontend-authoring.md` states this exception alongside the (3961) rule.
   - *Rejected:* (b) no exception, forcing condition-based settle only (leaves the ready ticket's frozen settle-interval protocol without a compliant form); (c) exempting only `261213-feat-frontend-composite-accumulation-budget-gate` by name (ad-hoc, does not generalize to other quiescence measurements).
 - **(3962) Lite-job worst-case arithmetic:** with the race step at `-timeout 8m` per (3950), the implementer computes and records in the Result the `lite` job worst case (setup + `ci-test-shard.sh lite all` `840s` budget + python steps + race compile for 4 packages + `8m`) against the job's `timeout-minutes: 25`, noting that the race step runs only after earlier steps succeed. If it does not fit, stop and report to the lead rather than choosing a new step or job timeout.
+- **(3910) Lite race step timeout = `7m` (Owner decision (3910)=b, 2026-12-14):** the (3962) arithmetic with the race step at `8m` came to about `25.2m` worst case, over `timeout-minutes: 25`. The measured lite-job steps across the last 4 `ws-mcp-ci` runs were: setup `12-25s`, shard `536-709s` (hard bound `840s`), python `27-29s`, race step `125-131s` (almost all of it race compile). The `lite` job's "Race-check in-memory routing and serialization" step therefore uses `-timeout 7m` (about `24.2m` worst case, which fits). The batched shard timeout stays `8m` per (3950). *Rejected:* (a) keep `8m` and accept the theoretical overrun; (c) raise the lite job to `timeout-minutes: 27`.
 
 ## Constraints
 
@@ -185,3 +186,44 @@ Implement the complete Day-1 infrastructure and enforcement fence so all new tes
 - Verify `ai-docs/manuals/frontend-authoring.md` contains the (3961) rule and the (3963) exception, and that the repo note `rule.unified-test-wait-criteria` exists as valid JSON in the existing `ai-docs/ws-notes/` schema with `visible: true` and `expose_to_workers: true` (e.g. `ws/note.query` or `python -m json.tool <file>`).
 - Record the (3962) lite-job worst-case arithmetic in the Result.
 - Verify no files under `agents-plugin-wsflow/` were modified (zero shipped-surface leak).
+
+### Result (290a28cfb9) - 2026-12-14
+
+Landed on `impl/develop/roast-crib-rift` in `90c64bfef8..290a28cfb9` (7 commits).
+
+- **`wstestutil` wait contract** (`ba5d5a9bc4`):
+  - `wait.go` sets the global positive-wait budget to `1m` locally and `3m` on CI. `WS_TEST_WAIT_TIMEOUT` overrides it; an invalid or `<=0` value fails the test via `t.Fatalf`. Diagnostics carry the mode label `local`, `CI` or `override`.
+  - The budget is clamped to `t.Deadline()-5s`. When 5s or less remains, it is `min(100ms, remaining/4)`.
+  - `Wait`, `WaitFor`, `WaitSignal` and `WaitContext` log a 30s stall breadcrumb through the injectable `waitClock`.
+  - New: `WaitContext` (one breadcrumb goroutine, joined by both cancel and `t.Cleanup`), `WaitDeadline`, and `ShortTimeoutContext`/`ShortTimeoutTimer` (`0 < d <= 2s`, else `t.Fatalf`).
+  - Legacy positive-budget `WaitFor`/`Deadline` keep `requested x ciWaitScale` and ignore the override (3956).
+  - Fake-clock unit tests cover every case, including the joined-goroutine and no-Logf-after-return checks.
+- **Consumer fix** (`f52c4ffb70`): `TestCodexModelProbeTimeout` waits out its whole budget (`hang_init`), so `Deadline(t, 0)` would have made it take 1m/3m. It is pinned to the legacy `Deadline(t, 5*time.Second)` (5s/15s) and frozen in the baseline. A leaf audited the other 127 `Deadline(x, 0)` sites and found no further expected-expiry waits.
+- **AST ratchet** (`a2588266b9`):
+  - `TestTestwaitRatchet` now flags these rules: `sleep`, all `after`, `timer` (NewTimer/NewTicker/Tick/AfterFunc), `now-add` (only positive `time.Now().Add` values that flow into Until/WithDeadline/Set*Deadline or a Before/After/Sub against a fresh `time.Now()`), `context-timeout`/`context-deadline` (including the `*Cause` variants), and `positive-budget` (WaitFor/Deadline).
+  - Import aliases are resolved and shadowed names ignored; dot imports are errors.
+  - Exempt: the (3955) sanctioned forms (kind `sanctioned`), `ShortTimeout*`, `// testwait:allow-negative <reason>` (new; an empty or unused marker is an error), `// testwait:allow`, `//go:build timing`, and `//go:build browser` (context rules only).
+  - 1030 new rows across 45 `*-2612-NN.tsv` files. By rule: after 351, timer 118, now-add 131, context-timeout 88, context-deadline 93, positive-budget 249. By owner: hot-package 248, legacy-burndown 782. The 442 existing rows are byte-identical; total 1472, with 0 unmatched and 0 unused. The owner enum is extended per (3959), the csv reader uses `LazyQuotes`, and no regeneration mode was committed.
+- **OS/CI-parity guards** (`9f4a9c8775`):
+  - `TestWindowsTestStaticGuards` now also runs pure-function checks in `ciparity_guard_test.go`: `runtime.GOROOT()` without an `exec.LookPath("go")`/`go` command fallback or `// ci-parity:allow-goroot <reason>`; POSIX `Perm()` comparisons or bitmask tests without a `runtime.GOOS`/`os.PathSeparator` guard or a non-Windows build constraint/filename (3960); and node/npm/npx/esbuild/node_modules exec or Stat in non-browser files without `t.Skip`/`CI_TEST_SHARD_PREPARED_ASSETS`.
+  - Live hits were 0 GOROOT, 2 Perm and 0 node after tightening precision. The 2 Perm hits are fixed in place in `wsdashboard/account_slots_agy_signin_test.go`.
+- **CI alignment** (`40693eb6e2`):
+  - `ci-test-shard.sh` changes the `run_test_batches` default and the batched caller from `6m` to `8m`. The watchdog is `timeout_s + 60 = 540s`, inside `shard_budget=840`; the explicit-zero `360` fallback is unchanged.
+  - The lite race step moves from `5m` to `7m` per (3910)=b.
+  - The `ci_contract_test.go` literals change from `6m` to `8m`. The new `TestCIWaitBudgetTimeoutAlignment` parses the script and asserts that the budget fits and that the workflow uses 7m.
+- **(3962) lite-job arithmetic**, using measured step times from the last 4 runs: setup ~0.4m + shard <=14.0m (the race step runs only if the shard succeeds, i.e. under 840s) + python ~0.5m + race compile ~2.2m + Go timeout + post ~0.1m. With `8m` the total is ~25.2m, which exceeds `timeout-minutes: 25`. I reported this to the lead, and the owner chose (3910)=b, `7m`, giving ~24.2m, which fits. At the observed max shard time of 709s, a hung race step at 7m gives ~22.0m.
+- **Guidelines** (`7057c08211`, `290a28cfb9`):
+  - `testing.md` is rewritten: the 1m/3m contract, the 3-class taxonomy, the sanctioned typed-channel form with its no-breadcrumb caveat, the six ratchet rules, the OS/CI-parity checklist, the CI timeouts, and a pointer to the frontend rules.
+  - `frontend-authoring.md` adds the mandatory rule from (3961) and the exception from (3963).
+  - Repo note `rule.unified-test-wait-criteria` added at `ai-docs/ws-notes/72756c652e756e69666965642d746573742d776169742d6372697465726961.json`, with `visible`/`expose_to_workers` true and priority 90.
+- **Verification** (all exit 0, 0 warnings):
+  - `go vet ./...` and `GOOS=windows go vet ./...` (whole module).
+  - `go test -race -count=1 ./internal/wstestutil/... ./internal/wsrsrc/...` with `CI=` (40.7s / 170.2s) and with `CI=1` (39.7s / 169.8s).
+  - `go test -count=1 ./internal/holderhub/...` passes both plain and with `WS_TEST_WAIT_TIMEOUT=2m`.
+  - `python3 -m unittest scripts/test_ci_test_shard.py` (23 OK).
+  - The repo note passes `python3 -m json.tool`.
+  - `git diff --stat 90c64bfef8..HEAD -- agents-plugin-wsflow` is empty.
+- **Review (lite):** `code-review-lite` and `code-review-performance:medium` found no Critical or Important issues.
+  - Correctness Minors: `allow`/`allow-negative` markers are not scoped by rule; function-value aliases and `Timer.Reset` are an evasion surface; `now-add` covers only the literal `time.Now().Add` shape; the parity guards' fallback/guard detection is function-wide and loose; the parity guards walk only `internal/` and `cmd/`; the zero-timeout watchdog fallback is still 360.
+  - Performance Minors: three separate whole-module walks; per-decl maps built without import gating; no import gate on the Perm guard. These cost seconds per process (`wstestutil` takes ~40s under `-race`).
+  - These Minors are left for follow-up.
