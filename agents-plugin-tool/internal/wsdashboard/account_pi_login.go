@@ -930,6 +930,9 @@ func (d *Daemon) finalizePiLoginLocked(att *piLoginAttempt, state, reason string
 	}
 	// The PTY login may have rewritten auth.json: drop the memoized provider list.
 	piSlotProviders.invalidate(att.dir)
+	if state == "succeeded" {
+		d.notifyAccountSignedIn(piRPCHarnessName, att.slotID)
+	}
 
 	c.finalMu.Lock()
 	if !stopped {
