@@ -1,0 +1,262 @@
+package wsrationalecache
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsrationale"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func limitStore(t *testing.T, m *Manager, root string) (*store, string) {
+	t.Helper()
+	dir := cloneDir(t, m.opts.State.CacheHome, root)
+	h, err := m.acquire(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.release(h) })
+	return h.st, dir
+}
+
+func limitEmpty(t *testing.T, st *store, cap int64) {
+	t.Helper()
+	for _, table := range []string{"commits", "paths", "complete_tips"} {
+		var n int
+		if err := st.db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s rows=%d err=%v", table, n, err)
+		}
+	}
+	live, _, err := st.pageBytes(context.Background())
+	if err != nil || live > cap {
+		t.Fatalf("empty live=%d cap=%d err=%v", live, cap, err)
+	}
+}
+
+func TestSizeValveOversizedResetRefillMemo(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	root := initRepo(t)
+	for i := 0; i < 4; i++ {
+		commitOn(t, root, fmt.Sprintf("2026-09-%02d", i+1), nil, strings.Repeat("large body ", 16384))
+	}
+	m := newTestManager(t, "", Options{MaxHistoryCommits: 3, MaxDBBytes: 128 << 10, ChunkSize: 1})
+	st, dir := limitStore(t, m, root)
+	live, _, err := st.pageBytes(ctx)
+	if err != nil || live >= m.opts.MaxDBBytes {
+		t.Fatalf("empty fixture bytes=%d err=%v", live, err)
+	}
+	r := &countingRunner{}
+	if err := m.Warm(ctx, r, root); !errors.Is(err, ErrRepoTooLarge) {
+		t.Fatalf("Warm: %v", err)
+	}
+	if !m.wasReset(dir) || !m.oversized(dir) {
+		t.Fatal("missing reset or terminal memo")
+	}
+	if n := len(r.logStdins()); n != 2 {
+		t.Fatalf("fetches=%d, want initial chunk and one refill", n)
+	}
+	limitEmpty(t, st, m.opts.MaxDBBytes)
+	commitOn(t, root, "2026-09-05", nil, "new HEAD")
+	r.reset()
+	if _, ok, err := m.Source(r).Commits(ctx, root, wsrationale.CommitQuery{}); err != nil || ok {
+		t.Fatalf("memo query ok=%v err=%v", ok, err)
+	}
+	if err := m.Warm(ctx, r, root); !errors.Is(err, ErrRepoTooLarge) {
+		t.Fatalf("memo Warm: %v", err)
+	}
+	if len(r.calls) != 0 {
+		t.Fatalf("memo ran git: %v", r.calls)
+	}
+}
+
+func TestSizeValveResetReclaimsAndServes(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	root := makeRepo(t, 4)
+	m := newTestManager(t, "", Options{MaxHistoryCommits: 3, TrimBatch: 1, ChunkSize: 1})
+	r := &countingRunner{}
+	if err := m.Warm(ctx, r, root); err != nil {
+		t.Fatal(err)
+	}
+	st, dir := limitStore(t, m, root)
+	// Bloat protected rows: stale trimming cannot relieve this pressure.
+	if _, err := st.db.ExecContext(ctx, "UPDATE commits SET body = ?", strings.Repeat("x", 256<<10)); err != nil {
+		t.Fatal(err)
+	}
+	m.opts.MaxDBBytes = 128 << 10
+	if _, ok, err := m.Source(r).Commits(ctx, root, wsrationale.CommitQuery{}); err != nil || ok {
+		t.Fatalf("pressure query ok=%v err=%v", ok, err)
+	}
+	if m.wasReset(dir) || m.oversized(dir) || trimRows(t, m, root) != 3 {
+		t.Fatal("foreground performed maintenance")
+	}
+	r.reset()
+	if err := m.Warm(ctx, r, root); err != nil {
+		t.Fatal(err)
+	}
+	if !m.wasReset(dir) || m.oversized(dir) {
+		t.Fatal("expected successful reset without memo")
+	}
+	if len(r.logStdins()) != 3 {
+		t.Fatalf("expected three refill chunks: %v", r.logStdins())
+	}
+	assertServedWindow(t, m.Source(r), root, wsrationale.CommitQuery{}, expectedCommits(t, root)[:3], 3)
+}
+
+func TestSizeValveSchedulesBackground(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	root := makeRepo(t, 4)
+	m := newTestManager(t, "", Options{MaxHistoryCommits: 3, MaxDBBytes: 128 << 10, ChunkSize: 1})
+	r := &countingRunner{}
+	if err := m.Warm(ctx, r, root); err != nil {
+		t.Fatal(err)
+	}
+	st, dir := limitStore(t, m, root)
+	if _, err := st.db.ExecContext(ctx, "UPDATE commits SET body = ?", strings.Repeat("x", 256<<10)); err != nil {
+		t.Fatal(err)
+	}
+	m.EnableLazyBackfill()
+	if _, ok, err := m.Source(r).Commits(ctx, root, wsrationale.CommitQuery{}); err != nil || ok {
+		t.Fatalf("query ok=%v err=%v", ok, err)
+	}
+	wstestutil.Wait(t, "background reset completed", func() (bool, string) { return m.wasReset(dir) && !m.backfillRunning(), "waiting for size recovery" })
+	assertServedWindow(t, m.Source(r), root, wsrationale.CommitQuery{}, expectedCommits(t, root)[:3], 3)
+}
+
+func TestSizeValveSecondTripAcrossWorktrees(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	a := makeRepo(t, 4)
+	// Each individual window fits; the disjoint protected union does not.
+	for i := 0; i < 3; i++ {
+		commitOn(t, a, fmt.Sprintf("2026-10-%02d", i+1), nil, strings.Repeat("a", 48<<10))
+	}
+	b := filepath.Join(t.TempDir(), "other")
+	runGit(t, a, nil, "worktree", "add", "--detach", b, "HEAD~3")
+	for i := 0; i < 3; i++ {
+		commitOn(t, b, fmt.Sprintf("2026-11-%02d", i+1), nil, strings.Repeat("b", 48<<10))
+	}
+	m := newTestManager(t, "", Options{MaxHistoryCommits: 3, TrimBatch: 1, ChunkSize: 1, MaxDBBytes: 256 << 10})
+	r := &countingRunner{}
+	if err := m.Warm(ctx, r, a); err != nil {
+		t.Fatal(err)
+	}
+	st, dir := limitStore(t, m, a)
+	// Force the first reset, then refill A successfully.
+	if _, err := st.db.ExecContext(ctx, "UPDATE commits SET body = ?", strings.Repeat("x", 300<<10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Warm(ctx, r, a); err != nil {
+		t.Fatal(err)
+	}
+	if !m.wasReset(dir) || m.oversized(dir) {
+		t.Fatal("first reset must recover")
+	}
+	r.reset()
+	if err := m.Warm(ctx, r, b); !errors.Is(err, ErrRepoTooLarge) {
+		t.Fatalf("second trip: %v", err)
+	}
+	if n := len(r.logStdins()); n >= 3 {
+		t.Fatalf("second trip repeated refill: %d fetches", n)
+	}
+	if !m.oversized(dir) {
+		t.Fatal("missing clone memo")
+	}
+	limitEmpty(t, st, m.opts.MaxDBBytes)
+}
+
+func TestLoadLimitsBoundaryScan(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	root := makeRepo(t, 12)
+	m := newTestManager(t, "", Options{MaxHistoryCommits: 20})
+	if err := m.Warm(ctx, nil, root); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := limitStore(t, m, root)
+	order := hashes(expectedCommits(t, root)[:3])
+	state := headState{store: st, fp: noShallow, order: order, pos: orderIndex(order), truncatedAt: 3, olderLimit: 2, maxDBBytes: 128 << 10}
+	for _, filter := range []bool{false, true} {
+		if _, ok, err := st.load(ctx, state, filter, 0); err != nil || ok {
+			t.Fatalf("old full history filter=%v ok=%v err=%v", filter, ok, err)
+		}
+	}
+	// The back-off P permits exactly the known older protected tail.
+	state.olderLimit = 9
+	if _, ok, err := st.load(ctx, state, false, 0); err != nil || !ok {
+		t.Fatalf("exact older budget ok=%v err=%v", ok, err)
+	}
+	state.olderLimit = 8
+	if _, ok, err := st.load(ctx, state, false, 0); err != nil || ok {
+		t.Fatalf("one past older budget ok=%v err=%v", ok, err)
+	}
+	state.olderLimit = 2
+	// Model many branch rows newer than the boundary; they consume no older-row budget.
+	if _, err := st.db.ExecContext(ctx, "UPDATE commits SET committer_ts = committer_ts + 100000000 WHERE oid NOT IN (?, ?, ?)", order[0], order[1], order[2]); err != nil {
+		t.Fatal(err)
+	}
+	for _, filter := range []bool{false, true} {
+		out, ok, err := st.load(ctx, state, filter, 0)
+		if err != nil || !ok || len(out) != 3 {
+			t.Fatalf("newer branches filter=%v rows=%d ok=%v err=%v", filter, len(out), ok, err)
+		}
+	}
+}
+
+func TestLoadLimitsPayloadBytes(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	root := makeRepo(t, 4)
+	m := newTestManager(t, "", Options{})
+	if err := m.Warm(ctx, nil, root); err != nil {
+		t.Fatal(err)
+	}
+	st, dir := limitStore(t, m, root)
+	order := hashes(expectedCommits(t, root))
+	state := headState{store: st, fp: noShallow, order: order, pos: orderIndex(order), maxDBBytes: 128 << 10}
+	if _, err := st.db.ExecContext(ctx, "UPDATE commits SET body = ?", strings.Repeat("p", 40<<10)); err != nil {
+		t.Fatal(err)
+	}
+	for _, capped := range []bool{false, true} {
+		state.truncatedAt = 0
+		state.olderLimit = 2
+		if capped {
+			state.truncatedAt = 4
+		}
+		for _, filter := range []bool{false, true} {
+			if _, ok, err := st.load(ctx, state, filter, 0); err != nil || ok {
+				t.Fatalf("payload capped=%v filter=%v ok=%v err=%v", capped, filter, ok, err)
+			}
+		}
+	}
+	if m.oversized(dir) || m.wasReset(dir) {
+		t.Fatal("load recorded maintenance memo")
+	}
+}
+
+func TestSizeValveMemoFIFO(t *testing.T) {
+	m := newTestManager(t, "", Options{})
+	for i := 0; i <= maxNegativeEntries; i++ {
+		dir := fmt.Sprint(i)
+		m.markOversized(dir)
+		m.markReset(dir)
+		m.setProtectedCount(dir, "root", i+1)
+		if i == maxNegativeEntries-1 {
+			m.markOversized("0")
+			m.markReset("0")
+			m.setProtectedCount("0", "root", 99)
+		}
+	}
+	if m.oversized("0") || m.wasReset("0") || m.protectedCount("0", "root") != 0 {
+		t.Fatal("updating oldest entry changed FIFO eviction")
+	}
+	if !m.oversized("1") || !m.wasReset("1") || m.protectedCount("1", "root") != 2 {
+		t.Fatal("evicted retained entry")
+	}
+}
