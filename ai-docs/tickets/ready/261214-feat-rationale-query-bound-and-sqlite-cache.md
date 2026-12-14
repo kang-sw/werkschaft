@@ -97,6 +97,22 @@ During dogfooding on `devenv` (`24,736` commits, 32 worktrees, Windows + AhnLab 
    - Run `go vet ./...` and `go test -race ./internal/wsgit ./internal/wsrationale ./internal/mcp` on `w5090`.
    - Land and merge Phase 1 before beginning Phase 2.
 
+### Result (68a0b8d) - 2026-12-14
+
+- **What landed (`5d479160..68a0b8d9` on `impl/develop/curvy-brook-flask`):**
+  - `73e44ff8` (`internal/wsgit/git.go`, `internal/gitbatch/bounded.go`): Preserved `ctx.Err()` (`errors.Is` for `context.Canceled`/`context.DeadlineExceeded`) and omitted partial stdout on canceled `wsgit.ExecRunner.RunGit` while keeping non-cancel `git %s: %w: %s` byte-identical; added `wsgit.StreamRunner`, `wsgit.ErrStopStream`, `ExecRunner.StreamGit`, and `ExecRunner.Stream` hook (keeping `wsgit` free of `gitbatch` to avoid the Windows `gitbatch -> execjob -> wsgit` cycle); added `gitbatch.RunStream` applying `gitbatch.Bound` for whole-process-tree kill on Windows/Unix, 8 KiB stderr cap, credential redaction, and early-stop cancellation.
+  - `c37c3348` (`internal/wsrationale/{commits,site,rationale}.go`, `internal/mcp/{server,process_env,server_dispatch,server_dispatch_git_worktree}.go`): Replaced buffered `CombinedOutput` in `scanCommits` and `scanSiteChain` with incremental 64 KiB `bufio.Reader` (`ReadBytes('\x1e')`) streaming via `wsgit.StreamRunner` (`parseCommitStreamReader` + `wsgit.ErrStopStream` early stop past `scanCap`/`siteChainCap`, keeping `parseCommitStream` fallback for `followups.go` and non-streaming mocks); kept `wsrationale` SQLite-free and `gitbatch`-free per `(3928)`; added default 20s `scanTimeout`, `classifyScanError` distinguishing caller cancellation from caller deadline and internal timeout with project-neutral `since`/`paths` narrowing guidance, and cancellation propagation in `parseSiteRegex`; wired `Server.rationaleGitRunner()` to `gitbatch.RunOutput`/`gitbatch.RunStream` and propagated `ws/do` `RemainingBudget` into `context.WithTimeout` for `rationale.query`.
+  - `68a0b8d9` (`internal/wsgit/git_test.go`, `internal/gitbatch/bounded_test.go`, `internal/wsrationale/rationale_test.go`, `internal/mcp/rationale_query_test.go`): Added 23 isolated, `wstestutil`-compliant regression tests covering `RunGit` cancel/deadline/format preservation, `StreamGit` and `gitbatch.RunStream` streaming/early-stop/descendant pipe termination/capped redacted stderr, `wsrationale` streaming early-stop/fallback/timeout/cancel/`parseSiteRegex` propagation, and `mcp` `gitbatch` runner defaults + `ws/do` `RemainingBudget` cancellation + fast-repo parity.
+- **Verification (local `ws/exec.locked`; `exec.lock_profiles` empty on this host):**
+  - `go vet ./...` & `GOOS=windows go vet ./...`: PASS (0 warnings)
+  - `go test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil`: PASS (`6.148s`)
+  - `go test -race -count=1 ./internal/wsgit ./internal/gitbatch ./internal/wsrationale`: PASS (`wsgit 33.176s`, `gitbatch 4.278s`, `wsrationale 26.026s`)
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 -run 'TestRationaleQuery|TestDoBudget|TestDo|TestCommitProvenance|TestGitLog|TestGitDiff|TestGitStatus|TestGitFollowups|TestGitSearch|TestMiniAssistant|TestWorktree' ./internal/mcp`: PASS (`341.869s`; an earlier full `go test -race -count=1 -timeout 40m ./internal/mcp` passed all tests through `TestWorkflow*` with 0 failures/races before hitting the 40m alarm at `TestWorktreeRemoveDispatch (0s)` under local lock load, after which the focused run covered all affected suites plus `TestWorktree*`).
+  - Reviews (`5d479160..68a0b8d9`): `code-review-lite` clean (0 findings); `code-review-performance:medium` clean (0 findings).
+- **Decisions & handoff:**
+  - Executed Phase 1 only per lead confirmation of Option (B); ticket stays in `ready/` with Phase 2 intact for resumption after Phase 1 lands and merges to `develop`.
+  - Maintained T0 transparent compatibility and `wsgit`/`wsrationale` layering boundaries (`wsgit` free of `gitbatch`; `wsrationale` free of `gitbatch`/SQLite) via `ExecRunner.Stream` hook injection in `internal/mcp`.
+
 ### Phase 2: Clone-Shared Incremental SQLite Commit Cache and Delayed Post-Boot Warm-Up
 
 1. **Clone-shared SQLite store (new `internal/wsrationalecache/`, per (3928); `internal/wsrationale/` gains only the SQLite-free commit-source seam):**
