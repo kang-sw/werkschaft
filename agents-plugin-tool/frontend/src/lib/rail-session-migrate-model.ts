@@ -80,6 +80,8 @@ export interface MigrationSourceFacts {
 export interface MigrationOverFacts {
   ws: string;
   wt: string;
+  // False when the hovered .rwt carries pending or rejected admission markup.
+  wtAdmitted?: boolean;
 }
 
 export interface MigrationDropTarget {
@@ -142,6 +144,7 @@ export function migrationDropTarget(
   over: MigrationOverFacts | null | undefined,
 ): MigrationDropTarget | null {
   if (!src || !over || !migrationEligible(src) || !over.ws) return null;
+  if (over.wtAdmitted === false) return null;
   if (over.ws !== src.ws) return { workspace: over.ws, worktree: over.wt || "" };
   if (over.wt && over.wt !== src.wt) return { workspace: over.ws, worktree: over.wt };
   return null;
@@ -277,7 +280,13 @@ export function worktreeSelectable(t: MigrationTarget, path: string): boolean {
 
 function pickWorktree(t: MigrationTarget, want: string): string {
   if (!t.repo) return "";
-  if (want && worktreeSelectable(t, want)) return want;
+  if (want) {
+    if (worktreeSelectable(t, want)) return want;
+    // Leave an explicitly wanted worktree unselected when it is not among the
+    // preview's admitted worktrees, so the gate shows no_target rather than
+    // silently falling back to the workspace default.
+    if (!t.worktrees.some((w) => w.path === want)) return "";
+  }
   return t.default;
 }
 
@@ -316,7 +325,8 @@ export function migrationGate(
   failed: boolean,
 ): MigrationGate {
   if (busy) return { ok: false, reason: "busy" };
-  if (!p) return { ok: false, reason: failed ? "error" : "loading" };
+  if (failed) return { ok: false, reason: "error" };
+  if (!p) return { ok: false, reason: "loading" };
   if (!p.eligible) return { ok: false, reason: p.ineligible || "unknown" };
   if (!readyFor(p, mode)) return { ok: false, reason: "blocked" };
   if (!targetRoot(p.targets, sel)) {

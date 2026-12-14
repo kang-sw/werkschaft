@@ -126,6 +126,7 @@ class FakeDocument {
 interface Pending {
   route: string;
   body: Record<string, unknown>;
+  signal: AbortSignal | null | undefined;
   answer(status: number, body: unknown): void;
 }
 
@@ -136,6 +137,7 @@ function fakeFetch(): { fetch: FetchLike; calls: Pending[] } {
       calls.push({
         route,
         body: JSON.parse(String(init.body)) as Record<string, unknown>,
+        signal: init.signal,
         answer(status, body) {
           const text = typeof body === "string" ? body : JSON.stringify(body);
           resolve({ status, text: () => Promise.resolve(text) });
@@ -188,12 +190,17 @@ function setup() {
     assert.ok(b);
     return b;
   };
+  const recheckBtn = (): FakeElement => {
+    const b = el().byClass("rmig-recheck")[0];
+    assert.ok(b);
+    return b;
+  };
   const modeBtn = (i: number): FakeElement => {
     const b = el().byClass("rmig-opt")[i];
     assert.ok(b);
     return b;
   };
-  return { doc, net, dialog, el, goBtn, modeBtn };
+  return { doc, net, dialog, el, goBtn, recheckBtn, modeBtn };
 }
 
 test("the dialog mounts on the body, outside the rail list, and previews the source", async () => {
@@ -326,6 +333,76 @@ test("an execute answer after close does not navigate but tells the user", async
   await flush();
   assert.deepEqual(opened, []);
   assert.deepEqual(toasts, ["js.rail.mig.done.clone"]);
+});
+
+test("an unreadable 200 execute body shows an inline error and locks submit until rechecked", async () => {
+  const s = setup();
+  s.dialog.open({ rid: "lead-a", mode: "clone", workspace: "/w/beta" });
+  s.net.calls[0]?.answer(200, previewBody());
+  await flush();
+  assert.equal(s.goBtn().disabled, false);
+  s.goBtn().click();
+  s.net.calls[1]?.answer(200, "{bad");
+  await flush();
+  const snap = s.dialog.snapshot();
+  assert.equal(snap.open, true);
+  assert.equal(snap.busy, false);
+  assert.equal(snap.error, "js.rail.mig.blocked");
+  assert.deepEqual(snap.gate, { ok: false, reason: "error" });
+  assert.equal(s.goBtn().disabled, true);
+  assert.equal(s.recheckBtn().disabled, false);
+  const msg = s.el().byClass("rdmsg")[0];
+  assert.equal(msg?.hidden, false);
+  assert.equal(msg?.textContent, "js.rail.mig.blocked");
+  // Mode switches keep the lock and error until Check again runs.
+  s.modeBtn(0).click();
+  assert.equal(s.goBtn().disabled, true);
+  assert.equal(s.dialog.snapshot().error, "js.rail.mig.blocked");
+  // Re-running the check clears the lock and restores submit once ready.
+  s.recheckBtn().click();
+  assert.equal(s.net.calls.length, 3);
+  assert.equal(s.net.calls[2]?.route, PREVIEW_ROUTE);
+  s.net.calls[2]?.answer(200, previewBody());
+  await flush();
+  s.modeBtn(1).click();
+  assert.equal(s.goBtn().disabled, false);
+});
+
+test("an unlisted wanted worktree stays unselected with no_target until the user picks", async () => {
+  const s = setup();
+  s.dialog.open({ rid: "lead-a", mode: "clone", workspace: "/w/beta", worktree: "/w/beta-pending" });
+  s.net.calls[0]?.answer(200, previewBody());
+  await flush();
+  const snap = s.dialog.snapshot();
+  assert.deepEqual(snap.selection, { workspace: "/w/beta", worktree: "" });
+  assert.equal(snap.root, "");
+  assert.deepEqual(snap.gate, { ok: false, reason: "no_target" });
+  assert.equal(s.goBtn().disabled, true);
+  const wtSel = s.el().byClass("rmig-sel")[1];
+  assert.ok(wtSel);
+  assert.equal(wtSel.value, "");
+  wtSel.value = "/w/beta-wt";
+  wtSel.dispatch("change");
+  assert.deepEqual(s.dialog.snapshot().gate, { ok: true, reason: "" });
+  assert.equal(s.goBtn().disabled, false);
+});
+
+test("close and reopen abort any in-flight preview request", async () => {
+  const s = setup();
+  s.dialog.open({ rid: "lead-a", workspace: "/w/beta" });
+  const firstSignal = s.net.calls[0]?.signal;
+  assert.ok(firstSignal);
+  assert.equal(firstSignal.aborted, false);
+  s.dialog.close();
+  assert.equal(firstSignal.aborted, true);
+
+  s.dialog.open({ rid: "lead-a", workspace: "/w/beta" });
+  const secondSignal = s.net.calls[1]?.signal;
+  assert.ok(secondSignal);
+  assert.equal(secondSignal.aborted, false);
+  s.dialog.open({ rid: "lead-b", workspace: "/w/beta" });
+  assert.equal(secondSignal.aborted, true);
+  assert.equal(s.net.calls[2]?.signal?.aborted, false);
 });
 
 test("mount exposes the rail's eligibility for the drag and the row menu", () => {

@@ -158,6 +158,14 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
   let go: HTMLButtonElement;
   let wsBuilt: MigrationTarget[] | null = null;
   let wtBuiltFor: MigrationTarget | null = null;
+  let previewAC: AbortController | null = null;
+
+  function abortPreview(): void {
+    if (previewAC) {
+      previewAC.abort();
+      previewAC = null;
+    }
+  }
 
   function mk<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
     const n = doc.createElement(tag);
@@ -240,6 +248,7 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
   function finish(): void {
     S.seq++;
     S.open = false;
+    abortPreview();
     const detail = S.detail;
     S.detail = null;
     if (detail && detail.onClose) detail.onClose();
@@ -248,7 +257,7 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
   function setMode(m: MigrationMode): void {
     if (S.busy || S.mode === m) return;
     S.mode = m;
-    S.error = "";
+    if (!S.failed) S.error = "";
     render();
   }
 
@@ -375,15 +384,17 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     dl.setAttribute("data-mode", S.mode);
   }
 
-  async function post(route: string, body: unknown): Promise<PostReply> {
+  async function post(route: string, body: unknown, signal?: AbortSignal): Promise<PostReply> {
     try {
-      const r = await fetchFn(route, {
+      const init: RequestInit = {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-      });
+      };
+      if (signal) init.signal = signal;
+      const r = await fetchFn(route, init);
       const text = await r.text();
       let json: unknown = null;
       try {
@@ -405,12 +416,16 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
 
   function preview(): Promise<void> {
     const n = ++S.seq;
+    abortPreview();
+    const ac = typeof AbortController === "function" ? new AbortController() : null;
+    previewAC = ac;
     S.checking = true;
     S.failed = false;
     S.preview = null;
     S.error = "";
     render();
-    return post(PREVIEW_ROUTE, { reply_id: S.rid }).then((r) => {
+    return post(PREVIEW_ROUTE, { reply_id: S.rid }, ac?.signal).then((r) => {
+      if (previewAC === ac) previewAC = null;
       if (n !== S.seq) return;
       S.checking = false;
       const p = r.status === 200 ? parsePreview(r.json) : null;
@@ -448,7 +463,13 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
         if (detail && detail.onOpenSession) detail.onOpenSession(res.url);
         return;
       }
-      if (r.status === 409) {
+      if (r.status === 200) {
+        // An unparseable 200 may have already completed on the daemon; keep
+        // submit disabled until the user re-checks or closes.
+        S.failed = true;
+        S.preview = null;
+        S.error = t("js.rail.mig.blocked");
+      } else if (r.status === 409) {
         const refusal = parseRefusal(r.json);
         if (refusal && S.preview) S.preview = applyRefusal(S.preview, mode, refusal);
         S.error = (refusal && refusal.error) || errText(r);

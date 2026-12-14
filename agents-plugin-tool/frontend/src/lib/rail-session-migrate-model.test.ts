@@ -103,6 +103,12 @@ test("drop target: the row's own group stays the same-group layout path", () => 
   assert.equal(migrationDropTarget(src(), { ws: "", wt: "" }), null, "outside any workspace");
 });
 
+test("drop target: non-admitted worktrees are refused", () => {
+  assert.equal(migrationDropTarget(src(), { ws: "/w/beta", wt: "/w/beta-pend", wtAdmitted: false }), null, "other workspace pending/rejected");
+  assert.equal(migrationDropTarget(src(), { ws: "/w/alpha", wt: "/w/alpha-pend", wtAdmitted: false }), null, "own workspace pending/rejected");
+  assert.deepEqual(migrationDropTarget(src(), { ws: "/w/beta", wt: "/w/beta-wt", wtAdmitted: true }), { workspace: "/w/beta", worktree: "/w/beta-wt" });
+});
+
 test("drop target: ineligible rows keep the refused cross-group path", () => {
   const over = { ws: "/w/beta", wt: "/w/beta" };
   for (const s of [src({ hosted: false }), src({ child: true }), src({ retired: true }), src({ local: false })]) {
@@ -131,6 +137,8 @@ test("selectTarget preselects the drop target, else the workspace default", () =
   assert.deepEqual(selectTarget(p.targets, { workspace: "/w/beta", worktree: "/w/beta-wt" }), { workspace: "/w/beta", worktree: "/w/beta-wt" });
   assert.deepEqual(selectTarget(p.targets, { workspace: "/w/beta", worktree: "" }), { workspace: "/w/beta", worktree: "/w/beta" });
   assert.deepEqual(selectTarget(p.targets, { workspace: "/w/alpha", worktree: "/w/alpha" }), { workspace: "/w/alpha", worktree: "/w/alpha-feat" }, "the current worktree is not selectable");
+  assert.deepEqual(selectTarget(p.targets, { workspace: "/w/beta", worktree: "/w/beta-unadmitted" }), { workspace: "/w/beta", worktree: "" }, "an unlisted worktree stays unselected instead of falling back to default");
+  assert.deepEqual(migrationGate(p, "clone", { workspace: "/w/beta", worktree: "" }, false, false), { ok: false, reason: "no_target" }, "an unselected repo worktree hits no_target");
   assert.deepEqual(selectTarget(p.targets, {}), { workspace: "/w/alpha", worktree: "/w/alpha-feat" });
   assert.deepEqual(selectTarget(p.targets, { workspace: "/w/plain" }), { workspace: "/w/plain", worktree: "" });
   assert.equal(targetRoot(p.targets, { workspace: "/w/plain", worktree: "" }), "/w/plain");
