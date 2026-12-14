@@ -169,17 +169,21 @@ const renderBarrier = f => f.evaluate(() => new Promise(r => requestAnimationFra
       await compact.page.close();
     }
 
-    // 5. Malformed JSON and data.url: error cards, zero outbound requests
-    //    (production-like frame without the harness CSP, so a leak would show).
+    // 5. Malformed JSON, data.url and an <input type=image onerror> bind: error
+    //    cards, zero outbound requests (production-like frame without the
+    //    harness CSP, so a leak would show).
     const bad = await open('bad', { w: 760 });
-    await bad.frame.locator('.wsv-chart-err').nth(1).waitFor();
+    await bad.frame.locator('.wsv-chart-err').nth(2).waitFor();
     await renderBarrier(bad.frame);
-    const badState = await bad.frame.evaluate(() => ({ reasons: [...document.querySelectorAll('.wsv-chart-err-reason')].map(e => e.textContent), svgs: document.querySelectorAll('.wsv-chart-stage svg').length, details: document.querySelectorAll('.wsv-chart-err details').length }));
+    const badState = await bad.frame.evaluate(() => ({ reasons: [...document.querySelectorAll('.wsv-chart-err-reason')].map(e => e.textContent), svgs: document.querySelectorAll('.wsv-chart-stage svg').length, details: document.querySelectorAll('.wsv-chart-err details').length, inputs: document.querySelectorAll('input').length, pwned: window.__pwned }));
     console.log('BAD', JSON.stringify(badState));
-    assert.equal(badState.reasons.length, 2);
+    assert.equal(badState.reasons.length, 3);
     assert.equal(badState.svgs, 0);
-    assert.equal(badState.details, 2, 'raw spec preview');
+    assert.equal(badState.details, 3, 'raw spec preview');
     assert.match(badState.reasons[1], /url/i);
+    assert.match(badState.reasons[2], /bind input type "image"/);
+    assert.equal(badState.inputs, 0, 'no bind inputs');
+    assert.equal(badState.pwned, undefined, 'bind handler never ran');
     const srcdoc = await bad.page.evaluate(() => window.frameSrcdoc);
     const own = new Set([...srcdoc.matchAll(/(?:src|href)="([^"]+)"/g)].map(x => new URL(x[1], base + '/').href));
     assert([...own].some(u => u.includes(chartAsset)), 'chart frame loads its bundle');

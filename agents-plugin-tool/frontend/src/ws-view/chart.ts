@@ -1,11 +1,11 @@
 // <v:chart> runtime: pure-JSON Vega-Lite sandbox, theme mapping, responsive
-// layout and lifecycle. Vega itself arrives only through the lazy
-// window.__wbVegaLite bridge, so this module imports Vega types exclusively and
-// the ws-view bundle never carries Vega code.
+// layout and lifecycle. Bundled only into the lazy wb-vega-lite bundle
+// (vega-lite-classic.ts publishes it as __wbVegaLite.mountChart); the ws-view
+// bundle must not import this module at runtime.
 import type { Loader, View as VegaView } from "vega";
 import { alpha, isDarkTheme, resolvePalette } from "./i18n-theme.ts";
 import { safeURL } from "./sanitize.ts";
-import type { ChartBlockSpec, ChartController, VegaLiteBridge, WsViewGlobal } from "./types.ts";
+import type { ChartBlockSpec, ChartController, ChartMountDeps, VegaLiteBridge } from "./types.ts";
 
 export const CHART_MAX_BYTES = 256 * 1024;
 export const CHART_MAX_DEPTH = 32;
@@ -27,6 +27,14 @@ const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MULTI_VIEW_KEYS = ["facet", "hconcat", "vconcat", "concat", "repeat"];
 const VIEW_CHILD_LISTS = ["layer", "hconcat", "vconcat", "concat"];
 const URL_LIKE = /^\s*(?:[a-z][a-z0-9+.-]*:|\/\/)|url\s*\(/i;
+// vega-view's generic form() binding copies every key except signal/element onto
+// an <input> as an attribute (input -> type), so bind objects are allowlisted:
+// only non-fetching, non-submitting input types and inert attribute keys.
+const BIND_INPUT_TYPES = new Set([
+  "checkbox", "radio", "select", "range", "text", "number", "color",
+  "date", "time", "datetime-local", "month", "week", "search"
+]);
+const BIND_INPUT_KEYS = new Set(["input", "name", "min", "max", "step", "options", "labels", "debounce", "placeholder"]);
 
 export type JsonObject = Record<string, unknown>;
 
@@ -77,7 +85,44 @@ function inlineRows(values: unknown): number {
 
 interface WalkState { rows: number }
 
-function walkSpec(v: unknown, depth: number, key: string, st: WalkState, inHref: boolean, inImage: boolean): string | null {
+function validateInputBinding(b: JsonObject): string | null {
+  if (own(b, "element")) return "external bind elements are not allowed";
+  const input = b.input;
+  if (typeof input !== "string" || !BIND_INPUT_TYPES.has(input)) {
+    return 'bind input type "' + clip(String(input), 40) + '" is not allowed';
+  }
+  for (const k of Object.keys(b)) {
+    if (!BIND_INPUT_KEYS.has(k)) return 'bind key "' + clip(k, 40) + '" is not allowed';
+  }
+  return null;
+}
+
+/**
+ * Validates one parameter/selection bind. Accepted forms: "legend"/"scales",
+ * {legend: "<event>"}, an allowlisted input binding, and (selections only) a
+ * one-level per-field/per-channel map of input bindings.
+ */
+function validateParamBind(bind: unknown, selection: boolean): string | null {
+  if (typeof bind === "string") {
+    return bind === "legend" || bind === "scales" ? null : 'bind "' + clip(bind, 40) + '" is not allowed';
+  }
+  if (!isPlainObject(bind)) return "bind must be an input binding, \"legend\" or \"scales\"";
+  if (own(bind, "element")) return "external bind elements are not allowed";
+  if (own(bind, "input")) return validateInputBinding(bind);
+  if (own(bind, "legend")) {
+    return Object.keys(bind).length === 1 && typeof bind.legend === "string" ? null : 'legend bind must be {"legend": "<event>"}';
+  }
+  if (!selection) return "parameter bind requires an input type";
+  for (const field of Object.keys(bind)) {
+    const entry = bind[field];
+    if (!isPlainObject(entry) || !own(entry, "input")) return 'per-field bind "' + clip(field, 40) + '" must be an input binding';
+    const err = validateInputBinding(entry);
+    if (err) return err;
+  }
+  return null;
+}
+
+function walkSpec(v: unknown, depth: number, key: string, st: WalkState, inHref: boolean, inImage: boolean, inBind: boolean): string | null {
   if (depth > CHART_MAX_DEPTH) return "specification nests deeper than " + CHART_MAX_DEPTH + " levels";
   if (typeof v === "string") {
     if ((key === "href" || (inHref && key === "value")) && !safeURL(v)) return "unsafe href URL";
@@ -86,7 +131,7 @@ function walkSpec(v: unknown, depth: number, key: string, st: WalkState, inHref:
   }
   if (Array.isArray(v)) {
     for (const item of v) {
-      const err = walkSpec(item, depth + 1, key, st, inHref, inImage);
+      const err = walkSpec(item, depth + 1, key, st, inHref, inImage, inBind);
       if (err) return err;
     }
     return null;
@@ -109,12 +154,27 @@ function walkSpec(v: unknown, depth: number, key: string, st: WalkState, inHref:
     }
   }
   if (key === "mark" && v.type === "image") return "image marks are not allowed";
-  if (key === "bind" && own(v, "element")) return "external bind elements are not allowed";
+  if (inBind && own(v, "element")) return "external bind elements are not allowed";
+  // Array items keep their list's key, so key === "params" is one param definition.
+  if (key === "params" && own(v, "bind")) {
+    const err = validateParamBind(v.bind, own(v, "select"));
+    if (err) return err;
+  }
+  // Vega-Lite v4 named selections: {selection: {<name>: {type, bind}}}.
+  if (key === "selection") {
+    for (const k of keys) {
+      const sel = v[k];
+      if (isPlainObject(sel) && own(sel, "bind")) {
+        const err = validateParamBind(sel.bind, true);
+        if (err) return err;
+      }
+    }
+  }
   if (st.rows > CHART_MAX_ROWS) return "inline data exceeds " + CHART_MAX_ROWS + " rows";
   for (const k of keys) {
     const child = v[k];
     if (k === "mark" && child === "image") return "image marks are not allowed";
-    const err = walkSpec(child, depth + 1, k, st, inHref || k === "href", inImage || (k === "image" && key === "config"));
+    const err = walkSpec(child, depth + 1, k, st, inHref || k === "href", inImage || (k === "image" && key === "config"), inBind || k === "bind");
     if (err) return err;
   }
   return null;
@@ -143,7 +203,8 @@ export function parseChartHeightAttr(value: string | undefined): number | null {
 /**
  * Validates untrusted chart JSON before any Vega code sees it: byte, depth and
  * row caps, Vega-Lite-only $schema, no prototype keys, inline data only, no
- * image marks or remote background/image URLs, safe literal hrefs, clamped
+ * image marks or remote background/image URLs, allowlisted param/selection
+ * binds (no bind elements at any depth), safe literal hrefs, clamped
  * sizes and attribute-over-spec height precedence.
  */
 export function validateAndSanitizeChartSpec(raw: string, attrs: Record<string, string> = {}): ChartSpecResult {
@@ -162,7 +223,7 @@ export function validateAndSanitizeChartSpec(raw: string, attrs: Record<string, 
     return { ok: false, reason: "$schema must be a Vega-Lite v4-v6 schema URL" };
   }
   const st: WalkState = { rows: 0 };
-  const err = walkSpec(spec, 0, "", st, false, false);
+  const err = walkSpec(spec, 0, "", st, false, false, false);
   if (err) return { ok: false, reason: err };
   clampViewSizes(spec, 0);
   const attrHeight = parseChartHeightAttr(attrs.height);
@@ -305,9 +366,7 @@ function tooltipText(v: unknown): string {
   return clip(String(v), TOOLTIP_MAX_CHARS);
 }
 
-export interface ChartControllerDeps {
-  doc: Document;
-  global: WsViewGlobal;
+export interface ChartControllerDeps extends ChartMountDeps {
   /** Defaults to global.__wbVegaLite; null forces the missing-renderer card. */
   bridge?: VegaLiteBridge | null;
   /** Defaults to the global ResizeObserver; null uses a one-shot clientWidth fallback. */
@@ -371,7 +430,7 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
   function detach() {
     if (pumpTimer) { global.clearTimeout(pumpTimer); pumpTimer = 0; }
     if (ro) { ro.disconnect(); ro = null; }
-    if (listening) { doc.removeEventListener("visibilitychange", pump); listening = false; }
+    if (listening) { doc.removeEventListener("visibilitychange", pumpNow); listening = false; }
   }
 
   function showError(reason: string) {
@@ -526,6 +585,13 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
     pumpTimer = global.setTimeout(function () { pumpTimer = 0; pump(); }, 0);
   }
 
+  // Synchronous entry (visibility, theme, explicit render): drops any queued
+  // deferred pump so one change never renders twice.
+  function pumpNow() {
+    if (pumpTimer) { global.clearTimeout(pumpTimer); pumpTimer = 0; }
+    pump();
+  }
+
   if (!result.ok) {
     showError(result.reason);
   } else if (!bridge) {
@@ -541,7 +607,7 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
       });
       ro.observe(stage);
     }
-    doc.addEventListener("visibilitychange", pump);
+    doc.addEventListener("visibilitychange", pumpNow);
     listening = true;
   }
 
@@ -549,11 +615,11 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
     el: shell,
     render() {
       if (!ro && live && !failed) observedWidth = Math.max(0, Math.floor(stage.clientWidth || 0));
-      pump();
+      pumpNow();
     },
     refreshTheme() {
       themeDirty = true;
-      pump();
+      pumpNow();
     },
     destroy() {
       if (!live) return;

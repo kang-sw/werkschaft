@@ -49,7 +49,8 @@ func TestWSViewChartBrowser(t *testing.T) {
 			"<v:chart title=\"Daily p50\">\n" + chartLineSpec + "\n</v:chart>\n" +
 			"<v:chart title=\"p50 vs p95\" height=\"260\">\n" + chartLayeredSpec + "\n</v:chart>\n</ws:view>",
 		"bad": "<ws:view>\n<v:chart title=\"Broken JSON\">\n{\"mark\": \"bar\", \"data\": {\"values\": [1, 2,]\n</v:chart>\n" +
-			"<v:chart title=\"Remote data\">\n{\"data\":{\"url\":\"https://chart-data.invalid/rows.json\"},\"mark\":\"bar\",\"encoding\":{\"x\":{\"field\":\"a\",\"type\":\"nominal\"},\"y\":{\"field\":\"b\",\"type\":\"quantitative\"}}}\n</v:chart>\n</ws:view>",
+			"<v:chart title=\"Remote data\">\n{\"data\":{\"url\":\"https://chart-data.invalid/rows.json\"},\"mark\":\"bar\",\"encoding\":{\"x\":{\"field\":\"a\",\"type\":\"nominal\"},\"y\":{\"field\":\"b\",\"type\":\"quantitative\"}}}\n</v:chart>\n" +
+			"<v:chart title=\"Hostile bind\">\n{\"params\":[{\"name\":\"x\",\"value\":\"1\",\"bind\":{\"input\":\"image\",\"src\":\"https://chart-bind.invalid/p.png\",\"onerror\":\"window.__pwned=1\"}}],\"data\":{\"values\":[{\"a\":\"x\",\"b\":1}]},\"mark\":\"bar\",\"encoding\":{\"x\":{\"field\":\"a\",\"type\":\"nominal\"},\"y\":{\"field\":\"b\",\"type\":\"quantitative\"}}}\n</v:chart>\n</ws:view>",
 		"href": "<ws:view>\n<v:chart title=\"Links\">\n" + chartHrefSpec + "\n</v:chart>\n</ws:view>",
 		"hidden": "<ws:view state=\"tab=table\">\n<v:tabs state=\"tab\"><v:tab value=\"table\" label=\"Table\"><v:card title=\"Rows\">Plain rows first.</v:card></v:tab>" +
 			"<v:tab value=\"chart\" label=\"Chart\"><v:chart title=\"Deferred\">\n" + chartBarSpec + "\n</v:chart></v:tab></v:tabs>\n</ws:view>",

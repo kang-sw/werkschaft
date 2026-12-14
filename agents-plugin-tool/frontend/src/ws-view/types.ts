@@ -7,7 +7,9 @@ export type Rgb = [number, number, number, number];
 /**
  * Published on window.__wbVegaLite by the lazy wb-vega-lite bundle
  * (vega-lite-classic.ts). Charts must run through expressionInterpreter so
- * Vega never generates code with Function/eval.
+ * Vega never generates code with Function/eval. The chart runtime (sandbox,
+ * theme, controller) rides in the same lazy bundle behind mountChart, so the
+ * ws-view bundle and Remote Chat never carry it.
  */
 export interface VegaLiteBridge {
   compile: typeof vegaLiteCompile;
@@ -15,7 +17,11 @@ export interface VegaLiteBridge {
   View: typeof VegaView;
   expressionInterpreter: typeof expressionInterpreter;
   warnLogLevel: number;
+  /** Builds one <v:chart> shell (or its error card) and its controller. */
+  mountChart(block: ChartBlockSpec, deps: ChartMountDeps): ChartController;
 }
+
+export interface ChartMountDeps { doc: Document; global: WsViewGlobal }
 
 export interface Palette {
   bg: string; fg: string; card: string; muted: string; mutedFg: string;

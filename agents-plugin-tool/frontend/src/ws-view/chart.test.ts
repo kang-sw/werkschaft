@@ -50,6 +50,41 @@ test("sanitizer rejects prototype keys, external data, image marks and remote UR
   accepts({ ...BAR, background: "#1e2024", data: { values: [{ url: "inert row value", image: "https://x" }] } });
 });
 
+test("sanitizer allowlists param and selection binds", () => {
+  const param = (bind: unknown, extra: Record<string, unknown> = {}) => ({ ...BAR, params: [{ name: "p", value: "1", ...extra, bind }] });
+  const point = { select: { type: "point", fields: ["a"] } };
+  // vega-view form() would turn these into <input type=image src onerror>.
+  rejects(param({ input: "image", src: "https://attacker.invalid/p.png", onerror: "window.__pwned=1" }), /bind input type "image"/);
+  rejects(param({ input: "text", onfocus: "window.__pwned=1" }), /bind key "onfocus"/);
+  rejects(param({ input: "text", autofocus: true }), /bind key "autofocus"/);
+  rejects(param({ input: "submit", formaction: "https://x" }), /bind input type "submit"/);
+  rejects(param({ input: "range", style: "x" }), /bind key "style"/);
+  rejects(param({ element: "#host" }), /bind elements/);
+  rejects(param({ input: "range", element: "#host" }), /bind elements/);
+  rejects(param({ a: { input: "radio", element: "#host" } }, point), /bind elements/);
+  rejects(param({ a: { input: "radio", options: [{ element: "#host" }] } }, point), /bind elements/);
+  rejects(param({ a: { input: "image", src: "https://x" } }, point), /bind input type "image"/);
+  rejects(param({ a: { b: { input: "radio" } } }, point), /per-field bind "a"/);
+  rejects(param({ onerror: { input: "text" } }), /requires an input type/);
+  rejects(param("brush"), /bind "brush"/);
+  rejects(param({ legend: { type: "click" } }, point), /legend bind/);
+  rejects(param({ legend: "dblclick", src: "x" }, point), /legend bind/);
+  rejects({ ...BAR, selection: { s: { type: "single", bind: { input: "image", src: "https://x" } } } }, /bind input type "image"/);
+  rejects({ layer: [param({ input: "text", onfocus: "x" })] }, /bind key "onfocus"/);
+
+  accepts(param({ input: "range", min: 0, max: 10, step: 1, name: "Size ", debounce: 50 }));
+  accepts(param({ input: "select", options: [null, "a", "b"], labels: ["All", "A", "B"] }));
+  accepts(param({ input: "radio", options: ["a", "b"] }));
+  accepts(param({ input: "checkbox" }));
+  accepts(param({ input: "text", placeholder: "filter" }));
+  accepts(param("legend", point));
+  accepts(param("scales", { select: "interval" }));
+  accepts(param({ legend: "dblclick" }, point));
+  accepts(param({ a: { input: "radio", options: ["x", "y"] } }, point));
+  accepts({ ...BAR, selection: { s: { type: "single", bind: { input: "range", min: 1, max: 5 } } } });
+  accepts({ ...BAR, data: { values: [{ a: "x", b: 1, bind: "inert row value" }] } });
+});
+
 test("sanitizer gates $schema to Vega-Lite v4-v6 and rejects raw Vega", () => {
   for (const v of ["v4", "v5", "v6", "v5.23.0", "v4.17"]) {
     accepts({ $schema: "https://vega.github.io/schema/vega-lite/" + v + ".json", ...BAR });
@@ -381,6 +416,22 @@ test("observer deliveries defer the render one task, coalesce, and cancel on des
   f.chart.destroy();
   assert.deepEqual(timers.cleared, [2], "destroy cancels the pending task");
   assert.deepEqual(f.log.views[0]!.widths, []);
+});
+
+test("synchronous theme and visibility pumps cancel a queued observer pump", t => {
+  const timers: FixtureTimers = { queued: [], cleared: [], sync: false };
+  const f = controllerFixture(t, JSON.stringify(BAR), {}, undefined, timers);
+  f.ro!.fire(600);
+  assert.equal(timers.queued.length, 1);
+  f.chart.refreshTheme();
+  assert.equal(f.log.compile.length, 1, "theme refresh renders synchronously");
+  assert.deepEqual(timers.cleared, [1], "refreshTheme drops the queued pump");
+  f.ro!.fire(640);
+  assert.equal(timers.queued.length, 2);
+  f.doc.emit("visibilitychange");
+  assert.deepEqual(timers.cleared, [1, 2], "visibilitychange drops the queued pump");
+  f.chart.destroy();
+  assert.deepEqual(timers.cleared, [1, 2], "nothing left to cancel");
 });
 
 test("author-constrained widths stay fixed until the container becomes narrower", t => {
