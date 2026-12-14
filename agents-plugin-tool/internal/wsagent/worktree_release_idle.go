@@ -38,65 +38,71 @@ func (r *Runner) CloseIdleWorktreeChildren(worktree, callerKey string) error {
 	}
 	for _, id := range ids {
 		c := r.conv(id)
-		if c == nil {
-			if r.worktreeReleaseChildClosed(id) {
-				continue
+		for retries := 0; ; retries++ {
+			if c == nil {
+				if r.worktreeReleaseChildClosed(id) {
+					break
+				}
+				return fmt.Errorf("worktree.release: occupant %s unavailable", id)
 			}
-			return fmt.Errorf("worktree.release: occupant %s unavailable", id)
-		}
-		c.mu.Lock()
-		ok := quiet(c)
-		reasons := []string{}
-		if !ok {
-			if c.closed {
-				reasons = append(reasons, "closed")
-			}
+			r.atParkBoundary("quiet", c)
+			c.mu.Lock()
 			if c.parkedOut {
-				reasons = append(reasons, "parked_out")
-			}
-			if len(c.inboxC) != 0 {
-				reasons = append(reasons, fmt.Sprintf("inbox=%d", len(c.inboxC)))
-			}
-			if len(c.mailC) != 0 {
-				reasons = append(reasons, fmt.Sprintf("mail_queue=%d", len(c.mailC)))
-			}
-			if c.mailDebounce.armed.Load() {
-				reasons = append(reasons, "mail_debounce")
-			}
-			if c.held != 0 {
-				reasons = append(reasons, fmt.Sprintf("held=%d", c.held))
-			}
-			if c.hasFreshDiskHeldLocked() {
-				reasons = append(reasons, "disk_held")
-			}
-			if n := r.execLive(c.id); n != 0 {
-				reasons = append(reasons, fmt.Sprintf("exec_live=%d", n))
-			}
-			if c.turn {
-				reasons = append(reasons, "turn_active")
-			}
-			if c.starting {
-				reasons = append(reasons, "starting")
-			}
-			if c.spawnPending {
-				reasons = append(reasons, "spawn_pending")
-			}
-			if c.bgTasks > 0 {
-				reasons = append(reasons, fmt.Sprintf("bg_tasks=%d", c.bgTasks))
-			}
-			if c.sends > max(c.settled.mark, c.voided) {
-				reasons = append(reasons, fmt.Sprintf("sends=%d", c.sends))
-			}
-			if len(c.rec.Mail) != 0 {
-				reasons = append(reasons, fmt.Sprintf("record_mail=%d", len(c.rec.Mail)))
-			}
-		}
-		c.mu.Unlock()
-		if !ok {
-			if r.worktreeReleaseChildClosed(id) {
+				c.mu.Unlock()
+				c = r.retryUnpark(id, retries)
 				continue
 			}
-			return fmt.Errorf("worktree.release: occupant %s is active (%s)", id, strings.Join(reasons, ", "))
+			ok := quiet(c)
+			reasons := []string{}
+			if !ok {
+				if c.closed {
+					reasons = append(reasons, "closed")
+				}
+				if len(c.inboxC) != 0 {
+					reasons = append(reasons, fmt.Sprintf("inbox=%d", len(c.inboxC)))
+				}
+				if len(c.mailC) != 0 {
+					reasons = append(reasons, fmt.Sprintf("mail_queue=%d", len(c.mailC)))
+				}
+				if c.mailDebounce.armed.Load() {
+					reasons = append(reasons, "mail_debounce")
+				}
+				if c.held != 0 {
+					reasons = append(reasons, fmt.Sprintf("held=%d", c.held))
+				}
+				if c.hasFreshDiskHeldLocked() {
+					reasons = append(reasons, "disk_held")
+				}
+				if n := r.execLive(c.id); n != 0 {
+					reasons = append(reasons, fmt.Sprintf("exec_live=%d", n))
+				}
+				if c.turn {
+					reasons = append(reasons, "turn_active")
+				}
+				if c.starting {
+					reasons = append(reasons, "starting")
+				}
+				if c.spawnPending {
+					reasons = append(reasons, "spawn_pending")
+				}
+				if c.bgTasks > 0 {
+					reasons = append(reasons, fmt.Sprintf("bg_tasks=%d", c.bgTasks))
+				}
+				if c.sends > max(c.settled.mark, c.voided) {
+					reasons = append(reasons, fmt.Sprintf("sends=%d", c.sends))
+				}
+				if len(c.rec.Mail) != 0 {
+					reasons = append(reasons, fmt.Sprintf("record_mail=%d", len(c.rec.Mail)))
+				}
+			}
+			c.mu.Unlock()
+			if !ok {
+				if r.worktreeReleaseChildClosed(id) {
+					break
+				}
+				return fmt.Errorf("worktree.release: occupant %s is active (%s)", id, strings.Join(reasons, ", "))
+			}
+			break
 		}
 	}
 	for _, id := range ids {
