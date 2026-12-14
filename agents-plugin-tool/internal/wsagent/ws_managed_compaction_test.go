@@ -1595,20 +1595,54 @@ type controlledSummaryPool struct {
 	raw                string
 	err                error
 	unsupported        bool
+	restart            bool
 	once               sync.Once
 }
 
 func newControlledSummaryPool() *controlledSummaryPool {
 	return &controlledSummaryPool{called: make(chan EphemeralRequest, 32), release: make(chan struct{}), canceled: make(chan struct{}), raw: `{"current_work":"pooled unique checkpoint","next_step":"continue"}`}
 }
+
+// newRestartSummaryPool returns a controlledSummaryPool that verifies the
+// bounded retired_summary_restart per-attempt budgets and wall-clock deadline.
+func newRestartSummaryPool() *controlledSummaryPool {
+	p := newControlledSummaryPool()
+	p.restart = true
+	return p
+}
 func (p *controlledSummaryPool) SupportsHarness(h string) bool {
 	return !p.unsupported && !p.unsupportedHarness[h]
 }
+func (p *controlledSummaryPool) checkBudgets(ctx context.Context, req EphemeralRequest) error {
+	if !p.restart {
+		// The caller applies only the ladder-wide budget; it must always admit a
+		// full per-attempt response-start + inference window.
+		if dl, ok := ctx.Deadline(); ok && time.Until(dl) < pooledSummaryResponseStartBudget+pooledSummaryInferenceBudget || req.Timeout != 0 || req.ResponseStartTimeout != pooledSummaryResponseStartBudget || req.InferenceTimeout != pooledSummaryInferenceBudget {
+			return errors.New("summary must use per-attempt budgets under a ladder-wide deadline")
+		}
+		return nil
+	}
+	if req.Timeout != 0 || req.ResponseStartTimeout != retiredSummaryRestartResponseStartBudget || req.InferenceTimeout != retiredSummaryRestartInferenceBudget {
+		return errors.New("restart summary must use retiredSummaryRestart per-attempt budgets")
+	}
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return errors.New("restart summary must set a wall-clock deadline")
+	}
+	passBudget := summaryLadderBudget(retiredSummaryRestartResponseStartBudget, retiredSummaryRestartInferenceBudget)
+	if retiredSummaryRestartMaxPasses > 0 {
+		passBudget = summaryLadderBudgetForPasses(retiredSummaryRestartMaxPasses, retiredSummaryRestartResponseStartBudget, retiredSummaryRestartInferenceBudget)
+	}
+	expectedWall := min(passBudget, retiredSummaryRestartWallClockBudget)
+	remaining := time.Until(dl)
+	if remaining > expectedWall || (expectedWall >= 5*time.Second && remaining < expectedWall/2) {
+		return errors.New("restart summary must use retiredSummaryRestart wall-clock deadline")
+	}
+	return nil
+}
 func (p *controlledSummaryPool) Execute(ctx context.Context, req EphemeralRequest) (string, error) {
-	// The caller applies only the ladder-wide budget; it must always admit a
-	// full per-attempt response-start + inference window.
-	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < pooledSummaryResponseStartBudget+pooledSummaryInferenceBudget || req.Timeout != 0 || req.ResponseStartTimeout != pooledSummaryResponseStartBudget || req.InferenceTimeout != pooledSummaryInferenceBudget {
-		return "", errors.New("summary must use per-attempt budgets under a ladder-wide deadline")
+	if err := p.checkBudgets(ctx, req); err != nil {
+		return "", err
 	}
 	p.mu.Lock()
 	index := len(p.requests)
