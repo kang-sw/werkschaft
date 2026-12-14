@@ -19,7 +19,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
-	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // The ws-mcp side of the dashboard session index: registering the top-level
@@ -943,10 +942,10 @@ func (s *Server) dashboardPageURL(sessionKey string) (string, bool) {
 // DashboardSessionSource reads registered sessions for the daemon's session
 // index from the session key store and the session's live stores (snapshot
 // and conversation ring) in its registry directory, and reads their pages
-// (ReadPage, dashboard_page.go). It maps a reply-id to its
-// session key by scanning the key store's names (both layouts), so no new
-// file ever records a session key; the key stays inside this process and
-// never reaches a page. Its reads never migrate a legacy record.
+// (ReadPage, dashboard_page.go). It resolves a reply-id to its session key
+// via sessions.db (with read-through while legacy import is incomplete), so no
+// dashboard file ever records a session key; the key stays inside this
+// process and never reaches a page.
 type DashboardSessionSource struct {
 	store *sessionStore
 	// Notes is shared with every daemon-hosted MCP/CLI writer.
@@ -960,9 +959,6 @@ type DashboardSessionSource struct {
 	// mu guards byReply and prints.
 	mu      sync.Mutex
 	byReply map[string][]string
-	scanned time.Time // retained for test compilation until test cleanup
-	// listKeys replaces the key store's reply-id lookup in tests; nil queries sessions.db.
-	listKeys func(d sessionDirs) ([]string, error)
 	// nonLiveRead is an instance-local test counter for authoritative read
 	// groups, separate from parsed-file cache hit/miss counters.
 	nonLiveRead func(part string)
@@ -975,14 +971,10 @@ type DashboardSessionSource struct {
 	history    topicHistoryMemo
 	ticketDirs ticketDirCache
 	images     imageStatCache
-	// records and snapshots serve the unchanged files a re-read and a page
-	// read read again and again, each costing a stat (wsdashboard.FileCache):
-	// the session record's part files (with their bytes, which the
-	// fingerprint hashes) and the live snapshots HashLiveStores folds.
-	// Parsed values are shared: the source only reads them. The mailbox
-	// state (reply registry, scope stores, history) is read from the
-	// memory-first mailbox store, which needs no cache.
-	records   wsdashboard.FileCache[recordFile]
+	// snapshots serves the live snapshots HashLiveStores folds. Parsed values
+	// are shared: the source only reads them. The mailbox state (reply
+	// registry, scope stores, history) is read from the memory-first mailbox
+	// store, which needs no cache.
 	snapshots wsdashboard.SnapshotCache
 
 	// prints is each session's last ReadSession fingerprint, which tells a
@@ -1000,67 +992,25 @@ var (
 	_ wsdashboard.SessionForgetter  = (*DashboardSessionSource)(nil)
 )
 
-// recordFile is one session record file as the record cache holds it: its
-// bytes and its decoded value (recordFileReader).
-type recordFile struct {
-	data  []byte
-	value any
-}
-
 // Counters returns the source's counters (wsdashboard.CounterSource): the
-// re-reads by outcome, and each file cache's hits and misses.
+// re-reads by outcome, and each cache's hits and misses.
 func (src *DashboardSessionSource) Counters() map[string]int64 {
 	out := map[string]int64{
-		"session_reads_changed":      src.readsChanged.Load(),
-		"session_reads_unchanged":    src.readsUnchanged.Load(),
-		"record_cache_revalidated":   0,
-		"record_cache_entries":       0,
-		"record_cache_bytes":         0,
-		"record_cache_evictions":     0,
-		"record_cache_invalidations": 0,
+		"session_reads_changed":   src.readsChanged.Load(),
+		"session_reads_unchanged": src.readsUnchanged.Load(),
 	}
-	out["record_cache_hits"], out["record_cache_misses"] = src.records.Counts()
-	if src.store.records != nil {
-		if d, err := src.store.dirs(); err == nil {
-			c := src.store.recordCache(d)
-			out["record_cache_hits"], out["record_cache_misses"] = c.hits.Load(), c.misses.Load()
-			stats := c.stats()
-			out["record_cache_revalidated"] = stats.revalidated
-			out["record_cache_entries"], out["record_cache_bytes"] = stats.entries, stats.bytes
-			out["record_cache_evictions"], out["record_cache_invalidations"] = stats.evictions, stats.invalidations
-		}
+	var records *SessionRecordCaches
+	if src.store != nil {
+		records = src.store.records
 	}
+	records.identityCounters(out)
 	out["source_snapshot_cache_hits"], out["source_snapshot_cache_misses"] = src.snapshots.Counts()
 	return out
 }
 
-// invalidateSession deletes shared records before an authoritative ReadSession.
-// The index session lane coalesces signals and serializes reads. Sweeps use
-// expireSessionForSweep to retain bytes for metadata validation instead; normal
-// page reads never invalidate these caches.
+// invalidateSession drops volatile source caches before an authoritative
+// ReadSession. Normal page reads never invalidate these caches.
 func (src *DashboardSessionSource) invalidateSession(reg wsdashboard.Registration) {
-	src.invalidateSessionMode(reg, false)
-}
-
-func (src *DashboardSessionSource) expireSessionForSweep(reg wsdashboard.Registration) {
-	src.invalidateSessionMode(reg, true)
-}
-
-func (src *DashboardSessionSource) invalidateSessionMode(reg wsdashboard.Registration, expireOnly bool) {
-	src.mu.Lock()
-	keys := append([]string(nil), src.byReply[reg.ReplyID]...)
-	src.mu.Unlock()
-	if d, err := src.store.dirs(); err == nil {
-		if expireOnly {
-			src.expireSharedRecords(d, reg.ReplyID, keys)
-		} else {
-			src.forgetSharedRecords(d, reg.ReplyID, keys)
-		}
-		for _, key := range keys {
-			src.records.InvalidateUnder(d.keyDir(key))
-			src.records.InvalidateUnder(d.legacyPath(key))
-		}
-	}
 	if dir, err := src.resolveStateDir(); err == nil {
 		src.snapshots.Invalidate(dir, reg.ReplyID)
 	}
@@ -1070,25 +1020,20 @@ func (src *DashboardSessionSource) invalidateSessionMode(reg wsdashboard.Registr
 	src.images.invalidateUnder(reg.Project)
 }
 
+func (src *DashboardSessionSource) expireSessionForSweep(reg wsdashboard.Registration) {
+	src.invalidateSession(reg)
+}
+
 // ForgetSession drops what the source keeps of a session the daemon's index
-// dropped: its last fingerprint, its board
-// renders, its cached record files, and its cached snapshot
-// (wsdashboard.SessionForgetter).
+// dropped: its last fingerprint, its reply-key memo, its board renders, its
+// topic history memos, and its cached snapshot (wsdashboard.SessionForgetter).
 func (src *DashboardSessionSource) ForgetSession(replyID string) {
 	src.mu.Lock()
 	delete(src.prints, replyID)
-	keys := append([]string(nil), src.byReply[replyID]...)
 	delete(src.byReply, replyID)
 	src.mu.Unlock()
 	src.boards.forget(replyID)
 	src.history.forget(replyID)
-	if d, err := src.store.dirs(); err == nil {
-		src.forgetSharedRecords(d, replyID, keys)
-		for _, key := range keys {
-			src.records.ForgetUnder(d.keyDir(key))
-			src.records.ForgetUnder(d.legacyPath(key))
-		}
-	}
 	if dir, err := src.resolveStateDir(); err == nil {
 		src.snapshots.Forget(dir, replyID)
 	}
@@ -1115,22 +1060,6 @@ func NewDashboardSessionSource(boards ...*WhiteboardStores) *DashboardSessionSou
 	return &DashboardSessionSource{store: store, Notes: wsnote.NewCache()}
 }
 
-// readRecordFile is retained only for test compilation until record-cache test cleanup.
-func (src *DashboardSessionSource) readRecordFile(path string, newValue func() any) ([]byte, any, error) {
-	if src.store.records != nil {
-		d, err := src.store.dirs()
-		if err != nil {
-			return nil, nil, err
-		}
-		return src.store.recordCache(d).readShared(path, newValue)
-	}
-	f, err := src.records.Load(path, func(path string) (recordFile, error) {
-		data, value, err := readRecordFile(path, newValue)
-		return recordFile{data: data, value: value}, err
-	})
-	return f.data, f.value, err
-}
-
 // clock is the source's clock.
 func (src *DashboardSessionSource) clock() time.Time {
 	if src.now != nil {
@@ -1154,23 +1083,9 @@ func (src *DashboardSessionSource) keysFor(d sessionDirs, replyID string, _ bool
 	if strings.TrimSpace(replyID) == "" {
 		return nil, nil
 	}
-	var keys []string
-	var err error
-	if src.listKeys != nil {
-		listed, listErr := src.listKeys(d)
-		if listErr != nil {
-			return nil, listErr
-		}
-		for _, key := range listed {
-			if wsmailbox.ReplyID(key) == replyID {
-				keys = append(keys, key)
-			}
-		}
-	} else {
-		keys, err = src.store.keysForReply(d, replyID)
-		if err != nil {
-			return nil, err
-		}
+	keys, err := src.store.keysForReply(d, replyID)
+	if err != nil {
+		return nil, err
 	}
 	src.mu.Lock()
 	if len(keys) > 0 {
@@ -1183,20 +1098,4 @@ func (src *DashboardSessionSource) keysFor(d sessionDirs, replyID string, _ bool
 	}
 	src.mu.Unlock()
 	return keys, nil
-}
-
-// keyStoreMods returns the modification times of the key store's two roots,
-// zero for a missing legacy root. Retained while session_lineage.go uses it.
-func keyStoreMods(d sessionDirs) ([2]time.Time, error) {
-	info, err := wsstate.Stat(d.sessions)
-	if err != nil {
-		return [2]time.Time{}, err
-	}
-	mods := [2]time.Time{info.ModTime()}
-	if info, err := wsstate.Stat(d.legacy); err == nil {
-		mods[1] = info.ModTime()
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return [2]time.Time{}, err
-	}
-	return mods, nil
 }
