@@ -159,7 +159,17 @@ func (s *State) reopenWithEvent(topic string, now time.Time) {
 
 var panelIDPattern = regexp.MustCompile(`^p[1-9][0-9]*$`)
 
-func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topicOf topicResolver, mark int, now time.Time, env Env, pending *[]MockupBundle) {
+// panelChartReplay lives only for applyWork's planning and defaults passes.
+// Index preserves command ordering; body equality protects patch inputs that differ
+// between passes. Keep only expansions (including refusals), never ordinary panels.
+type panelChartReplay map[int]panelChartExpansion
+
+type panelChartExpansion struct {
+	body, expanded string
+	err            error
+}
+
+func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topicOf topicResolver, mark int, now time.Time, env Env, pending *[]MockupBundle, replay *panelChartReplay, commandIndex int) {
 	before := len(p.List)
 	topic, topicOK := topicOf(cmd)
 	patch := len(cmd.Children) > 0
@@ -326,8 +336,24 @@ func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topi
 			}
 		}
 	}
-	if len(p.List) == before && len(body) <= MaxPanelBytes && !fullDocument(body) {
-		expanded, err := expandChartSources(env, body, inert, prior)
+	if len(p.List) == before && len(body) <= MaxPanelBytes && chartHasOpening(body) && !fullDocument(body) {
+		var expanded string
+		var err error
+		cached, found := panelChartExpansion{}, false
+		if replay != nil {
+			cached, found = (*replay)[commandIndex]
+		}
+		if found && cached.body == body {
+			expanded, err = cached.expanded, cached.err
+		} else {
+			expanded, err = expandChartSources(env, body, inert, prior)
+			if replay != nil && (err != nil || expanded != body) {
+				if *replay == nil {
+					*replay = make(panelChartReplay)
+				}
+				(*replay)[commandIndex] = panelChartExpansion{body: body, expanded: expanded, err: err}
+			}
+		}
 		if err != nil {
 			p.Add("%s: %v", cmd.Label(), err)
 		} else {

@@ -702,7 +702,7 @@ func applyWork(state *State, commands string, env Env) (*State, Outcome, []strin
 		// Diagnose the identifiable prefix on a private copy, never granting
 		// permission to commit it when a later boundary is uncertain.
 		validation := &problems{}
-		applyCommands(state, cmds, env, validation, nil)
+		applyCommands(state, cmds, env, validation, nil, nil)
 		for _, problem := range validation.List {
 			if !slices.Contains(p.List, problem) {
 				p.List = append(p.List, problem)
@@ -711,14 +711,15 @@ func applyWork(state *State, commands string, env Env) (*State, Outcome, []strin
 		return nil, Outcome{Unpartitioned: true}, p.List
 	}
 	p = &problems{}
-	work, out, updates := applyCommands(state, cmds, env, p, nil)
+	var replay panelChartReplay
+	work, out, updates := applyCommands(state, cmds, env, p, nil, &replay)
 	// Plan on the ordinary ordered transaction first: a same-batch explicit
 	// declaration suppresses the default, without making state-before-creation
 	// valid. Replay only batches needing defaults, before committing either
 	// copy, so close/reset history observes the default at creation time.
 	if defaults := updates.defaults(); len(defaults) > 0 {
 		p = &problems{}
-		work, out, updates = applyCommands(state, cmds, env, p, defaults)
+		work, out, updates = applyCommands(state, cmds, env, p, defaults, &replay)
 	}
 	if out.Accepted == 0 && len(p.List) > 0 {
 		return nil, out, p.List
@@ -733,7 +734,7 @@ func applyWork(state *State, commands string, env Env) (*State, Outcome, []strin
 	return work, out, p.List
 }
 
-func applyCommands(state *State, cmds []command, env Env, p *problems, defaults map[int]bool) (*State, Outcome, *topicUpdates) {
+func applyCommands(state *State, cmds []command, env Env, p *problems, defaults map[int]bool, replay *panelChartReplay) (*State, Outcome, *topicUpdates) {
 	var work *State
 	if state.shared {
 		// Preserve FolderCache's detached-copy contract when state aliases cached backing.
@@ -830,7 +831,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 			case "wb:edit":
 				applyEdit(p, work, origins, cmd, topicOf, mark, env.Now)
 			case "wb:panel":
-				applyPanel(p, work, origins, statusCommand(cmd, env), topicOf, mark, env.Now, env, &pendingBundles)
+				applyPanel(p, work, origins, statusCommand(cmd, env), topicOf, mark, env.Now, env, &pendingBundles, replay, index)
 			case "wb:log":
 				applyLog(p, work, statusCommand(cmd, env), topicOf, env.Now)
 			case "wb:reply":
