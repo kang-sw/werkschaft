@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,7 +20,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func TestLockLocalWakeIsolation(t *testing.T) {
+// setupSentinelHomeEndpoint starts a local HTTP server, writes its endpoint
+// into an isolated sentinel HOME directory, and sets HOME, USERPROFILE, and
+// WS_CACHE_HOME for the current serial test. It closes the server and asserts
+// zero wake POSTs via t.Cleanup so fixture cleanup and joins run first.
+func setupSentinelHomeEndpoint(t *testing.T) string {
+	t.Helper()
 	var posts atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
@@ -29,15 +33,13 @@ func TestLockLocalWakeIsolation(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	defer server.Close()
-	_, rawPort, err := net.SplitHostPort(server.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	port, err := strconv.Atoi(rawPort)
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() {
+		server.Close()
+		if got := posts.Load(); got != 0 {
+			t.Fatalf("sentinel HOME received %d wake posts", got)
+		}
+	})
+	port := server.Listener.Addr().(*net.TCPAddr).Port
 	home := t.TempDir()
 	dir, err := wsdashboard.Dir(filepath.Join(home, ".cache", wsstate.DefaultCacheDirName))
 	if err != nil {
@@ -56,6 +58,11 @@ func TestLockLocalWakeIsolation(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("WS_CACHE_HOME", "")
+	return home
+}
+
+func TestLockLocalWakeIsolation(t *testing.T) {
+	home := setupSentinelHomeEndpoint(t)
 	t.Run("local-helper", func(t *testing.T) {
 		a := startLocalLockAttempt(t, t.TempDir(), 0, "0", lockControllerHooks{})
 		a.wait(t, 0, wslock.OutcomePass)
@@ -80,10 +87,6 @@ func TestLockLocalWakeIsolation(t *testing.T) {
 			t.Fatalf("code=%d stderr=%s", code, stderr.String())
 		}
 	})
-	// Completion of each controller joins its wake sender before this negative check.
-	if got := posts.Load(); got != 0 {
-		t.Fatalf("sentinel HOME received %d posts", got)
-	}
 }
 
 func TestLockOptionsIsolation(t *testing.T) {

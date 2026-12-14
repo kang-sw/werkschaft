@@ -25,7 +25,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslock"
-	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -434,41 +433,7 @@ func TestNativeLockControllers(t *testing.T) {
 		})
 	}
 	t.Run("sentinel-home-isolation", func(t *testing.T) {
-		var mu sync.Mutex
-		posts := 0
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPost {
-				mu.Lock()
-				posts++
-				mu.Unlock()
-			}
-			w.WriteHeader(http.StatusNoContent)
-		}))
-		defer server.Close()
-		_, rawPort, err := net.SplitHostPort(server.Listener.Addr().String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		port, err := strconv.Atoi(rawPort)
-		if err != nil {
-			t.Fatal(err)
-		}
-		home := t.TempDir()
-		dir, err := wsdashboard.Dir(filepath.Join(home, ".cache", wsstate.DefaultCacheDirName))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		raw, err := json.Marshal(wsdashboard.Endpoint{Port: port, Token: "sentinel-secret"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "endpoint.json"), raw, 0600); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("HOME", home)
+		setupSentinelHomeEndpoint(t)
 		root := t.TempDir()
 		// Clear the explicit cache override so discovery must use the fixture's
 		// isolated HOME rather than the ambient sentinel HOME.
@@ -476,13 +441,6 @@ func TestNativeLockControllers(t *testing.T) {
 		p.line(t, "ENTER ")
 		p.release(t)
 		p.wait(t, 0)
-		// Controller completion joins wake delivery before the negative check.
-		mu.Lock()
-		got := posts
-		mu.Unlock()
-		if got != 0 {
-			t.Fatalf("sentinel HOME received %d wake posts", got)
-		}
 	})
 	t.Run("wake-transitions-and-unreachable", func(t *testing.T) {
 		var mu sync.Mutex
