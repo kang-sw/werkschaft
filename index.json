@@ -575,7 +575,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T21:59:29Z"
+        "touched_at": "2026-12-14T22:00:01Z",
+        "impl": {
+          "branch": "impl/develop/query-scorn-wow"
+        }
       }
     },
     "261215-refactor-board-rail-scroll-scheduler-migration": {
