@@ -15,7 +15,7 @@ import (
 
 // spawn.go is the runner's spawned conversations: a non-lead conversation
 // another session opens with its first message (Spawn) and steers by its
-// id, whose settled turns are reported to that parent (Options.Report),
+// id, whose settled turns are mailed to its parent (Options.ChildMail),
 // waited for (Wait), and watched (Watch).
 //
 // A turn settles once: when it ends (done, or failed with the harness's
@@ -45,32 +45,9 @@ type TurnResult struct {
 	// a failed or interrupted turn.
 	Message string `json:"message,omitempty"`
 	Error   string `json:"error,omitempty"`
-	// Delivered marks a conversation parent's wait answered with a turn
-	// whose report had already reached that parent (steered into its turn
-	// or kept for its next one): Message and Error are left out, since
-	// the parent read them there.
-	Delivered bool `json:"delivered,omitempty"`
 	// n counts the conversation's settles so far (0: none yet), and mark
 	// is the Runner.Send count the settled turn's messages covered.
-	n, mark          uint64
-	collectionMember *collectionMember
-}
-
-// TurnReport is one settled turn of a conversation with a parent, for
-// Options.Report.
-type TurnReport struct {
-	Parent ParentRef
-	// Child is the conversation's state after the settle.
-	Child  State
-	Result TurnResult
-	// Text, when set, is the report's text in place of ReportText's: a
-	// usage-limit failure's exhaustion report (quota_hop.go), which
-	// Parent may name past the child's own parent.
-	Text string
-	// WorktreeNudge is the unreleased-worktree block ReportText appends
-	// (Options.WorktreeNudge), "" when the child holds none.
-	WorktreeNudge  string
-	collectionHold *CollectionMailHold
+	n, mark uint64
 }
 
 // SpawnSpec is a spawned conversation's launch: Runner.Spawn.
@@ -282,45 +259,76 @@ func (c *conv) lastError() string {
 	return c.lastErr
 }
 
-// settleTurn records a settled turn whose messages covered mark sends, wakes
-// the waits, and reports it to the parent. A done turn of a conversation
-// whose children's reports it still waits for is held instead (holdsReport,
-// children.go): neither reported nor a wait's answer, until a later turn
-// settles, or releaseHeld finds nothing left to wait for. The loop calls
-// it.
-func (c *conv) settleTurn(status, errText string, mark uint64) error {
-	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, mark: mark, collectionMember: c.collectionTarget()}
+// completeTurn records a settled turn covering mark sends, wakes synchronous
+// waits, updates derived holding state, and notifies any parent. A done turn of
+// an idle worker that still holds unfinished work (background jobs, queued
+// inputs/mail/reports, cutover/compaction continuation, or open children)
+// suppresses child mail without retaining the suppressed body, while terminal
+// failures and interruptions always notify. The loop calls it.
+func (c *conv) completeTurn(status, errText string, mark uint64) error {
+	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, mark: mark}
 	if status == TurnDone || status == TurnFailed {
 		res.Message = c.reply
 	}
-	if status == TurnDone && c.holdsReport() {
-		c.discardCollectionTurn()
-		if c.r.durableProcess(c.rec.Backend) {
-			if err := c.holdDurable(res); err != nil {
-				return err
-			}
-		} else {
-			c.hold(&res)
-		}
-		c.endRemoteTurn()
-		res.collectionMember.terminalTurn()
-		c.reply = ""
-		c.refreshShellHold()
-		c.lifecycle("completed")
-		return nil
-	}
-	c.discardCollectionTurn()
-	if !c.r.durableProcess(c.rec.Backend) {
-		c.hold(nil)
-	}
-	if err := c.publish(res, false); err != nil {
+	if err := c.commitTurn(res, nil); err != nil {
 		return err
 	}
+	c.collectionTarget().terminalTurn()
+	c.signalSettled()
 	c.endRemoteTurn()
 	c.reply = ""
 	if c.rec.CompanionRole != "" && c.r.opts.OnCompanionTurnEnd != nil {
 		c.r.opts.OnCompanionTurnEnd(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, status, errText)
 	}
+	c.refreshHolding()
+	c.mu.Lock()
+	holding := c.holding
+	c.mu.Unlock()
+	note := c.noteExhaustion(res)
+	parent := c.rec.Parent
+	if parent == nil {
+		return nil
+	}
+	emitState := func(kind string) {
+		st := c.state()
+		if !c.replaying {
+			st.Transition = c.transition(kind)
+		}
+		c.r.emit(st)
+	}
+	kind := "completed"
+	if res.Status == TurnFailed || res.Status == TurnInterrupted {
+		kind = "failed"
+	}
+	if status == TurnDone && holding {
+		emitState(kind)
+		return nil
+	}
+	closeAsync := false
+	if c.owned != nil {
+		owned := c.owned
+		c.owned = nil
+		switch owned.claim(res) {
+		case ownedInline, ownedCancelled:
+			c.collectionTarget().noReport()
+			emitState(kind)
+			c.closeAfterReportLater()
+			return nil
+		case ownedAsync:
+			closeAsync = true
+		}
+	}
+	if c.rec.CloseAfterReport || closeAsync {
+		defer c.closeAfterReportLater()
+	}
+	rec := c.record()
+	if note == nil || !c.routeExhaustion(res, note) {
+		text := childMailBody(res) + c.r.worktreeNudge(rec)
+		if err := c.r.postChildMail(rec, *parent, text); err != nil {
+			c.collectionTarget().noReport()
+		}
+	}
+	emitState(kind)
 	return nil
 }
 
@@ -334,178 +342,163 @@ func finishActiveTurn(rec *Record, now int64) {
 	rec.TurnStartedAt = 0
 }
 
-// hold sets the done turn held for the children (heldRes), nil for none,
-// and mirrors whether one is held under mu for openChildOf. It runs in the
-// loop.
-func (c *conv) hold(res *TurnResult) {
-	c.heldRes = res
-	if res != nil {
-		// A wait after a restart waits for this held turn, not its predecessor.
-		c.update(func(rec *Record) {
-			finishActiveTurn(rec, c.r.opts.Now().UnixMilli())
-			rec.HeldTurn, rec.TurnOpen, rec.LastTurn = res, false, nil
-		})
-	}
+// refreshHolding recomputes the derived holding and holdingShell flags for an
+// idle non-lead conversation and reports whether either changed. Never acquires
+// r.mu while holding c.mu. The loop calls it.
+func (c *conv) refreshHolding() bool {
 	c.mu.Lock()
-	c.holding = res != nil
-	c.syncStateLocked()
+	if c.rec.Lead || c.closed || c.turn {
+		changed := c.holding || c.holdingShell
+		c.holding, c.holdingShell = false, false
+		if changed {
+			c.syncStateLocked()
+		}
+		c.mu.Unlock()
+		return changed
+	}
+	replyID := c.rec.ReplyID
+	wakeRefused := c.wakeRefused
+	heldExec := c.heldExec
+	queuedExec := slices.ContainsFunc(c.rec.Queued, func(q QueuedInput) bool { return q.Exec })
+	mailWaiting := !wakeRefused && (c.mailWaitingLocked() || len(c.rec.Mail) > 0)
+	hasReports := len(c.rec.Reports) > 0
+	bgTasks := c.bgTasks
 	c.mu.Unlock()
+
+	shellHold := bgTasks > 0 || c.bgGraceTimer != nil || c.ownsLiveExec()
+	otherHold := (!wakeRefused && (heldExec > 0 || queuedExec)) ||
+		mailWaiting ||
+		len(c.steered) > 0 ||
+		hasReports ||
+		c.cutoverNudge != "" ||
+		c.cutoverInstructing ||
+		c.summaryPending != nil ||
+		(c.compactPending != nil && c.compactPending.resume) ||
+		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
+
+	openChild := false
+	if c.r != nil {
+		ref := ParentRef{Kind: ParentConversation, ReplyID: replyID}
+		c.r.mu.Lock()
+		var kids []*conv
+		if c.r.childrenIndex != nil {
+			for id := range c.r.childrenIndex[ref] {
+				if k := c.r.convs[id]; k != nil && k != c {
+					kids = append(kids, k)
+				}
+			}
+		} else {
+			for _, k := range c.r.convs {
+				if k != c {
+					kids = append(kids, k)
+				}
+			}
+		}
+		c.r.mu.Unlock()
+		for _, k := range kids {
+			k.mu.Lock()
+			isChild := !k.closed && k.rec.Parent != nil && *k.rec.Parent == ref
+			active := isChild && (k.rec.TurnOpen || k.turn || k.bgTasks > 0 || k.holding || k.spawnPending ||
+				(!k.wakeRefused && (len(k.rec.Queued) > 0 || len(k.rec.Mail) > 0 || len(k.rec.Reports) > 0 || k.sends > max(k.settled.mark, k.voided))))
+			k.mu.Unlock()
+			if isChild && !active && k.ownsLiveExec() {
+				active = true
+			}
+			if active {
+				openChild = true
+				break
+			}
+		}
+	}
+
+	holding := shellHold || otherHold || openChild
+	shellOnly := shellHold && !otherHold && !openChild
+
+	c.mu.Lock()
+	if c.rec.Lead || c.closed || c.turn {
+		holding, shellOnly = false, false
+	}
+	changed := c.holding != holding || c.holdingShell != shellOnly
+	c.holding, c.holdingShell = holding, shellOnly
+	if changed {
+		c.syncStateLocked()
+	}
+	c.mu.Unlock()
+	return changed
 }
 
-// publish records res as the conversation's last settled turn and reports
-// it: to Options.Report, and to a conversation parent through
-// Record.PendingReports, unless that parent's own wait took it (wait). The
-// settle, the turn-open mark's clearing, and the pending report are one
-// record update, so a parent never reads its child between them. keepOpen
-// preserves a successor's boundary when reporting a result held earlier.
-func (c *conv) publish(res TurnResult, keepOpen bool) error {
-	return c.publishWith(res, keepOpen, nil)
-}
-
-// publishWith is publish with also applied to the record in the same write,
-// before the settle: a successor's boundary that must not land without it.
-func (c *conv) publishWith(res TurnResult, keepOpen bool, also func(rec *Record)) error {
-	parent := c.rec.Parent
-	toConv := parent != nil && parent.Kind == ParentConversation
-	waited := false
-	exhausted := c.noteExhaustion(res)
-	settle := func() {
+// commitTurn records res as the conversation's live settled turn for Wait and
+// closes the turn boundary in Record (with also applied in the same write).
+func (c *conv) commitTurn(res TurnResult, also func(*Record)) error {
+	if c.r.durableProcess(c.rec.Backend) {
+		return c.commitDurableTurn(res, also)
+	}
+	if c.rec.Parent == nil && !c.rec.TurnOpen && also == nil {
+		c.mu.Lock()
 		res.n = c.settled.n + 1
 		c.settled = res
-		c.settledReport = ""
-	}
-	if c.r.durableProcess(c.rec.Backend) {
-		var err error
-		waited, err = c.publishDurableRecord(res, keepOpen, also)
-		if err != nil {
-			return err
-		}
-	} else if parent == nil && !c.rec.TurnOpen && also == nil {
-		c.mu.Lock()
-		settle()
 		c.syncStateLocked()
 		c.mu.Unlock()
-	} else {
-		c.update(func(rec *Record) {
-			if also != nil {
-				also(rec)
-			}
-			settle()
-			if !keepOpen {
-				finishActiveTurn(rec, c.r.opts.Now().UnixMilli())
-				rec.TurnOpen = false
-			}
-			rec.HeldTurn = nil
-			if toConv {
-				if waited = c.parentWaitTakes(res.mark); !waited {
-					id := newReportID()
-					rec.PendingReports = append(rec.PendingReports, PendingReport{ID: id, Result: res})
-					c.settledReport = id
-				}
-			}
-			if parent != nil {
-				rec.ReportID = newReportID()
-				rec.LastTurn = &PendingReport{ID: c.settledReport, Result: res, Mark: res.mark}
-				// A settled turn resets the waiting expiry (agent_tools.go).
-				rec.LastActiveAt = c.r.opts.Now().UTC().Format(time.RFC3339)
-			}
-		})
-	}
-	res.collectionMember.terminalTurn()
-	if toConv && exhausted == nil && !waited {
-		c.prepareCollectionReports(nil)
-	}
-	if waited {
-		res.collectionMember.noReport()
-	}
-	c.signalSettled()
-	if parent == nil {
 		return nil
 	}
-	if !waited {
-		// A wait that took the turn answered with it; nothing is routed.
-		c.keepExhaustion(exhausted)
-	}
-	c.reportLast()
-	st := c.state()
-	if toConv && !waited {
-		c.r.deliverLater(c.rec.ReplyID)
-	}
-	kind := "completed"
-	if res.Status == TurnFailed || res.Status == TurnInterrupted {
-		kind = "failed"
-	}
-	if !c.replaying {
-		st.Transition = c.transition(kind)
-	}
-	c.r.emit(st)
-	return nil
+	return c.update(func(rec *Record) {
+		if also != nil {
+			also(rec)
+		}
+		now := c.r.opts.Now()
+		res.n = c.settled.n + 1
+		c.settled = res
+		finishActiveTurn(rec, now.UnixMilli())
+		rec.TurnOpen = false
+		if rec.Parent != nil {
+			rec.LastTurn = turnStamp(res.mark, res.Status)
+			// A settled turn resets the waiting expiry (agent_tools.go).
+			rec.LastActiveAt = now.UTC().Format(time.RFC3339)
+		}
+	})
 }
 
-// reportLast uses the existing append/report path. Marking after the callback
-// accepts one duplicate mail if the daemon dies between append and this write.
-func (c *conv) reportLast() {
-	last := c.rec.LastTurn
-	if last == nil || c.rec.Parent == nil || c.rec.ReportID == "" {
-		return
+// routeExhaustion posts or parks a usage-limit exhaustion report when note
+// routes to a valid ancestor. Parks on an all-exhausted hosted lead with a
+// scheduled continuation off the child's loop so the child never blocks on a
+// parent loop.
+func (c *conv) routeExhaustion(res TurnResult, note *wslive.Notice) bool {
+	if note == nil {
+		return false
 	}
-	if c.rec.ReportID == c.rec.LastReportedTurn {
-		if c.rec.CloseAfterReport {
-			c.closeAfterReportLater()
-		}
-		return
+	rec := c.record()
+	route := c.r.exhaustionRoute(rec)
+	if !route.ok {
+		return false
 	}
-	if c.owned != nil {
-		switch c.owned.claim(last.Result) {
-		case ownedInline, ownedCancelled:
-			last.Result.collectionMember.noReport()
-			c.exhaustReport, c.exhaustNotice = "", wslive.Notice{}
-			c.update(func(rec *Record) {
-				rec.LastReportedTurn = rec.ReportID
-				// Also suppress the conversation parent's pending-report route.
-				rec.PendingReports = slices.DeleteFunc(rec.PendingReports, func(p PendingReport) bool { return p.ID == last.ID })
-			})
-			c.closeAfterReportLater()
-			return
-		}
+	text := c.r.exhaustionText(rec, res, *note, route) + c.r.worktreeNudge(rec)
+	if rec.Parent != nil && route.ref != *rec.Parent {
+		c.collectionTarget().noReport()
 	}
-	if suppress := c.r.opts.suppressReportDelivery; suppress != nil && suppress(c.record()) {
-		return
-	}
-	if c.rec.CloseAfterReport {
-		defer c.closeAfterReportLater()
-	}
-	rep := TurnReport{Parent: *c.rec.Parent, Child: c.state(), Result: last.Result}
-	if c.exhaustReport != "" && c.exhaustReport == c.rec.ReportID {
-		note := c.exhaustNotice
-		c.exhaustReport, c.exhaustNotice = "", wslive.Notice{}
-		if c.rec.Parent.Kind != ParentConversation {
-			// The exhaustion report replaces this generic one: one report,
-			// to the lead or past it (quota_hop.go). A conversation
-			// parent's goes through deliver instead.
-			if route := c.r.exhaustionRoute(c.record()); route.ok {
-				c.handOffExhaustion(route, c.r.exhaustionText(c.record(), last.Result, note, route), rep, "")
-				if route.ref != rep.Parent {
-					last.Result.collectionMember.noReport()
+	if route.conv != nil && route.all && route.view.lead && route.view.qc != nil &&
+		route.view.qc.Status == QuotaContinuationScheduled && route.view.qc.ResumeAt > c.r.opts.Now().UnixMilli() {
+		c.r.grantWorkLater(func() {
+			parked := false
+			route.conv.do(func() {
+				if !route.conv.closed && route.conv.parkable() {
+					route.conv.parkReport(text)
+					parked = true
 				}
-				c.update(func(rec *Record) { rec.LastReportedTurn = rec.ReportID })
+			})
+			if parked {
+				c.collectionTarget().noReport()
 				return
 			}
-		}
+			if err := c.r.postChildMail(rec, route.ref, text); err != nil && rec.Parent != nil && route.ref == *rec.Parent {
+				c.collectionTarget().noReport()
+			}
+		})
+		return true
 	}
-	if report := c.r.opts.Report; report != nil {
-		if rep.Parent.Kind == ParentLead {
-			// A conversation parent's report gets its block in deliver.
-			rep.WorktreeNudge = c.r.worktreeNudge(c.record())
-		}
-		if rep.Parent.Kind == ParentConversation {
-			report(rep)
-		}
+	if err := c.r.postChildMail(rec, route.ref, text); err != nil && rec.Parent != nil && route.ref == *rec.Parent {
+		c.collectionTarget().noReport()
 	}
-	if rep.Parent.Kind == ParentLead {
-		c.collectionLeadReport(rep, c.rec.ReportID)
-	}
-	c.update(func(rec *Record) { rec.LastReportedTurn = rec.ReportID })
+	return true
 }
 
 // worktreeNudge is the unreleased-worktree block for rec's turn report, ""
@@ -535,7 +528,7 @@ func (c *conv) interrupted() {
 	c.events = nil
 	c.replaying, c.replayAsked, c.replayGap, c.replayBoundary, c.wrapHold = false, false, false, false, false
 	c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
-	c.settleTurn(status, reason, c.turnMark)
+	_ = c.completeTurn(status, reason, c.turnMark)
 }
 
 // signalSettled wakes every Wait.
