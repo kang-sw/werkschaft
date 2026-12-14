@@ -1,79 +1,174 @@
 package mcp
 
 import (
+	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// ageTree sets every file under dir to an hour ago, outside the file
-// caches' racy window.
-func ageTree(t *testing.T, dir string) {
+func bindDashboardSourceFixture(t *testing.T, f *whiteboardFixture) (*SessionRecordCaches, *DashboardSessionSource) {
 	t.Helper()
-	at := time.Now().Add(-time.Hour)
-	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
+	caches := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, caches.Close)
+	if err := caches.BindSessions(os.Getenv("WS_CACHE_HOME")); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	f.s.sessions.records = caches
+	f.s.sessions.boards.ShareSessionRecords(caches)
+	src := dashboardPageSource(t, nil, f.s.sessions.boards)
+	src.ShareSessionRecords(caches)
+	return caches, src
+}
+
+func legacySessionIODelta(before map[string]int64) int64 {
+	after := wsstate.FileIOCounters()
+	var total int64
+	for site, n := range after {
+		if !strings.HasPrefix(site, "file_io_site:") {
+			continue
 		}
-		return os.Chtimes(path, at, at)
-	})
+		if strings.Contains(site, "session_db_legacy.go:") ||
+			strings.Contains(site, "session_layout.go:") ||
+			strings.Contains(site, "session_record_cache.go:") ||
+			strings.Contains(site, "session_db_keys.go:") {
+			total += n - before[site]
+		}
+	}
+	return total
+}
+
+// TestDashboardRecordCacheServesUnchangedParts pins the bound sessions.db
+// identity cache behind DashboardSessionSource: re-reads of an unchanged
+// record hit the bound identity cache with zero legacy file reads, mutations to
+// sessions.db parts or board state propagate to ReadSession/ReadPage, deleting
+// the row invalidates the identity entry, and ForgetSession drops source
+// memos/snapshots while serving cache counters.
+func TestDashboardRecordCacheServesUnchangedParts(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	caches, src := bindDashboardSourceFixture(t, f)
+	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
+	f.update(t, `<wb:topic name="t"><wb:add class="technical"><wb:title>q one</wb:title></wb:add></wb:topic>`)
+
+	stateDir, err := src.stateDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-}
+	snapDir := wsdashboard.SessionDir(stateDir, reg.ReplyID)
+	if err := os.MkdirAll(snapDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	snapPath := wslive.SnapshotPath(snapDir)
+	snapBytes, err := json.Marshal(wslive.Snapshot{SchemaVersion: 1, UpdatedAt: time.Now().Add(-time.Hour).UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(snapPath, snapBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aged := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(snapPath, aged, aged); err != nil {
+		t.Fatal(err)
+	}
 
-// TestDashboardRecordCacheServesUnchangedParts pins the source's record
-// cache: re-reads of an unchanged record read no part file again, a
-// rewritten part is read again and shows, and a forgotten session drops
-// its cached files. The cache counters are served.
-func TestDashboardRecordCacheServesUnchangedParts(t *testing.T) {
-	f := newWhiteboardFixture(t)
-	src := dashboardPageSource(t, nil, f.s.sessions.boards)
-	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
-	f.update(t, `<wb:topic name="t"><wb:add class="technical"><wb:title>q one</wb:title></wb:add></wb:topic>`)
 	d, err := src.store.dirs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyDir := d.keyDir(f.key)
-	ageTree(t, keyDir)
-
-	readFingerprint(t, src, reg)
-	_, misses := src.records.Counts()
-	first := readFingerprint(t, src, reg)
-	readPageOK(t, src, reg)
-	hits, after := src.records.Counts()
-	if after != misses || hits == 0 {
-		t.Fatalf("re-reads of an unchanged record: %d more part reads, %d hits", after-misses, hits)
+	for _, legacyDir := range []string{d.sessions, d.legacy} {
+		if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
+			t.Fatalf("expected absent legacy dir %s, stat err=%v", legacyDir, err)
+		}
 	}
 
+	beforeIO := wsstate.FileIOCounters()
+	first := readFingerprint(t, src, reg)
+	initialCounts := map[string]int64{}
+	caches.identityCounters(initialCounts)
+	misses := initialCounts["record_cache_misses"]
+	if misses == 0 || initialCounts["record_cache_entries"] != 1 {
+		t.Fatalf("initial bound identity counters = %+v, want misses>0 entries=1", initialCounts)
+	}
+
+	if again := readFingerprint(t, src, reg); again != first {
+		t.Fatalf("unchanged fingerprint moved: %q -> %q", first, again)
+	}
+	readPageOK(t, src, reg)
+	afterCounts := map[string]int64{}
+	caches.identityCounters(afterCounts)
+	if afterCounts["record_cache_misses"] != misses || afterCounts["record_cache_hits"] <= initialCounts["record_cache_hits"] {
+		t.Fatalf("unchanged re-reads missed or failed to hit bound identity cache: before=%+v after=%+v", initialCounts, afterCounts)
+	}
+	if delta := legacySessionIODelta(beforeIO); delta != 0 {
+		t.Fatalf("bound reads touched legacy session files: delta=%d", delta)
+	}
+
+	// Board mutation updates fingerprint and rendered page.
 	f.update(t, `<wb:topic name="t"><wb:add class="technical"><wb:title>q two</wb:title></wb:add></wb:topic>`)
-	if readFingerprint(t, src, reg) == first {
-		t.Fatal("a rewritten board part kept the fingerprint")
+	second := readFingerprint(t, src, reg)
+	if second == first {
+		t.Fatal("a rewritten board kept the fingerprint")
 	}
 	if !strings.Contains(string(pageBoardHTML(readPageOK(t, src, reg))), "q two") {
 		t.Fatal("the page does not show the rewritten board")
 	}
 
-	ageTree(t, keyDir)
-	readFingerprint(t, src, reg)
-	cachedUnder := func() bool {
-		_, before := src.records.Counts()
-		readFingerprint(t, src, reg)
-		_, now := src.records.Counts()
-		return now == before
+	// Direct sessions.db part mutation updates fingerprint while keeping identity cached.
+	beforeMutate := map[string]int64{}
+	caches.identityCounters(beforeMutate)
+	if err := f.s.sessions.setAgenda(f.key, "plan", json.RawMessage(`{"step":2}`)); err != nil {
+		t.Fatal(err)
 	}
-	if !cachedUnder() {
-		t.Fatal("an aged record is not served from the cache")
+	if third := readFingerprint(t, src, reg); third == second {
+		t.Fatal("sessions.db agenda mutation kept the fingerprint")
 	}
+	readPageOK(t, src, reg)
+	afterMutate := map[string]int64{}
+	caches.identityCounters(afterMutate)
+	if afterMutate["record_cache_misses"] != beforeMutate["record_cache_misses"] || afterMutate["record_cache_hits"] <= beforeMutate["record_cache_hits"] {
+		t.Fatalf("sessions.db part mutation caused unexpected identity miss: before=%+v after=%+v", beforeMutate, afterMutate)
+	}
+
+	// ForgetSession drops the source's memoized board render and snapshot cache.
+	beforeRenders := boardRenders(src)
+	readPageOK(t, src, reg)
+	if boardRenders(src) != beforeRenders {
+		t.Fatal("unchanged ReadPage re-rendered the board before ForgetSession")
+	}
+	snapCounters := src.Counters()
+	if snapCounters["source_snapshot_cache_hits"] == 0 || snapCounters["source_snapshot_cache_misses"] == 0 {
+		t.Fatalf("expected snapshot cache hit and miss before ForgetSession: %+v", snapCounters)
+	}
+	beforeForgetSnapMisses := snapCounters["source_snapshot_cache_misses"]
 	src.ForgetSession(reg.ReplyID)
-	if cachedUnder() {
-		t.Fatal("a forgotten session kept its cached record files")
+	readFingerprint(t, src, reg)
+	if src.Counters()["source_snapshot_cache_misses"] <= beforeForgetSnapMisses {
+		t.Fatal("ForgetSession did not drop cached snapshot")
+	}
+	readPageOK(t, src, reg)
+	if boardRenders(src) <= beforeRenders {
+		t.Fatal("ForgetSession did not drop memoized board render")
+	}
+
+	// Deleting the session row invalidates the bound identity cache and turns subsequent reads into absence.
+	sessionTestDelete(t, f.s.sessions, f.key)
+	afterDelete := map[string]int64{}
+	caches.identityCounters(afterDelete)
+	if afterDelete["record_cache_entries"] != 0 || afterDelete["record_cache_invalidations"] == 0 {
+		t.Fatalf("sessionTestDelete did not invalidate bound identity cache: %+v", afterDelete)
+	}
+	if _, found, err := src.ReadSession(reg); found || err != nil {
+		t.Fatalf("deleted session ReadSession = (found=%v, err=%v), want (false, nil)", found, err)
+	}
+	if delta := legacySessionIODelta(beforeIO); delta != 0 {
+		t.Fatalf("bound lifecycle touched legacy session files: delta=%d", delta)
 	}
 
 	c := src.Counters()
@@ -83,6 +178,9 @@ func TestDashboardRecordCacheServesUnchangedParts(t *testing.T) {
 				t.Errorf("Counters lacks %s: %v", k, c)
 			}
 		}
+	}
+	if c["source_snapshot_cache_hits"] == 0 || c["source_snapshot_cache_misses"] == 0 {
+		t.Errorf("source snapshot counters did not advance: %v", c)
 	}
 }
 
@@ -99,6 +197,15 @@ func TestDashboardReplyRegistryKeysTheBoardByWhatItShows(t *testing.T) {
 
 	hf := newHistoryFixture(t, time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC))
 	hf.serverB = newTestBoardOwner(t, hf.root, "test")
+
+	caches := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, caches.Close)
+	if err := caches.BindSessions(os.Getenv("WS_CACHE_HOME")); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	hf.serverB.sessions.records = caches
+	hf.serverB.sessions.boards.ShareSessionRecords(caches)
+
 	if out := callToolWithKey(t, hf.serverB, 40, hf.keyB, "whiteboard.update", map[string]any{"commands": `<wb:topic name="t"><wb:add class="technical"><wb:title>q</wb:title></wb:add></wb:topic>`}); strings.Contains(out, "error") {
 		t.Fatalf("whiteboard.update: %s", out)
 	}
@@ -110,6 +217,8 @@ func TestDashboardReplyRegistryKeysTheBoardByWhatItShows(t *testing.T) {
 	}
 	reg := wsdashboard.Registration{ReplyID: replyB, Project: recB.Root}
 	src := dashboardPageSource(t, nil, hf.serverB.sessions.boards)
+	src.ShareSessionRecords(caches)
+
 	edit := func(fn func(st *wsmailbox.ReplyStore)) {
 		t.Helper()
 		if err := (wsmailbox.Paths{}).Store().WithReplyLock(func(st *wsmailbox.ReplyStore) error {
@@ -127,6 +236,7 @@ func TestDashboardReplyRegistryKeysTheBoardByWhatItShows(t *testing.T) {
 		}
 		return p
 	}
+	beforeIO := wsstate.FileIOCounters()
 	readPageOK(t, src, reg)
 	readPageOK(t, src, reg)
 	last := print()
@@ -166,4 +276,7 @@ func TestDashboardReplyRegistryKeysTheBoardByWhatItShows(t *testing.T) {
 		e.Contacts["new@machine"] = wsmailbox.Contact{LastExchange: time.Now().UTC().Format(time.RFC3339)}
 		st.Entries[replyB] = e
 	})
+	if delta := legacySessionIODelta(beforeIO); delta != 0 {
+		t.Fatalf("reply registry steps touched legacy session files: delta=%d", delta)
+	}
 }
