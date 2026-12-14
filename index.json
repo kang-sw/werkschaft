@@ -647,6 +647,9 @@
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
     },
+    "261215-fix-frontmatter-flow-sequence-and-tickets-verify-blocked-by": {
+      "registered_at": "2026-12-14T15:16:18Z"
+    },
     "261215-fix-lead-compaction-restart-deadlock-and-budget": {
       "registered_at": "2026-12-14T15:05:57Z"
     }
