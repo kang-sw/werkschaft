@@ -239,6 +239,7 @@ func (s *Store) CatalogPage(ctx context.Context, after *CatalogCursor, limit int
 	args = append(args, archiveLimit(limit))
 	return s.catalogQuery(ctx, where+" ORDER BY bucket_date DESC, archive_activity DESC, reply_id ASC LIMIT ?", args...)
 }
+
 const (
 	catalogArchivedSinceSQL = `INDEXED BY session_archive_catalog_seq_key
  WHERE archive_seq > 0 AND archive_seq > ?

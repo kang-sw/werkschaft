@@ -16,8 +16,8 @@ import (
 // railInput is one listed session with what the rail shows of it.
 type railInput struct {
 	// Badges is the immutable Global map snapshotted once for this render.
-	Badges     wsconfig.TierRoutingBadges
-	AskContext railAskContext
+	Badges        wsconfig.TierRoutingBadges
+	AskContext    railAskContext
 	Session       Session
 	Retention     time.Duration
 	ExpiryBasisAt int64

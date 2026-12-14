@@ -116,10 +116,10 @@ func measureRailHistoryScale(t *testing.T, hotCount, coldCount int) railHistoryS
 			bucket = basis.UTC().Format("20060102")
 		}
 		reg := Registration{
-			ReplyID:  id,
-			Project:  project,
-			Harness:  "claude",
-			EndedAt:  basis.UTC().Format(time.RFC3339),
+			ReplyID:      id,
+			Project:      project,
+			Harness:      "claude",
+			EndedAt:      basis.UTC().Format(time.RFC3339),
 			RegisteredAt: basis.Add(-time.Hour).UTC().Format(time.RFC3339),
 		}
 		sessRaw, _ := json.Marshal(Session{Registration: reg, Label: "Cold " + id, Lifecycle: SessionArchived})

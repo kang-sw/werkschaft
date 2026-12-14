@@ -130,16 +130,16 @@ type sessionArchive struct {
 	// Cost counters for (3792)=a contracts and measurements.
 	factsCollected, catalogWrites, dueWrites, candidateRows atomic.Int64
 	// Gradual retention expiry worker state and bounded-cost instrumentation.
-	expiryWake     chan struct{}
-	expiryReady    chan struct{}
+	expiryWake      chan struct{}
+	expiryReady     chan struct{}
 	expiryReadyOnce sync.Once
-	expiryAfter    func(time.Duration) <-chan time.Time
-	expiryRemove   func(string) error // test seam for os.RemoveAll on trash dir
-	expiryPassDone func(deleted int, err error)
-	expiryPassing  atomic.Bool
-	expiryCursor   *wsmeta.ExpiryCursor // RAM keyset cursor; touched only by single-flight expiryPass
-	expiryMu       sync.Mutex
-	expiryLastPass time.Time
+	expiryAfter     func(time.Duration) <-chan time.Time
+	expiryRemove    func(string) error // test seam for os.RemoveAll on trash dir
+	expiryPassDone  func(deleted int, err error)
+	expiryPassing   atomic.Bool
+	expiryCursor    *wsmeta.ExpiryCursor // RAM keyset cursor; touched only by single-flight expiryPass
+	expiryMu        sync.Mutex
+	expiryLastPass  time.Time
 	// Bounded-cost counters for expiry pass tests.
 	expiryCandidatesRead, expiryFactsCollected, expiryDirsTouched, expiryDeleted atomic.Int64
 	// RAM hot-row expiry basis cache for rail countdown parity (O(1) render lookup).

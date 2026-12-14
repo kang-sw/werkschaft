@@ -21,15 +21,15 @@ import (
 )
 
 type expiryTestRuntime struct {
-	mu          sync.Mutex
-	facts       map[string]ArchiveRuntimeFacts
-	children    map[string][]string
-	expiredIDs  []string
-	expireErr   map[string]error
-	canForget   map[string]bool
-	forgotIDs   []string
-	records     map[string]AgentRecordSnapshot
-	supportIDs  []string
+	mu         sync.Mutex
+	facts      map[string]ArchiveRuntimeFacts
+	children   map[string][]string
+	expiredIDs []string
+	expireErr  map[string]error
+	canForget  map[string]bool
+	forgotIDs  []string
+	records    map[string]AgentRecordSnapshot
+	supportIDs []string
 }
 
 func newExpiryTestRuntime() *expiryTestRuntime {
@@ -42,15 +42,15 @@ func newExpiryTestRuntime() *expiryTestRuntime {
 	}
 }
 
-func (r *expiryTestRuntime) Handler() http.Handler        { return http.NotFoundHandler() }
+func (r *expiryTestRuntime) Handler() http.Handler { return http.NotFoundHandler() }
 func (r *expiryTestRuntime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	http.NotFound(w, req)
 }
-func (r *expiryTestRuntime) Start(func(string, string))   {}
-func (r *expiryTestRuntime) InboxChanged(string)          {}
-func (r *expiryTestRuntime) Close()                       {}
-func (r *expiryTestRuntime) ArchiveDetach(string) error   { return nil }
-func (r *expiryTestRuntime) AdoptArchived(string) error   { return nil }
+func (r *expiryTestRuntime) Start(func(string, string)) {}
+func (r *expiryTestRuntime) InboxChanged(string)        {}
+func (r *expiryTestRuntime) Close()                     {}
+func (r *expiryTestRuntime) ArchiveDetach(string) error { return nil }
+func (r *expiryTestRuntime) AdoptArchived(string) error { return nil }
 func (r *expiryTestRuntime) ArchiveSupportIDs() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -196,19 +196,19 @@ func newExpiryFixture(t *testing.T, base time.Time, retention time.Duration) *ex
 	t.Cleanup(idx.Close)
 	layout := openRailLayoutStoreFromMeta(dir, meta, snap)
 	d := &Daemon{
-		dir:            dir,
-		meta:           meta,
-		index:          idx,
-		layout:         layout,
+		dir:               dir,
+		meta:              meta,
+		index:             idx,
+		layout:            layout,
 		agents:            rt,
 		archiveRuntime:    rt,
 		support:           rt,
 		registryRetention: retention,
 		log:               io.Discard,
-		labels:         map[string]string{},
-		ackChecks:      map[string]ackCheckRecord{},
-		hiring:         map[string]HiringMetadata{},
-		stop:           make(chan struct{}),
+		labels:            map[string]string{},
+		ackChecks:         map[string]ackCheckRecord{},
+		hiring:            map[string]HiringMetadata{},
+		stop:              make(chan struct{}),
 	}
 	a := newSessionArchive(d)
 	a.now = nowFn
@@ -761,7 +761,7 @@ func TestArchiveExpiryHeadOfLineUncertainAndPartial(t *testing.T) {
 			}}, nil))
 			shadowOK(t, f.meta.MarkExpiry(ctx, wsmeta.ExpiryMark{
 				ReplyID: id, State: wsmeta.ExpiryPartial, Location: string(wsmeta.ArchiveHot),
-				Trash: filepath.ToSlash(filepath.Join(sessionsExpiringDirName, id)),
+				Trash:     filepath.ToSlash(filepath.Join(sessionsExpiringDirName, id)),
 				CreatedAt: old.UnixMilli(), UpdatedAt: old.UnixMilli() + int64(i),
 			}))
 		}
@@ -773,7 +773,7 @@ func TestArchiveExpiryHeadOfLineUncertainAndPartial(t *testing.T) {
 		}}, nil))
 		shadowOK(t, f.meta.MarkExpiry(ctx, wsmeta.ExpiryMark{
 			ReplyID: recID, State: wsmeta.ExpiryPartial, Location: string(wsmeta.ArchiveHot),
-			Trash: filepath.ToSlash(filepath.Join(sessionsExpiringDirName, recID)),
+			Trash:     filepath.ToSlash(filepath.Join(sessionsExpiringDirName, recID)),
 			CreatedAt: old.UnixMilli(), UpdatedAt: old.UnixMilli() + stuckCount + 10,
 		}))
 
@@ -931,18 +931,18 @@ func TestArchiveExpiryRenameFailureRemoveAllPartialAndRestartResume(t *testing.T
 	idx2 := NewIndex(IndexOptions{Dir: f.dir, Source: newFakeSource(), Log: io.Discard, SessionIndex: f.meta, Now: f.now})
 	t.Cleanup(idx2.Close)
 	d2 := &Daemon{
-		dir:            f.dir,
-		meta:           f.meta,
-		index:          idx2,
-		layout:         openRailLayoutStoreFromMeta(f.dir, f.meta, nil),
+		dir:               f.dir,
+		meta:              f.meta,
+		index:             idx2,
+		layout:            openRailLayoutStoreFromMeta(f.dir, f.meta, nil),
 		agents:            f.rt,
 		archiveRuntime:    f.rt,
 		registryRetention: RegistryRetention,
 		log:               io.Discard,
-		labels:         map[string]string{},
-		ackChecks:      map[string]ackCheckRecord{},
-		hiring:         map[string]HiringMetadata{},
-		stop:           make(chan struct{}),
+		labels:            map[string]string{},
+		ackChecks:         map[string]ackCheckRecord{},
+		hiring:            map[string]HiringMetadata{},
+		stop:              make(chan struct{}),
 	}
 	restarted := newSessionArchive(d2)
 	restarted.now = f.now
