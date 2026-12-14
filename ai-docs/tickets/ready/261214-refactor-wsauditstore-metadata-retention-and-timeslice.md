@@ -113,3 +113,26 @@ A live 30-second Go CPU/alloc pprof capture on the Office PC daemon (`PID 34764`
      - `retentionPasses`/`retentionSlices` accounting.
    - A `FileIOCounters` before/after measurement of `readDir`/`readFile`/alloc counts on a cold-dormant fixture.
    - Run `go vet ./...` and `go test -race ./internal/wsauditstore` from `agents-plugin-tool` on `w5090`, plus targeted `-tags=heavy` audit-store tests if applicable.
+
+### Result (1715898f99) - 2026-12-14
+
+- **Landed (`418fa63ee2`, `5116623342`, `1715898f99`):**
+  1. **Metadata-only tail recovery (`ring_recover.go`, `read_lines.go`, `fileops.go`, `store_history.go`):** Extended `readMetadata` with the scalar `fin`/`loss` fields per `(3861)`, added bounded 32 KiB streaming `recoverTailMetadata` / `recoverTailMetadataFromSegments` / `recoverHistoryTailMetadata` via `openTailReader` seam + cached `inventoryRawSegments` (with `f.Stat()` on the open newest tail handle for unsealed age evidence and one-shot fallback to `recoverTailMetadata` on `ENOENT`), while keeping `historyRing` and `Envelope`-serving read paths on full `recoverTail`.
+  2. **Single-pass `errDormantUncovered` elimination (`retention_stall.go`, `retention_tail.go`, `retention_segment.go`):** Added `keepRAW` to `sealedTailState`, kept `info.retentionHeaders` active across `sealClosedTailState` -> `retentionRecoveryPointWithTail` in `computeRetentionState`, and reused `sealed.keepRAW` + `info.cachedRawHeader` so uncovered dormant tails perform at most one metadata pass.
+  3. **Time-sliced `retentionPass()` (`retention_policy.go`, `store.go`, `store_writer.go`, `store_evict.go`):** Added `defaultRetentionSliceBudget = 16` counting cold disk `retentionState` misses, `retentionSlices` vs `retentionPasses` accounting, writer-owned stateful `retentionCycle` carrying phase/snapshot/entry cursor across slices (`O(S + M log M)` total), non-blocking self-wake on `s.wake`, forward progress (`newCycleRecoveries >= 1`), and unbounded `drainRetention()` on `jobBarrier`/`Flush`/`Close`/`enforceCaps`.
+  4. **Per-dir inventory indexing & review fixes (`archive_inventory.go`, `archive_freeze.go`, `compaction_baseline.go`, `retention_policy.go`, `retention_stall.go`, `store_history.go`):** Addressed all Critical/Important findings from `code-review-lite` and `code-review-performance:medium`: added `segmentInventory.byDir` secondary index (`O(segs_in_dir)` for `snapshot(dir)`, `rawSnapshot(dir)`, `inventoryRawSegments`, `removeSession`, and zero-alloc `maxRawSeq`); carried `retentionCycle` across slices (`O(1)` store-wide snapshots per cycle); guarded `refreshRetentionMetadataKey` on `m.key.dormant != key.dormant || m.key.alive != key.alive` (clearing cache on transitions); lazily opened slice-scoped `info.retentionHeaders` via `ensureValidationPass` only on cache misses or freezes (preserving `cold_prewarmed` `readHead=17` across 16 freezes).
+  5. **Compatibility & T0 guard (`index.go`, `release-compatibility.md`):** Left `indexEntry`, `index-%016d.jsonl`, and `release-compatibility.md` untouched per `(3859)`.
+- **Decisions & deviations:**
+  - Verified locally via `ws/exec.locked` with no `profile` (local `exec.lock_profiles` is `""` per `(3909)=a`).
+  - Retained `readMetadata.Event.Meta.Request` (performance review Minor #2) per decision `(3861)` rejecting a separate sibling metadata struct.
+  - Updated existing probe/safety/stall tests (`retention_recovery_probe_test.go`, `retention_safety_test.go`, `retention_test.go`, `retention_stall_candidate_test.go`) to intercept `openTailReader` alongside `readFile` and reflect eliminated `readDir`/`readFile` calls; added `retention_metadata_recovery_test.go` and `retention_timeslice_test.go`.
+- **Verification & benchmarks (all exit 0):**
+  - `go vet ./...` and `GOOS=windows go vet ./...` — pass
+  - `go test -count=1 -short ./internal/wstestutil` (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`) — pass (5.4s)
+  - `go test -tags=heavy -count=1 -run 'TestRetention|TestArchive|TestDormant' ./internal/wsauditstore` — pass (4.9s; `cold_prewarmed` `readHead=17`)
+  - `go test -race -count=1 ./internal/wsauditstore` — pass (92.1s)
+  - `GOMAXPROCS=2 go test -race -count=5 -run 'TestRetentionTimeslice|TestRefreshRetentionMetadataKey|TestDormantUncoveredSinglePass|TestRecoverTailMetadata|TestColdDormantFileIOAndAllocBeforeAfter' ./internal/wsauditstore` — pass (16.8s)
+  - `BenchmarkRecoverTailFullVsMetadata`: `5.22-6.75ms / 1,312,237 B/op / 1,021 allocs` -> `1.73-3.69ms / 41,394 B/op (-96.8%) / 617 allocs (-39.6%)`
+  - `TestColdDormantFileIOAndAllocBeforeAfter`: `14,141 allocs, 288 read_dir, 288 read_file` -> `5,088 allocs (-64.0%), 0 read_dir, 0 read_file`
+  - `BenchmarkRetentionSliceBudgets` (`sessions=256`): `budget=4` (64 slices) `118.1 MB / 102,592 allocs` vs `budget=16` (16 slices) `118.2 MB / 102,693 allocs` vs `budget=256` (1 slice) `118.2 MB / 102,289 allocs` (+0.3% across 64 slices)
+
