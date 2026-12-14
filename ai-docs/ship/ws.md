@@ -287,9 +287,11 @@ this dispatch is the only override path.
    `reason` is mandatory (recorded in the Actions job summary only, never in
    release notes); the run fails fast without it or a valid existing tag.
 3. Find the run (`gh run list --workflow ws-mcp-release.yml --branch main --event workflow_dispatch`),
-   confirm its job summary's `ws-mcp CI gate override` record names
-   `v<version>` and `tag_sha == <release-head>` (stop on mismatch), and watch
-   it to terminal green like step 3, checking the same required jobs.
+   confirm `gh run view <run-id>` shows the build annotation
+   `force_skip_ci_gate: CI gate skipped for v<version> (<release-head>)`
+   (stop on mismatch; the web UI's job summary holds the full
+   `ws-mcp CI gate override` record with the reason), and watch it to terminal
+   green like step 3, checking the same required jobs.
 4. For a stable tag only, once green, run `gh workflow run pages.yml --ref main`
    to refresh site download data (a dispatch skips `pages.yml`'s `workflow_run`
    refresh, and a tagless dispatch resolves GitHub Latest; canary tags skip).
