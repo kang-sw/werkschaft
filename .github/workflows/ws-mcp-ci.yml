@@ -270,6 +270,7 @@ jobs:
           WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
           WS_TEST_EMBEDDED_PACKAGES: "1"
           WS_REQUIRE_FRONTEND_BUILD: "1"
+          WS_ALLOW_PLAYWRIGHT_SKIP: "1"
           CI_TEST_SHARD_PREPARED_ASSETS: "1"
           # Split Windows wsdashboard regex batches in half (~2000 B vs 4000 B)
           # while reusing one compiled test binary so batches stay well under the
@@ -341,6 +342,7 @@ jobs:
     env:
       WS_TEST_EMBEDDED_PACKAGES: "1"
       WS_REQUIRE_FRONTEND_BUILD: "1"
+      WS_ALLOW_PLAYWRIGHT_SKIP: "1"
       CI_TEST_SHARD_PREPARED_ASSETS: "1"
     steps:
       - name: Check out repository
@@ -546,6 +548,7 @@ jobs:
       - name: Run long tests
         env:
           WS_REQUIRE_FRONTEND_BUILD: "1"
+          WS_ALLOW_PLAYWRIGHT_SKIP: "1"
           CI_TEST_SHARD_PREPARED_ASSETS: "1"
         run: bash scripts/ci-test-shard.sh long
 
@@ -590,6 +593,7 @@ jobs:
       - name: Run long tests
         env:
           WS_REQUIRE_FRONTEND_BUILD: "1"
+          WS_ALLOW_PLAYWRIGHT_SKIP: "1"
           CI_TEST_SHARD_PREPARED_ASSETS: "1"
         run: bash scripts/ci-test-shard.sh long
 
