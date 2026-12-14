@@ -447,7 +447,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T14:42:31Z",
         "impl": {
           "branch": "impl/develop/curvy-brook-flask"
@@ -552,19 +552,6 @@
     },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
-    },
-    "261215-bug-sweep8-session-address-io-and-splash-hardening": {
-      "registered_at": "2026-12-14T18:10:02Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T18:23:05Z",
-        "impl": {
-          "branch": "impl/develop/wish-ninja-chive"
-        }
-      }
     },
     "261215-fix-lead-compaction-restart-deadlock-and-budget": {
       "registered_at": "2026-12-14T15:05:57Z",
