@@ -30,17 +30,18 @@ Now that `ws/transcript.search` and `ws/transcript.read` (from `261213-feat-comp
   - Apply uniformly to both leads and workers (`wsagent` external rotation and `werk` in-process compaction), preserving worker `<task>` (original prompt and latest instruction).
   - Execute via `/lead-ticket` -> `/lead-run` in an isolated pooled worktree.
   - *Rejected:* Lead-only dogfooding first; deferring without implementation.
-
-## Open Decision Queue
-
-Last ID: (2910)
-
-- (2908) [open] [announced] Compatibility Tier T0 and preservation of `restart` / non-compaction recovery paths
-  - Citation: `ai-docs/manuals/release-compatibility.md` (runtime prompt rendering only; zero wire, disk store, or MCP tool schema breaking changes). Omit `<recent-mail>` and inactive `<direct-children>` strictly when `cause == "compaction"`, preserving `cause == "restart"` (daemon restart and `native_session_recovery.go`) and `runner_companion.go` handoff paths. Keep `SummarySnapshot.Reread`, `ParseLeadSummaryDraft`, and `ws/compact` hidden legacy aliases (`summary`, `lead_summary`) tolerant on read/decode, and keep `captureRotationEvidence` audit reading intact for `hasDelta`/`priorCutID`/fallback preparation while passing `FailedTools: nil` to `BuildCheckpoint` on compaction rotations.
-- (2909) [open] [technical] Explicit `usedFallback` signal, dead `reread` schema removal with `path (N lines)` index, and empty-section omission
-  - Explicit `usedFallback` (`hasDelta && req.lead == nil && summaryPass == 0` in `wsagent`; `hasDelta && draft == nil && link.Pass == 0` in `werk`) over `in.autoFallback` - `in.autoFallback` is `len(fb.Paths) > 0`, which is always `false` for leads (`compaction_evidence.go:341-343`) and would miss lead fallback safety nets. Remove dead `"reread"` schema/prompt instructions from `agents-plugin-wsflow/rsrc/compaction-summary/compaction-summary.md` and `reread_paths` from `summaryPromptWithHint`/`werkSummaryPromptWithHint`, and replace `FormatRereadsWithBudget`'s verbatim 40 KiB body inlining with a bounded chunked line-count index `- <path> (<N> lines)` (zero file I/O on normal LLM compactions where `Paths` is empty) over keeping dead schema fields or full-file body inlining. Omit empty `<direct-children>` (`view.Active == 0`), `<children>` (`ChildrenInFlight == 0`), and `<exec-jobs>` (`HostedRunning == 0`) blocks on compaction instead of emitting `(none)` boilerplate, and update internal `CompactWithSummary` tests to match.
-- (2910) [open] [announced] Standalone `feat` ticket placement (`261214-feat-trim-compaction-mechanical-context`) and promotion route
-  - Citation: standalone feature ticket in `ai-docs/tickets/todo/261214-feat-trim-compaction-mechanical-context.md`, following `ai-docs/manuals/wsflow-mirroring.md` and `ai-docs/manuals/shipped-surface-boundary.md` for `agents-plugin-wsflow/rsrc/compaction-summary/compaction-summary.md`, promoted via `ticket-handler` to `ready/` upon ODQ acknowledgement and executed via `/lead-run` in an isolated pooled `full` worktree.
+- **(2908)=ok — Compatibility Tier T0 and preservation of `restart` / non-compaction recovery paths:**
+  - Compatibility tier: **T0 (transparent)** per `ai-docs/manuals/release-compatibility.md` (runtime prompt rendering only; zero wire, disk store, or MCP tool schema breaking changes).
+  - Omit `<recent-mail>` and inactive `<direct-children>` strictly when `cause == "compaction"`, preserving `cause == "restart"` (daemon restart and `native_session_recovery.go`) and `runner_companion.go` handoff paths.
+  - Keep `SummarySnapshot.Reread`, `ParseLeadSummaryDraft`, and `ws/compact` hidden legacy aliases (`summary`, `lead_summary`) tolerant on read/decode, and keep `captureRotationEvidence` audit reading intact for `hasDelta`/`priorCutID`/fallback preparation while passing `FailedTools: nil` to `BuildCheckpoint` on compaction rotations.
+- **(2909)=ok — Explicit `usedFallback` signal, dead `reread` schema removal with `path (N lines)` index, and empty-section omission:**
+  - Use an explicit `usedFallback` boolean (`hasDelta && req.lead == nil && summaryPass == 0` in `wsagent`; `hasDelta && draft == nil && link.Pass == 0` in `werk`) to gate `<dialog>` fallback retention so both leads and workers keep the 5-pass summarizer failure safety net.
+  - Remove dead `"reread"` schema/prompt instructions from `agents-plugin-wsflow/rsrc/compaction-summary/compaction-summary.md` and `reread_paths` from `summaryPromptWithHint` / `werkSummaryPromptWithHint`.
+  - Replace `FormatRereadsWithBudget`'s verbatim 40 KiB body inlining with a bounded chunked line-count index `- <path> (<N> lines)` (zero file I/O on normal LLM compactions where `Paths` is empty).
+  - Omit empty `<direct-children>` (`view.Active == 0`), `<children>` (`ChildrenInFlight == 0`), and `<exec-jobs>` (`HostedRunning == 0`) blocks on compaction instead of emitting `(none)` boilerplate, and update internal `CompactWithSummary` tests to match.
+  - *Rejected:* Using `in.autoFallback` (`len(fb.Paths) > 0`, which is always `false` for leads at `compaction_evidence.go:341-343`); keeping dead `"reread"` / `reread_paths` summarizer schema fields or verbatim file-body inlining; emitting empty `(none)` boilerplate blocks on compaction.
+- **(2910)=ok — Standalone `feat` ticket placement and promotion route:**
+  - Standalone feature ticket `261214-feat-trim-compaction-mechanical-context`, following `ai-docs/manuals/wsflow-mirroring.md` and `ai-docs/manuals/shipped-surface-boundary.md` for `agents-plugin-wsflow/rsrc/compaction-summary/compaction-summary.md`, promoted via `ticket-handler` to `ready/` and executed via `/lead-run` in an isolated pooled `full` worktree.
 
 ## Constraints
 
