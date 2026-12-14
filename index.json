@@ -555,6 +555,9 @@
         }
       }
     },
+    "261214-refactor-daemon-cold-scan-and-archive-fallback-io": {
+      "registered_at": "2026-12-14T13:40:07Z"
+    },
     "261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker": {
       "registered_at": "2026-12-14T07:00:10Z"
     },
