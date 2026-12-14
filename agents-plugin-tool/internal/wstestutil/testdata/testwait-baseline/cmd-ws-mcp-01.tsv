@@ -1,6 +1,4 @@
 # path	function	call	occurrence	category	owner	rationale
-cmd/ws-mcp/exec_hosted_test.go	TestHostedExecChildEndsUnderAnOldDaemon	time.Sleep(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-cmd/ws-mcp/exec_hosted_test.go	waitFor	time.Sleep(25 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 cmd/ws-mcp/mailbox_heavy_test.go	TestMailboxWaitListeningMarkerLifecycle	time.Sleep(20 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 cmd/ws-mcp/mailbox_heavy_test.go	TestMailboxWaitRealSubprocessBlocksThenReturnsOnArrival	time.Sleep(150 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 cmd/ws-mcp/mailbox_stream_launcher_test.go	TestLauncherMailboxStreamEndsWhenPOSIXParentIsKilled	time.Sleep(10 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
