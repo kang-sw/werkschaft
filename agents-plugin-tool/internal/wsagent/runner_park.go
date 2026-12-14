@@ -40,11 +40,11 @@ func (r *Runner) canPark() bool {
 }
 
 // recordParkable reports whether a record's child is quiet enough to hold no
-// loop: spawned, open, no process or holder, no turn, no input, mail, report
-// or compaction in flight. It reads the record alone.
+// loop: spawned, open, no process or holder, no turn, and no input, mail,
+// steer, or compaction in flight. It reads the record alone.
 func (r *Runner) recordParkable(rec Record) bool {
 	if rec.CloseAfterReport || rec.Lead || rec.Parent == nil || rec.ClosedAt != "" || rec.handedOff() || rec.HolderID != "" ||
-		rec.TurnOpen || rec.HeldTurn != nil || rec.DurableTurn != nil || rec.PendingCompaction != nil || rec.QuotaContinuation != nil {
+		rec.TurnOpen || rec.DurableTurn != nil || rec.PendingCompaction != nil || rec.QuotaContinuation != nil {
 		return false
 	}
 	if r.durableProcess(rec.Backend) {
@@ -54,7 +54,7 @@ func (r *Runner) recordParkable(rec Record) bool {
 	if rec.LastTurn != nil {
 		mark = max(mark, rec.LastTurn.Mark)
 	}
-	return rec.Sends <= mark && len(rec.Queued)+len(rec.Mail)+len(rec.Reports)+len(rec.Steered)+len(rec.PendingReports) == 0
+	return rec.Sends <= mark && len(rec.Queued)+len(rec.Mail)+len(rec.Reports)+len(rec.Steered) == 0
 }
 
 // coldParkable picks the open records a daemon start lists parked instead of
@@ -369,7 +369,7 @@ func (c *conv) parkEligibleLocked() bool {
 	rec := &c.rec
 	if c.closed || c.parkedOut || c.hidden || c.proc != nil || c.turn || c.spawnPending || c.wakeRefused || c.expiring ||
 		c.replaying || c.holding || c.compacting || c.compactCommand || c.compactInternalTurn || c.cmpActive ||
-		c.bgTasks != 0 || c.held != 0 || len(c.approvals) != 0 || len(c.steered) != 0 || c.heldRes != nil || c.isForeign() {
+		c.bgTasks != 0 || c.held != 0 || len(c.approvals) != 0 || len(c.steered) != 0 || c.isForeign() {
 		return false
 	}
 	if c.idle != nil || c.actionTimer != nil || c.bgGraceTimer != nil || c.spawnTimer != nil || c.leverC != nil ||

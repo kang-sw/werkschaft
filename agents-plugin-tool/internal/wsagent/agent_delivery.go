@@ -19,20 +19,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-func reportSummary(res TurnResult) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(res.Message), "\n")
-	if runes := []rune(line); len(runes) > labelRunes {
-		line = string(runes[:labelRunes-1]) + "…"
-	}
-	if line == "" && res.Error != "" {
-		line = strings.Join(strings.Fields(res.Error), " ")
-	}
-	if line == "" {
-		return res.Status
-	}
-	return res.Status + ": " + line
-}
-
 // Delivery is one message for the delivery seam: its text and the sender's
 // reply-id, told when the wake it asks is refused ("" tells no one).
 // SystemNotice marks a daemon notice (a capability grant change): it is
@@ -271,19 +257,27 @@ func (r *Runner) expireChecked(id string, checkAge bool) bool {
 var errExpiryAborted = errors.New("expiry aborted: conversation active")
 
 type expiryIncarnation struct {
-	conv       *conv
-	parked     bool
-	gen        uint64
-	sends      uint64
-	pageInputs uint64
-	lastTurnID string
+	conv         *conv
+	parked       bool
+	gen          uint64
+	sends        uint64
+	pageInputs   uint64
+	settledN     uint64
+	lastTurnMark uint64
 }
 
-func lastTurnID(rec Record) string {
+func lastTurnMark(rec Record) uint64 {
 	if rec.LastTurn == nil {
-		return ""
+		return 0
 	}
-	return rec.LastTurn.ID
+	return rec.LastTurn.Mark
+}
+
+func parkedSettledN(rec Record) uint64 {
+	if rec.LastTurn != nil {
+		return 1
+	}
+	return 0
 }
 
 // hasFreshDiskHeldLocked checks c.inbox on disk for any readable non-interrupt
@@ -325,7 +319,7 @@ func (c *conv) expiryPermittedLocked(isRoot bool, snap expiryIncarnation, checkA
 	if !c.wakeRefused && (c.held > 0 || c.hasFreshDiskHeldLocked()) {
 		return false
 	}
-	if c.sends != snap.sends || c.pageInputs != snap.pageInputs || lastTurnID(c.rec) != snap.lastTurnID {
+	if c.sends != snap.sends || c.pageInputs != snap.pageInputs || c.settled.n != snap.settledN || lastTurnMark(c.rec) != snap.lastTurnMark {
 		return false
 	}
 	if isRoot {
@@ -414,7 +408,8 @@ func (r *Runner) planExpiry(id string, checkAge bool) (expiryPlan, bool) {
 	at := lastActive(rootConv.rec)
 	rootSends := rootConv.sends
 	rootPageInputs := rootConv.pageInputs
-	rootLastTurn := lastTurnID(rootConv.rec)
+	rootSettledN := rootConv.settled.n
+	rootLastTurnMark := lastTurnMark(rootConv.rec)
 	waiting := rootConv.childWaitingLocked() &&
 		(rootConv.wakeRefused || rootConv.held == 0) &&
 		len(rootConv.inboxC) == 0 && !rootConv.mailWaitingLocked() &&
@@ -424,9 +419,10 @@ func (r *Runner) planExpiry(id string, checkAge bool) (expiryPlan, bool) {
 		return expiryPlan{}, false
 	}
 	type liveMark struct {
-		sends      uint64
-		pageInputs uint64
-		lastTurnID string
+		sends        uint64
+		pageInputs   uint64
+		settledN     uint64
+		lastTurnMark uint64
 	}
 	liveMarks := map[string]liveMark{}
 	descendants, ok := expiryDescendants(root, func(parent ParentRef) iter.Seq[string] {
@@ -439,7 +435,12 @@ func (r *Runner) planExpiry(id string, checkAge bool) (expiryPlan, bool) {
 		if node.conv != nil {
 			node.conv.mu.Lock()
 			defer node.conv.mu.Unlock()
-			liveMarks[cid] = liveMark{sends: node.conv.sends, pageInputs: node.conv.pageInputs, lastTurnID: lastTurnID(node.conv.rec)}
+			liveMarks[cid] = liveMark{
+				sends:        node.conv.sends,
+				pageInputs:   node.conv.pageInputs,
+				settledN:     node.conv.settled.n,
+				lastTurnMark: lastTurnMark(node.conv.rec),
+			}
 			quiet := !node.conv.parkedOut && !node.conv.awakeLocked() &&
 				(node.conv.wakeRefused || node.conv.held == 0) &&
 				len(node.conv.inboxC) == 0 && !node.conv.mailWaitingLocked()
@@ -463,14 +464,34 @@ func (r *Runner) planExpiry(id string, checkAge bool) (expiryPlan, bool) {
 	}
 	order := append(descendants, id)
 	inc := make(map[string]expiryIncarnation, len(order))
-	inc[id] = expiryIncarnation{conv: rootConv, gen: rootGen, sends: rootSends, pageInputs: rootPageInputs, lastTurnID: rootLastTurn}
+	inc[id] = expiryIncarnation{
+		conv:         rootConv,
+		gen:          rootGen,
+		sends:        rootSends,
+		pageInputs:   rootPageInputs,
+		settledN:     rootSettledN,
+		lastTurnMark: rootLastTurnMark,
+	}
 	for _, cid := range descendants {
 		n := nodes[cid]
 		if n.conv != nil {
 			m := liveMarks[cid]
-			inc[cid] = expiryIncarnation{conv: n.conv, gen: n.gen, sends: m.sends, pageInputs: m.pageInputs, lastTurnID: m.lastTurnID}
+			inc[cid] = expiryIncarnation{
+				conv:         n.conv,
+				gen:          n.gen,
+				sends:        m.sends,
+				pageInputs:   m.pageInputs,
+				settledN:     m.settledN,
+				lastTurnMark: m.lastTurnMark,
+			}
 		} else {
-			inc[cid] = expiryIncarnation{parked: n.parked, gen: n.gen, sends: n.closed.Sends, lastTurnID: lastTurnID(n.closed)}
+			inc[cid] = expiryIncarnation{
+				parked:       n.parked,
+				gen:          n.gen,
+				sends:        n.closed.Sends,
+				settledN:     parkedSettledN(n.closed),
+				lastTurnMark: lastTurnMark(n.closed),
+			}
 		}
 	}
 	return expiryPlan{
@@ -582,7 +603,7 @@ func (r *Runner) admitsExpiryTreeOnce(plan expiryPlan, remaining []string, insta
 		if !c.wakeRefused && c.held > 0 {
 			return nil, nil, false, false, false
 		}
-		if c.sends != snap.sends || c.pageInputs != snap.pageInputs || lastTurnID(c.rec) != snap.lastTurnID {
+		if c.sends != snap.sends || c.pageInputs != snap.pageInputs || c.settled.n != snap.settledN || lastTurnMark(c.rec) != snap.lastTurnMark {
 			return nil, nil, false, false, false
 		}
 		if nid == plan.root {
@@ -813,12 +834,12 @@ func (r *Runner) deleteSessionRecord(rec Record) bool {
 }
 
 // expiredAtStart picks the open spawned children a daemon start retires
-// instead of serving, deepest first: each quiet (no turn open or held, no
-// input) past its expiry whose descendants are all quiet, with those
-// descendants. An open descendant beyond a closed bridge blocks the cascade
-// and is evaluated separately against its own expiry. A child whose input
-// waits on a refused wake is not quiet here; its loop's heartbeat retires it
-// once its start is refused again.
+// instead of serving, deepest first: each quiet (no turn open, no pending
+// input, mail, or steer) past its expiry whose descendants are all quiet,
+// with those descendants. An open descendant beyond a closed bridge blocks
+// the cascade and is evaluated separately against its own expiry. A child
+// whose input waits on a refused wake is not quiet here; its loop's
+// heartbeat retires it once its start is refused again.
 func (r *Runner) expiredAtStart(open []Record, dead map[string]*admissionRefusal) []string {
 	now := r.opts.Now()
 	expiry := r.childWaitingExpiry()
@@ -849,8 +870,8 @@ func (r *Runner) expiredAtStart(open []Record, dead map[string]*admissionRefusal
 		if rec.LastTurn != nil {
 			mark = max(mark, rec.LastTurn.Mark)
 		}
-		return dead[rec.ReplyID] == nil && !rec.Lead && rec.Parent != nil && rec.HolderID == "" && !rec.TurnOpen && rec.HeldTurn == nil &&
-			rec.Sends <= mark && len(rec.Queued)+len(rec.Mail)+len(rec.Reports)+len(rec.Steered)+len(rec.PendingReports) == 0
+		return dead[rec.ReplyID] == nil && !rec.Lead && rec.Parent != nil && rec.HolderID == "" && !rec.TurnOpen &&
+			rec.Sends <= mark && len(rec.Queued)+len(rec.Mail)+len(rec.Reports)+len(rec.Steered) == 0
 	}
 	lookup := func(id string) expiryNode {
 		rec := byID[id]
