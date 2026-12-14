@@ -34,6 +34,22 @@ type railHistoryScaleResult struct {
 	heapInuseBefore  uint64
 	heapInuseAfter   uint64
 	heapInuseDeltaMB float64
+	peakHeapInuse    uint64
+	sysBefore        uint64
+	sysAfter         uint64
+	peakSys          uint64
+}
+
+func sampleMemStats(peakHeap, peakSys *uint64) runtime.MemStats {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	if m.HeapInuse > *peakHeap {
+		*peakHeap = m.HeapInuse
+	}
+	if m.Sys > *peakSys {
+		*peakSys = m.Sys
+	}
+	return m
 }
 
 func measureRailHistoryScale(t *testing.T, hotCount, coldCount int) railHistoryScaleResult {
@@ -163,8 +179,9 @@ func measureRailHistoryScale(t *testing.T, hotCount, coldCount int) railHistoryS
 	shadowOK(t, store.Close())
 
 	runtime.GC()
-	var memBefore runtime.MemStats
-	runtime.ReadMemStats(&memBefore)
+	runtime.GC()
+	var peakHeap, peakSys uint64
+	memBefore := sampleMemStats(&peakHeap, &peakSys)
 
 	rt := newExpiryTestRuntime()
 	startAt := time.Now()
@@ -195,6 +212,7 @@ func measureRailHistoryScale(t *testing.T, hotCount, coldCount int) railHistoryS
 	if !railRes.ok {
 		t.Fatal("rail render failed")
 	}
+	sampleMemStats(&peakHeap, &peakSys)
 
 	// 2. /rail/history first page latency.
 	firstStart := time.Now()
@@ -223,8 +241,9 @@ func measureRailHistoryScale(t *testing.T, hotCount, coldCount int) railHistoryS
 	}
 	var pDeep railHistoryPage
 	shadowOK(t, json.Unmarshal(body, &pDeep))
-	if pDeep.State != railHistoryStateOK || len(pDeep.Rows) != 50 {
-		t.Fatalf("unexpected deep page: state=%s len=%d", pDeep.State, len(pDeep.Rows))
+	wantDeep := min(50, coldCount-deepIndex)
+	if pDeep.State != railHistoryStateOK || len(pDeep.Rows) != wantDeep {
+		t.Fatalf("unexpected deep page: state=%s len=%d want=%d", pDeep.State, len(pDeep.Rows), wantDeep)
 	}
 
 	// 4. /rail/history?since=<seq> latency after a single archival delta.
@@ -245,6 +264,7 @@ func measureRailHistoryScale(t *testing.T, hotCount, coldCount int) railHistoryS
 	if pSince.State != railHistoryStateOK || len(pSince.Rows) != 1 || pSince.Rows[0].ID != "sinceadd01" {
 		t.Fatalf("unexpected since response: %+v", pSince)
 	}
+	sampleMemStats(&peakHeap, &peakSys)
 
 	// 5. One expiry pass wall time and bounded counters.
 	d.archive.expiryCandidatesRead.Store(0)
@@ -263,10 +283,10 @@ func measureRailHistoryScale(t *testing.T, hotCount, coldCount int) railHistoryS
 	factsCollected := d.archive.expiryFactsCollected.Load()
 	dirsTouched := d.archive.expiryDirsTouched.Load()
 	sessionsCalls := d.index.sessionsCalls.Load()
+	sampleMemStats(&peakHeap, &peakSys)
 
 	runtime.GC()
-	var memAfter runtime.MemStats
-	runtime.ReadMemStats(&memAfter)
+	memAfter := sampleMemStats(&peakHeap, &peakSys)
 	deltaMB := float64(int64(memAfter.HeapInuse)-int64(memBefore.HeapInuse)) / (1024 * 1024)
 
 	// Generous ceilings & strict boundedness assertions.
@@ -303,22 +323,32 @@ func measureRailHistoryScale(t *testing.T, hotCount, coldCount int) railHistoryS
 		heapInuseBefore:  memBefore.HeapInuse,
 		heapInuseAfter:   memAfter.HeapInuse,
 		heapInuseDeltaMB: deltaMB,
+		peakHeapInuse:    peakHeap,
+		sysBefore:        memBefore.Sys,
+		sysAfter:         memAfter.Sys,
+		peakSys:          peakSys,
 	}
 }
 
 // TestRailHistoryPhase2ScaleTiming compares startup, rail render, /rail/history
-// first/deep/since queries, one expiry pass, and HeapInuse across 7,515 and
-// 20,000 cold catalog rows at a fixed 50-hot-session working set.
+// first/deep/since queries, one expiry pass, and HeapInuse/Sys across 7,515 and
+// 20,000 cold catalog rows at a fixed 50-hot-session working set, after an
+// unmeasured warm-up run so global template/asset/allocator init is excluded.
 func TestRailHistoryPhase2ScaleTiming(t *testing.T) {
+	t.Run("warmup", func(t *testing.T) {
+		_ = measureRailHistoryScale(t, 10, 600)
+	})
 	const fixedHot = 50
 	for _, coldCount := range []int{7515, 20000} {
 		t.Run(fmt.Sprintf("cold_%d", coldCount), func(t *testing.T) {
 			r := measureRailHistoryScale(t, fixedHot, coldCount)
+			const mb = 1024 * 1024
 			t.Logf(
-				"scale hot=%d cold=%d | startup=%s rail_render=%s first_page=%s deep_page=%s since=%s expiry=%s | candidates_read=%d facts=%d dirs_touched=%d deleted=%d index_sessions_calls=%d | heap_before_mb=%.2f heap_after_mb=%.2f heap_delta_mb=%.2f",
+				"scale hot=%d cold=%d | startup=%s rail_render=%s first_page=%s deep_page=%s since=%s expiry=%s | candidates_read=%d facts=%d dirs_touched=%d deleted=%d index_sessions_calls=%d | heap_before_mb=%.2f heap_after_mb=%.2f heap_delta_mb=%.2f peak_heap_mb=%.2f | sys_before_mb=%.2f sys_after_mb=%.2f peak_sys_mb=%.2f",
 				fixedHot, r.coldCount, r.startup, r.railRender, r.firstPage, r.deepPage, r.sinceQuery, r.expiryPass,
 				r.candidatesRead, r.factsCollected, r.dirsTouched, r.deleted, r.sessionsCalls,
-				float64(r.heapInuseBefore)/(1024*1024), float64(r.heapInuseAfter)/(1024*1024), r.heapInuseDeltaMB,
+				float64(r.heapInuseBefore)/mb, float64(r.heapInuseAfter)/mb, r.heapInuseDeltaMB, float64(r.peakHeapInuse)/mb,
+				float64(r.sysBefore)/mb, float64(r.sysAfter)/mb, float64(r.peakSys)/mb,
 			)
 		})
 	}
