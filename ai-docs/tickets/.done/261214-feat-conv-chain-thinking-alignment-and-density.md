@@ -3,6 +3,7 @@ title: 대화창 생각 행 우측 시각 열 정렬·스타일 통일 및 도�
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: f8bcb414a2913c88
+completed: 2026-12-14
 ---
 
 # Align conversation thinking row style/right-column timestamp and tighten operational chain vertical density
