@@ -86,7 +86,22 @@ func (m *remoteMailbox) classify(id string) wsremote.SessionClass {
 	if d.RemoteSessionWakeable(id) {
 		return wsremote.AutoWake
 	}
-	return classifyRemoteSession(session, indexed, func() (wsremote.SessionClass, bool) { return m.runner.RemoteSessionClass(id) })
+	// Match remote_chat_routes.go / sessionCompacting: read RAM-only SessionMeta
+	// for open, non-hidden hosted sessions so retire-first compaction keeps
+	// inbound remote messages queued until the replacement holder starts.
+	compacting := false
+	if m.runner != nil && indexed && session.Hosted && session.EndedAt == "" && !session.Hidden &&
+		session.Lifecycle != wsdashboard.SessionArchived && session.Lifecycle != wsdashboard.SessionPendingDeletion {
+		if meta, ok := m.runner.SessionMeta(id); ok {
+			compacting = meta.Compacting
+		}
+	}
+	return classifyRemoteSession(session, indexed, compacting, func() (wsremote.SessionClass, bool) {
+		if m.runner == nil {
+			return "", false
+		}
+		return m.runner.RemoteSessionClass(id)
+	})
 }
 
 // CompanionRemoteEligible supplies Runner's fail-closed Brain admission gate.
@@ -95,12 +110,15 @@ func (m *remoteMailbox) CompanionRemoteEligible(id string) bool {
 	return d != nil && d.CompanionRemoteEligible(id)
 }
 
-func classifyRemoteSession(session wsdashboard.Session, indexed bool, owner func() (wsremote.SessionClass, bool)) wsremote.SessionClass {
+func classifyRemoteSession(session wsdashboard.Session, indexed, compacting bool, owner func() (wsremote.SessionClass, bool)) wsremote.SessionClass {
 	if indexed {
 		if session.Hidden || session.Lifecycle == wsdashboard.SessionArchived {
 			return wsremote.Ineligible
 		}
-		if session.EndedAt != "" || session.Lifecycle == wsdashboard.SessionStopped || session.Lifecycle == wsdashboard.SessionPendingDeletion {
+		if session.EndedAt != "" || session.Lifecycle == wsdashboard.SessionPendingDeletion {
+			return wsremote.Stopped
+		}
+		if session.Lifecycle == wsdashboard.SessionStopped && !(compacting && session.Hosted) {
 			return wsremote.Stopped
 		}
 	}
@@ -109,6 +127,9 @@ func classifyRemoteSession(session wsdashboard.Session, indexed bool, owner func
 	}
 	if !indexed {
 		return wsremote.Ineligible
+	}
+	if compacting && session.Hosted {
+		return wsremote.AutoWake
 	}
 	if !session.Live {
 		return wsremote.Stopped
