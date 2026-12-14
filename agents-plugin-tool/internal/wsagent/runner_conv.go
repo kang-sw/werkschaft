@@ -17,6 +17,10 @@ import (
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
+	// Process-local credential state, published with proc under mu.
+	startCredGen      uint64
+	authRefreshQueued bool
+
 	importHandoffCache
 	// tokenUsageParentID is immutable after construction; readable under r.mu.
 	tokenUsageParentID string

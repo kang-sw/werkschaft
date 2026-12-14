@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b91b8edf8928ee58
 sage-review-completeness-reviewed: b91b8edf8928ee58
+completed: 2026-12-14
 ---
 
 # Harness Re-Authentication Inline Process Refresh Card, Waiting-Child Recycle, and Stuck Login-Required Badge Fix
@@ -149,3 +150,14 @@ Downstream failure dump analysis (`261214-141629`, Claude Opus lead session on `
      * `npm run --prefix agents-plugin-tool/frontend test`
      * `node agents-plugin-tool/frontend/build.mjs --install`
    - Record `### Result` on the branch and report `next: merge`.
+
+### Result (68ffe54cdb) - 2026-12-14
+
+- Same-slot sign-in success now advances a RAM-only generation for Claude, Codex, AgY and Pi. The runner snapshots it on fresh launches and signals stale live leads through the existing session head update. T0 holds because neither account slots nor host snapshots persist generations or queued work.
+- Hosted leads can refresh immediately, queue a refresh for the next safe idle point, cancel it, or confirm an interruption. The route rechecks turn and background-task state. A fresh start settles the request once, including settings and quota transitions. Idle resident children recycle before their next input or compaction nudge. Busy children, Werk and ephemeral processes retain their existing behavior.
+- A fresh lead launch or verified assistant or tool activity outside the alerted turn clears the login failure. The badge reveals the inline card across standalone and mirrored heads, with account settings as the fallback. The card and menu use the same safe modes, with translations in all 11 locales.
+- Both read-only reviews were clean through fa16f88a04. Follow-up 1e9909e8cc guards delayed card and menu replies against newer session state. The common-code scan caught a redundant Werk check, removed in 7768c5d993 in favor of the existing slot capability.
+- Local build produced 76 bundles. Typecheck and frontend tests passed with 3,869 passes, 3 opt-in Playwright skips and zero warnings. The final focused Node run passed 19 checks. Isolated headless Chrome rendered five states in each theme including a 330px German card without horizontal overflow. No live-source swap or unfiltered browser suite ran.
+- On w5090, package asset parity, frontend verify, frontendcontract and the full untagged dashboard suite passed through fa16f88a04. After the response guard, affected dashboard tests, the frontend contract, package parity, race-enabled dashboard TestAuthRefresh and TestTestwaitRatchet passed. Each remote build showed one existing remote-chat.mjs size advisory. The initial failed runner run emitted 33 compaction warning messages from test fixtures.
+- Locale parity, usage of English keys, placeholder and plural checks passed on the branch. The full wsi18n sweep reported one pre-existing missing Remote Chat key, `js.remote.text.인터랙티브 카드`. The full suite passed using a temporary Go overlay with only the 11 translations from develop commit c4744c9e00. No overlay files or other Remote Chat changes are part of this branch.
+- After the slot capability fix, w5090 passed the common-code scan, per-slot regression, race-enabled runner TestAuthRefresh and full untagged wsagent suite with zero warnings. All Go checks used GOMAXPROCS=8, -p 2 and -parallel 4.

@@ -489,6 +489,11 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	// Separate from mu so state readers can sample a slot under conv.mu.
+	// Never acquire a conversation lock while holding credMu.
+	credMu  sync.RWMutex
+	credGen map[[2]string]uint64 // harness, normalized slot ID
+
 	archiveHooksMu  sync.RWMutex
 	archivePromoter func(context.Context, string) (bool, error)
 	archiveLocator  func(string) []string

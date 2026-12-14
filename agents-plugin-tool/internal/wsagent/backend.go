@@ -479,6 +479,11 @@ type Event struct {
 	// ToolBoundary accompanies the final result of a tool batch. Forced
 	// batch closures at turn end are displayed but carry no boundary.
 	ToolBoundary bool
+	// GenuineActivity marks a verified non-alerted model reply or tool
+	// completion from the harness (never speculative partials, alerts,
+	// synthetic lines, local commands, or TurnStart/ModelContent), clearing
+	// a stale NoticeLogin failure once the session resumes real work.
+	GenuineActivity bool
 	boundary     compactBoundaryStamp
 	boundaryGate *compactBoundaryGate
 	toolStarted  bool

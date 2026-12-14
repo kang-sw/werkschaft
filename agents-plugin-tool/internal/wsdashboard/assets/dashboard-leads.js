@@ -246,6 +246,7 @@
     handedDraw(st);
     harnessDraw(st);
     quotaDraw(st);
+    authRefreshDraw(st);
     if (!box) return;
     var open = !leadGone(st), pin = pinned(), keep = {}, changed = apMountAnswered() || !!lead.approvalChanged;
     lead.approvalChanged = false;
@@ -355,6 +356,90 @@
       leadDraw();
     });
   }
+  // The account re-authentication card (frontend/src/auth-refresh.ts) sits
+  // above the quota card. One controller serves the page; a session swap
+  // resets it, so a click or answer from the previous session never lands.
+  var authRefresh = null;
+  var authPostGen = 0;
+  var authPostSnap = null;
+  function authRefreshCtl() {
+    if (authRefresh) return authRefresh;
+    var mod = window.WsAuthRefresh;
+    if (!mod || typeof mod.createAuthRefresh !== "function") return null;
+    authRefresh = mod.createAuthRefresh({
+      doc: doc,
+      anchor: function () { return $("qcbox"); },
+      t: function () { return wsT.apply(null, arguments); },
+      wsTn: function (key, n) { return wsTn(key, n); },
+      icon: function (name) { return gIcon(name); },
+      post: function (body, done) {
+        var page = rid, st = lead.st, epoch = leadEpoch, postGen = authPostGen;
+        var live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
+        var snap = { page: page, st: st, epoch: epoch, postGen: postGen, live: live };
+        railPost("/agents/" + encodeURIComponent(page) + "/auth-refresh", body, function (status, v, txt) {
+          var obj = v && typeof v === "object" ? v : null;
+          if (postGen !== authPostGen || page !== rid || (live && !live())) {
+            if (authPostSnap === snap) authPostSnap = null;
+            return;
+          }
+          authPostSnap = snap;
+          try {
+            done(status, obj, txt || "");
+          } finally {
+            if (authPostSnap === snap) authPostSnap = null;
+          }
+        });
+      },
+      current: function () {
+        var page = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
+        return function () { return page === rid && (!live || live()); };
+      },
+      apply: function (v) {
+        var snap = authPostSnap;
+        authPostSnap = null;
+        if (snap) {
+          if (snap.postGen !== authPostGen || snap.page !== rid || (snap.live && !snap.live())) return;
+          if (lead.st !== snap.st || leadEpoch !== snap.epoch) {
+            leadFetch();
+            leadDraw();
+            return;
+          }
+        }
+        leadEpoch++;
+        lead.st = v;
+        lead.gone = false;
+        leadDraw();
+      },
+      refresh: function () { leadFetch(); },
+      error: function (status, txt) { toast(leadErr(status, txt)); },
+      openSettings: authRefreshSettings,
+      pinned: function () { return pinned(); },
+      queuePin: function () { queuePinConvo(); }
+    });
+    return authRefresh;
+  }
+  function authRefreshDraw(st) { var c = authRefreshCtl(); if (c) c.draw(st); }
+  function authRefreshSettings(href) {
+    if (typeof window.wsOpenSettings === "function") window.wsOpenSettings(href);
+    else location.href = href;
+  }
+  // authRefreshReveal answers the head's login badge (here or mirrored in
+  // the shell): it shows and focuses the card, or opens the account settings
+  // when this page has no card to show.
+  function authRefreshReveal() {
+    var c = authRefreshCtl();
+    if (c && c.reveal()) return;
+    var st = lead.st, h = st && typeof st.backend === "string" && st.backend ? "&provider=" + encodeURIComponent(st.backend) : "";
+    authRefreshSettings("/settings?section=account" + h);
+  }
+  doc.addEventListener("click", function (e) {
+    var t = e.target;
+    // The shell's mirrored head forwards its badge to the shown frame instead.
+    if (e.defaultPrevented || (typeof shell !== "undefined" && shell)) return;
+    if (!t || !t.closest || !t.closest("[data-auth-badge]")) return;
+    e.preventDefault();
+    authRefreshReveal();
+  });
   function quotaDraw(st) {
     var box = $("qcbox");
     if (!box) return;
@@ -838,6 +923,9 @@
     if (qcbox) { qcbox.textContent = ""; qcbox.hidden = true; }
     quotaState.busy = false;
     quotaState.sig = "";
+    authPostGen++;
+    authPostSnap = null;
+    if (authRefresh) authRefresh.reset();
     if (handedEl) { handedEl.remove(); handedEl = null; }
     if (typeof lead !== "undefined") {
       lead.st = lead.need = null;
