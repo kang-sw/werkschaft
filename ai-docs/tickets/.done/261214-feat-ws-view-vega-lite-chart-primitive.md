@@ -304,3 +304,11 @@ Decisions:
 - Chart error-card text is plain English, because adding `js.*` i18n keys requires every locale.
 
 Known minor follow-ups (not fixed): Vega's default temporal tick format can repeat labels (`12 PM`) on narrow time axes; rotated nominal labels can touch the axis title at 300px because the SVG renderer estimates text width without canvas.
+
+#### Edition (d16f784e58) - 2026-12-15
+
+Lead review fixes (1 Important, 3 Minor), commits `20b72c2`, `d16f784`:
+- **Generator bounds (Important):** `chart.ts` `walkSpec` counts `data.sequence` and `impute.keyvals` sequences into the 10k row cap and rejects non-finite, zero, or never-terminating steps. It bounds `data.graticule` steps, precision and extents (estimated coordinates <= 10x the cap); `density`/`loess`/`regression` `steps`/`minsteps`/`maxsteps` (per group; groupby products stay data-dependent); `regression.order <= 20`; and `bin.maxbins`/`bin.step` with literal extents. Vega `sequence(...)` calls in expression-bearing strings (`calculate`, `expr`, `filter`, `test`, `labelExpr`, `toggle`, `signal`, `update`, predicate compositions) are rejected. Inline data rows stay inert. `ws_view_lint.go` mirrors each bound as an advisory.
+- **Size clamps:** step-based `width`/`height` and `config.view.step` clamp to `2..200`. `config.view.{continuous,discrete}{Width,Height}` clamp to `120..1200`. Non-finite numbers are rejected.
+- **Go/TS scanner parity:** `matchChartEndTag` is a zero-allocation byte scan for exactly `</v:chart\s*>`, linear on repeated unclosed fragments; `</v:chart foo>` and `</v:chart/>` no longer close. `dsl.ts` `extractChartBodies` uses one linear tag-stack pass that matches Go: charts inside `code`/`pre`/`script`/`style`/`textarea`, raw `v:mermaid` source, or comments are not extracted. Go and TS parity tests cover both.
+- Known residual (not bounded): data-dependent products (groupby x steps, keyvals x groups, step x category count).
