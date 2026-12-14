@@ -70,6 +70,8 @@ func TestImplBranchStalenessScan(t *testing.T) {
 }
 
 func TestQueryImplBranchStaleness(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"missing", "local", "tracking", "remote"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newIxEnv(t)

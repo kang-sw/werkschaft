@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsindex"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Phase 3 scenarios: the ownership view on tickets.query and git.status, the
@@ -73,6 +75,8 @@ func keys(m map[string]wsdoc.TicketInfo) []string {
 // override params change nothing, discovery is asked at most once per
 // absence TTL, and a checkout with no origin makes no remote call.
 func TestNoRefPathIsByteIdentical(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	withOrigin := e.clone("x", "x@example.com")
 	noOrigin := e.clone("n", "x@example.com")
@@ -172,6 +176,8 @@ func TestQueryReadPathCache(t *testing.T) {
 // F5: no cache, discovery sees the ref, and the fetch fails: ownership is
 // unknown (never unowned), and the ownership filter keeps those tickets.
 func TestQueryUnknownWithoutCache(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -196,6 +202,8 @@ func TestQueryUnknownWithoutCache(t *testing.T) {
 // I23: a deleted remote ref with a cache present: a transport failure serves
 // the stale cache; a successful read resolves absence and discards.
 func TestQueryDeletedRefDiscards(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x.init()
@@ -226,6 +234,8 @@ func TestQueryDeletedRefDiscards(t *testing.T) {
 // index), compact collapse, JSON filter, point-resolve never collapsed, and
 // two people on one track name never treated as one owner.
 func TestOwnershipLevelsAndCollapse(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com") // same track name (develop), other person
@@ -292,6 +302,8 @@ func TestOwnershipLevelsAndCollapse(t *testing.T) {
 // hint only once the tracking ref knows, lists only local files, and
 // composes with assigned_to_me.
 func TestOwnershipFilterAndOriginHint(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -356,6 +368,12 @@ func TestOwnershipFilterAndOriginHint(t *testing.T) {
 	mustWrite(t, x.root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"ticket-assignee-aware":"on"}}`+"\n")
 	mustWrite(t, x.root, "ai-docs/tickets/ready/260105-feat-mine.md", "---\ntitle: Mine\nassignee:\n  - a@example.com\n---\n# Mine\n")
 	mustWrite(t, x.root, "ai-docs/tickets/ready/260105-feat-bobs.md", "---\ntitle: Bobs\nassignee:\n  - bob@example.com\n---\n# Bobs\n")
+	// The repo config snapshot is invalidated by an asynchronous directory
+	// watch, which can lag the write under parallel load.
+	wstestutil.Wait(t, "repo config enables ticket-assignee-aware", func() (bool, string) {
+		aware, email, err := x.server.assigneeFeature(x.root, x.key)
+		return aware && err == nil, fmt.Sprintf("aware=%v email=%q err=%v", aware, email, err)
+	})
 	got = x.queryJSON("unleased_or_mine", true, "assigned_to_me", true)
 	if _, ok := got["260105-feat-mine"]; !ok {
 		t.Fatalf("G5: lost the caller's assigned unowned ticket: %v", keys(got))
@@ -374,6 +392,8 @@ func TestOwnershipFilterAndOriginHint(t *testing.T) {
 // lease resolved by its recording triple; the move/close guards evaluate the
 // overlaid cache offline; after the flush the winner shows.
 func TestOfflineView(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -439,6 +459,8 @@ func TestOfflineView(t *testing.T) {
 
 // C1-C4, C8, B7 at tool level.
 func TestAcquireMatrixToolLevel(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -507,6 +529,8 @@ func TestAcquireMatrixToolLevel(t *testing.T) {
 // git.status shows the active ticket's owner and the caller's leases from
 // the cache only.
 func TestGitStatusShowsOwner(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x.init()
@@ -535,6 +559,8 @@ func TestGitStatusShowsOwner(t *testing.T) {
 // A8: a clone whose local AGENTS.md declares another review-track still
 // resolves origin's for init, the acquire refusal, pruning, and the query hint.
 func TestLocalReviewTrackIsIgnored(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	mustWrite(t, x.root, "AGENTS.md", "# Project\n\n### Review Policy\n\n```text\nreview-track: main\n```\n")
@@ -564,6 +590,8 @@ func TestLocalReviewTrackIsIgnored(t *testing.T) {
 // I18 at tool level: a discard found by the move guard's read or by an
 // acquire's write still reports once in that tool's output.
 func TestDiscardReportsReachToolOutput(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -594,6 +622,8 @@ func TestDiscardReportsReachToolOutput(t *testing.T) {
 // A never-seen clone whose discovery sees the ref but whose fetch fails
 // refuses loudly instead of passing as index-absent, and caches no absence.
 func TestDiscoveredButUnfetchedWriteFailsLoudly(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -610,6 +640,8 @@ func TestDiscoveredButUnfetchedWriteFailsLoudly(t *testing.T) {
 // its age; a real transport failure still reports origin unreachable. The
 // JSON index_state stays "stale" either way.
 func TestSeenCloneReadTimeoutIsNotRefreshed(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x.init()
@@ -641,6 +673,8 @@ func TestSeenCloneReadTimeoutIsNotRefreshed(t *testing.T) {
 // tip where another person acquired meanwhile, leaves that lease unchanged
 // and says so in one line; the ticket file still moves.
 func TestLiveCloseLeavesLeaseAcquiredAfterGuardRead(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -669,6 +703,8 @@ func TestLiveCloseLeavesLeaseAcquiredAfterGuardRead(t *testing.T) {
 // ticket held by another person, limit 1 still returns one ticket, and
 // limit 2 returns both remaining ones.
 func TestOwnershipFilterAppliesBeforeLimit(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -693,6 +729,8 @@ func TestOwnershipFilterAppliesBeforeLimit(t *testing.T) {
 // move still succeeds and moves the file, with exactly one ticket-index line
 // reporting the unrecorded registration.
 func TestPiggybackWriteFailureKeepsHostMove(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -709,6 +747,8 @@ func TestPiggybackWriteFailureKeepsHostMove(t *testing.T) {
 
 // T3: tickets.sage_stamp registers the stamped stem in index mode.
 func TestSageStampRegistersInIndexMode(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x.init()
@@ -728,6 +768,8 @@ func TestSageStampRegistersInIndexMode(t *testing.T) {
 
 // D1-D5 and the worker impl record.
 func TestAcquireTrackResolution(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
