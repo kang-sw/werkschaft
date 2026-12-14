@@ -263,12 +263,14 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 				continue
 			}
 			if st.Acked {
-				h.mu.Lock()
-				if e := h.entries[h.rawIDs[st.ChildID]]; e != nil && e.generation == g && e.exitSeen {
-					e.status.Acked = true
-					h.retireEntryLocked(e)
+				if g != nil && g.record.Kind == "shard" {
+					h.mu.Lock()
+					if e := h.entries[h.rawIDs[st.ChildID]]; e != nil && e.generation == g && e.exitSeen {
+						e.status.Acked = true
+						h.retireEntryLocked(e)
+					}
+					h.mu.Unlock()
 				}
-				h.mu.Unlock()
 				continue
 			}
 			h.mu.Lock()
@@ -588,6 +590,9 @@ func (h *Hub) deliver(id string, e *entry) {
 		case <-h.done:
 			return
 		case <-e.done:
+			if e.generation == nil || e.generation.record.Kind != "shard" {
+				return
+			}
 			for {
 				select {
 				case <-h.done:

@@ -354,7 +354,7 @@ func (c *serverConn) writer() {
 		v, ok := c.nextLocked()
 		if ok {
 			c.holdFlushLocked()
-		} else if !c.hasUnreadySubLocked() {
+		} else if c.flushHold && !c.hasUnreadySubLocked() {
 			c.releaseFlushHoldLocked()
 		}
 		c.s.mu.Unlock()
