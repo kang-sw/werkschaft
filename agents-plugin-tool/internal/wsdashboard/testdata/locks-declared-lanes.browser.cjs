@@ -216,8 +216,8 @@ async function runTheme(browser, theme) {
     assert.equal(bySlot['parallel#0'].barIds.includes(ids.pExcl), true, `${tag}: parallel#0 keeps genuine acquired exclusive bar`);
     assert.equal(bySlot['parallel#1'].exclFor.includes(ids.pExcl), true, `${tag}: parallel#1 keeps genuine acquired exclusive span`);
     assert.equal(bySlot['solo'].barIds.includes(ids.sExcl), true, `${tag}: solo keeps genuine acquired exclusive bar`);
-    const assertUnassignedAbsent = async phase => {
-      for (const id of unassignedCancelIds) {
+    const assertUnassignedAbsent = async (phase, ids = unassignedCancelIds) => {
+      for (const id of ids) {
         assert.equal(
           await page.locator(`.lk-host-group[data-host="multi-box"] .lk-bar.is-hist[data-lk-id="${id}"]`).count(),
           0,
@@ -338,164 +338,29 @@ async function runTheme(browser, theme) {
       await shot(page.locator('#lk-modal'), `declared-lanes-${theme}-modal`);
     }
 
-    // Isolated sequence: queued attempt selected via real qbadge/qrow -> refreshed
-    // unassigned history with the same attempt_id (cancelled + explicit fail) ->
-    // open inspector shows fixed completed wait, omits Ran/Duration, keeps Result + exit.
+    // Select real queue rows, then refresh each into unassigned terminal history.
     const isLocksGet = url => {
       const u = new URL(url);
       return u.origin === base && u.pathname === '/api/locks' && u.search === '';
     };
-    const cloneView = v => JSON.parse(JSON.stringify(v));
     const nowMs = Date.now();
-    const qCancelId = `isolated-queued-cancel-${theme}`;
-    const qFailId = `isolated-queued-fail-${theme}`;
-    const cancelFinishedAt = nowMs - 5000;
-    const cancelEnqueuedAt = cancelFinishedAt - 125000; // 0:02:05
-    const failFinishedAt = nowMs - 3000;
-    const failEnqueuedAt = failFinishedAt - 65000; // 0:01:05
-
-    const qCancelQueued = {
-      host_id: 'multi-box',
-      attempt_id: qCancelId,
-      lane: 'parallel',
-      slot: 'parallel',
-      capacity: 2,
-      queue_position: 1,
-      enqueued_at: cancelEnqueuedAt,
-      command: 'go test ./internal/queued-cancel',
-      cwd: 'agents-plugin-tool',
-      profile: 'multi-box',
-      cancelable: true,
+    const queuedRow = {
+      host_id: 'multi-box', lane: 'parallel', slot: 'parallel', capacity: 2,
+      cwd: 'agents-plugin-tool', profile: 'multi-box', cancelable: true,
     };
-    const qFailQueued = {
-      host_id: 'multi-box',
-      attempt_id: qFailId,
-      lane: 'parallel',
-      slot: 'parallel',
-      capacity: 2,
-      queue_position: 2,
-      enqueued_at: failEnqueuedAt,
-      command: 'go test ./internal/queued-fail',
-      cwd: 'agents-plugin-tool',
-      profile: 'multi-box',
-      exclusive: true,
-      cancelable: true,
-    };
-    const qCancelHist = {
-      host_id: 'multi-box',
-      attempt_id: qCancelId,
-      lane: 'parallel',
-      slot: 'parallel',
-      capacity: 2,
-      slot_index: null,
-      slots: [],
-      outcome: 'cancelled',
-      exit_code: null,
-      enqueued_at: cancelEnqueuedAt,
-      started_at: 0,
-      finished_at: cancelFinishedAt,
-      duration_ms: 0,
-      command: 'go test ./internal/queued-cancel',
-      cwd: 'agents-plugin-tool',
-      profile: 'multi-box',
-    };
-    const qFailHist = {
-      host_id: 'multi-box',
-      attempt_id: qFailId,
-      lane: 'parallel',
-      slot: 'parallel',
-      capacity: 2,
-      slot_index: null,
-      slots: [],
-      outcome: 'fail',
-      exit_code: 1,
-      enqueued_at: failEnqueuedAt,
-      started_at: 0,
-      finished_at: failFinishedAt,
-      duration_ms: 0,
-      command: 'go test ./internal/queued-fail',
-      cwd: 'agents-plugin-tool',
-      profile: 'multi-box',
-      exclusive: true,
-    };
-
-    const queuedView = cloneView(apiView);
-    queuedView.queued = [...(queuedView.queued || []), qCancelQueued, qFailQueued];
-    queuedView.summary = { ...(queuedView.summary || {}), queued: queuedView.queued.length };
-
-    const cancelHistView = cloneView(apiView);
-    cancelHistView.queued = [...(cancelHistView.queued || []), { ...qFailQueued, queue_position: 1 }];
-    cancelHistView.history = [...(cancelHistView.history || []), qCancelHist];
-    cancelHistView.summary = { ...(cancelHistView.summary || {}), queued: cancelHistView.queued.length };
-
-    const failHistView = cloneView(apiView);
-    failHistView.queued = [...(failHistView.queued || [])];
-    failHistView.history = [...(failHistView.history || []), qCancelHist, qFailHist];
-    failHistView.summary = { ...(failHistView.summary || {}), queued: failHistView.queued.length };
-
-    const readDetail = () => page.evaluate(() => {
-      const d = document.querySelector('#lk-detail');
-      const tone = d.getAttribute('data-tone');
-      const cells = [...d.querySelectorAll('.lk-d-card .lk-d-f')].map(f => ({
-        label: f.querySelector('.lk-d-k').textContent,
-        value: f.querySelector('.lk-d-v').textContent,
-        liveWait: !!f.querySelector('[data-lk-wait]'),
-      }));
-      return {
-        id: d.getAttribute('data-lk-id'),
-        tone,
-        status: d.querySelector('.lk-d-hd .lk-st').textContent,
-        loc: d.querySelector('.lk-d-loc').textContent,
-        chipText: (d.querySelector(`.lk-d-chip.is-${tone}`) || {}).textContent || '',
-        exitText: (d.querySelector('.lk-exit-chip') || {}).textContent || '',
-        labels: {
-          wait: window.wsT('js.lk.d.f.wait'),
-          ran: window.wsT('js.lk.d.f.ran'),
-          dur: window.wsT('js.lk.d.f.dur'),
-          result: window.wsT('js.lk.d.f.result'),
-          cancelled: window.wsT('js.lk.out.cancelled'),
-          fail: window.wsT('js.lk.out.fail'),
-        },
-        cells,
-      };
-    });
-
-    const assertQueueOnlyAbsentFromTimeline = async attemptId => {
-      assert.equal(
-        await page.locator(`.lk-host-group[data-host="multi-box"] .lk-bar.is-hist[data-lk-id="${attemptId}"]`).count(),
-        0,
-        `${tag}: queue-only ${attemptId} renders no history bar`
-      );
-      assert.equal(
-        await page.locator(`.lk-host-group[data-host="multi-box"] .lk-excl-span[data-lk-excl-for="${attemptId}"]`).count(),
-        0,
-        `${tag}: queue-only ${attemptId} renders no exclusive span`
-      );
-      assert.equal(
-        await page.locator('.lk-host-group[data-host="multi-box"] .lk-slot-row[data-slot="parallel"]').count(),
-        0,
-        `${tag}: queue-only ${attemptId} synthesizes no bare parallel slot row`
-      );
-    };
-
-    const assertQueueOnlyDetail = async (attemptId, expected) => {
-      const det = await readDetail();
-      assert.equal(det.id, attemptId, `${tag}: ${expected.tone} detail id`);
-      assert.equal(det.status, det.labels[expected.tone], `${tag}: ${expected.tone} header status`);
-      assert.equal(det.loc, 'multi-box · parallel', `${tag}: ${expected.tone} detail place omits #0`);
-      const waitCell = det.cells.find(c => c.label === det.labels.wait);
-      assert.ok(waitCell, `${tag}: ${expected.tone} detail shows Waiting cell`);
-      assert.equal(waitCell.value, expected.wait, `${tag}: ${expected.tone} detail renders fixed wait`);
-      assert.equal(waitCell.liveWait, false, `${tag}: ${expected.tone} detail wait is not live-ticking`);
-      assert.equal(det.cells.some(c => c.label === det.labels.ran), false, `${tag}: ${expected.tone} detail omits Ran`);
-      assert.equal(det.cells.some(c => c.label === det.labels.dur), false, `${tag}: ${expected.tone} detail omits Duration`);
-      assert.equal(det.cells.some(c => c.label === det.labels.result), true, `${tag}: ${expected.tone} detail retains Result`);
-      assert.equal(det.chipText, det.labels[expected.tone], `${tag}: ${expected.tone} result chip`);
-      assert.equal(det.exitText, expected.exitText, `${tag}: ${expected.tone} exit chip`);
-      await assertQueueOnlyAbsentFromTimeline(attemptId);
-    };
-
-    let interceptedLocks = queuedView;
+    const cases = [
+      { name: 'cancel', tone: 'cancelled', waitMS: 125000, ageMS: 5000, wait: '0:02:05', exitCode: null },
+      { name: 'fail', tone: 'fail', waitMS: 65000, ageMS: 3000, wait: '0:01:05', exitCode: 1, exclusive: true },
+    ].map((tc, i) => ({ ...tc, row: {
+      ...queuedRow, attempt_id: `isolated-queued-${tc.name}-${theme}`,
+      queue_position: i + 1, enqueued_at: nowMs - tc.ageMS - tc.waitMS,
+      command: `go test ./internal/queued-${tc.name}`, ...(tc.exclusive ? { exclusive: true } : {}),
+    } }));
+    let queued = [...(apiView.queued || []), ...cases.map(tc => tc.row)];
+    const history = [...(apiView.history || [])];
+    const view = () => ({ ...apiView, queued, history: [...history],
+      summary: { ...(apiView.summary || {}), queued: queued.length } });
+    let interceptedLocks = view();
     await page.route(isLocksGet, route => {
       if (route.request().method() === 'GET' && interceptedLocks) {
         return route.fulfill({ status: 200, json: interceptedLocks, headers: { 'Cache-Control': 'no-store' } });
@@ -507,23 +372,50 @@ async function runTheme(browser, theme) {
       await page.locator('#lk-refresh').click();
       await page.locator('.lk-host-qbadge[data-host-qbadge="multi-box"][data-empty="false"]').waitFor();
       assert.equal(await qbadge.locator('.lk-qb-sup').textContent(), '2', `${tag}: qbadge reports 2 queued attempts`);
-
-      for (const tc of [
-        { id: qCancelId, payload: cancelHistView, tone: 'cancelled', wait: '0:02:05', exitText: 'exit -', shotName: `declared-lanes-${theme}-queued-cancel-detail` },
-        { id: qFailId, payload: failHistView, tone: 'fail', wait: '0:01:05', exitText: 'exit 1', shotName: `declared-lanes-${theme}-queued-fail-detail` },
-      ]) {
+      for (const tc of cases) {
+        const id = tc.row.attempt_id;
         await qbadge.click();
-        const qRow = page.locator(`.lk-q-popover .lk-qrow[data-lk-id="${tc.id}"]`);
+        const qRow = page.locator(`.lk-q-popover .lk-qrow[data-lk-id="${id}"]`);
         await qRow.waitFor();
         await qRow.click();
-        await page.locator(`.lk-detail[data-lk-id="${tc.id}"][data-tone="queued"]`).waitFor();
+        await page.locator(`.lk-detail[data-lk-id="${id}"][data-tone="queued"]`).waitFor();
 
-        interceptedLocks = tc.payload;
+        queued = queued.filter(row => row.attempt_id !== id).map(row =>
+          row.attempt_id === cases[1].row.attempt_id ? { ...row, queue_position: 1 } : row);
+        const { queue_position, cancelable, ...terminalRow } = tc.row;
+        history.push({ ...terminalRow, slot_index: null, slots: [], outcome: tc.tone,
+          exit_code: tc.exitCode, started_at: 0, finished_at: nowMs - tc.ageMS, duration_ms: 0 });
+        interceptedLocks = view();
         await page.locator('#lk-refresh').click();
-        await page.locator(`.lk-detail[data-lk-id="${tc.id}"][data-tone="${tc.tone}"]`).waitFor();
-
-        await assertQueueOnlyDetail(tc.id, tc);
-        await shot(page.locator('#lk-detail'), tc.shotName);
+        await page.locator(`.lk-detail[data-lk-id="${id}"][data-tone="${tc.tone}"]`).waitFor();
+        const det = await page.evaluate(tone => {
+          const d = document.querySelector('#lk-detail');
+          const labels = Object.fromEntries(['wait', 'ran', 'dur', 'result'].map(key =>
+            [key, window.wsT(`js.lk.d.f.${key}`)]));
+          const cells = [...d.querySelectorAll('.lk-d-card .lk-d-f')].map(f => ({
+            label: f.querySelector('.lk-d-k').textContent, value: f.querySelector('.lk-d-v').textContent,
+            liveWait: !!f.querySelector('[data-lk-wait]'),
+          }));
+          return { id: d.getAttribute('data-lk-id'), status: d.querySelector('.lk-d-hd .lk-st').textContent,
+            loc: d.querySelector('.lk-d-loc').textContent, labels, cells,
+            result: (d.querySelector(`.lk-d-chip.is-${tone}`) || {}).textContent || '',
+            exit: (d.querySelector('.lk-exit-chip') || {}).textContent || '', expectedStatus: window.wsT(`js.lk.out.${tone}`) };
+        }, tc.tone);
+        const waitCell = det.cells.find(c => c.label === det.labels.wait);
+        const checks = { id: [det.id, id], status: [det.status, det.expectedStatus],
+          location: [det.loc, 'multi-box · parallel'], wait: [waitCell?.value, tc.wait],
+          liveWait: [waitCell?.liveWait, false], result: [det.result, det.expectedStatus],
+          exit: [det.exit, `exit ${tc.exitCode ?? '-'}`],
+          ran: [det.cells.some(c => c.label === det.labels.ran), false],
+          duration: [det.cells.some(c => c.label === det.labels.dur), false],
+          resultCell: [det.cells.some(c => c.label === det.labels.result), true] };
+        for (const [field, [actual, expected]] of Object.entries(checks)) {
+          assert.equal(actual, expected, `${tag}: ${tc.tone} detail ${field}`);
+        }
+        await assertUnassignedAbsent('after queue transition', [id]);
+        assert.equal(await page.locator('.lk-host-group[data-host="multi-box"] .lk-slot-row[data-slot="parallel"]').count(),
+          0, `${tag}: queue-only ${id} synthesizes no bare parallel slot row`);
+        await shot(page.locator('#lk-detail'), `declared-lanes-${theme}-queued-${tc.name}-detail`);
       }
     } finally {
       interceptedLocks = null;
