@@ -34,6 +34,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;background:color-mix(in srgb,var(--wb-accent) 16%,var(--wb-surface-1));color:var(--wb-accent)}
 .chk{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--wb-muted-fg)}
 .stage{display:flex;flex-wrap:wrap;gap:28px 36px;justify-content:center;padding:26px 20px}
+.pair{display:flex;flex-wrap:nowrap;gap:36px;align-items:flex-start;justify-content:center;flex:none}
 .col{display:flex;flex-direction:column;align-items:center;gap:10px}
 .col-title{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:800}
 .tag{padding:1px 8px;border-radius:999px;font-size:10px;font-weight:800}
@@ -312,8 +313,11 @@ function render() {
  stage.innerHTML = "";
  const themes = state.theme === "both" ? ["dark", "light"] : [state.theme];
  themes.forEach((t) => {
-  if (state.view === "compare") stage.appendChild(frame(t, "before"));
-  stage.appendChild(frame(t, "after"));
+  const pair = document.createElement("div");
+  pair.className = "pair";
+  if (state.view === "compare") pair.appendChild(frame(t, "before"));
+  pair.appendChild(frame(t, "after"));
+  stage.appendChild(pair);
  });
  pg.dataset.theme = state.theme === "light" ? "light" : "dark";
  stage.classList.toggle("dims", state.dims);
