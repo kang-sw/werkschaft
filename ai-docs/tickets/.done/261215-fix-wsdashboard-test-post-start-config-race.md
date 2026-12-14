@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4b41e9fb8897409c
 sage-review-completeness-reviewed: 4b41e9fb8897409c
+completed: 2026-12-15
 ---
 
 # Fix Post-Start f.d.config Data Race in wsdashboard Tests
@@ -153,3 +154,11 @@ cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -race -count=1 -run 'Te
 cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -count=1 -short ./internal/wstestutil
 cd agents-plugin-tool && GOOS=windows go vet ./internal/wsdashboard/...
 ```
+
+### Result (0424c980a6) - 2026-12-15
+
+- Moved all 11 post-start `f.d.config` assignments into `startPageFixture` `o.Config` option callbacks (`ConfigHome: t.TempDir()`) across the 6 listed test files; the two `func(*DaemonOptions) {}` callbacks became `func(o *DaemonOptions)`.
+- `TestCompactMessengerThemeFirstPaint` now injects one `ConfigBackend` whose `LoadCompanion` reads an `atomic.Value` theme updated before each `refreshCompanion()`.
+- Zero production files and zero testwait-baseline rows changed (baseline rows are keyed by function/call, so line shifts are inert).
+- Verification (all exit 0, no warnings): `go test -race -count=1 -run 'TestCompanion|TestCompactMessengerThemeFirstPaint' ./internal/wsdashboard/...` ok (200.5s); `go test -count=1 -short ./internal/wstestutil` ok; `GOOS=windows go vet ./internal/wsdashboard/...` clean.
+- Review: code-review-lite CLEAN (0 findings).
