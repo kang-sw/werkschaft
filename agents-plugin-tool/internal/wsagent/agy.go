@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
@@ -304,12 +305,18 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 		cmdDir = agyShardNeutralDir()
 		cmdEnv = agyScrubHostedSessionEnv(rawEnv)
 		resolvedArgv := append([]string{command}, args...)
-		key := agyBuildShardKey(spec, resolvedArgv, slotHome, cmdEnv)
-		releaseShardGate, err := agyAcquireShardSlot(ctx, key.Slot)
+		slot := wscred.NormalizeAccountSlotID(spec.AccountSlotID)
+		releaseShardGate, err := agyAcquireShardSlot(ctx, slot)
 		if err != nil {
 			return nil, fmt.Errorf("agy backend: %w", err)
 		}
 		defer releaseShardGate()
+		if spec.Holder.slotCredGen != nil {
+			if gen := spec.Holder.slotCredGen(BackendAgy, slot); gen > spec.Holder.credGen {
+				spec.Holder.credGen = gen
+			}
+		}
+		key := agyBuildShardKey(spec, resolvedArgv, slotHome, cmdEnv)
 		spec.Holder.shardKey = &key
 	} else {
 		args = agyLaunchArgs(pre, spec)

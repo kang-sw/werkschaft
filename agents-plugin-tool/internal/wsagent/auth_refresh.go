@@ -105,7 +105,7 @@ func (c *conv) authRefreshRestart() error {
 // when recovering from an active login failure whose slot has not already
 // advanced via AccountSignedIn and whose restart is eligible to proceed.
 func (c *conv) drainShardsForAuthRefresh() {
-	if c == nil || c.r == nil {
+	if c == nil || c.r == nil || c.r.stopping.Load() {
 		return
 	}
 	rec := c.record()
