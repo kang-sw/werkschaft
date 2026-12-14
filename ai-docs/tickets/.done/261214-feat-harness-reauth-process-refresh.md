@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b91b8edf8928ee58
 sage-review-completeness-reviewed: b91b8edf8928ee58
+completed: 2026-12-14
 ---
 
 # Harness Re-Authentication Inline Process Refresh Card, Waiting-Child Recycle, and Stuck Login-Required Badge Fix
