@@ -252,7 +252,7 @@ func TestDarwinVerifiedNonmembersConverge(t *testing.T) {
 				return 9, nil
 			}
 			w := &unixProofWindow{}
-			members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, snapshot, getsid, func(context.Context, int) error { pauses++; return nil }, time.Now)
+			members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, &darwinProofCache{}, snapshot, getsid, func(context.Context, int) error { pauses++; return nil }, time.Now)
 			if mode == "member" {
 				if err != nil || len(members) != 1 || !w.memberSeen {
 					t.Fatalf("members=%v err=%v w=%+v", members, err, w)
@@ -300,7 +300,7 @@ func TestDarwinS2ChurnMemberEvidence(t *testing.T) {
 				return 10, nil
 			}
 			w := &unixProofWindow{}
-			_, err := darwinSessionWindow(context.Background(), 10, 1_000_000, tracked, true, w, snapshot, getsid, func(context.Context, int) error { return nil }, time.Now)
+			_, err := darwinSessionWindow(context.Background(), 10, 1_000_000, tracked, true, w, &darwinProofCache{}, snapshot, getsid, func(context.Context, int) error { return nil }, time.Now)
 			if err != errUnstableSnapshot || w.memberSeen != (kind != "vanish") || w.attempts != darwinMaxEmptySnapshotRetries {
 				t.Fatalf("err=%v w=%+v", err, w)
 			}
@@ -317,7 +317,7 @@ func TestDarwinSnapshotDrainBudget(t *testing.T) {
 	}
 	d := &darwinDomain{dead: true, kq: -1}
 	d.scan = func(ctx context.Context, w *unixProofWindow) ([]unixProcMember, error) {
-		return darwinSessionWindow(ctx, 10, 1, nil, true, w, snapshot, func(int) (int, error) { return 0, unix.ESRCH }, func(_ context.Context, attempt int) error { now = now.Add(unixFenceDelay(attempt)); return nil }, func() time.Time { return now })
+		return darwinSessionWindow(ctx, 10, 1, nil, true, w, &darwinProofCache{}, snapshot, func(int) (int, error) { return 0, unix.ESRCH }, func(_ context.Context, attempt int) error { now = now.Add(unixFenceDelay(attempt)); return nil }, func() time.Time { return now })
 	}
 	var churn *ProofChurnError
 	err := d.Fence(ctx)

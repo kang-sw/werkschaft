@@ -130,6 +130,7 @@ type darwinDomain struct {
 	uncertainErr error
 	closed       bool
 	emptyProven  bool
+	nonmembers   map[int]uint64 // exact identities for this session, guarded by mu
 	scan         func(context.Context, *unixProofWindow) ([]unixProcMember, error)
 
 	// tracked records exact raw (pid -> P_starttime) pairs observed in the
@@ -489,7 +490,7 @@ func (d *darwinDomain) scanWindow(ctx context.Context, w *unixProofWindow) ([]un
 	if d.scan != nil {
 		return d.scan(ctx, w)
 	}
-	return darwinSessionWindow(ctx, d.identity.PID, d.identity.Start, d.trackedCopy(), true, w, func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") }, unix.Getsid, unixFenceBackoff, time.Now)
+	return darwinSessionWindow(ctx, d.identity.PID, d.identity.Start, d.trackedCopy(), true, w, &darwinProofCache{}, func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") }, unix.Getsid, unixFenceBackoff, time.Now)
 }
 
 func (d *darwinDomain) proveEmpty() {
@@ -689,13 +690,23 @@ func darwinSessionMembers(ctx context.Context, targetSID int, leaderStart uint64
 func darwinSessionMembersWith(ctx context.Context, targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool,
 	snapshot func() ([]unix.KinfoProc, error), backoff func(context.Context, int) error,
 ) ([]unixProcMember, error) {
-	return darwinSessionWindow(ctx, targetSID, leaderStart, tracked, requireStableEmpty, &unixProofWindow{}, snapshot, unix.Getsid, backoff, time.Now)
+	return darwinSessionWindow(ctx, targetSID, leaderStart, tracked, requireStableEmpty, &unixProofWindow{}, &darwinProofCache{}, snapshot, unix.Getsid, backoff, time.Now)
 }
 
-func darwinSessionWindow(ctx context.Context, targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool, w *unixProofWindow,
+// darwinProofCache belongs to one scan window. lastS1 bounds what can
+// survive a merge with the domain's concurrently updated nonmembers.
+type darwinProofCache struct {
+	nonmembers map[int]uint64
+	lastS1     map[int]uint64
+}
+
+func darwinSessionWindow(ctx context.Context, targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool, w *unixProofWindow, cache *darwinProofCache,
 	snapshot func() ([]unix.KinfoProc, error), getsid func(int) (int, error), backoff func(context.Context, int) error, now func() time.Time,
 ) ([]unixProcMember, error) {
-	nonmembers := make(map[int]uint64)
+	if cache.nonmembers == nil {
+		cache.nonmembers = make(map[int]uint64)
+	}
+	nonmembers := cache.nonmembers
 	var elapsed time.Duration
 	selfUID := os.Getuid()
 	selfEUID := os.Geteuid()
