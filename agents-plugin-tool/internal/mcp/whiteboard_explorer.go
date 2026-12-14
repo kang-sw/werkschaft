@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
-	"sync"
 )
 
 // A board explorer is the read-only leaf child whiteboard.explore spawns
@@ -41,50 +40,11 @@ func isBoardExplorerTool(name string) bool {
 	return name == "whiteboard.query" || name == whiteboardReadReferencedTool
 }
 
-// Marker files are type-5 identity blobs, written once before handing out a key.
-// Negative entries are memoized too; transient I/O failures are retried.
-type boardExplorerCacheEntry struct {
-	boardKey string
-	ok       bool
-}
+// boardExplorerCache is retained as a stub until session_auth.go and
+// session_layout.go retire sessionStore.boardExplorer.
+type boardExplorerCache struct{}
 
-// Marker identity blobs remain durable; eviction only causes a lazy reread.
-// Limit both positive and negative entries, including malformed marker values.
-const boardExplorerCacheLimit = 256
-
-type boardExplorerCache struct {
-	mu      sync.Mutex
-	entries map[string]boardExplorerCacheEntry
-}
-
-func (c *boardExplorerCache) Load(key string) (boardExplorerCacheEntry, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entry, ok := c.entries[key]
-	return entry, ok
-}
-func (c *boardExplorerCache) Store(key string, entry boardExplorerCacheEntry) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(key)+len(entry.boardKey) > 1024 {
-		return
-	}
-	if c.entries == nil {
-		c.entries = make(map[string]boardExplorerCacheEntry)
-	}
-	if _, exists := c.entries[key]; !exists && len(c.entries) >= boardExplorerCacheLimit {
-		for old := range c.entries {
-			delete(c.entries, old)
-			break
-		}
-	}
-	c.entries[key] = entry
-}
-func (c *boardExplorerCache) Delete(key string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.entries, key)
-}
+func (*boardExplorerCache) Delete(string) {}
 
 func (s *sessionStore) writeBoardExplorerMarker(key, boardKey string) error {
 	d, err := s.dirs()
@@ -101,13 +61,9 @@ func (s *sessionStore) writeBoardExplorerMarker(key, boardKey string) error {
 	unlock := s.lockSessionKey(d, key)
 	defer unlock()
 
-	err = s.withSessionDB(d, func(db *sessionDB) error {
+	return s.withSessionDB(d, func(db *sessionDB) error {
 		return db.writeMarker(key, "board_explorer", payload)
 	})
-	// Clear any per-instance entry rather than retaining store-local marker
-	// state that cannot observe writes or reclaims from other stores.
-	s.boardExplorer.Delete(key)
-	return err
 }
 
 func (s *sessionStore) boardExplorerBoardKey(key string) (string, bool) {

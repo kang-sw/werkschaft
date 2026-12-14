@@ -38,13 +38,9 @@ func (s *sessionStore) writePolicyParent(d sessionDirs, key, parentKey string) e
 	unlock := s.lockSessionKey(d, key)
 	defer unlock()
 
-	err := s.withSessionDB(d, func(db *sessionDB) error {
+	return s.withSessionDB(d, func(db *sessionDB) error {
 		return db.writeMarker(key, "policy_parent", []byte(strings.TrimSpace(parentKey)))
 	})
-	// Clear any per-instance entry rather than retaining store-local marker
-	// state that cannot observe writes or reclaims from other stores.
-	s.policyParent.Delete(key)
-	return err
 }
 
 // policyParentOf returns the key whose overrides key inherits, "" when it has
