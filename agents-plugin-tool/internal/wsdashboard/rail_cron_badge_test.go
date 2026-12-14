@@ -20,6 +20,7 @@ func (fakeCronNoSummary) Delete(string, string) error                 { return w
 type fakeCronWithSummary struct {
 	mu        sync.Mutex
 	summaries map[string]wscron.OwnerSummary
+	gen       uint64 // bumped by set, as an add or removal bumps wscron's
 	calls     atomic.Int32
 }
 
@@ -37,15 +38,16 @@ func (f *fakeCronWithSummary) Summaries() map[string]wscron.OwnerSummary {
 	return out
 }
 
-func (f *fakeCronWithSummary) Summary(owner string) wscron.OwnerSummary {
+func (f *fakeCronWithSummary) SummaryGen() uint64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.summaries[owner]
+	return f.gen
 }
 
 func (f *fakeCronWithSummary) set(m map[string]wscron.OwnerSummary) {
 	f.mu.Lock()
 	f.summaries = m
+	f.gen++
 	f.mu.Unlock()
 }
 
@@ -354,6 +356,80 @@ func TestCronChangedAndSetCronWakeRailAndRerenderCache(t *testing.T) {
 	}
 }
 
+// TestCronChangedWakesRailAfterABACountsWithInterveningRender covers counts
+// going A -> B -> A while a render observed B before either notification ran:
+// comparing counts would see A == A and skip the wake, leaving pageCache on B.
+// The structural generation moved twice, so the rail wakes and serves A.
+func TestCronChangedWakesRailAfterABACountsWithInterveningRender(t *testing.T) {
+	now := time.Now()
+	project := t.TempDir()
+	stats := &streamStats{}
+	b := newBroker(stats)
+	cache := newPageCache(b, stats)
+	cache.now = func() time.Time { return now }
+	cache.wait = func(time.Duration) {}
+	d := &Daemon{
+		dir:       t.TempDir(),
+		log:       io.Discard,
+		stats:     stats,
+		broker:    b,
+		cache:     cache,
+		railMsgs:  newRailMessages(),
+		snapshots: &SnapshotCache{},
+	}
+	d.index = NewIndex(IndexOptions{Now: func() time.Time { return now }})
+	d.index.sessions["lead"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "lead", Project: project, Hosted: true, HeartbeatAt: stampFor(now)}, Rev: 1}}
+	d.index.publishRowsForTest()
+	pages := pageReader{dir: d.dir, index: d.index, snapshots: d.snapshots, now: func() time.Time { return now }}
+	railWakeSeq := func() uint64 {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.changed[railListRepoKey]
+	}
+	leadJobs := func(view RailView) int {
+		t.Helper()
+		row, ok := findRailRowInView(view, "lead")
+		if !ok {
+			t.Fatal("lead row missing")
+		}
+		return row.OwnCronJobs
+	}
+
+	A := map[string]wscron.OwnerSummary{"lead": {Once: 1}}
+	svc := &fakeCronWithSummary{summaries: A}
+	d.SetCron(svc)
+	src := d.railSource(pages, "en", "")
+	page := cache.acquire(src.key)
+	defer cache.release(src.key, page)
+	if got, _ := cache.get(page, src, false); !got.ok || leadJobs(got.reads.(RailView)) != 1 {
+		t.Fatalf("initial render: ok=%v", got.ok)
+	}
+
+	// A -> B (the one-shot settles) without its notification yet; an
+	// unrelated wake (the delivery waking the session) renders B.
+	svc.set(map[string]wscron.OwnerSummary{})
+	b.wake("session:lead")
+	if got, _ := cache.get(page, src, false); !got.ok || leadJobs(got.reads.(RailView)) != 0 {
+		t.Fatalf("intervening render did not observe B (0 jobs)")
+	}
+
+	// B -> A (the woken session re-arms a one-shot), then both notifications.
+	svc.set(map[string]wscron.OwnerSummary{"lead": {Once: 1}})
+	before := railWakeSeq()
+	d.CronChanged("lead")
+	d.CronChanged("lead")
+	if after := railWakeSeq(); after <= before {
+		t.Fatalf("A->B->A CronChanged did not wake %s: %d -> %d", railListRepoKey, before, after)
+	}
+	got, _ := cache.get(page, src, false)
+	if !got.ok {
+		t.Fatal("render after A->B->A failed")
+	}
+	if n := leadJobs(got.reads.(RailView)); n != 1 {
+		t.Fatalf("pageCache served stale cron count %d after A->B->A, want 1", n)
+	}
+}
+
 func TestRailCronBadgeRenderAndHover(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -476,6 +552,4 @@ func (s *secretPromptCronService) Delete(string, string) error { return wscron.E
 
 func (s *secretPromptCronService) Summaries() map[string]wscron.OwnerSummary { return s.summaries }
 
-func (s *secretPromptCronService) Summary(owner string) wscron.OwnerSummary {
-	return s.summaries[owner]
-}
+func (s *secretPromptCronService) SummaryGen() uint64 { return 0 }

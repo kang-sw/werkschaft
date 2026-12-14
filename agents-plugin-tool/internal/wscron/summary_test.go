@@ -246,42 +246,74 @@ func TestSummariesRestartAndConcurrentAccess(t *testing.T) {
 	wg.Wait()
 }
 
-func TestSummarySingleOwner(t *testing.T) {
+func TestSummaryGenTracksStructuralChangesOnly(t *testing.T) {
 	var nilSched *Scheduler
-	if got := nilSched.Summary("lead"); got != (OwnerSummary{}) {
-		t.Fatalf("nil Summary() = %+v, want zero", got)
+	if got := nilSched.SummaryGen(); got != 0 {
+		t.Fatalf("nil SummaryGen() = %d, want 0", got)
 	}
 
-	e := newEnv(t, "2026-03-10T00:00:30Z", "lead", "other")
-	assertOwner := func(what, owner string, want OwnerSummary) {
+	e := newEnv(t, "2026-03-10T00:00:30Z", "lead")
+	gen := e.s.SummaryGen()
+	moved := func(what string) {
 		t.Helper()
 		opsBefore := e.s.store.Ops()
-		got := e.s.Summary(owner)
+		next := e.s.SummaryGen()
 		if opsAfter := e.s.store.Ops(); opsAfter != opsBefore {
-			t.Fatalf("%s: Summary(%q) touched store (%d -> %d ops)", what, owner, opsBefore, opsAfter)
+			t.Fatalf("%s: SummaryGen touched store (%d -> %d ops)", what, opsBefore, opsAfter)
 		}
-		if got != want {
-			t.Fatalf("%s: Summary(%q) = %+v, want %+v", what, owner, got, want)
+		if next <= gen {
+			t.Fatalf("%s: SummaryGen = %d, want > %d", what, next, gen)
+		}
+		gen = next
+	}
+	same := func(what string) {
+		t.Helper()
+		if next := e.s.SummaryGen(); next != gen {
+			t.Fatalf("%s: SummaryGen = %d, want unchanged %d", what, next, gen)
 		}
 	}
 
-	assertOwner("empty owner", "", OwnerSummary{})
-	assertOwner("unknown owner", "missing", OwnerSummary{})
-	assertOwner("initial lead", "lead", OwnerSummary{})
-
 	recID := e.add("lead", "tick", "* * * * *", "")
-	e.addAt("lead", "wake", "2026-03-10T00:05:00Z")
-	e.add("other", "hourly", "@hourly", "")
-	assertOwner("lead recurring+once", "lead", OwnerSummary{Recurring: 1, Once: 1})
-	assertOwner("other recurring", "other", OwnerSummary{Recurring: 1, Once: 0})
+	moved("recurring add")
 
-	// Fire recurring + settle one-shot: Summary reflects live memory state.
-	e.clock.Advance(5 * time.Minute)
-	assertOwner("lead after one-shot settled", "lead", OwnerSummary{Recurring: 1, Once: 0})
+	e.clock.Advance(30 * time.Second) // 00:01 recurring fire
+	same("recurring fire")
+	if _, err := wsinbox.Drain(e.sess.inbox("lead")); err != nil {
+		t.Fatal(err)
+	}
+	same("recurring inbox drain")
+
+	// One-shot retry keeps the schedule; its settle removes it.
+	e.addAt("lead", "wake", "2026-03-10T00:02:00Z")
+	moved("one-shot add")
+	e.sess.mu.Lock()
+	e.sess.fail = errors.New("inbox busy")
+	e.sess.mu.Unlock()
+	e.clock.Advance(time.Minute) // 00:02 one-shot attempt fails -> retry
+	same("one-shot retry")
+	e.sess.mu.Lock()
+	e.sess.fail = nil
+	e.sess.mu.Unlock()
+	e.clock.Advance(time.Minute) // 00:03 retry delivers -> settled and removed
+	moved("one-shot settle")
+
+	// A -> B -> A: counts return to their earlier value, the generation does not.
+	before := e.s.Summaries()
+	id := e.add("lead", "brief", "@daily", "")
+	if err := e.s.Delete("lead", id); err != nil {
+		t.Fatal(err)
+	}
+	if after := e.s.Summaries(); !maps.Equal(after, before) {
+		t.Fatalf("A->B->A counts = %+v, want %+v", after, before)
+	}
+	moved("add then delete (A->B->A)")
 
 	if err := e.s.Delete("lead", recID); err != nil {
 		t.Fatal(err)
 	}
-	assertOwner("lead after delete to zero", "lead", OwnerSummary{})
-	assertOwner("other unaffected", "other", OwnerSummary{Recurring: 1, Once: 0})
+	moved("delete")
+	e.add("lead", "again", "@daily", "")
+	moved("re-add")
+	e.s.ConversationGone("lead")
+	moved("ConversationGone")
 }

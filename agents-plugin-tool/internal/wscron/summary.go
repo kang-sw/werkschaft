@@ -35,21 +35,19 @@ func (s *Scheduler) Summaries() map[string]OwnerSummary {
 	return out
 }
 
-// Summary reports one owner's active schedule counts from memory (s.byOwner
-// under s.mu), never the store, returning the zero value when none remain.
-func (s *Scheduler) Summary(owner string) OwnerSummary {
-	if s == nil || owner == "" {
-		return OwnerSummary{}
+// SummaryGen is a structural generation of the per-owner counts Summaries
+// reports: it grows whenever a schedule is added to or removed from memory
+// (add, delete, a one-shot's settle or drop, a conversation's end, start-up
+// load) and never on a fire, retry or inbox drain that keeps every schedule.
+// It is strictly monotonic, so a reader that saw generation g and later sees
+// g again knows no count changed in between, even if counts went A -> B -> A.
+// Memory only, under s.mu.
+func (s *Scheduler) SummaryGen() uint64 {
+	if s == nil {
+		return 0
 	}
 	s.mu.Lock()
-	var sum OwnerSummary
-	for _, sch := range s.byOwner[owner] {
-		if sch.once {
-			sum.Once++
-		} else {
-			sum.Recurring++
-		}
-	}
+	gen := s.summaryGen
 	s.mu.Unlock()
-	return sum
+	return gen
 }
