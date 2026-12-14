@@ -376,7 +376,14 @@
       "registered_at": "2026-12-14T09:44:07Z"
     },
     "261214-bug-reattach-premature-child-turn-done": {
-      "registered_at": "2026-12-14T09:26:21Z"
+      "registered_at": "2026-12-14T09:26:21Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T10:29:24Z"
+      }
     },
     "261214-bug-session-children-full-key-store-scan": {
       "registered_at": "2026-12-14T07:35:10Z"
