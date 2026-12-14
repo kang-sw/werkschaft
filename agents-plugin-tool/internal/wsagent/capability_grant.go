@@ -614,7 +614,7 @@ func (r *Runner) subtreeSummary(child string) subtreeSummaryResult {
 // descendantActive mirrors the compact agent.list direct-child classifier
 // minus its grant terms (SubtreeGrants already carry grant visibility): a
 // non-closed descendant that runs, starts, works in the background, owns
-// observed live exec jobs, holds reports, is awaited, or carries an
+// observed live exec jobs, has pending work, is awaited, or carries an
 // unsettled error.
 func (r *Runner) descendantActive(st State, rec Record) bool {
 	switch AgentStatus(st) {
@@ -626,6 +626,6 @@ func (r *Runner) descendantActive(st State, rec Record) bool {
 	if st.LiveExec || r.observedExecLive(st.ID) > 0 || st.Held > 0 {
 		return true
 	}
-	_, awaiting, settledInterrupt := r.childReportActivity(st, rec)
+	awaiting, settledInterrupt := r.childReportActivity(st, rec)
 	return awaiting || st.Error != "" && !settledInterrupt
 }
