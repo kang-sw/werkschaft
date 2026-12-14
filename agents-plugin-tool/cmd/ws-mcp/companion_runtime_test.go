@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/net/websocket"
 )
 
@@ -458,14 +459,56 @@ func (f *companionFixture) listTools(hostedKey string) map[string]bool {
 
 func waitCompanionUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	start := time.Now()
+	deadline := wstestutil.Deadline(t, timeout)
+	for {
 		if cond() {
 			return
 		}
+		if !time.Now().Before(deadline) {
+			break
+		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for %s", desc)
+	t.Fatalf("timed out waiting for %s (requested=%s, effective=%s, CI=%q)", desc, timeout, deadline.Sub(start).Round(time.Millisecond), os.Getenv("CI"))
+}
+
+// waitCompanionUntilDiag polls cond up to the CI-scaled timeout and includes
+// diag() in the failure message on timeout.
+func waitCompanionUntilDiag(t *testing.T, timeout time.Duration, desc string, cond func() bool, diag func() string) {
+	t.Helper()
+	start := time.Now()
+	deadline := wstestutil.Deadline(t, timeout)
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	for {
+		if cond() {
+			return
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		interval := min(15*time.Millisecond, remaining)
+		if timer == nil {
+			timer = time.NewTimer(interval)
+		} else {
+			timer.Reset(interval)
+		}
+		<-timer.C
+	}
+	extra := ""
+	if diag != nil {
+		extra = strings.TrimSpace(diag())
+	}
+	if extra != "" {
+		t.Fatalf("timed out waiting for %s (requested=%s, effective=%s, CI=%q): %s", desc, timeout, deadline.Sub(start).Round(time.Millisecond), os.Getenv("CI"), extra)
+	}
+	t.Fatalf("timed out waiting for %s (requested=%s, effective=%s, CI=%q)", desc, timeout, deadline.Sub(start).Round(time.Millisecond), os.Getenv("CI"))
 }
 
 func TestCompanionRuntimeIdlePerformsZeroHostedTurns(t *testing.T) {
