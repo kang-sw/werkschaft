@@ -356,7 +356,14 @@
       }
     },
     "261212-feat-session-index-hot-archive-buckets-and-lazy-load": {
-      "registered_at": "2026-12-12T11:47:49Z"
+      "registered_at": "2026-12-12T11:47:49Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T12:09:44Z"
+      }
     },
     "261212-research-s138-suite-failure-evidence": {
       "registered_at": "2026-12-12T01:45:55Z"
