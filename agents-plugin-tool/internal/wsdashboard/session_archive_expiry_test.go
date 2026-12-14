@@ -1369,9 +1369,187 @@ func TestArchiveExpiryRailCountdownParity(t *testing.T) {
 	}
 }
 
+func TestArchiveExpiryQuarantineInvalidatesRegistrationFallback(t *testing.T) {
+	old := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := old.Add(RegistryRetention + 24*time.Hour)
+	oldStr := old.Format(time.RFC3339)
+
+	t.Run("quarantine_and_marked_archived_or_conflict", func(t *testing.T) {
+		f := newExpiryFixture(t, now, RegistryRetention)
+		ctx := context.Background()
+		proj := filepath.Join(f.dir, "ws")
+		bucket := "20250101"
+
+		// Age sessions/ so registrationFallback caches negative DirStamp alongside ArchiveArchived RowJSON.
+		sessionsRoot := filepath.Join(f.dir, sessionsDirName)
+		shadowOK(t, os.MkdirAll(sessionsRoot, 0o755))
+		shadowOK(t, os.Chtimes(sessionsRoot, fallbackAgedTime, fallbackAgedTime))
+
+		const archID = "exparcfb1"
+		archReg := Registration{
+			SchemaVersion: registrationSchemaVersion,
+			ReplyID:       archID,
+			Project:       proj,
+			Harness:       "claude",
+			RegisteredAt:  oldStr,
+			EndedAt:       oldStr,
+		}
+		f.seedArchived(archReg, false, bucket, "ended_cli", old)
+
+		// Warm the fallback cache for both insights (rowJSON) and regular lookups (negative stamp).
+		got, err := f.daemon.registrationFallback(archID, true)
+		if err != nil || !got.equal(archReg) {
+			t.Fatalf("warm registrationFallback(true) = (%+v, %v), want %+v", got, err, archReg)
+		}
+		if _, err := f.daemon.registrationFallback(archID, false); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("warm registrationFallback(false) err = %v, want os.ErrNotExist", err)
+		}
+		key := registrationFallbackKey{dir: filepath.Clean(f.dir), id: archID}
+		if entry, _, ok := registrationFallbacks.get(key, f.arch); !ok || entry.location != wsmeta.ArchiveArchived || entry.negative.Identity == "" {
+			t.Fatalf("pre-quarantine cache = (%+v, cached=%v), want ArchiveArchived with negative stamp", entry, ok)
+		}
+
+		// Quarantine via expiryPass while holding ExpiryPartial via removeTrash failure
+		// so the catalog row stays in session_archive_catalog.
+		f.arch.expiryRemove = func(string) error { return errors.New("injected removeTrash failure") }
+		del, err := f.arch.expiryPass(ctx)
+		shadowOK(t, err)
+		if del != 0 {
+			t.Fatalf("removeTrash failure deleted=%d, want 0", del)
+		}
+		if !archiveExists(f.arch.expiringDir(archID)) {
+			t.Fatalf("%s missing from sessions-expiring/", archID)
+		}
+		marks, err := f.meta.ExpiryMarked(ctx, []string{archID})
+		shadowOK(t, err)
+		if m, ok := marks[archID]; !ok || m.State != wsmeta.ExpiryPartial {
+			t.Fatalf("%s expiry mark = (%+v, ok=%v), want ExpiryPartial", archID, m, ok)
+		}
+		if rows, err := f.meta.CatalogGet(ctx, []string{archID}); err != nil || rows[archID].Location != wsmeta.ArchiveArchived {
+			t.Fatalf("partial-state catalog row = (%+v, %v), want ArchiveArchived", rows, err)
+		}
+
+		// Pre-quarantine cached entry must be evicted immediately on quarantine.
+		if _, _, ok := registrationFallbacks.get(key, f.arch); ok {
+			t.Fatal("quarantine left pre-existing entry in registrationFallbacks")
+		}
+
+		// Uncached reads against the marked archived row must return os.ErrNotExist and never store.
+		for _, insights := range []bool{true, false} {
+			if got, err := f.daemon.registrationFallback(archID, insights); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("quarantined registrationFallback(insights=%v) = (%+v, %v), want os.ErrNotExist", insights, got, err)
+			}
+			if _, _, ok := registrationFallbacks.get(key, f.arch); ok {
+				t.Fatalf("uncached read of expiry-marked session (insights=%v) populated registrationFallbacks", insights)
+			}
+		}
+
+		// ArchiveConflict rows with an expiry mark must also return os.ErrNotExist without caching.
+		const conflictID = "expconf01"
+		conflictReg := Registration{
+			SchemaVersion: registrationSchemaVersion,
+			ReplyID:       conflictID,
+			Project:       proj,
+			Harness:       "codex",
+			RegisteredAt:  oldStr,
+			EndedAt:       oldStr,
+		}
+		conflictRowJSON, err := json.Marshal(Session{Registration: conflictReg, Hidden: true})
+		shadowOK(t, err)
+		shadowOK(t, f.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{{
+			ReplyID:         conflictID,
+			Location:        wsmeta.ArchiveConflict,
+			BucketDate:      bucket,
+			ArchiveActivity: old.UnixMilli(),
+			DateSource:      "test",
+			RowJSON:         conflictRowJSON,
+			UpdatedAt:       now.UnixMilli(),
+		}}, nil))
+		shadowOK(t, f.meta.MarkExpiry(ctx, wsmeta.ExpiryMark{
+			ReplyID:   conflictID,
+			State:     wsmeta.ExpiryPending,
+			Location:  string(wsmeta.ArchiveConflict),
+			Trash:     filepath.ToSlash(filepath.Join(sessionsExpiringDirName, conflictID)),
+			CreatedAt: now.UnixMilli(),
+			UpdatedAt: now.UnixMilli(),
+		}))
+		conflictKey := registrationFallbackKey{dir: filepath.Clean(f.dir), id: conflictID}
+		for _, insights := range []bool{true, false} {
+			if got, err := f.daemon.registrationFallback(conflictID, insights); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("marked ArchiveConflict registrationFallback(insights=%v) = (%+v, %v), want os.ErrNotExist", insights, got, err)
+			}
+			if _, _, ok := registrationFallbacks.get(conflictKey, f.arch); ok {
+				t.Fatalf("marked ArchiveConflict (insights=%v) populated registrationFallbacks", insights)
+			}
+		}
+	})
+
+	t.Run("rollback_quarantine_clears_marks_and_invalidates", func(t *testing.T) {
+		f := newExpiryFixture(t, now, RegistryRetention)
+		ctx := context.Background()
+		proj := filepath.Join(f.dir, "ws")
+		bucket := "20250101"
+
+		const leadID = "rblead001"
+		const chldID = "rbzchld01"
+		leadReg := Registration{SchemaVersion: registrationSchemaVersion, ReplyID: leadID, Project: proj, Harness: "claude", Hosted: true, RegisteredAt: oldStr, EndedAt: oldStr}
+		chldReg := Registration{SchemaVersion: registrationSchemaVersion, ReplyID: chldID, Project: proj, Harness: "claude", Agent: true, RegisteredAt: oldStr, EndedAt: oldStr}
+		f.putSQLiteRecord(leadID, proj, map[string]any{"reply_id": leadID, "lead": true, "backend": "claude", "closed_at": oldStr})
+		f.seedArchived(leadReg, false, bucket, "retired_lead", old)
+		f.putSQLiteRecord(chldID, proj, map[string]any{"reply_id": chldID, "backend": "claude", "closed_at": oldStr, "parent": map[string]any{"kind": "lead", "reply_id": leadID}})
+		f.seedArchived(chldReg, false, bucket, "closed_subagent", old.Add(time.Minute))
+		f.rt.children[leadID] = []string{chldID}
+
+		if got, err := f.daemon.registrationFallback(leadID, true); err != nil || !got.equal(leadReg) {
+			t.Fatalf("warm group lead fallback = (%+v, %v), want %+v", got, err, leadReg)
+		}
+		if got, err := f.daemon.registrationFallback(chldID, true); err != nil || !got.equal(chldReg) {
+			t.Fatalf("warm group child fallback = (%+v, %v), want %+v", got, err, chldReg)
+		}
+		leadKey := registrationFallbackKey{dir: filepath.Clean(f.dir), id: leadID}
+		chldKey := registrationFallbackKey{dir: filepath.Clean(f.dir), id: chldID}
+		if _, _, ok := registrationFallbacks.get(leadKey, f.arch); !ok {
+			t.Fatal("expected group lead in registrationFallbacks before rollback test")
+		}
+		if _, _, ok := registrationFallbacks.get(chldKey, f.arch); !ok {
+			t.Fatal("expected group child in registrationFallbacks before rollback test")
+		}
+
+		f.arch.rename = func(src, dst string) error {
+			if filepath.Base(src) == chldID && filepath.Base(filepath.Dir(dst)) == sessionsExpiringDirName {
+				return errors.New("injected second-member rename failure")
+			}
+			return os.Rename(src, dst)
+		}
+		del, err := f.arch.expiryPass(ctx)
+		shadowOK(t, err)
+		if del != 0 {
+			t.Fatalf("rolled-back group deleted=%d, want 0", del)
+		}
+		if _, _, ok := registrationFallbacks.get(leadKey, f.arch); ok {
+			t.Fatal("rollbackQuarantine did not invalidate group lead cache")
+		}
+		if _, _, ok := registrationFallbacks.get(chldKey, f.arch); ok {
+			t.Fatal("failed rename cleanup did not invalidate group child cache")
+		}
+		if rem, err := f.meta.ExpiryMarked(ctx, []string{leadID, chldID}); err != nil || len(rem) != 0 {
+			t.Fatalf("expiry marks survived rollback: %+v err=%v", rem, err)
+		}
+		if !archiveExists(ArchivedSessionDir(f.dir, bucket, leadID)) || !archiveExists(ArchivedSessionDir(f.dir, bucket, chldID)) {
+			t.Fatal("rolled-back archived dirs were not restored")
+		}
+		if got, err := f.daemon.registrationFallback(leadID, true); err != nil || !got.equal(leadReg) {
+			t.Fatalf("post-rollback lead registrationFallback = (%+v, %v), want %+v", got, err, leadReg)
+		}
+		if got, err := f.daemon.registrationFallback(chldID, true); err != nil || !got.equal(chldReg) {
+			t.Fatalf("post-rollback child registrationFallback = (%+v, %v), want %+v", got, err, chldReg)
+		}
+	})
+}
+
 func waitIntSignal(t *testing.T, what string, ch <-chan int) int {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case v := <-ch:

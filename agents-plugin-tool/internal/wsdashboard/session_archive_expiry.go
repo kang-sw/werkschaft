@@ -320,6 +320,7 @@ func (a *sessionArchive) retryExpiryMark(ctx context.Context, mark wsmeta.Expiry
 			// Crash occurred after MarkExpiry(pending) and before rename: clear
 			// the mark and leave the session untouched for a fresh recheck.
 			err := a.meta.ClearExpiryMark(ctx, id)
+			a.invalidate(id)
 			release()
 			a.mu.Unlock()
 			return false, err
@@ -982,6 +983,7 @@ func (a *sessionArchive) expireCandidate(ctx context.Context, cand wsmeta.Expiry
 				if err := renameRetry(noCancel, a.rename, p.trash, p.src); err == nil {
 					_ = a.meta.ClearExpiryMark(noCancel, p.id)
 				}
+				a.invalidate(p.id)
 			}
 		}
 		for _, p := range plan {
@@ -1002,11 +1004,13 @@ func (a *sessionArchive) expireCandidate(ctx context.Context, cand wsmeta.Expiry
 			a.expiryDirsTouched.Add(1)
 			if err := renameRetry(ctx, a.rename, p.src, p.trash); err != nil {
 				_ = a.meta.ClearExpiryMark(context.WithoutCancel(ctx), p.id)
+				a.invalidate(p.id)
 				rollbackQuarantine()
 				unlockAll()
 				return 0, false, nil
 			}
 			moved = append(moved, p)
+			a.invalidate(p.id)
 		}
 		unlockAll()
 		break
