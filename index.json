@@ -408,19 +408,6 @@
         }
       }
     },
-    "261214-feat-trim-compaction-mechanical-context": {
-      "registered_at": "2026-12-14T00:36:51Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T01:02:03Z",
-        "impl": {
-          "branch": "impl/develop/poise-dandy-cod"
-        }
-      }
-    },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
     }
