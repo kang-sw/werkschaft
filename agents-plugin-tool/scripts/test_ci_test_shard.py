@@ -11,7 +11,7 @@ SCRIPT = Path(__file__).with_name("ci-test-shard.sh").resolve()
 
 
 class ShardBoundaryTest(unittest.TestCase):
-    def run_case(self, body, timeout="1s", expected=0, extra_env=None, go_prefix="", selector=None):
+    def run_case(self, body, timeout="1s", expected=0, extra_env=None, go_prefix="", selector=None, unset_env=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "internal/wsagent").mkdir(parents=True)
@@ -34,6 +34,8 @@ exit 2
                        CI_TEST_SHARD_PREPARED_ASSETS="",
                        CI_TEST_SHARD_MAX_RUN_BYTES="10")
             env.update(WS_SHARD_BATCH_TIMEOUT_SEC="4", WS_SHARD_LOG_DIR=str(root / "logs"))
+            for key in unset_env or ():
+                env.pop(key, None)
             env.update(extra_env or {})
             try:
                 out = subprocess.run(
@@ -532,6 +534,28 @@ exit 2
         self.assertEqual(list_out.stdout.strip(), "Test1\nTest2\nTest3\nTest4\nTest5\nTest6")
         self.assertNotIn("log_dir=", list_out.stdout)
         self.assertNotIn("[ci-test-shard]", list_out.stdout)
+
+    def test_playwright_skip_ci_opt_in(self):
+        body = (
+            'echo captured-output\n'
+            'echo "playwright_skip=${WS_ALLOW_PLAYWRIGHT_SKIP-<unset>}"\n'
+        )
+        cases = [
+            ("ci_unset", {}, "playwright_skip=<unset>"),
+            ("ci_empty", {"CI": ""}, "playwright_skip=<unset>"),
+            ("ci_zero", {"CI": "0"}, "playwright_skip=<unset>"),
+            ("ci_false_mixed_case", {"CI": "FaLsE"}, "playwright_skip=<unset>"),
+            ("ci_true", {"CI": "true"}, "playwright_skip=1"),
+            ("ci_true_explicit_override", {"CI": "true", "WS_ALLOW_PLAYWRIGHT_SKIP": "0"}, "playwright_skip=0"),
+        ]
+        for label, extra_env, expected_line in cases:
+            with self.subTest(label):
+                out = self.run_case(
+                    body,
+                    extra_env=extra_env,
+                    unset_env=("CI", "WS_ALLOW_PLAYWRIGHT_SKIP"),
+                )
+                self.assertIn(expected_line, out.splitlines())
 
 
 if __name__ == "__main__":
