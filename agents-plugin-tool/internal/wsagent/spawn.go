@@ -357,13 +357,29 @@ func (c *conv) refreshHolding() bool {
 		return changed
 	}
 	replyID := c.rec.ReplyID
+	root, key := c.rec.Root, c.rec.WSKey
 	wakeRefused := c.wakeRefused
 	heldExec := c.heldExec
 	queuedExec := slices.ContainsFunc(c.rec.Queued, func(q QueuedInput) bool { return q.Exec })
-	mailWaiting := !wakeRefused && (c.mailWaitingLocked() || len(c.rec.Mail) > 0)
+	hasRecMail := len(c.rec.Mail) > 0
+	armedMail := c.mailDebounce.armed.Load()
+	signalMail := len(c.mailC) != 0
+	mailWaiting := !wakeRefused && (armedMail || hasRecMail || signalMail)
+	peekStaleSignal := !wakeRefused && !armedMail && !hasRecMail && signalMail
 	hasReports := len(c.rec.Reports) > 0
 	bgTasks := c.bgTasks
 	c.mu.Unlock()
+
+	if peekStaleSignal && c.r != nil {
+		if peeker, ok := c.r.opts.Mail.(MailPeeker); ok {
+			// Revalidate outside c.mu so a stale watch signal after Drain does
+			// not suppress completion forever; keep holding on peek errors or
+			// non-empty queues.
+			if senders, err := peeker.PeekMailSenders(root, key); err == nil && len(senders) == 0 {
+				mailWaiting = false
+			}
+		}
+	}
 
 	shellHold := bgTasks > 0 || c.bgGraceTimer != nil || c.ownsLiveExec()
 	otherHold := (!wakeRefused && (heldExec > 0 || queuedExec)) ||
