@@ -527,6 +527,9 @@
     "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
       "registered_at": "2026-12-14T20:51:35Z"
     },
+    "261215-bug-sweep14-rail-history-boundary-and-wait-guard": {
+      "registered_at": "2026-12-14T21:18:59Z"
+    },
     "261215-bug-wsagent-three-preexisting-test-flakes": {
       "registered_at": "2026-12-14T21:08:55Z",
       "lease": {
