@@ -1,7 +1,6 @@
 package wsagent
 
 import (
-	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -12,7 +11,7 @@ import (
 // the parent as one wake instead of two. Mail from anyone else (its parent,
 // a peer, a remote sender, the system) is claimed at once and takes the
 // waiting child mail with it. Options.mailDebounce overrides it per runner.
-var subagentMailDebounce = 5 * time.Second
+var subagentMailDebounce = 30 * time.Second
 
 // MailPeeker is an optional extension of LeadMail: a mailbox that can say,
 // without claiming anything, who sent the mail a Drain would claim now. The
@@ -48,7 +47,7 @@ type DeferringWatcher interface {
 }
 
 // mailDebounceState is a conversation's child-mail debounce. Every field but
-// armed and deciding belongs to the conversation's loop.
+// armed, deciding, and flush belongs to the conversation's loop.
 type mailDebounceState struct {
 	// timerC fires once, subagentMailDebounce after the first arrival of
 	// child-only mail; later child mail does not move it. It is nil while
@@ -62,20 +61,16 @@ type mailDebounceState struct {
 	// deciding is set while holdChildMail peeks and decides, so a wake
 	// landing between the peek and armed.Store(true) is still honored.
 	deciding atomic.Bool
+	// flush is set under r.mu by flushParentChildMail before signaling
+	// c.mailC so holdChildMail ends any active debounce without blocking on
+	// the parent's loop.
+	flush atomic.Bool
 	// bypass is set while a flush that must not wait runs mailChanged: the
-	// timer's own fire, a conversation parent's report hand-off (deliver),
-	// a collection's admission, an expiry's recheck.
+	// timer's own fire or a cap-abort fence claim.
 	bypass bool
-	// noKick is set while a conversation parent's report hand-off claims
-	// mail with no turn running: the claimed mail waits in the record so
-	// the report's kick starts one turn that carries both, mail first.
+	// noKick is set while claimMailNoKick claims waiting mail for the
+	// cap-abort fence snapshot without starting a turn.
 	noKick bool
-	// reportMail holds the texts of claimed mail that hand-off moved into
-	// Record.Reports while they wait there (reportsCarryMail): the turn
-	// that takes those reports delivers mail, so it clears heldSenders,
-	// and counts as genuine external input, as a turn with mail does, and
-	// the cap-abort fence sees the moved mail as it sees Record.Mail.
-	reportMail []string
 }
 
 // holdChildMail is the debounce gate mailChanged runs before it claims
@@ -89,7 +84,8 @@ type mailDebounceState struct {
 // lets mailChanged claim the whole mailbox at once, held child mail
 // included. It runs in the loop, mid-turn or not.
 func (c *conv) holdChildMail() bool {
-	if c.mailDebounce.bypass {
+	flushed := c.mailDebounce.flush.Swap(false)
+	if c.mailDebounce.bypass || flushed {
 		c.stopMailDebounce()
 		return false
 	}
@@ -101,7 +97,7 @@ func (c *conv) holdChildMail() bool {
 	c.mailDebounce.deciding.Store(true)
 	defer c.mailDebounce.deciding.Store(false)
 	senders, err := peeker.PeekMailSenders(rec.Root, rec.WSKey)
-	if err != nil || len(senders) == 0 {
+	if err != nil || len(senders) == 0 || c.mailDebounce.flush.Swap(false) {
 		c.stopMailDebounce()
 		return false
 	}
@@ -155,22 +151,10 @@ func (c *conv) claimMailNoKick() {
 	c.mailDebounce.bypass, c.mailDebounce.noKick = false, false
 }
 
-// reportsCarryMail reports whether reports, the Record.Reports a turn
-// takes, carry mail a hand-off moved there (takeReportsWithMail). Such a
-// turn delivers claimed mail: genuine external input, as Record.Mail is.
-// It runs in the loop.
-func (c *conv) reportsCarryMail(reports []string) bool {
-	return len(reports) > 0 && len(c.mailDebounce.reportMail) > 0
-}
-
 // fenceMail is the claimed mail the cap-abort fence compares against its
-// snapshot: Record.Mail, then the mail a hand-off moved into the waiting
-// Record.Reports. It runs in the loop.
+// snapshot: Record.Mail. It runs in the loop.
 func (c *conv) fenceMail() []string {
-	if !c.reportsCarryMail(c.rec.Reports) {
-		return c.rec.Mail
-	}
-	return append(slices.Clone(c.rec.Mail), c.mailDebounce.reportMail...)
+	return c.rec.Mail
 }
 
 // mailWaitingLocked reports whether mail waits for the conversation
@@ -189,47 +173,4 @@ func (c *conv) mailWaitingLocked() bool {
 // holdChildMail returns.
 func (c *conv) mailDeferring() bool {
 	return c.mailDebounce.deciding.Load() || c.mailDebounce.armed.Load()
-}
-
-// takeReportsWithMail takes a child's report texts (deliver) together with
-// the conversation's waiting mail, so a child's mailbox.send report and the
-// report of its turn reach the conversation as one wake, the mail first. A
-// running turn that takes mail mid-turn gets the mail steered, then each
-// report through takeReport. Otherwise the mail is claimed without its own
-// kick and moved to the end of the waiting reports, before texts, so the
-// one turn that starts carries both in that order; kickInput's own order
-// (reports, then mail) is unchanged. With no texts it is flushMail. It runs
-// in the loop.
-func (c *conv) takeReportsWithMail(texts []string) {
-	if len(texts) == 0 {
-		c.flushMail()
-		return
-	}
-	c.stopMailDebounce()
-	if c.steersMail() {
-		c.flushMail()
-	} else {
-		c.claimMailNoKick()
-	}
-	if len(c.rec.Mail) == 0 {
-		for _, text := range texts {
-			c.takeReport(text)
-		}
-		return
-	}
-	// The held mail and the reports behind it wait for one turn, as
-	// takeSteerLive's fallback keeps a report: steering a report now would
-	// put it ahead of mail that could not be steered.
-	var split []string
-	for _, text := range texts {
-		split = append(split, splitReportTexts(text)...)
-	}
-	c.parkedReports = 0
-	c.mailDebounce.reportMail = append(c.mailDebounce.reportMail, c.rec.Mail...)
-	c.update(func(rec *Record) {
-		rec.Reports = append(append(rec.Reports, rec.Mail...), split...)
-		rec.Mail = nil
-	})
-	c.kick()
-	c.changed(false)
 }
