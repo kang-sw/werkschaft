@@ -211,7 +211,7 @@ export function mount(rail: HTMLElement, panel: HTMLElement): void {
     dirty.forEach(account);
     if (focus && removed.includes(focus)) rows.get(focus)?.querySelector("a")?.focus({ preventScroll: true });
     selection();
-    if (!paused) model.seq = data.seq;
+    if (!paused && (model.seq === undefined || data.seq > model.seq)) model.seq = data.seq;
     return paused;
   }
 
@@ -250,6 +250,7 @@ export function mount(rail: HTMLElement, panel: HTMLElement): void {
     indexing = false;
     showState();
     let restarted = false;
+    let suppressCatchUp = false;
     try {
       while (active) {
         const gap = request.mode === "page" ? request.gap : undefined;
@@ -278,12 +279,14 @@ export function mount(rail: HTMLElement, panel: HTMLElement): void {
           break;
         }
         if ("more" in data) {
-          if ((data.more || sequence() > data.seq) && data.seq <= model.seq!) throw new Error("Stalled history cursor");
+          if (data.more && data.seq <= model.seq!) throw new Error("Stalled history cursor");
+          const prevSeq = model.seq;
           if (applySince(data)) {
             retry = request;
             break;
           }
           if (data.more) continue;
+          if (prevSeq !== undefined && data.seq <= prevSeq) suppressCatchUp = true;
         } else {
           const restoreFocus = gap && elements.get(gap)?.contains(document.activeElement);
           const segment = model.page(data, hot, reading(), gap);
@@ -299,7 +302,7 @@ export function mount(rail: HTMLElement, panel: HTMLElement): void {
       if (running === controller) {
         running = undefined;
         showState();
-        catchUp();
+        if (!suppressCatchUp) catchUp();
       }
     }
   }
@@ -392,7 +395,6 @@ export function mount(rail: HTMLElement, panel: HTMLElement): void {
     focused?.release();
     pinned = focused = undefined;
     window.wsUntrackTimes(list);
-    for (const segment of segments.values()) ledger.deleteSurfaceItemNodes(surface, prefix + segment.number);
   }
 
   // The narrow rail can slide off screen without closing the panel itself.

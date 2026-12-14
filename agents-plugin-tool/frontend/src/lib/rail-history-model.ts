@@ -4,7 +4,7 @@ import {
 
 type Key = Pick<RailHistoryRow, "id" | "bucket" | "activity_ms" | "seq">;
 
-function key({ id, bucket, activity_ms, seq }: RailHistoryRow): Key {
+function key({ id, bucket, activity_ms, seq }: Key): Key {
   return { id, bucket, activity_ms, seq };
 }
 
@@ -16,7 +16,7 @@ function compare(a: Key, b: Key): number {
 export interface Segment {
   readonly number: number;
   readonly cursor: string;
-  readonly end: Key;
+  end: Key;
   readonly rows: Key[];
 }
 
@@ -117,11 +117,17 @@ export class RailHistoryModel {
   // A boundary is the last server key seen, independent of which rows survived
   // deduplication. Never infer a key by decoding an opaque pagination token.
   private range(row: Key): Segment | undefined {
-    const head = this.slots.find((slot): slot is Segment => "rows" in slot);
-    if (!head || compare(row, head.rows[0]!) < 0) return;
+    if (!this.slots.length) {
+      if (!this.exhausted) return;
+      const head: Segment = { number: ++this.serial, cursor: "", end: key(row), rows: [] };
+      this.slots.push(head);
+      return head;
+    }
     for (const slot of this.slots) {
       if (compare(row, slot.end) <= 0) return "rows" in slot ? slot : undefined;
     }
+    const tail = this.slots.at(-1);
+    if (this.exhausted && tail && "rows" in tail) return tail;
     return;
   }
 
@@ -153,6 +159,7 @@ export class RailHistoryModel {
         inserted.pop();
         return { removed, inserted, paused: true };
       }
+      if (compare(row, segment.end) > 0) segment.end = key(row);
     }
     return { removed, inserted, paused: false };
   }

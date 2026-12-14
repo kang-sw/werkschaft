@@ -470,4 +470,9 @@ func TestRailHistoryBrowser(t *testing.T) {
 		f := startRailHistoryBrowserFixture(t, []string{"hotmain01"}, makeDescendingColdSeeds(110))
 		runBrowserScenario(t, node, "KeyboardNavigationAndFocus", f)
 	})
+
+	t.Run("EmptyArchiveThenSinceInsert", func(t *testing.T) {
+		f := startRailHistoryBrowserFixture(t, []string{"hotmain01"}, nil)
+		runBrowserScenario(t, node, "EmptyArchiveThenSinceInsert", f)
+	})
 }

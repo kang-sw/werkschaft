@@ -388,6 +388,22 @@ async function runResidencyCapProtectionGapReloadAndLedger(page) {
     1,
     'selected row still survives after gap reload'
   );
+
+  // Hiding the panel keeps connected DOM accounted in wsResidencyLedger while releasing leases.
+  const otherBeforeHide = await page.evaluate(() => window.wsResidencyLedger.snapshot().connectedNodes.other);
+  await page.locator('[data-rail-history-close]').click();
+  await page.locator('#rail-history').waitFor({ state: 'hidden' });
+  const afterHide = await page.evaluate(() => window.wsResidencyLedger.snapshot());
+  assert.equal(
+    afterHide.connectedNodes.other,
+    otherBeforeHide,
+    'hiding panel keeps connected history DOM accounted in residency ledger'
+  );
+  assert.equal(
+    afterHide.protectedResidency.leases.filter((l) => l.surface === 'other').length,
+    0,
+    'hiding panel releases history leases'
+  );
 }
 
 async function runDeepLinkReadOnlyInShellAndNoHydration(page) {
@@ -546,6 +562,86 @@ async function runPromoteSSEResilienceAndSinceCatchup(page) {
     0,
     'out-of-range newly archived session does not appear via since catch-up'
   );
+
+  // 4. Newly archived session NEWER than the resident head inserts at the top of the list.
+  const highAct = initialMeta.firstAct + 60000;
+  await ctrl(`/archive-new?id=newtophead1&bucket=20261212&act=${highAct}&label=TopHeadRow`, 'POST');
+  await until(page, 'since catch-up inserts newer-than-head archived session at top', async () =>
+    (await page.locator('#rail-history .rhs[data-rid="newtophead1"]').count()) === 1 &&
+    (await page.locator('[data-rail-history-list]').getAttribute('aria-busy')) === 'false'
+  );
+  const afterTopRows = await rowIds(page);
+  assert.equal(afterTopRows[0].id, 'newtophead1', 'newer-than-head since row appears at top of list');
+
+  // 5. Stale/lower seq with more=false must not throw "Stalled history cursor" or regress model.seq.
+  let spoofedOnce = false;
+  await page.route('**/rail/history?since=*', async (route) => {
+    if (!spoofedOnce) {
+      spoofedOnce = true;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ state: 'ok', rows: [], more: false, seq: 1 }),
+      });
+    }
+    return route.continue();
+  });
+  const fetchesBeforeStale = (await stats(page)).fetches;
+  await ctrl(`/archive-new?id=staleskip01&bucket=20261212&act=${highAct + 1000}&label=StaleSkip`, 'POST');
+  await until(page, 'spoofed low-seq since reply settled without stalled error', async () =>
+    spoofedOnce && (await page.locator('[data-rail-history-list]').getAttribute('aria-busy')) === 'false'
+  );
+  await page.unroute('**/rail/history?since=*');
+  assert.equal(
+    await page.evaluate(() => {
+      const p = document.getElementById('rail-history');
+      return {
+        status: p.querySelector('[data-rail-history-status]').textContent,
+        retry: p.querySelector('[data-rail-history-more]').textContent === p.dataset.strRetry,
+      };
+    }).then((s) => s.retry),
+    false,
+    'more=false with seq<=model.seq does not enter stalled retry state'
+  );
+  assert.equal((await stats(page)).fetches, fetchesBeforeStale + 1, 'no tight catchUp retry loop after stale seq reply');
+
+  // A subsequent archive advances #r-rhseq and delivers both rows cleanly.
+  await ctrl(`/archive-new?id=afterstale1&bucket=20261212&act=${highAct + 2000}&label=AfterStale`, 'POST');
+  await until(page, 'subsequent since delivers afterstale1 and staleskip01', async () =>
+    (await page.locator('#rail-history .rhs[data-rid="afterstale1"]').count()) === 1 &&
+    (await page.locator('#rail-history .rhs[data-rid="staleskip01"]').count()) === 1
+  );
+}
+
+async function runEmptyArchiveThenSinceInsert(page) {
+  await page.goto(base + '/s/hotmain01');
+  await page.locator('#r-rail .rs[data-rid="hotmain01"]').waitFor();
+
+  await openHistoryPanel(page);
+  await until(page, 'empty archive panel reaches exhausted state', async () =>
+    page.evaluate(() => {
+      const p = document.getElementById('rail-history');
+      const btn = p.querySelector('[data-rail-history-more]');
+      const st = p.querySelector('[data-rail-history-status]');
+      return window.WsRailHistory.stats().residentRows === 0 && btn.hidden === true && st.textContent === p.dataset.strExhausted;
+    })
+  );
+
+  const act1 = Date.UTC(2026, 11, 12, 20, 0, 0);
+  await ctrl(`/archive-new?id=emptyfirst1&bucket=20261212&act=${act1}&label=FirstAfterEmpty`, 'POST');
+  await until(page, 'since populates empty exhausted panel with first archived row', async () =>
+    (await page.locator('#rail-history .rhs[data-rid="emptyfirst1"]').count()) === 1 &&
+    (await stats(page)).residentRows === 1
+  );
+
+  const act2 = Date.UTC(2026, 11, 11, 20, 0, 0);
+  await ctrl(`/archive-new?id=emptyolder1&bucket=20261211&act=${act2}&label=OlderAfterEmpty`, 'POST');
+  await until(page, 'since appends older archived row when exhausted', async () =>
+    (await page.locator('#rail-history .rhs[data-rid="emptyolder1"]').count()) === 1 &&
+    (await stats(page)).residentRows === 2
+  );
+  const rows = await rowIds(page);
+  assert.deepEqual(rows.map((r) => r.id), ['emptyfirst1', 'emptyolder1'], 'empty exhausted panel orders since rows newest-first');
 }
 
 async function runKeyboardNavigationAndFocus(page) {
@@ -611,6 +707,7 @@ const scenarios = {
   DeepLinkReadOnlyInShellAndNoHydration: runDeepLinkReadOnlyInShellAndNoHydration,
   PromoteSSEResilienceAndSinceCatchup: runPromoteSSEResilienceAndSinceCatchup,
   KeyboardNavigationAndFocus: runKeyboardNavigationAndFocus,
+  EmptyArchiveThenSinceInsert: runEmptyArchiveThenSinceInsert,
 };
 
 (async () => {

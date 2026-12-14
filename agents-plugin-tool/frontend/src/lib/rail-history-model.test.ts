@@ -27,7 +27,7 @@ test("append preserves resident segments, deduplicates by ID and seeds seq exact
   assert.equal(model.byId.size, 3);
 });
 
-test("since orders by bucket, activity and ID only inside the loaded key range", () => {
+test("since orders by bucket, activity and ID, inserting newer rows into a resident head segment", () => {
   const model = new RailHistoryModel();
   const segment = model.page({ ...page("next"), rows: [row("a", 200), row("z", 1, "20261130")] }, hot, {})!;
   const patch = model.since([
@@ -35,12 +35,49 @@ test("since orders by bucket, activity and ID only inside the loaded key range",
     { ...row("d", 150), location: "conflict" }, { ...row("e", 300, "20261130"), location: "pending-hot" },
     row("active"),
   ], new Set(["active"]), {});
-  assert.deepEqual(ids(segment), ["a", "d", "b", "c", "e", "z"]);
-  assert.equal(patch.inserted.length, 4);
+  assert.deepEqual(ids(segment), ["before", "a", "d", "b", "c", "e", "z"]);
+  assert.equal(patch.inserted.length, 5);
   const promoted = model.since([{ id: "b", location: "hot", seq: 12 }], hot, {});
   assert.deepEqual(promoted.removed, ["b"]);
   assert.equal(model.byId.has("b"), false);
-  assert.deepEqual(ids(segment), ["a", "d", "c", "e", "z"]);
+  assert.deepEqual(ids(segment), ["before", "a", "d", "c", "e", "z"]);
+});
+
+test("since drops newer-than-head rows when the head segment was evicted into a gap", () => {
+  const model = new RailHistoryModel(4);
+  model.page(page("ab", "a", "b"), hot, {});
+  const middle = model.page(page("cd", "c", "d"), hot, {})!;
+  model.page(page("", "e", "f"), hot, { anchor: middle });
+  assert.equal("rows" in model.slots[0]!, false);
+  const patch = model.since([row("before", 300)], hot, {});
+  assert.equal(patch.inserted.length, 0);
+  assert.equal(model.byId.has("before"), false);
+});
+
+test("since creates a head segment when empty and exhausted, but drops when not exhausted", () => {
+  const emptyUnloaded = new RailHistoryModel();
+  assert.equal(emptyUnloaded.since([row("a", 200)], hot, {}).inserted.length, 0);
+  assert.equal(emptyUnloaded.slots.length, 0);
+
+  const emptyExhausted = new RailHistoryModel(2);
+  emptyExhausted.page(page(""), hot, {});
+  assert.equal(emptyExhausted.exhausted, true);
+  assert.equal(emptyExhausted.slots.length, 0);
+
+  const first = emptyExhausted.since([row("mid", 200)], hot, {});
+  assert.equal(first.inserted.length, 1);
+  assert.equal(emptyExhausted.slots.length, 1);
+  assert.deepEqual(ids(emptyExhausted.slots[0] as Segment), ["mid"]);
+
+  const second = emptyExhausted.since([row("top", 300), row("old", 100)], hot, { selected: "mid" });
+  assert.equal(second.paused, true);
+  assert.deepEqual(ids(emptyExhausted.slots[0] as Segment), ["top", "mid"]);
+  assert.equal(emptyExhausted.byId.size, 2);
+
+  const larger = new RailHistoryModel(4);
+  larger.page(page(""), hot, {});
+  larger.since([row("top", 300), row("old", 100)], hot, {});
+  assert.deepEqual(ids(larger.slots[0] as Segment), ["top", "old"]);
 });
 
 test("conflict rows stay resident in page and since even when their ID is in hot", () => {
