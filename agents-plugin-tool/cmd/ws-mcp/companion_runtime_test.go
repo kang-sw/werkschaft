@@ -457,63 +457,34 @@ func (f *companionFixture) listTools(hostedKey string) map[string]bool {
 	return out
 }
 
-func waitCompanionUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
+func waitCompanionUntil(t *testing.T, _ time.Duration, desc string, cond func() bool) {
 	t.Helper()
-	start := time.Now()
-	deadline := wstestutil.Deadline(t, timeout)
-	for {
-		if cond() {
-			return
-		}
-		if !time.Now().Before(deadline) {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s (requested=%s, effective=%s, CI=%q)", desc, timeout, deadline.Sub(start).Round(time.Millisecond), os.Getenv("CI"))
+	wstestutil.Wait(t, desc, func() (bool, string) {
+		return cond(), desc + " not satisfied"
+	})
 }
 
-// waitCompanionUntilDiag polls cond up to the CI-scaled timeout and includes
-// diag() in the failure message on timeout.
-func waitCompanionUntilDiag(t *testing.T, timeout time.Duration, desc string, cond func() bool, diag func() string) {
+// waitCompanionUntilDiag polls cond under the unified wait budget and includes
+// diag() in stall breadcrumbs and timeout failures.
+func waitCompanionUntilDiag(t *testing.T, _ time.Duration, desc string, cond func() bool, diag func() string) {
 	t.Helper()
-	start := time.Now()
-	deadline := wstestutil.Deadline(t, timeout)
-	var timer *time.Timer
-	defer func() {
-		if timer != nil {
-			timer.Stop()
-		}
-	}()
-	for {
+	wstestutil.Wait(t, desc, func() (bool, string) {
 		if cond() {
-			return
+			return true, ""
 		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			break
+		if diag != nil {
+			if extra := strings.TrimSpace(diag()); extra != "" {
+				return false, extra
+			}
 		}
-		interval := min(15*time.Millisecond, remaining)
-		if timer == nil {
-			timer = time.NewTimer(interval)
-		} else {
-			timer.Reset(interval)
-		}
-		<-timer.C
-	}
-	extra := ""
-	if diag != nil {
-		extra = strings.TrimSpace(diag())
-	}
-	if extra != "" {
-		t.Fatalf("timed out waiting for %s (requested=%s, effective=%s, CI=%q): %s", desc, timeout, deadline.Sub(start).Round(time.Millisecond), os.Getenv("CI"), extra)
-	}
-	t.Fatalf("timed out waiting for %s (requested=%s, effective=%s, CI=%q)", desc, timeout, deadline.Sub(start).Round(time.Millisecond), os.Getenv("CI"))
+		return false, desc + " not satisfied"
+	})
 }
 
 func TestCompanionRuntimeIdlePerformsZeroHostedTurns(t *testing.T) {
 	f := newCompanionFixture(t, "agent")
 	f.rt.Start()
+	// testwait:allow-negative negative check confirming idle startup triggers zero spontaneous companion launches
 	time.Sleep(120 * time.Millisecond)
 	if b, w := f.rt.launchCounts(); b != 0 || w != 0 {
 		t.Fatalf("(g) idle daemon launched companion sessions: body=%d work=%d, want 0/0", b, w)
@@ -826,7 +797,7 @@ func TestCompanionWorkApprovalBannerAndPauseEchoEndToEnd(t *testing.T) {
 
 	waitEvent := func(want string) json.RawMessage {
 		t.Helper()
-		timer := time.NewTimer(5 * time.Second)
+		timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 		defer timer.Stop()
 		for {
 			select {

@@ -5,7 +5,7 @@
 // asserts they equal local-pages.cjs's LOCAL_CHANNELS.
 //
 // Exposes, on the connect view only:
-//   werkschaftLocal = { action(act), onRecovery(cb), onNotice(cb) }
+//   werkschaftLocal = { action(act), onRecovery(cb), onStartupProgress(cb), onNotice(cb) }
 //   werkschaftDesktop = { update }   // update-bridge.js API, when the shell has an updater
 // and dispatches 'werkschaft-update-ready' once the DOM is ready. Main admits
 // every command only from the main window's connect view while no dashboard
@@ -25,6 +25,7 @@ const CHANNELS = Object.freeze({
   ACTION: 'ws:local:action', // send 'retry' | 'open-logs' | 'copy-diagnostics'
   UPDATE: 'ws:local:update', // send update command
   RECOVERY: 'ws:local:recovery', // main -> page: Diagnostics object | null
+  STARTUP_PROGRESS: 'ws:local:startup-progress', // main -> page: { stage, seq, total } | null
   NOTICE: 'ws:local:notice', // main -> page: notice text
   UPDATE_STATUS: 'ws:local:update-status', // main -> page: update status
 });
@@ -110,6 +111,7 @@ function install() {
     if (latest[channel]) { try { callback(latest[channel].value); } catch {} }
   };
   relay(CHANNELS.RECOVERY);
+  relay(CHANNELS.STARTUP_PROGRESS);
   relay(CHANNELS.NOTICE);
   relay(CHANNELS.UPDATE_STATUS);
 
@@ -119,6 +121,7 @@ function install() {
       ipcRenderer.send(CHANNELS.ACTION, String(act));
     },
     onRecovery: subscribe(CHANNELS.RECOVERY),
+    onStartupProgress: subscribe(CHANNELS.STARTUP_PROGRESS),
     onNotice: subscribe(CHANNELS.NOTICE),
   }));
 

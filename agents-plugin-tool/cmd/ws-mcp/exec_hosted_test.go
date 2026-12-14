@@ -267,7 +267,7 @@ func TestHostedExecLocksReadyWakesPreboundRailStream(t *testing.T) {
 
 	waitEvent := func(want string, minRev uint64, matchRev bool) uint64 {
 		t.Helper()
-		timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 10*time.Second)))
+		timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 		defer timer.Stop()
 		for {
 			select {
@@ -470,10 +470,12 @@ func (d *hostedExecDaemon) stopAll() {
 
 func waitNotice(t *testing.T, d *hostedExecDaemon, what string) string {
 	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case n := <-d.sessions.notices:
 		return n
-	case <-time.After(10 * time.Second):
+	case <-timer.C:
 		t.Fatalf("no notice: %s", what)
 		return ""
 	}
@@ -496,20 +498,15 @@ func TestHostedExecChildEndsUnderAnOldDaemon(t *testing.T) {
 	first.close()
 	old := wsholder.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName)})
 	old.Scan()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var exited bool
-		for _, info := range old.List().Holders {
-			exited = exited || info.ID == v.HolderID && info.Child != nil && info.Child.State == "exited"
+	wstestutil.Wait(t, "the child ends under the old daemon", func() (bool, string) {
+		listing := old.List()
+		for _, info := range listing.Holders {
+			if info.ID == v.HolderID && info.Child != nil && info.Child.State == "exited" {
+				return true, ""
+			}
 		}
-		if exited {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the child did not end under the old daemon: %+v", old.List())
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		return false, fmt.Sprintf("%+v", listing)
+	})
 	old.Close() // detaches; the holder lingers
 
 	second := openHostedExecDaemon(t, state, 100*time.Millisecond)
@@ -574,13 +571,9 @@ func TestHarnessKillSurvivalFixture(t *testing.T) {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	wstestutil.Wait(t, what, func() (bool, string) {
+		return cond(), what
+	})
 }
 
 // skipWithoutPOSIXShell skips a fixture whose job is a /bin/sh script: the

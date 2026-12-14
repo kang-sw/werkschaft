@@ -16,7 +16,7 @@ function gate() {
 }
 
 for (const eventType of ["revoked", "directory_snapshot"] as const) {
-  test(`queued legacy ${eventType} cannot mutate an upgraded Account Grant`, { timeout: 5000 }, async t => {
+  test(`queued legacy ${eventType} cannot mutate an upgraded Account Grant`, async t => {
     const f = await accountFixture(); await f.service.acceptPairing(f.candidate);
     const hostKeys = generateX25519KeyPair(new Uint8Array(32).fill(7));
     const device = generateX25519KeyPair(new Uint8Array(32).fill(8));

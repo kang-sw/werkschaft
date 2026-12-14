@@ -23,13 +23,14 @@ import (
 // session_lineage_db.go owns session-lineage.db, the lineage index's
 // persistent side-index (session_lineage.go): a dedicated, non-exclusive WAL
 // SQLite file at the cache root (lineageDBPath), never wsmeta, never inside
-// sessions/ or keys/. It is a self-healing cache of key -> parent rows;
-// key.json stays authoritative. Older binaries never open it.
+// sessions/ or keys/. It is a self-healing cache of key -> parent/scope/root
+// rows; key.json stays authoritative. Older binaries never open it.
 //
-// Schema v1 (meta.schema_version = "1"):
+// Schema v2 (meta.schema_version = "2"):
 //
 //	CREATE TABLE meta  (key TEXT PRIMARY KEY, value TEXT NOT NULL)
 //	CREATE TABLE edges (key TEXT PRIMARY KEY, parent TEXT NOT NULL,
+//	                    scope TEXT NOT NULL, root TEXT NOT NULL,
 //	                    legacy INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID
 //
 // meta also holds "last_compact" (Unix nanoseconds of the last compaction
@@ -38,7 +39,7 @@ import (
 // Open outcomes (openLineageDB):
 //
 //   - Missing or empty file: create with PRAGMA auto_vacuum=INCREMENTAL
-//     before the first table, then WAL and the v1 schema.
+//     before the first table, then WAL and the v2 schema.
 //   - Current schema: open without writing anything (journal_mode=WAL on a
 //     WAL file is a no-op).
 //   - Newer schema: errLineageNewerSchema, decided by read-only statements
@@ -46,7 +47,7 @@ import (
 //     byte-identical (reject-newer precedent: wsdostate).
 //   - Older or foreign schema that opens cleanly: drop its tables, run
 //     PRAGMA auto_vacuum=INCREMENTAL; VACUUM in place under SQLite's own
-//     locking, then create v1.
+//     locking, then create v2.
 //   - Corrupt (SQLITE_NOTADB / SQLITE_CORRUPT, or an unparsable meta): close,
 //     remove the file and its -wal/-shm, and reopen fresh once. A failed
 //     remove (Windows refuses one another process holds open) is
@@ -157,7 +158,7 @@ type lineageSchemaKind int
 
 const (
 	lineageSchemaEmpty   lineageSchemaKind = iota // no user tables: create
-	lineageSchemaCurrent                          // v1: use as is
+	lineageSchemaCurrent                          // v2: use as is
 	lineageSchemaRebuild                          // older or foreign: drop and recreate
 	lineageSchemaNewer                            // a newer binary's file: never touch
 )
@@ -258,7 +259,7 @@ func openLineageDBOnce(path string, opts lineageDBOptions) (_ *lineageIndexDB, e
 			return nil, err
 		}
 	case lineageSchemaCurrent:
-		// A no-op on a WAL file; it converts a v1 file some tool switched
+		// A no-op on a WAL file; it converts a v2 file some tool switched
 		// back to rollback mode.
 		if err := lineageEnsureWAL(ctx, conn); err != nil {
 			return nil, err
@@ -352,11 +353,11 @@ func lineageUserObjects(ctx context.Context, conn *sql.Conn) (map[string]string,
 }
 
 // createLineageSchema turns an empty file (or, when rebuild, an older or
-// foreign one) into v1. Each write step rechecks the schema under its own
+// foreign one) into v2. Each write step rechecks the schema under its own
 // write lock, so a newer binary's concurrent write is never dropped. The
 // drops commit before PRAGMA auto_vacuum=INCREMENTAL; VACUUM because VACUUM
 // cannot run inside a transaction; the create tolerates another process
-// having created v1 meanwhile.
+// having created v2 meanwhile.
 func createLineageSchema(ctx context.Context, conn *sql.Conn, rebuild bool, now time.Time) error {
 	if rebuild {
 		err := lineageImmediate(ctx, conn, func() error {
@@ -412,7 +413,7 @@ func createLineageSchema(ctx context.Context, conn *sql.Conn, rebuild bool, now 
 		}
 		for _, stmt := range []string{
 			`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
-			`CREATE TABLE edges (key TEXT PRIMARY KEY, parent TEXT NOT NULL, legacy INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
+			`CREATE TABLE edges (key TEXT PRIMARY KEY, parent TEXT NOT NULL, scope TEXT NOT NULL, root TEXT NOT NULL, legacy INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
 		} {
 			if _, err := conn.ExecContext(ctx, stmt); err != nil {
 				return err
@@ -477,7 +478,7 @@ func (db *lineageIndexDB) loadAll(ctx context.Context) ([]lineageRow, error) {
 		return nil, errLineageClosed
 	}
 	db.queries.Add(1)
-	rows, err := db.db.QueryContext(ctx, `SELECT key, parent, legacy FROM edges`)
+	rows, err := db.db.QueryContext(ctx, `SELECT key, parent, scope, root, legacy FROM edges`)
 	if err != nil {
 		return nil, lineageClassifyErr(err)
 	}
@@ -485,7 +486,7 @@ func (db *lineageIndexDB) loadAll(ctx context.Context) ([]lineageRow, error) {
 	for rows.Next() {
 		var r lineageRow
 		var legacy int64
-		if err := rows.Scan(&r.key, &r.parent, &legacy); err != nil {
+		if err := rows.Scan(&r.key, &r.parent, &r.scope, &r.root, &legacy); err != nil {
 			rows.Close()
 			return nil, lineageClassifyErr(err)
 		}
@@ -500,7 +501,8 @@ func (db *lineageIndexDB) loadAll(ctx context.Context) ([]lineageRow, error) {
 }
 
 // apply commits ops in one BEGIN IMMEDIATE transaction, in order (an upsert
-// replaces parent and legacy; a delete of an absent key is a no-op). It makes
+// replaces parent, scope, root, and legacy; a delete of an absent key is a
+// no-op). It makes
 // one attempt: a busy lock fails within the write busy timeout and the caller
 // keeps the ops queued. A corrupt write returns an error wrapping
 // errLineageCorrupt.
@@ -521,7 +523,7 @@ func (db *lineageIndexDB) apply(ctx context.Context, ops []lineageOp) error {
 	// The pooled connection's busy_timeout is the write busy timeout, so a
 	// held write lock fails BEGIN IMMEDIATE within it: one attempt only.
 	err = lineageImmediate(ctx, conn, func() error {
-		upsert, err := conn.PrepareContext(ctx, `INSERT INTO edges (key, parent, legacy) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET parent = excluded.parent, legacy = excluded.legacy`)
+		upsert, err := conn.PrepareContext(ctx, `INSERT INTO edges (key, parent, scope, root, legacy) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET parent = excluded.parent, scope = excluded.scope, root = excluded.root, legacy = excluded.legacy`)
 		if err != nil {
 			return err
 		}
@@ -539,7 +541,7 @@ func (db *lineageIndexDB) apply(ctx context.Context, ops []lineageOp) error {
 				if op.row.legacy {
 					legacy = 1
 				}
-				_, err = upsert.ExecContext(ctx, op.row.key, op.row.parent, legacy)
+				_, err = upsert.ExecContext(ctx, op.row.key, op.row.parent, op.row.scope, op.row.root, legacy)
 			}
 			if err != nil {
 				return err

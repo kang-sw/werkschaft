@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -41,7 +40,7 @@ func TestLockControllerLaneFallbackSharesDefaultPool(t *testing.T) {
 			root := wstestutil.CanonicalTempDir(t)
 			profile := filepath.Join(root, "profile.json")
 			controllerPut(t, profile, `{"lanes":{"default":{"max_concurrent":2}}}`)
-			ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+			ctx, cancel := wstestutil.WaitContext(t)
 			defer cancel()
 			base := lockControllerOptions{Lane: "default", Domain: uuid.NewString(), LockRoot: root, ProfileFile: profile, Executable: self, Env: os.Environ(), Stdout: newControllerCapture(), Stderr: newControllerCapture()}
 			held := make(chan struct{})

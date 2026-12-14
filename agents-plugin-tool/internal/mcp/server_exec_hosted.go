@@ -328,7 +328,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		previewBytes = intFromArgument(args["max_bytes"], 0)
 	}
 	_, tail, _ := jobs.Tail(owner, v.ID, previewBytes)
-	return toolTextResponse(id, formatHostedView(v, tail, launchHeader(v)), nil)
+	return toolTextResponse(id, formatHostedLaunchView(v, tail, launchHeader(v)), nil)
 }
 
 // launchHeader is a launch reply's first line.
@@ -608,6 +608,14 @@ func stopCleanupPendingOnly(err error) bool {
 	return false
 }
 
+const lockedEmptyReasonHint = "hint: pass reason with a brief explanation of why this job needs the lock.\n"
+
+// formatHostedLaunchView formats a launch reply, attaching launch-only hints
+// that must not appear on exec.tail, exec.stop, or exec.list responses.
+func formatHostedLaunchView(v execjob.HostedView, tail execjob.Slice, header string) string {
+	return formatHostedViewWithOptions(v, tail, header, "", true)
+}
+
 // formatHostedView is one job's reply: an optional header line, its
 // fields, and its output tail with the offsets it covers.
 func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) string {
@@ -615,11 +623,15 @@ func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) s
 }
 
 func formatHostedViewWithStatus(v execjob.HostedView, tail execjob.Slice, header, statusOverride string) string {
+	return formatHostedViewWithOptions(v, tail, header, statusOverride, false)
+}
+
+func formatHostedViewWithOptions(v execjob.HostedView, tail execjob.Slice, header, statusOverride string, launch bool) string {
 	var b strings.Builder
 	if header != "" {
 		b.WriteString(header + "\n")
 	}
-	writeHostedMetaWithStatus(&b, v, tail.Evicted, statusOverride)
+	writeHostedMetaWithOptions(&b, v, tail.Evicted, statusOverride, launch)
 	written := v.Written[execjob.StreamCombined]
 	var hints []string
 	if tail.Below {
@@ -664,6 +676,10 @@ func writeHostedMeta(b *strings.Builder, v execjob.HostedView, evicted int64) {
 }
 
 func writeHostedMetaWithStatus(b *strings.Builder, v execjob.HostedView, evicted int64, statusOverride string) {
+	writeHostedMetaWithOptions(b, v, evicted, statusOverride, false)
+}
+
+func writeHostedMetaWithOptions(b *strings.Builder, v execjob.HostedView, evicted int64, statusOverride string, launch bool) {
 	status := hostedStatus(v)
 	if statusOverride != "" && !v.Terminal() {
 		status = statusOverride
@@ -672,6 +688,9 @@ func writeHostedMetaWithStatus(b *strings.Builder, v execjob.HostedView, evicted
 	fmt.Fprintf(b, "status: %s\n", status)
 	formatHostedProbe(b, v)
 	formatHostedLock(b, v)
+	if launch && v.LockDomain != "" && v.CallReason == "" {
+		b.WriteString(lockedEmptyReasonHint)
+	}
 	if v.DeadlineAt != 0 {
 		fmt.Fprintf(b, "timeout_sec: %s\n", execjob.TimeoutSeconds(v.Timeout()))
 	}

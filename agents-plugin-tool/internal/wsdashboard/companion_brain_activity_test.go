@@ -247,11 +247,11 @@ func TestCompanionBrainActivityRailSSEInitialHydrationLiveAndHandoffClear(t *tes
 	}
 	var hostedJobs atomic.Int32
 	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 		o.HostedExecJobs = func() map[string]int {
 			return map[string]int{"brainsse1": int(hostedJobs.Load())}
 		}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, CompanionConfig{Enabled: true, Director: "off", Pack: "default"})
 
 	decodeBrainEvents := func(events []sseEvent) []CompanionBrainStateEvent {
@@ -412,8 +412,8 @@ func TestCompanionBrainActivityTracksMessengerLevelWithoutPuppeteer(t *testing.T
 				return `{"quip":"ok","ttl_ms":2000}`, nil
 			},
 		}
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, CompanionConfig{
 		Level:                CompanionLevelMessenger,
 		Enabled:              true,
@@ -520,9 +520,9 @@ func TestCompanionBrainActivityStaleUpdatesNeverResurrectAfterClearHandoffOrABA(
 	}
 	barrier := &brainExecJobsBarrier{}
 	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 		o.HostedExecJobs = barrier.snapshot
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, CompanionConfig{Enabled: true, Director: "off", Pack: "default"})
 	f.d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
 		id := f.d.CompanionBrainReplyID()

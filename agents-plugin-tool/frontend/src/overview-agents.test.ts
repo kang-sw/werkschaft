@@ -6,6 +6,10 @@ import {
 } from "./overview-agents.ts";
 import type { OverviewAgentItem } from "./overview-agents.ts";
 import { TestDocument, TestElement } from "./ws-view/test-dom.ts";
+import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
+
+const FOLLOWUP_QUIESCENCE_MS = 250;
+const CANCELLED_RETRY_QUIESCENCE_MS = 100;
 
 const item = (extra: Partial<OverviewAgentItem> = {}): OverviewAgentItem =>
   ({ replyId: "worker", label: "Worker", status: "running", href: "/s/worker", ...extra });
@@ -271,12 +275,16 @@ function createOverviewControllerEnv(t: test.TestContext) {
     doc: fullDoc, list, requests, ctrl,
     setFetch(fn: typeof handler) { handler = fn; },
     async waitFor<T>(fn: () => T | null | undefined, label: string): Promise<T> {
-      for (let i = 0; i < 100; i++) {
+      let matched: T | undefined;
+      await waitUntil(label, () => {
         const value = fn();
-        if (value) return value;
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
-      throw new Error("timed out waiting for " + label);
+        if (value) {
+          matched = value;
+          return true;
+        }
+        return false;
+      });
+      return matched!;
     },
   };
 }
@@ -333,7 +341,7 @@ test("inspector selection requests single cold agent warm and updates to eventua
 
   // Opening an already-warm agent sends no extra selected warm request.
   warmChip.click();
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(env.requests.length, 1);
   env.ctrl.closePopover();
 
@@ -351,7 +359,8 @@ test("inspector selection requests single cold agent warm and updates to eventua
   ]);
 
   // No further follow-up requests run after totals arrive.
-  await new Promise(resolve => setTimeout(resolve, 250));
+  // testwait:allow-negative verify no retry timer fires after usage totals arrive (WARM_FAST_DELAYS_MS starts at 60ms/150ms)
+  await new Promise(resolve => setTimeout(resolve, FOLLOWUP_QUIESCENCE_MS));
   assert.equal(env.requests.length, 4);
 
   // Ended-list drilldown also requests ?selected= for a cold item, and closing cancels retries.
@@ -364,7 +373,8 @@ test("inspector selection requests single cold agent warm and updates to eventua
   await env.waitFor(() => (env.requests.at(-1) === "/s/owner/board/overview-agents?selected=cold-2" ? true : null), "ended-list selected warm");
   env.ctrl.closePopover();
   const afterClose = env.requests.length;
-  await new Promise(resolve => setTimeout(resolve, 100));
+  // testwait:allow-negative verify closePopover cancels pending WARM_FAST_DELAYS_MS retry timer (60ms)
+  await new Promise(resolve => setTimeout(resolve, CANCELLED_RETRY_QUIESCENCE_MS));
   assert.equal(env.requests.length, afterClose);
 });
 

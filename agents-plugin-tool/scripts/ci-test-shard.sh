@@ -259,6 +259,14 @@ shard_log() {
   fi
 }
 
+log_shard_dir() {
+  if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
+    shard_log "log_dir=$log_dir (WS_SHARD_LOG_DIR)"
+  else
+    shard_log "log_dir=$log_dir (ephemeral phase_tmp; set WS_SHARD_LOG_DIR to retain)"
+  fi
+}
+
 # Print a bounded summary of failure/panic lines (preserving bounded per-test
 # assertion/log lines in both -v and non--v order, distinct *.go:<line>: sites
 # and failure cues inside log-forwarder bursts, plus brief context after
@@ -710,8 +718,16 @@ list_pkg_tests() {
 
 run_go_phase() {
   local rc=0
+  log_shard_dir
   supervise "package tests" "$shard_budget" "$log_dir/packages.log" "$@" || rc=$?
   cat "$log_dir/packages.log"
+  if (( rc != 0 )); then
+    print_failure_summary "$log_dir/packages.log"
+    if [[ -s "$log_dir/packages.log" ]] && grep -qE '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log"; then
+      echo "[ci-test-shard] failing tests/packages (last 40):"
+      grep -E '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log" | tail -n 40 || true
+    fi
+  fi
   exit "$rc"
 }
 
@@ -745,6 +761,7 @@ run_binary() { cd "$1" && shift && exec "$@"; }
 run_test_batches() {
   local pkg="$1"
   shift
+  log_shard_dir
   local names=()
   while (( $# > 0 )) && [[ "$1" != -- ]]; do
     names+=("$1")

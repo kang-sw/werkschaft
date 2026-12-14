@@ -500,12 +500,10 @@ func (h *harness) state(id string) State {
 	return st
 }
 
-// eventually polls cond until it holds or fifteen seconds pass. The longer
-// bound keeps coordination tests from timing out under a loaded CI runner.
+// eventually polls cond until it holds or the global wait budget expires.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	// Preserve the recovery fixture's local budget; loaded CI gets 45s.
-	wstestutil.WaitFor(t, 15*time.Second, what, func() (bool, string) {
+	wstestutil.Wait(t, what, func() (bool, string) {
 		return cond(), what + " not yet observed"
 	})
 }

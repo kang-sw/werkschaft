@@ -90,7 +90,7 @@ func dashboardTestControlEnv(key string) bool {
 		"WS_SHELL_TOPBAR_SHOTS", "WS_SHELL_VANISH_SHOTS", "WS_SM_STUDIO_SHOTS",
 		"WS_STDERR_CHILD", "WS_STDERR_NO_PANIC", "WS_STREAM_SHOT_DIR",
 		"WS_STUDIO_CAPTURE_DIR", "WS_STUDIO_LAYOUT_SHOTS", "WS_SUMMARY_RENDER_OUTPUT",
-		"WS_TERMINAL_MEASURE", "WS_TEST_AGY_POOL_PROBE", "WS_TICKETMAP_SHOTS",
+		"WS_TERMINAL_MEASURE", "WS_TEST_AGY_POOL_PROBE", "WS_TEST_WAIT_TIMEOUT", "WS_TICKETMAP_SHOTS",
 		"WS_TIER_ROUTING_SHOTS", "WS_TOOLBAR_CAPTURES", "WS_UPDATE_BOARD_JSON_GOLDEN", "WS_USERCMD_SHOTS",
 		"WS_UX_CAPTURES", "WS_VIEWED_PERF_PLAYWRIGHT", "WS_VIEW_FULLSCREEN_ARTIFACTS",
 		"WS_VRM0_SAMPLE", "WS_VRM1_SAMPLE", "WS_VRM_TEST_PHASE",
@@ -99,4 +99,13 @@ func dashboardTestControlEnv(key string) bool {
 		return true
 	}
 	return false
+}
+
+func TestControlEnvPreservesTestWaitTimeout(t *testing.T) {
+	if !dashboardTestControlEnv("WS_TEST_WAIT_TIMEOUT") {
+		t.Fatal(`dashboardTestControlEnv("WS_TEST_WAIT_TIMEOUT") = false, want true`)
+	}
+	if dashboardTestControlEnv("WS_UNRELATED_SCRUB_CHECK") {
+		t.Fatal(`dashboardTestControlEnv("WS_UNRELATED_SCRUB_CHECK") = true, want false`)
+	}
 }

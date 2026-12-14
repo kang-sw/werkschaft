@@ -653,7 +653,7 @@ func TestMemStoreHeldRingDoesNotStallOtherRootsOrRepeatTheWait(t *testing.T) {
 		t.Fatal("held open completed before other root send")
 	default:
 	}
-	wstestutil.WaitFor(t, 45*time.Second, "held open timeout", func() (bool, string) {
+	wstestutil.Wait(t, "held open timeout", func() (bool, string) {
 		select {
 		case err := <-failed:
 			if err == nil || !strings.Contains(err.Error(), "held by another process") {

@@ -165,7 +165,6 @@ type hostedJob struct {
 	metadataBytes                   int64
 	retentionGlobal, retentionOwner retentionLink
 	hudSummary                      *HostedSummary // Last indexed base summary; protected by h.mu.
-	callReason                      string         // Live-only call description; never part of the durable row.
 
 	remoteCleanupPending bool // Proof is census-ineligible until a terminal store write succeeds.
 

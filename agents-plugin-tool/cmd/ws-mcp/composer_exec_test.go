@@ -303,12 +303,14 @@ func TestComposerExecConvertsPastTheWindowAndMakesTheIDVisibleFirst(t *testing.T
 	if len(runner.hands) == 0 || !strings.HasPrefix(runner.hands[0], job.ExecID+"|") || !strings.Contains(runner.hands[0], "ran past") {
 		t.Fatalf("the id was not visible in the pending input: %v", runner.hands)
 	}
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case n := <-sessions.recordingSessions.notices:
 		if !strings.HasPrefix(n, "exec:"+job.ExecID+":exit|") || !strings.Contains(n, "late") {
 			t.Fatalf("notice = %q", n)
 		}
-	case <-time.After(10 * time.Second):
+	case <-timer.C:
 		t.Fatal("the ordinary completion notice never came")
 	}
 	sessions.mu.Lock()
@@ -378,6 +380,7 @@ func TestComposerExecGenerationInterleavingsFromZero(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "reopened") {
 			t.Fatalf("launch across the revival = %v", err)
 		}
+		// testwait:allow-negative negative check confirming no leaked subprocess creates marker after refused launch
 		time.Sleep(200 * time.Millisecond)
 		if _, statErr := os.Stat(marker); statErr == nil {
 			t.Fatal("the command ran on the revived generation")
@@ -400,12 +403,14 @@ func TestComposerExecRefusedHandOffLeavesTheOrdinaryNotice(t *testing.T) {
 	if err != nil || !job.Async || job.Terminal() {
 		t.Fatalf("converted job = %+v, %v", job, err)
 	}
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case n := <-sessions.recordingSessions.notices:
 		if !strings.HasPrefix(n, "exec:"+job.ExecID+":exit|") || !strings.Contains(n, job.ExecID) {
 			t.Fatalf("notice = %q", n)
 		}
-	case <-time.After(10 * time.Second):
+	case <-timer.C:
 		t.Fatal("the ordinary notice never came after a refused hand-off")
 	}
 	if len(runner.hands) != 0 {
@@ -444,6 +449,7 @@ func TestComposerJobUserStopHandsAStoppedReceiptAndWakesNothing(t *testing.T) {
 	select {
 	case n := <-sessions.recordingSessions.notices:
 		t.Fatalf("a `!` job's stop woke the agent: %q", n)
+	// testwait:allow-negative negative check confirming user-stopped composer job emits no steered notice
 	case <-time.After(300 * time.Millisecond):
 	}
 	if _, err := c.StopByUser("other", job.ExecID); !errors.Is(err, execjob.ErrExecNotFound) {

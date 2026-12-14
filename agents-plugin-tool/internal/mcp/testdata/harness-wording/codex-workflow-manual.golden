@@ -57,6 +57,8 @@ When a choice is subtle, ambiguous, or hinges on those user trade-offs, **ask ex
 
 For structured explanations, comparisons, diagnoses, and diagrams, use `<ws:view>` by default (see `# Interactive views`; if absent, read `ws/convention.read(name: "ws-view")`); keep short confirmations plain.
 
+Unpack concepts, effects, and policy trade-offs in plain language rather than assuming recalled paths or symbols; cite code only as grounding.
+
 ### Spawning helpers
 
 - Use **Bundled launch** `ops-runner[:<size>]` for commands and `prose-writer[:<size>]` for reader prose, passing `authority: "workdir-write"` explicitly (including fallback and native host permissions); keep code on implementation playbooks.

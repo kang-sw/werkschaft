@@ -553,12 +553,25 @@ verification (~2–5 min):
 
 ## JS/TS and Playwright test timeouts
 
-New JS/TS/Playwright tests (under `frontend/`, `internal/wsdashboard/assets/`,
-`internal/wswhiteboard/assets/`, or `*_browser_test.go`) follow the same
-unified-timeout mandate: do not hardcode `<=15s` `setDefaultTimeout`, fixed
-`page.waitForTimeout` sleeps (except under the shared-constant
-`// testwait:allow-negative <reason>` settle/quiescence exception), or
-`node:test` `{ timeout: 5000 }`-style per-test literals. Use condition-based
-waits and inherited harness defaults; see
-[frontend-authoring.md](frontend-authoring.md) for the full rule, compliant
-form, and settle/quiescence exception.
+JS/TS/Playwright tests use the zero-dependency shared helpers in
+`internal/wstestutil/js/testwait.{cjs,mjs,d.mts}` (`waitBudgetMs`,
+`suiteBudgetMs`, `waitMode`, `applyDefaultTimeouts`, `shortTimeoutMs`,
+`waitUntil`), which propagate `WS_TEST_WAIT_TIMEOUT` (Go duration such as
+`2m`/`90s`/`500ms` or positive integer ms) and match Go's `CI` truthiness
+(`60_000` ms local / `180_000` ms CI; `240_000` / `480_000` ms for
+`suiteBudgetMs`).
+
+The automated AST guard `TestJSTestwaitRatchet` (`internal/frontendcontract`,
+wired into default Go CI and `frontend`'s `npm run verify`) rejects numeric
+timeout literals, local numeric constants, and `CI ? A : B` ternaries across
+Playwright (`setDefaultTimeout`, `setDefaultNavigationTimeout`, action/locator/expect
+`{ timeout }`), `node:test` (`test`/`describe`/`it` `{ timeout }`), and
+child-process (`spawnSync`/`execFileSync`/`execSync`/`execFile`/`exec`
+`{ timeout }`), as well as `page.waitForTimeout(...)` and non-zero
+`setTimeout(..., >0)` (`0`-delay yields, `vm` CPU-loop `{ timeout }`, and
+fake-clock `setTimeout` methods are exempt). Only omitted/inherited defaults,
+sanctioned helpers, `// testwait:allow-negative <reason>` (with a shared named
+constant, never a numeric literal), and `// testwait:allow <reason>` (for
+real-timer-mechanism fixtures) are permitted. See
+[frontend-authoring.md](frontend-authoring.md) for the full helper API and scan
+surface details.

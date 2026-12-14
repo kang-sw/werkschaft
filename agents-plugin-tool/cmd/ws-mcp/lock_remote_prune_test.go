@@ -116,18 +116,17 @@ func TestPruneHourlyAndConcurrentGate(t *testing.T) {
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	joined := make(chan struct{})
+	ctx, cancel := wstestutil.WaitContext(t)
 	t.Cleanup(func() {
 		unblock()
 		wstestutil.WaitSignal(t, "prune worker joined", joined)
+		cancel()
 	})
-	deadline := wstestutil.Deadline(t, 0)
 	o.BeforeAdmission = func() {
 		close(entered)
-		timer := time.NewTimer(time.Until(deadline))
-		defer timer.Stop()
 		select {
 		case <-release:
-		case <-timer.C:
+		case <-ctx.Done():
 			t.Error("prune admission gate was not released")
 		}
 	}

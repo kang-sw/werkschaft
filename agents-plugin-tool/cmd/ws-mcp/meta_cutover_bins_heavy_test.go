@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 )
 
 var (
@@ -74,7 +76,7 @@ func cutoverTestBins(t *testing.T) (oldBin, newBin string) {
 			return
 		}
 		oldSource := filepath.Join(srcRoot, "agents-plugin-tool")
-		python, prefix, err := agentMCPPython("", runtime.GOOS == "windows", exec.LookPath)
+		python, prefix, err := pythonresolve.Resolve(runtime.GOOS, os.Getenv, nil, nil)
 		if err != nil {
 			cutoverBinsErr = fmt.Errorf("find Python for pinned package assets: %w", err)
 			return

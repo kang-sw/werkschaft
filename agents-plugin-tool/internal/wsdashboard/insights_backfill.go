@@ -113,7 +113,7 @@ func (d *Daemon) insightsBackfill(h *insightsHost, id string) {
 		}
 		if _, ok := h.registrations[id]; !ok {
 			insightsFileOperation("registration-read")
-			if reg, err := ReadRegistration(d.dir, id); err == nil {
+			if reg, err := d.registrationFallback(id, true); err == nil {
 				h.registrations[id] = reg
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				d.logInsights("registration %s: %v", id, err)

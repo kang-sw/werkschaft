@@ -13,11 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -37,6 +39,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 
 	oldBin, newBin := cutoverTestBins(t)
 	env, dir := envWithManifest(t, true)
+	pyBin, pyPrefix, env := withCutoverPython(t, env)
 	env = writeFakeClaudeOnPath(t, env)
 	repo := initCutoverGitRepo(t, filepath.Join(t.TempDir(), "repo"))
 
@@ -111,13 +114,13 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		"import sys\ndata = sys.stdin.read()\nwith open(%q, 'a', encoding='utf-8') as f:\n    f.write(data.strip() + '\\n')\n",
 		hookLog,
 	)))
-	pyBin, err := exec.LookPath("python3")
-	if err != nil {
-		t.Fatalf("python3 required for hook test: %v", err)
-	}
+	hookCmd := make([]string, 0, 2+len(pyPrefix))
+	hookCmd = append(hookCmd, pyBin)
+	hookCmd = append(hookCmd, pyPrefix...)
+	hookCmd = append(hookCmd, hookScript)
 	hooksDoc := map[string]any{
 		"hooks": []map[string]any{{
-			"command": []string{pyBin, hookScript},
+			"command": hookCmd,
 			"scope":   wstrackerhook.ScopeAll,
 		}},
 	}
@@ -157,7 +160,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	if stCode != http.StatusOK {
 		t.Fatalf("send heldLead on oldPre: status=%d body=%s", stCode, body)
 	}
-	waitHeldTurnDone(t, oldPre.ep, preCookie, dir, heldLeadID, 15*time.Second)
+	waitHeldTurnDone(t, oldPre.ep, preCookie, dir, heldLeadID)
 
 	// 2. Spawn a real held Claude child worker at meDir with tracker-child-writer!
 	// Keep its turn active across oldPre -> newD1 -> oldPost using a gate file
@@ -196,7 +199,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	if stCode != http.StatusOK {
 		t.Fatalf("send childHeld on oldPre: status=%d body=%s", stCode, body)
 	}
-	waitAgentState(t, oldPre.ep, preCookie, childHeldID, 15*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, oldPre.ep, preCookie, childHeldID, func(s wsagent.State) bool {
 		rec, err := wsagent.ReadRecord(dir, childHeldID)
 		return s.Process && s.Status == wsagent.StatusRunning && err == nil && rec.TurnOpen
 	})
@@ -320,15 +323,15 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		}
 	})
 	newCookie1 := daemonCookie(t, newD1.ep)
-	waitAgentState(t, newD1.ep, newCookie1, heldLeadID, 10*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, newD1.ep, newCookie1, heldLeadID, func(s wsagent.State) bool {
 		return s.Process
 	})
-	waitAgentState(t, newD1.ep, newCookie1, childHeldID, 10*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, newD1.ep, newCookie1, childHeldID, func(s wsagent.State) bool {
 		return s.Process && s.Status == wsagent.StatusRunning
 	})
 
 	// Confirm new daemon imported values cleanly.
-	waitAgentState(t, newD1.ep, newCookie1, leadWithPermID, 5*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, newD1.ep, newCookie1, leadWithPermID, func(s wsagent.State) bool {
 		return s.PermissionLevel == wsagent.PermissionWorkdirWrite
 	})
 	stCode, body = daemonJSON(t, newD1.ep, newCookie1, http.MethodGet, "/s/"+leadWithPermID+"/hiring", nil)
@@ -430,10 +433,10 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	oldCookie := daemonCookie(t, oldPost.ep)
 
 	// 3a. Old daemon started cleanly with fenced children present AND rejoined live holders!
-	waitAgentState(t, oldPost.ep, oldCookie, heldLeadID, 15*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, oldPost.ep, oldCookie, heldLeadID, func(s wsagent.State) bool {
 		return s.Process
 	})
-	waitAgentState(t, oldPost.ep, oldCookie, childHeldID, 15*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, oldPost.ep, oldCookie, childHeldID, func(s wsagent.State) bool {
 		return s.Process && s.Status == wsagent.StatusRunning
 	})
 	// Sending a turn to the ALREADY-HELD lead still works despite fenced permission.json!
@@ -445,7 +448,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	// (including originally absent permission.json on leadNoPerm and workerNoPerm!).
 	// Confirm workerNoPerm ALREADY surfaces invalid permission_level from its
 	// newly-fenced permission.json on load, and refuses fresh launch on /send.
-	waitAgentState(t, oldPost.ep, oldCookie, workerNoPermID, 5*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, oldPost.ep, oldCookie, workerNoPermID, func(s wsagent.State) bool {
 		return !s.Process && strings.Contains(strings.ToLower(s.Error), "permission")
 	})
 	for _, tc := range []struct{ name, id string }{
@@ -456,7 +459,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		// Trigger launch attempt via /send; old daemon refuses launch with permission/profile fence error.
 		code, resp := daemonJSON(t, oldPost.ep, oldCookie, http.MethodPost, "/agents/"+tc.id+"/send", map[string]any{"text": "try fresh launch"})
 		if code == http.StatusOK {
-			st := waitAgentState(t, oldPost.ep, oldCookie, tc.id, 10*time.Second, func(s wsagent.State) bool {
+			st := waitAgentState(t, oldPost.ep, oldCookie, tc.id, func(s wsagent.State) bool {
 				return s.Error != "" && !s.Process
 			})
 			lowerErr := strings.ToLower(st.Error)
@@ -508,6 +511,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	if out, errOut, err := runWSMCP(t, oldBin, env, repo, "call", "tracker.update", string(writeWhileOldArgs)); err != nil {
 		t.Fatalf("top-level lead tracker write during old daemon: %v\n%s\n%s", err, out, errOut)
 	}
+	// testwait:allow-negative the pinned pre-cutover binary exposes no hook-dispatch barrier, so a bounded quiescence window is the only evidence it ran no tracker hooks
 	time.Sleep(600 * time.Millisecond)
 	if hookLogAfter, _ := os.ReadFile(hookLog); !bytes.Equal(hookLogAfter, hookLogBefore) {
 		t.Fatalf("old daemon ran tracker hooks while legacy tracker-hooks.json was absent: %q", hookLogAfter)
@@ -533,7 +537,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		{childHeldID, "tracker-child-writer"},
 		{supportID, wsagent.SupportProfileClaude},
 	} {
-		st := waitAgentState(t, newD2.ep, newCookie2, tc.id, 5*time.Second, func(s wsagent.State) bool {
+		st := waitAgentState(t, newD2.ep, newCookie2, tc.id, func(s wsagent.State) bool {
 			return s.Profile == tc.wantProfile && s.Status != wsagent.StatusClosed && s.ClosedAt == ""
 		})
 		if st.Profile != tc.wantProfile || st.Status == wsagent.StatusClosed || st.ClosedAt != "" {
@@ -544,7 +548,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	if stCode != http.StatusOK || !strings.Contains(string(body), `"enabled":true`) {
 		t.Fatalf("re-upgrade hiring = (%d, %s), want enabled:true", stCode, body)
 	}
-	waitAgentState(t, newD2.ep, newCookie2, leadWithPermID, 5*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, newD2.ep, newCookie2, leadWithPermID, func(s wsagent.State) bool {
 		return s.PermissionLevel == wsagent.PermissionWorkdirWrite
 	})
 
@@ -557,7 +561,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	if out, errOut, err := runWSMCP(t, newBin, env, repo, "call", "tracker.update", string(fireArgs)); err != nil {
 		t.Fatalf("post-reupgrade tracker.update: %v\n%s\n%s", err, out, errOut)
 	}
-	waitForFileContains(t, hookLog, "post-reupgrade-hook-fire", 15*time.Second)
+	waitForFileContains(t, hookLog, "post-reupgrade-hook-fire")
 
 	// Edit tracker-hooks-v2.json (change due_soon_hours) and wait for the 10s
 	// fileCheckInterval reload, then confirm reload fires only the NEW event
@@ -568,21 +572,20 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	hooksDoc2 := map[string]any{
 		"due_soon_hours": 12,
 		"hooks": []map[string]any{{
-			"command": []string{pyBin, hookScript},
+			"command": hookCmd,
 			"scope":   wstrackerhook.ScopeAll,
 		}},
 	}
 	hooksBytes2, _ := json.Marshal(hooksDoc2)
 	writeLegacyFile(t, filepath.Join(dir, wsmeta.TrackerHooksWitnessName), append(hooksBytes2, '\n'))
-	for end := wstestutil.Deadline(t, 15*time.Second); time.Now().Before(end); {
-		if raw, err := os.ReadFile(dlogPath); err == nil && strings.Count(string(raw), "tracker-hooks-v2.json loaded") > loadsBefore {
-			break
+	wstestutil.Wait(t, "tracker-hooks-v2.json reload", func() (bool, string) {
+		raw, err := os.ReadFile(dlogPath)
+		if err != nil {
+			return false, err.Error()
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if raw, _ := os.ReadFile(dlogPath); strings.Count(string(raw), "tracker-hooks-v2.json loaded") <= loadsBefore {
-		t.Fatalf("timed out waiting for tracker-hooks-v2.json reload (loadsBefore=%d)", loadsBefore)
-	}
+		loads := strings.Count(string(raw), "tracker-hooks-v2.json loaded")
+		return loads > loadsBefore, fmt.Sprintf("loads=%d loadsBefore=%d", loads, loadsBefore)
+	})
 	fireArgs2, _ := json.Marshal(map[string]any{
 		"session_key": topLeadKey,
 		"commands":    fmt.Sprintf(`<tk:store name="me"><tk:comment.add item="%s">post-reload-hook-fire</tk:comment.add></tk:store>`, meItemID),
@@ -590,7 +593,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	if out, errOut, err := runWSMCP(t, newBin, env, repo, "call", "tracker.update", string(fireArgs2)); err != nil {
 		t.Fatalf("post-reload tracker.update: %v\n%s\n%s", err, out, errOut)
 	}
-	waitForFileContains(t, hookLog, "post-reload-hook-fire", 15*time.Second)
+	waitForFileContains(t, hookLog, "post-reload-hook-fire")
 	rawLog, _ := os.ReadFile(hookLog)
 	if strings.Count(string(rawLog), "post-reupgrade-hook-fire") != 1 {
 		t.Fatalf("hook reload replayed earlier event (progress not preserved):\n%s", rawLog)
@@ -610,6 +613,7 @@ func TestMetaCutoverZeroLegacyWritesAndReupgradeFromSQLite(t *testing.T) {
 
 	_, newBin := cutoverTestBins(t)
 	env, dir := envWithManifest(t, true)
+	_, _, env = withCutoverPython(t, env)
 	env = writeFakeClaudeOnPath(t, env)
 	repo := initCutoverGitRepo(t, filepath.Join(t.TempDir(), "repo"))
 	leadKey := mintKeyWithEnv(t, env, repo, true)
@@ -695,7 +699,7 @@ func TestMetaCutoverZeroLegacyWritesAndReupgradeFromSQLite(t *testing.T) {
 
 	// Wait for the daemon's async initial index refresh to load leadID before
 	// calling session-indexed routes (/s/<id>/label).
-	wstestutil.WaitFor(t, 15*time.Second, "lead session indexed after cutover", func() (bool, string) {
+	wstestutil.Wait(t, "lead session indexed after cutover", func() (bool, string) {
 		code, body := daemonJSON(t, d1.ep, cookie, http.MethodGet, "/s/"+leadID+"/manuals", nil)
 		return code == http.StatusOK, fmt.Sprintf("%d %s", code, strings.TrimSpace(string(body)))
 	})
@@ -720,7 +724,7 @@ func TestMetaCutoverZeroLegacyWritesAndReupgradeFromSQLite(t *testing.T) {
 	if code, body := daemonJSON(t, d1.ep, cookie, http.MethodPost, "/agents/"+leadID+"/send", map[string]any{"text": "advance holder cursor"}); code != http.StatusOK {
 		t.Fatalf("POST send: %d %s", code, body)
 	}
-	waitHeldTurnDone(t, d1.ep, cookie, dir, leadID, 15*time.Second)
+	waitHeldTurnDone(t, d1.ep, cookie, dir, leadID)
 	d1.stop(t)
 
 	// Assert ZERO legacy bundled publications during mutations or shutdown!
@@ -744,7 +748,7 @@ func TestMetaCutoverZeroLegacyWritesAndReupgradeFromSQLite(t *testing.T) {
 	// Re-upgrade (restart new daemon): must restore strictly from SQLite alone!
 	d2 := startCutoverDaemon(t, newBin, env, dir, postCutoverVersion)
 	cookie2 := daemonCookie(t, d2.ep)
-	waitAgentState(t, d2.ep, cookie2, leadID, 10*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, d2.ep, cookie2, leadID, func(s wsagent.State) bool {
 		return s.PermissionLevel == wsagent.PermissionReadOnly && s.Process
 	})
 	if code, body := daemonJSON(t, d2.ep, cookie2, http.MethodGet, "/rail/memos?workspace="+url.QueryEscape(repo), nil); code != http.StatusOK || !strings.Contains(string(body), "SQLite memo") {
@@ -778,4 +782,64 @@ func TestMetaCutoverZeroLegacyWritesAndReupgradeFromSQLite(t *testing.T) {
 			t.Fatalf("shared contract %s modified: got=%q want=%q err=%v", p, got, want, err)
 		}
 	}
+}
+
+func cutoverEnvLookup(env []string) func(string) string {
+	return func(key string) string {
+		for i := len(env) - 1; i >= 0; i-- {
+			k, v, ok := strings.Cut(env[i], "=")
+			if !ok {
+				continue
+			}
+			if k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
+				return v
+			}
+		}
+		return ""
+	}
+}
+
+func prependCutoverEnvPath(env []string, dir string) []string {
+	if dir == "" || dir == "." {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	replaced := false
+	for _, entry := range env {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok && (k == "PATH" || (runtime.GOOS == "windows" && strings.EqualFold(k, "PATH"))) {
+			if v != "" {
+				out = append(out, k+"="+dir+string(os.PathListSeparator)+v)
+			} else {
+				out = append(out, k+"="+dir)
+			}
+			replaced = true
+		} else {
+			out = append(out, entry)
+		}
+	}
+	if !replaced {
+		out = append(out, "PATH="+dir)
+	}
+	return out
+}
+
+// withCutoverPython resolves a Python >= 3.10 interpreter via pythonresolve
+// and configures env so both WS_MCP_HOLDER_PYTHON and PATH (ahead of system
+// directories like /usr/bin) select it, before writeFakeClaudeOnPath prepends
+// the fake claude binDir.
+func withCutoverPython(t *testing.T, env []string) (string, []string, []string) {
+	t.Helper()
+	pyBin, pyPrefix, err := pythonresolve.Resolve(runtime.GOOS, cutoverEnvLookup(env), nil, nil)
+	if err != nil {
+		t.Skipf("no Python >= 3.10 interpreter available: %v", err)
+	}
+	if !filepath.IsAbs(pyBin) {
+		if abs, err := exec.LookPath(pyBin); err == nil {
+			pyBin = abs
+		}
+	}
+	env = setEnvKey(env, pythonresolve.Env, pyBin)
+	env = prependCutoverEnvPath(env, filepath.Dir(pyBin))
+	return pyBin, pyPrefix, env
 }
