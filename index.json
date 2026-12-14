@@ -626,7 +626,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T23:04:06Z"
+        "touched_at": "2026-12-14T23:04:42Z",
+        "impl": {
+          "branch": "impl/develop/march-juice-lung"
+        }
       }
     },
     "261215-feat-ws-view-chart-local-json-snapshot": {
