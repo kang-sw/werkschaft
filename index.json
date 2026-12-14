@@ -429,7 +429,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T14:35:33Z"
+        "touched_at": "2026-12-14T14:36:05Z",
+        "impl": {
+          "branch": "impl/develop/shout-smoky-banjo"
+        }
       }
     },
     "261214-feat-capture-shared-drawing-annotation": {
