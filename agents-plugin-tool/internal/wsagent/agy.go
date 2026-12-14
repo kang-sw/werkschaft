@@ -294,12 +294,33 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	// --process-per-session, which is only needed for client-configured HTTP
 	// MCP servers) under an isolated --gemini-dir so Reset can reuse the
 	// resident process via session/new.
-	args := agyLaunchArgs(pre, spec)
+	slotHome := agySlotHome(spec)
+	rawEnv := harnessBinaryEnvironmentFor(agyEnv(spec), resolvedBinary, spec.binaryResolver)
+	var args []string
+	var cmdDir string
+	var cmdEnv []string
+	if agyShardEligible(spec, rawEnv) {
+		args = agyShardLaunchArgs(pre, slotHome)
+		cmdDir = agyShardNeutralDir()
+		cmdEnv = agyScrubHostedSessionEnv(rawEnv)
+		resolvedArgv := append([]string{command}, args...)
+		key := agyBuildShardKey(spec, resolvedArgv, slotHome, cmdEnv)
+		releaseShardGate, err := agyAcquireShardSlot(ctx, key.Slot)
+		if err != nil {
+			return nil, fmt.Errorf("agy backend: %w", err)
+		}
+		defer releaseShardGate()
+		spec.Holder.shardKey = &key
+	} else {
+		args = agyLaunchArgs(pre, spec)
+		cmdDir = spec.workDir()
+		cmdEnv = rawEnv
+	}
 	// Both roles use the user's agy home and default agent. A rejoin
 	// attaches to the running process; startChild ignores cmd.
 	cmd := exec.Command(command, args...)
-	cmd.Dir = spec.workDir()
-	cmd.Env = harnessBinaryEnvironmentFor(agyEnv(spec), resolvedBinary, spec.binaryResolver)
+	cmd.Dir = cmdDir
+	cmd.Env = cmdEnv
 	if spec.Holder != nil {
 		spec.Holder.ringSkip = agyRingSkip
 		spec.Holder.ringPulse = agyRingPulse
@@ -308,7 +329,7 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 			spec.Holder.http2Capture = &wsholder.HTTP2Capture{Path: spec.Lead.FrameTrace, MaxBytes: agyFrameCaptureMaxBytes}
 		}
 	}
-	m := newACPMapper(spec.SessionID, agyDialect{slotHome: agySlotHome(spec)})
+	m := newACPMapper(spec.SessionID, agyDialect{slotHome: slotHome})
 	// Set before startChild: a rejoin's holder replay maps through m too.
 	m.lead = spec.Lead != nil
 	m.ephemeral = spec.Ephemeral
