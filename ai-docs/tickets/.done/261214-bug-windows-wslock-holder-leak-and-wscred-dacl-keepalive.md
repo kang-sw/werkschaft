@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6f29b7185c93e55a
 sage-review-completeness-reviewed: 6f29b7185c93e55a
+completed: 2026-12-14
 ---
 
 # Fix Windows wslock In-Process Core Holder Handle Leak, windowsDomain.Empty() Parity, and wscred DACL KeepAlive
@@ -100,3 +101,35 @@ During `v0.55.7` Pre-Final-Gate CI (`ws-mcp-ci` Run `#49178675884`), forensic di
 - Native Windows verification on ThinkPad (`ai-docs/manuals/local-machine-context.local.md`, gitignored via `ai-docs/**/*.local.md`; present in the main checkout, not in pooled worktrees) passes:
   - `go test -race -count=1 -run TestLockControllerRetainedResult ./cmd/ws-mcp/`
   - `go test -race -count=1 ./internal/wslock/... ./internal/wscred/...`
+
+### Result (7eab53702f) - 2026-12-14
+
+**Landed** (`678858d054..7eab53702f`):
+
+- `574b4691` — `internal/wslock/lock.go`: exported `(*Lease).Abandon() error` per Decision (3827) and sentinel `ErrLeaseAbandoned`. Abandon joins the elastic QoS monitor, stops the heartbeat, closes the sampler and `a.file` (counted via `io.closes`), marks the lease abandoned and clears `Lock.busy`. It never calls `domainEmpty` or `finish`, so the held record and queue gate stay on disk for dead-holder reaping. `ReleaseContext` on an abandoned lease returns `ErrLeaseAbandoned` before any proof. A new `stopHeartbeat` (`stopOnce`) is shared by the acquisition-failure path, `ReleaseContext` and `Abandon`, so `a.stop` is never double-closed. `cmd/ws-mcp/lock.go` defers `lease.Abandon()` right after a successful `AcquireWithOptions` (LIFO before `l.Close`). `Lock.Close`'s `ErrBusy` guard is unchanged.
+- `02bc0fbb` — tests. `internal/wslock/abandon_test.go` covers: Abandon closes resources and keeps the record; `ReleaseContext` after Abandon returns `ErrLeaseAbandoned`; Abandon after Release is a no-op. `TestLockControllerRetainedResult` swaps its deferred late release for a direct assertion, using a `releasedInCore` column that is true only for `late-proof`. New `cmd/ws-mcp/lock_abandon_test.go` `TestLockControllerAbnormalExitClosesLockHandles` captures the lock through `hooks.Waiting` and asserts balanced `CountFileIO` opens/closes (4/4), a second `l.Close()` returning `os.ErrClosed`, and the late release returning `ErrLeaseAbandoned`.
+- `7c9b06c3` — `internal/wslock/domain_windows.go`: `windowsDomain.emptyProven` latches only on `jobGone && probeLocked() == Dead` (in `Empty()` and in the `fence` `job == 0` branch), or on a fence success with the job empty and the supervisor proven exited (`procDead`, or `WAIT_OBJECT_0` on a real handle). It never latches on zero job accounting alone or on the `exited` default when `proc == 0`. `Empty()` checks the latch before `closed`. Windows tests: `TestWindowsDomainEmptyAfterCloseOnceProven`, `TestWindowsDomainEmptyAfterCloseUnproven`, `TestWindowsLeaseReleaseAfterDomainCloseOnceProven`, `TestWindowsFenceLatchesEmptyProvenOnlyOnProvenExit`.
+- `7eab5370` — `internal/wscred/private_file_windows.go`: `ownerOnlyDACL` now returns `(dacl, sd, err)` through a shared `buildOwnerOnlyDACL(aceFlags)`; the SDDL strings are unchanged. `runtime.KeepAlive(sd)` runs after `SetNamedSecurityInfo` in both `RestrictPrivateFile` and `RestrictPrivateDir`. This is explicit-lifetime hardening, not a crash fix. Windows tests: `TestRestrictPrivateFileAppliesOwnerOnlyDACL`, and `TestRestrictPrivateDirAppliesInheritableOwnerOnlyDACL` (checks `OICI` flags and the ACE a child file inherits). `TestCredentialFileIsOwnerOnly` now uses the shared assertion helper.
+
+**Verification:**
+
+- macOS at `7eab53702f`, all exit 0, 0 warnings:
+  - `go vet` and `GOOS=windows go vet` over `./cmd/ws-mcp/... ./internal/wslock/... ./internal/wscred/...`
+  - `go test -race -count=1 ./internal/wslock/... ./internal/wscred/...` (ok 35.9s / 4.2s)
+  - `go test -race -count=1 -run 'TestLockControllerRetainedResult|TestLock' ./cmd/ws-mcp/` (ok 490.0s)
+  - `go test -run TestTestwaitRatchet ./internal/wstestutil/` (ok)
+  - `gofmt -l` lists only the already-unformatted `internal/wscred/extensions.go` and `internal/wscred/account_slots_pirpc_test.go`, both untouched here.
+- Native Windows on the ThinkPad (DESKTOP-3SUVUA9, go1.26.2 windows/amd64, `-race` through a portable WinLibs MinGW gcc 16.2.0 placed in a unique `%TEMP%` dir and used only through per-command `PATH`; the dir was removed afterwards), at `7eab53702f`:
+  - `go vet` (exit 0)
+  - `go test -race -count=1 ./internal/wslock/... ./internal/wscred/...` (ok 56.6s / 6.3s)
+  - `go test -race -count=1 -v -run '^(TestLockControllerRetainedResult|TestLockControllerAbnormalExitClosesLockHandles|TestLockControllerReleaseAfterPayloadStopHasLiveBudget)$' ./cmd/ws-mcp/`: all 10 `TestLockControllerRetainedResult` subtests PASS, which clears the `t.TempDir()` sharing violation.
+  - A verbose re-run confirmed every new Windows-only and Abandon test PASSes rather than skips.
+
+**Decisions:**
+
+- `ErrLeaseAbandoned` is a plain sentinel, not joined with `ErrDomainNotEmpty`, because Abandon makes no emptiness claim.
+- The `fence` `job == 0` branch (`jobGone && Dead`) also latches. It is the same evidence as `Empty()`'s latch branch.
+- Lite review was clean (0 Critical, 0 Important). Minors are noted but not changed:
+  - `released`/`abandoned` are unsynchronized; this matches the documented single-owner contract.
+  - Clearing `busy` would let the same `Lock` re-acquire while its abandoned record is still on disk. The controller closes the `Lock` right after.
+  - The fake-handle fence test relies on the injected stubs; it was verified natively on Windows.
