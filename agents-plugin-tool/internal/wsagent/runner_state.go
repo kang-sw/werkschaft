@@ -269,9 +269,22 @@ func (r *Runner) closedRecordState(rec Record) State {
 	return st
 }
 
+func (rec Record) bundleTier() string {
+	if rec.TierBundle == "" {
+		return ""
+	}
+	if rec.TierBundleTier != "" {
+		return rec.TierBundleTier
+	}
+	if !rec.Lead {
+		return rec.Tier
+	}
+	return ""
+}
+
 // Retained name check: ended state of retained Pi records (TestRetiredPiHoldersKeepRunning).
 func closedState(rec Record) State {
-	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
+	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
 	if rec.Lead {
 		if rec.ClosedAt != "" {
 			st.Lifecycle = wsdashboard.SessionPendingDeletion
