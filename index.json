@@ -434,7 +434,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T08:21:33Z"
+        "touched_at": "2026-12-14T08:21:51Z",
+        "impl": {
+          "branch": "impl/develop/runny-sniff-sushi"
+        }
       }
     },
     "261214-feat-latency-log-ui-and-server-ring": {
