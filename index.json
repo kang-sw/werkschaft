@@ -465,7 +465,14 @@
       }
     },
     "261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker": {
-      "registered_at": "2026-12-14T07:00:10Z"
+      "registered_at": "2026-12-14T07:00:10Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T22:51:57Z"
+      }
     },
     "261214-refactor-dashboard-rail-snapshot-cache-and-spawn-tree": {
       "registered_at": "2026-12-14T06:59:10Z",
