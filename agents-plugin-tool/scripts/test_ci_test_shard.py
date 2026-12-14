@@ -328,6 +328,102 @@ esac
         self.assertIn("--- FAIL: TestSecond (0.01s)", summary)
         self.assertIn("    second_test.go:7: second failure preserved", summary)
 
+    def test_failure_summary_preserves_run3_assertion_inside_log_forwarder_burst(self):
+        body = (
+            'echo "=== RUN   TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=wsmeta.Open ms=39"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=wsmeta.Cutover ms=40 site[wsmeta/capture_read.go:36:lstat]=18"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=wsmeta.Load ms=1"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=openAudit ms=0 site[wsauditstore/store.go:335:read_dir]=1"\n'
+            'i=1\n'
+            'while [ "$i" -le 15 ]; do\n'
+            '  echo "    werk_exec_replacement_test.go:35: dashboard: forwarder burst line $i"\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+            'echo "    werk_exec_replacement_test.go:358: timed out waiting for the first job\'s output (model calls 1, exec calls 1)"\n'
+            'echo "        detail: expected job state running"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=shutdown_agents ms=740"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=shutdown_index ms=0"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: MCP HTTP session closed (pid 0)"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=shutdown_meta ms=4951"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: shutdown setup_ms=0 close_total_ms=30996"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: stopped (pid 1384)"\n'
+            'echo "    werk_exec_replacement_test.go:35: dashboard: startup phase=shutdown_total ms=30996"\n'
+            'echo "--- FAIL: TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement (42.95s)"\n'
+            'echo "FAIL"\n'
+            'j=1\n'
+            'while [ "$j" -le 150 ]; do\n'
+            '  echo "trailing line $j"\n'
+            '  j=$((j + 1))\n'
+            'done\n'
+            'echo captured-output\n'
+            'exit 2\n'
+        )
+        out = self.run_case(body, expected=2)
+        summary = out[:out.index("trailing line 150")]
+        self.assertIn("--- FAIL: TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement (42.95s)", summary)
+        self.assertIn("dashboard: startup phase=wsmeta.Open ms=39", summary)
+        self.assertIn("indented lines omitted)", summary)
+        self.assertNotIn("forwarder burst line 8\n", summary)
+        self.assertIn("werk_exec_replacement_test.go:358: timed out waiting for the first job's output (model calls 1, exec calls 1)", summary)
+        self.assertIn("        detail: expected job state running", summary)
+        self.assertIn("dashboard: startup phase=shutdown_total ms=30996", summary)
+        self.assertLess(
+            summary.index("dashboard: startup phase=wsmeta.Open ms=39"),
+            summary.index("werk_exec_replacement_test.go:358: timed out waiting"),
+        )
+        self.assertLess(
+            summary.index("werk_exec_replacement_test.go:358: timed out waiting"),
+            summary.index("dashboard: startup phase=shutdown_total ms=30996"),
+        )
+
+    def test_failure_summary_preserves_distinct_site_without_cues_and_same_site_cue(self):
+        body = (
+            'echo "=== RUN   TestPassBurst"\n'
+            'p=1\n'
+            'while [ "$p" -le 20 ]; do\n'
+            '  echo "    werk_exec_replacement_test.go:35: passing burst $p"\n'
+            '  p=$((p + 1))\n'
+            'done\n'
+            'echo "--- PASS: TestPassBurst (0.01s)"\n'
+            'echo "=== RUN   TestBurstWithDistinctAndSameSiteCue"\n'
+            'i=1\n'
+            'while [ "$i" -le 8 ]; do\n'
+            '  echo "    werk_exec_replacement_test.go:35: startup $i"\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+            'echo "    werk_exec_replacement_test.go:35: same-site panic: unexpected nil state"\n'
+            'k=1\n'
+            'while [ "$k" -le 8 ]; do\n'
+            '  echo "    helper_test.go:88: secondary helper step $k"\n'
+            '  k=$((k + 1))\n'
+            'done\n'
+            'echo "    werk_exec_replacement_test.go:358: the model continued before a job started: {}"\n'
+            'm=1\n'
+            'while [ "$m" -le 12 ]; do\n'
+            '  echo "    werk_exec_replacement_test.go:35: shutdown $m"\n'
+            '  m=$((m + 1))\n'
+            'done\n'
+            'echo "--- FAIL: TestBurstWithDistinctAndSameSiteCue (1.23s)"\n'
+            'echo "FAIL"\n'
+            'j=1\n'
+            'while [ "$j" -le 150 ]; do\n'
+            '  echo "trailing line $j"\n'
+            '  j=$((j + 1))\n'
+            'done\n'
+            'echo captured-output\n'
+            'exit 2\n'
+        )
+        out = self.run_case(body, expected=2)
+        summary = out[:out.index("trailing line 150")]
+        self.assertNotIn("passing burst", summary)
+        self.assertIn("werk_exec_replacement_test.go:35: same-site panic: unexpected nil state", summary)
+        self.assertIn("helper_test.go:88: secondary helper step 1", summary)
+        self.assertIn("helper_test.go:88: secondary helper step 8", summary)
+        self.assertNotIn("secondary helper step 4\n", summary)
+        self.assertIn("werk_exec_replacement_test.go:358: the model continued before a job started: {}", summary)
+        self.assertIn("werk_exec_replacement_test.go:35: shutdown 12", summary)
+
 
 if __name__ == "__main__":
     unittest.main()
