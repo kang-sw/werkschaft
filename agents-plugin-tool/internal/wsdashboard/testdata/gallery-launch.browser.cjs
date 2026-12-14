@@ -341,12 +341,20 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
   console.log(done.map(d => 'ok  ' + d).join('\n'));
 })().catch(e => { console.error(e); process.exit(1); });
 
+// Production mounts render in a DedicatedWorker on a transferred OffscreenCanvas.
+// Page-side GL hooks cannot see that context, so the runs that introspect GL
+// (context counting, synthetic context loss, an unavailable WebGL2) force the
+// main-thread renderer with the test-only __wsSceneryRenderMode override; the
+// worker runs assert the transfer, the mirrors and zero main-thread Scenery rAF.
 async function sceneryAcceptance(browser, done) {
-  for (const mode of ['dark', 'light', 'reduced', 'unavailable']) {
+  const runs = [['dark', 'main'], ['dark', 'worker'], ['light', 'worker'], ['reduced', 'worker'], ['unavailable', 'main']];
+  for (const [mode, render] of runs) {
+    const label = mode + ' (' + render + ')';
     const context = await browser.newContext({viewport:{width:1280,height:800}, reducedMotion:mode === 'reduced' ? 'reduce' : 'no-preference'});
     await seed(context); await routeTerminal(context, []);
-    await context.addInitScript(unavailable => {
-      window.__contexts = 0;
+    await context.addInitScript(({unavailable, render}) => {
+      if (render === 'main') window.__wsSceneryRenderMode = 'main';
+      window.__contexts = 0; window.__transfers = 0; window.__sceneryRaf = 0;
       const original = HTMLCanvasElement.prototype.getContext, seen = new WeakSet();
       HTMLCanvasElement.prototype.getContext = function(type, ...args) {
         if (type === 'webgl2' && unavailable) return null;
@@ -354,7 +362,20 @@ async function sceneryAcceptance(browser, done) {
         if (type === 'webgl2' && gl && !seen.has(gl)) {seen.add(gl); window.__contexts++;}
         return gl;
       };
-    }, mode === 'unavailable');
+      const transfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+      if (transfer) HTMLCanvasElement.prototype.transferControlToOffscreen = function(...args) {
+        if (this.classList.contains('gl-scenery-canvas')) window.__transfers++;
+        return transfer.apply(this, args);
+      };
+      // Main-thread animation frames the Scenery bundle requests itself (its
+      // code is the immediate caller); shared layout-scheduler phases are not.
+      const raf = window.requestAnimationFrame;
+      window.requestAnimationFrame = function(cb) {
+        const caller = (new Error().stack || '').split('\n').slice(2).find(Boolean) || '';
+        if (/gallery-scenery[^/]*\.mjs/.test(caller)) window.__sceneryRaf++;
+        return raf.call(window, cb);
+      };
+    }, {unavailable: mode === 'unavailable', render});
     const errors = [], {tab, page} = await open(context, errors);
     await page.evaluate(theme => document.documentElement.setAttribute('data-theme', theme), mode === 'light' ? 'light' : 'dark');
     await plusDot(page).click();
@@ -369,8 +390,17 @@ async function sceneryAcceptance(browser, done) {
       await portal.waitFor({state:'visible'});
       await tab.waitForFunction(() => +document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.frames >= 1);
       assert.equal(await canvas.getAttribute('data-scenery-frames'), null, 'frame attribute must be absent');
-      assert.equal(await tab.evaluate(() => window.__contexts), 1);
+      if (render === 'main') {
+        assert.equal(await tab.evaluate(() => window.__contexts), 1);
+        assert.equal(await tab.evaluate(() => window.__transfers), 0, 'forced main thread keeps the canvas');
+      } else {
+        assert.equal(await tab.evaluate(() => window.__transfers), 1, label + ': the shell canvas moves to the worker');
+        assert.equal(await tab.evaluate(() => window.__contexts), 0, label + ': no main-thread WebGL context');
+        const lease = await tab.evaluate(() => window.wsActivityLease?.snapshot().owners['scenery-worker']?.entries.map(e => e.surface));
+        assert.deepEqual(lease, ['scenery:worker'], label + ': worker activity lease registered');
+      }
       assert.equal(await page.evaluate(() => window.__contexts), 0, 'framed sessions create no context');
+      assert.equal(await page.evaluate(() => window.__transfers), 0, 'framed sessions transfer no canvas');
       assert.equal(await page.locator('.gal-plus canvas').count(), 0);
       for (const cls of ['gl-card','gl-scenery-pill']) assert.ok(await portal.locator('.'+cls).first().evaluate(el => {
         const s = getComputedStyle(el), r = el.getBoundingClientRect();
@@ -387,13 +417,17 @@ async function sceneryAcceptance(browser, done) {
       await portal.waitFor({state:'hidden'});
       assert.equal(await canvas.count(), 1, 'OFF retains the shell canvas');
       await localToggle.click(); await portal.waitFor({state:'visible'});
-      if (mode === 'dark') {
+      if (mode === 'dark' && render === 'main') {
+        // Synthetic loss reaches only a main-thread context's canvas listeners.
         await canvas.evaluate(el => el.dispatchEvent(new Event('webglcontextlost', {cancelable:true})));
         await portal.waitFor({state:'hidden'});
         assert.equal(await page.evaluate(() => localStorage.getItem('ws.gallery.scenery.v1')), '1');
         assert.equal(await localToggle.getAttribute('aria-pressed'), 'true');
         await canvas.evaluate(el => el.dispatchEvent(new Event('webglcontextrestored')));
         await portal.waitFor({state:'visible'});
+        done.push('context loss preserves ON (main-thread renderer)');
+      }
+      if (mode === 'dark') {
         // Both launchers stay visible, but only the activated one owns the portal.
         await page.locator('#conv-tab-add').click();
         await page.locator('#conv-plus .gl-scenery-toggle').click();
@@ -415,13 +449,16 @@ async function sceneryAcceptance(browser, done) {
           const style=getComputedStyle(el);
           return style.visibility==='visible' && style.backdropFilter.includes('blur');
         }),'Conversation fallback keeps its glass dock');
-        assert.equal(await tab.evaluate(() => window.__contexts), 1);
-        done.push('context loss preserves ON; Conversation and board hand over one persistent shell canvas');
+        assert.equal(await tab.evaluate(render => render === 'main' ? window.__contexts : window.__transfers, render), 1);
+        done.push('Conversation and board hand over one persistent shell canvas (' + render + ')');
       }
       if (mode === 'dark') await page.locator('#conv-sys-group [data-tab-id="main"]').click();
       await portal.locator('.gl-scenery-toggle').click(); await portal.waitFor({state:'hidden'});
+      const sceneryRaf = await tab.evaluate(() => window.__sceneryRaf);
+      if (render === 'worker') assert.equal(sceneryRaf, 0, label + ': worker Scenery schedules zero main-thread rAF');
+      else assert.ok(sceneryRaf > 0, label + ': main-thread Scenery drives its own rAF');
     }
-    assert.deepEqual(errors, [], mode+': no uncaught errors');
-    done.push('persistent portal scenery '+mode); await context.close();
+    assert.deepEqual(errors, [], label+': no uncaught errors');
+    done.push('persistent portal scenery '+label); await context.close();
   }
 }
