@@ -42,7 +42,7 @@ func TestWhiteboardCLIAuthority(t *testing.T) {
 		t.Run(tc.tool, func(t *testing.T) {
 			var diag bytes.Buffer
 			raw := &hostedCLI{hello: hello, ctx: context.Background(), stdout: io.Discard, stderr: &diag}
-			if exit := raw.mcpCommand("call", []string{tc.tool, string(tc.args)}); exit == 0 || !strings.Contains(diag.String(), "dashboard daemon, which owns the board") {
+			if exit := raw.mcpCommand("call", []string{tc.tool, string(tc.args)}); exit == 0 || !strings.Contains(diag.String(), "direct execution without the dashboard daemon is no longer supported") {
 				t.Fatalf("raw call exit=%d diag=%q", exit, &diag)
 			}
 			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
