@@ -385,7 +385,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T06:49:22Z"
+        "touched_at": "2026-12-14T06:53:31Z",
+        "impl": {
+          "branch": "impl/develop/staff-fruit-alto"
+        }
       }
     },
     "261214-feat-wsdo-audit-inspector-and-subagent-butterfly-motion": {
