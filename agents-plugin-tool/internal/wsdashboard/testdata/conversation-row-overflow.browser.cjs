@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const [base, shots] = process.argv.slice(2);
 
 (async () => {
@@ -8,11 +9,12 @@ const [base, shots] = process.argv.slice(2);
   try {
     for (const width of [440, 1440]) {
       const page = await browser.newPage({ viewport: { width, height: 850 }, colorScheme: 'dark' });
+      applyDefaultTimeouts(page);
       await page.goto(base + '/s/livesession');
       const convo = page.frameLocator('iframe.sframe.on').locator('#convo');
       const turnSummary = convo.locator('.turnline > summary.conv-row').first();
-      await turnSummary.waitFor({ timeout: 5000 });
-      await convo.locator('.mailline.sent .mpeer').filter({ hasText: 'id:recipientmailgeometry' }).waitFor({ timeout: 5000 });
+      await turnSummary.waitFor();
+      await convo.locator('.mailline.sent .mpeer').filter({ hasText: 'id:recipientmailgeometry' }).waitFor();
       if (shots) await convo.screenshot({ path: path.join(shots, width + '.png') });
 
       const metrics = await convo.evaluate(el => {

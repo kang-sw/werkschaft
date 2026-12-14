@@ -459,7 +459,7 @@ var WsSettingsCombobox = (function () {
           hb.className = "hb sm";
           hb.setAttribute("data-h", String(opt.badge.harness || ""));
           hb.setAttribute("title", String(opt.badge.title || opt.badge.harness || ""));
-          if (window.WsBundleBadge && opt.badge.text) {
+          if (window.WsBundleBadge && (opt.badge.text || opt.badge.color)) {
             window.WsBundleBadge.apply(hb, { slug: String(opt.badge.bundle || ""), text: opt.badge.text, color: opt.badge.color, harness: String(opt.badge.harness || ""), title: opt.badge.title });
           }
           li.appendChild(hb);

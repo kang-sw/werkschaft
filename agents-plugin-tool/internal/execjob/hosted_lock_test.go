@@ -140,7 +140,7 @@ func TestHostedLockStoreT0OldReaderSettles(t *testing.T) {
 	}
 	defer store.Close()
 	root := t.TempDir()
-	r := HostedJobRow{ID: "exec_old-reader-contract", Owner: "lead", Gen: 3, Tool: "exec.locked", Root: root, Cwd: root, RealRoot: root, RealCwd: root, Argv: []string{"echo", "payload"}, HolderID: "h000000000001", State: HostedRunning, LockDomain: uuid.NewString(), LockLane: "build", LockProfile: "", LockETA: "1m", LockNotice: "notice", LockSync: []string{"src"}, LockFetch: []string{"logs"}, LockTimeoutSec: 1, LockOutcome: "timeout", LockFetchStatus: `{"state":"partial","fetched":["logs"],"missing":["coverage"]}`, LockExclusive: true, LockPriority: "user", LockJobBreakaway: true}
+	r := HostedJobRow{ID: "exec_old-reader-contract", Owner: "lead", Gen: 3, Tool: "exec.locked", Root: root, Cwd: root, RealRoot: root, RealCwd: root, Argv: []string{"echo", "payload"}, HolderID: "h000000000001", State: HostedRunning, LockDomain: uuid.NewString(), LockLane: "build", LockProfile: "", LockETA: "1m", LockNotice: "notice", LockSync: []string{"src"}, LockFetch: []string{"logs"}, LockTimeoutSec: 1, LockOutcome: "timeout", LockFetchStatus: `{"state":"partial","fetched":["logs"],"missing":["coverage"]}`, LockExclusive: true, LockPriority: "user", LockJobBreakaway: true, CallReason: "build tests"}
 	if err = store.Put(r); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestHostedLockStoreT0OldReaderSettles(t *testing.T) {
 	if err != nil || len(newRows) != 1 {
 		t.Fatalf("new reopen=%+v %v", newRows, err)
 	}
-	if got := newRows[0]; got.LockDomain != r.LockDomain || got.LockLane != r.LockLane || got.LockETA != r.LockETA || got.LockNotice != r.LockNotice || got.LockTimeoutSec != r.LockTimeoutSec || got.LockOutcome != r.LockOutcome || got.LockFetchStatus != r.LockFetchStatus || !got.LockExclusive || got.LockPriority != "user" || !got.LockJobBreakaway || !reflect.DeepEqual(got.LockSync, r.LockSync) || !reflect.DeepEqual(got.LockFetch, r.LockFetch) || got.State != HostedExited {
+	if got := newRows[0]; got.LockDomain != r.LockDomain || got.LockLane != r.LockLane || got.LockETA != r.LockETA || got.LockNotice != r.LockNotice || got.LockTimeoutSec != r.LockTimeoutSec || got.LockOutcome != r.LockOutcome || got.LockFetchStatus != r.LockFetchStatus || !got.LockExclusive || got.LockPriority != "user" || !got.LockJobBreakaway || got.CallReason != r.CallReason || !reflect.DeepEqual(got.LockSync, r.LockSync) || !reflect.DeepEqual(got.LockFetch, r.LockFetch) || got.State != HostedExited {
 		t.Fatalf("T0 round trip=%+v", got)
 	}
 }
@@ -263,4 +263,133 @@ func TestHostedLockWave2aOptionsPropagation(t *testing.T) {
 		t.Fatalf("finish=%+v", finish)
 	}
 	fx.holders.exit(v.HolderID, 0)
+}
+
+func TestHostedLockCallReasonJSONAndSQLiteRestore(t *testing.T) {
+	withReason := LockSpec{Lane: "build", CallReason: "verify lock call_reason"}
+	raw, err := json.Marshal(withReason)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"call_reason":"verify lock call_reason"`) {
+		t.Fatalf("marshal with CallReason = %s", raw)
+	}
+	var decoded LockSpec
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.CallReason != "verify lock call_reason" {
+		t.Fatalf("unmarshal CallReason = %q", decoded.CallReason)
+	}
+	withoutReason, err := json.Marshal(LockSpec{Lane: "build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(withoutReason), "call_reason") {
+		t.Fatalf("empty CallReason not omitted: %s", withoutReason)
+	}
+
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "exec.sqlite")
+	store := hostedStoreTestOpen(t, dbPath)
+	holders := newFakeExecHolders()
+	sessions := newFakeExecSessions()
+	projection := &testLockProjector{}
+	exitDir := filepath.Join(root, "exits")
+
+	h, err := NewHosted(HostedOptions{
+		Holders:         holders,
+		Store:           store,
+		Sessions:        sessions,
+		ExitDir:         exitDir,
+		Window:          time.Hour,
+		LockBinary:      "/native/ws-mcp",
+		LockRoot:        root,
+		LockProfileFile: filepath.Join(root, "absent"),
+		Locks:           projection,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holders.mu.Lock()
+	holders.sink = h
+	holders.mu.Unlock()
+	h.Start()
+
+	payload, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := HostedLaunch{
+		Owner:   "lead",
+		Tool:    "exec.locked",
+		Root:    root,
+		Cwd:     root,
+		Argv:    []string{payload, "payload"},
+		Display: "payload",
+		Environ: os.Environ(),
+		Async:   true,
+		Lock:    &LockSpec{Lane: "build", CallReason: "persist lock reason"},
+	}
+	req.ApproveModel = func(_ context.Context, _ HostedCall, _ bool) (bool, error) { return true, nil }
+	req.BindJob = func(string) error { return nil }
+	v, err := h.Launch(context.Background(), make(chan struct{}), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.CallReason != "persist lock reason" {
+		t.Fatalf("launch view CallReason = %q", v.CallReason)
+	}
+	stored, err := store.Load()
+	if err != nil || len(stored) != 1 || stored[0].CallReason != "persist lock reason" {
+		t.Fatalf("stored rows = %+v, err = %v", stored, err)
+	}
+	projection.mu.Lock()
+	meta := projection.tracked[v.LockDomain]
+	projection.mu.Unlock()
+	if meta.CallReason != "persist lock reason" {
+		t.Fatalf("initial projection CallReason = %q", meta.CallReason)
+	}
+
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopenedStore := hostedStoreTestOpen(t, dbPath)
+	reopenedProjection := &testLockProjector{}
+	var finished LockFinish
+	reopened, err := NewHosted(HostedOptions{
+		Holders:         holders,
+		Store:           reopenedStore,
+		Sessions:        sessions,
+		ExitDir:         exitDir,
+		Window:          time.Hour,
+		LockBinary:      "/native/ws-mcp",
+		LockRoot:        root,
+		LockProfileFile: filepath.Join(root, "absent"),
+		Locks:           reopenedProjection,
+		LockFinished:    func(f LockFinish) { finished = f },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	holders.mu.Lock()
+	holders.sink = reopened
+	holders.mu.Unlock()
+	reopened.Start()
+
+	reopenedProjection.mu.Lock()
+	restoredMeta := reopenedProjection.tracked[v.LockDomain]
+	reopenedProjection.mu.Unlock()
+	if restoredMeta.ExecID != v.ID || restoredMeta.CallReason != "persist lock reason" {
+		t.Fatalf("restored projection = %+v", restoredMeta)
+	}
+	holders.exit(v.HolderID, 0)
+	if finished.ExecID != v.ID || finished.CallReason != "persist lock reason" {
+		t.Fatalf("finished = %+v", finished)
+	}
 }

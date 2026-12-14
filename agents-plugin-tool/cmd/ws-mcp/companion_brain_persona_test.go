@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const obsoleteBrainPrompt = "You have no persona. You are the hidden work brain behind the companion.\n[companion delegation] Execute briefs verbatim."
@@ -111,16 +112,14 @@ func TestCompanionBrainRepoScopedKoreanActivatesVoiceOverlay(t *testing.T) {
 	// tone reminder; the system prompt's <<<CHARACTERISTIC_SHEET>>> is the sole
 	// persona authority.
 	var sends []string
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	wstestutil.Wait(t, "Brain turn received by hosted process", func() (bool, string) {
 		f.backend.mu.Lock()
 		if n := len(f.backend.procs); n > 0 {
 			sends = f.backend.procs[n-1].receivedSends()
 		}
 		f.backend.mu.Unlock()
-		if len(sends) > 0 {
-			break
-		}
-	}
+		return len(sends) > 0, f.brainDiag(info.ReplyID)
+	})
 	if len(sends) == 0 || !strings.Contains(sends[0], "<ws-ambient>") || !strings.Contains(sends[0], "Respond to the user in Korean") {
 		t.Fatalf("Brain turn lacks workflow.lang ambient: %q", sends)
 	}

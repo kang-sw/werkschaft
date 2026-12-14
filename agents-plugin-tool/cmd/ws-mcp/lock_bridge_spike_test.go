@@ -41,7 +41,7 @@ func (w *spikeNoiseWriter) Write(p []byte) (int, error) {
 }
 func spikeResult[T any](t *testing.T, label string, c <-chan T) T {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 30*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case v := <-c:
@@ -62,7 +62,7 @@ func TestRsyncBridgeSpike(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	a, b := net.Pipe()
 	nonce, err := wslockremote.NewNonce()

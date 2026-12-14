@@ -615,7 +615,7 @@ func TestACPDeadSessionCloseDuringAcceptedPromptWrite(t *testing.T) {
 		h.runner.Close()
 		close(closed)
 	}()
-	wstestutil.WaitFor(t, 0, "Close to begin", func() (bool, string) {
+	wstestutil.Wait(t, "Close to begin", func() (bool, string) {
 		h.runner.mu.Lock()
 		defer h.runner.mu.Unlock()
 		return h.runner.closing, "the runner is not closing yet"

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -42,7 +41,7 @@ func TestLockControllerAbnormalExitClosesLockHandles(t *testing.T) {
 
 	var lock *wslock.Lock
 	var lease *wslock.Lease
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 
 	code := runLockControllerCore(ctx, opts, nil, lockControllerHooks{
@@ -72,7 +71,7 @@ func TestLockControllerAbnormalExitClosesLockHandles(t *testing.T) {
 		t.Fatalf("second Lock.Close after controller return: err=%v want os.ErrClosed", err)
 	}
 
-	bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
+	bounded, done := wstestutil.WaitContext(t)
 	defer done()
 	if err := lease.ReleaseContext(bounded); !errors.Is(err, wslock.ErrLeaseAbandoned) {
 		t.Fatalf("late ReleaseContext after abnormal exit: err=%v want ErrLeaseAbandoned", err)

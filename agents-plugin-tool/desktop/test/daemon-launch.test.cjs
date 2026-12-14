@@ -89,6 +89,7 @@ test('launchCandidate: the daemon-start command line and environment', async () 
     PATH: '/bin', WS_CACHE_HOME: '/cache', WS_RSRC_ROOT: path.join(candidate.root, 'rsrc'), WS_SKILLS_ROOT: path.join(candidate.root, 'skills'),
     WS_MCP_CONFIG_MANIFESTS: candidate.configManifests.join(';'), WS_MCP_RUNTIME_BINARY: candidate.binary,
     WS_MCP_RUNTIME_DIR: candidate.root, CLAUDE_PLUGIN_ROOT: candidate.root, WS_MCP_DAEMON_JOB_LIFETIME: '0', WS_MCP_DAEMON_START_SERVE: '1',
+    WS_MCP_DAEMON_START_PROGRESS: '1',
   });
   assert.equal(call.input, JSON.stringify(identity));
 });
@@ -153,4 +154,86 @@ test('tailCollector keeps the last bytes only', () => {
 
 test('starter timeout covers Go handoff and child start budgets', () => {
   assert.equal(require('../electron/daemon-launch.cjs').STARTER_TIMEOUT_MS, 740000);
+});
+
+test('runStarter forwards startup_progress lines while preserving identity, outcome, and fail-open behavior', async () => {
+  const clock = autoClock();
+  const seen = [];
+  const { PassThrough } = require('node:stream');
+  const { EventEmitter } = require('node:events');
+  const child = new EventEmitter();
+  child.pid = 456;
+  child.exitCode = null;
+  child.stdin = new PassThrough();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.kill = () => { child.killed = true; };
+  child.unref = () => { child.unrefed = true; };
+
+  let released = 0;
+  const pending = launch.runStarter({
+    spawn: () => child,
+    binary: 'ws-mcp',
+    args: [],
+    input: 'null',
+    timers: clock.timers,
+    expectedHash: 'deadbeef',
+    releasePublisher: () => { released++; },
+    onProgress: (progress) => {
+      seen.push(progress);
+      if (progress.stage === 'metadata') throw new Error('listener bug');
+    },
+  });
+
+  child.stdout.write('WS_EXECUTABLE_IDENTITY deadbeef\n');
+  assert.equal(released, 1);
+  child.stdout.write('{"startup_progress":{"stage":"lock","seq":1,"total":7}}\n');
+  child.stdout.write('{"startup_progress":{"stage":"metadata","seq":2,"total":7}}\n');
+  child.stdout.write('{"startup_progress":{"stage":"ignored"},"outcome":"running"}\n');
+  const result = await pending;
+  assert.equal(result.started, true);
+  assert.equal(child.killed, undefined);
+  assert.equal(child.unrefed, true);
+  assert.deepEqual(seen, [
+    { stage: 'lock', seq: 1, total: 7 },
+    { stage: 'metadata', seq: 2, total: 7 },
+  ]);
+});
+
+test('launchCandidate forwards startup_progress to onProgress and falls back cleanly for older daemons', async () => {
+  const clock = autoClock();
+  const seen = [];
+  const { spawn, calls } = recorder([
+    () => ({
+      code: 0,
+      stdout: [
+        '{"startup_progress":{"stage":"lock","seq":1,"total":7}}',
+        '{"startup_progress":{"stage":"subsystems","seq":3,"total":7}}',
+        '{"outcome":"started","pid":10,"port":4200,"version":"0.55.7"}',
+      ].join('\n') + '\n',
+    }),
+    () => ({
+      code: 0,
+      stdout: '{"outcome":"running","pid":11,"port":4201,"version":"0.54.0"}\n',
+    }),
+  ]);
+
+  const newer = await launch.launchCandidate({
+    candidate, cache: '/c', platform: 'darwin', env: {}, spawn, timers: clock.timers,
+    onProgress: (progress) => seen.push(progress),
+  });
+  assert.equal(newer.started, true);
+  assert.equal(calls[0].options.env.WS_MCP_DAEMON_START_PROGRESS, '1');
+  assert.deepEqual(seen, [
+    { stage: 'lock', seq: 1, total: 7 },
+    { stage: 'subsystems', seq: 3, total: 7 },
+  ]);
+
+  const olderSeen = [];
+  const older = await launch.launchCandidate({
+    candidate, cache: '/c', platform: 'darwin', env: {}, spawn, timers: clock.timers,
+    onProgress: (progress) => olderSeen.push(progress),
+  });
+  assert.equal(older.started, true);
+  assert.deepEqual(olderSeen, []);
 });

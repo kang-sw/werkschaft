@@ -28,8 +28,8 @@ func TestCompanionDirectorBrainPuppeteerBusAndTriggers(t *testing.T) {
 				return `{"expression":"happy","gesture":"wave","fx":"sparkle","quip":"Watching Brain!","ttl_ms":3500}`, nil
 			},
 		}
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	f.d.director.coalesceWindow = 25 * time.Millisecond
 	f.d.director.idleAfter = 40 * time.Millisecond
 	setCompanionConfig(f.d, CompanionConfig{

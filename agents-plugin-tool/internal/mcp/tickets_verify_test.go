@@ -305,3 +305,67 @@ func TestGitCommitIgnoresStaleSageReviewOnUntouchedTicket(t *testing.T) {
 		t.Fatalf("git.commit over-scanned untouched stale ticket: %q", commitText)
 	}
 }
+
+// TestTicketsVerifyGitCommitCallSiteParityBlocksMalformedBlockedBy confirms
+// that tickets.verify and git.commit's commit gate emit identical hard
+// [blocked-by] findings for malformed blocked-by entries and prevent the
+// blocked commit from landing.
+func TestTicketsVerifyGitCommitCallSiteParityBlocksMalformedBlockedBy(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		blockedBy string
+	}{
+		{name: "unclosed flow", blockedBy: "[260101-feat-a"},
+		{name: "invalid phase", blockedBy: "260101-feat-a#0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useLeadProfile(t)
+			root := t.TempDir()
+			initGit(t, root)
+			mustWrite(t, root, "keep.txt", "placeholder\n")
+			runGit(t, root, "add", "keep.txt")
+			runGit(t, root, "commit", "-m", "initial")
+			initialHead := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+			branch := headBranch(t, root)
+
+			badPath := "ai-docs/tickets/todo/260723-feat-bad-blocked-by.md"
+			mustWrite(t, root, badPath, "---\ntitle: Bad blocked-by\nblocked-by: "+tc.blockedBy+"\n---\n\nBody.\n")
+
+			server := NewServer(root, "test")
+			input := strings.Join([]string{
+				`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tickets.verify","arguments":{"paths":["` + badPath + `"]}}}`,
+				`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"git.commit","arguments":{"paths":["` + badPath + `"],"title":"test: blocked commit","updated_tickets":[],"ai_context":["User intent: prove malformed blocked-by blocks git.commit identically to tickets.verify."],"expected_branch":"` + branch + `"}}}`,
+			}, "\n") + "\n"
+
+			var out bytes.Buffer
+			if err := serveStdioWithSession(t, server, root, input, &out); err != nil {
+				t.Fatalf("ServeStdio returned error: %v", err)
+			}
+			byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
+
+			verifyText := toolText(t, byID["1"])
+			if !strings.Contains(verifyText, "verify: FAIL") {
+				t.Fatalf("tickets.verify text = %q, want a FAIL summary", verifyText)
+			}
+			if !strings.Contains(verifyText, "[blocked-by]") || !strings.Contains(verifyText, badPath) || !strings.Contains(verifyText, "malformed blocked-by entry") {
+				t.Fatalf("tickets.verify text = %q, want a blocked-by guardrail finding for %s", verifyText, badPath)
+			}
+			if !strings.Contains(verifyText, "next_instruction: Fix every FAIL finding above") {
+				t.Fatalf("tickets.verify text = %q, want the FAIL-branch next_instruction", verifyText)
+			}
+
+			if !toolIsError(t, byID["2"]) {
+				t.Fatalf("git.commit was not blocked by malformed blocked-by: %s", byID["2"])
+			}
+			commitText := toolText(t, byID["2"])
+			if !strings.Contains(commitText, "[blocked-by]") || !strings.Contains(commitText, badPath) || !strings.Contains(commitText, "malformed blocked-by entry") {
+				t.Fatalf("git.commit blocked text = %q, want the same blocked-by finding tickets.verify reported", commitText)
+			}
+
+			headAfter := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+			if headAfter != initialHead {
+				t.Fatalf("HEAD moved to %s despite a blocked commit (want unchanged %s)", headAfter, initialHead)
+			}
+		})
+	}
+}

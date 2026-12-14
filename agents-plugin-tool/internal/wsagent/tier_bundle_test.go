@@ -112,36 +112,41 @@ func TestTierBundlePinnedLegacyRecordRoundTrip(t *testing.T) {
 func TestTierBundleSpawnProjections(t *testing.T) {
 	t.Parallel()
 	h := routingHarness(t)
-	setTierRouting(t, h.config.Config, `{"nodes":{"review":{"*":"budget:*"}},"bundles":{"budget":{"slots":{"medium":{"harness":"claude","model":"balanced","effort":"high"}}}}}`)
-	for _, tc := range []struct{ tier, want, wantSize string }{
-		{"budget:medium", "budget", "medium"}, {"ticket-reviewer-design:medium", "budget", "medium"},
-		{"budget:small", "", ""}, {"claude.medium", "", ""},
+	setTierRouting(t, h.config.Config, `{"nodes":{"review":{"*":"budget:*"},"implement":{"*":"single:*"}},"bundles":{"budget":{"slots":{"medium":{"harness":"claude","model":"balanced","effort":"high"}}},"single":{"harness":"claude","model":"single-model","effort":"high"}}}`)
+	for _, tc := range []struct{ tier, wantTier, want, wantSize string }{
+		{"budget:medium", "medium", "budget", "medium"},
+		{"ticket-reviewer-design:medium", "medium", "budget", "medium"},
+		{"single", "xlarge", "single", ""},
+		{"ticket-worker:medium", "medium", "single", ""},
+		{"budget:small", "small", "", ""},
+		{"claude.medium", "medium", "", ""},
 	} {
 		t.Run(tc.tier, func(t *testing.T) {
 			id := h.agentSpawn(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: tc.tier, Authority: "read-only"})
 			rec := h.record(id)
-			if rec.TierBundle != tc.want || rec.TierBundleTier != tc.wantSize ||
-				h.state(id).TierBundle != tc.want || h.state(id).TierBundleTier != tc.wantSize {
-				t.Fatalf("record/state provenance: %+v / %+v", rec, h.state(id))
+			st := h.state(id)
+			if rec.Tier != tc.wantTier || rec.TierBundle != tc.want || rec.TierBundleTier != tc.wantSize ||
+				st.Tier != tc.wantTier || st.TierBundle != tc.want || st.TierBundleTier != tc.wantSize {
+				t.Fatalf("record/state provenance: %+v / %+v", rec, st)
 			}
-			if got := durableHistoryProjection(rec); got.TierBundle != tc.want || got.TierBundleTier != tc.wantSize {
+			if got := durableHistoryProjection(rec); got.Tier != tc.wantTier || got.TierBundle != tc.want || got.TierBundleTier != tc.wantSize {
 				t.Fatalf("durable projection = %+v", got)
 			}
-			if got := closedState(rec); got.TierBundle != tc.want || got.TierBundleTier != tc.wantSize {
+			if got := closedState(rec); got.Tier != tc.wantTier || got.TierBundle != tc.want || got.TierBundleTier != tc.wantSize {
 				t.Fatalf("closed state = %+v", got)
 			}
-			if got := (closedSummary{state: closedState(rec)}).record(); got.TierBundle != tc.want || got.TierBundleTier != tc.wantSize {
+			if got := (closedSummary{state: closedState(rec)}).record(); got.Tier != tc.wantTier || got.TierBundle != tc.want || got.TierBundleTier != tc.wantSize {
 				t.Fatalf("closed projection = %+v", got)
 			}
 			snap, ok := h.runner.AgentRecord(id)
-			if !ok || snap.TierBundle != tc.want || snap.TierBundleTier != tc.wantSize {
+			if !ok || snap.Tier != tc.wantTier || snap.TierBundle != tc.want || snap.TierBundleTier != tc.wantSize {
 				t.Fatalf("record snapshot: %+v, %v", snap, ok)
 			}
 			meta, ok := h.runner.SessionMeta(id)
 			if !ok || meta.TierBundle != tc.want || meta.TierBundleTier != tc.wantSize {
 				t.Fatalf("session metadata: %+v, %v", meta, ok)
 			}
-			ev := SpawnAgentEvent(h.state(id), rec.WSKey)
+			ev := SpawnAgentEvent(st, rec.WSKey)
 			if ev.TierBundle != tc.want || ev.TierBundleTier != tc.wantSize {
 				t.Fatalf("live event = %+v", ev)
 			}
@@ -159,7 +164,8 @@ func TestTierBundleLegacyRecordAndLeadFallback(t *testing.T) {
 		tier     string
 		wantSize string
 	}{
-		{name: "legacy_nonlead_fallback", lead: false, bundle: "budget", tier: "medium", wantSize: "medium"},
+		{name: "no_nonlead_tier_fallback", lead: false, bundle: "budget", tier: "medium", wantSize: ""},
+		{name: "nonlead_explicit_slot", lead: false, bundle: "budget", size: "small", tier: "medium", wantSize: "small"},
 		{name: "no_lead_tier_fallback", lead: true, bundle: "budget", tier: "medium", wantSize: ""},
 		{name: "lead_explicit_slot", lead: true, bundle: "budget", size: "small", tier: "medium", wantSize: "small"},
 		{name: "no_size_without_slug_nonlead", lead: false, bundle: "", size: "small", tier: "medium", wantSize: ""},
@@ -170,18 +176,151 @@ func TestTierBundleLegacyRecordAndLeadFallback(t *testing.T) {
 			if got := rec.bundleTier(); got != tc.wantSize {
 				t.Fatalf("bundleTier() = %q, want %q", got, tc.wantSize)
 			}
-			if got := closedState(rec).TierBundleTier; got != tc.wantSize {
-				t.Fatalf("closedState.TierBundleTier = %q, want %q", got, tc.wantSize)
+			if got := closedState(rec); got.TierBundleTier != tc.wantSize || got.Tier != tc.tier {
+				t.Fatalf("closedState = %+v, want Tier=%q TierBundleTier=%q", got, tc.tier, tc.wantSize)
 			}
-			if got := durableHistoryProjection(rec).TierBundleTier; got != tc.wantSize {
-				t.Fatalf("durableHistoryProjection.TierBundleTier = %q, want %q", got, tc.wantSize)
+			if got := durableHistoryProjection(rec); got.TierBundleTier != tc.wantSize || got.Tier != tc.tier {
+				t.Fatalf("durableHistoryProjection = %+v, want Tier=%q TierBundleTier=%q", got, tc.tier, tc.wantSize)
 			}
 			st := State{ID: rec.ReplyID, Lead: tc.lead, TierBundle: tc.bundle, TierBundleTier: tc.size, Tier: tc.tier}
+			if got := stateBundleTier(st); got != tc.wantSize {
+				t.Fatalf("stateBundleTier() = %q, want %q", got, tc.wantSize)
+			}
 			if got := SpawnAgentEvent(st, "ws-"+tc.name).TierBundleTier; got != tc.wantSize {
 				t.Fatalf("SpawnAgentEvent.TierBundleTier = %q, want %q", got, tc.wantSize)
 			}
 		})
 	}
+}
+
+func TestTierBundleProjectSingleSlotShadow(t *testing.T) {
+	t.Parallel()
+	h := routingHarness(t)
+	h.config.Config.RepoRoot = h.root
+	h.config.Config.ProjectRoot = h.root
+	h.runner.Close()
+	h.start()
+
+	// Global defines a multi-tier bundle under the same slug "shadow".
+	setTierRouting(t, h.config.Config, `{"nodes":{"review":{"*":"shadow:*"}},"bundles":{"shadow":{"slots":{"small":{"harness":"claude","model":"global-small","effort":"low"},"medium":{"harness":"claude","model":"global-medium","effort":"high"},"large":{"harness":"claude","model":"global-large","effort":"high"}}}}}`)
+
+	// Project shadows "shadow" with a single-slot bundle and re-points bare medium.
+	// Project bundle definitions are retained legacy data refused by SetStructured.
+	projectPath, err := wsconfig.Path(h.config.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(projectPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	projectConfig := `{"schema_version":1,"structured_overrides":{"agent.tier_routing":{"nodes":{"review":{"*":"shadow:*"}},"bare":{"medium":"shadow:*"},"bundles":{"shadow":{"harness":"claude","model":"project-single","effort":"high"}}}}}`
+	if err := os.WriteFile(projectPath, []byte(projectConfig), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Raw os.WriteFile bypasses wsconfig's write-through invalidation after prior resolution cached absence.
+	wsconfig.InvalidatePath(projectPath)
+
+	assertProjections := func(t *testing.T, id, wantModel, wantTier, wantBundle, wantSlot string) {
+		t.Helper()
+		rec := h.record(id)
+		st := h.state(id)
+		if rec.Model != wantModel || rec.Tier != wantTier || rec.TierBundle != wantBundle || rec.TierBundleTier != wantSlot {
+			t.Fatalf("record = %+v, want model=%q tier=%q bundle=%q slot=%q", rec, wantModel, wantTier, wantBundle, wantSlot)
+		}
+		if st.Model != wantModel || st.Tier != wantTier || st.TierBundle != wantBundle || st.TierBundleTier != wantSlot {
+			t.Fatalf("state = %+v, want model=%q tier=%q bundle=%q slot=%q", st, wantModel, wantTier, wantBundle, wantSlot)
+		}
+		if got := durableHistoryProjection(rec); got.Model != wantModel || got.Tier != wantTier || got.TierBundle != wantBundle || got.TierBundleTier != wantSlot {
+			t.Fatalf("durableHistoryProjection = %+v, want model=%q tier=%q bundle=%q slot=%q", got, wantModel, wantTier, wantBundle, wantSlot)
+		}
+		if got := closedState(rec); got.Model != wantModel || got.Tier != wantTier || got.TierBundle != wantBundle || got.TierBundleTier != wantSlot {
+			t.Fatalf("closedState = %+v, want model=%q tier=%q bundle=%q slot=%q", got, wantModel, wantTier, wantBundle, wantSlot)
+		}
+		if got := (closedSummary{state: closedState(rec)}).record(); got.Model != wantModel || got.Tier != wantTier || got.TierBundle != wantBundle || got.TierBundleTier != wantSlot {
+			t.Fatalf("closedSummary.record = %+v, want model=%q tier=%q bundle=%q slot=%q", got, wantModel, wantTier, wantBundle, wantSlot)
+		}
+		snap, ok := h.runner.AgentRecord(id)
+		if !ok || snap.Model != wantModel || snap.Tier != wantTier || snap.TierBundle != wantBundle || snap.TierBundleTier != wantSlot {
+			t.Fatalf("AgentRecord = %+v (%v), want model=%q tier=%q bundle=%q slot=%q", snap, ok, wantModel, wantTier, wantBundle, wantSlot)
+		}
+		meta, ok := h.runner.SessionMeta(id)
+		if !ok || meta.Model != wantModel || meta.TierBundle != wantBundle || meta.TierBundleTier != wantSlot {
+			t.Fatalf("SessionMeta = %+v (%v), want model=%q bundle=%q slot=%q", meta, ok, wantModel, wantBundle, wantSlot)
+		}
+		ev := SpawnAgentEvent(st, rec.WSKey)
+		if ev.Model != wantModel || ev.TierBundle != wantBundle || ev.TierBundleTier != wantSlot {
+			t.Fatalf("SpawnAgentEvent = %+v, want model=%q bundle=%q slot=%q", ev, wantModel, wantBundle, wantSlot)
+		}
+	}
+
+	lead := h.leadCaller()
+
+	t.Run("bare_repoint_and_cap_rank", func(t *testing.T) {
+		medID, _ := h.agentRunning(lead, AgentSpawnRequest{Prompt: "bare medium", Tier: "medium", Authority: "read-only"})
+		assertProjections(t, medID, "project-single", "medium", "shadow", "")
+
+		holder := h.holderOf(medID)
+		childID := h.agentSpawn(holder, AgentSpawnRequest{Prompt: "small child", Tier: "claude.small", Authority: "read-only"})
+		if got := h.record(childID); got.Tier != "small" {
+			t.Fatalf("child tier = %q, want small", got.Tier)
+		}
+		for _, over := range []struct{ tier, want string }{
+			{"claude.large", `tier "large" is above this conversation's own tier "medium"`},
+			{"shadow", `tier "xlarge" is above this conversation's own tier "medium"`},
+		} {
+			_, err := h.runner.AgentSpawn(holder, AgentSpawnRequest{Prompt: "over", Tier: over.tier, Authority: "read-only"})
+			agentRefused(t, err, http.StatusForbidden, over.want)
+		}
+	})
+
+	t.Run("role_route_and_cap_rank", func(t *testing.T) {
+		smallID, _ := h.agentRunning(lead, AgentSpawnRequest{Prompt: "role small", Tier: "ticket-reviewer-design:small", Authority: "read-only"})
+		assertProjections(t, smallID, "project-single", "small", "shadow", "")
+
+		holder := h.holderOf(smallID)
+		childID := h.agentSpawn(holder, AgentSpawnRequest{Prompt: "small child", Tier: "claude.small", Authority: "read-only"})
+		if got := h.record(childID); got.Tier != "small" {
+			t.Fatalf("child tier = %q, want small", got.Tier)
+		}
+		_, err := h.runner.AgentSpawn(holder, AgentSpawnRequest{Prompt: "over", Tier: "claude.medium", Authority: "read-only"})
+		agentRefused(t, err, http.StatusForbidden, `tier "medium" is above this conversation's own tier "small"`)
+	})
+
+	t.Run("synthetic_rank_and_cap_rank", func(t *testing.T) {
+		bareID, _ := h.agentRunning(lead, AgentSpawnRequest{Prompt: "bare bundle", Tier: "shadow", Authority: "read-only"})
+		assertProjections(t, bareID, "project-single", "xlarge", "shadow", "")
+
+		holder := h.holderOf(bareID)
+		largeID := h.agentSpawn(holder, AgentSpawnRequest{Prompt: "large child", Tier: "claude.large", Authority: "read-only"})
+		if got := h.record(largeID); got.Tier != "large" {
+			t.Fatalf("large child tier = %q, want large", got.Tier)
+		}
+		nestedID := h.agentSpawn(holder, AgentSpawnRequest{Prompt: "shadow child", Tier: "shadow", Authority: "read-only"})
+		assertProjections(t, nestedID, "project-single", "xlarge", "shadow", "")
+	})
+
+	t.Run("direct_spawn_keeps_empty_slot", func(t *testing.T) {
+		st, err := h.runner.Spawn(SpawnSpec{
+			Profile:            AgentWorkerProfile(BackendClaude),
+			PermissionLevel:    PermissionReadOnly,
+			delegatedAuthority: true,
+			Root:               h.root,
+			Model:              "project-single",
+			Effort:             "high",
+			Prompt:             "direct spawn",
+			Tier:               "medium",
+			TierBundle:         "shadow",
+			TierBundleTier:     "",
+			Parent:             &leadParent,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Tier != "medium" || st.TierBundle != "shadow" || st.TierBundleTier != "" {
+			t.Fatalf("Spawn returned state = %+v", st)
+		}
+		assertProjections(t, st.ID, "project-single", "medium", "shadow", "")
+	})
 }
 
 func TestTierBundleLeadHTTPValidation(t *testing.T) {

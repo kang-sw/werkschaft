@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestWerkLiveLocal is opt-in: WERK_LIVE_LOCAL=1, WERK_LIVE_LOCAL_BASE_URL
@@ -74,12 +75,16 @@ func TestWerkLiveLocal(t *testing.T) {
 	open := f.open(nil)
 	gate.proxyPort = fmt.Sprint(open.daemon.Endpoint().Port)
 	id := f.spawn(open, fmt.Sprintf("Call fs_read exactly once with path %q and your session_key. Then reply with only the exact file contents. Do not call other tools.", werkLivePath), "read-only")
+	// A local model turn that needs longer than the global wait budget raises
+	// it with WS_TEST_WAIT_TIMEOUT.
+	reportTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer reportTimer.Stop()
 	select {
 	case report := <-f.reports:
 		if report.Result.ID != id || report.Result.Status != wsagent.TurnDone || !strings.Contains(report.Result.Message, secret) {
 			t.Fatalf("worker report failed validation (status %s, requests %d, HTTP %d, tool calls %d)", report.Result.Status, gate.requests.Load(), gate.status.Load(), gate.steps.Load())
 		}
-	case <-time.After(3 * time.Minute):
+	case <-reportTimer.C:
 		t.Fatalf("worker report timed out (requests %d, HTTP %d, tool calls %d)", gate.requests.Load(), gate.status.Load(), gate.steps.Load())
 	}
 	open.daemon.Close()

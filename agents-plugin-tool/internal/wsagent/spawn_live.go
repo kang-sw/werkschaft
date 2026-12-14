@@ -17,13 +17,7 @@ func stateBundleTier(st State) string {
 	if st.TierBundle == "" {
 		return ""
 	}
-	if st.TierBundleTier != "" {
-		return st.TierBundleTier
-	}
-	if !st.Lead {
-		return st.Tier
-	}
-	return ""
+	return st.TierBundleTier
 }
 
 // SpawnAgentEvent projects a daemon conversation onto the ordinary subagent

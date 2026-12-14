@@ -598,6 +598,13 @@ type Runner struct {
 	quit          chan struct{}
 	wg            sync.WaitGroup
 	once          sync.Once
+	// stopping is set by BeginShutdown and never cleared; it is stored before
+	// cancelStart runs, so a start the cancellation failed always observes it.
+	// startCtx bounds non-durable backend start handshakes only (startBackend);
+	// both are nil on literal-built test runners.
+	stopping    atomic.Bool
+	startCtx    context.Context
+	cancelStart context.CancelFunc
 	// summaryMu only guards the two maps below, briefly; it is never held
 	// across another lock or I/O (summaryLock, setSummaryOwner,
 	// summaryOwner). summaryLocks holds one mutex per reply-id, created

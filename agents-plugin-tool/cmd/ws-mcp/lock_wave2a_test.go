@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -77,7 +76,7 @@ func TestWave2aLocalGateEnvAndWakes(t *testing.T) {
 		Stderr:       stderr,
 		Payload:      []string{self, "remote-fixture", "normal", "0"},
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	code := runLockControllerCore(ctx, opts, nil, lockControllerHooks{
 		Notice: func(text string) { gotNotice = text },

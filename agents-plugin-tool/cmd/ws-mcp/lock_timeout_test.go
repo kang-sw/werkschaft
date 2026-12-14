@@ -44,7 +44,7 @@ func startLocalLockAttempt(t *testing.T, root string, timeout time.Duration, mod
 	if mode == "124" || mode == "0" {
 		a.opts.Payload = []string{self, "lock-p1-exit", mode}
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	go func() { a.code = runLockControllerCore(ctx, a.opts, a.stop, hooks); close(a.done) }()
 	t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "local controller joined", a.done) })
 	return a

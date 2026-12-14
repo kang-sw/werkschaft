@@ -51,6 +51,12 @@ type AgentStartupHost interface {
 	StartForPublication(notify func(replyID, project string), serving <-chan struct{})
 }
 
+// AgentShutdownHost is an optional AgentHost told that daemon shutdown has
+// begun, before the daemon stops serving HTTP. It must return at once.
+type AgentShutdownHost interface {
+	BeginShutdown()
+}
+
 // AgentPageInputHost distinguishes an explicit composer send from passive
 // inbox notifications. PageInput admits write against the conversation's
 // in-memory lifetime, then asynchronously restores a hidden session only if

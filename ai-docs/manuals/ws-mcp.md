@@ -178,23 +178,34 @@ An older ws-mcp knows only `keys/`, so once a newer one has moved a session, the
 sight of moved sessions the same way; session keys are cache state, so a
 fresh key is the recovery.
 
-`session.children` walks an in-RAM `key -> parent` lineage index per key-store
-root instead of listing the store and reading every `key.json` on each call;
-membership is revalidated against the `sessions/` and `keys/` root stamps, so
-only newly listed (or still-pending) keys have `key.json` read. Across
-processes, `<cache root>/session-lineage.db` (placed at the cache root as a
-sibling of `sessions/` and `keys/`, never inside either, so its writes and
-`-wal`/`-shm` churn never move a root stamp) serves as a self-healing,
-best-effort cache of `key -> parent` rows while `key.json` remains
-authoritative; any database failure silently degrades to listing plus `key.json`
-reads. Older binaries never open `session-lineage.db`; a file with a newer
-schema is left untouched (this binary falls back and retries later), an older
-or foreign schema is rebuilt in place, a corrupt file is removed with its
-`-wal`/`-shm` sidecars and recreated, and deleting the file is always safe
-because it is rebuilt from `key.json`. The daemon keeps one handle open per
-root and compacts it (incremental vacuum plus WAL truncate checkpoint) when free
-pages cross the threshold ratio or after about 30 days, whereas standalone
-processes open it only during a refresh and never compact.
+`session.children` and `WhiteboardNudges` share an in-RAM identity index
+(`scope`, `root`, and `parent`) per key-store root instead of listing the store
+and reading every `key.json` on each pass. `WhiteboardNudges` projects eligible
+leads (parentless `lead` keys with an absolute `root`) from this index during
+discovery. Membership is revalidated against the `sessions/` and `keys/` root
+stamps, so unchanged stamps with no due pending retries skip listing, reads,
+and database access, while only newly listed keys, keys whose layout
+transitioned between `keys/` and `sessions/`, and due pending retries have
+`key.json` (or legacy fallback) read. Bulk discovery reads bypass the shared
+`sessionRecordCache` LRU so cold scans never evict hot sessions, while
+`WhiteboardNudges` delivery still performs an uncached `key.json` read and
+`ReadRegistrationFresh` check immediately before sending. Across processes,
+`<cache root>/session-lineage.db` (placed at the cache root as a sibling of
+`sessions/` and `keys/`, never inside either, so its writes and `-wal`/`-shm`
+churn never move a root stamp) serves as a self-healing, best-effort v2 cache of
+`edges` rows (`key`, `parent`, `scope`, `root`, and `legacy`) while `key.json`
+remains authoritative. Any database failure silently degrades to listing plus
+`key.json` reads. Pre-lineage binaries never open `session-lineage.db`. An
+older v1 reader encountering v2 leaves the file untouched without writing v2 and
+falls back to listing plus `key.json` reads, while an already-open v1 handle
+attempting a v1 insert fails the `NOT NULL` constraint on `scope` and `root`.
+A newer binary encountering a v1 or foreign schema rebuilds v2 in place from
+`key.json`, a corrupt file is removed with its `-wal`/`-shm` sidecars and
+recreated, and deleting the file is always safe because it is rebuilt from
+`key.json`. The daemon keeps one handle open per root and compacts it
+(incremental vacuum plus WAL truncate checkpoint) when free pages cross the
+threshold ratio or after about 30 days, whereas standalone processes open it
+only during a refresh and never compact.
 
 ### Provider credential store
 
@@ -3099,9 +3110,10 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 - **Fetch destination:** `fetch_dest: "."` and `"./"` normalize to the empty worktree-root prefix; both still require `profile` and `fetch_paths`.
 - **Working directory:** Relative `cwd` resolves from the session root. For remote locked runs, it maps into the synced remote workspace and must stay inside the session root (`remote cwd must be inside session root`). Unlocked remote probes (`exec.shell`/`exec.run` with `profile`) use the existing remote workspace without syncing or creating it; if that workspace is missing, an omitted `cwd` falls back to the remote root, while a supplied subdirectory `cwd` errors.
 - **Timing & output bounds:** `eta` is a Go duration string (e.g., `"15m"`, `"1h30m"`); `timeout_sec` is an integer `0..604800` (`0` disables); `max_bytes` is an integer inline preview limit (default `4096`, max `65536` — schema is `"integer"`, runtime conversion stays tolerant like `exec.shell`/`exec.run`, while `ws/do` static preflight rejects fractional values).
+- **Reason:** optional `reason` string (T0 additive; callers should always pass a brief explanation of why the lock is needed). Precedence: normalized explicit `reason` > normalized `toolCallReason(ctx)` fallback (`summary`, `toolSummary`, `tool_summary`). `normalizeLockedReason` strips invalid UTF-8, collapses whitespace, control, and Unicode `Cf` format runes to single spaces, and truncates to at most 512 valid UTF-8 bytes. Persisted as additive schema-1 `call_reason` columns on `exec_jobs` and `lock_history`, and projected to the dashboard Locks view as `call_reason` (distinct from lock outcome/guard `reason`).
 - **Scheduling:** `exclusive` (boolean), `priority` (`"normal"` default | `"user"`), `job_breakaway` (boolean, Windows-only).
 
-**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`):
+**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`, launch hint in `formatHostedLaunchView` in `agents-plugin-tool/internal/mcp/server_exec_hosted.go`):
 
 `exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run`, plus these lock lines in order (emitted only for locked jobs; unlocked `exec.shell`/`exec.run` replies are byte-identical with no lock lines):
 
@@ -3116,6 +3128,7 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 9. `timeout_sec: <n>` (only when `> 0`)
 10. Ended jobs only: `lock_outcome: <outcome>`, `fetch_status: <json>`, and `fetch_error: <err>` (only when the fetch reported an error)
 11. `lock_notice: <notice>` (when non-empty)
+12. `hint: pass reason with a brief explanation of why this job needs the lock.` (launch reply only, when resolved `CallReason` is empty; never replaces `lock_outcome` or `lock_notice`, and omitted from `exec.tail`, `exec.stop`, `exec.list`, and unlocked `exec.shell`/`exec.run` replies)
 
 `fetch_error:` is a T0 additive line (older parsers ignore unknown lines), and `lock_notice:` now always preserves the lane-profile/stored notice instead of being overwritten by a fetch error.
 

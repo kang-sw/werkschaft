@@ -120,7 +120,7 @@ func connectHosted(t *testing.T, ep wsdashboard.Endpoint, hello wsdashboard.Prox
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	_ = conn.SetDeadline(wstestutil.Deadline(t, 10*time.Second))
+	_ = conn.SetDeadline(wstestutil.WaitDeadline(t))
 	req := "GET " + wsdashboard.ProxyPath + " HTTP/1.1\r\nHost: 127.0.0.1:" + strconv.Itoa(ep.Port) + "\r\nUpgrade: " + wsdashboard.ProxyUpgrade + "\r\nConnection: Upgrade\r\nAuthorization: Bearer " + ep.Token + "\r\n\r\n"
 	if _, err := conn.Write([]byte(req)); err != nil {
 		t.Fatal(err)
@@ -163,15 +163,16 @@ func (c *hostedConn) send(msg map[string]any) {
 	}
 }
 
-// readLine reads one line within the deadline; ok is false at EOF.
-func (c *hostedConn) readLine(deadline time.Duration) (map[string]any, bool) {
+// readLine reads one line within the unified wait budget; ok is false at EOF.
+func (c *hostedConn) readLine(_ time.Duration) (map[string]any, bool) {
 	c.t.Helper()
-	_ = c.conn.SetReadDeadline(wstestutil.Deadline(c.t, deadline))
+	deadline := wstestutil.WaitDeadline(c.t)
+	_ = c.conn.SetReadDeadline(deadline)
 	defer c.conn.SetReadDeadline(time.Time{})
 	line, err := c.r.ReadBytes('\n')
 	if err != nil {
 		if ne, ok := err.(net.Error); ok && ne.Timeout() {
-			c.t.Fatalf("no line in %s", deadline)
+			c.t.Fatalf("no line before wait deadline (%s)", deadline.Format(time.RFC3339))
 		}
 		return nil, false
 	}
@@ -245,9 +246,9 @@ func ownerProcess(t *testing.T) *exec.Cmd {
 	return owner
 }
 
-func waitUntil(t *testing.T, deadline time.Duration, what string, cond func() bool) {
+func waitUntil(t *testing.T, _ time.Duration, what string, cond func() bool) {
 	t.Helper()
-	wstestutil.WaitFor(t, deadline, what, func() (bool, string) {
+	wstestutil.Wait(t, what, func() (bool, string) {
 		return cond(), what + " pending"
 	})
 }

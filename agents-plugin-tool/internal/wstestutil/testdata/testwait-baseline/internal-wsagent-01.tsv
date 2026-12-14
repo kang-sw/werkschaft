@@ -131,4 +131,3 @@ internal/wsagent/worker_rejoin_test.go	TestWorkerMCPTokenWaitsForStartupRejoin	t
 internal/wsagent/worktree_release_test.go	noTurnSent	time.After(300 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/worktree_release_test.go	TestCheckoutReleaseTellsMailClaimedBeforeHolderScan	time.Sleep(100 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/worktree_release_test.go	TestCheckoutReleaseTellsSendersOfMailHeldBeforeTheRelease	time.Sleep(100 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/wsagent/ws_managed_compaction_test.go	waitWSCompact	time.Sleep(10 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.

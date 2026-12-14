@@ -61,7 +61,7 @@ func (g *registrationGate) RunGitInput(ctx context.Context, root string, input [
 func waitRegistration(t *testing.T, h *Host, id, state string) RegistrationJob {
 	t.Helper()
 	var out RegistrationJob
-	wstestutil.WaitFor(t, 20*time.Second, "registration "+state, func() (bool, string) {
+	wstestutil.Wait(t, "registration "+state, func() (bool, string) {
 		job, err := h.registrationJob(id)
 		if err != nil {
 			return false, err.Error()

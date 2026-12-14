@@ -2,11 +2,13 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestTierBundleRestoredFromDurableRecord(t *testing.T) {
@@ -15,34 +17,86 @@ func TestTierBundleRestoredFromDurableRecord(t *testing.T) {
 	lead := h.lead(BackendClaude, LeadOptions{})
 	h.send(lead.ID, "work")
 	h.holder(lead.ID)
-	child, err := h.runner.Spawn(SpawnSpec{Profile: AgentWorkerProfile(BackendClaude), PermissionLevel: PermissionReadOnly, delegatedAuthority: true, Root: h.root, Prompt: "work", Tier: "small", TierBundle: "budget", Parent: &ParentRef{Kind: ParentLead, ReplyID: lead.ID}})
+	singleChild, err := h.runner.Spawn(SpawnSpec{
+		Profile:            AgentWorkerProfile(BackendClaude),
+		PermissionLevel:    PermissionReadOnly,
+		delegatedAuthority: true,
+		Root:               h.root,
+		Prompt:             "work single",
+		Tier:               "small",
+		TierBundle:         "single",
+		Parent:             &ParentRef{Kind: ParentLead, ReplyID: lead.ID},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	holder := h.holder(child.ID)
-	h.holders.out(holder, `{"type":"agent_start"}`)
-	assertRow := func() {
+	multiChild, err := h.runner.Spawn(SpawnSpec{
+		Profile:            AgentWorkerProfile(BackendClaude),
+		PermissionLevel:    PermissionReadOnly,
+		delegatedAuthority: true,
+		Root:               h.root,
+		Prompt:             "work multi",
+		Tier:               "small",
+		TierBundle:         "budget",
+		TierBundleTier:     "medium",
+		Parent:             &ParentRef{Kind: ParentLead, ReplyID: lead.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	singleHolder := h.holder(singleChild.ID)
+	multiHolder := h.holder(multiChild.ID)
+	h.holders.out(singleHolder, `{"type":"agent_start"}`)
+	h.holders.out(multiHolder, `{"type":"agent_start"}`)
+	assertRows := func() {
 		t.Helper()
-		eventually(t, "durable bundle projected on child", func() bool {
+		wstestutil.Wait(t, "durable bundle provenance projected on children", func() (bool, string) {
+			var gotSingle, gotMulti *wslive.Agent
 			for _, row := range h.snapshot(lead.ID).Agents {
-				if row.ID == "pi:"+child.ID {
-					return row.TierBundle == "budget"
+				switch row.ID {
+				case "pi:" + singleChild.ID:
+					r := row
+					gotSingle = &r
+				case "pi:" + multiChild.ID:
+					r := row
+					gotMulti = &r
 				}
 			}
-			return false
+			if gotSingle == nil || gotMulti == nil {
+				return false, fmt.Sprintf("missing rows single=%v multi=%v", gotSingle != nil, gotMulti != nil)
+			}
+			if gotSingle.TierBundle != "single" || gotSingle.TierBundleTier != "" {
+				return false, fmt.Sprintf("single row = (%q, %q)", gotSingle.TierBundle, gotSingle.TierBundleTier)
+			}
+			if gotMulti.TierBundle != "budget" || gotMulti.TierBundleTier != "medium" {
+				return false, fmt.Sprintf("multi row = (%q, %q)", gotMulti.TierBundle, gotMulti.TierBundleTier)
+			}
+			return true, "both child rows have expected provenance"
 		})
 	}
-	assertRow()
-	// End the child's turn so startup must seed a finished row from the old
-	// snapshot and then reconcile its provenance from the durable Record.
-	h.holders.out(holder, recoveryWorkerReply("done")...)
-	eventually(t, "finished child row", func() bool {
+	assertRows()
+	if st := h.state(singleChild.ID); st.Tier != "small" || st.TierBundle != "single" || st.TierBundleTier != "" {
+		t.Fatalf("live single state = %+v", st)
+	}
+	if st := h.state(multiChild.ID); st.Tier != "small" || st.TierBundle != "budget" || st.TierBundleTier != "medium" {
+		t.Fatalf("live multi state = %+v", st)
+	}
+	// End both children's turns so startup must seed finished rows from the old
+	// snapshot and then reconcile provenance from their durable Records without
+	// synthesizing TierBundleTier from Tier.
+	h.holders.out(singleHolder, recoveryWorkerReply("done")...)
+	h.holders.out(multiHolder, recoveryWorkerReply("done")...)
+	wstestutil.Wait(t, "finished child rows", func() (bool, string) {
+		var singleDone, multiDone bool
 		for _, row := range h.snapshot(lead.ID).Agents {
-			if row.ID == "pi:"+child.ID {
-				return row.Status == wslive.StatusDone
+			switch row.ID {
+			case "pi:" + singleChild.ID:
+				singleDone = row.Status == wslive.StatusDone
+			case "pi:" + multiChild.ID:
+				multiDone = row.Status == wslive.StatusDone
 			}
 		}
-		return false
+		return singleDone && multiDone, fmt.Sprintf("singleDone=%v multiDone=%v", singleDone, multiDone)
 	})
 	h.runner.Close()
 	h.holders.restart()
@@ -59,8 +113,12 @@ func TestTierBundleRestoredFromDurableRecord(t *testing.T) {
 	if err := json.Unmarshal(snapshot["agents"], &agents); err != nil {
 		t.Fatal(err)
 	}
+	if len(agents) != 2 {
+		t.Fatalf("snapshot agents = %d, want 2", len(agents))
+	}
 	for _, row := range agents {
 		delete(row, "tier_bundle")
+		delete(row, "tier_bundle_tier")
 	}
 	snapshot["agents"], err = json.Marshal(agents)
 	if err != nil {
@@ -78,16 +136,22 @@ func TestTierBundleRestoredFromDurableRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range old.Agents {
-		if row.TierBundle != "" {
-			t.Fatal("old-writer fixture still has provenance")
+		if row.TierBundle != "" || row.TierBundleTier != "" {
+			t.Fatalf("old-writer fixture still has provenance: %+v", row)
 		}
 	}
-	if got := h.record(child.ID).TierBundle; got != "budget" {
-		t.Fatalf("durable record lost = %q", got)
+	if rec := h.record(singleChild.ID); rec.Tier != "small" || rec.TierBundle != "single" || rec.TierBundleTier != "" {
+		t.Fatalf("single durable record = %+v", rec)
+	}
+	if rec := h.record(multiChild.ID); rec.Tier != "small" || rec.TierBundle != "budget" || rec.TierBundleTier != "medium" {
+		t.Fatalf("multi durable record = %+v", rec)
 	}
 	h.start()
-	assertRow()
-	if got := h.state(child.ID).TierBundle; got != "budget" {
-		t.Fatalf("reopened state = %q", got)
+	assertRows()
+	if st := h.state(singleChild.ID); st.Tier != "small" || st.TierBundle != "single" || st.TierBundleTier != "" {
+		t.Fatalf("reopened single state = %+v", st)
+	}
+	if st := h.state(multiChild.ID); st.Tier != "small" || st.TierBundle != "budget" || st.TierBundleTier != "medium" {
+		t.Fatalf("reopened multi state = %+v", st)
 	}
 }

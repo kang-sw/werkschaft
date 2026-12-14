@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -81,7 +80,7 @@ func TestLockControllerRetainedResult(t *testing.T) {
 			var lease *wslock.Lease
 			var resultOutcome string
 			var resultCode int
-			ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+			ctx, cancel := wstestutil.WaitContext(t)
 			defer cancel()
 			code := runLockControllerCore(ctx, opts, nil, lockControllerHooks{
 				RetainResult: tc.retain,
@@ -102,7 +101,7 @@ func TestLockControllerRetainedResult(t *testing.T) {
 				Fail:       func(int, error) { failed++ },
 				Result:     func(o string, c int) { resultOutcome, resultCode = o, c },
 			})
-			bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
+			bounded, done := wstestutil.WaitContext(t)
 			if lease == nil {
 				t.Error("lease not acquired")
 			} else {

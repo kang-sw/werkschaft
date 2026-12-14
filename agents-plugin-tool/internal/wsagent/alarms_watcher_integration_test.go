@@ -391,7 +391,7 @@ func TestAlarmWatcherIntegration(t *testing.T) {
 		if got := len(f.pool.requests()); got != 0 {
 			t.Fatalf("late close timer started %d stage1 calls", got)
 		}
-		wstestutil.WaitFor(t, 5*time.Second, "closed runner alarm purge", func() (bool, string) {
+		wstestutil.Wait(t, "closed runner alarm purge", func() (bool, string) {
 			return !f.store.HasActive(id), fmt.Sprintf("active=%v", f.store.HasActive(id))
 		})
 	})
