@@ -26,7 +26,7 @@ func tierRoutingBadgesEntry() configKeyEntry {
 func tierRoutingTierBadgesEntry() configKeyEntry {
 	return globalTierBadgeKeyEntry(
 		wsconfig.ItemAgentTierRoutingTierBadges,
-		"Complete per-tier badge object keyed by stored Global multi-tier bundle slug and tier size (small, medium, large, xlarge), with mode inherit, harness, or custom (custom requires two alphanumeric text characters and a #RRGGBB color; inherit and harness disallow text and color). An empty object clears per-tier badges; omit when reset is true.",
+		"Complete object keyed by Global bundle slug and tier size. Only custom mode takes text and color. Use an empty object to clear all overrides. Omit the value on reset.",
 	)
 }
 
@@ -136,16 +136,12 @@ func tierRoutingTierBadgesFamily() structuredFamily {
 
 func tierRoutingBadgeTuningKnob(
 	key string,
-	fallbackEntry func() configKeyEntry,
 	kind, description string,
 	valueSchema map[string]any,
 	opts wsconfig.Options,
 	current func(wsconfig.TierRoutingStored) any,
 ) (configKeyEntry, tuningKnob) {
 	entry := registryEntryByKey(key)
-	if entry.Key == "" {
-		entry = fallbackEntry()
-	}
 	knob := tuningKnob{
 		ID: entry.Key, Kind: kind, Description: description,
 		Writer:         tuningWriter{Tool: entry.WriterTool, FixedArguments: map[string]string{"key": entry.Key}},
@@ -163,7 +159,6 @@ func tierRoutingBadgeTuningKnob(
 func tierRoutingBadgesTuningKnob(opts wsconfig.Options) (configKeyEntry, tuningKnob) {
 	return tierRoutingBadgeTuningKnob(
 		wsconfig.ItemAgentTierRoutingBadges,
-		tierRoutingBadgesEntry,
 		"tier_routing_badges",
 		"Global bundle badges keyed by bundle slug. Each badge has exactly two alphanumeric text characters and a #RRGGBB background color. Only bundles stored in Global agent.tier_routing may have badges. An empty object or reset clears the badges.",
 		tierRoutingBadgesValueSchema(),
@@ -175,7 +170,6 @@ func tierRoutingBadgesTuningKnob(opts wsconfig.Options) (configKeyEntry, tuningK
 func tierRoutingTierBadgesTuningKnob(opts wsconfig.Options) (configKeyEntry, tuningKnob) {
 	return tierRoutingBadgeTuningKnob(
 		wsconfig.ItemAgentTierRoutingTierBadges,
-		tierRoutingTierBadgesEntry,
 		"tier_routing_tier_badges",
 		"Global per-tier badge overrides keyed by multi-tier bundle slug and tier size (small, medium, large, xlarge). Each slot mode is inherit (bundle fallback), harness (slot backend badge), or custom (two alphanumeric text characters and a #RRGGBB background color). Only multi-tier bundles stored in Global agent.tier_routing may have per-tier overrides. An empty object or reset clears the overrides.",
 		tierRoutingTierBadgesValueSchema(),
