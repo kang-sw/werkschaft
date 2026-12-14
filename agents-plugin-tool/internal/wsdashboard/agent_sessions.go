@@ -375,6 +375,12 @@ type AgentAccountSlotHost interface {
 	SwitchConversationAccountSlotNow(id, slotID string) (AccountSlotSwitchResult, error)
 }
 
+// AgentCredentialHost receives successful sign-ins, including renewals of
+// the current slot. No credential material crosses this boundary.
+type AgentCredentialHost interface {
+	AccountSignedIn(harness, slotID string)
+}
+
 // AgentAccountSlotRevisionHost is an optional AgentAccountSlotHost extension
 // that orders harness-wide account slot fan-out by the committed monotonic
 // registry revision returned by AccountSlotRegistry.SetActiveWithRevision.

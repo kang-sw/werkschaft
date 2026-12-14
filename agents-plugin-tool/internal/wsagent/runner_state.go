@@ -38,6 +38,9 @@ type State struct {
 	WakeBlocked bool `json:"-"`
 	// Process reports a live backend process.
 	Process bool `json:"process"`
+	// Transient credential state for the dashboard's process refresh controls.
+	CredentialStale   bool `json:"credential_stale,omitempty"`
+	AuthRefreshQueued bool `json:"auth_refresh_queued,omitempty"`
 	// LiveExec reports that the open conversation owns observed live hosted
 	// exec jobs (never the pre-bind sentinel). It is an in-process liveness
 	// projection kept separate from Process, which stays c.proc != nil for
