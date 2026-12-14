@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>세션 레일 사용자 실행 배지 시안 비교</title>
+<style>
+  :root {
+    --wb-bg: #141518;
+    --wb-card: #1d1e22;
+    --wb-muted: #2b2d32;
+    --wb-fg: #e7e7e4;
+    --wb-muted-fg: #a2a6ad;
+    --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+    --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+    --wb-primary: #7aa2ff;
+    --wb-primary-fg: #0c1424;
+    --wb-ok: #6cc39a;
+    --wb-warn: #e0a36c;
+    --wb-warn-ink: #e0a36c;
+    --wb-fail: #f0797e;
+    --wb-accent-policy: #e0a36c;
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+    --wb-radius: 12px;
+    --wb-sans: "Pretendard", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    --sbn-accent: #67c7d6;
+    --sbn-num: var(--wb-fg);
+    --ebn-accent: #e8b45e;
+    --rail-ask: #f58634;
+    --rail-ask-glow: rgb(245 134 52 / .25);
+    --ubn-bright: #86e39f;
+    --ubn-bright-glow: rgb(134 227 159 / .32);
+    --ubn-circle: #7cdca0;
+    --ubn-circle-glow: rgb(124 220 160 / .30);
+    --stage-well: #16181c;
+    --rec-bg: color-mix(in srgb, #86e39f 16%, var(--wb-card));
+    --rec-fg: #86e39f;
+  }
+
+  :root[data-theme="light"] {
+    --wb-bg: #f3f3f0;
+    --wb-card: #ffffff;
+    --wb-muted: #e9e8e3;
+    --wb-fg: #1b1d21;
+    --wb-muted-fg: #5f646b;
+    --wb-primary: #2b62d9;
+    --wb-primary-fg: #ffffff;
+    --wb-ok: #1d7348;
+    --wb-warn: #c27a00;
+    --wb-warn-ink: #a35f00;
+    --wb-fail: #c0262d;
+    --wb-accent-policy: #b25000;
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+
+    --sbn-accent: #0b7a83;
+    --ebn-accent: #a35f00;
+    --rail-ask: #c45100;
+    --rail-ask-glow: transparent;
+    --ubn-bright: #1d7348;
+    --ubn-bright-glow: transparent;
+    --ubn-circle: #1d7348;
+    --ubn-circle-glow: transparent;
+    --stage-well: #ecece7;
+    --rec-bg: color-mix(in srgb, #1d7348 13%, var(--wb-card));
+    --rec-fg: #1d7348;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--wb-bg);
+    color: var(--wb-fg);
+    font-family: var(--wb-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    max-width: 1480px;
+    margin: 0 auto;
+    padding: 20px 24px 32px;
+    display: grid;
+    gap: 16px;
+  }
+
+  /* Header Bar */
+  .hdr {
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    padding: 14px 18px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+  }
+
+  .hdr-title {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .hdr-title h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 750;
+    letter-spacing: -.01em;
+    color: var(--wb-fg);
+  }
+
+  .hdr-title p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--wb-muted-fg);
+  }
+
+  .hdr-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--stage-well);
+    gap: 2px;
+  }
+
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 4px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background .12s, color .12s;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .seg button:hover {
+    color: var(--wb-fg);
+    background: var(--wb-wash);
+  }
+
+  .seg button[aria-pressed="true"] {
+    background: var(--wb-card);
+    color: var(--wb-fg);
+    box-shadow: var(--wb-shadow);
+  }
+
+  .seg button:focus-visible {
+    outline: 1.5px solid var(--wb-primary);
+    outline-offset: 1px;
+  }
+
+  /* Compact Legend Strip */
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 18px;
+    padding: 9px 14px;
+    border-radius: 10px;
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+    font-size: 12px;
+    color: var(--wb-muted-fg);
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .legend-item.focus {
+    color: var(--wb-fg);
+    font-weight: 650;
+  }
+
+  .legend-item svg.i {
+    width: 13px;
+    height: 13px;
+    flex: none;
+    display: block;
+  }
+
+  /* Comparison Grid */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(294px, 1fr));
+    gap: 14px;
+    align-items: start;
+  }
+
+  body.zoom-2x .grid {
+    grid-template-columns: repeat(auto-fit, minmax(554px, 1fr));
+  }
+
+  .vcard {
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    padding: 14px 14px 16px;
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .vcard.is-rec {
+    background: color-mix(in srgb, var(--wb-ok) 4%, var(--wb-card));
+    box-shadow: var(--wb-shadow-hi);
+  }
+
+  .vcard-head {
+    display: grid;
+    gap: 4px;
+  }
+
+  .vcard-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .vcard-title {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 750;
+    color: var(--wb-fg);
+    letter-spacing: -.01em;
+  }
+
+  .rec-chip {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--rec-bg);
+    color: var(--rec-fg);
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: .01em;
+  }
+
+  .base-chip {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--wb-muted);
+    color: var(--wb-muted-fg);
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .vcard-cap {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--wb-muted-fg);
+  }
+
+  /* Recessed stage well around the 260px rail frame */
+  .rail-stage {
+    background: var(--stage-well);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .rail-zoom-box {
+    width: 260px;
+    flex: none;
+    position: relative;
+  }
+
+  .rail-zoom-inner {
+    width: 260px;
+    transform-origin: top left;
+  }
+
+  body.zoom-2x .rail-zoom-box {
+    width: 520px;
+  }
+
+  body.zoom-2x .rail-zoom-inner {
+    transform: scale(2);
+  }
+
+  /* Faithful Werkschaft Session Rail (.rail) */
+  .rail {
+    width: 260px;
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    padding: 6px 0 6px;
+    font-family: var(--wb-sans);
+    color: var(--wb-fg);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rail .rwt {
+    padding: 2px 0 2px;
+    min-width: 0;
+  }
+
+  .rail .rwt + .rwt {
+    margin-top: 2px;
+  }
+
+  .rail .wthd {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px 3px 10px;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--wb-muted-fg);
+    min-width: 0;
+    border-radius: 6px;
+  }
+
+  .rail .wthd-tog {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    color: var(--wb-muted-fg);
+    opacity: .75;
+  }
+
+  .rail .wthd-tog .i {
+    width: 11px;
+    height: 11px;
+    transition: transform .12s;
+  }
+
+  .rail .rwt.wtcol > .wthd > .wthd-tog .i {
+    transform: rotate(-90deg);
+  }
+
+  .rail .wthd .wt-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .rail .wthd .wt-label > .i {
+    width: 12px;
+    height: 12px;
+    flex: none;
+  }
+
+  .rail .wthd .br {
+    font-family: var(--wb-mono);
+    font-weight: 700;
+    color: var(--wb-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .rail .wthd .gs {
+    margin-left: auto;
+    font-weight: 600;
+    font-size: 11px;
+    white-space: nowrap;
+    display: inline-flex;
+    gap: 4px;
+  }
+
+  .rail .wthd .gs .add { color: var(--wb-ok); }
+  .rail .wthd .gs .del { color: var(--wb-fail); }
+
+  /* Collapsed worktree rollup */
+  .rail .wt-rollup {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    padding-left: 4px;
+  }
+
+  .rail .wt-rollup-cnt {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--wb-muted-fg);
+  }
+
+  .rail .wt-rollup-sbn,
+  .rail .wt-rollup-ebn,
+  .rail .wt-rollup-ubn,
+  .rail .wt-rollup-qbn {
+    display: inline-flex;
+    align-items: center;
+    gap: 1.5px;
+    font-size: 10.5px;
+    font-weight: 750;
+    color: var(--wb-fg);
+  }
+
+  .rail .wthd .wt-rollup-sbn .i { width: 11px; height: 11px; color: var(--sbn-accent); }
+  .rail .wthd .wt-rollup-ebn .i { width: 11px; height: 11px; color: var(--ebn-accent); }
+  .rail .wthd .wt-rollup-ubn .i { width: 11px; height: 11px; color: var(--ubn-accent); fill: currentColor; stroke: none; }
+  .rail .wthd .wt-rollup-qbn .i { width: 11px; height: 11px; color: var(--rail-ask); stroke-width: 1.45; }
+
+  .rail .rsessions {
+    margin: 2px 8px 2px 26px;
+    padding-left: 0;
+    border-left: 2px solid var(--wb-muted);
+    min-width: 0;
+  }
+
+  .rail .rs {
+    --rs-ground: var(--wb-card);
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    padding-left: 11px;
+    border-radius: 6px;
+    min-width: 0;
+  }
+
+  .rail .rs.cur {
+    --rs-ground: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+    background: color-mix(in srgb, var(--wb-primary) 13%, transparent);
+  }
+
+  .rail .rs.cur::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 5px;
+    bottom: 5px;
+    width: 2.5px;
+    border-radius: 999px;
+    background: var(--wb-primary);
+    pointer-events: none;
+  }
+
+  .rail .drbody {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .rail .s1 {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0;
+    min-height: 28px;
+    min-width: 0;
+    padding: 0 5px 0 0;
+  }
+
+  .rail .rl {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 5px 0 5px 4px;
+    margin-left: -4px;
+    color: inherit;
+    text-decoration: none;
+    border-radius: 6px;
+  }
+
+  .rail .hiw {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .hb {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 24px;
+    height: 15px;
+    border-radius: 4.5px;
+    font: 800 10px/1 ui-rounded, "Arial Rounded MT Bold", var(--wb-sans);
+    letter-spacing: -.01em;
+    background: #3a3b3f;
+    color: #9a9a9a;
+  }
+  .hb[data-h="claude"] { background: #d97757; color: #fff; }
+  .hb[data-h="claude"]::before { content: "Cl"; }
+  .hb[data-h="agy"] { background: #3b7be8; color: #fff; }
+  .hb[data-h="agy"]::before { content: "Ag"; }
+  .hb[data-h="codex"] { background: #f2f2f2; color: #1e1f22; }
+  .hb[data-h="codex"]::before { content: "Co"; }
+  :root[data-theme="light"] .hb[data-h="codex"] {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, #1e1f22 18%, transparent);
+  }
+
+  .rail .rid {
+    font-family: var(--wb-sans);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--wb-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+
+  .rail .rs.cur .rid {
+    color: var(--wb-fg);
+  }
+
+  .rail .drtail {
+    flex: 1 1 0;
+    min-width: min-content;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0;
+    padding: 5px 0;
+  }
+
+  .rail .drtail > .qbn {
+    flex: 0 0 auto;
+    align-self: center;
+    margin-left: 5px;
+  }
+
+  .rail .drslot {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    margin-left: 4px;
+    text-align: right;
+  }
+
+  .rail .when {
+    font-size: 11px;
+    color: var(--wb-muted-fg);
+    white-space: nowrap;
+  }
+
+  /* Baseline Shared Counter Badge Geometry */
+  .rail :is(.sbn, .ebn, .qbn, .ubn) {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    vertical-align: middle;
+    user-select: none;
+    white-space: nowrap;
+    line-height: 1;
+    height: 18px;
+    padding: 1px 6px 0 0;
+  }
+
+  .rail :is(.sbn, .ebn, .qbn, .ubn)[data-digits="2"] {
+    padding-right: 10px;
+  }
+
+  .rail :is(.sbn, .ebn, .qbn, .ubn) .i {
+    display: block;
+    flex: none;
+    width: 13px;
+    height: 13px;
+    stroke-width: 1.45;
+    overflow: visible;
+    color: var(--sbn-accent);
+  }
+
+  .rail .ebn .i { color: var(--ebn-accent); }
+  .rail .qbn .i {
+    color: var(--rail-ask);
+    filter: drop-shadow(0 0 2px var(--rail-ask-glow));
+  }
+
+  .rail { --ubn-accent: var(--wb-ok); }
+  .rail .ubn .i {
+    color: var(--ubn-accent);
+    fill: currentColor;
+    stroke: none;
+  }
+
+  .rail :is(.sbn, .ebn, .qbn, .ubn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub, .d-ubn-sub) {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    font-family: var(--wb-sans);
+    font-size: 8.5px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -.03em;
+    color: var(--sbn-num);
+    text-shadow:
+      0 0 2px var(--rs-ground),
+      1px 0 0 var(--rs-ground),
+      -1px 0 0 var(--rs-ground),
+      0 1px 0 var(--rs-ground),
+      0 -1px 0 var(--rs-ground);
+  }
+
+  /* Variant A: Fuller rounded play (14.5px), --wb-ok, wider right padding, no glow */
+  .rail[data-variant="a"] .ubn {
+    padding-right: 7.5px;
+  }
+  .rail[data-variant="a"] .ubn[data-digits="2"] {
+    padding-right: 11.5px;
+  }
+  .rail[data-variant="a"] .ubn .i {
+    width: 14.5px;
+    height: 14.5px;
+  }
+  .rail[data-variant="a"] .wthd .wt-rollup-ubn .i {
+    width: 11.5px;
+    height: 11.5px;
+  }
+
+  /* Variant B (Recommended): Fuller rounded play (14.5px) + bright green + subtle 2px static halo */
+  .rail[data-variant="b"] {
+    --ubn-accent: var(--ubn-bright);
+    --ubn-glow: var(--ubn-bright-glow);
+  }
+  .rail[data-variant="b"] .ubn {
+    padding-right: 7.5px;
+  }
+  .rail[data-variant="b"] .ubn[data-digits="2"] {
+    padding-right: 11.5px;
+  }
+  .rail[data-variant="b"] .ubn .i {
+    width: 14.5px;
+    height: 14.5px;
+    filter: drop-shadow(0 0 2px var(--ubn-glow));
+  }
+  .rail[data-variant="b"] .wthd .wt-rollup-ubn .i {
+    width: 11.5px;
+    height: 11.5px;
+    filter: drop-shadow(0 0 1.5px var(--ubn-glow));
+  }
+
+  /* Variant C: Solid green play circle (14px) with transparent cutout + subtle halo */
+  .rail[data-variant="c"] {
+    --ubn-accent: var(--ubn-circle);
+    --ubn-glow: var(--ubn-circle-glow);
+  }
+  .rail[data-variant="c"] .ubn {
+    padding-right: 7px;
+  }
+  .rail[data-variant="c"] .ubn[data-digits="2"] {
+    padding-right: 11px;
+  }
+  .rail[data-variant="c"] .ubn .i {
+    width: 14px;
+    height: 14px;
+    filter: drop-shadow(0 0 2px var(--ubn-glow));
+  }
+  .rail[data-variant="c"] .wthd .wt-rollup-ubn .i {
+    width: 11.5px;
+    height: 11.5px;
+    filter: drop-shadow(0 0 1.5px var(--ubn-glow));
+  }
+
+  /* Variant D: Rounded play (14px) + bright green + subtle halo + inline 10px/750 count (×1 omitted) */
+  .rail[data-variant="d"] {
+    --ubn-accent: var(--ubn-bright);
+    --ubn-glow: var(--ubn-bright-glow);
+  }
+  .rail[data-variant="d"] .ubn {
+    padding: 0 2px 0 0;
+    gap: 1.5px;
+  }
+  .rail[data-variant="d"] .ubn[data-digits="2"] {
+    padding-right: 2px;
+  }
+  .rail[data-variant="d"] .ubn .i {
+    width: 14px;
+    height: 14px;
+    filter: drop-shadow(0 0 2px var(--ubn-glow));
+  }
+  .rail[data-variant="d"] .ubn .d-ubn-inline {
+    font-family: var(--wb-sans);
+    font-size: 10px;
+    font-weight: 750;
+    line-height: 1;
+    color: var(--wb-fg);
+    letter-spacing: -.01em;
+  }
+  .rail[data-variant="d"] .wthd .wt-rollup-ubn .i {
+    width: 11.5px;
+    height: 11.5px;
+    filter: drop-shadow(0 0 1.5px var(--ubn-glow));
+  }
+
+  /* Subtle footer note inside Variant D card for ×1 omission */
+  .vcard-note {
+    font-size: 11.5px;
+    color: var(--wb-muted-fg);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 2px;
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></g></symbol>
+  <symbol id="i-robot" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2v2"/><circle cx="8" cy="1.8" r=".9" fill="currentColor" stroke="none"/><rect x="2.8" y="4.6" width="10.4" height="8.4" rx="2.4"/><circle cx="6" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><circle cx="10" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><path d="M1.2 8v2.2M14.8 8v2.2"/></g></symbol>
+  <symbol id="i-rail-exec" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2"/><path d="m4.5 6 2 2-2 2M8.5 10h3"/></g></symbol>
+  <symbol id="i-rail-ask" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.2"/><path d="M5.8 5.8a2.2 2.2 0 0 1 4.4 0c0 1.7-2.2 1.7-2.2 3.4"/><circle cx="8" cy="11.4" r=".7" fill="currentColor" stroke="none"/></g></symbol>
+
+  <!-- Baseline play glyph -->
+  <symbol id="i-play-base" viewBox="0 0 16 16"><path d="M5 3.4l7 4.6-7 4.6z"/></symbol>
+  <!-- Variant A / B / D fuller rounded play triangle -->
+  <symbol id="i-play-round" viewBox="0 0 16 16"><path d="M3.1 3.7 Q3.1 1.9 4.7 2.8 L12.3 7.1 Q13.9 8 12.3 8.9 L4.7 13.2 Q3.1 14.1 3.1 12.3 Z"/></symbol>
+  <!-- Variant C solid play circle with transparent triangle cutout -->
+  <symbol id="i-play-circle" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 1.2 A6.8 6.8 0 1 0 8 14.8 A6.8 6.8 0 1 0 8 1.2 Z M6.2 5.0 Q6.2 4.3 6.85 4.7 L11.15 7.4 Q11.8 8 11.15 8.6 L6.85 11.3 Q6.2 11.7 6.2 11.0 Z"/></symbol>
+</svg>
+
+<main class="page">
+  <header class="hdr">
+    <div class="hdr-title">
+      <h1>세션 레일 사용자 실행 배지 시안 비교</h1>
+      <p>테두리 없는 레일 배지 문법을 유지하면서, 형제 아이콘 사이에서 초록 실행 배지의 시인성과 숫자 가독성을 높이는 비교안</p>
+    </div>
+    <div class="hdr-controls">
+      <div class="seg" role="group" aria-label="테마 전환">
+        <button type="button" id="btn-dark" aria-pressed="true">다크</button>
+        <button type="button" id="btn-light" aria-pressed="false">라이트</button>
+      </div>
+      <div class="seg" role="group" aria-label="배율 전환">
+        <button type="button" id="btn-1x" aria-pressed="true">1× 실측</button>
+        <button type="button" id="btn-2x" aria-pressed="false">2× 확대</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="legend" aria-label="레일 아이콘 범례">
+    <span class="legend-item"><span class="hb" data-h="claude" aria-hidden="true"></span>하네스</span>
+    <span class="legend-item"><svg class="i" style="color:var(--sbn-accent)" aria-hidden="true"><use href="#i-robot"/></svg>서브에이전트</span>
+    <span class="legend-item"><svg class="i" style="color:var(--ebn-accent)" aria-hidden="true"><use href="#i-rail-exec"/></svg>에이전트 실행</span>
+    <span class="legend-item focus"><svg class="i" style="color:var(--ubn-bright);fill:currentColor" aria-hidden="true"><use href="#i-play-round"/></svg>사용자 실행 (비교 대상)</span>
+    <span class="legend-item"><svg class="i" style="color:var(--rail-ask)" aria-hidden="true"><use href="#i-rail-ask"/></svg>열린 질문</span>
+    <span class="legend-item"><svg class="i" style="color:var(--wb-muted-fg);transform:rotate(-90deg)" aria-hidden="true"><use href="#i-chev"/></svg>접힌 워크트리 롤업</span>
+  </section>
+
+  <section class="grid" id="variants-grid" aria-label="시안 비교 그리드"></section>
+</main>
+
+<template id="rail-tpl">
+  <div class="rail">
+    <div class="rwt">
+      <div class="wthd">
+        <span class="wthd-tog" aria-hidden="true"><svg class="i"><use href="#i-chev"/></svg></span>
+        <span class="wt-label">
+          <svg class="i" aria-hidden="true"><use href="#i-branch"/></svg>
+          <span class="br">feat/exec-badge</span>
+        </span>
+        <span class="gs"><span class="add">+24</span><span class="del">-8</span></span>
+      </div>
+      <div class="rsessions">
+        <!-- Row 1: ×1 alongside all sibling badges -->
+        <div class="rs">
+          <div class="drbody">
+            <div class="s1">
+              <a class="rl" href="#row1" onclick="return false;">
+                <span class="hiw"><span class="hb" data-h="claude" aria-hidden="true"></span></span>
+                <span class="rid">인증 리팩터</span>
+                <span class="sbn" data-digits="1"><svg class="i"><use href="#i-robot"/></svg><span class="d-sbn-sub">×2</span></span>
+                <span class="ebn" data-digits="1"><svg class="i"><use href="#i-rail-exec"/></svg><span class="d-ebn-sub">×1</span></span>
+                <span class="ubn" data-digits="1" data-count="1"><svg class="i"><use class="ubn-use" href="#i-play-base"/></svg><span class="d-ubn-sub">×1</span></span>
+              </a>
+              <span class="drtail">
+                <span class="qbn" data-digits="1"><svg class="i"><use href="#i-rail-ask"/></svg><span class="d-qbn-sub">×1</span></span>
+                <span class="drslot"><time class="when">2m</time></span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 2: ×12 two-digit alongside siblings -->
+        <div class="rs">
+          <div class="drbody">
+            <div class="s1">
+              <a class="rl" href="#row2" onclick="return false;">
+                <span class="hiw"><span class="hb" data-h="agy" aria-hidden="true"></span></span>
+                <span class="rid">빌드 검증</span>
+                <span class="sbn" data-digits="1"><svg class="i"><use href="#i-robot"/></svg><span class="d-sbn-sub">×3</span></span>
+                <span class="ebn" data-digits="1"><svg class="i"><use href="#i-rail-exec"/></svg><span class="d-ebn-sub">×4</span></span>
+                <span class="ubn" data-digits="2" data-count="12"><svg class="i"><use class="ubn-use" href="#i-play-base"/></svg><span class="d-ubn-sub">×12</span></span>
+              </a>
+              <span class="drtail">
+                <span class="drslot"><time class="when">1m</time></span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 3: .cur active row with .ubn as the only badge -->
+        <div class="rs cur">
+          <div class="drbody">
+            <div class="s1">
+              <a class="rl" href="#row3" onclick="return false;">
+                <span class="hiw"><span class="hb" data-h="codex" aria-hidden="true"></span></span>
+                <span class="rid">로컬 서버</span>
+                <span class="ubn" data-digits="1" data-count="2"><svg class="i"><use class="ubn-use" href="#i-play-base"/></svg><span class="d-ubn-sub">×2</span></span>
+              </a>
+              <span class="drtail">
+                <span class="drslot"><time class="when">now</time></span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Collapsed worktree rollup row -->
+    <div class="rwt wtcol">
+      <div class="wthd">
+        <span class="wthd-tog" aria-hidden="true"><svg class="i"><use href="#i-chev"/></svg></span>
+        <span class="wt-label">
+          <svg class="i" aria-hidden="true"><use href="#i-branch"/></svg>
+          <span class="br">fix/auth</span>
+        </span>
+        <span class="wt-rollup">
+          <span class="wt-rollup-cnt">3</span>
+          <span class="wt-rollup-sbn"><svg class="i"><use href="#i-robot"/></svg>2</span>
+          <span class="wt-rollup-ebn"><svg class="i"><use href="#i-rail-exec"/></svg>×1</span>
+          <span class="wt-rollup-ubn"><svg class="i"><use class="ubn-use" href="#i-play-base"/></svg>×3</span>
+          <span class="wt-rollup-qbn"><svg class="i"><use href="#i-rail-ask"/></svg>×1</span>
+        </span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+  (function () {
+    var variants = [
+      {
+        id: "base",
+        title: "0. 현재 (기준)",
+        badge: "기준",
+        badgeClass: "base-chip",
+        caption: "작은 뾰족 삼각형과 차분한 초록 톤으로 형제 배지 옆에서 묻히기 쉬움",
+        icon: "#i-play-base"
+      },
+      {
+        id: "a",
+        title: "1. 시안 A — 꽉 찬 둥근 세모 (담백형)",
+        caption: "차분한 초록은 유지하고 둥글고 꽉 찬 형태와 넓은 우측 여백으로 정돈",
+        icon: "#i-play-round"
+      },
+      {
+        id: "b",
+        title: "2. 시안 B — 꽉 찬 둥근 세모 + 선명한 초록 + 은은한 후광",
+        badge: "추천",
+        badgeClass: "rec-chip",
+        isRec: true,
+        caption: "선명한 초록과 2px 정적 후광으로 어두운 배경에서도 한눈에 들어오며 질문 배지와 어울림",
+        icon: "#i-play-round"
+      },
+      {
+        id: "c",
+        title: "3. 시안 C — 채워진 원형 재생 아이콘 (플레이 서클)",
+        caption: "채워진 원형 볼륨으로 터미널·로봇 아이콘과 시각적 무게감을 맞춤",
+        icon: "#i-play-circle"
+      },
+      {
+        id: "d",
+        title: "4. 시안 D — 둥근 세모 + 인라인 숫자 (옆 표기)",
+        caption: "접힌 워크트리 문법처럼 숫자를 옆에 두고 ×1은 생략해 겹침 없이 읽힘",
+        icon: "#i-play-round",
+        inlineCount: true,
+        note: "1행(×1): 숫자 생략 · 2행(×12) · 3행(×2): 옆 표기"
+      }
+    ];
+
+    var grid = document.getElementById("variants-grid");
+    var tpl = document.getElementById("rail-tpl");
+
+    variants.forEach(function (v) {
+      var card = document.createElement("article");
+      card.className = "vcard" + (v.isRec ? " is-rec" : "");
+
+      var head = document.createElement("div");
+      head.className = "vcard-head";
+
+      var titleRow = document.createElement("div");
+      titleRow.className = "vcard-title-row";
+
+      var h2 = document.createElement("h2");
+      h2.className = "vcard-title";
+      h2.textContent = v.title;
+      titleRow.appendChild(h2);
+
+      if (v.badge) {
+        var chip = document.createElement("span");
+        chip.className = v.badgeClass;
+        chip.textContent = v.badge;
+        titleRow.appendChild(chip);
+      }
+
+      var cap = document.createElement("p");
+      cap.className = "vcard-cap";
+      cap.textContent = v.caption;
+
+      head.appendChild(titleRow);
+      head.appendChild(cap);
+      card.appendChild(head);
+
+      var stage = document.createElement("div");
+      stage.className = "rail-stage";
+
+      var zoomBox = document.createElement("div");
+      zoomBox.className = "rail-zoom-box";
+
+      var zoomInner = document.createElement("div");
+      zoomInner.className = "rail-zoom-inner";
+
+      var railClone = tpl.content.firstElementChild.cloneNode(true);
+      railClone.setAttribute("data-variant", v.id);
+
+      var uses = railClone.querySelectorAll(".ubn-use");
+      for (var i = 0; i < uses.length; i++) {
+        uses[i].setAttribute("href", v.icon);
+      }
+
+      if (v.inlineCount) {
+        var ubnNodes = railClone.querySelectorAll(".ubn");
+        for (var j = 0; j < ubnNodes.length; j++) {
+          var node = ubnNodes[j];
+          var cnt = Number(node.getAttribute("data-count") || "1");
+          var sub = node.querySelector(".d-ubn-sub");
+          if (sub) sub.remove();
+          if (cnt > 1) {
+            var span = document.createElement("span");
+            span.className = "d-ubn-inline";
+            span.textContent = "×" + cnt;
+            node.appendChild(span);
+          }
+        }
+      }
+
+      zoomInner.appendChild(railClone);
+      zoomBox.appendChild(zoomInner);
+      stage.appendChild(zoomBox);
+      card.appendChild(stage);
+
+      if (v.note) {
+        var note = document.createElement("div");
+        note.className = "vcard-note";
+        note.textContent = v.note;
+        card.appendChild(note);
+      }
+
+      grid.appendChild(card);
+    });
+
+    function syncZoomBoxes() {
+      var is2x = document.body.classList.contains("zoom-2x");
+      var boxes = document.querySelectorAll(".rail-zoom-box");
+      for (var i = 0; i < boxes.length; i++) {
+        var inner = boxes[i].firstElementChild;
+        var h = inner.offsetHeight;
+        boxes[i].style.height = (is2x ? h * 2 : h) + "px";
+      }
+    }
+
+    var btnDark = document.getElementById("btn-dark");
+    var btnLight = document.getElementById("btn-light");
+    var btn1x = document.getElementById("btn-1x");
+    var btn2x = document.getElementById("btn-2x");
+
+    function setTheme(theme) {
+      if (theme === "light") {
+        document.documentElement.setAttribute("data-theme", "light");
+        btnDark.setAttribute("aria-pressed", "false");
+        btnLight.setAttribute("aria-pressed", "true");
+      } else {
+        document.documentElement.removeAttribute("data-theme");
+        btnDark.setAttribute("aria-pressed", "true");
+        btnLight.setAttribute("aria-pressed", "false");
+      }
+    }
+
+    function setZoom(twoX) {
+      document.body.classList.toggle("zoom-2x", twoX);
+      btn1x.setAttribute("aria-pressed", twoX ? "false" : "true");
+      btn2x.setAttribute("aria-pressed", twoX ? "true" : "false");
+      syncZoomBoxes();
+    }
+
+    btnDark.addEventListener("click", function () { setTheme("dark"); });
+    btnLight.addEventListener("click", function () { setTheme("light"); });
+    btn1x.addEventListener("click", function () { setZoom(false); });
+    btn2x.addEventListener("click", function () { setZoom(true); });
+
+    syncZoomBoxes();
+    window.addEventListener("resize", syncZoomBoxes);
+  })();
+</script>
+</body>
+</html>
