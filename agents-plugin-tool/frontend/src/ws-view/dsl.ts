@@ -1,4 +1,4 @@
-import type { MermaidBlockSpec, PreprocessResult, ViewBeatSpec, ViewNodeSpec, ViewSceneSpec, ViewState } from "./types.ts";
+import type { ChartBlockSpec, MermaidBlockSpec, PreprocessResult, ViewBeatSpec, ViewNodeSpec, ViewSceneSpec, ViewState } from "./types.ts";
 
 function decodeEntities(value: string): string {
   const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
@@ -245,9 +245,56 @@ export function extractTermBodies(raw: string, bodies: string[]): string {
   return pos === 0 ? src : out + src.slice(pos);
 }
 
+/**
+ * Lifts raw <v:chart> JSON bodies out of the markup before any other DSL pass or
+ * HTML parsing, so "<", quotes, "</v:" or Mermaid/term tags inside JSON strings
+ * are never tokenized. The body ends at the first </v:chart>. Each chart becomes
+ * an empty placeholder carrying data-wsv-chart-idx; forged indices are stripped.
+ * An unclosed chart stops extraction (linear time) and keeps its markup.
+ */
+export function extractChartBodies(raw: string, blocks: ChartBlockSpec[]): string {
+  var src = String(raw || ""), out = "", pos = 0;
+  var openRe = /<v:chart(?=[\s/>])/gi;
+  var closeRe = /<\/v:chart\s*>/gi;
+  var m;
+  while ((m = openRe.exec(src))) {
+    var tagStart = m.index;
+    if (tagStart < pos) continue;
+    var attrStart = tagStart + m[0]!.length;
+    var end = scanTagEnd(src, attrStart);
+    if (end < 0) break;
+    var rawAttrs = src.slice(attrStart, end);
+    var trimmed = rawAttrs.replace(/\s+$/, "");
+    var selfClosing = trimmed.length > 0 && trimmed.charAt(trimmed.length - 1) === "/";
+    var body = "";
+    var next = end + 1;
+    if (selfClosing) {
+      rawAttrs = trimmed.slice(0, -1);
+    } else {
+      closeRe.lastIndex = end + 1;
+      var closeMatch = closeRe.exec(src);
+      if (!closeMatch) {
+        out += src.slice(pos, tagStart) + "<v:chart" + stripNamedAttr(rawAttrs, "data-wsv-chart-idx") + ">";
+        pos = end + 1;
+        break;
+      }
+      body = src.slice(end + 1, closeMatch.index);
+      next = closeMatch.index + closeMatch[0].length;
+    }
+    var cleanAttrs = stripNamedAttr(rawAttrs, "data-wsv-chart-idx");
+    var idx = blocks.length;
+    blocks.push({ attrs: parseTagAttrs(cleanAttrs), source: body });
+    out += src.slice(pos, tagStart) + "<v:chart" + cleanAttrs + ' data-wsv-chart-idx="' + idx + '"></v:chart>';
+    pos = next;
+    openRe.lastIndex = pos;
+  }
+  return pos === 0 ? src : out + src.slice(pos);
+}
+
 export function preprocessDsl(rawDsl: string): PreprocessResult {
   var mmdBlocks: MermaidBlockSpec[] = [];
-  var replaced = String(rawDsl || "").replace(
+  var chartBlocks: ChartBlockSpec[] = [];
+  var replaced = extractChartBodies(String(rawDsl || ""), chartBlocks).replace(
     /<v:mermaid(\b[^>]*)>([\s\S]*?)<\/v:mermaid>/gi,
     function (_: string, attrStr: string, body: string) {
       var idx = mmdBlocks.length;
@@ -331,7 +378,8 @@ export function preprocessDsl(rawDsl: string): PreprocessResult {
   return {
     html: expandSelfClosing(extractTermBodies(replaced, termBodies)),
     mmdBlocks: mmdBlocks,
-    termBodies: termBodies
+    termBodies: termBodies,
+    chartBlocks: chartBlocks
   };
 }
 

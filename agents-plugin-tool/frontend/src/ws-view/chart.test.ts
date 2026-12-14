@@ -1,0 +1,384 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import {
+  CHART_COMPACT_HEIGHT, CHART_DEFAULT_HEIGHT, buildVegaThemeConfig, createChartController, createChartView,
+  prepareChartSpec, rejectingLoader, validateAndSanitizeChartSpec
+} from "./chart.ts";
+import type { JsonObject } from "./chart.ts";
+import { FALLBACK, alpha } from "./i18n-theme.ts";
+import { TestDocument, TestElement } from "./test-dom.ts";
+import type { VegaLiteBridge, WsViewGlobal } from "./types.ts";
+
+const BAR = { data: { values: [{ a: "x", b: 1 }] }, mark: "bar", encoding: { x: { field: "a", type: "nominal" }, y: { field: "b", type: "quantitative" } } };
+
+/** Chart document: a detached root element carries data-theme; visibility is togglable. */
+class ChartDoc extends TestDocument {
+  documentElement = new TestElement("html", this);
+  visibilityState: "visible" | "hidden" = "visible";
+}
+
+function check(spec: unknown, attrs: Record<string, string> = {}) {
+  return validateAndSanitizeChartSpec(typeof spec === "string" ? spec : JSON.stringify(spec), attrs);
+}
+function rejects(spec: unknown, pattern: RegExp, attrs: Record<string, string> = {}) {
+  const r = check(spec, attrs);
+  assert.equal(r.ok, false, "expected rejection: " + JSON.stringify(spec).slice(0, 120));
+  if (!r.ok) assert.match(r.reason, pattern);
+}
+function accepts(spec: unknown, attrs: Record<string, string> = {}) {
+  const r = check(spec, attrs);
+  if (!r.ok) assert.fail("expected acceptance, got: " + r.reason);
+  return r;
+}
+
+test("sanitizer rejects prototype keys, external data, image marks and remote URLs", () => {
+  rejects('{"mark":"bar","__proto__":{"polluted":1}}', /forbidden key "__proto__"/);
+  rejects({ mark: "bar", encoding: { x: { field: "a", constructor: 1 } } }, /forbidden key "constructor"/);
+  rejects({ ...BAR, data: { values: [{ prototype: 1 }] } }, /forbidden key "prototype"/);
+  rejects({ data: { url: "https://example.com/d.csv" }, mark: "bar" }, /data\.url/);
+  rejects({ layer: [{ data: { url: "d.json" }, mark: "line" }] }, /data\.url/);
+  rejects({ transform: [{ lookup: "k", from: { data: { url: "x.json" }, key: "k" } }], ...BAR }, /data\.url/);
+  rejects({ datasets: { remote: { url: "https://x" } }, data: { name: "remote" }, mark: "bar" }, /datasets URLs/);
+  rejects({ ...BAR, mark: "image" }, /image marks/);
+  rejects({ ...BAR, mark: { type: "image", width: 20 } }, /image marks/);
+  rejects({ layer: [{ ...BAR, mark: "image" }] }, /image marks/);
+  rejects({ ...BAR, background: "url(https://x/y.png)" }, /remote URLs/);
+  rejects({ ...BAR, config: { background: "https://x/y.png" } }, /remote URLs/);
+  rejects({ ...BAR, config: { image: { baseURL: "https://x/" } } }, /remote URLs/);
+  rejects({ ...BAR, params: [{ name: "p", bind: { input: "range", element: "#host" } }] }, /bind elements/);
+  accepts({ ...BAR, background: "#1e2024", data: { values: [{ url: "inert row value", image: "https://x" }] } });
+});
+
+test("sanitizer gates $schema to Vega-Lite v4-v6 and rejects raw Vega", () => {
+  for (const v of ["v4", "v5", "v6", "v5.23.0", "v4.17"]) {
+    accepts({ $schema: "https://vega.github.io/schema/vega-lite/" + v + ".json", ...BAR });
+  }
+  accepts(BAR);
+  rejects({ $schema: "https://vega.github.io/schema/vega/v5.json", ...BAR }, /Vega-Lite/);
+  rejects({ $schema: "https://vega.github.io/schema/vega-lite/v3.json", ...BAR }, /Vega-Lite/);
+  rejects({ $schema: "http://vega.github.io/schema/vega-lite/v5.json", ...BAR }, /Vega-Lite/);
+  rejects({ $schema: 5, ...BAR }, /Vega-Lite/);
+});
+
+test("sanitizer validates literal hrefs with safeURL", () => {
+  rejects({ ...BAR, mark: { type: "bar", href: "javascript:alert(1)" } }, /unsafe href/);
+  rejects({ ...BAR, encoding: { href: { value: "java\u0000script:alert(1)" } } }, /unsafe href/);
+  rejects({ ...BAR, encoding: { href: { condition: { test: "true", value: "data:text/html,x" }, value: "https://ok" } } }, /unsafe href/);
+  accepts({ ...BAR, encoding: { href: { field: "link" } }, mark: { type: "bar", href: "https://example.com/a" } });
+  accepts({ ...BAR, mark: { type: "bar", href: "mailto:a@example.com" } });
+});
+
+test("sanitizer enforces byte, depth and inline row caps", () => {
+  rejects("", /empty/);
+  rejects("   ", /empty/);
+  rejects("{not json", /invalid JSON/);
+  rejects("[1,2]", /JSON object/);
+  rejects("null", /JSON object/);
+  rejects(JSON.stringify({ ...BAR, description: "x".repeat(256 * 1024) }), /256 KiB/);
+  // Multi-byte text crosses the byte cap before the code-unit count does.
+  rejects(JSON.stringify({ ...BAR, description: "가".repeat(90 * 1024) }), /256 KiB/);
+  let deep: unknown = 1;
+  for (let i = 0; i < 40; i++) deep = { n: deep };
+  rejects({ ...BAR, usermeta: deep }, /deeper than 32/);
+  let ok: unknown = 1;
+  for (let i = 0; i < 20; i++) ok = { n: ok };
+  accepts({ ...BAR, usermeta: ok });
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ i }));
+  assert.equal(accepts({ ...BAR, data: { values: rows(10000) } }).rows, 10000);
+  rejects({ ...BAR, data: { values: rows(10001) } }, /10000 rows/);
+  rejects({ ...BAR, data: { values: rows(6000) }, datasets: { extra: rows(4001) } }, /10000 rows/);
+  rejects({ layer: [{ ...BAR, data: { values: rows(5001) } }, { ...BAR, data: { values: rows(5000) } }] }, /10000 rows/);
+});
+
+test("height attribute wins over spec height; both clamp to 120..1200", () => {
+  const spec = { ...BAR, height: 500, width: 5000 };
+  const attrWins = accepts(spec, { height: "360" });
+  assert.equal(attrWins.height, 360);
+  assert.equal(attrWins.spec.height, 360);
+  assert.equal(attrWins.spec.width, 1200);
+  assert.equal(attrWins.autoHeight, false);
+  const specApplies = accepts(spec, { height: "auto" });
+  assert.equal(specApplies.height, 500);
+  assert.equal(accepts(spec).height, 500);
+  assert.equal(accepts({ ...BAR, height: 40 }).height, 120);
+  assert.equal(accepts(BAR, { height: "99999" }).height, 1200);
+  assert.equal(accepts(BAR, { height: "50" }).height, 120);
+  for (const bad of ["auto", "", "-5", "0", "12px", "abc"]) {
+    const r = accepts(BAR, { height: bad });
+    assert.equal(r.height, null, bad);
+    assert.equal(r.autoHeight, true, bad);
+  }
+  assert.equal(accepts({ ...BAR, height: { step: 20 } }).autoHeight, false);
+  assert.equal(accepts({ hconcat: [{ ...BAR, width: 9000 }, { ...BAR, height: 10 }] }).spec.hconcat instanceof Array, true);
+  const multi = accepts({ hconcat: [{ ...BAR, width: 9000 }, { ...BAR, height: 10 }] });
+  assert.deepEqual((multi.spec.hconcat as JsonObject[]).map(v => [v.width, v.height]), [[1200, undefined], [undefined, 120]]);
+  assert.equal(multi.multiView, true);
+});
+
+test("render specs fit single views to the container and leave multi-view layout alone", () => {
+  const single = accepts(BAR);
+  const wide = prepareChartSpec(single, 700, false);
+  assert.equal(wide.fitsContainer, true);
+  assert.equal(wide.spec.width, "container");
+  assert.deepEqual(wide.spec.autosize, { type: "fit-x", contains: "padding" });
+  assert.equal(wide.spec.height, CHART_DEFAULT_HEIGHT);
+  assert.equal(prepareChartSpec(single, 320, true).spec.height, CHART_COMPACT_HEIGHT);
+  assert.equal(single.spec.width, undefined, "render preparation never mutates the sanitized spec");
+  const narrow = accepts({ ...BAR, width: 240 });
+  assert.equal(prepareChartSpec(narrow, 700, false).fitsContainer, false);
+  assert.equal(prepareChartSpec(narrow, 700, false).spec.width, 240);
+  assert.equal(prepareChartSpec(narrow, 200, true).spec.width, "container");
+  const fixed = prepareChartSpec(accepts(BAR, { height: "400" }), 320, true);
+  assert.equal(fixed.spec.height, 400);
+  const facet = prepareChartSpec(accepts({ ...BAR, facet: { field: "a" }, spec: { mark: "bar" } }), 320, true);
+  assert.equal(facet.fitsContainer, false);
+  assert.equal(facet.spec.width, undefined);
+  assert.equal(facet.spec.autosize, undefined);
+});
+
+test("rejecting loader never loads and only resolves safe hrefs", async () => {
+  await assert.rejects(rejectingLoader.load("https://example.com/data.json"));
+  await assert.rejects(rejectingLoader.http("https://example.com/data.json", {}));
+  await assert.rejects(rejectingLoader.file("/etc/passwd"));
+  assert.deepEqual(await rejectingLoader.sanitize("https://example.com/a", { context: "href" }), { href: "https://example.com/a", target: "_blank", rel: "noopener noreferrer" });
+  assert.equal((await rejectingLoader.sanitize("docs/page", { context: "href" })).href, "docs/page");
+  await assert.rejects(rejectingLoader.sanitize("javascript:alert(1)", { context: "href" }));
+  await assert.rejects(rejectingLoader.sanitize(" JaVaScRiPt:alert(1)", { context: "href" }));
+  await assert.rejects(rejectingLoader.sanitize("data:text/html,x", { context: "href" }));
+  await assert.rejects(rejectingLoader.sanitize("https://example.com/i.png", { context: "image" }));
+  await assert.rejects(rejectingLoader.sanitize("", { context: "href" }));
+});
+
+function stubComputedStyle(t: TestContext, vars: Record<string, string> = {}) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "getComputedStyle");
+  Object.defineProperty(globalThis, "getComputedStyle", {
+    configurable: true, writable: true,
+    value: () => ({ getPropertyValue: (name: string) => vars[name] ?? "", color: "" })
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "getComputedStyle", original);
+    else Reflect.deleteProperty(globalThis, "getComputedStyle");
+  });
+}
+
+test("theme config maps dark and light --wb-* palettes and compact layout", t => {
+  stubComputedStyle(t, { "--wb-sans": "Test Sans, sans-serif" });
+  const doc = new ChartDoc();
+  const dark = buildVegaThemeConfig(doc.doc, false) as Record<string, any>;
+  const d = FALLBACK.dark;
+  assert.equal(dark.background, "transparent");
+  assert.deepEqual(dark.view, { stroke: "transparent" });
+  assert.equal(dark.font, "Test Sans, sans-serif");
+  assert.equal(dark.axis.gridColor, alpha(d.fg, 0.12));
+  assert.equal(dark.axis.domainColor, alpha(d.fg, 0.12));
+  assert.equal(dark.axis.labelColor, d.mutedFg);
+  assert.equal(dark.axis.titleColor, d.fg);
+  assert.deepEqual(dark.range.category.slice(0, 6), [d.primary, d.ok, d.warn, d.fail, d.hot, d.onPhThink]);
+  assert.equal(dark.range.category.includes(d.phThink), false, "dark fill tone stays out of the categorical range");
+  assert.equal(dark.legend.orient, undefined);
+  assert.equal(dark.axis.labelFontSize, 11);
+
+  doc.documentElement.setAttribute("data-theme", "light");
+  const light = buildVegaThemeConfig(doc.doc, true) as Record<string, any>;
+  const l = FALLBACK.light;
+  assert.equal(light.axis.gridColor, alpha(l.fg, 0.14));
+  assert.equal(light.axis.labelColor, l.mutedFg);
+  assert.deepEqual(light.range.category.slice(0, 6), [l.primary, l.ok, l.warn, l.fail, l.hot, l.phThink]);
+  assert.equal(light.padding, 6);
+  assert.equal(light.axis.labelFontSize, 10);
+  assert.equal(light.axis.titleFontSize, 10.5);
+  assert.equal(light.axis.labelLimit, 80);
+  assert.equal(light.legend.orient, "bottom");
+  assert.equal(light.legend.labelFontSize, 10);
+  assert.equal(light.legend.columns, 2);
+  assert.equal(doc.body.children.length, 0, "palette probe is removed");
+});
+
+interface BridgeLog {
+  compile: Array<{ spec: JsonObject; opts: { config: Record<string, any> } }>;
+  parse: Array<{ spec: unknown; config: unknown; opt: unknown }>;
+  views: FakeView[];
+}
+class FakeView {
+  runtime: unknown; opts: Record<string, unknown>; tooltipHandler: unknown = null;
+  finalized = 0; widths: number[] = []; runs = 0;
+  constructor(runtime: unknown, opts: Record<string, unknown>) { this.runtime = runtime; this.opts = opts; }
+  tooltip(h: unknown) { this.tooltipHandler = h; return this; }
+  width(w: number) { this.widths.push(w); return this; }
+  runAsync() { this.runs++; return Promise.resolve(this); }
+  finalize() { this.finalized++; return this; }
+}
+const INTERPRETER = { interpreter: true };
+function fakeBridge(): { bridge: VegaLiteBridge; log: BridgeLog } {
+  const log: BridgeLog = { compile: [], parse: [], views: [] };
+  const bridge = {
+    compile(spec: JsonObject, opts: { config: Record<string, any> }) { log.compile.push({ spec, opts }); return { spec: { compiled: log.compile.length } }; },
+    parse(spec: unknown, config: unknown, opt: unknown) { log.parse.push({ spec, config, opt }); return { runtime: true }; },
+    View: class extends FakeView { constructor(r: unknown, o: Record<string, unknown>) { super(r, o); log.views.push(this); } },
+    expressionInterpreter: INTERPRETER,
+    warnLogLevel: 2
+  };
+  return { bridge: bridge as unknown as VegaLiteBridge, log };
+}
+
+test("render path compiles Vega-Lite, parses ASTs and runs the interpreter with the rejecting loader", t => {
+  stubComputedStyle(t);
+  const doc = new ChartDoc();
+  const { bridge, log } = fakeBridge();
+  const container = doc.createElement("div");
+  const tooltip = () => {};
+  const config = buildVegaThemeConfig(doc.doc, false);
+  const view = createChartView(bridge, { mark: "bar" }, config, container.dom, tooltip) as unknown as FakeView;
+  assert.deepEqual(log.compile[0]!.spec, { mark: "bar" });
+  assert.equal(log.compile[0]!.opts.config, config);
+  assert.deepEqual(log.parse[0], { spec: { compiled: 1 }, config: undefined, opt: { ast: true } });
+  assert.equal(view.opts.renderer, "svg");
+  assert.equal(view.opts.expr, INTERPRETER);
+  assert.equal(view.opts.loader, rejectingLoader);
+  assert.equal(view.opts.logLevel, 2);
+  assert.equal(view.opts.container, container);
+  assert.equal(view.tooltipHandler, tooltip);
+});
+
+class FakeResizeObserver {
+  static all: FakeResizeObserver[] = [];
+  cb: (entries: Array<{ contentRect: { width: number } }>) => void;
+  targets: unknown[] = [];
+  disconnected = false;
+  constructor(cb: (entries: Array<{ contentRect: { width: number } }>) => void) { this.cb = cb; FakeResizeObserver.all.push(this); }
+  observe(t: unknown) { this.targets.push(t); }
+  disconnect() { this.disconnected = true; }
+  fire(width: number) { this.cb([{ contentRect: { width } }]); }
+}
+
+function controllerFixture(t: TestContext, source: string, attrs: Record<string, string> = {}, bridgeOverride?: VegaLiteBridge | null) {
+  stubComputedStyle(t);
+  FakeResizeObserver.all = [];
+  const doc = new ChartDoc();
+  const global = { innerWidth: 1000 } as unknown as WsViewGlobal;
+  const { bridge, log } = fakeBridge();
+  const chart = createChartController({ attrs, source }, {
+    doc: doc.doc, global, bridge: bridgeOverride === undefined ? bridge : bridgeOverride,
+    ResizeObserver: FakeResizeObserver as unknown as typeof ResizeObserver
+  });
+  doc.body.appendChild(chart.el as unknown as TestElement);
+  const shell = chart.el as unknown as TestElement;
+  return { doc, chart, log, shell, ro: FakeResizeObserver.all[0] };
+}
+
+test("missing bridge and sandbox rejections render an error card without Vega work", t => {
+  const missing = controllerFixture(t, JSON.stringify(BAR), { title: "Latency" }, null);
+  const card = missing.shell.querySelector(".wsv-chart-err")!;
+  assert.ok(card);
+  assert.equal(card.querySelector(".wsv-chart-err-title")!.textContent, "Chart unavailable: Latency");
+  assert.match(card.querySelector(".wsv-chart-err-reason")!.textContent, /renderer is not loaded/);
+  assert.equal(card.querySelector("code")!.textContent, JSON.stringify(BAR));
+  assert.equal(missing.shell.getAttribute("aria-label"), "Latency");
+  assert.equal(missing.shell.querySelector(".wsv-chart-title")!.textContent, "Latency");
+  assert.equal(missing.ro, undefined, "no observer for a terminal error card");
+  missing.chart.render();
+  missing.chart.refreshTheme();
+  missing.chart.destroy();
+
+  const hostile = '{"data":{"url":"https://evil.example/x"},"mark":"bar","title":"<img src=x onerror=alert(1)>"}';
+  const rejected = controllerFixture(t, hostile);
+  assert.match(rejected.shell.querySelector(".wsv-chart-err-reason")!.textContent, /data\.url/);
+  assert.equal(rejected.shell.querySelector(".wsv-chart-err")!.querySelector("code")!.textContent, hostile, "raw JSON preview is text only");
+  assert.equal(rejected.shell.querySelector("img"), null);
+  assert.equal(rejected.log.compile.length, 0);
+  assert.equal(rejected.shell.getAttribute("aria-label"), "Chart");
+});
+
+test("charts defer until visible with width, coalesce theme changes and resize by >= 2px", async t => {
+  const f = controllerFixture(t, JSON.stringify(BAR));
+  assert.ok(f.ro);
+  assert.equal(f.ro.targets[0], f.shell.querySelector(".wsv-chart-stage"));
+  f.chart.render();
+  f.ro.fire(0);
+  assert.equal(f.log.compile.length, 0, "zero width performs no work");
+
+  f.doc.visibilityState = "hidden";
+  f.ro.fire(640);
+  f.chart.refreshTheme();
+  assert.equal(f.log.compile.length, 0, "hidden documents perform no work");
+  f.doc.visibilityState = "visible";
+  f.doc.emit("visibilitychange");
+  assert.equal(f.log.compile.length, 1, "pending width and theme coalesce into one render");
+  assert.equal(f.log.compile[0]!.spec.width, "container");
+  assert.equal(f.log.compile[0]!.spec.height, CHART_DEFAULT_HEIGHT);
+  assert.equal(f.log.compile[0]!.opts.config.legend.orient, undefined);
+  const first = f.log.views[0]!;
+
+  f.ro.fire(641);
+  assert.deepEqual(first.widths, [], "1px jitter is ignored");
+  f.ro.fire(700);
+  assert.deepEqual(first.widths, [700], "container-width views resize in place");
+  assert.equal(f.log.compile.length, 1);
+
+  f.ro.fire(360);
+  assert.equal(f.log.compile.length, 2, "crossing the compact threshold recompiles");
+  assert.equal(first.finalized, 1, "previous view is finalized before re-render");
+  assert.equal(f.log.compile[1]!.opts.config.legend.orient, "bottom");
+  assert.equal(f.log.compile[1]!.spec.height, CHART_COMPACT_HEIGHT);
+
+  f.chart.refreshTheme();
+  assert.equal(f.log.compile.length, 3, "theme refresh re-renders while visible");
+  assert.equal(f.log.views[1]!.finalized, 1);
+
+  const live = f.log.views[2]!;
+  const handler = live.tooltipHandler as (h: unknown, e: unknown, i: unknown, v: unknown) => void;
+  handler(null, { clientX: 900, clientY: 20 }, null, { title: "Bar", a: "<b>x</b>", b: 1 });
+  const tip = f.doc.body.querySelector(".wsv-chart-tip")!;
+  assert.ok(tip);
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.querySelector(".wsv-chart-tip-title")!.textContent, "Bar");
+  assert.equal(tip.querySelectorAll(".wsv-chart-tip-row").length, 2);
+  assert.equal(tip.querySelector("b"), null, "datum text is never parsed as markup");
+  assert.equal(tip.style.transform, "translateX(-100%)");
+  handler(null, { clientX: 10, clientY: 20 }, null, null);
+  assert.equal(tip.hidden, true);
+
+  await Promise.resolve();
+  f.chart.destroy();
+  assert.equal(live.finalized, 1);
+  assert.equal(f.ro.disconnected, true);
+  assert.equal(f.doc.listeners.get("visibilitychange")!.size, 0);
+  assert.equal(f.doc.body.querySelector(".wsv-chart-tip"), null, "tooltip DOM is removed");
+  f.ro.fire(900);
+  f.chart.refreshTheme();
+  assert.equal(f.log.compile.length, 3, "destroyed charts do no work");
+});
+
+test("author-constrained widths stay fixed until the container becomes narrower", t => {
+  const f = controllerFixture(t, JSON.stringify({ ...BAR, width: 500 }));
+  f.ro!.fire(800);
+  assert.equal(f.log.compile[0]!.spec.width, 500);
+  f.ro!.fire(760);
+  assert.equal(f.log.compile.length, 1);
+  assert.deepEqual(f.log.views[0]!.widths, [], "fixed-width views ignore container resizes");
+  f.ro!.fire(450);
+  assert.equal(f.log.compile.length, 2);
+  assert.equal(f.log.compile[1]!.spec.width, "container");
+});
+
+test("compile and run failures turn into an error card and stop observing", async t => {
+  const { bridge } = fakeBridge();
+  const throwing = { ...bridge, compile() { throw new Error("Invalid spec\nstack"); } } as unknown as VegaLiteBridge;
+  const f = controllerFixture(t, JSON.stringify(BAR), {}, throwing);
+  f.ro!.fire(600);
+  assert.equal(f.shell.querySelector(".wsv-chart-err-reason")!.textContent, "render failed: Invalid spec");
+  assert.equal(f.shell.querySelector(".wsv-chart-stage")!.hidden, true);
+  assert.equal(f.ro!.disconnected, true);
+
+  const failing = fakeBridge();
+  const rejectRun = {
+    ...failing.bridge,
+    View: class extends FakeView { override runAsync() { return Promise.reject(new Error("boom")); } }
+  } as unknown as VegaLiteBridge;
+  const g = controllerFixture(t, JSON.stringify(BAR), {}, rejectRun);
+  g.ro!.fire(600);
+  await new Promise<void>(resolve => queueMicrotask(resolve));
+  await Promise.resolve();
+  assert.equal(g.shell.querySelector(".wsv-chart-err-reason")!.textContent, "render failed: boom");
+});

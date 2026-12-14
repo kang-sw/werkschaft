@@ -79,7 +79,9 @@ export interface MermaidBlockSpec {
   scenes: ViewSceneSpec[];
   beats: ViewBeatSpec[];
 }
-export interface PreprocessResult { html: string; mmdBlocks: MermaidBlockSpec[]; termBodies: string[] }
+/** Raw <v:chart> attributes and verbatim JSON body, extracted before HTML parsing. */
+export interface ChartBlockSpec { attrs: Record<string, string>; source: string }
+export interface PreprocessResult { html: string; mmdBlocks: MermaidBlockSpec[]; termBodies: string[]; chartBlocks: ChartBlockSpec[] }
 
 export interface DiffWord { k: "new" | "del" | "equal"; t: string }
 export interface DiffItem {
@@ -127,8 +129,17 @@ export interface DiagramController {
   render(): Promise<void>;
   focus(snapshot: ViewFocusSnapshot): Promise<void>;
 }
+/** One mounted <v:chart>; owns its Vega view, observer, listeners and tooltip DOM. */
+export interface ChartController {
+  el: HTMLElement;
+  /** Re-evaluates pending work; renders only when visible with a non-zero stage width. */
+  render(): void;
+  /** Marks the theme dirty and re-renders on the next visible, non-zero observation. */
+  refreshTheme(): void;
+  destroy(): void;
+}
 export interface ViewInstance {
-  el: HTMLElement; state: ViewState; diagrams: DiagramController[]; ready: Promise<void>;
+  el: HTMLElement; state: ViewState; diagrams: DiagramController[]; charts: ChartController[]; ready: Promise<void>;
   sync(): void;
   rerenderMermaid(): Promise<void>;
   destroy(): void;

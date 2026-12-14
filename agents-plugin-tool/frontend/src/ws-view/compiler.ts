@@ -4,7 +4,8 @@ import { enhanceCodeBlocks, preserveCodeBinding } from "./code-blocks.ts";
 import { viewT } from "./i18n-theme.ts";
 import { createTermController } from "./terms.ts";
 import { buildInteractiveCanvas } from "./canvas.ts";
-import type { DiagramController, DiffPayload, LocatorEntry, PopoverEntry, ResolvedDiffItem, TermChipElement, ViewFocusSnapshot, ViewInstance, WsViewGlobal } from "./types.ts";
+import { createChartController } from "./chart.ts";
+import type { ChartController, DiagramController, DiffPayload, LocatorEntry, PopoverEntry, ResolvedDiffItem, TermChipElement, ViewFocusSnapshot, ViewInstance, WsViewGlobal } from "./types.ts";
 
 type CompiledElement = (HTMLElement | SVGElement) & { __wsvPortaled?: boolean };
 type CompiledNode = CompiledElement | (DocumentFragment & { __wsvPortaled?: boolean });
@@ -61,6 +62,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
   let watchers: Array<() => void> = [];
   let popovers: PopoverEntry[] = [];
   let mermaidControllers: DiagramController[] = [];
+  let chartControllers: ChartController[] = [];
   let stepStack: Array<{ count: number }> = [];
   let svgContextDepth = 0;
   let hasTerms = false;
@@ -938,6 +940,16 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
       let idx = parseInt(el.getAttribute("data-wsv-mmd-idx") || "", 10);
       return prep.mmdBlocks[idx] ? buildInteractiveCanvas(prep.mmdBlocks[idx]!, { doc, global, state, cleanups, popovers, mermaidControllers, termController, compileHtmlFragment, hydrateViewMath }) : null;
     }
+    if (tag === "v:chart") {
+      // The JSON body never reaches the HTML parser; an index-less chart is unclosed.
+      let chartIdx = parseInt(el.getAttribute("data-wsv-chart-idx") || "", 10);
+      let block = prep.chartBlocks[chartIdx] || { attrs: { title: el.getAttribute("title") || "" }, source: "" };
+      let chart = createChartController(block, { doc, global });
+      chartControllers.push(chart);
+      cleanups.push(function () { chart.destroy(); });
+      recordLocator(el, chart.el);
+      return chart.el;
+    }
 
     if (DANGEROUS_TAGS.has(tag)) return null;
     let chip = validChip(el);
@@ -1009,6 +1021,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
   cleanups.push(enhanceCodeBlocks(viewEl));
   hydrateViewMath(viewEl);
   sync();
+  chartControllers.forEach(function (c) { c.render(); });
 
   if (hasDiff) {
     let resolvedItems: ResolvedDiffItem[] = [];
@@ -1090,6 +1103,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
     el: viewEl,
     state: state,
     diagrams: mermaidControllers,
+    charts: chartControllers,
     ready: readyPromise,
     sync: sync,
     rerenderMermaid: function () { return Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(sync); },
@@ -1109,7 +1123,10 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
 
 
 export function refreshTheme(): Promise<void[]> {
-  return Promise.all(activeViews.map(function (v) { return v.rerenderMermaid(); }));
+  return Promise.all(activeViews.map(function (v) {
+    v.charts.forEach(function (c) { c.refreshTheme(); });
+    return v.rerenderMermaid();
+  }));
 }
 
 export async function focusDiagram(snapshot: ViewFocusSnapshot | null, docArg?: Document): Promise<boolean> {
