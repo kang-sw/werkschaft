@@ -78,7 +78,7 @@ func TestWave2aLocalGateEnvAndWakes(t *testing.T) {
 	}
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	code := runLockControllerCore(ctx, opts, nil, lockControllerHooks{
+	code := runLockControllerCore(ctx, isolatedLockOptions(t, opts), nil, lockControllerHooks{
 		Notice: func(text string) { gotNotice = text },
 		Acquired: func(lease *wslock.Lease) {
 			gotLease = &wslock.Lease{
