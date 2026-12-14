@@ -215,16 +215,27 @@ func declarationKey(d *shapeDecl) string {
 	return b.String() + strings.Join(imports, "\n")
 }
 
-func (l *shapeLoader) extract(binding string) (result string, err error) {
+func (l *shapeLoader) extract(binding string) (string, error) {
+	full, _, err := l.extractShapes(binding, false)
+	return full, err
+}
+
+func (l *shapeLoader) extractShallow(binding string) (string, error) {
+	_, shallow, err := l.extractShapes(binding, true)
+	return shallow, err
+}
+
+func (l *shapeLoader) extractShapes(binding string, needShallow bool) (result string, shallow string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("%v", r)
 			result = ""
+			shallow = ""
 		}
 	}()
 	m := goBindingPattern.FindStringSubmatch(binding)
 	if m == nil {
-		return "", fmt.Errorf("invalid Go binding %q", binding)
+		return "", "", fmt.Errorf("invalid Go binding %q", binding)
 	}
 	x := &shapeExtractor{l, map[string]*shapeType{}, map[string]*shapeDecl{}, map[string]bool{}}
 	root := nonnull(x.named(l.lookup(l.module+"/internal/"+m[1], m[2])))
@@ -280,7 +291,10 @@ func (l *shapeLoader) extract(binding string) (result string, err error) {
 			fmt.Fprintf(&b, "type %s = %s;", name, body)
 		}
 	}
-	return b.String(), nil
+	if needShallow {
+		shallow = renderShallowShape(root, x.defs)
+	}
+	return b.String(), shallow, nil
 }
 
 func atom(s string) *shapeType { return &shapeType{kind: "atom", text: s} }
@@ -490,3 +504,99 @@ func renderShape(t *shapeType, names map[string]string) string {
 }
 
 var tsPropertyPattern = regexp.MustCompile(`^[A-Za-z_$][A-Za-z_$0-9]*$`)
+
+func unwrapNullable(t *shapeType) (*shapeType, bool) {
+	isNull := false
+	for t.kind == "nullable" {
+		isNull = true
+		t = t.args[0]
+	}
+	return t, isNull
+}
+
+// renderShallowShape renders an anonymous 1-level inline TypeScript type from an
+// extracted @returnsGo root without emitting named type or namespace declarations.
+func renderShallowShape(t *shapeType, defs map[string]*shapeType) string {
+	switch t.kind {
+	case "nullable":
+		inner, _ := unwrapNullable(t)
+		s := renderShallowShape(inner, defs)
+		if s == "unknown" {
+			return "unknown"
+		}
+		return s + " | null"
+	case "array":
+		inner, elemNull := unwrapNullable(t.args[0])
+		var elem string
+		switch inner.kind {
+		case "ref":
+			elem = renderShallowObject(defs[inner.ref.id()])
+		case "object":
+			elem = renderShallowObject(inner)
+		case "atom":
+			elem = inner.text
+		default:
+			return "unknown[]"
+		}
+		if elemNull && elem != "unknown" {
+			return "(" + elem + " | null)[]"
+		}
+		return elem + "[]"
+	case "ref":
+		return renderShallowObject(defs[t.ref.id()])
+	case "object":
+		return renderShallowObject(t)
+	case "atom":
+		return t.text
+	case "map":
+		return "Record<string, unknown>"
+	default:
+		panic("unknown shape node " + t.kind)
+	}
+}
+
+func renderShallowObject(t *shapeType) string {
+	if t == nil || len(t.fields) == 0 {
+		return "{}"
+	}
+	parts := make([]string, 0, len(t.fields))
+	for _, f := range t.fields {
+		name := f.name
+		if !tsPropertyPattern.MatchString(name) {
+			name = strconv.Quote(name)
+		}
+		if f.optional {
+			name += "?"
+		}
+		parts = append(parts, name+": "+renderShallowField(f.typ))
+	}
+	return "{ " + strings.Join(parts, "; ") + " }"
+}
+
+func renderShallowField(t *shapeType) string {
+	base, isNull := unwrapNullable(t)
+	var rendered string
+	switch base.kind {
+	case "atom":
+		rendered = base.text
+	case "ref", "object", "map":
+		rendered = "Record<string, unknown>"
+	case "array":
+		elemBase, elemNull := unwrapNullable(base.args[0])
+		if elemBase.kind == "atom" {
+			if elemNull && elemBase.text != "unknown" {
+				rendered = "(" + elemBase.text + " | null)[]"
+			} else {
+				rendered = elemBase.text + "[]"
+			}
+		} else {
+			rendered = "unknown[]"
+		}
+	default:
+		panic("unknown shape node " + base.kind)
+	}
+	if isNull && rendered != "unknown" {
+		return rendered + " | null"
+	}
+	return rendered
+}
