@@ -298,6 +298,15 @@ func TestLegacyDrainFullStopStopsBothNamespaces(t *testing.T) {
 	f := newLegacyDrainFixture(t, true)
 	f.assertAdopted(t)
 	coreID, ptyID := f.launchCurrent(t)
+	holders := []drainHolder{*f.legacyCore, *f.legacyPTY, f.liveCore, f.livePTY}
+	gensByID := make(map[string]*generation, len(holders))
+	for _, holder := range holders {
+		g := generationOf(f.h, holder.record.ID)
+		if g == nil {
+			t.Fatalf("missing generation %s before full stop", holder.record.ID)
+		}
+		gensByID[holder.record.ID] = g
+	}
 	result, release := f.h.StopAllFenced()
 	release()
 	if len(result.Remaining) != 0 {
@@ -312,10 +321,8 @@ func TestLegacyDrainFullStopStopsBothNamespaces(t *testing.T) {
 			t.Fatalf("full stop skipped %s: %v", id, result.Stopped)
 		}
 	}
-	for _, holder := range []drainHolder{*f.legacyCore, *f.legacyPTY, f.liveCore, f.livePTY} {
-		if state := holder.svc.State(); state != "closed" {
-			t.Fatalf("holder %s state=%s after full stop", holder.record.ID, state)
-		}
+	for _, holder := range holders {
+		waitRetired(t, f.h, holder.svc, gensByID[holder.record.ID])
 	}
 	f.h.mu.Lock()
 	gens, marks := len(f.h.generations), len(f.h.drainOnly)
@@ -344,9 +351,15 @@ func TestLegacyDrainAbsentNamespaceIsNoop(t *testing.T) {
 	if gens != 2 || marks != 0 {
 		t.Fatalf("census generations=%d drain marks=%d", gens, marks)
 	}
+	liveCoreGen, livePTYGen := generationOf(f.h, f.liveCore.record.ID), generationOf(f.h, f.livePTY.record.ID)
+	if liveCoreGen == nil || livePTYGen == nil {
+		t.Fatalf("missing live generation before full stop: core=%v pty=%v", liveCoreGen, livePTYGen)
+	}
 	result, release := f.h.StopAllFenced()
 	release()
-	if len(result.Remaining) != 0 || f.liveCore.svc.State() != "closed" || f.livePTY.svc.State() != "closed" {
+	if len(result.Remaining) != 0 {
 		t.Fatalf("full stop without a pre-cutover namespace: %+v", result.Remaining)
 	}
+	waitRetired(t, f.h, f.liveCore.svc, liveCoreGen)
+	waitRetired(t, f.h, f.livePTY.svc, livePTYGen)
 }
