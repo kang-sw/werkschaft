@@ -120,6 +120,10 @@ func (c cronDashboard) Summaries() map[string]wscron.OwnerSummary {
 	return c.sched.Summaries()
 }
 
+func (c cronDashboard) Summary(owner string) wscron.OwnerSummary {
+	return c.sched.Summary(owner)
+}
+
 func (c cronDashboard) List(replyID string) ([]wscron.DashboardInfo, error) {
 	return c.sched.ListDashboard(replyID), nil
 }

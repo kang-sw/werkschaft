@@ -37,6 +37,12 @@ func (f *fakeCronWithSummary) Summaries() map[string]wscron.OwnerSummary {
 	return out
 }
 
+func (f *fakeCronWithSummary) Summary(owner string) wscron.OwnerSummary {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.summaries[owner]
+}
+
 func (f *fakeCronWithSummary) set(m map[string]wscron.OwnerSummary) {
 	f.mu.Lock()
 	f.summaries = m
@@ -236,17 +242,48 @@ func TestCronChangedAndSetCronWakeRailAndRerenderCache(t *testing.T) {
 		t.Fatalf("CronChanged(\"\") unexpectedly woke %s: %d -> %d", railListRepoKey, beforeEmpty, afterEmpty)
 	}
 
+	// Register a subscriber so we can verify signalAll() fires even when rail
+	// wake is skipped on unchanged counts.
+	sub := &subscription{ch: make(chan struct{}, 1)}
+	b.mu.Lock()
+	b.subs[sub] = struct{}{}
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		delete(b.subs, sub)
+		b.mu.Unlock()
+	}()
+	drainSub := func() {
+		for {
+			select {
+			case <-sub.ch:
+			default:
+				return
+			}
+		}
+	}
+
 	// CronChanged wakes railListRepoKey and causes pageCache to re-render when
 	// only cron counts change, without re-reading cached session inputs.
 	rendersBeforeChange := stats.RailRenders.Load()
 	svc.set(map[string]wscron.OwnerSummary{
 		"lead": {Recurring: 1, Once: 2},
 	})
+	drainSub()
+	revBeforeChange := d.cronRev("lead")
 	beforeChange := railWakeSeq()
 	d.CronChanged("lead")
 	afterChange := railWakeSeq()
 	if afterChange <= beforeChange {
 		t.Fatalf("CronChanged did not wake %s: before=%d after=%d", railListRepoKey, beforeChange, afterChange)
+	}
+	if revAfter := d.cronRev("lead"); revAfter == revBeforeChange {
+		t.Fatalf("CronChanged did not bump cronRev: %q", revAfter)
+	}
+	select {
+	case <-sub.ch:
+	default:
+		t.Fatal("CronChanged did not signalAll()")
 	}
 	third, _ := cache.get(page, src, false)
 	if stats.RailRenders.Load() <= rendersBeforeChange {
@@ -257,6 +294,46 @@ func TestCronChangedAndSetCronWakeRailAndRerenderCache(t *testing.T) {
 	}
 	if n := inputReads.Load(); n != 0 {
 		t.Fatalf("CronChanged re-read %d cached session inputs, want 0", n)
+	}
+
+	// Unchanged counts (e.g. recurring fire, inbox drain, one-shot retry) must
+	// NOT wake railListRepoKey, but must still bump cronRev and signalAll().
+	drainSub()
+	revBeforeUnchanged := d.cronRev("lead")
+	wakeBeforeUnchanged := railWakeSeq()
+	d.CronChanged("lead")
+	if wakeAfter := railWakeSeq(); wakeAfter != wakeBeforeUnchanged {
+		t.Fatalf("CronChanged with unchanged counts unexpectedly woke %s: %d -> %d", railListRepoKey, wakeBeforeUnchanged, wakeAfter)
+	}
+	if revAfter := d.cronRev("lead"); revAfter == revBeforeUnchanged {
+		t.Fatalf("CronChanged with unchanged counts did not bump cronRev: %q", revAfter)
+	}
+	select {
+	case <-sub.ch:
+	default:
+		t.Fatal("CronChanged with unchanged counts did not signalAll()")
+	}
+
+	// Dropping counts to zero DOES wake railListRepoKey, and a subsequent
+	// notification while still zero does NOT.
+	svc.set(map[string]wscron.OwnerSummary{})
+	wakeBeforeDrop := railWakeSeq()
+	d.CronChanged("lead")
+	if wakeAfterDrop := railWakeSeq(); wakeAfterDrop <= wakeBeforeDrop {
+		t.Fatalf("CronChanged drop to zero did not wake %s: %d -> %d", railListRepoKey, wakeBeforeDrop, wakeAfterDrop)
+	}
+	wakeBeforeStillZero := railWakeSeq()
+	d.CronChanged("lead")
+	if wakeAfterStillZero := railWakeSeq(); wakeAfterStillZero != wakeBeforeStillZero {
+		t.Fatalf("CronChanged while still zero unexpectedly woke %s: %d -> %d", railListRepoKey, wakeBeforeStillZero, wakeAfterStillZero)
+	}
+
+	// A CronService without CronSummaryService wakes railListRepoKey conservatively.
+	d.SetCron(fakeCronNoSummary{})
+	wakeBeforePlain := railWakeSeq()
+	d.CronChanged("lead")
+	if wakeAfterPlain := railWakeSeq(); wakeAfterPlain <= wakeBeforePlain {
+		t.Fatalf("CronChanged without CronSummaryService did not wake %s: %d -> %d", railListRepoKey, wakeBeforePlain, wakeAfterPlain)
 	}
 }
 
@@ -381,3 +458,7 @@ func (s *secretPromptCronService) List(string) ([]wscron.DashboardInfo, error) {
 func (s *secretPromptCronService) Delete(string, string) error { return wscron.ErrUnknownSchedule }
 
 func (s *secretPromptCronService) Summaries() map[string]wscron.OwnerSummary { return s.summaries }
+
+func (s *secretPromptCronService) Summary(owner string) wscron.OwnerSummary {
+	return s.summaries[owner]
+}

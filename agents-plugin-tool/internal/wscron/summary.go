@@ -34,3 +34,22 @@ func (s *Scheduler) Summaries() map[string]OwnerSummary {
 	s.mu.Unlock()
 	return out
 }
+
+// Summary reports one owner's active schedule counts from memory (s.byOwner
+// under s.mu), never the store, returning the zero value when none remain.
+func (s *Scheduler) Summary(owner string) OwnerSummary {
+	if s == nil || owner == "" {
+		return OwnerSummary{}
+	}
+	s.mu.Lock()
+	var sum OwnerSummary
+	for _, sch := range s.byOwner[owner] {
+		if sch.once {
+			sum.Once++
+		} else {
+			sum.Recurring++
+		}
+	}
+	s.mu.Unlock()
+	return sum
+}

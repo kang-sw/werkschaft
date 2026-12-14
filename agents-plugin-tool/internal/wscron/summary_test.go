@@ -245,3 +245,43 @@ func TestSummariesRestartAndConcurrentAccess(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestSummarySingleOwner(t *testing.T) {
+	var nilSched *Scheduler
+	if got := nilSched.Summary("lead"); got != (OwnerSummary{}) {
+		t.Fatalf("nil Summary() = %+v, want zero", got)
+	}
+
+	e := newEnv(t, "2026-03-10T00:00:30Z", "lead", "other")
+	assertOwner := func(what, owner string, want OwnerSummary) {
+		t.Helper()
+		opsBefore := e.s.store.Ops()
+		got := e.s.Summary(owner)
+		if opsAfter := e.s.store.Ops(); opsAfter != opsBefore {
+			t.Fatalf("%s: Summary(%q) touched store (%d -> %d ops)", what, owner, opsBefore, opsAfter)
+		}
+		if got != want {
+			t.Fatalf("%s: Summary(%q) = %+v, want %+v", what, owner, got, want)
+		}
+	}
+
+	assertOwner("empty owner", "", OwnerSummary{})
+	assertOwner("unknown owner", "missing", OwnerSummary{})
+	assertOwner("initial lead", "lead", OwnerSummary{})
+
+	recID := e.add("lead", "tick", "* * * * *", "")
+	e.addAt("lead", "wake", "2026-03-10T00:05:00Z")
+	e.add("other", "hourly", "@hourly", "")
+	assertOwner("lead recurring+once", "lead", OwnerSummary{Recurring: 1, Once: 1})
+	assertOwner("other recurring", "other", OwnerSummary{Recurring: 1, Once: 0})
+
+	// Fire recurring + settle one-shot: Summary reflects live memory state.
+	e.clock.Advance(5 * time.Minute)
+	assertOwner("lead after one-shot settled", "lead", OwnerSummary{Recurring: 1, Once: 0})
+
+	if err := e.s.Delete("lead", recID); err != nil {
+		t.Fatal(err)
+	}
+	assertOwner("lead after delete to zero", "lead", OwnerSummary{})
+	assertOwner("other unaffected", "other", OwnerSummary{Recurring: 1, Once: 0})
+}

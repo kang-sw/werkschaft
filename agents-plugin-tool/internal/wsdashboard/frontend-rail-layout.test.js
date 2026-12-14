@@ -237,7 +237,7 @@ test('worktree cron rollup sums hidden rows and invalidates sig independently', 
   const slot = {children: [], attrs: {}, getAttribute(k) { return this.attrs[k]; }, setAttribute(k,v) { this.attrs[k]=v; }, appendChild(n) {this.children.push(n);}, set textContent(v) { this.children=[]; renders++; }};
   slot.ownerDocument = { createElement() { return { appendChild() {} }; }, createTextNode(v) {return {textContent:v};} };
   const rows = cronCounts.map((_, i) => ({getAttribute:()=>String(i), hasAttribute:()=>false, querySelector(sel) {
-    if (sel === '.cbn' && cronCounts[i] > 0) return { getAttribute: k => k === 'data-cron' ? String(cronCounts[i]) : '' };
+    if (sel === '.cbn' && cronCounts[i] > 0) return { getAttribute: k => k === 'data-cron' ? String(cronCounts[i]) : '', querySelector: () => null };
     return null;
   }}));
   const box = {children:[]};

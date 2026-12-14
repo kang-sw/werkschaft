@@ -943,7 +943,7 @@
         if (!userExecSVG) userExecSVG = row.querySelector(".ubn svg");
         var c = row.querySelector(".cbn");
         cron += c ? parseInt(c.getAttribute("data-cron"), 10) || 0 : 0;
-        if (!cronSVG) cronSVG = row.querySelector(".cbn svg");
+        if (c && !cronSVG) cronSVG = c.querySelector("svg");
       });
       wt.classList.toggle("wtcur", cur);
       var slot = wt.querySelector(":scope > .wthd > .wt-rollup");
