@@ -204,8 +204,14 @@ func (a *sessionArchive) start(ctx context.Context) error {
 		return err
 	}
 	a.initArchiveState(ctx)
+	if a.expiryReady == nil {
+		a.expiryReady = make(chan struct{})
+	}
+	if a.daemon != nil && a.daemon.noArchiveWorker {
+		a.signalExpiryReady()
+		return nil
+	}
 	a.workerDone = make(chan struct{})
-	a.expiryReady = make(chan struct{})
 	expiryDone := make(chan struct{})
 	go func() {
 		defer close(expiryDone)

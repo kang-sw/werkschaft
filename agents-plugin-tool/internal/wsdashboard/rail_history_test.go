@@ -84,9 +84,19 @@ func TestRailHistoryDisabledReturns404(t *testing.T) {
 	}
 }
 
+func startRailHistoryFixture(t *testing.T, rt SessionArchiveRuntime) *pageFixture {
+	t.Helper()
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.ArchiveRuntime = rt
+		o.noArchiveWorker = true
+	})
+	wstestutil.WaitSignal(t, "archive startup ready", f.d.archive.expiryReady)
+	return f
+}
+
 func TestRailHistoryContractHandler(t *testing.T) {
 	rt := &archiveRuntimeFake{}
-	f := startPageFixture(t, func(o *DaemonOptions) { o.ArchiveRuntime = rt })
+	f := startRailHistoryFixture(t, rt)
 	ctx := context.Background()
 
 	// Method check and cross-site fetch guard.
@@ -318,7 +328,7 @@ func TestRailHistoryContractHandler(t *testing.T) {
 
 func TestRailHistoryKeysetConcurrencyAndStaleCursor(t *testing.T) {
 	rt := &archiveRuntimeFake{}
-	f := startPageFixture(t, func(o *DaemonOptions) { o.ArchiveRuntime = rt })
+	f := startRailHistoryFixture(t, rt)
 	ctx := context.Background()
 	shadowOK(t, f.d.meta.PutArchiveMigration(ctx, wsmeta.ArchiveMigration{Phase: "done", Classified: true, Complete: true}))
 
@@ -407,7 +417,7 @@ func TestRailHistoryKeysetConcurrencyAndStaleCursor(t *testing.T) {
 
 func TestRailHistorySinceMode(t *testing.T) {
 	rt := &archiveRuntimeFake{}
-	f := startPageFixture(t, func(o *DaemonOptions) { o.ArchiveRuntime = rt })
+	f := startRailHistoryFixture(t, rt)
 	ctx := context.Background()
 	shadowOK(t, f.d.meta.PutArchiveMigration(ctx, wsmeta.ArchiveMigration{Phase: "done", Classified: true, Complete: true}))
 
@@ -491,7 +501,7 @@ func TestRailHistorySinceMode(t *testing.T) {
 
 func TestRailHistoryNoFileIOOrHydration(t *testing.T) {
 	rt := &archiveRuntimeFake{}
-	f := startPageFixture(t, func(o *DaemonOptions) { o.ArchiveRuntime = rt })
+	f := startRailHistoryFixture(t, rt)
 	ctx := context.Background()
 	shadowOK(t, f.d.meta.PutArchiveMigration(ctx, wsmeta.ArchiveMigration{Phase: "done", Classified: true, Complete: true}))
 
@@ -641,10 +651,11 @@ func TestRailHistoryToggleAndShellSkeleton(t *testing.T) {
 }
 
 func TestRailHistorySeqRegionPreservesKeyedRailRows(t *testing.T) {
-	f := startStoredRailFixture(t)
+	f := startStoredRailFixture(t, func(o *DaemonOptions) { o.noArchiveWorker = true })
 	if f.d.archive == nil {
 		t.Fatal("expected archive enabled in stored rail fixture")
 	}
+	wstestutil.WaitSignal(t, "archive startup ready", f.d.archive.expiryReady)
 	ctx := context.Background()
 
 	waitForEvent := func(t *testing.T, events <-chan sseEvent, match func(sseEvent) bool) ([]sseEvent, sseEvent) {

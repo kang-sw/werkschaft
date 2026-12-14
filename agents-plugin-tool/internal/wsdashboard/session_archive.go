@@ -160,7 +160,7 @@ func newSessionArchive(d *Daemon) *sessionArchive {
 	if d == nil || d.meta == nil {
 		return nil
 	}
-	a := &sessionArchive{dir: d.dir, meta: d.meta, idx: d.index, layout: d.layout, daemon: d, rt: d.archiveRuntime, now: time.Now, rename: os.Rename, wake: make(chan struct{}, 1), expiryWake: make(chan struct{}, 1), cache: make(map[string]wsmeta.CatalogRow)}
+	a := &sessionArchive{dir: d.dir, meta: d.meta, idx: d.index, layout: d.layout, daemon: d, rt: d.archiveRuntime, now: time.Now, rename: os.Rename, wake: make(chan struct{}, 1), expiryWake: make(chan struct{}, 1), expiryReady: make(chan struct{}), cache: make(map[string]wsmeta.CatalogRow)}
 	if d.index != nil {
 		d.index.archive = a
 	}

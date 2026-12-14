@@ -278,6 +278,9 @@ type DaemonOptions struct {
 	// handle, for the tests that pin which regions a stream sends.
 	gitRead    func(root string) GitBadge
 	noGitBadge bool
+	// noArchiveWorker disables the background archive worker and expiry loop,
+	// leaving startup reconciliation and manual archive operations intact.
+	noArchiveWorker bool
 	// auditRead replaces the audit store for the audit query, set before the
 	// daemon serves so a test's reader needs no later, unsynchronized write.
 	auditRead auditViewer
@@ -354,6 +357,7 @@ type NudgeBody struct {
 type Daemon struct {
 	archive          *sessionArchive
 	archiveRuntime   SessionArchiveRuntime
+	noArchiveWorker  bool
 	runtimeFetchOnce sync.Once
 	runtimeFetchGate chan struct{}
 
