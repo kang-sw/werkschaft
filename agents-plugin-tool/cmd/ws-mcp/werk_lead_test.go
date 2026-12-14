@@ -544,7 +544,7 @@ func TestWerkTierUsesSIWCOnlyWithBackgroundConsent(t *testing.T) {
 	}
 	mail := awaitWerkFixture(t, f.mails, "worker mail")
 	id := strings.TrimPrefix(spawned.Address, "id:")
-	if mail.recipient != "boundworkertestparent" || mail.env.From != "" || mail.env.ReplyTo != spawned.Address || mail.env.Content != "Worker ran with consent." {
+	if mail.recipient != "boundworkertestparent" || mail.hold != nil || mail.env.From != "" || mail.env.ReplyTo != spawned.Address || mail.env.Content != "Worker ran with consent." {
 		t.Fatal("unexpected worker mail")
 	}
 	rec, err := f.readRecord(&open, id)

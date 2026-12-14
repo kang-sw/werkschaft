@@ -75,7 +75,7 @@ func TestWerkLiveLocal(t *testing.T) {
 	gate.proxyPort = fmt.Sprint(open.daemon.Endpoint().Port)
 	id := f.spawn(open, fmt.Sprintf("Call fs_read exactly once with path %q and your session_key. Then reply with only the exact file contents. Do not call other tools.", werkLivePath), "read-only")
 	mail := awaitWerkFixture(t, f.mails, "worker mail")
-	if mail.recipient != "boundworkertestparent" || mail.env.From != "" || mail.env.ReplyTo != "id:"+id || !strings.Contains(mail.env.Content, secret) {
+	if mail.recipient != "boundworkertestparent" || mail.hold != nil || mail.env.From != "" || mail.env.ReplyTo != "id:"+id || !strings.Contains(mail.env.Content, secret) {
 		t.Fatal("worker mail failed validation")
 	}
 	rec, err := f.readRecord(&open, id)
@@ -88,9 +88,9 @@ func TestWerkLiveLocal(t *testing.T) {
 	}
 	open.daemon.Close()
 	if gate.steps.Load() != 1 || len(f.mails) != 0 {
-		t.Fatal("expected one real tool call and one completed report")
+		t.Fatal("expected one real tool call and one completed mail")
 	}
-	t.Logf("model %s: %d real Responses requests, HTTP %d, one successful file read, one completed report containing the file nonce; optional auth=%t", model, gate.requests.Load(), gate.status.Load(), key != "")
+	t.Logf("model %s: %d real Responses requests, HTTP %d, one successful file read, one completed mail containing the file nonce; optional auth=%t", model, gate.requests.Load(), gate.status.Load(), key != "")
 }
 
 // Admit only the configured provider and the isolated daemon's read operation.
