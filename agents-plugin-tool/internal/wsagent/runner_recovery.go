@@ -377,8 +377,15 @@ func (c *conv) restartIfDue() bool {
 // same backend session: it takes what is held as its first turn, or waits
 // for input like after a turn.
 func (c *conv) restartProcess() error {
-	if c.r.durableProcess(c.rec.Backend) && c.r.durableStopping.Load() {
+	durable := c.r.durableProcess(c.rec.Backend)
+	if durable && c.r.durableStopping.Load() {
 		return errDurableStopping
+	}
+	// Before the stop too: once the daemon is shutting down, a live process
+	// is kept for its holder to outlive the daemon (letGo), and no
+	// replacement could start.
+	if !durable && c.r.stopping.Load() {
+		return errRunnerStopping
 	}
 	// Before the stop: a refused start after it would leave no process to
 	// retry from (restartIfDue needs one).

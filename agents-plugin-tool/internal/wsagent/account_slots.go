@@ -233,7 +233,7 @@ func isNonFallbackStartError(err error) bool {
 		return false
 	}
 	var refused *admissionRefusal
-	return errors.As(err, &refused) || errors.Is(err, errExecNotBound) || errors.Is(err, errHandedOff) || errors.Is(err, errDurableStopping)
+	return errors.As(err, &refused) || errors.Is(err, errExecNotBound) || errors.Is(err, errHandedOff) || errors.Is(err, errDurableStopping) || errors.Is(err, errRunnerStopping)
 }
 
 // authenticatedPendingAccountSlot returns PendingAccountSlotID when it targets
