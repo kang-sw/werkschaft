@@ -257,11 +257,12 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		durable := r.durableProcess(rec.Backend)
 		c.compactCutResume = durable && pc.Resume && rec.HeldTurn != nil && rec.DurableTurn == nil &&
 			(pc.Stage == compactStageQueued || pc.Stage == compactStageCompleted)
-		deadWorkerStage := !c.compactCutResume && !rec.Lead && (durable || (rec.HolderID == "" && (pc.Stage == compactStageQueued || pc.Stage == compactStageRunning)))
-		if (pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || deadWorkerStage {
+		deadHolderStage := !c.compactCutResume && ((!rec.Lead && (durable || (rec.HolderID == "" && (pc.Stage == compactStageQueued || pc.Stage == compactStageRunning)))) ||
+			(rec.Lead && !durable && rec.HolderID == "" && pc.Stage == compactStageQueued))
+		if (pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || deadHolderStage {
 			// An older daemon (which preserves unknown Record fields as T0)
 			// ran at least one newer turn after rotation without consuming
-			// PendingCompaction, or a worker holder exited before completing
+			// PendingCompaction, or a holder exited before completing
 			// compaction. Drop the stale handoff and fall through to normal
 			// restart restore.
 			stalePendingCompaction = true

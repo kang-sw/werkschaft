@@ -127,7 +127,7 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 		}
 		return
 	}
-	if pc.Stage == compactStageQueued && (!c.rec.Lead || c.compactCutResume) {
+	if pc.Stage == compactStageQueued && (!c.rec.Lead || c.compactCutResume || c.r == nil || !c.r.durableProcess(c.rec.Backend)) {
 		triggerPath := "manual"
 		if pc.Origin == wslive.TriggerAuto {
 			triggerPath = "auto_hard_cap"
@@ -226,6 +226,34 @@ func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
 			Stage:             stage,
 			AfterSeq:          afterSeq,
 			Hint:              hint,
+		}
+	})
+}
+
+// persistLeadQueuedCompaction records a non-durable lead's accepted queued
+// ws/compact request with empty Note and RestoreBundle=false so a downgraded
+// older daemon does not inject a premature continuation on restart (T0).
+func (c *conv) persistLeadQueuedCompaction(req *compactRequest) {
+	if req == nil {
+		return
+	}
+	origin := wslive.TriggerManual
+	if req.auto {
+		origin = wslive.TriggerAuto
+	}
+	afterSeq := c.seq
+	c.update(func(rec *Record) {
+		sends := rec.Sends
+		rec.PendingCompaction = &PendingCompaction{
+			Note:              "",
+			RestoreBundle:     false,
+			Resume:            req.resume,
+			ResumeInternal:    req.resume && req.internal,
+			Origin:            origin,
+			RotatedAfterSends: &sends,
+			Stage:             compactStageQueued,
+			AfterSeq:          afterSeq,
+			Hint:              req.hint,
 		}
 	})
 }
@@ -462,8 +490,12 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 		dest.kick()
 		if req.err != nil {
 			out = CompactResult{"error", req.err.Error()}
-		} else if !dest.rec.Lead && !dest.r.durableProcess(dest.rec.Backend) && dest.compactPending == req && req.resume {
-			dest.persistWorkerPendingCompaction(compactStageQueued, dest.seq)
+		} else if dest.compactPending == req && !dest.r.durableProcess(dest.rec.Backend) {
+			if dest.rec.Lead {
+				dest.persistLeadQueuedCompaction(req)
+			} else if req.resume {
+				dest.persistWorkerPendingCompaction(compactStageQueued, dest.seq)
+			}
 		}
 	})
 	return out
