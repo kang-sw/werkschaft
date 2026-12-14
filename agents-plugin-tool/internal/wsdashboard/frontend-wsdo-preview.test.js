@@ -4,10 +4,11 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const winSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit-window.js', 'utf8');
+const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
 const motionSrc = fs.readFileSync(__dirname + '/assets/dashboard-conv-motion.js', 'utf8');
 
-function loadInspector() {
-  const ctx = { Math, Number, String, Array, Object, JSON, Map, Set, RegExp, isFinite, wsT: (k) => k };
+function loadInspector(extra) {
+  const ctx = Object.assign({ Math, Number, String, Array, Object, JSON, Map, Set, WeakMap, RegExp, isFinite, wsT: (k) => k }, extra || {});
   vm.createContext(ctx);
   vm.runInContext(winSrc.slice(0, winSrc.indexOf('  function auBuildWindowDOM(')), ctx);
   const start = winSrc.indexOf('  var WsDoInspect = (function () {');
@@ -814,4 +815,335 @@ test('a pending preview measurement reports cancelled and never applies after re
   q.flush();
   assert.equal(results.length, 1, 'the stale write phase does not apply');
   assert.equal(f.eng.getState().spawnFx.length, 0);
+});
+
+// --- WsDoInspect lifecycle, reduced-motion, scheduler scoping, and disposal ---
+
+function makeInspectEl(tag, cls, attrs) {
+  const el = new El(tag, cls, attrs);
+  const listeners = Object.create(null);
+  el.style = {};
+  el.hidden = false;
+  el.isConnected = true;
+  el.toggleAttribute = (k, f) => {
+    const want = f === undefined ? !el.hasAttribute(k) : !!f;
+    if (want) el.setAttribute(k, '');
+    else el.removeAttribute(k);
+    return want;
+  };
+  el.classList = {
+    contains: (c) => (el.attrs.class || '').split(/\s+/).includes(c),
+    add: (...names) => names.forEach((c) => el.classList.toggle(c, true)),
+    remove: (...names) => names.forEach((c) => el.classList.toggle(c, false)),
+    toggle: (c, force) => {
+      const cur = (el.attrs.class || '').split(/\s+/).filter(Boolean);
+      const has = cur.includes(c);
+      const want = force === undefined ? !has : !!force;
+      if (want && !has) cur.push(c);
+      else if (!want && has) cur.splice(cur.indexOf(c), 1);
+      el.attrs.class = cur.join(' ');
+      return want;
+    },
+  };
+  el.addEventListener = (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); };
+  el.dispatchEvent = (ev) => {
+    let stopped = false;
+    const event = Object.assign({
+      target: el,
+      preventDefault() {},
+      stopPropagation() { stopped = true; },
+      stopImmediatePropagation() { stopped = true; },
+    }, ev);
+    let cur = el;
+    while (cur && !stopped) {
+      const list = cur._listeners && cur._listeners[event.type];
+      if (list) list.slice().forEach((fn) => fn(event));
+      cur = cur.parentNode;
+    }
+  };
+  el._listeners = listeners;
+  el.focus = () => {};
+  el.getBoundingClientRect = () => ({ left: 20, top: 40, right: 200, bottom: 60, width: 180, height: 20 });
+  return el;
+}
+
+function inspectorFixture(opts) {
+  opts = opts || {};
+  const { root } = buildDoc();
+  const timers = new Map();
+  let nextTid = 0;
+  const cleared = [];
+  const q = opts.withScheduler === false ? null : layoutQueue();
+  const winObj = Object.assign({}, q ? q.window : {}, {
+    isSecureContext: !!opts.secureContext,
+    matchMedia: opts.matchMedia,
+  });
+  const docObj = {
+    documentElement: root,
+    createElement: (tag) => makeInspectEl(tag),
+  };
+  const clipResolvers = [];
+  const nav = opts.clipboard ? {
+    clipboard: {
+      writeText: () => new Promise((resolve) => clipResolvers.push(resolve)),
+    },
+  } : undefined;
+  const ctx = {
+    window: winObj,
+    document: docObj,
+    doc: docObj,
+    navigator: nav,
+    copyText: opts.copyText || (() => {}),
+    setTimeout: (fn, ms) => {
+      const id = ++nextTid;
+      timers.set(id, { id, fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => {
+      if (timers.delete(id)) cleared.push(id);
+    },
+  };
+  const I = loadInspector(ctx);
+
+  function mountWindow(winId, blobs) {
+    const panel = makeInspectEl('div', 'au-panel');
+    const wd = makeInspectEl('div', 'au-wd');
+    wd.getBoundingClientRect = () => ({ left: 0, top: 0, right: 500, bottom: 400, width: 500, height: 400 });
+    const copyBtn = makeInspectEl('button', 'au-wd-btn', { 'data-au-wd-copy': 'code' });
+    copyBtn.textContent = 'Copy code';
+    const ref = makeInspectEl('span', 'au-wd-ref', { 'data-au-wd-blob': 'A' });
+    const pop = makeInspectEl('div', 'au-wd-pop');
+    pop.hidden = true;
+    const focusBtn = makeInspectEl('button', 'au-wd-btn', { 'data-au-wd-focus': 'A' });
+    const card = makeInspectEl('div', 'au-wd-blob', { 'data-au-wd-card': 'A' });
+    const toggle = makeInspectEl('button', 'au-wd-blobkey', { 'data-au-wd-toggle': 'A' });
+    card.add(toggle);
+    const scrolls = [];
+    const anims = [];
+    const focused = [];
+    card.scrollIntoView = (arg) => scrolls.push(arg);
+    card.animate = (frames, timing) => {
+      const an = {
+        frames, timing, cancelled: false, cancelCount: 0, onfinish: null, oncancel: null,
+        cancel() { this.cancelled = true; this.cancelCount++; if (this.oncancel) this.oncancel(); },
+      };
+      anims.push(an);
+      return an;
+    };
+    toggle.focus = (arg) => focused.push(arg);
+    wd.add(copyBtn, ref, pop, focusBtn, card);
+    panel.add(wd);
+    const win = { id: winId };
+    const disposer = I.bind(panel, win, { wsdo: { tab: 'in', code: 'ws.blob("A")', blobs: blobs || { A: 'hello' } } });
+    return { win, panel, wd, copyBtn, ref, pop, focusBtn, card, toggle, scrolls, anims, focused, disposer };
+  }
+
+  return { I, root, timers, cleared, q, clipResolvers, mountWindow };
+}
+
+test('focusCard animates compositor-only transform/opacity and drops outlineColor', () => {
+  const f = inspectorFixture();
+  const m = f.mountWindow(1);
+  m.focusBtn.dispatchEvent({ type: 'click' });
+  assert.equal(m.anims.length, 1);
+  assert.equal(m.scrolls.length, 1);
+  assert.equal(m.scrolls[0].behavior, 'smooth');
+  m.anims[0].frames.forEach((frame) => {
+    Object.keys(frame).forEach((prop) => {
+      assert.ok(['transform', 'opacity', 'offset', 'easing'].includes(prop), 'compositor-only keyframe prop: ' + prop);
+    });
+  });
+  const focusFnSrc = winSrc.slice(winSrc.indexOf('function focusCard('), winSrc.indexOf('function popHtml('));
+  assert.ok(!/outlineColor/.test(focusFnSrc), 'no outlineColor WAAPI animation in focusCard');
+});
+
+test('focusCard respects prefers-reduced-motion and data-animation-paused', () => {
+  const reduced = inspectorFixture({
+    matchMedia: (q) => ({ matches: q === '(prefers-reduced-motion: reduce)' }),
+  });
+  const m1 = reduced.mountWindow(1);
+  m1.focusBtn.dispatchEvent({ type: 'click' });
+  assert.equal(m1.anims.length, 0, 'prefers-reduced-motion skips WAAPI animation');
+  assert.deepEqual(JSON.parse(JSON.stringify(m1.scrolls)), [{ block: 'nearest', behavior: 'auto' }], 'prefers-reduced-motion uses auto scroll');
+
+  const paused = inspectorFixture();
+  paused.root.setAttribute('data-animation-paused', '');
+  const m2 = paused.mountWindow(2);
+  m2.focusBtn.dispatchEvent({ type: 'click' });
+  assert.equal(m2.anims.length, 0, 'data-animation-paused skips WAAPI animation');
+  assert.deepEqual(JSON.parse(JSON.stringify(m2.scrolls)), [{ block: 'nearest', behavior: 'auto' }], 'data-animation-paused uses auto scroll');
+});
+
+test('popover scheduler owner is scoped per window as au-wd-pop-<id>', () => {
+  const f = inspectorFixture();
+  const w1 = f.mountWindow(11);
+  const w2 = f.mountWindow(22);
+
+  w1.ref.dispatchEvent({ type: 'click' });
+  w2.ref.dispatchEvent({ type: 'click' });
+  assert.equal(f.q.reads.length, 2);
+  assert.equal(f.q.reads[0].job.owner, 'au-wd-pop-11');
+  assert.equal(f.q.reads[1].job.owner, 'au-wd-pop-22');
+
+  f.q.flush();
+  assert.equal(w1.pop.hidden, false);
+  assert.equal(w2.pop.hidden, false);
+});
+
+test('WsDoInspect.dispose clears timers, cancels focusCard animations, runs extra cleanups, cancels scheduler owner, and is idempotent', () => {
+  const f = inspectorFixture();
+  const m = f.mountWindow(7);
+  let extraCalls = 0;
+  f.I.onDispose(m.win, () => { extraCalls++; });
+
+  // Arm copy timer, focus animation, hover show timer, then soft-hide timer.
+  m.copyBtn.dispatchEvent({ type: 'click' });
+  assert.equal(m.copyBtn.textContent, 'Copied');
+  m.focusBtn.dispatchEvent({ type: 'click' });
+  assert.equal(m.anims.length, 1);
+  assert.equal(m.anims[0].cancelled, false);
+  m.ref.dispatchEvent({ type: 'pointerover' });
+  assert.equal(f.timers.size, 2, 'copy timer + hover showTimer armed');
+  // Flush showTimer so popover opens, then pointerout to arm hideTimer.
+  const showEntry = Array.from(f.timers.values()).find((t) => t.ms === 90);
+  f.timers.delete(showEntry.id);
+  showEntry.fn();
+  m.ref.dispatchEvent({ type: 'pointerout', relatedTarget: m.wd });
+  assert.equal(f.timers.size, 2, 'copy timer + hover hideTimer armed');
+
+  f.I.dispose(m.win);
+  assert.equal(f.timers.size, 0, 'all copy/hide timers cleared');
+  assert.equal(m.anims[0].cancelled, true, 'focusCard animation cancelled');
+  assert.equal(extraCalls, 1, 'extra cleanup ran');
+  assert.deepEqual(f.q.cancelled, ['au-wd-pop-7'], 'per-window scheduler owner cancelled');
+  assert.equal(m.pop.hidden, true, 'popover hidden');
+
+  // Idempotent: second call via returned disposer or WsDoInspect.dispose is a no-op.
+  m.disposer();
+  f.I.dispose(m.win);
+  assert.equal(m.anims[0].cancelCount, 1);
+  assert.equal(extraCalls, 1);
+  assert.deepEqual(f.q.cancelled, ['au-wd-pop-7']);
+
+  // Also works safely when wsLayoutScheduler is absent.
+  const noSched = inspectorFixture({ withScheduler: false });
+  const m2 = noSched.mountWindow(8);
+  m2.copyBtn.dispatchEvent({ type: 'click' });
+  m2.ref.dispatchEvent({ type: 'pointerover' });
+  assert.equal(noSched.timers.size, 2);
+  noSched.I.dispose(m2.win);
+  assert.equal(noSched.timers.size, 0);
+
+  // Stale async clipboard callback from before dispose does not mutate or re-arm timer.
+  const clipFix = inspectorFixture({ clipboard: true, secureContext: true });
+  const mc = clipFix.mountWindow(9);
+  mc.copyBtn.dispatchEvent({ type: 'click' });
+  clipFix.I.dispose(mc.win);
+  clipFix.clipResolvers[0]();
+  return Promise.resolve().then(() => {
+    assert.equal(mc.copyBtn.textContent, 'Copy code');
+    assert.equal(clipFix.timers.size, 0);
+  });
+});
+
+test('dashboard-audit.js invokes WsDoInspect disposer on re-render/early-return, auCloseWindow, and visibility pause', () => {
+  const root = makeInspectEl('html');
+  root.setAttribute('data-rid', 's1');
+  const body = makeInspectEl('body');
+  const convo = makeInspectEl('div', '', { id: 'convo' });
+  body.add(convo);
+  root.add(body);
+  const docListeners = Object.create(null);
+  const doc = {
+    documentElement: root,
+    body,
+    activeElement: body,
+    hidden: false,
+    createElement: (tag) => makeInspectEl(tag),
+    querySelector: (sel) => sel === '#convo' ? convo : null,
+    addEventListener: (type, fn) => { (docListeners[type] = docListeners[type] || []).push(fn); },
+    dispatchEvent: (ev) => { (docListeners[ev.type] || []).slice().forEach((fn) => fn(ev)); },
+  };
+  const bindCalls = [];
+  const disposeCalls = [];
+  const ctx = {
+    Math, Number, String, Array, Object, JSON, Map, Set, Promise, Error, isFinite, URL,
+    encodeURIComponent, setTimeout, clearTimeout,
+    innerWidth: 1440, innerHeight: 900,
+    CustomEvent: function (name) { this.type = name; },
+    wsT: (k) => k,
+    toast: () => {},
+    fetch: () => new Promise(() => {}),
+    addEventListener() {},
+    removeEventListener() {},
+    $: (id) => id === 'convo' ? convo : null,
+    q: (sel, base) => (base || doc.body).querySelectorAll(sel),
+    root, doc, rid: 's1',
+    WsDoInspect: {
+      render(ev, tab) {
+        if (tab !== 'in') return null;
+        return { html: '<div class="au-wd"></div>', matchCount: 0, plainText: 'return 1', wsdo: { tab: 'in', code: 'return 1', blobs: {} } };
+      },
+      bind(panel, win) {
+        bindCalls.push(win.id);
+        return () => disposeCalls.push(win.id);
+      },
+      dispose(win) { disposeCalls.push('fallback:' + win.id); },
+    },
+  };
+  ctx.window = ctx;
+  ctx.document = doc;
+  vm.createContext(ctx);
+  vm.runInContext(winSrc.slice(0, winSrc.indexOf('  var WsDoInspect =')) + '\n' + auditSrc, ctx);
+
+  // Open two windows via WsAudit (one pinned, one unpinned).
+  ctx.WsAudit.openEvent('e1');
+  const w1 = ctx.WsAudit.windows()[0];
+  w1.el.add(makeInspectEl('div', 'au-panel'));
+  Object.assign(w1, {
+    loading: false,
+    activeEnvelope: { id: 'e1', kind: 'tool_call', subkind: 'do', in: '{"code":"return 1"}' },
+  });
+  ctx.WsAudit.renderWindow(w1);
+  assert.deepEqual(bindCalls, [w1.id]);
+
+  // Re-render hitting early return (loading = true) disposes before overwriting panel.innerHTML.
+  const countBeforeEarly = disposeCalls.length;
+  w1.loading = true;
+  ctx.WsAudit.renderWindow(w1);
+  assert.equal(disposeCalls.length, countBeforeEarly + 1);
+  assert.equal(disposeCalls[disposeCalls.length - 1], w1.id);
+
+  // Re-render back to ws/do binds again; visibility pause disposes all open windows when hidden.
+  w1.loading = false;
+  ctx.WsAudit.renderWindow(w1);
+  w1.pinned = true;
+  ctx.WsAudit.openEvent('e2');
+  const w2 = ctx.WsAudit.windows()[1];
+  w2.el.add(makeInspectEl('div', 'au-panel'));
+  Object.assign(w2, {
+    loading: false,
+    activeEnvelope: { id: 'e2', kind: 'tool_call', subkind: 'do', in: '{"code":"return 1"}' },
+  });
+  ctx.WsAudit.renderWindow(w2);
+
+  // Visible event does NOT dispose.
+  const beforeVis = disposeCalls.length;
+  doc.dispatchEvent({ type: 'ws-page-visibility' });
+  assert.equal(disposeCalls.length, beforeVis, 'visible ws-page-visibility does not dispose');
+
+  // Hidden visibilitychange / ws-page-visibility disposes both open windows.
+  doc.hidden = true;
+  doc.dispatchEvent({ type: 'visibilitychange' });
+  assert.deepEqual(disposeCalls.slice(beforeVis), [w1.id, w2.id]);
+  root.setAttribute('data-animation-paused', '');
+  doc.hidden = false;
+  doc.dispatchEvent({ type: 'ws-page-visibility' });
+  assert.deepEqual(disposeCalls.slice(beforeVis + 2), [w1.id, w2.id]);
+  root.removeAttribute('data-animation-paused');
+
+  // Closing window invokes disposer (via auCloseWindow / closeUnpinned).
+  const beforeClose = disposeCalls.length;
+  ctx.WsAudit.closeUnpinned();
+  assert.ok(disposeCalls.slice(beforeClose).includes(w2.id), 'auCloseWindow disposes closed window');
 });

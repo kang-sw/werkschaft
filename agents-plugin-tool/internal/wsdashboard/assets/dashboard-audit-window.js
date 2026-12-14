@@ -868,16 +868,148 @@
       try { return tab === "in" ? renderIn(ev, win) : renderOut(ev); } catch (e) { return null; }
     }
 
-    // --- interactions: blob popover, copy, card toggles, rail sync ---
-    function copy(text, btnEl) {
+    // --- interactions: blob popover, copy, card toggles, rail sync, lifecycle ---
+    var winStates = typeof WeakMap === "function" ? new WeakMap() : null;
+
+    function createWinState(win) {
+      return {
+        win: win || null,
+        winId: win && win.id != null ? String(win.id) : "0",
+        copyTimers: new Map(),
+        copyGen: 0,
+        focusAnims: new Set(),
+        clearBindTimers: null,
+        hidePop: null,
+        extraCleanups: [],
+        disposed: false
+      };
+    }
+
+    function ensureWinState(win) {
+      if (!win || typeof win !== "object") return createWinState(null);
+      var st = winStates ? winStates.get(win) : win._auWdState;
+      if (!st) {
+        st = createWinState(win);
+        if (winStates) winStates.set(win, st);
+        else win._auWdState = st;
+      } else if (win.id != null) {
+        st.winId = String(win.id);
+      }
+      return st;
+    }
+
+    function getWinState(win) {
+      if (!win || typeof win !== "object") return null;
+      return winStates ? winStates.get(win) : (win._auWdState || null);
+    }
+
+    function popOwnerFor(winId) {
+      return "au-wd-pop-" + (winId != null ? String(winId) : "0");
+    }
+
+    function cancelPopScheduler(winId) {
+      var w = typeof window !== "undefined" ? window : null;
+      if (w && w.wsLayoutScheduler && typeof w.wsLayoutScheduler.cancelOwner === "function") {
+        w.wsLayoutScheduler.cancelOwner(popOwnerFor(winId));
+      }
+    }
+
+    function isMotionReduced() {
+      var d = typeof doc !== "undefined" ? doc : (typeof document !== "undefined" ? document : null);
+      var rt = d && d.documentElement;
+      if (rt && rt.hasAttribute && rt.hasAttribute("data-animation-paused")) return true;
+      var w = typeof window !== "undefined" ? window : null;
+      var mm = w && typeof w.matchMedia === "function"
+        ? function (q) { return w.matchMedia(q); }
+        : (typeof matchMedia === "function" ? matchMedia : null);
+      if (mm) {
+        try {
+          var mql = mm("(prefers-reduced-motion: reduce)");
+          if (mql && mql.matches) return true;
+        } catch (e) {}
+      }
+      return false;
+    }
+
+    function trackFocusAnim(state, anim) {
+      if (!anim || !state || !state.focusAnims) return;
+      state.focusAnims.add(anim);
+      var drop = function () { state.focusAnims.delete(anim); };
+      anim.onfinish = drop;
+      anim.oncancel = drop;
+    }
+
+    function disposeState(state) {
+      if (!state || state.disposed) return;
+      state.disposed = true;
+      state.copyGen++;
+      if (state.copyTimers && state.copyTimers.size) {
+        state.copyTimers.forEach(function (tid) { clearTimeout(tid); });
+        state.copyTimers.clear();
+      }
+      if (typeof state.clearBindTimers === "function") state.clearBindTimers();
+      if (typeof state.hidePop === "function") state.hidePop();
+      if (state.focusAnims && state.focusAnims.size) {
+        var anims = Array.from(state.focusAnims);
+        state.focusAnims.clear();
+        anims.forEach(function (anim) {
+          try { if (anim && typeof anim.cancel === "function") anim.cancel(); } catch (e) {}
+        });
+      }
+      cancelPopScheduler(state.winId);
+      if (state.extraCleanups && state.extraCleanups.length) {
+        var fns = state.extraCleanups.slice();
+        state.extraCleanups.length = 0;
+        for (var i = 0; i < fns.length; i++) {
+          try { fns[i](); } catch (e) {}
+        }
+      }
+    }
+
+    // Idempotent per-window cleanup: clears copy/hover timers, cancels
+    // focusCard animations, cancels per-window layout scheduler jobs, and runs
+    // any extra cleanups registered via onDispose(win, fn).
+    function dispose(win) {
+      var st = getWinState(win);
+      if (st) {
+        disposeState(st);
+        return;
+      }
+      if (win && typeof win === "object" && win.id != null) {
+        cancelPopScheduler(win.id);
+      }
+    }
+
+    function onDispose(win, fn) {
+      if (typeof fn !== "function") return;
+      var st = ensureWinState(win);
+      st.disposed = false;
+      st.extraCleanups.push(fn);
+    }
+
+    function copy(text, btnEl, state) {
+      var gen = state ? state.copyGen : 0;
       var done = function (ok) {
         if (!btnEl) return;
+        if (state && gen !== state.copyGen) return;
+        if (state) state.disposed = false;
         var was = btnEl.getAttribute("data-au-wd-label") || btnEl.textContent;
         btnEl.setAttribute("data-au-wd-label", was);
         btnEl.textContent = ok ? "Copied" : "Copy failed";
-        setTimeout(function () { btnEl.textContent = was; }, 1200);
+        if (state && state.copyTimers) {
+          var prev = state.copyTimers.get(btnEl);
+          if (prev) clearTimeout(prev);
+        }
+        var timer = setTimeout(function () {
+          if (state && state.copyTimers && state.copyTimers.get(btnEl) === timer) {
+            state.copyTimers.delete(btnEl);
+          }
+          if (!state || gen === state.copyGen) btnEl.textContent = was;
+        }, 1200);
+        if (state && state.copyTimers) state.copyTimers.set(btnEl, timer);
       };
-      if (typeof navigator !== "undefined" && navigator.clipboard && window.isSecureContext) {
+      var w = typeof window !== "undefined" ? window : null;
+      if (typeof navigator !== "undefined" && navigator.clipboard && w && w.isSecureContext) {
         navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
       } else if (typeof copyText === "function") {
         copyText(text, true); done(true);
@@ -896,15 +1028,30 @@
         c.classList.toggle("au-wd-hot", !!on && c.getAttribute("data-au-wd-card") === key);
       });
     }
-    function focusCard(root, key) {
+    function focusCard(root, key, state) {
       var card = cardFor(root, key);
       if (!card) return false;
       card.setAttribute("data-au-wd-open", "1");
       var t = card.querySelector("[data-au-wd-toggle]");
       if (t) t.setAttribute("aria-expanded", "true");
-      if (typeof card.scrollIntoView === "function") { try { card.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) {} }
-      if (typeof card.animate === "function" && !document.documentElement.hasAttribute("data-animation-paused")) {
-        card.animate([{ outlineColor: "var(--wb-primary)" }, { outlineColor: "transparent" }], { duration: 900, easing: "ease-out" });
+      var reduced = isMotionReduced();
+      if (typeof card.scrollIntoView === "function") {
+        try { card.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" }); } catch (e) {}
+      }
+      if (!reduced && typeof card.animate === "function") {
+        if (state) state.disposed = false;
+        var anim = null;
+        try {
+          anim = card.animate(
+            [
+              { transform: "scale(1)", opacity: 1 },
+              { transform: "scale(1.015)", opacity: 0.72, offset: 0.28 },
+              { transform: "scale(1)", opacity: 1 }
+            ],
+            { duration: 900, easing: "ease-out" }
+          );
+        } catch (e) { anim = null; }
+        trackFocusAnim(state, anim);
       }
       if (t && t.focus) t.focus({ preventScroll: true });
       return true;
@@ -918,22 +1065,31 @@
     }
     function bind(panel, win, res) {
       var data = res && res.wsdo;
-      if (!panel || !data) return;
+      if (!panel || !data) return function () {};
       var root = panel.querySelector(".au-wd");
-      if (!root) return;
+      if (!root) return function () {};
+      var prevState = getWinState(win);
+      if (prevState && !prevState.disposed) disposeState(prevState);
+      var state = win && typeof win === "object" ? ensureWinState(win) : createWinState(null);
+      state.disposed = false;
+      var popOwner = popOwnerFor(state.winId);
       var pop = root.querySelector(".au-wd-pop");
-      var st = { ref: null, pinned: false, showTimer: 0, hideTimer: 0, gen: 0 };
+      var st = { ref: null, pinned: false, showTimer: 0, hideTimer: 0, placeTimer: 0, gen: 0 };
       function clearTimers() {
         if (st.showTimer) { clearTimeout(st.showTimer); st.showTimer = 0; }
         if (st.hideTimer) { clearTimeout(st.hideTimer); st.hideTimer = 0; }
+        if (st.placeTimer) { clearTimeout(st.placeTimer); st.placeTimer = 0; }
       }
       function hide() {
         clearTimers();
+        st.gen++;
+        if (st.ref) { st.ref.removeAttribute("aria-expanded"); markRefs(root, st.ref.getAttribute("data-au-wd-blob"), false); }
+        st.ref = null; st.pinned = false;
         if (!pop || pop.hidden) return;
         pop.hidden = true;
-        if (st.ref) { st.ref.removeAttribute("aria-expanded"); markRefs(root, st.ref.getAttribute("data-au-wd-blob"), false); }
-        st.ref = null; st.pinned = false; st.gen++;
       }
+      state.clearBindTimers = clearTimers;
+      state.hidePop = hide;
       function place(ref) {
         var gen = ++st.gen;
         var apply = function (left, top) {
@@ -942,20 +1098,29 @@
           pop.style.top = top + "px";
           pop.hidden = false;
         };
+        var w = typeof window !== "undefined" ? window : null;
         // Measure in the shared read phase; position in the write phase.
         var measure = function () {
+          if (gen !== st.gen || !pop) return;
           var rr = ref.getBoundingClientRect(), br = root.getBoundingClientRect();
-          var w = Math.min(440, Math.max(220, br.width * .92));
-          var left = Math.max(4, Math.min(rr.left - br.left, br.width - w - 4));
+          var wPx = Math.min(440, Math.max(220, br.width * .92));
+          var left = Math.max(4, Math.min(rr.left - br.left, br.width - wPx - 4));
           var top = rr.bottom - br.top + 6;
-          if (typeof window.wsWritePhase === "function") window.wsWritePhase(function () { apply(left, top); }, { owner: "au-wd-pop", key: "place" });
-          else setTimeout(function () { apply(left, top); }, 0);
+          if (w && typeof w.wsWritePhase === "function") w.wsWritePhase(function () { apply(left, top); }, { owner: popOwner, key: "place" });
+          else {
+            if (st.placeTimer) clearTimeout(st.placeTimer);
+            st.placeTimer = setTimeout(function () { st.placeTimer = 0; apply(left, top); }, 0);
+          }
         };
-        if (typeof window.wsReadPhase === "function") window.wsReadPhase(measure, { owner: "au-wd-pop", key: "measure" });
-        else setTimeout(measure, 0);
+        if (w && typeof w.wsReadPhase === "function") w.wsReadPhase(measure, { owner: popOwner, key: "measure" });
+        else {
+          if (st.placeTimer) clearTimeout(st.placeTimer);
+          st.placeTimer = setTimeout(function () { st.placeTimer = 0; measure(); }, 0);
+        }
       }
       function show(ref, pinned) {
         if (!pop || !ref) return;
+        state.disposed = false;
         clearTimers();
         var key = ref.getAttribute("data-au-wd-blob");
         if (st.ref && st.ref !== ref) { st.ref.removeAttribute("aria-expanded"); markRefs(root, st.ref.getAttribute("data-au-wd-blob"), false); }
@@ -967,15 +1132,17 @@
       }
       function softHide() {
         if (st.pinned) return;
+        state.disposed = false;
         if (st.hideTimer) clearTimeout(st.hideTimer);
-        st.hideTimer = setTimeout(hide, 180);
+        st.hideTimer = setTimeout(function () { st.hideTimer = 0; hide(); }, 180);
       }
       root.addEventListener("pointerover", function (e) {
         var ref = e.target.closest && e.target.closest(".au-wd-ref");
         if (ref && ref !== st.ref) {
           if (st.pinned) return;
+          state.disposed = false;
           if (st.showTimer) clearTimeout(st.showTimer);
-          st.showTimer = setTimeout(function () { show(ref, false); }, 90);
+          st.showTimer = setTimeout(function () { st.showTimer = 0; show(ref, false); }, 90);
         } else if (ref || (e.target.closest && e.target.closest(".au-wd-pop"))) {
           if (st.hideTimer) { clearTimeout(st.hideTimer); st.hideTimer = 0; }
         }
@@ -1032,11 +1199,11 @@
           e.stopPropagation();
           var what = cp.getAttribute("data-au-wd-copy");
           var text = what === "code" ? data.code : what === "ret" ? data.ret : (data.blobs || {})[cp.getAttribute("data-au-wd-key")];
-          copy(String(text == null ? "" : text), cp);
+          copy(String(text == null ? "" : text), cp, state);
           return;
         }
         var fo = t.closest && t.closest("[data-au-wd-focus]");
-        if (fo) { e.stopPropagation(); var k = fo.getAttribute("data-au-wd-focus"); hide(); focusCard(root, k); return; }
+        if (fo) { e.stopPropagation(); var k = fo.getAttribute("data-au-wd-focus"); hide(); focusCard(root, k, state); return; }
         var tg = t.closest && t.closest("[data-au-wd-toggle]");
         if (tg) {
           e.stopPropagation();
@@ -1064,11 +1231,14 @@
       });
       // Preset A collapses blob bodies by default; B and C show them.
       root.querySelectorAll("[data-au-wd-toggle]").forEach(function (b) { b.setAttribute("aria-expanded", cardDefaultOpen() ? "true" : "false"); });
+      var disposeWin = function () { disposeState(state); };
+      if (win && typeof win === "object") win.wsDoDispose = disposeWin;
+      return disposeWin;
     }
     function spawnPreset() {
       return typeof WsConvMotion !== "undefined" && WsConvMotion.spawnPresetOf ? WsConvMotion.spawnPresetOf() : "b";
     }
     function cardDefaultOpen() { return spawnPreset() !== "a"; }
 
-    return { isDoName: isDoName, isDoEvent: isDoEvent, highlight: highlight, splitTrace: splitTrace, parseInput: parseInput, render: render, bind: bind };
+    return { isDoName: isDoName, isDoEvent: isDoEvent, highlight: highlight, splitTrace: splitTrace, parseInput: parseInput, render: render, bind: bind, dispose: dispose, onDispose: onDispose };
   })();
