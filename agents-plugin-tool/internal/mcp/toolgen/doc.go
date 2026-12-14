@@ -35,4 +35,14 @@
 // parses only transitively referenced internal packages, independent of host OS.
 // Root arrays are non-null unless the binding explicitly includes | null;
 // field nullability continues to follow the Go type and JSON options.
+//
+// Function-only @catalogReturn auto | <TS> populates CatalogReturn for compact
+// catalog rendering without changing ReturnType or ReturnShape: auto derives a
+// one-level anonymous inline TypeScript type from @returnsGo; explicit text is
+// collapsed onto one line and rejects top-level type, interface or namespace
+// declarations. Function-only @wireDesc replaces the wire tool description while
+// preserving the full JSDoc prose in DocDescription and recording the wire text
+// in WireDesc. Parameter-only @wireOmit (no value) omits the property's wire
+// schema description while retaining its full prose and setting WireOmit in
+// catalog metadata.
 package toolgen

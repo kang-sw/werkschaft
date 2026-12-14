@@ -22,7 +22,7 @@ const (
 var deprecatedHiddenToolNames = []string{spawnBatchTool, collectionReleaseTool}
 
 func isDeprecatedHiddenTool(name string) bool {
-	return slices.Contains(deprecatedHiddenToolNames, name)
+	return slices.Contains(deprecatedHiddenToolNames, name) || isCompanionDeprecatedAlias(name)
 }
 
 func batchItemEnvelopeArg(args map[string]any) error {

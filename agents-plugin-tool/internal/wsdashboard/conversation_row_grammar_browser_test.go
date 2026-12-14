@@ -73,7 +73,7 @@ func TestConversationRowGrammarBrowser(t *testing.T) {
 	}
 	// Append through the real ring writer so audit times and data-at share a clock.
 	var entries []wslive.RingEntry
-	callTools := &wslive.ToolSummary{Calls: 1, Failed: 1, DurationMs: 900, Batches: []wslive.ToolBatch{{Names: []string{"Bash"}, Calls: 1, Failed: 1, CallArgs: []wslive.ToolCallArgs{{Name: "Bash", ID: "grammar-call", ArgsPreview: "go test ./internal/wsdashboard"}}}}}
+	callTools := &wslive.ToolSummary{Calls: 1, Failed: 1, DurationMs: 900, Batches: []wslive.ToolBatch{{Names: []string{"Bash"}, Calls: 1, Failed: 1, DurationMs: 900, CallArgs: []wslive.ToolCallArgs{{Name: "Bash", ID: "grammar-call", ArgsPreview: "go test ./internal/wsdashboard"}}}}}
 	for i := range ring {
 		if ring[i].Kind == "tools" {
 			ring[i].Tools = callTools

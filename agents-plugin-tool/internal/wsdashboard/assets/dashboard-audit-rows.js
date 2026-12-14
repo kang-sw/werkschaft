@@ -85,8 +85,8 @@
       return el;
     }
 
-    function auTime(parent, at) {
-      var time = auText(parent, "time", "row-time");
+    function auTime(parent, at, cls) {
+      var time = auText(parent, "time", cls == null ? "row-time" : cls);
       var parsed = auParseRFC3339Ns(at);
       if (!parsed) return;
       time.setAttribute("datetime", at);
@@ -116,7 +116,14 @@
       var preview = auFormatHiddenPreview(ev, window.WsAudit.fmtBytes);
       var pv = auText(content, "span", "au-pv", preview);
       if (preview) pv.title = preview;
-      auTime(el, ev.at);
+      // Right column mirrors tool/mail rows (time + empty .au-tok spacer) so the
+      // timestamp shares their axis; the column exists even without ev.at.
+      var right = doc.createElement("span"), tok = doc.createElement("span");
+      right.className = "row-time au-right";
+      tok.className = "au-tok";
+      auTime(right, ev.at, "");
+      right.appendChild(tok);
+      el.appendChild(right);
       return el;
     }
 

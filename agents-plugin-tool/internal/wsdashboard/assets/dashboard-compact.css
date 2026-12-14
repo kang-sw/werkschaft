@@ -155,7 +155,7 @@
   --conv-row-icon: 14px;
   --conv-row-gap: 4px;
   --sumi-indent: 12px;
-  --sumi-height: 23px;
+  --sumi-height: 20px;
   padding: 8px 8px 6px;
   gap: 0;
   font-size: 12.5px;
@@ -286,7 +286,7 @@
 /* Sumi 360px compact tool rows, micro-footers, WB card chrome, and compaction divider */
 :root[data-compact="1"] .au-calls .conv-row.au-row,
 :root[data-compact="1"] .au-calls .au-call-details > summary.au-row.conv-row {
-  height: var(--sumi-height, 23px);
+  height: var(--sumi-height, 20px);
   padding: 0 6px 0 2px;
   font-size: 11px;
 }
@@ -295,9 +295,27 @@
   font-size: 10px;
 }
 :root[data-compact="1"] .au-calls .au-row:is([data-sumi="wb"], [data-sumi="spawn"], [data-sumi="recv"], [data-sumi="send"]) {
-  height: var(--sumi-height, 23px);
-  min-height: var(--sumi-height, 23px);
+  height: var(--sumi-height, 20px);
+  min-height: var(--sumi-height, 20px);
   padding-block: 0;
+}
+:root[data-compact="1"] .au-calls .au-call-details > summary.conv-row.au-row.au-paired:not(:where(.au-run, .au-fail)),
+:root[data-compact="1"] .au-calls .conv-row.au-row.au-paired:not(:where(.au-run, .au-fail)) {
+  height: 19px;
+  min-height: 19px;
+}
+/* Standalone audit rows and mail rows share the compact tool-row right column
+   (4px .au-right gap; 10px mono for audit rows) so their timestamps stay on the
+   tool-row axis. */
+:root[data-compact="1"] .conv > .au-hid:not(:where(.au-kind-subagent)) {
+  font-size: 11px;
+}
+:root[data-compact="1"] .conv > .au-hid:not(:where(.au-kind-subagent)) > .row-time.au-right {
+  font-size: 10px;
+}
+:root[data-compact="1"] .conv > .au-hid > .row-time.au-right,
+:root[data-compact="1"] .conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row > .au-right {
+  gap: 4px;
 }
 :root[data-compact="1"] .turnline > summary.conv-row {
   padding: 0 6px 0 2px;

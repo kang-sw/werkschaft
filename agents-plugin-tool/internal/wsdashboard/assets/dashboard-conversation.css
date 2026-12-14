@@ -13,7 +13,7 @@
   --sumi-mail: var(--wb-muted-fg);
   --sumi-tool: var(--wb-muted-fg);
   --sumi-indent: 18px;
-  --sumi-height: 25px;
+  --sumi-height: 22px;
 }
 :root:not([data-theme="light"]),
 :root[data-theme="dark"] {
