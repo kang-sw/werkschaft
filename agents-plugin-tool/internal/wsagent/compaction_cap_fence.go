@@ -25,10 +25,9 @@ type compactCapAbort struct {
 	// sends is the conversation's send count at the abort: when no send
 	// came after it, every held inbox entry is pre-abort.
 	sends uint64
-	// mail snapshots the claimed mail at the abort (fenceMail: Record.Mail
-	// and mail a report hand-off moved into Record.Reports). Mail has no
-	// send counter, so its pre-abort set is these identities (matched as a
-	// multiset).
+	// mail snapshots the claimed mail at the abort (fenceMail: Record.Mail).
+	// Mail has no send counter, so its pre-abort set is these identities
+	// (matched as a multiset).
 	mail []string
 }
 
@@ -100,14 +99,6 @@ func capFenceNewMail(snapshot, mail []string) bool {
 	return false
 }
 
-// capFenceMovedMail reports whether reports carry mail a report hand-off
-// moved there (reportsCarryMail) that is not in the fence's snapshot:
-// post-abort mail, which wakes a fenced worker as claimed mail does. It
-// runs in the loop, under the fence.
-func (c *conv) capFenceMovedMail(reports []string) bool {
-	return c.reportsCarryMail(reports) && capFenceNewMail(c.compactCapAborted.mail, c.fenceMail())
-}
-
 // drainCapFenceInbox classifies the held inbox against fence and, when no
 // held entry is genuine recovery input, drains every held entry. Holding
 // wmu across the classification and the drain keeps a Send from landing
@@ -152,8 +143,8 @@ func (c *conv) drainCapFenceInbox(fence *compactCapAbort) (recs []wsinbox.Record
 // (preTurnHardCompaction). Otherwise every held entry, queued input,
 // orphaned claim and claimed mail is pre-abort or system input: it is
 // drained and dropped, logged and audited one by one, with no process
-// start and no change to the rotation budget. Child reports are kept for
-// the next genuine turn. Reports true when kickInput returns.
+// start and no change to the rotation budget. Queued Record.Reports are
+// kept for the next genuine turn. Reports true when kickInput returns.
 func (c *conv) applyCapAbortFence(pending []wsinbox.Record) bool {
 	fence := c.compactCapAborted
 	if capFenceNewMail(fence.mail, c.fenceMail()) {
