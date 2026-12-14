@@ -233,6 +233,34 @@ func TestMailResetsTheChildWaitingClock(t *testing.T) {
 	}
 }
 
+// Startup indexes direct children before their conversations are loaded. Mail
+// relation must use those edges without requiring a conversation or storage.
+func TestMailRelationUsesStartupChildIndex(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{ParentLead, ParentConversation} {
+		t.Run(kind, func(t *testing.T) {
+			r := &Runner{}
+			parent := Record{ReplyID: "parent", Lead: kind == ParentLead}
+			child := Record{ReplyID: "child", Parent: &ParentRef{Kind: kind, ReplyID: parent.ReplyID}}
+			r.mu.Lock()
+			r.indexChildLocked(child)
+			r.mu.Unlock()
+			if got := r.mailRelation(parent, child.ReplyID); got != "child" {
+				t.Fatalf("indexed startup child relation = %q, want child", got)
+			}
+			if got := r.mailRelation(parent, "unrelated"); got != "peer" {
+				t.Fatalf("unrelated sender relation = %q, want peer", got)
+			}
+			r.mu.Lock()
+			r.unindexChildLocked(child)
+			r.mu.Unlock()
+			if got := r.mailRelation(parent, child.ReplyID); got != "peer" {
+				t.Fatalf("removed startup child relation = %q, want peer", got)
+			}
+		})
+	}
+}
+
 func TestChildMailEnvelopeKeepsParentRelation(t *testing.T) {
 	t.Parallel()
 	h, _ := mailHarness(t, nil)
