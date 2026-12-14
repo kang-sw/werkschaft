@@ -1,0 +1,2 @@
+# path	function	call	occurrence	category	owner	rationale
+internal/wsdirwatch/watch_file_test.go	TestFileZeroSteadyStat	time.Now().Add(150 * time.Millisecond)	1	B	261214-refactor-legacy-go-testwait-baseline-burndown	Frozen by the 261214 unified wait ratchet: time.Now().Add deadline/poll loop; migrate to wstestutil.Wait or WaitDeadline.
