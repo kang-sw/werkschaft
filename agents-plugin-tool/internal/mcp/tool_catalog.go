@@ -98,14 +98,41 @@ func catalogRoot(opts BriefCatalogOptions) string {
 	return "ws"
 }
 
+func catalogToolDescription(visibleDesc string, entry ToolCatalogEntry, opts BriefCatalogOptions) string {
+	ns := catalogNamespace(opts)
+	if entry.WireDesc != "" && (visibleDesc == entry.WireDesc || visibleDesc == namespaceText(entry.WireDesc, ns)) {
+		visibleDesc = entry.DocDescription
+	}
+	return catalogText(visibleDesc, opts)
+}
+
+func catalogStaticParam(params []ToolCatalogParam, name string) (ToolCatalogParam, bool) {
+	for _, param := range params {
+		if param.Name == name {
+			return param, true
+		}
+	}
+	return ToolCatalogParam{}, false
+}
+
 // ToolCatalogDetailForTool derives documentation from the caller's transformed
 // definition. It does no visibility checks: pass only callDiscoveryTools output.
 // Static metadata supplies tier, brief and return documentation; dynamic removals,
 // requiredness, enums and worker wording always come from the visible schema.
 func ToolCatalogDetailForTool(visibleTool map[string]any, opts BriefCatalogOptions) (ToolCatalogDetail, bool) {
+	return toolCatalogDetailWith(visibleTool, opts, ToolCatalogMetadata)
+}
+
+func toolCatalogDetailWith(visibleTool map[string]any, opts BriefCatalogOptions, lookup func(string) (ToolCatalogEntry, bool)) (ToolCatalogDetail, bool) {
 	name, _ := visibleTool["name"].(string)
 	canonical := catalogCanonicalName(name, opts)
-	entry, ok := ToolCatalogMetadata(canonical)
+	entry, ok := lookup(canonical)
+	if !ok && canonical != name {
+		if direct, directOK := lookup(name); directOK {
+			canonical = name
+			entry, ok = direct, true
+		}
+	}
 	if !ok || !toolSchemaVisible(entry, opts.Version) {
 		return ToolCatalogDetail{}, false
 	}
@@ -113,16 +140,19 @@ func ToolCatalogDetailForTool(visibleTool map[string]any, opts BriefCatalogOptio
 	if alias, ok := opts.Aliases[canonical]; ok {
 		display = alias
 	}
+	ns := catalogNamespace(opts)
 	description, _ := visibleTool["description"].(string)
-	schema := catalogSchemaMap(namespaceValue(visibleTool["inputSchema"], catalogNamespace(opts)))
+	schema := catalogSchemaMap(namespaceValue(visibleTool["inputSchema"], ns))
 	props := catalogSchemaMap(schema["properties"])
 	required := schemaStringList(schema["required"])
 	detail := ToolCatalogDetail{
 		Name: display, CanonicalName: canonical, Tier: entry.Tier,
-		Brief:       catalogText(entry.Brief, opts),
-		Description: catalogText(description, opts), ReturnType: entry.ReturnType,
-		ReturnShape: entry.ReturnShape,
-		InputSchema: schema,
+		Brief:         catalogText(entry.Brief, opts),
+		Description:   catalogToolDescription(description, entry, opts),
+		ReturnType:    entry.ReturnType,
+		ReturnShape:   entry.ReturnShape,
+		CatalogReturn: entry.CatalogReturn,
+		InputSchema:   schema,
 	}
 	// Preserve declaration order for known parameters, then append dynamic
 	// additions in sorted order. Never resurrect a removed parameter.
@@ -142,10 +172,25 @@ func ToolCatalogDetailForTool(visibleTool map[string]any, opts BriefCatalogOptio
 	names = append(names, extra...)
 	for _, name := range names {
 		prop := catalogSchemaMap(props[name])
-		description, _ := prop["description"].(string)
+		paramDesc, hasDesc := prop["description"].(string)
+		wireOmit := false
+		if staticParam, ok := catalogStaticParam(entry.Params, name); ok && staticParam.WireOmit {
+			wireOmit = true
+			if _, keyPresent := prop["description"]; !keyPresent {
+				paramDesc = namespaceText(staticParam.Description, ns)
+			} else if !hasDesc {
+				paramDesc = ""
+			}
+		}
 		detail.Parameters = append(detail.Parameters, ToolCatalogParameterDetail{
-			ToolCatalogParam: ToolCatalogParam{Name: name, TSType: catalogSchemaType(prop), Optional: !slices.Contains(required, name), Description: description},
-			Schema:           prop,
+			ToolCatalogParam: ToolCatalogParam{
+				Name:        name,
+				TSType:      catalogSchemaType(prop),
+				Optional:    !slices.Contains(required, name),
+				Description: paramDesc,
+				WireOmit:    wireOmit,
+			},
+			Schema: prop,
 		})
 	}
 	detail.Signature = catalogRoot(opts) + "." + display + catalogFunctionSignature(detail, false)
@@ -309,7 +354,11 @@ func catalogFunctionSignature(detail ToolCatalogDetail, brief bool) string {
 		}
 		args = "args" + optional + ": { " + strings.Join(fields, "; ") + " }"
 	}
-	return "(" + args + "): " + detail.ReturnType + ";"
+	ret := detail.ReturnType
+	if brief && detail.CatalogReturn != "" {
+		ret = detail.CatalogReturn
+	}
+	return "(" + args + "): " + ret + ";"
 }
 
 type catalogNamespaceNode struct {
@@ -320,10 +369,14 @@ type catalogNamespaceNode struct {
 // RenderBriefCatalog renders only visible definitions and the requested tiers.
 // It never performs discovery itself or consults files at runtime.
 func RenderBriefCatalog(visibleTools []map[string]any, opts BriefCatalogOptions) string {
+	return renderBriefCatalogWith(visibleTools, opts, ToolCatalogMetadata)
+}
+
+func renderBriefCatalogWith(visibleTools []map[string]any, opts BriefCatalogOptions, lookup func(string) (ToolCatalogEntry, bool)) string {
 	root := &catalogNamespaceNode{children: map[string]*catalogNamespaceNode{}}
 	seen := map[string]bool{}
 	for _, visible := range visibleTools {
-		detail, ok := ToolCatalogDetailForTool(visible, opts)
+		detail, ok := toolCatalogDetailWith(visible, opts, lookup)
 		if !ok || seen[detail.CanonicalName] || len(opts.Tiers) > 0 && !slices.Contains(opts.Tiers, detail.Tier) && !opts.Include[detail.CanonicalName] {
 			continue
 		}
