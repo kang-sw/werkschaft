@@ -678,6 +678,9 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		opts.RemotePeers, opts.RemoteClaims = h.remote, h.remote
 	}
 	if d := h.live.Load(); d != nil {
+		if store := d.Meta(); store != nil {
+			opts.GeneratedPathTokens = store
+		}
 		opts.AuditSink = d.AuditSink()
 		opts.Live = d
 		opts.Companion = d
