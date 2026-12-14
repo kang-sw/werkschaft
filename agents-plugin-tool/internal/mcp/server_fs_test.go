@@ -709,6 +709,8 @@ func TestFSBasenameClauseSpaces(t *testing.T) {
 }
 
 func TestFSBasenameLiteralSpaces(t *testing.T) {
+	t.Parallel()
+
 	for _, glob := range []string{" ", "   "} {
 		matcher, err := compileFSBasenameMatcher(glob)
 		if err != nil {

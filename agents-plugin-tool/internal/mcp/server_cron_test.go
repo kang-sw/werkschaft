@@ -370,6 +370,8 @@ func TestCronToolEndsWithItsSession(t *testing.T) {
 }
 
 func TestCronToolSchemaInventoryAndShippedText(t *testing.T) {
+	t.Parallel()
+
 	var cron map[string]any
 	for _, tool := range tools() {
 		if tool["name"] == "cron" {

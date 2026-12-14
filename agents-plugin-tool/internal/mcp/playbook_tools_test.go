@@ -204,6 +204,8 @@ Static content only.
 // ---------------------------------------------------------------------------
 
 func TestPlaybookToolsInLeadToolNames(t *testing.T) {
+	t.Parallel()
+
 	names := LeadToolNames("dev")
 	has := func(name string) bool {
 		for _, n := range names {
@@ -222,6 +224,8 @@ func TestPlaybookToolsInLeadToolNames(t *testing.T) {
 }
 
 func TestPlaybookToolsNotNoAgentHidden(t *testing.T) {
+	t.Parallel()
+
 	if noAgentHiddenTool("playbook.read") {
 		t.Error("playbook.read is incorrectly hidden in no-agent mode")
 	}
@@ -236,12 +240,16 @@ func TestPlaybookToolsNotNoAgentHidden(t *testing.T) {
 // resolves not-found and noAgentHiddenTool's config.* branch falls through
 // to "not hidden" — the tool stays visible in agentless/wsflow mode.
 func TestConfigResolveAgentNotNoAgentHidden(t *testing.T) {
+	t.Parallel()
+
 	if noAgentHiddenTool("config.resolve_agent") {
 		t.Error("config.resolve_agent is incorrectly hidden in no-agent mode")
 	}
 }
 
 func TestPlaybookToolsVisibleInToolsList(t *testing.T) {
+	t.Parallel()
+
 	listed := map[string]bool{}
 	for _, tool := range tools() {
 		name, _ := tool["name"].(string)
@@ -255,6 +263,8 @@ func TestPlaybookToolsVisibleInToolsList(t *testing.T) {
 }
 
 func TestPlaybookToolsSchemaNameRequired(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range tools() {
 		name, _ := tool["name"].(string)
 		if name != "playbook.read" && name != "playbook.render" {

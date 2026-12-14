@@ -67,6 +67,8 @@ func TestPlaybookMarkerRenderAndResolution(t *testing.T) {
 }
 
 func TestAgentRecordSnapshotProvenance(t *testing.T) {
+	t.Parallel()
+
 	rec := recordFromSnapshot(wsdashboard.AgentRecordSnapshot{Provider: "provider", Playbook: "book", Role: "worker"}, "key")
 	if rec.Provider != "provider" || rec.Playbook != "book" || rec.Role != "worker" {
 		t.Fatalf("record=%+v", rec)

@@ -16,6 +16,8 @@ import (
 )
 
 func TestActiveImplTicketAndGitStatusFormatting(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	initGit(t, root)
 	stem := "260911-feat-active-impl-owner"
@@ -64,6 +66,8 @@ func TestActiveImplTicketAndGitStatusFormatting(t *testing.T) {
 }
 
 func TestActiveImplTicketFailsClosedOnUnreadableInventory(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	initGit(t, root)
 	if _, err := activeImplTicket(root, "impl/feature/base/no-match", nil, nil); err == nil {
@@ -555,6 +559,8 @@ func ticketGraphAdvisoryFixture(t *testing.T) (string, []string) {
 // mechanical remedy gets the follow-up commit recipe. A check or board advisory carries no
 // mechanical remedy, so appending it there would be a false instruction.
 func TestVerifyAdapterAppendsCommitRecipeToFixAdvisoriesOnly(t *testing.T) {
+	t.Parallel()
+
 	root, paths := ticketGraphAdvisoryFixture(t)
 
 	advisories, err := verifyAdapter(root, paths)
@@ -599,6 +605,8 @@ func TestVerifyAdapterAppendsCommitRecipeToFixAdvisoriesOnly(t *testing.T) {
 // explicitly accepted" next_instruction, which is wrong for a no-action-needed
 // ancestor note.
 func TestFormatTicketVerifyRendersAdvisoriesWithoutAmendRecipe(t *testing.T) {
+	t.Parallel()
+
 	root, paths := ticketGraphAdvisoryFixture(t)
 
 	result, err := wsdoc.TicketVerify(root, paths)
@@ -631,6 +639,8 @@ func TestFormatTicketVerifyRendersAdvisoriesWithoutAmendRecipe(t *testing.T) {
 // are produced; this proves the commit still lands, since wsgit.Commit vetoes
 // on a non-nil verifier error and nothing else.
 func TestVerifyAdapterDegradesToSilenceOnGraphLoadFailure(t *testing.T) {
+	t.Parallel()
+
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX mode bits do not make a file unreadable on Windows")
 	}
@@ -1048,6 +1058,8 @@ func TestGitCommitTextTicketChangesLinesReadAsEdits(t *testing.T) {
 }
 
 func TestFormatTicketChangeStatusDeletion(t *testing.T) {
+	t.Parallel()
+
 	got := formatTicketChangeStatus(wsgit.TicketChange{Stem: "s", ToStatus: "idea", Kind: "D"})
 	if got != " deleted from idea" {
 		t.Fatalf("deletion = %q", got)
@@ -1098,6 +1110,8 @@ func TestGitLogPathFilters(t *testing.T) {
 }
 
 func TestActiveImplTicketClosingAndEdgeCases(t *testing.T) {
+	t.Parallel()
+
 	setupBoard := func(t *testing.T) string {
 		t.Helper()
 		root := t.TempDir()

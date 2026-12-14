@@ -40,6 +40,8 @@ func stringPtr(s string) *string {
 }
 
 func TestTodoKeyUniquenessAndReuse(t *testing.T) {
+	t.Parallel()
+
 	list, err := todoAppend(nil, "A", "A", todoPending, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +63,8 @@ func TestTodoKeyUniquenessAndReuse(t *testing.T) {
 }
 
 func TestTodoKeyValidation(t *testing.T) {
+	t.Parallel()
+
 	valid := []string{"abc", "abc-123", "abc.def", "abc_def", "ABC"}
 	for _, key := range valid {
 		if _, err := normalizeTodoKey(key); err != nil {
@@ -76,6 +80,8 @@ func TestTodoKeyValidation(t *testing.T) {
 }
 
 func TestTodoInsertAndCheck(t *testing.T) {
+	t.Parallel()
+
 	list, _ := todoAppend(nil, "a", "A", todoPending, nil)
 	list, _ = todoAppend(list, "c", "C", todoPending, nil)
 	list, err := todoInsert(list, "c", "b", "B", todoPending, nil, false) // before c
@@ -108,6 +114,8 @@ func TestTodoInsertAndCheck(t *testing.T) {
 }
 
 func TestTodoInstructionPreservedThroughStatusAndOrderMutations(t *testing.T) {
+	t.Parallel()
+
 	list, _ := todoAppend(nil, "a", "A", todoPending, stringPtr("Alpha instruction"))
 	list, _ = todoAppend(list, "c", "C", todoPending, stringPtr("Charlie instruction"))
 	list, err := todoInsert(list, "c", "b", "B", todoPending, stringPtr("Bravo instruction"), false)
@@ -146,6 +154,8 @@ func TestTodoInstructionPreservedThroughStatusAndOrderMutations(t *testing.T) {
 }
 
 func TestTodoReadOldRecordWithoutInstruction(t *testing.T) {
+	t.Parallel()
+
 	item, err := todoRead([]todoItem{{Key: "old", Title: "Old", Status: todoPending}}, "old")
 	if err != nil {
 		t.Fatal(err)
@@ -162,6 +172,8 @@ func TestTodoReadOldRecordWithoutInstruction(t *testing.T) {
 }
 
 func TestTodoClear(t *testing.T) {
+	t.Parallel()
+
 	list, _ := todoAppend(nil, "a", "A", todoDone, nil)
 	list, _ = todoAppend(list, "b", "B", todoPending, nil)
 	list, _ = todoAppend(list, "c", "C", todoDone, nil)
@@ -175,6 +187,8 @@ func TestTodoClear(t *testing.T) {
 }
 
 func TestTodoReorder(t *testing.T) {
+	t.Parallel()
+
 	build := func() []todoItem {
 		var l []todoItem
 		for _, k := range []string{"a", "b", "c", "d", "e"} {
@@ -213,6 +227,8 @@ func TestTodoReorder(t *testing.T) {
 }
 
 func TestRenderTodosSummaryAndFull(t *testing.T) {
+	t.Parallel()
+
 	longInstruction := "012345678901234567890123456789012345678901234567890123456789EXTRA"
 	wantPreview := "012345678901234567890123456789012345678901234567890123456789"
 	list := []todoItem{
@@ -256,6 +272,8 @@ func TestRenderTodosSummaryAndFull(t *testing.T) {
 }
 
 func TestRenderTodosEmptyInstructionsOmitted(t *testing.T) {
+	t.Parallel()
+
 	empty := ""
 	list := []todoItem{
 		{Key: "nil", Title: "Nil", Status: todoPending},
@@ -314,6 +332,8 @@ func TestTodoAndAgendaListTextTheClaudeBandParses(t *testing.T) {
 }
 
 func TestRenderTodosCheckpointAdjacentActionableInstructions(t *testing.T) {
+	t.Parallel()
+
 	list := []todoItem{
 		{Key: "a", Title: "A", Status: todoDone, Instruction: stringPtr("Alpha full instruction")},
 		{Key: "b", Title: "B", Status: todoPending, Instruction: stringPtr("Bravo full instruction")},
@@ -345,6 +365,8 @@ func TestRenderTodosCheckpointAdjacentActionableInstructions(t *testing.T) {
 }
 
 func TestRenderTodosCheckpointFirstAndLastAdjacency(t *testing.T) {
+	t.Parallel()
+
 	list := []todoItem{
 		{Key: "a", Title: "A", Status: todoDone, Instruction: stringPtr("Alpha checked instruction")},
 		{Key: "b", Title: "B", Status: todoPending, Instruction: stringPtr("Bravo next instruction")},
@@ -376,6 +398,8 @@ func TestRenderTodosCheckpointFirstAndLastAdjacency(t *testing.T) {
 }
 
 func TestRenderTodosCheckpointKeepsDoneDeferAndInstructionlessAdjacentCompact(t *testing.T) {
+	t.Parallel()
+
 	empty := ""
 	list := []todoItem{
 		{Key: "done", Title: "Done", Status: todoDone, Instruction: stringPtr("Done instruction")},
@@ -404,6 +428,8 @@ func TestRenderTodosCheckpointKeepsDoneDeferAndInstructionlessAdjacentCompact(t 
 }
 
 func TestParseTodoStatus(t *testing.T) {
+	t.Parallel()
+
 	for _, ok := range []string{"pending", "wip", "done", "defer", ""} {
 		if _, err := parseTodoStatus(ok); err != nil {
 			t.Fatalf("parseTodoStatus(%q) errored: %v", ok, err)

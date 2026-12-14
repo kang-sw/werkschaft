@@ -475,6 +475,8 @@ func TestMailboxRemoteAdmissionFreshWakeAndReconcileCleanup(t *testing.T) {
 }
 
 func TestRemoteSendReplyContentHeaders(t *testing.T) {
+	t.Parallel()
+
 	for _, ns := range []string{"ws", "wsflow"} {
 		body := "[" + ns + " note: from a peer lead session (not a worker), with the same authority as yours]\n[" + ns + " group mail g-123: 2 public recipients; mailbox.recipients lists them]\nhello\nworld"
 		if got := remoteReplyContent(body); got != "hello\nworld" {

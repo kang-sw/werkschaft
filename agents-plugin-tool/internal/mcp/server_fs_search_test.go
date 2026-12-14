@@ -312,6 +312,8 @@ func TestFSGlobAndJSONGrepProtectCredentialAliases(t *testing.T) {
 }
 
 func TestFSGrepExplicitOptionsPreserveGitfileReads(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	mustWrite(t, root, ".git", "gitdir: elsewhere\n")
 	legacy, err := fsGrep(root, root, "gitdir", "")

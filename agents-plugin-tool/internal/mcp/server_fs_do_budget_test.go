@@ -213,6 +213,8 @@ return {listLines: l.split("\n").filter(x => x.endsWith(".txt")).length, listTru
 // fs.list and fs.glob cannot reach 4 MiB under their scan and page caps in a
 // test tree, so a small ceiling exercises their fail-closed paths directly.
 func TestFSListAndGlobFailClosedOverSmallCeiling(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	for i := 0; i < 50; i++ {
 		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%02d.txt", i)), nil, 0o644); err != nil {

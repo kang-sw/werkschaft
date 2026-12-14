@@ -497,6 +497,8 @@ func TestServeStdioConfigAgentsTierAcceptsTierSynonyms(t *testing.T) {
 }
 
 func TestFormatConfigViewQuotesControlCharactersInEffort(t *testing.T) {
+	t.Parallel()
+
 	view := wsconfig.View{Config: wsconfig.Config{Agents: wsconfig.AgentsConfig{
 		ModelAliases: map[string]map[string]wsconfig.AgentTier{
 			"medium": {"codex": {Backend: "codex", Model: "model", Effort: "max\n  forged: value"}},
@@ -753,6 +755,8 @@ func TestServeStdioCodexMetadataDetectsHarnessForAgentAlias(t *testing.T) {
 // test in this suite stays green, since none of them plant a decoy
 // substring alongside the Pi clientInfo name.
 func TestDetectHarnessFromInitializeParamsPrecedence(t *testing.T) {
+	t.Parallel()
+
 	raw := json.RawMessage(`{
 		"clientInfo": {"name": "ws-pi-bridge", "version": "codex-compat-1.0-claude-shim"},
 		"capabilities": {"note": "this client emulates codex and claude tooling"}

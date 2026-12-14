@@ -11,6 +11,8 @@ import (
 )
 
 func TestSessionTopicBounds(t *testing.T) {
+	t.Parallel()
+
 	board := &wswhiteboard.State{}
 	for i := 0; i < 55; i++ {
 		board.Topics = append(board.Topics, wswhiteboard.TopicDoc{Name: fmt.Sprintf("topic-%02d", i), ChangedAt: fmt.Sprintf("2026-12-09T00:%02d:00Z", i), Entries: []wswhiteboard.Entry{{ID: fmt.Sprintf("e%d", i+1), Kind: wswhiteboard.EntryAgent, Text: strings.Repeat("界", 2000)}}})
@@ -38,6 +40,8 @@ func TestSessionTopicBounds(t *testing.T) {
 }
 
 func TestRestoreActiveBounds(t *testing.T) {
+	t.Parallel()
+
 	children := childListFixture(30, 24)
 	children[0].Activity = &wsagent.AgentChildActivity{LastActiveAt: "2027-01-01T00:00:00Z"}
 	got := renderRestoreChildren(children)
@@ -55,6 +59,8 @@ func TestRestoreActiveBounds(t *testing.T) {
 }
 
 func TestSessionTopicPriorityAndExclusions(t *testing.T) {
+	t.Parallel()
+
 	board := &wswhiteboard.State{ClosedTopics: []string{"closed"}}
 	for i := 0; i < 20; i++ {
 		board.Topics = append(board.Topics, wswhiteboard.TopicDoc{Name: fmt.Sprintf("t%02d", i), ChangedAt: fmt.Sprintf("2026-12-09T00:%02d:00Z", i), Entries: []wswhiteboard.Entry{{ID: fmt.Sprintf("e%d", i+1), Kind: wswhiteboard.EntryAgent, Text: "summary"}}})
@@ -90,6 +96,8 @@ func TestBoundedTopicsWorkflowStateParity(t *testing.T) {
 }
 
 func TestRestoreChildrenPriority(t *testing.T) {
+	t.Parallel()
+
 	children := childListFixture(22, 22)
 	for i := range children {
 		children[i].State = wsagent.AgentBackground
@@ -114,6 +122,8 @@ func TestRestoreChildrenPriority(t *testing.T) {
 }
 
 func TestRestoreChildrenLiveOnlyMode(t *testing.T) {
+	t.Parallel()
+
 	if got := renderRestoreChildrenWithMode(nil, true); got != "" {
 		t.Fatalf("empty live-only = %q, want empty", got)
 	}

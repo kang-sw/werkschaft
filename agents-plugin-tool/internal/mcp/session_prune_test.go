@@ -313,6 +313,8 @@ func TestMaybePruneSkipsWithinCadence(t *testing.T) {
 }
 
 func TestMaybePruneDoStates(t *testing.T) {
+	t.Parallel()
+
 	for _, openRegistry := range []bool{false, true} {
 		t.Run(fmt.Sprint(openRegistry), func(t *testing.T) {
 			cache := t.TempDir()

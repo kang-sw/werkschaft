@@ -244,6 +244,8 @@ func TestFSImageProviderCredentials(t *testing.T) {
 }
 
 func TestLocalImageBoundedReader(t *testing.T) {
+	t.Parallel()
+
 	data := studioTestPNG(t)
 	reader := bytes.NewReader(append(append([]byte(nil), data...), make([]byte, 1000)...))
 	if _, err := readLocalImage(reader, "grow.png", int64(len(data))); !errors.Is(err, errLocalImageSize) {

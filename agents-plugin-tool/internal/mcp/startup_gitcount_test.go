@@ -246,6 +246,8 @@ func TestStartupGitCountOff(t *testing.T) {
 }
 
 func TestStartupGitCountSharedRootAndRecovery(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	d := &dashboardLink{now: func() time.Time { return now }}
 	started, release := make(chan struct{}), make(chan struct{})
@@ -281,6 +283,8 @@ func TestStartupGitCountSharedRootAndRecovery(t *testing.T) {
 }
 
 func TestSnapshotGitCountTwelveColdActiveSessions(t *testing.T) {
+	t.Parallel()
+
 	roots := []string{filepath.Join(t.TempDir(), "main"), filepath.Join(t.TempDir(), "linked")}
 	makeRunner := func() *startupCountingRunner {
 		return &startupCountingRunner{run: func(args []string) ([]byte, error) {
@@ -327,6 +331,8 @@ func TestSnapshotGitCountTwelveColdActiveSessions(t *testing.T) {
 }
 
 func TestSnapshotGitCountPorcelainParity(t *testing.T) {
+	t.Parallel()
+
 	root := filepath.Join(t.TempDir(), "repo")
 	r := &startupCountingRunner{run: func(args []string) ([]byte, error) {
 		if !strings.Contains(strings.Join(args, " "), "--porcelain=v2") {
@@ -341,6 +347,8 @@ func TestSnapshotGitCountPorcelainParity(t *testing.T) {
 }
 
 func TestSnapshotGitCountInitialAndNoUpstream(t *testing.T) {
+	t.Parallel()
+
 	root := filepath.Join(t.TempDir(), "repo")
 	for _, tc := range []struct{ status, branch string }{
 		{"# branch.oid (initial)\n# branch.head main\n? new\n", ""},
@@ -355,6 +363,8 @@ func TestSnapshotGitCountInitialAndNoUpstream(t *testing.T) {
 }
 
 func TestSnapshotGitCountDetachedAndFallback(t *testing.T) {
+	t.Parallel()
+
 	root := filepath.Join(t.TempDir(), "repo")
 	r := &startupCountingRunner{run: func(args []string) ([]byte, error) {
 		if args[0] == "--no-optional-locks" {

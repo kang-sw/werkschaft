@@ -285,6 +285,8 @@ func TestMailboxHistoryMissingDirectoryReadsEmpty(t *testing.T) {
 // TestMailboxHistoryTitle pins the one title rule: first line, a leading
 // peer-lead note line skipped, empty body empty, cut at 120 runes.
 func TestMailboxHistoryTitle(t *testing.T) {
+	t.Parallel()
+
 	long := strings.Repeat("가", 130)
 	cases := []struct{ name, body, want string }{
 		{"first line", "subject\nrest", "subject"},
@@ -648,6 +650,8 @@ func TestMailboxHistoryAndReadResolveViewerLabelsWithoutChangingStoredHandles(t 
 }
 
 func TestMailboxHistoryPeerAliases(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name, counterparty, peer string
 		want                     bool

@@ -8,6 +8,8 @@ import (
 )
 
 func TestFSGrepDefaultCap(t *testing.T) {
+	t.Parallel()
+
 	if fsGrepScanBytes != 256<<20 {
 		t.Fatalf("cap = %d", fsGrepScanBytes)
 	}

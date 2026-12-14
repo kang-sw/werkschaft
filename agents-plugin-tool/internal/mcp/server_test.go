@@ -110,6 +110,8 @@ func runTestMain(m *testing.M) int {
 }
 
 func TestInheritedWSEnvIsScrubbed(t *testing.T) {
+	t.Parallel()
+
 	for _, key := range []string{"WS_MCP_PI_TOKEN", "WS_MCP_PI_ENDPOINT"} {
 		if got := os.Getenv(key); got != "" {
 			t.Fatalf("%s = %q, want empty", key, got)
@@ -299,6 +301,8 @@ func TestPromptRenderToolRemoved(t *testing.T) {
 }
 
 func TestNamespaceTermsSubstitution(t *testing.T) {
+	t.Parallel()
+
 	nonManglingCases := []struct {
 		input string
 		want  string
@@ -833,6 +837,8 @@ func rawIDForTest(t *testing.T, raw json.RawMessage) string {
 }
 
 func TestServeStdioPingPreservesIDsAndIsNotAdvertised(t *testing.T) {
+	t.Parallel()
+
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":17,"method":"ping"}`,
 		`{"jsonrpc":"2.0","id":"ping-string-id","method":"ping"}`,

@@ -977,6 +977,8 @@ func TestKeyedGateReadsKeyRecordForOtherTools(t *testing.T) {
 }
 
 func TestMailRingLinesPopulatesBodyBytes(t *testing.T) {
+	t.Parallel()
+
 	body := "hello peer with secret-session-key inside\nsecond line"
 	lines := mailRingLines("secret-session-key", []mailboxHistoryEntry{
 		{Direction: wslive.MailRecv, Counterparty: "peer@worktree", Body: body},

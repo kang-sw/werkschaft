@@ -10,6 +10,8 @@ import (
 )
 
 func TestReviewStampConcurrentDuplicate(t *testing.T) {
+	t.Parallel()
+
 	root := reviewStampTestRepo(t, "develop")
 	base := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 	runGit(t, root, "commit", "--allow-empty", "-m", "head")

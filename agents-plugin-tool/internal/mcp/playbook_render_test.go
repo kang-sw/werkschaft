@@ -51,6 +51,8 @@ func TestPlaybookRenderWritesTmpFile(t *testing.T) {
 }
 
 func TestPlaybookPrintFreshReaderAuditScopeDefault(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"fresh-reader-audit/fresh-reader-audit.md": "---\nkind: render\nvariables:\n  - AuditScope\n---\nScope: {{.AuditScope}}\n",
 	})
@@ -90,6 +92,8 @@ func TestPlaybookPrintFreshReaderAuditScopeDefault(t *testing.T) {
 // materializes with no {{. placeholder remaining. The manual names only the
 // tier for Explore, so no per-harness model name is expected in the body.
 func TestPlaybookPrintGoldenLeadWorkflowManualRendersExploreAgent(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 
 	for _, harness := range []string{"claude", "codex"} {
@@ -127,6 +131,8 @@ func TestPlaybookPrintAgentlessManualKeepsNativeExploration(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPlaybookPrintMissingManifest(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	writeTestFile(t, root, "pb/pb.md", "---\nkind: print\n---\nbody\n")
 	// No manifest written.
@@ -143,6 +149,8 @@ func TestPlaybookPrintMissingManifest(t *testing.T) {
 }
 
 func TestPlaybookPrintSchemaMismatch(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	writeTestFile(t, root, "pb/pb.md", "---\nkind: print\n---\nbody\n")
 	writeTestFile(t, root, "manifest.json", `{"schema_version":999,"files":{"pb/pb.md":"deadbeef"}}`)
@@ -159,6 +167,8 @@ func TestPlaybookPrintSchemaMismatch(t *testing.T) {
 }
 
 func TestPlaybookPrintUndeclaredCallerVar(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"plain-pb/plain-pb.md": plainPlaybookContent,
 	})
@@ -187,6 +197,8 @@ func TestPlaybookPrintUndeclaredCallerVar(t *testing.T) {
 }
 
 func TestPlaybookPrintUnprovidedVar(t *testing.T) {
+	t.Parallel()
+
 	// WorktreeID is declared and used in body but neither caller nor tool provides it.
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"plain-pb/plain-pb.md": plainPlaybookContent,
@@ -207,6 +219,8 @@ func TestPlaybookPrintUnprovidedVar(t *testing.T) {
 }
 
 func TestPlaybookPrintDanglingInclude(t *testing.T) {
+	t.Parallel()
+
 	// Playbook declares includes: [dangling] but dangling.md is not in the tree.
 	// The include resolution should fail and propagate the error through printPlaybook.
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
@@ -541,6 +555,8 @@ func TestRenderPlaybookWsflowNonLegacyStemRejectsUndeclaredContext(t *testing.T)
 }
 
 func TestPlaybookRenderMetadataAndOptOutMarkers(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, role   string
 		selfExecuted bool

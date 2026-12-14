@@ -1199,6 +1199,8 @@ func TestNoteWriteJSONModeOmitsOversizeChallenge(t *testing.T) {
 // always-injected, so an irreducible sub-300-byte pointer passes the
 // threshold naturally instead of needing a keep-the-full-text escape hatch.
 func TestNoteOversizeChallengeForIsLayerBranchedAndDropsLargeTextKeepCarveOut(t *testing.T) {
+	t.Parallel()
+
 	const carveOutPhrase = "volatile AND homeless AND must-always-stay-in-context"
 
 	cases := []struct {
@@ -1398,6 +1400,8 @@ func TestNoteWriteAndQueryExposeToWorkers(t *testing.T) {
 }
 
 func TestNoteWriteSchemaDocumentsExposeToWorkers(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range noteTools() {
 		if tool["name"] != "note.write" {
 			continue

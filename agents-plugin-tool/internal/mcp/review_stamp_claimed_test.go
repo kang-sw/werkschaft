@@ -98,6 +98,8 @@ func reviewMarkerKeys(m map[string]json.RawMessage) []string {
 }
 
 func TestReviewStampClaimedIdempotentAndDisjoint(t *testing.T) {
+	t.Parallel()
+
 	f := newReviewClaimFixture(t)
 	f.accept(f.a, f.b, "claimed", "")
 	before := f.ledger()
@@ -119,6 +121,8 @@ func TestReviewStampClaimedIdempotentAndDisjoint(t *testing.T) {
 // prefix pass closed by a fix witness then folds both slices, and the frontier
 // head stays a non-standalone cut until the fix commit is contained.
 func TestReviewStampOutOfOrderPassThenFixWitness(t *testing.T) {
+	t.Parallel()
+
 	f := newReviewClaimFixture(t)
 	f.accept(f.a, f.b, "claimed", "")
 	f.accept(f.b, f.c, "claimed", "")
@@ -147,6 +151,8 @@ func TestReviewStampOutOfOrderPassThenFixWitness(t *testing.T) {
 }
 
 func TestReviewStampRejectsPathAndMalformedFixRefs(t *testing.T) {
+	t.Parallel()
+
 	f := newReviewClaimFixture(t)
 	f.accept(f.a, f.b, "pass", "")
 	for _, tc := range []struct{ verdict, ref string }{
@@ -169,6 +175,8 @@ func TestReviewStampRejectsPathAndMalformedFixRefs(t *testing.T) {
 
 // A claim-free ledger keeps review.marker's legacy JSON keys and text.
 func TestReviewMarkerClaimFreeUnchanged(t *testing.T) {
+	t.Parallel()
+
 	f := newReviewClaimFixture(t)
 	f.accept(f.a, f.b, "pass", "")
 	f.accept(f.b, f.c, "concern", "note")
@@ -185,6 +193,8 @@ func TestReviewMarkerClaimFreeUnchanged(t *testing.T) {
 }
 
 func TestReviewMarkerFailsClosedOnFoldErrorAndKeepsClaimFreeWorking(t *testing.T) {
+	t.Parallel()
+
 	f := newReviewClaimFixture(t)
 	f.accept(f.a, f.b, "pass", "")
 

@@ -50,6 +50,8 @@ func extractSplicedKey(t *testing.T, body string) string {
 }
 
 func TestChildRoleForPlaybookRole(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		role      string
 		wantScope toolRole
@@ -79,6 +81,8 @@ func TestChildRoleForPlaybookRole(t *testing.T) {
 }
 
 func TestRenderMintsChildKeyForLeadDelegatePlaybook(t *testing.T) {
+	t.Parallel()
+
 	root := buildTestRsrcTree(t, map[string]string{
 		"impl-pb/impl-pb.md": implementerPlaybookContent,
 	})
@@ -114,6 +118,8 @@ func TestRenderMintsChildKeyForLeadDelegatePlaybook(t *testing.T) {
 }
 
 func TestRenderNoMintForNonLeadCaller(t *testing.T) {
+	t.Parallel()
+
 	root := buildTestRsrcTree(t, map[string]string{
 		"impl-pb/impl-pb.md": implementerPlaybookContent,
 	})
@@ -133,6 +139,8 @@ func TestRenderNoMintForNonLeadCaller(t *testing.T) {
 }
 
 func TestRenderNoMintForNonDelegateRole(t *testing.T) {
+	t.Parallel()
+
 	// delegatePlaybookContent is defined in playbook_tools_test.go (same package):
 	// delegates:true but NO `role:` field → childRoleForPlaybookRole returns false,
 	// so a lead caller still mints nothing.
@@ -152,6 +160,8 @@ func TestRenderNoMintForNonDelegateRole(t *testing.T) {
 }
 
 func TestRenderRootOverrideBindsChildKey(t *testing.T) {
+	t.Parallel()
+
 	root := buildTestRsrcTree(t, map[string]string{
 		"impl-pb/impl-pb.md": implementerPlaybookContent,
 	})
@@ -460,6 +470,8 @@ func shippedRsrcRootForTest() string {
 // described (every real render had meta.Role == "" so the credential block never
 // fired). Closes 260611 Phase 1 gap 1.
 func TestRenderGoldenShippedDelegateChildKey(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := shippedRsrcRootForTest()
 	mintRoot := "/work/tree-a"
 
@@ -495,6 +507,8 @@ func TestRenderGoldenShippedDelegateChildKey(t *testing.T) {
 // TestRenderGoldenShippedDelegatesContainNoModelAliases verifies concrete model
 // names are returned as render metadata, not self-reported in worker prompts.
 func TestRenderGoldenShippedDelegatesContainNoModelAliases(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := shippedRsrcRootForTest()
 
 	render := func(t *testing.T, name, harness string) string {
@@ -529,6 +543,8 @@ func TestRenderGoldenShippedDelegatesContainNoModelAliases(t *testing.T) {
 // must splice a render-minted child key (scope roleDelegate), and each declares a
 // tier model var that must fully substitute (no leftover placeholder).
 func TestRenderGoldenShippedPhase4Delegates(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := shippedRsrcRootForTest()
 	mintRoot := "/work/tree-p4"
 
@@ -570,6 +586,8 @@ func TestRenderGoldenShippedPhase4Delegates(t *testing.T) {
 // shared reviewer base (severity model, output template, doctrine) renders
 // alongside the partition-specific scope and checklist.
 func TestRenderGoldenShippedReviewPartitionIncludesBase(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := shippedRsrcRootForTest()
 	for _, name := range []string{"code-review-correctness", "code-review-performance", "code-review-fit", "code-review-test", "code-review-lite"} {
 		t.Run(name, func(t *testing.T) {
@@ -590,6 +608,8 @@ func TestRenderGoldenShippedReviewPartitionIncludesBase(t *testing.T) {
 // partition items and none of the Fit items, and it declares the medium tier
 // the lite allocation is priced at.
 func TestRenderGoldenShippedReviewLiteCoversCorrectnessAndTest(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := shippedRsrcRootForTest()
 	s := newTestServerWithHarness(t, "claude")
 	body, tier, err := renderPlaybookBody(s, os.DirFS(rsrcRoot), "code-review-lite", nil, wsconfig.Options{CacheHome: t.TempDir()}, "", "", "", nil, "")
@@ -632,6 +652,8 @@ func TestRenderGoldenShippedReviewLiteCoversCorrectnessAndTest(t *testing.T) {
 }
 
 func TestRenderGoldenShippedReviewArtifactsAreReviewerOwned(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := shippedRsrcRootForTest()
 	s := newTestServerWithHarness(t, "claude")
 
@@ -661,6 +683,8 @@ func TestRenderGoldenShippedReviewArtifactsAreReviewerOwned(t *testing.T) {
 // TestWithRecommendedTier verifies the render/print return channel: a declared tier
 // appends a `recommended-tier:` line; an empty tier leaves the payload unchanged.
 func TestWithRecommendedTier(t *testing.T) {
+	t.Parallel()
+
 	if got := withRecommendedTier("body", "medium"); got != "body\nrecommended-tier: medium" {
 		t.Errorf("withRecommendedTier with tier = %q", got)
 	}
@@ -744,6 +768,8 @@ func TestWithRecommendedRenderBinding(t *testing.T) {
 // the first-class frontmatter tier from the REAL shipped delegate playbooks. This
 // is the value the lead routes to the host as the subagent's model guide.
 func TestRenderReturnsFrontmatterRecommendedTier(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := shippedRsrcRootForTest()
 	want := map[string]string{
 		"implementer":                  "medium",
@@ -836,6 +862,8 @@ Model: {{.RoleModel}}
 // for TestRenderReturnsFrontmatterRecommendedTier); an unknown override tier
 // is rejected rather than coerced.
 func TestRenderPlaybookBodyTierOverride(t *testing.T) {
+	t.Parallel()
+
 	root := buildTestRsrcTree(t, map[string]string{
 		"tier-override-pb/tier-override-pb.md": tierOverridePlaybookContent,
 	})

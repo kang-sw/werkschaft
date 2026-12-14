@@ -43,6 +43,8 @@ func (r *timeoutRepoRunner) RunGit(ctx context.Context, _ string, args ...string
 }
 
 func TestSnapshotStatusTimeoutRetainsBranchFallback(t *testing.T) {
+	t.Parallel()
+
 	r := &timeoutRepoRunner{t: t}
 	repo := readSessionRepoWith(r, filepath.Join(t.TempDir(), "repo"))
 	if r.calls != 5 || repo.Branch != "main" || repo.Upstream != "origin/main" || repo.Ahead != 2 || repo.Behind != 1 || repo.Modified != 0 || repo.Staged != 0 || repo.Untracked != 0 {

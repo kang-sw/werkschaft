@@ -30,6 +30,8 @@ func (r *policyLookupRegistry) BackendConnection(name string) (wsagent.Connectio
 }
 
 func TestPolicyReadsDoNotCloneTheRegistry(t *testing.T) {
+	t.Parallel()
+
 	reg := &policyLookupRegistry{regs: wsagent.BuiltinBackendRegistrations()}
 	s := &Server{agentBackendSource: reg, conversation: "conv", execCutover: wsagent.BackendCodex}
 	for i := 0; i < 3; i++ {
@@ -50,6 +52,8 @@ func TestPolicyReadsDoNotCloneTheRegistry(t *testing.T) {
 
 // Keep the daemon catalog and spawned child admission in lockstep.
 func TestCutoverExecToolsReachSpawnedChildren(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range cutoverExecTools {
 		for label, tools := range map[string][]string{"ExecWSTools": wsagent.ExecWSTools, "AgentWSTools": wsagent.AgentWSTools} {
 			if !slices.Contains(tools, name) {

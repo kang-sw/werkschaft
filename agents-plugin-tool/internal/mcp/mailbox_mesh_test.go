@@ -98,6 +98,8 @@ func TestMailboxMeshDiscoveryOptionalAndRemoteRelation(t *testing.T) {
 	}
 }
 func TestRemotePeerRelationMeshNeverInheritsAuthority(t *testing.T) {
+	t.Parallel()
+
 	for _, label := range []string{"parent", "child", "peer", "owner", "remote-room"} {
 		if got := remotePeerRelation(wsremote.PeerRecord{ConvKind: wsremote.Mesh, RoomTitle: label}); got != "remote" {
 			t.Fatalf("%q -> %q", label, got)

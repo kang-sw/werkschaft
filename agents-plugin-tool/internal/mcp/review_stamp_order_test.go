@@ -9,6 +9,8 @@ import (
 )
 
 func TestReviewStampOrdering(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range []string{"first", "contiguous", "prefix-retry", "block-accept", "release", "debt-reset", "rewritten-bootstrap", "duplicate-old", "duplicate-prefix-pair", "superseded", "same-head", "gap", "diverged", "off-track", "regressing-bootstrap", "missing-head", "missing-base", "missing-frontier", "shape-only", "marker-bootstrap"} {
 		t.Run(name, func(t *testing.T) {
 			root := reviewStampTestRepo(t, "develop")
