@@ -102,3 +102,17 @@ This is deliberately one phase because (01) requires a single cherry-pickable co
    - Run targeted tests across all affected packages (`TestPreviewRegionCapture|TestCaptureClientDeliveryAndReturn` verified without `frontend/node_modules`, `TestDoSpillLargeReturnToScratch`, `TestPooledSummaryActionIODelta`, `TestLeadDelegationEpochAtomicityBoundsAndZeroIO`, `TestMeshEnginePauseCheckpointFailureRetriesDurableRecord -race -count=10`), plus cross-OS `GOOS=windows go vet` check.
    - **Windows gate (3882):** on a Windows host, run `TestDoSpillLargeReturnToScratch`, `TestPooledSummaryActionIODelta` (`-count=5`), `TestLeadDelegationEpochAtomicityBoundsAndZeroIO`, `TestMeshEnginePauseCheckpointFailureRetriesDurableRecord` (`-race -count=10`), and the `wsdashboard` capture tests (`-tags browser -run 'TestPreviewRegionCapture|TestCaptureClientDeliveryAndReturn'`).
    - Confirm clean cherry-pickability against `cd2e28340075` (`release/0.55.8`). For example, use a `git merge-tree`-based dry run of the landed commit onto `origin/release/0.55.8`, with no scratch checkout.
+
+### Result (74f112d76e) - 2026-12-14
+
+All six items are in one commit, `74f112d76e` (10 files, +52/-34, test/CI/docs only, T0):
+
+- wsdashboard capture tests load only the prebuilt `assets/generated/preview-region-capture.mjs` (dynamic `import()` via `pathToFileURL`) and `assets/generated/capture-serialization.mjs` (an IIFE, so its locals do not clobber `dashboard.js` globals). The CI prep job uploads the whole generated dir to every go-test shard.
+- `do_spill_test.go`: the `os.Stat` check stays unconditional, and the `0o600` assertion is skipped on Windows.
+- `pooled_compaction_test.go`: added `CloseWatchers` and Windows `atomic_replace` sites (`wsagent/replace_file_windows.go:26` and `wsstate/replace_file_windows.go:35`, 1 each). Unix keeps `wsstate/replace_file_unix.go:11` at 2. `lead_delegation_gate_test.go`: added `CloseWatchers` to `TestLeadDelegationEpochAtomicityBoundsAndZeroIO` only (3880).
+- Windows wsdashboard shards go from 4 to 6 in `ws-mcp-ci.yml`, `ci-test-shard.sh`, `ci_contract_test.go` and `ws-mcp.md` (3881).
+- `meshSQL` takes `s.mu`. No `meshSQL` caller holds `s.mu`; all 25 call sites were checked.
+
+Verification on macOS: `ci-test-shard.sh verify` OK (`mcp/6, wsdashboard/2+6, ws-mcp/2, wsagent/4`, no gaps or dups). `go test ./internal/wsrsrc -run TestCI` passed. Host and `GOOS=windows` `go vet` (including `-tags browser`) were clean. The wsdashboard capture tests passed with `frontend/node_modules` present and with it removed. The targeted mcp tests passed, `TestPooledSummaryActionIODelta -count=5` passed, and `TestMeshEnginePauseCheckpointFailureRetriesDurableRecord -race -count=10` passed. The cherry-pick dry run (`git merge-tree --merge-base=74f112d76e^ origin/release/0.55.8 74f112d76e`) had no conflicts. `code-review-lite` found no Critical or Important issues. One Minor issue remains: Windows retry loops could inflate the exact `atomic_replace` counts.
+
+**Pending (Decision 3882 Windows gate, lead-run on Office PC):** `TestDoSpillLargeReturnToScratch`, `TestPooledSummaryActionIODelta -count=5`, `TestLeadDelegationEpochAtomicityBoundsAndZeroIO`, `TestMeshEnginePauseCheckpointFailureRetriesDurableRecord -race -count=10`, and `-tags browser -run 'TestPreviewRegionCapture|TestCaptureClientDeliveryAndReturn'` in `./internal/wsdashboard`. The ticket stays in `ready/` until this gate passes.
