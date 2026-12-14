@@ -607,7 +607,9 @@ func (c *conv) kickInput() {
 	// (compaction_cap_fence.go). Durable (Werk) workers are not fenced.
 	fenced := !c.rec.Lead && !durable && c.compactCapAborted != nil
 	if fenced {
-		reportsWake = false
+		// Post-abort mail a report hand-off moved into them still wakes, as
+		// claimed mail does: applyCapAbortFence lifts on it.
+		reportsWake = c.capFenceMovedMail(reports)
 	}
 	if (err != nil || len(held) == 0) && len(mail) == 0 && len(c.rec.Queued) == 0 && !reportsWake && len(pending) == 0 {
 		c.voidCancelled()
@@ -1028,7 +1030,7 @@ func (c *conv) kickInput() {
 	}
 	if ordinary {
 		c.clearPendingNote()
-		if genuineExternalInput(inputs, mail) {
+		if genuineExternalInput(inputs, mail) || c.reportsCarryMail(reports) {
 			c.noteGenuineExternalInput()
 		} else {
 			// A notice- or report-only turn keeps the hard-cap latches (only
@@ -1104,9 +1106,9 @@ func (c *conv) kickInput() {
 			}
 		}
 	}
-	if len(mail) > 0 || (len(reports) > 0 && c.mailDebounce.mailInReports) {
+	if len(mail) > 0 || c.reportsCarryMail(reports) {
 		// The held mail reached a turn: no refusal is owed its senders.
-		c.heldSenders, c.mailDebounce.mailInReports = nil, false
+		c.heldSenders, c.mailDebounce.reportMail = nil, nil
 	}
 	// Mail shows on the page through the session's mail history, so only
 	// the dashboard's own text is a user entry; a turn of mail alone is

@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -47,10 +48,12 @@ type mailDebounceState struct {
 	// mail with no turn running: the claimed mail waits in the record so
 	// the report's kick starts one turn that carries both, mail first.
 	noKick bool
-	// mailInReports is set while claimed mail that hand-off moved into
-	// Record.Reports waits there: the turn that takes those reports
-	// delivers mail, so it clears heldSenders as a turn with mail does.
-	mailInReports bool
+	// reportMail holds the texts of claimed mail that hand-off moved into
+	// Record.Reports while they wait there (reportsCarryMail): the turn
+	// that takes those reports delivers mail, so it clears heldSenders,
+	// and counts as genuine external input, as a turn with mail does, and
+	// the cap-abort fence sees the moved mail as it sees Record.Mail.
+	reportMail []string
 }
 
 // holdChildMail is the debounce gate mailChanged runs before it claims
@@ -118,6 +121,34 @@ func (c *conv) flushMail() {
 	c.mailDebounce.bypass = false
 }
 
+// claimMailNoKick claims whatever waits in the mailbox, held child mail
+// included, into the record (or a running turn that takes mail mid-turn)
+// without the claim's own kick. It runs in the loop.
+func (c *conv) claimMailNoKick() {
+	c.stopMailDebounce()
+	c.mailDebounce.bypass, c.mailDebounce.noKick = true, true
+	c.mailChanged()
+	c.mailDebounce.bypass, c.mailDebounce.noKick = false, false
+}
+
+// reportsCarryMail reports whether reports, the Record.Reports a turn
+// takes, carry mail a hand-off moved there (takeReportsWithMail). Such a
+// turn delivers claimed mail: genuine external input, as Record.Mail is.
+// It runs in the loop.
+func (c *conv) reportsCarryMail(reports []string) bool {
+	return len(reports) > 0 && len(c.mailDebounce.reportMail) > 0
+}
+
+// fenceMail is the claimed mail the cap-abort fence compares against its
+// snapshot: Record.Mail, then the mail a hand-off moved into the waiting
+// Record.Reports. It runs in the loop.
+func (c *conv) fenceMail() []string {
+	if !c.reportsCarryMail(c.rec.Reports) {
+		return c.rec.Mail
+	}
+	return append(slices.Clone(c.rec.Mail), c.mailDebounce.reportMail...)
+}
+
 // mailWaitingLocked reports whether mail waits for the conversation
 // outside its record: a watch signal the loop has not taken, or child mail
 // the debounce leaves in the mailbox. Caller holds c.mu.
@@ -143,9 +174,7 @@ func (c *conv) takeReportsWithMail(texts []string) {
 	if c.steersMail() {
 		c.flushMail()
 	} else {
-		c.mailDebounce.bypass, c.mailDebounce.noKick = true, true
-		c.mailChanged()
-		c.mailDebounce.bypass, c.mailDebounce.noKick = false, false
+		c.claimMailNoKick()
 	}
 	if len(c.rec.Mail) == 0 {
 		for _, text := range texts {
@@ -161,7 +190,7 @@ func (c *conv) takeReportsWithMail(texts []string) {
 		split = append(split, splitReportTexts(text)...)
 	}
 	c.parkedReports = 0
-	c.mailDebounce.mailInReports = true
+	c.mailDebounce.reportMail = append(c.mailDebounce.reportMail, c.rec.Mail...)
 	c.update(func(rec *Record) {
 		rec.Reports = append(append(rec.Reports, rec.Mail...), split...)
 		rec.Mail = nil
