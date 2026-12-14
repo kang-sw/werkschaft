@@ -549,7 +549,14 @@
       }
     },
     "261214-feat-ws-view-vega-lite-chart-primitive": {
-      "registered_at": "2026-12-14T14:43:56Z"
+      "registered_at": "2026-12-14T14:43:56Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T15:18:59Z"
+      }
     },
     "261214-refactor-daemon-cold-scan-and-archive-fallback-io": {
       "registered_at": "2026-12-14T13:40:07Z",
