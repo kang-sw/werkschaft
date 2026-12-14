@@ -597,6 +597,9 @@ func TestLineageNewerSchemaIndexUntouchedAndChildrenCorrect(t *testing.T) {
 	}
 
 	s, _, l := lineageStore(t, nil, time.Hour)
+	// Backdate sessions/ before s warms so the out-of-band mkdir below always
+	// advances its mtime past coarse filesystem ticks.
+	backdateMtime(t, d.sessions, time.Minute)
 	assertChildKeys(t, mustChildren(t, s, sub.lead, 0), sub.members...)
 	st := l.stats()
 	if st.dbOpens != 0 || st.dbLoads != 0 || st.dbUnavailable == 0 {
@@ -692,6 +695,9 @@ func TestLineagePendingKeyPickedUpWithoutRootStampMove(t *testing.T) {
 	l.now = func() time.Time { return pinned }
 	root := t.TempDir()
 	writeSessionRecordForTest(t, s, "pend-lead-00", root, roleLead, "")
+	// Backdate sessions/ before warming so the pending directory mkdir below
+	// always advances its mtime past coarse filesystem ticks.
+	backdateMtime(t, d.sessions, time.Minute)
 	assertChildKeys(t, mustChildren(t, s, "pend-lead-00", 0))
 
 	// A claim in progress: the key directory exists, key.json does not yet.
@@ -940,7 +946,7 @@ func TestLineageBusyIndexFailsOncePerRefreshAndBacksOff(t *testing.T) {
 func TestLineageClosedPersistentLineageDoesNotReopenIndex(t *testing.T) {
 	lineageCacheHome(t)
 	records := sharedLineageRecords(t)
-	s, _, l := lineageStore(t, records, time.Hour)
+	s, d, l := lineageStore(t, records, time.Hour)
 	root := t.TempDir()
 	lead, err := s.mint(root, roleLead, "")
 	if err != nil {
@@ -950,6 +956,9 @@ func TestLineageClosedPersistentLineageDoesNotReopenIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Backdate sessions/ before warming so the late out-of-band mkdir below
+	// always advances its mtime past coarse filesystem ticks.
+	backdateMtime(t, d.sessions, time.Minute)
 	assertChildKeys(t, mustChildren(t, s, lead, 0), kid)
 	if err := records.Close(); err != nil {
 		t.Fatalf("records.Close: %v", err)
@@ -1224,6 +1233,9 @@ func TestLineageChildrenFiltersOverWarmSharedIndex(t *testing.T) {
 	}
 	writeSessionRecordForTest(t, server.sessions, "filt-lead-00", root, roleLead, "")
 	writeSessionRecordForTest(t, server.sessions, "filt-ctl-00", root, roleLead, "filt-lead-00")
+	// Backdate sessions/ before warming so the out-of-band mkdirs below always
+	// advance its mtime past coarse filesystem ticks.
+	backdateMtime(t, d.sessions, time.Minute)
 	if got := call(1, nil); !reflect.DeepEqual(got, []string{"filt-ctl-00"}) {
 		t.Fatalf("warm-up children = %v", got)
 	}
