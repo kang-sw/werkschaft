@@ -65,6 +65,21 @@ func agentExecCounts(src ExecJobs, fallback map[string]int) map[string]int {
 	return fallback
 }
 
+// userExecJobs is an optional extension of ExecJobs that counts only
+// user-origin running jobs (excluding agent-origin jobs and web research).
+type userExecJobs interface {
+	RunningUserOwners() map[string]int
+}
+
+func userExecCounts(src ExecJobs) map[string]int {
+	if u, ok := src.(userExecJobs); ok {
+		if m := u.RunningUserOwners(); m != nil {
+			return maps.Clone(m)
+		}
+	}
+	return map[string]int{}
+}
+
 // execState is the runner's view of the hosted exec jobs: the source once
 // the daemon binds it, and the running-job counts by owner its last change
 // signal read. Until BindExecJobs runs on a runner that expects jobs
@@ -79,6 +94,7 @@ type execState struct {
 	src       atomic.Pointer[ExecJobs]
 	live      atomic.Pointer[map[string]int]
 	liveAgent atomic.Pointer[map[string]int]
+	liveUser  atomic.Pointer[map[string]int]
 	bound     atomic.Bool
 	deferred  atomic.Bool
 	// boundC, under boundMu, is closed when the jobs bind: an explicit
@@ -156,14 +172,17 @@ func (r *Runner) BindExecJobs(src ExecJobs) {
 	r.exec.mu.Lock()
 	next := map[string]int{}
 	nextAgent := map[string]int{}
+	nextUser := map[string]int{}
 	if src != nil {
 		r.exec.src.Store(&src)
 		next = src.RunningOwners()
 		nextAgent = agentExecCounts(src, next)
+		nextUser = userExecCounts(src)
 	}
 	next, nextAgent = r.mergeWebResearchCounts(next, nextAgent)
 	r.exec.live.Store(&next)
 	r.exec.liveAgent.Store(&nextAgent)
+	r.exec.liveUser.Store(&nextUser)
 	r.exec.bound.Store(true)
 	r.exec.mu.Unlock()
 	r.exec.boundMu.Lock()
@@ -246,9 +265,11 @@ func (r *Runner) ExecJobsChanged() {
 	r.exec.mu.Lock()
 	next := map[string]int{}
 	nextAgent := map[string]int{}
+	nextUser := map[string]int{}
 	if src := r.execJobs(); src != nil {
 		next = src.RunningOwners()
 		nextAgent = agentExecCounts(src, next)
+		nextUser = userExecCounts(src)
 	}
 	next, nextAgent = r.mergeWebResearchCounts(next, nextAgent)
 	var prev, prevAgent map[string]int
@@ -258,6 +279,7 @@ func (r *Runner) ExecJobsChanged() {
 	if p := r.exec.liveAgent.Swap(&nextAgent); p != nil {
 		prevAgent = *p
 	}
+	r.exec.liveUser.Store(&nextUser)
 	r.exec.mu.Unlock()
 	changed := map[string]bool{}
 	for id, n := range next {
@@ -594,6 +616,26 @@ func (r *Runner) observedExecLive(id string) int {
 func (r *Runner) ExecLiveCounts() map[string]int {
 	if p := r.exec.live.Load(); p != nil {
 		return maps.Clone(*p)
+	}
+	return map[string]int{}
+}
+
+// ExecLiveAgentCounts is a copy of the running agent-origin job counts by owner.
+func (r *Runner) ExecLiveAgentCounts() map[string]int {
+	if r != nil {
+		if p := r.exec.liveAgent.Load(); p != nil && *p != nil {
+			return maps.Clone(*p)
+		}
+	}
+	return map[string]int{}
+}
+
+// ExecLiveUserCounts is a copy of the running user-origin job counts by owner.
+func (r *Runner) ExecLiveUserCounts() map[string]int {
+	if r != nil {
+		if p := r.exec.liveUser.Load(); p != nil && *p != nil {
+			return maps.Clone(*p)
+		}
 	}
 	return map[string]int{}
 }

@@ -211,6 +211,10 @@ type pageInputs struct {
 	Model, Effort string
 	// HarnessInstructions is the live process's harness/model instruction status.
 	HarnessInstructions *AgentHarnessInstructionsStatus
+	// CredentialStale and AuthRefreshQueued project live process credential
+	// staleness and queued post-turn refresh from runner RAM only.
+	CredentialStale   bool
+	AuthRefreshQueued bool
 	// Compacting is the runner's in-memory compaction state
 	// (AgentSessionMeta.Compacting); SessionView.Compacting gates it.
 	Compacting bool
@@ -322,6 +326,8 @@ func buildSessionView(in pageInputs) SessionView {
 		v.WhiteboardOnlyRev = in.WhiteboardOnlyRev
 	}
 	v.Compacting = sessionCompacting(reg, v.Lifecycle, v.Live, in.Compacting)
+	v.CredentialStale = in.CredentialStale
+	v.AuthRefreshQueued = in.AuthRefreshQueued
 	if in.HarnessInstructions != nil {
 		v.HarnessInstructions = &AgentHarnessInstructionsStatus{
 			State:        in.HarnessInstructions.State,

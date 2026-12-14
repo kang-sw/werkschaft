@@ -221,15 +221,15 @@ func TestHardCapStage2IgnoresQueuedPreSteerBoundaries(t *testing.T) {
 			t.Errorf("pre-steer queued tool burst tripped Stage 2: interrupt=%v boundaries=%d", c.compactHardInterrupt, c.compactHardBoundaries)
 		}
 	})
-	// Now simulate 3 genuine post-steer model steps, each with 2 sequential tool
+	// Now simulate 2 genuine post-steer model steps, each with 2 sequential tool
 	// completions: each step increments compactHardBoundaries at most once.
-	for step := 1; step <= 3; step++ {
+	for step := 1; step <= 2; step++ {
 		c.do(func() { c.handle(hardUsage(265_000, 1_000_000)) })
 		toolBoundary(c, &bt, string(rune('k'+step*2)), int64(100+step*20))
-		if step < 3 {
+		if step < 2 {
 			toolBoundary(c, &bt, string(rune('l'+step*2)), int64(110+step*20))
 		}
-		wantInterrupt := step == 3
+		wantInterrupt := step == 2
 		c.do(func() {
 			if c.compactHardInterrupt != wantInterrupt {
 				t.Errorf("step %d: interrupt=%v want %v (boundaries=%d)", step, c.compactHardInterrupt, wantInterrupt, c.compactHardBoundaries)

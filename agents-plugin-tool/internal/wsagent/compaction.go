@@ -613,6 +613,7 @@ func (c *conv) loadCompaction() {
 	c.compactPrevTokens, c.compactPrevWindow = 0, 0
 	c.compactHardSteerID = ""
 	c.compactWorkerBand, c.compactWorkerSteerID, c.compactWorkerSteerBand = 0, "", 0
+	c.compactMilestoneDeferred = false
 	c.compactHardStepPending = false
 	c.compactHardBoundaries = 0
 	c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
@@ -1356,7 +1357,9 @@ postCompact:
 		c.submittedRemoteMail(c.rec.Mail...)
 		c.update(func(rec *Record) { rec.Mail = nil })
 		c.clearPendingNote()
-		c.compactInternalTurn, c.compactResumeInternal = c.compactResumeInternal, false
+		// Only workers keep compactInternalTurn on continuation to protect the
+		// parent-report contract; leads must stay steerable for user input and incoming mail.
+		c.compactInternalTurn, c.compactResumeInternal = c.compactResumeInternal && !c.rec.Lead, false
 		c.turnDaemonInternal = true
 		if c.rec.PendingCompaction != nil {
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
@@ -1646,6 +1649,14 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			return fmt.Errorf("start fresh session: %w", err)
 		}
 
+		// Re-stamp at completion: retire/respawn may take arbitrarily long, and
+		// the dashboard pairs this checkpoint with the RingCompact divider that
+		// CompactEnd stamps below.
+		cut.At = time.Now().UTC()
+		if c.r.opts.Now != nil {
+			cut.At = c.r.opts.Now().UTC()
+		}
+
 		if committer, ok := c.proc.(auditCheckpointCommitter); ok {
 			id := wsaudit.SourceID{Source: "ws-compact-" + newReportID(), Seq: 1}
 			if err := committer.commitAuditCheckpoint(context.Background(), id, cut); err != nil {
@@ -1786,7 +1797,7 @@ func (c *conv) compactionStateInstruction() string {
 		return "Put the state needed to resume in your report."
 	}
 	if c.r != nil && c.compactUnsupported() == "" {
-		return "Save resume state with agenda.set (or agenda.clear) before calling ws/compact."
+		return "Call ws/compact now."
 	}
 	return "Save the state needed to resume in your agenda."
 }
@@ -1798,12 +1809,14 @@ func (c *conv) stageCompactionNudge(hard float64) {
 		c.compactNudge = compactionNudge{}
 		return
 	}
-	if !c.rec.Lead && (c.compactWorkerBand > 0 || (c.workerUsesMidTurnCompactionSteers() && !c.r.durableProcess(c.rec.Backend))) {
-		// Steer-capable external workers receive mid-turn escalating milestone
-		// steers during active turns; avoid waking an idle worker with a
-		// settle-time standalone prompt. Durable workers (Werk) never send a
-		// standalone wake and only prepend the advisory to the next real input
-		// when no mid-turn steer already fired.
+	if !c.rec.Lead && c.compactWorkerBand > 0 {
+		// A worker that already received a mid-turn milestone steer in this
+		// segment needs no settle-time repeat. One that crossed the advisory
+		// without any mid-turn steer (held by an in-flight MCP call, or no
+		// tool boundary after the crossing) still gets the fallback below:
+		// external workers as a standalone internal turn once idle, which
+		// leaves the parent-visible report as the last reportable result;
+		// durable workers (Werk) as a prepend to the next real input.
 		c.compactNudge = compactionNudge{}
 		return
 	}
@@ -1854,9 +1867,9 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	action := "Write durable state to your agenda before compacting. No summary prose is requested."
 	switch {
 	case supported && (c.rec.Lead && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()) || c.workerAcceptsCompactionSummary()):
-		action = "Save resume state with agenda.set (or agenda.clear) before calling ws/compact at a safe boundary."
+		action = "Call ws/compact at a safe boundary."
 	case supported:
-		action = "Save resume state with agenda.set (or agenda.clear) before calling ws/compact at a safe boundary. No summary prose is requested."
+		action = "Call ws/compact at a safe boundary. No summary prose is requested."
 	}
 	c.compactNudge = compactionNudge{usage + action, level, standalone}
 }
@@ -2017,6 +2030,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactPrevTokens = 0
 		c.compactAdvised, c.compactM1Issued, c.compactM2Issued, c.compactHardIssued, c.compactUsageFresh = false, false, false, false, false
 		c.compactWorkerBand, c.compactWorkerSteerID, c.compactWorkerSteerBand = 0, "", 0
+		c.compactMilestoneDeferred = false
 		if !c.compactRotated && !reconcile {
 			c.queueRestore(RestoreCompaction)
 			c.appendRestoreInstructions()

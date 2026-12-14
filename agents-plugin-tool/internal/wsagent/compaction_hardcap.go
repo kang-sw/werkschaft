@@ -166,9 +166,11 @@ func genuineExternalInput(inputs []QueuedInput, mail []string) bool {
 // re-queues the drained input so it lands on the compacted session. The
 // re-queue is one-shot per batch (compactPreTurnStaged): staging that yields
 // no compactPending (rotation budget, unsupported compaction) delivers the
-// input on the current session instead. Reports true when kickInput returns.
+// input on the current session instead. Mail a report hand-off moved into
+// the waiting reports (reportsCarryMail) counts as mail. Reports true when
+// kickInput returns.
 func (c *conv) preTurnHardCompaction(cmd *wsinbox.Command, durable bool, queue, inputs []QueuedInput, mail []string, orphanClaims map[string]bool) bool {
-	if cmd != nil || !genuineExternalInput(inputs, mail) {
+	if cmd != nil || !(genuineExternalInput(inputs, mail) || c.reportsCarryMail(c.rec.Reports)) {
 		return false
 	}
 	skip := c.compactPreTurnStaged
@@ -254,7 +256,7 @@ func (c *conv) escalateHardOverflow() {
 			c.compactHardStepPending = false
 			c.compactHardBoundaries++
 		}
-		trigger = over || c.compactHardBoundaries >= 3
+		trigger = over || c.compactHardBoundaries >= 2
 	case !c.rec.Lead && c.r.lifecycle(c.rec.Backend).NoWorkerCompactionSteer:
 		trigger = over
 	}

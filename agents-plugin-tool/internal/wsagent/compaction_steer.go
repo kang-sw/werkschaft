@@ -74,11 +74,20 @@ func (c *conv) steerCompaction(boundary bool) {
 		return
 	}
 	if !c.aboveCompactHard() {
-		if boundary && !c.holdsNotices(ctl) {
-			c.steerWorkerMilestone(st)
+		if boundary {
+			if c.holdsNotices(ctl) {
+				// The in-flight ws MCP call's end re-runs only the milestone
+				// branch (steerDeferredMilestone from inboxChanged).
+				c.compactMilestoneDeferred = !c.rec.Lead
+			} else {
+				c.compactMilestoneDeferred = false
+				c.steerWorkerMilestone(st)
+			}
 		}
 		return
 	}
+	// Past hard the hard-steer path owns guidance; a deferred milestone is moot.
+	c.compactMilestoneDeferred = false
 	if c.compactHardSteerID != "" ||
 		(c.compactHardSteered && (c.r.lifecycle(c.rec.Backend).SingleHardCompactionSteer ||
 			!boundary && !c.canResendZeroToolHardSteer())) {
@@ -95,11 +104,11 @@ func (c *conv) steerCompaction(boundary bool) {
 		// ending the turn lets it run.
 		text = fmt.Sprintf("Context usage is %s and has passed the hard point of %s. Your ws/compact request is queued and cannot run while your turn is open: stop calling tools and end your turn now so compaction can run and work can continue.", compactTokenCount(c.compactTokens), compactTokenCount(hard))
 	} else if c.compactHardSteered {
-		text = fmt.Sprintf("Hard %s, +%.0f%% (%s). End your turn for auto-compaction and continuation.", compactTokenCount(hard), (c.compactTokens/hard-1)*100, compactTokenCount(c.compactTokens))
+		text = fmt.Sprintf("Hard %s, +%.0f%% (%s). STOP starting any new reads, edits, or other tool calls: call ws/compact or end your turn immediately for auto-compaction and continuation (abrupt forced cut at 120%% or after two more model steps).", compactTokenCount(hard), (c.compactTokens/hard-1)*100, compactTokenCount(c.compactTokens))
 	} else if !c.rec.Lead {
 		text = c.workerHardSteerText(hard)
 	} else {
-		text = fmt.Sprintf("Context usage is %s and has reached the hard point of %s. %s Wrap up the current step and end your turn so compaction can run and work can continue.", compactTokenCount(c.compactTokens), compactTokenCount(hard), c.compactionStateInstruction())
+		text = fmt.Sprintf("Context usage is %s and has reached the hard point of %s. STOP starting any new reads, edits, or other tool calls. %s End your turn immediately so compaction can run and work can continue (abrupt forced cut triggers at 120%% or after two more model steps).", compactTokenCount(c.compactTokens), compactTokenCount(hard), c.compactionStateInstruction())
 	}
 	id, err, refused := c.deliverCompactionSteer(st, text)
 	if refused || err != nil {
@@ -120,6 +129,37 @@ func (c *conv) steerCompaction(boundary bool) {
 	} else if !c.compactHardSteered {
 		c.compactHardSteerID = id
 	}
+}
+
+// steerDeferredMilestone re-evaluates a pre-hard milestone that a tool
+// boundary skipped only because holdsNotices held it (a replacesTurn harness
+// with a ws MCP call in flight). The call's end signals the inbox, so
+// inboxChanged runs this once mcpCalls returns to zero. It re-runs only the
+// milestone branch, never steerCompaction(true): an MCP call's end is not a
+// tool boundary, and past hard a boundary hard steer would bypass the
+// zero-tool resend bookkeeping. Turn start/end and compaction reset the flag.
+func (c *conv) steerDeferredMilestone() {
+	if !c.compactMilestoneDeferred {
+		return
+	}
+	if !c.turn {
+		c.compactMilestoneDeferred = false
+		return
+	}
+	if !c.canSteerCompaction() {
+		return
+	}
+	c.refreshCompaction()
+	ctl := controlsFor(c.proc)
+	if ctl.steer == nil || c.aboveCompactHard() {
+		c.compactMilestoneDeferred = false
+		return
+	}
+	if c.holdsNotices(ctl) {
+		return
+	}
+	c.compactMilestoneDeferred = false
+	c.steerWorkerMilestone(ctl.steer)
 }
 
 func (c *conv) deliverCompactionSteer(st steerer, text string) (id string, err error, refused bool) {
@@ -185,9 +225,9 @@ func (c *conv) steerWorkerMilestone(st steerer) {
 
 func (c *conv) workerCompactCallHint() string {
 	if c.workerPermissionLevel == PermissionReadOnly {
-		return "call ws/compact and end your turn (or put resume state in your report)"
+		return "call ws/compact, then end your turn (or put resume state in your report)"
 	}
-	return "save resume state with agenda.set (or agenda.clear) before calling ws/compact, then end your turn"
+	return "call ws/compact, then end your turn"
 }
 
 func (c *conv) workerMilestoneSteerText(soft, hard float64, bandIdx int, bands []float64) string {
@@ -205,8 +245,11 @@ func (c *conv) workerMilestoneSteerText(soft, hard float64, bandIdx int, bands [
 	switch {
 	case bandIdx == 1:
 		return fmt.Sprintf("Context is at ~%s (soft %s, hard %s; checkpoint %d/%d). Continue if you are close to finishing; otherwise, at your judgment, wrap up the current step and %s so the next segment starts clean.", cur, softLabel, hardLabel, bandIdx, len(bands), callHint)
-	case progress >= 0.75 || (len(bands) >= 3 && bandIdx == len(bands)):
-		return fmt.Sprintf("Context is getting close to the hard cap (~%s / %s; checkpoint %d/%d). Prefer finishing your current atomic edit or check and %s soon.", cur, hardLabel, bandIdx, len(bands), callHint)
+	case progress >= 2.0/3.0-1e-9 || (len(bands) >= 3 && bandIdx == len(bands)):
+		if c.workerPermissionLevel == PermissionReadOnly {
+			return fmt.Sprintf("Context is getting close to the hard cap (~%s / %s; checkpoint %d/%d). Finish only the current atomic step — do not start another batch of reads or tool calls. Only finish your report if all gathering is already complete and only the final answer remains; otherwise call ws/compact now and end your turn.", cur, hardLabel, bandIdx, len(bands))
+		}
+		return fmt.Sprintf("Context is getting close to the hard cap (~%s / %s; checkpoint %d/%d). Finish only the current atomic step — do not start another batch of reads, edits, or other tool calls; call ws/compact now and end your turn.", cur, hardLabel, bandIdx, len(bands))
 	default:
 		return fmt.Sprintf("Context has reached ~%s (soft %s, hard %s; checkpoint %d/%d). If you have more than a quick step left, wrap up at the next clean boundary and %s so the next segment starts clean.", cur, softLabel, hardLabel, bandIdx, len(bands), callHint)
 	}
@@ -216,9 +259,9 @@ func (c *conv) workerHardSteerText(hard float64) string {
 	cur := compactTokenCount(c.compactTokens)
 	hardLabel := compactTokenCount(hard)
 	if c.workerPermissionLevel == PermissionReadOnly {
-		return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
+		return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). STOP starting any new reads or other tool calls: call ws/compact now (or finish emitting an already-ready report) and end your turn immediately; abrupt forced cut triggers at 120%% or after two more model steps.", cur, hardLabel)
 	}
-	return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Stop exploring, save resume state with agenda.set (or agenda.clear), and call ws/compact now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
+	return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). STOP starting any new reads, edits, or other tool calls: call ws/compact now and end your turn immediately; abrupt forced cut triggers at 120%% or after two more model steps.", cur, hardLabel)
 }
 
 func (c *conv) compactSteerAnswered(reply compactSteerReply) {
@@ -282,11 +325,4 @@ func compactTokenCount(tokens float64) string {
 		return fmt.Sprintf("%.0f", tokens)
 	}
 	return strings.TrimSuffix(fmt.Sprintf("%.1f", tokens/1000), ".0") + "k"
-}
-
-// workerUsesMidTurnCompactionSteers reports a hosted worker whose backend
-// delivers pre-hard compaction milestones as mid-turn steers instead of
-// settle-time standalone prompts.
-func (c *conv) workerUsesMidTurnCompactionSteers() bool {
-	return !c.rec.Lead && c.allowsCompactionSteer()
 }

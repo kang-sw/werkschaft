@@ -179,11 +179,18 @@ func TestCodeModeCatalogVisibilityParityAndMemoryCache(t *testing.T) {
 	s.prepareCodeModeAuthority(f.hosted, entry)
 	ck, sk := s.codeModeCapabilityKeys(f.hosted, entry, true)
 	want := discoveryToolNames(s.callDiscoveryTools(f.hosted, entry, true))
+	// Adapter-only dashboard tools stay in callDiscoveryTools / tools/list per (72)
+	// while hidden from agent <tool-catalog> and ws/doc discovery per (69).
+	delete(want, dashboardIntakeTool)
+	delete(want, dashboardInboxDrainTool)
 	// Hosted code-mode connections add inner-only reads to direct discovery.
 	for _, name := range fsReadToolNames {
 		want[name] = true
 	}
 	got := discoveryToolNames(s.codeModeVisibleTools(f.hosted, entry, true, ck, sk))
+	if got[dashboardIntakeTool] || got[dashboardInboxDrainTool] {
+		t.Fatalf("codeModeVisibleTools leaked adapter-only tools: intake=%v drain=%v", got[dashboardIntakeTool], got[dashboardInboxDrainTool])
+	}
 	if !slices.Equal(sortedCatalogNames(want), sortedCatalogNames(got)) {
 		t.Fatalf("want %v\ngot %v", sortedCatalogNames(want), sortedCatalogNames(got))
 	}
@@ -995,8 +1002,6 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 			"namespace agent {",
 			"function spawn(",
 			"function spawn_playbook(",
-			"ws.agent.spawn_batch",
-			"ws.agent.collection_release",
 			"function interrupt(",
 			"function list(",
 			"ws.agent.grant",
@@ -1005,6 +1010,11 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 		} {
 			if !strings.Contains(block, want) {
 				t.Fatalf("review-handler catalog missing %q:\n%s", want, block)
+			}
+		}
+		for _, absent := range []string{"ws.agent.spawn_batch", "ws.agent.collection_release", "function spawn_batch(", "function collection_release("} {
+			if strings.Contains(block, absent) {
+				t.Fatalf("review-handler catalog leaked deprecated %q:\n%s", absent, block)
 			}
 		}
 		t.Cleanup(func() { drainMCPBackground(t) })

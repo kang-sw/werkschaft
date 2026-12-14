@@ -17,6 +17,10 @@ import (
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
+	// Process-local credential state, published with proc under mu.
+	startCredGen      uint64
+	authRefreshQueued bool
+
 	importHandoffCache
 	// tokenUsageParentID is immutable after construction; readable under r.mu.
 	tokenUsageParentID string
@@ -287,6 +291,11 @@ type conv struct {
 	compactWorkerBand      int
 	compactWorkerSteerID   string
 	compactWorkerSteerBand int
+	// compactMilestoneDeferred marks a pre-hard milestone a tool boundary
+	// skipped because holdsNotices held it; the MCP call's end re-evaluates
+	// it (steerDeferredMilestone). Cleared at turn start/end, on compaction
+	// or process reload, and once usage crosses hard.
+	compactMilestoneDeferred bool
 	// Stage 2 hard-cap overflow: post-steer model-step boundaries seen since
 	// the first hard steer, whether a fresh post-steer usage update arrived
 	// before the next tool boundary, daemon-initiated interrupt vs cap abort
@@ -427,6 +436,8 @@ type conv struct {
 	mailC       chan struct{}
 	stopMail    func()
 	mailStopped bool
+	// mailDebounce holds child-only mail back (runner_mail_debounce.go).
+	mailDebounce mailDebounceState
 	// spawnC coalesces daemon-owned descendant changes for this writer.
 	spawnC     chan struct{}
 	spawnDirty bool
@@ -601,6 +612,11 @@ type conv struct {
 	// (canonicalWorktreePath), once, in startConv; both are fixed for a
 	// conversation's life. Immutable after startConv.
 	canonRoot, canonCwd string
+	// canonRootResolved and canonCwdResolved report that EvalSymlinks
+	// resolved canonRoot and canonCwd. They only feed maybePark, which
+	// retains a parked binding path only when resolved; resident occupancy
+	// uses canonRoot and canonCwd either way. Immutable after startConv.
+	canonRootResolved, canonCwdResolved bool
 	// checkouts are the checkouts this spawned conversation is bound to
 	// (resolveCheckouts), resolved once when it is loaded or spawned; nil for
 	// a conversation no release can end. Immutable after startConv.
@@ -764,6 +780,7 @@ func (c *conv) loop() {
 		}
 		c.stopBgGrace()
 		c.stopMailWatch()
+		c.stopMailDebounce()
 	}()
 	// Before the first scan, Stop can report an existing holder unknown.
 	// Keep its rejoined transport and persisted identity until holdersScanned
@@ -814,6 +831,7 @@ func (c *conv) loop() {
 		c.syncModelWaitFallback()
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time
 		idleNudgeC := c.idleNudge.timerC
+		mailDebounceC := c.mailDebounce.timerC
 		leverC = c.leverC
 		compactC = c.compactC
 		modelWaitC = c.modelWaitC
@@ -851,6 +869,8 @@ func (c *conv) loop() {
 			c.inboxChanged()
 		case <-c.mailC:
 			c.mailChanged()
+		case <-mailDebounceC:
+			c.mailDebounceFired()
 		case <-c.spawnC:
 			if c.refreshShellHold() {
 				c.watched()

@@ -110,6 +110,8 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.WakeBlocked = !c.closed && (c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil)
 	st.Process = c.proc != nil
+	st.CredentialStale = c.credentialStaleLocked()
+	st.AuthRefreshQueued = !c.closed && c.proc != nil && c.authRefreshQueued && c.r.credSlotEligible(c.rec.Backend)
 	st.LiveExec = !c.closed && c.r.observedExecLive(c.rec.ReplyID) > 0
 	if c.proc != nil && !c.closed {
 		st.HarnessInstructions = c.r.harnessInstructionsStatus(c.rec)
@@ -510,6 +512,8 @@ func (c *conv) release() {
 		}
 	}
 	c.stopQuotaTimer()
+	// Mail the debounce leaves in the mailbox is the terminal's to claim.
+	c.stopMailDebounce()
 	c.update(func(rec *Record) {
 		rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 		rec.Mail = mail

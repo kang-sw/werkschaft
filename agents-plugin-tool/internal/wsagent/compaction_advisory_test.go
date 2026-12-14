@@ -26,7 +26,7 @@ func TestCompactionHardSteersAtParallelBoundariesUntilRequest(t *testing.T) {
 		}
 	})
 	got := h.userInputs(holder)
-	if len(got) != 2 || !strings.Contains(got[1], "Save resume state with agenda.set (or agenda.clear) before calling ws/compact.") || !strings.Contains(got[1], "Wrap up the current step and end your turn") {
+	if len(got) != 2 || !strings.Contains(got[1], "STOP starting any new reads, edits, or other tool calls.") || !strings.Contains(got[1], "Call ws/compact now.") || !strings.Contains(got[1], "End your turn immediately") || !strings.Contains(got[1], "120%") || strings.Contains(got[1], "agenda.set") || strings.Contains(got[1], "agenda.clear") {
 		t.Fatalf("initial hard steer = %q", got)
 	}
 
@@ -46,7 +46,7 @@ func TestCompactionHardSteersAtParallelBoundariesUntilRequest(t *testing.T) {
 	}
 	feed(batch.endCall("b", false, 0, 4))
 	got = h.userInputs(holder)
-	if len(got) != 3 || !strings.HasPrefix(got[2], "Hard 250k, +6% (265k).") || strings.Contains(got[2], "\n") {
+	if len(got) != 3 || !strings.HasPrefix(got[2], "Hard 250k, +6% (265k).") || !strings.Contains(got[2], "STOP starting any new reads, edits, or other tool calls") || !strings.Contains(got[2], "120%") || strings.Contains(got[2], "\n") {
 		t.Fatalf("parallel boundary steer = %q", got)
 	}
 
@@ -151,7 +151,7 @@ func TestCompactionHardGuidanceFailureLeavesCrossingUnsteered(t *testing.T) {
 		}
 		c.steerCompaction(true)
 	})
-	if got := h.userInputs(holder); len(got) != 2 || !strings.Contains(got[1], "Wrap up the current step") {
+	if got := h.userInputs(holder); len(got) != 2 || !strings.Contains(got[1], "STOP starting any new reads, edits, or other tool calls.") || !strings.Contains(got[1], "Call ws/compact now.") {
 		t.Fatalf("next boundary did not deliver first guidance: %q", got)
 	}
 }
@@ -213,7 +213,7 @@ func TestCompactionHardSteerWorkerRoles(t *testing.T) {
 				}
 				return
 			}
-			if len(p.steers) != 2 || !strings.Contains(p.steers[0], "in your report") || strings.Contains(p.steers[0], "agenda") {
+			if len(p.steers) != 2 || !strings.Contains(p.steers[0], "already-ready report") || !strings.Contains(p.steers[0], "STOP") || !strings.Contains(p.steers[0], "ws/compact") || strings.Contains(p.steers[0], "agenda") {
 				t.Fatalf("read-only guidance = %q", p.steers)
 			}
 		})
@@ -384,10 +384,13 @@ func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
 	if len(p.steers) != 1 || c.compactWorkerBand != 1 || c.compactHardInterrupt {
 		t.Fatalf("soft steer = %q band=%d interrupt=%v", p.steers, c.compactWorkerBand, c.compactHardInterrupt)
 	}
-	for _, want := range []string{"at your judgment", "agenda.set", "ws/compact"} {
+	for _, want := range []string{"at your judgment", "ws/compact"} {
 		if !strings.Contains(p.steers[0], want) {
 			t.Fatalf("soft steer missing %q: %q", want, p.steers[0])
 		}
+	}
+	if strings.Contains(p.steers[0], "agenda.set") || strings.Contains(p.steers[0], "agenda.clear") {
+		t.Fatalf("soft steer unexpectedly contains agenda pre-save: %q", p.steers[0])
 	}
 
 	// Jump straight across 250k and 300k to 310k: fires ONCE for band 3 (intermediate nuance).
@@ -407,7 +410,7 @@ func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
 	if len(p.steers) != 3 || c.compactWorkerBand != 6 {
 		t.Fatalf("late steer = %q band=%d", p.steers, c.compactWorkerBand)
 	}
-	if !strings.Contains(p.steers[2], "getting close to the hard cap") || !strings.Contains(p.steers[2], "checkpoint 6/6") {
+	if !strings.Contains(p.steers[2], "getting close to the hard cap") || !strings.Contains(p.steers[2], "checkpoint 6/6") || !strings.Contains(p.steers[2], "Finish only the current atomic step") || !strings.Contains(p.steers[2], "do not start another batch") {
 		t.Fatalf("unexpected late steer text: %q", p.steers[2])
 	}
 
@@ -419,7 +422,7 @@ func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
 	if len(p.steers) != 4 || !c.compactHardSteered || c.compactHardInterrupt {
 		t.Fatalf("hard steer = %q hardSteered=%v interrupt=%v", p.steers, c.compactHardSteered, c.compactHardInterrupt)
 	}
-	if !strings.Contains(p.steers[3], "Hard compaction threshold reached") || !strings.Contains(p.steers[3], "120%") {
+	if !strings.Contains(p.steers[3], "Hard compaction threshold reached") || !strings.Contains(p.steers[3], "STOP starting any new reads, edits, or other tool calls") || !strings.Contains(p.steers[3], "120%") || strings.Contains(p.steers[3], "agenda.set") || strings.Contains(p.steers[3], "Stop exploring") {
 		t.Fatalf("unexpected hard steer text: %q", p.steers[3])
 	}
 
@@ -642,19 +645,28 @@ func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) 
 		p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"stopReason":"end_turn"}}`, prompt1.ID)), 0, false)
 	})
 
-	eventually(t, "turn 1 settled cleanly", func() bool {
-		settled := false
-		c.do(func() { settled = !c.turn })
-		return settled
-	})
-
-	if got := rc.snapshot(); len(got) != 1 {
-		t.Fatalf("stale ToolBoundary wrote spurious ACP session/prompt after mapper settlement: %+v", got)
+	// Turn 1 settles above the advisory with no mid-turn milestone delivered
+	// (compactWorkerBand == 0), so the idle worker gets the standalone
+	// internal advisory turn: the only prompt after settlement, and not a
+	// milestone steer from the stale ToolBoundary.
+	eventually(t, "turn 1 settled into the internal advisory turn", func() bool { return len(rc.snapshot()) == 2 })
+	advisory := rc.snapshot()[1]
+	if !strings.Contains(advisory.Text, "advisory point") || strings.Contains(advisory.Text, "checkpoint") {
+		t.Fatalf("stale ToolBoundary wrote spurious ACP session/prompt after mapper settlement: %+v", rc.snapshot())
 	}
 	var bandAfterSettled int
 	c.do(func() { bandAfterSettled = c.compactWorkerBand })
 	if bandAfterSettled != 0 {
 		t.Fatalf("skipped compaction steer latched compactWorkerBand=%d, want 0", bandAfterSettled)
+	}
+	p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"stopReason":"end_turn"}}`, advisory.ID)), 0, false)
+	eventually(t, "internal advisory turn settled", func() bool {
+		settled := false
+		c.do(func() { settled = !c.turn })
+		return settled
+	})
+	if got := rc.snapshot(); len(got) != 2 {
+		t.Fatalf("prompts after the advisory turn: %+v", got)
 	}
 	p.m.mu.Lock()
 	outstandingCount := len(p.m.outstanding)
@@ -669,8 +681,8 @@ func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) 
 	if _, err := h.runner.Send(id, "second task"); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "second ACP prompt written", func() bool { return len(rc.snapshot()) == 2 })
-	prompt2 := rc.snapshot()[1]
+	eventually(t, "second ACP prompt written", func() bool { return len(rc.snapshot()) == 3 })
+	prompt2 := rc.snapshot()[2]
 
 	c.do(func() {
 		p.feed([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"usage_update","used":210000,"size":1000000}}}`), 0, false)
@@ -679,9 +691,9 @@ func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) 
 	})
 
 	eventually(t, "in-flight ACP ToolBoundary wrote compaction steer", func() bool {
-		return len(rc.snapshot()) == 3
+		return len(rc.snapshot()) == 4
 	})
-	steerPrompt := rc.snapshot()[2]
+	steerPrompt := rc.snapshot()[3]
 	if !strings.Contains(steerPrompt.Text, "ws/compact") || strings.Contains(steerPrompt.Text, "agenda_updates") || strings.Contains(steerPrompt.Text, "lead_summary") {
 		t.Fatalf("unexpected ACP compaction steer text: %q", steerPrompt.Text)
 	}
@@ -717,6 +729,231 @@ func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) 
 	}
 }
 
+// TestAgyDeferredMilestoneFiresWhenMCPCallEnds: on agy, whose steer replaces
+// the running prompt, a pre-hard milestone due at a tool boundary waits while
+// a ws MCP call is in flight (holdsNotices) and goes as soon as that call's
+// end drops mcpCalls to zero, without waiting for another tool boundary. A
+// milestone still deferred when the turn ends is dropped with the turn.
+func TestAgyDeferredMilestoneFiresWhenMCPCallEnds(t *testing.T) {
+	h := newLeadHarness(t)
+	var (
+		mu       sync.Mutex
+		acpProc  *acpProcess
+		recChild *acpRecordingChild
+	)
+	agyReg := BuiltinBackendRegistrations()[BackendAgy]
+	agyReg.crossHarnessRefusal = ""
+	agyReg.Backend = acpTestBackend(func(_ context.Context, _ StartSpec) (Process, error) {
+		m := newAgyMapper("acp-sess-1")
+		sp := newStreamProcess(m, agyProtocol{})
+		rc := &acpRecordingChild{proc: sp}
+		sp.child = rc
+		p := &acpProcess{streamProcess: sp, m: m, epoch: "e1", worker: true}
+		mu.Lock()
+		acpProc, recChild = p, rc
+		mu.Unlock()
+		return p, nil
+	})
+	h.opts.Backends[BackendAgy] = agyReg
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemCompactionWorkerMode, wsconfig.CompactionModeWS, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	NotifyCompactionConfigChanged()
+	h.start()
+	h.globalProfile("agy-worker", `{"backend":"agy"}`)
+	worker, err := h.runner.Spawn(SpawnSpec{Profile: "agy-worker", Root: h.root, Prompt: "first task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := worker.ID
+	eventually(t, "initial ACP prompt written", func() bool {
+		mu.Lock()
+		rc := recChild
+		mu.Unlock()
+		return rc != nil && len(rc.snapshot()) == 1
+	})
+	mu.Lock()
+	p, rc := acpProc, recChild
+	mu.Unlock()
+	prompt1 := rc.snapshot()[0]
+	c := h.runner.conv(id)
+	// A given token binds without an endpoint; MCPCallBegin resolves it.
+	const token = "deferred-milestone-token"
+	if s := h.runner.attachMCP(id, token, nil, h.root, 0, BackendAgy); s == nil {
+		t.Fatal("attachMCP bound no session")
+	}
+	deferred := func() (on bool, band int) {
+		c.do(func() { on, band = c.compactMilestoneDeferred, c.compactWorkerBand })
+		return on, band
+	}
+	boundary := func(used int, tool string) {
+		c.do(func() {
+			p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"usage_update","used":%d,"size":1000000}}}`, used)), 0, false)
+			p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"tool_call","toolCallId":%q,"name":"read_file","status":"in_progress","args":{"Path":"a.go"}}}}`, tool)), 0, false)
+			p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":%q,"name":"read_file","status":"completed"}}}`, tool)), 0, false)
+		})
+	}
+
+	// A tool boundary past soft while a ws MCP call is in flight: held.
+	end := h.runner.MCPCallBegin(token)
+	boundary(210_000, "tc-1")
+	eventually(t, "the boundary's milestone deferred behind the MCP call", func() bool {
+		on, _ := deferred()
+		return on
+	})
+	if got := rc.snapshot(); len(got) != 1 {
+		t.Fatalf("milestone steered during the MCP call: %+v", got)
+	}
+	// The call's end (mcpCalls -> 0) signals the inbox: the milestone goes
+	// now, with no further tool boundary.
+	end()
+	eventually(t, "deferred milestone steered at the MCP call's end", func() bool { return len(rc.snapshot()) == 2 })
+	steer := rc.snapshot()[1]
+	if !strings.Contains(steer.Text, "checkpoint 1/") || !strings.Contains(steer.Text, "ws/compact") {
+		t.Fatalf("deferred milestone text = %q", steer.Text)
+	}
+	if on, band := deferred(); on || band != 1 {
+		t.Fatalf("after the deferred milestone: deferred=%v band=%d, want false/1", on, band)
+	}
+
+	// A later band deferred behind another call, then the turn ends first:
+	// the turn's end drops it, and the call's end steers nothing.
+	end = h.runner.MCPCallBegin(token)
+	defer end()
+	boundary(310_000, "tc-2")
+	eventually(t, "the later milestone deferred", func() bool {
+		on, _ := deferred()
+		return on
+	})
+	c.do(func() {
+		p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"stopReason":"end_turn"}}`, prompt1.ID)), 0, false)
+		p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"stopReason":"end_turn"}}`, steer.ID)), 0, false)
+	})
+	eventually(t, "turn settled", func() bool {
+		settled := false
+		c.do(func() { settled = !c.turn })
+		return settled
+	})
+	if on, _ := deferred(); on {
+		t.Fatal("turn end left the milestone deferred")
+	}
+	end()
+	// Run the inbox path once more on the loop so the call's end has been
+	// evaluated before the negative assertion.
+	c.do(func() { c.inboxChanged() })
+	for _, pr := range rc.snapshot()[2:] {
+		if strings.Contains(pr.Text, "checkpoint") {
+			t.Fatalf("a milestone steered after its turn ended: %+v", rc.snapshot())
+		}
+	}
+}
+
+// TestDeferredMilestonePastHardSendsNoBoundaryHardSteer: the re-evaluation at
+// an MCP call's end runs only the milestone branch. Past hard it sends
+// nothing and clears the flag, where steerCompaction(true) would send a
+// boundary hard steer outside the zero-tool resend bookkeeping.
+func TestDeferredMilestonePastHardSendsNoBoundaryHardSteer(t *testing.T) {
+	t.Parallel()
+	p := fakeSteerProc{&fakeProc{}}
+	c := &conv{
+		r:    NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
+		rec:  Record{Backend: BackendCodex, Lead: false, WSKey: "k-codex-deferred"},
+		proc: replacingSteerProc{fakeSteerProc: p},
+		turn: true,
+	}
+	c.loadCompaction()
+	if c.r.lifecycle(c.rec.Backend).SingleHardCompactionSteer {
+		t.Fatal("fixture backend must allow boundary hard-steer repeats")
+	}
+	usage1M := func(tokens int64) wslive.Event {
+		return wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens, Window: 1_000_000}}
+	}
+
+	// Deferred at a boundary past soft, then usage crosses hard: the status
+	// path's first hard steer clears the deferral.
+	c.mcpCalls.Store(1)
+	c.observeCompaction(usage1M(210_000))
+	c.steerCompaction(true)
+	if len(p.steers) != 0 || !c.compactMilestoneDeferred {
+		t.Fatalf("boundary during an MCP call: steers=%q deferred=%v", p.steers, c.compactMilestoneDeferred)
+	}
+	c.observeCompaction(usage1M(510_000))
+	c.steerCompaction(false)
+	if len(p.steers) != 1 || !c.compactHardSteered || c.compactMilestoneDeferred {
+		t.Fatalf("first hard steer: steers=%d hardSteered=%v deferred=%v", len(p.steers), c.compactHardSteered, c.compactMilestoneDeferred)
+	}
+	c.mcpCalls.Store(0)
+	c.steerDeferredMilestone()
+	if len(p.steers) != 1 {
+		t.Fatalf("MCP call end past hard steered: %q", p.steers)
+	}
+
+	// A deferral still set when usage is past hard (its crossing not yet
+	// steered at a boundary): the re-run sends nothing and clears it.
+	c.compactMilestoneDeferred = true
+	zeroTool := c.compactZeroToolSteers
+	c.steerDeferredMilestone()
+	if len(p.steers) != 1 || c.compactMilestoneDeferred || c.compactZeroToolSteers != zeroTool {
+		t.Fatalf("re-run past hard: steers=%d deferred=%v zeroTool=%d", len(p.steers), c.compactMilestoneDeferred, c.compactZeroToolSteers)
+	}
+	// Control for the rejected re-run path: a boundary evaluation here repeats
+	// the hard steer.
+	c.steerCompaction(true)
+	if len(p.steers) != 2 {
+		t.Fatalf("control: boundary evaluation past hard sent %d steers, want a repeat", len(p.steers))
+	}
+}
+
+// TestStageCompactionNudgeWorkerBandGate: the settle-time advisory is skipped
+// only for a worker that already received a mid-turn milestone steer in the
+// segment. A steer-capable external worker with none still stages it as a
+// standalone turn; durable workers stage it for the next input; leads are
+// unaffected by the worker band.
+func TestStageCompactionNudgeWorkerBandGate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		backend string
+		lead    bool
+		proc    Process
+		band    int
+		staged  bool
+	}{
+		{"steer-capable worker without a mid-turn steer", BackendAgy, false, fakeSteerProc{&fakeProc{}}, 0, true},
+		{"steer-capable worker after a mid-turn steer", BackendAgy, false, fakeSteerProc{&fakeProc{}}, 1, false},
+		{"durable worker without a mid-turn steer", BackendWerk, false, &fakeProc{}, 0, true},
+		{"durable worker after a mid-turn steer", BackendWerk, false, &fakeProc{}, 1, false},
+		{"lead ignores the worker band", BackendAgy, true, fakeSteerProc{&fakeProc{}}, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := &conv{
+				r:    NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
+				rec:  Record{Backend: tc.backend, Lead: tc.lead, WSKey: "k-band-gate"},
+				proc: tc.proc,
+			}
+			c.loadCompaction()
+			if !tc.lead && tc.backend == BackendAgy && !c.allowsCompactionSteer() {
+				t.Fatal("fixture worker must be steer-capable")
+			}
+			tok := int64(215_000)
+			c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
+			c.compactWorkerBand = tc.band
+			c.stageCompactionNudge(c.compactHard.Point(c.compactWindow))
+			if got := c.compactNudge.text != ""; got != tc.staged {
+				t.Fatalf("staged = %v (%q), want %v", got, c.compactNudge.text, tc.staged)
+			}
+			if tc.staged && tc.backend == BackendWerk && c.compactNudge.standalone {
+				t.Fatalf("durable worker staged a standalone wake: %+v", c.compactNudge)
+			}
+			if tc.staged && tc.backend == BackendAgy && c.compactUnsupported() == "" && !c.compactNudge.standalone {
+				t.Fatalf("external session staged no standalone turn: %+v", c.compactNudge)
+			}
+		})
+	}
+}
+
 func TestDurableWerkWorkerCompactionGuidanceIncludesSummaryAndReread(t *testing.T) {
 	t.Parallel()
 	c := &conv{
@@ -729,17 +966,17 @@ func TestDurableWerkWorkerCompactionGuidanceIncludesSummaryAndReread(t *testing.
 	if !c.workerAcceptsCompactionSummary() {
 		t.Fatal("durable Werk worker should accept summary + reread")
 	}
-	if hint := c.workerCompactCallHint(); !strings.Contains(hint, "agenda.set") || !strings.Contains(hint, "ws/compact") || strings.Contains(hint, "lead_summary") || strings.Contains(hint, "agenda_updates") {
-		t.Fatalf("Werk workerCompactCallHint missing agenda.set/ws/compact guidance: %q", hint)
+	if hint := c.workerCompactCallHint(); !strings.Contains(hint, "ws/compact") || strings.Contains(hint, "agenda.set") || strings.Contains(hint, "agenda.clear") || strings.Contains(hint, "lead_summary") || strings.Contains(hint, "agenda_updates") {
+		t.Fatalf("Werk workerCompactCallHint unexpected guidance: %q", hint)
 	}
 	tok := int64(210_000)
 	c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
-	if hardText := c.workerHardSteerText(500_000); !strings.Contains(hardText, "agenda.set") || !strings.Contains(hardText, "ws/compact") || strings.Contains(hardText, "lead_summary") || strings.Contains(hardText, "agenda_updates") {
-		t.Fatalf("Werk workerHardSteerText missing agenda.set/ws/compact guidance: %q", hardText)
+	if hardText := c.workerHardSteerText(500_000); !strings.Contains(hardText, "ws/compact") || !strings.Contains(hardText, "STOP") || strings.Contains(hardText, "agenda.set") || strings.Contains(hardText, "agenda.clear") || strings.Contains(hardText, "lead_summary") || strings.Contains(hardText, "agenda_updates") {
+		t.Fatalf("Werk workerHardSteerText unexpected guidance: %q", hardText)
 	}
 	c.stageCompactionNudge(500_000)
-	if !strings.Contains(c.compactNudge.text, "agenda.set") || !strings.Contains(c.compactNudge.text, "ws/compact") || strings.Contains(c.compactNudge.text, "lead_summary") || strings.Contains(c.compactNudge.text, "agenda_updates") {
-		t.Fatalf("Werk settle-time compaction nudge = %q, want agenda.set/ws/compact guidance", c.compactNudge.text)
+	if !strings.Contains(c.compactNudge.text, "ws/compact") || strings.Contains(c.compactNudge.text, "agenda.set") || strings.Contains(c.compactNudge.text, "agenda.clear") || strings.Contains(c.compactNudge.text, "lead_summary") || strings.Contains(c.compactNudge.text, "agenda_updates") {
+		t.Fatalf("Werk settle-time compaction nudge = %q, want ws/compact without agenda.set", c.compactNudge.text)
 	}
 }
 
@@ -760,9 +997,6 @@ func TestStageCompactionNudgePercentageBasis(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &conv{r: NewRunner(Options{}), rec: Record{Lead: tc.lead}}
 			c.loadCompaction()
-			if !tc.lead && c.workerUsesMidTurnCompactionSteers() {
-				t.Fatal("fixture must use settle-time nudges")
-			}
 			c.compactWindow, c.compactTokens = tc.window, tc.tokens
 			c.stageCompactionNudge(tc.hard)
 			text := c.compactNudge.text
@@ -776,5 +1010,199 @@ func TestStageCompactionNudgePercentageBasis(t *testing.T) {
 	c.stageCompactionNudge(0)
 	if strings.Contains(c.compactNudge.text, "NaN%") || strings.Contains(c.compactNudge.text, "Inf%") {
 		t.Fatal(c.compactNudge.text)
+	}
+}
+
+func TestWorkerMilestoneLateThresholdAndWording(t *testing.T) {
+	t.Parallel()
+	newWorker := func(perm PermissionLevel) *conv {
+		c := &conv{
+			r:                     NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
+			rec:                   Record{Backend: BackendAgy, Lead: false, WSKey: "k-milestone"},
+			proc:                  fakeSteerProc{&fakeProc{}},
+			turn:                  true,
+			workerPermissionLevel: perm,
+		}
+		c.loadCompaction()
+		return c
+	}
+
+	t.Run("three_band_200k_window", func(t *testing.T) {
+		c := newWorker(PermissionWorkdirWrite)
+		bands := c.workerCompactionBands(200_000)
+		if len(bands) != 3 {
+			t.Fatalf("200k bands = %v, want 3 bands", bands)
+		}
+		soft, hard := c.compactAdvisory.Point(200_000), c.compactHard.Point(200_000)
+
+		c.compactTokens = bands[0] + 100
+		band1 := c.workerMilestoneSteerText(soft, hard, 1, bands)
+		if !strings.Contains(band1, "Continue if you are close to finishing") || strings.Contains(band1, "Finish only the current atomic step") {
+			t.Fatalf("band 1 should stay gentle: %q", band1)
+		}
+
+		c.compactTokens = bands[1] + 100
+		band2 := c.workerMilestoneSteerText(soft, hard, 2, bands)
+		if !strings.Contains(band2, "next clean boundary") || strings.Contains(band2, "Finish only the current atomic step") {
+			t.Fatalf("band 2 should stay intermediate: %q", band2)
+		}
+
+		c.compactTokens = bands[2] + 100
+		band3 := c.workerMilestoneSteerText(soft, hard, 3, bands)
+		for _, want := range []string{"Finish only the current atomic step", "do not start another batch of reads, edits, or other tool calls", "call ws/compact now and end your turn"} {
+			if !strings.Contains(band3, want) {
+				t.Fatalf("band 3 missing late firm directive %q: %q", want, band3)
+			}
+		}
+		if strings.Contains(band3, "agenda.set") || strings.Contains(band3, "agenda.clear") {
+			t.Fatalf("band 3 contains agenda pre-save: %q", band3)
+		}
+	})
+
+	t.Run("wider_6_band_hits_late_at_two_thirds_before_final", func(t *testing.T) {
+		c := newWorker(PermissionWorkdirWrite)
+		bands := c.workerCompactionBands(1_000_000)
+		if len(bands) != 6 {
+			t.Fatalf("1M bands = %v, want 6 bands", bands)
+		}
+		soft, hard := c.compactAdvisory.Point(1_000_000), c.compactHard.Point(1_000_000)
+
+		c.compactTokens = bands[3] + 100 // 350k, progress = 0.5
+		band4 := c.workerMilestoneSteerText(soft, hard, 4, bands)
+		if !strings.Contains(band4, "next clean boundary") || strings.Contains(band4, "Finish only the current atomic step") {
+			t.Fatalf("band 4 (0.5 progress) should not escalate early: %q", band4)
+		}
+
+		c.compactTokens = bands[4] + 100 // 400k, progress = 2/3 (band 5 of 6)
+		band5 := c.workerMilestoneSteerText(soft, hard, 5, bands)
+		for _, want := range []string{"checkpoint 5/6", "Finish only the current atomic step", "do not start another batch of reads, edits, or other tool calls", "call ws/compact now"} {
+			if !strings.Contains(band5, want) {
+				t.Fatalf("band 5 (2/3 progress) missing late firm directive %q: %q", want, band5)
+			}
+		}
+	})
+
+	t.Run("read_only_late_milestone_trims_escape_hatch", func(t *testing.T) {
+		c := newWorker(PermissionReadOnly)
+		bands := c.workerCompactionBands(1_000_000)
+		soft, hard := c.compactAdvisory.Point(1_000_000), c.compactHard.Point(1_000_000)
+		c.compactTokens = bands[4] + 100
+		lateRO := c.workerMilestoneSteerText(soft, hard, 5, bands)
+		for _, want := range []string{"Finish only the current atomic step", "do not start another batch of reads or tool calls", "Only finish your report if all gathering is already complete and only the final answer remains; otherwise call ws/compact now and end your turn"} {
+			if !strings.Contains(lateRO, want) {
+				t.Fatalf("read-only late milestone missing %q: %q", want, lateRO)
+			}
+		}
+		if strings.Contains(lateRO, "put resume state in your report") || strings.Contains(lateRO, "agenda.set") || strings.Contains(lateRO, "agenda.clear") {
+			t.Fatalf("read-only late milestone kept permissive escape or agenda hint: %q", lateRO)
+		}
+	})
+}
+
+func TestCompactionSteerImperativeHardWordingAndAgendaRemoval(t *testing.T) {
+	t.Parallel()
+	assertNoLegacyPhrases := func(label, text string) {
+		t.Helper()
+		for _, banned := range []string{"agenda.set", "agenda.clear", "Stop exploring", "stop exploring", "Wrap up the current step", "Prefer finishing"} {
+			if strings.Contains(text, banned) {
+				t.Fatalf("%s unexpectedly contains %q: %q", label, banned, text)
+			}
+		}
+	}
+
+	for _, perm := range []PermissionLevel{PermissionWorkdirWrite, PermissionReadOnly} {
+		p := fakeSteerProc{&fakeProc{}}
+		c := &conv{
+			r:                      NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
+			rec:                    Record{Backend: BackendClaude, Lead: false, WSKey: "k-hard-worker"},
+			proc:                   p,
+			turn:                   true,
+			workerPermissionLevel:  perm,
+			compactAdvisory:        wsconfig.Threshold{Tokens: 200_000},
+			compactHard:            wsconfig.Threshold{Tokens: 500_000},
+			compactAdvisoryEnabled: true,
+		}
+		tok := int64(520_000)
+		c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
+		c.steerCompaction(false)
+		c.steerCompaction(true)
+		if len(p.steers) != 2 {
+			t.Fatalf("%s expected first + repeat hard steers, got %d: %q", perm, len(p.steers), p.steers)
+		}
+		first, repeat := p.steers[0], p.steers[1]
+		assertNoLegacyPhrases("workerHardSteer/"+string(perm), first)
+		assertNoLegacyPhrases("workerRepeatHardSteer/"+string(perm), repeat)
+		for _, want := range []string{"STOP starting any new reads", "ws/compact", "end your turn immediately", "120%", "two more model steps"} {
+			if !strings.Contains(first, want) {
+				t.Fatalf("worker first hard steer (%s) missing %q: %q", perm, want, first)
+			}
+		}
+		if perm == PermissionReadOnly && !strings.Contains(first, "already-ready report") {
+			t.Fatalf("read-only worker hard steer missing trimmed report clause: %q", first)
+		}
+		for _, want := range []string{"Hard 500k, +4% (520k).", "STOP starting any new reads, edits, or other tool calls", "end your turn immediately", "120%", "two more model steps"} {
+			if !strings.Contains(repeat, want) {
+				t.Fatalf("repeat hard steer (%s) missing %q: %q", perm, want, repeat)
+			}
+		}
+	}
+
+	leadProc := fakeSteerProc{&fakeProc{}}
+	lead := &conv{
+		r:                      NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
+		rec:                    Record{Backend: BackendClaude, Lead: true, WSKey: "k-hard-lead"},
+		proc:                   leadProc,
+		turn:                   true,
+		compactAdvisory:        wsconfig.Threshold{Tokens: 200_000},
+		compactHard:            wsconfig.Threshold{Tokens: 300_000},
+		compactAdvisoryEnabled: true,
+	}
+	tok := int64(315_000)
+	lead.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
+	lead.steerCompaction(false)
+	if len(leadProc.steers) != 1 {
+		t.Fatalf("lead hard steer count = %d, want 1", len(leadProc.steers))
+	}
+	assertNoLegacyPhrases("leadHardSteer", leadProc.steers[0])
+	for _, want := range []string{"STOP starting any new reads, edits, or other tool calls.", "Call ws/compact now.", "End your turn immediately", "120%", "two more model steps"} {
+		if !strings.Contains(leadProc.steers[0], want) {
+			t.Fatalf("lead first hard steer missing %q: %q", want, leadProc.steers[0])
+		}
+	}
+}
+
+func TestNativeCompactionAgendaFallbacksPinned(t *testing.T) {
+	t.Parallel()
+	// Backend with no NativeCompaction and no ws-managed mode -> compactUnsupported() != "".
+	reg := BackendRegistration{}
+	r := NewRunner(Options{Backends: map[string]BackendRegistration{"unsupported-native": reg}})
+
+	lead := &conv{
+		r:                      r,
+		rec:                    Record{Backend: "unsupported-native", Lead: true, WSKey: "k-native-lead"},
+		compactAdvisory:        wsconfig.Threshold{Tokens: 70_000},
+		compactHard:            wsconfig.Threshold{Tokens: 80_000},
+		compactAdvisoryEnabled: true,
+		compactTokens:          72_000,
+		compactWindow:          100_000,
+	}
+	if lead.compactUnsupported() == "" {
+		t.Fatal("fixture expected compactUnsupported() != empty")
+	}
+	if got := lead.compactionStateInstruction(); got != "Save the state needed to resume in your agenda." {
+		t.Fatalf("lead native fallback compactionStateInstruction = %q", got)
+	}
+	lead.stageCompactionNudge(80_000)
+	if want := "Write durable state to your agenda before compacting. No summary prose is requested."; !strings.HasSuffix(lead.compactNudge.text, want) {
+		t.Fatalf("native fallback stageCompactionNudge = %q, want suffix %q", lead.compactNudge.text, want)
+	}
+
+	roWorker := &conv{
+		r:                     r,
+		rec:                   Record{Backend: "unsupported-native", Lead: false, WSKey: "k-native-ro"},
+		workerPermissionLevel: PermissionReadOnly,
+	}
+	if got := roWorker.compactionStateInstruction(); got != "Put the state needed to resume in your report." {
+		t.Fatalf("read-only fallback compactionStateInstruction = %q", got)
 	}
 }

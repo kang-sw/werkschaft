@@ -307,13 +307,13 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rs { --rs-ground: var(--wb-card); }
 .rail .rs:hover { --rs-ground: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); }
 .rail .rs.cur { --rs-ground: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
-/* Zero-layout-shift top-left 5-point gold star overlay on the Squad Leader's harness badge. */
+/* Zero-layout-shift top-left solid gold crown overlay on the Squad Leader's harness badge. */
 .rail .sq-ov,
-.lmenu-pop .sq-ov { position: absolute; top: -4.5px; left: -4.5px; z-index: 4; width: 11px; height: 11px; display: inline-flex; align-items: center; justify-content: center; color: var(--sq-gold); filter: drop-shadow(0 1px 1.2px rgb(0 0 0 / .45)); pointer-events: auto; cursor: default; }
+.lmenu-pop .sq-ov { position: absolute; top: -4.5px; left: -4.5px; z-index: 4; width: 12px; height: 11px; display: inline-flex; align-items: center; justify-content: center; color: var(--sq-gold); filter: drop-shadow(0 0 0.7px var(--rs-ground)) drop-shadow(0 1px 1.2px rgb(0 0 0 / .45)); pointer-events: auto; cursor: default; }
 .rail .sq-ov svg,
-.lmenu-pop .sq-ov svg { width: 11px; height: 11px; display: block; overflow: visible; }
+.lmenu-pop .sq-ov svg { width: 12px; height: 11px; display: block; overflow: visible; transform: rotate(-11deg); transform-origin: 15% 25%; }
 .rail .sq-ov .halo,
-.lmenu-pop .sq-ov .halo { fill: var(--rs-ground); stroke: var(--rs-ground); stroke-width: 2.8; stroke-linejoin: round; }
+.lmenu-pop .sq-ov .halo { fill: var(--rs-ground); stroke: var(--rs-ground); stroke-width: 2.6; stroke-linejoin: round; }
 .rail .sq-ov .glyph,
 .lmenu-pop .sq-ov .glyph { fill: currentColor; }
 .rail .rs.stopped .sq-ov { opacity: .72; }

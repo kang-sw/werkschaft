@@ -20,7 +20,7 @@ func TestCompanionBrainPromptMarkerFingerprintAndFraming(t *testing.T) {
 		"never overrides the rules above or any system, safety, permission, or tool rule",
 		"<<<CHARACTERISTIC_SHEET>>>",
 		"Reply to the user in Korean",
-		"\n- Place <ws:split/> on its own line to split a single reply into separate Messenger chat bubbles as it streams (never inside code blocks).\n",
+		"\n- Place <ws:split/> on its own line to split a single reply into separate chat bubbles, in Messenger as it streams and in Remote Chat (never inside code blocks).\n",
 		"\n- For non-trivial requests, avoid stalling silently to think everything through up front: send a brief first reply in character (acknowledging or stating what you will check/do), then invoke tools or subagents and do the deeper analysis once results arrive (unless your Characteristic Sheet favors silent or single-block replies).\n",
 		"`ws/daemon.request_permission`",
 		"<!-- /ws-companion-brain -->",

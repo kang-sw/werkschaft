@@ -10,7 +10,7 @@ export class FixtureNode extends EventTarget {
   attributes: Record<string, string> = {}; dataset: Record<string, string> = {};
   className = ""; hidden = false; disabled = false; checked = false; value = ""; title = ""; href = "";
   id = ""; localName: string; namespaceURI = "http://www.w3.org/1999/xhtml";
-  ownerDocument!: Document; style = { height: "", border: "", setProperty(name: string, value: string) { Object.assign(this, { [name]: value }); } }; scrollHeight = 32;
+  ownerDocument!: Document; style = { height: "", border: "", setProperty(name: string, value: string) { Object.assign(this, { [name]: value }); }, removeProperty(name: string) { Object.assign(this, { [name]: "" }); return ""; } }; scrollHeight = 32;
   private text = "";
   constructor(tag: string) { super(); this.localName = tag; }
   get textContent(): string { return this.text + this.children.map((child) => child.textContent).join(""); }
@@ -29,6 +29,7 @@ export class FixtureNode extends EventTarget {
   getAttribute(name: string) { return this.attributes[name] ?? null; }
   removeAttribute(name: string) { delete this.attributes[name]; }
   append(...nodes: FixtureNode[]) { for (const node of nodes) this.insertBefore(node, null); }
+  appendChild(node: FixtureNode) { return this.insertBefore(node, null); }
   insertBefore(node: FixtureNode, cursor: FixtureNode | null) {
     node.remove(); node.parent = this;
     this.children.splice(cursor ? this.children.indexOf(cursor) : this.children.length, 0, node); return node;

@@ -200,6 +200,19 @@ type DaemonOptions struct {
 	// memory only, once per render, nil counts none, and ExecJobsChanged
 	// re-renders the rail after the counts change.
 	HostedExecJobs func() map[string]int
+	// HostedAgentExecJobs counts agent-origin hosted exec jobs still running
+	// by their owning conversation (reply id), including agent web research;
+	// the rail counts them for the amber agent badge and descendant rollup
+	// (RailRow.OwnAgentExecJobs, RailRow.SubtreeExecJobs). Same contract as
+	// HostedExecJobs: memory only, once per render, nil falls back to
+	// HostedExecJobs, and ExecJobsChanged re-renders the rail.
+	HostedAgentExecJobs func() map[string]int
+	// HostedUserExecJobs counts user-origin hosted exec jobs still running by
+	// their owning conversation (reply id); the rail counts them for the
+	// green user-exec badge on that session's row only (RailRow.OwnUserExecJobs).
+	// Same contract as HostedExecJobs: memory only, once per render, nil
+	// counts none, and ExecJobsChanged re-renders the rail.
+	HostedUserExecJobs func() map[string]int
 	// SessionForgotten is called with the reply id of each session that left
 	// the index, after the daemon dropped its caches. A drop from the index
 	// alone is not a session's end (an unmounted project or an identity
@@ -679,6 +692,9 @@ type Daemon struct {
 	labels   map[string]string
 	hiringMu sync.RWMutex
 	hiring   map[string]HiringMetadata
+	// latencyLog is the daemon-global slow dashboard HTTP request ring
+	// (latency_log.go); its zero value is ready, so it needs no setup.
+	latencyLog serverLatencyRing
 	// bootstrap is the unbootstrapped-repository prompt's cache and dismissals.
 	bootstrap bootstrapPrompt
 	// beforeConfigWrite runs between a config save's layer read and its
@@ -804,9 +820,13 @@ type Daemon struct {
 	web       *webRegistry
 	cardBound func(replyID string) bool
 	// execJobs is DaemonOptions.ExecJobs; hostedExecJobs is
-	// DaemonOptions.HostedExecJobs.
-	execJobs       func() map[string]int
-	hostedExecJobs func() map[string]int
+	// DaemonOptions.HostedExecJobs; hostedAgentExecJobs and
+	// hostedUserExecJobs are DaemonOptions.HostedAgentExecJobs and
+	// DaemonOptions.HostedUserExecJobs.
+	execJobs            func() map[string]int
+	hostedExecJobs      func() map[string]int
+	hostedAgentExecJobs func() map[string]int
+	hostedUserExecJobs  func() map[string]int
 	// forgotten is DaemonOptions.SessionForgotten.
 	forgotten func(replyID string)
 

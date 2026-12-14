@@ -60,7 +60,7 @@ func TestHostedSummaryLockFieldsUseCachedStatus(t *testing.T) {
 		if state == "absent" {
 			want = "queued"
 		}
-		if sum.LockState != want || sum.LockLane != "heavy" || sum.LockProfile != "build" || sum.LockETA != "15m" || sum.LockNotice != "worker notice" {
+		if sum.LockState != want || sum.LockLane != "heavy" || sum.LockProfile != "build" || sum.LockETA != "15m" || sum.LockNotice != "stored; worker notice" {
 			t.Fatal(sum)
 		}
 		if sum.LockEnqueuedAt != 1234 {
@@ -81,7 +81,7 @@ func TestHostedSummaryLockFieldsUseCachedStatus(t *testing.T) {
 	calls := p.calls
 	fx.holders.exit(v.HolderID, 0)
 	sum := fx.h.Jobs("lead")[0]
-	if sum.LockState != "done" || sum.QueuePosition != 0 || sum.LockEnqueuedAt != 0 || p.calls != calls {
+	if sum.LockState != "done" || sum.QueuePosition != 0 || sum.LockEnqueuedAt != 0 || sum.LockNotice != "stored; worker notice" || p.calls != calls {
 		t.Fatal(sum, p.calls)
 	}
 

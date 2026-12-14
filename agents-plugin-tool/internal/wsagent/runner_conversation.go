@@ -238,6 +238,7 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		binding = r.resolveAgentBinding(rec)
 	}
 	c.canonRoot, c.canonCwd = binding.root, binding.cwd
+	c.canonRootResolved, c.canonCwdResolved = binding.rootResolved, binding.cwdResolved
 	c.checkouts, c.releasedCheckout = binding.checkouts, binding.ended()
 	// Derived from the record's immutable backend on every load, with no
 	// stored field, and before any profile or config read.
@@ -466,7 +467,12 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		// Mail that waited while no daemon ran is found by the first check.
 		// A spawned child is watched asleep too: mail to its address wakes
 		// it.
-		stop := r.opts.Mail.Watch(rec.Root, rec.WSKey, c.signalMail)
+		var stop func()
+		if dw, ok := r.opts.Mail.(DeferringWatcher); ok {
+			stop = dw.WatchDeferring(rec.Root, rec.WSKey, c.signalMail, c.mailDeferring)
+		} else {
+			stop = r.opts.Mail.Watch(rec.Root, rec.WSKey, c.signalMail)
+		}
 		if c.installMailStop(stop) {
 			c.signalMail()
 		}

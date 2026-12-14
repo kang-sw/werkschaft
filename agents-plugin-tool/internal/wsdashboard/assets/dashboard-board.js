@@ -317,7 +317,7 @@
         if (name === "convlive") {
           syncBadge();
         }
-        if ((name === "convlive" || name === "entries") && typeof convMotionSync === "function") convMotionSync(name);
+        if ((name === "convlive" || name === "entries" || name === "tree") && typeof convMotionSync === "function") convMotionSync(name);
         // A list that arrives while a / waits in the box opens the picker.
         if (name === "cmds" && slash) slash.sync();
         if (name === "head" && !sseOn) connected(false);

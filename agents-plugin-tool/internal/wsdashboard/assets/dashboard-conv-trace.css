@@ -63,10 +63,14 @@
 .cmdtyped { font-family: var(--wb-mono); font-size: 12.5px; font-weight: 600; }
 .pdiv { border: 0; border-top: 1px solid color-mix(in srgb, var(--wb-primary) 30%, transparent); margin: 6px 0; }
 /* a message's answer capsules lead its bubble, above the text */
-.hchips { display: flex; flex-wrap: wrap; gap: 4px; white-space: normal; }
+.hchips { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; white-space: normal; }
 .hchips:not(:last-child) { margin-bottom: 6px; }
 .hchips .achip { padding-right: 9px; }
-.hchips .achip.tchip { cursor: default; }
+.hchips .achip.tchip { cursor: default; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.hchips .achip.tchip:has(> .anote:not(:empty)) { flex-direction: column; align-items: flex-start; border-radius: 10px; padding: 5px 9px; }
+.hchips .achip.tchip > b { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.hchips .achip.tchip > .anote { max-width: none; width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; text-overflow: clip; color: var(--wb-fg); }
+.hchips .achip.tchip > .anote:empty { display: none; }
 .sentmark { font-size: 10px; font-weight: 800; letter-spacing: .03em; padding: 0 6px; border-radius: 4px; white-space: nowrap; background: var(--wb-muted); color: var(--wb-muted-fg); }
 .srow .stext > .sentmark { margin-right: 6px; }
 .sentmark.held { background: var(--wb-ph-perm); color: var(--wb-on-ph-perm); }
@@ -514,7 +518,7 @@ details[data-audit-owner="compaction"] > .conv-audit-items {
 /* Tier 3-2: mail rows (quiet borderless trace inheriting the unified 3-column grid above) */
 .conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row {
   opacity: .74;
-  min-height: var(--sumi-height, 25px);
+  min-height: var(--sumi-height, 22px);
   padding: 1px 8px 1px 2px;
   border: 0;
   border-radius: 6px;
@@ -560,8 +564,44 @@ details[data-audit-owner="compaction"] > .conv-audit-items {
 }
 .conv .mailline .arr { color: var(--sumi-mail); }
 .au-row:is([data-sumi="recv"], [data-sumi="send"]) .au-mk .d-turn-cat { display: none; }
+
+/* Standalone audit rows (.conv > .au-hid: thinking, hook, system_reminder,
+   compaction, system, other) follow tool-row tokens; .au-kind-subagent keeps its
+   Tier 3-1 card. :not(:where(...)) keeps the rest state below the
+   :is(:hover, ...) lift so hover, focus, cursor, and selection restore opacity 1. */
+.conv > .au-hid:not(:where(.au-kind-subagent)) {
+  min-height: var(--sumi-height, 22px);
+  font-size: 11px;
+  line-height: 1.25;
+  opacity: .60;
+  transition: opacity .15s ease, background-color .15s ease;
+}
+.conv > .au-hid:not(:where(.au-kind-subagent)) > .au-event-icon svg.i { width: 11px; height: 11px; }
+.conv > .au-hid:not(:where(.au-kind-subagent)) > .row-time.au-right { font: 400 10.5px/1 var(--wb-mono); }
+/* Badge ink matches .au-calls .au-tool so the .60 rest state reads like adjacent tool names. */
+.conv > .au-hid:not(:where(.au-kind-subagent)) > .row-content > .au-hbadge { color: color-mix(in srgb, var(--wb-fg) 68%, var(--sumi-tool, var(--conv-trace-dim))); }
+.conv > .au-hid:is(:hover, :focus-visible, .au-cur, .au-sel) { opacity: 1; }
+.conv > .au-hid.au-kind-subagent > .row-time.au-right { font-family: inherit; color: inherit; }
+
+/* One right-column axis: tool, mail, and standalone audit rows share the tool-row
+   .au-tok box and .au-right gap, and an empty .au-tok stays as an invisible
+   fixed-width placeholder (instead of .au-tok:empty { display: none }) so the
+   timestamp/duration right edge lines up with or without a token delta. */
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row > .au-right > .au-tok,
+.conv > .au-hid > .au-right > .au-tok {
+  padding: 1px 4px;
+  font-size: 10px;
+}
+.conv .au-calls .au-row > .au-right > .au-tok:empty,
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row > .au-right > .au-tok:empty,
+.conv > .au-hid > .au-right > .au-tok:empty {
+  display: inline-block;
+  visibility: hidden;
+  background: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row,
+  .conv > .au-hid,
   .turnline > summary.conv-row,
   .turn-with-summary > .d-summary.saved,
   .sysline.boundary-badge.compaction > summary,
@@ -835,6 +875,9 @@ details.ws-restore-fold > .ws-restore-sum[aria-expanded="true"] {
   grid-row: 1;
   font: 400 10.5px/1 var(--wb-mono);
   color: var(--wb-muted-fg);
+}
+.d-conv-pop-list .conv-row.au-hid > .row-time > .au-tok {
+  display: none;
 }
 .d-conv-pop-list .conv-row.au-hid:hover,
 .d-conv-pop-list .conv-row.au-hid:focus-visible {

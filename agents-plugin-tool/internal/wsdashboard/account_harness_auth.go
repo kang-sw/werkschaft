@@ -420,6 +420,7 @@ func (d *Daemon) runHarnessAuth(
 		d.finishHarnessAuth(attempt, "failed", "login_failed")
 		return
 	}
+	d.notifyAccountSignedIn(provider.harness, wscred.DefaultAccountSlotID)
 	d.finishHarnessAuth(attempt, "succeeded", "")
 	if provider.clearHoldAndReverify != nil {
 		provider.clearHoldAndReverify()

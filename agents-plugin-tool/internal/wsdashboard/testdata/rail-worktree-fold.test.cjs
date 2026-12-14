@@ -93,3 +93,28 @@ test('open ask rollup refreshes the count when holds change without new IDs', ()
   row.children = []; rail.wtRollup(f.root);
   assert.equal(f.slot.querySelector('.wt-rollup-qbn'), null);
 });
+
+test('user exec rollup sums own .ubn counts across rows without double-counting', () => {
+  const f = fixture(), parent = add(f.box, 'rs'), kids = add(f.box, 'rkids'), child = add(kids, 'rs');
+  for (const [row, count] of [[parent, 2], [child, 3]]) {
+    const ub = add(row, 'ubn');
+    ub.setAttribute('data-userexec', String(count));
+    add(ub, 'd-ubn-sub').textContent = '×' + count;
+    const svg = add(ub, ''); svg.tag = 'svg';
+  }
+  window.wsT = (key, n) => key + ':' + n;
+  f.wt.classList.add('wtcol'); rail.wtRollup(f.root);
+  const badge = f.slot.querySelector('.wt-rollup-ubn');
+  assert.ok(badge);
+  assert.equal(badge.textContent, '×5');
+  assert.equal(badge.children[0].tag, 'svg');
+  assert.equal(badge.title, 'js.rail.userexec.count:5');
+  assert.equal(badge.getAttribute('aria-label'), 'js.rail.userexec.count:5');
+  parent.querySelector('.ubn').setAttribute('data-userexec', '1');
+  rail.wtRollup(f.root);
+  assert.equal(f.slot.querySelector('.wt-rollup-ubn').textContent, '×4');
+  parent.children = []; child.children = [];
+  rail.wtRollup(f.root);
+  assert.equal(f.slot.querySelector('.wt-rollup-ubn'), null);
+  delete window.wsT;
+});

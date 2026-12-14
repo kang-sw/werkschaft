@@ -376,6 +376,8 @@
       var t = e.target;
       if (!t || !t.closest) return;
       if (t.closest("#tkqs")) { e.preventDefault(); shSearch(); return; }
+      // The mirrored head's login badge belongs to the shown session frame.
+      if (t.closest("[data-auth-badge]")) { e.preventDefault(); if (shOn) shSend(shOn, "menu", { auth: true }); return; }
     });
   }
   // Compact Brain frames omit shell chrome observers, but an unhandled
@@ -722,6 +724,9 @@
         companionRelayGate(m.active);
       } else if (m.wsShell === "companion-focus") {
         if (!shHidden && !shCompactHostClosed() && typeof compact !== "undefined" && compact && !(typeof hideComposer !== "undefined" && hideComposer) && typeof ctext !== "undefined") ctext?.focus?.();
+      } else if (m.wsShell === "menu") {
+        // The shell's mirrored login badge: show this session's re-authentication card.
+        if (m.auth === true && typeof authRefreshReveal === "function") authRefreshReveal();
       } else if (m.wsShell === "search") {
         // Open, do not toggle a hidden header button via a synthetic click.
         if (m.mode === "close") window.WsCommandModalOwner?.close();

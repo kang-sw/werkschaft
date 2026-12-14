@@ -148,7 +148,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Stop a running exec job and its whole process group, keeping its output.
+     * Stop a running exec job and its whole process group, keeping its output. Answers non-error status: stopping while cleanup still drains; check exec.tail or exec.list until stopped.
      * @tier 0
      * @brief Stop a running exec job and its whole process group, keeping its output.
      */

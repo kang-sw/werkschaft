@@ -215,12 +215,19 @@ func probePythonCached(path string, prefixArgs []string, values map[probeCacheKe
 }
 
 func probePythonUncached(path string, prefixArgs []string) (bool, error) {
+	return probePythonWithTimeout(path, prefixArgs, probeTimeout)
+}
+
+func probePythonWithTimeout(path string, prefixArgs []string, timeout time.Duration) (bool, error) {
+	if timeout <= 0 {
+		timeout = probeTimeout
+	}
 	args := append(append([]string(nil), prefixArgs...), "-c", "import sys; print(sys.version_info[0]); print(sys.version_info[1])")
-	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	out, err := wsexec.HideWindow(exec.CommandContext(ctx, path, args...)).Output()
 	if ctx.Err() != nil {
-		return false, fmt.Errorf("Python version probe timed out after %s: %w", probeTimeout, ctx.Err())
+		return false, fmt.Errorf("Python version probe timed out after %s: %w", timeout, ctx.Err())
 	}
 	if err != nil {
 		return false, err

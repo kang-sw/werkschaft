@@ -2,13 +2,17 @@ package main
 
 import (
 	"bytes"
-	"github.com/kang-sw/devenv/internal/wstestutil"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestLockRemoteControllerProtocolDiagnostics(t *testing.T) {
@@ -48,6 +52,8 @@ func TestLockRemoteSyncV2GateBeforeStart(t *testing.T) {
 				f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncExcludes: []string{"**/cache/"}}})
 			}
 			if variant == "ephemeral" {
+				controllerPut(t, filepath.Join(f.work, "tree", "input"), "ephemeral sync")
+				opts.Remote.Sync = []string{"tree"}
 				opts.Remote.SyncMode = "ephemeral"
 				f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self}})
 			}
@@ -131,4 +137,151 @@ func TestLockRemoteControllerNoStdinStartsClosed(t *testing.T) {
 	if !strings.Contains(a.out.String(), "INPUT:") {
 		t.Fatal(a.out.String())
 	}
+}
+
+func TestPrepareLockRemoteSyncSelection(t *testing.T) {
+	f := newControllerFixture(t)
+	controllerPut(t, filepath.Join(f.work, "tree", "input"), "sync input")
+
+	for _, mode := range []string{wslockremote.SyncModeIncremental, wslockremote.SyncModeEphemeral} {
+		for _, tc := range []struct {
+			name string
+			dirs []string
+		}{
+			{"nil_sync", nil},
+			{"empty_sync", []string{}},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				opts := f.opts
+				opts.Remote.SyncMode = mode
+				opts.Remote.Sync = tc.dirs
+				// Broken hold context and negative timeout must not mask the sync selection check.
+				opts.Env = append(opts.Env, wslockremote.HoldContextEnv+"=broken")
+				opts.Timeout = -1
+				_, _, err := prepareLockRemote(&opts)
+				if !errors.Is(err, wslockremote.ErrExplicitSyncModeWithoutDirs) {
+					t.Fatalf("err=%v want ErrExplicitSyncModeWithoutDirs", err)
+				}
+			})
+		}
+
+		t.Run(mode+"/with_sync", func(t *testing.T) {
+			opts := f.opts
+			opts.Remote.SyncMode = mode
+			opts.Remote.Sync = []string{"tree"}
+			_, start, err := prepareLockRemote(&opts)
+			if err != nil || start.SyncMode != mode || len(start.Sync) != 1 {
+				t.Fatalf("start=%+v err=%v", start, err)
+			}
+		})
+	}
+
+	t.Run("omitted_both", func(t *testing.T) {
+		opts := f.opts
+		_, start, err := prepareLockRemote(&opts)
+		if err != nil || start.SyncMode != "" || len(start.Sync) != 0 {
+			t.Fatalf("start=%+v err=%v", start, err)
+		}
+	})
+
+	t.Run("hold_precedence", func(t *testing.T) {
+		opts := f.opts
+		opts.Remote.Hold = true
+		opts.Remote.SyncMode = wslockremote.SyncModeIncremental
+		_, _, err := prepareLockRemote(&opts)
+		if err == nil || !strings.Contains(err.Error(), "hold rejects") || errors.Is(err, wslockremote.ErrExplicitSyncModeWithoutDirs) {
+			t.Fatalf("err=%v", err)
+		}
+	})
+
+	t.Run("probe_precedence", func(t *testing.T) {
+		opts := f.opts
+		opts.Remote.Probe = true
+		opts.Remote.SyncMode = wslockremote.SyncModeIncremental
+		_, _, err := prepareLockRemote(&opts)
+		if err == nil || !strings.Contains(err.Error(), "probe rejects") || errors.Is(err, wslockremote.ErrExplicitSyncModeWithoutDirs) {
+			t.Fatalf("err=%v", err)
+		}
+	})
+}
+
+func TestLockRemoteControllerEmptySyncNotice(t *testing.T) {
+	wantLine := "ws-mcp lock: notice: " + wslockremote.EmptySyncNotice
+
+	t.Run("omitted_both_emits_once_stderr_only", func(t *testing.T) {
+		f := newControllerFixture(t)
+		opts := f.opts
+		opts.Payload = []string{f.self, "remote-fixture", "hold-env", "0"}
+		var mu sync.Mutex
+		var wakes []wsdashboard.LockWakeBody
+		a := f.start(t, opts, lockRemoteControllerDeps{
+			Wakes: func(o lockControllerOptions) *lockWakes {
+				return newLockWakesSender(o, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) {
+					return func(_ context.Context, b wsdashboard.LockWakeBody) {
+						mu.Lock()
+						wakes = append(wakes, b)
+						mu.Unlock()
+					}
+				})
+			},
+		})
+		a.wait(t, 0)
+		stderr := a.stderr.String()
+		if count := strings.Count(stderr, wantLine); count != 1 {
+			t.Fatalf("notice count=%d want=1 stderr=%s", count, stderr)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, w := range wakes {
+			if strings.Contains(w.Notice, wslockremote.EmptySyncNotice) {
+				t.Fatalf("empty-sync notice leaked into wake body: %+v", w)
+			}
+		}
+	})
+
+	t.Run("non_empty_sync_absent", func(t *testing.T) {
+		f := newControllerFixture(t)
+		controllerPut(t, filepath.Join(f.work, "tree", "input"), "x")
+		opts := f.opts
+		opts.Remote.Sync = []string{"tree"}
+		a := f.start(t, opts, lockRemoteControllerDeps{LookRsync: func() string { return "" }})
+		a.wait(t, 0)
+		if strings.Contains(a.stderr.String(), wslockremote.EmptySyncNotice) {
+			t.Fatalf("unexpected empty-sync notice: %s", a.stderr.String())
+		}
+	})
+
+	t.Run("hold_absent", func(t *testing.T) {
+		f := newControllerFixture(t)
+		opts := f.opts
+		opts.Remote.Hold = true
+		opts.Payload = []string{f.self, "remote-fixture", "hold-env", "0"}
+		a := f.start(t, opts, lockRemoteControllerDeps{})
+		a.wait(t, 0)
+		if strings.Contains(a.stderr.String(), wslockremote.EmptySyncNotice) {
+			t.Fatalf("unexpected empty-sync notice in hold mode: %s", a.stderr.String())
+		}
+	})
+
+	t.Run("helper_cases", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			opts lockRemoteOptions
+			want bool
+		}{
+			{"omitted_both", lockRemoteOptions{}, true},
+			{"with_sync", lockRemoteOptions{Sync: []string{"tree"}}, false},
+			{"hold", lockRemoteOptions{Hold: true}, false},
+			{"probe", lockRemoteOptions{Probe: true}, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var buf bytes.Buffer
+				noticeLockRemoteEmptySync(lockControllerOptions{Stderr: &buf, Remote: tc.opts})
+				got := strings.Contains(buf.String(), wantLine)
+				if got != tc.want {
+					t.Fatalf("got=%v want=%v stderr=%q", got, tc.want, buf.String())
+				}
+			})
+		}
+	})
 }

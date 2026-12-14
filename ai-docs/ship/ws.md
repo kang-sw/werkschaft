@@ -178,11 +178,23 @@ non-target branch destinations are authorized for pushing: the
 `impl/develop/<fix>` push in Fix handoff step 1. `main` and every tag push wait
 for Final Gate approval.
 
-**2-Run CI Cap:** A release attempt allows at most **2 production CI runs**:
-Run 1 on `<release-head>` after targeted local 3-OS preflight (with GHA CI as
-the authoritative full 3-OS matrix), and at most one Fix-handoff cherry-pick,
-staging re-push, and rerun (Run 2) if Run 1 uncovers a genuine issue. Never use
-production CI as an iterative debugging loop.
+**Autonomous Fix-and-Verify CI Loop:** Never launch an unmodified or
+speculative CI rerun blindly as a debugging loop. Every rerun after a failure
+must carry a targeted Fix-handoff commit (or an Owner-approved Run 2+ disproof
+exception). There is no arbitrary Run 3 hard stop: continue the autonomous
+fix-and-verify loop until exact-SHA CI is GREEN (the Owner monitors and stops
+manually when appropriate).
+
+**Per-CI-Run Wall-Clock Budget (30 minutes):** Keep each CI run cycle within
+**30 minutes** wall-clock, **excluding code editing and independent review
+time** (i.e., targeted preflight verification + push + GHA CI run execution
+<= 30 minutes per CI run). Enforce this by:
+- Keeping local pre-push checks strictly targeted to changed packages and seams
+  (never duplicating the full 3-OS matrix locally).
+- Keeping `long_tests=no` unless explicitly requested by the Owner.
+- Flagging and investigating immediately if a CI run or preflight verification
+  approaches or exceeds the 30-minute per-run budget (e.g., hung shard, bloated
+  preflight, or excessive test duration).
 
 1. `git push --force-with-lease origin release/<version>`.
    To replace a confirmed abandoned attempt, first fetch its remote branch and
@@ -203,23 +215,35 @@ production CI as an iterative debugging loop.
    succeeded: the verdict requires them only when `long_tests=true` was
    dispatched, so a reused run must have been dispatched with long tests.
    A failed, cancelled, timed-out, or missing verdict stops publication:
-   - **Run 1 failure:** resolve via Fix handoff, update `<release-head>`, and
-     re-push `release/<version>` for at most Run 2.
-   - **Run 2 failure (no blind Run 3):** do NOT launch a 3rd CI run blindly.
-     Dispatch an `xlarge` read-only `explore` investigation to disprove whether
-     the failure affects the shipped production binary or runtime.
+   - **Run 1 failure:** resolve via Fix handoff, update `<release-head>`,
+     re-push `release/<version>`, and run the next production CI.
+   - **Run 2+ failure (strict two-branch decision tree):** first investigate
+     rigorously. To claim the pure test-only or CI-harness-only disproof
+     exception, dispatch an `xlarge` read-only `explore` investigation. If
+     `ship-handler` itself is running below `xlarge` tier (cannot spawn
+     `xlarge` children), it MUST return `blocked(needs_xlarge_disproof)` to the
+     launching Lead so the Lead spawns `explore:xlarge` directly and resumes
+     `ship-handler` with the report.
      - **Eligible exception scope:** only pure test-code defects (`*_test.*`)
        and CI harness/script defects excluded from shipped production binaries
        (e.g., `agents-plugin-tool/scripts/ci-test-shard.sh`,
-       `.github/workflows/`) qualify, under the exact same rigorous disproof bar
+       `.github/workflows/`) qualify, under a strict disproof bar
        (source-backed evidence proving shipped binaries and runtime are
        completely unaffected).
-     - **Gate rule:** if `xlarge explore` cannot prove 100% test-only or
-       CI-harness-only isolation, halt the release and fix properly. Even when
-       `xlarge explore` proves complete isolation, NEVER auto-bypass the gate:
-       escalate to Final Gate with the full disproof report attached and
-       require explicit Owner approval to publish (see Publish's Run 2
-       disproof exception).
+     - **Branch A — 100% PROVEN (test-only / CI-harness-only):** ONLY when
+       `xlarge explore` proves complete isolation with source-backed evidence
+       that shipped production binaries and runtime are completely unaffected,
+       pause without fixing and escalate to Final Gate with the full disproof
+       report attached for explicit Owner approval (NEVER auto-bypass; see
+       Publish's Run 2+ disproof exception).
+     - **Branch B — NOT PROVEN, ambiguous, dropped/missing assertion logs, or
+       genuine production defect:** do NOT pause to ask the Owner for exception
+       or rerun choices. Continue the Fix handoff loop autonomously (fix ->
+       independent `code-review-lite` -> `develop` merge -> cherry-pick minimal
+       commits onto `release/<version>` -> targeted preflight -> push -> next
+       production CI run) until CI GREEN. Pause and escalate to the Owner ONLY
+       if a fix itself requires an Approval Protocol policy/architecture
+       change, or an unresolvable blocker occurs.
 
 ## Build
 
@@ -236,26 +260,26 @@ installer compatibility and native acceptance.
 ## Tag
 
 Format: runtime.json's `v<version>` on `<release-head>`. Push: yes, in Publish
-only after CI Gate clearance (exact-SHA CI GREEN, or Owner-approved Run 2
+only after CI Gate clearance (exact-SHA CI GREEN, or Owner-approved Run 2+
 disproof exception), Final Gate approval and main promotion.
 
 ## Publish
 
 **Final Gate:** strictly after GHA CI GREEN on exact `<release-head>`—or under
-the Run 2 failure exception with the full `xlarge explore` disproof report
-attached alongside the failed Run 2 link—return `ask-user` to the launching Lead
+the Run 2+ disproof exception with the full `xlarge explore` disproof report
+attached alongside the failed CI run link—return `ask-user` to the launching Lead
 showing version, tag, cut, branch, exact `<release-head>`, CI run (plus any
-Run 2 disproof report), and remaining sequence: main ff-only promotion,
+Run 2+ disproof report), and remaining sequence: main ff-only promotion,
 `git tag v<version> <release-head>`, `git push origin main`,
 `git push origin v<version>`, release watch, merge-back handoff and scoped cleanup.
-Under the Run 2 disproof exception, the remaining sequence (and Owner's
+Under the Run 2+ disproof exception, the remaining sequence (and Owner's
 approval scope) also lists the force-publish dispatch and, for a stable tag,
 the `pages.yml` refresh below.
 The launching Lead reviews the post-cut delta and relays Owner's explicit
 approval: `Approved: <release-head SHA>; scope: <publish sequence>` matching
 that sequence. Main Lead relays it when it launched the sublead; otherwise
 the launching peer Lead forwards it, matching the packet route.
-Even when `xlarge explore` proves a Run 2 failure is 100% test-only or
+Even when `xlarge explore` proves a Run 2+ failure is 100% test-only or
 CI-harness-only, NEVER auto-bypass Final Gate: explicit Owner approval is
 required to proceed with publishing (otherwise halt the release and fix
 properly).
@@ -276,7 +300,7 @@ rerun affected checks and CI, and return for fresh approval of the new head.
    Build jobs/publishers. Report a failure with its job/step and pushes already
    made; follow Release Branch recovery. Monitoring needs no further approval.
 
-**Run 2 disproof exception:** never commit temporary workflow edits or reverts
+**Run 2+ disproof exception:** never commit temporary workflow edits or reverts
 on `main` (e.g., tag exemptions in `ws-mcp-release.yml`) for this exception;
 this dispatch is the only override path.
 

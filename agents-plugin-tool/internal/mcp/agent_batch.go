@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 
@@ -15,6 +16,14 @@ const (
 	spawnBatchTool        = wsagent.AgentSpawnBatchTool
 	collectionReleaseTool = wsagent.AgentCollectionReleaseTool
 )
+
+// deprecatedHiddenToolNames are hidden from discovery and catalogs while
+// remaining callable through 0.55.x; removed in 0.56.0.
+var deprecatedHiddenToolNames = []string{spawnBatchTool, collectionReleaseTool}
+
+func isDeprecatedHiddenTool(name string) bool {
+	return slices.Contains(deprecatedHiddenToolNames, name) || isCompanionDeprecatedAlias(name)
+}
 
 func batchItemEnvelopeArg(args map[string]any) error {
 	for _, name := range []string{"session_key", "format"} {

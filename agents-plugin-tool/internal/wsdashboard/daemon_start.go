@@ -206,6 +206,8 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		cardBound:                  opts.CardBound,
 		execJobs:                   opts.ExecJobs,
 		hostedExecJobs:             opts.HostedExecJobs,
+		hostedAgentExecJobs:        opts.HostedAgentExecJobs,
+		hostedUserExecJobs:         opts.HostedUserExecJobs,
 		forgotten:                  opts.SessionForgotten,
 		leadNudges:                 opts.LeadNudges,
 		beforeUnlock:               opts.BeforeUnlock,

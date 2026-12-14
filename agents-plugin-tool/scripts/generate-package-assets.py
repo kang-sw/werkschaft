@@ -195,7 +195,16 @@ def generate(repo, output, check=False):
                    if name not in expected or name not in actual or expected[name] != actual[name])
     if check:
         if drift:
-            raise ValueError("embedded package assets missing/stale/extra; run generate-package-assets.py:\n" + "\n".join(drift))
+            try:
+                output_label = output.resolve().relative_to(repo.resolve()).as_posix()
+            except ValueError:
+                output_label = str(output)
+            raise ValueError(
+                f"embedded package assets missing/stale/extra in {output_label} "
+                "(gitignored; may be stale after merging or switching branches, not necessarily your edits); "
+                "regenerate with: python3 agents-plugin-tool/scripts/generate-package-assets.py\n"
+                + "\n".join(drift)
+            )
         return
     # Unchanged generation writes nothing, preserving source stamps and avoiding
     # antivirus scans of hundreds of unchanged assets on Windows.

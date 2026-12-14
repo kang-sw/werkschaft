@@ -9,12 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type rootFoldAnswer struct {
@@ -59,10 +61,20 @@ func rootFoldHarness(t *testing.T, worker ...*fakeBackend) (*leadHarness, *conv,
 	h.start()
 	rootState := h.lead(BackendClaude, LeadOptions{PermissionMode: "auto"})
 	h.send(rootState.ID, "root running")
-	h.holder(rootState.ID)
+	rootHolder := h.holder(rootState.ID)
 	childState := h.lead(BackendClaude, LeadOptions{PermissionMode: "auto"})
 	h.send(childState.ID, "child running")
-	h.holder(childState.ID)
+	childHolder := h.holder(childState.ID)
+	// A Claude lead's launch sends claudeCommandsAsk from its own goroutine;
+	// wait for both holders to receive it so its control_response cannot
+	// land after a later h.sync / record snapshot.
+	for _, holder := range []string{rootHolder, childHolder} {
+		eventually(t, "the launch's commands ask", func() bool {
+			return slices.ContainsFunc(h.holders.inputs(holder, "control_request"), func(line string) bool {
+				return strings.Contains(line, `"request_id":"`+claudeCommandsAsk+`"`)
+			})
+		})
+	}
 	root, child := h.runner.conv(rootState.ID), h.runner.conv(childState.ID)
 	var proc *rootFoldProc
 	child.do(func() {
@@ -130,13 +142,22 @@ func TestRootEscalationRunnerLiveNonceAndTimeout(t *testing.T) {
 			for _, c := range []*conv{root, child} {
 				if rec := c.record(); rec.HolderID != "" {
 					h.sync(c.id, rec.HolderID)
-					delivered := make(chan struct{})
-					h.holders.mu.Lock()
-					h.holders.holders[rec.HolderID].stream.push(func() { close(delivered) })
-					h.holders.mu.Unlock()
-					wait(t, "holder callbacks drained", delivered)
-					// Cursor-only lines persist lazily; flush before comparing records.
-					c.do(func() { c.persistSeq() })
+					target := uint64(h.holders.records(rec.HolderID))
+					// Cursor-only lines persist lazily; wait until all holder
+					// line-ends are applied and flush before comparing records.
+					wstestutil.Wait(t, "holder line-ends applied and persisted", func() (bool, string) {
+						var ready bool
+						var seq uint64
+						var dirty bool
+						c.do(func() {
+							if c.seq >= target {
+								c.persistSeq()
+							}
+							seq, dirty = c.seq, c.seqDirty
+							ready = c.seq >= target && !c.seqDirty
+						})
+						return ready, fmt.Sprintf("conv %s seq=%d dirty=%v target=%d", c.id, seq, dirty, target)
+					})
 				}
 				h.quiesce(c.id)
 			}

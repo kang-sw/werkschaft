@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { icon } from "./ui-icons.ts";
-import { reconcileKeyedChildren } from "./ui-dom.ts";
+import { inlineScanStepCount, markdown, needsMarkdown, reconcileKeyedChildren } from "./ui-dom.ts";
+import { documentFixture } from "./ui-fixture.test.ts";
+import type { FixtureNode } from "./ui-fixture.test.ts";
 import { createChat, createTimeline, receiptText } from "./ui-chat.ts";
 import type { ConversationView, RemoteChatBroker } from "./broker.ts";
 import { memberContext, memberSessionPath, metadata, roomTitle, translator } from "./ui-strings.ts";
@@ -50,6 +52,15 @@ class StubNode {
   }
   setAttribute(name: string, value: string): void { this.attributes[name] = value; this.updates++; }
 }
+/** A StubNode with the classList every real HTMLElement has (icon fallbacks still test without it). */
+class StubElement extends StubNode {
+  classList = {
+    add: (name: string) => { if (!this.classList.contains(name)) this.className = (this.className + " " + name).trim(); },
+    remove: (name: string) => { this.className = this.className.split(" ").filter((c) => c && c !== name).join(" "); },
+    toggle: (name: string, force?: boolean) => { const next = force ?? !this.classList.contains(name); if (next) this.classList.add(name); else this.classList.remove(name); return next; },
+    contains: (name: string) => this.className.split(" ").includes(name),
+  };
+}
 function asNode(node: StubNode): Node { return node as unknown as Node; }
 function patch(parent: StubNode, records: { id: string; text: string }[], updates: string[]) {
   reconcileKeyedChildren(asNode(parent), records, (r) => r.id, () => asNode(new StubNode()), (node, record) => {
@@ -82,7 +93,7 @@ function message(index: number): ChatMessage {
 
 test("real timeline appending one message creates exactly one element, removes zero and preserves all 50 identities; a receipt patches only its row", () => {
   let created = 0;
-  const doc = { createElement() { created++; return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { created++; return new StubElement(); } } as unknown as Document;
   const timeline = createTimeline(doc, t); const container = timeline.element as unknown as StubNode;
   const records = Array.from({ length: 50 }, (_, index) => message(index));
   const data = { contacts: [contact], hosts: [host] };
@@ -134,7 +145,7 @@ test("manual-poll receipts distinguish pending, CLI-consumed, and rejected deliv
 });
 
 test("neutral turn-end notices remain absent in group timelines", () => {
-  const doc = { createElement() { return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { return new StubElement(); } } as unknown as Document;
   const timeline = createTimeline(doc, t);
   const divider = { ...message(0), role: "divider" as const, text: "turn_ended_no_reply" };
   timeline.update([divider], { ...room, conv_kind: "group" }, { contacts: [contact], hosts: [host] });
@@ -145,7 +156,7 @@ test("neutral turn-end notices remain absent in group timelines", () => {
 
 
 test("timeline headers show local HH:MM, retain the exact timestamp tooltip and fall back for invalid dates", () => {
-  const doc = { createElement() { return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { return new StubElement(); } } as unknown as Document;
   const timeline = createTimeline(doc, t);
   const iso = "2026-12-02T20:26:33.719685Z", date = new Date(iso);
   const expected = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
@@ -158,7 +169,7 @@ test("timeline headers show local HH:MM, retain the exact timestamp tooltip and 
 });
 
 test("switching between groups that share a member removes from the currently selected group", () => {
-  const doc = { createElement() { return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement() { return new StubElement(); } } as unknown as Document;
   const removed: { convId: string; member: string }[] = [];
   const broker = {
     getRoomFanoutEligibility: () => ({ eligible: false, reason: "host_unsupported" as const, hosts: ["desk"] }),
@@ -193,7 +204,7 @@ test("switching between groups that share a member removes from the currently se
 
 test("SVG icon fallback works without SVG, classList, style or other optional DOM methods", () => {
   let tag = "";
-  const doc = { createElement(value: string) { tag = value; return new StubNode(); } } as unknown as Document;
+  const doc = { documentElement: { dataset: {} }, createElement(value: string) { tag = value; return new StubNode(); } } as unknown as Document;
   const fallback = icon(doc, "chat") as unknown as StubNode;
   assert.equal(tag, "span"); assert.equal(fallback.className, "rc-icon-fallback");
   assert.equal(fallback.attributes["aria-hidden"], "true");
@@ -396,7 +407,7 @@ test("rejected receipts preserve transport hints and safely display future reaso
     for (const reason of ["future_reason", "<img src=x onerror=alert(1)>", "constructor", "__proto__"]) {
       m.receipts[0]!.reason = `  ${reason}  `;
       assert.equal(receiptText(m, [contact], translate), `${base} (${reason})`);
-      const doc = { createElement() { return new StubNode(); } } as unknown as Document;
+      const doc = { documentElement: { dataset: {} }, createElement() { return new StubElement(); } } as unknown as Document;
       const timeline = createTimeline(doc, translate);
       timeline.update([m], room, { contacts: [contact], hosts: [host] });
       const row = (timeline.element as unknown as StubNode).children[0]!;
@@ -409,4 +420,231 @@ test("rejected receipts preserve transport hints and safely display future reaso
       assert.equal(head!.children.length, 2);
     }
   }
+});
+
+test("needsMarkdown detects widened markdown triggers while leaving plain text and snake_case alone", () => {
+  for (const yes of [
+    "# Heading",
+    "#### Subheading",
+    "> quoted line",
+    "---",
+    "***",
+    "___",
+    "+ plus item",
+    "1) paren item",
+    "_italic_",
+    "hello _world_!",
+    "__bold__",
+    "~~~ts",
+    "`code`",
+    "*em*",
+    "[link](https://example.com)",
+    "line1\nline2",
+  ]) {
+    assert.equal(needsMarkdown(yes), true, `expected true for ${JSON.stringify(yes)}`);
+  }
+  for (const no of [
+    "plain message",
+    "<img src=x onerror=alert(1)> 0",
+    "snake_case_identifier",
+    "future_reason and another_id",
+    "#hashtag",
+    ">100ms",
+    "a + b = c",
+    "1)no space",
+    "foo--bar",
+  ]) {
+    assert.equal(needsMarkdown(no), false, `expected false for ${JSON.stringify(no)}`);
+  }
+});
+
+test("markdown renders headings h1-h4, horizontal rules, paragraphs, and blockquotes with bounded depth", () => {
+  const { doc } = documentFixture();
+  const root = markdown(doc, [
+    "# H1 **bold**",
+    "## H2",
+    "### H3 `code`",
+    "#### H4 ###",
+    "##### H5 clamped",
+    "###### C#",
+    "Paragraph line 1",
+    "Paragraph line 2",
+    "---",
+    "***",
+    "___",
+    "> Quote line 1",
+    "> Quote line 2",
+    "> - quoted item",
+    "> > > > > Deeply nested",
+  ].join("\n")) as unknown as FixtureNode;
+
+  const h1 = root.querySelector("h1")!;
+  assert.equal(h1.textContent, "H1 bold");
+  assert.equal(h1.querySelectorAll("strong").length, 1);
+  assert.equal(root.querySelector("h2")?.textContent, "H2");
+  assert.equal(root.querySelector("h3")?.querySelector("code")?.textContent, "code");
+  const h4s = root.querySelectorAll("h4");
+  assert.equal(h4s.length, 3);
+  assert.equal(h4s[0]!.textContent, "H4");
+  assert.equal(h4s[1]!.textContent, "H5 clamped");
+  assert.equal(h4s[2]!.textContent, "C#");
+
+  const p = root.children.find((n) => n.localName === "p")!;
+  assert.equal(p.querySelectorAll("br").length, 1);
+  assert.equal(p.textContent, "Paragraph line 1Paragraph line 2");
+  assert.equal(root.querySelectorAll("hr").length, 3);
+
+  const outerQuote = root.querySelector("blockquote")!;
+  assert.equal(outerQuote.querySelector("li")?.textContent, "quoted item");
+  // Blockquotes are bounded to depth 4 (no 5th nested blockquote created).
+  let q: FixtureNode | null = outerQuote;
+  let depth = 0;
+  while (q) {
+    depth++;
+    q = q.children.find((c) => c.localName === "blockquote") ?? null;
+  }
+  assert.equal(depth, 4);
+  assert.ok(outerQuote.textContent.includes("> Deeply nested"));
+});
+
+test("markdown renders nested lists, start numbers, mixed ul/ol, continuations, and fenced blocks inside items", () => {
+  const { doc } = documentFixture();
+  const root = markdown(doc, [
+    "- item A",
+    "  continued line",
+    "  ---",
+    "  + nested B",
+    "    1) nested C",
+    "  * still nested",
+    "3. ordered start",
+    "4) ordered paren",
+    "- fenced item",
+    "  ```ts",
+    "  const x = 1;",
+    "  ```",
+  ].join("\n")) as unknown as FixtureNode;
+
+  const topChildren = root.children;
+  assert.equal(topChildren[0]!.localName, "ul");
+  const firstLi = topChildren[0]!.children[0]!;
+  assert.ok(firstLi.textContent.startsWith("item A continued line ---"));
+  assert.equal(firstLi.querySelectorAll("hr").length, 0);
+
+  const nestedUl = firstLi.children.find((c) => c.localName === "ul")!;
+  assert.equal(nestedUl.children.length, 2);
+  const nestedOl = nestedUl.children[0]!.querySelector("ol")!;
+  assert.equal(nestedOl.children[0]!.textContent, "nested C");
+
+  assert.equal(topChildren[1]!.localName, "ol");
+  assert.equal(topChildren[1]!.getAttribute("start"), "3");
+  assert.equal(topChildren[1]!.children.length, 2);
+
+  assert.equal(topChildren[2]!.localName, "ul");
+  const fencedCode = topChildren[2]!.querySelector("pre")!.querySelector("code")!;
+  assert.equal(fencedCode.className, "language-ts");
+  assert.equal(fencedCode.textContent, "const x = 1;\n");
+});
+
+test("markdown handles backtick/tilde fences and validates language info strings", () => {
+  const { doc } = documentFixture();
+  const root = markdown(doc, [
+    "````c++",
+    "~~~",
+    "not closed yet",
+    "````",
+    "~~~bad<script>",
+    "echo ok",
+    "~~~~",
+  ].join("\n")) as unknown as FixtureNode;
+
+  const pres = root.querySelectorAll("pre");
+  assert.equal(pres.length, 2);
+  assert.equal(pres[0]!.querySelector("code")!.className, "language-c++");
+  assert.equal(pres[0]!.querySelector("code")!.textContent, "~~~\nnot closed yet\n");
+  assert.equal(pres[1]!.querySelector("code")!.className, "");
+  assert.equal(pres[1]!.querySelector("code")!.textContent, "echo ok\n");
+});
+
+test("markdown supports nested inline tokens, multi-backtick code spans, and snake_case word boundaries", () => {
+  const { doc } = documentFixture();
+  const root = markdown(doc, [
+    "``a ` b`` and **`x`** and **bold *it*** and **[link](https://example.com/a_(b))**",
+    "keep snake_case_name and __bold__ and _italic_ and a * b * c",
+  ].join("\n")) as unknown as FixtureNode;
+
+  const codes = root.querySelectorAll("code");
+  assert.equal(codes[0]!.textContent, "a ` b");
+  assert.equal(codes[1]!.textContent, "x");
+
+  const strongs = root.querySelectorAll("strong");
+  assert.equal(strongs[0]!.querySelector("code")?.textContent, "x");
+  assert.equal(strongs[1]!.querySelector("em")?.textContent, "it");
+  const linkInStrong = strongs[2]!.querySelector("a")!;
+  assert.equal(linkInStrong.getAttribute("href"), "https://example.com/a_(b)");
+  assert.equal(linkInStrong.getAttribute("target"), "_blank");
+  assert.equal(linkInStrong.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(strongs[3]!.textContent, "bold");
+
+  const ems = root.querySelectorAll("em");
+  assert.equal(ems.map((e) => e.textContent).join(","), "it,italic");
+  assert.ok(root.textContent.includes("snake_case_name"));
+  assert.ok(root.textContent.includes("a * b * c"));
+});
+
+test("markdown keeps raw HTML and unsafe links as literal text and handles repeated delimiters linearly", () => {
+  const { doc } = documentFixture();
+  const xss = '<script>alert(1)</script><img src=x onerror=alert(1)> [bad](javascript:alert(1)) [data](data:text/html,hi)';
+  const root = markdown(doc, xss) as unknown as FixtureNode;
+  assert.equal(root.querySelectorAll("script,img,a").length, 0);
+  assert.equal(root.textContent, xss);
+
+  const pathological = "**a ".repeat(500) + "_a ".repeat(500) + "[a](".repeat(500);
+  const stress = markdown(doc, pathological) as unknown as FixtureNode;
+  assert.equal(stress.textContent, pathological);
+});
+
+// Scan work is an operation count, not wall time: a quadratic scan of these
+// ~40-60 KB inputs would visit 10^8+ characters, a linear one a small multiple of n.
+function scanStepsFor(run: () => void): number {
+  const before = inlineScanStepCount();
+  run();
+  return inlineScanStepCount() - before;
+}
+
+test("needsMarkdown underscore detection stays linear on adversarial unclosed openers", () => {
+  for (const text of ["_a ".repeat(20000), "__a ".repeat(15000), "_a __a ".repeat(8000)]) {
+    let result = true;
+    const steps = scanStepsFor(() => { result = needsMarkdown(text); });
+    assert.equal(result, false, text.slice(0, 12));
+    assert.ok(steps <= 4 * text.length, `${text.slice(0, 12)}: ${steps} steps for ${text.length} chars`);
+  }
+  // A real closer after many unclosed openers is still found.
+  assert.equal(needsMarkdown("_a ".repeat(5000) + "_b_"), true);
+});
+
+test("markdown inline scans stay linear on unmatched backtick runs and brackets", () => {
+  const { doc } = documentFixture();
+  let distinctRuns = "";
+  for (let len = 1; distinctRuns.length < 40000; len++) distinctRuns += "`".repeat(len) + "x ";
+  let bracketRuns = "";
+  for (let len = 1; bracketRuns.length < 40000; len++) bracketRuns += "[" + "`".repeat(len) + "a ";
+  const emphasisRuns = "*a `" + "_b [".repeat(10000);
+  for (const text of [distinctRuns, bracketRuns, emphasisRuns]) {
+    let root: FixtureNode | undefined;
+    const steps = scanStepsFor(() => { root = markdown(doc, text) as unknown as FixtureNode; });
+    assert.equal(root!.textContent, text);
+    assert.equal(root!.querySelectorAll("code,a,em,strong").length, 0);
+    // Each `[` may walk up to five bracket segments of its bounded link window
+    // once (memoized), so the linear constant is ~8; quadratic would be >100.
+    assert.ok(steps <= 16 * text.length, `${text.slice(0, 12)}: ${steps} steps for ${text.length} chars`);
+  }
+});
+
+test("code spans still pair with the next run of equal length after memoized lookups", () => {
+  const { doc } = documentFixture();
+  const root = markdown(doc, "[`` a `b` c `` x](https://e.test) ``` y `` z ``` and `q` _[`u`]_") as unknown as FixtureNode;
+  const codes = root.querySelectorAll("code").map((c) => c.textContent);
+  assert.deepEqual(codes, ["a `b` c", "y `` z", "q", "u"]);
+  assert.equal(root.querySelector("a")?.getAttribute("href"), "https://e.test/");
+  assert.equal(root.querySelector("em")?.textContent, "[u]");
 });

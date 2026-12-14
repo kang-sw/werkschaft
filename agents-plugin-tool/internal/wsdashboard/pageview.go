@@ -97,7 +97,11 @@ type SessionView struct {
 	// status (current, pending, unknown); nil when no process runs or the
 	// session does not compose harness instructions.
 	HarnessInstructions *AgentHarnessInstructionsStatus
-	Version             string
+	// CredentialStale and AuthRefreshQueued project live process credential
+	// staleness and queued post-turn refresh from runner RAM only.
+	CredentialStale   bool
+	AuthRefreshQueued bool
+	Version           string
 	// Lang is the page language (wsi18n); empty renders the default. LangPref
 	// is the language the browser chose in the gear menu, empty when it
 	// follows the browser. Both are set per request, never by the builders.

@@ -435,6 +435,10 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 			hasInjectedBytes = true
 		}
 	}
+	var startCredGen uint64
+	if !attach {
+		startCredGen = c.r.slotCredGen(rec.Backend, spec.AccountSlotID)
+	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {
 		c.spawning = false
@@ -476,6 +480,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	}
 	c.setStatus(func() {
 		c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective
+		c.startCredGen = startCredGen
 		c.installedCatalogHash = catalogHash
 		c.launchedNativeAuto = launchedAuto
 		if !attach {
@@ -499,6 +504,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		c.replaying, c.seq = true, rec.HolderSeq
 		return nil
 	}
+	c.authRefreshLaunched()
 	// A pending restore already carries state. Queue startup state for the
 	// first model turn after a launch, including when the harness resumes.
 	if (rec.CompanionRole == "" || rec.CompanionRole == companionRoleWork) && c.r.opts.LeadSessionState != nil &&

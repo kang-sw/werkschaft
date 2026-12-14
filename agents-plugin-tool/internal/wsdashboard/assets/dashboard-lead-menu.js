@@ -246,12 +246,31 @@
     function state() { return inRow ? P.st : lead.st; }
     // bgTasks is the background task count of the last read state.
     function bgTasks() { var st = state(); return Number(st && st.background_tasks) || 0; }
+    // authStale: the process still runs on credentials a slot sign-in renewed,
+    // or the harness reported a login failure. The menu's restart then goes
+    // through the auth-refresh route: at once while idle, after the turn while
+    // busy, so the menu never interrupts a running turn.
+    function authSlotEligible(st) {
+      var b = st && typeof st.backend === "string" ? st.backend.trim() : "";
+      return b === "claude" || b === "codex" || b === "agy" || b === "pi-rpc";
+    }
+    function authStale(st) {
+      return !!(st && st.lead && !st.is_child && authSlotEligible(st) &&
+        (st.credential_stale || st.auth_refresh_queued || (st.failure && st.failure.kind === "login")));
+    }
+    function authBusy(st) { return !!(st && (st.status === "running" || st.compacting)); }
     var err = el.appendChild(mk("p", "spnote err"));
     err.setAttribute("aria-live", "polite");
     var failed = "";
     function act(action, body) {
       var target = P.rid, gen = P.gen;
       if (P.busy || leadActions.has(target)) return;
+      var isAuth = action === "auth-refresh";
+      var sentPage = isAuth && typeof rid !== "undefined" ? rid : "";
+      var sentLive = isAuth && typeof sessionCurrent === "function" ? sessionCurrent() : null;
+      var sentEpoch = isAuth && typeof leadEpoch === "number" ? leadEpoch : null;
+      var sentRowSt = isAuth && inRow ? P.st : null;
+      var sentLeadSt = isAuth && typeof lead !== "undefined" && lead ? lead.st : null;
       leadActions.add(target);
       P.busy = true;
       failed = "";
@@ -259,7 +278,49 @@
       railPost("/agents/" + encodeURIComponent(target) + "/" + action, body, function (st, v, s) {
         leadActions.delete(target);
         if (P.rid === target) P.busy = false;
-        if (st === 200 && v.id) {
+        if (st === 200 && v && v.id) {
+          if (isAuth) {
+            var curPage = typeof rid !== "undefined" ? rid : "";
+            var curLeadSt = typeof lead !== "undefined" && lead ? lead.st : null;
+            var curEpoch = typeof leadEpoch === "number" ? leadEpoch : null;
+            if (inRow) {
+              var rowSame = gen === P.gen && P.rid === target;
+              var rowStale = rowSame && P.st !== sentRowSt;
+              var viewingTarget = curPage === target && (hostedPage || handedPage);
+              var pageLive = viewingTarget && sentPage === target && (!sentLive || sentLive());
+              var pageStale = pageLive && (curLeadSt !== sentLeadSt || (sentEpoch !== null && curEpoch !== sentEpoch));
+              if (rowStale || pageStale) {
+                if (rowSame) P.fetch();
+                if (pageLive) leadFetch();
+                P.redraw();
+                return;
+              }
+              if (rowSame) P.st = v;
+              else if (P.rid === target) P.fetch();
+              if (pageLive) {
+                if (typeof leadEpoch === "number") leadEpoch++;
+                lead.st = v;
+              }
+              P.redraw();
+              return;
+            }
+            var sameSession = sentPage === target && curPage === target && (!sentLive || sentLive());
+            if (!sameSession) {
+              P.draw();
+              return;
+            }
+            if (curLeadSt !== sentLeadSt || (sentEpoch !== null && curEpoch !== sentEpoch)) {
+              P.fetch();
+              P.redraw();
+              return;
+            }
+            if (hostedPage || handedPage) {
+              if (typeof leadEpoch === "number") leadEpoch++;
+              lead.st = v;
+            }
+            P.redraw();
+            return;
+          }
           if (action === "stop") {
             stopNeedsHold.delete(target);
             if (body.safe_only && P.live(gen)) railPopClose(false);
@@ -289,7 +350,9 @@
         if (P.live(gen)) failed = msg;
         else toast(msg);
         P.redraw();
-        P.fetch();
+        if (!isAuth || (inRow ? (P.rid === target && gen === P.gen) : (sentPage === target && (typeof rid !== "undefined" ? rid : "") === target && (!sentLive || sentLive())))) {
+          P.fetch();
+        }
         if (refused) P.permSync(true);
       });
     }
@@ -340,7 +403,7 @@
       });
     };
     // The menu closes before asking, so return focus to the menu's opener.
-    async function confirmAction(action, button, message, n) {
+    async function confirmAction(action, button, message, n, body) {
       var target = P.rid, opener = railPopBtn() || button, page = rid, st = state();
       if (button.disabled || leadGone(st) || !st.can_control || leadActions.has(target) || (!inRow && target !== page)) return;
       railPopClose(false);
@@ -350,9 +413,15 @@
         st = state();
         if (P.gen !== gen || P.rid !== target || rid !== page || !opener.isConnected ||
             leadGone(st) || !st.can_control || bgTasks() > n || (action === "stop" && !st.process) ||
-            (action === "close" && st.is_child)) return;
+            (action === "close" && st.is_child) || (action === "auth-refresh" && !authStale(st)) ||
+            (action === "restart" && (!Array.isArray(st.mcp_broken) || !st.mcp_broken.length || authStale(st)))) return;
+        if (action === "auth-refresh" && body) {
+          var q = authBusy(st);
+          body.mode = q ? "queue" : "now";
+          body.confirmed_background_tasks = q ? 0 : bgTasks();
+        }
       }
-      act(action, {});
+      act(action, body || {});
     }
     function canActOn(button, extra) {
       var st = state();
@@ -595,7 +664,14 @@
       if (extChatStopNow.disabled || extChatRestart.hidden) extChatStopHold.cancel();
     }
     restart.b.addEventListener("click", function () {
-      var n = bgTasks();
+      var n = bgTasks(), st = state();
+      if (authStale(st)) {
+        var queue = authBusy(st);
+        // A queued refresh waits for the turn; a refresh now ends background tasks.
+        confirmAction("auth-refresh", restart.b, !queue && n > 0 ? wsTn("js.lead.restart.confirm", n) : "", n,
+          { mode: queue ? "queue" : "now", confirmed_background_tasks: queue ? 0 : n });
+        return;
+      }
       confirmAction("restart", restart.b, n > 0 ? wsTn("js.lead.restart.confirm", n) : "", n);
     });
     dcSw.addEventListener("click", function () {
@@ -676,7 +752,8 @@
       if (stop.b.getAttribute("data-hold-state") !== "ready") drawStopNote(st);
       if (stop.b.disabled) stopHold.cancel();
       var broken = Array.isArray(st.mcp_broken) ? st.mcp_broken.map(String) : [];
-      restart.b.hidden = !broken.length;
+      var stale = authStale(st);
+      restart.b.hidden = !broken.length && !stale;
       restart.b.disabled = P.busy;
       archive.b.hidden = !!st.is_child;
       archive.b.disabled = P.busy;
@@ -688,7 +765,9 @@
       }
       if (archive.b.getAttribute("data-hold-state") !== "ready") drawArchiveNote(st);
       if (archive.b.disabled || archive.b.hidden) archiveHold.cancel();
-      restart.note.textContent = broken.length ? wsT("js.lead.restart.note", broken.join(", ")) : "";
+      restart.note.textContent = stale
+        ? wsT(st.auth_refresh_queued ? "js.lead.restart.auth_queued" : authBusy(st) ? "js.lead.restart.auth_busy" : "js.lead.restart.auth_note")
+        : broken.length ? wsT("js.lead.restart.note", broken.join(", ")) : "";
       close.b.disabled = P.busy || subagentClosing[P.rid] === "closed";
       if (close.b.getAttribute("data-hold-state") !== "ready") drawCloseNote();
       if (close.b.disabled) closeHold.cancel();

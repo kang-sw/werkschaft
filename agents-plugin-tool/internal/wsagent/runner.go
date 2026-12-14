@@ -402,6 +402,9 @@ type Options struct {
 	heartbeat time.Duration
 	// companionLiveDebounce overrides defaultCompanionLiveDebounce for tests.
 	companionLiveDebounce time.Duration
+	// mailDebounce overrides subagentMailDebounce for tests; a test never
+	// writes the package variable, which parallel runners read.
+	mailDebounce time.Duration
 	// beforeExpiryClose pauses heartbeat expiry before starting its close (tests).
 	beforeExpiryClose func()
 	// beforeExpiryCascade pauses expiry between snapshot and fenced close (tests).
@@ -486,6 +489,11 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	// Separate from mu so state readers can sample a slot under conv.mu.
+	// Never acquire a conversation lock while holding credMu.
+	credMu  sync.RWMutex
+	credGen map[[2]string]uint64 // harness, normalized slot ID
+
 	archiveHooksMu  sync.RWMutex
 	archivePromoter func(context.Context, string) (bool, error)
 	archiveLocator  func(string) []string

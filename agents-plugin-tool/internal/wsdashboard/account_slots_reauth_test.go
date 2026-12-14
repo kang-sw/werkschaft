@@ -945,3 +945,89 @@ func TestAccountSlotReauthStartFailureAndInvalidPriorCredential(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthRefreshManagedSlotSignInHook(t *testing.T) {
+	t.Run("reauth_succeeded_notifies_host", func(t *testing.T) {
+		for _, harness := range []string{"codex", "claude", "agy"} {
+			t.Run(harness, func(t *testing.T) {
+				d := newSlotReauthDaemon(t)
+				host := &stubSignInAgentHost{}
+				d.agents = host
+				_, path, _ := addSlotReauthFixture(t, d, harness, "work")
+				_, updated := slotReauthCredential(harness, "hook-reauth-credential")
+				script := writeFakeSlotLoginScript(t, "printf '%s' "+shellQuote(string(updated))+" > "+shellQuote(path))
+				d.slotLoginCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+					return "/bin/sh", []string{script}, nil
+				}
+				startSlotReauth(t, d, harness, "browser", true)
+				st := waitSlotReauth(t, d, "reauth succeeded", func(s accountSlotSignInStatus) bool { return s.State == "succeeded" })
+				if !st.Reauth {
+					t.Fatalf("status = %+v", st)
+				}
+				got := host.signInSnapshot()
+				if len(got) != 1 || got[0] != (recordedSignIn{Harness: harness, SlotID: "work"}) {
+					t.Fatalf("AccountSignedIn calls = %+v, want [{%s work}]", got, harness)
+				}
+			})
+		}
+	})
+
+	t.Run("fresh_add_succeeded_notifies_host", func(t *testing.T) {
+		d := newSlotReauthDaemon(t)
+		host := &stubSignInAgentHost{}
+		d.agents = host
+		script := writeFakeSlotLoginScript(t, `printf '{"tokens":{"access_token":"fresh-hook"}}' > "$CODEX_HOME/auth.json"`)
+		d.slotLoginCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+			return "/bin/sh", []string{script}, nil
+		}
+		startSlotReauth(t, d, "codex", "browser", false)
+		st := waitSlotReauth(t, d, "fresh login succeeded", func(s accountSlotSignInStatus) bool { return s.State == "succeeded" })
+		got := host.signInSnapshot()
+		if len(got) != 1 || got[0] != (recordedSignIn{Harness: "codex", SlotID: st.SlotID}) {
+			t.Fatalf("AccountSignedIn calls = %+v, want [{codex %s}]", got, st.SlotID)
+		}
+	})
+
+	t.Run("failed_and_cancelled_do_not_notify_host", func(t *testing.T) {
+		for _, outcome := range []string{"exit_1", "auth_not_ready", "cancelled"} {
+			t.Run(outcome, func(t *testing.T) {
+				d := newSlotReauthDaemon(t)
+				host := &stubSignInAgentHost{}
+				d.agents = host
+				_, _, _ = addSlotReauthFixture(t, d, "codex", "work")
+				body := "exit 0"
+				switch outcome {
+				case "exit_1":
+					body = "exit 1"
+				case "cancelled":
+					body = "echo https://accounts.google.com/oauth/authorize\nIFS= read -r unused; exit 1"
+				}
+				script := writeFakeSlotLoginScript(t, body)
+				d.slotLoginCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+					return "/bin/sh", []string{script}, nil
+				}
+				started := startSlotReauth(t, d, "codex", "browser", true)
+				if outcome == "cancelled" {
+					waitSlotReauth(t, d, "cancel gate", func(s accountSlotSignInStatus) bool { return s.AuthorizeURL != "" })
+					w := requestAccount(t, d, http.MethodPost, "slots/sign-in/cancel", fmt.Sprintf(`{"attempt":%q}`, started.Attempt))
+					if w.Code != http.StatusAccepted {
+						t.Fatalf("cancel = %d %s", w.Code, w.Body.String())
+					}
+				}
+				st := waitSlotReauth(t, d, "terminal non-success", func(s accountSlotSignInStatus) bool {
+					return s.State == "failed" || s.State == "cancelled"
+				})
+				wantState := "failed"
+				if outcome == "cancelled" {
+					wantState = "cancelled"
+				}
+				if st.State != wantState {
+					t.Fatalf("state = %q, want %q (%+v)", st.State, wantState, st)
+				}
+				if got := host.signInSnapshot(); len(got) != 0 {
+					t.Fatalf("non-success outcome %s unexpectedly called AccountSignedIn: %+v", outcome, got)
+				}
+			})
+		}
+	})
+}

@@ -18,7 +18,7 @@ const english: Record<string, string> = {
   "응답 없이 작업이 완료되었습니다": "The turn completed without a reply", "대기열 보관 · 미수신": "Queued · awaiting pickup",
   "CLI 수신 확인": "Received by CLI", "전달 거부됨": "Delivery rejected", "전달하기": "Forward", "건너뛰기": "Skip",
   "+4 hops 계속": "Continue +4 hops", "연속 응답 일시정지": "Automatic replies paused", "알림": "Notifications", "테마": "Theme",
-  "로컬전용": "Local only",
+  "로컬전용": "Local only", "인터랙티브 카드": "Interactive card",
   "재페어링 필요": "Pair again",
   "종료됨": "Ended",
   "건의 응답 전달 확인": " replies awaiting forwarding",

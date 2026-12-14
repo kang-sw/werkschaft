@@ -363,7 +363,7 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	filtered := make([]map[string]any, 0, len(base))
 	for _, tool := range base {
 		name, _ := tool["name"].(string)
-		if !s.toolSchemaVisible(name) {
+		if !s.toolSchemaVisible(name) || isDeprecatedHiddenTool(name) {
 			continue
 		}
 		if applyMarker && (name == whiteboardReadReferencedTool && !explorer || explorer && !isBoardExplorerTool(name) && name != "do" && name != "doc" && name != "call") {

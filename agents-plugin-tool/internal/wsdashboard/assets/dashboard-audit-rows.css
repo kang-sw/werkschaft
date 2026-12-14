@@ -87,7 +87,7 @@
   position: relative;
   display: grid;
   box-sizing: border-box;
-  height: var(--sumi-height, 25px);
+  height: var(--sumi-height, 22px);
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -229,8 +229,8 @@
   color: var(--sumi-spawn);
 }
 .au-calls .au-row:is([data-sumi="recv"], [data-sumi="send"]) {
-  height: var(--sumi-height, 25px);
-  min-height: var(--sumi-height, 25px);
+  height: var(--sumi-height, 22px);
+  min-height: var(--sumi-height, 22px);
   padding-block: 0;
   border-radius: 6px;
   margin-block: 0;
@@ -252,8 +252,8 @@
 /* Paired whiteboard/mail tool wrappers yield visual hierarchy to their rich
    card while preserving 1-click audit inspect and [+N] attached access. */
 .au-calls .au-row.au-paired:not(:where(.au-run, .au-fail)) {
-  height: 22px;
-  min-height: 22px;
+  height: 19px;
+  min-height: 19px;
   padding-block: 0;
   margin-block: 0;
   border-radius: 6px;

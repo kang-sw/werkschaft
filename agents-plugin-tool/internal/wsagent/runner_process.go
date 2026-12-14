@@ -523,6 +523,10 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 			hasInjectedBytes = true
 		}
 	}
+	var startCredGen uint64
+	if !attach {
+		startCredGen = c.r.slotCredGen(rec.Backend, spec.AccountSlotID)
+	}
 	proc, err := c.startBackend(spec)
 	if err != nil {
 		c.clearWorkerRejoin()
@@ -542,6 +546,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	c.setStatus(func() {
 		c.proc = proc
 		c.procGen++
+		c.startCredGen = startCredGen
 		c.workerApprovalProfile = &def
 		c.launchedNativeAuto = !attach && strategy == ApprovalStrategyNativeAuto
 	})

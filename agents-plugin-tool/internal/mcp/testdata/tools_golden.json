@@ -71,7 +71,7 @@
     "name": "do"
   },
   {
-    "description": "Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint. Save any state needed to resume with agenda.set beforehand.",
+    "description": "Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint.",
     "inputSchema": {
       "properties": {
         "hint": {
@@ -865,7 +865,7 @@
     "name": "exec.locked"
   },
   {
-    "description": "Stop a running exec job and its whole process group, keeping its output.",
+    "description": "Stop a running exec job and its whole process group, keeping its output. Answers non-error status: stopping while cleanup still drains; check exec.tail or exec.list until stopped.",
     "inputSchema": {
       "properties": {
         "exec_id": {
@@ -6274,7 +6274,7 @@
     "name": "agent.tiers"
   },
   {
-    "description": "Launch children in one call with ordered per-item results. Collect to deliver the group's mail and reports together. For interactive children use any_mail or a timeout.",
+    "description": "[Deprecated] Use agent.spawn or agent.spawn_playbook instead. Launch children in one call with ordered per-item results. Collect to deliver the group's mail and reports together. For interactive children use any_mail or a timeout.",
     "inputSchema": {
       "properties": {
         "agents": {
@@ -6316,7 +6316,7 @@
     "name": "agent.spawn_batch"
   },
   {
-    "description": "Release your active collection and deliver held messages together.",
+    "description": "[Deprecated] Use agent.spawn or agent.spawn_playbook instead; child reports arrive directly by mail. Release your active collection and deliver held messages together.",
     "inputSchema": {
       "properties": {
         "id": {

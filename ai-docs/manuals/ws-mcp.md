@@ -178,6 +178,24 @@ An older ws-mcp knows only `keys/`, so once a newer one has moved a session, the
 sight of moved sessions the same way; session keys are cache state, so a
 fresh key is the recovery.
 
+`session.children` walks an in-RAM `key -> parent` lineage index per key-store
+root instead of listing the store and reading every `key.json` on each call;
+membership is revalidated against the `sessions/` and `keys/` root stamps, so
+only newly listed (or still-pending) keys have `key.json` read. Across
+processes, `<cache root>/session-lineage.db` (placed at the cache root as a
+sibling of `sessions/` and `keys/`, never inside either, so its writes and
+`-wal`/`-shm` churn never move a root stamp) serves as a self-healing,
+best-effort cache of `key -> parent` rows while `key.json` remains
+authoritative; any database failure silently degrades to listing plus `key.json`
+reads. Older binaries never open `session-lineage.db`; a file with a newer
+schema is left untouched (this binary falls back and retries later), an older
+or foreign schema is rebuilt in place, a corrupt file is removed with its
+`-wal`/`-shm` sidecars and recreated, and deleting the file is always safe
+because it is rebuilt from `key.json`. The daemon keeps one handle open per
+root and compacts it (incremental vacuum plus WAL truncate checkpoint) when free
+pages cross the threshold ratio or after about 30 days, whereas standalone
+processes open it only during a refresh and never compact.
+
 ### Provider credential store
 
 Provider credentials for OpenRouter, Sign in with ChatGPT, and optional keys
@@ -1603,12 +1621,46 @@ Differences from a support conversation:
   without having connected restarts nothing more until it connects (no
   restart loop). Worker recovery is silent; ephemeral and web-research-only
   launches do not expose MCP recovery controls. `POST /agents/<id>/restart`
-  restarts by hand. A typed failure on an
+  restarts by hand. For account-slot harnesses (`claude`, `codex`, `agy`,
+  `pi-rpc`, excluding durable backends such as `werk`), `POST
+  /agents/<id>/auth-refresh {mode, confirmed_background_tasks?}` (strict JSON
+  object, lead-only) refreshes credentials or recovers from a login failure:
+  `mode` is `now` (restart idle session), `interrupt` (restart across a
+  running turn), `queue` (set `auth_refresh_queued` and restart at the next
+  idle point via `restartIfDue`, or start a stopped session when compaction
+  does not own restart and `background_tasks <= confirmed_background_tasks`),
+  or `cancel` (clear a queued refresh); when neither refresh-due
+  (`credential_stale` or `failure.kind == "login"`) nor `auth_refresh_queued`,
+  non-`cancel` calls succeed as a no-op (`internal/wsagent/auth_refresh.go`,
+  `internal/wsagent/http.go:342-352`). `now` (while `turn`, `compacting`, or
+  `compactCommand` is active) and `now`/`interrupt` on a stopped session while
+  compaction owns restart return `409` `conversation_busy`; `now` and
+  `interrupt` return `409` `background_tasks_unconfirmed: <n> running` when
+  `background_tasks` exceeds `confirmed_background_tasks` (default `0`).
+  Lead state exposes the RAM-only fields `State.CredentialStale`
+  (`json:"credential_stale,omitempty"`, set when a live eligible process's
+  start credential generation predates its `(harness, slot)` generation) and
+  `State.AuthRefreshQueued` (`json:"auth_refresh_queued,omitempty"`, true for
+  an open eligible conversation with a live process and a queued refresh;
+  `internal/wsagent/runner_state.go:41-43`,
+  `internal/wsagent/runner_conv_state.go:113-114`,
+  `internal/wsagent/credential_refresh.go:88-96`), mirrored in
+  `wsdashboard.AgentSessionMeta` (`CredentialStale`, `AuthRefreshQueued`,
+  `internal/wsdashboard/agent_sessions.go:226-227`,
+  `internal/wsagent/runner_operations.go:588-589,626-627`) for page rendering
+  and SSE stamp invalidation. A typed failure on an
   assistant line (`error`: `authentication_failed`, `model_not_found`,
   `rate_limit`; `api_error: usage_limit_reached`, with the reset time from
   the refusal's or the last rejected `rate_limit_event`'s `resetsAt`) is a
   `notice` ring line and the state's `failure` (snapshot `host.failure`)
-  until a turn ends with no failure; an `api_retry` line is the snapshot's
+  until a turn ends with no error or alert (`turnSettled`,
+  `internal/wsagent/runner_recovery.go:98-113`); a `login` failure
+  (`wslive.NoticeLogin`) also clears on a fresh non-attach lead launch
+  (`authRefreshLaunched`, `internal/wsagent/runner_lead_start.go:507`,
+  `internal/wsagent/auth_refresh.go:155-168`) and on genuine non-alerted live
+  mid-turn activity (`GenuineActivity` or `ToolBoundary`,
+  `internal/wsagent/runner_events.go:72-74`,
+  `internal/wsagent/runner_recovery.go:87-94`); an `api_retry` line is the snapshot's
   `host.retry` until output resumes or the turn ends; a compaction that
   failed carries its `compact_error` on the compaction line. The
   background task count (`background_tasks_changed`, subagents included)
@@ -1658,7 +1710,8 @@ Differences from a support conversation:
   compaction cut for that holder (the `inferred.compaction.<boundary>.<counter>`
   source key) and resets the usage baseline at that position, so the replay
   does not record a second cut.
-- **Access.** Spawn, settings, stop, restart, close, and an approval answer take the
+- **Access.** Spawn, settings, stop, restart, `/agents/<id>/auth-refresh`,
+  close, and an approval answer take the
   trusted gate (`wsdashboard.TrustedWrite`): 404 to any viewer that is not a
   browser on this machine, 403 without the daemon's own `Origin`. A LAN
   viewer reads the session and may send messages and interrupt, but not slash
@@ -1671,12 +1724,23 @@ Differences from a support conversation:
   `GET /support/choices`. A hosted session's page reads `GET /agents/<id>`
   on load, on a head swap, when the live region's permission line changes,
   and when its menu opens (no timer): approval cards, the `action_needed`
-  notice, and the harness chip's menu (model, permission mode, effort,
-  stop, restart while `mcp_broken` is non-empty, close; stop, restart, and
-  close confirm naming `background_tasks` when it is above zero) come from
-  that state. From the snapshot's `host` block the page draws an error ring
+  notice, the harness chip's menu (model, permission mode, effort,
+  stop, restart while `mcp_broken` is non-empty or while an eligible non-child
+  lead (`claude`, `codex`, `agy`, `pi-rpc`) has `credential_stale`,
+  `auth_refresh_queued`, or `failure.kind === "login"` — posting
+  `POST /agents/<id>/auth-refresh` with `mode: "queue"` while running or
+  compacting and `mode: "now"` while idle, instead of `restart` — close; stop,
+  non-queued restart, and close confirm naming `background_tasks` when it is
+  above zero), and the inline re-authentication card
+  (`frontend/src/auth-refresh.ts`, `dashboard-leads.js`, offering `now`,
+  `queue`, `interrupt`, `cancel`, `reauth`, and `dismiss` for controllable
+  slot-harness leads) come from that state. From the snapshot's `host` block the page draws an error ring
   on the head's harness chip and the rail row plus a failure chip while
-  `failure` is set, an MCP-broken chip, a retry line in the live region,
+  `failure` is set (when `failure.kind === "login"`, a clickable badge
+  `[data-auth-badge]` that reveals the re-authentication card or opens account
+  settings; `dashboard.tmpl:289`, `dashboard-leads.js:429-442`,
+  `dashboard-shell-bridge.js:380,729`), an MCP-broken chip, a retry line in
+  the live region,
   and the background task count in the agents popover and beside the
   composer's subagent badge; `notice` ring lines and a failed compaction's
   `text` render as failure lines in the conversation. The rail and index mark a hosted row and show its waiting approval

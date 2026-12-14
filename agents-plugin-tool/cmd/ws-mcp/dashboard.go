@@ -123,6 +123,9 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	defer closeDoStates()
 	boards := mcp.NewWhiteboardStores(dir, logw)
 	records, sessions, readers := newDaemonReaders(boards)
+	// Close the shared lineage index handles (flushing queued index writes)
+	// at shutdown.
+	defer records.Close()
 	enableDaemonProcessCaches()
 	// StartDaemon starts the runner before it returns the daemon, so the
 	// runner's daemon callbacks are bound once the daemon exists.
@@ -430,7 +433,9 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		ExecJobs: execjob.ActiveRoots,
 		// The runner merges hosted exec and isolated research jobs by owner,
 		// including research started before hosted exec jobs bind.
-		HostedExecJobs: agents.ExecLiveCounts,
+		HostedExecJobs:      agents.ExecLiveCounts,
+		HostedAgentExecJobs: agents.ExecLiveAgentCounts,
+		HostedUserExecJobs:  agents.ExecLiveUserCounts,
 		// A session that left the index may have ended for good: its
 		// scheduled prompts go once the runner no longer knows it.
 		SessionForgotten: func(id string) {

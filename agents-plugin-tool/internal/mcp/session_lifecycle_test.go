@@ -88,12 +88,22 @@ type lifecycleObservedMail struct {
 }
 
 func (m *lifecycleObservedMail) Watch(root, key string, changed func()) func() {
-	return m.LeadMailbox.Watch(root, key, func() {
+	return m.LeadMailbox.Watch(root, key, m.observe(key, changed))
+}
+
+// WatchDeferring shadows the promoted LeadMailbox method, so a runner that
+// installs its watch through wsagent.DeferringWatcher is counted as well.
+func (m *lifecycleObservedMail) WatchDeferring(root, key string, changed func(), deferring func() bool) func() {
+	return m.LeadMailbox.WatchDeferring(root, key, m.observe(key, changed), deferring)
+}
+
+func (m *lifecycleObservedMail) observe(key string, changed func()) func() {
+	return func() {
 		changed()
 		m.mu.Lock()
 		m.signals[key]++
 		m.mu.Unlock()
-	})
+	}
 }
 
 func (m *lifecycleObservedMail) signalled(key string) bool {

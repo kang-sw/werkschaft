@@ -314,25 +314,308 @@ func TestToolCatalogVisibleDetailsAreLossless(t *testing.T) {
 		if !ok {
 			t.Fatal(tool["name"])
 		}
+		entry, ok := ToolCatalogMetadata(detail.CanonicalName)
+		if !ok {
+			t.Fatalf("missing catalog metadata for %s", detail.CanonicalName)
+		}
 		if !reflect.DeepEqual(detail.InputSchema, namespaceValue(tool["inputSchema"], "ws")) {
 			t.Fatalf("%s lost schema metadata", detail.Name)
 		}
-		if detail.Description != tool["description"] {
-			t.Fatalf("%s lost description", detail.Name)
+		wireDesc, _ := tool["description"].(string)
+		wantDesc := wireDesc
+		if entry.WireDesc != "" && wireDesc == entry.WireDesc {
+			wantDesc = entry.DocDescription
+		}
+		if detail.Description != wantDesc {
+			t.Fatalf("%s description = %q, want %q", detail.Name, detail.Description, wantDesc)
 		}
 		props := catalogSchemaMap(detail.InputSchema["properties"])
 		if len(detail.Parameters) != len(props) {
 			t.Fatalf("%s lost parameters", detail.Name)
 		}
 		for _, param := range detail.Parameters {
-			if !reflect.DeepEqual(param.Schema, catalogSchemaMap(props[param.Name])) {
+			wireProp := catalogSchemaMap(props[param.Name])
+			if !reflect.DeepEqual(param.Schema, wireProp) {
 				t.Fatalf("%s.%s lost rules", detail.Name, param.Name)
+			}
+			wantParamDesc, hasWireDesc := wireProp["description"].(string)
+			if staticParam, ok := catalogStaticParam(entry.Params, param.Name); ok && staticParam.WireOmit {
+				if _, keyPresent := wireProp["description"]; !keyPresent {
+					wantParamDesc = staticParam.Description
+				} else if !hasWireDesc {
+					wantParamDesc = ""
+				}
+			}
+			if param.Description != wantParamDesc {
+				t.Fatalf("%s.%s description = %q, want %q", detail.Name, param.Name, param.Description, wantParamDesc)
 			}
 		}
 	}
 	unknown := map[string]any{"name": "not.registered"}
 	if _, ok := ToolCatalogDetailForTool(unknown, BriefCatalogOptions{}); ok {
 		t.Fatal("unknown details")
+	}
+
+	t.Run("wireDesc and wireOmit enrichment with runtime override precedence", func(t *testing.T) {
+		entry := ToolCatalogEntry{
+			Name:           "fixture.slim",
+			TSPath:         "ws.fixture.slim",
+			Tier:           ToolTierCore,
+			Brief:          "Slim wire fixture.",
+			ReturnType:     "Record<string, unknown>",
+			WireDesc:       "Compact ws/tool wire desc.",
+			DocDescription: "Full ws/tool prose for ws/doc.",
+			Params: []ToolCatalogParam{
+				{Name: "omitted", TSType: "int", Optional: true, Description: "Detailed ws/param docs.", WireOmit: true},
+				{Name: "kept", TSType: "string", Optional: false, Description: "Static wire param."},
+			},
+		}
+		lookup := func(name string) (ToolCatalogEntry, bool) {
+			if name == entry.Name {
+				return entry, true
+			}
+			return ToolCatalogEntry{}, false
+		}
+		makeVisible := func(desc string, omittedProp map[string]any) map[string]any {
+			return map[string]any{
+				"name":        "fixture.slim",
+				"description": desc,
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"omitted": omittedProp,
+						"kept":    map[string]any{"type": "string", "description": "Static wire param."},
+					},
+					"required": []string{"kept"},
+				},
+			}
+		}
+
+		// Default namespace: matching WireDesc restores DocDescription; missing
+		// description key on @wireOmit param restores static prose while Schema
+		// stays identical to the visible wire prop.
+		visible := makeVisible("Compact ws/tool wire desc.", map[string]any{"type": "integer", "minimum": 1})
+		detail, ok := toolCatalogDetailWith(visible, BriefCatalogOptions{}, lookup)
+		if !ok {
+			t.Fatal("fixture lookup failed")
+		}
+		if detail.Description != "Full ws/tool prose for ws/doc." {
+			t.Fatalf("enriched description = %q", detail.Description)
+		}
+		if !reflect.DeepEqual(detail.InputSchema, visible["inputSchema"]) {
+			t.Fatalf("inputSchema mutated: %#v", detail.InputSchema)
+		}
+		if len(detail.Parameters) != 2 {
+			t.Fatalf("params = %#v", detail.Parameters)
+		}
+		omittedParam := detail.Parameters[0]
+		if omittedParam.Name != "omitted" || !omittedParam.WireOmit || omittedParam.Description != "Detailed ws/param docs." {
+			t.Fatalf("omitted param enrichment = %#v", omittedParam)
+		}
+		if !reflect.DeepEqual(omittedParam.Schema, map[string]any{"type": "integer", "minimum": 1}) {
+			t.Fatalf("omitted param schema leaked description: %#v", omittedParam.Schema)
+		}
+		if detail.Parameters[1].Description != "Static wire param." {
+			t.Fatalf("kept param = %#v", detail.Parameters[1])
+		}
+
+		// Non-ws namespace: both un-namespaced and pre-namespaced wire descriptions enrich and namespace prose.
+		for _, wireDesc := range []string{"Compact ws/tool wire desc.", "Compact wsflow/tool wire desc."} {
+			nsVisible := makeVisible(wireDesc, map[string]any{"type": "integer", "minimum": 1})
+			nsDetail, ok := toolCatalogDetailWith(nsVisible, BriefCatalogOptions{Namespace: "wsflow"}, lookup)
+			if !ok {
+				t.Fatal("namespaced lookup failed")
+			}
+			if nsDetail.Description != "Full wsflow/tool prose for wsflow/doc." {
+				t.Fatalf("wireDesc=%q enriched ns description = %q", wireDesc, nsDetail.Description)
+			}
+			if nsDetail.Parameters[0].Description != "Detailed wsflow/param docs." {
+				t.Fatalf("wireDesc=%q enriched ns param = %q", wireDesc, nsDetail.Parameters[0].Description)
+			}
+		}
+
+		// Runtime-rewritten visible tool and param descriptions take precedence over static enrichment.
+		rewritten := makeVisible("Runtime worker tool desc.", map[string]any{"type": "integer", "minimum": 1, "description": "Runtime worker param desc."})
+		rewrittenDetail, ok := toolCatalogDetailWith(rewritten, BriefCatalogOptions{}, lookup)
+		if !ok {
+			t.Fatal("rewritten lookup failed")
+		}
+		if rewrittenDetail.Description != "Runtime worker tool desc." {
+			t.Fatalf("runtime tool desc lost precedence: %q", rewrittenDetail.Description)
+		}
+		if rewrittenDetail.Parameters[0].Description != "Runtime worker param desc." {
+			t.Fatalf("runtime param desc lost precedence: %q", rewrittenDetail.Parameters[0].Description)
+		}
+		if !reflect.DeepEqual(rewrittenDetail.Parameters[0].Schema, map[string]any{"type": "integer", "minimum": 1, "description": "Runtime worker param desc."}) {
+			t.Fatalf("rewritten param schema changed: %#v", rewrittenDetail.Parameters[0].Schema)
+		}
+	})
+}
+
+func TestRenderBriefCatalogCatalogReturn(t *testing.T) {
+	entries := map[string]ToolCatalogEntry{
+		"fixture.tagged": {
+			Name:          "fixture.tagged",
+			TSPath:        "ws.fixture.tagged",
+			Tier:          ToolTierCore,
+			Brief:         "Tagged fixture tool.",
+			ReturnType:    "Record<string, unknown>",
+			CatalogReturn: "{ id: string; count?: number }",
+			Params: []ToolCatalogParam{
+				{Name: "id", TSType: "string", Optional: false},
+				{Name: "session_key", TSType: "string", Optional: false},
+			},
+		},
+		"fixture.untagged": {
+			Name:       "fixture.untagged",
+			TSPath:     "ws.fixture.untagged",
+			Tier:       ToolTierCore,
+			Brief:      "Untagged fixture tool.",
+			ReturnType: "Record<string, unknown>",
+		},
+		"fixture.delete": {
+			Name:          "fixture.delete",
+			TSPath:        "ws.fixture.delete",
+			Tier:          ToolTierCore,
+			Brief:         "Keyword tagged fixture tool.",
+			ReturnType:    "Record<string, unknown>",
+			CatalogReturn: "{ deleted: boolean }",
+		},
+	}
+	lookup := func(name string) (ToolCatalogEntry, bool) {
+		e, ok := entries[name]
+		return e, ok
+	}
+	visible := []map[string]any{
+		{
+			"name":        "fixture.tagged",
+			"description": "Tagged.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id":          map[string]any{"type": "string"},
+					"session_key": map[string]any{"type": "string"},
+				},
+				"required": []string{"id", "session_key"},
+			},
+		},
+		{
+			"name":        "fixture.untagged",
+			"description": "Untagged.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			"name":        "fixture.delete",
+			"description": "Delete.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+	}
+
+	rendered := renderBriefCatalogWith(visible, BriefCatalogOptions{}, lookup)
+	for _, want := range []string{
+		"export function tagged(args: { id: string }): { id: string; count?: number };",
+		"export function untagged(): Record<string, unknown>;",
+		"function __tool_delete(): { deleted: boolean };",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("missing %q in brief catalog:\n%s", want, rendered)
+		}
+	}
+
+	detail, ok := toolCatalogDetailWith(visible[0], BriefCatalogOptions{}, lookup)
+	if !ok {
+		t.Fatal("missing tagged detail")
+	}
+	if detail.CatalogReturn != "{ id: string; count?: number }" {
+		t.Fatalf("detail.CatalogReturn = %q", detail.CatalogReturn)
+	}
+	if detail.ReturnType != "Record<string, unknown>" {
+		t.Fatalf("detail.ReturnType = %q", detail.ReturnType)
+	}
+	wantSig := "ws.fixture.tagged(args: { id: string; session_key: string }): Record<string, unknown>;"
+	if detail.Signature != wantSig {
+		t.Fatalf("detail.Signature = %q, want %q", detail.Signature, wantSig)
+	}
+	payload := docDetailPayload(detail)
+	if payload["signature"] != wantSig || payload["return_type"] != "Record<string, unknown>" {
+		t.Fatalf("docDetailPayload leaked CatalogReturn: %#v", payload)
+	}
+}
+
+func TestToolCatalogCatalogReturnTypeScriptSyntax(t *testing.T) {
+	tsc, err := exec.LookPath("tsc")
+	if err != nil {
+		t.Skip("local tsc is unavailable")
+	}
+	entries := map[string]ToolCatalogEntry{
+		"fixture.auto_list": {
+			Name:          "fixture.auto_list",
+			TSPath:        "ws.fixture.auto_list",
+			Tier:          ToolTierCore,
+			Brief:         "Auto shallow list.",
+			ReturnType:    "Record<string, unknown>[]",
+			CatalogReturn: "{ a: string; b?: number[] | null; c: Record<string, unknown> | null; d: unknown[] }[]",
+			Params:        []ToolCatalogParam{{Name: "limit", TSType: "number", Optional: true}},
+		},
+		"fixture.explicit_union": {
+			Name:          "fixture.explicit_union",
+			TSPath:        "ws.fixture.explicit_union",
+			Tier:          ToolTierCore,
+			Brief:         "Explicit union shape.",
+			ReturnType:    "Record<string, unknown>[] | Record<string, unknown>",
+			CatalogReturn: `{ kind: "single"; id: string; tags?: string[] } | { kind: "batch"; items: unknown[]; count: number }`,
+			Params:        []ToolCatalogParam{{Name: "id", TSType: "string", Optional: true}},
+		},
+	}
+	lookup := func(name string) (ToolCatalogEntry, bool) {
+		e, ok := entries[name]
+		return e, ok
+	}
+	visible := []map[string]any{
+		{
+			"name":        "fixture.auto_list",
+			"description": "Auto shallow list.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"limit": map[string]any{"type": "integer"}},
+			},
+		},
+		{
+			"name":        "fixture.explicit_union",
+			"description": "Explicit union shape.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"id": map[string]any{"type": "string"}},
+			},
+		},
+	}
+	dir := t.TempDir()
+	catalog := renderBriefCatalogWith(visible, BriefCatalogOptions{}, lookup)
+	catalogPath := filepath.Join(dir, "catalog.d.ts")
+	if err := os.WriteFile(catalogPath, []byte(catalog), 0600); err != nil {
+		t.Fatal(err)
+	}
+	caller := filepath.Join(dir, "caller.ts")
+	callerSrc := `const list = ws.fixture.auto_list({ limit: 5 });
+const item = list[0];
+const a: string = item.a;
+const b: number[] | null | undefined = item.b;
+const c: Record<string, unknown> | null = item.c;
+const d: unknown[] = item.d;
+const res = ws.fixture.explicit_union({});
+const picked: string | number = res.kind === "single" ? res.id : res.count;
+void a;
+void b;
+void c;
+void d;
+void picked;
+`
+	if err := os.WriteFile(caller, []byte(callerSrc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(tsc, "--noEmit", "--strict", "--target", "ES2022", catalogPath, caller)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("CatalogReturn fixture TypeScript: %v\n%s\ncatalog:\n%s", err, output, catalog)
 	}
 }
 
@@ -448,5 +731,28 @@ func TestTicketsQueryCatalogSignature(t *testing.T) {
 	rendered := RenderBriefCatalog(queryTools, BriefCatalogOptions{Tiers: []ToolTier{ToolTierCore}, Aliases: map[string]string{"tickets.query": "tickets_query"}})
 	if !strings.Contains(rendered, "function tickets_query(") || !strings.Contains(rendered, "): Record<string, unknown>[] | Record<string, unknown>;") {
 		t.Fatal(rendered)
+	}
+}
+
+func TestCompactDescriptorHasNoAgendaPreSave(t *testing.T) {
+	tool := compactTool()
+	desc, _ := tool["description"].(string)
+	meta, ok := ToolCatalogMetadata("compact")
+	if !ok {
+		t.Fatal("missing compact catalog metadata")
+	}
+	for _, field := range []struct {
+		label string
+		text  string
+	}{
+		{"description", desc},
+		{"brief", meta.Brief},
+	} {
+		if !strings.Contains(field.text, "compaction") {
+			t.Fatalf("compact %s missing compaction text: %q", field.label, field.text)
+		}
+		if strings.Contains(field.text, "agenda.set") || strings.Contains(field.text, "agenda.clear") || strings.Contains(field.text, "agenda") {
+			t.Fatalf("compact %s unexpectedly mentions agenda pre-save: %q", field.label, field.text)
+		}
 	}
 }

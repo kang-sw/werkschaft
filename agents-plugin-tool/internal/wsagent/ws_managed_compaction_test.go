@@ -474,6 +474,100 @@ func TestWSManagedLeadRotationAuditOrderAndChildDedup(t *testing.T) {
 	}
 }
 
+func TestWSManagedRotationRestampsAuditCheckpointAfterSlowRetireAndRespawn(t *testing.T) {
+	root := t.TempDir()
+	var clockMu sync.Mutex
+	preTime := time.Date(2026, 12, 14, 10, 0, 0, 0, time.FixedZone("KST", 9*3600))
+	now := preTime
+	clockNow := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advanceClock := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	runner, b, id := newWSCompactTestRunnerWith(t, root, BackendClaude, wsconfig.CompactionModeWS, nil, func(o *Options) {
+		o.Now = clockNow
+	}, nil)
+
+	if _, err := runner.Send(id, "hello world"); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "initial turn sent", func() (bool, string) {
+		p := b.latest()
+		if p == nil {
+			return false, "no process yet"
+		}
+		sends, _ := p.sent()
+		return len(sends) == 1, fmt.Sprintf("sends=%d", len(sends))
+	})
+	p1 := b.latest()
+	p1.events <- Event{SessionID: "native-sid-1"}
+	p1.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Final: true, Text: "initial reply"}}
+	p1.events <- Event{TurnEnd: true}
+	wstestutil.Wait(t, "idle with SessionID recorded", func() (bool, string) {
+		rec, ok := runner.recordOf(id)
+		st, err := runner.Get(id)
+		return ok && rec.SessionID == "native-sid-1" && err == nil && st.Status == StatusIdle, fmt.Sprintf("ok=%v sid=%q status=%q err=%v", ok, rec.SessionID, st.Status, err)
+	})
+
+	// Advance the injectable clock past the 10s dashboard pairing skew across
+	// both process retirement (+10s) and replacement respawn (+15s) so cut.At
+	// constructed before retire differs from the completion-time clock by 25s.
+	p1.setOnClose(func() {
+		advanceClock(10 * time.Second)
+	})
+	var respawnOnce sync.Once
+	b.setOnStart(func() {
+		respawnOnce.Do(func() {
+			advanceClock(15 * time.Second)
+		})
+	})
+	t.Cleanup(func() { b.setOnStart(nil) })
+
+	recBefore, _ := runner.recordOf(id)
+	if res := runner.CompactWithSummary(recBefore.WSKey, "", nil, testLeadSummary()); res.Status != "queued" {
+		t.Fatalf("CompactWithSummary = %+v, want queued", res)
+	}
+
+	wstestutil.Wait(t, "rotated session started and continued", func() (bool, string) {
+		starts, _, procs := b.snapshot()
+		if len(starts) != 2 || len(procs) != 2 {
+			return false, fmt.Sprintf("starts=%d procs=%d", len(starts), len(procs))
+		}
+		sends, _ := procs[1].sent()
+		return len(sends) >= 1, fmt.Sprintf("sends=%d", len(sends))
+	})
+
+	_, _, procs := b.snapshot()
+	_, evs := procs[1].audits()
+	if len(evs) != 1 || evs[0].Kind != wsaudit.KindCompaction {
+		t.Fatalf("audit events on replacement = %+v, want 1 KindCompaction", evs)
+	}
+	wantAt := preTime.Add(25 * time.Second).UTC()
+	if evs[0].At.Location() != time.UTC || !evs[0].At.Equal(wantAt) {
+		t.Fatalf("committed compaction audit At = %s (loc=%s), want post-start UTC %s (pre-retire was %s)", evs[0].At, evs[0].At.Location(), wantAt, preTime.UTC())
+	}
+
+	page, err := wslive.ReadRingPage(wslive.RingDir(wsdashboard.SessionDir(runner.opts.Dir, id)), "", wslive.RingHistoryCap)
+	if err != nil {
+		t.Fatalf("ReadRingPage: %v", err)
+	}
+	var ringCompacts int
+	for _, entry := range page.Records {
+		if entry.Kind == wslive.RingCompact && !entry.CompactFailed && entry.Trigger == wslive.TriggerManual {
+			ringCompacts++
+		}
+	}
+	if ringCompacts != 1 {
+		t.Fatalf("manual RingCompact count = %d, want 1", ringCompacts)
+	}
+}
+
 func TestWSManagedRotationFailurePreservesSessionIdentity(t *testing.T) {
 	root := t.TempDir()
 	runner, b, id := newWSCompactTestRunner(t, root, BackendClaude, wsconfig.CompactionModeWS, nil)

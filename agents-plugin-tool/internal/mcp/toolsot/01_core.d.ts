@@ -44,10 +44,10 @@ declare namespace ws {
 
 declare namespace ws {
   /**
-   * Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint. Save any state needed to resume with agenda.set beforehand.
+   * Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint.
    * @returnsGo mcp.compactJSONResult
    * @tier 1
-   * @brief Trigger compaction; the session stops while a summarizer checkpoints. Save state with agenda.set first.
+   * @brief Trigger compaction; the session stops while a summarizer checkpoints.
    */
   function compact(args: {
     /**

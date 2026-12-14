@@ -378,9 +378,9 @@ func TestCompactionPromptsAndSteersDetailedContinuity(t *testing.T) {
 				t.Fatalf("%s missing read-only report guidance: %q", label, text)
 			}
 		case PermissionWorkdirWrite:
-			for _, want := range []string{"agenda.set", "agenda.clear"} {
-				if !strings.Contains(text, want) {
-					t.Fatalf("%s missing %q guidance: %q", label, want, text)
+			for _, banned := range []string{"agenda.set", "agenda.clear"} {
+				if strings.Contains(text, banned) {
+					t.Fatalf("%s unexpectedly contains %q: %q", label, banned, text)
 				}
 			}
 		}

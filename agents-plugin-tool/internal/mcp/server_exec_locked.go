@@ -128,6 +128,11 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 			paths[field] = entries
 		}
 	}
+	if profile != "" && mode != wslockremote.ModeHold {
+		if _, err := wslockremote.CheckSyncSelection(syncMode, paths["sync_dirs"]); err != nil {
+			return nil, fmt.Errorf("exec.locked: %w", err)
+		}
+	}
 	fetchDest, _ := args["fetch_dest"].(string)
 	if err := wslockremote.ValidateFetchDest(profile, paths["fetch_paths"], fetchDest); err != nil {
 		return nil, err
