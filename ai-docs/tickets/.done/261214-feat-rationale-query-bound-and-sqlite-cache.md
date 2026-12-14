@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d78708690d0e2070
 sage-review-completeness-reviewed: d78708690d0e2070
+completed: 2026-12-15
 ---
 
 # Rationale Query Bounded Streaming Scan and Clone-Shared SQLite Commit Cache
