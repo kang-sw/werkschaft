@@ -194,9 +194,11 @@ type holderChild struct {
 	// shardEnabled records whether the opt-in ACP multiplexer setting is
 	// enabled for this launch.
 	shardEnabled bool
-	// credGen holds the pre-start credential generation sampled before
-	// startBackend so shard selection matches c.startCredGen.
-	credGen uint64
+	// credGen starts at the runner's sample. A backend that queues shard
+	// admission can resample after waiting, leaving the original sample
+	// on the conversation for conservative auth refresh detection.
+	credGen     uint64
+	slotCredGen func(harness, slot string) uint64
 	// shardKey, when non-nil, routes start through wsholder.ShardHost.LaunchShard
 	// instead of LaunchWith.
 	shardKey *wsholder.ShardKey

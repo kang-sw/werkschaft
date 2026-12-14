@@ -825,6 +825,9 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		spec.sessionSecret = c.rec.WSKey
 		spec.sessionConfig = c.sessionConfigProvider()
 	}
+	if !attach && spec.Holder != nil && spec.Holder.shardEnabled {
+		spec.Holder.slotCredGen = c.r.slotCredGen
+	}
 	proc, err := start(ctx, spec)
 	if err != nil && !durable && !attach && c.r.stopping.Load() {
 		// Once stopping, every start failure is a shutdown deferral whatever
