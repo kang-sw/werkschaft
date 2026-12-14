@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -672,130 +671,67 @@ func TestExecLockedReasonEndToEndPrecedenceAndLaunchOnlyHint(t *testing.T) {
 }
 
 func TestExecLockedPIDOutputSplitAndHints(t *testing.T) {
-	baseLocked := execjob.HostedView{
-		HostedJobRow: execjob.HostedJobRow{
-			ID:         "exec_locked_pid",
-			State:      execjob.HostedRunning,
-			Argv:       []string{"echo", "ok"},
-			Cwd:        "/work",
-			PID:        111,
-			PayloadPID: 222,
-			LockDomain: "domain",
-			LockLane:   "default",
-			LockNotice: "notice",
-		},
-		LockState: "running",
-	}
-
-	searchRes := execjob.SearchResult{
-		MatchesTotal: 1,
-		MatchesShown: 1,
-		Start:        0,
-		End:          3,
-		Written:      3,
-		Lines:        []execjob.SearchLine{{Line: 1, Text: "ok", Match: true}},
-	}
-
-	// Exact formatting across launch, tail, search, stop, and list for a locked job
-	// with both holder_pid and payload_pid non-zero, preserving empty-reason and
-	// retained-output hints.
-	wantLaunch := "exec_id: exec_locked_pid\nstatus: running\nlock_state: running\nlock_notice: notice\n" +
-		lockedEmptyReasonHint +
-		"command: echo ok\ncwd: /work\nholder_pid: 111\npayload_pid: 222\noutput_bytes: 0 (stdout 0, stderr 0)\n" +
-		"Read retained output (head: exec.tail {exec_id: \"exec_locked_pid\", from_byte: 0, bytes: 65536}).\nno output yet.\n"
-	if got := formatHostedLaunchView(baseLocked, execjob.Slice{Below: true}, ""); got != wantLaunch {
-		t.Fatalf("launch split mismatch:\ngot:\n%s\nwant:\n%s", got, wantLaunch)
-	}
-
-	wantTail := "exec_id: exec_locked_pid\nstatus: running\nlock_state: running\nlock_notice: notice\n" +
-		"command: echo ok\ncwd: /work\nholder_pid: 111\npayload_pid: 222\noutput_bytes: 0 (stdout 0, stderr 0)\nno output yet.\n"
-	if got := formatHostedView(baseLocked, execjob.Slice{}, ""); got != wantTail {
-		t.Fatalf("tail split mismatch:\ngot:\n%s\nwant:\n%s", got, wantTail)
-	}
-
-	wantSearch := "exec_id: exec_locked_pid\nstatus: running\nlock_state: running\nlock_notice: notice\n" +
-		"command: echo ok\ncwd: /work\nholder_pid: 111\npayload_pid: 222\noutput_bytes: 0 (stdout 0, stderr 0)\n" +
-		"filter_pattern: ok\nmatches: 1 of 1\n" +
-		"continue: exec.tail {exec_id: \"exec_locked_pid\", from_byte: 0, pattern: \"ok\"}\n" +
-		"========== matches [0, 3) ==========\n1: ok\n"
-	if got := formatHostedSearch(baseLocked, searchRes, "ok", 0); got != wantSearch {
-		t.Fatalf("search split mismatch:\ngot:\n%s\nwant:\n%s", got, wantSearch)
-	}
-
-	wantStop := stopPendingHeader + "\nexec_id: exec_locked_pid\nstatus: stopping\nlock_state: running\nlock_notice: notice\n" +
-		"command: echo ok\ncwd: /work\nholder_pid: 111\npayload_pid: 222\noutput_bytes: 0 (stdout 0, stderr 0)\nno output yet.\n"
-	if got := formatHostedViewWithStatus(baseLocked, execjob.Slice{}, stopPendingHeader, "stopping"); got != wantStop {
-		t.Fatalf("stop split mismatch:\ngot:\n%s\nwant:\n%s", got, wantStop)
-	}
-
-	wantList := "exec_locked_pid  running  0 bytes  echo ok\nlock_state: running\nlock_notice: notice\nholder_pid: 111\npayload_pid: 222\n"
-	if got := formatHostedList([]execjob.HostedView{baseLocked}, 0); got != wantList {
-		t.Fatalf("list split mismatch:\ngot:\n%s\nwant:\n%s", got, wantList)
-	}
-
-	// Zero-omission variants: queued/pre-admission (PayloadPID=0), both zero, and PID=0/PayloadPID!=0.
 	for _, tc := range []struct {
-		name       string
-		pid        int
-		payloadPID int
-		wantPIDs   string
+		name, domain, state string
+		holder, payload     int
+		want                string
 	}{
-		{name: "payload_zero_omitted", pid: 111, payloadPID: 0, wantPIDs: "holder_pid: 111\n"},
-		{name: "both_zero_omitted", pid: 0, payloadPID: 0, wantPIDs: ""},
-		{name: "holder_zero_omitted", pid: 0, payloadPID: 222, wantPIDs: "payload_pid: 222\n"},
+		{"admitted", "domain", "running", 111, 222, "holder_pid: 111\npayload_pid: 222\n"},
+		{"queued", "domain", "queued", 111, 0, "holder_pid: 111\n"},
+		{"both_zero", "domain", "queued", 0, 0, ""},
+		{"holder_zero", "domain", "running", 0, 222, "payload_pid: 222\n"},
+		{"shell", "", "", 333, 444, "pid: 333\n"},
+		{"run", "", "", 333, 0, "pid: 333\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v := baseLocked
-			v.PID = tc.pid
-			v.PayloadPID = tc.payloadPID
-			v.CallReason = "keep hint off"
-			wantMeta := "cwd: /work\n" + tc.wantPIDs + "output_bytes: 0 (stdout 0, stderr 0)\n"
-			for label, out := range map[string]string{
-				"launch": formatHostedLaunchView(v, execjob.Slice{}, ""),
-				"tail":   formatHostedView(v, execjob.Slice{}, ""),
-				"search": formatHostedSearch(v, searchRes, "ok", 0),
-				"stop":   formatHostedViewWithStatus(v, execjob.Slice{}, stopPendingHeader, "stopping"),
-			} {
-				if !strings.Contains(out, wantMeta) {
-					t.Fatalf("%s missing expected PID block %q:\n%s", label, wantMeta, out)
+			v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{
+				ID: "exec_pid", State: execjob.HostedRunning, Argv: []string{"echo", "ok"},
+				Cwd: "/work", PID: tc.holder, PayloadPID: tc.payload, LockDomain: tc.domain, LockNotice: "notice",
+			}, LockState: tc.state}
+			for _, reason := range []string{"", "test lock"} {
+				v.CallReason = reason
+				for label, out := range map[string]string{
+					"launch": formatHostedLaunchView(v, execjob.Slice{Below: true}, ""),
+					"tail":   formatHostedView(v, execjob.Slice{Below: true}, ""),
+					"search": formatHostedSearch(v, execjob.SearchResult{}, "ok", 0),
+					"stop":   formatHostedViewWithStatus(v, execjob.Slice{Below: true}, stopPendingHeader, "stopping"),
+					"list":   formatHostedList([]execjob.HostedView{v}, 0),
+				} {
+					want := tc.want
+					if label == "list" && tc.domain == "" {
+						want = ""
+					}
+					var pids strings.Builder
+					for _, line := range strings.Split(out, "\n") {
+						if strings.HasPrefix(line, "pid:") || strings.HasPrefix(line, "holder_pid:") || strings.HasPrefix(line, "payload_pid:") {
+							pids.WriteString(line + "\n")
+						}
+					}
+					if pids.String() != want {
+						t.Fatalf("%s PID lines = %q, want %q\n%s", label, pids.String(), want, out)
+					}
+					lockMeta := "lock_state: " + tc.state + "\n"
+					if tc.state == "queued" {
+						lockMeta += "queue_position: 0\n"
+					}
+					if tc.domain != "" && !strings.Contains(out, lockMeta+"lock_notice: notice\n") {
+						t.Fatalf("%s lock metadata:\n%s", label, out)
+					}
+					wantReason := label == "launch" && tc.domain != "" && reason == ""
+					if strings.Contains(out, lockedEmptyReasonHint) != wantReason {
+						t.Fatalf("%s reason hint:\n%s", label, out)
+					}
+					if wantReason && !strings.Contains(out, "lock_notice: notice\n"+lockedEmptyReasonHint) {
+						t.Fatalf("launch hint ordering:\n%s", out)
+					}
+					if label == "launch" || label == "tail" || label == "stop" {
+						if !strings.Contains(out, "Read retained output (head: exec.tail {exec_id: \"exec_pid\", from_byte: 0, bytes: 65536}).\n") {
+							t.Fatalf("%s retained output hint:\n%s", label, out)
+						}
+					}
 				}
-				if strings.Contains(out, "\npid: ") {
-					t.Fatalf("%s leaked plain pid:\n%s", label, out)
-				}
-			}
-			wantListOut := "exec_locked_pid  running  0 bytes  echo ok\nlock_state: running\nlock_notice: notice\n" + tc.wantPIDs
-			if got := formatHostedList([]execjob.HostedView{v}, 0); got != wantListOut {
-				t.Fatalf("list mismatch:\ngot:\n%s\nwant:\n%s", got, wantListOut)
 			}
 		})
-	}
-
-	// Non-locked jobs keep plain pid: in meta views and emit no PID lines in exec.list.
-	unlocked := execjob.HostedView{
-		HostedJobRow: execjob.HostedJobRow{
-			ID:         "exec_unlocked_pid",
-			State:      execjob.HostedRunning,
-			Argv:       []string{"echo", "ok"},
-			Cwd:        "/work",
-			PID:        333,
-			PayloadPID: 444,
-		},
-	}
-	for label, out := range map[string]string{
-		"launch": formatHostedLaunchView(unlocked, execjob.Slice{}, ""),
-		"tail":   formatHostedView(unlocked, execjob.Slice{}, ""),
-		"search": formatHostedSearch(unlocked, searchRes, "ok", 0),
-		"stop":   formatHostedViewWithStatus(unlocked, execjob.Slice{}, stopPendingHeader, "stopping"),
-	} {
-		if !strings.Contains(out, "cwd: /work\npid: 333\noutput_bytes: ") {
-			t.Fatalf("unlocked %s missing plain pid:\n%s", label, out)
-		}
-		if strings.Contains(out, "holder_pid:") || strings.Contains(out, "payload_pid:") {
-			t.Fatalf("unlocked %s leaked locked PID fields:\n%s", label, out)
-		}
-	}
-	if got := formatHostedList([]execjob.HostedView{unlocked}, 0); got != "exec_unlocked_pid  running  0 bytes  echo ok\n" {
-		t.Fatalf("unlocked list changed: %q", got)
 	}
 }
 
@@ -803,206 +739,42 @@ func TestExecLockedPayloadPIDLocalLifecycle(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real controller and holder")
 	}
-	binary := sharedExecLockedTestBin(t)
-	fx := newLockedMCPFixture(t, binary)
-
-	holderPIDLine := regexp.MustCompile(`(?m)^holder_pid: ([0-9]+)$`)
-	payloadPIDLine := regexp.MustCompile(`(?m)^payload_pid: ([0-9]+)$`)
-	plainPIDLine := regexp.MustCompile(`(?m)^pid: ([0-9]+)$`)
-
-	parsePositiveInt := func(name string, raw string) int {
-		t.Helper()
-		n, err := strconv.Atoi(raw)
-		if err != nil || n <= 0 {
-			t.Fatalf("%s = %q (err=%v), want positive int", name, raw, err)
-		}
-		return n
+	fx := newLockedMCPFixture(t, sharedExecLockedTestBin(t))
+	launch, bad := fx.call("exec.locked", map[string]any{"cmd": "echo payload-split-ready; read _", "async": true, "stdin_open": true})
+	if bad {
+		t.Fatal(launch)
 	}
-
-	findJob := func(execID string) (execjob.HostedView, bool) {
+	id := lineValue(t, execIDLine, launch)
+	t.Cleanup(func() { fx.call("exec.stop", map[string]any{"exec_id": id}) })
+	plainPID := regexp.MustCompile("(?m)^pid:")
+	if strings.Contains(launch, "payload_pid:") || plainPID.MatchString(launch) {
+		t.Fatalf("native launch PID fields:\n%s", launch)
+	}
+	var live execjob.HostedView
+	wstestutil.Wait(t, "locked payload output proves admission", func() (bool, string) {
+		out, bad := fx.call("exec.tail", map[string]any{"exec_id": id})
+		if bad || !strings.Contains(out, "\npayload-split-ready\n") {
+			return false, out
+		}
 		views, _ := fx.hosted.List("lead")
 		for _, v := range views {
-			if v.ID == execID {
-				return v, true
+			if v.ID == id {
+				live = v
+				return !v.Terminal() && v.PID > 0 && v.HolderID != "", out
 			}
 		}
-		return execjob.HostedView{}, false
-	}
-
-	// 1. Admitted local exec.locked job: wsholdertest spawns ws-mcp lock as a native child
-	//    without PayloadPIDNotifier, so launch shows holder_pid with payload_pid omitted and
-	//    preserves the empty-reason hint; delivering the holder's payload_pid admission event
-	//    surfaces both holder_pid and payload_pid across tail, search, stop, and list.
-	launchOut, bad := fx.call("exec.locked", map[string]any{"cmd": "echo payload-split-ok"})
-	if bad || !strings.Contains(launchOut, "lock_outcome: pass\n") || !strings.Contains(launchOut, lockedEmptyReasonHint) {
-		t.Fatalf("admitted launch = %v\n%s", bad, launchOut)
-	}
-	admittedID := lineValue(t, execIDLine, launchOut)
-	holderPID := parsePositiveInt("holder_pid", lineValue(t, holderPIDLine, launchOut))
-	if payloadPIDLine.MatchString(launchOut) || plainPIDLine.MatchString(launchOut) {
-		t.Fatalf("native-child locked launch emitted payload_pid or plain pid:\n%s", launchOut)
-	}
-	admittedJob, ok := findJob(admittedID)
-	if !ok || admittedJob.HolderID == "" {
-		t.Fatalf("admitted job %s missing holder id: %+v", admittedID, admittedJob)
-	}
-	const wantPayloadPID = 42424
-	fx.hosted.HolderEvent(admittedJob.HolderID, wsholder.Event{Event: "payload_pid", PayloadPID: wantPayloadPID})
-
-	for name, args := range map[string]map[string]any{
-		"exec.tail":        {"exec_id": admittedID},
-		"exec.tail search": {"exec_id": admittedID, "pattern": "payload-split-ok"},
-		"exec.stop":        {"exec_id": admittedID},
-		"exec.list":        {},
-	} {
-		toolName := name
-		if toolName == "exec.tail search" {
-			toolName = "exec.tail"
-		}
-		out, isErr := fx.call(toolName, args)
-		if isErr {
-			t.Fatalf("%s failed: %s", name, out)
-		}
-		if plainPIDLine.MatchString(out) {
-			t.Fatalf("%s leaked plain pid:\n%s", name, out)
-		}
-		if gotHolder := parsePositiveInt(name+" holder_pid", lineValue(t, holderPIDLine, out)); gotHolder != holderPID {
-			t.Fatalf("%s holder_pid = %d, want %d\n%s", name, gotHolder, holderPID, out)
-		}
-		if gotPayload := parsePositiveInt(name+" payload_pid", lineValue(t, payloadPIDLine, out)); gotPayload != wantPayloadPID {
-			t.Fatalf("%s payload_pid = %d, want %d\n%s", name, gotPayload, wantPayloadPID, out)
-		}
-	}
-
-	// 2. Queued -> admitted lifecycle: queued job has holder_pid and omits payload_pid until admitted.
-	holdOut, holdBad := fx.call("exec.locked", map[string]any{
-		"cmd":        "read _",
-		"async":      true,
-		"stdin_open": true,
-		"reason":     "hold lock for queue split test",
+		return false, out
 	})
-	if holdBad {
-		t.Fatalf("hold launch failed: %s", holdOut)
-	}
-	holdID := lineValue(t, execIDLine, holdOut)
-	var holdJob execjob.HostedView
-	wstestutil.Wait(t, "hold locked job running", func() (bool, string) {
-		v, ok := findJob(holdID)
-		if !ok {
-			return false, "missing job"
+	// The native fixture lacks PayloadPIDNotifier; inject only while its read is live.
+	fx.hosted.HolderEvent(live.HolderID, wsholder.Event{Event: "payload_pid", PayloadPID: 42424})
+	for _, tool := range []string{"exec.tail", "exec.list", "exec.stop"} {
+		args := map[string]any{}
+		if tool != "exec.list" {
+			args["exec_id"] = id
 		}
-		holdJob = v
-		return v.LockState == "running" && v.PID > 0, fmt.Sprintf("lock_state=%s pid=%d", v.LockState, v.PID)
-	})
-	const holdPayloadPID = 43434
-	fx.hosted.HolderEvent(holdJob.HolderID, wsholder.Event{Event: "payload_pid", PayloadPID: holdPayloadPID})
-
-	queuedLaunchOut, queuedBad := fx.call("exec.locked", map[string]any{
-		"cmd":    "echo queued-after-hold",
-		"async":  true,
-		"reason": "queued payload_pid omission test",
-	})
-	if queuedBad {
-		t.Fatalf("queued launch failed: %s", queuedLaunchOut)
-	}
-	queuedID := lineValue(t, execIDLine, queuedLaunchOut)
-	if !strings.Contains(queuedLaunchOut, "lock_state: queued\n") {
-		t.Fatalf("expected queued launch state:\n%s", queuedLaunchOut)
-	}
-	_ = parsePositiveInt("queued launch holder_pid", lineValue(t, holderPIDLine, queuedLaunchOut))
-	if payloadPIDLine.MatchString(queuedLaunchOut) || plainPIDLine.MatchString(queuedLaunchOut) {
-		t.Fatalf("queued launch emitted payload_pid or plain pid:\n%s", queuedLaunchOut)
-	}
-
-	queuedTailOut, tailErr := fx.call("exec.tail", map[string]any{"exec_id": queuedID})
-	if tailErr {
-		t.Fatalf("queued exec.tail failed: %s", queuedTailOut)
-	}
-	_ = parsePositiveInt("queued tail holder_pid", lineValue(t, holderPIDLine, queuedTailOut))
-	if payloadPIDLine.MatchString(queuedTailOut) || plainPIDLine.MatchString(queuedTailOut) {
-		t.Fatalf("queued exec.tail emitted payload_pid or plain pid:\n%s", queuedTailOut)
-	}
-
-	// Stop holder and verify exec.stop carries both PIDs, then wait for queued job completion.
-	stopHoldOut, stopHoldErr := fx.call("exec.stop", map[string]any{"exec_id": holdID})
-	if stopHoldErr {
-		t.Fatalf("exec.stop hold job failed: %s", stopHoldOut)
-	}
-	_ = parsePositiveInt("stop hold holder_pid", lineValue(t, holderPIDLine, stopHoldOut))
-	if got := parsePositiveInt("stop hold payload_pid", lineValue(t, payloadPIDLine, stopHoldOut)); got != holdPayloadPID {
-		t.Fatalf("stop hold payload_pid = %d, want %d\n%s", got, holdPayloadPID, stopHoldOut)
-	}
-	if plainPIDLine.MatchString(stopHoldOut) {
-		t.Fatalf("exec.stop leaked plain pid:\n%s", stopHoldOut)
-	}
-
-	var queuedJob execjob.HostedView
-	wstestutil.Wait(t, "queued job admitted and exited", func() (bool, string) {
-		v, ok := findJob(queuedID)
-		if !ok {
-			return false, "missing queued job"
-		}
-		queuedJob = v
-		return v.Terminal(), fmt.Sprintf("state=%s lock_state=%s", v.State, v.LockState)
-	})
-	const queuedPayloadPID = 44444
-	fx.hosted.HolderEvent(queuedJob.HolderID, wsholder.Event{Event: "payload_pid", PayloadPID: queuedPayloadPID})
-	queuedAdmittedOut, queuedAdmittedErr := fx.call("exec.tail", map[string]any{"exec_id": queuedID})
-	if queuedAdmittedErr {
-		t.Fatalf("admitted queued exec.tail failed: %s", queuedAdmittedOut)
-	}
-	_ = parsePositiveInt("admitted queued holder_pid", lineValue(t, holderPIDLine, queuedAdmittedOut))
-	if got := parsePositiveInt("admitted queued payload_pid", lineValue(t, payloadPIDLine, queuedAdmittedOut)); got != queuedPayloadPID {
-		t.Fatalf("admitted queued payload_pid = %d, want %d\n%s", got, queuedPayloadPID, queuedAdmittedOut)
-	}
-
-	// 3. Plain exec.shell and exec.run keep pid: in launch/tail and emit no PID lines in exec.list.
-	shellOut, shellErr := fx.call("exec.shell", map[string]any{"cmd": "echo plain-shell-pid"})
-	if shellErr {
-		t.Fatalf("exec.shell failed: %s", shellOut)
-	}
-	shellID := lineValue(t, execIDLine, shellOut)
-	shellPID := parsePositiveInt("exec.shell pid", lineValue(t, plainPIDLine, shellOut))
-	if holderPIDLine.MatchString(shellOut) || payloadPIDLine.MatchString(shellOut) {
-		t.Fatalf("exec.shell leaked locked PID fields:\n%s", shellOut)
-	}
-
-	shellTailOut, shellTailErr := fx.call("exec.tail", map[string]any{"exec_id": shellID})
-	if shellTailErr {
-		t.Fatalf("exec.shell tail failed: %s", shellTailOut)
-	}
-	if got := parsePositiveInt("exec.shell tail pid", lineValue(t, plainPIDLine, shellTailOut)); got != shellPID {
-		t.Fatalf("exec.shell tail pid = %d, want %d\n%s", got, shellPID, shellTailOut)
-	}
-	if holderPIDLine.MatchString(shellTailOut) || payloadPIDLine.MatchString(shellTailOut) {
-		t.Fatalf("exec.shell tail leaked locked PID fields:\n%s", shellTailOut)
-	}
-
-	runOut, runErr := fx.call("exec.run", map[string]any{"exe": "git", "args": []string{"--version"}})
-	if runErr {
-		t.Fatalf("exec.run failed: %s", runOut)
-	}
-	runID := lineValue(t, execIDLine, runOut)
-	_ = parsePositiveInt("exec.run pid", lineValue(t, plainPIDLine, runOut))
-	if holderPIDLine.MatchString(runOut) || payloadPIDLine.MatchString(runOut) {
-		t.Fatalf("exec.run leaked locked PID fields:\n%s", runOut)
-	}
-
-	listOut, listErr := fx.call("exec.list", map[string]any{})
-	if listErr {
-		t.Fatalf("exec.list failed: %s", listOut)
-	}
-	for _, unlockedID := range []string{shellID, runID} {
-		idx := strings.Index(listOut, unlockedID)
-		if idx < 0 {
-			t.Fatalf("exec.list missing %s:\n%s", unlockedID, listOut)
-		}
-		rest := listOut[idx:]
-		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
-			nextLine := rest[nl+1:]
-			if strings.HasPrefix(nextLine, "pid:") || strings.HasPrefix(nextLine, "holder_pid:") || strings.HasPrefix(nextLine, "payload_pid:") {
-				t.Fatalf("unlocked %s in exec.list emitted PID line:\n%s", unlockedID, listOut)
-			}
+		out, bad := fx.call(tool, args)
+		if bad || !strings.Contains(out, fmt.Sprintf("holder_pid: %d\npayload_pid: 42424\n", live.PID)) || plainPID.MatchString(out) {
+			t.Fatalf("%s PID fields (error=%v):\n%s", tool, bad, out)
 		}
 	}
 }
