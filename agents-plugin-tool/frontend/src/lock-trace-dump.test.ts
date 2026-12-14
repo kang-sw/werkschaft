@@ -352,180 +352,25 @@ test("exact-fit output stays byte-identical and compact fallback stays bounded",
   }
 });
 
-function timingLineForAttempt(text: string, attemptId: string): string {
-  const lines = text.split("\n");
-  const idx = lines.findIndex((line) => line.includes(`attempt=\`${attemptId}\``));
-  assert.notEqual(idx, -1, `missing row for ${attemptId}`);
-  const next = lines[idx + 1] ?? "";
-  assert.match(next, /^\s+- timing: /, `expected timing line after ${attemptId}, got ${JSON.stringify(next)}`);
-  return next;
-}
-
-test("unacquired history renders wait from enqueue to finish and omits zero run", () => {
-  const view: LockViewSnapshot = {
-    hosts: [{ id: "local", name: "local", domain: "local", status: "online", slots: [{ key: "default", lane: "default", capacity: 1 }] }],
-    history: [
-      {
-        attempt_id: "cancel-absent-started",
-        host_id: "local",
-        slot: "default",
-        lane: "default",
-        outcome: "cancelled",
-        enqueued_at: BASE - 5 * MIN,
-        finished_at: BASE - 2 * MIN,
-        duration_ms: 0,
-      },
-      {
-        attempt_id: "cancel-zero-started",
-        host_id: "local",
-        slot: "default",
-        lane: "default",
-        outcome: "cancelled",
-        enqueued_at: BASE - 4 * MIN,
-        started_at: 0,
-        finished_at: BASE - 3 * MIN,
-      },
-      {
-        attempt_id: "cancel-zero-wait",
-        host_id: "local",
-        slot: "default",
-        lane: "default",
-        outcome: "cancelled",
-        enqueued_at: BASE - 6 * MIN,
-        started_at: 0,
-        finished_at: BASE - 6 * MIN,
-        duration_ms: 0,
-      },
-      {
-        attempt_id: "cancel-no-enqueue",
-        host_id: "local",
-        slot: "default",
-        lane: "default",
-        outcome: "cancelled",
-        started_at: 0,
-        finished_at: BASE - MIN,
-        duration_ms: 0,
-      },
-    ],
-  };
-
-  const out = buildLockTraceDump(makeInput({ view }));
-  assert.equal(out.rows, 4);
-
-  const absentLine = timingLineForAttempt(out.text, "cancel-absent-started");
-  assert.match(absentLine, /enqueued=/);
-  assert.match(absentLine, /finished=/);
-  assert.match(absentLine, /\bwait=3m\b/);
-  assert.doesNotMatch(absentLine, /\bstarted=/);
-  assert.doesNotMatch(absentLine, /\brun=/);
-
-  const zeroLine = timingLineForAttempt(out.text, "cancel-zero-started");
-  assert.match(zeroLine, /enqueued=/);
-  assert.match(zeroLine, /finished=/);
-  assert.match(zeroLine, /\bwait=1m\b/);
-  assert.doesNotMatch(zeroLine, /\bstarted=/);
-  assert.doesNotMatch(zeroLine, /\brun=/);
-
-  const zeroWaitLine = timingLineForAttempt(out.text, "cancel-zero-wait");
-  assert.match(zeroWaitLine, /\bwait=0ms\b/);
-  assert.doesNotMatch(zeroWaitLine, /\bstarted=/);
-  assert.doesNotMatch(zeroWaitLine, /\brun=/);
-
-  const noEnqueueLine = timingLineForAttempt(out.text, "cancel-no-enqueue");
-  assert.match(noEnqueueLine, /finished=/);
-  assert.doesNotMatch(noEnqueueLine, /\bwait=/);
-  assert.doesNotMatch(noEnqueueLine, /\bstarted=/);
-  assert.doesNotMatch(noEnqueueLine, /\brun=/);
-});
-
-test("history timing handles reversed clocks, zero-duration started runs, and positive fallback durations", () => {
-  const view: LockViewSnapshot = {
-    hosts: [{ id: "local", name: "local", domain: "local", status: "online", slots: [{ key: "default", lane: "default", capacity: 1 }] }],
-    history: [
-      {
-        attempt_id: "reversed-unacquired",
-        host_id: "local",
-        slot: "default",
-        lane: "default",
-        outcome: "cancelled",
-        enqueued_at: BASE - 2 * MIN,
-        started_at: 0,
-        finished_at: BASE - 5 * MIN,
-        duration_ms: 0,
-      },
-      {
-        attempt_id: "reversed-started",
-        host_id: "local",
-        slot: "default",
-        lane: "default",
-        outcome: "pass",
-        enqueued_at: BASE - 2 * MIN,
-        started_at: BASE - 5 * MIN,
-        finished_at: BASE - MIN,
-        duration_ms: 4 * MIN,
-      },
-      {
-        attempt_id: "started-zero-dur-explicit",
-        host_id: "local",
-        slot: "default",
-        lane: "default",
-        outcome: "pass",
-        enqueued_at: BASE - 10 * MIN,
-        started_at: BASE - 8 * MIN,
-        finished_at: BASE - 8 * MIN,
-        duration_ms: 0,
-      },
-      {
-        attempt_id: "started-zero-dur-computed",
-        host_id: "local",
-        slot: "default",
-        lane: "default",
-        outcome: "pass",
-        enqueued_at: BASE - 12 * MIN,
-        started_at: BASE - 11 * MIN,
-        finished_at: BASE - 11 * MIN,
-      },
-      {
-        attempt_id: "positive-fallback-dur",
-        host_id: "local",
-        slot: "default",
-        lane: "default",
-        outcome: "pass",
-        enqueued_at: BASE - 20 * MIN,
-        started_at: 0,
-        finished_at: BASE - 17 * MIN,
-        duration_ms: 250,
-      },
-    ],
-  };
-
-  const out = buildLockTraceDump(makeInput({ view }));
-  assert.equal(out.rows, 5);
-
-  const revUnacq = timingLineForAttempt(out.text, "reversed-unacquired");
-  assert.match(revUnacq, /enqueued=/);
-  assert.match(revUnacq, /finished=/);
-  assert.doesNotMatch(revUnacq, /\bwait=/);
-  assert.doesNotMatch(revUnacq, /\bstarted=/);
-  assert.doesNotMatch(revUnacq, /\brun=/);
-
-  const revStarted = timingLineForAttempt(out.text, "reversed-started");
-  assert.match(revStarted, /started=/);
-  assert.match(revStarted, /\brun=4m\b/);
-  assert.doesNotMatch(revStarted, /\bwait=/);
-
-  const zeroExplicit = timingLineForAttempt(out.text, "started-zero-dur-explicit");
-  assert.match(zeroExplicit, /started=/);
-  assert.match(zeroExplicit, /\bwait=2m\b/);
-  assert.match(zeroExplicit, /\brun=0ms\b/);
-
-  const zeroComputed = timingLineForAttempt(out.text, "started-zero-dur-computed");
-  assert.match(zeroComputed, /started=/);
-  assert.match(zeroComputed, /\bwait=1m\b/);
-  assert.match(zeroComputed, /\brun=0ms\b/);
-
-  const posFallback = timingLineForAttempt(out.text, "positive-fallback-dur");
-  assert.match(posFallback, /\bwait=3m\b/);
-  assert.match(posFallback, /\brun=250ms\b/);
-  assert.doesNotMatch(posFallback, /\bstarted=/);
+test("history timing renders wait, run, and timestamps across unacquired and started edge cases", () => {
+  const cases: Array<[string, Partial<LockItem>, string[], { enq?: boolean; start?: boolean; fin?: boolean }]> = [
+    ["cancel-absent-started", { outcome: "cancelled", enqueued_at: BASE - 5 * MIN, finished_at: BASE - 2 * MIN, duration_ms: 0 }, ["wait=3m"], { enq: true, fin: true }],
+    ["cancel-zero-started", { outcome: "cancelled", enqueued_at: BASE - 4 * MIN, started_at: 0, finished_at: BASE - 3 * MIN }, ["wait=1m"], { enq: true, fin: true }],
+    ["cancel-zero-wait", { outcome: "cancelled", enqueued_at: BASE - 6 * MIN, started_at: 0, finished_at: BASE - 6 * MIN, duration_ms: 0 }, ["wait=0ms"], { enq: true, fin: true }],
+    ["cancel-no-enqueue", { outcome: "cancelled", started_at: 0, finished_at: BASE - MIN, duration_ms: 0 }, [], { fin: true }],
+    ["reversed-unacquired", { outcome: "cancelled", enqueued_at: BASE - 2 * MIN, started_at: 0, finished_at: BASE - 5 * MIN, duration_ms: 0 }, [], { enq: true, fin: true }],
+    ["reversed-started", { outcome: "pass", enqueued_at: BASE - 2 * MIN, started_at: BASE - 5 * MIN, finished_at: BASE - MIN, duration_ms: 4 * MIN }, ["run=4m"], { enq: true, start: true, fin: true }],
+    ["started-zero-dur-explicit", { outcome: "pass", enqueued_at: BASE - 10 * MIN, started_at: BASE - 8 * MIN, finished_at: BASE - 8 * MIN, duration_ms: 0 }, ["wait=2m", "run=0ms"], { enq: true, start: true, fin: true }],
+    ["started-zero-dur-computed", { outcome: "pass", enqueued_at: BASE - 12 * MIN, started_at: BASE - 11 * MIN, finished_at: BASE - 11 * MIN }, ["wait=1m", "run=0ms"], { enq: true, start: true, fin: true }],
+    ["positive-fallback-dur", { outcome: "pass", enqueued_at: BASE - 20 * MIN, started_at: 0, finished_at: BASE - 17 * MIN, duration_ms: 250 }, ["wait=3m", "run=250ms"], { enq: true, fin: true }],
+  ];
+  for (const [id, item, wantTokens, { enq = false, start = false, fin = false }] of cases) {
+    const out = buildLockTraceDump(makeInput({ view: { history: [{ attempt_id: id, host_id: "local", slot: "default", lane: "default", ...item }] } }));
+    assert.equal(out.rows, 1, id);
+    const timing = out.text.match(/^\s+- timing: (.+)$/m)?.[1] ?? "";
+    assert.deepEqual([...timing.matchAll(/\b(?:wait|run)=[^\s,]+/g)].map((m) => m[0]), wantTokens, id);
+    assert.equal(/\benqueued=/.test(timing), enq, `${id} enqueued`);
+    assert.equal(/\bstarted=/.test(timing), start, `${id} started`);
+    assert.equal(/\bfinished=/.test(timing), fin, `${id} finished`);
+  }
 });
