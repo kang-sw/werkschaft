@@ -439,7 +439,14 @@
       "registered_at": "2026-12-14T13:17:37Z"
     },
     "261214-feat-rationale-query-compact-high-signal-output": {
-      "registered_at": "2026-12-14T14:42:53Z"
+      "registered_at": "2026-12-14T14:42:53Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T21:59:40Z"
+      }
     },
     "261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp": {
       "registered_at": "2026-12-14T13:43:47Z",
