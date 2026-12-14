@@ -507,7 +507,7 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 	// an undecodable payload is left to the next listing diff.
 	var claimed sessionKeyRecord
 	if json.Unmarshal(payload, &claimed) == nil {
-		s.lineage(d).noteClaimed(key, claimed.Parent)
+		s.lineage(d).noteClaimed(key, claimed.Parent, claimed.Scope, claimed.Root)
 	}
 	return true, nil
 }

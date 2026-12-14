@@ -1174,7 +1174,7 @@ func TestLineageParentMismatchSkipsAndRepairsEdge(t *testing.T) {
 	assertChildKeys(t, mustChildren(t, s, "mis-lead-00", 0), "mis-own-00")
 
 	// A stale edge: the index claims mis-stray-00 under mis-lead-00.
-	l.repairEdge("mis-stray-00", "mis-lead-00")
+	l.repairEdge("mis-stray-00", "mis-lead-00", "", "")
 	if kids := l.childrenOf("mis-lead-00"); !reflect.DeepEqual(kids, []string{"mis-own-00", "mis-stray-00"}) {
 		t.Fatalf("fixture edge not planted: %v", kids)
 	}

@@ -38,8 +38,9 @@ import (
 //     unreadable key never costs steady-state calls a refresh. A key that
 //     becomes readable is picked up at its next due retry (an in-process
 //     claim is written through at once by noteClaimed).
-//   - Mutable child fields (Root, Scope, Note) are not indexed: children reads
-//     them for visited subtree members only, through the normal record reader.
+//   - Scope and root are claim-time identity for lead discovery. Children
+//     still reads the actual record for every visited subtree member,
+//     including mutable fields such as Note.
 //
 // Persistence: session-lineage.db (session_lineage_db.go) at the cache root
 // caches the edges across processes, so a cold process reads the index plus
@@ -117,6 +118,8 @@ const (
 type lineageRow struct {
 	key    string
 	parent string
+	scope  string
+	root   string
 	legacy bool
 }
 
@@ -493,7 +496,7 @@ func (r *lineageRefresh) run(s *sessionStore, relist, mergeDB bool) error {
 			record, legacy, err := loadRecordWith(l.dirs, key, partKey, nil, read)
 			results = append(results, lineageRead{
 				key: key,
-				row: lineageRow{key: key, parent: record.Parent, legacy: legacy},
+				row: lineageRow{key: key, parent: record.Parent, scope: record.Scope, root: record.Root, legacy: legacy},
 				ok:  err == nil,
 			})
 		}
@@ -556,6 +559,11 @@ func (r *lineageRefresh) merge() {
 		l.counters.dbRowsRead.Add(int64(len(rows)))
 		l.mu.Lock()
 		for _, row := range rows {
+			// Incomplete cache rows must go through the listing diff and
+			// key.json read before they can exclude a lead.
+			if row.scope == "" {
+				continue
+			}
 			if _, known := l.edges[row.key]; known {
 				continue
 			}
@@ -838,21 +846,27 @@ func (l *sessionLineage) childrenOf(parent string) []string {
 // its upsert (mint and AgentKeyStore.ensure, via claimKeyWithPolicyParent).
 // RAM only: no I/O, safe under s.mu. During a refresh the key joins racing.
 // It never opens the index: a store that never refreshes never creates it.
-func (l *sessionLineage) noteClaimed(key, parent string) {
+func (l *sessionLineage) noteClaimed(key, parent, scope, root string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.writeThroughLocked(lineageRow{key: key, parent: parent})
+	l.writeThroughLocked(lineageRow{key: key, parent: parent, scope: scope, root: root})
 }
 
 // repairEdge replaces key's edge with parent after a children walk read a
 // record whose Parent disagrees with the index, and queues the upsert. RAM
 // only; during a refresh the key joins racing.
-func (l *sessionLineage) repairEdge(key, parent string) {
+func (l *sessionLineage) repairEdge(key, parent, scope, root string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	row := lineageRow{key: key, parent: parent}
+	row := lineageRow{key: key, parent: parent, scope: scope, root: root}
 	if old, ok := l.edges[key]; ok {
 		row.legacy = old.legacy
+		if row.scope == "" {
+			row.scope = old.scope
+		}
+		if row.root == "" {
+			row.root = old.root
+		}
 	}
 	l.writeThroughLocked(row)
 }
