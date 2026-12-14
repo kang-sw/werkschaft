@@ -566,16 +566,23 @@ func (c *conv) dropHeld() []wsinbox.Record {
 // (a replayed holder record) applies it to the state alone.
 func (c *conv) apply(ev wslive.Event, quiet ...bool) {
 	replayed := len(quiet) > 0 && quiet[0]
-	c.applyMode(ev, replayed, false)
+	c.applyMode(ev, replayed, false, false)
+}
+
+// applyRAM is apply publishing to the live slot alone (liveWriter.applyRAM):
+// no file is touched, and the change reaches disk with the next snapshot
+// write. An event that produces ring output still takes the file path.
+func (c *conv) applyRAM(ev wslive.Event) {
+	c.applyMode(ev, false, false, true)
 }
 
 // applyCoalesced applies a mapper status whose immediately following TurnEnd
 // is its recovery boundary, avoiding a redundant file-only snapshot rewrite.
 func (c *conv) applyCoalesced(ev wslive.Event, quiet bool) {
-	c.applyMode(ev, quiet, true)
+	c.applyMode(ev, quiet, true, false)
 }
 
-func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd bool) {
+func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd, ramOnly bool) {
 	if ev.Kind == wslive.KindCommands {
 		c.setStatus(func() { c.offeredCommands = slices.Clone(ev.Commands) })
 	}
@@ -654,7 +661,7 @@ func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd bool) {
 	nativeRow := ev.Kind == wslive.KindAgent && wslive.NativeAgentID(ev.AgentID)
 	if quiet {
 		c.live.applyQuiet(ev)
-	} else if nativeRow {
+	} else if nativeRow || ramOnly {
 		c.live.applyRAM(ev)
 	} else if coalesceTurnEnd {
 		c.live.applyCoalesced(ev)

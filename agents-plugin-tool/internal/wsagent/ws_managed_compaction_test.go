@@ -30,9 +30,24 @@ type wsCompactBackend struct {
 	failStartAt  int
 	failAuditErr error
 	logOrder     []string
+	// onStart, when set, runs at the start of each Start, on the caller's
+	// goroutine and without the backend lock.
+	onStart func()
+}
+
+func (b *wsCompactBackend) setOnStart(fn func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.onStart = fn
 }
 
 func (b *wsCompactBackend) Start(_ context.Context, spec StartSpec) (Process, error) {
+	b.mu.Lock()
+	hook := b.onStart
+	b.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	idx := len(b.starts) + 1
@@ -81,6 +96,24 @@ type wsCompactProc struct {
 	failSend     bool
 	failCommand  bool
 	mcpReconnect func()
+	// onClose, when set, runs on the first Close, on the caller's goroutine
+	// and before the process is marked closed.
+	onClose func()
+	// stopErr, when set, is the holder stop failure StopError reports, so the
+	// conversation keeps HolderID and retires it through Holders.Stop.
+	stopErr error
+}
+
+func (p *wsCompactProc) setStopErr(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stopErr = err
+}
+
+func (p *wsCompactProc) setOnClose(fn func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.onClose = fn
 }
 
 func (p *wsCompactProc) Events() <-chan Event { return p.events }
@@ -122,6 +155,13 @@ func (p *wsCompactProc) SetModel(string) error  { return nil }
 func (p *wsCompactProc) SetEffort(string) error { return nil }
 func (p *wsCompactProc) Close() error {
 	p.mu.Lock()
+	hook := p.onClose
+	p.onClose = nil
+	p.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	p.mu.Lock()
 	already := p.closed
 	p.closed = true
 	p.mu.Unlock()
@@ -136,8 +176,12 @@ func (p *wsCompactProc) Close() error {
 func (p *wsCompactProc) HolderInfo() (string, int, bool) { return p.holderID, 1000 + p.idx, true }
 func (p *wsCompactProc) HolderKilled() bool              { return false }
 func (p *wsCompactProc) ReplayUntil(uint64, uint64)      {}
-func (p *wsCompactProc) StopError() error                { return nil }
-func (p *wsCompactProc) Detach() bool                    { return false }
+func (p *wsCompactProc) StopError() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stopErr
+}
+func (p *wsCompactProc) Detach() bool { return false }
 func (p *wsCompactProc) commitAuditCheckpoint(_ context.Context, id wsaudit.SourceID, ev wsaudit.Envelope) error {
 	p.backend.mu.Lock()
 	failErr := p.backend.failAuditErr
@@ -167,6 +211,13 @@ func (p *wsCompactProc) audits() ([]wsaudit.SourceID, []wsaudit.Envelope) {
 
 func newWSCompactTestRunner(t *testing.T, root, backendName, leadMode string, restoreBundle func(string, string, string, RestoreCause, []AgentChild) (string, error)) (*Runner, *wsCompactBackend, string) {
 	t.Helper()
+	return newWSCompactTestRunnerWith(t, root, backendName, leadMode, restoreBundle, nil, nil)
+}
+
+// newWSCompactTestRunnerWith is newWSCompactTestRunner with the runner
+// options adjusted by configure (when set) and notify passed to Start.
+func newWSCompactTestRunnerWith(t *testing.T, root, backendName, leadMode string, restoreBundle func(string, string, string, RestoreCause, []AgentChild) (string, error), configure func(*Options), notify func(replyID, project string)) (*Runner, *wsCompactBackend, string) {
+	t.Helper()
 	cfgOpts := wsconfig.Options{RepoRoot: root, CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
 	if leadMode != "" {
 		r := wsconfig.NewResolver(cfgOpts, nil, nil, nil)
@@ -195,7 +246,7 @@ func newWSCompactTestRunner(t *testing.T, root, backendName, leadMode string, re
 		PermissionModes:  builtin.PermissionModes,
 		Profiles:         builtin.Profiles,
 	}
-	runner := NewRunner(Options{
+	opts := Options{
 		Dir:           t.TempDir(),
 		Config:        cfgOpts,
 		Keys:          &fakeKeys{},
@@ -204,8 +255,12 @@ func newWSCompactTestRunner(t *testing.T, root, backendName, leadMode string, re
 		Log:           os.Stderr,
 		RestoreBundle: restoreBundle,
 		Backends:      map[string]BackendRegistration{backendName: reg},
-	})
-	runner.Start(nil)
+	}
+	if configure != nil {
+		configure(&opts)
+	}
+	runner := NewRunner(opts)
+	runner.Start(notify)
 	t.Cleanup(runner.Close)
 
 	st, err := runner.CreateLead(backendName, root, LeadOptions{})
@@ -1488,7 +1543,13 @@ func installPooledSummary(t *testing.T, r *Runner, p *controlledSummaryPool) {
 
 func pooledTestRunner(t *testing.T, p *controlledSummaryPool) (*Runner, *wsCompactBackend, string, *conv) {
 	t.Helper()
-	r, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendClaude, wsconfig.CompactionModeWS, nil)
+	return pooledTestRunnerWith(t, p, nil, nil)
+}
+
+// pooledTestRunnerWith is pooledTestRunner over newWSCompactTestRunnerWith.
+func pooledTestRunnerWith(t *testing.T, p *controlledSummaryPool, configure func(*Options), notify func(replyID, project string)) (*Runner, *wsCompactBackend, string, *conv) {
+	t.Helper()
+	r, b, id := newWSCompactTestRunnerWith(t, t.TempDir(), BackendClaude, wsconfig.CompactionModeWS, nil, configure, notify)
 	installPooledSummary(t, r, p)
 	if _, err := r.Send(id, "original task"); err != nil {
 		t.Fatal(err)
