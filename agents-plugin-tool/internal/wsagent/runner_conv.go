@@ -153,7 +153,7 @@ type conv struct {
 	cutoverNudge string
 	// cutoverInstructing reports that a turn's instruction prompt is on
 	// its way to the inbox, or in it and not yet taken by a turn: a
-	// worker's done report waits for the turn it starts (holdsReport);
+	// worker's done auto-mail is suppressed while holding (refreshHolding);
 	// loop-owned.
 	cutoverInstructing bool
 	// cutoverQueued: the instruction was admitted to the inbox while
@@ -189,15 +189,10 @@ type conv struct {
 	failure   *wslive.Notice
 	mcpBroken []string
 	// usageLimitSettled: the last turn to settle had a usage-limit alert
-	// (turnSettled), for publish's exhaustion check (quota_hop.go);
-	// exhausted holds that report's notice by pending report id, and
-	// exhaustReport/exhaustNotice by Record.ReportID, until delivered;
+	// (turnSettled), for completeTurn's exhaustion check (quota_hop.go);
 	// parkedReports counts the Record.Reports a hosted lead keeps for its
 	// scheduled continuation (reportsParked). All loop-owned and in-memory.
 	usageLimitSettled bool
-	exhausted         map[string]wslive.Notice
-	exhaustReport     string
-	exhaustNotice     wslive.Notice
 	parkedReports     int
 	// caps is the catalog profile resolved for the process's harness
 	// version and demoted by its init shape (harnessReported); nil for a
@@ -671,29 +666,22 @@ type conv struct {
 	quitting     bool
 	kickDeferred atomic.Bool
 
-	// wmu orders the record writes of update, which other conversations'
-	// goroutines also make (children.go takes a delivered report).
+	// wmu orders the record writes of update.
 	wmu sync.Mutex
 	// recordDirty is guarded by wmu. Only Send's coverage/activity stamp waits;
 	// consumed input and replay-dedupe mutations still persist immediately.
 	recordDirty bool
 
-	// The spawn tree (children.go). settledReport is the pending report id
-	// of the last settled turn, and parentWaits counts the conversation
-	// parent's waits by target, and holding mirrors heldRes != nil; all
-	// three under mu. Loop-owned: heldRes is a
-	// done turn held for its children's reports; steered are the
-	// reports and user messages steered into the running turn and not yet taken
-	// by it, steerSeq the steer commands the process was written and
+	// Derived pending-work flags (refreshHolding) and mid-turn steered messages
+	// (children.go). holding and holdingShell are under mu and refreshed by the
+	// loop. steered are the steers written to the running turn and not yet
+	// taken by it, steerSeq the steer commands the process was written and
 	// steerAnswers how many it answered.
-	settledReport string
-	parentWaits   map[uint64]int
-	holding       bool
-	holdingShell  bool // protected by mu, refreshed by the loop
-	heldRes       *TurnResult
-	steered       []steeredReport
-	steerSeq      int
-	steerAnswers  int
+	holding      bool
+	holdingShell bool // protected by mu, refreshed by the loop
+	steered      []steeredReport
+	steerSeq     int
+	steerAnswers int
 
 	// Summary route/state caches and an in-flight rotation are loop-owned.
 	summaryCache       compactionSummaryCache
@@ -808,7 +796,9 @@ func (c *conv) loop() {
 			c.signalInbox()
 		}
 	}
-	c.reportLast()
+	if c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil && (!c.r.durableProcess(c.rec.Backend) || c.rec.DurableTurn == nil) {
+		c.closeAfterReportLater()
+	}
 	if c.settle() {
 		return
 	}
@@ -820,7 +810,7 @@ func (c *conv) loop() {
 	// trusted holder: publish that before the replay settles it.
 	c.publishAwake(c.wantAwake())
 	c.restoreQuotaContinuation()
-	if c.refreshShellHold() {
+	if c.refreshHolding() {
 		c.watched()
 	}
 	for {
@@ -872,7 +862,7 @@ func (c *conv) loop() {
 		case <-mailDebounceC:
 			c.mailDebounceFired()
 		case <-c.spawnC:
-			if c.refreshShellHold() {
+			if c.refreshHolding() {
 				c.watched()
 			}
 			if c.compactResume && c.r.durableProcess(c.rec.Backend) {
@@ -919,7 +909,9 @@ func (c *conv) loop() {
 			c.kick()
 		case <-bgGraceC:
 			c.bgGraceTimer = nil
-			c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
+			}
 			if !c.turn {
 				c.armIdle()
 				c.restartIfDue()

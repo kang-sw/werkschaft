@@ -31,16 +31,14 @@ import (
 //     machine only. A spawn records the holder as the child's parent
 //     (ParentConversation); its depth (the lead is 0) may not pass
 //     MaxSpawnDepth, and its tier may not pass the holder's own.
-//   - Reports. A child's reported turn waits in its record
-//     (Record.PendingReports) until the runner hands it to the parent:
-//     steered into the parent's running turn, else kept for its next turn
-//     (Record.Reports), which starts at once when none runs. A parent
-//     blocked in a wait on that child takes it as the wait's answer
-//     instead.
-//   - Holds. A conversation's done turn is not reported upstream (no
-//     report, no wait answer) while a child of its own is open: from a
-//     message it was sent until its report reaches the parent, or it
-//     closes. A failed or interrupted turn is never held.
+//   - Reports. A child's settled turns are mailed to its parent
+//     (Options.ChildMail) when the turn fails/interrupts or finishes done
+//     without pending work (holding). A parent waiting synchronously
+//     (Wait) observes c.settled / c.settleC independently of mail delivery.
+//   - Holding. Derived c.holding / c.holdingShell reflect pending work on an
+//     idle non-lead child (background jobs, queued inputs/mail/reports,
+//     cutover/compaction continuation, or open children) and suppress
+//     interim TurnDone auto-mail without holding a suppressed body.
 //   - Close. Closing a conversation closes its open descendants first,
 //     deepest first. A process stop (idle, settings, the stop route) does
 //     not: a child's report resumes the stopped parent. A finished child
@@ -423,109 +421,11 @@ func (c *conv) isClosed() bool {
 	return c.closed
 }
 
-// newReportID tells one pending report from another.
+// newReportID generates a short random identifier.
 func newReportID() string {
 	raw := make([]byte, 8)
 	_, _ = rand.Read(raw)
 	return hex.EncodeToString(raw)
-}
-
-// deliverLater hands conversation id's pending reports to its parent off
-// the caller's goroutine: the handover runs in the parent's loop, and no
-// loop waits on another's.
-func (r *Runner) deliverLater(id string) {
-	r.mu.Lock()
-	if r.closing {
-		r.mu.Unlock()
-		return
-	}
-	r.wg.Add(1)
-	r.mu.Unlock()
-	go func() {
-		defer r.wg.Done()
-		r.deliver(id)
-	}()
-}
-
-// deliver hands open conversation id's pending reports
-// (Record.PendingReports) to its open conversation parent, taking them
-// from the child's record in the same step of the parent's loop, so the
-// parent never reads the child with a report in neither place
-// (holdsReport). That step runs inside a step of the child's own loop,
-// which waits for it: the child's record is its loop's to copy unlocked,
-// so the take must not overlap the loop's other work. Neither loop waits
-// on another conversation's loop elsewhere, and a parent is never its
-// child's descendant, so the nesting cannot cycle. A report whose parent
-// is closed or unknown, or whose own conversation closed, stays where it
-// is. A usage-limit failure's report goes to the nearest ancestor whose
-// quota is not out instead, as its exhaustion report (quota_hop.go).
-func (r *Runner) deliver(id string) {
-	child := r.convKnown(id)
-	if child == nil {
-		return
-	}
-	rec := child.record()
-	if len(rec.PendingReports) == 0 || rec.Parent == nil || rec.Parent.Kind != ParentConversation {
-		return
-	}
-	ready := func(p PendingReport) bool { return r.collectionReportReady(id, p.ID) }
-	if !slices.ContainsFunc(rec.PendingReports, ready) {
-		return
-	}
-	parent := r.convKnown(rec.Parent.ReplyID)
-	if parent == nil {
-		return
-	}
-	// Read before either loop step: the last handed report carries the
-	// child's unreleased-worktree block, current as of this delivery.
-	nudge := r.worktreeNudge(rec)
-	child.do(func() {
-		if child.closed {
-			return
-		}
-		texts := child.routeExhausted(parent)
-		child.prepareCollectionReports(texts)
-		if !slices.ContainsFunc(child.rec.PendingReports, ready) {
-			return
-		}
-		parent.do(func() {
-			if parent.closed {
-				return
-			}
-			taken := child.takePendingReports(ready)
-			// The parent's waiting mail (a child's mailbox.send report the
-			// debounce holds) goes in the same wake, ahead of the reports.
-			parent.takeReportsWithMail(child.reportTexts(taken, nudge, func(id string) string { return texts[id] }))
-		})
-	})
-}
-
-// deliverPending hands every open conversation's pending reports to its
-// parent: after a daemon start loaded them all, since a child loaded
-// before its parent found none to hand them to.
-func (r *Runner) deliverPending() {
-	type entry struct {
-		id string
-		c  *conv
-	}
-	r.mu.Lock()
-	snap := make([]entry, 0, len(r.convs))
-	for id, c := range r.convs {
-		snap = append(snap, entry{id: id, c: c})
-	}
-	r.mu.Unlock()
-	var ids []string
-	for _, e := range snap {
-		e.c.mu.Lock()
-		pending := len(e.c.rec.PendingReports) > 0
-		e.c.mu.Unlock()
-		if pending {
-			ids = append(ids, e.id)
-		}
-	}
-	for _, id := range ids {
-		r.deliverLater(id)
-	}
 }
 
 // steeredReport is a report or user message steered into the running turn:
@@ -583,10 +483,35 @@ func (c *conv) steerWorker() {
 		return
 	}
 	// A worker's drain covers every send so far (Drained), so it cannot
-	// leave a held notice behind: while notices wait (holdsNotices) or a
-	// permission/question prompt is pending (holdsSteer), steered messages wait.
-	if c.holdsNotices(ctl) || c.holdsSteer(ctl) || len(c.rec.Reports) > 0 || len(c.rec.Mail) > 0 {
+	// leave a held notice behind: while notices wait (holdsNotices), a
+	// permission/question prompt is pending (holdsSteer), or unconsumed
+	// steers/notices remain in Record.Reports, steered messages wait.
+	if c.holdsNotices(ctl) || c.holdsSteer(ctl) || len(c.rec.Reports) > 0 {
 		return
+	}
+	if len(c.rec.Mail) > 0 {
+		steered := 0
+		for _, text := range c.rec.Mail {
+			if !c.steerMail(ClaimedMail{Text: text}) {
+				break
+			}
+			steered++
+		}
+		if steered > 0 {
+			remaining := len(c.rec.Mail) - steered
+			if remaining == 0 {
+				c.heldSenders = nil
+				c.update(func(rec *Record) { rec.Mail = nil })
+			} else {
+				if len(c.heldSenders) > remaining {
+					c.heldSenders = slices.Clone(c.heldSenders[len(c.heldSenders)-remaining:])
+				}
+				c.update(func(rec *Record) { rec.Mail = slices.Clone(rec.Mail[steered:]) })
+			}
+		}
+		if len(c.rec.Mail) > 0 {
+			return
+		}
 	}
 	if p, ok := c.proc.(durableSteerProcess); ok && c.rec.DurableTurn != nil {
 		c.steerDurableInbox(p)
@@ -623,13 +548,10 @@ func (c *conv) steerWorker() {
 		rec.Drained = covered
 		recordWorkerInstruction(rec, workerInstruction)
 	})
-	c.takeSteerLive(partsText(parts), covered, liveEvents(parts))
-	if steeredGenuine(recs) {
-		c.noteGenuineSteer()
-	}
+	c.takeSteerLiveWith(partsText(parts), covered, liveEvents(parts), steeredGenuine(recs))
 }
 
-// takeReport takes a child's report into the conversation: steered into
+// takeReport takes a report or notice into the conversation: steered into
 // the running turn when its harness takes a message mid-turn and tells
 // which it took (reportSteerer), else kept for its next turn
 // (Record.Reports), which starts now when none runs. It runs in the loop.
@@ -644,14 +566,22 @@ func (c *conv) takeSteer(text string, mark uint64) {
 // takeSteerLive is takeSteer with the ring's account of text (liveEvents),
 // for a steer whose parts are not all the user's own.
 func (c *conv) takeSteerLive(text string, mark uint64, live []wslive.Event) {
+	c.takeSteerLiveWith(text, mark, live, false)
+}
+
+func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, genuine bool) {
 	if c.r.durableProcess(c.rec.Backend) {
 		if p, ok := c.proc.(durableSteerProcess); ok && c.turn && c.rec.DurableTurn != nil && !c.rec.Lead &&
-			!c.wrapHold && c.compactPending == nil && !c.compacting && !c.compactCommand && !c.compactInternalTurn {
+			!c.wrapHold && c.compactPending == nil && !c.compacting && !c.compactCommand &&
+			!c.turnAlarmCheckOnly && (genuine || !c.compactInternalTurn) {
 			queued := false
 			c.admitInput(func() {
 				queued = c.queueDurableSteer(p, durableSteer{Text: text, Mark: mark}, nil, live)
 			})
 			if queued {
+				if genuine {
+					c.noteGenuineSteer()
+				}
 				return
 			}
 		}
@@ -663,7 +593,9 @@ func (c *conv) takeSteerLive(text string, mark uint64, live []wslive.Event) {
 		c.changed(false)
 		return
 	}
-	if st := controlsFor(c.proc).reports; st != nil && c.turn && !c.rec.Lead && !c.replaying && !c.wrapHold && c.compactPending == nil && !c.compacting && !c.compactCommand && !c.compactInternalTurn {
+	if st := controlsFor(c.proc).reports; st != nil && c.turn && !c.rec.Lead && !c.replaying &&
+		!c.wrapHold && c.compactPending == nil && !c.compacting && !c.compactCommand &&
+		!c.turnAlarmCheckOnly && (genuine || !c.compactInternalTurn) {
 		// Persist before the backend write. A holder can accept the steer and
 		// outlive this daemon before its acknowledgement reaches the runner.
 		c.steerSeq++
@@ -677,6 +609,9 @@ func (c *conv) takeSteerLive(text string, mark uint64, live []wslive.Event) {
 			err = checkoutReleasedRefusal(refusedBy)
 		}
 		if err == nil {
+			if genuine {
+				c.noteGenuineSteer()
+			}
 			c.applyLive(live)
 			c.changed(false)
 			return
@@ -905,142 +840,6 @@ func (c *conv) saveSteered() {
 	})
 }
 
-// holdsReport reports whether a done turn of the conversation waits for
-// running background tasks or its children: background work still running on
-// a worker (a harness background task, or a hosted exec job it owns), an
-// exec cutover instruction a worker's turn owes and no turn took yet
-// (sendCutoverInstruction), an unread or queued exec completion notice not
-// refused by wake admission, a child's report it holds and no turn took yet
-// (steered and not taken, or kept for the next turn), or a child of its own
-// that is open (openChildOf). It runs in the loop.
-func (c *conv) holdsReport() bool {
-	return c.shellHoldsReport() || c.otherWorkHoldsReport() || c.hasOpenReportChild()
-}
-
-func (c *conv) shellHoldsReport() bool {
-	return !c.rec.Lead && (c.bgTasks > 0 || c.bgGraceTimer != nil || c.ownsLiveExec())
-}
-
-func (c *conv) otherWorkHoldsReport() bool {
-	return (!c.rec.Lead && (c.cutoverNudge != "" || c.cutoverInstructing)) ||
-		len(c.steered) > 0 || len(c.rec.Reports) > 0 || c.compactHoldsReport() ||
-		c.pendingExecNoticeHoldsReport()
-}
-
-// pendingExecNoticeHoldsReport reports whether an unread or queued exec
-// completion notice awaits a turn in memory without touching disk. Ordinary
-// user/mail sends do not hold an already-completed turn's report. A refused
-// wake leaves the conversation asleep, so it releases any held report instead
-// of holding.
-func (c *conv) pendingExecNoticeHoldsReport() bool {
-	if c.rec.Lead {
-		return false
-	}
-	c.mu.Lock()
-	wakeRefused := c.wakeRefused
-	heldExec := c.heldExec
-	queuedExec := slices.ContainsFunc(c.rec.Queued, func(q QueuedInput) bool { return q.Exec })
-	c.mu.Unlock()
-	return !wakeRefused && (heldExec > 0 || queuedExec)
-}
-
-func (c *conv) hasOpenReportChild() bool {
-	ref := ParentRef{Kind: ParentConversation, ReplyID: c.rec.ReplyID}
-	c.r.mu.Lock()
-	var kids []*conv
-	if c.r.childrenIndex != nil {
-		for id := range c.r.childrenIndex[ref] {
-			if k := c.r.convs[id]; k != nil && k != c {
-				kids = append(kids, k)
-			}
-		}
-	} else {
-		for _, k := range c.r.convs {
-			if k != c {
-				kids = append(kids, k)
-			}
-		}
-	}
-	c.r.mu.Unlock()
-	for _, k := range kids {
-		if k.openChildOf(ref) {
-			return true
-		}
-	}
-	return false
-}
-
-// refreshShellHold mirrors the hold reason for snapshot readers. The loop owns
-// report bookkeeping, so it computes the reason before publishing it under mu.
-func (c *conv) refreshShellHold() bool {
-	if c.heldRes == nil {
-		return false
-	}
-	shellOnly := c.shellHoldsReport() && !c.otherWorkHoldsReport() && !c.hasOpenReportChild()
-	c.mu.Lock()
-	changed := c.holdingShell != shellOnly
-	c.holdingShell = shellOnly
-	c.mu.Unlock()
-	return changed
-}
-
-// openChildOf reports whether the conversation is an open child of parent:
-// a message was sent it that no settled turn covered yet and the page did
-// not cancel (voidCancelled), a turn of it runs or is held for its own
-// children, or a report of it waits to be handed over. A closed child is not open. A settle clears TurnOpen and
-// adds the pending report in one record update (publish), so no read
-// falls between them.
-func (c *conv) openChildOf(parent ParentRef) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed || c.rec.Parent == nil || *c.rec.Parent != parent {
-		return false
-	}
-	// Input a refused wake keeps (wakeRefused) is asleep: it holds no
-	// report of the parent's.
-	return c.rec.TurnOpen || len(c.rec.PendingReports) > 0 || c.holding || c.bgTasks > 0 ||
-		!c.wakeRefused && (len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || c.sends > max(c.settled.mark, c.voided))
-}
-
-// releaseHeld reports the done turn held for the children (settleTurn)
-// once nothing is left to wait for: a child closed with its report never
-// sent. It runs in the loop.
-func (c *conv) releaseHeld() {
-	if c.heldRes == nil || c.turn || c.closed {
-		return
-	}
-	if c.holdsReport() {
-		if c.refreshShellHold() {
-			c.watched()
-		}
-		return
-	}
-	res := *c.heldRes
-	if !c.r.durableProcess(c.rec.Backend) {
-		c.hold(nil)
-	}
-	c.publish(res, false)
-}
-
-// releaseLater releases conversation id's done turn held for its
-// children (releaseHeld) off the caller's goroutine, which may be another
-// conversation's loop: no loop waits on another's.
-func (r *Runner) releaseLater(id string) {
-	r.mu.Lock()
-	if r.closing {
-		r.mu.Unlock()
-		return
-	}
-	r.wg.Add(1)
-	r.mu.Unlock()
-	go func() {
-		defer r.wg.Done()
-		if c := r.resident(id); c != nil {
-			c.do(c.releaseHeld)
-		}
-	}()
-}
-
 // descendsFrom reports whether a record with parent p is a descendant edge of
 // the walk below.
 // Retained name check: legacy Pi history and wire tool names (TestRetiredPiListUsesCallerOwnership).
@@ -1101,13 +900,9 @@ func (r *Runner) descendants(id string) []string {
 // turn to answer it and before it blocks.
 var waitChecked func()
 
-// wait is Wait. asParent marks the wait as the conversation parent's own
-// (the token route's): a turn that settles while it waits is handed to no
-// other path (publish), and a settled turn it answers with takes that
-// turn's pending report, so the wait's answer is the report's delivery.
-// A turn whose report the runner already handed to the parent answers
-// such a wait with its status alone, marked Delivered.
-func (r *Runner) wait(ctx context.Context, id string, timeout time.Duration, asParent bool) (TurnResult, error) {
+// wait is Wait. It waits for a settled turn covering the messages sent when
+// Wait was called, independently of parent mail delivery.
+func (r *Runner) wait(ctx context.Context, id string, timeout time.Duration, _ bool) (TurnResult, error) {
 	if r.isParked(id) {
 		r.unpark(id)
 	}
@@ -1117,7 +912,7 @@ func (r *Runner) wait(ctx context.Context, id string, timeout time.Duration, asP
 	rec, closed := r.loadClosedRecord(id)
 	switch {
 	case closed:
-		return closedTurn(rec, asParent), nil
+		return closedTurn(rec), nil
 	case !open:
 		return TurnResult{}, errUnknown
 	}
@@ -1125,67 +920,30 @@ func (r *Runner) wait(ctx context.Context, id string, timeout time.Duration, asP
 	defer timer.Stop()
 	c.mu.Lock()
 	target := c.sends
-	if asParent {
-		if c.parentWaits == nil {
-			c.parentWaits = map[uint64]int{}
-		}
-		c.parentWaits[target]++
-	}
 	c.mu.Unlock()
 	// settled is the turn that answers the wait, if one settled, else the
 	// channel the next settle closes and whether the conversation ended.
 	// One mu hold reads them all, so no settle falls between the check
-	// and the channel. The wait's registration leaves in the same hold,
-	// when a turn answers it or the wait is leaving, so a settle that
-	// counted the wait is always the answer.
-	settled := func(leaving bool) (res TurnResult, ok bool, next chan struct{}, ended bool) {
+	// and the channel.
+	settled := func() (res TurnResult, ok bool, next chan struct{}, ended bool) {
 		c.mu.Lock()
-		last, report := c.settled, c.settledReport
+		last := c.settled
 		next, ended = c.settleC, c.closed
 		ok = last.n > 0 && last.mark >= target
-		if asParent && (ok || leaving) {
-			c.unwait(target)
-		}
 		c.mu.Unlock()
 		if !ok {
 			return TurnResult{}, false, next, ended
 		}
-		if asParent && report != "" {
-			// The turn's report is this wait's to deliver only while it
-			// still waits in the record: one the runner took meanwhile
-			// already reached the parent, so the answer says so instead
-			// of repeating it.
-			// The take runs in the child's loop, whose record copies it
-			// must not overlap (deliver); a loop that ended copies none.
-			handed := false
-			take := func() {
-				c.update(func(rec *Record) {
-					n := len(rec.PendingReports)
-					rec.PendingReports = slices.DeleteFunc(rec.PendingReports, func(p PendingReport) bool { return p.ID == report })
-					handed = len(rec.PendingReports) == n
-				})
-				if !handed {
-					c.forgetCollectionReport(report)
-					last.collectionMember.noReport()
-				}
-			}
-			if !c.do(take) {
-				take()
-			}
-			if handed {
-				last.Message, last.Error, last.Delivered = "", "", true
-			}
-		}
 		return last, true, nil, false
 	}
 	end := func(status string) (TurnResult, error) {
-		if res, ok, _, _ := settled(true); ok {
+		if res, ok, _, _ := settled(); ok {
 			return res, nil
 		}
 		return TurnResult{ID: id, Status: status}, nil
 	}
 	for {
-		res, ok, ch, ended := settled(false)
+		res, ok, ch, ended := settled()
 		if ok {
 			return res, nil
 		}
@@ -1210,74 +968,12 @@ func (r *Runner) wait(ctx context.Context, id string, timeout time.Duration, asP
 	}
 }
 
-// closedTurn answers a wait on closed conversation rec: its last reported
-// turn when that turn took every message sent it, since a child may be
-// closed (a dashboard close) before its parent asks, else
-// TurnClosed. As for an open child, a conversation parent's wait gets the
-// turn marked Delivered when the runner handed its report over, and in
-// full when a wait of its own took it; a report still pending stays there
-// for a reopened child to deliver.
-func closedTurn(rec Record, asParent bool) TurnResult {
+// closedTurn answers a wait on closed conversation rec: its last settled
+// turn status when that stamp took every message sent it, else TurnClosed.
+func closedTurn(rec Record) TurnResult {
 	last := rec.LastTurn
-	if last == nil || last.Mark < rec.Sends {
+	if last == nil || last.Mark < rec.Sends || last.Result.Status == "" {
 		return TurnResult{ID: rec.ReplyID, Status: TurnClosed}
 	}
-	res := last.Result
-	if asParent && last.ID != "" {
-		if slices.ContainsFunc(rec.PendingReports, func(p PendingReport) bool { return p.ID == last.ID }) {
-			return TurnResult{ID: rec.ReplyID, Status: TurnClosed}
-		}
-		res.Message, res.Error, res.Delivered = "", "", true
-	}
-	return res
-}
-
-// unwait ends a conversation parent's wait for target. Under mu, once per
-// wait: in the settled check that answers it, or in the one it leaves
-// through.
-func (c *conv) unwait(target uint64) {
-	if c.parentWaits[target]--; c.parentWaits[target] <= 0 {
-		delete(c.parentWaits, target)
-	}
-}
-
-// parentWaitTakes reports whether a conversation parent's wait answers with
-// a turn covering mark sends. Under mu.
-func (c *conv) parentWaitTakes(mark uint64) bool {
-	for target, n := range c.parentWaits {
-		if n > 0 && target <= mark {
-			return true
-		}
-	}
-	return false
-}
-
-// ReportText is a settled turn's report as its parent reads it (a lead's
-// completion mail, a Pi worker's steered message or turn): a head naming
-// the child and how its turn ended, then its final assistant message, then
-// any unreleased-worktree block (TurnReport.WorktreeNudge).
-func ReportText(rep TurnReport) string {
-	return reportBody(rep) + rep.WorktreeNudge
-}
-
-func reportBody(rep TurnReport) string {
-	if rep.Text != "" {
-		return rep.Text
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "[subagent %s", AgentAddress(rep.Result.ID))
-	if label := rep.Child.Label; label != "" {
-		fmt.Fprintf(&b, " %q", label)
-	}
-	fmt.Fprintf(&b, "] turn %s", rep.Result.Status)
-	if rep.Result.Error != "" {
-		fmt.Fprintf(&b, ": %s", strings.Join(strings.Fields(rep.Result.Error), " "))
-	}
-	b.WriteString("\n")
-	if rep.Result.Message != "" {
-		b.WriteString("\n" + rep.Result.Message + "\n")
-	} else if rep.Result.Status == TurnDone {
-		b.WriteString("\n(no final message)\n")
-	}
-	return b.String()
+	return TurnResult{ID: rec.ReplyID, Status: last.Result.Status}
 }
