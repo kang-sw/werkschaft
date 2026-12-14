@@ -114,7 +114,7 @@ func TestRemoteClaimAdapterDescendantInheritsFD3(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	if err := listener.SetDeadline(wstestutil.Deadline(t, 15*time.Second)); err != nil {
+	if err := listener.SetDeadline(wstestutil.WaitDeadline(t)); err != nil {
 		t.Fatal(err)
 	}
 	env := append(remoteWithoutPayloadPrivateEnv(os.Environ()), remotePayloadLockEnv+"="+path)
@@ -128,7 +128,7 @@ func TestRemoteClaimAdapterDescendantInheritsFD3(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(wstestutil.Deadline(t, 15*time.Second)); err != nil {
+	if err := conn.SetDeadline(wstestutil.WaitDeadline(t)); err != nil {
 		t.Fatal(err)
 	}
 	reader := bufio.NewReader(conn)

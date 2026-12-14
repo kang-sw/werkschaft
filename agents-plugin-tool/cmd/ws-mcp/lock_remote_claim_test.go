@@ -94,7 +94,7 @@ func claimTestProfile(t *testing.T, root string) string {
 // assertion over a known completed boundary, not a time-based negative check.
 func claimTestSyncing(t *testing.T, p *remoteWorkerProcess) (wslockremote.Control, []string) {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 30*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	var notices []string
 	for {

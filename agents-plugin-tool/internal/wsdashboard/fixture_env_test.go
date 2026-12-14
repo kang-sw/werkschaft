@@ -100,8 +100,11 @@ func dashboardTestControlEnv(key string) bool {
 	return false
 }
 
-func TestDashboardTestControlEnvAllowsWaitTimeout(t *testing.T) {
+func TestControlEnvPreservesTestWaitTimeout(t *testing.T) {
 	if !dashboardTestControlEnv("WS_TEST_WAIT_TIMEOUT") {
 		t.Fatal(`dashboardTestControlEnv("WS_TEST_WAIT_TIMEOUT") = false, want true`)
+	}
+	if dashboardTestControlEnv("WS_UNRELATED_SCRUB_CHECK") {
+		t.Fatal(`dashboardTestControlEnv("WS_UNRELATED_SCRUB_CHECK") = true, want false`)
 	}
 }

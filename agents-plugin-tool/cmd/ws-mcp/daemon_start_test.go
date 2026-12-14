@@ -12,6 +12,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wssplash"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDesktopPredecessor(t *testing.T) {
@@ -83,7 +84,7 @@ func TestDaemonStartStarterLockOwnership(t *testing.T) {
 		if _, present := os.LookupEnv(marker); present {
 			t.Fatal("starter marker would leak to the child")
 		}
-		ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		ctx, cancel := context.WithDeadline(ctx, wstestutil.WaitDeadline(t))
 		defer cancel()
 		outcome, err := wsdashboard.Ensure(ctx, opts)
 		if outcome != wsdashboard.OutcomeRunning || err != nil {

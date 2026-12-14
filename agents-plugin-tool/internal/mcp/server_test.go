@@ -117,6 +117,18 @@ func TestInheritedWSEnvIsScrubbed(t *testing.T) {
 	}
 }
 
+func TestScrubInheritedWSEnvPreservesTestWaitTimeout(t *testing.T) {
+	t.Setenv("WS_TEST_WAIT_TIMEOUT", "42s")
+	t.Setenv("WS_UNRELATED_SCRUB_CHECK", "drop")
+	scrubInheritedWSEnv(inheritedWSEnvExemptions...)
+	if got := os.Getenv("WS_TEST_WAIT_TIMEOUT"); got != "42s" {
+		t.Fatalf("WS_TEST_WAIT_TIMEOUT = %q, want %q", got, "42s")
+	}
+	if got := os.Getenv("WS_UNRELATED_SCRUB_CHECK"); got != "" {
+		t.Fatalf("WS_UNRELATED_SCRUB_CHECK = %q, want empty", got)
+	}
+}
+
 func toolPropertiesByName(t *testing.T, listLine, toolName string) map[string]any {
 	t.Helper()
 	var listResp map[string]any

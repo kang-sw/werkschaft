@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func callServerTool(t *testing.T, s *mcp.Server, id int, key, name string, args map[string]any) string {
@@ -154,6 +155,8 @@ func TestDaemonWorkerNotesWiringWarmCacheAndLiveUpdates(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AgentSpawn(%q): %v", prompt, err)
 		}
+		timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+		defer timer.Stop()
 		select {
 		case spec := <-backend.starts:
 			raw, err := os.ReadFile(spec.Instructions)
@@ -161,7 +164,7 @@ func TestDaemonWorkerNotesWiringWarmCacheAndLiveUpdates(t *testing.T) {
 				t.Fatalf("read instructions %q: %v", spec.Instructions, err)
 			}
 			return string(raw)
-		case <-time.After(5 * time.Second):
+		case <-timer.C:
 			t.Fatalf("timed out waiting for backend start (%q)", prompt)
 			return ""
 		}

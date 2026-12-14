@@ -579,12 +579,14 @@ func TestPooledSummarySwitchUsesDestinationTuples(t *testing.T) {
 	primary := awaitSummaryRequest(t, pool)
 	close(pool.release)
 	repair := awaitSummaryRequest(t, pool)
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("switch did not finish")
 	}
 	// The rejected pass earns one repair on the destination's summary tuple,

@@ -3,14 +3,12 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -37,7 +35,7 @@ func runPickerMounted(t *testing.T, p *pickerLifecycleFixture, id, mode string, 
 	if err := os.WriteFile(input, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/companion-picker.browser.cjs", input)
 	cmd.Env = append(os.Environ(), "WS_PLAYWRIGHT_MODULE="+pickerPlaywrightModule)

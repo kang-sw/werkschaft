@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -21,7 +20,7 @@ func TestLockControllerUsesAnchorAndLegacyPeer(t *testing.T) {
 	ready, done := make(chan struct{}), make(chan struct{})
 	stops := make(chan os.Signal, 1)
 	diagnostic := newControllerCapture()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	code := -1
 	go func() {
