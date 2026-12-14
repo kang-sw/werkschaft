@@ -506,10 +506,14 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 .rail .wthd .wt-rollup-ebn .i { width: 11px; height: 11px; color: var(--ebn-accent); }
 
 /* User-origin exec badges use the green play glyph; #i-play has no fill in sprite.svg. */
-.rail { --ubn-accent: var(--wb-ok); }
-.rail .ubn .i { color: var(--ubn-accent); fill: currentColor; stroke: none; }
+.rail { --ubn-accent: #86e39f; --ubn-glow: rgb(134 227 159 / .32); }
+:root[data-theme="light"] .rail { --ubn-accent: var(--wb-ok); --ubn-glow: transparent; }
+.rail .ubn { padding-right: 3.5px; }
+.rail .ubn[data-digits="2"] { padding-right: 7.5px; }
+.rail .ubn[data-digits="3"] { padding-right: 11.5px; }
+.rail .ubn .i { width: 14.5px; height: 14.5px; color: var(--ubn-accent); fill: currentColor; stroke: none; filter: drop-shadow(0 0 2px var(--ubn-glow)); }
 .rail .wt-rollup-ubn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--wb-fg); }
-.rail .wthd .wt-rollup-ubn .i { width: 11px; height: 11px; color: var(--ubn-accent); fill: currentColor; stroke: none; }
+.rail .wthd .wt-rollup-ubn .i { width: 11.5px; height: 11.5px; color: var(--ubn-accent); fill: currentColor; stroke: none; filter: drop-shadow(0 0 1.5px var(--ubn-glow)); }
 
 /* Open asks retain the shared counter geometry and a distinct warm ink. */
 .rail { --rail-ask: #f58634; --rail-ask-glow: rgb(245 134 52 / .25); }
