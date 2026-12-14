@@ -1134,3 +1134,147 @@ func TestActivityMarkTouchThrottleAndCleanup(t *testing.T) {
 		t.Fatal("activity mark operations must not create legacy directories")
 	}
 }
+
+func TestTouchGuardBoundedGrowthAndEvictionThrottle(t *testing.T) {
+	t.Run("stale_evicted_before_active_chunk", func(t *testing.T) {
+		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+		now := time.Now().Truncate(time.Second)
+		s := newSessionStore()
+		g := s.touchState()
+
+		half := touchGuardMaxEntries / 2
+		for i := range half {
+			s.recordLastTouched(fmt.Sprintf("stale-key-%04d", i), now.Add(-touchGuardWindow))
+		}
+		for i := range touchGuardMaxEntries - half {
+			s.recordLastTouched(fmt.Sprintf("active-key-%04d", i), now)
+		}
+		if got := len(g.lastTouched); got != touchGuardMaxEntries {
+			t.Fatalf("pre-overflow len(lastTouched) = %d, want %d", got, touchGuardMaxEntries)
+		}
+
+		s.recordLastTouched("fresh-overflow-00", now)
+		wantLen := (touchGuardMaxEntries - half) + 1
+		if got := len(g.lastTouched); got != wantLen {
+			t.Fatalf("post-stale-sweep len(lastTouched) = %d, want %d", got, wantLen)
+		}
+		if _, ok := g.lastTouched["fresh-overflow-00"]; !ok {
+			t.Fatal("fresh-overflow-00 missing after stale sweep")
+		}
+		if _, ok := g.lastTouched["active-key-0000"]; !ok {
+			t.Fatal("active-key-0000 was evicted even though stale entries freed capacity")
+		}
+		if _, ok := g.lastTouched["stale-key-0000"]; ok {
+			t.Fatal("stale-key-0000 was not swept at capacity")
+		}
+	})
+
+	t.Run("amortized_chunk_trim_and_eviction_does_not_bypass_db_throttle", func(t *testing.T) {
+		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+		now := time.Now().Truncate(time.Second)
+		s := newSessionStore()
+		s.now = func() time.Time { return now }
+
+		trackedKey, err := s.mint("/work", roleLead, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := s.dirs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		seedMtime := now.Add(-10 * time.Minute)
+		sessionTestSetTouched(t, s, trackedKey, seedMtime)
+		sessionTestExec(t, s, trackedKey, `
+			CREATE TABLE test_activity_updates (seq INTEGER PRIMARY KEY AUTOINCREMENT, touched_at INTEGER);
+			CREATE TRIGGER test_activity_counter AFTER UPDATE OF last_touched_at ON sessions
+			BEGIN
+				INSERT INTO test_activity_updates (touched_at) VALUES (NEW.last_touched_at);
+			END;`)
+		touchUpdates := func() int {
+			var n int
+			if err := s.withSessionDB(d, func(db *sessionDB) error {
+				db.mu.Lock()
+				defer db.mu.Unlock()
+				return db.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM test_activity_updates`).Scan(&n)
+			}); err != nil {
+				t.Fatalf("count touch updates: %v", err)
+			}
+			return n
+		}
+
+		// Cold touch warms trackedKey in lastTouched without writing last_touched_at.
+		s.touch(d, trackedKey)
+		if got := touchUpdates(); got != 0 {
+			t.Fatalf("cold touch ran %d updates, want 0", got)
+		}
+
+		g := s.touchGuard(d)
+		for i := 0; len(g.lastTouched) < touchGuardMaxEntries; i++ {
+			s.recordLastTouched(fmt.Sprintf("fill-key-%05d", i), now)
+		}
+		if got := len(g.lastTouched); got != touchGuardMaxEntries {
+			t.Fatalf("filled len(lastTouched) = %d, want %d", got, touchGuardMaxEntries)
+		}
+
+		// Inserting one more active key trims a chunk amortized at capacity.
+		s.recordLastTouched("chunk-trigger-00", now)
+		wantAfterTrim := touchGuardMaxEntries - touchGuardEvictChunk + 1
+		if got := len(g.lastTouched); got != wantAfterTrim {
+			t.Fatalf("len(lastTouched) after chunk trim = %d, want %d", got, wantAfterTrim)
+		}
+
+		// Keep inserting active keys until trackedKey is evicted from lastTouched,
+		// verifying the map never exceeds touchGuardMaxEntries.
+		evicted := false
+		for i := range 128 * touchGuardEvictChunk {
+			s.recordLastTouched(fmt.Sprintf("churn-key-%06d", i), now)
+			if got := len(g.lastTouched); got > touchGuardMaxEntries {
+				t.Fatalf("len(lastTouched) = %d exceeded cap %d", got, touchGuardMaxEntries)
+			}
+			if _, ok := g.lastTouched[trackedKey]; !ok {
+				evicted = true
+				break
+			}
+		}
+		if !evicted {
+			t.Fatalf("trackedKey %s was not evicted after churn", trackedKey)
+		}
+
+		// Touching the evicted key within touchGuardWindow is a SQL cache miss
+		// and must NOT write last_touched_at.
+		s.touch(d, trackedKey)
+		if got := touchUpdates(); got != 0 {
+			t.Fatalf("touch after cache eviction ran %d updates, want 0", got)
+		}
+		if got := sessionTestTouched(t, s, trackedKey); !got.Equal(seedMtime) {
+			t.Fatalf("touch after eviction altered last_touched_at: got %v want %v", got, seedMtime)
+		}
+		if _, ok := g.lastTouched[trackedKey]; !ok {
+			t.Fatal("touch after eviction did not re-warm trackedKey in lastTouched")
+		}
+
+		// Fill back to capacity and exercise the optimistic touch() insertion path.
+		for i := 0; len(g.lastTouched) < touchGuardMaxEntries; i++ {
+			s.recordLastTouched(fmt.Sprintf("opt-fill-%05d", i), now)
+		}
+		optKey, err := s.mint("/work", roleLead, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.touch(d, optKey)
+		if got := len(g.lastTouched); got > touchGuardMaxEntries {
+			t.Fatalf("len(lastTouched) after optimistic touch = %d, exceeded cap %d", got, touchGuardMaxEntries)
+		}
+		if _, ok := g.lastTouched[optKey]; !ok {
+			t.Fatal("optimistic touch key missing from lastTouched")
+		}
+
+		// After touchGuardWindow elapses, touching trackedKey updates last_touched_at once.
+		now = seedMtime.Add(touchGuardWindow)
+		s.touch(d, trackedKey)
+		if got := touchUpdates(); got != 1 {
+			t.Fatalf("post-window touch ran %d updates, want 1", got)
+		}
+	})
+}

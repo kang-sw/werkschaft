@@ -21,6 +21,14 @@ import (
 const (
 	sessionsDirName   = "sessions"
 	legacyKeysDirName = "keys"
+
+	// touchGuardMaxEntries bounds the per-root in-memory touch throttle map so
+	// long-lived daemons cannot grow lastTouched unboundedly across many keys.
+	// When capacity is reached on a new-key insert, stale entries are swept
+	// first and, if still at capacity, a chunk is trimmed for amortized O(1)
+	// inserts without full sweeps on every lookup.
+	touchGuardMaxEntries = 4096
+	touchGuardEvictChunk = 512
 )
 
 // recordPart is a set of a session record's parts.
@@ -271,6 +279,9 @@ func (s *sessionStore) touch(d sessionDirs, key string) {
 	if g.lastTouched == nil {
 		g.lastTouched = map[string]time.Time{}
 	}
+	if (!hadPrev && len(g.lastTouched) >= touchGuardMaxEntries) || len(g.lastTouched) > touchGuardMaxEntries {
+		trimLastTouchedLocked(g, now, true)
+	}
 	g.lastTouched[key] = now
 	g.touchMu.Unlock()
 
@@ -356,6 +367,9 @@ func recordLastTouchedFor(g *sessionTouchGuard, key string, at time.Time) {
 	if g.lastTouched == nil {
 		g.lastTouched = map[string]time.Time{}
 	}
+	if _, exists := g.lastTouched[key]; (!exists && len(g.lastTouched) >= touchGuardMaxEntries) || len(g.lastTouched) > touchGuardMaxEntries {
+		trimLastTouchedLocked(g, at, false)
+	}
 	g.lastTouched[key] = at
 	g.touchMu.Unlock()
 }
@@ -370,10 +384,32 @@ func (s *sessionStore) clearLastTouched(key string) {
 func (s *sessionStore) sweepLastTouched(now time.Time) {
 	g := s.touchState()
 	g.touchMu.Lock()
+	sweepExpiredLastTouchedLocked(g, now, true)
+	g.touchMu.Unlock()
+}
+
+func sweepExpiredLastTouchedLocked(g *sessionTouchGuard, now time.Time, evictFuture bool) {
 	for k, at := range g.lastTouched {
-		if elapsed := now.Sub(at); elapsed < 0 || elapsed >= touchGuardWindow {
+		elapsed := now.Sub(at)
+		if elapsed >= touchGuardWindow || (evictFuture && elapsed < 0) {
 			delete(g.lastTouched, k)
 		}
 	}
-	g.touchMu.Unlock()
+}
+
+func trimLastTouchedLocked(g *sessionTouchGuard, now time.Time, evictFuture bool) {
+	sweepExpiredLastTouchedLocked(g, now, evictFuture)
+	if len(g.lastTouched) < touchGuardMaxEntries {
+		return
+	}
+	target := touchGuardMaxEntries - touchGuardEvictChunk
+	if target < 0 {
+		target = 0
+	}
+	for k := range g.lastTouched {
+		if len(g.lastTouched) <= target {
+			break
+		}
+		delete(g.lastTouched, k)
+	}
 }
