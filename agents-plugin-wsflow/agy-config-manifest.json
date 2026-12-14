@@ -39,6 +39,12 @@
       "type": "boolean",
       "default": true,
       "description": "Hosted agy leads: include guidance to prefer an external harness tier in ws/agent.spawn when agy.prefer_native_subagent is disabled."
+    },
+    {
+      "key": "agy.acp_multiplexer",
+      "type": "boolean",
+      "default": false,
+      "description": "Hosted Antigravity (agy) only (unused on other hosts): share one agy acp process across eligible hosted sessions on the same account slot instead of launching a dedicated process per session. Sessions with HTTP/2 frame trace or incompatible custom per-session environment variables bypass sharing onto a dedicated process, and the short silence log-cutoff check (agy.stall_log_check) is disabled on sharded sessions. Read at process launch."
     }
   ]
 }
