@@ -125,3 +125,78 @@ During live operation on daemon `b6d0434352e3` (whose compaction, inbox, and ACP
      - Axis 4: an ACP compaction steer yields `compaction_steer_sent` and then exactly one of `compaction_steer_accepted`/`compaction_steer_refused`, with no `SteerAnswer`/`UserTaken`/`RingUser` emitted.
    - Run the `fe146aa04a`-era suites named under Constraints with the new reset.
    - Confirm `compaction.go` is `< 81,920` bytes; run `gofmt`, `go vet`, `GOOS=windows go vet`, `TestTestwaitRatchet`, and package `-race` suites (`internal/wsagent/...`, `internal/wsinbox/...`) via `ws/exec.locked` (without `lane`).
+
+### Result (a5122c1c8e) - 2026-12-14
+
+Landed on `impl/develop/wand-same-till` (`7f35c21e10..a5122c1c8e`):
+
+**Extraction (`a75ea30baa`).** Hard-cap enforcement moved to `compaction_hardcap.go` and mid-turn steering to `compaction_steer.go`, as pure moves. `finishExternalSessionRotation` and `compactEvent` stay in `compaction.go`, which is now 78,284 bytes (under 81,920).
+
+**Shared base (`67fc4e1671`).** Added `resetHardOverflowKeepFloor`, `noteGenuineExternalInput` and `genuineExternalInput`. Added the conv fields `compactPreTurnStaged` and `compactCapAborted`, plus the hold flag later renamed `compactFailHold`. Added T0 optional `SystemNotice` to `wsinbox.Entry` (`systemNotice`) and `QueuedInput` (`system_notice`); `Normalize` copies it.
+
+**Axis 1 (`f4c0f0bd30`).** kickInput now calls `preTurnHardCompaction` after `nextTurn`, before anything is sent. On genuine external input it:
+- restarts the hard-cap budget (latches, `compactTurnRotations` and `compactNoShrink`; `compactFloorCheck` is kept);
+- stages the hard compaction and re-queues the input behind it, once per batch. If no compaction can be staged (rotation budget, unsupported), the input goes out once on the current session.
+
+Genuine mid-turn steers (`steeredGenuine`: not a system, exec or cron notice) also reset the budget, except while a daemon hard interrupt or abort owns the turn.
+
+**Axis 2 (`f4c0f0bd30` and `065b1d5984`).**
+- Every compaction failure or abort exit now calls `holdFailedCompaction()`. It clears `compactHardIssued` and sets `compactFailHold`. The covered exits:
+  - `compactEvent(CompactFailed)`;
+  - the `compactIdle` nil-process, released-input and rotate-error exits;
+  - all five `pooled_compaction.go` aborts, including `failEarlyCompactStart`, which handles the early `CompactStart` before `retireBeforeSummary`;
+  - the `deferCompactRotation` error callback;
+  - native `/compact` `CommandError`.
+- `compactFailHold` replaces the planned `compactNativeFailed`. It stops `stageHardCompaction` from restaging until `CompactStart`, the next `TurnStart`, or genuine input clears it. A failed compaction therefore restages once per turn boundary and never loops inside an idle period, which keeps `TestCompactionFailureLatchesUntilExplicitRetry` passing unchanged.
+- `cancelTurn` clears issued/steered/steer-ID and zero-tool steer state but keeps `compactHardHandled`.
+- `escalateHardOverflow` does nothing while `compactHardHandled` is set, unless `pendingFallbackRotate`.
+
+**Axis 3 (`50c4412f81`).**
+- A non-durable worker turn that ends at the rotation cap (`hardAbort` or the budget-error turn end) records the fence `{at, sends, mail snapshot}`.
+- While the fence is set, kickInput's `applyCapAbortFence` runs after `compactIdle` and drains and drops pre-abort or system input:
+  - covered input: held inbox entries, queued input, orphan claims and snapshot mail;
+  - bookkeeping stays normal: `held`/`heldExec` drain, claims are acknowledged, and remote-chat mail is settled;
+  - `voidCancelled` runs before the record write, so `keepsAwakeLocked` releases;
+  - there is no `startProcess` and no budget change;
+  - each drop is logged and audited (`compaction_cap_fence_dropped`).
+- Child reports are kept and do not wake the worker. Genuine post-abort input (or a parent `ws/compact`, via `compactSession`) lifts the fence, and everything is delivered behind the Axis 1 compaction.
+- `capabilityGrantNotice` now delivers `Steer` + `SystemNotice` through `Delivery.SystemNotice`. System notices are left out of worker instructions and are held by `holdsNotices` for both leads and workers.
+- `postCompact` signals the inbox when `held > 0`. The stale `children.go` comment is fixed.
+
+**Axis 4 (`04b685f9bc`).**
+- `acpMapper.compactionSteers` emits exactly one `compactSteerReply` per ACP compaction steer: on self-steer success or refusal, on takeover through `steerOrder`, or as an "unanswered" refusal at turn end or session reset.
+- `steerCompaction` still returns `""` with `steerText[id] = ""`, so no `SteerAnswer`, `UserTaken` or `RingUser` is emitted.
+- The conv side logs and audits `compaction_steer_sent`, `compaction_steer_accepted` and `compaction_steer_refused` through `recordSystemAudit`. `acpProcess` gets `auditSyntheticRecorder` by embedding `*streamProcess`.
+
+**Review fixes.**
+- `ea34586d2c` (code-review-lite, Important): the post-send reset clears latches only for genuine input. Notice-only or report-only ordinary turns keep the latches and reset only the rotation budget, as before.
+- `a5122c1c8e`: `TestCompactCutHostedLeadAndHeldInput` was updated for the intended change that held steers now join the continuation turn after its prompt.
+
+**Decisions.**
+- `resetHardOverflow` is unchanged.
+- Fences for durable (Werk) workers and leads are out of scope.
+- When stale and genuine input are mixed under the fence, all of it is delivered.
+- New conv fields sit in their own block to avoid gofmt churn.
+- The `compactNativeFailed` → `compactFailHold` rename reflects that the hold now covers every failure, not only native ones.
+
+**Verification.**
+- `compaction.go`: 78,284 bytes.
+- `gofmt -l`: clean except two files that were already unformatted (`runner_final_reply_test.go`, `wsinbox/steer_admission_test.go`).
+- `go build ./...`: ok.
+- `go vet` and `GOOS=windows go vet` on wsagent and wsinbox: 0 warnings.
+- `TestTestwaitRatchet`: ok.
+- `go test -race ./internal/wsinbox/...`: ok.
+- fe146aa04a-era suites (fallback, zero-tool, checkpoint-retention, budget-regression, hardcap, queued-hardcap): pass with the new reset.
+- Full `go test -race -count=1 -timeout 40m ./internal/wsagent/...` under `ws/exec.locked`, run three times. Each run failed at most a few tests, all unrelated to this change; all other tests passed:
+  - `TestCheckoutReleaseReachesSubmoduleCwdAndServesFromMemory`: the `git config` subprocess segfaulted. It passes 3/3 in isolation.
+  - `TestPhase3ClaudeSlotPreflightTranscriptMigrationAnd2aRejection`: passes 3/3 in isolation.
+  - `TestChildWaitingExpiryRetriesAfterFailedClose`: failed once in 5 isolated runs at HEAD, then 0 failures in 80 runs at both base and HEAD.
+  - `TestDurableRunnerResumesOriginalTurnAfterExecBinding`: a ThreadSanitizer `CHECK failed` and `git rev-parse` exit 66 during setup. It shows 0 failures in 40 runs at both base and HEAD.
+  - Base runs used `go test -overlay` built from `git show 7f35c21e10:`. To confirm the overlay reflects base, the two changed compaction tests were run through it and passed with their base expectations.
+- Mutation-checked: `compaction_latch_reset_test.go` (Axis 1/2 guards, the `compactFailHold` set, the genuine-input gate) and `acp_steer_turn_end_test.go` (the takeover emit, the sent audit, the turn-end emit). The Axis 3 tests in `compaction_cap_fence_test.go` and `capability_grant_notice_test.go` passed `-race -count=5`; `wsinbox/inbox_test.go` passed in the wsinbox race suite.
+
+**Review.** code-review-performance:medium came back clean. code-review-lite had 1 Important, fixed in `ea34586d2c`. Its Minor findings were not fixed:
+- `compactPreTurnStaged` is cleared only on a successful send, so a dropped re-queued batch makes the next genuine batch skip pre-turn compaction once.
+- A parent message sent in the same millisecond as the abort is classified as stale.
+- Dropped inbox `deliverySenders` stay until the next turn (cosmetic).
+- One ACP finding ("untracked steer without an outstanding prompt") was a false positive: `beginCompactionSteerLocked` returns `active = false`, so no sent audit is written.
