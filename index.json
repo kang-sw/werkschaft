@@ -383,7 +383,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T12:09:16Z"
+        "touched_at": "2026-12-14T12:09:35Z",
+        "impl": {
+          "branch": "impl/develop/ooze-rind-duct"
+        }
       }
     },
     "261214-bug-git-status-post-close-impl-ticket-nudge": {
