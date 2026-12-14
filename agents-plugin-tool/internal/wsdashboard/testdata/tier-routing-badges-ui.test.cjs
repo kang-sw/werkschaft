@@ -1005,3 +1005,185 @@ test('palette renders 1000 unbadged bundles and four overrides with linear O(N) 
   assert.equal(m1000Four.syncRefCalls, 1004, '1000 bundle headers + 4 overridden slot chips');
   assert.equal(m1000Four.resolveTierCalls, 1004);
 });
+
+test('100 unrelated pointer edits cap undo at 50, reuse badge/slot maps by identity, and restore cleanly across badge, rename, discard, reset, and undo', async () => {
+  const slots = {
+    small: {harness: 'codex', model: 'm-s'},
+    medium: {harness: 'claude', model: 'm-m'},
+    large: {harness: 'agy', model: 'm-l'}
+  };
+  const initialBadgesData = {
+    m: {text: 'MB', color: '#2457c5'},
+    other: {text: 'OT', color: '#0e7a83'}
+  };
+  const initialTiersData = {
+    m: {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#1d7348'}},
+    other: {small: {mode: 'custom', color: '#c0262d'}, large: {mode: 'harness'}}
+  };
+  const f = await mountEditor({
+    badges: initialBadgesData,
+    tierBadges: initialTiersData,
+    storedGlobal: {
+      bundles: {m: multi(slots), other: multi(slots)},
+      nodes: {review: {'*': 'm:*'}, explore: {'*': 'other:*'}}
+    }
+  });
+  const s = f.state.scopes.global;
+  const initialBadges = s.badges;
+  const initialTierBadges = s.tierBadges;
+  const initialMSlots = s.tierBadges.m;
+  const initialOtherSlots = s.tierBadges.other;
+
+  // 100 unrelated pointer edits on review: capped at 50 most recent, sharing badge/slot maps by identity.
+  selectNode(f.card, 'review');
+  for (let i = 1; i <= 100; i++) {
+    const sel = f.card.querySelector('[data-tier-inspector] .prow select');
+    const target = i === 1 ? 'harness:agy' : i === 51 ? 'harness:werk' : (i % 2 === 0 ? 'harness:claude' : 'harness:codex');
+    change(sel, target);
+    await tick();
+  }
+  assert.equal(s.undo.length, 50, 'undo stack capped at 50');
+  assert.match(f.card.querySelector('.tr-undo').textContent, /\(50\)/);
+  assert.equal(s.cur.nodes.review['*'], 'claude.*');
+  assert.equal(s.undo[0].cur.nodes.review['*'], 'claude.*', 'evicted oldest edits 1..50; oldest retained snapshot is pre-edit-51');
+  assert.equal(s.undo[1].cur.nodes.review['*'], 'werk.*', 'second retained snapshot captures edit 51 marker');
+  assert.equal(s.undo[49].cur.nodes.review['*'], 'codex.*', 'most recent snapshot is pre-edit-100');
+  assert.equal(s.badges, initialBadges);
+  assert.equal(s.tierBadges, initialTierBadges);
+  assert.equal(s.tierBadges.m, initialMSlots);
+  assert.equal(s.tierBadges.other, initialOtherSlots);
+  for (const snap of s.undo) {
+    assert.equal(snap.badges, initialBadges, 'snapshot shares unchanged badges map by identity');
+    assert.equal(snap.tierBadges, initialTierBadges, 'snapshot shares unchanged tierBadges map by identity');
+    assert.equal(snap.tierBadges.m, initialMSlots, 'snapshot shares unchanged m slot map');
+    assert.equal(snap.tierBadges.other, initialOtherSlots, 'snapshot shares unchanged other slot map');
+  }
+
+  // Per-tier badge edit replaces only the edited bundle slot map and preserves prior snapshots.
+  let d = openBundle(f, 'm');
+  change(slotRow(d, 'small').querySelector('.bm-tier-badge-mode'), 'custom');
+  change(slotRow(d, 'small').querySelector('.bm-tier-badge-color'), '#6a4fc4');
+  await applyBundle(f);
+  assert.equal(s.undo.length, 50);
+  assert.equal(s.badges, initialBadges, 'unchanged bundle badges map keeps identity');
+  assert.notEqual(s.tierBadges, initialTierBadges, 'tierBadges top-level map replaced immutably');
+  assert.notEqual(s.tierBadges.m, initialMSlots, 'edited bundle slot map replaced');
+  assert.equal(s.tierBadges.other, initialOtherSlots, 'unrelated bundle slot map reused by identity');
+  assert.equal(s.undo[49].tierBadges, initialTierBadges, 'prior undo snapshot remains untouched');
+  assert.equal(s.undo[49].tierBadges.m, initialMSlots);
+
+  // Bundle-level badge edit replaces badges map while reusing unchanged tierBadges by identity.
+  const tierAfterSlotEdit = s.tierBadges;
+  const mSlotsAfterEdit = s.tierBadges.m;
+  d = openBundle(f, 'm');
+  change(d.querySelector('.bm-badge-text'), 'M2');
+  await applyBundle(f);
+  assert.equal(s.undo.length, 50);
+  assert.notEqual(s.badges, initialBadges);
+  assert.equal(s.badges.other, initialBadges.other, 'unchanged bundle badge entry reused by identity');
+  assert.equal(s.tierBadges, tierAfterSlotEdit, 'unchanged tierBadges map reused by identity');
+
+  // Rename moves badges/tierBadges while preserving unrelated slot map and prior undo snapshot, then Undo restores.
+  const badgesBeforeRename = s.badges;
+  d = openBundle(f, 'm');
+  rename(f, 'm2');
+  await applyBundle(f);
+  assert.equal(s.undo.length, 50);
+  assert.deepEqual(plain(s.pendingRename), {from: 'm', to: 'm2'});
+  assert.equal(s.badges.m, undefined);
+  assert.deepEqual(plain(s.badges.m2), {text: 'M2', color: '#2457c5'});
+  assert.equal(s.tierBadges.m, undefined);
+  assert.equal(s.tierBadges.m2, mSlotsAfterEdit, 'renamed bundle slot map reused by identity');
+  assert.equal(s.tierBadges.other, initialOtherSlots);
+  assert.equal(s.undo[49].badges, badgesBeforeRename);
+  assert.equal(s.undo[49].tierBadges, tierAfterSlotEdit);
+  assert.equal(s.undo[49].pendingRename, null);
+
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.equal(s.undo.length, 49);
+  assert.equal(s.pendingRename, null);
+  assert.equal(s.badges, badgesBeforeRename, 'undo restores badges map by identity');
+  assert.equal(s.tierBadges, tierAfterSlotEdit, 'undo restores tierBadges map by identity');
+
+  // Re-apply rename, then Discard protects saved state and Undo restores pre-discard live state.
+  d = openBundle(f, 'm');
+  rename(f, 'm2');
+  await applyBundle(f);
+  const preDiscardCur = plain(s.cur);
+  const preDiscardRename = plain(s.pendingRename);
+  const preDiscardBadges = s.badges;
+  const preDiscardTiers = s.tierBadges;
+  f.card.querySelector('.tr-discard').click();
+  await tick();
+  assert.equal(s.undo.length, 50);
+  assert.equal(s.pendingRename, null);
+  assert.deepEqual(plain(s.cur), plain(s.saved));
+  assert.deepEqual(plain(s.badges), initialBadgesData);
+  assert.deepEqual(plain(s.tierBadges), initialTiersData);
+  assert.notEqual(s.cur, s.saved, 'discard clones saved routing to protect s.saved');
+  assert.notEqual(s.badges, s.savedBadges, 'discard clones savedBadges to protect s.savedBadges');
+  assert.notEqual(s.tierBadges, s.savedTierBadges, 'discard clones savedTierBadges to protect s.savedTierBadges');
+  assert.equal(f.card.querySelector('.tr-save').disabled, true);
+
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.equal(s.undo.length, 49);
+  assert.deepEqual(plain(s.cur), preDiscardCur);
+  assert.deepEqual(plain(s.pendingRename), preDiscardRename);
+  assert.equal(s.badges, preDiscardBadges);
+  assert.equal(s.tierBadges, preDiscardTiers);
+
+  // Undo protects popped snapshot cur if edited afterward, and Reset -> Undo restores cleanly.
+  const topSnap = s.undo[s.undo.length - 1];
+  const topSnapCurBefore = plain(topSnap.cur);
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  selectNode(f.card, 'review');
+  change(f.card.querySelector('[data-tier-inspector] .prow select'), 'bundle:other');
+  await tick();
+  assert.deepEqual(plain(topSnap.cur), topSnapCurBefore, 'editing after undo does not mutate snapshot cur');
+
+  const preResetCur = plain(s.cur);
+  const preResetBadges = s.badges;
+  const preResetTiers = s.tierBadges;
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.equal(s.undo.length, 50);
+  assert.equal(s.cur, null);
+  assert.equal(s.pendingRename, null);
+  assert.deepEqual(plain(s.badges), {});
+  assert.deepEqual(plain(s.tierBadges), {});
+  assert.equal(s.undo[49].badges, preResetBadges, 'reset snapshot retains pre-reset badges');
+  assert.equal(s.undo[49].tierBadges, preResetTiers, 'reset snapshot retains pre-reset tierBadges');
+
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), preResetCur);
+  assert.equal(s.badges, preResetBadges);
+  assert.equal(s.tierBadges, preResetTiers);
+
+  // Project scope has its own independent 50-entry undo cap.
+  const fProj = await mountEditor({
+    scope: 'project',
+    badges: initialBadgesData,
+    tierBadges: initialTiersData,
+    storedGlobal: {bundles: {m: multi(slots), other: multi(slots)}},
+    storedProject: {nodes: {review: {'*': 'm:*'}}}
+  });
+  const sp = fProj.state.scopes.project;
+  selectNode(fProj.card, 'review');
+  for (let i = 1; i <= 55; i++) {
+    const sel = fProj.card.querySelector('[data-tier-inspector] .prow select');
+    change(sel, i === 1 ? 'harness:agy' : i === 6 ? 'harness:werk' : (i % 2 === 0 ? 'harness:claude' : 'harness:codex'));
+    await tick();
+  }
+  assert.equal(sp.undo.length, 50, 'project scope undo stack capped at 50');
+  assert.equal(fProj.state.scopes.global.undo.length, 0);
+  assert.equal(sp.undo[0].cur.nodes.review['*'], 'codex.*');
+  assert.equal(sp.undo[1].cur.nodes.review['*'], 'werk.*');
+  fProj.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.equal(sp.undo.length, 49);
+  assert.equal(sp.cur.nodes.review['*'], 'claude.*');
+});
