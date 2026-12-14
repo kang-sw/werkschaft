@@ -151,7 +151,9 @@ func TestPayloadPIDHostedFreshAttachAfterList(t *testing.T) {
 	hub.AddSink(events)
 	spawn(t, hub, id)
 	// Avoid filesystem rediscovery of the fixture's synthetic generation PID.
+	hub.scanMu.Lock()
 	hub.opts.Core = nil
+	hub.scanMu.Unlock()
 	path := filepath.Join(t.TempDir(), "jobs.db")
 	store, err := execjob.OpenHostedStore(path)
 	if err != nil {
