@@ -386,7 +386,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T02:18:55Z"
+        "touched_at": "2026-12-14T02:19:13Z",
+        "impl": {
+          "branch": "impl/develop/chomp-tiny-blurb"
+        }
       }
     },
     "261214-feat-ci-release-force-publish-workflow-dispatch": {
