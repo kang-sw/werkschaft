@@ -1,12 +1,20 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsdo"
+	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestRationaleQueryListedAndSessionKeyed is Phase 1 acceptance test 12: the
@@ -418,5 +426,171 @@ func TestRationaleQueryStrictArraysAndBraces(t *testing.T) {
 	text := toolText(t, resp)
 	if toolIsError(t, resp) || !strings.Contains(text, "included decision") || strings.Contains(text, "excluded decision") {
 		t.Fatal(text)
+	}
+}
+
+type blockingRationaleStreamRunner struct {
+	mu          sync.Mutex
+	hasDeadline bool
+	deadline    time.Time
+	startedOnce sync.Once
+	started     chan struct{}
+	canceled    chan struct{}
+}
+
+func (r *blockingRationaleStreamRunner) record(ctx context.Context) {
+	r.mu.Lock()
+	deadline, ok := ctx.Deadline()
+	r.hasDeadline = ok
+	r.deadline = deadline
+	r.mu.Unlock()
+	if r.started != nil {
+		r.startedOnce.Do(func() { close(r.started) })
+	}
+}
+
+func (r *blockingRationaleStreamRunner) RunGit(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	r.record(ctx)
+	<-ctx.Done()
+	if r.canceled != nil {
+		close(r.canceled)
+	}
+	return nil, ctx.Err()
+}
+
+func (r *blockingRationaleStreamRunner) StreamGit(ctx context.Context, _ string, _ func(io.Reader) error, _ ...string) error {
+	r.record(ctx)
+	<-ctx.Done()
+	if r.canceled != nil {
+		close(r.canceled)
+	}
+	return ctx.Err()
+}
+
+func TestRationaleQueryGitRunnerDefaultsToGitbatch(t *testing.T) {
+	root := t.TempDir()
+	initGit(t, root)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+
+	s := NewServer(root, "test")
+	t.Cleanup(s.Close)
+
+	r := s.rationaleGitRunner()
+	execRunner, ok := r.(wsgit.ExecRunner)
+	if !ok {
+		t.Fatalf("rationaleGitRunner() = %T, want wsgit.ExecRunner", r)
+	}
+	if execRunner.Output == nil || execRunner.Stream == nil {
+		t.Fatalf("rationaleGitRunner() Output=%v Stream=%v, want both non-nil", execRunner.Output != nil, execRunner.Stream != nil)
+	}
+	var _ wsgit.StreamRunner = execRunner
+}
+
+func TestRationaleQueryDoInnerRemainingBudgetPropagation(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	initGit(t, root)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+
+	s := newCallTestServer(root)
+	t.Cleanup(s.Close)
+	runner := &blockingRationaleStreamRunner{}
+	s.rationaleRunner = runner
+
+	key, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatalf("mint key: %v", err)
+	}
+
+	before := time.Now()
+	resp := s.callToolInternal(
+		context.Background(),
+		doRequest(json.RawMessage("1"), "rationale.query", map[string]any{"session_key": key}, nil),
+		dispatchOptions{
+			doInner:           true,
+			suppressPiggyback: true,
+			inner: &wsdo.CallRequest{
+				HasBudget:       true,
+				RemainingBudget: 80 * time.Millisecond,
+				PauseTimer:      func() {},
+				ResumeTimer:     func() {},
+			},
+		},
+	)
+
+	runner.mu.Lock()
+	hasDeadline, deadline := runner.hasDeadline, runner.deadline
+	runner.mu.Unlock()
+
+	if !hasDeadline || deadline.Before(before) || deadline.Sub(before) > 2*time.Second {
+		t.Fatalf("propagated deadline ok=%v deadline=%v before=%v, want within (0, 2s]", hasDeadline, deadline, before)
+	}
+	if !responseIsError(resp) {
+		t.Fatalf("expected error response, got %+v", resp)
+	}
+	text := doResponseText(resp)
+	if len(text) >= 1024 {
+		t.Fatalf("error text too large (%d bytes): %s", len(text), text[:256])
+	}
+	if !strings.Contains(text, "since") || !strings.Contains(text, "paths") {
+		t.Fatalf("error text missing narrowing advice (since/paths): %q", text)
+	}
+}
+
+func TestRationaleQueryDoBudgetCancelsLongScan(t *testing.T) {
+	s, key := doTestServer(t)
+	s.doLimits = wsdo.Limits{
+		SoftDeadline: 120 * time.Millisecond,
+		HardDeadline: 500 * time.Millisecond,
+		CleanupGrace: 80 * time.Millisecond,
+	}
+	runner := &blockingRationaleStreamRunner{
+		started:  make(chan struct{}),
+		canceled: make(chan struct{}),
+	}
+	s.rationaleRunner = runner
+
+	respCh := make(chan response, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		respCh <- runDo(t, s, key, `return ws.rationale.query({});`)
+	}()
+
+	wstestutil.WaitSignal(t, "long rationale scan ctx canceled", runner.canceled)
+	wstestutil.WaitSignal(t, "runDo completed", done)
+
+	resp := <-respCh
+	if !responseIsError(resp) {
+		t.Fatalf("expected ws/do budget error, got %+v", resp)
+	}
+}
+
+func TestRationaleQueryFastRepoThroughDoAndDirect(t *testing.T) {
+	s, key := doTestServer(t)
+	if s.rationaleRunner != nil {
+		t.Fatalf("expected default nil rationaleRunner override, got %v", s.rationaleRunner)
+	}
+	commitDated(t, s.root, "2026-01-01", "seed\n\n## AI Context\n- wired real gitbatch streaming widget\n",
+		map[string]string{"svc/widget.go": "package svc\n"})
+
+	direct := toolText(t, callToolOnce(t, s, 2, "rationale.query", map[string]any{
+		"session_key": key,
+		"query":       "widget",
+	}))
+	if !strings.Contains(direct, "wired real gitbatch streaming widget") {
+		t.Fatalf("direct rationale.query missing record: %s", direct)
+	}
+
+	val, ok := doValue(t, runDo(t, s, key, `return ws.rationale.query({query: "widget"});`)).(map[string]any)
+	if !ok {
+		t.Fatalf("ws/do rationale.query = %T, want object", val)
+	}
+	raw, err := json.Marshal(val)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "wired real gitbatch streaming widget") {
+		t.Fatalf("ws/do rationale.query missing record: %s", raw)
 	}
 }

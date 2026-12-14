@@ -488,7 +488,8 @@
       if (applyBtn) {
         applyBtn.disabled = !v.ok;
         const firstSlotErr = Object.keys(v.slotErrors).length ? slotErrorMessage(v.slotErrors[Object.keys(v.slotErrors)[0]]) : "";
-        applyBtn.title = v.ok ? "" : (nameErr || generalErr || firstSlotErr);
+        const badgeErr = TB && TB.firstError ? TB.firstError(state) : "";
+        applyBtn.title = v.ok ? "" : (nameErr || generalErr || firstSlotErr || badgeErr);
       }
 
       const nameErrEl = titleWrap && titleWrap.querySelector(".bm-name-err");
@@ -700,6 +701,7 @@
         state.single = next.single;
         state.slots = next.slots;
         state.pendingModeSwitch = null;
+        if (TB && TB.clearAllTierSlots) TB.clearAllTierSlots(state);
         renderModal();
         return;
       }
@@ -754,6 +756,7 @@
           state.single = next.single;
           state.slots = next.slots;
           state.pendingModeSwitch = null;
+          if (TB && TB.clearAllTierSlots) TB.clearAllTierSlots(state);
           renderModal();
         })
       );
@@ -915,6 +918,7 @@
 
               const clearBtn = btn("bm-ibtn danger-ico", "×", function () {
                 state.slots = Ops.clear(state.slots, size);
+                if (TB && TB.clearTierSlot) TB.clearTierSlot(state, size);
                 state.flashSizes = {};
                 renderBody();
                 updateLiveFeedback();
@@ -923,6 +927,7 @@
               rowActs.append(upBtn, downBtn, copyBtn, clearBtn);
             }
             row.append(rowActs);
+            if (TB && TB.mountSlot) TB.mountSlot(row, host, state, size, updateLiveFeedback);
           }
 
           grid.append(row);
@@ -1045,12 +1050,13 @@
           const finalName = state.draftName.trim();
           const persisted = Ops.toPersisted(state);
           const badge = TB ? TB.take(state) : undefined;
+          const tiers = TB && TB.takeTiers ? TB.takeTiers(state) : undefined;
           if (state.isNew) {
             close();
             host.edit(tr("js.settings.tier_routing.edit.add_bundle", finalName), function (r, s) {
               r.bundles = r.bundles || {};
               r.bundles[finalName] = persisted;
-              if (TB) TB.stage(s, "", finalName, badge);
+              if (TB) TB.stage(s, "", finalName, badge, tiers);
             });
             return;
           }
@@ -1072,7 +1078,7 @@
             } else {
               r.bundles[finalName] = persisted;
             }
-            if (TB) TB.stage(s, orig, finalName, badge);
+            if (TB) TB.stage(s, orig, finalName, badge, tiers);
           });
         });
         acts.append(applyBtn);

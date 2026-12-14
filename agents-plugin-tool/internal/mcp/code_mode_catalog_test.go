@@ -179,11 +179,18 @@ func TestCodeModeCatalogVisibilityParityAndMemoryCache(t *testing.T) {
 	s.prepareCodeModeAuthority(f.hosted, entry)
 	ck, sk := s.codeModeCapabilityKeys(f.hosted, entry, true)
 	want := discoveryToolNames(s.callDiscoveryTools(f.hosted, entry, true))
+	// Adapter-only dashboard tools stay in callDiscoveryTools / tools/list per (72)
+	// while hidden from agent <tool-catalog> and ws/doc discovery per (69).
+	delete(want, dashboardIntakeTool)
+	delete(want, dashboardInboxDrainTool)
 	// Hosted code-mode connections add inner-only reads to direct discovery.
 	for _, name := range fsReadToolNames {
 		want[name] = true
 	}
 	got := discoveryToolNames(s.codeModeVisibleTools(f.hosted, entry, true, ck, sk))
+	if got[dashboardIntakeTool] || got[dashboardInboxDrainTool] {
+		t.Fatalf("codeModeVisibleTools leaked adapter-only tools: intake=%v drain=%v", got[dashboardIntakeTool], got[dashboardInboxDrainTool])
+	}
 	if !slices.Equal(sortedCatalogNames(want), sortedCatalogNames(got)) {
 		t.Fatalf("want %v\ngot %v", sortedCatalogNames(want), sortedCatalogNames(got))
 	}

@@ -9,6 +9,7 @@
   const M = window.WsTierModel;
   const tr = (...args) => window.wsT(...args);
   const SVG = "http://www.w3.org/2000/svg";
+  const hasOwn = (obj, key) => Boolean(obj && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key));
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -220,7 +221,8 @@
       const badge = window.WsTierBadges ? window.WsTierBadges.refCarrier() : null;
       function syncBadge() {
         const d = select.value ? M.decode(select.value, view) : null;
-        if (badge) window.WsTierBadges.syncRef(badge, host.S, d && d.kind === "bundle" ? d.name : "", d && M.SIZES.indexOf(d.size) >= 0 ? d.size : "");
+        const size = d && d.kind === "bundle" ? (M.SIZES.indexOf(d.size) >= 0 ? d.size : b.size) : "";
+        if (badge) window.WsTierBadges.syncRef(badge, host.S, d && d.kind === "bundle" ? d.name : "", size);
       }
       syncBadge();
       select.addEventListener("change", function () { syncBadge(); host.setBare(b.size, select.value); });
@@ -320,10 +322,16 @@
       term.append(el("b", "tn mono", b.name));
       if (b.slots) {
         const chips = el("div", "tchips");
+        const g = S && S.scopes && S.scopes.global;
+        const bundleTiers = g && g.tierBadges && hasOwn(g.tierBadges, b.name) ? g.tierBadges[b.name] : null;
         M.SIZES.forEach(function (size) {
           const chip = el("span", "tchip" + (b.slots[size] ? " used" : ""), M.sh(size));
           chip.dataset.drop = "bundle:" + b.name + ":" + size;
           chip.title = b.name + ":" + size;
+          if (b.slots[size] && window.WsTierBadges && bundleTiers && hasOwn(bundleTiers, size)) {
+            const span = window.WsTierBadges.syncRef(window.WsTierBadges.refCarrier(), S, b.name, size);
+            if (!span.hidden) chip.append(span);
+          }
           chips.append(chip);
         });
         term.append(chips);

@@ -8,11 +8,13 @@ package wsrationale
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsprovenance"
@@ -122,6 +124,9 @@ type Result struct {
 
 // Query executes a rationale search over root. runner defaults to real git.
 func Query(ctx context.Context, runner wsgit.Runner, root string, opts Options) (Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if runner == nil {
 		runner = wsgit.ExecRunner{}
 	}
@@ -134,14 +139,49 @@ func Query(ctx context.Context, runner wsgit.Runner, root string, opts Options) 
 		return Result{}, err
 	}
 
+	parentCtx := ctx
+	timeout := scanTimeout
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(parentCtx, timeout)
+		defer cancel()
+	}
+
+	var res Result
 	switch {
 	case opts.Site != "":
-		return querySite(ctx, runner, root, opts, since, until)
+		res, err = querySite(ctx, runner, root, opts, since, until)
 	case opts.Pickaxe != "":
-		return queryPickaxe(ctx, runner, root, opts, since, until)
+		res, err = queryPickaxe(ctx, runner, root, opts, since, until)
 	default:
-		return queryScan(ctx, runner, root, opts, since, until)
+		res, err = queryScan(ctx, runner, root, opts, since, until)
 	}
+	if err != nil {
+		return Result{}, classifyScanError(parentCtx, ctx, timeout, err)
+	}
+	return res, nil
+}
+
+// classifyScanError distinguishes caller cancellation, caller deadline expiry,
+// and the internal scan timeout so cancellations are never misreported as
+// timeouts and timeouts advise narrowing the query.
+func classifyScanError(parentCtx, scanCtx context.Context, timeout time.Duration, err error) error {
+	if errors.Is(parentCtx.Err(), context.Canceled) {
+		if !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("%w: %w", err, context.Canceled)
+		}
+		return err
+	}
+	if errors.Is(parentCtx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("rationale scan exceeded deadline; narrow the query with since or paths: %w", context.DeadlineExceeded)
+	}
+	if errors.Is(scanCtx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("rationale scan timed out after %s; narrow the query with since or paths: %w", timeout, context.DeadlineExceeded)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("rationale scan timed out; narrow the query with since or paths: %w", err)
+	}
+	return err
 }
 
 // validateOptions enforces the mutually exclusive addressing modes and glob
@@ -190,6 +230,9 @@ func scanSince(opts Options, since string, tickets bool) string {
 func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Options, since, until string) (Result, error) {
 	commits, truncated, err := scanCommits(ctx, runner, root, "", scanSince(opts, since, true), scanPathspecs(opts))
 	if err != nil {
+		return Result{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
 	tickets, err := scanTickets(root)

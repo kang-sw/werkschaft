@@ -19,7 +19,8 @@ import (
 // resolver, so the page lays out and explains what agent.spawn resolves and
 // never re-implements resolution.
 type dashboardTierView struct {
-	Badges wsconfig.TierRoutingBadges `json:"badges,omitempty"`
+	Badges     wsconfig.TierRoutingBadges     `json:"badges,omitempty"`
+	TierBadges wsconfig.TierRoutingTierBadges `json:"tier_badges,omitempty"`
 	// Scope is the layer this view edits: global, or project (the project
 	// layer's own file). The field is additive: a view that predates scopes
 	// carries none and means global.
@@ -249,6 +250,7 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 	project, projectErr := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeProject)
 	global, globalErr := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeGlobal)
 	view.Badges = global.Badges
+	view.TierBadges = global.TierBadges
 	view.ProjectOverride = project.Stored
 	view.BundlesReadOnly = scope == wsconfig.ScopeProject
 	view.GlobalBundles = []dashboardTierBundle{}

@@ -26,7 +26,7 @@ func (s *Server) handleGitStatus(id json.RawMessage, args, meta map[string]any) 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	implTicket, err := activeImplTicket(root, result.Branch.Head, s.environ())
+	implTicket, err := activeImplTicket(root, result.Branch.Head, s.environ(), result.ChangedFiles)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -171,7 +171,7 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 		Order:       optString(args["order"]),
 		Limit:       intFromArgument(args["limit"], 0),
 	}
-	result, err := wsrationale.Query(ctx, s.gitRunner(), root, opts)
+	result, err := wsrationale.Query(ctx, s.rationaleGitRunner(), root, opts)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}

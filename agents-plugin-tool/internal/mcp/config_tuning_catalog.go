@@ -490,6 +490,7 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 	appendKnob(profileEntry, profileKnob)
 
 	appendKnob(tierRoutingBadgesTuningKnob(configOpts))
+	appendKnob(tierRoutingTierBadgesTuningKnob(configOpts))
 	appendKnob(agentProfileTuningKnob(resolver, registries...))
 	appendKnob(tierRoutingTuningKnobForLead(rsrcRoot, configOpts, harness, leadHarness, registries...))
 

@@ -227,6 +227,8 @@ type Record struct {
 	// Empty for a conversation spawned without one, which spawns none.
 	Tier       string `json:"tier,omitempty"`
 	TierBundle string `json:"tier_bundle,omitempty"`
+	// TierBundleTier identifies the display slot and never grants spawn authority.
+	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
 	// Playbook is the bare stem of the playbook that spawned this
 	// conversation, and Role its frontmatter delegation role: display-only
 	// metadata for the dashboard HUD that never grants a credential or

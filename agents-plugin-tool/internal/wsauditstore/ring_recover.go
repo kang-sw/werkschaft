@@ -1,16 +1,20 @@
 package wsauditstore
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"path/filepath"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // newerRingOnDisk reports whether any segment of the ring at dir opens with a
@@ -282,6 +286,244 @@ func recoverTailFromSegments(session, dir string, segs []segment, evidence ...*h
 	}
 	r.restoreHistory(segs, h)
 	return r
+}
+
+// tailMetaReaderPool reuses the fixed 32 KiB bufio scratch buffer across
+// streaming metadata-only tail recoveries. Reset(nil) runs before Put so no
+// file handle reference is ever retained in the pool.
+var tailMetaReaderPool = sync.Pool{
+	New: func() any { return bufio.NewReaderSize(nil, 32<<10) },
+}
+
+// recoverTailMetadata recovers a ring's identity, ledger, window, and history
+// state without decoding full Envelope bodies or rebuilding event/ID arrays.
+// It fails closed (nil) on I/O errors or newer-format headers.
+func recoverTailMetadata(session, dir string, evidence ...*historyEvidence) *ring {
+	segs, _, err := listSegments(dir)
+	if err != nil || len(segs) == 0 {
+		return nil
+	}
+	r, _ := recoverTailMetadataFromSegments(session, dir, segs, false, evidence...)
+	return r
+}
+
+// recoverTailMetadataFromSegments streams tail metadata from pre-listed
+// segments. When statTail is true (cached inventory), the newest segment's
+// open handle is statted for live mtime/size age evidence and a missing file
+// returns notExist=true so the caller can fall back to listSegments once.
+func recoverTailMetadataFromSegments(session, dir string, segs []segment, statTail bool, evidence ...*historyEvidence) (*ring, bool) {
+	if len(segs) == 0 {
+		return nil, false
+	}
+	var h *historyEvidence
+	if len(evidence) > 0 {
+		h = evidence[0]
+	}
+	replayFile := func(r *ring, seg *segment, updateStat bool) (completeHdr, notExist, failed bool) {
+		f, err := openTailReader(filepath.Join(dir, segmentName(seg.seq)))
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return false, true, false
+			}
+			return false, false, true
+		}
+		defer closeFile(f)
+		if updateStat {
+			wsstate.CountFileIO("stat")
+			st, err := f.Stat()
+			if err != nil {
+				return false, false, true
+			}
+			seg.modified = st.ModTime()
+			seg.size = st.Size()
+		}
+		rd := tailMetaReaderPool.Get().(*bufio.Reader)
+		rd.Reset(recoveryReader{f})
+		_, newer, complete, rerr := r.replaySegmentMetadataReader(seg, rd)
+		rd.Reset(nil)
+		tailMetaReaderPool.Put(rd)
+		if newer || rerr != nil {
+			return false, false, true
+		}
+		return complete, false, false
+	}
+	finish := func(r *ring) *ring {
+		for i := range segs {
+			r.bytes += segs[i].size
+		}
+		r.segs = segs
+		r.restoreHistory(segs, h)
+		return r
+	}
+
+	last := len(segs) - 1
+	r := newRing(session, dir)
+	completeHdr, missing, failed := replayFile(r, &segs[last], statTail)
+	if failed {
+		return nil, false
+	}
+	if missing && statTail {
+		return nil, true
+	}
+	if !missing && (completeHdr || last == 0) {
+		return finish(r), false
+	}
+	if missing && last == 0 {
+		return finish(r), false
+	}
+
+	// Crash fallback: newest segment lacked a complete header (or vanished
+	// after a live listing). Walk backward probing headers to find the newest
+	// complete recovery snapshot, then replay start..last in chronological order.
+	start := last - 1
+	for ; start >= 0; start-- {
+		head, err := readHead(filepath.Join(dir, segmentName(segs[start].seq)), int(HeaderBound)+1)
+		if errors.Is(err, fs.ErrNotExist) {
+			if statTail {
+				return nil, true
+			}
+			continue
+		}
+		if err != nil || headNewer(head) {
+			return nil, false
+		}
+		if completeHeader(head) {
+			break
+		}
+	}
+	start = max(start, 0)
+	segs[last].events = 0
+	segs[last].content = false
+	r = newRing(session, dir)
+	for i := start; i <= last; i++ {
+		_, segMissing, segFailed := replayFile(r, &segs[i], statTail && i == last)
+		if segFailed {
+			return nil, false
+		}
+		if segMissing && statTail {
+			return nil, true
+		}
+	}
+	return finish(r), false
+}
+
+// replaySegmentMetadataReader streams one segment using readMetadata, mirroring
+// replaySegment on torn final lines, invalid JSON at EOF, damaged mid-file
+// lines, and newer-format refusal without decoding full Envelope payloads.
+func (r *ring) replaySegmentMetadataReader(seg *segment, rd *bufio.Reader) (good int, newer, completeHdr bool, err error) {
+	pos := 0
+	first := true
+	var pending []byte
+	for {
+		part, rerr := rd.ReadSlice('\n')
+		var raw []byte
+		if len(pending) > 0 {
+			pending = append(pending, part...)
+			raw = pending
+		} else {
+			raw = part
+		}
+		if errors.Is(rerr, bufio.ErrBufferFull) {
+			if len(pending) == 0 {
+				pending = append(pending[:0], part...)
+			}
+			continue
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				if first && len(raw) > 0 && headNewer(raw) {
+					return pos, true, false, nil
+				}
+				return pos, false, completeHdr, nil
+			}
+			return pos, false, completeHdr, rerr
+		}
+		text := raw[:len(raw)-1]
+		next := pos + len(raw)
+		if first {
+			// The version is read on its own first, so a newer header whose
+			// shape this binary cannot decode still refuses writes.
+			if h, isNewer := headerNewer(text); h && isNewer {
+				return pos, true, true, nil
+			}
+		}
+		var m readMetadata
+		if uerr := json.Unmarshal(text, &m); uerr != nil {
+			_, perr := rd.Peek(1)
+			if errors.Is(perr, io.EOF) {
+				return pos, false, completeHdr, nil
+			}
+			if perr != nil {
+				return pos, false, completeHdr, perr
+			}
+			first = false // a damaged first line is no header
+			pos = next    // a damaged line mid-ring is skipped
+			pending = pending[:0]
+			continue
+		}
+		if first {
+			first = false
+			if m.T == lineHeader {
+				if r.session == "" {
+					r.session = m.Session
+				}
+				if m.State != nil {
+					completeHdr = true
+					r.seed(m.State)
+				}
+				pos = next
+				pending = pending[:0]
+				continue
+			}
+		}
+		r.applyMetadata(m, seg)
+		seg.content = true
+		pos = next
+		pending = pending[:0]
+	}
+}
+
+func (r *ring) applyMetadata(m readMetadata, seg *segment) {
+	switch m.T {
+	case lineEvent:
+		if m.Event == nil {
+			return
+		}
+		if m.Event.Kind == wsaudit.KindCompaction {
+			r.view.Lock()
+			r.windowSeq = seg.seq
+			r.windowLost = false
+			if m.Event.Meta.InferredBy == "command_end" {
+				r.indexBaseline(eventIndex{manualCut: true}, m.ID)
+			}
+			r.view.Unlock()
+		}
+		if m.Event.At.After(r.lastSeen) {
+			r.lastSeen = m.Event.At
+		}
+		l := r.led
+		l.mu.Lock()
+		l.maxSeq = max(l.maxSeq, m.Event.Seq)
+		if m.ID != nil {
+			l.retained[*m.ID] = struct{}{}
+			l.dropLost(*m.ID)
+		}
+		l.mu.Unlock()
+		if seg != nil {
+			seg.events++
+		}
+	case lineLoss:
+		if m.ID != nil {
+			r.replayLost(*m.ID, m.N)
+		}
+	case lineFin:
+		r.finalize(m.Source, m.Seq)
+	}
+	if m.At != "" {
+		if t, err := time.Parse(time.RFC3339Nano, m.At); err == nil && t.After(r.lastSeen) {
+			r.lastSeen = t
+		}
+	}
 }
 
 // completeHeader reports whether raw opens with a newline-terminated line

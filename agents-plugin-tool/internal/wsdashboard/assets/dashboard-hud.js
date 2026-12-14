@@ -112,7 +112,7 @@
   // hudBundleBadge shows a node's custom tier bundle badge (HUD JSON tier_bundle
   // + badge) on a canonical span.hb, or the default one when the node has none.
   function hudBundleBadge(el, d) {
-    if (window.WsBundleBadge) window.WsBundleBadge.sync(el, d.tierBundle, d.badge, d.tierBundle ? wsT("js.hb.bundle.title", d.tierBundle, d.harness) : "");
+    if (window.WsBundleBadge) window.WsBundleBadge.sync(el, d.tierBundle, d.badge, d.tierBundle ? wsT("js.hb.bundle.title", d.tierBundle, d.harness) : "", d.tierBundle ? d.tierBundleTier : "");
   }
   function hudUpdateNode(wrap, node, ownMeta, moved) {
     var slot = wrap.firstElementChild, btn = slot.firstElementChild;
@@ -174,7 +174,7 @@
         contextTokens: Number(node.contextTokens) || 0, contextWindow: Number(node.contextWindow) || 0,
         contextSoft: Number(node.contextSoft) || 0, contextLevel: node.contextLevel || "", contextText: node.contextText || "",
         compacting: !!node.compacting, compactions: Number(node.compactions) || 0, compactOrigin: node.compactOrigin || "",
-        tierBundle: node.tier_bundle || "", badge: node.badge || null,
+        tierBundle: node.tier_bundle || "", tierBundleTier: node.tier_bundle ? (node.tier_bundle_tier || "") : "", badge: node.badge || null,
         usage: node.usage && typeof node.usage === "object" ? node.usage : null
     });
     hudBundleBadge(emb, entry.data);

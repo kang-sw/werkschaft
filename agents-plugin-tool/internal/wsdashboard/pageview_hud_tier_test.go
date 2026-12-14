@@ -191,6 +191,151 @@ func TestHUDTierObservedClaudeProjection(t *testing.T) {
 	}
 }
 
+func TestHUDTierBundlePrecedence(t *testing.T) {
+	cfg := hudTierConfig{
+		harnesses: hudTestHarnesses(),
+		tiers: map[string]map[string]wsconfig.AgentTier{
+			"agy": {
+				"small":  {Model: "gemini-4-flash", Effort: "low"},
+				"large":  {Model: "gemini-4-neon", Effort: "high"},
+				"xlarge": {Model: "gemini-4-neon", Effort: "xhigh"},
+			},
+		},
+		routing: wsconfig.TierRouting{
+			Bundles: map[string]wsconfig.TierBundle{
+				"00-alpha": {Slots: map[string]wsconfig.TierSlot{
+					"small": {Harness: "agy", Model: "gemini-4-neon", Effort: "xhigh"},
+					"large": {Harness: "agy", Model: "only-alpha", Effort: "low"},
+				}},
+				"impl": {Slots: map[string]wsconfig.TierSlot{
+					"small": {Harness: "agy", Model: "impl-fast", Effort: "low"},
+					"large": {Harness: "agy", Model: "gemini-4-neon", Effort: "xhigh"},
+				}},
+				"single": {Harness: "agy", Model: "gemini-4-neon", Effort: "xhigh"},
+			},
+		},
+	}
+
+	for _, tc := range []struct {
+		name     string
+		node     HUDNode
+		wantRank string
+		wantSrc  string
+	}{
+		{
+			name:     "direct_bundle_overrides_harness_table",
+			node:     HUDNode{Harness: "agy", Model: "gemini-4-neon", Effort: "xhigh", TierBundle: "impl", TierBundleTier: "large"},
+			wantRank: "large",
+			wantSrc:  "bundle:impl/large",
+		},
+		{
+			name:     "direct_bundle_normalizes_tier_size",
+			node:     HUDNode{Harness: "agy", Model: "gemini-4-neon", Effort: "xhigh", TierBundle: "impl", TierBundleTier: " LARGE "},
+			wantRank: "large",
+			wantSrc:  "bundle:impl/large",
+		},
+		{
+			name:     "direct_bundle_without_model_telemetry",
+			node:     HUDNode{Harness: "agy", TierBundle: "impl", TierBundleTier: "large"},
+			wantRank: "large",
+			wantSrc:  "bundle:impl/large",
+		},
+		{
+			name:     "direct_bundle_deleted_from_config",
+			node:     HUDNode{Harness: "agy", Model: "gemini-4-neon", Effort: "xhigh", TierBundle: "deleted-bundle", TierBundleTier: "medium"},
+			wantRank: "medium",
+			wantSrc:  "bundle:deleted-bundle/medium",
+		},
+		{
+			name:     "direct_bundle_deleted_slot_from_multitier",
+			node:     HUDNode{Harness: "agy", Model: "gemini-4-neon", Effort: "xhigh", TierBundle: "impl", TierBundleTier: "medium"},
+			wantRank: "medium",
+			wantSrc:  "bundle:impl/medium",
+		},
+		{
+			name:     "single_slot_suppresses_synthetic_xlarge",
+			node:     HUDNode{Harness: "agy", Model: "gemini-4-neon", Effort: "xhigh", TierBundle: "single", TierBundleTier: "xlarge"},
+			wantRank: "small",
+			wantSrc:  "bundle:single",
+		},
+		{
+			name:     "single_slot_legacy_empty_tier",
+			node:     HUDNode{Harness: "agy", Model: "gemini-4-neon", Effort: "xhigh", TierBundle: "single"},
+			wantRank: "small",
+			wantSrc:  "bundle:single",
+		},
+		{
+			name:     "legacy_bundle_scoped_beats_harness_and_alpha_bundle",
+			node:     HUDNode{Harness: "antigravity", Model: " GEMINI-4-NEON ", Effort: "XHIGH", TierBundle: "impl"},
+			wantRank: "large",
+			wantSrc:  "bundle:impl/large",
+		},
+		{
+			name:     "malformed_bundle_tier_falls_through_to_step2",
+			node:     HUDNode{Harness: "agy", Model: "gemini-4-neon", Effort: "xhigh", TierBundle: "impl", TierBundleTier: "bogus"},
+			wantRank: "large",
+			wantSrc:  "bundle:impl/large",
+		},
+		{
+			name:     "malformed_bundle_tier_falls_through_to_step3_harness",
+			node:     HUDNode{Harness: "agy", Model: "gemini-4-neon", Effort: "high", TierBundle: "impl", TierBundleTier: "bogus"},
+			wantRank: "large",
+			wantSrc:  "agy.large",
+		},
+		{
+			name:     "malformed_bundle_tier_falls_through_to_step3_all_bundles",
+			node:     HUDNode{Harness: "agy", Model: "only-alpha", Effort: "low", TierBundle: "deleted", TierBundleTier: "bogus"},
+			wantRank: "large",
+			wantSrc:  "bundle:00-alpha/large",
+		},
+		{
+			name:     "non_bundle_preserves_harness_first_even_with_stray_bundle_tier",
+			node:     HUDNode{Harness: "agy", Model: "gemini-4-neon", Effort: "xhigh", TierBundleTier: "small"},
+			wantRank: "xlarge",
+			wantSrc:  "agy.xlarge",
+		},
+		{
+			name:     "non_bundle_falls_back_to_all_bundles",
+			node:     HUDNode{Harness: "agy", Model: "only-alpha", Effort: "low"},
+			wantRank: "large",
+			wantSrc:  "bundle:00-alpha/large",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rank, src := resolveHUDNodeTierRank(tc.node, cfg)
+			if rank != tc.wantRank || src != tc.wantSrc {
+				t.Fatalf("got (%q, %q), want (%q, %q)", rank, src, tc.wantRank, tc.wantSrc)
+			}
+		})
+	}
+
+	now := time.Unix(100, 0)
+	cache := hudTierCache{entries: map[string]*hudTierEntry{
+		"/p": {cfg: cfg, next: now.Add(time.Minute)},
+	}}
+	nodes := []HUDNode{{
+		Harness:        "agy",
+		Model:          "gemini-4-neon",
+		Effort:         "xhigh",
+		TierBundle:     "impl",
+		TierBundleTier: "large",
+		Children: []HUDNode{{
+			Harness:        "agy",
+			Model:          "gemini-4-neon",
+			Effort:         "xhigh",
+			TierBundle:     "single",
+			TierBundleTier: "xlarge",
+		}},
+	}}
+	cache.project(nodes, "/p", wsconfig.Options{}, now, nil)
+	if nodes[0].TierRank != "large" || nodes[0].TierSource != "bundle:impl/large" {
+		t.Fatalf("projected root = (%q, %q), want (large, bundle:impl/large)", nodes[0].TierRank, nodes[0].TierSource)
+	}
+	if nodes[0].Children[0].TierRank != "small" || nodes[0].Children[0].TierSource != "bundle:single" {
+		t.Fatalf("projected child = (%q, %q), want (small, bundle:single)", nodes[0].Children[0].TierRank, nodes[0].Children[0].TierSource)
+	}
+}
+
 // Fixtures exercise injected policy; provider-specific matching is pinned in wsagent.
 func hudTestHarnesses() HarnessTraitSet {
 	return HarnessTraitSet{

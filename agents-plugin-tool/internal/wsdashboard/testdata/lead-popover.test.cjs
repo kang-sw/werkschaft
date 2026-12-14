@@ -1,4 +1,5 @@
 // Run locally: node agents-plugin-tool/internal/wsdashboard/testdata/lead-popover.test.cjs
+const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readAssetSource } = require('./asset-source.cjs');
 const vm = require('node:vm');
@@ -449,3 +450,243 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   assert.deepEqual(rows.effort.children.map(n => n.value), ['', 'none', 'xhigh', 'max']);
   assert.equal(rows.effort.value, 'max');
 }
+
+function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, badgeMod = require('../../../frontend/src/bundle-badge.ts'), harnesses = null } = {}) {
+  const nodes = [], events = [], requests = [], fetchCalls = [], importEvents = [];
+  const defaultHarnesses = harnesses || [
+    { harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high', 'low'] },
+    { harness: 'codex', lead: true, available: true, models: [{ id: 'gpt-5' }, { id: 'o3' }], efforts: ['high', 'low'] },
+    { harness: 'agy', lead: true, available: true, models: [{ id: 'gemini' }], efforts: ['high'] }
+  ];
+  function mk(tag, cls, text) {
+    const n = {
+      tag, cls: cls || '', value: '', hidden: false, disabled: false,
+      attrs: {}, children: [], listeners: {},
+      style: {
+        setProperty(k, v) { this[k] = String(v); },
+        removeProperty(k) { delete this[k]; },
+        getPropertyValue(k) { return this[k] || ''; }
+      },
+      appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      removeAttribute(k) { delete this.attrs[k]; },
+      toggleAttribute(k, on) { if (on) this.attrs[k] = ''; else delete this.attrs[k]; },
+      addEventListener(k, fn) { this.listeners[k] = fn; },
+      focus() { events.push('focus'); },
+      blur() {}
+    };
+    Object.defineProperty(n, 'textContent', {
+      get() { return this.text || ''; },
+      set(value) { this.text = value; this.children = []; }
+    });
+    n.textContent = text || '';
+    const classes = new Set((cls || '').split(' ').filter(Boolean));
+    n.classList = {
+      toggle(k, on) { if (on) classes.add(k); else classes.delete(k); },
+      add(k) { classes.add(k); },
+      remove(k) { classes.delete(k); },
+      contains(k) { return classes.has(k); }
+    };
+    nodes.push(n);
+    return n;
+  }
+  let active, seq = 0;
+  const ctx = vm.createContext({
+    mk, wsT: (k, ...a) => k + (a.length ? ':' + a.join(',') : ''), rpPop: () => mk('div'), rpBtn: (cls, text) => mk('button', cls, text),
+    supChoices: { harnesses: defaultHarnesses, tiers },
+    rpId: () => 'row-' + ++seq,
+    tkFetch: () => {},
+    fetch: (url) => {
+      fetchCalls.push(url);
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(badgeResp) });
+    },
+    window: Object.assign(badgeMod ? { WsBundleBadge: badgeMod } : {}, {
+      addEventListener() {}, removeEventListener() {},
+      MutationObserver: class { observe() {} disconnect() {} }
+    }),
+    doc: { dispatchEvent(ev) { importEvents.push(ev); return true; } },
+    document: { addEventListener() {}, removeEventListener() {}, dispatchEvent(ev) { importEvents.push(ev); return true; } },
+    sessionStorage: { setItem() {} },
+    railOpen() {}, railPopPlace() {}, notifAsk() {}, gIcon: () => mk('svg'),
+    rpLive: (p, gen) => active === p && p.gen === gen,
+    railPopClose() { active.el.hidden = true; active = null; },
+    saveDraft() {}, go() {}, toast() {}, leadErr: (st, text) => text || 'HTTP ' + st,
+    railPost: (route, body, done, timeout) => requests.push({ route, body, done, timeout })
+  });
+  vm.runInContext(rail, ctx);
+  ctx.WsRail = ctx.window.WsRail;
+  vm.runInContext(source.match(/\n  function supHarness\(name\) \{[\s\S]*?\n  \}\n/)[0] + tierPickerSrc + maker[0], ctx);
+  const p = active = ctx.rpLeadMake();
+  p.open('/repo', 'repo', mk('button'));
+  p.el.hidden = false;
+  const tierInput = nodes.find(n => n.attrs['data-tier-picker']);
+  const tierList = tierInput.parentNode.parentNode.children[1];
+  const harnessGroup = nodes.find(n => n.listeners.click && n.attrs['aria-label'] === 'js.sup.harness');
+  const model = nodes.find(n => n.attrs['data-model-input']);
+  const effort = nodes.find(n => n.attrs['data-effort-knob']);
+  const start = nodes.find(n => n.cls.includes('ns-cta') && n.tag === 'button');
+  const importBtn = nodes.find(n => n.attrs['data-claude-import-trigger']);
+  return {
+    p, ctx, tierInput, tierList, start, importBtn, requests, fetchCalls, importEvents,
+    async flush() { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); },
+    openTierList() { tierInput.listeners.focus(); },
+    tierItem(val) { return tierList.children.find(li => li.attrs['data-val'] === val); },
+    pickTier(val) {
+      this.openTierList();
+      const li = this.tierItem(val);
+      assert.ok(li, 'tier item exists: ' + val);
+      li.listeners.mousedown({ preventDefault() {} });
+    },
+    pickHarness(key) {
+      const b = harnessGroup.children.find(n => n.attrs['data-harness'] === key);
+      assert.ok(b, 'harness button exists: ' + key);
+      harnessGroup.listeners.click({ target: { closest: () => b } });
+    },
+    pickModel(val) { model.value = val; model.listeners.input(); },
+    pickEffort(val) {
+      const dots = effort.children[0].children.filter(d => d.cls.includes('kdot'));
+      const idx = dots.findIndex(d => d.attrs['data-effort'] === val);
+      assert.ok(idx >= 0, 'effort dot exists: ' + val);
+      effort.listeners.keydown({ key: 'Home', preventDefault() {} });
+      for (let i = 0; i < idx; i++) effort.listeners.keydown({ key: 'ArrowRight', preventDefault() {} });
+    }
+  };
+}
+
+test('tier picker renders per-tier custom, native harness, inherited, and legacy previews with single GET per open', async () => {
+  const f = tierFixture({
+    tiers: [
+      { name: 'review-small', bundle: 'review', tier_bundle_tier: 'small', harness: 'codex', model: 'gpt-5', effort: 'high' },
+      { name: 'review-med', bundle: 'review', tier_bundle_tier: 'medium', harness: 'claude', model: 'opus', effort: 'high' },
+      { name: 'review-large', bundle: 'review', tier_bundle_tier: 'large', harness: 'agy', model: 'gemini', effort: 'high' },
+      { name: 'legacy-tier', bundle: 'legacy-b', harness: 'claude', model: 'opus', effort: 'high' }
+    ],
+    badgeResp: {
+      badges: { review: { text: 'RV', color: '#2457c5' }, 'legacy-b': { text: 'LB', color: '#1d7348' } },
+      tier_badges: { review: { small: { mode: 'custom', text: 'RS', color: '#c0262d' }, medium: { mode: 'harness' } } }
+    }
+  });
+  await f.flush();
+  assert.deepEqual(f.fetchCalls, ['/api/config/tier-routing?scope=global']);
+
+  f.openTierList();
+  // Repeated renders/opens within the same modal open do not refetch.
+  assert.equal(f.fetchCalls.length, 1);
+
+  const smHb = f.tierItem('review-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(smHb.getAttribute('data-h'), 'codex');
+  assert.equal(smHb.getAttribute('data-tier-bundle'), 'review');
+  assert.equal(smHb.getAttribute('data-tier-bundle-tier'), 'small');
+  assert.equal(smHb.getAttribute('data-hb-text'), 'RS');
+  assert.equal(smHb.style.getPropertyValue('--hb-bg'), '#c0262d');
+
+  const mdHb = f.tierItem('review-med').children.find(c => c.cls.includes('hb'));
+  assert.equal(mdHb.getAttribute('data-h'), 'claude');
+  assert.equal(mdHb.getAttribute('data-tier-bundle'), null, 'harness override renders native span without bundle slug');
+  assert.equal(mdHb.getAttribute('data-tier-bundle-tier'), null);
+  assert.equal(mdHb.getAttribute('data-hb-text'), null);
+  assert.equal(mdHb.getAttribute('title'), 'claude');
+
+  const lgHb = f.tierItem('review-large').children.find(c => c.cls.includes('hb'));
+  assert.equal(lgHb.getAttribute('data-h'), 'agy');
+  assert.equal(lgHb.getAttribute('data-tier-bundle'), 'review');
+  assert.equal(lgHb.getAttribute('data-tier-bundle-tier'), 'large');
+  assert.equal(lgHb.getAttribute('data-hb-text'), 'RV');
+  assert.equal(lgHb.style.getPropertyValue('--hb-bg'), '#2457c5');
+
+  const legHb = f.tierItem('legacy-tier').children.find(c => c.cls.includes('hb'));
+  assert.equal(legHb.getAttribute('data-h'), 'claude');
+  assert.equal(legHb.getAttribute('data-tier-bundle'), 'legacy-b');
+  assert.equal(legHb.getAttribute('data-tier-bundle-tier'), null);
+  assert.equal(legHb.getAttribute('data-hb-text'), 'LB');
+
+  // Re-opening the modal resets and fetches fresh badges once.
+  f.p.open('/repo', 'repo', { getAttribute: () => '' });
+  await f.flush();
+  assert.equal(f.fetchCalls.length, 2);
+});
+
+test('exact tier submit sends tier_bundle + tier_bundle_tier; manual override and legacy omit them', async () => {
+  const tiers = [
+    { name: 'review-small', bundle: 'review', tier_bundle_tier: 'small', harness: 'codex', model: 'gpt-5', effort: 'high' },
+    { name: 'legacy-tier', bundle: 'legacy-b', harness: 'claude', model: 'opus', effort: 'high' }
+  ];
+
+  // Exact match submits tier_bundle + tier_bundle_tier on both /agents/leads and Claude import launch.
+  const f1 = tierFixture({ tiers });
+  await f1.flush();
+  f1.pickTier('review-small');
+  f1.importBtn.listeners.click();
+  assert.equal(f1.importEvents.length, 1);
+  assert.equal(f1.importEvents[0].detail.launch.tier_bundle, 'review');
+  assert.equal(f1.importEvents[0].detail.launch.tier_bundle_tier, 'small');
+  f1.start.listeners.click();
+  assert.equal(f1.requests[0].body.harness, 'codex');
+  assert.equal(f1.requests[0].body.model, 'gpt-5');
+  assert.equal(f1.requests[0].body.effort, 'high');
+  assert.equal(f1.requests[0].body.tier_bundle, 'review');
+  assert.equal(f1.requests[0].body.tier_bundle_tier, 'small');
+
+  // Legacy tier without tier_bundle_tier submits bare tier_bundle only.
+  const f2 = tierFixture({ tiers });
+  await f2.flush();
+  f2.pickTier('legacy-tier');
+  f2.importBtn.listeners.click();
+  assert.equal(f2.importEvents[0].detail.launch.tier_bundle, 'legacy-b');
+  assert.equal(Object.hasOwn(f2.importEvents[0].detail.launch, 'tier_bundle_tier'), false);
+  f2.start.listeners.click();
+  assert.equal(f2.requests[0].body.tier_bundle, 'legacy-b');
+  assert.equal(Object.hasOwn(f2.requests[0].body, 'tier_bundle_tier'), false);
+
+  // Manual model, effort, or harness override drops both tier_bundle and tier_bundle_tier.
+  for (const mutate of [
+    f => f.pickModel('o3'),
+    f => f.pickEffort('low'),
+    f => f.pickHarness('claude')
+  ]) {
+    const f3 = tierFixture({ tiers });
+    await f3.flush();
+    f3.pickTier('review-small');
+    mutate(f3);
+    assert.equal(f3.tierInput.value, '');
+    f3.start.listeners.click();
+    assert.equal(Object.hasOwn(f3.requests[0].body, 'tier_bundle'), false);
+    assert.equal(Object.hasOwn(f3.requests[0].body, 'tier_bundle_tier'), false);
+  }
+
+  // Direct leadBody guard refuses non-bare slugs and mismatched fields.
+  const nonBare = f1.ctx.WsRail.leadBody('/repo', {
+    harness: 'codex', model: 'gpt-5', effort: 'high',
+    tier_bundle: 'review:small', tier_bundle_tier: 'small', tier_resolution: tiers[0]
+  });
+  assert.equal(nonBare.tier_bundle, 'review:small');
+  assert.equal(Object.hasOwn(nonBare, 'tier_bundle_tier'), false);
+});
+
+test('tier picker falls back cleanly with legacy WsBundleBadge or missing module', async () => {
+  const tiers = [
+    { name: 'review-small', bundle: 'review', tier_bundle_tier: 'small', harness: 'codex', model: 'gpt-5', effort: 'high' }
+  ];
+  const fullBB = require('../../../frontend/src/bundle-badge.ts');
+  const legacyBB = { read: fullBB.read, resolve: fullBB.resolve, apply: fullBB.apply, clear: fullBB.clear };
+  const fLegacy = tierFixture({
+    tiers,
+    badgeMod: legacyBB,
+    badgeResp: {
+      badges: { review: { text: 'RV', color: '#2457c5' } },
+      tier_badges: { review: { small: { mode: 'harness' } } }
+    }
+  });
+  await fLegacy.flush();
+  fLegacy.openTierList();
+  const hb = fLegacy.tierItem('review-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(hb.getAttribute('data-tier-bundle'), 'review');
+  assert.equal(hb.getAttribute('data-hb-text'), 'RV');
+
+  const fNone = tierFixture({ tiers, badgeMod: null });
+  await fNone.flush();
+  assert.deepEqual(fNone.fetchCalls, []);
+  fNone.openTierList();
+  assert.equal(fNone.tierItem('review-small').children.find(c => c.cls.includes('hb')), undefined);
+});
