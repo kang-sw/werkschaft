@@ -372,7 +372,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T01:38:56Z",
         "impl": {
           "branch": "impl/develop/duo-dizzy-flap"
@@ -389,19 +389,6 @@
         "touched_at": "2026-12-14T01:30:16Z",
         "impl": {
           "branch": "impl/develop/wand-same-till"
-        }
-      }
-    },
-    "261214-bug-windows-wslock-holder-leak-and-wscred-dacl-keepalive": {
-      "registered_at": "2026-12-14T01:33:26Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T01:38:59Z",
-        "impl": {
-          "branch": "impl/develop/crave-bats-eagle"
         }
       }
     },
