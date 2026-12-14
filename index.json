@@ -543,19 +543,6 @@
     "261215-bug-worker-hosted-prompt-mailbox-codemode-hint": {
       "registered_at": "2026-12-14T21:53:14Z"
     },
-    "261215-bug-wsagent-three-preexisting-test-flakes": {
-      "registered_at": "2026-12-14T21:08:55Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T21:17:10Z",
-        "impl": {
-          "branch": "impl/develop/tag-vixen-wrist"
-        }
-      }
-    },
     "261215-feat-exec-locked-durable-payload-pid-and-output-split": {
       "registered_at": "2026-12-14T21:54:13Z"
     },
@@ -572,7 +559,14 @@
       "registered_at": "2026-12-14T21:49:32Z"
     },
     "261215-fix-wslock-darwin-churn-and-waiter-poisoning": {
-      "registered_at": "2026-12-14T21:49:26Z"
+      "registered_at": "2026-12-14T21:49:26Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T21:59:29Z"
+      }
     },
     "261215-refactor-board-rail-scroll-scheduler-migration": {
       "registered_at": "2026-12-14T21:53:20Z"
