@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 func TestAgentSpawnWidthCapAtomicUnderConcurrentSpawns(t *testing.T) {
@@ -343,7 +344,7 @@ func TestWorktreeAliasResolutionErrorRefusesTheCreate(t *testing.T) {
 // per-worktree release lock.
 func TestWorktreeActiveChildrenAndSpawnReleaseReservation(t *testing.T) {
 	t.Parallel()
-	h, _ := agentHarness(t, nil)
+	h, got := agentHarness(t, nil)
 	for _, args := range [][]string{
 		{"init"},
 		{"config", "user.email", "test@example.com"},
@@ -469,15 +470,35 @@ func TestWorktreeActiveChildrenAndSpawnReleaseReservation(t *testing.T) {
 	}
 
 	// Settled/sleeping (waiting) children are still non-closed and still block.
-	// Direct child holds until grandchild reports, then receives grandchild's
-	// report as its next turn.
+	// Direct child holds until grandchild finishes, then receives grandchild's
+	// child mail as its next turn.
 	directProc.reply("waiting on nested")
-	eventually(t, "direct child holding nested turn", func() bool { return h.record(directID).HeldTurn != nil })
+	eventually(t, "direct child idle and holding for nested child", func() bool {
+		st := h.state(directID)
+		return st.Status == StatusIdle && st.Holding
+	})
 	grandProc.reply("nested done")
-	eventually(t, "grandchild settled", func() bool { return h.state(grandID).Status == StatusIdle })
-	directProc.nextSent(t)
+	eventually(t, "grandchild settled", func() bool {
+		rec := h.record(grandID)
+		return h.state(grandID).Status == StatusIdle && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone
+	})
+	if text := directProc.nextSent(t); !strings.Contains(text, "(child) nested done") {
+		t.Fatalf("direct child's next turn = %q, want grandchild mail", text)
+	}
+	if childMails := got.forRecipient(directID); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+grandID || childMails[0].env.Content != "nested done" {
+		t.Fatalf("grandchild mail = %+v", childMails)
+	}
 	directProc.reply("all done")
-	eventually(t, "direct child settled", func() bool { return h.state(directID).Status == StatusIdle })
+	eventually(t, "direct child settled", func() bool {
+		rec := h.record(directID)
+		return h.state(directID).Status == StatusIdle && !h.state(directID).Holding && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone
+	})
+	eventually(t, "lead receives direct child mail", func() bool {
+		return len(got.lead()) == 1
+	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+directID || rep.env.Content != "all done" {
+		t.Fatalf("direct child mail = %+v", rep)
+	}
 	if _, err := h.runner.Stop(grandID); err != nil {
 		t.Fatal(err)
 	}
