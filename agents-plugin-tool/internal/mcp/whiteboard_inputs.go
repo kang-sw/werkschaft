@@ -20,6 +20,9 @@ type boardInputStamp struct {
 	ChipIDs []string `json:"chip_ids,omitempty"`
 }
 
+// stampBoardInputs stamps st's entries newer than before from the inbox,
+// detaching each touched topic's entries first. BoardDB-backed updates use
+// stampFreshBoardInputs instead.
 func (s *Server) stampBoardInputs(key string, st *wswhiteboard.State, before int) {
 	var fresh []*wswhiteboard.Entry
 	used := map[string]bool{}
@@ -35,32 +38,61 @@ func (s *Server) stampBoardInputs(key string, st *wswhiteboard.State, before int
 					copied = true
 					e = &st.Topics[ti].Entries[ei]
 				}
-				e.Seq = st.Seq
 				fresh = append(fresh, e)
 				continue
 			}
 			if e.Inputs != nil {
 				active = true
-				var inputs []boardInputStamp
-				if json.Unmarshal(e.Inputs, &inputs) == nil {
-					for _, input := range inputs {
-						used[input.InboxID] = true
-					}
-				}
+				markUsedInputs(used, e.Inputs)
 			}
 			if e.InputsFloor > floor {
 				floor = e.InputsFloor
 			}
 		}
 	}
-	if len(fresh) == 0 {
-		return // Eventless batches leave delivery for the next visible response.
-	}
 	sort.Slice(fresh, func(i, j int) bool {
 		a, _ := strconv.Atoi(fresh[i].ID[1:])
 		b, _ := strconv.Atoi(fresh[j].ID[1:])
 		return a < b
 	})
+	s.stampInputs(key, st.Seq, active, used, floor, fresh)
+}
+
+// stampFreshBoardInputs is stampBoardInputs for wswhiteboard.BoardDB.Apply's
+// afterApply hook: fresh is already detached and in entry-ID order, and ctx
+// carries the prior entries' evidence.
+func (s *Server) stampFreshBoardInputs(key string, ctx wswhiteboard.ApplyInputContext, fresh []wswhiteboard.Entry) {
+	used := map[string]bool{}
+	for _, inputs := range ctx.PriorInputs {
+		markUsedInputs(used, json.RawMessage(inputs))
+	}
+	ptrs := make([]*wswhiteboard.Entry, len(fresh))
+	for i := range fresh {
+		ptrs[i] = &fresh[i]
+	}
+	s.stampInputs(key, ctx.Seq, ctx.PriorHasInputs, used, ctx.PriorFloor, ptrs)
+}
+
+func markUsedInputs(used map[string]bool, raw json.RawMessage) {
+	var inputs []boardInputStamp
+	if json.Unmarshal(raw, &inputs) == nil {
+		for _, input := range inputs {
+			used[input.InboxID] = true
+		}
+	}
+}
+
+// stampInputs stamps one batch's fresh entries, sorted by entry ID, with the
+// batch's render sequence and the inbox deliveries newer than the prior
+// entries' floor (active: some prior entry already carries inputs) and not
+// already credited in used.
+func (s *Server) stampInputs(key string, seq int, active bool, used map[string]bool, floor string, fresh []*wswhiteboard.Entry) {
+	for _, e := range fresh {
+		e.Seq = seq
+	}
+	if len(fresh) == 0 {
+		return // Eventless batches leave delivery for the next visible response.
+	}
 	dir, err := s.sessionInboxDir(key)
 	if err != nil {
 		return // No guessed provenance when the separately retained inbox is unreadable.

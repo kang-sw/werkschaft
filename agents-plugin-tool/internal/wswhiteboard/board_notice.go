@@ -461,7 +461,7 @@ func (b *BoardDB) Notify(reply string, now time.Time, eligible func() bool, enqu
 		return next, err
 	}
 	revision := b.noticeRevisionLocked()
-	err = b.updateLocked(func(work *State) error {
+	err = b.updateLockedCoW(func(work *State) error {
 		var changed bool
 		next, changed, err = mutateBoardNoticeRevision(work, b.topicDirs, reply, now, eligible, enqueue, wake, b.hit, revision, tickets...)
 		if err == nil && changed {

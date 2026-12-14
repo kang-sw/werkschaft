@@ -47,11 +47,10 @@ func (b *BoardDB) State() *State {
 // Update applies one in-memory mutation and commits only changed rows in one
 // transaction. A byte-for-byte unchanged State opens no transaction.
 //
-// The callback receives a commit-path CoW working copy whose existing
-// TopicDoc.Entries slices share immutable committed backing with capacity
-// clipped ([:len:len]); appending is safe, and any in-place element edit must
-// first detach the topic's slice via TopicDoc.MutableEntries or
-// State.MutableTopicEntries.
+// The callback receives a fully detached deep copy of the board: it may edit
+// any field in place, return an error, or retain the pointer past return, and
+// none of that can reach the committed board, its snapshots, projections or
+// lookups. Rewrites of existing entries fail append-only validation.
 func (b *BoardDB) Update(fn func(*State) error) error {
 	return b.UpdateWithBundles(func(s *State) ([]MockupBundle, error) {
 		return nil, fn(s)
@@ -59,8 +58,8 @@ func (b *BoardDB) Update(fn func(*State) error) error {
 }
 
 // UpdateWithBundles applies one in-memory mutation and commits any new rows
-// plus accompanying mockup snapshot bundles in the same transaction. See Update
-// for the CoW TopicDoc.Entries callback contract.
+// plus accompanying mockup snapshot bundles in the same transaction. Like
+// Update, the callback receives a fully detached deep copy.
 func (b *BoardDB) UpdateWithBundles(fn func(*State) ([]MockupBundle, error)) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -80,11 +79,168 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	if err := b.ensureFullLocked(); err != nil {
 		return err
 	}
-	work := b.state.cloneCoW()
+	// Unrestricted callbacks may rewrite anything in place, so they never see
+	// committed backing.
+	work := b.state.clone()
 	bundles, err := fn(work)
 	if err != nil {
 		return err
 	}
+	return b.commitLocked(work, bundles, true)
+}
+
+// updateLockedCoW is updateLocked for controlled internal callers that only
+// append entries or replace metadata, never edit an existing entry in place,
+// and never retain the working copy: it skips both deep copies.
+func (b *BoardDB) updateLockedCoW(fn func(*State) error) error {
+	if err := b.ensureFullLocked(); err != nil {
+		return err
+	}
+	work := b.state.cloneCoW()
+	if err := fn(work); err != nil {
+		return err
+	}
+	return b.commitWorkLocked(work, nil)
+}
+
+// updateCoW is Update under updateLockedCoW's controlled-caller contract.
+func (b *BoardDB) updateCoW(fn func(*State) error) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return fmt.Errorf("whiteboard board DB is closed")
+	}
+	return b.updateLockedCoW(fn)
+}
+
+// ApplyInputContext is the committed board's input-stamping evidence for a
+// command batch's fresh entries: the batch's render sequence and, over the
+// prior entries, whether any carries inputs, each carried inputs payload
+// (immutable copies) and the highest inputs floor.
+type ApplyInputContext struct {
+	Seq            int
+	PriorHasInputs bool
+	PriorInputs    []string
+	PriorFloor     string
+}
+
+// Apply runs one command batch (package Apply) against the committed board
+// and commits the result in one transaction, without deep-copying the board:
+// the batch appends onto capacity-clipped shared entry slices. A refused batch
+// (problems with no accepted command, or an unpartitioned input) commits
+// nothing and reports committed false with a nil error.
+//
+// afterApply, when non-nil and the batch appended entries, receives detached
+// copies of those fresh entries in entry-ID order and may edit their fields;
+// the edited copies are committed in place of the originals. It must keep
+// every entry's ID, and its error aborts the batch.
+func (b *BoardDB) Apply(commands string, env Env, afterApply func(ctx ApplyInputContext, fresh []Entry) error) (Outcome, []string, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return Outcome{}, nil, false, fmt.Errorf("whiteboard board DB is closed")
+	}
+	if err := b.ensureFullLocked(); err != nil {
+		return Outcome{}, nil, false, err
+	}
+	if b.state == nil {
+		return Outcome{}, nil, false, fmt.Errorf("whiteboard board DB has no state")
+	}
+	beforeEntry := b.state.EntrySeq
+	work, out, problems := applyWork(b.state, commands, env)
+	if work == nil || (len(problems) > 0 && (out.Accepted == 0 || out.Unpartitioned)) {
+		return out, problems, false, nil
+	}
+	if afterApply != nil {
+		if err := b.stampFreshLocked(work, beforeEntry, afterApply); err != nil {
+			return out, problems, false, err
+		}
+	}
+	if err := b.commitWorkLocked(work, out.MockupBundles); err != nil {
+		return out, problems, false, err
+	}
+	return out, problems, true, nil
+}
+
+type entryLoc struct{ topic, entry, seq int }
+
+// stampFreshLocked hands work's entries newer than beforeEntry to afterApply
+// and writes the edited copies back into work's batch-owned topic slices.
+func (b *BoardDB) stampFreshLocked(work *State, beforeEntry int, afterApply func(ApplyInputContext, []Entry) error) error {
+	var locs []entryLoc
+	for ti := range work.Topics {
+		entries := work.Topics[ti].Entries
+		// Entries are ID-ordered within a topic, so fresh ones form its tail.
+		for ei := len(entries) - 1; ei >= 0; ei-- {
+			seq := folderNumber(entries[ei].ID, "e")
+			if seq <= beforeEntry {
+				break
+			}
+			locs = append(locs, entryLoc{ti, ei, seq})
+		}
+	}
+	if len(locs) == 0 {
+		return nil
+	}
+	slices.SortFunc(locs, func(a, c entryLoc) int { return a.seq - c.seq })
+	ctx := ApplyInputContext{Seq: work.Seq}
+	for _, doc := range b.state.Topics {
+		for i := range doc.Entries {
+			e := &doc.Entries[i]
+			if e.Inputs != nil {
+				ctx.PriorHasInputs = true
+				ctx.PriorInputs = append(ctx.PriorInputs, string(e.Inputs))
+			}
+			if e.InputsFloor > ctx.PriorFloor {
+				ctx.PriorFloor = e.InputsFloor
+			}
+		}
+	}
+	fresh := make([]Entry, len(locs))
+	for k, loc := range locs {
+		fresh[k] = work.Topics[loc.topic].Entries[loc.entry].clone()
+	}
+	if err := afterApply(ctx, fresh); err != nil {
+		return err
+	}
+	if len(fresh) != len(locs) {
+		return fmt.Errorf("whiteboard: apply stamping changed the fresh entry count from %d to %d", len(locs), len(fresh))
+	}
+	for k, loc := range locs {
+		if id := work.Topics[loc.topic].Entries[loc.entry].ID; fresh[k].ID != id {
+			return fmt.Errorf("whiteboard: apply stamping changed entry %s to %q", id, fresh[k].ID)
+		}
+	}
+	committed := make(map[*Entry]bool, len(b.state.Topics))
+	for i := range b.state.Topics {
+		if entries := b.state.Topics[i].Entries; len(entries) > 0 {
+			committed[&entries[0]] = true
+		}
+	}
+	for k, loc := range locs {
+		doc := &work.Topics[loc.topic]
+		// Appends onto clipped CoW slices reallocate, so a topic holding fresh
+		// entries normally owns its backing; detach defensively otherwise.
+		if committed[&doc.Entries[0]] {
+			doc.MutableEntries()
+		}
+		doc.Entries[loc.entry] = fresh[k].clone()
+	}
+	return nil
+}
+
+// commitWorkLocked commits a working copy that no caller retains or edits
+// after return; see commitLocked.
+func (b *BoardDB) commitWorkLocked(work *State, bundles []MockupBundle) error {
+	return b.commitLocked(work, bundles, false)
+}
+
+// commitLocked normalizes work's receipts, skips a byte-for-byte unchanged
+// board, and otherwise commits work as the new board. detach deep-copies work
+// after the unchanged check, for a work the callback may still reference:
+// the committed State then shares selected payloads with the immutable
+// projection and generation lookup.
+func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool) error {
 	work.MetadataRevision = max(work.MetadataRevision, b.state.MetadataRevision)
 	if work.StaleNudgeRevision == "" {
 		work.StaleNudgeRevision = b.state.StaleNudgeRevision
@@ -92,10 +248,9 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	if len(bundles) == 0 && b.state.Seq == work.Seq && b.state.EntrySeq == work.EntrySeq && reflect.DeepEqual(b.state, work) {
 		return nil
 	}
-	// Preserve the existing detached-callback contract (mcp/whiteboard_store.go
-	// retains record.Whiteboard past fn) before sharing selected payloads with
-	// the immutable projection and generation lookup.
-	work = work.clone()
+	if detach {
+		work = work.clone()
+	}
 	beforeRows, afterRows, delta, err := boardRowsDelta(b.state, work, b.topicDirs, b.nextTopic)
 	if err != nil {
 		return err

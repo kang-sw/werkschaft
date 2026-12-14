@@ -384,12 +384,11 @@ func applyTopicState(p *problems, work *State, cmd command, topicOf topicResolve
 		start, _ := stateTimestamp(now)
 		r.Run = &TopicRun{ID: fmt.Sprintf("e%d", work.EntrySeq+1), StartedAt: start, Owner: owner, InitialETAMinutes: eta, ETAMinutes: eta}
 	}
-	work.appendStateEvent(topic, r, "Topic state: "+stateTransitionText(r), now)
+	var waitingOn json.RawMessage
 	if value == StateWaiting && len(targets) > 0 {
-		if entries := work.MutableTopicEntries(topic); len(entries) > 0 {
-			entries[len(entries)-1].WaitingOn = waitingPayload(targets)
-		}
+		waitingOn = waitingPayload(targets)
 	}
+	work.appendStateEventWaiting(topic, r, "Topic state: "+stateTransitionText(r), now, waitingOn)
 }
 
 func runElapsed(run *TopicRun, now time.Time) int64 {
@@ -421,6 +420,12 @@ func stateTransitionText(r topicStateRecord) string {
 }
 
 func (s *State) appendStateEvent(topic string, r topicStateRecord, text string, now time.Time) {
+	s.appendStateEventWaiting(topic, r, text, now, nil)
+}
+
+// appendStateEventWaiting appends a state event carrying its waiting
+// declaration, built before the append so no entry is patched afterward.
+func (s *State) appendStateEventWaiting(topic string, r topicStateRecord, text string, now time.Time, waitingOn json.RawMessage) {
 	if r.Run != nil {
 		run := *r.Run
 		run.DeadlineAt = "" // derived projection is never persisted as authority
@@ -430,7 +435,7 @@ func (s *State) appendStateEvent(topic string, r topicStateRecord, text string, 
 	if err != nil {
 		panic(err)
 	}
-	s.appendEntry(topic, Entry{Kind: EntrySystem, Text: text, TopicState: data}, now)
+	s.appendEntry(topic, Entry{Kind: EntrySystem, Text: text, TopicState: data, WaitingOn: waitingOn}, now)
 }
 
 func (s *State) closeStateEvent(topic, text string, now time.Time) {

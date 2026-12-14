@@ -135,6 +135,64 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 	return nil
 }
 
+// whiteboardBatch is one whiteboard.update command batch. env builds the apply
+// environment from the loaded session record. stamp, when non-nil, stamps an
+// open board's fresh entries (wswhiteboard.BoardDB.Apply's afterApply);
+// stampInitial, when non-nil, stamps a new board's first State, whose entries
+// are all newer than its before argument.
+type whiteboardBatch struct {
+	commands     string
+	env          func(*sessionRecord) wswhiteboard.Env
+	stamp        func(wswhiteboard.ApplyInputContext, []wswhiteboard.Entry) error
+	stampInitial func(st *wswhiteboard.State, before int)
+}
+
+// applyWhiteboard commits batch to record's board under its slot: an open
+// board applies it in place through BoardDB.Apply, and otherwise the batch
+// builds the initial State of a new board. A refused batch commits nothing and
+// returns errWhiteboardRefused with its outcome and problems.
+func (s *sessionStore) applyWhiteboard(record *sessionRecord, key string, legacy legacyBoardReader, batch whiteboardBatch) (wswhiteboard.Outcome, []string, error) {
+	var (
+		outcome  wswhiteboard.Outcome
+		problems []string
+	)
+	if s.boards == nil {
+		return outcome, problems, errWhiteboardOwner
+	}
+	root := record.Root
+	err := s.boards.useLegacy(root, key, legacy, true, func(slot *whiteboardSlot) error {
+		s.retireWhiteboardPages(root)
+		env := batch.env(record)
+		if slot.board != nil {
+			var (
+				committed bool
+				err       error
+			)
+			outcome, problems, committed, err = slot.board.Apply(batch.commands, env, batch.stamp)
+			if err == nil && !committed {
+				err = errWhiteboardRefused
+			}
+			return err
+		}
+		initial := new(wswhiteboard.State)
+		before := initial.EntrySeq
+		outcome, problems = wswhiteboard.Apply(initial, batch.commands, env)
+		if len(problems) > 0 && (outcome.Accepted == 0 || outcome.Unpartitioned) {
+			return errWhiteboardRefused
+		}
+		if batch.stampInitial != nil {
+			batch.stampInitial(initial, before)
+		}
+		dir := s.boards.boardDirForKey(key)
+		board, err := wswhiteboard.CreateBoardDBWithBundles(dir, initial, outcome.MockupBundles, s.boards.options)
+		if err == nil {
+			slot.board = board
+		}
+		return err
+	})
+	return outcome, problems, err
+}
+
 func (s *sessionStore) mutateWhiteboard(record *sessionRecord, key string, legacy legacyBoardReader, fn func(*sessionRecord) error) error {
 	if s.boards == nil {
 		return errWhiteboardOwner

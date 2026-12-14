@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fullCloneState populates every field of State and of every type reachable
@@ -427,15 +429,45 @@ func TestCoWMutableEntriesIsolation(t *testing.T) {
 	if unsafe.SliceData(cow.Topics[0].Entries) != unsafe.SliceData(entries) {
 		t.Fatal("MutableTopicEntries return value does not match TopicDoc.Entries")
 	}
-	entries[0].Text = "MUT"
+	pristine := fullCloneState().Topics[0].Entries
+	sibling := orig.cloneCoW()
+	mutateEntryPayloadsInPlace(entries)
 	entries[0].WaitingOn = json.RawMessage(`{"v":1,"targets":["other"]}`)
 
-	if orig.Topics[0].Entries[0].Text != "hello" || string(orig.Topics[0].Entries[0].WaitingOn) != `{"v":1,"targets":["a"]}` {
-		t.Fatalf("mutating MutableTopicEntries mutated original: %+v", orig.Topics[0].Entries[0])
+	if !reflect.DeepEqual(orig.Topics[0].Entries, pristine) {
+		t.Fatalf("mutating MutableTopicEntries mutated original\nwant %s\ngot  %s", folderJSON(pristine), folderJSON(orig.Topics[0].Entries))
+	}
+	if !reflect.DeepEqual(sibling.Topics[0].Entries, pristine) {
+		t.Fatalf("mutating MutableTopicEntries mutated a CoW sibling\nwant %s\ngot  %s", folderJSON(pristine), folderJSON(sibling.Topics[0].Entries))
 	}
 	if unsafe.SliceData(cow.Topics[2].Entries) != unsafe.SliceData(orig.Topics[2].Entries) {
 		t.Fatal("untouched topic lost shared Entries backing")
 	}
+
+	// TopicDoc.MutableEntries on a by-value copy detaches every nested payload too.
+	doc := sibling.Topics[0]
+	detached := doc.MutableEntries()
+	if len(detached) != len(pristine) || cap(detached) != len(detached) {
+		t.Fatalf("MutableEntries len=%d cap=%d, want %d", len(detached), cap(detached), len(pristine))
+	}
+	mutateEntryPayloadsInPlace(detached)
+	if !reflect.DeepEqual(sibling.Topics[0].Entries, pristine) || !reflect.DeepEqual(orig.Topics[0].Entries, pristine) {
+		t.Fatal("mutating MutableEntries reached the source TopicDoc's entries")
+	}
+}
+
+// mutateEntryPayloadsInPlace writes through every reference-typed field of
+// fullCloneState's alpha entries without replacing any slice header or pointer.
+func mutateEntryPayloadsInPlace(entries []Entry) {
+	e := &entries[0]
+	e.Text = "MUT"
+	for _, raw := range []json.RawMessage{e.TopicState, e.BoardNotice, e.TopicRelation, e.AgentEvent, e.WaitingOn, e.UnblockedReceipt, e.Inputs} {
+		raw[0] = 'X'
+	}
+	e.unknown["future"][0] = 'X'
+	e.unknown["added"] = json.RawMessage(`1`)
+	entries[1].Mockup.Root = "mut"
+	entries[1].Mockup.SHA256 = "mut"
 }
 
 func TestCoalesceCreatedSkipsUnmutatedTopics(t *testing.T) {
@@ -497,16 +529,49 @@ func TestCoalesceCreatedSkipsUnmutatedTopics(t *testing.T) {
 	}
 }
 
+// rollbackCheck asks the concurrent reader to run check while the requester
+// is parked, for example inside an update callback that holds the board lock.
+type rollbackCheck struct {
+	check func() error
+	err   error
+	done  chan struct{}
+}
+
+// mutateOtherInPlace rewrites the "other" topic's committed entries directly
+// (no MutableTopicEntries) and through their nested payloads, returning a
+// function that restores them.
+func mutateOtherInPlace(work *State) func() {
+	for i := range work.Topics {
+		if work.Topics[i].Name != "other" {
+			continue
+		}
+		entries := work.Topics[i].Entries
+		text, input, root := entries[0].Text, entries[0].Inputs[0], entries[1].Mockup.Root
+		entries[0].Text = "corrupted-in-work"
+		entries[0].Inputs[0] = 'X'
+		entries[1].Mockup.Root = "mut"
+		return func() {
+			entries[0].Text = text
+			entries[0].Inputs[0] = input
+			entries[1].Mockup.Root = root
+		}
+	}
+	return func() {}
+}
+
 func TestCoWBoardDBUpdateRollbackRace(t *testing.T) {
 	dir := t.TempDir()
 	fixture := boardDBFixture()
 	fixture.Topics = append(fixture.Topics, TopicDoc{
 		Name: "other",
 		Entries: []Entry{
-			{ID: "e3", Kind: EntryAgent, Text: "other-log", At: "2026-11-19T01:02:05Z"},
+			{ID: "e3", Kind: EntryAgent, Text: "other-log", At: "2026-11-19T01:02:05Z", Inputs: json.RawMessage(`["other-in"]`)},
+			{ID: "e4", Kind: EntryPanel, PanelID: "p2", PanelName: "other-panel", Recap: "other", Text: "<p>other</p>", At: "2026-11-19T01:02:06Z",
+				Mockup: &MockupMeta{Root: "index.html", SHA256: strings.Repeat("b", 64)}},
 		},
 	})
-	fixture.EntrySeq = 3
+	fixture.EntrySeq = 4
+	fixture.PanelCounter = 2
 	fixture.Labels["other"] = "Other"
 	makeLegacyBoard(t, dir, fixture)
 
@@ -521,20 +586,116 @@ func TestCoWBoardDBUpdateRollbackRace(t *testing.T) {
 		},
 	})
 	before := board.State()
+	ids := stateEntryIDs(before)
+	wantLookup := cloneTargets(board.LookupEntries(ids))
+	liveLookup := board.LookupEntries(ids)
+	proj, _, _ := board.DisplayProjection()
+	if proj == nil || board.displayRead.Load() == nil {
+		t.Fatal("display projection is not warm")
+	}
+	wantDisplay := projectionEntries(proj)
+	if _, ok := wantDisplay["e3"]; !ok {
+		t.Fatalf("display projection lacks the other topic: %v", wantDisplay)
+	}
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 
-	var stop atomic.Bool
-	var wg sync.WaitGroup
-	for g := 0; g < 4; g++ {
-		wg.Add(1)
+	// Stop and join every goroutine before any assertion can end the test.
+	readerStop := make(chan struct{})
+	spinStop := make(chan struct{})
+	var readerOnce, spinOnce sync.Once
+	var readerWG, spinWG sync.WaitGroup
+	stopSpinners := func() {
+		spinOnce.Do(func() { close(spinStop) })
+		spinWG.Wait()
+	}
+	t.Cleanup(func() {
+		stopSpinners()
+		readerOnce.Do(func() { close(readerStop) })
+		readerWG.Wait()
+	})
+
+	requests := make(chan *rollbackCheck, 1)
+	readerWG.Add(1)
+	go func() {
+		defer readerWG.Done()
+		for {
+			select {
+			case <-readerStop:
+				return
+			case req := <-requests:
+				req.err = req.check()
+				close(req.done)
+			}
+		}
+	}()
+	ask := func(label string, check func() error) {
+		t.Helper()
+		req := &rollbackCheck{check: check, done: make(chan struct{})}
+		select {
+		case requests <- req:
+		case <-readerStop:
+			t.Fatalf("%s: reader stopped", label)
+		}
+		wstestutil.WaitSignal(t, "concurrent reader verified "+label, req.done)
+		if req.err != nil {
+			t.Fatalf("%s: %v", label, req.err)
+		}
+	}
+	// verifyLockFree reads only data that needs no board lock: the captured
+	// lookup and projection, and the warm published projection.
+	verifyLockFree := func(label string, current *BoardDB) func() error {
+		return func() error {
+			for _, id := range []string{"e3", "e4"} {
+				if got := liveLookup[id]; !reflect.DeepEqual(got, wantLookup[id]) {
+					return fmt.Errorf("%s: captured lookup %s changed: %+v", label, id, got.Entry)
+				}
+			}
+			if got := projectionEntries(proj); !reflect.DeepEqual(got, wantDisplay) {
+				return fmt.Errorf("%s: captured projection changed: %+v", label, got)
+			}
+			cur, _, _ := current.DisplayProjection()
+			if got := projectionEntries(cur); !reflect.DeepEqual(got, wantDisplay) {
+				return fmt.Errorf("%s: published projection changed: %+v", label, got)
+			}
+			return nil
+		}
+	}
+	assertRolledBack := func(label string) {
+		t.Helper()
+		if got := board.State(); !reflect.DeepEqual(got, before) {
+			t.Fatalf("%s: committed State changed\nwant %s\ngot  %s", label, folderJSON(before), folderJSON(got))
+		}
+		if got := board.LookupEntries(ids); !reflect.DeepEqual(got, wantLookup) {
+			t.Fatalf("%s: lookup changed: %+v", label, got)
+		}
+		ask(label, verifyLockFree(label, board))
+	}
+
+	var wantOther []Entry
+	for _, doc := range before.Topics {
+		if doc.Name == "other" {
+			wantOther = doc.Entries
+		}
+	}
+	for g := 0; g < 2; g++ {
+		spinWG.Add(1)
 		go func() {
-			defer wg.Done()
-			for !stop.Load() {
-				snap, _ := board.Snapshot()
-				if snap != nil && len(snap.Topics) > 0 && len(snap.Topics[0].Entries) > 0 &&
-					snap.Topics[0].Entries[0].Text != before.Topics[0].Entries[0].Text {
-					t.Errorf("concurrent reader observed mutated entry: %q", snap.Topics[0].Entries[0].Text)
+			defer spinWG.Done()
+			for {
+				select {
+				case <-spinStop:
 					return
+				default:
+				}
+				snap, _ := board.Snapshot()
+				if snap == nil {
+					continue
+				}
+				for _, doc := range snap.Topics {
+					if doc.Name == "other" && !reflect.DeepEqual(doc.Entries, wantOther) {
+						t.Errorf("concurrent snapshot observed mutated other topic: %s", folderJSON(doc.Entries))
+						return
+					}
 				}
 				_, _, _ = board.DisplayProjection()
 			}
@@ -542,6 +703,7 @@ func TestCoWBoardDBUpdateRollbackRace(t *testing.T) {
 	}
 
 	errCallback := errors.New("callback rollback")
+	errStamp := errors.New("afterApply rollback")
 	mutatePayload := `<wb:topic name="work">` +
 		`<wb:state value="waiting" on="topic:other"/>` +
 		`<wb:add class="policy"><wb:title>p1</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add>` +
@@ -549,62 +711,83 @@ func TestCoWBoardDBUpdateRollbackRace(t *testing.T) {
 		`<wb:reply panel="status">reply-body</wb:reply>` +
 		`</wb:topic>`
 
-	runFailingApply := func(failInCallback bool) {
-		var applyOK bool
+	for round := 0; round < 3; round++ {
+		label := fmt.Sprintf("UpdateWithBundles callback error round %d", round)
 		err := board.UpdateWithBundles(func(work *State) ([]MockupBundle, error) {
-			work.appendEntry("work", Entry{Kind: EntryAgent, Text: "transient"}, now)
+			if out, problems := Apply(work, mutatePayload, Env{Now: now}); len(problems) > 0 || out.Accepted == 0 {
+				return nil, fmt.Errorf("unexpected apply refusal: %v", problems)
+			}
+			mutateOtherInPlace(work)
+			ask("during "+label, verifyLockFree("during "+label, board))
+			return nil, errCallback
+		})
+		if !errors.Is(err, errCallback) {
+			t.Fatalf("%s: err = %v", label, err)
+		}
+		assertRolledBack("after " + label)
+	}
+
+	failCommit.Store(true)
+	for round := 0; round < 2; round++ {
+		label := fmt.Sprintf("UpdateWithBundles before-commit fault round %d", round)
+		err := board.UpdateWithBundles(func(work *State) ([]MockupBundle, error) {
 			out, problems := Apply(work, mutatePayload, Env{Now: now})
 			if len(problems) > 0 || out.Accepted == 0 {
 				return nil, fmt.Errorf("unexpected apply refusal: %v", problems)
 			}
-			applyOK = true
-			if failInCallback {
-				if entries := work.MutableTopicEntries("other"); len(entries) > 0 {
-					entries[0].Text = "corrupted-in-work"
-				}
-				return nil, errCallback
-			}
+			restore := mutateOtherInPlace(work)
+			ask("during "+label, verifyLockFree("during "+label, board))
+			restore()
 			work.appendEntry("other", Entry{Kind: EntryAgent, Text: "before-commit"}, now)
-			if entries := work.MutableTopicEntries("other"); len(entries) > 0 {
-				entries[len(entries)-1].Text = "edited-new-entry"
-			}
-			return nil, nil
+			return out.MockupBundles, nil
 		})
-		if !applyOK {
-			t.Fatalf("Apply failed before rollback check: %v", err)
+		if !errors.Is(err, errFault) {
+			t.Fatalf("%s: err = %v", label, err)
 		}
-		if failInCallback && !errors.Is(err, errCallback) {
-			t.Fatalf("expected callback error, got %v", err)
-		}
-		if !failInCallback && !errors.Is(err, errFault) {
-			t.Fatalf("expected before-commit fault, got %v", err)
-		}
-	}
+		assertRolledBack("after " + label)
 
-	for i := 0; i < 4; i++ {
-		runFailingApply(true)
-	}
-	failCommit.Store(true)
-	for i := 0; i < 4; i++ {
-		runFailingApply(false)
+		label = fmt.Sprintf("Apply before-commit fault round %d", round)
+		_, _, committed, err := board.Apply(mutatePayload, Env{Now: now}, func(ApplyInputContext, []Entry) error {
+			ask("during "+label, verifyLockFree("during "+label, board))
+			return nil
+		})
+		if committed || !errors.Is(err, errFault) {
+			t.Fatalf("%s: committed %v err %v", label, committed, err)
+		}
+		assertRolledBack("after " + label)
 	}
 	failCommit.Store(false)
 
-	stop.Store(true)
-	wg.Wait()
-
-	after := board.State()
-	if !reflect.DeepEqual(after, before) {
-		t.Fatalf("failed UpdateWithBundles mutated committed State\nwant %s\ngot  %s", folderJSON(before), folderJSON(after))
+	for round := 0; round < 3; round++ {
+		label := fmt.Sprintf("Apply afterApply error round %d", round)
+		_, _, committed, err := board.Apply(mutatePayload, Env{Now: now}, func(ctx ApplyInputContext, fresh []Entry) error {
+			for k := range fresh {
+				fresh[k].Text = "stamped"
+				fresh[k].Inputs = json.RawMessage(`["stamp"]`)
+			}
+			ask("during "+label, verifyLockFree("during "+label, board))
+			return errStamp
+		})
+		if committed || !errors.Is(err, errStamp) {
+			t.Fatalf("%s: committed %v err %v", label, committed, err)
+		}
+		assertRolledBack("after " + label)
 	}
 
-	if err := board.UpdateWithBundles(func(work *State) ([]MockupBundle, error) {
-		out, problems := Apply(work, mutatePayload, Env{Now: now})
-		if len(problems) > 0 || out.Accepted == 0 {
-			return nil, fmt.Errorf("apply failed: %v", problems)
-		}
-		return out.MockupBundles, nil
-	}); err != nil {
-		t.Fatalf("post-rollback valid update failed: %v", err)
+	stopSpinners()
+	if err := board.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openTestBoardDB(t, dir, nil, BoardDBOptions{})
+	if got := reopened.State(); !reflect.DeepEqual(got, before) {
+		t.Fatalf("rolled-back writes reached disk\nwant %s\ngot  %s", folderJSON(before), folderJSON(got))
+	}
+	if got := reopened.LookupEntries(ids); !reflect.DeepEqual(got, wantLookup) {
+		t.Fatalf("reopened lookup changed: %+v", got)
+	}
+	ask("after reopen", verifyLockFree("after reopen", reopened))
+
+	if _, problems, committed, err := reopened.Apply(mutatePayload, Env{Now: now}, nil); err != nil || !committed || len(problems) > 0 {
+		t.Fatalf("post-rollback valid Apply = committed %v problems %v err %v", committed, problems, err)
 	}
 }

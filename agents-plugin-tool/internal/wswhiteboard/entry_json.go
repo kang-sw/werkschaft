@@ -149,8 +149,9 @@ func (d TopicDoc) cloneCoW() TopicDoc {
 	return d.cloneMeta()
 }
 
-// MutableEntries detaches d.Entries onto a freshly allocated copy-on-first-write
-// slice so in-place element mutations never alias CoW-shared snapshots.
+// MutableEntries detaches d.Entries onto a freshly allocated deep copy, so
+// in-place edits of entry fields or of their nested payloads (raw messages,
+// Mockup, unknown members) never alias CoW-shared snapshots.
 func (d *TopicDoc) MutableEntries() []Entry {
 	if d == nil || len(d.Entries) == 0 {
 		if d != nil {
@@ -159,7 +160,9 @@ func (d *TopicDoc) MutableEntries() []Entry {
 		return nil
 	}
 	cloned := make([]Entry, len(d.Entries))
-	copy(cloned, d.Entries)
+	for i := range d.Entries {
+		cloned[i] = d.Entries[i].clone()
+	}
 	d.Entries = cloned[:len(cloned):len(cloned)]
 	return d.Entries
 }
