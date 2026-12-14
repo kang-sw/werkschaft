@@ -559,6 +559,9 @@
     "261215-fix-parked-child-maybepark-worktree-release-race": {
       "registered_at": "2026-12-14T21:48:45Z"
     },
+    "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
+      "registered_at": "2026-12-14T21:49:32Z"
+    },
     "261215-fix-wslock-darwin-churn-and-waiter-poisoning": {
       "registered_at": "2026-12-14T21:49:26Z"
     },
