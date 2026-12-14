@@ -13,11 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -37,6 +39,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 
 	oldBin, newBin := cutoverTestBins(t)
 	env, dir := envWithManifest(t, true)
+	pyBin, pyPrefix, env := withCutoverPython(t, env)
 	env = writeFakeClaudeOnPath(t, env)
 	repo := initCutoverGitRepo(t, filepath.Join(t.TempDir(), "repo"))
 
@@ -111,13 +114,13 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		"import sys\ndata = sys.stdin.read()\nwith open(%q, 'a', encoding='utf-8') as f:\n    f.write(data.strip() + '\\n')\n",
 		hookLog,
 	)))
-	pyBin, err := exec.LookPath("python3")
-	if err != nil {
-		t.Fatalf("python3 required for hook test: %v", err)
-	}
+	hookCmd := make([]string, 0, 2+len(pyPrefix))
+	hookCmd = append(hookCmd, pyBin)
+	hookCmd = append(hookCmd, pyPrefix...)
+	hookCmd = append(hookCmd, hookScript)
 	hooksDoc := map[string]any{
 		"hooks": []map[string]any{{
-			"command": []string{pyBin, hookScript},
+			"command": hookCmd,
 			"scope":   wstrackerhook.ScopeAll,
 		}},
 	}
@@ -568,7 +571,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	hooksDoc2 := map[string]any{
 		"due_soon_hours": 12,
 		"hooks": []map[string]any{{
-			"command": []string{pyBin, hookScript},
+			"command": hookCmd,
 			"scope":   wstrackerhook.ScopeAll,
 		}},
 	}
@@ -610,6 +613,7 @@ func TestMetaCutoverZeroLegacyWritesAndReupgradeFromSQLite(t *testing.T) {
 
 	_, newBin := cutoverTestBins(t)
 	env, dir := envWithManifest(t, true)
+	_, _, env = withCutoverPython(t, env)
 	env = writeFakeClaudeOnPath(t, env)
 	repo := initCutoverGitRepo(t, filepath.Join(t.TempDir(), "repo"))
 	leadKey := mintKeyWithEnv(t, env, repo, true)
@@ -778,4 +782,64 @@ func TestMetaCutoverZeroLegacyWritesAndReupgradeFromSQLite(t *testing.T) {
 			t.Fatalf("shared contract %s modified: got=%q want=%q err=%v", p, got, want, err)
 		}
 	}
+}
+
+func cutoverEnvLookup(env []string) func(string) string {
+	return func(key string) string {
+		for i := len(env) - 1; i >= 0; i-- {
+			k, v, ok := strings.Cut(env[i], "=")
+			if !ok {
+				continue
+			}
+			if k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
+				return v
+			}
+		}
+		return ""
+	}
+}
+
+func prependCutoverEnvPath(env []string, dir string) []string {
+	if dir == "" || dir == "." {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	replaced := false
+	for _, entry := range env {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok && (k == "PATH" || (runtime.GOOS == "windows" && strings.EqualFold(k, "PATH"))) {
+			if v != "" {
+				out = append(out, k+"="+dir+string(os.PathListSeparator)+v)
+			} else {
+				out = append(out, k+"="+dir)
+			}
+			replaced = true
+		} else {
+			out = append(out, entry)
+		}
+	}
+	if !replaced {
+		out = append(out, "PATH="+dir)
+	}
+	return out
+}
+
+// withCutoverPython resolves a Python >= 3.10 interpreter via pythonresolve
+// and configures env so both WS_MCP_HOLDER_PYTHON and PATH (ahead of system
+// directories like /usr/bin) select it, before writeFakeClaudeOnPath prepends
+// the fake claude binDir.
+func withCutoverPython(t *testing.T, env []string) (string, []string, []string) {
+	t.Helper()
+	pyBin, pyPrefix, err := pythonresolve.Resolve(runtime.GOOS, cutoverEnvLookup(env), nil, nil)
+	if err != nil {
+		t.Skipf("no Python >= 3.10 interpreter available: %v", err)
+	}
+	if !filepath.IsAbs(pyBin) {
+		if abs, err := exec.LookPath(pyBin); err == nil {
+			pyBin = abs
+		}
+	}
+	env = setEnvKey(env, pythonresolve.Env, pyBin)
+	env = prependCutoverEnvPath(env, filepath.Dir(pyBin))
+	return pyBin, pyPrefix, env
 }
