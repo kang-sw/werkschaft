@@ -638,7 +638,7 @@
   }
 
   function lkHostGroup(v, h, b, ticks, nowPct) {
-    var act = v.active.filter(function (a) { return (h.aliases || [h.id]).indexOf(a.host_id) >= 0; }), hist = v.history.filter(function (x) { return (h.aliases || [h.id]).indexOf(x.host_id) >= 0; });
+    var act = v.active.filter(function (a) { return (h.aliases || [h.id]).indexOf(a.host_id) >= 0; }), hist = v.history.filter(function (x) { return (h.aliases || [h.id]).indexOf(x.host_id) >= 0 && !lkIsUnassignedCancelled(x); });
     var queued = lkHostQueued(v, h.id), oldest = lkOldest(queued), wait = lkHMS(oldest ? lkSec(b.now - oldest) : 0);
     var gone = !!h.retired, g = lkEl("section", "lk-host-group" + (gone ? " is-retired" : "")), hd = g.appendChild(lkEl("div", "lk-host-hd"));
     g.setAttribute("aria-label", h.name);
@@ -823,6 +823,13 @@
     return !!(sl && sl.slot_index != null && Number(sl.slot_index) >= (Number(sl.capacity) || 1));
   }
   function lkIsTimeout(it) { return !!(it && it.outcome === "timeout"); }
+  function lkIsUnassignedCancelled(it) {
+    return !!(it && it.outcome === "cancelled" &&
+      typeof it.lane === "string" && it.lane.length > 0 && it.slot === it.lane &&
+      !(typeof it.started_at === "number" && it.started_at > 0) &&
+      it.slot_index == null &&
+      (!Array.isArray(it.slots) || it.slots.length === 0));
+  }
   function lkSlotLabel(sl) {
     if (sl && sl.slot_index != null && ((sl.capacity || 1) > 1 || lkIsOutOfRange(sl))) return (sl.lane || sl.key) + " · #" + sl.slot_index;
     return sl ? sl.key : "";
