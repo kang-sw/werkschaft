@@ -280,6 +280,7 @@
 .rhc-metric.asks b { color: inherit; }
 .rhc-metric .i { width: 11px; height: 11px; opacity: .85; }
 .rhc-metric.uexec .i { color: var(--wb-ok); fill: currentColor; stroke: none; opacity: 1; }
+.rhc-metric.cron .i { color: var(--wb-ok); fill: none; stroke: currentColor; opacity: 1; }
 .rhc-block { display: grid; gap: 5px; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--rhc-well); }
 .rhc-act.perm { background: color-mix(in srgb, var(--wb-warn) 11%, var(--rhc-well)); box-shadow: inset 3px 0 0 0 var(--wb-warn); }
 .rhc-bhd { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }

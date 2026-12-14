@@ -1,7 +1,9 @@
 package wsdashboard
 
 import (
+	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -257,3 +259,125 @@ func TestCronChangedAndSetCronWakeRailAndRerenderCache(t *testing.T) {
 		t.Fatalf("CronChanged re-read %d cached session inputs, want 0", n)
 	}
 }
+
+func TestRailCronBadgeRenderAndHover(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		recurring  int
+		once       int
+		wantDigits string
+	}{
+		{"zero", 0, 0, ""},
+		{"one recurring", 1, 0, ""},
+		{"one one-shot", 0, 1, ""},
+		{"mixed single digit", 2, 1, "1"},
+		{"two digits", 9, 3, "2"},
+		{"three digits", 80, 20, "3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			total := tc.recurring + tc.once
+			in := railInput{
+				Session:          Session{Registration: Registration{ReplyID: "lead"}},
+				OwnCronRecurring: tc.recurring,
+				OwnCronOnce:      tc.once,
+			}
+			row := railRow(in, true, time.Now())
+			railRowHover(&row, in, nil, "", "", time.Now())
+			if row.OwnCronJobs != total || row.OwnCronRecurring != tc.recurring || row.OwnCronOnce != tc.once {
+				t.Fatalf("row cron counts = %d (%d/%d), want %d (%d/%d)", row.OwnCronJobs, row.OwnCronRecurring, row.OwnCronOnce, total, tc.recurring, tc.once)
+			}
+			html := renderNamed(t, "rrow", row)
+			if strings.Contains(html, `class="cbn"`) != (total > 0) {
+				t.Fatalf("cbn visibility mismatch (total=%d): %s", total, html)
+			}
+			// Cron schedules never mark data-bg="1".
+			if strings.Contains(html, `data-bg="1"`) {
+				t.Fatalf("cron badge unexpectedly set data-bg=\"1\": %s", html)
+			}
+			if total > 0 {
+				wantTip := fmt.Sprintf("Scheduled prompts: %d (%d recurring, %d one-shot)", total, tc.recurring, tc.once)
+				var wantCbn string
+				if total == 1 {
+					wantCbn = fmt.Sprintf(`<span class="cbn" role="img" data-cron="1" title="%s" aria-label="%s"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg></span>`, wantTip, wantTip)
+					if strings.Contains(html, `d-cbn-sub`) {
+						t.Fatalf("count==1 unexpectedly rendered d-cbn-sub: %s", html)
+					}
+					if strings.Contains(html, `data-cron="1" data-digits=`) {
+						t.Fatalf("count==1 unexpectedly set data-digits: %s", html)
+					}
+				} else {
+					wantCbn = fmt.Sprintf(`<span class="cbn" role="img" data-cron="%d" data-digits="%s" title="%s" aria-label="%s"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="d-cbn-sub" aria-hidden="true">×%d</span></span>`, total, tc.wantDigits, wantTip, wantTip, total)
+				}
+				if !strings.Contains(html, wantCbn) {
+					t.Fatalf("missing expected cbn markup %q in %s", wantCbn, html)
+				}
+			}
+
+			hover := renderNamed(t, "session-hover", row)
+			if strings.Contains(hover, `class="rhc-metric cron"`) != (total > 0) {
+				t.Fatalf("hover cron metric visibility mismatch (total=%d): %s", total, hover)
+			}
+			if total > 0 {
+				wantHover := fmt.Sprintf(`<span class="rhc-metric cron"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>scheduled <b>%d</b> <span>recurring %d · one-shot %d</span></span>`, total, tc.recurring, tc.once)
+				if !strings.Contains(hover, `class="rhc-metrics"`) || !strings.Contains(hover, wantHover) {
+					t.Fatalf("missing expected hover cron metric %q in %s", wantHover, hover)
+				}
+			}
+		})
+	}
+}
+
+func TestRailCronTooltipNeverExposesPromptBody(t *testing.T) {
+	const secretPrompt = "SECRET_CRON_PROMPT_BODY_DO_NOT_LEAK"
+	now := time.Now()
+	project := t.TempDir()
+	stats := &streamStats{}
+	d := &Daemon{
+		dir:       t.TempDir(),
+		log:       io.Discard,
+		stats:     stats,
+		broker:    newBroker(stats),
+		railMsgs:  newRailMessages(),
+		snapshots: &SnapshotCache{},
+	}
+	d.index = NewIndex(IndexOptions{Now: func() time.Time { return now }})
+	d.index.sessions["lead"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "lead", Project: project, Hosted: true, HeartbeatAt: stampFor(now)}, Rev: 1}}
+	d.index.publishRowsForTest()
+	svc := &secretPromptCronService{
+		summaries: map[string]wscron.OwnerSummary{"lead": {Recurring: 1, Once: 1}},
+		prompt:    secretPrompt,
+	}
+	d.SetCron(svc)
+	pages := pageReader{dir: d.dir, index: d.index, snapshots: d.snapshots, now: func() time.Time { return now }}
+	view := d.railBaseView(pages)
+	if svc.listCalls.Load() != 0 {
+		t.Fatalf("railBaseView called CronService.List %d times, want 0", svc.listCalls.Load())
+	}
+	row, ok := findRailRowInView(view, "lead")
+	if !ok || row.OwnCronJobs != 2 || row.OwnCronRecurring != 1 || row.OwnCronOnce != 1 {
+		t.Fatalf("lead row = %+v (ok=%v)", row, ok)
+	}
+	rrowHTML := renderNamed(t, "rrow", row)
+	hoverHTML := renderNamed(t, "session-hover", row)
+	if strings.Contains(rrowHTML, secretPrompt) || strings.Contains(hoverHTML, secretPrompt) {
+		t.Fatalf("secret cron prompt body leaked into rail or hover markup")
+	}
+	if !strings.Contains(rrowHTML, `title="Scheduled prompts: 2 (1 recurring, 1 one-shot)"`) {
+		t.Fatalf("expected compact tooltip in rrow: %s", rrowHTML)
+	}
+}
+
+type secretPromptCronService struct {
+	summaries map[string]wscron.OwnerSummary
+	prompt    string
+	listCalls atomic.Int32
+}
+
+func (s *secretPromptCronService) List(string) ([]wscron.DashboardInfo, error) {
+	s.listCalls.Add(1)
+	return []wscron.DashboardInfo{{ID: "c1", Name: "secret", Prompt: s.prompt}}, nil
+}
+
+func (s *secretPromptCronService) Delete(string, string) error { return wscron.ErrUnknownSchedule }
+
+func (s *secretPromptCronService) Summaries() map[string]wscron.OwnerSummary { return s.summaries }

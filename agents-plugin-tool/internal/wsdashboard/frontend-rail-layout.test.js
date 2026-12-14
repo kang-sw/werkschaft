@@ -232,13 +232,88 @@ test('worktree user-exec rollup sums hidden rows and invalidates sig independent
   assert.ok(!slot.children.some(n => n.className === 'wt-rollup-ubn'));
 });
 
-test('railRename hides .ebn and .ubn badges alongside .sbn', () => {
+test('worktree cron rollup sums hidden rows and invalidates sig independently', () => {
+  let cronCounts = [1, 2], renders = 0;
+  const slot = {children: [], attrs: {}, getAttribute(k) { return this.attrs[k]; }, setAttribute(k,v) { this.attrs[k]=v; }, appendChild(n) {this.children.push(n);}, set textContent(v) { this.children=[]; renders++; }};
+  slot.ownerDocument = { createElement() { return { appendChild() {} }; }, createTextNode(v) {return {textContent:v};} };
+  const rows = cronCounts.map((_, i) => ({getAttribute:()=>String(i), hasAttribute:()=>false, querySelector(sel) {
+    if (sel === '.cbn' && cronCounts[i] > 0) return { getAttribute: k => k === 'data-cron' ? String(cronCounts[i]) : '' };
+    return null;
+  }}));
+  const box = {children:[]};
+  const wt = {classList:{toggle(){}}, querySelector(sel) {return sel.includes('rsessions') ? box : slot;} };
+  const c = {window:{wsT:(k,n)=>k+':'+n,wsTn:(k,n)=>k+':'+n}, hasClass:()=>false, rowsIn:()=>rows};
+  vm.createContext(c); vm.runInContext(fn('rail.js','wtRollup'),c);
+  const rail = {querySelectorAll:sel=>sel==='.rwt.wtcol'?[wt]:[]};
+  c.wtRollup(rail);
+  const badge = slot.children.find(n => n.className === 'wt-rollup-cbn');
+  assert.ok(badge);
+  assert.equal(badge.title, 'js.rail.cron.count:3');
+  assert.match(slot.attrs['data-sig'], /\|0\|0\|3\|0\|/);
+  const first = renders; c.wtRollup(rail); assert.equal(renders, first);
+  cronCounts = [1, 0]; c.wtRollup(rail);
+  assert.equal(renders, first + 1);
+  assert.match(slot.attrs['data-sig'], /\|0\|0\|1\|0\|/);
+  cronCounts = [0, 0]; c.wtRollup(rail);
+  assert.ok(!slot.children.some(n => n.className === 'wt-rollup-cbn'));
+});
+
+test('railRename hides .ebn, .ubn, and .cbn badges alongside .sbn', () => {
   let captured = null;
-  const elems = { '.s1': {}, '.rid': { id: 'rid' }, '.drren': { getAttribute: () => '' }, '.drcopy': {}, '.drtail': {}, '.sbn': { id: 'sbn' }, '.ebn': { id: 'ebn' }, '.ubn': { id: 'ubn' }, '.rbt': { id: 'rbt' }, '.ract': { id: 'ract' } };
+  const elems = { '.s1': {}, '.rid': { id: 'rid' }, '.drren': { getAttribute: () => '' }, '.drcopy': {}, '.drtail': {}, '.sbn': { id: 'sbn' }, '.ebn': { id: 'ebn' }, '.ubn': { id: 'ubn' }, '.cbn': { id: 'cbn' }, '.rbt': { id: 'rbt' }, '.ract': { id: 'ract' } };
   const row = { getAttribute: () => 's1', querySelector: sel => elems[sel] || null };
   const c = { railEditing: () => false, $: () => ({ getAttribute: () => '64' }), labelStart: cfg => { captured = cfg; }, railRelease() {}, region() {}, rid: 's1' };
   vm.createContext(c); vm.runInContext(fn('dashboard-rail.js', 'railRename'), c);
   c.railRename(row);
   assert.ok(captured);
-  assert.deepEqual(Array.from(captured.hide, e => e && e.id), ['rid', 'sbn', 'ebn', 'ubn', 'rbt', 'ract']);
+  assert.deepEqual(Array.from(captured.hide, e => e && e.id), ['rid', 'sbn', 'ebn', 'ubn', 'cbn', 'rbt', 'ract']);
+});
+
+test('railParallelToggle lives in dashboard-rail-worktree-actions.js and toggles worktree parallel mode', async () => {
+  const attrs = { 'data-path': '/repo/wt', 'aria-pressed': 'false', 'data-title-on': 'Parallel ON', 'data-title-off': 'Parallel OFF' };
+  const classes = new Set();
+  const btn = {
+    disabled: false, title: 'Parallel OFF',
+    classList: { toggle(k, on) { if (on) classes.add(k); else classes.delete(k); } },
+    getAttribute: k => attrs[k] ?? null,
+    setAttribute(k, v) { attrs[k] = String(v); },
+  };
+  let fetchReq = null, said = null, toasted = null, released = 0;
+  const fetchFn = (url, init) => {
+    fetchReq = { url, init };
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ok: true, enabled: true })) });
+  };
+  const c = {
+    window: { fetch: fetchFn }, fetch: fetchFn, railSaving: 0,
+    wsT: k => 'T:' + k, railSay: m => { said = m; }, toast: m => { toasted = m; }, railRelease: () => { released++; },
+  };
+  vm.createContext(c);
+  vm.runInContext(fn('dashboard-rail-worktree-actions.js', 'railParallelToggle'), c);
+  c.railParallelToggle(btn);
+  assert.equal(btn.disabled, true);
+  assert.equal(attrs['aria-pressed'], 'true');
+  assert.equal(classes.has('on'), true);
+  assert.equal(c.railSaving, 1);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(fetchReq.url, '/api/worktree/parallel-mode');
+  assert.deepEqual(JSON.parse(fetchReq.init.body), { path: '/repo/wt', enabled: true });
+  assert.equal(btn.disabled, false);
+  assert.equal(c.railSaving, 0);
+  assert.equal(btn.title, 'Parallel ON');
+  assert.equal(attrs['aria-label'], 'Parallel ON');
+  assert.equal(said, 'T:js.rail.wt.parallel.enabled');
+  assert.equal(toasted, null);
+  assert.equal(released, 1);
+  // Revert on server failure.
+  const failFetch = () => Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('{}') });
+  c.window.fetch = c.fetch = failFetch;
+  c.railParallelToggle(btn);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(attrs['aria-pressed'], 'true');
+  assert.equal(classes.has('on'), true);
+  assert.equal(toasted, 'T:js.rail.wt.parallel.failed');
+  assert.equal(c.railSaving, 0);
+  assert.equal(released, 2);
 });
