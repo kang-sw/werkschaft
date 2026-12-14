@@ -753,8 +753,12 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 		return nil, err
 	}
 	go a.heartbeat()
+	var churning map[string]peerChurnState
 	defer func() {
 		if err != nil {
+			// Cover every wait exit, including a lost queue gate, before
+			// joining any errors from our own withdrawal.
+			err = joinPeerChurnOnDeadline(err, ctx, churning)
 			a.stopHeartbeat()
 			// Cancellation withdraws only after our own contained work is drained.
 			drainErr := d.Fence(context.Background())
@@ -766,10 +770,9 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			}
 		}
 	}()
-	var churning map[string]peerChurnState
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, joinPeerChurnOnDeadline(ctxErr, ctx, churning)
+			return nil, ctxErr
 		}
 		if d.Probe() != Alive {
 			return nil, errors.New("wslock: own supervisor died")
@@ -792,7 +795,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 				if inspectErr != nil {
 					var churn *ProofChurnError
 					if !errors.As(inspectErr, &churn) || churn == nil {
-						return nil, joinPeerChurnOnDeadline(inspectErr, ctx, churning)
+						return nil, inspectErr
 					}
 					// Keep the unverified dead-holder record intact and count
 					// its slots/queue demand while backing off re-proofs.
@@ -865,7 +868,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 		}
 		if !blocked {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, joinPeerChurnOnDeadline(ctxErr, ctx, churning)
+				return nil, ctxErr
 			}
 			if a.entry.phase == "waiting" {
 				if a.Exclusive {
@@ -923,7 +926,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			}
 			if clean {
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					return nil, joinPeerChurnOnDeadline(ctxErr, ctx, churning)
+					return nil, ctxErr
 				}
 				if d.Probe() != Alive {
 					return nil, errors.New("wslock: own supervisor died at gate")
@@ -948,10 +951,10 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			}
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, joinPeerChurnOnDeadline(ctxErr, ctx, churning)
+			return nil, ctxErr
 		}
 		if err = a.pause(ctx); err != nil {
-			return nil, joinPeerChurnOnDeadline(err, ctx, churning)
+			return nil, err
 		}
 	}
 }
