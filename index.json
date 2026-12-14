@@ -571,6 +571,9 @@
     "261215-fix-wslock-darwin-churn-and-waiter-poisoning": {
       "registered_at": "2026-12-14T21:49:26Z"
     },
+    "261215-refactor-board-rail-scroll-scheduler-migration": {
+      "registered_at": "2026-12-14T21:53:20Z"
+    },
     "261215-refactor-browser-playwright-helper-and-fail-loud": {
       "registered_at": "2026-12-14T21:49:40Z"
     },
