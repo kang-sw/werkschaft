@@ -413,6 +413,9 @@
     "261214-refactor-wsauditstore-metadata-retention-and-timeslice": {
       "registered_at": "2026-12-14T06:59:30Z"
     },
+    "261214-refactor-wswhiteboard-generation-cache-and-cow-clone": {
+      "registered_at": "2026-12-14T06:59:53Z"
+    },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
     }
