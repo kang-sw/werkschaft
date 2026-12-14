@@ -627,6 +627,14 @@ func TestRegistrationFallbackEvictingAndArchiveLifecycleInvalidation(t *testing.
 		}
 		f.index.Refresh()
 
+		// Seed a stale fallback cache entry before archiveGroup commit.
+		key := registrationFallbackKey{dir: filepath.Clean(f.dir), id: id}
+		_, epoch0, _ := registrationFallbacks.get(key, f.archive)
+		registrationFallbacks.store(key, f.archive, epoch0, registrationFallbackEntry{location: wsmeta.ArchiveHot})
+		if entry, _, ok := registrationFallbacks.get(key, f.archive); !ok || entry.location != wsmeta.ArchiveHot {
+			t.Fatalf("failed to seed stale fallback cache: ok=%v entry=%+v", ok, entry)
+		}
+
 		g := archiveGroup{
 			ID: "grp-commit",
 			Members: []archiveMember{{
@@ -639,6 +647,9 @@ func TestRegistrationFallbackEvictingAndArchiveLifecycleInvalidation(t *testing.
 		if err := f.archive.archiveGroup(context.Background(), g); err != nil {
 			t.Fatalf("archiveGroup: %v", err)
 		}
+		if _, _, ok := registrationFallbacks.get(key, f.archive); ok {
+			t.Fatal("archiveGroup commit left stale fallback cache entry")
+		}
 		f.ageSessionsRoot(t)
 
 		// After commit: ReadIndexedRegistration sees ArchiveArchived -> os.ErrNotExist, warms fallback cache.
@@ -648,11 +659,17 @@ func TestRegistrationFallbackEvictingAndArchiveLifecycleInvalidation(t *testing.
 		if reads := f.archive.registrationCatalogReads.Load(); reads != 1 {
 			t.Fatalf("archived catalog reads = %d, want 1", reads)
 		}
+		if entry, _, ok := registrationFallbacks.get(key, f.archive); !ok || entry.location != wsmeta.ArchiveArchived || entry.negative.Identity == "" {
+			t.Fatalf("archived fallback cache not warmed: ok=%v entry=%+v", ok, entry)
+		}
 
 		// Promote moves session back to hot and invalidates registrationFallbacks.
 		promoted, err := f.archive.Promote(context.Background(), id)
 		if err != nil || !promoted {
 			t.Fatalf("Promote = (%v, %v), want (true, nil)", promoted, err)
+		}
+		if _, _, ok := registrationFallbacks.get(key, f.archive); ok {
+			t.Fatal("Promote left stale fallback cache entry")
 		}
 		// Keep index.registrationReread parked so ReadIndexedRegistration exercises registrationFallback directly.
 		got, err := f.daemon.ReadIndexedRegistration(f.dir, id)
