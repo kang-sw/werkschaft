@@ -244,7 +244,9 @@ func TestMailboxWaitRealSubprocessBlocksThenReturnsOnArrival(t *testing.T) {
 	env := mailboxTestEnv(t)
 
 	const sessionKey = "amber-tide-fox"
-	cmd := exec.Command(bin, "mailbox", "wait", "--session-key", sessionKey, "--timeout", "10s")
+	deadline := wstestutil.Deadline(t, 5*time.Second)
+	waitTimeout := (2 * time.Until(deadline)).Round(time.Millisecond)
+	cmd := exec.Command(bin, "mailbox", "wait", "--session-key", sessionKey, "--timeout", waitTimeout.String())
 	cmd.Env = env
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
@@ -252,6 +254,12 @@ func TestMailboxWaitRealSubprocessBlocksThenReturnsOnArrival(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start mailbox wait: %v", err)
 	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
 
 	// Give the subprocess time to perform its immediate (empty) peek and
 	// enter its first poll sleep before depositing mail, so this genuinely
@@ -265,8 +273,8 @@ func TestMailboxWaitRealSubprocessBlocksThenReturnsOnArrival(t *testing.T) {
 	if waitErr != nil {
 		t.Fatalf("mailbox wait failed: %v\n%s", waitErr, stdout.String())
 	}
-	if elapsed > 5*time.Second {
-		t.Fatalf("mailbox wait took %s to notice mail deposited mid-block, want well under its 10s timeout", elapsed)
+	if time.Now().After(deadline) {
+		t.Fatalf("mailbox wait took %s to notice mail deposited mid-block, want well under its %s timeout", elapsed, waitTimeout)
 	}
 	text := stdout.String()
 	if !strings.Contains(text, "unread 1") || !strings.Contains(text, "arrived mid-block") {
