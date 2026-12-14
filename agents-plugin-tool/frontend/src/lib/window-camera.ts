@@ -24,6 +24,8 @@ export type Translate = (key: string, ...args: (string | number)[]) => string;
 
 // A frozen PNG is a viewport capture; anything larger is not one of ours.
 export const FROZEN_MAX_PNG_BYTES = 64 * 1024 * 1024;
+// Mirrors IMG_BYTES in dashboard-composer-images.js (10 MiB); keep equal.
+export const CAPTURE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const CAPTURE_WINDOW_CAP = "capture.window.v1";
 export const CAPTURE_CONTEXT_CAP = "capture.region-context.v1";
 export const CHROME_RESTORE_MS = 4000;
@@ -150,6 +152,9 @@ export type ShellCamera = {
   // toggle opens the picker for the receiver pinned at the click (entry); a
   // pin that is no longer alive cancels instead of following a new receiver.
   toggle(entry?: CameraPin | null): void;
+  // capture starts an instant capture for the target window named by the
+  // host's always-on shortcut, resolving target metadata through list() first.
+  capture(target: number, entry?: CameraPin | null): void;
   check(): void;
   frameState(id: string, state: string): void;
   state(): CameraState;
@@ -197,6 +202,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
     root.removeAttribute("data-camera-chrome");
   }
   function reset(): void {
+    armSeq++;
     armed = null;
     review = null;
     pin = null;
@@ -264,7 +270,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
     list.appendChild(mk("div", "wcam-empty", t("js.camera.picker.loading")));
     box.appendChild(list);
     const hint = mk("div", "wcam-hint");
-    hint.appendChild(doc.createTextNode(t("js.camera.shortcut", keys)));
+    hint.appendChild(doc.createTextNode(t(typeof camera.capture === "function" ? "js.camera.shortcut.instant" : "js.camera.shortcut", keys)));
     box.appendChild(hint);
     doc.body.appendChild(box);
     place();
@@ -317,7 +323,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
         b.setAttribute("data-source", target.source);
         b.appendChild(mk("span", "wcam-opt-lbl", target.label || t(target.source === "main" ? "js.camera.source.main" : "js.camera.source.secondary")));
         b.appendChild(mk("span", "wcam-opt-src", t(target.source === "main" ? "js.camera.source.main" : "js.camera.source.secondary")));
-        b.addEventListener("click", (e) => { e.preventDefault(); arm(target); });
+        b.addEventListener("click", (e) => { e.preventDefault(); select(target); });
         list.appendChild(b);
       });
       place();
@@ -329,7 +335,35 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
     });
   }
 
-  // Arm --------------------------------------------------------------------
+  // Capture / Arm ----------------------------------------------------------
+  function select(target: CaptureTarget): void {
+    if (typeof camera.capture === "function") instant(target);
+    else arm(target);
+  }
+  function instant(target: CaptureTarget): void {
+    const captureFn = camera.capture;
+    if (typeof captureFn !== "function") { arm(target); return; }
+    if (!pin || !host.alive(pin)) { abort("js.camera.cancelled"); return; }
+    closePicker(false);
+    const id = newCaptureId(), seq = ++armSeq;
+    armed = { id, target: target.id, label: target.label, source: target.source };
+    set("arming");
+    Promise.resolve().then(() => captureFn.call(camera, id, target.id)).then((ok) => {
+      // The frozen event can arrive before the invoke reply, moving this
+      // request from armed into review. Never release the live request.
+      if (ok) {
+        if (armed?.id !== id && review !== id) release(id);
+        return;
+      }
+      if (seq !== armSeq || !armed || armed.id !== id) return;
+      reset();
+      host.toast(t("js.camera.failed"));
+    }, () => {
+      if (seq !== armSeq || !armed || armed.id !== id) return;
+      reset();
+      host.toast(t("js.camera.failed"));
+    });
+  }
   function arm(target: CaptureTarget): void {
     if (!pin || !host.alive(pin)) { abort("js.camera.cancelled"); return; }
     closePicker(false);
@@ -350,7 +384,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
 
   // Host events --------------------------------------------------------------
   const offEvent = camera.onEvent((ev: CaptureEvent) => {
-    if (!record(ev)) return;
+    if (!record(ev) || ev.type === "shortcut") return;
     if (ev.type === "frozen") {
       if (!armed || !record(ev.frame) || ev.frame.id !== armed.id) return; // stale or foreign
       const a = armed, p = pin;
@@ -368,7 +402,6 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
       return;
     }
     if ((ev.type === "cancelled" || ev.type === "failed") && armed && ev.id === armed.id) {
-      armSeq++;
       reset();
       if (ev.type === "failed") host.toast(t("js.camera.failed"));
       return;
@@ -390,6 +423,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
     // the 750 ms deadline alongside that readback before sending the result.
     const deadline = performance.now() + COLLECT_DEADLINE_MS;
     await chromeHide();
+    if (!armed || armed.id !== id) return null;
     try {
       return await collect(doc, { deadline, maxNodes: CONTEXT_MAX_NODES, exclude: (el) => el.closest(CHROME_SELECTOR) !== null });
     } catch {
@@ -404,6 +438,27 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
       if (state === "armed" || state === "arming" || state === "collecting") { abort(null); return; }
       if (state === "review") { host.toast(t("js.camera.busy")); return; }
       openPicker(entry);
+    },
+    capture(targetId: number, entry?: CameraPin | null) {
+      if (state !== "idle" && state !== "picking") return;
+      if (typeof camera.capture !== "function" || !Number.isSafeInteger(targetId)) return;
+      if (state === "picking") closePicker(false);
+      if (entry && !host.alive(entry)) { pin = null; host.toast(t("js.camera.cancelled")); return; }
+      const p = entry || host.pin();
+      if (!p) { pin = null; host.toast(t("js.camera.nosession")); return; }
+      pin = p;
+      const seq = ++armSeq;
+      set("arming");
+      Promise.resolve().then(() => camera.list()).then((raw) => {
+        if (seq !== armSeq || state !== "arming") return;
+        const found = validTargets(raw).find((target) => target.id === targetId);
+        if (!found) { reset(); host.toast(t("js.camera.failed")); return; }
+        instant(found);
+      }, () => {
+        if (seq !== armSeq || state !== "arming") return;
+        reset();
+        host.toast(t("js.camera.failed"));
+      });
     },
     check() {
       if (state === "idle") return;
@@ -490,6 +545,10 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   hint.setAttribute("role", "status");
   const bar = mk("div", "wcam-bar");
   bar.appendChild(mk("span", "wcam-src", frozen.label || t(frozen.source === "main" ? "js.camera.source.main" : "js.camera.source.secondary")));
+  const full = mk("button", "wcam-full", t("js.camera.overlay.full"));
+  full.type = "button";
+  full.disabled = true;
+  bar.appendChild(full);
   const x = mk("button", "wcam-x");
   x.type = "button";
   x.title = t("js.camera.overlay.close");
@@ -632,12 +691,25 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     applyAfterDrag = null;
     if (waiting) waiting();
   }
+  // Shared selection-entry seam for drag settle and full-window attach so a
+  // later annotation stage can slot in between selection and capture note.
+  function selectRegion(rect: Rect, resetNote = false): void {
+    if (resetNote) noteClose();
+    sel = rect;
+    invalid = false;
+    render();
+    void produce();
+  }
+  function selectFull(): void {
+    if (closed || !ready || drag) return;
+    selectRegion({ x: 0, y: 0, width: natural.width, height: natural.height }, true);
+  }
   function settle(d: { handle: Handle | null; moved: boolean }): void {
     if (!d.moved) { render(); return; }
     const r = selClient();
     if (!d.handle && (!r || r.width < MIN_SELECTION || r.height < MIN_SELECTION)) { sel = null; render(); return; }
-    render();
-    produce();
+    if (!sel) { render(); return; }
+    selectRegion(sel);
   }
   function invalidate(): void { resultSeq++; pending = null; }
   // produce crops the frozen PNG for the settled selection; only the latest
@@ -768,6 +840,11 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
       if (closed) return;
       const res = result && resultAt === resultSeq ? result : null;
       if (!res) { invalid = true; render(); return; }
+      if (res.image.size > CAPTURE_IMAGE_MAX_BYTES) {
+        o.toast(t("js.camera.apply.toolarge"));
+        noteOpen();
+        return;
+      }
       const projection = projectCaptureContext(res.context);
       // Partial also covers unavailable frames and bounded work, so it cannot
       // prove a deadline elapsed. Only complete zero-hit replies mean empty.
@@ -818,6 +895,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   listen(layer, "lostpointercapture", (e) => onUp(e as PointerEvent));
   listen(layer, "selectstart", (e) => e.preventDefault());
   listen(layer, "dragstart", (e) => e.preventDefault());
+  listen(full, "click", (e) => { e.preventDefault(); selectFull(); });
   listen(x, "click", (e) => { e.preventDefault(); close("cancel"); });
   listen(view, "resize", () => { if (!ready) return; fit(); schedule(); });
   listen(doc, "keydown", (e) => {
@@ -833,6 +911,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     natural = { width: img.naturalWidth, height: img.naturalHeight };
     if (!natural.width || !natural.height) { o.toast(t("js.camera.failed")); close("decode"); return; }
     ready = true;
+    full.disabled = false;
     fit();
     layer.setAttribute("data-ready", "");
     render();

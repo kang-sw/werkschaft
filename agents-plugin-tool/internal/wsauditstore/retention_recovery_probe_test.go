@@ -28,10 +28,12 @@ func TestRecoveryProbeNewestFirst(t *testing.T) {
 				s.unloadRing(info, false, s.opts.Now(), nil)
 				newest := filepath.Join(s.opts.Root, info.dir, segmentName(10))
 				older := filepath.Join(s.opts.Root, info.dir, segmentName(1))
-				origHead, origFile, origDir := readHead, readFile, readDir
-				defer func() { readHead, readFile, readDir = origHead, origFile, origDir }()
+				origHead, origFile, origDir, origTail := readHead, readFile, readDir, openTailReader
+				defer func() {
+					readHead, readFile, readDir, openTailReader = origHead, origFile, origDir, origTail
+				}()
 				var probes []string
-				var files, dirs, formatProbes int
+				var files, dirs, formatProbes, tailOpens int
 				readHead = func(path string, n int) ([]byte, error) {
 					// The unchanged foreign-format guard probes HeaderBound bytes.
 					// Selection and per-victim validation use HeaderBound+1.
@@ -50,10 +52,14 @@ func TestRecoveryProbeNewestFirst(t *testing.T) {
 				}
 				readFile = func(path string) ([]byte, error) {
 					files++
-					if path != newest {
-						return nil, fmt.Errorf("unexpected tail read %s", path)
-					}
 					return origFile(path)
+				}
+				openTailReader = func(path string) (*os.File, error) {
+					tailOpens++
+					if path != newest {
+						return nil, fmt.Errorf("unexpected tail open %s", path)
+					}
+					return origTail(path)
 				}
 				readDir = func(path string) ([]fs.DirEntry, error) {
 					dirs++
@@ -62,7 +68,7 @@ func TestRecoveryProbeNewestFirst(t *testing.T) {
 				before := wsstate.FileIOCounters()
 				state, err := s.retentionRecoveryPoint(info, true)
 				delta := diffIOCounters(before, wsstate.FileIOCounters())
-				t.Logf("recovery I/O: heads=%v tail reads=%d directory reads=%d counters=%v", probes, files, dirs, delta)
+				t.Logf("recovery I/O: heads=%v tail opens=%d full reads=%d directory reads=%d counters=%v", probes, tailOpens, files, dirs, delta)
 				if err != nil {
 					return err
 				}
@@ -76,11 +82,12 @@ func TestRecoveryProbeNewestFirst(t *testing.T) {
 				if tc.incomplete && probes[1] != filepath.Join(s.opts.Root, info.dir, segmentName(9)) {
 					return fmt.Errorf("fallback did not probe second-newest: %v", probes)
 				}
-				// The base behavior's foreign-format guard lists once and probes all
-				// 10 headers. recoverHistoryTail lists once more and fully reads the
-				// complete newest tail. Selection changes none of that I/O.
-				if files != 1 || dirs != 2 || formatProbes != 10 {
-					return fmt.Errorf("tail I/O changed: readFile=%d readDir=%d formatProbes=%d, want 1/2/10", files, dirs, formatProbes)
+				// The unchanged foreign-format guard lists once and probes all 10
+				// headers. recoverHistoryTailMetadata uses cached inventory (0
+				// extra readDir) and streams the newest tail via openTailReader
+				// (0 full readFile).
+				if tailOpens != 1 || files != 0 || dirs != 1 || formatProbes != 10 {
+					return fmt.Errorf("tail I/O changed: openTailReader=%d readFile=%d readDir=%d formatProbes=%d, want 1/0/1/10", tailOpens, files, dirs, formatProbes)
 				}
 				if tc.unreadableOlder {
 					// Freeze must reject the skipped older victim before writing/removing it.

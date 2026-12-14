@@ -73,7 +73,7 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 	direct := map[string]bool{}
 	for _, tool := range s.callDiscoveryTools(key, caller, found) {
 		name := catalogCanonicalName(tool["name"].(string), opts)
-		if !s.cutoverListedForRole(name, caller) {
+		if isAdapterOnlyTool(name) || !s.cutoverListedForRole(name, caller) {
 			continue
 		}
 		direct[name] = true
@@ -140,7 +140,7 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 		}
 		brief := catalogText(meta.Brief, opts)
 		description, _ := tool["description"].(string)
-		if query != "" && !strings.Contains(strings.ToLower(strings.Join([]string{name, canonical, brief, description}, "\n")), query) {
+		if query != "" && !docOverviewMatchesQuery(name, canonical, brief, description, meta, opts, query) {
 			continue
 		}
 		overview.Tools = append(overview.Tools, docEntry{name, canonical, meta.Tier, brief, meta.ReturnType})
@@ -178,6 +178,14 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 		fmt.Fprintf(&b, "%s T%d — %s\n", entry.Name, entry.Tier, entry.Brief)
 	}
 	return toolTextResponse(id, strings.TrimSpace(b.String()), nil)
+}
+
+func docOverviewMatchesQuery(name, canonical, brief, visibleDesc string, meta ToolCatalogEntry, opts BriefCatalogOptions, lowerQuery string) bool {
+	fields := []string{name, canonical, brief, visibleDesc}
+	if docDesc := catalogToolDescription(visibleDesc, meta, opts); docDesc != "" && docDesc != visibleDesc {
+		fields = append(fields, docDesc)
+	}
+	return strings.Contains(strings.ToLower(strings.Join(fields, "\n")), lowerQuery)
 }
 
 func normalizeDocToolName(name, namespace string) string {
@@ -315,23 +323,47 @@ func docCommonParameter(param ToolCatalogParameterDetail) bool {
 	}
 	switch param.Name {
 	case "session_key":
-		return param.TSType == "string" && (param.Description == "" || param.Description == sessionKeyPropertyDescription)
+		if param.TSType != "string" {
+			return false
+		}
+		switch param.Description {
+		case "", sessionKeyPropertyDescription, "Caller's ws session key.", "Session key.":
+			return true
+		default:
+			return false
+		}
 	case "format":
-		values := docEnumValues(param.Schema["enum"])
-		if len(values) != 2 || !docEnumRepresented(param) {
+		plainString := param.TSType == "string" && param.Schema["type"] == "string" && param.Schema["enum"] == nil
+		textJSONEnum := false
+		if values := docEnumValues(param.Schema["enum"]); len(values) == 2 && docEnumRepresented(param) {
+			textJSONEnum = (values[0] == "text" && values[1] == "json") || (values[0] == "json" && values[1] == "text")
+		}
+		if !plainString && !textJSONEnum {
 			return false
 		}
-		if !((values[0] == "text" && values[1] == "json") || (values[0] == "json" && values[1] == "text")) {
+		switch param.Description {
+		case "", "Output format.", "Output format: text or json.", "\"json\" for structured output.", "json for structured output; compact text otherwise.":
+			return true
+		default:
 			return false
 		}
-		return param.Description == "" || param.Description == "Output format." || param.Description == "Output format: text or json."
 	}
 	return false
 }
 
 func formatDocDetail(detail ToolCatalogDetail) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s T%d — %s\n\n%s\n\n%s\n", detail.Name, detail.Tier, detail.Brief, detail.Signature, detail.Description)
+	fmt.Fprintf(&b, "%s T%d — %s\n\n%s\n", detail.Name, detail.Tier, detail.Brief, detail.Signature)
+	description := detail.Description
+	switch {
+	case description == "" || description == detail.Brief:
+		description = ""
+	case detail.Brief != "" && strings.HasPrefix(description, detail.Brief+" "):
+		description = strings.TrimLeft(description[len(detail.Brief)+1:], " ")
+	}
+	if description != "" {
+		fmt.Fprintf(&b, "\n%s\n", description)
+	}
 	var common []string
 	parameters := false
 	for _, param := range detail.Parameters {

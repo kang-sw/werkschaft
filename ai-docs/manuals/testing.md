@@ -302,25 +302,40 @@ CI):
 
 ## Commands and lanes
 
-Run from `agents-plugin-tool/`. The review-sweep full suite runs these five
-commands in order:
+Run from `agents-plugin-tool/`. The review-sweep full suite runs these commands
+in order (five logical steps, with step 5 split into three gap-free `lite`
+shards):
 
 ```bash
 node frontend/build.mjs --install
 npm run --prefix frontend verify
 python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check
 env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 bash scripts/ci-test-shard.sh verify
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite all
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite wsdashboard+ws-mcp+wsagent+rest
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 0 2
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 1 2
 ```
 
 Step 3 generates and checks the package assets once. `CI_TEST_SHARD_PREPARED_ASSETS=1`
-then tells both shard runs to only confirm the assets exist instead of
-regenerating them. Without it, each shard run repeats the generation and check. Run
-the shard commands without that variable when you invoke them on their own.
+then tells the `verify` and `lite` shard runs to only confirm the assets exist
+instead of regenerating them. Without it, each shard run repeats the generation
+and check. Run the shard commands without that variable when you invoke them on
+their own.
 
 Unset `WS_RSRC_DEV_CHECKOUT` prevents live dev-daemon override leakage into
-golden/playbook tests; `WS_SHARD_DEADLINE_SEC=2400` gives aggregate `lite all`
-enough budget beyond the 840s single-CI-shard default.
+golden/playbook tests; `WS_SHARD_DEADLINE_SEC=2400` gives each shard run room
+beyond the 840s single-CI-shard default. Step 5 replaces monolithic `lite all`
+with `lite wsdashboard+ws-mcp+wsagent+rest` (the 100 non-`mcp` packages) plus
+`lite mcp 0 2` and `lite mcp 1 2` (halves of `internal/mcp` via the batched
+`-timeout 8m` runner): this eliminates 101-package contention against serial
+`internal/mcp` and avoids the `WS_SHARD_DEADLINE_SEC` vs Go `-timeout 20m`
+mismatch while preserving 100% `lite all` coverage (`verify_shards` validates
+`mcp+wsdashboard+ws-mcp+wsagent+rest == all` and `mcp 0..1 2` is gap-free).
+Each shard may run in its own `ws/exec.locked` call per
+`policy.exec-locked-discipline`. GitHub Actions CI
+(`.github/workflows/ws-mcp-ci.yml`) still runs `lite all` until a future
+shard-contract task changes both `scripts/ci-test-shard.sh` and
+`internal/wsrsrc/ci_contract_test.go` in lockstep.
 
 The build, frontend verification, asset generation, and both shard lanes provide
 module-wide review evidence; heavy/long `-race` suites, timing lanes, and

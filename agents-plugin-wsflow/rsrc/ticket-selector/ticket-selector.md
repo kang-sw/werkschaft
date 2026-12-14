@@ -18,6 +18,8 @@ path, `ready/ empty`, `every remaining ticket blocked`, or a stop reason.
    - `active` + `ready`: read only that ticket. If it carries a `## Blocked`
      heading, read that section; stop if the blocker is current, else select it.
    - `active` + `idea` or `todo`: stop (owner is not executable).
+   - `closing`: stop; report that ticket `stem` (`status`) is staged for close
+     and awaits commit/merge.
    - `missing` or `ambiguous`: call `{{.McpNamespace}}/git.status(format: "text")` and stop
      with its nudge line verbatim.
 3. Without `impl_ticket`, list `ready/` via

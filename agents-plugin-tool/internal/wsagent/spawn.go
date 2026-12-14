@@ -157,6 +157,9 @@ func (spec *SpawnSpec) apply(rec *Record) {
 	rec.Label = spec.Label
 	rec.Tier = spec.Tier
 	rec.TierBundle = spec.TierBundle
+	if spec.TierBundle != "" {
+		rec.TierBundleTier = spec.Tier
+	}
 	rec.Playbook, rec.Role = spec.Playbook, spec.Role
 	rec.SystemPrompt = spec.SystemPrompt != ""
 	rec.WebResearchOnly = spec.WebResearchOnly
