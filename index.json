@@ -600,7 +600,14 @@
       "registered_at": "2026-12-14T22:05:42Z"
     },
     "261215-fix-parked-child-maybepark-worktree-release-race": {
-      "registered_at": "2026-12-14T21:48:45Z"
+      "registered_at": "2026-12-14T21:48:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T22:14:56Z"
+      }
     },
     "261215-fix-path-generate-wsmeta-ttl-and-per-session-cap": {
       "registered_at": "2026-12-14T21:49:23Z",
