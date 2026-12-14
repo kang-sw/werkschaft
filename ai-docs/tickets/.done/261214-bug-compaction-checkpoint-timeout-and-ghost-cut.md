@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: cd9c1ad3f1e986dd
 sage-review-completeness-reviewed: cd9c1ad3f1e986dd
+completed: 2026-12-14
 ---
 
 # Fix compaction checkpoint commit timeout, ghost audit cut on rollback, and no-text CompactFailed pills
@@ -105,3 +106,19 @@ Verified root causes from source inspection:
      - Non-checkpoint `Store.call` jobs whose caller timed out still run (unchanged semantics).
      - A `Store.call` whose deadline expires after `Store.run()` claimed the job returns the job's real result, not `ctx.Err()`.
    - Run `go vet ./internal/wsauditstore/... ./internal/wsagent/...` and `go test -race ./internal/wsauditstore/... ./internal/wsagent/...` on `w5090`.
+
+### Result (c49f587c01) - 2026-12-14
+
+Landed in three commits (`df2bfc1217..c49f587c01`):
+
+- `ffddbd9b39` **(3926), wsauditstore:** `AppendCheckpoint` gives its `jobCheckpoint` a shared `*atomic.Int32` (`queued→running|cancelled`). On `ctx.Done()`, `Store.call` cancels the job only while it is still queued. Otherwise it waits for the real reply; `replyOrClosed` prefers a reply buffered before `s.done`. `Store.handle` claims a checkpoint before running it and drops a cancelled one: no cut envelope, no `recordWindow` advance, no finalize, no reply. Other job kinds have no state word and behave as before. An already-expired ctx fails fast before enqueue. `appendReady` never runs a checkpoint (it stops at non-append/finalize jobs). New tests in `checkpoint_cancel_test.go` use two unexported `Options` seams that are nil in production (`checkpointClaimed`, `checkpointWaitAfterClaim`).
+- `a849149fae` **(3925), wsagent `audit_capture.go`:** `writeCheckpoint` uses one `auditCheckpointTimeout = 15s` deadline across at most 3 attempts. Backoffs are 250 ms and 500 ms through the `auditCheckpointBackoff` seam. There is no retry on `context.Canceled`/`DeadlineExceeded` or `wsauditstore.ErrClosed`. `ErrDuplicateSource` counts as success without advancing `nextSeq`. A deadline that expires during backoff aborts with the context error. Routine appends keep `auditSinkTimeout`. Tests: `audit_checkpoint_retry_test.go`.
+- `c49f587c01` **(3876-3, 3927, 3929), CompactFailed `Text`:** `err.Error()` at `compaction.go` (sendStandalonePrompt) and `runner_conv_input.go` (queued compact send). Fixed English text at `processExitedWithoutRecovery`, and at `stopProcess` (the `reason` is appended when non-empty). pirpc `handleCompactionEnd` carries the trimmed `ErrorMessage`. `applyMode` (shared by `apply` and `applyCoalesced`) fills an empty or whitespace-only CompactFailed `Text` with `compactFailedFallbackText` ("compaction failed without a reported reason"). `compactEvent` only updates state and never writes the ring, so it needs no fallback. Tests: `compact_failed_text_test.go`.
+
+Verification (local macOS adaptive `exec.locked`; the lead overrode the `w5090` profile):
+- `go vet ./internal/wsauditstore/... ./internal/wsagent/...`: pass, 0 warnings. Leaves also ran `GOOS=windows go vet` on both packages: pass.
+- `go test -race -count=1 ./internal/wsauditstore/...`: ok (69s).
+- `go test -race -count=1 ./internal/wsagent/...`: ok twice (426s, 492s). An earlier run overlapped a local daemon restart. It hit the 40m `-timeout` with goroutines parked in `lead_fake_test.go:48` (`newFakeStream`). The hang did not reproduce in either clean rerun, and the hung test name was lost to output truncation.
+- Review (lite): `code-review-lite` clean, `code-review-performance:medium` clean.
+
+Forward: a live dogfood repro (lead FYI 2026-12-14) showed a leaf ending its turn with no final message after `commit compaction audit checkpoint: context deadline exceeded` during a daemon restart. That ran on the pre-fix 1 s budget. Resuming the turn after a rolled-back compaction is outside this ticket's contract.
