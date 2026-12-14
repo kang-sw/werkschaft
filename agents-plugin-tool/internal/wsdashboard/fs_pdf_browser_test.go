@@ -47,9 +47,6 @@ func TestFSPDFBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("full-Chromium PDF check (one attempt): %v\n%s", err, output)
 	}
-	if strings.HasPrefix(string(output), "SKIP:") {
-		t.Skip(strings.TrimSpace(string(output)))
-	}
 	t.Log(strings.TrimSpace(string(output)))
 }
 

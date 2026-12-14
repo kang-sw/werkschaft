@@ -4,7 +4,6 @@ package wsdashboard
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -36,10 +35,6 @@ func TestCompanionRigStudioLimbHandlesBrowser(t *testing.T) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, node, "testdata/companion-rig-studio-limb-handles.browser.cjs", fx.base, fx.vrm1ID).CombinedOutput()
 	t.Log(string(out))
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 77 {
-		t.Skip("Playwright or cached Chromium is absent")
-	}
 	if err != nil {
 		t.Fatalf("limb handles browser: %v", err)
 	}

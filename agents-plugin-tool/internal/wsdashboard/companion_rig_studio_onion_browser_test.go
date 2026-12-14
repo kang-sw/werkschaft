@@ -4,7 +4,6 @@ package wsdashboard
 
 import (
 	"context"
-	"errors"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -31,10 +30,6 @@ func TestCompanionRigStudioOnionBrowser(t *testing.T) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, node, "testdata/companion-rig-studio-onion.browser.cjs", fx.base, fx.vrm1ID).CombinedOutput()
 	t.Log(string(out))
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 77 {
-		t.Skip("Playwright or cached Chromium is absent")
-	}
 	if err != nil {
 		t.Fatalf("onion browser: %v", err)
 	}
