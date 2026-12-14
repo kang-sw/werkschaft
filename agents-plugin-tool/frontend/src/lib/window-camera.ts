@@ -24,6 +24,8 @@ export type Translate = (key: string, ...args: (string | number)[]) => string;
 
 // A frozen PNG is a viewport capture; anything larger is not one of ours.
 export const FROZEN_MAX_PNG_BYTES = 64 * 1024 * 1024;
+// Mirrors IMG_BYTES in dashboard-composer-images.js (10 MiB); keep equal.
+export const CAPTURE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const CAPTURE_WINDOW_CAP = "capture.window.v1";
 export const CAPTURE_CONTEXT_CAP = "capture.region-context.v1";
 export const CHROME_RESTORE_MS = 4000;
@@ -543,6 +545,10 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   hint.setAttribute("role", "status");
   const bar = mk("div", "wcam-bar");
   bar.appendChild(mk("span", "wcam-src", frozen.label || t(frozen.source === "main" ? "js.camera.source.main" : "js.camera.source.secondary")));
+  const full = mk("button", "wcam-full", t("js.camera.overlay.full"));
+  full.type = "button";
+  full.disabled = true;
+  bar.appendChild(full);
   const x = mk("button", "wcam-x");
   x.type = "button";
   x.title = t("js.camera.overlay.close");
@@ -685,12 +691,25 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     applyAfterDrag = null;
     if (waiting) waiting();
   }
+  // Shared selection-entry seam for drag settle and full-window attach so a
+  // later annotation stage can slot in between selection and capture note.
+  function selectRegion(rect: Rect, resetNote = false): void {
+    if (resetNote) noteClose();
+    sel = rect;
+    invalid = false;
+    render();
+    void produce();
+  }
+  function selectFull(): void {
+    if (closed || !ready || drag) return;
+    selectRegion({ x: 0, y: 0, width: natural.width, height: natural.height }, true);
+  }
   function settle(d: { handle: Handle | null; moved: boolean }): void {
     if (!d.moved) { render(); return; }
     const r = selClient();
     if (!d.handle && (!r || r.width < MIN_SELECTION || r.height < MIN_SELECTION)) { sel = null; render(); return; }
-    render();
-    produce();
+    if (!sel) { render(); return; }
+    selectRegion(sel);
   }
   function invalidate(): void { resultSeq++; pending = null; }
   // produce crops the frozen PNG for the settled selection; only the latest
@@ -821,6 +840,11 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
       if (closed) return;
       const res = result && resultAt === resultSeq ? result : null;
       if (!res) { invalid = true; render(); return; }
+      if (res.image.size > CAPTURE_IMAGE_MAX_BYTES) {
+        o.toast(t("js.camera.apply.toolarge"));
+        noteOpen();
+        return;
+      }
       const projection = projectCaptureContext(res.context);
       // Partial also covers unavailable frames and bounded work, so it cannot
       // prove a deadline elapsed. Only complete zero-hit replies mean empty.
@@ -871,6 +895,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   listen(layer, "lostpointercapture", (e) => onUp(e as PointerEvent));
   listen(layer, "selectstart", (e) => e.preventDefault());
   listen(layer, "dragstart", (e) => e.preventDefault());
+  listen(full, "click", (e) => { e.preventDefault(); selectFull(); });
   listen(x, "click", (e) => { e.preventDefault(); close("cancel"); });
   listen(view, "resize", () => { if (!ready) return; fit(); schedule(); });
   listen(doc, "keydown", (e) => {
@@ -886,6 +911,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     natural = { width: img.naturalWidth, height: img.naturalHeight };
     if (!natural.width || !natural.height) { o.toast(t("js.camera.failed")); close("decode"); return; }
     ready = true;
+    full.disabled = false;
     fit();
     layer.setAttribute("data-ready", "");
     render();
