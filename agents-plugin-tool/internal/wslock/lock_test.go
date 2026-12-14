@@ -637,7 +637,7 @@ func TestAcquirePeerChurnOccupancy(t *testing.T) {
 				t.Fatalf("initial entries=%v err=%v", before, err)
 			}
 			if tc.emptyChurn {
-				removed, suspected, inspectErr := l.inspect(ctx, before[0])
+				suspected, removed, inspectErr := l.inspect(ctx, before[0])
 				var peerChurn *ProofChurnError
 				if removed || suspected || !errors.Is(inspectErr, ErrDomainNotEmpty) || !errors.As(inspectErr, &peerChurn) || peerChurn != churn {
 					t.Fatalf("removed=%v suspected=%v err=%v", removed, suspected, inspectErr)
