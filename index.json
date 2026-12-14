@@ -472,7 +472,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T13:12:26Z"
+        "touched_at": "2026-12-14T13:13:36Z",
+        "impl": {
+          "branch": "impl/develop/vowed-strum-dwarf"
+        }
       }
     },
     "261214-feat-js-ts-playwright-unified-test-timeout-and-guard": {
