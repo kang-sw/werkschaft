@@ -382,7 +382,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T10:29:24Z"
+        "touched_at": "2026-12-14T10:29:40Z",
+        "impl": {
+          "branch": "impl/develop/jaunt-spore-disk"
+        }
       }
     },
     "261214-bug-session-children-full-key-store-scan": {
