@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 86df5047e597e1cd
 sage-review-design-reviewed: 86df5047e597e1cd
+completed: 2026-12-14
 ---
 
 # Session Rail User-Exec Green Play Badge and Agent/User Exec Badge Separation
