@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -142,8 +143,8 @@ func TestDarwinDescendantWatcherTracksAndJoinsOnClose(t *testing.T) {
 	}
 }
 
-// A process present in S1 but gone in S2 prevents a stable emptiness proof.
-// Inject snapshots and retry admission so the test needs no scheduler window.
+// A process whose PID is reused between S1 and S2 prevents a stable emptiness
+// proof. Inject snapshots and retry admission so the test needs no scheduler window.
 func TestDarwinEmptySnapshotRetriesBackOffAndRemainBounded(t *testing.T) {
 	kp, err := queryDarwinProc(os.Getpid())
 	if err != nil {
@@ -154,12 +155,9 @@ func TestDarwinEmptySnapshotRetriesBackOffAndRemainBounded(t *testing.T) {
 			calls, pauses := 0, 0
 			snapshot := func() ([]unix.KinfoProc, error) {
 				calls++
-				if calls%2 == 0 && (persistent || calls == 2) {
-					return nil, nil
-				}
 				copy := *kp
-				if persistent {
-					copy.Proc.P_starttime.Usec += int32(calls)
+				if calls%2 == 0 && (persistent || calls == 2) {
+					copy.Proc.P_starttime.Sec += int64(calls)
 				}
 				return []unix.KinfoProc{copy}, nil
 			}
@@ -198,7 +196,9 @@ func TestDarwinEmptySnapshotCancellationAtRetryAdmission(t *testing.T) {
 		if calls > 2 {
 			t.Fatal("snapshot taken after cancellation at retry admission")
 		}
-		return nil, nil
+		reuse := *kp
+		reuse.Proc.P_starttime.Sec++
+		return []unix.KinfoProc{reuse}, nil
 	}
 	backoff := func(got context.Context, attempt int) error {
 		pauses++
@@ -223,6 +223,30 @@ func fakeDarwinProc(pid int, start int32) unix.KinfoProc {
 	kp.Eproc.Pcred.P_ruid = uint32(os.Getuid())
 	kp.Eproc.Ucred.Uid = uint32(os.Geteuid())
 	return kp
+}
+
+func fakeForeignDarwinProc(pid int, start int32) unix.KinfoProc {
+	kp := fakeDarwinProc(pid, start)
+	foreign := uint32(os.Getuid()) + 1000
+	if foreign == uint32(os.Geteuid()) {
+		foreign++
+	}
+	kp.Eproc.Pcred.P_ruid = foreign
+	kp.Eproc.Ucred.Uid = foreign
+	return kp
+}
+
+func fakeZeroStartDarwinProc(pid int) unix.KinfoProc {
+	kp := fakeDarwinProc(pid, 0)
+	kp.Proc.P_starttime.Sec = 0
+	return kp
+}
+
+func requireNonRootDarwin(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("foreign-UID exemption is disabled when euid == 0")
+	}
 }
 
 func TestDarwinVerifiedNonmembersConverge(t *testing.T) {
@@ -259,10 +283,10 @@ func TestDarwinVerifiedNonmembersConverge(t *testing.T) {
 				}
 				return
 			}
-			// Reused pid20 was checked fresh but vanished from S2: one more retry.
+			// Reused pid20 was checked fresh in S1 and exited cleanly before S2: no extra retry.
 			wantCalls, wantQueries := 4, 3
 			if mode == "reuse" {
-				wantCalls, wantQueries = 6, 4
+				wantCalls, wantQueries = 4, 4
 			}
 			if err != nil || len(members) != 0 || calls != wantCalls || queries != wantQueries || pauses != calls/2-1 || w.memberSeen {
 				t.Fatalf("members=%v err=%v calls=%d queries=%d pauses=%d w=%+v", members, err, calls, queries, pauses, w)
@@ -323,5 +347,441 @@ func TestDarwinSnapshotDrainBudget(t *testing.T) {
 	err := d.Fence(ctx)
 	if !errors.As(err, &churn) || churn.Attempts != 4 || !now.Before(ctx.end) || ctx.Err() != nil {
 		t.Fatalf("err=%v now=%v", err, now)
+	}
+}
+
+func TestDarwinSameUIDDeterministicAndRoot(t *testing.T) {
+	same := fakeDarwinProc(20, 1)
+	same.Eproc.Pcred.P_ruid = 1000
+	same.Eproc.Ucred.Uid = 1000
+	foreign := fakeDarwinProc(21, 1)
+	foreign.Eproc.Pcred.P_ruid = 2000
+	foreign.Eproc.Ucred.Uid = 2000
+
+	if !darwinSameUID(&same, 1000, 1000) {
+		t.Fatal("expected matching uid to be same-UID")
+	}
+	if darwinSameUID(&foreign, 1000, 1000) {
+		t.Fatal("expected distinct uid to be foreign-UID")
+	}
+	if !darwinSameUID(&foreign, 0, 0) {
+		t.Fatal("expected root euid == 0 to treat all uids as same-UID")
+	}
+}
+
+func TestDarwinS2CleanExitAndPIDReuse(t *testing.T) {
+	t.Run("clean-exit-stays-stable", func(t *testing.T) {
+		calls, queries, pauses := 0, 0, 0
+		snapshot := func() ([]unix.KinfoProc, error) {
+			calls++
+			if calls == 1 {
+				return []unix.KinfoProc{fakeDarwinProc(20, 1)}, nil
+			}
+			return nil, nil
+		}
+		getsid := func(int) (int, error) {
+			queries++
+			return 9, nil
+		}
+		w := &unixProofWindow{}
+		cache := &darwinProofCache{}
+		members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, cache, snapshot, getsid, func(context.Context, int) error { pauses++; return nil }, time.Now)
+		if err != nil || len(members) != 0 || calls != 2 || queries != 1 || pauses != 0 || w.attempts != 1 || len(cache.nonmembers) != 0 {
+			t.Fatalf("members=%v err=%v calls=%d queries=%d pauses=%d w=%+v cache=%+v", members, err, calls, queries, pauses, w, cache.nonmembers)
+		}
+	})
+
+	t.Run("pid-reuse-retries-and-uncached", func(t *testing.T) {
+		calls, queries, pauses := 0, 0, 0
+		snapshot := func() ([]unix.KinfoProc, error) {
+			calls++
+			if calls == 1 {
+				return []unix.KinfoProc{fakeDarwinProc(20, 1)}, nil
+			}
+			return []unix.KinfoProc{fakeDarwinProc(20, 2)}, nil
+		}
+		getsid := func(int) (int, error) {
+			queries++
+			return 9, nil
+		}
+		w := &unixProofWindow{}
+		cache := &darwinProofCache{}
+		members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, cache, snapshot, getsid, func(context.Context, int) error { pauses++; return nil }, time.Now)
+		wantStart2 := darwinStartTime(fakeDarwinProc(20, 2).Proc.P_starttime)
+		if err != nil || len(members) != 0 || calls != 4 || queries != 3 || pauses != 1 || w.attempts != 2 || cache.nonmembers[20] != wantStart2 {
+			t.Fatalf("members=%v err=%v calls=%d queries=%d pauses=%d w=%+v cache=%+v", members, err, calls, queries, pauses, w, cache.nonmembers)
+		}
+	})
+}
+
+func TestDarwinSawVanishedS2Policy(t *testing.T) {
+	t.Run("checked-starts-runs-s2-and-caches-survivor", func(t *testing.T) {
+		calls, pauses := 0, 0
+		queries := make(map[int]int)
+		snapshot := func() ([]unix.KinfoProc, error) {
+			calls++
+			if calls == 1 {
+				return []unix.KinfoProc{fakeDarwinProc(20, 1), fakeDarwinProc(30, 1)}, nil
+			}
+			return []unix.KinfoProc{fakeDarwinProc(20, 1)}, nil
+		}
+		getsid := func(pid int) (int, error) {
+			queries[pid]++
+			if pid == 30 {
+				return 0, unix.ESRCH
+			}
+			return 9, nil
+		}
+		w := &unixProofWindow{}
+		cache := &darwinProofCache{}
+		members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, cache, snapshot, getsid, func(context.Context, int) error { pauses++; return nil }, time.Now)
+		wantStart := darwinStartTime(fakeDarwinProc(20, 1).Proc.P_starttime)
+		if err != nil || len(members) != 0 || calls != 4 || pauses != 1 || queries[20] != 1 || queries[30] != 1 || cache.nonmembers[20] != wantStart {
+			t.Fatalf("members=%v err=%v calls=%d pauses=%d queries=%v cache=%+v", members, err, calls, pauses, queries, cache.nonmembers)
+		}
+	})
+
+	t.Run("foreign-only-skips-s2", func(t *testing.T) {
+		requireNonRootDarwin(t)
+		calls, pauses := 0, 0
+		queries := make(map[int]int)
+		snapshot := func() ([]unix.KinfoProc, error) {
+			calls++
+			if calls == 1 {
+				return []unix.KinfoProc{fakeDarwinProc(30, 1), fakeForeignDarwinProc(40, 1)}, nil
+			}
+			return []unix.KinfoProc{fakeForeignDarwinProc(40, 1)}, nil
+		}
+		getsid := func(pid int) (int, error) {
+			queries[pid]++
+			if pid == 30 {
+				return 0, unix.ESRCH
+			}
+			return 9, nil
+		}
+		w := &unixProofWindow{}
+		cache := &darwinProofCache{}
+		members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, cache, snapshot, getsid, func(context.Context, int) error { pauses++; return nil }, time.Now)
+		wantStart := darwinStartTime(fakeForeignDarwinProc(40, 1).Proc.P_starttime)
+		if err != nil || len(members) != 0 || calls != 3 || pauses != 1 || w.attempts != 2 || queries[30] != 1 || queries[40] != 2 || cache.nonmembers[40] != wantStart {
+			t.Fatalf("members=%v err=%v calls=%d pauses=%d w=%+v queries=%v cache=%+v", members, err, calls, pauses, w, queries, cache.nonmembers)
+		}
+	})
+}
+
+func TestDarwinS2NewcomerAndZeroStart(t *testing.T) {
+	t.Run("same-uid-esrch-retries", func(t *testing.T) {
+		calls, pauses := 0, 0
+		snapshot := func() ([]unix.KinfoProc, error) {
+			calls++
+			if calls == 2 {
+				return []unix.KinfoProc{fakeDarwinProc(30, 1)}, nil
+			}
+			return nil, nil
+		}
+		getsid := func(int) (int, error) { return 0, unix.ESRCH }
+		w := &unixProofWindow{}
+		members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, &darwinProofCache{}, snapshot, getsid, func(context.Context, int) error { pauses++; return nil }, time.Now)
+		if err != nil || len(members) != 0 || calls != 4 || pauses != 1 || w.attempts != 2 {
+			t.Fatalf("members=%v err=%v calls=%d pauses=%d w=%+v", members, err, calls, pauses, w)
+		}
+	})
+
+	t.Run("foreign-uid-esrch-ignored", func(t *testing.T) {
+		requireNonRootDarwin(t)
+		calls, pauses, queries := 0, 0, 0
+		snapshot := func() ([]unix.KinfoProc, error) {
+			calls++
+			if calls == 2 {
+				return []unix.KinfoProc{fakeForeignDarwinProc(40, 1)}, nil
+			}
+			return nil, nil
+		}
+		getsid := func(int) (int, error) { queries++; return 0, unix.ESRCH }
+		w := &unixProofWindow{}
+		members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, &darwinProofCache{}, snapshot, getsid, func(context.Context, int) error { pauses++; return nil }, time.Now)
+		if err != nil || len(members) != 0 || calls != 2 || queries != 1 || pauses != 0 || w.attempts != 1 {
+			t.Fatalf("members=%v err=%v calls=%d queries=%d pauses=%d w=%+v", members, err, calls, queries, pauses, w)
+		}
+	})
+
+	t.Run("zero-start-s1-s2-never-skipped-or-cached", func(t *testing.T) {
+		zero := fakeZeroStartDarwinProc(20)
+		if got := darwinStartTime(zero.Proc.P_starttime); got != 0 {
+			t.Fatalf("darwinStartTime(zero) = %d, want 0", got)
+		}
+		queries := 0
+		snapshot := func() ([]unix.KinfoProc, error) { return []unix.KinfoProc{zero}, nil }
+		getsid := func(int) (int, error) { queries++; return 9, nil }
+		cache := &darwinProofCache{}
+		for pass := 1; pass <= 2; pass++ {
+			w := &unixProofWindow{}
+			members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, cache, snapshot, getsid, func(context.Context, int) error { return nil }, time.Now)
+			if err != nil || len(members) != 0 || queries != 2*pass || len(cache.nonmembers) != 0 {
+				t.Fatalf("pass=%d members=%v err=%v queries=%d cache=%+v", pass, members, err, queries, cache.nonmembers)
+			}
+		}
+	})
+
+	t.Run("zero-start-s2-newcomer-not-skipped", func(t *testing.T) {
+		zero := fakeZeroStartDarwinProc(20)
+		calls, queries, pauses := 0, 0, 0
+		snapshot := func() ([]unix.KinfoProc, error) {
+			calls++
+			if calls == 2 {
+				return []unix.KinfoProc{zero}, nil
+			}
+			return nil, nil
+		}
+		getsid := func(int) (int, error) { queries++; return 10, nil }
+		w := &unixProofWindow{}
+		members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, &darwinProofCache{}, snapshot, getsid, func(context.Context, int) error { pauses++; return nil }, time.Now)
+		if err != nil || len(members) != 0 || calls != 4 || queries != 1 || pauses != 1 || !w.memberSeen {
+			t.Fatalf("members=%v err=%v calls=%d queries=%d pauses=%d w=%+v", members, err, calls, queries, pauses, w)
+		}
+	})
+}
+
+func TestDarwinS2NewcomerNotCachedUntilConfirmed(t *testing.T) {
+	cache := &darwinProofCache{}
+	queries := make(map[int]int)
+	getsid := func(pid int) (int, error) {
+		queries[pid]++
+		return 9, nil
+	}
+	p20 := fakeDarwinProc(20, 1)
+	p30 := fakeDarwinProc(30, 1)
+
+	// Window 1: pid 30 appears only in S2; pid 20 is confirmed S1->S2, pid 30 is not cached.
+	calls := 0
+	_, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, &unixProofWindow{}, cache, func() ([]unix.KinfoProc, error) {
+		calls++
+		if calls == 1 {
+			return []unix.KinfoProc{p20}, nil
+		}
+		return []unix.KinfoProc{p20, p30}, nil
+	}, getsid, func(context.Context, int) error { return nil }, time.Now)
+	if err != nil || queries[20] != 1 || queries[30] != 1 || cache.nonmembers[20] == 0 {
+		t.Fatalf("window 1: err=%v queries=%v cache=%+v", err, queries, cache.nonmembers)
+	}
+	if _, ok := cache.nonmembers[30]; ok {
+		t.Fatalf("window 1 cached S2 newcomer pid 30 prematurely: %+v", cache.nonmembers)
+	}
+
+	// Window 2: pid 30 is confirmed S1->S2; pid 20 uses cache, pid 30 is queried once in S1 then cached.
+	_, err = darwinSessionWindow(context.Background(), 10, 1, nil, true, &unixProofWindow{}, cache, func() ([]unix.KinfoProc, error) {
+		return []unix.KinfoProc{p20, p30}, nil
+	}, getsid, func(context.Context, int) error { return nil }, time.Now)
+	if err != nil || queries[20] != 1 || queries[30] != 2 || cache.nonmembers[30] != darwinStartTime(p30.Proc.P_starttime) {
+		t.Fatalf("window 2: err=%v queries=%v cache=%+v", err, queries, cache.nonmembers)
+	}
+
+	// Window 3: both pid 20 and pid 30 hit cache with zero getsid queries.
+	_, err = darwinSessionWindow(context.Background(), 10, 1, nil, true, &unixProofWindow{}, cache, func() ([]unix.KinfoProc, error) {
+		return []unix.KinfoProc{p20, p30}, nil
+	}, getsid, func(context.Context, int) error { return nil }, time.Now)
+	if err != nil || queries[20] != 1 || queries[30] != 2 {
+		t.Fatalf("window 3: err=%v queries=%v", err, queries)
+	}
+}
+
+func TestDarwinForeignNonmemberCachingAndStability(t *testing.T) {
+	requireNonRootDarwin(t)
+
+	t.Run("confirmed-s1-s2-cached", func(t *testing.T) {
+		cache := &darwinProofCache{}
+		queries := 0
+		fp := fakeForeignDarwinProc(40, 1)
+		getsid := func(int) (int, error) { queries++; return 9, nil }
+		snapshot := func() ([]unix.KinfoProc, error) { return []unix.KinfoProc{fp}, nil }
+		for pass := 1; pass <= 2; pass++ {
+			if _, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, &unixProofWindow{}, cache, snapshot, getsid, func(context.Context, int) error { return nil }, time.Now); err != nil {
+				t.Fatalf("pass %d: %v", pass, err)
+			}
+		}
+		if queries != 1 || cache.nonmembers[40] != darwinStartTime(fp.Proc.P_starttime) {
+			t.Fatalf("queries=%d cache=%+v", queries, cache.nonmembers)
+		}
+	})
+
+	t.Run("s2-exit-stays-stable", func(t *testing.T) {
+		calls, pauses := 0, 0
+		cache := &darwinProofCache{}
+		snapshot := func() ([]unix.KinfoProc, error) {
+			calls++
+			if calls == 1 {
+				return []unix.KinfoProc{fakeForeignDarwinProc(40, 1)}, nil
+			}
+			return nil, nil
+		}
+		_, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, &unixProofWindow{}, cache, snapshot, func(int) (int, error) { return 9, nil }, func(context.Context, int) error { pauses++; return nil }, time.Now)
+		if err != nil || calls != 2 || pauses != 0 || len(cache.nonmembers) != 0 {
+			t.Fatalf("err=%v calls=%d pauses=%d cache=%+v", err, calls, pauses, cache.nonmembers)
+		}
+	})
+
+	t.Run("s2-pid-reuse-stays-stable-and-uncached", func(t *testing.T) {
+		calls, pauses := 0, 0
+		cache := &darwinProofCache{}
+		snapshot := func() ([]unix.KinfoProc, error) {
+			calls++
+			if calls == 1 {
+				return []unix.KinfoProc{fakeForeignDarwinProc(40, 1)}, nil
+			}
+			return []unix.KinfoProc{fakeForeignDarwinProc(40, 2)}, nil
+		}
+		_, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, &unixProofWindow{}, cache, snapshot, func(int) (int, error) { return 9, nil }, func(context.Context, int) error { pauses++; return nil }, time.Now)
+		if err != nil || calls != 2 || pauses != 0 || len(cache.nonmembers) != 0 {
+			t.Fatalf("err=%v calls=%d pauses=%d cache=%+v", err, calls, pauses, cache.nonmembers)
+		}
+	})
+}
+
+func TestDarwinPersistedNonmembersAcrossOuterFenceRetry(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+
+	p20 := fakeDarwinProc(20, 1)
+	p40 := fakeDarwinProc(40, 1)
+	p50 := fakeDarwinProc(50, 1)
+	// Fake member pid 1 ensures signalUnixMembers skips signaling without touching any real process.
+	member1 := fakeDarwinProc(1, 1)
+	member1.Eproc.Pgid = 10
+
+	scanCalls, snapCalls := 0, 0
+	queries := make(map[int]int)
+	now := time.Unix(100, 0)
+	d := &darwinDomain{
+		identity: Identity{PID: 10, Start: darwinStartTime(fakeDarwinProc(10, 1).Proc.P_starttime)},
+		dead:     true,
+		kq:       -1,
+	}
+	snapshot := func() ([]unix.KinfoProc, error) {
+		snapCalls++
+		switch snapCalls {
+		case 1:
+			// Outer attempt 0, inner attempt 0 S1: verify 20 and 40.
+			return []unix.KinfoProc{p20, p40}, nil
+		case 2, 3:
+			// Inner attempt 0 S2 (confirm 20 & 40, observe member1) and inner attempt 1 S1 (return member1).
+			return []unix.KinfoProc{p20, p40, member1}, nil
+		default:
+			// Outer attempt 1 S1/S2: 40 exited (pruned), 20 reused from d.nonmembers, 50 verified fresh.
+			return []unix.KinfoProc{p20, p50}, nil
+		}
+	}
+	getsid := func(pid int) (int, error) {
+		if pid == 1 {
+			t.Fatal("unexpected getsid for pid 1 pgrp member")
+		}
+		queries[pid]++
+		return 9, nil
+	}
+	d.scan = func(ctx context.Context, w *unixProofWindow) ([]unixProcMember, error) {
+		scanCalls++
+		return d.scanWindowWith(ctx, w, snapshot, getsid, func(context.Context, int) error { return nil }, func() time.Time { return now })
+	}
+
+	if err := d.Fence(ctx); err != nil {
+		t.Fatalf("Fence failed: %v", err)
+	}
+	_, persisted := d.scanInputsCopy()
+	if scanCalls != 2 || snapCalls != 5 || queries[20] != 1 || queries[40] != 1 || queries[50] != 1 {
+		t.Fatalf("scanCalls=%d snapCalls=%d queries=%v persisted=%+v", scanCalls, snapCalls, queries, persisted)
+	}
+	if persisted[20] != darwinStartTime(p20.Proc.P_starttime) || persisted[50] != darwinStartTime(p50.Proc.P_starttime) {
+		t.Fatalf("expected pid 20 and pid 50 persisted, got %+v", persisted)
+	}
+	if _, ok := persisted[40]; ok {
+		t.Fatalf("expected dead pid 40 pruned from persisted nonmembers, got %+v", persisted)
+	}
+}
+
+func TestDarwinPersistedNonmembersAcrossRepeatedLockInspect(t *testing.T) {
+	l := testLock(t, t.TempDir(), Options{})
+	id := uuid.NewString()
+	leaderStart := darwinStartTime(fakeDarwinProc(10, 1).Proc.P_starttime)
+	d := &darwinDomain{
+		identity: Identity{PID: 10, Start: leaderStart, Boot: l.boot, Namespace: l.namespace, Domain: id},
+		dead:     true,
+		kq:       -1,
+	}
+	l.peers[id] = &peer{identity: d.identity, domain: d}
+	e := entry{boot: l.boot, ticket: 1, id: id, generation: 1, phase: "held"}
+	e.name = e.filename()
+	writeAttempt(t, l, e, d.identity)
+
+	p20 := fakeDarwinProc(20, 1)
+	p30 := fakeDarwinProc(30, 1)
+	p50 := fakeDarwinProc(50, 1)
+	p60s1 := fakeDarwinProc(60, 1)
+	p60s2 := fakeDarwinProc(60, 2)
+
+	now := time.Unix(100, 0)
+	inspectPass := 0
+	snapCalls := 0
+	queries := make(map[int]int)
+	snapshot := func() ([]unix.KinfoProc, error) {
+		snapCalls++
+		if inspectPass == 1 {
+			if snapCalls == 1 {
+				now = now.Add(100 * time.Millisecond)
+				return []unix.KinfoProc{p20, p30, p60s1}, nil
+			}
+			if snapCalls == 2 {
+				now = now.Add(100 * time.Millisecond)
+				return []unix.KinfoProc{p20, p30, p60s1, p50}, nil
+			}
+			now = now.Add(700 * time.Millisecond)
+			return []unix.KinfoProc{p20, p30, p60s1, p50}, nil
+		}
+		return []unix.KinfoProc{p20, p60s2}, nil
+	}
+	getsid := func(pid int) (int, error) {
+		queries[pid]++
+		if pid == 50 {
+			return 0, unix.ESRCH
+		}
+		return 9, nil
+	}
+	backoff := func(_ context.Context, attempt int) error {
+		now = now.Add(unixFenceDelay(attempt))
+		return nil
+	}
+	d.scan = func(ctx context.Context, w *unixProofWindow) ([]unixProcMember, error) {
+		return d.scanWindowWith(ctx, w, snapshot, getsid, backoff, func() time.Time { return now })
+	}
+
+	// Pass 1: inspect fails with ProofChurnError while confirming {20, 30, 60} into d.nonmembers.
+	inspectPass = 1
+	ctx1 := proofDeadlineContext{Context: context.Background(), end: now.Add(3 * time.Second)}
+	suspected, removed, err := l.inspect(ctx1, e)
+	var churn *ProofChurnError
+	if suspected || removed || !errors.As(err, &churn) || churn.Attempts != 4 {
+		t.Fatalf("inspect pass 1: suspected=%v removed=%v err=%v", suspected, removed, err)
+	}
+	if _, statErr := os.Stat(filepath.Join(l.dir, e.name)); statErr != nil {
+		t.Fatalf("expected real lock record retained after churn: %v", statErr)
+	}
+	_, afterPass1 := d.scanInputsCopy()
+	if len(afterPass1) != 3 || afterPass1[20] != darwinStartTime(p20.Proc.P_starttime) || afterPass1[30] != darwinStartTime(p30.Proc.P_starttime) || afterPass1[60] != darwinStartTime(p60s1.Proc.P_starttime) {
+		t.Fatalf("expected {20,30,60} persisted after pass 1, got %+v", afterPass1)
+	}
+
+	// Pass 2: repeated inspect reuses pid 20, prunes dead pid 30, re-verifies reused pid 60, and reaps record.
+	inspectPass = 2
+	suspected, removed, err = l.inspect(context.Background(), e)
+	if err != nil || suspected || !removed {
+		t.Fatalf("inspect pass 2: suspected=%v removed=%v err=%v", suspected, removed, err)
+	}
+	if _, statErr := os.Stat(filepath.Join(l.dir, e.name)); !os.IsNotExist(statErr) {
+		t.Fatalf("expected real lock record removed after reap, got %v", statErr)
+	}
+	_, afterPass2 := d.scanInputsCopy()
+	if queries[20] != 1 || queries[30] != 1 || queries[60] != 2 {
+		t.Fatalf("unexpected getsid counts across repeated inspect: %v", queries)
+	}
+	if len(afterPass2) != 2 || afterPass2[20] != darwinStartTime(p20.Proc.P_starttime) || afterPass2[60] != darwinStartTime(p60s2.Proc.P_starttime) {
+		t.Fatalf("expected {20:s1, 60:s2} with 30 pruned after pass 2, got %+v", afterPass2)
 	}
 }
