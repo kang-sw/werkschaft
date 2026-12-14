@@ -389,9 +389,9 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T01:00:17Z",
+        "touched_at": "2026-12-14T01:02:03Z",
         "impl": {
-          "branch": "impl/develop/ticket-trim-compaction-context"
+          "branch": "impl/develop/poise-dandy-cod"
         }
       }
     }
