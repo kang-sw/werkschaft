@@ -526,8 +526,14 @@ type conv struct {
 	// Tool-table failure bounds survive transport reconnects and process replacement.
 	mcpToolBroken    map[string]bool
 	mcpToolRestarted map[string]bool
-	mcpAgainRefresh  []string
-	mcpRestarted     map[string]bool
+	// mcpInitToolsMissing are servers this process's live init reported
+	// connected without their tools; a connected status cannot clear them.
+	mcpInitToolsMissing map[string]bool
+	// rejoinMCPCheck asks replayDone for one forced ws tool-table check: the
+	// rejoined process missed its MCP startup wait before restoration.
+	rejoinMCPCheck  bool
+	mcpAgainRefresh []string
+	mcpRestarted    map[string]bool
 	// mcpStale is a rejoined process whose ws-mcp route (Record.MCPURL)
 	// this daemon does not serve; it restarts at the first idle point.
 	mcpStale bool

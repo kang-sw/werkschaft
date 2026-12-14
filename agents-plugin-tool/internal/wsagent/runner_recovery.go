@@ -139,6 +139,7 @@ func (c *conv) clearProcessMCP() {
 	c.setStatus(func() { c.mcpBroken = nil })
 	c.mcpSeen, c.mcpChecking, c.mcpAgain, c.mcpAgainNames = nil, false, false, nil
 	c.mcpReconnectAttempted, c.mcpAgainRefresh = nil, nil
+	c.mcpInitToolsMissing, c.rejoinMCPCheck = nil, false
 }
 
 // mcpConnected marks server connected in this process.
