@@ -16,6 +16,9 @@ import (
 type startupBindingScan struct {
 	r         *Runner
 	canonical func(string) string
+	// resolve is canonical with whether EvalSymlinks resolved the path; it
+	// shares canonical's memo.
+	resolve   func(string) (string, bool)
 	checkouts func(string) []string
 	release   func(string) checkoutRelease
 	gone      func(string) bool
@@ -42,17 +45,26 @@ func memoizeStartupPath[T any](read func(string) T) func(string) T {
 }
 
 func newStartupBindingScan(r *Runner, phase wsstate.StartupPhase) *startupBindingScan {
-	resolved := map[string]bool{}
+	type resolution struct {
+		path     string
+		resolved bool
+	}
+	counted := map[string]bool{}
 	s := &startupBindingScan{r: r}
-	s.canonical = memoizeStartupPath(func(path string) string {
-		canonical := canonicalWorktreePath(path)
+	resolve := memoizeStartupPath(func(path string) resolution {
+		canonical, ok := resolveWorktreePath(path)
 		key := releaseKey(canonical)
-		if canonical != "" && !resolved[key] {
-			resolved[key] = true
+		if canonical != "" && !counted[key] {
+			counted[key] = true
 			phase.Count("binding_paths", 1)
 		}
-		return canonical
+		return resolution{path: canonical, resolved: ok}
 	})
+	s.resolve = func(path string) (string, bool) {
+		res := resolve(path)
+		return res.path, res.resolved
+	}
+	s.canonical = func(path string) string { return resolve(path).path }
 	s.checkouts = memoizeStartupPath(wsgit.ContainingCheckouts)
 	s.release = memoizeStartupPath(r.readCheckoutRelease)
 	s.gone = memoizeStartupPath(wsgit.CheckoutRegistrationGone)
@@ -71,12 +83,13 @@ func newStartupBindingScan(r *Runner, phase wsstate.StartupPhase) *startupBindin
 }
 
 func (s *startupBindingScan) resolveAgentBinding(rec Record) resolvedAgentBinding {
-	root, cwd := s.canonical(rec.Root), s.canonical(rec.workDir())
+	binding := resolveBindingPaths(rec, s.resolve)
+	root, cwd := binding.root, binding.cwd
 	var checkouts []string
 	if releaseBound(rec) {
 		checkouts = bindingCheckoutsWith(root, cwd, s.checkouts)
 	}
-	binding := resolvedAgentBinding{root: root, cwd: cwd, checkouts: checkouts, released: s.r.releasedBy(rec, checkouts, s.release)}
+	binding.checkouts, binding.released = checkouts, s.r.releasedBy(rec, checkouts, s.release)
 	if binding.released == "" {
 		binding.gone = goneBindingWith(rec, root, cwd, checkouts, s.gone, s.removed)
 	}
