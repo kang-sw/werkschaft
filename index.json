@@ -423,7 +423,14 @@
       "registered_at": "2026-12-14T10:47:36Z"
     },
     "261214-feat-agy-acp-single-process-multiplexer": {
-      "registered_at": "2026-12-14T13:15:42Z"
+      "registered_at": "2026-12-14T13:15:42Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T14:35:33Z"
+      }
     },
     "261214-feat-capture-shared-drawing-annotation": {
       "registered_at": "2026-12-14T10:03:17Z",
