@@ -113,7 +113,19 @@ export const VIEW_FRAME_BASE_CSS = [
   ".wsv-view details>pre{margin:0 12px 12px;padding:8px 10px;border-radius:8px;background:var(--wb-muted);font:10.5px/1.5 var(--wb-mono);overflow-x:auto;white-space:pre}",
   ".wsv-view code{padding:1px 5px}",
   ".wsv-view pre>code{padding:0;background:none;font-size:inherit;border-radius:0}",
+  ".wsv-kv:not(.wsv-kv-block) .wsv-kv-k{flex:0 1 auto;max-width:min(48%,16rem)}",
   ".wsv-kv:not(.wsv-kv-block) .wsv-kv-v{flex:0 1 auto;min-width:0;margin-left:auto}",
+  // ws-view.css lays card bodies and step prose out as flex columns, which
+  // splits mixed inline prose (text, term pills, badges) into stacked rows.
+  // Bodies holding only inline content flow as ordinary text in chat frames.
+  ".wsv-view :is(.wsv-card-body,.wsv-beat-prose-box):not(:has(>:is(div,section,article,header,p,ul,ol,pre,table,details,figure,blockquote,h1,h2,h3,h4))){display:block}",
+  ".wsv-view :is(.wsv-card-body,.wsv-beat-prose-box)>.wsv-badge{display:inline-flex;align-self:flex-start;vertical-align:1px}",
+  ".wsv-view :is(.wsv-card-body,.wsv-beat-prose-box)>code{overflow-wrap:anywhere}",
+  // Metric tiles stay side by side on a phone-width frame instead of the
+  // whiteboard's one-per-row collapse; their value rows already wrap.
+  "@container wsv (min-width:280px){.wsv-view .wsv-grid-3:not(:has(>:not(.wsv-metric))){grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}" +
+    ".wsv-view .wsv-grid:not(:has(>:not(.wsv-metric)))>.wsv-metric{padding:10px 10px 9px}}",
+  "@container wsv (min-width:280px) and (max-width:440px){.wsv-view .wsv-grid-4:not(:has(>:not(.wsv-metric))){grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}",
 ].join("\n");
 
 /** Inlined code must not end its element or open an HTML comment early. */
