@@ -102,6 +102,8 @@ func (s *Server) structuredFamilyForKey(key, sessionKey string) (structuredFamil
 	switch {
 	case key == wsconfig.ItemAgentTierRoutingBadges:
 		return tierRoutingBadgesFamily(), true
+	case key == wsconfig.ItemAgentTierRoutingTierBadges:
+		return tierRoutingTierBadgesFamily(), true
 	case key == wsconfig.ItemAgentTierRouting:
 		return s.tierRoutingFamily(sessionKey), true
 	case strings.HasPrefix(key, worktreeProfilePrefix):
