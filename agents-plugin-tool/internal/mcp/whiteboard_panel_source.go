@@ -22,6 +22,8 @@ type panelSourceCandidate struct {
 
 // Conservative preflight covers raw panels and change patches. Apply remains
 // the parser and authority is still checked for each actual source read.
+var boardChartOpening = regexp.MustCompile(`(?i)<v:chart\b(?:[^>"']|"[^"]*"|'[^']*')*>`)
+var boardSourceMention = regexp.MustCompile(`(?i)src`)
 var boardSourceAttribute = regexp.MustCompile(`(?i)\b(?:data-)?src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
 
 func (s *Server) boardSourcesNeedPool(commands, root string) bool {
@@ -29,29 +31,33 @@ func (s *Server) boardSourcesNeedPool(commands, root string) bool {
 		if filepath.IsAbs(src) && !pathUnder(root, filepath.Clean(src)) {
 			return true
 		}
-		// A Markdown file can contain chart sources invisible in commands.
-		if strings.EqualFold(filepath.Ext(src), ".md") {
+		// Every supported panel file can contain chart sources invisible in
+		// commands. Prepare authority before Apply reads it under the lock.
+		switch strings.ToLower(filepath.Ext(src)) {
+		case ".md", ".html", ".htm", ".svg":
 			return true
 		}
 	}
-	for _, match := range boardSourceAttribute.FindAllStringSubmatch(commands, -1) {
-		src := ""
-		for _, value := range match[1:] {
-			if value != "" {
-				src = html.UnescapeString(value)
-				break
+	for _, opening := range boardChartOpening.FindAllString(commands, -1) {
+		for _, match := range boardSourceAttribute.FindAllStringSubmatch(opening, -1) {
+			src := ""
+			for _, value := range match[1:] {
+				if value != "" {
+					src = html.UnescapeString(value)
+					break
+				}
 			}
-		}
-		clean := filepath.Clean(filepath.FromSlash(src))
-		if !filepath.IsAbs(clean) || pathUnder(root, clean) {
-			continue
-		}
-		if s.fileWrites != nil {
-			if _, ok := wsstate.ScratchRootReplyIDOf(s.fileWrites.Scratch.CacheRoot, clean); ok {
+			clean := filepath.Clean(filepath.FromSlash(src))
+			if !filepath.IsAbs(clean) || pathUnder(root, clean) {
 				continue
 			}
+			if s.fileWrites != nil {
+				if _, ok := wsstate.ScratchRootReplyIDOf(s.fileWrites.Scratch.CacheRoot, clean); ok {
+					continue
+				}
+			}
+			return true
 		}
-		return true
 	}
 	return false
 }
@@ -61,6 +67,11 @@ func (s *Server) chartSourceResolver(root string, pooled func(string) (string, s
 		clean := filepath.Clean(filepath.FromSlash(src))
 		if !filepath.IsAbs(clean) {
 			clean = filepath.Join(root, clean)
+			// Relative paths stay workspace-confined, even when an escape
+			// lands in the caller's otherwise authorized scratchpad.
+			if !pathUnder(root, clean) {
+				return "", "", nil, fmt.Errorf("relative chart source must stay within the workspace")
+			}
 		}
 		if s.fileWrites != nil {
 			scratch := s.fileWrites.Scratch

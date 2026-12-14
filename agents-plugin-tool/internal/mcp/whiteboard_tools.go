@@ -202,7 +202,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		commands = str
 	}
 	var sourceResolver func(string) (string, string, func(), error)
-	if strings.Contains(strings.ToLower(commands), "src") {
+	if boardSourceMention.MatchString(commands) {
 		if rec, readErr := s.sessions.readStateWithError(key, partKey); readErr == nil && s.boardSourcesNeedPool(commands, rec.Root) {
 			sourceKey := key
 			if sublead != nil {
