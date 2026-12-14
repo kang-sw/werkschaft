@@ -678,3 +678,77 @@ test('service installed result exposes pending update and carries the selected m
   assert.equal(s.world.fetches.length, 0);
   assert.equal(s.manager.runtimeUpdateState().pending.version, '0.51.2');
 });
+
+test('connect forwards startup-progress events, clears on connected without waiting for post-HTTP stages, and clears on failure', async (t) => {
+  const s = setup(t);
+  const progressEvents = [];
+  s.manager.on('startup-progress', (p) => {
+    progressEvents.push(p);
+    s.events.push(['startup-progress', p ? p.stage : null]);
+  });
+
+  s.world.onStart = (ctx) => {
+    if (ctx.env.WS_DASHBOARD_EXPECTED_HASH) {
+      ctx.child.stdout.write(`WS_EXECUTABLE_IDENTITY ${ctx.env.WS_DASHBOARD_EXPECTED_HASH}\n`);
+    }
+    const stages = [
+      { stage: 'lock', seq: 1, total: 7 },
+      { stage: 'metadata', seq: 2, total: 7 },
+      { stage: 'subsystems', seq: 3, total: 7 },
+      { stage: 'agents', seq: 4, total: 7 },
+      { stage: 'server', seq: 5, total: 7 },
+    ];
+    for (const st of stages) {
+      ctx.child.stdout.write(JSON.stringify({ startup_progress: st }) + '\n');
+    }
+    s.world.startPackage(ctx);
+    ctx.child.stdout.write(JSON.stringify({
+      outcome: 'started',
+      pid: s.world.daemon.pid,
+      port: s.world.daemon.port,
+      version: s.world.daemon.version,
+    }) + '\n');
+    // Serving child stays alive without emitting post-HTTP index/ready on stdout.
+    return { hang: true };
+  };
+
+  const result = await s.manager.connect();
+  assert.equal(result.version, '0.50.1-dev');
+  assert.equal(s.manager.startupProgress(), null);
+  assert.deepEqual(progressEvents, [
+    { stage: 'lock', seq: 1, total: 7 },
+    { stage: 'metadata', seq: 2, total: 7 },
+    { stage: 'subsystems', seq: 3, total: 7 },
+    { stage: 'agents', seq: 4, total: 7 },
+    { stage: 'server', seq: 5, total: 7 },
+    null,
+  ]);
+  assert.deepEqual(s.events, [
+    ['startup-progress', 'lock'],
+    ['startup-progress', 'metadata'],
+    ['startup-progress', 'subsystems'],
+    ['startup-progress', 'agents'],
+    ['startup-progress', 'server'],
+    ['startup-progress', null],
+    ['connected', '0.50.1-dev', 'bundled'],
+  ]);
+
+  // On failure, startupProgress is cleared back to null.
+  s.world.stop();
+  const failEvents = [];
+  const failing = setup(t);
+  failing.manager.on('startup-progress', p => failEvents.push(p));
+  failing.world.onStart = (ctx) => {
+    if (ctx.env.WS_DASHBOARD_EXPECTED_HASH) {
+      ctx.child.stdout.write(`WS_EXECUTABLE_IDENTITY ${ctx.env.WS_DASHBOARD_EXPECTED_HASH}\n`);
+    }
+    ctx.child.stdout.write(JSON.stringify({ startup_progress: { stage: 'lock', seq: 1, total: 7 } }) + '\n');
+    return { code: 3, stderr: 'daemon failed during lock\n' };
+  };
+  await assert.rejects(failing.manager.connect(), { code: 'launch-failed' });
+  assert.equal(failing.manager.startupProgress(), null);
+  assert.deepEqual(failEvents, [
+    { stage: 'lock', seq: 1, total: 7 },
+    null,
+  ]);
+});

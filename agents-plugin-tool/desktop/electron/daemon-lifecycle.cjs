@@ -19,7 +19,8 @@ function canonical(dir) {
 
 class NativeLifecycle {
   // options: { cache, resourcesDir, development, userData, stages (LkgStore), selectFn: () => candidate,
-  //   python: () => Promise<boolean>, platform, env, spawn, fetch, timers, now, log, logPath, excludeSha: Set }
+  //   python: () => Promise<boolean>, platform, env, spawn, fetch, timers, now, log, logPath, excludeSha: Set,
+  //   onProgress?: (progress) => void }
   constructor(options) {
     Object.assign(this, options);
     this.io = { fetch: options.fetch, timers: options.timers, now: options.now };
@@ -66,7 +67,7 @@ class NativeLifecycle {
     try {
       launch = await launchCandidate({
         candidate: staged.candidate, cache: this.cache, identity, replace, platform: this.platform, env: this.env,
-        spawn: this.spawn, timers: this.timers, now: this.now, onSpawned: () => staged.keep(), log: this.log,
+        spawn: this.spawn, timers: this.timers, now: this.now, onSpawned: () => staged.keep(), onProgress: this.onProgress, log: this.log,
       });
     } catch { launch = emptyLaunch(); }
     if (!staged.kept) staged.discard();
@@ -115,7 +116,7 @@ class NativeLifecycle {
     try {
       const launch = await launchCandidate({
         candidate, cache: this.cache, identity: null, replace: false, platform: this.platform, env: this.env,
-        spawn: this.spawn, timers: this.timers, now: this.now, log: this.log,
+        spawn: this.spawn, timers: this.timers, now: this.now, onProgress: this.onProgress, log: this.log,
       });
       if (launch.spawned) this.lastLaunched = candidate;
       return launch;
