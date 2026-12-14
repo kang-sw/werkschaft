@@ -3,6 +3,9 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,17 +14,20 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func TestExecLockedSchemaLiteralParameters(t *testing.T) {
@@ -137,6 +143,7 @@ func newLockedMCPFixture(t *testing.T, binary string) *hostedExecFixture {
 	root := t.TempDir()
 	mustWrite(t, root, "README.md", "locked fixture\n")
 	initGit(t, root)
+	isolateFSProviderEnv(t)
 	state := t.TempDir()
 	manager := wsholdertest.New(wsholder.Options{Dir: filepath.Join(state, "holders"), Python: python})
 	store, err := execjob.OpenHostedStore(filepath.Join(state, "jobs.db"))
@@ -212,9 +219,50 @@ func TestExecLockedReadOnlyPayloadPolicy(t *testing.T) {
 		t.Skip("real controller and holder")
 	}
 	binary := sharedExecLockedTestBin(t)
+	// Build before overriding HOME so the shared Go caches remain available.
+	sentinelHome := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA"} {
+		t.Setenv(key, sentinelHome)
+	}
+	t.Setenv("WS_CACHE_HOME", "")
+	sentinelDir, err := wsdashboard.Dir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDir := filepath.Join(sentinelHome, ".cache", wsstate.DefaultCacheDirName, "dashboard")
+	if sentinelDir != wantDir {
+		t.Fatalf("sentinel discovery = %q, want %q", sentinelDir, wantDir)
+	}
+	var wakes atomic.Int64
+	sentinel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			wakes.Add(1)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(sentinel.Close)
+	ep := wsdashboard.Endpoint{Port: sentinel.Listener.Addr().(*net.TCPAddr).Port, Token: "sentinel"}
+	raw, err := json.Marshal(ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sentinelDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sentinelDir, "endpoint.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := wsdashboard.ReadEndpoint(sentinelDir); err != nil || got != ep {
+		t.Fatalf("sentinel endpoint = %+v, %v", got, err)
+	}
 	for _, harness := range []string{"codex", "claude"} {
 		t.Run(harness, func(t *testing.T) {
 			fx := newLockedMCPFixture(t, binary)
+			for _, name := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA", "WS_CACHE_HOME"} {
+				if value := os.Getenv(name); value == "" || value == sentinelHome {
+					t.Fatalf("fixture did not isolate %s: %q", name, value)
+				}
+			}
 			env := execjob.OverlayEnv(os.Environ(), map[string]string{wsagent.EnvPermissionLevel: string(wsagent.PermissionReadOnly), "WS_LOCK_HOLD_CONTEXT": "broken"})
 			worker := NewServerWithOptions(ServerOptions{Root: fx.root, Version: "test", Env: env, Harness: harness, Conversation: "worker", ExecCutover: harness, Exec: func() *execjob.Hosted { return fx.hosted }})
 			key, _ := parseLoginResponse(t, callLogin(t, worker, 900011, fx.root, nil))
@@ -264,6 +312,12 @@ func TestExecLockedReadOnlyPayloadPolicy(t *testing.T) {
 				t.Fatalf("refused payload ran: %v", err)
 			}
 		})
+	}
+	// Both synchronous allowed payloads returned exited: the controller has
+	// joined its wake sender before exit. Close joins any HTTP handlers too.
+	sentinel.Close()
+	if got := wakes.Load(); got != 0 {
+		t.Fatalf("isolated read-only payloads sent %d wakes to sentinel HOME daemon", got)
 	}
 }
 
