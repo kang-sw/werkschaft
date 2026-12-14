@@ -454,6 +454,9 @@
     "261214-refactor-dashboard-rail-snapshot-cache-and-spawn-tree": {
       "registered_at": "2026-12-14T06:59:10Z"
     },
+    "261214-refactor-hot-package-test-wait-migration": {
+      "registered_at": "2026-12-14T10:47:47Z"
+    },
     "261214-refactor-webgl2-scenery-offscreencanvas-worker": {
       "registered_at": "2026-12-14T07:02:04Z"
     },
