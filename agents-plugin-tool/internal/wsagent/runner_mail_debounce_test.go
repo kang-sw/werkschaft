@@ -1,11 +1,15 @@
 package wsagent
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // debounceWindow is the child-mail debounce the tests set
@@ -81,9 +85,15 @@ func (k *debounceTimers) waitStarted(t *testing.T, n int) {
 // mail is debounced, and a debounce timer the test controls.
 func debounceHarness(t *testing.T, configure func(*Options)) (*harness, *peekingMail, *debounceTimers) {
 	t.Helper()
+	h, mail, timers, _ := debounceHarnessWithReports(t, configure)
+	return h, mail, timers
+}
+
+func debounceHarnessWithReports(t *testing.T, configure func(*Options)) (*harness, *peekingMail, *debounceTimers, *reports) {
+	t.Helper()
 	mail := newPeekingMail()
 	timers := &debounceTimers{}
-	h, _ := agentHarness(t, func(o *Options) {
+	h, got := agentHarness(t, func(o *Options) {
 		o.Mail = mail
 		o.mailDebounce = debounceWindow
 		o.Timer = timers.start
@@ -91,7 +101,7 @@ func debounceHarness(t *testing.T, configure func(*Options)) (*harness, *peeking
 			configure(o)
 		}
 	})
-	return h, mail, timers
+	return h, mail, timers, got
 }
 
 // settledLoop waits until conversation id's loop finished every step queued
@@ -138,6 +148,13 @@ func steeredEventually(t *testing.T, p *fakeProc, what string, want []string) {
 	})
 }
 
+func TestMailDebounceDefaultWindow(t *testing.T) {
+	t.Parallel()
+	if subagentMailDebounce != 30*time.Second {
+		t.Fatalf("subagentMailDebounce = %v, want 30s", subagentMailDebounce)
+	}
+}
+
 // Child mail stays in the mailbox, unclaimed, while the child keeps
 // working; the debounce's end delivers it.
 func TestMailDebounceHoldsChildMailUntilItFires(t *testing.T) {
@@ -175,9 +192,8 @@ func TestMailDebounceHoldsChildMailUntilItFires(t *testing.T) {
 	}
 }
 
-// A completion notice (system mail, sender "") ends the debounce: the held
-// child mail and the notice go in one claim, the child mail first. This is
-// the early flush a lead parent gets from its child's turn_done mail.
+// A system notice (sender "") ends the debounce: the held child mail and
+// the notice go in one claim, the child mail first.
 func TestMailDebounceFlushesEarlyOnASystemNotice(t *testing.T) {
 	t.Parallel()
 	h, mail, timers := debounceHarness(t, nil)
@@ -202,61 +218,111 @@ func TestMailDebounceFlushesEarlyOnASystemNotice(t *testing.T) {
 }
 
 // A conversation parent that waits gets its child's held mailbox.send
-// report and that child's turn report in one turn, the mail first.
+// mail and that child's turn-end auto-mail in one immediate wake, FIFO,
+// without Record.Reports bundling.
 func TestMailDebounceHandsHeldMailWithAChildReportToAnIdleParent(t *testing.T) {
 	t.Parallel()
-	h, mail, timers := debounceHarness(t, nil)
+	h, mail, timers, got := debounceHarnessWithReports(t, nil)
 	a, ap, b, bp := runningPair(t, h, mail)
 	aKey := h.keyOf(a)
 	ap.reply("interim")
-	eventually(t, "a's turn held for b", func() bool { return h.record(a).HeldTurn != nil })
+	wstestutil.Wait(t, "a idle and holding for b", func() (bool, string) {
+		st := h.state(a)
+		rec := h.record(a)
+		return st.Status == StatusIdle && st.Holding && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone,
+			fmt.Sprintf("status=%s holding=%v turnOpen=%v", st.Status, st.Holding, rec.TurnOpen)
+	})
+	h.settledLoop(a)
+	if leadMails := got.lead(); len(leadMails) != 0 {
+		t.Fatalf("holding interim turn emitted lead mail: %+v", leadMails)
+	}
 
 	h.deliverPeeked(mail, a, aKey, b, "structured report")
 	timers.waitStarted(t, 1)
-	if got := mail.waiting(aKey); len(got) != 1 {
-		t.Fatalf("a's mailbox during the debounce = %q", got)
+	if waiting := mail.waiting(aKey); !slices.Equal(waiting, []string{"structured report"}) {
+		t.Fatalf("a's mailbox during the debounce = %q", waiting)
 	}
+	drains := mail.drainCount()
 
 	bp.reply("b done")
 	text := ap.nextSent(t)
-	mailAt, reportAt := strings.Index(text, "(child) structured report"), strings.Index(text, "b done")
+	mailAt, reportAt := strings.Index(text, "(child) structured report"), strings.Index(text, "(child) b done")
 	if mailAt < 0 || reportAt < 0 || mailAt > reportAt {
-		t.Fatalf("a's turn = %q, want the mail before the report", text)
+		t.Fatalf("a's turn = %q, want explicit mail before completion mail", text)
 	}
 	// The turn's start takes its input off the record after the send.
-	eventually(t, "the turn took all of a's input", func() bool {
+	wstestutil.Wait(t, "the turn took all of a's input", func() (bool, string) {
 		rec := h.record(a)
-		return len(rec.Mail) == 0 && len(rec.Reports) == 0 && rec.TurnOpen
+		return len(rec.Mail) == 0 && len(rec.Reports) == 0 && rec.TurnOpen,
+			fmt.Sprintf("mail=%q reports=%q turnOpen=%v", rec.Mail, rec.Reports, rec.TurnOpen)
 	})
-	if got := mail.waiting(aKey); len(got) != 0 {
-		t.Fatalf("a's mailbox after the hand-off = %q", got)
+	c := h.settledLoop(a)
+	if n := mail.drainCount(); n != drains+1 {
+		t.Fatalf("explicit + completion claimed %d times, want 1", n-drains)
+	}
+	if waiting := mail.waiting(aKey); len(waiting) != 0 {
+		t.Fatalf("a's mailbox after the hand-off = %q", waiting)
 	}
 	if _, stopped := timers.counts(); stopped != 1 {
 		t.Fatalf("the hand-off did not stop the debounce (stops %d)", stopped)
 	}
+	if c.mailDebounce.armed.Load() {
+		t.Fatal("the flushed debounce is still marked armed")
+	}
+	childMails := got.forRecipient(a)
+	if len(childMails) != 1 || childMails[0].recipient != a || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+b || childMails[0].env.Content != "b done" {
+		t.Fatalf("b's completion envelope = %+v", childMails)
+	}
+	if bRec := h.record(b); bRec.TurnOpen || bRec.LastTurn == nil || bRec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("b durable record = %+v", bRec)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, b, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "b done" {
+		t.Fatalf("Wait(b) = %+v, %v", res, err)
+	}
 }
 
-// A conversation parent whose turn runs is steered its child's held mail,
-// then that child's turn report.
+// A conversation parent whose turn runs receives its child's held
+// mailbox.send mail and that child's turn-end auto-mail in one immediate
+// claim, steered in FIFO order without Record.Reports bundling.
 func TestMailDebounceHandsHeldMailWithAChildReportToARunningParent(t *testing.T) {
 	t.Parallel()
-	h, mail, timers := debounceHarness(t, nil)
+	h, mail, timers, got := debounceHarnessWithReports(t, nil)
 	a, ap, b, bp := runningPair(t, h, mail)
 	aKey := h.keyOf(a)
 
 	h.deliverPeeked(mail, a, aKey, b, "structured report")
 	timers.waitStarted(t, 1)
+	drains := mail.drainCount()
 	bp.reply("b done")
-	eventually(t, "the mail and the report steered", func() bool {
-		got, _ := ap.steered()
-		return len(got) == 2
+	wstestutil.Wait(t, "the explicit mail and completion mail steered", func() (bool, string) {
+		steered, _ := ap.steered()
+		return len(steered) == 2, fmt.Sprintf("steered=%q", steered)
 	})
-	got, _ := ap.steered()
-	if got[0] != "(child) structured report" || !strings.Contains(got[1], "b done") {
-		t.Fatalf("a's steers = %q, want the mail, then the report", got)
+	steered, _ := ap.steered()
+	if !slices.Equal(steered, []string{"(child) structured report", "(child) b done"}) {
+		t.Fatalf("a's steers = %q, want explicit mail then completion mail", steered)
+	}
+	c := h.settledLoop(a)
+	if n := mail.drainCount(); n != drains+1 {
+		t.Fatalf("explicit + completion claimed %d times, want 1", n-drains)
+	}
+	if rec := h.record(a); len(rec.Reports) != 0 {
+		t.Fatalf("a's Reports bundled child mail: %q", rec.Reports)
 	}
 	if _, stopped := timers.counts(); stopped != 1 {
 		t.Fatalf("the hand-off did not stop the debounce (stops %d)", stopped)
+	}
+	if c.mailDebounce.armed.Load() {
+		t.Fatal("the flushed debounce is still marked armed")
+	}
+	childMails := got.forRecipient(a)
+	if len(childMails) != 1 || childMails[0].recipient != a || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+b || childMails[0].env.Content != "b done" {
+		t.Fatalf("b's completion envelope = %+v", childMails)
+	}
+	if bRec := h.record(b); bRec.TurnOpen || bRec.LastTurn == nil || bRec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("b durable record = %+v", bRec)
 	}
 }
 
