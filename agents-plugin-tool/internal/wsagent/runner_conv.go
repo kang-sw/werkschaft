@@ -311,6 +311,7 @@ type conv struct {
 	compactPostRotationNoShrink                int
 	compactNativeFallbackPercent               int
 	compactContinueAtIdle, compactIdleInternal bool
+	replayOpenedCompaction                     bool // only a start beyond the restored command frontier
 	replayCompactEnded, replayCompactFailed    bool
 
 	// compactFailHold latches a compaction attempt that failed or aborted

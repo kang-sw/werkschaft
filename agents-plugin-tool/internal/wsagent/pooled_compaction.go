@@ -16,10 +16,14 @@ import (
 )
 
 var (
-	pooledSummaryResponseStartBudget = 30 * time.Second
-	pooledSummaryInferenceBudget     = 600 * time.Second
-	errSummarySuperseded             = fmt.Errorf("compaction summary superseded: %w", context.Canceled)
-	errSummaryInterrupted            = fmt.Errorf("compaction summary interrupted: %w", context.Canceled)
+	pooledSummaryResponseStartBudget         = 30 * time.Second
+	pooledSummaryInferenceBudget             = 600 * time.Second
+	retiredSummaryRestartMaxPasses           = 2
+	retiredSummaryRestartResponseStartBudget = 30 * time.Second
+	retiredSummaryRestartInferenceBudget     = 2 * time.Minute
+	retiredSummaryRestartWallClockBudget     = 5 * time.Minute
+	errSummarySuperseded                     = fmt.Errorf("compaction summary superseded: %w", context.Canceled)
+	errSummaryInterrupted                    = fmt.Errorf("compaction summary interrupted: %w", context.Canceled)
 )
 
 func summaryStageSize(stage SupervisorStage) string {
@@ -519,8 +523,21 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	c.stopCompactWatchdog()
 	c.compactCommand = true
 	c.syncLoopBusy()
-	// Capture loop-owned inputs before starting the attempt chain.
+	// Capture loop-owned inputs and budget overrides on the actor before
+	// starting the attempt chain.
 	responseBudget, inferenceBudget := pooledSummaryResponseStartBudget, pooledSummaryInferenceBudget
+	maxPasses := 0
+	ladderBudget := summaryLadderBudget(responseBudget, inferenceBudget)
+	if req.triggerPath == retiredSummaryTriggerPath {
+		responseBudget = retiredSummaryRestartResponseStartBudget
+		inferenceBudget = retiredSummaryRestartInferenceBudget
+		maxPasses = retiredSummaryRestartMaxPasses
+		passBudget := summaryLadderBudget(responseBudget, inferenceBudget)
+		if maxPasses > 0 {
+			passBudget = summaryLadderBudgetForPasses(maxPasses, responseBudget, inferenceBudget)
+		}
+		ladderBudget = min(passBudget, retiredSummaryRestartWallClockBudget)
+	}
 	c.r.wg.Add(1)
 	go func() {
 		defer c.r.wg.Done()
@@ -555,9 +572,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		// abort: the rotation below still lands on the deterministic fallback
 		// prepared before the ladder; aborts follow the outer ctx only.
 		hintSection := wscompact.HintSection(in.hint, in.rec.WSKey)
-		ladderCtx, cancelLadder := context.WithTimeout(ctx, summaryLadderBudget(responseBudget, inferenceBudget))
+		ladderCtx, cancelLadder := context.WithTimeout(ctx, ladderBudget)
 		result := runSummaryLadder(ladderCtx, summaryLadder{
-			Primary: primary, Large: large,
+			Primary: primary, Large: large, MaxPasses: maxPasses,
 			Prior: in.priorSummary, Log: log,
 			Render: func(share int) (string, *wscompact.OmittedRange) {
 				return c.summaryPromptWithHint(in, hintSection, share)
@@ -582,8 +599,13 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				return
 			}
 			c.summaryPending = nil
+			stopping := p.retired && !c.closed && c.r != nil && c.r.stopping.Load()
 			select {
 			case <-c.r.quit:
+				stopping = true
+			default:
+			}
+			if stopping {
 				log("outcome", "aborted")
 				// No CompactFailed without an emitted CompactStart: hold automatic
 				// restaging until a later turn boundary or genuine external input.
@@ -593,7 +615,6 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				}
 				p.abortRotation()
 				return
-			default:
 			}
 			// A retired holder's own exit, an interrupt, or a new turn epoch cannot
 			// resume the retired session: they land on the deterministic fallback
@@ -626,6 +647,11 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				c.compactCommand = false
 				c.holdFailedCompaction()
 				if p.retired {
+					if c.quitKeepsRetiredHandoff() || (!c.closed && errors.Is(err, errRunnerStopping)) {
+						c.finishAlarmCompactionBoundary()
+						p.abortRotation()
+						return
+					}
 					c.clearRetiredSummaryHandoff()
 				}
 			}
@@ -658,6 +684,35 @@ func (c *conv) failEarlyCompactStart(text string) {
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: text})
 	}
 	c.publishCompaction(false)
+}
+
+// quitKeepsRetiredHandoff reports a daemon quit or shutdown during a retire-first
+// summary: the persisted retired handoff must survive it so
+// restorePendingCompaction finishes the rotation after restart. BeginShutdown
+// (r.stopping) or quit can reach a summary's completion on the loop before
+// letGo marks the conversation quitting.
+func (c *conv) quitKeepsRetiredHandoff() bool {
+	if c.closed {
+		return false
+	}
+	if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageRetired {
+		return false
+	}
+	if c.quitting {
+		return true
+	}
+	if c.r == nil {
+		return false
+	}
+	if c.r.stopping.Load() {
+		return true
+	}
+	select {
+	case <-c.r.quit:
+		return true
+	default:
+		return false
+	}
 }
 
 // pooledSummaryFailureDetail emits only fixed diagnostic codes. Error strings can
@@ -738,9 +793,7 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 			}
 			c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
 		}
-		if !c.rec.Lead && c.rec.PendingCompaction != nil {
-			c.update(func(rec *Record) { rec.PendingCompaction = nil })
-		}
+		c.clearDroppedPendingCompaction()
 		c.releaseHeld()
 		c.publishCompaction(false)
 		return err
