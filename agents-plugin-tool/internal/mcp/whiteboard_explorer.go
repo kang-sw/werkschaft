@@ -28,7 +28,7 @@ const (
 	whiteboardExplorePlaybook = "whiteboard-explore"
 )
 
-// boardExplorerMarker is the marker file's shape.
+// boardExplorerMarker is the board_explorer marker's JSON payload shape.
 type boardExplorerMarker struct {
 	// BoardKey is the spawning top-level lead's ws session key.
 	BoardKey string `json:"board_key"`
@@ -39,12 +39,6 @@ type boardExplorerMarker struct {
 func isBoardExplorerTool(name string) bool {
 	return name == "whiteboard.query" || name == whiteboardReadReferencedTool
 }
-
-// boardExplorerCache is retained as a stub until session_auth.go and
-// session_layout.go retire sessionStore.boardExplorer.
-type boardExplorerCache struct{}
-
-func (*boardExplorerCache) Delete(string) {}
 
 func (s *sessionStore) writeBoardExplorerMarker(key, boardKey string) error {
 	d, err := s.dirs()

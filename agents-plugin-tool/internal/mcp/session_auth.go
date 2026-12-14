@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdostate"
@@ -50,7 +49,8 @@ type sessionChild struct {
 	note   string
 }
 
-// sessionKeyRecord is key.json's shape (session_layout.go): the session's
+// sessionKeyRecord is the identity payload stored in sessions.db's identity
+// column (and legacy key.json; layout: session_layout.go): the session's
 // identity and its small fields. It is versioned so the format can grow
 // (render lineage, permission/capability metadata) without a migration;
 // unknown future fields are simply ignored by older readers.
@@ -107,10 +107,10 @@ type sessionKeyRecord struct {
 	CompanionRole string `json:"companion_role,omitempty"`
 }
 
-// sessionRecord is a session's whole record in memory: key.json plus its
-// part files (session_layout.go). A reader fills only the parts it asked
-// for. The embedded sessionKeyRecord's fields flatten into one JSON object,
-// which is exactly the legacy one-file record, so a legacy file still
+// sessionRecord is a session's whole record in memory: the identity payload
+// plus its part columns (session_layout.go). A reader fills only the parts it
+// asked for. The embedded sessionKeyRecord's fields flatten into one JSON
+// object, which is exactly the legacy one-file record, so a legacy file still
 // decodes into sessionRecord unchanged.
 type sessionRecord struct {
 	sessionKeyRecord
@@ -135,96 +135,68 @@ type sessionRecord struct {
 	pendingMockupBundles []wswhiteboard.MockupBundle
 }
 
-// sessionRecordSchemaVersion is key.json's schema version. Version 1 was the
-// legacy one-file record; version 2 is the split layout's key.json.
+// sessionRecordSchemaVersion is the identity payload's schema version.
+// Version 1 was the legacy one-file record; version 2 is the split/SQLite
+// identity layout.
 const sessionRecordSchemaVersion = 2
 
 // touchGuardWindow throttles touch() so a burst of keyed calls against the same
-// session only issues one Chtimes per window, not one per call.
+// session only issues one last_touched_at update per window, not one per call.
 //
-// pruneScanCadence bounds how often maybePrune() actually walks the key
-// store: a scan is skipped if the prune marker was refreshed less than this
-// long ago.
-//
-// keyRetentionAge is the mtime age past which a key record is pruned.
-// Touch keeps active sessions' mtimes fresh, so retention only bites records
-// that have gone genuinely idle for this long.
+// pruneScanCadence and keyRetentionAge govern session retention windows.
+// Touch keeps active sessions' last_touched_at timestamps fresh, so retention
+// only bites records that have gone genuinely idle for keyRetentionAge.
 const (
 	touchGuardWindow = time.Hour
 	pruneScanCadence = 24 * time.Hour
 	keyRetentionAge  = 30 * 24 * time.Hour
 )
 
-// pruneMarkerName is a bookkeeping file (not a session key) placed directly in
-// sessions/ to record when the last prune scan ran. It is a file, not a
-// directory, and its leading dot is outside sessionKeyFilenamePattern, so
-// listKeys and mint's key namespace both ignore it automatically.
+// pruneMarkerName is a legacy bookkeeping file (not a session key) once placed
+// directly in sessions/ to record when the last prune scan ran. Its leading
+// dot is outside sessionKeyFilenamePattern, so legacy enumeration ignores it.
 const pruneMarkerName = ".prune-marker"
 
-// sessionKeyFilenamePattern bounds which key strings may become a file path. It
-// is deliberately a path-safety guard (no separators, no dots, lowercase alnum +
-// hyphen only), not an exact word-chain format check, so the store tolerates
-// future key-format evolution while still rejecting traversal attempts like
-// "../../etc/passwd" handed to lookup by an untrusted caller.
+// sessionKeyFilenamePattern bounds valid session key strings (and legacy file
+// paths). It is deliberately a safety guard (no separators, no dots, lowercase
+// alnum + hyphen only), not an exact word-chain format check, so the store
+// tolerates future key-format evolution while still rejecting traversal attempts
+// like "../../etc/passwd" handed to lookup by an untrusted caller.
 var sessionKeyFilenamePattern = regexp.MustCompile(`^[a-z0-9-]{1,128}$`)
 
-// sessionStore maps ephemeral session keys to session entries using one
-// directory per key in the ws cache root (layout: session_layout.go). The
-// files are the source of truth, not the process: a fresh MCP server instance
-// (or a lead that restarted mid-delegation) resolves a key by reading its
-// key.json, so session continuity no longer depends on a shared in-memory
-// registry. There is no logout, but records do age out: every successful
-// keyed resolution touches a record's activity mark (see touch, guarded to at
-// most once per touchGuardWindow), and maybePrune deletes records whose mark
-// is older than keyRetentionAge, scanned at most once per pruneScanCadence.
-// Deleting the record remains the only immediate/manual removal path.
+// sessionStore maps ephemeral session keys to session entries in
+// <cacheRoot>/sessions.db (layout: session_layout.go, schema: session_db.go),
+// with on-demand read-through import from legacy directories while migration
+// is incomplete. SQLite is the source of truth, not process memory: an unbound
+// store or restarted server resolves a key from sessions.db, so session
+// continuity does not depend on an in-memory registry. Every successful keyed
+// resolution refreshes the row's last_touched_at activity mark (see touch,
+// throttled to at most once per touchGuardWindow).
 //
-// The flat per-key layout is required by the access pattern: a caller
-// presents only the opaque key, never its root, so the record path must be
-// derivable from the key plus the globally-deterministic cache root.
+// The flat key-indexed table is required by the access pattern: a caller
+// presents only the opaque key, never its root, so the store resolves from
+// the key plus the globally-deterministic cache root.
 type sessionStore struct {
 	doStates        func() *wsdostate.DoStateStores
 	statFile        func(string) (os.FileInfo, error)
 	boards          *WhiteboardStores
 	boardRetirement *whiteboardRetirement
 
-	// mu serializes same-process read-modify-write and the mint claim loop.
-	// Cross-process safety rests on filesystem primitives: an exclusive
-	// directory create for the unique mint claim, the key directory's record
-	// lock (lockRecord) around every content write, and an atomic temp+replace
-	// per part file.
+	// mu serializes multi-step override/lineage reads (getOverride,
+	// lineageKeys, listOverrideKeys, and DashboardSessionSource) with callers
+	// that inspect store state; per-key mutations and marker writes serialize
+	// via lockSessionKey and sessionDB.mu.
 	mu sync.Mutex
 
-	// lockTimeout bounds the wait for a key's record lock; zero means
-	// recordLockTimeout. replace swaps a part file's temp file into place;
-	// nil means wsstate.AtomicReplaceFile. Both are test seams.
-	lockTimeout time.Duration
-	replace     func(tmp, path string) error
 	// cacheHome is the caller process's WS_CACHE_HOME; empty means this
 	// process's.
 	cacheHome string
 
 	// intake is the dashboard intake path's in-memory copy of each key's
-	// identity (intakeEntry). now is its clock and readFile reads each
-	// record file; nil means time.Now and readRecordFile. Both are test
-	// seams.
-	intake   intakeCache
-	now      func() time.Time
-	readFile recordFileReader
-
-	// sessionsMade is the split root dirs last created (a string), so a
-	// keyed call does not stat it again.
-	sessionsMade atomic.Value
-
-	// sublead memoizes each key's sub-lead marker read (key ->
-	// subleadCacheEntry); see subleadPlaybook.
-	sublead       sync.Map
-	boardExplorer boardExplorerCache
-	// playbookMarker memoizes immutable render provenance, including absent markers.
-	playbookMarker sync.Map
-	// policyParent memoizes each key's policy-parent marker read (key ->
-	// policyParentEntry); see policyParentOf.
-	policyParent sync.Map
+	// identity (intakeCacheEntry). now is the store's clock (nil means
+	// time.Now), a test seam.
+	intake intakeCache
+	now    func() time.Time
 
 	// touchMu guards lastTouched independently of s.mu because touch() is
 	// called both with and without s.mu held.
@@ -319,7 +291,7 @@ func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent
 // A malformed key (path-unsafe, or simply unknown) returns (zero, false), which
 // callers translate into the unknown_session re-login contract.
 //
-// It reads key.json alone (a legacy record file whole), never a part file.
+// It reads only the identity column (partKey), never the other part columns.
 func (s *sessionStore) lookup(key string) (sessionEntry, bool) {
 	d, err := s.dirs()
 	if err != nil {
@@ -364,18 +336,18 @@ func (s *sessionStore) inspect(key string) (entry sessionEntry, found, transient
 }
 
 // intakeRecheck is how long the intake cache trusts that a key still
-// exists before it stats the key's record again: a removed key stops intake
+// exists before it re-queries sessions.db: a removed key stops intake
 // and its live session within this window.
 const intakeRecheck = 10 * time.Second
 
 // intakeCache holds, per key, the identity fields the dashboard intake path
 // reads: root, scope, and parent, which only mint writes. The adapter's
 // intake calls (about ten a second while a reply streams) and the live
-// writer's activity check are served from it, so they read no key.json; a
-// key's existence is re-checked by a stat at most once per intakeRecheck.
-// Only those two callers use it: every other keyed call's lookup gates a
-// capability profile and keeps reading key.json, so revocation is never
-// delayed there. Its zero value is ready.
+// writer's activity check are served from it, so they skip full record
+// reads; a key's existence is re-checked in sessions.db at most once per
+// intakeRecheck. Only those two callers use it: every other keyed call's
+// lookup reads through sessionDB directly, so revocation is never delayed
+// there. Its zero value is ready.
 type intakeCache struct {
 	mu      sync.Mutex
 	entries map[string]*intakeCacheEntry
@@ -385,8 +357,8 @@ type intakeCacheEntry struct {
 	entry sessionEntry
 	// checkedAt is when the key was last seen to exist (the store's clock).
 	checkedAt time.Time
-	// markAt is the activity mark's mtime as last known: from the last
-	// recheck's stat, or when this cache last touched it. Zero is unknown,
+	// markAt is the row's last_touched_at as last known: from the last
+	// recheck query, or when this cache last touched it. Zero is unknown,
 	// which the next touching read treats as due.
 	markAt time.Time
 }
@@ -401,9 +373,9 @@ func (s *sessionStore) clock() time.Time {
 // intakeLookup is lookup served from the intake cache, for dashboard.intake
 // alone: its handler and its pass through the keyed gate. It keeps the
 // record's activity mark fresh as lookup does, at most once per
-// touchGuardWindow, deciding from the cached mtime so a warm call stats
-// nothing: an active session fed only by intake must not age out of the
-// prune.
+// touchGuardWindow, deciding from the cached markAt so a warm call hits no
+// SQLite update: an active session fed only by intake must not age out of
+// retention.
 func (s *sessionStore) intakeLookup(key string) (sessionEntry, bool) {
 	entry, found, _ := s.intakeEntry(key, true)
 	return entry, found
@@ -675,10 +647,9 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 }
 
 // setReviewTrackNudgeShown marks the review-track config nudge as already
-// fired for targetKey's own session record, via the same atomic
-// read-modify-write primitive (mutateRecord) on key.json. Called by the
-// workflow_manual wiring sites (review_track_alarm.go) immediately after a
-// non-empty nudge is injected, so a later same-session call does not repeat
+// fired for targetKey's own session record via mutateRecord on partKey. Called
+// by the workflow_manual wiring sites (review_track_alarm.go) immediately after
+// a non-empty nudge is injected, so a later same-session call does not repeat
 // it.
 func (s *sessionStore) setReviewTrackNudgeShown(targetKey string) error {
 	return s.mutateRecord(targetKey, partKey, func(r *sessionRecord) error {
@@ -696,14 +667,12 @@ func (s *sessionStore) setReviewTrackNudgeShown(targetKey string) error {
 // holds the item.
 //
 // Only sessionKey's own record is touched: ancestors are read without
-// refreshing their mtime, because touching every ancestor on each child read
-// would keep an idle lead record looking live to the pruner. The walk stops at
-// the first unreadable link (pruned, malformed, or path-unsafe parent) and at a
+// refreshing their last_touched_at, because touching every ancestor on each
+// child read would keep an idle lead record looking live to retention. The walk
+// stops at the first unreadable link (missing or malformed parent) and at a
 // revisited key, so a corrupt parent cycle terminates.
 //
-// s.mu is held for the duration of the read to match the mutex discipline of
-// setOverride, preventing a data race when another goroutine is concurrently
-// writing to the same session record.
+// s.mu is held for the duration of the read.
 func (s *sessionStore) getOverride(sessionKey, itemKey string) (string, bool) {
 	d, err := s.dirs()
 	if err != nil {
@@ -839,9 +808,8 @@ func (s *sessionStore) listOverrideKeys(sessionKey string) []string {
 }
 
 // setOverride writes an Overrides entry for the given item key/value into the
-// session record identified by sessionKey via atomic read-modify-write of
-// key.json. Returns an error if the session key is not found or the write
-// fails.
+// session record identified by sessionKey via mutateRecord on partKey. Returns
+// an error if the session key is not found or the write fails.
 func (s *sessionStore) setOverride(sessionKey, itemKey, value string) error {
 	return s.mutateRecord(sessionKey, partKey, func(r *sessionRecord) error {
 		if r.Overrides == nil {
@@ -853,10 +821,9 @@ func (s *sessionStore) setOverride(sessionKey, itemKey, value string) error {
 }
 
 // deleteOverride removes an Overrides entry for the given item key from the
-// session record identified by sessionKey via atomic read-modify-write of
-// key.json. Returns an error if the session key is not found. Removing an
-// absent item key (or a session with no Overrides map) is a no-op, not an
-// error, and writes nothing.
+// session record identified by sessionKey via mutateRecord on partKey. Returns
+// an error if the session key is not found. Removing an absent item key (or a
+// session with no Overrides map) is a no-op, not an error, and writes nothing.
 func (s *sessionStore) deleteOverride(sessionKey, itemKey string) error {
 	return s.mutateRecord(sessionKey, partKey, func(r *sessionRecord) error {
 		if _, present := r.Overrides[itemKey]; !present {
