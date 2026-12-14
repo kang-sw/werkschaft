@@ -246,6 +246,14 @@
     function state() { return inRow ? P.st : lead.st; }
     // bgTasks is the background task count of the last read state.
     function bgTasks() { var st = state(); return Number(st && st.background_tasks) || 0; }
+    // authStale: the process still runs on credentials a slot sign-in renewed,
+    // or the harness reported a login failure. The menu's restart then goes
+    // through the auth-refresh route: at once while idle, after the turn while
+    // busy, so the menu never interrupts a running turn.
+    function authStale(st) {
+      return !!(st && st.lead && !st.is_child && (st.credential_stale || (st.failure && st.failure.kind === "login")));
+    }
+    function authBusy(st) { return !!(st && (st.status === "running" || st.compacting)); }
     var err = el.appendChild(mk("p", "spnote err"));
     err.setAttribute("aria-live", "polite");
     var failed = "";
@@ -340,7 +348,7 @@
       });
     };
     // The menu closes before asking, so return focus to the menu's opener.
-    async function confirmAction(action, button, message, n) {
+    async function confirmAction(action, button, message, n, body) {
       var target = P.rid, opener = railPopBtn() || button, page = rid, st = state();
       if (button.disabled || leadGone(st) || !st.can_control || leadActions.has(target) || (!inRow && target !== page)) return;
       railPopClose(false);
@@ -350,9 +358,10 @@
         st = state();
         if (P.gen !== gen || P.rid !== target || rid !== page || !opener.isConnected ||
             leadGone(st) || !st.can_control || bgTasks() > n || (action === "stop" && !st.process) ||
-            (action === "close" && st.is_child)) return;
+            (action === "close" && st.is_child) || (action === "auth-refresh" && !authStale(st))) return;
+        if (action === "auth-refresh" && body) body.mode = authBusy(st) ? "queue" : "now";
       }
-      act(action, {});
+      act(action, body || {});
     }
     function canActOn(button, extra) {
       var st = state();
@@ -595,7 +604,14 @@
       if (extChatStopNow.disabled || extChatRestart.hidden) extChatStopHold.cancel();
     }
     restart.b.addEventListener("click", function () {
-      var n = bgTasks();
+      var n = bgTasks(), st = state(), broken = st && Array.isArray(st.mcp_broken) && st.mcp_broken.length > 0;
+      if (!broken && authStale(st)) {
+        var queue = authBusy(st);
+        // A queued refresh waits for the turn; a refresh now ends background tasks.
+        confirmAction("auth-refresh", restart.b, !queue && n > 0 ? wsTn("js.lead.restart.confirm", n) : "", n,
+          { mode: queue ? "queue" : "now", confirmed_background_tasks: queue ? 0 : n });
+        return;
+      }
       confirmAction("restart", restart.b, n > 0 ? wsTn("js.lead.restart.confirm", n) : "", n);
     });
     dcSw.addEventListener("click", function () {
@@ -676,7 +692,8 @@
       if (stop.b.getAttribute("data-hold-state") !== "ready") drawStopNote(st);
       if (stop.b.disabled) stopHold.cancel();
       var broken = Array.isArray(st.mcp_broken) ? st.mcp_broken.map(String) : [];
-      restart.b.hidden = !broken.length;
+      var stale = !broken.length && authStale(st);
+      restart.b.hidden = !broken.length && !stale;
       restart.b.disabled = P.busy;
       archive.b.hidden = !!st.is_child;
       archive.b.disabled = P.busy;
@@ -688,7 +705,8 @@
       }
       if (archive.b.getAttribute("data-hold-state") !== "ready") drawArchiveNote(st);
       if (archive.b.disabled || archive.b.hidden) archiveHold.cancel();
-      restart.note.textContent = broken.length ? wsT("js.lead.restart.note", broken.join(", ")) : "";
+      restart.note.textContent = broken.length ? wsT("js.lead.restart.note", broken.join(", "))
+        : stale ? wsT(st.auth_refresh_queued ? "js.lead.restart.auth_queued" : authBusy(st) ? "js.lead.restart.auth_busy" : "js.lead.restart.auth_note") : "";
       close.b.disabled = P.busy || subagentClosing[P.rid] === "closed";
       if (close.b.getAttribute("data-hold-state") !== "ready") drawCloseNote();
       if (close.b.disabled) closeHold.cancel();
