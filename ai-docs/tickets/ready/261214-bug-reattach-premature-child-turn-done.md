@@ -100,3 +100,21 @@ Verified root cause on `develop` (`77def82db968`):
 3. **Verification:**
    - Run `go test -race -p 2 -parallel 4 ./internal/wsagent/...` and `go vet ./internal/wsagent/...` on `w5090` via `ws/exec.locked` with explicit `sync_dirs: ["agents-plugin-tool", "agents-plugin-wsflow"]`.
    - Record `### Result` and report `next: merge`.
+
+### Result (fe6e7e0f) - 2026-12-14
+
+**Landed** (`fda129d35f..fe6e7e0f`):
+- `2cecabaa`: in `conv.replayDone` (`runner_reattach.go`), a child (`!rec.Lead && rec.Parent != nil`) with `rec.TurnOpen && !c.turn && !lost && !boundary` now restores the in-flight turn with `c.beginTurn(true)`, instead of settling an empty `TurnDone`. `c.reply` is saved and restored across the call, because `beginTurn` clears it. `replayTurnError` needs no such handling: only a quiet `endTurn` sets it, so it is non-empty only when `boundary` is true. `boundary == true` and `lost` (dead-ACP) still settle as before, and `lost && TurnOpen` still takes `wrapHold` + `probeWorkerRecovery`.
+- `d224abe6`: `worker_rejoin_open_turn_test.go` adds two tests:
+  - `TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight` has subtests `claude/absent_turn_start`, `claude/skipped_turn_start_preserves_quiet_reply`, `claude/direct_replay_done_turn_false_stays_in_flight` and `codex/absent_turn_start`.
+  - `TestHeldChildOpenTurnLostReplayAndDeadHolderSettle` has subtests `replay_lost_enters_probe_worker_recovery/{trim,gap}`, `exited_holder_while_down_settles` and `vanished_holder_while_down_settles`.
+- `fe6e7e0f`: the comment now marks the guard as defensive.
+
+**Finding: the root-cause chain in the Background is incomplete.** On `develop`, `startConvWithCursor` (`runner_conversation.go:397-402`, present since `b259dcba`/`e09f5f20`) already sets `c.turn = true` for a held child with `TurnOpen` before `reattach()`. `reattach()` has one caller (`runner_conversation.go:406`). During replay, `c.turn` is cleared only by `endTurn`, which sets `replayBoundary`, or by process-exit paths. A skipped `TurnStart` (`seq <= TurnStartSeq`) therefore leaves `c.turn` true, and no production rejoin reaches the old empty settle with `!boundary`. The end-to-end subtests pass both before and after the fix. Only `direct_replay_done_turn_false_stays_in_flight`, which forces `c.turn = false` and calls `replayDone(false)`, fails before the fix and passes after it. Both reviewers confirmed this. The fix stays as a defensive alignment with the `processExited` boundary gate (`runner_events_process.go:52`). If a premature child `TurnDone` on restart was actually observed, its cause is still unknown. One candidate is a replayed boundary that belongs to an inner harness sub-turn (`boundary == true`), which this ticket deliberately leaves settling.
+
+**Verification:**
+- `go vet ./internal/wsagent/...`: pass.
+- `go test -race -p 2 -parallel 4 -count=1 -timeout 40m ./internal/wsagent/...`: ok (371s).
+- `gofmt -l internal/wsagent/` lists only pre-existing, untouched `backend.go` and `runner_final_reply_test.go`.
+- These ran locally through `ws/exec.locked`, because the `w5090` remote profile is not configured on this machine.
+- Review (lite, plus performance:medium): clean, with only minor findings (reachability and the comment, now addressed).
