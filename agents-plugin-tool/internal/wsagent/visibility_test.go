@@ -352,3 +352,50 @@ func TestArchiveRoutesAreTrustedAndHostedOnly(t *testing.T) {
 		t.Fatal("external ownership changed")
 	}
 }
+
+func TestArchivedLeadMailDeferringPredicateStaysFalse(t *testing.T) {
+	t.Parallel()
+	mail := newDeferringMail()
+	h := newLeadHarness(t)
+	h.mail = mail.fakeMail
+	h.opts.Mail = mail
+	h.start()
+	id := h.lead(BackendClaude, LeadOptions{}).ID
+	key := h.record(id).WSKey
+	eventually(t, "lead mailbox watched via DeferringWatcher", func() bool {
+		return mail.predicate(key) != nil
+	})
+	pred := mail.predicate(key)
+	if pred() {
+		t.Fatal("deferring predicate was true before any mail")
+	}
+	if _, err := h.runner.SetHidden(id, true); err != nil {
+		t.Fatal(err)
+	}
+	h.mailSettled(id)
+	peeksBefore := mail.peekCount(key)
+	drainsBefore := mail.drainCount()
+	mail.deliverFrom(key, "child-reply-id", "queued child mail")
+	mail.deliver(key, "queued system mail")
+	h.mailSettled(id)
+	c := h.runner.conv(id)
+	for i := 0; i < 5; i++ {
+		c.signalMail()
+		h.mailSettled(id)
+		if pred() {
+			t.Fatalf("hidden conversation predicate became true on signal %d", i)
+		}
+		if c.mailDebounce.armed.Load() || c.mailDebounce.deciding.Load() {
+			t.Fatalf("hidden conversation set debounce flags: armed=%v deciding=%v", c.mailDebounce.armed.Load(), c.mailDebounce.deciding.Load())
+		}
+	}
+	if n := mail.peekCount(key); n != peeksBefore {
+		t.Fatalf("hidden conversation peeked mailbox while hidden: %d -> %d", peeksBefore, n)
+	}
+	if n := mail.drainCount(); n != drainsBefore {
+		t.Fatalf("hidden conversation drained mailbox while hidden: %d -> %d", drainsBefore, n)
+	}
+	if got := mail.waiting(key); !slices.Equal(got, []string{"queued child mail", "queued system mail"}) {
+		t.Fatalf("hidden conversation claimed or modified queued mail: %q", got)
+	}
+}

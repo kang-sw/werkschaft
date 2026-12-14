@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2431c37a95ac5e6c
 sage-review-completeness-reviewed: 2431c37a95ac5e6c
+completed: 2026-12-14
 ---
 
 # Immediate Sweep Repair: Missing wsi18n Key and Lead Mail Watch Zero-Progress Backoff
@@ -96,3 +97,41 @@ The immediate watermark review sweep over `cd2e2834007522922b4e7b43cee4af6652043
    - `go test -race -count=1 ./internal/mcp -run 'TestLeadMailbox|TestWatchParked'`
    - `go test -race -count=1 ./internal/wsagent -run 'Test.*Mail|Test.*Debounce|Test.*Hidden'`
    - Run `CI_TEST_SHARD_PREPARED_ASSETS=1 bash agents-plugin-tool/scripts/ci-test-shard.sh verify` and targeted `lite all` check (`bash agents-plugin-tool/scripts/ci-test-shard.sh lite all`; noting environmental `.git` worktree pointer limitation for `wsgit`/`gitbatch` on `w5090` if applicable).
+
+### Result (d0f48d7fe3) - 2026-12-14
+
+**Landed** (`7332f9504a..d0f48d7fe3`):
+
+- `1bfd2f27c1`: spine `wsagent.DeferringWatcher` (`internal/wsagent/runner_mail_debounce.go`), an optional `LeadMail` extension resolved by type assertion, per decision (01). The `LeadMail.Watch` signature is unchanged.
+- `c4744c9e00` (F1): `js.remote.text.인터랙티브 카드` added in sorted position to all 11 `internal/wsi18n/tables/*.json` files: en `Interactive card`, de `Interaktive Karte`, es `Tarjeta interactiva`, fr `Carte interactive`, it `Scheda interattiva`, ja `インタラクティブカード`, ko `인터랙티브 카드`, pt-BR `Cartão interativo`, ru `Интерактивная карточка`, zh-Hans `交互式卡片`, zh-Hant `互動式卡片`. No frontend or asset churn.
+- `b87df4d889` (F2, `internal/mcp`):
+  - `LeadMailbox.WatchDeferring` added; `Watch` calls it with `deferring == nil`.
+  - The post-`changed` backoff ends on a claim or the 10s timer. A hard wake or nudge ends it only while `deferring()` is true at wake time. The leading edge is immediate once `WakeNudgeInterval` has passed since the last wake-driven recheck. Wakes inside the interval collapse into one trailing recheck.
+  - An ignored wake leaves the remaining backoff running. The unreadable-store retry still ignores wakes.
+  - Test-only seams `pauseNow`, `pauseTimer` and `pauseWakeHook` are nil in production.
+  - `lifecycleObservedMail` overrides `WatchDeferring` too, because it embeds `*LeadMailbox`.
+  - The two wake tests at `lead_mail_peek_test.go:167,225` moved onto `WatchDeferring(deferring=true)`.
+  - New fake-clock tests cover: a hidden lead under wake bursts (plain `Watch` and `deferring=false`), wake pacing (leading and trailing edges), `deferring` evaluated at wake time, and a gap wake ignored when not deferring.
+- `d0f48d7fe3` (F2, `internal/wsagent`):
+  - New loop-written `mailDebounce.deciding` flag, set across `holdChildMail`'s peek. The predicate `mailDeferring()` reads `deciding || armed`, loading `deciding` first, so the peek-to-arm window cannot read false twice.
+  - `startConvWithCursor` installs `WatchDeferring` when the mailbox supports it, otherwise `Watch`.
+  - New tests cover: installation and fallback, the predicate tracking arm/flush/fire, the predicate true during the peek, and an archived lead's predicate staying false.
+
+**Verification** (w5090):
+
+- `go vet ./...`: pass.
+- `go test -race -count=1 ./internal/wsi18n`: ok.
+- `go test -race -count=1 ./internal/mcp -run 'TestLeadMailbox|TestWatchParked|TestLifecycle'`: ok.
+- `go test -race -count=1 ./internal/wsagent -run 'Test.*Mail|Test.*Debounce|Test.*Hidden'`: ok.
+- Each new test passes when run alone; the leaves ran these.
+- `ci-test-shard.sh verify`: OK. With `CI_TEST_SHARD_PREPARED_ASSETS=1` it aborted on the missing prepared asset `wspackage/generated/wsflow/runtime.json`, because assets are not prepared on w5090.
+- `ci-test-shard.sh lite all`: the wsi18n failure is gone. The remaining failures are outside this diff:
+  - `wsgit` `TestCommitMessageTrailers` and `gitbatch` `TestBoundStopsGitDescendantHoldingPipes`: the synced copy's worktree `.git` pointer does not resolve on w5090.
+  - `wsdashboard` `TestBoardJSONGoldenParity` (stale golden) and `TestAssembleDashboardScriptsUTF16SourceMap` (frontend file count 153 vs 154): this diff touches no frontend or wsdashboard file.
+  - `TestTrackerScrollSchedulerVM` failed in the sweep but passes when run alone.
+- 0 warnings.
+
+**Review** (lite):
+
+- `code-review-lite`: clean (`review-paths/90ff6895-01-findings.md`).
+- `code-review-performance:medium`: clean (`review-paths/0d635a06-01-findings.md`).

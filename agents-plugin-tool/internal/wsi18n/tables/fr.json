@@ -3464,6 +3464,7 @@
   "js.remote.text.이력 누락 배너 닫기": "Fermer l’avis d’historique incomplet",
   "js.remote.text.이미 서버별 Worker를 쓰는 PC를 위한 기존 방식입니다. 새로 시작한다면 위의 계정 릴레이를 권장합니다.": "Ancienne méthode pour les PC qui exécutent déjà leur propre Worker. Pour démarrer, privilégiez le relais de compte ci-dessus.",
   "js.remote.text.이미지 크게 보기: {0}": "Voir l’image : {0}",
+  "js.remote.text.인터랙티브 카드": "Carte interactive",
   "js.remote.text.일시정지 중에는 계정의 모든 서버에서 메시 메일이 전송되지 않습니다.": "Pendant la pause, aucun serveur du compte n'envoie de courrier du maillage.",
   "js.remote.text.일시정지 중에는 계정의 모든 서버에서 메시 메일이 전송되지 않습니다. 승인 권한이 있는 서버나 기기에서만 재개할 수 있습니다.": "Pendant la pause, aucun serveur du compte n'envoie de courrier du maillage. Seul un serveur ou appareil disposant de l'autorité d'approbation peut reprendre.",
   "js.remote.text.일시정지됨": "En pause",

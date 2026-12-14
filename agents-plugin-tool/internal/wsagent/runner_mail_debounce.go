@@ -28,8 +28,27 @@ type MailPeeker interface {
 	PeekMailSenders(root, key string) ([]string, error)
 }
 
+// DeferringWatcher is an optional extension of LeadMail: a Watch that also
+// asks whether the conversation is deliberately leaving its waiting mail
+// unclaimed (the child-mail debounce, or the peek that decides it). The
+// runner installs a conversation's watch through it when its LeadMail
+// implements it, and through Watch otherwise.
+//
+// After changed reports mail that stays queued, the watch backs off before
+// it looks again. A mailbox wake (any in-process send or nudge, daemon-wide)
+// ends that backoff early only while deferring reports true, evaluated when
+// the wake arrives, and at most once per wsmailbox.WakeNudgeInterval (later
+// wakes inside the interval collapse into one trailing recheck at its end).
+// While deferring reports false (for example a hidden conversation that
+// cannot claim), wakes leave the backoff running. A plain Watch behaves as
+// if deferring always reported false. deferring is called from the watch's
+// goroutine and must not block.
+type DeferringWatcher interface {
+	WatchDeferring(root, key string, changed func(), deferring func() bool) (stop func())
+}
+
 // mailDebounceState is a conversation's child-mail debounce. Every field but
-// armed belongs to the conversation's loop.
+// armed and deciding belongs to the conversation's loop.
 type mailDebounceState struct {
 	// timerC fires once, subagentMailDebounce after the first arrival of
 	// child-only mail; later child mail does not move it. It is nil while
@@ -40,6 +59,9 @@ type mailDebounceState struct {
 	// c.mu (expiry, worktree release): mail waits in the mailbox while it
 	// is set, so the conversation is not quiet.
 	armed atomic.Bool
+	// deciding is set while holdChildMail peeks and decides, so a wake
+	// landing between the peek and armed.Store(true) is still honored.
+	deciding atomic.Bool
 	// bypass is set while a flush that must not wait runs mailChanged: the
 	// timer's own fire, a conversation parent's report hand-off (deliver),
 	// a collection's admission, an expiry's recheck.
@@ -76,6 +98,8 @@ func (c *conv) holdChildMail() bool {
 		return false
 	}
 	rec := c.record()
+	c.mailDebounce.deciding.Store(true)
+	defer c.mailDebounce.deciding.Store(false)
 	senders, err := peeker.PeekMailSenders(rec.Root, rec.WSKey)
 	if err != nil || len(senders) == 0 {
 		c.stopMailDebounce()
@@ -154,6 +178,17 @@ func (c *conv) fenceMail() []string {
 // the debounce leaves in the mailbox. Caller holds c.mu.
 func (c *conv) mailWaitingLocked() bool {
 	return len(c.mailC) != 0 || c.mailDebounce.armed.Load()
+}
+
+// mailDeferring reports whether the conversation is deliberately leaving its
+// waiting mail unclaimed (either peeking to decide or holding child-only mail
+// in the debounce window). Safe from any goroutine and never blocks.
+//
+// Reads deciding before armed so a concurrent caller cannot observe
+// armed==false before armed.Store(true) and then deciding==false after
+// holdChildMail returns.
+func (c *conv) mailDeferring() bool {
+	return c.mailDebounce.deciding.Load() || c.mailDebounce.armed.Load()
 }
 
 // takeReportsWithMail takes a child's report texts (deliver) together with
