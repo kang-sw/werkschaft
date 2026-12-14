@@ -157,8 +157,11 @@ type WorkerToolExposure struct {
 }
 
 type Options struct {
-	// SessionAddressContext reads current repository, branch and label from RAM.
-	// It must not call back into the runner or perform filesystem work.
+	// SessionAddressContext reads current repository, branch and label. It runs
+	// on every turn admission and steer, so it must not call back into the
+	// runner or spawn subprocesses, and any filesystem lookup must stay strictly
+	// bounded: at most a direct <admin>/HEAD read through a cached admin path,
+	// never full git metadata walks or fingerprinting.
 	SessionAddressContext func(replyID, root, label string) (repo, branch, liveLabel string)
 	// SquadContext reads the current worktree projection from RAM.
 	SquadContext func(replyID string) (wsdashboard.SquadView, bool)

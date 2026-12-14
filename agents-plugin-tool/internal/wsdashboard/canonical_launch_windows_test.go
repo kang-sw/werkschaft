@@ -47,6 +47,9 @@ func TestCanonicalDaemonAndBothHolderImages(t *testing.T) {
 		t.Setenv(key, root)
 	}
 	t.Setenv("WS_MCP_NAMESPACE", "")
+	// Never spawn the real topmost startup-splash window under go test. A
+	// literal keeps wsdashboard independent of internal/wssplash.
+	t.Setenv("WS_MCP_DAEMON_NO_SPLASH", "1")
 	dir, err := Dir("")
 	if err != nil {
 		t.Fatal(err)

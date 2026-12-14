@@ -38,17 +38,17 @@ import (
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
-// dashboardCommand runs the machine-wide dashboard daemon in the foreground.
-// The launcher's `daemon-start` (and a direct `ws-mcp serve`) starts it
-// detached through wsdashboard.Ensure; running it by hand is for diagnosis
-// and, with WS_MCP_DASHBOARD_DEV_SOURCE set, for editing the page assets
-// live.
 type dashboardServeHooks struct {
 	admission    func() bool
 	onProgress   func(string)
 	desktopStart bool
 }
 
+// dashboardCommand runs the machine-wide dashboard daemon in the foreground.
+// The launcher's `daemon-start` (and a direct `ws-mcp serve`) starts it
+// detached through wsdashboard.Ensure; running it by hand is for diagnosis
+// and, with WS_MCP_DASHBOARD_DEV_SOURCE set, for editing the page assets
+// live.
 func dashboardCommand(args []string) {
 	if code := dashboardServeCommand(args, dashboardServeHooks{}); code != 0 {
 		os.Exit(code)
@@ -405,8 +405,8 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		Log:               logw,
 		LogUnderLock:      logw.begin,
 		OnStartupProgress: reportStage,
-		Proxy:          host,
-		Pprof:          wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
+		Proxy:             host,
+		Pprof:             wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile: wsdashboard.WorkspacesFilePath(configPath),
 		Sessions:       sessions,
