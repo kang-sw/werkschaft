@@ -871,7 +871,7 @@ func (h *Hub) persistExit(e *entry) error {
 	if err == nil {
 		ctx, cancel := h.callContext()
 		err = c.Ack(ctx, e.raw)
-		if err != nil && e.generation.record.Kind == "shard" && c.Err() != nil && h.shardRetiredOnDisk(ctx, e.generation.record.ID) {
+		if err != nil && e.generation.record.Kind == "shard" && c.Err() != nil && h.shardRetiredOnDisk(ctx, e.generation.record) {
 			err = nil
 		}
 		cancel()
