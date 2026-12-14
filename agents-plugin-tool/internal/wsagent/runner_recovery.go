@@ -363,6 +363,9 @@ func (c *conv) restartIfDue() bool {
 			c.mcpToolRestarted[name] = true
 		}
 	}
+	if authDue {
+		c.drainShardsForAuthRefresh()
+	}
 	if err := c.restartProcess(); err != nil {
 		if rotationPending(err) != nil {
 			return true

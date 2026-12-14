@@ -3,6 +3,7 @@ package wsagent
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -96,16 +97,34 @@ func (c *conv) authRefresh(mode string, confirmedBackgroundTasks int) error {
 
 func (c *conv) authRefreshRestart() error {
 	fmt.Fprintf(c.r.opts.Log, "agent %s: restart to refresh credentials\n", c.rec.ReplyID)
-	// Force-drain current shards only when recovering from an active login
-	// failure whose slot has not already advanced via AccountSignedIn.
-	if sh, ok := c.r.opts.Holders.(wsholder.ShardHost); ok &&
-		c.r.credSlotEligible(c.rec.Backend) &&
-		c.loginFailure() &&
-		c.execNotBound(c.rec) == nil &&
-		c.r.slotCredGen(c.rec.Backend, c.rec.AccountSlotID) <= c.startCredGen {
-		sh.DrainShards(c.rec.Backend, wscred.NormalizeAccountSlotID(c.rec.AccountSlotID), 0)
-	}
+	c.drainShardsForAuthRefresh()
 	return c.restartProcess()
+}
+
+// drainShardsForAuthRefresh force-drains current shards for c's slot only
+// when recovering from an active login failure whose slot has not already
+// advanced via AccountSignedIn and whose restart is eligible to proceed.
+func (c *conv) drainShardsForAuthRefresh() {
+	if c == nil || c.r == nil {
+		return
+	}
+	rec := c.record()
+	if !rec.Lead || c.closed || rec.ClosedAt != "" || rec.handedOff() {
+		return
+	}
+	sh, ok := c.r.opts.Holders.(wsholder.ShardHost)
+	if !ok {
+		return
+	}
+	harness := strings.TrimSpace(rec.Backend)
+	if !c.r.credSlotEligible(harness) ||
+		!c.loginFailure() ||
+		c.execNotBound(rec) != nil ||
+		c.released() != "" ||
+		c.r.slotCredGen(harness, rec.AccountSlotID) > c.startCredGen {
+		return
+	}
+	sh.DrainShards(harness, wscred.NormalizeAccountSlotID(rec.AccountSlotID), 0)
 }
 
 // authRefreshDue reports whether the session still needs a refresh: a live
