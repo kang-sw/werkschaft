@@ -470,7 +470,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T13:13:36Z",
         "impl": {
           "branch": "impl/develop/vowed-strum-dwarf"
@@ -487,19 +487,6 @@
         "touched_at": "2026-12-14T15:09:37Z",
         "impl": {
           "branch": "impl/develop/spill-grasp-grout"
-        }
-      }
-    },
-    "261214-feat-js-ts-playwright-unified-test-timeout-and-guard": {
-      "registered_at": "2026-12-14T10:47:52Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T13:19:44Z",
-        "impl": {
-          "branch": "impl/develop/error-grill-stole"
         }
       }
     },
