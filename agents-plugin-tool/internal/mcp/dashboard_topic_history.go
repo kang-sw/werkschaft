@@ -93,7 +93,7 @@ func (src *DashboardSessionSource) peekHistoryBoard(reg wsdashboard.Registration
 	if err != nil || len(keys) != 1 {
 		return "", "", false
 	}
-	identity, _, err := loadRecordWith(d, keys[0], partKey, nil, src.readRecordFile)
+	identity, err := src.store.loadRecordWithBoard(d, keys[0], partKey, nil, nil)
 	if err != nil || identity.Root != reg.Project || identity.Scope != string(roleLead) || identity.Parent != "" {
 		return "", "", false
 	}
