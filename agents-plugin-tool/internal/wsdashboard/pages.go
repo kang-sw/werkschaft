@@ -150,7 +150,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-harness-popover.js",
 	"dashboard-lead-menu.js",
 	"dashboard-approval-fold.js",
-	authRefreshModule,
+	"auth-refresh-classic.mjs",
 	"dashboard-leads.js",
 	"dashboard-bootstrap-prompt.js",
 	"dashboard-harness-switch.js",
