@@ -1649,6 +1649,14 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			return fmt.Errorf("start fresh session: %w", err)
 		}
 
+		// Re-stamp at completion: retire/respawn may take arbitrarily long, and
+		// the dashboard pairs this checkpoint with the RingCompact divider that
+		// CompactEnd stamps below.
+		cut.At = time.Now().UTC()
+		if c.r.opts.Now != nil {
+			cut.At = c.r.opts.Now().UTC()
+		}
+
 		if committer, ok := c.proc.(auditCheckpointCommitter); ok {
 			id := wsaudit.SourceID{Source: "ws-compact-" + newReportID(), Seq: 1}
 			if err := committer.commitAuditCheckpoint(context.Background(), id, cut); err != nil {

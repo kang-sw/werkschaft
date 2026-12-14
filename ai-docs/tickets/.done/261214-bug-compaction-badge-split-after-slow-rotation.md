@@ -6,6 +6,7 @@ review-posture:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 104bf8eda56cb818
+completed: 2026-12-14
 ---
 
 # Fix compaction badge and divider split when external session rotation exceeds 10s
@@ -85,3 +86,11 @@ Verified root causes:
      - Distinct consecutive compaction cycles (or an intervening cycle before a later divider) -> do not cross-attach or merge onto the wrong divider.
      - Existing `auAssignCompactionOwners` and badge-click tests remain green.
    - From `agents-plugin-tool/`, run targeted Go tests (`./internal/wsagent/...`, `./internal/frontendcontract/...`, targeted `./internal/wsdashboard/...`), `node frontend/build.mjs --install`, `node --test internal/wsdashboard/frontend-audit-rows.test.js`, and `python scripts/generate-package-assets.py --check`.
+
+### Result (c915911b08) - 2026-12-14
+
+- **Backend (`16823feb99`):** `finishExternalSessionRotation` re-stamps `cut.At` from `c.r.opts.Now()` (fallback `time.Now()`), UTC, after `start(fresh, ...)` succeeds and before `commitAuditCheckpoint` / `CompactEnd`. Sibling paths checked: `recordInferredCompaction` stamps at observation with no retire boundary; `startPooledRotation` emits no `KindCompaction` envelope.
+- **Go test (`3fe1045e3a`):** `TestWSManagedRotationRestampsAuditCheckpointAfterSlowRetireAndRespawn` (`ws_managed_compaction_test.go`) advances the injectable clock +10s on retire and +15s on respawn, then asserts the committed audit `At` equals the post-start UTC time. It fails without the fix (At = pre-retire time) and passes with it, including under `-race`.
+- **Frontend (`c915911b08`):** `auAssignCompactionOwners` Step 2 now accepts a closed cycle's trailing divider beyond `AU_COMPACT_POST_SKEW_MS` (still within `AU_COMPACT_PRE_MS`) only when no later same-partition cycle starts at or before it and no other compaction divider (failed or not, claimed or not) lies strictly between `cyc.endAt` and the candidate. Step 1 partitioning is unchanged. New tests cover auto +25s and manual +90s attaches, the >300s ceiling, an intervening cycle, and intervening divider cases including a failed divider.
+- **Verification:** `go test ./internal/wsagent/... -count=1` ok (183s); `node --test internal/wsdashboard/frontend-audit-rows.test.js` 55/55; `node frontend/build.mjs --install` ok (0 new warnings; 1 pre-existing bundle-size note on untouched `remote-chat.mjs`); `generate-package-assets.py --check` ok; `npm run --prefix frontend verify` ok; `go test ./internal/frontendcontract/...` ok; `go test ./internal/wsdashboard/ -run 'Asset|Audit|Frontend'` ok.
+- **Review (lite + performance):** both clean. Minor findings left unfixed: a redundant `time.Now()` before the `opts.Now` override; `nextCycleStart` ignores a divider-less intervening cycle from the opposite failed partition (rare, conservative); the Go test does not assert the RingCompact timestamp itself (`wslive.ringNow` is unexported).
