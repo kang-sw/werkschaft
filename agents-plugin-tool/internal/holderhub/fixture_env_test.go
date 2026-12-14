@@ -74,7 +74,8 @@ func runIsolatedTests(m *testing.M) int {
 
 func testControlEnv(key string) bool {
 	switch key {
-
+	case "WS_TEST_WAIT_TIMEOUT":
+		return true
 	}
 	return false
 }
@@ -92,4 +93,13 @@ func TestDefaultCacheIsolation(t *testing.T) {
 		t.Fatalf("default cache root = %q, %v", root, err)
 	}
 
+}
+
+func TestControlEnvPreservesTestWaitTimeout(t *testing.T) {
+	if !testControlEnv("WS_TEST_WAIT_TIMEOUT") {
+		t.Fatal(`testControlEnv("WS_TEST_WAIT_TIMEOUT") = false, want true`)
+	}
+	if testControlEnv("WS_UNRELATED_SCRUB_CHECK") {
+		t.Fatal(`testControlEnv("WS_UNRELATED_SCRUB_CHECK") = true, want false`)
+	}
 }
