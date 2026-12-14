@@ -496,19 +496,6 @@
         }
       }
     },
-    "261214-refactor-daemon-cold-scan-and-archive-fallback-io": {
-      "registered_at": "2026-12-14T13:40:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T14:34:12Z",
-        "impl": {
-          "branch": "impl/develop/ship-barge-late"
-        }
-      }
-    },
     "261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker": {
       "registered_at": "2026-12-14T07:00:10Z"
     },
