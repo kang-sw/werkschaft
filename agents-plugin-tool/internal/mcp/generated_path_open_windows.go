@@ -3,9 +3,12 @@
 package mcp
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // holdGeneratedPathGrant is false on Windows: NTFS refuses a rename-replace
@@ -47,6 +50,23 @@ func openGeneratedPathGrant(path string) (*os.File, error) {
 // grant opens, so a path that needs the prefix compares like for like.
 func lstatGeneratedPath(path string) (os.FileInfo, error) {
 	return os.Lstat(extendedLengthPath(path))
+}
+
+// generatedPathFileID extracts the Windows (volume serial, file index) identity
+// from the open handle via GetFileInformationByHandle, ignoring pathInfo and
+// fileInfo because Go's Lstat may leave file-ID fields unpopulated.
+func generatedPathFileID(file *os.File, _, _ os.FileInfo) (wsstate.FileID, error) {
+	if file == nil {
+		return wsstate.FileID{}, fmt.Errorf("missing Windows file handle")
+	}
+	stamp, err := wsstate.StatHandle(file)
+	if err != nil {
+		return wsstate.FileID{}, err
+	}
+	if stamp.ID.Index == 0 {
+		return wsstate.FileID{}, fmt.Errorf("Windows file identity has zero file index")
+	}
+	return stamp.ID, nil
 }
 
 // extendedLengthPath is path in the extended-length (\\?\ or \\?\UNC\) form
