@@ -619,7 +619,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T22:25:40Z"
+        "touched_at": "2026-12-14T22:26:18Z",
+        "impl": {
+          "branch": "impl/develop/dust-basis-stir"
+        }
       }
     },
     "261215-fix-parked-child-maybepark-worktree-release-race": {
