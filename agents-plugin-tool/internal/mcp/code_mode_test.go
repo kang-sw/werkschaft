@@ -131,10 +131,11 @@ func TestCodeModeHostedDiscoveryAndCall(t *testing.T) {
 }
 
 func TestCodeModeConfigHarnessScopes(t *testing.T) {
+	t.Parallel()
 	for _, h := range []string{"claude", "codex", "pi-rpc", "agy", "werk", "*"} {
 		for _, scope := range []string{"global", "repo", "project", "session"} {
 			t.Run(h+"/"+scope, func(t *testing.T) {
-				f := newWhiteboardFixture(t)
+				f := newParallelWhiteboardFixture(t)
 				raw := f.call(t, "config.tune", map[string]any{"key": "mcp.code_mode", "value": "on", "harness": h, "scope": scope})
 				if isToolError(raw) {
 					t.Fatal(raw)

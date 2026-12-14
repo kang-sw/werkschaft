@@ -277,7 +277,8 @@ func TestTrackerUpdateSelfAssignsCreates(t *testing.T) {
 // creator at todo, item.status idea in the same batch makes it an idea, and
 // that holding cannot be unassigned; assigning someone else replaces it.
 func TestTrackerUpdateCreatorHoldsAnUnassignedTask(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	out := f.trackerUpdate(t, `<tk:store name="me">
 <tk:item.create kind="task" title="mine"/>

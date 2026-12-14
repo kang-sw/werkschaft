@@ -36,7 +36,8 @@ func stampList(t *testing.T, e wswhiteboard.Entry) []boardInputStamp {
 }
 
 func TestWhiteboardInputsActivationRestartAndEventless(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	dir, err := f.s.sessionInboxDir(f.key)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +100,8 @@ func TestWhiteboardInputsActivationRestartAndEventless(t *testing.T) {
 }
 
 func TestWhiteboardInputsSteeringSetAndNewestAnswerChip(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	dir, _ := f.s.sessionInboxDir(f.key)
 	f.update(t, `<wb:topic name="t"><wb:add class="policy"><wb:title>pick</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`)
 	send := func(text string, at int64, answer string) string {
@@ -153,9 +155,10 @@ func TestWhiteboardInputsSteeringSetAndNewestAnswerChip(t *testing.T) {
 }
 
 func TestWhiteboardInputsNoteOnlyCommentSendTime(t *testing.T) {
+	t.Parallel()
 	for _, olderAnswer := range []string{"", "a"} {
 		t.Run("older-answer-"+olderAnswer, func(t *testing.T) {
-			f := newWhiteboardFixture(t)
+			f := newParallelWhiteboardFixture(t)
 			dir, err := f.s.sessionInboxDir(f.key)
 			if err != nil {
 				t.Fatal(err)
@@ -204,7 +207,8 @@ func TestWhiteboardInputsNoteOnlyCommentSendTime(t *testing.T) {
 }
 
 func TestWhiteboardInputsRetainedRecordsOnly(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	dir, _ := f.s.sessionInboxDir(f.key)
 	f.update(t, `<wb:topic name="t"><wb:log>activate</wb:log></wb:topic>`)
 	for i := 0; i < wsinbox.DrainedCap+1; i++ {
@@ -234,7 +238,8 @@ func TestWhiteboardInputsRetainedRecordsOnly(t *testing.T) {
 }
 
 func TestWhiteboardInputsFiltersExecAndCronSystemEntries(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	dir, err := f.s.sessionInboxDir(f.key)
 	if err != nil {
 		t.Fatal(err)

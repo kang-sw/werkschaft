@@ -30,7 +30,8 @@ func TestDashboardPageURLPlain(t *testing.T) {
 // Tool results land in transcripts, so the served page URL carries no
 // login code; a cookieless browser gets the daemon's login gate instead.
 func TestWhiteboardFullPointerHasNoLoginCode(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.s.dashboard.sessions = map[string]*dashboardSession{
 		f.key: {replyID: f.replyID(), reg: wsdashboard.Registration{ReplyID: f.replyID()}, servedPort: 29417},
 	}

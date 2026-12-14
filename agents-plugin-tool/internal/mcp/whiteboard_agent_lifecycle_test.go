@@ -13,7 +13,8 @@ import (
 )
 
 func TestWhiteboardRelatableConversationLineage(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	host := newFakePiAgents()
 	f.s.agents = host
 	lead := wsmailbox.ReplyID(f.key)

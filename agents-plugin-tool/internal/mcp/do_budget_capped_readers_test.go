@@ -26,7 +26,8 @@ import (
 // calls keep their caps.
 
 func TestDoWhiteboardQueryLosslessAndFailsClosed(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	why := strings.Repeat("w", 7500)
 	for batch := 0; batch < 4; batch++ {
 		var cmd strings.Builder

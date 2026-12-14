@@ -11,6 +11,7 @@ import (
 )
 
 func TestPlaybookReadLeadTicketReviewAutoAckFollowsKnob(t *testing.T) {
+	t.Parallel()
 	read := func(t *testing.T, f *whiteboardFixture, name string) string {
 		t.Helper()
 		resp := f.call(t, "playbook.read", map[string]any{"name": name})
@@ -19,13 +20,13 @@ func TestPlaybookReadLeadTicketReviewAutoAckFollowsKnob(t *testing.T) {
 		}
 		return toolText(t, resp)
 	}
-	f := newWhiteboardFixture(t)
+	f := newParallelWhiteboardFixture(t)
 	on := read(t, f, "ticket-handler")
 	leadOn := read(t, f, "lead-ticket")
 	discussOn := read(t, f, "lead-workflow-manual")
 	for _, scope := range []string{"session", "project", "repo"} {
 		t.Run(scope, func(t *testing.T) {
-			g := newWhiteboardFixture(t)
+			g := newParallelWhiteboardFixture(t)
 			resp := g.call(t, "config.tune", map[string]any{"key": wsconfig.ItemTicketReviewAutoAck, "value": "off", "scope": scope})
 			if isToolError(resp) {
 				t.Fatalf("config.tune %s: %s", scope, resp)
@@ -47,7 +48,8 @@ func TestPlaybookReadLeadTicketReviewAutoAckFollowsKnob(t *testing.T) {
 }
 
 func TestTicketHandlerReviewAutoAckFollowsKnobOnRenderAndRead(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	for _, method := range []string{"playbook.read", "playbook.render"} {
 		t.Run(method, func(t *testing.T) {
 			body := func() string {
@@ -85,7 +87,8 @@ func TestTicketHandlerReviewAutoAckFollowsKnobOnRenderAndRead(t *testing.T) {
 }
 
 func TestTicketKnobOverridePoints(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	points := map[string]string{
 		"TicketHandlerPersistConfirmation": "ticket-handler",
 		"TicketHandlerReviewAutoAck":       "ticket-handler",
@@ -143,7 +146,8 @@ func TestTicketKnobOverridePoints(t *testing.T) {
 }
 
 func TestTicketWhiteboardOverrideKeepsHarnessBuckets(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	if resp := f.call(t, "config.tune", map[string]any{"key": wsconfig.ItemWorkflowWhiteboardEnabled, "harness": "claude", "value": "on", "scope": "session"}); isToolError(resp) {
 		t.Fatal(resp)
 	}

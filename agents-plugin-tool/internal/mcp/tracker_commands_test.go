@@ -192,6 +192,7 @@ func trackerSpareKey() string {
 // names, null against absent, list splitting, numbers) and the folded view
 // it produces.
 func TestTrackerUpdateWritesEveryEventCommand(t *testing.T) {
+	t.Parallel()
 	w := &trackerWalk{trackerSessionFixture: newTrackerSessionFixture(t), ids: map[string]string{}}
 	w.adaSync(t) // ada learns bo's join
 	covered := map[string]bool{}
@@ -553,6 +554,7 @@ func trackerRoots(v *wstrackerhost.StoreView) []string {
 // the list), rules beside people, and unassign root through tracker.update,
 // and checks the exact payloads, the folded view, and the item query text.
 func TestTrackerUpdateWritesStructureAttributes(t *testing.T) {
+	t.Parallel()
 	w := &trackerWalk{trackerSessionFixture: newTrackerSessionFixture(t), ids: map[string]string{}}
 	w.adaSync(t) // ada learns bo's join
 
@@ -684,6 +686,7 @@ func TestTrackerUpdateWritesStructureAttributes(t *testing.T) {
 // and the writer, as that member's org superior, sets done on their
 // assignment with assignee=, final with no review step.
 func TestTrackerUpdateCompletionDefaultAndSuperiorWrapUp(t *testing.T) {
+	t.Parallel()
 	w := &trackerWalk{trackerSessionFixture: newTrackerSessionFixture(t), ids: map[string]string{}}
 	w.adaSync(t) // ada learns bo's join
 
@@ -733,6 +736,7 @@ func TestTrackerUpdateCompletionDefaultAndSuperiorWrapUp(t *testing.T) {
 // item view prints: an edit the creator made since merges in instead of
 // being replaced.
 func TestTrackerUpdateAssigneeEditsBodyWithBase(t *testing.T) {
+	t.Parallel()
 	w := &trackerWalk{trackerSessionFixture: newTrackerSessionFixture(t), ids: map[string]string{}}
 	w.adaSync(t) // ada learns bo's join
 	w.byBo(t, "it", wstracker.TypeItemCreate, map[string]any{"kind": "task", "title": "Shared", "body": "a\nb\nc"})

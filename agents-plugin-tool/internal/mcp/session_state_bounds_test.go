@@ -78,7 +78,8 @@ func TestSessionTopicPriorityAndExclusions(t *testing.T) {
 }
 
 func TestBoundedTopicsWorkflowStateParity(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	ordinaryToolInventory(t, f.s)
 	var xml strings.Builder
 	for i := 0; i < 55; i++ {

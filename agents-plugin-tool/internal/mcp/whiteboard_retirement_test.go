@@ -143,7 +143,8 @@ func TestWhiteboardRetirementFirstOpenIsAsyncAndShared(t *testing.T) {
 // A missing or empty session registry is no evidence that a board's session is
 // gone: liveness reads unknown, and reading it creates nothing.
 func TestWhiteboardLiveReplyIDsNeverCreatesOrTrustsEmptyRegistry(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	store := f.s.sessions
 	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: store.cacheHome})
 	if err != nil {
@@ -177,7 +178,8 @@ func TestWhiteboardLiveReplyIDsNeverCreatesOrTrustsEmptyRegistry(t *testing.T) {
 // A board folder is retired only on proof: with the registry gone the sweep
 // removes nothing, however old the board.
 func TestWhiteboardArtifactSweepSkipsRetiredBoardsWithoutRegistry(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="board"><wb:log>retained</wb:log></wb:topic>`)
 	old := retiredBoardForTest(t, f.dir(), "orphanboard", 90*24*time.Hour)
 	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: f.s.sessions.cacheHome})
@@ -281,7 +283,8 @@ func retiredBoardForTest(t *testing.T, dir, name string, age time.Duration) stri
 }
 
 func TestWhiteboardArtifactSweepRunsOnceInBackground(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="board"><wb:log>retained</wb:log></wb:topic>`)
 	dir := f.dir()
 	const old = 60 * 24 * time.Hour
@@ -299,26 +302,18 @@ func TestWhiteboardArtifactSweepRunsOnceInBackground(t *testing.T) {
 
 	r := &whiteboardRetirement{logf: t.Logf}
 	f.s.sessions.boardRetirement = r
-	start := time.Now()
 	if _, err := f.s.sessions.readWhiteboard(f.key); err != nil {
 		t.Fatal(err)
 	}
 	// The sweep is asynchronous: wait for it rather than for the read.
-	waitUntil := func(what string, ok func() bool) {
-		t.Helper()
-		deadline := time.Now().Add(10 * time.Second)
-		for !ok() {
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for %s (read returned after %v)", what, time.Since(start))
-			}
-			time.Sleep(10 * time.Millisecond)
+	gone := func(path string) func() (bool, string) {
+		return func() (bool, string) {
+			_, err := os.Stat(path)
+			return os.IsNotExist(err), path + " still exists"
 		}
 	}
-	waitUntil("retired board removal", func() bool { _, err := os.Stat(retired); return os.IsNotExist(err) })
-	waitUntil("backup removal", func() bool {
-		_, err := os.Stat(filepath.Join(dir, "ghost.bak-1"))
-		return os.IsNotExist(err)
-	})
+	wstestutil.Wait(t, "retired board removal", gone(retired))
+	wstestutil.Wait(t, "backup removal", gone(filepath.Join(dir, "ghost.bak-1")))
 	for name, want := range map[string]bool{
 		"ghost.bak-1": false, "ghost.bak-2": false, "ghost.bak-3": false, "ghost.backup-4": false,
 		"shots": true, filepath.Base(f.pageDir()): true,
@@ -340,7 +335,13 @@ func TestWhiteboardArtifactSweepRunsOnceInBackground(t *testing.T) {
 		}
 		f.call(t, "todo.add", map[string]any{"key": string(rune('a' + i)), "title": "fresh"})
 	}
-	time.Sleep(300 * time.Millisecond)
+	// Causal barrier: wait joins every sweep launched so far, so a second
+	// sweep the calls scheduled would have finished before the stat.
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if n := r.wait(ctx); n != 0 {
+		t.Fatalf("sweeps still running = %d", n)
+	}
 	if _, err := os.Stat(retiredLate); err != nil {
 		t.Fatalf("interactive calls ran a second artifact sweep: %v", err)
 	}
@@ -493,7 +494,8 @@ func TestWhiteboardRetiredHintCheckAllowsStartInServedReplyID(t *testing.T) {
 // Connections can use a different session cache; only the board owner's cache
 // establishes liveness for either the cache sweep or legacy retirement.
 func TestWhiteboardRetirementUsesDaemonLivenessForBothRoots(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	legacyDir := filepath.Dir(legacyWhiteboardBoardDir(f.root, f.replyID()))
 	mustWrite(t, legacyDir, "index.html", "retired")
 	type scan struct {

@@ -174,7 +174,8 @@ func TestWhiteboardExplorerScratchpadDoesNotWidenSurface(t *testing.T) {
 }
 
 func TestWhiteboardExplorerQueryDoesNotTouchLead(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	seedLeadBoard(t, f.s, f.key, `<wb:topic name="work"><wb:body>parent board</wb:body><wb:add class="policy"><wb:title>unseen ask</wb:title></wb:add></wb:topic>`)
 	explorer := mintBoardExplorer(t, f)
 	f.s.whiteboardSeen = NewWhiteboardSeen(nil)
@@ -226,7 +227,8 @@ func TestWhiteboardExplorerQueryDoesNotTouchLead(t *testing.T) {
 }
 
 func TestWhiteboardExplorerMarkerMemo(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	key, err := f.s.sessions.mint(f.root, roleLeaf, f.key)
 	if err != nil {
 		t.Fatal(err)
@@ -307,7 +309,8 @@ func TestWhiteboardExplorerRawToolsList(t *testing.T) {
 }
 
 func TestWhiteboardExplorerCacheBoundAndRetirement(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	key := mintBoardExplorer(t, f)
 	cache := &f.s.sessions.boardExplorer
 	for i := 0; i < boardExplorerCacheLimit*2; i++ {
@@ -327,7 +330,8 @@ func TestWhiteboardExplorerCacheBoundAndRetirement(t *testing.T) {
 }
 
 func TestWhiteboardExplorerQueryPreservesHolds(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	seedLeadBoard(t, f.s, f.key, `<wb:topic name="work"><wb:add class="policy"><wb:title>deferred ask</wb:title></wb:add></wb:topic>`)
 	explorer := mintBoardExplorer(t, f)
 	if !f.s.sessions.boards.peekHeld(f.root, f.key, func(b *wswhiteboard.BoardDB) {

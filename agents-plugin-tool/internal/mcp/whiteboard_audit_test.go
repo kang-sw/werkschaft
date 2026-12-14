@@ -10,7 +10,8 @@ import (
 )
 
 func TestWhiteboardAuditSnapshotHeldReplyID(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="alpha" label="Alpha"><wb:log>Done</wb:log></wb:topic>`)
 	boards := f.s.sessions.boards
 	raw, version, err := boards.AuditSnapshot(f.root, f.replyID(), "alpha")
@@ -33,7 +34,8 @@ func TestWhiteboardAuditSnapshotHeldReplyID(t *testing.T) {
 // The audit's second pass reads verbatim records in process: no MCP call, no
 // board revision change and no lead seen-state mutation.
 func TestWhiteboardAuditDetailsReadOnly(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="alpha" label="Alpha"><wb:add class="technical"><wb:title>Ship it?</wb:title></wb:add><wb:log>배포 완료 확인</wb:log></wb:topic>`)
 	f.s.whiteboardSeen = NewWhiteboardSeen(nil)
 	boards := f.s.sessions.boards

@@ -16,7 +16,8 @@ import (
 // A raw multi-line Korean markdown body goes in unescaped and comes back
 // byte for byte; $N names what earlier commands of the batch create.
 func TestTrackerUpdateWritesRawBodiesAndBatchReferences(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	body := "## 배경\n\n파서가 `<a href=\"x\">` 태그와 \"따옴표\", 'quote', & 기호를 그대로 둔다.\n- 첫째\n- 둘째"
 	out := f.trackerUpdate(t, `<tk:store name="me">
@@ -109,7 +110,8 @@ func TestTrackerUpdateWritesRawBodiesAndBatchReferences(t *testing.T) {
 // Every problem the batch has is listed at once, before any write, with a
 // pointer to the playbook.
 func TestTrackerUpdateListsEveryProblem(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	text := f.trackerRefused(t, "tracker.update", map[string]any{"commands": `<tk:register store="x" member="a"/>
 <tk:store name="me">

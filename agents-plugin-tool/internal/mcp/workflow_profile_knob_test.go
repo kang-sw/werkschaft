@@ -31,7 +31,8 @@ func countWarningLines(text string) int {
 }
 
 func TestWorkflowProfileKnobRegistration(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	if wsconfig.GlobalOnly(wsconfig.ItemWorkflowProfile) {
 		t.Fatalf("workflow.profile must resolve through every scope")
 	}

@@ -10,7 +10,8 @@ import (
 // One flagged command refuses the whole batch with its command position and
 // line; the commands before it write nothing.
 func TestTrackerUpdateIsAllOrNothing(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	h, err := f.s.trackerHost()
 	if err != nil {

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsledger"
 	"github.com/kang-sw/devenv/internal/wstracker"
@@ -21,7 +20,8 @@ import (
 const trackerPersonal = `<tk:register store="me" member="ada" org="Acme" family="Kim" given="Ada"/>`
 
 func TestTrackerUpdateRegistersAndJoinsWithSavedProfile(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	ctx := context.Background()
 	out := f.trackerUpdate(t, trackerPersonal)
 	for _, want := range []string{"registered me: created, member ada, no remote", `profile: org="Acme" family="Kim" given="Ada"`} {
@@ -101,8 +101,9 @@ func (r *trackerCorruptAfterPush) RunGit(ctx context.Context, root string, args 
 // and how to finish, instead of claiming nothing was registered; sending
 // the same command again finishes it.
 func TestTrackerRegisterFailureAfterPushNamesWhatTheRemoteHolds(t *testing.T) {
-	f := newTrackerLeadFixture(t)
-	root, err := wstrackerhost.Root(wsconfig.Options{})
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
+	root, err := wstrackerhost.Root(f.s.configOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +125,8 @@ func TestTrackerRegisterFailureAfterPushNamesWhatTheRemoteHolds(t *testing.T) {
 // A write reaches the other clone through tk:sync and the other clone's
 // write reaches this one through the fetch before a query.
 func TestTrackerSyncCommandPushesAndQueryFetches(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	ctx := context.Background()
 	remote := initTrackerRemote(t)
 	out := f.trackerUpdate(t, `<tk:register store="team" member="ada" remote="`+remote+`" given="Ada"/>`)
@@ -206,7 +208,8 @@ func (f *whiteboardFixture) trackerEntry(t *testing.T, id string) (wstrackerhost
 // unpushed write, confirm or not; once synced it removes the entry and the
 // clone, confirm ignored, leaves the remote, and tk:register restores it.
 func TestTrackerUnregisterRemoteStore(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	remote := initTrackerRemote(t)
 	f.trackerUpdate(t, `<tk:register store="team" member="ada" remote="`+remote+`" given="Ada"/>`)
 	f.trackerUpdate(t, `<tk:store name="team"><tk:item.create kind="task" title="kept"/></tk:store>`)
@@ -250,7 +253,8 @@ func TestTrackerUnregisterRemoteStore(t *testing.T) {
 // A store with no remote holds its only copy here: tk:unregister removes it
 // only when confirm types its id, and the refusal says so.
 func TestTrackerUnregisterNoRemoteStoreNeedsConfirm(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	e, _ := f.trackerEntry(t, "me")
 	for _, commands := range []string{`<tk:unregister store="me"/>`, `<tk:unregister store="me" confirm="you"/>`} {
@@ -278,7 +282,8 @@ func TestTrackerUnregisterNoRemoteStoreNeedsConfirm(t *testing.T) {
 
 // tk:relabel sets and clears the machine-local label and refuses a bad one.
 func TestTrackerRelabel(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	if out := f.trackerUpdate(t, `<tk:relabel store="me" label=" Mine "/>`); !strings.Contains(out, `relabeled me: label "Mine"`) {
 		t.Fatalf("relabel answer: %s", out)
@@ -308,7 +313,8 @@ func TestTrackerRelabel(t *testing.T) {
 // tk:hide and tk:unhide flip the machine-local hidden flag; a hidden store
 // keeps answering every tracker read and write.
 func TestTrackerHideUnhide(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	if out := f.trackerUpdate(t, `<tk:hide store="me"/>`); !strings.Contains(out, "hid me:") {
 		t.Fatalf("hide answer: %s", out)
@@ -347,7 +353,8 @@ func TestTrackerHideUnhide(t *testing.T) {
 // The machine-local store commands name a registered store and stand alone
 // in their batch.
 func TestTrackerLocalStoreCommandsRefuseUnknownStoresAndCompanions(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	for _, commands := range []string{`<tk:unregister store="nope"/>`, `<tk:relabel store="nope" label="x"/>`, `<tk:hide store="nope"/>`, `<tk:unhide store="nope"/>`} {
 		text := f.trackerRefused(t, "tracker.update", map[string]any{"commands": commands})

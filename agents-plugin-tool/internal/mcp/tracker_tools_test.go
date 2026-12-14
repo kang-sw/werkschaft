@@ -52,7 +52,9 @@ func (f *whiteboardFixture) manualText(t *testing.T, key string) string {
 func initTrackerRemote(t *testing.T) string {
 	t.Helper()
 	remote := filepath.Join(t.TempDir(), "remote.git")
-	if out, err := exec.Command("git", "init", "--quiet", "--bare", remote).CombinedOutput(); err != nil {
+	cmd := exec.Command("git", "init", "--quiet", "--bare", remote)
+	cmd.Env = trackerGitEnviron(t)
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("init remote: %v: %s", err, out)
 	}
 	return remote
@@ -62,7 +64,8 @@ func initTrackerRemote(t *testing.T) string {
 // its own signing key.
 func trackerOtherMachine(t *testing.T) *wstrackerhost.Host {
 	t.Helper()
-	h, err := wstrackerhost.New(wstrackerhost.Options{Root: filepath.Join(t.TempDir(), "other")})
+	env := trackerGitEnviron(t)
+	h, err := wstrackerhost.New(wstrackerhost.Options{Root: filepath.Join(t.TempDir(), "other"), Environ: func() []string { return env }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +90,8 @@ func trackerWrote(t *testing.T, out string) map[string]string {
 }
 
 func TestTrackerCallsTurnTheKnobOnOnlyWhenTheySucceed(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	text := f.trackerRefused(t, "tracker.update", map[string]any{"commands": `<tk:store name="me"><tk:item.create kind="task" title="x"/></tk:store>`})
 	if !strings.Contains(text, "no store is registered") {
 		t.Fatalf("an event command with no store registered must say so: %s", text)
@@ -106,7 +110,7 @@ func TestTrackerCallsTurnTheKnobOnOnlyWhenTheySucceed(t *testing.T) {
 	}
 
 	// A successful query turns it on as well.
-	g := newTrackerLeadFixture(t)
+	g := newParallelTrackerLeadFixture(t)
 	if out := g.trackerQuery(t, nil); !strings.Contains(out, "stores: none registered") || !strings.Contains(out, "profiles: none saved") {
 		t.Fatalf("an empty store list: %s", out)
 	}
@@ -114,7 +118,7 @@ func TestTrackerCallsTurnTheKnobOnOnlyWhenTheySucceed(t *testing.T) {
 		t.Fatalf("a successful tracker.query must turn the knob on at session scope")
 	}
 	// So does the JSON store list, whose output has no room for a warning.
-	j := newTrackerLeadFixture(t)
+	j := newParallelTrackerLeadFixture(t)
 	resp := j.call(t, "tracker.query", map[string]any{"format": "json"})
 	var list struct {
 		Stores []json.RawMessage `json:"stores"`
@@ -135,7 +139,8 @@ func isGateRefusal(resp string) bool {
 }
 
 func TestTrackerToolsRefuseSpawnedKeys(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	worker, err := f.s.sessions.mint(f.root, roleLead, f.key)
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +171,8 @@ func TestTrackerToolsRefuseSpawnedKeys(t *testing.T) {
 // the call gate, which only refuses keys it finds; the tracker tools refuse
 // it themselves before any registry read or write.
 func TestTrackerToolsRefuseUnknownKeys(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	for tool, args := range map[string]map[string]any{
 		"tracker.update": {"session_key": "not-a-real-key", "commands": `<tk:register store="mine" member="eve" given="Eve"/>`},
@@ -195,6 +201,7 @@ func TestTrackerToolsRefuseUnknownKeys(t *testing.T) {
 }
 
 func TestTrackerManualSectionsRenderOnceAndNeverForSpawnedKeys(t *testing.T) {
+	t.Parallel()
 	syntaxHeadings := func(text string) int {
 		n := 0
 		for _, line := range strings.Split(text, "\n") {
@@ -205,7 +212,7 @@ func TestTrackerManualSectionsRenderOnceAndNeverForSpawnedKeys(t *testing.T) {
 		return n
 	}
 	t.Run("whiteboard only", func(t *testing.T) {
-		f := newWhiteboardFixture(t)
+		f := newParallelWhiteboardFixture(t)
 		f.tune(t, map[string]any{"value": "on"})
 		m := f.manualText(t, f.key)
 		if syntaxHeadings(m) != 1 || !strings.Contains(m, "### Whiteboard") || strings.Contains(m, "### Tracker") {
@@ -213,7 +220,7 @@ func TestTrackerManualSectionsRenderOnceAndNeverForSpawnedKeys(t *testing.T) {
 		}
 	})
 	t.Run("tracker only", func(t *testing.T) {
-		f := newWhiteboardFixture(t)
+		f := newParallelWhiteboardFixture(t)
 		f.tuneTracker(t, map[string]any{"value": "on"})
 		m := f.manualText(t, f.key)
 		if syntaxHeadings(m) != 1 || strings.Contains(m, "### Whiteboard") || !strings.Contains(m, "### Tracker") ||
@@ -229,7 +236,7 @@ func TestTrackerManualSectionsRenderOnceAndNeverForSpawnedKeys(t *testing.T) {
 		}
 	})
 	t.Run("both", func(t *testing.T) {
-		f := newWhiteboardFixture(t)
+		f := newParallelWhiteboardFixture(t)
 		f.tune(t, map[string]any{"value": "on"})
 		f.tuneTracker(t, map[string]any{"value": "on"})
 		for name, m := range map[string]string{
@@ -243,7 +250,7 @@ func TestTrackerManualSectionsRenderOnceAndNeverForSpawnedKeys(t *testing.T) {
 		}
 	})
 	t.Run("spawned key", func(t *testing.T) {
-		f := newWhiteboardFixture(t)
+		f := newParallelWhiteboardFixture(t)
 		f.tuneTracker(t, map[string]any{"value": "on"})
 		worker, err := f.s.sessions.mint(f.root, roleLead, f.key)
 		if err != nil {
@@ -265,7 +272,8 @@ func TestTrackerManualSectionsRenderOnceAndNeverForSpawnedKeys(t *testing.T) {
 
 // The tracker playbook read alone states the whole input format.
 func TestTrackerPlaybookReadAppendsCommandSyntax(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	text := toolText(t, f.call(t, "playbook.read", map[string]any{"name": trackerPlaybookName}))
 	if strings.Count(text, "## Command syntax") != 1 {
 		t.Fatalf("the tracker playbook must end with the command syntax section once:\n%s", text)

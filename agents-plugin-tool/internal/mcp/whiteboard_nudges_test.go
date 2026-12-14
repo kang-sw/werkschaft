@@ -447,7 +447,8 @@ func TestWhiteboardNudgePreciseTimerAndPokeWithoutPages(t *testing.T) {
 }
 
 func TestWhiteboardNudgeSuccessfulUpdatePokesWithoutDashboard(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	var called int
 	f.s.sessions.boards.SetChanged(func(root, key string) {
 		called++
