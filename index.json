@@ -375,6 +375,9 @@
     "261214-feat-harness-reauth-process-refresh": {
       "registered_at": "2026-12-14T06:52:42Z"
     },
+    "261214-feat-holder-role-isolation-hardening": {
+      "registered_at": "2026-12-14T06:57:56Z"
+    },
     "261214-feat-latency-log-ui-and-server-ring": {
       "registered_at": "2026-12-14T06:44:08Z"
     },
