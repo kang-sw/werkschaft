@@ -37,7 +37,6 @@ func TestArchiveFactsMemoryAndLifecycle(t *testing.T) {
 			rec.CompanionRole = "companion-body"
 		}
 		rec.Mail = []string{"mail"}
-		rec.PendingReports = []PendingReport{{ID: "report"}}
 		r.loadClosed(rec)
 	}
 	resident := archiveAgentRecord("resident")
@@ -50,7 +49,7 @@ func TestArchiveFactsMemoryAndLifecycle(t *testing.T) {
 	if len(facts) != 5 || !facts["closed"].Retired || facts["held"].Retired || !facts["held"].Busy || facts["mini"].MiniOwnerReplyID != "owner" || facts["companion"].CompanionRole != "companion-body" || !facts["resident"].Resident || !facts["resident"].TurnOpen || !facts["resident"].Busy {
 		t.Fatalf("facts=%+v", facts)
 	}
-	if facts["closed"].UnreadMail != 1 || facts["closed"].PendingReports != 1 || !facts["closed"].CronUnverified {
+	if facts["closed"].UnreadMail != 1 || facts["closed"].Busy || !facts["closed"].CronUnverified {
 		t.Fatal(facts["closed"])
 	}
 	r.mu.Lock()
@@ -316,7 +315,6 @@ func TestArchiveDetachStaticPinsOnlyProtectNonEnded(t *testing.T) {
 				rec.ClosedAt = ""
 			}
 			rec.Mail = []string{"retained mail"}
-			rec.PendingReports = []PendingReport{{ID: "retained-report"}}
 			raw, _ := json.Marshal(rec)
 			if err := store.PutRecord(context.Background(), rec.ReplyID, "", raw); err != nil {
 				t.Fatal(err)
@@ -336,7 +334,7 @@ func TestArchiveDetachStaticPinsOnlyProtectNonEnded(t *testing.T) {
 			if err := json.Unmarshal(stored.JSON, &retained); err != nil {
 				t.Fatal(err)
 			}
-			if len(retained.Mail) != 1 || len(retained.PendingReports) != 1 {
+			if len(retained.Mail) != 1 {
 				t.Fatal("durable static pins lost")
 			}
 		})
