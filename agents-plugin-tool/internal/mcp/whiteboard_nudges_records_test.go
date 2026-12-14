@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -404,4 +405,76 @@ func TestWhiteboardNudgeSharedCrossStoreAndVanishedSafety(t *testing.T) {
 			unbound.process(bad, nudgeNow)
 		}
 	})
+}
+
+func TestWhiteboardNudgeRosterSQLSubset(t *testing.T) {
+	n, caches, store, target := sharedNudgeDBFixture(t)
+	var ids []string
+	want := map[nudgeTarget]time.Time{}
+	for i := range nudgeRosterReplyBatchSize*2 + 7 {
+		key := fmt.Sprintf("roster-lead-%04d", i)
+		mustClaimSessionDBKey(t, caches.sessionDB, key, sessionKeyRecord{Scope: string(roleLead), Root: target.root}, "", nudgeNow)
+		ids = append(ids, wsmailbox.ReplyID(key))
+		want[nudgeTarget{key, target.root}] = time.Time{}
+	}
+	for i := range 20 {
+		mustClaimSessionDBKey(t, caches.sessionDB, fmt.Sprintf("historical-%d", i), sessionKeyRecord{Scope: string(roleLead), Root: target.root}, "", nudgeNow)
+	}
+	for _, raw := range []string{"{", fmt.Sprintf(`{"schema_version":%d,"root":%q,"scope":"lead"}`, sessionRecordSchemaVersion+1, target.root)} {
+		key := fmt.Sprintf("invalid-%d", len(ids))
+		sessionTestExec(t, store, key, `INSERT INTO sessions (key, reply_id, parent, policy_parent, scope, root, last_touched_at, identity) VALUES (?, ?, '', '', 'lead', ?, ?, ?)`, key, wsmailbox.ReplyID(key), target.root, nudgeNow.UnixNano(), []byte(raw))
+		ids = append(ids, wsmailbox.ReplyID(key))
+	}
+	ready := make(chan struct{})
+	close(ready)
+	n.SetSessionRoster(ready, func() []string { return ids })
+	before := wsstate.FileIOCounters()
+	if got := n.discover(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("subset has %d targets, want %d: %v", len(got), len(want), got)
+	}
+	if len(n.known) != len(want) {
+		t.Fatalf("known=%d want %d", len(n.known), len(want))
+	}
+	if delta := recordIODelta(before, ""); delta != 0 {
+		t.Fatalf("roster discovery filesystem I/O=%d", delta)
+	}
+	// A shrinking roster must discard historical collision evidence.
+	ids = []string{wsmailbox.ReplyID(target.key)}
+	if got := n.discover(); len(got) != 1 || len(n.known) != 1 {
+		t.Fatalf("shrunk roster: %v known=%v", got, n.known)
+	}
+	ids = nil
+	before = wsstate.FileIOCounters()
+	if got := n.discover(); len(got) != 0 || len(n.known) != 0 {
+		t.Fatalf("empty roster: %v known=%v", got, n.known)
+	}
+	if delta := recordIODelta(before, ""); delta != 0 {
+		t.Fatalf("empty roster I/O=%d", delta)
+	}
+	// A poke for a freshly minted key participates before Index sees it.
+	fresh := nudgeTarget{"new-pending-lead", target.root}
+	mustClaimSessionDBKey(t, caches.sessionDB, fresh.key, sessionKeyRecord{Scope: string(roleLead), Root: fresh.root}, "", nudgeNow)
+	if got := n.discoverForPending(map[nudgeTarget]bool{fresh: true}); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{fresh: {}}) {
+		t.Fatalf("pending discovery=%v", got)
+	}
+	if len(n.known) != 1 {
+		t.Fatalf("pending known=%v", n.known)
+	}
+	if got := n.discover(); len(got) != 0 || len(n.known) != 0 {
+		t.Fatalf("pending evidence survived next empty scan: %v", got)
+	}
+}
+
+func TestWhiteboardNudgeRosterCloseBeforeReady(t *testing.T) {
+	n, _, _, _ := sharedNudgeDBFixture(t)
+	ready := make(chan struct{})
+	var calls atomic.Int32
+	n.SetSessionRoster(ready, func() []string { calls.Add(1); return nil })
+	n.Start()
+	done := make(chan struct{})
+	go func() { n.Close(); close(done) }()
+	wstestutil.WaitSignal(t, "nudger closes without roster readiness", done)
+	if calls.Load() != 0 {
+		t.Fatalf("roster queried before readiness: %d", calls.Load())
+	}
 }

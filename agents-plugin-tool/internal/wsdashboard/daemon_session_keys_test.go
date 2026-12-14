@@ -623,3 +623,43 @@ func TestDaemonSessionKeysFailedStartAndCloseJoinBeforeUnlock(t *testing.T) {
 		assertDashboardLockFree(t, dir)
 	})
 }
+
+type rosterNudgeFixture struct {
+	sessionRefreshNudgeFixture
+	ready   <-chan struct{}
+	members func() []string
+}
+
+func (f *rosterNudgeFixture) SetSessionRoster(ready <-chan struct{}, members func() []string) {
+	f.ready, f.members = ready, members
+}
+
+func TestDaemonRosterPassedToWrappedNudges(t *testing.T) {
+	cacheRoot := wstestutil.CanonicalTempDir(t)
+	home := wstestutil.CanonicalTempDir(t)
+	project := wstestutil.CanonicalTempDir(t)
+	dir := filepath.Join(cacheRoot, "dashboard")
+	register(t, dir, "alphabravo", project, time.Now())
+	n := &rosterNudgeFixture{}
+	started := make(chan struct{})
+	n.startFn = func() { close(started) }
+	d, err := StartDaemon(DaemonOptions{Dir: dir, Home: home, Port: 0, Version: "test", Sessions: newFakeSource(), SessionKeys: &sessionKeysFixture{}, LeadNudges: n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.CloseBeforeTempDir(t, func() error { d.Close(); waitDone(t, d); return nil })
+	wstestutil.WaitSignal(t, "wrapped nudges started", started)
+	if n.ready == nil || n.members == nil {
+		t.Fatal("daemon did not pass roster to original wrapped nudges")
+	}
+	if n.ready != d.InitialRefreshDone() {
+		t.Fatal("wrong readiness barrier")
+	}
+	wstestutil.WaitSignal(t, "real Index initial refresh", n.ready)
+	if got := n.members(); len(got) != 1 || got[0] != "alphabravo" {
+		t.Fatalf("Index roster=%v", got)
+	}
+	if _, ok := d.leadNudges.(*sessionNudgeAdapter); !ok {
+		t.Fatalf("nudges were not wrapped: %T", d.leadNudges)
+	}
+}
