@@ -380,7 +380,14 @@
       }
     },
     "261214-feat-worker-compaction-steer-reliability-and-wording": {
-      "registered_at": "2026-12-14T03:55:32Z"
+      "registered_at": "2026-12-14T03:55:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T04:38:09Z"
+      }
     },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
