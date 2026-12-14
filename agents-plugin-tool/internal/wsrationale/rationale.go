@@ -23,9 +23,28 @@ import (
 )
 
 const (
-	defaultLimit = 30
+	// defaultLimit applies in both detail modes; detail "full" restores
+	// fields and byte budgets, never the implicit limit.
+	defaultLimit = 12
 	maxLimit     = 100
 	noTicket     = "(no ticket)"
+
+	// maxQuotesPerThread caps the records a compact thread renders; hidden
+	// records still count as visited by their page (see Thread.TotalRecords).
+	maxQuotesPerThread = 3
+
+	// highFanoutPaths: a commit touching more paths than this (integration
+	// merges, mechanical sweeps) donates none of them to stemCommitPaths.
+	highFanoutPaths = 50
+
+	// CompactByteCeiling bounds compact text and compact JSON output in both
+	// direct MCP calls and ws/do inner calls.
+	CompactByteCeiling = 4096
+
+	// DetailCompact and DetailFull are the accepted Options.Detail values;
+	// empty means compact.
+	DetailCompact = "compact"
+	DetailFull    = "full"
 )
 
 // Options is the parsed rationale.query input. All fields are optional unless a
@@ -43,6 +62,14 @@ type Options struct {
 	Kinds       []string
 	Order       string
 	Limit       int
+
+	// Before is a backward-pagination cursor: `YYYY-MM-DD` (records strictly
+	// older than the date) or `<YYYY-MM-DD>|<pointer>` (records strictly after
+	// the cursor in (Date desc, Pointer asc) order). Applied as a candidate
+	// filter before ranking in both orders.
+	Before string
+	// Detail is "" / DetailCompact (default) or DetailFull.
+	Detail string
 
 	// CommitSource, when set, serves pathless queryScan commits (no scan cap)
 	// instead of a git walk; on any failure queryScan falls back to the
@@ -65,7 +92,14 @@ type Record struct {
 	Text       string                   `json:"text"`
 	Paths      []string                 `json:"paths,omitempty"`
 	Stems      []string                 `json:"stems,omitempty"`
-	Score      float64                  `json:"score"`
+	// OtherStems lists the record's stems other than the canonical primary
+	// thread it is grouped under (commit records only).
+	OtherStems []string `json:"other_stems,omitempty"`
+	Score      float64  `json:"score"`
+
+	// seq is the record's position in the page's global active sort order
+	// (sortRecords), set by assemble; byte bounds trim the highest seq first.
+	seq int
 }
 
 // Pointer returns the record's addressable pointer: the full hash for a commit,
@@ -101,6 +135,9 @@ type Thread struct {
 	Status  string   `json:"status"`
 	Title   string   `json:"title"`
 	Records []Record `json:"records"`
+	// Paths is the distinct union of the thread's record paths, paths that
+	// match the query's paths filter first. Formatters render a capped sample.
+	Paths []string `json:"paths,omitempty"`
 }
 
 // SiteSummary is the git log -L chain summary returned in site mode.
@@ -124,9 +161,17 @@ type Result struct {
 	ScannedCommits int          `json:"scanned_commits"`
 	Truncated      bool         `json:"truncated"`
 	Omitted        []string     `json:"omitted"`
+	// NextBefore is the `<date>|<pointer>` cursor of the last retained record
+	// when an older page remains (order "time" only).
+	NextBefore string `json:"next_before,omitempty"`
 
 	// isSite drives the compact `site:` line and is not serialized.
 	isSite bool
+	// detail and order carry the effective Options.Detail / order to the
+	// formatters; pathFilter carries Options.Paths for thread path samples.
+	detail     string
+	order      string
+	pathFilter []string
 }
 
 // Query executes a rationale search over root. runner defaults to real git.
