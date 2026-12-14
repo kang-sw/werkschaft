@@ -1,9 +1,14 @@
 // latency_log.go holds the daemon-global slow dashboard HTTP request ring
 // (the "Server" tab of the dashboard Latency Log) and its snapshot/clear
-// route contract.
+// route contract. The timing middleware that feeds it lives in
+// latency_log_middleware.go.
 package wsdashboard
 
-import "time"
+import (
+	"net/http"
+	"sync"
+	"time"
+)
 
 // ServerLatencyLogPath serves the daemon-global slow short dashboard HTTP
 // request ring: GET/HEAD return a newest-first snapshot
@@ -50,4 +55,96 @@ type serverLatencySnapshot struct {
 type serverLatencyClearResult struct {
 	OK      bool `json:"ok"`
 	Removed int  `json:"removed"`
+}
+
+// serverLatencyRing is the fixed 10-slot daemon-RAM ring. Its zero value is
+// ready to use, so Daemon embeds it by value and no caller nil-checks it. The
+// mutex is taken only on the slow (>= threshold) path and by the route.
+type serverLatencyRing struct {
+	// now is the clock seam the timing middleware reads at request start and
+	// completion; nil means time.Now. Tests set it before serving.
+	now func() time.Time
+
+	mu      sync.Mutex
+	entries [serverLatencyCapacity]serverLatencyEntry
+	next    int // slot the next record overwrites
+	count   int // filled slots, at most serverLatencyCapacity
+}
+
+func (l *serverLatencyRing) clock() time.Time {
+	if l.now != nil {
+		return l.now()
+	}
+	return time.Now()
+}
+
+// record stores e, overwriting the oldest entry once the ring is full.
+func (l *serverLatencyRing) record(e serverLatencyEntry) {
+	l.mu.Lock()
+	l.entries[l.next] = e
+	l.next = (l.next + 1) % serverLatencyCapacity
+	if l.count < serverLatencyCapacity {
+		l.count++
+	}
+	l.mu.Unlock()
+}
+
+// Snapshot returns the recorded entries newest first; never nil.
+func (l *serverLatencyRing) Snapshot() []serverLatencyEntry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]serverLatencyEntry, 0, l.count)
+	for i := 1; i <= l.count; i++ {
+		out = append(out, l.entries[(l.next-i+serverLatencyCapacity)%serverLatencyCapacity])
+	}
+	return out
+}
+
+// Clear empties the ring and returns how many entries it removed.
+func (l *serverLatencyRing) Clear() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	removed := l.count
+	l.entries = [serverLatencyCapacity]serverLatencyEntry{}
+	l.next, l.count = 0, 0
+	return removed
+}
+
+// handleServerLatencyLog serves ServerLatencyLogPath. accessGuard already
+// required the localhost cookie (or LAN credential) and denied non-local
+// viewers early; the handler repeats the localViewer check so the contract
+// holds on its own.
+func (d *Daemon) handleServerLatencyLog(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if !localViewer(r) {
+		lockError(w, http.StatusForbidden, "forbidden", "")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		if crossSiteFetch(r) || (r.Header.Get("Origin") != "" && !sameOrigin(r)) {
+			lockError(w, http.StatusForbidden, "forbidden", "")
+			return
+		}
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		writeJSON(w, http.StatusOK, serverLatencySnapshot{
+			ThresholdMS: serverLatencyThreshold.Milliseconds(),
+			Capacity:    serverLatencyCapacity,
+			Entries:     d.latencyLog.Snapshot(),
+		})
+	case http.MethodDelete:
+		if _, own := TrustedWrite(r); !own || crossSiteFetch(r) {
+			lockError(w, http.StatusForbidden, "forbidden", "")
+			return
+		}
+		writeJSON(w, http.StatusOK, serverLatencyClearResult{OK: true, Removed: d.latencyLog.Clear()})
+	default:
+		w.Header().Set("Allow", "GET, HEAD, DELETE")
+		lockError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+	}
 }

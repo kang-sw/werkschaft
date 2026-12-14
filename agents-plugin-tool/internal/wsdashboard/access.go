@@ -218,7 +218,9 @@ func (d *Daemon) publishedSecretFor(name, path string, tokenMuHeld bool) (string
 	return pub.secret, true
 }
 
-// accessGuard covers every mux route, including future additions.
+// accessGuard covers every mux route, including future additions. Only its
+// authenticated branches serve through serveTimed (the slow request ring,
+// latency_log_middleware.go); accessExempt routes are never timed.
 func (d *Daemon) accessGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if accessExempt(r) {
@@ -230,7 +232,7 @@ func (d *Daemon) accessGuard(next http.Handler) http.Handler {
 				return
 			}
 			if d.localhostAuthenticated(r) || d.screenshotRenderAuthenticated(r) {
-				next.ServeHTTP(w, r)
+				d.serveTimed(next, w, r)
 				return
 			}
 			d.refuseLogin(w, r, false)
@@ -238,7 +240,7 @@ func (d *Daemon) accessGuard(next http.Handler) http.Handler {
 		}
 		// Metrics are local-only even before a LAN viewer authenticates. This
 		// denial is not an access exemption; local viewers still authenticate above.
-		if r.URL.Path == LockMetricsPath || r.URL.Path == SelfMetricsPath {
+		if r.URL.Path == LockMetricsPath || r.URL.Path == SelfMetricsPath || r.URL.Path == ServerLatencyLogPath {
 			w.Header().Set("Cache-Control", "no-store")
 			lockError(w, http.StatusForbidden, "forbidden", "")
 			return
@@ -265,11 +267,11 @@ func (d *Daemon) accessGuard(next http.Handler) http.Handler {
 				HttpOnly: true,
 				SameSite: http.SameSiteLaxMode,
 			})
-			next.ServeHTTP(w, r)
+			d.serveTimed(next, w, r)
 			return
 		}
 		if c, err := r.Cookie(lanTokenCookie); err == nil && tokenMatches(c.Value, token) {
-			next.ServeHTTP(w, r)
+			d.serveTimed(next, w, r)
 			return
 		}
 		if r.URL.Path == ProxyHTTPPath {

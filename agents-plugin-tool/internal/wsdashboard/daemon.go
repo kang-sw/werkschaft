@@ -679,6 +679,9 @@ type Daemon struct {
 	labels   map[string]string
 	hiringMu sync.RWMutex
 	hiring   map[string]HiringMetadata
+	// latencyLog is the daemon-global slow dashboard HTTP request ring
+	// (latency_log.go); its zero value is ready, so it needs no setup.
+	latencyLog serverLatencyRing
 	// bootstrap is the unbootstrapped-repository prompt's cache and dismissals.
 	bootstrap bootstrapPrompt
 	// beforeConfigWrite runs between a config save's layer read and its
