@@ -322,71 +322,63 @@ type nativeSessionRecord struct {
 	Root  string `json:"root"`
 }
 
-var protectedNativeSessionQuery = func() string {
-	const textExpr = "CAST(r.snapshot_json AS TEXT)"
-	const optionalText = `(json_type(` + textExpr + `, '%[1]s') IS NULL OR json_type(` + textExpr + `, '%[1]s') IN ('text', 'null'))`
-	fastPred := `NOT EXISTS (SELECT 1 FROM agent_record_deltas d WHERE d.reply_id = r.reply_id)
-		AND json_valid(` + textExpr + `) = 1`
-	objectChecks := `json_type(` + textExpr + `) = 'object'
-			AND json_type(` + textExpr + `, '$.reply_id') = 'text'
-			AND json_extract(` + textExpr + `, '$.reply_id') = r.reply_id
-			AND json_type(` + textExpr + `, '$.ws_session_key') = 'text'
-			AND json_extract(` + textExpr + `, '$.ws_session_key') != ''
-			AND json_type(` + textExpr + `, '$.root') = 'text'
-			AND json_extract(` + textExpr + `, '$.root') != ''
-			AND ` + fmt.Sprintf(optionalText, "$.backend_session_id") + `
-			AND ` + fmt.Sprintf(optionalText, "$.backend") + `
-			AND ` + fmt.Sprintf(optionalText, "$.holder_id") + `
-			AND ` + fmt.Sprintf(optionalText, "$.closed_at") + `
-			AND ` + fmt.Sprintf(optionalText, "$.handed_off_at") + `
-			AND ` + fmt.Sprintf(optionalText, "$.native_discarded_at")
-
-	fastCase := func(thenVal, elseVal string) string {
-		return fmt.Sprintf(`CASE
-		WHEN %s
-		THEN CASE
-			WHEN %s
-			THEN %s
-			ELSE %s
-		END
-		ELSE %s
-	END`, fastPred, objectChecks, thenVal, elseVal, elseVal)
-	}
-
-	scalarField := func(path string) string {
-		return fmt.Sprintf(`CASE
-		WHEN json_valid(%[1]s) = 1
-			AND json_type(%[1]s) = 'object'
-			AND json_type(%[1]s, '$.backend_session_id') = 'text'
-			AND json_extract(%[1]s, '$.backend_session_id') != ''
-			AND json_type(%[1]s, '%[2]s') = 'text'
-		THEN json_extract(%[1]s, '%[2]s')
-		ELSE ''
-	END`, textExpr, path)
-	}
-
-	return fmt.Sprintf(`SELECT
-		r.reply_id,
-		%s,
-		%s,
-		%s,
-		%s,
-		%s,
-		%s,
-		%s,
-		%s
-	FROM agent_records r
-	ORDER BY r.reply_id`,
-		fastCase("1", "0"),
-		scalarField("$.backend"),
-		scalarField("$.backend_session_id"),
-		scalarField("$.holder_id"),
-		scalarField("$.closed_at"),
-		scalarField("$.handed_off_at"),
-		scalarField("$.native_discarded_at"),
-		fastCase("NULL", "r.snapshot_json"),
-	)
-}()
+// Streaming subqueries (LIMIT -1 OFFSET 0) prevent SQLite flattening without
+// temp B-trees or full-row materialization, so each zero-delta snapshot is cast
+// and validated once via lazy nested CASE guards and accepted docs extract
+// scalars once in the outer SELECT.
+const protectedNativeSessionQuery = `
+SELECT
+	q.reply_id,
+	CASE WHEN q.doc IS NOT NULL THEN 1 ELSE 0 END,
+	COALESCE(json_extract(q.doc, '$.backend'), ''),
+	COALESCE(json_extract(q.doc, '$.backend_session_id'), ''),
+	COALESCE(json_extract(q.doc, '$.holder_id'), ''),
+	COALESCE(json_extract(q.doc, '$.closed_at'), ''),
+	COALESCE(json_extract(q.doc, '$.handed_off_at'), ''),
+	COALESCE(json_extract(q.doc, '$.native_discarded_at'), ''),
+	CASE WHEN q.doc IS NULL THEN q.snapshot_json END
+FROM (
+	SELECT
+		s.reply_id,
+		s.snapshot_json,
+		CASE
+			WHEN s.txt IS NOT NULL
+			THEN CASE
+				WHEN json_valid(s.txt) = 1
+				THEN CASE
+					WHEN json_type(s.txt) = 'object'
+					THEN CASE
+						WHEN json_type(s.txt, '$.reply_id') = 'text'
+							AND json_extract(s.txt, '$.reply_id') = s.reply_id
+							AND json_type(s.txt, '$.ws_session_key') = 'text'
+							AND json_extract(s.txt, '$.ws_session_key') != ''
+							AND json_type(s.txt, '$.root') = 'text'
+							AND json_extract(s.txt, '$.root') != ''
+							AND COALESCE(json_type(s.txt, '$.backend_session_id'), 'null') IN ('text', 'null')
+							AND COALESCE(json_type(s.txt, '$.backend'), 'null') IN ('text', 'null')
+							AND COALESCE(json_type(s.txt, '$.holder_id'), 'null') IN ('text', 'null')
+							AND COALESCE(json_type(s.txt, '$.closed_at'), 'null') IN ('text', 'null')
+							AND COALESCE(json_type(s.txt, '$.handed_off_at'), 'null') IN ('text', 'null')
+							AND COALESCE(json_type(s.txt, '$.native_discarded_at'), 'null') IN ('text', 'null')
+						THEN s.txt
+					END
+				END
+			END
+		END AS doc
+	FROM (
+		SELECT
+			r.reply_id,
+			r.snapshot_json,
+			CASE
+				WHEN NOT EXISTS (SELECT 1 FROM agent_record_deltas d WHERE d.reply_id = r.reply_id)
+				THEN CAST(r.snapshot_json AS TEXT)
+			END AS txt
+		FROM agent_records r
+		ORDER BY r.reply_id
+		LIMIT -1 OFFSET 0
+	) s
+	LIMIT -1 OFFSET 0
+) q`
 
 // protectedNativeSessionRefs is the testable implementation of
 // ProtectedNativeSessionRefs. When probe is non-nil, it is called after
