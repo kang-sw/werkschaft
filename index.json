@@ -488,14 +488,7 @@
       }
     },
     "261214-feat-rail-user-exec-badge-variant-b": {
-      "registered_at": "2026-12-14T10:25:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T12:10:23Z"
-      }
+      "registered_at": "2026-12-14T10:25:30Z"
     },
     "261214-feat-rationale-query-bound-and-sqlite-cache": {
       "registered_at": "2026-12-14T07:08:01Z"
