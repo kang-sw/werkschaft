@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // errPoolFull reports that MaxHandles handles are all in use; the query falls
@@ -59,6 +62,10 @@ func (m *Manager) acquire(ctx context.Context, dir string) (*handle, error) {
 		}
 		return h, nil
 	}
+	if err := m.failedLocked(dir); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
 	var victim *store
 	if len(m.handles) >= m.opts.MaxHandles {
 		v := m.lruIdleLocked()
@@ -77,13 +84,16 @@ func (m *Manager) acquire(ctx context.Context, dir string) (*handle, error) {
 		_ = victim.close()
 	}
 
-	st, err := openStore(ctx, dir)
+	st, err := m.open(ctx, dir)
 	m.mu.Lock()
 	h.st, h.err = st, err
 	if err != nil {
 		h.refs--
 		if m.handles[dir] == h {
 			delete(m.handles, dir)
+		}
+		if isPermanentOpenErr(err) && !m.closed {
+			m.rememberFailureLocked(dir, err)
 		}
 	}
 	m.mu.Unlock()
@@ -92,6 +102,77 @@ func (m *Manager) acquire(ctx context.Context, dir string) (*handle, error) {
 		return nil, err
 	}
 	return h, nil
+}
+
+// openFailure is one negative-cache entry: a permanent open error for a
+// clone directory, served until until.
+type openFailure struct {
+	err   error
+	until time.Time
+}
+
+const (
+	// negativeCacheTTL is how long a corrupt or newer-schema database is
+	// not reopened; queries fall back to git meanwhile.
+	negativeCacheTTL = 10 * time.Minute
+	// maxNegativeEntries bounds the negative cache (it is keyed by the clone
+	// directories this process touched).
+	maxNegativeEntries = 64
+)
+
+// isPermanentOpenErr reports open failures that retrying soon cannot fix: a
+// newer schema or a corrupt / non-database file. Busy, locked, and context
+// errors are transient and never cached.
+func isPermanentOpenErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || isBusy(err) {
+		return false
+	}
+	if errors.Is(err, ErrNewerSchema) {
+		return true
+	}
+	var se *sqlite.Error
+	if errors.As(err, &se) {
+		primary := se.Code() & 0xff
+		return primary == sqlite3.SQLITE_CORRUPT || primary == sqlite3.SQLITE_NOTADB
+	}
+	return false
+}
+
+// failedLocked returns dir's cached permanent open error while it is fresh,
+// dropping it once expired. The caller holds Manager.mu.
+func (m *Manager) failedLocked(dir string) error {
+	f, ok := m.failed[dir]
+	if !ok {
+		return nil
+	}
+	if m.opts.Now().Before(f.until) {
+		return f.err
+	}
+	delete(m.failed, dir)
+	return nil
+}
+
+// rememberFailureLocked records a permanent open error. At the cap it evicts
+// expired entries, then the entry expiring soonest; the scan is bounded by
+// maxNegativeEntries. The caller holds Manager.mu.
+func (m *Manager) rememberFailureLocked(dir string, err error) {
+	now := m.opts.Now()
+	if _, ok := m.failed[dir]; !ok && len(m.failed) >= maxNegativeEntries {
+		oldest := ""
+		for d, f := range m.failed {
+			if !now.Before(f.until) {
+				delete(m.failed, d)
+				continue
+			}
+			if oldest == "" || f.until.Before(m.failed[oldest].until) {
+				oldest = d
+			}
+		}
+		if len(m.failed) >= maxNegativeEntries && oldest != "" {
+			delete(m.failed, oldest)
+		}
+	}
+	m.failed[dir] = openFailure{err: err, until: now.Add(negativeCacheTTL)}
 }
 
 // lruIdleLocked returns the least-recently-used idle open handle, or nil. The

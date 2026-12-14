@@ -24,9 +24,9 @@ package wsrationalecache
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
@@ -94,10 +94,23 @@ const (
 type Manager struct {
 	opts Options
 
+	// open opens a store; tests wrap it to count opens.
+	open func(context.Context, string) (*store, error)
+	// lazy gates onIncomplete (Options.LazyBackfill or EnableLazyBackfill).
+	lazy atomic.Bool
+	// bgCtx bounds every backfill; Close cancels it, then waits on bgWG.
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
+
 	mu      sync.Mutex
 	closed  bool
 	handles map[string]*handle
 	useSeq  uint64
+	// backfilling is the single backfill slot (lazy or Warm).
+	backfilling bool
+	// failed is the bounded negative cache of permanent open failures.
+	failed map[string]openFailure
 }
 
 // NewManager returns a Manager; it opens nothing until first use.
@@ -123,7 +136,13 @@ func NewManager(opts Options) *Manager {
 	if opts.Log == nil {
 		opts.Log = io.Discard
 	}
-	return &Manager{opts: opts, handles: map[string]*handle{}}
+	if opts.Owner == "" {
+		opts.Owner = defaultOwner()
+	}
+	m := &Manager{opts: opts, open: openStore, handles: map[string]*handle{}, failed: map[string]openFailure{}}
+	m.lazy.Store(opts.LazyBackfill)
+	m.bgCtx, m.bgCancel = context.WithCancel(context.Background())
+	return m
 }
 
 // Source binds the manager to a per-call git runner (the caller's
@@ -135,43 +154,10 @@ func (m *Manager) Source(runner wsgit.StdinStreamRunner) wsrationale.CommitSourc
 	return source{m: m, runner: runner}
 }
 
-// EnableLazyBackfill lets later queries that find a large gap start a
-// detached backfill. The daemon calls it after its delayed warm-up.
-//
-// Minimal stub: lazy backfill is not implemented yet, so this is a no-op.
-func (m *Manager) EnableLazyBackfill() {}
-
-// Warm brings root's clone cache to completeness for root's HEAD in ctx,
-// taking both backfill leases and committing resumable chunks. It returns nil
-// at once when the cache is already complete for HEAD and ErrLeaseHeld when
-// another owner is backfilling.
-//
-// Minimal stub: it runs the full sync inline (ignoring DeltaLimit, chunked
-// commits) WITHOUT taking either lease; the lease-guarded backfill replaces it.
-func (m *Manager) Warm(ctx context.Context, runner wsgit.StdinStreamRunner, root string) error {
-	if runner == nil {
-		runner = wsgit.ExecRunner{}
-	}
-	st, release, err := m.syncHead(ctx, runner, root, -1)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if st.complete {
-		return nil
-	}
-	missing, err := st.store.missing(ctx, st.order)
-	if err != nil {
-		return err
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("wsrationalecache: %d commits still missing after sync", len(missing))
-	}
-	return st.store.recordTip(ctx, st.head, st.fp, len(st.order), m.opts.Now())
-}
-
-// Close cancels background backfills, waits for them, and closes every open
-// handle. Close is idempotent; later calls return ErrClosed.
+// Close marks the Manager closed (later triggers are no-ops and calls return
+// ErrClosed), cancels running backfills and waits for them, then closes every
+// open handle. A backfill still holding a handle finishes with it (including
+// its lease release) before the handle closes. Close is idempotent.
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	if m.closed {
@@ -186,6 +172,8 @@ func (m *Manager) Close() error {
 	}
 	m.handles = nil
 	m.mu.Unlock()
+	m.bgCancel()
+	m.bgWG.Wait()
 	var errs []error
 	for _, h := range hs {
 		<-h.ready // an in-flight open is bounded by busy_timeout and its ctx
@@ -195,11 +183,6 @@ func (m *Manager) Close() error {
 	}
 	return errors.Join(errs...)
 }
-
-// onIncomplete runs when a query finds more than DeltaLimit missing commits
-// and answers through the bounded git scan instead. It must never block the
-// query. No-op until the lease-guarded lazy backfill lands.
-func (m *Manager) onIncomplete(root string, runner wsgit.StdinStreamRunner) {}
 
 type source struct {
 	m      *Manager
