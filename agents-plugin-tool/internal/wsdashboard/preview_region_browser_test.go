@@ -52,6 +52,7 @@ func TestPreviewRegionBrowser(t *testing.T) {
 		"frame_electron", "frame_busy", "frame_busy_timeout", "frame_cancel", "frame_legacy",
 		"coalesced_drag", "clear_note", "frame_clip", "frame_embed_clip",
 		"frame_deep_dom", "frame_multi_items", "frame_center_gap", "frame_secondary",
+		"image_annotate", "frame_annotate",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -186,6 +187,18 @@ async function select(c, x0, y0, x1, y1) {
   await drag(x0, y0, x1, y1);
   await note().waitFor({ state: 'visible' });
   return box(c);
+}
+async function selectViaStep2(c, x0, y0, x1, y1) {
+  await drag(x0, y0, x1, y1);
+  await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+  await c.locator('[data-annotate-action="next"]').click();
+  await note().waitFor({ state: 'visible' });
+  return box(c);
+}
+async function backToEdit(c) {
+  await note().locator('.pv-rc-reselect').click();
+  await wait(async () => await note().count() === 0, 'note closed on Back to edit');
+  await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
 }
 async function reselect(c) {
   await note().locator('.pv-rc-reselect').click();
@@ -470,10 +483,13 @@ const tests = {
     assert.equal(measured.rendered.filter(x => x === 'read').length, 10, JSON.stringify(measured));
     assert.equal(measured.rendered.filter(x => x === 'write').length, 4, JSON.stringify(measured));
     assert(!measured.rendered.slice(measured.rendered.indexOf('write')).includes('read'), 'all geometry reads precede writes');
-    await note().waitFor({ state: 'visible' });
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    assert.equal(await note().count(), 0, 'Step 2 Draw keeps capture note closed');
     const b = await box(c);
     near(b.w, 110, 'cancel flushes final width');
     near(b.h, 70, 'cancel flushes final height');
+    await c.locator('[data-annotate-action="next"]').click();
+    await note().waitFor({ state: 'visible' });
     const sent = await attachFrame();
     const wire = await captureWire(sent.text);
     assert.equal(wire.card, 'image');
@@ -484,24 +500,37 @@ const tests = {
     const c = await openSession(pngName);
     await startCamera(c);
     const img = await rectOf(c, '.pv-img img');
-    const draw = () => select(c, img.x + 20, img.y + 20, img.x + 90, img.y + 80);
-    await draw();
+    await drag(img.x + 20, img.y + 20, img.x + 90, img.y + 80);
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    const initialBox = await box(c);
+    await c.locator('[data-annotate-action="next"]').click();
+    await note().waitFor({ state: 'visible' });
+    assert.equal(await note().locator('.pv-rc-reselect').textContent(), await ko('js.capture.annotate.back'));
     await note().locator('.bpc-input').fill('erase this note');
-    await reselect(c);
-    await draw();
+    await backToEdit(c);
+    assert.deepEqual(await box(c), initialBox, 'Back to edit preserves selection box');
+    await c.locator('[data-annotate-action="next"]').click();
+    await note().waitFor({ state: 'visible' });
     assert.equal(await note().locator('.bpc-input').inputValue(), 'erase this note');
     await note().locator('.bpc-input').fill('');
-    await reselect(c);
-    await draw();
-    assert.equal(await note().locator('.bpc-input').inputValue(), '', 'cleared note stays empty after reselect');
+    await backToEdit(c);
+    assert.deepEqual(await box(c), initialBox, 'Back to edit preserves selection box after clear');
+    await c.locator('[data-annotate-action="next"]').click();
+    await note().waitFor({ state: 'visible' });
+    assert.equal(await note().locator('.bpc-input').inputValue(), '', 'cleared note stays empty after Back to edit');
     const sent = await attachFrame();
     assert.equal((await captureWire(sent.text)).note, '');
   },
   async frame_clip() {
     const target = await captureStub('local', 'ok');
     const { c } = await frameSetup();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    await c.locator('[data-annotate-action="next"]').click();
     await settled();
-    await reselect(c);
+    await note().waitFor({ state: 'visible' });
+    await backToEdit(c);
+    await tab.keyboard.press('Escape');
+    await noCapture(c);
     await page.evaluate(() => {
       const body = previewTestCard.body, wrap = document.createElement('div');
       wrap.id = 'region-clip';
@@ -514,18 +543,25 @@ const tests = {
       body.style.cssText = 'width:800px;height:300px;flex:none';
     });
     await frames();
+    await startCamera(c);
     for (const axis of ['both', 'x']) {
       if (axis === 'x') {
-        await reselect(c);
+        await backToEdit(c);
+        await tab.keyboard.press('Escape');
+        await noCapture(c);
         await page.evaluate(() => {
           const wrap = document.getElementById('region-clip');
           wrap.style.overflowX = 'clip'; wrap.style.overflowY = 'visible'; wrap.style.height = '40px';
         });
         await frames();
+        await startCamera(c);
       }
       const fr = await rectOf(c, '.pv-sand-stage > iframe'), clip = await rectOf(c, '#region-clip');
       await drag(fr.x + 15, fr.y + 12, fr.x + 500, fr.y + (axis === 'x' ? 100 : 250));
+      await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+      await c.locator('[data-annotate-action="next"]').click();
       await settled();
+      await note().waitFor({ state: 'visible' });
       const b = await box(c), st = await captureState(target), r = st.calls[st.calls.length - 1].rect, metadata = (await result()).rect;
       assert(b.r <= clip.r + 0.01, 'drawable bounds clip above card body');
       assert(r.x >= clip.x - 1 && r.x + r.width <= clip.r + 1, 'native capture stays inside the visible x intersection');
@@ -544,7 +580,13 @@ const tests = {
   async frame_embed_clip() {
     const target = await captureStub('outer', 'ok');
     const { c, r } = await frameSetup();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    await c.locator('[data-annotate-action="next"]').click();
     await settled();
+    await note().waitFor({ state: 'visible' });
+    await backToEdit(c);
+    await c.locator('[data-annotate-action="adjust"]').click();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="adjust"]').waitFor();
     const clip = await tab.locator('iframe.sframe.on').evaluate((el, r) => {
       // Resize the existing parent instead of reparenting a live iframe,
       // which reloads its browsing context.
@@ -558,7 +600,9 @@ const tests = {
     }, r);
     await frames();
     await syntheticAdjust(20);
+    await c.locator('[data-annotate-action="next"]').click();
     await settled();
+    await assertCaptureRestored(c, target);
     const calls = (await captureState(target)).calls, native = calls[calls.length - 1].rect;
     assert(native.x + native.width <= clip.r + 1 && native.y + native.height <= clip.b + 1, 'embedding frame parent clips native capture');
     const metadata = (await result()).rect;
@@ -869,6 +913,9 @@ const tests = {
     frameOffset = await tab.locator('iframe.sframe.on').boundingBox();
     frameOffset.x += 3; frameOffset.y += 3;
     const { c } = await frameSetup();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    assert.equal((await captureState(target)).calls.length, 0, 'native capture deferred until Next');
+    await c.locator('[data-annotate-action="next"]').click();
     await settled();
     await assertCaptureRestored(c, target);
     const expected = await page.evaluate(() => {
@@ -878,14 +925,19 @@ const tests = {
     });
     assert.deepEqual((await captureState(target)).calls[0].rect, expected);
     await note().locator('.bpc-input').fill('keep typed note');
-    const popup = await note().elementHandle();
-    // Three replacements while the first native request is held collapse
-    // to the latest, with no concurrent native IPC.
+    // Three resize+Next replacements while the first native request is held
+    // collapse to the latest, with no concurrent native IPC.
     await target.evaluate(() => { captureStub.mode = 'hold'; });
+    await backToEdit(c);
+    await c.locator('[data-annotate-action="adjust"]').click();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="adjust"]').waitFor();
     await adjust(c, 10);
+    await c.locator('[data-annotate-action="next"]').click();
     await wait(async () => (await captureState(target)).active === 1, 'native capture held');
     await syntheticAdjust(15);
+    await page.evaluate(() => previewTestCard._pvRegion.layer.querySelector('[data-annotate-action="next"]').click());
     await syntheticAdjust(20);
+    await page.evaluate(() => previewTestCard._pvRegion.layer.querySelector('[data-annotate-action="next"]').click());
     assert.equal((await captureState(target)).calls.length, 2, 'intermediate requests wait');
     const latestWidth = await page.evaluate(() => {
       const r = previewTestCard._pvRegion.rect(), f = window.frameElement, b = f.getBoundingClientRect();
@@ -896,9 +948,9 @@ const tests = {
     await assertCaptureRestored(c, target);
     const st = await captureState(target);
     assert.equal(st.calls.length, 3, 'intermediate captures collapse');
+    assert.equal(st.peak, 1, 'no concurrent native IPC');
     assert.equal(st.calls[2].rect.width, latestWidth);
     assert.equal(await note().locator('.bpc-input').inputValue(), 'keep typed note');
-    assert(await popup.evaluate(el => el.isConnected), 'popover stays mounted');
     await wait(() => note().locator('.pv-rc-thumb-img').evaluate(i => i.complete && i.naturalWidth > 0), 'latest thumbnail decoded');
     const size = await note().locator('.pv-rc-thumb-img').evaluate(i => [i.naturalWidth, i.naturalHeight]);
     assert.deepEqual(size, [st.calls[2].rect.width * 2, st.calls[2].rect.height * 2]);
@@ -912,6 +964,8 @@ const tests = {
   async frame_busy() {
     const target = await captureStub('local', 'busy');
     const { c } = await frameSetup();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    await c.locator('[data-annotate-action="next"]').click();
     await settled();
     assert.equal((await result()).raster, 'ok');
     assert.equal((await captureState(target)).calls.length, 2, 'busy retried');
@@ -922,8 +976,15 @@ const tests = {
   async frame_busy_timeout() {
     const target = await captureStub('local', 'always-busy');
     const { c } = await frameSetup();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    const b = await box(c);
+    await drag(b.x + 15, b.y + 15, b.x + b.w - 15, b.y + 15);
+    assert.equal(await page.evaluate(() => previewTestCard._pvRegion.annotate.hasStrokes()), true, 'stroke recorded before Next');
+    await c.locator('[data-annotate-action="next"]').click();
     await settled();
     assert.equal((await result()).raster, 'capture-failed');
+    assert.equal(await page.evaluate(() => previewTestCard._pvRegion.annotate.hasStrokes()), false, 'strokes silently dropped on capture-failed');
+    assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.rasterfailed'));
     const st = await captureState(target);
     assert(st.calls.length > 1 && st.calls.length < 20, 'bounded busy retry count ' + st.calls.length);
     await assertCaptureRestored(c, target);
@@ -934,6 +995,8 @@ const tests = {
   async frame_cancel() {
     const target = await captureStub('local', 'hold');
     const { c } = await frameSetup();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    await c.locator('[data-annotate-action="next"]').click();
     await wait(async () => (await captureState(target)).active === 1, 'native capture entered');
     // Camera exit via the keyboard while chrome is hidden must cancel the
     // UI wait and restore chrome without publishing the eventual PNG.
@@ -969,7 +1032,7 @@ const tests = {
       return el.querySelector('.pv-rc-layer').contains(document.elementFromPoint(r.x + 20, r.y + 20));
     });
     assert(hit, 'drag starts on the capture overlay above the maximized preview');
-    await select(p, img.x + 20, img.y + 20, img.x + 90, img.y + 80);
+    await selectViaStep2(p, img.x + 20, img.y + 20, img.x + 90, img.y + 80);
     const stacking = await note().evaluate(el => {
       const r = el.getBoundingClientRect();
       const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
@@ -1023,7 +1086,7 @@ const tests = {
     const g = await globalCard(pngName);
     await startCamera(g);
     const img = await rectOf(g, '.pv-img img');
-    await select(g, img.x + 10, img.y + 10, img.x + 60, img.y + 50);
+    await selectViaStep2(g, img.x + 10, img.y + 10, img.x + 60, img.y + 50);
     await page.evaluate(() => WsPreview.unmount());
     await noCapture(g);
     assert.equal(await note().count(), 0, 'capture note closed');
@@ -1041,8 +1104,10 @@ const tests = {
     await startCamera(c);
     const img = await rectOf(c, '.pv-img img');
     assert(img.w === 200 && img.h === 150, 'natural-size image: ' + JSON.stringify(img));
-    // Draw, with the far corner dragged out of the image.
-    let b = await select(c, img.x + 20, img.y + 20, img.x + 400, img.y + 400);
+    // Draw, with the far corner dragged out of the image -> enters Step 2 Draw.
+    await drag(img.x + 20, img.y + 20, img.x + 400, img.y + 400);
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    let b = await box(c);
     near(b.x, img.x + 20, 'draw left'); near(b.y, img.y + 20, 'draw top');
     near(b.r, img.r, 'draw clamps right'); near(b.b, img.b, 'draw clamps bottom');
     assert.equal(await page.locator('.pv-rc-dims').textContent(), '180 × 130 px');
@@ -1050,11 +1115,25 @@ const tests = {
     const keep = await box(c);
     await drag(img.x + 5, img.y + 5, img.x + 6, img.y + 6);
     assert.deepEqual(await box(c), keep, 'tiny drag ignored');
+    // Switch to Adjust mode to exercise handles, shrink, move, and scrolled body.
+    await c.locator('[data-annotate-action="adjust"]').click();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="adjust"]').waitFor();
+    const freshAdjust = async (x0, y0, x1, y1) => {
+      await tab.keyboard.press('Escape');
+      await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+      await tab.keyboard.press('Escape');
+      await noCapture(c);
+      await startCamera(c);
+      await drag(x0, y0, x1, y1);
+      await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+      await c.locator('[data-annotate-action="adjust"]').click();
+      await c.locator('[data-pv-capture-layer][data-annotate-mode="adjust"]').waitFor();
+      return box(c);
+    };
     // Every handle class clamps its own edges and leaves the others alone.
     const out = { n: [0, -300], s: [0, 300], e: [300, 0], w: [-300, 0], ne: [300, -300], nw: [-300, -300], se: [300, 300], sw: [-300, 300] };
     for (const h of Object.keys(out)) {
-      await reselect(c);
-      const s = await select(c, img.x + 60, img.y + 50, img.x + 120, img.y + 100);
+      const s = await freshAdjust(img.x + 60, img.y + 50, img.x + 120, img.y + 100);
       const hb = await rectOf(c, '.pv-rc-handle.h-' + h);
       const cx = hb.x + hb.w / 2, cy = hb.y + hb.h / 2;
       await drag(cx, cy, cx + out[h][0], cy + out[h][1]);
@@ -1065,14 +1144,12 @@ const tests = {
       near(b.r, h.includes('e') ? img.r : s.r, h + ' right');
     }
     // Shrinking stops at MIN_SELECTION.
-    await reselect(c);
-    let s = await select(c, img.x + 60, img.y + 50, img.x + 120, img.y + 100);
+    let s = await freshAdjust(img.x + 60, img.y + 50, img.x + 120, img.y + 100);
     let hb = await rectOf(c, '.pv-rc-handle.h-e');
     await drag(hb.x + hb.w / 2, hb.y + hb.h / 2, hb.x - 200, hb.y + hb.h / 2);
     near((await box(c)).w, 4, 'min width');
     // Moving by the grip and by the interior clamps inside the content.
-    await reselect(c);
-    s = await select(c, img.x + 60, img.y + 50, img.x + 120, img.y + 100);
+    s = await freshAdjust(img.x + 60, img.y + 50, img.x + 120, img.y + 100);
     const grip = await rectOf(c, '.pv-rc-grip');
     await drag(grip.x + grip.w / 2, grip.y + grip.h / 2, grip.x + 500, grip.y + 500);
     b = await box(c);
@@ -1096,8 +1173,11 @@ const tests = {
     near(now.x, moved.x, 'selection follows the scrolled image');
     near(now.y, moved.y, 'selection follows the scrolled image (top)');
     await shot(c, 'region-draw');
+    // Esc in Adjust returns to Draw (stays open); Esc in Draw closes capture.
     await tab.keyboard.press('Escape');
-    await wait(async () => await note().count() === 0, 'note closed by Esc');
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    assert.equal(await layer(c).count(), 1, 'Esc from Adjust returns to Draw without closing');
+    await tab.keyboard.press('Escape');
     await noCapture(c);
   },
   async crop() {
@@ -1112,7 +1192,7 @@ const tests = {
     const img = await rectOf(c, '.pv-img img');
     const content = { x: img.x, y: img.y + 90, r: img.r, b: img.y + 150 };
     // Drag from beyond the content's bottom-right to its middle, above the letterbox.
-    const b = await select(c, img.r + 8, img.b - 20, content.x + 121, img.y + 10);
+    const b = await selectViaStep2(c, img.r + 8, img.b - 20, content.x + 121, img.y + 10);
     near(b.y, content.y, 'clamped to content top'); near(b.b, content.b, 'clamped to content bottom');
     near(b.r, content.r, 'clamped to content right');
     const dims = await page.locator('.pv-rc-dims').textContent();
@@ -1161,9 +1241,21 @@ const tests = {
     // Esc with no selection leaves camera mode.
     await tab.keyboard.press('Escape');
     await noCapture(c);
+    // Drag -> Adjust -> Esc returns to Draw (stays open) -> Esc in Draw exits.
     await startCamera(c);
     const img = await rectOf(c, '.pv-img img');
-    await select(c, img.x + 20, img.y + 20, img.x + 90, img.y + 80);
+    await drag(img.x + 20, img.y + 20, img.x + 90, img.y + 80);
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    await c.locator('[data-annotate-action="adjust"]').click();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="adjust"]').waitFor();
+    await tab.keyboard.press('Escape');
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    assert.equal(await layer(c).count(), 1, 'Esc in Adjust returns to Draw without closing');
+    await tab.keyboard.press('Escape');
+    await noCapture(c);
+    // Drag -> Next -> note -> type 'discard me' -> Esc exits & attaches nothing.
+    await startCamera(c);
+    await selectViaStep2(c, img.x + 20, img.y + 20, img.x + 90, img.y + 80);
     await page.locator('.bpc-pop[data-kind="capture-note"] .bpc-input').fill('discard me');
     await tab.keyboard.press('Escape');
     await wait(async () => await note().count() === 0, 'note closed');
@@ -1174,6 +1266,116 @@ const tests = {
     await camera(c).click();
     await noCapture(c);
     assert.equal(await sessionCard().isVisible(), true, 'card stays open');
+  },
+  async image_annotate() {
+    const c = await openSession(pngName);
+    await startCamera(c);
+    const img = await rectOf(c, '.pv-img img');
+    // Drag over the green right half of pngName (#ff0000 left / #00ff00 right).
+    await drag(img.x + 105, img.y + 10, img.x + 195, img.y + 140);
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"][data-annotate-tool="pen"]').waitFor();
+    assert.equal(await c.evaluate(el =>
+      Array.from(el.querySelectorAll('.pv-rc-handle, .pv-rc-grip')).every(n => getComputedStyle(n).display === 'none')
+    ), true, 'Draw mode hides handles and grip');
+    await shot(c, 'region-annotate-draw-dark');
+
+    const b = await box(c);
+    // Draw a blue (#0A84FF, width 8) stroke and a white (#FFFFFF, width 4) stroke.
+    await c.locator('[data-annotate-color="#0A84FF"]').click();
+    await c.locator('[data-annotate-width="8"]').click();
+    await drag(b.x + 15, b.y + 35, b.x + b.w - 15, b.y + 35);
+    await c.locator('[data-annotate-color="#FFFFFF"]').click();
+    await c.locator('[data-annotate-width="4"]').click();
+    await drag(b.x + 15, b.y + 95, b.x + b.w - 15, b.y + 95);
+    assert.equal(await page.evaluate(() => previewTestCard._pvRegion.annotate.strokes().length), 2);
+
+    // Switch to Adjust mode, nudge box slightly keeping strokes anchored.
+    await c.locator('[data-annotate-action="adjust"]').click();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="adjust"]').waitFor();
+    await shot(c, 'region-annotate-adjust-dark');
+    await drag(b.x + 6, b.y + 6, b.x + 10, b.y + 10);
+    const nudged = await box(c);
+    near(nudged.x, b.x + 4, 'nudged x');
+    assert.equal(await page.evaluate(() => previewTestCard._pvRegion.annotate.strokes().length), 2, 'Adjust preserves anchored strokes');
+
+    // Erase the white stroke with Eraser and verify Ctrl+Z / Ctrl+Y.
+    await c.locator('[data-annotate-action="eraser"]').click();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"][data-annotate-tool="eraser"]').waitFor();
+    await drag(b.x + b.w / 2, b.y + 85, b.x + b.w / 2, b.y + 105);
+    assert.equal(await page.evaluate(() => previewTestCard._pvRegion.annotate.strokes().length), 1, 'white stroke erased');
+    await tab.keyboard.press('Control+z');
+    await wait(() => page.evaluate(() => previewTestCard._pvRegion.annotate.strokes().length === 2), 'Ctrl+Z restores white stroke');
+    await tab.keyboard.press('Control+y');
+    await wait(() => page.evaluate(() => previewTestCard._pvRegion.annotate.strokes().length === 1), 'Ctrl+Y re-erases white stroke');
+
+    // Next -> verify Back to edit label -> screenshot -> Back to edit keeps selection & stroke.
+    await c.locator('[data-annotate-action="next"]').click();
+    await note().waitFor({ state: 'visible' });
+    assert.equal(await note().locator('.pv-rc-reselect').textContent(), await ko('js.capture.annotate.back'));
+    await shot(note(), 'region-annotate-note-dark');
+    await backToEdit(c);
+    assert.deepEqual(await box(c), nudged, 'Back to edit keeps nudged selection');
+    assert.deepEqual(await page.evaluate(() => previewTestCard._pvRegion.annotate.strokes().map(s => s.color)), ['#0A84FF'], 'Back to edit keeps blue stroke');
+
+    // Switch theme to light and capture region-annotate-draw-light.
+    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+    await frames();
+    await shot(c, 'region-annotate-draw-light');
+
+    // Next -> Attach -> decode attached PNG and verify blue stroke pixels on green background without erased white stroke.
+    await c.locator('[data-annotate-action="next"]').click();
+    await note().waitFor({ state: 'visible' });
+    await attachFrame('annotated image');
+    const decoded = await page.evaluate(async () => {
+      const urls = captureTest.images().map(i => i.url);
+      const im = new Image(); im.src = urls[0]; await im.decode();
+      const cv = document.createElement('canvas'); cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+      const g = cv.getContext('2d'); g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, cv.width, cv.height).data;
+      let green = 0, blue = 0, white = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], gr = d[i + 1], bl = d[i + 2];
+        if (r < 50 && gr > 200 && bl < 50) green++;
+        if (bl > 200 && r < 80) blue++;
+        if (r > 200 && gr > 200 && bl > 200) white++;
+      }
+      return { n: urls.length, green, blue, white };
+    });
+    assert.equal(decoded.n, 1);
+    assert(decoded.green > 0, 'green background present: ' + JSON.stringify(decoded));
+    assert(decoded.blue > 0, 'blue stroke baked onto PNG: ' + JSON.stringify(decoded));
+    assert.equal(decoded.white, 0, 'erased white stroke absent: ' + JSON.stringify(decoded));
+  },
+  async frame_annotate() {
+    const target = await captureStub('local', 'ok');
+    const { c } = await frameSetup();
+    await c.locator('[data-pv-capture-layer][data-annotate-mode="draw"]').waitFor();
+    assert.equal((await captureState(target)).calls.length, 0, 'native capture deferred until Next');
+    await c.locator('[data-annotate-color="#FF3B30"]').click();
+    await c.locator('[data-annotate-width="8"]').click();
+    const b = await box(c);
+    await drag(b.x + 15, b.y + b.h / 2, b.x + b.w - 15, b.y + b.h / 2);
+    assert.equal(await page.evaluate(() => previewTestCard._pvRegion.annotate.strokes().length), 1);
+    await c.locator('[data-annotate-action="next"]').click();
+    await settled();
+    await assertCaptureRestored(c, target);
+    assert.equal((await captureState(target)).calls.length, 1);
+    await attachFrame('annotated frame');
+    const decoded = await page.evaluate(async () => {
+      const urls = captureTest.images().map(i => i.url);
+      const im = new Image(); im.src = urls[0]; await im.decode();
+      const cv = document.createElement('canvas'); cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+      const g = cv.getContext('2d'); g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, cv.width, cv.height).data;
+      let red = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i] > 200 && d[i + 1] < 100 && d[i + 2] < 100) red++;
+      }
+      return { n: urls.length, w: cv.width, h: cv.height, red };
+    });
+    assert.equal(decoded.n, 1);
+    assert(Math.abs(decoded.w - b.w * 2) <= 4 && Math.abs(decoded.h - b.h * 2) <= 4, '2x native frame dimensions: ' + JSON.stringify(decoded));
+    assert(decoded.red > 0, 'red stroke baked onto captured frame PNG: ' + JSON.stringify(decoded));
   },
   async frame() {
     const c = await openSession(htmlName);

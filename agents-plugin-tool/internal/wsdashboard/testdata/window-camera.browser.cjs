@@ -908,19 +908,20 @@ const scenarios = {
     await tab.waitForFunction(() => document.documentElement.hasAttribute('data-fpopover'));
     await shot(tab, 'flow-overlay');
     const fb = await el.boundingBox();
-    // Draw.
+    // Draw -> enters Step 2 Draw mode (toolbar visible, handles/grip hidden, note closed).
     await drag(tab, fb, [fb.width * 0.3, fb.height * 0.3], [fb.width * 0.3 + 160, fb.height * 0.3 + 90]);
-    await note(frame).waitFor();
+    await frame.locator('.wcam-layer[data-annotate-mode="draw"][data-annotate-tool="pen"]').waitFor();
+    await frame.locator('.wcam-layer .pv-rc-atoolbar[role="toolbar"]').waitFor({ state: 'visible' });
+    assert.equal(await note(frame).count(), 0, 'Step 2 Draw keeps capture note closed');
+    assert.equal(await frame.evaluate(() =>
+      Array.from(document.querySelectorAll('.wcam-layer .pv-rc-handle, .wcam-layer .pv-rc-grip'))
+        .every(el => getComputedStyle(el).display === 'none')
+    ), true, 'Step 2 Draw hides resize handles and move grip');
     const r1 = await selBox(frame);
     assert(Math.abs(r1.w - 160) <= 1 && Math.abs(r1.h - 90) <= 1, 'drawn ' + JSON.stringify(r1));
-    const recip = await note(frame).locator('[data-wcam-recipient]').textContent();
-    assert.match(recip, /^To \S/, 'note names the pinned recipient');
-    assert.deepEqual(await frame.evaluate(() => ({
-      rid: document.documentElement.getAttribute('data-rid'), popup: BoardPopupComposer.shared().currentTarget().kind
-    })), { rid: 'livesession', popup: 'capture-note' }, 'the pinned session uses the real shared popup');
-    assert.equal(await note(frame).locator('.wcam-chip-src').textContent(), 'Werkschaft');
-    await note(frame).locator('.pv-rc-thumb-img').waitFor();
-    await shot(tab, 'flow-note');
+    // Switch to Adjust mode to move from the box center and resize from SE handle.
+    await frame.locator('.wcam-layer [data-annotate-action="adjust"]').click();
+    await frame.locator('.wcam-layer[data-annotate-mode="adjust"]').waitFor();
     // Move from the box center.
     await drag(tab, fb, [r1.x + r1.w / 2, r1.y + r1.h / 2], [r1.x + r1.w / 2 + 40, r1.y + r1.h / 2 + 25]);
     const r2 = await selBox(frame);
@@ -930,17 +931,36 @@ const scenarios = {
     await drag(tab, { x: 0, y: 0 }, [se.x + se.width / 2, se.y + se.height / 2], [se.x + se.width / 2 + 30, se.y + se.height / 2 + 20]);
     const r3 = await selBox(frame);
     assert(Math.abs(r3.w - r2.w - 30) <= 1 && Math.abs(r3.h - r2.h - 20) <= 1 && Math.abs(r3.x - r2.x) <= 1, 'resized ' + JSON.stringify([r2, r3]));
-    // Text survives reselect; a deliberate clear survives too.
+    // Click Next to open capture note.
+    await frame.locator('.wcam-layer [data-annotate-action="next"]').click();
+    await frame.locator('.wcam-layer[data-annotate-mode="note"]').waitFor();
+    await note(frame).waitFor();
+    assert.equal(await note(frame).locator('.pv-rc-reselect').textContent(), 'Back to edit');
+    const recip = await note(frame).locator('[data-wcam-recipient]').textContent();
+    assert.match(recip, /^To \S/, 'note names the pinned recipient');
+    assert.deepEqual(await frame.evaluate(() => ({
+      rid: document.documentElement.getAttribute('data-rid'), popup: BoardPopupComposer.shared().currentTarget().kind
+    })), { rid: 'livesession', popup: 'capture-note' }, 'the pinned session uses the real shared popup');
+    assert.equal(await note(frame).locator('.wcam-chip-src').textContent(), 'Werkschaft');
+    await note(frame).locator('.pv-rc-thumb-img').waitFor();
+    await shot(tab, 'flow-note');
+    // Text survives Back to edit -> Next (preserving selection); a deliberate clear survives too.
     await note(frame).locator('.bpc-input').fill('keep this');
     await note(frame).locator('.pv-rc-reselect').click();
     assert.equal(await note(frame).count(), 0);
-    assert.equal(await selBox(frame), null, 'reselect clears the selection');
-    await drag(tab, fb, [100, 120], [300, 260]);
+    await frame.locator('.wcam-layer[data-annotate-mode="draw"]').waitFor();
+    const backSel1 = await selBox(frame);
+    assert(backSel1 && Math.abs(backSel1.w - r3.w) <= 1 && Math.abs(backSel1.h - r3.h) <= 1, 'Back to edit keeps selection: ' + JSON.stringify([r3, backSel1]));
+    await frame.locator('.wcam-layer [data-annotate-action="next"]').click();
     await note(frame).waitFor();
     assert.equal(await note(frame).locator('.bpc-input').inputValue(), 'keep this');
     await note(frame).locator('.bpc-input').fill('');
     await note(frame).locator('.pv-rc-reselect').click();
-    await drag(tab, fb, [120, 140], [340, 300]);
+    assert.equal(await note(frame).count(), 0);
+    await frame.locator('.wcam-layer[data-annotate-mode="draw"]').waitFor();
+    const backSel2 = await selBox(frame);
+    assert(backSel2 && Math.abs(backSel2.w - r3.w) <= 1 && Math.abs(backSel2.h - r3.h) <= 1, 'Back to edit keeps selection after clear');
+    await frame.locator('.wcam-layer [data-annotate-action="next"]').click();
     await note(frame).waitFor();
     assert.equal(await note(frame).locator('.bpc-input').inputValue(), '', 'a deliberate clear is preserved');
     const sel = await selBox(frame);
@@ -1032,6 +1052,253 @@ const scenarios = {
     const log = await tab.evaluate(() => __camMock.log);
     assert.deepEqual(log[log.length - 1], ['cancel', id], 'Apply releases the host freeze with cancel(id)');
     assert.equal(log.filter(e => e[0] === 'cancel').length, 1, 'released exactly once');
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  },
+
+  // Step 2 annotation mode at DSF=2 across dark & light themes: Draw, Adjust,
+  // Esc transitions, Eraser, Undo/Redo, Clear + Undo, toolbar bounds/WCAG
+  // contrast, DPR 2x stroke compositing into PNG, and Draw-mode Esc cancel.
+  async annotate(browser) {
+    const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true }, { width: 1280, height: 800, dsf: 2 });
+    await exposeCameraDraft(tab);
+    await tab.goto(base + '/s/livesession');
+    const { el, frame } = await sessionFrame(tab);
+    await ready(tab);
+    await watchCameraDraft(frame);
+
+    // Seed a neutral dark panel inside the frame so the frozen screenshot has
+    // deterministic pixels under the selection without existing red/blue art.
+    await frame.evaluate(() => {
+      const panel = document.createElement('div');
+      panel.id = 'annotate-backdrop';
+      panel.style.cssText = 'position:fixed;left:140px;top:120px;width:440px;height:300px;background:#1e2024;border-radius:10px;z-index:10';
+      document.body.prepend(panel);
+    });
+
+    const inspectToolbar = async label => {
+      const m = await frame.evaluate(() => {
+        const layer = document.querySelector('.wcam-layer');
+        const tb = layer.querySelector('.pv-rc-atoolbar[role="toolbar"]');
+        const bar = layer.querySelector('.wcam-bar');
+        const tr = tb.getBoundingClientRect(), br = bar.getBoundingClientRect();
+        const handlesHidden = Array.from(layer.querySelectorAll('.pv-rc-handle, .pv-rc-grip'))
+          .every(n => getComputedStyle(n).display === 'none');
+        const buttonsClipped = Array.from(tb.querySelectorAll('button')).some(b => {
+          const r = b.getBoundingClientRect();
+          return r.left < tr.left - 0.5 || r.right > tr.right + 0.5 || r.top < tr.top - 0.5 || r.bottom > tr.bottom + 0.5;
+        });
+        const sample = (bg, fg) => {
+          const cv = document.createElement('canvas');
+          cv.width = 1; cv.height = 1;
+          const g = cv.getContext('2d');
+          g.fillStyle = bg; g.fillRect(0, 0, 1, 1);
+          if (fg) { g.fillStyle = fg; g.fillRect(0, 0, 1, 1); }
+          return Array.from(g.getImageData(0, 0, 1, 1).data);
+        };
+        const lum = ([r, g, b]) => {
+          const f = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (c1, c2) => {
+          const l1 = lum(c1), l2 = lum(c2);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
+        const tbStyle = getComputedStyle(tb);
+        const tbBg = sample('rgb(10, 11, 14)', tbStyle.backgroundColor);
+        const adj = tb.querySelector('[data-annotate-action="adjust"]');
+        const next = tb.querySelector('[data-annotate-action="next"]');
+        const adjFg = sample(tbBg.slice(0, 3).map(v => v).join(',').replace(/^/, 'rgb(') + ')', getComputedStyle(adj).color);
+        const nextStyle = getComputedStyle(next);
+        const nextBg = sample('rgb(' + tbBg.slice(0, 3).join(',') + ')', nextStyle.backgroundColor);
+        const nextFg = sample('rgb(' + nextBg.slice(0, 3).join(',') + ')', nextStyle.color);
+        return {
+          mode: layer.getAttribute('data-annotate-mode'),
+          handlesHidden,
+          tbVisible: !tb.hidden && getComputedStyle(tb).display !== 'none',
+          tr: { l: tr.left, r: tr.right, t: tr.top, b: tr.bottom },
+          brBottom: br.bottom,
+          vw: innerWidth, vh: innerHeight,
+          overX: tb.scrollWidth - tb.clientWidth,
+          overY: tb.scrollHeight - tb.clientHeight,
+          buttonsClipped,
+          adjContrast: ratio(adjFg, tbBg),
+          nextContrast: ratio(nextFg, nextBg),
+        };
+      });
+      assert.equal(m.mode, 'draw', label + ': Draw mode active');
+      assert(m.handlesHidden, label + ': handles and grip hidden in Draw mode');
+      assert(m.tbVisible, label + ': toolbar visible');
+      assert(m.tr.l >= 0 && m.tr.r <= m.vw && m.tr.t >= 0 && m.tr.b <= m.vh, label + ': toolbar strictly inside viewport ' + JSON.stringify(m.tr));
+      assert(m.overX <= 0.5 && m.overY <= 0.5 && !m.buttonsClipped, label + ': zero toolbar clipping ' + JSON.stringify(m));
+      assert(m.adjContrast >= 4.5, label + ': toolbar text contrast >= 4.5 (got ' + m.adjContrast.toFixed(2) + ')');
+      assert(m.nextContrast >= 4.5, label + ': toolbar primary button contrast >= 4.5 (got ' + m.nextContrast.toFixed(2) + ')');
+      return m;
+    };
+
+    const canvasHasColor = (clientX, clientY, pred) => frame.evaluate(({ x, y, predSource }) => {
+      const cv = document.querySelector('.wcam-layer .pv-rc-draw-canvas');
+      const dpr = devicePixelRatio || 1;
+      const g = cv.getContext('2d');
+      const cx = Math.round(x * dpr), cy = Math.round(y * dpr), rad = 6 * dpr;
+      const x0 = Math.max(0, cx - rad), y0 = Math.max(0, cy - rad);
+      const w = Math.min(cv.width - x0, rad * 2 + 1), h = Math.min(cv.height - y0, rad * 2 + 1);
+      const data = g.getImageData(x0, y0, w, h).data;
+      const match = new Function('r', 'g', 'b', 'a', 'return ' + predSource);
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] > 128 && match(data[i], data[i + 1], data[i + 2], data[i + 3])) return true;
+      }
+      return false;
+    }, { x: clientX, y: clientY, predSource: pred });
+
+    // Dark theme freeze & selection inside the clean backdrop.
+    const id1 = await armAndFreeze(tab);
+    await frame.locator('.wcam-layer[data-ready]').waitFor();
+    const fb = await el.boundingBox();
+    await drag(tab, fb, [180, 150], [480, 340]);
+    await frame.locator('.wcam-layer[data-annotate-mode="draw"][data-annotate-tool="pen"]').waitFor();
+    await inspectToolbar('dark');
+
+    const r = await selBox(frame);
+    const redY = r.y + Math.round(r.h * 0.3);
+    const blueY = r.y + Math.round(r.h * 0.7);
+    const midX = r.x + Math.round(r.w * 0.5);
+
+    // Draw default horizontal red stroke (#FF3B30).
+    assert.equal(await frame.locator('.wcam-layer [data-annotate-color="#FF3B30"]').getAttribute('aria-pressed'), 'true');
+    await drag(tab, fb, [r.x + 25, redY], [r.x + r.w - 25, redY], 8);
+    assert.equal(await canvasHasColor(midX, redY, 'r > 200 && g < 100 && b < 100'), true, 'red stroke rendered on canvas');
+
+    // Select blue (#0A84FF) and width 8, draw horizontal blue stroke.
+    await frame.locator('.wcam-layer [data-annotate-color="#0A84FF"]').click();
+    await frame.locator('.wcam-layer [data-annotate-width="8"]').click();
+    assert.equal(await frame.locator('.wcam-layer [data-annotate-color="#0A84FF"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await frame.locator('.wcam-layer [data-annotate-width="8"]').getAttribute('aria-pressed'), 'true');
+    await drag(tab, fb, [r.x + 25, blueY], [r.x + r.w - 25, blueY], 8);
+    assert.equal(await canvasHasColor(midX, blueY, 'b > 200 && r < 80'), true, 'blue stroke rendered on canvas');
+    await shot(tab, 'annotate-draw-dark');
+
+    // Switch to Adjust mode -> move/resize box slightly -> press Escape -> returns to Draw (overlay open).
+    await frame.locator('.wcam-layer [data-annotate-action="adjust"]').click();
+    await frame.locator('.wcam-layer[data-annotate-mode="adjust"]').waitFor();
+    assert.equal(await frame.evaluate(() =>
+      Array.from(document.querySelectorAll('.wcam-layer .pv-rc-handle, .wcam-layer .pv-rc-grip'))
+        .every(n => getComputedStyle(n).display !== 'none')
+    ), true, 'Adjust mode reveals handles and grip');
+    await shot(tab, 'annotate-adjust-dark');
+    await drag(tab, fb, [r.x + r.w / 2, r.y + r.h / 2], [r.x + r.w / 2 + 8, r.y + r.h / 2 + 6]);
+    const se = await frame.locator('.wcam-layer .pv-rc-handle.h-se').boundingBox();
+    await drag(tab, { x: 0, y: 0 }, [se.x + se.width / 2, se.y + se.height / 2], [se.x + se.width / 2 + 12, se.y + se.height / 2 + 10]);
+    await frame.locator('.wcam-layer').focus();
+    await tab.keyboard.press('Escape');
+    await frame.locator('.wcam-layer[data-annotate-mode="draw"]').waitFor();
+    assert.equal(await frame.locator('.wcam-layer').count(), 1, 'Escape from Adjust stays in Draw with overlay open');
+
+    // Switch to Eraser -> drag across the blue stroke to remove it; test Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y, Clear + Ctrl+Z.
+    await frame.locator('.wcam-layer [data-annotate-action="eraser"]').click();
+    await frame.locator('.wcam-layer[data-annotate-tool="eraser"]').waitFor();
+    await drag(tab, fb, [midX, blueY - 14], [midX, blueY + 14], 6);
+    assert.equal(await canvasHasColor(midX, blueY, 'b > 200 && r < 80'), false, 'blue stroke erased');
+    assert.equal(await canvasHasColor(midX, redY, 'r > 200 && g < 100 && b < 100'), true, 'red stroke kept');
+
+    await frame.locator('.wcam-layer').focus();
+    await tab.keyboard.press('Control+z');
+    await frame.waitForFunction(() => !document.querySelector('.wcam-layer [data-annotate-action="redo"]').disabled);
+    assert.equal(await canvasHasColor(midX, blueY, 'b > 200 && r < 80'), true, 'Ctrl+Z restores erased blue stroke');
+
+    await tab.keyboard.press('Control+Shift+Z');
+    await frame.waitForFunction(() => document.querySelector('.wcam-layer [data-annotate-action="redo"]').disabled);
+    assert.equal(await canvasHasColor(midX, blueY, 'b > 200 && r < 80'), false, 'Ctrl+Shift+Z redoes erase');
+
+    await tab.keyboard.press('Control+z');
+    await frame.waitForFunction(() => !document.querySelector('.wcam-layer [data-annotate-action="redo"]').disabled);
+    await tab.keyboard.press('Control+y');
+    await frame.waitForFunction(() => document.querySelector('.wcam-layer [data-annotate-action="redo"]').disabled);
+    assert.equal(await canvasHasColor(midX, blueY, 'b > 200 && r < 80'), false, 'Ctrl+Y redoes erase');
+
+    await frame.locator('.wcam-layer [data-annotate-action="clear"]').click();
+    await frame.waitForFunction(() => document.querySelector('.wcam-layer [data-annotate-action="clear"]').disabled);
+    assert.equal(await canvasHasColor(midX, redY, 'r > 200 && g < 100 && b < 100'), false, 'Clear removes remaining stroke');
+    await frame.locator('.wcam-layer').focus();
+    await tab.keyboard.press('Control+z');
+    await frame.waitForFunction(() => !document.querySelector('.wcam-layer [data-annotate-action="clear"]').disabled);
+    assert.equal(await canvasHasColor(midX, redY, 'r > 200 && g < 100 && b < 100'), true, 'Ctrl+Z restores stroke after Clear');
+
+    // Press Enter -> opens capture note -> attach via Control+Enter -> verify baked pixels at 2x DPR.
+    await tab.keyboard.press('Enter');
+    await frame.locator('.wcam-layer[data-annotate-mode="note"]').waitFor();
+    await note(frame).waitFor();
+    await shot(tab, 'annotate-note-dark');
+    await note(frame).locator('.bpc-input').press('Control+Enter');
+    await frame.waitForFunction(() => !document.querySelector('.wcam-layer'));
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
+
+    const baked = await frame.evaluate(async () => {
+      const live = cameraTest.read();
+      const cap = live.draft.capsules[0].payload.capture;
+      const bm = await createImageBitmap(live.images[0].blob);
+      const cv = document.createElement('canvas');
+      cv.width = bm.width; cv.height = bm.height;
+      const g = cv.getContext('2d');
+      g.drawImage(bm, 0, 0);
+      const d = g.getImageData(0, 0, bm.width, bm.height).data;
+      bm.close();
+      let red = 0, blue = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], gr = d[i + 1], b = d[i + 2];
+        if (r > 200 && gr < 100 && b < 100) red++;
+        if (b > 200 && r < 80) blue++;
+      }
+      return { images: live.images.length, w: cv.width, h: cv.height, rect: cap.rect, red, blue };
+    });
+    assert.equal(baked.images, 1);
+    assert(Math.abs(baked.w - baked.rect.width * 2) <= 2 && Math.abs(baked.h - baked.rect.height * 2) <= 2, 'DPR 2x export dimensions: ' + JSON.stringify(baked));
+    assert(baked.red > 0, 'red stroke pixels baked into exported PNG: ' + JSON.stringify(baked));
+    assert.equal(baked.blue, 0, 'erased blue stroke absent from exported PNG: ' + JSON.stringify(baked));
+    assert.deepEqual((await tab.evaluate(() => __camMock.log)).at(-1), ['cancel', id1]);
+
+    // Dark theme edge-clamped full selection -> toolbar strictly inside viewport -> Escape in Draw cancels cleanly.
+    const id2 = await armAndFreeze(tab);
+    await frame.locator('.wcam-layer[data-ready]').waitFor();
+    await drag(tab, fb, [2, 2], [fb.width - 2, fb.height - 2]);
+    await frame.locator('.wcam-layer[data-annotate-mode="draw"]').waitFor();
+    await inspectToolbar('dark-edge-clamped');
+    await shot(tab, 'annotate-edge-clamped-dark');
+    await frame.locator('.wcam-layer').focus();
+    await tab.keyboard.press('Escape');
+    await frame.waitForFunction(() => !document.querySelector('.wcam-layer'));
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
+    assert.deepEqual((await tab.evaluate(() => __camMock.log)).at(-1), ['cancel', id2], 'Escape in Draw releases host with cancel');
+
+    // Light theme via gear menu -> Draw mode toolbar & WCAG contrast + edge-clamped toolbar -> Escape cancels.
+    await tab.locator('#gear').click();
+    await tab.locator('#gmenu [data-theme-set="light"]').click();
+    await tab.keyboard.press('Escape');
+    await tab.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'light');
+    await frame.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'light');
+
+    const id3 = await armAndFreeze(tab);
+    await frame.locator('.wcam-layer[data-ready]').waitFor();
+    await drag(tab, fb, [180, 150], [480, 340]);
+    await frame.locator('.wcam-layer[data-annotate-mode="draw"]').waitFor();
+    await inspectToolbar('light');
+    await drag(tab, fb, [210, 210], [430, 210], 6);
+    await shot(tab, 'annotate-draw-light');
+
+    await frame.locator('.wcam-layer [data-annotate-action="adjust"]').click();
+    await frame.locator('.wcam-layer[data-annotate-mode="adjust"]').waitFor();
+    await drag(tab, fb, [2, 2], [fb.width - 2, fb.height - 2]);
+    await frame.locator('.wcam-layer [data-annotate-action="pen"]').click();
+    await frame.locator('.wcam-layer[data-annotate-mode="draw"]').waitFor();
+    await inspectToolbar('light-edge-clamped');
+    await shot(tab, 'annotate-edge-clamped-light');
+
+    await frame.locator('.wcam-layer').focus();
+    await tab.keyboard.press('Escape');
+    await frame.waitForFunction(() => !document.querySelector('.wcam-layer'));
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
+    assert.deepEqual((await tab.evaluate(() => __camMock.log)).at(-1), ['cancel', id3], 'light-theme Escape in Draw releases host with cancel');
+
     assert.deepEqual(errors, []);
     await ctx.close();
   },
@@ -1211,6 +1478,8 @@ const scenarios = {
     await frame.locator('.wcam-layer[data-ready]').waitFor();
     const fb = await (await tab.locator('iframe.sframe.on').elementHandle()).boundingBox();
     await drag(tab, fb, [fb.width * 0.3, fb.height * 0.3], [fb.width * 0.3 + 160, fb.height * 0.3 + 90]);
+    await frame.locator('.wcam-layer[data-annotate-mode="draw"]').waitFor();
+    await frame.locator('.wcam-layer [data-annotate-action="next"]').click();
     await note(frame).waitFor();
     await frame.evaluate(() => {
       window.__adds = 0;
@@ -1377,6 +1646,8 @@ const scenarios = {
 
     await frame.locator('.wcam-layer .wcam-full').click();
     await note(frame).waitFor();
+    assert.equal(await note(frame).locator('.pv-rc-reselect').textContent(), 'Reselect');
+    assert.equal(await frame.locator('.wcam-layer').getAttribute('data-annotate-mode'), null);
     assert.equal(await note(frame).locator('.pv-rc-rect').textContent(), '0, 0 · 1280×800 css px');
     await note(frame).locator('.bpc-input').fill('full window check');
     await note(frame).locator('.bpc-input').press('Control+Enter');
