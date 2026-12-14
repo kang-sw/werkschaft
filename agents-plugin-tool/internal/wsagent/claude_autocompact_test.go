@@ -32,17 +32,21 @@ func TestClaudeAutoCompactEnv(t *testing.T) {
 	}{
 		// The reported configuration: 1M models read tokens/320k with the
 		// advisory at 160k and the hard point at 200k; Claude compacts at
-		// floor(300000*62%) = 186000.
-		{"50%|160k", "80%|200k", map[string]string{w: "320000", p: "62"}},
-		// Percent-only: no window, the model's own stays rawMaxTokens.
-		{"50%", "80%", map[string]string{p: "80"}},
-		{"50%|160k", "80%", map[string]string{p: "80"}},
-		{"50%", "200k", map[string]string{w: "400000", p: "50"}},
-		{"50%", "80%|200k", map[string]string{w: "400000", p: "50"}},
+		// floor((320000-20000)*66%) = 198000.
+		{"50%|160k", "80%|200k", map[string]string{w: "320000", p: "66"}},
+		// Builtin defaults: q = floor(500000*100/605000) = 82.
+		{"70%|200k", "80%|500k", map[string]string{w: "625000", p: "82"}},
+		// Percent-only: no window, the model's own stays rawMaxTokens; q is
+		// compensated against the assumed 1M maximum window.
+		{"50%", "80%", map[string]string{p: "81"}},
+		{"75%", "80%", map[string]string{p: "81"}},
+		{"50%|160k", "80%", map[string]string{p: "81"}},
+		{"50%", "200k", map[string]string{w: "400000", p: "52"}},
+		{"50%", "80%|200k", map[string]string{w: "400000", p: "52"}},
 		// A token-only advisory under the hard point needs only W >= both.
 		{"150k", "200k", map[string]string{w: "200000"}},
 		// Claude reads a window under 100000 as 100000; q covers the rest.
-		{"50%|160k", "50k", map[string]string{w: "100000", p: "50"}},
+		{"50%|160k", "50k", map[string]string{w: "100000", p: "62"}},
 		// A hard point at the whole window is Claude's own default.
 		{"50%", "100%", nil},
 		// Off or unreadable: Claude keeps its own default.
@@ -62,7 +66,10 @@ func TestClaudeAutoCompactEnv(t *testing.T) {
 // own window does, and the advisory exactly or at/past the hard point on
 // both, so ws's own window never shrinks a configured threshold twice; and
 // Claude's trigger, simulated as the 2.1.332 binary computes it, stays at or
-// below the hard point.
+// below the hard point within the documented assumptions (reserve 20k, and
+// a model window <= 1M when no window is set). Outside them (a smaller
+// reserve, or a percent-only hard point on a larger model) it may land
+// slightly past the hard point but stays under the 120% forced cut.
 func TestClaudeAutoCompactEnvKeepsThresholds(t *testing.T) {
 	t.Parallel()
 	configs := [][2]string{
@@ -100,11 +107,67 @@ func TestClaudeAutoCompactEnvKeepsThresholds(t *testing.T) {
 			for _, reserve := range []float64{20_000, 4_096} {
 				bse := w - reserve
 				trigger := math.Min(math.Floor(bse*q/100), bse-13_000)
-				if trigger > hardN {
+				assumed := reserve == claudeAutoCompactReserve && (window > 0 || n <= claudeAutoCompactMaxWindow)
+				if assumed && trigger > hardN {
 					t.Errorf("%v on %.0f (reserve %.0f): Claude compacts at %.0f, past the hard point %.0f", cfg, n, reserve, trigger, hardN)
+				}
+				if trigger >= hardN*1.2 {
+					t.Errorf("%v on %.0f (reserve %.0f): Claude compacts at %.0f, at or past the 120%% cut of %.0f", cfg, n, reserve, trigger, hardN)
 				}
 			}
 		}
+	}
+}
+
+// TestClaudeAutoCompactTriggerHeadroom pins Claude's native trigger on 200k
+// and 1M model windows for normal and tight advisory/hard pairs: never past
+// the hard point, and for the builtin and percent-only defaults at the
+// documented reserve-compensated values.
+func TestClaudeAutoCompactTriggerHeadroom(t *testing.T) {
+	t.Parallel()
+	trigger := func(env map[string]string, n float64) float64 {
+		w, q := n, float64(100)
+		if v, ok := env[claudeAutoCompactWindowEnv]; ok {
+			window, _ := strconv.ParseFloat(v, 64)
+			w = math.Min(n, window)
+		}
+		if v, ok := env[claudeAutoCompactPctEnv]; ok {
+			q, _ = strconv.ParseFloat(v, 64)
+		}
+		bse := w - claudeAutoCompactReserve
+		return math.Min(math.Floor(bse*q/100), bse-13_000)
+	}
+	for _, tc := range []struct {
+		advisory, hard string
+		want200k       float64 // 0: only the ceiling is checked
+	}{
+		{"70%|200k", "80%|500k", 147_600},
+		{"75%", "80%", 145_800},
+		{"50%|160k", "80%|200k", 118_800},
+		// Tight pairs.
+		{"70%", "75%", 0},
+		{"180k", "200k", 0},
+		{"60%|150k", "65%|160k", 0},
+		{"75%|190k", "80%|200k", 0},
+	} {
+		t.Run(tc.advisory+"/"+tc.hard, func(t *testing.T) {
+			advisory, hard := threshold(t, tc.advisory), threshold(t, tc.hard)
+			env := claudeAutoCompactEnv(advisory, hard)
+			for _, n := range []float64{200_000, 1_000_000} {
+				w := n
+				if v, ok := env[claudeAutoCompactWindowEnv]; ok {
+					window, _ := strconv.ParseFloat(v, 64)
+					w = math.Min(n, window)
+				}
+				got, hardW := trigger(env, n), hard.Point(w)
+				if got > hardW {
+					t.Errorf("on %.0f: trigger %.0f past the hard point %.0f (env %v)", n, got, hardW, env)
+				}
+			}
+			if got := trigger(env, 200_000); tc.want200k != 0 && got != tc.want200k {
+				t.Fatalf("200k trigger = %.0f, want %.0f (env %v)", got, tc.want200k, env)
+			}
+		})
 	}
 }
 
@@ -209,7 +272,7 @@ func TestClaudeWorkerHardCompactionEndToEnd(t *testing.T) {
 	}
 	id := worker.ID
 	holder := h.holder(id)
-	if env := h.holders.spawned(holder).Env; env[claudeAutoCompactWindowEnv] != "320000" || env[claudeAutoCompactPctEnv] != "62" {
+	if env := h.holders.spawned(holder).Env; env[claudeAutoCompactWindowEnv] != "320000" || env[claudeAutoCompactPctEnv] != "66" {
 		t.Fatalf("launch env: window %q, pct %q", env[claudeAutoCompactWindowEnv], env[claudeAutoCompactPctEnv])
 	}
 	eventually(t, "initial turn dispatched", func() bool { return len(h.userInputs(holder)) == 1 })
