@@ -675,6 +675,9 @@
           "branch": "impl/develop/pang-pug-puppy"
         }
       }
+    },
+    "261215-fix-wsdashboard-test-post-start-config-race": {
+      "registered_at": "2026-12-14T15:30:07Z"
     }
   }
 }
