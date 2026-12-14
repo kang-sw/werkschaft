@@ -19,13 +19,21 @@ func init() {
 	if len(os.Args) != 2 || os.Args[1] != "wave2d-cpu-links-payload" {
 		return
 	}
-	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	if err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil); err != nil {
+	// QueryInformationJobObject(0, ...) inspects only the innermost Job Object
+	// (subJob in ModeRun), missing the parent namedJob affinity limit; inspect
+	// the process's effective affinity mask via GetProcessAffinityMask instead.
+	var proc, sys uintptr
+	r0, _, err := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessAffinityMask").Call(
+		uintptr(windows.CurrentProcess()),
+		uintptr(unsafe.Pointer(&proc)),
+		uintptr(unsafe.Pointer(&sys)),
+	)
+	if r0 == 0 {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(92)
 	}
-	if limits.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_AFFINITY == 0 || bits.OnesCount64(uint64(limits.BasicLimitInformation.Affinity)) != 1 {
-		fmt.Fprintln(os.Stderr, "CPU cap missing", limits.BasicLimitInformation)
+	if proc == 0 || bits.OnesCount64(uint64(proc)) != 1 || proc&^sys != 0 {
+		fmt.Fprintf(os.Stderr, "CPU cap missing proc=%#x sys=%#x\n", proc, sys)
 		os.Exit(93)
 	}
 	data, err := os.ReadFile(filepath.Join("cache", "sentinel"))

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -16,13 +17,44 @@ import (
 func TestRAMSnapshotSteadyReadsWithDirectoryChurn(t *testing.T) {
 	// All config scopes in this test share this watched ancestor. Exercise
 	// unrelated native notifications while retaining the zero-disk-read check.
+	// Cap the burst by count (<=16 pairs, ~2 ReadDirectoryChangesW records each
+	// against the 4 KiB parent watcher buffer) so sibling churn does not
+	// overflow the buffer into fail-safe invalidation, and synchronize on
+	// channels so churn starts only after the ancestor watcher is armed.
+	const maxChurnPairs = 16
 	ancestor := filepath.Dir(wstestutil.CanonicalTempDir(t))
+	watchArmed := make(chan struct{})
+	firstChurnDone := make(chan struct{})
 	stop, done := make(chan struct{}), make(chan struct{})
+
+	originalWatch := startConfigWatch
+	t.Cleanup(func() { startConfigWatch = originalWatch })
+	var armOnce sync.Once
+	startConfigWatch = func(dir string, changed func(string), failed func()) (func(), error) {
+		stopWatch, err := originalWatch(dir, changed, failed)
+		if err == nil && filepath.Dir(dir) == ancestor {
+			armOnce.Do(func() {
+				close(watchArmed)
+				<-firstChurnDone
+			})
+		}
+		return stopWatch, err
+	}
+
 	var churnErr error
 	var changes atomic.Int64
 	go func() {
+		var firstOnce sync.Once
+		signalFirst := func() { firstOnce.Do(func() { close(firstChurnDone) }) }
+		defer signalFirst()
 		defer close(done)
-		for {
+
+		select {
+		case <-watchArmed:
+		case <-stop:
+			return
+		}
+		for range maxChurnPairs {
 			select {
 			case <-stop:
 				return
@@ -38,6 +70,7 @@ func TestRAMSnapshotSteadyReadsWithDirectoryChurn(t *testing.T) {
 				return
 			}
 			changes.Add(1)
+			signalFirst()
 		}
 	}()
 	defer func() {

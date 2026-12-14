@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e380beadbda8abbb
 sage-review-completeness-reviewed: e380beadbda8abbb
+completed: 2026-12-14
 ---
 
 # Fix 3-OS CI Test Harness Races, Windows Shard Timeout Budget, and Failing-Test Log Truncation
@@ -117,3 +118,23 @@ Run `node --test` and `python3` commands from the repository root; run `go`, `go
 - Native Windows verification on ThinkPad (`ai-docs/manuals/local-machine-context.local.md` — gitignored machine-local manual via `.gitignore:13` `ai-docs/**/*.local.md`; present in the main checkout, not in pooled worktrees) passes:
   - `go test -race -count=1 -run TestRAMSnapshotSteadyReadsWithDirectoryChurn ./internal/wsconfig/`
   - `go test -race -count=1 -run 'TestWave2dWindows|TestMailboxWaitRealSubprocessBlocksThenReturnsOnArrival|TestPruneCacheIdentityRecheck' ./cmd/ws-mcp/`
+
+### Result (11208a5de5) - 2026-12-14
+
+Landed in `678858d054..11208a5de5` (test/CI only, T0; no production code changed):
+
+- `c8f1d7d314` desktop: `runtime-harness.cjs` `autoClock` restarts a full `HOPS` countdown on every `setTimeout` (generation counter; stale chains stop) and holds firing while module-registered `fakeChild` `behave` work is in flight (registry released on behave settle or child close; a `settledEpoch` re-check restarts the countdown when behave settles mid-chain). `fakeChild` drops a `behave` rejection once the child is killed/closed and rethrows it while alive. New `runtime-harness.test.cjs` (6 tests) covers deadline-vs-real-I/O, mid-chain full countdown, `{hang:true}` deadline kill, and post-kill rejection suppression; all failed against the old harness. Rule: a `behave` must never await a fake-clock timer (audited: no current caller does).
+- `1863e27292` Go: `ram_snapshot_windows_test.go` churn bounded to 16 create/remove pairs, started only after the ancestor-parented watcher arms (channel hook on `startConfigWatch`, no sleeps); Wave2d payload uses `kernel32!GetProcessAffinityMask` (LazyDLL; `x/sys/windows` v0.30.0 lacks a wrapper) asserting a one-bit, non-zero, subset-of-system mask (exit 93 kept); `mailbox_heavy_test.go` uses `wstestutil.Deadline(t, 5s)` with `--timeout` = 2x remaining budget and a child-kill cleanup.
+- `11208a5de5` CI: `ci-test-shard.sh` `print_failure_summary` (awk, 60-line cap, `--- FAIL:`/`FAIL\t`/`panic:`/`fatal error:` with 5 context lines after panics, CRLF-safe, bash 3.2) printed before `tail -n 120` in `supervise` and `run_test_batches`; same summary in the `ws-mcp-ci.yml` watchdog dump; Windows `mcp` 4->6 shards (matrix, `windows_shard` options, verify spec `:6`/`mcp/6`, `TestCITestShardSelection`, `ai-docs/manuals/ws-mcp.md` pin); 3 new `test_ci_test_shard.py` cases.
+
+Verification:
+
+- `node --test` runtime-harness + runtime-manager/shell-runtime/daemon-launch/runtime-fetch/daemon-lifecycle/daemon-connect/daemon-endpoint: pass 3/3 runs each.
+- `bash -n` (and `/bin/bash -n`) ci-test-shard.sh: ok; `python3 agents-plugin-tool/scripts/test_ci_test_shard.py`: 18 tests OK; `bash scripts/ci-test-shard.sh verify`: `mcp/6` with zero gaps and zero duplicates; `TestCITestShardSelection` and sibling `TestCI*` contract tests in `./internal/wsrsrc/`: ok; workflow YAML parses.
+- `go test -run 'TestTopicReplyBarContract|TestTierBadgeRealLoaderRefreshAndOldWriterDeletion' ./internal/wsdashboard/`: ok.
+- `go vet` and `GOOS=windows go vet` (with and without `-tags heavy`) `./cmd/ws-mcp/... ./internal/wsconfig/...`: 0 warnings; `TestTestwaitRatchet`: ok.
+- Native Windows (ThinkPad, go1.26.2, temporary portable MinGW for `-race`, removed afterwards): `go test -race -count=1 -run TestRAMSnapshotSteadyReadsWithDirectoryChurn ./internal/wsconfig/` PASS; `go test -tags heavy -race -count=1 -run 'TestWave2dWindows|TestMailboxWaitRealSubprocessBlocksThenReturnsOnArrival|TestPruneCacheIdentityRecheck' ./cmd/ws-mcp/`: both Wave2d tests and the mailbox test PASS; `TestPruneCacheIdentityRecheck/replacement` FAILS deterministically (also without `-race`).
+
+Unresolved (out of scope, pre-existing, untouched here): `TestPruneCacheIdentityRecheck/replacement` fails natively on Windows (the replacement cache `data` is pruned). Likely production cause: `cmd/ws-mcp/lock_remote_prune.go:500` `os.SameFile(e.info, info)` on `Lstat` results; Go on Windows loads file IDs lazily by path at `SameFile` time, so a renamed-and-replaced directory compares equal. Needs a production fix ticket; may also affect `windows-latest` CI (CI uses the go.mod 1.23 toolchain; the host used go1.26.2).
+
+Review (lite): code-review-lite and code-review-performance:medium both clean; Minor only (churn overlap is best-effort after the first pair; the shared 60-line cap can crowd out a late `panic:`; single-CPU hosts make the affinity check vacuous; module-global behave registry; duplicate summary on watchdog rc=124).

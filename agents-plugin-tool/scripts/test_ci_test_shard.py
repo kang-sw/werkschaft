@@ -156,6 +156,75 @@ esac
         self.assertIn("=== RUN TestHung", out)
         self.assertNotIn("batch 2 start", out)
 
+    def test_failing_batch_surfaces_fail_and_panic_before_trailing_logs(self):
+        body = (
+            'echo "=== RUN TestEarlyFail"\n'
+            'echo "--- FAIL: TestEarlyFail (0.01s)"\n'
+            'echo "    --- FAIL: TestEarlyFail/subtest (0.00s)"\n'
+            'echo "panic: early boom"\n'
+            'echo "goroutine 1 [running]:"\n'
+            'echo "example/pkg.TestEarlyFail()"\n'
+            'i=1\n'
+            'while [ "$i" -le 170 ]; do\n'
+            '  echo "trailing line $i"\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+            'echo captured-output\n'
+            'exit 2\n'
+        )
+        out = self.run_case(body, expected=2)
+        self.assertIn("--- FAIL: TestEarlyFail (0.01s)", out)
+        self.assertIn("    --- FAIL: TestEarlyFail/subtest (0.00s)", out)
+        self.assertIn("panic: early boom", out)
+        self.assertIn("goroutine 1 [running]:", out)
+        self.assertIn("trailing line 170", out)
+        self.assertNotIn("trailing line 10\n", out)
+        self.assertLess(out.index("--- FAIL: TestEarlyFail (0.01s)"), out.index("trailing line 170"))
+        self.assertLess(out.index("panic: early boom"), out.index("trailing line 170"))
+
+    def test_failure_summary_is_bounded(self):
+        body = (
+            'i=1\n'
+            'while [ "$i" -le 80 ]; do\n'
+            '  echo "--- FAIL: TestCap$i (0.00s)"\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+            'j=1\n'
+            'while [ "$j" -le 170 ]; do\n'
+            '  echo "trailing line $j"\n'
+            '  j=$((j + 1))\n'
+            'done\n'
+            'echo captured-output\n'
+            'exit 2\n'
+        )
+        out = self.run_case(body, expected=2)
+        self.assertIn("--- FAIL: TestCap1 (0.00s)", out)
+        self.assertIn("--- FAIL: TestCap60 (0.00s)", out)
+        self.assertNotIn("--- FAIL: TestCap61 (0.00s)", out)
+        self.assertIn("trailing line 170", out)
+
+    def test_watchdog_surfaces_early_fail_before_trailing_logs(self):
+        body = (
+            'echo captured-output\n'
+            'echo "=== RUN TestHungAfterFail"\n'
+            'echo "--- FAIL: TestEarlier (0.01s)"\n'
+            'echo "panic: earlier panic"\n'
+            'i=1\n'
+            'while [ "$i" -le 170 ]; do\n'
+            '  echo "trailing line $i"\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+            'trap "" TERM\n'
+            'sleep 120 &\n'
+            'echo $! >> "$FIXTURE_ROOT/grandchild"\n'
+            'while :; do :; done\n'
+        )
+        out = self.run_case(body, expected=124, extra_env={"WS_SHARD_BATCH_TIMEOUT_SEC": "2"})
+        self.assertIn("WATCHDOG TIMEOUT", out)
+        self.assertIn("--- FAIL: TestEarlier (0.01s)", out)
+        self.assertIn("panic: earlier panic", out)
+        self.assertIn("=== RUN TestHungAfterFail", out)
+
 
 if __name__ == "__main__":
     unittest.main()
