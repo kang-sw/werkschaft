@@ -442,19 +442,6 @@
         }
       }
     },
-    "261214-feat-latency-log-ui-and-server-ring": {
-      "registered_at": "2026-12-14T06:44:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T07:02:51Z",
-        "impl": {
-          "branch": "impl/develop/mace-yen-spool"
-        }
-      }
-    },
     "261214-feat-mcp-schema-diet-foundation-and-cap-fixes": {
       "registered_at": "2026-12-14T07:28:56Z"
     },
