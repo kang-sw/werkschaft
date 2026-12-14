@@ -50,10 +50,11 @@ func holderKind(kind string) holderType {
 	}
 	return holderType(kind)
 }
-func (k holderType) isPTY() bool { return k == holderPTY }
+func (k holderType) isPTY() bool   { return k == holderPTY }
+func (k holderType) isShard() bool { return k == holderShard }
 func validKind(kind string) bool {
 	k := holderType(kind)
-	return k == holderCore || k == holderPTY
+	return k == holderCore || k == holderPTY || k == holderShard
 }
 
 func validHex(s string, n int) bool {
