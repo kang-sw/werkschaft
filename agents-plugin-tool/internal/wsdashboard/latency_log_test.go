@@ -446,6 +446,8 @@ func TestLatencyExclusionsThroughHandler(t *testing.T) {
 		{"ext chat events", http.MethodGet, "/api/ext/chat/events", true, nil},
 		{"pi native login events", http.MethodGet, accountPrefix + "pi/native-login/events", true, nil},
 		{"pi login ws", http.MethodGet, accountPrefix + "pi/login/ws", true, nil},
+		{"other account events", http.MethodGet, accountPrefix + "other/events", true, nil},
+		{"other account ws", http.MethodGet, accountPrefix + "other/ws", true, nil},
 		{"remote local ws", http.MethodGet, remoteChatPrefix + "local/ws", true, nil},
 		{"eventsource accept", http.MethodGet, "/api/alerts/history", true, sse},
 		{"websocket upgrade", http.MethodGet, "/api/alerts/history", true, map[string]string{"Upgrade": "websocket", "Connection": "Upgrade"}},
@@ -468,6 +470,15 @@ func TestLatencyExclusionsThroughHandler(t *testing.T) {
 	if got := f.d.latencyLog.Snapshot(); clock.count() != 2 || len(got) != 1 || got[0].Route != "/api/alerts/history" {
 		t.Fatalf("positive control reads=%d entries=%#v", clock.count(), got)
 	}
+	t.Run("account non-stream positive control", func(t *testing.T) {
+		af := startPageFixture(t)
+		aclock := newLatencyClock(time.Second)
+		af.d.latencyLog.now = aclock.now
+		latencyRequest(t, af.d, http.MethodGet, accountPrefix+"status", true, nil)
+		if got := af.d.latencyLog.Snapshot(); aclock.count() != 2 || len(got) != 1 || got[0].Route != accountPrefix+"*" {
+			t.Fatalf("account positive control reads=%d entries=%#v", aclock.count(), got)
+		}
+	})
 }
 
 // TestLatencyEntriesCarryNoSecrets records slow requests carrying secrets in
