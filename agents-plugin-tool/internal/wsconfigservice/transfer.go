@@ -638,6 +638,7 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 		priorRouting := current.StructuredOverrides[wsconfig.ItemAgentTierRouting]
 		routingChanged := false
 		var replacementBadges json.RawMessage
+		var replacementTierBadges json.RawMessage
 		prepared := make([]Mutation, 0, len(selected))
 		destinations := map[string]json.RawMessage{}
 		records := make([]TransferRecord, 0, len(selected))
@@ -705,6 +706,8 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 					}
 					if m.StoredKey == wsconfig.ItemAgentTierRoutingBadges {
 						replacementBadges = r.Value
+					} else if m.StoredKey == wsconfig.ItemAgentTierRoutingTierBadges {
+						replacementTierBadges = r.Value
 					} else {
 						if strings.HasPrefix(m.StoredKey, wsconfig.HarnessInstructionsPrefix) {
 							merged, err := wsconfig.MergeHarnessInstructions(strings.TrimPrefix(m.StoredKey, wsconfig.HarnessInstructionsPrefix), current.StructuredOverrides[m.StoredKey], r.Value)
@@ -742,6 +745,11 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 				delete(current.StructuredOverrides, wsconfig.ItemAgentTierRoutingBadges)
 			} else {
 				current.StructuredOverrides[wsconfig.ItemAgentTierRoutingBadges] = replacementBadges
+			}
+		}
+		if replacementTierBadges != nil {
+			if err := wsconfig.StoreTierRoutingTierBadges(current.StructuredOverrides, replacementTierBadges); err != nil {
+				return InvalidValue{Reason: err}
 			}
 		}
 		// Mirrored compatibility aliases cannot silently choose a conflicting
