@@ -26,7 +26,7 @@ func tierRoutingBadgesEntry() configKeyEntry {
 func tierRoutingTierBadgesEntry() configKeyEntry {
 	return globalTierBadgeKeyEntry(
 		wsconfig.ItemAgentTierRoutingTierBadges,
-		"Complete object keyed by Global bundle slug and tier size. Only custom mode takes text and color. Use an empty object to clear all overrides. Omit the value on reset.",
+		"Complete object keyed by Global bundle slug and tier size. Overrides background color only; only custom mode takes a #RRGGBB color. Use an empty object to clear all overrides. Omit the value on reset.",
 	)
 }
 
@@ -56,8 +56,10 @@ func tierRoutingBadgesValueSchema() map[string]any {
 }
 
 func tierRoutingTierBadgesValueSchema() map[string]any {
-	customProps := tierBadgeProperties()
-	customProps["mode"] = map[string]any{"type": "string", "enum": []string{"custom"}}
+	customProps := map[string]any{
+		"mode":  map[string]any{"type": "string", "enum": []string{"custom"}},
+		"color": map[string]any{"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+	}
 	slot := map[string]any{
 		"oneOf": []any{
 			map[string]any{
@@ -71,7 +73,7 @@ func tierRoutingTierBadgesValueSchema() map[string]any {
 			map[string]any{
 				"type":                 "object",
 				"additionalProperties": false,
-				"required":             []string{"mode", "text", "color"},
+				"required":             []string{"mode", "color"},
 				"properties":           customProps,
 			},
 		},
@@ -171,7 +173,7 @@ func tierRoutingTierBadgesTuningKnob(opts wsconfig.Options) (configKeyEntry, tun
 	return tierRoutingBadgeTuningKnob(
 		wsconfig.ItemAgentTierRoutingTierBadges,
 		"tier_routing_tier_badges",
-		"Global per-tier badge overrides keyed by multi-tier bundle slug and tier size (small, medium, large, xlarge). Each slot mode is inherit (bundle fallback), harness (slot backend badge), or custom (two alphanumeric text characters and a #RRGGBB background color). Only multi-tier bundles stored in Global agent.tier_routing may have per-tier overrides. An empty object or reset clears the overrides.",
+		"Global per-tier badge background color overrides keyed by multi-tier bundle slug and tier size (small, medium, large, xlarge). Each slot mode overrides background color only (preserving bundle or native glyph text): inherit (bundle fallback), harness (slot backend harness background), or custom (#RRGGBB background color). Only multi-tier bundles stored in Global agent.tier_routing may have per-tier overrides. An empty object or reset clears the overrides.",
 		tierRoutingTierBadgesValueSchema(),
 		opts,
 		func(stored wsconfig.TierRoutingStored) any { return stored.TierBadges },
