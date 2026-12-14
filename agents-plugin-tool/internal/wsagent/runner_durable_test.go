@@ -725,6 +725,9 @@ func TestDurableCutSettlementSuppressesInterimMailAndRecovers(t *testing.T) {
 		c.reply = "interim before cut"
 		c.compactCutResume = true
 		c.compactPending = &compactRequest{resume: true, hint: "cut checkpoint"}
+		// Model endTurn clearing c.turn and emitting KindTurnEnd before completeTurn.
+		c.setStatus(func() { c.turn = false })
+		c.apply(wslive.Event{Kind: wslive.KindTurnEnd, Reason: wslive.TurnAborted})
 		cutErr = c.completeTurn(TurnDone, "", c.turnMark)
 		holdingBeforeClose = c.holding
 	})
@@ -745,8 +748,8 @@ func TestDurableCutSettlementSuppressesInterimMailAndRecovers(t *testing.T) {
 		c.compactNote = "handoff summary"
 		c.recordDurableCutCheckpoint()
 	})
-	p0.exit()
 	h.runner.Close()
+	p0.exit()
 	h.start()
 
 	cont := nextDurableInput(t, submitted)
