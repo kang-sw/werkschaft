@@ -459,7 +459,14 @@
       "registered_at": "2026-12-14T13:15:42Z"
     },
     "261214-feat-capture-shared-drawing-annotation": {
-      "registered_at": "2026-12-14T10:03:17Z"
+      "registered_at": "2026-12-14T10:03:17Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T13:33:00Z"
+      }
     },
     "261214-feat-custom-bundle-per-tier-badge-precedence": {
       "registered_at": "2026-12-14T09:47:39Z",
@@ -529,19 +536,6 @@
         "touched_at": "2026-12-14T12:11:03Z",
         "impl": {
           "branch": "impl/develop/omit-boxer-affix"
-        }
-      }
-    },
-    "261214-feat-window-capture-instant-trigger-and-full-attach": {
-      "registered_at": "2026-12-14T09:00:29Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T12:09:16Z",
-        "impl": {
-          "branch": "impl/develop/mouth-skype-gains"
         }
       }
     },
