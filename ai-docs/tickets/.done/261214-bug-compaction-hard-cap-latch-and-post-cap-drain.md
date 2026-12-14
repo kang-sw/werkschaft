@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8f27ad7461c91b12
 sage-review-completeness-reviewed: 8f27ad7461c91b12
+completed: 2026-12-14
 ---
 
 # Fix Hard-Cap Permanent Latch Regression, Failure/Stop Latch Leaks, Post-Cap Stale Inbox Drain, and ACP Compaction Steer Observability
