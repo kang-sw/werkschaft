@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -36,7 +35,6 @@ type shardInstance struct {
 	dead       bool
 	adopted    bool
 	drainSent  bool
-	inflight   int
 }
 
 type shardBucket struct {
@@ -57,24 +55,12 @@ func newShardBootNonce() string {
 	return hex.EncodeToString(sum[:shardBootHexLen/2])
 }
 
-func isLowerHex32(s string) bool {
-	if len(s) != 32 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return true
-}
-
 func (h *Hub) ownsShard(id string) bool {
 	h.mu.Lock()
-	boot := h.shardBoot
+	inst := h.shardByID[id]
+	owned := inst != nil && h.shardInstanceEligibleLocked(inst)
 	h.mu.Unlock()
-	return boot != "" && isLowerHex32(id) && strings.HasPrefix(id, boot)
+	return owned
 }
 
 func (h *Hub) ensureShardBootLocked() string {
@@ -99,6 +85,9 @@ func (h *Hub) initShardMapsLocked() {
 	}
 	if h.shardSlots == nil {
 		h.shardSlots = map[shardSlotKey]map[*shardInstance]struct{}{}
+	}
+	if h.shardByID == nil {
+		h.shardByID = map[string]*shardInstance{}
 	}
 	if h.shardFloor == nil {
 		h.shardFloor = map[shardSlotKey]uint64{}
@@ -144,17 +133,17 @@ func (h *Hub) evictShardBucketTailLocked() {
 		tail := h.shardLRUTail
 		h.unlinkShardBucketLocked(tail)
 		delete(h.shards, tail.key)
-		sk := shardSlotKey{harness: tail.key.Harness, slot: tail.key.Slot}
-		if slotSet := h.shardSlots[sk]; slotSet != nil {
-			for _, inst := range tail.instances {
-				if inst.inflight == 0 && (!inst.adopted || h.generations[inst.instanceID] == nil) {
-					delete(slotSet, inst)
-				}
+		for i, inst := range tail.instances {
+			tail.instances[i] = nil
+			if inst == nil {
+				continue
 			}
-			if len(slotSet) == 0 {
-				delete(h.shardSlots, sk)
-			}
+			// Eviction preserves active client connections and siblings while
+			// fencing any raced launch and unindexing so the next census drains.
+			inst.draining = true
+			h.unindexShardInstanceLocked(inst)
 		}
+		tail.instances = nil
 	}
 }
 
@@ -171,7 +160,25 @@ func (h *Hub) shardInstanceEligibleLocked(inst *shardInstance) bool {
 	return true
 }
 
-func (h *Hub) removeShardSlotLocked(inst *shardInstance) {
+func (h *Hub) indexShardInstanceLocked(b *shardBucket, inst *shardInstance) {
+	b.instances = append([]*shardInstance{inst}, b.instances...)
+	sk := shardSlotKey{harness: inst.key.Harness, slot: inst.key.Slot}
+	slotSet := h.shardSlots[sk]
+	if slotSet == nil {
+		slotSet = map[*shardInstance]struct{}{}
+		h.shardSlots[sk] = slotSet
+	}
+	slotSet[inst] = struct{}{}
+	h.shardByID[inst.instanceID] = inst
+}
+
+func (h *Hub) unindexShardInstanceLocked(inst *shardInstance) {
+	if inst == nil {
+		return
+	}
+	if h.shardByID[inst.instanceID] == inst {
+		delete(h.shardByID, inst.instanceID)
+	}
 	sk := shardSlotKey{harness: inst.key.Harness, slot: inst.key.Slot}
 	slotSet := h.shardSlots[sk]
 	if slotSet == nil {
@@ -184,12 +191,15 @@ func (h *Hub) removeShardSlotLocked(inst *shardInstance) {
 }
 
 func (h *Hub) removeShardFromBucketLocked(b *shardBucket, target *shardInstance) {
+	h.unindexShardInstanceLocked(target)
 	if b == nil {
 		return
 	}
 	for i, inst := range b.instances {
 		if inst == target {
-			b.instances = append(b.instances[:i], b.instances[i+1:]...)
+			copy(b.instances[i:], b.instances[i+1:])
+			b.instances[len(b.instances)-1] = nil
+			b.instances = b.instances[:len(b.instances)-1]
 			break
 		}
 	}
@@ -209,9 +219,7 @@ func (h *Hub) pruneShardBucketLocked(b *shardBucket) {
 			kept = append(kept, inst)
 			continue
 		}
-		if inst.inflight == 0 && (!inst.adopted || h.generations[inst.instanceID] == nil) {
-			h.removeShardSlotLocked(inst)
-		}
+		h.unindexShardInstanceLocked(inst)
 	}
 	for i := len(kept); i < len(b.instances); i++ {
 		b.instances[i] = nil
@@ -221,6 +229,24 @@ func (h *Hub) pruneShardBucketLocked(b *shardBucket) {
 		h.unlinkShardBucketLocked(b)
 		delete(h.shards, b.key)
 	}
+}
+
+func (h *Hub) nextShardCandidateLocked(key wsholder.ShardKey, tried map[*shardInstance]bool) (*shardBucket, *shardInstance) {
+	b := h.shards[key]
+	if b == nil {
+		return nil, nil
+	}
+	h.touchShardBucketLocked(b)
+	h.pruneShardBucketLocked(b)
+	if h.shards[key] == nil {
+		return nil, nil
+	}
+	for _, candidate := range b.instances {
+		if !tried[candidate] {
+			return b, candidate
+		}
+	}
+	return b, nil
 }
 
 func moveShardToFrontLocked(b *shardBucket, target *shardInstance) {
@@ -355,23 +381,7 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 			h.mu.Unlock()
 			return "", errShardCredStale(key, floor)
 		}
-		b := h.shards[key]
-		if b != nil {
-			h.touchShardBucketLocked(b)
-			h.pruneShardBucketLocked(b)
-			if h.shards[key] == nil {
-				b = nil
-			}
-		}
-		var inst *shardInstance
-		if b != nil {
-			for _, candidate := range b.instances {
-				if !tried[candidate] {
-					inst = candidate
-					break
-				}
-			}
-		}
+		b, inst := h.nextShardCandidateLocked(key, tried)
 		createdHere := false
 		if inst == nil {
 			if b != nil && len(b.instances) >= maxShardsPerKey {
@@ -406,21 +416,7 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 				h.mu.Unlock()
 				return "", errShardCredStale(key, floor)
 			}
-			b = h.shards[key]
-			if b != nil {
-				h.touchShardBucketLocked(b)
-				h.pruneShardBucketLocked(b)
-				if h.shards[key] == nil {
-					b = nil
-				} else {
-					for _, candidate := range b.instances {
-						if !tried[candidate] {
-							inst = candidate
-							break
-						}
-					}
-				}
-			}
+			b, inst = h.nextShardCandidateLocked(key, tried)
 			if inst == nil {
 				if b != nil && len(b.instances) >= maxShardsPerKey {
 					h.mu.Unlock()
@@ -440,32 +436,24 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 					h.touchShardBucketLocked(b)
 					h.evictShardBucketTailLocked()
 				}
-				b.instances = append([]*shardInstance{inst}, b.instances...)
-				sk := shardSlotKey{harness: key.Harness, slot: key.Slot}
-				slotSet := h.shardSlots[sk]
-				if slotSet == nil {
-					slotSet = map[*shardInstance]struct{}{}
-					h.shardSlots[sk] = slotSet
-				}
-				slotSet[inst] = struct{}{}
+				h.indexShardInstanceLocked(b, inst)
 				freshAttempts++
 				createdHere = true
 			}
 		}
-		inst.inflight++
 		h.mu.Unlock()
 
 		tried[inst] = true
 		id, err := h.launchManaged(spec, inst.manager, "shard", inst)
 
 		h.mu.Lock()
-		inst.inflight--
 		closed, stopping := h.closed, h.stopping
 		stale, floor := h.shardCredStaleLocked(key)
 		g := h.generations[inst.instanceID]
 		retiring := g == nil || g.retiring
+		indexed := h.shardByID[inst.instanceID] == inst
 		if err == nil {
-			if !closed && !stopping && !inst.draining && !inst.dead && !stale && !retiring {
+			if !closed && !stopping && !inst.draining && !inst.dead && !stale && !retiring && indexed {
 				if cur := h.shards[key]; cur != nil {
 					moveShardToFrontLocked(cur, inst)
 					h.touchShardBucketLocked(cur)
@@ -474,13 +462,8 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 				return id, nil
 			}
 			inst.draining = true
-			if cur := h.shards[key]; cur != nil {
-				h.removeShardFromBucketLocked(cur, inst)
-			}
-			if inst.inflight == 0 && (!inst.adopted || g == nil) {
-				h.removeShardSlotLocked(inst)
-			}
-			needDrain := !closed && inst.adopted && !inst.drainSent
+			h.removeShardFromBucketLocked(h.shards[key], inst)
+			needDrain := !closed && !stopping && inst.adopted && !inst.drainSent
 			h.mu.Unlock()
 			if !closed {
 				h.abortReservedEntry(id)
@@ -499,7 +482,7 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 		}
 
 		retryable, drainedOrDead := isRetryableShardAdmissionError(err)
-		needDrain := !closed && inst.draining && inst.adopted && !inst.drainSent
+		needDrain := !closed && !stopping && inst.draining && inst.adopted && !inst.drainSent
 		if drainedOrDead {
 			if isShardExitedCode(err) {
 				inst.dead = true
@@ -507,13 +490,8 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 				inst.draining = true
 			}
 		}
-		if drainedOrDead || !inst.adopted {
-			if cur := h.shards[key]; cur != nil {
-				h.removeShardFromBucketLocked(cur, inst)
-			}
-			if inst.inflight == 0 && (!inst.adopted || g == nil) {
-				h.removeShardSlotLocked(inst)
-			}
+		if drainedOrDead || !inst.adopted || !h.shardInstanceEligibleLocked(inst) {
+			h.removeShardFromBucketLocked(h.shards[key], inst)
 		} else if retryable {
 			if cur := h.shards[key]; cur != nil {
 				moveShardToBackLocked(cur, inst)
@@ -560,23 +538,16 @@ func (h *Hub) DrainShards(harness, slot string, credGen uint64) {
 	seenClients := map[*core.Client]bool{}
 	if slotSet := h.shardSlots[sk]; slotSet != nil {
 		for inst := range slotSet {
-			g := h.generations[inst.instanceID]
-			if inst.dead || (inst.adopted && g == nil && inst.inflight == 0) {
-				delete(slotSet, inst)
-				if b := h.shards[inst.key]; b != nil {
-					h.removeShardFromBucketLocked(b, inst)
-				}
+			if !h.shardInstanceEligibleLocked(inst) {
+				h.removeShardFromBucketLocked(h.shards[inst.key], inst)
 				continue
 			}
 			if credGen != 0 && inst.key.CredGen >= floor {
 				continue
 			}
 			inst.draining = true
-			if b := h.shards[inst.key]; b != nil {
-				h.removeShardFromBucketLocked(b, inst)
-			}
-			delete(slotSet, inst)
-			if g != nil {
+			h.removeShardFromBucketLocked(h.shards[inst.key], inst)
+			if g := h.generations[inst.instanceID]; g != nil {
 				if c := g.liveClientLocked(); c != nil {
 					inst.drainSent = true
 					if !seenClients[c] {
@@ -585,9 +556,6 @@ func (h *Hub) DrainShards(harness, slot string, credGen uint64) {
 					}
 				}
 			}
-		}
-		if len(slotSet) == 0 {
-			delete(h.shardSlots, sk)
 		}
 	}
 	h.mu.Unlock()
@@ -603,26 +571,17 @@ func (h *Hub) DrainShards(harness, slot string, credGen uint64) {
 
 func (h *Hub) closeShards() {
 	h.mu.Lock()
-	var managers []*core.Manager
-	seen := map[*core.Manager]bool{}
-	for _, b := range h.shards {
-		for _, inst := range b.instances {
-			if inst.manager != nil && !seen[inst.manager] {
-				seen[inst.manager] = true
-				managers = append(managers, inst.manager)
-			}
-		}
-	}
-	for _, slotSet := range h.shardSlots {
-		for inst := range slotSet {
-			if inst.manager != nil && !seen[inst.manager] {
-				seen[inst.manager] = true
-				managers = append(managers, inst.manager)
-			}
+	managers := make([]*core.Manager, 0, len(h.shardByID))
+	seen := make(map[*core.Manager]bool, len(h.shardByID))
+	for _, inst := range h.shardByID {
+		if inst.manager != nil && !seen[inst.manager] {
+			seen[inst.manager] = true
+			managers = append(managers, inst.manager)
 		}
 	}
 	h.shards = nil
 	h.shardSlots = nil
+	h.shardByID = nil
 	h.shardFloor = nil
 	h.shardLRUHead = nil
 	h.shardLRUTail = nil

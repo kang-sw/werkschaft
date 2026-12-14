@@ -78,6 +78,7 @@ type Hub struct {
 	shardLRUHead     *shardBucket
 	shardLRUTail     *shardBucket
 	shardSlots       map[shardSlotKey]map[*shardInstance]struct{}
+	shardByID        map[string]*shardInstance
 	shardFloor       map[shardSlotKey]uint64
 }
 type generation struct {
@@ -183,6 +184,7 @@ func New(o Options) *Hub {
 		rawIDs:         map[string]string{},
 		shards:         map[wsholder.ShardKey]*shardBucket{},
 		shardSlots:     map[shardSlotKey]map[*shardInstance]struct{}{},
+		shardByID:      map[string]*shardInstance{},
 		shardFloor:     map[shardSlotKey]uint64{},
 		ctx:            ctx,
 		cancel:         cancel,
