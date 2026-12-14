@@ -511,7 +511,7 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 	}()
 }
 func translate(ev core.Event) wsholder.Event {
-	v := wsholder.Event{Event: ev.Op, Seq: ev.Seq, Stream: ev.Stream, Data: ev.Data, Partial: ev.Partial, From: ev.FromSeq, To: ev.ToSeq, Conn: ev.AttachmentEpoch,
+	v := wsholder.Event{Event: ev.Op, PayloadPID: ev.PayloadPID, Seq: ev.Seq, Stream: ev.Stream, Data: ev.Data, Partial: ev.Partial, From: ev.FromSeq, To: ev.ToSeq, Conn: ev.AttachmentEpoch,
 		At: ev.At, Anchor: ev.Anchor, Index: ev.Index, Next: ev.Next, Through: ev.Through, Sent: ev.Sent, Dropped: ev.Dropped, Final: ev.Final, LostBefore: ev.LostBefore}
 	if ev.Op == "output" {
 		offset, combined := int64(ev.StreamOffset), int64(ev.CombinedOffset)
@@ -652,6 +652,14 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 			return
 		}
 	}
+	if ev.Op == "payload_pid" && ev.PayloadPID > 0 {
+		e.status.PayloadPID = ev.PayloadPID
+	}
+	// Attach status recovers admission events lost before subscription or resync.
+	payloadPID := e.status.PayloadPID
+	if ev.Op == "exit" && ev.PayloadPID == 0 {
+		ev.PayloadPID = payloadPID
+	}
 	sinks := append([]wsholder.Sink(nil), h.sinks...)
 	audit := e.status.Audit
 	next := e.attachedNext
@@ -715,10 +723,12 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		}
 	}
 	h.mu.Unlock()
-	if recovery != nil && ev.Op == "replay_done" {
+	if ev.Op == "replay_done" && (recovery != nil || payloadPID > 0) {
 		for _, sink := range sinks {
-			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_done"})
+			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_done", PayloadPID: payloadPID})
 		}
+	}
+	if recovery != nil && ev.Op == "replay_done" {
 		// Clearing the consumer gate precedes the durable retry. Both calls
 		// run outside Hub.mu and transportMu, on the ordered delivery worker.
 		h.mu.Lock()
@@ -804,6 +814,9 @@ func (h *Hub) persistExit(e *entry) error {
 // The caller holds Hub.mu.
 func (e *entry) updateStatusLocked(st core.Status) {
 	previous := e.status
+	if st.PayloadPID <= 0 {
+		st.PayloadPID = previous.PayloadPID
+	}
 	st.Acked = st.Acked || previous.Acked
 	st.AttachmentEpoch = max(st.AttachmentEpoch, previous.AttachmentEpoch)
 	st.NextSeq = max(st.NextSeq, previous.NextSeq)
