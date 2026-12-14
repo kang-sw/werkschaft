@@ -354,15 +354,19 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 
 func TestAgentBatchCollectionModesPostChildMail(t *testing.T) {
 	for _, tc := range []struct {
+		name       string
+		workerMail bool
 		mode       wsagent.CollectionMode
 		betaFail   bool
 		wantBeta   string
 		wantStatus string
 	}{
-		{mode: wsagent.CollectionTurnDone, betaFail: true, wantBeta: "turn failed: boom", wantStatus: wsagent.TurnFailed},
-		{mode: wsagent.CollectionAnyMail, betaFail: false, wantBeta: "(no final message)", wantStatus: wsagent.TurnDone},
+		{name: "auto_turn_done", mode: wsagent.CollectionTurnDone, betaFail: true, wantBeta: "turn failed: boom", wantStatus: wsagent.TurnFailed},
+		{name: "auto_any_mail", mode: wsagent.CollectionAnyMail, betaFail: false, wantBeta: "(no final message)", wantStatus: wsagent.TurnDone},
+		{name: "worker_turn_done", workerMail: true, mode: wsagent.CollectionTurnDone, betaFail: true, wantBeta: "turn failed: boom", wantStatus: wsagent.TurnFailed},
+		{name: "worker_any_mail", workerMail: true, mode: wsagent.CollectionAnyMail, wantBeta: "(no final message)", wantStatus: wsagent.TurnDone},
 	} {
-		t.Run(string(tc.mode), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			bf := newBatchTestFixture(t)
 			parentID := wsmailbox.ReplyID(bf.key)
 			out := batchToolResult(t, bf.server, bf.key, map[string]any{
@@ -387,15 +391,36 @@ func TestAgentBatchCollectionModesPostChildMail(t *testing.T) {
 			t.Cleanup(sub.Close)
 			mail := NewLeadMailbox(bf.dir)
 
-			bf.backend.finish(alpha.proc, "alpha final")
-			alphaMail := bf.nextChildMail(t)
-			if alphaMail.recipient != parentID || alphaMail.env.From != "" || alphaMail.env.ReplyTo != wsmailbox.ReplyIDPrefix+alphaID || alphaMail.env.Content != "alpha final" || !alphaMail.hold.Captured() {
-				t.Fatalf("alpha mail = %+v", alphaMail)
+			alphaText := "alpha final"
+			if tc.workerMail {
+				alphaText = "alpha interactive mail"
+				worker := NewServerWithOptions(ServerOptions{
+					Root: bf.root, Version: "test", Harness: wsagent.BackendClaude, CallerBinding: bf.runner,
+					Env: append(os.Environ(), wsagent.EnvPiToken+"="+alpha.token, wsagent.EnvPiEndpoint+"="+bf.daemon.URL, envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ",")),
+				})
+				t.Cleanup(worker.Close)
+				wstestutil.Wait(t, "interactive sender running", func() (bool, string) {
+					st, err := bf.runner.Get(alphaID)
+					rec, ok := bf.runner.RecordByReplyID(alphaID)
+					return err == nil && st.Status == wsagent.StatusRunning && !st.Holding && ok && rec.TurnOpen, ""
+				})
+				mustSend(t, worker, 30, alpha.key, "id:"+parentID, alphaText)
+			} else {
+				bf.backend.finish(alpha.proc, alphaText)
+				alphaMail := bf.nextChildMail(t)
+				if alphaMail.recipient != parentID || alphaMail.env.From != "" || alphaMail.env.ReplyTo != wsmailbox.ReplyIDPrefix+alphaID || alphaMail.env.Content != alphaText || !alphaMail.hold.Captured() {
+					t.Fatalf("alpha mail = %+v", alphaMail)
+				}
 			}
 			wstestutil.Wait(t, "alpha held in collection", func() (bool, string) {
 				state := bf.runner.CollectionRestoreState(parentID)
 				st, err := bf.runner.Get(alphaID)
-				return err == nil && st.Status == wsagent.StatusIdle && !st.Holding && strings.Contains(state, "1 held entries") && strings.Contains(state, alphaID+": satisfied"), state
+				ready := err == nil && st.Status == wsagent.StatusIdle && !st.Holding
+				if tc.workerMail {
+					rec, ok := bf.runner.RecordByReplyID(alphaID)
+					ready = err == nil && st.Status == wsagent.StatusRunning && !st.Holding && ok && rec.TurnOpen
+				}
+				return ready && strings.Contains(state, "1 held entries") && strings.Contains(state, alphaID+": satisfied"), state
 			})
 			select {
 			case <-sub.Hard():
@@ -427,8 +452,14 @@ func TestAgentBatchCollectionModesPostChildMail(t *testing.T) {
 			if err != nil || len(got) != 2 {
 				t.Fatalf("drained = %+v, %v", got, err)
 			}
-			if got[0].Sender != alphaID || !strings.Contains(got[0].Text, "alpha final") || got[1].Sender != betaID || !strings.Contains(got[1].Text, tc.wantBeta) {
+			if got[0].Sender != alphaID || !strings.Contains(got[0].Text, alphaText) || got[1].Sender != betaID || !strings.Contains(got[1].Text, tc.wantBeta) {
 				t.Fatalf("drained mails = %+v", got)
+			}
+			if tc.workerMail {
+				st, err := bf.runner.Get(alphaID)
+				if rec, ok := bf.runner.RecordByReplyID(alphaID); err != nil || st.Status != wsagent.StatusRunning || st.Holding || !ok || !rec.TurnOpen || rec.LastTurn != nil {
+					t.Fatalf("sender settled before collection drain: %+v (ok=%v)", rec, ok)
+				}
 			}
 		})
 	}
