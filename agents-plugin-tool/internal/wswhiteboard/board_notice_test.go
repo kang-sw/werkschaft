@@ -1015,13 +1015,13 @@ func TestBoardDBPeekNotifyLiveTicketResolverOnCacheHit(t *testing.T) {
 }
 
 type noticeExpectation struct {
-	due           bool
-	next          time.Time
-	reasons       []string
-	covered       []noticeCoverage
-	unblocked     []unblockedReceipt
+	due             bool
+	next            time.Time
+	reasons         []string
+	covered         []noticeCoverage
+	unblocked       []unblockedReceipt
 	unblockedTopics []string
-	futureDiag    bool
+	futureDiag      bool
 }
 
 func assertPlanExpectation(t *testing.T, name string, p noticePlan, unblocked []unblockedPlan, want noticeExpectation) {
@@ -1088,7 +1088,7 @@ func TestBoardDBPeekNotifyMatchesUncachedPlanParity(t *testing.T) {
 
 	// Scenario 1: overdue, cooldown, hourly, and unblocked with live TicketResolver.
 	s := &State{}
-	noticeTopic(t, s, "Work", StateImplementing, 10, stateNow) // e1=log, e2=state/run
+	noticeTopic(t, s, "Work", StateImplementing, 10, stateNow)                                                                                         // e1=log, e2=state/run
 	stateApply(t, s, `<wb:topic name="Wait"><wb:log>waiting</wb:log><wb:state value="waiting" on="ticket:261128-feat-example"/></wb:topic>`, stateNow) // e3=log, e4=waiting
 	sent := stateNow.Add(12 * time.Minute)
 	p := s.planNotice("lead", map[string]string{"Work": "t1", "Wait": "t2"}, sent)
