@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2d9cceb20d68d952
 sage-review-completeness-reviewed: 2d9cceb20d68d952
+completed: 2026-12-14
 ---
 
 # Latency Log UI Overhaul (UI 10-Entry + Daemon-Global 10-Slot >=400ms Short Dashboard HTTP API Ring)
@@ -137,3 +138,31 @@ Adding a fixed-size, zero-disk-I/O, daemon-global 10-entry in-memory ring buffer
      * `GOMAXPROCS=8 go test -p 2 -parallel 4 ./internal/wsdashboard/... ./internal/wsi18n/... ./internal/frontendcontract/...`
    - Run local Windows-V3-safe frontend checks if applicable (`npm run --prefix agents-plugin-tool/frontend typecheck`, `npm run --prefix agents-plugin-tool/frontend test`, `node agents-plugin-tool/frontend/build.mjs --install`).
    - Record `### Result` on the branch and report `next: merge`.
+
+### Result (17745e9976) - 2026-12-14
+
+**Landed** (`6f0aef97c1..17745e9976`, branch `impl/develop/mace-yen-spool`):
+- `b9e2444636` spine: `ServerLatencyLogPath = "/api/self/latency-log"`, 400ms inclusive threshold, 10-slot capacity, snake_case JSON shapes (`latency_log.go`).
+- `e8d67ba4f7` Go: zero-value `serverLatencyRing` (fixed `[10]` + mutex, `now` clock seam, newest-first `Snapshot`, `Clear` returns removed count) as a `Daemon` value field. `serveTimed` runs only in `accessGuard`'s authenticated branches, so `accessExempt` routes are never wrapped. An allocation-free `latencyEligible` classifier bypasses Bearer, Upgrade, `Accept: text/event-stream`, SSE/terminal/proxy/fs-watch, internal/machine prefixes, extension ingress and the log route itself. A pooled `latencyWriter` forwards `Unwrap`/`Flush`/`FlushError`/`Hijack`/`ReadFrom`/`WriteString` and is never re-pooled after a hijack. The allowlist `latencyRoute` normalizer uses `r.Pattern` plus fixed `/s/{session}/...`, `/w/{worktree}`, alerts and insights templates, collapsing unknown tails to `*`. Session labels come from in-memory `d.labels` only (no `label.json` read). `handleServerLatencyLog` serves GET/HEAD/DELETE with the ticket's auth/CSRF contract, `405` with `Allow: GET, HEAD, DELETE`, `no-store` and `nosniff`; `accessGuard` returns an early non-local `403`. `remote_chat_routes.go` now walks the `Unwrap` chain to find `*remoteGuardWriter`, which the new inner wrapper had hidden.
+- `69652b9cdc` UI: the Latency Log / 지연 기록 modal has UI and Server tabs (tablist semantics, arrow keys) and keeps `scrim.hidden`/`dialog.hidden` in sync. Fetches happen only on open, Refresh, or Server-tab Clear (DELETE then refetch), using a sequence counter and an AbortController so stale responses are dropped; there is no polling or SSE. `formatJSON()` keeps `wsdashboard.jank.v1` and adds `serverLatency` with status `not_fetched`/`ok`/`unsupported`/`error`. `formatMarkdown()` adds a `## Server HTTP Latency` section. Copy MD/JSON are kept. New and renamed keys are in all 11 `wsi18n` tables.
+- `17745e9976` review repair: `FlushError` now propagates the underlying error. `serveTimed` skips wrapping for writers without `http.Flusher`, which keeps the `boundedCurlRecorder` fail-fast behavior intact. Six more streaming/WS routes are bypassed: scenery packs events, companion studio events, ext chat events, pi native-login events, pi login ws, and remote local ws.
+
+**Verification** (HEAD `17745e9976`):
+- w5090 `go build ./...` and `go vet ./internal/wsdashboard/`: exit 0; gofmt clean on the touched files.
+- w5090 `go test -count=1 -p 2 -parallel 4 -run 'Latency|AccessGuard|SelfMetrics|DaemonCurl|Remote|SSE|Terminal|Proxy|Events|Guard|Login|Localhost|Jank|Scenery|Companion.*Studio|ExtChat|AlertHistory|Fragment|BoardTopics|Webcard|FrontendDump|Asset' ./internal/wsdashboard/`: ok, 1277 PASS, 0 FAIL. `go test -race -run Latency`: ok. The fast-path `AllocsPerRun` test asserts 0 allocs when not under race.
+- w5090 `./internal/frontendcontract/...`: ok, no allowlist change. `./internal/wsi18n/...`: `TestOtherTablesHoldEveryEnglishKey` and `TestEveryEnglishKeyIsUsed` PASS. `TestEveryUsedKeyIsInTheEnglishTable` fails only on `js.remote.text.인터랙티브 카드` from the untouched `frontend/src/remote-chat/ui-strings.ts`; that key is absent from `en.json` on base and HEAD alike, so the failure predates this branch.
+- Local `node frontend/build.mjs --install`: exit 0, 74 bundles, 0 warnings. `tsc -p tsconfig.json && tsc -p tsconfig.test.json`: exit 0. `node --test testdata/jank-recorder.test.cjs testdata/loaf-phase4-assets.test.cjs testdata/frontend-dump.test.cjs`: 64/64 pass.
+- Review: `code-review-performance:medium` found nothing. `code-review-lite` raised 2 Important findings (FlushError swallowing; streaming routes and the non-Flusher daemon.curl contract), both fixed in `17745e9976`, and no Minor findings.
+
+**Omitted / pre-existing:**
+- An earlier unfiltered untagged `./internal/wsdashboard/...` sweep exceeded the 10m default timeout. A rerun with `-timeout 40m` was stopped after about 13m at the lead's request, under `frontend-fast-verify-policy-20261213`, and replaced by the targeted run above.
+- The only package failures that sweep reported were also reproduced on base `6f0aef97c1`: `TestBoardJSONGoldenParity` (stale golden hashes) and `TestAssembleDashboardScriptsUTF16SourceMap` (the remote tree lacks the generated `lock-pool-classic.mjs`).
+- `generate-package-assets.py --check` failed because the gitignored wsflow `wspackage/generated` assets were never generated in this worktree; this diff touches none of them.
+- Not run: `npm run verify`'s `contract` step (local `go test`, forbidden under the V3 policy; `frontendcontract` ran on w5090 instead), any `-tags browser` suite, and a live visual check of the modal.
+
+**Decisions:**
+- Timing hooks into the authenticated branches of `accessGuard` rather than re-evaluating `accessExempt`.
+- Allowlisted literal git and alert actions appear in labels (for example `/s/{session}/git/push`); a commit SHA becomes `{commit}`.
+- Writers without a Flusher are never wrapped.
+- Server JSON uses snake_case; the frontend maps it to camelCase in `formatJSON`.
+- `dashboard-lifecycle.js` needed no change, because the gear item reads `js.jank.open`.

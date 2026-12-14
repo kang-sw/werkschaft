@@ -1,4 +1,5 @@
-/* UI Jank Flight Recorder: passive >=400ms LoAF/longtask & Layer C span ring buffer. */
+/* Latency Log: passive >=400ms UI LoAF/longtask & Layer C span ring buffer, plus an
+   on-demand snapshot of the daemon's >=400ms short dashboard HTTP ring (Server tab). */
 var WsJank = (function () {
   "use strict";
 
@@ -51,6 +52,20 @@ var WsJank = (function () {
   var selectedId = "";
   var activeOpts = null;
   var prevFocus = null;
+  var activeTab = "ui"; // "ui" | "server"
+
+  // Daemon-global server latency snapshot. Requested only on modal open and on
+  // explicit Refresh/Clear in the Server tab; zero polling, timers or SSE while
+  // closed. serverSeq invalidates stale responses (newer request or close).
+  var LATENCY_LOG_PATH = "/api/self/latency-log";
+  var SERVER_THRESHOLD_MS = 400;
+  var SERVER_CAP = 10;
+  var serverState = notFetchedServerState();
+  var serverLoading = false;
+  var serverSeq = 0;
+  var serverAbort = null;
+  var serverFetchedMs = 0;
+  var serverDirty = true;
 
   function nowPerf() {
     if (typeof performance !== "undefined" && typeof performance.now === "function") {
@@ -1050,6 +1065,119 @@ var WsJank = (function () {
     observerMode = "none";
   }
 
+  // ---- Server tab: on-demand daemon latency snapshot (T0: 404 = unsupported) ----
+
+  function notFetchedServerState() {
+    return { status: "not_fetched", thresholdMs: SERVER_THRESHOLD_MS, capacity: SERVER_CAP, entries: [] };
+  }
+
+  function serverErrorState(httpStatus, message) {
+    var code = typeof httpStatus === "number" && isFinite(httpStatus) ? Math.max(0, Math.floor(httpStatus)) : 0;
+    var msg = clampStr(scrubString(typeof message === "string" ? message : ""), 120);
+    if (!msg) msg = code ? "HTTP " + code : "network error";
+    return { status: "error", httpStatus: code, message: msg, entries: [] };
+  }
+
+  // Whitelist-only copy of one server entry (sanitized again as defense in depth).
+  function sanitizeServerEntry(e) {
+    if (!e || typeof e !== "object") return null;
+    var method = typeof e.method === "string" ? e.method.toUpperCase() : "";
+    var out = {
+      route: scrubString(typeof e.route === "string" ? e.route : ""),
+      method: /^[A-Z]{1,10}$/.test(method) ? method : "",
+      status: typeof e.status === "number" && isFinite(e.status) ? Math.max(0, Math.floor(e.status)) : 0,
+      durationMs: roundMs(e.duration_ms),
+      completedAt: typeof e.completed_at === "string" ? clampStr(scrubString(e.completed_at), 40) : "",
+      completedAtMs: roundMs(e.completed_at_ms)
+    };
+    if (typeof e.session_label === "string" && e.session_label) out.sessionLabel = clampStr(scrubString(e.session_label), 96);
+    return out;
+  }
+
+  function parseServerSnapshot(body) {
+    body = body && typeof body === "object" ? body : {};
+    var threshold = typeof body.threshold_ms === "number" && isFinite(body.threshold_ms) && body.threshold_ms > 0 ? Math.round(body.threshold_ms) : SERVER_THRESHOLD_MS;
+    var capacity = typeof body.capacity === "number" && isFinite(body.capacity) && body.capacity > 0 ? Math.min(100, Math.floor(body.capacity)) : SERVER_CAP;
+    var raw = Array.isArray(body.entries) ? body.entries : [];
+    var entries = [];
+    for (var i = 0; i < raw.length && entries.length < capacity; i++) {
+      var item = sanitizeServerEntry(raw[i]);
+      if (item) entries.push(item);
+    }
+    serverFetchedMs = Date.now();
+    return { status: "ok", thresholdMs: threshold, capacity: capacity, fetchedAt: new Date(serverFetchedMs).toISOString(), entries: entries };
+  }
+
+  // Exported copy of the last settled server state; never triggers a request.
+  function getServerLatency() {
+    return JSON.parse(JSON.stringify(serverState));
+  }
+
+  function cancelServerRequest() {
+    serverSeq++;
+    var ctl = serverAbort;
+    serverAbort = null;
+    if (ctl && typeof ctl.abort === "function") {
+      try { ctl.abort(); } catch (x) {}
+    }
+    if (serverLoading) {
+      serverLoading = false;
+      serverDirty = true;
+    }
+  }
+
+  function settleServer(seq, state) {
+    if (seq !== serverSeq) return;
+    serverAbort = null;
+    serverLoading = false;
+    serverState = state;
+    serverDirty = true;
+    if (modalOpen) renderModal();
+  }
+
+  // One request at a time: a newer request or closing the modal aborts the
+  // previous one and its late response is ignored. DELETE refreshes on success.
+  function serverRequest(method) {
+    cancelServerRequest();
+    var seq = serverSeq;
+    serverLoading = true;
+    serverDirty = true;
+    if (modalOpen) renderModal();
+    if (typeof fetch !== "function") {
+      settleServer(seq, serverErrorState(0, "fetch unavailable"));
+      return;
+    }
+    var ctl = typeof AbortController === "function" ? new AbortController() : null;
+    serverAbort = ctl;
+    var init = { method: method, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } };
+    if (ctl) init.signal = ctl.signal;
+    var req;
+    try { req = fetch(LATENCY_LOG_PATH, init); } catch (x) { req = Promise.reject(x); }
+    Promise.resolve(req).then(function (res) {
+      if (seq !== serverSeq) return null;
+      var code = res && typeof res.status === "number" ? res.status : 0;
+      if (code === 404) return settleServer(seq, { status: "unsupported", httpStatus: 404, entries: [] });
+      if (!res || !res.ok) return settleServer(seq, serverErrorState(code, res && res.statusText));
+      if (method === "DELETE") return serverRequest("GET");
+      return res.json().then(function (body) {
+        settleServer(seq, parseServerSnapshot(body));
+      }, function () {
+        settleServer(seq, serverErrorState(code, "invalid response"));
+      });
+    }).catch(function (err) {
+      if (seq !== serverSeq) return;
+      settleServer(seq, serverErrorState(0, err && err.name === "AbortError" ? "aborted" : "network error"));
+    });
+  }
+
+  function refreshServer() {
+    if (modalOpen) serverRequest("GET");
+  }
+
+  function clearServer() {
+    if (modalOpen) serverRequest("DELETE");
+  }
+
   function formatWallTime(ms) {
     if (!ms) return "--:--:--";
     try {
@@ -1094,11 +1222,53 @@ var WsJank = (function () {
       thresholdMs: STALL_THRESHOLD_MS,
       mode: observerMode,
       minorLoaf: getMinorStats(),
-      stalls: getStalls().reverse()
+      stalls: getStalls().reverse(),
+      serverLatency: getServerLatency()
     }, null, 2);
   }
 
+  function mdCode(v) {
+    return String(v || "").replace(/`/g, "'");
+  }
+
+  function serverMarkdownLines() {
+    var s = serverState;
+    var lines = ["## Server HTTP Latency", ""];
+    if (s.status === "not_fetched") {
+      lines.push("- **Status**: `not_fetched`", "- **Threshold**: >=" + s.thresholdMs + "ms · **Capacity**: " + s.capacity, "",
+        "_Not fetched: open the Latency Log dialog to load the daemon snapshot._");
+      return lines;
+    }
+    if (s.status === "unsupported") {
+      lines.push("- **Status**: `unsupported` (HTTP " + s.httpStatus + ")", "",
+        "_This daemon does not support server latency logging yet._");
+      return lines;
+    }
+    if (s.status === "error") {
+      lines.push("- **Status**: `error` (HTTP " + s.httpStatus + ")", "- **Message**: " + mdCode(s.message));
+      return lines;
+    }
+    lines.push("- **Status**: `ok`",
+      "- **Captured**: " + s.entries.length + " (last " + s.capacity + ", daemon-wide short dashboard HTTP requests)",
+      "- **Threshold**: >=" + s.thresholdMs + "ms",
+      "- **Fetched**: " + s.fetchedAt, "");
+    if (s.entries.length === 0) {
+      lines.push("_No server requests >= " + s.thresholdMs + "ms recorded._");
+      return lines;
+    }
+    for (var i = 0; i < s.entries.length; i++) {
+      var e = s.entries[i];
+      lines.push((i + 1) + ". **" + e.durationMs + "ms** `" + (e.method ? e.method + " " : "") + mdCode(e.route) + "` -> " + e.status +
+        " @ " + (e.completedAt || formatWallTime(e.completedAtMs)) + (e.sessionLabel ? " · session `" + mdCode(e.sessionLabel) + "`" : ""));
+    }
+    return lines;
+  }
+
   function formatMarkdown() {
+    return uiMarkdownLines().concat([""], serverMarkdownLines()).join("\n");
+  }
+
+  function uiMarkdownLines() {
     var rev = getStalls().reverse();
     var minor = getMinorStats();
     var minorLine = minor.count100to399 > 0
@@ -1121,7 +1291,7 @@ var WsJank = (function () {
     });
     if (rev.length === 0) {
       lines.push("_No UI stalls recorded._");
-      return lines.join("\n");
+      return lines;
     }
     for (var i = 0; i < rev.length; i++) {
       var s = rev[i];
@@ -1157,7 +1327,7 @@ var WsJank = (function () {
       }
       lines.push("");
     }
-    return lines.join("\n");
+    return lines;
   }
 
   function el(doc, tag, cls, text) {
@@ -1184,7 +1354,7 @@ var WsJank = (function () {
 
     var head = el(doc, "div", "d-jank-head");
     var headInfo = el(doc, "div", "d-jank-head-info");
-    var title = el(doc, "h2", "d-jank-title", t("js.jank.title", "UI stall recorder"));
+    var title = el(doc, "h2", "d-jank-title", t("js.jank.title", "Latency Log"));
     title.id = "d-jank-title";
     var sub = el(doc, "p", "d-jank-sub");
     headInfo.appendChild(title);
@@ -1206,6 +1376,20 @@ var WsJank = (function () {
     head.appendChild(headInfo);
     head.appendChild(acts);
 
+    var tabBar = el(doc, "div", "d-jank-tabbar");
+    var tabList = el(doc, "div", "d-jank-tabs");
+    tabList.setAttribute("role", "tablist");
+    tabList.setAttribute("aria-label", t("js.jank.tabs.label", "Latency source"));
+    var uiTab = makeTab(doc, "ui", t("js.jank.tab.ui", "UI"));
+    var serverTab = makeTab(doc, "server", t("js.jank.tab.server", "Server"));
+    tabList.appendChild(uiTab.btn);
+    tabList.appendChild(serverTab.btn);
+    tabBar.appendChild(tabList);
+
+    var uiPanel = makePanel(doc, "ui");
+    var srvPanel = makePanel(doc, "server");
+    srvPanel.hidden = true;
+
     var empty = el(doc, "div", "d-jank-empty");
     empty.appendChild(el(doc, "p", "d-jank-empty-title", t("js.jank.empty.title", "No UI stalls >= {0}ms recorded yet", STALL_THRESHOLD_MS)));
     empty.appendChild(el(doc, "p", "d-jank-empty-sub", t("js.jank.empty.body", "Monitoring Long Animation Frames and UI spans passively in memory. Slow interactions will appear here automatically.")));
@@ -1213,18 +1397,41 @@ var WsJank = (function () {
     var body = el(doc, "div", "d-jank-body");
     var list = el(doc, "div", "d-jank-list");
     list.setAttribute("role", "listbox");
-    list.setAttribute("aria-label", t("js.jank.title", "UI stall recorder"));
+    list.setAttribute("aria-label", t("js.jank.tab.ui", "UI"));
     var detail = el(doc, "div", "d-jank-detail");
     body.appendChild(list);
     body.appendChild(detail);
+    uiPanel.appendChild(empty);
+    uiPanel.appendChild(body);
+
+    var srvBar = el(doc, "div", "d-jank-srv-bar");
+    var srvStatus = el(doc, "p", "d-jank-srv-status");
+    srvStatus.setAttribute("aria-live", "polite");
+    var refreshBtn = el(doc, "button", "d-jank-btn d-jank-btn-muted d-jank-refresh", t("js.jank.refresh", "Refresh"));
+    refreshBtn.type = "button";
+    srvBar.appendChild(srvStatus);
+    srvBar.appendChild(refreshBtn);
+    var srvMsg = el(doc, "div", "d-jank-srv-msg");
+    var srvMsgTitle = el(doc, "p", "d-jank-srv-msg-title");
+    var srvMsgBody = el(doc, "p", "d-jank-srv-msg-sub");
+    srvMsg.appendChild(srvMsgTitle);
+    srvMsg.appendChild(srvMsgBody);
+    var srvList = el(doc, "div", "d-jank-srv-list");
+    srvList.setAttribute("role", "list");
+    srvList.setAttribute("aria-label", t("js.jank.tab.server", "Server"));
+    srvList.hidden = true;
+    srvPanel.appendChild(srvBar);
+    srvPanel.appendChild(srvMsg);
+    srvPanel.appendChild(srvList);
 
     var foot = el(doc, "div", "d-jank-foot");
     var footNote = el(doc, "p", "d-jank-note");
     foot.appendChild(footNote);
 
     dialog.appendChild(head);
-    dialog.appendChild(empty);
-    dialog.appendChild(body);
+    dialog.appendChild(tabBar);
+    dialog.appendChild(uiPanel);
+    dialog.appendChild(srvPanel);
     dialog.appendChild(foot);
     scrim.appendChild(dialog);
     doc.body.appendChild(scrim);
@@ -1233,7 +1440,21 @@ var WsJank = (function () {
       if (ev.target === scrim) closeModal();
     });
     closeBtn.addEventListener("click", closeModal);
-    clearBtn.addEventListener("click", function () { clear(); });
+    // Clear acts on the active tab only: local UI ring, or the daemon ring.
+    clearBtn.addEventListener("click", function () {
+      if (activeTab === "server") clearServer();
+      else clear();
+    });
+    refreshBtn.addEventListener("click", refreshServer);
+    uiTab.btn.addEventListener("click", function () { selectTab("ui", false); });
+    serverTab.btn.addEventListener("click", function () { selectTab("server", false); });
+    tabList.addEventListener("keydown", function (ev) {
+      var next = ev.key === "ArrowLeft" || ev.key === "Home" ? "ui"
+        : ev.key === "ArrowRight" || ev.key === "End" ? "server" : "";
+      if (!next) return;
+      ev.preventDefault();
+      selectTab(next, true);
+    });
     copyMdBtn.addEventListener("click", function () {
       performCopy(formatMarkdown(), t("js.jank.copied.md", "Copied stall report (Markdown)"));
     });
@@ -1246,7 +1467,7 @@ var WsJank = (function () {
         closeModal();
         return;
       }
-      if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && stalls.length > 0) {
+      if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && activeTab === "ui" && stalls.length > 0) {
         ev.preventDefault();
         var rev = getStalls().reverse();
         var cur = 0;
@@ -1264,9 +1485,117 @@ var WsJank = (function () {
     modalEls = {
       scrim: scrim, dialog: dialog, sub: sub,
       copyMdBtn: copyMdBtn, copyJsonBtn: copyJsonBtn, clearBtn: clearBtn, closeBtn: closeBtn,
+      tabs: { ui: uiTab, server: serverTab }, panels: { ui: uiPanel, server: srvPanel },
+      refreshBtn: refreshBtn, srvStatus: srvStatus, srvMsg: srvMsg, srvMsgTitle: srvMsgTitle,
+      srvMsgBody: srvMsgBody, srvList: srvList,
       empty: empty, body: body, list: list, detail: detail, footNote: footNote
     };
+    serverDirty = true;
     return modalEls;
+  }
+
+  function makeTab(doc, key, label) {
+    var btn = el(doc, "button", "d-jank-tab");
+    btn.type = "button";
+    btn.id = "d-jank-tab-" + key;
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-controls", "d-jank-panel-" + key);
+    btn.setAttribute("data-tab", key);
+    var count = el(doc, "span", "d-jank-tab-n");
+    count.hidden = true;
+    btn.appendChild(el(doc, "span", "d-jank-tab-label", label));
+    btn.appendChild(count);
+    return { btn: btn, count: count };
+  }
+
+  function makePanel(doc, key) {
+    var panel = el(doc, "div", "d-jank-panel d-jank-panel-" + key);
+    panel.id = "d-jank-panel-" + key;
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", "d-jank-tab-" + key);
+    return panel;
+  }
+
+  function selectTab(key, focus) {
+    if (key !== "ui" && key !== "server") return;
+    activeTab = key;
+    if (!modalEls) return;
+    if (modalOpen) renderModal();
+    var btn = modalEls.tabs[key].btn;
+    if (focus && typeof btn.focus === "function") btn.focus();
+  }
+
+  function syncTabs(m) {
+    ["ui", "server"].forEach(function (key) {
+      var on = key === activeTab;
+      m.tabs[key].btn.setAttribute("aria-selected", on ? "true" : "false");
+      m.tabs[key].btn.tabIndex = on ? 0 : -1;
+      m.panels[key].hidden = !on;
+    });
+    var uiCount = stalls.length;
+    m.tabs.ui.count.textContent = uiCount > 0 ? String(uiCount) : "";
+    m.tabs.ui.count.hidden = uiCount <= 0;
+    var srvCount = serverState.status === "ok" ? serverState.entries.length : 0;
+    m.tabs.server.count.textContent = srvCount > 0 ? String(srvCount) : "";
+    m.tabs.server.count.hidden = srvCount <= 0;
+  }
+
+  function serverStatusLine() {
+    if (serverLoading) return t("js.jank.server.loading", "Loading server latency snapshot…");
+    if (serverState.status === "ok") return t("js.jank.server.fetched", "Fetched {0}", formatWallTime(serverFetchedMs));
+    return "";
+  }
+
+  // Rebuilds at most 10 rows, and only after a server state change.
+  function renderServerPanel(m, doc) {
+    m.refreshBtn.disabled = serverLoading;
+    m.panels.server.setAttribute("aria-busy", serverLoading ? "true" : "false");
+    if (!serverDirty) return;
+    serverDirty = false;
+    var s = serverState;
+    m.srvStatus.textContent = serverStatusLine();
+    var msgTitle = "";
+    var msgBody = "";
+    if (s.status === "not_fetched") {
+      msgTitle = serverLoading ? t("js.jank.server.loading", "Loading server latency snapshot…") : "";
+    } else if (s.status === "unsupported") {
+      msgTitle = t("js.jank.server.unsupported.title", "Server latency logging is not available");
+      msgBody = t("js.jank.server.unsupported.body", "This daemon does not support server latency logging yet. Update the daemon to record slow dashboard HTTP requests.");
+    } else if (s.status === "error") {
+      msgTitle = t("js.jank.server.error.title", "Could not load server latency");
+      msgBody = t("js.jank.server.error.body", "{0}: {1}", s.httpStatus ? "HTTP " + s.httpStatus : "network", s.message);
+    } else if (s.entries.length === 0) {
+      msgTitle = t("js.jank.server.empty.title", "No server requests >= {0}ms recorded yet", s.thresholdMs);
+      msgBody = t("js.jank.server.empty.body", "The daemon keeps the latest {0} slow short dashboard HTTP requests in memory only. Streams and upgrades are excluded.", s.capacity);
+    }
+    m.srvMsgTitle.textContent = msgTitle;
+    m.srvMsgBody.textContent = msgBody;
+    m.srvMsgBody.hidden = !msgBody;
+    m.srvMsg.hidden = !msgTitle;
+    var rows = s.status === "ok" ? s.entries : [];
+    m.srvList.textContent = "";
+    m.srvList.hidden = rows.length === 0;
+    for (var i = 0; i < rows.length; i++) {
+      var e = rows[i];
+      var row = el(doc, "div", "d-jank-srv-row");
+      row.setAttribute("role", "listitem");
+      var top = el(doc, "div", "d-jank-srv-top");
+      top.appendChild(el(doc, "span", "d-jank-dur " + (e.durationMs >= 1000 ? "d-jank-sev-crit" : "d-jank-sev-warn"), e.durationMs + "ms"));
+      if (e.method) top.appendChild(el(doc, "span", "d-jank-srv-method", e.method));
+      var route = el(doc, "span", "d-jank-srv-route", e.route || "—");
+      route.title = e.route;
+      top.appendChild(route);
+      var codeCls = e.status >= 500 ? " d-jank-sev-crit" : e.status >= 400 ? " d-jank-sev-warn" : "";
+      top.appendChild(el(doc, "span", "d-jank-srv-code" + codeCls, e.status ? String(e.status) : "—"));
+      var meta = el(doc, "div", "d-jank-srv-meta");
+      var when = el(doc, "span", "d-jank-srv-when", formatWallTime(e.completedAtMs));
+      if (e.completedAt) when.title = e.completedAt;
+      meta.appendChild(when);
+      if (e.sessionLabel) meta.appendChild(el(doc, "span", "d-jank-tag", e.sessionLabel));
+      row.appendChild(top);
+      row.appendChild(meta);
+      m.srvList.appendChild(row);
+    }
   }
 
   function performCopy(text, toastMsg) {
@@ -1297,14 +1626,23 @@ var WsJank = (function () {
 
   function syncModalSubtitle(m, stallCount) {
     if (!m || !m.sub) return;
-    var base = stallCount === 0
-      ? t("js.jank.subtitle.zero", "Passive monitor active · threshold {0}ms · 0 stalls recorded", STALL_THRESHOLD_MS)
-      : t("js.jank.subtitle.count", "{0} stalls captured (last {1}) · threshold {2}ms", stallCount, STALL_CAP, STALL_THRESHOLD_MS);
-    m.sub.textContent = base + " · " + formatMinorSummaryText();
-    var hasAnyExport = stallCount > 0 || minorCount > 0;
+    if (activeTab === "server") {
+      var th = serverState.thresholdMs || SERVER_THRESHOLD_MS;
+      var cap = serverState.capacity || SERVER_CAP;
+      m.sub.textContent = t("js.jank.server.subtitle", "Daemon-wide short HTTP requests · threshold {0}ms · last {1}", th, cap);
+    } else {
+      var base = stallCount === 0
+        ? t("js.jank.subtitle.zero", "Passive monitor active · threshold {0}ms · 0 stalls recorded", STALL_THRESHOLD_MS)
+        : t("js.jank.subtitle.count", "{0} stalls captured (last {1}) · threshold {2}ms", stallCount, STALL_CAP, STALL_THRESHOLD_MS);
+      m.sub.textContent = base + " · " + formatMinorSummaryText();
+    }
+    var hasUiExport = stallCount > 0 || minorCount > 0;
+    var hasAnyExport = hasUiExport || serverState.status !== "not_fetched";
     m.copyMdBtn.disabled = !hasAnyExport;
     m.copyJsonBtn.disabled = !hasAnyExport;
-    m.clearBtn.disabled = !hasAnyExport;
+    m.clearBtn.disabled = activeTab === "server"
+      ? serverLoading || serverState.status !== "ok" || serverState.entries.length === 0
+      : !hasUiExport;
   }
 
   function renderModal() {
@@ -1318,7 +1656,9 @@ var WsJank = (function () {
     m.footNote.textContent = t("js.jank.note", "In-memory only · metadata scrubbed · {0}", modeLabel);
 
     var rev = getStalls().reverse();
+    syncTabs(m);
     syncModalSubtitle(m, rev.length);
+    renderServerPanel(m, doc);
 
     var hasData = rev.length > 0;
     m.empty.hidden = hasData;
@@ -1453,10 +1793,12 @@ var WsJank = (function () {
     m.dialog.hidden = false;
     renderModal();
     if (typeof m.dialog.focus === "function") m.dialog.focus();
+    refreshServer();
   }
 
   function closeModal() {
     modalOpen = false;
+    cancelServerRequest();
     if (modalEls) {
       modalEls.scrim.hidden = true;
       modalEls.dialog.hidden = true;
@@ -1492,6 +1834,7 @@ var WsJank = (function () {
     scrubUrlPath: scrubUrlPath,
     formatJSON: formatJSON,
     formatMarkdown: formatMarkdown,
+    getServerLatency: getServerLatency,
     openModal: openModal,
     closeModal: closeModal,
     mode: function () { return observerMode; },
