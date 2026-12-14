@@ -3,12 +3,16 @@ package mcp
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"maps"
+	"path/filepath"
 	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // session_lineage.go owns the key store's lineage index: a key -> parent edge
@@ -149,12 +153,24 @@ type lineageStamp struct {
 }
 
 // takeLineageStamp stats both roots (two wsstate.Stat calls via
-// keyStoreMods). An unreadable sessions root is an error; a missing legacy
-// root is a zero mtime.
-func takeLineageStamp(d sessionDirs, now time.Time) (lineageStamp, error) {
+// keyStoreMods). An unreadable sessions root is an error unless
+// allowMissingSessions tolerates fs.ErrNotExist, in which case legacy is
+// stat-ed for a legacy-only stamp or bothMissing is reported when both roots
+// are absent; a missing legacy root is a zero mtime.
+func takeLineageStamp(d sessionDirs, now time.Time, allowMissingSessions bool) (lineageStamp, bool, error) {
 	mods, err := keyStoreMods(d)
 	if err != nil {
-		return lineageStamp{}, err
+		if !allowMissingSessions || !errors.Is(err, fs.ErrNotExist) {
+			return lineageStamp{}, false, err
+		}
+		info, lerr := wsstate.Stat(d.legacy)
+		if lerr != nil {
+			if errors.Is(lerr, fs.ErrNotExist) {
+				return lineageStamp{}, true, nil
+			}
+			return lineageStamp{}, false, lerr
+		}
+		mods = [2]time.Time{{}, info.ModTime()}
 	}
 	stamp := lineageStamp{mods: mods}
 	for _, m := range mods {
@@ -165,7 +181,7 @@ func takeLineageStamp(d sessionDirs, now time.Time) (lineageStamp, error) {
 			stamp.racy = true
 		}
 	}
-	return stamp, nil
+	return stamp, false, nil
 }
 
 // matches reports whether a stored stamp still validates current: equal
@@ -239,6 +255,9 @@ type sessionLineage struct {
 	// kids is parent -> child-key set for non-empty parents (derived from
 	// edges, maintained incrementally).
 	kids map[string]map[string]struct{}
+	// leads holds parentless roleLead records with an absolute root (derived
+	// from edges, maintained incrementally).
+	leads map[string]nudgeKeyIdentity
 	// pending is listed keys whose record was not readable yet, with their
 	// retry schedule. pendingDue is the earliest due time among them as of
 	// the last refresh (conservative: a key resolved since may have set it).
@@ -276,6 +295,7 @@ func newSessionLineage(d sessionDirs, persistent bool) *sessionLineage {
 		persistent: persistent,
 		edges:      map[string]lineageRow{},
 		kids:       map[string]map[string]struct{}{},
+		leads:      map[string]nudgeKeyIdentity{},
 		pending:    map[string]lineagePending{},
 		unsynced:   map[string]lineageOp{},
 	}
@@ -320,10 +340,14 @@ func newSessionLineage(d sessionDirs, persistent bool) *sessionLineage {
 // and once after a persistent open, a persistent lineage triggers the
 // index's asynchronous compaction check (never on the caller's goroutine).
 func (l *sessionLineage) validate(s *sessionStore) error {
+	return l.validateWith(s, false)
+}
+
+func (l *sessionLineage) validateWith(s *sessionStore, allowMissingSessions bool) error {
 	l.counters.validations.Add(1)
 	for {
 		now := l.clock()
-		stamp, err := takeLineageStamp(l.dirs, now)
+		stamp, bothMissing, err := takeLineageStamp(l.dirs, now, allowMissingSessions)
 		if err != nil {
 			return err
 		}
@@ -332,6 +356,11 @@ func (l *sessionLineage) validate(s *sessionStore) error {
 			l.mu.Unlock()
 			<-wait
 			continue
+		}
+		if bothMissing {
+			l.clearMissingRootsLocked()
+			l.mu.Unlock()
+			return nil
 		}
 		pendingDue := len(l.pending) > 0 && !now.Before(l.pendingDue)
 		if l.loaded && !l.dirty && l.stamp.matches(stamp) && !pendingDue {
@@ -347,6 +376,43 @@ func (l *sessionLineage) validate(s *sessionStore) error {
 		l.mu.Unlock()
 
 		return l.refresh(s, stamp, relist, mergeDB, done)
+	}
+}
+
+// clearMissingRootsLocked clears cached lineage state when both sessions/ and
+// keys/ are absent so subsequent passes never return stale projections.
+// The caller holds l.mu.
+func (l *sessionLineage) clearMissingRootsLocked() {
+	for key, row := range l.edges {
+		l.dropEdgeLocked(row)
+		l.unsynced[key] = lineageOp{row: lineageRow{key: key}, del: true}
+	}
+	clear(l.pending)
+	clear(l.leads)
+	l.pendingDue = time.Time{}
+	l.stamp = lineageStamp{}
+	l.loaded = false
+	l.dirty = false
+}
+
+// nudgeLeads validates the key store (tolerating an absent sessions/ root) and
+// returns a fresh snapshot of parentless lead records with absolute roots. No
+// I/O runs under l.mu; if a concurrent refresh starts before the snapshot is
+// copied, it waits and re-validates so a partial refresh is never observed.
+func (l *sessionLineage) nudgeLeads(s *sessionStore) (map[string]nudgeKeyIdentity, error) {
+	for {
+		if err := l.validateWith(s, true); err != nil {
+			return nil, err
+		}
+		l.mu.Lock()
+		if wait := l.refreshing; wait != nil {
+			l.mu.Unlock()
+			<-wait
+			continue
+		}
+		out := maps.Clone(l.leads)
+		l.mu.Unlock()
+		return out, nil
 	}
 }
 
@@ -481,10 +547,7 @@ func (r *lineageRefresh) run(s *sessionStore, relist, mergeDB bool) error {
 		sort.Strings(toRead)
 	}
 
-	var read recordFileReader
-	if s != nil {
-		read = s.readFile
-	}
+	read := s.readFile
 	if read == nil {
 		read = readRecordFile
 	}
@@ -778,8 +841,12 @@ func (r *lineageRefresh) finish() {
 	r.db, r.owned = nil, false
 }
 
-// setEdgeLocked records row, keeping kids in step, and reports whether the
-// stored edge changed. The caller holds l.mu.
+func isParentlessLead(row lineageRow) bool {
+	return row.scope == string(roleLead) && row.parent == "" && filepath.IsAbs(row.root)
+}
+
+// setEdgeLocked records row, keeping kids and leads in step, and reports
+// whether the stored edge changed. The caller holds l.mu.
 func (l *sessionLineage) setEdgeLocked(row lineageRow) bool {
 	old, had := l.edges[row.key]
 	if had && old == row {
@@ -797,13 +864,19 @@ func (l *sessionLineage) setEdgeLocked(row lineageRow) bool {
 		}
 		set[row.key] = struct{}{}
 	}
+	if isParentlessLead(row) {
+		l.leads[row.key] = nudgeKeyIdentity{Root: row.root, Scope: row.scope, Parent: row.parent}
+	} else {
+		delete(l.leads, row.key)
+	}
 	return true
 }
 
-// dropEdgeLocked removes row's key from edges and kids. The caller holds
-// l.mu.
+// dropEdgeLocked removes row's key from edges, kids, and leads. The caller
+// holds l.mu.
 func (l *sessionLineage) dropEdgeLocked(row lineageRow) {
 	delete(l.edges, row.key)
+	delete(l.leads, row.key)
 	l.unlinkLocked(row)
 }
 
