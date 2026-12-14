@@ -805,6 +805,16 @@ var schema = []string{
   complete INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0
 )`,
+	// Durable Move redirect tombstones (source -> target reply-id).
+	// T0 additive table: SchemaVersion stays 1 so older schema-1 binaries ignore
+	// and preserve it. Never add to keyedTables and never clear in DeleteSession:
+	// tombstones survive session expiry/purge and legacy reimport.
+	`CREATE TABLE IF NOT EXISTS session_redirects (
+		source_reply_id TEXT PRIMARY KEY,
+		target_reply_id TEXT NOT NULL,
+		retired_at INTEGER NOT NULL,
+		reason TEXT NOT NULL DEFAULT 'move'
+	)`,
 }
 
 // keyedTables are the imported-state tables, children before parents, which
