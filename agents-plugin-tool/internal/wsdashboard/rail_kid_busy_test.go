@@ -148,13 +148,16 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		`--sbn-accent:`,
 		`--sbn-num:`,
 		`font-weight: 800;`,
-		`.rail :is(.sbn, .ebn, .qbn) {`,
+		`.rail :is(.sbn, .ebn, .qbn, .ubn) {`,
 		`position: relative;`,
 		`padding: 1px 6px 0 0;`,
-		`.rail :is(.sbn, .ebn, .qbn)[data-digits="2"] { padding-right: 10px; }`,
-		`.rail :is(.sbn, .ebn, .qbn)[data-digits="3"] { padding-right: 14px; }`,
-		`.rail :is(.sbn, .ebn, .qbn) .i {`,
-		`.rail :is(.sbn, .ebn, .qbn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub) {`,
+		`.rail :is(.sbn, .ebn, .qbn, .ubn)[data-digits="2"] { padding-right: 10px; }`,
+		`.rail :is(.sbn, .ebn, .qbn, .ubn)[data-digits="3"] { padding-right: 14px; }`,
+		`.rail :is(.sbn, .ebn, .qbn, .ubn) .i {`,
+		`.rail :is(.sbn, .ebn, .qbn, .ubn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub, .d-ubn-sub) {`,
+		`--ubn-accent: var(--wb-ok);`,
+		`.rail .ubn .i { color: var(--ubn-accent); fill: currentColor; stroke: none; }`,
+		`.rail .wthd .wt-rollup-ubn .i { width: 11px; height: 11px; color: var(--ubn-accent); fill: currentColor; stroke: none; }`,
 		`position: absolute;`,
 		`right: 0;`,
 		`bottom: 0;`,
@@ -187,7 +190,7 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 	if !strings.Contains(rail, `.rail .rl { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 5px 0 5px 5px;`) {
 		t.Error("dashboard-rail.css lost the .rl left-gutter padding")
 	}
-	subscript := strings.Split(strings.Split(leads, ".rail :is(.sbn, .ebn, .qbn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub) {")[1], "}")[0]
+	subscript := strings.Split(strings.Split(leads, ".rail :is(.sbn, .ebn, .qbn, .ubn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub, .d-ubn-sub) {")[1], "}")[0]
 	for _, gone := range []string{`position: static;`, `flex: 0 0 auto;`, `text-shadow: none;`} {
 		if strings.Contains(subscript, gone) {
 			t.Errorf("dashboard-rail-leads.css still contains retired badge layout %q", gone)

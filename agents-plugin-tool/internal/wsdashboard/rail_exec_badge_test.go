@@ -23,6 +23,8 @@ func TestRailExecBadge(t *testing.T) {
 		{"combined agent", 2, 0, 5, 7, 2},
 		{"three digits", 100, 0, 12, 112, 100},
 		{"user only", 0, 3, 0, 0, 3},
+		{"user two digits", 0, 12, 0, 0, 12},
+		{"user three digits", 0, 100, 0, 0, 100},
 		{"agent and user", 2, 3, 4, 6, 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,6 +62,21 @@ func TestRailExecBadge(t *testing.T) {
 					t.Fatal("missing terminal icon or rollup coverage")
 				}
 			}
+			if strings.Contains(html, `class="ubn"`) != (tc.ownUser > 0) {
+				t.Fatalf("user badge visibility (ownUser=%d): %s", tc.ownUser, html)
+			}
+			if tc.ownUser > 0 {
+				digits := 1
+				if tc.ownUser >= 100 {
+					digits = 3
+				} else if tc.ownUser >= 10 {
+					digits = 2
+				}
+				wantUbn := fmt.Sprintf(`<span class="ubn" role="img" data-userexec="%d" data-digits="%d" title="Running user commands: %d" aria-label="Running user commands: %d"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg><span class="d-ubn-sub" aria-hidden="true">×%d</span></span>`, tc.ownUser, digits, tc.ownUser, tc.ownUser, tc.ownUser)
+				if !strings.Contains(html, wantUbn) {
+					t.Fatalf("missing user exec badge %q in %s", wantUbn, html)
+				}
+			}
 			if strings.Contains(html, `data-bg="1"`) != (tc.wantCombinedOwn > 0) {
 				t.Fatalf("data-bg visibility mismatch (combinedOwn=%d): %s", tc.wantCombinedOwn, html)
 			}
@@ -67,6 +84,15 @@ func TestRailExecBadge(t *testing.T) {
 			want := fmt.Sprintf("direct %d · subagents %d", tc.ownAgent, tc.desc)
 			if strings.Contains(hover, want) != (tc.wantSubtree > 0 && tc.desc > 0) {
 				t.Fatalf("hover breakdown (%q): %s", want, hover)
+			}
+			if strings.Contains(hover, `class="rhc-metric uexec"`) != (tc.ownUser > 0) {
+				t.Fatalf("hover user metric visibility (ownUser=%d): %s", tc.ownUser, hover)
+			}
+			if tc.ownUser > 0 {
+				wantHoverUser := fmt.Sprintf(`<span class="rhc-metric uexec"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>user exec <b>%d</b></span>`, tc.ownUser)
+				if !strings.Contains(hover, `class="rhc-metrics"`) || !strings.Contains(hover, wantHoverUser) {
+					t.Fatalf("missing hover user exec metric %q in %s", wantHoverUser, hover)
+				}
 			}
 		})
 	}

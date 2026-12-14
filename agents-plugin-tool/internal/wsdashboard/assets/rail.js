@@ -918,7 +918,7 @@
       Array.prototype.forEach.call(box ? box.children : [], function (child) {
         if (hasClass(child, "rkids")) rows = rows.concat(rowsIn(child));
       });
-      var attn = false, working = false, sub = 0, exec = 0, cur = false, svg = null, execSVG = null, asks = 0, askSVG = null;
+      var attn = false, working = false, sub = 0, exec = 0, userExec = 0, cur = false, svg = null, execSVG = null, userExecSVG = null, asks = 0, askSVG = null;
       // Listed runner descendants are already included in their ancestor badge.
       var covered = new Set();
       rows.forEach(function (row) {
@@ -938,6 +938,9 @@
         var e = row.querySelector(".ebn");
         exec += e && !covered.has(row.getAttribute("data-rid")) ? parseInt(e.getAttribute("data-bgexec"), 10) || 0 : 0;
         if (!execSVG) execSVG = row.querySelector(".ebn svg");
+        var u = row.querySelector(".ubn");
+        userExec += u ? parseInt(u.getAttribute("data-userexec"), 10) || 0 : 0;
+        if (!userExecSVG) userExecSVG = row.querySelector(".ubn svg");
       });
       wt.classList.toggle("wtcur", cur);
       var slot = wt.querySelector(":scope > .wthd > .wt-rollup");
@@ -945,7 +948,7 @@
       // The shell's pre-paint marks runs before i18n loads; translator
       // readiness is part of the cache key so labels fill in once it does.
       var i18n = (typeof window.wsT === "function" ? "t" : "") + (typeof window.wsTn === "function" ? "n" : "");
-      var sig = [rows.length, attn, working, sub, exec, asks, i18n].join("|");
+      var sig = [rows.length, attn, working, sub, exec, userExec, asks, i18n].join("|");
       if (slot.getAttribute("data-sig") === sig) return;
       var doc = slot.ownerDocument;
       slot.textContent = "";
@@ -974,6 +977,16 @@
         if (execSVG) execBadge.appendChild(execSVG.cloneNode(true));
         execBadge.appendChild(doc.createTextNode("×" + exec));
         if (typeof window.wsT === "function") execBadge.title = window.wsT("js.rail.exec.count", exec);
+      }
+      if (userExec > 0) {
+        var userExecBadge = add("span", "wt-rollup-ubn");
+        if (userExecSVG) userExecBadge.appendChild(userExecSVG.cloneNode(true));
+        userExecBadge.appendChild(doc.createTextNode("×" + userExec));
+        if (typeof window.wsT === "function") {
+          var userExecLabel = window.wsT("js.rail.userexec.count", userExec);
+          userExecBadge.title = userExecLabel;
+          if (typeof userExecBadge.setAttribute === "function") userExecBadge.setAttribute("aria-label", userExecLabel);
+        }
       }
       if (asks > 0) {
         var askBadge = add("span", "wt-rollup-qbn");
