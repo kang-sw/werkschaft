@@ -234,12 +234,7 @@ func TestWorkerToolCatalogThreadsMayHoldTokenAndReadOnlySteer(t *testing.T) {
 	if !strings.Contains(roText, wantChildReadOnlySpawnSteer) || strings.Contains(roText, "Use ws `agent.spawn`") {
 		t.Fatalf("read-only worker steer wrong:\n%s", roText)
 	}
-	if got := strings.Count(roText, wantMailboxCodeModeHint); got != 1 {
-		t.Fatalf("read-only worker Code Mode hint count = %d, want 1:\n%s", got, roText)
-	}
-	if !strings.Contains(roText, "while continuing work. "+wantMailboxCodeModeHint) {
-		t.Fatalf("read-only worker missing Code Mode hint adjacent to parent report:\n%s", roText)
-	}
+	assertChildMailboxGuidance(t, roText, true)
 
 	// 2. Workdir-write handler gets workerForwards=true and keeps full agent.spawn steer.
 	h.agentRunning(h.leadCaller(), AgentSpawnRequest{
@@ -252,12 +247,7 @@ func TestWorkerToolCatalogThreadsMayHoldTokenAndReadOnlySteer(t *testing.T) {
 	if !strings.Contains(wwText, wantChildSpawnSteer) {
 		t.Fatalf("workdir-write worker steer missing full spawn steer:\n%s", wwText)
 	}
-	if got := strings.Count(wwText, wantMailboxCodeModeHint); got != 1 {
-		t.Fatalf("workdir-write worker Code Mode hint count = %d, want 1:\n%s", got, wwText)
-	}
-	if !strings.Contains(wwText, "while continuing work. "+wantMailboxCodeModeHint) {
-		t.Fatalf("workdir-write worker missing Code Mode hint adjacent to parent report:\n%s", wwText)
-	}
+	assertChildMailboxGuidance(t, wwText, true)
 
 	// 3. Read-only delegates: false worker strips agent.spawn_playbook from allowedTools and omits spawn steer.
 	h.agentRunning(h.leadCaller(), AgentSpawnRequest{
@@ -270,12 +260,7 @@ func TestWorkerToolCatalogThreadsMayHoldTokenAndReadOnlySteer(t *testing.T) {
 	if strings.Contains(noDelText, "agent.spawn_playbook") || strings.Contains(noDelText, "Use ws `agent.spawn`") || strings.Contains(noDelText, "Continue a hosted child") {
 		t.Fatalf("delegates:false worker leaked spawn steer:\n%s", noDelText)
 	}
-	if got := strings.Count(noDelText, wantMailboxCodeModeHint); got != 1 {
-		t.Fatalf("delegates:false worker Code Mode hint count = %d, want 1:\n%s", got, noDelText)
-	}
-	if !strings.Contains(noDelText, "while continuing work. "+wantMailboxCodeModeHint) {
-		t.Fatalf("delegates:false worker missing Code Mode hint adjacent to parent report:\n%s", noDelText)
-	}
+	assertChildMailboxGuidance(t, noDelText, true)
 
 	mu.Lock()
 	got := slices.Clone(calls)
