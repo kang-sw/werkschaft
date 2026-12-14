@@ -373,19 +373,9 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T04:22:23Z"
-      }
-    },
-    "261214-feat-subagent-mail-debounce-and-batch-deprecation": {
-      "registered_at": "2026-12-14T01:19:14Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T01:39:04Z",
+        "touched_at": "2026-12-14T04:22:53Z",
         "impl": {
-          "branch": "impl/develop/neon-hertz-roast"
+          "branch": "impl/develop/chemo-wrath-crown"
         }
       }
     },
