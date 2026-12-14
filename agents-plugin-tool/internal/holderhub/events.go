@@ -723,12 +723,17 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		}
 	}
 	h.mu.Unlock()
-	if ev.Op == "replay_done" && (recovery != nil || payloadPID > 0) {
+	if recovery == nil && ev.Op == "replay_done" && payloadPID > 0 {
+		// A census attach can precede ReplayRestored. Refresh identity without
+		// releasing the restored job's output and exit barrier.
 		for _, sink := range sinks {
-			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_done", PayloadPID: payloadPID})
+			sink.HolderEvent(id, wsholder.Event{Event: "payload_pid", PayloadPID: payloadPID})
 		}
 	}
 	if recovery != nil && ev.Op == "replay_done" {
+		for _, sink := range sinks {
+			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_done", PayloadPID: payloadPID})
+		}
 		// Clearing the consumer gate precedes the durable retry. Both calls
 		// run outside Hub.mu and transportMu, on the ordered delivery worker.
 		h.mu.Lock()
