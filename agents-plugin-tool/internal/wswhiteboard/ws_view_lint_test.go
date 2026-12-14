@@ -451,3 +451,63 @@ func TestViewSchemaChartExpressionGuardAndTickCount(t *testing.T) {
 		})
 	}
 }
+
+func TestViewSchemaChartFormatterAndScaleBase(t *testing.T) {
+	const bar = `"data":{"values":[{"a":"x","b":1}]},"mark":"bar"`
+	check := func(t *testing.T, spec, want string) {
+		t.Helper()
+		warnings := viewSchemaWarnings("<ws:view><v:chart>" + spec + "</v:chart></ws:view>")
+		if want == "" {
+			if len(warnings) != 0 {
+				t.Fatalf("unexpected warnings: %v", warnings)
+			}
+		} else if got := strings.Join(warnings, "\n"); !strings.Contains(got, want) {
+			t.Fatalf("warnings=%q, want %q", got, want)
+		}
+	}
+	for _, key := range []string{"formatType", "numberFormatType", "timeFormatType", "normalizedNumberFormatType"} {
+		t.Run(key, func(t *testing.T) {
+			build := func(value string) string {
+				if key == "formatType" {
+					return "{" + bar + `,"encoding":{"y":{"field":"b","type":"quantitative","axis":{"formatType":` + value + `}}}}`
+				}
+				return "{" + bar + `,"config":{"` + key + `":` + value + `}}`
+			}
+			// Vega-Lite appends "(" to custom formatter names.
+			for _, value := range []string{`"timeSequence('quarter',0,1e11,1e9)+abs"`, `"sequence"`, `"sequen\\u0063e"`, `"sequen\\u{63}e"`} {
+				t.Run(value, func(t *testing.T) { check(t, build(value), "sequence() in Vega expressions") })
+			}
+			for _, value := range []string{`"number"`, `"time"`, `"customFormatter"`} {
+				t.Run(value, func(t *testing.T) { check(t, build(value), "") })
+			}
+		})
+	}
+	for _, value := range []string{`"sequence"`, `"sequen\\u0063e"`} {
+		t.Run("calculate "+value, func(t *testing.T) {
+			check(t, "{"+bar+`,"transform":[{"calculate":`+value+`,"as":"s"}]}`, "")
+		})
+	}
+	for _, location := range []string{"scale", "config.scale"} {
+		t.Run(location, func(t *testing.T) {
+			build := func(base string) string {
+				if location == "scale" {
+					return "{" + bar + `,"encoding":{"y":{"field":"b","type":"quantitative","scale":{"type":"log","base":` + base + `}}}}`
+				}
+				return "{" + bar + `,"config":{"scale":{"base":` + base + `}}}`
+			}
+			for _, base := range []string{`1e9`, `-1`, `0`, `1`, `100.01`, `"10"`, `null`, `true`, `{"expr":"10"}`} {
+				t.Run(base, func(t *testing.T) {
+					check(t, build(base), "scale.base must be a finite number greater than 1 and at most 100")
+				})
+			}
+			for _, base := range []string{"1.01", "2", "10", "100"} {
+				t.Run(base, func(t *testing.T) { check(t, build(base), "") })
+			}
+			// encoding/json rejects overflow before the scale guard sees a value.
+			t.Run("overflow", func(t *testing.T) { check(t, build("1e999"), "has invalid JSON:") })
+		})
+	}
+	const row = `{"formatType":"sequence","numberFormatType":"sequence","timeFormatType":"sequence","normalizedNumberFormatType":"sequence","scale":{"base":1e9},"base":{"expr":"10"}}`
+	t.Run("inline values", func(t *testing.T) { check(t, `{"mark":"bar","data":{"values":[`+row+`]}}`, "") })
+	t.Run("inline datasets", func(t *testing.T) { check(t, `{"mark":"bar","data":{"name":"d"},"datasets":{"d":[`+row+`]}}`, "") })
+}

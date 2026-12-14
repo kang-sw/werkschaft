@@ -220,3 +220,50 @@ test("valid unaffected specs and non-matching expressions pass", () => {
     assert.equal(r.ok, true, `expected ${tc.name} to pass, got: ${r.ok ? "" : r.reason}`);
   }
 });
+
+test("formatter keys reject generator calls and bare function names", () => {
+  const locations = [
+    { name: "axis.formatType", build: (value: string) => ({ ...BAR, encoding: { ...BAR.encoding, y: { ...BAR.encoding.y, axis: { formatType: value } } } }) },
+    ...["numberFormatType", "timeFormatType", "normalizedNumberFormatType"].map(key => ({
+      name: "config." + key, build: (value: string) => ({ ...BAR, config: { [key]: value } })
+    }))
+  ];
+  for (const loc of locations) {
+    // Vega-Lite appends "(" when compiling custom formatter names.
+    for (const value of ["timeSequence('quarter',0,1e11,1e9)+abs", "sequence", "sequen\\u0063e", "sequen\\u{63}e"]) {
+      const result = sanitize(loc.build(value));
+      assert.equal(result.ok, false, loc.name + "=" + value);
+      if (!result.ok) assert.match(result.reason, /sequence\(\) expressions are not allowed/);
+    }
+    for (const value of ["number", "time", "customFormatter"]) {
+      assert.equal(sanitize(loc.build(value)).ok, true, loc.name + "=" + value);
+    }
+  }
+  for (const value of ["sequence", "sequen\\u0063e"]) {
+    assert.equal(sanitize({ ...BAR, transform: [{ calculate: value, as: "s" }] }).ok, true, value);
+  }
+});
+
+test("log scale bases require finite numeric literals greater than 1 and at most 100", () => {
+  const locations = [
+    { name: "scale.base", build: (base: unknown) => ({ ...BAR, encoding: { ...BAR.encoding, y: { ...BAR.encoding.y, scale: { type: "log", base } } } }) },
+    { name: "config.scale.base", build: (base: unknown) => ({ ...BAR, config: { scale: { base } } }) }
+  ];
+  for (const loc of locations) {
+    for (const base of [1e9, -1, 0, 1, 100.01, "10", null, true, { expr: "10" }]) {
+      const result = sanitize(loc.build(base));
+      assert.equal(result.ok, false, loc.name + "=" + JSON.stringify(base));
+      if (!result.ok) assert.match(result.reason, /scale.base must be a finite number greater than 1 and at most 100/);
+    }
+    for (const base of [1.01, 2, 10, 100]) {
+      assert.equal(sanitize(loc.build(base)).ok, true, loc.name + "=" + base);
+    }
+    const result = sanitize(JSON.stringify(loc.build(12345)).replace("12345", "1e999"));
+    assert.equal(result.ok, false, loc.name + " overflow");
+    if (!result.ok) assert.match(result.reason, /scale.base must be a finite number/);
+  }
+  const row = { formatType: "sequence", numberFormatType: "sequence", timeFormatType: "sequence",
+    normalizedNumberFormatType: "sequence", scale: { base: 1e9 }, base: { expr: "10" } };
+  assert.equal(sanitize({ ...BAR, data: { values: [row] } }).ok, true);
+  assert.equal(sanitize({ ...BAR, data: { name: "d" }, datasets: { d: [row] } }).ok, true);
+});
