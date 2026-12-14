@@ -22,7 +22,7 @@ import (
 // Hosted runs the exec jobs of hosted sessions: one holder per job, so a
 // job outlives the daemon that started it; output in memory rings, read
 // back from the holder's own ring after a daemon restart; metadata in a
-// HostedStore written at the start and the end only; terminal status
+// HostedStore written at start, payload admission and end; terminal status
 // copied outside the holder's directory (ExitDir), so it survives an older
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
@@ -255,10 +255,11 @@ type hostedJob struct {
 	// saveMu orders their writes and saved is the last one written, so a
 	// snapshot taken before the job's end never lands after it. A dropped
 	// job's saved is the maximum: nothing writes its row again.
-	rev     uint64
-	saveMu  sync.Mutex
-	saveErr error
-	saved   uint64
+	rev           uint64
+	saveMu        sync.Mutex
+	saveErr       error
+	saved         uint64
+	storeInserted bool // Protected by saveMu; a successful Put established the row.
 	// endStored: a terminal row of j is in the store (under saveMu). Until
 	// then j's exit copy stays, and exitCopyOwed records that its removal
 	// waits for that store write (or the row's delete, which removes it).
@@ -499,8 +500,13 @@ func (h *Hosted) Start() {
 		j := h.jobs[execID]
 		owned := j != nil && j.row.HolderID == info.ID
 		ended := owned && j.row.Terminal()
+		var pidRow HostedJobRow
+		var pidRev uint64
 		if owned && !ended {
 			stdinFromHolderLocked(j, info)
+			if info.Child != nil && h.payloadPIDLocked(j, info.Child.PayloadPID) {
+				pidRow, pidRev = h.snapLocked(j)
+			}
 		}
 		if !owned || ended {
 			// Reserved before the jobs are published (this start returns).
@@ -509,6 +515,9 @@ func (h *Hosted) Start() {
 			h.retiring[execID]++
 		}
 		h.mu.Unlock()
+		if pidRev != 0 {
+			h.save(j, pidRow, pidRev)
+		}
 		switch {
 		case !owned:
 			h.rememberOrphanLock(info)
@@ -610,10 +619,18 @@ func (h *Hosted) reconcileUnlisted(jobs []*hostedJob) {
 			}
 			h.mu.Lock()
 			ended, holder := j.row.Terminal(), j.row.HolderID
-			if info, ok := live[holder]; ok {
+			var pidRow HostedJobRow
+			var pidRev uint64
+			if info, ok := live[holder]; ok && !ended {
 				stdinFromHolderLocked(j, info)
+				if info.Child != nil && h.payloadPIDLocked(j, info.Child.PayloadPID) {
+					pidRow, pidRev = h.snapLocked(j)
+				}
 			}
 			h.mu.Unlock()
+			if pidRev != 0 {
+				h.save(j, pidRow, pidRev)
+			}
 			if h.quitting() {
 				return
 			}
@@ -808,6 +825,16 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 	h.runningChanged()
 }
 
+// payloadPIDLocked merges admission identity without changing stdin readiness.
+// The caller holds h.mu and persists a snapshot only when this returns true.
+func (h *Hosted) payloadPIDLocked(j *hostedJob, pid int) bool {
+	if j.row.LockDomain == "" || pid <= 0 || j.row.PayloadPID == pid {
+		return false
+	}
+	j.row.PayloadPID = pid
+	return true
+}
+
 // HolderEvent takes a job holder's records (wsholder.Sink): output into the
 // job's ring, the exit record as the job's end.
 func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
@@ -816,6 +843,15 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 	if j == nil {
 		h.mu.Unlock()
 		return
+	}
+	// Admission events are live metadata, even before recovery replay begins.
+	// Deferred persistence runs after each branch releases h.mu.
+	switch ev.Event {
+	case "payload_pid", "exec_replay_done", "exit":
+		if h.payloadPIDLocked(j, ev.PayloadPID) {
+			row, rev := h.snapLocked(j)
+			defer h.save(j, row, rev)
+		}
 	}
 	if j.recovering {
 		switch ev.Event {
@@ -1209,6 +1245,8 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 				err = h.opts.Store.Put(row)
 			}
 		}
+	} else if isLazy && row.LockDomain != "" && (j.storeInserted || j.restored) {
+		err = lazy.PutMeta(row)
 	} else {
 		err = h.opts.Store.Put(row)
 	}
@@ -1217,6 +1255,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 		h.logf("store job %s: %v", row.ID, err)
 		return err
 	}
+	j.storeInserted = true
 	if wroteTails {
 		j.previewStored.Store(true)
 	}
