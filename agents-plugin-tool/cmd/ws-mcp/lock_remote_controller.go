@@ -22,6 +22,7 @@ const lockRemoteStopTimeout = 8 * time.Second
 
 // These dependencies keep the production SSH path intact in deterministic tests.
 type lockRemoteControllerDeps struct {
+	OnPayloadPID    func(int)
 	LocalStarted    func(wslock.Identity)
 	Clock           wslockremote.Clock
 	Keepalive       time.Duration
