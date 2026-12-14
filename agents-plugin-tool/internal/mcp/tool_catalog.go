@@ -67,6 +67,7 @@ type ToolCatalogDetail struct {
 	Signature     string
 	ReturnType    string
 	ReturnShape   string
+	CatalogReturn string // <tool-catalog> return override; Signature keeps ReturnType.
 	Parameters    []ToolCatalogParameterDetail
 	InputSchema   map[string]any
 }
