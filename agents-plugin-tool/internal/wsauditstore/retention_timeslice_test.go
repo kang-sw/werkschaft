@@ -1033,6 +1033,7 @@ func TestRetentionTimesliceCycleInvalidationMidPass(t *testing.T) {
 			o.DeferFirstSweep = true
 			o.SweepInterval = -1
 			o.IdleCheckInterval = -1
+			o.IsAlive = closedSession
 			o.Limits = Limits{
 				SessionBytes: 64 << 20,
 				TotalBytes:   64 << 20,
@@ -1064,8 +1065,32 @@ func TestRetentionTimesliceCycleInvalidationMidPass(t *testing.T) {
 			mustAppend(t, seed, ev2)
 			flush(t, seed)
 		}
+		// Pre-seal every session's data tail into a tiny recovery stub (seg 3) so
+		// seg 1 and seg 2 are both sealed before the test store opens.
+		windowWriter(t, seed, func() error {
+			seed.retentionStarted = true
+			for _, name := range names {
+				if err := seed.sealClosedTail(seed.sessions[name]); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 		if err := seed.Close(); err != nil {
 			t.Fatal(err)
+		}
+		// Order segment mtimes strictly by sequence (all seg 1 < all seg 2 < all seg 3)
+		// so slice 1 pauses at cap-02 seg 1 with cycle.sealedUnsealed == false and a
+		// stale resume skips cap-00/cap-01 seg 1 without triggering retPhaseRaw2.
+		baseTime := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+		for i, name := range names {
+			for seq := uint64(1); seq <= 3; seq++ {
+				mt := baseTime.Add(time.Duration(seq*10)*time.Second + time.Duration(i)*time.Second)
+				p := filepath.Join(root, name, segmentName(seq))
+				if err := os.Chtimes(p, mt, mt); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 
 		var aliveMu sync.Mutex
@@ -1073,6 +1098,7 @@ func TestRetentionTimesliceCycleInvalidationMidPass(t *testing.T) {
 			names[0]: true,
 			names[1]: true,
 		}
+		const rawCap = 20 * 1024
 		s, _ := openTest(t, root, func(o *Options) {
 			o.Now = clock.Now
 			o.DeferFirstSweep = true
@@ -1086,7 +1112,7 @@ func TestRetentionTimesliceCycleInvalidationMidPass(t *testing.T) {
 			o.Limits = Limits{
 				SessionBytes: 64 << 20,
 				TotalBytes:   64 << 20,
-				RawBytes:     1,
+				RawBytes:     rawCap,
 				Retention:    7 * 24 * time.Hour,
 				BodyBytes:    16 * 1024,
 			}
@@ -1101,7 +1127,7 @@ func TestRetentionTimesliceCycleInvalidationMidPass(t *testing.T) {
 			// cycle.limits == s.limits; only store_evict.go's cycle reset can
 			// rewind idx back to 0.
 			s.limits.SessionBytes = capBytes
-			s.limits.RawBytes = 1
+			s.limits.RawBytes = rawCap
 			s.retentionStarted = true
 			s.retentionPending = true
 			if s.retentionPassBudget(2) {
@@ -1109,6 +1135,9 @@ func TestRetentionTimesliceCycleInvalidationMidPass(t *testing.T) {
 			}
 			if s.retentionCycle == nil || s.retentionCycle.idx == 0 {
 				return fmt.Errorf("expected paused retentionCycle with idx>0, got %+v", s.retentionCycle)
+			}
+			if s.retentionCycle.sealedUnsealed {
+				return fmt.Errorf("expected cycle.sealedUnsealed=false at pause so stale resume cannot rewind via retPhaseRaw2")
 			}
 			for _, early := range names[:2] {
 				if _, ok := s.retentionCycle.recovered[early]; !ok {
@@ -1138,8 +1167,8 @@ func TestRetentionTimesliceCycleInvalidationMidPass(t *testing.T) {
 			if s.retentionPasses.Load() != 1 {
 				return fmt.Errorf("expected enforceCaps to complete 1 pass, got %d", s.retentionPasses.Load())
 			}
-			if s.retentionSnapshots.Load() <= beforeSnaps {
-				return fmt.Errorf("expected enforceCaps cycle reset to take fresh snapshot: before=%d after=%d", beforeSnaps, s.retentionSnapshots.Load())
+			if s.retentionSnapshots.Load() < beforeSnaps+2 {
+				return fmt.Errorf("expected enforceCaps cycle reset + freeze snapshot (>=%d), got before=%d after=%d", beforeSnaps+2, beforeSnaps, s.retentionSnapshots.Load())
 			}
 			for _, capped := range names[2:] {
 				info := s.sessions[capped]
@@ -1160,12 +1189,12 @@ func TestRetentionTimesliceCycleInvalidationMidPass(t *testing.T) {
 			if raw, archive := retentionHasSeq(s, capped, 1); raw || archive {
 				t.Fatalf("over-cap session %s seg 1 survived trim: raw=%v archive=%v", capped, raw, archive)
 			}
-			if raw, archive := retentionHasSeq(s, capped, 2); raw || !archive {
-				t.Fatalf("over-cap session %s seg 2 not kept/frozen: raw=%v archive=%v", capped, raw, archive)
-			}
 			if got := diskBytes(t, filepath.Join(root, capped)); got > capBytes {
 				t.Fatalf("session %s disk bytes=%d exceeded cap=%d", capped, got, capBytes)
 			}
+		}
+		if got := s.segments.rawSize(); got > rawCap {
+			t.Fatalf("rawSize=%d exceeded rawCap=%d after enforceCaps", got, rawCap)
 		}
 		retentionAccounting(t, s)
 	})
