@@ -120,10 +120,9 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	doStates, closeDoStates := newDaemonDoStates(logw)
 	defer closeDoStates()
 	boards := mcp.NewWhiteboardStores(dir, logw)
+	// Keep records unbound pre-lock; StartDaemon owns BindSessions, background
+	// legacy import, and Close under dashboard.lock via DaemonOptions.SessionKeys.
 	records, sessions, readers := newDaemonReaders(boards)
-	// Close the shared lineage index handles (flushing queued index writes)
-	// at shutdown.
-	defer records.Close()
 	enableDaemonProcessCaches()
 	// StartDaemon starts the runner before it returns the daemon, so the
 	// runner's daemon callbacks are bound once the daemon exists.
@@ -360,6 +359,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		fmt.Fprintln(logw, "dashboard: settings catalog unavailable:", packageErr)
 	}
 	if (admission != nil && !admission()) || (*preflight && !wsdashboard.AwaitDesktopPreflight(os.Stdin, os.Stdout)) {
+		_ = records.Close()
 		closePool()
 		closeTracker()
 		return 0
@@ -385,6 +385,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile: wsdashboard.WorkspacesFilePath(configPath),
 		Sessions:       sessions,
+		SessionKeys:    records,
 		Config:         settings,
 		Worktrees:      sessions,
 		MailWake:       wswake.Mailbox,
@@ -525,6 +526,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		_ = remoteMail.close()
 	}
 	if errors.Is(err, wsdashboard.ErrLocked) {
+		_ = records.Close()
 		closePool()
 		closeTracker()
 		fmt.Fprintln(os.Stderr, "ws-mcp dashboard: another dashboard daemon is running (it holds the lock); exiting")
