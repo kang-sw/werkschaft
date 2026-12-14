@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	defaultMaxChildLineBytes   = 4 << 20
+	defaultMaxChildLineBytes   = defaultMaxHostStdinBytes - 1
 	defaultMaxChildStdoutBytes = 4 << 20
 	defaultMaxChildStdoutLines = 1024
 )
@@ -90,14 +90,14 @@ func (p *virtualProcess) finishLocked(exit wsholdergo.ExitStatus) {
 }
 
 type childStdin struct {
-	proc     *virtualProcess
-	maxLine  int
-	writeMu  sync.Mutex
-	mu       sync.Mutex
-	closed   bool
-	closedCh chan struct{}
+	proc      *virtualProcess
+	maxLine   int
+	writeMu   sync.Mutex
+	mu        sync.Mutex
+	closed    bool
+	closedCh  chan struct{}
 	closeOnce sync.Once
-	buf      []byte
+	buf       []byte
 }
 
 func newChildStdin(proc *virtualProcess, maxLine int) *childStdin {

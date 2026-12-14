@@ -6,12 +6,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,14 +22,14 @@ import (
 )
 
 const (
-	defaultMaxHostStdinLines  = 1024
-	defaultMaxHostStdinBytes  = 4 << 20
-	defaultMaxHostLineBytes   = 16 << 20
-	defaultMaxDiagLineBytes   = 16 << 10
-	defaultMaxDiagBytes       = 1 << 20
-	hostDrainFlushGrace       = 50 * time.Millisecond
-	hostTermGrace             = 500 * time.Millisecond
-	hostOutputDrainCutoff     = 2 * time.Second
+	defaultMaxHostStdinLines = 1024
+	defaultMaxHostStdinBytes = 4 << 20
+	defaultMaxHostLineBytes  = 16 << 20
+	defaultMaxDiagLineBytes  = 16 << 10
+	defaultMaxDiagBytes      = 1 << 20
+	hostDrainFlushGrace      = 50 * time.Millisecond
+	hostTermGrace            = 500 * time.Millisecond
+	hostOutputDrainCutoff    = 2 * time.Second
 )
 
 // New constructs a ShardStarter that multiplexes ACP virtual children over a
@@ -70,16 +72,40 @@ type Host struct {
 	stdinDrainClose bool
 	stdinAbort      bool
 
-	hostStopping chan struct{}
-	hostWaited   chan struct{}
-	stdinDone    chan struct{}
-	ioDone       chan struct{}
+	hostStopping       chan struct{}
+	hostStoppingClosed bool
+	hostWaited         chan struct{}
+	stdinDone          chan struct{}
+	ioDone             chan struct{}
 
-	hostExited  bool
-	hostClosing bool
-	hostClosed  bool
-	closed      bool
-	hostExit    wsholdergo.ExitStatus
+	hostExited    bool
+	hostClosing   bool
+	hostFailed    bool
+	hostClosed    bool
+	closed        bool
+	failNoted     bool
+	failReason    string
+	failDiagMsg   string
+	drainOnce     sync.Once
+	signalOnce    sync.Once
+	pendingFinish []finishEntry
+	hostExit      wsholdergo.ExitStatus
+}
+
+type finishEntry struct {
+	proc *virtualProcess
+	exit wsholdergo.ExitStatus
+}
+
+type failActions struct {
+	needed        bool
+	diagMsg       string
+	proc          wsholdergo.Process
+	drain         func()
+	closing       bool
+	hostExited    bool
+	hostWaited    <-chan struct{}
+	pendingFinish []finishEntry
 }
 
 // SetDrain registers the callback invoked on unexpected host failure before
@@ -112,7 +138,7 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo
 
 	for {
 		h.mu.Lock()
-		if h.closed || h.hostClosing || h.hostExited {
+		if h.closed || h.hostClosing || h.hostExited || h.hostFailed {
 			h.mu.Unlock()
 			return nil, errors.New("acpshard: shard host is closed")
 		}
@@ -163,7 +189,7 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo
 			h.mu.Unlock()
 			return nil, startErr
 		}
-		if h.closed || h.hostClosing {
+		if h.closed || h.hostClosing || h.hostFailed {
 			h.mu.Unlock()
 			cleanupAbortedHostProcess(proc)
 			return nil, errors.New("acpshard: shard host closed during start")
@@ -217,9 +243,14 @@ func (h *Host) CloseHost() error {
 			return nil
 		}
 		exited := h.hostExited
+		failed := h.hostFailed
 		if !h.hostClosing {
 			h.hostClosing = true
 			h.stdinDrainClose = true
+			if !h.hostStoppingClosed && h.hostStopping != nil {
+				h.hostStoppingClosed = true
+				close(h.hostStopping)
+			}
 			h.wakeStdinLocked()
 			h.broadcastStdinSpaceLocked()
 		}
@@ -229,7 +260,9 @@ func (h *Host) CloseHost() error {
 		h.mu.Unlock()
 
 		if !exited {
-			_ = waitDrainOrExit(stdinDone, hostWaited, hostDrainFlushGrace)
+			if !failed {
+				_ = waitDrainOrExit(stdinDone, hostWaited, hostDrainFlushGrace)
+			}
 			select {
 			case <-hostWaited:
 			default:
@@ -294,10 +327,137 @@ func cleanupAbortedHostProcess(proc wsholdergo.Process) {
 	_ = proc.Close()
 }
 
+type childWriteKind uint8
+
+const (
+	childWriteNotif childWriteKind = iota
+	childWriteReq
+	childWriteResp
+	childWriteImmediateErr
+)
+
+type childWritePlan struct {
+	kind     childWriteKind
+	isInit   bool
+	permKey  string
+	nonIDLen int
+}
+
+func prepareChildLine(line []byte) (childWritePlan, error) {
+	trimmed := bytes.TrimRight(line, "\r\n")
+	rawMap, method, compactID, hasID, err := parseRPCMessage(trimmed)
+	if err != nil {
+		return childWritePlan{}, err
+	}
+
+	switch {
+	case method != "" && hasID:
+		rawMap["id"] = json.RawMessage(`""`)
+		baseLine, err := marshalLine(rawMap)
+		if err != nil {
+			return childWritePlan{}, err
+		}
+		nonIDLen := len(baseLine) - 2
+		// Shortest mux ID is `"mux-1"` (7 bytes) plus trailing '\n'.
+		if nonIDLen+len(`"mux-1"`)+1 > defaultMaxHostStdinBytes {
+			return childWritePlan{}, errInputLineTooLarge
+		}
+		return childWritePlan{
+			kind:     childWriteReq,
+			isInit:   method == methodInitialize,
+			nonIDLen: nonIDLen,
+		}, nil
+	case method != "":
+		if method == methodSessionNew || method == methodSessionResume {
+			return childWritePlan{kind: childWriteImmediateErr}, nil
+		}
+		if len(trimmed)+1 > defaultMaxHostStdinBytes {
+			return childWritePlan{}, errInputLineTooLarge
+		}
+		return childWritePlan{
+			kind:     childWriteNotif,
+			nonIDLen: len(trimmed),
+		}, nil
+	case hasID:
+		if !hasResponsePayload(rawMap) {
+			return childWritePlan{kind: childWriteImmediateErr}, nil
+		}
+		rawMap["id"] = json.RawMessage(`""`)
+		baseLine, err := marshalLine(rawMap)
+		if err != nil {
+			return childWritePlan{}, err
+		}
+		return childWritePlan{
+			kind:     childWriteResp,
+			permKey:  string(compactID),
+			nonIDLen: len(baseLine) - 2,
+		}, nil
+	default:
+		return childWritePlan{kind: childWriteImmediateErr}, nil
+	}
+}
+
+func (h *Host) neededHostStdinLocked(childID string, plan childWritePlan) (int, int, error) {
+	switch plan.kind {
+	case childWriteImmediateErr:
+		return 0, 0, nil
+	case childWriteNotif:
+		frameBytes := plan.nonIDLen + 1
+		if frameBytes > defaultMaxHostStdinBytes {
+			return 0, 0, errInputLineTooLarge
+		}
+		return 1, frameBytes, nil
+	case childWriteReq:
+		if plan.isInit && h.router.initState != initNone {
+			return 0, 0, nil
+		}
+		quotedMuxID := strconv.Quote("mux-" + strconv.FormatUint(h.router.seq+1, 10))
+		frameBytes := plan.nonIDLen + len(quotedMuxID) + 1
+		if frameBytes > defaultMaxHostStdinBytes {
+			return 0, 0, errInputLineTooLarge
+		}
+		return 1, frameBytes, nil
+	case childWriteResp:
+		perm := h.router.perms[plan.permKey]
+		if perm == nil || perm.child != childID {
+			return 0, 0, nil
+		}
+		frameBytes := plan.nonIDLen + len(perm.hostRawID) + 1
+		if frameBytes > defaultMaxHostStdinBytes {
+			return 0, 0, errInputLineTooLarge
+		}
+		return 1, frameBytes, nil
+	default:
+		return 0, 0, nil
+	}
+}
+
 func (h *Host) routeChildLine(p *virtualProcess, line []byte, stdinClosedCh <-chan struct{}) error {
+	if p == nil {
+		return io.ErrClosedPipe
+	}
 	if len(line) > defaultMaxChildLineBytes {
 		return errInputLineTooLarge
 	}
+	if stdinClosedCh != nil {
+		select {
+		case <-stdinClosedCh:
+			return io.ErrClosedPipe
+		default:
+		}
+	}
+	h.mu.Lock()
+	if p.exited.Load() || h.hostExited || h.hostClosing || h.closed || h.hostFailed || h.stdinAbort {
+		h.mu.Unlock()
+		return io.ErrClosedPipe
+	}
+	h.mu.Unlock()
+
+	plan, err := prepareChildLine(line)
+	if err != nil {
+		return err
+	}
+
 	for {
 		if stdinClosedCh != nil {
 			select {
@@ -307,18 +467,30 @@ func (h *Host) routeChildLine(p *virtualProcess, line []byte, stdinClosedCh <-ch
 			}
 		}
 		h.mu.Lock()
-		if p.exited.Load() || h.hostExited || h.hostClosing || h.closed {
+		if p.exited.Load() || h.hostExited || h.hostClosing || h.closed || h.hostFailed || h.stdinAbort {
 			h.mu.Unlock()
 			return io.ErrClosedPipe
 		}
-		if len(h.stdinQueue) < defaultMaxHostStdinLines && h.stdinBytes+len(line)+1 <= defaultMaxHostStdinBytes {
-			routes, err := h.router.fromChild(p.id, line)
-			if err != nil {
-				h.mu.Unlock()
-				return err
-			}
-			h.applyRoutesLocked(routes)
+		neededLines, neededBytes, err := h.neededHostStdinLocked(p.id, plan)
+		if err != nil {
 			h.mu.Unlock()
+			return err
+		}
+		if neededLines == 0 || (len(h.stdinQueue)+neededLines <= defaultMaxHostStdinLines && h.stdinBytes+neededBytes <= defaultMaxHostStdinBytes) {
+			routes, routeErr := h.router.fromChild(p.id, line)
+			if routeErr != nil {
+				h.mu.Unlock()
+				return routeErr
+			}
+			ok := h.applyRoutesLocked(routes)
+			failAct := h.takeFailActionsLocked()
+			h.mu.Unlock()
+			if failAct.needed {
+				h.execFailActions(failAct)
+			}
+			if !ok {
+				return io.ErrClosedPipe
+			}
 			return nil
 		}
 		space := h.stdinSpace
@@ -340,30 +512,43 @@ func (h *Host) routeChildLine(p *virtualProcess, line []byte, stdinClosedCh <-ch
 func (h *Host) stopChild(p *virtualProcess, exit wsholdergo.ExitStatus) {
 	h.mu.Lock()
 	h.stopChildLocked(p, exit)
+	failAct := h.takeFailActionsLocked()
 	h.mu.Unlock()
+	if failAct.needed {
+		h.execFailActions(failAct)
+	}
 }
 
 func (h *Host) stopChildLocked(p *virtualProcess, exit wsholdergo.ExitStatus) {
-	if p == nil || p.exited.Load() {
+	if p == nil || p.exited.Load() || h.children[p.id] != p {
 		return
 	}
 	routes := h.router.stop(p.id)
-	if !h.hostExited && !h.hostClosing && !h.closed {
+	if !h.hostExited && !h.hostClosing && !h.closed && !h.hostFailed {
 		h.applyRoutesLocked(routes)
 	}
 	delete(h.children, p.id)
+	if h.hostFailed {
+		h.pendingFinish = append(h.pendingFinish, finishEntry{proc: p, exit: exit})
+		return
+	}
 	p.finishLocked(exit)
 }
 
-func (h *Host) applyRoutesLocked(routes []route) {
+func (h *Host) applyRoutesLocked(routes []route) bool {
 	var queuedHost bool
 	for _, rt := range routes {
 		if rt.child == "" {
-			frame := make([]byte, len(rt.line)+1)
+			frameLen := len(rt.line) + 1
+			if len(h.stdinQueue) >= defaultMaxHostStdinLines || h.stdinBytes+frameLen > defaultMaxHostStdinBytes {
+				h.failLocked("host_stdin_overflow", "acpshard: host stdin queue overflowed on critical route")
+				return false
+			}
+			frame := make([]byte, frameLen)
 			copy(frame, rt.line)
 			frame[len(rt.line)] = '\n'
 			h.stdinQueue = append(h.stdinQueue, frame)
-			h.stdinBytes += len(frame)
+			h.stdinBytes += frameLen
 			queuedHost = true
 			continue
 		}
@@ -373,11 +558,110 @@ func (h *Host) applyRoutesLocked(routes []route) {
 		}
 		if !target.stdout.enqueue(rt.line) {
 			h.stopChildLocked(target, wsholdergo.ExitStatus{Code: -1, Reason: "output_overflow"})
+			if h.hostFailed {
+				return false
+			}
 		}
 	}
 	if queuedHost {
 		h.wakeStdinLocked()
 	}
+	return true
+}
+
+func (h *Host) failLocked(reason, diagMsg string) {
+	if !h.hostFailed {
+		h.hostFailed = true
+		h.failReason = reason
+		h.failDiagMsg = diagMsg
+	}
+	h.stdinAbort = true
+	h.stdinQueue = nil
+	h.stdinBytes = 0
+	if !h.hostStoppingClosed && h.hostStopping != nil {
+		h.hostStoppingClosed = true
+		close(h.hostStopping)
+	}
+	h.broadcastStdinSpaceLocked()
+	h.wakeStdinLocked()
+}
+
+func (h *Host) takeFailActionsLocked() failActions {
+	if !h.hostFailed {
+		return failActions{}
+	}
+	act := failActions{
+		needed:     true,
+		proc:       h.proc,
+		drain:      h.drain,
+		closing:    h.hostClosing,
+		hostExited: h.hostExited,
+		hostWaited: h.hostWaited,
+	}
+	if !h.failNoted {
+		h.failNoted = true
+		act.diagMsg = h.failDiagMsg
+	}
+	if len(h.pendingFinish) > 0 {
+		act.pendingFinish = h.pendingFinish
+		h.pendingFinish = nil
+	}
+	return act
+}
+
+func (h *Host) triggerDrain(drain func()) {
+	if drain == nil {
+		return
+	}
+	h.drainOnce.Do(drain)
+}
+
+func (h *Host) execFailActions(act failActions) {
+	if !act.needed {
+		return
+	}
+	if act.diagMsg != "" {
+		h.diag.writeNote(act.diagMsg)
+	}
+	if !act.closing && act.drain != nil {
+		h.triggerDrain(act.drain)
+	}
+	for _, pf := range act.pendingFinish {
+		pf.proc.finishLocked(pf.exit)
+	}
+	if !act.hostExited && act.proc != nil {
+		h.signalOnce.Do(func() {
+			_ = act.proc.Stdin().Close()
+			if err := act.proc.SignalTree("TERM"); err != nil {
+				_ = act.proc.SignalTree("KILL")
+				return
+			}
+			if act.hostWaited != nil {
+				select {
+				case <-act.hostWaited:
+					return
+				default:
+				}
+				go func(proc wsholdergo.Process, waited <-chan struct{}) {
+					timer := time.NewTimer(hostTermGrace)
+					defer timer.Stop()
+					select {
+					case <-waited:
+					case <-timer.C:
+						_ = proc.SignalTree("KILL")
+					}
+				}(act.proc, act.hostWaited)
+			}
+		})
+	}
+}
+
+func (h *Host) failHost(reason, diagMsg string) {
+	h.mu.Lock()
+	h.failLocked(reason, diagMsg)
+	act := h.takeFailActionsLocked()
+	h.mu.Unlock()
+	h.execFailActions(act)
 }
 
 func (h *Host) wakeStdinLocked() {
@@ -433,14 +717,8 @@ func (h *Host) runStdinWriter(proc wsholdergo.Process) {
 		h.mu.Unlock()
 
 		if err := writeFull(stdin, frame); err != nil {
-			h.diag.writeNote("acpshard: physical host stdin write failed")
 			_ = stdin.Close()
-			h.mu.Lock()
-			h.stdinAbort = true
-			h.stdinQueue = nil
-			h.stdinBytes = 0
-			h.broadcastStdinSpaceLocked()
-			h.mu.Unlock()
+			h.failHost("host_stdin_failed", "acpshard: physical host stdin write failed")
 			return
 		}
 	}
@@ -456,7 +734,7 @@ func (h *Host) runStdoutReader(proc wsholdergo.Process, done chan struct{}) {
 				return
 			}
 			h.mu.Lock()
-			if h.hostClosing || h.closed {
+			if h.hostClosing || h.closed || h.hostFailed {
 				h.mu.Unlock()
 				return
 			}
@@ -466,11 +744,15 @@ func (h *Host) runStdoutReader(proc wsholdergo.Process, done chan struct{}) {
 				h.diag.writeNote("acpshard: dropped invalid json-rpc line from host")
 				return
 			}
-			h.applyRoutesLocked(routes)
+			_ = h.applyRoutesLocked(routes)
+			failAct := h.takeFailActionsLocked()
 			h.mu.Unlock()
+			if failAct.needed {
+				h.execFailActions(failAct)
+			}
 		},
 		func() {
-			h.diag.writeNote("acpshard: host stdout line exceeded size limit")
+			h.failHost("host_stdout_truncated", "acpshard: host stdout line exceeded size limit")
 		},
 	)
 }
@@ -493,12 +775,21 @@ func (h *Host) waitHost(proc wsholdergo.Process, stdoutDone, stderrDone chan str
 	exit := normalizeHostExit(proc.Wait())
 
 	h.mu.Lock()
+	if h.hostFailed {
+		if exit.Code == 0 {
+			exit.Code = -1
+		}
+		if exit.Reason == "" || exit.Reason == "host_exited" {
+			exit.Reason = h.failReason
+		}
+	}
 	h.hostExited = true
 	h.hostExit = exit
 	h.stdinAbort = true
 	h.stdinQueue = nil
 	h.stdinBytes = 0
-	if h.hostStopping != nil {
+	if !h.hostStoppingClosed && h.hostStopping != nil {
+		h.hostStoppingClosed = true
 		close(h.hostStopping)
 	}
 	h.broadcastStdinSpaceLocked()
@@ -512,7 +803,7 @@ func (h *Host) waitHost(proc wsholdergo.Process, stdoutDone, stderrDone chan str
 	// Notify Service.EnterDrain before failing virtual children so active == 0
 	// retires the crashed shard immediately instead of lingering for IdleGrace.
 	if !closing && drain != nil {
-		drain()
+		h.triggerDrain(drain)
 	}
 
 	_ = proc.SignalTree("KILL")
@@ -541,13 +832,23 @@ func (h *Host) waitHost(proc wsholdergo.Process, stdoutDone, stderrDone chan str
 	<-h.stdinDone
 
 	h.mu.Lock()
+	var toFinish []finishEntry
 	for id, child := range h.children {
 		h.router.stop(id)
 		delete(h.children, id)
-		child.finishLocked(exit)
+		toFinish = append(toFinish, finishEntry{proc: child, exit: exit})
 	}
-	close(h.ioDone)
+	if len(h.pendingFinish) > 0 {
+		toFinish = append(toFinish, h.pendingFinish...)
+		h.pendingFinish = nil
+	}
 	h.mu.Unlock()
+
+	for _, entry := range toFinish {
+		entry.proc.finishLocked(entry.exit)
+	}
+
+	close(h.ioDone)
 }
 
 func normalizeHostExit(exit wsholdergo.ExitStatus) wsholdergo.ExitStatus {
@@ -589,13 +890,13 @@ func readBoundedLines(r io.Reader, maxLine int, onLine func([]byte), onOversize 
 				}
 				continue
 			}
-			if len(accum) == 0 {
-				onLine(bytes.TrimRight(frag, "\r\n"))
-			} else if len(accum)+len(frag) > maxLine {
+			if len(accum)+len(frag) > maxLine {
 				accum = accum[:0]
 				if onOversize != nil {
 					onOversize()
 				}
+			} else if len(accum) == 0 {
+				onLine(bytes.TrimRight(frag, "\r\n"))
 			} else {
 				accum = append(accum, frag...)
 				onLine(bytes.TrimRight(accum, "\r\n"))
@@ -617,7 +918,13 @@ func readBoundedLines(r io.Reader, maxLine int, onLine func([]byte), onOversize 
 			continue
 		}
 
-		if !discarding && (len(accum) > 0 || len(frag) > 0) {
+		if discarding {
+			if onOversize != nil {
+				onOversize()
+			}
+			return
+		}
+		if len(accum) > 0 || len(frag) > 0 {
 			if len(accum)+len(frag) <= maxLine {
 				accum = append(accum, frag...)
 				trimmed := bytes.TrimRight(accum, "\r\n")
@@ -795,20 +1102,10 @@ func redactTokens(line []byte) []byte {
 	out := make([]byte, 0, len(line))
 	i := 0
 	for i < len(line) {
-		if n := matchPrefixFold(line[i:], "bearer "); n > 0 {
-			out = append(out, line[i:i+n]...)
-			i += n
-			end := skipTokenValue(line, i)
+		if prefixEnd, tokenEnd, ok := matchAuthSchemeToken(line, i); ok {
+			out = append(out, line[i:prefixEnd]...)
 			out = append(out, "[REDACTED]"...)
-			i = end
-			continue
-		}
-		if n := matchPrefixFold(line[i:], "basic "); n > 0 {
-			out = append(out, line[i:i+n]...)
-			i += n
-			end := skipTokenValue(line, i)
-			out = append(out, "[REDACTED]"...)
-			i = end
+			i = tokenEnd
 			continue
 		}
 		if n := matchPrefixFold(line[i:], "ws_hosted_session"); n > 0 {
@@ -841,6 +1138,20 @@ func redactTokens(line []byte) []byte {
 		i++
 	}
 	return out
+}
+
+func matchAuthSchemeToken(line []byte, i int) (prefixEnd, tokenEnd int, ok bool) {
+	for _, scheme := range []string{"bearer", "basic"} {
+		n := matchPrefixFold(line[i:], scheme)
+		if n > 0 && i+n < len(line) && (line[i+n] == ' ' || line[i+n] == '\t') {
+			pos := i + n
+			for pos < len(line) && (line[pos] == ' ' || line[pos] == '\t') {
+				pos++
+			}
+			return pos, skipTokenValue(line, pos), true
+		}
+	}
+	return 0, 0, false
 }
 
 func matchPrefixFold(b []byte, lowerPrefix string) int {
