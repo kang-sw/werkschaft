@@ -19,6 +19,32 @@
   const BB = () => window.WsBundleBadge || null;
   const copy = (value) => JSON.parse(JSON.stringify(value || {}));
   const hasOwn = (obj, key) => Boolean(obj && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key));
+  function setOwn(obj, key, value) {
+    if (key === "__proto__") {
+      Object.defineProperty(obj, key, { value: value, enumerable: true, configurable: true, writable: true });
+    } else {
+      obj[key] = value;
+    }
+  }
+  function shallowCopyExcept(obj, omitKey) {
+    const out = {};
+    if (!obj || typeof obj !== "object") return out;
+    for (const k of Object.keys(obj)) {
+      if (k !== omitKey) setOwn(out, k, obj[k]);
+    }
+    return out;
+  }
+  function sameSlotMapExact(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+    const ka = Object.keys(a), kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    return ka.every(function (k) {
+      if (!hasOwn(b, k)) return false;
+      const xa = a[k], xb = b[k];
+      return Boolean(xa && xb && xa.mode === xb.mode && (xa.color || "") === (xb.color || ""));
+    });
+  }
   // Literal keys keep every lookup visible to the translation key sweep.
   const PRESET_KEYS = {
     red: "js.settings.tier_routing.badge.preset.red",
@@ -35,15 +61,6 @@
   function bundleMap(s) {
     return s && s.cur && s.cur.bundles && typeof s.cur.bundles === "object" ? s.cur.bundles : {};
   }
-  function pruneTierSlots(bundles, slug, rawSlots) {
-    const b = hasOwn(bundles, slug) ? bundles[slug] : null;
-    if (!b || !b.slots || typeof b.slots !== "object") return null;
-    const kept = {};
-    for (const size of Object.keys(rawSlots || {})) {
-      if (hasOwn(b.slots, size) && b.slots[size]) kept[size] = rawSlots[size];
-    }
-    return Object.keys(kept).length ? kept : null;
-  }
   // seed runs after s.cur restarts from the stored value. A stored badge whose
   // bundle is gone is not drafted, so it never reads as an unsaved change.
   function seed(s, json) {
@@ -56,95 +73,105 @@
   }
   // reconcile drops badges whose bundle left the draft: a delete, a reset, or
   // an undo-free path that removed the bundle. The daemon prunes the same way.
+  // Delegates to WsBundleBadge's copy-on-write helpers so unchanged maps keep
+  // identity and prior undo snapshots are never mutated.
   function reconcile(s) {
-    if (!s) return;
+    const B = BB();
+    if (!s || !B) return;
     const bundles = bundleMap(s);
-    if (s.badges) {
-      for (const slug of Object.keys(s.badges)) {
-        if (!hasOwn(bundles, slug)) delete s.badges[slug];
-      }
+    if (s.badges && B.expectedBadges) {
+      const nextBadges = B.expectedBadges(s.badges, bundles);
+      if (nextBadges !== s.badges) s.badges = nextBadges;
     }
-    if (s.tierBadges) {
-      for (const slug of Object.keys(s.tierBadges)) {
-        const kept = pruneTierSlots(bundles, slug, s.tierBadges[slug]);
-        if (kept) s.tierBadges[slug] = kept;
-        else delete s.tierBadges[slug];
-      }
+    if (s.tierBadges && B.expectedTiers) {
+      const nextTiers = B.expectedTiers(s.tierBadges, bundles);
+      if (nextTiers !== s.tierBadges) s.tierBadges = nextTiers;
     }
   }
-  // expected is what the daemon keeps when a save omits badges.
-  function expected(s) {
-    const out = {}, saved = s.savedBadges || {}, bundles = bundleMap(s), pr = s.pendingRename;
-    for (const slug of Object.keys(saved)) {
-      if (pr && slug === pr.from) continue;
-      if (hasOwn(bundles, slug)) out[slug] = saved[slug];
-    }
-    if (pr && hasOwn(saved, pr.from) && hasOwn(bundles, pr.to)) out[pr.to] = saved[pr.from];
-    return out;
+  function dirtyBadges(s) {
+    const B = BB();
+    if (!B || !B.expectedBadges || !B.sameBadges || !s || !s.badges) return false;
+    return !B.sameBadges(s.badges, B.expectedBadges(s.savedBadges, bundleMap(s), s.pendingRename));
   }
-  // expectedTiers is what the daemon keeps when a save omits tier_badges.
-  function expectedTiers(s) {
-    const out = {}, saved = s.savedTierBadges || {}, bundles = bundleMap(s), pr = s.pendingRename;
-    for (const slug of Object.keys(saved)) {
-      if (pr && slug === pr.from) continue;
-      const kept = pruneTierSlots(bundles, slug, saved[slug]);
-      if (kept) out[slug] = kept;
-    }
-    if (pr && hasOwn(saved, pr.from)) {
-      const kept = pruneTierSlots(bundles, pr.to, saved[pr.from]);
-      if (kept) out[pr.to] = kept;
-    }
-    return out;
+  function dirtyTiers(s) {
+    const B = BB();
+    if (!B || !B.expectedTiers || !B.sameTiers || !s || !s.tierBadges) return false;
+    return !B.sameTiers(s.tierBadges, B.expectedTiers(s.savedTierBadges, bundleMap(s), s.pendingRename));
   }
-  function same(a, b) {
-    const ka = Object.keys(a || {}).sort(), kb = Object.keys(b || {}).sort();
-    if (ka.join("\n") !== kb.join("\n")) return false;
-    return ka.every(function (k) { return a[k].text === b[k].text && a[k].color === b[k].color; });
-  }
-  function sameTiers(a, b) {
-    const ka = Object.keys(a || {}).sort(), kb = Object.keys(b || {}).sort();
-    if (ka.join("\n") !== kb.join("\n")) return false;
-    return ka.every(function (slug) {
-      const sa = a[slug] || {}, sb = b[slug] || {};
-      const sza = Object.keys(sa).sort(), szb = Object.keys(sb).sort();
-      if (sza.join("\n") !== szb.join("\n")) return false;
-      return sza.every(function (sz) {
-        const xa = sa[sz], xb = sb[sz];
-        return xa.mode === xb.mode && (xa.text || "") === (xb.text || "") && (xa.color || "") === (xb.color || "");
-      });
-    });
-  }
-  function dirtyBadges(s) { return Boolean(s && s.badges) && !same(s.badges, expected(s)); }
-  function dirtyTiers(s) { return Boolean(s && s.tierBadges) && !sameTiers(s.tierBadges, expectedTiers(s)); }
   function dirty(s) { return dirtyBadges(s) || dirtyTiers(s); }
   function saveBody(s) { return dirtyBadges(s) ? copy(s.badges) : undefined; }
   function saveTierBody(s) { return dirtyTiers(s) ? copy(s.tierBadges) : undefined; }
   // stage applies the modal's badge and optional per-tier map to the draft
   // inside its host.edit: values follow a rename; null clears; undefined
-  // preserves/moves the existing entry across renames.
+  // preserves/moves the existing entry across renames. Both maps and entries
+  // are treated immutably; unchanged maps keep identity so undo refs stay intact.
   function stage(s, orig, finalName, badge, tiers) {
     if (!s) return;
     const B = BB();
-    s.badges = s.badges || {};
-    const prior = orig && hasOwn(s.badges, orig) ? s.badges[orig] : undefined;
-    if (orig) delete s.badges[orig];
-    const next = badge === undefined ? prior : badge;
-    if (next) s.badges[finalName] = { text: next.text, color: next.color };
-    else delete s.badges[finalName];
 
-    s.tierBadges = s.tierBadges || {};
-    const priorTiers = orig && hasOwn(s.tierBadges, orig) ? s.tierBadges[orig] : undefined;
-    if (orig) delete s.tierBadges[orig];
+    const curBadges = s.badges && typeof s.badges === "object" ? s.badges : null;
+    const hasOrigBadge = Boolean(orig && curBadges && hasOwn(curBadges, orig));
+    const priorBadge = hasOrigBadge ? curBadges[orig] : undefined;
+    const nextBadge = badge === undefined
+      ? priorBadge
+      : (badge && typeof badge === "object" ? { text: badge.text, color: badge.color } : null);
+    const finalBadge = finalName && curBadges && hasOwn(curBadges, finalName) ? curBadges[finalName] : undefined;
+    const badgeSameEntry = Boolean(
+      (!finalBadge && !nextBadge) ||
+      (finalBadge && nextBadge && finalBadge.text === nextBadge.text && finalBadge.color === nextBadge.color)
+    );
+    const badgeUnchanged = Boolean(curBadges) && (!hasOrigBadge || orig === finalName) && badgeSameEntry;
+    if (!badgeUnchanged) {
+      const nextBadges = shallowCopyExcept(curBadges, orig);
+      if (nextBadge) setOwn(nextBadges, finalName, nextBadge);
+      else if (finalName && hasOwn(nextBadges, finalName)) delete nextBadges[finalName];
+      s.badges = nextBadges;
+    } else if (!s.badges) {
+      s.badges = {};
+    }
+
+    const curTiers = s.tierBadges && typeof s.tierBadges === "object" ? s.tierBadges : null;
+    const hasOrigTiers = Boolean(orig && curTiers && hasOwn(curTiers, orig));
+    const priorTiers = hasOrigTiers ? curTiers[orig] : undefined;
+    let nextTiersEntry = null;
     if (tiers === undefined) {
-      if (priorTiers) s.tierBadges[finalName] = copy(priorTiers);
-      else delete s.tierBadges[finalName];
-    } else if (tiers && typeof tiers === "object") {
-      const readMap = B && B.readTiers ? B.readTiers({ [finalName]: tiers }) : null;
+      nextTiersEntry = priorTiers || null;
+    } else if (tiers && typeof tiers === "object" && B && B.readTiers) {
+      const readMap = B.readTiers({ [finalName]: tiers });
       const normalized = readMap && hasOwn(readMap, finalName) ? readMap[finalName] : null;
-      if (normalized && Object.keys(normalized).length) s.tierBadges[finalName] = normalized;
-      else delete s.tierBadges[finalName];
-    } else {
-      delete s.tierBadges[finalName];
+      if (normalized && Object.keys(normalized).length) {
+        if (priorTiers && typeof priorTiers === "object") {
+          const merged = {};
+          let reusedAll = Object.keys(priorTiers).length === Object.keys(normalized).length;
+          for (const sz of Object.keys(normalized)) {
+            const prevSlot = hasOwn(priorTiers, sz) ? priorTiers[sz] : null;
+            const nextSlot = normalized[sz];
+            if (prevSlot && prevSlot.mode === nextSlot.mode && (prevSlot.color || "") === (nextSlot.color || "")) {
+              merged[sz] = prevSlot;
+            } else {
+              merged[sz] = nextSlot;
+              reusedAll = false;
+            }
+          }
+          nextTiersEntry = reusedAll ? priorTiers : merged;
+        } else {
+          nextTiersEntry = normalized;
+        }
+      }
+    }
+    const finalTiers = finalName && curTiers && hasOwn(curTiers, finalName) ? curTiers[finalName] : undefined;
+    const tiersSameEntry = Boolean(
+      (!finalTiers && !nextTiersEntry) ||
+      (finalTiers && nextTiersEntry && sameSlotMapExact(finalTiers, nextTiersEntry))
+    );
+    const tiersUnchanged = Boolean(curTiers) && (!hasOrigTiers || orig === finalName) && tiersSameEntry;
+    if (!tiersUnchanged) {
+      const nextTiers = shallowCopyExcept(curTiers, orig);
+      if (nextTiersEntry) setOwn(nextTiers, finalName, nextTiersEntry);
+      else if (finalName && hasOwn(nextTiers, finalName)) delete nextTiers[finalName];
+      s.tierBadges = nextTiers;
+    } else if (!s.tierBadges) {
+      s.tierBadges = {};
     }
   }
 
@@ -186,8 +213,7 @@
   // span.hb beside them. It shows the Global badge resolved for (slug, size)
   // from the draft, or the canonical harness emblem for explicit harness mode,
   // and hides for any other target or a bundle without a resolved badge.
-  function refHarness(view, slug, size) {
-    const b = view && (view.bundles || []).find(function (x) { return x.name === slug; });
+  function refHarness(b, size) {
     if (!b) return "";
     if (!b.slots) return b.harness || "";
     if (size) return b.slots[size] ? (b.slots[size].harness || "") : "";
@@ -199,16 +225,23 @@
     span.hidden = true;
     return span;
   }
-  function syncRef(span, S, slug, size) {
+  function syncRef(span, S, slug, size, bundle) {
     if (!span) return span;
-    const h = slug ? refHarness(S && S.view, slug, size) : "";
+    const view = S && S.view;
+    const b = slug
+      ? (bundle && typeof bundle === "object"
+        ? bundle
+        : ((view && view.bundles) || []).find(function (x) { return x && x.name === slug; }) || null)
+      : null;
+    const effectiveSize = size && b && b.slots && hasOwn(b.slots, size) && b.slots[size] ? size : "";
+    const h = slug ? refHarness(b, effectiveSize) : "";
     const concrete = h && h.indexOf(" ") < 0 ? h : "";
-    const badge = slug ? lookup(S, slug, size, concrete) : null;
-    const showHarness = Boolean(slug && !badge && concrete && isHarness(S, slug, size, concrete));
+    const badge = slug ? lookup(S, slug, effectiveSize, concrete) : null;
+    const showHarness = Boolean(slug && !badge && concrete && isHarness(S, slug, effectiveSize, concrete));
     const show = Boolean(badge || showHarness);
     if (show && concrete) span.dataset.h = concrete;
     else span.removeAttribute("data-h");
-    paint(span, slug, show ? h : "", badge, size);
+    paint(span, slug, show ? h : "", badge, effectiveSize);
     span.hidden = !show;
     return span;
   }
@@ -232,7 +265,7 @@
   }
   function defaultTierEntry() {
     const B = BB();
-    return { mode: "inherit", text: "", color: B ? B.PRESETS[0].color : "#000000" };
+    return { mode: "inherit", color: B ? B.PRESETS[0].color : "#000000" };
   }
   function ensureTierEntry(state, size) {
     state.tierBadges = state.tierBadges || {};
@@ -259,9 +292,9 @@
       const src = storedTiers && hasOwn(storedTiers, size) ? storedTiers[size] : null;
       const def = defaultTierEntry();
       if (src && src.mode === "harness") {
-        state.tierBadges[size] = { mode: "harness", text: "", color: def.color };
-      } else if (src && src.mode === "custom" && B && B.valid(src)) {
-        state.tierBadges[size] = { mode: "custom", text: src.text, color: String(src.color).toLowerCase() };
+        state.tierBadges[size] = { mode: "harness", color: def.color };
+      } else if (src && src.mode === "custom" && B && B.validColor(src.color)) {
+        state.tierBadges[size] = { mode: "custom", color: src.color };
       } else {
         state.tierBadges[size] = def;
       }
@@ -286,9 +319,7 @@
       if (!state.slots[size]) return;
       const entry = hasOwn(state.tierBadges, size) ? state.tierBadges[size] : null;
       if (!entry || entry.mode !== "custom") return;
-      const textErr = B.validText(entry.text) ? "" : tr("js.settings.tier_routing.badge.text_invalid");
-      const colorErr = B.validColor(entry.color) ? "" : tr("js.settings.tier_routing.badge.hex_invalid");
-      if (textErr || colorErr) out[size] = { text: textErr, color: colorErr };
+      if (!B.validColor(entry.color)) out[size] = tr("js.settings.tier_routing.badge.hex_invalid");
     });
     return out;
   }
@@ -300,7 +331,7 @@
     if (e.text || e.hex) return e.text || e.hex;
     const te = tierErrors(state);
     for (const size of Object.keys(te)) {
-      if (te[size].text || te[size].color) return te[size].text || te[size].color;
+      if (te[size]) return te[size];
     }
     return "";
   }
@@ -325,8 +356,8 @@
       if (entry.mode === "harness") {
         out[size] = { mode: "harness" };
         count++;
-      } else if (entry.mode === "custom" && B && B.valid(entry)) {
-        out[size] = { mode: "custom", text: entry.text, color: String(entry.color).toLowerCase() };
+      } else if (entry.mode === "custom" && B && B.validColor(entry.color)) {
+        out[size] = { mode: "custom", color: entry.color };
         count++;
       }
     });
@@ -361,8 +392,8 @@
     const tiersMap = {};
     if (entry.mode === "harness") {
       tiersMap[key] = { [size]: { mode: "harness" } };
-    } else if (entry.mode === "custom" && B.valid(entry)) {
-      tiersMap[key] = { [size]: { mode: "custom", text: entry.text, color: String(entry.color).toLowerCase() } };
+    } else if (entry.mode === "custom" && B.validColor(entry.color)) {
+      tiersMap[key] = { [size]: { mode: "custom", color: entry.color } };
     }
     return B.resolveTier(badgesMap, tiersMap, key, size, harness);
   }
@@ -486,7 +517,6 @@
     const B = BB(), entry = ensureTierEntry(state, size), isCustom = entry.mode === "custom";
     const preview = editor.querySelector(".bm-tier-badge-preview");
     const modeSel = editor.querySelector(".bm-tier-badge-mode");
-    const text = editor.querySelector(".bm-tier-badge-text");
     const color = editor.querySelector(".bm-tier-badge-color");
     const err = editor.querySelector(".bm-tier-badge-err");
 
@@ -500,12 +530,6 @@
       if (modeSel.value !== entry.mode) modeSel.value = entry.mode;
       modeSel.disabled = Boolean(state.readOnly);
     }
-    if (text) {
-      text.hidden = !isCustom;
-      text.disabled = Boolean(state.readOnly);
-      text.placeholder = suggest(state.draftName || state.originalName) || "AB";
-      if (text.value !== entry.text) text.value = entry.text;
-    }
     if (color) {
       color.hidden = !isCustom;
       color.disabled = Boolean(state.readOnly);
@@ -514,10 +538,8 @@
         if (color.value !== lower) color.value = lower;
       }
     }
-    const te = tierErrors(state)[size] || { text: "", color: "" };
-    if (text) text.classList.toggle("is-invalid", isCustom && Boolean(te.text));
-    if (color) color.classList.toggle("is-invalid", isCustom && Boolean(te.color));
-    const msg = isCustom ? (te.text || te.color) : "";
+    const msg = isCustom ? (tierErrors(state)[size] || "") : "";
+    if (color) color.classList.toggle("is-invalid", isCustom && Boolean(msg));
     if (err) {
       err.textContent = msg;
       err.hidden = !msg;
@@ -550,16 +572,6 @@
     });
     modeSel.value = entry.mode;
 
-    const text = el("input", "inp mono bm-tier-badge-text");
-    text.type = "text";
-    text.maxLength = 2;
-    text.setAttribute("maxlength", "2");
-    text.setAttribute("autocomplete", "off");
-    text.setAttribute("spellcheck", "false");
-    text.setAttribute("aria-label", tr("js.settings.tier_routing.badge.text") + " " + sh);
-    text.placeholder = suggest(state.draftName || state.originalName) || "AB";
-    text.value = entry.text || "";
-
     const color = el("input", "bm-tier-badge-color");
     color.type = "color";
     color.setAttribute("aria-label", tr("js.settings.tier_routing.badge.color") + " " + sh);
@@ -578,14 +590,6 @@
       }
       onChange();
     });
-    function onTextChange() {
-      entry.mode = "custom";
-      modeSel.value = "custom";
-      entry.text = String(text.value || "");
-      onChange();
-    }
-    text.addEventListener("input", onTextChange);
-    text.addEventListener("change", onTextChange);
     function onColorChange() {
       entry.mode = "custom";
       modeSel.value = "custom";
@@ -595,7 +599,7 @@
     color.addEventListener("input", onColorChange);
     color.addEventListener("change", onColorChange);
 
-    box.append(lbl, preview, modeSel, text, color, err);
+    box.append(lbl, preview, modeSel, color, err);
     rowEl.append(box);
     syncSlot(rowEl, host, state, size);
   }
