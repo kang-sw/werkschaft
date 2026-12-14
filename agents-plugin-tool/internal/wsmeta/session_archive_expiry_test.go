@@ -72,6 +72,44 @@ func TestCatalogExpiryCandidatesQueryPlan(t *testing.T) {
 	}
 }
 
+func TestCatalogArchiveSeqQueryPlan(t *testing.T) {
+	s, _ := importedStore(t)
+	ctx := context.Background()
+	archiveOK(t, s.ArchiveBegin(ctx, []ArchiveIntent{archiveIntent("a", "g1"), archiveIntent("b", "g1")}, nil))
+	_, err := s.ArchiveCommit(ctx, "g1", []CatalogRow{
+		expiryCatalogRow("a", ArchiveArchived, "closed_subagent", 100),
+		expiryCatalogRow("b", ArchiveArchived, "closed_subagent", 100),
+	})
+	archiveOK(t, err)
+
+	sinceSQL := "SELECT " + catalogColumns + " FROM session_archive_catalog " + catalogArchivedSinceSQL
+	sincePlan := explainPlan(t, s, sinceSQL, int64(0), 50)
+	if !strings.Contains(sincePlan, "session_archive_catalog_seq_key") || !strings.Contains(sincePlan, "SEARCH") || strings.Contains(sincePlan, "TEMP B-TREE") {
+		t.Fatalf("unexpected CatalogArchivedSince plan: %s", sincePlan)
+	}
+
+	tailSQL := "SELECT " + catalogColumns + " FROM session_archive_catalog " + catalogSeqTailSQL
+	tailPlan := explainPlan(t, s, tailSQL, int64(1), "a")
+	if !strings.Contains(tailPlan, "session_archive_catalog_seq_key") || !strings.Contains(tailPlan, "SEARCH") || strings.Contains(tailPlan, "TEMP B-TREE") {
+		t.Fatalf("unexpected CatalogSeqTail plan: %s", tailPlan)
+	}
+
+	for _, tc := range []struct {
+		name string
+		sql  string
+	}{
+		{name: "nextArchiveSeq", sql: nextArchiveSeqSQL},
+		{name: "MaxArchiveSeq", sql: maxArchiveSeqSQL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := explainPlan(t, s, tc.sql)
+			if !strings.Contains(plan, "session_archive_catalog_seq_key") || !strings.Contains(plan, "SEARCH") || strings.Contains(plan, "TEMP B-TREE") {
+				t.Fatalf("unexpected %s plan: %s", tc.name, plan)
+			}
+		})
+	}
+}
+
 func TestCatalogExpiryCandidatesFilterKeysetAndLimits(t *testing.T) {
 	s, _ := importedStore(t)
 	ctx := context.Background()

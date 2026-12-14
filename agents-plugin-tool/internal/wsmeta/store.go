@@ -755,6 +755,7 @@ var schema = []string{
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_location ON session_archive_catalog(location)`,
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_expiry ON session_archive_catalog(expiry_basis_at) WHERE expiry_class != ''`,
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_seq ON session_archive_catalog(archive_seq) WHERE archive_seq > 0`,
+	`CREATE INDEX IF NOT EXISTS session_archive_catalog_seq_key ON session_archive_catalog(archive_seq, reply_id) WHERE archive_seq > 0`,
 	// (3792-r1) bounded eviction candidates in ladder order; additive schema-1 (T0).
 	// Trailing location makes the candidate read covering (the partial-index
 	// predicate's IN term still references the column).

@@ -239,8 +239,20 @@ func (s *Store) CatalogPage(ctx context.Context, after *CatalogCursor, limit int
 	args = append(args, archiveLimit(limit))
 	return s.catalogQuery(ctx, where+" ORDER BY bucket_date DESC, archive_activity DESC, reply_id ASC LIMIT ?", args...)
 }
+const (
+	catalogArchivedSinceSQL = `INDEXED BY session_archive_catalog_seq_key
+ WHERE archive_seq > 0 AND archive_seq > ?
+ ORDER BY archive_seq, reply_id
+ LIMIT ?`
+	catalogSeqTailSQL = `INDEXED BY session_archive_catalog_seq_key
+ WHERE archive_seq > 0 AND archive_seq = ? AND reply_id > ?
+ ORDER BY reply_id`
+	nextArchiveSeqSQL = `SELECT COALESCE(MAX(archive_seq),0)+1 FROM session_archive_catalog INDEXED BY session_archive_catalog_seq_key WHERE archive_seq > 0`
+	maxArchiveSeqSQL  = `SELECT COALESCE(MAX(archive_seq),0) FROM session_archive_catalog INDEXED BY session_archive_catalog_seq_key WHERE archive_seq > 0`
+)
+
 func (s *Store) CatalogArchivedSince(ctx context.Context, seq int64, limit int) ([]CatalogRow, error) {
-	return s.catalogQuery(ctx, "WHERE archive_seq > ? ORDER BY archive_seq, reply_id LIMIT ?", seq, archiveLimit(limit))
+	return s.catalogQuery(ctx, catalogArchivedSinceSQL, seq, archiveLimit(limit))
 }
 
 // CatalogSeqTail returns any remaining catalog rows sharing archive_seq == seq
@@ -250,7 +262,7 @@ func (s *Store) CatalogSeqTail(ctx context.Context, seq int64, afterID string) (
 	if err := validReplyID(afterID); err != nil {
 		return nil, err
 	}
-	return s.catalogQuery(ctx, "WHERE archive_seq = ? AND reply_id > ? ORDER BY reply_id", seq, afterID)
+	return s.catalogQuery(ctx, catalogSeqTailSQL, seq, afterID)
 }
 func (s *Store) CatalogSetCounts(ctx context.Context, id string, unread, asks, acks int) (bool, error) {
 	if err := validReplyID(id); err != nil {
@@ -342,7 +354,7 @@ func (s *Store) ArchiveBegin(ctx context.Context, intents []ArchiveIntent, shado
 }
 func nextArchiveSeqTx(ctx context.Context, q querier) (int64, error) {
 	var seq int64
-	err := q.QueryRowContext(driverCtx(ctx), "SELECT COALESCE(MAX(archive_seq),0)+1 FROM session_archive_catalog").Scan(&seq)
+	err := q.QueryRowContext(driverCtx(ctx), nextArchiveSeqSQL).Scan(&seq)
 	return seq, err
 }
 func (s *Store) NextArchiveSeq(ctx context.Context) (int64, error) {
@@ -356,7 +368,7 @@ func (s *Store) NextArchiveSeq(ctx context.Context) (int64, error) {
 func (s *Store) MaxArchiveSeq(ctx context.Context) (int64, error) {
 	var seq int64
 	err := s.archiveRead(ctx, func(q querier) error {
-		return q.QueryRowContext(driverCtx(ctx), "SELECT COALESCE(MAX(archive_seq),0) FROM session_archive_catalog").Scan(&seq)
+		return q.QueryRowContext(driverCtx(ctx), maxArchiveSeqSQL).Scan(&seq)
 	})
 	return seq, err
 }
