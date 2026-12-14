@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 76fd33d334fe7ab5
 sage-review-completeness-reviewed: 76fd33d334fe7ab5
+completed: 2026-12-15
 ---
 # Session Index Hot Set, Date-Bucket Archives, Lazy Loading, and Gradual Subagent Expiry
 
@@ -471,3 +472,8 @@ The run was quiet (no concurrent suites). An earlier run alongside the integrate
 ## Implementation Edge Cases for Review
 
 No owner policy question is outstanding. The review edges (date timezone/fallback, grouped-move crash recovery, stable pagination, shadow merge semantics, catalog repair and rollback beyond retention) are settled in **Technical implementation contracts** (3719)–(3728). Return any newly discovered material policy conflict to the owner. The target T2 verdict is not release proof until the new recovery source and executable round-trip evidence exist.
+
+
+## Resolution (2026-12-15)
+
+Phase 1 (archive storage) and Phase 2 (rail Load More + gradual retention expiry) landed on impl/develop/step-badly-envy.
