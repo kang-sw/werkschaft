@@ -1,5 +1,17 @@
 // Generated from TypeScript sources. DO NOT EDIT.
 
+// src/shader-pack/canvas-frame-cost.ts
+function canvasFrameCost(canvas) {
+  let cost = 0;
+  Object.defineProperty(canvas, "__wsShaderPackFrameCost", {
+    configurable: true,
+    value: (milliseconds) => {
+      cost = Number.isFinite(milliseconds) ? Math.max(0, milliseconds) : 0;
+    }
+  });
+  return () => cost;
+}
+
 // src/scenery/init-tasks.ts
 var InitCancelled = class extends Error {
   constructor() {
@@ -11575,46 +11587,38 @@ function createSceneryPackHost(changed, frameCostHook) {
   };
 }
 
-// src/shader-pack/canvas-frame-cost.ts
-function canvasFrameCost(canvas) {
-  let cost = 0;
-  Object.defineProperty(canvas, "__wsShaderPackFrameCost", {
-    configurable: true,
-    value: (milliseconds) => {
-      cost = Number.isFinite(milliseconds) ? Math.max(0, milliseconds) : 0;
-    }
-  });
-  return () => cost;
+// src/scenery/scenery-renderer.ts
+var SCENERY_GL_FLAGS = Object.freeze({
+  alpha: false,
+  antialias: true,
+  depth: true,
+  stencil: false,
+  powerPreference: "low-power",
+  preserveDrawingBuffer: false
+});
+function sceneryState(now, elapsed, override, userSeed) {
+  return evaluateRuntimeBlend(now, elapsed, override, userSeed);
 }
-
-// src/scenery/scenery-host.ts
-var mounts = /* @__PURE__ */ new Set();
-var retained = null;
-function applyWeatherState(payload) {
-  retained = payload === null ? null : { ...payload };
-  for (const host of mounts) host.applyWeatherState(retained);
+function sceneryAttributes(state) {
+  return { seed: String(state.seed), archetype: resolveArchetype(state.seed, state.archetype, state.weatherState.weather ?? "partly_cloudy") };
 }
-function mount(options) {
-  const host = options.host, doc = host.ownerDocument, win = doc.defaultView;
-  const created = host.tagName !== "CANVAS" && !host.querySelector("canvas");
-  const canvas = host.tagName === "CANVAS" ? host : host.querySelector("canvas") ?? doc.createElement("canvas");
-  if (created) {
-    canvas.className = "gl-scenery-canvas";
-    canvas.setAttribute("aria-hidden", "true");
-    host.appendChild(canvas);
-  }
-  const external = !!options.externalPresentation;
+function nextReseedSeed(state) {
+  const weather = state.weatherState.weather ?? "partly_cloudy";
+  const arch = resolveArchetype(state.seed, state.archetype, weather);
+  let next = state.seed;
+  do {
+    next = (next + 1) % 2147483647;
+  } while (next === state.seed || state.archetype === "auto" && resolveArchetype(next, "auto", weather) === arch);
+  return next;
+}
+function mountSceneryRenderer(surface, options) {
+  const canvas = surface.canvas, external = surface.external;
   let presentationSet = false, restorePending = false;
   let presentation = { visible: false, width: 0, height: 0 };
-  const page = external ? host : host.closest?.(".gal-plus") ?? host;
-  const gallery = external ? null : page.closest?.("#bgal");
   const now = options.now ?? (() => /* @__PURE__ */ new Date());
-  const raf = options.raf ?? win?.requestAnimationFrame?.bind(win);
-  const cancel = options.cancelRaf ?? win?.cancelAnimationFrame?.bind(win);
-  const setTimer = options.setTimeout ?? win?.setTimeout?.bind(win) ?? globalThis.setTimeout;
-  const cancelTimer = options.clearTimeout ?? win?.clearTimeout?.bind(win) ?? globalThis.clearTimeout;
-  const mql = win?.matchMedia?.("(prefers-reduced-motion: reduce)") ?? null;
-  let reduced = options.reduced ?? mql?.matches ?? false;
+  const raf = surface.raf, cancel = surface.cancelRaf;
+  const setTimer = surface.setTimeout, cancelTimer = surface.clearTimeout;
+  let reduced = surface.reducedMotion;
   let yaw = 0, pitch = 0, targetYaw = 0, targetPitch = 0;
   const input = {
     dt: 0,
@@ -11627,7 +11631,6 @@ function mount(options) {
     dragging: false,
     reducedMotion: reduced
   };
-  let pointerAttached = false;
   const center = () => {
     targetYaw = 0;
     targetPitch = 0;
@@ -11635,16 +11638,7 @@ function mount(options) {
     input.pointerY = 0.5;
     input.pointerActive = false;
   };
-  const dragging = () => external ? !!presentation.dragging : doc.documentElement.hasAttribute("data-bdrag");
-  const pointerMove = (event) => {
-    if (reduced || !visible() || dragging()) {
-      center();
-      return;
-    }
-    const r = page.getBoundingClientRect(), e = event;
-    if (r.width <= 0 || r.height <= 0) return;
-    setPointer((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2);
-  };
+  const dragging = () => external ? !!presentation.dragging : !!surface.domDragging?.();
   function setPointer(nx, ny) {
     if (reduced || dragging() || nx === null || ny === null) {
       center();
@@ -11660,26 +11654,6 @@ function mount(options) {
     precipOnly = false;
     lastSlot = -1;
   }
-  function detachPointer() {
-    if (!pointerAttached) return;
-    page.removeEventListener("pointermove", pointerMove);
-    page.removeEventListener("pointerleave", center);
-    win?.removeEventListener?.("blur", center);
-    pointerAttached = false;
-  }
-  function syncPointer() {
-    if (external || reduced) {
-      detachPointer();
-      center();
-      yaw = 0;
-      pitch = 0;
-    } else if (!pointerAttached) {
-      page.addEventListener("pointermove", pointerMove);
-      page.addEventListener("pointerleave", center);
-      win?.addEventListener?.("blur", center);
-      pointerAttached = true;
-    }
-  }
   let started = false;
   let clock = 0, lastActivityMs = 0, idle = false, precipOnly = false, lastSlot = -1, lastMode = 0;
   let drewLastTick = false, lastDrawWallMs = 0;
@@ -11691,12 +11665,11 @@ function mount(options) {
     drewLastTick = false;
     wake();
   };
-  let active = true, disposed = false, lost = false, ready = false, initEpoch = 0, pending = null;
-  let override = retained === null ? null : { ...retained }, userSeed;
+  let active = true, disposed = false, lost = false, ready = false, initEpoch = 0, pending = null, looping = false;
+  let override = options.weather == null ? null : { ...options.weather }, userSeed;
   let weatherDirty = true, appliedSeed;
   let frames = 0, elapsed = 0, previous = null, visibleBefore = false;
-  const rect = external ? null : host.getBoundingClientRect?.();
-  let rawW = rect?.width ?? 0, rawH = rect?.height ?? 0;
+  let rawW = external ? 0 : surface.initialSize?.width ?? 0, rawH = external ? 0 : surface.initialSize?.height ?? 0;
   let width = Math.max(1, rawW), height = Math.max(1, rawH);
   let hiResSupported = false, initialTierResolved = false;
   let tierTimer = null, pendingTier = null;
@@ -11707,7 +11680,7 @@ function mount(options) {
   }
   function initialTier() {
     initialTierResolved = rawW > 0 && rawH > 0;
-    return selectInitialTier(rawW, rawH, win?.devicePixelRatio || 1, hiResSupported);
+    return selectInitialTier(rawW, rawH, surface.devicePixelRatio(), hiResSupported);
   }
   function scheduleTierCheck() {
     if (!sky2 || !ready || disposed || lost || rawW <= 0 || rawH <= 0) {
@@ -11720,7 +11693,7 @@ function mount(options) {
       if (tier !== current) sky2.setTier(tier);
       return;
     }
-    const candidate = evaluateTierCandidate(current, rawW, rawH, win?.devicePixelRatio || 1, hiResSupported);
+    const candidate = evaluateTierCandidate(current, rawW, rawH, surface.devicePixelRatio(), hiResSupported);
     if (candidate === current) {
       clearTierTimer();
       return;
@@ -11732,46 +11705,44 @@ function mount(options) {
       clearTierTimer();
       if (disposed || lost || !sky2 || !ready) return;
       const tier = sky2.getProfile().tier;
-      if (rawW > 0 && rawH > 0 && candidate !== tier && evaluateTierCandidate(tier, rawW, rawH, win?.devicePixelRatio || 1, hiResSupported) === candidate) {
+      if (rawW > 0 && rawH > 0 && candidate !== tier && evaluateTierCandidate(tier, rawW, rawH, surface.devicePixelRatio(), hiResSupported) === candidate) {
         sky2.setTier(candidate);
         if (visible()) wake(true);
       }
     }, TIER_HOLD_MS);
   }
-  let intersecting = !rect || rect.width > 0 && rect.height > 0;
-  let gl = null;
-  try {
-    const flags = { alpha: false, antialias: true, depth: true, stencil: false, powerPreference: "low-power", preserveDrawingBuffer: false };
-    gl = options.glFactory ? options.glFactory(canvas, flags) : canvas.getContext("webgl2", flags);
-  } catch {
-  }
+  let gl = surface.gl;
   let sky2;
   let ground;
   let packDirty = false;
-  const frameCostHook = canvasFrameCost(canvas);
   const packs = createSceneryPackHost(() => {
     packDirty = true;
     lastSlot = -1;
     if (visible()) schedule();
-  }, frameCostHook);
+  }, surface.frameCost);
   const cleanup = [];
+  function setLooping(value) {
+    if (looping === value) return;
+    looping = value;
+    surface.onLoopChange?.(value);
+  }
   function stop() {
     if (pending !== null) cancel?.(pending);
     pending = null;
     previous = null;
     lastSlot = -1;
     drewLastTick = false;
+    setLooping(false);
   }
   function schedule() {
     if (pending !== null) return;
     pending = raf?.(tick) ?? null;
+    if (pending !== null) setLooping(true);
   }
   function initAllowed() {
-    if (!active || disposed || lost || !gl || doc.hidden) return false;
+    if (!active || disposed || lost || !gl || surface.documentHidden()) return false;
     if (external) return !presentationSet || presentation.visible && !presentation.paused && (presentation.width ?? 0) > 0 && (presentation.height ?? 0) > 0;
-    const off = page.style?.getPropertyValue("--gal-off").trim();
-    const inert = (el) => el.hasAttribute("inert") || el.inert;
-    return !doc.documentElement?.hasAttribute("data-animation-paused") && intersecting && (!page.classList.contains("gal-plus") || page.hasAttribute("data-active") && !inert(page) && (!off || /^(0|0px|0%)$/.test(off))) && (!gallery || !inert(gallery) && !["hidden", "data-away", "data-session-hold"].some((a) => gallery.hasAttribute(a)));
+    return surface.domAllowed?.() ?? true;
   }
   function visible() {
     return ready && initAllowed() && (!external || presentationSet);
@@ -11788,18 +11759,10 @@ function mount(options) {
     }
   }
   function state() {
-    return evaluateRuntimeBlend(now(), elapsed, override, userSeed);
+    return sceneryState(now(), elapsed, override, userSeed);
   }
   function attributes(s = state()) {
-    const values = {
-      "data-scenery-seed": String(s.seed),
-      "data-scenery-archetype": resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? "partly_cloudy")
-    };
-    for (const target of host === canvas ? [canvas] : [host, canvas]) {
-      for (const [key, value] of Object.entries(values)) {
-        if (target.getAttribute?.(key) !== value) target.setAttribute?.(key, value);
-      }
-    }
+    surface.setAttributes(sceneryAttributes(s));
   }
   function getStats() {
     const s = state();
@@ -11810,7 +11773,7 @@ function mount(options) {
       fpsMode: visible() && (!reduced || packs.pending() || !!sky2?.isTransitioning()) ? fpsMode() : 0,
       idle,
       seed: s.seed,
-      archetype: resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? "partly_cloudy"),
+      archetype: sceneryAttributes(s).archetype,
       width,
       height,
       pack: packs.pack()
@@ -11820,7 +11783,6 @@ function mount(options) {
     const cadence = packs.cadence();
     return Math.max(reduced || idle ? 6 : hiResSupported && !packs.pack() && !precipOnly ? 60 : 30, cadence?.active ? cadence.fps : 0);
   }
-  Object.defineProperty(canvas, "__wsSceneryStats", { configurable: true, get: getStats });
   let stats = emptyStats();
   function emptyStats() {
     return { ready: false, failed: false, contextLost: lost, parallelCompile: false, taskCount: 0, maxTaskMs: 0, totalInitMs: 0, stages: [] };
@@ -11949,7 +11911,7 @@ function mount(options) {
     const pack = packs.pack();
     const native = hiResSupported && !pack && ground.id === DEFAULT_GROUND_ID;
     const dpr = Math.min(
-      win?.devicePixelRatio || 1,
+      surface.devicePixelRatio(),
       native ? 2 : profile.maxDpr,
       Math.sqrt(profile.maxBackingPixels / (width * height))
     );
@@ -12001,6 +11963,7 @@ function mount(options) {
     }
     frames++;
     attributes(s);
+    surface.onFrame?.();
   }
   function tick(time) {
     pending = null;
@@ -12051,8 +12014,16 @@ function mount(options) {
       if (!visibleBefore || force || frames === 0) render(0);
       if (sky2?.isTransitioning() || packs.pending() || packDirty) schedule();
       else stop();
-    } else if (pending === null) pending = raf?.(tick) ?? null;
+    } else schedule();
     visibleBefore = v;
+  }
+  function reseedTo(next) {
+    userSeed = next;
+    if (override?.seed !== void 0) override = { ...override, seed: next };
+    weatherDirty = true;
+    attributes();
+    activity();
+    wake(true);
   }
   const handle = {
     setShaderPack: (source) => packs.setShaderPack(source),
@@ -12094,20 +12065,11 @@ function mount(options) {
       else wake();
     },
     reseed() {
-      const s = state(), weather = s.weatherState.weather ?? "partly_cloudy";
-      const arch = resolveArchetype(s.seed, s.archetype, weather);
-      let next = s.seed;
-      do {
-        next = (next + 1) % 2147483647;
-      } while (next === s.seed || s.archetype === "auto" && resolveArchetype(next, "auto", weather) === arch);
-      userSeed = next;
-      if (override?.seed !== void 0) override = { ...override, seed: next };
-      weatherDirty = true;
-      attributes();
-      activity();
-      wake(true);
+      const next = nextReseedSeed(state());
+      reseedTo(next);
       return next;
     },
+    reseedTo,
     applyWeatherState(payload) {
       if (disposed) return;
       override = payload === null ? null : { ...payload };
@@ -12116,12 +12078,40 @@ function mount(options) {
       activity();
       wake(true);
     },
+    setReducedMotion(value) {
+      reduced = value;
+      sky2?.setReducedMotion(reduced);
+      if (external || reduced) {
+        center();
+        yaw = 0;
+        pitch = 0;
+      }
+      wake(true);
+    },
+    setSize(nextWidth, nextHeight) {
+      if (nextWidth !== void 0) {
+        rawW = nextWidth;
+        width = Math.max(1, rawW);
+      }
+      if (nextHeight !== void 0) {
+        rawH = nextHeight;
+        height = Math.max(1, rawH);
+      }
+      scheduleTierCheck();
+      activity();
+      wake(true);
+    },
+    activity,
+    wake,
+    acceptsPointer: () => !reduced && visible() && !dragging(),
+    centerPointer: center,
+    elapsedSeconds: () => elapsed,
+    isLooping: () => looping,
     dispose() {
       if (disposed) return;
       disposed = true;
       ready = false;
       initEpoch++;
-      mounts.delete(handle);
       stop();
       flushInitWaiters();
       for (const fn of cleanup) fn();
@@ -12130,24 +12120,19 @@ function mount(options) {
       clearResources();
       if (gl && !lost && !gl.isContextLost()) gl.getExtension("WEBGL_lose_context")?.loseContext();
       gl = null;
-      if (created) canvas.remove();
+      surface.onDispose?.();
     }
   };
+  surface.attach?.(handle);
   if (!gl) {
     fail("webgl2-unavailable");
     return handle;
   }
-  mounts.add(handle);
-  syncPointer();
-  cleanup.push(detachPointer);
-  function listen(target, name, fn) {
-    target.addEventListener(name, fn);
-    cleanup.push(() => target.removeEventListener(name, fn));
+  function listen(name, fn) {
+    canvas.addEventListener(name, fn);
+    cleanup.push(() => canvas.removeEventListener(name, fn));
   }
-  if (!external) for (const target of /* @__PURE__ */ new Set([host, page])) for (const name of ["pointermove", "pointerdown", "wheel", "keydown"]) listen(target, name, activity);
-  listen(doc, "visibilitychange", () => wake());
-  listen(doc, "ws-page-visibility", () => wake());
-  listen(canvas, "webglcontextlost", (e) => {
+  listen("webglcontextlost", (e) => {
     clearTierTimer();
     e.preventDefault();
     lost = true;
@@ -12161,76 +12146,200 @@ function mount(options) {
     ground?.onContextLost?.();
     options.onContextLost?.();
   });
-  listen(canvas, "webglcontextrestored", () => {
+  listen("webglcontextrestored", () => {
     if (disposed) return;
     clearResources();
     lost = false;
     if (!options.asyncInit && !initAllowed()) restorePending = true;
     else initialize(true);
   });
-  if (mql) {
-    const onMotion = (e) => {
-      reduced = e ? !!e.matches : !!mql.matches;
-      sky2?.setReducedMotion(reduced);
-      syncPointer();
-      wake(true);
-    };
-    if (typeof mql.addEventListener === "function") {
-      mql.addEventListener("change", onMotion);
-      cleanup.push(() => mql.removeEventListener("change", onMotion));
-    } else if (typeof mql.addListener === "function") {
-      mql.addListener(onMotion);
-      cleanup.push(() => mql.removeListener(onMotion));
-    }
-  }
-  if (!external && typeof MutationObserver !== "undefined") {
-    const observer = new MutationObserver(() => {
-      if (dragging()) center();
-      wake();
-    });
-    observer.observe(page, { attributes: true, attributeFilter: ["data-active", "inert", "style"] });
-    if (gallery) observer.observe(gallery, { attributes: true, attributeFilter: ["inert", "hidden", "data-away", "data-session-hold"] });
-    observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-animation-paused", "data-bdrag"] });
-    cleanup.push(() => observer.disconnect());
-  }
-  if (!external && typeof IntersectionObserver !== "undefined") {
-    intersecting = false;
-    const observer = new IntersectionObserver((entries) => {
-      for (const e of entries) if (e.target === page) intersecting = e.isIntersecting && e.boundingClientRect.width > 0 && e.boundingClientRect.height > 0;
-      wake();
-    });
-    observer.observe(page);
-    cleanup.push(() => observer.disconnect());
-  }
-  if (!external && typeof ResizeObserver !== "undefined") {
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) if (entry.target === host) {
-        const box = entry.borderBoxSize?.[0];
-        rawW = box?.inlineSize ?? entry.contentRect.width;
-        width = Math.max(1, rawW);
-        rawH = box?.blockSize ?? entry.contentRect.height;
-        height = Math.max(1, rawH);
-      }
-      scheduleTierCheck();
-      activity();
-      wake(true);
-    });
-    observer.observe(host);
-    cleanup.push(() => observer.disconnect());
-  }
-  if (!external && win) listen(win, "resize", () => {
-    const r = host.getBoundingClientRect();
-    rawW = r.width;
-    rawH = r.height;
-    width = Math.max(1, rawW);
-    height = Math.max(1, rawH);
-    scheduleTierCheck();
-    activity();
-    wake(true);
-  });
   if (options.shaderPack) void packs.setShaderPack(options.shaderPack);
   initialize();
   return handle;
+}
+
+// src/scenery/scenery-host.ts
+var mounts = /* @__PURE__ */ new Set();
+var retained = null;
+function applyWeatherState(payload) {
+  retained = payload === null ? null : { ...payload };
+  for (const host of mounts) host.applyWeatherState(retained);
+}
+function mount(options) {
+  const host = options.host, doc = host.ownerDocument, win = doc.defaultView;
+  const created = host.tagName !== "CANVAS" && !host.querySelector("canvas");
+  const canvas = host.tagName === "CANVAS" ? host : host.querySelector("canvas") ?? doc.createElement("canvas");
+  if (created) {
+    canvas.className = "gl-scenery-canvas";
+    canvas.setAttribute("aria-hidden", "true");
+    host.appendChild(canvas);
+  }
+  const external = !!options.externalPresentation;
+  const page = external ? host : host.closest?.(".gal-plus") ?? host;
+  const gallery = external ? null : page.closest?.("#bgal");
+  const raf = options.raf ?? win?.requestAnimationFrame?.bind(win);
+  const cancel = options.cancelRaf ?? win?.cancelAnimationFrame?.bind(win);
+  const setTimer = options.setTimeout ?? win?.setTimeout?.bind(win) ?? globalThis.setTimeout;
+  const cancelTimer = options.clearTimeout ?? win?.clearTimeout?.bind(win) ?? globalThis.clearTimeout;
+  const mql = win?.matchMedia?.("(prefers-reduced-motion: reduce)") ?? null;
+  let reduced = options.reduced ?? mql?.matches ?? false;
+  let renderer;
+  let pointerAttached = false;
+  const center = () => renderer.centerPointer();
+  const domDragging = () => doc.documentElement.hasAttribute("data-bdrag");
+  const pointerMove = (event) => {
+    if (!renderer.acceptsPointer()) {
+      center();
+      return;
+    }
+    const r = page.getBoundingClientRect(), e = event;
+    if (r.width <= 0 || r.height <= 0) return;
+    renderer.setPointer((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2);
+  };
+  function detachPointer() {
+    if (!pointerAttached) return;
+    page.removeEventListener("pointermove", pointerMove);
+    page.removeEventListener("pointerleave", center);
+    win?.removeEventListener?.("blur", center);
+    pointerAttached = false;
+  }
+  function syncPointer() {
+    if (external || reduced) detachPointer();
+    else if (!pointerAttached) {
+      page.addEventListener("pointermove", pointerMove);
+      page.addEventListener("pointerleave", center);
+      win?.addEventListener?.("blur", center);
+      pointerAttached = true;
+    }
+  }
+  const rect = external ? null : host.getBoundingClientRect?.();
+  let intersecting = !rect || rect.width > 0 && rect.height > 0;
+  let gl = null;
+  try {
+    const flags = { ...SCENERY_GL_FLAGS };
+    gl = options.glFactory ? options.glFactory(canvas, flags) : canvas.getContext("webgl2", flags);
+  } catch {
+  }
+  const frameCost = canvasFrameCost(canvas);
+  Object.defineProperty(canvas, "__wsSceneryStats", { configurable: true, get: () => renderer.getStats() });
+  const targets = host === canvas ? [canvas] : [host, canvas];
+  function writeAttribute(target, key, value) {
+    if (target.getAttribute?.(key) !== value) target.setAttribute?.(key, value);
+  }
+  function domAllowed() {
+    const off = page.style?.getPropertyValue("--gal-off").trim();
+    const inert = (el) => el.hasAttribute("inert") || el.inert;
+    return !doc.documentElement?.hasAttribute("data-animation-paused") && intersecting && (!page.classList.contains("gal-plus") || page.hasAttribute("data-active") && !inert(page) && (!off || /^(0|0px|0%)$/.test(off))) && (!gallery || !inert(gallery) && !["hidden", "data-away", "data-session-hold"].some((a) => gallery.hasAttribute(a)));
+  }
+  const cleanup = [];
+  function listen(target, name, fn) {
+    target.addEventListener(name, fn);
+    cleanup.push(() => target.removeEventListener(name, fn));
+  }
+  function attach(handle) {
+    renderer = handle;
+    if (!gl) return;
+    mounts.add(handle);
+    syncPointer();
+    cleanup.push(detachPointer);
+    if (!external) for (const target of /* @__PURE__ */ new Set([host, page])) for (const name of ["pointermove", "pointerdown", "wheel", "keydown"]) listen(target, name, handle.activity);
+    listen(doc, "visibilitychange", () => handle.wake());
+    listen(doc, "ws-page-visibility", () => handle.wake());
+    if (mql) {
+      const onMotion = (e) => {
+        reduced = e ? !!e.matches : !!mql.matches;
+        syncPointer();
+        handle.setReducedMotion(reduced);
+      };
+      if (typeof mql.addEventListener === "function") {
+        mql.addEventListener("change", onMotion);
+        cleanup.push(() => mql.removeEventListener("change", onMotion));
+      } else if (typeof mql.addListener === "function") {
+        mql.addListener(onMotion);
+        cleanup.push(() => mql.removeListener(onMotion));
+      }
+    }
+    if (!external && typeof MutationObserver !== "undefined") {
+      const observer = new MutationObserver(() => {
+        if (domDragging()) center();
+        handle.wake();
+      });
+      observer.observe(page, { attributes: true, attributeFilter: ["data-active", "inert", "style"] });
+      if (gallery) observer.observe(gallery, { attributes: true, attributeFilter: ["inert", "hidden", "data-away", "data-session-hold"] });
+      observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-animation-paused", "data-bdrag"] });
+      cleanup.push(() => observer.disconnect());
+    }
+    if (!external && typeof IntersectionObserver !== "undefined") {
+      intersecting = false;
+      const observer = new IntersectionObserver((entries) => {
+        for (const e of entries) if (e.target === page) intersecting = e.isIntersecting && e.boundingClientRect.width > 0 && e.boundingClientRect.height > 0;
+        handle.wake();
+      });
+      observer.observe(page);
+      cleanup.push(() => observer.disconnect());
+    }
+    if (!external && typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver((entries) => {
+        let width, height;
+        for (const entry of entries) if (entry.target === host) {
+          const box = entry.borderBoxSize?.[0];
+          width = box?.inlineSize ?? entry.contentRect.width;
+          height = box?.blockSize ?? entry.contentRect.height;
+        }
+        handle.setSize(width, height);
+      });
+      observer.observe(host);
+      cleanup.push(() => observer.disconnect());
+    }
+    if (!external && win) listen(win, "resize", () => {
+      const r = host.getBoundingClientRect();
+      handle.setSize(r.width, r.height);
+    });
+  }
+  return mountSceneryRenderer({
+    canvas,
+    gl,
+    external,
+    raf,
+    cancelRaf: cancel,
+    setTimeout: setTimer,
+    clearTimeout: cancelTimer,
+    devicePixelRatio: () => win?.devicePixelRatio || 1,
+    documentHidden: () => !!doc.hidden,
+    reducedMotion: reduced,
+    initialSize: rect ? { width: rect.width, height: rect.height } : void 0,
+    domAllowed,
+    domDragging,
+    setAttributes(values) {
+      for (const target of targets) {
+        writeAttribute(target, "data-scenery-seed", values.seed);
+        writeAttribute(target, "data-scenery-archetype", values.archetype);
+      }
+    },
+    frameCost,
+    attach,
+    onDispose() {
+      mounts.delete(renderer);
+      for (const fn of cleanup) fn();
+      cleanup.length = 0;
+      if (created) canvas.remove();
+    }
+  }, {
+    registry: options.registry,
+    now: options.now,
+    yieldTask: options.yieldTask,
+    isIdle: options.isIdle,
+    idleAfterMs: options.idleAfterMs,
+    groundId: options.groundId,
+    shaderPack: options.shaderPack,
+    asyncInit: options.asyncInit,
+    weather: retained,
+    onReady: options.onReady,
+    onContextLost: options.onContextLost,
+    onContextRestored: options.onContextRestored,
+    onInitStage: options.onInitStage,
+    onFallback: options.onFallback
+  });
 }
 export {
   CONCRETE_ARCHETYPES,
