@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="ko" data-page-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Remote Chat PWA — 360px readability overhaul (mockup)</title>
+<style>
+/* ---- Tokens: copied from agents-plugin-tool/frontend/src/remote-chat/ui-styles.ts (.rc-root dark/light) ---- */
+.rc-root,.rc-root[data-theme="dark"],.pg[data-theme="dark"]{
+ --wb-bg:#141518;--wb-surface-0:#111216;--wb-surface-1:#1e2024;--wb-surface-2:#24262b;--wb-surface-3:#2b2d32;--wb-surface-4:#32353d;
+ --wb-fg:#e7e7e4;--wb-muted-fg:#a2a6ad;--wb-subtle-fg:#767b84;--wb-accent:#7aa2ff;--wb-accent-fg:#0c1424;--wb-danger:#f0797e;--wb-success:#6cc39a;--wb-warn:#e0a36c;--wb-well:#16181c;
+ --wb-shadow:0 1px 2px rgb(0 0 0/.5),0 2px 8px rgb(0 0 0/.3);color-scheme:dark}
+.rc-root[data-theme="light"],.pg[data-theme="light"]{
+ --wb-bg:#f3f3f0;--wb-surface-0:#e7e7e2;--wb-surface-1:#fff;--wb-surface-2:#f6f6f3;--wb-surface-3:#e9e8e3;--wb-surface-4:#dcdce0;
+ --wb-fg:#1b1d21;--wb-muted-fg:#5f646b;--wb-subtle-fg:#7b8088;--wb-accent:#2b62d9;--wb-accent-fg:#fff;--wb-danger:#c0262d;--wb-success:#1d7348;--wb-warn:#c27a00;--wb-well:#ecece8;
+ --wb-shadow:0 1px 2px rgb(0 0 0/.10),0 2px 6px rgb(0 0 0/.05);color-scheme:light}
+.rc-root{--wb-wash:color-mix(in srgb,var(--wb-fg) 6%,transparent)}
+
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif}
+.pg{background:var(--wb-bg);color:var(--wb-fg);min-height:100vh;padding:0 0 40px}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+
+/* ---- Showcase toolbar (mockup chrome only) ---- */
+.bar{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:14px 22px;align-items:center;padding:10px 20px;background:color-mix(in srgb,var(--wb-surface-1) 88%,transparent);backdrop-filter:blur(10px)}
+.bar h1{margin:0;font-size:14px;font-weight:800}
+.bar h1 small{display:block;font-size:11px;font-weight:500;color:var(--wb-muted-fg)}
+.grp{display:flex;align-items:center;gap:8px}
+.grp>label{font-size:10.5px;font-weight:800;color:var(--wb-muted-fg);text-transform:uppercase;letter-spacing:.04em}
+.seg{display:inline-flex;padding:3px;gap:2px;background:var(--wb-surface-3);border-radius:10px}
+.seg button{padding:5px 12px;border-radius:8px;font-size:12px;font-weight:600;color:var(--wb-muted-fg)}
+.seg button:hover{background:color-mix(in srgb,var(--wb-fg) 6%,transparent)}
+.seg button[aria-pressed="true"]{background:var(--wb-surface-1);color:var(--wb-accent);box-shadow:var(--wb-shadow)}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;background:color-mix(in srgb,var(--wb-accent) 16%,var(--wb-surface-1));color:var(--wb-accent)}
+.chk{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--wb-muted-fg)}
+.stage{display:flex;flex-wrap:wrap;gap:28px 36px;justify-content:center;padding:26px 20px}
+.pair{display:flex;flex-wrap:nowrap;gap:36px;align-items:flex-start;justify-content:center;flex:none}
+.col{display:flex;flex-direction:column;align-items:center;gap:10px}
+.col-title{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:800}
+.tag{padding:1px 8px;border-radius:999px;font-size:10px;font-weight:800}
+.tag.before{background:color-mix(in srgb,var(--wb-danger) 16%,var(--wb-surface-1));color:var(--wb-danger)}
+.tag.after{background:color-mix(in srgb,var(--wb-success) 16%,var(--wb-surface-1));color:var(--wb-success)}
+.note{max-width:360px;font-size:11px;line-height:1.5;color:var(--wb-muted-fg);text-align:left}
+.note b{color:var(--wb-fg)}
+.note code{font:10.5px ui-monospace,Menlo,monospace;padding:0 4px;border-radius:4px;background:color-mix(in srgb,var(--wb-fg) 8%,transparent)}
+
+/* ---- 360px phone frame ---- */
+.phone{width:360px;height:760px;border-radius:26px;overflow:hidden;box-shadow:0 0 0 7px #0b0c0e,0 18px 44px #0007;position:relative;flex:none}
+.rc-root{width:100%;height:100%;display:flex;flex-direction:column;color:var(--wb-fg);background:var(--wb-bg);font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;overflow:hidden}
+.sbar{flex:none;height:24px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:10.5px;font-weight:700;background:var(--wb-surface-1);color:var(--wb-muted-fg)}
+.rc-chat-header{flex:none;display:flex;align-items:center;gap:6px;padding:8px 10px 8px 6px;min-height:52px;background:var(--wb-surface-1)}
+.rc-ic{width:34px;height:34px;display:grid;place-items:center;border-radius:50%;color:var(--wb-muted-fg);font-size:16px}
+.rc-ic:hover{background:var(--wb-surface-3)}
+.rc-chat-title{font-size:14px;font-weight:800;line-height:1.25}
+.rc-chat-subtitle{font-size:10.5px;color:var(--wb-muted-fg)}
+.rc-hd-main{flex:1;min-width:0}
+.rc-messages{display:flex;flex-direction:column;gap:10px;padding:14px 16px;overflow-y:auto;overflow-x:hidden;flex:1;min-height:0}
+.rc-msg-row{max-width:86%;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:3px;align-self:flex-start;flex-shrink:0;overflow-wrap:anywhere;font-size:12.5px}
+.rc-msg-human{align-self:flex-end;align-items:flex-end}
+.rc-msg-divider{align-self:center;align-items:center;max-width:95%;color:var(--wb-muted-fg);font-size:11px}
+.rc-msg-head{display:flex;flex-direction:column;gap:1px;padding:0 4px}
+.rc-msg-human .rc-msg-head,.rc-msg-human .rc-msg-receipt{align-items:flex-end;text-align:right}
+.rc-msg-path{font-size:10px;color:var(--wb-muted-fg)}
+.rc-msg-meta{font-size:10.5px;color:var(--wb-subtle-fg);font-variant-numeric:tabular-nums}
+.rc-msg-bubble{position:relative;display:flex;flex-direction:column;gap:4px;max-width:100%;min-width:0;padding:9px 12px;border-radius:12px;background:var(--wb-surface-2);overflow-wrap:anywhere;font-size:12.5px;white-space:pre-wrap}
+.rc-msg-human .rc-msg-bubble{background:color-mix(in srgb,var(--wb-accent) 18%,var(--wb-surface-1))}
+.rc-msg-receipt{padding:0 4px;font-size:10px;color:var(--wb-warn)}
+.rc-composer{flex:none;padding:8px 10px 12px;display:flex;gap:8px;align-items:flex-end;background:var(--wb-bg)}
+.rc-input{flex:1;border-radius:8px;background:var(--wb-surface-3);padding:9px 10px;color:var(--wb-muted-fg);font-size:12.5px}
+.rc-send{padding:9px 15px;border-radius:12px;background:var(--wb-accent);color:var(--wb-accent-fg);font-weight:700}
+
+/* BEFORE markdown (mirrors current .rc-markdown rules: heavy surface-3 code pill, p margin 0, flat lists) */
+.before .rc-markdown{white-space:normal}
+.before .rc-markdown p{margin:0}
+.before .rc-markdown code{font-family:monospace;background:var(--wb-surface-3);border-radius:4px;padding:1px 3px}
+.before .rc-markdown ul,.before .rc-markdown ol{padding-left:24px;margin:6px 0}
+.before .rc-markdown a{color:var(--wb-accent);text-decoration:underline}
+.before pre.raw{margin:4px 0 0;padding:8px;white-space:pre-wrap;word-break:break-all;border-radius:8px;background:var(--wb-surface-3);font:10.5px/1.45 monospace;color:var(--wb-muted-fg)}
+
+/* AFTER: geometry (ui-styles-mobile.ts delta) */
+.after .rc-messages{padding:12px 10px 14px;gap:12px}
+.after .rc-msg-row{max-width:94%}
+.after .rc-msg-row.rc-view-row{max-width:100%;width:100%;align-self:stretch}
+.after .rc-msg-bubble{white-space:normal}
+.after .rc-split-gap{gap:6px}
+
+/* AFTER: Markdown typography (.rc-markdown delta) */
+.after .rc-markdown{font-size:13px;line-height:1.62;overflow-wrap:anywhere}
+.after .rc-markdown>*{margin:0}
+.after .rc-markdown>*+*{margin-top:.6em}
+.after .rc-markdown h1,.after .rc-markdown h2,.after .rc-markdown h3,.after .rc-markdown h4{line-height:1.3;font-weight:800;letter-spacing:-.005em}
+.after .rc-markdown h1{font-size:17px;margin-top:.9em}
+.after .rc-markdown h2{font-size:15.5px;margin-top:.85em}
+.after .rc-markdown h3{font-size:14px;margin-top:.8em}
+.after .rc-markdown h4{font-size:13px;color:var(--wb-muted-fg);margin-top:.7em}
+.after .rc-markdown>:first-child{margin-top:0}
+.after .rc-markdown hr{height:1px;border:0;margin:.9em 0;background:color-mix(in srgb,var(--wb-fg) 12%,transparent)}
+.after .rc-markdown p+p{margin-top:.7em}
+.after .rc-markdown ul,.after .rc-markdown ol{padding-left:1.35em}
+.after .rc-markdown li{margin:.2em 0}
+.after .rc-markdown li>ul,.after .rc-markdown li>ol{margin-top:.15em}
+.after .rc-markdown ul{list-style:disc}.after .rc-markdown ul ul{list-style:circle}.after .rc-markdown ul ul ul{list-style:square}
+.after .rc-markdown li::marker{color:var(--wb-subtle-fg)}
+.after .rc-markdown code{font:.88em ui-monospace,SFMono-Regular,Menlo,monospace;padding:.08em .38em;border-radius:5px;background:var(--wb-wash);color:color-mix(in srgb,var(--wb-fg) 82%,var(--wb-accent))}
+.after .rc-markdown strong code{font-weight:700}
+.after .rc-markdown a{color:var(--wb-accent);text-decoration:underline;text-underline-offset:2px;text-decoration-thickness:1px}
+.after .rc-markdown blockquote{padding:2px 0 2px 10px;color:var(--wb-muted-fg);box-shadow:inset 2px 0 0 color-mix(in srgb,var(--wb-accent) 45%,transparent)}
+.after .rc-view-frame{display:block;width:100%;border:0;border-radius:12px;background:transparent;color-scheme:normal;transition:height .15s}
+
+/* dimension annotations (mockup chrome, subtle) */
+.dims .rc-msg-bubble[data-w]::after{content:attr(data-w);position:absolute;right:6px;top:-7px;padding:0 5px;border-radius:999px;font:700 8.5px/13px ui-monospace,Menlo,monospace;background:color-mix(in srgb,var(--wb-accent) 22%,var(--wb-bg));color:var(--wb-accent);pointer-events:none;white-space:nowrap}
+.dims .rc-messages{box-shadow:inset 10px 0 0 color-mix(in srgb,var(--wb-warn) 7%,transparent),inset -10px 0 0 color-mix(in srgb,var(--wb-warn) 7%,transparent)}
+.before.dims .rc-messages{box-shadow:inset 16px 0 0 color-mix(in srgb,var(--wb-warn) 9%,transparent),inset -16px 0 0 color-mix(in srgb,var(--wb-warn) 9%,transparent)}
+</style>
+</head>
+<body>
+<div class="pg" id="pg" data-theme="dark">
+ <div class="bar">
+  <h1>Remote Chat PWA · 가독성 개편<small>Phase 1 mockup · Markdown + mobile CSS + &lt;ws:split/&gt; + &lt;ws:view&gt;</small></h1>
+  <div class="grp"><label>Theme</label><div class="seg" id="segTheme">
+    <button data-v="dark" aria-pressed="true">Dark</button><button data-v="light" aria-pressed="false">Light</button><button data-v="both" aria-pressed="false">Side-by-Side</button></div></div>
+  <div class="grp"><label>View</label><div class="seg" id="segView">
+    <button data-v="after" aria-pressed="true">After (Proposed)</button><button data-v="compare" aria-pressed="false">Before vs After (360px)</button></div></div>
+  <span class="chip">▯ 360px Mobile Frame</span>
+  <label class="chk"><input type="checkbox" id="dimsChk" checked> 측정값 표시</label>
+ </div>
+ <div class="stage" id="stage"></div>
+</div>
+
+<script>
+"use strict";
+/* ============ Transcript content (Korean + English) ============ */
+const MD_AFTER = `
+<h3>배포 상태 요약</h3>
+<p><code>release/0.55.7</code> 브랜치의 <strong>merge는 완료</strong>됐고, 테스트는 <em>대부분</em> 통과했습니다. Overall the rollout looks <strong>safe, <em>but not yet boring</em></strong>.</p>
+<p>아래는 영역별 요약입니다. Nested 목록과 인라인 코드가 어떻게 보이는지 확인해 주세요.</p>
+<hr>
+<h4>변경 범위</h4>
+<ul>
+ <li>백엔드 <strong><code>wsagent</code></strong>
+  <ul><li>compaction 상태 이벤트 추가</li><li>mailbox 재시도 로직
+   <ul><li><code>retry.go</code> 백오프 조정</li></ul></li></ul></li>
+ <li>프런트엔드 <code>remote-chat</code>
+  <ul><li>Markdown 파서 개선</li><li>mobile 여백 축소</li></ul></li>
+ <li>문서 / docs</li>
+</ul>
+<h4>다음 단계</h4>
+<ol>
+ <li><code>go test -race</code> 재실행
+  <ol><li>mcp 패키지는 <code>-timeout 40m</code> 필수</li></ol></li>
+ <li>Desktop canary 배포</li>
+ <li>결과 보고</li>
+</ol>`;
+const MD_AFTER_2 = `<p><strong>결정이 필요합니다.</strong> canary를 오늘 바로 나갈까요, 아니면 <code>race</code> 결과를 본 뒤에 나갈까요?</p><ul><li><strong>A</strong> — 오늘 canary (빠름, 위험 ↑)</li><li><strong>B</strong> — 결과 확인 후 (안전, 하루 지연)</li></ul>`;
+
+/* ============ <ws:view> srcdoc (self-contained; real ws-view.css tokens, compact ~300px cards) ============ */
+function viewSrcdoc(theme) {
+ return `<!DOCTYPE html><html data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+:root{--wb-bg:#f3f3f0;--wb-fg:#1b1d21;--wb-card:#ffffff;--wb-muted:#e9e8e3;--wb-muted-fg:#5f646b;--wb-primary:#2b62d9;--wb-primary-fg:#fff;--wb-ok:#1d7348;--wb-warn:#c27a00;--wb-warn-ink:#a35f00;--wb-fail:#c0262d;--wb-ph-think:#6a4fc4;
+ --wb-line:color-mix(in srgb,var(--wb-fg) 14%,transparent);--wb-wash:color-mix(in srgb,var(--wb-fg) 6%,transparent);
+ --wb-shadow:0 1px 2px rgb(0 0 0/.10),0 2px 6px rgb(0 0 0/.05);--wb-radius:12px;--wb-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--wb-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;--rail:var(--wb-muted)}
+:root[data-theme="dark"]{--wb-bg:#141518;--wb-fg:#e7e7e4;--wb-card:#1e2024;--wb-muted:#2b2d32;--wb-muted-fg:#a2a6ad;--wb-primary:#7aa2ff;--wb-primary-fg:#0c1424;--wb-ok:#6cc39a;--wb-warn:#e0a36c;--wb-warn-ink:#e0a36c;--wb-fail:#f0797e;--wb-ph-think:#9b86e8;--wb-shadow:0 1px 2px rgb(0 0 0/.5),0 2px 8px rgb(0 0 0/.3)}
+*{box-sizing:border-box}html{overflow:hidden;background:transparent}
+body{margin:0;font:12.5px/1.55 var(--wb-sans);color:var(--wb-fg);background:transparent}
+#root{display:flex;flex-direction:column;gap:8px;padding:0}
+.card{background:var(--wb-card);border-radius:var(--wb-radius);padding:12px;box-shadow:var(--wb-shadow)}
+.art h2{margin:0 0 2px;font-size:15px;line-height:1.3;font-weight:800}
+.art .lede{margin:0;color:var(--wb-muted-fg);font-size:12px}
+.eyebrow{font-size:9.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--wb-primary);margin-bottom:4px}
+.badge{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;font-size:10px;font-weight:700;background:var(--wb-wash);color:var(--wb-muted-fg)}
+.badge.ok{background:color-mix(in srgb,var(--wb-ok) 16%,transparent);color:var(--wb-ok)}
+.badge.warn{background:color-mix(in srgb,var(--wb-warn) 16%,transparent);color:var(--wb-warn-ink)}
+.badge.fb{background:color-mix(in srgb,var(--wb-ph-think) 16%,transparent);color:var(--wb-ph-think)}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.metric{background:var(--wb-card);border-radius:10px;padding:10px 10px 9px;box-shadow:var(--wb-shadow)}
+.metric .v{font-size:19px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.metric .l{margin-top:3px;font-size:10.5px;color:var(--wb-muted-fg)}
+.metric .d{font-size:10px;font-weight:700;margin-top:2px}
+.up{color:var(--wb-ok)}.dn{color:var(--wb-fail)}
+.card h3{margin:0 0 6px;font-size:12.5px;font-weight:800}
+.steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;counter-reset:s}
+.steps li{display:grid;grid-template-columns:20px 1fr;gap:8px;align-items:start;counter-increment:s}
+.steps li::before{content:counter(s);width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:10.5px;font-weight:800;background:color-mix(in srgb,var(--wb-primary) 18%,transparent);color:var(--wb-primary)}
+.steps b{display:block;font-size:12px}.steps span{font-size:11.5px;color:var(--wb-muted-fg)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;margin:0}
+.kv dt{color:var(--wb-muted-fg);font-size:11.5px}.kv dd{margin:0;text-align:right;font-weight:600;font-size:12px;overflow-wrap:anywhere}
+.callout{display:grid;grid-template-columns:auto 1fr;gap:8px;padding:10px 12px;border-radius:var(--wb-radius);background:color-mix(in srgb,var(--wb-warn) 13%,var(--wb-card));font-size:12px}
+.callout b{color:var(--wb-warn-ink)}
+.tabs{display:flex;gap:2px;padding:3px;border-radius:10px;background:var(--wb-muted);margin-bottom:8px}
+.tabs button{flex:1;padding:5px 6px;border:0;border-radius:8px;background:none;color:var(--wb-muted-fg);font:700 11.5px var(--wb-sans);cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--wb-card);color:var(--wb-primary);box-shadow:var(--wb-shadow)}
+.panel[hidden]{display:none}
+.bar{height:6px;border-radius:999px;background:var(--wb-muted);overflow:hidden;margin:4px 0 8px}.bar i{display:block;height:100%;background:var(--wb-primary);border-radius:999px}
+.row{display:flex;justify-content:space-between;gap:8px;font-size:11.5px}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cmp>div{border-radius:10px;padding:8px 10px;background:var(--wb-wash);font-size:11.5px}
+.cmp h4{margin:0 0 3px;font-size:10.5px;color:var(--wb-muted-fg);text-transform:uppercase;letter-spacing:.04em}
+details{border-radius:var(--wb-radius);background:var(--wb-card);box-shadow:var(--wb-shadow);overflow:hidden}
+summary{list-style:none;display:flex;align-items:center;gap:8px;padding:10px 12px;cursor:pointer;font-weight:700;font-size:12px}
+summary::-webkit-details-marker{display:none}summary .grow{flex:1}
+summary .chev{transition:transform .15s;color:var(--wb-muted-fg)}details[open] .chev{transform:rotate(90deg)}
+details pre{margin:0;padding:10px 12px;background:var(--wb-muted);font:10.5px/1.5 var(--wb-mono);overflow-x:auto;color:var(--wb-fg)}
+details .why{padding:8px 12px 10px;font-size:11px;color:var(--wb-muted-fg)}
+.term{font-family:var(--wb-mono);font-size:.92em;padding:.05em .4em;border-radius:5px;background:var(--wb-wash);white-space:nowrap}
+.fx{font-size:12px}
+</style></head><body><div id="root">
+<div class="card art"><div class="eyebrow">v:article · 릴리스 브리핑</div><h2>0.55.7 canary 준비 상태</h2><p class="lede">모바일 360px에서도 카드가 프레임 전체 폭으로 읽힙니다. Cards use the full 100% frame width.</p></div>
+
+<div class="metrics">
+ <div class="metric"><div class="v">98.2<small style="font-size:11px">%</small></div><div class="l">테스트 통과</div><div class="d up">▲ 1.4</div></div>
+ <div class="metric"><div class="v">3</div><div class="l">남은 이슈</div><div class="d dn">▼ 2 · open</div></div>
+ <div class="metric"><div class="v">12<small style="font-size:11px">m</small></div><div class="l">빌드 시간</div><div class="d up">▲ -40s</div></div>
+</div>
+
+<div class="card"><div class="tabs" role="tablist">
+ <button role="tab" aria-selected="true" data-t="a">진행</button><button role="tab" aria-selected="false" data-t="b">비교</button><button role="tab" aria-selected="false" data-t="c">상세</button></div>
+ <div class="panel" data-p="a"><h3>v:steps · 배포 단계</h3><ol class="steps">
+  <li><div><b>Merge 완료</b><span>release/0.55.7 → main <span class="badge ok">done</span></span></div></li>
+  <li><div><b>race 테스트 재실행</b><span>mcp 패키지 약 20분 소요 <span class="badge warn">running</span></span></div></li>
+  <li><div><b>Desktop canary</b><span>승인 대기 중</span></div></li></ol></div>
+ <div class="panel" data-p="b" hidden><h3>v:compare · 이전 vs 이후</h3><div class="cmp"><div><h4>Before</h4>폭 ~256px<br>줄바꿈 잦음</div><div><h4>After</h4>폭 ~300px<br>카드 100%</div></div>
+  <div class="bar"><i style="width:72%"></i></div><div class="row"><span>가독성 점수</span><b>72 → 94</b></div></div>
+ <div class="panel" data-p="c" hidden><h3>v:kv · 빌드 정보</h3><dl class="kv"><dt>Branch</dt><dd>release/0.55.7</dd><dt>Commit</dt><dd class="term">0c1792c1d2</dd><dt>Platform</dt><dd>darwin / arm64</dd><dt>Status</dt><dd><span class="badge ok">healthy</span></dd></dl></div>
+</div>
+
+<div class="callout"><span>⚠️</span><div><b>주의 · Heads-up</b><br>Windows 빌드는 아직 검증되지 않았습니다. Native-Windows dogfood가 필요해요.</div></div>
+
+<div class="card"><h3>v:term · 인라인 수식 폴백</h3><p class="fx" style="margin:0">처리량은 <span class="term">T = N / (t₁ + t₂)</span> 이고, 효율은 <span class="term">η = Σ wᵢ·xᵢ ≤ 1</span> 입니다. <span class="badge fb">수식 폴백</span></p></div>
+
+<details><summary><span>◇</span><span class="grow">v:mermaid · 배포 파이프라인</span><span class="badge fb">모바일 요약 폴백</span><span class="chev">▸</span></summary>
+<div class="why">다이어그램 렌더러는 후속 단계에서 제공됩니다. 지금은 소스와 한 줄 요약을 보여줘요. Merge → race → canary → report.</div>
+<pre>graph LR
+  A[merge] --> B[race test]
+  B --> C{pass?}
+  C -- yes --> D[canary]
+  C -- no --> E[fix]</pre></details>
+</div>
+<script>
+(function(){
+ var root=document.getElementById("root"),last=0;
+ function post(){var h=Math.ceil(root.getBoundingClientRect().height);if(h&&h!==last){last=h;parent.postMessage({wbDoc:"height",height:h},"*");}}
+ new ResizeObserver(post).observe(root);post();
+ addEventListener("message",function(e){var m=e.data;if(m&&m.wbDoc==="theme"&&(m.theme==="dark"||m.theme==="light"))document.documentElement.setAttribute("data-theme",m.theme);});
+ document.querySelectorAll(".tabs button").forEach(function(b){b.addEventListener("click",function(){
+  document.querySelectorAll(".tabs button").forEach(function(x){x.setAttribute("aria-selected",x===b?"true":"false");});
+  document.querySelectorAll(".panel").forEach(function(p){p.hidden=p.dataset.p!==b.dataset.t;});post();});});
+ document.addEventListener("toggle",post,true);
+ parent.postMessage({wbDoc:"ready"},"*");
+})();
+<\/script></body></html>`;
+}
+
+/* ============ Frame builders ============ */
+function head(sender, meta, path) {
+ return `<div class="rc-msg-head">${path ? `<span class="rc-msg-path">${path}</span>` : ""}<span class="rc-msg-meta">${sender} · ${meta}</span></div>`;
+}
+function chrome(title, sub, body) {
+ return `<div class="sbar"><span>10:14</span><span>5G ▮▮▮ 82%</span></div>
+ <div class="rc-chat-header"><button class="rc-ic" aria-label="back">‹</button><div class="rc-hd-main"><div class="rc-chat-title">${title}</div><div class="rc-chat-subtitle">${sub}</div></div>
+  <button class="rc-ic" data-act="flip" title="이 프레임 테마 전환 (iframe 테마 동기화 데모)">◐</button><button class="rc-ic" aria-label="more">⋮</button></div>
+ <div class="rc-messages">${body}</div>
+ <div class="rc-composer"><div class="rc-input">메시지 입력…</div><button class="rc-send">전송</button></div>`;
+}
+const DIV = `<div class="rc-msg-row rc-msg-divider">오늘 · 10:12</div>`;
+const HUMAN = (cls) => `<div class="rc-msg-row rc-msg-human">${head("나", "10:12")}<div class="rc-msg-bubble">배포 상태 정리해줘. release/0.55.7 diff 요약이랑 위험한 부분만 카드로 보여줘.</div><div class="rc-msg-receipt">전달됨 ✓</div></div>`;
+
+function afterBody() {
+ return DIV + HUMAN() +
+ `<div class="rc-msg-row rc-split-row" data-split="1">${head("Claude · agent-a", "10:13", "devenv / release/0.55.7")}
+   <div class="rc-msg-bubble rc-markdown">${MD_AFTER}</div>
+   <div class="rc-msg-bubble rc-markdown" style="margin-top:2px">${MD_AFTER_2}</div>
+   <div class="rc-msg-receipt">전달됨 ✓ · 2 bubbles</div></div>` +
+ `<div class="rc-msg-row rc-view-row">${head("Claude · agent-a", "10:14")}
+   <iframe class="rc-view-frame" sandbox="allow-scripts" title="ws:view" style="height:420px"></iframe></div>`;
+}
+function beforeBody() {
+ const raw = `&lt;ws:view&gt;&lt;v:article&gt;&lt;v:metric label=&quot;테스트&quot; value=&quot;98.2%&quot;/&gt;&lt;v:mermaid&gt;graph LR…`;
+ return DIV + HUMAN() +
+ `<div class="rc-msg-row">${head("Claude · agent-a", "10:13", "devenv / release/0.55.7")}
+   <div class="rc-msg-bubble rc-markdown"><p>### 배포 상태 요약</p><p><code>release/0.55.7</code> 브랜치의 <strong>merge는 완료</strong>됐고, 테스트는 대부분 통과했습니다. Overall the rollout looks safe.</p><p>아래는 영역별 요약입니다. Nested 목록과 인라인 코드가 어떻게 보이는지 확인해 주세요.</p><p>---</p><p>#### 변경 범위</p>
+   <ul><li>백엔드 **<code>wsagent</code>**</li><li>compaction 상태 이벤트 추가</li><li>mailbox 재시도 로직</li><li><code>retry.go</code> 백오프 조정</li><li>프런트엔드 <code>remote-chat</code></li><li>Markdown 파서 개선</li><li>mobile 여백 축소</li></ul>
+   <p>#### 다음 단계</p><p>1. <code>go test -race</code> 재실행 1. mcp 패키지는 <code>-timeout 40m</code> 필수 2. Desktop canary 배포 3. 결과 보고</p>
+   <p>**결정이 필요합니다.** canary를 오늘 바로 나갈까요, 아니면 <code>race</code> 결과를 본 뒤에 나갈까요? - **A** — 오늘 canary (빠름, 위험 ↑) - **B** — 결과 확인 후 (안전, 하루 지연)  **bold *italic***</p></div>
+   <div class="rc-msg-receipt">전달됨 ✓</div></div>` +
+ `<div class="rc-msg-row">${head("Claude · agent-a", "10:14")}<div class="rc-msg-bubble rc-markdown"><pre class="raw">${raw}</pre></div></div>`;
+}
+
+function frame(theme, variant) {
+ const el = document.createElement("div");
+ el.className = "col";
+ const isAfter = variant === "after";
+ el.innerHTML = `<div class="col-title"><span class="tag ${variant}">${isAfter ? "AFTER" : "BEFORE"}</span>${theme === "dark" ? "Dark" : "Light"} · 360px</div>
+  <div class="phone"><div class="rc-root ${variant}" data-theme="${theme}">${chrome("원격 채팅 · release/0.55.7", "agent-a · 3 members", isAfter ? afterBody() : beforeBody())}</div></div>
+  <div class="note">${isAfter
+   ? "<b>Geometry:</b> list pad <code>16→10px</code> · row max <code>86%→94%</code> (<code>~300px</code> prose) · <code>&lt;ws:view&gt;</code> row <code>100%</code>. <code>&lt;ws:split/&gt;</code> = one header, two bubbles, one receipt. ◐ 버튼으로 이 프레임만 테마를 바꾸면 iframe에 <code>{wbDoc:&quot;theme&quot;}</code>가 전달됩니다."
+   : "<b>Today:</b> list pad <code>16px</code> · row max <code>86%</code> → inner text <code>~256px</code>. 파싱 안 된 <code>###</code>/<code>---</code>, 평탄화된 중첩 목록, 리터럴 <code>**`code`**</code>, 불투명 <code>surface-3</code> 코드 pill, 한 덩어리 wall-of-text, <code>&lt;ws:view&gt;</code> 원문 노출."}</div>`;
+ return el;
+}
+
+/* ============ Wiring ============ */
+const state = { theme: "dark", view: "after", dims: true };
+const stage = document.getElementById("stage"), pg = document.getElementById("pg");
+
+function measure(root) {
+ root.querySelectorAll(".rc-msg-bubble:not(.rc-msg-human *)").forEach((b) => { b.dataset.w = Math.round(b.getBoundingClientRect().width) + "px"; });
+}
+function mountView(rc) {
+ const f = rc.querySelector(".rc-view-frame");
+ if (!f) return;
+ f.srcdoc = viewSrcdoc(rc.dataset.theme);
+}
+function render() {
+ stage.innerHTML = "";
+ const themes = state.theme === "both" ? ["dark", "light"] : [state.theme];
+ themes.forEach((t) => {
+  const pair = document.createElement("div");
+  pair.className = "pair";
+  if (state.view === "compare") pair.appendChild(frame(t, "before"));
+  pair.appendChild(frame(t, "after"));
+  stage.appendChild(pair);
+ });
+ pg.dataset.theme = state.theme === "light" ? "light" : "dark";
+ stage.classList.toggle("dims", state.dims);
+ stage.querySelectorAll(".rc-root").forEach((rc) => { rc.classList.toggle("dims", state.dims); mountView(rc); measure(rc); });
+}
+window.addEventListener("message", (e) => {
+ const m = e.data;
+ if (!m || typeof m !== "object") return;
+ const f = [...document.querySelectorAll(".rc-view-frame")].find((x) => x.contentWindow === e.source);
+ if (!f) return;
+ if (m.wbDoc === "height" && Number.isFinite(m.height)) {
+  f.style.height = Math.min(Math.max(m.height, 40), 4000) + "px";
+  measure(f.closest(".rc-root"));
+ } else if (m.wbDoc === "ready") {
+  f.contentWindow.postMessage({ wbDoc: "theme", theme: f.closest(".rc-root").dataset.theme }, "*");
+ }
+});
+stage.addEventListener("click", (e) => {
+ const b = e.target.closest('[data-act="flip"]');
+ if (!b) return;
+ const rc = b.closest(".rc-root");
+ rc.dataset.theme = rc.dataset.theme === "dark" ? "light" : "dark";
+ const f = rc.querySelector(".rc-view-frame");
+ if (f && f.contentWindow) f.contentWindow.postMessage({ wbDoc: "theme", theme: rc.dataset.theme }, "*");
+});
+function seg(id, key) {
+ document.getElementById(id).addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  state[key] = b.dataset.v;
+  document.querySelectorAll("#" + id + " button").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  render();
+ });
+}
+seg("segTheme", "theme"); seg("segView", "view");
+document.getElementById("dimsChk").addEventListener("change", (e) => { state.dims = e.target.checked; render(); });
+render();
+</script>
+</body>
+</html>
