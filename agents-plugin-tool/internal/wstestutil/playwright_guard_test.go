@@ -46,23 +46,17 @@ func playwrightResolutionDiagnostics(rel string, file *ast.File, fset *token.Fil
 			if !ok {
 				return true
 			}
-			recv, ok := sel.X.(*ast.Ident)
-			if !ok {
-				return true
+			switch sel.Sel.Name {
+			case "Skip", "Skipf", "SkipNow":
+				skip = true
 			}
-			if recv.Name == osName && sel.Sel.Name == "Getenv" && len(call.Args) == 1 {
+			if recv, ok := sel.X.(*ast.Ident); ok && recv.Name == osName && sel.Sel.Name == "Getenv" && len(call.Args) == 1 {
 				if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
 					name, _ := strconv.Unquote(lit.Value)
 					switch name {
 					case "WS_PLAYWRIGHT_MODULE", "CODE_BLOCK_PLAYWRIGHT_MODULE", "WS_VIEWED_PERF_PLAYWRIGHT":
 						raw = true
 					}
-				}
-			}
-			if recv.Name == "t" {
-				switch sel.Sel.Name {
-				case "Skip", "Skipf", "SkipNow":
-					skip = true
 				}
 			}
 			return true
@@ -125,6 +119,8 @@ func TestPlaywrightResolutionGuardFixtures(t *testing.T) {
 		{"compound", `func f(t *testing.T) {if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE")=="" {t.Skip("missing")}}`, 1},
 		{"split", `func f(t *testing.T) {p:=os.Getenv("CODE_BLOCK_PLAYWRIGHT_MODULE");if p=="" {t.Skipf("missing")}}`, 1},
 		{"closure", `func f(t *testing.T) {run(func(){os.Getenv("WS_VIEWED_PERF_PLAYWRIGHT");t.SkipNow()})}`, 1},
+		{"tb-receiver", `func f(tb testing.TB) {if os.Getenv("WS_PLAYWRIGHT_MODULE")=="" {tb.Skip("missing")}}`, 1},
+		{"renamed-subtest", `func f(t *testing.T) {t.Run("sub", func(sub *testing.T) {if os.Getenv("WS_PLAYWRIGHT_MODULE")=="" {sub.Skipf("missing")}})}`, 1},
 		{"separate-functions", `func f(){os.Getenv("WS_PLAYWRIGHT_MODULE")};func g(t *testing.T){t.SkipNow()}`, 0},
 		{"separate-closure", `func f(t *testing.T){os.Getenv("WS_PLAYWRIGHT_MODULE");run(func(){t.SkipNow()})}`, 0},
 		{"helper", `func f(t *testing.T){if testing.Short(){t.SkipNow()};wstestutil.RequirePlaywright(t)}`, 0},
