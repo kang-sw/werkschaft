@@ -515,11 +515,11 @@ Node-client tests in `internal/wsdashboard`, `internal/wswhiteboard`,
 `internal/mcp`, and `cmd/ws-mcp`. Default `go test` excludes `browser`-tagged
 files, so it runs none of those Playwright or Node-client cases. From the
 `agents-plugin-tool/` module root, target a Playwright-backed test with
-`PLAYWRIGHT_BROWSERS_PATH=<installed-cache> go test -tags browser ./internal/wsdashboard -run '^TestTicketMapGraphBrowser$'`,
+`go test -tags browser ./internal/wsdashboard -run '^TestTicketMapGraphBrowser$'`,
 or add `heavy,browser` when a test also requires `heavy`. If a fixture
-isolates `HOME`, `PLAYWRIGHT_BROWSERS_PATH` must point at the installed
-browser cache while preserving any existing `PLAYWRIGHT_BROWSERS_PATH` setting
-across OSes.
+isolates `HOME`, keep the existing `PLAYWRIGHT_BROWSERS_PATH` setting. If it
+is unset, export the absolute path of your installed browser cache before
+running the command.
 
 `wstestutil.RequirePlaywright(t)` (`internal/wstestutil/playwright.go`) resolves
 Playwright from `WS_PLAYWRIGHT_MODULE` first and otherwise scans
@@ -535,8 +535,8 @@ relative values are preserved verbatim in the environment.
 
 An explicitly set but missing or invalid path always fails via `t.Fatalf`
 regardless of `WS_ALLOW_PLAYWRIGHT_SKIP`. Likewise, once Playwright resolves,
-module load failures and required Chromium launch failures still fail rather than
-skipping even when `WS_ALLOW_PLAYWRIGHT_SKIP=1` is set. When neither an
+a module load error or required Chromium launch error fails the test even
+when `WS_ALLOW_PLAYWRIGHT_SKIP=1` is set. When neither an
 explicit variable nor `NODE_PATH` resolves Playwright, the helpers fail via
 `t.Fatalf` unless `WS_ALLOW_PLAYWRIGHT_SKIP=1` is set to call `t.Skip`.
 `.github/workflows/ws-mcp-ci.yml` (`test`, `lite`, `long-ubuntu`,
