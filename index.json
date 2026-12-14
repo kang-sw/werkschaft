@@ -366,6 +366,9 @@
     "261213-feat-frontend-composite-accumulation-budget-gate": {
       "registered_at": "2026-12-13T02:34:52Z"
     },
+    "261214-feat-remote-chat-pwa-readability-and-ws-view": {
+      "registered_at": "2026-12-14T03:53:19Z"
+    },
     "261214-feat-subagent-mail-debounce-and-batch-deprecation": {
       "registered_at": "2026-12-14T01:19:14Z",
       "lease": {
