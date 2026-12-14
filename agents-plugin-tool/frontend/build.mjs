@@ -45,6 +45,17 @@ function installStamp() {
   return hash.digest("hex");
 }
 
+function checkInstallStamp() {
+  const stampFile = path.join(frontendDir, "node_modules", ".ws-install-stamp");
+  if (!fs.existsSync(stampFile)) {
+    return;
+  }
+  if (fs.readFileSync(stampFile, "utf8").trim() !== installStamp()) {
+    console.error('frontend: node_modules is out of sync with package.json/package-lock.json; run "node frontend/build.mjs --install"');
+    process.exit(1);
+  }
+}
+
 function installIfStale() {
   const stampFile = path.join(frontendDir, "node_modules", ".ws-install-stamp");
   const stamp = installStamp();
@@ -107,6 +118,8 @@ function pruneStale(entries) {
 
 if (args.has("--install") && !args.has("--check")) {
   installIfStale();
+} else {
+  checkInstallStamp();
 }
 let esbuild;
 try {
@@ -401,6 +414,17 @@ const commandModalOptions = { ...options, entryPoints: { "command-modal-classic"
 
 const lockPoolOptions = { ...options, entryPoints: { "lock-pool-classic": path.join(srcDir, "lock-pool.ts") }, format: "iife", globalName: "WsLockPool", footer: { js: "window.WsLockPool = WsLockPool;" } };
 
+function warnMissingOnDiskBundles(expectedFiles) {
+  const missing = expectedFiles.filter((name) => !fs.existsSync(path.join(outDir, name)));
+  if (missing.length === 0) return;
+  const previewLimit = 3;
+  const shown = missing.slice(0, previewLimit).join(", ");
+  const extra = missing.length > previewLimit ? ` (+${missing.length - previewLimit} more)` : "";
+  console.warn(
+    `frontend: warning: ${missing.length} expected bundle(s) missing on disk in ${outDir} (${shown}${extra}); run "node frontend/build.mjs --install" before running Go tests`,
+  );
+}
+
 const started = performance.now();
 if (args.has("--watch")) {
   fs.mkdirSync(outDir, { recursive: true });
@@ -444,7 +468,6 @@ if (args.has("--watch")) {
     fs.mkdirSync(outDir, { recursive: true });
     if (!siteTarget) pruneStale(entries);
   }
-  await esbuild.build(options);
   const secondaryBuilds = siteTarget ? [] : [
     lockPoolOptions,
     classicOptions,
@@ -469,11 +492,31 @@ if (args.has("--watch")) {
     cronCapsuleModelOptions,
     authRefreshOptions,
   ];
-  for (const buildOptions of secondaryBuilds) {
-    await esbuild.build(buildOptions);
+  try {
+    await esbuild.build(options);
+    for (const buildOptions of secondaryBuilds) {
+      await esbuild.build(buildOptions);
+    }
+  } catch (err) {
+    if (!args.has("--install")) {
+      console.error('frontend: build failed; if dependencies changed, run "node frontend/build.mjs --install"');
+    }
+    if (Array.isArray(err?.errors)) {
+      process.exit(1);
+    }
+    throw err;
   }
   if (inlineFailed) {
     process.exit(1);
+  }
+  if (!options.write) {
+    const expectedOutputs = siteTarget
+      ? ["app.mjs"]
+      : [
+          ...entries.map((e) => path.basename(e, ".ts") + ".mjs"),
+          ...secondaryBuilds.flatMap((b) => Object.keys(b.entryPoints).map((name) => name + ".mjs")),
+        ];
+    warnMissingOnDiskBundles(expectedOutputs);
   }
   const ms = Math.round(performance.now() - started);
   console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + secondaryBuilds.length} bundle(s) in ${ms}ms`);
