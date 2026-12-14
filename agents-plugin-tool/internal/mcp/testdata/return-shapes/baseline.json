@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "35c4c612a227064a4920893d275b28509858027c39386af13752ff9a846ac178",
+  "brief_sha256": "3c2cf2d74ad126f095333558e30e5dd89e65889514245d7c2e83b86bcda9e490",
   "detail_json_sha256": {
     "agenda.clear": "c4f05977569ad8838b72514f690168d33ea71abcc67003a4ab150e9957ed6cfb",
     "agenda.list": "fa273762daf39a92b00f7ae7a36bfb76a49de11193ceca16e0887af164205ba0",
@@ -10,7 +10,7 @@
     "agent.list": "68e4f272d209d66a50cc2054657406a4bbdb8afc9e6f3fc30585cd798f17d6df",
     "agent.revoke": "9f4a76bf29e02985ba056e5e84c8a44d63a0b22a8d57eb9619b2f2b2841fce17",
     "agent.spawn": "769cfddaf853425477eaa926d6685ad46368e13ab5caaf9151ba0539bf12c248",
-    "agent.spawn_batch": "2cbb89ea16bd3dfac40621815a170b94a07f252c3b504d3ac9ba6ed19eebcf44",
+    "agent.spawn_batch": "647e605c629d59e925a402dc134bbc0c6026aab7721460fb1d0ed489531e0072",
     "agent.spawn_playbook": "a4dbc6771e0ad6f36df00ceca886a1e60f0d4a210702a33608ff6dd9dcba07e9",
     "agent.tiers": "80d4990d2d567fb2394567201a4992825d950d8eec4edb9c5585a161229a918a",
     "api.list": "6075ae97bdb1b9f9e1e9bd49b3b48cf9635f4b9bf2470f11be15090050cfcc5d",
@@ -187,7 +187,7 @@
     "agent.list": "659aa641aaee3bb7f5da5b43c98ecadf7b927df3c691ca6d9e2349c1bff3d092",
     "agent.revoke": "8e879cf1e8fa1aabf44669d3c3d72a003b3c2e0fa91c1ff827e1ebed251290fd",
     "agent.spawn": "f1c2ea3ac6af85e37274eadac098bbecf913aac09ddd56f45b6c6a63eda4dcca",
-    "agent.spawn_batch": "393fbd47d2e88b277af7a69a3f0e80009c6c5c1ac4c1d6853611804981ad999a",
+    "agent.spawn_batch": "2f9d66ca5dd820a60dafbce9db8474c099c1fe851915661e157c2fc697d67fe3",
     "agent.spawn_playbook": "3e40fe399fba7f5766d0b88eb8c6b3860e3b0799c8c8574434ea120acc1f3723",
     "agent.tiers": "98474a20c61f55deb5f5850e96d4ee35f8ae9e6ace127d5ae2924fe72dd46ebb",
     "api.list": "5455f22a781bfed4f524aec720a4419f1337a1988b9014958c25cda01b9df021",
