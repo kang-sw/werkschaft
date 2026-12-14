@@ -556,3 +556,114 @@ func TestTicketVerifyMessagesAreActionable(t *testing.T) {
 		t.Fatalf("findings = %#v, want a ready-sage-posture finding", result.Findings)
 	}
 }
+
+func TestTicketVerifyRouteFactValueValidation(t *testing.T) {
+	invalidFacts := "## Route Facts\n\n| fact | value |\n|---|---|\n| scope.test_surface | existing + new |\n\n"
+	validFacts := "## Route Facts\n\n| fact | value |\n|---|---|\n| scope.span | single-file |\n| scope.test_surface | existing |\n\n"
+
+	t.Run("ready invalid value is hard finding", func(t *testing.T) {
+		root := t.TempDir()
+		path := "ai-docs/tickets/ready/260723-feat-invalid-facts.md"
+		body := "---\ntitle: Invalid facts\nsage-review-design: completed\nsage-review-completeness: completed\n---\n\n" +
+			invalidFacts + "Body.\n"
+		mustWrite(t, root, path, body)
+
+		result, err := TicketVerify(root, []string{path})
+		if err != nil {
+			t.Fatalf("TicketVerify returned error: %v", err)
+		}
+		if result.OK {
+			t.Fatalf("result.OK = true, want false for invalid ## Route Facts in ready/")
+		}
+		var found bool
+		for _, f := range result.Findings {
+			if f.Guardrail == "route-facts" && strings.Contains(f.Message, "invalid ## Route Facts") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("findings = %#v, want route-facts finding containing %q", result.Findings, "invalid ## Route Facts")
+		}
+	})
+
+	t.Run("ready valid route facts passes clean", func(t *testing.T) {
+		root := t.TempDir()
+		path := "ai-docs/tickets/ready/260723-feat-valid-facts.md"
+		body := "---\ntitle: Valid facts\nsage-review-design: completed\nsage-review-completeness: completed\n---\n\n" +
+			validFacts + "Body.\n"
+		mustWrite(t, root, path, body)
+
+		result, err := TicketVerify(root, []string{path})
+		if err != nil {
+			t.Fatalf("TicketVerify returned error: %v", err)
+		}
+		if !result.OK || len(result.Findings) != 0 || len(result.Warnings) != 0 {
+			t.Fatalf("result = %#v, want OK with zero findings and zero warnings", result)
+		}
+	})
+
+	t.Run("ready exempt category skips invalid value", func(t *testing.T) {
+		for _, stem := range []string{"260723-epic-exempt", "260723-research-exempt"} {
+			t.Run(stem, func(t *testing.T) {
+				root := t.TempDir()
+				path := "ai-docs/tickets/ready/" + stem + ".md"
+				body := "---\ntitle: Exempt\nsage-review-design: completed\nsage-review-completeness: completed\n---\n\n" + invalidFacts + "Body.\n"
+				mustWrite(t, root, path, body)
+
+				result, err := TicketVerify(root, []string{path})
+				if err != nil {
+					t.Fatalf("TicketVerify returned error: %v", err)
+				}
+				if !result.OK || len(result.Findings) != 0 || len(result.Warnings) != 0 {
+					t.Fatalf("result = %#v, want OK with zero findings and zero warnings for exempt category", result)
+				}
+			})
+		}
+	})
+
+	t.Run("todo invalid value is soft warning only", func(t *testing.T) {
+		root := t.TempDir()
+		path := "ai-docs/tickets/todo/260723-feat-todo-invalid-facts.md"
+		body := "---\ntitle: Todo invalid facts\n---\n\n" + invalidFacts + "Body.\n"
+		mustWrite(t, root, path, body)
+
+		result, err := TicketVerify(root, []string{path})
+		if err != nil {
+			t.Fatalf("TicketVerify returned error: %v", err)
+		}
+		if !result.OK || len(result.Findings) != 0 {
+			t.Fatalf("result = %#v, want OK with zero findings for todo/ invalid route facts", result)
+		}
+		var found bool
+		for _, w := range result.Warnings {
+			if w.Guardrail == "route-facts" && strings.Contains(w.Message, "invalid ## Route Facts") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("warnings = %#v, want route-facts warning containing %q", result.Warnings, "invalid ## Route Facts")
+		}
+	})
+
+	t.Run("done invalid value is not validated", func(t *testing.T) {
+		root := t.TempDir()
+		path := "ai-docs/tickets/.done/260723-feat-done-invalid-facts.md"
+		body := "---\ntitle: Done invalid facts\ncompleted: 2026-07-23\n---\n\n" + invalidFacts + "Body.\n"
+		mustWrite(t, root, path, body)
+
+		result, err := TicketVerify(root, []string{path})
+		if err != nil {
+			t.Fatalf("TicketVerify returned error: %v", err)
+		}
+		for _, f := range result.Findings {
+			if f.Guardrail == "route-facts" {
+				t.Fatalf("findings = %#v, want zero route-facts findings on .done/", result.Findings)
+			}
+		}
+		for _, w := range result.Warnings {
+			if w.Guardrail == "route-facts" {
+				t.Fatalf("warnings = %#v, want zero route-facts warnings on .done/", result.Warnings)
+			}
+		}
+	})
+}

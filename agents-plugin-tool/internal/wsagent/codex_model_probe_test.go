@@ -774,7 +774,10 @@ func TestCodexModelProbeTimeout(t *testing.T) {
 	clearCodexSessionChoices("")
 	prevTimeout := codexModelProbeTimeout
 	// Include race-instrumented child startup in the CI-aware failure budget.
-	codexModelProbeTimeout = time.Until(wstestutil.Deadline(t, 0))
+	// This success path waits out the whole budget (hang_init), so it keeps the
+	// legacy 5s (15s on CI) scaled budget instead of the 1m/3m positive-wait
+	// default; frozen in the testwait baseline until a fake-clock migration.
+	codexModelProbeTimeout = time.Until(wstestutil.Deadline(t, 5*time.Second))
 	t.Cleanup(func() {
 		codexModelProbeTimeout = prevTimeout
 		clearCodexSessionChoices("")

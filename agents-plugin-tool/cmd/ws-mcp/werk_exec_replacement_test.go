@@ -211,7 +211,7 @@ func (f *werkDaemonFixture) cleanupHolders() {
 	// durable Ack reached Core).
 	link := &hostedExecLink{}
 	link.unavailable.Store(true)
-	holders := newDashboardHoldersWithCore(f.state, io.Discard, link, wsholdergo.EnsureOptions{CacheDir: f.state, Executable: f.coreExecutable})
+	holders := newDashboardHoldersWithCore(f.state, f.log, link, wsholdergo.EnsureOptions{CacheDir: f.state, Executable: f.coreExecutable})
 	result, release := holders.StopAllFenced()
 	release()
 	holders.Close()
@@ -271,7 +271,7 @@ func (f *werkDaemonFixture) open(record func(context.Context, wsfs.FileCall, fun
 	t := f.t
 	t.Helper()
 	link := &hostedExecLink{}
-	holders := newDashboardHoldersWithCore(f.state, io.Discard, link, wsholdergo.EnsureOptions{CacheDir: f.state, Executable: f.coreExecutable})
+	holders := newDashboardHoldersWithCore(f.state, f.log, link, wsholdergo.EnsureOptions{CacheDir: f.state, Executable: f.coreExecutable})
 	keys := mcp.NewAgentKeyStore()
 	backends := wsagent.WithProviderCredentials(wsagent.BuiltinBackendRegistrations(), f.credential, f.configured)
 	r := wsagent.NewRunner(wsagent.Options{
@@ -336,13 +336,11 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	})
 	wait := func(what string, ready func() bool) {
 		t.Helper()
-		until := time.Now().Add(10 * time.Second)
-		for !ready() {
-			if time.Now().After(until) {
-				t.Fatalf("timed out waiting for %s (model calls %d, exec calls %d)", what, transport.modelCalls.Load(), transport.execCalls.Load())
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		// The global 1m local / 3m CI budget covers Windows CI Core-holder
+		// cold-start (PrepareHolderLaunch + Defender scan ~35s).
+		wstestutil.Wait(t, what, func() (bool, string) {
+			return ready(), fmt.Sprintf("model calls %d, exec calls %d", transport.modelCalls.Load(), transport.execCalls.Load())
+		})
 	}
 	old := fixture.open(nil)
 	id := fixture.spawn(old, "run one job", "workdir-write")
@@ -414,6 +412,8 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	next := fixture.open(nil)
 	// Register cleanup on the successor even if an assertion finds the
 	// original job still live. It must end before the test releases its files.
+	contTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer contTimer.Stop()
 	select {
 	case req := <-transport.continuation:
 		got, err := json.Marshal(req)
@@ -421,7 +421,7 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 			!strings.Contains(string(got), job.ID) || !strings.Contains(string(got), "status: running") {
 			t.Fatal("the resumed model did not receive the original running job")
 		}
-	case <-time.After(10 * time.Second):
+	case <-contTimer.C:
 		t.Fatal("no model continuation after replacement")
 	}
 	wait("the original turn's report hold", func() bool {
@@ -442,6 +442,8 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	if _, err := next.jobs.Write(id, job.ID, []byte("continue\n"), true); err != nil {
 		t.Fatal(err)
 	}
+	reportTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer reportTimer.Stop()
 	select {
 	case rep := <-reports:
 		if rep.Result.ID != id || rep.Result.Message != "the exec job completed after recovery" {
@@ -449,7 +451,7 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 		}
 	case failure := <-transport.failure:
 		t.Fatal(failure)
-	case <-time.After(10 * time.Second):
+	case <-reportTimer.C:
 		t.Fatal("the continuation report did not settle after the job ended")
 	}
 

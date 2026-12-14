@@ -1,0 +1,391 @@
+package wsagent
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+)
+
+// TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight verifies the
+// 2cecabaa fix in conv.replayDone: a hosted child with TurnOpen reattaching
+// to a live holder after a complete replay (!lost) that observed no TurnEnd
+// boundary (!boundary) and left c.turn == false (because TurnStart was absent
+// or skipped at seq <= TurnStartSeq) stays in flight via c.beginTurn(true)
+// instead of prematurely settling TurnDone("") and sleeping via finishedIdleChild.
+func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
+	t.Parallel()
+
+	t.Run("claude/absent_turn_start", func(t *testing.T) {
+		h, got := workerRecoveryHarness(t, BackendClaude)
+		caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
+		res, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "work", Tier: "claude.small", Authority: "workdir-write"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := agentID(res.Address)
+		holder := h.holder(id)
+		// Emit only init (no HarnessRunning / TurnStart yet) so replay has no TurnStart.
+		h.holders.out(holder, initLine("claude-s1", "dontAsk"))
+		eventually(t, "worker init seq persisted", func() bool {
+			rec := h.record(id)
+			return rec.TurnOpen && rec.TurnStartSeq == 0 && rec.HolderSeq >= 1
+		})
+		before := h.record(id)
+
+		h.runner.Close()
+		h.holders.restart()
+		h.startAt("http://127.0.0.1:1")
+		wait(t, "holder scan", h.runner.rejoined)
+		eventually(t, "open-turn child finished replay", func() bool {
+			c := h.runner.conv(id)
+			if c == nil {
+				return false
+			}
+			var ready bool
+			c.do(func() { ready = !c.replaying })
+			return ready
+		})
+		h.quiesce(id)
+
+		if reps := got.list(); len(reps) != 0 {
+			t.Fatalf("replayDone prematurely settled open child turn: %+v", reps)
+		}
+		if h.holders.opCount("stop") != 0 {
+			t.Fatalf("finishedIdleChild stopped still-running holder: %v", h.holders.opList())
+		}
+		h.runner.conv(id).doT(t, func(failf func(string, ...any)) {
+			c := h.runner.conv(id)
+			if !c.turn || c.proc == nil {
+				failf("child lost in-flight state after replayDone: turn=%v proc=%v", c.turn, c.proc != nil)
+			}
+		})
+		if rec := h.record(id); !rec.TurnOpen || rec.HolderID != holder || rec.HostPID != before.HostPID {
+			t.Fatalf("rejoined child lost open turn or holder: before=%+v after=%+v", before, rec)
+		}
+		if st := h.state(id); !st.Process || st.Status != StatusRunning {
+			t.Fatalf("rejoined child state = %+v, want running with live process", st)
+		}
+
+		h.holders.out(holder, replyLine("u1", "live final reply"), resultLine(), stateLine(HarnessIdle))
+		eventually(t, "exactly one TurnDone after live TurnEnd", func() bool {
+			return len(got.list()) == 1 && !h.record(id).TurnOpen
+		})
+		h.quiesce(id)
+		reps := got.list()
+		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnDone || reps[0].Result.Message != "live final reply" {
+			t.Fatalf("final report = %+v, want single TurnDone with live final reply", reps)
+		}
+	})
+
+	t.Run("claude/skipped_turn_start_preserves_quiet_reply", func(t *testing.T) {
+		h, got := workerRecoveryHarness(t, BackendClaude)
+		caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
+		res, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "work", Tier: "claude.small", Authority: "workdir-write"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := agentID(res.Address)
+		holder := h.holder(id)
+		h.holders.out(holder,
+			stateLine(HarnessRunning),
+			initLine("claude-s1", "dontAsk"),
+			replyLine("u1", "quiet replayed block"),
+		)
+		eventually(t, "pre-restart records applied", func() bool {
+			c := h.runner.conv(id)
+			if c == nil {
+				return false
+			}
+			var seq uint64
+			c.do(func() { seq = c.seq })
+			return seq >= 3 && h.record(id).HolderSeq >= 3
+		})
+		h.runner.Close()
+		// Persist TurnStartSeq at the TurnStart line so replay skips TurnStart (1 <= 1)
+		// while still quietly accumulating the subsequent KindReply (3 > 1).
+		rec := h.record(id)
+		rec.TurnStartSeq = 1
+		if err := writeRecord(wsdashboard.SessionDir(h.dir, id), rec); err != nil {
+			t.Fatal(err)
+		}
+
+		h.holders.restart()
+		h.startAt("http://127.0.0.1:1")
+		wait(t, "holder scan", h.runner.rejoined)
+		eventually(t, "open-turn child finished replay with skipped TurnStart", func() bool {
+			c := h.runner.conv(id)
+			if c == nil {
+				return false
+			}
+			var ready bool
+			c.do(func() { ready = !c.replaying })
+			return ready
+		})
+		h.quiesce(id)
+
+		if reps := got.list(); len(reps) != 0 {
+			t.Fatalf("replayDone prematurely settled open child turn: %+v", reps)
+		}
+		if h.holders.opCount("stop") != 0 {
+			t.Fatalf("finishedIdleChild stopped still-running holder: %v", h.holders.opList())
+		}
+		h.runner.conv(id).doT(t, func(failf func(string, ...any)) {
+			c := h.runner.conv(id)
+			if !c.turn || c.proc == nil {
+				failf("child lost in-flight state after replayDone: turn=%v proc=%v", c.turn, c.proc != nil)
+			}
+		})
+		if after := h.record(id); !after.TurnOpen || after.HolderID != holder {
+			t.Fatalf("rejoined child lost open turn or holder: %+v", after)
+		}
+
+		h.holders.out(holder, replyLine("u2", "live final block"), resultLine(), stateLine(HarnessIdle))
+		eventually(t, "TurnDone preserves quiet reply and appends live block", func() bool {
+			return len(got.list()) == 1 && !h.record(id).TurnOpen
+		})
+		h.quiesce(id)
+		reps := got.list()
+		want := "quiet replayed block\n\nlive final block"
+		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnDone || reps[0].Result.Message != want {
+			t.Fatalf("final report = %+v, want Message=%q", reps, want)
+		}
+	})
+
+	// startConvWithCursor (runner_conversation.go) already seeds c.turn = true
+	// for held children with TurnOpen == true, so the end-to-end subtests
+	// above arrive at replayDone with c.turn == true. This whitebox check
+	// directly exercises the 2cecabaa guard inside conv.replayDone when
+	// c.rec.TurnOpen && !c.turn && !lost && !boundary.
+	t.Run("claude/direct_replay_done_turn_false_stays_in_flight", func(t *testing.T) {
+		h, got := workerRecoveryHarness(t, BackendClaude)
+		caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
+		res, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "work", Tier: "claude.small", Authority: "workdir-write"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := agentID(res.Address)
+		holder := h.holder(id)
+		h.holders.out(holder,
+			stateLine(HarnessRunning),
+			initLine("claude-s1", "dontAsk"),
+			replyLine("u1", "quiet replayed block"),
+		)
+		eventually(t, "pre-restart records applied", func() bool {
+			c := h.runner.conv(id)
+			if c == nil {
+				return false
+			}
+			var seq uint64
+			c.do(func() { seq = c.seq })
+			return seq >= 3 && h.record(id).HolderSeq >= 3
+		})
+		h.runner.Close()
+		rec := h.record(id)
+		rec.TurnStartSeq = 1
+		if err := writeRecord(wsdashboard.SessionDir(h.dir, id), rec); err != nil {
+			t.Fatal(err)
+		}
+
+		h.holders.restart()
+		h.startAt("http://127.0.0.1:1")
+		wait(t, "holder scan", h.runner.rejoined)
+		eventually(t, "rejoin replay finished", func() bool {
+			c := h.runner.conv(id)
+			if c == nil {
+				return false
+			}
+			var ready bool
+			c.do(func() { ready = !c.replaying })
+			return ready
+		})
+		h.quiesce(id)
+
+		c := h.runner.conv(id)
+		c.do(func() {
+			c.turn = false
+			c.replaying = true
+			c.replayGap = false
+			c.replayBoundary = false
+			c.replayDone(false)
+		})
+		h.quiesce(id)
+
+		if reps := got.list(); len(reps) != 0 {
+			t.Fatalf("replayDone with !turn && !lost && !boundary settled prematurely: %+v", reps)
+		}
+		if h.holders.opCount("stop") != 0 {
+			t.Fatalf("finishedIdleChild stopped holder after !turn replayDone: %v", h.holders.opList())
+		}
+		c.doT(t, func(failf func(string, ...any)) {
+			if !c.turn || c.proc == nil || c.reply != "quiet replayed block" {
+				failf("post-replayDone state = (turn=%v proc=%v reply=%q), want turn=true, live proc, quiet reply preserved", c.turn, c.proc != nil, c.reply)
+			}
+		})
+		if after := h.record(id); !after.TurnOpen || after.HolderID != holder {
+			t.Fatalf("record lost open turn or holder: %+v", after)
+		}
+
+		h.holders.out(holder, replyLine("u2", "live final block"), resultLine(), stateLine(HarnessIdle))
+		eventually(t, "TurnDone preserves quiet reply and appends live block", func() bool {
+			return len(got.list()) == 1 && !h.record(id).TurnOpen
+		})
+		h.quiesce(id)
+		reps := got.list()
+		want := "quiet replayed block\n\nlive final block"
+		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnDone || reps[0].Result.Message != want {
+			t.Fatalf("final report = %+v, want Message=%q", reps, want)
+		}
+	})
+
+	t.Run("codex/absent_turn_start", func(t *testing.T) {
+		h, got := workerRecoveryHarness(t, BackendCodex, true)
+		baseACP := h.holders.acp
+		h.holders.acp = func(holder, method string, params json.RawMessage) (string, string, bool) {
+			if method == "turn/start" {
+				// Accept turn/start without emitting turn/started notification yet.
+				return `{"turn":{"id":"t1","status":"inProgress"}}`, "", true
+			}
+			return baseACP(holder, method, params)
+		}
+		caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
+		res, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "work", Tier: "codex.small", Authority: "workdir-write"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := agentID(res.Address)
+		holder := h.holder(id)
+		eventually(t, "codex turn/start accepted with TurnOpen", func() bool {
+			return len(h.holders.acpInputs(holder, "turn/start")) == 1 && h.record(id).TurnOpen
+		})
+		before := h.record(id)
+
+		h.runner.Close()
+		h.holders.restart()
+		h.startAt("http://127.0.0.1:1")
+		wait(t, "holder scan", h.runner.rejoined)
+		eventually(t, "codex child finished replay without TurnStart", func() bool {
+			c := h.runner.conv(id)
+			if c == nil {
+				return false
+			}
+			var ready bool
+			c.do(func() { ready = !c.replaying })
+			return ready
+		})
+		h.quiesce(id)
+
+		if reps := got.list(); len(reps) != 0 {
+			t.Fatalf("replayDone prematurely settled codex child: %+v", reps)
+		}
+		if h.holders.opCount("stop") != 0 {
+			t.Fatalf("finishedIdleChild stopped codex holder: %v", h.holders.opList())
+		}
+		h.runner.conv(id).doT(t, func(failf func(string, ...any)) {
+			c := h.runner.conv(id)
+			if !c.turn || c.proc == nil {
+				failf("codex child lost in-flight state after replayDone: turn=%v proc=%v", c.turn, c.proc != nil)
+			}
+		})
+		if rec := h.record(id); !rec.TurnOpen || rec.HolderID != holder || rec.HostPID != before.HostPID {
+			t.Fatalf("codex child record after rejoin = %+v, want TurnOpen under %s", rec, holder)
+		}
+
+		h.holders.out(holder, codexSyntheticEnd("t1", "codex live final", "completed"))
+		eventually(t, "codex child TurnDone after live TurnEnd", func() bool {
+			return len(got.list()) == 1 && !h.record(id).TurnOpen
+		})
+		h.quiesce(id)
+		reps := got.list()
+		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnDone || reps[0].Result.Message != "codex live final" {
+			t.Fatalf("codex final report = %+v", reps)
+		}
+	})
+}
+
+// TestHeldChildOpenTurnLostReplayAndDeadHolderSettle verifies that the
+// non-!lost/!boundary branches in conv.replayDone and checkReattach continue to
+// settle rather than hanging:
+// - ReplayLost/gap while TurnOpen still routes to probeWorkerRecovery;
+// - Exited or vanished holders while down settle via processExited / processGone.
+func TestHeldChildOpenTurnLostReplayAndDeadHolderSettle(t *testing.T) {
+	t.Parallel()
+
+	t.Run("replay_lost_enters_probe_worker_recovery", func(t *testing.T) {
+		for _, mode := range []string{"trim", "gap"} {
+			t.Run(mode, func(t *testing.T) {
+				h, got := workerRecoveryHarness(t, BackendClaude)
+				id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
+				h.holders.out(holder, replyLine("u1", "partial"))
+				eventually(t, "partial record applied", func() bool {
+					return h.record(id).HolderSeq >= 3
+				})
+
+				h.runner.Close()
+				h.holders.restart()
+				if mode == "trim" {
+					h.holders.trim(holder, h.holders.records(holder)-1)
+				} else {
+					n := uint64(h.holders.records(holder))
+					h.holders.gapOnReplay(holder, 1, n)
+				}
+				h.startAt("http://127.0.0.1:1")
+				wait(t, "holder scan", h.runner.rejoined)
+
+				// Claude has no workerRecoverer control, so probeWorkerRecovery
+				// fails explicitly via recoveryFailed instead of hanging or
+				// falsely settling TurnDone.
+				eventually(t, "probeWorkerRecovery settles TurnFailed", func() bool {
+					return len(got.list()) == 1 && !h.record(id).TurnOpen
+				})
+				h.quiesce(id)
+				reps := got.list()
+				if len(reps) != 1 || reps[0].Result.Status != TurnFailed || !strings.Contains(reps[0].Result.Error+reps[0].Result.Message, "cannot reconcile RPC messages") {
+					t.Fatalf("lost-replay worker result = %+v, want TurnFailed from probeWorkerRecovery", reps)
+				}
+				if h.holders.opCount("stop "+holder) != 1 {
+					t.Fatalf("recoveryFailed did not stop unrecoverable holder: %v", h.holders.opList())
+				}
+			})
+		}
+	})
+
+	t.Run("exited_holder_while_down_settles", func(t *testing.T) {
+		h, got := workerRecoveryHarness(t, BackendClaude)
+		id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
+		h.runner.Close()
+		h.holders.restart()
+		h.holders.exit(holder, 1)
+		h.startAt("http://127.0.0.1:1")
+		wait(t, "holder scan", h.runner.rejoined)
+
+		eventually(t, "exited child settles TurnInterrupted", func() bool {
+			return len(got.list()) == 1 && !h.record(id).TurnOpen
+		})
+		h.quiesce(id)
+		reps := got.list()
+		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnInterrupted {
+			t.Fatalf("exited holder report = %+v, want TurnInterrupted", reps)
+		}
+	})
+
+	t.Run("vanished_holder_while_down_settles", func(t *testing.T) {
+		h, got := workerRecoveryHarness(t, BackendClaude)
+		id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
+		h.runner.Close()
+		h.holders.restart()
+		h.holders.vanish(holder)
+		h.startAt("http://127.0.0.1:1")
+		wait(t, "holder scan", h.runner.rejoined)
+
+		eventually(t, "vanished child settles TurnInterrupted", func() bool {
+			return len(got.list()) == 1 && !h.record(id).TurnOpen && h.record(id).HolderID == ""
+		})
+		h.quiesce(id)
+		reps := got.list()
+		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnInterrupted {
+			t.Fatalf("vanished holder report = %+v, want TurnInterrupted", reps)
+		}
+	})
+}

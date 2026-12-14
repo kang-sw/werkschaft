@@ -1,8 +1,10 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -370,6 +372,37 @@ func ensureOpts(dir, version string, spawn func([]string) error) EnsureOptions {
 	return EnsureOptions{Dir: dir, Version: version, Port: 0, Spawn: spawn, HTTP: testClient(), StartWait: 3 * time.Second, PollInterval: 10 * time.Millisecond}
 }
 
+func positiveEnsureBudget() time.Duration {
+	if ci := strings.TrimSpace(os.Getenv("CI")); ci != "" && !strings.EqualFold(ci, "false") && ci != "0" {
+		return 90 * time.Second
+	}
+	return 30 * time.Second
+}
+
+func (s *inProcessSpawner) spawnErrs() []error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]error(nil), s.errs...)
+}
+
+// positiveEnsureOpts configures generous lock/startup budgets and captures
+// Ensure diagnostics so loaded CI runners do not hit 2s/3s false timeouts.
+func positiveEnsureOpts(dir, version string, sp *inProcessSpawner) (EnsureOptions, *bytes.Buffer) {
+	wait := positiveEnsureBudget()
+	if sp.lockWait == 0 {
+		sp.lockWait = wait
+	}
+	logBuf := &bytes.Buffer{}
+	opts := ensureOpts(dir, version, sp.spawn)
+	opts.StartWait = wait
+	opts.Log = logBuf
+	return opts, logBuf
+}
+
+func ensureFailureDetails(sp *inProcessSpawner, logBuf *bytes.Buffer) string {
+	return fmt.Sprintf("spawn_errs=%v log=%q", sp.spawnErrs(), strings.TrimSpace(logBuf.String()))
+}
+
 func TestEnsureStartsADaemonWithTheConfiguredPort(t *testing.T) {
 	dir := t.TempDir()
 	free, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -377,11 +410,11 @@ func TestEnsureStartsADaemonWithTheConfiguredPort(t *testing.T) {
 	free.Close()
 	sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"1.0.0"}}
 	defer sp.closeAll()
-	opts := ensureOpts(dir, "1.0.0", sp.spawn)
+	opts, logBuf := positiveEnsureOpts(dir, "1.0.0", sp)
 	opts.Port = port
 	outcome, err := Ensure(context.Background(), opts)
 	if err != nil || outcome != OutcomeStarted {
-		t.Fatalf("Ensure = %s, %v", outcome, err)
+		t.Fatalf("Ensure = %s, %v (%s)", outcome, err, ensureFailureDetails(sp, logBuf))
 	}
 	if len(sp.calls) != 1 || sp.calls[0][2] != strconv.Itoa(port) {
 		t.Fatalf("spawn calls = %v, want one with --port %d", sp.calls, port)
@@ -391,7 +424,7 @@ func TestEnsureStartsADaemonWithTheConfiguredPort(t *testing.T) {
 	}
 	// A second Ensure finds it running and starts nothing.
 	if outcome, err := Ensure(context.Background(), opts); err != nil || outcome != OutcomeRunning || len(sp.calls) != 1 {
-		t.Fatalf("second Ensure = %s, %v, %d spawns", outcome, err, len(sp.calls))
+		t.Fatalf("second Ensure = %s, %v, %d spawns (%s)", outcome, err, len(sp.calls), ensureFailureDetails(sp, logBuf))
 	}
 }
 
@@ -400,9 +433,10 @@ func TestEnsureHandoffReplacesAnOlderDaemon(t *testing.T) {
 	old := startTestDaemon(t, dir, "0.47.0")
 	sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}}
 	defer sp.closeAll()
-	outcome, err := Ensure(context.Background(), ensureOpts(dir, "0.48.0", sp.spawn))
+	opts, logBuf := positiveEnsureOpts(dir, "0.48.0", sp)
+	outcome, err := Ensure(context.Background(), opts)
 	if err != nil || outcome != OutcomeReplaced {
-		t.Fatalf("Ensure = %s, %v", outcome, err)
+		t.Fatalf("Ensure = %s, %v (%s)", outcome, err, ensureFailureDetails(sp, logBuf))
 	}
 	waitDone(t, old) // the older daemon exited and released the lock
 	ep, err := ReadEndpoint(dir)
@@ -462,9 +496,10 @@ func TestEnsureUpgradesPrereleaseToReleaseAndHigherPrerelease(t *testing.T) {
 			old := startTestDaemon(t, dir, tc.from)
 			sp := &inProcessSpawner{t: t, dir: dir, versions: []string{tc.to}}
 			defer sp.closeAll()
-			outcome, err := Ensure(context.Background(), ensureOpts(dir, tc.to, sp.spawn))
+			opts, logBuf := positiveEnsureOpts(dir, tc.to, sp)
+			outcome, err := Ensure(context.Background(), opts)
 			if err != nil || outcome != OutcomeReplaced || len(sp.calls) != 1 {
-				t.Fatalf("Ensure = %s, %v, %d spawns", outcome, err, len(sp.calls))
+				t.Fatalf("Ensure = %s, %v, %d spawns (%s)", outcome, err, len(sp.calls), ensureFailureDetails(sp, logBuf))
 			}
 			waitDone(t, old)
 			if ep, err := ReadEndpoint(dir); err != nil || ep.Version != tc.to {
@@ -487,11 +522,11 @@ func TestEnsureHandoffAppliesAChangedLANMode(t *testing.T) {
 		}
 		t.Cleanup(old.Close)
 		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}}
-		opts := ensureOpts(dir, "0.48.0", sp.spawn)
+		opts, logBuf := positiveEnsureOpts(dir, "0.48.0", sp)
 		opts.LAN = lan
 		outcome, err := Ensure(context.Background(), opts)
 		if err != nil || outcome != OutcomeReplaced {
-			t.Fatalf("lan %v: Ensure = %s, %v", lan, outcome, err)
+			t.Fatalf("lan %v: Ensure = %s, %v (%s)", lan, outcome, err, ensureFailureDetails(sp, logBuf))
 		}
 		waitDone(t, old)
 		if want := ensureDaemonArgs(0, lan, 0, StartIntentReplace, false); len(sp.calls) != 1 || strings.Join(sp.calls[0], " ") != strings.Join(want, " ") {
@@ -502,7 +537,7 @@ func TestEnsureHandoffAppliesAChangedLANMode(t *testing.T) {
 			t.Fatalf("lan %v: new daemon health = %+v, %v", lan, info, err)
 		}
 		if outcome, err := Ensure(context.Background(), opts); err != nil || outcome != OutcomeRunning || len(sp.calls) != 1 {
-			t.Fatalf("lan %v: second Ensure = %s, %v, %d spawns", lan, outcome, err, len(sp.calls))
+			t.Fatalf("lan %v: second Ensure = %s, %v, %d spawns (%s)", lan, outcome, err, len(sp.calls), ensureFailureDetails(sp, logBuf))
 		}
 		sp.closeAll()
 	}
@@ -553,18 +588,18 @@ func TestEnsureEqualVersionBuildTimePolicy(t *testing.T) {
 		old := startBuiltDaemon(t, dir, "0.48.0", 1000)
 		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}}
 		defer sp.closeAll()
-		opts := ensureOpts(dir, "0.48.0", sp.spawn)
+		opts, logBuf := positiveEnsureOpts(dir, "0.48.0", sp)
 		opts.BuildTime = 2000
 		outcome, err := Ensure(context.Background(), opts)
 		if err != nil || outcome != OutcomeReplaced || len(sp.calls) != 1 {
-			t.Fatalf("Ensure = %s, %v, %d spawns; want replaced", outcome, err, len(sp.calls))
+			t.Fatalf("Ensure = %s, %v, %d spawns; want replaced (%s)", outcome, err, len(sp.calls), ensureFailureDetails(sp, logBuf))
 		}
 		waitDone(t, old)
 		// Neither the same build time nor the older build replaces the successor.
 		for _, bt := range []int64{2000, 1000, 0} {
 			opts.BuildTime = bt
 			if outcome, err := Ensure(context.Background(), opts); err != nil || outcome != OutcomeRunning || len(sp.calls) != 1 {
-				t.Fatalf("follow-up build_time=%d: Ensure = %s, %v, %d spawns", bt, outcome, err, len(sp.calls))
+				t.Fatalf("follow-up build_time=%d: Ensure = %s, %v, %d spawns (%s)", bt, outcome, err, len(sp.calls), ensureFailureDetails(sp, logBuf))
 			}
 		}
 	})
@@ -714,16 +749,16 @@ func TestEnsureExplicitReplacementIsOneShot(t *testing.T) {
 			old := startBuiltDaemon(t, dir, "0.48.0-dev", 2000, hash)
 			sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}}
 			defer sp.closeAll()
-			opts := ensureOpts(dir, "0.48.0", sp.spawn)
+			opts, logBuf := positiveEnsureOpts(dir, "0.48.0", sp)
 			opts.Replace, opts.ContentHash, opts.BuildTime = true, "same", 1000
 			outcome, err := Ensure(context.Background(), opts)
 			if err != nil || outcome != OutcomeReplaced || len(sp.calls) != 1 {
-				t.Fatalf("explicit Ensure = %s, %v, %d spawns", outcome, err, len(sp.calls))
+				t.Fatalf("explicit Ensure = %s, %v, %d spawns (%s)", outcome, err, len(sp.calls), ensureFailureDetails(sp, logBuf))
 			}
 			waitDone(t, old)
 			opts.Replace = false
 			if outcome, err := Ensure(context.Background(), opts); err != nil || outcome != OutcomeRunning || len(sp.calls) != 1 {
-				t.Fatalf("ordinary successor Ensure = %s, %v, %d spawns", outcome, err, len(sp.calls))
+				t.Fatalf("ordinary successor Ensure = %s, %v, %d spawns (%s)", outcome, err, len(sp.calls), ensureFailureDetails(sp, logBuf))
 			}
 		})
 	}
@@ -731,10 +766,10 @@ func TestEnsureExplicitReplacementIsOneShot(t *testing.T) {
 		dir := t.TempDir()
 		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}}
 		defer sp.closeAll()
-		opts := ensureOpts(dir, "0.48.0", sp.spawn)
+		opts, logBuf := positiveEnsureOpts(dir, "0.48.0", sp)
 		opts.Replace = true
 		if outcome, err := Ensure(context.Background(), opts); err != nil || outcome != OutcomeStarted || len(sp.calls) != 1 {
-			t.Fatalf("absent explicit Ensure = %s, %v, %d spawns", outcome, err, len(sp.calls))
+			t.Fatalf("absent explicit Ensure = %s, %v, %d spawns (%s)", outcome, err, len(sp.calls), ensureFailureDetails(sp, logBuf))
 		}
 	})
 	t.Run("newer core", func(t *testing.T) {
@@ -814,9 +849,10 @@ func TestEnsureReplacesAConcurrentlyStartedOlderDaemon(t *testing.T) {
 	// The first start loses the race to an older ws-mcp's daemon.
 	sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.47.0", "0.48.0"}}
 	defer sp.closeAll()
-	outcome, err := Ensure(context.Background(), ensureOpts(dir, "0.48.0", sp.spawn))
+	opts, logBuf := positiveEnsureOpts(dir, "0.48.0", sp)
+	outcome, err := Ensure(context.Background(), opts)
 	if err != nil || outcome != OutcomeReplaced || len(sp.calls) != 2 {
-		t.Fatalf("Ensure = %s, %v, %d spawns", outcome, err, len(sp.calls))
+		t.Fatalf("Ensure = %s, %v, %d spawns (%s)", outcome, err, len(sp.calls), ensureFailureDetails(sp, logBuf))
 	}
 	if ep, _ := ReadEndpoint(dir); ep.Version != "0.48.0" {
 		t.Fatalf("running daemon = %s, want 0.48.0", ep.Version)
@@ -898,9 +934,10 @@ func TestEnsureStartsOneWhenTheRecordedDaemonIsGone(t *testing.T) {
 	}
 	sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}}
 	defer sp.closeAll()
-	outcome, err := Ensure(context.Background(), ensureOpts(dir, "0.48.0", sp.spawn))
+	opts, logBuf := positiveEnsureOpts(dir, "0.48.0", sp)
+	outcome, err := Ensure(context.Background(), opts)
 	if err != nil || outcome != OutcomeStarted {
-		t.Fatalf("Ensure = %s, %v", outcome, err)
+		t.Fatalf("Ensure = %s, %v (%s)", outcome, err, ensureFailureDetails(sp, logBuf))
 	}
 	if ep, _ := ReadEndpoint(dir); ep.Token == "stale" || ep.PID != os.Getpid() {
 		t.Fatalf("endpoint = %+v", ep)
