@@ -535,6 +535,12 @@ type Runner struct {
 	perms              sync.Map          // reply-id -> *permissionSelection (when meta != nil)
 	hiredByReqMu       sync.Mutex
 	hiredByReq         map[string]string // request-id -> reply-id (when meta != nil)
+	// sessionRedirects caches durable Move redirect tombstones (source -> target
+	// reply-id) for O(1) lock-free reads on mailbox sends and revival checks.
+	// Writers serialize under sessionRedirectMu (never nested with mu or c.mu)
+	// and publish copy-on-write maps via atomic pointer swap.
+	sessionRedirectMu  sync.Mutex
+	sessionRedirects   atomic.Pointer[map[string]string]
 	durableRecords     *wsmeta.Store
 	durableRecordsErr  error
 	durableProjections sync.Map   // reply-id -> last published projection digest

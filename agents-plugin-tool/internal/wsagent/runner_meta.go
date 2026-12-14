@@ -87,6 +87,8 @@ func (r *Runner) SetMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 		}
 	}
 	r.hiredByReqMu.Unlock()
+
+	r.loadSessionRedirectsFromMeta(store)
 }
 
 func (r *Runner) persistSQLiteRecord(dir string, rec Record) error {

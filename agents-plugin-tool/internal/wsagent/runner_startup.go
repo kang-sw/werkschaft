@@ -226,6 +226,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		}
 	}
 	recordsPhase.Count("decoded", int64(len(all)))
+	r.mergeSessionRedirectsFromRecords(all)
 	// Startup record decoding has consumed all metadata from
 	// metaSnap; release it so the full snapshot can be collected.
 	r.metaSnap = nil
@@ -488,6 +489,7 @@ func (r *Runner) expireBeforeServing(open []Record, dead map[string]*admissionRe
 
 // loadClosed lists closed (or handed-off) record rec at Start.
 func (r *Runner) loadClosed(rec Record) {
+	r.mergeSessionRedirectFromRecord(rec)
 	closure := rec.DeadBindingClosure
 	dead := rec.ClosedAt != "" && closure != nil && closure.Reason != ""
 	if dead && rec.HolderID != "" {

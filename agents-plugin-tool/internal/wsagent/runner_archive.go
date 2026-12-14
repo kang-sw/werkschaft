@@ -180,7 +180,7 @@ func (r *Runner) AdoptArchived(id string) error {
 	if r.durableProcess(rec.Backend) {
 		rec = durableHistoryProjection(rec)
 	}
-	if rec.ClosedAt != "" || rec.handedOff() || r.archiveClosedBackend(rec.Backend) {
+	if rec.ClosedAt != "" || rec.handedOff() || rec.RetiredNonRecoverable || r.RetiredByMove(id) || r.archiveClosedBackend(rec.Backend) {
 		r.loadClosed(rec)
 	} else {
 		r.loadParked(rec)
