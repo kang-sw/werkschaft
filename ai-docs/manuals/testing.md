@@ -323,10 +323,12 @@ and check. Run the shard commands without that variable when you invoke them on
 their own.
 
 Unset `WS_RSRC_DEV_CHECKOUT` prevents live dev-daemon override leakage into
-golden/playbook tests; `WS_ALLOW_PLAYWRIGHT_SKIP=1` lets local Node-only
-`lite` shards skip unavailable Playwright when `CI` is unset (`ci-test-shard.sh`
-defaults it only when `CI` is truthy); `WS_SHARD_DEADLINE_SEC=2400` gives each
-shard run room beyond the 840s single-CI-shard default. Step 5 replaces monolithic `lite all`
+golden/playbook tests; `WS_SHARD_DEADLINE_SEC=2400` gives each shard run room
+beyond the 840s single-CI-shard default. The `lite` shards also pass
+`WS_ALLOW_PLAYWRIGHT_SKIP=1` so local Node-only review-sweep runs skip
+unavailable Playwright when `CI` is unset (`ci-test-shard.sh` defaults it
+only when `CI` is non-empty and not `"0"` or case-insensitive `"false"`).
+Step 5 replaces monolithic `lite all`
 with `lite wsdashboard+ws-mcp+wsagent+rest` (the 100 non-`mcp` packages) plus
 `lite mcp 0 2` and `lite mcp 1 2` (halves of `internal/mcp` via the batched
 `-timeout 8m` runner): this eliminates 101-package contention against serial
@@ -510,60 +512,64 @@ remains an accepted limitation.
 
 The opt-in `browser` build tag gates Playwright `*_browser_test.go` and
 Node-client tests in `internal/wsdashboard`, `internal/wswhiteboard`,
-`internal/mcp`, and `cmd/ws-mcp`. Default `go test` spawns no Node or
-Chromium. From the `agents-plugin-tool/` module root, use
-`go test -tags browser ./internal/wsdashboard -run '^TestAuditRowsClient$'` to
-target a specific browser test, or add `heavy,browser` when a targeted test
-also requires `heavy`.
+`internal/mcp`, and `cmd/ws-mcp`. Default `go test` excludes `browser`-tagged
+files, so it runs none of those Playwright or Node-client cases. From the
+`agents-plugin-tool/` module root, target a Playwright-backed test with
+`PLAYWRIGHT_BROWSERS_PATH="$HOME/Library/Caches/ms-playwright" go test -tags browser ./internal/wsdashboard -run '^TestTicketMapGraphBrowser$'`
+when a fixture isolates `HOME`, or add `heavy,browser` when a test also requires
+`heavy`.
 
-- **Shared Playwright resolution (`internal/wstestutil/playwright.go`):**
-  - `wstestutil.RequirePlaywright(t)` resolves Playwright from
-    `WS_PLAYWRIGHT_MODULE` first, then scans `filepath.SplitList(os.Getenv("NODE_PATH"))`
-    for `<dir>/playwright` (`package.json` or `index.js`).
-  - `wstestutil.RequirePlaywrightEnv(t, envNames...)` checks custom override
-    variables (such as `CODE_BLOCK_PLAYWRIGHT_MODULE` or
-    `WS_VIEWED_PERF_PLAYWRIGHT`) in order before `WS_PLAYWRIGHT_MODULE` and
-    `NODE_PATH`.
-  - On resolution, both helpers call `t.Setenv` to export `WS_PLAYWRIGHT_MODULE`
-    (and `envNames[0]` when provided) if currently empty, without overwriting
-    existing values such as `testdata/localhost-cookie.cjs`.
-  - **Fail-loud default & explicit skip:** An explicitly set but missing/invalid
-    path always fails via `t.Fatalf` regardless of `WS_ALLOW_PLAYWRIGHT_SKIP`.
-    When neither explicit env nor `NODE_PATH` resolves Playwright, the helpers
-    fail via `t.Fatalf` unless `WS_ALLOW_PLAYWRIGHT_SKIP=1` is set (which calls
-    `t.Skip`). `.github/workflows/ws-mcp-ci.yml` (`test`, `lite`, `long-ubuntu`,
-    `long-windows`) sets `WS_ALLOW_PLAYWRIGHT_SKIP: "1"`, and
-    `scripts/ci-test-shard.sh` exports `WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"`
-    only when `CI` is truthy (non-empty and not `"0"` or `"false"`, matching
-    Go's `CI` truthiness), keeping local non-CI runs fail-loud by default.
-  - **Mixed Node suites:** `wstestutil.LookupPlaywright(t)` shares the same
-    lookup, `t.Setenv` export, and explicit-bad-path failure, but returns
-    `("", false)` when unresolved so pure-Node VM tests still run.
-  - **Ordering, `HOME` isolation, and `t.Parallel()`:** Do **not** call
-    `RequirePlaywright`, `RequirePlaywrightEnv`, or `LookupPlaywright` under
-    `t.Parallel()` (their `t.Setenv` calls panic). Keep `testing.Short()` and
-    opt-in acceptance gates (`WS_CAMERA_LEGACY_BUNDLE`, `WS_VRM0_SAMPLE`/
-    `WS_VRM1_SAMPLE`, `WS_HIRE_CAPTURE_SHOTS`, `WS_SHADER_VISUAL_DIR`) ahead of
-    `RequirePlaywright(t)`. Call `RequirePlaywright(t)` and resolve/export
-    `PLAYWRIGHT_BROWSERS_PATH` **before** overwriting `HOME` with `t.TempDir()`
-    or starting cookie-wrapping fixtures (`registerLocalhostTestDaemon`).
-  - **Optional `WS_VIEWED_PERF_CHROMIUM`:** When unset, `viewed-performance.cjs`
-    and `history-width.cjs` use Playwright's default bundled Chromium; when set
-    to a non-absolute or missing path, the Go tests fail via `t.Fatalf`
-    regardless of `WS_ALLOW_PLAYWRIGHT_SKIP`.
-- **Static guards (`TestBrowserTagGuard`, `TestPlaywrightResolutionGuard`):**
-  New Node-spawning tests must require `browser` (`TestBrowserTagGuard` in
-  `internal/wsdashboard/browser_tag_guard_test.go`).
-  `TestPlaywrightResolutionGuard` (`internal/wstestutil/playwright_guard_test.go`)
-  rejects any Go function body (including closures) in `*_test.go` (exempting
-  `internal/wstestutil/`, `browser_tag_guard_test.go`, and
-  `localhost_cookie_helper_test.go`) that both reads `os.Getenv` on
-  `WS_PLAYWRIGHT_MODULE`, `CODE_BLOCK_PLAYWRIGHT_MODULE`, or
-  `WS_VIEWED_PERF_PLAYWRIGHT` and calls `t.Skip`/`t.Skipf`/`t.SkipNow`. JS-level
-  `skip: !process.env.WS_PLAYWRIGHT_MODULE` gates are outside this Go AST
-  guard's reach. CI and review-sweep shard lanes include `browser` tests in
-  both full and lite selectors (`scripts/ci-test-shard.sh`) to preserve
-  module-wide coverage.
+`wstestutil.RequirePlaywright(t)` (`internal/wstestutil/playwright.go`) resolves
+Playwright from `WS_PLAYWRIGHT_MODULE` first and otherwise scans
+`filepath.SplitList(os.Getenv("NODE_PATH"))` for `<dir>/playwright` containing
+`package.json` or `index.js`. `wstestutil.RequirePlaywrightEnv(t, envNames...)`
+checks custom overrides such as `CODE_BLOCK_PLAYWRIGHT_MODULE` or
+`WS_VIEWED_PERF_PLAYWRIGHT` in order before `WS_PLAYWRIGHT_MODULE` and
+`NODE_PATH`. On resolution, both helpers call `t.Setenv` to export
+`WS_PLAYWRIGHT_MODULE` (and `envNames[0]` when provided) only when empty,
+leaving existing overrides such as `testdata/localhost-cookie.cjs` untouched.
+Child scripts and callers should pass absolute override paths because nonempty
+relative values are preserved verbatim in the environment.
+
+An explicitly set but missing or invalid path always fails via `t.Fatalf`
+regardless of `WS_ALLOW_PLAYWRIGHT_SKIP`. When neither an explicit variable nor
+`NODE_PATH` resolves Playwright, the helpers fail via `t.Fatalf` unless
+`WS_ALLOW_PLAYWRIGHT_SKIP=1` is set to call `t.Skip`.
+`.github/workflows/ws-mcp-ci.yml` (`test`, `lite`, `long-ubuntu`,
+`long-windows`) sets `WS_ALLOW_PLAYWRIGHT_SKIP` to `"1"`, and
+`scripts/ci-test-shard.sh` exports
+`WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"` only when `CI` is
+truthy (non-empty and not `"0"` or case-insensitive `"false"`), keeping local
+non-CI runs fail-loud by default. For mixed Node suites like
+`TestUserCommandClientSuites`, `wstestutil.LookupPlaywright(t)` shares the
+same lookup, `t.Setenv` export, and invalid-path failure, returning `("", false)`
+when unresolved so pure-Node VM cases still run.
+
+Never call `RequirePlaywright`, `RequirePlaywrightEnv`, or `LookupPlaywright`
+under `t.Parallel()` because their `t.Setenv` calls panic. Keep
+`testing.Short()` and opt-in acceptance gates (`WS_CAMERA_LEGACY_BUNDLE`,
+`WS_VRM0_SAMPLE`/`WS_VRM1_SAMPLE`, `WS_HIRE_CAPTURE_SHOTS`,
+`WS_SHADER_VISUAL_DIR`) ahead of `RequirePlaywright(t)`. Resolve
+`RequirePlaywright(t)` and `PLAYWRIGHT_BROWSERS_PATH` before overwriting `HOME`
+with `t.TempDir()` or starting cookie-wrapping fixtures
+(`registerLocalhostTestDaemon`). In `internal/wswhiteboard`,
+`WS_VIEWED_PERF_CHROMIUM` is optional. Leaving it unset lets
+`viewed-performance.cjs` and `history-width.cjs` launch Playwright's bundled
+Chromium, whereas setting a non-absolute or missing path fails via `t.Fatalf`
+regardless of `WS_ALLOW_PLAYWRIGHT_SKIP`.
+
+New Node-spawning tests must require `browser` (`TestBrowserTagGuard` in
+`internal/wsdashboard/browser_tag_guard_test.go`).
+`TestPlaywrightResolutionGuard` (`internal/wstestutil/playwright_guard_test.go`)
+rejects any Go function body or closure in `*_test.go` (exempting
+`internal/wstestutil/`, `browser_tag_guard_test.go`, and
+`localhost_cookie_helper_test.go`) that both reads `os.Getenv` on
+`WS_PLAYWRIGHT_MODULE`, `CODE_BLOCK_PLAYWRIGHT_MODULE`, or
+`WS_VIEWED_PERF_PLAYWRIGHT` and calls `t.Skip`, `t.Skipf`, or `t.SkipNow`.
+JS-level `skip` gates on `process.env.WS_PLAYWRIGHT_MODULE` remain outside this
+Go AST guard's reach. CI and review-sweep shard lanes include `browser` tests in
+both full and lite selectors (`scripts/ci-test-shard.sh`) to preserve
+module-wide coverage.
 
 ### Routine per-ticket frontend verification (fast-verification first)
 
