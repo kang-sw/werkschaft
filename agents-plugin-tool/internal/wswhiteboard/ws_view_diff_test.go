@@ -485,3 +485,34 @@ func TestWSViewDiffListContainerChanges(t *testing.T) {
 		t.Fatalf("author metadata on list fabricated diff: %+v", got)
 	}
 }
+
+func TestWSViewDiffChartOpaque(t *testing.T) {
+	old := `<ws:view><v:card>keep</v:card><v:chart title="Latency" height="360" data-wsv-chart-idx="99">{"title":"a < b & c > d <p>old</p>","data":{"values":[{"x":1}]}}</v:chart></ws:view>`
+	cur := strings.Replace(old, `<p>old</p>`, `<p>new</p>`, 1)
+	d := assertWSViewDiff(t, old, cur, [3]int{0, 1, 0}, "mod:v:chart[0]")
+	if d.Items[0].WordDiff || len(d.Items[0].Words) != 0 {
+		t.Fatalf("chart diff should be atomic, got %+v", d.Items[0])
+	}
+	wantNone(t, d.Items[0].Old, "data-wsv-chart-idx")
+	wantAll(t, d.Items[0].Old, "<pre>&lt;v:chart", template.HTMLEscapeString(`"a < b & c > d <p>old</p>"`), `&lt;/v:chart&gt;`)
+
+	// Removal snapshot must also preserve raw chart JSON without data-wsv-chart-idx.
+	removed := `<ws:view><v:card>keep</v:card></ws:view>`
+	d = assertWSViewDiff(t, old, removed, [3]int{0, 0, 1}, "del:v:card[0]")
+	wantNone(t, d.Items[0].Old, "data-wsv-chart-idx")
+	wantAll(t, d.Items[0].Old, "<pre>&lt;v:chart", template.HTMLEscapeString(`"a < b & c > d <p>old</p>"`))
+
+	// Whitespace/JSON formatting change inside <v:chart> must still be detected as a modification,
+	// and author-supplied data-wsv-chart-idx alone must not fabricate a diff.
+	spoofOnly := strings.Replace(old, ` data-wsv-chart-idx="99"`, "", 1)
+	if got := diffWSView(old, spoofOnly, nil, "test"); got == nil || len(got.Items) != 0 {
+		t.Fatalf("spoofed data-wsv-chart-idx fabricated diff: %+v", got)
+	}
+	reformatted := strings.Replace(spoofOnly, `"x":1`, `"x": 1`, 1)
+	assertWSViewDiff(t, spoofOnly, reformatted, [3]int{0, 1, 0}, "mod:v:chart[0]")
+
+	// Self-closing chart before a full chart must not swallow the intervening markup.
+	mixed := `<ws:view><v:chart title="Empty" data-wsv-chart-idx="7"/><p>old</p><v:chart title="Real">{"mark":"bar"}</v:chart></ws:view>`
+	mixedCur := strings.Replace(mixed, "<p>old</p>", "<p>new</p>", 1)
+	assertWSViewDiff(t, mixed, mixedCur, [3]int{0, 1, 0}, "mod:p[0]")
+}

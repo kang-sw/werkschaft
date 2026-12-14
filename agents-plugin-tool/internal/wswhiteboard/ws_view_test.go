@@ -974,3 +974,60 @@ func TestWSViewChartFlagAndScriptInjection(t *testing.T) {
 	wantNone(t, realFrames[0]["data-srcdoc"], realAssets.chartJSFile.name, "wb-vega-lite-")
 	wantAll(t, realFrames[1]["data-srcdoc"], `<script src="`+realAssets.chartJSFile.name+`"></script><script src="`+realAssets.viewJSFile.name+`"></script>`)
 }
+
+func TestWSViewChartBodyPreservedVerbatim(t *testing.T) {
+	const ref = `<ws:wref q="123"/>`
+	const act = `<ws:act id="act-1" label="Run"/>`
+	chartJSON := `{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "*bold* _em_ $x^2$ ` + "`inline`" + ` <v:node for=\"A\"> ` + ref + ` ` + act + ` <!-- not a comment --> <a>1 < 2</a>",
+  "data": {
+    "values": [
+      { "phase": "Parse < 1", "ms": 12 },
+      { "phase": "Render $y$", "ms": 28 }
+    ]
+  },
+  "mark": "bar",
+  "encoding": {
+    "x": { "field": "phase", "type": "nominal" },
+    "y": { "field": "ms", "type": "quantitative" }
+  }
+}`
+
+	outsideSrc := "<ws:view>\n<v:chart title=\"Latency\" height=\"360\">\n" + chartJSON + "\n</v:chart>\n" + ref + "\n</ws:view>"
+	pOutside := &pageData{View: View{References: NewReferenceLookup(wrefState())}}
+	gotOutside := capturedView(t, string(pOutside.renderPanel(EntryView{Entry: Entry{ID: "c-out", Text: outsideSrc}})))
+	if !pOutside.viewChart || pOutside.viewMermaid || pOutside.viewMath {
+		t.Fatalf("outside flags chart=%t mermaid=%t math=%t", pOutside.viewChart, pOutside.viewMermaid, pOutside.viewMath)
+	}
+	wantOutside := strings.Replace(outsideSrc, "\n"+ref+"\n", "\n"+wrefQ(123, "plan")+"\n", 1)
+	if gotOutside != wantOutside {
+		t.Fatalf("outside <v:chart> body altered:\n%s\nwant:\n%s", gotOutside, wantOutside)
+	}
+
+	insideSrc := "<ws:view>\n  <v:article title=\"Perf\">\n    Intro **markdown** and " + ref + ".\n\n    <v:chart title=\"Latency\" height=\"auto\">\n" + chartJSON + "\n    </v:chart>\n\n    Outro *markdown* and " + ref + ".\n  </v:article>\n</ws:view>"
+	pInside := &pageData{View: View{References: NewReferenceLookup(wrefState())}}
+	gotInside := capturedView(t, string(pInside.renderPanel(EntryView{Entry: Entry{ID: "c-in", Text: insideSrc}})))
+	if !pInside.viewChart || pInside.viewMermaid || pInside.viewMath {
+		t.Fatalf("inside flags chart=%t mermaid=%t math=%t", pInside.viewChart, pInside.viewMermaid, pInside.viewMath)
+	}
+	chip := wrefQ(123, "plan")
+	wantAll(t, gotInside,
+		"<v:chart title=\"Latency\" height=\"auto\">\n"+chartJSON+"\n    </v:chart>",
+		"<p>Intro <strong>markdown</strong> and "+chip+".</p>",
+		"<p>Outro <em>markdown</em> and "+chip+".</p>",
+	)
+	// Reply pipeline must also keep chart body verbatim while rendering surrounding article prose.
+	frames := replyViewFrames(t, string(RenderText(insideSrc, TextTargets{
+		HTML:       true,
+		ViewKey:    "reply:chart-verbatim:0",
+		References: NewReferenceLookup(wrefState()),
+	})))
+	if len(frames) != 1 {
+		t.Fatalf("reply frames=%d", len(frames))
+	}
+	gotReply := capturedView(t, frames[0]["data-srcdoc"])
+	if gotReply != gotInside {
+		t.Fatalf("reply vs panel mismatch:\n%s\nwant:\n%s", gotReply, gotInside)
+	}
+}

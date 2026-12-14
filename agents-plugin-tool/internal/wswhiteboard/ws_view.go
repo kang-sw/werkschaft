@@ -208,6 +208,28 @@ func stackDiagramSource(stack []string) bool {
 	return inDiagram
 }
 
+// stackChartSource reports whether the stack is inside an active <v:chart>
+// raw JSON body. Unlike v:mermaid, <v:chart> has no nested v:* children.
+func stackChartSource(stack []string) bool {
+	inDiagram := false
+	for _, tag := range stack {
+		if isLiteralHTMLTag(tag) {
+			return false
+		}
+		switch tag {
+		case "v:mermaid":
+			inDiagram = true
+		case "v:node", "v:scene", "v:beat":
+			inDiagram = false
+		case "v:chart":
+			if !inDiagram {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func tokenizerHasNonEmptyAttr(z *xhtml.Tokenizer, hasAttr bool, want string) bool {
 	for hasAttr {
 		var k, v []byte
@@ -256,7 +278,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, bool
 	var articleCtx *viewArticleCtx
 	last, mermaid, math, chart := 0, false, false, false
 	for i := 0; i < len(source); {
-		if !stackHasLiteral(stack) && !stackDiagramSource(stack) {
+		if !stackHasLiteral(stack) && !stackDiagramSource(stack) && !stackChartSource(stack) {
 			if i == 0 || source[i-1] == '\n' {
 				if next := scanFencedCode(source, i, len(source)); next > 0 {
 					i = next
@@ -284,6 +306,28 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, bool
 		}
 		literal := stackHasLiteral(stack)
 		inDiagramSource := stackDiagramSource(stack)
+		inChartSource := stackChartSource(stack)
+		if !literal && !inDiagramSource && inChartSource {
+			if i+1 < len(source) && source[i+1] == '/' {
+				z := xhtml.NewTokenizer(strings.NewReader(source[i:]))
+				if z.Next() == xhtml.EndTagToken {
+					name, _ := z.TagName()
+					if string(name) == "v:chart" {
+						controls.observe(z.Token())
+						for j := len(stack) - 1; j >= 0; j-- {
+							if stack[j] == "v:chart" {
+								stack = stack[:j]
+								break
+							}
+						}
+						i += len(z.Raw())
+						continue
+					}
+				}
+			}
+			i++
+			continue
+		}
 		escaped := false
 		for j := i - 1; j >= 0 && source[j] == '\\'; j-- {
 			escaped = !escaped
@@ -368,7 +412,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, bool
 					last = i
 					continue
 				}
-				if tt != xhtml.SelfClosingTagToken && !voidTags[tag] {
+				if tt != xhtml.SelfClosingTagToken && !voidTags[tag] && (tag != "v:chart" || (!literal && !inDiagramSource)) {
 					stack = append(stack, tag)
 				}
 			}
@@ -435,7 +479,7 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 		if pos <= segStart {
 			return
 		}
-		if stackDiagramSource(vstack) {
+		if stackDiagramSource(vstack) || stackChartSource(vstack) {
 			out.WriteString(s[segStart:pos])
 		} else {
 			keepSingleP := stopAtArticleClose
@@ -446,6 +490,30 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 		}
 	}
 	for i := start; i < end; {
+		if stackChartSource(vstack) {
+			if s[i] == '<' && i+1 < end && s[i+1] == '/' {
+				z := xhtml.NewTokenizer(strings.NewReader(s[i:end]))
+				if z.Next() == xhtml.EndTagToken {
+					name, _ := z.TagName()
+					if string(name) == "v:chart" {
+						rawLen := len(z.Raw())
+						flush(i)
+						out.WriteString(s[i : i+rawLen])
+						for j := len(vstack) - 1; j >= 0; j-- {
+							if vstack[j] == "v:chart" {
+								vstack = vstack[:j]
+								break
+							}
+						}
+						i += rawLen
+						segStart = i
+						continue
+					}
+				}
+			}
+			i++
+			continue
+		}
 		if stackDiagramSource(vstack) {
 			if s[i] != '<' {
 				i++

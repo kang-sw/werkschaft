@@ -21,6 +21,9 @@ func TestViewSchemaValid(t *testing.T) {
 		"<v:row><v:kv k='Speed' v='42'/><v:metric value='42'/></v:row>",
 		"<v:compare><v:card><v:metric value='42'/></v:card></v:compare>",
 		"<v:row><v:badge tone='blue' ws-set='a=b' ws-toggle='a' active-when='a=b'>Hi</v:badge></v:row>",
+		`<v:chart title='Latency' height='auto'>{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","data":{"values":[{"a":"x < y $100 ` + "`code`" + ` <!--","b":1}]},"mark":"bar"}</v:chart>`,
+		`<v:chart height='360'>{"$schema":"https://vega.github.io/schema/vega-lite/v6.0.1.json","data":{"values":[{"a":1}]},"mark":"line"}</v:chart>`,
+		`<v:article><v:row><v:chart>{"data":{"values":[{"url":"https://example.com","b":"$x$ ` + "`k`" + `"}]},"mark":"bar"}</v:chart></v:row></v:article>`,
 	} {
 		if got := viewSchemaWarnings("<ws:view>" + body + "</ws:view>"); len(got) != 0 {
 			t.Errorf("%s: %v", body, got)
@@ -44,6 +47,17 @@ func TestViewSchemaDiagnostics(t *testing.T) {
 		{"<v:tab/>", "requires parent"},
 		{"<v:beat focus='A'>Body</v:beat>", "ignores attribute focus"},
 		{"<v:mermaid>flowchart LR\nA-->B<v:beat num='1'>Body</v:beat></v:mermaid>", "ignores attribute num"},
+		{"<v:chart title='Chart' bad='1'>{\"mark\":\"bar\"}</v:chart>", "ignores attribute bad"},
+		{"<v:chart height='0'>{\"mark\":\"bar\"}</v:chart>", "height must be"},
+		{"<v:chart height='-10'>{\"mark\":\"bar\"}</v:chart>", "height must be"},
+		{"<v:chart height='360px'>{\"mark\":\"bar\"}</v:chart>", "height must be"},
+		{"<v:chart></v:chart>", "is empty"},
+		{"<v:chart>{bad json</v:chart>", "invalid JSON"},
+		{"<v:chart>[1,2,3]</v:chart>", "top-level object"},
+		{"<v:chart>{\"$schema\":\"https://vega.github.io/schema/vega/v5.json\",\"mark\":\"bar\"}</v:chart>", "$schema must be a Vega-Lite"},
+		{"<v:chart>{\"data\":{\"url\":\"https://example.com/data.json\"},\"mark\":\"bar\"}</v:chart>", "forbids external data.url"},
+		{"<v:chart>{\"layer\":[{\"data\":{\"url\":\"/local.json\"},\"mark\":\"bar\"}]}</v:chart>", "forbids external data.url"},
+		{"<v:chart>{\"datasets\":{\"d\":{\"url\":\"https://example.com/d.json\"}},\"mark\":\"bar\"}</v:chart>", "forbids external data.url"},
 	} {
 		got := strings.Join(viewSchemaWarnings("<ws:view>"+tc.body+"</ws:view>"), "\n")
 		if !strings.Contains(got, tc.want) {
@@ -59,6 +73,7 @@ func TestViewSchemaLiteralImmunity(t *testing.T) {
 		" <ws:view>" + bad + "</ws:view>",
 		"```html\n<ws:view>" + bad + "</ws:view>\n```",
 		"<ws:view><v:mermaid>flowchart LR\nA[\"" + bad + "\"]-->B</v:mermaid></ws:view>",
+		"<ws:view><v:chart>{\"title\":\"" + bad + "\",\"data\":{\"values\":[{\"a\":\"<v:bogus/> `unclosed $x\"}]}}</v:chart></ws:view>",
 		"<ws:view><v:article>\n```html\n" + bad + "\n```\n\nInline `" + bad + "`\n</v:article></ws:view>",
 		"<ws:view><!-- " + bad + " --></ws:view>",
 	} {
@@ -129,5 +144,30 @@ A-->B</v:mermaid>`,
 		if got := viewSchemaWarnings("<ws:view><v:row>" + child + "</v:row></ws:view>"); len(got) == 0 {
 			t.Errorf("empty child did not warn: %s", child)
 		}
+	}
+}
+
+func TestViewSchemaChartAdvisoriesAndStackSafety(t *testing.T) {
+	// Self-closing <v:chart/> yields only the empty-body advisory with no stack corruption.
+	got := viewSchemaWarnings(`<ws:view><v:row><v:chart title="Empty"/></v:row></ws:view>`)
+	if len(got) != 1 || !strings.Contains(got[0], "<v:chart> is empty") {
+		t.Fatalf("self-closing chart warnings = %v", got)
+	}
+
+	// Backticks, $, and "<" inside chart JSON inside <v:article> must not corrupt stack or scan as code/math.
+	articleChart := `<ws:view><v:article title="Perf"><v:row><v:chart title="Rates" height="280">{"data":{"values":[{"k":"a < b $10 ` + "`x`" + ` <!--","v":1}]},"mark":"bar"}</v:chart></v:row></v:article></ws:view>`
+	if got := viewSchemaWarnings(articleChart); len(got) != 0 {
+		t.Fatalf("unexpected warnings for valid article chart: %v", got)
+	}
+
+	// Chart advisories never block Apply storage and preserve authored bytes untouched.
+	st := &State{}
+	badChart := `<ws:view><v:chart height="tall">{"data":{"url":"https://evil.example/a.json"}}</v:chart></ws:view>`
+	out, problems := Apply(st, panelXML("chart-lint", "test", "<wb:raw>"+badChart+"</wb:raw>"), Env{Now: time.Unix(0, 0)})
+	if len(problems) > 0 || out.Accepted == 0 || len(out.Warnings) < 2 {
+		t.Fatalf("expected non-blocking warnings, got out=%+v problems=%v", out, problems)
+	}
+	if !strings.Contains(st.Topics[0].Entries[0].Text, badChart) {
+		t.Fatal("authored chart source changed on advisory warning")
 	}
 }
