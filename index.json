@@ -613,7 +613,14 @@
       }
     },
     "261215-fix-lock-monitor-unacquired-timing-and-test-wake-isolation": {
-      "registered_at": "2026-12-14T22:05:42Z"
+      "registered_at": "2026-12-14T22:05:42Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T22:25:40Z"
+      }
     },
     "261215-fix-parked-child-maybepark-worktree-release-race": {
       "registered_at": "2026-12-14T21:48:45Z",
