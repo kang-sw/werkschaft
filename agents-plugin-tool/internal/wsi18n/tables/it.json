@@ -3464,6 +3464,7 @@
   "js.remote.text.이력 누락 배너 닫기": "Chiudi avviso di cronologia incompleta",
   "js.remote.text.이미 서버별 Worker를 쓰는 PC를 위한 기존 방식입니다. 새로 시작한다면 위의 계정 릴레이를 권장합니다.": "Metodo precedente per i PC che usano già un proprio Worker. Per iniziare da zero, è consigliato il relay dell’account sopra.",
   "js.remote.text.이미지 크게 보기: {0}": "Visualizza immagine: {0}",
+  "js.remote.text.인터랙티브 카드": "Scheda interattiva",
   "js.remote.text.일시정지 중에는 계정의 모든 서버에서 메시 메일이 전송되지 않습니다.": "Durante la pausa nessun server dell'account invia posta del mesh.",
   "js.remote.text.일시정지 중에는 계정의 모든 서버에서 메시 메일이 전송되지 않습니다. 승인 권한이 있는 서버나 기기에서만 재개할 수 있습니다.": "Durante la pausa nessun server dell'account invia posta del mesh. Solo un server o dispositivo con autorità di approvazione può riprendere.",
   "js.remote.text.일시정지됨": "In pausa",
