@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 
 const (
 	agyHostedSessionEnvPrefix = "WS_HOSTED_SESSION"
+	agyPWDEnvName             = "PWD"
 	agyShardWakeJitterMin     = 10 * time.Millisecond
 	agyShardWakeJitterMax     = 50 * time.Millisecond
 	maxAgyShardSlotGates      = 1024
@@ -36,20 +38,38 @@ var agyShardGates struct {
 }
 
 // agyShardEligible reports whether spec and its resolved environment may run
-// through the opt-in AGY ACP single-process shard pool (Phase 1: fresh
-// non-ephemeral workers/subagents only, without tracing or incompatible
-// per-session overrides).
+// through the opt-in AGY ACP single-process shard pool (fresh non-ephemeral
+// workers, subagents, and hosted leads carrying at most standard hosted-session
+// overrides, without tracing or incompatible per-session overrides).
 func agyShardEligible(spec StartSpec, env []string) bool {
-	if spec.Ephemeral || spec.Lead != nil || spec.Holder == nil || spec.Holder.id != "" {
+	if spec.Ephemeral || spec.Holder == nil || spec.Holder.id != "" {
 		return false
 	}
 	if !spec.Holder.shardEnabled || spec.Holder.http2Capture != nil {
 		return false
 	}
+	if spec.Lead != nil {
+		if spec.Lead.FrameTrace != "" || !agyLeadEnvOnlyStandard(spec.Lead.Env) {
+			return false
+		}
+	}
 	if _, ok := spec.Holder.host.(wsholder.ShardHost); !ok {
 		return false
 	}
 	return !agyEnvHasHTTP2Debug(env)
+}
+
+// agyLeadEnvOnlyStandard reports whether Lead.Env contains at most an optional
+// subset of the exact standard hosted-session identity keys.
+func agyLeadEnvOnlyStandard(env map[string]string) bool {
+	for name := range env {
+		switch name {
+		case EnvHostedSession, EnvHostedSessionKey, EnvHostedSessionRow:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func agyEnvHasHTTP2Debug(env []string) bool {
@@ -76,19 +96,27 @@ func agyShardLaunchArgs(pre []string, slotHome string) []string {
 	return append(args, agySlotArgs(slotHome)...)
 }
 
-// agyScrubHostedSessionEnv removes any WS_HOSTED_SESSION* environment variables
-// case-insensitively before hashing a shard profile or spawning a shared host.
+// agyScrubHostedSessionEnv removes any WS_HOSTED_SESSION* and PWD environment
+// variables case-insensitively before hashing a shard profile or spawning a
+// shared host.
 func agyScrubHostedSessionEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
-		if len(name) >= len(agyHostedSessionEnvPrefix) &&
-			strings.EqualFold(name[:len(agyHostedSessionEnvPrefix)], agyHostedSessionEnvPrefix) {
+		if agyIsScrubbedShardEnvKey(name) {
 			continue
 		}
 		out = append(out, kv)
 	}
 	return out
+}
+
+func agyIsScrubbedShardEnvKey(name string) bool {
+	if strings.EqualFold(name, agyPWDEnvName) {
+		return true
+	}
+	return len(name) >= len(agyHostedSessionEnvPrefix) &&
+		strings.EqualFold(name[:len(agyHostedSessionEnvPrefix)], agyHostedSessionEnvPrefix)
 }
 
 // agyShardNeutralDir returns a permanent, absolute, non-worktree directory for
@@ -115,8 +143,11 @@ func agyShardProfile(argv []string, slotHome string, env []string) string {
 	envMap := make(map[string]string, len(env))
 	for _, kv := range env {
 		name, val, ok := strings.Cut(kv, "=")
-		if !ok || name == "" {
+		if !ok || name == "" || agyIsScrubbedShardEnvKey(name) {
 			continue
+		}
+		if runtime.GOOS == "windows" {
+			name = strings.ToUpper(name)
 		}
 		envMap[name] = val
 	}

@@ -438,6 +438,10 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	var startCredGen uint64
 	if !attach {
 		startCredGen = c.r.slotCredGen(rec.Backend, spec.AccountSlotID)
+		if spec.Holder != nil {
+			spec.Holder.shardEnabled = c.shardEnabled
+			spec.Holder.credGen = startCredGen
+		}
 	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {
