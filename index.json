@@ -568,6 +568,9 @@
     "261215-fix-wslock-darwin-churn-and-waiter-poisoning": {
       "registered_at": "2026-12-14T21:49:26Z"
     },
+    "261215-refactor-browser-playwright-helper-and-fail-loud": {
+      "registered_at": "2026-12-14T21:49:40Z"
+    },
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
       "registered_at": "2026-12-14T21:49:20Z"
     }
