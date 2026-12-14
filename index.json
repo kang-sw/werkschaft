@@ -654,7 +654,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T22:15:16Z"
+        "touched_at": "2026-12-14T22:16:06Z",
+        "impl": {
+          "branch": "impl/develop/ought-tacky-gap"
+        }
       }
     },
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
