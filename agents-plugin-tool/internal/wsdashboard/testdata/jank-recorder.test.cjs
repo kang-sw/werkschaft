@@ -144,6 +144,8 @@ function loadJankEnv(opts = {}) {
     PerformanceObserver: opts.noObserver ? undefined : FakePerformanceObserver,
     document: doc,
     location: { pathname: opts.pathname || '/shell', origin: 'http://127.0.0.1:8080' },
+    fetch: opts.fetch,
+    AbortController: opts.AbortController,
     window: null,
     wsSourceMap: opts.sourceMap || null,
     WsToast: { show(msg) { toasts.push(msg); } },
@@ -180,8 +182,12 @@ function loadJankEnv(opts = {}) {
 }
 
 test('dashboard-jank.js preserves strict zero-IO, zero-timer, zero-layout-read invariants', () => {
-  assert.doesNotMatch(jankSource, /\bsetInterval\b|\bsetTimeout\b/);
-  assert.doesNotMatch(jankSource, /\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b|\bfetch\b|\bXMLHttpRequest\b/);
+  assert.doesNotMatch(jankSource, /\bsetInterval\b|\bsetTimeout\b|\brequestAnimationFrame\b/);
+  assert.doesNotMatch(jankSource, /\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b|\bXMLHttpRequest\b|\bEventSource\b|\bWebSocket\b/);
+  // The only network I/O is the on-demand Latency Log snapshot/clear request.
+  assert.equal((jankSource.match(/\bfetch\(/g) || []).length, 1);
+  assert.match(jankSource, /var LATENCY_LOG_PATH = "\/api\/self\/latency-log";/);
+  assert.match(jankSource, /fetch\(LATENCY_LOG_PATH, init\)/);
   assert.doesNotMatch(jankSource, /\bgetBoundingClientRect\b|\bgetClientRects\b|\boffsetHeight\b|\boffsetWidth\b|\bscrollHeight\b|\bgetComputedStyle\b/);
   assert.doesNotMatch(jankSource, /new\s+Error\s*\(/);
 });
@@ -946,4 +952,262 @@ test('only structured DOM invokers retain crumb-free minor frames and relay as a
   assert.equal(recent.length,16);recent[0].target.class='mutated';
   assert.equal(receiver.WsJank.getMinorStats().recent[0].target.class,'wsc-editor');
   assert.equal(JSON.parse(receiver.WsJank.formatJSON()).schema,'wsdashboard.jank.v1');
+});
+
+// ---- Latency Log: Server tab (GET/DELETE /api/self/latency-log on demand) ----
+
+function fakeFetch(handler) {
+  const calls = [];
+  const fn = (url, init) => {
+    const call = { url, init: init || {}, method: (init && init.method) || 'GET' };
+    calls.push(call);
+    return Promise.resolve(handler(call, calls.length - 1));
+  };
+  fn.calls = calls;
+  return fn;
+}
+
+function httpResponse(status, body) {
+  return { status, ok: status >= 200 && status < 300, statusText: status === 200 ? 'OK' : 'Failure ' + status,
+    json: () => (body === undefined ? Promise.reject(new SyntaxError('bad json')) : Promise.resolve(body)) };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+async function flush() {
+  for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
+}
+
+const SERVER_ENTRY = { route: '/s/{session}/fragment', method: 'GET', status: 200, duration_ms: 512,
+  completed_at: '2026-12-14T07:00:00.123Z', completed_at_ms: 1765695600123, session_label: 'lead-a', query: 'secret=1' };
+
+function snapshot(entries) {
+  return { threshold_ms: 400, capacity: 10, entries };
+}
+
+function modalParts(env) {
+  const scrim = env.body.querySelector('.d-jank-scrim');
+  const dialog = scrim.querySelector('.d-jank-modal');
+  const btns = scrim.querySelectorAll('.d-jank-btn');
+  const tabs = scrim.querySelectorAll('.d-jank-tab');
+  return { scrim, dialog, copyMd: btns[0], copyJson: btns[1], clear: btns[2], close: btns[3],
+    refresh: scrim.querySelector('.d-jank-refresh'), uiTab: tabs[0], serverTab: tabs[1],
+    uiPanel: scrim.querySelector('.d-jank-panel-ui'), serverPanel: scrim.querySelector('.d-jank-panel-server'),
+    tablist: scrim.querySelector('.d-jank-tabs') };
+}
+
+test('formatJSON stays synchronous before open: schema v1 with serverLatency not_fetched and zero fetch', () => {
+  const fetch = fakeFetch(() => httpResponse(200, snapshot([SERVER_ENTRY])));
+  const env = loadJankEnv({ fetch });
+  env.WsJank.ingest({ id: 'pre', source: 'loaf', durMs: 500, scripts: [] });
+  const parsed = JSON.parse(env.WsJank.formatJSON());
+  assert.equal(parsed.schema, 'wsdashboard.jank.v1');
+  assert.equal(parsed.stalls.length, 1);
+  assert.deepEqual(parsed.serverLatency, { status: 'not_fetched', thresholdMs: 400, capacity: 10, entries: [] });
+  const md = env.WsJank.formatMarkdown();
+  assert.match(md, /## Dashboard UI Stall Report[\s\S]*## Server HTTP Latency[\s\S]*`not_fetched`/);
+  vm.runInNewContext(fs.readFileSync(path.join(ASSETS_DIR, 'dashboard-frontend-dump-collect.js'), 'utf8'), env.ctx);
+  const dump = JSON.parse(env.ctx.WsDumpCollect.toJson(JSON.parse(env.WsJank.formatJSON())));
+  assert.equal(dump.serverLatency.status, 'not_fetched');
+  assert.equal(fetch.calls.length, 0, 'exports never fetch');
+});
+
+test('opening fetches the snapshot once; ok state reaches JSON, Markdown and the Server tab', async () => {
+  const fetch = fakeFetch(() => httpResponse(200, snapshot([SERVER_ENTRY, { route: '/api/insights/jobs/{id}', method: 'post', status: 503, duration_ms: 1400, completed_at_ms: 1765695500000 }])));
+  const env = loadJankEnv({ fetch });
+  env.WsJank.openModal({ triggerEl: env.triggerBtn });
+  assert.equal(fetch.calls.length, 1);
+  const call = fetch.calls[0];
+  assert.equal(call.url, '/api/self/latency-log');
+  assert.equal(call.method, 'GET');
+  assert.equal(call.init.credentials, 'same-origin');
+  assert.equal(call.init.cache, 'no-store');
+  await flush();
+
+  const json = JSON.parse(env.WsJank.formatJSON());
+  assert.equal(json.schema, 'wsdashboard.jank.v1');
+  assert.equal(json.serverLatency.status, 'ok');
+  assert.equal(json.serverLatency.thresholdMs, 400);
+  assert.equal(json.serverLatency.capacity, 10);
+  assert.match(json.serverLatency.fetchedAt, /^\d{4}-\d\d-\d\dT/);
+  assert.deepEqual(json.serverLatency.entries[0], { route: '/s/{session}/fragment', method: 'GET', status: 200, durationMs: 512,
+    completedAt: '2026-12-14T07:00:00.123Z', completedAtMs: 1765695600123, sessionLabel: 'lead-a' });
+  assert.equal(json.serverLatency.entries[1].method, 'POST');
+  assert.equal(json.serverLatency.entries[1].sessionLabel, undefined);
+  assert.ok(!JSON.stringify(json).includes('secret=1'), 'unknown server fields are dropped');
+
+  const md = env.WsJank.formatMarkdown();
+  assert.match(md, /## Server HTTP Latency/);
+  assert.match(md, /1\. \*\*512ms\*\* `GET \/s\/\{session\}\/fragment` -> 200 @ 2026-12-14T07:00:00\.123Z · session `lead-a`/);
+  assert.match(md, /2\. \*\*1400ms\*\* `POST \/api\/insights\/jobs\/\{id\}` -> 503/);
+
+  const m = modalParts(env);
+  assert.equal(m.uiPanel.hidden, false);
+  assert.equal(m.serverPanel.hidden, true);
+  m.serverTab.dispatch('click');
+  assert.equal(m.serverTab.getAttribute('aria-selected'), 'true');
+  assert.equal(m.uiTab.getAttribute('aria-selected'), 'false');
+  assert.equal(m.serverPanel.hidden, false);
+  assert.equal(m.uiPanel.hidden, true);
+  const rows = m.serverPanel.querySelectorAll('.d-jank-srv-row');
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].textContent, /512ms.*GET.*\/s\/\{session\}\/fragment.*200.*lead-a/);
+  assert.ok(rows[1].querySelector('.d-jank-sev-crit'));
+  assert.equal(fetch.calls.length, 1, 'switching tabs never fetches');
+  m.refresh.dispatch('click');
+  assert.equal(fetch.calls.length, 2);
+  assert.equal(fetch.calls[1].method, 'GET');
+});
+
+test('a 404 from an older daemon degrades to unsupported without breaking the UI tab', async () => {
+  const fetch = fakeFetch(() => httpResponse(404));
+  const env = loadJankEnv({ fetch });
+  env.WsJank.ingest({ id: 'ui-1', source: 'loaf', durMs: 700, scripts: [] });
+  env.WsJank.openModal({});
+  await flush();
+  const json = JSON.parse(env.WsJank.formatJSON());
+  assert.deepEqual(json.serverLatency, { status: 'unsupported', httpStatus: 404, entries: [] });
+  assert.equal(json.stalls.length, 1);
+  assert.match(env.WsJank.formatMarkdown(), /`unsupported` \(HTTP 404\)[\s\S]*does not support server latency logging/);
+  const m = modalParts(env);
+  assert.equal(m.scrim.querySelectorAll('.d-jank-item').length, 1);
+  m.serverTab.dispatch('click');
+  assert.match(m.serverPanel.textContent, /js\.jank\.server\.unsupported\.title|not available/);
+  assert.equal(m.serverPanel.querySelectorAll('.d-jank-srv-row').length, 0);
+  assert.equal(m.clear.disabled, true, 'nothing to clear on an unsupported daemon');
+});
+
+test('a 500 and a rejected DELETE land in the error state with status and message', async () => {
+  const fetch = fakeFetch((call) => call.method === 'DELETE' ? httpResponse(403) : fetch.calls.length === 1 ? httpResponse(500) : httpResponse(200, snapshot([SERVER_ENTRY])));
+  const env = loadJankEnv({ fetch });
+  env.WsJank.openModal({});
+  await flush();
+  let json = JSON.parse(env.WsJank.formatJSON());
+  assert.deepEqual(json.serverLatency, { status: 'error', httpStatus: 500, message: 'Failure 500', entries: [] });
+  assert.match(env.WsJank.formatMarkdown(), /`error` \(HTTP 500\)[\s\S]*\*\*Message\*\*: Failure 500/);
+  const m = modalParts(env);
+  m.serverTab.dispatch('click');
+  assert.match(m.serverPanel.textContent, /HTTP 500/);
+  m.refresh.dispatch('click');
+  await flush();
+  assert.equal(JSON.parse(env.WsJank.formatJSON()).serverLatency.status, 'ok');
+  m.clear.dispatch('click');
+  await flush();
+  assert.deepEqual(fetch.calls.map(c => c.method), ['GET', 'GET', 'DELETE']);
+  json = JSON.parse(env.WsJank.formatJSON());
+  assert.equal(json.serverLatency.status, 'error');
+  assert.equal(json.serverLatency.httpStatus, 403);
+});
+
+test('Clear on the UI tab clears only local stalls and never sends DELETE', async () => {
+  const fetch = fakeFetch(() => httpResponse(200, snapshot([SERVER_ENTRY])));
+  const env = loadJankEnv({ fetch });
+  env.WsJank.ingest({ id: 'ui-1', source: 'loaf', durMs: 700, scripts: [] });
+  env.WsJank.openModal({});
+  await flush();
+  const m = modalParts(env);
+  assert.equal(m.clear.disabled, false);
+  m.clear.dispatch('click');
+  await flush();
+  assert.equal(env.WsJank.count(), 0);
+  assert.deepEqual(fetch.calls.map(c => c.method), ['GET']);
+  assert.equal(JSON.parse(env.WsJank.formatJSON()).serverLatency.entries.length, 1, 'server snapshot untouched');
+});
+
+test('Clear on the Server tab sends DELETE, refetches, and leaves local stalls intact', async () => {
+  let cleared = false;
+  const fetch = fakeFetch((call) => {
+    if (call.method === 'DELETE') { cleared = true; return httpResponse(200, { ok: true, removed: 1 }); }
+    return httpResponse(200, snapshot(cleared ? [] : [SERVER_ENTRY]));
+  });
+  const env = loadJankEnv({ fetch });
+  env.WsJank.ingest({ id: 'ui-1', source: 'loaf', durMs: 700, scripts: [] });
+  env.WsJank.openModal({});
+  await flush();
+  const m = modalParts(env);
+  m.serverTab.dispatch('click');
+  assert.equal(m.clear.disabled, false);
+  m.clear.dispatch('click');
+  await flush();
+  assert.deepEqual(fetch.calls.map(c => c.method), ['GET', 'DELETE', 'GET']);
+  assert.equal(fetch.calls[1].url, '/api/self/latency-log');
+  const json = JSON.parse(env.WsJank.formatJSON());
+  assert.equal(json.serverLatency.status, 'ok');
+  assert.equal(json.serverLatency.entries.length, 0);
+  assert.equal(env.WsJank.count(), 1, 'UI ring untouched');
+  assert.match(env.WsJank.formatMarkdown(), /_No server requests >= 400ms recorded\._/);
+  assert.equal(m.clear.disabled, true);
+});
+
+test('no fetch while closed; close aborts and late or superseded responses are ignored', async () => {
+  const pending = [];
+  const aborted = [];
+  class FakeAbortController {
+    constructor() { this.signal = { id: pending.length }; }
+    abort() { aborted.push(this.signal.id); }
+  }
+  const fetch = fakeFetch(() => { const d = deferred(); pending.push(d); return d.promise; });
+  const env = loadJankEnv({ fetch, AbortController: FakeAbortController });
+  env.emitObserver([{ entryType: 'long-animation-frame', startTime: 5000, duration: 615, scripts: [] }]);
+  assert.equal(fetch.calls.length, 0, 'recording stalls never fetches');
+
+  env.WsJank.openModal({});
+  assert.equal(fetch.calls.length, 1);
+  env.WsJank.closeModal();
+  assert.deepEqual(aborted, [0]);
+  pending[0].resolve(httpResponse(200, snapshot([SERVER_ENTRY])));
+  await flush();
+  assert.equal(JSON.parse(env.WsJank.formatJSON()).serverLatency.status, 'not_fetched', 'late response after close is ignored');
+  env.emitObserver([{ entryType: 'long-animation-frame', startTime: 9000, duration: 700, scripts: [] }]);
+  await flush();
+  assert.equal(fetch.calls.length, 1, 'nothing polls while closed');
+
+  env.WsJank.openModal({});
+  const m = modalParts(env);
+  m.refresh.dispatch('click');
+  assert.equal(fetch.calls.length, 3);
+  pending[2].resolve(httpResponse(200, snapshot([])));
+  await flush();
+  pending[1].resolve(httpResponse(200, snapshot([SERVER_ENTRY])));
+  await flush();
+  const json = JSON.parse(env.WsJank.formatJSON());
+  assert.equal(json.serverLatency.status, 'ok');
+  assert.equal(json.serverLatency.entries.length, 0, 'superseded response never overwrites the newer snapshot');
+});
+
+test('scrim and dialog hidden stay synchronized and tabs expose tablist semantics with arrow keys', () => {
+  const env = loadJankEnv();
+  env.WsJank.openModal({ triggerEl: env.triggerBtn });
+  const m = modalParts(env);
+  assert.equal(m.scrim.hidden, false);
+  assert.equal(m.dialog.hidden, false);
+  assert.equal(m.tablist.getAttribute('role'), 'tablist');
+  for (const [tab, panel] of [[m.uiTab, m.uiPanel], [m.serverTab, m.serverPanel]]) {
+    assert.equal(tab.getAttribute('role'), 'tab');
+    assert.equal(panel.getAttribute('role'), 'tabpanel');
+    assert.equal(tab.getAttribute('aria-controls'), panel.id);
+    assert.equal(panel.getAttribute('aria-labelledby'), tab.id);
+  }
+  assert.equal(m.uiTab.tabIndex, 0);
+  assert.equal(m.serverTab.tabIndex, -1);
+  m.tablist.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(m.serverTab.getAttribute('aria-selected'), 'true');
+  assert.equal(m.serverTab.focused, true);
+  assert.equal(m.serverTab.tabIndex, 0);
+  m.tablist.dispatch('keydown', { key: 'Home' });
+  assert.equal(m.uiTab.getAttribute('aria-selected'), 'true');
+
+  m.dialog.dispatch('keydown', { key: 'Escape' });
+  assert.equal(m.scrim.hidden, true);
+  assert.equal(m.dialog.hidden, true);
+  env.WsJank.openModal({});
+  assert.equal(m.scrim.hidden, false);
+  assert.equal(m.dialog.hidden, false);
+  m.close.dispatch('click');
+  assert.equal(m.scrim.hidden, true);
+  assert.equal(m.dialog.hidden, true);
 });
