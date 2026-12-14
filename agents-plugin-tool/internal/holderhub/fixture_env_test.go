@@ -19,17 +19,27 @@ func TestMain(m *testing.M) { os.Exit(runIsolatedTests(m)) }
 
 func runIsolatedTests(m *testing.M) int {
 	// Preserve build caches for integration fixtures that compile a holder binary.
-	out, err := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "env", "-json", "GOCACHE", "GOMODCACHE").Output()
-	if err != nil {
-		panic(fmt.Sprintf("resolve Go caches: %v", err))
-	}
-	var caches map[string]string
-	if err := json.Unmarshal(out, &caches); err != nil {
-		panic(err)
-	}
-	for key, value := range caches {
-		if err := os.Setenv(key, value); err != nil {
-			panic(err)
+	if os.Getenv("GOCACHE") == "" || os.Getenv("GOMODCACHE") == "" {
+		goBin := ""
+		if goroot := runtime.GOROOT(); goroot != "" {
+			goBin = filepath.Join(goroot, "bin", "go")
+		} else if found, err := exec.LookPath("go"); err == nil {
+			goBin = found
+		}
+		if goBin != "" {
+			out, err := exec.Command(goBin, "env", "-json", "GOCACHE", "GOMODCACHE").Output()
+			if err != nil {
+				panic(fmt.Sprintf("resolve Go caches: %v", err))
+			}
+			var caches map[string]string
+			if err := json.Unmarshal(out, &caches); err != nil {
+				panic(err)
+			}
+			for key, value := range caches {
+				if err := os.Setenv(key, value); err != nil {
+					panic(err)
+				}
+			}
 		}
 	}
 	home, err := os.MkdirTemp("", "holderhub-test-home-")
