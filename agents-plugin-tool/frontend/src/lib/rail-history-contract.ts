@@ -58,8 +58,19 @@ export const RAIL_HISTORY_DOM = {
   panelClass: "rhist",
   /** Toggle button inside the r-rail `.rhd` header. */
   toggleAttr: "data-rail-history-toggle",
-  /** `#rlist` attribute carrying the in-memory archive high-water. */
+  /**
+   * Tiny SSE region (`#r-rhseq`, sibling of `#r-rail`) whose only child is
+   * `<span hidden data-archive-seq="N">`, carrying the in-memory archive
+   * high-water. It is deliberately NOT part of the r-rail shell: a shell change
+   * makes keyed rail-rows fall back to a full rail region swap.
+   */
+  seqRegionId: "r-rhseq",
   archiveSeqAttr: "data-archive-seq",
+  /** Panel internals (static shell markup, client-owned contents). */
+  closeAttr: "data-rail-history-close",
+  listAttr: "data-rail-history-list",
+  moreAttr: "data-rail-history-more",
+  statusAttr: "data-rail-history-status",
   /** Server-rendered row root class and data attributes. */
   rowClass: "rhs",
   rowIdAttr: "data-rid",

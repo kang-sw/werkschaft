@@ -31,6 +31,12 @@ import (
 //     true when the limit was reached; seq is the last covered archive_seq (or
 //     the request's since when no row was returned).
 //
+// Catch-up signal: the rail page source also renders a tiny region
+// railHistorySeqRegion (#r-rhseq, sibling of #r-rail) holding
+// <span hidden data-archive-seq="N"> with the in-memory archive high-water.
+// It must stay outside the r-rail shell, because a shell change makes keyed
+// rail-rows fall back to a full rail region swap (keyed_rows.go).
+//
 // A malformed or wrong-version cursor, a negative or non-numeric since, or a
 // non-numeric limit is a 400 with railHistoryError. limit defaults to 50 and is
 // clamped to 1..200.
@@ -39,6 +45,7 @@ const (
 	railHistoryDefaultLimit  = 50
 	railHistoryMaxLimit      = 200
 	railHistoryCursorVersion = "v1"
+	railHistorySeqRegion     = "rhseq"
 
 	railHistoryStateOK       = "ok"
 	railHistoryStateIndexing = "indexing"
