@@ -599,6 +599,86 @@ func (a *Lease) pause(ctx context.Context) error {
 	}
 }
 
+const peerChurnCooldownMax = time.Second
+
+type peerChurnState struct {
+	next   time.Duration
+	delay  time.Duration
+	latest *ProofChurnError
+}
+
+func nextPeerChurnDelay(prev, poll time.Duration) time.Duration {
+	base := prev
+	if base <= 0 {
+		base = poll
+	}
+	if base <= 0 {
+		return 0
+	}
+	// Cap before doubling so large Poll or previous delays cannot overflow time.Duration.
+	if base >= peerChurnCooldownMax/2 {
+		return peerChurnCooldownMax
+	}
+	return base * 2
+}
+
+func nextPeerChurnAt(now, delay time.Duration) time.Duration {
+	if delay <= 0 {
+		return now
+	}
+	if now > math.MaxInt64-delay {
+		return math.MaxInt64
+	}
+	return now + delay
+}
+
+func prunePeerChurn(churning map[string]peerChurnState, entries []entry) {
+	if len(churning) == 0 {
+		return
+	}
+	present := make(map[string]struct{}, len(entries))
+	for _, e := range entries {
+		present[e.id] = struct{}{}
+	}
+	for id := range churning {
+		if _, ok := present[id]; !ok {
+			delete(churning, id)
+		}
+	}
+}
+
+// joinPeerChurnOnDeadline joins active peer *ProofChurnError values onto waitErr
+// only on an actual context.DeadlineExceeded exit. User cancellation must
+// keep ctx.Err() free of peer churn so callers checking clean cancellation
+// (such as lockCanceledCleanly in cmd/ws-mcp/lock.go) do not misclassify stop
+// exits as protocol failures. The ws-mcp lock controller currently acquires
+// with a cancel-only context, so today this join serves deadline-bearing
+// callers and tests only.
+func joinPeerChurnOnDeadline(waitErr error, ctx context.Context, churning map[string]peerChurnState) error {
+	if waitErr == nil || len(churning) == 0 {
+		return waitErr
+	}
+	if !errors.Is(waitErr, context.DeadlineExceeded) || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return waitErr
+	}
+	ids := make([]string, 0, len(churning))
+	for id, st := range churning {
+		if st.latest != nil {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return waitErr
+	}
+	sort.Strings(ids)
+	errs := make([]error, 0, 1+len(ids))
+	errs = append(errs, waitErr)
+	for _, id := range ids {
+		errs = append(errs, churning[id].latest)
+	}
+	return errors.Join(errs...)
+}
+
 // Acquire's supplied domain must already exist and must not start critical
 // work until Acquire returns. The controller does not belong to that domain.
 func (l *Lock) Acquire(ctx context.Context, d Domain) (*Lease, error) {
@@ -686,9 +766,10 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			}
 		}
 	}()
+	var churning map[string]peerChurnState
 	for {
-		if err = ctx.Err(); err != nil {
-			return nil, err
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, joinPeerChurnOnDeadline(ctxErr, ctx, churning)
 		}
 		if d.Probe() != Alive {
 			return nil, errors.New("wslock: own supervisor died")
@@ -697,20 +778,44 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 		if err != nil {
 			return nil, err
 		}
+		prunePeerChurn(churning, entries)
 		var occupancy laneOccupancy
 		for _, other := range entries {
 			if other.id == a.entry.id {
 				continue
 			}
-			suspected, removed, inspectErr := l.inspect(ctx, other)
-			if inspectErr != nil {
-				return nil, inspectErr
+			st, hasChurn := churning[other.id]
+			var suspected, removed bool
+			if !hasChurn || l.options.Now() >= st.next {
+				var inspectErr error
+				suspected, removed, inspectErr = l.inspect(ctx, other)
+				if inspectErr != nil {
+					var churn *ProofChurnError
+					if !errors.As(inspectErr, &churn) || churn == nil {
+						return nil, joinPeerChurnOnDeadline(inspectErr, ctx, churning)
+					}
+					// Keep the unverified dead-holder record intact and count
+					// its slots/queue demand while backing off re-proofs.
+					if churning == nil {
+						churning = make(map[string]peerChurnState)
+					}
+					delay := nextPeerChurnDelay(st.delay, l.options.Poll)
+					churning[other.id] = peerChurnState{
+						next:   nextPeerChurnAt(l.options.Now(), delay),
+						delay:  delay,
+						latest: churn,
+					}
+					suspected, removed = false, false
+				} else {
+					delete(churning, other.id)
+				}
 			}
 			if removed {
 				continue
 			}
 			p, loadErr := l.loadPeer(other)
 			if os.IsNotExist(loadErr) {
+				delete(churning, other.id)
 				continue
 			}
 			if loadErr != nil {
@@ -759,6 +864,9 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			}
 		}
 		if !blocked {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, joinPeerChurnOnDeadline(ctxErr, ctx, churning)
+			}
 			if a.entry.phase == "waiting" {
 				if a.Exclusive {
 					a.Slots = make([]int, a.Capacity)
@@ -793,11 +901,13 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 				if scanErr != nil {
 					return nil, scanErr
 				}
+				prunePeerChurn(churning, extra)
 				var extraOccupancy laneOccupancy
 				for _, other := range extra {
 					if other.id != a.entry.id && other.phase != "waiting" {
 						p, loadErr := l.loadPeer(other)
 						if os.IsNotExist(loadErr) {
+							delete(churning, other.id)
 							clean = false
 							continue
 						}
@@ -812,6 +922,9 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 				}
 			}
 			if clean {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return nil, joinPeerChurnOnDeadline(ctxErr, ctx, churning)
+				}
 				if d.Probe() != Alive {
 					return nil, errors.New("wslock: own supervisor died at gate")
 				}
@@ -834,8 +947,11 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 				return a, nil
 			}
 		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, joinPeerChurnOnDeadline(ctxErr, ctx, churning)
+		}
 		if err = a.pause(ctx); err != nil {
-			return nil, err
+			return nil, joinPeerChurnOnDeadline(err, ctx, churning)
 		}
 	}
 }
