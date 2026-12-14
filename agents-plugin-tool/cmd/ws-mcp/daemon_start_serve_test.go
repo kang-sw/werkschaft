@@ -323,6 +323,7 @@ func TestDaemonServeInheritedStarterLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trackDashboardTestDaemon(t, dir, ep)
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{}); err != nil {
 		t.Fatal(err)
 	}
@@ -426,6 +427,7 @@ func TestDaemonServeImageFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trackDashboardTestDaemon(t, dir, ep)
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{}); err != nil {
 		t.Fatal(err)
 	}
