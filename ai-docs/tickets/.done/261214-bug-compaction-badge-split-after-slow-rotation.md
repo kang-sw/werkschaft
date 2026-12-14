@@ -6,6 +6,7 @@ review-posture:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 104bf8eda56cb818
+completed: 2026-12-14
 ---
 
 # Fix compaction badge and divider split when external session rotation exceeds 10s
