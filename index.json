@@ -537,19 +537,6 @@
     "261214-refactor-whiteboard-500-topic-switch-and-pinned-freeze": {
       "registered_at": "2026-12-14T07:00:40Z"
     },
-    "261214-refactor-wswhiteboard-generation-cache-and-cow-clone": {
-      "registered_at": "2026-12-14T06:59:53Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T12:35:24Z",
-        "impl": {
-          "branch": "impl/develop/tint-hurt-droop"
-        }
-      }
-    },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
     },
