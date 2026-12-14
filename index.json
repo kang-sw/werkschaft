@@ -435,19 +435,6 @@
         }
       }
     },
-    "261214-feat-capture-shared-drawing-annotation": {
-      "registered_at": "2026-12-14T10:03:17Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T13:33:40Z",
-        "impl": {
-          "branch": "impl/develop/spree-moody-clone"
-        }
-      }
-    },
     "261214-feat-codex-app-server-multiplexer": {
       "registered_at": "2026-12-14T14:37:17Z"
     },
@@ -506,19 +493,6 @@
         "touched_at": "2026-12-14T14:23:17Z",
         "impl": {
           "branch": "impl/track/0.56/grove-afar-swell"
-        }
-      }
-    },
-    "261214-feat-windows-daemon-startup-splash-and-desktop-progress": {
-      "registered_at": "2026-12-14T09:47:52Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T12:35:27Z",
-        "impl": {
-          "branch": "impl/develop/flame-setup-aging"
         }
       }
     },
