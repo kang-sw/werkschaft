@@ -4,7 +4,7 @@
   var stubState;
   var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 12, STUB_SLICE_MS = 6;
   function stubSt() {
-    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), unavailable: new Map(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, tail: null, update: null, dockQueued: false });
+    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), manual: new Set(), unavailable: new Map(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, tail: null, update: null, dockQueued: false });
   }
   function stubLoadingHost() { return stubBoard() || (doc && doc.documentElement) || null; }
   function stubLoadingApply(active, detail) {
@@ -88,6 +88,22 @@
       stubDrainSchedule();
     });
   }
+  function stubHydrateMount(st, sec, hydrated, immSet) {
+    var k = typeof topicKey === "function" ? topicKey(sec) : null;
+    var isManual = !!(st.manual && k !== null && st.manual.has(k));
+    if (!isManual && window.wsResidencyLedger && !window.wsResidencyLedger.canAutoExpand("board") &&
+        sec && sec.hasAttribute && !sec.hasAttribute("data-overview-live") &&
+        (typeof virtualIsItemExempt !== "function" || typeof virtualDescribeFlags !== "function" || !virtualIsItemExempt(virtualDescribeFlags(sec), sec))) {
+      if (typeof boardResidencyPaused === "function") boardResidencyPaused(sec, true);
+      return;
+    }
+    var hydOpts = isManual ? { deferPost: true, manual: true, immediate: true } : { deferPost: true };
+    if (virtualHydrate(sec, hydOpts)) {
+      hydrated.push(sec);
+      if (isManual) immSet.add(sec);
+    }
+    if (sec && sec.hasAttribute && sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
+  }
   function stubSettleSlice(st, gen) {
     if (!st.mount.length && !st.reconcile && !st.update) return;
     var tok = stubSpan("boardStubSettle"), start = stubNow(), count = 0;
@@ -96,12 +112,11 @@
     // The viewport expires synchronous batches at a frame/user-input boundary.
     // Keep its pre-write anchor, but give hydration a fresh synchronous batch.
     var update = BoardScroll.beginUpdate("stub-settle");
+    var hydrated = [], immSet = new Set();
     try {
       while (st.mount.length && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
         if (!stubCurrent(st, gen)) return;
-        var sec = st.mount.shift();
-        virtualHydrate(sec);
-        if (sec && sec.hasAttribute && sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
+        stubHydrateMount(st, st.mount.shift(), hydrated, immSet);
         count++;
       }
       if (!stubCurrent(st, gen)) return;
@@ -110,6 +125,9 @@
       if (pending) BoardScroll.commitUpdate(pending);
       BoardScroll.commitUpdate(update);
       stubEnd(tok, { count: count, remaining: st.mount.length + st.queue.length, generation: gen, cancelled: !stubCurrent(st, gen), deferred: true, slice: st.settleSlice++, reason: "anchor-reconcile" });
+    }
+    if (hydrated.length && stubCurrent(st, gen) && typeof virtualHydratePost === "function") {
+      virtualHydratePost(hydrated, { deferred: true, immediateSet: immSet });
     }
   }
   function* stubTailSteps() {
@@ -156,12 +174,14 @@
     var k = sec && topicKey(sec), st = stubSession();
     if (k === null || k === undefined) return;
     if (!st.queued.has(k) && st.unavailable.get(k) === sec.getAttribute("data-th")) return;
+    var manual = !!(opts && opts.manual);
+    if (manual && st.manual) st.manual.add(k);
     st.want.add(k);
     if (st.queued.has(k)) {
       var gen = BoardViewport.generation();
       Promise.resolve().then(function () { if (stubCurrent(st, gen)) stubFlush(k); });
     }
-    else boardStubLoadAll(false, null, !!(opts && opts.manual));
+    else boardStubLoadAll(false, null, manual);
   }
   // stubOrder prioritizes wanted stubs, then BoardViewport visible/mounted
   // membership, then outward distance from the viewport reading index (never
@@ -208,13 +228,15 @@
     var names = [];
     boardStubs().forEach(function (s) {
       var k = topicKey(s);
-      if (!includeEvicted && !manual && !st.want.has(k) && window.wsResidencyLedger && !window.wsResidencyLedger.canAutoExpand("board")) {
+      var isManual = !!(manual || (st.manual && st.manual.has(k)));
+      if (!includeEvicted && !isManual && !st.want.has(k) && window.wsResidencyLedger && !window.wsResidencyLedger.canAutoExpand("board")) {
         boardResidencyPaused(s, true); return;
       }
       if (k !== null && st.unavailable.get(k) !== s.getAttribute("data-th") && (!tried || !tried.has(k)) && (includeEvicted || !virtualEvictedMeta.has(k) || st.want.has(k)) && !st.queued.has(k) && names.indexOf(k) < 0) names.push(k);
     });
     names = stubOrder(names).slice(0, STUB_BATCH);
     if (!names.length || !window.fetch) return Promise.resolve(0);
+    if (!includeEvicted && manual && st.manual) names.forEach(function (k) { if (st.want.has(k) || !st.want.size) st.manual.add(k); });
     if (tried) names.forEach(function (k) { tried.add(k); });
     var requested = new Map(names.map(function (k) { var sec = boardStubFind(k); return [k, sec && sec.getAttribute("data-th")]; }));
     var vpGen = BoardViewport.generation();
@@ -273,7 +295,7 @@
     if (window.WsCards && window.WsCards.wrap) window.WsCards.wrap(node);
     while (sec.firstChild) sec.removeChild(sec.firstChild);
     while (node.firstChild) sec.appendChild(node.firstChild);
-    sec.removeAttribute("data-wb-stub"); sec.removeAttribute("data-wb-virtual");
+    sec.removeAttribute("data-wb-stub"); sec.removeAttribute("data-wb-virtual"); sec.removeAttribute("data-wb-residency-paused");
     if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(sec);
     vpBindSec(sec);
     stubSt().docked.push({ sec: sec, hash: topicSeen(sec) });
@@ -282,7 +304,7 @@
   // stubFill fills the stub t names when its live data-th still matches,
   // checked at install time: a stream update that replaced, stashed or
   // removed the topic while its body queued wins. Returns false, true, or the
-  // section to mount (wanted, or near a bounded board).
+  // section to mount (wanted, manual, or near a bounded board).
   function stubFill(t, board) {
     var st = stubSt(), sec = t && boardStubFind(t.name);
     if (!sec || sec.getAttribute("data-th") !== t.hash) return false;
@@ -293,12 +315,18 @@
     boardStubCanon(t.name, t.hash, node);
     st.unavailable.delete(t.name);
     var wanted = st.want.has(t.name);
+    var isManual = !!(st.manual && st.manual.has(t.name));
+    if (isManual) {
+      sec.removeAttribute("data-wb-residency-paused");
+      var loadBtn = sec.querySelector && sec.querySelector(".wb-residency-load");
+      if (loadBtn && loadBtn.parentNode) loadBtn.parentNode.removeChild(loadBtn);
+    }
     st.filled++;
     var outside = !board || !board.contains(sec);
-    var willMount = outside || wanted || (anchorSized.bounded && virtualIsNearNode(sec));
+    var willMount = outside || wanted || isManual || (anchorSized.bounded && virtualIsNearNode(sec));
     var installOpts = { generation: BoardViewport.generation(), revision: t.hash, html: t.html, transitionNode: willMount ? node : null };
     if (!board || !board.contains(sec)) {
-      if (!sec.hasAttribute("data-overview-live") && !virtualEvictedMeta.has(t.name)) { boardStubDocked(sec, node); st.want.delete(t.name); return true; }
+      if (!sec.hasAttribute("data-overview-live") && !virtualEvictedMeta.has(t.name)) { boardStubDocked(sec, node); st.want.delete(t.name); if (st.manual) st.manual.delete(t.name); return true; }
       sec.removeAttribute("data-wb-stub");
       virtualInstallStub(t.name, node, installOpts);
       vpInvVirtual(t.name);
@@ -327,9 +355,19 @@
     // The viewport expires synchronous batches at a frame/user-input boundary.
     // Keep its pre-write anchor, but give hydration a fresh synchronous batch.
     var update = BoardScroll.beginUpdate("stub-settle");
+    var hydrated = [], immSet = new Set();
     try {
       mount.forEach(function (sec) {
-        virtualHydrate(sec);
+        if (typeof stubHydrateMount === "function") {
+          stubHydrateMount(st, sec, hydrated, immSet);
+          return;
+        }
+        var k = typeof topicKey === "function" ? topicKey(sec) : null;
+        var isManual = !!(st.manual && k !== null && st.manual.has(k));
+        if (virtualHydrate(sec, isManual ? { deferPost: true, manual: true, immediate: true } : { deferPost: true })) {
+          hydrated.push(sec);
+          if (isManual) immSet.add(sec);
+        }
         if (sec && sec.hasAttribute && sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
       });
       if (full !== false) virtualReconcile({ full: true });
@@ -337,6 +375,9 @@
       if (pending) BoardScroll.commitUpdate(pending);
       BoardScroll.commitUpdate(update);
       stubEnd(tok, { count: mount.length, remaining: st.queue.length, generation: gen, cancelled: !stubCurrent(st, gen), deferred: true, slice: st.settleSlice++, reason: "anchor-reconcile" });
+    }
+    if (hydrated.length && stubCurrent(st, gen) && typeof virtualHydratePost === "function") {
+      virtualHydratePost(hydrated, { deferred: true, immediateSet: immSet });
     }
     if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
     stubSt().filled = 0;
@@ -438,6 +479,7 @@
         var pending = st.update;
         st.update = null;
         var update = BoardScroll.beginUpdate("stub-flush");
+        var hydrated = [], immSet = new Set();
         try {
           while (st.queue.length && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
             if (!stubAttemptAlive(st, gen, attempt)) return;
@@ -449,9 +491,7 @@
           }
           while (st.mount.length && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
             if (!stubAttemptAlive(st, gen, attempt)) return;
-            var sec = st.mount.shift();
-            virtualHydrate(sec);
-            if (sec && sec.hasAttribute && sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
+            stubHydrateMount(st, st.mount.shift(), hydrated, immSet);
             count++;
           }
           if (!stubAttemptAlive(st, gen, attempt)) return;
@@ -462,6 +502,9 @@
           stubEnd(tok, { count: count, remaining: st.queue.length + st.mount.length, generation: gen, cancelled: !stubAttemptAlive(st, gen, attempt), deferred: true, slice: st.flushSlice++, reason: "search-jump" });
         }
         if (!stubAttemptAlive(st, gen, attempt)) { done(0); return; }
+        if (hydrated.length && typeof virtualHydratePost === "function") {
+          virtualHydratePost(hydrated, { deferred: true, immediateSet: immSet });
+        }
         if (st.queue.length || st.mount.length || st.tail || st.reconcile) {
           stubLoadingApply(true, filled + "/" + total);
           stubYieldTask(step);

@@ -573,6 +573,42 @@
     }
     if (typeof wsWritePhase === "function") wsWritePhase(resume); else resume();
   });
+  function virtualHydratePost(secs, o) {
+    var list = Array.isArray(secs) ? secs : (secs ? [secs] : []);
+    if (!list.length) return;
+    var immAll = !!(o && o.immediate), immSet = o && o.immediateSet;
+    var deferred = !!(o && o.deferred);
+    var queueRich = function (s, k) {
+      var run = function () {
+        if (s && s.isConnected === false) return;
+        if (typeof mermaid === "function") mermaid([s]);
+        if (typeof math === "function") math([s]);
+      };
+      if (deferred && typeof wsWritePhase === "function") wsWritePhase(run, { owner: "board-virtual", key: "rich:" + (k !== null ? k : "") });
+      else run();
+    };
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i];
+      if (!s || (deferred && s.isConnected === false)) continue;
+      var imm = immAll || !!(immSet && immSet.has(s)), k = topicKey(s);
+      if (typeof watchBoard === "function") watchBoard(s);
+      if (typeof bandBoard === "function") bandBoard(s);
+      if (imm && typeof mountFrames === "function") mountFrames(s);
+      else if (typeof mountFramesPaced === "function") mountFramesPaced(s);
+      if (typeof fmtTimes === "function") fmtTimes(s);
+      if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(s);
+      if (boardLedger && k !== null) {
+        var hydratedNodes = boardLedger.countDomNodes(s);
+        var hydratedBoardNodes = virtualBoardSurfaceNodes(s, hydratedNodes);
+        virtualLeaseCounts.set(k, hydratedNodes);
+        virtualBoardCounts.set(k, hydratedBoardNodes);
+        virtualCountStamp.delete(k);
+        boardLedger.setSurfaceItemNodes("board", k, hydratedBoardNodes);
+      }
+      queueRich(s, k);
+    }
+    if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
+  }
   function virtualHydrate(s, o) {
     if (typeof s === "string") s = virtualFindTopic(s);
     if (!s || !s.hasAttribute || !s.hasAttribute("data-wb-virtual")) return false;
@@ -599,7 +635,7 @@
       s.removeAttribute("data-wb-virtual");
       s.removeAttribute("data-wb-residency-paused");
       var loadButton = s.querySelector(".wb-residency-load");
-      if (loadButton) s.removeChild(loadButton);
+      if (loadButton && loadButton.parentNode) loadButton.parentNode.removeChild(loadButton);
       if (k !== null) { virtualStore.delete(k); vpInvVirtual(k); }
       if (!virtualIsNearNode(s)) virtualExemptSet.add(s);
       if (!rec) { s.removeAttribute("data-wb-pending-frame"); s.style.boxSizing = s.style.minHeight = ""; return false; }
@@ -631,61 +667,37 @@
         if (window.wbHistory) { window.wbHistory.init(s); if (rec.history) window.wbHistory.restore(s, rec.history); }
         if (rec.answers && typeof writeAnswers === "function") writeAnswers(s, rec.answers);
         if (rec.frameH && typeof setFrameHeights === "function") setFrameHeights(s, rec.frameH);
-        if (typeof watchBoard === "function") watchBoard(s);
-        if (typeof bandBoard === "function") bandBoard(s);
-        if (imm && typeof mountFrames === "function") mountFrames(s); else if (typeof mountFramesPaced === "function") mountFramesPaced(s);
         vpBindSec(s);
         if (typeof indexFrames === "function") indexFrames(s);
-        if (typeof fmtTimes === "function") fmtTimes(s);
         if (typeof sweepOutImgs === "function") sweepOutImgs(s);
-        if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(s);
         if (typeof bindCapsuleNotes === "function") bindCapsuleNotes(s);
         if (typeof restoreOpen === "function") restoreOpen(s);
-        if (typeof mermaid === "function") mermaid([s]);
-        if (typeof math === "function") math([s]);
         if (typeof applySent === "function") applySent(true, s);
         s.removeAttribute("data-wb-stub");
-        if (boardLedger) {
-          var hydratedNodes = boardLedger.countDomNodes(s);
-          var hydratedBoardNodes = virtualBoardSurfaceNodes(s, hydratedNodes);
-          virtualLeaseCounts.set(k, hydratedNodes);
-          virtualBoardCounts.set(k, hydratedBoardNodes);
-          virtualCountStamp.delete(k);
-          boardLedger.setSurfaceItemNodes("board", k, hydratedBoardNodes);
-        }
       } else if (rec.stashed) {
         vpSlice.call(s.childNodes || []).forEach(function (c) { if (c !== h) s.removeChild(c); });
         var sh = rec.stashed.querySelector && rec.stashed.querySelector(":scope > .tophead");
         vpSlice.call(rec.stashed.childNodes || []).forEach(function (c) { if (c !== sh) s.appendChild(c); });
         if (window.wbHistory) { window.wbHistory.init(s); if (rec.history) window.wbHistory.restore(s, rec.history); }
-        if (typeof watchBoard === "function") watchBoard(s);
-        if (typeof bandBoard === "function") bandBoard(s);
         virtualRestoreOpen(s, rec.openDetails, { stashed: true });
         if (typeof restoreOpen === "function") restoreOpen(s);
-        if (typeof fmtTimes === "function") fmtTimes(s);
         if (typeof sweepOutImgs === "function") sweepOutImgs(s);
         if (rec.frameH && typeof setFrameHeights === "function") setFrameHeights(s, rec.frameH);
-        if (imm && typeof mountFrames === "function") mountFrames(s); else if (typeof mountFramesPaced === "function") mountFramesPaced(s);
         if (rec.answers && typeof writeAnswers === "function") writeAnswers(s, rec.answers);
-        if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(s);
         if (typeof indexFrames === "function") indexFrames(s);
         vpBindSec(s);
         if (typeof bindCapsuleNotes === "function") bindCapsuleNotes(s);
-        if (typeof mermaid === "function") mermaid([s]);
-        if (typeof math === "function") math([s]);
         if (typeof applySent === "function") applySent(true, s);
       } else if (rec.children) {
         for (var i = 0; i < rec.children.length; i++) s.appendChild(rec.children[i]);
         virtualRestoreOpen(s, rec.openDetails);
-        if (typeof bandBoard === "function") bandBoard(s);
-        if (imm && typeof mountFrames === "function") mountFrames(s); else if (typeof mountFramesPaced === "function") mountFramesPaced(s);
         if (typeof indexFrames === "function") indexFrames(s);
         vpBindSec(s);
       }
-      if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
+      if (!(o && o.deferPost)) virtualHydratePost([s], { immediate: imm });
       virtualSyncPendingFrame(s);
       if (rec.scrollTop) s.scrollTop = rec.scrollTop;
-      if (typeof stubState !== "undefined" && stubState) stubState.want.delete(k);
+      if (typeof stubState !== "undefined" && stubState) { stubState.want.delete(k); if (stubState.manual) stubState.manual.delete(k); }
       if (typeof boardJsonAdopt === "function") boardJsonAdopt(s);
       if (upd) BoardScroll.applyGeometryDelta("hydrate");
       return true;

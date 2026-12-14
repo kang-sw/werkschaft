@@ -278,6 +278,7 @@ function world(names, whole, opts = {}) {
   ctx.wbHistory = { capture: () => [], init: () => {}, restore: () => {} };
   ctx.WsCards = { isDocked: () => false, decorate: () => {} };
   vm.createContext(ctx);
+  if (opts.ledger) vm.runInContext(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/residency-ledger.js'), 'utf8'), ctx);
   vm.runInContext(src, ctx);
   ctx.anchorSized.bounded = true;
   ctx.boardRendered = canon();
@@ -1288,4 +1289,151 @@ test('incremental panel insertion binds eagerly even when another topic triggers
   apply();
   assert.equal(w.calls.fallback, true, 'missing sibling exercises the early fallback return');
   assertPanelBound(w, sec);
+});
+
+test('settle slice runs each post pass once per topic and wbRail.refresh once per slice after BoardScroll commit', async () => {
+  const w = world(many(8), 4, { raf: true, ledger: true });
+  const c = w.ctx, events = [], writeQueue = [];
+  c.virtualIsNearNode = () => true;
+  const origBegin = c.BoardScroll.beginUpdate.bind(c.BoardScroll);
+  const origCommit = c.BoardScroll.commitUpdate.bind(c.BoardScroll);
+  c.BoardScroll.beginUpdate = (why, ...rest) => { events.push('begin:' + why); return origBegin(why, ...rest); };
+  c.BoardScroll.commitUpdate = token => { events.push('commit:' + (token && token.reason)); return origCommit(token); };
+  c.wsWritePhase = fn => { events.push('queueRich'); writeQueue.push(fn); };
+  c.watchBoard = sec => events.push('watch:' + c.topicKey(sec));
+  c.bandBoard = sec => events.push('band:' + c.topicKey(sec));
+  c.mountFramesPaced = sec => events.push('frames:' + c.topicKey(sec));
+  c.mountFrames = sec => events.push('framesImmediate:' + c.topicKey(sec));
+  c.WsCards.decorate = sec => events.push('decorate:' + c.topicKey(sec));
+  c.fmtTimes = sec => events.push('fmtTimes:' + c.topicKey(sec));
+  const origCount = c.wsResidencyLedger.countDomNodes;
+  c.wsResidencyLedger.countDomNodes = sec => {
+    const k = c.topicKey(sec);
+    if (k && Number(k.slice(1)) >= 4) events.push('count:' + k);
+    return origCount(sec);
+  };
+  const origSetSurface = c.wsResidencyLedger.setSurfaceItemNodes;
+  c.wsResidencyLedger.setSurfaceItemNodes = (surface, k, count) => {
+    if (surface === 'board' && Number(String(k).slice(1)) >= 4) events.push('surface:' + k);
+    return origSetSurface(surface, k, count);
+  };
+  c.mermaid = secs => secs.forEach(sec => events.push('mermaid:' + c.topicKey(sec)));
+  c.math = secs => secs.forEach(sec => events.push('math:' + c.topicKey(sec)));
+  c.wbRail = { refresh() { events.push('rail:refresh'); } };
+
+  w.runTimers();
+  await flush();
+  assert.equal(events.some(e => e.startsWith('watch:') || e === 'rail:refresh'), false, 'post passes wait for settle slice');
+  events.length = 0;
+
+  w.runFrame();
+  const commitIdx = events.lastIndexOf('commit:stub-settle');
+  assert.ok(commitIdx >= 0, 'stub-settle commit runs');
+  const postEvents = events.slice(commitIdx + 1);
+  assert.equal(events.slice(0, commitIdx).some(e => /^(watch|band|frames|decorate|fmtTimes|count|surface|rail):/.test(e)), false, 'no post pass runs before BoardScroll commit');
+  for (const k of ['t4', 't5', 't6', 't7']) {
+    for (const pass of ['watch', 'band', 'frames', 'decorate', 'fmtTimes', 'count', 'surface']) {
+      assert.equal(postEvents.filter(e => e === `${pass}:${k}`).length, 1, `${pass} runs once for ${k}`);
+    }
+    assert.equal(events.includes(`mermaid:${k}`), false, 'mermaid waits for queued wsWritePhase');
+    assert.equal(events.includes(`math:${k}`), false, 'math waits for queued wsWritePhase');
+  }
+  assert.equal(postEvents.filter(e => e === 'rail:refresh').length, 1, 'wbRail.refresh runs once per slice');
+  assert.ok(postEvents.lastIndexOf('rail:refresh') > postEvents.lastIndexOf('surface:t7'), 'wbRail.refresh runs after topic post loop');
+
+  while (writeQueue.length) writeQueue.shift()();
+  for (const k of ['t4', 't5', 't6', 't7']) {
+    assert.equal(events.filter(e => e === `mermaid:${k}`).length, 1, `mermaid runs once for ${k}`);
+    assert.equal(events.filter(e => e === `math:${k}`).length, 1, `math runs once for ${k}`);
+  }
+});
+
+test('manual load when residency ceiling is full hydrates without re-pausing and clears paused UI', async () => {
+  const w = world(many(8), 2, { raf: true, ledger: true });
+  const c = w.ctx;
+  c.wsWritePhase = fn => fn();
+  c.wsResidencyLedger.configure({ connectedNodes: 5 });
+  c.wsResidencyLedger.setSurfaceItemNodes('board', 't0', 10);
+  assert.equal(c.wsResidencyLedger.canAutoExpand('board'), false, 'ceiling starts exhausted');
+
+  // Non-manual background load pauses stubs instead of fetching.
+  await c.boardStubLoadAll();
+  assert.equal(w.calls.fetches.length, 0);
+  const target = w.nodes[5], other = w.nodes[6];
+  assert.equal(target.getAttribute('data-wb-residency-paused'), '1');
+  const btn = target.querySelector('.wb-residency-load');
+  assert.ok(btn && btn.listeners.click && btn.listeners.click.length === 1, 'paused stub exposes Load topic button');
+
+  const hydrateOpts = [];
+  const origHydrate = c.virtualHydrate;
+  c.virtualHydrate = (sec, opts) => {
+    hydrateOpts.push({ key: c.topicKey(sec), opts: opts ? { ...opts } : null });
+    return origHydrate(sec, opts);
+  };
+  const immediateMounted = [], pacedMounted = [];
+  c.mountFrames = sec => immediateMounted.push(c.topicKey(sec));
+  c.mountFramesPaced = sec => pacedMounted.push(c.topicKey(sec));
+
+  // Clicking the Load topic button invokes virtualHydrate(sec, { immediate: true, manual: true }).
+  btn.listeners.click[0]();
+  assert.equal(c.stubSt().manual.has('t5'), true, 'manual key tracked in stub state');
+  // A concurrent/subsequent non-manual load check must not re-pause the manual key.
+  await c.boardStubLoadAll();
+  assert.equal(w.calls.fetches.length, 1);
+  await flush();
+
+  assert.equal(target.hasAttribute('data-wb-residency-paused'), false, 'paused attribute cleared on fill');
+  assert.equal(target.querySelector('.wb-residency-load'), null, 'Load topic button removed on fill');
+  w.runFrame();
+
+  assert.equal(stub(target) || collapsed(target), false, 'manual target is hydrated');
+  assert.equal(body(target), true);
+  assert.equal(target.hasAttribute('data-wb-residency-paused'), false, 'manual target is not re-paused');
+  assert.equal(target.querySelector('.wb-residency-load'), null);
+  assert.ok(immediateMounted.includes('t5'), 'manual load runs immediate mountFrames');
+  assert.equal(pacedMounted.includes('t5'), false, 'manual load does not downgrade to mountFramesPaced');
+  const settleCall = hydrateOpts.find(h => h.key === 't5' && h.opts && h.opts.deferPost);
+  assert.deepEqual(settleCall && settleCall.opts, { deferPost: true, manual: true, immediate: true });
+  assert.equal(other.getAttribute('data-wb-residency-paused'), '1', 'non-manual stub remains paused');
+  assert.equal(stub(other) && collapsed(other), true);
+});
+
+test('residency overshoot stays bounded within one settle slice and next slice sees updated counts', async () => {
+  const w = world(many(10), 2, { raf: true, ledger: true });
+  const c = w.ctx;
+  c.wsWritePhase = fn => fn();
+  c.virtualIsNearNode = () => true;
+  c.wsResidencyLedger.configure({ connectedNodes: 10 });
+  c.wsResidencyLedger.setSurfaceItemNodes('board', 't0', 4);
+  c.wsResidencyLedger.setSurfaceItemNodes('board', 't1', 4);
+  assert.equal(c.wsResidencyLedger.canAutoExpand('board'), true, 'starts below ceiling (8 <= 10)');
+
+  // Make each hydrated topic cost 3 ms so STUB_SLICE_MS (6 ms) caps each slice at 2 topics.
+  const sliceHydrates = [];
+  const origHydrate = c.virtualHydrate;
+  c.virtualHydrate = (sec, opts) => {
+    const ok = origHydrate(sec, opts);
+    if (ok) {
+      w.clock.t += 3;
+      sliceHydrates.push(c.topicKey(sec));
+    }
+    return ok;
+  };
+
+  w.runTimers();
+  await flush();
+  assert.equal(sliceHydrates.length, 0, 'hydration waits for settle slices');
+
+  // Slice 1 hydrates 2 topics (t2, t3), crossing ceiling 10 -> post-slice pass updates ledger to 16.
+  w.runFrame();
+  assert.deepEqual(sliceHydrates, ['t2', 't3'], 'first slice hydrates one 2-topic slice');
+  assert.equal(c.wsResidencyLedger.canAutoExpand('board'), false, 'next slice sees updated counts and closed gate');
+
+  // Drain remaining slices; gate must block auto-expansion of t4..t9.
+  while (w.calls.frames.length) w.runFrame();
+  assert.deepEqual(sliceHydrates, ['t2', 't3'], 'overshoot beyond ceiling stays <= 1 slice (2 topics)');
+  for (const n of w.nodes.slice(4)) {
+    assert.equal(collapsed(n), true, `${c.topicKey(n)} remains collapsed`);
+    assert.equal(n.getAttribute('data-wb-residency-paused'), '1', `${c.topicKey(n)} is marked residency-paused`);
+  }
 });
