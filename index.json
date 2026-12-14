@@ -512,6 +512,9 @@
         }
       }
     },
+    "261214-feat-rationale-query-compact-high-signal-output": {
+      "registered_at": "2026-12-14T14:42:53Z"
+    },
     "261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp": {
       "registered_at": "2026-12-14T13:43:47Z",
       "lease": {
