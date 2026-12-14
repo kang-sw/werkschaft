@@ -532,7 +532,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T22:52:20Z"
+        "touched_at": "2026-12-14T22:52:54Z",
+        "impl": {
+          "branch": "impl/develop/grid-avert-afoot"
+        }
       }
     },
     "261214-research-whiteboard-sidecar-agent": {
