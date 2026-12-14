@@ -913,6 +913,7 @@ type windowsDomain struct {
 	procDead         bool
 	procUnknown      bool
 	closed           bool
+	emptyProven      bool
 }
 
 // Notices returns the domain's asynchronous notice channel (nil for peer
@@ -1178,6 +1179,9 @@ func (d *windowsDomain) probeLocked() Liveness {
 func (d *windowsDomain) Empty() (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.emptyProven {
+		return true, nil
+	}
 	if d.closed {
 		return false, os.ErrClosed
 	}
@@ -1192,6 +1196,7 @@ func (d *windowsDomain) Empty() (bool, error) {
 		return false, d.jobErr
 	}
 	if d.jobGone && d.probeLocked() == Dead {
+		d.emptyProven = true
 		return true, nil
 	}
 	return false, ErrDomainNotEmpty
@@ -1217,6 +1222,11 @@ func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle
 		jobErr := d.jobErr
 		jobGone := d.jobGone
 		live := d.probeLocked()
+		// Latch emptyProven only on proven exit (mirroring Darwin/Linux proveEmpty)
+		// so a late Lease.ReleaseContext after Close reuses the proof.
+		if jobErr == nil && jobGone && live == Dead {
+			d.emptyProven = true
+		}
 		d.mu.Unlock()
 		if jobErr != nil {
 			return jobErr
@@ -1255,6 +1265,7 @@ func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle
 			return os.ErrClosed
 		}
 		exited := true
+		proven := d.procDead
 		if d.proc != 0 {
 			state, waitErr := windows.WaitForSingleObject(d.proc, 0)
 			if waitErr != nil {
@@ -1262,6 +1273,15 @@ func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle
 				return waitErr
 			}
 			exited = state == windows.WAIT_OBJECT_0
+			if exited {
+				proven = true
+			}
+		}
+		// Latch emptyProven only when both empty and supervisor exit are proven
+		// (mirroring Darwin/Linux proveEmpty) so a late Lease.ReleaseContext after
+		// Close reuses the proof without trusting bare exited=true when proc==0.
+		if empty && proven {
+			d.emptyProven = true
 		}
 		d.mu.Unlock()
 		if empty && exited {

@@ -33,6 +33,9 @@ var (
 	ErrDomainNotEmpty = errors.New("wslock: domain is not proven empty")
 	ErrAccessDenied   = errors.New("wslock: access denied while fencing domain")
 	ErrBusy           = errors.New("wslock: controller already has an attempt")
+	// ErrLeaseAbandoned reports ReleaseContext on a lease whose local
+	// resources Abandon already closed; its lock record stays for reaping.
+	ErrLeaseAbandoned = errors.New("wslock: lease abandoned without release")
 )
 
 // Workspace identifies an isolated remote workspace. Nil metadata means a legacy
@@ -496,8 +499,10 @@ type Lease struct {
 	file       *os.File
 	stop       chan struct{}
 	stopped    chan struct{}
+	stopOnce   sync.Once
 	fileMu     sync.Mutex
 	released   bool
+	abandoned  bool
 	elastic    *EffectiveElastic
 	guardPath  bool
 	// Reused by the Windows held QoS monitor after admission.
@@ -557,6 +562,13 @@ func (a *Lease) publish(phase string) error {
 	}
 	a.lock.event(phase, next.id, a.domain.Identity())
 	return nil
+}
+
+// stopHeartbeat stops the heartbeat goroutine once and joins it, so release,
+// a failed acquisition and Abandon never double-close a.stop.
+func (a *Lease) stopHeartbeat() {
+	a.stopOnce.Do(func() { close(a.stop) })
+	<-a.stopped
 }
 func (a *Lease) heartbeat() {
 	defer close(a.stopped)
@@ -663,8 +675,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 	go a.heartbeat()
 	defer func() {
 		if err != nil {
-			close(a.stop)
-			<-a.stopped
+			a.stopHeartbeat()
 			// Cancellation withdraws only after our own contained work is drained.
 			drainErr := d.Fence(context.Background())
 			empty, emptyErr := d.Empty()
@@ -874,12 +885,14 @@ func (a *Lease) ReleaseContext(ctx context.Context) error {
 	if a.released {
 		return nil
 	}
+	if a.abandoned {
+		return ErrLeaseAbandoned
+	}
 	empty, err := domainEmpty(ctx, a.domain)
 	if err != nil || !empty {
 		return errors.Join(ErrDomainNotEmpty, err)
 	}
-	close(a.stop)
-	<-a.stopped
+	a.stopHeartbeat()
 	if err = a.finish(); err != nil {
 		return err
 	}
@@ -888,6 +901,38 @@ func (a *Lease) ReleaseContext(ctx context.Context) error {
 	a.lock.busy = false
 	a.lock.mu.Unlock()
 	return nil
+}
+
+// Abandon closes an unreleased lease's local resources without releasing its
+// slot: it joins the elastic QoS monitor and heartbeat, closes the sampler and
+// held record handle, and clears the Lock's busy state so Lock.Close can close
+// the directory. It never proves the domain empty or removes the lock record
+// or queue gate; they stay on disk for dead-holder reaping, which requires the
+// domain proven-dead branch (a stale heartbeat never authorizes it). Abandon
+// is idempotent and a no-op on a released lease; a later ReleaseContext
+// returns ErrLeaseAbandoned. Like ReleaseContext, it must not race other
+// calls on the same lease.
+func (a *Lease) Abandon() error {
+	// Join before closing the sampler: the monitor owns it while running.
+	a.stopElasticQoS()
+	if a.released || a.abandoned {
+		return nil
+	}
+	a.stopHeartbeat()
+	a.closeSampler()
+	var err error
+	a.fileMu.Lock()
+	if a.file != nil {
+		a.lock.io.closes.Add(1)
+		err = a.file.Close()
+		a.file = nil
+	}
+	a.fileMu.Unlock()
+	a.abandoned = true
+	a.lock.mu.Lock()
+	a.lock.busy = false
+	a.lock.mu.Unlock()
+	return err
 }
 
 // Fence is explicit operator authority. Automatic fencing uses inspect's

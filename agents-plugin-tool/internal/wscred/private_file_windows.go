@@ -31,12 +31,14 @@ func restrictFile(_ *os.File, name string) error {
 
 // RestrictPrivateFile applies a protected owner-only DACL to an existing file.
 func RestrictPrivateFile(name string) error {
-	dacl, err := ownerOnlyDACL()
+	dacl, sd, err := ownerOnlyDACL()
 	if err != nil {
 		return err
 	}
-	return windows.SetNamedSecurityInfo(name, windows.SE_FILE_OBJECT,
+	err = windows.SetNamedSecurityInfo(name, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	runtime.KeepAlive(sd)
+	return err
 }
 
 // restrictDir leaves the credential parent directory's ACL alone: the
@@ -48,20 +50,14 @@ func restrictDir(string) error { return nil }
 // and subdirectories created inside) to a dedicated private directory such as
 // a per-slot harness home.
 func RestrictPrivateDir(dir string) error {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	dacl, sd, err := buildOwnerOnlyDACL("OICI")
 	if err != nil {
 		return err
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + user.User.Sid.String() + ")")
-	if err != nil {
-		return err
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil {
-		return err
-	}
-	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+	err = windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	runtime.KeepAlive(sd)
+	return err
 }
 
 func openCredentialFile(path string, write, follow bool) (*os.File, error) {
@@ -129,16 +125,25 @@ func removeRetiringFile(file *os.File) error {
 	return nil
 }
 
-// ownerOnlyDACL is "D:P(A;;FA;;;<current user SID>)".
-func ownerOnlyDACL() (*windows.ACL, error) {
+// ownerOnlyDACL is "D:P(A;;FA;;;<current user SID>)". Callers must keep the
+// returned security descriptor alive with runtime.KeepAlive(sd) until any
+// syscall using the returned DACL returns.
+func ownerOnlyDACL() (*windows.ACL, *windows.SECURITY_DESCRIPTOR, error) {
+	return buildOwnerOnlyDACL("")
+}
+
+func buildOwnerOnlyDACL(aceFlags string) (*windows.ACL, *windows.SECURITY_DESCRIPTOR, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")")
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;" + aceFlags + ";FA;;;" + user.User.Sid.String() + ")")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	dacl, _, err := sd.DACL()
-	return dacl, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return dacl, sd, nil
 }
