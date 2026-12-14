@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // transcriptTestHost is the agent host fake: records with parent chains plus
@@ -68,13 +70,37 @@ func appendTranscriptRing(t *testing.T, dir, id string, e wslive.RingEntry) wsli
 	return recs[len(recs)-1]
 }
 
+// appendTranscriptRingAfter waits in a bounded CI-scaled loop until the wall
+// clock is at least 3 ns past prevAt before appending e, then verifies the
+// resulting stamp gap so trBetween yields strictly distinct timestamps even on
+// coarse Windows clocks.
+func appendTranscriptRingAfter(t *testing.T, dir, id string, prevAt time.Time, e wslive.RingEntry) wslive.RingRecord {
+	t.Helper()
+	deadline := wstestutil.Deadline(t, 0)
+	for time.Now().UTC().Sub(prevAt) < 3*time.Nanosecond {
+		if !time.Now().Before(deadline) {
+			t.Fatalf("wall clock did not advance 3ns past %s before deadline %s", prevAt, deadline)
+		}
+		runtime.Gosched()
+	}
+	rec := appendTranscriptRing(t, dir, id, e)
+	if d := rec.At.Sub(prevAt); d < 3*time.Nanosecond {
+		t.Fatalf("ring stamp gap %s < 3ns (%s -> %s)", d, prevAt, rec.At)
+	}
+	return rec
+}
+
 func trAuditEv(id string, seq uint64, at time.Time, kind wsaudit.Kind, in, out string) wsaudit.Envelope {
 	return wsaudit.Envelope{V: wsaudit.SchemaVersion, ID: id, Seq: seq, At: at, Kind: kind, In: in, Out: out, Subkind: "Bash", CallID: "call-" + id, ModelSeen: true}
 }
 
-// trBetween is the k/3 point of [a, b] (distinct ring appends are far more than
-// 3 ns apart).
-func trBetween(a, b time.Time, k int) time.Time {
+// trBetween is the k/3 point of [a, b], requiring b.Sub(a) >= 3 ns so k in
+// {1, 2} produces strictly distinct timestamps inside (a, b).
+func trBetween(t *testing.T, a, b time.Time, k int) time.Time {
+	t.Helper()
+	if d := b.Sub(a); d < 3*time.Nanosecond {
+		t.Fatalf("trBetween(%s, %s, %d): interval %s < 3ns", a, b, k, d)
+	}
 	return a.Add(b.Sub(a) * time.Duration(k) / 3)
 }
 
@@ -108,16 +134,16 @@ func TestTranscriptSearchAcrossCompactionCuts(t *testing.T) {
 	ctx := context.Background()
 	d, fa := newTranscriptDaemon(t, map[string]AgentRecordSnapshot{self: {ReplyID: self, Lead: true}})
 	r0 := appendTranscriptRing(t, d.dir, self, wslive.RingEntry{Kind: wslive.RingUser, Text: "needle zero from the user"})
-	r1 := appendTranscriptRing(t, d.dir, self, wslive.RingEntry{Kind: wslive.RingCompact, Reason: "compacted"})
-	r2 := appendTranscriptRing(t, d.dir, self, wslive.RingEntry{Kind: wslive.RingReply, Text: "needle one reply"})
+	r1 := appendTranscriptRingAfter(t, d.dir, self, r0.At, wslive.RingEntry{Kind: wslive.RingCompact, Reason: "compacted"})
+	r2 := appendTranscriptRingAfter(t, d.dir, self, r1.At, wslive.RingEntry{Kind: wslive.RingReply, Text: "needle one reply"})
 	r3 := appendTranscriptRing(t, d.dir, self, wslive.RingEntry{Kind: wslive.RingCompact, Reason: "compacted"})
-	r4 := appendTranscriptRing(t, d.dir, self, wslive.RingEntry{Kind: wslive.RingUser, Text: "needle two"})
+	r4 := appendTranscriptRingAfter(t, d.dir, self, r3.At, wslive.RingEntry{Kind: wslive.RingUser, Text: "needle two"})
 	fa.set(self, wsauditstore.View{InventoryRevision: 1, Events: []wsaudit.Envelope{
-		trAuditEv("a0", 1, trBetween(r0.At, r1.At, 1), wsaudit.KindToolCall, `{"q":"needle tool zero"}`, ""),
-		trAuditEv("c1", 2, trBetween(r1.At, r2.At, 1), wsaudit.KindCompaction, "", "summary one"),
-		trAuditEv("a1", 3, trBetween(r1.At, r2.At, 2), wsaudit.KindToolResult, "", "needle result one"),
-		trAuditEv("c2", 4, trBetween(r3.At, r4.At, 1), wsaudit.KindCompaction, "", "summary two"),
-		trAuditEv("a2", 5, trBetween(r3.At, r4.At, 2), wsaudit.KindToolCall, "needle tool two", ""),
+		trAuditEv("a0", 1, trBetween(t, r0.At, r1.At, 1), wsaudit.KindToolCall, `{"q":"needle tool zero"}`, ""),
+		trAuditEv("c1", 2, trBetween(t, r1.At, r2.At, 1), wsaudit.KindCompaction, "", "summary one"),
+		trAuditEv("a1", 3, trBetween(t, r1.At, r2.At, 2), wsaudit.KindToolResult, "", "needle result one"),
+		trAuditEv("c2", 4, trBetween(t, r3.At, r4.At, 1), wsaudit.KindCompaction, "", "summary two"),
+		trAuditEv("a2", 5, trBetween(t, r3.At, r4.At, 2), wsaudit.KindToolCall, "needle tool two", ""),
 	}})
 	newest := []hitWant{{r4.Name, 2, "c2"}, {"a2", 2, "c2"}, {r2.Name, 1, "c1"}, {"a1", 1, "c1"}, {"a0", 0, ""}, {r0.Name, 0, ""}}
 	resp, err := d.TranscriptSearch(ctx, TranscriptSearchRequest{CallerReplyID: self, Query: "needle"})
