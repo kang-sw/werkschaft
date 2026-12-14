@@ -1705,6 +1705,7 @@ test("Messenger process badge stays separate from persona presence and gates eve
     ["running", true, true, false, true, "running", [false, false, false]],
     ["idle", true, false, false, true, "idle", [true, false, false]],
     ["idle", false, false, true, true, "compacting", [true, false, false]],
+    ["running", true, true, true, true, "compacting", [true, false, false]],
     ["idle", false, false, false, true, "stopped", [true, false, false]],
     ["running", true, true, false, false, "running", [false, true, true]],
     ["closed", true, true, true, true, "closed", [true, true, true]],

@@ -104,7 +104,7 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 
 func (p remoteSessionDirectory) entryWithOwners(s Session, owned map[string]int) wsremote.SessionDirectoryEntry {
 	compacting := false
-	if host, ok := p.d.agents.(AgentSessionMetaHost); ok {
+	if host, ok := p.d.agents.(AgentSessionMetaHost); ok && s.Hosted {
 		if meta, found := host.SessionMeta(s.ReplyID); found {
 			// Retire-first compaction drops the holder (HostStopped / !Live) while
 			// the summarizer owns the open hosted conversation in RAM.

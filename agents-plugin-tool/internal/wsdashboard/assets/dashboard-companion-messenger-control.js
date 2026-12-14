@@ -303,8 +303,8 @@
       let state = "stopped";
       if (st?.status === "closed") state = "closed";
       else if (st?.status === "handed_off") state = "handed-off";
-      else if (st?.running) state = "running";
       else if (st?.compacting) state = "compacting";
+      else if (st?.running) state = "running";
       else if (st?.process) state = "idle";
       const labels = {
         running: t("js.companion.messenger.process.running", "Running"),
@@ -321,7 +321,9 @@
         S.brainProcLabel.textContent = labels[state];
       }
       [
-        [S.brainInterruptBtn, st?.running],
+        // Like the composer's interrupt badge, Interrupt stays hidden while
+        // compacting so a click never cuts the compaction short.
+        [S.brainInterruptBtn, st?.running && !st?.compacting],
         [S.brainStopBtn, st?.canControl],
         [S.brainCloseBtn, st?.canControl]
       ].forEach(([btn, allowed]) => {
