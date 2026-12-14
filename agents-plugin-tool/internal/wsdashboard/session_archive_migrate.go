@@ -155,6 +155,7 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 		if err = a.meta.CatalogPutBatch(ctx, changed, &m); err != nil {
 			return false, err
 		}
+		a.setHotExpiry(changed)
 		return false, a.yieldBatch(ctx)
 	}
 	a.consumeListed() // Classification and startup reconciliation no longer need the name list.

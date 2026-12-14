@@ -340,12 +340,14 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		row.Revive, row.ReviveBlocked = railRevive(in)
 	}
 	if lifecycle == SessionPendingDeletion && !railRetainsHistory(in) {
-		if seen := reg.LastSeen(); !seen.IsZero() {
-			retention := in.Retention
-			if retention <= 0 {
-				retention = RegistryRetention
-			}
-			row.DeleteAt = seen.Add(retention).UnixMilli()
+		retention := in.Retention
+		if retention <= 0 {
+			retention = RegistryRetention
+		}
+		if in.ExpiryBasisAt > 0 {
+			row.DeleteAt = time.UnixMilli(in.ExpiryBasisAt).Add(retention).UnixMilli()
+		} else if seen := reg.LastSeen(); !seen.IsZero() {
+			row.DeleteAt = time.UnixMilli(seen.UnixMilli()).Add(retention).UnixMilli()
 		}
 	}
 	runningNativeAgents := 0

@@ -18,8 +18,9 @@ type railInput struct {
 	// Badges is the immutable Global map snapshotted once for this render.
 	Badges     wsconfig.TierRoutingBadges
 	AskContext railAskContext
-	Session    Session
-	Retention  time.Duration
+	Session       Session
+	Retention     time.Duration
+	ExpiryBasisAt int64
 	// Snapshot is the session's snapshot file, stale or not; nil when it has
 	// none.
 	Snapshot *wslive.Snapshot

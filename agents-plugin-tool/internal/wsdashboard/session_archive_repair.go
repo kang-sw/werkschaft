@@ -61,12 +61,19 @@ func (a *sessionArchive) repairStep(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		marked, err := a.meta.ExpiryMarked(ctx, ids)
+		if err != nil {
+			return err
+		}
 		var rows []wsmeta.CatalogRow
 		for _, e := range batch {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			id := e.Name()
+			if _, expiring := marked[id]; expiring {
+				continue
+			}
 			row, ok := existing[id]
 			if ok && row.Location != wsmeta.ArchiveMissing {
 				continue

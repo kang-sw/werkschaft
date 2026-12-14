@@ -73,3 +73,4 @@ func bindArchiveRunner(r *wsagent.Runner, d *wsdashboard.Daemon, dir string) {
 
 var _ wsdashboard.SessionArchiveRelations = dashboardArchiveRuntime{}
 var _ wsdashboard.SessionArchiveReady = dashboardArchiveRuntime{}
+var _ wsdashboard.SessionArchiveExpirer = dashboardArchiveRuntime{}

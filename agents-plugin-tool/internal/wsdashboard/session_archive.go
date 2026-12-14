@@ -37,6 +37,12 @@ type SessionArchiveReady interface {
 	WaitArchiveReady(context.Context) error
 }
 
+// SessionArchiveExpirer optionally purges durable runner state for a
+// retention-expired session whose RAM ownership was already detached.
+type SessionArchiveExpirer interface {
+	ExpireArchived(string) error
+}
+
 type ArchiveRuntimeFacts struct {
 	Known, Resident, Parked, Closed, Retired             bool
 	Lead                                                 bool
@@ -123,6 +129,22 @@ type sessionArchive struct {
 	evictIdle atomic.Bool
 	// Cost counters for (3792)=a contracts and measurements.
 	factsCollected, catalogWrites, dueWrites, candidateRows atomic.Int64
+	// Gradual retention expiry worker state and bounded-cost instrumentation.
+	expiryWake     chan struct{}
+	expiryReady    chan struct{}
+	expiryReadyOnce sync.Once
+	expiryAfter    func(time.Duration) <-chan time.Time
+	expiryRemove   func(string) error // test seam for os.RemoveAll on trash dir
+	expiryPassDone func(deleted int, err error)
+	expiryPassing  atomic.Bool
+	expiryCursor   *wsmeta.ExpiryCursor // RAM keyset cursor; touched only by single-flight expiryPass
+	expiryMu       sync.Mutex
+	expiryLastPass time.Time
+	// Bounded-cost counters for expiry pass tests.
+	expiryCandidatesRead, expiryFactsCollected, expiryDirsTouched, expiryDeleted atomic.Int64
+	// RAM hot-row expiry basis cache for rail countdown parity (O(1) render lookup).
+	hotExpiryMu sync.RWMutex
+	hotExpiry   map[string]int64
 }
 
 func ArchivedSessionDir(dir, bucket, id string) string {
@@ -132,7 +154,7 @@ func newSessionArchive(d *Daemon) *sessionArchive {
 	if d == nil || d.meta == nil {
 		return nil
 	}
-	a := &sessionArchive{dir: d.dir, meta: d.meta, idx: d.index, layout: d.layout, daemon: d, rt: d.archiveRuntime, now: time.Now, rename: os.Rename, wake: make(chan struct{}, 1), cache: make(map[string]wsmeta.CatalogRow)}
+	a := &sessionArchive{dir: d.dir, meta: d.meta, idx: d.index, layout: d.layout, daemon: d, rt: d.archiveRuntime, now: time.Now, rename: os.Rename, wake: make(chan struct{}, 1), expiryWake: make(chan struct{}, 1), cache: make(map[string]wsmeta.CatalogRow)}
 	if d.index != nil {
 		d.index.archive = a
 	}
@@ -214,6 +236,9 @@ func (a *sessionArchive) Resolve(id string) (string, wsmeta.ArchiveLocation, boo
 	if err := a.recoverID(ctx, id); err != nil {
 		return "", "", false
 	}
+	if marked, err := a.meta.ExpiryMarked(ctx, []string{id}); err != nil || len(marked) > 0 {
+		return "", "", false
+	}
 	hot := SessionDir(a.dir, id)
 	r, err := a.row(ctx, id)
 	if err != nil {
@@ -257,6 +282,9 @@ func (a *sessionArchive) ResolveCopy(id string) (string, bool) {
 	release := a.lane([]string{id})
 	defer release()
 	if a.recoverID(context.Background(), id) != nil {
+		return "", false
+	}
+	if marked, err := a.meta.ExpiryMarked(context.Background(), []string{id}); err != nil || len(marked) > 0 {
 		return "", false
 	}
 	r, err := a.row(context.Background(), id)
@@ -501,6 +529,7 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 	}
 	for _, r := range rows {
 		a.invalidate(r.ReplyID)
+		a.dropHotExpiry(r.ReplyID)
 		if a.idx != nil {
 			a.idx.evictArchived(r.ReplyID)
 		}
