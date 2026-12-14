@@ -83,7 +83,7 @@ async function until(fn, msg, limit = 8000) {
         display: getComputedStyle(n).display
       })));
       for (const n of nodes) {
-        const visible = value !== 'cards' && (value === 'all' || (value === 'asks' ? n.asks : value === 'tickets' ? n.tickets : n.closed ? value === 'closed' : value !== 'closed' && n.state === value));
+        const visible = value !== 'cards' && (value === 'all' || (value === 'asks' ? n.asks : value === 'tickets' ? n.tickets : n.closed ? value === 'closed' : value === 'open' || (value !== 'closed' && n.state === value)));
         assert.equal(n.filtered, !visible, 'board topic ' + n.name + ' filtered mismatch under ' + value);
         if (!visible) assert.equal(n.display, 'none', 'filtered board topic display none: ' + n.name);
         else assert.notEqual(n.display, 'none', 'visible board topic rendered: ' + n.name);
@@ -112,7 +112,7 @@ async function until(fn, msg, limit = 8000) {
     await impl0.locator('.tpin').click();
     await until(async () => await page.locator('#bgal section.topic[data-topic="implementing0"]').count() === 1, 'implementing0 pinned into #bgal');
 
-    for (const f of ['waiting', 'discussing', 'asks', 'tickets', 'closed', 'cards', 'awaiting-confirmation']) {
+    for (const f of ['waiting', 'discussing', 'asks', 'tickets', 'closed', 'cards', 'awaiting-confirmation', 'open']) {
       await select(f);
       await pinnedVisible('implementing0');
       await boardStateCheck(f);

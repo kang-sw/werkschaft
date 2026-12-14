@@ -598,6 +598,7 @@
   "js.board.filter.discuss": "Discussing",
   "js.board.filter.implement": "Implementing",
   "js.board.filter.label": "Topic state filter",
+  "js.board.filter.open": "Open",
   "js.board.filter.researching": "Researching",
   "js.board.filter.tickets": "Open tickets",
   "js.board.filter.wait": "Waiting",

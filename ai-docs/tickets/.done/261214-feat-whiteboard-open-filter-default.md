@@ -6,6 +6,7 @@ review-posture:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: ab9cb4603b82616f
+completed: 2026-12-14
 ---
 
 # Add 'open' whiteboard state filter and set it as the initial default
@@ -99,3 +100,56 @@ Because `"all"` renders closed topics and the `.closed-more` history button alon
    - Run targeted tests (from `agents-plugin-tool/`): `go test -tags browser -run 'TestBoardStateFilter$|TestBoardStateFilter(Asks|Tickets|PinnedGalleryExempt)|TestBoardToolbarPlacementAndCounts' ./internal/wsdashboard` (fast Node VM tests; `TestBoardStateFilterBrowser` skips unless `WS_PLAYWRIGHT_MODULE` is set), `./internal/wsi18n/...`, `./internal/frontendcontract/...`, `node frontend/build.mjs --install`, and `python scripts/generate-package-assets.py --check` (`agents-plugin-tool/scripts/generate-package-assets.py`).
    - The updated Playwright suites run only with `WS_PLAYWRIGHT_MODULE` set (they skip otherwise and under `-short`); run them as one targeted opt-in: `go test -tags browser -run 'TestBoardStateFilterBrowser|TestPinnedCardsIgnoreBoardFilterBrowser|TestBoardToolbarCollapseBrowser' ./internal/wsdashboard` (`board_state_filter_browser_test.go`, `board_toolbar_collapse_browser_test.go`). If Playwright is unavailable, record them as omitted in `### Result` rather than running unfiltered browser sweeps.
    - Live visual peek of the toolbar at full/compact/dropdown/tight widths confirming the `"open"` chip fits Row 1 and its dot reads distinct from `"closed"`.
+
+### Result (14e0cd2700) - 2026-12-14
+
+What landed:
+- `84bf00ced4`: added the `"open"` filter to both value lists in `cards.js` and to the index-aligned `labels`.
+  - `filterValues`: `all, asks, open, researching…awaiting-confirmation, closed, cards, tickets`.
+  - `metaFilterValues`: `all, asks, open, closed, cards, tickets`.
+  - The initial value and every fallback are now `"open"`: `cards.js` init, `buildStateFilter()`, and `WsCards.mount` plus the `unmount()` reset. Stored valid values are still honored.
+  - The new `topicHidden()` helper in `cards-toolbar.js` handles `"open"` before the generic state match: it hides only `.closed` topics.
+  - `totals.open` counts deduplicated non-closed topics. The `.closed-more` remainder feeds only `closed` and `all`. A stray `data-state="open"` is never counted into a pipeline chip.
+  - Unpinned board cards stay visible under `all`, `open` and `cards`. `.closed-more` stays hidden under `open`.
+  - Added the `(3868)` `[data-filter="open"]` token rule in `dashboard-board.css` (filled default dot).
+  - Added `js.board.filter.open` to all 11 `wsi18n` tables (en `Open`, ko `열림`; inserted in alphabetical key order).
+  - The asset build and `generate-package-assets.py` produced no generated-file changes.
+- `14e0cd2700`: tests.
+  - New `TestBoardStateFilterOpen` covers:
+    - order and labels
+    - the default; invalid-value fallback; stored `all`/`closed` honored on boot and on unmount+mount
+    - visibility, including legacy topics without `data-state`, unpinned cards, and hidden closed topics and `.closed-more`
+    - counts that exclude the closed-more remainder
+    - Arrow/Home/End adjacency
+  - `TestBoardStateFilter` and the three Playwright cjs suites were updated for 11 chips and the `open` default.
+  - The Korean inline-fit floor in `board-toolbar-collapse.browser.cjs` went from 500 to 520px. The 11th chip causes this: measured, 520px stays inline and 500px switches to dropdown.
+
+Verification:
+- `go vet -tags browser ./internal/wsdashboard`: pass.
+- `go test ./internal/wsi18n/... ./internal/frontendcontract/...`: ok.
+- `go test -tags browser -run 'TestBoardStateFilter$|TestBoardStateFilter(Asks|Tickets|PinnedGalleryExempt|Open)$|TestBoardToolbarPlacementAndCounts' ./internal/wsdashboard`: 6/6 PASS.
+- `node frontend/build.mjs --install`: ok.
+- `npm run --prefix frontend verify`: 3869 pass, 0 fail, 3 skip.
+- `generate-package-assets.py --check`: ok.
+- Package-wide `go test -tags browser ./internal/wsdashboard/...` failed only in `TestCompanionChoiceContracts` (`doc.addEventListener is not a function` in `harness-switch-env.cjs`). It is unrelated to this change: that harness evaluates the lead, session and popover sources, which this change does not touch.
+- Playwright opt-in (`WS_PLAYWRIGHT_MODULE` set): `TestBoardStateFilterBrowser`, `TestPinnedCardsIgnoreBoardFilterBrowser` and `TestBoardToolbarCollapseBrowser` still fail. The same failures appear on the pre-change baseline:
+  - row-1 alignment on a hidden action; the test check was fixed to skip `display:none` actions, after which a keyboard-focus flake remains (also on baseline);
+  - `.tpin` click intercepted by `.tlead`;
+  - `en w=360 overlap=8.6`.
+  Because of these failures, the Playwright suites never reach their `open`-specific assertions. The Node-VM tests cover those contracts instead.
+- Live peek of the real session page in Korean and light theme. Screenshots are in the lead scratchpad under `open-filter/`.
+  - full (1600px): single row; `열림 5` filled dot next to `종료 35` hollow square.
+  - compact (540px): single row, no overlap.
+  - dropdown (480px): trigger pill `열림 5`.
+  - tight (175px): only the actions are visible.
+
+Decisions:
+- `buildStateFilter()` had its own `"all"` fallback (`cards-toolbar.js:250`), so it was also switched to `"open"`.
+- The Korean inline floor rose 500 → 520px. This is an accepted consequence of the extra chip; the fit transitions themselves are unchanged and still driven by JS measurement.
+
+Review:
+- `code-review-lite`: clean, 3 Minor:
+  - The width>0 actRect filter in `board-state-filter-browser.cjs` could mask a collapsed visible action.
+  - The Korean-floor change is flagged for owner awareness.
+  - The `open` count is asserted only in the new test.
+- `code-review-performance:medium`: clean.

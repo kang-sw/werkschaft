@@ -289,6 +289,7 @@ details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; he
 .board-state-filter { grid-column: 1 / -1; grid-row: 1 / 3; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; align-items: center; position: relative; pointer-events: none; --state-color: var(--wb-fg); --neon-color: var(--wb-primary); }
 .board-state-filter [data-filter="all"] { --state-color: var(--wb-primary); --neon-color: light-dark(#2b62d9, #7aa2ff); }
 .board-state-filter [data-filter="asks"] { --state-color: light-dark(#b25000, #e8a45a); --neon-color: light-dark(#c25900, #f5ad5c); }
+.board-state-filter [data-filter="open"] { --state-color: var(--wb-fg); --neon-color: var(--wb-primary); }
 .board-state-filter [data-filter="awaiting-confirmation"] { --state-color: light-dark(#1d7348, #6cc39a); --neon-color: light-dark(#1d7348, #6cc39a); }
 .board-state-filter [data-filter="discussing"] { --state-color: light-dark(#b25000, #e0a36c); --neon-color: light-dark(#b85600, #eba867); }
 .board-state-filter [data-filter="researching"] { --state-color: light-dark(#7544ac, #c6a5f7); --neon-color: light-dark(#7544ac, #c6a5f7); }
