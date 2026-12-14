@@ -560,7 +560,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T18:22:45Z"
+        "touched_at": "2026-12-14T18:23:05Z",
+        "impl": {
+          "branch": "impl/develop/wish-ninja-chive"
+        }
       }
     },
     "261215-fix-daemon-swap-start-backend-cancel-and-defer": {
