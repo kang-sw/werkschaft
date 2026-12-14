@@ -369,6 +369,9 @@
     "261214-bug-compaction-checkpoint-timeout-and-ghost-cut": {
       "registered_at": "2026-12-14T09:43:57Z"
     },
+    "261214-bug-git-status-post-close-impl-ticket-nudge": {
+      "registered_at": "2026-12-14T11:49:45Z"
+    },
     "261214-bug-session-children-full-key-store-scan": {
       "registered_at": "2026-12-14T07:35:10Z",
       "lease": {
