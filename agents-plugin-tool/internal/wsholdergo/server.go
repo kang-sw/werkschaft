@@ -133,6 +133,7 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	acceptDone := make(chan struct{})
 	go func() {
 		defer close(acceptDone)
+		var backoff time.Duration
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
@@ -141,9 +142,17 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 					return
 				default:
 				}
+				if !errors.Is(err, net.ErrClosed) && isTransientAcceptError(err) {
+					backoff = nextAcceptBackoff(backoff)
+					if !waitAcceptBackoff(s.opts.Clock, backoff, s.done) {
+						return
+					}
+					continue
+				}
 				go s.Shutdown(context.Background(), ShutdownOptions{})
 				return
 			}
+			backoff = 0
 			if s.opts.Hooks.WrapConn != nil {
 				conn = s.opts.Hooks.WrapConn(conn)
 			}
@@ -585,6 +594,37 @@ func (s *Service) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResu
 	err = s.shutdownErr
 	s.mu.Unlock()
 	return r, err
+}
+
+const (
+	acceptBackoffInitial = 250 * time.Millisecond
+	acceptBackoffMax     = 30 * time.Second
+)
+
+func nextAcceptBackoff(prev time.Duration) time.Duration {
+	if prev <= 0 {
+		return acceptBackoffInitial
+	}
+	return min(2*prev, acceptBackoffMax)
+}
+
+// waitAcceptBackoff waits on a goroutine-local Clock timer so transient listener
+// errors back off without disturbing Service.timer or timerGeneration.
+func waitAcceptBackoff(clock Clock, delay time.Duration, done <-chan struct{}) bool {
+	ready := make(chan struct{})
+	timer := clock.AfterFunc(delay, func() { close(ready) })
+	select {
+	case <-ready:
+		select {
+		case <-done:
+			return false
+		default:
+			return true
+		}
+	case <-done:
+		timer.Stop()
+		return false
+	}
 }
 
 func wireError(err error) *Error {
