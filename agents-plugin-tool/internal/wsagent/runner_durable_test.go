@@ -166,12 +166,16 @@ func TestForgetClosedKeepsPrivateRecordWhileSpawnIsPending(t *testing.T) {
 
 func TestDurableSettlementCommitsBeforeWaitAndReport(t *testing.T) {
 	t.Parallel()
-	for _, held := range []bool{false, true} {
-		name := "immediate"
-		if held {
-			name = "held by exec"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		held       bool
+		settleHeld bool
+	}{
+		{name: "immediate"},
+		{name: "held by exec", held: true, settleHeld: true},
+		{name: "held superseded by reports", held: true, settleHeld: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			const backend = "fixture"
 			var r *Runner
@@ -188,16 +192,22 @@ func TestDurableSettlementCommitsBeforeWaitAndReport(t *testing.T) {
 						t.Fatalf("durable state during callback = %v, %v", rows, err)
 					}
 					committed, err := decodeRecord("fixture", rows[0].ReplyID, rows[0].JSON)
-					if err != nil || committed.ReportID != "original" ||
-						committed.LastTurn == nil || committed.LastTurn.Mark != 2 || committed.LastTurn.Result.Message != rep.Result.Message ||
+					if err != nil || committed.LastTurn == nil || committed.LastTurn.Result.Message != rep.Result.Message ||
 						len(committed.DurableSteers) != 0 {
 						t.Fatalf("callback did not observe its committed settlement: %+v, %v", committed, err)
 					}
-					if held {
-						if !committed.TurnOpen || committed.DurableTurn == nil || committed.DurableTurn.ID == "original" || len(committed.Reports) != 0 {
+					if tc.held && tc.settleHeld {
+						if committed.ReportID != "original" || committed.LastTurn.Mark != 2 ||
+							!committed.TurnOpen || committed.DurableTurn == nil || committed.DurableTurn.ID == "original" || len(committed.Reports) != 0 {
 							t.Fatal("the next turn did not take the requeued input when the held result published")
 						}
-					} else if committed.TurnOpen || committed.DurableTurn != nil || !slices.Equal(committed.Reports, []string{"held report", "original mail"}) {
+					} else if tc.held && !tc.settleHeld {
+						if committed.ReportID == "original" || committed.ReportID == "" || committed.LastTurn.Mark != 3 ||
+							committed.TurnOpen || committed.DurableTurn != nil || len(committed.Reports) != 0 {
+							t.Fatalf("superseded settlement did not commit Turn 2 identity: %+v", committed)
+						}
+					} else if committed.ReportID != "original" || committed.LastTurn.Mark != 2 ||
+						committed.TurnOpen || committed.DurableTurn != nil || !slices.Equal(committed.Reports, []string{"held report", "original mail"}) {
 						t.Fatal("settlement did not leave untaken steers for a new turn")
 					}
 				},
@@ -222,7 +232,7 @@ func TestDurableSettlementCommitsBeforeWaitAndReport(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if held {
+			if tc.held {
 				r.ExpectExecJobs()
 				if err := c.settleTurn(TurnDone, "", 2); err != nil {
 					t.Fatal(err)
@@ -240,13 +250,13 @@ func TestDurableSettlementCommitsBeforeWaitAndReport(t *testing.T) {
 			}
 			nextText := strings.Join(c.rec.Reports, "\n\n")
 			startNext := func() (bool, error) {
-				return c.admitDurableTurn(nextText, nil, 3, r.opts.Now().UnixMilli(), false, true, false, false)
+				return c.admitDurableTurn(nextText, nil, 3, r.opts.Now().UnixMilli(), false, true, tc.settleHeld, false)
 			}
-			if held {
+			if tc.held {
 				if accepted, err := startNext(); err == nil || accepted {
 					t.Fatal("a failed write admitted a new turn")
 				}
-				if c.heldRes == nil || c.rec.DurableHeldReportID != "original" {
+				if c.heldRes == nil || !c.holding || c.rec.HeldTurn == nil || c.rec.DurableHeldReportID != "original" {
 					t.Fatal("failed write discarded the held result")
 				}
 			} else {
@@ -267,7 +277,9 @@ func TestDurableSettlementCommitsBeforeWaitAndReport(t *testing.T) {
 			}
 
 			r.openDurableAgentRecords()
-			if held {
+			wantMessage := "final answer"
+			wantMark := uint64(2)
+			if tc.held {
 				sent := make(chan string, 1)
 				c.proc = &recordingMCPProcess{Process: &fakeProc{sent: sent}}
 				if accepted, err := startNext(); err != nil || !accepted {
@@ -281,19 +293,34 @@ func TestDurableSettlementCommitsBeforeWaitAndReport(t *testing.T) {
 				default:
 					t.Fatal("the next turn did not receive the pending input")
 				}
-				c.releaseHeld()
+				if tc.settleHeld {
+					c.releaseHeld()
+				} else {
+					if reports != 0 || c.settled.n != 0 || isClosed(signal) {
+						t.Fatalf("reports=true with settleHeld=false published Turn 1: reports=%d settled=%+v", reports, c.settled)
+					}
+					if c.heldRes != nil || c.holding || c.rec.HeldTurn != nil || c.rec.DurableHeldReportID != "" {
+						t.Fatalf("superseding Turn 2 did not clear held state: heldRes=%v holding=%v rec=%+v", c.heldRes, c.holding, c.rec)
+					}
+					c.reply = "turn 2 final"
+					wantMessage = "turn 2 final"
+					wantMark = 3
+					if err := c.settleTurn(TurnDone, "", 3); err != nil {
+						t.Fatal(err)
+					}
+				}
 			} else if err := c.settleTurn(TurnDone, "", 2); err != nil {
 				t.Fatal(err)
 			}
-			if reports != 1 || c.settled.n != 1 || c.settled.mark != 2 {
-				t.Fatalf("settled %d times and reported %d times", c.settled.n, reports)
+			if reports != 1 || c.settled.n != 1 || c.settled.mark != wantMark {
+				t.Fatalf("settled %d times (mark %d, want %d) and reported %d times", c.settled.n, c.settled.mark, wantMark, reports)
 			}
 			if !isClosed(signal) {
 				t.Fatal("committed result did not wake waiters")
 			}
 			projected, err := readRecord(sessionDir)
 			if err != nil || projected.DurableTurn != nil || projected.DurableHeldReportID != "" ||
-				projected.LastTurn == nil || projected.LastTurn.Result.Message != "final answer" {
+				projected.HeldTurn != nil || projected.LastTurn == nil || projected.LastTurn.Result.Message != wantMessage {
 				t.Fatalf("incorrect history projection after settlement: %+v, %v", projected, err)
 			}
 		})

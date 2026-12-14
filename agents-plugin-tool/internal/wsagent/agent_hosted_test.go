@@ -200,7 +200,10 @@ func TestAgentWorkerProfilesNeedAgentSpawn(t *testing.T) {
 	}
 }
 
-func TestChildReportPublishesHeldFinalBeforeSuccessor(t *testing.T) {
+// TestChildReportSupersedesHeldFinalBeforeSuccessor verifies (2892)=a: when an
+// inner child report wakes a worker that held Turn 1, Turn 1 is superseded
+// without publishing an interim turn done, and only Turn 2 reports to lead.
+func TestChildReportSupersedesHeldFinalBeforeSuccessor(t *testing.T) {
 	t.Parallel()
 	h, got := agentHarness(t, nil)
 	lead := h.leadCaller()
@@ -216,14 +219,17 @@ func TestChildReportPublishesHeldFinalBeforeSuccessor(t *testing.T) {
 	if turn := pp.nextSent(t); !strings.Contains(turn, "inner complete") {
 		t.Fatalf("inner child's report turn = %q", turn)
 	}
-	eventually(t, "held parent final reported first", func() bool { return len(got.lead()) == 1 })
-	if rep := got.lead()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "parent final" {
-		t.Fatalf("first parent report = %+v", rep.Result)
+	h.runner.conv(parent).do(func() {})
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("held Turn 1 published prematurely: %+v", reps)
+	}
+	if rec := h.record(parent); rec.HeldTurn != nil {
+		t.Fatalf("Turn 1 HeldTurn remained after successor opened: %+v", rec.HeldTurn)
 	}
 
 	pp.reply("successor ack")
-	eventually(t, "successor ack reported second", func() bool { return len(got.lead()) == 2 })
-	if reps := got.lead(); reps[1].Result.Status != TurnDone || reps[1].Result.Message != "successor ack" {
+	eventually(t, "only successor ack reported", func() bool { return len(got.lead()) == 1 })
+	if reps := got.lead(); reps[0].Result.Status != TurnDone || reps[0].Result.Message != "successor ack" {
 		t.Fatalf("parent reports = %+v", reps)
 	}
 }

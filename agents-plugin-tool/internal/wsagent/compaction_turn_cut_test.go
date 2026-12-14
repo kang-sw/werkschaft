@@ -238,6 +238,12 @@ func TestCompactCutSpawnedWorkerSettlement(t *testing.T) {
 						first, second := strings.Index(input, "first worker report"), strings.Index(input, "second worker report")
 						return first >= 0 && second > first && strings.Contains(input, "worker steer")
 					})
+					c.do(func() {})
+					if len(reports.list()) != 0 {
+						t.Fatalf("parent received interim continuation reply when held reports opened Turn 3: %+v", reports.list())
+					}
+					want = "final after held reports"
+					h.holders.out(holder, recoveryWorkerReply(want)...)
 				}
 			}
 			res, err := h.runner.Wait(context.Background(), child.ID, 3*time.Second)
@@ -436,6 +442,8 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	finishCompactTool := make(chan struct{})
 	continuing := make(chan struct{})
 	finish := make(chan struct{})
+	heldTurnStarted := make(chan struct{})
+	finishHeldTurn := make(chan struct{})
 	// The summary runs on the pooled ladder, never on this model; the
 	// continuation must open on the checkpoint that carries its prose.
 	next := func(ctx context.Context, req werk.Request) (*werk.Response, error) {
@@ -469,6 +477,15 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 			}
 		},
 		next,
+		func(ctx context.Context, req werk.Request) (*werk.Response, error) {
+			close(heldTurnStarted)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-finishHeldTurn:
+				return werkMessage("final durable work")(ctx, req)
+			}
+		},
 		func(ctx context.Context, _ werk.Request) (*werk.Response, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -588,8 +605,18 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	}
 	assertCutWaitRunning(t, h.runner, id)
 	close(finish)
+	select {
+	case <-heldTurnStarted:
+	case <-time.After(werkCompactionWait):
+		t.Fatalf("held durable report turn did not start: %s", h.log.String())
+	}
+	c.do(func() {})
+	if len(reports.list()) != 0 {
+		t.Fatalf("parent received interim continuation reply when held reports opened Turn 3: %+v", reports.list())
+	}
+	close(finishHeldTurn)
 	res, err := h.runner.Wait(context.Background(), id, 3*time.Second)
-	if err != nil || res.Status != TurnDone || res.Message != "continued durable work" {
+	if err != nil || res.Status != TurnDone || res.Message != "final durable work" {
 		t.Fatalf("durable result=%+v err=%v", res, err)
 	}
 	eventually(t, "one durable parent report", func() bool { return len(reports.list()) == 1 })
