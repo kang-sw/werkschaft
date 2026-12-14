@@ -163,9 +163,13 @@ func testCompanionForcedRotationEvidence(t *testing.T, role string) {
 		t.Fatal(err)
 	}
 	cp := waitFirstInput(t, h, next)
-	assertRecoveryPair(t, cp)
-	if !strings.Contains(cp, "Recent failed tools:") || !strings.Contains(cp, "companion reply") {
-		t.Fatal(cp)
+	if strings.Contains(cp, "<failed-tools>") || strings.Contains(cp, "PASSING-BODY-MUST-NOT-RESTORE") {
+		t.Fatalf("compaction rotation unexpectedly retained failed-tools or passing body:\n%s", cp)
+	}
+	for _, want := range []string{"Recent failed tools:", "verification failed", "<dialog>", "companion reply"} {
+		if !strings.Contains(cp, want) {
+			t.Fatalf("compaction rotation checkpoint missing %q:\n%s", want, cp)
+		}
 	}
 	// The old audit window is consumed only by the normal rotation checkpoint.
 	if err := store.Flush(context.Background()); err != nil {
