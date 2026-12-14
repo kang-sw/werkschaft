@@ -95,3 +95,24 @@ Run `go` / `go vet` commands from `agents-plugin-tool/`.
 - `go test -run TestTestwaitRatchet ./internal/wstestutil/` passes.
 - Native Windows verification on ThinkPad (`ai-docs/manuals/local-machine-context.local.md`, gitignored via `.gitignore:13`; present in the main checkout, not in pooled worktrees; host `ki608@192.168.33.6`, using an isolated `%TEMP%` directory removed before reporting done) passes:
   - `go test -race -count=1 -v -run 'TestPruneCacheIdentityRecheck|TestPrune|TestRemotePrune' ./cmd/ws-mcp/` (confirming `TestPruneCacheIdentityRecheck/replacement` and the new workspace-replacement regression test PASS natively on Windows).
+
+### Result (b65a27c908) - 2026-12-14
+
+**Landed** (`801cdfbd63..b65a27c908`):
+- `c0e2715b4e`: unexported `remotePruneFileID{dev, ino}` spine in `lock_remote_prune_identity.go`, plus `remotePruneSameIdentity`. Platform helpers in `lock_remote_prune_identity_windows.go`: `CreateFile(FILE_READ_ATTRIBUTES, share READ|WRITE|DELETE, OPEN_EXISTING, BACKUP_SEMANTICS|OPEN_REPARSE_POINT)` + `GetFileInformationByHandle`, errors wrapped in `*os.PathError`, identity captured before the stored `os.Lstat`, and `remotePruneLongPath` mirroring the os package's `\\?\` long-path handling. In `lock_remote_prune_identity_other.go`: `(Dev, Ino)` from the same `Lstat`'s `*syscall.Stat_t`; a missing `Stat_t` is a capture failure.
+- `409ed6b8ba`: wired all four former `os.SameFile` sites (workspace candidates `c.id`, cache-subpath entries `e.id`, go-cache root `cacheRootID`, go-cache parents via `verifiedParents map[string]remotePruneFileID`). Scan sites call `remotePruneLstatIdentity` with the old per-site `Lstat` error handling. Recheck sites keep the fresh `Lstat` and then compare identity, so a capture failure counts as a mismatch. `remotePruneGoCacheDirConfined` now returns `(remotePruneFileID, error)`. No `os.SameFile` remains in `lock_remote_prune*.go` production code.
+- `b65a27c908`: new tests `TestPruneFileIdentityRenameRecreate`, `TestPruneFileIdentityMissing`, `TestPruneFileIdentitySymlinkNoFollow`, `TestPruneWorkspaceIdentityRecheck` (`control` / `marker` / `mtime`), `TestGoCacheIdentityRecheck` (`parent` / `root`), non-Windows `TestPruneFileIdentityRequiresStatT`, and Windows-only `TestPruneFileIdentityWindows{ExclusiveHolder,JunctionNoFollow,LongPath}` + `TestPruneLongPathMapping`.
+
+**Verification:**
+- macOS: `go vet ./cmd/ws-mcp/` and `GOOS=windows go vet ./cmd/ws-mcp/` passed with 0 warnings. `go test -race -count=1 -run 'TestPrune|TestRemotePrune|TestGoCache' ./cmd/ws-mcp/` returned ok. `go test -run TestTestwaitRatchet ./internal/wstestutil/` returned ok.
+- Native Windows, ThinkPad Go 1.26.2, portable w64devkit GCC 16.2, `CGO_ENABLED=1`, isolated `%TEMP%\ws-verify-prune-261214`:
+  - `go test -race -count=1 -v -run 'TestPruneCacheIdentityRecheck|TestPrune|TestRemotePrune' ./cmd/ws-mcp/` returned ok. This includes `TestPruneCacheIdentityRecheck/replacement`, `TestPruneWorkspaceIdentityRecheck/{control,marker,mtime}`, and all Windows identity tests. The only skips were the existing Unix-permission skips (`TestPruneSizePartialAndVanished`, `TestPruneSizingNoticeContinuesSweep/*`).
+  - `go test -race -run TestGoCache` returned ok, and `go vet` returned 0.
+  - Non-vacuity check: the same tests run against the pre-fix call-site files (`801cdfbd63`) failed `TestPruneCacheIdentityRecheck/replacement` and `TestPruneWorkspaceIdentityRecheck/{marker,mtime}` because the replacement was deleted, while `control` passed.
+  - The verify directory was deleted afterwards; `Test-Path` returned `False`.
+- Review (lite): `code-review-lite` came back clean, with 3 optional Minors. `TestGoCacheIdentityRecheck` guards only the new path, because the old `os.SameFile` cached the first id there. The `CloseHandle` result is ignored on a read-attributes handle. Unix recheck freshness equals the caller's `Lstat`, as before. `code-review-performance:medium` came back clean: rechecks now open 1 handle instead of 2, and scan adds one attribute-only open per candidate, cache entry, and go-cache parent, inside the hourly sweep.
+
+**Decisions:**
+- `info` is kept on `remotePruneCandidate`, `remotePruneCacheEntry`, and `cacheRootInfo` for `ModTime`/`Mode` reads.
+- Intermediate path components still use plain `os.Lstat`; only stored leaves capture identity.
+- A zero Windows file index is not treated as a failure, matching the `os.SameFile` parity for exotic filesystems.
