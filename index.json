@@ -567,7 +567,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T13:57:48Z"
+        "touched_at": "2026-12-14T13:58:22Z",
+        "impl": {
+          "branch": "impl/develop/poser-swab-suds"
+        }
       }
     },
     "261214-refactor-webgl2-scenery-offscreencanvas-worker": {
