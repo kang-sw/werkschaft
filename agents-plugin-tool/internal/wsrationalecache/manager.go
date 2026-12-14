@@ -42,6 +42,9 @@ const (
 )
 
 var (
+	// ErrRepoTooLarge reports a clone that exceeded the live byte limit
+	// after background reclamation and a bounded rebuild.
+	ErrRepoTooLarge = errors.New("wsrationalecache: repository cache exceeds size limit")
 	// ErrNewerSchema reports a database written by a newer binary.
 	ErrNewerSchema = errors.New("wsrationalecache: database has a newer schema")
 	// ErrClosed reports use after Manager.Close.
@@ -62,6 +65,13 @@ type Options struct {
 	// DeltaLimit is the largest missing-OID count a query syncs inline within
 	// its own deadline (default 1000); a larger gap reports not-served.
 	DeltaLimit int
+	// MaxHistoryCommits limits each HEAD to its newest commits (default 50,000).
+	MaxHistoryCommits int
+	// MaxDBBytes limits live database pages and loaded payloads (default 256 MiB).
+	MaxDBBytes int64
+	// TrimBatch is the stale-row threshold and deletion batch size
+	// (default one tenth of MaxHistoryCommits, at least one).
+	TrimBatch int
 	// LeaseTTL is each backfill lease's expiry, renewed per chunk (default 2m).
 	LeaseTTL time.Duration
 	// IdleClose releases an idle open DB handle (default 60s).
@@ -128,6 +138,15 @@ func NewManager(opts Options) *Manager {
 	}
 	if opts.DeltaLimit <= 0 {
 		opts.DeltaLimit = defaultDeltaLimit
+	}
+	if opts.MaxHistoryCommits <= 0 {
+		opts.MaxHistoryCommits = 50_000
+	}
+	if opts.MaxDBBytes <= 0 {
+		opts.MaxDBBytes = 256 << 20
+	}
+	if opts.TrimBatch <= 0 {
+		opts.TrimBatch = max(opts.MaxHistoryCommits/10, 1)
 	}
 	if opts.LeaseTTL <= 0 {
 		opts.LeaseTTL = defaultLeaseTTL
@@ -197,6 +216,6 @@ type source struct {
 	runner wsgit.StdinStreamRunner
 }
 
-func (s source) Commits(ctx context.Context, root string, q wsrationale.CommitQuery) ([]wsrationale.Commit, bool, error) {
+func (s source) Commits(ctx context.Context, root string, q wsrationale.CommitQuery) (wsrationale.CommitSet, bool, error) {
 	return s.m.commits(ctx, s.runner, root, q)
 }

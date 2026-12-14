@@ -44,8 +44,8 @@ type Options struct {
 	Order       string
 	Limit       int
 
-	// CommitSource, when set, serves pathless queryScan commits (no scan cap)
-	// instead of a git walk; on any failure queryScan falls back to the
+	// CommitSource serves pathless scans and reports a history window via
+	// CommitSet.TruncatedAt. On failure queryScan falls back to the
 	// bounded git scan. Pickaxe, site, and literal-pathspec scans ignore it.
 	CommitSource CommitSource
 }
@@ -232,18 +232,20 @@ func scanSince(opts Options, since string, tickets bool) string {
 	return since
 }
 
+const ctxCheckStride = 256
+
 // queryScan handles default, path, and text-query modes: scan all of HEAD plus
 // every ticket, filter, rank, and group.
 func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Options, since, until string) (Result, error) {
 	scanFrom := scanSince(opts, since, true)
 	pathspecs := scanPathspecs(opts)
 	var (
-		commits   []rawCommit
-		truncated bool
-		served    bool
+		commits     []rawCommit
+		truncatedAt int
+		served      bool
 	)
 	if opts.CommitSource != nil && len(pathspecs) == 0 {
-		commits, served = sourceCommits(ctx, opts.CommitSource, root, scanFrom)
+		commits, truncatedAt, served = sourceCommits(ctx, opts.CommitSource, root, scanFrom)
 	}
 	if !served {
 		// A source that failed because ctx ended must not start the git
@@ -252,7 +254,11 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 			return Result{}, err
 		}
 		var err error
+		var truncated bool
 		commits, truncated, err = scanCommits(ctx, runner, root, "", scanFrom, pathspecs)
+		if truncated {
+			truncatedAt = scanCap
+		}
 		if err != nil {
 			return Result{}, err
 		}
@@ -267,9 +273,9 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 	records := buildRecords(commits, tickets)
 	res := assemble(records, opts, since, until)
 	res.ScannedCommits = len(commits)
-	res.Truncated = truncated
-	if truncated {
-		res.Omitted = append(res.Omitted, fmt.Sprintf("truncated at %d", scanCap))
+	res.Truncated = truncatedAt > 0
+	if res.Truncated {
+		res.Omitted = append(res.Omitted, fmt.Sprintf("truncated at %d", truncatedAt))
 	}
 	return res, nil
 }

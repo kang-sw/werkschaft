@@ -27,7 +27,8 @@ type headState struct {
 	head  string
 	fp    string
 	// order is `git rev-list <head>`: the result order (parity with git log).
-	order []string
+	order       []string
+	truncatedAt int // zero for full history
 	// pos is orderIndex(order), built once per call and shared by the
 	// missing-OID scan and the load.
 	pos map[string]int
@@ -40,21 +41,21 @@ type headState struct {
 
 // commits serves one pathless scan: sync the small delta inline, then load
 // rows in rev-list order. A gap above DeltaLimit reports not-served.
-func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, root string, q wsrationale.CommitQuery) ([]wsrationale.Commit, bool, error) {
+func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, root string, q wsrationale.CommitQuery) (wsrationale.CommitSet, bool, error) {
 	st, release, err := m.syncHead(ctx, runner, root, m.opts.DeltaLimit)
 	if err != nil {
-		return nil, false, err
+		return wsrationale.CommitSet{}, false, err
 	}
 	defer release()
 	if st.incomplete {
 		m.onIncomplete(root, runner)
-		return nil, false, nil
+		return wsrationale.CommitSet{}, false, nil
 	}
 	// The committer_ts predicate applies whenever Since is set, even when
 	// its boundary is at or before the epoch (SinceUnix <= 0).
 	out, ok, err := st.store.load(ctx, st, q.Since != "", q.SinceUnix)
 	if err != nil {
-		return nil, false, err
+		return wsrationale.CommitSet{}, false, err
 	}
 	if !ok {
 		if st.complete {
@@ -62,7 +63,7 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 				fmt.Fprintf(m.opts.Log, "wsrationalecache: drop stale tip %s: %v\n", st.head, err)
 			}
 		}
-		return nil, false, nil
+		return wsrationale.CommitSet{}, false, nil
 	}
 	if !st.complete {
 		// load verified every rev-list OID in its snapshot; the tip is only a
@@ -71,7 +72,7 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 			fmt.Fprintf(m.opts.Log, "wsrationalecache: record tip %s: %v\n", st.head, err)
 		}
 	}
-	return out, true, nil
+	return wsrationale.CommitSet{Commits: out, TruncatedAt: st.truncatedAt}, true, nil
 }
 
 // syncHead resolves root's HEAD and shallow state, syncs the shallow
