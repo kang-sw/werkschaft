@@ -8,7 +8,7 @@ import type { ChatAttachmentHooks } from "./ui-attachments-mount.ts";
 import type { ActivityCounts } from "./ui-activity.ts";
 import { setConversationPushMuted } from "./push-prefs.ts";
 import { icon, iconButton } from "./ui-icons.ts";
-import { button, el, markdown, reconcileKeyedChildren, setText } from "./ui-dom.ts";
+import { button, el, markdown, needsMarkdown, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { createRoomModeControl, isDaemonRoom, messageStatus } from "./ui-room-mode.ts";
 import { clearSessionAvatar, renderSessionAvatar } from "./session-avatar.ts";
 import { harnessShort, memberContact, memberContext, memberKey, memberSessionPath, roomTitle } from "./ui-strings.ts";
@@ -109,7 +109,7 @@ export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCa
         setText(view.path, path); view.path.hidden = !path; view.path.title = path;
         setText(view.meta, row.dataset.meta); setText(view.receipt, receipt); view.receipt.hidden = !receipt;
         view.badge?.remove(); view.badge = undefined;
-        if (!/[\x60*\[\n]/.test(message.text) && !/^\s*(?:[-*]|\d+\.)\s+/.test(message.text)) { setText(bubble, message.text); delete row.dataset.markdown; }
+        if (!needsMarkdown(message.text)) { setText(bubble, message.text); delete row.dataset.markdown; }
         else if (row.dataset.markdown !== message.text) {
           bubble.textContent = ""; bubble.append(markdown(doc, message.text)); row.dataset.markdown = message.text;
         }

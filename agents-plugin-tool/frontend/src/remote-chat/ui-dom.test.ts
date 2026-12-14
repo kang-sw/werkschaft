@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { icon } from "./ui-icons.ts";
-import { reconcileKeyedChildren } from "./ui-dom.ts";
+import { markdown, needsMarkdown, reconcileKeyedChildren } from "./ui-dom.ts";
+import { documentFixture } from "./ui-fixture.test.ts";
+import type { FixtureNode } from "./ui-fixture.test.ts";
 import { createChat, createTimeline, receiptText } from "./ui-chat.ts";
 import type { ConversationView, RemoteChatBroker } from "./broker.ts";
 import { memberContext, memberSessionPath, metadata, roomTitle, translator } from "./ui-strings.ts";
@@ -409,4 +411,185 @@ test("rejected receipts preserve transport hints and safely display future reaso
       assert.equal(head!.children.length, 2);
     }
   }
+});
+
+test("needsMarkdown detects widened markdown triggers while leaving plain text and snake_case alone", () => {
+  for (const yes of [
+    "# Heading",
+    "#### Subheading",
+    "> quoted line",
+    "---",
+    "***",
+    "___",
+    "+ plus item",
+    "1) paren item",
+    "_italic_",
+    "hello _world_!",
+    "__bold__",
+    "~~~ts",
+    "`code`",
+    "*em*",
+    "[link](https://example.com)",
+    "line1\nline2",
+  ]) {
+    assert.equal(needsMarkdown(yes), true, `expected true for ${JSON.stringify(yes)}`);
+  }
+  for (const no of [
+    "plain message",
+    "<img src=x onerror=alert(1)> 0",
+    "snake_case_identifier",
+    "future_reason and another_id",
+    "#hashtag",
+    ">100ms",
+    "a + b = c",
+    "1)no space",
+    "foo--bar",
+  ]) {
+    assert.equal(needsMarkdown(no), false, `expected false for ${JSON.stringify(no)}`);
+  }
+});
+
+test("markdown renders headings h1-h4, horizontal rules, paragraphs, and blockquotes with bounded depth", () => {
+  const { doc } = documentFixture();
+  const root = markdown(doc, [
+    "# H1 **bold**",
+    "## H2",
+    "### H3 `code`",
+    "#### H4 ###",
+    "##### H5 clamped",
+    "###### C#",
+    "Paragraph line 1",
+    "Paragraph line 2",
+    "---",
+    "***",
+    "___",
+    "> Quote line 1",
+    "> Quote line 2",
+    "> - quoted item",
+    "> > > > > Deeply nested",
+  ].join("\n")) as unknown as FixtureNode;
+
+  const h1 = root.querySelector("h1")!;
+  assert.equal(h1.textContent, "H1 bold");
+  assert.equal(h1.querySelectorAll("strong").length, 1);
+  assert.equal(root.querySelector("h2")?.textContent, "H2");
+  assert.equal(root.querySelector("h3")?.querySelector("code")?.textContent, "code");
+  const h4s = root.querySelectorAll("h4");
+  assert.equal(h4s.length, 3);
+  assert.equal(h4s[0]!.textContent, "H4");
+  assert.equal(h4s[1]!.textContent, "H5 clamped");
+  assert.equal(h4s[2]!.textContent, "C#");
+
+  const p = root.children.find((n) => n.localName === "p")!;
+  assert.equal(p.querySelectorAll("br").length, 1);
+  assert.equal(p.textContent, "Paragraph line 1Paragraph line 2");
+  assert.equal(root.querySelectorAll("hr").length, 3);
+
+  const outerQuote = root.querySelector("blockquote")!;
+  assert.equal(outerQuote.querySelector("li")?.textContent, "quoted item");
+  // Blockquotes are bounded to depth 4 (no 5th nested blockquote created).
+  let q: FixtureNode | null = outerQuote;
+  let depth = 0;
+  while (q) {
+    depth++;
+    q = q.children.find((c) => c.localName === "blockquote") ?? null;
+  }
+  assert.equal(depth, 4);
+  assert.ok(outerQuote.textContent.includes("> Deeply nested"));
+});
+
+test("markdown renders nested lists, start numbers, mixed ul/ol, continuations, and fenced blocks inside items", () => {
+  const { doc } = documentFixture();
+  const root = markdown(doc, [
+    "- item A",
+    "  continued line",
+    "  ---",
+    "  + nested B",
+    "    1) nested C",
+    "  * still nested",
+    "3. ordered start",
+    "4) ordered paren",
+    "- fenced item",
+    "  ```ts",
+    "  const x = 1;",
+    "  ```",
+  ].join("\n")) as unknown as FixtureNode;
+
+  const topChildren = root.children;
+  assert.equal(topChildren[0]!.localName, "ul");
+  const firstLi = topChildren[0]!.children[0]!;
+  assert.ok(firstLi.textContent.startsWith("item A continued line ---"));
+  assert.equal(firstLi.querySelectorAll("hr").length, 0);
+
+  const nestedUl = firstLi.children.find((c) => c.localName === "ul")!;
+  assert.equal(nestedUl.children.length, 2);
+  const nestedOl = nestedUl.children[0]!.querySelector("ol")!;
+  assert.equal(nestedOl.children[0]!.textContent, "nested C");
+
+  assert.equal(topChildren[1]!.localName, "ol");
+  assert.equal(topChildren[1]!.getAttribute("start"), "3");
+  assert.equal(topChildren[1]!.children.length, 2);
+
+  assert.equal(topChildren[2]!.localName, "ul");
+  const fencedCode = topChildren[2]!.querySelector("pre")!.querySelector("code")!;
+  assert.equal(fencedCode.className, "language-ts");
+  assert.equal(fencedCode.textContent, "const x = 1;\n");
+});
+
+test("markdown handles backtick/tilde fences and validates language info strings", () => {
+  const { doc } = documentFixture();
+  const root = markdown(doc, [
+    "````c++",
+    "~~~",
+    "not closed yet",
+    "````",
+    "~~~bad<script>",
+    "echo ok",
+    "~~~~",
+  ].join("\n")) as unknown as FixtureNode;
+
+  const pres = root.querySelectorAll("pre");
+  assert.equal(pres.length, 2);
+  assert.equal(pres[0]!.querySelector("code")!.className, "language-c++");
+  assert.equal(pres[0]!.querySelector("code")!.textContent, "~~~\nnot closed yet\n");
+  assert.equal(pres[1]!.querySelector("code")!.className, "");
+  assert.equal(pres[1]!.querySelector("code")!.textContent, "echo ok\n");
+});
+
+test("markdown supports nested inline tokens, multi-backtick code spans, and snake_case word boundaries", () => {
+  const { doc } = documentFixture();
+  const root = markdown(doc, [
+    "``a ` b`` and **`x`** and **bold *it*** and **[link](https://example.com/a_(b))**",
+    "keep snake_case_name and __bold__ and _italic_ and a * b * c",
+  ].join("\n")) as unknown as FixtureNode;
+
+  const codes = root.querySelectorAll("code");
+  assert.equal(codes[0]!.textContent, "a ` b");
+  assert.equal(codes[1]!.textContent, "x");
+
+  const strongs = root.querySelectorAll("strong");
+  assert.equal(strongs[0]!.querySelector("code")?.textContent, "x");
+  assert.equal(strongs[1]!.querySelector("em")?.textContent, "it");
+  const linkInStrong = strongs[2]!.querySelector("a")!;
+  assert.equal(linkInStrong.getAttribute("href"), "https://example.com/a_(b)");
+  assert.equal(linkInStrong.getAttribute("target"), "_blank");
+  assert.equal(linkInStrong.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(strongs[3]!.textContent, "bold");
+
+  const ems = root.querySelectorAll("em");
+  assert.equal(ems.map((e) => e.textContent).join(","), "it,italic");
+  assert.ok(root.textContent.includes("snake_case_name"));
+  assert.ok(root.textContent.includes("a * b * c"));
+});
+
+test("markdown keeps raw HTML and unsafe links as literal text and handles repeated delimiters linearly", () => {
+  const { doc } = documentFixture();
+  const xss = '<script>alert(1)</script><img src=x onerror=alert(1)> [bad](javascript:alert(1)) [data](data:text/html,hi)';
+  const root = markdown(doc, xss) as unknown as FixtureNode;
+  assert.equal(root.querySelectorAll("script,img,a").length, 0);
+  assert.equal(root.textContent, xss);
+
+  const pathological = "**a ".repeat(500) + "_a ".repeat(500) + "[a](".repeat(500);
+  const stress = markdown(doc, pathological) as unknown as FixtureNode;
+  assert.equal(stress.textContent, pathological);
 });
