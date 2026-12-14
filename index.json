@@ -470,19 +470,6 @@
         }
       }
     },
-    "261214-feat-ws-view-vega-lite-chart-primitive": {
-      "registered_at": "2026-12-14T14:43:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T15:19:26Z",
-        "impl": {
-          "branch": "impl/develop/shame-evict-cause"
-        }
-      }
-    },
     "261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker": {
       "registered_at": "2026-12-14T07:00:10Z"
     },
