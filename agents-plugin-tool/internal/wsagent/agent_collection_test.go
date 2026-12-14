@@ -459,13 +459,16 @@ func TestCollectionPostTerminalMailAndReleaseRace(t *testing.T) {
 }
 
 func TestCollectionReleaseClockAndSweep(t *testing.T) {
-	t.Parallel()
+	// Not parallel: OpenPersistent registers into the process-wide wsmailbox store registry.
 	sent := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	now := sent
 	r := NewRunner(Options{Now: func() time.Time { return now }})
 	t.Cleanup(r.Close)
 	g := r.newSpawnCollection(leadParent, CollectionTurnDone, 0)
 	m := collectionKey(g, "sender")
+	// A single-member collection auto-releases on the first Enqueued mail;
+	// keep a second pending member so sender's mail stays held until release.
+	collectionKey(g, "pending")
 	g.seal()
 	hold := r.CollectionMail(m.key, leadParent.ReplyID)
 	if hold == nil || !hold.ReleasedAt().IsZero() {
@@ -475,10 +478,11 @@ func TestCollectionReleaseClockAndSweep(t *testing.T) {
 		Config: wsconfig.Options{ConfigHome: filepath.Join(t.TempDir(), "config")},
 		State:  wsstate.Options{CacheHome: filepath.Join(t.TempDir(), "cache")},
 	}
-	if _, err := wsmailbox.OpenPersistent(p); err != nil {
+	persistent, err := wsmailbox.OpenPersistent(p)
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = wsmailbox.ClosePersistent() })
+	t.Cleanup(func() { _ = persistent.Close() })
 	if err := p.Store().Update("test", func(tx *wsmailbox.Tx) error {
 		return tx.Enqueue("", leadParent.ReplyID, wsmailbox.Envelope{
 			From: "id:sender", Content: "held", SentAt: sent.Format(time.RFC3339),

@@ -43,24 +43,32 @@ func (r *reports) add(recipient string, env wsmailbox.Envelope, hold *Collection
 		sender, _ = strings.CutPrefix(env.From, wsmailbox.ReplyIDPrefix)
 	}
 	switch m := r.h.config.Mail.(type) {
-	case *heldFakeMail:
+	case interface {
+		deliverEnvelope(key, sender, text string, hold *CollectionMailHold)
+	}:
 		m.deliverEnvelope(rec.WSKey, sender, env.Content, hold)
 	case *fakeMail:
-		if hold != nil {
-			hold.Enqueued()
-		}
-		m.deliverFrom(rec.WSKey, sender, env.Content)
+		enqueueFakeMail(m, rec.WSKey, sender, env.Content, hold)
 	case *peekingMail:
-		if hold != nil {
-			hold.Enqueued()
-		}
-		m.deliverFrom(rec.WSKey, sender, env.Content)
+		enqueueFakeMail(m.fakeMail, rec.WSKey, sender, env.Content, hold)
 	default:
 		if hold != nil {
 			hold.Enqueued()
 		}
 	}
 	return nil
+}
+
+// enqueueFakeMail mirrors wsmailbox/queue_holds.go and mcp.PostChildMail: it
+// appends the mail and notifies hold.Enqueued under m.mu without signaling
+// watchers directly (postChildMail/wakeCollection handle flush and Wake).
+func enqueueFakeMail(m *fakeMail, key, sender, text string, hold *CollectionMailHold) {
+	m.mu.Lock()
+	m.queued[key] = append(m.queued[key], ClaimedMail{Text: text, Sender: sender})
+	if hold != nil {
+		hold.Enqueued()
+	}
+	m.mu.Unlock()
 }
 
 type heldFakeSlot struct {
@@ -84,26 +92,20 @@ func newHeldFakeMail() *heldFakeMail {
 	}
 }
 
+// deliverEnvelope appends a runtime ChildMail slot (held or unheld) to key's
+// single per-key FIFO and runs hold.Enqueued under holdMu so holds are never
+// exposed before Enqueued. It does not signal watches directly; postChildMail
+// and wakeCollection handle mailbox wake and parent debounce flush.
 func (m *heldFakeMail) deliverEnvelope(key, sender, text string, hold *CollectionMailHold) {
-	if hold == nil {
-		m.deliverFrom(key, sender, text)
-		return
-	}
 	m.holdMu.Lock()
 	m.holds[key] = append(m.holds[key], heldFakeSlot{
 		cm:   ClaimedMail{Text: text, Sender: sender},
 		hold: hold,
 	})
-	m.holdMu.Unlock()
-	hold.Enqueued()
-	if !hold.Held() {
-		m.mu.Lock()
-		changed := m.watches[key]
-		m.mu.Unlock()
-		if changed != nil {
-			changed()
-		}
+	if hold != nil {
+		hold.Enqueued()
 	}
+	m.holdMu.Unlock()
 }
 
 func (m *heldFakeMail) Drain(root, key string, relation func(string) string) ([]ClaimedMail, error) {
