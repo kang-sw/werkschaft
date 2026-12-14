@@ -7,6 +7,7 @@
 // (context counts, draw counts, synthetic context loss) on the main thread.
 const assert = require('node:assert/strict');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
+const {applyDefaultTimeouts} = require('../../wstestutil/js/testwait.cjs');
 const [base, standaloneBase] = process.argv.slice(2);
 const key = 'ws.gallery.scenery.v1';
 const probe = render => {
@@ -73,14 +74,18 @@ const workerRaf = tab => tab.evaluate(() => (window.wsActivityLease?.snapshot().
 // worker mode the stopped loop's final snapshot arrives first, then the
 // mirrored frame count must hold still.
 async function quiet(tab, label, render) {
-  if (render === 'worker') await tab.waitForFunction(() =>
-    (window.wsActivityLease?.snapshot().owners['scenery-worker']?.entries || []).every(e => e.raf === 0));
-  const counts = () => tab.evaluate(() => ({ticks:window.__sc.ticks, draws:window.__sc.draws,
+  if (render === 'worker') await tab.waitForFunction(() => {
+    const entries = window.wsActivityLease?.snapshot().owners['scenery-worker']?.entries || [];
+    return entries.length > 0 && entries.every(e => e.raf === 0);
+  });
+  await paint(tab);
+  const counts = () => tab.evaluate(() => ({ticks:window.__sc.ticks, scheduled:window.__sc.scheduled,
+    draws:window.__sc.draws,
     frames:+document.querySelector('.gl-scenery-canvas')?.__wsSceneryStats?.frames || 0}));
   const before = await counts();
   await tab.evaluate(() => new Promise(resolve => setTimeout(resolve,250)));
-  assert.deepEqual(await counts(), before, label+' ('+render+'): zero Scenery callbacks, GPU submissions and frames');
-  console.log('ok - '+label+' ('+render+') ticks=0 draws=0 frames held');
+  assert.deepEqual(await counts(), before, label+' ('+render+'): zero Scenery callbacks, scheduled phases, GPU submissions and frames');
+  console.log('ok - '+label+' ('+render+') ticks=0 scheduled=0 draws=0 frames held');
 }
 async function live(tab) {
   await tab.waitForFunction(() => window.WsSceneryManager?.getDiagnostics().active);
@@ -126,7 +131,7 @@ async function shellRun(browser, render) {
     const moduleGate = new Promise(resolve => {release = resolve;});
     await context.route(/gallery-scenery-.*\.mjs/, async route => {requested(); await moduleGate; await route.continue();});
     const tab = await context.newPage(), errors = [], documents = [];
-    tab.setDefaultTimeout(15000);
+    applyDefaultTimeouts(tab);
     tab.on('pageerror', e => {errors.push(e.message); console.log('pageerror',e.message,e.stack);});
     tab.on('framenavigated', f => {if (f !== tab.mainFrame() && /\/s\/(?:livesession|livepeer|boardsession)/.test(f.url())) documents.push(f.url());});
     await tab.goto(base+'/s/livesession');
@@ -316,11 +321,12 @@ async function shellRun(browser, render) {
     await files.waitFor(); await files.fill('/portal-missing-fixture'); await files.press('Escape');
     await page.waitForFunction(() => document.querySelector('#bgal .gl-files-form').hidden);
     await portal.locator('[data-tool="files"]').click(); await files.fill('/portal-missing-fixture');
-    const filesPost=tab.waitForRequest(r => r.method()==='POST' && new URL(r.url()).pathname==='/api/gallery/global-panels');
+    const filesPost=tab.waitForResponse(r => r.request().method()==='POST' && new URL(r.url()).pathname==='/api/gallery/global-panels');
     await portal.locator('.gl-files-form .gl-go').click();
-    const filesPayload=(await filesPost).postDataJSON();
+    const filesPayload=(await filesPost).request().postDataJSON();
     assert.equal(filesPayload.kind,'explorer');
     assert.equal(filesPayload.data.root,'/portal-missing-fixture','Files form forwards its value through the active session');
+    await page.waitForFunction(() => !document.querySelector('#bgal .gl-files-form .gl-go')?.disabled);
     await page.locator('#wstoasts').evaluate(el => el.replaceChildren()); await showLauncher(page);
     await rendererMode(tab, render, 'portal controls');
     console.log('ok - portal geometry, glass, reseed, toggle, active-session cards, Web/Files inline controls ('+render+')');
@@ -333,7 +339,7 @@ async function standaloneRun(browser, render) {
   const localContext=await browser.newContext({viewport:{width:1600,height:1000},reducedMotion:'no-preference'});
   try {
     await localContext.addInitScript(probe, render);
-    const local=await localContext.newPage(); local.setDefaultTimeout(15000);
+    const local=await localContext.newPage(); applyDefaultTimeouts(local);
     await local.goto(standaloneBase+'/s/livesession');
     assert.equal(await local.locator('html[data-frame], html[data-shell]').count(),0);
     await showLauncher(local);
