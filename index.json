@@ -399,7 +399,14 @@
       }
     },
     "261214-bug-v0558-ci-test-parity-and-windows-shards": {
-      "registered_at": "2026-12-14T08:14:59Z"
+      "registered_at": "2026-12-14T08:14:59Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T08:27:15Z"
+      }
     },
     "261214-bug-windows-readonly-tar-resolution-and-archive-flag-guard": {
       "registered_at": "2026-12-14T06:41:03Z",
