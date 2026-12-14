@@ -30,6 +30,62 @@ func (c *conv) replayCompactionSeq(ev wslive.Event, seq uint64) {
 	}
 }
 
+// Both normal rejoin and dead-session recovery end replay here. Workers
+// first reconcile the persisted command with the replayed outcome.
+func (c *conv) reconcileCompactionReplay() {
+	c.replayOpenedCompaction = false
+	if c.r.durableProcess(c.rec.Backend) {
+		return
+	}
+	defer c.publishCompaction(false)
+	if !c.rec.Lead {
+		c.reconcileWorkerCompactionReplay()
+	}
+	if !c.compacting {
+		return
+	}
+	if c.turn || c.compactCommand {
+		c.armCompactWatchdog()
+		return
+	}
+	// No command or turn remains to produce a completion boundary.
+	failed := wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "compaction ended before daemon reattached"}
+	c.compactEvent(failed)
+	c.apply(failed)
+}
+
+func (c *conv) reconcileWorkerCompactionReplay() {
+	if c.replayCompactFailed {
+		c.replayCompactFailed, c.replayCompactEnded = false, false
+		c.compacting, c.compactResume, c.compactResumeInternal, c.compactCommand = false, false, false, false
+		c.compactOrigin = ""
+		if c.rec.PendingCompaction != nil {
+			c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		}
+		return
+	}
+	if c.replayCompactEnded {
+		c.replayCompactEnded = false
+		c.compacting, c.compactCommand = false, false
+		if c.compactResume {
+			c.queueRestore(RestoreCompaction)
+			c.appendRestoreInstructions()
+			c.persistWorkerPendingCompaction(compactStageCompleted, 0)
+		}
+		return
+	}
+	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRunning && !c.compacting {
+		// Non-quiet replay processed CompactEnd or CompactFailed while c.replaying
+		// was true; reconcile disk PendingCompaction with the resulting memory state.
+		c.compactCommand = false
+		if c.compactResume {
+			c.persistWorkerPendingCompaction(compactStageCompleted, 0)
+		} else {
+			c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		}
+	}
+}
+
 // drainCompaction retains an already dispatched request's volatile resume
 // intent for a bounded portion of graceful shutdown. It starts no pending
 // requests and leaves a slow harness running under its holder.

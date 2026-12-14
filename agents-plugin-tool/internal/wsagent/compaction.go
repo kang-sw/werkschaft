@@ -2102,41 +2102,6 @@ func (c *conv) restoreInstructionsText() string {
 	return ""
 }
 
-func (c *conv) reconcileWorkerCompactionReplay() {
-	if c.rec.Lead || c.r.durableProcess(c.rec.Backend) {
-		return
-	}
-	if c.replayCompactFailed {
-		c.replayCompactFailed, c.replayCompactEnded = false, false
-		c.compacting, c.compactResume, c.compactResumeInternal, c.compactCommand = false, false, false, false
-		c.compactOrigin = ""
-		if c.rec.PendingCompaction != nil {
-			c.update(func(rec *Record) { rec.PendingCompaction = nil })
-		}
-		return
-	}
-	if c.replayCompactEnded {
-		c.replayCompactEnded = false
-		c.compacting, c.compactCommand = false, false
-		if c.compactResume {
-			c.queueRestore(RestoreCompaction)
-			c.appendRestoreInstructions()
-			c.persistWorkerPendingCompaction(compactStageCompleted, 0)
-		}
-		return
-	}
-	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRunning && !c.compacting {
-		// Non-quiet replay processed CompactEnd or CompactFailed while c.replaying
-		// was true; reconcile disk PendingCompaction with the resulting memory state.
-		c.compactCommand = false
-		if c.compactResume {
-			c.persistWorkerPendingCompaction(compactStageCompleted, 0)
-		} else {
-			c.update(func(rec *Record) { rec.PendingCompaction = nil })
-		}
-	}
-}
-
 // publishCompaction mirrors the compaction state State shows and tells the
 // watchers when it changed: a compaction queued, running or ended (active), or
 // one completed (completed).
