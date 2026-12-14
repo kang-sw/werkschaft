@@ -267,16 +267,13 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 		id := c.order[c.turn]
 		c.turn++
 		sub := c.subs[id]
-		if sub == nil {
+		if sub == nil || !sub.ready {
 			continue
 		}
 		ch := sub.child
 		if sub.payloadPIDPending {
 			sub.payloadPIDPending = false
 			return outbound{value: Event{Op: "payload_pid", ChildID: ch.id, AttachmentEpoch: sub.epoch, PayloadPID: ch.payloadPID}}, true
-		}
-		if !sub.ready {
-			continue
 		}
 		if len(ch.audit) > 0 {
 			event := ch.audit[0]
