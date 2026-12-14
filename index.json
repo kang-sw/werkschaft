@@ -399,7 +399,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T14:54:29Z"
+        "touched_at": "2026-12-14T14:55:14Z",
+        "impl": {
+          "branch": "impl/develop/walk-pep-murky"
+        }
       }
     },
     "261214-chore-mcp-schema-diet-companion-conv-final-lock": {
