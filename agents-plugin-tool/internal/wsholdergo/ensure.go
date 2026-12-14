@@ -37,7 +37,11 @@ type EnsureOptions struct {
 	InstanceID string
 	// PrepareLaunch binds an optional mutable launch path until the child proves
 	// its identity. Both Core and PTY go through this same bootstrap boundary.
-	PrepareLaunch                              func(context.Context) (ExecutableIdentity, func(), error)
+	PrepareLaunch func(context.Context) (ExecutableIdentity, func(), error)
+	// PrepareShardLaunch optionally shares a verified executable across
+	// ShardManager instances. It must bind the image until identity proof
+	// just like PrepareLaunch, which remains the fallback.
+	PrepareShardLaunch                         func(context.Context) (ExecutableIdentity, func(), error)
 	Kind                                       string
 	CacheDir                                   string
 	Executable                                 ExecutableIdentity
@@ -385,6 +389,9 @@ func (m *Manager) ShardManager(instance string) (*Manager, error) {
 	opts := m.opts
 	opts.Kind = string(holderShard)
 	opts.InstanceID = instance
+	if opts.PrepareShardLaunch != nil {
+		opts.PrepareLaunch = opts.PrepareShardLaunch
+	}
 	return NewManager(opts)
 }
 
