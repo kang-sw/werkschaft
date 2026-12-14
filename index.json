@@ -355,19 +355,6 @@
         }
       }
     },
-    "261212-feat-session-index-hot-archive-buckets-and-lazy-load": {
-      "registered_at": "2026-12-12T11:47:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T12:10:18Z",
-        "impl": {
-          "branch": "impl/develop/step-badly-envy"
-        }
-      }
-    },
     "261212-research-s138-suite-failure-evidence": {
       "registered_at": "2026-12-12T01:45:55Z"
     },
@@ -513,6 +500,9 @@
     },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
+    },
+    "261215-bug-testmain-scrub-env-isolation-leak": {
+      "registered_at": "2026-12-14T20:09:56Z"
     }
   }
 }
