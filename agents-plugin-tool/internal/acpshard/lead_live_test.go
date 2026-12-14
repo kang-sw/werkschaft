@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -111,14 +112,7 @@ func writeChildJSONErr(vp wsholdergo.Process, msg any) error {
 	return err
 }
 
-func isAllowedLeadIdentifyCall(tc permToolCall) bool {
-	return tc.Name == "mcp_ws_identify"
-}
-
-func isAllowedLeadShellCall(tc permToolCall, ownCwd string) bool {
-	if tc.Name != "run_command" {
-		return false
-	}
+func presentToolInputBlobs(tc permToolCall) []json.RawMessage {
 	blobs := make([]json.RawMessage, 0, 2)
 	if trimmed := bytes.TrimSpace(tc.Args); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		blobs = append(blobs, trimmed)
@@ -126,6 +120,77 @@ func isAllowedLeadShellCall(tc permToolCall, ownCwd string) bool {
 	if trimmed := bytes.TrimSpace(tc.RawInput); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		blobs = append(blobs, trimmed)
 	}
+	return blobs
+}
+
+func isAllowedLeadMCPServerName(name string) bool {
+	if name == "ws" {
+		return true
+	}
+	if len(name) != 11 || !strings.HasPrefix(name, "ws_") {
+		return false
+	}
+	for i := 3; i < len(name); i++ {
+		c := name[i]
+		isDigit := c >= '0' && c <= '9'
+		isLowerHex := c >= 'a' && c <= 'f'
+		if !isDigit && !isLowerHex {
+			return false
+		}
+	}
+	return true
+}
+
+func isEmptyJSONArgs(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return true
+	}
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &args); err != nil {
+		return false
+	}
+	return len(args) == 0
+}
+
+func isAllowedLeadIdentifyCall(tc permToolCall) bool {
+	if tc.Name != "call_mcp_tool" {
+		return false
+	}
+	blobs := presentToolInputBlobs(tc)
+	if len(blobs) == 0 {
+		return false
+	}
+	for _, raw := range blobs {
+		var in struct {
+			Arguments  json.RawMessage `json:"Arguments"`
+			ServerName string          `json:"ServerName"`
+			ToolName   string          `json:"ToolName"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			return false
+		}
+		var trailing any
+		if err := dec.Decode(&trailing); err != io.EOF {
+			return false
+		}
+		if !isAllowedLeadMCPServerName(in.ServerName) || in.ToolName != "identify" {
+			return false
+		}
+		if !isEmptyJSONArgs(in.Arguments) {
+			return false
+		}
+	}
+	return true
+}
+
+func isAllowedLeadShellCall(tc permToolCall, ownCwd string) bool {
+	if tc.Name != "run_command" {
+		return false
+	}
+	blobs := presentToolInputBlobs(tc)
 	if len(blobs) == 0 {
 		return false
 	}
@@ -712,4 +777,287 @@ func TestMuxLiveHostedLeads(t *testing.T) {
 	if st2 := waitExitWithDeadline(t, vp2); st2.Code != 0 {
 		t.Fatalf("vp2 exit status = %+v, want Code 0", st2)
 	}
+}
+
+func TestMuxLeadPermissionShapes(t *testing.T) {
+	const (
+		validWSIdentify    = `{"Arguments":{},"ServerName":"ws","ToolName":"identify"}`
+		validAliasIdentify = `{"Arguments":{},"ServerName":"ws_01ab89ef","ToolName":"identify"}`
+		validRunCmd        = `{"CommandLine":"sh ./check.sh","WaitMsBeforeAsync":5000,"toolSummary":"Run check script"}`
+	)
+	ownCwd := filepath.Join(wstestutil.CanonicalTempDir(t), "lead-cwd")
+
+	t.Run("identify", func(t *testing.T) {
+		cases := []struct {
+			name string
+			tc   permToolCall
+			want bool
+		}{
+			{
+				name: "captured_agy_shape_ws",
+				tc: permToolCall{
+					Name:     "call_mcp_tool",
+					Kind:     "execute",
+					Args:     json.RawMessage(validWSIdentify),
+					RawInput: json.RawMessage(validWSIdentify),
+				},
+				want: true,
+			},
+			{
+				name: "internal_ws_alias_lowercase_hex",
+				tc: permToolCall{
+					Name:     "call_mcp_tool",
+					Kind:     "execute",
+					Args:     json.RawMessage(validAliasIdentify),
+					RawInput: json.RawMessage(validAliasIdentify),
+				},
+				want: true,
+			},
+			{
+				name: "args_only_with_null_rawInput",
+				tc: permToolCall{
+					Name:     "call_mcp_tool",
+					Args:     json.RawMessage(validWSIdentify),
+					RawInput: json.RawMessage("null"),
+				},
+				want: true,
+			},
+			{
+				name: "rawInput_only_with_whitespace_args",
+				tc: permToolCall{
+					Name:     "call_mcp_tool",
+					Args:     json.RawMessage("   "),
+					RawInput: json.RawMessage(validAliasIdentify),
+				},
+				want: true,
+			},
+			{
+				name: "omitted_arguments_field",
+				tc: permToolCall{
+					Name:     "call_mcp_tool",
+					RawInput: json.RawMessage(`{"ServerName":"ws","ToolName":"identify"}`),
+				},
+				want: true,
+			},
+			{
+				name: "null_arguments_field",
+				tc: permToolCall{
+					Name: "call_mcp_tool",
+					Args: json.RawMessage(`{"Arguments":null,"ServerName":"ws","ToolName":"identify"}`),
+				},
+				want: true,
+			},
+			{
+				name: "reject_other_outer_tool_mcp_ws_identify",
+				tc: permToolCall{
+					Name:     "mcp_ws_identify",
+					Args:     json.RawMessage(`{}`),
+					RawInput: json.RawMessage(`{}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_other_outer_tool_read_file",
+				tc: permToolCall{
+					Name:     "read_file",
+					Args:     json.RawMessage(validWSIdentify),
+					RawInput: json.RawMessage(validWSIdentify),
+				},
+				want: false,
+			},
+			{
+				name: "reject_missing_both_args_and_rawInput",
+				tc: permToolCall{
+					Name:     "call_mcp_tool",
+					Args:     json.RawMessage("null"),
+					RawInput: json.RawMessage(""),
+				},
+				want: false,
+			},
+			{
+				name: "reject_other_mcp_tool_name",
+				tc: permToolCall{
+					Name:     "call_mcp_tool",
+					Args:     json.RawMessage(`{"Arguments":{},"ServerName":"ws","ToolName":"git_status"}`),
+					RawInput: json.RawMessage(`{"Arguments":{},"ServerName":"ws","ToolName":"git_status"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_mismatch_between_args_and_rawInput",
+				tc: permToolCall{
+					Name:     "call_mcp_tool",
+					Args:     json.RawMessage(validWSIdentify),
+					RawInput: json.RawMessage(`{"Arguments":{},"ServerName":"ws","ToolName":"other"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_other_server_name",
+				tc: permToolCall{
+					Name:     "call_mcp_tool",
+					Args:     json.RawMessage(`{"Arguments":{},"ServerName":"other","ToolName":"identify"}`),
+					RawInput: json.RawMessage(`{"Arguments":{},"ServerName":"other","ToolName":"identify"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_uppercase_hex_alias",
+				tc: permToolCall{
+					Name: "call_mcp_tool",
+					Args: json.RawMessage(`{"Arguments":{},"ServerName":"ws_01AB89EF","ToolName":"identify"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_short_hex_alias",
+				tc: permToolCall{
+					Name: "call_mcp_tool",
+					Args: json.RawMessage(`{"Arguments":{},"ServerName":"ws_0123abc","ToolName":"identify"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_non_hex_alias",
+				tc: permToolCall{
+					Name: "call_mcp_tool",
+					Args: json.RawMessage(`{"Arguments":{},"ServerName":"ws_0123abcg","ToolName":"identify"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_non_empty_arguments_object",
+				tc: permToolCall{
+					Name:     "call_mcp_tool",
+					Args:     json.RawMessage(`{"Arguments":{"extra":1},"ServerName":"ws","ToolName":"identify"}`),
+					RawInput: json.RawMessage(`{"Arguments":{"extra":1},"ServerName":"ws","ToolName":"identify"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_array_arguments",
+				tc: permToolCall{
+					Name: "call_mcp_tool",
+					Args: json.RawMessage(`{"Arguments":[],"ServerName":"ws","ToolName":"identify"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_string_arguments",
+				tc: permToolCall{
+					Name: "call_mcp_tool",
+					Args: json.RawMessage(`{"Arguments":"{}","ServerName":"ws","ToolName":"identify"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_unknown_field_in_payload",
+				tc: permToolCall{
+					Name: "call_mcp_tool",
+					Args: json.RawMessage(`{"Arguments":{},"ServerName":"ws","ToolName":"identify","Extra":true}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_trailing_json_in_payload",
+				tc: permToolCall{
+					Name: "call_mcp_tool",
+					Args: json.RawMessage(validWSIdentify + `{}`),
+				},
+				want: false,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := isAllowedLeadIdentifyCall(tc.tc); got != tc.want {
+					t.Fatalf("isAllowedLeadIdentifyCall() = %v, want %v", got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("run_command", func(t *testing.T) {
+		cases := []struct {
+			name string
+			tc   permToolCall
+			want bool
+		}{
+			{
+				name: "actual_agy_run_command_shape",
+				tc: permToolCall{
+					Name:     "run_command",
+					Kind:     "execute",
+					Args:     json.RawMessage(validRunCmd),
+					RawInput: json.RawMessage(validRunCmd),
+				},
+				want: true,
+			},
+			{
+				name: "matching_cwd_and_not_daemon",
+				tc: permToolCall{
+					Name:     "run_command",
+					RawInput: json.RawMessage(fmt.Sprintf(`{"CommandLine":"sh ./check.sh","Cwd":%q,"IsDaemon":false,"WaitMsBeforeAsync":5000,"toolSummary":"Run check"}`, ownCwd+string(filepath.Separator)+".")),
+				},
+				want: true,
+			},
+			{
+				name: "reject_wrong_command_line",
+				tc: permToolCall{
+					Name:     "run_command",
+					Args:     json.RawMessage(`{"CommandLine":"sh ./check.sh && env","WaitMsBeforeAsync":5000,"toolSummary":"Run check"}`),
+					RawInput: json.RawMessage(`{"CommandLine":"sh ./check.sh && env","WaitMsBeforeAsync":5000,"toolSummary":"Run check"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_daemon_true",
+				tc: permToolCall{
+					Name: "run_command",
+					Args: json.RawMessage(`{"CommandLine":"sh ./check.sh","IsDaemon":true,"WaitMsBeforeAsync":5000,"toolSummary":"Run check"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_other_cwd",
+				tc: permToolCall{
+					Name: "run_command",
+					Args: json.RawMessage(fmt.Sprintf(`{"CommandLine":"sh ./check.sh","Cwd":%q}`, filepath.Dir(ownCwd))),
+				},
+				want: false,
+			},
+			{
+				name: "reject_missing_inputs",
+				tc: permToolCall{
+					Name: "run_command",
+				},
+				want: false,
+			},
+			{
+				name: "reject_args_valid_rawInput_wrong",
+				tc: permToolCall{
+					Name:     "run_command",
+					Args:     json.RawMessage(validRunCmd),
+					RawInput: json.RawMessage(`{"CommandLine":"sh ./other.sh"}`),
+				},
+				want: false,
+			},
+			{
+				name: "reject_other_tool",
+				tc: permToolCall{
+					Name: "execute",
+					Args: json.RawMessage(validRunCmd),
+				},
+				want: false,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := isAllowedLeadShellCall(tc.tc, ownCwd); got != tc.want {
+					t.Fatalf("isAllowedLeadShellCall() = %v, want %v", got, tc.want)
+				}
+			})
+		}
+	})
 }
