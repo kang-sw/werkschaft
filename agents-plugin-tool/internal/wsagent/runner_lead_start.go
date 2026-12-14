@@ -510,6 +510,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if (rec.CompanionRole == "" || rec.CompanionRole == companionRoleWork) && c.r.opts.LeadSessionState != nil &&
 		!strings.HasPrefix(c.compactNote, restartRestoreMarker) &&
 		!strings.HasPrefix(c.compactNote, compactionRestoreMarker) &&
+		!strings.HasPrefix(c.compactNote, "<ws-restore cause=\"compaction\"") &&
 		!strings.HasPrefix(c.compactNote, leadStartStateMarker) {
 		c.compactNote = leadStartStateMarker + c.compactNote
 	}

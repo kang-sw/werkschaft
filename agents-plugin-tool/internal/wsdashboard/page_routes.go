@@ -320,6 +320,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "rail-session-migrate-") {
+		if name, data := railSessionMigrateAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "rail-history-") {
 		if name, data := railHistoryAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
