@@ -572,7 +572,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T15:41:26Z",
         "impl": {
           "branch": "impl/develop/zips-bash-navy"
