@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,13 @@ import (
 
 func generatedPathMemoryGrant(path string) wsmeta.GeneratedPathGrant {
 	return wsmeta.GeneratedPathGrant{Path: path, Kind: "review", ID: wsstate.FileID{Index: 1}}
+}
+func generatedPathMemoryBatch(prefix string, count int) []wsmeta.GeneratedPathGrant {
+	batch := make([]wsmeta.GeneratedPathGrant, 0, count)
+	for i := 0; i < count; i++ {
+		batch = append(batch, generatedPathMemoryGrant(fmt.Sprintf("%s%03d", prefix, i)))
+	}
+	return batch
 }
 func generatedPathMemoryFixture() (*memoryGeneratedPathStore, *time.Time) {
 	now := time.Unix(1000, 0)
@@ -133,15 +141,11 @@ func TestGeneratedPathMemorySingleUseTTLAndRegrant(t *testing.T) {
 func TestGeneratedPathMemoryBoundedPrune(t *testing.T) {
 	s, now := generatedPathMemoryFixture()
 	for i := 0; i < 3; i++ {
-		var grants []wsmeta.GeneratedPathGrant
-		for j := 0; j < 64; j++ {
-			grants = append(grants, generatedPathMemoryGrant(fmt.Sprint(j)))
-		}
-		generatedPathMemoryAdd(t, s, fmt.Sprint(i), grants...)
+		generatedPathMemoryAdd(t, s, fmt.Sprint(i), generatedPathMemoryBatch("", 64)...)
 	}
 	*now = now.Add(wsmeta.GeneratedPathGrantTTL)
 	// Upsert precedes pruning: the refreshed key must not be reported as absent.
-	keys := generatedPathMemoryAdd(t, s, "0", generatedPathMemoryGrant("0"))
+	keys := generatedPathMemoryAdd(t, s, "0", generatedPathMemoryGrant("000"))
 	if len(keys) != wsmeta.GeneratedPathGrantPruneBatch {
 		t.Fatalf("pruned %d", len(keys))
 	}
@@ -151,7 +155,7 @@ func TestGeneratedPathMemoryBoundedPrune(t *testing.T) {
 	if s.sessions["1"] != nil {
 		t.Fatal("empty session retained")
 	}
-	generatedPathMemoryConsume(t, s, "0", "0", nil)
+	generatedPathMemoryConsume(t, s, "0", "000", nil)
 	generatedPathMemoryCheckIndex(t, s)
 	keys = generatedPathMemoryAdd(t, s, "fresh", generatedPathMemoryGrant("p"))
 	if len(keys) != 63 {
@@ -161,6 +165,59 @@ func TestGeneratedPathMemoryBoundedPrune(t *testing.T) {
 		t.Fatal("prune retained stale entries")
 	}
 	generatedPathMemoryCheckIndex(t, s)
+}
+
+func assertGeneratedPathMemorySharedBudget(t *testing.T, s *memoryGeneratedPathStore, now time.Time, keys []wsmeta.GeneratedPathKey, fresh []wsmeta.GeneratedPathGrant, wantRemoved, wantExpiredLeft int) {
+	t.Helper()
+	if len(keys) != wantRemoved {
+		t.Fatalf("removed %d entries, want %d", len(keys), wantRemoved)
+	}
+	seen := make(map[wsmeta.GeneratedPathKey]bool, len(keys))
+	for _, key := range keys {
+		if strings.HasPrefix(key.Path, "fresh/") || seen[key] {
+			t.Fatalf("unexpected removal key %+v", key)
+		}
+		seen[key] = true
+	}
+	expiredLeft := 0
+	for _, n := range s.expiry {
+		if n.expires <= now.UnixNano() {
+			expiredLeft++
+		}
+	}
+	if expiredLeft != wantExpiredLeft {
+		t.Fatalf("expired entries remaining = %d, want %d", expiredLeft, wantExpiredLeft)
+	}
+	for _, g := range fresh {
+		generatedPathMemoryConsume(t, s, "0", g.Path, nil)
+	}
+	generatedPathMemoryCheckIndex(t, s)
+}
+
+func TestGeneratedPathMemorySharedExpiryBudgetAcrossCapAndPrune(t *testing.T) {
+	t.Run("combined-all-expired", func(t *testing.T) {
+		s, now := generatedPathMemoryFixture()
+		for i := 0; i < 3; i++ {
+			generatedPathMemoryAdd(t, s, fmt.Sprint(i), generatedPathMemoryBatch("", 64)...)
+		}
+		*now = now.Add(wsmeta.GeneratedPathGrantTTL)
+		fresh := generatedPathMemoryBatch("fresh/", 64)
+		keys := generatedPathMemoryAdd(t, s, "0", fresh...)
+		assertGeneratedPathMemorySharedBudget(t, s, *now, keys, fresh, 128, 64)
+	})
+
+	t.Run("mixed-live-and-expired-cap-victims", func(t *testing.T) {
+		s, now := generatedPathMemoryFixture()
+		generatedPathMemoryAdd(t, s, "0", generatedPathMemoryBatch("exp/", 32)...)
+		generatedPathMemoryAdd(t, s, "1", generatedPathMemoryBatch("", 64)...)
+		generatedPathMemoryAdd(t, s, "2", generatedPathMemoryBatch("", 64)...)
+		*now = now.Add(time.Hour)
+		generatedPathMemoryAdd(t, s, "0", generatedPathMemoryBatch("live/", 32)...)
+		*now = now.Add(wsmeta.GeneratedPathGrantTTL - time.Hour)
+		fresh := generatedPathMemoryBatch("fresh/", 64)
+		keys := generatedPathMemoryAdd(t, s, "0", fresh...)
+		assertGeneratedPathMemorySharedBudget(t, s, *now, keys, fresh, 160, 32)
+	})
 }
 
 func TestGeneratedPathMemoryZeroValueAndCancellation(t *testing.T) {

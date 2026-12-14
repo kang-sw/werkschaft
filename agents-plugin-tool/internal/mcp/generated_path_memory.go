@@ -96,6 +96,7 @@ func (s *memoryGeneratedPathStore) GrantGeneratedPaths(ctx context.Context, sess
 		return nil, err
 	}
 	now := s.clock()
+	nowNano := now.UnixNano()
 	if s.sessions == nil {
 		s.sessions = make(map[string]map[string]*memoryGeneratedPath)
 	}
@@ -110,11 +111,12 @@ func (s *memoryGeneratedPathStore) GrantGeneratedPaths(ctx context.Context, sess
 			s.sessions[sessionKey] = session
 		}
 		n := &memoryGeneratedPath{key: wsmeta.GeneratedPathKey{SessionKey: sessionKey, Path: g.Path}, grant: g,
-			created: now.UnixNano() + int64(len(selected)-1-i), expires: now.Add(wsmeta.GeneratedPathGrantTTL).UnixNano()}
+			created: nowNano + int64(len(selected)-1-i), expires: now.Add(wsmeta.GeneratedPathGrantTTL).UnixNano()}
 		session[g.Path] = n
 		heap.Push(&s.expiry, n)
 	}
 	var removed []wsmeta.GeneratedPathKey
+	expiredEvicted := 0
 	session := s.sessions[sessionKey]
 	if excess := len(session) - wsmeta.MaxGeneratedPathGrantsPerSession; excess > 0 {
 		// Only this session is inspected; even during upsert it holds at most 128 entries.
@@ -134,10 +136,16 @@ func (s *memoryGeneratedPathStore) GrantGeneratedPaths(ctx context.Context, sess
 		})
 		for _, victim := range candidates[:excess] {
 			removed = append(removed, victim.key)
+			if victim.expires <= nowNano {
+				expiredEvicted++
+			}
 			s.remove(victim)
 		}
 	}
-	for i := 0; i < wsmeta.GeneratedPathGrantPruneBatch && len(s.expiry) > 0 && s.expiry[0].expires <= now.UnixNano(); i++ {
+	// Share the per-grant expiry ceiling across cap eviction and TTL pruning
+	// while keeping live 64-cap evictions outside the expiry budget.
+	pruneBudget := wsmeta.GeneratedPathGrantPruneBatch - expiredEvicted
+	for i := 0; i < pruneBudget && len(s.expiry) > 0 && s.expiry[0].expires <= nowNano; i++ {
 		n := s.expiry[0]
 		removed = append(removed, n.key)
 		s.remove(n)
