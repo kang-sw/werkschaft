@@ -34,19 +34,10 @@ Live empirical measurement on an AGY `explore:small` worker (`id:kettleearshotsc
   - *Rejected:* `(2959)=b` (removing only from runtime steers while leaving `ws/compact` schema stale); `(2959)=c` (keeping `agenda.set` pre-save instructions).
 - **(2960)=a — Keep 2-stage 100% hard-cap grace with stronger imperative hard-cap wording across all 3 post-hard-cap prompts.** Retain Stage 1 steer at 100% hard cap followed by Stage 2 forced `proc.Interrupt()` -> `wscompact` rotation + auto-continuation, while upgrading worker first hard steer, repeat hard steer, and lead first hard steer to clear imperative `STOP` / no-new-tool-calls / `120%` forced-cut directives (replacing awkward `"Stop exploring"` wording).
   - *Rejected:* `(2960)=b` (worker-only immediate forced interrupt at first `ToolBoundary` past 100% without a 1-step wrap-up opportunity); `(2960)=c` (immediate forced interrupt for both workers and leads at 100%).
-
-## Open Decision Queue
-
-Last ID: (2967)
-
-(2965) [open] [technical] Set Stage 2 post-steer hard-cap grace to 2 model-step boundaries (down from 3) and late-milestone escalation threshold to `progress >= 2.0/3.0` (or final band)
-  Lowering `compactHardBoundaries` forced-interrupt threshold in `compaction_hardcap.go:253-256` from `3` to `2` post-steer model steps (while keeping the `120%` immediate cut backstop) and triggering the stronger late-milestone wording at `progress >= 2.0/3.0` (or final band when `len(bands) >= 3`) over keeping `3` steps and `progress >= 0.75` - gives a worker 1–2 bounded steps to finish or call `ws/compact` after the imperative `STOP` steer while cutting runaway loops one full high-token step earlier, and directly matches the owner's 2/3 checkpoint guidance across both 3-band (`200k/233k/267k`) and wider (`>150k` span) ranges.
-
-(2966) [open] [announced] Compatibility tier T0 (patch-safe)
-  Per `ai-docs/manuals/release-compatibility.md`: changes touch only internal runtime prompt strings, in-process steer/nudge triggers, Claude env-var threshold math, and `ws/compact` tool description text (zero MCP argument, `/mcp` hello, wire, tracker, config, or store schema changes). Old binaries and sessions remain 100% compatible (T0 transparent).
-
-(2967) [open] [announced] Single-phase `feat` ticket (`261214-feat-worker-compaction-steer-reliability-and-wording`)
-  Per `tickets.template("feat")`: all 5 changes share `compaction_steer.go` / `compaction.go` / `compaction_hardcap.go` / `runner_conv_input.go` / `claude_autocompact.go` / `toolsot/01_core.d.ts` and validate together in one `wsagent` + `mcp` verification pass.
+- **(2965)=ok — Set Stage 2 post-steer hard-cap grace to 2 model-step boundaries (down from 3) and late-milestone escalation threshold to `progress >= 2.0/3.0` (or final band).** Lower `compactHardBoundaries` forced-interrupt threshold in `compaction_hardcap.go:253-256` from `3` to `2` post-steer model steps (keeping the `120%` immediate cut backstop) and trigger the stronger late-milestone wording at `progress >= 2.0/3.0` (or final band when `len(bands) >= 3`), matching the owner's 2/3 checkpoint guidance across both 3-band (`200k/233k/267k`) and wider (`>150k` span) ranges.
+  - *Rejected:* Keeping `3` post-steer boundaries and `progress >= 0.75` (allows an extra high-token runaway step past 100% and triggers late escalation past the 2/3 checkpoint).
+- **(2966)=ok — Compatibility tier T0 (patch-safe).** Per `ai-docs/manuals/release-compatibility.md`: changes touch only internal runtime prompt strings, in-process steer/nudge triggers, Claude env-var threshold math, and `ws/compact` tool description text (zero MCP argument, `/mcp` hello, wire, tracker, config, or store schema changes). Old binaries and sessions remain 100% compatible (T0 transparent).
+- **(2967)=ok — Single-phase `feat` ticket (`261214-feat-worker-compaction-steer-reliability-and-wording`).** Per `tickets.template("feat")`: all 5 changes share `compaction_steer.go` / `compaction.go` / `compaction_hardcap.go` / `runner_conv_input.go` / `claude_autocompact.go` / `toolsot/01_core.d.ts` and validate together in one `wsagent` + `mcp` verification pass.
 
 ## Constraints
 
