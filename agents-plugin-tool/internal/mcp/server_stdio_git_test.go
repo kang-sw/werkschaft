@@ -1096,3 +1096,374 @@ func TestGitLogPathFilters(t *testing.T) {
 		t.Fatalf("legacy text = %q", legacyText)
 	}
 }
+
+func TestActiveImplTicketClosingAndEdgeCases(t *testing.T) {
+	setupBoard := func(t *testing.T) string {
+		t.Helper()
+		root := t.TempDir()
+		initGit(t, root)
+		mustWrite(t, root, filepath.Join("ai-docs", "tickets", "ready", ".keep"), "")
+		return root
+	}
+
+	assertClosing := func(t *testing.T, root, branch, stem, closeDir string, changed []wsgit.FileStatus) {
+		t.Helper()
+		got, err := activeImplTicket(root, branch, nil, changed)
+		if err != nil {
+			t.Fatalf("activeImplTicket returned error: %v", err)
+		}
+		wantPath := "ai-docs/tickets/" + closeDir + "/" + stem + ".md"
+		if got == nil || got.State != "closing" || got.Stem != stem || got.Path != wantPath || got.Status != closeDir || got.Owner != nil {
+			t.Fatalf("activeImplTicket = %#v, want closing stem=%q path=%q status=%q owner=nil", got, stem, wantPath, closeDir)
+		}
+		if nudge := implTicketNudge(got); nudge != "" {
+			t.Fatalf("implTicketNudge = %q, want empty for closing", nudge)
+		}
+		status := wsgit.StatusResult{Branch: wsgit.BranchStatus{Head: branch}, ChangedFiles: changed}
+		wantText := formatGitStatus(status) + "closing ticket: " + stem + " (" + closeDir + ")\n"
+		if text := formatGitStatusWithImplTicket(status, got); text != wantText {
+			t.Fatalf("formatGitStatusWithImplTicket = %q, want %q", text, wantText)
+		}
+	}
+
+	for _, closeDir := range []string{".done", ".dropped"} {
+		t.Run("rename_to_"+strings.TrimPrefix(closeDir, "."), func(t *testing.T) {
+			root := setupBoard(t)
+			stem := "261214-feat-close-unit-" + strings.TrimPrefix(closeDir, ".")
+			branch := "impl/base/" + wskey.Derive(stem, 3)
+			changed := []wsgit.FileStatus{{
+				IndexStatus:    "R",
+				WorktreeStatus: ".",
+				Status:         "R.",
+				OldPath:        "ai-docs/tickets/ready/" + stem + ".md",
+				Path:           "ai-docs/tickets/" + closeDir + "/" + stem + ".md",
+			}}
+			assertClosing(t, root, branch, stem, closeDir, changed)
+		})
+	}
+
+	for _, order := range []string{"delete_then_add", "add_then_delete"} {
+		t.Run("split_D_A_"+order, func(t *testing.T) {
+			root := setupBoard(t)
+			stem := "261214-feat-close-split-unit"
+			branch := "impl/base/" + wskey.Derive(stem, 3)
+			del := wsgit.FileStatus{
+				IndexStatus:    "D",
+				WorktreeStatus: ".",
+				Status:         "D.",
+				Path:           "ai-docs/tickets/todo/" + stem + ".md",
+			}
+			add := wsgit.FileStatus{
+				IndexStatus:    "A",
+				WorktreeStatus: ".",
+				Status:         "A.",
+				Path:           "ai-docs/tickets/.done/" + stem + ".md",
+			}
+			changed := []wsgit.FileStatus{del, add}
+			if order == "add_then_delete" {
+				changed = []wsgit.FileStatus{add, del}
+			}
+			assertClosing(t, root, branch, stem, ".done", changed)
+		})
+	}
+
+	t.Run("lone_staged_add_in_done_without_delete", func(t *testing.T) {
+		root := setupBoard(t)
+		stem := "261214-feat-lone-add"
+		branch := "impl/base/" + wskey.Derive(stem, 3)
+		changed := []wsgit.FileStatus{{
+			IndexStatus:    "A",
+			WorktreeStatus: ".",
+			Status:         "A.",
+			Path:           "ai-docs/tickets/.done/" + stem + ".md",
+		}}
+		got, err := activeImplTicket(root, branch, nil, changed)
+		if err != nil {
+			t.Fatalf("activeImplTicket returned error: %v", err)
+		}
+		if got == nil || got.State != "missing" {
+			t.Fatalf("activeImplTicket = %#v, want missing", got)
+		}
+		if nudge := implTicketNudge(got); nudge != implTicketMissingNudge {
+			t.Fatalf("implTicketNudge = %q, want %q", nudge, implTicketMissingNudge)
+		}
+		status := wsgit.StatusResult{Branch: wsgit.BranchStatus{Head: branch}, ChangedFiles: changed}
+		wantText := formatGitStatus(status) + "nudge: " + implTicketMissingNudge + "\n"
+		if text := formatGitStatusWithImplTicket(status, got); text != wantText {
+			t.Fatalf("formatGitStatusWithImplTicket = %q, want %q", text, wantText)
+		}
+	})
+
+	t.Run("unstaged_only_entries", func(t *testing.T) {
+		root := setupBoard(t)
+		stem := "261214-feat-unstaged-close"
+		branch := "impl/base/" + wskey.Derive(stem, 3)
+		changed := []wsgit.FileStatus{
+			{
+				IndexStatus:    ".",
+				WorktreeStatus: "D",
+				Status:         ".D",
+				Path:           "ai-docs/tickets/ready/" + stem + ".md",
+			},
+			{
+				IndexStatus:    ".",
+				WorktreeStatus: "?",
+				Status:         "??",
+				Path:           "ai-docs/tickets/.done/" + stem + ".md",
+			},
+		}
+		got, err := activeImplTicket(root, branch, nil, changed)
+		if err != nil {
+			t.Fatalf("activeImplTicket returned error: %v", err)
+		}
+		if got == nil || got.State != "missing" {
+			t.Fatalf("activeImplTicket = %#v, want missing", got)
+		}
+		if nudge := implTicketNudge(got); nudge != implTicketMissingNudge {
+			t.Fatalf("implTicketNudge = %q, want %q", nudge, implTicketMissingNudge)
+		}
+	})
+
+	t.Run("dedupes_rename_and_split_D_A_for_same_stem", func(t *testing.T) {
+		root := setupBoard(t)
+		stem := "261214-feat-dedupe-closing"
+		branch := "impl/base/" + wskey.Derive(stem, 3)
+		changed := []wsgit.FileStatus{
+			{
+				IndexStatus:    "R",
+				WorktreeStatus: ".",
+				Status:         "R.",
+				OldPath:        "ai-docs/tickets/ready/" + stem + ".md",
+				Path:           "ai-docs/tickets/.done/" + stem + ".md",
+			},
+			{
+				IndexStatus:    "D",
+				WorktreeStatus: ".",
+				Status:         "D.",
+				Path:           "ai-docs/tickets/todo/" + stem + ".md",
+			},
+			{
+				IndexStatus:    "A",
+				WorktreeStatus: ".",
+				Status:         "A.",
+				Path:           "ai-docs/tickets/.done/" + stem + ".md",
+			},
+		}
+		assertClosing(t, root, branch, stem, ".done", changed)
+	})
+
+	t.Run("ambiguous_same_stem_closing_to_done_and_dropped", func(t *testing.T) {
+		root := setupBoard(t)
+		stem := "261214-feat-ambig-close"
+		branch := "impl/base/" + wskey.Derive(stem, 3)
+		changed := []wsgit.FileStatus{
+			{
+				IndexStatus:    "R",
+				WorktreeStatus: ".",
+				Status:         "R.",
+				OldPath:        "ai-docs/tickets/ready/" + stem + ".md",
+				Path:           "ai-docs/tickets/.done/" + stem + ".md",
+			},
+			{
+				IndexStatus:    "R",
+				WorktreeStatus: ".",
+				Status:         "R.",
+				OldPath:        "ai-docs/tickets/todo/" + stem + ".md",
+				Path:           "ai-docs/tickets/.dropped/" + stem + ".md",
+			},
+		}
+		got, err := activeImplTicket(root, branch, nil, changed)
+		if err != nil {
+			t.Fatalf("activeImplTicket returned error: %v", err)
+		}
+		if got == nil || got.State != "ambiguous" {
+			t.Fatalf("activeImplTicket = %#v, want ambiguous", got)
+		}
+		if nudge := implTicketNudge(got); nudge != implTicketAmbiguousNudge {
+			t.Fatalf("implTicketNudge = %q, want %q", nudge, implTicketAmbiguousNudge)
+		}
+		status := wsgit.StatusResult{Branch: wsgit.BranchStatus{Head: branch}, ChangedFiles: changed}
+		wantText := formatGitStatus(status) + "nudge: " + implTicketAmbiguousNudge + "\n"
+		if text := formatGitStatusWithImplTicket(status, got); text != wantText {
+			t.Fatalf("formatGitStatusWithImplTicket = %q, want %q", text, wantText)
+		}
+	})
+
+	for _, tc := range []struct {
+		name      string
+		closeStem string
+	}{
+		{name: "unrelated_staged_close", closeStem: "261214-feat-other-closing"},
+		{name: "same_stem_staged_close", closeStem: "261214-feat-active-wins"},
+	} {
+		t.Run("active_wins_over_"+tc.name, func(t *testing.T) {
+			root := setupBoard(t)
+			stem := "261214-feat-active-wins"
+			branch := "impl/base/" + wskey.Derive(stem, 3)
+			mustWrite(t, root, filepath.Join("ai-docs", "tickets", "ready", stem+".md"), "---\ntitle: Active\n---\n")
+			changed := []wsgit.FileStatus{{
+				IndexStatus:    "R",
+				WorktreeStatus: ".",
+				Status:         "R.",
+				OldPath:        "ai-docs/tickets/todo/" + tc.closeStem + ".md",
+				Path:           "ai-docs/tickets/.done/" + tc.closeStem + ".md",
+			}}
+			got, err := activeImplTicket(root, branch, nil, changed)
+			if err != nil {
+				t.Fatalf("activeImplTicket returned error: %v", err)
+			}
+			wantPath := "ai-docs/tickets/ready/" + stem + ".md"
+			if got == nil || got.State != "active" || got.Stem != stem || got.Path != wantPath || got.Status != "ready" {
+				t.Fatalf("activeImplTicket = %#v, want active ready %q", got, stem)
+			}
+		})
+	}
+}
+
+func TestServeStdioGitStatusClosingContract(t *testing.T) {
+	useLeadProfile(t)
+
+	assertClosingStdio := func(t *testing.T, root, stem, closeDir, relPath string) gitStatusResult {
+		t.Helper()
+		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+		server := NewServer(root, "test")
+		key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+		text := callToolWithKey(t, server, 2, key, "git.status", nil)
+		jsonText := callToolWithKey(t, server, 3, key, "git.status", map[string]any{"format": "json"})
+
+		if !strings.Contains(text, "closing ticket: "+stem+" ("+closeDir+")\n") {
+			t.Fatalf("text status missing closing ticket line: %q", text)
+		}
+		if strings.Contains(text, "nudge:") {
+			t.Fatalf("closing text status must not include nudge: %q", text)
+		}
+		if strings.Contains(text, "ticket owner:") {
+			t.Fatalf("closing text status must not include ticket owner: %q", text)
+		}
+
+		for _, want := range []string{
+			`"state":"closing"`,
+			`"stem":"` + stem + `"`,
+			`"path":"` + relPath + `"`,
+			`"status":"` + closeDir + `"`,
+		} {
+			if !strings.Contains(jsonText, want) {
+				t.Fatalf("JSON status missing %s: %s", want, jsonText)
+			}
+		}
+		if strings.Contains(jsonText, `"nudge"`) {
+			t.Fatalf("closing JSON status must omit nudge: %s", jsonText)
+		}
+		if strings.Contains(jsonText, `"owner"`) {
+			t.Fatalf("closing JSON status must omit owner: %s", jsonText)
+		}
+
+		var result gitStatusResult
+		if err := json.Unmarshal([]byte(jsonText), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.ImplTicket == nil || result.ImplTicket.State != "closing" || result.ImplTicket.Stem != stem || result.ImplTicket.Path != relPath || result.ImplTicket.Status != closeDir || result.ImplTicket.Owner != nil {
+			t.Fatalf("JSON impl_ticket = %#v, want closing stem=%q path=%q status=%q owner=nil", result.ImplTicket, stem, relPath, closeDir)
+		}
+		if result.Nudge != "" {
+			t.Fatalf("JSON nudge = %q, want empty", result.Nudge)
+		}
+		return result
+	}
+
+	for _, closeDir := range []string{".done", ".dropped"} {
+		t.Run("rename_"+strings.TrimPrefix(closeDir, "."), func(t *testing.T) {
+			root := t.TempDir()
+			initGit(t, root)
+			stem := "261214-feat-stdio-close-" + strings.TrimPrefix(closeDir, ".")
+			oldRel := "ai-docs/tickets/ready/" + stem + ".md"
+			newRel := "ai-docs/tickets/" + closeDir + "/" + stem + ".md"
+			mustWrite(t, root, filepath.FromSlash(oldRel), "---\ntitle: Close target\n---\n")
+			runGit(t, root, "add", ".")
+			runGit(t, root, "commit", "-m", "ticket")
+			runGit(t, root, "checkout", "-b", "impl/base/"+wskey.Derive(stem, 3))
+			if err := os.MkdirAll(filepath.Join(root, "ai-docs", "tickets", closeDir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, root, "mv", oldRel, newRel)
+
+			assertClosingStdio(t, root, stem, closeDir, newRel)
+		})
+	}
+
+	t.Run("split_D_A_done", func(t *testing.T) {
+		root := t.TempDir()
+		initGit(t, root)
+		runGit(t, root, "config", "status.renames", "false")
+		stem := "261214-feat-stdio-close-split"
+		oldRel := "ai-docs/tickets/ready/" + stem + ".md"
+		newRel := "ai-docs/tickets/.done/" + stem + ".md"
+		mustWrite(t, root, filepath.FromSlash(oldRel), "---\ntitle: Split close\n---\n")
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-m", "ticket")
+		runGit(t, root, "checkout", "-b", "impl/base/"+wskey.Derive(stem, 3))
+		if err := os.MkdirAll(filepath.Join(root, "ai-docs", "tickets", ".done"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, root, "mv", oldRel, newRel)
+
+		porcelain := string(runGitOutput(t, root, "status", "--porcelain=v2"))
+		if !strings.Contains(porcelain, "1 D. ") || !strings.Contains(porcelain, "1 A. ") || strings.Contains(porcelain, "2 R") {
+			t.Fatalf("expected deterministic split D+A porcelain with status.renames=false, got:\n%s", porcelain)
+		}
+
+		result := assertClosingStdio(t, root, stem, ".done", newRel)
+		var sawD, sawA bool
+		for _, f := range result.ChangedFiles {
+			if f.IndexStatus == "D" && f.Path == oldRel {
+				sawD = true
+			}
+			if f.IndexStatus == "A" && f.Path == newRel {
+				sawA = true
+			}
+		}
+		if !sawD || !sawA {
+			t.Fatalf("expected ChangedFiles to carry split D+A entries, got %#v", result.ChangedFiles)
+		}
+	})
+
+	t.Run("committed_done_clean", func(t *testing.T) {
+		root := t.TempDir()
+		initGit(t, root)
+		stem := "261214-feat-stdio-already-done"
+		mustWrite(t, root, filepath.Join("ai-docs", "tickets", ".done", stem+".md"), "---\ntitle: Already closed\n---\n")
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-m", "already closed ticket")
+		runGit(t, root, "checkout", "-b", "impl/base/"+wskey.Derive(stem, 3))
+
+		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+		server := NewServer(root, "test")
+		key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+		text := callToolWithKey(t, server, 2, key, "git.status", nil)
+		jsonText := callToolWithKey(t, server, 3, key, "git.status", map[string]any{"format": "json"})
+
+		var result gitStatusResult
+		if err := json.Unmarshal([]byte(jsonText), &result); err != nil {
+			t.Fatal(err)
+		}
+		if !result.Clean {
+			t.Fatalf("expected clean tree, got %#v", result.ChangedFiles)
+		}
+		if result.ImplTicket == nil || result.ImplTicket.State != "missing" {
+			t.Fatalf("impl_ticket = %#v, want missing", result.ImplTicket)
+		}
+		if result.Nudge != implTicketMissingNudge {
+			t.Fatalf("JSON nudge = %q, want %q", result.Nudge, implTicketMissingNudge)
+		}
+		if !strings.Contains(jsonText, `"state":"missing"`) {
+			t.Fatalf("JSON status missing state:missing: %s", jsonText)
+		}
+		wantText := "nudge: " + implTicketMissingNudge + "\n"
+		if !strings.HasSuffix(text, wantText) {
+			t.Fatalf("text status missing exact missing nudge %q: %q", wantText, text)
+		}
+		if strings.Contains(text, "closing ticket:") {
+			t.Fatalf("clean committed .done ticket must not report closing: %q", text)
+		}
+	})
+}
