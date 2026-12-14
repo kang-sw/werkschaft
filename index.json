@@ -555,7 +555,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T15:18:59Z"
+        "touched_at": "2026-12-14T15:19:26Z",
+        "impl": {
+          "branch": "impl/develop/shame-evict-cause"
+        }
       }
     },
     "261214-refactor-daemon-cold-scan-and-archive-fallback-io": {
