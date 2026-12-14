@@ -340,14 +340,10 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		row.Revive, row.ReviveBlocked = railRevive(in)
 	}
 	if lifecycle == SessionPendingDeletion && !railRetainsHistory(in) {
-		retention := in.Retention
-		if retention <= 0 {
-			retention = RegistryRetention
-		}
 		if in.ExpiryBasisAt > 0 {
-			row.DeleteAt = time.UnixMilli(in.ExpiryBasisAt).Add(retention).UnixMilli()
+			row.DeleteAt = railRowDeleteAt(in.ExpiryBasisAt, in.Retention)
 		} else if seen := reg.LastSeen(); !seen.IsZero() {
-			row.DeleteAt = time.UnixMilli(seen.UnixMilli()).Add(retention).UnixMilli()
+			row.DeleteAt = railRowDeleteAt(seen.UnixMilli(), in.Retention)
 		}
 	}
 	runningNativeAgents := 0
@@ -570,3 +566,24 @@ func levelOneRunning(agents []wslive.Agent) int {
 
 // CountRailOpen includes pending acknowledgements only on the session rail.
 func (r RailRow) CountRailOpen() int { return r.CountPolicy + r.CountUnheldAcks }
+
+// railRowDisplayLabel applies the hot rail row label precedence: explicit
+// display label when present, otherwise replyID.
+func railRowDisplayLabel(label, replyID string) string {
+	if label != "" {
+		return label
+	}
+	return replyID
+}
+
+// railRowDeleteAt computes the Unix ms deletion countdown deadline from an
+// expiry basis timestamp and retention duration.
+func railRowDeleteAt(expiryBasisAt int64, retention time.Duration) int64 {
+	if expiryBasisAt <= 0 {
+		return 0
+	}
+	if retention <= 0 {
+		retention = RegistryRetention
+	}
+	return time.UnixMilli(expiryBasisAt).Add(retention).UnixMilli()
+}

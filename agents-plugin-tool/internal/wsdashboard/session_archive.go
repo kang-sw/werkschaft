@@ -147,9 +147,10 @@ type sessionArchive struct {
 	hotExpiry   map[string]int64
 	// In-memory archive high-water sequence and migration classification flag for
 	// /rail/history and #r-rhseq without per-request DB metadata lookups.
-	seqHigh    atomic.Int64
-	seqInit    atomic.Bool
-	classified atomic.Bool
+	seqHigh         atomic.Int64
+	seqInit         atomic.Bool
+	classified      atomic.Bool
+	coldReaderCalls atomic.Int64
 }
 
 func ArchivedSessionDir(dir, bucket, id string) string {
