@@ -35,6 +35,10 @@ Inspection of the preview branch against current `develop` identified five gaps 
   2. **BLOB prose optimistic Markdown:** Keep valid JSON pretty-printed via existing `auPrettyJSON` and keep XML/HTML/code payloads highlighted/escaped as code. Optimistically render prose BLOBs using the dashboard's existing safe Markdown parsing/rendering pipeline (`WsMdParser.parse` from `md-parser.js` + safe DOM rendering matching `memo.js` `renderMarkdown`, strictly no raw HTML execution), and provide a per-BLOB raw-view toggle so escaped numbered source lines stay inspectable while Copy always copies the original raw BLOB text.
   3. **Code body display-only JS formatting:** Add a lightweight tokenizer-based JS formatter for display of one-line/minified `ws/do` code bodies that preserves string literals, template literals, comments, regex literals, and interactive `ws.blob("KEY")` references, bounded by a size guard that falls back cleanly to plain escaped lines. Copy always preserves the original raw source code.
   4. **Live-source preview handoff:** After Phase 1 builds (`node frontend/build.mjs --install`) and passes fast verification gates in its pooled `full` worktree, retain the branch/worktree for live-source preview via `scripts/dev.py live-source swap` per `ai-docs/manuals/live-ui-workflow.md` (`(2870)=c`).
+- **Owner live-preview selection (confirmed 2026-12-14):**
+  - Audit inspector approved as-is. **Preset A (Quiet Ink)** is the only production style; Presets B and C are dropped.
+  - The subagent robot badge sits in the far-left gutter of the `mcp_ws_do` row, left of the `✓` and aligned with the mail rows' `→` column. It is a bare `#i-agents` icon with no outline or pill; a count of 2 or more adds a session-rail-style bottom-right subscript.
+  - **`(3867)=^` — keep all four butterfly trajectories** (M1 Flutter Rise, M2 Silk Glide, M3 Spiral Lift, M4 Breeze Hop) and pick them with a 4-item Fisher-Yates bag shuffle. Refills avoid the last played trajectory, and the butterflies of one multi-spawn draw sequentially from the bag, so they always fly distinct paths. `prefers-reduced-motion: reduce` still blocks the effect.
 - **Compatibility tier:** **T0 (transparent)** — pure frontend dashboard assets and JS tests; zero changes to Go backend handlers, template structs, MCP tool schemas, `/mcp` hello, ring/store on-disk formats, or config manifests.
 - **Review-settled implementation choices (design & completeness review, auto-confirmed):**
   - **`(3842)` [technical]:** Gate display-only JS auto-formatting in `dashboard-audit-window.js` to single-line/minified `ws/do` code bodies (preserving already multi-line scripts 1:1) rather than unconditionally reformatting all code bodies — keeps `renderOut`'s `L<line>` trace rows aligned 1:1 with raw `obj.code` line indices, while preserving `${...}` inside template literals and interactive `ws.blob("KEY")` spans.
@@ -196,3 +200,29 @@ Phase 1 landed on `impl/develop/folk-slip-avid` (`6f0aef97c1..bd4c256c27`). The 
    - Local (Windows-V3-safe): `node build.mjs --install` in `agents-plugin-tool/frontend/` (or `node frontend/build.mjs --install` in `agents-plugin-tool/`), `npm run --prefix agents-plugin-tool/frontend typecheck`, `npm run --prefix agents-plugin-tool/frontend test`, and `node --test agents-plugin-tool/internal/wsdashboard/frontend-wsdo-preview.test.js`.
    - Remote (`w5090` via `ws/exec.locked` with explicit `sync_dirs`): `go test -count=1 ./internal/frontendcontract/...` (or `npm run --prefix agents-plugin-tool/frontend verify`) and targeted untagged `./internal/wsdashboard` asset/audit checks (`-run 'TestDashboardAssetSourceAssembly|TestGeneratedAssetEmbedSmoke|TestGeneratedAssetDevRoot|TestPagesAndStreamsCarryTheAssetID|TestAudit'`) from `agents-plugin-tool/`.
 5. Record `### Result` for Phase 2 and report `next: merge` for lead-owned `code-review-lite`, live-source revert verification, and Ready-to-Merge handoff to Office Main.
+
+### Result (b77453b55a) - 2026-12-14
+
+Phase 2 landed on `impl/develop/folk-slip-avid` (`6ee569d106..b77453b55a`). It applies the owner's live-preview selection recorded under Decisions: Preset A, the left-gutter robot badge, and the M1–M4 bag shuffle. The live-source mount was reverted before teardown: `python scripts/dev.py live-source revert`, then `status` reported `active: False` (generation 20).
+
+- **Live-preview iteration (`320183b45b`):**
+  - Gutter robot badge: a bare `#i-agents` icon placed as the head's first child and absolutely positioned left of the `✓`, plus a `.d-wsdp-robot-sub` subscript for counts of 2 or more. `pulseSpawnGroup` keyframes keep `translateY(-50%)`.
+  - Four trajectories (`motionCtrl`/`motionFlight`): M1 Flutter Rise, M2 Silk Glide, M3 Spiral Lift, M4 Breeze Hop. M4 lasts 0.48–0.55s with exactly two wingbeats and a four-ray arrival sparkle. Flocks launch on a 75–90ms stagger with fanned lateral offsets.
+- **Lock and shuffle (`b77453b55a`):**
+  - `SPAWN_MOTIONS` is a frozen `[m1, m2, m3, m4]`. New pure export `shuffleMotionBag(rng, avoid)` runs Fisher-Yates and moves avoided items behind the others.
+  - Each engine keeps a private `motionBag`/`lastMotion`. `drawSpawnMotion(flockUsed)` refills only when the bag is empty, avoiding `[lastMotion, ...flockUsed]`, so a 3- or 4-butterfly flock that straddles a bag boundary still flies distinct motions.
+  - `spawnFX(target, info)` no longer takes a preset. A spawn blocked by a gate (motion off, reduced motion, hidden, paused, `:root[data-animation-paused]`) returns before drawing, so the bag does not advance.
+  - `butterflyFlight` always returns a motion flight; the organic loop flight and loop path are deleted.
+- **Removed:**
+  - Engine and preview: `WsDoPreviewDev` (`dashboard-audit-rows.js` is byte-identical to its pre-Phase-1 version), the `.d-wsdp-dev*` toolbar and its `ws.wsdoPreview.*` sessionStorage keys, `SPAWN_PRESETS`/`spawnPresetOf`/`spawnMotionOf`/`previewSpawnFX`/`latestDoGroup`/`previewRobots`/`robotPreviewTimer`, `fx.preset`/`fx.preview`, and the B/C branches in `pulseSpawnBadge`, `pulseSpawnGroup`, `swoopTone` and the draw path.
+  - Under Preset A: the C-only `.d-wsdp-cards` DOM and CSS, and the label and `+N` chips (only the playbook chip is created).
+  - CSS: every `:root[data-wsdp-preset]` selector. The A rules are now unconditional, including the collapsed-by-default blob list in `dashboard-audit.css`; blob toggles render `aria-expanded="false"`.
+- **Verification:**
+  - Local: `node frontend/build.mjs --install` exited 0 (74 bundles, 0 warnings). `npm run --prefix frontend typecheck` exited 0. `npm run --prefix frontend test` exited 0: 3864 tests, 3861 pass, 0 fail, 3 skipped, 0 warnings. `node --test` on `frontend-wsdo-preview.test.js`, `frontend-audit.test.js`, `frontend-audit-spans.test.js` and `testdata/conv-extra-motion.test.cjs`: 110/110.
+  - `python agents-plugin-tool/scripts/generate-package-assets.py --check` first failed: the gitignored `wspackage/generated` was stale for wsflow files this branch does not touch. After regenerating, it exits 0.
+  - w5090: `go test -count=1 -p 2 -parallel 4 ./internal/frontendcontract/...` ok. The targeted `./internal/wsdashboard` `-run 'TestDashboardAssetSourceAssembly|TestGeneratedAssetEmbedSmoke|TestGeneratedAssetDevRoot|TestPagesAndStreamsCarryTheAssetID|TestAudit|CSS|Template'` run is ok.
+- **Review:**
+  - `code-review-lite`: clean, one Minor open — no test asserts the default blob `aria-expanded="false"` or the `[data-au-wd-toggle]`/`[data-au-wd-all]` click toggles.
+  - `code-review-performance:medium`: clean, one Minor open — `drawSwoop` calls `spawnColors()` per swoop instead of reusing `drawSpawnFx`'s `colors`.
+  - Still open from Phase 1 (Minor): `focusCard` calls `scrollIntoView` synchronously after DOM writes.
+- **Not done:** no worker-side live visual capture of the final build; the owner's live-preview review of `320183b45b` stands in for it.
