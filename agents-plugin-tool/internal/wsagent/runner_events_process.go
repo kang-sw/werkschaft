@@ -55,7 +55,7 @@ func (c *conv) processExitedWithoutRecovery() {
 			if c.replayTurnError != "" {
 				status = TurnFailed
 			}
-			c.settleTurn(status, c.replayTurnError, c.turnMark)
+			c.completeTurn(status, c.replayTurnError, c.turnMark)
 		} else {
 			c.interrupted()
 		}
@@ -77,8 +77,8 @@ func (c *conv) processExitedWithoutRecovery() {
 	})
 	c.processEnded()
 	c.notifyProcessCrash()
-	if !c.closed && !c.quitting {
-		c.releaseHeld()
+	if !c.closed && !c.quitting && c.refreshHolding() {
+		c.watched()
 	}
 	if rejoining {
 		// The process ended while no daemon ran: what waited goes to a new
@@ -162,7 +162,7 @@ func (c *conv) processEnded() {
 		// parent ended it), and the daemon's exit leaves it to the next
 		// daemon (interrupted).
 		if !c.closed && !c.quitting && !internal && c.rec.DurableTurn == nil && (c.rec.Parent == nil || c.rec.TurnOpen) {
-			c.settleTurn(TurnFailed, c.lastError(), c.turnMark)
+			c.completeTurn(TurnFailed, c.lastError(), c.turnMark)
 		}
 		if internal {
 			c.reply = ""
@@ -191,16 +191,12 @@ func (c *conv) processEnded() {
 	})
 	c.clearProcessMCP()
 	c.clearWorkerRejoin()
-	if hadBackgroundTasks || hadBgGrace || c.heldRes != nil {
-		// A child's held background turn settles and its parent's idle
+	holdingChanged := c.refreshHolding()
+	if hadBackgroundTasks || hadBgGrace || (!c.closed && !c.quitting && holdingChanged) {
+		// A child's held background state clears and its parent's idle
 		// timer re-arms once the process exits and clears background work
 		// (including when the process exits during bgResumeGrace).
-		if !c.closed && !c.quitting {
-			c.releaseHeld()
-		}
-		if hadBackgroundTasks || hadBgGrace {
-			c.watched()
-		}
+		c.watched()
 	}
 	c.retry, c.alerted, c.quotaUsageLimitAlerted, c.quotaUsageLimitHandled = nil, false, false, false
 	c.syncHost(true)
@@ -218,7 +214,7 @@ func (c *conv) processEnded() {
 		c.live.endAgents()
 		c.live.writeSnapshot()
 	}
-	if !c.closed && !c.quitting && !hadTurn && !hadBackgroundTasks && !hadBgGrace {
+	if !c.closed && !c.quitting && !hadTurn && !hadBackgroundTasks && !hadBgGrace && !holdingChanged {
 		c.watched()
 	}
 	c.r.notify(c.rec.ReplyID, c.rec.Root)
@@ -350,8 +346,8 @@ func (c *conv) stopProcess(reason string) {
 		return
 	}
 	if c.proc == nil {
-		if !c.closed && !c.quitting {
-			c.releaseHeld()
+		if !c.closed && !c.quitting && c.refreshHolding() {
+			c.watched()
 		}
 		return
 	}
@@ -385,8 +381,8 @@ func (c *conv) stopProcess(reason string) {
 	}
 	c.replaying, c.replayAsked = false, false
 	c.processEnded()
-	if !c.closed && !c.quitting {
-		c.releaseHeld()
+	if !c.closed && !c.quitting && c.refreshHolding() {
+		c.watched()
 	}
 }
 
@@ -424,7 +420,7 @@ func (c *conv) letGo() {
 // process merely waits for its idle stop: no turn or wrap hold, replay,
 // background task, compaction or its continuation, quota continuation,
 // model-wait backoff, approval, live exec job, awake child, held retirement,
-// and no input, mail, report, held turn or inbox message waiting for it. Such
+// and no input, mail, report, or inbox message waiting for it. Such
 // a process is put to sleep across a daemon restart rather than kept alive
 // or restarted. It runs in the loop.
 func (c *conv) finishedIdleChild() bool {
@@ -440,7 +436,7 @@ func (c *conv) finishedIdleChild() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.rec
-	if rec.TurnOpen || rec.HeldTurn != nil || len(rec.Queued) != 0 || len(rec.Mail) != 0 || len(rec.Reports) != 0 {
+	if rec.TurnOpen || len(rec.Queued) != 0 || len(rec.Mail) != 0 || len(rec.Reports) != 0 {
 		return false
 	}
 	// keepsAwakeLocked without its background count: idleNow above already
@@ -572,7 +568,9 @@ func (c *conv) checkInterrupt() {
 		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 		c.compactOrigin = ""
 		c.finishAlarmCompactionBoundary()
-		c.releaseHeld()
+		if c.refreshHolding() {
+			c.watched()
+		}
 		c.publishCompaction(false)
 		if !c.turn && !c.compacting {
 			c.armIdle()

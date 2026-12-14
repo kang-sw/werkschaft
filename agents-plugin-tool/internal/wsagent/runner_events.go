@@ -51,7 +51,12 @@ func (c *conv) handle(ev Event) {
 		c.stopCompactWatchdog()
 		// A lifecycle end may precede this acknowledgement. Retry only after
 		// applying this event, so combined end/ack events cannot start early.
-		defer func() { c.kick(); c.releaseHeld() }()
+		defer func() {
+			c.kick()
+			if c.refreshHolding() {
+				c.watched()
+			}
+		}()
 	}
 	c.eventSeq = ev.Seq
 	if ev.Seq > 0 && !ev.Replay {
@@ -152,7 +157,9 @@ func (c *conv) handle(ev Event) {
 			}
 			c.finishAlarmCompactionBoundary()
 			c.kick()
-			c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
+			}
 			if !c.turn && !c.compacting && !c.compactCommand {
 				c.armIdle()
 				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
@@ -395,7 +402,9 @@ func (c *conv) handle(ev Event) {
 				// TurnStart or genuine input (no CommandError retry loop).
 				c.holdFailedCompaction()
 				c.kick()
-				c.releaseHeld()
+				if c.refreshHolding() {
+					c.watched()
+				}
 				if !c.turn && !c.compacting && !c.compactCommand {
 					c.armIdle()
 				}
@@ -423,7 +432,7 @@ func (c *conv) handle(ev Event) {
 					c.stopIdleCompactionNudgeTimer()
 					c.stopBgGrace()
 				} else if n == 0 && !c.turn {
-					if prev > 0 && c.heldRes != nil {
+					if prev > 0 && !c.turn && !c.rec.Lead {
 						c.armBgGrace()
 					}
 					if c.bgGraceTimer == nil {
@@ -433,7 +442,7 @@ func (c *conv) handle(ev Event) {
 						c.maybeArmIdleCompactionNudge()
 					}
 				}
-				c.refreshShellHold()
+				c.refreshHolding()
 				c.watched()
 			}
 		}
@@ -545,9 +554,9 @@ func (c *conv) changed(quiet bool) {
 	}
 }
 
-// bgResumeGrace is how long a worker holds its completed-turn report after its
-// last background task finishes, waiting for the harness's self-resumed wakeup
-// turn before settling and reporting the earlier turn.
+// bgResumeGrace is how long an idle non-lead worker preserves derived holding
+// after its last background task finishes, waiting for the harness's
+// self-resumed wakeup turn before arming idle stop and restart checks.
 var bgResumeGrace = 6 * time.Second
 
 func (c *conv) armBgGrace() {
@@ -579,6 +588,7 @@ func (c *conv) beginTurn(quiet bool) {
 			c.lastErr = ""
 		}
 	})
+	c.refreshHolding()
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart}, quiet)
 	c.reply, c.replayTurnError = "", ""
 	if !quiet && !c.replaying && !c.wrapHold {
@@ -591,14 +601,12 @@ func (c *conv) beginTurn(quiet bool) {
 		c.notifyLeadBusy()
 		// There is no newly drained input, so the turn keeps the last mark.
 		if !c.compactCommand && !c.compactInternalTurn {
-			c.discardCollectionTurn()
-			c.hold(nil)
-			if c.rec.Parent != nil && (!c.rec.TurnOpen || c.rec.HeldTurn != nil || c.rec.TurnStartedAt == 0) {
+			if c.rec.Parent != nil && (!c.rec.TurnOpen || c.rec.TurnStartedAt == 0) {
 				c.update(func(rec *Record) {
 					if !rec.TurnOpen || rec.TurnStartedAt == 0 {
 						rec.TurnStartSeq = c.seq
 					}
-					rec.TurnOpen, rec.HeldTurn = true, nil
+					rec.TurnOpen = true
 				})
 			}
 		}
@@ -734,7 +742,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		}
 		// Path 2b rotateExternalSession calls sendStandalonePrompt(false, ...)
 		// which clears TurnOpen for held internal workers; if continuation send
-		// then failed, restore TurnOpen so settleTurn still reports TurnFailed
+		// then failed, restore TurnOpen so completeTurn still reports TurnFailed
 		// to the parent instead of silently swallowing the interrupted work.
 		if wasTurnOpen && !c.rec.TurnOpen {
 			c.update(func(rec *Record) { rec.TurnOpen = true })
@@ -744,9 +752,9 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 }
 
 func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompacting bool) {
-	wasInternal := c.compactInternalTurn
+	wasCompactInternal := c.compactInternalTurn
 	wasAlarmCheckOnly := c.turnAlarmCheckOnly
-	wasDaemonInternal := !wasAlarmCheckOnly && (c.compactInternalTurn || compactCommand || wasCompacting || c.turnDaemonInternal)
+	wasDaemonInternal := !wasAlarmCheckOnly && (wasCompactInternal || compactCommand || wasCompacting || c.turnDaemonInternal)
 	c.turnAlarmCheckOnly, c.turnDaemonInternal = false, false
 	// Late usage samples belong to the completed alarm check too. Keep its
 	// advisory suppression until another real turn is admitted.
@@ -758,9 +766,9 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	if turnErr != "" {
 		c.setStatus(func() { c.lastErr = turnErr })
 	}
-	// settleTurn clears the reply; the whiteboard nudge judges it afterwards.
+	// completeTurn clears the reply; the whiteboard nudge judges it afterwards.
 	turnReply := c.reply
-	if c.compactInternalTurn {
+	if wasCompactInternal {
 		c.compactInternalTurn = false
 		c.reply = ""
 		c.watched()
@@ -771,7 +779,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 		if turnErr != "" {
 			status = TurnFailed
 		}
-		if err := c.settleTurn(status, turnErr, c.turnMark); err != nil {
+		if err := c.completeTurn(status, turnErr, c.turnMark); err != nil {
 			c.setStatus(func() { c.lastErr = "save turn settlement: " + err.Error() })
 			c.live.writeSnapshot()
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
@@ -798,8 +806,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 		c.setStatus(func() { c.rec.LastActiveAt = c.r.opts.Now().UTC().Format(time.RFC3339) })
 	}
 	c.wrapHold = false
-	// A child's report steered into the turn that the turn did not take
-	// goes as the next one (children.go).
+	// Steers written to the turn that the turn did not take go as the next one.
 	c.unsteer(false)
 	if err := c.applyGrantLaunch(); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
@@ -807,7 +814,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	hadProc := c.proc != nil
 	c.applySettings()
 	settingsStopped := hadProc && c.proc == nil
-	c.onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting)
+	c.onIdleCompactionTurnEnd(ran, wasCompactInternal, compactCommand, wasCompacting)
 	if c.quotaFailoverSlot != "" && !c.turn {
 		c.executeQuotaSlotFailover(true)
 	}
@@ -818,7 +825,9 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	if compactionFirst {
 		c.restartIfDue()
 	}
-	c.releaseHeld()
+	if c.refreshHolding() {
+		c.watched()
+	}
 	c.flushRecord()
 	if !c.turn && !c.compacting && !c.compactCommand {
 		c.armIdle()
