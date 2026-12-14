@@ -4,12 +4,22 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [scenario, base, controlBase] = process.argv.slice(2);
 
+// Polls pace on the page's own animation frames (a causal browser tick) instead
+// of a fixed sleep; a destroyed context mid-navigation falls back to a yield.
+async function nextFrame(page) {
+  try {
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+  } catch (_) {
+    await new Promise((r) => setTimeout(r, 0));
+  }
+}
+
 async function until(page, what, fn, ms = 12000) {
   const end = Date.now() + ms;
   for (;;) {
     if (await fn()) return;
     if (Date.now() > end) throw new Error('timed out waiting for ' + what);
-    await page.waitForTimeout(40);
+    await nextFrame(page);
   }
 }
 
