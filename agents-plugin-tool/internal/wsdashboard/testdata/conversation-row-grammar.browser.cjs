@@ -42,8 +42,11 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
    assert(count>0,'real conversation rows rendered');
    assert(await frame.locator('article.wbeffects.wbupdate').count()>0,'expanded whiteboard card');
    assert(await frame.locator('.turnline').count()>0,'turn summary rendered');
-   // Measure a visible mail row as the one-line baseline.
-   const traceHeight=await frame.locator('.mailline > summary:visible').first().evaluate(el=>el.getBoundingClientRect().height);
+   // Measure a visible Tier 3-2 mail trace row as the one-line baseline (tightened normal Sumi height: 22px).
+   const traceHeight=await frame.locator('.mailline:not(.agent-note):not(.child-report):not(.agent-card) > summary:visible').first().evaluate(el=>el.getBoundingClientRect().height);
+   assert(Math.abs(traceHeight-22)<=0.5,`${width}/${theme}: normal mail trace height expected 22px, got ${traceHeight}px`);
+   const agentCardHeight=await frame.locator('.mailline:is(.agent-note, .child-report, .agent-card) > summary:visible').first().evaluate(el=>el.getBoundingClientRect().height);
+   assert(Math.abs(agentCardHeight-34)<=1,`${width}/${theme}: Tier 3-1 agent card height expected 34px unchanged, got ${agentCardHeight}px`);
    const mailAccent=await frame.evaluate(()=>{
     const probe=document.createElement('span');
     probe.style.color='var(--sumi-mail)';
@@ -61,12 +64,14 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
      whiteSpace:getComputedStyle(el.querySelector('.row-content')).whiteSpace,
      contentColor:getComputedStyle(el.querySelector('.row-content :is(.mpeer, b)') || el.querySelector('.row-content')).color,
      iconColor:getComputedStyle(el.querySelector('.row-icon :is(.arr, .i, .li)') || el.querySelector('.row-icon')).color,
-     isMail:!!el.closest('.mail-notification') || !!el.querySelector('.mail-icon')
+     isMail:!!el.closest('.mail-notification') || !!el.querySelector('.mail-icon'),
+     isTier31Card:!!el.closest('.agent-note, .child-report, .agent-card') || el.classList.contains('au-kind-subagent')
     }));
     assert.equal(metrics.whiteSpace,'nowrap','collapsed row content stays on one line');
-    // Every flat trace and footer stays on one line.
+    // Every flat trace and footer stays on one line; Tier 3-1 agent/subagent cards stay at 34px.
+    const baseline=metrics.isTier31Card?agentCardHeight:traceHeight;
     const slack=4;
-    assert(metrics.height<=traceHeight+slack,`collapsed row stays one trace line (${metrics.height}px vs ${traceHeight}px; ${metrics.classes}; ${metrics.text})`);
+    assert(metrics.height<=baseline+slack,`collapsed row stays one trace line (${metrics.height}px vs ${baseline}px; ${metrics.classes}; ${metrics.text})`);
     if(metrics.isMail) {
      assert.equal(metrics.iconColor,mailAccent,'mail icon uses the Sumi mail tier');
      assert.equal(metrics.contentColor,mailAccent,'trigger mail name uses the Sumi mail tier');
@@ -136,6 +141,9 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
     await turnWithAudit.locator('> summary').click();
     await pop.waitFor({state:'visible',timeout:5000});
     const popItem=pop.locator('.au-hid[data-event-id]').first();
+    // Pop-list .au-hid clones hide the .au-tok spacer and keep their previous geometry (Decision 3892).
+    const popTokDisplay=await popItem.locator('> .row-time > .au-tok').evaluate(el=>getComputedStyle(el).display);
+    assert.equal(popTokDisplay,'none',`${width}/${theme}: #d-conv-pop .au-hid .au-tok spacer must stay display:none`);
     await popItem.click();
     await frame.waitForFunction(()=>document.getElementById('d-conv-pop')?.hidden===true);
     await frame.locator('.au-win').first().waitFor({timeout:5000});
@@ -144,6 +152,50 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
    }
 
    assert.equal(await frame.locator('.au-turn-tool').count(),0,'inline entries are not duplicated as turn references');
+
+   // Right-column X-alignment: tool row (.au-dur), mail row (time.t), and standalone
+   // .au-hid row (time) share one vertical axis within <= 1px, and .au-hid's empty
+   // .au-tok stays as an invisible >=34px placeholder matching populated .au-tok width.
+   const rightAlign=await frame.evaluate(()=>{
+    const tool=document.querySelector('#convo .conv summary.au-row[data-call="grammar-call"]');
+    const mail=document.querySelector('#convo .conv .mailline:not(.agent-note):not(.child-report):not(.agent-card) > summary.conv-row');
+    const hid=document.querySelector('#convo .conv > .au-hid:not(.au-kind-subagent)');
+    if(!tool||!mail||!hid) return null;
+    const tDur=tool.querySelector(':scope > .au-right > .au-dur');
+    const tTok=tool.querySelector(':scope > .au-right > .au-tok');
+    const mTime=mail.querySelector(':scope > .au-right > time.t');
+    const mTok=mail.querySelector(':scope > .au-right > .au-tok');
+    const hTime=hid.querySelector(':scope > .row-time.au-right > time');
+    const hTok=hid.querySelector(':scope > .row-time.au-right > .au-tok');
+    return {
+     toolH:Math.round(tool.getBoundingClientRect().height*100)/100,
+     mailH:Math.round(mail.getBoundingClientRect().height*100)/100,
+     hidH:Math.round(hid.getBoundingClientRect().height*100)/100,
+     toolAxisRight:tDur?Math.round(tDur.getBoundingClientRect().right*100)/100:NaN,
+     mailAxisRight:mTime?Math.round(mTime.getBoundingClientRect().right*100)/100:NaN,
+     hidAxisRight:hTime?Math.round(hTime.getBoundingClientRect().right*100)/100:NaN,
+     toolTokText:tTok?tTok.textContent.trim():'',
+     toolTokWidth:tTok?Math.round(tTok.getBoundingClientRect().width*100)/100:NaN,
+     mailTokText:mTok?mTok.textContent.trim():'',
+     mailTokWidth:mTok?Math.round(mTok.getBoundingClientRect().width*100)/100:NaN,
+     hidTokText:hTok?hTok.textContent.trim():'',
+     hidTokDisplay:hTok?getComputedStyle(hTok).display:'',
+     hidTokVisibility:hTok?getComputedStyle(hTok).visibility:'',
+     hidTokWidth:hTok?Math.round(hTok.getBoundingClientRect().width*100)/100:NaN,
+    };
+   });
+   assert(rightAlign,`${width}/${theme}: missing grammar-call, mail, or standalone .au-hid row for right-column alignment check`);
+   assert(Math.abs(rightAlign.toolH-22)<=0.5,`${width}/${theme}: grammar-call height expected 22px, got ${rightAlign.toolH}px`);
+   assert(Math.abs(rightAlign.mailH-22)<=0.5,`${width}/${theme}: mail height expected 22px, got ${rightAlign.mailH}px`);
+   assert(Math.abs(rightAlign.hidH-22)<=0.5,`${width}/${theme}: standalone .au-hid height expected 22px, got ${rightAlign.hidH}px`);
+   assert(Math.abs(rightAlign.toolAxisRight-rightAlign.mailAxisRight)<=1,`${width}/${theme}: tool .au-dur right (${rightAlign.toolAxisRight}) vs mail time right (${rightAlign.mailAxisRight}) drifted > 1px`);
+   assert(Math.abs(rightAlign.hidAxisRight-rightAlign.mailAxisRight)<=1,`${width}/${theme}: standalone .au-hid time right (${rightAlign.hidAxisRight}) vs mail time right (${rightAlign.mailAxisRight}) drifted > 1px`);
+   assert.equal(rightAlign.hidTokText,'',`${width}/${theme}: standalone .au-hid expected empty .au-tok spacer`);
+   assert.notEqual(rightAlign.hidTokDisplay,'none',`${width}/${theme}: standalone .au-hid empty .au-tok must not collapse`);
+   assert.equal(rightAlign.hidTokVisibility,'hidden',`${width}/${theme}: standalone .au-hid empty .au-tok must be visibility:hidden`);
+   assert(rightAlign.hidTokWidth>=34,`${width}/${theme}: standalone .au-hid empty .au-tok width expected >= 34px, got ${rightAlign.hidTokWidth}px`);
+   assert(Math.abs(rightAlign.hidTokWidth-rightAlign.toolTokWidth)<=1,`${width}/${theme}: .au-hid empty .au-tok width (${rightAlign.hidTokWidth}) vs tool .au-tok width (${rightAlign.toolTokWidth}) mismatch`);
+   assert(Math.abs(rightAlign.hidTokWidth-rightAlign.mailTokWidth)<=1,`${width}/${theme}: .au-hid empty .au-tok width (${rightAlign.hidTokWidth}) vs mail .au-tok width (${rightAlign.mailTokWidth}) mismatch`);
 
    // Exhaustive operational row alignment invariant: EVERY visible top-level
    // operational .conv-row in #convo (tools, mail, notifications, subagent rows,
