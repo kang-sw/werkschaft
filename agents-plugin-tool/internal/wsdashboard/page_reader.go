@@ -339,6 +339,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			in.TierBundle = meta.TierBundle
 			in.Model, in.Effort = meta.Model, meta.Effort
 			in.HarnessInstructions = meta.HarnessInstructions
+			in.Compacting = meta.Compacting
 		}
 	}
 	recordHost, hasRecordHost := r.agents.(AgentMetadataHost)
@@ -498,7 +499,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	view := buildSessionView(in)
 	if r.coldID == replyID {
 		view.Adapter, view.Hosted, view.CanEditSettings, view.WhiteboardCapable = false, false, false, false
-		view.Live, view.ProcessRunning, view.HandedOff = false, false, false
+		view.Live, view.ProcessRunning, view.HandedOff, view.Compacting = false, false, false, false
 	}
 	projectHUDIdentity(view.Tree.HUD.Roots, recordHost)
 	r.planUsage.projectContextUsage(view.Band.Context, replyID, r.clock().UnixMilli())
@@ -554,11 +555,17 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 		fmt.Fprint(h, r.tiers.revision())
 	}
 	if metaHost, ok := r.agents.(AgentSessionMetaHost); ok {
-		if meta, found := metaHost.SessionMeta(replyID); found && meta.HarnessInstructions != nil {
+		meta, found := metaHost.SessionMeta(replyID)
+		if found && meta.HarnessInstructions != nil {
 			hi := meta.HarnessInstructions
 			fmt.Fprintf(h, "hi\x00%s\x00%s\x00%s\x01", hi.State, strings.Join(hi.Stale, ","), hi.AppliedModel)
 		} else {
 			io.WriteString(h, "hi\x00none\x01")
+		}
+		// The head reads the runner's compaction state even before the
+		// snapshot shows the phase.
+		if found && meta.Compacting {
+			io.WriteString(h, "cmp\x01")
 		}
 	}
 	io.WriteString(h, r.boardAgentStamp(replyID, in.boardAgents))
@@ -690,11 +697,19 @@ func (r pageReader) history(replyID, before string, n int) (ConversationView, ws
 func (r pageReader) indexView() IndexView {
 	var inputs []indexInput
 	if r.index != nil {
+		metaHost, _ := r.agents.(AgentSessionMetaHost)
 		for s := range r.index.sessionRows() {
 			if s.Unlisted || (r.miniSession != nil && r.miniSession(s.ReplyID)) {
 				continue
 			}
-			inputs = append(inputs, indexInput{Session: s, Snapshot: r.readSnapshotWithoutObserved(s.ReplyID)})
+			in := indexInput{Session: s, Snapshot: r.readSnapshotWithoutObserved(s.ReplyID)}
+			// Only a hosted session compacts under this daemon's runner (RAM).
+			if metaHost != nil && s.Registration.Hosted {
+				if meta, found := metaHost.SessionMeta(s.ReplyID); found {
+					in.Compacting = meta.Compacting
+				}
+			}
+			inputs = append(inputs, in)
 		}
 	}
 	return buildIndexView(inputs, r.clock(), r.version)

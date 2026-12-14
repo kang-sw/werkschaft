@@ -56,6 +56,11 @@ type SessionView struct {
 	Lifecycle SessionLifecycle
 	// ProcessRunning is harness process metadata carried by the head region.
 	ProcessRunning bool
+	// Compacting is RailRow.Compacting for this session: the head shows the
+	// compacting phase instead of stopped, and carries data-compacting="1"
+	// beside data-process-running so the page does not read the retired
+	// harness as a dead holder.
+	Compacting bool
 	// Adapter reports a live host adapter (a fresh snapshot naming one):
 	// the page shows live activity, the subagent tree, the composer, and
 	// the layout control. Saved history does not require an adapter.

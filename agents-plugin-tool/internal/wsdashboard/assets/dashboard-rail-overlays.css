@@ -244,6 +244,7 @@
 .rhc-pill.run { background: var(--wb-ph-reply); color: var(--wb-on-ph-reply); }
 .rhc-pill.wait { background: var(--wb-muted); color: var(--wb-muted-fg); }
 .rhc-pill.perm { background: var(--wb-ph-perm); color: var(--wb-on-ph-perm); }
+.rhc-pill.compact { background: var(--wb-ph-compact); color: var(--wb-on-ph-compact); }
 .rhc-pill.end { background: color-mix(in srgb, var(--wb-muted) 65%, transparent); color: var(--wb-muted-fg); }
 .rhc-pill .i { width: 11px; height: 11px; }
 .rhc-dot, .rhc-live i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; animation: ws-wave8 var(--T8) steps(8, end) infinite; }

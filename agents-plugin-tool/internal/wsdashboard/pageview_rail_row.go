@@ -176,6 +176,12 @@ type RailRow struct {
 	// empty when the lead does not work or waits on an approval. It never
 	// carries a duration or a tool argument (railActStage).
 	ActStage string
+	// Compacting marks a live, hosted, non-archived session whose runner is
+	// compacting it (AgentSessionMeta.Compacting, RAM only). A retire-first
+	// rotation stops the harness for the summarizer window, so the
+	// registration then reads stopped; while Compacting the row is drawn
+	// working and compacting, never stopped (no Exit, Stopped false).
+	Compacting bool
 }
 
 // The rail row's stage captions (RailRow.ActStage), in precedence order.
@@ -285,6 +291,18 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	lifecycle := DeriveSessionLifecycle(reg, in.Session.Hidden, now)
 	archived := lifecycle == SessionArchived
 	live = live && !archived && lifecycle != SessionPendingDeletion
+	// One in-memory runner lookup serves the compacting state, the safe-stop
+	// state, the archived last-active time, and the hover's configured model.
+	var meta AgentSessionMeta
+	var metaFound bool
+	if in.AgentMeta != nil {
+		meta, metaFound = in.AgentMeta.SessionMeta(reg.ReplyID)
+	}
+	compacting := sessionCompacting(reg, lifecycle, live, metaFound && meta.Compacting)
+	var exit *HostExit
+	if !compacting {
+		exit = hostExit(reg)
+	}
 	row := RailRow{
 		ReplyID:            reg.ReplyID,
 		Label:              in.Session.Label,
@@ -299,8 +317,9 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		Message:            in.Message.Text,
 		User:               in.Message.User,
 		Hosted:             reg.Hosted,
-		Exit:               hostExit(reg),
-		Hover:              sessionHover(reg, in.Snapshot, live, now),
+		Exit:               exit,
+		Compacting:         compacting,
+		Hover:              sessionHover(reg, in.Snapshot, live, compacting, now),
 		ExecJobs:           in.ExecJobs,
 		OwnExecJobs:        in.OwnExecJobs,
 		DescendantExecJobs: in.DescendantExecJobs,
@@ -324,7 +343,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	snap := in.Snapshot
 	if snap != nil {
 		row.LastTool = lastToolAt(snap.Lead)
-		if row.Exit == nil && lifecycle != SessionStopped && adapterPresent(snap, now) {
+		if row.Exit == nil && (compacting || lifecycle != SessionStopped) && adapterPresent(snap, now) {
 			row.Working = leadWorking(snap.Lead.Phase)
 			row.permission = snap.Lead.Phase == wslive.PhasePermission
 			row.Subagents = levelOneRunning(snap.Agents)
@@ -346,12 +365,9 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			}
 		}
 	}
-	// One in-memory runner lookup serves the safe-stop state, the archived
-	// last-active time, and the hover's configured model.
-	var meta AgentSessionMeta
-	var metaFound bool
-	if in.AgentMeta != nil {
-		meta, metaFound = in.AgentMeta.SessionMeta(reg.ReplyID)
+	if compacting {
+		// The runner's RAM state is authoritative while the snapshot lags.
+		row.Working = true
 	}
 	if metaFound {
 		row.TierBundle = meta.TierBundle
@@ -398,6 +414,9 @@ func railActStage(row RailRow, snap *wslive.Snapshot) string {
 	if !row.Working || row.Approval != nil {
 		return ""
 	}
+	if row.Compacting {
+		return RailActCompacting
+	}
 	var phase, kind string
 	if snap != nil {
 		phase = snap.Lead.Phase
@@ -427,9 +446,13 @@ func railRowHover(row *RailRow, in railInput, snap *wslive.Snapshot, cfgModel, c
 	h.Execs = row.SubtreeExecJobs
 	h.OwnExecJobs, h.DescendantExecJobs = row.OwnExecJobs, row.DescendantExecJobs
 	h.Model, h.ModelSource, h.Effort, h.EffortConfigured = hoverModel(snap, cfgModel, cfgEffort)
-	if !h.Stale && snap != nil && row.Exit == nil && row.Lifecycle != SessionStopped && adapterPresent(snap, now) {
+	if !h.Stale && snap != nil && row.Exit == nil && (row.Compacting || row.Lifecycle != SessionStopped) && adapterPresent(snap, now) {
 		h.Children = row.Subagents
 		h.Act = hoverActivity(snap, row.OwnExecJobs)
+	}
+	if row.Compacting && h.Act == nil {
+		// The snapshot may not show the phase yet; the runner's state does.
+		h.Act = &railActivity{Kind: ActCompacting}
 	}
 	h.hoverExchange(in.Message, snap)
 	h.LastAt = max(row.LastTool, in.Message.LastAt)
@@ -483,8 +506,12 @@ func (r RailRow) InSessionList() bool {
 	return r.Live || r.Lifecycle == SessionActiveOn || r.Lifecycle == SessionAsleep || r.Lifecycle == SessionStopped
 }
 
-// Stopped reports a row drawn with a muted title and harness icon.
+// Stopped reports a row drawn with a muted title and harness icon; never
+// while the session compacts (RailRow.Compacting).
 func (r RailRow) Stopped() bool {
+	if r.Compacting {
+		return false
+	}
 	return r.Archived || r.Lifecycle == SessionAsleep || r.Lifecycle == SessionStopped
 }
 
