@@ -78,6 +78,10 @@ func readOnlyOperands(identity string, args []string) ([]string, error) {
 		return findOperands(args)
 	case "git":
 		return gitOperands(args)
+	case "tar":
+		return tarOperands(args)
+	case "unzip":
+		return unzipOperands(args)
 	}
 	g, ok := operandGrammars[identity]
 	if !ok {
