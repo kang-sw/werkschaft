@@ -517,7 +517,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T12:10:40Z"
+        "touched_at": "2026-12-14T12:11:03Z",
+        "impl": {
+          "branch": "impl/develop/omit-boxer-affix"
+        }
       }
     },
     "261214-feat-unified-go-test-wait-criteria-and-static-guards": {
