@@ -11,9 +11,9 @@ import (
 // VerifyFinding is a single guardrail result (hard failure or soft warning)
 // against one ticket path.
 type VerifyFinding struct {
-	Path      string
-	Guardrail string
-	Message   string
+	Path      string `json:"path"`
+	Guardrail string `json:"guardrail"`
+	Message   string `json:"message"`
 }
 
 // Advisory kinds carried by VerifyAdvisory.Kind. They separate the advisory's
@@ -38,8 +38,8 @@ const (
 // feed formatTicketVerify's "should be addressed or explicitly accepted"
 // next_instruction — an ancestor note is explicitly no-action-needed.
 type VerifyAdvisory struct {
-	Kind string
-	Text string
+	Kind string `json:"kind"`
+	Text string `json:"text"`
 }
 
 // VerifyResult aggregates every guardrail outcome across the paths passed to
@@ -47,10 +47,10 @@ type VerifyAdvisory struct {
 // OK (they report suspicions and open loops, not guardrail violations), and
 // neither do Advisories.
 type VerifyResult struct {
-	OK         bool
-	Findings   []VerifyFinding
-	Warnings   []VerifyFinding
-	Advisories []VerifyAdvisory
+	OK         bool             `json:"ok"`
+	Findings   []VerifyFinding  `json:"findings"`
+	Warnings   []VerifyFinding  `json:"warnings"`
+	Advisories []VerifyAdvisory `json:"advisories"`
 }
 
 var (

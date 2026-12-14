@@ -18,10 +18,10 @@ type CompanionRecallQuery struct {
 
 // CompanionRecallSnippet is one recalled memory item for the <<<RECALL>>> block.
 type CompanionRecallSnippet struct {
-	Source    string
-	Timestamp string
-	Content   string
-	Tags      []string
+	Source    string   `json:"source"`
+	Timestamp string   `json:"timestamp"`
+	Content   string   `json:"content"`
+	Tags      []string `json:"tags"`
 }
 
 // CompanionRecallProvider retrieves relevant memory snippets for a Tier-1 wake.

@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1b2c47b56241b68d
 sage-review-completeness-reviewed: 1b2c47b56241b68d
+completed: 2026-12-15
 ---
 
 # Unify `@returnsGo` PascalCase JSON Tags to `snake_case` (`tickets.verify`, `git.merge`, `companion.recall_memory`) and Add Static Guard (T3)
@@ -164,3 +165,41 @@ Because `cmd/ws-toolgen` (`agents-plugin-tool/internal/mcp/toolgen/return_fields
   - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -count=1 -run '^(TestDocReturnShapePreservesExistingSurfaces|TestDocReturnShapeBindings|TestDocBoardReturnShapeFlattening|TestDocReturnShapeJSONThroughHandler|TestReturnShapeStructContracts|TestReturnShapeBoundHandlers|TestReturnShapeExplicitContracts|TestToolsGoldenParity|TestReturnShapeJSONTagsAndSnakeCaseGuard)$' ./internal/mcp`
   - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsdoc/... ./internal/wsreview/... ./internal/wsdashboard/... ./internal/mcp/toolgen/...` (plus full `internal/mcp` race suite via `ws/exec.locked` with `-timeout 40m` per `gotcha.mcp-race-timeout-40m`)
   - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`
+
+### Result (27b6105af6) - 2026-12-15
+
+- Tagged five response structs and regenerated the three affected catalog rows.
+  Comparing generated source with `39d5fde0e5` after exactly 17 key case
+  changes produced byte-identical output. Field presence, nullability, stored
+  formats, golden fixtures and version files are unchanged. The hosted CLI
+  also encodes the verify result directly (`cmd/ws-mcp/hosted_cli.go:128-137,543-552`).
+- `toolgen.CheckReturnJSONTags` reuses declaration parsing and the extractor's
+  selected fields. Extraction panics become errors. Ordinary generation still
+  supports implicit field names in synthetic fixtures. The guard checks all 64
+  Go bindings, all 92 return shapes and nonempty catalog returns. Lead review
+  I-1 was resolved by independently pinning the original 36 tool/key pairs,
+  rejecting unused exemptions and testing substitutions, additions after
+  reductions and permitted deletions. Correctness, performance and follow-up
+  reviews have no outstanding findings.
+- `go generate ./internal/mcp`, `ws-toolgen -check`, the ticket's focused MCP
+  selector, both unified wait/Windows static guards and a temporary hosted CLI
+  JSON smoke test passed. All 14 affected MCP checks passed under `-race`,
+  including wire keys, handler contracts, golden and cross-surface parity.
+  The revised guard passed again under `-race` after I-1. Zero warnings in
+  these checks.
+- Full `-race` passed for wsdoc, wsreview and toolgen. The dashboard run
+  failed on two known base issues. It reported two data race warnings in
+  companion fixtures writing `f.d.config` during startup (fixed separately
+  in `fb0a1777f654` on `develop`) and Darwin process-table churn in both
+  `TestLocksWithoutHistoryPersistsColdCompletions` cases (tracked by
+  `261215-fix-wslock-darwin-churn-and-waiter-poisoning`). All four affected
+  dashboard memory and wake tests passed under `-race`.
+- The full MCP `-race -timeout 40m` run timed out during
+  `TestWorktreeReleaseWaitsOutAnAcquire` with zero race warnings. Two earlier
+  `TestExecReadOnlyConfine` lock deadline failures passed on targeted retry.
+  The interrupted worktree test also passed in isolation. The remaining
+  unrelated tests after it were unverified because the locked resumption
+  exited 3 with the same Darwin process-table error before starting Go.
+- The sibling version bump had not landed on local `track/0.56`
+  (`39d5fde0e5`, `0.55.8-dev`) at verification. The approved T3 wire change
+  depends on the sibling's 0.56 minor boundary before release.
