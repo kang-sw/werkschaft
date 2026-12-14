@@ -251,7 +251,7 @@ func requireDetached(t *testing.T, what string, err error) {
 func requireAcked(t *testing.T, svc *core.Service, raw string) {
 	t.Helper()
 	probe, _ := dialCore(t, svc)
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	st, err := probe.Status(ctx, raw)
 	if err != nil || !st.Acked || st.State != "exited" {
@@ -261,9 +261,9 @@ func requireAcked(t *testing.T, svc *core.Service, raw string) {
 
 func waitCoreExited(t *testing.T, probe *core.Client, raw string) {
 	t.Helper()
+	ctx, cancel := callContext(t)
+	defer cancel()
 	wstestutil.Wait(t, "Core reports the child exited", func() (bool, string) {
-		ctx, cancel := callContext()
-		defer cancel()
 		st, err := probe.Status(ctx, raw)
 		return err == nil && st.State == "exited", fmt.Sprintf("%+v %v", st, err)
 	})
@@ -273,7 +273,7 @@ func waitCoreExited(t *testing.T, probe *core.Client, raw string) {
 // hub settled the displacement.
 func displaceBy(t *testing.T, h *Hub, foreign *core.Client, id string, e *entry) core.Fence {
 	t.Helper()
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	fence, err := foreign.Attach(ctx, e.raw, 0)
 	if err != nil {
@@ -298,7 +298,7 @@ func TestOrphanReclaimLoopReclaimsAfterForeignOwnerCloses(t *testing.T) {
 		t.Fatal("Spawn recorded no owned epoch")
 	}
 	foreign, local := dialCore(t, svc)
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	fence, err := foreign.Attach(ctx, e.raw, 0)
 	if err != nil {
@@ -485,7 +485,7 @@ func TestOrphanReclaimRetriesDurableExitBeforeAck(t *testing.T) {
 	log.waitSuccess(t, id)
 	wstestutil.Wait(t, "failed persistence of the replayed exit", func() (bool, string) { return attempts.Load() > 0, "no persistence attempt" })
 	probe, _ := dialCore(t, svc)
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	if st, err := probe.Status(ctx, e.raw); err != nil || st.Acked {
 		t.Fatalf("Ack preceded the durable write: %+v %v", st, err)
