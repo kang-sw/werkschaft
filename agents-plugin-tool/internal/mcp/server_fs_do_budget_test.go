@@ -180,6 +180,35 @@ return out;`)
 	}
 }
 
+func TestDoFSGrepContextLines(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	enableCatalogMode(t, fx.s, fx.key)
+	mustWrite(t, fx.root, "c.txt", "l1\nl2\nl3\nl4\nhit\nl6\nl7\nl8\nl9\n")
+
+	got := doMap(t, fx, `const t = ws.fs.grep({path:"c.txt", pattern:"hit", context_lines: 1});
+const o = ws.fs.grep({path:"c.txt", pattern:"hit", context_lines: 2, before: 0});
+const j = ws.fs.grep({path:"c.txt", pattern:"hit", context_lines: 1, after: 2, format:"json"});
+const m = j.matches[0];
+return {text: t, override: o, before: m.before.map(x => x.text), after: m.after.map(x => x.text)};`)
+	if got["text"] != "c.txt-4-l4\nc.txt:5:hit\nc.txt-6-l6\n" || got["override"] != "c.txt:5:hit\nc.txt-6-l6\nc.txt-7-l7\n" ||
+		fmt.Sprint(got["before"]) != "[l4]" || fmt.Sprint(got["after"]) != "[l6 l7]" {
+		t.Fatalf("ws/do context_lines = %+v", got)
+	}
+
+	// Runtime non-integers fail the ws/do schema preflight before the handler.
+	got = doMap(t, fx, `const out = {};
+for (const v of ["1", 1.5, null]) {
+  try { ws.fs.grep({path:"c.txt", pattern:"hit", context_lines: v}); out[String(v)] = "returned"; } catch (e) { out[String(v)] = String(e.message); }
+}
+return out;`)
+	for _, key := range []string{"1", "1.5", "null"} {
+		msg, _ := got[key].(string)
+		if !strings.Contains(msg, "fs.grep: invalid arguments; the tool did not run.") || !strings.Contains(msg, "context_lines: expected integer") {
+			t.Fatalf("ws/do context_lines %s = %q", key, msg)
+		}
+	}
+}
+
 func TestDoFSListAndGlobLiftTextBudgets(t *testing.T) {
 	fx := newFSFixture(t, "codex")
 	enableCatalogMode(t, fx.s, fx.key)

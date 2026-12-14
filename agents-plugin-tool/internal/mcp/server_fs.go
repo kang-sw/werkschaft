@@ -158,7 +158,7 @@ func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, ar
 	case "fs.grep":
 		pattern, _ := args["pattern"].(string)
 		advanced := false
-		for _, key := range []string{"mode", "before", "after", "case_insensitive", "literal", "respect_gitignore", "offset", "limit", "format"} {
+		for _, key := range []string{"mode", "before", "after", "context_lines", "case_insensitive", "literal", "respect_gitignore", "offset", "limit", "format"} {
 			if _, ok := args[key]; ok {
 				advanced = true
 				break
@@ -177,7 +177,16 @@ func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, ar
 			o.respectIgnore = value
 		}
 		o.jsonFormat = args["format"] == "json"
-		values := []int{0, 0, 0, fsGrepMaxMatches}
+		// rg -C convention: context_lines (clamped 0..20) is the default for
+		// both sides; an explicitly supplied before/after key, including 0,
+		// overrides only its own side.
+		contextLines, ctxErr := exactIntegerArgument(args, "context_lines", 0)
+		if ctxErr != nil {
+			err = ctxErr
+			break
+		}
+		contextLines = max(0, min(contextLines, 20))
+		values := []int{contextLines, contextLines, 0, fsGrepMaxMatches}
 		for i, key := range []string{"before", "after", "offset", "limit"} {
 			values[i], err = exactIntegerArgument(args, key, values[i])
 			if err != nil {
