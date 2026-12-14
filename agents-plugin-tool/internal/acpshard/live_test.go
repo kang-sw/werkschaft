@@ -21,15 +21,19 @@ import (
 )
 
 const (
-	envACPShardLiveAgy  = "WS_ACP_SHARD_LIVE_AGY"
-	envACPShardLiveSlot = "WS_ACP_SHARD_LIVE_SLOT"
-	agyForceFileEnv     = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+	envACPShardLiveAgy   = "WS_ACP_SHARD_LIVE_AGY"
+	envACPShardLiveSlot  = "WS_ACP_SHARD_LIVE_SLOT"
+	envACPShardLiveLeads = "WS_ACP_SHARD_LIVE_LEADS"
+	agyForceFileEnv      = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
 )
 
 type syntheticMCPEndpoint struct {
 	server *httptest.Server
 	token  string
 	tool   string
+
+	toolDescription string
+	onToolsCall     func(name string, args json.RawMessage) (any, int, string)
 
 	mu                  sync.Mutex
 	armed               bool
@@ -40,6 +44,7 @@ type syntheticMCPEndpoint struct {
 	toolsListCount      int
 	toolsListAfterInit  bool
 	toolsCallCount      int
+	unexpectedToolCalls []string
 	notifications       []string
 	methods             []string
 	unexpectedMethodErr []string
@@ -140,12 +145,16 @@ func (ep *syntheticMCPEndpoint) serveHTTP(w http.ResponseWriter, r *http.Request
 		if ep.initCount > 0 {
 			ep.toolsListAfterInit = true
 		}
+		desc := ep.toolDescription
+		if desc == "" {
+			desc = "Synthetic isolation probe tool (not executed)."
+		}
 		ep.mu.Unlock()
 		writeSyntheticRPCResult(w, compactID, map[string]any{
 			"tools": []map[string]any{
 				{
 					"name":        ep.tool,
-					"description": "Synthetic isolation probe tool (not executed).",
+					"description": desc,
 					"inputSchema": map[string]any{
 						"type":                 "object",
 						"properties":           map[string]any{},
@@ -157,8 +166,33 @@ func (ep *syntheticMCPEndpoint) serveHTTP(w http.ResponseWriter, r *http.Request
 		return
 	case "tools/call":
 		ep.toolsCallCount++
+		handler := ep.onToolsCall
 		ep.mu.Unlock()
-		writeSyntheticRPCError(w, http.StatusOK, compactID, -32601, "tools/call disabled in isolation probe")
+		if handler == nil {
+			writeSyntheticRPCError(w, http.StatusOK, compactID, -32601, "tools/call disabled in isolation probe")
+			return
+		}
+		var callParams struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(msg.Params, &callParams); err != nil || callParams.Name == "" {
+			writeSyntheticRPCError(w, http.StatusOK, compactID, -32602, "invalid tools/call params")
+			return
+		}
+		if callParams.Name != ep.tool {
+			ep.mu.Lock()
+			ep.unexpectedToolCalls = append(ep.unexpectedToolCalls, callParams.Name)
+			ep.mu.Unlock()
+			writeSyntheticRPCError(w, http.StatusOK, compactID, -32602, "unknown tool: "+callParams.Name)
+			return
+		}
+		result, errCode, errMsg := handler(callParams.Name, callParams.Arguments)
+		if errCode != 0 {
+			writeSyntheticRPCError(w, http.StatusOK, compactID, errCode, errMsg)
+			return
+		}
+		writeSyntheticRPCResult(w, compactID, result)
 		return
 	default:
 		ep.unexpectedMethodErr = append(ep.unexpectedMethodErr, msg.Method)
