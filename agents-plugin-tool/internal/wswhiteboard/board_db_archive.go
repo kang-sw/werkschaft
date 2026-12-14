@@ -154,8 +154,11 @@ func (b *BoardDB) LoadArchive(zipPath string, now time.Time) (backup string, top
 	b.generation++
 	b.nextTopic = rows.NextTopic
 	b.topicDirs = rows.Dirs
+	b.topicDirsRev++
 	b.state = next.clone()
 	b.full = true
+	b.stateEventsCache = nil
+	b.noticePlans = nil
 	b.display, b.displayProjection = display, nil
 	b.displayRead.Store(nil)
 	b.entryLookup, b.inputTopics = nil, nil

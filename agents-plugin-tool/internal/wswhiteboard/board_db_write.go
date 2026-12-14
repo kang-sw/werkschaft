@@ -136,6 +136,9 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	b.generation++
 	b.nextTopic = afterRows.NextTopic
 	b.topicDirs = afterRows.Dirs
+	b.topicDirsRev++
+	b.stateEventsCache = nil
+	b.noticePlans = nil
 	if b.entryLookup != nil && b.entryLookup.state == nil {
 		b.entryLookup.state = b.state
 	}

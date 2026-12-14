@@ -706,3 +706,385 @@ func TestBoardDBPeekNotifyReadOnlyAndDue(t *testing.T) {
 		t.Fatal("closed PeekNotify returned nil error")
 	}
 }
+
+func TestBoardDBPeekNotifyGenerationCacheAndColdLazyLoad(t *testing.T) {
+	s := &State{}
+	noticeTopic(t, s, "A", StateImplementing, 10, stateNow)
+	dir := filepath.Join(t.TempDir(), "board")
+	seed, err := CreateBoardDB(dir, s, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var fullLoads int
+	b, err := OpenBoardDBLazy(dir, nil, BoardDBOptions{
+		Observe: func(stage string) {
+			if stage == "entries-full-load" {
+				fullLoads++
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	if fullLoads != 0 || b.full || b.topicDirsRev == 0 {
+		t.Fatalf("cold lazy open state: fullLoads=%d full=%v topicDirsRev=%d", fullLoads, b.full, b.topicDirsRev)
+	}
+
+	// First PeekNotify on a cold lazy board loads full entries once and computes once.
+	next, due, err := b.PeekNotify("lead", stateNow.Add(time.Minute))
+	if err != nil || due || !next.Equal(stateNow.Add(10*time.Minute)) {
+		t.Fatalf("first PeekNotify = (%v, %v, %v), want (%v, false, nil)", next, due, err, stateNow.Add(10*time.Minute))
+	}
+	if fullLoads != 1 || b.stateEventsComputes != 1 || b.planNoticeComputes != 1 {
+		t.Fatalf("after first PeekNotify: fullLoads=%d stateEventsComputes=%d planNoticeComputes=%d", fullLoads, b.stateEventsComputes, b.planNoticeComputes)
+	}
+
+	// Repeated PeekNotify calls while now < next hit both caches without loading or recomputing.
+	for _, at := range []time.Time{stateNow.Add(2 * time.Minute), stateNow.Add(9 * time.Minute)} {
+		next, due, err = b.PeekNotify("lead", at)
+		if err != nil || due || !next.Equal(stateNow.Add(10*time.Minute)) {
+			t.Fatalf("cached PeekNotify(%v) = (%v, %v, %v), want (%v, false, nil)", at, next, due, err, stateNow.Add(10*time.Minute))
+		}
+		if fullLoads != 1 || b.stateEventsComputes != 1 || b.planNoticeComputes != 1 {
+			t.Fatalf("cached PeekNotify(%v) recomputed: fullLoads=%d stateEventsComputes=%d planNoticeComputes=%d", at, fullLoads, b.stateEventsComputes, b.planNoticeComputes)
+		}
+	}
+
+	// Stamp the overdue+hourly receipt via Notify so planNotice yields next.IsZero() while notifyCandidateLocked stays true.
+	if _, err := b.Notify("lead", stateNow.Add(2*time.Hour), func() bool { return true }, func(string) error { return nil }, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	wantEvents := b.stateEventsComputes
+	wantPlans := b.planNoticeComputes
+	next, due, err = b.PeekNotify("lead", stateNow.Add(2*time.Hour))
+	if err != nil || due || !next.IsZero() {
+		t.Fatalf("post-notify PeekNotify = (%v, %v, %v), want (zero, false, nil)", next, due, err)
+	}
+	if fullLoads != 1 || b.stateEventsComputes != wantEvents+1 || b.planNoticeComputes != wantPlans+1 {
+		t.Fatalf("post-notify counts: fullLoads=%d events=%d/%d plans=%d/%d", fullLoads, b.stateEventsComputes, wantEvents+1, b.planNoticeComputes, wantPlans+1)
+	}
+
+	// Subsequent PeekNotify calls when cached.next.IsZero() also reuse both caches.
+	for _, at := range []time.Time{stateNow.Add(3 * time.Hour), stateNow.Add(8 * time.Hour)} {
+		next, due, err = b.PeekNotify("lead", at)
+		if err != nil || due || !next.IsZero() {
+			t.Fatalf("zero-next cached PeekNotify(%v) = (%v, %v, %v), want (zero, false, nil)", at, next, due, err)
+		}
+		if fullLoads != 1 || b.stateEventsComputes != wantEvents+1 || b.planNoticeComputes != wantPlans+1 {
+			t.Fatalf("zero-next PeekNotify(%v) recomputed: fullLoads=%d events=%d plans=%d", at, fullLoads, b.stateEventsComputes, b.planNoticeComputes)
+		}
+	}
+}
+
+func TestBoardDBPeekNotifyCacheInvalidationAndMisses(t *testing.T) {
+	t.Run("deadline-crossing-and-due-not-cached", func(t *testing.T) {
+		s := &State{}
+		noticeTopic(t, s, "A", StateImplementing, 10, stateNow)
+		b, err := CreateBoardDB(filepath.Join(t.TempDir(), "board"), s, BoardDBOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Close()
+
+		next, due, err := b.PeekNotify("lead", stateNow.Add(time.Minute))
+		if err != nil || due || !next.Equal(stateNow.Add(10*time.Minute)) {
+			t.Fatalf("initial PeekNotify = (%v, %v, %v)", next, due, err)
+		}
+		if b.stateEventsComputes != 1 || b.planNoticeComputes != 1 {
+			t.Fatalf("unexpected initial counts: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+		}
+
+		// Crossing cached.next recomputes planNotice while reusing stateEventsCache.
+		_, due, err = b.PeekNotify("lead", stateNow.Add(10*time.Minute))
+		if err != nil || !due {
+			t.Fatalf("deadline PeekNotify = (due=%v, err=%v), want (true, nil)", due, err)
+		}
+		if b.stateEventsComputes != 1 || b.planNoticeComputes != 2 {
+			t.Fatalf("deadline miss counts: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+		}
+
+		// Due plans are never cached, so a second PeekNotify at the same timestamp still runs planNoticeFromParsed.
+		_, due, err = b.PeekNotify("lead", stateNow.Add(10*time.Minute))
+		if err != nil || !due {
+			t.Fatalf("repeat due PeekNotify = (due=%v, err=%v), want (true, nil)", due, err)
+		}
+		if b.stateEventsComputes != 1 || b.planNoticeComputes != 3 {
+			t.Fatalf("repeat due counts: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+		}
+	})
+
+	t.Run("backward-clock-skew-notBefore", func(t *testing.T) {
+		s := &State{}
+		noticeTopic(t, s, "A", StateImplementing, 1, stateNow)
+		sent := stateNow.Add(5 * time.Minute)
+		p := s.planNotice("lead", map[string]string{"A": "t1"}, sent)
+		noticeStamp(t, s, p, sent)
+		stateApply(t, s, `<wb:topic name="A"><wb:log>revision change</wb:log></wb:topic>`, stateNow.Add(6*time.Minute))
+
+		b, err := CreateBoardDB(filepath.Join(t.TempDir(), "board"), s, BoardDBOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Close()
+
+		// At sent+1m, the prior receipt at sent is in the past and holds cooldown until sent+10m.
+		next, due, err := b.PeekNotify("lead", sent.Add(time.Minute))
+		if err != nil || due || !next.Equal(sent.Add(overdueRenudgeCooldown)) {
+			t.Fatalf("cooldown PeekNotify = (%v, %v, %v), want (%v, false, nil)", next, due, err, sent.Add(overdueRenudgeCooldown))
+		}
+		if b.stateEventsComputes != 1 || b.planNoticeComputes != 1 {
+			t.Fatalf("unexpected counts: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+		}
+
+		// Moving now before cached.notBefore (and before sent) must miss cache and detect the future receipt.
+		_, due, err = b.PeekNotify("lead", sent.Add(-time.Minute))
+		if err != nil || !due {
+			t.Fatalf("skewed PeekNotify = (due=%v, err=%v), want (true, nil)", due, err)
+		}
+		if b.stateEventsComputes != 1 || b.planNoticeComputes != 2 {
+			t.Fatalf("skewed counts: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+		}
+	})
+
+	t.Run("update-loadArchive-topicDirsRev-and-reply-isolation", func(t *testing.T) {
+		s := &State{}
+		noticeTopic(t, s, "A", StateImplementing, 15, stateNow)
+		b, err := CreateBoardDB(filepath.Join(t.TempDir(), "board"), s, BoardDBOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Close()
+
+		rev0 := b.topicDirsRev
+		if rev0 == 0 {
+			t.Fatal("CreateBoardDB did not bump topicDirsRev")
+		}
+
+		next, due, err := b.PeekNotify("reply-1", stateNow.Add(time.Minute))
+		if err != nil || due || !next.Equal(stateNow.Add(15*time.Minute)) {
+			t.Fatalf("reply-1 PeekNotify = (%v, %v, %v)", next, due, err)
+		}
+		// Distinct reply ID caches independently while reusing stateEventsCache.
+		next2, due2, err := b.PeekNotify("reply-2", stateNow.Add(2*time.Minute))
+		if err != nil || due2 || !next2.Equal(stateNow.Add(15*time.Minute)) {
+			t.Fatalf("reply-2 PeekNotify = (%v, %v, %v)", next2, due2, err)
+		}
+		if b.stateEventsComputes != 1 || b.planNoticeComputes != 2 {
+			t.Fatalf("two-reply counts: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+		}
+		// Both reply-1 and reply-2 hit cache now.
+		_, _, _ = b.PeekNotify("reply-1", stateNow.Add(3*time.Minute))
+		_, _, _ = b.PeekNotify("reply-2", stateNow.Add(3*time.Minute))
+		if b.stateEventsComputes != 1 || b.planNoticeComputes != 2 {
+			t.Fatalf("two-reply hit counts: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+		}
+
+		// topicDirsRev bump invalidates noticePlans while preserving stateEventsCache.
+		b.mu.Lock()
+		b.topicDirsRev++
+		b.mu.Unlock()
+		_, _, err = b.PeekNotify("reply-1", stateNow.Add(3*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.stateEventsComputes != 1 || b.planNoticeComputes != 3 {
+			t.Fatalf("topicDirsRev bump counts: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+		}
+
+		// Map bound: 64 distinct non-due replies fit; inserting a 65th clears before insert.
+		for i := 0; i < 65; i++ {
+			id := fmt.Sprintf("bulk-reply-%02d", i)
+			if _, due, err := b.PeekNotify(id, stateNow.Add(3*time.Minute)); err != nil || due {
+				t.Fatalf("bulk PeekNotify(%s) = (due=%v, err=%v)", id, due, err)
+			}
+		}
+		b.mu.Lock()
+		planCount := len(b.noticePlans)
+		b.mu.Unlock()
+		if planCount != 2 { // 63 + 1 ("reply-1" + 63 bulk = 64) cleared on 64th bulk -> 1, then 65th -> 2
+			t.Fatalf("bounded noticePlans len = %d, want 2", planCount)
+		}
+
+		// Update clears caches, bumps generation and topicDirsRev, and reflects earlier deadline immediately.
+		prevEvents := b.stateEventsComputes
+		prevPlans := b.planNoticeComputes
+		prevDirsRev := b.topicDirsRev
+		if err := b.Update(func(work *State) error {
+			noticeTopic(t, work, "B", StateImplementing, 5, stateNow)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if b.topicDirsRev != prevDirsRev+1 {
+			t.Fatalf("Update topicDirsRev = %d, want %d", b.topicDirsRev, prevDirsRev+1)
+		}
+		next, due, err = b.PeekNotify("reply-1", stateNow.Add(3*time.Minute))
+		if err != nil || due || !next.Equal(stateNow.Add(5*time.Minute)) {
+			t.Fatalf("post-update PeekNotify = (%v, %v, %v), want (%v, false, nil)", next, due, err, stateNow.Add(5*time.Minute))
+		}
+		if b.stateEventsComputes != prevEvents+1 || b.planNoticeComputes != prevPlans+1 {
+			t.Fatalf("post-update counts: events=%d/%d plans=%d/%d", b.stateEventsComputes, prevEvents+1, b.planNoticeComputes, prevPlans+1)
+		}
+
+		// LoadArchive clears caches, bumps topicDirsRev, and reflects archived deadlines.
+		archState := &State{}
+		noticeTopic(t, archState, "Archived", StateImplementing, 20, stateNow)
+		archBoard, err := CreateBoardDB(filepath.Join(t.TempDir(), "arch"), archState, BoardDBOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		archiveBytes, err := archBoard.ExportArchive()
+		if err != nil {
+			archBoard.Close()
+			t.Fatal(err)
+		}
+		if err := archBoard.Close(); err != nil {
+			t.Fatal(err)
+		}
+		zipPath := filepath.Join(t.TempDir(), "archive.zip")
+		if err := os.WriteFile(zipPath, archiveBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		prevEvents = b.stateEventsComputes
+		prevPlans = b.planNoticeComputes
+		prevDirsRev = b.topicDirsRev
+		if _, _, err := b.LoadArchive(zipPath, stateNow); err != nil {
+			t.Fatal(err)
+		}
+		if b.topicDirsRev != prevDirsRev+1 {
+			t.Fatalf("LoadArchive topicDirsRev = %d, want %d", b.topicDirsRev, prevDirsRev+1)
+		}
+		next, due, err = b.PeekNotify("reply-1", stateNow.Add(3*time.Minute))
+		if err != nil || due || !next.Equal(stateNow.Add(20*time.Minute)) {
+			t.Fatalf("post-LoadArchive PeekNotify = (%v, %v, %v), want (%v, false, nil)", next, due, err, stateNow.Add(20*time.Minute))
+		}
+		if b.stateEventsComputes != prevEvents+1 || b.planNoticeComputes != prevPlans+1 {
+			t.Fatalf("post-LoadArchive counts: events=%d/%d plans=%d/%d", b.stateEventsComputes, prevEvents+1, b.planNoticeComputes, prevPlans+1)
+		}
+	})
+}
+
+func TestBoardDBPeekNotifyLiveTicketResolverOnCacheHit(t *testing.T) {
+	s := &State{}
+	stateApply(t, s, `<wb:topic name="Wait"><wb:log>waiting</wb:log><wb:state value="waiting" on="ticket:261128-feat-example"/></wb:topic>`, stateNow)
+	b, err := CreateBoardDB(filepath.Join(t.TempDir(), "board"), s, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	next, due, err := b.PeekNotify("lead", stateNow.Add(time.Minute), stubTicketResolver{"261128-feat-example": "ready"})
+	if err != nil || due || !next.Equal(stateNow.Add(time.Hour)) {
+		t.Fatalf("initial PeekNotify = (%v, %v, %v)", next, due, err)
+	}
+	if b.stateEventsComputes != 1 || b.planNoticeComputes != 1 {
+		t.Fatalf("initial counts: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+	}
+
+	next, due, err = b.PeekNotify("lead", stateNow.Add(2*time.Minute), stubTicketResolver{"261128-feat-example": "ready"})
+	if err != nil || due || !next.Equal(stateNow.Add(time.Hour)) {
+		t.Fatalf("cached ready PeekNotify = (%v, %v, %v)", next, due, err)
+	}
+	if b.stateEventsComputes != 1 || b.planNoticeComputes != 1 {
+		t.Fatalf("cached ready counts: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+	}
+
+	// Ticket turns done: both caches stay flat while due flips to true.
+	next, due, err = b.PeekNotify("lead", stateNow.Add(2*time.Minute), stubTicketResolver{"261128-feat-example": "done"})
+	if err != nil || !due || !next.Equal(stateNow.Add(time.Hour)) {
+		t.Fatalf("unblocked PeekNotify = (%v, %v, %v), want (%v, true, nil)", next, due, err, stateNow.Add(time.Hour))
+	}
+	if b.stateEventsComputes != 1 || b.planNoticeComputes != 1 {
+		t.Fatalf("unblocked hit counts changed: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+	}
+
+	// Flipping back to ready returns due=false with caches still flat.
+	next, due, err = b.PeekNotify("lead", stateNow.Add(3*time.Minute), stubTicketResolver{"261128-feat-example": "ready"})
+	if err != nil || due || !next.Equal(stateNow.Add(time.Hour)) {
+		t.Fatalf("re-blocked PeekNotify = (%v, %v, %v), want (%v, false, nil)", next, due, err, stateNow.Add(time.Hour))
+	}
+	if b.stateEventsComputes != 1 || b.planNoticeComputes != 1 {
+		t.Fatalf("re-blocked hit counts changed: events=%d plans=%d", b.stateEventsComputes, b.planNoticeComputes)
+	}
+}
+
+func TestBoardDBPeekNotifyMatchesUncachedPlanParity(t *testing.T) {
+	checkParity := func(t *testing.T, name string, b *BoardDB, reply string, at time.Time, tickets TicketResolver) {
+		t.Helper()
+		b.mu.Lock()
+		snap := b.state.clone()
+		dirs := make(map[string]string, len(b.topicDirs))
+		for k, v := range b.topicDirs {
+			dirs[k] = v
+		}
+		rev := b.noticeRevisionLocked()
+		b.mu.Unlock()
+
+		wantPlan := snap.planNotice(reply, dirs, at, rev)
+		parsed := buildParsedStateEvents(snap)
+		gotFromParsed := snap.planNoticeFromParsed(reply, dirs, at, rev, parsed)
+		if !reflect.DeepEqual(gotFromParsed, wantPlan) {
+			t.Fatalf("%s: planNoticeFromParsed != planNotice\ngot:  %+v\nwant: %+v", name, gotFromParsed, wantPlan)
+		}
+		wantUnblocked := snap.planUnblocked(reply, dirs, tickets)
+		gotUnblocked := snap.planUnblockedFromParsed(reply, dirs, tickets, parsed)
+		if !reflect.DeepEqual(gotUnblocked, wantUnblocked) {
+			t.Fatalf("%s: planUnblockedFromParsed != planUnblocked\ngot:  %+v\nwant: %+v", name, gotUnblocked, wantUnblocked)
+		}
+		wantDue := wantPlan.message != "" || len(wantUnblocked) > 0
+
+		next, due, err := b.PeekNotify(reply, at, tickets)
+		if err != nil {
+			t.Fatalf("%s: PeekNotify error: %v", name, err)
+		}
+		if due != wantDue || !next.Equal(wantPlan.next) {
+			t.Fatalf("%s: PeekNotify(%v) = (%v, %v), want (%v, %v)", name, at, next, due, wantPlan.next, wantDue)
+		}
+	}
+
+	// Scenario 1: overdue, cooldown, hourly, and unblocked with live TicketResolver.
+	s := &State{}
+	noticeTopic(t, s, "Work", StateImplementing, 10, stateNow)
+	stateApply(t, s, `<wb:topic name="Wait"><wb:log>waiting</wb:log><wb:state value="waiting" on="ticket:261128-feat-example"/></wb:topic>`, stateNow)
+	sent := stateNow.Add(12 * time.Minute)
+	p := s.planNotice("lead", map[string]string{"Work": "t1", "Wait": "t2"}, sent)
+	noticeStamp(t, s, p, sent)
+	stateApply(t, s, `<wb:topic name="Work"><wb:log>revision bump</wb:log></wb:topic>`, stateNow.Add(13*time.Minute))
+
+	b, err := CreateBoardDB(filepath.Join(t.TempDir(), "board"), s, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	openTickets := stubTicketResolver{"261128-feat-example": "ready"}
+	doneTickets := stubTicketResolver{"261128-feat-example": "done"}
+	// Cold miss -> cooldown active -> cache hit -> unblocked on hit -> cooldown end -> hourly.
+	checkParity(t, "cooldown-start", b, "lead", stateNow.Add(14*time.Minute), openTickets)
+	checkParity(t, "cooldown-hit-open", b, "lead", stateNow.Add(15*time.Minute), openTickets)
+	checkParity(t, "cooldown-hit-done", b, "lead", stateNow.Add(15*time.Minute), doneTickets)
+	checkParity(t, "cooldown-end", b, "lead", sent.Add(overdueRenudgeCooldown), openTickets)
+	checkParity(t, "hourly-due", b, "lead", stateNow.Add(time.Hour), openTickets)
+	// Invalid timestamp outside RFC3339Nano bounds.
+	checkParity(t, "invalid-now", b, "lead", time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), doneTickets)
+
+	// Scenario 2: future stored timestamp (StartedAt > now) and future receipt clock skew.
+	future := &State{}
+	noticeTopic(t, future, "Wait", StateWaiting, 0, stateNow.Add(-2*time.Hour))
+	noticeTopic(t, future, "FutureRun", StateImplementing, 1, stateNow.Add(time.Hour))
+	bf, err := CreateBoardDB(filepath.Join(t.TempDir(), "future"), future, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bf.Close()
+
+	checkParity(t, "future-hourly", bf, "lead", stateNow, nil)
+	checkParity(t, "future-before-deadline", bf, "lead", stateNow.Add(30*time.Minute), nil)
+	checkParity(t, "future-after-deadline", bf, "lead", stateNow.Add(61*time.Minute), nil)
+}

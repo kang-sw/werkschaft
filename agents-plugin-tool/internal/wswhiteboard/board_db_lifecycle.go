@@ -178,6 +178,8 @@ func (b *BoardDB) Close() error {
 	}
 	b.closed = true
 	b.displayRead.Store(nil)
+	b.stateEventsCache = nil
+	b.noticePlans = nil
 	if b.checkpointTimer != nil {
 		b.checkpointTimer.Stop()
 	}

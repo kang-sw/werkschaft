@@ -94,15 +94,47 @@ func (s *State) stateEvents() []stateEvent {
 	return events
 }
 
+func topicStatesFromEvents(events []stateEvent) map[string]TopicStateView {
+	out := map[string]TopicStateView{}
+	for _, event := range events {
+		foldStateEvent(out, event)
+	}
+	return out
+}
+
 // TopicStates folds immutable producer records. Imported is a convention, not
 // authentication: an editor of authoritative local files can forge these records
 // or the inspected historical producer's close literal.
 func (s *State) TopicStates() map[string]TopicStateView {
-	out := map[string]TopicStateView{}
-	for _, event := range s.stateEvents() {
-		foldStateEvent(out, event)
+	return topicStatesFromEvents(s.stateEvents())
+}
+
+// Epochs follow numeric global history, including closed topics. Neither topic
+// order, equal timestamps nor late imported recaps can establish an epoch.
+func hourlyEpochFromEvents(events []stateEvent) (string, time.Time) {
+	views := map[string]TopicStateView{}
+	id := ""
+	var at time.Time
+	count := 0
+	for _, event := range events {
+		was := eligibleState(views[event.topic])
+		foldStateEvent(views, event)
+		is := eligibleState(views[event.topic])
+		if was && !is {
+			count--
+		}
+		if !was && is {
+			count++
+			if count == 1 {
+				id = event.entry.ID
+				at, _ = time.Parse(time.RFC3339Nano, event.entry.At)
+			}
+		}
+		if count == 0 {
+			id, at = "", time.Time{}
+		}
 	}
-	return out
+	return id, at
 }
 
 func foldStateEvent(out map[string]TopicStateView, event stateEvent) {

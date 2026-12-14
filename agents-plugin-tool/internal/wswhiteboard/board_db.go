@@ -79,6 +79,7 @@ type BoardDB struct {
 	revisionSlot       int
 	nextTopic          int
 	topicDirs          map[string]string
+	topicDirsRev       uint64
 	agentIndex         *agentRelationIndex
 	agentIndexRevision int
 	holds              map[int]boardItemHold
@@ -91,6 +92,11 @@ type BoardDB struct {
 
 	noticeRevisionState *State
 	noticeRevision      string
+	stateEventsCache    *boardStateEventsCache
+	noticePlanHeader    noticePlanCacheHeader
+	noticePlans         map[string]cachedNoticePlan
+	stateEventsComputes uint64
+	planNoticeComputes  uint64
 }
 
 type boardDBTopic struct {
@@ -444,6 +450,7 @@ func CreateBoardDBWithBundles(dir string, initial *State, bundles []MockupBundle
 			return err
 		}
 		b.state, b.generation, b.nextTopic, b.topicDirs = initial, 1, rows.NextTopic, rows.Dirs
+		b.topicDirsRev++
 		b.full = true
 		b.setMockupIndexLocked(rows, bundleMap)
 		if err := b.writeSentinel(f); err != nil {

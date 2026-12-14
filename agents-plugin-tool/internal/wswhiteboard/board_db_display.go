@@ -303,6 +303,9 @@ func (b *BoardDB) ensureFullLocked() error {
 	}
 	b.state.Topics = topics
 	b.full = true
+	b.stateEventsCache = nil
+	b.noticePlans = nil
+	b.noticeRevisionState = nil
 	// Explicit full-load callers also warm the range facts once; subsequent
 	// resident range reads need no SQLite even if this was a cold open.
 	b.warmRangeFactsLocked()

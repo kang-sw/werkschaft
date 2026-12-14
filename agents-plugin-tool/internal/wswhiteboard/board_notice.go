@@ -47,54 +47,121 @@ func eligibleState(v TopicStateView) bool {
 // Epochs follow numeric global history, including closed topics. Neither topic
 // order, equal timestamps nor late imported recaps can establish an epoch.
 func (s *State) hourlyEpoch() (string, time.Time) {
-	views := map[string]TopicStateView{}
-	id := ""
-	var at time.Time
-	count := 0
-	for _, event := range s.stateEvents() {
-		was := eligibleState(views[event.topic])
-		foldStateEvent(views, event)
-		is := eligibleState(views[event.topic])
-		if was && !is {
-			count--
-		}
-		if !was && is {
-			count++
-			if count == 1 {
-				id = event.entry.ID
-				at, _ = time.Parse(time.RFC3339Nano, event.entry.At)
-			}
-		}
-		if count == 0 {
-			id, at = "", time.Time{}
-		}
-	}
-	return id, at
+	return hourlyEpochFromEvents(s.stateEvents())
 }
 
-func parseBoardNotice(e Entry, reply string) (boardNotice, bool) {
+func parseAnyBoardNotice(e Entry) (boardNotice, time.Time, bool) {
 	var n boardNotice
-	if json.Unmarshal(e.BoardNotice, &n) != nil || n.V != 1 || n.ReplyID != reply || len(n.Reasons) == 0 {
-		return n, false
+	if len(e.BoardNotice) == 0 || json.Unmarshal(e.BoardNotice, &n) != nil || n.V != 1 || len(n.Reasons) == 0 {
+		return n, time.Time{}, false
 	}
 	at, err := time.Parse(time.RFC3339Nano, n.SentAt)
 	if canonical, ok := stateTimestamp(at); err != nil || !ok || canonical != n.SentAt || n.SentAt != e.At {
-		return n, false
+		return n, time.Time{}, false
 	}
 	for i, reason := range n.Reasons {
 		if reason != "hourly" && reason != "overdue" || slices.Contains(n.Reasons[:i], reason) {
-			return n, false
+			return n, time.Time{}, false
 		}
 	}
 	if slices.Contains(n.Reasons, "hourly") && folderNumber(n.HourlyEpoch, "e") == 0 {
-		return n, false
+		return n, time.Time{}, false
 	}
 	for _, c := range n.Covered {
 		if !folderDirID(c.TopicDir) || folderNumber(c.RunID, "e") == 0 || folderNumber(c.ETAEntry, "e") == 0 {
-			return n, false
+			return n, time.Time{}, false
 		}
 	}
+	return n, at, true
+}
+
+func parseBoardNotice(e Entry, reply string) (boardNotice, bool) {
+	n, _, ok := parseAnyBoardNotice(e)
+	if !ok || n.ReplyID != reply {
+		return n, false
+	}
 	return n, true
+}
+
+type parsedBoardNotice struct {
+	id     int
+	notice boardNotice
+	sent   time.Time
+}
+
+type parsedStateEvents struct {
+	events            []stateEvent
+	topicStates       map[string]TopicStateView
+	waitingDecls      map[string]waitingDeclaration
+	hourlyEpoch       string
+	hourlyAt          time.Time
+	boardNotices      []parsedBoardNotice
+	unblockedReceipts []unblockedReceipt
+	openOwnerAsks     map[string]int
+}
+
+func buildParsedStateEvents(s *State) *parsedStateEvents {
+	events := s.stateEvents()
+	epoch, at := hourlyEpochFromEvents(events)
+	var notices []parsedBoardNotice
+	var unblocked []unblockedReceipt
+	for _, event := range events {
+		if n, sent, ok := parseAnyBoardNotice(event.entry); ok {
+			notices = append(notices, parsedBoardNotice{
+				id:     folderNumber(event.entry.ID, "e"),
+				notice: n,
+				sent:   sent,
+			})
+		}
+		if len(event.entry.UnblockedReceipt) > 0 {
+			var r unblockedReceipt
+			if json.Unmarshal(event.entry.UnblockedReceipt, &r) == nil && r.V == 1 && folderDirID(r.Topic) && folderNumber(r.Declaration, "e") > 0 {
+				unblocked = append(unblocked, r)
+			}
+		}
+	}
+	return &parsedStateEvents{
+		events:            events,
+		topicStates:       topicStatesFromEvents(events),
+		waitingDecls:      waitingDeclarationsFromEvents(events),
+		hourlyEpoch:       epoch,
+		hourlyAt:          at,
+		boardNotices:      notices,
+		unblockedReceipts: unblocked,
+		openOwnerAsks:     s.openOwnerAsks(),
+	}
+}
+
+type boardStateEventsCache struct {
+	generation int
+	full       bool
+	parsed     *parsedStateEvents
+}
+
+type noticePlanCacheHeader struct {
+	generation     int
+	full           bool
+	noticeRevision string
+	topicDirsRev   uint64
+}
+
+type cachedNoticePlan struct {
+	notBefore time.Time
+	next      time.Time
+}
+
+func (b *BoardDB) stateEventsCacheLocked() *parsedStateEvents {
+	if b.stateEventsCache != nil && b.stateEventsCache.generation == b.generation && b.stateEventsCache.full == b.full {
+		return b.stateEventsCache.parsed
+	}
+	parsed := buildParsedStateEvents(b.state)
+	b.stateEventsCache = &boardStateEventsCache{
+		generation: b.generation,
+		full:       b.full,
+		parsed:     parsed,
+	}
+	b.stateEventsComputes++
+	return parsed
 }
 
 func sooner(a, b time.Time) time.Time {
@@ -112,12 +179,22 @@ func (s *State) planNotice(reply string, dirs map[string]string, now time.Time, 
 	if revision == "" {
 		revision = s.boardRevision()
 	}
+	if _, ok := stateTimestamp(now); !ok {
+		return noticePlan{receipt: boardNotice{V: 1, ReplyID: reply, Revision: revision, Covered: []noticeCoverage{}}}
+	}
+	return s.planNoticeFromParsed(reply, dirs, now, revision, buildParsedStateEvents(s))
+}
+
+func (s *State) planNoticeFromParsed(reply string, dirs map[string]string, now time.Time, revision string, parsed *parsedStateEvents) noticePlan {
+	if revision == "" {
+		revision = s.boardRevision()
+	}
 	p := noticePlan{receipt: boardNotice{V: 1, ReplyID: reply, Revision: revision, Covered: []noticeCoverage{}}}
 	if _, ok := stateTimestamp(now); !ok {
 		return p
 	}
-	views := s.TopicStates()
-	epoch, activation := s.hourlyEpoch()
+	views := parsed.topicStates
+	epoch, activation := parsed.hourlyEpoch, parsed.hourlyAt
 	// A matching older receipt is not evidence that the current revision was
 	// notified: authority can return to an earlier fingerprint after a revert.
 	// Retain only the newest receipt for each covered run and hourly epoch.
@@ -131,17 +208,15 @@ func (s *State) planNotice(reply string, dirs map[string]string, now time.Time, 
 	var hourlyID int
 	hourlyRevision := ""
 	future := false
-	for _, event := range s.stateEvents() {
-		n, ok := parseBoardNotice(event.entry, reply)
-		if !ok {
+	for _, bn := range parsed.boardNotices {
+		if bn.notice.ReplyID != reply {
 			continue
 		}
-		sent, _ := time.Parse(time.RFC3339Nano, n.SentAt)
+		n, sent, id := bn.notice, bn.sent, bn.id
 		if sent.After(now) {
 			future = true
 		}
 		// Every full overdue section covers its entries, including hourly-only sends.
-		id := folderNumber(event.entry.ID, "e")
 		for _, c := range n.Covered {
 			if id > covered[c].id {
 				covered[c] = coveredReceipt{id, n.Revision, sent}
@@ -334,16 +409,40 @@ func (b *BoardDB) PeekNotify(reply string, now time.Time, tickets ...TicketResol
 	if err := b.ensureFullLocked(); err != nil {
 		return time.Time{}, false, err
 	}
-	p := b.state.planNotice(reply, b.topicDirs, now, b.noticeRevisionLocked())
-	next = p.next
-	if p.message != "" {
-		return next, true, nil
+	parsed := b.stateEventsCacheLocked()
+	rev := b.noticeRevisionLocked()
+	header := noticePlanCacheHeader{
+		generation:     b.generation,
+		full:           b.full,
+		noticeRevision: rev,
+		topicDirsRev:   b.topicDirsRev,
+	}
+	if b.noticePlanHeader != header || b.noticePlans == nil {
+		b.noticePlanHeader = header
+		b.noticePlans = map[string]cachedNoticePlan{}
+	}
+	if _, tsOK := stateTimestamp(now); !tsOK {
+		next = time.Time{}
+	} else if cached, ok := b.noticePlans[reply]; ok && !now.Before(cached.notBefore) && (cached.next.IsZero() || now.Before(cached.next)) {
+		next = cached.next
+	} else {
+		delete(b.noticePlans, reply)
+		b.planNoticeComputes++
+		p := b.state.planNoticeFromParsed(reply, b.topicDirs, now, rev, parsed)
+		next = p.next
+		if p.message != "" {
+			return next, true, nil
+		}
+		if len(b.noticePlans) >= 64 {
+			clear(b.noticePlans)
+		}
+		b.noticePlans[reply] = cachedNoticePlan{notBefore: now, next: p.next}
 	}
 	var resolver TicketResolver
 	if len(tickets) > 0 {
 		resolver = tickets[0]
 	}
-	if len(b.state.planUnblocked(reply, b.topicDirs, resolver)) > 0 {
+	if len(b.state.planUnblockedFromParsed(reply, b.topicDirs, resolver, parsed)) > 0 {
 		return next, true, nil
 	}
 	return next, false, nil

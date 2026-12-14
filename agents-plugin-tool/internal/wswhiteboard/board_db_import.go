@@ -83,6 +83,9 @@ func (b *BoardDB) importState(state *State, meta *folderSession, legacy FolderSt
 	b.importedGeneration = meta.Generation
 	b.nextTopic = rows.NextTopic
 	b.topicDirs = rows.Dirs
+	b.topicDirsRev++
+	b.stateEventsCache = nil
+	b.noticePlans = nil
 	b.setMockupIndexLocked(rows, bundles)
 	return nil
 }
@@ -185,6 +188,7 @@ func (b *BoardDB) loadMode(full bool) error {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
+	b.topicDirs = map[string]string{}
 	items := map[int]Item{}
 	for _, stored := range storedTopics {
 		dir, key, data := stored.dir, stored.key, stored.data
@@ -231,6 +235,7 @@ func (b *BoardDB) loadMode(full bool) error {
 		}
 		b.topicDirs[key] = dir
 	}
+	b.topicDirsRev++
 	for _, id := range itemOrder {
 		item, ok := items[id]
 		if !ok {
@@ -281,5 +286,7 @@ func (b *BoardDB) loadMode(full bool) error {
 	}
 	b.state = &state
 	b.full = full
+	b.stateEventsCache = nil
+	b.noticePlans = nil
 	return b.loadHoldsLocked()
 }

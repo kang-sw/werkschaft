@@ -80,13 +80,10 @@ func normalizeWaitingOn(p *problems, work *State, cmd command, topic, raw string
 	return targets
 }
 
-// Fold alongside lifecycle authority, not by text or timestamps. Old closes,
-// diagnostics and leaving waiting clear the list; dependency-only entries do not
-// modify TopicState or its hourly eligibility epoch.
-func (s *State) waitingDeclarations() map[string]waitingDeclaration {
+func waitingDeclarationsFromEvents(events []stateEvent) map[string]waitingDeclaration {
 	out := map[string]waitingDeclaration{}
 	states := map[string]TopicStateView{}
-	for _, event := range s.stateEvents() {
+	for _, event := range events {
 		e := event.entry
 		foldStateEvent(states, event)
 		st := states[event.topic].State
@@ -119,6 +116,13 @@ func (s *State) waitingDeclarations() map[string]waitingDeclaration {
 	return out
 }
 
+// Fold alongside lifecycle authority, not by text or timestamps. Old closes,
+// diagnostics and leaving waiting clear the list; dependency-only entries do not
+// modify TopicState or its hourly eligibility epoch.
+func (s *State) waitingDeclarations() map[string]waitingDeclaration {
+	return waitingDeclarationsFromEvents(s.stateEvents())
+}
+
 func waitingPayload(targets []string) json.RawMessage {
 	if targets == nil {
 		targets = []string{}
@@ -129,6 +133,9 @@ func waitingPayload(targets []string) json.RawMessage {
 
 func (s *State) openOwnerAsks() map[string]int {
 	out := map[string]int{}
+	if s == nil {
+		return out
+	}
 	for _, item := range s.Items {
 		if item.Status == StatusOpen && (item.Class == ClassPolicy || item.Class == ClassCheck) {
 			out[item.Topic]++
@@ -145,8 +152,11 @@ func (s *State) WaitingTopics(tickets TicketResolver) map[string]WaitingView {
 }
 
 func (s *State) waitingTopicsFrom(tickets TicketResolver, states map[string]TopicStateView, declarations map[string]waitingDeclaration) map[string]WaitingView {
+	return s.waitingTopicsFromAsks(tickets, states, declarations, s.openOwnerAsks())
+}
+
+func (s *State) waitingTopicsFromAsks(tickets TicketResolver, states map[string]TopicStateView, declarations map[string]waitingDeclaration, asks map[string]int) map[string]WaitingView {
 	out := map[string]WaitingView{}
-	asks := s.openOwnerAsks()
 	seen := map[string]string{}
 	for topic, v := range states {
 		if s.topicClosed(topic) || v.State == nil || v.State.Value != StateWaiting {
@@ -201,15 +211,18 @@ type unblockedPlan struct {
 }
 
 func (s *State) planUnblocked(reply string, dirs map[string]string, tickets TicketResolver) []unblockedPlan {
+	return s.planUnblockedFromParsed(reply, dirs, tickets, buildParsedStateEvents(s))
+}
+
+func (s *State) planUnblockedFromParsed(reply string, dirs map[string]string, tickets TicketResolver, parsed *parsedStateEvents) []unblockedPlan {
 	sent := map[unblockedReceipt]bool{}
-	for _, event := range s.stateEvents() {
-		var r unblockedReceipt
-		if json.Unmarshal(event.entry.UnblockedReceipt, &r) == nil && r.V == 1 && r.ReplyID == reply && folderDirID(r.Topic) && folderNumber(r.Declaration, "e") > 0 {
+	for _, r := range parsed.unblockedReceipts {
+		if r.ReplyID == reply {
 			sent[r] = true
 		}
 	}
 	var out []unblockedPlan
-	for topic, w := range s.WaitingTopics(tickets) {
+	for topic, w := range s.waitingTopicsFromAsks(tickets, parsed.topicStates, parsed.waitingDecls, parsed.openOwnerAsks) {
 		dir := dirs[topic]
 		if !w.Ready || w.Declaration == "" || !folderDirID(dir) {
 			continue
