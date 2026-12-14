@@ -1291,7 +1291,7 @@ func (c *conv) compactIdle() bool {
 			c.compactCommand = false
 			c.stopCompactWatchdog()
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
 			req.err = err
 			if !c.rec.Lead && c.rec.PendingCompaction != nil {
 				c.update(func(rec *Record) { rec.PendingCompaction = nil })
@@ -1316,8 +1316,9 @@ postCompact:
 				if c.deferCompactRotation(&compactRequest{resume: c.compactResume}, err) {
 					return true
 				}
-				if errors.Is(err, errDurableStopping) || errors.Is(err, errExecNotBound) {
-					// Held with the resume intact: BindExecJobs signals the inbox.
+				if errors.Is(err, errDurableStopping) || errors.Is(err, errExecNotBound) || errors.Is(err, errRunnerStopping) {
+					// Held with the resume intact: BindExecJobs signals the inbox,
+					// and a daemon shutdown leaves it for the next daemon.
 					return true
 				}
 				c.compactResume, c.compactResumeInternal = false, false

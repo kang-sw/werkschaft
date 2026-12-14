@@ -254,6 +254,10 @@ type DaemonOptions struct {
 	// returns wsmeta.ErrCutoverUnsupported, so deferred legacy stores load
 	// from legacy JSON files instead.
 	OnLegacyFallback func()
+	// OnStartupProgress is an optional non-blocking callback invoked as
+	// StartDaemon advances through pre-HTTP startup stages ("lock",
+	// "metadata", "subsystems", "agents", "server"). Nil disables reporting.
+	OnStartupProgress func(stage string)
 	// ScreenshotPlaywrightModule optionally configures a runtime Playwright
 	// module path for ws/daemon.screenshot Tier B headless route rendering
 	// (distinct from test-only WS_PLAYWRIGHT_MODULE; empty falls back to
@@ -694,6 +698,10 @@ type Daemon struct {
 	labels   map[string]string
 	hiringMu sync.RWMutex
 	hiring   map[string]HiringMetadata
+	// worktreeHeads is SessionAddressContext's bounded worktree ->
+	// <admin>/HEAD cache (worktree_head.go); it owns its leaf mutex and its
+	// zero value is ready.
+	worktreeHeads worktreeHeadCache
 	// latencyLog is the daemon-global slow dashboard HTTP request ring
 	// (latency_log.go); its zero value is ready, so it needs no setup.
 	latencyLog serverLatencyRing

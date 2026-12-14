@@ -16,8 +16,9 @@ import (
 // 261212) in Chromium against the real dashboard bundle with a test-only
 // Desktop host mock: wide and compact placement right of #gear, the
 // no-session and older-host states, picker keyboard and cancellation, the
-// frozen overlay in the pinned session frame (draw, move, resize, reselect,
-// note retention, refused Apply and real protected Apply/persistence), no
+// frozen overlay in the pinned session frame (draw, Step 2 annotation
+// drawing/erasing/undo-redo/clear/theme contrast, adjust move/resize, back to
+// edit, note retention, refused Apply and real protected Apply/persistence), no
 // camera writes before Apply or through cancel/re-arm with ordinary prose,
 // footer fit against the
 // real right telemetry in en/ko/de/fr/es/ja, Esc and close-button
@@ -35,7 +36,7 @@ func TestWindowCameraBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"layout", "fit", "order", "text", "owner", "nosession", "older", "picker", "flow", "escape", "reload", "receiver", "recovery"} {
+	for _, scenario := range []string{"layout", "fit", "order", "text", "owner", "nosession", "older", "picker", "flow", "annotate", "escape", "reload", "receiver", "recovery", "full"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := startPageFixture(t)
 			writeSnapshot(t, f.dir, "livesession", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))

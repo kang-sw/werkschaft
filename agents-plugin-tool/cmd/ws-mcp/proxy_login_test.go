@@ -16,6 +16,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // A hosted session's whiteboard.update names the daemon page without a login
@@ -72,18 +73,15 @@ func TestProxyWhiteboardLinkHasNoLoginCode(t *testing.T) {
 	conn := &hostedConn{t: t, conn: client, r: bufio.NewReader(client)}
 	key := conn.login(root)
 	var link, text string
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) && link == "" {
+	wstestutil.Wait(t, "whiteboard.update publishes full link", func() (bool, string) {
 		text = toolText(t, conn.tool("whiteboard.update", map[string]any{"session_key": key, "commands": ""}))
 		for _, line := range strings.Split(text, "\n") {
 			if strings.HasPrefix(line, "full: http://") {
 				link = strings.TrimPrefix(line, "full: ")
 			}
 		}
-		if link == "" {
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
+		return link != "", "last text: " + text
+	})
 	u, err := url.Parse(link)
 	if err != nil || u.RawQuery != "" || !strings.HasPrefix(u.Path, "/s/") || strings.Contains(text, "login=") {
 		t.Fatalf("whiteboard full link = %q, err = %v, output carries a login code: %v", link, err, strings.Contains(text, "login="))

@@ -3,15 +3,21 @@ package wsrationale
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // --- fixture helpers ---
@@ -872,4 +878,467 @@ func TestSincePreservesRankingCorpus(t *testing.T) {
 			t.Fatalf("ranking corpus narrowed: %q", got)
 		}
 	}
+}
+
+func formatStreamCommit(hash, date, subject, body string, paths ...string) string {
+	var b strings.Builder
+	b.WriteString(recSep)
+	b.WriteString(hash)
+	b.WriteString(fieldSep)
+	b.WriteString(date)
+	b.WriteString(fieldSep)
+	b.WriteString(subject)
+	b.WriteString(fieldSep)
+	b.WriteString(body)
+	b.WriteString(bodyEnd)
+	for _, p := range paths {
+		b.WriteString(p)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+type pipeEarlyStopStreamRunner struct {
+	headPayload    string
+	tailPayload    string
+	consumeErr     error
+	tailWriteErr   error
+	tailWriteDone  chan struct{}
+}
+
+func (r *pipeEarlyStopStreamRunner) RunGit(context.Context, string, ...string) ([]byte, error) {
+	return nil, errors.New("unexpected RunGit call on StreamRunner")
+}
+
+func (r *pipeEarlyStopStreamRunner) StreamGit(_ context.Context, _ string, consume func(io.Reader) error, _ ...string) error {
+	pr, pw := io.Pipe()
+	r.tailWriteDone = make(chan struct{})
+	go func() {
+		defer close(r.tailWriteDone)
+		defer pw.Close()
+		if _, err := io.WriteString(pw, r.headPayload); err != nil {
+			r.tailWriteErr = err
+			return
+		}
+		_, r.tailWriteErr = io.WriteString(pw, r.tailPayload)
+	}()
+	r.consumeErr = consume(pr)
+	_ = pr.Close()
+	<-r.tailWriteDone
+	if errors.Is(r.consumeErr, wsgit.ErrStopStream) {
+		return nil
+	}
+	return r.consumeErr
+}
+
+type plainLogRunner struct {
+	out []byte
+	err error
+}
+
+func (r plainLogRunner) RunGit(context.Context, string, ...string) ([]byte, error) {
+	return r.out, r.err
+}
+
+type blockingMockRunner struct {
+	mu           sync.Mutex
+	startedOnce  sync.Once
+	started      chan struct{}
+	streamCalled bool
+	runGitCalled bool
+}
+
+func (r *blockingMockRunner) markStarted() {
+	if r.started != nil {
+		r.startedOnce.Do(func() { close(r.started) })
+	}
+}
+
+func (r *blockingMockRunner) RunGit(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	r.mu.Lock()
+	r.runGitCalled = true
+	r.mu.Unlock()
+	r.markStarted()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (r *blockingMockRunner) StreamGit(ctx context.Context, _ string, _ func(io.Reader) error, _ ...string) error {
+	r.mu.Lock()
+	r.streamCalled = true
+	r.mu.Unlock()
+	r.markStarted()
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestScanCommitsStreamEarlyStop(t *testing.T) {
+	oldCap := scanCap
+	scanCap = 2
+	t.Cleanup(func() { scanCap = oldCap })
+
+	c1 := formatStreamCommit("1111111111111111111111111111111111111111", "2026-01-03", "c1", "## AI Context\n- record one\n", "a.go")
+	c2 := formatStreamCommit("2222222222222222222222222222222222222222", "2026-01-02", "c2", "## AI Context\n- record two\n", "b.go")
+	c3 := formatStreamCommit("3333333333333333333333333333333333333333", "2026-01-01", "c3", "## AI Context\n- record three\n", "c.go")
+	c4 := formatStreamCommit("4444444444444444444444444444444444444444", "2025-12-31", "c4", "## AI Context\n- record four\n", "d.go")
+
+	// Trailing recSep terminates commit 3 inside the initial read without delivering commit 4.
+	runner := &pipeEarlyStopStreamRunner{
+		headPayload: c1 + c2 + c3 + recSep,
+		tailPayload: strings.TrimPrefix(c4, recSep),
+	}
+	root := t.TempDir()
+	res, err := Query(context.Background(), runner, root, Options{Kinds: []string{"commit"}})
+	if err != nil {
+		t.Fatalf("Query error = %v", err)
+	}
+	if !errors.Is(runner.consumeErr, wsgit.ErrStopStream) {
+		t.Fatalf("consumeErr = %v, want wsgit.ErrStopStream", runner.consumeErr)
+	}
+	if !errors.Is(runner.tailWriteErr, io.ErrClosedPipe) {
+		t.Fatalf("tailWriteErr = %v, want io.ErrClosedPipe (commit 4 must not be read)", runner.tailWriteErr)
+	}
+	if !res.Truncated || res.ScannedCommits != 2 {
+		t.Fatalf("res truncated=%v scanned=%d, want true, 2", res.Truncated, res.ScannedCommits)
+	}
+	texts := allRecordTexts(res)
+	if !texts["record one"] || !texts["record two"] || texts["record three"] || texts["record four"] {
+		t.Fatalf("unexpected records: %v", texts)
+	}
+}
+
+func TestScanSiteChainStreamEarlyStop(t *testing.T) {
+	oldCap := siteChainCap
+	siteChainCap = 2
+	t.Cleanup(func() { siteChainCap = oldCap })
+
+	c1 := formatStreamCommit("1111111111111111111111111111111111111111", "2026-01-03", "c1", "## AI Context\n- site one\n")
+	c2 := formatStreamCommit("2222222222222222222222222222222222222222", "2026-01-02", "c2", "## AI Context\n- site two\n")
+	c3 := formatStreamCommit("3333333333333333333333333333333333333333", "2026-01-01", "c3", "## AI Context\n- site three\n")
+	c4 := formatStreamCommit("4444444444444444444444444444444444444444", "2025-12-31", "c4", "## AI Context\n- site four\n")
+
+	runner := &pipeEarlyStopStreamRunner{
+		headPayload: c1 + c2 + c3 + recSep,
+		tailPayload: strings.TrimPrefix(c4, recSep),
+	}
+	res, err := Query(context.Background(), runner, t.TempDir(), Options{Site: "sample.go#L1-L2"})
+	if err != nil {
+		t.Fatalf("Query error = %v", err)
+	}
+	if !errors.Is(runner.consumeErr, wsgit.ErrStopStream) {
+		t.Fatalf("consumeErr = %v, want wsgit.ErrStopStream", runner.consumeErr)
+	}
+	if !errors.Is(runner.tailWriteErr, io.ErrClosedPipe) {
+		t.Fatalf("tailWriteErr = %v, want io.ErrClosedPipe", runner.tailWriteErr)
+	}
+	if res.Site == nil || !res.Site.Truncated || res.Site.Changes != 2 {
+		t.Fatalf("res.Site = %+v, want Truncated=true Changes=2", res.Site)
+	}
+	if res.Site.Introduced != nil || res.Site.LastChanged == nil {
+		t.Fatalf("truncated site summary endpoints wrong: %+v", res.Site)
+	}
+	texts := allRecordTexts(res)
+	if !texts["site one"] || !texts["site two"] || texts["site three"] {
+		t.Fatalf("unexpected site records: %v", texts)
+	}
+}
+
+func TestLegacyNonStreamRunnerFallback(t *testing.T) {
+	oldCap := scanCap
+	scanCap = 2
+	t.Cleanup(func() { scanCap = oldCap })
+
+	c1 := formatStreamCommit("1111111111111111111111111111111111111111", "2026-01-03", "c1", "## AI Context\n- legacy one\n", "a.go")
+	c2 := formatStreamCommit("2222222222222222222222222222222222222222", "2026-01-02", "c2", "## AI Context\n- legacy two\n", "b.go")
+	c3 := formatStreamCommit("3333333333333333333333333333333333333333", "2026-01-01", "c3", "## AI Context\n- legacy three\n", "c.go")
+
+	runner := plainLogRunner{out: []byte(c1 + c2 + c3)}
+	res, err := Query(context.Background(), runner, t.TempDir(), Options{Kinds: []string{"commit"}})
+	if err != nil {
+		t.Fatalf("Query error = %v", err)
+	}
+	if !res.Truncated || res.ScannedCommits != 2 {
+		t.Fatalf("res truncated=%v scanned=%d, want true, 2", res.Truncated, res.ScannedCommits)
+	}
+	texts := allRecordTexts(res)
+	if !texts["legacy one"] || !texts["legacy two"] || texts["legacy three"] {
+		t.Fatalf("unexpected records: %v", texts)
+	}
+}
+
+func TestQueryInternalScanTimeout(t *testing.T) {
+	oldTimeout := scanTimeout
+	scanTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { scanTimeout = oldTimeout })
+
+	runner := &blockingMockRunner{}
+	_, err := Query(context.Background(), runner, t.TempDir(), Options{})
+	if err == nil {
+		t.Fatal("expected timeout error, got nil")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "timed out") || !strings.Contains(msg, "since") || !strings.Contains(msg, "paths") {
+		t.Fatalf("timeout message missing expected advice: %q", msg)
+	}
+}
+
+func TestQueryCallerTighterDeadline(t *testing.T) {
+	ctx, cancel := wstestutil.ShortTimeoutContext(t, 50*time.Millisecond)
+	defer cancel()
+
+	runner := &blockingMockRunner{}
+	_, err := Query(ctx, runner, t.TempDir(), Options{})
+	if err == nil {
+		t.Fatal("expected deadline error, got nil")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "since") || !strings.Contains(msg, "paths") {
+		t.Fatalf("deadline message missing narrowing advice: %q", msg)
+	}
+	if strings.Contains(msg, "20s") {
+		t.Fatalf("caller deadline misreported internal 20s timeout: %q", msg)
+	}
+}
+
+func TestQueryCallerCanceledNotMisreportedAsTimeout(t *testing.T) {
+	waitCtx, waitCancel := wstestutil.WaitContext(t)
+	defer waitCancel()
+	ctx, cancel := context.WithCancel(waitCtx)
+	defer cancel()
+
+	runner := &blockingMockRunner{started: make(chan struct{})}
+	root := t.TempDir()
+	errCh := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, err := Query(ctx, runner, root, Options{})
+		errCh <- err
+	}()
+
+	wstestutil.WaitSignal(t, "scan started", runner.started)
+	cancel()
+	wstestutil.WaitSignal(t, "Query return", done)
+
+	err := <-errCh
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "timed out") {
+		t.Fatalf("canceled query misreported as timeout: %q", err.Error())
+	}
+}
+
+func TestParseSiteRegexCancellationAndDeadlinePropagation(t *testing.T) {
+	t.Run("cancel", func(t *testing.T) {
+		waitCtx, waitCancel := wstestutil.WaitContext(t)
+		defer waitCancel()
+		ctx, cancel := context.WithCancel(waitCtx)
+		defer cancel()
+
+		runner := &blockingMockRunner{started: make(chan struct{})}
+		root := t.TempDir()
+		errCh := make(chan error, 1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, err := Query(ctx, runner, root, Options{Site: "sample.go:/func foo/,+1"})
+			errCh <- err
+		}()
+
+		wstestutil.WaitSignal(t, "parseSiteRegex RunGit started", runner.started)
+		cancel()
+		wstestutil.WaitSignal(t, "Query return", done)
+
+		err := <-errCh
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if strings.Contains(err.Error(), "not found at HEAD") {
+			t.Fatalf("canceled parseSiteRegex masked as not found at HEAD: %q", err.Error())
+		}
+	})
+
+	t.Run("deadline", func(t *testing.T) {
+		ctx, cancel := wstestutil.ShortTimeoutContext(t, 50*time.Millisecond)
+		defer cancel()
+
+		runner := &blockingMockRunner{}
+		_, err := Query(ctx, runner, t.TempDir(), Options{Site: "sample.go:/func foo/,+1"})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		}
+		if strings.Contains(err.Error(), "not found at HEAD") {
+			t.Fatalf("deadline parseSiteRegex masked as not found at HEAD: %q", err.Error())
+		}
+	})
+}
+
+func TestQueryExcludesZeroScore(t *testing.T) {
+	root := initRepo(t)
+	// Older matching record (higher term frequency), middle matching record
+	// (lower term frequency), and newest non-matching record (score == 0).
+	commitFixture(t, root, "2026-01-01", map[string]string{"a.txt": "1"},
+		"older\n\n## AI Context\n- alpha elephant elephant elephant decision for 260201-feat-one\n")
+	commitFixture(t, root, "2026-01-02", map[string]string{"b.txt": "2"},
+		"middle\n\n## AI Context\n- beta elephant decision for 260202-feat-two\n")
+	commitFixture(t, root, "2026-01-03", map[string]string{"c.txt": "3"},
+		"newest\n\n## AI Context\n- gamma unrelated whitespace cleanup for 260203-feat-three\n")
+
+	// 1. Query + Order: "time" excludes non-matching newer record and orders
+	// matching records newest-first.
+	byTime := query(t, root, Options{Query: "elephant", Order: "time", Limit: 10})
+	if got := totalRecords(byTime); got != 2 {
+		t.Fatalf("order=time: want 2 matching records, got %d: %+v", got, byTime.Threads)
+	}
+	if len(byTime.Threads) != 2 ||
+		byTime.Threads[0].Stem != "260202-feat-two" ||
+		byTime.Threads[1].Stem != "260201-feat-one" {
+		t.Fatalf("order=time: want [260202-feat-two, 260201-feat-one], got %+v", byTime.Threads)
+	}
+
+	// 2. Query + Order: "relevance" excludes score == 0 non-matches even when
+	// total matches < Limit.
+	byRel := query(t, root, Options{Query: "elephant", Order: "relevance", Limit: 10})
+	if got := totalRecords(byRel); got != 2 {
+		t.Fatalf("order=relevance: want 2 matching records, got %d: %+v", got, byRel.Threads)
+	}
+	if len(byRel.Threads) != 2 ||
+		byRel.Threads[0].Stem != "260201-feat-one" ||
+		byRel.Threads[1].Stem != "260202-feat-two" {
+		t.Fatalf("order=relevance: want [260201-feat-one, 260202-feat-two], got %+v", byRel.Threads)
+	}
+
+	// 3. Non-empty Query with zero matching records (and untokenizable
+	// non-blank Query) returns empty threads/records.
+	for _, q := range []string{"nonexistentterm", "x", "---"} {
+		for _, order := range []string{"", "time", "relevance"} {
+			empty := query(t, root, Options{Query: q, Order: order, Limit: 10})
+			if len(empty.Threads) != 0 || totalRecords(empty) != 0 {
+				t.Fatalf("query=%q order=%q: want empty threads/records, got %+v", q, order, empty.Threads)
+			}
+		}
+	}
+}
+
+func TestParseCommitStreamReaderBoundariesAndParity(t *testing.T) {
+	t.Run("oversized body past 64KiB scanner boundary", func(t *testing.T) {
+		largeBody := "## AI Context\n- " + strings.Repeat("x", 96<<10) + "\n"
+		smallBody := "## AI Context\n- second small decision\n"
+		raw := formatStreamCommit("aaaa1111", "2026-01-01", "large commit", largeBody, "a/large.go", "b/small.go") +
+			formatStreamCommit("bbbb2222", "2026-01-02", "second commit", smallBody, "c/second.go")
+
+		got, truncated, err := parseCommitStreamReader(strings.NewReader(raw), 0)
+		if err != nil {
+			t.Fatalf("parseCommitStreamReader err = %v, want nil", err)
+		}
+		if truncated {
+			t.Fatalf("truncated = true, want false")
+		}
+		want := []rawCommit{
+			{
+				hash:    "aaaa1111",
+				date:    "2026-01-01",
+				subject: "large commit",
+				body:    largeBody,
+				paths:   []string{"a/large.go", "b/small.go"},
+			},
+			{
+				hash:    "bbbb2222",
+				date:    "2026-01-02",
+				subject: "second commit",
+				body:    smallBody,
+				paths:   []string{"c/second.go"},
+			},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+		if batch := parseCommitStream([]byte(raw)); !reflect.DeepEqual(got, batch) {
+			t.Fatalf("stream vs batch mismatch: stream=%+v batch=%+v", got, batch)
+		}
+	})
+
+	t.Run("malformed chunks skipped and uncounted against cap", func(t *testing.T) {
+		v1 := formatStreamCommit("1111aaaa", "2026-01-01", "valid one", "## AI Context\n- one\n", "one.go")
+		v2 := formatStreamCommit("2222bbbb", "2026-01-02", "valid two", "## AI Context\n- two\n", "two.go")
+		v3 := formatStreamCommit("3333cccc", "2026-01-03", "valid three", "## AI Context\n- three\n", "three.go")
+
+		leadingBlank := recSep + "   \n\t\n"
+		tooFewFields := recSep + "deadbeef" + fieldSep + "2026-01-01" + fieldSep + "missing-body" + bodyEnd + "ignored.go\n"
+		interleavedBlank := recSep + "\n  \n"
+		emptyHash := recSep + "   " + fieldSep + "2026-01-02" + fieldSep + "empty-hash" + fieldSep + "## AI Context\n- skip\n" + bodyEnd + "skip.go\n"
+
+		rawTwo := leadingBlank + v1 + tooFewFields + interleavedBlank + emptyHash + v2 + recSep + "  "
+		wantTwo := parseCommitStream([]byte(rawTwo))
+		if len(wantTwo) != 2 || wantTwo[0].hash != "1111aaaa" || wantTwo[1].hash != "2222bbbb" {
+			t.Fatalf("parseCommitStream unexpected result: %+v", wantTwo)
+		}
+
+		gotUnbounded, trunc0, err0 := parseCommitStreamReader(strings.NewReader(rawTwo), 0)
+		if err0 != nil || trunc0 {
+			t.Fatalf("cap=0: truncated=%v err=%v, want false/nil", trunc0, err0)
+		}
+		if !reflect.DeepEqual(gotUnbounded, wantTwo) {
+			t.Fatalf("cap=0 mismatch: got=%+v want=%+v", gotUnbounded, wantTwo)
+		}
+
+		gotCapped, trunc2, err2 := parseCommitStreamReader(strings.NewReader(rawTwo), 2)
+		if err2 != nil || trunc2 {
+			t.Fatalf("cap=2 with 2 valid: truncated=%v err=%v, want false/nil", trunc2, err2)
+		}
+		if !reflect.DeepEqual(gotCapped, wantTwo) {
+			t.Fatalf("cap=2 with 2 valid mismatch: got=%+v want=%+v", gotCapped, wantTwo)
+		}
+
+		rawThree := rawTwo + v3
+		gotStopped, trunc3, err3 := parseCommitStreamReader(strings.NewReader(rawThree), 2)
+		if !errors.Is(err3, wsgit.ErrStopStream) || !trunc3 {
+			t.Fatalf("cap=2 with 3 valid: truncated=%v err=%v, want true/ErrStopStream", trunc3, err3)
+		}
+		if !reflect.DeepEqual(gotStopped, wantTwo) {
+			t.Fatalf("cap=2 with 3 valid mismatch: got=%+v want=%+v", gotStopped, wantTwo)
+		}
+	})
+
+	t.Run("EOF parity with and without trailing recSep and empty input", func(t *testing.T) {
+		c1 := formatStreamCommit("aaaa0001", "2026-01-01", "first", "## AI Context\n- first\n", "f1.go")
+		c2 := formatStreamCommit("bbbb0002", "2026-01-02", "second", "## AI Context\n- second\n")
+
+		normalize := func(s []rawCommit) []rawCommit {
+			if s == nil {
+				return []rawCommit{}
+			}
+			return s
+		}
+
+		for _, tc := range []struct {
+			name string
+			raw  string
+		}{
+			{name: "empty", raw: ""},
+			{name: "without trailing recSep", raw: c1 + c2},
+			{name: "with trailing recSep", raw: c1 + c2 + recSep},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got, truncated, err := parseCommitStreamReader(strings.NewReader(tc.raw), 0)
+				if err != nil {
+					t.Fatalf("parseCommitStreamReader err = %v, want nil", err)
+				}
+				if truncated {
+					t.Fatalf("truncated = true, want false")
+				}
+				want := parseCommitStream([]byte(tc.raw))
+				if !reflect.DeepEqual(normalize(got), normalize(want)) {
+					t.Fatalf("stream vs batch mismatch: stream=%+v batch=%+v", got, want)
+				}
+			})
+		}
+	})
 }

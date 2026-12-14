@@ -46,7 +46,7 @@ func (r *Runner) prepareImportLaunch(raw json.RawMessage) (ImportLaunch, error) 
 		return ImportLaunch{}, badRequest("%v", err)
 	}
 	// Map only public import-form fields into the existing HTTP request type.
-	allowed := []string{"root", "harness", "provider", "model", "effort", "label", "permission_level", "permission_full_ack", "approval_strategy", "permission_mode", "whiteboard_first", "tier_bundle"}
+	allowed := []string{"root", "harness", "provider", "model", "effort", "label", "permission_level", "permission_full_ack", "approval_strategy", "permission_mode", "whiteboard_first", "tier_bundle", "tier_bundle_tier"}
 	mapped := map[string]json.RawMessage{}
 	for _, name := range allowed {
 		if v, ok := fields[name]; ok {
@@ -87,7 +87,8 @@ func (r *Runner) prepareImportLaunch(raw json.RawMessage) (ImportLaunch, error) 
 	if err := json.Unmarshal(data, &b); err != nil {
 		return ImportLaunch{}, badRequest("malformed JSON body: %v", err)
 	}
-	opts := LeadOptions{TierBundle: r.validLeadTierBundle(b), Label: b.Label, Model: b.Model, Provider: b.Provider, Effort: b.Effort,
+	tierBundle, tierBundleTier := r.validLeadTierSlot(b)
+	opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: b.Label, Model: b.Model, Provider: b.Provider, Effort: b.Effort,
 		PermissionMode: b.PermissionMode, PluginIsolation: b.PluginIsolation, WhiteboardFirst: b.WhiteboardFirst,
 		ConvHistoryAccess: b.ConvHistoryAccess, DashboardControlAccess: b.DashboardControlAccess}
 	if b.present() {

@@ -911,3 +911,403 @@ func TestRunCacheGCScratchRegistryLiveness(t *testing.T) {
 		})
 	}
 }
+
+func gcScratchDir(t *testing.T, root, id string, age time.Duration, files ...string) string {
+	t.Helper()
+	wsstate.ForgetScratchOccupancy(id)
+	t.Cleanup(func() { wsstate.ForgetScratchOccupancy(id) })
+	dir := filepath.Join(wsstate.ScratchRootDir(root), id)
+	if len(files) == 0 {
+		files = []string{"data"}
+	}
+	for _, rel := range files {
+		p := gcFile(t, filepath.Join(dir, rel), "x", age)
+		for cur := filepath.Dir(p); cur != dir && cur != filepath.Dir(cur); cur = filepath.Dir(cur) {
+			gcTouch(t, cur, age)
+		}
+	}
+	gcTouch(t, dir, age)
+	return dir
+}
+
+func gcWriteExternalRegistration(t *testing.T, state string, reg Registration) {
+	t.Helper()
+	if reg.SchemaVersion == 0 {
+		reg.SchemaVersion = registrationSchemaVersion
+	}
+	raw, err := json.MarshalIndent(reg, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := RegistrationPath(state, reg.ReplyID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	forgetRegistration(path)
+}
+
+func gcWriteCorruptRegistration(t *testing.T, state, id string) {
+	t.Helper()
+	path := RegistrationPath(state, id)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	forgetRegistration(path)
+}
+
+func newGCIndex(t *testing.T, state string, ownedLive func(string) bool, listen bool) *Index {
+	t.Helper()
+	x := NewIndex(IndexOptions{
+		Dir:         state,
+		Source:      newFakeSource(),
+		Now:         func() time.Time { return gcTestNow },
+		LabelLookup: func(string) string { return "" },
+		OwnedLive:   ownedLive,
+	})
+	if listen {
+		x.registrationReread = func(string) {}
+		x.listenRegistrations()
+	}
+	t.Cleanup(x.Close)
+	return x
+}
+
+func gcRegistrationReadDirDelta(before, after map[string]int64) int64 {
+	var n int64
+	for site, count := range after {
+		if strings.HasPrefix(site, "file_io_site:") && strings.Contains(site, "registry.go") && strings.HasSuffix(site, ":read_dir") {
+			n += count - before[site]
+		}
+	}
+	return n
+}
+
+func TestRunCacheGCScratchCleanIndexAndChildProtection(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, dirName)
+	liveProj := t.TempDir()
+	goneProj := filepath.Join(t.TempDir(), "removed-project")
+
+	// Pre-index registrations written before NewIndex/Refresh so x.registrations
+	// stays clean for rows dropped by projectRemoved.
+	liveBeat := stampFor(gcTestNow)
+	staleBeat := stampFor(gcTestNow.Add(-gcDays(1)))
+	for _, reg := range []Registration{
+		{ReplyID: "indexedlive", Project: liveProj, HeartbeatAt: liveBeat},
+		{ReplyID: "indexedended", Project: liveProj, HeartbeatAt: liveBeat, EndedAt: liveBeat},
+		{ReplyID: "indexedstale", Project: liveProj, HeartbeatAt: staleBeat},
+		{ReplyID: "ownedlive", Project: liveProj, HeartbeatAt: staleBeat},
+		{ReplyID: "removedprojlive", Project: goneProj, HeartbeatAt: liveBeat},
+		{ReplyID: "removedprojended", Project: goneProj, HeartbeatAt: liveBeat, EndedAt: liveBeat},
+		{ReplyID: "parentended", Project: liveProj, HeartbeatAt: liveBeat, EndedAt: liveBeat},
+	} {
+		if err := WriteRegistration(state, reg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	x := newGCIndex(t, state, func(id string) bool {
+		return id == "ownedlive" || id == "childowned"
+	}, false)
+	x.Refresh()
+	// Failed persistent index deletions do not make registration liveness uncertain.
+	x.mu.Lock()
+	x.indexDeletes["persisteddelete"] = true
+	x.mu.Unlock()
+	if !x.scratchIndexClean() {
+		t.Fatal("expected clean scratch index with non-empty indexDeletes")
+	}
+
+	// Offline/external writes after Refresh without listener notification.
+	gcWriteExternalRegistration(t, state, Registration{ReplyID: "extlive", Project: liveProj, HeartbeatAt: liveBeat})
+	gcWriteExternalRegistration(t, state, Registration{ReplyID: "extended", Project: liveProj, HeartbeatAt: liveBeat, EndedAt: liveBeat})
+	gcWriteExternalRegistration(t, state, Registration{ReplyID: "extstale", Project: liveProj, HeartbeatAt: staleBeat})
+	gcWriteExternalRegistration(t, state, Registration{ReplyID: "childextlive", Project: liveProj, HeartbeatAt: liveBeat})
+	gcWriteExternalRegistration(t, state, Registration{ReplyID: "childended", Project: liveProj, HeartbeatAt: liveBeat, EndedAt: liveBeat})
+	gcWriteCorruptRegistration(t, state, "corruptsess")
+	gcWriteCorruptRegistration(t, state, "childcorrupt")
+	// Unrelated corrupt session with no scratch entry must not block deleting other scratch dirs.
+	gcWriteCorruptRegistration(t, state, "unrelatedcorrupt")
+
+	wantKeep := map[string]bool{
+		gcScratchDir(t, root, "indexedlive", gcDays(8)):                                        true,
+		gcScratchDir(t, root, "indexedended", gcDays(8)):                                       false,
+		gcScratchDir(t, root, "indexedstale", gcDays(8)):                                       false,
+		gcScratchDir(t, root, "ownedlive", gcDays(8)):                                          true,
+		gcScratchDir(t, root, "removedprojlive", gcDays(8)):                                    true,
+		gcScratchDir(t, root, "removedprojended", gcDays(8)):                                   false,
+		gcScratchDir(t, root, "extlive", gcDays(8)):                                            true,
+		gcScratchDir(t, root, "extended", gcDays(8)):                                           false,
+		gcScratchDir(t, root, "extstale", gcDays(8)):                                           false,
+		gcScratchDir(t, root, "corruptsess", gcDays(8)):                                        true,
+		gcScratchDir(t, root, "unregistered", gcDays(8)):                                       false,
+		gcScratchDir(t, root, "parentended", gcDays(8), "agents/childowned/note.txt"):          true,
+		gcScratchDir(t, root, "parentext", gcDays(8), "agents/childextlive/note.txt"):          true,
+		gcScratchDir(t, root, "parentcorruptchild", gcDays(8), "agents/childcorrupt/note.txt"): true,
+		gcScratchDir(t, root, "parentdeadchild", gcDays(8), "agents/childended/note.txt"):      false,
+	}
+
+	d := &Daemon{dir: state, index: x, stop: make(chan struct{})}
+	if !d.index.scratchIndexClean() {
+		t.Fatal("expected clean scratch index before runCacheGC")
+	}
+
+	before := wsstate.FileIOCounters()
+	d.runCacheGC(gcTestConfig())
+	after := wsstate.FileIOCounters()
+
+	if delta := gcRegistrationReadDirDelta(before, after); delta != 0 {
+		t.Fatalf("clean GCScratch triggered full registry read_dir=%d, want 0", delta)
+	}
+	for path, want := range wantKeep {
+		if got := gcPresent(path); got != want {
+			t.Errorf("%s present = %v, want %v", filepath.Base(path), got, want)
+		}
+	}
+}
+
+func TestRunCacheGCScratchCleanIndexZeroScanFileOps(t *testing.T) {
+	t.Run("ram_indexed_only", func(t *testing.T) {
+		root := t.TempDir()
+		state := filepath.Join(root, dirName)
+		proj := t.TempDir()
+		liveBeat := stampFor(gcTestNow)
+
+		for _, reg := range []Registration{
+			{ReplyID: "indexedlive", Project: proj, HeartbeatAt: liveBeat},
+			{ReplyID: "indexedended", Project: proj, HeartbeatAt: liveBeat, EndedAt: liveBeat},
+			{ReplyID: "extra0", Project: proj, HeartbeatAt: liveBeat},
+			{ReplyID: "extra1", Project: proj, HeartbeatAt: liveBeat},
+			{ReplyID: "extra2", Project: proj, HeartbeatAt: liveBeat, EndedAt: liveBeat},
+		} {
+			if err := WriteRegistration(state, reg); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		x := newGCIndex(t, state, nil, false)
+		x.Refresh()
+		x.mu.Lock()
+		x.indexDeletes["staleindexrow"] = true
+		x.mu.Unlock()
+		gcWriteCorruptRegistration(t, state, "unrelatedcorrupt")
+
+		liveScratch := gcScratchDir(t, root, "indexedlive", gcDays(8))
+		endedScratch := gcScratchDir(t, root, "indexedended", gcDays(8))
+
+		d := &Daemon{dir: state, index: x, stop: make(chan struct{})}
+		if !d.index.scratchIndexClean() {
+			t.Fatal("expected clean scratch index")
+		}
+
+		before := wsstate.FileIOCounters()
+		d.runCacheGC(gcTestConfig())
+		after := wsstate.FileIOCounters()
+
+		for _, metric := range []string{"file_io_read_dir", "file_io_read_file", "file_io_stat", "file_io_total"} {
+			if delta := after[metric] - before[metric]; delta != 0 {
+				t.Fatalf("%s delta = %d, want 0 on RAM-indexed clean GCScratch pass", metric, delta)
+			}
+		}
+		if !gcPresent(liveScratch) {
+			t.Fatal("RAM-indexed live scratch was removed")
+		}
+		if gcPresent(endedScratch) {
+			t.Fatal("RAM-indexed ended scratch survived")
+		}
+	})
+
+	t.Run("gc_projects_no_dead_worktree_zero_scan", func(t *testing.T) {
+		root := t.TempDir()
+		state := filepath.Join(root, dirName)
+		liveWorktree := t.TempDir()
+		key := "0123abcd@00000001"
+		wtCache := filepath.Join(root, "proj", key)
+		gcWorktreeJSON(t, wtCache, key, liveWorktree, gcDays(40))
+		agedReview := gcFile(t, filepath.Join(wtCache, "review-paths", "old.md"), "x", gcDays(20))
+		gcTouch(t, wtCache, gcDays(40))
+
+		if err := WriteRegistration(state, Registration{ReplyID: "indexedlive", Project: liveWorktree, HeartbeatAt: stampFor(gcTestNow)}); err != nil {
+			t.Fatal(err)
+		}
+		x := newGCIndex(t, state, nil, false)
+		x.Refresh()
+		d := &Daemon{dir: state, index: x, stop: make(chan struct{})}
+
+		before := wsstate.FileIOCounters()
+		d.runCacheGC(gcTestConfig())
+		after := wsstate.FileIOCounters()
+
+		if delta := after["file_io_total"] - before["file_io_total"]; delta != 0 {
+			t.Fatalf("file_io_total delta = %d, want 0 when no dead worktree triggers SessionActive", delta)
+		}
+		if gcPresent(agedReview) {
+			t.Fatal("aged review-paths entry survived")
+		}
+		if !gcPresent(wtCache) {
+			t.Fatal("live worktree cache was removed")
+		}
+	})
+
+	t.Run("gc_projects_lazy_dead_worktree_protects_removed_project_session", func(t *testing.T) {
+		root := t.TempDir()
+		state := filepath.Join(root, dirName)
+		goneWorktree := filepath.Join(t.TempDir(), "deleted-worktree")
+		key := "0123abcd@00000002"
+		deadCache := filepath.Join(root, "proj", key)
+		gcFile(t, filepath.Join(deadCache, "state.sqlite"), "x", gcDays(40))
+		gcWorktreeJSON(t, deadCache, key, goneWorktree, gcDays(40))
+		gcTouch(t, deadCache, gcDays(40))
+
+		// Index drops this row on Refresh due to projectRemoved, so only lazy
+		// GCProjects SessionActive disk readRegistrations sees it.
+		if err := WriteRegistration(state, Registration{ReplyID: "namedremoved", Project: goneWorktree, HeartbeatAt: stampFor(gcTestNow)}); err != nil {
+			t.Fatal(err)
+		}
+		x := newGCIndex(t, state, nil, false)
+		x.Refresh()
+		if _, ok := x.Registration("namedremoved"); ok {
+			t.Fatal("expected removed-project session to be omitted from RAM index")
+		}
+		d := &Daemon{dir: state, index: x, stop: make(chan struct{})}
+		if !d.index.scratchIndexClean() {
+			t.Fatal("expected clean scratch index")
+		}
+
+		before := wsstate.FileIOCounters()
+		d.runCacheGC(gcTestConfig())
+		after := wsstate.FileIOCounters()
+
+		if delta := gcRegistrationReadDirDelta(before, after); delta != 1 {
+			t.Fatalf("lazy GCProjects dead-worktree read_dir delta = %d, want 1", delta)
+		}
+		if !gcPresent(deadCache) {
+			t.Fatal("dead worktree named by removed-project session was deleted")
+		}
+	})
+}
+
+func TestRunCacheGCScratchUncleanIndexFallbacks(t *testing.T) {
+	liveBeat := stampFor(gcTestNow)
+
+	for _, tc := range []struct {
+		name    string
+		corrupt bool
+	}{
+		{"nil_clean_registry", false},
+		{"nil_corrupt_registry", true},
+		{"unloaded_clean_registry", false},
+		{"unloaded_corrupt_registry", true},
+		{"read_errors_corrupt_registry", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			state := filepath.Join(root, dirName)
+			proj := t.TempDir()
+
+			if err := WriteRegistration(state, Registration{ReplyID: "livesess", Project: proj, HeartbeatAt: liveBeat}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.corrupt {
+				gcWriteCorruptRegistration(t, state, "brokensess")
+			}
+
+			liveScratch := gcScratchDir(t, root, "livesess", gcDays(8))
+			expiredScratch := gcScratchDir(t, root, "unregistered", gcDays(8))
+
+			var idx *Index
+			switch {
+			case strings.HasPrefix(tc.name, "unloaded_"):
+				idx = newGCIndex(t, state, nil, false)
+			case strings.HasPrefix(tc.name, "read_errors_"):
+				idx = newGCIndex(t, state, nil, false)
+				idx.Refresh()
+				if !idx.Loaded() {
+					t.Fatal("expected loaded index with readErrors")
+				}
+			}
+			d := &Daemon{dir: state, index: idx, stop: make(chan struct{})}
+			if d.index.scratchIndexClean() {
+				t.Fatal("expected unclean/nil scratch index")
+			}
+
+			before := wsstate.FileIOCounters()
+			d.runCacheGC(gcTestConfig())
+			after := wsstate.FileIOCounters()
+
+			if delta := gcRegistrationReadDirDelta(before, after); delta != 1 {
+				t.Fatalf("fallback read_dir delta = %d, want 1", delta)
+			}
+			if !gcPresent(liveScratch) {
+				t.Fatal("live scratch removed in fallback pass")
+			}
+			if got := gcPresent(expiredScratch); got != tc.corrupt {
+				t.Fatalf("unregistered scratch present = %v, want %v (corrupt=%v)", got, tc.corrupt, tc.corrupt)
+			}
+		})
+	}
+
+	for _, withCorrupt := range []bool{false, true} {
+		name := "pending_registration_clean_disk"
+		if withCorrupt {
+			name = "pending_registration_corrupt_disk"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			state := filepath.Join(root, dirName)
+			proj := t.TempDir()
+
+			if err := WriteRegistration(state, Registration{ReplyID: "initialsess", Project: proj, HeartbeatAt: liveBeat}); err != nil {
+				t.Fatal(err)
+			}
+			x := newGCIndex(t, state, nil, true)
+			x.Refresh()
+			if !x.scratchIndexClean() {
+				t.Fatal("expected clean scratch index after initial Refresh")
+			}
+
+			// Notified write whose async reread is held leaves registrations[id]
+			// pending with state.removed == nil && sessions[id] == nil.
+			if err := WriteRegistration(state, Registration{ReplyID: "pendinglive", Project: proj, HeartbeatAt: liveBeat}); err != nil {
+				t.Fatal(err)
+			}
+			if withCorrupt {
+				gcWriteCorruptRegistration(t, state, "brokensess")
+			}
+			if x.scratchIndexClean() {
+				t.Fatal("expected pending registration to make scratchIndexClean false")
+			}
+
+			pendingScratch := gcScratchDir(t, root, "pendinglive", gcDays(8))
+			expiredScratch := gcScratchDir(t, root, "unregistered", gcDays(8))
+			d := &Daemon{dir: state, index: x, stop: make(chan struct{})}
+
+			before := wsstate.FileIOCounters()
+			d.runCacheGC(gcTestConfig())
+			after := wsstate.FileIOCounters()
+
+			if delta := gcRegistrationReadDirDelta(before, after); delta != 1 {
+				t.Fatalf("pending-registration fallback read_dir delta = %d, want 1", delta)
+			}
+			if !gcPresent(pendingScratch) {
+				t.Fatal("pending live scratch was removed")
+			}
+			if got := gcPresent(expiredScratch); got != withCorrupt {
+				t.Fatalf("unregistered scratch present = %v, want %v (withCorrupt=%v)", got, withCorrupt, withCorrupt)
+			}
+
+			if !withCorrupt {
+				x.RefreshSession("pendinglive")
+				if !x.scratchIndexClean() {
+					t.Fatal("expected scratchIndexClean true once pending registration settled")
+				}
+			}
+		})
+	}
+}

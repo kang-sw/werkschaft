@@ -252,6 +252,29 @@ test('controller executes (607)/(681) paging, open-below oldest, 410 reset, 503 
   assert.equal(otherEl.focused, true);
   dom.doc.dispatchEvent({ type: 'keydown', key: 'Enter', target: otherEl, preventDefault() {} });
   assert.deepEqual(opened[opened.length - 1], ['event', 'ev-other', 'raw']);
+
+  // Audit rows end in the tool/mail right column: span.row-time.au-right holding
+  // the time and an empty .au-tok spacer, so timestamps share one right axis.
+  for (const row of [hookEl, thinkEl, otherEl]) {
+    const id = row.getAttribute('data-event-id');
+    const right = row.children[row.children.length - 1];
+    assert.equal(right.tagName, 'SPAN', `${id}: right column is a span`);
+    assert.ok(right.classList.contains('row-time') && right.classList.contains('au-right'), `${id}: right column is .row-time.au-right`);
+    assert.deepEqual(right.children.map((c) => c.tagName), ['TIME', 'SPAN'], `${id}: right column holds time then spacer`);
+    const [time, tok] = right.children;
+    assert.equal(time.className, '', `${id}: inner time carries no .row-time`);
+    assert.ok(time.getAttribute('datetime') && time.getAttribute('data-ms'), `${id}: time keeps datetime and data-ms`);
+    assert.equal(tok.className, 'au-tok', `${id}: spacer is a bare .au-tok`);
+    assert.equal(tok.textContent, '', `${id}: spacer is empty`);
+  }
+  // Session-start .au-sysrow summaries keep the bare time.row-time without a spacer.
+  const sysSum = dom.centries.querySelector('.au-sysrow').children[0];
+  assert.equal(sysSum.tagName, 'SUMMARY');
+  const sysTime = sysSum.children[sysSum.children.length - 1];
+  assert.equal(sysTime.tagName, 'TIME');
+  assert.equal(sysTime.className, 'row-time');
+  assert.equal(sysSum.querySelector('.au-right'), null);
+  assert.equal(sysSum.querySelector('.au-tok'), null);
 });
 
 
@@ -613,7 +636,8 @@ test('new audit events update the keyed turn disclosure without structural churn
   f.turn.setAttribute('open', '');
   f.add('s2', 3, 'system', 14);
   const ops = countDomOps(f.dom, () => f.ctx.auReconcileRows());
-  assert.ok(ops <= 22, 'one event and one label cost ' + ops + ' DOM writes');
+  // Budget covers one row build (including its right-column span + .au-tok spacer) and one label.
+  assert.ok(ops <= 23, 'one event and one label cost ' + ops + ' DOM writes');
   assert.equal(rowById(f.dom, 't1'), retained);
   assert.equal(sum.textContent, 'js.audit.kind.system 2 · js.audit.kind.thinking 1');
   assert.equal(f.turn.hasAttribute('open'), true);

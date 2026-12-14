@@ -18,6 +18,7 @@ type RailRow struct {
 	// Hover is presentation-only reuse of this session's existing snapshot.
 	Hover            railHover
 	TierBundle       string
+	TierBundleTier   string
 	Badge            *TierBadge
 	ReplyID, Harness string
 	Live             bool
@@ -64,6 +65,12 @@ type RailRow struct {
 	// OwnUserExecJobs counts the user-origin hosted exec jobs this session
 	// owns that still run (no descendant rollup).
 	OwnUserExecJobs int
+	// OwnCronJobs counts this session's active scheduled prompts
+	// (OwnCronRecurring + OwnCronOnce, own-session scoped; does not mark the
+	// session busy or active).
+	OwnCronJobs      int
+	OwnCronRecurring int
+	OwnCronOnce      int
 	// DescendantExecJobs counts recursively owned agent-origin hosted jobs (excluding user jobs).
 	DescendantExecJobs int
 	// SubtreeExecJobs is the amber rail badge total for agent-origin jobs,
@@ -354,6 +361,9 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		OwnExecJobs:        in.OwnExecJobs,
 		OwnAgentExecJobs:   in.OwnAgentExecJobs,
 		OwnUserExecJobs:    in.OwnUserExecJobs,
+		OwnCronJobs:        in.OwnCronRecurring + in.OwnCronOnce,
+		OwnCronRecurring:   in.OwnCronRecurring,
+		OwnCronOnce:        in.OwnCronOnce,
 		DescendantExecJobs: in.DescendantExecJobs,
 		SubtreeExecJobs:    in.OwnAgentExecJobs + in.DescendantExecJobs,
 		ExecDescendantIDs:  in.ExecDescendantIDs,
@@ -402,8 +412,8 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		row.Working = true
 	}
 	if metaFound {
-		row.TierBundle = meta.TierBundle
-		row.Badge = resolveTierBadge(row.TierBundle, in.Badges)
+		row.TierBundle, row.TierBundleTier = meta.TierBundle, meta.TierBundleTier
+		row.Badge = resolveTierBadge(row.TierBundle, row.TierBundleTier, row.Harness, in.Badges)
 	}
 	if reg.Hosted && live {
 		if in.AgentMeta != nil {
@@ -478,6 +488,7 @@ func railRowHover(row *RailRow, in railInput, snap *wslive.Snapshot, cfgModel, c
 	h.Execs = row.SubtreeExecJobs
 	h.OwnExecJobs, h.DescendantExecJobs = row.OwnAgentExecJobs, row.DescendantExecJobs
 	h.OwnUserExecJobs = row.OwnUserExecJobs
+	h.OwnCronJobs, h.OwnCronRecurring, h.OwnCronOnce = row.OwnCronJobs, row.OwnCronRecurring, row.OwnCronOnce
 	h.Model, h.ModelSource, h.Effort, h.EffortConfigured = hoverModel(snap, cfgModel, cfgEffort)
 	if !h.Stale && snap != nil && row.Exit == nil && (row.Compacting || row.Lifecycle != SessionStopped) && adapterPresent(snap, now) {
 		h.Children = row.Subagents

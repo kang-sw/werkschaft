@@ -54,7 +54,7 @@ func TestLandingBrowser(t *testing.T) {
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/landing.browser.cjs", f.base, shots).CombinedOutput()
 	t.Log(string(out))

@@ -667,3 +667,137 @@ func TestTicketVerifyRouteFactValueValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestTicketVerifyBlockedByValidation(t *testing.T) {
+	cases := []struct {
+		name        string
+		status      string
+		frontmatter string
+		body        string
+		wantFinding bool
+		wantSpec    string
+	}{
+		{
+			name:        "valid scalar",
+			status:      "todo",
+			frontmatter: "blocked-by: 260101-feat-a\n",
+		},
+		{
+			name:        "valid block sequence",
+			status:      "todo",
+			frontmatter: "blocked-by:\n  - 260101-feat-a\n  - 260101-feat-b#phase2\n",
+		},
+		{
+			name:        "valid flow single",
+			status:      "todo",
+			frontmatter: "blocked-by: [260101-feat-a]\n",
+		},
+		{
+			name:        "valid flow multi with phase",
+			status:      "todo",
+			frontmatter: "blocked-by: [260101-feat-a, 260101-feat-b#phase2]\n",
+		},
+		{
+			name:        "valid ready flow sequence",
+			status:      "ready",
+			frontmatter: "sage-review-design: completed\nsage-review-completeness: completed\nblocked-by: [260101-feat-a]\n",
+			body:        sageRouteFactsSection + "Body.\n",
+		},
+		{
+			name:        "valid empty value",
+			status:      "todo",
+			frontmatter: "blocked-by:\n",
+		},
+		{
+			name:        "valid empty flow sequence",
+			status:      "todo",
+			frontmatter: "blocked-by: []\n",
+		},
+		{
+			name:        "invalid stem",
+			status:      "todo",
+			frontmatter: "blocked-by: not-a-stem\n",
+			wantFinding: true,
+			wantSpec:    "not-a-stem",
+		},
+		{
+			name:        "phase zero",
+			status:      "todo",
+			frontmatter: "blocked-by: 260101-feat-a#0\n",
+			wantFinding: true,
+			wantSpec:    "260101-feat-a#0",
+		},
+		{
+			name:        "negative phase",
+			status:      "todo",
+			frontmatter: "blocked-by: 260101-feat-a#-1\n",
+			wantFinding: true,
+			wantSpec:    "260101-feat-a#-1",
+		},
+		{
+			name:        "non-numeric phase",
+			status:      "todo",
+			frontmatter: "blocked-by: 260101-feat-a#x\n",
+			wantFinding: true,
+			wantSpec:    "260101-feat-a#x",
+		},
+		{
+			name:        "unclosed flow sequence",
+			status:      "todo",
+			frontmatter: "blocked-by: [260101-feat-a\n",
+			wantFinding: true,
+			wantSpec:    "[260101-feat-a",
+		},
+		{
+			name:        "nested flow sequence",
+			status:      "todo",
+			frontmatter: "blocked-by: [[260101-feat-a]]\n",
+			wantFinding: true,
+			wantSpec:    "[[260101-feat-a]]",
+		},
+		{
+			name:        "malformed in done status",
+			status:      ".done",
+			frontmatter: "completed: 2026-07-23\nblocked-by: not-a-stem\n",
+			wantFinding: true,
+			wantSpec:    "not-a-stem",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := "ai-docs/tickets/" + tc.status + "/260723-feat-blocked-by.md"
+			body := tc.body
+			if body == "" {
+				body = "Body.\n"
+			}
+			doc := "---\ntitle: Blocked-by check\n" + tc.frontmatter + "---\n\n" + body
+			mustWrite(t, root, path, doc)
+
+			result, err := TicketVerify(root, []string{path})
+			if err != nil {
+				t.Fatalf("TicketVerify returned error: %v", err)
+			}
+			if !tc.wantFinding {
+				if !result.OK || len(result.Findings) != 0 || len(result.Warnings) != 0 {
+					t.Fatalf("result = %#v, want OK with zero findings and zero warnings", result)
+				}
+				return
+			}
+			if result.OK {
+				t.Fatalf("result.OK = true, want false for malformed blocked-by")
+			}
+			var matched bool
+			wantMsg := fmt.Sprintf("malformed blocked-by entry %q; expected <stem> or <stem>#<phaseN>", tc.wantSpec)
+			for _, f := range result.Findings {
+				if f.Guardrail == "blocked-by" && f.Message == wantMsg {
+					matched = true
+				}
+			}
+			if !matched {
+				t.Fatalf("findings = %#v, want blocked-by finding %q", result.Findings, wantMsg)
+			}
+		})
+	}
+}

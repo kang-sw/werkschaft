@@ -77,6 +77,8 @@ type configRequest struct {
 	Value     json.RawMessage   `json:"value"`
 	// Badges is a complete replacement accompanying a Global graph save.
 	Badges json.RawMessage `json:"badges,omitempty"`
+	// TierBadges is a complete per-tier override replacement accompanying a Global graph save.
+	TierBadges json.RawMessage `json:"tier_badges,omitempty"`
 	// Revision is required for graph edits; badge-only edits may also supply
 	// it. Both compare the graph view's revision inside the Global file lock.
 	Revision     *string `json:"revision,omitempty"`
@@ -438,7 +440,7 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 	}
 	action := strings.TrimPrefix(r.URL.Path, "/api/config/")
 	globalEdit := request.Key == wsconfig.ItemAgentTierRouting && request.Scope == wsconfig.ScopeGlobal
-	if request.Badges != nil && (!globalEdit || action != "set") {
+	if (request.Badges != nil || request.TierBadges != nil) && (!globalEdit || action != "set") {
 		writeConfigError(w, badConfigRequest)
 		return
 	}
@@ -483,6 +485,12 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if request.TierBadges != nil {
+		if _, err := wsconfig.ValidateTierRoutingTierBadgesForRouting(request.TierBadges, request.Value); err != nil {
+			writeConfigError(w, configError{400, "invalid_request", err.Error()})
+			return
+		}
+	}
 	var value any
 	if request.Value != nil {
 		dec := json.NewDecoder(strings.NewReader(string(request.Value)))
@@ -508,10 +516,11 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mutation.TierRoutingBadges = request.Badges
+	mutation.TierRoutingTierBadges = request.TierBadges
 	if request.BundleRename != nil {
 		mutation.TierBundleRename = &wsconfig.TierBundleRename{From: request.BundleRename.From, To: request.BundleRename.To}
 	}
-	if mutation.Key == wsconfig.ItemAgentTierRouting || (mutation.Key == wsconfig.ItemAgentTierRoutingBadges && request.Revision != nil) {
+	if mutation.Key == wsconfig.ItemAgentTierRouting || ((mutation.Key == wsconfig.ItemAgentTierRoutingBadges || mutation.Key == wsconfig.ItemAgentTierRoutingTierBadges) && request.Revision != nil) {
 		if request.Revision == nil {
 			writeConfigError(w, tierRoutingNoRevision)
 			return

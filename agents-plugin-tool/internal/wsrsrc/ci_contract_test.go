@@ -387,11 +387,11 @@ fi
 	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD)$ is 22 B
 	got := run("wsdashboard", "1", "2", "-race", "-v", "-parallel", "3", "-short=true")
 	wantBatched := []string{
-		"build:-count=1", "build:-timeout", "build:6m", "build:-tags=heavy,browser", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
+		"build:-count=1", "build:-timeout", "build:8m", "build:-tags=heavy,browser", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
 		"ci-test-shard: ./internal/wsdashboard batch 1 (15 B regex)",
-		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=6m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=8m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
 		"ci-test-shard: ./internal/wsdashboard batch 2 (9 B regex)",
-		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=6m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD)$",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=8m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD)$",
 	}
 	if !reflect.DeepEqual(got, wantBatched) {
 		t.Fatalf("batched wsdashboard 1 2 = %q, want %q", got, wantBatched)
@@ -412,7 +412,7 @@ fi
 			if lite && line == "build:-tags=browser" {
 				want = append(want, "build:-short")
 			}
-			if lite && line == "-test.timeout=6m" {
+			if lite && line == "-test.timeout=8m" {
 				want = append(want, "-test.short")
 			}
 		}
@@ -636,6 +636,55 @@ func ciStepScript(t *testing.T, job, step string) string {
 		lines = append(lines, strings.TrimPrefix(line, "          "))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// The 3m CI wstestutil wait budget (clamped to t.Deadline()-5s) needs room for
+// two serial stalls inside each batched binary and the lite race step, while
+// the batch watchdog (Go timeout + 60s) must still fit the 840s shard budget.
+// The lite race step uses 7m (owner decision 3910=b): setup + 840s shard +
+// python + race compile + 7m stays within the lite job's 25 minutes.
+func TestCIWaitBudgetTimeoutAlignment(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ci-test-shard.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"\nshard_budget=840\n",
+		"local arg name timeout=8m verbose=0",
+		"-- -count=1 -timeout 8m ",
+		"$(( (timeout_s > 0 ? timeout_s : 360) + 60 ))",
+	} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("ci-test-shard.sh is missing %q", want)
+		}
+	}
+	if strings.Contains(string(script), "timeout 6m") || strings.Contains(string(script), "timeout=6m") {
+		t.Error("ci-test-shard.sh still carries the pre-unification 6m batch timeout")
+	}
+	budgetMatch := regexp.MustCompile(`\nshard_budget=(\d+)\n`).FindSubmatch(script)
+	timeoutMatch := regexp.MustCompile(`local arg name timeout=(\d+)m verbose=0`).FindSubmatch(script)
+	if budgetMatch == nil || timeoutMatch == nil {
+		t.Fatal("ci-test-shard.sh shard budget or batch timeout default is not parseable")
+	}
+	shardBudget, _ := strconv.Atoi(string(budgetMatch[1]))
+	batchMinutes, _ := strconv.Atoi(string(timeoutMatch[1]))
+	batchTimeout := batchMinutes * 60
+	const watchdogSlack, ciWait = 60, 3 * 60
+	if batchTimeout+watchdogSlack > shardBudget || batchTimeout < 2*ciWait {
+		t.Fatalf("batch timeout %ds (+%ds watchdog) must fit the %ds shard and cover two %ds CI waits", batchTimeout, watchdogSlack, shardBudget, ciWait)
+	}
+
+	workflow, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "ws-mcp-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	liteJob := ciWorkflowJobs(t, string(workflow))["lite"]
+	if !strings.Contains(liteJob, "timeout-minutes: 25") {
+		t.Error("lite job must keep its 25-minute job timeout")
+	}
+	if !strings.Contains(liteJob, "go test -short -race -count=1 -timeout 7m") {
+		t.Error("lite race step must use the 7m Go test timeout that fits the 25m lite job")
+	}
 }
 
 func TestCIPrepWiring(t *testing.T) {

@@ -75,6 +75,12 @@ func (s *sessionStore) maybePrune() {
 			c.forgetKey(key)
 		}
 	}
+	if len(prunedKeys) > 0 {
+		// Re-list rather than drop the keys: a pruned split directory may
+		// leave the key alive in the legacy layout (listKeys' union), which
+		// only the listing diff decides. RAM only, so safe under s.mu.
+		s.lineage(d).invalidate()
+	}
 	pruneMailboxHistory(s.cacheHome, now)
 	s.mu.Unlock()
 	s.pruneDoStateStores(d, prunedKeys, now)

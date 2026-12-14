@@ -502,21 +502,22 @@ const implementReviewOwnArtifactClause = "Do not pre-generate artifact paths; ea
 const implementReviewFixClause = "Fix findings yourself by severity (no relay-only wrapper delegate; an elevated orchestrator may assign bounded repair leaves); note Minor findings in the summary only."
 const implementReviewRoundsClause = "At most two rounds. Round 2 uses a fresh reviewer to verify Round 1 fixes; supply the Round 1 findings artifact path and repair range <prior-sha>..<head>. It may block on regressions or Critical defects introduced by the repair, without opening unrelated findings on pre-existing code (list any under unresolved). An unresolved Critical after Round 2 stops the run (blocked / retry)."
 const implementReviewLiteClause = "Lite is one pass with no re-review: fix Critical and Important findings once. An unfixable Critical stops the run (blocked / retry); list any unfixed Important under unresolved with its reason."
+const implementReviewNoStampClause = "Do not call review.stamp on impl/* branches; stamping is lead-only on the configured review track."
 
 func implementReviewInstruction(verdict implementTodoVerdict) string {
 	if isBranchStop(verdict) {
 		return fmt.Sprintf("Do not start review before implementation can run; resolve the branch blocker first: %s.", firstNonEmpty(verdict.BranchPlan.Reason, "branch action is blocked"))
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(verdict.ReviewAlloc)), "partitioned:") {
-		return fmt.Sprintf("Dispatch %s reviewers in parallel at large (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+		return fmt.Sprintf("Dispatch %s reviewers in parallel at large (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause, implementReviewNoStampClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), implementReviewAllocLite) {
-		return fmt.Sprintf("Run `code-review-lite` for correctness/test integrity, plus `code-review-performance:medium` in parallel unless the diff has no runtime code or assets (docs, tickets, localization tables, or static notes only). Supply ticket path, branch, and commit range <base>..<head>. %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause)
+		return fmt.Sprintf("Run `code-review-lite` for correctness/test integrity, plus `code-review-performance:medium` in parallel unless the diff has no runtime code or assets (docs, tickets, localization tables, or static notes only). Supply ticket path, branch, and commit range <base>..<head>. %s %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause, implementReviewNoStampClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), "single") {
-		return fmt.Sprintf("Run `reviewer` for one full-scope review (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+		return fmt.Sprintf("Run `reviewer` for one full-scope review (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause, implementReviewNoStampClause)
 	}
-	return fmt.Sprintf("Dispatch the selected reviewers (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+	return fmt.Sprintf("Dispatch the selected reviewers (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause, implementReviewNoStampClause)
 }
 
 // Workers terminate with a retained-branch report; merge confirmation belongs

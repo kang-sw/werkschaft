@@ -15,12 +15,12 @@ func TestBoardStateFilter(t *testing.T) {
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
 	runNode(t, "board state filter", "var CARDS = "+string(cards)+";\n"+cardsDOM+`
 var store = {}, A, B, C, D, R, legacy, closed, tail;
-var filterOrder = ["all", "asks", "researching", "discussing", "waiting", "implementing", "awaiting-confirmation", "closed", "cards", "tickets"];
-var inlineOrder = ["all", "asks", "closed", "cards", "tickets", "researching", "discussing", "waiting", "implementing", "awaiting-confirmation"];
-var metaOrder = ["all", "asks", "closed", "cards", "tickets"];
+var filterOrder = ["all", "asks", "open", "researching", "discussing", "waiting", "implementing", "awaiting-confirmation", "closed", "cards", "tickets"];
+var inlineOrder = ["all", "asks", "open", "closed", "cards", "tickets", "researching", "discussing", "waiting", "implementing", "awaiting-confirmation"];
+var metaOrder = ["all", "asks", "open", "closed", "cards", "tickets"];
 var pipelineOrder = ["researching", "discussing", "waiting", "implementing", "awaiting-confirmation"];
-var filterLabels = ["all", "researching", "discuss", "wait", "implement", "confirm", "closed", "cards", "tickets"].map(function (key) { return "js.board.filter." + key; });
-var inlineLabels = ["all", "closed", "cards", "tickets", "researching", "discuss", "wait", "implement", "confirm"].map(function (key) { return "js.board.filter." + key; });
+var filterLabels = ["all", "open", "researching", "discuss", "wait", "implement", "confirm", "closed", "cards", "tickets"].map(function (key) { return "js.board.filter." + key; });
+var inlineLabels = ["all", "open", "closed", "cards", "tickets", "researching", "discuss", "wait", "implement", "confirm"].map(function (key) { return "js.board.filter." + key; });
 function stateTopic(name, state, isClosed) {
   var t = topic(name, 100, isClosed);
   if (state) t.setAttribute("data-state", state);
@@ -47,9 +47,11 @@ check("inline asks uses short label key", radio("asks").querySelector(".board-st
   check(group + " uses app-window sprite for cards", radio("cards", isPop).querySelector(".board-state-icon").html, '<svg class="li" aria-hidden="true"><use href="#i-app-window"/></svg>');
   check(group + " uses existing ticket sprite", radio("tickets", isPop).querySelector(".board-state-icon").html, '<svg class="li" aria-hidden="true"><use href="#i-ticket"/></svg>');
 });
-function counts() { return filterOrder.filter(function (v) { return v !== "asks"; }).map(function (v) { return radio(v).querySelector(".board-state-count").textContent; }); }
+function counts() { return filterOrder.filter(function (v) { return v !== "asks" && v !== "open"; }).map(function (v) { return radio(v).querySelector(".board-state-count").textContent; }); }
 function choose(value) { radio(value).fire("click", {}); }
 function shown() { return [A, B, C, D, R, legacy, closed].filter(function (n) { return !n.hasAttribute("data-state-filtered"); }).map(function (n) { return n.getAttribute("data-topic"); }); }
+check("default is open: closed topic and paging hidden, legacy and pipeline topics shown", [radio("open").getAttribute("aria-checked"), radio("open", true).getAttribute("aria-checked"), radio("all").getAttribute("aria-checked"), shown(), tail.hasAttribute("data-state-filtered")], ["true", "true", "false", ["a", "b", "c", "d", "r", "legacy"], true]);
+choose("all");
 check("all includes legacy and loaded closed; count includes unloaded closed", [shown(), counts()], [["a", "b", "c", "d", "r", "legacy", "old"], ["14", "1", "1", "1", "1", "1", "8", "0", "0"]]);
 var roots = ["preview", "terminal", "web", "explorer"].map(function(kind, i) {
   page.W.register(kind, { open: function(c) { c.body.appendChild(mk("iframe", { src: "about:blank" })); } });
@@ -105,8 +107,9 @@ check("reload restores Cards selection and retained framework records", [radio("
   choose("researching");
   var steps = [
     ["ArrowRight", "discussing"], ["ArrowDown", "waiting"], ["ArrowLeft", "discussing"], ["ArrowUp", "researching"],
-    ["ArrowLeft", pop ? "asks" : "tickets"],
-    ["Home", "all"], ["ArrowRight", "asks"], ["ArrowRight", pop ? "researching" : "closed"],
+    ["ArrowLeft", pop ? "open" : "tickets"],
+    ["Home", "all"], ["ArrowRight", "asks"], ["ArrowRight", "open"], ["ArrowRight", pop ? "researching" : "closed"],
+    ["ArrowLeft", "open"], ["ArrowLeft", "asks"], ["ArrowRight", "open"], ["ArrowRight", pop ? "researching" : "closed"],
     ["End", pop ? "tickets" : "awaiting-confirmation"], ["ArrowDown", "all"],
     ["ArrowUp", pop ? "tickets" : "awaiting-confirmation"]
   ];
@@ -117,16 +120,103 @@ check("reload restores Cards selection and retained framework records", [radio("
   });
 });
 store["cards.state-filter"] = "invented"; boot(store, served);
-check("invalid persisted filter is all, never inferred", [shown().length, radio("all").getAttribute("aria-checked")], [7, "true"]);
+check("invalid persisted filter is open, never inferred", [shown().length, radio("open").getAttribute("aria-checked"), radio("all").getAttribute("aria-checked")], [6, "true", "false"]);
 boot({}, function(){return [];});
 check("empty board has selectable zero counts", counts(), ["0","0","0","0","0","0","0","0","0"]);
 var deferred;
 boot({}, served, { toolbar: { filter: function(run){ deferred = run; } } });
 var held = page.W.open("k", {name:"held"});
 choose("cards");
-check("filter waits for overview restoration callback", [shown(), held.el.hasAttribute("data-state-filtered"), radio("all").getAttribute("aria-checked"), page.store["cards.state-filter"]], [["a","b","c","d","r","legacy","old"], false, "true", undefined]);
+check("filter waits for overview restoration callback", [shown(), held.el.hasAttribute("data-state-filtered"), radio("open").getAttribute("aria-checked"), page.store["cards.state-filter"]], [["a","b","c","d","r","legacy"], false, "true", undefined]);
 deferred();
 check("overview callback applies and persists selection", [shown(), held.el.hasAttribute("data-state-filtered"), radio("cards").getAttribute("aria-checked"), page.store["cards.state-filter"]], [[], false, "true", "cards"]);
+process.stdout.write(bad.join("\n"));
+`)
+}
+
+func TestBoardStateFilterOpen(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
+	runNode(t, "board open filter", "var CARDS = "+string(cards)+";\n"+cardsDOM+`
+var A, B, legacy, stray, closed, tail, store = {};
+function stateTopic(name, state, isClosed) {
+  var t = topic(name, 100, isClosed);
+  if (state) t.setAttribute("data-state", state);
+  return t;
+}
+function served() {
+  A = stateTopic("a", "implementing"); B = stateTopic("b", "awaiting-confirmation");
+  legacy = stateTopic("legacy"); stray = stateTopic("stray", "open"); closed = stateTopic("old", null, true);
+  tail = more(1, 7);
+  return [A, B, legacy, stray, closed, tail];
+}
+function radio(value, pop) { return page.W.toolbar().querySelector((pop ? ".board-state-pop" : ".board-state-inline") + ' [data-filter="' + value + '"]'); }
+function vis(n) { return !n.hasAttribute("data-state-filtered"); }
+function chk(value, pop) { return radio(value, pop).getAttribute("aria-checked"); }
+function countOf(value) { return radio(value).querySelector(".board-state-count").textContent; }
+function choose(value) { radio(value).fire("click", {}); }
+var popOrder = ["all", "asks", "open", "researching", "discussing", "waiting", "implementing", "awaiting-confirmation", "closed", "cards", "tickets"];
+
+// 1. Order and label.
+boot(store, served, { wide: true, kinds: ["preview"] });
+check("popup has 11 radios in filterValues order", page.W.toolbar().querySelectorAll('.board-state-pop [role="radio"]').map(function (n) { return n.getAttribute("data-filter"); }), popOrder);
+check("Row 1 meta order places open between asks and closed", page.W.toolbar().querySelectorAll('.board-state-meta [role="radio"]').map(function (n) { return n.getAttribute("data-filter"); }), ["all", "asks", "open", "closed", "cards", "tickets"]);
+check("open label maps to js.board.filter.open", [radio("open").querySelector(".board-state-label").textContent, radio("open", true).querySelector(".board-state-label").textContent], ["js.board.filter.open", "js.board.filter.open"]);
+
+// 2+3. Default selection and visibility under open.
+var card = page.W.open("preview", { path: "board-card" });
+var pinnedCard = page.W.open("preview", { path: "pinned-card" }); pinnedCard.pin(true);
+check("no stored value defaults to open", [chk("open"), chk("open", true), chk("all"), page.store["cards.state-filter"]], ["true", "true", "false", undefined]);
+check("open shows pipeline, legacy and stray data-state=open topics, hides closed", [vis(A), vis(B), vis(legacy), vis(stray), vis(closed)], [true, true, true, true, false]);
+check("open hides the closed-more remainder and keeps unpinned and pinned cards", [vis(tail), vis(card.el), vis(pinnedCard.el)], [false, true, true]);
+clickPin(A);
+check("pinned topic outside the board stays visible under open", [page.W.gallery().contains(A), vis(A)], [true, true]);
+clickPin(A);
+
+// 4. Counts.
+check("open count is deduped non-closed topics without the remainder; all and closed include it", [countOf("open"), radio("open").getAttribute("data-count"), countOf("all"), countOf("closed")], ["4", "4", "12", "8"]);
+check("stray data-state=open counts once toward open, never toward a pipeline chip", [countOf("researching"), countOf("discussing"), countOf("waiting"), countOf("implementing"), countOf("awaiting-confirmation")], ["0", "0", "0", "1", "1"]);
+choose("researching");
+check("stray data-state=open does not match a pipeline filter", [vis(stray), vis(legacy), vis(A)], [false, false, false]);
+choose("all");
+check("all shows closed and remainder", [vis(closed), vis(tail), vis(card.el)], [true, true, true]);
+choose("closed");
+check("closed shows closed and remainder, hides open topics and unpinned cards", [vis(closed), vis(tail), vis(A), vis(card.el), vis(pinnedCard.el)], [true, true, false, false, true]);
+choose("open");
+check("explicit open selection persists and restores visibility", [store["cards.state-filter"], vis(closed), vis(tail), vis(A)], ["open", false, false, true]);
+swap([A, B, legacy, stray, stateTopic("new", "waiting"), closed, tail]);
+check("refresh re-counts open", [countOf("open"), countOf("waiting")], ["5", "1"]);
+
+// 2. Persistence and fallback across boots and re-mounts.
+boot({ "cards.state-filter": "all" }, served);
+check("stored all is honored", [chk("all"), chk("open"), vis(closed), vis(tail)], ["true", "false", true, true]);
+var s2 = { "cards.state-filter": "closed" };
+boot(s2, served);
+check("stored closed is honored on mount", [chk("closed"), chk("open"), vis(closed), vis(A)], ["true", "false", true, false]);
+page.W.unmount();
+page.W.mount(page.board, page.mountOptions);
+check("unmount reset does not clobber stored closed on re-mount", [chk("closed"), chk("closed", true), s2["cards.state-filter"], vis(closed), vis(A)], ["true", "true", "closed", true, false]);
+boot({ "cards.state-filter": "invented" }, served);
+check("invalid stored value falls back to open", [chk("open"), chk("all"), vis(closed), vis(legacy)], ["true", "false", false, true]);
+var s3 = {};
+boot(s3, served);
+page.W.unmount();
+page.W.mount(page.board, page.mountOptions);
+check("re-mount without stored value defaults to open", [chk("open"), chk("open", true), vis(closed), vis(A)], ["true", "true", false, true]);
+
+// 5. Keyboard adjacency in both groups.
+[false, true].forEach(function (pop) {
+  boot({}, served);
+  choose("asks");
+  [["ArrowRight", "open"], ["ArrowRight", pop ? "researching" : "closed"], ["ArrowLeft", "open"], ["ArrowLeft", "asks"], ["Home", "all"], ["End", pop ? "tickets" : "awaiting-confirmation"]].forEach(function (step) {
+    var selected = popOrder.filter(function (v) { return chk(v, pop) === "true"; })[0], prevented = false;
+    radio(selected, pop).fire("keydown", { key: step[0], preventDefault: function () { prevented = true; }, stopPropagation: function () {} });
+    check("open keyboard " + pop + " " + step[0] + " to " + step[1], [chk(step[1]), chk(step[1], true), prevented], ["true", "true", true]);
+  });
+});
 process.stdout.write(bad.join("\n"));
 `)
 }

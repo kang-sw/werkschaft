@@ -1,0 +1,3 @@
+# path	function	call	occurrence	category	owner	rationale
+cmd/ws-remote-relay/main_test.go	TestServeCancellationClosesListenerAndStore	context.WithDeadline(ctx, wstestutil.Deadline(t, 5*time.Second))	1	B	261214-refactor-legacy-go-testwait-baseline-burndown	Frozen by the 261214 unified wait ratchet: context.WithDeadline outside the sanctioned WaitDeadline form; migrate to wstestutil.WaitContext.
+cmd/ws-remote-relay/main_test.go	TestServeCancellationClosesListenerAndStore	wstestutil.Deadline(t, 5*time.Second)	1	B	261214-refactor-legacy-go-testwait-baseline-burndown	Frozen by the 261214 unified wait ratchet: positive-budget legacy wstestutil.Deadline; migrate to wstestutil.WaitDeadline or Wait/WaitSignal/WaitContext.

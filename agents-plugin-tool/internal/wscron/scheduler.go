@@ -138,10 +138,13 @@ type Scheduler struct {
 	mu      sync.Mutex // guards everything below
 	byID    map[string]*schedule
 	byOwner map[string]map[string]*schedule
-	timer   Timer
-	gen     uint64
-	closed  bool
-	dirty   map[string]int64 // last-fire deltas waiting for the writer
+	// summaryGen counts insertions into and removals from byOwner (SummaryGen);
+	// fires, retries and inbox drains that keep a schedule leave it unchanged.
+	summaryGen uint64
+	timer      Timer
+	gen        uint64
+	closed     bool
+	dirty      map[string]int64 // last-fire deltas waiting for the writer
 	// deletes holds the ids of finished one-shots whose rows the writer
 	// deletes, so the fire path never touches the store.
 	deletes map[string]bool
@@ -327,6 +330,7 @@ func scheduleFromRow(r Row, now time.Time) (*schedule, error) {
 }
 
 func (s *Scheduler) insertLocked(sch *schedule) {
+	s.summaryGen++
 	s.byID[sch.id] = sch
 	if s.byOwner[sch.owner] == nil {
 		s.byOwner[sch.owner] = map[string]*schedule{}
@@ -335,6 +339,7 @@ func (s *Scheduler) insertLocked(sch *schedule) {
 }
 
 func (s *Scheduler) removeLocked(sch *schedule) {
+	s.summaryGen++
 	delete(s.byID, sch.id)
 	if m := s.byOwner[sch.owner]; m != nil {
 		delete(m, sch.id)

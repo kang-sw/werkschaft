@@ -18,11 +18,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
+var inheritedWSEnvExemptions = []string{"WS_TEST_EMBEDDED_PACKAGES", "WS_TEST_WAIT_TIMEOUT"}
+
 // TestMain selects canonical build inputs for bare go test independently of
 // legacy caller resource roots.
 func TestMain(m *testing.M) {
 	if os.Getenv("WS_TEST_INHERITED_ENV_SCRUBBED") != "1" {
-		scrubInheritedWSEnv("WS_TEST_EMBEDDED_PACKAGES")
+		scrubInheritedWSEnv(inheritedWSEnvExemptions...)
 		_ = os.Setenv("WS_TEST_INHERITED_ENV_SCRUBBED", "1")
 	}
 	checkout, err := filepath.Abs(filepath.Join("..", "..", ".."))
@@ -129,6 +131,18 @@ func TestInheritedWSEnvIsScrubbed(t *testing.T) {
 		if got := os.Getenv(key); got != "" {
 			t.Fatalf("%s = %q, want empty", key, got)
 		}
+	}
+}
+
+func TestScrubInheritedWSEnvPreservesTestWaitTimeout(t *testing.T) {
+	t.Setenv("WS_TEST_WAIT_TIMEOUT", "42s")
+	t.Setenv("WS_UNRELATED_SCRUB_CHECK", "drop")
+	scrubInheritedWSEnv(inheritedWSEnvExemptions...)
+	if got := os.Getenv("WS_TEST_WAIT_TIMEOUT"); got != "42s" {
+		t.Fatalf("WS_TEST_WAIT_TIMEOUT = %q, want %q", got, "42s")
+	}
+	if got := os.Getenv("WS_UNRELATED_SCRUB_CHECK"); got != "" {
+		t.Fatalf("WS_UNRELATED_SCRUB_CHECK = %q, want empty", got)
 	}
 }
 

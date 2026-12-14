@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -179,11 +180,18 @@ func TestCodeModeCatalogVisibilityParityAndMemoryCache(t *testing.T) {
 	s.prepareCodeModeAuthority(f.hosted, entry)
 	ck, sk := s.codeModeCapabilityKeys(f.hosted, entry, true)
 	want := discoveryToolNames(s.callDiscoveryTools(f.hosted, entry, true))
+	// Adapter-only dashboard tools stay in callDiscoveryTools / tools/list per (72)
+	// while hidden from agent <tool-catalog> and ws/doc discovery per (69).
+	delete(want, dashboardIntakeTool)
+	delete(want, dashboardInboxDrainTool)
 	// Hosted code-mode connections add inner-only reads to direct discovery.
 	for _, name := range fsReadToolNames {
 		want[name] = true
 	}
 	got := discoveryToolNames(s.codeModeVisibleTools(f.hosted, entry, true, ck, sk))
+	if got[dashboardIntakeTool] || got[dashboardInboxDrainTool] {
+		t.Fatalf("codeModeVisibleTools leaked adapter-only tools: intake=%v drain=%v", got[dashboardIntakeTool], got[dashboardInboxDrainTool])
+	}
 	if !slices.Equal(sortedCatalogNames(want), sortedCatalogNames(got)) {
 		t.Fatalf("want %v\ngot %v", sortedCatalogNames(want), sortedCatalogNames(got))
 	}
@@ -1048,16 +1056,22 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 }
 
 func TestCodeModeCatalogStateAuthority(t *testing.T) {
+	const (
+		localRO  = "(session-scoped, read-only): `get(key)`, `keys(prefix?)`"
+		localRW  = "(session-scoped): `get(key)`, `set(key, value)`, `del(key)`, `keys(prefix?)`, `clear()`"
+		globalRO = "(project-scoped, read-only): `get(key)`, `getWithRev(key)`, `keys(prefix?)`"
+		globalRW = "(project-scoped, CAS via `expectedRev` or `update`): `get(key)`, `getWithRev(key)`, `set(key, value, {expectedRev}?)`, `del(key, {expectedRev}?)`, `update(key, fn, {maxRetries}?)`, `keys(prefix?)`"
+	)
 	for _, tc := range []struct {
 		name, permission string
 		caller           sessionEntry
 		local, global    string
 	}{
-		{"readonly_worker", "read-only", sessionEntry{scope: roleDelegate}, "get,set,del,keys,clear", "get,getWithRev,keys"},
-		{"write_worker", "workdir-write", sessionEntry{scope: roleDelegate}, "get,set,del,keys,clear", "get,getWithRev,set,del,update,keys"},
-		{"write_lead", "workdir-write", sessionEntry{scope: roleLead}, "get,set,del,keys,clear", "get,getWithRev,set,del,update,keys"},
-		{"leaf", "workdir-write", sessionEntry{scope: roleLeaf}, "get,set,del,keys,clear", "get,getWithRev,keys"},
-		{"studio", "workdir-write", sessionEntry{scope: roleDelegate, companionRole: CompanionRoleRigStudio}, "get,keys", "get,getWithRev,keys"},
+		{"readonly_worker", "read-only", sessionEntry{scope: roleDelegate}, localRW, globalRO},
+		{"write_worker", "workdir-write", sessionEntry{scope: roleDelegate}, localRW, globalRW},
+		{"write_lead", "workdir-write", sessionEntry{scope: roleLead}, localRW, globalRW},
+		{"leaf", "workdir-write", sessionEntry{scope: roleLeaf}, localRW, globalRO},
+		{"studio", "workdir-write", sessionEntry{scope: roleDelegate, companionRole: CompanionRoleRigStudio}, localRO, globalRO},
 		{"mini", "workdir-write", sessionEntry{scope: roleDelegate, companionRole: CompanionRoleMiniAssistant}, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1066,18 +1080,60 @@ func TestCodeModeCatalogStateAuthority(t *testing.T) {
 			block, _, _ := s.codeModeCatalog(key, tc.caller, true)
 			preamble, _, _ := strings.Cut(block, "```ts")
 			if tc.local == "" {
-				if !strings.Contains(preamble, "Persistent JSON state is unavailable") || strings.Contains(preamble, "ws.global.") {
+				if !strings.Contains(preamble, "Persistent JSON state is unavailable") || strings.Contains(preamble, "ws.global") {
 					t.Fatal(preamble)
 				}
 				return
 			}
-			if !strings.Contains(preamble, "ws.global.{"+tc.global+"}") || !strings.Contains(preamble, "ws.local.{"+tc.local+"}") {
+			if !strings.Contains(preamble, "positional args") {
+				t.Fatalf("missing positional args guidance: %s", preamble)
+			}
+			if !strings.Contains(preamble, "`ws.local` "+tc.local) || !strings.Contains(preamble, "`ws.global` "+tc.global) {
 				t.Fatal(preamble)
 			}
-			if tc.global == "get,getWithRev,keys" && strings.Contains(preamble, "expectedRev") {
+			if tc.global == globalRO && (strings.Contains(preamble, "expectedRev") || strings.Contains(preamble, "update(")) {
+				t.Fatal(preamble)
+			}
+			if tc.local == localRO && (strings.Contains(preamble, "clear()") || strings.Contains(preamble, "del(key)")) {
 				t.Fatal(preamble)
 			}
 		})
+	}
+}
+
+func TestCodeModeCatalogStateGuidanceValidateParity(t *testing.T) {
+	validCalls := []string{
+		`ws.local.get("k");`,
+		`ws.local.set("k", { a: 1 });`,
+		`ws.local.del("k");`,
+		`ws.local.keys();`,
+		`ws.local.keys("p");`,
+		`ws.local.clear();`,
+		`ws.global.get("k");`,
+		`ws.global.getWithRev("k");`,
+		`ws.global.set("k", 1);`,
+		`ws.global.set("k", 1, { expectedRev: 2 });`,
+		`ws.global.del("k");`,
+		`ws.global.del("k", { expectedRev: 2 });`,
+		`ws.global.update("k", (v) => v);`,
+		`ws.global.update("k", (v) => v, { maxRetries: 3 });`,
+		`ws.global.keys();`,
+		`ws.global.keys("p");`,
+	}
+	for _, script := range validCalls {
+		if _, diags, err := wsdo.Validate(script, nil, wsdo.Limits{}); err != nil {
+			t.Fatalf("documented call %q failed validation: %v (%+v)", script, err, diags)
+		}
+	}
+	for _, invalid := range []string{
+		`ws.local.set({ key: "k", value: 1 });`,
+		`ws.global.set("k", 1, 2);`,
+		`ws.global.del("k", 2);`,
+		`ws.global.update("k", (v) => v, 3);`,
+	} {
+		if _, _, err := wsdo.Validate(invalid, nil, wsdo.Limits{}); err == nil {
+			t.Fatalf("expected validation failure for %q", invalid)
+		}
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/gitbatch"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wschat"
@@ -490,6 +491,15 @@ func (s *Server) gitClient() wsgit.Client {
 // environment, for the call sites that take a bare wsgit.Runner.
 func (s *Server) gitRunner() wsgit.ExecRunner {
 	return wsgit.ExecRunner{Environ: s.environ}
+}
+
+// rationaleGitRunner is the git runner for rationale.query, binding process
+// trees via gitbatch and capping streaming/output diagnostics.
+func (s *Server) rationaleGitRunner() wsgit.Runner {
+	if s.rationaleRunner != nil {
+		return s.rationaleRunner
+	}
+	return wsgit.ExecRunner{Environ: s.environ, Output: gitbatch.RunOutput, Stream: gitbatch.RunStream}
 }
 
 // rsrcRoot selects build-owned resources using package identity, never the

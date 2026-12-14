@@ -54,7 +54,7 @@ function runStarter(options) {
 
 // The full daemon-start invocation for one candidate package.
 async function launchCandidate({ candidate, cache, identity = null, replace = false, platform = process.platform, env = process.env,
-  spawn, timers, now = Date.now, onSpawned = () => {}, timeoutMs = STARTER_TIMEOUT_MS, log = () => {} }) {
+  spawn, timers, now = Date.now, onSpawned = () => {}, onProgress = null, timeoutMs = STARTER_TIMEOUT_MS, log = () => {} }) {
   const deadline = now() + timeoutMs;
   const childEnv = scrubbedEnv(env, platform);
   Object.assign(childEnv, {
@@ -67,6 +67,7 @@ async function launchCandidate({ candidate, cache, identity = null, replace = fa
     CLAUDE_PLUGIN_ROOT: candidate.root,
     WS_MCP_DAEMON_JOB_LIFETIME: '0',
     WS_MCP_DAEMON_START_SERVE: '1',
+    WS_MCP_DAEMON_START_PROGRESS: '1',
   });
   const args = ['daemon-start', '--desktop-start', '--start-wait', '90s'];
   if (candidate.buildTime > 0) args.push('--build-time', String(candidate.buildTime));
@@ -94,7 +95,7 @@ async function launchCandidate({ candidate, cache, identity = null, replace = fa
       if (now() >= deadline) throw new Error('Daemon starter launch deadline exceeded');
       return await runStarter({ spawn, binary, args, cwd: candidate.root,
         env: { ...environment, ...(expectedHash ? { WS_DASHBOARD_EXPECTED_HASH: expectedHash } : {}) },
-        expectedHash, releasePublisher, input, timers, onSpawned: spawned, timeoutMs: Math.max(0, deadline - now()) });
+        expectedHash, releasePublisher, input, timers, onSpawned: spawned, onProgress, timeoutMs: Math.max(0, deadline - now()) });
     } catch (error) {
       releasePublisher();
       log('Daemon publication failed: ' + error.message);

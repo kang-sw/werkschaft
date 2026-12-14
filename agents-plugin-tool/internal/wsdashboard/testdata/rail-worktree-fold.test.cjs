@@ -118,3 +118,31 @@ test('user exec rollup sums own .ubn counts across rows without double-counting'
   assert.equal(f.slot.querySelector('.wt-rollup-ubn'), null);
   delete window.wsT;
 });
+
+test('cron rollup sums own .cbn counts across rows (including count == 1 icon-only) and invalidates sig', () => {
+  const f = fixture(), parent = add(f.box, 'rs'), kids = add(f.box, 'rkids'), child = add(kids, 'rs');
+  const pCron = add(parent, 'cbn');
+  pCron.setAttribute('data-cron', '1');
+  const pSvg = add(pCron, ''); pSvg.tag = 'svg';
+  const cCron = add(child, 'cbn');
+  cCron.setAttribute('data-cron', '2');
+  add(cCron, 'd-cbn-sub').textContent = '×2';
+  const cSvg = add(cCron, ''); cSvg.tag = 'svg';
+  window.wsT = (key, n) => key + ':' + n;
+  f.wt.classList.add('wtcol'); rail.wtRollup(f.root);
+  const badge = f.slot.querySelector('.wt-rollup-cbn');
+  assert.ok(badge);
+  assert.equal(badge.textContent, '×3');
+  assert.equal(badge.children[0].tag, 'svg');
+  assert.equal(badge.title, 'js.rail.cron.count:3');
+  assert.equal(badge.getAttribute('aria-label'), 'js.rail.cron.count:3');
+  const sigBefore = f.slot.getAttribute('data-sig');
+  parent.querySelector('.cbn').setAttribute('data-cron', '4');
+  rail.wtRollup(f.root);
+  assert.notEqual(f.slot.getAttribute('data-sig'), sigBefore);
+  assert.equal(f.slot.querySelector('.wt-rollup-cbn').textContent, '×6');
+  parent.children = []; child.children = [];
+  rail.wtRollup(f.root);
+  assert.equal(f.slot.querySelector('.wt-rollup-cbn'), null);
+  delete window.wsT;
+});

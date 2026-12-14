@@ -237,12 +237,16 @@ func TestCompanionPostureLockDirectAndDiscovery(t *testing.T) {
 		t.Fatalf("lookup companion-body key failed: ok=%v entry=%+v", ok, bodyEntry)
 	}
 
-	// Deprecated legacy phone/delegation tools stay registered as T0 no-op
-	// aliases: they never block on posture leases or mutate the phone store.
+	// Deprecated legacy phone/delegation tools stay hidden from discovery while
+	// remaining callable as T0 no-op aliases without blocking on posture leases.
 	laptopDisc := discoveryToolNames(s.callDiscoveryTools(bodyKey, bodyEntry, true))
-	if !laptopDisc[companionPhonePickupTool] || !laptopDisc[companionPhoneReadTool] || !laptopDisc[companionPhoneSendTool] || !laptopDisc[companionDelegateWorkTool] || !laptopDisc["runtime.read"] {
-		t.Fatalf("callDiscoveryTools missing expected laptop tools: pickup=%v read=%v send=%v delegate=%v runtime.read=%v",
-			laptopDisc[companionPhonePickupTool], laptopDisc[companionPhoneReadTool], laptopDisc[companionPhoneSendTool], laptopDisc[companionDelegateWorkTool], laptopDisc["runtime.read"])
+	for _, hidden := range []string{companionPhonePickupTool, companionPhoneReadTool, companionPhoneSendTool, companionPhonePutdownTool, companionDelegateWorkTool} {
+		if laptopDisc[hidden] {
+			t.Fatalf("callDiscoveryTools leaked deprecated %s on laptop posture", hidden)
+		}
+	}
+	if !laptopDisc["runtime.read"] {
+		t.Fatalf("callDiscoveryTools missing runtime.read on laptop posture")
 	}
 	// Tier-1 base allowlist must never expose lead-level mutating tools at any posture ((1740)).
 	for _, forbidden := range []string{"config.tune", "git.commit", "git.merge", "tickets.close", "exec.shell", "agent.spawn", delegationReportTool} {
@@ -297,8 +301,13 @@ func TestCompanionPostureLockDirectAndDiscovery(t *testing.T) {
 	if phoneDisc["runtime.read"] || phoneDisc["git.status"] || phoneDisc["tickets.query"] {
 		t.Fatalf("callDiscoveryTools exposed work tools while holding phone: %+v", phoneDisc)
 	}
-	if !phoneDisc[companionPhoneReadTool] || !phoneDisc[companionPhoneSendTool] || !phoneDisc[companionPhonePutdownTool] || !phoneDisc["mailbox.recv"] {
-		t.Fatalf("callDiscoveryTools missing phone/mailbox tools while holding phone")
+	for _, hidden := range []string{companionPhoneReadTool, companionPhoneSendTool, companionPhonePutdownTool} {
+		if phoneDisc[hidden] {
+			t.Fatalf("callDiscoveryTools leaked deprecated %s while holding phone", hidden)
+		}
+	}
+	if !phoneDisc["mailbox.recv"] {
+		t.Fatalf("callDiscoveryTools missing mailbox.recv while holding phone")
 	}
 	for _, blocked := range []struct {
 		tool string
@@ -316,12 +325,12 @@ func TestCompanionPostureLockDirectAndDiscovery(t *testing.T) {
 			s.hostedKey = ""
 		}
 		txt, isErr := invokeCompanionTestTool(t, s, blocked.tool, blocked.args)
-		if !isErr || !strings.Contains(txt, `"posture_locked"`) || !strings.Contains(txt, companionPhonePutdownTool) {
-			t.Fatalf("callTool(%s) on phone = (%q, isErr=%v), want posture_locked naming %s", blocked.tool, txt, isErr, companionPhonePutdownTool)
+		if !isErr || !strings.Contains(txt, `"posture_locked"`) || !strings.Contains(txt, companionActTool) || strings.Contains(txt, companionPhonePutdownTool) {
+			t.Fatalf("callTool(%s) on phone = (%q, isErr=%v), want posture_locked naming %s (not hidden %s)", blocked.tool, txt, isErr, companionActTool, companionPhonePutdownTool)
 		}
 		txt, isErr = invokeCompanionTestTool(t, s, "call", map[string]any{"tool": blocked.tool, "arguments": blocked.args})
-		if !isErr || !strings.Contains(txt, `"posture_locked"`) || !strings.Contains(txt, companionPhonePutdownTool) {
-			t.Fatalf("call(%s) on phone = (%q, isErr=%v), want posture_locked naming %s", blocked.tool, txt, isErr, companionPhonePutdownTool)
+		if !isErr || !strings.Contains(txt, `"posture_locked"`) || !strings.Contains(txt, companionActTool) || strings.Contains(txt, companionPhonePutdownTool) {
+			t.Fatalf("call(%s) on phone = (%q, isErr=%v), want posture_locked naming %s (not hidden %s)", blocked.tool, txt, isErr, companionActTool, companionPhonePutdownTool)
 		}
 	}
 	s.hostedKey = ""
@@ -460,7 +469,8 @@ func TestCompanionMarkerScopingRegression(t *testing.T) {
 	}
 
 	// Tier-2 companion-work never gets the badge, never gets any companion.* tool,
-	// and never gets session.request_hire; it DOES get delegation.report.
+	// and never gets session.request_hire; delegation.report is hidden from discovery
+	// as a deprecated T0 alias while remaining callable.
 	s.hostedKey = workKey
 	txt, isErr = invokeCompanionTestTool(t, s, "runtime.read", map[string]any{})
 	if isErr || strings.Contains(txt, "[phone buzz:") {
@@ -476,8 +486,16 @@ func TestCompanionMarkerScopingRegression(t *testing.T) {
 			t.Fatalf("companion-work reached %q: %+v", hidden, resp)
 		}
 	}
-	if !workDisc[delegationReportTool] {
-		t.Fatalf("companion-work discovery missing %s", delegationReportTool)
+	if workDisc[delegationReportTool] {
+		t.Fatalf("companion-work discovery leaked deprecated %s", delegationReportTool)
+	}
+	if txt, isErr := invokeCompanionTestTool(t, s, delegationReportTool, map[string]any{
+		"session_key":   workKey,
+		"delegation_id": "del-1",
+		"status":        "done",
+		"result":        "ok",
+	}); isErr || !strings.Contains(txt, `"deprecated":true`) {
+		t.Fatalf("companion-work %s dispatch = (%q, isErr=%v), want deprecated T0 alias response", delegationReportTool, txt, isErr)
 	}
 	// Verify bodyEntry still does not expose delegation.report.
 	bodyDisc := discoveryToolNames(s.callDiscoveryTools(bodyKey, bodyEntry, true))

@@ -46,7 +46,13 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	if wait <= 0 {
 		wait = DefaultLockWait
 	}
+	reportProgress := func(stage string) {
+		if opts.OnStartupProgress != nil {
+			opts.OnStartupProgress(stage)
+		}
+	}
 	lock := flock.New(filepath.Join(opts.Dir, lockFileName))
+	reportProgress("lock")
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	locked, err := lock.TryLockContext(ctx, lockRetryDelay)
 	cancel()
@@ -92,6 +98,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 
 	// Open the single daemon-owned SQLite metadata store under dashboard.lock
 	// (2122) and run the one-time legacy cutover (2125, 2135, 2136).
+	reportProgress("metadata")
 	metaPhase := wsstate.BeginStartupPhase()
 	openedMeta, err := wsmeta.Open(opts.Dir, wsmeta.Options{})
 	metaPhase.Log(logw, "dashboard", "wsmeta.Open")
@@ -139,6 +146,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		metaSnap = snap
 	}
 
+	reportProgress("subsystems")
 	listener, err := listen(bindHostFor(opts), portCandidates(opts.Dir, opts.Port))
 	if err != nil {
 		return nil, err
@@ -510,6 +518,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	}
 	// The runner takes its change hook before the first request can reach
 	// it.
+	reportProgress("agents")
 	d.startAgents(accepting)
 	if opts.OnAgentsReady != nil {
 		opts.OnAgentsReady(d)
@@ -553,6 +562,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		return nil, fmt.Errorf("write minor floor: %w", err)
 	}
 	d.registerConfigNotify()
+	reportProgress("server")
 	endpointPhase := wsstate.BeginStartupPhase()
 	endpointErr := writeEndpoint(opts.Dir, d.endpoint)
 	endpointPhase.Log(logw, "dashboard", "writeEndpoint")

@@ -11,9 +11,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -439,9 +441,21 @@ func TestWSViewAssetsArePublicExactNames(t *testing.T) {
 }
 
 func TestCompactMessengerThemeFirstPaint(t *testing.T) {
-	f := startPageFixture(t)
+	// One immutable backend injected before start: the first-accept
+	// reloadAgentGlobalConfig goroutine reads d.config unsynchronized, so the
+	// theme varies through an atomic the LoadCompanion callback reads instead.
+	var theme atomic.Value
+	theme.Store("")
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{
+			Options: wsconfig.Options{ConfigHome: t.TempDir()},
+			LoadCompanion: func() (CompanionConfig, error) {
+				return CompanionConfig{MessengerTheme: theme.Load().(string)}, nil
+			},
+		}
+	})
 	for _, value := range []string{"mint", "future", ""} {
-		f.d.config = &ConfigBackend{LoadCompanion: func() (CompanionConfig, error) { return CompanionConfig{MessengerTheme: value}, nil }}
+		theme.Store(value)
 		if err := f.d.refreshCompanion(); err != nil {
 			t.Fatal(err)
 		}

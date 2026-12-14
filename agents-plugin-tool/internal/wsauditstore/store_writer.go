@@ -24,6 +24,15 @@ func (s *Store) run() {
 		idleTick = t.C
 	}
 	for {
+		// Non-blocking self-wake: if a previous retention slice paused with
+		// work still pending, resume on the next turn without stranding even
+		// when no further writes arrive and both timers are disabled.
+		if s.hasPendingRetention() {
+			select {
+			case s.wake <- struct{}{}:
+			default:
+			}
+		}
 		select {
 		case <-s.wake:
 		case <-tick:
@@ -31,6 +40,7 @@ func (s *Store) run() {
 		case <-idleTick:
 			s.evictIdleRings(true, nil)
 		}
+		ranSlice := false
 		for {
 			batch := s.take()
 			if len(batch) == 0 {
@@ -44,7 +54,9 @@ func (s *Store) run() {
 					i++
 				}
 			}
-			s.runRetention()
+			if s.runRetention() {
+				ranSlice = true
+			}
 			// A steady stream of work must not starve retention or idle
 			// handle eviction: ticks that came due run between batches.
 			select {
@@ -62,11 +74,22 @@ func (s *Store) run() {
 			s.logf("dropped %d audit events: write queue full", n)
 		}
 		s.flushPending()
-		s.runRetention()
+		if s.isClosed() {
+			s.drainRetention()
+			if s.opts.MaxLoadedRings > 0 && s.loadedCount() > s.opts.MaxLoadedRings {
+				s.evictIdleRings(false, nil)
+			}
+			s.shutdown()
+			return
+		}
+		if !ranSlice {
+			s.runRetention()
+		}
 		if s.opts.MaxLoadedRings > 0 && s.loadedCount() > s.opts.MaxLoadedRings {
 			s.evictIdleRings(false, nil)
 		}
 		if s.isClosed() {
+			s.drainRetention()
 			s.shutdown()
 			return
 		}
@@ -120,6 +143,12 @@ func (s *Store) handle(j job) {
 	case jobAppend:
 		_ = s.appendEvent(j.ev, j.id, j.rec, false)
 	case jobCheckpoint:
+		if j.cancelState != nil && !j.cancelState.CompareAndSwap(jobStateQueued, jobStateRunning) {
+			return
+		}
+		if s.opts.checkpointClaimed != nil {
+			s.opts.checkpointClaimed()
+		}
 		res.err = s.appendEvent(j.ev, j.id, j.rec, true)
 		if res.err == nil {
 			s.finalize(j.session, j.id.Source, j.id.Seq)
@@ -169,7 +198,7 @@ func (s *Store) handle(j job) {
 		}
 	case jobBarrier:
 		s.flushPending()
-		s.runRetention()
+		s.drainRetention()
 		if j.fn != nil {
 			j.fn()
 		}

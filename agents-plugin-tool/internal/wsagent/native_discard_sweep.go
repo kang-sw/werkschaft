@@ -106,7 +106,7 @@ func (r *Runner) buildProtectedNativeSessionCensus(ctx context.Context) (map[str
 		return nil, false
 	}
 	protected := map[string]map[string]bool{}
-	seen := map[string]Record{}
+	seen := map[string]struct{}{}
 	var convs []*conv
 	var records []Record
 	cold := map[string]closedSummary{}
@@ -130,7 +130,7 @@ func (r *Runner) buildProtectedNativeSessionCensus(ctx context.Context) (map[str
 	}
 	r.mu.Unlock()
 	add := func(rec Record, live bool) {
-		seen[rec.ReplyID] = rec
+		seen[rec.ReplyID] = struct{}{}
 		if rec.SessionID == "" || !(live || parked[rec.ReplyID] || rec.HolderID != "" ||
 			rec.ClosedAt == "" && rec.HandedOffAt != "" || !rec.nativeDiscardedForClose()) {
 			return
@@ -147,18 +147,24 @@ func (r *Runner) buildProtectedNativeSessionCensus(ctx context.Context) (map[str
 		add(rec, false)
 	}
 	if r.meta != nil {
-		rows, err := r.meta.Records(ctx)
+		census, err := r.meta.ProtectedNativeSessionRefs(ctx)
 		if err != nil {
 			r.orphanSweepWarning("wsmeta records: %v", err)
 			return nil, false
 		}
-		for id, row := range rows {
-			rec, err := decodeRecord("sqlite agent record", id, row.JSON)
-			if err != nil {
-				r.orphanSweepWarning("wsmeta record %s: %v", id, err)
-				return nil, false
-			}
-			add(rec, false)
+		for _, id := range census.KnownIDs {
+			seen[id] = struct{}{}
+		}
+		for _, ref := range census.Refs {
+			add(Record{
+				ReplyID:           ref.ReplyID,
+				Backend:           ref.Backend,
+				SessionID:         ref.SessionID,
+				HolderID:          ref.HolderID,
+				ClosedAt:          ref.ClosedAt,
+				HandedOffAt:       ref.HandedOffAt,
+				NativeDiscardedAt: ref.NativeDiscardedAt,
+			}, false)
 		}
 	}
 	if r.durableRecords != nil {
@@ -205,6 +211,11 @@ func (r *Runner) buildProtectedNativeSessionCensus(ctx context.Context) (map[str
 		if !entry.IsDir() {
 			continue
 		}
+		// SQLite and resident records already supplied this identity. Missing
+		// sidecars are normal after the metadata cutover.
+		if _, known := seen[entry.Name()]; known {
+			continue
+		}
 		dir := filepath.Join(sessions, entry.Name())
 		regPath := filepath.Join(dir, "registration.json")
 		raw, err := wsstate.ReadFileOnce(regPath)
@@ -217,11 +228,6 @@ func (r *Runner) buildProtectedNativeSessionCensus(ctx context.Context) (map[str
 			return nil, false
 		}
 		if err == nil && !reg.Agent && !reg.Hosted {
-			continue
-		}
-		// SQLite and resident records already supplied this identity. Missing
-		// sidecars are normal after the metadata cutover.
-		if _, known := seen[entry.Name()]; known {
 			continue
 		}
 		// Unknown legacy projections remain a protection source. A sweep must

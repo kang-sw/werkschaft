@@ -22,6 +22,7 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 	defer a.mu.Unlock()
 	release := a.lane([]string{id})
 	defer release()
+	defer a.invalidate(id)
 	if err := a.recoverID(ctx, id); err != nil {
 		return false, err
 	}
@@ -108,6 +109,7 @@ func (a *sessionArchive) recoverIntent(ctx context.Context, in wsmeta.ArchiveInt
 		return ErrArchiveMissing
 	}
 	id := in.ReplyID
+	defer a.invalidate(id)
 	hot, cold := SessionDir(a.dir, id), ArchivedSessionDir(a.dir, in.BucketDate, id)
 	h, c := archiveExists(hot), archiveExists(cold)
 	rows, err := a.meta.CatalogGet(ctx, []string{id})
@@ -259,8 +261,9 @@ func (a *sessionArchive) reconcileOne(ctx context.Context, id string, listed boo
 		retention = a.daemon.sessionRetention()
 	}
 	if r.ExpiryClass != "" && r.ExpiryBasisAt > 0 && time.UnixMilli(r.ExpiryBasisAt).Add(retention).Before(a.now()) {
+		err := a.meta.CatalogDelete(ctx, []string{id})
 		a.invalidate(id)
-		return a.meta.CatalogDelete(ctx, []string{id})
+		return err
 	}
 	r.Location = wsmeta.ArchiveMissing
 	return a.put(ctx, r)

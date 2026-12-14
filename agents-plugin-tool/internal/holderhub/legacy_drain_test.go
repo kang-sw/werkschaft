@@ -88,7 +88,7 @@ func startRecordedHolder(t *testing.T, root, idDigit, hashDigit, kind string) dr
 // spawning connection closes, leaving the child for the next daemon's census.
 func orphanedChild(t *testing.T, holder drainHolder) string {
 	t.Helper()
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	c, err := core.Dial(ctx, holder.svc.Endpoint())
 	if err != nil {
@@ -177,7 +177,7 @@ func listed(l wsholder.Listing, id string) bool {
 
 func discoveredIDs(t *testing.T, root, kind string) []string {
 	t.Helper()
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	records, err := core.Discover(ctx, core.DiscoveryOptions{Kind: kind, CacheDir: root})
 	if err != nil {

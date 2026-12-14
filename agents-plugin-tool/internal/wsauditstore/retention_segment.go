@@ -66,30 +66,38 @@ func (s *Store) retentionRecoveryPointWithTail(info *sessionInfo, alive bool, se
 		}
 		// Header probes alone cannot prove the latest boundary is readable. Do
 		// not trim an older recovery point when the tail's full read fails.
-		tail := s.recoverHistoryTail(info, filepath.Join(s.opts.Root, info.dir))
+		tail := s.recoverHistoryTailMetadata(info, filepath.Join(s.opts.Root, info.dir))
 		if tail == nil {
 			return state, errors.New("cannot read the recovery tail; nothing removed")
 		}
 		state.rawData = len(tail.segs) > 1 || (len(tail.segs) == 1 && tail.segs[0].content)
 		tail.retire()
 	}
-	var seqs []uint64
+	var rawSegs []retainedSegment
 	for _, seg := range entries {
 		if seg.raw {
-			seqs = append(seqs, seg.id.seq)
+			rawSegs = append(rawSegs, seg)
 		}
 	}
-	sort.Slice(seqs, func(i, j int) bool { return seqs[i] > seqs[j] })
+	sort.Slice(rawSegs, func(i, j int) bool { return rawSegs[i].id.seq > rawSegs[j].id.seq })
 	// Older headers are not probed here: freezeSegment revalidates each victim
 	// with validateRawHeader; evictRetainedSegment uses readableArchiveSource.
 	var keep uint64
-	for _, seq := range seqs {
-		head, err := readHead(filepath.Join(s.opts.Root, info.dir, segmentName(seq)), int(HeaderBound)+1)
+	for _, seg := range rawSegs {
+		if sealed.keepRAW != 0 && seg.id.seq == sealed.keepRAW {
+			keep = seg.id.seq
+			break
+		}
+		if _, ok := info.cachedRawHeader(seg); ok {
+			keep = seg.id.seq
+			break
+		}
+		head, err := readHead(filepath.Join(s.opts.Root, info.dir, segmentName(seg.id.seq)), int(HeaderBound)+1)
 		if err != nil {
 			return state, err
 		}
 		if completeHeader(head) {
-			keep = seq
+			keep = seg.id.seq
 			break
 		}
 	}
@@ -203,9 +211,9 @@ func (i *segmentInventory) forgetArchive(id segmentIdentity, name string) int64 
 		seg.archiveName = seg.archiveCopies[0].name
 	}
 	if !seg.raw && seg.archiveName == "" {
-		delete(i.entries, id)
+		i.deleteEntry(id)
 	} else {
-		i.entries[id] = seg
+		i.putEntry(seg)
 	}
 	i.changed(id.dir)
 	return size

@@ -35,6 +35,7 @@ test('repeated tags with one shell revision fetch signed runtime payloads and ex
   // on real time: the auto clock would otherwise advance 15 minutes while
   // those streams are still making progress. Lifecycle waits stay simulated.
   const timers = {
+    // testwait:allow archive verification real-time watchdog timer fixture
     setTimeout(fn, ms) { return ms === 15 * 60 * 1000 ? setTimeout(fn, ms) : clock.timers.setTimeout(fn, ms); },
     clearTimeout(id) { if (typeof id === 'object') clearTimeout(id); else clock.timers.clearTimeout(id); },
   };

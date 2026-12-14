@@ -1,11 +1,22 @@
 package wsgit
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDiffArgsAppendsPathFiltersAfterDoubleDash(t *testing.T) {
@@ -302,5 +313,356 @@ func TestClientLogFiltersByPath(t *testing.T) {
 	}
 	if len(result.Commits) != 1 || result.Commits[0].Subject != "chosen.txt" || !reflect.DeepEqual(result.Paths, []string{"chosen.txt"}) {
 		t.Fatalf("result = %#v", result)
+	}
+}
+
+func TestMain(m *testing.M) {
+	if mode := os.Getenv("WS_TEST_WSGIT_HELPER"); mode != "" {
+		os.Exit(runWSGitHelper(mode))
+	}
+	os.Exit(m.Run())
+}
+
+func runWSGitHelper(mode string) int {
+	blockUntilKilled := func() int {
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			return 2
+		}
+		defer pr.Close()
+		defer pw.Close()
+		var buf [1]byte
+		_, _ = pr.Read(buf[:])
+		return 0
+	}
+
+	switch mode {
+	case "payload-block":
+		chunk := strings.Repeat("PAYLOAD_MARKER_", 256) + "\n"
+		for i := 0; i < 70; i++ {
+			if _, err := os.Stdout.WriteString(chunk); err != nil {
+				return 1
+			}
+		}
+		if ready := os.Getenv("WS_TEST_WSGIT_READY"); ready != "" {
+			if err := os.WriteFile(ready, []byte("ready\n"), 0o644); err != nil {
+				return 1
+			}
+		}
+		return blockUntilKilled()
+	case "exit1-diagnostic":
+		fmt.Fprintln(os.Stdout, "boom diagnostic")
+		return 1
+	case "stream-normal":
+		fmt.Fprint(os.Stdout, "chunk-1\n")
+		fmt.Fprint(os.Stdout, "chunk-2\n")
+		return 0
+	case "stream-first-block":
+		fmt.Fprint(os.Stdout, "FIRST_LINE\n")
+		return blockUntilKilled()
+	case "stream-payload-block":
+		fmt.Fprint(os.Stdout, "STREAM_PAYLOAD\n")
+		return blockUntilKilled()
+	case "stream-oversized-stderr":
+		fmt.Fprint(os.Stderr, "STDERR_PREFIX:"+strings.Repeat("e", 33<<10)+"\n")
+		return 1
+	default:
+		return 2
+	}
+}
+
+func newWSGitHelperRunner(t *testing.T, mode, readyPath string) ExecRunner {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		exe = os.Args[0]
+	}
+	binDir := t.TempDir()
+	name := "git"
+	if runtime.GOOS == "windows" {
+		name = "git.exe"
+	}
+	dst := filepath.Join(binDir, name)
+	if err := os.Link(exe, dst); err != nil {
+		srcFile, err := os.Open(exe)
+		if err != nil {
+			t.Fatalf("open test binary: %v", err)
+		}
+		defer srcFile.Close()
+		dstFile, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+		if err != nil {
+			t.Fatalf("create helper binary: %v", err)
+		}
+		if _, err := io.Copy(dstFile, srcFile); err != nil {
+			_ = dstFile.Close()
+			t.Fatalf("copy helper binary: %v", err)
+		}
+		if err := dstFile.Close(); err != nil {
+			t.Fatalf("close helper binary: %v", err)
+		}
+	}
+
+	var baseEnv []string
+	hasPATHEXT := false
+	for _, entry := range os.Environ() {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(k, "PATH") {
+			continue
+		}
+		if strings.EqualFold(k, "PATHEXT") {
+			hasPATHEXT = true
+		}
+		baseEnv = append(baseEnv, entry)
+	}
+	baseEnv = append(baseEnv, "PATH="+binDir)
+	if !hasPATHEXT {
+		baseEnv = append(baseEnv, "PATHEXT=.EXE")
+	}
+
+	extraEnv := []string{"WS_TEST_WSGIT_HELPER=" + mode}
+	if readyPath != "" {
+		extraEnv = append(extraEnv, "WS_TEST_WSGIT_READY="+readyPath)
+	}
+	return ExecRunner{
+		Environ: func() []string { return baseEnv },
+		Env:     extraEnv,
+	}
+}
+
+func TestExecRunnerRunGitMidRunCancel(t *testing.T) {
+	readyPath := filepath.Join(t.TempDir(), "ready")
+	runner := newWSGitHelperRunner(t, "payload-block", readyPath)
+	repo := t.TempDir()
+
+	waitCtx, waitCancel := wstestutil.WaitContext(t)
+	defer waitCancel()
+	ctx, cancel := context.WithCancel(waitCtx)
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, err := runner.RunGit(ctx, repo, "log")
+		errCh <- err
+	}()
+
+	wstestutil.Wait(t, "helper emitted payload and ready file", func() (bool, string) {
+		data, err := os.ReadFile(readyPath)
+		return err == nil && string(data) == "ready\n", fmt.Sprintf("err=%v len=%d", err, len(data))
+	})
+
+	cancel()
+	wstestutil.WaitSignal(t, "RunGit return after cancel", done)
+
+	err := <-errCh
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(err.Error()) >= 4096 {
+		t.Fatalf("error too large (%d bytes): %s", len(err.Error()), err.Error()[:256])
+	}
+	if strings.Contains(err.Error(), "PAYLOAD_MARKER_") {
+		t.Fatalf("canceled RunGit error leaked stdout payload: %v", err)
+	}
+}
+
+func TestExecRunnerRunGitDeadline(t *testing.T) {
+	runner := newWSGitHelperRunner(t, "payload-block", "")
+	ctx, cancel := wstestutil.ShortTimeoutContext(t, 200*time.Millisecond)
+	defer cancel()
+
+	_, err := runner.RunGit(ctx, t.TempDir(), "log")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	if len(err.Error()) >= 4096 {
+		t.Fatalf("error too large (%d bytes)", len(err.Error()))
+	}
+	if strings.Contains(err.Error(), "PAYLOAD_MARKER_") {
+		t.Fatalf("deadline RunGit error leaked stdout payload: %v", err)
+	}
+}
+
+func TestExecRunnerRunGitFailurePreservesFormat(t *testing.T) {
+	runner := newWSGitHelperRunner(t, "exit1-diagnostic", "")
+	_, err := runner.RunGit(context.Background(), t.TempDir(), "status")
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("unexpected cancellation error: %v", err)
+	}
+	if !strings.HasPrefix(err.Error(), "git status: ") || !strings.Contains(err.Error(), "exit status 1: boom diagnostic") {
+		t.Fatalf("unexpected error format: %q", err.Error())
+	}
+}
+
+func TestExecRunnerStreamGitNormal(t *testing.T) {
+	runner := newWSGitHelperRunner(t, "stream-normal", "")
+	var buf bytes.Buffer
+	err := runner.StreamGit(context.Background(), t.TempDir(), func(rd io.Reader) error {
+		_, copyErr := io.Copy(&buf, rd)
+		return copyErr
+	}, "log")
+	if err != nil {
+		t.Fatalf("StreamGit error = %v", err)
+	}
+	if got := buf.String(); got != "chunk-1\nchunk-2\n" {
+		t.Fatalf("streamed = %q, want %q", got, "chunk-1\nchunk-2\n")
+	}
+}
+
+func TestExecRunnerStreamGitEarlyStop(t *testing.T) {
+	runner := newWSGitHelperRunner(t, "stream-first-block", "")
+	repo := t.TempDir()
+
+	waitCtx, waitCancel := wstestutil.WaitContext(t)
+	defer waitCancel()
+
+	errCh := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		errCh <- runner.StreamGit(waitCtx, repo, func(rd io.Reader) error {
+			line, readErr := bufio.NewReader(rd).ReadString('\n')
+			if readErr != nil {
+				return readErr
+			}
+			if line != "FIRST_LINE\n" {
+				return fmt.Errorf("unexpected line %q", line)
+			}
+			return ErrStopStream
+		}, "log")
+	}()
+
+	wstestutil.WaitSignal(t, "StreamGit early stop", done)
+	if err := <-errCh; err != nil {
+		t.Fatalf("StreamGit early stop err = %v, want nil", err)
+	}
+}
+
+func TestExecRunnerStreamGitCancelAndDeadline(t *testing.T) {
+	t.Run("cancel", func(t *testing.T) {
+		runner := newWSGitHelperRunner(t, "stream-payload-block", "")
+		waitCtx, waitCancel := wstestutil.WaitContext(t)
+		defer waitCancel()
+		ctx, cancel := context.WithCancel(waitCtx)
+		defer cancel()
+
+		err := runner.StreamGit(ctx, t.TempDir(), func(rd io.Reader) error {
+			br := bufio.NewReader(rd)
+			line, readErr := br.ReadString('\n')
+			if readErr != nil {
+				return readErr
+			}
+			if line != "STREAM_PAYLOAD\n" {
+				return fmt.Errorf("unexpected line %q", line)
+			}
+			cancel()
+			_, copyErr := io.Copy(io.Discard, br)
+			return copyErr
+		}, "log")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if strings.Contains(err.Error(), "STREAM_PAYLOAD") {
+			t.Fatalf("canceled StreamGit error leaked payload: %v", err)
+		}
+	})
+
+	t.Run("deadline", func(t *testing.T) {
+		runner := newWSGitHelperRunner(t, "stream-payload-block", "")
+		ctx, cancel := wstestutil.ShortTimeoutContext(t, 200*time.Millisecond)
+		defer cancel()
+
+		err := runner.StreamGit(ctx, t.TempDir(), func(rd io.Reader) error {
+			br := bufio.NewReader(rd)
+			line, readErr := br.ReadString('\n')
+			if readErr != nil {
+				return readErr
+			}
+			if line != "STREAM_PAYLOAD\n" {
+				return fmt.Errorf("unexpected line %q", line)
+			}
+			_, copyErr := io.Copy(io.Discard, br)
+			return copyErr
+		}, "log")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		}
+		if strings.Contains(err.Error(), "STREAM_PAYLOAD") {
+			t.Fatalf("deadline StreamGit error leaked payload: %v", err)
+		}
+	})
+}
+
+func TestExecRunnerStreamGitOversizedStderrCapped(t *testing.T) {
+	runner := newWSGitHelperRunner(t, "stream-oversized-stderr", "")
+	err := runner.StreamGit(context.Background(), t.TempDir(), nil, "log")
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if len(err.Error()) >= 12<<10 {
+		t.Fatalf("error length = %d, want < %d", len(err.Error()), 12<<10)
+	}
+	if !strings.Contains(err.Error(), "STDERR_PREFIX:") || !strings.Contains(err.Error(), "exit status 1") {
+		t.Fatalf("missing expected prefix or exit status in %q", err.Error()[:min(256, len(err.Error()))])
+	}
+}
+
+func TestExecRunnerStreamGitCustomHook(t *testing.T) {
+	type ctxKey struct{}
+	callerCtx := context.WithValue(context.Background(), ctxKey{}, "marker")
+
+	var called bool
+	var gotCtx context.Context
+	var gotHasCancel bool
+	var gotCmd *exec.Cmd
+	var gotArgs []string
+	var gotConsumed string
+
+	runner := ExecRunner{
+		Stream: func(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, args []string, consume func(io.Reader) error) error {
+			called = true
+			gotCtx = ctx
+			gotHasCancel = cancel != nil
+			gotCmd = cmd
+			gotArgs = append([]string(nil), args...)
+			if consume == nil {
+				return errors.New("nil consume")
+			}
+			return consume(strings.NewReader("hook-ok"))
+		},
+	}
+
+	err := runner.StreamGit(callerCtx, t.TempDir(), func(rd io.Reader) error {
+		b, readErr := io.ReadAll(rd)
+		gotConsumed = string(b)
+		return readErr
+	}, "status", "--short")
+	if err != nil {
+		t.Fatalf("StreamGit error = %v", err)
+	}
+	if !called {
+		t.Fatal("custom Stream hook was not called")
+	}
+	if gotCtx != callerCtx {
+		t.Fatalf("hook ctx = %v, want callerCtx %v", gotCtx, callerCtx)
+	}
+	if !gotHasCancel {
+		t.Fatal("hook received nil cancel func")
+	}
+	if gotCmd == nil {
+		t.Fatal("hook received nil *exec.Cmd")
+	}
+	if !reflect.DeepEqual(gotArgs, []string{"status", "--short"}) {
+		t.Fatalf("hook args = %#v, want [status --short]", gotArgs)
+	}
+	if gotConsumed != "hook-ok" {
+		t.Fatalf("consumed = %q, want %q", gotConsumed, "hook-ok")
 	}
 }

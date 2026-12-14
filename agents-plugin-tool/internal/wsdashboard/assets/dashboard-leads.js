@@ -584,6 +584,7 @@
       });
     }
     if (name === "head" || name === "convlive") refresh = leadStateChanged();
+    if (name === "head" && lead.st) composerSync(lead.st);
     if (handedPage && !hostedPage) {
       if (name === "head" && !refresh) leadFetch();
       return;
@@ -892,8 +893,12 @@
       // rollback keeps the slug and the carrier, so the badge comes back.
       var bb = window.WsBundleBadge, src = $("head-hb");
       var bundle = composerRequest || harnessSwitchingIds.has(st.id) ? "" : String(st.tier_bundle || "");
+      var tier = bundle ? String(st.tier_bundle_tier || "") : "";
+      var backend = String(st.backend || "");
       var cur = bb && bundle && src ? bb.carried(src) : null;
-      if (emblem && bb) bb.sync(emblem, bundle, cur && cur.slug === bundle ? cur : null, bundle ? wsT("js.hb.bundle.title", bundle, st.backend || "") : "");
+      var srcBackend = src ? src.getAttribute("data-h") : null;
+      var matched = !!(cur && cur.slug === bundle && String(cur.tier || "") === tier && (srcBackend === null || srcBackend === backend));
+      if (emblem && bb) bb.sync(emblem, bundle, matched ? cur : null, bundle ? wsT("js.hb.bundle.title", bundle, backend) : "", tier);
     }
     if (gone || !can) harnessPopoverClose(false);
     else harnessPopoverDraw();
