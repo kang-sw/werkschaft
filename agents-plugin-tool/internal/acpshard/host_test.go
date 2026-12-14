@@ -1612,3 +1612,100 @@ func TestMuxHostPhysicalWriteErrorReleasesActiveSessions(t *testing.T) {
 		t.Fatal("expected Start after physical write error to fail")
 	}
 }
+
+type chunkedReader struct {
+	data  []byte
+	chunk int
+}
+
+func (r *chunkedReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	n := len(r.data)
+	if r.chunk > 0 && n > r.chunk {
+		n = r.chunk
+	}
+	if n > len(p) {
+		n = len(p)
+	}
+	copy(p[:n], r.data[:n])
+	r.data = r.data[n:]
+	return n, nil
+}
+
+func TestReadBoundedLinesBufferReleaseAndSemantics(t *testing.T) {
+	t.Run("reset_accum_threshold", func(t *testing.T) {
+		if got := resetLineAccum(nil); got != nil {
+			t.Fatalf("resetLineAccum(nil) = %v, want nil", got)
+		}
+		small := make([]byte, 128, defaultReadLineBufBytes)
+		gotSmall := resetLineAccum(small)
+		if len(gotSmall) != 0 || cap(gotSmall) != defaultReadLineBufBytes {
+			t.Fatalf("resetLineAccum(small) len=%d cap=%d, want len=0 cap=%d", len(gotSmall), cap(gotSmall), defaultReadLineBufBytes)
+		}
+		large := make([]byte, 128, defaultReadLineBufBytes+1)
+		gotLarge := resetLineAccum(large)
+		if gotLarge != nil || cap(gotLarge) != 0 {
+			t.Fatalf("resetLineAccum(large) = (len=%d cap=%d), want nil", len(gotLarge), cap(gotLarge))
+		}
+	})
+
+	t.Run("fragmented_large_oversize_discard_and_small_lines", func(t *testing.T) {
+		const maxLine = 256 << 10
+		largeLine := strings.Repeat("L", (192<<10)+17)
+		oversizeLine := strings.Repeat("O", (300<<10)+11)
+
+		var input bytes.Buffer
+		input.WriteString("small-before\r\n")
+		input.WriteString(largeLine)
+		input.WriteString("\r\n")
+		input.WriteString(oversizeLine)
+		input.WriteByte('\n')
+		input.WriteString("small-after-1\r\n")
+		input.WriteString("small-after-2\n")
+		input.WriteString("eof-tail\r")
+
+		var lines []string
+		oversizes := 0
+		readBoundedLines(
+			&chunkedReader{data: input.Bytes(), chunk: 20 << 10},
+			maxLine,
+			func(line []byte) { lines = append(lines, string(line)) },
+			func() { oversizes++ },
+		)
+
+		if oversizes != 1 {
+			t.Fatalf("oversizes = %d, want 1", oversizes)
+		}
+		want := []string{"small-before", largeLine, "small-after-1", "small-after-2", "eof-tail"}
+		if !slices.Equal(lines, want) {
+			t.Fatalf("lines count=%d (want %d); mismatch at content", len(lines), len(want))
+		}
+	})
+
+	t.Run("oversize_final_fragment_and_eof_discard", func(t *testing.T) {
+		const maxLine = 70 << 10
+		var input bytes.Buffer
+		input.WriteString(strings.Repeat("A", 72<<10))
+		input.WriteByte('\n')
+		input.WriteString("ok-crlf\r\n")
+		input.WriteString(strings.Repeat("B", 80<<10))
+
+		var lines []string
+		oversizes := 0
+		readBoundedLines(
+			&chunkedReader{data: input.Bytes(), chunk: 16 << 10},
+			maxLine,
+			func(line []byte) { lines = append(lines, string(line)) },
+			func() { oversizes++ },
+		)
+
+		if oversizes != 2 {
+			t.Fatalf("oversizes = %d, want 2", oversizes)
+		}
+		if want := []string{"ok-crlf"}; !slices.Equal(lines, want) {
+			t.Fatalf("lines = %v, want %v", lines, want)
+		}
+	})
+}

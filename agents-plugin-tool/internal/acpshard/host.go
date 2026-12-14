@@ -27,6 +27,7 @@ const (
 	defaultMaxHostLineBytes  = 16 << 20
 	defaultMaxDiagLineBytes  = 16 << 10
 	defaultMaxDiagBytes      = 1 << 20
+	defaultReadLineBufBytes  = 64 << 10
 	hostDrainFlushGrace      = 50 * time.Millisecond
 	hostTermGrace            = 500 * time.Millisecond
 	hostOutputDrainCutoff    = 2 * time.Second
@@ -874,8 +875,15 @@ func writeFull(w io.Writer, data []byte) error {
 	return nil
 }
 
+func resetLineAccum(accum []byte) []byte {
+	if cap(accum) > defaultReadLineBufBytes {
+		return nil
+	}
+	return accum[:0]
+}
+
 func readBoundedLines(r io.Reader, maxLine int, onLine func([]byte), onOversize func()) {
-	br := bufio.NewReaderSize(r, 64<<10)
+	br := bufio.NewReaderSize(r, defaultReadLineBufBytes)
 	var accum []byte
 	discarding := false
 
@@ -884,14 +892,14 @@ func readBoundedLines(r io.Reader, maxLine int, onLine func([]byte), onOversize 
 		if err == nil {
 			if discarding {
 				discarding = false
-				accum = accum[:0]
+				accum = resetLineAccum(accum)
 				if onOversize != nil {
 					onOversize()
 				}
 				continue
 			}
 			if len(accum)+len(frag) > maxLine {
-				accum = accum[:0]
+				accum = resetLineAccum(accum)
 				if onOversize != nil {
 					onOversize()
 				}
@@ -900,7 +908,7 @@ func readBoundedLines(r io.Reader, maxLine int, onLine func([]byte), onOversize 
 			} else {
 				accum = append(accum, frag...)
 				onLine(bytes.TrimRight(accum, "\r\n"))
-				accum = accum[:0]
+				accum = resetLineAccum(accum)
 			}
 			continue
 		}
@@ -910,7 +918,7 @@ func readBoundedLines(r io.Reader, maxLine int, onLine func([]byte), onOversize 
 				continue
 			}
 			if len(accum)+len(frag) > maxLine {
-				accum = accum[:0]
+				accum = resetLineAccum(accum)
 				discarding = true
 				continue
 			}
