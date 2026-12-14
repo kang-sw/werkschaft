@@ -95,11 +95,12 @@ func TestWhiteboardNudgeWarmSplitPassZeroStatsZeroReads(t *testing.T) {
 	}
 
 	// Layout changes: split added over legacy takes precedence, and split
-	// removal with legacy retained falls back to the retained legacy record.
+	// removal falls back to legacy. Each legacy resolution attempts the
+	// split file first, then reads the legacy file.
 	layout := nudgeTarget{"split-layout-lead", target.root}
 	nudgeWriteJSON(t, n.dirs().legacyPath(layout.key), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
 	readHook = 0
-	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, layout: {}}) || readHook != 1 {
+	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, layout: {}}) || readHook != 2 {
 		t.Fatalf("legacy layout add: got=%v reads=%d", got, readHook)
 	}
 	nudgeWriteJSON(t, n.dirs().partPath(layout.key, partKey), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleDelegate), Root: target.root})
@@ -114,7 +115,7 @@ func TestWhiteboardNudgeWarmSplitPassZeroStatsZeroReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	readHook = 0
-	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, layout: {}}) || readHook != 1 {
+	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, layout: {}}) || readHook != 2 {
 		t.Fatalf("split removal with legacy retained: got=%v reads=%d", got, readHook)
 	}
 }
