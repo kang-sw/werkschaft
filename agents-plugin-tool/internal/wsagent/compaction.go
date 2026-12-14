@@ -61,13 +61,15 @@ const (
 	retiredSummaryTriggerPath = "retired_summary_restart"
 )
 
-// PendingCompaction holds a carry-forward compaction handoff (for a rotated
-// lead or an in-flight/completed worker resume compaction) until the session
-// completes continuation. Additive top-level member on Record; preserved as
-// unknown by older daemons (T0).
-// RotatedAfterSends records Record.Sends when persisted so a downgrade-reopen
-// (where an older daemon ran newer turns without knowing about
-// PendingCompaction) drops the stale handoff instead of replaying it.
+// PendingCompaction holds a carry-forward compaction handoff (queued lead or
+// worker request, retired-holder summary, or in-flight/completed worker resume
+// compaction) until dispatched or continued. Additive top-level member on
+// Record; preserved as unknown by older daemons (T0). Non-durable queued leads
+// persist Stage=queued with empty Note and RestoreBundle=false so older daemons
+// do not inject a premature continuation on downgrade.
+// RotatedAfterSends records Record.Sends when persisted (refreshed on held
+// sends) so a downgrade-reopen where an older daemon ran newer turns drops the
+// stale handoff instead of replaying it.
 type PendingCompaction struct {
 	Note              string  `json:"note"`
 	RestoreBundle     bool    `json:"restore_bundle,omitempty"`
@@ -186,9 +188,8 @@ func (c *conv) clearPendingCompactionResume() {
 	if pc == nil {
 		return
 	}
-	if pc.Stage == compactStageQueued {
-		if c.compactPending == nil {
-			c.update(func(rec *Record) { rec.PendingCompaction = nil })
+	if c.clearQueuedPendingCompaction() {
+		if c.rec.PendingCompaction == nil {
 			return
 		}
 	} else if !c.rec.Lead && pc.Stage != compactStageCompleted {
@@ -208,34 +209,25 @@ func (c *conv) clearPendingCompactionResume() {
 	})
 }
 
-// clearQueuedPendingCompaction clears a persisted Stage==compactStageQueued
-// record once c.compactPending no longer holds the request.
-func (c *conv) clearQueuedPendingCompaction() {
-	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageQueued && c.compactPending == nil {
-		c.update(func(rec *Record) {
-			if rec.PendingCompaction != nil && rec.PendingCompaction.Stage == compactStageQueued {
-				rec.PendingCompaction = nil
-			}
-		})
+// clearQueuedPendingCompaction reports whether PendingCompaction is a
+// non-durable Stage==compactStageQueued record, clearing it once
+// c.compactPending no longer holds the request.
+func (c *conv) clearQueuedPendingCompaction() bool {
+	pc := c.rec.PendingCompaction
+	if pc == nil || pc.Stage != compactStageQueued || c.r.durableProcess(c.rec.Backend) {
+		return false
 	}
+	if c.compactPending == nil {
+		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+	}
+	return true
 }
 
 // clearDroppedPendingCompaction clears persisted PendingCompaction on drop or
-// failure: a Stage==compactStageQueued record whose request is no longer in
-// c.compactPending (lead or worker), plus non-completed worker records,
-// preserving completed notes and quit-kept retired handoffs.
+// failure: non-durable Stage==compactStageQueued records once c.compactPending
+// is nil, and nonqueued/durable worker records, keeping quit-kept retired handoffs.
 func (c *conv) clearDroppedPendingCompaction() {
-	pc := c.rec.PendingCompaction
-	if pc == nil {
-		return
-	}
-	if pc.Stage == compactStageQueued {
-		if c.compactPending == nil {
-			c.update(func(rec *Record) { rec.PendingCompaction = nil })
-		}
-		return
-	}
-	if c.rec.Lead || pc.Stage == compactStageCompleted || c.quitKeepsRetiredHandoff() {
+	if c.rec.PendingCompaction == nil || c.clearQueuedPendingCompaction() || c.rec.Lead || c.quitKeepsRetiredHandoff() {
 		return
 	}
 	c.update(func(rec *Record) { rec.PendingCompaction = nil })
@@ -1124,7 +1116,8 @@ func (c *conv) recordInferredCompaction(trigger, inferredBy string, preTokens, p
 	rec.recordAuditEvent("", ev)
 }
 
-// compactIdle precedes inbox reads. All crossing/lifecycle state is in memory.
+// compactIdle precedes inbox reads. Crossing and request-only flags stay in
+// memory; queued/retired/completed handoffs mirror PendingCompaction until dispatched or dropped.
 func (c *conv) compactIdle() bool {
 	defer func() {
 		if c.turnDaemonInternal && !c.turn && !c.compacting && !c.compactCommand {
@@ -1195,7 +1188,6 @@ func (c *conv) compactIdle() bool {
 				if err := c.restartProcess(); err != nil {
 					req.err = err
 				}
-				c.clearQueuedPendingCompaction()
 				return false
 			}
 			// A real compaction was coalesced with the persona refresh: refresh
@@ -1204,11 +1196,9 @@ func (c *conv) compactIdle() bool {
 			c.compactPending = nil
 			if err := c.restartProcess(); err != nil {
 				req.err = err
-				c.clearQueuedPendingCompaction()
 				return false
 			}
 			if c.proc == nil {
-				c.clearQueuedPendingCompaction()
 				return false
 			}
 			c.compactPending = req
@@ -1307,8 +1297,8 @@ func (c *conv) compactIdle() bool {
 					c.compactResume, c.compactResumeInternal, c.compactOrigin = false, false, ""
 					c.holdFailedCompaction()
 					c.publishCompaction(false)
+					c.clearQueuedPendingCompaction()
 				}
-				c.clearQueuedPendingCompaction()
 				c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
 				c.releaseHeld()
 				return false
@@ -1372,7 +1362,7 @@ func (c *conv) compactIdle() bool {
 			} else {
 				c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 			}
-		} else if !c.r.durableProcess(c.rec.Backend) {
+		} else {
 			c.clearQueuedPendingCompaction()
 		}
 		return true
@@ -2063,13 +2053,12 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.holdFailedCompaction()
 		c.compactOrigin = ""
 		if pc := c.rec.PendingCompaction; pc != nil {
-			clearQueued := pc.Stage == compactStageQueued && c.compactPending == nil
-			clearWorker := !c.rec.Lead && !c.replaying && pc.Stage != compactStageQueued && pc.Stage != compactStageCompleted
-			if (c.compactCutResume || clearQueued || clearWorker) && !c.quitKeepsRetiredHandoff() {
-				c.compactCutResume = false
+			cut := c.compactCutResume
+			c.compactCutResume = false
+			nonDurableQueued := pc.Stage == compactStageQueued && !c.r.durableProcess(c.rec.Backend)
+			clearNonCut := !c.replaying && ((nonDurableQueued && c.compactPending == nil) || (!nonDurableQueued && !c.rec.Lead))
+			if (cut || clearNonCut) && !c.quitKeepsRetiredHandoff() {
 				c.update(func(rec *Record) { rec.PendingCompaction = nil })
-			} else {
-				c.compactCutResume = false
 			}
 		}
 	case wslive.CompactEnd:
