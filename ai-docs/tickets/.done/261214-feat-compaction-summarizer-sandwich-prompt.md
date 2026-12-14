@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f8003fd58b4c36dc
 sage-review-completeness-reviewed: f8003fd58b4c36dc
+completed: 2026-12-14
 ---
 
 # Add Closing Sandwich Directive and Post-Transcript `<hint>` Placement to Compaction Summarizer Input
