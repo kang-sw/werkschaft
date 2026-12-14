@@ -386,7 +386,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T04:38:09Z"
+        "touched_at": "2026-12-14T05:44:00Z",
+        "impl": {
+          "branch": "impl/develop/fruit-rally-shut"
+        }
       }
     },
     "261214-research-whiteboard-sidecar-agent": {
