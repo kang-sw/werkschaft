@@ -627,28 +627,34 @@ func (r *Runner) resolveTier(caller AgentCaller, tier string) (harness, bare str
 	return
 }
 
-func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness, bare string, mapping wsconfig.AgentTier, bundle string, err error) {
+// bundleOrigin keeps the chosen bundle and optional concrete slot together.
+// The spawn rank can be set even when the bundle has no slots.
+type bundleOrigin struct {
+	slug, slot string
+}
+
+func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness, bare string, mapping wsconfig.AgentTier, bundle bundleOrigin, err error) {
 	resolver := NewTierBindingResolver(caller.Config, r.opts.Backends)
 	raw := strings.ToLower(strings.TrimSpace(tier))
 	if raw == "" {
-		return "", "", mapping, "", r.tierRefusal(caller, resolver, "tier is required")
+		return "", "", mapping, bundle, r.tierRefusal(caller, resolver, "tier is required")
 	}
 	size, directLead := wsconfig.ParseDirectLeadTier(raw)
 	if !directLead {
 		if err := wsconfig.RefuseDynamicTierToken(raw); err != nil {
-			return "", "", mapping, "", r.tierRefusal(caller, resolver, err.Error())
+			return "", "", mapping, bundle, r.tierRefusal(caller, resolver, err.Error())
 		}
 	}
 	switch h, t, dotted := strings.Cut(raw, "."); {
 	case directLead:
 		harness, bare = r.RootLeadHarness(caller), size
 		if harness == "" {
-			return "", "", mapping, "", r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: missing root lead harness context", tier))
+			return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: missing root lead harness context", tier))
 		}
 	case dotted:
 		harness, bare = h, wsconfig.NormalizedTier(t)
 		if IsRetiredDirectTierHarness(harness) && bare != "" {
-			return "", "", mapping, "", r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: harness %q is not registered in this daemon", tier, harness))
+			return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: harness %q is not registered in this daemon", tier, harness))
 		}
 	case wsconfig.NormalizedTier(raw) != "":
 		harness, bare = caller.Harness, wsconfig.NormalizedTier(raw)
@@ -656,7 +662,7 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 		// harness; the rest of the resolution is the routed tier's.
 		res, routed, rerr := r.routeBare(caller, raw)
 		if rerr != nil {
-			return "", "", mapping, "", r.tierRefusal(caller, resolver, rerr.Error())
+			return "", "", mapping, bundle, r.tierRefusal(caller, resolver, rerr.Error())
 		}
 		if routed {
 			if res.Bundle != "" {
@@ -667,7 +673,7 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 	default:
 		aliases, aerr := tierAliases(caller.Config)
 		if aerr != nil {
-			return "", "", mapping, "", aerr
+			return "", "", mapping, bundle, aerr
 		}
 		target, ok := aliases[raw]
 		if !ok {
@@ -676,11 +682,11 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 			// checks only apply at the nodes a walk passes.
 			graph, gerr := r.tierGraph(caller)
 			if gerr != nil {
-				return "", "", mapping, "", gerr
+				return "", "", mapping, bundle, gerr
 			}
 			res, rerr := graph.Resolve(raw, caller.Harness, r.RootLeadHarness(caller))
 			if rerr != nil {
-				return "", "", mapping, "", r.tierRefusal(caller, resolver, rerr.Error())
+				return "", "", mapping, bundle, r.tierRefusal(caller, resolver, rerr.Error())
 			}
 			if res.Bundle != "" {
 				return r.routedBundle(caller, resolver, tier, res)
@@ -689,30 +695,30 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 			break
 		}
 		if err := wsconfig.RefuseDynamicTierToken(target); err != nil {
-			return "", "", mapping, "", r.tierRefusal(caller, resolver, err.Error())
+			return "", "", mapping, bundle, r.tierRefusal(caller, resolver, err.Error())
 		}
 		h, t, _ := strings.Cut(target, ".")
 		harness, bare = h, t
 	}
 	if bare == "" {
-		return "", "", mapping, "", r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q names no tier (small, medium, large, xlarge)", tier))
+		return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q names no tier (small, medium, large, xlarge)", tier))
 	}
 	harness = TierRuntimeHarness(harness)
 	if why := r.spawnableHarness(caller.VerifiedBackend, harness); why != "" {
-		return "", "", mapping, "", r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %s", tier, why))
+		return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %s", tier, why))
 	}
 	mapping, err = resolver.harnessSlot(harness, bare)
 	var noSlot noTierSlotError
 	if errors.As(err, &noSlot) {
-		return "", "", mapping, "", r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %v", tier, err))
+		return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %v", tier, err))
 	}
 	if err != nil {
-		return "", "", mapping, "", err
+		return "", "", mapping, bundle, err
 	}
 	if why := r.workerStartProviderGap(harness, mapping.Provider); why != "" {
-		return "", "", mapping, "", r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %s", tier, why))
+		return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %s", tier, why))
 	}
-	return harness, bare, mapping, "", nil
+	return harness, bare, mapping, bundle, nil
 }
 
 // routeBare resolves raw, a bare size, through the project routing's "bare"
@@ -740,19 +746,19 @@ func (r *Runner) routeBare(caller AgentCaller, raw string) (res wsconfig.TierRes
 // its own model and effort on its harness, after the spawn's availability and
 // provider checks. The returned rank is the resolution's size, or xlarge for a
 // bare bundle name.
-func (r *Runner) routedBundle(caller AgentCaller, resolver *TierBindingResolver, tier string, res wsconfig.TierResolution) (harness, rank string, binding wsconfig.AgentTier, bundle string, err error) {
+func (r *Runner) routedBundle(caller AgentCaller, resolver *TierBindingResolver, tier string, res wsconfig.TierResolution) (harness, rank string, binding wsconfig.AgentTier, bundle bundleOrigin, err error) {
 	harness = TierRuntimeHarness(res.Harness)
 	if why := r.spawnableHarness(caller.VerifiedBackend, harness); why != "" {
-		return "", "", binding, "", r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
+		return "", "", binding, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
 	}
 	binding, err = resolver.Routed(res)
 	if err != nil {
-		return "", "", binding, "", badRequest("tier %q (%s): %v", tier, res.Trace(), err)
+		return "", "", binding, bundle, badRequest("tier %q (%s): %v", tier, res.Trace(), err)
 	}
 	if why := r.workerStartProviderGap(harness, binding.Provider); why != "" {
-		return "", "", binding, "", r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
+		return "", "", binding, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
 	}
-	return harness, res.Rank(), binding, res.Bundle, nil
+	return harness, res.Rank(), binding, bundleOrigin{slug: res.Bundle}, nil
 }
 
 // Worker discovery also checks provider readiness. Only an actual spawn
