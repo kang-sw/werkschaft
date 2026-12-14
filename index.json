@@ -635,7 +635,14 @@
       "registered_at": "2026-12-14T15:27:28Z"
     },
     "261215-fix-daemon-swap-start-backend-cancel-and-defer": {
-      "registered_at": "2026-12-14T15:22:16Z"
+      "registered_at": "2026-12-14T15:22:16Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T15:40:01Z"
+      }
     },
     "261215-fix-frontmatter-flow-sequence-and-tickets-verify-blocked-by": {
       "registered_at": "2026-12-14T15:16:18Z",
