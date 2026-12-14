@@ -251,7 +251,7 @@ function createHarness(opts?: {
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 for (const scenario of ["hit", "partial-hit", "empty", "partial-empty", "missing"] as const) {
-  test("camera Apply stores projection and conservative outcome: " + scenario, { timeout: 5000 }, async () => {
+  test("camera Apply stores projection and conservative outcome: " + scenario, async () => {
     const hit = scenario === "hit" || scenario === "partial-hit";
     const snapshot: FrozenDOM | null = scenario === "missing" ? null : {
       viewport: { width: 100, height: 100 }, partial: scenario.startsWith("partial"), truncated: false,
@@ -281,7 +281,7 @@ for (const scenario of ["hit", "partial-hit", "empty", "partial-empty", "missing
   });
 }
 
-test("full-window button is placed before close, disabled until load, and attaches full viewport", { timeout: 5000 }, async () => {
+test("full-window button is placed before close, disabled until load, and attaches full viewport", async () => {
   const snapshot: FrozenDOM = {
     viewport: { width: 640, height: 400 },
     partial: false,
@@ -340,7 +340,7 @@ test("full-window button is placed before close, disabled until load, and attach
 });
 
 for (const mode of ["crop", "full-window"] as const) {
-  test("oversized " + mode + " refuses Apply with toolarge toast, reopens note, and accepts smaller reselect", { timeout: 5000 }, async () => {
+  test("oversized " + mode + " refuses Apply with toolarge toast, reopens note, and accepts smaller reselect", async () => {
     let nextSize = CAPTURE_IMAGE_MAX_BYTES + 1;
     const h = createHarness({ blobSize: () => nextSize });
     try {
@@ -385,7 +385,7 @@ for (const mode of ["crop", "full-window"] as const) {
   });
 }
 
-test("PNG at exact CAPTURE_IMAGE_MAX_BYTES limit is accepted", { timeout: 5000 }, async () => {
+test("PNG at exact CAPTURE_IMAGE_MAX_BYTES limit is accepted", async () => {
   assert.equal(CAPTURE_IMAGE_MAX_BYTES, 10 * 1024 * 1024);
   const h = createHarness({ blobSize: () => CAPTURE_IMAGE_MAX_BYTES });
   try {
@@ -402,7 +402,7 @@ test("PNG at exact CAPTURE_IMAGE_MAX_BYTES limit is accepted", { timeout: 5000 }
   } finally { h.overlay.close("test-cleanup"); }
 });
 
-test("bar pointerdown does not start a drag, reselect clears selection, and Escape cancels", { timeout: 5000 }, async () => {
+test("bar pointerdown does not start a drag, reselect clears selection, and Escape cancels", async () => {
   const h = createHarness();
   try {
     h.loadImage();
@@ -443,7 +443,7 @@ test("bar pointerdown does not start a drag, reselect clears selection, and Esca
   } finally { h.overlay.close("test-cleanup"); }
 });
 
-test("full-window button click listener is removed on close()", { timeout: 5000 }, async () => {
+test("full-window button click listener is removed on close()", async () => {
   const h = createHarness();
   h.loadImage();
   assert.equal(h.full.listenerCount("click"), 1);

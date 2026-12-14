@@ -2,7 +2,10 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const [base, shots] = process.argv.slice(2);
+
+const WHEEL_QUIESCENCE_MS = 2000;
 
 const host = new URL(base).hostname;
 const on = '#frames iframe.on';
@@ -110,14 +113,15 @@ async function wheel(page, x) {
   const before = await box.evaluate(el => el.scrollTop);
   await page.mouse.move(x, 600);
   await page.mouse.wheel(0, 400);
-  return box.evaluate((el, b) => new Promise(r => {
+  return box.evaluate((el, [b, ms]) => new Promise(r => {
     if (el.scrollTop > b) return r(true);
     let t = 0;
     const done = v => { el.removeEventListener('scroll', seen); clearTimeout(t); r(v); };
     const seen = () => { if (el.scrollTop > b) done(true); };
     el.addEventListener('scroll', seen);
-    t = setTimeout(() => done(el.scrollTop > b), 2000);
-  }), before);
+    // testwait:allow-negative wait for absence of scroll event after wheel over viewport-fitted landing
+    t = setTimeout(() => done(el.scrollTop > b), ms);
+  }), [before, WHEEL_QUIESCENCE_MS]);
 }
 
 // barShot saves the landing scrolled partway with its scrollbar shown,
@@ -129,6 +133,7 @@ async function barShot(scheme, width, name) {
   try {
     const c = await b.newContext({ viewport: { width, height: 900 }, colorScheme: scheme, locale: 'ko-KR' });
     const page = await c.newPage();
+    applyDefaultTimeouts(page);
     await page.goto(base + '/');
     const frame = page.frameLocator(on);
     await frame.locator('.dlanding[data-onboarding="card"] .wob').waitFor();
@@ -176,7 +181,7 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
       const c = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme, locale: 'ko-KR' });
       if (cookies) await c.addCookies(cookies.map(([name, value]) => ({ name, value, domain: host, path: '/' })));
       const page = await c.newPage();
-      page.setDefaultTimeout(10000);
+      applyDefaultTimeouts(page);
       page.on('pageerror', e => errors.push(e.message));
       return { c, page };
     };

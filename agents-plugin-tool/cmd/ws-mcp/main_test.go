@@ -22,7 +22,7 @@ import (
 // legacy caller resource roots.
 func TestMain(m *testing.M) {
 	if os.Getenv("WS_TEST_INHERITED_ENV_SCRUBBED") != "1" {
-		scrubInheritedWSEnv("WS_TEST_EMBEDDED_PACKAGES")
+		scrubInheritedWSEnv("WS_TEST_EMBEDDED_PACKAGES", "WS_TEST_WAIT_TIMEOUT")
 		_ = os.Setenv("WS_TEST_INHERITED_ENV_SCRUBBED", "1")
 	}
 	checkout, err := filepath.Abs(filepath.Join("..", "..", ".."))

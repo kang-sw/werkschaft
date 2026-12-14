@@ -258,7 +258,7 @@ test('drawer accents use the daemon palette and reject arbitrary CSS or prototyp
   for(const value of ['#ff0000','red;display:none','constructor','toString',''])assert.equal(drawerAccent(value),'var(--wb-primary)');
 });
 
-test('approval removes the current keyed row after a save event replaces the clicked row',{timeout:5000},async()=>{
+test('approval removes the current keyed row after a save event replaces the clicked row',async()=>{
   let entered!:()=>void,release!:()=>void,removed!:()=>void;
   const started=new Promise<void>(resolve=>{entered=resolve;}),gate=new Promise<void>(resolve=>{release=resolve;}),gone=new Promise<void>(resolve=>{removed=resolve;});
   const api={call:async(path:string)=>{if(path.endsWith('/approve')){entered();await gate;}return {};}} as ChatAPI;
