@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: dd90a79b29d0c4b2
 sage-review-design-reviewed: dd90a79b29d0c4b2
+completed: 2026-12-14
 ---
 
 # Eliminate Full Key-Store Scan and Lock Hold in session.children
@@ -144,3 +145,8 @@ Decisions:
 - The standalone (no shared records) lineage is non-persistent: it opens the DB only inside a refresh that needs it and closes it before returning, never compacts, and a standalone mint opens nothing (Windows `TempDir` cleanup stays possible). The daemon's persistent instance keeps one handle and runs compaction, closed through `SessionRecordCaches.Close`.
 - `(3868)` pending-retry refinement (performance review, Important): a pending key is re-read on every validation within `lineagePendingGrace` (= `wsdashboard.FileCacheRacyWindow`, 2s) of its first sighting, then at most once per `lineagePendingRetryAfter` (30s). A claim writes `key.json` right after its `mkdir` under the record lock, so a real claim in progress is always inside the grace; only crash-cut or malformed directories back off, and they no longer force a refresh on every `children` call.
 - Review (lite): `code-review-lite` and `code-review-performance:medium`, one Important each, both fixed in `61e37b380f`. Minor findings left as is: the queued-op list grows while the index stays unavailable (cache warmth only, bounded by mints/prunes during the outage); a root-stamp change costs one O(N) listing diff partly under `l.mu` (CPU only, no I/O); RAM edges scale with all retained keys (~150-250 B/key, per `(3874)`); a prune-driven flush opens the compaction connection even when no trigger is due; `close()` with no open handle drops queued ops (cache warmth only).
+
+
+## Resolution (2026-12-14)
+
+session.children walks a RAM key->parent lineage index backed by the self-healing session-lineage.db side-index; no full key-store scan or s.mu-held I/O.
