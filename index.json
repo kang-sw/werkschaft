@@ -372,6 +372,9 @@
     "261214-bug-exec-locked-empty-sync-dirs-guard": {
       "registered_at": "2026-12-14T05:07:45Z"
     },
+    "261214-bug-session-children-full-key-store-scan": {
+      "registered_at": "2026-12-14T07:35:10Z"
+    },
     "261214-bug-sweep-wsi18n-key-and-lead-mail-backoff": {
       "registered_at": "2026-12-14T07:05:48Z"
     },
