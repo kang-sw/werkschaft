@@ -441,7 +441,7 @@ func TestRetireFirstQuitMidSummaryKeepsRetiredHandoff(t *testing.T) {
 			startsBefore, _, _ := b.snapshot()
 
 			next := NewRunner(opts)
-			pool2 := newControlledSummaryPool()
+			pool2 := newRestartSummaryPool()
 			installPooledSummary(t, next, pool2)
 			release2 := releaseSummaryOnce(pool2)
 			t.Cleanup(release2)

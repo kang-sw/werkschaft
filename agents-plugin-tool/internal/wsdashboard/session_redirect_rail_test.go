@@ -33,11 +33,11 @@ func TestRailRowReviveSuppressedWhenRetired(t *testing.T) {
 	}
 
 	cases := []struct {
-		name            string
-		edit            func(*railInput)
-		wantRevive      string
-		wantBlocked     string
-		wantRowRetired  bool
+		name           string
+		edit           func(*railInput)
+		wantRevive     string
+		wantBlocked    string
+		wantRowRetired bool
 	}{
 		{
 			name: "closed hosted retired via authoritative AgentSessionMeta overlay",

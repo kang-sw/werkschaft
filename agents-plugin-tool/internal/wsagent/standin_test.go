@@ -81,15 +81,21 @@ func TestMain(m *testing.M) {
 
 // scrubInheritedWSEnv prevents hosted-session WS_* values from reaching the live daemon.
 func scrubInheritedWSEnv(exempt ...string) {
+	scrubWSEnv(os.Environ(), os.Unsetenv, exempt...)
+}
+
+// scrubWSEnv calls unset for every WS_* key in env that is not exempt; tests
+// pass a synthetic env and a recording unset so the live process env is untouched.
+func scrubWSEnv(env []string, unset func(string) error, exempt ...string) {
 	keep := make(map[string]struct{}, len(exempt))
 	for _, key := range exempt {
 		keep[key] = struct{}{}
 	}
-	for _, entry := range os.Environ() {
+	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(key, "WS_") {
 			if _, ok := keep[key]; !ok {
-				_ = os.Unsetenv(key)
+				_ = unset(key)
 			}
 		}
 	}
@@ -105,14 +111,32 @@ func TestInheritedWSEnvIsScrubbed(t *testing.T) {
 }
 
 func TestScrubInheritedWSEnvPreservesTestWaitTimeout(t *testing.T) {
-	t.Setenv("WS_TEST_WAIT_TIMEOUT", "42s")
-	t.Setenv("WS_UNRELATED_SCRUB_CHECK", "drop")
-	scrubInheritedWSEnv(inheritedWSEnvExemptions...)
-	if got := os.Getenv("WS_TEST_WAIT_TIMEOUT"); got != "42s" {
-		t.Fatalf("WS_TEST_WAIT_TIMEOUT = %q, want %q", got, "42s")
+	t.Parallel()
+	configHome := os.Getenv("WS_CONFIG_HOME")
+	env := []string{
+		"WS_TEST_WAIT_TIMEOUT=42s",
+		"WS_TEST_EMBEDDED_PACKAGES=1",
+		"WS_UNRELATED_SCRUB_CHECK=drop",
+		"PATH=/usr/bin",
 	}
-	if got := os.Getenv("WS_UNRELATED_SCRUB_CHECK"); got != "" {
-		t.Fatalf("WS_UNRELATED_SCRUB_CHECK = %q, want empty", got)
+	unset := make(map[string]bool)
+	scrubWSEnv(env, func(key string) error {
+		unset[key] = true
+		return nil
+	}, inheritedWSEnvExemptions...)
+	for _, preserved := range []string{"WS_TEST_WAIT_TIMEOUT", "WS_TEST_EMBEDDED_PACKAGES", "PATH"} {
+		if unset[preserved] {
+			t.Fatalf("%s was unexpectedly unset", preserved)
+		}
+	}
+	if !unset["WS_UNRELATED_SCRUB_CHECK"] {
+		t.Fatalf("WS_UNRELATED_SCRUB_CHECK was not unset")
+	}
+	if len(unset) != 1 {
+		t.Fatalf("unset keys = %v, want only WS_UNRELATED_SCRUB_CHECK", unset)
+	}
+	if got := os.Getenv("WS_CONFIG_HOME"); got != configHome {
+		t.Fatalf("WS_CONFIG_HOME changed from %q to %q", configHome, got)
 	}
 }
 

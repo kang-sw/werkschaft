@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsreview"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // session_state.go implements the session state machine layered onto the
@@ -626,6 +627,41 @@ type boardMutationObservation struct {
 // independently of any session migration error. Project to other stores
 // after returning, outside the session and board locks.
 func (s *sessionStore) mutateRecordPartsObserved(sessionKey string, read, write recordPart, fn func(*sessionRecord) error, observation *boardMutationObservation) error {
+	var writeBoard boardWriter
+	if write&partWhiteboard != 0 {
+		writeBoard = func(record *sessionRecord, key string, legacy legacyBoardReader) error {
+			return s.mutateWhiteboard(record, key, legacy, fn)
+		}
+	}
+	return s.mutateRecordPartsWith(sessionKey, read, write, fn, writeBoard, observation)
+}
+
+// applyWhiteboardObserved is mutateRecordPartsObserved for one
+// whiteboard.update command batch, a partWhiteboard read and write: it commits
+// through BoardDB.Apply (see applyWhiteboard) and reports the batch's outcome
+// and problems. A refused batch returns errWhiteboardRefused.
+func (s *sessionStore) applyWhiteboardObserved(sessionKey string, batch whiteboardBatch, observation *boardMutationObservation) (wswhiteboard.Outcome, []string, error) {
+	var (
+		outcome  wswhiteboard.Outcome
+		problems []string
+	)
+	writeBoard := func(record *sessionRecord, key string, legacy legacyBoardReader) error {
+		var err error
+		outcome, problems, err = s.applyWhiteboard(record, key, legacy, batch)
+		return err
+	}
+	err := s.mutateRecordPartsWith(sessionKey, partWhiteboard, partWhiteboard, nil, writeBoard, observation)
+	return outcome, problems, err
+}
+
+// boardWriter commits a record's board write in place of opening the board;
+// see mutateRecordPartsWith.
+type boardWriter func(record *sessionRecord, key string, legacy legacyBoardReader) error
+
+// mutateRecordPartsWith is mutateRecordPartsObserved with the board write
+// supplied: writeBoard runs for a write naming partWhiteboard (fn then runs
+// only through writeBoard), and fn runs directly otherwise.
+func (s *sessionStore) mutateRecordPartsWith(sessionKey string, read, write recordPart, fn func(*sessionRecord) error, writeBoard boardWriter, observation *boardMutationObservation) error {
 	d, err := s.dirs()
 	if err != nil {
 		return err
@@ -643,7 +679,7 @@ func (s *sessionStore) mutateRecordPartsObserved(sessionKey string, read, write 
 	openBoard := s.openWhiteboard
 	if write&partWhiteboard != 0 {
 		openBoard = func(record *sessionRecord, key string, _ io.Writer, legacy legacyBoardReader) error {
-			err := s.mutateWhiteboard(record, key, legacy, fn)
+			err := writeBoard(record, key, legacy)
 			if err == nil && observation != nil {
 				observation.Committed = true
 			}

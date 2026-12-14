@@ -171,7 +171,9 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 		Order:       optString(args["order"]),
 		Limit:       intFromArgument(args["limit"], 0),
 	}
-	result, err := wsrationale.Query(ctx, s.rationaleGitRunner(), root, opts)
+	runner := s.rationaleGitRunner()
+	opts.CommitSource = s.rationaleCommitSource(runner)
+	result, err := wsrationale.Query(ctx, runner, root, opts)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}

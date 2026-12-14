@@ -201,23 +201,26 @@ func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
 	if len(first) == 0 {
 		t.Fatal("the rail stream sent no first rail")
 	}
-	// The rail stream also carries the daemon's companion settings (event
-	// "companion", commit fa2b5d917), so the shells stay in step, the stream's
-	// companion focus token (event "companion-focus", ticket
-	// 261122-feat-ws-companion-director Phase 2), and the initial companion
-	// smartphone/embodiment snapshot (event "companion-phone", commit
-	// b326952ee), the initial Companion Brain state/activity snapshot (event
-	// "companion-brain-state", one per stream), and the initial Companion Brain
-	// unread count (event "companion-brain-unread", one per stream), and the
-	// alarm-history revision the shell's topbar bell loads from (event
-	// "alert-history", one per stream, ticket
-	// 261206-feat-topbar-alarm-history-and-durable-alert-store); any other
-	// non-rail event is a leak.
-	sawRail, focusTokens, brainState, brainUnread, historyRevs := false, 0, 0, 0, 0
+	// The rail stream also carries the sibling archive high-water sequence
+	// region (railHistorySeqRegion, ticket 261212 Phase 2), the daemon's
+	// companion settings (event "companion", commit fa2b5d917), so the shells
+	// stay in step, the stream's companion focus token (event
+	// "companion-focus", ticket 261122-feat-ws-companion-director Phase 2), and
+	// the initial companion smartphone/embodiment snapshot (event
+	// "companion-phone", commit b326952ee), the initial Companion Brain
+	// state/activity snapshot (event "companion-brain-state", one per stream),
+	// and the initial Companion Brain unread count (event
+	// "companion-brain-unread", one per stream), and the alarm-history revision
+	// the shell's topbar bell loads from (event "alert-history", one per
+	// stream, ticket 261206-feat-topbar-alarm-history-and-durable-alert-store);
+	// any other non-rail event is a leak.
+	sawRail, sawSeq, focusTokens, brainState, brainUnread, historyRevs := false, false, 0, 0, 0, 0
 	for _, ev := range first {
 		switch ev.Name {
 		case regionRail:
 			sawRail = true
+		case railHistorySeqRegion:
+			sawSeq = true
 		case "event:companion":
 		case "event:companion-focus":
 			focusTokens++
@@ -235,6 +238,9 @@ func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
 	if !sawRail {
 		t.Error("the rail stream sent no rail region")
 	}
+	if !sawSeq {
+		t.Error("the rail stream sent no rhseq region")
+	}
 	if historyRevs != 1 {
 		t.Errorf("the rail stream sent %d alert-history revisions, want 1", historyRevs)
 	}
@@ -248,8 +254,8 @@ func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
 		t.Errorf("the rail stream sent %d companion-brain-unread events, want 1", brainUnread)
 	}
 	for _, ev := range quiet(t, framed) {
-		if ev.Name == regionRail {
-			t.Error("a framed page's stream sent the rail")
+		if ev.Name == regionRail || ev.Name == railHistorySeqRegion {
+			t.Errorf("a framed page's stream sent %s", ev.Name)
 		}
 	}
 	quiet(t, alone)
@@ -262,8 +268,8 @@ func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
 	waitRegionHolding(t, rail, regionRail, `data-rid="lonersession"`)
 	waitRegionHolding(t, alone, regionRail, `data-rid="lonersession"`)
 	for _, ev := range quiet(t, framed) {
-		if ev.Name == regionRail {
-			t.Error("a framed page's stream sent the rail on a new session")
+		if ev.Name == regionRail || ev.Name == railHistorySeqRegion {
+			t.Errorf("a framed page's stream sent %s on a new session", ev.Name)
 		}
 	}
 	for _, ev := range quiet(t, rail) {

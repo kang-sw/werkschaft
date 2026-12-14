@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9665bc49a791cfc1
 sage-review-completeness-reviewed: 9665bc49a791cfc1
+completed: 2026-12-15
 ---
 
 # Fix Lead Compaction Restart Deadlock, Lost Queued Compaction, and Restart Summary Budget
@@ -230,3 +231,13 @@ env -u WS_MCP_NAMESPACE GOOS=windows go vet ./internal/wsagent/...
 env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 -run 'TestReplayCompaction|TestRejoinCompaction|TestWorkerResumeCompaction|TestRetireFirst|TestLeadCompactionRestart|TestRetiredSummaryRestart' ./internal/wsagent
 env -u WS_MCP_NAMESPACE go test -short -race -count=1 ./internal/wsagent
 ```
+
+### Result (d1f8d05447) - 2026-12-15
+
+- Quiet replay clears the compaction it opened and the live phase without appending history or scheduling a lead restore. Both replay exits fail orphaned compactions and arm the watchdog for surviving work. A worker’s persisted sequence number protects commands dispatched after historical turn ends.
+- Non-durable leads persist queued compactions through capture and restore the accepted resume setting and hints. Cancellation and dispatch preserve completed lead notes, retired handoffs on quit, and durable cut recovery. The T0 queued record uses the existing JSON fields with an empty note and disabled restore flag. Drafts and force-rotation flags remain transient.
+- A held send can advance the send count before dispatch. A regression test reproduced a persisted count of 2 with a stale marker of 1. Existing writes now refresh the queued lead’s marker on a private copy. Boot still rejects stale records after an older daemon advanced the count.
+- Retired-summary restart runs at most two available passes with 30 seconds to start a response, two minutes for inference and a five-minute overall deadline. Expiry leaves the outer rotation able to respawn, deliver the fallback dialog and drain input and mail. Normal and Werk budgets are unchanged.
+- Performance review found no issues. Correctness review found that a saved holder ID could outlive the holder. Three tests at `a09fa9dd5c` reproduced missing restart context after disappearance, attachment failure and exit during rejoin. All passed after `d1f8d05447` cleared the stale request and reinstated restart context before input delivery.
+- The ticket’s focused suite, short wstestutil and wslive suites, actor callback checks, durable cut, pooled, Werk and rejoin regressions, local and Windows wsagent vet, and five two-core race repetitions passed. The pooled I/O fixture now points at the existing record.go:532 creation site and still requires six operations. Formatting and diff checks passed. compaction.go measured 80,156 bytes.
+- The final full run `GOMAXPROCS=4 go test -short -race -count=1 -timeout 20m ./internal/wsagent` passed in 486.784s with no exclusions or warnings. Earlier runs hit macOS Git subprocess failures, approval and parked-child timing failures, and the ten-minute package deadline on two cores. The affected cases passed in isolation. No Go data races were reported.

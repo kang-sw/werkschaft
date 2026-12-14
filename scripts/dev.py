@@ -936,6 +936,8 @@ class PerfWatch:
 
 
 def watch_daemon(launcher, port: int, expected: dict, seconds: float, perf=None) -> dict:
+    if seconds > 0:
+        print(f"watching daemon health for {seconds:g}s (pass --health-window 0 to skip)...", flush=True)
     deadline = time.monotonic() + seconds
     while True:
         if perf:

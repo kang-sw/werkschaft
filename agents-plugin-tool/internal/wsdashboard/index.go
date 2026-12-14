@@ -287,6 +287,9 @@ type Index struct {
 	// sweepProbe memoizes project-root existence while a Refresh sweep runs.
 	sweepProbe atomic.Pointer[projectProbe]
 
+	// sessionsCalls counts calls to Sessions() for bounded-cost assertions.
+	sessionsCalls atomic.Int64
+
 	// readSem caps concurrent disk reads across lanes, so a bulk sweep cannot
 	// park hundreds of OS threads inside a scanner-blocked file syscall. It is
 	// taken only around a lane's source read, with no lock held but that
@@ -1137,6 +1140,7 @@ func (x *Index) readError(replyID string) error {
 // Sessions returns every indexed session ordered by project, then reply-id,
 // with Live evaluated now.
 func (x *Index) Sessions() []Session {
+	x.sessionsCalls.Add(1)
 	rows := x.orderedRows()
 	out := make([]Session, 0, len(rows))
 	x.projectRows(rows, x.opts.Now(), func(s Session) bool {

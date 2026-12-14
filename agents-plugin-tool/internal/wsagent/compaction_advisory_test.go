@@ -1085,6 +1085,9 @@ func TestWorkerMilestoneLateThresholdAndWording(t *testing.T) {
 	t.Run("read_only_late_milestone_trims_escape_hatch", func(t *testing.T) {
 		c := newWorker(PermissionReadOnly)
 		bands := c.workerCompactionBands(1_000_000)
+		if len(bands) != 6 {
+			t.Fatalf("1M bands = %v, want 6 bands", bands)
+		}
 		soft, hard := c.compactAdvisory.Point(1_000_000), c.compactHard.Point(1_000_000)
 		c.compactTokens = bands[4] + 100
 		lateRO := c.workerMilestoneSteerText(soft, hard, 5, bands)

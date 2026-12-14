@@ -36,6 +36,13 @@ func (d *Daemon) registrationFallback(id string, insights bool) (Registration, e
 		if row, ok := rows[id]; ok {
 			entry.location = row.Location
 			if row.Location == wsmeta.ArchiveArchived || row.Location == wsmeta.ArchiveConflict {
+				marked, err := a.meta.ExpiryMarked(context.Background(), []string{id})
+				if err != nil {
+					return ReadRegistration(d.dir, id)
+				}
+				if len(marked) > 0 {
+					return Registration{}, os.ErrNotExist
+				}
 				entry.rowJSON = bytes.Clone(row.RowJSON)
 			}
 		}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1256,8 +1257,30 @@ func TestRegistrationFallbackArchiveRepairInvalidatesAndFences(t *testing.T) {
 	if err := f.meta.RequestArchiveRepair(ctx); err != nil {
 		t.Fatalf("RequestArchiveRepair: %v", err)
 	}
+
+	var hookCalls atomic.Int32
+	hook := func() {
+		hookCalls.Add(1)
+		if _, err := f.daemon.registrationFallback(id, true); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("in-flight repair insights lookup err = %v, want os.ErrNotExist", err)
+		}
+		if entry, _, ok := registrationFallbacks.get(key, f.archive); !ok || entry.location != "" || entry.negative.Identity == "" {
+			t.Errorf("in-flight repair cache = (%+v, cached=%v), want negative cache entry before PutArchiveRepair", entry, ok)
+		}
+	}
+	prevHook := archiveRepairBeforePutHook.Swap(&hook)
+	t.Cleanup(func() {
+		archiveRepairBeforePutHook.Store(prevHook)
+	})
+
 	if err := f.archive.repairStep(ctx); err != nil {
 		t.Fatalf("repairStep: %v", err)
+	}
+	if got := hookCalls.Load(); got != 1 {
+		t.Fatalf("archiveRepairBeforePutHook calls = %d, want 1", got)
+	}
+	if entry, _, ok := registrationFallbacks.get(key, f.archive); ok {
+		t.Fatalf("stale negative entry survived archive repair: %+v", entry)
 	}
 
 	// Pre-repair epoch must be fenced and unable to repopulate the cache.

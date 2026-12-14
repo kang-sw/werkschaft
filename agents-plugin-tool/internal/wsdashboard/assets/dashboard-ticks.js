@@ -23,6 +23,12 @@
     if (kind === "user" && age >= 3600000) delay = Math.min(delay, 60000 - now % 60000);
     tickSets.times.set(el, now + delay);
   }
+  // A closed panel can retain connected rows. Stop their clocks until the
+  // next fmtTimes call registers them again on reopen.
+  if (typeof window !== "undefined") window.wsUntrackTimes = function (root) {
+    if (!tickSets) return;
+    root.querySelectorAll("time[data-ms]").forEach(function (t) { tickSets.times.delete(t); });
+  };
   function tickTimes() {
     if (docHidden() || shHidden) return;
     var now = Date.now();

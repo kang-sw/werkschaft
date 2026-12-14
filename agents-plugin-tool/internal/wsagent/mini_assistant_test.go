@@ -97,6 +97,8 @@ func TestMiniSystemPromptWsViewPreference(t *testing.T) {
 		"<v:callout>",
 		"<v:compare>",
 		"<v:mermaid>",
+		"<v:chart>",
+		"data.values",
 		"<v:deep>",
 		"Ctrl+Space",
 		"brief 1–2 line answers plain text",

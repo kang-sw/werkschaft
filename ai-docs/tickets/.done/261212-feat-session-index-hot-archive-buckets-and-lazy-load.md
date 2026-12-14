@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 76fd33d334fe7ab5
 sage-review-completeness-reviewed: 76fd33d334fe7ab5
+completed: 2026-12-15
 ---
 # Session Index Hot Set, Date-Bucket Archives, Lazy Loading, and Gradual Subagent Expiry
 
@@ -397,6 +398,82 @@ Acceptance:
 - End-to-end new/old/new round-trip from Phase 1 still passes with Load More, layout edits and expiry enabled.
 - (3791)=a cost assertions. Browser fixture: each further Load More patches only that page's rows, with no full-rail re-render (asserted by render or DOM-mutation counters); across many Load More actions, loaded cold rows stay within the residency cap, selected/focused rows survive and evicted rows reload through the keyset; no per-frame work proportional to loaded rows. Loaded cold rail rows are counted in the shared residency ledger's composite ceiling. Go: per-pass expiry work (catalog rows read, facts collected, directories touched) is bounded by the batch size at 7,515 and larger cold histories, and a test fails if the pass calls `Index.Sessions()` or reads catalog rows beyond the `LIMIT` batch. The expiry query plan uses the `(expiry_basis_at, reply_id)` partial index with no temporary B-tree sort (asserted via `EXPLAIN QUERY PLAN`) and never returns non-expiry, `conflict` or `missing` rows. With more than one batch of uncertain or `expiry_partial` candidates at the head, eligible rows behind them still expire within bounded passes ((3791-r1)). An ended standalone CLI registered after migration while the hot set is under 500 expires on schedule. Phase 1 hotfix (3789)=a and (3792)=a behavior is not regressed.
 
+### Result (2f0908dfbe) - 2026-12-15
+
+Phase 2 landed on `impl/develop/step-badly-envy` in 18 commits `df2bfc1217..2f0908dfbe` (66 files, +8294/−98). The Load More route, cursor, payload and DOM contract was frozen before delegation (spine `6a5eb4b588`, `f50c354704`).
+
+**What landed** (paths relative to `agents-plugin-tool/`):
+- **History route (`6a5eb4b588`, `423f9a93df`).** `GET /rail/history` accepts GET/HEAD with the same guard as `/rail/events`, `Cache-Control: no-store`, and 403 on a cross-site fetch.
+  - Page mode is `?cursor=&limit=` and returns `{state:"ok"|"indexing", rows, next, exhausted, seq}`.
+  - Since mode is `?since=<seq>&limit=` and returns `{state, rows, more, seq}`; a `location:"hot"` row signals a removal.
+  - The cursor is opaque base64url `v1:<bucket>:<activity>:<id>`. A malformed token or limit answers 400, and the client restarts from the first page. The limit defaults to 50 and is clamped to 1..200.
+  - Rows render from catalog `RowJSON` and count columns through the `rhrow` template, with no file I/O, transcript hydration, runner touch or `Index.Sessions()` (`TestRailHistoryNoFileIOOrHydration`).
+  - Pending-hot rows already in the hot index are skipped, but the cursor advances from the last raw catalog row. Since mode reads through `CatalogSeqTail`, so a multi-member archive commit is never split.
+  - Conflict rows link to `?copy=archive` and are labelled as earlier history.
+- **Archive sequence signal (`f50c354704`, `36e865977a`).** The archive high-water mark travels in its own tiny SSE region, `#r-rhseq` (`<span hidden data-archive-seq>`), sent with `rail`. It is not an attribute of the `#r-rail` shell, because a shell change forces a full rail region swap (`keyed_rows.go:53`). When only the seq changes, `railSource` reuses the prior rail HTML and keyed split (`TestRailHistorySeqRegionPreservesKeyedRailRows`). `PromoteCommit` stamps a fresh `MAX+1` `archive_seq`, so since mode also reports promotions.
+- **Panel and client (`f150ff2d7c`, `1ca028ef33`, `0af981702e`, `982bf02b4a`).**
+  - `#rail-history.rhist` is a client-owned sibling of the swapped rail region in all three `<aside id="rail">` shells, with toggle `[data-rail-history-toggle]` and i18n keys `rail.history.*` in 11 locales.
+  - `frontend/src/lib/rail-history-model.ts` holds an ordered segment/gap model. `frontend/src/rail-history.ts` appends each page with a single `insertBefore` and never re-renders the rail.
+  - Residency is capped at 200 rows. Eviction works a page at a time, farthest from the reading anchor. Selected rows are protected by a `pinned` lease and focused rows by a `focus-ime` lease. An evicted page becomes a `.rhist-gap[data-cursor]` reload. Rows are counted in `wsResidencyLedger` as `rail-history/<seg>` on surface `other`, including while the panel is hidden.
+  - Since catch-up runs on `#r-rhseq` changes. Newer rows insert at a resident head; an empty, exhausted model creates a head segment; rows outside resident ranges are ignored.
+  - The panel shows loading, retry, exhausted and indexing states. `window.WsRailHistory.stats()` reports `{segments, residentRows, fetches, domMutations}`.
+- **Expiry storage (`4097af13f6`, `1f7fbca7aa`).** Everything is additive schema-1; `SchemaVersion` is unchanged.
+  - New partial index `session_archive_catalog_expiry_key (expiry_basis_at, reply_id, location) WHERE expiry_class != ''`. `CatalogExpiryCandidates` uses it via `INDEXED BY` with `LIMIT batch` and excludes `conflict`, `missing` and non-expiry rows.
+  - New table `session_archive_expiry` holds pending and partial marks, with index `session_archive_expiry_order`.
+  - New partial index `session_archive_catalog_seq_key (archive_seq, reply_id) WHERE archive_seq > 0` pins the since, tail and `MAX(archive_seq)` queries.
+  - Query-plan tests: `TestCatalogExpiryCandidatesQueryPlan` and `TestCatalogArchiveSeqQueryPlan` (SEARCH, no TEMP B-TREE).
+- **Gradual expiry (`68f556b921`, `1d1b651f09`, `86f23f9456`).**
+  - `internal/wsdashboard/session_archive_expiry.go` runs a single-flight, ctx-cancellable pass in its own loop.
+  - Each pass reads the current retention and advances a RAM keyset cursor that wraps.
+  - A group is the bounded `ArchiveRelatedIDs` closure (BFS for hot and archived candidates alike). The whole group is skipped if any member is ineligible.
+  - Rechecks run under `archive.mu` and sorted session lanes. Per candidate: journal a mark, rename to `<cache>/dashboard/sessions-expiring/<id>`, reconcile the owner, `RemoveAll`, then `ExpireCommit`. Hot candidates reconcile with the old prune's after-remove steps; archived ones through `Runner.ExpireArchived`.
+  - A failed step leaves a `partial` mark that rotates to the queue tail, so retries cannot starve eligible rows behind them.
+  - The old hourly whole-registry prune is retired. With the archive enabled, `pruneRegistrationsInMeta` (cache-GC tick, `/meta/prune`, `PruneRegistrationsFor`) now only nudges the pass; the legacy prune runs only when `d.archive == nil`. `registry.go` is untouched.
+  - Hot-row countdowns come from a RAM hot-expiry map (basis + current retention); `TestArchiveExpiryRailCountdownParity` covers the 180-day default and a custom setting.
+- **Tests (`b38121bf3d`, `81181cbb32`, `6568319d03`, `2f0908dfbe`).**
+  - `TestRailHistoryBrowser` (`-tags browser`, `testdata/rail-history.browser.cjs`) covers first page, multiple Load More, in-flight dedupe, retry and exhaustion, deep link to an unloaded archived ID, read-only inspection, write/wake promotion, SSE updates during pagination, the residency cap with pin/focus protection and gap reload, per-page DOM-mutation counters, conflict rows and since insertion at the head.
+  - `TestRailHistoryPhase2ScaleTiming` (`-tags timing`) and `TestArchivePhase2RoundTripWithHistoryAndExpiry` (new/old/new with Load More, layout edits and expiry enabled).
+  - A test-only `DaemonOptions.noArchiveWorker` keeps fixtures out of races with the archive startup worker.
+  - `readSessionWith` now warms the HUD tier cache for board-only sessions, so the refresh stamp settles on the first tick.
+
+**Budgets chosen:** expiry pass at most every 10 minutes, scanning at most 64 candidates, deleting at most 16 sessions and retrying at most 64 marks per pass. History page default 50, maximum 200. Client residency cap 200 rows.
+
+**Measurements** (`env -u WS_MCP_NAMESPACE go test -tags timing -run TestRailHistoryPhase2ScaleTiming ./internal/wsdashboard/`, macOS arm64 dev host, hot = 50, cold 7,515 vs 20,000):
+
+| Measure | 7,515 cold | 20,000 cold |
+|---|---|---|
+| Startup until the rail is ready and the archive classified | 29.4 ms | 28.1 ms |
+| Rail render (50 hot) | 16.9 ms | 17.4 ms |
+| `/rail/history` first page (50 rows) | 5.0 ms | 9.0 ms |
+| Deep page (~90% depth, keyset cursor) | 4.2 ms | 7.9 ms |
+| Since catch-up | 0.82 ms | 1.56 ms |
+| One expiry pass | 13.8 ms | 12.1 ms |
+| Per pass: catalog rows read / facts collected / dirs touched / deleted | 32 / 16 / 64 / 16 | 32 / 16 / 64 / 16 |
+| `Index.Sessions()` calls during listing and expiry | 0 | 0 |
+| Heap in-use delta / peak heap | +3.22 MB / 93.5 MB | +2.81 MB / 93.7 MB |
+| Process `Sys` | 215.5 MB | 216.2 MB |
+
+The run was quiet (no concurrent suites). An earlier run alongside the integrated suites measured higher latencies (up to ~40x for startup and the expiry pass; page latency was about the same) with identical per-pass counts. Per-pass work stays at the batch bound at both history sizes, and listing cost grows only with page depth.
+
+**Verification:**
+- At `2f0908dfbe`: `go build ./...` for darwin, `GOOS=windows` and `GOOS=linux` pass. `go vet` passes for `./internal/wsdashboard/` (untagged, `-tags browser`, `-tags timing`, `GOOS=windows`) and `./internal/wsmeta/`. `gofmt -l` on the branch's Go files is clean.
+- `go test ./internal/wsdashboard/... -count=1`: everything passes except `TestLocksWithoutHistoryPersistsColdCompletions`, which failed on `wslock: process table churn prevented stable emptiness proof` under machine load. This branch does not touch it, and it passes alone (`-count=2`).
+- `go test -race ./internal/wsdashboard/ -run 'Archive|Expir|RailHistory|Prune|KeyedRows|Rail|RefreshTick|RowResume' -skip TestArchiveMigration7515ResumeAndBoundedRestart`, `go test -race ./internal/wsmeta/ -run 'Archive|Expir|Promote|Seq|QueryPlan'` and `go test -race ./internal/wsagent/ -run 'Archive|Expire'`: pass.
+- `go test -tags browser -run '^TestRailHistoryBrowser$' ./internal/wsdashboard/`: all 7 scenarios pass. `go test -tags timing -run '^TestRailHistoryPhase2ScaleTiming$'`: pass.
+- At `d0f53a8b61`, still valid because later commits touch only Go files under `internal/wsdashboard`, which none of these import (checked with `go list -deps`): `node frontend/build.mjs --check`, `npm run --prefix frontend verify` and `python3 scripts/generate-package-assets.py --check` pass, and so does `go test` for `./internal/wsmeta/...`, `./internal/wsi18n/...`, `./internal/frontendcontract/...` and `./internal/wstestutil/...`.
+- At `2f0908dfbe`, for packages that import wsdashboard: `go test ./cmd/ws-mcp/...` and `go test ./internal/mcp/ -run 'Prune|Session'` pass. `go test ./internal/wsagent/...` hit 5–15s wait timeouts in 6 runner and mail tests while a parallel worker ran a wsagent race suite. Those 6, plus `TestRootEscalationRunnerLiveNonceAndTimeout`, which flipped `HolderSeq` 2→3 intermittently in an earlier run, all pass alone with `-count=2`. This branch's wsagent diff only adds `ExpireArchived`.
+
+**Review** (lite, one pass): `code-review-lite` found 0 Critical, 2 Important and 2 Minor. Both Important findings are fixed: since rows newer than the resident head were dropped (`982bf02b4a`), and archived expiry groups used a depth-1 closure (`86f23f9456`). The Minor stalled-cursor throw is fixed (`982bf02b4a`); the ignored `ForgetClosed` result is left, since it is only logged. `code-review-performance:medium` found 0 Critical, 1 Important and 2 Minor. The Important finding, that seq queries could not use the partial index, is fixed (`1f7fbca7aa`), as are both Minors: hidden-panel ledger accounting (`982bf02b4a`) and rotation of failed reconcile marks (`86f23f9456`). Integrated verification then found two stale expectations caused by the new `rhseq` region and stamp suffix, two test races against the archive startup worker, and a delayed first refresh-tick skip. The delay came from the cold HUD tier cache for board-only sessions and is fixed in production `page_reader.go`. All are fixed in `6568319d03` and `2f0908dfbe`.
+
+**Omitted:**
+- Native Windows/AV file-touch and latency measurement was not taken; this host has no Windows/w5090 lock profile. The numbers above come from a macOS dev host, and the per-pass file-touch budget is enforced by counters in tests.
+- The cross-binary old-release round trip is covered in-process by `TestArchivePhase2RoundTripWithHistoryAndExpiry`; no separately built v0.55.x binary was run.
+
 ## Implementation Edge Cases for Review
 
 No owner policy question is outstanding. The review edges (date timezone/fallback, grouped-move crash recovery, stable pagination, shadow merge semantics, catalog repair and rollback beyond retention) are settled in **Technical implementation contracts** (3719)–(3728). Return any newly discovered material policy conflict to the owner. The target T2 verdict is not release proof until the new recovery source and executable round-trip evidence exist.
+
+
+## Resolution (2026-12-15)
+
+Phase 1 (archive storage) and Phase 2 (rail Load More + gradual retention expiry) landed on impl/develop/step-badly-envy.

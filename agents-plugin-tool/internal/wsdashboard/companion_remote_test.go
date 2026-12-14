@@ -211,7 +211,7 @@ func TestCompanionRemoteHandoffLateOffAndResetSource(t *testing.T) {
 
 func TestCompanionBrainPromptRemoteOwner(t *testing.T) {
 	prompt := BuildCompanionBrainSystemPrompt(CharacteristicSheet{}, "", "")
-	for _, part := range []string{"[relation: remote-owner]", "mailbox.send to its supplied handle", "standard Markdown", "compact (~300px) <ws:view> cards", "code/text fallbacks", "omit <ws:act> markup", "separate chat bubbles, in Messenger as it streams and in Remote Chat"} {
+	for _, part := range []string{"[relation: remote-owner]", "mailbox.send to its supplied handle", "standard Markdown", "compact (~300px) <ws:view> cards", "Mermaid, charts, and KaTeX show as code/text fallbacks", "omit <ws:act> markup", "separate chat bubbles, in Messenger as it streams and in Remote Chat"} {
 		if !strings.Contains(prompt, part) {
 			t.Fatalf("missing remote guidance %q", part)
 		}

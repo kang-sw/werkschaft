@@ -94,12 +94,21 @@ var summaryPasses = [...]summaryPass{{1, false, 1}, {2, false, 2}, {3, false, 4}
 // summaryLadderAttemptsPerPass covers the pass attempt plus its single repair.
 const summaryLadderAttemptsPerPass = 2
 
+// summaryLadderBudgetForPasses returns the ladder-wide wall-clock bound for n
+// passes and their repairs at the supplied per-attempt budgets.
+func summaryLadderBudgetForPasses(passes int, responseStart, inference time.Duration) time.Duration {
+	if passes <= 0 {
+		return 0
+	}
+	return time.Duration(passes*summaryLadderAttemptsPerPass) * (responseStart + inference)
+}
+
 // summaryLadderBudget is the ladder-wide wall-clock bound a caller applies
 // around runSummaryLadder. It fits every pass and its repair at the supplied
 // per-attempt response-start + inference budgets, so it only bounds the whole
 // ladder and never preempts a pass the per-attempt budgets would still admit.
 func summaryLadderBudget(responseStart, inference time.Duration) time.Duration {
-	return time.Duration(len(summaryPasses)*summaryLadderAttemptsPerPass) * (responseStart + inference)
+	return summaryLadderBudgetForPasses(len(summaryPasses), responseStart, inference)
 }
 
 const (
@@ -108,9 +117,10 @@ const (
 )
 
 type summaryLadder struct {
-	Primary *AcquireSpec // <= medium tuple (small for small sessions); nil = tier unavailable
-	Large   *AcquireSpec // compaction-summary:large tuple; nil = tier unavailable
-	Render  func(share int) (prompt string, omitted *wscompact.OmittedRange)
+	Primary   *AcquireSpec // <= medium tuple (small for small sessions); nil = tier unavailable
+	Large     *AcquireSpec // compaction-summary:large tuple; nil = tier unavailable
+	MaxPasses int          // > 0 caps executed (non-skipped) passes; <= 0 runs all passes
+	Render    func(share int) (prompt string, omitted *wscompact.OmittedRange)
 	// Attempt owns the per-pass response-start + inference budget.
 	Attempt func(ctx context.Context, spec AcquireSpec, prompt, role string) (string, error)
 	Prior   *wscompact.LeadSummary
@@ -132,13 +142,24 @@ func summaryRejected(class string) bool {
 	return class == "rejected_summary" || class == "invalid_json" || class == "schema_violation"
 }
 
+func ladderStopReason(ctx context.Context) string {
+	reason := "canceled"
+	if errors.Is(context.Cause(ctx), errSummarySuperseded) {
+		reason = "superseded"
+	} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		reason = "ladder_deadline"
+	}
+	return reason
+}
+
 // runSummaryLadder runs the fixed D3 passes. It owns no deadlines: Attempt
 // bounds each pass, and the caller bounds the whole ladder (summaryLadderBudget)
 // and always lands on its deterministic fallback, on a fresh context, when the
 // result is not accepted. Advancement: overflow, per-pass timeout or any other
 // failure -> next pass; start failure or a nil tuple -> skip the rest of that
 // tier (to Pass 4, or end after large); rejected -> one repair, then next pass;
-// ladder context done -> stop.
+// ladder context done -> stop; MaxPasses (> 0) -> stop after that many
+// executed (non-skipped) passes once ctx.Err() has been checked.
 func runSummaryLadder(ctx context.Context, l summaryLadder) summaryLadderResult {
 	r := summaryLadderResult{Class: "unavailable", Outcome: "mechanical"}
 	log := func(step, class string) {
@@ -147,17 +168,15 @@ func runSummaryLadder(ctx context.Context, l summaryLadder) summaryLadderResult 
 		}
 	}
 	tierDown := map[bool]bool{}
+	attemptedPasses := 0
 	for _, pass := range summaryPasses {
 		step := fmt.Sprintf("pass%d", pass.N)
 		if ctx.Err() != nil {
-			reason := "canceled"
-			if errors.Is(context.Cause(ctx), errSummarySuperseded) {
-				reason = "superseded"
-			} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				reason = "ladder_deadline"
-			}
 			r.Summary, r.Accepted, r.Err, r.Class = nil, false, ctx.Err(), "canceled"
-			log(step, "stopped:"+reason)
+			log(step, "stopped:"+ladderStopReason(ctx))
+			return r
+		}
+		if l.MaxPasses > 0 && attemptedPasses >= l.MaxPasses {
 			return r
 		}
 		spec, role, outcome := l.Primary, summaryRolePrimary, "pooled"
@@ -168,6 +187,7 @@ func runSummaryLadder(ctx context.Context, l summaryLadder) summaryLadderResult 
 			log(step, "skipped:unavailable")
 			continue
 		}
+		attemptedPasses++
 		prompt, omitted := l.Render(pass.Share)
 		target := *spec
 		target.summaryConsumer = true
@@ -196,6 +216,13 @@ func runSummaryLadder(ctx context.Context, l summaryLadder) summaryLadderResult 
 		if r.Class == "start_failed" {
 			tierDown[pass.Large] = true
 		}
+	}
+	// If the final pass (pass 5) itself ended with ctx.Err(), there is no next
+	// iteration to emit stopped:<reason>; log it here so large-only and full
+	// ladders still record ladder_deadline / canceled / superseded.
+	if ctx.Err() != nil {
+		r.Summary, r.Accepted, r.Err, r.Class = nil, false, ctx.Err(), "canceled"
+		log(fmt.Sprintf("pass%d", summaryPasses[len(summaryPasses)-1].N), "stopped:"+ladderStopReason(ctx))
 	}
 	return r
 }

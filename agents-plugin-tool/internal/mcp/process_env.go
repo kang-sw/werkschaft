@@ -29,6 +29,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspathenv"
+	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -64,6 +65,10 @@ type ServerOptions struct {
 	RegistrationLookup func(dir, replyID string) (wsdashboard.Registration, bool)
 	// DoStates is daemon-owned; servers only close their own fallback registry.
 	DoStates *wsdostate.DoStateStores
+	// RationaleCache is the daemon's rationale.query commit cache, owned and
+	// closed by the daemon. nil on a daemon-hosted server (Live set) means no
+	// cache; a standalone server creates and owns one on its first query.
+	RationaleCache *wsrationalecache.Manager
 	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
 	AuditSink wsaudit.Sink
 	// BoardOwner identifies daemon-owned servers even before the dashboard binds.
@@ -316,6 +321,8 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.endpoint = opts.Endpoint
 	s.doStates = opts.DoStates
 	s.sessions.doStates = s.existingDoStateStores
+	s.rationaleCache = opts.RationaleCache
+	s.rationaleCacheHosted = opts.Live != nil
 	s.leadDelegationGate = opts.LeadDelegationGate
 	if s.leadDelegationGate == nil {
 		s.leadDelegationGate = fallbackLeadDelegationGate
@@ -762,6 +769,7 @@ func (s *Server) Close() {
 	if stores != nil {
 		_ = stores.Close()
 	}
+	s.closeRationaleCache()
 	if s.stopWorkerWatch != nil {
 		s.stopWorkerWatch()
 	}

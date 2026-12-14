@@ -186,6 +186,7 @@ func (c *conv) reattach() {
 				c.setStatus(func() { c.turn = false })
 				c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnEnd})
 			}
+			c.dropFailedRejoinLeadQueuedCompaction(true)
 			if c.requeueSteered() && !c.closed && !c.quitting {
 				c.signalInbox()
 			}
@@ -382,9 +383,7 @@ func (c *conv) replayDone(lost bool) {
 	// and before a worker's lost-turn probe returns early.
 	c.finishAgyNativeReplay(false)
 	c.queryRecoveryUsage()
-	if !c.rec.Lead {
-		c.reconcileWorkerCompactionReplay()
-	}
+	c.reconcileCompactionReplay()
 	if !c.rec.Lead && c.rec.Parent != nil {
 		if lost && c.rec.TurnOpen && deadACPFailure(c.proc) == nil {
 			c.wrapHold = true
