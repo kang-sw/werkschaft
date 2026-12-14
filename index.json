@@ -408,19 +408,6 @@
         "touched_at": "2026-12-14T08:27:15Z"
       }
     },
-    "261214-bug-windows-readonly-tar-resolution-and-archive-flag-guard": {
-      "registered_at": "2026-12-14T06:41:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T07:01:53Z",
-        "impl": {
-          "branch": "impl/develop/hardy-frays-flip"
-        }
-      }
-    },
     "261214-chore-mcp-schema-diet-companion-conv-final-lock": {
       "registered_at": "2026-12-14T08:23:10Z"
     },
@@ -461,7 +448,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T08:21:51Z",
         "impl": {
           "branch": "impl/develop/runny-sniff-sushi"
