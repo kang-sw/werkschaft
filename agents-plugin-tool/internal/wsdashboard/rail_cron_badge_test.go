@@ -108,7 +108,7 @@ func TestRailCronProjectionAndHover(t *testing.T) {
 		"unknown": {Recurring: 5, Once: 5},
 	}}
 	d.SetCron(svc)
-	svc.calls.Store(0) // SetCron seeds its change baseline with one Summaries()
+	svc.calls.Store(0) // count only this render's Summaries() calls
 	view := d.railBaseView(pages)
 	if calls := svc.calls.Load(); calls != 1 {
 		t.Fatalf("Summaries() called %d times in one railBaseView render, want 1", calls)
@@ -331,9 +331,10 @@ func TestCronChangedAndSetCronWakeRailAndRerenderCache(t *testing.T) {
 		t.Fatalf("CronChanged while still zero unexpectedly woke %s: %d -> %d", railListRepoKey, wakeBeforeStillZero, wakeAfterStillZero)
 	}
 
-	// A schedule already held at bind (boot-loaded) and later removed wakes
-	// the rail: SetCron seeds the comparison baseline from Summaries().
-	boot := &fakeCronWithSummary{summaries: map[string]wscron.OwnerSummary{"lead": {Recurring: 1}}}
+	// A schedule already held at bind (boot-loaded, non-zero generation) and
+	// later removed wakes the rail: SetCron seeds railGen from SummaryGen(),
+	// so an unchanged generation skips the wake and a removal moves past it.
+	boot := &fakeCronWithSummary{summaries: map[string]wscron.OwnerSummary{"lead": {Recurring: 1}}, gen: 1}
 	d.SetCron(boot)
 	wakeBeforeBootUnchanged := railWakeSeq()
 	d.CronChanged("lead")

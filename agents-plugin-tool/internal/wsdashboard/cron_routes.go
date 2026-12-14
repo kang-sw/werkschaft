@@ -104,7 +104,7 @@ func (d *Daemon) SetCron(svc CronService) {
 // new as that change, so no change is left without a wake after it. Lock order
 // d.cron.mu -> scheduler s.mu is safe because the scheduler never invokes the
 // observer with s.mu held. Safe from any goroutine; concurrent changes each
-// take their own revision and serialize count comparisons.
+// take their own revision and serialize generation comparisons.
 func (d *Daemon) CronChanged(owner string) {
 	if owner == "" {
 		return

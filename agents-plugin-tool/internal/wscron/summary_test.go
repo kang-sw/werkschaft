@@ -28,9 +28,14 @@ func TestSummariesLifecycle(t *testing.T) {
 	e := newEnv(t, "2026-03-10T00:00:30Z", "lead", "other")
 	assertSummaries := func(what string, want map[string]OwnerSummary) {
 		t.Helper()
-		opsBefore := e.s.store.Ops()
+		// Hold the store lock so the background writer cannot add ops mid-probe
+		// (the scheduler never nests s.mu and store.mu, so this cannot deadlock).
+		e.s.store.mu.Lock()
+		opsBefore := e.s.store.ops.Load()
 		got := e.s.Summaries()
-		if opsAfter := e.s.store.Ops(); opsAfter != opsBefore {
+		opsAfter := e.s.store.ops.Load()
+		e.s.store.mu.Unlock()
+		if opsAfter != opsBefore {
 			t.Fatalf("%s: Summaries touched store (%d -> %d ops)", what, opsBefore, opsAfter)
 		}
 		if got == nil {
@@ -213,6 +218,9 @@ func TestSummariesRestartAndConcurrentAccess(t *testing.T) {
 	}
 
 	e.restart()
+	if gen := e.s.SummaryGen(); gen == 0 {
+		t.Fatal("SummaryGen() = 0 after start-up load, want > 0")
+	}
 	if got := e.s.Summaries(); !maps.Equal(got, map[string]OwnerSummary{"lead": {Recurring: 1, Once: 1}}) {
 		t.Fatalf("after restart: Summaries() = %+v, want lead={1,1} only", got)
 	}
@@ -256,9 +264,13 @@ func TestSummaryGenTracksStructuralChangesOnly(t *testing.T) {
 	gen := e.s.SummaryGen()
 	moved := func(what string) {
 		t.Helper()
-		opsBefore := e.s.store.Ops()
+		// Hold the store lock so the background writer cannot add ops mid-probe.
+		e.s.store.mu.Lock()
+		opsBefore := e.s.store.ops.Load()
 		next := e.s.SummaryGen()
-		if opsAfter := e.s.store.Ops(); opsAfter != opsBefore {
+		opsAfter := e.s.store.ops.Load()
+		e.s.store.mu.Unlock()
+		if opsAfter != opsBefore {
 			t.Fatalf("%s: SummaryGen touched store (%d -> %d ops)", what, opsBefore, opsAfter)
 		}
 		if next <= gen {
@@ -278,8 +290,8 @@ func TestSummaryGenTracksStructuralChangesOnly(t *testing.T) {
 
 	e.clock.Advance(30 * time.Second) // 00:01 recurring fire
 	same("recurring fire")
-	if _, err := wsinbox.Drain(e.sess.inbox("lead")); err != nil {
-		t.Fatal(err)
+	if drained, err := wsinbox.Drain(e.sess.inbox("lead")); err != nil || len(drained) != 1 {
+		t.Fatalf("drain = %d entries, err = %v; want the one fired entry", len(drained), err)
 	}
 	same("recurring inbox drain")
 
