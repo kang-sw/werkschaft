@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // This fixture composes the production regions and assets without a daemon or
@@ -21,9 +22,7 @@ func TestTopicStateCompactBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	now := time.Now().UTC()
 	st := &State{}
 	for _, row := range []struct {

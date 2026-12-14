@@ -6,11 +6,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func wrapCodeBlockFrameHost(bodyHTML string) string {
@@ -37,10 +38,10 @@ frame.onload=()=>{switchTheme(tone);post({wbDoc:"size",maximized:false});};
 // code.js, and compiled ws-view-classic.mjs inside opaque-origin sandboxed
 // srcdoc frames in headless Chromium.
 func TestCodeBlocksBrowser(t *testing.T) {
-	pwModule := os.Getenv("CODE_BLOCK_PLAYWRIGHT_MODULE")
-	if testing.Short() || pwModule == "" {
-		t.Skip("set CODE_BLOCK_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	pwModule := wstestutil.RequirePlaywrightEnv(t, "CODE_BLOCK_PLAYWRIGHT_MODULE")
 	assets, err := loadAssets()
 	if err != nil {
 		t.Fatal(err)

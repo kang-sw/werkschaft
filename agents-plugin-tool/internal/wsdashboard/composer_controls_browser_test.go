@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestComposerControlsAndMeterBrowser verifies the shared selector trigger, context meter states, SSE popover survival, Codex 5h
@@ -18,9 +20,7 @@ func TestComposerControlsAndMeterBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Playwright browser tests")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_COMPOSER_METER_SHOTS")
 	if shots == "" {
 		shots = t.TempDir()
@@ -42,9 +42,10 @@ func TestComposerControlsAndMeterBrowser(t *testing.T) {
 
 // TestHarnessPopoverBrowser exercises the shared card in real document and iframe viewports.
 func TestHarnessPopoverBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	shots := os.Getenv("WS_HARNESS_POPOVER_SHOTS")
@@ -60,9 +61,10 @@ func TestHarnessPopoverBrowser(t *testing.T) {
 
 // TestTrackerHarnessPopoverBrowser covers the actual Tracker toolbar and select adapter.
 func TestTrackerHarnessPopoverBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	shots := os.Getenv("WS_HARNESS_POPOVER_SHOTS")

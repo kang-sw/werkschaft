@@ -17,10 +17,10 @@ import (
 
 // Opt-in real WebGL acceptance. Avatars and captures remain outside Git.
 func TestCompanionSceneBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" ||
-		os.Getenv("WS_VRM0_SAMPLE") == "" || os.Getenv("WS_VRM1_SAMPLE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE, WS_VRM0_SAMPLE and WS_VRM1_SAMPLE for real scene acceptance")
+	if testing.Short() || os.Getenv("WS_VRM0_SAMPLE") == "" || os.Getenv("WS_VRM1_SAMPLE") == "" {
+		t.Skip("set WS_VRM0_SAMPLE and WS_VRM1_SAMPLE for real scene acceptance")
 	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("Node is absent")

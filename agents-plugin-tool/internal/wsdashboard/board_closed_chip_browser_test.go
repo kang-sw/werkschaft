@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"testing"
 	"time"
@@ -25,9 +24,7 @@ func TestBoardClosedPageChipBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: browser subprocess")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	node, err := exec.LookPath("node")
 	if err != nil {

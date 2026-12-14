@@ -11,15 +11,17 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Drive the production session page, the compiled context-bar-morph and
 // session-usage-modal modules, View D's table, and GET /s/{id}/usage in
 // Chromium against real ledger rows for a parent and its child session.
 func TestSessionUsageModalBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium session telemetry acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	f := startPageFixture(t)
 	now := time.Now()

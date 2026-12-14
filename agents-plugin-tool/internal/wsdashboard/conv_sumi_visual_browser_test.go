@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -49,9 +50,7 @@ func TestConvSumiVisualBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	dir := t.TempDir()
 	project := t.TempDir()

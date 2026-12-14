@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsalarm"
 	"github.com/kang-sw/devenv/internal/wsalerthistory"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // browserAlarmService serves real armed alarms from two leads and records
@@ -59,9 +60,7 @@ func TestAlertHistoryBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_ALERT_HISTORY_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_ALERT_HISTORY_SHOTS must be absolute")

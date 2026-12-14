@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // One history with closed questions, their answers, an older owner input and
@@ -23,7 +24,7 @@ import (
 // after the history); every expand adds the same cut while the row under the
 // fold keeps its viewport position.
 // WS_FOLD_SHOTS=<dir> also saves dark/light screenshots of the initial and an
-// expanded view. Needs WS_PLAYWRIGHT_MODULE. WS_FOLD_PAGE=<dir> keeps the
+// expanded view. Requires Playwright. WS_FOLD_PAGE=<dir> keeps the
 // rendered fold.html and labels.json there.
 func TestHistoryFoldRuleBrowser(t *testing.T) {
 	if testing.Short() {
@@ -111,9 +112,7 @@ func TestHistoryFoldRuleBrowser(t *testing.T) {
 	if err := os.WriteFile(meta, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

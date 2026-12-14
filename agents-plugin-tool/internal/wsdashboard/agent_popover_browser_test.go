@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // The session's agents live in an island at the top right of the
@@ -30,15 +31,13 @@ import (
 // conversation cell in the one-column layout, the muted zero-running badge
 // (including a non-live page retained for a draft), and that every row the
 // agents region renders is inside the full view. WS_AGPOP_SHOTS=<dir> saves
-// screenshots. Needs WS_PLAYWRIGHT_MODULE.
+// screenshots. Requires Playwright.
 func TestAgentBadgePopoverBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for disposable Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
@@ -170,9 +169,7 @@ func runHUDOrgChartBrowser(t *testing.T, tierOnly bool) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for disposable Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

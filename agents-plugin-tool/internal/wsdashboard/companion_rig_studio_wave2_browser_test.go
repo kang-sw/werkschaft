@@ -18,9 +18,10 @@ import (
 // Complements selection, layout and onion suites with integrated view/navigation
 // acceptance. Optional WS_RIG_STUDIO_QA_SHOTS saves matching mockup/production PNGs.
 func TestCompanionRigStudioWave2Browser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	if shots := os.Getenv("WS_RIG_STUDIO_QA_SHOTS"); shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_RIG_STUDIO_QA_SHOTS must be absolute")
 	}

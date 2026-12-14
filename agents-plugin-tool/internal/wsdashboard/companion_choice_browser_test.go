@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestCompanionChoiceContracts runs the node suites for the compact Companion
@@ -46,9 +47,10 @@ func companionChoiceShots(t *testing.T) string {
 // behind the live session, and the unchanged ordinary main composer.
 // WS_COMPANION_CHOICE_SHOTS (absolute) keeps the dark and light captures.
 func TestCompanionChoiceBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	shots := companionChoiceShots(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -66,9 +68,10 @@ func TestCompanionChoiceBrowser(t *testing.T) {
 // Body row at the avatar level. WS_COMPANION_CHOICE_SHOTS (absolute) keeps
 // the views-*.png captures.
 func TestCompanionChoiceViewsBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	shots := companionChoiceShots(t)
 	ensurePlaywrightBrowsersPath(t)
 	home := t.TempDir()

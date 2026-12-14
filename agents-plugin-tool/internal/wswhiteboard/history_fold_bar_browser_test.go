@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // foldBarState is one topic of older log ranges split by replies: fold A
@@ -88,15 +89,13 @@ func foldBarPage(t *testing.T, st *State, path string) {
 // heights, not ones cached at the old width; the reply
 // card keeps its 26px rails and the shared clock gutter. Toggles and loads
 // are measured (DOM mutations, forced layouts, requests). Needs
-// WS_PLAYWRIGHT_MODULE. WS_FOLD_BAR_SHOTS=<dir> saves dark/light captures
+// Playwright. WS_FOLD_BAR_SHOTS=<dir> saves dark/light captures
 // and the mockup references beside them.
 func TestHistoryFoldBarBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

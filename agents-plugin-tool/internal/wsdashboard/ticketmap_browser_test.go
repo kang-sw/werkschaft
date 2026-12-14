@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsdoc/wsdoctest"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -44,13 +45,10 @@ type ticketMapEnv struct {
 	mockup string // the approved mockup, "" when absent
 }
 
-// startTicketMapBrowser skips without WS_PLAYWRIGHT_MODULE and otherwise
-// starts the shared ticket map browser fixture.
+// startTicketMapBrowser resolves Playwright before starting the shared fixture.
 func startTicketMapBrowser(t *testing.T) *ticketMapEnv {
 	t.Helper()
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	env := &ticketMapEnv{shots: os.Getenv("WS_TICKETMAP_SHOTS")}
 	if env.shots != "" && !filepath.IsAbs(env.shots) {
 		t.Fatal("WS_TICKETMAP_SHOTS must be absolute")
