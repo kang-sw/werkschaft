@@ -24,7 +24,6 @@ func TestNativeAutoAllowedToolsMatchAuthorizedInventory(t *testing.T) {
 				reg.CallFallback = fallback
 				regs[wsagent.BackendClaude] = reg
 				s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
-				t.Cleanup(s.Close)
 				resolver := s.sessionResolver("", builtinConfigDefaults())
 				if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", map[bool]string{false: "off", true: "on"}[codeMode], wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 					t.Fatal(err)

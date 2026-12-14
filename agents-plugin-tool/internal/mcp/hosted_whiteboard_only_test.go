@@ -17,7 +17,6 @@ func TestHostedWhiteboardOnlyManualFromLaunch(t *testing.T) {
 			initGit(t, root)
 			s := newTestBoardOwner(t, root, "test")
 			s.sessionHarness = "codex"
-			t.Cleanup(s.Close)
 			key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 			render := HostedRender{Harness: "codex"}
 			if mode != "standalone" {

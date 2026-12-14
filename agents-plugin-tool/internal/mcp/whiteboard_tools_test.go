@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,23 @@ import (
 func whiteboardFolder(_, key string) wswhiteboard.FolderStore {
 	dir, _ := wsdashboard.Dir("")
 	return wswhiteboard.FolderStore{Dir: whiteboardBoardDir(dir, wsmailbox.ReplyID(key))}
+}
+
+// boardOwnerCloseOnce guards Server.Close()+joinDashboardNudges so
+// restartTestBoardOwner can close the superseded owner mid-test without
+// triggering a double close when t.Cleanup runs.
+var boardOwnerCloseOnce sync.Map
+
+func closeTestBoardOwner(t *testing.T, s *Server) {
+	t.Helper()
+	if s == nil {
+		return
+	}
+	v, _ := boardOwnerCloseOnce.LoadOrStore(s, &sync.Once{})
+	v.(*sync.Once).Do(func() {
+		s.Close()
+		joinDashboardNudges(t, s)
+	})
 }
 
 func newTestBoardOwner(t *testing.T, root, version string) *Server {
@@ -35,11 +53,19 @@ func newTestBoardOwner(t *testing.T, root, version string) *Server {
 		}
 	})
 	t.Cleanup(func() { drainMCPBackground(t) })
-	return NewServerWithOptions(ServerOptions{Root: root, Version: version, BoardOwner: true, Boards: boards})
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: version, BoardOwner: true, Boards: boards})
+	// Register after drainMCPBackground and boards.Close so LIFO closes the server
+	// and joins its nudge sender before draining background work and closing stores.
+	t.Cleanup(func() {
+		closeTestBoardOwner(t, s)
+		boardOwnerCloseOnce.Delete(s)
+	})
+	return s
 }
 
 func restartTestBoardOwner(t *testing.T, old *Server, root, version string) *Server {
 	t.Helper()
+	closeTestBoardOwner(t, old)
 	if err := old.sessions.boards.Close(); err != nil {
 		t.Fatalf("close boards for restart: %v", err)
 	}

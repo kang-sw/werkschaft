@@ -45,6 +45,7 @@ func buildTestRsrcTree(t *testing.T, playbooks map[string]string) string {
 func newTestServerWithHarness(t *testing.T, harness string) *Server {
 	t.Helper()
 	s := NewServer(t.TempDir(), "test")
+	t.Cleanup(s.Close)
 	if harness != "" {
 		s.observeHarness("test", harness)
 	}

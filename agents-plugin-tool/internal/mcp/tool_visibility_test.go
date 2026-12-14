@@ -30,7 +30,6 @@ func TestDevOnlyDiscovery(t *testing.T) {
 	for _, version := range []string{"dev", "0.55.4-dev", "0.55.4", "test"} {
 		t.Run(version, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
-			defer s.Close()
 			ordinaryToolInventory(t, s)
 			s.version = version
 			s.execCutover = wsagent.BackendAgy

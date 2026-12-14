@@ -1138,7 +1138,6 @@ func TestWorkerCutoverDirectToolsParity(t *testing.T) {
 	for _, permission := range []wsagent.PermissionLevel{wsagent.PermissionReadOnly, wsagent.PermissionWorkdirWrite} {
 		t.Run(string(permission), func(t *testing.T) {
 			fx := newFSFixture(t, wsagent.BackendClaude)
-			defer fx.s.Close()
 			enableCatalogMode(t, fx.s, fx.key)
 			env := append(os.Environ(), envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","), wsagent.EnvPermissionLevel+"="+string(permission))
 			files := &wsfs.FileWriteSession{Root: fx.root, Cwd: fx.root, Authority: wsfs.Authority(permission)}

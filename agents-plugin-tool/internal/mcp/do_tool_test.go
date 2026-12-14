@@ -519,7 +519,6 @@ func TestDoReadOnlyChildSafeBoundary(t *testing.T) {
 func TestDoHostedKeysAndDescendantRoot(t *testing.T) {
 	f := newHostedKeyFixture(t)
 	s := f.connect(t)
-	t.Cleanup(s.Close)
 	if got := doValue(t, runDo(t, s, "", `return typeof ws.git.status();`)); got != "object" {
 		t.Fatal(got)
 	}
@@ -789,7 +788,6 @@ func TestDoCompanionBurstAndPhonePiggyback(t *testing.T) {
 func TestDoStaticRetiredPayloadAndCallerPolicies(t *testing.T) {
 	s, key := doTestServer(t)
 	owner := newTestBoardOwner(t, s.root, "test")
-	t.Cleanup(owner.Close)
 	resp := runDo(t, owner, key, `ws.agenda.set({key:"sentinel",value:{x:1}});
 
 ws.whiteboard.update({payload:{}});`)
@@ -1004,7 +1002,6 @@ func TestDoTier2PathGenerateInjectsOuterSessionKey(t *testing.T) {
 	for _, backend := range []string{wsagent.BackendAgy, wsagent.BackendClaude} {
 		t.Run("hosted/"+backend, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, backend, descriptorRegistrations())
-			t.Cleanup(s.Close)
 			for _, outerKey := range []string{"", f.hosted, f.child} {
 				name := "omitted-outer"
 				if outerKey == f.hosted {

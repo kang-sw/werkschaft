@@ -63,7 +63,6 @@ func TestWhiteboardReferencedStringLeavesAndBoundaries(t *testing.T) {
 
 func TestWhiteboardReferencedTicketsAndMockupSiblings(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	state := &wswhiteboard.State{}
 	for i, status := range []string{"todo", "ready", ".done", ".dropped"} {
@@ -103,7 +102,6 @@ func TestWhiteboardReferencedTicketsAndMockupSiblings(t *testing.T) {
 
 func TestWhiteboardReferencedConfinementSecretsAndImages(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	var citations []string
 	secrets := []string{".env", ".env.local", ".envrc", ".environment", ".EnVrC", "app.env", "aws-credentials.json", "id_rsa", "server.key", ".ssh/config", ".aws/config", ".git/config"}
@@ -204,7 +202,6 @@ func TestWhiteboardReferencedConfinementSecretsAndImages(t *testing.T) {
 
 func TestWhiteboardReferencedScratchpadConfinement(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	inbox, err := f.s.sessionInboxDir(f.key)
 	if err != nil {
@@ -316,7 +313,6 @@ func TestWhiteboardReferencedTextCapsAndCursors(t *testing.T) {
 
 func TestWhiteboardReferencedTextHandlerFormatsAndLimits(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	text := strings.Repeat("한abc", 12000) + "\n"
 	mustWrite(t, f.root, "long.txt", text)
@@ -398,7 +394,6 @@ func TestWhiteboardReferencedCanonicalRootsAndSecretAliases(t *testing.T) {
 
 func TestWhiteboardReferencedImageProviderCap(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	f.s.sessionHarness = "claude"
 	path := filepath.Join(f.root, "provider.png")
@@ -421,7 +416,6 @@ func TestWhiteboardReferencedImageProviderCap(t *testing.T) {
 
 func TestWhiteboardReadReferencedDotPrefix(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	mustWrite(t, f.root, "docs/design.md", "design content")
 	seedReferencedState(t, f, &wswhiteboard.State{Topics: []wswhiteboard.TopicDoc{{Body: "`./docs/design.md:12`"}}})

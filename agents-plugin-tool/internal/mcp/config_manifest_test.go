@@ -139,6 +139,7 @@ func manifestServer(t *testing.T, extraManifests ...string) (server *Server, roo
 	paths := append([]string{writeManifest(t, "acme.json", testManifest)}, extraManifests...)
 	t.Setenv(envConfigManifests, strings.Join(paths, string(os.PathListSeparator)))
 	server = NewServer(root, "test")
+	t.Cleanup(server.Close)
 	key, root = parseLoginResponse(t, callLogin(t, server, 930000, root, nil))
 	return server, root, key
 }

@@ -99,10 +99,8 @@ func newTrackerLeadFixture(t *testing.T) *whiteboardFixture {
 	f := newWhiteboardFixture(t)
 	f.s.tracker = trackerLink{opts: wstrackerhost.Options{CheckInterval: time.Nanosecond}}
 	t.Cleanup(func() {
+		// Wait for in-flight checks before newTestBoardOwner's cleanup closes s (and tracker.host).
 		f.s.tracker.checks.Wait()
-		if f.s.tracker.host != nil {
-			f.s.tracker.host.Close()
-		}
 	})
 	return f
 }

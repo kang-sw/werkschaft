@@ -179,7 +179,6 @@ func TestHostedDirectToolDiscovery(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: got %v, want %v", backend, got, want)
 		}
-		s.Close()
 	}
 }
 
@@ -187,7 +186,6 @@ func TestHostedDirectToolDiscoveryCutoverExec(t *testing.T) {
 	regs := descriptorRegistrations()
 	s, _ := hostedBackendConnection(t, wsagent.BackendAgy, regs)
 	ordinaryToolInventory(t, s)
-	defer s.Close()
 	hosted := &execjob.Hosted{}
 	s.execCutover = wsagent.BackendAgy
 	s.exec = func() *execjob.Hosted { return hosted }
@@ -234,7 +232,6 @@ func TestHostedDirectToolDiscoveryCutoverExec(t *testing.T) {
 		roRegs[wsagent.BackendAgy] = agyReg
 
 		roServer, _ := hostedBackendConnection(t, wsagent.BackendAgy, roRegs)
-		defer roServer.Close()
 		roServer.execCutover = wsagent.BackendAgy
 		roServer.exec = func() *execjob.Hosted { return hosted }
 
@@ -601,7 +598,6 @@ func TestHostedAgyRealDirectToolsListCompact(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := hostedBackendConnection(t, wsagent.BackendAgy, wsagent.BuiltinBackendRegistrations())
-			defer s.Close()
 			s.agentBackendSource = s.agents.(AgentBackendRegistry)
 			s.agents = &compactSchemaRunner{
 				AgentHost: s.agents,

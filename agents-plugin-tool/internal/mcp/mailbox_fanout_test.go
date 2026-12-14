@@ -45,6 +45,7 @@ func newFanOutFixture(t *testing.T) fanOutFixture {
 	named := func(slug string) (*Server, string) {
 		t.Setenv(envMailbox, slug)
 		s := NewServer(root, "test")
+		t.Cleanup(s.Close)
 		return s, mailboxLogin(t, s, 1, root)
 	}
 	f.alice, f.aliceKey = named("alice@worktree")

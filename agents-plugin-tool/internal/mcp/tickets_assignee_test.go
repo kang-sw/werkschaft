@@ -38,6 +38,7 @@ func assigneeAwareRoot(t *testing.T, root string, flagOn bool) (*Server, string)
 			`{"schema_version":1,"overrides":{"ticket-assignee-aware":"on"}}`+"\n")
 	}
 	s := NewServer(root, "test")
+	t.Cleanup(s.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 900100, root, nil))
 	return s, key
 }

@@ -448,7 +448,6 @@ func TestWhiteboardNudgePreciseTimerAndPokeWithoutPages(t *testing.T) {
 
 func TestWhiteboardNudgeSuccessfulUpdatePokesWithoutDashboard(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	var called int
 	f.s.sessions.boards.SetChanged(func(root, key string) {
 		called++

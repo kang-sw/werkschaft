@@ -25,7 +25,7 @@ func newRigStudioCodeModeFixture(t *testing.T, harness string) (*Server, string,
 	key := mintCompanionTestKey(t, base, pack, CompanionRoleRigStudio)
 	enableCatalogMode(t, base, key)
 	host := &fakeStudioHost{}
-	s := hostedStudioServer(pack, key, harness, host)
+	s := hostedStudioServer(t, pack, key, harness, host)
 	// Hosted harness naming policies come from the authenticated runner binding.
 	if harness == wsagent.BackendAgy {
 		runner := wsagent.NewRunner(wsagent.Options{Backends: descriptorRegistrations()})
@@ -38,7 +38,6 @@ func newRigStudioCodeModeFixture(t *testing.T, harness string) (*Server, string,
 			t.Fatalf("Agy delete alias = %q", got)
 		}
 	}
-	t.Cleanup(s.Close)
 	return s, key, host
 }
 

@@ -27,7 +27,6 @@ import (
 
 func TestDoWhiteboardQueryLosslessAndFailsClosed(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	why := strings.Repeat("w", 7500)
 	for batch := 0; batch < 4; batch++ {
 		var cmd strings.Builder
@@ -81,7 +80,6 @@ return {len: r.length, items: r.split("w".repeat(7500)).length - 1, cut: r.inclu
 
 func TestDoWhiteboardReadReferencedLosslessAndFailsClosed(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	// 150 KB in 3000 lines: past both the 64 KiB and 2000-line direct caps.
 	text := strings.Repeat(strings.Repeat("r", 49)+"\n", 3000)

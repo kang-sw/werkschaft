@@ -238,7 +238,6 @@ func TestRetiredLeadUtilityReads(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/commands=%t/%s", namespace, commands, tc.name), func(t *testing.T) {
 					t.Setenv(envNamespace, namespace)
 					s := newTestServerWithHarness(t, "claude")
-					t.Cleanup(s.Close)
 					s.descriptor.playbookCommands = commands
 					body, err := s.readPlaybook(tc.name, "", nil)
 					if err != nil {
@@ -450,7 +449,6 @@ func TestRetiredLeadDiscussRead(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/commands=%t", namespace, commands), func(t *testing.T) {
 				t.Setenv(envNamespace, namespace)
 				s := newTestServerWithHarness(t, "claude")
-				t.Cleanup(s.Close)
 				s.descriptor.playbookCommands = commands
 				body, err := s.readPlaybook("lead-discuss", "", nil)
 				if err != nil {

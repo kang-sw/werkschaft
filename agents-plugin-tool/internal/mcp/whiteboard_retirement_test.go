@@ -352,7 +352,6 @@ func TestWhiteboardFullResultUsesConstructionOwnership(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newWhiteboardFixture(t)
 			s := newTestBoardOwner(t, f.root, "test")
-			defer s.Close()
 			s.sessionHarness = "claude"
 			f.s = s
 			if s.live.host != nil {

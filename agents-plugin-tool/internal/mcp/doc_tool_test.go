@@ -215,7 +215,6 @@ func TestDocLookupAndFilters(t *testing.T) {
 
 func TestDocAliasesHostedIdentityAndDirectTools(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
-	defer s.Close()
 	if !listedToolNames(t, s)["doc"] || !s.isDirectTool(connectionDescriptor{}, "doc") {
 		t.Fatal("doc must always be direct")
 	}
@@ -349,8 +348,7 @@ func TestDocRigStudioVisibility(t *testing.T) {
 	base := NewServer(root, "test")
 	defer base.Close()
 	key := mintCompanionTestKey(t, base, root, CompanionRoleRigStudio)
-	s := hostedStudioServer(root, key, wsagent.BackendAgy, &fakeStudioHost{})
-	defer s.Close()
+	s := hostedStudioServer(t, root, key, wsagent.BackendAgy, &fakeStudioHost{})
 	for _, tool := range []string{"do", "doc"} {
 		if !listedToolNames(t, s)[tool] {
 			t.Fatalf("studio omits %s", tool)

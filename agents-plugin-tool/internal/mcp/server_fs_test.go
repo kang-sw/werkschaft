@@ -47,6 +47,7 @@ func newFSFixture(t *testing.T, harness string) *fsFixture {
 	initGit(t, root)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	s := NewServer(root, "test")
+	t.Cleanup(s.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 900002, root, nil))
 	s.conversation, s.execCutover = "lead", harness
 	return &fsFixture{t: t, s: s, root: root, key: key}
@@ -86,6 +87,7 @@ func TestFSReadsRequireAnAdmittedCutoverSession(t *testing.T) {
 			if tc.conversation == "" {
 				// NewServerWithOptions drops a cutover without a binding.
 				fx.s = NewServerWithOptions(ServerOptions{Root: fx.root, Version: "test", ExecCutover: "codex"})
+				t.Cleanup(fx.s.Close)
 				fx.key, _ = parseLoginResponse(t, callLogin(t, fx.s, 900003, fx.root, nil))
 			}
 			names := listedNames(fx.s)

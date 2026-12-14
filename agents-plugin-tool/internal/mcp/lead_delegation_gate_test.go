@@ -34,7 +34,6 @@ func newLeadGateFixture(t *testing.T) (*fsFixture, *leadGateCounter) {
 	t.Helper()
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	f := newFSFixture(t, "codex")
-	t.Cleanup(f.s.Close)
 	entry, ok := f.s.lookupSession(f.key)
 	if !ok {
 		t.Fatal("fixture key missing")

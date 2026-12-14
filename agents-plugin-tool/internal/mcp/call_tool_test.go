@@ -195,7 +195,6 @@ func TestCallAgentlessGate(t *testing.T) {
 
 func TestCallHostedKeyAndAliases(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
-	defer s.Close()
 	assertCallListsConnection(t, s)
 	assertCallSchema(t, s, "todo_list")
 	assertCallMatchesDirect(t, s, "todo_list", map[string]any{})
@@ -295,7 +294,6 @@ func TestCallDiscoveryRespectsPermissionAndRole(t *testing.T) {
 
 func TestCallDiscoveryUsesHostedOrEnvelopeKey(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
-	defer s.Close()
 	for _, tc := range []struct {
 		key     string
 		visible bool
@@ -331,7 +329,6 @@ func TestCallRequiresDescriptorOptIn(t *testing.T) {
 			regs := descriptorRegistrations()
 			regs[backend] = wsagent.BackendRegistration{ManualHarness: backend}
 			s, _ := hostedBackendConnection(t, backend, regs)
-			defer s.Close()
 			assertCallUnavailable(t, s)
 		})
 	}
@@ -339,7 +336,6 @@ func TestCallRequiresDescriptorOptIn(t *testing.T) {
 		regs := descriptorRegistrations()
 		regs["future-host"] = wsagent.BackendRegistration{CallFallback: true}
 		s, _ := hostedBackendConnection(t, "future-host", regs)
-		defer s.Close()
 		assertCallListsConnection(t, s)
 		assertCallMatchesDirect(t, s, "runtime.read", map[string]any{})
 	})
@@ -348,7 +344,6 @@ func TestCallRequiresDescriptorOptIn(t *testing.T) {
 func TestCallDefinitionSize(t *testing.T) {
 	s, _ := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
 	ordinaryToolInventory(t, s)
-	defer s.Close()
 	for _, tool := range listedToolSizes(t, s) {
 		if tool.name == "call" {
 			t.Logf("call: %d bytes", tool.size)
@@ -363,7 +358,6 @@ func TestCallDefinitionSize(t *testing.T) {
 
 func TestCallForwardsOuterSessionKey(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
-	defer s.Close()
 
 	worktreeRoot := t.TempDir()
 	initGit(t, worktreeRoot)

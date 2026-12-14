@@ -279,7 +279,6 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 	}
 
 	s, _, lead := manifestServer(t)
-	t.Cleanup(s.Close)
 
 	assertHidden := func(id int) {
 		t.Helper()

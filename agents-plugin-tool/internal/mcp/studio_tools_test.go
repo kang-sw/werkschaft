@@ -128,11 +128,14 @@ func (f *fakeStudioHost) CompanionStudioCapture(_ context.Context, replyID strin
 	return result, f.captureErr
 }
 
-func hostedStudioServer(root, key, harness string, host StudioHost) *Server {
-	return NewServerWithOptions(ServerOptions{
+func hostedStudioServer(t *testing.T, root, key, harness string, host StudioHost) *Server {
+	t.Helper()
+	s := NewServerWithOptions(ServerOptions{
 		Root: root, Version: "test", Harness: harness, Conversation: wsmailbox.ReplyID(key), Studio: host,
 		Env: []string{"PATH=" + os.Getenv("PATH"), "SystemRoot=" + os.Getenv("SystemRoot"), wsagent.EnvHostedSession + "=1", wsagent.EnvHostedSessionKey + "=" + key},
 	})
+	t.Cleanup(s.Close)
+	return s
 }
 
 func TestStudioToolsOnRigStudioConnection(t *testing.T) {
@@ -141,7 +144,7 @@ func TestStudioToolsOnRigStudioConnection(t *testing.T) {
 	key := mintCompanionTestKey(t, NewServer(root, "test"), root, CompanionRoleRigStudio)
 	for _, harness := range []string{wsagent.BackendAgy, wsagent.BackendCodex, wsagent.BackendWerk, wsagent.BackendClaude} {
 		host := &fakeStudioHost{}
-		s := hostedStudioServer(root, key, harness, host)
+		s := hostedStudioServer(t, root, key, harness, host)
 		if text, failed := rigStudioCallTool(t, s, "studio.std_list", map[string]any{"format": "json"}); failed || !strings.Contains(text, `"ref":"std:motion/nod"`) {
 			t.Fatalf("%s std_list json = %v %s", harness, failed, text)
 		}
@@ -277,7 +280,7 @@ func TestStudioToolsHiddenAndRefusedOffRigStudio(t *testing.T) {
 	for _, role := range []string{"", CompanionRoleBody, CompanionRoleWork} {
 		key := mintCompanionTestKey(t, base, root, role)
 		host := &fakeStudioHost{}
-		s := hostedStudioServer(root, key, wsagent.BackendClaude, host)
+		s := hostedStudioServer(t, root, key, wsagent.BackendClaude, host)
 		aliases := s.connectionDescriptor().aliases
 		for _, tool := range s.filteredTools() {
 			if name := aliases.canonical(tool["name"].(string)); isStudioTool(name) {
@@ -335,7 +338,7 @@ func TestRigStudioConnectionBindingAndSymlinkEscapes(t *testing.T) {
 	base := NewServer(pack, "test")
 	key := mintCompanionTestKey(t, base, pack, CompanionRoleRigStudio)
 	otherLead := mintCompanionTestKey(t, base, otherRoot, "")
-	s := hostedStudioServer(pack, key, wsagent.BackendClaude, &fakeStudioHost{})
+	s := hostedStudioServer(t, pack, key, wsagent.BackendClaude, &fakeStudioHost{})
 
 	if text, failed := rigStudioCallTool(t, s, "fs.write", map[string]any{"path": "clips-v2/ok.clip2.json", "content": "{}"}); failed {
 		t.Fatalf("hosted keyless write = %s", text)
@@ -460,7 +463,7 @@ func TestStudioCaptureTraceOptions(t *testing.T) {
 	root := t.TempDir()
 	key := mintCompanionTestKey(t, NewServer(root, "test"), root, CompanionRoleRigStudio)
 	host := &fakeStudioHost{}
-	server := hostedStudioServer(root, key, wsagent.BackendCodex, host)
+	server := hostedStudioServer(t, root, key, wsagent.BackendCodex, host)
 	args := map[string]any{"overlay": "skeletal_trace", "trace_steps": float64(16), "trace_bones": "full"}
 	if text, failed := rigStudioCallTool(t, server, "studio.capture", args); failed {
 		t.Fatal(text)
@@ -574,7 +577,7 @@ func TestCompanionStudioFileRenameSameTurnInspectAndReload(t *testing.T) {
 		host := newSyncedHost(t, root)
 		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Harness: wsagent.BackendCodex, Studio: host})
 		key := mintCompanionTestKey(t, server, root, CompanionRoleRigStudio)
-		server = hostedStudioServer(root, key, wsagent.BackendCodex, host)
+		server = hostedStudioServer(t, root, key, wsagent.BackendCodex, host)
 		replyID := wsmailbox.ReplyID(key)
 		if err := host.NotifyCompanionStudioFiles(replyID); err == nil {
 			t.Fatal("expected initial key mismatch error")
@@ -638,7 +641,7 @@ func TestCompanionStudioFileRenameSameTurnInspectAndReload(t *testing.T) {
 		host := newSyncedHost(t, root)
 		boot := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Harness: wsagent.BackendCodex, Studio: host})
 		key := mintCompanionTestKey(t, boot, root, CompanionRoleRigStudio)
-		server := hostedStudioServer(root, key, wsagent.BackendCodex, host)
+		server := hostedStudioServer(t, root, key, wsagent.BackendCodex, host)
 		replyID := wsmailbox.ReplyID(key)
 		if err := host.NotifyCompanionStudioFiles(replyID); err != nil {
 			t.Fatal(err)

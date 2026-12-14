@@ -72,7 +72,6 @@ func TestDoTraceSchemaAndDoc(t *testing.T) {
 
 func TestDoTraceRetainsConfigWarnings(t *testing.T) {
 	s, root, key := manifestServer(t)
-	t.Cleanup(s.Close)
 	mustWrite(t, root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"acme.limit":"lots"}}`)
 	for _, format := range []string{"json", "text"} {
 		for _, flag := range []any{nil, false} {
@@ -118,7 +117,6 @@ func TestDoWarningSummary(t *testing.T) {
 
 func TestDoTraceRetainsBulkTextConfigWarnings(t *testing.T) {
 	s, root, key := manifestServer(t)
-	t.Cleanup(s.Close)
 	mustWrite(t, root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"acme.limit":"lots"}}`)
 	for _, flag := range []any{nil, false} {
 		args := map[string]any{"session_key": key, "code": "ws.config.get({keys:['acme.limit'],format:'text'}); return 1;"}

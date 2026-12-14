@@ -133,7 +133,6 @@ func TestExtChatDiscoverySnapshotLiveEnableAndRevoke(t *testing.T) {
 	}
 	agy, _ := hostedBackendConnection(t, wsagent.BackendAgy, wsagent.BuiltinBackendRegistrations())
 	ordinaryToolInventory(t, agy)
-	defer agy.Close()
 	agy.extChat = host
 	agy.extChatListed = []string{"chat-test"}
 	for _, name := range extChatTestNames {

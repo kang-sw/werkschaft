@@ -63,6 +63,8 @@ func newUserCommandFixture(t *testing.T) *userCommandFixture {
 	t.Cleanup(func() { _ = reg.Close() })
 	host := &userCommandTestHost{reg: reg, root: "/worktree", leads: map[string]bool{"lead": true}}
 	s := NewServer(root, "test")
+	// Register after reg.Close so LIFO closes the server before its command registry.
+	t.Cleanup(s.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 900003, root, nil))
 	s.conversation = "lead"
 	s.userCommands = func() UserCommandHost { return host }

@@ -56,7 +56,6 @@ func TestWhiteboardReferencedCompleteCandidates(t *testing.T) {
 
 func TestWhiteboardReferencedSpacedCitationsHandler(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	names := []string{"docs/design notes.md", "docs/design(v2).md"}
 	var citations []string
@@ -239,7 +238,6 @@ func TestWhiteboardReferencedEnvCanonicalAliases(t *testing.T) {
 	for _, secret := range []string{".envrc", ".environment", ".EnVrC"} {
 		t.Run(secret, func(t *testing.T) {
 			f := newWhiteboardFixture(t)
-			defer f.s.Close()
 			key := mintBoardExplorer(t, f)
 			mustWrite(t, f.root, secret, "secret")
 			alias := filepath.Join(f.root, "harmless.txt")

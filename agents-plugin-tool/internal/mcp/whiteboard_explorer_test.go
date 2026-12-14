@@ -32,7 +32,6 @@ func mintBoardExplorer(t *testing.T, f *whiteboardFixture) string {
 
 func TestWhiteboardExplorerAdmissionAndCatalog(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	seedLeadBoard(t, f.s, f.key, subleadSeed)
 	explorer := mintBoardExplorer(t, f)
 	plain, err := f.s.sessions.mint(f.root, roleLeaf, f.key)
@@ -88,7 +87,6 @@ func TestWhiteboardExplorerAdmissionAndCatalog(t *testing.T) {
 	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
 	t.Setenv(envAllowedTools, "whiteboard.query,whiteboard.read_referenced")
 	hosted := newTestBoardOwner(t, f.root, "test")
-	defer hosted.Close()
 	for _, tool := range []string{"whiteboard.query", whiteboardReadReferencedTool} {
 		if !hosted.toolAllowed(tool) || hosted.readOnlyChildSafeRefusal(tool) != "" || !hosted.isCodeModeTier0Tool(tool) || !hosted.isDirectTool(hosted.connectionDescriptor(), tool) {
 			t.Fatalf("explorer tool not direct/child safe: %s", tool)
@@ -111,13 +109,11 @@ func TestWhiteboardExplorerAdmissionAndCatalog(t *testing.T) {
 
 func TestWhiteboardExplorerScratchpadDoesNotWidenSurface(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	explorer := mintBoardExplorer(t, f)
 	hostedSessionEnv(t, explorer)
 	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
 	t.Setenv(envAllowedTools, "")
 	s := newTestBoardOwner(t, f.root, "test")
-	defer s.Close()
 	s.conversation, s.execCutover = "explorerchild", wsagent.BackendCodex
 	scratch := wsfs.ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: "explorerparent", ReplyID: s.conversation}
 	s.fileWrites = &FileWriteSession{Root: f.root, Authority: wsfs.AuthorityReadOnly, Scratch: scratch}
@@ -179,7 +175,6 @@ func TestWhiteboardExplorerScratchpadDoesNotWidenSurface(t *testing.T) {
 
 func TestWhiteboardExplorerQueryDoesNotTouchLead(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	seedLeadBoard(t, f.s, f.key, `<wb:topic name="work"><wb:body>parent board</wb:body><wb:add class="policy"><wb:title>unseen ask</wb:title></wb:add></wb:topic>`)
 	explorer := mintBoardExplorer(t, f)
 	f.s.whiteboardSeen = NewWhiteboardSeen(nil)
@@ -232,7 +227,6 @@ func TestWhiteboardExplorerQueryDoesNotTouchLead(t *testing.T) {
 
 func TestWhiteboardExplorerMarkerMemo(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key, err := f.s.sessions.mint(f.root, roleLeaf, f.key)
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +259,6 @@ func TestWhiteboardExplorerMarkerMemo(t *testing.T) {
 
 func TestWhiteboardExplorerRawToolsList(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	explorer := mintBoardExplorer(t, f)
 	plain, err := f.s.sessions.mint(f.root, roleLeaf, f.key)
 	if err != nil {
@@ -279,7 +272,6 @@ func TestWhiteboardExplorerRawToolsList(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			hostedSessionEnv(t, tc.key)
 			hosted := newTestBoardOwner(t, f.root, "test")
-			defer hosted.Close()
 			// No explicit allowlist: the marker gate alone must hide scoped reads
 			// from other sessions, and keep explorer discovery confined.
 			t.Setenv(envAllowedTools, "")
@@ -316,7 +308,6 @@ func TestWhiteboardExplorerRawToolsList(t *testing.T) {
 
 func TestWhiteboardExplorerCacheBoundAndRetirement(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	cache := &f.s.sessions.boardExplorer
 	for i := 0; i < boardExplorerCacheLimit*2; i++ {
@@ -337,7 +328,6 @@ func TestWhiteboardExplorerCacheBoundAndRetirement(t *testing.T) {
 
 func TestWhiteboardExplorerQueryPreservesHolds(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	seedLeadBoard(t, f.s, f.key, `<wb:topic name="work"><wb:add class="policy"><wb:title>deferred ask</wb:title></wb:add></wb:topic>`)
 	explorer := mintBoardExplorer(t, f)
 	if !f.s.sessions.boards.peekHeld(f.root, f.key, func(b *wswhiteboard.BoardDB) {
@@ -368,7 +358,6 @@ func TestWorkerNarrowAllowlistCodeMode(t *testing.T) {
 		for _, profile := range []string{"explorer", "support", "ordinary"} {
 			t.Run(mode+"/"+profile, func(t *testing.T) {
 				f := newWhiteboardFixture(t)
-				defer f.s.Close()
 				key := mintBoardExplorer(t, f)
 				allowed := wsagent.BoardExplorerWSTools
 				if profile != "explorer" {
@@ -390,7 +379,6 @@ func TestWorkerNarrowAllowlistCodeMode(t *testing.T) {
 				t.Setenv(wsagent.EnvAgentSessionKey, key)
 				t.Setenv(envAllowedTools, strings.Join(allowed, ","))
 				s := newTestBoardOwner(t, f.root, "test")
-				defer s.Close()
 				resp := s.handle(context.Background(), request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/list"})
 				if resp.Error != nil {
 					t.Fatal(resp.Error)
@@ -437,7 +425,6 @@ func TestWorkerNarrowAllowlistCodeMode(t *testing.T) {
 
 func TestWorkerIdentityDoesNotGrantHostedTools(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key, err := f.s.sessions.mint(f.root, roleLeaf, f.key)
 	if err != nil {
 		t.Fatal(err)
@@ -446,7 +433,6 @@ func TestWorkerIdentityDoesNotGrantHostedTools(t *testing.T) {
 	t.Setenv(wsagent.EnvAgentSessionKey, key)
 	t.Setenv(envAllowedTools, "")
 	s := newTestBoardOwner(t, f.root, "test")
-	defer s.Close()
 	for _, tool := range s.filteredTools() {
 		name := tool["name"].(string)
 		if isDaemonControlTool(name) || userCommandTool(name) || name == sessionCallUserTool || name == computerUseTool || isExtChatTool(name) || isConvTool(name) {

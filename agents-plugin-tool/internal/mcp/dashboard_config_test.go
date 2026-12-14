@@ -60,7 +60,9 @@ func dashboardServer(t *testing.T, manifestList string) *Server {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	t.Setenv(envConfigManifests, manifestList)
-	return NewServer(t.TempDir(), "test")
+	s := NewServer(t.TempDir(), "test")
+	t.Cleanup(s.Close)
+	return s
 }
 
 func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {

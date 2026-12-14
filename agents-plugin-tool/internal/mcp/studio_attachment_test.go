@@ -87,7 +87,7 @@ func TestStudioCaptureAndViewInlineImage(t *testing.T) {
 	root := t.TempDir()
 	key := mintCompanionTestKey(t, NewServer(root, "test"), root, CompanionRoleRigStudio)
 	host := &fakeStudioHost{}
-	s := hostedStudioServer(root, key, wsagent.BackendClaude, host)
+	s := hostedStudioServer(t, root, key, wsagent.BackendClaude, host)
 	inbox, err := s.sessionInboxDir(key)
 	if err != nil {
 		t.Fatal(err)

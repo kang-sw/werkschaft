@@ -259,16 +259,14 @@ func TestCodeModeCompanionBypass(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			s, _ := doTestServer(t)
 			companion := mintCompanionTestKey(t, s, s.root, role)
-			bound := hostedStudioServer(s.root, companion, wsagent.BackendAgy, &fakeStudioHost{})
-			defer bound.Close()
+			bound := hostedStudioServer(t, s.root, companion, wsagent.BackendAgy, &fakeStudioHost{})
 			before := codeModeListedNames(t, bound)
 			r := bound.sessionResolver(companion, builtinConfigDefaults())
 			if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 				t.Fatal(err)
 			}
 			// A fresh connection observes the changed start-time setting.
-			fresh := hostedStudioServer(s.root, companion, wsagent.BackendAgy, &fakeStudioHost{})
-			defer fresh.Close()
+			fresh := hostedStudioServer(t, s.root, companion, wsagent.BackendAgy, &fakeStudioHost{})
 			if !fresh.codeModeEnabled() {
 				t.Fatal("code mode not enabled")
 			}
@@ -292,7 +290,6 @@ func TestCodeModeRoleWhiteboard(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			f := newWhiteboardFixture(t)
 			s, key := f.s, f.key
-			defer s.Close()
 			switch role {
 			case "worker":
 				var err error
@@ -304,8 +301,7 @@ func TestCodeModeRoleWhiteboard(t *testing.T) {
 				seedLeadBoard(t, s, key, subleadSeed)
 				key = mintSublead(t, s, s.root, key, "ticket-runner")
 			}
-			bound := hostedStudioServer(s.root, key, "claude", nil)
-			defer bound.Close()
+			bound := hostedStudioServer(t, s.root, key, "claude", nil)
 			if role == "read-only" {
 				bound.fileWrites = &FileWriteSession{CurrentAuthority: func() wsfs.Authority { return wsfs.AuthorityReadOnly }}
 				s.fileWrites = &FileWriteSession{CurrentAuthority: func() wsfs.Authority { return wsfs.AuthorityReadOnly }}

@@ -64,9 +64,11 @@ func newHistoryFixture(t *testing.T, at time.Time) historyFixture {
 	initGit(t, root)
 	t.Setenv(envMailbox, "alice@worktree")
 	serverA := NewServer(root, "test")
+	t.Cleanup(serverA.Close)
 	keyA := mailboxLogin(t, serverA, 1, root)
 	t.Setenv(envMailbox, "")
 	serverB := NewServer(root, "test")
+	t.Cleanup(serverB.Close)
 	keyB := mailboxLogin(t, serverB, 1, root)
 	return historyFixture{root: root, serverA: serverA, serverB: serverB, keyA: keyA, keyB: keyB}
 }

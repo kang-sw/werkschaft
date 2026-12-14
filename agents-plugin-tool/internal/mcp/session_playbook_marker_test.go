@@ -13,7 +13,6 @@ import (
 func TestPlaybookMarkerRenderAndResolution(t *testing.T) {
 	root := buildTestRsrcTree(t, map[string]string{"worker-pb/worker-pb.md": workerPlaybookContent, "sublead-pb/sublead-pb.md": subleadPlaybookContent})
 	s := newTestServerWithHarness(t, "claude")
-	defer s.Close()
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	parent, err := s.sessions.mint("/work/tree-a", roleLead, "")
 	if err != nil {

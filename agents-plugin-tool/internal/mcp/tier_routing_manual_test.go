@@ -20,6 +20,7 @@ func tierManualFixture(t *testing.T) (s *Server, root, key string) {
 	root = t.TempDir()
 	initGit(t, root)
 	s = NewServer(root, "test")
+	t.Cleanup(s.Close)
 	key, _ = parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 	return s, root, key
 }

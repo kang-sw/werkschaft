@@ -24,7 +24,6 @@ func subleadMarkerReads() int64 {
 // parented lead without a marker is memoized as unmarked too.
 func TestSubleadMarkerReadIsMemoized(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	seedLeadBoard(t, f.s, f.key, subleadSeed)
 	sub := mintSublead(t, f.s, f.root, f.key, "ticket-runner")
 	plain, err := f.s.sessions.mint(f.root, roleLead, f.key)
