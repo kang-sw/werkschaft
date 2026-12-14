@@ -420,8 +420,11 @@ function warnMissingOnDiskBundles(expectedFiles) {
   const previewLimit = 3;
   const shown = missing.slice(0, previewLimit).join(", ");
   const extra = missing.length > previewLimit ? ` (+${missing.length - previewLimit} more)` : "";
+  const hint = siteTarget
+    ? 'run "node frontend/build.mjs --target=site" (or "--install" if dependencies changed)'
+    : 'run "node frontend/build.mjs --install" before running Go tests';
   console.warn(
-    `frontend: warning: ${missing.length} expected bundle(s) missing on disk in ${outDir} (${shown}${extra}); run "node frontend/build.mjs --install" before running Go tests`,
+    `frontend: warning: ${missing.length} expected bundle(s) missing on disk in ${outDir} (${shown}${extra}); ${hint}`,
   );
 }
 
