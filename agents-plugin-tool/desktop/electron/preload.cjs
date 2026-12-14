@@ -276,9 +276,29 @@ function installWindowCamera(init) {
     if (eligible()) ipcRenderer.send(CHANNELS.CAMERA_RESULT, { id, token, snapshot });
   });
   if (!secondary) {
+    const SHORTCUT_GRANT_MS = 5000;
     const listeners = new Set();
+    // Main calls preventDefault on the in-app freeze shortcut, so the page
+    // receives no transient user activation for that key press. Hold a bounded
+    // single-use stand-in grant for the target main named.
+    let grant = null;
+    const takeGrant = (target) => {
+      if (!grant) return false;
+      const current = grant;
+      if (performance.now() >= current.until) {
+        grant = null;
+        return false;
+      }
+      if (current.target !== target) return false;
+      grant = null;
+      return true;
+    };
     ipcRenderer.on(CHANNELS.CAMERA_EVENT, (_event, payload) => {
-      if (eligible()) for (const fn of [...listeners]) {
+      if (!eligible()) return;
+      if (payload?.type === 'shortcut' && Number.isSafeInteger(payload.target)) {
+        grant = { target: payload.target, until: performance.now() + SHORTCUT_GRANT_MS };
+      }
+      for (const fn of [...listeners]) {
         try { fn(payload); } catch {}
       }
     });
@@ -290,6 +310,13 @@ function installWindowCamera(init) {
     api.list = () => eligible() ? ipcRenderer.invoke(CHANNELS.CAMERA_LIST) : Promise.resolve([]);
     api.arm = (id, target) => activated() && eligible() && typeof id === 'string' && id.length <= 128 && Number.isSafeInteger(target)
       ? ipcRenderer.invoke(CHANNELS.CAMERA_ARM, { id, target }) : Promise.resolve(false);
+    api.capture = (id, target) => {
+      if (!eligible() || typeof id !== 'string' || id.length > 128 || !Number.isSafeInteger(target)) {
+        return Promise.resolve(false);
+      }
+      if (!activated() && !takeGrant(target)) return Promise.resolve(false);
+      return ipcRenderer.invoke(CHANNELS.CAMERA_CAPTURE, { id, target });
+    };
     api.cancel = (id) => {
       if (eligible() && typeof id === 'string' && id.length <= 128) ipcRenderer.send(CHANNELS.CAMERA_CANCEL, id);
     };
