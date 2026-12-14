@@ -380,7 +380,17 @@
       }
     },
     "261214-feat-trim-compaction-mechanical-context": {
-      "registered_at": "2026-12-14T00:36:51Z"
+      "registered_at": "2026-12-14T00:36:51Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T01:00:17Z",
+        "impl": {
+          "branch": "impl/develop/ticket-trim-compaction-context"
+        }
+      }
     }
   }
 }
