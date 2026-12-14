@@ -107,6 +107,30 @@ func (s *Store) recoverHistoryTail(info *sessionInfo, dir string) *ring {
 	return r
 }
 
+func (s *Store) recoverHistoryTailMetadata(info *sessionInfo, dir string) *ring {
+	if s.opts.retentionRecover != nil {
+		s.opts.retentionRecover()
+	}
+	var r *ring
+	if info.scanned {
+		if segs := s.inventoryRawSegments(info.dir); len(segs) > 0 {
+			var notExist bool
+			r, notExist = recoverTailMetadataFromSegments(info.session, dir, segs, true, info.history.Load())
+			if r == nil && notExist {
+				r = recoverTailMetadata(info.session, dir, info.history.Load())
+			}
+		} else {
+			r = recoverTailMetadata(info.session, dir, info.history.Load())
+		}
+	} else {
+		r = recoverTailMetadata(info.session, dir, info.history.Load())
+	}
+	if r != nil {
+		s.restoreHistory(info, r, r.segs)
+	}
+	return r
+}
+
 func (s *Store) inventoryRawSegments(dir string) []segment {
 	entries, _ := s.segments.snapshot(dir)
 	var segs []segment

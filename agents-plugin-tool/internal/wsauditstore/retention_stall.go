@@ -186,10 +186,14 @@ func (s *Store) tryColdStubRetentionState(info *sessionInfo) (retentionSession, 
 }
 
 func (s *Store) retentionState(info *sessionInfo) (retentionSession, error) {
-	alive := s.alive(info)
+	return s.retentionStateFor(info, s.alive(info))
+}
+
+func (s *Store) retentionStateFor(info *sessionInfo, alive bool) (retentionSession, error) {
 	if cached := info.retentionMetadata; cached != nil && cached.key == s.retentionKey(info, alive) {
 		return cached.state, nil
 	}
+	defer info.beginValidationPass()()
 	info.retentionMetadata = nil
 	if state, ok := s.tryColdStubRetentionState(info); ok {
 		return state, nil

@@ -28,6 +28,11 @@ type readMetadata struct {
 	Session string            `json:"session"`
 	State   *headerState      `json:"state"`
 	ID      *wsaudit.SourceID `json:"id"`
+	Reason  string            `json:"reason"`
+	N       uint64            `json:"n"`
+	Source  string            `json:"src"`
+	Seq     uint64            `json:"seq"`
+	At      string            `json:"at"`
 	Event   *struct {
 		Subkind  string       `json:"subkind"`
 		ID       string       `json:"id"`
