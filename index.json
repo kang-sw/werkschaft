@@ -541,7 +541,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T22:12:57Z"
+        "touched_at": "2026-12-14T22:13:28Z",
+        "impl": {
+          "branch": "impl/develop/salsa-viral-maker"
+        }
       }
     },
     "261215-bug-sweep14-rail-history-boundary-and-wait-guard": {
