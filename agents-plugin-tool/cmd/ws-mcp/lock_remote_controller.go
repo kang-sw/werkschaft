@@ -120,6 +120,7 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 		return lockError(opts.Stderr, 2, err)
 	}
 	noticeHostedLockSyncDriver(opts, profile)
+	noticeLockRemoteEmptySync(opts)
 	needsBootstrap := prepareLockRemoteAttemptBinary(profile, &opts.Remote, opts.lockRuntime())
 	miss := needsBootstrap
 	deps.CacheMiss = &miss
@@ -880,6 +881,15 @@ func noticeHostedLockSyncDriver(opts lockControllerOptions, profile wslockremote
 		return
 	}
 	fmt.Fprintf(opts.Stderr, "ws-mcp lock: notice: hosted lock runs use the tar sync transport; profile sync_driver %q applies to the CLI\n", profile.SyncDriver)
+}
+
+func noticeLockRemoteEmptySync(opts lockControllerOptions) {
+	if opts.Remote.Hold || opts.Remote.Probe || opts.Stderr == nil {
+		return
+	}
+	if notice, err := wslockremote.CheckSyncSelection(opts.Remote.SyncMode, opts.Remote.Sync); err == nil && notice != "" {
+		fmt.Fprintln(opts.Stderr, "ws-mcp lock: notice: "+notice)
+	}
 }
 
 func selectLockRemoteSyncDrivers(profile wslockremote.Profile, start wslockremote.Control, hello wslockremote.Control, rsync string, hosted bool) ([]wslockremote.SyncDriver, error) {

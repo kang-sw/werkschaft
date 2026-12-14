@@ -81,6 +81,11 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if opts.Remote.Probe && (opts.Remote.Hold || len(opts.Remote.Sync) > 0 || len(opts.Remote.SyncExcludes) > 0 || len(opts.Remote.Fetch) > 0 || opts.Remote.SyncMode != "" || opts.JobBreakaway || opts.Exclusive || opts.Priority == wslock.PriorityUser) {
 		return p, s, errors.New("probe rejects hold, sync, fetch, sync_mode, job_breakaway, exclusive, and priority=user")
 	}
+	if !opts.Remote.Hold && !opts.Remote.Probe {
+		if _, err := wslockremote.CheckSyncSelection(opts.Remote.SyncMode, opts.Remote.Sync); err != nil {
+			return p, s, err
+		}
+	}
 	// Probe claims no slot, so a held remote domain cannot deadlock it.
 	if !opts.Remote.Probe {
 		if err = checkLockHoldNesting(*opts, p); err != nil {

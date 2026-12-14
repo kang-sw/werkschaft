@@ -83,6 +83,9 @@ func (h *Hosted) noticeText(row HostedJobRow, j *hostedJob) string {
 	if cmd := displayCommand(row); cmd != "" {
 		fmt.Fprintf(&b, "command: %s\n", cmd)
 	}
+	if row.LockNotice != "" {
+		fmt.Fprintf(&b, "lock_notice: %s\n", row.LockNotice)
+	}
 	h.writeOutputTail(&b, j)
 	fmt.Fprintf(&b, "Read more with exec.tail (exec_id %s).", row.ID)
 	return b.String()

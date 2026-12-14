@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c032dea3741dc8cc
 sage-review-completeness-reviewed: c032dea3741dc8cc
+completed: 2026-12-14
 ---
 
 # Fail-Closed Guard for Explicit `sync_mode` with Empty `sync_dirs` and Implicit Empty-Sync Notice
@@ -106,3 +107,26 @@ The root cause is that omitting `sync_dirs` performs an empty no-op sync even wh
      - Omitted `sync_mode` + omitted `sync_dirs` still accepted with the diagnostic notice surfaced on `exec.locked` launch/terminal replies (`lock_notice:`), merged alongside runtime worker wake notices in `lockView`/`summaryLockView` without overwriting, persisted across terminal settlement, rendered in async `[ws exec]` completion notices (`noticeText`), and emitted on CLI `opts.Stderr`.
      - `mode: "hold"` emits no empty-sync notice, and existing `hold` / read-only / invalid-value error precedence is preserved.
    - Verify via `go vet ./...` and targeted `go test -race` on `w5090` covering `./internal/mcp`, `./internal/execjob`, and `./cmd/ws-mcp`.
+
+### Result (0f12a7ccfa) - 2026-12-14
+
+What landed (`74755e76c2..0f12a7ccfa`):
+- `wslockremote.CheckSyncSelection` / `ErrExplicitSyncModeWithoutDirs` / `EmptySyncNotice` (`internal/wslockremote/sync_selection.go`, 5e842859) are the shared run-mode contract.
+- Explicit `sync_mode` with omitted or `[]` `sync_dirs` is refused in MCP `lockedLaunchSpec` (after hold, invalid value, missing/unknown profile and malformed `sync_dirs` checks) and in CLI `prepareLockRemote` (after the hold/probe refusals) (85d6a708). `execjob.prepareLock` mirrors the refusal for direct hosted callers (ff8c733a). Worker `ValidateStart` is unchanged.
+- Remote run-mode launches that omit both now carry `EmptySyncNotice` on `LockSpec.Notice` / `HostedJobRow.LockNotice`. Hold launches and launches with non-empty `sync_dirs` carry none. `mergeLockNotice` merges the stored notice with the runtime worker notice in `lockView` and `summaryLockView`, and settlement persists the merge (`settleLockOutcomeLocked`). Async `[ws exec]` completion notices render `lock_notice:` (ff8c733a). Dedupe matches whole `; `-joined segments only (0f12a7cc, from a review-lite Minor).
+- CLI `ws-mcp lock` prints `ws-mcp lock: notice: <EmptySyncNotice>` once on stderr (`noticeLockRemoteEmptySync`) (85d6a708).
+- The `## Call Contract` in `agents-plugin-wsflow/rsrc/exec-locked-setup.md` documents the refusal, the implicit reuse with `lock_notice:`, and the completion-notice line. The manifest was regenerated (b10b809b).
+
+Verification:
+- `go vet ./...` (agents-plugin-tool): pass, 0 warnings.
+- `go test -race -count=1 -timeout 40m ./internal/execjob/ ./cmd/ws-mcp/ ./internal/wslockremote/`: ok (159s / 1164s / 107s).
+- `go test -race -count=1 -timeout 40m ./internal/mcp/`: ok (1703s). It ran on 0f12a7cc's parent; the later change was local to `mergeLockNotice`.
+- `go test -race -run '^(TestMergeLockNotice|TestHostedRemoteLockSyncSelectionAndEmptySyncNotice|TestHostedRemoteLockNoticeMergeViewSettlementAndCompletionNotice|TestHostedSummaryLockFieldsUseCachedStatus)$' ./internal/execjob/` after 0f12a7cc: ok.
+- `python3 -m unittest discover agents-plugin-wsflow/tests`: OK (251 tests, 5 skipped). `generate-package-assets.py --check`: pass.
+- All runs were local on macOS through `exec.locked`, not on `w5090`: this session's resolved `exec.lock_profiles` is empty.
+
+Decisions:
+- The notice text and the refusal live in `wslockremote` (an internal package constant and helper, not a new MCP surface), so the MCP, CLI and execjob wording cannot drift.
+- Hosted runs show the notice in both `lock_notice:` and the controller stderr line. This follows the `noticeHostedLockSyncDriver` precedent.
+- Fence notice handling is unaffected: `fenceStoppedLock` returns early for remote rows.
+- Review (lite): perf clean. Correctness clean with 3 Minor findings. The segment dedupe was fixed. A read-only caller that passes `sync_mode` with no `sync_dirs` sees the sync_dirs refusal instead of the read-only one; it is still a refusal and is left as is. The duplicate stderr/`lock_notice` text follows precedent.

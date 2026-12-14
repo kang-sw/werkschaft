@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 func TestExecLockedRemoteArguments(t *testing.T) {
@@ -210,5 +212,71 @@ func TestExecLockedFetchDestStatus(t *testing.T) {
 	}
 	if err := execjob.CheckRemoteReadOnly(&execjob.HostedLaunch{Lock: &execjob.LockSpec{FetchDest: "copies"}}, execjob.Reach{}); err == nil {
 		t.Fatal("read-only accepted")
+	}
+}
+
+func TestExecLockedSyncModeRequiresSyncDirs(t *testing.T) {
+	setupRemoteLockProfiles(t, `{"builder":{"host":"build-host","remote_root":"/build"}}`)
+
+	for _, mode := range []string{wslockremote.SyncModeIncremental, wslockremote.SyncModeEphemeral} {
+		for _, tc := range []struct {
+			name string
+			args map[string]any
+		}{
+			{"omitted_sync_dirs", map[string]any{"exe": "echo", "profile": "builder", "sync_mode": mode}},
+			{"empty_any_sync_dirs", map[string]any{"exe": "echo", "profile": "builder", "sync_mode": mode, "sync_dirs": []any{}}},
+			{"empty_string_sync_dirs", map[string]any{"exe": "echo", "profile": "builder", "sync_mode": mode, "sync_dirs": []string{}}},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				_, err := lockedLaunchSpec(tc.args)
+				if !errors.Is(err, wslockremote.ErrExplicitSyncModeWithoutDirs) || !strings.Contains(err.Error(), "sync_dirs") {
+					t.Fatalf("err=%v want ErrExplicitSyncModeWithoutDirs mentioning sync_dirs", err)
+				}
+			})
+		}
+
+		for _, tc := range []struct {
+			name string
+			dirs any
+		}{
+			{"subdir", []any{"src"}},
+			{"root", []string{"."}},
+		} {
+			t.Run(mode+"/accepted_"+tc.name, func(t *testing.T) {
+				spec, err := lockedLaunchSpec(map[string]any{"exe": "echo", "profile": "builder", "sync_mode": mode, "sync_dirs": tc.dirs})
+				if err != nil || spec.SyncMode != mode || len(spec.Sync) == 0 {
+					t.Fatalf("spec=%+v err=%v", spec, err)
+				}
+			})
+		}
+	}
+
+	omittedSpec, err := lockedLaunchSpec(map[string]any{"exe": "echo", "profile": "builder"})
+	if err != nil || omittedSpec.SyncMode != "" || len(omittedSpec.Sync) != 0 {
+		t.Fatalf("omitted both: spec=%+v err=%v", omittedSpec, err)
+	}
+
+	localSpec, err := lockedLaunchSpec(map[string]any{"exe": "echo"})
+	if err != nil || localSpec.Profile != "" {
+		t.Fatalf("local: spec=%+v err=%v", localSpec, err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"hold_precedence", map[string]any{"exe": "echo", "mode": "hold", "profile": "builder", "sync_mode": "incremental"}, "exec.locked: sync_mode is not permitted in hold mode"},
+		{"invalid_sync_mode", map[string]any{"exe": "echo", "profile": "builder", "sync_mode": "bogus"}, "sync_mode must be incremental or ephemeral"},
+		{"sync_mode_without_profile", map[string]any{"exe": "echo", "sync_mode": "ephemeral"}, "sync_mode requires a remote profile"},
+		{"unknown_profile", map[string]any{"exe": "echo", "profile": "missing", "sync_mode": "ephemeral"}, "exec.locked: unknown remote profile"},
+		{"malformed_sync_dirs", map[string]any{"exe": "echo", "profile": "builder", "sync_mode": "ephemeral", "sync_dirs": []string{"../bad"}}, "sync_dirs:"},
+	} {
+		t.Run("precedence/"+tc.name, func(t *testing.T) {
+			_, err := lockedLaunchSpec(tc.args)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || errors.Is(err, wslockremote.ErrExplicitSyncModeWithoutDirs) {
+				t.Fatalf("err=%v want=%q", err, tc.want)
+			}
+		})
 	}
 }
