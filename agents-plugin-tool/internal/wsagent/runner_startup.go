@@ -283,6 +283,13 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	}
 	toStart := make([]startupTarget, 0, len(open))
 	cold := r.coldParkable(open, dead, orphans)
+	// Publish immutable lineage before loadParked can unpark an early record
+	// or any toStart loop can classify mail from a later startup child.
+	r.mu.Lock()
+	for _, rec := range open {
+		r.indexChildLocked(rec)
+	}
+	r.mu.Unlock()
 	for _, rec := range open {
 		binding := bindings[rec.ReplyID]
 		refusal := dead[rec.ReplyID]

@@ -113,6 +113,12 @@ func (r *Runner) mailRelation(rec Record, sender string) string {
 	case rec.Parent != nil && rec.Parent.ReplyID == sender:
 		return "parent"
 	}
+	r.mu.Lock()
+	child := r.childrenIndex[safeStopParent(rec.ReplyID, rec.Lead)][sender]
+	r.mu.Unlock()
+	if child {
+		return "child"
+	}
 	if s, ok := r.memoryRecordOf(sender); ok && s.Parent != nil && s.Parent.ReplyID == rec.ReplyID {
 		return "child"
 	}
