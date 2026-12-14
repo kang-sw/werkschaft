@@ -3,7 +3,6 @@ package mcp
 import (
 	"encoding/json"
 	"strings"
-	"sync"
 )
 
 // A sub-lead is a lead-scoped key minted by a render of a `role: sublead`
@@ -34,7 +33,7 @@ const subleadMaxDepth = 16
 // writeSubleadMarker marks key as a sub-lead minted by playbook. It runs
 // right after the mint, before the key is handed out.
 func (s *sessionStore) writeSubleadMarker(key, playbook string) error {
-	return s.writePlaybookColumnMarker("sublead", key, playbook, &s.sublead)
+	return s.writePlaybookColumnMarker("sublead", key, playbook)
 }
 
 // subleadPlaybook returns the playbook that minted key as a sub-lead; ok is
@@ -43,7 +42,7 @@ func (s *sessionStore) subleadPlaybook(key string) (string, bool) {
 	return s.readPlaybookColumnMarker("sublead", key)
 }
 
-func (s *sessionStore) writePlaybookColumnMarker(column, key, playbook string, cache *sync.Map) error {
+func (s *sessionStore) writePlaybookColumnMarker(column, key, playbook string) error {
 	d, err := s.dirs()
 	if err != nil {
 		return err
@@ -58,15 +57,9 @@ func (s *sessionStore) writePlaybookColumnMarker(column, key, playbook string, c
 	unlock := s.lockSessionKey(d, key)
 	defer unlock()
 
-	err = s.withSessionDB(d, func(db *sessionDB) error {
+	return s.withSessionDB(d, func(db *sessionDB) error {
 		return db.writeMarker(key, column, payload)
 	})
-	// Clear any per-instance entry rather than retaining store-local marker
-	// state that cannot observe writes or reclaims from other stores.
-	if cache != nil {
-		cache.Delete(key)
-	}
-	return err
 }
 
 func (s *sessionStore) readPlaybookColumnMarker(column, key string) (string, bool) {

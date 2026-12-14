@@ -18,7 +18,7 @@ type playbookMarker struct {
 // writePlaybookMarker records the playbook that minted key. It runs
 // right after the mint, before the key is handed out.
 func (s *sessionStore) writePlaybookMarker(key, playbook string) error {
-	return s.writePlaybookColumnMarker("playbook", key, playbook, &s.playbookMarker)
+	return s.writePlaybookColumnMarker("playbook", key, playbook)
 }
 
 // playbookMarkerOf returns the playbook that minted key; ok is
