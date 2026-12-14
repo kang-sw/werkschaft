@@ -225,7 +225,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnLeadTurnSettled:       alarms.onLeadTurnSettled,
 		OnLeadIdle:              composeMeetingIdle(alarms.onLeadIdle, meetings.onLeadIdle),
 		OnLeadClosed:            composeMeetingClosed(alarms.onLeadClosed, meetings.onLeadClosed),
-		Report:                  mcp.AgentTurnReporter(logw),
+		ChildMail:               mcp.PostChildMail,
 		// A worker supervisor alert for an external lead is mail of its own,
 		// never a turn report.
 		SupervisorAlert: mcp.SupervisorAlertPoster(logw),
