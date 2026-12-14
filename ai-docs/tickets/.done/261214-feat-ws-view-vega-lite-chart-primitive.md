@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c00ea27c9f7c6d55
 sage-review-completeness-reviewed: c00ea27c9f7c6d55
+completed: 2026-12-15
 ---
 
 # Add `<v:chart>` Vega-Lite Chart Primitive to `ws:view`
