@@ -447,7 +447,14 @@
       "registered_at": "2026-12-14T09:14:20Z"
     },
     "261214-feat-unified-go-test-wait-criteria-and-static-guards": {
-      "registered_at": "2026-12-14T10:47:42Z"
+      "registered_at": "2026-12-14T10:47:42Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T11:11:10Z"
+      }
     },
     "261214-feat-whiteboard-open-filter-default": {
       "registered_at": "2026-12-14T08:54:32Z"
