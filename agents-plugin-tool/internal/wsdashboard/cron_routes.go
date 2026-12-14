@@ -28,6 +28,12 @@ type CronService interface {
 	Delete(replyID, id string) error
 }
 
+// CronSummaryService is an optional extension of CronService: a bulk,
+// memory-only count of every lead's active schedules for the session rail.
+type CronSummaryService interface {
+	Summaries() map[string]wscron.OwnerSummary
+}
+
 // cronState is the bound CronService and the per-lead revisions a page
 // stream compares. Every revision is a value of one daemon-wide counter, so
 // none ever repeats. Binding a service takes the next value as the bind
@@ -46,11 +52,12 @@ type cronState struct {
 }
 
 // SetCron binds the scheduled prompts' service; before it the routes answer
-// unavailable and no stream sends the cron event. Binding starts a new epoch
-// and wakes the open page streams so they send the lead's revision and the
-// pages read the bound service's schedules. Register the change observer
-// (CronChanged) before binding: a change between the two is then covered by
-// the epoch, and every later one by its own revision.
+// unavailable and no stream sends the cron event. Binding starts a new epoch,
+// wakes the session rail so schedules loaded at start become visible, and wakes
+// the open page streams so they send the lead's revision and the pages read the
+// bound service's schedules. Register the change observer (CronChanged) before
+// binding: a change between the two is then covered by the epoch, and every
+// later one by its own revision.
 func (d *Daemon) SetCron(svc CronService) {
 	d.cron.mu.Lock()
 	d.cron.seq++
@@ -63,16 +70,18 @@ func (d *Daemon) SetCron(svc CronService) {
 	}
 	d.cron.mu.Unlock()
 	if d.broker != nil {
+		d.broker.wake(railListRepoKey)
 		d.broker.signalAll()
 	}
 }
 
-// CronChanged records a change to lead owner's schedules and wakes the open
-// page streams: each compares its lead's revision with the one it last sent
-// and sends the opaque "cron" event when it differs. It is the scheduler's
-// change observer (wscron.Scheduler.SetOnChange): called with no scheduler
-// lock held, it reads no schedule and never blocks. Safe from any goroutine;
-// concurrent changes each take their own revision.
+// CronChanged records a change to lead owner's schedules, wakes the session
+// rail so badge counts re-render from memory, and wakes the open page streams:
+// each compares its lead's revision with the one it last sent and sends the
+// opaque "cron" event when it differs. It is the scheduler's change observer
+// (wscron.Scheduler.SetOnChange): called with no scheduler lock held, it reads
+// no schedule and never blocks. Safe from any goroutine; concurrent changes
+// each take their own revision.
 func (d *Daemon) CronChanged(owner string) {
 	if owner == "" {
 		return
@@ -85,8 +94,27 @@ func (d *Daemon) CronChanged(owner string) {
 	d.cron.revs[owner] = d.cron.seq
 	d.cron.mu.Unlock()
 	if d.broker != nil {
+		d.broker.wake(railListRepoKey)
 		d.broker.signalAll()
 	}
+}
+
+// cronSummaries snapshots active schedule counts per owner from memory, or
+// returns nil when no service is bound or it does not implement
+// CronSummaryService.
+func (d *Daemon) cronSummaries() map[string]wscron.OwnerSummary {
+	if d == nil {
+		return nil
+	}
+	p := d.cron.svc.Load()
+	if p == nil {
+		return nil
+	}
+	summary, ok := (*p).(CronSummaryService)
+	if !ok {
+		return nil
+	}
+	return summary.Summaries()
 }
 
 // cronRev is the opaque revision a localhost session stream sends, or ""

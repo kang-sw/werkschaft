@@ -50,6 +50,10 @@ type railInput struct {
 	OwnUserExecJobs    int
 	DescendantExecJobs int
 	ExecDescendantIDs  string
+	// OwnCronRecurring and OwnCronOnce count this session's active recurring
+	// crons and unsettled one-shot timers snapshotted from memory per render.
+	OwnCronRecurring int
+	OwnCronOnce      int
 }
 
 // railExecJobs sums the live exec jobs (DaemonOptions.ExecJobs, by root)

@@ -109,9 +109,16 @@ func bindCronDashboard(d cronDashboardBinder, sched *wscron.Scheduler) {
 }
 
 // cronDashboard is the scheduler as the dashboard's cron capsule service
-// (wsdashboard.CronService). The dashboard's route gates the lead (localhost,
-// own origin, open hosted lead) before either call.
+// (wsdashboard.CronService) and rail schedule summary provider
+// (wsdashboard.CronSummaryService). The dashboard's route gates the lead
+// (localhost, own origin, open hosted lead) before List or Delete.
 type cronDashboard struct{ sched *wscron.Scheduler }
+
+var _ wsdashboard.CronSummaryService = cronDashboard{}
+
+func (c cronDashboard) Summaries() map[string]wscron.OwnerSummary {
+	return c.sched.Summaries()
+}
 
 func (c cronDashboard) List(replyID string) ([]wscron.DashboardInfo, error) {
 	return c.sched.ListDashboard(replyID), nil
