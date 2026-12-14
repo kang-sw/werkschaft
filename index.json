@@ -391,6 +391,9 @@
     "261214-bug-sweep-readonly-tar-sep-and-latency-harness-scan": {
       "registered_at": "2026-12-14T09:24:15Z"
     },
+    "261214-bug-ticket-index-packed-refs-lock-retry": {
+      "registered_at": "2026-12-14T09:26:27Z"
+    },
     "261214-chore-mcp-schema-diet-companion-conv-final-lock": {
       "registered_at": "2026-12-14T08:23:10Z"
     },
