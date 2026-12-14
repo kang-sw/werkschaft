@@ -372,7 +372,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T08:34:49Z",
         "impl": {
           "branch": "impl/develop/flail-slept-spiny"
@@ -436,19 +436,6 @@
     },
     "261214-feat-window-capture-instant-trigger-and-full-attach": {
       "registered_at": "2026-12-14T09:00:29Z"
-    },
-    "261214-feat-wsdo-audit-inspector-and-subagent-butterfly-motion": {
-      "registered_at": "2026-12-14T06:16:39Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T06:59:03Z",
-        "impl": {
-          "branch": "impl/develop/folk-slip-avid"
-        }
-      }
     },
     "261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker": {
       "registered_at": "2026-12-14T07:00:10Z"
