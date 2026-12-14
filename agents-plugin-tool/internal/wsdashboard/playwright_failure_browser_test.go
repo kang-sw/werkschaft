@@ -37,6 +37,12 @@ func TestPlaywrightSubprocessFailure(t *testing.T) {
 			mode:       "empty-cache",
 		},
 		{
+			name:       "onion/working-wrapper",
+			targetTest: "TestCompanionRigStudioOnionBrowser",
+			failPrefix: "onion browser:",
+			mode:       "working-wrapper",
+		},
+		{
 			name:       "onion/throwing-wrapper",
 			targetTest: "TestCompanionRigStudioOnionBrowser",
 			failPrefix: "onion browser:",
@@ -72,8 +78,18 @@ func TestPlaywrightSubprocessFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var modulePath string
 			switch tc.mode {
-			case "empty-cache":
+			case "empty-cache", "working-wrapper":
 				modulePath = wstestutil.RequirePlaywright(t)
+				if tc.mode == "working-wrapper" {
+					wrapper, err := filepath.Abs("testdata/localhost-cookie.cjs")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if modulePath != wrapper {
+						t.Setenv("WS_PLAYWRIGHT_REAL_MODULE", modulePath)
+					}
+					modulePath = wrapper
+				}
 			case "throwing-wrapper":
 				modulePath = filepath.Join(t.TempDir(), "throw-playwright.cjs")
 				if err := os.WriteFile(modulePath, []byte("throw new Error('"+wrapperMarker+"');\n"), 0o600); err != nil {
@@ -87,7 +103,7 @@ func TestPlaywrightSubprocessFailure(t *testing.T) {
 			defer cancel()
 
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^"+tc.targetTest+"$", "-test.v")
-			cmd.Env = playwrightFailureChildEnv(map[string]string{
+			cmd.Env = playwrightFailureChildEnv(tc.mode == "throwing-wrapper", map[string]string{
 				"WS_PLAYWRIGHT_MODULE":     modulePath,
 				"PLAYWRIGHT_BROWSERS_PATH": t.TempDir(),
 			})
@@ -107,7 +123,7 @@ func TestPlaywrightSubprocessFailure(t *testing.T) {
 				t.Fatalf("missing Go failure diagnostic %q for %s (%s):\n%s", tc.failPrefix, tc.targetTest, tc.mode, outStr)
 			}
 			switch tc.mode {
-			case "empty-cache":
+			case "empty-cache", "working-wrapper":
 				if !strings.Contains(outStr, "Executable doesn't exist") && !strings.Contains(outStr, "browserType.launch") {
 					t.Fatalf("missing Playwright launch failure diagnostic for %s (%s):\n%s", tc.targetTest, tc.mode, outStr)
 				}
@@ -120,17 +136,19 @@ func TestPlaywrightSubprocessFailure(t *testing.T) {
 	}
 }
 
-func playwrightFailureChildEnv(overrides map[string]string) []string {
+func playwrightFailureChildEnv(throwingWrapper bool, overrides map[string]string) []string {
 	drop := map[string]bool{
-		"NODE_PATH":                    true,
 		"PLAYWRIGHT_BROWSERS_PATH":     true,
 		"WS_PLAYWRIGHT_MODULE":         true,
-		"WS_PLAYWRIGHT_REAL_MODULE":    true,
 		"WS_ALLOW_PLAYWRIGHT_SKIP":     true,
 		"WS_VIEWED_PERF_PLAYWRIGHT":    true,
 		"CODE_BLOCK_PLAYWRIGHT_MODULE": true,
 		"WS_SHELL_VANISH_SOFT":         true,
 		"WS_SHELL_VANISH_SHOTS":        true,
+	}
+	if throwingWrapper {
+		drop["NODE_PATH"] = true
+		drop["WS_PLAYWRIGHT_REAL_MODULE"] = true
 	}
 	env := make([]string, 0, len(os.Environ())+len(overrides))
 	for _, entry := range os.Environ() {
