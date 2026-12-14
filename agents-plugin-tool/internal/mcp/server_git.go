@@ -112,7 +112,10 @@ func formatGitStatusWithImplTicket(result wsgit.StatusResult, implTicket *implTi
 // activeImplTicket finds an active ticket only for a name-rooted implementation
 // branch. Resolve mode includes active tickets hidden by a sparse checkout; an
 // unreadable inventory is unsafe to label missing and therefore returns error.
-func activeImplTicket(root, branch string, env []string) (*implTicketStatus, error) {
+// changed is the caller's already-fetched git status entry list; when no
+// active ticket matches, it is the sole evidence for a staged tickets.close
+// move (state "closing") so the hot path adds no filesystem or git I/O.
+func activeImplTicket(root, branch string, env []string, changed []wsgit.FileStatus) (*implTicketStatus, error) {
 	_, suffix, ok := parseImplBranchRoot(branch)
 	if !ok {
 		return nil, nil

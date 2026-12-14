@@ -22,7 +22,7 @@ func TestActiveImplTicketAndGitStatusFormatting(t *testing.T) {
 	suffix := wskey.Derive(stem, 3)
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "ready", stem+".md"), "---\ntitle: Active owner\n---\n")
 
-	active, err := activeImplTicket(root, "impl/feature/base/"+suffix, nil)
+	active, err := activeImplTicket(root, "impl/feature/base/"+suffix, nil, nil)
 	if err != nil {
 		t.Fatalf("activeImplTicket active: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestActiveImplTicketAndGitStatusFormatting(t *testing.T) {
 		t.Fatalf("active text = %q, want %q", got, wantActive)
 	}
 
-	missing, err := activeImplTicket(root, "impl/feature/base/no-match", nil)
+	missing, err := activeImplTicket(root, "impl/feature/base/no-match", nil, nil)
 	if err != nil || missing == nil || missing.State != "missing" {
 		t.Fatalf("missing = %#v, %v", missing, err)
 	}
@@ -45,7 +45,7 @@ func TestActiveImplTicketAndGitStatusFormatting(t *testing.T) {
 	}
 
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), "---\ntitle: Duplicate owner\n---\n")
-	ambiguous, err := activeImplTicket(root, "impl/feature/base/"+suffix, nil)
+	ambiguous, err := activeImplTicket(root, "impl/feature/base/"+suffix, nil, nil)
 	if err != nil || ambiguous == nil || ambiguous.State != "ambiguous" {
 		t.Fatalf("ambiguous = %#v, %v", ambiguous, err)
 	}
@@ -54,7 +54,7 @@ func TestActiveImplTicketAndGitStatusFormatting(t *testing.T) {
 		t.Fatalf("ambiguous text = %q, want %q", got, wantAmbiguous)
 	}
 
-	nonImpl, err := activeImplTicket(root, "feature/base", nil)
+	nonImpl, err := activeImplTicket(root, "feature/base", nil, nil)
 	if err != nil || nonImpl != nil {
 		t.Fatalf("non-impl = %#v, %v", nonImpl, err)
 	}
@@ -66,7 +66,7 @@ func TestActiveImplTicketAndGitStatusFormatting(t *testing.T) {
 func TestActiveImplTicketFailsClosedOnUnreadableInventory(t *testing.T) {
 	root := t.TempDir()
 	initGit(t, root)
-	if _, err := activeImplTicket(root, "impl/feature/base/no-match", nil); err == nil {
+	if _, err := activeImplTicket(root, "impl/feature/base/no-match", nil, nil); err == nil {
 		t.Fatal("activeImplTicket unexpectedly treated a missing ticket inventory as missing ownership")
 	}
 }
