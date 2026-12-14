@@ -66,7 +66,9 @@ func (c *Client) lsRemote(ctx context.Context) (string, RemoteState, error) {
 // fetchTip fetches the remote index into a scratch ref and returns its tip.
 // A failed fetch is classified through ls-remote so a deleted ref reads as
 // absence rather than as an unreachable remote. rctx bounds the remote
-// commands; local ref reads run on ctx.
+// commands and their packed-refs.lock retries; local ref reads run on ctx.
+// A fetch that keeps failing on the local packed-refs.lock is a local fault,
+// so it skips the ls-remote classification and returns the diagnostic.
 func (c *Client) fetchTip(ctx, rctx context.Context) (string, RemoteState, error) {
 	temp := fetchTempPrefix + randomHex(8)
 	defer func() {
@@ -74,10 +76,16 @@ func (c *Client) fetchTip(ctx, rctx context.Context) (string, RemoteState, error
 		defer cancel()
 		_, _ = c.git(cleanupCtx, nil, "update-ref", "-d", temp)
 	}()
-	_, err := c.remote(rctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-		"--no-auto-gc", "--no-recurse-submodules", RemoteName, "+"+RemoteRef+":"+temp)
+	err := c.retryPackedRefsLock(rctx, func() error {
+		_, err := c.remote(rctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+			"--no-auto-gc", "--no-recurse-submodules", RemoteName, "+"+RemoteRef+":"+temp)
+		return err
+	})
 	if err != nil {
 		c.sweepStaleFetchLocks()
+		if isPackedRefsLock(err) {
+			return "", RemoteUnreachable, err
+		}
 		_, state, lsErr := c.lsRemote(rctx)
 		if state == RemoteAbsent {
 			return "", RemoteAbsent, nil
