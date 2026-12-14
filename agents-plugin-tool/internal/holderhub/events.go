@@ -59,6 +59,7 @@ func (h *Hub) scanCoreWithBudget(budget time.Duration) {
 	h.mu.Unlock()
 	h.scanManager(ctx, h.opts.Core, h.opts.LegacyCore, "core")
 	h.scanManager(ctx, h.opts.PTY, h.opts.LegacyPTY, "pty")
+	h.scanManager(ctx, h.shardDiscovery, nil, "shard")
 }
 
 // scanManager censuses one holder kind across its current namespace and the
@@ -107,6 +108,27 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 	h.mu.Lock()
 	h.incomplete = h.incomplete || err != nil
 	h.mu.Unlock()
+	if kind == "shard" {
+		var foreign []string
+		for _, d := range records {
+			if !d.Authenticated && d.Dead {
+				continue
+			}
+			if d.Record.ID != "" && !h.ownsShard(d.Record.ID) {
+				foreign = append(foreign, d.Record.ID)
+			}
+		}
+		if len(foreign) > 0 {
+			h.mu.Lock()
+			if h.drainOnly == nil {
+				h.drainOnly = map[string]bool{}
+			}
+			for _, id := range foreign {
+				h.drainOnly[id] = true
+			}
+			h.mu.Unlock()
+		}
+	}
 	seen := map[string]bool{}
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 8)
@@ -173,6 +195,19 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				g = h.adopt(d.Record, c)
 			}
 			h.census(ctx, g, c)
+			h.mu.Lock()
+			drainShard := !h.closed && !h.stopping && g.record.Kind == "shard" && g.err == nil && h.drainOnly[g.record.ID]
+			h.mu.Unlock()
+			if drainShard {
+				if err := c.Drain(ctx); err != nil {
+					var wire *core.Error
+					if (!errors.As(err, &wire) || wire.Code != "unsupported_feature") && c.Err() == nil {
+						h.mu.Lock()
+						h.incomplete = true
+						h.mu.Unlock()
+					}
+				}
+			}
 		}()
 	}
 	wg.Wait()
@@ -224,7 +259,16 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			return
 		}
 		for _, st := range inv.Children {
-			if st.State == "reserved" || st.Acked {
+			if st.State == "reserved" {
+				continue
+			}
+			if st.Acked {
+				h.mu.Lock()
+				if e := h.entries[h.rawIDs[st.ChildID]]; e != nil && e.generation == g && e.exitSeen {
+					e.status.Acked = true
+					h.retireEntryLocked(e)
+				}
+				h.mu.Unlock()
 				continue
 			}
 			h.mu.Lock()
@@ -544,7 +588,16 @@ func (h *Hub) deliver(id string, e *entry) {
 		case <-h.done:
 			return
 		case <-e.done:
-			return
+			for {
+				select {
+				case <-h.done:
+					return
+				case d := <-e.queue:
+					h.deliverOne(id, e, d, &auditEpoch)
+				default:
+					return
+				}
+			}
 		case d := <-e.queue:
 			h.deliverOne(id, e, d, &auditEpoch)
 			h.resync(e)
@@ -784,6 +837,9 @@ func (h *Hub) persistExit(e *entry) error {
 	if err == nil {
 		ctx, cancel := h.callContext()
 		err = c.Ack(ctx, e.raw)
+		if err != nil && e.generation.record.Kind == "shard" && c.Err() != nil && h.shardRetiredOnDisk(ctx, e.generation.record.ID) {
+			err = nil
+		}
 		cancel()
 	}
 	h.mu.Lock()
