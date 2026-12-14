@@ -1,3 +1,4 @@
+import { intersectRect } from "../preview-region-capture.ts";
 import type { Rect, Size } from "../preview-region-capture.ts";
 import {
   ANNOTATION_COLORS,
@@ -29,6 +30,7 @@ export type AnnotationLayoutSnapshot = {
   selectionClient: Rect | null;
   contentClient: Rect | null;
   sourceSize: Size | null;
+  visibleBoundsClient?: Rect | null;
   dpr?: number;
   topSafe?: number;
 };
@@ -340,16 +342,32 @@ export function createAnnotationOverlay(opts: AnnotationOverlayOptions): Annotat
 
   function positionToolbar(): void {
     if (step !== "annotate" || !lastLayout || !lastLayout.selectionClient) return;
-    const { layerSize, layerOrigin, layerScale, selectionClient, topSafe } = lastLayout;
+    const { layerSize, layerOrigin, layerScale, selectionClient, visibleBoundsClient, topSafe } = lastLayout;
     if (layerSize.width <= 0 || layerSize.height <= 0) return;
     const selInLayer = clientRectToLayer(selectionClient, layerOrigin, layerScale);
+    const fullLayer: Rect = { x: 0, y: 0, width: layerSize.width, height: layerSize.height };
+    let bounds: Rect = fullLayer;
+    if (visibleBoundsClient) {
+      const visInLayer = clientRectToLayer(visibleBoundsClient, layerOrigin, layerScale);
+      const clipped = intersectRect(visInLayer, fullLayer);
+      if (clipped && clipped.width > 0 && clipped.height > 0) bounds = clipped;
+    }
+    const maxW = Math.max(0, bounds.width - 16);
+    toolbar.style.maxWidth = bounds.width < layerSize.width - 0.5 ? Math.floor(maxW) + "px" : "";
     const effectiveToolbar: Size = {
-      width: Math.min(toolbarSize.width, Math.max(0, layerSize.width - 16)),
+      width: Math.min(toolbarSize.width, maxW),
       height: toolbarSize.height,
     };
-    const pos = clampToolbarPosition(selInLayer, effectiveToolbar, layerSize, { topSafe });
-    toolbar.style.left = Math.round(pos.left) + "px";
-    toolbar.style.top = Math.round(pos.top) + "px";
+    const relSel: Rect = {
+      x: selInLayer.x - bounds.x,
+      y: selInLayer.y - bounds.y,
+      width: selInLayer.width,
+      height: selInLayer.height,
+    };
+    const relTopSafe = Math.max(0, (topSafe ?? 0) - bounds.y);
+    const pos = clampToolbarPosition(relSel, effectiveToolbar, { width: bounds.width, height: bounds.height }, { topSafe: relTopSafe });
+    toolbar.style.left = Math.round(bounds.x + pos.left) + "px";
+    toolbar.style.top = Math.round(bounds.y + pos.top) + "px";
     toolbar.setAttribute("data-placement", pos.placement);
   }
 

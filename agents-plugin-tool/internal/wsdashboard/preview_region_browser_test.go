@@ -934,8 +934,18 @@ const tests = {
     await adjust(c, 10);
     await c.locator('[data-annotate-action="next"]').click();
     await wait(async () => (await captureState(target)).active === 1, 'native capture held');
+    await wait(() => page.evaluate(() => previewTestCard._pvRegion.annotate.step() === 'note'), 'held capture opened note');
+    await page.evaluate(() => {
+      document.querySelector('.bpc-pop[data-kind="capture-note"] .pv-rc-reselect').click();
+      previewTestCard._pvRegion.layer.querySelector('[data-annotate-action="adjust"]').click();
+    });
     await syntheticAdjust(15);
     await page.evaluate(() => previewTestCard._pvRegion.layer.querySelector('[data-annotate-action="next"]').click());
+    await wait(() => page.evaluate(() => previewTestCard._pvRegion.annotate.step() === 'note'), 'second queued capture opened note');
+    await page.evaluate(() => {
+      document.querySelector('.bpc-pop[data-kind="capture-note"] .pv-rc-reselect').click();
+      previewTestCard._pvRegion.layer.querySelector('[data-annotate-action="adjust"]').click();
+    });
     await syntheticAdjust(20);
     await page.evaluate(() => previewTestCard._pvRegion.layer.querySelector('[data-annotate-action="next"]').click());
     assert.equal((await captureState(target)).calls.length, 2, 'intermediate requests wait');

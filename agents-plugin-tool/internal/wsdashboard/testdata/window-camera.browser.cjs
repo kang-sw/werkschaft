@@ -960,6 +960,11 @@ const scenarios = {
     await frame.locator('.wcam-layer[data-annotate-mode="draw"]').waitFor();
     const backSel2 = await selBox(frame);
     assert(backSel2 && Math.abs(backSel2.w - r3.w) <= 1 && Math.abs(backSel2.h - r3.h) <= 1, 'Back to edit keeps selection after clear');
+    // Redraw over #staged ("Before freeze") from Adjust mode so DOM context
+    // covers the frozen fixture while keeping the deliberate empty note.
+    await frame.locator('.wcam-layer [data-annotate-action="adjust"]').click();
+    await frame.locator('.wcam-layer[data-annotate-mode="adjust"]').waitFor();
+    await drag(tab, fb, [120, 140], [340, 300]);
     await frame.locator('.wcam-layer [data-annotate-action="next"]').click();
     await note(frame).waitFor();
     assert.equal(await note(frame).locator('.bpc-input').inputValue(), '', 'a deliberate clear is preserved');

@@ -381,6 +381,9 @@
       selectionClient: g.rect !== undefined ? g.rect : regionRect(s, g.anchor),
       contentClient: g.content,
       sourceSize: sourceSize,
+      visibleBoundsClient: g.visibleLayer !== undefined
+        ? g.visibleLayer
+        : (s.annotate && s.annotate.isActive() ? regionVisibleLayerRect(s, g) : null),
       dpr: window.devicePixelRatio || 1
     };
   }
@@ -609,6 +612,15 @@
     var projected = r && regionProjectRect(s, r, null);
     return projected ? projected.pageRect : null;
   }
+  function regionVisibleLayerRect(s, geometry) {
+    if (!s.mod || !s.layer || !s.layer.isConnected) return null;
+    var g = geometry || regionRead(s);
+    var r = s.mod.intersectRect(g.layer,
+      { x: 0, y: 0, width: window.innerWidth || root.clientWidth, height: window.innerHeight || root.clientHeight });
+    if (r) r = regionClipAncestors(s, r, s.layer, window);
+    var projected = r && regionProjectRect(s, r, null);
+    return projected ? projected.pageRect : null;
+  }
   function regionPlace(s) {
     var g = regionRead(s);
     if (s.pointer) {
@@ -618,6 +630,7 @@
     }
     g.rect = regionRect(s, g.anchor);
     g.measured = s.mod && g.rect ? s.spec.measure(s, g.rect, g) : null;
+    g.visibleLayer = s.annotate && s.annotate.isActive() ? regionVisibleLayerRect(s, g) : null;
     s.popupRect = g.rect;
     // The shared popup does its own measuring; run it before writing overlay
     // styles so those writes cannot invalidate its read pass.

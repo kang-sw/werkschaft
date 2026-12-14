@@ -54,10 +54,11 @@
 .pv-rc-agroup { display: inline-flex; align-items: center; gap: 2px; }
 .pv-rc-asep { flex: none; width: 1px; height: 16px; margin: 0 3px; background: var(--wb-line); }
 .pv-rc-abtn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); font: 600 11.5px/1 var(--wb-sans); white-space: nowrap; cursor: pointer; flex: none; transition: background .12s ease, color .12s ease, box-shadow .12s ease; }
-.pv-rc-abtn:hover:not(:disabled) { background: var(--wb-muted); color: var(--wb-fg); }
+.pv-rc-abtn:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--wb-muted); color: var(--wb-fg); }
 .pv-rc-abtn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .pv-rc-abtn:disabled { opacity: .38; cursor: default; }
 .pv-rc-abtn[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 38%, transparent); }
+.pv-rc-abtn[aria-pressed="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); color: var(--wb-primary); }
 .pv-rc-abtn.is-icon { width: 26px; }
 .pv-rc-abtn.is-icon .li { width: 14px; height: 14px; }
 .pv-rc-abtn.is-text { padding: 0 8px; }
@@ -69,7 +70,7 @@
 .pv-rc-abtn-ic { display: inline-flex; align-items: center; }
 .pv-rc-abtn-ic .li { width: 13px; height: 13px; }
 .pv-rc-abtn.pv-rc-aswatch { width: 22px; height: 22px; border-radius: 999px; }
-.pv-rc-abtn.pv-rc-aswatch:hover:not(:disabled) { background: var(--wb-wash); }
+.pv-rc-abtn.pv-rc-aswatch:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--wb-wash); }
 .pv-rc-abtn.pv-rc-aswatch[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
 .pv-rc-aswatch-dot { display: block; width: 13px; height: 13px; border-radius: 999px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 28%, transparent); }
 .pv-rc-abtn.pv-rc-awidth { width: 22px; height: 22px; border-radius: 6px; }

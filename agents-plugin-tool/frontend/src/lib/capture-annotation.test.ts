@@ -971,3 +971,41 @@ test("createAnnotationOverlay handles toolbar clicks, pointer routing, keyboard 
   assert.equal(ctrl.handleKeyDown(makeKeyEvent("Escape")), false);
   assert.equal(modes.length > 0, true);
 });
+
+test("createAnnotationOverlay clamps toolbar position and maxWidth inside visibleBoundsClient", () => {
+  const doc = new DocStub({ devicePixelRatio: 1 });
+  const layer = doc.createElement("div");
+  const layout: AnnotationLayoutSnapshot = {
+    layerSize: { width: 800, height: 300 },
+    layerOrigin: { x: 0, y: 0 },
+    layerScale: 1,
+    selectionClient: { x: 15, y: 12, width: 245, height: 148 },
+    contentClient: { x: 0, y: 0, width: 800, height: 300 },
+    sourceSize: { width: 800, height: 300 },
+    visibleBoundsClient: { x: 0, y: 0, width: 260, height: 160 },
+    dpr: 1,
+  };
+  const ctrl = createAnnotationOverlay({
+    doc: doc as unknown as Document,
+    layer: layer as unknown as HTMLElement,
+    t: (k) => k,
+    readLayout: () => layout,
+    isNoteOpen: () => false,
+    isHostDragging: () => false,
+    onNext: () => {},
+    onCancel: () => {},
+  });
+  ctrl.sync(layout);
+  ctrl.enter("draw");
+
+  assert.equal(ctrl.toolbar.style.maxWidth, "244px");
+  const left = parseFloat(ctrl.toolbar.style.left);
+  const top = parseFloat(ctrl.toolbar.style.top);
+  assert.equal(left >= 8 && left <= 260 - 8, true, `toolbar left ${left} stays inside clipped width`);
+  assert.equal(top >= 8 && top <= 160 - 8, true, `toolbar top ${top} stays inside clipped height`);
+
+  // Clearing visibleBoundsClient restores full-layer CSS max-width.
+  ctrl.sync({ ...layout, visibleBoundsClient: null });
+  assert.equal(ctrl.toolbar.style.maxWidth, "");
+  ctrl.dispose();
+});
