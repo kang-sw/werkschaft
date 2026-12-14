@@ -310,7 +310,10 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 	if opts.Remote.Profile != "" {
 		return runLockRemoteController(parent, opts, stops)
 	}
-	return runLockControllerCore(parent, opts, stops, lockControllerHooks{RetainResult: true})
+	return runLockControllerCore(parent, opts, stops, lockControllerHooks{
+		OnPayloadPID: rt.OnPayloadPID,
+		RetainResult: true,
+	})
 }
 
 // Called during resolved remote preparation before SSH or any acquisition.
@@ -655,6 +658,11 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			hooks.StartPayload(&startPayload)
 		}
 		err = d.Admit(startPayload)
+		if err == nil && hooks.Hold == nil && hooks.OnPayloadPID != nil {
+			if pid := d.PayloadPID(); pid > 0 {
+				hooks.OnPayloadPID(pid)
+			}
+		}
 		if hooks.Admitted != nil {
 			hooks.Admitted()
 		}
