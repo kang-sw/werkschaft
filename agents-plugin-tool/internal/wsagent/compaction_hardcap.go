@@ -28,9 +28,9 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 		}
 		return
 	}
-	// A native /compact that failed with a CommandError is not reissued
-	// before the next turn start or genuine input (no retry loop).
-	if c.compactNativeFailed {
+	// A compaction attempt that failed or aborted is held until the next
+	// TurnStart or genuine external input (one attempt per turn boundary).
+	if c.compactFailHold {
 		return
 	}
 	if c.compactHardIssued {
@@ -97,6 +97,12 @@ func (c *conv) compactionBudgetError() string {
 	return fmt.Sprintf("auto-compaction paused after %d consecutive compactions; request external recovery or split the task", compactTurnRotationCap)
 }
 
+// holdFailedCompaction clears compactHardIssued and holds automatic restaging until TurnStart or genuine external input.
+func (c *conv) holdFailedCompaction() {
+	c.compactHardIssued = false
+	c.compactFailHold = true
+}
+
 // resetHardOverflow clears every hard-cap latch and Stage 2 counter: usage
 // fell below hard, or a fresh session replaced the overflowed one. It never
 // resets compactTurnRotations, which spans rotations within a logical turn.
@@ -112,7 +118,7 @@ func (c *conv) resetHardOverflow() {
 
 // resetHardOverflowKeepFloor clears the hard-cap enforcement latches (Stage 1
 // issue/steer/handled, Stage 2 counters and interrupt intents, zero-tool
-// resend state, and the native /compact failure latch) without touching
+// resend state, and the compaction failure hold) without touching
 // compactFloorCheck, compactNativeFallbackPercent, compactNoShrink, or
 // compactTurnRotations. Genuine external input calls it (through
 // noteGenuineExternalInput) so a session latched off at or above hard can
@@ -124,7 +130,7 @@ func (c *conv) resetHardOverflowKeepFloor() {
 	c.compactHardBoundaries = 0
 	c.compactHardStepPending = false
 	c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
-	c.compactNativeFailed = false
+	c.compactFailHold = false
 }
 
 // noteGenuineExternalInput starts a fresh hard-cap budget for genuine

@@ -193,8 +193,15 @@ func TestHardCapLatchClearedOnFailureAndCancel(t *testing.T) {
 		c.doT(t, func(failf func(string, ...any)) {
 			c.compacting, c.compactHardIssued = true, true
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-			if c.compactHardIssued {
-				failf("CompactFailed kept compactHardIssued")
+			if c.compactHardIssued || !c.compactFailHold {
+				failf("CompactFailed: issued=%v failHold=%v, want false/true", c.compactHardIssued, c.compactFailHold)
+			}
+			if restages(c) {
+				failf("restaged before a turn boundary after CompactFailed")
+			}
+			c.observeCompaction(wslive.Event{Kind: wslive.KindTurnStart})
+			if c.compactFailHold {
+				failf("TurnStart did not clear compactFailHold")
 			}
 			if !restages(c) {
 				failf("next boundary did not restage after CompactFailed")
@@ -202,17 +209,31 @@ func TestHardCapLatchClearedOnFailureAndCancel(t *testing.T) {
 		})
 	})
 
+	t.Run("compact_start_clears_hold", func(t *testing.T) {
+		_, _, c := idleRotationWorker(t)
+		c.doT(t, func(failf func(string, ...any)) {
+			c.compactFailHold = true
+			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
+			if c.compactFailHold {
+				failf("CompactStart did not clear compactFailHold")
+			}
+			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd})
+		})
+	})
+
 	t.Run("pooled_abort", func(t *testing.T) {
 		_, _, c := idleRotationWorker(t)
 		c.doT(t, func(failf func(string, ...any)) {
 			for _, compacting := range []bool{false, true} {
+				c.compactFailHold = false
 				c.compacting, c.compactCommand, c.compactHardIssued = compacting, true, true
 				c.failEarlyCompactStart("compaction summary aborted")
-				if c.compactHardIssued || c.compacting || c.compactCommand {
-					failf("failEarlyCompactStart(compacting=%v) left issued=%v compacting=%v command=%v", compacting, c.compactHardIssued, c.compacting, c.compactCommand)
+				if c.compactHardIssued || !c.compactFailHold || c.compacting || c.compactCommand {
+					failf("failEarlyCompactStart(compacting=%v) left issued=%v failHold=%v compacting=%v command=%v", compacting, c.compactHardIssued, c.compactFailHold, c.compacting, c.compactCommand)
 				}
 			}
 			for _, compacting := range []bool{false, true} {
+				c.compactFailHold = false
 				p := &pendingRotation{done: make(chan struct{}), cancel: func(error) {}}
 				c.compacting, c.compactCommand, c.compactHardIssued = compacting, true, true
 				if !c.deferCompactRotation(&compactRequest{rotate: true, auto: true}, p) {
@@ -220,12 +241,59 @@ func TestHardCapLatchClearedOnFailureAndCancel(t *testing.T) {
 					return
 				}
 				p.finish(errors.New("summary failed"), true)
-				if c.compactHardIssued || c.compacting || c.compactCommand {
-					failf("deferred rotation failure (compacting=%v) left issued=%v compacting=%v command=%v", compacting, c.compactHardIssued, c.compacting, c.compactCommand)
+				if c.compactHardIssued || !c.compactFailHold || c.compacting || c.compactCommand {
+					failf("deferred rotation failure (compacting=%v) left issued=%v failHold=%v compacting=%v command=%v", compacting, c.compactHardIssued, c.compactFailHold, c.compacting, c.compactCommand)
 				}
+			}
+			if restages(c) {
+				failf("restaged before a turn boundary after a pooled abort")
+			}
+			c.observeCompaction(wslive.Event{Kind: wslive.KindTurnStart})
+			if c.compactFailHold {
+				failf("TurnStart did not clear compactFailHold")
 			}
 			if !restages(c) {
 				failf("next boundary did not restage after a pooled abort")
+			}
+		})
+	})
+
+	t.Run("before_start_compact_idle_no_loop", func(t *testing.T) {
+		_, _, c := idleRotationWorker(t)
+		c.doT(t, func(failf func(string, ...any)) {
+			proc := c.proc
+			c.proc = nil
+			defer func() { c.proc = proc }()
+
+			freshAboveHard(c)
+			c.setStatus(func() { c.lastErr = "" })
+			c.compactIdle()
+			if c.lastErr != "compaction requires a running harness" {
+				failf("first compactIdle lastErr = %q, want running harness error", c.lastErr)
+			}
+			if c.compactHardIssued || !c.compactFailHold || c.compactPending != nil || !c.compactUsageFresh {
+				failf("after before-start exit: issued=%v failHold=%v pending=%v fresh=%v",
+					c.compactHardIssued, c.compactFailHold, c.compactPending != nil, c.compactUsageFresh)
+			}
+
+			c.setStatus(func() { c.lastErr = "" })
+			for i := 0; i < 3; i++ {
+				freshAboveHard(c)
+				c.compactIdle()
+			}
+			if c.lastErr != "" || c.compactPending != nil || c.compactHardIssued || !c.compactFailHold {
+				failf("before-start exit retried before TurnStart: lastErr=%q pending=%v issued=%v failHold=%v",
+					c.lastErr, c.compactPending != nil, c.compactHardIssued, c.compactFailHold)
+			}
+
+			c.observeCompaction(wslive.Event{Kind: wslive.KindTurnStart})
+			if c.compactFailHold {
+				failf("TurnStart did not clear compactFailHold")
+			}
+			freshAboveHard(c)
+			c.compactIdle()
+			if c.lastErr != "compaction requires a running harness" || !c.compactFailHold {
+				failf("next TurnStart did not restage once: lastErr=%q failHold=%v", c.lastErr, c.compactFailHold)
 			}
 		})
 	})
@@ -260,8 +328,8 @@ func TestHardCapLatchClearedOnFailureAndCancel(t *testing.T) {
 			freshAboveHard(c)
 			c.compactCommand, c.compacting, c.compactHardIssued = true, true, true
 			c.handle(Event{CommandError: "compact failed"})
-			if !c.compactNativeFailed || c.compactHardIssued || c.compactCommand || c.compacting {
-				failf("CommandError: nativeFailed=%v issued=%v command=%v compacting=%v", c.compactNativeFailed, c.compactHardIssued, c.compactCommand, c.compacting)
+			if !c.compactFailHold || c.compactHardIssued || c.compactCommand || c.compacting {
+				failf("CommandError: failHold=%v issued=%v command=%v compacting=%v", c.compactFailHold, c.compactHardIssued, c.compactCommand, c.compacting)
 			}
 			// A fresh above-hard sample before the next turn start does not
 			// reissue the failed compaction, here or through an idle kick.
@@ -275,16 +343,16 @@ func TestHardCapLatchClearedOnFailureAndCancel(t *testing.T) {
 				failf("rotation reissued: starts=%d", len(starts))
 			}
 			c.apply(wslive.Event{Kind: wslive.KindTurnStart})
-			if c.compactNativeFailed {
-				failf("TurnStart did not clear compactNativeFailed")
+			if c.compactFailHold {
+				failf("TurnStart did not clear compactFailHold")
 			}
 			if !restages(c) {
 				failf("fresh above-hard sample on the next turn did not restage")
 			}
-			c.compactNativeFailed = true
+			c.compactFailHold = true
 			c.noteGenuineExternalInput()
-			if c.compactNativeFailed {
-				failf("genuine input did not clear compactNativeFailed")
+			if c.compactFailHold {
+				failf("genuine input did not clear compactFailHold")
 			}
 		})
 	})

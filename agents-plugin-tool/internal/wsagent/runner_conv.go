@@ -304,11 +304,12 @@ type conv struct {
 	compactContinueAtIdle, compactIdleInternal bool
 	replayCompactEnded, replayCompactFailed    bool
 
-	// compactNativeFailed latches a native /compact that ended in a
-	// CommandError: stageHardCompaction restages nothing until the next
-	// TurnStart or genuine external input clears it, so a failing command
-	// cannot retry in a CommandError -> kick -> /compact loop.
-	compactNativeFailed bool
+	// compactFailHold latches a compaction attempt that failed or aborted
+	// (native /compact CommandError, CompactFailed, or an abort before start):
+	// stageHardCompaction restages nothing until the next TurnStart or genuine
+	// external input clears it, so the next turn boundary restages (one attempt
+	// per boundary) and a failure cannot loop.
+	compactFailHold bool
 	// compactPreTurnStaged marks the input batch kickInput re-queued behind a
 	// pre-turn hard-cap compaction. The next kickInput delivers that batch on
 	// whatever session it finds instead of staging again (one-shot per batch).

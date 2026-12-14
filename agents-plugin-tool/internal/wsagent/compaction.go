@@ -917,7 +917,7 @@ func (c *conv) observeCompaction(ev wslive.Event) {
 	}
 	if ev.Kind == wslive.KindTurnStart {
 		c.compactUsageFresh, c.compactAwaitTurn = false, false
-		c.compactNativeFailed = false
+		c.compactFailHold = false
 		c.compactContinueAtIdle = false
 		c.compactHardInterrupt, c.compactHardAbort, c.compactHardBoundaries = false, false, 0
 		c.compactHardStepPending = false
@@ -1151,7 +1151,7 @@ func (c *conv) compactIdle() bool {
 			if !c.rec.Lead && c.rec.PendingCompaction != nil {
 				c.update(func(rec *Record) { rec.PendingCompaction = nil })
 			}
-			c.compactHardIssued = false
+			c.holdFailedCompaction()
 			c.setStatus(func() { c.lastErr = "compaction requires a running harness" })
 			c.releaseHeld()
 			return false
@@ -1214,7 +1214,7 @@ func (c *conv) compactIdle() bool {
 				req.err = err
 				c.compactOrigin = ""
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
-				c.compactHardIssued = false
+				c.holdFailedCompaction()
 				c.dropReleasedInput("compaction", checkout)
 				c.releaseHeld()
 				return false
@@ -1228,7 +1228,7 @@ func (c *conv) compactIdle() bool {
 					c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
 				} else {
 					c.compactResume, c.compactResumeInternal, c.compactOrigin = false, false, ""
-					c.compactHardIssued = false
+					c.holdFailedCompaction()
 					c.publishCompaction(false)
 				}
 				c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
@@ -1271,7 +1271,7 @@ func (c *conv) compactIdle() bool {
 			req.err = err
 			c.compactOrigin = ""
 			c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
-			c.compactHardIssued = false
+			c.holdFailedCompaction()
 			if !c.rec.Lead && c.rec.PendingCompaction != nil {
 				c.update(func(rec *Record) { rec.PendingCompaction = nil })
 			}
@@ -1962,11 +1962,13 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactUsageFresh = false
 		c.compactNudge = compactionNudge{}
 		c.compactAdvised, c.compactM1Issued, c.compactM2Issued, c.compactHardIssued = true, true, true, true
+		c.compactFailHold = false
 	case wslive.CompactFailed:
 		c.compacting, c.compactResume = false, false
 		c.compactResumeInternal = false
-		// A failed compaction lets the next turn boundary restage.
-		c.compactHardAtStart, c.compactHardIssued = false, false
+		// A failed compaction holds restaging until the next turn boundary or genuine input.
+		c.compactHardAtStart = false
+		c.holdFailedCompaction()
 		c.compactOrigin = ""
 		if c.rec.PendingCompaction != nil && (c.compactCutResume || !c.rec.Lead && !c.replaying) {
 			c.compactCutResume = false
