@@ -40,7 +40,7 @@ func remotePruneGoCache(o remotePruneOptions, now time.Time) error {
 	if remotePruneProtected(cacheRoot) {
 		return fmt.Errorf("protected go cache path: %q", cacheRoot)
 	}
-	cacheRootInfo, err := os.Lstat(cacheRoot)
+	cacheRootInfo, cacheRootID, err := remotePruneLstatIdentity(cacheRoot)
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -133,7 +133,7 @@ func remotePruneGoCache(o remotePruneOptions, now time.Time) error {
 		}
 		return eligible[i].mtime.Before(eligible[j].mtime)
 	})
-	verifiedParents := map[string]os.FileInfo{cacheRoot: cacheRootInfo}
+	verifiedParents := map[string]remotePruneFileID{cacheRoot: cacheRootID}
 	unsafeParents := map[string]bool{}
 	for _, entry := range eligible {
 		if total <= target {
@@ -143,9 +143,9 @@ func remotePruneGoCache(o remotePruneOptions, now time.Time) error {
 		if unsafeParents[parent] {
 			continue
 		}
-		parentInfo, ok := verifiedParents[parent]
+		parentID, ok := verifiedParents[parent]
 		if !ok {
-			parentInfo, err = remotePruneGoCacheDirConfined(root, cacheRoot, resolvedRoot, parent)
+			parentID, err = remotePruneGoCacheDirConfined(root, cacheRoot, resolvedRoot, parent)
 			if os.IsNotExist(err) {
 				total -= entry.size
 				continue
@@ -155,7 +155,7 @@ func remotePruneGoCache(o remotePruneOptions, now time.Time) error {
 				appendErr(err)
 				continue
 			}
-			verifiedParents[parent] = parentInfo
+			verifiedParents[parent] = parentID
 		}
 		curRoot, err := os.Lstat(cacheRoot)
 		if os.IsNotExist(err) {
@@ -165,7 +165,7 @@ func remotePruneGoCache(o remotePruneOptions, now time.Time) error {
 			appendErr(err)
 			break
 		}
-		if curRoot.Mode().Type() != fs.ModeDir || !os.SameFile(cacheRootInfo, curRoot) {
+		if curRoot.Mode().Type() != fs.ModeDir || !remotePruneSameIdentity(cacheRoot, curRoot, cacheRootID) {
 			appendErr(fmt.Errorf("unsafe go cache directory: %q", cacheRoot))
 			break
 		}
@@ -180,7 +180,7 @@ func remotePruneGoCache(o remotePruneOptions, now time.Time) error {
 				appendErr(err)
 				continue
 			}
-			if curParent.Mode().Type() != fs.ModeDir || !os.SameFile(parentInfo, curParent) {
+			if curParent.Mode().Type() != fs.ModeDir || !remotePruneSameIdentity(parent, curParent, parentID) {
 				unsafeParents[parent] = true
 				appendErr(fmt.Errorf("unsafe go cache directory: %q", parent))
 				continue
