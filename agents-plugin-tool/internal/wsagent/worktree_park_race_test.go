@@ -2,10 +2,12 @@ package wsagent
 
 import (
 	"errors"
-	"github.com/kang-sw/devenv/internal/wsmailbox"
-	"github.com/kang-sw/devenv/internal/wstestutil"
+	"fmt"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // tryParkOnLoop exercises the real transition and joins the departing loop.
@@ -22,12 +24,28 @@ func tryParkOnLoop(t *testing.T, c *conv) bool {
 	return parked
 }
 
+// waitParkEligible reads loop-owned timers on the conversation loop.
+func waitParkEligible(t *testing.T, c *conv) {
+	t.Helper()
+	wstestutil.Wait(t, "child eligible for parking", func() (bool, string) {
+		eligible := false
+		ran := c.do(func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			eligible = c.parkEligibleLocked()
+		})
+		return ran && eligible, fmt.Sprintf("loop ran=%v eligible=%v", ran, eligible)
+	})
+}
+
 func worktreeParkFixture(t *testing.T, n int) (*harness, string, []*conv) {
 	t.Helper()
 	h, _, wt, _ := releaseHarness(t)
 	h.runner.Close()
 	h.config.ParkIdleChildren = true
 	h.config.heartbeat = time.Hour
+	// Stream flush timers compare against Now; let their deadlines advance.
+	h.config.Now = time.Now
 	h.start()
 	var children []*conv
 	for i := 0; i < n; i++ {
@@ -37,13 +55,8 @@ func worktreeParkFixture(t *testing.T, n int) (*harness, string, []*conv) {
 		proc.reply("done")
 		wstestutil.Wait(t, "turn settled", func() (bool, string) { rec := h.record(id); return rec.LastTurn != nil && !rec.TurnOpen, "turn open" })
 		c := h.runner.conv(id)
-		c.mu.Lock()
-		c.noPark++
-		c.mu.Unlock()
 		h.asleep(id)
-		c.mu.Lock()
-		c.noPark--
-		c.mu.Unlock()
+		waitParkEligible(t, c)
 		children = append(children, c)
 	}
 	return h, wt, children
@@ -84,7 +97,7 @@ func TestParkRaceWorktreeCheckout(t *testing.T) {
 }
 
 func TestParkRaceWorktreeQuiet(t *testing.T) {
-	h, wt, _ := worktreeParkFixture(t, 1)
+	h, wt, cs := worktreeParkFixture(t, 1)
 	key := "quiet-owner"
 	hit := false
 	h.runner.opts.parkRace = func(point string, c *conv) {
@@ -101,22 +114,24 @@ func TestParkRaceWorktreeQuiet(t *testing.T) {
 	if !hit {
 		t.Fatal("quiet hook not reached")
 	}
+	if rec := h.record(cs[0].id); rec.ClosedAt == "" {
+		t.Fatal("quiet child survived closure")
+	}
 }
 
 func TestParkRaceWorktreeDelete(t *testing.T) {
 	for _, mode := range []string{"success", "remove failure", "fresh running", "different owner"} {
 		t.Run(mode, func(t *testing.T) {
-			h, wt, _ := worktreeParkFixture(t, 2)
+			h, wt, children := worktreeParkFixture(t, 2)
 			jobs := newFakeExecJobs()
 			h.runner.BindExecJobs(jobs)
+			for _, c := range children {
+				waitParkEligible(t, c)
+			}
 			var first, second *conv
 			retried, closed := false, false
-			replaced := false
-			defer func() {
-				if replaced {
-					h.runner.liveOwners.Store(second.id, parkedOwnerSentinel)
-				}
-			}()
+			var closing []*conv
+			var replacement *conv
 			h.runner.opts.parkRace = func(point string, c *conv) {
 				switch point {
 				case "deleteSnapshot":
@@ -126,14 +141,13 @@ func TestParkRaceWorktreeDelete(t *testing.T) {
 					}
 					second = c
 					if !tryParkOnLoop(t, c) {
-						c.mu.Lock()
-						t.Logf("eligible=%v rec=%+v proc=%v idle=%v timers=%v/%v pending=%v foreign=%v", c.parkEligibleLocked(), c.rec, c.proc, c.idle, c.actionTimer, c.bgGraceTimer, c.spawnPending, c.isForeign())
-						c.mu.Unlock()
 						t.Fatal("second snapshot child did not park")
 					}
 					if mode == "different owner" {
-						replaced = true
-						h.runner.liveOwners.Store(c.id, &conv{})
+						replacement = h.runner.unpark(c.id)
+						if replacement == nil || replacement == c {
+							t.Fatal("unpark did not create a different owner")
+						}
 					}
 				case "deleteRetry":
 					retried = true
@@ -154,6 +168,7 @@ func TestParkRaceWorktreeDelete(t *testing.T) {
 					}
 				case "deleteClose":
 					closed = true
+					closing = append(closing, c)
 					c.mu.Lock()
 					pin := c.noPark
 					c.mu.Unlock()
@@ -185,8 +200,11 @@ func TestParkRaceWorktreeDelete(t *testing.T) {
 				if busy || err != nil || !removed || !retried || !closed {
 					t.Fatalf("busy=%v err=%v removed=%v retry=%v close=%v", busy, err, removed, retried, closed)
 				}
-				for _, c := range []*conv{first, h.runner.conv(second.id)} {
-					if c != nil && !c.closedMirror.Load() {
+				if len(closing) != 2 {
+					t.Fatalf("close candidates=%d", len(closing))
+				}
+				for _, c := range closing {
+					if c == nil || !c.closedMirror.Load() {
 						t.Error("child survived deletion")
 					}
 				}
@@ -207,6 +225,7 @@ func TestParkRaceWorktreeDelete(t *testing.T) {
 					if pin != 0 || c.released() != "" {
 						t.Fatalf("failure retained pin=%d release=%q", pin, c.released())
 					}
+					waitParkEligible(t, c)
 					if !tryParkOnLoop(t, c) {
 						t.Fatal("failure cleanup left child unable to park")
 					}
