@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c032dea3741dc8cc
 sage-review-completeness-reviewed: c032dea3741dc8cc
+completed: 2026-12-14
 ---
 
 # Fail-Closed Guard for Explicit `sync_mode` with Empty `sync_dirs` and Implicit Empty-Sync Notice
