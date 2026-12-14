@@ -605,6 +605,11 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		}
 		return fail(3, err)
 	}
+	// Registered after l.Close, so LIFO runs it first: every exit that leaves
+	// the lease unreleased (fail(3, ...), retained result) still stops the
+	// heartbeat and closes the record handle, letting l.Close close the
+	// directory in this long-lived holder. The unproven record stays on disk.
+	defer func() { _ = lease.Abandon() }()
 	drainNotices()
 	wakes.lease(lease)
 	if hooks.Acquired != nil {
