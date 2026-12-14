@@ -609,7 +609,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T22:14:56Z"
+        "touched_at": "2026-12-14T22:15:37Z",
+        "impl": {
+          "branch": "impl/develop/gas-cleat-saved"
+        }
       }
     },
     "261215-fix-path-generate-wsmeta-ttl-and-per-session-cap": {
