@@ -917,25 +917,3 @@ func (l *sessionLineage) close() error {
 	l.mu.Unlock()
 	return err
 }
-
-// lineage returns d's lineage: the daemon-shared one held by the record
-// cache when the store shares records, otherwise the store's own
-// (re-created when the store's key-store root changes).
-func (s *sessionStore) lineage(d sessionDirs) *sessionLineage {
-	if c := s.recordCache(d); c != nil {
-		return c.lineageIndex()
-	}
-	if own := s.ownLineage.Load(); own != nil && own.dirs == d {
-		return own
-	}
-	fresh := newSessionLineage(d, false)
-	for {
-		own := s.ownLineage.Load()
-		if own != nil && own.dirs == d {
-			return own
-		}
-		if s.ownLineage.CompareAndSwap(own, fresh) {
-			return fresh
-		}
-	}
-}
