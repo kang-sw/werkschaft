@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -1905,4 +1907,228 @@ func TestCompactionHostedClaudeIgnoresLegacyAdvisory(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCompactionLeadAdvisoryContinuationAllowsSteer(t *testing.T) {
+	t.Parallel()
+	h, f := newAgyLeadHarness(t)
+	setNativeLeadCompaction(t, h)
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set("compaction.lead_advisory", "50%", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	if err := resolver.Set("compaction.lead_hard", "80%", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	h.startAt("http://127.0.0.1:1")
+	id := h.lead(BackendAgy, LeadOptions{}).ID
+	f.replyID = id
+	key := h.record(id).WSKey
+
+	h.send(id, "hello")
+	holder := h.holder(id)
+	eventually(t, "turn 1 prompt", func() bool { return len(agyPromptIDs(h, holder)) == 1 })
+	h.holders.out(holder,
+		agyUsageLine(600000, 1048576),
+		agyPromptDoneLine(agyPromptIDs(h, holder)[0]),
+	)
+
+	eventually(t, "standalone advisory prompt", func() bool { return len(agyPromptIDs(h, holder)) == 2 })
+	h.quiesce(id)
+	prompts := agyPromptTexts(h, holder)
+	if len(prompts) < 2 || !strings.Contains(prompts[1], "advisory point") {
+		t.Fatalf("unexpected advisory prompt: %q", prompts)
+	}
+	c := h.runner.conv(id)
+	c.doT(t, func(failf func(string, ...any)) {
+		if !c.turn || !c.compactInternalTurn {
+			failf("lead standalone advisory not internal: turn=%v compactInternalTurn=%v", c.turn, c.compactInternalTurn)
+		}
+	})
+
+	if res := h.runner.Compact(key, "", nil); res.Status != "queued" {
+		t.Fatalf("ws/compact during lead advisory = %+v, want queued", res)
+	}
+	h.holders.out(holder, agyPromptDoneLine(agyPromptIDs(h, holder)[1]))
+	eventually(t, "agy /compact prompt sent", func() bool { return len(agyPromptIDs(h, holder)) == 3 })
+	h.quiesce(id)
+	prompts = agyPromptTexts(h, holder)
+	if len(prompts) < 3 || prompts[2] != "/compact" {
+		t.Fatalf("expected /compact ACP prompt: %q", prompts)
+	}
+	c.doT(t, func(failf func(string, ...any)) {
+		if !c.compactCommand || !c.compactResumeInternal {
+			failf("compaction did not preserve resume-internal state: command=%v resumeInternal=%v", c.compactCommand, c.compactResumeInternal)
+		}
+	})
+
+	// Queue a Steer entry while /compact is running; it stays held until continuation opens.
+	heldClaim, heldText := agySendSteerEntry(t, h, id, wsinbox.Entry{Parts: []string{"held steer during compaction"}})
+	h.quiesce(id)
+	if got := len(agyPromptIDs(h, holder)); got != 3 || heldClaim == "" {
+		t.Fatalf("held steer sent during /compact: prompts=%d claim=%q", got, heldClaim)
+	}
+	c.doT(t, func(failf func(string, ...any)) {
+		if c.held == 0 {
+			failf("expected held Steer entry before continuation, got c.held=0")
+		}
+	})
+
+	// Complete /compact: continuation opens and immediately steers the held entry via confirmSteer.
+	h.holders.out(holder,
+		agyUsageLine(120000, 1048576),
+		agyPromptDoneLine(agyPromptIDs(h, holder)[2]),
+	)
+	eventually(t, "continuation prompt and held steer dispatched", func() bool {
+		return len(agyPromptIDs(h, holder)) == 5
+	})
+	h.quiesce(id)
+	c.doT(t, func(failf func(string, ...any)) {
+		if !c.turn {
+			failf("continuation turn not running")
+			return
+		}
+		if c.compactInternalTurn {
+			failf("lead continuation inherited compactInternalTurn=true")
+			return
+		}
+		if !c.turnDaemonInternal || !c.idleNudge.continuationTurn {
+			failf("continuation lost daemon/idle provenance: turnDaemonInternal=%v continuationTurn=%v", c.turnDaemonInternal, c.idleNudge.continuationTurn)
+			return
+		}
+		if !c.steersMail() {
+			failf("lead continuation refused steersMail()")
+		}
+	})
+	prompts = agyPromptTexts(h, holder)
+	if !strings.Contains(prompts[3], "Continue the work that was pending.") {
+		t.Fatalf("unexpected continuation prompt: %q", prompts[3])
+	}
+	if !strings.Contains(prompts[4], heldText) {
+		t.Fatalf("held steer missing from ACP prompt: %q", prompts[4])
+	}
+
+	// Mid-continuation mail and user steers are also accepted and dispatched immediately.
+	const mailText = "From worker@lead: mid-continuation mail steer"
+	h.mail.deliver(key, mailText)
+	eventually(t, "mid-continuation mail steered", func() bool {
+		return len(agyPromptIDs(h, holder)) == 6
+	})
+	const userSteerText = "mid-continuation user steer"
+	userClaim, _ := agySendSteerEntry(t, h, id, wsinbox.Entry{Parts: []string{userSteerText}})
+	eventually(t, "mid-continuation user steer dispatched", func() bool {
+		return len(agyPromptIDs(h, holder)) == 7
+	})
+	h.quiesce(id)
+	if userClaim == "" {
+		t.Fatal("empty user steer claim")
+	}
+	prompts = agyPromptTexts(h, holder)
+	if !strings.Contains(prompts[5], mailText) {
+		t.Fatalf("mid-continuation mail prompt = %q", prompts[5])
+	}
+	if !strings.Contains(prompts[6], userSteerText) {
+		t.Fatalf("mid-continuation user steer prompt = %q", prompts[6])
+	}
+	c.doT(t, func(failf func(string, ...any)) {
+		if len(c.steered) != 3 {
+			failf("expected 3 pending confirmSteer entries, got %d", len(c.steered))
+		}
+	})
+
+	ids := agyPromptIDs(h, holder)
+	h.holders.out(holder,
+		agyPromptDoneLine(ids[4]),
+		agyPromptDoneLine(ids[5]),
+		agyPromptDoneLine(ids[6]),
+		agyPromptDoneLine(ids[3]),
+	)
+	h.idle(id)
+	h.quiesce(id)
+
+	rec := h.record(id)
+	if len(rec.Steered) != 0 || len(rec.Queued) != 0 || len(rec.Mail) != 0 {
+		t.Fatalf("unsettled steer or mail after continuation: %+v", rec)
+	}
+	if claims, err := wsinbox.ClaimNames(wsinbox.Dir(wsdashboard.SessionDir(h.dir, id))); err != nil || len(claims) != 0 {
+		t.Fatalf("remaining inbox claims = %v (%v)", claims, err)
+	}
+	users := ringTexts(h.ring(id), wslive.RingUser)
+	if !strings.Contains(strings.Join(users, "\n"), heldText) || !strings.Contains(strings.Join(users, "\n"), userSteerText) {
+		t.Fatalf("confirmed steers missing from user ring: %q", users)
+	}
+}
+
+func TestCompactionWorkerAdvisoryContinuationRemainsInternal(t *testing.T) {
+	t.Parallel()
+	h, got := newHeldWorkerHarness(t)
+	reg := h.runner.opts.Backends[BackendClaude]
+	reg.NativeCompaction = fixtureCompaction()
+	reg.Lifecycle.NoWorkerCompactionSteer = true
+	h.runner.opts.Backends[BackendClaude] = reg
+	child, holder := spawnRecoveryWorker(t, h)
+	c := h.runner.conv(child.ID)
+	key := h.record(child.ID).WSKey
+
+	h.holders.out(holder, recoveryWorkerReply("settled work")...)
+	eventually(t, "original report settled", func() bool { return len(got.list()) == 1 })
+	h.idle(child.ID)
+
+	c.do(func() { c.handle(compactionUsage(72000)) })
+	eventually(t, "worker advisory prompt", func() bool { return len(h.userInputs(holder)) == 2 })
+	c.doT(t, func(failf func(string, ...any)) {
+		if !c.turn || !c.compactInternalTurn {
+			failf("worker advisory not internal: turn=%v compactInternalTurn=%v", c.turn, c.compactInternalTurn)
+		}
+	})
+
+	if out := h.runner.Compact(key, "", nil); out.Status != "queued" {
+		t.Fatal(out)
+	}
+	h.holders.out(holder, recoveryWorkerReply("compaction requested")...)
+	eventually(t, "native compaction from advisory", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
+	compactBoundary(h, child.ID, holder)
+	eventually(t, "worker post-compaction continuation", func() bool { return len(h.userInputs(holder)) == 4 })
+
+	c.doT(t, func(failf func(string, ...any)) {
+		if !c.turn {
+			failf("worker continuation turn not running")
+			return
+		}
+		if !c.compactInternalTurn {
+			failf("worker continuation turn lost compactInternalTurn=true")
+			return
+		}
+		if c.steersMail() {
+			failf("worker internal continuation turn must refuse steersMail()")
+			return
+		}
+		if c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Message != "settled work" {
+			failf("worker continuation disturbed settled parent result: open=%v last=%+v", c.rec.TurnOpen, c.rec.LastTurn)
+		}
+	})
+
+	// Deliver mail during the worker's internal continuation turn: it must wait
+	// until the continuation ends rather than steering mid-turn.
+	const followUpMail = "From lead@worker: queued during worker continuation"
+	h.mail.deliver(key, followUpMail)
+	h.mailSettled(child.ID)
+	h.quiesce(child.ID)
+	if inputs := h.userInputs(holder); len(inputs) != 4 {
+		t.Fatalf("mail steered into worker internal continuation: %q", inputs)
+	}
+	if len(got.list()) != 1 {
+		t.Fatalf("unexpected parent report during worker continuation: %+v", got.list())
+	}
+
+	h.holders.out(holder, recoveryWorkerReply("continuation handled")...)
+	eventually(t, "queued mail starts after worker continuation", func() bool { return len(h.userInputs(holder)) == 5 })
+	if len(got.list()) != 1 || got.list()[0].Result.Message != "settled work" {
+		t.Fatalf("worker continuation altered parent reports: %+v", got.list())
+	}
+	if gotInput := h.userInputs(holder)[4]; gotInput != followUpMail {
+		t.Fatalf("post-continuation mail turn = %q, want %q", gotInput, followUpMail)
+	}
+	h.holders.out(holder, recoveryWorkerReply("mail handled")...)
+	h.idle(child.ID)
 }
