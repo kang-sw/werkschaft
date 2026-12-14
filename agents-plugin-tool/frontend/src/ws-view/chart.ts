@@ -344,6 +344,7 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
   let tip: HTMLDivElement | null = null;
   let ro: ResizeObserver | null = null;
   let listening = false;
+  let pumpTimer = 0;
 
   function clearStage() {
     while (stage.firstChild) stage.removeChild(stage.firstChild);
@@ -363,6 +364,7 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
   }
 
   function detach() {
+    if (pumpTimer) { global.clearTimeout(pumpTimer); pumpTimer = 0; }
     if (ro) { ro.disconnect(); ro = null; }
     if (listening) { doc.removeEventListener("visibilitychange", pump); listening = false; }
   }
@@ -509,6 +511,16 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
     resizeView(width);
   }
 
+  // A render inside the stage observer's delivery grows <body>, which the
+  // frame's height observer watches at a shallower depth, so the browser
+  // reports "ResizeObserver loop completed with undelivered notifications".
+  // Observations therefore run pump() one task later (coalesced; cancelled
+  // by detach()).
+  function schedulePump() {
+    if (pumpTimer || !live || failed) return;
+    pumpTimer = global.setTimeout(function () { pumpTimer = 0; pump(); }, 0);
+  }
+
   if (!result.ok) {
     showError(result.reason);
   } else if (!bridge) {
@@ -520,7 +532,7 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
         const entry = entries[entries.length - 1];
         if (!entry) return;
         observedWidth = Math.max(0, Math.floor(entry.contentRect.width));
-        pump();
+        schedulePump();
       });
       ro.observe(stage);
     }

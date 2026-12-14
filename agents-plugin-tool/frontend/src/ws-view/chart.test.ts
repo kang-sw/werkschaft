@@ -252,11 +252,24 @@ class FakeResizeObserver {
   fire(width: number) { this.cb([{ contentRect: { width } }]); }
 }
 
-function controllerFixture(t: TestContext, source: string, attrs: Record<string, string> = {}, bridgeOverride?: VegaLiteBridge | null) {
+interface FixtureTimers { queued: Array<() => void>; cleared: number[]; sync: boolean }
+
+// sync timers run the deferred observer work inline so tests can assert right
+// after fire(); queued timers expose the one-task deferral itself.
+function controllerFixture(t: TestContext, source: string, attrs: Record<string, string> = {}, bridgeOverride?: VegaLiteBridge | null, timers: FixtureTimers = { queued: [], cleared: [], sync: true }) {
   stubComputedStyle(t);
   FakeResizeObserver.all = [];
   const doc = new ChartDoc();
-  const global = { innerWidth: 1000 } as unknown as WsViewGlobal;
+  let nextTimer = 0;
+  const global = {
+    innerWidth: 1000,
+    setTimeout(fn: () => void) {
+      if (timers.sync) { fn(); return 0; }
+      timers.queued.push(fn);
+      return ++nextTimer;
+    },
+    clearTimeout(id: number) { timers.cleared.push(id); }
+  } as unknown as WsViewGlobal;
   const { bridge, log } = fakeBridge();
   const chart = createChartController({ attrs, source }, {
     doc: doc.doc, global, bridge: bridgeOverride === undefined ? bridge : bridgeOverride,
@@ -348,6 +361,23 @@ test("charts defer until visible with width, coalesce theme changes and resize b
   f.ro.fire(900);
   f.chart.refreshTheme();
   assert.equal(f.log.compile.length, 3, "destroyed charts do no work");
+});
+
+test("observer deliveries defer the render one task, coalesce, and cancel on destroy", t => {
+  const timers: FixtureTimers = { queued: [], cleared: [], sync: false };
+  const f = controllerFixture(t, JSON.stringify(BAR), {}, undefined, timers);
+  f.ro!.fire(600);
+  f.ro!.fire(640);
+  assert.equal(f.log.compile.length, 0, "no Vega work inside the observer delivery");
+  assert.equal(timers.queued.length, 1, "deliveries coalesce into one task");
+  timers.queued.shift()!();
+  assert.equal(f.log.compile.length, 1);
+  assert.equal(f.log.compile[0]!.spec.width, "container");
+  f.ro!.fire(700);
+  assert.equal(timers.queued.length, 1);
+  f.chart.destroy();
+  assert.deepEqual(timers.cleared, [2], "destroy cancels the pending task");
+  assert.deepEqual(f.log.views[0]!.widths, []);
 });
 
 test("author-constrained widths stay fixed until the container becomes narrower", t => {
