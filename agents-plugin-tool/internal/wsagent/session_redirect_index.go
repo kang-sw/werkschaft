@@ -185,8 +185,13 @@ func (r *Runner) lookupSessionRedirect(replyID string) (target string, retired b
 // coldSessionRedirect looks replyID's tombstone up in wsmeta by primary key
 // and caches the answer (positive or negative). Without wsmeta no durable
 // tombstone exists beyond the resident records, so the answer is negative.
+//
+// r.meta is a pre-start field (SetMeta refuses once started), so it may only
+// be read after r.started is observed true: the dashboard calls SessionMeta ->
+// MailRedirect from its own goroutines (insights backfill) while the daemon is
+// still wiring SetMeta. Before start the answer is negative and not cached.
 func (r *Runner) coldSessionRedirect(replyID string) (string, bool) {
-	if r.meta == nil || !wsdashboard.ValidReplyID(replyID) {
+	if !r.started.Load() || r.meta == nil || !wsdashboard.ValidReplyID(replyID) {
 		return "", false
 	}
 	gen := r.sessionRedirectCache.generation()

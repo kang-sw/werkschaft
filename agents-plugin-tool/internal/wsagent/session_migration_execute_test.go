@@ -3,6 +3,7 @@ package wsagent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -27,6 +28,25 @@ func assertHTTPStatus(t *testing.T, label string, err error, want int) {
 	if got := statusErr.HTTPStatus(); got != want {
 		t.Fatalf("%s: HTTPStatus() = %d (%v), want %d", label, got, err, want)
 	}
+}
+
+// withoutHolderSeq drops holder_seq, the holder transport cursor, from a
+// raw agent.json. It advances as the runner applies the source holder's own
+// already-emitted events and a heartbeat persists it, independently of any
+// migration (observed under a loaded -race run), so Clone's "source
+// untouched" check compares every other field byte for byte.
+func withoutHolderSeq(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatalf("decode agent.json: %v", err)
+	}
+	delete(fields, "holder_seq")
+	out, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatalf("encode agent.json: %v", err)
+	}
+	return out
 }
 
 func assertMigrationRefusal(t *testing.T, label string, err error) *wsdashboard.SessionMigrationRefusal {
@@ -107,7 +127,7 @@ func TestExecuteSessionMigrationCloneLeavesSourceUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read source record after clone: %v", err)
 	}
-	if !bytes.Equal(rawRecordBefore, rawRecordAfter) {
+	if !bytes.Equal(withoutHolderSeq(t, rawRecordBefore), withoutHolderSeq(t, rawRecordAfter)) {
 		t.Fatalf("source agent.json mutated by Clone:\nbefore=%s\nafter=%s", rawRecordBefore, rawRecordAfter)
 	}
 	if ringAfter := srcConv.readRingRecords(); len(ringAfter) != len(ringBefore) {
