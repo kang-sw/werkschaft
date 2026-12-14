@@ -12,6 +12,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func agentLeadHarness(t *testing.T) (*leadHarness, *wakeRefusals) {
@@ -19,7 +21,7 @@ func agentLeadHarness(t *testing.T) (*leadHarness, *wakeRefusals) {
 	h := newLeadHarness(t)
 	refusals := &wakeRefusals{}
 	got := &reports{}
-	h.opts.Report = got.add
+	h.opts.ChildMail = got.add
 	h.opts.WakeRefused = refusals.add
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
 	claude := h.opts.Backends[BackendClaude]
@@ -125,7 +127,7 @@ func TestRefusedWakeUnderAHostedLead(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the refused start", func() bool { return strings.Contains(h.state(x).Error, "current level read-only") })
-	time.Sleep(60 * time.Millisecond)
+	h.quiesce(x)
 	if n := h.holders.opCount("launch"); n != launches {
 		t.Fatalf("a refused wake launched %d", n-launches)
 	}
@@ -158,7 +160,7 @@ func TestRefusedWakeUnderAHostedLead(t *testing.T) {
 func TestRefusedChildHoldsNoReportAndDeliverTellsTheSender(t *testing.T) {
 	t.Parallel()
 	refusals := &wakeRefusals{}
-	h, _ := agentHarness(t, func(o *Options) { o.WakeRefused = refusals.add })
+	h, got := agentHarness(t, func(o *Options) { o.WakeRefused = refusals.add })
 	a, b := settledPair(t, h)
 	if err := writePermissionSelection(wsdashboard.SessionDir(h.dir, a), PermissionReadOnly); err != nil {
 		t.Fatal(err)
@@ -175,14 +177,20 @@ func TestRefusedChildHoldsNoReportAndDeliverTellsTheSender(t *testing.T) {
 	eventually(t, "b's refused start", func() bool {
 		return strings.Contains(h.state(b).Error, "above the parent's current level read-only")
 	})
-	if got := refusals.list(); len(got) != 1 || got[0][0] != a || got[0][1] != b {
-		t.Fatalf("the sender's notices = %v", got)
+	if refs := refusals.list(); len(refs) != 1 || refs[0][0] != a || refs[0][1] != b {
+		t.Fatalf("the sender's notices = %v", refs)
 	}
+	before := len(got.lead())
 	ap.reply("a again")
 	eventually(t, "a's turn settled unheld", func() bool {
 		rec := h.record(a)
-		return rec.LastTurn != nil && rec.LastTurn.Result.Message == "a again" && rec.HeldTurn == nil && !rec.TurnOpen
+		return rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && !rec.TurnOpen && !h.state(a).Holding
 	})
+	eventually(t, "a's turn-done child mail", func() bool { return len(got.lead()) == before+1 })
+	if rep := got.lead()[before]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a || rep.env.Content != "a again" {
+		t.Fatalf("a's child mail = %+v", rep)
+	}
+	h.runner.conv(b).do(func() {})
 	if st := h.state(b); st.Held == 0 || st.Process {
 		t.Fatalf("b lost its held mail or woke: %+v", st)
 	}
@@ -201,45 +209,55 @@ func TestAgentWorkerProfilesNeedAgentSpawn(t *testing.T) {
 }
 
 // TestChildReportSupersedesHeldFinalBeforeSuccessor verifies (2892)=a: when an
-// inner child report wakes a worker that held Turn 1, Turn 1 is superseded
-// without publishing an interim turn done, and only Turn 2 reports to lead.
+// inner child mail wakes a worker that suppressed Turn 1 while holding, Turn 1
+// is superseded without publishing an interim turn done, and only Turn 2 mails
+// to lead.
 func TestChildReportSupersedesHeldFinalBeforeSuccessor(t *testing.T) {
 	t.Parallel()
 	h, got := agentHarness(t, nil)
 	lead := h.leadCaller()
 	parent, pp := h.agentRunning(lead, AgentSpawnRequest{Prompt: "parent work", Tier: "medium", Authority: "workdir-write"})
-	_, cp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "inner work", Tier: "small", Authority: "workdir-write"})
+	inner, cp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "inner work", Tier: "small", Authority: "workdir-write"})
 
 	pp.reply("parent final")
-	eventually(t, "parent final held for inner child", func() bool {
+	eventually(t, "parent idle and holding for inner child", func() bool {
+		st := h.state(parent)
 		rec := h.record(parent)
-		return rec.HeldTurn != nil && rec.HeldTurn.Message == "parent final"
+		return st.Status == StatusIdle && st.Holding && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone
 	})
-	cp.reply("inner complete")
-	if turn := pp.nextSent(t); !strings.Contains(turn, "inner complete") {
-		t.Fatalf("inner child's report turn = %q", turn)
-	}
 	h.runner.conv(parent).do(func() {})
 	if reps := got.lead(); len(reps) != 0 {
-		t.Fatalf("held Turn 1 published prematurely: %+v", reps)
+		t.Fatalf("interim Turn 1 mailed while holding: %+v", reps)
 	}
-	if rec := h.record(parent); rec.HeldTurn != nil {
-		t.Fatalf("Turn 1 HeldTurn remained after successor opened: %+v", rec.HeldTurn)
+	cp.reply("inner complete")
+	if turn := pp.nextSent(t); !strings.Contains(turn, "(child) inner complete") {
+		t.Fatalf("inner child's mail turn = %q", turn)
+	}
+	if childMails := got.forRecipient(parent); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+inner || childMails[0].env.Content != "inner complete" {
+		t.Fatalf("inner child mail = %+v", childMails)
+	}
+	eventually(t, "parent holding cleared on Turn 2", func() bool { return !h.state(parent).Holding })
+	h.runner.conv(parent).do(func() {})
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("suppressed Turn 1 mailed after successor opened: %+v", reps)
 	}
 
 	pp.reply("successor ack")
-	eventually(t, "only successor ack reported", func() bool { return len(got.lead()) == 1 })
-	if reps := got.lead(); reps[0].Result.Status != TurnDone || reps[0].Result.Message != "successor ack" {
-		t.Fatalf("parent reports = %+v", reps)
+	eventually(t, "only successor ack mailed", func() bool { return len(got.lead()) == 1 })
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+parent || rep.env.Content != "successor ack" {
+		t.Fatalf("parent mail = %+v", rep)
+	}
+	if rec := h.record(parent); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("parent record = %+v", rec)
 	}
 }
 
 // TestWorkerBackgroundStateHoldsReportAndShowsStatus verifies the harness-neutral
 // background state: while bgTasks > 0 after a turn ends, the worker reports
-// state "background" in agent.list and SpawnAgentEvent, withholds its turn-done
-// report, and still accepts mail; once bgTasks drops to 0, a self-resumed
-// wakeup turn supersedes the held report and settles once, or the held report
-// settles after bgResumeGrace when no wakeup arrives.
+// state "background" in agent.list and derived Holding in State/SpawnAgentEvent
+// without posting turn-done mail, and still accepts mail; once bgTasks drops to
+// 0, a self-resumed wakeup turn mails once to lead, or bgResumeGrace clears
+// holding without synthesizing fallback mail.
 func TestWorkerBackgroundStateHoldsReportAndShowsStatus(t *testing.T) {
 	restoreGrace := bgResumeGrace
 	bgResumeGrace = 60 * time.Millisecond
@@ -256,14 +274,15 @@ func TestWorkerBackgroundStateHoldsReportAndShowsStatus(t *testing.T) {
 		eventually(t, "background state", func() bool {
 			return findAgent(t, h.runner.AgentList(lead), a).State == AgentBackground
 		})
+		h.runner.conv(a).do(func() {})
 		if len(got.list()) != 0 {
-			t.Fatalf("report must be withheld while bgTasks > 0: %+v", got.list())
+			t.Fatalf("mail must be withheld while bgTasks > 0: %+v", got.list())
 		}
 		st := h.state(a)
-		if st.Status != StatusIdle || st.BackgroundTasks != 1 {
+		if st.Status != StatusIdle || st.BackgroundTasks != 1 || !st.Holding || !st.HoldingShell {
 			t.Fatalf("worker state = %+v", st)
 		}
-		if ev := SpawnAgentEvent(st, "k"); ev.Status != wslive.StatusDone || ev.BackgroundTasks != 1 {
+		if ev := SpawnAgentEvent(st, "k"); ev.Status != wslive.StatusDone || ev.BackgroundTasks != 1 || !ev.Holding {
 			t.Fatalf("SpawnAgentEvent = %+v", ev)
 		}
 
@@ -278,24 +297,28 @@ func TestWorkerBackgroundStateHoldsReportAndShowsStatus(t *testing.T) {
 		eventually(t, "back to background after mail turn", func() bool {
 			return h.state(a).Status == StatusIdle && findAgent(t, h.runner.AgentList(lead), a).State == AgentBackground
 		})
+		h.runner.conv(a).do(func() {})
 		if len(got.list()) != 0 {
-			t.Fatalf("report must stay withheld while bgTasks > 0: %+v", got.list())
+			t.Fatalf("mail must stay withheld while bgTasks > 0: %+v", got.list())
 		}
 
 		// Background task completes, followed by self-resumed wakeup turn.
 		ap.events <- Event{BackgroundTasks: &zero}
 		ap.events <- Event{TurnStart: true}
 		ap.reply("build green")
-		eventually(t, "single final report", func() bool { return len(got.list()) == 1 })
-		if rep := got.list()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "build green" {
-			t.Fatalf("final report = %+v", rep)
+		eventually(t, "single final mail", func() bool { return len(got.list()) == 1 })
+		if rep := got.list()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a || rep.env.Content != "build green" {
+			t.Fatalf("final mail = %+v", rep)
 		}
-		if state := findAgent(t, h.runner.AgentList(lead), a).State; state != AgentIdle {
-			t.Fatalf("state after wakeup = %q, want idle", state)
+		if rec := h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+			t.Fatalf("final record = %+v", rec)
+		}
+		if state := findAgent(t, h.runner.AgentList(lead), a).State; state != AgentIdle || h.state(a).Holding {
+			t.Fatalf("state after wakeup = %q (holding=%v), want idle", state, h.state(a).Holding)
 		}
 	})
 
-	t.Run("no wakeup settles after grace", func(t *testing.T) {
+	t.Run("no wakeup clears holding after grace without synthesizing mail", func(t *testing.T) {
 		h, got := agentHarness(t, nil)
 		lead := h.leadCaller()
 		a, ap := h.agentRunning(lead, AgentSpawnRequest{Prompt: "fire and forget", Tier: "small", Authority: "workdir-write"})
@@ -306,13 +329,20 @@ func TestWorkerBackgroundStateHoldsReportAndShowsStatus(t *testing.T) {
 			return findAgent(t, h.runner.AgentList(lead), a).State == AgentBackground
 		})
 		ap.events <- Event{BackgroundTasks: &zero}
-		eventually(t, "grace settle report", func() bool { return len(got.list()) == 1 })
-		if rep := got.list()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "launched" {
-			t.Fatalf("grace report = %+v", rep)
+		eventually(t, "holding clears after grace", func() bool {
+			st := h.state(a)
+			return !st.Holding && !st.HoldingShell && findAgent(t, h.runner.AgentList(lead), a).State == AgentIdle
+		})
+		h.runner.conv(a).do(func() {})
+		if len(got.list()) != 0 {
+			t.Fatalf("unexpected fallback mail after grace: %+v", got.list())
+		}
+		if rec := h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+			t.Fatalf("settled record = %+v", rec)
 		}
 	})
 
-	t.Run("exit during grace settles held report", func(t *testing.T) {
+	t.Run("exit during grace clears holding without synthesizing mail", func(t *testing.T) {
 		prev := bgResumeGrace
 		bgResumeGrace = 10 * time.Second
 		t.Cleanup(func() { bgResumeGrace = prev })
@@ -332,35 +362,53 @@ func TestWorkerBackgroundStateHoldsReportAndShowsStatus(t *testing.T) {
 			h.runner.conv(a).do(func() { armed = h.runner.conv(a).bgGraceTimer != nil })
 			return armed
 		})
+		if st := h.state(a); !st.Holding || !st.HoldingShell {
+			t.Fatalf("state while grace armed = %+v", st)
+		}
 		ap.exit()
-		eventually(t, "report settled on process exit during grace", func() bool { return len(got.list()) == 1 })
-		if rep := got.list()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "before exit" {
-			t.Fatalf("exit-during-grace report = %+v", rep)
+		eventually(t, "holding clears on process exit during grace", func() bool {
+			st := h.state(a)
+			return !st.Process && !st.Holding && !st.HoldingShell
+		})
+		h.runner.conv(a).do(func() {})
+		if len(got.list()) != 0 {
+			t.Fatalf("unexpected fallback mail on exit during grace: %+v", got.list())
+		}
+		if rec := h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+			t.Fatalf("settled record = %+v", rec)
 		}
 	})
 
-	t.Run("daemon restart releases persisted HeldTurn", func(t *testing.T) {
+	t.Run("daemon restart clears transient background holding without synthesizing mail", func(t *testing.T) {
 		h, got := agentHarness(t, nil)
 		lead := h.leadCaller()
 		a, ap := h.agentRunning(lead, AgentSpawnRequest{Prompt: "held across restart", Tier: "small", Authority: "workdir-write"})
 		one := 1
 		ap.events <- Event{BackgroundTasks: &one}
 		ap.reply("held before restart")
-		eventually(t, "persisted HeldTurn", func() bool {
+		eventually(t, "background holding settled turn", func() bool {
 			rec := h.record(a)
-			return rec.HeldTurn != nil && !rec.TurnOpen
+			st := h.state(a)
+			return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && st.Holding
 		})
+		h.runner.conv(a).do(func() {})
 		if len(got.list()) != 0 {
-			t.Fatalf("report must be withheld before restart: %+v", got.list())
+			t.Fatalf("mail must be withheld before restart: %+v", got.list())
 		}
 		h.runner.Close()
 		h.start()
-		eventually(t, "HeldTurn reported on restart", func() bool { return len(got.list()) == 1 })
-		if rep := got.list()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "held before restart" {
-			t.Fatalf("restart report = %+v", rep)
+		ctx, _ := wstestutil.WaitContext(t)
+		if err := h.runner.WaitStartupLoaded(ctx); err != nil {
+			t.Fatal(err)
 		}
-		if rec := h.record(a); rec.HeldTurn != nil {
-			t.Fatalf("HeldTurn not cleared after restart settle: %+v", rec.HeldTurn)
+		if st := h.state(a); st.Holding || st.HoldingShell {
+			t.Fatalf("holding remained after restart = %+v", st)
+		}
+		if len(got.list()) != 0 {
+			t.Fatalf("unexpected fallback mail after restart: %+v", got.list())
+		}
+		if rec := h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+			t.Fatalf("record after restart = %+v", rec)
 		}
 	})
 
@@ -399,7 +447,7 @@ func TestAgentChildMissingPermissionRecordFailsClosed(t *testing.T) {
 	eventually(t, "missing permission.json refused", func() bool {
 		return strings.Contains(h.state(a).Error, "no explicit authority record")
 	})
-	time.Sleep(80 * time.Millisecond)
+	h.runner.conv(a).do(func() {})
 	if n := h.backend.startCount(); n != starts {
 		t.Fatalf("child without permission.json launched %d processes", n-starts)
 	}

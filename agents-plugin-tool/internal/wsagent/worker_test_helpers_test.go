@@ -2,7 +2,6 @@ package wsagent
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,11 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type recoveryPythonHost struct {
@@ -65,7 +64,7 @@ func configureHeldWorkerHarness(t *testing.T) (*leadHarness, *reports) {
 	t.Helper()
 	h := newLeadHarness(t)
 	got := &reports{}
-	h.opts.Report = got.add
+	h.opts.ChildMail = got.add
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
 	for tier, model := range map[string]string{"small": "haiku", "medium": "sonnet"} {
 		if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, tier, "", model, BackendClaude, "low"); err != nil {
@@ -109,7 +108,7 @@ func recoveryTokenCall(t *testing.T, endpoint, token, op string, body any) (int,
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+RoutePrefix+"/by-token/"+op, bytes.NewReader(raw))
 	if err != nil {
