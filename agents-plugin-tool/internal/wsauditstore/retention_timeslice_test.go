@@ -94,6 +94,7 @@ func TestRetentionTimesliceConvergenceAndConcurrentAppends(t *testing.T) {
 	})
 
 	// Concurrently append to a live session while time-sliced retention runs across batches.
+	errCh := make(chan error, 2)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -104,11 +105,15 @@ func TestRetentionTimesliceConvergenceAndConcurrentAppends(t *testing.T) {
 			ev := sourced("live", seq, wsaudit.KindToolResult)
 			ev.Out = fmt.Sprintf("live-%d", seq)
 			if err := s.Append(ctx, ev.Envelope); err != nil {
+				errCh <- fmt.Errorf("append seq %d: %w", seq, err)
 				return
 			}
 			liveAppends.Add(1)
 			if seq%15 == 0 {
-				_, _ = s.ReadPage(ctx, "live", EventReadQuery{MaxRecords: 2})
+				if _, err := s.ReadPage(ctx, "live", EventReadQuery{MaxRecords: 2}); err != nil {
+					errCh <- fmt.Errorf("read page at seq %d: %w", seq, err)
+					return
+				}
 			}
 		}
 	}()
@@ -119,6 +124,13 @@ func TestRetentionTimesliceConvergenceAndConcurrentAppends(t *testing.T) {
 		return p >= 1, fmt.Sprintf("passes=%d slices=%d liveAppends=%d", p, sl, liveAppends.Load())
 	})
 	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent live session error: %v", err)
+	}
+	if got := liveAppends.Load(); got != 60 {
+		t.Fatalf("liveAppends=%d want=60", got)
+	}
 	flush(t, s)
 
 	slices := s.retentionSlices.Load()
@@ -143,6 +155,22 @@ func TestRetentionTimesliceConvergenceAndConcurrentAppends(t *testing.T) {
 		}
 		return nil
 	})
+	page, err := s.ReadPage(context.Background(), "live", EventReadQuery{MaxRecords: 60})
+	if err != nil {
+		t.Fatalf("final ReadPage(live): %v", err)
+	}
+	if len(page.Events) != 60 {
+		t.Fatalf("live session retained events=%d want=60", len(page.Events))
+	}
+	if page.Events[0].Seq != 1 || page.Events[59].Seq != 60 {
+		t.Fatalf("live session seq range=[%d..%d] want=[1..60]", page.Events[0].Seq, page.Events[59].Seq)
+	}
+	if page.Cut || page.ArchivedOmitted != 0 {
+		t.Fatalf("live session unexpectedly cut or archived: cut=%v archivedOmitted=%d", page.Cut, page.ArchivedOmitted)
+	}
+	if raw, archive := retentionHasSeq(s, "live", 1); !raw || archive {
+		t.Fatalf("live session seg 1 evicted or frozen: raw=%v archive=%v", raw, archive)
+	}
 	retentionAccounting(t, s)
 }
 
@@ -896,6 +924,375 @@ func TestRetentionTimesliceLinearScalingAcrossSlices(t *testing.T) {
 		}
 	}
 	retentionAccounting(t, s)
+}
+
+func TestRetentionTimesliceCycleInvalidationMidPass(t *testing.T) {
+	t.Run("deleteSession_drops_paused_cycle_entry", func(t *testing.T) {
+		root, clock, coldNames := seedColdClosedSessions(t, 6)
+		s, _ := openTest(t, root, func(o *Options) {
+			o.Now = clock.Now
+			o.DeferFirstSweep = true
+			o.SweepInterval = -1
+			o.IdleCheckInterval = -1
+			o.IsAlive = closedSession
+			o.Limits = Limits{
+				SessionBytes: 64 << 20,
+				TotalBytes:   64 << 20,
+				RawBytes:     1,
+				Retention:    7 * 24 * time.Hour,
+				BodyBytes:    16 * 1024,
+			}
+		})
+		if err := s.WaitInventory(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		visitedVictim := coldNames[0]
+		unvisitedVictim := coldNames[3]
+		windowWriter(t, s, func() error {
+			s.limits.RawBytes = 1
+			s.retentionStarted = true
+			s.retentionPending = true
+			if s.retentionPassBudget(2) {
+				return fmt.Errorf("expected budget=2 slice to pause mid-cycle")
+			}
+			if s.retentionCycle == nil {
+				return fmt.Errorf("expected paused retentionCycle")
+			}
+			if _, ok := s.retentionCycle.states[visitedVictim]; !ok {
+				return fmt.Errorf("expected %s in cycle.states before delete", visitedVictim)
+			}
+			if _, ok := s.retentionCycle.byDir[unvisitedVictim]; !ok {
+				return fmt.Errorf("expected %s in cycle.byDir before delete", unvisitedVictim)
+			}
+			if _, ok := s.retentionCycle.dirSegCount[unvisitedVictim]; !ok {
+				return fmt.Errorf("expected %s in cycle.dirSegCount before delete", unvisitedVictim)
+			}
+			if err := s.deleteSession(visitedVictim); err != nil {
+				return fmt.Errorf("deleteSession(%s): %w", visitedVictim, err)
+			}
+			if err := s.deleteSession(unvisitedVictim); err != nil {
+				return fmt.Errorf("deleteSession(%s): %w", unvisitedVictim, err)
+			}
+			for _, victim := range []string{visitedVictim, unvisitedVictim} {
+				if _, ok := s.retentionCycle.byDir[victim]; ok {
+					return fmt.Errorf("deleted session %s remained in cycle.byDir", victim)
+				}
+				if _, ok := s.retentionCycle.states[victim]; ok {
+					return fmt.Errorf("deleted session %s remained in cycle.states", victim)
+				}
+				if _, ok := s.retentionCycle.dirSegCount[victim]; ok {
+					return fmt.Errorf("deleted session %s remained in cycle.dirSegCount", victim)
+				}
+			}
+			if !s.retentionCycle.rearmAfter {
+				return fmt.Errorf("expected deleteSession to mark cycle.rearmAfter")
+			}
+			for !s.retentionPassBudget(2) {
+			}
+			if s.retentionCycle != nil {
+				return fmt.Errorf("retentionCycle leaked after completion")
+			}
+			return nil
+		})
+		flush(t, s)
+
+		for _, victim := range []string{visitedVictim, unvisitedVictim} {
+			if _, err := os.Stat(filepath.Join(root, victim)); !os.IsNotExist(err) {
+				t.Fatalf("deleted session RAW dir %s still exists (err=%v)", victim, err)
+			}
+			if _, err := os.Stat(filepath.Join(s.opts.ArchiveRoot, victim)); !os.IsNotExist(err) {
+				t.Fatalf("deleted session archive dir %s still exists (err=%v)", victim, err)
+			}
+			if entries, _ := s.segments.snapshot(victim); len(entries) != 0 {
+				t.Fatalf("deleted session %s retained inventory entries: %+v", victim, entries)
+			}
+			windowWriter(t, s, func() error {
+				if s.sessions[victim] != nil {
+					return fmt.Errorf("deleted session %s remained in s.sessions", victim)
+				}
+				return nil
+			})
+		}
+		for _, name := range coldNames {
+			if name == visitedVictim || name == unvisitedVictim {
+				continue
+			}
+			if raw, archive := retentionHasSeq(s, name, 1); raw || !archive {
+				t.Fatalf("surviving session %s seg 1 not frozen: raw=%v archive=%v", name, raw, archive)
+			}
+		}
+		retentionAccounting(t, s)
+	})
+
+	t.Run("enforceCaps_resets_paused_cycle", func(t *testing.T) {
+		clock := &fakeClock{now: time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)}
+		root := tempRoot(t)
+		seed, _ := openTest(t, root, func(o *Options) {
+			o.Now = clock.Now
+			o.DeferFirstSweep = true
+			o.SweepInterval = -1
+			o.IdleCheckInterval = -1
+			o.Limits = Limits{
+				SessionBytes: 64 << 20,
+				TotalBytes:   64 << 20,
+				RawBytes:     64 << 20,
+				Retention:    7 * 24 * time.Hour,
+				BodyBytes:    16 * 1024,
+			}
+		})
+		names := make([]string, 6)
+		for i := 0; i < len(names); i++ {
+			name := fmt.Sprintf("cap-%02d", i)
+			names[i] = name
+			payloadBytes := 8 * 1024
+			if i < 2 {
+				payloadBytes = 2 * 1024
+			}
+			clock.Advance(time.Second)
+			ev1 := sourced(name, 1, wsaudit.KindToolResult)
+			ev1.Out = strings.Repeat("d", payloadBytes)
+			mustAppend(t, seed, ev1)
+			flush(t, seed)
+			windowWriter(t, seed, func() error {
+				seed.sessions[name].ring.forceRotate = true
+				return nil
+			})
+			clock.Advance(time.Second)
+			ev2 := sourced(name, 2, wsaudit.KindToolResult)
+			ev2.Out = strings.Repeat("e", payloadBytes)
+			mustAppend(t, seed, ev2)
+			flush(t, seed)
+		}
+		if err := seed.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		var aliveMu sync.Mutex
+		aliveMap := map[string]bool{
+			names[0]: true,
+			names[1]: true,
+		}
+		s, _ := openTest(t, root, func(o *Options) {
+			o.Now = clock.Now
+			o.DeferFirstSweep = true
+			o.SweepInterval = -1
+			o.IdleCheckInterval = -1
+			o.IsAlive = func(session string) bool {
+				aliveMu.Lock()
+				defer aliveMu.Unlock()
+				return aliveMap[session]
+			}
+			o.Limits = Limits{
+				SessionBytes: 64 << 20,
+				TotalBytes:   64 << 20,
+				RawBytes:     1,
+				Retention:    7 * 24 * time.Hour,
+				BodyBytes:    16 * 1024,
+			}
+		})
+		if err := s.WaitInventory(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		const capBytes = 12 * 1024
+		windowWriter(t, s, func() error {
+			// Set limits before creating the cycle so enforceCaps runs with
+			// cycle.limits == s.limits; only store_evict.go's cycle reset can
+			// rewind idx back to 0.
+			s.limits.SessionBytes = capBytes
+			s.limits.RawBytes = 1
+			s.retentionStarted = true
+			s.retentionPending = true
+			if s.retentionPassBudget(2) {
+				return fmt.Errorf("expected budget=2 slice to pause mid-cycle")
+			}
+			if s.retentionCycle == nil || s.retentionCycle.idx == 0 {
+				return fmt.Errorf("expected paused retentionCycle with idx>0, got %+v", s.retentionCycle)
+			}
+			for _, early := range names[:2] {
+				if _, ok := s.retentionCycle.recovered[early]; !ok {
+					return fmt.Errorf("expected %s already recovered before pause", early)
+				}
+				if raw, archive := retentionHasSeq(s, early, 1); !raw || archive {
+					return fmt.Errorf("expected alive %s seg 1 unfrozen before enforceCaps: raw=%v archive=%v", early, raw, archive)
+				}
+			}
+			for _, capped := range names[2:] {
+				info := s.sessions[capped]
+				if info == nil || info.bytes <= capBytes {
+					return fmt.Errorf("expected over-cap session %s > %d before enforceCaps, got %+v", capped, capBytes, info)
+				}
+			}
+			beforeSnaps := s.retentionSnapshots.Load()
+			aliveMu.Lock()
+			aliveMap[names[0]] = false
+			aliveMap[names[1]] = false
+			aliveMu.Unlock()
+
+			s.enforceCaps()
+
+			if s.retentionCycle != nil {
+				return fmt.Errorf("retentionCycle remained non-nil after enforceCaps")
+			}
+			if s.retentionPasses.Load() != 1 {
+				return fmt.Errorf("expected enforceCaps to complete 1 pass, got %d", s.retentionPasses.Load())
+			}
+			if s.retentionSnapshots.Load() <= beforeSnaps {
+				return fmt.Errorf("expected enforceCaps cycle reset to take fresh snapshot: before=%d after=%d", beforeSnaps, s.retentionSnapshots.Load())
+			}
+			for _, capped := range names[2:] {
+				info := s.sessions[capped]
+				if info == nil || info.bytes > capBytes {
+					return fmt.Errorf("session %s exceeded capBytes=%d after enforceCaps: info=%+v", capped, capBytes, info)
+				}
+			}
+			return nil
+		})
+		flush(t, s)
+
+		for _, early := range names[:2] {
+			if raw, archive := retentionHasSeq(s, early, 1); raw || !archive {
+				t.Fatalf("session %s seg 1 missed after enforceCaps cycle reset: raw=%v archive=%v", early, raw, archive)
+			}
+		}
+		for _, capped := range names[2:] {
+			if raw, archive := retentionHasSeq(s, capped, 1); raw || archive {
+				t.Fatalf("over-cap session %s seg 1 survived trim: raw=%v archive=%v", capped, raw, archive)
+			}
+			if raw, archive := retentionHasSeq(s, capped, 2); raw || !archive {
+				t.Fatalf("over-cap session %s seg 2 not kept/frozen: raw=%v archive=%v", capped, raw, archive)
+			}
+			if got := diskBytes(t, filepath.Join(root, capped)); got > capBytes {
+				t.Fatalf("session %s disk bytes=%d exceeded cap=%d", capped, got, capBytes)
+			}
+		}
+		retentionAccounting(t, s)
+	})
+
+	t.Run("limits_loosen_discards_and_rebuilds_cycle", func(t *testing.T) {
+		root, clock, coldNames := seedColdClosedSessions(t, 6)
+		s, _ := openTest(t, root, func(o *Options) {
+			o.Now = clock.Now
+			o.DeferFirstSweep = true
+			o.SweepInterval = -1
+			o.IdleCheckInterval = -1
+			o.IsAlive = func(session string) bool {
+				return session == coldNames[0] || session == coldNames[1]
+			}
+			o.Limits = Limits{
+				SessionBytes: 64 << 20,
+				TotalBytes:   64 << 20,
+				RawBytes:     1,
+				Retention:    7 * 24 * time.Hour,
+				BodyBytes:    16 * 1024,
+			}
+		})
+		if err := s.WaitInventory(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		windowWriter(t, s, func() error {
+			s.limits.RawBytes = 1
+			s.retentionStarted = true
+			s.retentionPending = true
+			if s.retentionPassBudget(2) {
+				return fmt.Errorf("expected budget=2 slice to pause mid-cycle")
+			}
+			if s.retentionCycle == nil || s.retentionCycle.froze {
+				return fmt.Errorf("expected paused cycle with froze=false, got %+v", s.retentionCycle)
+			}
+			beforeSnaps := s.retentionSnapshots.Load()
+			// Loosen RawBytes so the rebuilt cycle stops freezing remaining cold sessions.
+			s.limits.RawBytes = 64 << 20
+			for !s.retentionPassBudget(2) {
+			}
+			if s.retentionSnapshots.Load() <= beforeSnaps {
+				return fmt.Errorf("limits change did not rebuild cycle snapshot: before=%d after=%d", beforeSnaps, s.retentionSnapshots.Load())
+			}
+			if s.retentionCycle != nil {
+				return fmt.Errorf("retentionCycle leaked after completion")
+			}
+			if s.retentionPasses.Load() != 1 {
+				return fmt.Errorf("expected 1 completed pass, got %d", s.retentionPasses.Load())
+			}
+			return nil
+		})
+		flush(t, s)
+
+		for _, name := range coldNames {
+			if raw, archive := retentionHasSeq(s, name, 1); !raw || archive {
+				t.Fatalf("new RawBytes=64MiB limit did not take effect for %s: raw=%v archive=%v", name, raw, archive)
+			}
+		}
+		retentionAccounting(t, s)
+	})
+
+	t.Run("limits_change_restarts_paused_cycle_state", func(t *testing.T) {
+		root, clock, coldNames := seedColdClosedSessions(t, 6)
+		s, _ := openTest(t, root, func(o *Options) {
+			o.Now = clock.Now
+			o.DeferFirstSweep = true
+			o.SweepInterval = -1
+			o.IdleCheckInterval = -1
+			o.IsAlive = closedSession
+			o.Limits = Limits{
+				SessionBytes: 64 << 20,
+				TotalBytes:   64 << 20,
+				RawBytes:     1,
+				Retention:    7 * 24 * time.Hour,
+				BodyBytes:    16 * 1024,
+			}
+		})
+		if err := s.WaitInventory(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		windowWriter(t, s, func() error {
+			s.limits.RawBytes = 1
+			s.retentionStarted = true
+			s.retentionPending = true
+			if s.retentionPassBudget(2) {
+				return fmt.Errorf("expected budget=2 slice to pause mid-cycle")
+			}
+			prevCycle := s.retentionCycle
+			if prevCycle == nil || len(prevCycle.recovered) != 2 {
+				return fmt.Errorf("expected paused cycle with 2 recovered sessions, got %+v", prevCycle)
+			}
+			beforeSnaps := s.retentionSnapshots.Load()
+
+			s.limits.RawBytes = 2
+			if s.retentionPassBudget(1) {
+				return fmt.Errorf("expected budget=1 slice after rebuild to pause")
+			}
+			if s.retentionCycle == nil || s.retentionCycle == prevCycle {
+				return fmt.Errorf("expected limits change to replace paused retentionCycle")
+			}
+			if s.retentionCycle.limits != s.limits {
+				return fmt.Errorf("rebuilt cycle limits=%+v want=%+v", s.retentionCycle.limits, s.limits)
+			}
+			if len(s.retentionCycle.recovered) != 1 {
+				return fmt.Errorf("expected rebuilt cycle recovered count=1, got %d", len(s.retentionCycle.recovered))
+			}
+			if s.retentionSnapshots.Load() != beforeSnaps+1 {
+				return fmt.Errorf("expected retentionSnapshots=%d want=%d", s.retentionSnapshots.Load(), beforeSnaps+1)
+			}
+			for !s.retentionPassBudget(2) {
+			}
+			if s.retentionCycle != nil || s.retentionPasses.Load() != 1 {
+				return fmt.Errorf("expected completed pass after limits rebuild: cycle=%v passes=%d", s.retentionCycle, s.retentionPasses.Load())
+			}
+			return nil
+		})
+		flush(t, s)
+
+		for _, name := range coldNames {
+			if raw, archive := retentionHasSeq(s, name, 1); raw || !archive {
+				t.Fatalf("session %s seg 1 not frozen after limits rebuild: raw=%v archive=%v", name, raw, archive)
+			}
+		}
+		retentionAccounting(t, s)
+	})
 }
 
 func BenchmarkRetentionSliceBudgets(b *testing.B) {
