@@ -42,8 +42,15 @@ During immediate review sweeps `0127767c..79dcc04f` and `79dcc04f..6b5c068d`, `c
     4. `agents-plugin-tool/scripts/ci-test-shard.sh` `run_packages()` timeout alignment with `WS_SHARD_DEADLINE_SEC` so the inner `go test -timeout` never silently contradicts an outer `WS_SHARD_DEADLINE_SEC` override.
   - *Rejected (`(3917)=b`):* Blocking pending review sweeps on this full refactor while keeping unsharded `lite all`.
   - *Rejected (`(3917)=c`):* Modifying `ci-test-shard.sh`, `ci_contract_test.go`, and `ws-mcp-ci.yml` up front before unblocking the two stalled review sweeps.
-- **Compatibility tier: T0 (transparent).**
-  - Scope is limited to `agents-plugin-tool/internal/mcp/*_test.go`, `agents-plugin-tool/scripts/ci-test-shard.sh`, `agents-plugin-tool/internal/mcp/ci_contract_test.go` (if updated), and test manuals (`ai-docs/manuals/testing.md`). Zero changes to MCP tool schemas, `/mcp` hello, on-disk stores, tracker event shapes, or shipped plugin manifests.
+- **Owner `(4250)=a` (2026-12-14) — Parallelize & share read-only fixtures first, gating only exhaustive multi-repo stress paths behind `!testing.Short()`:**
+  - Keep fast representative smoke coverage in `-short` across tracker, ticket-index, git-merge, review-watermark, and live-admission so every `lite` sweep retains regression detection, while parallelizing isolated tests with `t.Parallel()`, reusing shared read-only template repositories/fixtures where safe, and moving exhaustive multi-commit / multi-remote matrix cases to full (non-`-short`) runs.
+  - Target wall-clock budget: local `internal/mcp -short < 180s` and Ubuntu CI `< 90s` (down from `> 1200s` local and `442s / 840s` Ubuntu CI).
+  - *Rejected (`(4250)=b`):* Parallelize/fixture-optimize only with 100% of current tests kept in `-short` (higher wall-clock floor on 2-vCPU CI runners).
+  - *Rejected (`(4250)=c`):* Aggressively skip all multi-repo real-Git integration suites in `-short` (drops local/PR `-short` regression coverage across core git/tracker/review flows).
+- **Owner `(4251)=a` (2026-12-14) — Keep 3-shard `lite` invocation in `ai-docs/manuals/testing.md` Step 5 permanently:**
+  - Retain the gap-free 3-shard `lite` local review-sweep invocation (`lite wsdashboard+ws-mcp+wsagent+rest`, `lite mcp 0 2`, `lite mcp 1 2`) in `ai-docs/manuals/testing.md` Step 5 even after `internal/mcp -short` drops under `< 180s`, avoiding cross-package CPU/Git contention and preserving fast per-shard `-timeout 8m` feedback while also verifying single-command `lite all` passes cleanly under `< 5m`.
+  - *Rejected (`(4251)=b`):* Reverting `testing.md` Step 5 back to single `ci-test-shard.sh lite all`.
+- **Compatibility tier & placement (`(4252)=ok`):** T0 (transparent) — tracked at `ai-docs/tickets/todo/261214-refactor-mcp-short-test-diet-and-parallelism.md`, linked via `related:` to `261214-epic-unified-ci-test-criteria-and-wait-ratchet` and `261214-refactor-legacy-go-testwait-baseline-burndown`. Scope is limited to `agents-plugin-tool/internal/mcp/*_test.go`, `agents-plugin-tool/scripts/ci-test-shard.sh`, `agents-plugin-tool/internal/mcp/ci_contract_test.go` (if updated), and test manuals (`ai-docs/manuals/testing.md`). Zero changes to MCP tool schemas, `/mcp` hello, on-disk stores, tracker event shapes, or shipped plugin manifests.
 
 ## Constraints
 
@@ -57,41 +64,22 @@ During immediate review sweeps `0127767c..79dcc04f` and `79dcc04f..6b5c068d`, `c
 - **Parallel safety:** Only mark tests `t.Parallel()` after auditing process-global state (`os.Chdir`, `t.Setenv`, package-level globals, shared temp/cache roots, `Server` shutdown hooks). Never call `t.Parallel()` in a test that mutates process-wide state (`t.Setenv` panics under `t.Parallel()`).
 - **Baseline coordination:** Coordinate any modified legacy baseline sites in `internal/mcp/*_test.go` with `261214-refactor-legacy-go-testwait-baseline-burndown` so no stale rows remain in `testdata/testwait-baseline/*.tsv`.
 
-## Open Decision Queue
-
-Last ID: (4252)
-
-- (4250) [open] [policy] Choose the `-short` diet balance between parallelization/fixture reuse vs `!testing.Short()` / `//go:build heavy` gating for the top real-Git integration files (`tracker_*`, `ticket_index*`, `git_merge*`, `review_watermark*`, `live_admission_test.go`)
-  - Context: The top 20 files in `internal/mcp` account for `>710s` of sequential runtime (`247.8s` in `TestTracker*`, `196.4s` in `ticket_index*`, `146.9s` in `git_merge*`/`commit_provenance`, `92.4s` in `review_*`, `37.1s` in `live_admission_test.go`), primarily from repeated real `git init`/`commit`/`clone`/`push` setup executed serially without `t.Parallel()`.
-  - Options:
-    - a) Parallelize & share read-only template fixtures first, gating only multi-repo exhaustive/matrix stress cases behind `!testing.Short()` (keeps fast representative smoke tests for every subsystem in `-short` while targeting local `< 180s` and Ubuntu CI `< 90s`).
-    - b) Parallelize and optimize fixtures only, keeping 100% of current tests active in `-short` (zero `-short` coverage reduction, but higher wall-clock floor on 2-vCPU CI runners).
-    - c) Aggressively skip all multi-repo real-Git integration suites in `-short`, relying on full (non-`-short`) CI/release lanes for real-Git coverage (fastest `lite` `< 60s`, reduced local/PR `-short` regression catch).
-  - Recommendation: a: Preserves fast regression detection across tracker, ticket-index, git-merge, and review-watermark in every `lite` sweep while eliminating the serial multi-repo multiplication that pushes `internal/mcp` past 20m.
-- (4251) [open] [policy] Decide `ai-docs/manuals/testing.md` Step 5 local review-sweep command disposition after `internal/mcp -short` drops below `< 180s`
-  - Context: Commit `f8f3641bc370` switched `testing.md` Step 5 from single `ci-test-shard.sh lite all` to the 3-shard invocation (`lite wsdashboard+ws-mcp+wsagent+rest`, `lite mcp 0 2`, `lite mcp 1 2`).
-  - Options:
-    - a) Keep the 3-shard `lite` invocation in `testing.md` Step 5 permanently (avoids cross-package CPU/git contention and keeps per-shard `-timeout 8m` feedback fast, while ensuring `lite all` also passes cleanly under `< 5m`).
-    - b) Revert `testing.md` Step 5 back to single `ci-test-shard.sh lite all` once local `internal/mcp -short < 180s` and full `lite all < 5m` are verified.
-  - Recommendation: a: Keeps local review-sweep behavior aligned with CI sharding and resilient against future test growth without adding meaningful complexity.
-- (4252) [open] [announced] Ticket placement and compatibility tier
-  - Citation: Owner `(3917)=a` and `AGENTS.md` `### Compatibility Tiers` — tracked as `ai-docs/tickets/todo/261214-refactor-mcp-short-test-diet-and-parallelism.md`, linked via `related:` to `261214-epic-unified-ci-test-criteria-and-wait-ratchet` and `261214-refactor-legacy-go-testwait-baseline-burndown`, compatibility tier T0.
-
 ## Phases
 
 ### Phase 1: Parallelize and diet `internal/mcp -short`, clean up test `Server` leaks, and align `ci-test-shard.sh` timeouts
 
 1. **Audit and clean up test `Server` lifecycle leaks in `internal/mcp`:**
    - Ensure test helpers constructing MCP `Server` instances register deterministic `t.Cleanup` teardown (closing background loops, stores, and handles) and isolate per-test state in `t.TempDir()` without leaking process-global env/cwd mutations.
-2. **Adopt `t.Parallel()` and optimize high-cost fixtures across top bottleneck files:**
+2. **Adopt `t.Parallel()`, share read-only fixtures, and gate exhaustive multi-repo stress paths (`(4250)=a`):**
    - Prioritize the profiled top files (`tracker_commands_test.go`, `tracker_update_test.go`, `tracker_host_test.go`, `tracker_support_test.go`, `ticket_index_test.go`, `ticket_index_view_test.go`, `tickets_move_occupied_root_test.go`, `ticket_index_staleness_test.go`, `git_merge_plan_test.go`, `git_merge_lease_release_test.go`, `git_merge_linear_docs_test.go`, `commit_provenance_test.go`, `git_commit_merge_test.go`, `git_merge_test.go`, `review_watermark_sweep_flow_test.go`, `review_watermark_checkpoint_test.go`, `review_stamp_order_test.go`, `live_admission_test.go`, `lead_mail_test.go`, `whiteboard_cache_migration_test.go`).
-   - Apply the settled `(4250)` balance between `t.Parallel()` / shared read-only fixture templates vs `!testing.Short()` gating (do not implement unconfirmed gating before `(4250)` is settled at `ready/` promotion).
+   - Add `t.Parallel()` across verified-isolated tests and extract shared read-only template repo fixtures to eliminate repeated per-test `git init`/`commit`/`clone` churn.
+   - Gate only exhaustive multi-commit / multi-remote matrix stress cases behind `if testing.Short() { t.Skip(...) }`, retaining fast representative smoke coverage in `-short` for every subsystem (tracker, ticket-index, git-merge, review-watermark, live-admission).
 3. **Align `ci-test-shard.sh` `run_packages()` Go `-timeout` with `WS_SHARD_DEADLINE_SEC`:**
    - Derive or cap `run_packages()`'s `go test -timeout` consistently from `WS_SHARD_DEADLINE_SEC` (or a documented explicit knob) while preserving `ci_contract_test.go` invariants and the `<= 30m` per-CI-run budget.
-   - Apply the settled `(4251)` disposition for `ai-docs/manuals/testing.md` Step 5.
+   - Keep `ai-docs/manuals/testing.md` Step 5 on the gap-free 3-shard `lite` invocation per `(4251)=a` (update only if any new timeout knob needs documentation).
 4. **Verification:**
-   - `go test -race -count=1 -short ./internal/mcp` completes well below target (`< 180s` local wall-clock; record before/after elapsed time and test count).
-   - `scripts/ci-test-shard.sh lite mcp 0 2` and `scripts/ci-test-shard.sh lite mcp 1 2` pass with balanced wall times; `scripts/ci-test-shard.sh lite all` completes cleanly without hitting `20m`.
+   - `go test -race -count=1 -short ./internal/mcp` completes below `< 180s` local wall-clock (record before/after elapsed time, passed/skipped counts, and representative smoke coverage).
+   - `scripts/ci-test-shard.sh lite mcp 0 2` and `scripts/ci-test-shard.sh lite mcp 1 2` pass with balanced wall times; `scripts/ci-test-shard.sh lite all` completes cleanly under `< 5m` without hitting `20m`.
    - `go test -count=1 -run 'TestCIContract' ./internal/mcp` (or full `ci_contract_test.go` suite) passes.
    - `env -u WS_MCP_NAMESPACE go test -count=1 -short -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil` passes with zero violations and zero stale baseline rows.
    - `GOOS=windows go vet ./internal/mcp` passes with zero warnings.
