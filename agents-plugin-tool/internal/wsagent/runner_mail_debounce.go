@@ -28,6 +28,25 @@ type MailPeeker interface {
 	PeekMailSenders(root, key string) ([]string, error)
 }
 
+// DeferringWatcher is an optional extension of LeadMail: a Watch that also
+// asks whether the conversation is deliberately leaving its waiting mail
+// unclaimed (the child-mail debounce, or the peek that decides it). The
+// runner installs a conversation's watch through it when its LeadMail
+// implements it, and through Watch otherwise.
+//
+// After changed reports mail that stays queued, the watch backs off before
+// it looks again. A mailbox wake (any in-process send or nudge, daemon-wide)
+// ends that backoff early only while deferring reports true, evaluated when
+// the wake arrives, and at most once per wsmailbox.WakeNudgeInterval (later
+// wakes inside the interval collapse into one trailing recheck at its end).
+// While deferring reports false (for example a hidden conversation that
+// cannot claim), wakes leave the backoff running. A plain Watch behaves as
+// if deferring always reported false. deferring is called from the watch's
+// goroutine and must not block.
+type DeferringWatcher interface {
+	WatchDeferring(root, key string, changed func(), deferring func() bool) (stop func())
+}
+
 // mailDebounceState is a conversation's child-mail debounce. Every field but
 // armed belongs to the conversation's loop.
 type mailDebounceState struct {
