@@ -191,8 +191,19 @@ test("query and job request builders pass mutually exclusive source selectors an
 
   const reqId = buildJobRequestBody(idSel, sampleLaunch);
   assert.deepEqual(reqId.source, { file_path: "", session_id: "sess_12345678" });
+  assert.equal("tier_bundle_tier" in reqPath.launch, false);
   assert.equal(buildTargetSummary(sampleLaunch), "codex · gpt-5 · high");
   assert.equal(buildTargetSummary(sampleLaunch, "Codex · gpt-5 · high"), "Codex · gpt-5 · high");
+
+  const withTier = buildJobRequestBody(pathSel, { ...sampleLaunch, tier_bundle: "multi", tier_bundle_tier: " large " });
+  assert.equal(withTier.launch.tier_bundle, "multi");
+  assert.equal(withTier.launch.tier_bundle_tier, "large");
+
+  const emptyTier = buildJobRequestBody(pathSel, { ...sampleLaunch, tier_bundle: "multi", tier_bundle_tier: "   " });
+  assert.equal("tier_bundle_tier" in emptyTier.launch, false);
+
+  const orphanTier = buildJobRequestBody(pathSel, { ...sampleLaunch, tier_bundle: "", tier_bundle_tier: "large" });
+  assert.equal("tier_bundle_tier" in orphanTier.launch, false);
 });
 
 test("createDebouncer coalesces rapid calls and supports cancellation", () => {
