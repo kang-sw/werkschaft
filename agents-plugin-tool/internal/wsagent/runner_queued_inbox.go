@@ -203,7 +203,7 @@ func (c *conv) prepareDrainedInput(durable bool, queue []QueuedInput, orphanClai
 			fmt.Fprintf(c.r.opts.Log, "agent %s: start: %v\n", c.rec.ReplyID, err)
 			c.live.writeSnapshot()
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
-			c.settleTurn(TurnFailed, err.Error(), c.sendCount())
+			c.completeTurn(TurnFailed, err.Error(), c.sendCount())
 			return false
 		}
 		c.setStatus(func() { c.wakeRefused = false })

@@ -3,13 +3,39 @@ package wsagent
 import (
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+type capturedChildMail struct {
+	recipient string
+	env       wsmailbox.Envelope
+	hold      *CollectionMailHold
+}
+
+type childMailRecorder struct {
+	mu  sync.Mutex
+	got []capturedChildMail
+}
+
+func (m *childMailRecorder) add(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error {
+	m.mu.Lock()
+	m.got = append(m.got, capturedChildMail{recipient: recipient, env: env, hold: hold})
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *childMailRecorder) list() []capturedChildMail {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]capturedChildMail(nil), m.got...)
+}
 
 func ownedTestRender(_ AgentCaller, ref AgentPlaybookRef, resolve func(string) (string, error)) (AgentPlaybook, error) {
 	_, err := resolve("small")
@@ -45,7 +71,11 @@ func ownedResult(t *testing.T, owned *OwnedTurn) TurnResult {
 func TestOwnedTurnDeliveryAndClose(t *testing.T) {
 	for _, mode := range []string{"inline", "detach", "async", "failed-start", "failed-turn", "process-loss", "cancel", "cancel-async"} {
 		t.Run(mode, func(t *testing.T) {
-			h, reports := agentHarness(t, func(o *Options) { o.Keys = webResearchKeys{o.Keys.(*fakeKeys)} })
+			mail := &childMailRecorder{}
+			h, _ := agentHarness(t, func(o *Options) {
+				o.Keys = webResearchKeys{o.Keys.(*fakeKeys)}
+				o.ChildMail = mail.add
+			})
 			if mode == "failed-start" {
 				h.backend.mu.Lock()
 				h.backend.startErr = errors.New("fixture start failure")
@@ -102,15 +132,25 @@ func TestOwnedTurnDeliveryAndClose(t *testing.T) {
 			if mode == "detach" || mode == "async" {
 				want = 1
 			}
-			got := reports.list()
+			got := mail.list()
 			if len(got) != want {
-				t.Fatalf("reports = %+v, want %d", got, want)
+				t.Fatalf("child mail = %+v, want %d", got, want)
 			}
-			if want == 1 && (got[0].Result.ID != id || got[0].Result.Message != "board summary") {
-				t.Fatalf("report = %+v", got[0])
+			if want == 1 && (got[0].recipient != leadParent.ReplyID || got[0].env.From != "" || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || got[0].env.Content != "board summary") {
+				t.Fatalf("child mail = %+v", got[0])
 			}
-			if rec := h.record(id); !rec.CloseAfterReport || inline && rec.ReportID != rec.LastReportedTurn {
+			rec := h.record(id)
+			if !rec.CloseAfterReport {
 				t.Fatalf("record = %+v", rec)
+			}
+			if mode != "cancel" && mode != "cancel-async" {
+				wantStatus := TurnDone
+				if mode == "failed-start" || mode == "failed-turn" || mode == "process-loss" {
+					wantStatus = TurnFailed
+				}
+				if rec.LastTurn == nil || rec.LastTurn.Result.Status != wantStatus {
+					t.Fatalf("record LastTurn = %+v, want status %q", rec.LastTurn, wantStatus)
+				}
 			}
 			if !inline {
 				select {
@@ -188,10 +228,14 @@ func TestOwnedTurnCancelBeforeBind(t *testing.T) {
 
 func TestOwnedTurnAsyncClosesAfterReportReturns(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
-	h, reports := agentHarness(t, func(o *Options) {
+	mail := &childMailRecorder{}
+	h, _ := agentHarness(t, func(o *Options) {
 		o.Keys = webResearchKeys{o.Keys.(*fakeKeys)}
-		report := o.Report
-		o.Report = func(rep TurnReport) { close(entered); <-release; report(rep) }
+		o.ChildMail = func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error {
+			close(entered)
+			<-release
+			return mail.add(recipient, env, hold)
+		}
 	})
 	// Always release a blocked callback before the harness cleanup joins it.
 	defer close(release)
@@ -199,7 +243,7 @@ func TestOwnedTurnAsyncClosesAfterReportReturns(t *testing.T) {
 	p := h.backend.waitProc(t, 0)
 	p.nextSent(t)
 	p.reply("summary")
-	wstestutil.WaitSignal(t, "report entered", entered)
+	wstestutil.WaitSignal(t, "child mail entered", entered)
 	if st := h.state(id); st.Status == StatusClosed || p.isClosed() {
 		t.Fatal("child closed before delivery finished")
 	}
@@ -208,8 +252,8 @@ func TestOwnedTurnAsyncClosesAfterReportReturns(t *testing.T) {
 	t.Cleanup(func() {
 		eventually(t, "child closes after delivery", func() bool { return h.state(id).Status == StatusClosed })
 		h.runner.Close()
-		if got := reports.list(); len(got) != 1 {
-			t.Fatalf("reports = %+v", got)
+		if got := mail.list(); len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || got[0].env.Content != "summary" {
+			t.Fatalf("child mail = %+v", got)
 		}
 	})
 }
@@ -221,7 +265,9 @@ func TestOwnedTurnDurablePublication(t *testing.T) {
 			name = "async"
 		}
 		t.Run(name, func(t *testing.T) {
-			h, reports := agentHarness(t, func(o *Options) {
+			mail := &childMailRecorder{}
+			h, _ := agentHarness(t, func(o *Options) {
+				o.ChildMail = mail.add
 				reg := o.Backends[suiteBackend]
 				reg.ProcessKind = ProcessDurable
 				o.Backends[suiteBackend] = reg
@@ -242,7 +288,7 @@ func TestOwnedTurnDurablePublication(t *testing.T) {
 					rec.DurableTurn = &durableTurnInput{ID: "owned-durable-turn", Text: "explore"}
 				})
 				c.reply = "durable summary"
-				err = c.settleTurn(TurnDone, "", 1)
+				err = c.completeTurn(TurnDone, "", 1)
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -258,11 +304,15 @@ func TestOwnedTurnDurablePublication(t *testing.T) {
 			if async {
 				want = 1
 			}
-			if got := reports.list(); len(got) != want {
-				t.Fatalf("reports = %+v", got)
+			got := mail.list()
+			if len(got) != want {
+				t.Fatalf("child mail = %+v, want %d", got, want)
+			}
+			if want == 1 && (got[0].recipient != leadParent.ReplyID || got[0].env.From != "" || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || got[0].env.Content != "durable summary") {
+				t.Fatalf("child mail = %+v", got[0])
 			}
 			rec := c.record()
-			if rec.ReportID != "owned-durable-turn" || rec.LastReportedTurn != rec.ReportID {
+			if rec.TurnOpen || rec.DurableTurn != nil || rec.LastTurn == nil || rec.LastTurn.Mark != 1 || rec.LastTurn.Result.Status != TurnDone {
 				t.Fatalf("durable record = %+v", rec)
 			}
 		})
@@ -276,16 +326,16 @@ func TestOwnedTurnReloadReportsThenCloses(t *testing.T) {
 			name = "already-reported"
 		}
 		t.Run(name, func(t *testing.T) {
-			h, reports := spawnHarness(t)
+			mail := &childMailRecorder{}
+			h := newHarness(t, map[string]string{"chat": chatProfile})
 			h.runner.Close()
+			h.config.ChildMail = mail.add
 			h.config.ParkIdleChildren = true
 			rec := Record{ReplyID: "reloadowned", Root: h.root, WSKey: "reload-key", Backend: suiteBackend, Profile: "chat", Parent: &leadParent,
 				CreatedAt: h.config.Now().UTC().Format(time.RFC3339), CloseAfterReport: true, TurnOpen: true}
 			if reported {
 				rec.TurnOpen = false
-				rec.ReportID = "reported"
-				rec.LastReportedTurn = "reported"
-				rec.LastTurn = &PendingReport{Result: TurnResult{ID: rec.ReplyID, Status: TurnDone, Message: "already delivered"}}
+				rec.LastTurn = turnStamp(0, TurnDone)
 			}
 			dir := wsdashboard.SessionDir(h.dir, rec.ReplyID)
 			if err := os.MkdirAll(dir, 0700); err != nil {
@@ -301,15 +351,23 @@ func TestOwnedTurnReloadReportsThenCloses(t *testing.T) {
 			if reported {
 				want = 0
 			}
-			if got := reports.list(); len(got) != want || !reported && got[0].Result.Status != TurnInterrupted {
-				t.Fatalf("reports = %+v", got)
+			got := mail.list()
+			if len(got) != want {
+				t.Fatalf("child mail = %+v, want %d", got, want)
+			}
+			if !reported && (got[0].recipient != leadParent.ReplyID || got[0].env.From != "" || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+rec.ReplyID || !strings.HasPrefix(got[0].env.Content, "turn "+TurnInterrupted)) {
+				t.Fatalf("child mail = %+v", got[0])
 			}
 		})
 	}
 }
 
 func TestAgentSpawnBatchDoesNotTakeOwnedTurn(t *testing.T) {
-	h, reports := agentHarness(t, func(o *Options) { o.Keys = webResearchKeys{o.Keys.(*fakeKeys)} })
+	mail := &childMailRecorder{}
+	h, _ := agentHarness(t, func(o *Options) {
+		o.Keys = webResearchKeys{o.Keys.(*fakeKeys)}
+		o.ChildMail = mail.add
+	})
 	owned := NewOwnedTurn(false)
 	out, err := h.runner.AgentSpawnBatch(h.leadCaller(), AgentBatchRequest{Agents: []AgentBatchItem{{Playbook: &AgentPlaybookSpawnRequest{
 		Playbook: "probe", Prompt: "explore", Authority: "read-only", Owned: owned,
@@ -321,7 +379,10 @@ func TestAgentSpawnBatchDoesNotTakeOwnedTurn(t *testing.T) {
 	p := h.backend.waitProc(t, 0)
 	p.nextSent(t)
 	p.reply("batch report")
-	eventually(t, "ordinary batch report", func() bool { return len(reports.list()) == 1 })
+	eventually(t, "ordinary batch mail", func() bool { return len(mail.list()) == 1 })
+	if got := mail.list()[0]; got.recipient != leadParent.ReplyID || got.env.From != "" || got.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || got.env.Content != "batch report" {
+		t.Fatalf("child mail = %+v", got)
+	}
 	if rec := h.record(id); rec.CloseAfterReport {
 		t.Fatal("batch retained owned turn")
 	}

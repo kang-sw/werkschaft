@@ -22,23 +22,23 @@ var BoardExplorerWSTools = []string{"whiteboard.query", "whiteboard.read_referen
 // for no wait); exactly one transition out of waiting ever happens.
 const (
 	ownedWaiting int32 = iota
-	// ownedInline: the settle handed the turn to the waiter (Done); no
-	// turn report reaches the parent.
+	// ownedInline: turn completion handed the result to the waiter (Done);
+	// no child mail reaches the parent.
 	ownedInline
-	// ownedAsync: the waiter detached first; the settled turn reports to
-	// the parent through Options.Report like any child's.
+	// ownedAsync: the waiter detached first; the completed turn mails the
+	// parent through Options.ChildMail like any child's.
 	ownedAsync
 	// ownedCancelled: the waiter gave up (request cancelled, daemon
-	// drain); the child is stopped and closed and reports nothing.
+	// drain); the child is stopped and closed with no parent mail.
 	ownedCancelled
 )
 
 // OwnedTurn is the single turn of a child spawned for an inline-or-async
 // answer (AgentPlaybookSpawnRequest.Owned, whiteboard.explore). Whichever side
-// wins the race between the turn's settle and the waiter's Detach or Cancel
-// owns the report, so exactly one of Done and the parent's turn report ever
-// carries it. The runner closes the child after every path: after the
-// inline hand-off, after the async report is delivered, and on Cancel.
+// wins the race between turn completion and the waiter's Detach or Cancel
+// owns the result, so exactly one of Done and the parent's mailbox ever
+// receives it. The runner closes the child after every path: after the
+// inline hand-off, after async child mail is enqueued, and on Cancel.
 type OwnedTurn struct {
 	state atomic.Int32
 	done  chan TurnResult
@@ -56,17 +56,17 @@ func NewOwnedTurn(async bool) *OwnedTurn {
 	return t
 }
 
-// Done yields the settled turn once the settle claimed it inline.
+// Done yields the completed turn once completion claimed it inline.
 func (t *OwnedTurn) Done() <-chan TurnResult { return t.done }
 
-// Detach converts a waiting turn to async. It returns false when the settle
+// Detach converts a waiting turn to async. It returns false when completion
 // already claimed the turn inline; Done then yields it at once.
 func (t *OwnedTurn) Detach() bool {
 	return t.state.CompareAndSwap(ownedWaiting, ownedAsync) || t.state.Load() == ownedAsync
 }
 
-// Cancel suppresses the turn's report and stops and closes the child. A turn
-// the settle already claimed inline is closed all the same; its result is
+// Cancel suppresses parent mail and stops and closes the child. A turn
+// completion already claimed inline is closed all the same; its result is
 // dropped.
 func (t *OwnedTurn) Cancel() {
 	// A detached turn can still be cancelled before settlement. An inline
@@ -85,8 +85,8 @@ func (t *OwnedTurn) bind(cancel func()) {
 	}
 }
 
-// claim is the settle side of the race: it reports ownedInline after handing
-// res to Done, or the state that keeps the report (ownedAsync: deliver it,
+// claim is the completion side of the race: it returns ownedInline after handing
+// res to Done, or the state that owns the result (ownedAsync: post child mail,
 // ownedCancelled: drop it).
 func (t *OwnedTurn) claim(res TurnResult) int32 {
 	if t.state.CompareAndSwap(ownedWaiting, ownedInline) {
@@ -97,7 +97,7 @@ func (t *OwnedTurn) claim(res TurnResult) int32 {
 }
 
 // closeAfterReportLater must never wait for CloseConversation on the child's
-// loop (including Options.Report). The runner tracks this work through shutdown.
+// loop (including Options.ChildMail). The runner tracks this work through shutdown.
 func (c *conv) closeAfterReportLater() {
 	c.ephemeralClose.Do(func() {
 		c.r.grantWorkLater(func() {
