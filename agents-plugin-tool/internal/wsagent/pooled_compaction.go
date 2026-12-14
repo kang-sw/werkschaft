@@ -16,10 +16,14 @@ import (
 )
 
 var (
-	pooledSummaryResponseStartBudget = 30 * time.Second
-	pooledSummaryInferenceBudget     = 600 * time.Second
-	errSummarySuperseded             = fmt.Errorf("compaction summary superseded: %w", context.Canceled)
-	errSummaryInterrupted            = fmt.Errorf("compaction summary interrupted: %w", context.Canceled)
+	pooledSummaryResponseStartBudget         = 30 * time.Second
+	pooledSummaryInferenceBudget             = 600 * time.Second
+	retiredSummaryRestartMaxPasses           = 2
+	retiredSummaryRestartResponseStartBudget = 30 * time.Second
+	retiredSummaryRestartInferenceBudget     = 2 * time.Minute
+	retiredSummaryRestartWallClockBudget     = 5 * time.Minute
+	errSummarySuperseded                     = fmt.Errorf("compaction summary superseded: %w", context.Canceled)
+	errSummaryInterrupted                    = fmt.Errorf("compaction summary interrupted: %w", context.Canceled)
 )
 
 func summaryStageSize(stage SupervisorStage) string {
@@ -519,8 +523,21 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	c.stopCompactWatchdog()
 	c.compactCommand = true
 	c.syncLoopBusy()
-	// Capture loop-owned inputs before starting the attempt chain.
+	// Capture loop-owned inputs and budget overrides on the actor before
+	// starting the attempt chain.
 	responseBudget, inferenceBudget := pooledSummaryResponseStartBudget, pooledSummaryInferenceBudget
+	maxPasses := 0
+	ladderBudget := summaryLadderBudget(responseBudget, inferenceBudget)
+	if req.triggerPath == retiredSummaryTriggerPath {
+		responseBudget = retiredSummaryRestartResponseStartBudget
+		inferenceBudget = retiredSummaryRestartInferenceBudget
+		maxPasses = retiredSummaryRestartMaxPasses
+		passBudget := summaryLadderBudget(responseBudget, inferenceBudget)
+		if maxPasses > 0 {
+			passBudget = summaryLadderBudgetForPasses(maxPasses, responseBudget, inferenceBudget)
+		}
+		ladderBudget = min(passBudget, retiredSummaryRestartWallClockBudget)
+	}
 	c.r.wg.Add(1)
 	go func() {
 		defer c.r.wg.Done()
@@ -555,9 +572,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		// abort: the rotation below still lands on the deterministic fallback
 		// prepared before the ladder; aborts follow the outer ctx only.
 		hintSection := wscompact.HintSection(in.hint, in.rec.WSKey)
-		ladderCtx, cancelLadder := context.WithTimeout(ctx, summaryLadderBudget(responseBudget, inferenceBudget))
+		ladderCtx, cancelLadder := context.WithTimeout(ctx, ladderBudget)
 		result := runSummaryLadder(ladderCtx, summaryLadder{
-			Primary: primary, Large: large,
+			Primary: primary, Large: large, MaxPasses: maxPasses,
 			Prior: in.priorSummary, Log: log,
 			Render: func(share int) (string, *wscompact.OmittedRange) {
 				return c.summaryPromptWithHint(in, hintSection, share)
