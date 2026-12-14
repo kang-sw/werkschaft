@@ -135,3 +135,7 @@ func TestFrontendConvTurnSummaryContracts(t *testing.T) {
 func TestSwitchHotfixClient(t *testing.T) {
 	runNodeTestSuite(t, "testdata/switch-hotfix.test.cjs")
 }
+
+func TestFrontendWsdoPreviewContracts(t *testing.T) {
+	runNodeTestSuite(t, "frontend-wsdo-preview.test.js")
+}
