@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
 func TestDesktopPredecessor(t *testing.T) {
@@ -99,9 +100,14 @@ func TestDaemonStartStrictLifetimeFlagWiring(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("WS_CACHE_HOME", filepath.Join(root, "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv(wssplash.EnvNoSplash, "")
+	_ = os.Unsetenv(wssplash.EnvNoSplash)
 	daemonStartWithEnsure([]string{"--require-independent-lifetime", "--replace"}, func(_ context.Context, opts wsdashboard.EnsureOptions) (wsdashboard.Outcome, error) {
 		if !opts.SpawnBeforeShutdown || !opts.JoinStarterLock || !opts.PreserveRunningLAN || !opts.Replace {
 			t.Fatalf("strict options = %+v", opts)
+		}
+		if got := os.Getenv(wssplash.EnvNoSplash); got != "1" {
+			t.Fatalf("%s = %q, want %q", wssplash.EnvNoSplash, got, "1")
 		}
 		return wsdashboard.OutcomeRunning, nil
 	})
@@ -155,4 +161,239 @@ func TestDaemonStartBelowFloorFlagWiring(t *testing.T) {
 			t.Fatal("Ensure not called")
 		}
 	}
+}
+
+func TestDaemonStartDesktopStartSetsNoSplash(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("WS_CACHE_HOME", filepath.Join(root, "cache"))
+	t.Setenv("WS_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv(wssplash.EnvNoSplash, "")
+	_ = os.Unsetenv(wssplash.EnvNoSplash)
+
+	oldStdin := os.Stdin
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pw.WriteString("null"); err != nil {
+		_ = pr.Close()
+		_ = pw.Close()
+		t.Fatal(err)
+	}
+	_ = pw.Close()
+	os.Stdin = pr
+	defer func() {
+		os.Stdin = oldStdin
+		_ = pr.Close()
+	}()
+
+	called := false
+	daemonStartWithEnsure([]string{"--desktop-start"}, func(_ context.Context, opts wsdashboard.EnsureOptions) (wsdashboard.Outcome, error) {
+		called = true
+		if !opts.DesktopStart {
+			t.Fatalf("DesktopStart = false, want true")
+		}
+		if got := os.Getenv(wssplash.EnvNoSplash); got != "1" {
+			t.Fatalf("%s = %q, want %q", wssplash.EnvNoSplash, got, "1")
+		}
+		return wsdashboard.OutcomeRunning, nil
+	})
+	if !called {
+		t.Fatal("Ensure not called")
+	}
+}
+
+func TestDaemonStartConsumesStartProgressEnvBeforeEnsure(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("WS_CACHE_HOME", filepath.Join(root, "cache"))
+	t.Setenv("WS_CONFIG_HOME", filepath.Join(root, "config"))
+	// Ensure detached fallback runs (serving == nil).
+	t.Setenv(daemonStartServeEnvironment, "")
+	_ = os.Unsetenv(daemonStartServeEnvironment)
+	t.Setenv(daemonStartProgressEnvironment, "1")
+
+	called := false
+	daemonStartWithEnsure(nil, func(_ context.Context, _ wsdashboard.EnsureOptions) (wsdashboard.Outcome, error) {
+		called = true
+		if val, present := os.LookupEnv(daemonStartProgressEnvironment); present {
+			t.Fatalf("%s leaked into Ensure environment with value %q", daemonStartProgressEnvironment, val)
+		}
+		return wsdashboard.OutcomeRunning, nil
+	})
+	if !called {
+		t.Fatal("Ensure not called")
+	}
+}
+
+func TestDaemonStartPreparedSuccessorSplashGuard(t *testing.T) {
+	clearSplashSuppressors := func(t *testing.T) {
+		t.Helper()
+		for _, key := range []string{
+			"CI",
+			"SSH_CONNECTION",
+			"SSH_CLIENT",
+			"SSH_TTY",
+			wssplash.EnvNoSplash,
+			wssplash.EnvDesktop,
+			wssplash.EnvStartProgress,
+			daemonStartServeEnvironment,
+		} {
+			t.Setenv(key, "")
+			_ = os.Unsetenv(key)
+		}
+	}
+
+	envSnapshot := func() map[string]string {
+		m := make(map[string]string)
+		for _, kv := range os.Environ() {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				m[k] = v
+			}
+		}
+		return m
+	}
+
+	t.Run("cli_replace_prepared_successor_allows_splash", func(t *testing.T) {
+		root := t.TempDir()
+		t.Setenv("WS_CACHE_HOME", filepath.Join(root, "cache"))
+		t.Setenv("WS_CONFIG_HOME", filepath.Join(root, "config"))
+		clearSplashSuppressors(t)
+
+		origPrepare := prepareDashboardSuccessor
+		t.Cleanup(func() { prepareDashboardSuccessor = origPrepare })
+
+		var (
+			prepareCalled bool
+			gotStrict     bool
+			inheritedEnv  map[string]string
+		)
+		prepareDashboardSuccessor = func(_ context.Context, _ string, _ []string, _ string, strict bool) (func(bool) error, error) {
+			prepareCalled = true
+			gotStrict = strict
+			inheritedEnv = envSnapshot()
+			return func(bool) error { return nil }, nil
+		}
+
+		called := false
+		daemonStartWithEnsure([]string{"--replace"}, func(_ context.Context, opts wsdashboard.EnsureOptions) (wsdashboard.Outcome, error) {
+			called = true
+			if !opts.Replace || opts.DesktopStart || opts.PrepareSuccessor == nil {
+				t.Fatalf("unexpected CLI replace EnsureOptions: Replace=%v DesktopStart=%v PrepareSuccessor=%v",
+					opts.Replace, opts.DesktopStart, opts.PrepareSuccessor != nil)
+			}
+			admit, err := opts.PrepareSuccessor(wsdashboard.DaemonArgs(0, false, 123))
+			if err != nil || admit == nil {
+				t.Fatalf("PrepareSuccessor = (%v, %v)", admit != nil, err)
+			}
+			return wsdashboard.OutcomeRunning, nil
+		})
+		if !called || !prepareCalled {
+			t.Fatalf("expected Ensure and PrepareSuccessor to run (ensure=%v prepare=%v)", called, prepareCalled)
+		}
+		if gotStrict {
+			t.Fatal("CLI --replace unexpectedly requested strict desktop mode")
+		}
+		// Detached prepared successors run with --desktop-preflight and zero
+		// dashboardServeHooks; preflight admission must NOT suppress CLI splash.
+		guard := dashboardSplashGuardInput(
+			"windows",
+			func(k string) string { return inheritedEnv[k] },
+			dashboardServeHooks{},
+			func() bool { return true },
+		)
+		res := wssplash.ShouldShow(guard)
+		if !res.Allow {
+			t.Fatalf("CLI prepared successor suppressed splash: %+v", res)
+		}
+	})
+
+	t.Run("electron_desktop_start_prepared_successor_suppresses_splash", func(t *testing.T) {
+		root := t.TempDir()
+		t.Setenv("WS_CACHE_HOME", filepath.Join(root, "cache"))
+		t.Setenv("WS_CONFIG_HOME", filepath.Join(root, "config"))
+		clearSplashSuppressors(t)
+		// Electron also sets WS_MCP_DAEMON_START_PROGRESS=1, which daemonStartWithEnsure
+		// consumes before Ensure; suppression must survive via WS_MCP_DAEMON_NO_SPLASH=1.
+		t.Setenv(daemonStartProgressEnvironment, "1")
+
+		oldStdin := os.Stdin
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pw.WriteString("null"); err != nil {
+			_ = pr.Close()
+			_ = pw.Close()
+			t.Fatal(err)
+		}
+		_ = pw.Close()
+		os.Stdin = pr
+		t.Cleanup(func() {
+			os.Stdin = oldStdin
+			_ = pr.Close()
+		})
+
+		origPrepare := prepareDashboardSuccessor
+		t.Cleanup(func() { prepareDashboardSuccessor = origPrepare })
+
+		var (
+			prepareCalled bool
+			gotStrict     bool
+			inheritedEnv  map[string]string
+		)
+		prepareDashboardSuccessor = func(_ context.Context, _ string, _ []string, _ string, strict bool) (func(bool) error, error) {
+			prepareCalled = true
+			gotStrict = strict
+			inheritedEnv = envSnapshot()
+			return func(bool) error { return nil }, nil
+		}
+
+		called := false
+		daemonStartWithEnsure([]string{"--desktop-start"}, func(_ context.Context, opts wsdashboard.EnsureOptions) (wsdashboard.Outcome, error) {
+			called = true
+			if !opts.DesktopStart || opts.PrepareSuccessor == nil {
+				t.Fatalf("unexpected Electron EnsureOptions: DesktopStart=%v PrepareSuccessor=%v",
+					opts.DesktopStart, opts.PrepareSuccessor != nil)
+			}
+			admit, err := opts.PrepareSuccessor(wsdashboard.DaemonArgs(0, false, 123))
+			if err != nil || admit == nil {
+				t.Fatalf("PrepareSuccessor = (%v, %v)", admit != nil, err)
+			}
+			return wsdashboard.OutcomeRunning, nil
+		})
+		if !called || !prepareCalled {
+			t.Fatalf("expected Ensure and PrepareSuccessor to run (ensure=%v prepare=%v)", called, prepareCalled)
+		}
+		if !gotStrict {
+			t.Fatal("Electron --desktop-start did not request strict mode")
+		}
+		if _, leaked := inheritedEnv[daemonStartProgressEnvironment]; leaked {
+			t.Fatalf("%s leaked into prepared successor env", daemonStartProgressEnvironment)
+		}
+		if inheritedEnv[wssplash.EnvNoSplash] != "1" {
+			t.Fatalf("inherited %s = %q, want %q", wssplash.EnvNoSplash, inheritedEnv[wssplash.EnvNoSplash], "1")
+		}
+		guard := dashboardSplashGuardInput(
+			"windows",
+			func(k string) string { return inheritedEnv[k] },
+			dashboardServeHooks{},
+			func() bool { return true },
+		)
+		res := wssplash.ShouldShow(guard)
+		if res.Allow || res.Reason != "env_no_splash" {
+			t.Fatalf("Electron prepared successor splash guard = %+v, want Allow=false Reason=env_no_splash", res)
+		}
+	})
+
+	t.Run("in_process_desktop_hook_suppresses_without_env", func(t *testing.T) {
+		emptyEnv := func(string) string { return "" }
+		desktopRes := wssplash.ShouldShow(dashboardSplashGuardInput("windows", emptyEnv, dashboardServeHooks{desktopStart: true}, func() bool { return true }))
+		if desktopRes.Allow || desktopRes.Reason != "desktop_start" {
+			t.Fatalf("desktop hook guard = %+v, want Allow=false Reason=desktop_start", desktopRes)
+		}
+		cliRes := wssplash.ShouldShow(dashboardSplashGuardInput("windows", emptyEnv, dashboardServeHooks{desktopStart: false}, func() bool { return true }))
+		if !cliRes.Allow {
+			t.Fatalf("cli hook guard = %+v, want Allow=true", cliRes)
+		}
+	})
 }
