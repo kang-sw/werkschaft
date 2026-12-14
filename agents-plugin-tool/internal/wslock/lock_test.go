@@ -463,3 +463,327 @@ func TestUnknownPhaseRemainsActive(t *testing.T) {
 		t.Fatal("unknown phase was bypassed or killed", blocked, s.domain.Probe())
 	}
 }
+
+type churnWaitDomain struct {
+	*fakeDomain
+	proof func() error
+	calls int
+}
+
+func (d *churnWaitDomain) Probe() Liveness             { return Dead }
+func (d *churnWaitDomain) Fence(context.Context) error { d.calls++; return d.proof() }
+
+// churnDeadlineContext expires synchronously at a protocol boundary.
+type churnDeadlineContext struct {
+	context.Context
+	done    chan struct{}
+	expired bool
+}
+
+func (c *churnDeadlineContext) Done() <-chan struct{} { return c.done }
+func (c *churnDeadlineContext) Err() error {
+	if c.expired {
+		return context.DeadlineExceeded
+	}
+	return c.Context.Err()
+}
+func (c *churnDeadlineContext) expire() {
+	if !c.expired {
+		c.expired = true
+		close(c.done)
+	}
+}
+
+func churnWaitPeer(t *testing.T, l *Lock, id, phase string, capacity int, proof func() error) *churnWaitDomain {
+	t.Helper()
+	d := &churnWaitDomain{fakeDomain: newFake(l), proof: proof}
+	if id != "" {
+		d.identity.Domain = id
+	}
+	e := entry{boot: l.boot, ticket: 1, id: d.identity.Domain, generation: 1, phase: phase}
+	data, err := json.Marshal(record{Version: 1, Identity: d.identity, Capacity: capacity, Slots: []int{0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(l.dir, e.filename()), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	l.peers[e.id] = &peer{identity: d.identity, domain: d}
+	return d
+}
+
+func churnErrors(err error) []*ProofChurnError {
+	if e, ok := err.(*ProofChurnError); ok {
+		return []*ProofChurnError{e}
+	}
+	var result []*ProofChurnError
+	if e, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, child := range e.Unwrap() {
+			result = append(result, churnErrors(child)...)
+		}
+	} else if e, ok := err.(interface{ Unwrap() error }); ok {
+		result = append(result, churnErrors(e.Unwrap())...)
+	}
+	return result
+}
+func churnCanceledCleanly(err error) bool {
+	if err == context.Canceled {
+		return true
+	}
+	e, ok := err.(interface{ Unwrap() []error })
+	if !ok || len(e.Unwrap()) == 0 {
+		return false
+	}
+	for _, child := range e.Unwrap() {
+		if !churnCanceledCleanly(child) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestAcquirePeerChurnCooldown(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	var now time.Duration
+	var starts []time.Duration
+	var latest *ProofChurnError
+	l := testLock(t, t.TempDir(), Options{Poll: time.Millisecond, Now: func() time.Duration { return now }})
+	p := churnWaitPeer(t, l, "", "held", 0, func() error {
+		starts = append(starts, now)
+		now += 7 * time.Millisecond // Proof duration must precede the cooldown.
+		latest = &ProofChurnError{Attempts: len(starts)}
+		return fmt.Errorf("wrapped: %w", latest)
+	})
+	deadline := &churnDeadlineContext{Context: ctx, done: make(chan struct{})}
+	blocked := 0
+	l.options.Event = func(e Event) {
+		if e.Kind != "Blocked" {
+			return
+		}
+		blocked++
+		// Sample just before and exactly at each expected retry boundary.
+		delay := min(time.Millisecond<<uint(len(starts)), time.Second)
+		if blocked%2 == 1 {
+			now += delay - time.Nanosecond
+		} else {
+			now += time.Nanosecond
+		}
+		if len(starts) == 12 {
+			deadline.expire()
+		}
+	}
+	lease, err := l.Acquire(deadline, newFake(l))
+	if lease != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lease=%v err=%v", lease, err)
+	}
+	if p.calls != 12 {
+		t.Fatalf("proof calls=%d", p.calls)
+	}
+	for i := 1; i < len(starts); i++ {
+		want := 7*time.Millisecond + min(time.Millisecond<<uint(i), time.Second)
+		if starts[i]-starts[i-1] != want {
+			t.Fatalf("retry %d gap=%v want=%v", i, starts[i]-starts[i-1], want)
+		}
+	}
+	if got := churnErrors(err); len(got) != 1 || got[0] != latest {
+		t.Fatalf("diagnostics=%v latest=%p", got, latest)
+	}
+}
+
+func TestAcquirePeerChurnOccupancy(t *testing.T) {
+	for _, tc := range []struct {
+		name, phase, action    string
+		capacity, peerCapacity int
+	}{
+		{"held-cancel", "held", "cancel", 1, 1},
+		{"queue-cancel", "waiting", "cancel", 1, 1},
+		{"exclusive-cancel", "held", "cancel", 2, 0},
+		{"external-reap", "held", "reap", 1, 1},
+		{"retry-recovers", "held", "retry", 1, 1},
+		{"free-slot", "held", "free", 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			now := time.Duration(0)
+			l := testLock(t, t.TempDir(), Options{Poll: time.Millisecond, Now: func() time.Duration { return now }})
+			churn := &ProofChurnError{Attempts: 4}
+			recoverProof := false
+			p := churnWaitPeer(t, l, "", tc.phase, tc.peerCapacity, func() error {
+				if recoverProof {
+					return nil
+				}
+				return churn
+			})
+			p.empty = true
+			blocks := 0
+			l.options.Event = func(e Event) {
+				if e.Kind != "Blocked" {
+					return
+				}
+				blocks++
+				switch tc.action {
+				case "cancel":
+					cancel()
+				case "reap":
+					// Another observer removes the record during the cooldown.
+					if err := l.cleanup(p.identity.Domain); err != nil {
+						t.Error(err)
+						cancel()
+					}
+				case "retry":
+					recoverProof = true
+					now += 2 * time.Millisecond
+				}
+			}
+			a, err := l.AcquireWithOptions(ctx, newFake(l), AcquireOptions{Capacity: tc.capacity})
+			if tc.action == "cancel" {
+				if a != nil || !churnCanceledCleanly(err) || blocks != 1 {
+					t.Fatalf("lease=%v err=%v blocks=%d", a, err, blocks)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if a == nil {
+					t.Fatal("missing lease")
+				}
+				t.Cleanup(func() {
+					_ = a.domain.Fence(context.Background())
+					_ = a.Release()
+				})
+				if tc.action != "free" && blocks != 1 {
+					t.Fatalf("blocked polls=%d want=1", blocks)
+				}
+				if tc.action == "free" && (a.Slot != 1 || blocks != 0) {
+					t.Fatalf("slot=%d blocks=%d", a.Slot, blocks)
+				}
+				if err = a.domain.Fence(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err = a.Release(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := 1
+			if tc.action == "retry" {
+				want = 2
+			}
+
+			if p.calls != want {
+				t.Fatalf("proof calls=%d want=%d", p.calls, want)
+			}
+		})
+	}
+}
+
+func TestAcquirePeerChurnInspectErrors(t *testing.T) {
+	for _, wrapped := range []bool{false, true} {
+		t.Run(fmt.Sprint(wrapped), func(t *testing.T) {
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			l := testLock(t, t.TempDir(), Options{})
+			want := error(ErrAccessDenied)
+			if wrapped {
+				want = fmt.Errorf("wrapped: %w", want)
+			}
+			churnWaitPeer(t, l, "", "held", 0, func() error { return want })
+			if a, err := l.Acquire(ctx, newFake(l)); a != nil || !errors.Is(err, want) {
+				t.Fatalf("lease=%v err=%v", a, err)
+			}
+		})
+	}
+}
+func TestReapIfDeadPeerChurnUnchanged(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	l := testLock(t, t.TempDir(), Options{})
+	want := &ProofChurnError{Attempts: 4}
+	p := churnWaitPeer(t, l, "", "held", 0, func() error { return fmt.Errorf("wrapped: %w", want) })
+	reaped, err := l.ReapIfDead(ctx, p.identity.Domain)
+	if reaped || !errors.Is(err, want) || p.calls != 1 {
+		t.Fatalf("reaped=%v err=%v calls=%d", reaped, err, p.calls)
+	}
+	entries, listErr := l.list()
+	if listErr != nil || len(entries) != 1 {
+		t.Fatalf("entries=%v err=%v", entries, listErr)
+	}
+}
+
+func TestAcquirePeerChurnDeadlineActiveLatestOrdered(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	deadline := &churnDeadlineContext{Context: ctx, done: make(chan struct{})}
+	now := time.Duration(0)
+	l := testLock(t, t.TempDir(), Options{Poll: time.Millisecond, Now: func() time.Duration { return now }})
+	var latest [4]*ProofChurnError
+	var peers [4]*churnWaitDomain
+	for _, i := range []int{3, 2, 1, 0} {
+		i := i
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1)
+		peers[i] = churnWaitPeer(t, l, id, "held", 0, func() error {
+			latest[i] = &ProofChurnError{Attempts: peers[i].calls}
+			return latest[i]
+		})
+	}
+	blocks := 0
+	l.options.Event = func(e Event) {
+		if e.Kind != "Blocked" {
+			return
+		}
+		blocks++
+		if blocks == 1 {
+			// Recover one peer and remove another before the deadline scan.
+			peers[2].proof = func() error { return nil }
+			peers[2].empty = true
+			if err := l.cleanup(peers[3].identity.Domain); err != nil {
+				t.Error(err)
+				cancel()
+			}
+			now += 2 * time.Millisecond
+		} else {
+			deadline.expire()
+		}
+	}
+	a, err := l.Acquire(deadline, newFake(l))
+	got := churnErrors(err)
+	if a != nil || !errors.Is(err, context.DeadlineExceeded) || len(got) != 2 {
+		t.Fatalf("lease=%v err=%v diagnostics=%v", a, err, got)
+	}
+	if got[0] != latest[0] || got[1] != latest[1] || got[0].Attempts != 2 || got[1].Attempts != 2 {
+		t.Fatalf("wrong latest/order: %v", got)
+	}
+}
+
+func TestAcquirePeerChurnLostQueueGateDeadline(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	deadline := &churnDeadlineContext{Context: ctx, done: make(chan struct{})}
+	root := t.TempDir()
+	dir, err := LaneDir(root, "churn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := testLock(t, dir, Options{QueuedCancel: true, Poll: time.Millisecond, Now: func() time.Duration { return 0 }})
+	want := &ProofChurnError{Attempts: 4}
+	churnWaitPeer(t, l, "", "held", 2, func() error { return want })
+	queued := false
+	l.options.Event = func(e Event) {
+		switch e.Kind {
+		case "held":
+			if err := CancelQueued(root, "churn", e.Attempt); err != nil {
+				t.Error(err)
+				deadline.expire()
+			}
+		case "QueueCancelled":
+			queued = true
+			deadline.expire()
+		}
+	}
+	a, err := l.AcquireWithOptions(deadline, newFake(l), AcquireOptions{Capacity: 2})
+	got := churnErrors(err)
+	if a != nil || !queued || !errors.Is(err, context.DeadlineExceeded) || len(got) != 1 || got[0] != want {
+		t.Fatalf("lease=%v queued=%v err=%v diagnostics=%v", a, queued, err, got)
+	}
+}
