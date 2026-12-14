@@ -498,7 +498,14 @@
       }
     },
     "261214-feat-rationale-query-bound-and-sqlite-cache": {
-      "registered_at": "2026-12-14T07:08:01Z"
+      "registered_at": "2026-12-14T07:08:01Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T12:34:51Z"
+      }
     },
     "261214-feat-session-rail-cron-clock-badge": {
       "registered_at": "2026-12-14T09:14:20Z",
