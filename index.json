@@ -472,7 +472,14 @@
       }
     },
     "261214-feat-custom-bundle-per-tier-badge-precedence": {
-      "registered_at": "2026-12-14T09:47:39Z"
+      "registered_at": "2026-12-14T09:47:39Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T12:10:52Z"
+      }
     },
     "261214-feat-js-ts-playwright-unified-test-timeout-and-guard": {
       "registered_at": "2026-12-14T10:47:52Z"
