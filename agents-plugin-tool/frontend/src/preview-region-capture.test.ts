@@ -63,3 +63,12 @@ test("untrusted lineage envelope and caps",()=>{
  assert.deepEqual(classes.chain,["main.x.y.z"]);
  assert.equal(m.parseLineageResponse({wsPreviewLineage:{id:1,ok:true,target:"div"}})!.ok,true);
 });
+test("re-exports annotation engine and Step 2 UI controller symbols",()=>{
+ assert.equal(typeof m.createAnnotationEngine,"function");
+ assert.equal(typeof m.createAnnotationOverlay,"function");
+ assert.equal(typeof m.compositeStrokesOnCanvas,"function");
+ assert.equal(typeof m.compositeStrokesOnBlob,"function");
+ assert.equal(m.ANNOTATION_COLORS.length,6);
+ assert.deepEqual(m.ANNOTATION_WIDTHS,[2,4,8]);
+ assert.equal(m.ANNOTATION_HISTORY_CAP,100);
+});

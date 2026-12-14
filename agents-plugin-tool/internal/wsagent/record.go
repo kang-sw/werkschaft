@@ -844,6 +844,12 @@ func (w *liveWriter) applyMode(ev wslive.Event, coalesceTurnEnd bool) bool {
 	return changed
 }
 
+func (w *liveWriter) clearReplayedCompaction() {
+	if w.st.ClearReplayedCompaction(w.now().UnixMilli()) {
+		w.stateRev++
+	}
+}
+
 // applyQuiet applies a replayed event to the state alone: its ring entries
 // were written under an earlier daemon, and the snapshot is written once
 // the replay ends.

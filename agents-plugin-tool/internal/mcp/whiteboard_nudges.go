@@ -4,11 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +34,7 @@ type nudgeTarget struct{ key, root string }
 type WhiteboardNudges struct {
 	records            *SessionRecordCaches
 	registrationLookup func(string) (wsdashboard.Registration, bool)
+	registrationReader func(string) (wsdashboard.Registration, error)
 	cache, dir         string
 	agents             WhiteboardNudgeAgents
 	log                io.Writer
@@ -50,9 +48,8 @@ type WhiteboardNudges struct {
 	mu                 sync.Mutex
 	pending            map[nudgeTarget]bool
 	// Discovery is serialized by run; deliveryGate deliberately never uses it.
-	known       map[string]nudgeKeyIdentity // collision evidence retained between recovery scans
-	identities  map[string]nudgeIdentity
-	stat        func(string) (os.FileInfo, error)
+	known       map[string]nudgeKeyIdentity // eligible lead collision evidence retained between recovery scans
+	sessions    *sessionStore               // scheduler-owned persistent-in-RAM store for lineage discovery
 	read        recordFileReader
 	stores      *WhiteboardStores
 	ownStores   bool
@@ -67,28 +64,13 @@ type nudgeBoardCheck struct {
 	tickets  bool
 }
 
-type nudgeIdentity struct {
-	path string
-	info os.FileInfo
-	key  nudgeKeyIdentity // no legacy board, overrides, or mutable session fields
-	// dirInfo is a split key directory's listing stamp (nil when unlisted,
-	// legacy, or too recent to trust) and verified the wall time a real stat
-	// of the key file last backed this identity; see nudgeFullValidateInterval.
-	dirInfo  os.FileInfo
-	verified time.Time
-}
-
 type nudgeKeyIdentity struct{ Root, Scope, Parent string }
-
-// An actively replaced file can have equal size and a coarse timestamp. Do
-// not promote it to cached evidence until its metadata is older than this gap.
-const nudgeIdentityQuietPeriod = 2 * time.Second
 
 func NewWhiteboardNudges(dir string, agents WhiteboardNudgeAgents, log io.Writer, stores ...*WhiteboardStores) *WhiteboardNudges {
 	if log == nil {
 		log = io.Discard
 	}
-	n := &WhiteboardNudges{cache: filepath.Dir(dir), dir: dir, agents: agents, log: log, now: time.Now, alive: wsstate.ProcessAlive, tickets: func(root string) wswhiteboard.TicketResolver { return &whiteboardTickets{root: root} }, interval: whiteboardReconcileInterval, stop: make(chan struct{}), exited: make(chan struct{}), changed: make(chan struct{}, 1), pending: map[nudgeTarget]bool{}, identities: map[string]nudgeIdentity{}}
+	n := &WhiteboardNudges{cache: filepath.Dir(dir), dir: dir, agents: agents, log: log, now: time.Now, alive: wsstate.ProcessAlive, tickets: func(root string) wswhiteboard.TicketResolver { return &whiteboardTickets{root: root} }, interval: whiteboardReconcileInterval, stop: make(chan struct{}), exited: make(chan struct{}), changed: make(chan struct{}, 1), pending: map[nudgeTarget]bool{}, sessions: &sessionStore{}}
 	if len(stores) > 0 && stores[0] != nil {
 		n.stores = stores[0]
 	} else {
@@ -140,221 +122,30 @@ func (n *WhiteboardNudges) identity(t nudgeTarget) (sessionRecord, bool) {
 	return r, err == nil && r.Scope == string(roleLead) && r.Parent == "" && r.Root == t.root && filepath.IsAbs(r.Root)
 }
 
-// discoveryIdentity selects the effective file with split-over-legacy
-// precedence, including when the split file is unreadable. A failed stat is
-// never permission to reuse cached authority or fall back to legacy.
-func (n *WhiteboardNudges) discoveryIdentity(d sessionDirs, key string) (string, os.FileInfo, error) {
-	stat := n.stat
-	if stat == nil {
-		stat = wsstate.Stat
-	}
-	path := d.partPath(key, partKey)
-	info, err := stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		path = d.legacyPath(key)
-		info, err = stat(path)
-	}
-	return path, info, err
-}
-
-// nudgeListing is what discovery's two listings already say about a key.
-type nudgeListing struct {
-	split  bool        // sessions/ listed an entry named key, of any type
-	legacy os.DirEntry // keys/ entry of key's legacy file; nil when unlisted
-	// splitEntry is sessions/'s entry for key when it is a real directory (not
-	// a symlink, which still takes the stat path); nil otherwise.
-	splitEntry os.DirEntry
-}
-
-// listedIdentity is discoveryIdentity from the listings when they settle it:
-// with no split entry listed, a regular legacy entry is the effective file and
-// its listed metadata is its stamp (free on Windows, one uncounted lstat
-// elsewhere). A recovery pass over a large key store otherwise made two path
-// stats per legacy-only key, a failed split stat and the legacy stat: under
-// on-access antivirus most of the pass's cost. Anything else, including a
-// split entry of any type and a non-regular legacy entry, takes the stat path.
-// A split file created after the listing is caught by the after-read check
-// when the key is reread; a key whose listed stamp still matches keeps its
-// legacy identity until the next uncached poke or pass.
-// That window is the pass's length, not the stat-to-use gap it was, and stays
-// within the recovery bound.
-func (n *WhiteboardNudges) listedIdentity(d sessionDirs, key string, l *nudgeListing) (string, os.FileInfo, error) {
-	if l != nil && !l.split && l.legacy != nil && l.legacy.Type().IsRegular() {
-		info, err := l.legacy.Info()
-		return d.legacyPath(key), info, err
-	}
-	return n.discoveryIdentity(d, key)
-}
-
-func nudgeSameIdentity(a, b os.FileInfo) bool {
-	return wsstate.SameFileMetadata(a, b)
-}
-
-// nudgeFullValidateInterval bounds how long a pass trusts a split key
-// directory's listing stamp without one real stat of its key file. Every
-// in-tree writer creates (claim) or renames (atomic replace) the key file in
-// that directory, which moves the directory's mtime; only a foreign in-place
-// edit would not, and this bound lets even that surface within the hour. A poke
-// without the daemon's shared cache still stats; shared pokes use its TTL.
-const nudgeFullValidateInterval = time.Hour
-
-// splitDirStamp is the key directory's listing stamp, taken before the key
-// file is stat-ed or read so a change after it can only make the next pass
-// re-check. Free on Windows (the listing holds it); one lstat elsewhere.
-func (l *nudgeListing) splitDirStamp() os.FileInfo {
-	if l == nil || l.splitEntry == nil {
-		return nil
-	}
-	info, err := l.splitEntry.Info()
-	if err != nil {
-		return nil
-	}
-	return info
-}
-
-func (n *WhiteboardNudges) discoverRecord(d sessionDirs, key string, prior nudgeIdentity, listed *nudgeListing) (nudgeKeyIdentity, *nudgeIdentity, bool) {
-	feed := n.discoveryRecords(d, key)
-	// A split key whose directory still carries the stamp it had when its key
-	// file was last checked needs no stat and no read: a warm pass over
-	// ~1,000 split keys made one key-file stat each under on-access antivirus.
-	dirStamp := listed.splitDirStamp()
-	if dirStamp != nil && prior.info != nil && prior.dirInfo != nil && prior.path == d.partPath(key, partKey) &&
-		time.Since(prior.verified) < nudgeFullValidateInterval && wsstate.SameDirMetadata(prior.dirInfo, dirStamp) {
-		feed.renew(prior.path)
-		return prior.key, &prior, true
-	}
-	if dirStamp != nil && time.Since(dirStamp.ModTime()) <= nudgeIdentityQuietPeriod {
-		dirStamp = nil // a same-granule change could hide behind an equal stamp
-	}
-	path, info, err := n.listedIdentity(d, key, listed)
-	if err != nil || !info.Mode().IsRegular() {
-		feed.discard()
-		return nudgeKeyIdentity{}, nil, false
-	}
-	// Wall-clock recent/future metadata is uncertain; always reread it.
-	stable := time.Since(info.ModTime()) > nudgeIdentityQuietPeriod
-	if path != d.partPath(key, partKey) {
-		dirStamp = nil // only a split-file identity is gated by its directory
-	}
-	if stable && prior.info != nil && path == prior.path && nudgeSameIdentity(info, prior.info) {
-		prior.dirInfo, prior.verified = dirStamp, time.Now()
-		feed.renew(path)
-		return prior.key, &prior, true
-	}
-	read := n.read
-	if read == nil {
-		read = readRecordFile
-	}
-	if split := d.partPath(key, partKey); path != split {
-		// The identity already found no split file: read the legacy file
-		// directly rather than first failing a split read. A split file that
-		// appears meanwhile fails the after-read path check below.
-		base := read
-		read = func(p string, newValue func() any) ([]byte, any, error) {
-			if p == split {
-				return nil, nil, fs.ErrNotExist
-			}
-			return base(p, newValue)
-		}
-	}
-	r, _, err := loadRecordWith(d, key, partKey, nil, feed.reader(read))
-	if err != nil {
-		feed.discard()
-		return nudgeKeyIdentity{}, nil, false
-	}
-	// A replace/migration between stat and read cannot publish a stale stamp.
-	afterPath, after, err := n.discoveryIdentity(d, key)
-	if err != nil || path != afterPath || !nudgeSameIdentity(info, after) {
-		feed.discard()
-		return nudgeKeyIdentity{}, nil, false
-	}
-	feed.install()
-	identity := nudgeKeyIdentity{r.Root, r.Scope, r.Parent}
-	if stable {
-		return identity, &nudgeIdentity{path, after, identity, dirStamp, time.Now()}, true
-	}
-	return identity, nil, true
-}
-
 // Unlike sessionStore.dirs/listKeys this tolerates either root being absent
 // without creating it. Discovery schedules identities, not evidence that a
 // board exists; process resolves that through the registry without creation.
 func (n *WhiteboardNudges) discover() map[nudgeTarget]time.Time {
 	d := n.dirs()
-	keys := map[string]*nudgeListing{}
-	splitOther := map[string]bool{}
-	listing := func(key string) *nudgeListing {
-		if keys[key] == nil {
-			keys[key] = &nudgeListing{}
-		}
-		return keys[key]
+	s := n.sessions
+	if s == nil {
+		s = &sessionStore{}
+		n.sessions = s
 	}
-	for i, dir := range []string{d.sessions, d.legacy} {
-		entries, err := wsstate.ReadDir(dir)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				fmt.Fprintf(n.log, "whiteboard nudges: discovery: %v\n", err)
-				// Without both listings, a new split file could shadow a
-				// legacy key. Fail closed for this pass, including cache state.
-				n.identities = map[string]nudgeIdentity{}
-				return map[nudgeTarget]time.Time{}
-			}
-			continue
-		}
-		for _, e := range entries {
-			key := e.Name()
-			if i == 0 && !e.IsDir() {
-				// Not a key source, but its stat (it may be a symlink to a
-				// key directory) still decides the identity.
-				splitOther[key] = true
-			}
-			if i == 0 && !e.IsDir() || i == 1 && e.IsDir() {
-				continue
-			}
-			if i == 1 {
-				var ok bool
-				key, ok = strings.CutSuffix(key, ".json")
-				if !ok {
-					continue
-				}
-			}
-			if sessionKeyFilenamePattern.MatchString(key) {
-				if i == 0 {
-					l := listing(key)
-					l.split = true
-					if e.IsDir() {
-						l.splitEntry = e
-					}
-				} else {
-					listing(key).legacy = e
-				}
-			}
-		}
+	s.records = n.records
+	s.readFile = n.read
+	leads, err := s.lineage(d).nudgeLeads(s)
+	if err != nil {
+		fmt.Fprintf(n.log, "whiteboard nudges: discovery: %v\n", err)
+		n.known = map[string]nudgeKeyIdentity{}
+		return map[nudgeTarget]time.Time{}
 	}
-	for key := range splitOther {
-		if l := keys[key]; l != nil {
-			l.split = true
-		}
-	}
-	// Keep only currently discoverable, validated identities. Corrupt records
-	// and files whose metadata/read races never gain cached authority.
-	prior := n.identities
-	n.identities = map[string]nudgeIdentity{}
-	n.known = map[string]nudgeKeyIdentity{}
-	out := map[nudgeTarget]time.Time{}
-	associations := map[string]int{}
-	for key, listed := range keys {
-		r, stamp, ok := n.discoverRecord(d, key, prior[key], listed)
-		if !ok {
-			continue
-		}
-		n.known[key] = r
-		// Cache valid nonlead/delegate identities too: they dominate a
-		// representative key store, and may become leads on a later write.
-		if stamp != nil {
-			n.identities[key] = *stamp
-		}
+	n.known = leads
+	out := make(map[nudgeTarget]time.Time, len(leads))
+	associations := make(map[string]int, len(leads))
+	for key, r := range leads {
 		if r.Scope != string(roleLead) || r.Parent != "" || !filepath.IsAbs(r.Root) {
+			delete(n.known, key)
 			continue
 		}
 		associations[wsmailbox.ReplyID(key)]++
@@ -377,9 +168,8 @@ func nudgeSuppressCollisions(out map[nudgeTarget]time.Time, associations map[str
 // discoverTarget checks only a poked identity. Collision checks use
 // the in-memory discovery evidence, never an enumeration of unrelated keys.
 func (n *WhiteboardNudges) discoverTarget(t nudgeTarget) bool {
-	r, stamp, ok := n.pokedRecord(t)
-	if !ok {
-		delete(n.identities, t.key)
+	r, ok := n.pokedRecord(t)
+	if !ok || r.Scope != string(roleLead) || r.Parent != "" || !filepath.IsAbs(r.Root) {
 		delete(n.known, t.key)
 		return false
 	}
@@ -387,12 +177,7 @@ func (n *WhiteboardNudges) discoverTarget(t nudgeTarget) bool {
 		n.known = map[string]nudgeKeyIdentity{}
 	}
 	n.known[t.key] = r
-	if stamp != nil {
-		n.identities[t.key] = *stamp
-	} else {
-		delete(n.identities, t.key)
-	}
-	if r.Scope != string(roleLead) || r.Parent != "" || r.Root != t.root {
+	if r.Root != t.root {
 		return false
 	}
 	if !n.uniqueTarget(t) {

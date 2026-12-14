@@ -3,16 +3,20 @@
 // `## Ticket Updates` bullets and ticket decision sections — addressed by path
 // globs, a code site (git log -L), a pickaxe string (git log -S), or a text
 // query. It writes nothing: every source it reads (commit bodies, ticket files)
-// is ground truth that does not rot, so v1 has no cache.
+// is ground truth that does not rot. An optional CommitSource (implemented by
+// the SQLite-backed internal/wsrationalecache; this package stays SQLite-free)
+// may serve pathless scans from immutable per-commit records.
 package wsrationale
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsprovenance"
@@ -39,6 +43,11 @@ type Options struct {
 	Kinds       []string
 	Order       string
 	Limit       int
+
+	// CommitSource, when set, serves pathless queryScan commits (no scan cap)
+	// instead of a git walk; on any failure queryScan falls back to the
+	// bounded git scan. Pickaxe, site, and literal-pathspec scans ignore it.
+	CommitSource CommitSource
 }
 
 // Record is one bullet or paragraph of rationale with a pointer back to its
@@ -122,6 +131,9 @@ type Result struct {
 
 // Query executes a rationale search over root. runner defaults to real git.
 func Query(ctx context.Context, runner wsgit.Runner, root string, opts Options) (Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if runner == nil {
 		runner = wsgit.ExecRunner{}
 	}
@@ -134,14 +146,49 @@ func Query(ctx context.Context, runner wsgit.Runner, root string, opts Options) 
 		return Result{}, err
 	}
 
+	parentCtx := ctx
+	timeout := scanTimeout
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(parentCtx, timeout)
+		defer cancel()
+	}
+
+	var res Result
 	switch {
 	case opts.Site != "":
-		return querySite(ctx, runner, root, opts, since, until)
+		res, err = querySite(ctx, runner, root, opts, since, until)
 	case opts.Pickaxe != "":
-		return queryPickaxe(ctx, runner, root, opts, since, until)
+		res, err = queryPickaxe(ctx, runner, root, opts, since, until)
 	default:
-		return queryScan(ctx, runner, root, opts, since, until)
+		res, err = queryScan(ctx, runner, root, opts, since, until)
 	}
+	if err != nil {
+		return Result{}, classifyScanError(parentCtx, ctx, timeout, err)
+	}
+	return res, nil
+}
+
+// classifyScanError distinguishes caller cancellation, caller deadline expiry,
+// and the internal scan timeout so cancellations are never misreported as
+// timeouts and timeouts advise narrowing the query.
+func classifyScanError(parentCtx, scanCtx context.Context, timeout time.Duration, err error) error {
+	if errors.Is(parentCtx.Err(), context.Canceled) {
+		if !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("%w: %w", err, context.Canceled)
+		}
+		return err
+	}
+	if errors.Is(parentCtx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("rationale scan exceeded deadline; narrow the query with since or paths: %w", context.DeadlineExceeded)
+	}
+	if errors.Is(scanCtx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("rationale scan timed out after %s; narrow the query with since or paths: %w", timeout, context.DeadlineExceeded)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("rationale scan timed out; narrow the query with since or paths: %w", err)
+	}
+	return err
 }
 
 // validateOptions enforces the mutually exclusive addressing modes and glob
@@ -188,8 +235,29 @@ func scanSince(opts Options, since string, tickets bool) string {
 // queryScan handles default, path, and text-query modes: scan all of HEAD plus
 // every ticket, filter, rank, and group.
 func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Options, since, until string) (Result, error) {
-	commits, truncated, err := scanCommits(ctx, runner, root, "", scanSince(opts, since, true), scanPathspecs(opts))
-	if err != nil {
+	scanFrom := scanSince(opts, since, true)
+	pathspecs := scanPathspecs(opts)
+	var (
+		commits   []rawCommit
+		truncated bool
+		served    bool
+	)
+	if opts.CommitSource != nil && len(pathspecs) == 0 {
+		commits, served = sourceCommits(ctx, opts.CommitSource, root, scanFrom)
+	}
+	if !served {
+		// A source that failed because ctx ended must not start the git
+		// fallback on a done context; Query classifies ctx's error.
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+		var err error
+		commits, truncated, err = scanCommits(ctx, runner, root, "", scanFrom, pathspecs)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
 	tickets, err := scanTickets(root)

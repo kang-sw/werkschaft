@@ -592,6 +592,7 @@ type pageAssetsData struct {
 	ContextBarFile         string
 	SessionUsageFile       string
 	RailFolderDropFile     string
+	RailHistoryFile        string
 	ClaudeImportPickerFile string
 	BoardAuditFile         string
 	LockTraceFile          string
@@ -824,6 +825,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	contextBarName, _ := asset(contextBarAssetFor(snap))
 	sessionUsageName, _ := asset(sessionUsageModalAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
+	railHistoryName, _ := asset(railHistoryAssetFor(snap))
 	claudeImportPickerName, _ := asset(claudeImportPickerAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
 	lockTraceName, _ := asset(lockTraceAssetFor(snap))
@@ -974,6 +976,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			ContextBarFile:          contextBarName,
 			SessionUsageFile:        sessionUsageName,
 			RailFolderDropFile:      railFolderDropName,
+			RailHistoryFile:         railHistoryName,
 			ClaudeImportPickerFile:  claudeImportPickerName,
 			BoardAuditFile:          boardAuditName,
 			LockTraceFile:           lockTraceName,

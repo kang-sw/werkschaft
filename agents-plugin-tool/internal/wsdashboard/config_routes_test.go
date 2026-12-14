@@ -519,12 +519,12 @@ func TestSettingsTierRoutingTierBadgesDirectWriteResetAndInvalidation(t *testing
 
 	staleRev := wsconfig.TierRoutingRevision(load())
 	primeCache()
-	send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":{"multi":{"small":{"mode":"harness"},"medium":{"mode":"custom","text":"M2","color":"#aB09Ff"},"large":{"mode":"inherit"}}}}`, 200)
+	send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":{"multi":{"small":{"mode":"harness"},"medium":{"mode":"custom","color":"#aB09Ff"},"large":{"mode":"inherit"}}}}`, 200)
 	assertInvalidated("direct set")
 	want := wsconfig.TierRoutingTierBadges{
 		"multi": {
 			"small":  {Mode: "harness"},
-			"medium": {Mode: "custom", Text: "M2", Color: "#aB09Ff"},
+			"medium": {Mode: "custom", Color: "#aB09Ff"},
 		},
 	}
 	cfg := load()
@@ -544,6 +544,7 @@ func TestSettingsTierRoutingTierBadgesDirectWriteResetAndInvalidation(t *testing
 		`{"legacy":{"small":{"mode":"harness"}}}`,
 		`{"missing":{"small":{"mode":"harness"}}}`,
 		`{"multi":{"xlarge":{"mode":"harness"}}}`,
+		`{"multi":{"small":{"mode":"custom","text":"AB","color":"#123456"}}}`,
 		`{"multi":{"small":{"mode":"harness","text":"AB","color":"#123456"}}}`,
 		`{"multi":{"small":{"mode":"custom"}}}`,
 	} {
@@ -579,7 +580,7 @@ func TestSettingsTierRoutingTierBadgesDirectWriteResetAndInvalidation(t *testing
 
 	// Setting inherit-only / empty normalizes to empty and removes the key, and un-fenced reset succeeds.
 	primeCache()
-	send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":{"multi":{"small":{"mode":"custom","text":"S1","color":"#112233"}}},"revision":"`+wsconfig.TierRoutingRevision(load())+`"}`, 200)
+	send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":{"multi":{"small":{"mode":"custom","color":"#112233"}}},"revision":"`+wsconfig.TierRoutingRevision(load())+`"}`, 200)
 	assertInvalidated("revision-fenced set")
 	primeCache()
 	send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":{"multi":{"small":{"mode":"inherit"}}}}`, 200)

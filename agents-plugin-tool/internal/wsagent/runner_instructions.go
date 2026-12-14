@@ -175,7 +175,7 @@ func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer stri
 			} else if !rec.WhiteboardOnly {
 				text += "\n" + `In hosted chat replies, <ws:view> renders directly for structured explanations; start <ws:view> at column 0, outside code fences.
 Inside <wb:panel>, wrap the view in <wb:raw>...</wb:raw>, with <ws:view> on its own line.
-Use <v:article>, <v:beat num="01" title="...">, <v:lead>, <v:compare>, <v:deep>, and <v:mermaid> for diagrams; Markdown is enabled inside <v:article>.
+Use <v:article>, <v:beat num="01" title="...">, <v:lead>, <v:compare>, <v:deep>, <v:mermaid> for diagrams, and <v:chart title? height?="auto|360">{Vega-Lite JSON}</v:chart> (inline data.values only) for charts; Markdown is enabled inside <v:article>.
 Read ws/convention.read(name: "ws-view") only for advanced tags or state expressions.`
 			}
 		}

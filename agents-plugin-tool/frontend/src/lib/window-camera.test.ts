@@ -4,9 +4,12 @@ import { CAPTURE_IMAGE_MAX_BYTES, openFrozenOverlay, regionContext } from "./win
 import type { CaptureSpec, ComposerLike } from "./window-camera.ts";
 import type { FrozenDOM } from "./window-capture-contract.ts";
 
-// A local DOM/canvas stand-in drives pointer events, crop completion, the note,
-// and Apply. No browser, shared host globals, or production hooks are needed.
+// A local DOM/canvas stand-in drives pointer events, Step 2 annotation, crop
+// completion, the note, and Apply. No browser, shared host globals, or
+// production hooks are needed.
 type ListenerEntry = { fn: (e: Event) => void; once: boolean; capture: boolean };
+type CanvasOp = { op: string; args: unknown[]; strokeStyle?: string; lineWidth?: number; fillStyle?: string };
+
 class ElementStub {
   tagName: string;
   parent: ElementStub | null = null;
@@ -25,6 +28,13 @@ class ElementStub {
   naturalHeight = 100;
   attrs = new Map<string, string>();
   pointerCaptures = 0;
+  capturedPointers = new Set<number>();
+  canvasOps: CanvasOp[] = [];
+  ctxFillStyle = "";
+  ctxStrokeStyle = "";
+  ctxLineWidth = 1;
+  ctxLineCap = "";
+  ctxLineJoin = "";
   private _text = "";
   private listeners = new Map<string, ListenerEntry[]>();
   private drawHook?: (args: unknown[]) => void;
@@ -42,6 +52,7 @@ class ElementStub {
     this.children = [];
   }
   classList = {
+    contains: (cls: string): boolean => this.hasClass(cls),
     toggle: (cls: string, force?: boolean): void => {
       const set = new Set(this.className.split(/\s+/).filter(Boolean));
       const next = force === undefined ? !set.has(cls) : force;
@@ -69,6 +80,11 @@ class ElementStub {
   }
   listenerCount(type: string): number {
     return (this.listeners.get(type) || []).length;
+  }
+  totalListenerCount(): number {
+    let total = 0;
+    for (const list of this.listeners.values()) total += list.length;
+    return total;
   }
   dispatchEvent(event: Event): boolean {
     const path: ElementStub[] = [];
@@ -101,11 +117,19 @@ class ElementStub {
     }
   }
   appendChild(child: ElementStub): ElementStub { this.append(child); return child; }
+  insertBefore(child: ElementStub, ref: ElementStub | null): ElementStub {
+    if (!ref) return this.appendChild(child);
+    const idx = this.children.indexOf(ref);
+    if (idx < 0) return this.appendChild(child);
+    child.parent = this;
+    this.children.splice(idx, 0, child);
+    return child;
+  }
   get lastChild(): ElementStub | undefined { return this.children.at(-1); }
   setAttribute(k: string, v: string): void { this.attrs.set(k, v); }
   getAttribute(k: string): string | null { return this.attrs.get(k) ?? null; }
   removeAttribute(k: string): void { this.attrs.delete(k); }
-  hasClass(cls: string): boolean { return this.className.split(/\s+/).includes(cls); }
+  hasClass(cls: string): boolean { return this.className.split(/\s+/).filter(Boolean).includes(cls); }
   closest(selector: string): ElementStub | null {
     for (let cur: ElementStub | null = this; cur; cur = cur.parent) {
       if (selector.startsWith(".") && cur.hasClass(selector.slice(1))) return cur;
@@ -113,19 +137,63 @@ class ElementStub {
     }
     return null;
   }
-  contains(child: ElementStub): boolean {
+  contains(child: ElementStub | null): boolean {
     for (let cur: ElementStub | null = child; cur; cur = cur.parent) if (cur === this) return true;
     return false;
   }
-  setPointerCapture(): void { this.pointerCaptures++; }
-  hasPointerCapture(): boolean { return false; }
+  setPointerCapture(id: number): void { this.pointerCaptures++; this.capturedPointers.add(id); }
+  hasPointerCapture(id: number): boolean { return this.capturedPointers.has(id); }
+  releasePointerCapture(id: number): void { this.capturedPointers.delete(id); }
   focus(): void {}
+  blur(): void {}
   remove(): void {
     if (!this.parent) return;
     this.parent.children = this.parent.children.filter((c) => c !== this);
     this.parent = null;
   }
-  getContext() { return { drawImage: (...args: unknown[]) => { this.drawHook?.(args); } }; }
+  getContext() {
+    const owner = this;
+    const ops = this.canvasOps;
+    const rec = (op: string) => (...args: unknown[]) => {
+      if (op === "drawImage") owner.drawHook?.(args);
+      const entry: CanvasOp = { op, args };
+      if (op === "stroke") {
+        entry.strokeStyle = owner.ctxStrokeStyle;
+        entry.lineWidth = owner.ctxLineWidth;
+      } else if (op === "fill") {
+        entry.fillStyle = owner.ctxFillStyle;
+      }
+      ops.push(entry);
+    };
+    return {
+      get fillStyle() { return owner.ctxFillStyle; },
+      set fillStyle(v: string) { owner.ctxFillStyle = v; },
+      get strokeStyle() { return owner.ctxStrokeStyle; },
+      set strokeStyle(v: string) { owner.ctxStrokeStyle = v; },
+      get lineWidth() { return owner.ctxLineWidth; },
+      set lineWidth(v: number) { owner.ctxLineWidth = v; },
+      get lineCap() { return owner.ctxLineCap; },
+      set lineCap(v: string) { owner.ctxLineCap = v; },
+      get lineJoin() { return owner.ctxLineJoin; },
+      set lineJoin(v: string) { owner.ctxLineJoin = v; },
+      save: rec("save"),
+      restore: rec("restore"),
+      setTransform: rec("setTransform"),
+      clearRect: rec("clearRect"),
+      beginPath: rec("beginPath"),
+      rect: rec("rect"),
+      clip: rec("clip"),
+      translate: rec("translate"),
+      scale: rec("scale"),
+      moveTo: rec("moveTo"),
+      lineTo: rec("lineTo"),
+      quadraticCurveTo: rec("quadraticCurveTo"),
+      stroke: rec("stroke"),
+      arc: rec("arc"),
+      fill: rec("fill"),
+      drawImage: rec("drawImage"),
+    };
+  }
   toBlob(done: (blob: Blob) => void): void {
     const blob = this.blobFactory ? this.blobFactory() : new Blob(["png"], { type: "image/png" });
     queueMicrotask(() => done(blob));
@@ -136,6 +204,16 @@ function findByClass(root: ElementStub, cls: string): ElementStub | null {
   if (root.hasClass(cls)) return root;
   for (const child of root.children) {
     const hit = findByClass(child, cls);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function findByAttr(root: ElementStub, attr: string, val?: string): ElementStub | null {
+  const got = root.getAttribute(attr);
+  if (got !== null && (val === undefined || got === val)) return root;
+  for (const child of root.children) {
+    const hit = findByAttr(child, attr, val);
     if (hit) return hit;
   }
   return null;
@@ -153,6 +231,16 @@ function pointer(target: ElementStub, type: string, x: number, y: number): void 
   target.dispatchEvent(event);
 }
 
+function keydown(target: ElementStub, key: string, opts?: Record<string, unknown>): void {
+  const ev = new Event("keydown", { cancelable: true, bubbles: true });
+  Object.assign(ev, { key }, opts);
+  target.dispatchEvent(ev);
+}
+
+function clickEl(el: ElementStub): void {
+  el.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
+}
+
 type NoteOpenEvent = {
   content: ElementStub;
   value: string;
@@ -161,7 +249,7 @@ type NoteOpenEvent = {
 };
 
 function createHarness(opts?: {
-  view?: { innerWidth: number; innerHeight: number };
+  view?: { innerWidth: number; innerHeight: number; devicePixelRatio?: number };
   viewport?: { width: number; height: number };
   natural?: { width: number; height: number };
   snapshot?: FrozenDOM | null;
@@ -175,16 +263,42 @@ function createHarness(opts?: {
   const closedReasons: string[] = [];
   const noteCloses: string[] = [];
   const attachedSpecs: CaptureSpec[] = [];
-  const view = Object.assign(new EventTarget(), {
+  const viewListeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
+  const rawView = new EventTarget();
+  const view = Object.assign(rawView, {
     innerWidth: opts?.view?.innerWidth ?? 100,
     innerHeight: opts?.view?.innerHeight ?? 100,
+    devicePixelRatio: opts?.view?.devicePixelRatio ?? 1,
     requestAnimationFrame: () => 1,
     cancelAnimationFrame() {},
+    addEventListener(type: string, fn: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
+      if (fn) {
+        let set = viewListeners.get(type);
+        if (!set) { set = new Set(); viewListeners.set(type, set); }
+        set.add(fn);
+      }
+      EventTarget.prototype.addEventListener.call(rawView, type, fn, options);
+    },
+    removeEventListener(type: string, fn: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) {
+      if (fn) viewListeners.get(type)?.delete(fn);
+      EventTarget.prototype.removeEventListener.call(rawView, type, fn, options);
+    },
+    listenerCount(type?: string): number {
+      if (type) return viewListeners.get(type)?.size ?? 0;
+      let total = 0;
+      for (const s of viewListeners.values()) total += s.size;
+      return total;
+    },
   });
+  let noteDraftInput: { value: string } | null = null;
   const doc = Object.assign(new ElementStub("document"), {
     defaultView: view,
     body,
-    querySelector: () => null,
+    activeElement: null as ElementStub | null,
+    querySelector(sel: string) {
+      if (sel === '.bpc-pop[data-kind="capture-note"] .bpc-input') return noteDraftInput;
+      return null;
+    },
     createElement(tag: string) {
       const el = new ElementStub(tag, {
         onDraw: (args) => drawCalls.push(args),
@@ -203,6 +317,7 @@ function createHarness(opts?: {
   const waitNote = (): Promise<NoteOpenEvent> => new Promise((resolve) => { noteWaiters.push(resolve); });
   const composer: ComposerLike = {
     openCaptureNote(target) {
+      noteDraftInput = { value: target.value };
       currentNote = {
         content: target.content as unknown as ElementStub,
         value: target.value,
@@ -211,7 +326,13 @@ function createHarness(opts?: {
       };
       const next = noteWaiters.shift();
       if (next) next(currentNote);
-      return { close(reason?: string) { noteCloses.push(reason || ""); } };
+      return {
+        close(reason?: string) {
+          currentNote = null;
+          noteDraftInput = null;
+          noteCloses.push(reason || "");
+        },
+      };
     },
     addPreviewRegionCapture(spec) {
       attachedSpecs.push(spec);
@@ -242,8 +363,11 @@ function createHarness(opts?: {
   const closeBtn = findByClass(layer, "wcam-x")!;
   const box = findByClass(layer, "pv-rc-box")!;
   return {
-    overlay, doc, layer, img, bar, full, closeBtn, box, drawCalls, toasts, closedReasons, noteCloses, attachedSpecs,
+    overlay, doc, view, body, layer, img, bar, full, closeBtn, box, drawCalls, toasts, closedReasons, noteCloses, attachedSpecs,
     waitNote, getNote: () => currentNote,
+    setNoteDraft: (val: string) => { if (noteDraftInput) noteDraftInput.value = val; },
+    exportCanvases: () => elements.filter((e) => e.tagName === "CANVAS" && !e.hasClass("pv-rc-draw-canvas")),
+    actionBtn: (action: string) => findByAttr(layer, "data-annotate-action", action)!,
     loadImage: () => img.dispatchEvent(new Event("load")),
   };
 }
@@ -251,7 +375,7 @@ function createHarness(opts?: {
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 for (const scenario of ["hit", "partial-hit", "empty", "partial-empty", "missing"] as const) {
-  test("camera Apply stores projection and conservative outcome: " + scenario, { timeout: 5000 }, async () => {
+  test("camera Apply stores projection and conservative outcome: " + scenario, async () => {
     const hit = scenario === "hit" || scenario === "partial-hit";
     const snapshot: FrozenDOM | null = scenario === "missing" ? null : {
       viewport: { width: 100, height: 100 }, partial: scenario.startsWith("partial"), truncated: false,
@@ -261,10 +385,15 @@ for (const scenario of ["hit", "partial-hit", "empty", "partial-empty", "missing
     const h = createHarness({ snapshot });
     try {
       h.loadImage();
-      const noteReady = h.waitNote();
       pointer(h.layer, "pointerdown", 0, 0);
       pointer(h.layer, "pointermove", 50, 50);
       pointer(h.layer, "pointerup", 50, 50);
+      assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+      assert.equal(h.getNote(), null, "Step 2 keeps note closed until Next");
+
+      const noteReady = h.waitNote();
+      if (scenario === "hit") keydown(h.doc, "Enter");
+      else clickEl(h.actionBtn("next"));
       const note = await noteReady;
       note.onApply("A note");
       await flush();
@@ -281,7 +410,7 @@ for (const scenario of ["hit", "partial-hit", "empty", "partial-empty", "missing
   });
 }
 
-test("full-window button is placed before close, disabled until load, and attaches full viewport", { timeout: 5000 }, async () => {
+test("full-window button is placed before close, disabled until load, and attaches full viewport bypassing Step 2", async () => {
   const snapshot: FrozenDOM = {
     viewport: { width: 640, height: 400 },
     partial: false,
@@ -308,7 +437,7 @@ test("full-window button is placed before close, disabled until load, and attach
     assert.equal(h.full.disabled, true, "disabled before image loads");
 
     // Clicking before image load is a no-op.
-    h.full.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
+    clickEl(h.full);
     await flush();
     assert.equal(h.drawCalls.length, 0);
     assert.equal(h.getNote(), null);
@@ -317,9 +446,12 @@ test("full-window button is placed before close, disabled until load, and attach
     assert.equal(h.full.disabled, false, "enabled after image loads");
 
     const noteReady = h.waitNote();
-    h.full.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
+    clickEl(h.full);
     const note = await noteReady;
 
+    assert.equal(h.layer.getAttribute("data-annotate-mode"), null, "full-window attach bypasses Step 2");
+    const reselectBtn = findByClass(note.content, "pv-rc-reselect");
+    assert.equal(reselectBtn?.textContent, "js.camera.note.reselect");
     assert.equal(h.drawCalls.length, 1);
     assert.deepEqual(h.drawCalls[0]!.slice(1), [0, 0, 1280, 800, 0, 0, 1280, 800]);
     const rectChip = findByClass(note.content, "pv-rc-rect");
@@ -340,7 +472,7 @@ test("full-window button is placed before close, disabled until load, and attach
 });
 
 for (const mode of ["crop", "full-window"] as const) {
-  test("oversized " + mode + " refuses Apply with toolarge toast, reopens note, and accepts smaller reselect", { timeout: 5000 }, async () => {
+  test("oversized " + mode + " refuses Apply with toolarge toast, reopens note, and accepts smaller resize/reselect", async () => {
     let nextSize = CAPTURE_IMAGE_MAX_BYTES + 1;
     const h = createHarness({ blobSize: () => nextSize });
     try {
@@ -350,8 +482,10 @@ for (const mode of ["crop", "full-window"] as const) {
         pointer(h.layer, "pointerdown", 0, 0);
         pointer(h.layer, "pointermove", 80, 80);
         pointer(h.layer, "pointerup", 80, 80);
+        assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+        clickEl(h.actionBtn("next"));
       } else {
-        h.full.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
+        clickEl(h.full);
       }
       const note1 = await firstOpen;
 
@@ -365,16 +499,36 @@ for (const mode of ["crop", "full-window"] as const) {
 
       const reselectBtn = findByClass(note2.content, "pv-rc-reselect");
       assert.ok(reselectBtn);
-      reselectBtn.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
-      assert.equal(h.box.hidden, true);
-
       nextSize = 2048;
-      const smallOpen = h.waitNote();
-      pointer(h.layer, "pointerdown", 10, 10);
-      pointer(h.layer, "pointermove", 40, 40);
-      pointer(h.layer, "pointerup", 40, 40);
-      const note3 = await smallOpen;
-      note3.onApply("Smaller region");
+
+      if (mode === "crop") {
+        assert.equal(reselectBtn.textContent, "js.capture.annotate.back");
+        clickEl(reselectBtn);
+        assert.equal(h.box.hidden, false, "Back to edit preserves selection box");
+        assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+        // Toggle Adjust region, shrink via SE handle, then click Next
+        clickEl(h.actionBtn("adjust"));
+        assert.equal(h.layer.getAttribute("data-annotate-mode"), "adjust");
+        const se = findByAttr(h.box, "data-handle", "se")!;
+        pointer(se, "pointerdown", 80, 80);
+        pointer(h.layer, "pointermove", 40, 40);
+        pointer(h.layer, "pointerup", 40, 40);
+        const smallOpen = h.waitNote();
+        clickEl(h.actionBtn("next"));
+        const note3 = await smallOpen;
+        note3.onApply("Smaller region");
+      } else {
+        assert.equal(reselectBtn.textContent, "js.camera.note.reselect");
+        clickEl(reselectBtn);
+        assert.equal(h.box.hidden, true);
+        pointer(h.layer, "pointerdown", 10, 10);
+        pointer(h.layer, "pointermove", 40, 40);
+        pointer(h.layer, "pointerup", 40, 40);
+        const smallOpen = h.waitNote();
+        clickEl(h.actionBtn("next"));
+        const note3 = await smallOpen;
+        note3.onApply("Smaller region");
+      }
       await flush();
 
       assert.equal(h.attachedSpecs.length, 1);
@@ -385,13 +539,13 @@ for (const mode of ["crop", "full-window"] as const) {
   });
 }
 
-test("PNG at exact CAPTURE_IMAGE_MAX_BYTES limit is accepted", { timeout: 5000 }, async () => {
+test("PNG at exact CAPTURE_IMAGE_MAX_BYTES limit is accepted", async () => {
   assert.equal(CAPTURE_IMAGE_MAX_BYTES, 10 * 1024 * 1024);
   const h = createHarness({ blobSize: () => CAPTURE_IMAGE_MAX_BYTES });
   try {
     h.loadImage();
     const noteReady = h.waitNote();
-    h.full.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
+    clickEl(h.full);
     const note = await noteReady;
     note.onApply("Exact limit");
     await flush();
@@ -402,7 +556,7 @@ test("PNG at exact CAPTURE_IMAGE_MAX_BYTES limit is accepted", { timeout: 5000 }
   } finally { h.overlay.close("test-cleanup"); }
 });
 
-test("bar pointerdown does not start a drag, reselect clears selection, and Escape cancels", { timeout: 5000 }, async () => {
+test("bar pointerdown does not start a drag, Back to edit returns to Step 2, and Escape cancels", async () => {
   const h = createHarness();
   try {
     h.loadImage();
@@ -418,39 +572,212 @@ test("bar pointerdown does not start a drag, reselect clears selection, and Esca
     // Drag-to-crop still works, and clicking .wcam-full mid-drag is a no-op.
     pointer(h.layer, "pointerdown", 10, 10);
     assert.equal(h.layer.getAttribute("data-drag"), "draw");
-    h.full.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
+    clickEl(h.full);
     await flush();
     assert.equal(h.drawCalls.length, 0, "selectFull ignored while dragging");
 
-    const noteReady = h.waitNote();
     pointer(h.layer, "pointermove", 50, 50);
     pointer(h.layer, "pointerup", 50, 50);
-    const note = await noteReady;
     assert.equal(h.box.hidden, false);
+    assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
 
-    // Reselect clears selection and closes the note.
-    const reselectBtn = findByClass(note.content, "pv-rc-reselect");
-    assert.ok(reselectBtn);
-    reselectBtn.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
-    assert.equal(h.box.hidden, true);
+    const noteReady = h.waitNote();
+    clickEl(h.actionBtn("next"));
+    const note = await noteReady;
+
+    // Back to edit closes the note and returns to Step 2 Draw mode preserving selection.
+    const backBtn = findByClass(note.content, "pv-rc-reselect");
+    assert.equal(backBtn?.textContent, "js.capture.annotate.back");
+    clickEl(backBtn!);
+    assert.equal(h.box.hidden, false);
+    assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
     assert.deepEqual(h.noteCloses, ["reselect"]);
 
-    // Escape with no note open closes with cancel.
-    const esc = new Event("keydown", { cancelable: true });
-    Object.assign(esc, { key: "Escape" });
-    h.doc.dispatchEvent(esc);
+    // Escape in Step 2 Draw mode closes with cancel.
+    keydown(h.doc, "Escape");
     assert.deepEqual(h.closedReasons, ["cancel"]);
   } finally { h.overlay.close("test-cleanup"); }
 });
 
-test("full-window button click listener is removed on close()", { timeout: 5000 }, async () => {
+test("Step 2 Draw mode draws strokes without moving selection and composites at natural/DPR scale at Next", async () => {
+  const h = createHarness({
+    view: { innerWidth: 100, innerHeight: 100, devicePixelRatio: 2 },
+    viewport: { width: 100, height: 100 },
+    natural: { width: 200, height: 200 },
+  });
+  try {
+    h.loadImage();
+    pointer(h.layer, "pointerdown", 10, 10);
+    pointer(h.layer, "pointermove", 60, 60);
+    pointer(h.layer, "pointerup", 60, 60);
+
+    const boxPos = { left: h.box.style.left, top: h.box.style.top, width: h.box.style.width, height: h.box.style.height };
+    assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+
+    // Dragging inside selection draws a stroke instead of moving the box
+    pointer(h.layer, "pointerdown", 20, 20);
+    assert.equal(h.layer.getAttribute("data-drag"), null);
+    pointer(h.layer, "pointermove", 40, 30);
+    pointer(h.layer, "pointermove", 50, 50);
+    pointer(h.layer, "pointerup", 50, 50);
+    assert.deepEqual(
+      { left: h.box.style.left, top: h.box.style.top, width: h.box.style.width, height: h.box.style.height },
+      boxPos,
+      "selection box must not move in Draw mode",
+    );
+
+    const noteReady = h.waitNote();
+    clickEl(h.actionBtn("next"));
+    const note = await noteReady;
+
+    const backBtn = findByClass(note.content, "pv-rc-reselect");
+    assert.equal(backBtn?.textContent, "js.capture.annotate.back");
+
+    const exportCanvas = h.exportCanvases().at(-1)!;
+    assert.equal(exportCanvas.width, 100);
+    assert.equal(exportCanvas.height, 100);
+    const ops = exportCanvas.canvasOps;
+    assert.equal(ops[0]?.op, "drawImage");
+    assert.ok(ops.some((o) => o.op === "save"));
+    assert.deepEqual(ops.find((o) => o.op === "rect")?.args, [0, 0, 100, 100]);
+    assert.deepEqual(ops.find((o) => o.op === "scale")?.args, [1, 1]);
+    assert.deepEqual(ops.find((o) => o.op === "translate")?.args, [-20, -20]);
+    // Natural size is 2x display size -> default width 4 CSS px scales to 8 natural px.
+    assert.ok(ops.some((o) => o.op === "stroke" && o.lineWidth === 8 && o.strokeStyle === "#FF3B30"));
+    assert.ok(ops.some((o) => o.op === "quadraticCurveTo"));
+    assert.equal(ops.at(-1)?.op, "restore");
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("Back to edit preserves selection box, drawn strokes, and note text (Decision (3935)=b)", async () => {
+  const h = createHarness({
+    view: { innerWidth: 100, innerHeight: 100 },
+    viewport: { width: 100, height: 100 },
+    natural: { width: 200, height: 200 },
+  });
+  try {
+    h.loadImage();
+    pointer(h.layer, "pointerdown", 10, 10);
+    pointer(h.layer, "pointermove", 60, 60);
+    pointer(h.layer, "pointerup", 60, 60);
+
+    // Draw first stroke
+    pointer(h.layer, "pointerdown", 20, 20);
+    pointer(h.layer, "pointermove", 50, 50);
+    pointer(h.layer, "pointerup", 50, 50);
+
+    const open1 = h.waitNote();
+    clickEl(h.actionBtn("next"));
+    const note1 = await open1;
+    h.setNoteDraft("Preserved memo");
+
+    // Click Back to edit
+    clickEl(findByClass(note1.content, "pv-rc-reselect")!);
+    assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+    assert.equal(h.box.hidden, false);
+    assert.equal(h.box.style.left, "10px");
+    assert.equal(h.box.style.width, "50px");
+
+    // Next again reopens note with preserved note text AND preserved stroke composited
+    const open2 = h.waitNote();
+    clickEl(h.actionBtn("next"));
+    const note2 = await open2;
+    assert.equal(note2.value, "Preserved memo");
+    const exportCanvas = h.exportCanvases().at(-1)!;
+    assert.equal(exportCanvas.canvasOps.filter((o) => o.op === "stroke").length, 1);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("Adjust region restores move/resize keeping strokes anchored and follows Decision (3948)=c Escape rules", async () => {
+  const h = createHarness({
+    view: { innerWidth: 100, innerHeight: 100 },
+    viewport: { width: 100, height: 100 },
+    natural: { width: 200, height: 200 },
+  });
+  try {
+    h.loadImage();
+    pointer(h.layer, "pointerdown", 10, 10);
+    pointer(h.layer, "pointermove", 50, 50);
+    pointer(h.layer, "pointerup", 50, 50);
+
+    // Draw stroke at (20,20)-(40,40) CSS -> (40,40)-(80,80) natural
+    pointer(h.layer, "pointerdown", 20, 20);
+    pointer(h.layer, "pointermove", 40, 40);
+    pointer(h.layer, "pointerup", 40, 40);
+
+    // Escape while actively drawing a second stroke is swallowed
+    pointer(h.layer, "pointerdown", 25, 25);
+    keydown(h.doc, "Escape");
+    assert.equal(h.closedReasons.length, 0);
+    assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+    pointer(h.layer, "pointerup", 30, 30);
+
+    // Toggle Adjust region -> interior move drag & SE handle resize work
+    clickEl(h.actionBtn("adjust"));
+    assert.equal(h.layer.getAttribute("data-annotate-mode"), "adjust");
+
+    pointer(h.layer, "pointerdown", 30, 30);
+    assert.equal(h.layer.getAttribute("data-drag"), "move");
+    // Escape while host dragging is swallowed
+    keydown(h.doc, "Escape");
+    assert.equal(h.closedReasons.length, 0);
+    assert.equal(h.layer.getAttribute("data-annotate-mode"), "adjust");
+    pointer(h.layer, "pointermove", 40, 40);
+    pointer(h.layer, "pointerup", 40, 40);
+    assert.equal(h.box.style.left, "20px");
+    assert.equal(h.box.style.top, "20px");
+
+    const se = findByAttr(h.box, "data-handle", "se")!;
+    pointer(se, "pointerdown", 60, 60);
+    assert.equal(h.layer.getAttribute("data-drag"), "se");
+    pointer(h.layer, "pointermove", 70, 70);
+    pointer(h.layer, "pointerup", 70, 70);
+    assert.equal(h.box.style.width, "50px");
+    assert.equal(h.box.style.height, "50px");
+
+    // Export still renders strokes anchored in source coordinates while crop shifted to (40, 40) natural
+    const noteReady = h.waitNote();
+    clickEl(h.actionBtn("next"));
+    const note = await noteReady;
+    const exportCanvas = h.exportCanvases().at(-1)!;
+    assert.deepEqual(exportCanvas.canvasOps.find((o) => o.op === "translate")?.args, [-40, -40]);
+    assert.deepEqual(exportCanvas.canvasOps.find((o) => o.op === "moveTo")?.args, [40, 40]);
+
+    // Return to Step 2, enter Adjust, then Escape -> Draw -> Escape -> close("cancel")
+    clickEl(findByClass(note.content, "pv-rc-reselect")!);
+    clickEl(h.actionBtn("adjust"));
+    assert.equal(h.layer.getAttribute("data-annotate-mode"), "adjust");
+    keydown(h.doc, "Escape");
+    assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+    assert.equal(h.closedReasons.length, 0);
+
+    keydown(h.doc, "Escape");
+    assert.deepEqual(h.closedReasons, ["cancel"]);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("close() removes .pv-rc-draw-canvas, .pv-rc-atoolbar, and all listeners", () => {
   const h = createHarness();
   h.loadImage();
+  pointer(h.layer, "pointerdown", 10, 10);
+  pointer(h.layer, "pointermove", 50, 50);
+  pointer(h.layer, "pointerup", 50, 50);
+
+  assert.ok(findByClass(h.layer, "pv-rc-draw-canvas"));
+  assert.ok(findByClass(h.layer, "pv-rc-atoolbar"));
+  assert.ok(h.doc.listenerCount("keydown") > 0);
+  assert.ok(h.layer.totalListenerCount() > 0);
+  assert.ok(h.view.listenerCount() > 0);
   assert.equal(h.full.listenerCount("click"), 1);
+
   h.overlay.close("cancel");
+
+  assert.equal(findByClass(h.layer, "pv-rc-draw-canvas"), null);
+  assert.equal(findByClass(h.layer, "pv-rc-atoolbar"), null);
+  assert.equal(h.layer.parent, null);
+  assert.equal(h.doc.totalListenerCount(), 0);
+  assert.equal(h.layer.totalListenerCount(), 0);
+  assert.equal(h.view.listenerCount(), 0);
   assert.equal(h.full.listenerCount("click"), 0);
-  h.full.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
-  await flush();
-  assert.equal(h.drawCalls.length, 0);
-  assert.equal(h.getNote(), null);
+  assert.equal(h.closeBtn.listenerCount("click"), 0);
 });

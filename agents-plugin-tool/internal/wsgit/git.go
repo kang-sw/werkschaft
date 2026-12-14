@@ -1,11 +1,15 @@
 package wsgit
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsexec"
 )
@@ -14,10 +18,32 @@ const (
 	DiffModeFull     = "full"
 	DiffModeStat     = "stat"
 	DiffModeNameOnly = "name_only"
+
+	streamStderrCap = 8 << 10
+	streamWaitDelay = 300 * time.Millisecond
 )
+
+// ErrStopStream is returned by a StreamRunner consumer to stop reading early
+// without treating the intentional termination of git as an error.
+var ErrStopStream = errors.New("wsgit: stop stream")
 
 type Runner interface {
 	RunGit(ctx context.Context, root string, args ...string) ([]byte, error)
+}
+
+// StreamRunner streams a git command's stdout to consume while keeping
+// diagnostics bounded and stopping git promptly on cancellation or early stop.
+type StreamRunner interface {
+	Runner
+	StreamGit(ctx context.Context, root string, consume func(io.Reader) error, args ...string) error
+}
+
+// StdinStreamRunner is a StreamRunner that can also feed stdin to git, so
+// callers pass long revision lists (git log --stdin) without hitting the
+// Windows ~32 KB command-line limit.
+type StdinStreamRunner interface {
+	StreamRunner
+	StreamGitStdin(ctx context.Context, root string, stdin io.Reader, consume func(io.Reader) error, args ...string) error
 }
 
 // ExecRunner runs the user's git. Environ, when set, is the base
@@ -30,9 +56,14 @@ type ExecRunner struct {
 	Env     []string
 	// Output optionally controls command execution and output collection.
 	Output func(context.Context, *exec.Cmd, []string) ([]byte, error)
+	// Stream optionally controls streaming command execution. StreamGit builds
+	// cmd with a child context whose cancel func is passed alongside cmd so the
+	// hook can terminate git on ErrStopStream while distinguishing caller ctx
+	// cancellation.
+	Stream func(context.Context, context.CancelFunc, *exec.Cmd, []string, func(io.Reader) error) error
 }
 
-func (r ExecRunner) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+func (r ExecRunner) buildCmd(ctx context.Context, root string, args []string) *exec.Cmd {
 	argv := append([]string{"-C", root}, args...)
 	var cmd *exec.Cmd
 	if r.Environ != nil {
@@ -52,14 +83,128 @@ func (r ExecRunner) RunGit(ctx context.Context, root string, args ...string) ([]
 			cmd.Env = append(os.Environ(), r.Env...)
 		}
 	}
+	return cmd
+}
+
+func (r ExecRunner) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	cmd := r.buildCmd(ctx, root, args)
 	if r.Output != nil {
 		return r.Output(ctx, cmd, args)
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			cause := err
+			if !errors.Is(err, ctxErr) {
+				cause = fmt.Errorf("%w (%w)", err, ctxErr)
+			}
+			// Omit partial stdout/stderr on cancellation or deadline so a
+			// canceled large scan cannot embed megabytes of output in the error.
+			return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), cause)
+		}
 		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return out, nil
+}
+
+// StreamGit runs git with args, streaming stdout to consume. Returning
+// ErrStopStream from consume stops git early and returns nil unless ctx was
+// already canceled or expired.
+func (r ExecRunner) StreamGit(ctx context.Context, root string, consume func(io.Reader) error, args ...string) error {
+	return r.StreamGitStdin(ctx, root, nil, consume, args...)
+}
+
+// StreamGitStdin is StreamGit with stdin fed to git; a nil stdin reads from
+// the null device exactly as StreamGit does.
+func (r ExecRunner) StreamGitStdin(ctx context.Context, root string, stdin io.Reader, consume func(io.Reader) error, args ...string) error {
+	if consume == nil {
+		consume = func(rd io.Reader) error {
+			_, err := io.Copy(io.Discard, rd)
+			return err
+		}
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := r.buildCmd(runCtx, root, args)
+	cmd.Stdin = stdin
+	if r.Stream != nil {
+		return r.Stream(ctx, cancel, cmd, args, consume)
+	}
+	return runStreamDefault(ctx, cancel, cmd, args, consume)
+}
+
+type limitedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if room := b.limit - b.buf.Len(); room > 0 {
+		if len(p) > room {
+			b.buf.Write(p[:room])
+		} else {
+			b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string { return b.buf.String() }
+
+func runStreamDefault(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, args []string, consume func(io.Reader) error) error {
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = streamWaitDelay
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer pr.Close()
+
+	stderr := &limitedBuffer{limit: streamStderrCap}
+	cmd.Stdout = pw
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		_ = pw.Close()
+		cause := err
+		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+			cause = fmt.Errorf("%w (%w)", err, ctxErr)
+		}
+		return fmt.Errorf("git %s: %w", strings.Join(args, " "), cause)
+	}
+	_ = pw.Close()
+
+	consumeErr := consume(pr)
+	earlyStop := errors.Is(consumeErr, ErrStopStream) && ctx.Err() == nil
+	if consumeErr != nil {
+		cancel()
+	}
+	_ = pr.Close()
+	waitErr := cmd.Wait()
+
+	if earlyStop {
+		return nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		cause := ctxErr
+		if waitErr != nil {
+			cause = waitErr
+			if !errors.Is(waitErr, ctxErr) {
+				cause = fmt.Errorf("%w (%w)", waitErr, ctxErr)
+			}
+		}
+		return fmt.Errorf("git %s: %w", strings.Join(args, " "), cause)
+	}
+	if consumeErr != nil {
+		return consumeErr
+	}
+	if waitErr != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), waitErr, msg)
+		}
+		return fmt.Errorf("git %s: %w", strings.Join(args, " "), waitErr)
+	}
+	return nil
 }
 
 // Verifier is an optional structural hook Client.Commit invokes after staging

@@ -232,7 +232,7 @@ func (f *werkDaemonFixture) cleanupHolders() {
 					t.Errorf("close fixture owner lock: %v", err)
 				}
 			}()
-			wstestutil.WaitFor(t, 30*time.Second, "fixture Core owner release", func() (bool, string) {
+			wstestutil.Wait(t, "fixture Core owner release", func() (bool, string) {
 				ok, err := lock.TryLock()
 				if err != nil {
 					t.Fatalf("acquire fixture owner lock: %v", err)
@@ -477,9 +477,13 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 func (f *werkDaemonFixture) run0511(binary, id string, job execjob.HostedView) {
 	t := f.t
 	t.Helper()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestWerk0511DowngradeFixture$", "-test.v", "-test.timeout="+time.Until(wstestutil.Deadline(t, 15*time.Second)).String())
+	// The release binary's own -test.timeout ends inside this context so it
+	// reports its timeout before the context kills it.
+	deadline, _ := ctx.Deadline()
+	childTimeout := (time.Until(deadline) * 3 / 4).Round(time.Millisecond)
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestWerk0511DowngradeFixture$", "-test.v", "-test.timeout="+childTimeout.String())
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "WS_WERK_0511_") {
 			cmd.Env = append(cmd.Env, entry)

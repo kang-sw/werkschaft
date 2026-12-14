@@ -3,6 +3,7 @@ package wswhiteboard
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,6 +75,216 @@ func askKind(item Item) string {
 	default:
 		return "ack"
 	}
+}
+
+// cloneTimelineParts deep-copies parts so no slice, map or pointer is shared
+// with the source; nil and empty collections keep their nil-ness.
+func cloneTimelineParts(parts []timelinePart) []timelinePart {
+	if parts == nil {
+		return nil
+	}
+	out := make([]timelinePart, len(parts))
+	for i, p := range parts {
+		p.Rows = cloneTimelineRows(p.Rows)
+		out[i] = p
+	}
+	return out
+}
+
+func cloneTimelineRows(rows []timelineRow) []timelineRow {
+	if rows == nil {
+		return nil
+	}
+	out := make([]timelineRow, len(rows))
+	for i, r := range rows {
+		r.Page = cloneEntryPage(r.Page)
+		r.Item = cloneItemViewPtr(r.Item)
+		r.Created = cloneTimelineRows(r.Created)
+		r.Inputs = cloneInputHeaders(r.Inputs)
+		out[i] = r
+	}
+	return out
+}
+
+func cloneInputHeaders(in []inputHeader) []inputHeader {
+	if in == nil {
+		return nil
+	}
+	out := make([]inputHeader, len(in))
+	for i, h := range in {
+		h.ChipIDs = slices.Clone(h.ChipIDs)
+		h.Chips = slices.Clone(h.Chips)
+		out[i] = h
+	}
+	return out
+}
+
+func cloneEntryPage(p EntryPage) EntryPage {
+	if p.Runs != nil {
+		runs := make([]EntryRun, len(p.Runs))
+		for i, r := range p.Runs {
+			r.Entry = cloneEntryView(r.Entry)
+			if r.Systems != nil {
+				systems := make([]EntryView, len(r.Systems))
+				for j := range r.Systems {
+					systems[j] = cloneEntryView(r.Systems[j])
+				}
+				r.Systems = systems
+			}
+			runs[i] = r
+		}
+		p.Runs = runs
+	}
+	return p
+}
+
+func cloneEntryView(v EntryView) EntryView {
+	v.Entry = cloneEntryExact(v.Entry)
+	if v.Diff != nil {
+		d := *v.Diff
+		d.edits = slices.Clone(d.edits)
+		v.Diff = &d
+	}
+	if v.PairedReply != nil {
+		pr := cloneEntryView(*v.PairedReply)
+		v.PairedReply = &pr
+	}
+	v.Item = cloneItemViewPtr(v.Item)
+	return v
+}
+
+// cloneEntryExact is Entry.clone that also keeps empty-but-present payloads
+// non-nil, so a cloned view stays reflect.DeepEqual to its source.
+func cloneEntryExact(e Entry) Entry {
+	c := e.clone()
+	keep := func(src json.RawMessage, dst *json.RawMessage) {
+		if src != nil && *dst == nil {
+			*dst = json.RawMessage{}
+		}
+	}
+	keep(e.TopicState, &c.TopicState)
+	keep(e.BoardNotice, &c.BoardNotice)
+	keep(e.AgentEvent, &c.AgentEvent)
+	keep(e.TopicRelation, &c.TopicRelation)
+	keep(e.WaitingOn, &c.WaitingOn)
+	keep(e.UnblockedReceipt, &c.UnblockedReceipt)
+	keep(e.Inputs, &c.Inputs)
+	if e.unknown != nil && c.unknown == nil {
+		c.unknown = map[string]json.RawMessage{}
+	}
+	return c
+}
+
+func cloneItemView(iv ItemView) ItemView {
+	iv.Options = slices.Clone(iv.Options)
+	iv.Links = slices.Clone(iv.Links)
+	if iv.AnswerClock != nil {
+		c := *iv.AnswerClock
+		iv.AnswerClock = &c
+	}
+	if iv.ReaskClock != nil {
+		c := *iv.ReaskClock
+		iv.ReaskClock = &c
+	}
+	return iv
+}
+
+func cloneItemViewPtr(p *ItemView) *ItemView {
+	if p == nil {
+		return nil
+	}
+	c := cloneItemView(*p)
+	return &c
+}
+
+func cloneAskGroups(groups []askGroup) []askGroup {
+	if groups == nil {
+		return nil
+	}
+	out := make([]askGroup, len(groups))
+	for i, g := range groups {
+		if g.Asks != nil {
+			asks := make([]openAsk, len(g.Asks))
+			for j, a := range g.Asks {
+				a.Item = cloneItemView(a.Item)
+				asks[j] = a
+			}
+			g.Asks = asks
+		}
+		out[i] = g
+	}
+	return out
+}
+
+// estimateTimelineBytes approximates a cached view's residency: fixed
+// per-node overheads plus the variable text and payload bytes it holds.
+func estimateTimelineBytes(parts []timelinePart, asks []askGroup) int {
+	n := 128
+	for i := range parts {
+		n += 128 + estimateRowsBytes(parts[i].Rows)
+	}
+	for _, g := range asks {
+		n += 64
+		for j := range g.Asks {
+			a := &g.Asks[j]
+			n += 256 + estimateItemBytes(&a.Item) + len(a.PreviousQuote) + len(a.Entry) + len(a.Reasked)
+		}
+	}
+	return n
+}
+
+func estimateRowsBytes(rows []timelineRow) int {
+	n := 0
+	for i := range rows {
+		r := &rows[i]
+		n += 256 + len(r.Key) + estimateItemBytes(r.Item) + estimateRowsBytes(r.Created)
+		for _, h := range r.Inputs {
+			n += 128 + len(h.InboxID) + len(h.Excerpt)
+			for _, id := range h.ChipIDs {
+				n += 16 + len(id)
+			}
+			for _, c := range h.Chips {
+				n += 32 + len(c.ID) + len(c.Answer)
+			}
+		}
+		for _, run := range r.Page.Runs {
+			n += estimateEntryViewBytes(&run.Entry)
+			for j := range run.Systems {
+				n += estimateEntryViewBytes(&run.Systems[j])
+			}
+		}
+	}
+	return n
+}
+
+func estimateEntryViewBytes(v *EntryView) int {
+	e := &v.Entry
+	n := 384 + len(e.ID) + len(e.Text) + len(e.TopicState) + len(e.BoardNotice) + len(e.AgentEvent) +
+		len(e.TopicRelation) + len(e.WaitingOn) + len(e.UnblockedReceipt) + len(e.Inputs)
+	for key, raw := range e.unknown {
+		n += len(key) + len(raw)
+	}
+	if v.Diff != nil {
+		n += 64 + len(v.Diff.old) + 48*len(v.Diff.edits)
+	}
+	if v.PairedReply != nil {
+		n += estimateEntryViewBytes(v.PairedReply)
+	}
+	return n + estimateItemBytes(v.Item)
+}
+
+func estimateItemBytes(iv *ItemView) int {
+	if iv == nil {
+		return 0
+	}
+	n := 256 + len(iv.Title) + len(iv.Rationale) + len(iv.Answer) + len(iv.AnswerQuote) + len(iv.RecText) + len(iv.AnswerText)
+	for _, o := range iv.Options {
+		n += 48 + len(o.Text)
+	}
+	for _, l := range iv.Links {
+		n += 16 + len(l)
+	}
+	return n
 }
 
 func boardInputs(st *State) map[int][]inputHeader {

@@ -86,7 +86,9 @@
       const [kind, name] = target.value.split(":");
       const bundle = kind === "bundle" && M.findBundle(view, name);
       size.disabled = kind === "none" || kind === "inherit" || (kind === "caller" && name === "" && d.kind !== "caller") || (kind === "bundle" && !bundle?.slots);
-      if (badge) TB.syncRef(badge, host.S, kind === "bundle" ? name : "", size.disabled || size.value === "*" ? "" : size.value);
+      const pinned = !size.disabled && size.value !== "*" ? size.value : "";
+      const effectiveSize = bundle && bundle.slots ? (pinned || (selector && selector !== "*" ? selector : "")) : "";
+      if (badge) TB.syncRef(badge, host.S, kind === "bundle" ? name : "", effectiveSize, bundle || null);
     }
     sync();
     function commit(sizeChanged) {
@@ -247,7 +249,8 @@
     function syncHint() {
       const v = targetSel.value;
       const d = v && host.S.view ? M.decode(v, host.S.view) : null;
-      if (badge) TB.syncRef(badge, host.S, d && d.kind === "bundle" ? d.name : "", "");
+      const bundle = d && d.kind === "bundle" ? M.findBundle(host.S.view, d.name) : null;
+      if (badge) TB.syncRef(badge, host.S, d && d.kind === "bundle" ? d.name : "", "", bundle || null);
       if (!v) hint.textContent = tr(host.S.scope === "project" ? "js.settings.tier_routing.group.caller_project_hint" : "js.settings.tier_routing.group.caller_hint");
       else hint.textContent = tr("js.settings.tier_routing.group.target_hint", v);
     }

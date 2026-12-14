@@ -186,8 +186,9 @@ func TestCompanionBrainUnreadRailSSE(t *testing.T) {
 	if testing.Short() {
 		t.Skip("repeated SSE settling windows")
 	}
-	f := startPageFixture(t, func(*DaemonOptions) {})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
+	})
 	setCompanionConfig(f.d, CompanionConfig{Enabled: true, Director: "off", Pack: "default"})
 	rail := openSSE(t, f.base+"/rail/events")
 	initial, _ := collect(rail)

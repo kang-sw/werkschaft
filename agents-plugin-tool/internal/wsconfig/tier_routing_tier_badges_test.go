@@ -12,6 +12,19 @@ import (
 	"testing"
 )
 
+func TestTierRoutingTierBadgesValidColor(t *testing.T) {
+	for _, good := range []string{"#000000", "#ffffff", "#FFFFFF", "#aB09Ff"} {
+		if !ValidTierBadgeColor(good) {
+			t.Errorf("ValidTierBadgeColor(%q) = false, want true", good)
+		}
+	}
+	for _, bad := range []string{"", "ffffff", "#fff", "#fffffff", "#gggggg", "red", "#12345g", " #ffffff"} {
+		if ValidTierBadgeColor(bad) {
+			t.Errorf("ValidTierBadgeColor(%q) = true, want false", bad)
+		}
+	}
+}
+
 func TestTierRoutingTierBadgesParseAndRead(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -25,11 +38,11 @@ func TestTierRoutingTierBadgesParseAndRead(t *testing.T) {
 		{"inherit only omitted", `{"multi":{"small":{"mode":"inherit"},"medium":{"mode":"inherit"}}}`, TierRoutingTierBadges{}},
 		{
 			"normalized mixed modes",
-			`{"multi":{"small":{"mode":"harness"},"medium":{"mode":"custom","text":"M2","color":"#aB09Ff"},"large":{"mode":"inherit"}},"empty":{}}`,
+			`{"multi":{"small":{"mode":"harness"},"medium":{"mode":"custom","color":"#aB09Ff"},"large":{"mode":"inherit"}},"empty":{}}`,
 			TierRoutingTierBadges{
 				"multi": {
 					"small":  {Mode: "harness"},
-					"medium": {Mode: "custom", Text: "M2", Color: "#aB09Ff"},
+					"medium": {Mode: "custom", Color: "#aB09Ff"},
 				},
 			},
 		},
@@ -56,30 +69,32 @@ func TestTierRoutingTierBadgesParseAndRead(t *testing.T) {
 		`{"bad":{"small":{"Mode":"harness"}}}`,
 		`{"bad":{"small":{"mode":"Harness"}}}`,
 		`{"bad":{"small":{"mode":"Inherit"}}}`,
-		`{"bad":{"small":{"mode":"Custom","text":"AB","color":"#ffffff"}}}`,
+		`{"bad":{"small":{"mode":"Custom","color":"#ffffff"}}}`,
 		`{"bad":{"small":{"mode":null}}}`,
 		`{"bad":{"small":{"mode":123}}}`,
 		`{"bad":{"small":{"mode":"other"}}}`,
 		`{"bad":{"small":{"mode":"harness","future":1}}}`,
 		`{"bad":{"small":{"mode":"harness","text":null}}}`,
-		`{"bad":{"small":{"mode":"harness","color":null}}}`,
 		`{"bad":{"small":{"mode":"harness","text":""}}}`,
+		`{"bad":{"small":{"mode":"harness","text":"AB"}}}`,
+		`{"bad":{"small":{"mode":"harness","color":null}}}`,
+		`{"bad":{"small":{"mode":"harness","color":"#ffffff"}}}`,
 		`{"bad":{"small":{"mode":"inherit","text":null}}}`,
 		`{"bad":{"small":{"mode":"inherit","color":null}}}`,
+		`{"bad":{"small":{"mode":"inherit","color":"#ffffff"}}}`,
 		`{"bad":{"small":{"mode":"inherit","text":"AB","color":"#ffffff"}}}`,
 		`{"bad":{"small":{"mode":"custom"}}}`,
 		`{"bad":{"small":{"mode":"custom","text":"AB"}}}`,
-		`{"bad":{"small":{"mode":"custom","color":"#ffffff"}}}`,
-		`{"bad":{"small":{"mode":"custom","Text":"AB","color":"#ffffff"}}}`,
-		`{"bad":{"small":{"mode":"custom","text":"AB","Color":"#ffffff"}}}`,
-		`{"bad":{"small":{"mode":"custom","text":null,"color":"#ffffff"}}}`,
-		`{"bad":{"small":{"mode":"custom","text":"AB","color":null}}}`,
-		`{"bad":{"small":{"mode":"custom","text":"A","color":"#ffffff"}}}`,
-		`{"bad":{"small":{"mode":"custom","text":"ABC","color":"#ffffff"}}}`,
-		`{"bad":{"small":{"mode":"custom","text":"A!","color":"#ffffff"}}}`,
-		`{"bad":{"small":{"mode":"custom","text":"AB","color":"red"}}}`,
-		`{"bad":{"small":{"mode":"custom","text":"AB","color":"#fff"}}}`,
-		`{"bad":{"small":{"mode":"custom","text":"AB","color":"#ffffff","future":1}}}`,
+		`{"bad":{"small":{"mode":"custom","text":"AB","color":"#ffffff"}}}`,
+		`{"bad":{"small":{"mode":"custom","text":"","color":"#ffffff"}}}`,
+		`{"bad":{"small":{"mode":"custom","Color":"#ffffff"}}}`,
+		`{"bad":{"small":{"mode":"custom","color":null}}}`,
+		`{"bad":{"small":{"mode":"custom","color":123}}}`,
+		`{"bad":{"small":{"mode":"custom","color":"red"}}}`,
+		`{"bad":{"small":{"mode":"custom","color":"#fff"}}}`,
+		`{"bad":{"small":{"mode":"custom","color":"#gggggg"}}}`,
+		`{"bad":{"small":{"mode":"custom","color":"#1234567"}}}`,
+		`{"bad":{"small":{"mode":"custom","color":"#ffffff","future":1}}}`,
 	} {
 		if got, err := ParseTierRoutingTierBadges(json.RawMessage(bad)); err == nil {
 			t.Errorf("accepted invalid %s -> %+v", bad, got)
@@ -91,8 +106,14 @@ func TestTierRoutingTierBadgesParseAndRead(t *testing.T) {
 			"small": {"mode":"harness","text":"stale","future":1},
 			"medium": {"mode":"custom","text":"A9","color":"#FFFFFF","future":true},
 			"large": {"mode":"inherit"},
-			"xlarge": {"mode":"custom","text":"!","color":"#ffffff"},
+			"xlarge": {"mode":"custom","text":"!","color":"#abcdef"},
 			"huge": {"mode":"harness"}
+		},
+		"dropcustom": {
+			"small": {"mode":"custom","text":"AB"},
+			"medium": {"mode":"custom","color":"red"},
+			"large": {"mode":"custom","color":"#fff"},
+			"xlarge": {"mode":"custom","color":123}
 		},
 		"Bad": {"small":{"mode":"harness"}},
 		"onlybad": {"small":{"mode":"bogus"},"medium":null},
@@ -101,7 +122,8 @@ func TestTierRoutingTierBadgesParseAndRead(t *testing.T) {
 	wantRead := TierRoutingTierBadges{
 		"good": {
 			"small":  {Mode: "harness"},
-			"medium": {Mode: "custom", Text: "A9", Color: "#FFFFFF"},
+			"medium": {Mode: "custom", Color: "#FFFFFF"},
+			"xlarge": {Mode: "custom", Color: "#abcdef"},
 		},
 	}
 	if got := ReadTierRoutingTierBadges(raw); !reflect.DeepEqual(got, wantRead) {
@@ -165,6 +187,15 @@ func TestTierRoutingTierBadgesValidateStoreAndPrune(t *testing.T) {
 	if _, ok := structured[ItemAgentTierRoutingTierBadges]; !ok {
 		t.Fatal("failed store mutated structured")
 	}
+	if err := StoreTierRoutingTierBadges(structured, json.RawMessage(`{"multi":{"small":{"mode":"custom","text":"AB","color":"#aB09Ff"}}}`)); !errors.Is(err, ErrTierRoutingWrite) {
+		t.Fatalf("legacy text store err=%v", err)
+	}
+	if err := StoreTierRoutingTierBadges(structured, json.RawMessage(`{"multi":{"small":{"mode":"custom","color":"#aB09Ff"},"medium":{"mode":"inherit"}}}`)); err != nil {
+		t.Fatalf("store custom: %v", err)
+	}
+	if storedCustom, err := ParseTierRoutingTierBadges(structured[ItemAgentTierRoutingTierBadges]); err != nil || storedCustom["multi"]["small"] != (TierRoutingTierBadge{Mode: "custom", Color: "#aB09Ff"}) {
+		t.Fatalf("normalized custom stored=%s err=%v", structured[ItemAgentTierRoutingTierBadges], err)
+	}
 	if err := StoreTierRoutingTierBadges(structured, json.RawMessage(`{"multi":{"small":{"mode":"inherit"}}}`)); err != nil {
 		t.Fatalf("inherit-only store: %v", err)
 	}
@@ -205,7 +236,7 @@ func TestTierRoutingTierBadgesSyncAndOldWriterT0(t *testing.T) {
 		t.Fatalf("no-op rewrote raw bytes: got=%s want=%s", cfg[ItemAgentTierRoutingTierBadges], rawNoop)
 	}
 
-	tierBadges := `{"old":{"small":{"mode":"custom","text":"OL","color":"#123456","future":42}},"new":{"small":{"mode":"harness"}},"kept":{"small":{"mode":"harness","future":7},"medium":{"mode":"custom","text":"MD","color":"#ffffff"}},"orphan":{"small":{"mode":"harness"}}}`
+	tierBadges := `{"old":{"small":{"mode":"custom","text":"OL","color":"#123456","future":42}},"new":{"small":{"mode":"harness"}},"kept":{"small":{"mode":"harness","future":7},"medium":{"mode":"custom","color":"#ffffff"}},"orphan":{"small":{"mode":"harness"}}}`
 	bundleBadges := `{"old":{"text":"OB","color":"#123456","future":1},"kept":{"text":"KB","color":"#000000"},"orphan":{"text":"OR","color":"#ffffff"}}`
 	cfg = map[string]json.RawMessage{
 		ItemAgentTierRouting:           json.RawMessage(multiNext),
@@ -218,6 +249,13 @@ func TestTierRoutingTierBadgesSyncAndOldWriterT0(t *testing.T) {
 	if json.Unmarshal(cfg[ItemAgentTierRoutingTierBadges], &gotAny) != nil || json.Unmarshal([]byte(wantTier), &wantAny) != nil || !reflect.DeepEqual(gotAny, wantAny) {
 		t.Fatalf("sync/rename tier=%s want=%s", cfg[ItemAgentTierRoutingTierBadges], wantTier)
 	}
+	wantSyncedRead := TierRoutingTierBadges{
+		"new":  {"small": {Mode: "custom", Color: "#123456"}},
+		"kept": {"small": {Mode: "harness"}},
+	}
+	if gotRead := ReadTierRoutingTierBadges(cfg[ItemAgentTierRoutingTierBadges]); !reflect.DeepEqual(gotRead, wantSyncedRead) {
+		t.Fatalf("read synced legacy=%+v want=%+v", gotRead, wantSyncedRead)
+	}
 	if !strings.Contains(string(cfg[ItemAgentTierRoutingBadges]), `"future":1`) {
 		t.Fatalf("sibling bundle badge lost unknown field: %s", cfg[ItemAgentTierRoutingBadges])
 	}
@@ -227,7 +265,7 @@ func TestTierRoutingTierBadgesSyncAndOldWriterT0(t *testing.T) {
 	nextRecreatedSlot := `{"bundles":{"b":{"slots":{"small":{"harness":"codex","model":"m"},"medium":{"harness":"claude","model":"m"}}}}}`
 	cfg = map[string]json.RawMessage{
 		ItemAgentTierRouting:           json.RawMessage(nextRecreatedSlot),
-		ItemAgentTierRoutingTierBadges: json.RawMessage(`{"b":{"small":{"mode":"harness","future":3},"medium":{"mode":"custom","text":"ST","color":"#123456"}},"recreated":{"small":{"mode":"harness"}}}`),
+		ItemAgentTierRoutingTierBadges: json.RawMessage(`{"b":{"small":{"mode":"harness","future":3},"medium":{"mode":"custom","color":"#123456"}},"recreated":{"small":{"mode":"harness"}}}`),
 	}
 	SyncTierRoutingBadges(cfg, json.RawMessage(priorOldRemovedSlot), nil)
 	wantRecreated := `{"b":{"small":{"mode":"harness","future":3}}}`
@@ -278,7 +316,7 @@ func TestTierRoutingTierBadgesWritersSnapshotAndRevision(t *testing.T) {
 	r := NewResolver(opts, nil, nil, nil)
 	old := json.RawMessage(`{"bundles":{"old":{"slots":{"small":{"harness":"codex","model":"m"},"medium":{"harness":"claude","model":"m"}}},"legacy":{"harness":"codex","model":"m"}}}`)
 	next := json.RawMessage(`{"bundles":{"new":{"slots":{"small":{"harness":"codex","model":"m"},"medium":{"harness":"claude","model":"m"}}},"legacy":{"harness":"codex","model":"m"}}}`)
-	oldTier := json.RawMessage(`{"old":{"small":{"mode":"custom","text":"AB","color":"#123456"},"medium":{"mode":"inherit"}}}`)
+	oldTier := json.RawMessage(`{"old":{"small":{"mode":"custom","color":"#123456"},"medium":{"mode":"inherit"}}}`)
 	load := func() Config {
 		t.Helper()
 		cfg, _, err := ReadStoredConfig(opts, ScopeGlobal)
@@ -291,11 +329,14 @@ func TestTierRoutingTierBadgesWritersSnapshotAndRevision(t *testing.T) {
 	if err := r.SetStructured(ItemAgentTierRouting, old, ScopeGlobal); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.SetStructured(ItemAgentTierRoutingTierBadges, json.RawMessage(`{"old":{"small":{"mode":"custom","text":"AB","color":"#123456"}}}`), ScopeGlobal); !errors.Is(err, ErrTierRoutingWrite) {
+		t.Fatalf("accepted legacy text write err=%v", err)
+	}
 	if err := r.SetStructured(ItemAgentTierRoutingTierBadges, oldTier, ScopeGlobal); err != nil {
 		t.Fatal(err)
 	}
 	// Direct write normalized out inherit.
-	if got := ReadTierRoutingTierBadges(load().StructuredOverrides[ItemAgentTierRoutingTierBadges]); len(got["old"]) != 1 || got["old"]["small"].Text != "AB" {
+	if got := ReadTierRoutingTierBadges(load().StructuredOverrides[ItemAgentTierRoutingTierBadges]); len(got["old"]) != 1 || got["old"]["small"] != (TierRoutingTierBadge{Mode: "custom", Color: "#123456"}) {
 		t.Fatalf("normalized direct write=%+v", got)
 	}
 	for _, scope := range []Scope{ScopeProject, ScopeRepo, ScopeSession} {
@@ -334,7 +375,7 @@ func TestTierRoutingTierBadgesWritersSnapshotAndRevision(t *testing.T) {
 	if err := r.SetGlobalTierRoutingWithBadgesIf(next, json.RawMessage(`{"new":{"text":"NW","color":"#000000"}}`), nil, &TierBundleRename{"old", "new"}, TierRoutingAt(rev)); err != nil {
 		t.Fatal(err)
 	}
-	if got := ReadTierRoutingTierBadges(load().StructuredOverrides[ItemAgentTierRoutingTierBadges]); got["new"]["small"].Text != "AB" {
+	if got := ReadTierRoutingTierBadges(load().StructuredOverrides[ItemAgentTierRoutingTierBadges]); got["new"]["small"] != (TierRoutingTierBadge{Mode: "custom", Color: "#123456"}) {
 		t.Fatalf("nil tierBadges did not preserve synced rename=%+v", got)
 	}
 	before = load()
@@ -400,7 +441,7 @@ func TestTierRoutingTierBadgesWritersSnapshotAndRevision(t *testing.T) {
 	if len(snapBadges) != 1 || snapBadges["multi"].Text != "MB" {
 		t.Fatalf("snapshot badges=%+v", snapBadges)
 	}
-	if len(snapTierBadges) != 1 || len(snapTierBadges["multi"]) != 1 || snapTierBadges["multi"]["small"].Text != "MM" {
+	if len(snapTierBadges) != 1 || len(snapTierBadges["multi"]) != 1 || snapTierBadges["multi"]["small"] != (TierRoutingTierBadge{Mode: "custom", Color: "#112233"}) {
 		t.Fatalf("snapshot tierBadges=%+v", snapTierBadges)
 	}
 	if wrap := GlobalTierRoutingBadges(opts); !reflect.DeepEqual(wrap, snapBadges) {
@@ -425,7 +466,7 @@ func TestTierRoutingTierBadgesWritersSnapshotAndRevision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadTierRoutingStored global: %v", err)
 	}
-	wantStoredTier := TierRoutingTierBadges{"multi": {"small": {Mode: "custom", Text: "MM", Color: "#112233"}}}
+	wantStoredTier := TierRoutingTierBadges{"multi": {"small": {Mode: "custom", Color: "#112233"}}}
 	if !reflect.DeepEqual(storedGlobal.TierBadges, wantStoredTier) || storedGlobal.Revision != TierRoutingRevision(cfg) {
 		t.Fatalf("stored global=%+v", storedGlobal)
 	}
@@ -435,5 +476,87 @@ func TestTierRoutingTierBadgesWritersSnapshotAndRevision(t *testing.T) {
 	}
 	if storedProject.TierBadges != nil {
 		t.Fatalf("project scope populated TierBadges=%+v", storedProject.TierBadges)
+	}
+}
+
+func TestTierRoutingTierBadgesRawOnDiskPreservedAcrossRoutingOnlySaveAndRename(t *testing.T) {
+	t.Parallel()
+	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), ProjectRoot: t.TempDir()}
+	r := NewResolver(opts, nil, nil, nil)
+	path, err := r.StructuredScopePath(ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	initialRouting := json.RawMessage(`{"bundles":{"a":{"slots":{"small":{"harness":"codex","model":"m1"}}},"b":{"slots":{"small":{"harness":"claude","model":"m1"}}}}}`)
+	rawTierBadges := json.RawMessage(`{"a":{"small":{"mode":"custom","color":"#ABCDEF"}},"b":{"small":{"mode":"harness","future":7}}}`)
+	if _, err := updateConfigFile(path, func(cfg *Config) error {
+		cfg.StructuredOverrides = map[string]json.RawMessage{
+			ItemAgentTierRouting:           initialRouting,
+			ItemAgentTierRoutingTierBadges: rawTierBadges,
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	readDiskTierBadges := func() map[string]map[string]map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var disk struct {
+			StructuredOverrides map[string]json.RawMessage `json:"structured_overrides"`
+		}
+		if err := json.Unmarshal(raw, &disk); err != nil {
+			t.Fatal(err)
+		}
+		rawEntry, ok := disk.StructuredOverrides[ItemAgentTierRoutingTierBadges]
+		if !ok {
+			t.Fatalf("missing %s on disk: %s", ItemAgentTierRoutingTierBadges, raw)
+		}
+		var decoded map[string]map[string]map[string]any
+		if err := json.Unmarshal(rawEntry, &decoded); err != nil {
+			t.Fatalf("unmarshal %s: %v (%s)", ItemAgentTierRoutingTierBadges, err, rawEntry)
+		}
+		return decoded
+	}
+
+	// Step 1: Model-only change in bundle a with omitted tier_badges (nil).
+	initialCfg, _, err := ReadStoredConfig(opts, ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelUpdated := json.RawMessage(`{"bundles":{"a":{"slots":{"small":{"harness":"codex","model":"m2"}}},"b":{"slots":{"small":{"harness":"claude","model":"m1"}}}}}`)
+	if err := r.SetGlobalTierRoutingWithBadgesIf(modelUpdated, nil, nil, nil, TierRoutingAt(TierRoutingRevision(initialCfg))); err != nil {
+		t.Fatalf("model-only save: %v", err)
+	}
+	afterModel := readDiskTierBadges()
+	if got := afterModel["a"]["small"]; got["mode"] != "custom" || got["color"] != "#ABCDEF" || len(got) != 2 {
+		t.Fatalf("bundle a raw fields after model-only save = %+v", got)
+	}
+	if got := afterModel["b"]["small"]; got["mode"] != "harness" || got["future"] != float64(7) || len(got) != 2 {
+		t.Fatalf("bundle b raw fields after model-only save = %+v", got)
+	}
+
+	// Step 2: Rename a -> a-renamed with omitted tier_badges (nil).
+	afterModelCfg, _, err := ReadStoredConfig(opts, ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := json.RawMessage(`{"bundles":{"a-renamed":{"slots":{"small":{"harness":"codex","model":"m2"}}},"b":{"slots":{"small":{"harness":"claude","model":"m1"}}}}}`)
+	if err := r.SetGlobalTierRoutingWithBadgesIf(renamed, nil, nil, &TierBundleRename{From: "a", To: "a-renamed"}, TierRoutingAt(TierRoutingRevision(afterModelCfg))); err != nil {
+		t.Fatalf("rename save: %v", err)
+	}
+	afterRename := readDiskTierBadges()
+	if _, stillOld := afterRename["a"]; stillOld {
+		t.Fatalf("old slug a still present after rename: %+v", afterRename)
+	}
+	if got := afterRename["a-renamed"]["small"]; got["mode"] != "custom" || got["color"] != "#ABCDEF" || len(got) != 2 {
+		t.Fatalf("renamed bundle raw fields = %+v", got)
+	}
+	if got := afterRename["b"]["small"]; got["mode"] != "harness" || got["future"] != float64(7) || len(got) != 2 {
+		t.Fatalf("unrelated bundle b raw fields after rename = %+v", got)
 	}
 }

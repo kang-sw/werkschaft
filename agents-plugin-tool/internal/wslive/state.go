@@ -432,6 +432,18 @@ func (st *State) SetAdapter(name string) bool {
 
 var agentIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
+// ClearReplayedCompaction removes a historical start when the replayed
+// command settled without a compact boundary. It changes only the projection,
+// leaving tool batches, usage and ring history intact.
+func (st *State) ClearReplayedCompaction(now int64) bool {
+	if st.compactStartedAt == 0 {
+		return false
+	}
+	st.compactStartedAt, st.compactTrigger = 0, ""
+	st.refreshPhases(now)
+	return true
+}
+
 // Apply applies one event at now (epoch ms). An event that cannot apply
 // returns an error and changes nothing.
 func (st *State) Apply(ev Event, now int64) (Result, error) {

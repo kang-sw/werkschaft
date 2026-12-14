@@ -321,13 +321,16 @@ func (d *Daemon) handleSessionEvents(w http.ResponseWriter, r *http.Request, rep
 	}
 	lang, _ := requestLang(r)
 	only := parseRegionFilter(r.URL.Query().Get("regions"))
+	if only != nil && only[regionRail] {
+		only[railHistorySeqRegion] = true
+	}
 	gitWatch := d.git != nil && s.Project != "" && only.has(regionGit)
 	// The session rail is a render of its own, shared by every session
 	// page, sent over the same stream; its worktree lists are read while
 	// some stream shows it. A page the shell frames (?frame=1) shows no
 	// rail: the shell's own stream carries it (handleRailEvents).
 	var side *pageSource
-	railWatch := only.has(regionRail) && !framedRequest(r)
+	railWatch := (only.has(regionRail) || only.has(railHistorySeqRegion)) && !framedRequest(r)
 	if railWatch {
 		rail := d.railPageSource(lang, requestTheme(r))
 		side = &rail
@@ -1382,7 +1385,7 @@ func sortedRegionNames(regions regionSet) []string {
 	if _, ok := regions[regionMode]; ok {
 		names = append(names, regionMode)
 	}
-	for _, name := range append(sessionRegions(modeLive), regionSessions, regionRail) {
+	for _, name := range append(sessionRegions(modeLive), regionSessions, regionRail, railHistorySeqRegion) {
 		if _, ok := regions[name]; ok {
 			names = append(names, name)
 		}

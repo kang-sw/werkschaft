@@ -402,6 +402,12 @@ func (d *Daemon) Close() {
 		closeStart := time.Now()
 		phaseStart := closeStart
 		close(d.stop)
+		// Before any teardown or the HTTP drain: the agent host stops admitting
+		// new processless starts and cancels in-flight start handshakes, which
+		// would otherwise dial a listener that is about to close.
+		if sh, ok := d.agents.(AgentShutdownHost); ok {
+			sh.BeginShutdown()
+		}
 		d.closeClaudeImport()
 		d.tierBadges.close()
 		d.hudTiers.close()
@@ -431,6 +437,7 @@ func (d *Daemon) Close() {
 		if d.gcDone != nil {
 			<-d.gcDone
 		}
+		d.stopRationaleWarm()
 		if d.lockMetrics != nil {
 			<-d.lockMetrics.done
 			d.lockMetrics.close()
@@ -563,6 +570,9 @@ func (d *Daemon) Close() {
 		d.closeConvIndex()
 		d.closeInsightsReports()
 		d.closeInsights()
+		// After hosted calls (which query it) drained, before SQLite metadata
+		// closes and the lock is released.
+		d.closeRationaleCache()
 		if d.meta != nil {
 			if err := d.meta.Close(); err != nil {
 				fmt.Fprintf(d.log, "dashboard: metadata store close: %v\n", err)

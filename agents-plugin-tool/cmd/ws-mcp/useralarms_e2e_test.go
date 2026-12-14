@@ -121,7 +121,7 @@ type alarmE2EFixture struct {
 
 func alarmE2EReceive[T any](t *testing.T, what string, ch <-chan T) T {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case v := <-ch:
@@ -173,7 +173,7 @@ func newAlarmE2E(t *testing.T) *alarmE2EFixture {
 	})
 	f.base = fmt.Sprintf("http://127.0.0.1:%d", f.daemon.Endpoint().Port)
 	f.runner.SetEndpoint(f.base)
-	f.client = &http.Client{Timeout: time.Until(wstestutil.Deadline(t, 30*time.Second))}
+	f.client = &http.Client{Timeout: time.Until(wstestutil.WaitDeadline(t))}
 	resp := f.http(http.MethodPost, "/auth/cookie", "", false)
 	var cookie struct{ Name, Value string }
 	f.decode(resp, &cookie, http.StatusOK)

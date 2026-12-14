@@ -152,7 +152,7 @@ func startNativeLockWithFlags(t *testing.T, bin, root, profile, lane, mode, sent
 		default:
 		}
 		_ = p.cmd.Process.Signal(syscall.SIGTERM)
-		timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 10*time.Second)))
+		timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 		defer timer.Stop()
 		select {
 		case <-p.done:
@@ -161,7 +161,7 @@ func startNativeLockWithFlags(t *testing.T, bin, root, profile, lane, mode, sent
 			// cleanup; never kill by a process-name pattern.
 			l, err := wslock.New(filepath.Join(root, lane), wslock.Options{})
 			if err == nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 				_ = l.Fence(ctx, p.domain)
 				cancel()
 				_ = l.Close()
@@ -174,7 +174,7 @@ func startNativeLockWithFlags(t *testing.T, bin, root, profile, lane, mode, sent
 }
 func (p *nativeLockProcess) line(t *testing.T, prefix string) string {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 30*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case line, ok := <-p.lines:

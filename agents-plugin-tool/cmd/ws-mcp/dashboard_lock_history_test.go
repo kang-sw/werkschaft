@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -80,7 +78,7 @@ func TestHostedLockedFenceRouteHistory(t *testing.T) {
 	// The real controller's release wake, when delivered twice, still merges with
 	// the direct Hosted completion and prefers its payload timing.
 	code := 137
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	client := &http.Client{}
 	for i := 0; i < 2; i++ {

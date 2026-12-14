@@ -498,8 +498,8 @@ func TestCompanionDirectorPublishes(t *testing.T) {
 				return `{"scenario":"celebrate_done","fx":"sparkle","expression":"happy","gesture":"no-such","quip":"Done!","ttl_ms":3000}`, nil
 			},
 		}
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, agentCompanion())
 	slot, ok := f.d.OpenHostedSlot(SessionDir(f.dir, "livesession"))
 	if !ok {
@@ -581,8 +581,8 @@ func TestCompanionDirectorNoOneShotChargesNothing(t *testing.T) {
 				return `{"quip":"hi"}`, nil
 			},
 		}
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, agentCompanion())
 	slot, ok := f.d.OpenHostedSlot(SessionDir(f.dir, "livesession"))
 	if !ok {
@@ -703,8 +703,8 @@ func TestCompanionDirector20ConsecutiveBoundedRotationZeroPollution(t *testing.T
 				return fmt.Sprintf(`{"scenario":"celebrate_done","quip":"Reaction %d","ttl_ms":2000}`, n), nil
 			},
 		}
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, CompanionConfig{
 		Enabled:              true,
 		Director:             "agent",

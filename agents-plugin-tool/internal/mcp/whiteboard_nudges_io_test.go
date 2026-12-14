@@ -53,8 +53,11 @@ func TestWhiteboardPokedDiscoveryIsConstantIO(t *testing.T) {
 		t.Fatal("poked board missing")
 	}
 	after := wsstate.FileIOCounters()
-	if got := after["file_io_stat"] - before["file_io_stat"]; got != 1 {
-		t.Fatalf("poked discovery used %d stats, want identity only", got)
+	if got := after["file_io_read_file"] - before["file_io_read_file"]; got != 1 {
+		t.Fatalf("poked discovery used %d file reads, want standalone identity read only", got)
+	}
+	if got := after["file_io_stat"] - before["file_io_stat"]; got != 0 {
+		t.Fatalf("poked discovery used %d stats, want 0", got)
 	}
 	if got := after["file_io_read_dir"] - before["file_io_read_dir"]; got != 0 {
 		t.Fatalf("poke enumerated keys: %d directory reads", got)

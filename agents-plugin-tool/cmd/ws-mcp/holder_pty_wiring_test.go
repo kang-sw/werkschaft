@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -10,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -85,7 +83,7 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 		}
 		return strings.Contains(out.String(), "READY"), out.String()
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), time.Until(wstestutil.Deadline(t, 10*time.Second)))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	coreRecords, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: liveDir})
 	if err != nil {
@@ -129,7 +127,7 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 		if len(pending) > 0 {
 			// Stop may return while Core is still draining the child. Observe
 			// its exit without issuing another blocking stop inside the predicate.
-			wstestutil.WaitFor(t, 10*time.Second, "cleanup_pending holders exit", func() (bool, string) {
+			wstestutil.Wait(t, "cleanup_pending holders exit", func() (bool, string) {
 				for _, id := range pending {
 					exited := false
 					for _, event := range events.snapshot(id) {

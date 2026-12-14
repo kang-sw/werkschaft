@@ -105,7 +105,7 @@ func TestArchiveIntentConflictAndMissingCommitAreAtomic(t *testing.T) {
 	if err = s.PromoteBegin(ctx, archiveIntent("a", "p")); !errors.Is(err, ErrIntentPending) {
 		t.Fatal(err)
 	}
-	if err = s.PromoteCommit(ctx, "a", 12, nil); !errors.Is(err, ErrNoIntent) {
+	if _, err = s.PromoteCommit(ctx, "a", 12, nil); !errors.Is(err, ErrNoIntent) {
 		t.Fatal(err)
 	}
 }
@@ -161,10 +161,11 @@ func TestArchivePromoteWithAndWithoutLayout(t *testing.T) {
 			if withPatch {
 				patch = &RailLayoutPatch{OrderChanged: true, WorkspaceOrder: []string{"new"}, PutWorkspaces: map[string]json.RawMessage{"new": json.RawMessage(`{"order":["cold"]}`)}}
 			}
-			archiveOK(t, s.PromoteCommit(ctx, "cold", 987, patch))
+			seq, err := s.PromoteCommit(ctx, "cold", 987, patch)
+			archiveOK(t, err)
 			got, err := s.CatalogGet(ctx, []string{"cold"})
 			archiveOK(t, err)
-			if got["cold"].Location != ArchiveHot || got["cold"].PromotedAt != 987 {
+			if got["cold"].Location != ArchiveHot || got["cold"].PromotedAt != 987 || got["cold"].ArchiveSeq != seq || seq <= 0 {
 				t.Fatal(got)
 			}
 			if archiveCount(t, s, "session_layout_shadow") != 0 || archiveCount(t, s, "session_archive_intents") != 0 {
@@ -180,6 +181,66 @@ func TestArchivePromoteWithAndWithoutLayout(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestArchivePromoteStampsFreshSeqForSinceMode(t *testing.T) {
+	s, _ := importedStore(t)
+	ctx := context.Background()
+	maxSeq, err := s.MaxArchiveSeq(ctx)
+	archiveOK(t, err)
+	if maxSeq != 0 {
+		t.Fatalf("empty MaxArchiveSeq = %d, want 0", maxSeq)
+	}
+	archiveOK(t, s.ArchiveBegin(ctx, []ArchiveIntent{archiveIntent("a", "g1"), archiveIntent("b", "g1")}, nil))
+	seq1, err := s.ArchiveCommit(ctx, "g1", []CatalogRow{archiveRow("a"), archiveRow("b")})
+	archiveOK(t, err)
+	archiveOK(t, s.ArchiveBegin(ctx, []ArchiveIntent{archiveIntent("c", "g2")}, nil))
+	seq2, err := s.ArchiveCommit(ctx, "g2", []CatalogRow{archiveRow("c")})
+	archiveOK(t, err)
+	if seq2 <= seq1 {
+		t.Fatalf("seq2=%d <= seq1=%d", seq2, seq1)
+	}
+	maxSeq, err = s.MaxArchiveSeq(ctx)
+	archiveOK(t, err)
+	if maxSeq != seq2 {
+		t.Fatalf("MaxArchiveSeq = %d, want %d", maxSeq, seq2)
+	}
+	// Multi-member archive group tail lookup returns remaining sibling at same seq.
+	tail, err := s.CatalogSeqTail(ctx, seq1, "a")
+	archiveOK(t, err)
+	if len(tail) != 1 || tail[0].ReplyID != "b" || tail[0].ArchiveSeq != seq1 {
+		t.Fatalf("CatalogSeqTail = %+v, want [b]", tail)
+	}
+	// Promoting an archived row stamps a fresh MAX+1 archive_seq so since-mode reports it.
+	archiveOK(t, s.PromoteBegin(ctx, archiveIntent("a", "p1")))
+	seq3, err := s.PromoteCommit(ctx, "a", 1234, nil)
+	archiveOK(t, err)
+	if seq3 <= seq2 {
+		t.Fatalf("PromoteCommit seq = %d, want > %d", seq3, seq2)
+	}
+	maxSeq, err = s.MaxArchiveSeq(ctx)
+	archiveOK(t, err)
+	if maxSeq != seq3 {
+		t.Fatalf("MaxArchiveSeq after promote = %d, want %d", maxSeq, seq3)
+	}
+	since, err := s.CatalogArchivedSince(ctx, seq2, 50)
+	archiveOK(t, err)
+	if len(since) != 1 || since[0].ReplyID != "a" || since[0].Location != ArchiveHot || since[0].ArchiveSeq != seq3 {
+		t.Fatalf("CatalogArchivedSince(%d) = %+v, want promoted hot row a at seq %d", seq2, since, seq3)
+	}
+	// CatalogPutBatchSeq also advances archive_seq atomically.
+	conflict := archiveRow("c")
+	conflict.Location = ArchiveConflict
+	seq4, err := s.CatalogPutBatchSeq(ctx, []CatalogRow{conflict}, nil)
+	archiveOK(t, err)
+	if seq4 <= seq3 {
+		t.Fatalf("CatalogPutBatchSeq seq = %d, want > %d", seq4, seq3)
+	}
+	since2, err := s.CatalogArchivedSince(ctx, seq3, 50)
+	archiveOK(t, err)
+	if len(since2) != 1 || since2[0].ReplyID != "c" || since2[0].Location != ArchiveConflict || since2[0].ArchiveSeq != seq4 {
+		t.Fatalf("CatalogArchivedSince(%d) = %+v, want conflict row c at seq %d", seq3, since2, seq4)
 	}
 }
 

@@ -93,6 +93,12 @@ func (c *conv) startProcess() error {
 }
 
 func (c *conv) startProcessOnce() error {
+	// A non-durable start after BeginShutdown would only be cancelled: the
+	// input it serves resumes on the next daemon. Durable admission stays
+	// with admitDurableTransition below.
+	if c.r.stopping.Load() && !c.r.durableProcess(c.rec.Backend) {
+		return errRunnerStopping
+	}
 	c.rearmGrantLaunch()
 	if err := c.applyGrantLaunch(); err != nil {
 		return err

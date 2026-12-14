@@ -73,7 +73,7 @@ func runIsolatedTests(run func() int) int {
 
 func testControlEnv(key string) bool {
 	switch key {
-	case "WS_HOLDER_TEST_BINARY", "WS_HOLDER_MEASURE_FDS", "WS_HOLDER_STOP_GUARDIAN", "WS_HOLDER_LINUX_FIXTURE", "WS_HOLDER_LINUX_SCENARIO", "WS_HOLDER_FD_LIMIT_HELPER", "WS_HOLDER_FREE_FDS", "WS_HOLDER_JOB_FIXTURE", "WS_HOLDER_JOB_FIXTURE_OWNER", "WS_HOLDER_JOB_FIXTURE_MODE":
+	case "WS_TEST_WAIT_TIMEOUT", "WS_HOLDER_TEST_BINARY", "WS_HOLDER_MEASURE_FDS", "WS_HOLDER_STOP_GUARDIAN", "WS_HOLDER_LINUX_FIXTURE", "WS_HOLDER_LINUX_SCENARIO", "WS_HOLDER_FD_LIMIT_HELPER", "WS_HOLDER_FREE_FDS", "WS_HOLDER_JOB_FIXTURE", "WS_HOLDER_JOB_FIXTURE_OWNER", "WS_HOLDER_JOB_FIXTURE_MODE":
 		return true
 	}
 	return false
@@ -103,5 +103,14 @@ func TestDefaultCacheIsolation(t *testing.T) {
 	}
 	if _, err := EnsureHolder(context.Background(), EnsureOptions{Executable: ExecutableIdentity{Path: filepath.Join(root, "ws-mcp"), Hash: strings.Repeat("a", 64)}}); err == nil {
 		t.Fatal("EnsureHolder with an empty cache root succeeded")
+	}
+}
+
+func TestControlEnvPreservesTestWaitTimeout(t *testing.T) {
+	if !testControlEnv("WS_TEST_WAIT_TIMEOUT") {
+		t.Fatal(`testControlEnv("WS_TEST_WAIT_TIMEOUT") = false, want true`)
+	}
+	if testControlEnv("WS_UNRELATED_SCRUB_CHECK") {
+		t.Fatal(`testControlEnv("WS_UNRELATED_SCRUB_CHECK") = true, want false`)
 	}
 }

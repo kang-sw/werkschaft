@@ -2,21 +2,19 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func claimTestAdapter(t *testing.T, root, cwd string, env []string, payload ...string) (int, string, string) {
 	t.Helper()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 15*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	args := append([]string{"lock-remote-payload", root, cwd, "--"}, payload...)
 	cmd := exec.CommandContext(ctx, os.Args[0], args...)

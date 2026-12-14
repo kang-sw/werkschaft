@@ -101,6 +101,8 @@ type SpawnSpec struct {
 	// conversation spawns nothing.
 	Tier       string
 	TierBundle string
+	// TierBundleTier identifies an actual multi-tier slot, independent of Tier.
+	TierBundleTier string
 	// PermissionLevel is this worker's common permission input. A non-empty
 	// value is stored as its explicit selection (permission.json); omission
 	// keeps legacy derivation with no writeback. Every child is re-admitted
@@ -158,7 +160,7 @@ func (spec *SpawnSpec) apply(rec *Record) {
 	rec.Tier = spec.Tier
 	rec.TierBundle = spec.TierBundle
 	if spec.TierBundle != "" {
-		rec.TierBundleTier = spec.Tier
+		rec.TierBundleTier = spec.TierBundleTier
 	}
 	rec.Playbook, rec.Role = spec.Playbook, spec.Role
 	rec.SystemPrompt = spec.SystemPrompt != ""

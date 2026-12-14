@@ -371,8 +371,14 @@ func (c *conv) handle(ev Event) {
 	case ev.UserTaken != "":
 		c.steerTaken(ev.UserTaken, quiet)
 	case ev.CommandError != "":
+		if quiet {
+			if c.settleQuietReplayedCompaction(false) {
+				c.publishCompaction(false)
+			}
+			break
+		}
 		settledCompact := false
-		if !quiet && c.compactCommand && c.summaryPending == nil {
+		if c.compactCommand && c.summaryPending == nil {
 			c.compactCommand = false
 			c.stopCompactWatchdog()
 			settledCompact = true
@@ -380,25 +386,23 @@ func (c *conv) handle(ev Event) {
 		if settledCompact {
 			c.publishCompaction(false)
 		}
-		if !quiet && c.compacting {
+		if c.compacting {
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: ev.CommandError})
 			c.stopCompactWatchdog()
 			settledCompact = true
 		}
 		// Replay rebuilds lifecycle state, not transient command diagnostics.
-		if !quiet {
-			c.setStatus(func() { c.lastErr = ev.CommandError })
-			c.changed(false)
-			if settledCompact {
-				// stageHardCompaction reissues nothing before the next
-				// TurnStart or genuine input (no CommandError retry loop).
-				c.holdFailedCompaction()
-				c.kick()
-				c.releaseHeld()
-				if !c.turn && !c.compacting && !c.compactCommand {
-					c.armIdle()
-				}
+		c.setStatus(func() { c.lastErr = ev.CommandError })
+		c.changed(false)
+		if settledCompact {
+			// stageHardCompaction reissues nothing before the next
+			// TurnStart or genuine input (no CommandError retry loop).
+			c.holdFailedCompaction()
+			c.kick()
+			c.releaseHeld()
+			if !c.turn && !c.compacting && !c.compactCommand {
+				c.armIdle()
 			}
 		}
 	case ev.Notice != "":
@@ -616,23 +620,28 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	// A milestone deferred behind an MCP call belongs to this turn only.
 	c.compactMilestoneDeferred = false
 	compactCommand, wasCompacting := c.compactCommand, c.compacting
-	if !quiet && c.summaryPending == nil {
-		c.compactCommand = false
-		c.stopCompactWatchdog()
-	}
-	if !quiet && c.compacting {
-		p := c.r.opts.Backends[c.rec.Backend].CompactionProtocol()
-		if turnErr == "" && c.summaryReason != wslive.TurnAborted && p.CommandEndConfirms && (compactCommand || c.turn) {
-			origin := c.compactOrigin
-			if origin == "" {
-				origin = wslive.CompactOriginNative
+	if quiet {
+		if c.replayOpenedCompaction {
+			c.settleQuietReplayedCompaction(c.compactCommandConfirmed(turnErr, compactCommand))
+		}
+	} else {
+		if c.summaryPending == nil {
+			c.compactCommand = false
+			c.stopCompactWatchdog()
+		}
+		if c.compacting {
+			if c.compactCommandConfirmed(turnErr, compactCommand) {
+				origin := c.compactOrigin
+				if origin == "" {
+					origin = wslive.CompactOriginNative
+				}
+				c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd})
+				c.recordInferredCompaction(origin, "command_end", 0, 0)
+				c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: origin})
+			} else {
+				c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+				c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: turnErr})
 			}
-			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd})
-			c.recordInferredCompaction(origin, "command_end", 0, 0)
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: origin})
-		} else {
-			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: turnErr})
 		}
 	}
 	if !quiet {

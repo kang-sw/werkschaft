@@ -44,17 +44,15 @@ func TestMailboxWaitReturnsImmediatelyOnUnreadReplyMail(t *testing.T) {
 	const sessionKey = "amber-tide-fox"
 	seedReplyMail(t, env, sessionKey, "run ticket X")
 
-	cmd := exec.Command(bin, "mailbox", "wait", "--session-key", sessionKey, "--timeout", "30s")
+	// A successful exit (rather than the timeout exit code) that reports the
+	// pre-seeded mail proves the level-triggered return; the CLI timeout is
+	// the global wait budget so a regression fails as a timeout exit.
+	waitTimeout := time.Until(wstestutil.WaitDeadline(t)).Round(time.Millisecond)
+	cmd := exec.Command(bin, "mailbox", "wait", "--session-key", sessionKey, "--timeout", waitTimeout.String())
 	cmd.Env = env
-	deadline := wstestutil.Deadline(t, 5*time.Second)
-	start := time.Now()
 	out, err := cmd.CombinedOutput()
-	elapsed := time.Since(start)
 	if err != nil {
-		t.Fatalf("mailbox wait failed: %v\n%s", err, out)
-	}
-	if time.Now().After(deadline) {
-		t.Fatalf("mailbox wait took %s for already-unread mail, want a near-immediate level-triggered return", elapsed)
+		t.Fatalf("mailbox wait failed (want an immediate level-triggered return for already-unread mail): %v\n%s", err, out)
 	}
 	text := string(out)
 	if !strings.Contains(text, "unread 1") || !strings.Contains(text, "run ticket X") {
@@ -150,17 +148,9 @@ func TestMailboxWaitListeningMarkerLifecycle(t *testing.T) {
 		}
 	})
 
-	deadline := wstestutil.Deadline(t, 2*time.Second)
-	for {
-		if armed() {
-			break
-		}
-		if time.Now().After(deadline) {
-			_ = cmd.Process.Kill()
-			t.Fatalf("listening marker not written before scaled startup deadline")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	wstestutil.Wait(t, "mailbox wait listening marker written", func() (bool, string) {
+		return armed(), "listening marker absent"
+	})
 
 	waitErr := cmd.Wait()
 	exitErr, ok := waitErr.(*exec.ExitError)
@@ -242,15 +232,16 @@ func TestMailboxWaitRealSubprocessBlocksThenReturnsOnArrival(t *testing.T) {
 
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
+	t.Setenv("WS_CACHE_HOME", cacheHomeFromEnv(t, env))
 
 	const sessionKey = "amber-tide-fox"
-	deadline := wstestutil.Deadline(t, 5*time.Second)
-	waitTimeout := (2 * time.Until(deadline)).Round(time.Millisecond)
+	// The CLI timeout is the global wait budget: a successful exit reporting
+	// the mail proves it noticed the arrival rather than timing out.
+	waitTimeout := time.Until(wstestutil.WaitDeadline(t)).Round(time.Millisecond)
 	cmd := exec.Command(bin, "mailbox", "wait", "--session-key", sessionKey, "--timeout", waitTimeout.String())
 	cmd.Env = env
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
-	start := time.Now()
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start mailbox wait: %v", err)
 	}
@@ -261,20 +252,21 @@ func TestMailboxWaitRealSubprocessBlocksThenReturnsOnArrival(t *testing.T) {
 		}
 	})
 
-	// Give the subprocess time to perform its immediate (empty) peek and
-	// enter its first poll sleep before depositing mail, so this genuinely
-	// exercises "arrives while blocked" rather than the level-triggered
-	// immediate-return path already covered elsewhere.
-	time.Sleep(150 * time.Millisecond)
+	// The CLI writes its listening marker immediately before entering the
+	// wait on the still-empty queue, so depositing mail after observing the
+	// marker exercises "arrives while armed" rather than the pre-seeded
+	// level-triggered path already covered elsewhere.
+	wstestutil.Wait(t, "mailbox wait listening marker written", func() (bool, string) {
+		_, ok, err := wsmailbox.ReadListeningMarker(sessionKey)
+		if err != nil {
+			return false, err.Error()
+		}
+		return ok, "listening marker absent"
+	})
 	seedReplyMail(t, env, sessionKey, "arrived mid-block")
 
-	waitErr := cmd.Wait()
-	elapsed := time.Since(start)
-	if waitErr != nil {
-		t.Fatalf("mailbox wait failed: %v\n%s", waitErr, stdout.String())
-	}
-	if time.Now().After(deadline) {
-		t.Fatalf("mailbox wait took %s to notice mail deposited mid-block, want well under its %s timeout", elapsed, waitTimeout)
+	if waitErr := cmd.Wait(); waitErr != nil {
+		t.Fatalf("mailbox wait failed (want a return on mail deposited mid-block, well before its %s timeout): %v\n%s", waitTimeout, waitErr, stdout.String())
 	}
 	text := stdout.String()
 	if !strings.Contains(text, "unread 1") || !strings.Contains(text, "arrived mid-block") {

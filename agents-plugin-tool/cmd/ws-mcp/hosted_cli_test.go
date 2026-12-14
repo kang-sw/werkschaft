@@ -70,7 +70,7 @@ func hostedCLIResultWithHost(t *testing.T, host *proxyHost, hello wsdashboard.Pr
 	}
 	client, server := net.Pipe()
 	defer client.Close()
-	_ = client.SetDeadline(wstestutil.Deadline(t, 15*time.Second))
+	_ = client.SetDeadline(wstestutil.WaitDeadline(t))
 	go func() { defer server.Close(); session.Serve(context.Background(), server) }()
 	var stderr strings.Builder
 	scanner := bufio.NewScanner(client)
@@ -366,11 +366,7 @@ func TestHostedCLIWaitDisconnectCancelsOwnerMarker(t *testing.T) {
 		return err == nil && ok && marker.PID == hello.OwnerPID
 	})
 	client.Close()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("disconnect did not cancel CLI wait")
-	}
+	wstestutil.WaitSignal(t, "disconnect cancels CLI wait", done)
 	if marker, ok, err := paths.ReadListeningMarker("amber-tide-fox"); err != nil || ok {
 		t.Fatalf("marker remains: %+v %v", marker, err)
 	}

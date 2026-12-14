@@ -497,6 +497,11 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "git.followups":
 		return s.handleGitFollowups(req.ID, params.Arguments, params.Meta)
 	case "rationale.query":
+		if opts.doInner && opts.inner != nil && opts.inner.HasBudget {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, opts.inner.RemainingBudget)
+			defer cancel()
+		}
 		return s.handleRationaleQuery(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.merge_plan":
 		return s.handleGitMergePlan(ctx, req.ID, params.Arguments, params.Meta)

@@ -29,6 +29,7 @@ const LOCAL_CHANNELS = Object.freeze({
   ACTION: 'ws:local:action',
   UPDATE: 'ws:local:update',
   RECOVERY: 'ws:local:recovery',
+  STARTUP_PROGRESS: 'ws:local:startup-progress',
   NOTICE: 'ws:local:notice',
   UPDATE_STATUS: 'ws:local:update-status',
 });
@@ -73,6 +74,17 @@ function recoveryPayload(failure) {
   return diagnostics.createDiagnostics(String(failure), { home: null });
 }
 
+function normalizeStartupProgress(progress) {
+  if (!progress || typeof progress !== 'object') return null;
+  const stage = typeof progress.stage === 'string' ? progress.stage.trim() : '';
+  if (!stage) return null;
+  return {
+    stage,
+    seq: Number.isInteger(progress.seq) ? progress.seq : null,
+    total: Number.isInteger(progress.total) ? progress.total : null,
+  };
+}
+
 function installLocalPages({
   ipcMain, getMainWindow, runtime, updater, clipboard, shell, paths, log,
   onRetry, isLocalSender, fs = nodeFs, redact = diagnostics.redact, env = process.env, platform = process.platform,
@@ -80,6 +92,7 @@ function installLocalPages({
   if (!ipcMain) throw new TypeError('installLocalPages needs ipcMain');
   const say = logger(log);
   let failure = null;
+  let startupProgress = normalizeStartupProgress(runtime && typeof runtime.startupProgress === 'function' ? runtime.startupProgress() : null);
 
   const mainWindow = () => {
     try {
@@ -194,8 +207,17 @@ function installLocalPages({
   }
 
   const onStatus = (status) => push(LOCAL_CHANNELS.UPDATE_STATUS, status);
-  // A (re)loaded connect view gets the recorded failure again.
-  const onLoad = () => { push(LOCAL_CHANNELS.RECOVERY, failure); };
+  const showStartupProgress = (next) => {
+    startupProgress = normalizeStartupProgress(next);
+    watch();
+    push(LOCAL_CHANNELS.STARTUP_PROGRESS, startupProgress);
+    return startupProgress;
+  };
+  // A (re)loaded connect view gets the recorded failure and live startup progress again.
+  const onLoad = () => {
+    push(LOCAL_CHANNELS.RECOVERY, failure);
+    if (startupProgress) push(LOCAL_CHANNELS.STARTUP_PROGRESS, startupProgress);
+  };
   let watched = null;
   const watch = () => {
     const contents = mainContents();
@@ -209,6 +231,7 @@ function installLocalPages({
   ipcMain.on(LOCAL_CHANNELS.ACTION, onAction);
   ipcMain.on(LOCAL_CHANNELS.UPDATE, onUpdate);
   if (updater && typeof updater.on === 'function') updater.on('status', onStatus);
+  if (runtime && typeof runtime.on === 'function') runtime.on('startup-progress', showStartupProgress);
   watch();
 
   return {
@@ -220,8 +243,10 @@ function installLocalPages({
       push(LOCAL_CHANNELS.RECOVERY, failure);
       return failure;
     },
+    showStartupProgress,
     notice,
     failure: () => failure,
+    startupProgress: () => startupProgress,
     watch,
     dispose() {
       ipcMain.removeListener(LOCAL_CHANNELS.INIT, onInit);
@@ -230,6 +255,10 @@ function installLocalPages({
       if (updater) {
         if (typeof updater.off === 'function') updater.off('status', onStatus);
         else if (typeof updater.removeListener === 'function') updater.removeListener('status', onStatus);
+      }
+      if (runtime) {
+        if (typeof runtime.off === 'function') runtime.off('startup-progress', showStartupProgress);
+        else if (typeof runtime.removeListener === 'function') runtime.removeListener('startup-progress', showStartupProgress);
       }
       if (watched && typeof watched.removeListener === 'function') watched.removeListener('did-finish-load', onLoad);
       watched = null;

@@ -146,7 +146,7 @@ func fixture(t *testing.T, exit func(wsholder.Descriptor, wsholder.Exit) error, 
 }
 func reserve(t *testing.T, h *Hub, g *generation, kind string) string {
 	t.Helper()
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	session := json.RawMessage(fmt.Sprintf(`{"kind":%q,"reply_id":"fixture"}`, kind))
 	setup := h.beginSetup(g.record)
@@ -464,7 +464,7 @@ func TestFinalInventoryChecksEveryPage(t *testing.T) {
 			return h.entries[id] == nil, "entry still retained"
 		})
 	}
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	if err := finalInventory(ctx, client); err != nil {
 		t.Fatalf("pagination caused false remaining: %v", err)
@@ -554,8 +554,9 @@ func TestDeadDiscoveryDoesNotPoisonCensus(t *testing.T) {
 }
 
 // Fixture RPCs are independent of the hub lifecycle.
-func callContext() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 30*time.Second)
+func callContext(t testing.TB) (context.Context, context.CancelFunc) {
+	t.Helper()
+	return wstestutil.WaitContext(t)
 }
 
 func TestCloseCancelsCallContext(t *testing.T) {

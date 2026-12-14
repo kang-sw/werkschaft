@@ -453,6 +453,7 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
 
 function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, badgeMod = require('../../../frontend/src/bundle-badge.ts'), harnesses = null } = {}) {
   const nodes = [], events = [], requests = [], fetchCalls = [], importEvents = [];
+  let curBadgeResp = badgeResp;
   const defaultHarnesses = harnesses || [
     { harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high', 'low'] },
     { harness: 'codex', lead: true, available: true, models: [{ id: 'gpt-5' }, { id: 'o3' }], efforts: ['high', 'low'] },
@@ -499,7 +500,7 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
     tkFetch: () => {},
     fetch: (url) => {
       fetchCalls.push(url);
-      return Promise.resolve({ ok: true, json: () => Promise.resolve(badgeResp) });
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(curBadgeResp) });
     },
     window: Object.assign(badgeMod ? { WsBundleBadge: badgeMod } : {}, {
       addEventListener() {}, removeEventListener() {},
@@ -529,6 +530,7 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
   const importBtn = nodes.find(n => n.attrs['data-claude-import-trigger']);
   return {
     p, ctx, tierInput, tierList, start, importBtn, requests, fetchCalls, importEvents,
+    setBadgeResp(next) { curBadgeResp = next; },
     async flush() { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); },
     openTierList() { tierInput.listeners.focus(); },
     tierItem(val) { return tierList.children.find(li => li.attrs['data-val'] === val); },
@@ -554,17 +556,23 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
   };
 }
 
-test('tier picker renders per-tier custom, native harness, inherited, and legacy previews with single GET per open', async () => {
+test('tier picker renders 6-case partial badges (text-only, color-only), native fallback, and transitions with single GET per open', async () => {
   const f = tierFixture({
     tiers: [
       { name: 'review-small', bundle: 'review', tier_bundle_tier: 'small', harness: 'codex', model: 'gpt-5', effort: 'high' },
       { name: 'review-med', bundle: 'review', tier_bundle_tier: 'medium', harness: 'claude', model: 'opus', effort: 'high' },
       { name: 'review-large', bundle: 'review', tier_bundle_tier: 'large', harness: 'agy', model: 'gemini', effort: 'high' },
-      { name: 'legacy-tier', bundle: 'legacy-b', harness: 'claude', model: 'opus', effort: 'high' }
+      { name: 'legacy-tier', bundle: 'legacy-b', harness: 'claude', model: 'opus', effort: 'high' },
+      { name: 'tieronly-small', bundle: 'tieronly', tier_bundle_tier: 'small', harness: 'codex', model: 'gpt-5', effort: 'high' },
+      { name: 'tieronly-med', bundle: 'tieronly', tier_bundle_tier: 'medium', harness: 'claude', model: 'opus', effort: 'high' },
+      { name: 'tieronly-large', bundle: 'tieronly', tier_bundle_tier: 'large', harness: 'agy', model: 'gemini', effort: 'high' }
     ],
     badgeResp: {
       badges: { review: { text: 'RV', color: '#2457c5' }, 'legacy-b': { text: 'LB', color: '#1d7348' } },
-      tier_badges: { review: { small: { mode: 'custom', text: 'RS', color: '#c0262d' }, medium: { mode: 'harness' } } }
+      tier_badges: {
+        review: { small: { mode: 'custom', text: 'RS', color: '#c0262d' }, medium: { mode: 'harness' } },
+        tieronly: { small: { mode: 'custom', color: '#e0f2fe' }, medium: { mode: 'harness' } }
+      }
     }
   });
   await f.flush();
@@ -578,33 +586,106 @@ test('tier picker renders per-tier custom, native harness, inherited, and legacy
   assert.equal(smHb.getAttribute('data-h'), 'codex');
   assert.equal(smHb.getAttribute('data-tier-bundle'), 'review');
   assert.equal(smHb.getAttribute('data-tier-bundle-tier'), 'small');
-  assert.equal(smHb.getAttribute('data-hb-text'), 'RS');
+  assert.equal(smHb.getAttribute('data-hb-text'), 'RV', 'custom per-tier color keeps bundle text and ignores legacy tier text');
+  assert.equal(smHb.getAttribute('data-hb-bg'), '1');
   assert.equal(smHb.style.getPropertyValue('--hb-bg'), '#c0262d');
+  assert.equal(smHb.style.getPropertyValue('--hb-fg'), '#ffffff');
 
   const mdHb = f.tierItem('review-med').children.find(c => c.cls.includes('hb'));
   assert.equal(mdHb.getAttribute('data-h'), 'claude');
-  assert.equal(mdHb.getAttribute('data-tier-bundle'), null, 'harness override renders native span without bundle slug');
-  assert.equal(mdHb.getAttribute('data-tier-bundle-tier'), null);
-  assert.equal(mdHb.getAttribute('data-hb-text'), null);
-  assert.equal(mdHb.getAttribute('title'), 'claude');
+  assert.equal(mdHb.getAttribute('data-tier-bundle'), 'review', 'set bundle + harness mode keeps bundle text without custom bg');
+  assert.equal(mdHb.getAttribute('data-tier-bundle-tier'), 'medium');
+  assert.equal(mdHb.getAttribute('data-hb-text'), 'RV');
+  assert.equal(mdHb.getAttribute('data-hb-bg'), null);
+  assert.equal(mdHb.style.getPropertyValue('--hb-bg'), '');
+  assert.equal(mdHb.style.getPropertyValue('--hb-fg'), '');
+  assert.equal(mdHb.getAttribute('title'), 'js.hb.bundle.title:review,claude');
 
   const lgHb = f.tierItem('review-large').children.find(c => c.cls.includes('hb'));
   assert.equal(lgHb.getAttribute('data-h'), 'agy');
   assert.equal(lgHb.getAttribute('data-tier-bundle'), 'review');
   assert.equal(lgHb.getAttribute('data-tier-bundle-tier'), 'large');
   assert.equal(lgHb.getAttribute('data-hb-text'), 'RV');
+  assert.equal(lgHb.getAttribute('data-hb-bg'), '1');
   assert.equal(lgHb.style.getPropertyValue('--hb-bg'), '#2457c5');
+  assert.equal(lgHb.style.getPropertyValue('--hb-fg'), '#ffffff');
 
   const legHb = f.tierItem('legacy-tier').children.find(c => c.cls.includes('hb'));
   assert.equal(legHb.getAttribute('data-h'), 'claude');
   assert.equal(legHb.getAttribute('data-tier-bundle'), 'legacy-b');
   assert.equal(legHb.getAttribute('data-tier-bundle-tier'), null);
   assert.equal(legHb.getAttribute('data-hb-text'), 'LB');
+  assert.equal(legHb.getAttribute('data-hb-bg'), '1');
+  assert.equal(legHb.style.getPropertyValue('--hb-bg'), '#1d7348');
 
-  // Re-opening the modal resets and fetches fresh badges once.
+  const toSmHb = f.tierItem('tieronly-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(toSmHb.getAttribute('data-h'), 'codex');
+  assert.equal(toSmHb.getAttribute('data-tier-bundle'), 'tieronly');
+  assert.equal(toSmHb.getAttribute('data-tier-bundle-tier'), 'small');
+  assert.equal(toSmHb.getAttribute('data-hb-text'), null, 'unset bundle + custom mode renders color-only with native glyph');
+  assert.equal(toSmHb.getAttribute('data-hb-bg'), '1');
+  assert.equal(toSmHb.style.getPropertyValue('--hb-bg'), '#e0f2fe');
+  assert.equal(toSmHb.style.getPropertyValue('--hb-fg'), '#000000');
+  assert.equal(toSmHb.getAttribute('title'), 'js.hb.bundle.title:tieronly,codex');
+
+  const toMdHb = f.tierItem('tieronly-med').children.find(c => c.cls.includes('hb'));
+  assert.equal(toMdHb.getAttribute('data-h'), 'claude');
+  assert.equal(toMdHb.getAttribute('data-tier-bundle'), null, 'unset bundle + harness mode renders native span without bundle slug');
+  assert.equal(toMdHb.getAttribute('data-tier-bundle-tier'), null);
+  assert.equal(toMdHb.getAttribute('data-hb-text'), null);
+  assert.equal(toMdHb.getAttribute('data-hb-bg'), null);
+  assert.equal(toMdHb.style.getPropertyValue('--hb-bg'), '');
+  assert.equal(toMdHb.style.getPropertyValue('--hb-fg'), '');
+  assert.equal(toMdHb.getAttribute('title'), 'claude');
+
+  assert.equal(f.tierItem('tieronly-large').children.find(c => c.cls.includes('hb')), undefined, 'unset bundle + inherit renders no badge span');
+
+  // Re-opening the modal resets and fetches fresh badges once, reflecting partial transitions and native clearing.
+  f.setBadgeResp({
+    badges: { review: { text: 'RV', color: '#2457c5' } },
+    tier_badges: { review: { small: { mode: 'harness' } } }
+  });
   f.p.open('/repo', 'repo', { getAttribute: () => '' });
   await f.flush();
   assert.equal(f.fetchCalls.length, 2);
+  f.openTierList();
+  const smTextOnly = f.tierItem('review-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(smTextOnly.getAttribute('data-hb-text'), 'RV');
+  assert.equal(smTextOnly.getAttribute('data-hb-bg'), null);
+  assert.equal(smTextOnly.style.getPropertyValue('--hb-bg'), '');
+
+  f.setBadgeResp({
+    badges: {},
+    tier_badges: { review: { small: { mode: 'custom', color: '#e0f2fe' } } }
+  });
+  f.p.open('/repo', 'repo', { getAttribute: () => '' });
+  await f.flush();
+  f.openTierList();
+  const smColorOnly = f.tierItem('review-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(smColorOnly.getAttribute('data-hb-text'), null);
+  assert.equal(smColorOnly.getAttribute('data-hb-bg'), '1');
+  assert.equal(smColorOnly.style.getPropertyValue('--hb-bg'), '#e0f2fe');
+  assert.equal(smColorOnly.style.getPropertyValue('--hb-fg'), '#000000');
+
+  f.setBadgeResp({
+    badges: {},
+    tier_badges: { review: { small: { mode: 'harness' } } }
+  });
+  f.p.open('/repo', 'repo', { getAttribute: () => '' });
+  await f.flush();
+  f.openTierList();
+  const smNative = f.tierItem('review-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(smNative.getAttribute('data-h'), 'codex');
+  assert.equal(smNative.getAttribute('data-tier-bundle'), null);
+  assert.equal(smNative.getAttribute('data-hb-text'), null);
+  assert.equal(smNative.getAttribute('data-hb-bg'), null);
+  assert.equal(smNative.getAttribute('title'), 'codex');
+
+  f.setBadgeResp({ badges: {}, tier_badges: {} });
+  f.p.open('/repo', 'repo', { getAttribute: () => '' });
+  await f.flush();
+  f.openTierList();
+  assert.equal(f.tierItem('review-small').children.find(c => c.cls.includes('hb')), undefined);
 });
 
 test('exact tier submit sends tier_bundle + tier_bundle_tier; manual override and legacy omit them', async () => {
@@ -683,6 +764,8 @@ test('tier picker falls back cleanly with legacy WsBundleBadge or missing module
   const hb = fLegacy.tierItem('review-small').children.find(c => c.cls.includes('hb'));
   assert.equal(hb.getAttribute('data-tier-bundle'), 'review');
   assert.equal(hb.getAttribute('data-hb-text'), 'RV');
+  assert.equal(hb.getAttribute('data-hb-bg'), '1');
+  assert.equal(hb.style.getPropertyValue('--hb-bg'), '#2457c5');
 
   const fNone = tierFixture({ tiers, badgeMod: null });
   await fNone.flush();

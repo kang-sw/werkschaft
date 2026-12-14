@@ -112,7 +112,7 @@ func TestLeadViewSyntaxInstructions(t *testing.T) {
 						t.Fatalf("compact guide presence = %v", compact)
 					}
 					if compact {
-						for _, want := range []string{"column 0", "<wb:raw>", "<v:article>", "<v:beat num=", "<v:lead>", "<v:compare>", "<v:deep>", "<v:mermaid>", "Markdown is enabled"} {
+						for _, want := range []string{"column 0", "<wb:raw>", "<v:article>", "<v:beat num=", "<v:lead>", "<v:compare>", "<v:deep>", "<v:mermaid>", `<v:chart title? height?="auto|360">{Vega-Lite JSON}</v:chart>`, "data.values", "Markdown is enabled"} {
 							if !strings.Contains(text, want) {
 								t.Fatalf("missing syntax %q", want)
 							}

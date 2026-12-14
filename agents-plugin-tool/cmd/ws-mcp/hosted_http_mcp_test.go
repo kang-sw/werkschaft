@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // httpTokenAgents is an agent host with one live MCP session token: what
@@ -143,11 +145,8 @@ func TestHostedWorkerOverHTTPSeesOnlyItsProfile(t *testing.T) {
 	if code, _ := post(agents.token, `{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}`); code != http.StatusUnauthorized {
 		t.Fatalf("a void token: %d, want 401", code)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for d.ProxySessions() != 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if n := d.ProxySessions(); n != 0 {
-		t.Fatalf("the void token's session is still open: %d sessions", n)
-	}
+	wstestutil.Wait(t, "void token session closed", func() (bool, string) {
+		n := d.ProxySessions()
+		return n == 0, fmt.Sprintf("%d proxy sessions still open", n)
+	})
 }

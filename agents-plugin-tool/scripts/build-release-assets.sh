@@ -33,6 +33,7 @@ test -s "$tool_dir/internal/wsdashboard/assets/generated/companion-scene-moraine
 
 test -s "$tool_dir/internal/wsdashboard/assets/generated/ws-view.mjs"
 test -s "$tool_dir/internal/wsdashboard/assets/generated/ws-view-classic.mjs"
+test -s "$tool_dir/internal/wsdashboard/assets/generated/ws-view-vega-lite-classic.mjs"
 
 python3 "$script_dir/generate-package-assets.py"
 python3 "$script_dir/generate-package-assets.py" --check

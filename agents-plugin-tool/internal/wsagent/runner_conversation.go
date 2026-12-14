@@ -12,7 +12,19 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+// BeginShutdown stops new processless starts and cancels in-flight
+// non-durable start handshakes. Idempotent and non-blocking: it takes no
+// runner or conversation lock. The daemon calls it before it stops serving
+// HTTP; Close calls it first for runners closed without a daemon.
+func (r *Runner) BeginShutdown() {
+	r.stopping.Store(true) // before cancel: a canceled start always observes stopping
+	if r.cancelStart != nil {
+		r.cancelStart()
+	}
+}
+
 func (r *Runner) Close() {
+	r.BeginShutdown()
 	phase := wsstate.BeginStartupPhase()
 	defer func() {
 		if r.opts.Log != nil {
@@ -257,11 +269,13 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		durable := r.durableProcess(rec.Backend)
 		c.compactCutResume = durable && pc.Resume && rec.HeldTurn != nil && rec.DurableTurn == nil &&
 			(pc.Stage == compactStageQueued || pc.Stage == compactStageCompleted)
-		deadWorkerStage := !c.compactCutResume && !rec.Lead && (durable || (rec.HolderID == "" && (pc.Stage == compactStageQueued || pc.Stage == compactStageRunning)))
-		if (pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || deadWorkerStage {
+		staleDurableWorker := durable && !rec.Lead && !c.compactCutResume
+		deadHolderStage := !durable && rec.HolderID == "" &&
+			(pc.Stage == compactStageQueued || !rec.Lead && pc.Stage == compactStageRunning)
+		if (pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || staleDurableWorker || deadHolderStage {
 			// An older daemon (which preserves unknown Record fields as T0)
 			// ran at least one newer turn after rotation without consuming
-			// PendingCompaction, or a worker holder exited before completing
+			// PendingCompaction, or a holder exited before completing
 			// compaction. Drop the stale handoff and fall through to normal
 			// restart restore.
 			stalePendingCompaction = true

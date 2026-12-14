@@ -63,10 +63,51 @@ const maxMCPBody = 64 << 20
 func (m *MCP) String() string   { return "werk.MCP(" + m.URL + ")" }
 func (m *MCP) GoString() string { return m.String() }
 
+var (
+	defaultMCPClientOnce sync.Once
+	defaultMCPClient     *http.Client
+)
+
+func defaultMCPHTTPClient() *http.Client {
+	defaultMCPClientOnce.Do(func() {
+		var tr *http.Transport
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr = base.Clone()
+		} else {
+			tr = &http.Transport{
+				DialContext: (&net.Dialer{
+					Timeout:   30 * time.Second,
+					KeepAlive: 30 * time.Second,
+				}).DialContext,
+				ForceAttemptHTTP2:     true,
+				MaxIdleConns:          100,
+				IdleConnTimeout:       90 * time.Second,
+				TLSHandshakeTimeout:   10 * time.Second,
+				ExpectContinueTimeout: 1 * time.Second,
+			}
+		}
+		// Disable keep-alives so daemon hot-restarts never leave a stale idle
+		// socket in the pool: Go's net/http refuses to retry non-idempotent POST
+		// on an EOF/broken-pipe write, bypassing dial-refusal retryConnect.
+		tr.DisableKeepAlives = true
+		tr.Proxy = nil
+		defaultMCPClient = &http.Client{Transport: tr}
+	})
+	return defaultMCPClient
+}
+
 func (m *MCP) client() *http.Client {
-	client := http.DefaultClient
-	if m.HTTP != nil {
-		client = m.HTTP
+	client := m.HTTP
+	if client == nil {
+		// Honor a non-nil http.DefaultClient.Transport so test fixture
+		// interceptors (such as cmd/ws-mcp installWerkFixtureTransport) can
+		// wrap worker MCP traffic, while production nil-Transport falls back
+		// to defaultMCPHTTPClient() with DisableKeepAlives=true and Proxy=nil.
+		if def := http.DefaultClient; def != nil && def.Transport != nil {
+			client = def
+		} else {
+			client = defaultMCPHTTPClient()
+		}
 	}
 	// In particular, a 307 or 308 cannot submit this POST to a second URL.
 	noRedirect := *client

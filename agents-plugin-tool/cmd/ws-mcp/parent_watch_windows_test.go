@@ -27,9 +27,9 @@ const (
 
 // TestMailboxWaitParentHelperProcess is not a test on its own: it skips unless
 // TestMailboxWait_EndsWhenParentExits re-executes the test binary as the
-// wait's direct parent. It starts `mailbox wait` and blocks so the caller can
-// terminate it, which on Windows orphans the wait the way a host stopping the
-// launcher does.
+// wait's direct parent. It starts `mailbox wait` and blocks on that child (which
+// ends at its own --timeout at the latest) so the caller can terminate it,
+// which on Windows orphans the wait the way a host stopping the launcher does.
 func TestMailboxWaitParentHelperProcess(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -49,7 +49,7 @@ func TestMailboxWaitParentHelperProcess(t *testing.T) {
 		fmt.Fprintf(os.Stderr, "start mailbox wait: %v\n", err)
 		os.Exit(2)
 	}
-	time.Sleep(60 * time.Second)
+	_ = child.Wait()
 	os.Exit(0)
 }
 
@@ -101,18 +101,17 @@ func TestMailboxWait_EndsWhenParentExits(t *testing.T) {
 	}()
 
 	var waitPID int
-	deadline := wstestutil.Deadline(t, 10*time.Second)
-	for {
+	wstestutil.Wait(t, "mailbox wait listening marker written", func() (bool, string) {
 		marker, ok, rerr := wsmailbox.ReadListeningMarker(sessionKey)
-		if rerr == nil && ok {
-			waitPID = marker.PID
-			break
+		if rerr != nil {
+			return false, rerr.Error()
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("listening marker not written by %s (err=%v)", deadline, rerr)
+		if !ok {
+			return false, "listening marker absent"
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		waitPID = marker.PID
+		return true, ""
+	})
 	if waitPID == helper.Process.Pid {
 		t.Fatalf("marker PID %d is the helper parent, want the wait child", waitPID)
 	}
@@ -126,8 +125,9 @@ func TestMailboxWait_EndsWhenParentExits(t *testing.T) {
 	// behind if the assertions below fail.
 	defer func() { _ = windows.TerminateProcess(h, 1) }()
 
-	// Give the wait time to open its parent-watch handle before the parent
-	// dies; a parent already gone at open leaves the watch disarmed by design.
+	// The wait arms its parent watch in a goroutine with no observable signal;
+	// a parent already gone at open leaves the watch disarmed by design.
+	// testwait:allow-negative no parent-watch armed barrier exists in production; the parent must not die before the wait's watch goroutine opens its handle
 	time.Sleep(500 * time.Millisecond)
 
 	if err := helper.Process.Kill(); err != nil {
@@ -135,8 +135,12 @@ func TestMailboxWait_EndsWhenParentExits(t *testing.T) {
 	}
 	_ = helper.Wait()
 
-	if ev, werr := windows.WaitForSingleObject(h, uint32(time.Until(wstestutil.Deadline(t, 5*time.Second)).Milliseconds())); werr != nil || ev != windows.WAIT_OBJECT_0 {
-		t.Fatalf("mailbox wait still running 5s after its parent exited (event=%#x err=%v)", ev, werr)
+	waitMS := time.Until(wstestutil.WaitDeadline(t)).Milliseconds()
+	if waitMS < 0 {
+		waitMS = 0
+	}
+	if ev, werr := windows.WaitForSingleObject(h, uint32(waitMS)); werr != nil || ev != windows.WAIT_OBJECT_0 {
+		t.Fatalf("mailbox wait still running at the wait budget after its parent exited (event=%#x err=%v)", ev, werr)
 	}
 	var code uint32
 	if err := windows.GetExitCodeProcess(h, &code); err != nil {
@@ -159,7 +163,7 @@ func TestMailboxWait_EndsWhenParentExits(t *testing.T) {
 
 // TestWatchProcessExit_FiresOnRealExit starts a short-lived helper process,
 // arms watchProcessExit against it, kills it, and asserts the callback fires
-// within a bounded timeout.
+// within the global wait budget.
 func TestWatchProcessExit_FiresOnRealExit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -183,18 +187,16 @@ func TestWatchProcessExit_FiresOnRealExit(t *testing.T) {
 		close(done)
 	})
 
-	// Give the watcher time to open the handle before the process dies.
+	// watchProcessExit exposes no armed signal; an already-dead process at
+	// open disarms the watch by design.
+	// testwait:allow-negative no watch-armed barrier exists in production; the helper must not die before the watcher goroutine opens its handle
 	time.Sleep(200 * time.Millisecond)
 
 	if err := helper.Process.Kill(); err != nil {
 		t.Fatalf("kill helper: %v", err)
 	}
 
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("watchProcessExit did not fire onExit within timeout")
-	}
+	wstestutil.WaitSignal(t, "watchProcessExit fires onExit", done)
 }
 
 // TestWatchProcessExit_DeadPIDNeverFires asserts that arming watchProcessExit on
@@ -219,14 +221,20 @@ func TestWatchProcessExit_DeadPIDNeverFires(t *testing.T) {
 	}
 	_ = helper.Wait()
 
+	// Causal barrier: for a dead pid watchProcessExit disarms and returns, so
+	// its return proves onExit can no longer fire.
 	fired := make(chan struct{})
-	go watchProcessExit(pid, func() {
-		close(fired)
-	})
-
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		watchProcessExit(pid, func() {
+			close(fired)
+		})
+	}()
+	wstestutil.WaitSignal(t, "watchProcessExit disarms for an already-dead pid", returned)
 	select {
 	case <-fired:
 		t.Fatal("watchProcessExit fired onExit for an already-dead pid")
-	case <-time.After(1 * time.Second):
+	default:
 	}
 }

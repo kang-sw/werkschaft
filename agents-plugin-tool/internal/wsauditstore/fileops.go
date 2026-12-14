@@ -13,8 +13,9 @@ import (
 // directories 0700, like the display ring.
 
 var (
-	readDir  = wsstate.ReadDir
-	readFile = wsstate.ReadFileOnce
+	readDir        = wsstate.ReadDir
+	readFile       = wsstate.ReadFileOnce
+	openTailReader = openSegmentReader
 
 	writeFile = func(f *os.File, b []byte) (int, error) {
 		wsstate.CountFileIO("write")

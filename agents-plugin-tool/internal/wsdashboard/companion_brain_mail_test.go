@@ -86,8 +86,8 @@ func TestCompanionBrainMailAndSubagentSSEWithoutLLM(t *testing.T) {
 				return `{"expression":"happy","gesture":"wave","fx":"sparkle","quip":"x","ttl_ms":3500}`, nil
 			},
 		}
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	f.d.director.coalesceWindow = 10 * time.Millisecond
 	setCompanionConfig(f.d, CompanionConfig{Enabled: true, Director: "agent", Pack: "default", AgentCooldownSeconds: 10, AgentHourlyCap: 30})
 	f.d.SetCompanionPuppeteerTier(func() (CompanionPuppeteerTier, error) {
@@ -179,8 +179,9 @@ func TestCompanionBrainMailViaNotifyAndMultiEntryFirstAppend(t *testing.T) {
 		t.Skip("repeated SSE settling windows")
 	}
 
-	f := startPageFixture(t, func(*DaemonOptions) {})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
+	})
 	setCompanionConfig(f.d, CompanionConfig{Enabled: true, Director: "off", Pack: "default"})
 	rail := openSSE(t, f.base+"/rail/events")
 	collect(rail)

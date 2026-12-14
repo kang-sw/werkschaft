@@ -4,7 +4,7 @@ import { enhanceCodeBlocks, preserveCodeBinding } from "./code-blocks.ts";
 import { viewT } from "./i18n-theme.ts";
 import { createTermController } from "./terms.ts";
 import { buildInteractiveCanvas } from "./canvas.ts";
-import type { DiagramController, DiffPayload, LocatorEntry, PopoverEntry, ResolvedDiffItem, TermChipElement, ViewFocusSnapshot, ViewInstance, WsViewGlobal } from "./types.ts";
+import type { ChartBlockSpec, ChartController, DiagramController, DiffPayload, LocatorEntry, PopoverEntry, ResolvedDiffItem, TermChipElement, ViewFocusSnapshot, ViewInstance, WsViewGlobal } from "./types.ts";
 
 type CompiledElement = (HTMLElement | SVGElement) & { __wsvPortaled?: boolean };
 type CompiledNode = CompiledElement | (DocumentFragment & { __wsvPortaled?: boolean });
@@ -24,6 +24,55 @@ export interface MountTargetWithDiff extends HTMLElement {
 }
 const activeViews: ViewInstance[] = [];
 let nextViewSeq = 0;
+const CHART_FALLBACK_PREVIEW_CHARS = 4000;
+
+// The chart runtime lives in the lazy wb-vega-lite bundle (bridge.mountChart),
+// so ws-view and Remote Chat never carry it. Without that bundle a chart
+// degrades to this inert card: title, reason and a text-only raw JSON preview.
+function chartFallback(doc: Document, block: ChartBlockSpec, reason: string): ChartController {
+  const title = String((block.attrs && block.attrs.title) || "").trim();
+  const shell = doc.createElement("div");
+  shell.className = "wsv-chart-shell";
+  shell.setAttribute("role", "figure");
+  shell.setAttribute("aria-label", title || "Chart");
+  const card = doc.createElement("div");
+  card.className = "wsv-chart-err";
+  card.setAttribute("role", "alert");
+  const head = doc.createElement("div");
+  head.className = "wsv-chart-err-title";
+  head.textContent = title ? "Chart unavailable: " + title : "Chart unavailable";
+  const why = doc.createElement("div");
+  why.className = "wsv-chart-err-reason";
+  why.textContent = reason;
+  card.appendChild(head);
+  card.appendChild(why);
+  const source = String(block.source || "").trim();
+  if (source) {
+    const details = doc.createElement("details");
+    const summary = doc.createElement("summary");
+    summary.textContent = "Vega-Lite spec";
+    const pre = doc.createElement("pre");
+    const code = doc.createElement("code");
+    code.textContent = source.length > CHART_FALLBACK_PREVIEW_CHARS ? source.slice(0, CHART_FALLBACK_PREVIEW_CHARS - 1) + "…" : source;
+    pre.appendChild(code);
+    details.appendChild(summary);
+    details.appendChild(pre);
+    card.appendChild(details);
+  }
+  shell.appendChild(card);
+  return { el: shell, render() {}, refreshTheme() {}, destroy() {} };
+}
+
+function mountChart(doc: Document, global: WsViewGlobal, block: ChartBlockSpec): ChartController {
+  const bridge = global.__wbVegaLite;
+  if (!bridge || typeof bridge.mountChart !== "function") return chartFallback(doc, block, "chart renderer is not loaded");
+  try {
+    return bridge.mountChart(block, { doc, global });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return chartFallback(doc, block, "render failed: " + (msg.split("\n")[0]!.slice(0, 240) || "unknown error"));
+  }
+}
 
 function collectAttachedWhenNodes(nodes: Node[], startIdx: number, stateKey: string): Array<{ index: number; el: Element }> {
   const matched: Array<{ index: number; el: Element }> = [];
@@ -61,6 +110,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
   let watchers: Array<() => void> = [];
   let popovers: PopoverEntry[] = [];
   let mermaidControllers: DiagramController[] = [];
+  let chartControllers: ChartController[] = [];
   let stepStack: Array<{ count: number }> = [];
   let svgContextDepth = 0;
   let hasTerms = false;
@@ -938,6 +988,16 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
       let idx = parseInt(el.getAttribute("data-wsv-mmd-idx") || "", 10);
       return prep.mmdBlocks[idx] ? buildInteractiveCanvas(prep.mmdBlocks[idx]!, { doc, global, state, cleanups, popovers, mermaidControllers, termController, compileHtmlFragment, hydrateViewMath }) : null;
     }
+    if (tag === "v:chart") {
+      // The JSON body never reaches the HTML parser; an index-less chart is unclosed.
+      let chartIdx = parseInt(el.getAttribute("data-wsv-chart-idx") || "", 10);
+      let block = prep.chartBlocks[chartIdx] || { attrs: { title: el.getAttribute("title") || "" }, source: "" };
+      let chart = mountChart(doc, global, block);
+      chartControllers.push(chart);
+      cleanups.push(function () { chart.destroy(); });
+      recordLocator(el, chart.el);
+      return chart.el;
+    }
 
     if (DANGEROUS_TAGS.has(tag)) return null;
     let chip = validChip(el);
@@ -1009,6 +1069,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
   cleanups.push(enhanceCodeBlocks(viewEl));
   hydrateViewMath(viewEl);
   sync();
+  chartControllers.forEach(function (c) { c.render(); });
 
   if (hasDiff) {
     let resolvedItems: ResolvedDiffItem[] = [];
@@ -1090,6 +1151,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
     el: viewEl,
     state: state,
     diagrams: mermaidControllers,
+    charts: chartControllers,
     ready: readyPromise,
     sync: sync,
     rerenderMermaid: function () { return Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(sync); },
@@ -1109,7 +1171,10 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
 
 
 export function refreshTheme(): Promise<void[]> {
-  return Promise.all(activeViews.map(function (v) { return v.rerenderMermaid(); }));
+  return Promise.all(activeViews.map(function (v) {
+    v.charts.forEach(function (c) { c.refreshTheme(); });
+    return v.rerenderMermaid();
+  }));
 }
 
 export async function focusDiagram(snapshot: ViewFocusSnapshot | null, docArg?: Document): Promise<boolean> {
