@@ -508,6 +508,14 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 		h := &v.History[i]
 		cap := max(1, laneCap[h.HostID][h.Lane])
 		h.Capacity = cap
+		// Older writers stored a synthetic zero for cancelled waiters. Hide
+		// that assignment in the view without changing the retained record.
+		if h.Outcome == wslock.OutcomeCancelled && h.StartedAt == 0 && len(h.Slots) == 0 &&
+			(h.SlotIndex == nil || *h.SlotIndex == 0) {
+			h.Slot = h.Lane
+			h.SlotIndex = nil
+			continue
+		}
 		rec := -1
 		if h.SlotIndex != nil && *h.SlotIndex >= 0 {
 			rec = *h.SlotIndex
