@@ -6,7 +6,10 @@ const vm = require("node:vm");
 const { installDocumentFragments } = require("./document-fragments.cjs");
 
 const assetsDir = path.resolve(__dirname, "../assets");
-const motionSource = fs.readFileSync(path.join(assetsDir, "dashboard-conv-motion.js"), "utf8");
+// The engine bridge (WsConvMotionCore) runs before the conv-motion adapter,
+// exactly as the dashboard script orders them.
+const motionSource = fs.readFileSync(path.join(assetsDir, "generated", "conv-motion-classic.mjs"), "utf8") + "\n" +
+  fs.readFileSync(path.join(assetsDir, "dashboard-conv-motion.js"), "utf8");
 const dashboardSource = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
 
 function makeCanvasCtx(log) {

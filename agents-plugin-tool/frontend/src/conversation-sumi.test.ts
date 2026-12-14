@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import * as convMotionCore from "./conv-motion/classic.ts";
 
 function asset(file: string) {
   return readFileSync(new URL("../../internal/wsdashboard/assets/dashboard" + file, import.meta.url), "utf8");
@@ -31,7 +32,10 @@ function scene() {
     beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop, rect: noop, scale: noop,
     stroke: noop, fill: noop, ellipse: noop,
   };
+  // The adapter drives the engine through the WsConvMotionCore bridge, which
+  // the dashboard loads before it; here the bridge is the TS module itself.
   const motion = runInNewContext(asset("-conv-motion.js") + "\nWsConvMotion", {
+    WsConvMotionCore: convMotionCore,
     ConvoScroll: { following: () => following, glideToBottom: () => glides++, finishGlide: noop },
   });
   const canvas = { getContext: () => ctx, getBoundingClientRect: () => ({ left: 0, top: 0, width: 360, height: 480 }) };
