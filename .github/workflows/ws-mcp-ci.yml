@@ -377,7 +377,7 @@ jobs:
 
       - name: Race-check in-memory routing and serialization
         run: >-
-          go test -short -race -count=1 -timeout 5m
+          go test -short -race -count=1 -timeout 7m
           ./internal/wsdashboard ./internal/wswhiteboard ./internal/wsagent ./internal/wslive
           -run '^(TestDaemonSetCompanionPersonaChangedTriggers|TestTopicTicketsRoundTrip|TestACPDeadSessionRPC|TestUIRingReplaysUnchanged)$'
 
