@@ -534,7 +534,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T21:28:25Z"
+        "touched_at": "2026-12-14T21:28:41Z",
+        "impl": {
+          "branch": "impl/develop/cusp-tint-turf"
+        }
       }
     },
     "261215-bug-wsagent-three-preexisting-test-flakes": {
