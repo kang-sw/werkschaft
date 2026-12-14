@@ -61,13 +61,19 @@ type cronState struct {
 // the open page streams so they send the lead's revision and the pages read the
 // bound service's schedules. Register the change observer (CronChanged) before
 // binding: a change between the two is then covered by the epoch, and every
-// later one by its own revision.
+// later one by its own revision. A CronSummaryService seeds the per-owner
+// counts CronChanged compares against with the schedules already held, so a
+// boot-loaded schedule's later removal still wakes the rail.
 func (d *Daemon) SetCron(svc CronService) {
 	d.cron.mu.Lock()
 	d.cron.seq++
 	d.cron.epoch = d.cron.seq
 	d.cron.revs = nil
 	d.cron.summaries = nil
+	if summary, ok := svc.(CronSummaryService); ok {
+		// Memory only; lock order d.cron.mu -> scheduler s.mu as in CronChanged.
+		d.cron.summaries = summary.Summaries()
+	}
 	if svc == nil {
 		d.cron.svc.Store(nil)
 	} else {
