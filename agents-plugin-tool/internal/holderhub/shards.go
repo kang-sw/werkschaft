@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"os"
 	"sync"
 	"time"
@@ -18,10 +17,12 @@ import (
 var _ wsholder.ShardHost = (*Hub)(nil)
 
 const (
-	shardBootHexLen       = 16
-	maxShardsPerKey       = 8
-	maxShardBuckets       = 128
-	maxFreshShardAttempts = 2
+	shardBootHexLen            = 16
+	maxShardsPerKey            = 8
+	maxShardBuckets            = 128
+	maxFreshShardAttempts      = 2
+	maxTotalFreshShardAttempts = 6
+	maxTotalShardAttempts      = maxShardsPerKey + maxTotalFreshShardAttempts
 )
 
 type shardSlotKey struct {
@@ -278,13 +279,17 @@ func moveShardToBackLocked(b *shardBucket, target *shardInstance) {
 	}
 }
 
-func (h *Hub) shardCredStaleLocked(key wsholder.ShardKey) (bool, uint64) {
+func (h *Hub) liftShardKeyToFloorLocked(key wsholder.ShardKey) wsholder.ShardKey {
 	floor := h.shardFloor[shardSlotKey{harness: key.Harness, slot: key.Slot}]
-	return floor > 0 && key.CredGen < floor, floor
+	if floor > key.CredGen {
+		key.CredGen = floor
+	}
+	return key
 }
 
-func errShardCredStale(key wsholder.ShardKey, floor uint64) error {
-	return fmt.Errorf("shard credentials stale for %s/%s: generation %d below watermark %d", key.Harness, key.Slot, key.CredGen, floor)
+func (h *Hub) shardCredStaleLocked(key wsholder.ShardKey) bool {
+	floor := h.shardFloor[shardSlotKey{harness: key.Harness, slot: key.Slot}]
+	return floor > 0 && key.CredGen < floor
 }
 
 func isShardExitedCode(err error) bool {
@@ -338,9 +343,10 @@ func (h *Hub) drainShardInstance(inst *shardInstance) {
 	_ = c.Drain(ctx)
 }
 
-// LaunchShard reserves a virtual child inside a shard holder matching key,
-// overflowing up to a bounded per-key capacity on pre-admission capacity or
-// draining refusals while never retrying ambiguous Reserve errors.
+// LaunchShard reserves a virtual child inside a shard holder at or above the
+// slot's credential watermark, overflowing up to a bounded per-key capacity on
+// pre-admission capacity or draining refusals while never retrying ambiguous
+// Reserve errors.
 func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (string, error) {
 	if len(spec.Session) > 16<<10 {
 		return "", errors.New("session exceeds 16 KiB")
@@ -356,10 +362,7 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 		return "", wsholder.ErrStopping
 	}
 	h.initShardMapsLocked()
-	if stale, floor := h.shardCredStaleLocked(key); stale {
-		h.mu.Unlock()
-		return "", errShardCredStale(key, floor)
-	}
+	key = h.liftShardKeyToFloorLocked(key)
 	h.selecting++
 	h.mu.Unlock()
 	defer func() {
@@ -371,7 +374,17 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 
 	tried := make(map[*shardInstance]bool, maxShardsPerKey)
 	freshAttempts := 0
+	totalFreshAttempts := 0
+	totalAttempts := 0
 	var lastErr error
+
+	liftKeyLocked := func() {
+		lifted := h.liftShardKeyToFloorLocked(key)
+		if lifted.CredGen > key.CredGen {
+			key = lifted
+			freshAttempts = 0
+		}
+	}
 
 	for {
 		h.mu.Lock()
@@ -379,10 +392,14 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 			h.mu.Unlock()
 			return "", wsholder.ErrStopping
 		}
-		if stale, floor := h.shardCredStaleLocked(key); stale {
+		if totalAttempts >= maxTotalShardAttempts {
 			h.mu.Unlock()
-			return "", errShardCredStale(key, floor)
+			if lastErr == nil {
+				lastErr = errors.New("shard launch attempts exhausted")
+			}
+			return "", lastErr
 		}
+		liftKeyLocked()
 		b, inst := h.nextShardCandidateLocked(key, tried)
 		createdHere := false
 		if inst == nil {
@@ -393,7 +410,7 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 				}
 				return "", lastErr
 			}
-			if freshAttempts >= maxFreshShardAttempts {
+			if freshAttempts >= maxFreshShardAttempts || totalFreshAttempts >= maxTotalFreshShardAttempts {
 				h.mu.Unlock()
 				if lastErr == nil {
 					lastErr = errors.New("shard launch attempts exhausted")
@@ -414,10 +431,7 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 				h.mu.Unlock()
 				return "", wsholder.ErrStopping
 			}
-			if stale, floor := h.shardCredStaleLocked(key); stale {
-				h.mu.Unlock()
-				return "", errShardCredStale(key, floor)
-			}
+			liftKeyLocked()
 			b, inst = h.nextShardCandidateLocked(key, tried)
 			if inst == nil {
 				if b != nil && len(b.instances) >= maxShardsPerKey {
@@ -440,23 +454,25 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 				}
 				h.indexShardInstanceLocked(b, inst)
 				freshAttempts++
+				totalFreshAttempts++
 				createdHere = true
 			}
 		}
 		h.mu.Unlock()
 
+		totalAttempts++
 		tried[inst] = true
 		id, err := h.launchManaged(spec, inst.manager, "shard", inst)
 
 		h.mu.Lock()
 		closed, stopping := h.closed, h.stopping
-		stale, floor := h.shardCredStaleLocked(key)
+		stale := h.shardCredStaleLocked(inst.key)
 		g := h.generations[inst.instanceID]
 		retiring := g == nil || g.retiring
 		indexed := h.shardByID[inst.instanceID] == inst
 		if err == nil {
 			if !closed && !stopping && !inst.draining && !inst.dead && !stale && !retiring && indexed {
-				if cur := h.shards[key]; cur != nil {
+				if cur := h.shards[inst.key]; cur != nil {
 					moveShardToFrontLocked(cur, inst)
 					h.touchShardBucketLocked(cur)
 				}
@@ -464,7 +480,7 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 				return id, nil
 			}
 			inst.draining = true
-			h.removeShardFromBucketLocked(h.shards[key], inst)
+			h.removeShardFromBucketLocked(h.shards[inst.key], inst)
 			needDrain := !closed && !stopping && inst.adopted && !inst.drainSent
 			h.mu.Unlock()
 			if !closed {
@@ -475,9 +491,6 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 			}
 			if closed || stopping {
 				return "", wsholder.ErrStopping
-			}
-			if stale {
-				return "", errShardCredStale(key, floor)
 			}
 			lastErr = &core.ErrHolderDraining{HolderID: inst.instanceID}
 			continue
@@ -493,9 +506,9 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 			}
 		}
 		if drainedOrDead || !inst.adopted || !h.shardInstanceEligibleLocked(inst) {
-			h.removeShardFromBucketLocked(h.shards[key], inst)
+			h.removeShardFromBucketLocked(h.shards[inst.key], inst)
 		} else if retryable {
-			if cur := h.shards[key]; cur != nil {
+			if cur := h.shards[inst.key]; cur != nil {
 				moveShardToBackLocked(cur, inst)
 			}
 		}
@@ -507,14 +520,11 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 		if closed || stopping || errors.Is(err, wsholder.ErrStopping) {
 			return "", err
 		}
-		if stale {
-			return "", errShardCredStale(key, floor)
-		}
 		if !retryable {
 			return "", err
 		}
 		lastErr = err
-		if createdHere && !drainedOrDead && freshAttempts >= maxFreshShardAttempts {
+		if createdHere && !drainedOrDead && !stale && freshAttempts >= maxFreshShardAttempts {
 			return "", lastErr
 		}
 	}

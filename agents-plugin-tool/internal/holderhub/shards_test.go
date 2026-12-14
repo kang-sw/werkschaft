@@ -369,12 +369,9 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	genB1 := h.entries[cB1].generation
 	h.mu.Unlock()
 
-	// Raise slot-a watermark to credGen=2; stale launches must be refused while active children survive.
+	// Raise slot-a watermark to credGen=2; stale launches must lift to credGen=2 while active children survive.
 	h.DrainShards("agy", "slot-a", 2)
 
-	if _, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stale":1}`)}, keyA1); err == nil || !strings.Contains(err.Error(), "credentials stale") {
-		t.Fatalf("stale credGen=1 launch got %v, want credentials stale error", err)
-	}
 	if h.ownsShard(genA1.record.ID) || h.ownsShard(genA1P2.record.ID) || !h.ownsShard(genB1.record.ID) {
 		t.Fatalf("unexpected shard ownership after DrainShards: a1=%v a1p2=%v b1=%v", h.ownsShard(genA1.record.ID), h.ownsShard(genA1P2.record.ID), h.ownsShard(genB1.record.ID))
 	}
@@ -383,11 +380,32 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	if err := h.Input(cA1, []byte("after-cred-drain\n"), false); err != nil {
 		t.Fatal(err)
 	}
+	if err := h.Input(cA1P2, []byte("after-cred-drain-p2\n"), false); err != nil {
+		t.Fatal(err)
+	}
 	wstestutil.Wait(t, "drained credGen=1 output", func() (bool, string) {
 		return strings.Contains(sink.output(cA1), "pipe-reply:after-cred-drain"), sink.output(cA1)
 	})
+	wstestutil.Wait(t, "drained credGen=1 p2 output", func() (bool, string) {
+		return strings.Contains(sink.output(cA1P2), "pipe-reply:after-cred-drain-p2"), sink.output(cA1P2)
+	})
 
-	// credGen=2 opens a fresh shard; slot-b credGen=1 continues reusing its primary.
+	// Stale keyA1 (CredGen=1) lifts to floor=2 and opens a fresh credGen=2 shard, never reusing genA1.
+	cAStale, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stale":1}`)}, keyA1)
+	if err != nil {
+		t.Fatalf("stale credGen=1 launch got %v, want lifted credGen=2 launch", err)
+	}
+	if _, err := h.Spawn(cAStale, shardPipeSpawnSpec(t, root)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Input(cAStale, []byte("lifted-stale\n"), false); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "lifted stale-key child output", func() (bool, string) {
+		return strings.Contains(sink.output(cAStale), "pipe-reply:lifted-stale"), sink.output(cAStale)
+	})
+
+	// Explicit credGen=2 reuses the lifted primary shard; slot-b credGen=1 continues reusing its primary.
 	cA2, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a2"}`)}, keyA2)
 	if err != nil {
 		t.Fatal(err)
@@ -400,31 +418,523 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.mu.Lock()
+	genAStale := h.entries[cAStale].generation
 	genA2 := h.entries[cA2].generation
 	genB1Second := h.entries[cB1Second].generation
+	instAStale := h.shardByID[genAStale.record.ID]
+	var staleKeyGen uint64
+	if instAStale != nil {
+		staleKeyGen = instAStale.key.CredGen
+	}
 	h.mu.Unlock()
-	if genA2 == genA1 || genB1Second != genB1 {
-		t.Fatalf("genA2=%s genA1=%s genB1=%s genB1Second=%s", genA2.record.ID, genA1.record.ID, genB1.record.ID, genB1Second.record.ID)
+	if genAStale == genA1 || genAStale == genA1P2 || genAStale == genB1 || staleKeyGen != 2 {
+		t.Fatalf("stale launch placement: genAStale=%s genA1=%s genA1P2=%s genB1=%s credGen=%d", genAStale.record.ID, genA1.record.ID, genA1P2.record.ID, genB1.record.ID, staleKeyGen)
+	}
+	if genA2 != genAStale || genB1Second != genB1 {
+		t.Fatalf("genA2=%s genAStale=%s genB1=%s genB1Second=%s", genA2.record.ID, genAStale.record.ID, genB1.record.ID, genB1Second.record.ID)
 	}
 
-	// credGen=0 force-drains all remaining shards for slot-a without killing active cA2 or raising floor above 2.
+	// credGen=0 force-drains all remaining shards for slot-a without killing active children or dropping floor below 2.
 	h.DrainShards("agy", "slot-a", 0)
-	if h.ownsShard(genA2.record.ID) {
-		t.Fatal("force DrainShards(0) left genA2 owned")
+	if h.ownsShard(genA2.record.ID) || !h.ownsShard(genB1.record.ID) {
+		t.Fatalf("force DrainShards(0) ownership: a2=%v b1=%v", h.ownsShard(genA2.record.ID), h.ownsShard(genB1.record.ID))
 	}
-	if _, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stale":1}`)}, keyA1); err == nil || !strings.Contains(err.Error(), "credentials stale") {
-		t.Fatalf("force DrainShards(0) dropped credGen=2 watermark: %v", err)
+	if err := h.Input(cA2, []byte("after-force-drain\n"), false); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "force-drained cA2 output", func() (bool, string) {
+		return strings.Contains(sink.output(cA2), "pipe-reply:after-force-drain"), sink.output(cA2)
+	})
+
+	cAStaleAfterForce, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stale":2}`)}, keyA1)
+	if err != nil {
+		t.Fatalf("stale key launch after force DrainShards(0) got %v, want lifted credGen=2 launch", err)
 	}
 	cA2Next, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a2-next"}`)}, keyA2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.mu.Lock()
+	genAStaleAfterForce := h.entries[cAStaleAfterForce].generation
 	genA2Next := h.entries[cA2Next].generation
-	h.mu.Unlock()
-	if genA2Next == genA2 {
-		t.Fatal("LaunchShard reused force-drained shard")
+	instAfterForce := h.shardByID[genAStaleAfterForce.record.ID]
+	var afterForceGen uint64
+	if instAfterForce != nil {
+		afterForceGen = instAfterForce.key.CredGen
 	}
+	h.mu.Unlock()
+	if genAStaleAfterForce == genA2 || genAStaleAfterForce == genA1 || afterForceGen != 2 {
+		t.Fatalf("post-force-drain stale launch: gen=%s genA2=%s genA1=%s credGen=%d, want fresh credGen=2", genAStaleAfterForce.record.ID, genA2.record.ID, genA1.record.ID, afterForceGen)
+	}
+	if genA2Next != genAStaleAfterForce {
+		t.Fatalf("credGen=2 launch=%s did not reuse floor-lifted shard=%s", genA2Next.record.ID, genAStaleAfterForce.record.ID)
+	}
+
+	// Lower credGen DrainShards must not lower shardFloor below 2 or drain the credGen=2 shard.
+	h.DrainShards("agy", "slot-a", 1)
+	if !h.ownsShard(genAStaleAfterForce.record.ID) {
+		t.Fatal("lower credGen DrainShards(1) drained credGen=2 shard or lowered floor")
+	}
+	h.mu.Lock()
+	floorAfterLower := h.shardFloor[shardSlotKey{harness: "agy", slot: "slot-a"}]
+	h.mu.Unlock()
+	if floorAfterLower != 2 {
+		t.Fatalf("shardFloor after DrainShards(1)=%d, want 2", floorAfterLower)
+	}
+}
+
+type reserveReplyStallGate struct {
+	once        sync.Once
+	entered     chan struct{}
+	releaseCh   chan struct{}
+	releaseOnce sync.Once
+}
+
+func newReserveReplyStallGate() *reserveReplyStallGate {
+	return &reserveReplyStallGate{
+		entered:   make(chan struct{}),
+		releaseCh: make(chan struct{}),
+	}
+}
+
+func (g *reserveReplyStallGate) release() {
+	g.releaseOnce.Do(func() { close(g.releaseCh) })
+}
+
+func (g *reserveReplyStallGate) configure(o *core.Options) {
+	o.Hooks.WrapConn = func(c net.Conn) net.Conn {
+		return &reserveReplyStallConn{
+			Conn:   c,
+			gate:   g,
+			closed: make(chan struct{}),
+		}
+	}
+}
+
+type reserveReplyStallConn struct {
+	net.Conn
+	gate      *reserveReplyStallGate
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (c *reserveReplyStallConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+func (c *reserveReplyStallConn) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte(`"child_id"`)) {
+		stalledHere := false
+		c.gate.once.Do(func() {
+			stalledHere = true
+			close(c.gate.entered)
+		})
+		if stalledHere {
+			select {
+			case <-c.gate.releaseCh:
+			case <-c.closed:
+			}
+		}
+	}
+	return c.Conn.Write(b)
+}
+
+type reserveDropConn struct {
+	net.Conn
+	calls     *atomic.Int32
+	once      sync.Once
+	entered   chan struct{}
+	releaseCh chan struct{}
+	raw       []byte
+	out       []byte
+}
+
+func (c *reserveDropConn) Read(b []byte) (int, error) {
+	for len(c.out) == 0 {
+		if idx := bytes.IndexByte(c.raw, '\n'); idx >= 0 {
+			line := append([]byte(nil), c.raw[:idx+1]...)
+			c.raw = c.raw[idx+1:]
+			var req struct {
+				Op string `json:"op"`
+			}
+			if json.Unmarshal(bytes.TrimSpace(line), &req) == nil && req.Op == "reserve" {
+				c.calls.Add(1)
+				c.once.Do(func() { close(c.entered) })
+				<-c.releaseCh
+				_ = c.Conn.Close()
+				return 0, net.ErrClosed
+			}
+			c.out = append(c.out, line...)
+			break
+		}
+		tmp := make([]byte, max(len(b), 1024))
+		n, err := c.Conn.Read(tmp)
+		if n > 0 {
+			c.raw = append(c.raw, tmp[:n]...)
+			continue
+		}
+		if len(c.raw) > 0 {
+			c.out = append(c.out, c.raw...)
+			c.raw = nil
+			break
+		}
+		return 0, err
+	}
+	n := copy(b, c.out)
+	c.out = c.out[n:]
+	return n, nil
+}
+
+func TestShardCredentialDrainOverlapAndBounds(t *testing.T) {
+	t.Run("DrainDuringPrepareLaunchBarrierReselectsAtFloor", func(t *testing.T) {
+		t.Setenv(shardFixtureModeEnv, "native")
+		root := wstestutil.CanonicalTempDir(t)
+		exe := shardExecutableIdentity(t)
+
+		stallEntered := make(chan struct{})
+		stallRelease := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseStall := func() { releaseOnce.Do(func() { close(stallRelease) }) }
+		var stallOnce sync.Once
+
+		h := newObservedShardHub(t, root, func(o *core.EnsureOptions) {
+			o.PrepareLaunch = func(ctx context.Context) (core.ExecutableIdentity, func(), error) {
+				stalledHere := false
+				stallOnce.Do(func() {
+					stalledHere = true
+					close(stallEntered)
+				})
+				if stalledHere {
+					select {
+					case <-stallRelease:
+					case <-ctx.Done():
+						return core.ExecutableIdentity{}, nil, ctx.Err()
+					}
+				}
+				return exe, func() {}, nil
+			}
+		})
+		sink := newShardRecorderSink()
+		h.AddSink(sink)
+
+		var launchAStarted, launchBStarted atomic.Bool
+		doneA := make(chan struct{})
+		doneB := make(chan struct{})
+		t.Cleanup(func() {
+			releaseStall()
+			h.Close()
+			if launchAStarted.Load() {
+				<-doneA
+			}
+			if launchBStarted.Load() {
+				<-doneB
+			}
+		})
+
+		keyGen1 := wsholder.ShardKey{Harness: "agy", Slot: "overlap-start", Profile: "default", CredGen: 1}
+		launchADone := make(chan shardLaunchResult, 1)
+		launchAStarted.Store(true)
+		go func() {
+			defer close(doneA)
+			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":1}`)}, keyGen1)
+			launchADone <- shardLaunchResult{id: id, err: err}
+		}()
+
+		awaitShardSignalOrEarlyResult(t, "stalled PrepareLaunch on gen1", stallEntered, launchADone)
+
+		// DrainShards advances floor to 2 while launch A is blocked in PrepareLaunch.
+		h.DrainShards("agy", "overlap-start", 2)
+
+		// A concurrent stale-key launch immediately proceeds at floor=2 without waiting on A.
+		launchBDone := make(chan shardLaunchResult, 1)
+		launchBStarted.Store(true)
+		go func() {
+			defer close(doneB)
+			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":2}`)}, keyGen1)
+			launchBDone <- shardLaunchResult{id: id, err: err}
+		}()
+		resB := awaitShardLaunchResult(t, "concurrent stale-key launch at floor=2", launchBDone)
+		if resB.err != nil {
+			t.Fatalf("concurrent launch B failed: %v", resB.err)
+		}
+
+		releaseStall()
+		resA := awaitShardLaunchResult(t, "stalled launch A after barrier release", launchADone)
+		if resA.err != nil {
+			t.Fatalf("stalled launch A failed after DrainShards race: %v", resA.err)
+		}
+
+		h.mu.Lock()
+		genA := h.entries[resA.id].generation
+		genB := h.entries[resB.id].generation
+		instB := h.shardByID[genB.record.ID]
+		var bCredGen uint64
+		if instB != nil {
+			bCredGen = instB.key.CredGen
+		}
+		slotCount := len(h.shardSlots[shardSlotKey{harness: "agy", slot: "overlap-start"}])
+		h.mu.Unlock()
+		if genA != genB || bCredGen != 2 || slotCount != 1 {
+			t.Fatalf("unexpected overlap placement: genA=%s genB=%s credGen=%d slotCount=%d", genA.record.ID, genB.record.ID, bCredGen, slotCount)
+		}
+
+		if _, err := h.Spawn(resA.id, shardPipeSpawnSpec(t, root)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.Spawn(resB.id, shardPipeSpawnSpec(t, root)); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Input(resA.id, []byte("overlap-a\n"), false); err != nil {
+			t.Fatal(err)
+		}
+		wstestutil.Wait(t, "overlap-a output", func() (bool, string) {
+			return strings.Contains(sink.output(resA.id), "pipe-reply:overlap-a"), sink.output(resA.id)
+		})
+		res, release := h.StopAllFenced()
+		release()
+		if len(res.Remaining) != 0 {
+			t.Fatalf("StopAllFenced remaining=%+v", res.Remaining)
+		}
+	})
+
+	t.Run("DrainDuringReserveReplyAbortsObsoleteAndReselects", func(t *testing.T) {
+		t.Setenv(shardFixtureModeEnv, "native")
+		root := wstestutil.CanonicalTempDir(t)
+		h := newRealShardHub(t, root, func(wsholder.Descriptor, wsholder.Exit) error { return nil })
+
+		h.mu.Lock()
+		boot := h.ensureShardBootLocked()
+		h.mu.Unlock()
+		key1 := wsholder.ShardKey{Harness: "agy", Slot: "overlap-reserve", Profile: "default", CredGen: 1}
+		gen1ID := fmt.Sprintf("%s%016x", boot, 1)
+
+		gate := newReserveReplyStallGate()
+		s1 := seedInProcessShard(t, h, root, key1, gen1ID, 8500, gate.configure)
+
+		var launchStarted, drainStarted atomic.Bool
+		launchExited := make(chan struct{})
+		drainDone := make(chan struct{})
+		t.Cleanup(func() {
+			gate.release()
+			h.Close()
+			if launchStarted.Load() {
+				<-launchExited
+			}
+			if drainStarted.Load() {
+				<-drainDone
+			}
+		})
+
+		launchDone := make(chan shardLaunchResult, 1)
+		launchStarted.Store(true)
+		go func() {
+			defer close(launchExited)
+			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","reserve_race":1}`)}, key1)
+			launchDone <- shardLaunchResult{id: id, err: err}
+		}()
+
+		awaitShardSignalOrEarlyResult(t, "reserve reply stalled on gen1", gate.entered, launchDone)
+
+		drainStarted.Store(true)
+		go func() {
+			defer close(drainDone)
+			h.DrainShards("agy", "overlap-reserve", 2)
+		}()
+		wstestutil.Wait(t, "DrainShards raised floor to 2 and unowned gen1", func() (bool, string) {
+			h.mu.Lock()
+			floor := h.shardFloor[shardSlotKey{harness: "agy", slot: "overlap-reserve"}]
+			owned := h.shardByID[gen1ID] != nil
+			h.mu.Unlock()
+			return floor == 2 && !owned, fmt.Sprintf("floor=%d owned=%v", floor, owned)
+		})
+
+		gate.release()
+		wstestutil.WaitSignal(t, "DrainShards finished", drainDone)
+		res := awaitShardLaunchResult(t, "LaunchShard reselected at floor=2", launchDone)
+		if res.err != nil {
+			t.Fatalf("LaunchShard after reserve race failed: %v", res.err)
+		}
+
+		h.mu.Lock()
+		gen2 := h.entries[res.id].generation
+		entryCount := len(h.entries)
+		inst2 := h.shardByID[gen2.record.ID]
+		var credGen2 uint64
+		if inst2 != nil {
+			credGen2 = inst2.key.CredGen
+		}
+		h.mu.Unlock()
+		if gen2.record.ID == gen1ID || credGen2 != 2 || entryCount != 1 {
+			t.Fatalf("obsolete reservation was not abandoned/reselected: gen=%s gen1=%s credGen=%d entries=%d", gen2.record.ID, gen1ID, credGen2, entryCount)
+		}
+		if st := s1.svc.State(); st != "draining" && st != "closed" {
+			t.Fatalf("obsolete gen1 shard state=%s, want draining or closed", st)
+		}
+		wstestutil.WaitSignal(t, "obsolete gen1 shard retired", s1.ended)
+		if _, err := h.Spawn(res.id, shardPipeSpawnSpec(t, root)); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("DrainDoesNotRetryUncertainReserve", func(t *testing.T) {
+		root := wstestutil.CanonicalTempDir(t)
+		h := newRealShardHub(t, root, func(wsholder.Descriptor, wsholder.Exit) error { return nil })
+
+		h.mu.Lock()
+		boot := h.ensureShardBootLocked()
+		h.mu.Unlock()
+		key1 := wsholder.ShardKey{Harness: "agy", Slot: "uncertain-reserve", Profile: "default", CredGen: 1}
+		gen1ID := fmt.Sprintf("%s%016x", boot, 1)
+
+		var reserveCalls atomic.Int32
+		entered := make(chan struct{})
+		releaseCh := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+
+		seedInProcessShard(t, h, root, key1, gen1ID, 8600, func(o *core.Options) {
+			o.Hooks.WrapConn = func(c net.Conn) net.Conn {
+				return &reserveDropConn{
+					Conn:      c,
+					calls:     &reserveCalls,
+					entered:   entered,
+					releaseCh: releaseCh,
+				}
+			}
+		})
+
+		var launchStarted, drainStarted atomic.Bool
+		launchExited := make(chan struct{})
+		drainDone := make(chan struct{})
+		t.Cleanup(func() {
+			release()
+			h.Close()
+			if launchStarted.Load() {
+				<-launchExited
+			}
+			if drainStarted.Load() {
+				<-drainDone
+			}
+		})
+
+		launchDone := make(chan shardLaunchResult, 1)
+		launchStarted.Store(true)
+		go func() {
+			defer close(launchExited)
+			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","uncertain":1}`)}, key1)
+			launchDone <- shardLaunchResult{id: id, err: err}
+		}()
+
+		awaitShardSignalOrEarlyResult(t, "uncertain reserve entered", entered, launchDone)
+
+		drainStarted.Store(true)
+		go func() {
+			defer close(drainDone)
+			h.DrainShards("agy", "uncertain-reserve", 2)
+		}()
+		wstestutil.Wait(t, "DrainShards raised floor before uncertain reserve error", func() (bool, string) {
+			h.mu.Lock()
+			floor := h.shardFloor[shardSlotKey{harness: "agy", slot: "uncertain-reserve"}]
+			h.mu.Unlock()
+			return floor == 2, fmt.Sprintf("floor=%d", floor)
+		})
+
+		release()
+		wstestutil.WaitSignal(t, "DrainShards completed", drainDone)
+		res := awaitShardLaunchResult(t, "uncertain reserve returned without retry", launchDone)
+		var wire *core.Error
+		if !errors.As(res.err, &wire) || !wire.Uncertain {
+			t.Fatalf("uncertain reserve err=%v, want core.Error with Uncertain=true", res.err)
+		}
+		if got := reserveCalls.Load(); got != 1 {
+			t.Fatalf("reserveCalls=%d, want 1 (must not retry uncertain Reserve)", got)
+		}
+	})
+
+	t.Run("GenerationAdvanceResetsPerGenBudgetAndChurnStaysBounded", func(t *testing.T) {
+		t.Setenv(shardFixtureModeEnv, "native")
+		root := wstestutil.CanonicalTempDir(t)
+		exe := shardExecutableIdentity(t)
+
+		var calls atomic.Int32
+		var h *Hub
+		h = newObservedShardHub(t, root, func(o *core.EnsureOptions) {
+			o.PrepareLaunch = func(ctx context.Context) (core.ExecutableIdentity, func(), error) {
+				switch calls.Add(1) {
+				case 1:
+					// Exhaust 1st gen1 fresh attempt via force drain (floor unchanged).
+					h.DrainShards("agy", "budget-reset", 0)
+				case 2:
+					// Exhaust 2nd gen1 fresh attempt while lifting floor to 2.
+					h.DrainShards("agy", "budget-reset", 2)
+				}
+				return exe, func() {}, nil
+			}
+		})
+
+		keyReset := wsholder.ShardKey{Harness: "agy", Slot: "budget-reset", Profile: "default", CredGen: 1}
+		id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","reset":1}`)}, keyReset)
+		if err != nil {
+			t.Fatalf("LaunchShard after gen1 exhaustion + floor advance got %v, want gen2 success", err)
+		}
+		if got := calls.Load(); got != 3 {
+			t.Fatalf("PrepareLaunch calls=%d, want 3 (2 gen1 + 1 gen2)", got)
+		}
+		h.mu.Lock()
+		inst := h.shardByID[h.entries[id].generation.record.ID]
+		var gotGen uint64
+		if inst != nil {
+			gotGen = inst.key.CredGen
+		}
+		h.mu.Unlock()
+		if gotGen != 2 {
+			t.Fatalf("selected shard CredGen=%d, want 2", gotGen)
+		}
+
+		// Continuous sign-in churn on a dedicated slot and cache root must terminate within maxTotalFreshShardAttempts.
+		churnRoot := wstestutil.CanonicalTempDir(t)
+		var churnCalls atomic.Int32
+		var hChurn *Hub
+		hChurn = newObservedShardHub(t, churnRoot, func(o *core.EnsureOptions) {
+			o.PrepareLaunch = func(ctx context.Context) (core.ExecutableIdentity, func(), error) {
+				n := churnCalls.Add(1)
+				hChurn.DrainShards("agy", "churn-slot", uint64(n+1))
+				return exe, func() {}, nil
+			}
+		})
+		keyChurn := wsholder.ShardKey{Harness: "agy", Slot: "churn-slot", Profile: "default", CredGen: 1}
+		if _, err := hChurn.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","churn":1}`)}, keyChurn); err == nil {
+			t.Fatal("LaunchShard under unbounded sign-in churn succeeded unexpectedly")
+		}
+		if got := churnCalls.Load(); got != maxTotalFreshShardAttempts {
+			t.Fatalf("churn PrepareLaunch calls=%d, want %d", got, maxTotalFreshShardAttempts)
+		}
+		wstestutil.Wait(t, "drained gen1 shards retired before StopAll", func() (bool, string) {
+			h.Scan()
+			h.mu.Lock()
+			n := len(h.generations)
+			h.mu.Unlock()
+			return n == 1, fmt.Sprintf("generations=%d", n)
+		})
+		res, release := h.StopAllFenced()
+		release()
+		if len(res.Remaining) != 0 {
+			t.Fatalf("StopAllFenced remaining=%+v", res.Remaining)
+		}
+		wstestutil.Wait(t, "churned shards retired before StopAll", func() (bool, string) {
+			hChurn.Scan()
+			hChurn.mu.Lock()
+			n := len(hChurn.generations)
+			hChurn.mu.Unlock()
+			return n == 0, fmt.Sprintf("generations=%d", n)
+		})
+		resChurn, releaseChurn := hChurn.StopAllFenced()
+		releaseChurn()
+		if len(resChurn.Remaining) != 0 {
+			t.Fatalf("churn StopAllFenced remaining=%+v", resChurn.Remaining)
+		}
+	})
 }
 
 func TestShardBootDrainSurvivingChildAndFromSeqReplay(t *testing.T) {
