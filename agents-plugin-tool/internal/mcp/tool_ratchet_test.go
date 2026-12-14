@@ -26,7 +26,7 @@ var briefByteCapAllowlist = map[string]int{
 	"companion.phone_putdown":       167,
 	"companion.phone_read":          148,
 	"companion.phone_send":          156,
-	"companion.remember_episode":    115,
+	"companion.remember_episode":    119,
 	"companion.remember_soul":       133,
 	"conv.read":                     101,
 	"conv.reveal":                   99,
@@ -34,7 +34,7 @@ var briefByteCapAllowlist = map[string]int{
 	"daemon.monitor":                102,
 	"daemon.request_permission":     101,
 	"delegation.report":             146,
-	"doc":                           92,
+	"doc":                           96,
 	"exec.locked":                   81,
 	"exec.result":                   134,
 	"exec.run":                      167,
@@ -74,7 +74,7 @@ var briefByteCapAllowlist = map[string]int{
 	"tracker.ui":                    101,
 	"web.research":                  96,
 	"wiki.query":                    109,
-	"workflow_manual":               107,
+	"workflow_manual":               111,
 	"workflow_state":                85,
 	"worktree.acquire":              88,
 	"worktree.release":              87,
@@ -196,8 +196,10 @@ func TestToolBriefByteCapRatchet(t *testing.T) {
 			violations = append(violations, fmt.Sprintf("%s: duplicate entry in AllToolCatalogMetadata()", entry.Name))
 			continue
 		}
+		// Measure after namespace expansion: the cap contract is the rendered
+		// brief under the longest namespace ("wsflow" adds 4 B per ws reference).
 		measured[entry.Name] = ratchetMeasurement{
-			actual:    len(entry.Brief),
+			actual:    max(len(entry.Brief), len(namespaceText(entry.Brief, "wsflow"))),
 			targetCap: briefTargetCapForTier(entry.Tier),
 			surface:   fmt.Sprintf("T%d", entry.Tier),
 		}
