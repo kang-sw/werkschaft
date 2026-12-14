@@ -38,7 +38,7 @@ func noCollectionWake(t *testing.T, sub *wswake.Sub) {
 }
 
 func TestCollectionSealsBeforeStartingItsTimeout(t *testing.T) {
-	t.Parallel()
+	// Not parallel: subscribes to the process-wide wswake.Mailbox hub for negative wake assertions.
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	r := NewRunner(Options{Now: func() time.Time { return now }})
 	t.Cleanup(r.Close)
@@ -76,7 +76,7 @@ func TestCollectionSealsBeforeStartingItsTimeout(t *testing.T) {
 }
 
 func TestCollectionAnyMailAndExplicitPull(t *testing.T) {
-	t.Parallel()
+	// Not parallel: subscribes to the process-wide wswake.Mailbox hub for negative wake assertions.
 	r := NewRunner(Options{})
 	t.Cleanup(r.Close)
 	sub := wswake.Mailbox.Subscribe()
