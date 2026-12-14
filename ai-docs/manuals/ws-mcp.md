@@ -2499,8 +2499,19 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    spawn (preserving `WS_DAEMON_BREAKAWAY_DENIED=5` retry). Both Python
    (`ws-mcp-launcher.py`) and Electron (`daemon-starter.cjs`) start the child
    detached/new-session, read the identity and outcome lines, close caller pipe
-   ends, and do not wait for the serving daemon to exit. Core/PTY holder
-   launches bind identity the same way via `WS_HOLDER_GO_IDENTITY_LINE=1` and
+   ends, and do not wait for the serving daemon to exit. When the caller sets
+   `WS_MCP_DAEMON_START_PROGRESS=1`, optional
+   `{"startup_progress":{"stage":<name>,"seq":<n>,"total":7}}` lines may appear
+   between the identity line and the terminal outcome line (stages in order:
+   `lock`, `metadata`, `subsystems`, `agents`, `server`, `index`, `ready`;
+   defined in `internal/wssplash/event.go`). Callers must skip lines carrying
+   `startup_progress` and treat only the JSON outcome line as terminal;
+   progress writes never block startup. On Windows, without
+   `WS_MCP_DAEMON_NO_SPLASH` (or desktop callers, CI, or SSH), a cold start
+   slower than the 250ms grace delay may show the internal
+   `ws-mcp startup-splash` helper subcommand window (`internal/wssplash`),
+   which is not a user-facing command. Core/PTY holder launches bind identity
+   the same way via `WS_HOLDER_GO_IDENTITY_LINE=1` and
    `WS_HOLDER_GO_EXPECTED_HASH`.
    A starter the dashboard does not apply to (no dashboard manifest, or
    `WS_MCP_NO_DASHBOARD=1`) does not decide the LAN mode, the same rule as
@@ -2767,6 +2778,8 @@ Current launcher inputs:
 | `WS_MCP_DAEMON_START_SERVE` | Internal opt-in (`1`): consumed and unset by `daemon-start`; when running from the target image (Windows canonical, macOS stable, Linux own exe) and allowed by job-lifetime rules, `daemon-start` wins arbitration and serves as the daemon in-process instead of spawning a second process. |
 | `WS_MCP_LAUNCHER_START_LOCK_HELD` | Internal starter-lock marker (`1`): consumed and unset by `daemon-start`; marks a caller (Python launcher or `scripts/dev.py`) that holds `launcher-start.lock` until reading the outcome and confirming health, so Go does not re-acquire it. |
 | `WS_MCP_DAEMON_JOB_LIFETIME` | Internal/test Windows job-containment opt-in (`1`): explicitly permits daemon breakaway fallback / in-process serving inside an existing Windows Job object; unset or `0` preserves breakaway enforcement (`WS_DAEMON_BREAKAWAY_DENIED=5` retry). |
+| `WS_MCP_DAEMON_NO_SPLASH` | `1` or `true` (case-insensitive, trimmed) disables the standalone Windows `startup-splash` helper (`wssplash.EnvNoSplash`). `daemon-start --desktop-start` / `--require-independent-lifetime` sets it in its own environment (`cmd/ws-mcp/proxy.go`), so in-process serving and any detached successor/daemon descendants inherit it; `scripts/dev.py` sets it for dev daemons; tests launching `ws-mcp dashboard` on Windows set it so no real splash window appears. |
+| `WS_MCP_DAEMON_START_PROGRESS` | Internal opt-in (`1`): consumed and unset by `daemon-start` (`consumeDaemonStartProgressEnvironment()` in `cmd/ws-mcp/daemon_start_serve.go`); the winner emits non-blocking `{"startup_progress":{"stage":...,"seq":...,"total":...}}` JSON lines on stdout ahead of the terminal outcome line. Set by `desktop/electron/daemon-launch.cjs` alongside `--desktop-start`. Its presence also suppresses the standalone splash (the desktop renders progress itself). Older runtimes ignore it (T0). |
 | `WS_HOLDER_GO_IDENTITY_LINE` | Internal holder bootstrap opt-in (`1`): instructs `ws-mcp holder serve` to emit `WS_EXECUTABLE_IDENTITY <sha256>` before printing its JSON discovery record (scrubbed before child launch). |
 | `WS_HOLDER_GO_EXPECTED_HASH` | Internal holder bootstrap expectation (`<sha256>`): verified by `ws-mcp holder serve` against `os.Executable()` during identity binding and scrubbed before child launch. |
 | `WS_MCP_BOOTSTRAP_BINARY` | Copy a prebuilt local binary into the runtime directory. |
