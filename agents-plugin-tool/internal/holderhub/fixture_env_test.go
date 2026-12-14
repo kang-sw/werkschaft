@@ -15,7 +15,12 @@ import (
 
 var isolatedTestHome string
 
-func TestMain(m *testing.M) { os.Exit(runIsolatedTests(m)) }
+func TestMain(m *testing.M) {
+	if code, ok := handleShardFixtureService(os.Args); ok {
+		os.Exit(code)
+	}
+	os.Exit(runIsolatedTests(m))
+}
 
 func runIsolatedTests(m *testing.M) int {
 	// Preserve build caches for integration fixtures that compile a holder binary.
