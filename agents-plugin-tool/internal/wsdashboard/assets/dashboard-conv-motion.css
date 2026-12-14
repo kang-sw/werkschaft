@@ -171,3 +171,99 @@
   background: var(--d-motion-dot, var(--wb-muted-fg));
   animation: none;
 }
+
+/* ws/do subagent spawn decoration (Quiet Ink: gutter robot + playbook chip).
+   Grouped calls decorate li.au-do-group > .au-do-head; flat calls (e.g. Gemini
+   mcp_ws_do) decorate li[data-wsdp-flat] > .au-call-details > summary.au-row. */
+.au-calls > li[data-wsdp-spawn] {
+  --wsdp-accent: color-mix(in srgb, var(--wb-primary) 72%, #8a6cf0);
+  position: relative;
+}
+.d-wsdp-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-inline-start: 6px;
+  overflow: hidden;
+  flex: 0 1 auto;
+}
+.d-wsdp-chip,
+.d-wsdp-rowchip {
+  display: inline-block;
+  max-width: 18ch;
+  padding: 0 6px;
+  border-radius: 999px;
+  font: 600 10.5px/16px var(--wb-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+/* Robot badge: one bare #i-agents icon hung in the far-left trace gutter
+   of the spawning ws/do row, left of the ✓ mark, on the same column as
+   mail rows' direction arrows (.row-icon > .arr: right edge 1px left of
+   the icon cell, which starts at the row's 2px inline padding). Two or more
+   agents add a session-rail-style bottom-right count subscript
+   (.d-sbn-sub metrics). No pill, border or background. */
+.au-calls > li[data-wsdp-spawn] summary.au-row,
+.au-calls > li[data-wsdp-spawn] > .au-do-head { position: relative; overflow: visible; }
+.d-wsdp-robots {
+  position: absolute;
+  right: calc(100% - 1px);
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 16px;
+  line-height: 1;
+  color: #8ab4ff;
+  pointer-events: auto;
+}
+.d-wsdp-robots[hidden] { display: none; }
+.d-wsdp-robot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  width: 13px;
+  height: 13px;
+  opacity: .9;
+}
+.d-wsdp-robot .i {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.45;
+  overflow: visible;
+  opacity: .85;
+  transition: opacity .16s ease;
+}
+.d-wsdp-robot-sub {
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  font-family: var(--wb-sans);
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-fg);
+  pointer-events: none;
+}
+.au-calls > li[data-wsdp-spawn] summary.au-row:hover .d-wsdp-robot .i,
+.au-calls > li[data-wsdp-spawn] > .au-do-head:hover .d-wsdp-robot .i { opacity: 1; }
+:root[data-theme="light"] .d-wsdp-robots { color: #2d5bd1; }
+.d-wsdp-chip {
+  color: var(--wsdp-accent, var(--wb-primary));
+  background: color-mix(in srgb, var(--wsdp-accent, var(--wb-primary)) 10%, transparent);
+}
+.d-wsdp-rowchip {
+  margin-inline-start: 6px;
+  color: color-mix(in srgb, var(--wb-fg) 70%, #8a6cf0);
+  background: color-mix(in srgb, #8a6cf0 11%, transparent);
+}
+.au-calls > li.au-do-child > .au-call-details > summary.au-row[data-wsdp-spawn-row] {
+  opacity: .9;
+}
