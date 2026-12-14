@@ -30,6 +30,7 @@ func newDebounceFence(t *testing.T) *debounceFence {
 	t.Helper()
 	d := &debounceFence{mail: newPeekingMail(), timers: &debounceTimers{}, captured: &childMailRecorder{}}
 	f := &fenceFixture{log: &logBuffer{}, remote: &fenceRemoteMail{}, skew: &atomic.Int64{}}
+	var workerID atomic.Pointer[string]
 	f.r, f.b, f.c = rotationWorkerWith(t, BackendCodex, wsconfig.CompactionModeWS, func(o *Options) {
 		o.Log = f.log
 		o.RemoteMail = f.remote
@@ -39,23 +40,33 @@ func newDebounceFence(t *testing.T) *debounceFence {
 		o.Timer = d.timers.start
 		o.ChildMail = func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error {
 			_ = d.captured.add(recipient, env, hold)
-			if hold != nil {
-				hold.Enqueued()
+			// Isolate mailbox delivery to the worker; parent mail is recorded
+			// without waking the parent lead on the shared wsCompactBackend.
+			target := workerID.Load()
+			if target == nil || recipient != *target {
+				if hold != nil {
+					hold.Enqueued()
+				}
+				return nil
 			}
 			rec, ok := f.r.memoryRecordOf(recipient)
 			if !ok || rec.WSKey == "" {
+				if hold != nil {
+					hold.Enqueued()
+				}
 				return nil
 			}
 			sender, _ := strings.CutPrefix(env.ReplyTo, wsmailbox.ReplyIDPrefix)
 			if sender == "" {
 				sender, _ = strings.CutPrefix(env.From, wsmailbox.ReplyIDPrefix)
 			}
-			d.mail.deliverFrom(rec.WSKey, sender, env.Content)
+			enqueueFakeMail(d.mail.fakeMail, rec.WSKey, sender, env.Content, hold)
 			return nil
 		}
 	})
 	rec := f.c.record()
 	f.id, f.parent = rec.ReplyID, rec.Parent.ReplyID
+	workerID.Store(&f.id)
 	d.fenceFixture, d.key = f, rec.WSKey
 	// A closed child of the worker: its mail reads as the worker's child's
 	// (mailRelation), so the debounce holds it.
@@ -147,8 +158,22 @@ func TestCapAbortFenceLiftedByFlushedChildMail(t *testing.T) {
 	if _, stopped := d.timers.counts(); stopped != 1 {
 		t.Fatalf("the flush did not stop the debounce (stops %d)", stopped)
 	}
-	if got := d.captured.list(); len(got) != 1 || got[0].recipient != d.id || got[0].env.From != "" || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+d.child || got[0].env.Content != report {
-		t.Fatalf("captured child mail = %+v", got)
+	var toWorker, toParent []capturedChildMail
+	for _, m := range d.captured.list() {
+		switch m.recipient {
+		case d.id:
+			toWorker = append(toWorker, m)
+		case d.parent:
+			toParent = append(toParent, m)
+		default:
+			t.Fatalf("unexpected captured child mail recipient %+v", m)
+		}
+	}
+	if len(toWorker) != 1 || toWorker[0].env.From != "" || toWorker[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+d.child || toWorker[0].env.Content != report {
+		t.Fatalf("captured worker child mail = %+v", toWorker)
+	}
+	if len(toParent) != 1 || toParent[0].env.From != "" || toParent[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+d.id || !strings.Contains(toParent[0].env.Content, "compaction rotation cap reached") {
+		t.Fatalf("captured parent child mail = %+v", toParent)
 	}
 	if kinds := fenceDropKinds(d.b.latest()); len(kinds) != 0 {
 		t.Fatalf("the fence dropped %v", kinds)

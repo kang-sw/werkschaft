@@ -366,7 +366,9 @@ func (c *conv) refreshHolding() bool {
 	signalMail := len(c.mailC) != 0
 	mailWaiting := !wakeRefused && (armedMail || hasRecMail || signalMail)
 	peekStaleSignal := !wakeRefused && !armedMail && !hasRecMail && signalMail
-	hasReports := len(c.rec.Reports) > 0
+	// A cap-abort fence retains reports solely for genuine future recovery
+	// (kickInput sets reportsWake=false); do not treat them as runnable work.
+	hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
 	bgTasks := c.bgTasks
 	c.mu.Unlock()
 
@@ -413,7 +415,7 @@ func (c *conv) refreshHolding() bool {
 		c.r.mu.Unlock()
 		for _, k := range kids {
 			k.mu.Lock()
-			isChild := !k.closed && k.rec.Parent != nil && *k.rec.Parent == ref
+			isChild := !k.closed && !k.parkedOut && k.rec.Parent != nil && *k.rec.Parent == ref
 			active := isChild && (k.rec.TurnOpen || k.turn || k.bgTasks > 0 || k.holding || k.spawnPending ||
 				(!k.wakeRefused && (len(k.rec.Queued) > 0 || len(k.rec.Mail) > 0 || len(k.rec.Reports) > 0 || k.sends > max(k.settled.mark, k.voided))))
 			k.mu.Unlock()
