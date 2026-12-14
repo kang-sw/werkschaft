@@ -43,6 +43,28 @@ test("since orders by bucket, activity and ID only inside the loaded key range",
   assert.deepEqual(ids(segment), ["a", "d", "c", "e", "z"]);
 });
 
+test("conflict rows stay resident in page and since even when their ID is in hot", () => {
+  const model = new RailHistoryModel();
+  const hotWithConflict = new Set(["conf1", "arch1"]);
+  const seg = model.page({
+    ...page(""),
+    rows: [
+      { ...row("conf1", 200), location: "conflict" },
+      row("arch1", 150),
+      row("arch2", 100),
+    ],
+  }, hotWithConflict, {})!;
+  assert.deepEqual(ids(seg), ["conf1", "arch2"]);
+  const sinceConflict = model.since([
+    { ...row("conf2", 180), location: "conflict", seq: 11 },
+  ], new Set(["conf1", "conf2", "arch1"]), {});
+  assert.equal(sinceConflict.inserted.length, 1);
+  assert.deepEqual(ids(seg), ["conf1", "conf2", "arch2"]);
+  const resolved = model.since([{ id: "conf1", location: "hot", seq: 12 }], hotWithConflict, {});
+  assert.deepEqual(resolved.removed, ["conf1"]);
+  assert.deepEqual(ids(seg), ["conf2", "arch2"]);
+});
+
 test("evicts farthest unprotected page, skips holes on catch-up and refills from start cursor", () => {
   const model = new RailHistoryModel(8);
   model.page(page("ab", "a", "b"), hot, {});

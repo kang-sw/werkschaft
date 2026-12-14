@@ -319,7 +319,7 @@ export function mount(rail: HTMLElement, panel: HTMLElement): void {
   function removeOverlaps(): void {
     const dirty = new Set<Segment>();
     for (const id of overlaps) {
-      if (hot.has(id) && model.remove(id)) removeRow(id, dirty);
+      if (hot.has(id) && rows.get(id)?.getAttribute(dom.rowLocationAttr) !== "conflict" && model.remove(id)) removeRow(id, dirty);
     }
     overlaps.clear();
     if (dirty.size) {
@@ -335,7 +335,7 @@ export function mount(rail: HTMLElement, panel: HTMLElement): void {
       const id = row.getAttribute(dom.rowIdAttr)!;
       if (added) {
         hot.add(id);
-        if (model.byId.has(id)) overlaps.add(id);
+        if (model.byId.has(id) && rows.get(id)?.getAttribute(dom.rowLocationAttr) !== "conflict") overlaps.add(id);
       } else hot.delete(id);
     };
     if (root.matches(hotSelector)) visit(root);

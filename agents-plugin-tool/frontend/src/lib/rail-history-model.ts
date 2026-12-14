@@ -71,7 +71,7 @@ export class RailHistoryModel {
     const segment = end && { number: ++this.serial, cursor, end, rows: [] as Key[] };
     for (const row of page.rows) {
       if (!segment || (gap && compare(row, gap.end) > 0)) break;
-      if (row.location === "hot" || hot.has(row.id) || this.byId.has(row.id)) continue;
+      if (row.location === "hot" || (row.location !== "conflict" && hot.has(row.id)) || this.byId.has(row.id)) continue;
       segment.rows.push(key(row));
       this.byId.set(row.id, segment);
     }
@@ -129,7 +129,7 @@ export class RailHistoryModel {
     const removed: string[] = [];
     const inserted: Insertion[] = [];
     for (const row of rows) {
-      if (row.location === "hot" || hot.has(row.id)) {
+      if (row.location === "hot" || (row.location !== "conflict" && hot.has(row.id))) {
         if (this.remove(row.id)) removed.push(row.id);
         continue;
       }
