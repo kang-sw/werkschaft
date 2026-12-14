@@ -3,6 +3,7 @@ title: "데몬 재시작 시 실행 중인 자식 에이전트 조기 완료 오
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 61d1db1dcc630ccb
+completed: 2026-12-14
 ---
 
 # Fix Premature Child Turn-Done Wake in `conv.replayDone` on Daemon Restart
