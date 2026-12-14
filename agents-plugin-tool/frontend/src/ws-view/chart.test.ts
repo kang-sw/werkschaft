@@ -126,6 +126,102 @@ test("sanitizer enforces byte, depth and inline row caps", () => {
   rejects({ layer: [{ ...BAR, data: { values: rows(5001) } }, { ...BAR, data: { values: rows(5000) } }] }, /10000 rows/);
 });
 
+test("sanitizer bounds data.sequence generators into the shared row cap", () => {
+  const seq = (sequence: unknown) => ({ data: { sequence }, mark: "tick", encoding: { x: { field: "data", type: "quantitative" } } });
+  rejects(seq({ start: 0, stop: 200000000, as: "x" }), /data\.sequence generates more than 10000 rows/);
+  rejects(seq({ start: 0, stop: 10, step: 0 }), /data\.sequence step must not be 0/);
+  rejects(seq({ start: 0, stop: 10, step: -1 }), /data\.sequence step never reaches stop/);
+  rejects(seq({ start: "0", stop: 10 }), /data\.sequence start, stop and step must be finite/);
+  rejects(seq(5), /data\.sequence must be/);
+  rejects('{"data":{"sequence":{"start":0,"stop":1e999}},"mark":"tick"}', /must be finite/);
+  rejects('{"data":{"sequence":{"start":-1e308,"stop":1e308}},"mark":"tick"}', /more than 10000 rows/);
+  assert.equal(accepts(seq({ start: 0, stop: 100, step: 0.5, as: "x" })).rows, 200);
+  assert.equal(accepts(seq({ start: 10, stop: 0, step: -1 })).rows, 10);
+  assert.equal(accepts(seq({ start: 0, stop: 10000 })).rows, 10000);
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ i }));
+  rejects({ data: { values: rows(9000) }, layer: [{ mark: "bar" }, seq({ start: 0, stop: 2000 })] }, /10000 rows/);
+});
+
+test("sanitizer bounds data.graticule density and extents", () => {
+  const geo = (graticule: unknown) => ({ data: { graticule }, mark: "geoshape", projection: { type: "orthographic" } });
+  accepts(geo(true));
+  accepts(geo({ step: [15, 15] }));
+  accepts(geo({ stepMinor: [1, 1], stepMajor: [30, 30] }));
+  accepts(geo({ extent: [[-90, -45], [90, 45]], precision: 1 }));
+  rejects(geo({ step: [0.01, 0.01] }), /graticule is too dense/);
+  rejects(geo({ precision: 0.001 }), /graticule is too dense/);
+  rejects(geo({ extent: [[-1e9, -90], [1e9, 90]] }), /graticule is too dense/);
+  rejects(geo({ stepMinor: [0, 10] }), /must be positive/);
+  rejects(geo({ precision: -1 }), /must be positive/);
+  rejects(geo({ stepMajor: "x" }), /steps and precision must be finite/);
+  rejects(geo({ extentMinor: [-180, 180] }), /graticule extents/);
+  rejects('{"data":{"graticule":{"extentMajor":[[-180,-90],[1e999,90]]}},"mark":"geoshape"}', /graticule extents/);
+  rejects('{"data":{"graticule":{"step":[1e-320,10]}},"mark":"geoshape"}', /graticule is too dense/);
+  rejects(geo(5), /true or an object/);
+});
+
+test("sanitizer bounds impute keyvals sequences in transforms and encodings", () => {
+  const imp = (keyvals: unknown) => ({ ...BAR, transform: [{ impute: "b", key: "a", keyvals }] });
+  rejects(imp({ start: 0, stop: 100000000 }), /impute keyvals generates more than 10000 rows/);
+  rejects(imp({ start: 0, stop: 5, step: 0 }), /impute keyvals step must not be 0/);
+  rejects(imp({ start: 5, stop: 0 }), /impute keyvals step never reaches stop/);
+  rejects({ ...BAR, encoding: { ...BAR.encoding, y: { field: "b", type: "quantitative", impute: { keyvals: { start: 0, stop: 1e9, step: 1 } } } } }, /impute keyvals generates more than/);
+  assert.equal(accepts(imp({ start: 0, stop: 50, step: 5 })).rows, 11);
+  assert.equal(accepts(imp(["x", "y"])).rows, 1);
+  assert.equal(accepts({ ...BAR, encoding: { ...BAR.encoding, y: { field: "b", type: "quantitative", impute: { value: 0 } } } }).rows, 1);
+});
+
+test("sanitizer bounds density, loess and regression sampling and bin counts", () => {
+  const tf = (t: unknown) => ({ ...BAR, transform: [t] });
+  rejects(tf({ density: "b", steps: 1e9 }), /transform steps must be a finite number of at most 10000/);
+  rejects(tf({ density: "b", maxsteps: 1e7 }), /transform maxsteps/);
+  rejects(tf({ density: "b", minsteps: -1 }), /transform minsteps/);
+  rejects(tf({ density: "b", steps: "many" }), /transform steps/);
+  rejects('{"mark":"area","transform":[{"density":"b","steps":1e999}]}', /transform steps/);
+  rejects(tf({ loess: "b", on: "a", steps: 1e6 }), /transform steps/);
+  rejects(tf({ regression: "b", on: "a", steps: 1e6 }), /transform steps/);
+  rejects(tf({ regression: "b", on: "a", method: "poly", order: 1e6 }), /regression order must be at most 20/);
+  accepts(tf({ density: "b", steps: 200, groupby: ["a"] }));
+  accepts(tf({ density: "b", minsteps: 25, maxsteps: 500 }));
+  accepts(tf({ loess: "b", on: "a", bandwidth: 0.3 }));
+  accepts(tf({ regression: "b", on: "a", method: "poly", order: 3 }));
+  // Only sampled transforms are gated; "steps" elsewhere stays inert.
+  accepts({ ...BAR, usermeta: { steps: 1e9 } });
+
+  const binned = (bin: unknown) => ({ ...BAR, encoding: { ...BAR.encoding, x: { field: "b", type: "quantitative", bin } } });
+  rejects(binned({ maxbins: 1e9 }), /bin maxbins/);
+  rejects(binned({ step: 0 }), /bin step must be a positive finite number/);
+  rejects(tf({ bin: { step: 1e-9, extent: [0, 100] }, field: "b", as: "bb" }), /bin step yields more than 10000 bins/);
+  accepts(binned(true));
+  accepts(binned({ maxbins: 20 }));
+  accepts(binned({ step: 5 }));
+  accepts(tf({ bin: { step: 1, extent: [0, 100] }, field: "b", as: "bb" }));
+});
+
+test("sanitizer clamps step sizes and config.view sizes and rejects non-finite sizes", () => {
+  const stepped = accepts({ ...BAR, width: { step: 1e6 }, height: { step: 0.1 } });
+  assert.deepEqual(stepped.spec.width, { step: 200 });
+  assert.deepEqual(stepped.spec.height, { step: 2 });
+  assert.equal(stepped.autoHeight, false);
+  assert.deepEqual(accepts({ ...BAR, width: { step: 1e6, for: "position" } }).spec.width, { step: 200, for: "position" });
+  assert.deepEqual(accepts({ ...BAR, width: { step: 24 } }).spec.width, { step: 24 });
+  assert.equal(accepts({ ...BAR, width: "container" }).spec.width, "container");
+  const multi = accepts({ hconcat: [{ ...BAR, width: { step: 5000 } }, { ...BAR, height: 10 }] });
+  assert.deepEqual((multi.spec.hconcat as JsonObject[])[0]!.width, { step: 200 });
+  rejects('{"mark":"bar","width":1e999}', /width must be a finite number/);
+  rejects('{"mark":"bar","height":{"step":1e999}}', /height\.step must be a finite number/);
+  rejects({ ...BAR, width: { step: "x" } }, /width\.step must be a finite number/);
+  rejects('{"vconcat":[{"mark":"bar","width":-1e999}]}', /width must be a finite number/);
+
+  const cfg = accepts({ ...BAR, config: { view: { stroke: "#000", continuousWidth: 1e6, continuousHeight: 10, discreteWidth: { step: 900 }, discreteHeight: 5000, step: 0, width: 99999 } } });
+  assert.deepEqual((cfg.spec.config as JsonObject).view, {
+    stroke: "#000", continuousWidth: 1200, continuousHeight: 120, discreteWidth: { step: 200 }, discreteHeight: 1200, step: 2, width: 1200
+  });
+  rejects('{"mark":"bar","config":{"view":{"continuousWidth":1e999}}}', /config\.view\.continuousWidth must be a finite number/);
+  rejects('{"mark":"bar","config":{"view":{"step":-1e999}}}', /config\.view\.step must be a finite number/);
+  rejects({ ...BAR, config: { view: { discreteHeight: { step: null } } } }, /config\.view\.discreteHeight\.step/);
+});
+
 test("height attribute wins over spec height; both clamp to 120..1200", () => {
   const spec = { ...BAR, height: 500, width: 5000 };
   const attrWins = accepts(spec, { height: "360" });

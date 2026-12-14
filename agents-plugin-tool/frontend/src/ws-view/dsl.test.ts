@@ -165,6 +165,51 @@ test("chart extraction handles self-closing, multiple and unclosed charts linear
   assert.equal(f.extractChartBodies("<p>no charts</p>", unclosed), "<p>no charts</p>");
 });
 
+test("chart extraction mirrors Go literal, comment and Mermaid-source contexts", () => {
+  type Blocks = Array<{ attrs: Record<string, string>; source: string }>;
+  const none: Blocks = [];
+  // code/pre/script/style/textarea and raw Mermaid source keep <v:chart> literal (Go stackHasLiteral/stackDiagramSource).
+  for (const literal of [
+    '<pre><v:chart>{"mark":"bar"}</v:chart></pre>',
+    '<p><code class="x">a <v:chart title="t">{"mark":"bar"}</v:chart></code></p>',
+    '<pre><b><v:chart/></b></pre>',
+    '<TEXTAREA><v:chart>{}</v:chart></TEXTAREA>',
+    '<v:mermaid>flowchart LR; A-->B %% <v:chart>{"mark":"bar"}</v:chart></v:mermaid>',
+    '<!-- <v:chart>{"mark":"bar"}</v:chart> -->'
+  ]) {
+    assert.equal(f.extractChartBodies(literal, none), literal, literal);
+  }
+  assert.deepEqual(none, []);
+  // Literal charts keep their bytes but never a forged index.
+  assert.equal(f.extractChartBodies('<pre><v:chart data-wsv-chart-idx="0" title="t">{}</v:chart></pre>', none),
+    '<pre><v:chart title="t">{}</v:chart></pre>');
+  assert.deepEqual(none, []);
+  const mmd = f.preprocessDsl('<v:mermaid>flowchart LR; A-->B %% <v:chart>{"mark":"bar"}</v:chart></v:mermaid>');
+  assert.deepEqual(mmd.chartBlocks, []);
+  assert.doesNotMatch(mmd.html, /data-wsv-chart-idx/);
+
+  // Closed literal contexts re-enable extraction; v:node bodies inside Mermaid are HTML, not source;
+  // an end tag pops through unclosed literal children as in the Go stack.
+  const blocks: Blocks = [];
+  const out = f.extractChartBodies(
+    '<pre>x</pre><v:chart>{"a":1}</v:chart><v:mermaid>flowchart LR; A<v:node for="A"><v:chart>{"b":2}</v:chart></v:node></v:mermaid>' +
+    '<div><pre></div><v:chart>{"c":3}</v:chart><p>a<b it\'s fine</p><V:CHART>{"d":4}</V:CHART >', blocks);
+  assert.equal(out,
+    '<pre>x</pre><v:chart data-wsv-chart-idx="0"></v:chart><v:mermaid>flowchart LR; A<v:node for="A"><v:chart data-wsv-chart-idx="1"></v:chart></v:node></v:mermaid>' +
+    '<div><pre></div><v:chart data-wsv-chart-idx="2"></v:chart><p>a<b it\'s fine</p><v:chart data-wsv-chart-idx="3"></v:chart>');
+  assert.deepEqual(blocks.map(b => b.source), ['{"a":1}', '{"b":2}', '{"c":3}', '{"d":4}']);
+});
+
+test("chart bodies close only on </v:chart> without attributes or a slash", () => {
+  const blocks: Array<{ attrs: Record<string, string>; source: string }> = [];
+  const json = '{"title":"</v:chart foo> and </v:chart/> and </v:chartx>","mark":"bar"}';
+  assert.equal(f.extractChartBodies('<v:chart>' + json + '</v:chart\n>after', blocks), '<v:chart data-wsv-chart-idx="0"></v:chart>after');
+  assert.deepEqual(blocks, [{ attrs: {}, source: json }]);
+  const unclosed: typeof blocks = [];
+  assert.equal(f.extractChartBodies('<v:chart>{}</v:chart foo>', unclosed), '<v:chart>{}</v:chart foo>');
+  assert.deepEqual(unclosed, []);
+});
+
 test("term extraction strips forged indices for self-closing and unclosed tags", () => {
   const bodies: string[] = ["existing"];
   assert.equal(f.extractTermBodies('<v:term data-wsv-term-idx="999" title="a > b">body</v:term>', bodies), '<v:term title="a > b" data-wsv-term-idx="1"></v:term>');

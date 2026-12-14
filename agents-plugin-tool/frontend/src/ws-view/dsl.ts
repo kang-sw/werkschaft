@@ -245,36 +245,134 @@ export function extractTermBodies(raw: string, bodies: string[]): string {
   return pos === 0 ? src : out + src.slice(pos);
 }
 
+// Literal HTML contexts and never-pushed void tags, mirroring the Go view
+// scanner (ws_view.go isLiteralHTMLTag, htmlblock.go voidTags).
+var CHART_LITERAL_TAGS = new Set(["code", "pre", "script", "style", "textarea"]);
+var CHART_SCAN_VOID_TAGS = new Set(("area base br col embed hr img input link meta source track wbr " +
+  "p li dt dd option optgroup tr td th thead tbody tfoot rt rp colgroup caption").split(" "));
+
+interface ChartScanFrame {
+  name: string;
+  /** Literal tags on the stack up to and including this frame. */
+  literal: number;
+  /** Inside raw <v:mermaid> diagram source (not a nested node/scene/beat). */
+  diagram: boolean;
+}
+
+/**
+ * Index of the ">" ending a tag whose attributes start at start, or -1 at EOF.
+ * Like the HTML tokenizer, quotes only delimit attribute values (after "="), so
+ * an apostrophe in an attribute name or prose ("a<b it's") never opens a quote.
+ */
+function scanHtmlTagEnd(src: string, start: number): number {
+  var n = src.length;
+  for (var i = start; i < n; i++) {
+    var ch = src.charAt(i);
+    if (ch === ">") return i;
+    if (ch !== "=") continue;
+    i++;
+    while (i < n && /\s/.test(src.charAt(i))) i++;
+    var q = src.charAt(i);
+    if (q === '"' || q === "'") {
+      var close = src.indexOf(q, i + 1);
+      if (close < 0) return -1;
+      i = close;
+    } else {
+      i--;
+    }
+  }
+  return -1;
+}
+
+function tagSelfCloses(src: string, attrStart: number, end: number): boolean {
+  var j = end - 1;
+  while (j >= attrStart && /\s/.test(src.charAt(j))) j--;
+  return j >= attrStart && src.charAt(j) === "/";
+}
+
 /**
  * Lifts raw <v:chart> JSON bodies out of the markup before any other DSL pass or
  * HTML parsing, so "<", quotes, "</v:" or Mermaid/term tags inside JSON strings
- * are never tokenized. The body ends at the first </v:chart>. Each chart becomes
- * an empty placeholder carrying data-wsv-chart-idx; forged indices are stripped.
- * An unclosed chart stops extraction (linear time) and keeps its markup.
+ * are never tokenized. The body ends at the first </v:chart\s*> (no attributes,
+ * no "/"). Each chart becomes an empty placeholder carrying data-wsv-chart-idx;
+ * forged indices are stripped. Like the Go view scanner, a lexical tag stack
+ * keeps <v:chart> inside code/pre/script/style/textarea or raw <v:mermaid>
+ * source literal (not extracted). An unclosed chart stops extraction and keeps
+ * its markup. The scan is linear: one pass over "<" with amortized stack pops.
  */
 export function extractChartBodies(raw: string, blocks: ChartBlockSpec[]): string {
   var src = String(raw || ""), out = "", pos = 0;
-  var openRe = /<v:chart(?=[\s/>])/gi;
   var closeRe = /<\/v:chart\s*>/gi;
-  var m;
-  while ((m = openRe.exec(src))) {
-    var tagStart = m.index;
-    if (tagStart < pos) continue;
-    var attrStart = tagStart + m[0]!.length;
-    var end = scanTagEnd(src, attrStart);
+  var nameRe = /[A-Za-z][^\s/>]*/y;
+  var stack: ChartScanFrame[] = [];
+  var onStack = new Map<string, number>();
+  var i = src.indexOf("<");
+  while (i >= 0) {
+    var c = src.charAt(i + 1);
+    if (c === "!" || c === "?") {
+      // Comments and bogus comments are opaque, as in the HTML tokenizer. (Char
+      // checks: this runtime is inlined into HTML, so it never spells the opener.)
+      var isComment = c === "!" && src.charAt(i + 2) === "-" && src.charAt(i + 3) === "-";
+      var stop = isComment ? src.indexOf("-->", i + 4) : src.indexOf(">", i + 2);
+      if (stop < 0) break;
+      i = src.indexOf("<", stop + 1);
+      continue;
+    }
+    var isEnd = c === "/";
+    nameRe.lastIndex = isEnd ? i + 2 : i + 1;
+    var nm = nameRe.exec(src);
+    if (!nm) { i = src.indexOf("<", i + 1); continue; }
+    var name = nm[0].toLowerCase();
+    var attrStart = nameRe.lastIndex;
+    var end = scanHtmlTagEnd(src, attrStart);
     if (end < 0) break;
+    if (isEnd) {
+      if (onStack.get(name)) {
+        for (;;) {
+          var popped = stack.pop()!;
+          onStack.set(popped.name, onStack.get(popped.name)! - 1);
+          if (popped.name === name) break;
+        }
+      }
+      i = src.indexOf("<", end + 1);
+      continue;
+    }
+    var top = stack.length ? stack[stack.length - 1]! : null;
+    var literal = top !== null && top.literal > 0;
+    var diagram = top !== null && top.diagram;
     var rawAttrs = src.slice(attrStart, end);
-    var trimmed = rawAttrs.replace(/\s+$/, "");
-    var selfClosing = trimmed.length > 0 && trimmed.charAt(trimmed.length - 1) === "/";
+    if (name === "v:chart" && (literal || diagram)) {
+      // Literal/diagram-source charts stay byte-identical, minus any forged index.
+      var kept = stripNamedAttr(rawAttrs, "data-wsv-chart-idx");
+      if (kept !== rawAttrs) {
+        out += src.slice(pos, attrStart) + kept;
+        pos = end;
+      }
+      i = src.indexOf("<", end + 1);
+      continue;
+    }
+    var selfClosing = tagSelfCloses(src, attrStart, end);
+    if (name !== "v:chart") {
+      if (!selfClosing && !CHART_SCAN_VOID_TAGS.has(name)) {
+        stack.push({
+          name: name,
+          literal: (top ? top.literal : 0) + (CHART_LITERAL_TAGS.has(name) ? 1 : 0),
+          diagram: name === "v:mermaid" ? true : (name === "v:node" || name === "v:scene" || name === "v:beat") ? false : diagram
+        });
+        onStack.set(name, (onStack.get(name) || 0) + 1);
+      }
+      i = src.indexOf("<", end + 1);
+      continue;
+    }
     var body = "";
     var next = end + 1;
     if (selfClosing) {
-      rawAttrs = trimmed.slice(0, -1);
+      rawAttrs = rawAttrs.slice(0, rawAttrs.lastIndexOf("/"));
     } else {
       closeRe.lastIndex = end + 1;
       var closeMatch = closeRe.exec(src);
       if (!closeMatch) {
-        out += src.slice(pos, tagStart) + "<v:chart" + stripNamedAttr(rawAttrs, "data-wsv-chart-idx") + ">";
+        out += src.slice(pos, i) + "<v:chart" + stripNamedAttr(rawAttrs, "data-wsv-chart-idx") + ">";
         pos = end + 1;
         break;
       }
@@ -284,9 +382,9 @@ export function extractChartBodies(raw: string, blocks: ChartBlockSpec[]): strin
     var cleanAttrs = stripNamedAttr(rawAttrs, "data-wsv-chart-idx");
     var idx = blocks.length;
     blocks.push({ attrs: parseTagAttrs(cleanAttrs), source: body });
-    out += src.slice(pos, tagStart) + "<v:chart" + cleanAttrs + ' data-wsv-chart-idx="' + idx + '"></v:chart>';
+    out += src.slice(pos, i) + "<v:chart" + cleanAttrs + ' data-wsv-chart-idx="' + idx + '"></v:chart>';
     pos = next;
-    openRe.lastIndex = pos;
+    i = src.indexOf("<", pos);
   }
   return pos === 0 ? src : out + src.slice(pos);
 }
