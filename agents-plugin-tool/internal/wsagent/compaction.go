@@ -1056,13 +1056,16 @@ func (c *conv) recordInferredCompaction(trigger, inferredBy string, preTokens, p
 // compactIdle precedes inbox reads. All crossing/lifecycle state is in memory.
 func (c *conv) compactIdle() bool {
 	defer func() {
+		c.publishCompaction(false)
+		if c.refreshHolding() {
+			c.watched()
+		}
 		if c.turnDaemonInternal && !c.turn && !c.compacting && !c.compactCommand {
 			c.finishAlarmCompactionBoundary()
 			c.armIdle()
 			c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 		}
 	}()
-	defer c.publishCompaction(false)
 	if c.summaryPending != nil || c.compacting || c.compactCommand {
 		return true
 	}
@@ -1108,7 +1111,6 @@ func (c *conv) compactIdle() bool {
 			// The process already stopped before the queued persona refresh ran;
 			// Record.CompanionSystemPrompt is already updated for the next start.
 			c.compactPending = nil
-			c.releaseHeld()
 			return false
 		}
 		if req.promptRefresh && c.r.durableProcess(c.rec.Backend) {
@@ -1154,7 +1156,6 @@ func (c *conv) compactIdle() bool {
 			}
 			c.holdFailedCompaction()
 			c.setStatus(func() { c.lastErr = "compaction requires a running harness" })
-			c.releaseHeld()
 			return false
 		}
 		if c.proc == nil && req.triggerPath == retiredSummaryTriggerPath {
@@ -1171,7 +1172,6 @@ func (c *conv) compactIdle() bool {
 			c.compactPending = nil
 			c.compactCommand = false
 			c.publishCompaction(false)
-			c.releaseHeld()
 			return false
 		}
 		c.compactPending = nil
@@ -1186,7 +1186,6 @@ func (c *conv) compactIdle() bool {
 					req.err = err
 					c.setStatus(func() { c.lastErr = "account slot switch: " + err.Error() })
 				}
-				c.releaseHeld()
 				return false
 			}
 			// Block c.proc reuse even in native compaction mode by routing
@@ -1217,7 +1216,6 @@ func (c *conv) compactIdle() bool {
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 				c.holdFailedCompaction()
 				c.dropReleasedInput("compaction", checkout)
-				c.releaseHeld()
 				return false
 			}
 			if err != nil {
@@ -1233,7 +1231,6 @@ func (c *conv) compactIdle() bool {
 					c.publishCompaction(false)
 				}
 				c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
-				c.releaseHeld()
 				return false
 			}
 			if rotated {
@@ -1277,7 +1274,6 @@ func (c *conv) compactIdle() bool {
 				c.update(func(rec *Record) { rec.PendingCompaction = nil })
 			}
 			c.dropReleasedInput("compaction", checkout)
-			c.releaseHeld()
 			return false
 		}
 		if err != nil {
@@ -1290,7 +1286,6 @@ func (c *conv) compactIdle() bool {
 				c.update(func(rec *Record) { rec.PendingCompaction = nil })
 			}
 			c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
-			c.releaseHeld()
 			return false
 		}
 		if !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.compactResume {
@@ -1342,24 +1337,21 @@ postCompact:
 			text = c.appendAmbient(text, c.rec.WhiteboardOnly)
 		}
 		c.compactResume = false
-		if err := c.sendStandalonePrompt(!c.compactResumeInternal, func() error { return c.proc.Send(text) }); err != nil {
+		if err := c.sendStandalonePrompt(true, func() error { return c.proc.Send(text) }); err != nil {
 			c.compactResumeInternal = false
 			c.clearPendingCompactionResume()
 			if checkout, ok := releasedInput(err); ok {
 				c.dropReleasedInput("continuation after compaction", checkout)
-				c.releaseHeld()
 				return false
 			}
 			c.setStatus(func() { c.lastErr = err.Error() })
-			c.releaseHeld()
 			return false
 		}
 		c.submittedRemoteMail(c.rec.Mail...)
 		c.update(func(rec *Record) { rec.Mail = nil })
 		c.clearPendingNote()
-		// Only workers keep compactInternalTurn on continuation to protect the
-		// parent-report contract; leads must stay steerable for user input and incoming mail.
-		c.compactInternalTurn, c.compactResumeInternal = c.compactResumeInternal && !c.rec.Lead, false
+		// Post-compaction continuations open normal steerable turns for both leads and workers.
+		c.compactInternalTurn, c.compactResumeInternal = false, false
 		c.turnDaemonInternal = true
 		if c.rec.PendingCompaction != nil {
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
@@ -1894,7 +1886,9 @@ func (c *conv) sendCompactionNudge() bool {
 	if !c.compactionNudgeReady() {
 		return false
 	}
-	c.releaseHeld()
+	if c.refreshHolding() {
+		c.watched()
+	}
 	if err := c.sendStandalonePrompt(false, func() error { return c.proc.Send(c.compactNudge.text) }); err != nil {
 		if checkout, ok := releasedInput(err); ok {
 			// A release refused the nudge: nothing was sent, and the
@@ -1944,7 +1938,9 @@ func (c *conv) compactTimedOut() {
 	teardown()
 	c.changed(false)
 	c.kick()
-	c.releaseHeld()
+	if c.refreshHolding() {
+		c.watched()
+	}
 }
 
 func (c *conv) compactEvent(ev wslive.Event) {
