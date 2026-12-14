@@ -251,11 +251,11 @@ func startHolderLock(parent context.Context, spec wsholdergo.SpawnSpec) (*holder
 	}()
 	return p, nil
 }
-func (p *holderLockProcess) PID() int               { return os.Getpid() }
+func (p *holderLockProcess) PID() int                { return os.Getpid() }
 func (p *holderLockProcess) PayloadPIDs() <-chan int { return p.payloadPIDs }
-func (p *holderLockProcess) Stdin() io.WriteCloser { return p.in }
-func (p *holderLockProcess) Stdout() io.ReadCloser { return p.out }
-func (p *holderLockProcess) Stderr() io.ReadCloser { return p.errout }
+func (p *holderLockProcess) Stdin() io.WriteCloser   { return p.in }
+func (p *holderLockProcess) Stdout() io.ReadCloser   { return p.out }
+func (p *holderLockProcess) Stderr() io.ReadCloser   { return p.errout }
 func (p *holderLockProcess) Wait() wsholdergo.ExitStatus {
 	<-p.done
 	p.mu.Lock()
