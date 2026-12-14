@@ -303,6 +303,20 @@ type conv struct {
 	compactNativeFallbackPercent               int
 	compactContinueAtIdle, compactIdleInternal bool
 	replayCompactEnded, replayCompactFailed    bool
+
+	// compactNativeFailed latches a native /compact that ended in a
+	// CommandError: stageHardCompaction restages nothing until the next
+	// TurnStart or genuine external input clears it, so a failing command
+	// cannot retry in a CommandError -> kick -> /compact loop.
+	compactNativeFailed bool
+	// compactPreTurnStaged marks the input batch kickInput re-queued behind a
+	// pre-turn hard-cap compaction. The next kickInput delivers that batch on
+	// whatever session it finds instead of staging again (one-shot per batch).
+	compactPreTurnStaged bool
+	// compactCapAborted is a worker's cap-abort fence (compaction rotation
+	// cap reached); nil when none is active. See compaction_cap_fence.go.
+	compactCapAborted *compactCapAbort
+
 	// Account-slot boundary state (loop-owned, in-memory only).
 	accountSlotBoundaryPending bool
 	slot2aVerifyPending        bool

@@ -103,6 +103,50 @@ func (c *conv) resetHardOverflow() {
 	c.compactFloorCheck = compactionFloorOff
 }
 
+// resetHardOverflowKeepFloor clears the hard-cap enforcement latches (Stage 1
+// issue/steer/handled, Stage 2 counters and interrupt intents, zero-tool
+// resend state, and the native /compact failure latch) without touching
+// compactFloorCheck, compactNativeFallbackPercent, compactNoShrink, or
+// compactTurnRotations. Genuine external input calls it (through
+// noteGenuineExternalInput) so a session latched off at or above hard can
+// compact again; floor progression survives reload and restore delivery.
+func (c *conv) resetHardOverflowKeepFloor() {
+	c.resetZeroToolHardSteer()
+	c.compactHardIssued, c.compactHardSteered, c.compactHardHandled, c.compactHardAtStart = false, false, false, false
+	c.compactHardSteerID = ""
+	c.compactHardBoundaries = 0
+	c.compactHardStepPending = false
+	c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
+	c.compactNativeFailed = false
+}
+
+// noteGenuineExternalInput starts a fresh hard-cap budget for genuine
+// external input (owner/parent text, mail, or a non-notice mid-turn steer):
+// it clears the hard-cap latches and the consecutive rotation / no-shrink
+// budgets, keeping compactFloorCheck. Only external input or explicit parent
+// recovery starts another budget (compactionBudgetError).
+func (c *conv) noteGenuineExternalInput() {
+	c.resetHardOverflowKeepFloor()
+	c.compactTurnRotations, c.compactNoShrink = 0, 0
+	c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
+}
+
+// genuineExternalInput reports whether an ordinary turn's inputs carry
+// genuine external input: at least one input that is neither an exec
+// completion notice nor a daemon system notice, or claimed mail. Child
+// reports alone are deliverables, not new instructions.
+func genuineExternalInput(inputs []QueuedInput, mail []string) bool {
+	if len(mail) > 0 {
+		return true
+	}
+	for _, input := range inputs {
+		if !input.Exec && !input.SystemNotice {
+			return true
+		}
+	}
+	return false
+}
+
 // escalateHardOverflow is Stage 2 of hard-cap enforcement. At a tool boundary
 // (never mid-tool, never during compaction) a turn that ignored the hard-cap
 // steer, or that reached 120% of hard, is interrupted so endTurn can compact
