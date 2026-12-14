@@ -27,17 +27,31 @@ async function pixel(page, x, y) {
 // WS_SHELL_VANISH_SOFT=1 reports a failed check and goes on, to capture
 // the broken state.
 const soft = process.env.WS_SHELL_VANISH_SOFT === '1';
-const check = (ok, msg) => { if (soft && !ok) console.log('FAILED: ' + msg); else assert.ok(ok, msg); };
+let anySoftFailed = false;
+let themeFailed = false;
+const check = (ok, msg) => {
+  if (soft && !ok) {
+    themeFailed = true;
+    anySoftFailed = true;
+    console.log('FAILED: ' + msg);
+  } else {
+    assert.ok(ok, msg);
+  }
+};
 const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
 
-async function run(name, type) {
+async function run(name, type, { required = false } = {}) {
   let browser;
   try { browser = await type.launch({ headless: true }); } catch (e) {
-    console.log(`shell vanish ${name}: SKIP (${String(e.message).split('\n')[0]})`);
-    return;
+    if (!required) {
+      console.log(`shell vanish ${name}: SKIP (${String(e.message).split('\n')[0]})`);
+      return;
+    }
+    throw e;
   }
   try {
     for (const theme of ['dark', 'light']) {
+      themeFailed = false;
       const context = await browser.newContext({ viewport: { width: 1920, height: 900 }, colorScheme: theme });
       await context.addInitScript(() => {
         if (self !== top) return;
@@ -101,7 +115,11 @@ async function run(name, type) {
       check(!same(ov, await pixel(page, wx, py)) || lum(calm.rail) < 60, `${tag}: rail stays distinct from the stage well in the overview`);
       await shot(page, `${name}-${theme}-overview`);
       await context.close();
-      console.log(`shell vanish ${tag}: PASS`);
+      if (themeFailed) {
+        console.log(`shell vanish ${tag}: FAIL`);
+      } else {
+        console.log(`shell vanish ${tag}: PASS`);
+      }
     }
   } finally {
     await browser.close();
@@ -109,6 +127,9 @@ async function run(name, type) {
 }
 
 (async () => {
-  await run('chromium', pw.chromium);
-  await run('webkit', pw.webkit);
+  await run('chromium', pw.chromium, { required: true });
+  await run('webkit', pw.webkit, { required: false });
+  if (anySoftFailed) {
+    process.exitCode = 1;
+  }
 })().catch(e => { console.error(e); process.exitCode = 1; });
