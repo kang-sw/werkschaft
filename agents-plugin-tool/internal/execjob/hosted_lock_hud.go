@@ -26,7 +26,7 @@ func (h *Hosted) summaryLockView(s HostedSummary) HostedSummary {
 			s.LockEnqueuedAt = p.CachedEnqueuedAt(s.lockDomain)
 		}
 		if p, ok := h.opts.Locks.(interface{ Notice(string) string }); ok && s.LockProfile != "" {
-			s.LockNotice = p.Notice(s.lockDomain)
+			s.LockNotice = mergeLockNotice(s.LockNotice, p.Notice(s.lockDomain))
 		}
 	case s.State == HostedTimedOut:
 		s.LockState = "timed_out"

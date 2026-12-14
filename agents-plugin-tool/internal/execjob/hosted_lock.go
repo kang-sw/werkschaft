@@ -137,6 +137,13 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 	if spec.Profile != "" {
 		// The remote worker alone reads its host's lane profile and relays notices.
 		spec.Notice = ""
+		if spec.Mode == "" || spec.Mode == wslockremote.ModeRun {
+			notice, err := wslockremote.CheckSyncSelection(spec.SyncMode, spec.Sync)
+			if err != nil {
+				return "", fmt.Errorf("exec.locked: %w", err)
+			}
+			spec.Notice = notice
+		}
 		req.Lock = &spec
 		return uuid.NewString(), nil
 	}
@@ -294,7 +301,7 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 	switch {
 	case !v.Terminal():
 		if notices, ok := h.opts.Locks.(interface{ Notice(string) string }); ok && v.LockProfile != "" {
-			v.LockNotice = notices.Notice(v.LockDomain)
+			v.LockNotice = mergeLockNotice(v.LockNotice, notices.Notice(v.LockDomain))
 		}
 		v.LockState = "queued"
 		if h.opts.Locks != nil {
@@ -311,6 +318,21 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 		v.LockState = "done"
 	}
 	return v
+}
+
+// mergeLockNotice combines a stored launch or fence notice with a runtime
+// worker notice without duplicating identical segments.
+func mergeLockNotice(stored, runtime string) string {
+	switch {
+	case stored == "":
+		return runtime
+	case runtime == "":
+		return stored
+	case strings.Contains(stored, runtime):
+		return stored
+	default:
+		return stored + "; " + runtime
+	}
 }
 
 // Locks exposes the injected projection for dashboard integration. A nil

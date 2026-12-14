@@ -50,6 +50,11 @@ func (h *Hosted) settleLockOutcomeLocked(j *hostedJob) {
 		return
 	}
 	row := &j.row
+	if row.LockProfile != "" {
+		if p, ok := h.opts.Locks.(interface{ Notice(string) string }); ok {
+			row.LockNotice = mergeLockNotice(row.LockNotice, p.Notice(row.LockDomain))
+		}
+	}
 	outcome := row.LockOutcome
 	if row.ExitCode != nil {
 		if reported, fetch, ok := wslock.ParseResult(j.out.TailResident(StreamStderr, int(h.opts.JobBytes)).Data, row.LockDomain, *row.ExitCode); ok {
