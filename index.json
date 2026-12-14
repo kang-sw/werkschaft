@@ -496,7 +496,14 @@
       }
     },
     "261214-feat-window-capture-instant-trigger-and-full-attach": {
-      "registered_at": "2026-12-14T09:00:29Z"
+      "registered_at": "2026-12-14T09:00:29Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T12:08:55Z"
+      }
     },
     "261214-feat-windows-daemon-startup-splash-and-desktop-progress": {
       "registered_at": "2026-12-14T09:47:52Z"
