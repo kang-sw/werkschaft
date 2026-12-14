@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,7 +17,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDurableRunnerLoadsPrivateStateAcrossAnOlderScheduler(t *testing.T) {
@@ -25,7 +28,7 @@ func TestDurableRunnerLoadsPrivateStateAcrossAnOlderScheduler(t *testing.T) {
 	opts := h.opts
 	opts.Holders = nil
 	gotReports := &reports{}
-	opts.Report = gotReports.add
+	opts.ChildMail = h.recordChildMail(gotReports)
 	reg := opts.Backends[BackendClaude]
 	reg.ProcessKind = ProcessDurable
 	opts.Backends[BackendClaude] = reg
@@ -43,8 +46,7 @@ func TestDurableRunnerLoadsPrivateStateAcrossAnOlderScheduler(t *testing.T) {
 		Root: h.root, CreatedAt: opts.Now().UTC().Format(time.RFC3339),
 		Parent:   &ParentRef{Kind: ParentLead, ReplyID: "parent"},
 		TurnOpen: true, TurnMark: 2, TurnStartedAt: opts.Now().UnixMilli(),
-		ReportID: "earlier-report", LastReportedTurn: "earlier-report",
-		LastTurn: &PendingReport{ID: "earlier-report", Result: TurnResult{ID: "fixture", Status: TurnDone, Message: "settled history"}},
+		LastTurn: turnStamp(1, TurnDone),
 	}
 	dir := wsdashboard.SessionDir(opts.Dir, rec.ReplyID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -58,10 +60,10 @@ func TestDurableRunnerLoadsPrivateStateAcrossAnOlderScheduler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !projection.handedOff() || projection.TurnOpen || projection.TurnStartedAt != 0 || projection.ReportID != "" {
+	if !projection.handedOff() || projection.TurnOpen || projection.TurnStartedAt != 0 {
 		t.Fatal("legacy projection contains active runner state")
 	}
-	if projection.LastTurn == nil || projection.LastTurn.Result.Message != "settled history" {
+	if projection.LastTurn == nil || projection.LastTurn.Mark != 1 || projection.LastTurn.Result.Status != TurnDone {
 		t.Fatal("legacy projection lost settled history")
 	}
 	newRunner.Close()
@@ -91,7 +93,7 @@ func TestDurableRunnerLoadsPrivateStateAcrossAnOlderScheduler(t *testing.T) {
 		t.Fatal("successor changed the active turn")
 	}
 	if len(gotReports.list()) != 0 {
-		t.Fatal("startup sent a report before recovery")
+		t.Fatal("startup sent child mail before recovery")
 	}
 	projection, err = readRecord(dir)
 	if err != nil || !projection.handedOff() || projection.TurnOpen {
@@ -167,49 +169,53 @@ func TestForgetClosedKeepsPrivateRecordWhileSpawnIsPending(t *testing.T) {
 func TestDurableSettlementCommitsBeforeWaitAndReport(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name       string
-		held       bool
-		settleHeld bool
+		name      string
+		execHold  bool
+		hasSteers bool
 	}{
 		{name: "immediate"},
-		{name: "held by exec", held: true, settleHeld: true},
-		{name: "held superseded by reports", held: true, settleHeld: false},
+		{name: "held by exec", execHold: true, hasSteers: true},
+		{name: "held by reports", execHold: false, hasSteers: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			const backend = "fixture"
 			var r *Runner
-			reports := 0
+			var c *conv
+			var signal chan struct{}
+			var childMails int
+			var lastMail capturedChildMail
 			r = NewRunner(Options{
 				Dir: dir,
 				Backends: map[string]BackendRegistration{
 					backend: {ProcessKind: ProcessDurable},
 				},
-				Report: func(rep TurnReport) {
-					reports++
+				ChildMail: func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error {
+					childMails++
+					lastMail = capturedChildMail{recipient: recipient, env: env, hold: hold}
+					if !isClosed(signal) {
+						t.Fatal("child mail fired before settlement woke waiters")
+					}
 					rows, err := r.durableRecords.DurableAgentRecords(context.Background())
 					if err != nil || len(rows) != 1 {
 						t.Fatalf("durable state during callback = %v, %v", rows, err)
 					}
 					committed, err := decodeRecord("fixture", rows[0].ReplyID, rows[0].JSON)
-					if err != nil || committed.LastTurn == nil || committed.LastTurn.Result.Message != rep.Result.Message ||
-						len(committed.DurableSteers) != 0 {
+					if err != nil || committed.LastTurn == nil || committed.LastTurn.Result.Status != TurnDone ||
+						committed.TurnOpen || committed.DurableTurn != nil || len(committed.DurableSteers) != 0 || len(committed.Reports) != 0 {
 						t.Fatalf("callback did not observe its committed settlement: %+v, %v", committed, err)
 					}
-					if tc.held && tc.settleHeld {
-						if committed.ReportID != "original" || committed.LastTurn.Mark != 2 ||
-							!committed.TurnOpen || committed.DurableTurn == nil || committed.DurableTurn.ID == "original" || len(committed.Reports) != 0 {
-							t.Fatal("the next turn did not take the requeued input when the held result published")
-						}
-					} else if tc.held && !tc.settleHeld {
-						if committed.ReportID == "original" || committed.ReportID == "" || committed.LastTurn.Mark != 3 ||
-							committed.TurnOpen || committed.DurableTurn != nil || len(committed.Reports) != 0 {
-							t.Fatalf("superseded settlement did not commit Turn 2 identity: %+v", committed)
-						}
-					} else if committed.ReportID != "original" || committed.LastTurn.Mark != 2 ||
-						committed.TurnOpen || committed.DurableTurn != nil || !slices.Equal(committed.Reports, []string{"held report", "original mail"}) {
-						t.Fatal("settlement did not leave untaken steers for a new turn")
+					if c.settled.Message != env.Content {
+						t.Fatalf("settled message %q != child mail %q", c.settled.Message, env.Content)
 					}
+					if tc.hasSteers {
+						if committed.LastTurn.Mark != 3 || env.Content != "turn 2 final" {
+							t.Fatalf("Turn 2 settlement mismatch: mark=%d content=%q", committed.LastTurn.Mark, env.Content)
+						}
+					} else if committed.LastTurn.Mark != 2 || env.Content != "final answer" {
+						t.Fatalf("Turn 1 settlement mismatch: mark=%d content=%q", committed.LastTurn.Mark, env.Content)
+					}
+					return nil
 				},
 			})
 			r.openDurableAgentRecords()
@@ -220,66 +226,81 @@ func TestDurableSettlementCommitsBeforeWaitAndReport(t *testing.T) {
 			rec := Record{ReplyID: "fixturechild", Backend: backend, Profile: AgentWorkerProfile(backend), Root: dir, WSKey: "fixture-key",
 				Parent: &ParentRef{Kind: ParentLead, ReplyID: "parent"}, TurnMark: 2,
 				TurnOpen: true, TurnStartedAt: r.opts.Now().UnixMilli(), DurableTurn: &durableTurnInput{ID: "original", Text: "work"},
-				DurableSteers: []durableSteer{{ID: "report", Text: "held report", Mark: 3}, {ID: "mail", Text: "mail legend: original mail", Mail: "original mail"}},
+			}
+			if tc.hasSteers {
+				rec.DurableSteers = []durableSteer{{ID: "report", Text: "held report", Mark: 3}, {ID: "mail", Text: "mail legend: original mail", Mail: "original mail"}}
 			}
 			sessionDir := wsdashboard.SessionDir(dir, rec.ReplyID)
 			if err := os.MkdirAll(sessionDir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			c := &conv{r: r, rec: rec, dir: sessionDir, reply: "final answer", settleC: make(chan struct{})}
+			c = &conv{r: r, rec: rec, dir: sessionDir, reply: "final answer", settleC: make(chan struct{})}
 			c.live = newLiveWriter(sessionDir, rec.WSKey, backend, r.opts.Now, r.opts.Log)
 			if err := r.persistAgentRecord(c.dir, rec); err != nil {
 				t.Fatal(err)
 			}
 
-			if tc.held {
-				r.ExpectExecJobs()
-				if err := c.settleTurn(TurnDone, "", 2); err != nil {
+			signal = c.settleC
+			if tc.hasSteers {
+				if tc.execHold {
+					r.ExpectExecJobs()
+				}
+				if err := c.completeTurn(TurnDone, "", 2); err != nil {
 					t.Fatal(err)
 				}
-				if reports != 0 || c.rec.HeldTurn == nil || c.rec.DurableHeldReportID != "original" || c.rec.DurableTurn != nil ||
+				if childMails != 0 || !c.holding || c.holdingShell || c.rec.TurnOpen || c.rec.DurableTurn != nil ||
+					c.rec.LastTurn == nil || c.rec.LastTurn.Mark != 2 || c.rec.LastTurn.Result.Status != TurnDone ||
 					len(c.rec.DurableSteers) != 0 || !slices.Equal(c.rec.Reports, []string{"held report", "original mail"}) {
-					t.Fatal("the exec hold lost the original turn identity")
+					t.Fatalf("held Turn 1 state mismatch: childMails=%d holding=%v shell=%v rec=%+v", childMails, c.holding, c.holdingShell, c.rec)
 				}
-				r.BindExecJobs(nil)
+				if !isClosed(signal) || c.settled.n != 1 || c.settled.mark != 2 || c.settled.Status != TurnDone || c.settled.Message != "final answer" {
+					t.Fatalf("held Turn 1 did not wake Wait with settled result: settled=%+v", c.settled)
+				}
+				if tc.execHold {
+					r.BindExecJobs(nil)
+					c.refreshHolding()
+					if !c.holding || c.holdingShell {
+						t.Fatalf("pending reports did not keep holding after exec release: holding=%v shell=%v", c.holding, c.holdingShell)
+					}
+				}
 			}
 
-			signal := c.settleC
 			if err := r.durableRecords.Close(); err != nil {
 				t.Fatal(err)
 			}
 			nextText := strings.Join(c.rec.Reports, "\n\n")
 			startNext := func() (bool, error) {
-				return c.admitDurableTurn(nextText, nil, 3, r.opts.Now().UnixMilli(), false, true, tc.settleHeld, false)
+				return c.admitDurableTurn(nextText, nil, 3, r.opts.Now().UnixMilli(), false, true, false, false)
 			}
-			if tc.held {
+			if tc.hasSteers {
 				if accepted, err := startNext(); err == nil || accepted {
 					t.Fatal("a failed write admitted a new turn")
 				}
-				if c.heldRes == nil || !c.holding || c.rec.HeldTurn == nil || c.rec.DurableHeldReportID != "original" {
-					t.Fatal("failed write discarded the held result")
+				if !c.holding || c.rec.TurnOpen || !slices.Equal(c.rec.Reports, []string{"held report", "original mail"}) {
+					t.Fatal("failed write discarded holding or pending reports")
 				}
 			} else {
-				if err := c.settleTurn(TurnDone, "", 2); err == nil {
+				if err := c.completeTurn(TurnDone, "", 2); err == nil {
 					t.Fatal("settlement reported success despite a closed private store")
 				}
-				if !c.rec.TurnOpen || c.rec.DurableTurn == nil || c.reply == "" || len(c.rec.DurableSteers) != 2 || len(c.rec.Reports) != 0 {
+				if !c.rec.TurnOpen || c.rec.DurableTurn == nil || c.reply == "" {
 					t.Fatal("failed write discarded the open turn")
 				}
-			}
-			select {
-			case <-signal:
-				t.Fatal("failed write woke result waiters")
-			default:
-			}
-			if reports != 0 || c.settled.n != 0 {
-				t.Fatal("failed write published a turn")
+				select {
+				case <-signal:
+					t.Fatal("failed write woke result waiters")
+				default:
+				}
+				if childMails != 0 || c.settled.n != 0 {
+					t.Fatal("failed write published a turn")
+				}
 			}
 
 			r.openDurableAgentRecords()
 			wantMessage := "final answer"
 			wantMark := uint64(2)
-			if tc.held {
+			wantSettled := uint64(1)
+			if tc.hasSteers {
 				sent := make(chan string, 1)
 				c.proc = &recordingMCPProcess{Process: &fakeProc{sent: sent}}
 				if accepted, err := startNext(); err != nil || !accepted {
@@ -293,37 +314,91 @@ func TestDurableSettlementCommitsBeforeWaitAndReport(t *testing.T) {
 				default:
 					t.Fatal("the next turn did not receive the pending input")
 				}
-				if tc.settleHeld {
-					c.releaseHeld()
-				} else {
-					if reports != 0 || c.settled.n != 0 || isClosed(signal) {
-						t.Fatalf("reports=true with settleHeld=false published Turn 1: reports=%d settled=%+v", reports, c.settled)
-					}
-					if c.heldRes != nil || c.holding || c.rec.HeldTurn != nil || c.rec.DurableHeldReportID != "" {
-						t.Fatalf("superseding Turn 2 did not clear held state: heldRes=%v holding=%v rec=%+v", c.heldRes, c.holding, c.rec)
-					}
-					c.reply = "turn 2 final"
-					wantMessage = "turn 2 final"
-					wantMark = 3
-					if err := c.settleTurn(TurnDone, "", 3); err != nil {
-						t.Fatal(err)
-					}
+				if c.holding || c.holdingShell || !c.rec.TurnOpen || len(c.rec.Reports) != 0 {
+					t.Fatalf("admitted Turn 2 did not clear holding/reports: holding=%v rec=%+v", c.holding, c.rec)
 				}
-			} else if err := c.settleTurn(TurnDone, "", 2); err != nil {
+				signal = c.settleC
+				c.reply = "turn 2 final"
+				wantMessage = "turn 2 final"
+				wantMark = 3
+				wantSettled = 2
+				if err := c.completeTurn(TurnDone, "", 3); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := c.completeTurn(TurnDone, "", 2); err != nil {
 				t.Fatal(err)
 			}
-			if reports != 1 || c.settled.n != 1 || c.settled.mark != wantMark {
-				t.Fatalf("settled %d times (mark %d, want %d) and reported %d times", c.settled.n, c.settled.mark, wantMark, reports)
+			if childMails != 1 || c.settled.n != wantSettled || c.settled.mark != wantMark ||
+				c.settled.Status != TurnDone || c.settled.Message != wantMessage {
+				t.Fatalf("settled %d times (mark %d, want %d; msg %q, want %q) and mailed %d times",
+					c.settled.n, c.settled.mark, wantMark, c.settled.Message, wantMessage, childMails)
+			}
+			if lastMail.recipient != "parent" || lastMail.env.From != "" ||
+				lastMail.env.ReplyTo != wsmailbox.ReplyIDPrefix+rec.ReplyID ||
+				lastMail.env.Content != wantMessage || lastMail.hold != nil {
+				t.Fatalf("unexpected child mail envelope: %+v", lastMail)
+			}
+			if c.holding || c.holdingShell {
+				t.Fatalf("completed turn left holding set: holding=%v shell=%v", c.holding, c.holdingShell)
 			}
 			if !isClosed(signal) {
 				t.Fatal("committed result did not wake waiters")
 			}
 			projected, err := readRecord(sessionDir)
-			if err != nil || projected.DurableTurn != nil || projected.DurableHeldReportID != "" ||
-				projected.HeldTurn != nil || projected.LastTurn == nil || projected.LastTurn.Result.Message != wantMessage {
+			if err != nil || projected.TurnOpen || projected.DurableTurn != nil ||
+				projected.LastTurn == nil || projected.LastTurn.Mark != wantMark || projected.LastTurn.Result.Status != TurnDone {
 				t.Fatalf("incorrect history projection after settlement: %+v, %v", projected, err)
 			}
 		})
+	}
+}
+
+func TestDurableExecHoldClearsWithoutFallbackMail(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const backend = "fixture"
+	var childMails int
+	r := NewRunner(Options{
+		Dir: dir,
+		Backends: map[string]BackendRegistration{
+			backend: {ProcessKind: ProcessDurable},
+		},
+		ChildMail: func(string, wsmailbox.Envelope, *CollectionMailHold) error {
+			childMails++
+			return nil
+		},
+	})
+	r.openDurableAgentRecords()
+	t.Cleanup(r.Close)
+	rec := Record{
+		ReplyID: "execheld", Backend: backend, Profile: AgentWorkerProfile(backend), Root: dir, WSKey: "fixture-key",
+		Parent: &ParentRef{Kind: ParentLead, ReplyID: "parent"}, TurnMark: 1,
+		TurnOpen: true, TurnStartedAt: r.opts.Now().UnixMilli(), DurableTurn: &durableTurnInput{ID: "turn1", Text: "work"},
+	}
+	sessionDir := wsdashboard.SessionDir(dir, rec.ReplyID)
+	if err := os.MkdirAll(sessionDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := &conv{r: r, rec: rec, dir: sessionDir, reply: "held by exec", settleC: make(chan struct{})}
+	c.live = newLiveWriter(sessionDir, rec.WSKey, backend, r.opts.Now, r.opts.Log)
+	if err := r.persistAgentRecord(c.dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	r.ExpectExecJobs()
+	signal := c.settleC
+	if err := c.completeTurn(TurnDone, "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if !isClosed(signal) || c.settled.Status != TurnDone || c.settled.Message != "held by exec" {
+		t.Fatalf("exec-held turn did not settle Wait result: %+v", c.settled)
+	}
+	if childMails != 0 || !c.holding || !c.holdingShell {
+		t.Fatalf("exec-held turn state = childMails:%d holding:%v shell:%v, want 0/true/true", childMails, c.holding, c.holdingShell)
+	}
+	r.BindExecJobs(nil)
+	c.refreshHolding()
+	if c.holding || c.holdingShell || childMails != 0 {
+		t.Fatalf("releasing exec hold kept holding or synthesized fallback mail: holding=%v shell=%v mails=%d", c.holding, c.holdingShell, childMails)
 	}
 }
 
@@ -337,8 +412,8 @@ func durableTurnHarness(t *testing.T, beforeWrite func(Record) error) (*harness,
 	reg.ProcessKind = ProcessDurable
 	h.config.Backends[suiteBackend] = reg
 	h.endpoint = "http://127.0.0.1:1"
-	got := &reports{}
-	h.config.Report = got.add
+	got := &reports{h: h}
+	h.config.ChildMail = got.add
 	h.config.beforeDurableWrite = beforeWrite
 	h.start()
 	return h, got, submitted
@@ -346,10 +421,12 @@ func durableTurnHarness(t *testing.T, beforeWrite func(Record) error) (*harness,
 
 func nextDurableInput(t *testing.T, submitted <-chan durableTurnInput) durableTurnInput {
 	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case input := <-submitted:
 		return input
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("no typed input reached the process")
 		return durableTurnInput{}
 	}
@@ -402,11 +479,23 @@ func TestDurableRunnerResumesOriginalTurnAfterExecBinding(t *testing.T) {
 	p := h.backend.proc(1)
 	p.events <- Event{TurnID: input.ID, Live: &wslive.Event{Kind: wslive.KindReply, Text: "final result", Final: true}}
 	p.events <- Event{TurnID: input.ID, TurnEnd: true}
-	eventually(t, "the recovered turn is reported", func() bool { return len(got.list()) == 1 })
+	wstestutil.Wait(t, "the recovered turn is mailed", func() (bool, string) {
+		return len(got.list()) == 1, fmt.Sprintf("got %d child mails", len(got.list()))
+	})
 	c.do(func() { c.handle(Event{TurnID: input.ID, TurnEnd: true}) })
 	rec = c.record()
-	if rec.DurableTurn != nil || rec.TurnOpen || rec.ReportID != input.ID || got.list()[0].Result.Message != "final result" {
-		t.Fatal("original turn's completion did not reconcile with the original report ID")
+	if rec.DurableTurn != nil || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Mark != old.TurnMark || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("original turn's completion did not reconcile durable status: %+v", rec)
+	}
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" ||
+		rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || rep.env.Content != "final result" || rep.hold != nil {
+		t.Fatalf("unexpected child mail after recovery: %+v", rep)
+	}
+	waitCtx, cancelWait := wstestutil.WaitContext(t)
+	defer cancelWait()
+	if waitRes, err := h.runner.Wait(waitCtx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil ||
+		waitRes.Status != TurnDone || waitRes.Message != "final result" {
+		t.Fatalf("Wait = %+v, %v", waitRes, err)
 	}
 	h.runner.conv(idle.ID).do(func() {})
 	if h.backend.startCount() != 2 || len(got.list()) != 1 {
@@ -474,7 +563,7 @@ func TestDurableRunnerRetriesWithSameIdentity(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			var refused atomic.Bool
 			h, got, submitted := durableTurnHarness(t, func(rec Record) error {
-				if failure == "settlement" && rec.DurableTurn == nil && rec.ReportID != "" &&
+				if failure == "settlement" && rec.DurableTurn == nil && !rec.TurnOpen && rec.LastTurn != nil &&
 					refused.CompareAndSwap(false, true) {
 					return errors.New("the test refused the terminal record write")
 				}
@@ -526,11 +615,25 @@ func TestDurableRunnerRetriesWithSameIdentity(t *testing.T) {
 				}
 			}
 			if failure == "repeated submit" {
-				eventually(t, "the second refused process stops", retrying.isClosed)
+				wstestutil.Wait(t, "the second refused process stops", func() (bool, string) {
+					return retrying.isClosed(), "process still running"
+				})
+				var retried string
+				var hasProc bool
+				c.do(func() {
+					retried = c.durableRetried
+					hasProc = c.proc != nil
+				})
+				if retried != input.ID || hasProc {
+					t.Fatalf("loop state after retry exhaustion: retried=%q hasProc=%v", retried, hasProc)
+				}
 				select {
 				case extra := <-submitted:
 					t.Fatalf("retry bound allowed another automatic submission: %+v", extra)
-				case <-time.After(50 * time.Millisecond):
+				default:
+				}
+				if h.backend.startCount() != 2 {
+					t.Fatalf("retry bound started %d processes, want 2", h.backend.startCount())
 				}
 				if rec := c.record(); rec.DurableTurn == nil || *rec.DurableTurn != input || len(got.list()) != 0 {
 					t.Fatal("exhausted retry discarded or settled the active input")
@@ -538,9 +641,22 @@ func TestDurableRunnerRetriesWithSameIdentity(t *testing.T) {
 				return
 			}
 			settle(retrying)
-			eventually(t, "the retry settles once", func() bool { return len(got.list()) == 1 })
-			if rec := c.record(); rec.DurableTurn != nil || rec.ReportID != input.ID || got.list()[0].Result.Message != "final result" {
-				t.Fatal("the retry lost its stable settlement identity or result")
+			wstestutil.Wait(t, "the retry settles once", func() (bool, string) {
+				return len(got.list()) == 1, fmt.Sprintf("got %d child mails", len(got.list()))
+			})
+			rec = c.record()
+			if rec.DurableTurn != nil || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Mark != original.TurnMark || rec.LastTurn.Result.Status != TurnDone {
+				t.Fatalf("the retry lost its stable settlement identity: %+v", rec)
+			}
+			if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" ||
+				rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || rep.env.Content != "final result" || rep.hold != nil {
+				t.Fatalf("the retry sent unexpected child mail: %+v", rep)
+			}
+			waitCtx, cancelWait := wstestutil.WaitContext(t)
+			defer cancelWait()
+			if waitRes, err := h.runner.Wait(waitCtx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil ||
+				waitRes.Status != TurnDone || waitRes.Message != "final result" {
+				t.Fatalf("Wait = %+v, %v", waitRes, err)
 			}
 		})
 	}
@@ -593,5 +709,74 @@ func TestDurableRecordStartupErrorIsPreserved(t *testing.T) {
 	err := r.persistAgentRecord("", Record{ReplyID: "fixture", Backend: BackendClaude})
 	if !errors.Is(err, r.durableRecordsErr) {
 		t.Fatalf("lost startup cause: %v", err)
+	}
+}
+
+func TestDurableCutSettlementSuppressesInterimMailAndRecovers(t *testing.T) {
+	t.Parallel()
+	h, got, submitted := durableTurnHarness(t, nil)
+	child := h.spawn("cut work", leadParent)
+	input := nextDurableInput(t, submitted)
+	p0 := h.backend.waitProc(t, 0)
+	c := h.runner.conv(child.ID)
+	var cutErr error
+	var holdingBeforeClose bool
+	c.do(func() {
+		c.reply = "interim before cut"
+		c.compactCutResume = true
+		c.compactPending = &compactRequest{resume: true, hint: "cut checkpoint"}
+		cutErr = c.completeTurn(TurnDone, "", c.turnMark)
+		holdingBeforeClose = c.holding
+	})
+	if cutErr != nil {
+		t.Fatalf("cut completeTurn: %v", cutErr)
+	}
+	if !holdingBeforeClose || len(got.list()) != 0 {
+		t.Fatalf("cut settlement did not suppress interim mail: holding=%v mails=%+v", holdingBeforeClose, got.list())
+	}
+	rec := c.record()
+	if rec.TurnOpen || rec.DurableTurn != nil || rec.LastTurn == nil || rec.LastTurn.Mark != 1 || rec.LastTurn.Result.Status != TurnDone ||
+		rec.PendingCompaction == nil || rec.PendingCompaction.Stage != compactStageQueued || !rec.PendingCompaction.Resume || rec.PendingCompaction.Hint != "cut checkpoint" {
+		t.Fatalf("cut settlement record = %+v", rec)
+	}
+
+	c.do(func() {
+		c.compactResume = true
+		c.compactNote = "handoff summary"
+		c.recordDurableCutCheckpoint()
+	})
+	p0.exit()
+	h.runner.Close()
+	h.start()
+
+	cont := nextDurableInput(t, submitted)
+	if cont.ID == input.ID || !strings.Contains(cont.Text, "handoff summary") {
+		t.Fatalf("recovered continuation input = %+v", cont)
+	}
+	p1 := h.backend.waitProc(t, 1)
+	c2 := h.runner.conv(child.ID)
+	if c2 == nil {
+		t.Fatal("restarted runner lost cut child")
+	}
+	if rec := c2.record(); rec.PendingCompaction != nil || !rec.TurnOpen || rec.DurableTurn == nil || len(got.list()) != 0 {
+		t.Fatalf("post-recovery cut state = %+v, mails=%+v", rec, got.list())
+	}
+	p1.events <- Event{TurnID: cont.ID, Live: &wslive.Event{Kind: wslive.KindReply, Text: "resumed cut final", Final: true}}
+	p1.events <- Event{TurnID: cont.ID, TurnEnd: true}
+	wstestutil.Wait(t, "cut continuation mails parent", func() (bool, string) {
+		return len(got.lead()) == 1, fmt.Sprintf("got %d child mails", len(got.lead()))
+	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" ||
+		rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || rep.env.Content != "resumed cut final" || rep.hold != nil {
+		t.Fatalf("unexpected cut continuation mail: %+v", rep)
+	}
+	if rec := c2.record(); rec.TurnOpen || rec.DurableTurn != nil || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("final cut continuation record = %+v", rec)
+	}
+	waitCtx, cancelWait := wstestutil.WaitContext(t)
+	defer cancelWait()
+	if waitRes, err := h.runner.Wait(waitCtx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil ||
+		waitRes.Status != TurnDone || waitRes.Message != "resumed cut final" {
+		t.Fatalf("Wait = %+v, %v", waitRes, err)
 	}
 }
