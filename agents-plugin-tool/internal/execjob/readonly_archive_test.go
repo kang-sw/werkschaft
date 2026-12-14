@@ -3,6 +3,8 @@ package execjob
 import (
 	"io/fs"
 	"os"
+	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -300,11 +302,317 @@ func TestResolveWindowsBuiltInTar(t *testing.T) {
 		{"other program", "windows", "unzip", []string{`SystemRoot=C:\Windows`}, statOnly(sys, false), ""},
 		{"tar.cmd", "windows", "tar.cmd", []string{`SystemRoot=C:\Windows`}, statOnly(sys, false), ""},
 		{"explicit path", "windows", `C:\bin\tar.exe`, []string{`SystemRoot=C:\Windows`}, statOnly(sys, false), ""},
+		{"relative explicit path", "windows", `.\tar.exe`, []string{`SystemRoot=C:\Windows`}, statOnly(sys, false), ""},
+		{"mixed case SYSTEMROOT over windir", "windows", "tar", []string{`WinDir=D:\Other`, `sYsTeMrOoT=C:\Windows`}, statOnly(sys, false), sys},
+		{"duplicate SystemRoot last wins", "windows", "tar", []string{`SYSTEMROOT=D:\Other`, `SystemRoot=C:\Windows`}, statOnly(sys, false), sys},
+		{"duplicate windir last wins", "windows", "tar", []string{`windir=D:\Other`, `WINDIR=C:\Windows`}, statOnly(sys, false), sys},
+		{"forward slash trailing separator", "windows", "tar", []string{"SystemRoot=C:/Windows/"}, statOnly(`C:/Windows\System32\tar.exe`, false), `C:/Windows\System32\tar.exe`},
+		{"bare git skipped", "windows", "git", []string{`SystemRoot=C:\Windows`}, statOnly(sys, false), ""},
 	}
 	for _, tc := range cases {
 		got, ok := resolveWindowsBuiltInTar(tc.goos, tc.program, tc.environ, tc.stat)
 		if got != tc.want || ok != (tc.want != "") {
 			t.Errorf("%s: resolveWindowsBuiltInTar = (%q, %v), want %q", tc.name, got, ok, tc.want)
 		}
+	}
+}
+
+// archiveStubBin creates a self-contained PATH directory with executable stubs
+// for the named programs so launch-builder integration tests do not depend on
+// host-installed tar, unzip, or cat binaries.
+func archiveStubBin(t *testing.T, names ...string) (string, []string) {
+	t.Helper()
+	bin := t.TempDir()
+	for _, name := range names {
+		file := name
+		if goruntime.GOOS == "windows" {
+			file += ".exe"
+		}
+		if err := os.WriteFile(filepath.Join(bin, file), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if goruntime.GOOS == "windows" {
+		env := make([]string, 0, len(os.Environ())+1)
+		pathSeen := false
+		for _, kv := range os.Environ() {
+			if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+				env = append(env, "PATH="+bin+string(os.PathListSeparator)+v)
+				pathSeen = true
+				continue
+			}
+			env = append(env, kv)
+		}
+		if !pathSeen {
+			env = append(env, "PATH="+bin)
+		}
+		return bin, env
+	}
+	return bin, []string{"PATH=" + bin}
+}
+
+func archiveLaunch(t *testing.T, entry, root, line string, argv, env []string, reach Reach) (HostedLaunch, error) {
+	t.Helper()
+	if entry == "shell" {
+		l, err := ReadOnlyShellLaunchReach("lead", "exec.shell", root, root, line, env, nil, reach)
+		if err != nil && goruntime.GOOS == "windows" && strings.Contains(err.Error(), "no Git Bash found") {
+			t.Skip("Git Bash unavailable for shell launch")
+		}
+		return l, err
+	}
+	return ReadOnlyArgvLaunchReach("lead", "exec.run", root, root, argv, env, nil, reach)
+}
+
+func TestReadOnlyArchiveNoBlanketGrant(t *testing.T) {
+	t.Parallel()
+	if ReadOnlyProgramAllowed("tar") {
+		t.Fatal("ReadOnlyProgramAllowed(\"tar\") = true, want false")
+	}
+	if ReadOnlyProgramAllowed("unzip") {
+		t.Fatal("ReadOnlyProgramAllowed(\"unzip\") = true, want false")
+	}
+	fx := newConfineFixture(t)
+	_, env := archiveStubBin(t, "tar", "unzip")
+	writeConfineFile(t, filepath.Join(fx.root, "a.tar"))
+	writeConfineFile(t, filepath.Join(fx.root, "a.zip"))
+	for _, tc := range []struct {
+		line string
+		argv []string
+		prog string
+	}{
+		{"tar -tf a.tar", []string{"tar", "-tf", "a.tar"}, "tar"},
+		{"unzip -l a.zip", []string{"unzip", "-l", "a.zip"}, "unzip"},
+	} {
+		for _, entry := range []string{"run", "shell"} {
+			_, err := archiveLaunch(t, entry, fx.root, tc.line, tc.argv, env, fx.reach)
+			requireArchiveRefusal(t, err, `program "`+tc.prog+`" is not an allowed read command`)
+			requireArchiveRefusal(t, err, "agent.grant extra_commands")
+		}
+	}
+}
+
+func TestReadOnlyArchiveLaunchIntegration(t *testing.T) {
+	t.Parallel()
+	fx := newConfineFixture(t)
+	_, env := archiveStubBin(t, "tar", "unzip", "cat")
+	inRootTar := filepath.Join(fx.root, "a.tar")
+	inRootZip := filepath.Join(fx.root, "a.zip")
+	inRootNoSuffix := filepath.Join(fx.root, "archive")
+	grantedTar := filepath.Join(fx.extra, "granted.tar")
+	grantedZip := filepath.Join(fx.extra, "granted.zip")
+	outsideTar := filepath.Join(fx.outside, "secret.tar")
+	outsideZip := filepath.Join(fx.outside, "secret.zip")
+	protectedTar := filepath.Join(fx.cache, "dashboard", "secret.tar")
+	for _, f := range []string{inRootTar, inRootZip, inRootNoSuffix, grantedTar, grantedZip, outsideTar, outsideZip, protectedTar} {
+		writeConfineFile(t, f)
+	}
+
+	tarReach := fx.reach
+	tarReach.Programs = []string{"tar"}
+	for _, tc := range []struct {
+		name     string
+		line     string
+		argv     []string
+		wantPath string
+		wantSrc  operandSource
+	}{
+		{"tar list in-root", "tar -tf a.tar", []string{"tar", "-tf", "a.tar"}, inRootTar, sourceWorkspace},
+		{"tar extract stdout member", "tar -xOf a.tar sub/f.txt", []string{"tar", "-xOf", "a.tar", "sub/f.txt"}, inRootTar, sourceWorkspace},
+		{"tar stdin", "tar -tf -", []string{"tar", "-tf", "-"}, "", 0},
+		{"tar granted root", "tar -tf " + filepath.ToSlash(grantedTar), []string{"tar", "-tf", grantedTar}, grantedTar, sourceReadRoot},
+	} {
+		for _, entry := range []string{"run", "shell"} {
+			t.Run(entry+"/"+tc.name, func(t *testing.T) {
+				launch, err := archiveLaunch(t, entry, fx.root, tc.line, tc.argv, env, tarReach)
+				if err != nil {
+					t.Fatalf("%s refused: %v", tc.name, err)
+				}
+				if tc.wantPath == "" {
+					if len(launch.admittedPaths) != 0 {
+						t.Fatalf("admittedPaths = %+v, want none for stdin", launch.admittedPaths)
+					}
+					return
+				}
+				want := admittedPath{path: comparablePath(tc.wantPath), source: tc.wantSrc}
+				if !slices.Contains(launch.admittedPaths, want) {
+					t.Fatalf("admittedPaths = %+v, want %+v", launch.admittedPaths, want)
+				}
+			})
+		}
+	}
+
+	t.Run("shell/cat pipe tar stdin", func(t *testing.T) {
+		launch, err := archiveLaunch(t, "shell", fx.root, "cat a.tar | tar -tf -", nil, env, tarReach)
+		if err != nil {
+			t.Fatalf("cat | tar refused: %v", err)
+		}
+		want := admittedPath{path: comparablePath(inRootTar), source: sourceWorkspace}
+		if !slices.Contains(launch.admittedPaths, want) {
+			t.Fatalf("admittedPaths = %+v, want %+v", launch.admittedPaths, want)
+		}
+		if !slices.Equal(launch.requestedPrograms, []string{"cat", "tar"}) {
+			t.Fatalf("requestedPrograms = %q, want [cat tar]", launch.requestedPrograms)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		line string
+		argv []string
+		op   string
+	}{
+		{"tar outside archive", "tar -tf " + filepath.ToSlash(outsideTar), []string{"tar", "-tf", outsideTar}, outsideTar},
+		{"tar attached traversal", "tar -tf../outside.tar", []string{"tar", "-tf../outside.tar"}, "../outside.tar"},
+		{"tar protected cache", "tar -tf " + filepath.ToSlash(protectedTar), []string{"tar", "-tf", protectedTar}, protectedTar},
+	} {
+		for _, entry := range []string{"run", "shell"} {
+			t.Run(entry+"/"+tc.name, func(t *testing.T) {
+				op := tc.op
+				if entry == "shell" && tc.op == outsideTar {
+					op = filepath.ToSlash(outsideTar)
+				} else if entry == "shell" && tc.op == protectedTar {
+					op = filepath.ToSlash(protectedTar)
+				}
+				_, err := archiveLaunch(t, entry, fx.root, tc.line, tc.argv, env, tarReach)
+				wantOperandRefusal(t, err, op)
+			})
+		}
+	}
+	for _, entry := range []string{"run", "shell"} {
+		t.Run(entry+"/tar extract without -O", func(t *testing.T) {
+			_, err := archiveLaunch(t, entry, fx.root, "tar -xf a.tar", []string{"tar", "-xf", "a.tar"}, env, tarReach)
+			requireArchiveRefusal(t, err, "without -O/--to-stdout")
+		})
+	}
+
+	unzipReach := fx.reach
+	unzipReach.Programs = []string{"unzip"}
+	for _, tc := range []struct {
+		name  string
+		line  string
+		argv  []string
+		wants []admittedPath
+	}{
+		{
+			"unzip in-root zip",
+			"unzip -l a.zip",
+			[]string{"unzip", "-l", "a.zip"},
+			[]admittedPath{{path: comparablePath(inRootZip), source: sourceWorkspace}},
+		},
+		{
+			"unzip without .zip suffix",
+			"unzip -p archive sub/f.txt",
+			[]string{"unzip", "-p", "archive", "sub/f.txt"},
+			[]admittedPath{
+				{path: comparablePath(inRootNoSuffix), source: sourceWorkspace},
+				{path: comparablePath(inRootNoSuffix + ".zip"), source: sourceWorkspace},
+				{path: comparablePath(inRootNoSuffix + ".ZIP"), source: sourceWorkspace},
+			},
+		},
+		{
+			"unzip granted root",
+			"unzip -l " + filepath.ToSlash(grantedZip),
+			[]string{"unzip", "-l", grantedZip},
+			[]admittedPath{{path: comparablePath(grantedZip), source: sourceReadRoot}},
+		},
+	} {
+		for _, entry := range []string{"run", "shell"} {
+			t.Run(entry+"/"+tc.name, func(t *testing.T) {
+				launch, err := archiveLaunch(t, entry, fx.root, tc.line, tc.argv, env, unzipReach)
+				if err != nil {
+					t.Fatalf("%s refused: %v", tc.name, err)
+				}
+				for _, w := range tc.wants {
+					if !slices.Contains(launch.admittedPaths, w) {
+						t.Fatalf("admittedPaths = %+v, missing %+v", launch.admittedPaths, w)
+					}
+				}
+			})
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		line string
+		argv []string
+		op   string
+	}{
+		{"unzip outside archive", "unzip -l " + filepath.ToSlash(outsideZip), []string{"unzip", "-l", outsideZip}, outsideZip},
+		{"unzip relative escape", "unzip -l ../outside.zip", []string{"unzip", "-l", "../outside.zip"}, "../outside.zip"},
+	} {
+		for _, entry := range []string{"run", "shell"} {
+			t.Run(entry+"/"+tc.name, func(t *testing.T) {
+				op := tc.op
+				if entry == "shell" && tc.op == outsideZip {
+					op = filepath.ToSlash(outsideZip)
+				}
+				_, err := archiveLaunch(t, entry, fx.root, tc.line, tc.argv, env, unzipReach)
+				wantOperandRefusal(t, err, op)
+			})
+		}
+	}
+	for _, entry := range []string{"run", "shell"} {
+		t.Run(entry+"/unzip trailing -d after -x", func(t *testing.T) {
+			_, err := archiveLaunch(t, entry, fx.root, "unzip -l a.zip -x m -d /tmp", []string{"unzip", "-l", "a.zip", "-x", "m", "-d", "/tmp"}, env, unzipReach)
+			requireArchiveRefusal(t, err, "output directory")
+		})
+	}
+}
+
+func TestReadOnlyUnzipSymlinkEscapeLaunch(t *testing.T) {
+	t.Parallel()
+	for _, suffix := range []string{".zip", ".ZIP"} {
+		t.Run("symlink_"+suffix, func(t *testing.T) {
+			fx := newConfineFixture(t)
+			_, env := archiveStubBin(t, "unzip")
+			reach := fx.reach
+			reach.Programs = []string{"unzip"}
+			writeConfineFile(t, filepath.Join(fx.root, "a"))
+			symlinkOrSkip(t, filepath.Join(fx.outside, "secret"), filepath.Join(fx.root, "a"+suffix))
+			for _, entry := range []string{"run", "shell"} {
+				t.Run(entry, func(t *testing.T) {
+					_, err := archiveLaunch(t, entry, fx.root, "unzip -l a", []string{"unzip", "-l", "a"}, env, reach)
+					wantOperandRefusal(t, err, "a"+suffix, fx.outside)
+				})
+			}
+		})
+	}
+}
+
+func TestResolveReadOnlyArgvForPlatformCases(t *testing.T) {
+	t.Parallel()
+	bin, _ := archiveStubBin(t, "tar")
+	tarName := "tar"
+	if goruntime.GOOS == "windows" {
+		tarName = "tar.exe"
+	}
+	wantStub := filepath.Join(bin, tarName)
+	miss := func(string) (os.FileInfo, error) { return nil, fs.ErrNotExist }
+
+	for _, archive := range []string{`C:\x\a.tar`, "C:/x/a.tar"} {
+		_, err := resolveReadOnlyArgvFor("windows", []string{"tar", "-tf", archive}, []string{`SystemRoot=C:\Windows`, "PATH=" + bin}, miss)
+		requireArchiveRefusal(t, err, "GNU tar")
+	}
+
+	for _, args := range [][]string{{"-tf", "a.tar"}, {"-xOf", "sub/a.tar"}} {
+		got, err := resolveReadOnlyArgvFor("windows", append([]string{"tar"}, args...), []string{`SystemRoot=C:\Windows`, "PATH=" + bin}, miss)
+		if err != nil {
+			if strings.Contains(err.Error(), "GNU tar") || strings.Contains(err.Error(), "drive-letter") {
+				t.Fatalf("relative archive %q hit drive-letter fallback refusal: %v", args, err)
+			}
+			t.Fatalf("resolveReadOnlyArgvFor(windows, %q) = %v", args, err)
+		}
+		if got != wantStub {
+			t.Fatalf("resolveReadOnlyArgvFor(windows, %q) = %q, want %q", args, got, wantStub)
+		}
+	}
+
+	pinHit := statOnly(`C:\Windows\System32\tar.exe`, false)
+	got, err := resolveReadOnlyArgvFor("linux", []string{"tar", "-tf", "a.tar"}, []string{`SystemRoot=C:\Windows`, `WINDIR=C:\Windows`, "PATH=" + bin}, pinHit)
+	if err != nil {
+		t.Fatalf("resolveReadOnlyArgvFor(linux) = %v", err)
+	}
+	if got != wantStub {
+		t.Fatalf("resolveReadOnlyArgvFor(linux) = %q, want %q (must ignore SystemRoot)", got, wantStub)
 	}
 }
