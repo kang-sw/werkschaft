@@ -393,7 +393,14 @@
       }
     },
     "261214-feat-compaction-summarizer-sandwich-prompt": {
-      "registered_at": "2026-12-14T02:35:19Z"
+      "registered_at": "2026-12-14T02:35:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T02:57:39Z"
+      }
     },
     "261214-feat-subagent-mail-debounce-and-batch-deprecation": {
       "registered_at": "2026-12-14T01:19:14Z",
