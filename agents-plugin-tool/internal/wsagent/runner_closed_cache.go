@@ -28,7 +28,6 @@ type closedSummary struct {
 	privacySessionID                      string
 	nativeDiscardedAt                     string
 	rootLeadHarness                       string
-	lastReport                            string
 	awaitingReport, settledInterruptError bool
 	state                                 State
 	wsKey, companionRole, holderID        string
@@ -37,7 +36,7 @@ type closedSummary struct {
 	lastActiveAt                          string
 	retiredAt                             time.Time
 	queuedCount                           int
-	hasPendingReports, deadBinding        bool
+	deadBinding                           bool
 	hostPID                               int
 	commands                              []wslive.SlashCommand
 	commandsLoaded                        bool
@@ -124,15 +123,13 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 	}
 	s := closedSummary{archiveFacts: recordArchiveFacts(rec), worktreeCreatedNano: rec.CreatedUnixNano, worktreeRoot: prev.worktreeRoot, worktreeCwd: prev.worktreeCwd, privacySessionID: rec.SessionID, nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole, miniOwnerReplyID: rec.MiniOwnerReplyID,
 		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
-		queuedCount: len(rec.Queued), hasPendingReports: len(rec.PendingReports) != 0,
+		queuedCount: len(rec.Queued),
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,
 		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: prev.hydrated, rev: rev}
 	s.rootLeadHarness = rec.RootLeadHarness
-	s.awaitingReport = rec.TurnOpen || len(rec.PendingReports) > 0
+	s.awaitingReport = st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen
 	if last := rec.LastTurn; last != nil {
-		s.lastReport = reportSummary(last.Result)
-		s.awaitingReport = s.awaitingReport || rec.ReportID != "" && rec.ReportID != rec.LastReportedTurn
-		s.settledInterruptError = last.Result.Status == TurnInterrupted && last.Result.Error == st.Error
+		s.settledInterruptError = last.Result.Status == TurnInterrupted && st.Error != ""
 	}
 	r.closedIndex[rec.ReplyID] = s
 	// Cold summaries are the effective tree label once the resident record
@@ -424,7 +421,7 @@ func (r *Runner) loadClosedRecordWithRev(id string) (Record, uint64, bool) {
 }
 
 func clearTransientQueues(rec *Record) {
-	rec.Mail, rec.Queued, rec.Reports, rec.Steered, rec.PendingReports = nil, nil, nil, nil, nil
+	rec.Mail, rec.Queued, rec.Reports, rec.Steered = nil, nil, nil, nil
 	rec.QuotaContinuation, rec.PendingCompaction = nil, nil
 }
 
