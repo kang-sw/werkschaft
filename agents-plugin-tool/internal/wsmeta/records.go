@@ -9,6 +9,25 @@ import (
 	"math"
 )
 
+// NativeSessionCensus includes every known record, even when its backend
+// session has not been assigned and there is no file sidecar.
+type NativeSessionCensus struct {
+	KnownIDs []string
+	Refs     []NativeSessionRef
+}
+
+// NativeSessionRef carries the fields needed to decide whether orphan
+// cleanup must protect a backend session.
+type NativeSessionRef struct {
+	ReplyID           string `json:"reply_id"`
+	Backend           string `json:"backend"`
+	SessionID         string `json:"backend_session_id"`
+	HolderID          string `json:"holder_id"`
+	ClosedAt          string `json:"closed_at"`
+	HandedOffAt       string `json:"handed_off_at"`
+	NativeDiscardedAt string `json:"native_discarded_at"`
+}
+
 // RecordDeltaBound is how many member deltas a conversation record keeps
 // before the next patch folds them into its snapshot (1991): a restore reads
 // one snapshot and at most this many deltas.
