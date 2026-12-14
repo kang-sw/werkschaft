@@ -89,6 +89,23 @@ func newDurableSwitchFaultEnv(t *testing.T, opts wsmeta.Options) (*switchTestEnv
 	return env, store, backend
 }
 
+func durableSwitchTarget(werkSource bool) string {
+	if werkSource {
+		return BackendCodex
+	}
+	return BackendWerk
+}
+
+func setDurableSwitchTargetHook(env *switchTestEnv, durable *switchDurableBackend, target string, hook func(StartSpec) error) {
+	reg := env.runner.opts.Backends[target]
+	if target == BackendWerk {
+		reg.Backend = &switchDurableHookBackend{switchDurableBackend: durable, hook: hook}
+	} else {
+		reg.Backend = &switchExternalHookBackend{switchTestBackend: env.codex, hook: hook}
+	}
+	env.runner.opts.Backends[target] = reg
+}
+
 func durableSwitchSource(t *testing.T, env *switchTestEnv, werk bool) (string, *conv, string) {
 	t.Helper()
 	st := env.createLead(BackendClaude, LeadOptions{})
@@ -178,6 +195,28 @@ func TestSwitchHarnessDurableRollbackMatrix(t *testing.T) {
 					}
 					return nil
 				}})
+				target := durableSwitchTarget(werk)
+				var hookDisabled atomic.Bool
+				var targetToken string
+				hook := func(spec StartSpec) error {
+					if hookDisabled.Load() {
+						return nil
+					}
+					targetToken = spec.MCPSession.Token
+					if failure == "start" {
+						return errors.New("target launch refused")
+					}
+					if failure == "transfer" {
+						armed.Store(true)
+					}
+					return nil
+				}
+				setDurableSwitchTargetHook(env, durable, target, hook)
+				if werk && failure == "audit" {
+					env.codex.mu.Lock()
+					env.codex.failAuditErr = errors.New("audit checkpoint refused")
+					env.codex.mu.Unlock()
+				}
 				id, c, target := durableSwitchSource(t, env, werk)
 				before := c.record()
 				var sourceProc Process
@@ -192,31 +231,6 @@ func TestSwitchHarnessDurableRollbackMatrix(t *testing.T) {
 				_, oldVoid, ok := env.runner.ResolveMCPToken(sourceToken)
 				if !ok {
 					t.Fatal("source token is not live")
-				}
-				var targetToken string
-				hook := func(spec StartSpec) error {
-					targetToken = spec.MCPSession.Token
-					if failure == "start" {
-						return errors.New("target launch refused")
-					}
-					if failure == "transfer" {
-						armed.Store(true)
-					}
-					return nil
-				}
-				if werk {
-					reg := env.runner.opts.Backends[target]
-					reg.Backend = &switchExternalHookBackend{switchTestBackend: env.codex, hook: hook}
-					env.runner.opts.Backends[target] = reg
-					if failure == "audit" {
-						env.codex.mu.Lock()
-						env.codex.failAuditErr = errors.New("audit checkpoint refused")
-						env.codex.mu.Unlock()
-					}
-				} else {
-					reg := env.runner.opts.Backends[target]
-					reg.Backend = &switchDurableHookBackend{switchDurableBackend: durable, hook: hook}
-					env.runner.opts.Backends[target] = reg
 				}
 				err := env.runner.SwitchHarness(context.Background(), id, HarnessSwitchSpec{Backend: target})
 				armed.Store(false)
@@ -290,16 +304,8 @@ func TestSwitchHarnessDurableRollbackMatrix(t *testing.T) {
 					env.sendAndSettle(id, "recover source", env.claude, before.SessionID)
 				}
 				if failure == "transfer" {
-					// Remove the faulting hook; retry must transfer authority successfully.
-					if werk {
-						reg := env.runner.opts.Backends[target]
-						reg.Backend = env.codex
-						env.runner.opts.Backends[target] = reg
-					} else {
-						reg := env.runner.opts.Backends[target]
-						reg.Backend = durable
-						env.runner.opts.Backends[target] = reg
-					}
+					// Disable the faulting hook; retry must transfer authority successfully.
+					hookDisabled.Store(true)
 					if err := env.runner.SwitchHarness(context.Background(), id, HarnessSwitchSpec{Backend: target}); err != nil {
 						t.Fatalf("retry: %v", err)
 					}
@@ -358,24 +364,20 @@ func TestSwitchHarnessDurableRollbackPersistsDeferredRecordUpdate(t *testing.T) 
 	for _, sourceWerk := range []bool{true, false} {
 		t.Run(fmt.Sprintf("werk_source=%v", sourceWerk), func(t *testing.T) {
 			env, store, durable := newDurableSwitchEnv(t)
-			id, c, target := durableSwitchSource(t, env, sourceWerk)
-			c.flushRecord()
-			before := c.record()
-			commonBefore := switchCommonRecord(t, store, id)
+			target := durableSwitchTarget(sourceWerk)
 			const label = "rollback deferred update"
-			hook := func(StartSpec) error {
+			var c *conv
+			setDurableSwitchTargetHook(env, durable, target, func(StartSpec) error {
 				if err := c.update(func(rec *Record) { rec.Label = label }); err != nil {
 					return err
 				}
 				return errors.New("target launch refused after deferred update")
-			}
-			reg := env.runner.opts.Backends[target]
-			if sourceWerk {
-				reg.Backend = &switchExternalHookBackend{switchTestBackend: env.codex, hook: hook}
-			} else {
-				reg.Backend = &switchDurableHookBackend{switchDurableBackend: durable, hook: hook}
-			}
-			env.runner.opts.Backends[target] = reg
+			})
+			var id string
+			id, c, target = durableSwitchSource(t, env, sourceWerk)
+			c.flushRecord()
+			before := c.record()
+			commonBefore := switchCommonRecord(t, store, id)
 
 			if err := env.runner.SwitchHarness(context.Background(), id, HarnessSwitchSpec{Backend: target}); err == nil {
 				t.Fatal("deferred-update target failure unexpectedly succeeded")
@@ -413,18 +415,12 @@ func TestSwitchHarnessDurableFenceDrainsSwitch(t *testing.T) {
 	for _, werk := range []bool{false, true} {
 		t.Run(fmt.Sprintf("werk_source=%v", werk), func(t *testing.T) {
 			env, store, durable := newDurableSwitchEnv(t)
-			id, c, target := durableSwitchSource(t, env, werk)
+			target := durableSwitchTarget(werk)
 			entered, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
 			unblock := func() { once.Do(func() { close(release) }) }
-			hook := func(StartSpec) error { close(entered); <-release; return nil }
-			reg := env.runner.opts.Backends[target]
-			if werk {
-				reg.Backend = &switchExternalHookBackend{switchTestBackend: env.codex, hook: hook}
-			} else {
-				reg.Backend = &switchDurableHookBackend{switchDurableBackend: durable, hook: hook}
-			}
-			env.runner.opts.Backends[target] = reg
+			setDurableSwitchTargetHook(env, durable, target, func(StartSpec) error { close(entered); <-release; return nil })
+			id, c, target := durableSwitchSource(t, env, werk)
 			switched, fenced := make(chan struct{}), make(chan struct{})
 			var switchErr error
 			var resume func()
@@ -566,6 +562,12 @@ func TestSwitchHarnessDurableParityGuards(t *testing.T) {
 		for _, guard := range []string{"durable_turn", "quota_continuation", "worker", "permission", "no_meta"} {
 			t.Run(fmt.Sprintf("werk_source=%v/%s", werk, guard), func(t *testing.T) {
 				env, store, _ := newDurableSwitchEnv(t)
+				if guard == "permission" {
+					target := durableSwitchTarget(werk)
+					reg := env.runner.opts.Backends[target]
+					reg.PermissionLevels = []PermissionLevel{PermissionReadOnly}
+					env.runner.opts.Backends[target] = reg
+				}
 				id, c, target := durableSwitchSource(t, env, werk)
 				want := ErrConversationBusy
 				switch guard {
@@ -582,9 +584,6 @@ func TestSwitchHarnessDurableParityGuards(t *testing.T) {
 					if err := env.runner.writePermissionSelection(id, c.dir, PermissionFull); err != nil {
 						t.Fatal(err)
 					}
-					reg := env.runner.opts.Backends[target]
-					reg.PermissionLevels = []PermissionLevel{PermissionReadOnly}
-					env.runner.opts.Backends[target] = reg
 				case "no_meta":
 					env.runner.meta = nil
 					defer func() { env.runner.meta = store }()
@@ -627,9 +626,21 @@ func (p *switchRetireCheckProc) Close() error {
 }
 
 func TestSwitchHarnessDurableInboxClaims(t *testing.T) {
-	env, _, _ := newDurableSwitchEnv(t)
-	id, c, target := durableSwitchSource(t, env, true)
+	env, _, durable := newDurableSwitchEnv(t)
+	var c *conv
 	var claims []wsinbox.Record
+	setDurableSwitchTargetHook(env, durable, durableSwitchTarget(true), func(StartSpec) error {
+		names, err := wsinbox.ClaimNames(c.inbox)
+		if err != nil {
+			return err
+		}
+		if len(names) != 1 || names[0] != claims[1].Name {
+			return fmt.Errorf("committed claim not acknowledged before target launch: %v", names)
+		}
+		return nil
+	})
+	var id, target string
+	id, c, target = durableSwitchSource(t, env, true)
 	c.do(func() {
 		for _, text := range []string{"committed input", "orphan input"} {
 			if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Parts: []string{text}}, env.now); err != nil {
@@ -668,18 +679,6 @@ func TestSwitchHarnessDurableInboxClaims(t *testing.T) {
 			}
 		}}
 	})
-	reg := env.runner.opts.Backends[target]
-	reg.Backend = &switchExternalHookBackend{switchTestBackend: env.codex, hook: func(StartSpec) error {
-		names, err := wsinbox.ClaimNames(c.inbox)
-		if err != nil {
-			return err
-		}
-		if len(names) != 1 || names[0] != claims[1].Name {
-			return fmt.Errorf("committed claim not acknowledged before target launch: %v", names)
-		}
-		return nil
-	}}
-	env.runner.opts.Backends[target] = reg
 	if err := env.runner.SwitchHarness(context.Background(), id, HarnessSwitchSpec{Backend: target}); err != nil {
 		t.Fatal(err)
 	}
@@ -731,21 +730,15 @@ func TestSwitchHarnessDurableTargetSettings(t *testing.T) {
 		for _, override := range []bool{false, true} {
 			t.Run(fmt.Sprintf("werk_target=%v/override=%v", werk, override), func(t *testing.T) {
 				env, store, durable := newDurableSwitchEnv(t)
+				target := durableSwitchTarget(!werk)
+				var launched StartSpec
+				setDurableSwitchTargetHook(env, durable, target, func(spec StartSpec) error { launched = spec; return nil })
 				id, c, target := durableSwitchSource(t, env, !werk)
 				c.do(func() {
 					if err := c.update(func(rec *Record) { rec.Model = "source-model"; rec.Effort = "high"; rec.Provider = "source-provider" }); err != nil {
 						t.Error(err)
 					}
 				})
-				var launched StartSpec
-				hook := func(spec StartSpec) error { launched = spec; return nil }
-				reg := env.runner.opts.Backends[target]
-				if werk {
-					reg.Backend = &switchDurableHookBackend{switchDurableBackend: durable, hook: hook}
-				} else {
-					reg.Backend = &switchExternalHookBackend{switchTestBackend: env.codex, hook: hook}
-				}
-				env.runner.opts.Backends[target] = reg
 				profile, err := env.runner.resolve(LeadProfileFor(target, env.runner.opts.Backends), env.root)
 				if err != nil {
 					t.Fatal(err)
