@@ -292,8 +292,9 @@ func TestShutdownDeferredDrainedQueueResumesOnSuccessor(t *testing.T) {
 	c.do(func() {
 		c.beginInboxDrain()
 		defer c.endInboxDrain()
-		recs, _ := c.drainUnconfirmedInbox(false, nil)
+		recs, covered := c.drainUnconfirmedInbox(false, nil)
 		drained = len(recs)
+		c.drained = covered // as kickInput does, so the Drained match below is not 0 == 0
 		prepared = c.prepareDrainedInput(false, queuedFromRecords(recs, 0, true, false), nil)
 		sendsDrained, sendsVoided = c.drained, c.voided
 	})
@@ -308,7 +309,7 @@ func TestShutdownDeferredDrainedQueueResumesOnSuccessor(t *testing.T) {
 	if len(rec.Queued) != 1 || !strings.Contains(rec.Queued[0].Text, shutdownDeferredPrompt) {
 		t.Fatalf("persisted queue = %+v", rec.Queued)
 	}
-	if rec.Drained != sendsDrained || rec.Voided != sendsVoided {
+	if sendsDrained == 0 || rec.Drained != sendsDrained || rec.Voided != sendsVoided {
 		t.Fatalf("persisted drained=%d voided=%d, conversation drained=%d voided=%d", rec.Drained, rec.Voided, sendsDrained, sendsVoided)
 	}
 	if held := f.heldPrompts(t); len(held) != 0 {
