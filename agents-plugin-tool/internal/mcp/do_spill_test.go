@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -75,8 +76,12 @@ func TestDoSpillLargeReturnToScratch(t *testing.T) {
 		if m[1] != fmt.Sprint(len(data)) || m[2] != "2000" {
 			t.Fatalf("nudge counts %s/%s for %d bytes", m[1], m[2], len(data))
 		}
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-			t.Fatalf("mode = %v, %v", info, err)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat = %v", err)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+			t.Fatalf("mode = %v", info.Mode().Perm())
 		}
 		paths[path] = true
 	}

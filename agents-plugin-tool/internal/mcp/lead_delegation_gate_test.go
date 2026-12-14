@@ -498,6 +498,8 @@ func TestLeadDelegationDoInnerCalls(t *testing.T) {
 }
 
 func TestLeadDelegationEpochAtomicityBoundsAndZeroIO(t *testing.T) {
+	wsconfig.CloseWatchers()
+	t.Cleanup(wsconfig.CloseWatchers)
 	count := &leadGateCounter{key: "id:resident"}
 	gate := NewLeadDelegationGate(count)
 	epoch, ok := gate.armed(count.key)
