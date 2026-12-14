@@ -1013,7 +1013,9 @@ func (c *conv) kickInput() {
 		return
 	}
 	if err != nil {
-		if !durable && ordinary && c.slot2aVerifyPending && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(err) {
+		// No account-slot fallback rotation while the daemon shuts down: its
+		// start would be refused, but the slot change would still commit.
+		if !durable && ordinary && !c.r.stopping.Load() && c.slot2aVerifyPending && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(err) {
 			c.slot2aVerifyPending = false
 			c.slot2aFallbackRetried = true
 			c.setStatus(func() { c.turn, c.lastErr = false, "" })
