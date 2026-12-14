@@ -561,7 +561,14 @@
       }
     },
     "261215-bug-worker-hosted-prompt-mailbox-codemode-hint": {
-      "registered_at": "2026-12-14T21:53:14Z"
+      "registered_at": "2026-12-14T21:53:14Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T22:13:37Z"
+      }
     },
     "261215-feat-exec-locked-durable-payload-pid-and-output-split": {
       "registered_at": "2026-12-14T21:54:13Z"
