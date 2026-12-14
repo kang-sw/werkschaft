@@ -435,7 +435,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T12:08:14Z"
+        "touched_at": "2026-12-14T12:08:38Z",
+        "impl": {
+          "branch": "impl/develop/steep-trout-gap"
+        }
       }
     },
     "261214-feat-custom-bundle-per-tier-badge-precedence": {
