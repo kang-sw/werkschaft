@@ -3,9 +3,9 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -174,26 +174,45 @@ func assertNoCompactionRestoreCalls(t *testing.T, probe *restoreProbe) {
 	}
 }
 
-func TestLeadCompactionRestartReplay_QuietTurnEnd(t *testing.T) {
-	t.Parallel()
+type replayHarnessOptions struct {
+	sentinel   bool
+	confirmEnd bool
+	probeState string
+	timer      func(time.Duration) (<-chan time.Time, func())
+}
+
+func newReplayLeadHarness(t *testing.T, opts replayHarnessOptions) (*leadHarness, *restoreProbe) {
+	t.Helper()
 	h := newLeadHarness(t)
 	setNativeLeadCompaction(t, h)
 	reg := h.opts.Backends[BackendClaude]
+	if opts.sentinel {
+		reg.Backend = replaySentinelBackend{ClaudeBackend: ClaudeBackend{Command: fakeHarness("claude")}}
+	}
 	reg.Catalog = ClaudeCatalog()
+	if opts.confirmEnd {
+		reg.NativeCompaction = &CompactionProtocol{
+			LeadCommand:        true,
+			WorkerCommand:      true,
+			Lifecycle:          true,
+			PromptPersists:     true,
+			CommandEndConfirms: true,
+		}
+	}
 	h.opts.Backends[BackendClaude] = reg
-	probe := &restoreProbe{state: "post-replay"}
-	h.opts.RestoreBundle = probe.render
-	h.start()
+	var probe *restoreProbe
+	if opts.probeState != "" {
+		probe = &restoreProbe{state: opts.probeState}
+		h.opts.RestoreBundle = probe.render
+	}
+	if opts.timer != nil {
+		h.opts.Timer = opts.timer
+	}
+	return h.start(), probe
+}
 
-	id, holder := h.runLead("one")
-	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
-	h.idle(id)
-
-	// Simulate native compaction start followed by TurnEnd without compact_boundary.
-	h.holders.out(holder, `{"type":"system","subtype":"status","status":"compacting"}`, resultLine(), stateLine(HarnessIdle))
-	h.idle(id)
-	waitHolderSeqApplied(t, h, id, holder)
-
+func assertQuietReplayCleared(t *testing.T, h *leadHarness, id, holder string, probe *restoreProbe, userMsg, mailMsg string) {
+	t.Helper()
 	ringBefore := h.ring(id)
 	assertNoCompactionRestoreCalls(t, probe)
 
@@ -201,24 +220,36 @@ func TestLeadCompactionRestartReplay_QuietTurnEnd(t *testing.T) {
 	c := waitReplaySettled(t, h, id)
 
 	assertLeadCompactionCleared(t, h, id, c)
-	if got := h.ring(id); !slices.Equal(got, ringBefore) {
+	if got := h.ring(id); !reflect.DeepEqual(got, ringBefore) {
 		t.Fatalf("quiet replay mutated ring:\ngot:  %+v\nwant: %+v", got, ringBefore)
 	}
 	assertNoCompactionRestoreCalls(t, probe)
-	assertLeadInputAndMailUnblocked(t, h, id, holder, "input after quiet turn end", "mail after quiet turn end")
+	assertLeadInputAndMailUnblocked(t, h, id, holder, userMsg, mailMsg)
+}
+
+func runQuietCompactionTurnEndReplayTest(t *testing.T, h *leadHarness, probe *restoreProbe, resultMsg, userMsg, mailMsg string) {
+	t.Helper()
+	id, holder := h.runLead("one")
+	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
+	h.idle(id)
+
+	// Simulate native compaction start followed by TurnEnd without compact_boundary.
+	h.holders.out(holder, `{"type":"system","subtype":"status","status":"compacting"}`, resultMsg, stateLine(HarnessIdle))
+	h.idle(id)
+	waitHolderSeqApplied(t, h, id, holder)
+
+	assertQuietReplayCleared(t, h, id, holder, probe, userMsg, mailMsg)
+}
+
+func TestLeadCompactionRestartReplay_QuietTurnEnd(t *testing.T) {
+	t.Parallel()
+	h, probe := newReplayLeadHarness(t, replayHarnessOptions{probeState: "post-replay"})
+	runQuietCompactionTurnEndReplayTest(t, h, probe, resultLine(), "input after quiet turn end", "mail after quiet turn end")
 }
 
 func TestLeadCompactionRestartReplay_QuietCommandError(t *testing.T) {
 	t.Parallel()
-	h := newLeadHarness(t)
-	setNativeLeadCompaction(t, h)
-	reg := h.opts.Backends[BackendClaude]
-	reg.Backend = replaySentinelBackend{ClaudeBackend: ClaudeBackend{Command: fakeHarness("claude")}}
-	reg.Catalog = ClaudeCatalog()
-	h.opts.Backends[BackendClaude] = reg
-	probe := &restoreProbe{state: "post-cmderr"}
-	h.opts.RestoreBundle = probe.render
-	h.start()
+	h, probe := newReplayLeadHarness(t, replayHarnessOptions{sentinel: true, probeState: "post-cmderr"})
 
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
@@ -234,16 +265,7 @@ func TestLeadCompactionRestartReplay_QuietCommandError(t *testing.T) {
 	})
 	waitHolderSeqApplied(t, h, id, holder)
 
-	ringBefore := h.ring(id)
-	h.restart()
-	c := waitReplaySettled(t, h, id)
-
-	assertLeadCompactionCleared(t, h, id, c)
-	if got := h.ring(id); !slices.Equal(got, ringBefore) {
-		t.Fatalf("quiet CommandError replay mutated ring:\ngot:  %+v\nwant: %+v", got, ringBefore)
-	}
-	assertNoCompactionRestoreCalls(t, probe)
-	assertLeadInputAndMailUnblocked(t, h, id, holder, "input after quiet command error", "mail after quiet command error")
+	assertQuietReplayCleared(t, h, id, holder, probe, "input after quiet command error", "mail after quiet command error")
 }
 
 func TestLeadCompactionRestartReplay_StaleTermini(t *testing.T) {
@@ -251,15 +273,7 @@ func TestLeadCompactionRestartReplay_StaleTermini(t *testing.T) {
 
 	t.Run("replay_done_stale_compacting", func(t *testing.T) {
 		t.Parallel()
-		h := newLeadHarness(t)
-		setNativeLeadCompaction(t, h)
-		reg := h.opts.Backends[BackendClaude]
-		reg.Backend = replaySentinelBackend{ClaudeBackend: ClaudeBackend{Command: fakeHarness("claude")}}
-		reg.Catalog = ClaudeCatalog()
-		h.opts.Backends[BackendClaude] = reg
-		probe := &restoreProbe{state: "post-stale"}
-		h.opts.RestoreBundle = probe.render
-		h.start()
+		h, probe := newReplayLeadHarness(t, replayHarnessOptions{sentinel: true, probeState: "post-stale"})
 
 		id, holder := h.runLead("one")
 		h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
@@ -336,15 +350,29 @@ func TestLeadCompactionRestartReplay_StaleTermini(t *testing.T) {
 		h.idle(id)
 
 		c := h.runner.conv(id)
-		c.do(func() {
-			// Simulate quiet replay having opened and settled compaction while still
-			// replaying, followed by an unconsumed replayed ACP dead-session Fatal.
+		c.doT(t, func(failf func(string, ...any)) {
+			// Simulate quiet replay opening and settling compaction via real replay
+			// events while still replaying, followed by an unconsumed live ACP
+			// dead-session Fatal hitting handleACPDeadSession's replaying reconcile.
 			c.replaying = true
-			c.replayCompactionSeq(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}, 1)
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}, true)
-			c.settleQuietReplayedCompaction(true)
-			c.replayOpenedCompaction = true
+			c.handle(Event{TurnStart: true, Replay: true, Seq: 1})
+			c.handle(Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}, Replay: true, Seq: 2})
+			c.handle(Event{TurnEnd: true, Replay: true, Seq: 3})
+			if c.compacting || c.compactCommand || c.replayOpenedCompaction || c.turn {
+				failf("quiet replay did not settle compaction: compacting=%v cmd=%v opened=%v turn=%v",
+					c.compacting, c.compactCommand, c.replayOpenedCompaction, c.turn)
+				return
+			}
+			if phase := c.live.st.Snapshot(c.r.opts.Now().UnixMilli()).Lead.Phase; phase == wslive.PhaseCompacting {
+				failf("live PhaseCompacting remained after quiet ACP replay settle: %q", phase)
+				return
+			}
 			c.handle(Event{Fatal: &acpDeadSessionError{message: "Session not found: " + old, promptOpen: true}})
+			if c.replaying || c.replayOpenedCompaction {
+				failf("dead ACP replay did not finish reconcile: replaying=%v opened=%v",
+					c.replaying, c.replayOpenedCompaction)
+				return
+			}
 		})
 		h.quiesce(id)
 
@@ -380,13 +408,7 @@ func TestLeadCompactionRestartReplay_StaleTermini(t *testing.T) {
 func TestLeadCompactionRestartReplay_MidCompactionArmsWatchdogAndTimeoutUnblocks(t *testing.T) {
 	t.Parallel()
 	timers := &leverTimers{}
-	h := newLeadHarness(t)
-	setNativeLeadCompaction(t, h)
-	reg := h.opts.Backends[BackendClaude]
-	reg.Catalog = ClaudeCatalog()
-	h.opts.Backends[BackendClaude] = reg
-	h.opts.Timer = timers.start
-	h.start()
+	h, _ := newReplayLeadHarness(t, replayHarnessOptions{timer: timers.start})
 
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
@@ -442,8 +464,13 @@ func TestLeadCompactionRestartReplay_MidCompactionArmsWatchdogAndTimeoutUnblocks
 	key := h.record(id).WSKey
 	h.send(id, "queued during hung compaction")
 	h.mail.deliver(key, "mail during hung compaction")
-	if st := h.state(id); st.Held != 1 {
-		t.Fatalf("Held = %d, want 1 while compacting", st.Held)
+	h.mailSettled(id)
+	h.quiesce(id)
+	if st := h.state(id); st.Held != 2 {
+		t.Fatalf("Held = %d, want 2 (held input + claimed mail) while compacting", st.Held)
+	}
+	if waiting := h.mail.waiting(key); len(waiting) != 0 {
+		t.Fatalf("waiting mail not claimed into held record: %v", waiting)
 	}
 	if got := h.userInputs(holder); len(got) != 1 {
 		t.Fatalf("input bypassed active compaction: %q", got)
@@ -495,24 +522,6 @@ func TestLeadCompactionRestartReplay_MidCompactionArmsWatchdogAndTimeoutUnblocks
 
 func TestLeadCompactionRestartReplay_ProtocolCommandEndConfirms(t *testing.T) {
 	t.Parallel()
-	newConfirmHarness := func(t *testing.T) (*leadHarness, *restoreProbe) {
-		t.Helper()
-		h := newLeadHarness(t)
-		setNativeLeadCompaction(t, h)
-		reg := h.opts.Backends[BackendClaude]
-		reg.Catalog = ClaudeCatalog()
-		reg.NativeCompaction = &CompactionProtocol{
-			LeadCommand:        true,
-			WorkerCommand:      true,
-			Lifecycle:          true,
-			PromptPersists:     true,
-			CommandEndConfirms: true,
-		}
-		h.opts.Backends[BackendClaude] = reg
-		probe := &restoreProbe{state: "post-confirm"}
-		h.opts.RestoreBundle = probe.render
-		return h.start(), probe
-	}
 
 	for _, tc := range []struct {
 		name      string
@@ -523,33 +532,14 @@ func TestLeadCompactionRestartReplay_ProtocolCommandEndConfirms(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h, probe := newConfirmHarness(t)
-			id, holder := h.runLead("one")
-			h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
-			h.idle(id)
-
-			h.holders.out(holder, `{"type":"system","subtype":"status","status":"compacting"}`, tc.resultMsg, stateLine(HarnessIdle))
-			h.idle(id)
-			waitHolderSeqApplied(t, h, id, holder)
-
-			ringBefore := h.ring(id)
-			assertNoCompactionRestoreCalls(t, probe)
-
-			h.restart()
-			c := waitReplaySettled(t, h, id)
-
-			assertLeadCompactionCleared(t, h, id, c)
-			if got := h.ring(id); !slices.Equal(got, ringBefore) {
-				t.Fatalf("protocol CommandEndConfirms replay mutated ring:\ngot:  %+v\nwant: %+v", got, ringBefore)
-			}
-			assertNoCompactionRestoreCalls(t, probe)
-			assertLeadInputAndMailUnblocked(t, h, id, holder, "input after confirm replay", "mail after confirm replay")
+			h, probe := newReplayLeadHarness(t, replayHarnessOptions{confirmEnd: true, probeState: "post-confirm"})
+			runQuietCompactionTurnEndReplayTest(t, h, probe, tc.resultMsg, "input after confirm replay", "mail after confirm replay")
 		})
 	}
 
 	t.Run("worker_protocol_confirmation_rules", func(t *testing.T) {
 		t.Parallel()
-		h, _ := newConfirmHarness(t)
+		h, _ := newReplayLeadHarness(t, replayHarnessOptions{confirmEnd: true, probeState: "post-confirm"})
 		lead := h.lead(BackendClaude, LeadOptions{})
 		worker, err := h.runner.Spawn(SpawnSpec{
 			Profile:            AgentWorkerProfile(BackendClaude),
@@ -563,28 +553,34 @@ func TestLeadCompactionRestartReplay_ProtocolCommandEndConfirms(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := h.runner.conv(worker.ID)
-		c.do(func() {
+		c.doT(t, func(failf func(string, ...any)) {
 			c.replayCompactionSeq(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}, 5)
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}, true)
-			c.turn = true
+			c.setStatus(func() { c.turn = true })
 			if !c.settleQuietReplayedCompaction(c.compactCommandConfirmed("", false)) {
-				t.Fatal("expected quiet compaction to settle on clean TurnEnd")
+				failf("expected quiet compaction to settle on clean TurnEnd")
+				return
 			}
 			if !c.replayCompactEnded || c.replayCompactFailed || c.compacting || c.replayOpenedCompaction {
-				t.Fatalf("clean confirmation = (ended=%v failed=%v compacting=%v opened=%v)", c.replayCompactEnded, c.replayCompactFailed, c.compacting, c.replayOpenedCompaction)
+				failf("clean confirmation = (ended=%v failed=%v compacting=%v opened=%v)", c.replayCompactEnded, c.replayCompactFailed, c.compacting, c.replayOpenedCompaction)
+				return
 			}
-			if c.live.st.Snapshot(h.opts.Now().UnixMilli()).Lead.Phase == wslive.PhaseCompacting {
-				t.Fatal("live PhaseCompacting remained after quiet worker settle")
+			if c.live.st.Snapshot(c.r.opts.Now().UnixMilli()).Lead.Phase == wslive.PhaseCompacting {
+				failf("live PhaseCompacting remained after quiet worker settle")
+				return
 			}
 
 			c.replayCompactEnded = false
 			c.replayCompactionSeq(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}, 6)
 			if !c.settleQuietReplayedCompaction(c.compactCommandConfirmed("turn failed", false)) {
-				t.Fatal("expected quiet compaction to settle on error TurnEnd")
+				failf("expected quiet compaction to settle on error TurnEnd")
+				return
 			}
 			if c.replayCompactEnded || !c.replayCompactFailed || c.compacting || c.replayOpenedCompaction {
-				t.Fatalf("error confirmation = (ended=%v failed=%v compacting=%v opened=%v)", c.replayCompactEnded, c.replayCompactFailed, c.compacting, c.replayOpenedCompaction)
+				failf("error confirmation = (ended=%v failed=%v compacting=%v opened=%v)", c.replayCompactEnded, c.replayCompactFailed, c.compacting, c.replayOpenedCompaction)
+				return
 			}
+			c.setStatus(func() { c.turn = false })
 		})
 	})
 }
@@ -637,10 +633,11 @@ func TestLeadCompactionRestartReplay_WorkerStageRunningFrontierGuard(t *testing.
 	// and a CompactStart at seq <= pc.AfterSeq must NOT open replayOpenedCompaction.
 	var compacting, compactCmd, replayOpened, replayEnded, replayFailed bool
 	var watchdogArmed bool
-	c.do(func() {
-		pc := c.rec.PendingCompaction
+	c.doT(t, func(failf func(string, ...any)) {
+		pc := c.record().PendingCompaction
 		if pc == nil || pc.Stage != compactStageRunning || pc.AfterSeq == 0 {
-			t.Fatalf("unexpected PendingCompaction after rejoin: %+v", pc)
+			failf("unexpected PendingCompaction after rejoin: %+v", pc)
+			return
 		}
 		c.replayCompactionSeq(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}, pc.AfterSeq)
 		compacting = c.compacting
@@ -691,15 +688,5 @@ func TestLeadCompactionRestartReplay_WorkerStageRunningFrontierGuard(t *testing.
 	})
 	if rep := got.list()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "final after frontier guard" {
 		t.Fatalf("unexpected final report: %+v", rep)
-	}
-}
-
-func TestLeadCompactionRestartReplay_UnusedSentinelGuard(t *testing.T) {
-	t.Parallel()
-	// Ensure replaySentinelBackend is only needed for test injection and preserves
-	// ClaudeBackend's non-error path cleanly.
-	b := replaySentinelBackend{ClaudeBackend: ClaudeBackend{Command: fakeHarness("claude")}}
-	if _, err := b.Start(context.Background(), StartSpec{lookPath: func(s string) (string, error) { return "", errors.New("missing") }}); err == nil {
-		t.Fatal("expected missing binary error")
 	}
 }

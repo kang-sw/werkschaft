@@ -3,7 +3,6 @@ package wsagent
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -75,9 +74,11 @@ func TestLeadCompactionRestartQueue_WSManaged(t *testing.T) {
 		c2.doT(t, func(failf func(string, ...any)) {
 			if c2.compactPending == nil || !c2.compactPending.resume || c2.compactPending.hint != wantHint {
 				failf("restored compactPending = %+v, want resume=true hint=%q", c2.compactPending, wantHint)
+				return
 			}
 			if c2.compactNote != "" {
 				failf("unexpected compactNote before rotation: %q", c2.compactNote)
+				return
 			}
 		})
 
@@ -120,6 +121,7 @@ func TestLeadCompactionRestartQueue_WSManaged(t *testing.T) {
 		c2.doT(t, func(failf func(string, ...any)) {
 			if c2.compactPending == nil || c2.compactPending.resume || c2.compactPending.hint != hint {
 				failf("restored compactPending = %+v, want resume=false hint=%q", c2.compactPending, hint)
+				return
 			}
 		})
 
@@ -153,6 +155,7 @@ func TestLeadCompactionRestartQueue_WSManaged(t *testing.T) {
 		c3.doT(t, func(failf func(string, ...any)) {
 			if c3.compactNote == "" || c3.compactResume {
 				failf("restored completed note=%q resume=%v", c3.compactNote, c3.compactResume)
+				return
 			}
 		})
 
@@ -201,6 +204,7 @@ func TestLeadCompactionRestartQueue_NativeCompact(t *testing.T) {
 			c2.doT(t, func(failf func(string, ...any)) {
 				if c2.compactPending == nil || c2.compactPending.resume != resume || c2.compactPending.hint != "" {
 					failf("restored native compactPending = %+v, want resume=%v hint=\"\"", c2.compactPending, resume)
+					return
 				}
 			})
 
@@ -286,11 +290,13 @@ func TestLeadCompactionRestartQueue_DeadHolderDropsQueuedToRestartRestore(t *tes
 	h.quiesce(id)
 
 	c2.doT(t, func(failf func(string, ...any)) {
-		if c2.compactPending != nil || c2.rec.PendingCompaction != nil {
-			failf("dead holder did not drop queued compaction: compactPending=%+v pc=%+v", c2.compactPending, c2.rec.PendingCompaction)
+		if pc := c2.record().PendingCompaction; c2.compactPending != nil || pc != nil {
+			failf("dead holder did not drop queued compaction: compactPending=%+v pc=%+v", c2.compactPending, pc)
+			return
 		}
 		if c2.compactNote != restartRestoreMarker {
 			failf("compactNote = %q, want %q", c2.compactNote, restartRestoreMarker)
+			return
 		}
 	})
 	if persisted := h.record(id).PendingCompaction; persisted != nil {
@@ -341,6 +347,7 @@ func TestLeadCompactionRestartQueue_LossyRestore(t *testing.T) {
 			req := c2.compactPending
 			if req == nil || req.lead != nil || req.forceRotate || req.rotate || !req.resume || req.hint != hint {
 				failf("restored compactPending = %+v, want plain request with resume=true hint=%q", req, hint)
+				return
 			}
 		})
 
@@ -379,6 +386,7 @@ func TestLeadCompactionRestartQueue_LossyRestore(t *testing.T) {
 			req := c2.compactPending
 			if req == nil || req.forceRotate || req.rotate || req.lead != nil || !req.resume || req.hint != hint {
 				failf("restored compactPending = %+v, want plain request with resume=true hint=%q", req, hint)
+				return
 			}
 		})
 
@@ -477,7 +485,7 @@ func TestLeadCompactionRestartQueue_T0DowngradeSafety(t *testing.T) {
 	// reaches lines 157-181 with RestoreBundle=false and Note="").
 	fallthroughPC.Stage = ""
 	sim := &conv{
-		r:   NewRunner(Options{RestoreBundle: probe.render}),
+		r:   &Runner{opts: Options{RestoreBundle: probe.render}},
 		rec: Record{Lead: true, Backend: BackendClaude, WSKey: key},
 	}
 	sim.restorePendingCompaction(&fallthroughPC)
@@ -498,15 +506,13 @@ func TestLeadCompactionRestartQueue_T0DowngradeSafety(t *testing.T) {
 	if err := writeRecord(dir, rec); err != nil {
 		t.Fatalf("writeRecord: %v", err)
 	}
-	if _, err := filepath.Abs(dir); err != nil {
-		t.Fatal(err)
-	}
 
 	h.start()
 	c2 := waitReplaySettled(t, h, id)
 	c2.doT(t, func(failf func(string, ...any)) {
 		if c2.compactPending == nil || !c2.compactPending.resume || c2.compactPending.hint != hint {
 			failf("reopened compactPending = %+v, want resume=true hint=%q", c2.compactPending, hint)
+			return
 		}
 	})
 	h.holders.out(holder, turnLines("sess-1", "u1", "turn done")...)
