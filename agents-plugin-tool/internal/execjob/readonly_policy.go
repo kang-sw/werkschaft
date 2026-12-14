@@ -135,6 +135,12 @@ func checkReadOnlyArgvReach(argv []string, programs []string) error {
 	switch identity {
 	case "git":
 		return checkGit(args)
+	case "tar":
+		_, err := parseTarArgs(goruntime.GOOS, args)
+		return err
+	case "unzip":
+		_, err := parseUnzipArgs(args)
+		return err
 	case "find":
 		for _, a := range args {
 			switch {
@@ -813,7 +819,7 @@ func ReadOnlyShellLaunchReach(owner, tool, root, cwdArg, line string, environ []
 		}
 		admitted = append(admitted, paths...)
 		programs = append(programs, argv[0])
-		bin, err := resolveReadOnly(argv[0], env)
+		bin, err := resolveReadOnlyArgv(argv, env)
 		if err != nil {
 			return HostedLaunch{}, err
 		}
@@ -877,7 +883,7 @@ func ReadOnlyArgvLaunchReach(owner, tool, root, cwd string, argv []string, envir
 		return HostedLaunch{}, err
 	}
 	env := readOnlyEnvironment(environ)
-	bin, err := resolveReadOnly(argv[0], env)
+	bin, err := resolveReadOnlyArgv(argv, env)
 	if err != nil {
 		return HostedLaunch{}, err
 	}
