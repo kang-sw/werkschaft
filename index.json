@@ -413,17 +413,7 @@
       }
     },
     "261214-bug-session-children-full-key-store-scan": {
-      "registered_at": "2026-12-14T07:35:10Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T10:49:28Z",
-        "impl": {
-          "branch": "impl/develop/down-bonus-skies"
-        }
-      }
+      "registered_at": "2026-12-14T07:35:10Z"
     },
     "261214-bug-worker-internal-recovery-turn-steer-and-mail-gate": {
       "registered_at": "2026-12-14T11:51:00Z"
