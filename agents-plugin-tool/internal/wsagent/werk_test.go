@@ -1038,6 +1038,10 @@ func TestWerkReconcilesSettlementAcrossDaemonReplacement(t *testing.T) {
 					return len(mails) == 1 && !rec.TurnOpen && rec.DurableTurn == nil,
 						fmt.Sprintf("mails=%d turnOpen=%v durable=%v", len(mails), rec.TurnOpen, rec.DurableTurn != nil)
 				})
+				if mails := reports.lead(); len(mails) != 1 || mails[0].recipient != leadParent.ReplyID || mails[0].env.From != "" ||
+					mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mails[0].env.Content != answer || mails[0].hold != nil {
+					t.Fatalf("settled child mail = %+v", mails)
+				}
 				settled = werkRecord(t, h, id)
 				if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != answer {
 					t.Fatalf("settled wait = %+v, err=%v", res, err)
@@ -1081,7 +1085,11 @@ func TestWerkReconcilesSettlementAcrossDaemonReplacement(t *testing.T) {
 					mails := reports.lead()
 					return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
 				})
-				if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != answer {
+				wantMessage := answer
+				if !tc.beforeCommit {
+					wantMessage = ""
+				}
+				if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != wantMessage {
 					t.Fatalf("replacement wait = %+v, err=%v", res, err)
 				}
 			}

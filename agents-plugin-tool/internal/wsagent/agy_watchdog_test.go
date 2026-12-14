@@ -263,7 +263,9 @@ func TestAgyTerminalFailureSettlesWithoutContinue(t *testing.T) {
 			}
 			mail, res := waitAgyWatchdogChildMail(t, h, got, id)
 			wantError := "[stream idle timeout] " + tc.wantError
-			if mail.env.Content != "turn "+TurnFailed+": "+wantError || res.Status != TurnFailed || res.Error != wantError {
+			wantMessage := "\n⚠ API error (attempt 1): stream idle timeout\n"
+			wantMail := "turn " + TurnFailed + ": " + wantError + "\n\n" + wantMessage
+			if mail.env.Content != wantMail || res.Status != TurnFailed || res.Error != wantError || res.Message != wantMessage {
 				t.Fatalf("terminal failure mail=%+v wait=%+v", mail, res)
 			}
 			dir := wsdashboard.SessionDir(h.dir, id)
@@ -823,8 +825,17 @@ func TestAgyModelWaitWatchdogDelaysAutomaticContinue(t *testing.T) {
 }
 
 func TestAgyModelWaitWatchdogUserActionCancelsBackoff(t *testing.T) {
-	for _, action := range []string{"send", "interrupt", "stop", "process exit"} {
-		t.Run(action, func(t *testing.T) {
+	for _, tc := range []struct {
+		action     string
+		wantStatus string
+		wantBody   string
+	}{
+		{"send", TurnDone, "(no final message)"},
+		{"interrupt", TurnDone, "(no final message)"},
+		{"stop", TurnFailed, "turn " + TurnFailed},
+		{"process exit", TurnFailed, "turn " + TurnFailed + ": the backend process exited"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
 			h, timers, got := agyWatchdogHarness(t, "45")
 			h.runner.opts.AgyModelWaitBackoff = func(int) time.Duration { return 7 * time.Second }
 			id, p := startAgyWatchdogTurn(t, h, true)
@@ -839,18 +850,18 @@ func TestAgyModelWaitWatchdogUserActionCancelsBackoff(t *testing.T) {
 				return started == 3, fmt.Sprintf("started=%d", started)
 			})
 
-			if action == "send" {
+			if tc.action == "send" {
 				if _, err := h.runner.Send(id, "new direction"); err != nil {
 					t.Fatal(err)
 				}
 				if sent := p.nextSent(t); !strings.Contains(sent, "new direction") || strings.Contains(sent, "continue") {
 					t.Fatalf("replacement prompt = %q", sent)
 				}
-			} else if action == "interrupt" {
+			} else if tc.action == "interrupt" {
 				if _, _, err := h.runner.Interrupt(id); err != nil {
 					t.Fatal(err)
 				}
-			} else if action == "stop" {
+			} else if tc.action == "stop" {
 				if _, err := h.runner.Stop(id); err != nil {
 					t.Fatal(err)
 				}
@@ -866,18 +877,18 @@ func TestAgyModelWaitWatchdogUserActionCancelsBackoff(t *testing.T) {
 				var backoffActive bool
 				c.do(func() { backoffActive = c.modelWaitBackoffC != nil })
 				if backoffActive {
-					t.Fatalf("%s left backoff timer active", action)
+					t.Fatalf("%s left backoff timer active", tc.action)
 				}
 			}
 			if queued := len(p.sent); queued != 0 {
-				t.Fatalf("%s allowed a delayed continue: %d queued", action, queued)
+				t.Fatalf("%s allowed a delayed continue: %d queued", tc.action, queued)
 			}
 			mails := got.lead()
-			if len(mails) != 1 || mails[0].recipient != leadParent.ReplyID || mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.HasPrefix(mails[0].env.Content, "turn ") {
-				t.Fatalf("%s produced unexpected settlement mail: %+v", action, mails)
+			if len(mails) != 1 || mails[0].recipient != leadParent.ReplyID || mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mails[0].env.Content != tc.wantBody || mails[0].hold != nil {
+				t.Fatalf("%s produced unexpected settlement mail: %+v", tc.action, mails)
 			}
-			if rec := h.record(id); rec.LastTurn == nil || (rec.LastTurn.Result.Status != TurnInterrupted && rec.LastTurn.Result.Status != TurnFailed) {
-				t.Fatalf("%s left unexpected LastTurn: %+v", action, rec.LastTurn)
+			if rec := h.record(id); rec.LastTurn == nil || rec.LastTurn.Result.Status != tc.wantStatus {
+				t.Fatalf("%s left unexpected LastTurn: %+v", tc.action, rec.LastTurn)
 			}
 		})
 	}
