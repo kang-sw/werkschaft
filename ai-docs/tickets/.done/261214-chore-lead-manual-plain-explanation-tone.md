@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e385ab2e24f8fa34
 sage-review-completeness-reviewed: e385ab2e24f8fa34
+completed: 2026-12-15
 ---
 
 # Add Plain-Language Explanation Default to Lead Workflow Manual
@@ -103,3 +104,13 @@ During discussion of lead explanation style, the owner settled on making plain-l
   - `go test -count=1 ./internal/mcp -run '^(TestWorkflowManualDefaultViewGuidance|TestWorkflowManualViewGoldens|TestHarnessWordingGolden|TestPlaybookPrintGoldenLeadWorkflowManual|TestPlaybookPrintGoldenLeadWorkflowManualRendersExploreAgent|TestPlaybookPrintAgentlessManualKeepsNativeExploration|TestHostedPlaybookCommandRender)$'` passes.
   - `WS_TEST_EMBEDDED_PACKAGES=1 go test -count=1 ./internal/mcp -run '^TestEmbeddedResourcesAcceptOlderSkillShims$'` passes.
 - `git diff -- agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md` is empty.
+
+### Result (5f9516b11) - 2026-12-15
+
+Implemented in `5f9516b11`:
+- Added the exact shared single-sentence plain-language default (`Unpack concepts, effects, and policy trade-offs in plain language rather than assuming recalled paths or symbols; cite code only as grounding.`, `+142B` with paragraph breaks) immediately after `<!-- ws:wsflow-only:end -->` in `agents-plugin-wsflow/rsrc/lead-workflow-manual/lead-workflow-manual.md` (`### Explanations and writing`), leaving `agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md` and existing `ws:full-only` / `ws:wsflow-only` sentences untouched.
+- Regenerated `agents-plugin-wsflow/rsrc/manifest.json` and the gitignored embedded package tree under `agents-plugin-tool/internal/wspackage/generated/` via `python3 agents-plugin-tool/scripts/generate-package-assets.py --regen-manifest`.
+- Regenerated `agents-plugin-tool/internal/mcp/testdata/harness-wording/{claude,codex,pi}-workflow-manual.golden` via `WS_REGEN_HARNESS_WORDING_GOLDEN=1 go test -count=1 ./internal/mcp -run '^TestHarnessWordingGolden$'` (all other `testdata/harness-wording/*.golden` files unchanged).
+- Added a targeted substring assertion for the new sentence in `TestWorkflowManualDefaultViewGuidance` (`agents-plugin-tool/internal/mcp/workflow_manual_reply_split_test.go`).
+- Verification: `generate-package-assets.py --check` exited 0; `python3 -m unittest discover agents-plugin-wsflow/tests` passed (251 tests, 5 skipped); `go test -count=1 ./internal/wsrsrc/... ./internal/wspackage/... ./internal/wstestutil/...`, the targeted `./internal/mcp` tests (`TestWorkflowManualDefaultViewGuidance`, `TestWorkflowManualViewGoldens`, `TestHarnessWordingGolden`, `TestPlaybookPrintGoldenLeadWorkflowManual`, `TestPlaybookPrintGoldenLeadWorkflowManualRendersExploreAgent`, `TestPlaybookPrintAgentlessManualKeepsNativeExploration`, `TestHostedPlaybookCommandRender`), and `WS_TEST_EMBEDDED_PACKAGES=1 go test -count=1 ./internal/mcp -run '^TestEmbeddedResourcesAcceptOlderSkillShims$'` all passed.
+- Review: `code-review-lite` (`id:poachgurglingspleencroon`) returned `clean` with no remaining findings.
