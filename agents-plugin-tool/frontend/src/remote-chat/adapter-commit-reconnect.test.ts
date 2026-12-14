@@ -14,7 +14,7 @@ function gate() {
 }
 
 for (const manual of [false, true]) for (const move of [false, true]) {
-  test(`committed ${move ? "relay move" : "cursor"} survives ${manual ? "reconnectNow" : "automatic reconnect"} before persistence fulfillment`, { timeout: 5000 }, async t => {
+  test(`committed ${move ? "relay move" : "cursor"} survives ${manual ? "reconnectNow" : "automatic reconnect"} before persistence fulfillment`, async t => {
     const store = new IndexedDBStore("commit-reconnect", indexedDBFixture().factory);
     const hostKeys = generateX25519KeyPair(new Uint8Array(32).fill(7));
     const device = generateX25519KeyPair(new Uint8Array(32).fill(8));

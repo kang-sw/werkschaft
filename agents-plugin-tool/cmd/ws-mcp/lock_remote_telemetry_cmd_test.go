@@ -74,7 +74,7 @@ func startTelemetryCommand(t *testing.T, root string) *telemetryCommandProcess {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	p := &telemetryCommandProcess{cmd: exec.CommandContext(ctx, self, "lock-remote-telemetry",
 		"--nonce", nonce.String(), "--lock-root", root), done: make(chan struct{})}
 	p.cmd.Env = append(os.Environ(), "LOCK_TELEMETRY_TEST_TICKS=1")

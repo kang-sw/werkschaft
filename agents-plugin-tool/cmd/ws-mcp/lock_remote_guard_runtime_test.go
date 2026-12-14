@@ -29,7 +29,7 @@ func directGuardWorker(t *testing.T, guard remoteGuardDeps) *remoteWorkerProcess
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	client := wslockremote.NewConn(a, a, nonce, wslockremote.ConnOptions{})
 	if err := client.Start(ctx); err != nil {
 		t.Fatal(err)

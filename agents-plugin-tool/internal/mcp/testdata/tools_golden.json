@@ -756,7 +756,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Light: exec.shell/run. cmd=Bash/any OS XOR exe+args. profile=config key exec.lock_profiles (ws/config.get). sync_*,fetch_*,hold: profile; fetch_dest: fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots (benchmarks/OOM only); priority=user first; job_breakaway=Windows.",
+    "description": "Light:exec.shell/run. cmd=Bash(any OS) XOR exe+args. profile=exec.lock_profiles(ws/config.get); req:sync_*,fetch_*,hold(remote slot,local run;no sync/fetch/job_breakaway). fetch_dest:fetch_paths. Root-rel paths. eta=Go dur. timeout_sec:0..604800(0 off); max_bytes:4096(max 65536). exclusive=all slots(bench/OOM); priority=user first; job_breakaway=Win.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -823,6 +823,10 @@
             "string",
             "null"
           ]
+        },
+        "reason": {
+          "description": "Why this lock is needed; always pass.",
+          "type": "string"
         },
         "session_key": {
           "description": "Your ws session key.",

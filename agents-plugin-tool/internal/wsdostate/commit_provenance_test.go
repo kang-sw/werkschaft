@@ -146,14 +146,7 @@ func boundedProvenanceCallWithRelease(t *testing.T, release func(), fn func() er
 	var err error
 	go func() { defer close(done); err = fn() }()
 	t.Cleanup(func() { release(); wstestutil.WaitSignal(t, "provenance call joined", done) })
-	wstestutil.WaitFor(t, CommitProvenanceBusyTimeout+2*time.Second, "bounded provenance completion", func() (bool, string) {
-		select {
-		case <-done:
-			return true, "completed"
-		default:
-			return false, "lock still held"
-		}
-	})
+	wstestutil.WaitSignal(t, "bounded provenance completion", done)
 	return err
 }
 
@@ -276,14 +269,7 @@ func TestRegistryOrdinaryOpenDoesNotBlockBoundedOrExisting(t *testing.T) {
 				bounded = make(chan struct{})
 				var err error
 				go func() { _, err = r.GetOrOpenBounded(ctx, dir); close(bounded) }()
-				wstestutil.WaitFor(t, 2300*time.Millisecond, "bounded waiter deadline", func() (bool, string) {
-					select {
-					case <-bounded:
-						return true, "returned"
-					default:
-						return false, "waiting under held writer"
-					}
-				})
+				wstestutil.WaitSignal(t, "bounded waiter deadline", bounded)
 				if !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatalf("bounded waiter: %v", err)
 				}

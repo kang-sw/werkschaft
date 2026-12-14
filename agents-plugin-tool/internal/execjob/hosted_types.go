@@ -81,6 +81,9 @@ type HostedJobRow struct {
 	LockExclusive                                          bool
 	LockPriority                                           string
 	LockJobBreakaway                                       bool
+	// CallReason is optional caller-supplied intent persisted on the row,
+	// separate from completion notices, LockNotice, and LockOutcome.
+	CallReason string
 	// RemoteCleanupState is empty without proof; only acked or never_started
 	// certifies a terminal remote domain across daemon replacement.
 	RemoteCleanupState string

@@ -264,6 +264,21 @@ class SeedPackageTest(unittest.TestCase):
         self.assertTrue((Path(env["WS_RSRC_ROOT"]).parent / "bin" / "ws-mcp-launcher.py").is_file())
         self.assertTrue(Path(env["WS_SKILLS_ROOT"]).is_dir())
 
+    def test_daemon_start_suppresses_standalone_splash_without_leaking_env(self):
+        marker = "WS_MCP_DAEMON_NO_SPLASH"
+        with mock.patch.dict(dev.os.environ, {}, clear=False):
+            dev.os.environ.pop(marker, None)
+            with mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
+                dev.run_daemon_start(self.launcher, self.built, 123)
+            self.assertNotIn(marker, dev.os.environ)
+        self.assertEqual(run.call_args.kwargs["env"][marker], "1")
+
+        with mock.patch.dict(dev.os.environ, {marker: "0"}, clear=False):
+            with mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
+                dev.run_daemon_start(self.launcher, self.built, 123)
+            self.assertEqual(dev.os.environ[marker], "0")
+        self.assertEqual(run.call_args.kwargs["env"][marker], "1")
+
     def test_no_marker_untouched(self):
         result = dev.seed_package(self.launcher, self.plugin, self.built)
         self.assertEqual(result, "not local-devenv")

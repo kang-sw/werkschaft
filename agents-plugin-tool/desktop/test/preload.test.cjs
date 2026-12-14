@@ -307,6 +307,36 @@ test('camera capture accepts user activation or a single-use 5s shortcut grant f
   assert.equal(h.invoked.length, before + 1);
 });
 
+test('camera capture consumes a matching shortcut grant even when user activation is active', async () => {
+  const h = cameraPage({ activation: { isActive: true } });
+  const camera = h.exposed.wsWindowCamera;
+
+  // Pending grant for target 4; capturing an unrelated target (9) with activation
+  // leaves the grant for target 4 intact.
+  h.emit(DASHBOARD.CAMERA_EVENT, { type: 'shortcut', target: 4 });
+  assert.equal(await camera.capture('other-active', 9), true);
+  assert.deepEqual(plain(h.invoked.at(-1)), [DASHBOARD.CAMERA_CAPTURE, { id: 'other-active', target: 9 }]);
+
+  // Capturing the granted target (4) while activation is still active consumes the grant.
+  assert.equal(await camera.capture('matched-active', 4), true);
+  assert.deepEqual(plain(h.invoked.at(-1)), [DASHBOARD.CAMERA_CAPTURE, { id: 'matched-active', target: 4 }]);
+
+  // Once activation expires, the consumed grant cannot be reused.
+  h.activation.isActive = false;
+  assert.equal(await camera.capture('after-expiry', 4), false);
+  assert.equal(h.invoked.length, 2);
+
+  // Confirm an unrelated grant preserved across an activated capture still works after expiry.
+  h.activation.isActive = true;
+  h.emit(DASHBOARD.CAMERA_EVENT, { type: 'shortcut', target: 5 });
+  assert.equal(await camera.capture('other-active-2', 8), true);
+  h.activation.isActive = false;
+  assert.equal(await camera.capture('preserved-after-expiry', 5), true);
+  assert.deepEqual(plain(h.invoked.at(-1)), [DASHBOARD.CAMERA_CAPTURE, { id: 'preserved-after-expiry', target: 5 }]);
+  assert.equal(await camera.capture('preserved-reused', 5), false);
+  assert.equal(h.invoked.length, 4);
+});
+
 test('preload sends private paint confirmation only after two frames with camera controls hidden', async () => {
   const h = cameraPage();
   const ids = [];

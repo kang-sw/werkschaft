@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type werkFixtureRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -47,10 +48,12 @@ func readWerkFixtureRequest(req *http.Request) (werkFixtureRequest, error) {
 
 func awaitWerkFixture[T any](t *testing.T, c <-chan T, what string) T {
 	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case result := <-c:
 		return result
-	case <-time.After(10 * time.Second):
+	case <-timer.C:
 		t.Fatalf("timed out waiting for %s", what)
 		var zero T
 		return zero

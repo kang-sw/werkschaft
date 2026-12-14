@@ -114,7 +114,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Light: exec.shell/run. cmd=Bash/any OS XOR exe+args. profile=config key exec.lock_profiles (ws/config.get). sync_*,fetch_*,hold: profile; fetch_dest: fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots (benchmarks/OOM only); priority=user first; job_breakaway=Windows.
+     * Light:exec.shell/run. cmd=Bash(any OS) XOR exe+args. profile=exec.lock_profiles(ws/config.get); req:sync_*,fetch_*,hold(remote slot,local run;no sync/fetch/job_breakaway). fetch_dest:fetch_paths. Root-rel paths. eta=Go dur. timeout_sec:0..604800(0 off); max_bytes:4096(max 65536). exclusive=all slots(bench/OOM); priority=user first; job_breakaway=Win.
      * @tier 0
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */
@@ -134,6 +134,8 @@ declare namespace ws {
       profile?: string | null;
       timeout_sec?: int;
       eta?: string;
+      /** Why this lock is needed; always pass. */
+      reason?: string;
       sync_dirs?: string[];
       sync_excludes?: string[];
       fetch_paths?: string[];

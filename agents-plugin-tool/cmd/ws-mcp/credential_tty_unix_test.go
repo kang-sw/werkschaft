@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/sys/unix"
 )
 
@@ -40,20 +41,18 @@ func TestCredentialKeyTypedAtATerminalIsNotEchoed(t *testing.T) {
 		key, err := cli.readKey()
 		got <- read{key, err}
 	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for echoOn(t, slave) {
-		if time.Now().After(deadline) {
-			t.Fatal("echo was never turned off")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	wstestutil.Wait(t, "terminal echo turned off", func() (bool, string) {
+		return !echoOn(t, slave), "echo still enabled"
+	})
 	if _, err := unix.Write(master, []byte(credentialCLIFixtureKey+"\n")); err != nil {
 		t.Fatal(err)
 	}
 	var r read
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case r = <-got:
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("the key typed at the terminal was never read")
 	}
 	if r.err != nil || r.key != credentialCLIFixtureKey {
@@ -101,12 +100,14 @@ func TestCredentialKeyFromAPipeHasNoPrompt(t *testing.T) {
 		}
 		got <- key
 	}()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case key := <-got:
 		if key != credentialCLIFixtureKey {
 			t.Fatalf("key = %q", key)
 		}
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("a held-open pipe was read to EOF")
 	}
 	if stderr.Len() != 0 {

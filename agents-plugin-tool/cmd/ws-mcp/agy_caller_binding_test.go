@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // callerBindingFixture is a daemon runner over the shipped registrations
@@ -185,12 +186,14 @@ func TestAgyAdmissionAllowsWorkersWithoutBackendBinding(t *testing.T) {
 				t.Fatalf("agent.spawn %s = %s", tier, text)
 			}
 		}
+		timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+		defer timer.Stop()
 		select {
 		case spec := <-f.starts:
 			if spec.Profile.Backend != wsagent.BackendAgy {
 				t.Fatalf("worker spec: %+v", spec)
 			}
-		case <-time.After(5 * time.Second):
+		case <-timer.C:
 			t.Fatal("cross-harness agy worker did not start")
 		}
 	})
@@ -217,13 +220,15 @@ func TestForwardingWorkerRoutedBindingAllowsCrossHarnessAgy(t *testing.T) {
 		t.Fatalf("the agy lead's Claude spawn = %s", text)
 	}
 	var token string
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case spec := <-f.starts:
 		if spec.WSMCP == nil || spec.WSMCP.Env[wsagent.EnvPiToken] == "" {
 			t.Fatal("the Claude worker has no capability token")
 		}
 		token = spec.WSMCP.Env[wsagent.EnvPiToken]
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("the Claude worker did not start")
 	}
 	resolve := func(server *mcp.Server, key, tier string) string {

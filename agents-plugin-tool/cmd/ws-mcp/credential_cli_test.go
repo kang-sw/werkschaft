@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const credentialCLIFixtureKey = "sk-or-v1-fixture-key-0001"
@@ -144,12 +145,14 @@ func TestCredentialCLIReadsOnlyTheFirstLine(t *testing.T) {
 		}
 		done <- key
 	}()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case key := <-done:
 		if key != credentialCLIFixtureKey {
 			t.Fatalf("key = %q", key)
 		}
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("readCredentialLine waited past the first newline")
 	}
 	if _, err := readCredentialLine(strings.NewReader(strings.Repeat("a", maxCredentialInput+10))); err == nil {

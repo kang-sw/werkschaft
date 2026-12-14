@@ -250,7 +250,7 @@ func TestCensusAttachKeepsSpawnAttachment(t *testing.T) {
 		t.Fatal("Spawn left no attachment")
 	}
 	// The census decision was taken before Spawn set the attachment.
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	if err := h.attach(ctx, e, client, 1, false); err != nil {
 		t.Fatal(err)
@@ -320,7 +320,7 @@ func TestOperationsFollowOwnReattachOnly(t *testing.T) {
 	p := <-processes
 	e := entryOf(h, id)
 	stale := epochOf(h, e)
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	if err := h.attach(ctx, e, client, 1, true); err != nil {
 		t.Fatal(err)
@@ -552,7 +552,7 @@ func TestCoreEmptyForwardReplayClearsBarrierBeforeSubsequentOverflow(t *testing.
 		}
 	}
 	s.waitOutput(t, "initial 100 lines delivered", id, initial.String())
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	st, err := client.Status(ctx, e.raw)
 	cancel()
 	if err != nil {
@@ -775,10 +775,6 @@ func TestRunInitialScanCancelsOnHubCloseAndRespectsTimeout(t *testing.T) {
 		}
 		legacyRan := make(chan struct{})
 		var once sync.Once
-		scanTimeout := time.Until(wstestutil.Deadline(t, 250*time.Millisecond))
-		if scanTimeout < 50*time.Millisecond {
-			scanTimeout = 50 * time.Millisecond
-		}
 		h := New(Options{
 			Legacy: wsholder.New(wsholder.Options{Dir: legacyDir, OnExit: func(d wsholder.Descriptor, _ wsholder.Exit) error {
 				if d.ID == desc.ID {
@@ -787,7 +783,7 @@ func TestRunInitialScanCancelsOnHubCloseAndRespectsTimeout(t *testing.T) {
 				return nil
 			}}),
 			Core:               mgr,
-			InitialScanTimeout: scanTimeout,
+			InitialScanTimeout: 250 * time.Millisecond,
 		})
 		ran := make(chan struct{})
 		go func() { defer close(ran); h.Run() }()

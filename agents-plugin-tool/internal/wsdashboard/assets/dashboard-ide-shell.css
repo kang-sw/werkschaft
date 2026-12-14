@@ -902,11 +902,15 @@
 .wcam-layer .wcam-img {
   position: absolute;
   inset: 0;
+  z-index: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
   pointer-events: none;
   -webkit-user-drag: none;
+}
+.wcam-layer .pv-rc-atoolbar {
+  z-index: 6;
 }
 .wcam-layer .wcam-bar {
   position: absolute;
