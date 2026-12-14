@@ -578,7 +578,14 @@
       }
     },
     "261214-refactor-hot-package-test-wait-migration": {
-      "registered_at": "2026-12-14T10:47:47Z"
+      "registered_at": "2026-12-14T10:47:47Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T13:18:56Z"
+      }
     },
     "261214-refactor-legacy-go-testwait-baseline-burndown": {
       "registered_at": "2026-12-14T10:47:58Z"
