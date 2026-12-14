@@ -391,17 +391,55 @@ func (d *darwinDomain) snapshotDescendants() bool {
 	return leaderAlive
 }
 
-func (d *darwinDomain) trackedCopy() map[int]uint64 {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if len(d.tracked) == 0 {
+func copyPIDStarts(src map[int]uint64) map[int]uint64 {
+	if len(src) == 0 {
 		return nil
 	}
-	cp := make(map[int]uint64, len(d.tracked))
-	for k, v := range d.tracked {
+	cp := make(map[int]uint64, len(src))
+	for k, v := range src {
 		cp[k] = v
 	}
 	return cp
+}
+
+func prunePIDStarts(dst, live map[int]uint64) {
+	for pid, wantStart := range dst {
+		if curStart, ok := live[pid]; !ok || curStart != wantStart || wantStart == 0 {
+			delete(dst, pid)
+		}
+	}
+}
+
+func (d *darwinDomain) trackedCopy() map[int]uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return copyPIDStarts(d.tracked)
+}
+
+func (d *darwinDomain) scanInputsCopy() (tracked, nonmembers map[int]uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return copyPIDStarts(d.tracked), copyPIDStarts(d.nonmembers)
+}
+
+func (d *darwinDomain) mergeNonmembers(cache *darwinProofCache) {
+	if cache == nil || cache.lastS1 == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	prunePIDStarts(d.nonmembers, cache.lastS1)
+	if len(cache.nonmembers) == 0 {
+		return
+	}
+	if d.nonmembers == nil {
+		d.nonmembers = make(map[int]uint64, len(cache.nonmembers))
+	}
+	for pid, start := range cache.nonmembers {
+		if s1Start, ok := cache.lastS1[pid]; ok && s1Start == start && start != 0 {
+			d.nonmembers[pid] = start
+		}
+	}
 }
 
 func registerDarwinExitWatch(pid int) (int, error) {
@@ -490,7 +528,29 @@ func (d *darwinDomain) scanWindow(ctx context.Context, w *unixProofWindow) ([]un
 	if d.scan != nil {
 		return d.scan(ctx, w)
 	}
-	return darwinSessionWindow(ctx, d.identity.PID, d.identity.Start, d.trackedCopy(), true, w, &darwinProofCache{}, func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") }, unix.Getsid, unixFenceBackoff, time.Now)
+	return d.scanWindowWith(
+		ctx,
+		w,
+		func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") },
+		unix.Getsid,
+		unixFenceBackoff,
+		time.Now,
+	)
+}
+
+func (d *darwinDomain) scanWindowWith(
+	ctx context.Context,
+	w *unixProofWindow,
+	snapshot func() ([]unix.KinfoProc, error),
+	getsid func(int) (int, error),
+	backoff func(context.Context, int) error,
+	now func() time.Time,
+) ([]unixProcMember, error) {
+	tracked, nonmembers := d.scanInputsCopy()
+	cache := &darwinProofCache{nonmembers: nonmembers}
+	members, err := darwinSessionWindow(ctx, d.identity.PID, d.identity.Start, tracked, true, w, cache, snapshot, getsid, backoff, now)
+	d.mergeNonmembers(cache)
+	return members, err
 }
 
 func (d *darwinDomain) proveEmpty() {
@@ -677,10 +737,11 @@ func (d *darwinDomain) markUncertain(err error) {
 // KERN_PROC_SESSION returns ENOENT, leaving getsid(2) as the sole kernel SID
 // query. To prevent a process P in snapshot S1 from forking C and exiting before
 // getsid(P) runs (causing ESRCH to mask C), requireStableEmpty demands that no
-// candidate process vanishes (ESRCH) and confirms via a second atomic
-// kern.proc.all snapshot S2 that every checked same-UID process retained the
-// identical (pid, P_starttime) across the getsid pass, retrying up to a bound
-// and failing closed if the process table does not stabilize.
+// same-UID candidate process vanishes (ESRCH) and confirms via a second atomic
+// kern.proc.all snapshot S2 that no checked same-UID process suffered PID reuse
+// (different P_starttime) across the getsid pass, caching surviving S1->S2
+// verified (pid, P_starttime) nonmembers and retrying up to a bound if the
+// process table does not stabilize.
 func darwinSessionMembers(ctx context.Context, targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool) ([]unixProcMember, error) {
 	return darwinSessionMembersWith(ctx, targetSID, leaderStart, tracked, requireStableEmpty,
 		func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") },
@@ -693,16 +754,40 @@ func darwinSessionMembersWith(ctx context.Context, targetSID int, leaderStart ui
 	return darwinSessionWindow(ctx, targetSID, leaderStart, tracked, requireStableEmpty, &unixProofWindow{}, &darwinProofCache{}, snapshot, unix.Getsid, backoff, time.Now)
 }
 
-// darwinProofCache belongs to one scan window. lastS1 bounds what can
-// survive a merge with the domain's concurrently updated nonmembers.
+// darwinProofCache belongs to one scan window, seeded from and merged back
+// into darwinDomain.nonmembers. lastS1 bounds what can survive a merge with
+// concurrently updated domain nonmembers.
 type darwinProofCache struct {
 	nonmembers map[int]uint64
 	lastS1     map[int]uint64
 }
 
+func darwinSameUID(kp *unix.KinfoProc, selfUID, selfEUID int) bool {
+	return selfEUID == 0 || int(kp.Eproc.Pcred.P_ruid) == selfUID || int(kp.Eproc.Ucred.Uid) == selfEUID
+}
+
+func darwinKnownNonmember(pid int, start uint64, checkedStarts, checkedForeign, nonmembers map[int]uint64) bool {
+	if start == 0 {
+		return false
+	}
+	if s, ok := checkedStarts[pid]; ok && s == start {
+		return true
+	}
+	if s, ok := checkedForeign[pid]; ok && s == start {
+		return true
+	}
+	if s, ok := nonmembers[pid]; ok && s == start {
+		return true
+	}
+	return false
+}
+
 func darwinSessionWindow(ctx context.Context, targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool, w *unixProofWindow, cache *darwinProofCache,
 	snapshot func() ([]unix.KinfoProc, error), getsid func(int) (int, error), backoff func(context.Context, int) error, now func() time.Time,
 ) ([]unixProcMember, error) {
+	if cache == nil {
+		cache = &darwinProofCache{}
+	}
 	if cache.nonmembers == nil {
 		cache.nonmembers = make(map[int]uint64)
 	}
@@ -712,7 +797,6 @@ func darwinSessionWindow(ctx context.Context, targetSID int, leaderStart uint64,
 	selfEUID := os.Geteuid()
 
 	for attempt := 0; attempt < darwinMaxEmptySnapshotRetries; attempt++ {
-		started := now()
 		// Immediate rescans can exhaust every attempt during one process-exit
 		// burst. Space retries while retaining the bound and stable-empty proof.
 		if attempt > 0 {
@@ -726,31 +810,34 @@ func darwinSessionWindow(ctx context.Context, targetSID int, leaderStart uint64,
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		started = now()
+		started := now()
 		w.attempts++
 		s1, err := snapshot()
 		if err != nil {
 			return nil, err
 		}
-		members, checkedStarts, sawVanished, err := scanDarwinSnapshot(s1, targetSID, leaderStart, tracked, selfUID, selfEUID, nonmembers, getsid)
+		members, s1Starts, checkedStarts, checkedForeign, sawVanished, err := scanDarwinSnapshot(s1, targetSID, leaderStart, tracked, selfUID, selfEUID, nonmembers, getsid)
 		w.memberSeen = w.memberSeen || len(members) > 0
 		if err != nil {
 			return nil, err
 		}
+		cache.lastS1 = s1Starts
+		prunePIDStarts(nonmembers, s1Starts)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if len(members) > 0 || !requireStableEmpty {
 			return members, nil
 		}
-		if sawVanished {
+		if sawVanished && len(checkedStarts) == 0 && len(checkedForeign) == 0 {
 			elapsed = now().Sub(started)
 			continue
 		}
 
 		// Confirm via a second atomic kern.proc.all snapshot S2 that no checked
-		// same-UID process exited or recycled between S1 and getsid, and that no
-		// newly visible process belongs to targetSID or tracked.
+		// same-UID process suffered PID reuse between S1 and getsid, confirm
+		// surviving (pid, P_starttime) nonmembers into nonmembers, and check
+		// that no newly visible process belongs to targetSID or tracked.
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -792,26 +879,58 @@ func darwinSessionWindow(ctx context.Context, targetSID int, leaderStart uint64,
 				s2Restart = true
 				continue
 			}
-			if checkedStarts[pid] != start && nonmembers[pid] != start {
-				// Process appeared after S1: check if it belongs to targetSID.
+			if !darwinKnownNonmember(pid, start, checkedStarts, checkedForeign, nonmembers) {
+				// Process appeared after S1 (or has start == 0 / reused PID):
+				// check if it belongs to targetSID. Verified S2 newcomers are not
+				// cached in nonmembers until confirmed S1->S2 on a later pass.
+				sameUID := darwinSameUID(kp, selfUID, selfEUID)
 				sid, err := getsid(pid)
-				if err == nil && sid == targetSID {
-					w.memberSeen = true
-				}
-				if errors.Is(err, unix.ESRCH) || (err == nil && sid == targetSID) {
-					s2Restart = true
+				if errors.Is(err, unix.ESRCH) {
+					// S2 has no later snapshot to backstop a vanished foreign
+					// process, but a target-session S2 newcomer requires an S1
+					// ancestor member that slipped through; without a same-UID
+					// S1 vanish, that slip must itself be a foreign-UID
+					// ESRCH/EPERM already inside the foreign-UID exemption.
+					if sameUID {
+						s2Restart = true
+					}
 					continue
 				}
-				if err != nil && !(errors.Is(err, unix.EPERM) && selfEUID != 0 && int(kp.Eproc.Pcred.P_ruid) != selfUID && int(kp.Eproc.Ucred.Uid) != selfEUID) {
-					return nil, err
+				if errors.Is(err, unix.EPERM) {
+					if !sameUID {
+						continue
+					}
+					return nil, fmt.Errorf("wslock: getsid(%d): %w", pid, err)
+				}
+				if err != nil {
+					return nil, fmt.Errorf("wslock: getsid(%d): %w", pid, err)
+				}
+				if sid == targetSID {
+					w.memberSeen = true
+					s2Restart = true
+					continue
 				}
 			}
 		}
 		stable := true
 		for pid, start1 := range checkedStarts {
-			if start2, ok := s2Starts[pid]; !ok || start2 != start1 {
+			start2, ok := s2Starts[pid]
+			if !ok {
+				continue
+			}
+			if start2 != start1 {
 				stable = false
-			} else {
+				continue
+			}
+			if start1 != 0 {
+				nonmembers[pid] = start1
+			}
+		}
+		for pid, start1 := range checkedForeign {
+			if start1 == 0 {
+				continue
+			}
+			if start2, ok := s2Starts[pid]; ok && start2 == start1 {
 				nonmembers[pid] = start1
 			}
 		}
@@ -819,7 +938,7 @@ func darwinSessionWindow(ctx context.Context, targetSID int, leaderStart uint64,
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if stable && !s2Restart {
+		if stable && !s2Restart && !sawVanished {
 			return nil, nil
 		}
 	}
@@ -829,8 +948,10 @@ func darwinSessionWindow(ctx context.Context, targetSID int, leaderStart uint64,
 	return nil, errUnstableSnapshot
 }
 
-func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint64, tracked map[int]uint64, selfUID, selfEUID int, nonmembers map[int]uint64, getsid func(int) (int, error)) (members []unixProcMember, checkedSameUID map[int]uint64, sawVanished bool, err error) {
+func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint64, tracked map[int]uint64, selfUID, selfEUID int, nonmembers map[int]uint64, getsid func(int) (int, error)) (members []unixProcMember, s1Starts, checkedSameUID, checkedForeign map[int]uint64, sawVanished bool, err error) {
+	s1Starts = make(map[int]uint64, len(procs))
 	checkedSameUID = make(map[int]uint64, len(procs))
+	checkedForeign = make(map[int]uint64)
 	seen := make(map[int]struct{})
 	for i := range procs {
 		kp := &procs[i]
@@ -841,11 +962,12 @@ func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint6
 		start := darwinStartTime(kp.Proc.P_starttime)
 		if pid == targetSID {
 			if start != leaderStart {
-				return members, nil, false, fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, targetSID, leaderStart, start)
+				return members, nil, nil, nil, false, fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, targetSID, leaderStart, start)
 			}
 			if kp.Proc.P_stat == darwinSZOMB {
 				continue
 			}
+			s1Starts[pid] = start
 			seen[pid] = struct{}{}
 			members = append(members, unixProcMember{
 				pid:   pid,
@@ -857,6 +979,7 @@ func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint6
 		if kp.Proc.P_stat == darwinSZOMB {
 			continue
 		}
+		s1Starts[pid] = start
 		// Fast atomic membership check inside kern.proc.all for primary pgrp
 		// and exact tracked descendant identities.
 		if int(kp.Eproc.Pgid) == targetSID {
@@ -883,10 +1006,10 @@ func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint6
 			continue
 		}
 
-		if nonmembers[pid] == start && start != 0 {
+		if nmStart, ok := nonmembers[pid]; ok && nmStart == start && start != 0 {
 			continue
 		}
-		sameUID := selfEUID == 0 || int(kp.Eproc.Pcred.P_ruid) == selfUID || int(kp.Eproc.Ucred.Uid) == selfEUID
+		sameUID := darwinSameUID(kp, selfUID, selfEUID)
 		sid, sidErr := getsid(pid)
 		if errors.Is(sidErr, unix.ESRCH) {
 			if sameUID {
@@ -898,10 +1021,10 @@ func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint6
 			if !sameUID {
 				continue
 			}
-			return members, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, sidErr)
+			return members, nil, nil, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, sidErr)
 		}
 		if sidErr != nil {
-			return members, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, sidErr)
+			return members, nil, nil, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, sidErr)
 		}
 		if sid == targetSID {
 			if _, dup := seen[pid]; !dup {
@@ -916,7 +1039,9 @@ func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint6
 		}
 		if sameUID {
 			checkedSameUID[pid] = start
+		} else if start != 0 {
+			checkedForeign[pid] = start
 		}
 	}
-	return members, checkedSameUID, sawVanished, nil
+	return members, s1Starts, checkedSameUID, checkedForeign, sawVanished, nil
 }
