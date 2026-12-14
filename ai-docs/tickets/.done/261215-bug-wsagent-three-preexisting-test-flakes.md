@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 01a3487ad68fa4d4
 sage-review-design-reviewed: 01a3487ad68fa4d4
+completed: 2026-12-15
 ---
 
 # Repair Three Pre-Existing Timing Flakes in internal/wsagent Tests
