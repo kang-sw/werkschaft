@@ -389,7 +389,14 @@
       "registered_at": "2026-12-14T07:35:10Z"
     },
     "261214-bug-sweep-readonly-tar-sep-and-latency-harness-scan": {
-      "registered_at": "2026-12-14T09:24:15Z"
+      "registered_at": "2026-12-14T09:24:15Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T09:28:09Z"
+      }
     },
     "261214-bug-ticket-index-packed-refs-lock-retry": {
       "registered_at": "2026-12-14T09:26:27Z"
