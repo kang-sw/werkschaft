@@ -199,9 +199,11 @@ func TestPooledSummaryActionIODelta(t *testing.T) {
 			if timeout {
 				pool.err = context.DeadlineExceeded
 			}
-			_, _, _, c := pooledTestRunner(t, pool)
+			_, _, _, c := pooledTestRunnerWith(t, pool, func(*Options) {
+				// LIFO cleanup order: runner.Close -> CloseWatchers -> fixture TempDir removal.
+				t.Cleanup(wsconfig.CloseWatchers)
+			}, nil)
 			wsconfig.CloseWatchers()
-			t.Cleanup(wsconfig.CloseWatchers)
 			var before, after map[string]int64
 			c.do(func() {
 				in := externalRotationInput{rec: c.record(), summary: emptyWorkerSummary(), hasDelta: true}
