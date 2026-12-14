@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 591834adb9536058
 sage-review-design-reviewed: 591834adb9536058
+completed: 2026-12-15
 ---
 
 # Sweep 4 Repair: Expiry Flag Race, Non-MCP Suite Failures, and Review S4-08..S4-11
@@ -88,3 +89,27 @@ Immediate Review Sweep 4 (`060097cb0258025d2750aa339d5319bfb8cd07fc..efb75e34655
    - Add the distinct-stem collision test (`261214-feat-close-18913` + `261214-feat-close-95538` -> `dice-flock-putt`) in `agents-plugin-tool/internal/mcp/server_stdio_git_test.go` asserting `ambiguous` and nudge across JSON and text while keeping the existing same-stem fixture.
 5. **Verification:**
    - Run `gofmt`, `go vet ./...`, `GOOS=windows go vet ./...`, `go test -race -count=1 ./internal/wsagent/... ./internal/wsext/... ./internal/wstestutil/... ./internal/frontendcontract/...` (including `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`), and targeted `go test -race -count=1 ./internal/mcp -run 'Test.*StagedClose|Test.*GitStatus|Test.*Close|TestActiveImplTicketClosing'` (plus race-stress `-count=10` on `TestChildWaitingExpiryRetriesAfterFailedClose`, `TestPooledSummaryActionIODelta`, and `TestResolvePythonSkipsOlderPathCandidate`).
+
+### Result (c3e249f2cf) - 2026-12-15
+
+Landed `80f23ab35b..c3e249f2cf`:
+- `e14a68dd7e` S4-01b production hardening: `expireIfDue` calls `expireLaterFrom(c, id)` -> `expireCheckedFrom(owner, id, true)`. The synchronous `r.closing` abort clears `owner.expiring` directly under `owner.mu` (already on the owner loop, where `owner.do` would deadlock). The asynchronous `convKnown(id) == nil` abort clears it via `owner.do`. `expireLater(id)` / `expireChecked(id, checkAge)` / `expire(id)` keep their signatures as nil-owner wrappers, so `sweepParkedExpiry` and `expire` callers are unchanged.
+- `b465c4ab69` `TestChildWaitingExpiryRetriesAfterFailedClose` now uses `o.heartbeat = time.Hour`, explicit `c.do(c.heartbeat)` triggers, and `wstestutil.Wait`. New `TestChildWaitingExpiryClearsFlagWhenConvMissing` (nil-conv branch) and `TestChildWaitingExpiryClearsFlagOnRunnerClosing` (`closing = true` under `r.mu` with the loop alive, then a follow-up `c.do` returns true). Both failed with the owner-clear blocks reverted, so they are non-vacuous.
+- `a3189babcd` S4-01a: line-stripped `file_io_site` buckets in `TestPooledSummaryActionIODelta`, keeping exact total, per-op, per-site, and Windows `atomic_replace` extras. S4-08/S4-11: `compact_failed_text_test.go` uses `wstestutil.Wait` with synchronized predicates and the literal fallback string. S4-10: the `audit_checkpoint_retry_test.go` sink checks retry SourceID, envelope identity, and Seq against the first write, and returns `ErrDuplicateSource` only on a matching identity. New `TestAuditCheckpointUncertainSinkVerifiesRetryIdentityAndSeq`.
+- `463fe7a6cd` S4-01c: unexported `launchEnvOptions.pythonProbe` seam routed through `resolvePython(..., probe)` (nil keeps the production default). The two wsext tests clear `WS_MCP_HOLDER_PYTHON` and inject `shimVersionProbe`, which decides by the shim's declared version and fails on any probe outside the test temp dirs.
+- `c3e249f2cf` S4-09: `TestActiveImplTicketClosingAndEdgeCases/ambiguous_distinct_stems_closing_to_done` (`261214-feat-close-18913` + `261214-feat-close-95538` -> `dice-flock-putt`) asserts `ambiguous` and `implTicketAmbiguousNudge` in JSON and text. The same-stem fixture is unchanged.
+
+Verification:
+- `go vet ./...` and `GOOS=windows go vet ./...` pass.
+- gofmt is clean on every touched file.
+- `go test -race -count=1 ./internal/wsext/... ./internal/wstestutil/... ./internal/frontendcontract/...` passes, including `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
+- `go test -race -count=1 ./internal/mcp -run 'TestActiveImplTicketClosingAndEdgeCases|Test.*StagedClose|TestServeStdioGitStatusClosingContract'` passes.
+- Race stress passes: `-count=10` on the three new/rewritten expiry tests, `TestPooledSummaryActionIODelta`, and `TestResolvePythonSkipsOlderPathCandidate`; `-count=5` on all touched wsagent tests.
+- The unfiltered `go test -race ./internal/wsagent/...` failed in three runs on the loaded host, on a different test each time, none in a touched file:
+  - Run 1: detail lost to output truncation.
+  - Run 2: `TestStartConvBlocksNoOtherConversation` hit a `git rev-parse` deadline, then `TestCompanionCompactionNudgeSuppressed` hung 34m in `os.StartProcess` forking `git` from `wsstate.gitIdentityAt`.
+  - Run 3: `TestEphemeralCallLogT12ContextClassificationAndImmediateHandoff` hit an ephemeral pool startup deadline, and `TestWhiteboardOnlyNudgeStagesOnceAndCostsNoTurn` failed.
+  - In isolation, all four pass with `-race -count=5` (or `-count=3`), and no goroutine dump showed the expiry code.
+- Review (lite): `code-review-lite` and `code-review-performance:medium` both returned clean.
+
+Decisions: kept the `expireLater` / `expireChecked` signatures as nil-owner wrappers (not caller rewrites), so parked-sweep and `expire(id)` callers need no change.
