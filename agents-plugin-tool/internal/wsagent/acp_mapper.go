@@ -721,6 +721,10 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 						m.untrackedTurn = false
 						m.untrackedWasUnsolicited = false
 					}
+					// Finalize the superseded prompt's accumulated reply before
+					// the takeover steer's own reply chunks begin, so the two
+					// replies do not concatenate into a single entry.
+					steerEvents = m.flushReply(steerEvents)
 					if text != "" {
 						steerEvents = append(steerEvents, Event{SteerAnswer: &SteerAnswer{Text: text}}, Event{UserTaken: text})
 					}

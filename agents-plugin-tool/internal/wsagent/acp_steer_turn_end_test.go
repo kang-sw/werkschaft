@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -345,4 +346,172 @@ func TestACPCompactionSteerAuditsSentAndOneReply(t *testing.T) {
 			}
 		})
 	}
+}
+
+func acpMessageChunk(sessionID, text string) []byte {
+	raw, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": sessionID,
+			"update": map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content": map[string]any{
+					"type": "text",
+					"text": text,
+				},
+			},
+		},
+	})
+	return raw
+}
+
+func TestACPSteerTakeoverFlushesReply(t *testing.T) {
+	t.Parallel()
+
+	t.Run("compaction steer flushes superseded reply before takeover reply", func(t *testing.T) {
+		t.Parallel()
+		m, r := acpCompactionSteerMapper(t)
+		m.now = func() int64 { return 1000 }
+
+		const firstText = "...were not read in full."
+		const secondText = "The read-only audit of all 20 listed files is already complete."
+
+		m.mapLine(acpMessageChunk("s1", firstText), r)
+
+		takeoverEvs := m.mapLine(acpPromptEnd("ws-p-e-1"), r)
+		if slices.ContainsFunc(takeoverEvs, func(ev Event) bool { return ev.TurnEnd }) {
+			t.Fatalf("superseded prompt ended turn on takeover: %+v", takeoverEvs)
+		}
+		if got := finalReplies(takeoverEvs); !slices.Equal(got, []string{firstText}) {
+			t.Fatalf("takeover final replies = %q, want [%q]", got, firstText)
+		}
+		replyIdx := slices.IndexFunc(takeoverEvs, func(ev Event) bool {
+			return ev.Live != nil && ev.Live.Kind == wslive.KindReply && ev.Live.Final
+		})
+		compactIdx := slices.IndexFunc(takeoverEvs, func(ev Event) bool {
+			return ev.compactSteerReply != nil
+		})
+		if replyIdx < 0 || compactIdx < 0 || replyIdx >= compactIdx {
+			t.Fatalf("expected Final KindReply before compactSteerReply, got replyIdx=%d compactIdx=%d in %+v", replyIdx, compactIdx, takeoverEvs)
+		}
+		if got := acpCompactionReplies(t, takeoverEvs); len(got) != 1 || got[0] != (compactSteerReply{id: "ws-p-e-2"}) {
+			t.Fatalf("compaction steer replies = %+v", got)
+		}
+
+		// flushReply also resets m.replyAt so the takeover prompt's first chunk
+		// streams immediately instead of being throttled by the old prompt.
+		streamEvs := m.mapLine(acpMessageChunk("s1", secondText), r)
+		if !slices.ContainsFunc(streamEvs, func(ev Event) bool {
+			return ev.Live != nil && ev.Live.Kind == wslive.KindReply && !ev.Live.Final && ev.Live.Text == secondText
+		}) {
+			t.Fatalf("takeover partial reply missing or concatenated: %+v", streamEvs)
+		}
+
+		endEvs := m.mapLine(acpPromptEnd("ws-p-e-2"), r)
+		if got := finalReplies(endEvs); !slices.Equal(got, []string{secondText}) {
+			t.Fatalf("takeover end final replies = %q, want [%q]", got, secondText)
+		}
+		if !slices.ContainsFunc(endEvs, func(ev Event) bool { return ev.TurnEnd }) {
+			t.Fatalf("takeover prompt end did not end turn: %+v", endEvs)
+		}
+
+		var c conv
+		for _, ev := range append(slices.Clone(takeoverEvs), endEvs...) {
+			if ev.Live != nil && ev.Live.Kind == wslive.KindReply && ev.Live.Final {
+				c.accumulateFinalReply(ev.Live.Text)
+			}
+		}
+		wantAccumulated := firstText + "\n\n" + secondText
+		if c.reply != wantAccumulated {
+			t.Fatalf("accumulated reply = %q, want %q", c.reply, wantAccumulated)
+		}
+	})
+
+	t.Run("prompt steer flushes superseded reply before steer events and takeover reply", func(t *testing.T) {
+		t.Parallel()
+		m := newAgyMapper("s1")
+		m.now = func() int64 { return 1000 }
+		r := &agyRun{m: m, answers: map[string]controlAnswer{}}
+		m.promptSentText("ws-p-e-1", "initial task")
+		m.mapLine(acpMessageChunk("s1", "Part one."), r)
+		m.promptSentSteer("ws-p-e-2", "follow up steer")
+
+		takeoverEvs := m.mapLine(acpPromptEnd("ws-p-e-1"), r)
+		if slices.ContainsFunc(takeoverEvs, func(ev Event) bool { return ev.TurnEnd }) {
+			t.Fatalf("superseded prompt ended turn on prompt steer takeover: %+v", takeoverEvs)
+		}
+		if got := finalReplies(takeoverEvs); !slices.Equal(got, []string{"Part one."}) {
+			t.Fatalf("takeover final replies = %q, want [Part one.]", got)
+		}
+		replyIdx := slices.IndexFunc(takeoverEvs, func(ev Event) bool {
+			return ev.Live != nil && ev.Live.Kind == wslive.KindReply && ev.Live.Final
+		})
+		answerIdx := slices.IndexFunc(takeoverEvs, func(ev Event) bool {
+			return ev.SteerAnswer != nil && ev.SteerAnswer.Text == "follow up steer"
+		})
+		takenIdx := slices.IndexFunc(takeoverEvs, func(ev Event) bool {
+			return ev.UserTaken == "follow up steer"
+		})
+		if replyIdx < 0 || answerIdx < 0 || takenIdx < 0 || !(replyIdx < answerIdx && answerIdx < takenIdx) {
+			t.Fatalf("expected Final KindReply -> SteerAnswer -> UserTaken order, got reply=%d answer=%d taken=%d in %+v", replyIdx, answerIdx, takenIdx, takeoverEvs)
+		}
+
+		m.mapLine(acpMessageChunk("s1", "Part two."), r)
+		endEvs := m.mapLine(acpPromptEnd("ws-p-e-2"), r)
+		if got := finalReplies(endEvs); !slices.Equal(got, []string{"Part two."}) {
+			t.Fatalf("takeover end final replies = %q, want [Part two.]", got)
+		}
+
+		var c conv
+		for _, ev := range append(slices.Clone(takeoverEvs), endEvs...) {
+			if ev.Live != nil && ev.Live.Kind == wslive.KindReply && ev.Live.Final {
+				c.accumulateFinalReply(ev.Live.Text)
+			}
+		}
+		if c.reply != "Part one.\n\nPart two." {
+			t.Fatalf("accumulated reply = %q, want %q", c.reply, "Part one.\n\nPart two.")
+		}
+	})
+
+	t.Run("empty or whitespace reply on takeover emits no spurious reply event", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("empty compaction steer takeover", func(t *testing.T) {
+			t.Parallel()
+			m, r := acpCompactionSteerMapper(t)
+			evs := m.mapLine(acpPromptEnd("ws-p-e-1"), r)
+			if slices.ContainsFunc(evs, func(ev Event) bool {
+				return ev.Live != nil && ev.Live.Kind == wslive.KindReply
+			}) {
+				t.Fatalf("empty reply produced spurious KindReply event: %+v", evs)
+			}
+			if got := acpCompactionReplies(t, evs); len(got) != 1 || got[0] != (compactSteerReply{id: "ws-p-e-2"}) {
+				t.Fatalf("compaction steer replies = %+v", got)
+			}
+		})
+
+		t.Run("whitespace prompt steer takeover", func(t *testing.T) {
+			t.Parallel()
+			m := newAgyMapper("s1")
+			r := &agyRun{m: m, answers: map[string]controlAnswer{}}
+			m.promptSentText("ws-p-e-1", "initial task")
+			m.mapLine(acpMessageChunk("s1", "  \n\t "), r)
+			m.promptSentSteer("ws-p-e-2", "follow up")
+
+			evs := m.mapLine(acpPromptEnd("ws-p-e-1"), r)
+			if slices.ContainsFunc(evs, func(ev Event) bool {
+				return ev.Live != nil && ev.Live.Kind == wslive.KindReply
+			}) {
+				t.Fatalf("whitespace-only reply produced spurious KindReply event: %+v", evs)
+			}
+			if !slices.ContainsFunc(evs, func(ev Event) bool {
+				return ev.SteerAnswer != nil && ev.SteerAnswer.Text == "follow up"
+			}) || !slices.ContainsFunc(evs, func(ev Event) bool {
+				return ev.UserTaken == "follow up"
+			}) {
+				t.Fatalf("missing steer acknowledgement on empty reply takeover: %+v", evs)
+			}
+		})
+	})
 }
