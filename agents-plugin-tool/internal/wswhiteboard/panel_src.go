@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 // panelSourceExts are the file types a wb:panel src may name: the panel
@@ -27,6 +28,41 @@ var panelSrcBeforeOpen func()
 // most MaxPanelBytes+1 bytes are read. The caller applies the panel payload
 // rules (UTF-8, full document) to the result.
 func ReadPanelSource(root, path string) (string, error) {
+	return readBoundedSource(root, path, panelSourceExts, "only .html, .htm, .svg and .md files can be a panel source", MaxPanelBytes, sourceTooLarge)
+}
+
+const chartMaxBytes = 256 * 1024
+
+// readChartSource snapshots a reserved JSON file; no reservation survives the read.
+func readChartSource(env Env, path string) (string, error) {
+	root := env.SourceRoot
+	var release func()
+	var err error
+	if env.ResolveChartSource != nil {
+		root, path, release, err = env.ResolveChartSource(path)
+		if err != nil {
+			if release != nil {
+				release()
+			}
+			return "", err
+		}
+	}
+	text, err := readBoundedSource(root, path, map[string]bool{".json": true}, "only .json files can be a chart source", chartMaxBytes, "the file exceeds 256 KiB")
+	if release != nil {
+		release()
+	}
+	if err != nil {
+		return "", err
+	}
+	if !utf8.ValidString(text) {
+		return "", errors.New("the chart source must be valid UTF-8")
+	}
+	return text, nil
+}
+
+// readBoundedSource shares the panel reader's full OS confinement chain.
+// The raw byte limit is enforced before stripping an optional UTF-8 BOM.
+func readBoundedSource(root, path string, extensions map[string]bool, extensionError string, maxBytes int, sizeError string) (string, error) {
 	switch {
 	case root == "":
 		return "", errors.New("the session has no project root to read from")
@@ -45,15 +81,15 @@ func ReadPanelSource(root, path string) (string, error) {
 	if err != nil || !belowRoot(rel) {
 		return "", fmt.Errorf("the path is outside the session root %s; keep the file inside it", root)
 	}
-	if !panelSourceExts[strings.ToLower(filepath.Ext(abs))] {
-		return "", errors.New("only .html, .htm, .svg and .md files can be a panel source")
+	if !extensions[strings.ToLower(filepath.Ext(abs))] {
+		return "", errors.New(extensionError)
 	}
 	linfo, err := checkPanelSourceComponents(root, rel)
 	if err != nil {
 		return "", err
 	}
-	if linfo.Size() > MaxPanelBytes {
-		return "", errors.New(sourceTooLarge)
+	if linfo.Size() > int64(maxBytes) {
+		return "", errors.New(sizeError)
 	}
 	// On Windows an Lstat result carries no file identity until the first
 	// SameFile call resolves it, by reopening the path. Resolve it now, so the
@@ -89,8 +125,8 @@ func ReadPanelSource(root, path string) (string, error) {
 	if !finfo.Mode().IsRegular() {
 		return "", errors.New("not a regular file")
 	}
-	if finfo.Size() > MaxPanelBytes {
-		return "", errors.New(sourceTooLarge)
+	if finfo.Size() > int64(maxBytes) {
+		return "", errors.New(sizeError)
 	}
 	if !os.SameFile(linfo, finfo) {
 		return "", fmt.Errorf("the file changed while opening; keep the file inside the session root %s without symlinks or junctions", root)
@@ -125,12 +161,12 @@ func ReadPanelSource(root, path string) (string, error) {
 		return "", fmt.Errorf("the file changed while opening; keep the file inside the session root %s without symlinks or junctions", root)
 	}
 
-	data, err := io.ReadAll(io.LimitReader(f, MaxPanelBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
 	if err != nil {
 		return "", fmt.Errorf("the file cannot be read: %v", err)
 	}
-	if len(data) > MaxPanelBytes {
-		return "", errors.New(sourceTooLarge)
+	if len(data) > maxBytes {
+		return "", errors.New(sizeError)
 	}
 	return strings.TrimPrefix(string(data), "\ufeff"), nil
 }
