@@ -23,9 +23,10 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
+const { applyDefaultTimeouts, suiteBudgetMs, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 
 const B = JSON.parse(fs.readFileSync(path.join(__dirname, 'composite-budget.json'), 'utf8'));
 const M = B.measurement, C = B.ceilings;
@@ -36,8 +37,23 @@ const IDENTITY = JSON.parse(process.env.WS_COMPOSITE_IDENTITY || '{}');
 // DevTools' JS invocation events: a Layout nested in one was asked for by script.
 const JS = new Set(['FunctionCall', 'EvaluateScript', 'EventDispatch', 'TimerFire', 'FireAnimationFrame', 'FireIdleCallback', 'RunMicrotasks', 'v8.run', 'v8.callFunction', 'V8.Execute', 'v8.evaluateModule', 'XHRReadyStateChange', 'XHRLoad']);
 const LOADING = '.ws-spin-blocks, [data-loading], .wb-residency-load';
-const report = { identity: IDENTITY, fixture: B.fixture, measurement: M, profiles: {} };
+const report = { identity: IDENTITY, calibrationHost: B.calibration.host, fixture: B.fixture, measurement: M, profiles: {} };
 const failures = [];
+// The one quiescence observation window (3987), from the frozen constants.
+const QUIESCENCE_WINDOW_MS = M.quiescenceWindowMs;
+// Lease owners that must be idle when hidden or opted out (3987), and the
+// companion stage owners exempt while an opted-in VRM is visible.
+const COSMETIC_OWNERS = 'companion|vrm|scenery|gal-launch|relay|scheduler|stage|quip|tracker';
+const COMPANION_OWNERS = '^companion$|vrm|stage|quip';
+// The (3804)=a deferred board/rail files (3986): forced layouts whose top
+// stack frame resolves to one of them count toward the decrease-only ratchet,
+// not the hard 0. The shell's own wsdashboard rail.js is not deferred.
+const DEFERRED = {
+  'wsdashboard/assets/dashboard-board-gesture.js': path.join(__dirname, '../assets/dashboard-board-gesture.js'),
+  'wsdashboard/assets/dashboard-board-scroll.js': path.join(__dirname, '../assets/dashboard-board-scroll.js'),
+  'wswhiteboard/assets/rail.js': path.join(__dirname, '../../wswhiteboard/assets/rail.js'),
+};
+const NOT_DEFERRED = [path.join(__dirname, '../assets/rail.js')];
 
 // check records a ceiling comparison; the run fails after the report prints.
 function check(profile, name, ok, observed, limit) {
@@ -52,7 +68,7 @@ function check(profile, name, ok, observed, limit) {
 function idleWindow() {
   return new Promise(resolve => {
     // testwait:allow-negative quiescence window: asserts that no cosmetic/scheduler callbacks fire while idle
-    setTimeout(resolve, M.idleWindowMs);
+    setTimeout(resolve, QUIESCENCE_WINDOW_MS);
   });
 }
 
