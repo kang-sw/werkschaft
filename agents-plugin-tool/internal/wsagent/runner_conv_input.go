@@ -845,8 +845,6 @@ func (c *conv) kickInput() {
 	sentAt := c.r.opts.Now()
 	startedAt := sentAt.UnixMilli()
 	heldAgy := c.r.heldInternalWorker(c.record())
-	// Capture before AgY acceptance consumes Reports and clears HeldTurn.
-	collectionHolds := c.continuingCollectionTurn() && c.holdsReport()
 
 	if !durable && len(recs) > 0 {
 		// Keep drained input recoverable until the send succeeds.
@@ -930,10 +928,6 @@ func (c *conv) kickInput() {
 		}
 		return
 	}
-	// Evaluate once for !durable before accepted clears rec.Reports or any
-	// concurrent sibling completion lands between the heldAgy and post-send gates.
-	publishHeld := !durable && err == nil && isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && len(reports) > 0 &&
-		!c.ownsLiveExec() && !collectionHolds && !c.hasOpenReportChild() && !c.shellHoldsReport() && !c.compactHoldsReport()
 	if err == nil && heldAgy {
 		// The holder accepted the prompt and outlives the daemon from here.
 		// Record the prompt's boundary and take its input off the queue in
@@ -941,7 +935,7 @@ func (c *conv) kickInput() {
 		// response and never submits its input again. Nothing is recorded
 		// before the holder accepts, so a send the holder never took leaves
 		// the input queued and no prompt for a successor to wait on.
-		accepted := func(rec *Record) {
+		c.update(func(rec *Record) {
 			rec.Queued = rest
 			rec.Drained, rec.TurnMark, rec.Voided = c.drained, mark, c.voided
 			if len(mail) > 0 {
@@ -956,26 +950,10 @@ func (c *conv) kickInput() {
 				rec.PendingCompaction = nil
 			}
 			recordWorkerInstruction(rec, workerInstruction)
-			// The open successor supersedes or publishes (below) a held
-			// turn; the record never keeps both.
+			// The open successor supersedes a held turn; the record never
+			// keeps both.
 			rec.HeldTurn = nil
-		}
-		if publishHeld {
-			// A worker that still owns a live exec job, open siblings, shell
-			// holds, or compaction holds does not publish early (below).
-			// The reports open the held turn's successor, so the held turn
-			// is published in that same write (as below for other workers):
-			// a restart between two writes would restore the predecessor's
-			// HeldTurn beside the successor's open turn, mark and consumed
-			// reports.
-			res := *c.heldRes
-			c.turnMark, c.reply = mark, ""
-			c.snapshotBoardRevision()
-			c.hold(nil)
-			c.publishWith(res, true, accepted)
-		} else {
-			c.update(accepted)
-		}
+		})
 	}
 	if err != nil && cmd != nil && cmd.Name == "compact" {
 		c.setStatus(func() { c.turn, c.lastErr = false, "compaction: "+err.Error() })
@@ -1045,21 +1023,13 @@ func (c *conv) kickInput() {
 	c.stopBgGrace()
 	c.turnMark, c.reply = mark, ""
 	c.snapshotBoardRevision()
-	// A child report satisfies an agent worker's hold on the completed turn
-	// that waited for it. Publish that turn before opening the report's
-	// successor. Legacy pi-worker turns, and report-free successors such as
-	// background follow-ups, retain their interim-supersession behavior.
-	// A worker that still owns a live exec job keeps holding: its report
-	// waits for the job, and this successor's own turn reports later.
+	// Under (2892)=a, any successor turn (including one opened by a child
+	// report on a non-collection or collection worker) supersedes a held turn
+	// cleanly without publishing an interim turn done to the parent; only the
+	// final settled turn after children/execs finish reports.
 	if !durable {
-		if publishHeld && c.heldRes != nil {
-			res := *c.heldRes
-			c.hold(nil)
-			c.publish(res, heldAgy)
-		} else {
-			c.discardCollectionTurn()
-			c.hold(nil)
-		}
+		c.discardCollectionTurn()
+		c.hold(nil)
 	}
 	if !heldAgy && !durable {
 		// A held agy worker wrote all of this when its holder accepted
