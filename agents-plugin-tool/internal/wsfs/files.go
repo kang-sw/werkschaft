@@ -362,6 +362,7 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	defer target.close()
+	display := displayPath(a.Path)
 	prior, data, err := target.inspect(true, protection)
 	if err != nil {
 		return "", err
@@ -373,7 +374,7 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 		return "", &os.PathError{Op: "read", Path: target.path, Err: fs.ErrNotExist}
 	}
 	if IsBinary(data) {
-		return "", fmt.Errorf("%s is a binary file", a.Path)
+		return "", fmt.Errorf("%s is a binary file", display)
 	}
 	orig := string(data)
 	text, crlfOffsets := editMatchText(orig)
@@ -392,10 +393,10 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 		}
 		at := strings.Index(text, old)
 		if at < 0 {
-			return "", fmt.Errorf("edit %d/%d (1-based): oldText %s was not found in %s; it must match the file exactly, whitespace included", i+1, len(a.Edits), previewEditText(e.Old, 80), a.Path)
+			return "", fmt.Errorf("edit %d/%d (1-based): oldText %s was not found in %s; it must match the file exactly, whitespace included", i+1, len(a.Edits), previewEditText(e.Old, 80), display)
 		}
 		if n := countMatches(text[at:], old); !e.ReplaceAll && n > 1 {
-			return "", fmt.Errorf("edit %d/%d (1-based): oldText matches %d places in %s; add surrounding text so it matches exactly one", i+1, len(a.Edits), n, a.Path)
+			return "", fmt.Errorf("edit %d/%d (1-based): oldText matches %d places in %s; add surrounding text so it matches exactly one", i+1, len(a.Edits), n, display)
 		}
 		for {
 			spans = append(spans, span{at, at + len(old), i})
@@ -441,7 +442,7 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 	}
 	out.WriteString(orig[last:])
 	result := out.String()
-	diff := unifiedDiff(a.Path, orig, result)
+	diff := unifiedDiff(display, orig, result)
 	if err := f.commitFile(ctx, target, prior, []byte(result)); err != nil {
 		return "", err
 	}
@@ -459,13 +460,19 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 			Replacements int    `json:"replacements"`
 			SHA256       string `json:"sha256"`
 			Diff         string `json:"diff"`
-		}{a.Path, orig != result, len(spans), fmt.Sprintf("%x", sha256.Sum256([]byte(result))), diff})
+		}{display, orig != result, len(spans), fmt.Sprintf("%x", sha256.Sum256([]byte(result))), diff})
 		return string(raw), err
 	}
 	if diff == "" {
-		return fmt.Sprintf("edited %s (no change)", a.Path), nil
+		return fmt.Sprintf("edited %s (no change)", display), nil
 	}
 	return diff, nil
+}
+
+// displayPath normalizes a caller-supplied path for diffs, JSON responses, and
+// diagnostics while keeping relative paths relative.
+func displayPath(path string) string {
+	return filepath.ToSlash(filepath.Clean(strings.TrimSpace(path)))
 }
 
 // editMatchText normalizes CRLF for matching and records each removed CR at
@@ -543,6 +550,7 @@ func (f *Files) Write(ctx context.Context, raw json.RawMessage) (string, error) 
 		return "", err
 	}
 	defer target.close()
+	display := displayPath(a.Path)
 	prior, data, err := target.inspect(a.Expected != nil, protection)
 	if err != nil {
 		return "", err
@@ -569,12 +577,12 @@ func (f *Files) Write(ctx context.Context, raw json.RawMessage) (string, error) 
 			Created bool   `json:"created"`
 			Bytes   int    `json:"bytes"`
 			SHA256  string `json:"sha256"`
-		}{a.Path, prior.info == nil, len(a.Content), fmt.Sprintf("%x", sha256.Sum256([]byte(a.Content)))})
+		}{display, prior.info == nil, len(a.Content), fmt.Sprintf("%x", sha256.Sum256([]byte(a.Content)))})
 		return string(raw), err
 	}
 	verb := "created"
 	if prior.info != nil {
 		verb = "overwrote"
 	}
-	return fmt.Sprintf("%s %s (%d bytes)", verb, a.Path, len(a.Content)), nil
+	return fmt.Sprintf("%s %s (%d bytes)", verb, display, len(a.Content)), nil
 }
