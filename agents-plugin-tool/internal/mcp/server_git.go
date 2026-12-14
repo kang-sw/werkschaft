@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsdoc"
@@ -41,6 +42,8 @@ func implTicketNudge(implTicket *implTicketStatus) string {
 		return implTicketMissingNudge
 	case "ambiguous":
 		return implTicketAmbiguousNudge
+	case "closing":
+		return ""
 	default:
 		return ""
 	}
@@ -101,6 +104,8 @@ func formatGitStatusWithImplTicket(result wsgit.StatusResult, implTicket *implTi
 	switch implTicket.State {
 	case "active":
 		return text + fmt.Sprintf("active ticket: %s (%s)\n", implTicket.Stem, implTicket.Status)
+	case "closing":
+		return text + fmt.Sprintf("closing ticket: %s (%s)\n", implTicket.Stem, implTicket.Status)
 	default:
 		if nudge := implTicketNudge(implTicket); nudge != "" {
 			return text + "nudge: " + nudge + "\n"
@@ -109,12 +114,12 @@ func formatGitStatusWithImplTicket(result wsgit.StatusResult, implTicket *implTi
 	}
 }
 
-// activeImplTicket finds an active ticket only for a name-rooted implementation
-// branch. Resolve mode includes active tickets hidden by a sparse checkout; an
-// unreadable inventory is unsafe to label missing and therefore returns error.
-// changed is the caller's already-fetched git status entry list; when no
-// active ticket matches, it is the sole evidence for a staged tickets.close
-// move (state "closing") so the hot path adds no filesystem or git I/O.
+// activeImplTicket resolves ticket ownership for a name-rooted implementation
+// branch: first an active ticket (idea/todo/ready) using resolve mode so
+// sparse-checkout hidden tickets are included (an unreadable inventory fails
+// closed with an error), and only when zero active tickets match, a staged
+// tickets.close move (state "closing") from changed. Inspecting only the
+// caller's already-fetched git status entries avoids extra filesystem or git I/O.
 func activeImplTicket(root, branch string, env []string, changed []wsgit.FileStatus) (*implTicketStatus, error) {
 	_, suffix, ok := parseImplBranchRoot(branch)
 	if !ok {
@@ -139,13 +144,136 @@ func activeImplTicket(root, branch string, env []string, changed []wsgit.FileSta
 	matches := matchImplTicketStems(suffix, stems)
 	switch len(matches) {
 	case 0:
-		return &implTicketStatus{State: "missing"}, nil
+		return stagedCloseImplTicket(suffix, changed), nil
 	case 1:
 		match := byStem[matches[0]]
 		return &implTicketStatus{State: "active", Stem: match.Stem, Path: match.Path, Status: match.Status}, nil
 	default:
 		return &implTicketStatus{State: "ambiguous"}, nil
 	}
+}
+
+type closeTarget struct {
+	status string
+	path   string
+}
+
+func stagedCloseImplTicket(suffix string, changed []wsgit.FileStatus) *implTicketStatus {
+	if len(changed) == 0 {
+		return &implTicketStatus{State: "missing"}
+	}
+	activeDeleted := make(map[string]bool)
+	closeAdded := make(map[string][]closeTarget)
+	renamedClose := make(map[string][]closeTarget)
+	candidateSet := make(map[string]bool)
+
+	for _, entry := range changed {
+		switch entry.IndexStatus {
+		case "R":
+			oldDir, oldStem, _, ok := parseTicketStatusPath(entry.OldPath)
+			if !ok || !isActiveTicketDir(oldDir) {
+				continue
+			}
+			newDir, newStem, newPath, ok := parseTicketStatusPath(entry.Path)
+			if !ok || !isCloseTicketDir(newDir) || newStem != oldStem {
+				continue
+			}
+			renamedClose[newStem] = append(renamedClose[newStem], closeTarget{status: newDir, path: newPath})
+			candidateSet[newStem] = true
+		case "D":
+			dir, stem, _, ok := parseTicketStatusPath(entry.Path)
+			if !ok || !isActiveTicketDir(dir) {
+				continue
+			}
+			activeDeleted[stem] = true
+			if len(closeAdded[stem]) > 0 {
+				candidateSet[stem] = true
+			}
+		case "A":
+			dir, stem, path, ok := parseTicketStatusPath(entry.Path)
+			if !ok || !isCloseTicketDir(dir) {
+				continue
+			}
+			closeAdded[stem] = append(closeAdded[stem], closeTarget{status: dir, path: path})
+			if activeDeleted[stem] {
+				candidateSet[stem] = true
+			}
+		}
+	}
+
+	if len(candidateSet) == 0 {
+		return &implTicketStatus{State: "missing"}
+	}
+	stems := make([]string, 0, len(candidateSet))
+	for stem := range candidateSet {
+		stems = append(stems, stem)
+	}
+	sort.Strings(stems)
+
+	matches := matchImplTicketStems(suffix, stems)
+	switch len(matches) {
+	case 0:
+		return &implTicketStatus{State: "missing"}
+	case 1:
+		stem := matches[0]
+		target, ok := uniqueCloseTarget(renamedClose[stem], activeDeleted[stem], closeAdded[stem])
+		if !ok {
+			return &implTicketStatus{State: "ambiguous"}
+		}
+		return &implTicketStatus{State: "closing", Stem: stem, Path: target.path, Status: target.status}
+	default:
+		return &implTicketStatus{State: "ambiguous"}
+	}
+}
+
+func uniqueCloseTarget(renamed []closeTarget, hasDelete bool, added []closeTarget) (closeTarget, bool) {
+	var chosen closeTarget
+	for _, t := range renamed {
+		if chosen.status == "" {
+			chosen = t
+		} else if chosen.status != t.status {
+			return closeTarget{}, false
+		}
+	}
+	if hasDelete {
+		for _, t := range added {
+			if chosen.status == "" {
+				chosen = t
+			} else if chosen.status != t.status {
+				return closeTarget{}, false
+			}
+		}
+	}
+	if chosen.status == "" {
+		return closeTarget{}, false
+	}
+	return chosen, true
+}
+
+func parseTicketStatusPath(p string) (dir, stem, normalized string, ok bool) {
+	normalized = filepath.ToSlash(filepath.Clean(p))
+	const prefix = "ai-docs/tickets/"
+	if !strings.HasPrefix(normalized, prefix) || !strings.HasSuffix(normalized, ".md") {
+		return "", "", "", false
+	}
+	rest := strings.TrimPrefix(normalized, prefix)
+	parts := strings.Split(rest, "/")
+	if len(parts) != 2 {
+		return "", "", "", false
+	}
+	stem = strings.TrimSuffix(parts[1], ".md")
+	if stem == "" {
+		return "", "", "", false
+	}
+	return parts[0], stem, normalized, true
+}
+
+func isActiveTicketDir(dir string) bool {
+	return dir == "idea" || dir == "todo" || dir == "ready"
+}
+
+func isCloseTicketDir(dir string) bool {
+	return dir == ".done" || dir == ".dropped"
 }
 
 // verifyActiveTicketInventory closes the gap in wsdoc's discovery-oriented
