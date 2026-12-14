@@ -191,6 +191,15 @@ type holderChild struct {
 	// daemon replaced during that window finds the process in the record
 	// instead of sweeping it as an orphan (LeadSpec.Spawned for workers).
 	spawned func(id string, pid int)
+	// shardEnabled records whether the opt-in ACP multiplexer setting is
+	// enabled for this launch.
+	shardEnabled bool
+	// credGen holds the pre-start credential generation sampled before
+	// startBackend so shard selection matches c.startCredGen.
+	credGen uint64
+	// shardKey, when non-nil, routes start through wsholder.ShardHost.LaunchShard
+	// instead of LaunchWith.
+	shardKey *wsholder.ShardKey
 
 	// Worker replay waits for record/descriptor ownership validation. The
 	// holder's replay reply precedes its events, so Scan can finish while
@@ -236,13 +245,19 @@ func (h *holderChild) start(p *streamProcess, cmd *exec.Cmd) error {
 	if err != nil {
 		return err
 	}
-	id, err := h.host.LaunchWith(wsholder.LaunchSpec{
+	launchSpec := wsholder.LaunchSpec{
 		Session:          raw,
 		RingBytes:        leadRingBytes,
 		RingCeilingBytes: leadRingCeilingBytes,
 		RingSkip:         h.ringSkip,
 		RingPulse:        h.ringPulse,
-	})
+	}
+	var id string
+	if sh, ok := h.host.(wsholder.ShardHost); ok && h.shardKey != nil {
+		id, err = sh.LaunchShard(launchSpec, *h.shardKey)
+	} else {
+		id, err = h.host.LaunchWith(launchSpec)
+	}
 	if err != nil {
 		return fmt.Errorf("start a session holder: %w", err)
 	}
