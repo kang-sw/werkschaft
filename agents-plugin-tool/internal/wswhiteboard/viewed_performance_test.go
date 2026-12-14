@@ -9,27 +9,40 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// Opt in with cached, explicit paths: this test never installs a browser or
-// contacts a server. Geometry and observer delivery come from real Chromium.
+// requireViewedPerfBrowser validates an explicit WS_VIEWED_PERF_CHROMIUM binary
+// (failing loud even when WS_ALLOW_PLAYWRIGHT_SKIP=1) before resolving
+// WS_VIEWED_PERF_PLAYWRIGHT via wstestutil.RequirePlaywrightEnv.
+func requireViewedPerfBrowser(t testing.TB) {
+	t.Helper()
+	if chromium := os.Getenv("WS_VIEWED_PERF_CHROMIUM"); chromium != "" {
+		if !filepath.IsAbs(chromium) {
+			t.Fatalf("WS_VIEWED_PERF_CHROMIUM=%q: must be an absolute path", chromium)
+		}
+		info, err := os.Stat(chromium)
+		if err != nil {
+			t.Fatalf("WS_VIEWED_PERF_CHROMIUM=%q: %v", chromium, err)
+		}
+		if !info.Mode().IsRegular() {
+			t.Fatalf("WS_VIEWED_PERF_CHROMIUM=%q: expected a regular file", chromium)
+		}
+	}
+	wstestutil.RequirePlaywrightEnv(t, "WS_VIEWED_PERF_PLAYWRIGHT")
+}
+
+// Resolves Playwright via WS_VIEWED_PERF_PLAYWRIGHT, WS_PLAYWRIGHT_MODULE, or
+// NODE_PATH (optional WS_VIEWED_PERF_CHROMIUM overrides the browser binary);
+// never installs a browser or contacts a server. Geometry and observer delivery
+// come from real Chromium.
 func TestViewedPerformanceBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	playwright, chromium := os.Getenv("WS_VIEWED_PERF_PLAYWRIGHT"), os.Getenv("WS_VIEWED_PERF_CHROMIUM")
-	if playwright == "" || chromium == "" {
-		t.Skip("set WS_VIEWED_PERF_PLAYWRIGHT and WS_VIEWED_PERF_CHROMIUM to cached local paths")
-	}
-	for _, path := range []string{playwright, chromium} {
-		if !filepath.IsAbs(path) {
-			t.Fatalf("browser dependency path must be absolute: %q", path)
-		}
-		if _, err := os.Stat(path); err != nil {
-			t.Fatal(err)
-		}
-	}
+	requireViewedPerfBrowser(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/viewed-performance.cjs")
