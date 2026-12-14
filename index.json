@@ -594,7 +594,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T13:18:56Z"
+        "touched_at": "2026-12-14T13:19:45Z",
+        "impl": {
+          "branch": "impl/develop/veal-rival-level"
+        }
       }
     },
     "261214-refactor-legacy-go-testwait-baseline-burndown": {
