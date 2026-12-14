@@ -1,0 +1,342 @@
+package wsagent
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestClaudeMCPInitTools(t *testing.T) {
+	t.Parallel()
+	worker := StartSpec{WSMCP: &MCPCommand{}, Profile: Profile{WSTools: []string{"x"}}}
+	direct := worker
+	direct.workerDirectTools = []string{}
+	lead := StartSpec{Lead: &LeadSpec{}, MCPSession: &MCPSession{}}
+	stdio := StartSpec{Lead: &LeadSpec{}, WSMCP: &MCPCommand{}}
+	ws := MCPServer{Name: "ws", Status: MCPConnected}
+	other := MCPServer{Name: "other", Status: MCPConnected}
+	connected := []MCPServer{ws}
+	failed := []MCPServer{{Name: "ws", Status: MCPFailed}}
+	pending := []MCPServer{{Name: "ws", Status: "pending"}}
+	missing := Event{MCPCheck: true, MCPRefresh: "ws", MCPToolsMissing: "ws"}
+	present := Event{MCPInitToolsPresent: "ws"}
+	unchanged := []Event{{MCPServers: connected}}
+	listed := []Event{{MCPServers: connected}, present}
+	for _, tc := range []struct {
+		name    string
+		spec    StartSpec
+		tools   []string
+		servers []MCPServer
+		replay  bool
+		want    []Event
+	}{
+		{"worker empty", worker, []string{}, connected, false, []Event{missing}},
+		{"lead empty", lead, []string{}, []MCPServer{ws, other}, false, []Event{{MCPServers: []MCPServer{other}}, missing}},
+		{"stdio lead native only", stdio, []string{"Read"}, connected, false, []Event{missing}},
+		{"worker present", worker, []string{"mcp__ws__x"}, connected, false, listed},
+		{"lead present", lead, []string{"mcp__ws__x"}, connected, false, listed},
+		{"failed", worker, []string{}, failed, false, []Event{{MCPServers: failed}}},
+		{"pending", worker, []string{}, pending, false, []Event{{MCPServers: pending}}},
+		{"unlisted", worker, []string{}, nil, false, nil},
+		{"worker replay", worker, []string{}, connected, true, unchanged},
+		{"lead replay", lead, []string{}, connected, true, unchanged},
+		{"listed on replay", worker, []string{"mcp__ws__x"}, connected, true, unchanged},
+		{"omitted", worker, nil, connected, false, unchanged},
+		{"legacy ws", lead, []string{"mcp__plugin_ws_ws__x"}, connected, false, unchanged},
+		{"legacy wsflow", lead, []string{"mcp__plugin_wsflow_wsflow__x"}, connected, false, unchanged},
+		{"no direct tools", direct, []string{}, connected, false, unchanged},
+		{"empty profile", StartSpec{WSMCP: &MCPCommand{}}, []string{}, connected, false, unchanged},
+		{"unattached lead", StartSpec{Lead: &LeadSpec{}}, []string{}, connected, false, unchanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line := map[string]any{"type": "system", "subtype": "init", "permissionMode": "dontAsk", "mcp_servers": tc.servers}
+			if tc.tools != nil {
+				line["tools"] = tc.tools
+			}
+			var got []Event
+			for _, ev := range newClaudeMapper(tc.spec).mapEvents([]byte(jsonLine(line)), &recordedReplies{}, false, tc.replay) {
+				if ev.Fatal != nil {
+					t.Fatal(ev.Fatal)
+				}
+				if ev.MCPServers != nil || ev.MCPCheck || ev.MCPRefresh != "" || ev.MCPToolsMissing != "" || ev.MCPInitToolsPresent != "" || ev.MCPToolsAvailable != "" {
+					got = append(got, ev)
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("MCP events = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// ClaudeBackend.Start strips the ws attachment before building these mappers.
+// Exercise the expectation gate separately since the worker authority check
+// would reject a reported ws server on an unattached process.
+func TestClaudeMCPInitRestrictedWorker(t *testing.T) {
+	t.Parallel()
+	var init claudeInit
+	if err := json.Unmarshal([]byte(`{"tools":[],"mcp_servers":[{"name":"ws","status":"connected"}]}`), &init); err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range []StartSpec{
+		{WebResearchOnly: true, Profile: Profile{WSTools: []string{"x"}}},
+		{Ephemeral: true},
+	} {
+		if got := newClaudeMapper(spec).initWSTools(init, false); got != initWSToolsUnknown {
+			t.Fatalf("web=%v ephemeral=%v: ws tools state=%v", spec.WebResearchOnly, spec.Ephemeral, got)
+		}
+	}
+}
+
+// A fresh process already cleared its predecessor's missing flag. Exercise
+// the presence event with the flag set so a no-op handler cannot pass.
+func TestClaudeMCPInitPresenceOnlyClearsMissing(t *testing.T) {
+	t.Parallel()
+	c := &conv{
+		r:                   &Runner{},
+		mcpInitToolsMissing: map[string]bool{"ws": true},
+		mcpToolBroken:       map[string]bool{"ws": true},
+		mcpToolRestarted:    map[string]bool{"ws": true},
+		mcpBroken:           []string{"ws"},
+	}
+	c.handle(Event{MCPInitToolsPresent: "ws", Replay: true})
+	if !c.mcpInitToolsMissing["ws"] {
+		t.Fatal("replay cleared live missing tools")
+	}
+	c.handle(Event{MCPInitToolsPresent: "ws"})
+	if c.mcpInitToolsMissing["ws"] || !c.mcpToolBroken["ws"] || !c.mcpToolRestarted["ws"] || !slices.Equal(c.mcpBroken, []string{"ws"}) || c.mcpSeen["ws"] {
+		t.Fatalf("listed tools changed recovery state: missing=%v toolBroken=%v restarted=%v broken=%v seen=%v", c.mcpInitToolsMissing, c.mcpToolBroken, c.mcpToolRestarted, c.mcpBroken, c.mcpSeen)
+	}
+}
+
+func TestClaudeMCPInitLegacyLeadSeen(t *testing.T) {
+	t.Parallel()
+	h := newLeadHarness(t).start()
+	id, holder := h.runLead("legacy")
+	h.holders.out(holder, stateLine(HarnessRunning), `{"type":"system","subtype":"init","session_id":"sess-1","permissionMode":"auto","tools":["mcp__plugin_ws_ws__do"],"mcp_servers":[{"name":"plugin:ws:ws","status":"connected"}]}`)
+	h.sync(id, holder)
+	c := h.runner.conv(id)
+	var seen []string
+	c.do(func() {
+		for name := range c.mcpSeen {
+			seen = append(seen, name)
+		}
+	})
+	if !slices.Equal(seen, []string{wsServer}) {
+		t.Fatalf("legacy lead saw %v, want only %s", seen, wsServer)
+	}
+}
+
+const initToolsEndpoint = "http://127.0.0.1:1"
+
+func startMCPToolsTurn(t *testing.T, role string) (*leadHarness, string, string) {
+	t.Helper()
+	var h *leadHarness
+	var id, holder string
+	if role == "lead" {
+		h = newLeadHarness(t)
+		h.startAt(initToolsEndpoint)
+		id, holder = h.runLead("one")
+		h.holders.out(holder, stateLine(HarnessRunning), initLine("claude-s1", "auto"))
+		h.sync(id, holder)
+	} else {
+		h, _ = workerRecoveryHarness(t, BackendClaude)
+		id, holder = spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
+	}
+	h.holders.setControl("mcp_reconnect", "", "")
+	h.holders.setControl("mcp_status", "", `{"mcpServers":[{"name":"ws","status":"connected"}]}`)
+	return h, id, holder
+}
+
+func wsToolsInit(role string, tools []string) string {
+	mode := "dontAsk"
+	if role == "lead" {
+		mode = "auto"
+	}
+	return jsonLine(map[string]any{
+		"type": "system", "subtype": "init", "session_id": "claude-s1", "permissionMode": mode,
+		"tools": tools, "mcp_servers": []MCPServer{{Name: "ws", Status: MCPConnected}},
+	})
+}
+
+func wsToolCall(h *leadHarness, holder, call string, fail bool) {
+	result := toolResultLine(call)
+	if fail {
+		result = fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":%q,"is_error":true,"content":"No such tool available: mcp__ws__do"}]}}`, call)
+	}
+	h.holders.out(holder, fmt.Sprintf(`{"type":"assistant","uuid":%q,"message":{"id":%q,"content":[{"type":"tool_use","id":%q,"name":"mcp__ws__do","input":{}}]}}`, call, call, call), result)
+}
+
+func waitForWSRefresh(t *testing.T, c *conv, h *leadHarness, holder string) {
+	t.Helper()
+	eventually(t, "ws reconnect and status check completed", func() bool {
+		var done bool
+		c.do(func() { done = c.mcpReconnectAttempted["ws"] && !c.mcpChecking && !c.replaying })
+		return done
+	})
+	assertOneWSRefresh(t, h, holder)
+}
+
+func assertOneWSRefresh(t *testing.T, h *leadHarness, holder string) {
+	t.Helper()
+	var got []string
+	for _, v := range h.controls(holder) {
+		req := v.(map[string]any)
+		switch req["subtype"] {
+		case "mcp_reconnect":
+			got = append(got, "reconnect "+fmt.Sprint(req["serverName"]))
+		case "mcp_status":
+			got = append(got, "status")
+		}
+	}
+	if !slices.Equal(got, []string{"reconnect ws", "status"}) {
+		t.Fatalf("MCP controls = %v", got)
+	}
+}
+
+func waitForWSBroken(t *testing.T, c *conv) {
+	t.Helper()
+	eventually(t, "ws tool table broken after repeated failure", func() bool {
+		var broken bool
+		c.do(func() { broken = !c.mcpChecking && c.mcpToolBroken["ws"] && slices.Equal(c.mcpBroken, []string{"ws"}) })
+		return broken
+	})
+}
+
+func finishForWSRestart(t *testing.T, h *leadHarness, id, holder string) string {
+	t.Helper()
+	if h.holders.opCount("stop") != 0 || h.holders.opCount("launch") != 1 {
+		t.Fatalf("restart before idle: %v", h.holders.opList())
+	}
+	completeRecoveryWorker(t, h, BackendClaude, holder)
+	c := h.runner.conv(id)
+	eventually(t, "replacement running at idle", func() bool {
+		next := c.record().HolderID
+		st := h.state(id)
+		return next != "" && next != holder && st.Process && st.Status == StatusIdle
+	})
+	var bounded bool
+	c.do(func() { bounded = c.mcpToolRestarted["ws"] })
+	if !bounded || h.holders.opCount("stop "+holder) != 1 || h.holders.opCount("launch") != 2 {
+		t.Fatalf("expected one bounded restart, bounded=%v ops=%v", bounded, h.holders.opList())
+	}
+	return c.record().HolderID
+}
+
+func TestClaudeMCPInitToolsRecovery(t *testing.T) {
+	t.Parallel()
+	for _, role := range []string{"worker", "lead"} {
+		for _, outcome := range []string{"zero calls", "successful call"} {
+			t.Run(role+"/"+outcome, func(t *testing.T) {
+				h, id, holder := startMCPToolsTurn(t, role)
+				c := h.runner.conv(id)
+				h.holders.out(holder, wsToolsInit(role, []string{}))
+				waitForWSRefresh(t, c, h, holder)
+				var broken bool
+				c.do(func() {
+					broken = c.mcpInitToolsMissing["ws"] && c.mcpToolBroken["ws"] && !c.mcpSeen["ws"] && slices.Equal(c.mcpBroken, []string{"ws"})
+				})
+				if !broken || !strings.Contains(h.log.String(), "mcp server ws reconnected without its tools") {
+					t.Fatal("connected status did not leave ws broken after the successful reconnect")
+				}
+
+				if outcome == "successful call" {
+					wsToolCall(h, holder, "restored", false)
+					eventually(t, "working tool cancels the idle restart", func() bool {
+						var cleared bool
+						c.do(func() {
+							cleared = c.mcpSeen["ws"] && !c.mcpInitToolsMissing["ws"] && !c.mcpToolBroken["ws"] && len(c.mcpBroken) == 0
+						})
+						return cleared
+					})
+					completeRecoveryWorker(t, h, BackendClaude, holder)
+					h.idle(id)
+					h.quiesce(id)
+					if h.holders.opCount("launch") != 1 || h.holders.opCount("stop") != 0 {
+						t.Fatalf("restarted after successful call: %v", h.holders.opList())
+					}
+					return
+				}
+
+				second := finishForWSRestart(t, h, id, holder)
+				h.send(id, "continue")
+				h.holders.out(second, stateLine(HarnessRunning), wsToolsInit(role, []string{"mcp__ws__do"}))
+				h.sync(id, second)
+				var bounded bool
+				c.do(func() {
+					bounded = c.mcpSeen["ws"] && !c.mcpInitToolsMissing["ws"] && c.mcpToolRestarted["ws"] && len(c.mcpBroken) == 0
+				})
+				if !bounded {
+					t.Fatal("healthy init failed to preserve the tool restart limit")
+				}
+				wsToolCall(h, second, "first", true)
+				waitForWSRefresh(t, c, h, second)
+				c.do(func() { broken = len(c.mcpBroken) != 0 })
+				if broken {
+					t.Fatal("first failed call on the replacement skipped its reconnect grace")
+				}
+				wsToolCall(h, second, "second", true)
+				waitForWSBroken(t, c)
+				assertOneWSRefresh(t, h, second)
+				completeRecoveryWorker(t, h, BackendClaude, second)
+				h.idle(id)
+				h.quiesce(id)
+				if h.holders.opCount("launch") != 2 || h.holders.opCount("stop") != 1 {
+					t.Fatalf("restart loop: %v", h.holders.opList())
+				}
+			})
+		}
+	}
+}
+
+func TestClaudeMCPRejoinWaitMissRefresh(t *testing.T) {
+	t.Parallel()
+	for _, role := range []string{"worker", "lead"} {
+		t.Run(role, func(t *testing.T) {
+			h, id, holder := startMCPToolsTurn(t, role)
+			token := h.record(id).MCPToken
+			if token == "" {
+				t.Fatal("no saved bearer")
+			}
+			h.runner.Close()
+			h.holders.restart()
+			entered, release := h.gateScan()
+			defer release()
+			// Lead attachment precedes the first scan. Seed the timeout outcome
+			// before Start so both paths see the same miss without a global timer.
+			h.runner = NewRunner(h.opts)
+			h.runner.SetEndpoint(initToolsEndpoint)
+			h.runner.mu.Lock()
+			h.runner.recordMCPWaitMissLocked(token)
+			h.runner.mu.Unlock()
+			h.runner.Start(func(string, string) { h.notes.Add(1) })
+			t.Cleanup(h.runner.Close)
+			t.Cleanup(h.holders.drain)
+			wait(t, "startup scan held before replay", entered)
+			if slices.Contains(h.controlSubtypes(holder), "mcp_reconnect") {
+				t.Fatal("refreshed before replay")
+			}
+			release()
+			wait(t, "rejoined", h.runner.rejoined)
+			c := h.runner.conv(id)
+			waitForWSRefresh(t, c, h, holder)
+			var healthy bool
+			c.do(func() { healthy = !c.rejoinMCPCheck && c.turn && c.mcpSeen["ws"] && len(c.mcpBroken) == 0 })
+			if !healthy || h.holders.opCount("launch") != 1 || h.holders.opCount("stop") != 0 {
+				t.Fatalf("healthy rejoin did not keep the open turn: %v", h.holders.opList())
+			}
+			if log := h.log.String(); !strings.Contains(log, "missed wait before restoration") || strings.Contains(log, token) {
+				t.Fatal("missing or unsafe wait-miss diagnostic")
+			}
+
+			// The replay refresh used this process's first reconnect attempt.
+			wsToolCall(h, holder, "after-rejoin", true)
+			waitForWSBroken(t, c)
+			assertOneWSRefresh(t, h, holder)
+			finishForWSRestart(t, h, id, holder)
+		})
+	}
+}
