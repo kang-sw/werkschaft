@@ -3,79 +3,9 @@ package wsagent
 import (
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
-
-const abnormalExitMarkCap = 1024
-
-type abnormalExitMark struct {
-	mark   uint64
-	closed bool
-}
-
-var (
-	abnormalExitMu    sync.Mutex
-	abnormalExitMarks = map[*conv]abnormalExitMark{}
-	abnormalExitOrder []*conv
-)
-
-func isDuplicateAbnormalExit(c *conv, mark uint64, closing bool) bool {
-	abnormalExitMu.Lock()
-	defer abnormalExitMu.Unlock()
-	prev, ok := abnormalExitMarks[c]
-	if !ok {
-		return false
-	}
-	if prev.closed {
-		return true
-	}
-	return !closing && mark <= prev.mark
-}
-
-func claimAbnormalExit(c *conv, mark uint64, closing bool) bool {
-	abnormalExitMu.Lock()
-	defer abnormalExitMu.Unlock()
-	if prev, ok := abnormalExitMarks[c]; ok {
-		if prev.closed || (!closing && mark <= prev.mark) {
-			return false
-		}
-		if prev.mark > mark {
-			mark = prev.mark
-		}
-		abnormalExitMarks[c] = abnormalExitMark{mark: mark, closed: closing}
-		return true
-	}
-	if len(abnormalExitMarks) >= abnormalExitMarkCap {
-		pruneAbnormalExitMarksLocked()
-	}
-	abnormalExitMarks[c] = abnormalExitMark{mark: mark, closed: closing}
-	abnormalExitOrder = append(abnormalExitOrder, c)
-	return true
-}
-
-func pruneAbnormalExitMarksLocked() {
-	kept := abnormalExitOrder[:0]
-	for _, k := range abnormalExitOrder {
-		if k.done != nil {
-			select {
-			case <-k.done:
-				delete(abnormalExitMarks, k)
-				continue
-			default:
-			}
-		}
-		kept = append(kept, k)
-	}
-	abnormalExitOrder = kept
-	for len(abnormalExitMarks) >= abnormalExitMarkCap && len(abnormalExitOrder) > 0 {
-		oldest := abnormalExitOrder[0]
-		abnormalExitOrder[0] = nil
-		abnormalExitOrder = abnormalExitOrder[1:]
-		delete(abnormalExitMarks, oldest)
-	}
-}
 
 func abnormalExitNoticeText(rec Record, reason string) string {
 	norm := strings.Join(strings.Fields(reason), " ")
@@ -129,9 +59,8 @@ func (c *conv) notifyAbnormalExit(reason string) {
 }
 
 // prepareAbnormalExit snapshots abnormal-exit eligibility before close clears
-// TurnOpen, queued/mail/report state, or holding, returning a send closure
-// that commits duplicate protection and delivers the notice once the close
-// succeeds.
+// TurnOpen, returning a send closure that marks close notification under c.mu
+// and delivers the notice once the close succeeds.
 func (c *conv) prepareAbnormalExit(reason string) func() {
 	if c == nil || c.r == nil {
 		return nil
@@ -143,7 +72,7 @@ func (c *conv) prepareAbnormalExit(reason string) func() {
 		c.mu.Unlock()
 		return nil
 	}
-	if c.expiring {
+	if c.expiring || c.abnormalCloseNotified {
 		c.mu.Unlock()
 		return nil
 	}
@@ -155,23 +84,16 @@ func (c *conv) prepareAbnormalExit(reason string) func() {
 		}
 	}
 	cancelled := reason == "cancelled"
-	mark := max(c.sends, c.voided)
 	var eligible bool
 	if cancelled {
 		// voidCancelled already advanced c.voided = c.sends before calling us.
 		eligible = c.voided > c.settled.mark
 	} else {
-		eligible = rec.TurnOpen ||
-			c.sends > max(c.settled.mark, c.voided) ||
-			len(rec.Queued) > 0 ||
-			len(rec.Mail) > 0 ||
-			len(rec.Reports) > 0 ||
-			c.holding
+		eligible = rec.TurnOpen || c.sends > max(c.settled.mark, c.voided)
 	}
-	closing := c.closed || !cancelled
 	c.mu.Unlock()
 
-	if !eligible || isDuplicateAbnormalExit(c, mark, closing) {
+	if !eligible {
 		return nil
 	}
 	parentRef := *parent
@@ -180,9 +102,15 @@ func (c *conv) prepareAbnormalExit(reason string) func() {
 	}
 	text := abnormalExitNoticeText(rec, reason)
 	return func() {
-		if !claimAbnormalExit(c, mark, closing) {
+		c.mu.Lock()
+		if c.abnormalCloseNotified {
+			c.mu.Unlock()
 			return
 		}
+		if !cancelled {
+			c.abnormalCloseNotified = true
+		}
+		c.mu.Unlock()
 		if c.parentQuotaOrClosed(parentRef, c.r.now().UnixMilli()) {
 			return
 		}
@@ -194,6 +122,12 @@ func (c *conv) prepareAbnormalExit(reason string) func() {
 // closed. It runs in the loop.
 func (c *conv) finishClose() {
 	c.notifyAbnormalExit("closed")
+	c.mu.Lock()
+	if c.holding || c.holdingShell {
+		c.holding, c.holdingShell = false, false
+		c.syncStateLocked()
+	}
+	c.mu.Unlock()
 	if c.rec.Lead && c.rec.Parent == nil {
 		if err := c.r.computerUse.CloseConversation(c.rec.ReplyID, c.r.opts.Dir); err != nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: computer use cleanup: %v\n", c.rec.ReplyID, err)

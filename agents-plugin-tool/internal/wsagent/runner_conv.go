@@ -81,9 +81,12 @@ type conv struct {
 	turn      bool
 	lastErr   string
 	closed    bool
-	held      int // inbox messages, maintained at inbox changes/drains under mu
-	heldExec  int // exec completion notices in c.inbox, maintained alongside held under mu
-	hidden    bool
+	// abnormalCloseNotified prevents duplicate abnormal-exit close notices;
+	// guarded by mu and set only in prepareAbnormalExit's send closure.
+	abnormalCloseNotified bool
+	held                  int // inbox messages, maintained at inbox changes/drains under mu
+	heldExec              int // exec completion notices in c.inbox, maintained alongside held under mu
+	hidden                bool
 	// syncSlotOnStart tells loop() to run reconcileAdoptedAccountSlot before
 	// entering its select loop (before any kick, inbox, or mail is admitted),
 	// closing the unpark pre-publication broadcast window. Loop-owned after
