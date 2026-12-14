@@ -17,7 +17,8 @@ function loadInspector() {
   return ctx.WsDoInspect;
 }
 
-// Minimal DOM: tag/class/[attr]/[attr="v"] compounds joined by descendant combinators.
+// Minimal DOM: tag/class/[attr]/[attr="v"]/:not([attr]) compounds joined by
+// descendant combinators (a child combinator matches as a descendant).
 class El {
   constructor(tag, cls, attrs) {
     this.tagName = tag.toUpperCase();
@@ -44,7 +45,9 @@ class El {
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+  removeAttribute(k) { delete this.attrs[k]; }
   appendChild(c) { return this.insertBefore(c, null); }
+  removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentNode = null; return c; }
   insertBefore(c, ref) {
     if (c.parentNode) c.parentNode.children.splice(c.parentNode.children.indexOf(c), 1);
     const i = ref ? this.children.indexOf(ref) : -1;
@@ -60,14 +63,15 @@ class El {
   closest(sel) { let n = this; while (n && n !== doc) { if (n.matches(sel)) return n; n = n.parentNode; } return null; }
 }
 function parseSel(sel) {
-  return sel.trim().split(/\s+(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((part) => {
-    const m = { tag: '', cls: [], attrs: [] };
-    const re = /^([a-z]+)|\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g;
+  return sel.trim().split(/\s+(?=(?:[^"]*"[^"]*")*[^"]*$)/).filter((part) => part !== '>').map((part) => {
+    const m = { tag: '', cls: [], attrs: [], nots: [] };
+    const re = /^([a-z]+)|\.([\w-]+)|:not\(\[([\w-]+)(?:="([^"]*)")?\]\)|\[([\w-]+)(?:="([^"]*)")?\]/g;
     let x;
     while ((x = re.exec(part))) {
       if (x[1]) m.tag = x[1].toUpperCase();
       else if (x[2]) m.cls.push(x[2]);
-      else m.attrs.push([x[3], x[4]]);
+      else if (x[3]) m.nots.push([x[3], x[4]]);
+      else m.attrs.push([x[5], x[6]]);
     }
     return m;
   });
@@ -76,7 +80,12 @@ function matchOne(n, m) {
   if (!n || !n.attrs) return false;
   if (m.tag && n.tagName !== m.tag) return false;
   if (!m.cls.every((c) => n.classList.contains(c))) return false;
-  return m.attrs.every(([k, v]) => (v === undefined ? n.hasAttribute(k) : n.getAttribute(k) === v));
+  const has = ([k, v]) => {
+    // The hidden property doubles as the [hidden] attribute.
+    if (k === 'hidden' && v === undefined && n.hidden) return true;
+    return v === undefined ? n.hasAttribute(k) : n.getAttribute(k) === v;
+  };
+  return m.attrs.every(has) && !m.nots.some(has);
 }
 function matchChain(n, parts, scope) {
   if (!matchOne(n, parts[parts.length - 1])) return false;
@@ -109,9 +118,9 @@ function callRow(tool, args, sumi, call) {
   det.add(pre);
   return { row, det };
 }
-function loadMotion() {
+function loadMotion(extra) {
   const { root, byId } = buildDoc();
-  const ctx = { Math, Number, String, Array, Object, JSON, Map, Set, RegExp, Date, isFinite, parseInt, document: doc };
+  const ctx = Object.assign({ Math, Number, String, Array, Object, JSON, Map, Set, RegExp, Date, isFinite, parseInt, document: doc }, extra || {});
   vm.createContext(ctx);
   vm.runInContext(motionSrc + '\nthis.WsConvMotion = WsConvMotion;', ctx);
   return { M: ctx.WsConvMotion, root, byId };
@@ -432,4 +441,377 @@ test('butterfly flights are organic: randomized per flight, deterministic per se
 test('spawn FX never paints a rectangular sweep or an arbitrary fallback point', () => {
   assert.ok(!/drawSpawnSweep|fillRect\(/.test(motionSrc.slice(motionSrc.indexOf('function spawnFX('), motionSrc.indexOf('function findLiveRegion('))), 'no sweep band');
   assert.ok(!/bw \* \.32|bh \* \.7/.test(motionSrc), 'no arbitrary anchor');
+});
+
+// --- Spawn butterfly rendering and spawn FX lifecycle (engine under a fake
+// 2D context, WAAPI and timers; no browser) ---
+
+// Records every path op of a fake 2D context, grouped per frame.
+function canvasRecorder() {
+  const rec = { frames: [], cur: { strokes: [], fills: [], points: [] }, path: [] };
+  const pt = (x, y) => rec.cur.points.push([x, y]);
+  rec.ctx = {
+    strokeStyle: '', fillStyle: '', lineWidth: 1, lineCap: '', lineJoin: '', globalAlpha: 1, font: '', textAlign: '', textBaseline: '',
+    clearRect() {}, save() {}, restore() {}, setTransform() {}, translate() {}, rotate() {}, scale() {}, fillText() {}, rect() {},
+    measureText: () => ({ width: 10 }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    beginPath() { rec.path = []; },
+    closePath() {},
+    moveTo(x, y) { rec.path.push(['M', x, y]); pt(x, y); },
+    lineTo(x, y) { rec.path.push(['L', x, y]); pt(x, y); },
+    bezierCurveTo(a, b, c, d, e, f) { rec.path.push(['C', a, b, c, d, e, f]); pt(a, b); pt(c, d); pt(e, f); },
+    quadraticCurveTo(a, b, e, f) { rec.path.push(['Q', a, b, e, f]); pt(a, b); pt(e, f); },
+    arc(x, y, r) { rec.path.push(['A', x, y, r]); pt(x, y); },
+    stroke() { rec.cur.strokes.push({ style: this.strokeStyle, width: this.lineWidth, path: rec.path.slice() }); },
+    fill() { rec.cur.fills.push({ style: this.fillStyle, path: rec.path.slice() }); },
+  };
+  rec.frame = () => { rec.cur = { strokes: [], fills: [], points: [] }; rec.frames.push(rec.cur); };
+  return rec;
+}
+const segs = (s, op) => s.path.filter((p) => p[0] === op).length;
+const rgbOf = (style) => String(style).replace(/,[^,]*\)$/, '');
+// Projections of a path's points onto the butterfly body axis, measured from
+// the thorax toward the tail (body stroke: head end, then tail end; the
+// thorax sits .78 of 1.68 body lengths behind the head end).
+function axial(path, body) {
+  const [m, l] = body.path;
+  const len = Math.hypot(l[1] - m[1], l[2] - m[2]), ux = (l[1] - m[1]) / len, uy = (l[2] - m[2]) / len;
+  const cx = m[1] + ux * len * (.78 / 1.68), cy = m[2] + uy * len * (.78 / 1.68);
+  const ps = [];
+  path.forEach((p) => { for (let i = 1; i + 1 < p.length; i += 2) ps.push((p[i] - cx) * ux + (p[i + 1] - cy) * uy); });
+  return { min: Math.min(...ps), max: Math.max(...ps), mean: ps.reduce((a, b) => a + b, 0) / ps.length };
+}
+
+// A mounted engine over one spawning ws/do group (2-agent batch) and #sbadge.
+function spawnFixture(opts) {
+  opts = opts || {};
+  const timers = new Map();
+  let tid = 0;
+  const extra = {
+    setTimeout: (fn, ms) => { timers.set(++tid, { fn, ms }); return tid; },
+    clearTimeout: (id) => { timers.delete(id); },
+  };
+  if (opts.window) extra.window = opts.window;
+  const { M, root, byId } = loadMotion(extra);
+  if (opts.theme) root.setAttribute('data-theme', opts.theme);
+  const listeners = {};
+  doc.addEventListener = (t, fn) => { (listeners[t] = listeners[t] || []).push(fn); };
+  doc.removeEventListener = (t, fn) => { listeners[t] = (listeners[t] || []).filter((f) => f !== fn); };
+  const W = opts.W || 400, H = opts.H || 300;
+  const rect = (l, t, w, h) => ({ left: l, top: t, width: w, height: h, right: l + w, bottom: t + h });
+  const rectCalls = [];
+  const list = new El('ol', 'au-calls');
+  const head = new El('div', 'conv-row au-row au-do-head', { 'data-sumi': 'wsdo', 'data-do-group': 'g1' });
+  const headTool = new El('span', 'au-tool'); headTool.textContent = 'ws/do';
+  head.add(new El('span', 'row-content').add(headTool));
+  head.getBoundingClientRect = () => { rectCalls.push('head'); return opts.headRect || rect(20, 200, 300, 22); };
+  const group = new El('li', 'au-do-group', { 'data-do-id': 'g1' }).add(head);
+  const spawn = callRow('agent.spawn_batch', '{"agents":[{"prompt":"p"},{"prompt":"q"}]}', 'spawn', 'c1');
+  list.add(group, new El('li', 'au-do-child', { 'data-do-id': 'g1' }).add(spawn.det));
+  const convo = byId(new El('div'), 'convo').add(list);
+  convo.getBoundingClientRect = () => rect(0, 0, W, H);
+  const badge = byId(new El('button', 'sbadge'), 'sbadge');
+  badge.getBoundingClientRect = () => opts.badgeRect || rect(W - 60, H - 30, 40, 20);
+  root.add(convo, badge);
+  let convlive = null;
+  if (opts.anchorRect) {
+    const spin = new El('span', 'spin');
+    spin.getBoundingClientRect = () => opts.anchorRect;
+    convlive = byId(new El('div'), 'r-convlive').add(new El('div', 'clive').add(new El('div', 'activity').add(spin)));
+    root.add(convlive);
+  }
+  M.scanSpawns([convo], false, null);
+  const bots = head.querySelector('.d-wsdp-robots');
+  const anims = [];
+  const animate = (name) => (frames, timing) => {
+    const an = { name, frames, timing, cancelled: false, onfinish: null, oncancel: null,
+      cancel() { this.cancelled = true; if (this.oncancel) this.oncancel(); } };
+    anims.push(an);
+    return an;
+  };
+  badge.animate = animate('badge');
+  head.animate = animate('head');
+  if (bots) bots.animate = animate('bots');
+  const rec = canvasRecorder();
+  const canvas = { getContext: () => rec.ctx, getBoundingClientRect: () => rect(0, 0, W, H), hidden: true, width: 0, height: 0 };
+  const eng = M.mount({
+    doc, win: { devicePixelRatio: 1 }, root, convo, canvas, convlive,
+    enabled: true, hidden: false, convoVisible: true,
+    requestAnimationFrame: () => 0, cancelAnimationFrame() {}, rng: seeded(opts.seed || 3), now: () => 1000,
+  });
+  const fly = (seconds) => {
+    for (let t = 0; t < seconds; t += 1 / 60) { rec.frame(); eng.stepFrame(1 / 60); }
+  };
+  const emit = (t) => (listeners[t] || []).forEach((fn) => fn({}));
+  return { M, root, eng, group, head, bots, badge, anims, timers, rec, rectCalls, fly, emit, W, H };
+}
+
+// Butterfly passes per frame: halo (all four wings, 8 curves), forewings and
+// hindwings (4 curves each, filled and edge-stroked).
+function butterflyPasses(frame) {
+  const out = [];
+  frame.strokes.forEach((s, i) => {
+    if (segs(s, 'C') !== 8) return;
+    const fore = frame.strokes[i + 1], hind = frame.strokes[i + 2];
+    if (fore && hind && segs(fore, 'C') === 4 && segs(hind, 'C') === 4) out.push({ halo: s, fore, hind, body: frame.strokes[i + 3], antennae: frame.strokes[i + 4] });
+  });
+  return out;
+}
+
+test('spawn butterfly: distinct forewing/hindwing silhouette, body and antennae, inside the canvas', () => {
+  const f = spawnFixture({ W: 400, H: 300 });
+  assert.equal(f.eng.spawnFX(f.group, 'b', { count: 3 }), true);
+  f.fly(2.6);
+  let seen = 0;
+  f.rec.frames.forEach((frame) => {
+    frame.points.forEach(([x, y]) => {
+      assert.ok(Number.isFinite(x) && Number.isFinite(y), 'finite draw point');
+      assert.ok(x >= 0 && x <= f.W && y >= 0 && y <= f.H, 'draw point inside canvas: ' + x + ',' + y);
+    });
+    butterflyPasses(frame).forEach((b) => {
+      seen++;
+      assert.notEqual(rgbOf(b.fore.style), rgbOf(b.hind.style), 'forewing and hindwing edges differ');
+      // Along the body axis (independent of the flap, which only scales the
+      // wing normal): forewings reach ahead of the thorax, hindwings trail
+      // behind it, and the forewings are the longer pair.
+      assert.equal(segs(b.body, 'L'), 1, 'body stroke');
+      const fore = axial(b.fore.path, b.body), hind = axial(b.hind.path, b.body);
+      assert.ok(fore.mean < 0 && hind.mean > 0, 'forewings ahead, hindwings behind');
+      assert.ok(fore.max - fore.min > (hind.max - hind.min) * 1.1, 'forewings are the longer pair');
+      assert.equal(segs(b.antennae, 'Q'), 2, 'two antennae');
+    });
+    // Wings are filled bezier outlines, never ellipse/circle blobs.
+    frame.fills.filter((s) => segs(s, 'C') === 4).forEach((s) => assert.equal(segs(s, 'A'), 0));
+  });
+  assert.ok(seen > 60, 'butterflies drawn over the flight: ' + seen);
+  assert.equal(f.eng.getState().spawnFx.length, 0, 'flight retires after landing');
+});
+
+test('spawn butterfly: a cramped canvas with an edge badge still keeps every draw inside', () => {
+  const f = spawnFixture({ W: 220, H: 120, badgeRect: { left: 205, top: 0, width: 30, height: 18, right: 235, bottom: 18 }, headRect: { left: 0, top: 96, width: 200, height: 22, right: 200, bottom: 118 } });
+  assert.equal(f.eng.spawnFX(f.group, 'c', { count: 4 }), true);
+  f.fly(3);
+  let n = 0;
+  f.rec.frames.forEach((frame) => frame.points.forEach(([x, y]) => {
+    n++;
+    assert.ok(x >= 0 && x <= f.W && y >= 0 && y <= f.H, 'inside: ' + x + ',' + y);
+  }));
+  assert.ok(n > 0);
+});
+
+test('spawn butterfly: dark and light themes use distinct neon edge tones', () => {
+  const edges = (theme) => {
+    const f = spawnFixture({ theme });
+    f.eng.spawnFX(f.group, 'b', { count: 1 });
+    f.fly(1.2);
+    const set = new Set();
+    f.rec.frames.forEach((frame) => butterflyPasses(frame).forEach((b) => { set.add(rgbOf(b.fore.style)); set.add(rgbOf(b.hind.style)); }));
+    return set;
+  };
+  const dark = edges('dark'), light = edges('light');
+  assert.equal(dark.size, 2);
+  assert.equal(light.size, 2);
+  dark.forEach((c) => assert.ok(!light.has(c), 'light theme does not reuse dark edge ' + c));
+  // Light edges stay dark and saturated so the neon reads on a pale surface.
+  light.forEach((c) => {
+    const [r, g, b] = c.replace(/^rgba\(/, '').split(',').map(Number);
+    assert.ok((r * 299 + g * 587 + b * 114) / 1000 < 110, 'light-theme edge is dark: ' + c);
+  });
+});
+
+test('spawn butterfly: body follows the flight direction', () => {
+  const f = spawnFixture({});
+  f.eng.spawnFX(f.group, 'b', { count: 1 });
+  f.fly(1.3);
+  const bodies = [];
+  f.rec.frames.forEach((frame) => {
+    const b = butterflyPasses(frame)[0];
+    if (!b) return;
+    const [m, l] = b.body.path; // head end, then tail end
+    const ax = m[1] - l[1], ay = m[2] - l[2], len = Math.hypot(ax, ay);
+    bodies.push({ cx: m[1] - (ax / len) * len * (.78 / 1.68), cy: m[2] - (ay / len) * len * (.78 / 1.68), ax: ax / len, ay: ay / len });
+  });
+  const cos = [];
+  for (let i = 1; i < bodies.length; i++) {
+    const dx = bodies[i].cx - bodies[i - 1].cx, dy = bodies[i].cy - bodies[i - 1].cy, d = Math.hypot(dx, dy);
+    if (d > .5) cos.push((dx * bodies[i].ax + dy * bodies[i].ay) / d);
+  }
+  cos.sort((a, b) => a - b);
+  assert.ok(cos.length > 20);
+  assert.ok(cos[Math.floor(cos.length / 2)] > .8, 'median heading alignment ' + cos[Math.floor(cos.length / 2)]);
+});
+
+test('spawn butterfly: wing flap is eased, asymmetric, jittered per flight and visible over time', () => {
+  const { M } = loadMotion();
+  const vals = [];
+  for (let i = 0; i <= 200; i++) vals.push(M.butterflyWingFlap(i / 200));
+  vals.forEach((v) => assert.ok(v >= .18 - 1e-9 && v <= 1 + 1e-9));
+  assert.ok(Math.abs(M.butterflyWingFlap(0) - 1) < 1e-9, 'open at the top of the stroke');
+  assert.ok(Math.abs(M.butterflyWingFlap(.34) - .18) < 1e-9, 'folded at the end of the downstroke');
+  assert.ok(Math.abs(M.butterflyWingFlap(.25) - M.butterflyWingFlap(.75)) > .1, 'not a symmetric sine');
+  const a = M.butterflyFlight(seeded(5), 0), b = M.butterflyFlight(seeded(6), 0);
+  assert.ok(a.wing.flap >= 5.4 && a.wing.flap <= 7.4 && a.wing.jitter > 0);
+  assert.notEqual(a.wing.flap, b.wing.flap, 'each flight beats at its own rate');
+  assert.notEqual(M.butterflyBeat(.5, a.wing).toFixed(4), M.butterflyBeat(.5, b.wing).toFixed(4));
+
+  // Drawn: the forewing tip span (2 * 1.02 * flap * size) swings over the flight.
+  const f = spawnFixture({});
+  f.eng.spawnFX(f.group, 'b', { count: 1 });
+  const flaps = [];
+  for (let i = 0; i < 80; i++) {
+    f.rec.frame();
+    f.eng.stepFrame(1 / 60);
+    const t = (i + 1) / 60;
+    const pass = butterflyPasses(f.rec.cur)[0];
+    if (!pass || t < .3 || t > 1.15) continue;
+    const C = pass.fore.path.filter((p) => p[0] === 'C');
+    flaps.push(Math.hypot(C[0][5] - C[2][5], C[0][6] - C[2][6]) / (2 * 1.02 * 7.5));
+  }
+  assert.ok(flaps.length > 30);
+  assert.ok(Math.min(...flaps) < .45 && Math.max(...flaps) > .9, 'flap range ' + Math.min(...flaps) + '..' + Math.max(...flaps));
+});
+
+test('spawn FX: the live anchor is measured before spawn geometry on the first frame', () => {
+  const anchorRect = { left: 120, top: 140, width: 10, height: 10, right: 130, bottom: 150 };
+  const f = spawnFixture({ anchorRect });
+  f.eng.spawnFX(null, 'b', { count: 1 });
+  f.rec.frame();
+  f.eng.stepFrame(1 / 60);
+  const arcs = f.rec.cur.strokes.flatMap((s) => s.path.filter((p) => p[0] === 'A'));
+  assert.ok(arcs.some((p) => Math.abs(p[1] - 125) < .5 && Math.abs(p[2] - 145) < .5), 'launch ring at the anchor on frame one');
+  assert.equal(f.eng.getState().anchorX, 125);
+});
+
+test('spawn pulses animate transform/opacity only', () => {
+  const f = spawnFixture({});
+  ['a', 'b', 'c'].forEach((p) => assert.equal(f.eng.spawnFX(f.group, p, { count: 1 }), true));
+  assert.equal(f.anims.length, 6, 'one #sbadge and one row pulse per spawn');
+  assert.ok(f.anims.some((a) => a.name === 'bots'), 'B pulses the robot badges');
+  f.anims.forEach((a) => a.frames.forEach((k) => Object.keys(k).forEach((prop) => {
+    assert.ok(['transform', 'opacity', 'offset', 'easing'].includes(prop), a.name + ' animates ' + prop);
+  })));
+  assert.ok(!/boxShadow|backgroundColor/.test(motionSrc), 'no paint-property keyframes');
+});
+
+test('spawn pulses are retained and cancelled on resetSpawns, hide and pause', () => {
+  const f = spawnFixture({});
+  f.eng.spawnFX(f.group, 'b', { count: 2 });
+  assert.equal(f.eng.getState().spawnAnims, 2);
+  f.anims[0].onfinish();
+  assert.equal(f.eng.getState().spawnAnims, 1, 'a finished pulse is released');
+  f.M.resetSpawns();
+  assert.ok(f.anims[1].cancelled, 'reset cancels the live pulse');
+  assert.equal(f.eng.getState().spawnAnims, 0);
+  assert.equal(f.eng.getState().spawnFx.length, 0, 'reset drops in-flight butterflies');
+
+  f.eng.spawnFX(f.group, 'a', { count: 1 });
+  f.eng.setHidden(true);
+  assert.ok(f.anims.slice(2).every((a) => a.cancelled), 'hide cancels');
+  assert.equal(f.eng.getState().spawnAnims, 0);
+  f.eng.setHidden(false);
+
+  f.eng.spawnFX(f.group, 'c', { count: 1 });
+  const live = f.anims.slice(4);
+  assert.equal(live.length, 2);
+  f.root.setAttribute('data-animation-paused', '');
+  f.emit('ws-page-visibility');
+  assert.ok(live.every((a) => a.cancelled), 'activity pause cancels');
+  assert.equal(f.eng.getState().hidden, true, 'pause suspends the engine');
+  assert.equal(f.eng.spawnFX(f.group, 'b', { count: 1 }), false);
+  assert.equal(f.eng.spawnBlockReason(), 'paused');
+
+  f.root.removeAttribute('data-animation-paused');
+  f.emit('ws-page-visibility');
+  f.eng.spawnFX(f.group, 'b', { count: 1 });
+  const last = f.anims.slice(-2);
+  f.M.unmount();
+  assert.ok(last.every((a) => a.cancelled), 'destroy cancels');
+});
+
+function layoutQueue() {
+  const q = { reads: [], writes: [], cancelled: [] };
+  q.window = {
+    innerHeight: 800,
+    wsReadPhase(fn, job) { q.reads.push({ fn, job }); return { queued: true, cancel() {} }; },
+    wsWritePhase(fn, job) { q.writes.push({ fn, job }); return { queued: true, cancel() {} }; },
+    wsLayoutScheduler: { cancelOwner(o) { q.cancelled.push(o); } },
+  };
+  q.flush = () => {
+    const r = q.reads.splice(0);
+    r.forEach((j) => j.fn());
+    const w = q.writes.splice(0);
+    w.forEach((j) => j.fn());
+  };
+  return q;
+}
+
+test('previewSpawnFX measures the target in the read phase, never synchronously', () => {
+  const q = layoutQueue();
+  const f = spawnFixture({ window: q.window });
+  const results = [];
+  const r = f.M.previewSpawnFX('b', { count: 3 }, (res) => results.push(res));
+  assert.equal(r.pending, true);
+  assert.deepEqual(f.rectCalls, [], 'no synchronous getBoundingClientRect');
+  assert.equal(results.length, 0);
+  assert.equal(q.reads.length, 1);
+  assert.equal(q.reads[0].job.owner, 'conv-motion-preview');
+
+  const reads = q.reads.splice(0);
+  reads.forEach((j) => j.fn());
+  assert.deepEqual(f.rectCalls, ['head'], 'measured in the read phase');
+  assert.equal(results.length, 0, 'applied only in the write phase');
+  assert.equal(q.writes.length, 1);
+  q.writes.splice(0).forEach((j) => j.fn());
+  assert.equal(results.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(results[0])), { ok: true, reason: '', target: 'group', count: 3 });
+  assert.equal(f.eng.getState().spawnFx.length, 1);
+
+  // Without a scheduler the latest row is used unmeasured.
+  const g = spawnFixture({});
+  const sync = g.M.previewSpawnFX('a', null, () => {});
+  assert.equal(sync.ok, true);
+  assert.equal(sync.target, 'group');
+  assert.deepEqual(g.rectCalls, []);
+  const pre = motionSrc.slice(motionSrc.indexOf('function latestDoGroup('), motionSrc.indexOf('w.wsReadPhase(function () {'));
+  assert.ok(pre.length > 0 && !/getBoundingClientRect/.test(pre), 'no rect read before the read phase');
+});
+
+test('preview robot badges: robotPreviewTimer clears and restores on resetSpawns and hide', () => {
+  const q = layoutQueue();
+  const f = spawnFixture({ window: q.window });
+  const real = f.bots;
+  const preview = () => f.head.querySelector('.d-wsdp-robots[data-wsdp-preview]');
+  f.M.previewSpawnFX('b', { count: 3 }, () => {});
+  q.flush();
+  assert.ok(preview(), 'preview cluster shown');
+  assert.equal(preview().querySelectorAll('.d-wsdp-robot').length, 3);
+  assert.equal(real.hidden, true);
+  assert.equal(f.timers.size, 1, 'restore timer armed');
+
+  f.M.resetSpawns();
+  assert.equal(f.timers.size, 0, 'reset clears robotPreviewTimer');
+  assert.equal(preview(), null, 'preview cluster removed');
+  assert.equal(real.hidden, false, 'real cluster restored');
+  assert.ok(q.cancelled.includes('conv-motion-preview'), 'pending scheduler jobs cancelled');
+
+  f.M.previewSpawnFX('b', { count: 4 }, () => {});
+  q.flush();
+  assert.equal(f.timers.size, 1);
+  f.eng.setHidden(true);
+  assert.equal(f.timers.size, 0, 'hide clears robotPreviewTimer');
+  assert.equal(preview(), null);
+  assert.equal(real.hidden, false);
+});
+
+test('a pending preview measurement reports cancelled and never applies after reset', () => {
+  const q = layoutQueue();
+  const f = spawnFixture({ window: q.window });
+  const results = [];
+  f.M.previewSpawnFX('b', null, (r) => results.push(r));
+  f.M.resetSpawns();
+  assert.equal(results.length, 1);
+  assert.equal(results[0].reason, 'cancelled');
+  q.flush();
+  assert.equal(results.length, 1, 'the stale write phase does not apply');
+  assert.equal(f.eng.getState().spawnFx.length, 0);
 });

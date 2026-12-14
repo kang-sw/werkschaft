@@ -327,7 +327,9 @@
 :root[data-wsdp-preset="c"] .d-wsdp-chip { display: none; }
 :root[data-wsdp-preset="c"] .au-calls > li[data-wsdp-spawn] > .d-wsdp-cards:not(:empty) { display: flex; }
 
-/* Dev-only ws/do preview switcher (remove with the prototype) */
+/* Dev-only ws/do preview switcher (remove with the prototype)
+   PHASE 2: remove WsDoPreviewDev - these .d-wsdp-dev* rules, and keep only
+   the owner-selected preset block above. */
 /* Docked in the #conv-gal header strip right of the gallery dots (fixed
    top-left fallback), clear of #shell-bottom, the Live source link and the
    board header; z-index above .au-scrim (66) and audit windows so presets

@@ -422,7 +422,7 @@
       var mql = opts.reducedMotionMedia || (win && win.matchMedia ? win.matchMedia("(prefers-reduced-motion: reduce)") : null);
       var reducedMotion = !!(mql && mql.matches);
       var enabled = opts.enabled !== undefined ? !!opts.enabled : (typeof extraMotion !== "undefined" ? !!extraMotion : rt?.getAttribute("data-extra-motion") !== "off");
-      var hidden = opts.hidden !== undefined ? !!opts.hidden : (!!(d && d.hidden) || (typeof shHidden !== "undefined" && !!shHidden));
+      var hidden = opts.hidden !== undefined ? !!opts.hidden : (!!(d && d.hidden) || (typeof shHidden !== "undefined" && !!shHidden) || isAnimationPaused());
       var returnSettleMs = typeof opts.returnSettleMs === "number" && opts.returnSettleMs >= 0 ? opts.returnSettleMs : 1500;
       var returnQuietUntil = 0;
       var stale = false;
@@ -583,6 +583,11 @@
         state.swayTrail.length = 0;
         state.swayWeave.length = 0;
         state.popIn = null;
+        // Spawn WAAPI pulses, the preview robot-badge timer and a pending
+        // preview measurement die with the canvas particles (hide, pause,
+        // stale, disable, reduced motion, destroy).
+        cancelSpawnAnims();
+        cancelSpawnPreview();
       }
 
       function isReturnSettling(now) {
@@ -773,13 +778,26 @@
         if (!isConvoShown()) return "convo-hidden";
         return "";
       }
-      function spawnTone(alpha) {
-        var light = getPalette() === PALETTES.light;
-        return (light ? "rgba(98,86,214," : "rgba(160,148,255,") + alpha + ")";
-      }
+      // Every spawn WAAPI pulse is retained here until it finishes, so hide,
+      // pause, reset, conversation switch and destroy can cancel it.
+      // Keyframes animate transform/opacity only (compositor-only motion).
+      var spawnAnims = new Set();
       function oneShot(el, frames, timing) {
         if (!el || typeof el.animate !== "function") return null;
-        try { return el.animate(frames, timing); } catch (e) { return null; }
+        var anim = null;
+        try { anim = el.animate(frames, timing); } catch (e) { return null; }
+        if (!anim) return null;
+        spawnAnims.add(anim);
+        var drop = function () { spawnAnims.delete(anim); };
+        anim.onfinish = drop;
+        anim.oncancel = drop;
+        return anim;
+      }
+      function cancelSpawnAnims() {
+        if (!spawnAnims.size) return;
+        var live = Array.from(spawnAnims);
+        spawnAnims.clear();
+        live.forEach(function (a) { try { a.cancel(); } catch (e) { /* already gone */ } });
       }
       function pulseSpawnBadge(preset, delayMs) {
         if (spawnBlockReason()) return false;
@@ -787,10 +805,10 @@
         if (!badge || badge.hidden) return false;
         preset = spawnPresetOf(preset);
         var frames = preset === "a"
-          ? [{ opacity: 1, boxShadow: "0 0 0 0 " + spawnTone(0) }, { opacity: .62, boxShadow: "0 0 0 4px " + spawnTone(.22), offset: .4 }, { opacity: 1, boxShadow: "0 0 0 0 " + spawnTone(0) }]
+          ? [{ opacity: 1, transform: "scale(1)" }, { opacity: .62, transform: "scale(1.04)", offset: .4 }, { opacity: 1, transform: "scale(1)" }]
           : preset === "c"
           ? [{ transform: "scale(1)" }, { transform: "scale(1.24)", offset: .28 }, { transform: "scale(.95)", offset: .62 }, { transform: "scale(1)" }]
-          : [{ transform: "scale(1)", boxShadow: "0 0 0 0 " + spawnTone(.55) }, { transform: "scale(1.08)", boxShadow: "0 0 0 7px " + spawnTone(0), offset: .55 }, { transform: "scale(1)", boxShadow: "0 0 0 0 " + spawnTone(0) }];
+          : [{ transform: "scale(1)", opacity: 1 }, { transform: "scale(1.1)", opacity: .78, offset: .32 }, { transform: "scale(.98)", opacity: 1, offset: .7 }, { transform: "scale(1)", opacity: 1 }];
         oneShot(badge, frames, { duration: preset === "a" ? 1100 : preset === "c" ? 520 : 760, delay: Math.max(0, delayMs || 0), easing: "cubic-bezier(.22,1,.36,1)" });
         return true;
       }
@@ -803,15 +821,20 @@
         if (!el || !el.querySelector) return el || null;
         return el.querySelector(".au-do-head") || el.querySelector("summary.au-row") || el;
       }
+      // A: the row breathes (opacity); B: the robot badges the butterflies
+      // launch from kick and pop; C: the row hops.
       function pulseSpawnGroup(group, preset) {
         var head = spawnHeadEl(group);
         if (!head) return;
+        var bots = preset === "b" && head.querySelector ? head.querySelector(".d-wsdp-robots:not([hidden])") : null;
         var frames = preset === "a"
-          ? [{ backgroundColor: spawnTone(0) }, { backgroundColor: spawnTone(.16), offset: .3 }, { backgroundColor: spawnTone(0) }]
+          ? [{ opacity: 1 }, { opacity: .55, offset: .3 }, { opacity: 1 }]
           : preset === "c"
           ? [{ transform: "translateY(0)" }, { transform: "translateY(-1.5px)", offset: .3 }, { transform: "translateY(0)" }]
-          : [{ boxShadow: "inset 0 0 0 0 " + spawnTone(0) }, { boxShadow: "inset 3px 0 0 0 " + spawnTone(.95), offset: .18 }, { boxShadow: "inset 3px 0 0 0 " + spawnTone(0) }];
-        oneShot(head, frames, { duration: preset === "c" ? 420 : 950, easing: "cubic-bezier(.22,1,.36,1)" });
+          : bots
+          ? [{ transform: "translateX(0) scale(1)", opacity: 1 }, { transform: "translateX(2px) scale(1.12)", opacity: .7, offset: .18 }, { transform: "translateX(0) scale(1)", opacity: 1 }]
+          : [{ transform: "translateX(0)" }, { transform: "translateX(3px)", offset: .18 }, { transform: "translateX(0)" }];
+        oneShot(bots || head, frames, { duration: preset === "c" ? 420 : 950, easing: "cubic-bezier(.22,1,.36,1)" });
       }
       // Play one spawn effect. target is a spawning ws/do li (grouped or
       // flat); null anchors on the live activity spinner when it is visible
@@ -908,11 +931,28 @@
         }
       }
       function easeOut(u) { return 1 - Math.pow(1 - clamp(u, 0, 1), 3); }
+      // Light theme neon keeps darker, saturated edges and a fainter halo so
+      // the butterfly does not wash out on a pale surface.
+      var SPAWN_COLORS = {
+        light: {
+          violet: [98, 86, 214], blue: [45, 105, 214], hi: [176, 164, 250], spark: [190, 112, 32],
+          wing: {
+            edge: [74, 32, 196], hindEdge: [176, 20, 124], fill: [124, 92, 246], hindFill: [214, 92, 196],
+            glow: [92, 60, 230], body: [36, 22, 84], core: [124, 92, 246],
+            glowAlpha: .2, glowWidth: 3, fillAlpha: .3, edgeWidth: 1.25
+          }
+        },
+        dark: {
+          violet: [168, 152, 255], blue: [112, 172, 255], hi: [232, 226, 255], spark: [255, 204, 128],
+          wing: {
+            edge: [118, 240, 255], hindEdge: [255, 128, 236], fill: [150, 128, 255], hindFill: [214, 120, 255],
+            glow: [150, 200, 255], body: [244, 240, 255], core: [255, 255, 255],
+            glowAlpha: .3, glowWidth: 3.6, fillAlpha: .38, edgeWidth: 1.1
+          }
+        }
+      };
       function spawnColors() {
-        var light = getPalette() === PALETTES.light;
-        return light
-          ? { violet: [98, 86, 214], blue: [45, 105, 214], hi: [176, 164, 250], spark: [190, 112, 32] }
-          : { violet: [168, 152, 255], blue: [112, 172, 255], hi: [232, 226, 255], spark: [255, 204, 128] };
+        return getPalette() === PALETTES.light ? SPAWN_COLORS.light : SPAWN_COLORS.dark;
       }
       function ringAt(c, x, y, r, width, col, alpha) {
         if (alpha <= .01 || r <= 0) return;
@@ -934,10 +974,80 @@
         if (preset === "c") return { tail: colors.blue, lead: colors.hi, head: colors.spark, alpha: .95 };
         return { tail: colors.violet, lead: colors.blue, head: colors.hi, alpha: 1 };
       }
-      // One butterfly swoop: a tapered ribbon trail with alpha falloff, a
-      // glowing head with two wing strokes flickering at ~10 Hz along the
-      // tangent normal, then a landing ring (or a tiny dissolve when the
-      // badge sits outside the canvas).
+      // Traces one wing outline (a BFLY_* shape) of a butterfly centered at
+      // (cx, cy) heading along the unit vector (ax, ay). Unit-space x spans
+      // the wing normal (-ay, ax), scaled by side (+1/-1) and the flap's
+      // apparent width; -y runs along the heading. Affine, so transformed
+      // bezier control points trace the exact transformed outline.
+      function traceWing(c, shape, side, flap, S, cx, cy, ax, ay) {
+        var kx = side * flap * S, nx = -ay, ny = ax;
+        c.moveTo(cx + shape[0] * kx * nx - shape[1] * S * ax, cy + shape[0] * kx * ny - shape[1] * S * ay);
+        for (var i = 2; i + 5 < shape.length; i += 6) {
+          c.bezierCurveTo(
+            cx + shape[i] * kx * nx - shape[i + 1] * S * ax, cy + shape[i] * kx * ny - shape[i + 1] * S * ay,
+            cx + shape[i + 2] * kx * nx - shape[i + 3] * S * ax, cy + shape[i + 2] * kx * ny - shape[i + 3] * S * ay,
+            cx + shape[i + 4] * kx * nx - shape[i + 5] * S * ax, cy + shape[i + 4] * kx * ny - shape[i + 5] * S * ay);
+        }
+        c.closePath();
+      }
+      // One fluttering neon butterfly: a soft halo stroke under every wing,
+      // filled forewings and hindwings with crisp edge strokes in two neon
+      // tones, then the body, antennae and a bright thorax core. flap and
+      // hindFlap are apparent wing widths (0..1] around the body axis.
+      function drawButterfly(c, cx, cy, ax, ay, S, flap, hindFlap, wing, A) {
+        if (A <= .01 || S <= 0) return;
+        c.lineJoin = "round";
+        c.beginPath();
+        traceWing(c, BFLY_FORE, 1, flap, S, cx, cy, ax, ay);
+        traceWing(c, BFLY_FORE, -1, flap, S, cx, cy, ax, ay);
+        traceWing(c, BFLY_HIND, 1, hindFlap, S, cx, cy, ax, ay);
+        traceWing(c, BFLY_HIND, -1, hindFlap, S, cx, cy, ax, ay);
+        c.lineWidth = wing.glowWidth;
+        c.strokeStyle = rgba(wing.glow, wing.glowAlpha * A);
+        c.stroke();
+
+        c.beginPath();
+        traceWing(c, BFLY_FORE, 1, flap, S, cx, cy, ax, ay);
+        traceWing(c, BFLY_FORE, -1, flap, S, cx, cy, ax, ay);
+        c.fillStyle = rgba(wing.fill, wing.fillAlpha * A);
+        c.fill();
+        c.lineWidth = wing.edgeWidth;
+        c.strokeStyle = rgba(wing.edge, .95 * A);
+        c.stroke();
+
+        c.beginPath();
+        traceWing(c, BFLY_HIND, 1, hindFlap, S, cx, cy, ax, ay);
+        traceWing(c, BFLY_HIND, -1, hindFlap, S, cx, cy, ax, ay);
+        c.fillStyle = rgba(wing.hindFill, wing.fillAlpha * A);
+        c.fill();
+        c.lineWidth = wing.edgeWidth;
+        c.strokeStyle = rgba(wing.hindEdge, .92 * A);
+        c.stroke();
+
+        // Body along the heading, antennae curling forward from the head.
+        var nx = -ay, ny = ax, hx = cx + ax * .78 * S, hy = cy + ay * .78 * S;
+        c.beginPath();
+        c.moveTo(hx, hy);
+        c.lineTo(cx - ax * .9 * S, cy - ay * .9 * S);
+        c.lineWidth = 1.6;
+        c.strokeStyle = rgba(wing.body, .95 * A);
+        c.stroke();
+        c.beginPath();
+        for (var side = -1; side <= 1; side += 2) {
+          c.moveTo(hx, hy);
+          c.quadraticCurveTo(
+            cx + nx * side * .08 * S + ax * 1.22 * S, cy + ny * side * .08 * S + ay * 1.22 * S,
+            cx + nx * side * .36 * S + ax * 1.36 * S, cy + ny * side * .36 * S + ay * 1.36 * S);
+        }
+        c.lineWidth = .8;
+        c.strokeStyle = rgba(wing.edge, .85 * A);
+        c.stroke();
+        dotAt(c, cx + ax * .2 * S, cy + ay * .2 * S, 1.3, wing.core, .9 * A);
+      }
+      // One butterfly swoop: a tapered ribbon trail with alpha falloff, the
+      // fluttering neon butterfly oriented along the flight tangent, then a
+      // landing ring (or a tiny dissolve when the badge sits outside the
+      // canvas).
       function drawSwoop(c, fx, sw, tone) {
         var tau = fx.t - sw.delay, path = sw.path, dur = sw.dur || BUTTERFLY_DUR, fl = sw.flutter, wing = sw.wing;
         if (tau < 0 || !path || !(path.len > 0)) return;
@@ -962,22 +1072,20 @@
           }
         }
         if (u < 1) {
-          // Wing beat at the flight's own rate; the glow breathes at half
-          // that, so brightness and size never pulse in lockstep.
-          var h = flutterPoint(path, p, fl), nx = -h.ay, ny = h.ax;
-          var hz = wing ? wing.hz : 10, ph = wing ? wing.phase : 0, br = wing ? wing.breathe : .6;
-          var beat = Math.sin(tau * Math.PI * 2 * hz + ph), breath = Math.sin(tau * Math.PI * hz + ph * .5);
-          var span = 4.2 + 1.8 * beat;
-          dotAt(c, h.x, h.y, 6.5 + 1.4 * br * breath, tone.head, (.16 + .05 * br * breath) * A);
-          c.lineWidth = 1.2 + .25 * (beat + 1);
-          c.strokeStyle = rgba(tone.lead, (.7 + .12 * beat) * A);
-          for (var sgn = -1; sgn <= 1; sgn += 2) {
-            c.beginPath();
-            c.moveTo(h.x - h.ax * .6, h.y - h.ay * .6);
-            c.lineTo(h.x + nx * span * sgn - h.ax * 2.4, h.y + ny * span * sgn - h.ay * 2.4);
-            c.stroke();
-          }
-          dotAt(c, h.x, h.y, 2.4, tone.head, (.87 + .08 * breath) * A);
+          // The butterfly emerges small from the robot badges, flies full
+          // size, and folds slightly smaller as it dives into #sbadge. Its
+          // heading banks a little around the flight tangent.
+          var h = flutterPoint(path, p, fl);
+          var ph = wing ? wing.phase : 0;
+          var S = BFLY_SIZE * (.55 + .45 * easeOut(u / .12)) * (u > .9 ? 1 - .35 * (u - .9) / .1 : 1);
+          var bank = .12 * Math.sin(tau * 2.3 + ph), cb = Math.cos(bank), sb = Math.sin(bank);
+          var hax = h.ax * cb - h.ay * sb, hay = h.ax * sb + h.ay * cb;
+          var beat = butterflyBeat(tau, wing);
+          // Keep every wingtip, antenna and halo inside the canvas.
+          var R = BFLY_EXTENT * S + 2;
+          var bx = state.W > 2 * R ? clamp(h.x, R, state.W - R) : h.x;
+          var by = state.H > 2 * R ? clamp(h.y, R, state.H - R) : h.y;
+          drawButterfly(c, bx, by, hax, hay, S, butterflyWingFlap(beat), butterflyWingFlap(beat - .07), spawnColors().wing, A);
           return;
         }
         var ex = path.xs[path.xs.length - 1], ey = path.ys[path.ys.length - 1];
@@ -987,7 +1095,8 @@
         }
         for (var j = 0; j < 5; j++) {
           var ang = Math.PI + (j + .5) * Math.PI / 5, rr = 3 + 9 * easeOut(land);
-          dotAt(c, ex + Math.cos(ang) * rr, ey + Math.sin(ang) * rr, 1.2, tone.head, (1 - land) * .7 * tone.alpha);
+          // The badge sits off-canvas here, so keep the dissolve inside.
+          dotAt(c, clamp(ex + Math.cos(ang) * rr, 1.2, Math.max(1.2, state.W - 1.2)), clamp(ey + Math.sin(ang) * rr, 1.2, Math.max(1.2, state.H - 1.2)), 1.2, tone.head, (1 - land) * .7 * tone.alpha);
         }
       }
       function drawSpawnSparks(c, fx, u, colors) {
@@ -1054,10 +1163,21 @@
         var spinEl = actEl && actEl.querySelector ? actEl.querySelector(".spin") : null;
         var anchorRect = spinEl && spinEl.getBoundingClientRect ? spinEl.getBoundingClientRect() : (actEl && actEl.getBoundingClientRect ? actEl.getBoundingClientRect() : null);
 
+        // The anchor comes first, against this pass's measured height:
+        // measureSpawnFx falls back to it when no spawning row is on screen.
+        if (anchorRect && anchorRect.width > 0) {
+          state.anchorX = anchorRect.left + anchorRect.width * 0.5 - baseRect.left;
+          state.anchorY = anchorRect.top + anchorRect.height * 0.5 - baseRect.top;
+          state.anchorVisible = state.anchorY > -40 && state.anchorY < h + 40;
+        } else {
+          state.anchorVisible = false;
+        }
+
         measureEntries(baseRect);
         measureSpawnFx(baseRect);
 
-        // Apply canvas backing resize only when dimensions changed.
+        // Writes last: apply the canvas backing resize only when dimensions
+        // changed, after every read above.
         if (w > 0 && h > 0 && (state.W !== w || state.H !== h || state.dpr !== dpr)) {
           state.W = w;
           state.H = h;
@@ -1065,14 +1185,6 @@
           canvas.width = Math.round(w * dpr);
           canvas.height = Math.round(h * dpr);
           if (ctx && ctx.setTransform) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        }
-
-        if (anchorRect && anchorRect.width > 0) {
-          state.anchorX = anchorRect.left + anchorRect.width * 0.5 - baseRect.left;
-          state.anchorY = anchorRect.top + anchorRect.height * 0.5 - baseRect.top;
-          state.anchorVisible = state.anchorY > -40 && state.anchorY < state.H + 40;
-        } else {
-          state.anchorVisible = false;
         }
       }
 
@@ -1511,8 +1623,10 @@
         if (e && e.detail && typeof e.detail.enabled === "boolean") setEnabled(e.detail.enabled);
       }
 
+      // The page-visibility pause (:root[data-animation-paused], announced by
+      // ws-page-visibility) suspends motion like a hidden tab does.
       function handleVisibilityEvent() {
-        setHidden(!!(d && d.hidden) || (typeof shHidden !== "undefined" && !!shHidden));
+        setHidden(!!(d && d.hidden) || (typeof shHidden !== "undefined" && !!shHidden) || isAnimationPaused());
       }
 
       function handleReducedMotionChange(e) {
@@ -1550,6 +1664,12 @@
         pulseSpawnBadge: pulseSpawnBadge,
         spawnBlockReason: spawnBlockReason,
         lastSpawnFxAt: function () { return spawnFxLastAt; },
+        // Drops in-flight spawn butterflies and their WAAPI pulses (reset).
+        cancelSpawnFx: function () {
+          cancelSpawnAnims();
+          state.spawnFx.length = 0;
+          ensureLoop();
+        },
         syncEntries: syncEntries,
         observe: observe,
         syncFromDOM: syncFromDOM,
@@ -1580,6 +1700,7 @@
             impacts: state.impacts.length,
             popups: state.popups.slice(),
             spawnFx: state.spawnFx.map(function (fx) { return fx.preset; }),
+            spawnAnims: spawnAnims.size,
             anchorX: state.anchorX,
             anchorY: state.anchorY,
             canvasHidden: canvas ? !!canvas.hidden : true
@@ -1607,6 +1728,37 @@
     var BUTTERFLY_DELAY_MAX = .22;
     var BUTTERFLY_MAX = 4;
     var BUTTERFLY_LAND = .4;
+    // Butterfly silhouette in unit body space (head toward -y, right wings
+    // toward +x, mirrored for the left): one closed cubic-bezier outline per
+    // wing, [x0, y0, (c1x, c1y, c2x, c2y, x, y) x2]. Forewings are the large
+    // pointed upper pair, hindwings the smaller rounded lower pair; their
+    // roots meet at the body, so the notch between them reads at any flap.
+    var BFLY_FORE = [.06, -.12, .26, -.92, .98, -1.1, 1.02, -.62, 1.05, -.3, .62, -.02, .07, .04];
+    var BFLY_HIND = [.07, .1, .55, .02, .86, .36, .66, .74, .5, .98, .2, .86, .05, .42];
+    // Farthest unit-space reach of any control point (wingtips, antennae).
+    var BFLY_EXTENT = 1.5;
+    // Half-wingspan in px at full size.
+    var BFLY_SIZE = 7.5;
+    // Wing-beat phase in cycles at tau seconds into a flight: the flight's
+    // own flap rate with a slow phase wobble, so the cadence never ticks
+    // like a metronome and no two butterflies beat in sync.
+    function butterflyBeat(tau, wing) {
+      var w = wing || {}, ph = w.phase || 0;
+      return tau * (w.flap || 6.2) + ph / (Math.PI * 2) + (w.jitter || 0) * Math.sin(Math.PI * 2 * (w.jitterHz || 1.3) * tau + ph);
+    }
+    // Apparent wing width (0.18..1) at a beat phase in cycles: a quick
+    // accelerating downstroke folds the wings in the first 34% of a cycle,
+    // then a slower eased upstroke spreads them again (not a sine).
+    function butterflyWingFlap(beat) {
+      var p = beat - Math.floor(beat), k;
+      if (p < .34) {
+        k = Math.pow(p / .34, 1.6);
+      } else {
+        var r = (p - .34) / .66;
+        k = 1 - r * r * (3 - 2 * r);
+      }
+      return 1 - .82 * k;
+    }
     // Monotone cubic Hermite knots [u, progress, slope]: quick lift-off
     // (0..0.30), buoyant hover around the loop crest (0.30..0.62), and an
     // accelerating dive (0.62..1). Every segment meets the Fritsch-Carlson
@@ -1678,7 +1830,7 @@
       // Slopes within the Fritsch-Carlson bound keep progress monotone.
       var knots = [[0, 0, 1.4 * d0], [t1, p1, .7 * Math.min(d0, d1)], [t2, p2, .6 * Math.min(d1, d2)], [1, 1, 1.9 * d2]];
       var crest = r() < .25, side = i ? (i % 2 ? 1 : -1) : 0;
-      return {
+      var flight = {
         dur: lerp(BUTTERFLY_DUR_MIN, BUTTERFLY_DUR_MAX),
         knots: knots,
         v: {
@@ -1689,6 +1841,12 @@
         flutter: { a1: lerp(2.5, 5), f1: lerp(1.6, 2.6), p1: lerp(0, 6.283), a2: lerp(1, 2.5), f2: lerp(3.1, 4.7), p2: lerp(0, 6.283) },
         wing: { hz: lerp(8.5, 11.5), phase: lerp(0, 6.283), breathe: lerp(.4, .9) }
       };
+      // Wing-beat rhythm (butterflyBeat): flap rate in Hz plus a slow phase
+      // wobble. Drawn last so earlier per-seed flight fields keep their draws.
+      flight.wing.flap = lerp(5.4, 7.4);
+      flight.wing.jitter = lerp(.04, .12);
+      flight.wing.jitterHz = lerp(.9, 1.8);
+      return flight;
     }
     // Gap before the next butterfly of a multi-spawn.
     function butterflyGap(rng) {
@@ -2035,56 +2193,118 @@
       if (last && Date.now() - last < 1600) return;
       eng.spawnFX(latestLiveSpawnGroup(), null, { count: n - prev });
     }
+    // Session reset / conversation switch: forget seen spawns and drop any
+    // pending preview measurement, robot-badge preview timer and spawn
+    // WAAPI pulses.
     function resetSpawns() {
       spawnSeen.clear();
       subLast.tree = -1;
       subLast.convlive = -1;
+      cancelSpawnPreview();
+      if (singleton) singleton.cancelSpawnFx();
+    }
+    // PHASE 2: remove WsDoPreviewDev - the preview-only helpers below
+    // (latestDoGroup, previewRobots, previewSpawnFX) exist for its replay.
+    var PREVIEW_OWNER = "conv-motion-preview";
+    var previewGen = 0, previewPending = null;
+    function layoutWin() {
+      return typeof window !== "undefined" && window ? window : null;
     }
     // Latest spawning ws/do li (grouped or flat), preferring one whose row
     // is on screen; null when none exists (the effect then anchors on the
-    // live spinner or #sbadge, never on an unrelated row).
-    function latestDoGroup() {
-      var convo = typeof document !== "undefined" ? document.getElementById("convo") : null;
-      if (!convo) return null;
-      var g = convo.querySelectorAll(".au-calls > li[data-wsdp-spawn]");
-      if (!g.length) return null;
-      var vh = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 0;
-      for (var i = g.length - 1; i >= 0 && vh; i--) {
-        var row = g[i].querySelector(".au-do-head") || g[i].querySelector("summary.au-row");
-        var r = row && row.getBoundingClientRect ? row.getBoundingClientRect() : null;
-        if (r && r.height > 0 && r.top >= 0 && r.bottom <= vh) return g[i];
+    // live spinner or #sbadge, never on an unrelated row). Row geometry is
+    // read in the shared scheduler's read phase and done(li) runs in its
+    // write phase; a newer request or cancelSpawnPreview() drops a pending
+    // one. Without a scheduler it picks the latest row without measuring.
+    function latestDoGroup(done) {
+      var convo = typeof document !== "undefined" && document ? document.getElementById("convo") : null;
+      var g = convo ? convo.querySelectorAll(".au-calls > li[data-wsdp-spawn]") : [];
+      var w = layoutWin();
+      if (!g.length || !w || typeof w.wsReadPhase !== "function" || typeof w.wsWritePhase !== "function") {
+        done(g.length ? g[g.length - 1] : null);
+        return;
       }
-      return g[g.length - 1];
+      var gen = ++previewGen;
+      w.wsReadPhase(function () {
+        var pick = g[g.length - 1], vh = w.innerHeight || 0;
+        for (var i = g.length - 1; i >= 0 && vh; i--) {
+          var row = g[i].querySelector(".au-do-head") || g[i].querySelector("summary.au-row");
+          var r = row && row.getBoundingClientRect ? row.getBoundingClientRect() : null;
+          if (r && r.height > 0 && r.top >= 0 && r.bottom <= vh) { pick = g[i]; break; }
+        }
+        w.wsWritePhase(function () {
+          if (gen !== previewGen) return;
+          done(pick && pick.isConnected !== false ? pick : null);
+        }, { owner: PREVIEW_OWNER, key: "apply" });
+      }, { owner: PREVIEW_OWNER, key: "measure" });
     }
     // Temporarily shows n robot pills on li's cluster, restoring the real
-    // cluster after the swoop (or on the next decoration pass).
-    var robotPreviewTimer = 0;
+    // cluster after the swoop. robotPreviewTimer and its restore are
+    // retained so hide, pause, reset and destroy restore at once.
+    var robotPreviewTimer = 0, robotPreviewRestore = null;
+    function clearRobotPreview() {
+      if (robotPreviewTimer) { clearTimeout(robotPreviewTimer); robotPreviewTimer = 0; }
+      var restore = robotPreviewRestore;
+      robotPreviewRestore = null;
+      if (restore) restore();
+    }
     function previewRobots(li, n) {
       var real = li && li.querySelector ? li.querySelector(".d-wsdp-robots:not([data-wsdp-preview])") : null;
       if (!real || !real.parentNode || typeof setTimeout !== "function") return;
+      clearRobotPreview();
       li.querySelectorAll(".d-wsdp-robots[data-wsdp-preview]").forEach(function (old) { if (old.parentNode) old.parentNode.removeChild(old); });
       var tmp = robotCluster(real.ownerDocument, n, [], false, true);
       real.parentNode.insertBefore(tmp, real);
       real.hidden = true;
-      if (robotPreviewTimer) clearTimeout(robotPreviewTimer);
-      robotPreviewTimer = setTimeout(function () {
-        robotPreviewTimer = 0;
+      robotPreviewRestore = function () {
         if (tmp.parentNode) tmp.parentNode.removeChild(tmp);
         real.hidden = false;
+      };
+      robotPreviewTimer = setTimeout(function () {
+        robotPreviewTimer = 0;
+        clearRobotPreview();
       }, Math.round((BUTTERFLY_DUR_MAX + BUTTERFLY_LAND + (Math.min(n, BUTTERFLY_MAX) - 1) * BUTTERFLY_DELAY_MAX) * 1000) + 600);
+    }
+    // Drops a pending preview measurement (its callback reports
+    // "cancelled") and restores any robot-badge preview.
+    function cancelSpawnPreview() {
+      previewGen++;
+      var w = layoutWin();
+      if (w && w.wsLayoutScheduler && typeof w.wsLayoutScheduler.cancelOwner === "function") w.wsLayoutScheduler.cancelOwner(PREVIEW_OWNER);
+      var pending = previewPending;
+      previewPending = null;
+      if (pending) pending({ ok: false, reason: "cancelled", target: "", count: 0 });
+      clearRobotPreview();
     }
     // Dev preview: replay the exact spawn effect on the latest ws/do group
     // (or the live anchor), under the same motion gates as live spawns.
     // opts.count overrides the row's own agent count and previews that many
-    // robot badges on the row.
-    function previewSpawnFX(preset, opts) {
-      if (!singleton) return { ok: false, reason: "no-engine", target: "", count: 0 };
-      var target = latestDoGroup();
-      var own = target ? parseInt(target.getAttribute("data-wsdp-spawn"), 10) || 1 : 1;
-      var n = opts && opts.count > 0 ? Math.min(9, Math.round(opts.count)) : own;
-      if (target && n !== own) previewRobots(target, n);
-      var ok = singleton.spawnFX(target, preset, { count: n, preview: true });
-      return { ok: ok, reason: ok ? "" : singleton.spawnBlockReason(), target: target ? (target.getAttribute("data-wsdp-flat") ? "row" : "group") : "badge", count: n };
+    // robot badges on the row. The target is measured through the layout
+    // scheduler, so the result arrives through done(result) exactly once;
+    // the return value is that result when it resolved synchronously, else
+    // { pending: true }.
+    function previewSpawnFX(preset, opts, done) {
+      var settled = null;
+      var finish = function (r) {
+        settled = r;
+        if (typeof done === "function") done(r);
+      };
+      if (!singleton) { finish({ ok: false, reason: "no-engine", target: "", count: 0 }); return settled; }
+      var blocked = singleton.spawnBlockReason();
+      if (blocked) { finish({ ok: false, reason: blocked, target: "", count: 0 }); return settled; }
+      if (previewPending) cancelSpawnPreview();
+      previewPending = finish;
+      latestDoGroup(function (target) {
+        if (previewPending !== finish) return;
+        previewPending = null;
+        if (!singleton) { finish({ ok: false, reason: "no-engine", target: "", count: 0 }); return; }
+        var own = target ? parseInt(target.getAttribute("data-wsdp-spawn"), 10) || 1 : 1;
+        var n = opts && opts.count > 0 ? Math.min(9, Math.round(opts.count)) : own;
+        if (target && n !== own) previewRobots(target, n);
+        var ok = singleton.spawnFX(target, preset, { count: n, preview: true });
+        finish({ ok: ok, reason: ok ? "" : singleton.spawnBlockReason(), target: target ? (target.getAttribute("data-wsdp-flat") ? "row" : "group") : "badge", count: n });
+      });
+      return settled || { ok: false, pending: true, reason: "measuring", target: "", count: 0 };
     }
 
     var singleton = null;
@@ -2124,7 +2344,11 @@
       butterflyGap: butterflyGap,
       flutterPoint: flutterPoint,
       butterflyPath: butterflyPath,
-      butterflyPoint: butterflyPoint
+      butterflyPoint: butterflyPoint,
+      butterflyBeat: butterflyBeat,
+      butterflyWingFlap: butterflyWingFlap,
+      BFLY_FORE: BFLY_FORE,
+      BFLY_HIND: BFLY_HIND
     };
   })();
 

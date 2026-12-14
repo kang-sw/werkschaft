@@ -1411,7 +1411,9 @@
 
 // --- DEV-ONLY ws/do preview switcher (prototype; strip this block, the
 // .d-wsdp-dev* CSS, and :root[data-wsdp-preset] once a preset is chosen) ---
+// PHASE 2: remove WsDoPreviewDev (this whole block; never merge it ungated).
 var WsDoPreviewDev = (function () {
+  // PHASE 2: remove WsDoPreviewDev - sessionStorage preset/open state.
   var KEY = "ws.wsdoPreview.preset", OPEN_KEY = "ws.wsdoPreview.open";
   var PRESETS = [["a", "A", "Quiet Ink"], ["b", "B", "Signal Flow"], ["c", "C", "Split Inspector"]];
   function store(k, v) {
@@ -1497,11 +1499,22 @@ var WsDoPreviewDev = (function () {
   }
   // count: undefined replays the latest spawning row's own agent count;
   // a number (×3) also previews that many robot badges on the row.
+  // previewSpawnFX measures its target through the layout scheduler
+  // (wsReadPhase) and reports through the callback once the swoop starts;
+  // replay never reads geometry itself.
+  var replayGen = 0;
   function replay(count) {
     var M = window.WsConvMotion;
-    var r = M && typeof M.previewSpawnFX === "function" ? M.previewSpawnFX(current(), count ? { count: count } : null) : { ok: false, reason: "no-engine" };
     var name = PRESETS.filter(function (x) { return x[0] === current(); })[0];
-    note((name ? name[2] + " · " : "") + (r.ok ? "FX×" + (r.count || 1) + "→" + r.target : "FX off: " + (r.reason || "unknown")));
+    var prefix = name ? name[2] + " · " : "";
+    var gen = ++replayGen;
+    var report = function (r) {
+      if (gen !== replayGen) return;
+      note(prefix + (r.ok ? "FX×" + (r.count || 1) + "→" + r.target : "FX off: " + (r.reason || "unknown")));
+    };
+    if (!M || typeof M.previewSpawnFX !== "function") { report({ ok: false, reason: "no-engine" }); return; }
+    var r = M.previewSpawnFX(current(), count ? { count: count } : null, report);
+    if (r && r.pending && gen === replayGen) note(prefix + "FX…");
   }
   function el(tag, cls, text, attrs) {
     var n = document.createElement(tag);
@@ -1514,6 +1527,7 @@ var WsDoPreviewDev = (function () {
   // hosts the ?frame=1 iframe, so exactly one pill exists per page.
   // Docks in the empty #conv-gal header strip (right of the gallery dots),
   // clear of #shell-bottom, the Live source link and the board header.
+  // PHASE 2: remove WsDoPreviewDev - switcher mount.
   function mount() {
     if (!document.body || !document.getElementById("convo") || document.querySelector(".d-wsdp-dev")) return;
     var open = store(OPEN_KEY) !== "0";
@@ -1554,6 +1568,8 @@ var WsDoPreviewDev = (function () {
     (gal || document.body).appendChild(root);
     apply(current());
   }
+  // PHASE 2: remove WsDoPreviewDev - :root[data-wsdp-preset] styles hook
+  // (and its .d-wsdp-dev* / preset rules in dashboard-conv-motion.css).
   if (typeof document !== "undefined" && document && document.documentElement && typeof document.documentElement.setAttribute === "function") {
     document.documentElement.setAttribute("data-wsdp-preset", current());
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount, { once: true });
