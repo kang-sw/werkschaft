@@ -226,8 +226,10 @@ func TestLockWakeCancelledTiming(t *testing.T) {
 					id := uuid.NewString()
 					// Recent injected clocks avoid history retention pruning.
 					finish := time.Now().UnixMilli()
-					enqueued, spawned, acquired := finish-3000, finish-2000, int64(0)
+					enqueued, spawned, acquired := finish-3000, finish-3008, int64(0)
+					event := "canceled"
 					if tc.acquired {
+						event = "released"
 						acquired = finish - 1000
 					}
 					hosted := func() {
@@ -239,7 +241,7 @@ func TestLockWakeCancelledTiming(t *testing.T) {
 					}
 					wake := func() {
 						raw, err := json.Marshal(LockWakeBody{
-							Domain: id, Lane: "multi", Event: "released", Outcome: "cancelled",
+							Domain: id, Lane: "multi", Event: event, Outcome: "cancelled",
 							EnqueuedAt: enqueued, StartedAt: acquired, FinishedAt: finish,
 							Capacity: 3, Slot: 0, Exclusive: tc.exclusive,
 						})
@@ -303,7 +305,7 @@ func TestLockWakeCancelledTiming(t *testing.T) {
 						if e.SlotIndex == nil || *e.SlotIndex != 0 || item.SlotIndex == nil || *item.SlotIndex != 0 || item.Slot != "multi#0" || item.DurationMS != 1000 {
 							t.Fatalf("lost acquisition: entry=%+v item=%+v", e, item)
 						}
-					} else if (e.SlotIndex != nil && *e.SlotIndex != 0) || len(e.Slots) != 0 || item.SlotIndex != nil || len(item.Slots) != 0 || item.Slot != "multi" || item.DurationMS != 0 {
+					} else if e.SlotIndex != nil || len(e.Slots) != 0 || item.SlotIndex != nil || len(item.Slots) != 0 || item.Slot != "multi" || item.DurationMS != 0 {
 						t.Fatalf("fabricated acquisition: entry=%+v item=%+v", e, item)
 					}
 				})
