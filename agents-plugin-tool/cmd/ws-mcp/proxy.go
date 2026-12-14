@@ -27,6 +27,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsrationalecache"
 )
 
 // hostedCallLinger bounds how long the daemon process stays, after it has
@@ -49,6 +50,8 @@ type proxyHost struct {
 	sessionRecords *mcp.SessionRecordCaches
 	mini           *wsagent.MiniManager
 	doStates       *wsdostate.DoStateStores
+	// rationaleCache is the daemon-owned rationale.query commit cache.
+	rationaleCache *wsrationalecache.Manager
 	dir            string
 	port           int
 	lan            bool
@@ -651,6 +654,7 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		BoardOwner:         true,
 		Boards:             h.boards,
 		DoStates:           h.doStates,
+		RationaleCache:     h.rationaleCache,
 		WhiteboardSeen:     h.whiteboardSeen,
 		LeadDelegationGate: h.leadDelegationGate,
 		Root:               root,

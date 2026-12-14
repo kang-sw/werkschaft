@@ -1,0 +1,236 @@
+package wsdashboard
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsrationalecache"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+// recordingWarmer delegates to a real manager and records the daemon's calls
+// in order.
+type recordingWarmer struct {
+	m       *wsrationalecache.Manager
+	mu      sync.Mutex
+	events  []string
+	enabled chan struct{}
+}
+
+func (r *recordingWarmer) Warm(ctx context.Context, runner wsgit.StdinStreamRunner, root string) error {
+	err := r.m.Warm(ctx, runner, root)
+	r.mu.Lock()
+	r.events = append(r.events, "warm "+root+" "+errString(err))
+	r.mu.Unlock()
+	return err
+}
+
+func (r *recordingWarmer) EnableLazyBackfill() {
+	r.m.EnableLazyBackfill()
+	r.mu.Lock()
+	r.events = append(r.events, "enable")
+	r.mu.Unlock()
+	close(r.enabled)
+}
+
+func (r *recordingWarmer) Close() error { return r.m.Close() }
+
+func (r *recordingWarmer) snapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.events...)
+}
+
+func errString(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return err.Error()
+}
+
+// stdinCountingRunner is real git that counts StreamGitStdin calls: a
+// backfill feeds missing OIDs through stdin, a complete cache never does.
+type stdinCountingRunner struct {
+	wsgit.ExecRunner
+	stdin atomic.Int32
+}
+
+func (r *stdinCountingRunner) StreamGitStdin(ctx context.Context, root string, stdin io.Reader, consume func(io.Reader) error, args ...string) error {
+	r.stdin.Add(1)
+	return r.ExecRunner.StreamGitStdin(ctx, root, stdin, consume, args...)
+}
+
+// blockedGitRunner blocks every git call until its ctx ends.
+type blockedGitRunner struct {
+	startedOnce, canceledOnce sync.Once
+	started, canceled         chan struct{}
+}
+
+func (r *blockedGitRunner) block(ctx context.Context) error {
+	r.startedOnce.Do(func() { close(r.started) })
+	<-ctx.Done()
+	r.canceledOnce.Do(func() { close(r.canceled) })
+	return ctx.Err()
+}
+
+func (r *blockedGitRunner) RunGit(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	return nil, r.block(ctx)
+}
+
+func (r *blockedGitRunner) StreamGit(ctx context.Context, _ string, _ func(io.Reader) error, _ ...string) error {
+	return r.block(ctx)
+}
+
+func (r *blockedGitRunner) StreamGitStdin(ctx context.Context, _ string, _ io.Reader, _ func(io.Reader) error, _ ...string) error {
+	return r.block(ctx)
+}
+
+// rationaleWarmRepo is a repository with two commits.
+func rationaleWarmRepo(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	gitRun(t, repo, "init", "-q")
+	gitCommit(t, repo, "a")
+	gitCommit(t, repo, "b")
+	return repo
+}
+
+func writeWorkspacesFile(t *testing.T, paths ...string) string {
+	t.Helper()
+	doc := workspacesDoc{Version: 1}
+	for _, p := range paths {
+		doc.Workspaces = append(doc.Workspaces, workspaceRecord{Path: p})
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "workspaces.json")
+	if err := os.WriteFile(file, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func TestRationaleWarmUpAfterDelayWarmsDistinctClonesThenEnablesLazy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a disk-backed dashboard daemon with real git")
+	}
+	repo := rationaleWarmRepo(t)
+	plain := t.TempDir()
+	dir := t.TempDir()
+	src := newFakeSource()
+	now := time.Now()
+	// Two sessions in one clone, a stored workspace of the same clone, and a
+	// session outside any repository: one clone to warm.
+	for id, project := range map[string]string{"warmrepoaa": repo, "warmrepobb": repo, "warmplaincc": plain} {
+		register(t, dir, id, project, now)
+		src.set(id, SessionData{})
+	}
+	m := wsrationalecache.NewManager(wsrationalecache.Options{State: wsstate.Options{CacheHome: t.TempDir()}})
+	t.Cleanup(func() { _ = m.Close() })
+	rec := &recordingWarmer{m: m, enabled: make(chan struct{})}
+	fire := make(chan time.Time)
+	asked := make(chan struct{})
+	var askedFor atomic.Int64
+	after := func(d time.Duration) <-chan time.Time {
+		askedFor.Store(int64(d))
+		close(asked)
+		return fire
+	}
+	d, err := StartDaemon(DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Version: "test", noGitBadge: true,
+		Sessions: src, WorkspacesFile: writeWorkspacesFile(t, repo),
+		rationaleWarmer: rec, rationaleWarmAfter: after,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+
+	// The delay is requested only once the initial refresh is done, and
+	// nothing is warmed (nor lazy enabled) until it fires.
+	wstestutil.WaitSignal(t, "warm-up requested its post-boot delay", asked)
+	select {
+	case <-d.InitialRefreshDone():
+	default:
+		t.Fatal("warm-up started its delay before the initial refresh")
+	}
+	if got := time.Duration(askedFor.Load()); got != rationaleWarmDelay || got < 30*time.Second || got > 60*time.Second {
+		t.Fatalf("warm-up delay = %v, want rationaleWarmDelay (%v) within 30–60s", got, rationaleWarmDelay)
+	}
+	if ev := rec.snapshot(); len(ev) != 0 {
+		t.Fatalf("warm-up acted before its delay fired: %v", ev)
+	}
+	close(fire)
+	wstestutil.WaitSignal(t, "warm-up enabled lazy backfill", rec.enabled)
+
+	want := []string{"warm " + repo + " ok", "enable"}
+	if ev := rec.snapshot(); len(ev) != len(want) || ev[0] != want[0] || ev[1] != want[1] {
+		t.Fatalf("warm-up events = %q, want %q (one deduped clone, then lazy)", ev, want)
+	}
+	// The pass left the clone complete: re-warming feeds git no missing OIDs.
+	counting := &stdinCountingRunner{}
+	if err := m.Warm(context.Background(), counting, repo); err != nil {
+		t.Fatalf("re-warm after pass: %v", err)
+	}
+	if n := counting.stdin.Load(); n != 0 {
+		t.Fatalf("re-warm after pass backfilled %d chunk(s); the warm-up left the cache incomplete", n)
+	}
+}
+
+func TestRationaleWarmUpCloseCancelsBlockedGit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a disk-backed dashboard daemon with real git")
+	}
+	repo := rationaleWarmRepo(t)
+	m := wsrationalecache.NewManager(wsrationalecache.Options{State: wsstate.Options{CacheHome: t.TempDir()}})
+	t.Cleanup(func() { _ = m.Close() })
+	runner := &blockedGitRunner{started: make(chan struct{}), canceled: make(chan struct{})}
+	now := make(chan time.Time)
+	close(now)
+	d, err := StartDaemon(DaemonOptions{
+		Dir: t.TempDir(), Home: t.TempDir(), Version: "test", noGitBadge: true,
+		WorkspacesFile: writeWorkspacesFile(t, repo),
+		RationaleCache: m, rationaleRunner: runner,
+		rationaleWarmAfter: func(time.Duration) <-chan time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	wstestutil.WaitSignal(t, "warm-up blocked in git", runner.started)
+
+	go d.Close()
+	waitDone(t, d)
+	select {
+	case <-runner.canceled:
+	default:
+		t.Fatal("Close returned without canceling the warm-up's git")
+	}
+	select {
+	case <-d.rationaleWarmDone:
+	default:
+		t.Fatal("Close returned before joining the warm-up")
+	}
+	if err := m.Warm(context.Background(), nil, repo); !errors.Is(err, wsrationalecache.ErrClosed) {
+		t.Fatalf("daemon-owned cache after Close: Warm = %v, want ErrClosed", err)
+	}
+}
+
+func TestRationaleWarmUpOffWithoutCache(t *testing.T) {
+	d := startTestDaemon(t, t.TempDir(), "1.0.0")
+	if d.rationaleCache != nil || d.rationaleWarmDone != nil || d.rationaleWarmCancel != nil {
+		t.Fatal("a daemon without RationaleCache scheduled a warm-up")
+	}
+}

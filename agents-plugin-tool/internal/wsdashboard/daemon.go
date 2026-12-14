@@ -11,11 +11,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wsmeeting"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsprovenance"
+	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
@@ -109,6 +111,17 @@ type DaemonOptions struct {
 	// runs the daemon without one (no polling, and /nudge answers 404).
 	Sessions SessionSource
 	Config   *ConfigBackend
+	// RationaleCache is the rationale.query commit cache shared with hosted
+	// servers. Once StartDaemon succeeds the daemon owns it: it warms each
+	// indexed clone once after a post-boot delay (rationale_warm.go), enables
+	// lazy backfill only after that pass, and closes it in Close. On a start
+	// error the caller still owns it. nil runs no warm-up.
+	RationaleCache *wsrationalecache.Manager
+	// rationaleWarmer, rationaleRunner, and rationaleWarmAfter replace the
+	// warm-up's cache, git runner, and delay timer (tests).
+	rationaleWarmer    rationaleWarmer
+	rationaleRunner    wsgit.StdinStreamRunner
+	rationaleWarmAfter func(time.Duration) <-chan time.Time
 	// WeatherOptions injects weather providers and clocks; nil uses production defaults.
 	WeatherOptions *wsweather.ServiceOptions
 	// PollInterval is the polling backstop period; zero means
@@ -712,10 +725,15 @@ type Daemon struct {
 	// executable is DaemonOptions.Executable, the build the cache GC pins.
 	// gcDone is closed when cacheGCLoop returns; nil when the loop is off.
 	// sessionPruneEvery overrides the hourly registration prune tick in tests.
-	executable        string
-	gcDone            chan struct{}
-	onCacheGC         func(context.Context)
-	sessionPruneEvery time.Duration
+	executable string
+	gcDone     chan struct{}
+	// rationaleCache is the owned rationale cache (nil without one); the
+	// warm-up's cancel and done channel exist before Serve, like gcDone.
+	rationaleCache      rationaleWarmer
+	rationaleWarmCancel context.CancelFunc
+	rationaleWarmDone   chan struct{}
+	onCacheGC           func(context.Context)
+	sessionPruneEvery   time.Duration
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error
 	// hostFiles is the host the file browser's host route acts on
