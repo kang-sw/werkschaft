@@ -43,6 +43,7 @@ type Service struct {
 	done            chan struct{}
 	closing         bool
 	retired         bool
+	hostClosed      bool
 	closeHolds      int
 	cleanupErr      error
 	forcedShutdown  bool
@@ -68,18 +69,24 @@ func NewService(o Options) (*Service, error) {
 	if o.IdleGrace < 0 || o.UnconsumedGrace < o.IdleGrace {
 		return nil, bad("invalid idle or unconsumed grace")
 	}
+	o.Limits = applyShardLimits(o.Endpoint.Kind, o.Limits)
 	l, err := o.Limits.normalized()
 	if err != nil {
 		return nil, err
 	}
 	o.Limits = l
+	if err := validateShardStarter(o.Endpoint.Kind, o.Starter); err != nil {
+		return nil, err
+	}
 	if o.Clock == nil {
 		o.Clock = wallClock{}
 	}
 	if o.Starter == nil {
 		o.Starter = nativeStarter{}
 	}
-	return &Service{terminalVictims: childHeap{terminal: true}, opts: o, endpoint: o.Endpoint, state: "accepting", children: make(map[string]*child), connections: make(map[*serverConn]bool), done: make(chan struct{})}, nil
+	s := &Service{terminalVictims: childHeap{terminal: true}, opts: o, endpoint: o.Endpoint, state: "accepting", children: make(map[string]*child), connections: make(map[*serverConn]bool), done: make(chan struct{})}
+	s.bindShardStarter()
+	return s, nil
 }
 func (s *Service) Done() <-chan struct{} { return s.done }
 func (s *Service) State() string         { s.mu.Lock(); defer s.mu.Unlock(); return s.state }
@@ -214,6 +221,9 @@ func (s *Service) scheduleLocked() {
 	if s.state != "accepting" {
 		return
 	}
+	if s.drainExhaustedShardLocked() {
+		return
+	}
 	s.timerGeneration++
 	gen := s.timerGeneration
 	if s.timer != nil {
@@ -278,11 +288,17 @@ func (s *Service) maybeCloseLocked() {
 	s.closing = true
 	s.closeAttempt = make(chan struct{})
 	attempt := s.closeAttempt
+	hostClosed := s.hostClosed
 	go func() {
 		defer close(attempt)
-		var err error
-		if s.opts.Hooks.Cleanup != nil {
-			err = s.opts.Hooks.Cleanup(context.Background(), s.Endpoint())
+		err := s.closeShardHost(hostClosed)
+		if err == nil {
+			s.mu.Lock()
+			s.hostClosed = true
+			s.mu.Unlock()
+			if s.opts.Hooks.Cleanup != nil {
+				err = s.opts.Hooks.Cleanup(context.Background(), s.Endpoint())
+			}
 		}
 		s.mu.Lock()
 		if err != nil {
@@ -373,6 +389,9 @@ func (s *Service) reserve() (string, error) {
 	defer s.mu.Unlock()
 	if s.state != "accepting" {
 		return "", refusal("draining", "holder is draining")
+	}
+	if s.lifetimeExhaustedLocked() {
+		return "", refusal("capacity", "shard lifetime capacity reached")
 	}
 	if holderKind(s.endpoint.Kind).isPTY() && s.active+s.pending+s.unconsumed >= s.opts.Limits.TerminalEntries {
 		return "", refusal("capacity", "unacknowledged PTY result capacity reached")
