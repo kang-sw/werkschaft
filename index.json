@@ -541,6 +541,9 @@
         }
       }
     },
+    "261214-feat-ws-view-vega-lite-chart-primitive": {
+      "registered_at": "2026-12-14T14:43:56Z"
+    },
     "261214-refactor-daemon-cold-scan-and-archive-fallback-io": {
       "registered_at": "2026-12-14T13:40:07Z",
       "lease": {
