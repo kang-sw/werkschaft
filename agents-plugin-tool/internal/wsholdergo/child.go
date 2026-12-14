@@ -249,7 +249,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 		s.mu.Unlock()
 		return Status{}, refusal("capacity", "aggregate metadata capacity reached")
 	}
-	if len(spec.Input) > s.opts.Limits.ChildStdinBytes || s.stdinBytes+len(spec.Input) > s.opts.Limits.StdinBytes {
+	if !s.stdinFitsLocked(spec.Kind, 0, len(spec.Input)) {
 		s.mu.Unlock()
 		return Status{}, refusal("capacity", "stdin capacity reached")
 	}
@@ -275,8 +275,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 	s.metadata += metadata + launchBytes
 	if len(spec.Input) > 0 || spec.InputEOF {
 		c.input = append(c.input, inputChunk{spec.Input, spec.InputEOF})
-		c.inputBytes = len(spec.Input)
-		s.stdinBytes += len(spec.Input)
+		s.addStdinLocked(c, len(spec.Input))
 	}
 	c.inputClosed = spec.InputEOF
 	if conn != nil && !conn.closed {
@@ -456,9 +455,33 @@ func (s *Service) wakeLocked(c *child) {
 	}
 }
 func (s *Service) clearInputLocked(c *child) {
-	s.stdinBytes -= c.inputBytes
-	c.inputBytes = 0
+	s.addStdinLocked(c, -c.inputBytes)
 	c.input = nil
+}
+
+// stdinRoleLocked returns the role bucket counter and cap for a spawn kind.
+// Role derives only from the validated, immutable SpawnSpec.Kind.
+func (s *Service) stdinRoleLocked(kind string) (*int, int) {
+	if kind == "exec" {
+		return &s.execStdin, s.opts.Limits.ExecStdinBytes
+	}
+	return &s.nonExecStdin, s.opts.Limits.NonExecStdinBytes
+}
+
+// stdinFitsLocked reports whether n more bytes fit the child, role and
+// aggregate stdin caps given the child's currently queued bytes.
+func (s *Service) stdinFitsLocked(kind string, queued, n int) bool {
+	role, roleCap := s.stdinRoleLocked(kind)
+	return queued+n <= s.opts.Limits.ChildStdinBytes && *role+n <= roleCap && s.stdinBytes+n <= s.opts.Limits.StdinBytes
+}
+
+// addStdinLocked moves the child, its role bucket and the aggregate together
+// (n < 0 releases), so stdinBytes == execStdin + nonExecStdin always holds.
+func (s *Service) addStdinLocked(c *child, n int) {
+	role, _ := s.stdinRoleLocked(c.kind)
+	c.inputBytes += n
+	*role += n
+	s.stdinBytes += n
 }
 func (s *Service) inputLoop(c *child) {
 	defer close(c.inputDone)
@@ -487,9 +510,7 @@ func (s *Service) inputLoop(c *child) {
 		s.mu.Lock()
 		// Cleanup may already have released the whole queue, including in-flight
 		// bytes. Subtract only the still-accounted portion.
-		n := min(len(chunk.data), c.inputBytes)
-		c.inputBytes -= n
-		s.stdinBytes -= n
+		s.addStdinLocked(c, -min(len(chunk.data), c.inputBytes))
 		if err != nil || chunk.eof {
 			c.inputClosed = true
 			s.clearInputLocked(c)
@@ -533,13 +554,12 @@ func (s *Service) queueInputLocked(c *child, data []byte, eof bool) (int, error)
 		}
 		return 0, refusal("input_closed", "child input is closed")
 	}
-	if c.inputBytes+len(data) > s.opts.Limits.ChildStdinBytes || s.stdinBytes+len(data) > s.opts.Limits.StdinBytes {
+	if !s.stdinFitsLocked(c.kind, c.inputBytes, len(data)) {
 		return 0, refusal("capacity", "stdin queue is full")
 	}
 	if len(data) > 0 || eof {
 		c.input = append(c.input, inputChunk{append([]byte(nil), data...), eof})
-		c.inputBytes += len(data)
-		s.stdinBytes += len(data)
+		s.addStdinLocked(c, len(data))
 		if eof {
 			c.inputClosed = true
 		}

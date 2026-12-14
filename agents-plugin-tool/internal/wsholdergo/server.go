@@ -32,6 +32,8 @@ type Service struct {
 	metadata        int
 	outputBytes     int64
 	stdinBytes      int
+	execStdin       int // exec-kind share of stdinBytes
+	nonExecStdin    int // non-exec (harness/PTY) share of stdinBytes
 	active          int
 	pending         int
 	unconsumed      int

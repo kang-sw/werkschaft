@@ -103,22 +103,26 @@ func uncertain(code, message, child string) *Error {
 }
 
 // Limits bound both payload bytes and object counts. Zero fields select defaults.
+// Stdin admission requires the per-child cap, the child's role cap (exec or
+// non-exec, from the immutable spawn kind) and the aggregate StdinBytes cap.
 type Limits struct {
-	LiveEntries     int
-	TerminalEntries int
-	MetadataBytes   int
-	OutputBytes     int64
-	StdinBytes      int
-	ChildStdinBytes int
-	ConnectionBytes int
-	PendingCalls    int
-	Connections     int
+	LiveEntries       int
+	TerminalEntries   int
+	MetadataBytes     int
+	OutputBytes       int64
+	StdinBytes        int
+	ChildStdinBytes   int
+	ExecStdinBytes    int
+	NonExecStdinBytes int
+	ConnectionBytes   int
+	PendingCalls      int
+	Connections       int
 }
 
 func (l Limits) normalized() (Limits, error) {
-	defaults := Limits{4096, 4096, 64 << 20, 256 << 20, 16 << 20, 1 << 20, 4 << 20, 128, 128}
-	p := []*int{&l.LiveEntries, &l.TerminalEntries, &l.MetadataBytes, &l.StdinBytes, &l.ChildStdinBytes, &l.ConnectionBytes, &l.PendingCalls, &l.Connections}
-	d := []int{defaults.LiveEntries, defaults.TerminalEntries, defaults.MetadataBytes, defaults.StdinBytes, defaults.ChildStdinBytes, defaults.ConnectionBytes, defaults.PendingCalls, defaults.Connections}
+	defaults := Limits{LiveEntries: 4096, TerminalEntries: 4096, MetadataBytes: 64 << 20, OutputBytes: 256 << 20, StdinBytes: 16 << 20, ChildStdinBytes: 1 << 20, ExecStdinBytes: 8 << 20, NonExecStdinBytes: 8 << 20, ConnectionBytes: 4 << 20, PendingCalls: 128, Connections: 128}
+	p := []*int{&l.LiveEntries, &l.TerminalEntries, &l.MetadataBytes, &l.StdinBytes, &l.ChildStdinBytes, &l.ExecStdinBytes, &l.NonExecStdinBytes, &l.ConnectionBytes, &l.PendingCalls, &l.Connections}
+	d := []int{defaults.LiveEntries, defaults.TerminalEntries, defaults.MetadataBytes, defaults.StdinBytes, defaults.ChildStdinBytes, defaults.ExecStdinBytes, defaults.NonExecStdinBytes, defaults.ConnectionBytes, defaults.PendingCalls, defaults.Connections}
 	for i := range p {
 		if *p[i] == 0 {
 			*p[i] = d[i]
@@ -130,7 +134,7 @@ func (l Limits) normalized() (Limits, error) {
 	if l.OutputBytes == 0 {
 		l.OutputBytes = defaults.OutputBytes
 	}
-	if l.OutputBytes < 1 || l.PendingCalls > 128 || l.ConnectionBytes > 4<<20 || l.ChildStdinBytes > 1<<20 || l.StdinBytes > 16<<20 || l.LiveEntries > 4096 || l.TerminalEntries > 4096 || l.MetadataBytes > 64<<20 {
+	if l.OutputBytes < 1 || l.PendingCalls > 128 || l.ConnectionBytes > 4<<20 || l.ChildStdinBytes > 1<<20 || l.StdinBytes > 16<<20 || l.ExecStdinBytes > 8<<20 || l.NonExecStdinBytes > 8<<20 || l.LiveEntries > 4096 || l.TerminalEntries > 4096 || l.MetadataBytes > 64<<20 {
 		return l, refusal("invalid_limits", "limits exceed protocol bounds")
 	}
 	return l, nil
