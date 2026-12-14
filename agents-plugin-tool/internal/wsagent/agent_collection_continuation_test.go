@@ -32,7 +32,8 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 				})
 				r.openDurableAgentRecords()
 				t.Cleanup(r.Close)
-				rec := Record{ReplyID: "member", WSKey: "member-key", Backend: backend,
+				memberID := wsmailbox.ReplyID("member-key")
+				rec := Record{ReplyID: memberID, WSKey: "member-key", Backend: backend,
 					Profile: AgentWorkerProfile(backend), Root: dir, Parent: &leadParent,
 					TurnOpen: true, DurableTurn: &durableTurnInput{ID: "first", Text: "work"},
 				}
@@ -75,7 +76,7 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 					t.Fatalf("admission: %v, %v", admitted, err)
 				}
 				if len(mail.list()) != 0 || c.holding || !c.rec.TurnOpen || c.rec.DurableTurn == nil ||
-					!strings.Contains(r.CollectionRestoreState(leadParent.ReplyID), "member: terminal") {
+					!strings.Contains(r.CollectionRestoreState(leadParent.ReplyID), memberID+": terminal") {
 					t.Fatalf("continuation released interim: mail=%+v holding=%v turnOpen=%v state=%s", mail.list(), c.holding, c.rec.TurnOpen, r.CollectionRestoreState(leadParent.ReplyID))
 				}
 				if ending == "timeout" {
@@ -84,7 +85,7 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 						t.Fatal("stalled continuation lost its timeout bound")
 					}
 					got := mail.list()
-					if len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.Label != wsmailbox.SystemLabel || !strings.Contains(got[0].env.Content, g.id) || !strings.Contains(got[0].env.Content, "member") {
+					if len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.Label != wsmailbox.SystemLabel || !strings.Contains(got[0].env.Content, g.id) || !strings.Contains(got[0].env.Content, memberID) {
 						t.Fatalf("timeout notice mail = %+v", got)
 					}
 				}
@@ -114,7 +115,7 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 						t.Fatalf("closed outcome emitted unexpected mail: %+v", got)
 					}
 				case "failed":
-					if len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.From != "" || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+"member" ||
+					if len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.From != "" || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+memberID ||
 						got[0].env.Content != "turn failed: failure\n\nterminal" || got[0].hold == nil || got[0].hold.Held() {
 						t.Fatalf("terminal failure mail = %+v", got)
 					}
@@ -122,7 +123,7 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 						t.Fatalf("durable record = %+v", c.rec)
 					}
 				case "timeout":
-					if len(got) != 2 || got[1].recipient != leadParent.ReplyID || got[1].env.From != "" || got[1].env.ReplyTo != wsmailbox.ReplyIDPrefix+"member" ||
+					if len(got) != 2 || got[1].recipient != leadParent.ReplyID || got[1].env.From != "" || got[1].env.ReplyTo != wsmailbox.ReplyIDPrefix+memberID ||
 						got[1].env.Content != "terminal" || got[1].hold != nil {
 						t.Fatalf("post-timeout terminal mail = %+v", got)
 					}
@@ -130,7 +131,7 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 						t.Fatalf("durable record = %+v", c.rec)
 					}
 				default:
-					if len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.From != "" || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+"member" ||
+					if len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.From != "" || got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+memberID ||
 						got[0].env.Content != "terminal" || got[0].hold == nil || got[0].hold.Held() {
 						t.Fatalf("terminal mail = %+v", got)
 					}

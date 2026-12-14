@@ -38,7 +38,11 @@ func TestCollectionQuotaReportRoutesPastExhaustedParent(t *testing.T) {
 			env.h.runner.CollectionRestoreState(parent.ID) == "", "waiting for hopped child mail and collection release"
 	})
 	leadMails := env.mailsForChild(leadParent.ReplyID, member)
-	if len(leadMails) != 1 || leadMails[0].env.From != "" || leadMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+member || !strings.Contains(leadMails[0].env.Content, "QUOTA EXHAUSTED") || leadMails[0].hold != nil {
+	if len(leadMails) != 1 || leadMails[0].recipient != leadParent.ReplyID ||
+		leadMails[0].env.From != "" || leadMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+member ||
+		!strings.Contains(leadMails[0].env.Content, "ALL ANCESTORS QUOTA-EXHAUSTED: leaf ("+AgentAddress(member)+")") ||
+		!strings.Contains(leadMails[0].env.Content, "skipped_ancestors: "+AgentAddress(parent.ID)) ||
+		leadMails[0].hold != nil {
 		t.Fatalf("unexpected hopped child mail: %+v", leadMails)
 	}
 	env.h.runner.conv(parent.ID).do(func() {})
@@ -106,8 +110,8 @@ func TestCollectionQuotaAfterManualReleaseKeepsLegacyPark(t *testing.T) {
 	childProc.nextSent(t)
 	env.failWithUsageLimit(childProc, "member quota", resetsAt)
 	wstestutil.WaitSignal(t, "exhaustion report did not reach its routing step", routing)
-	if rec := env.record(t, member); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
-		t.Fatalf("expected settled failed member before release: %+v", rec)
+	if rec, ok := r.recordOf(member); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("expected settled failed member before release: %+v (ok=%v)", rec, ok)
 	}
 	if state := r.CollectionRestoreState(lead.ID); !strings.Contains(state, member+": terminal, pending report") {
 		t.Fatalf("expected terminal collected member before release: %s", state)
