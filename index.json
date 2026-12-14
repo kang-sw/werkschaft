@@ -412,9 +412,6 @@
         }
       }
     },
-    "261214-bug-session-children-full-key-store-scan": {
-      "registered_at": "2026-12-14T07:35:10Z"
-    },
     "261214-bug-worker-internal-recovery-turn-steer-and-mail-gate": {
       "registered_at": "2026-12-14T11:51:00Z"
     },
