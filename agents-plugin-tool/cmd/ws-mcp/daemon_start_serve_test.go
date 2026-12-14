@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wssplash"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -788,6 +789,7 @@ func TestDaemonServeProgressSubprocess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		trackDashboardTestDaemon(t, dir, ep)
 		if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{}); err != nil {
 			t.Fatal(err)
 		}
@@ -848,9 +850,22 @@ func TestDaemonServeProgressSubprocess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		identity, _ := dashboardProcessIdentity(ep.PID)
+		trackDashboardTestDaemon(t, dir, ep)
 		if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{}); err != nil {
 			t.Fatal(err)
 		}
 		waitDaemonServeEndpointRemoval(t, dir)
+		wstestutil.Wait(t, "detached daemon exited after shutdown", func() (bool, string) {
+			if !wsstate.ProcessAlive(ep.PID) {
+				return true, ""
+			}
+			if identity != "" {
+				if current, err := dashboardProcessIdentity(ep.PID); err == nil && (current == "" || current != identity) {
+					return true, ""
+				}
+			}
+			return false, fmt.Sprintf("pid %d still alive", ep.PID)
+		})
 	})
 }
