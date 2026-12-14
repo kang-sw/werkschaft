@@ -614,8 +614,8 @@ func TestWhiteboardNudgeDiscoveryListedLegacyIdentity(t *testing.T) {
 	if len(n.known) != 1 {
 		t.Fatalf("cold: known=%d, want 1 eligible lead", len(n.known))
 	}
-	if legacyReads != legacyKeys || splitReads != 1 {
-		t.Fatalf("cold: legacyReads=%d splitReads=%d, want %d and 1", legacyReads, splitReads, legacyKeys)
+	if legacyReads != legacyKeys || splitReads != legacyKeys+1 {
+		t.Fatalf("cold: legacyReads=%d splitReads=%d, want %d and %d", legacyReads, splitReads, legacyKeys, legacyKeys+1)
 	}
 
 	legacyReads, splitReads = 0, 0
@@ -628,14 +628,14 @@ func TestWhiteboardNudgeDiscoveryListedLegacyIdentity(t *testing.T) {
 		t.Fatalf("warm: legacyReads=%d splitReads=%d stat=%d read_dir=%d read_file=%d", legacyReads, splitReads, after["file_io_stat"]-before["file_io_stat"], after["file_io_read_dir"]-before["file_io_read_dir"], after["file_io_read_file"]-before["file_io_read_file"])
 	}
 
-	// Incremental legacy add reads only the added legacy key.
+	// Incremental legacy add tries split first, then falls back to legacy.
 	addedLegacy := nudgeTarget{"legacy-nudge-new", target.root}
 	nudgeWriteJSON(t, d.legacyPath(addedLegacy.key), sessionRecord{sessionKeyRecord: sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root}})
 	legacyReads, splitReads = 0, 0
 	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, addedLegacy: {}}) {
 		t.Fatalf("added legacy: got=%v", got)
 	}
-	if legacyReads != 1 || splitReads != 0 || len(n.known) != 2 {
+	if legacyReads != 1 || splitReads != 1 || len(n.known) != 2 {
 		t.Fatalf("added legacy counts: legacyReads=%d splitReads=%d known=%d", legacyReads, splitReads, len(n.known))
 	}
 
@@ -650,7 +650,7 @@ func TestWhiteboardNudgeDiscoveryListedLegacyIdentity(t *testing.T) {
 		t.Fatalf("split shadow counts: legacyReads=%d splitReads=%d known=%d", legacyReads, splitReads, len(n.known))
 	}
 
-	// Split removal with legacy retained falls back to the legacy delegate record.
+	// Split removal with legacy retained tries split first, then falls back to the legacy delegate record.
 	if err := os.RemoveAll(d.keyDir(splitShadow.key)); err != nil {
 		t.Fatal(err)
 	}
@@ -658,7 +658,7 @@ func TestWhiteboardNudgeDiscoveryListedLegacyIdentity(t *testing.T) {
 	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, addedLegacy: {}}) {
 		t.Fatalf("split removal with legacy retained: got=%v", got)
 	}
-	if legacyReads != 1 || splitReads != 0 || len(n.known) != 2 {
+	if legacyReads != 1 || splitReads != 1 || len(n.known) != 2 {
 		t.Fatalf("split removal counts: legacyReads=%d splitReads=%d known=%d", legacyReads, splitReads, len(n.known))
 	}
 	if _, ok := n.known[splitShadow.key]; ok {

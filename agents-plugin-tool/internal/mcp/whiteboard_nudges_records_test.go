@@ -131,8 +131,12 @@ func TestWhiteboardNudgeSharedWarmRecoveryLeavesCacheAndBothLayoutsValid(t *test
 			if got := n.discover(); !reflect.DeepEqual(got, want) {
 				t.Fatalf("cold: got=%v want=%v", got, want)
 			}
-			if lineageReads != 1 || len(n.known) != 1 || c.stats().entries != 0 {
-				t.Fatalf("cold: lineageReads=%d known=%d cacheEntries=%d, want 1, 1, 0", lineageReads, len(n.known), c.stats().entries)
+			wantColdReads := 1
+			if legacy {
+				wantColdReads = 2
+			}
+			if lineageReads != wantColdReads || len(n.known) != 1 || c.stats().entries != 0 {
+				t.Fatalf("cold: lineageReads=%d known=%d cacheEntries=%d, want %d, 1, 0", lineageReads, len(n.known), c.stats().entries, wantColdReads)
 			}
 
 			*now = now.Add(c.ttl + time.Second)
@@ -141,12 +145,12 @@ func TestWhiteboardNudgeSharedWarmRecoveryLeavesCacheAndBothLayoutsValid(t *test
 				t.Fatalf("warm: got=%v want=%v", got, want)
 			}
 			after := wsstate.FileIOCounters()
-			if lineageReads != 1 || wsstateOpDelta(before, after, "stat") != 2 || wsstateOpDelta(before, after, "read_file") != 0 || wsstateOpDelta(before, after, "read_dir") != 0 {
+			if lineageReads != wantColdReads || wsstateOpDelta(before, after, "stat") != 2 || wsstateOpDelta(before, after, "read_file") != 0 || wsstateOpDelta(before, after, "read_dir") != 0 {
 				t.Fatalf("warm: lineageReads=%d stat=%d read_file=%d read_dir=%d", lineageReads, wsstateOpDelta(before, after, "stat"), wsstateOpDelta(before, after, "read_file"), wsstateOpDelta(before, after, "read_dir"))
 			}
 
 			// Pokes resolve through shared cache without invoking bulk lineage n.read.
-			if !n.discoverTarget(target) || lineageReads != 1 {
+			if !n.discoverTarget(target) || lineageReads != wantColdReads {
 				t.Fatalf("first poke: lineageReads=%d", lineageReads)
 			}
 			before = wsstate.FileIOCounters()
@@ -513,8 +517,9 @@ func TestWhiteboardNudgeSharedColdDiscoveryPreservesHotCacheAndReopensV2(t *test
 	if _, ok := n.known[target.key]; !ok {
 		t.Fatalf("eligible lead %q missing from n.known", target.key)
 	}
-	if lineageReads != totalKeys {
-		t.Fatalf("cold discovery lineageReads=%d, want %d", lineageReads, totalKeys)
+	const wantColdReads = totalKeys + coldLegacyDelegates
+	if lineageReads != wantColdReads {
+		t.Fatalf("cold discovery lineageReads=%d, want %d", lineageReads, wantColdReads)
 	}
 
 	c.mu.Lock()
