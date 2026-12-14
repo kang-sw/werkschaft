@@ -364,11 +364,11 @@ func TestRationaleQueryByteBudget(t *testing.T) {
 	}
 	for _, format := range []string{"text", "json"} {
 		text := toolText(t, callToolOnce(t, server, 2, "rationale.query", map[string]any{"session_key": key, "format": format, "limit": 200}))
-		if len(text) > 32768 || !utf8.ValidString(text) {
+		if len(text) > 4096 || !utf8.ValidString(text) {
 			t.Fatalf("%s budget: %d", format, len(text))
 		}
 		if format == "json" {
-			if !json.Valid([]byte(text)) || !strings.Contains(text, `"truncated":true`) || !strings.Contains(text, "record entries omitted") {
+			if !json.Valid([]byte(text)) || !strings.Contains(text, `"truncated":true`) || !strings.Contains(text, "records omitted by byte budget") {
 				t.Fatalf("JSON shape: %s", text)
 			}
 			var got struct {
@@ -389,7 +389,7 @@ func TestRationaleQueryByteBudget(t *testing.T) {
 				t.Fatal("JSON budget retained no rationale records; want at least one record beyond the footer")
 			}
 		} else {
-			if !strings.Contains(text, "record entries omitted") || !strings.HasSuffix(text, "duplicates)\n") {
+			if !strings.Contains(text, "records omitted by byte budget") || !strings.Contains(text, "next_before:") {
 				t.Fatalf("text footer: %s", text)
 			}
 			if !strings.Contains(text, "thread: 260701-feat-budget-") {
@@ -603,5 +603,20 @@ func TestRationaleQueryFastRepoThroughDoAndDirect(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "wired real gitbatch streaming widget") {
 		t.Fatalf("ws/do rationale.query missing record: %s", raw)
+	}
+}
+
+func TestRationaleQueryBeforeAndDetail(t *testing.T) {
+	s, key := doTestServer(t)
+	commitDated(t, s.root, "2026-01-01", "old\n\n## AI Context\n- older decision\n", map[string]string{"seed": "old"})
+	commitDated(t, s.root, "2026-01-02", "new\n\n## AI Context\n- newer decision\n", map[string]string{"seed": "new"})
+	resp := callToolOnce(t, s, 2, "rationale.query", map[string]any{"session_key": key, "before": "2026-01-02", "detail": "full"})
+	text := toolText(t, resp)
+	if toolIsError(t, resp) || !strings.Contains(text, "older decision") || strings.Contains(text, "newer decision") {
+		t.Fatal(text)
+	}
+	invalid := s.handleRationaleQuery(context.Background(), json.RawMessage("1"), map[string]any{"session_key": key, "detail": "invalid"}, nil)
+	if !responseIsError(invalid) || !strings.Contains(doResponseText(invalid), "detail must be") {
+		t.Fatalf("invalid detail: %+v", invalid)
 	}
 }

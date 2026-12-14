@@ -130,18 +130,23 @@ declare namespace ws {
     /**
      * Search commit rationale and ticket decisions by text, paths, site or pickaxe; quotes group by ticket thread.
      * @returnsGo wsrationale.jsonResult
+     * @wireDesc Search rationale and ticket decisions.
      * @tier 2
      * @brief Search commit rationale and ticket decisions by text, paths, site or pickaxe; quotes group by ticket thread.
      */
     function query(args: {
       /**
-       * Your ws session key.
+       * Session key.
        */
       session_key: string;
       /**
-       * Exclude this stem's records and commits naming only it.
+       * Exclude stem.
        */
       exclude_stem?: string;
+      /** YYYY-MM-DD or a next_before cursor; older records only. */
+      before?: string;
+      /** full: all records, paths, provenance. */
+      detail?: "compact" | "full";
       /**
        * "json" for structured output.
        */
@@ -151,7 +156,7 @@ declare namespace ws {
        */
       kinds?: Array<string>;
       /**
-       * Default 30, max 100.
+       * Default 12, max 100.
        */
       limit?: int;
       /**
@@ -167,11 +172,11 @@ declare namespace ws {
        */
       paths?: Array<string>;
       /**
-       * git log -S string; excludes paths and site.
+       * git log -S string.
        */
       pickaxe?: string;
       /**
-       * BM25 query; combines with addressing.
+       * BM25 query.
        */
       query?: string;
       /**
@@ -179,7 +184,7 @@ declare namespace ws {
        */
       since?: string;
       /**
-       * git log -L: path:/regex/,+N (default +10) or path#Lstart-Lend; excludes paths and pickaxe.
+       * path:/regex/,+N or path#Lstart-Lend.
        */
       site?: string;
       /**

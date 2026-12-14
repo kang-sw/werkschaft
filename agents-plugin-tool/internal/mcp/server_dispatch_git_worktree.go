@@ -158,6 +158,8 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 		return toolTextResponse(id, "", err)
 	}
 	opts := wsrationale.Options{
+		Before:      optString(args["before"]),
+		Detail:      optString(args["detail"]),
 		Query:       optString(args["query"]),
 		Paths:       stringList(args["paths"]),
 		Site:        optString(args["site"]),
@@ -177,26 +179,35 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	var shas []string
-	seen := map[string]bool{}
-	for _, th := range result.Threads {
-		for _, r := range th.Records {
-			if r.Kind == "commit" && !seen[r.Hash] {
-				seen[r.Hash] = true
-				shas = append(shas, r.Hash)
-			}
-		}
-	}
-	rows := s.lookupCommitProvenance(ctx, root, shas)
-	for ti := range result.Threads {
-		for ri := range result.Threads[ti].Records {
-			r := &result.Threads[ti].Records[ri]
-			if r.Kind == "commit" {
-				if p, ok := rows[r.Hash]; ok {
-					r.Provenance = &p
+	if opts.Detail == wsrationale.DetailFull {
+		var shas []string
+		seen := map[string]bool{}
+		for _, th := range result.Threads {
+			for _, r := range th.Records {
+				if r.Kind == "commit" && !seen[r.Hash] {
+					seen[r.Hash] = true
+					shas = append(shas, r.Hash)
 				}
 			}
 		}
+		rows := s.lookupCommitProvenance(ctx, root, shas)
+		for ti := range result.Threads {
+			for ri := range result.Threads[ti].Records {
+				r := &result.Threads[ti].Records[ri]
+				if r.Kind == "commit" {
+					if p, ok := rows[r.Hash]; ok {
+						r.Provenance = &p
+					}
+				}
+			}
+		}
+
+	}
+	if opts.Detail != wsrationale.DetailFull {
+		if wantsJSON(args) {
+			return toolTextResponse(id, wsrationale.FormatJSONBounded(result, wsrationale.CompactByteCeiling-1)+"\n", nil)
+		}
+		return toolTextResponse(id, wsrationale.FormatTextBounded(result, wsrationale.CompactByteCeiling), nil)
 	}
 
 	if budget, inDo := wsdo.CallBudgetFrom(ctx); inDo {

@@ -103,9 +103,9 @@ func rationaleBudgetServer(t *testing.T, n, width int) (*Server, string) {
 func TestDoRationaleQueryLiftsByteBudgetAndTextCut(t *testing.T) {
 	const width = 6000
 	s, key := rationaleBudgetServer(t, 30, width) // ~180 KB of record text
-	value, ok := doValue(t, runDo(t, s, key, `const r = ws.rationale.query({limit: 100});
+	value, ok := doValue(t, runDo(t, s, key, `const r = ws.rationale.query({detail: "full", limit: 100});
 const texts = r.threads.flatMap(th => th.records.map(x => x.text));
-const s = ws.rationale.query({limit: 100, format: "text"});
+const s = ws.rationale.query({detail: "full", limit: 100, format: "text"});
 return {records: texts.length, min: Math.min(...texts.map(x => x.length)), truncated: r.truncated, omitted: r.omitted.join("|"), bytes: JSON.stringify(r).length, text: typeof s, footer: s.includes("by byte budget")};`)).(map[string]any)
 	if !ok {
 		t.Fatalf("ws/do result = %T, want object", value)
@@ -123,12 +123,12 @@ return {records: texts.length, min: Math.min(...texts.map(x => x.length)), trunc
 	// Over the ceiling (a small budget stands in for 4 MiB of rationale)
 	// both formats fail closed with the narrowing arguments.
 	for format, max := range map[string]int{"json": 64 << 10, "text": 4 << 10} {
-		resp := s.handleRationaleQuery(doBudgetCtx(max), json.RawMessage("1"), map[string]any{"session_key": key, "limit": 100, "format": format}, nil)
+		resp := s.handleRationaleQuery(doBudgetCtx(max), json.RawMessage("1"), map[string]any{"session_key": key, "detail": "full", "limit": 100, "format": format}, nil)
 		assertCeilingError(t, resp, "rationale.query", max, "limit, paths, or a narrower query")
 	}
 
 	// Direct calls keep the 32 KiB budget and the record text cut.
-	direct := toolText(t, callToolOnce(t, s, 2, "rationale.query", map[string]any{"session_key": key, "format": "json", "limit": 100}))
+	direct := toolText(t, callToolOnce(t, s, 2, "rationale.query", map[string]any{"session_key": key, "format": "json", "detail": "full", "limit": 100}))
 	if len(direct) > 32768 || !strings.Contains(direct, "by byte budget") {
 		t.Fatalf("direct rationale.query changed: %d bytes", len(direct))
 	}
@@ -194,5 +194,31 @@ func TestDoWebFetchLosslessAndFailsClosed(t *testing.T) {
 	direct, failed, _ := invokeToolRaw(t, s, "web.fetch", map[string]any{"url": "http://public.example/mid"})
 	if failed || len(direct) > 48<<10 || !strings.Contains(direct, "bytes truncated") {
 		t.Fatalf("direct web.fetch changed: failed=%v %d bytes", failed, len(direct))
+	}
+}
+
+func TestDoRationaleQueryCompactDefault(t *testing.T) {
+	s, key := rationaleBudgetServer(t, 30, 6000)
+	for _, code := range []string{
+		`return ws.rationale.query({});`,
+		`return ws.rationale.query({format:"text"});`,
+	} {
+		value := doValue(t, runDo(t, s, key, code))
+		var raw []byte
+		if text, ok := value.(string); ok {
+			raw = []byte(text)
+		} else {
+			var err error
+			raw, err = json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(raw) > 4096 || !strings.Contains(string(raw), "next_before") {
+			t.Fatalf("compact output: %d bytes: %s", len(raw), raw)
+		}
+		if obj, ok := value.(map[string]any); ok && obj["truncated"] != true {
+			t.Fatalf("compact result not truncated: %v", obj)
+		}
 	}
 }
