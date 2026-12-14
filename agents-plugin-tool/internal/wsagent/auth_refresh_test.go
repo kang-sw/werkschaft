@@ -106,9 +106,12 @@ func TestAuthRefreshQueueWaitsForBackgroundTasks(t *testing.T) {
 			t.Fatalf("queued behind a task: %+v, starts %d", st, l.starts())
 		}
 		l.emit(Event{BackgroundTasks: &none})
-		eventually(t, "the restart once the task ended", func() bool { return l.starts() == 2 })
-		if st := l.state(); st.AuthRefreshQueued || st.CredentialStale || !st.Process || l.queued() {
-			t.Fatalf("after the task ended: %+v", st)
+		eventually(t, "the restart once the task ended", func() bool {
+			st := l.state()
+			return l.starts() == 2 && !st.AuthRefreshQueued && !st.CredentialStale && st.Process
+		})
+		if l.queued() {
+			t.Fatal("auth refresh still queued after the restart")
 		}
 	})
 	t.Run("now", func(t *testing.T) {
