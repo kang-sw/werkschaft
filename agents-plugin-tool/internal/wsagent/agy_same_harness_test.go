@@ -13,6 +13,8 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // shippedAgyRegistration is the daemon's own agy registration over backend:
@@ -259,7 +261,18 @@ func TestAgyWorkerRecordClosesAtStartup(t *testing.T) {
 	lead := h.leadCaller()
 	id, p := h.agentRunning(lead, AgentSpawnRequest{Prompt: "work", Tier: "agy.small", Authority: "read-only"})
 	p.reply("retained reply")
-	eventually(t, "the agy worker's report", func() bool { return len(got.list()) == 1 })
+	wstestutil.Wait(t, "the agy worker's child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != "retained reply" {
+		t.Fatalf("agy worker child mail = %+v", m)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "retained reply" {
+		t.Fatalf("agy worker Wait = %+v, err=%v", res, err)
+	}
 	h.asleep(id)
 	h.runner.Close()
 	reg := h.config.Backends[BackendAgy]
@@ -276,7 +289,7 @@ func TestAgyWorkerRecordClosesAtStartup(t *testing.T) {
 	if _, err := h.runner.Send(id, "resume"); err != errClosed || h.backend.startCount() != starts {
 		t.Fatalf("closed send = %v, starts = %d, want %d", err, h.backend.startCount(), starts)
 	}
-	if rec := h.record(id); rec.ClosedAt == "" || rec.Backend != BackendAgy || rec.LastTurn == nil || rec.LastTurn.Result.Message != "retained reply" {
+	if rec := h.record(id); rec.ClosedAt == "" || rec.Backend != BackendAgy || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 		t.Fatalf("closed history = %+v", rec)
 	}
 }
@@ -289,15 +302,22 @@ func TestAgyParentedWorkerRecordWakesWithOrWithoutStamp(t *testing.T) {
 	parent, pp := h.agentRunning(agyLead, AgentSpawnRequest{Prompt: "work", Tier: "agy.small", Authority: "read-only"})
 	child, cp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "nested", Tier: "agy.small", Authority: "read-only"})
 	pp.reply("parent done")
-	// The parent must hold its completed turn for the live child before
-	// the child reports; otherwise both completions can settle together.
-	eventually(t, "parent turn held for child", func() bool { return h.record(parent).HeldTurn != nil })
+	// The parent must stay idle and holding for the live child before
+	// the child mails; otherwise both completions can settle together.
+	wstestutil.Wait(t, "parent idle and holding for child", func() (bool, string) {
+		st := h.state(parent)
+		return st.Status == StatusIdle && st.Holding, fmt.Sprintf("status=%s holding=%v", st.Status, st.Holding)
+	})
 	cp.reply("child done")
-	// The child's report reaches its parent, as a turn of its own, before
+	// The child's mail reaches its parent, as a turn of its own, before
 	// either sleeps.
 	// nextSent waits for the parent-side delivery, beyond child persistence.
 	pp.nextSent(t)
 	pp.reply("report read")
+	wstestutil.Wait(t, "parent settled after child mail", func() (bool, string) {
+		st := h.state(parent)
+		return st.Status == StatusIdle && !st.Holding && !h.record(parent).TurnOpen, fmt.Sprintf("status=%s holding=%v", st.Status, st.Holding)
+	})
 	h.asleep(child)
 	h.asleep(parent)
 	h.runner.Close()
@@ -333,19 +353,35 @@ func TestAgyWorkerRejoinEndsTheHolderAndKeepsTheRecord(t *testing.T) {
 	crossHarnessAgyNextDaemon(t, h, id)
 	h.startAt("http://127.0.0.1:1")
 
-	eventually(t, "the holder ended", func() bool { return h.holders.opCount("stop "+holder) == 1 })
-	eventually(t, "the failed report", func() bool { return len(got.list()) == 1 })
-	if rep := got.list()[0]; rep.Result.ID != id || rep.Result.Status != TurnFailed || rep.Result.Error != wantAgyCrossHarnessRefusal {
-		t.Fatalf("report = %+v", rep.Result)
+	wstestutil.Wait(t, "the holder ended", func() (bool, string) {
+		n := h.holders.opCount("stop " + holder)
+		return n == 1, fmt.Sprintf("stopCount=%d", n)
+	})
+	wstestutil.Wait(t, "the failed child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != "turn "+TurnFailed+": "+wantAgyCrossHarnessRefusal {
+		t.Fatalf("child mail = %+v", m)
 	}
-	eventually(t, "the record to forget the holder", func() bool {
+	wstestutil.Wait(t, "the record to forget the holder", func() (bool, string) {
 		rec := h.record(id)
-		return rec.HolderID == "" && !rec.TurnOpen && rec.ClosedAt != "" && h.state(id).Status == StatusClosed
+		st := h.state(id)
+		return rec.HolderID == "" && !rec.TurnOpen && rec.ClosedAt != "" && st.Status == StatusClosed,
+			fmt.Sprintf("holder=%q turnOpen=%v closedAt=%q status=%s", rec.HolderID, rec.TurnOpen, rec.ClosedAt, st.Status)
 	})
 	h.quiesce(id)
 	st := h.state(id)
-	if st.Process || st.Status != StatusClosed || st.Error != wantAgyCrossHarnessRefusal {
+	if st.Process || st.Status != StatusClosed || st.Holding || st.Error != wantAgyCrossHarnessRefusal {
 		t.Fatalf("state = %+v", st)
+	}
+	if rec := h.record(id); rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("record LastTurn = %+v", rec.LastTurn)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed {
+		t.Fatalf("retired worker Wait = %+v, err=%v", res, err)
 	}
 	caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
 	if child := findAgent(t, h.runner.AgentList(caller), id); child.State != AgentClosed || child.Error != wantAgyCrossHarnessRefusal {
@@ -374,9 +410,16 @@ func TestAgyWorkerRejoinRetriesAFailedStopFromTheHeartbeat(t *testing.T) {
 	h.holders.set(func() { h.holders.stopErr = errors.New("holder busy") })
 	h.startAt("http://127.0.0.1:1")
 	wait(t, "holder scan", h.runner.rejoined)
+	c := h.runner.conv(id)
+	if c == nil {
+		t.Fatal("retired worker has no conversation loop before stop succeeds")
+	}
 
 	// The heartbeat retries while the stop keeps failing.
-	eventually(t, "a heartbeat retry", func() bool { return h.holders.opCount("stop "+holder) >= 2 })
+	wstestutil.Wait(t, "a heartbeat retry", func() (bool, string) {
+		n := h.holders.opCount("stop " + holder)
+		return n >= 2, fmt.Sprintf("stopCount=%d", n)
+	})
 	if rec := h.record(id); rec.HolderID != holder || !rec.TurnOpen {
 		t.Fatalf("a failed stop forgot the holder: %+v", rec)
 	}
@@ -386,22 +429,40 @@ func TestAgyWorkerRejoinRetriesAFailedStopFromTheHeartbeat(t *testing.T) {
 		t.Fatalf("state = %+v", st)
 	}
 	if len(got.list()) != 0 || h.holders.opCount("spawn") != 1 || h.holders.opCount("launch") != 1 {
-		t.Fatalf("a failed stop published or launched: reports %+v, ops %v", got.list(), h.holders.opList())
+		t.Fatalf("a failed stop published or launched: mails %+v, ops %v", got.list(), h.holders.opList())
 	}
 
 	h.holders.set(func() { h.holders.stopErr = nil })
-	eventually(t, "the failed report", func() bool { return len(got.list()) == 1 })
-	if rep := got.list()[0]; rep.Result.ID != id || rep.Result.Status != TurnFailed || rep.Result.Error != wantAgyCrossHarnessRefusal {
-		t.Fatalf("report = %+v", rep.Result)
+	wstestutil.Wait(t, "the failed child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != "turn "+TurnFailed+": "+wantAgyCrossHarnessRefusal {
+		t.Fatalf("child mail = %+v", m)
 	}
-	eventually(t, "the record to forget the holder", func() bool { rec := h.record(id); return rec.HolderID == "" && !rec.TurnOpen && rec.ClosedAt != "" })
+	wstestutil.Wait(t, "the record to forget the holder", func() (bool, string) {
+		rec := h.record(id)
+		return rec.HolderID == "" && !rec.TurnOpen && rec.ClosedAt != "",
+			fmt.Sprintf("holder=%q turnOpen=%v closedAt=%q", rec.HolderID, rec.TurnOpen, rec.ClosedAt)
+	})
+	wstestutil.WaitSignal(t, "retired worker loop exit", c.done)
 	stops := h.holders.opCount("stop " + holder)
-	time.Sleep(200 * time.Millisecond) // several heartbeats
-	if st := h.state(id); st.Error != wantAgyCrossHarnessRefusal || st.Process || st.Status != StatusClosed {
+	if c.do(c.heartbeat) {
+		t.Fatal("heartbeat ran after retired worker loop exited")
+	}
+	if st := h.state(id); st.Error != wantAgyCrossHarnessRefusal || st.Process || st.Status != StatusClosed || st.Holding {
 		t.Fatalf("state = %+v", st)
 	}
+	if rec := h.record(id); rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("record LastTurn = %+v", rec.LastTurn)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed {
+		t.Fatalf("retired worker Wait = %+v, err=%v", res, err)
+	}
 	if h.holders.opCount("stop "+holder) != stops || len(got.list()) != 1 || h.holders.opCount("launch") != 1 {
-		t.Fatalf("retired twice or relaunched: stops %d (was %d), reports %+v, ops %v", h.holders.opCount("stop "+holder), stops, got.list(), h.holders.opList())
+		t.Fatalf("retired twice or relaunched: stops %d (was %d), mails %+v, ops %v", h.holders.opCount("stop "+holder), stops, got.list(), h.holders.opList())
 	}
 }
 
@@ -418,7 +479,10 @@ func TestAgyWorkerUserStopDuringAFailedRetirementStopsTheHolder(t *testing.T) {
 	h.holders.set(func() { h.holders.stopErr = errors.New("holder busy") })
 	h.startAt("http://127.0.0.1:1")
 	wait(t, "holder scan", h.runner.rejoined)
-	eventually(t, "the failed retirement stop", func() bool { return h.holders.opCount("stop "+holder) == 1 })
+	wstestutil.Wait(t, "the failed retirement stop", func() (bool, string) {
+		n := h.holders.opCount("stop " + holder)
+		return n == 1, fmt.Sprintf("stopCount=%d", n)
+	})
 	c := h.runner.conv(id)
 	armed := func() bool {
 		ok := false
@@ -455,12 +519,20 @@ func TestAgyWorkerUserStopDuringAFailedRetirementStopsTheHolder(t *testing.T) {
 	if stops() != 4 {
 		t.Fatalf("the user's Stop did not stop the holder: %v", h.holders.opList())
 	}
-	if rec := h.record(id); rec.HolderID != "" || rec.TurnOpen || rec.MCPToken != "" || rec.Capability != "" {
+	if rec := h.record(id); rec.HolderID != "" || rec.TurnOpen || rec.MCPToken != "" || rec.Capability != "" || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
 		t.Fatalf("the stopped worker kept its holder or turn: %+v", rec)
 	}
-	eventually(t, "the failed report", func() bool { return len(got.list()) == 1 })
-	if rep := got.list()[0]; rep.Result.ID != id || rep.Result.Status != TurnFailed || rep.Result.Error != wantAgyCrossHarnessRefusal {
-		t.Fatalf("report = %+v", rep.Result)
+	wstestutil.Wait(t, "the failed child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != "turn "+TurnFailed+": "+wantAgyCrossHarnessRefusal {
+		t.Fatalf("child mail = %+v", m)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed {
+		t.Fatalf("stopped worker Wait = %+v, err=%v", res, err)
 	}
 	if armed() {
 		t.Fatal("the retry is still armed after the holder ended")
@@ -470,9 +542,9 @@ func TestAgyWorkerUserStopDuringAFailedRetirementStopsTheHolder(t *testing.T) {
 		t.Fatalf("Stop after retirement = %v", err)
 	}
 	if stops() != 4 || len(got.list()) != 1 || h.holders.opCount("launch") != 1 {
-		t.Fatalf("retired twice or relaunched: stops %d, reports %+v, ops %v", stops(), got.list(), h.holders.opList())
+		t.Fatalf("retired twice or relaunched: stops %d, mails %+v, ops %v", stops(), got.list(), h.holders.opList())
 	}
-	if st := h.state(id); st.Error != wantAgyCrossHarnessRefusal || st.Process || st.Status != StatusClosed {
+	if st := h.state(id); st.Error != wantAgyCrossHarnessRefusal || st.Process || st.Status != StatusClosed || st.Holding {
 		t.Fatalf("state = %+v", st)
 	}
 }
@@ -490,7 +562,10 @@ func TestAgyWorkerCloseDuringAFailedRetirementKeepsTheConversation(t *testing.T)
 	h.holders.set(func() { h.holders.stopErr = errors.New("holder busy") })
 	h.startAt("http://127.0.0.1:1")
 	wait(t, "holder scan", h.runner.rejoined)
-	eventually(t, "the failed retirement stop", func() bool { return h.holders.opCount("stop "+holder) == 1 })
+	wstestutil.Wait(t, "the failed retirement stop", func() (bool, string) {
+		n := h.holders.opCount("stop " + holder)
+		return n == 1, fmt.Sprintf("stopCount=%d", n)
+	})
 	c := h.runner.conv(id)
 	armed := func() bool {
 		ok := false
@@ -531,12 +606,20 @@ func TestAgyWorkerCloseDuringAFailedRetirementKeepsTheConversation(t *testing.T)
 	if stops() != 4 || st.Status != StatusClosed || h.runner.conv(id) != nil {
 		t.Fatalf("the close did not end the holder and close: stops %v, state %+v", h.holders.opList(), st)
 	}
-	if rec := h.record(id); rec.HolderID != "" || rec.TurnOpen || rec.ClosedAt == "" || rec.MCPToken != "" || rec.Capability != "" {
+	if rec := h.record(id); rec.HolderID != "" || rec.TurnOpen || rec.ClosedAt == "" || rec.MCPToken != "" || rec.Capability != "" || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
 		t.Fatalf("the closed worker kept its holder or turn: %+v", rec)
 	}
-	eventually(t, "the failed report", func() bool { return len(got.list()) == 1 })
-	if rep := got.list()[0]; rep.Result.ID != id || rep.Result.Status != TurnFailed || rep.Result.Error != wantAgyCrossHarnessRefusal {
-		t.Fatalf("report = %+v", rep.Result)
+	wstestutil.Wait(t, "the failed child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != "turn "+TurnFailed+": "+wantAgyCrossHarnessRefusal {
+		t.Fatalf("child mail = %+v", m)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed {
+		t.Fatalf("closed worker Wait = %+v, err=%v", res, err)
 	}
 	if _, err := h.runner.CloseConversation(id); err == nil {
 		t.Fatal("a closed conversation closed again")
@@ -563,15 +646,23 @@ func TestAgyWorkerRetirementCrashSettlesWithTheAgyReason(t *testing.T) {
 		t.Fatal("fixture: the turn is not open")
 	}
 	h.startAt("http://127.0.0.1:1")
-	eventually(t, "the settled report", func() bool { return len(got.list()) == 1 })
-	if rep := got.list()[0]; rep.Result.ID != id || rep.Result.Status != TurnFailed || rep.Result.Error != wantAgyCrossHarnessRefusal {
-		t.Fatalf("report = %+v", rep.Result)
+	wstestutil.Wait(t, "the settled child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != "turn "+TurnFailed+": "+wantAgyCrossHarnessRefusal {
+		t.Fatalf("child mail = %+v", m)
 	}
-	if st := h.state(id); st.Error != wantAgyCrossHarnessRefusal || st.Process || st.Status != StatusClosed {
+	if st := h.state(id); st.Error != wantAgyCrossHarnessRefusal || st.Process || st.Status != StatusClosed || st.Holding {
 		t.Fatalf("state = %+v", st)
 	}
 	if rec := h.record(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
 		t.Fatalf("record = %+v", rec)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed {
+		t.Fatalf("retired worker Wait = %+v, err=%v", res, err)
 	}
 }
 
@@ -597,14 +688,19 @@ func TestAgyWorkerRejoinWaitsForCompleteHolderAbsence(t *testing.T) {
 	if c == nil || !c.do(c.heartbeat) {
 		t.Fatal("worker did not survive the incomplete scan")
 	}
-	if st := h.state(id); st.Status != StatusClosed || st.Error != wantAgyCrossHarnessRefusal {
+	if st := h.state(id); st.Status != StatusClosed || st.Holding || st.Error != wantAgyCrossHarnessRefusal {
 		t.Fatalf("complete holder scan left state %+v", st)
 	}
-	if rec := h.record(id); rec.HolderID != "" || rec.ClosedAt == "" || rec.TurnOpen {
+	if rec := h.record(id); rec.HolderID != "" || rec.ClosedAt == "" || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
 		t.Fatalf("complete holder scan left record %+v", rec)
 	}
-	if reports := got.list(); len(reports) != 1 || reports[0].Result.Status != TurnFailed || reports[0].Result.Error != wantAgyCrossHarnessRefusal {
-		t.Fatalf("reports = %+v", reports)
+	if mails := got.lead(); len(mails) != 1 || mails[0].recipient != leadParent.ReplyID || mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mails[0].env.Content != "turn "+TurnFailed+": "+wantAgyCrossHarnessRefusal {
+		t.Fatalf("child mails = %+v", mails)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed {
+		t.Fatalf("retired worker Wait = %+v, err=%v", res, err)
 	}
 	if h.holders.opCount("stop") != 0 {
 		t.Fatalf("an absent holder was stopped: %v", h.holders.opList())
