@@ -330,7 +330,14 @@
       "registered_at": "2026-12-11T11:28:44Z"
     },
     "261211-feat-session-rail-cross-workspace-move": {
-      "registered_at": "2026-12-11T12:27:07Z"
+      "registered_at": "2026-12-11T12:27:07Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T12:09:07Z"
+      }
     },
     "261212-feat-lead-hotfix-mode-and-reconciliation": {
       "registered_at": "2026-12-12T12:24:04Z",
