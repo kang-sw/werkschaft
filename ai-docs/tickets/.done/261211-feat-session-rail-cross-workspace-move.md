@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 9f2069b2c1d6cb4b
+completed: 2026-12-15
 ---
 
 # Session Rail Cross-Workspace Clone & Move
@@ -175,3 +176,8 @@ Currently, `rail.js:247-256` (`dropRefusal`) and `dashboard-rail-interactions.js
 - **Decisions:** preview runs once per opened source and mode/target changes re-gate locally; drop opens in Move mode; selector keys `js.rail.mig.field.workspace`/`worktree`; pending/rejected (non-admitted) worktrees are refused as drop targets and an explicitly wanted worktree that is not listed yields `no_target` instead of silently falling back; an unparseable 200 execute reply keeps submit disabled until re-check; the module script tag is emitted only for local/sysopen non-frame pages; preview requests use `AbortController` (execute is not aborted so completion toasts still fire).
 - **Review (lite + performance):** fixed the Important pending/rejected worktree drop finding plus Minor unparseable-200 handling, drag-path hint/meta caching, script-tag gating and preview abort. Unfixed Minor: no dedicated DnD-wiring/menu-gating browser test beyond `TestRailScript`/`TestRailRowMenuSquadPromotionScript` and the TS model tests.
 - **Verification:** `node frontend/build.mjs --install` ok (0 warnings); `npm run --prefix frontend verify` ok on the merged tree (3945 tests, 3942 pass, 0 fail, 3 skipped), including the `rail-session-migrate-model`/`rail-session-migrate` drop-detection, refusal, modal-state and stale-response tests; `frontendcontract` ok; `generate-package-assets --check` pass; Go markup/script tests (`rail_migrate_markup_test.go`, `TestRailScript`) pass inside the merged-tree `internal/wsdashboard/...` `-race` run. No approved visual reference is linked, so no side-by-side capture was required; a live browser check of drag hit-testing and the modal was not run.
+
+
+## Resolution (2026-12-15)
+
+Session rail cross-workspace/worktree Move and Clone landed: backend migration engine with durable retirement tombstones, mailbox redirect, ambient identity notice, and the rail DnD/menu/modal UI.
