@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestAuthRefreshRejectsBadRequestsAndIgnoresSettledSessions: an unknown
@@ -106,9 +108,15 @@ func TestAuthRefreshQueueWaitsForBackgroundTasks(t *testing.T) {
 			t.Fatalf("queued behind a task: %+v, starts %d", st, l.starts())
 		}
 		l.emit(Event{BackgroundTasks: &none})
-		eventually(t, "the restart once the task ended", func() bool { return l.starts() == 2 })
-		if st := l.state(); st.AuthRefreshQueued || st.CredentialStale || !st.Process || l.queued() {
-			t.Fatalf("after the task ended: %+v", st)
+		wstestutil.Wait(t, "the restart once the task ended", func() (bool, string) {
+			n := l.starts()
+			return n == 2, fmt.Sprintf("starts=%d", n)
+		})
+		// Causal barrier: startLead increments starts() inside startBackend before
+		// setStatus and authRefreshLaunched settle the conversation state.
+		l.inLoop(func(*conv) {})
+		if st := l.state(); l.starts() != 2 || st.AuthRefreshQueued || st.CredentialStale || !st.Process || l.queued() {
+			t.Fatalf("after the task ended: starts %d, %+v", l.starts(), st)
 		}
 	})
 	t.Run("now", func(t *testing.T) {
