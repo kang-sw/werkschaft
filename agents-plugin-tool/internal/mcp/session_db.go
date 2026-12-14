@@ -1,0 +1,60 @@
+package mcp
+
+import (
+	"database/sql"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+)
+
+// sessionDB owns one connection. The daemon keeps it under dashboard.lock.
+// Unbound test stores open it for one operation without an identity cache.
+type sessionDB struct {
+	db   *sql.DB
+	dirs sessionDirs
+
+	// Publish completion only after the transaction with the final cursor
+	// commits. Before then, missing keys may still require legacy import.
+	complete atomic.Bool
+	importMu sync.Mutex
+
+	// Serialize cache fills with write commits and invalidation. Never call
+	// into a whiteboard or a session mutation callback while holding mu.
+	mu            sync.Mutex
+	identity      map[string][]byte
+	identityBytes int
+}
+
+func (d sessionDirs) cacheRoot() string { return filepath.Dir(d.sessions) }
+
+// Identity contains the versioned sessionKeyRecord. Indexed projections are
+// updated with it in the same statement. Payloads retain their JSON encoding
+// so identity-only lookups can skip large or unrelated state.
+const sessionSchemaSQL = `
+CREATE TABLE session_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE sessions (
+    key TEXT PRIMARY KEY,
+    reply_id TEXT NOT NULL,
+    parent TEXT NOT NULL DEFAULT '',
+    policy_parent TEXT NOT NULL DEFAULT '',
+    scope TEXT NOT NULL DEFAULT '',
+    root TEXT NOT NULL DEFAULT '',
+    last_touched_at INTEGER NOT NULL,
+    identity BLOB NOT NULL,
+    agenda BLOB,
+    todos BLOB,
+    whiteboard BLOB,
+    sublead BLOB,
+    playbook BLOB,
+    board_explorer BLOB
+);
+CREATE INDEX sessions_reply ON sessions(reply_id, key);
+CREATE INDEX sessions_parent ON sessions(parent, key);
+CREATE INDEX sessions_policy ON sessions(policy_parent, key);
+CREATE INDEX sessions_scope ON sessions(scope);
+CREATE INDEX sessions_root ON sessions(root);
+CREATE INDEX sessions_activity ON sessions(last_touched_at, key);
+`
