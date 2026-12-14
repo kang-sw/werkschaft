@@ -2,26 +2,36 @@
 package wsagent
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func expiryHarness(t *testing.T) (*harness, *testClock) {
 	t.Helper()
+	h, _, clk := expiryMailHarness(t)
+	return h, clk
+}
+
+func expiryMailHarness(t *testing.T) (*harness, *reports, *testClock) {
+	t.Helper()
 	clk := newTestClock()
-	h, _ := agentHarness(t, func(o *Options) {
+	h, got := agentHarness(t, func(o *Options) {
 		o.Now = clk.Now
 		o.ChildWaitingDays = 2
 	})
-	return h, clk
+	return h, got, clk
 }
 
 // retainedExpired checks retirement while keeping the record and session directory.
@@ -48,11 +58,17 @@ func (h *harness) card() string {
 	p := h.backend.waitProc(h.t, n)
 	p.nextSent(h.t)
 	p.reply("card done")
-	eventually(h.t, "the card's turn settled", func() bool { return h.state(id).Status == StatusIdle })
+	wstestutil.Wait(h.t, "the card's turn settled", func() (bool, string) {
+		st := h.state(id)
+		return st.Status == StatusIdle, fmt.Sprintf("status=%s", st.Status)
+	})
 	if _, err := h.runner.Stop(id); err != nil {
 		h.t.Fatal(err)
 	}
-	eventually(h.t, "the card stopped", func() bool { return !h.state(id).Process })
+	wstestutil.Wait(h.t, "the card stopped", func() (bool, string) {
+		st := h.state(id)
+		return !st.Process, fmt.Sprintf("process=%v", st.Process)
+	})
 	return id
 }
 
@@ -78,16 +94,37 @@ func TestChildWaitingPastItsExpiryIsDeletedDeepestFirst(t *testing.T) {
 	defer stop()
 
 	clk.advance(day + 12*time.Hour)
-	time.Sleep(200 * time.Millisecond)
+	for _, id := range []string{a, b} {
+		c := h.runner.conv(id)
+		if c == nil {
+			t.Fatalf("expected resident loop for %s before expiry", id)
+		}
+		var expiring bool
+		if !c.do(func() {
+			c.heartbeat()
+			c.mu.Lock()
+			expiring = c.expiring
+			c.mu.Unlock()
+		}) {
+			t.Fatalf("heartbeat failed on %s before expiry", id)
+		}
+		if expiring {
+			t.Fatalf("%s scheduled expiry before its age reached threshold", id)
+		}
+	}
 	if gone(h, a) || gone(h, b) || h.state(a).Status == StatusClosed || h.state(b).Status == StatusClosed {
 		t.Fatal("a child was deleted before its expiry")
 	}
 	clk.advance(day)
-	eventually(t, "the expired subtree retired", func() bool { return retainedExpired(h, a) && retainedExpired(h, b) })
-	eventually(t, "both close callbacks", func() bool {
+	wstestutil.Wait(t, "the expired subtree retired", func() (bool, string) {
+		expA, expB := retainedExpired(h, a), retainedExpired(h, b)
+		return expA && expB, fmt.Sprintf("expA=%v expB=%v", expA, expB)
+	})
+	wstestutil.Wait(t, "both close callbacks", func() (bool, string) {
 		mu.Lock()
-		defer mu.Unlock()
-		return len(order) == 2
+		n := len(order)
+		mu.Unlock()
+		return n == 2, fmt.Sprintf("closed=%d", n)
 	})
 	mu.Lock()
 	closed := slices.Clone(order)
@@ -102,7 +139,22 @@ func TestChildWaitingPastItsExpiryIsDeletedDeepestFirst(t *testing.T) {
 	}
 	// A card is never expired or cascaded.
 	clk.advance(30 * day)
-	time.Sleep(200 * time.Millisecond)
+	cardConv := h.runner.conv(card)
+	if cardConv == nil {
+		t.Fatal("expected resident loop for card")
+	}
+	var cardExpiring bool
+	if !cardConv.do(func() {
+		cardConv.heartbeat()
+		cardConv.mu.Lock()
+		cardExpiring = cardConv.expiring
+		cardConv.mu.Unlock()
+	}) {
+		t.Fatal("heartbeat failed on card")
+	}
+	if cardExpiring {
+		t.Fatal("card scheduled expiry")
+	}
 	if st := h.state(card); st.Status == StatusClosed {
 		t.Fatalf("the card = %+v", st)
 	}
@@ -113,10 +165,23 @@ func TestChildWaitingPastItsExpiryIsDeletedDeepestFirst(t *testing.T) {
 
 func TestChildWaitingExpiryRestartsOnActivity(t *testing.T) {
 	t.Parallel()
-	h, clk := expiryHarness(t)
+	h, got, clk := expiryMailHarness(t)
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "x", Tier: "small", Authority: "read-only"})
 	ap.reply("done")
-	eventually(t, "the turn settled", func() bool { return h.state(a).Status == StatusIdle })
+	wstestutil.Wait(t, "the turn settled", func() (bool, string) {
+		rec := h.record(a)
+		mails := got.lead()
+		return h.state(a).Status == StatusIdle && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && len(mails) == 1,
+			fmt.Sprintf("status=%s open=%v lastTurn=%+v mails=%d", h.state(a).Status, rec.TurnOpen, rec.LastTurn, len(mails))
+	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a || rep.env.Content != "done" {
+		t.Fatalf("first child mail = %+v", rep)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, a, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "done" {
+		t.Fatalf("first wait = %+v, %v", res, err)
+	}
 	h.asleep(a)
 	clk.advance(day + 12*time.Hour)
 	if _, err := h.runner.Deliver(a, Delivery{Text: "more"}); err != nil {
@@ -130,35 +195,108 @@ func TestChildWaitingExpiryRestartsOnActivity(t *testing.T) {
 	p := h.backend.waitProc(t, 1)
 	p.nextSent(t)
 	p.reply("more done")
-	eventually(t, "the second turn settled", func() bool { return h.state(a).Status == StatusIdle })
+	wstestutil.Wait(t, "the second turn settled", func() (bool, string) {
+		rec := h.record(a)
+		mails := got.lead()
+		return h.state(a).Status == StatusIdle && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && len(mails) == 2,
+			fmt.Sprintf("status=%s open=%v lastTurn=%+v mails=%d", h.state(a).Status, rec.TurnOpen, rec.LastTurn, len(mails))
+	})
+	if rep := got.lead()[1]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a || rep.env.Content != "more done" {
+		t.Fatalf("second child mail = %+v", rep)
+	}
+	if res, err := h.runner.Wait(ctx, a, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "more done" {
+		t.Fatalf("second wait = %+v, %v", res, err)
+	}
 	h.asleep(a)
 	// Two and a half days after the spawn, one after the last activity.
 	clk.advance(day)
-	time.Sleep(200 * time.Millisecond)
-	if gone(h, a) || h.state(a).Status == StatusClosed {
+	aConv := h.runner.conv(a)
+	if aConv == nil {
+		t.Fatal("expected resident loop for child before expiry")
+	}
+	var expiring bool
+	if !aConv.do(func() {
+		aConv.heartbeat()
+		aConv.mu.Lock()
+		expiring = aConv.expiring
+		aConv.mu.Unlock()
+	}) {
+		t.Fatal("heartbeat failed on child before expiry")
+	}
+	if expiring || gone(h, a) || h.state(a).Status == StatusClosed {
 		t.Fatal("a child active a day ago expired")
 	}
 	clk.advance(day + time.Hour)
-	eventually(t, "the child expired", func() bool { return retainedExpired(h, a) })
+	wstestutil.Wait(t, "the child expired", func() (bool, string) {
+		expired := retainedExpired(h, a)
+		return expired, fmt.Sprintf("expired=%v", expired)
+	})
 }
 
 // An expiring child with an awake descendant is kept.
 func TestChildWaitingWithAnAwakeDescendantIsKept(t *testing.T) {
 	t.Parallel()
-	h, clk := expiryHarness(t)
+	h, got, clk := expiryMailHarness(t)
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "x", Tier: "medium", Authority: "workdir-write"})
 	ap.reply("done")
-	eventually(t, "the turn settled", func() bool { return h.state(a).Status == StatusIdle })
+	wstestutil.Wait(t, "the turn settled", func() (bool, string) {
+		rec := h.record(a)
+		mails := got.lead()
+		return h.state(a).Status == StatusIdle && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && len(mails) == 1,
+			fmt.Sprintf("status=%s open=%v lastTurn=%+v mails=%d", h.state(a).Status, rec.TurnOpen, rec.LastTurn, len(mails))
+	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a || rep.env.Content != "done" {
+		t.Fatalf("ancestor child mail = %+v", rep)
+	}
 	h.asleep(a)
 	b, _ := h.agentRunning(h.holderOf(a), AgentSpawnRequest{Prompt: "long", Tier: "small", Authority: "read-only"})
 	// A sibling as old with no descendant shows the sweep ran.
 	s, sp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "x", Tier: "small", Authority: "read-only"})
 	sp.reply("done")
-	eventually(t, "the sibling's turn settled", func() bool { return h.state(s).Status == StatusIdle })
+	wstestutil.Wait(t, "the sibling's turn settled", func() (bool, string) {
+		rec := h.record(s)
+		mails := got.lead()
+		return h.state(s).Status == StatusIdle && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && len(mails) == 2,
+			fmt.Sprintf("status=%s open=%v lastTurn=%+v mails=%d", h.state(s).Status, rec.TurnOpen, rec.LastTurn, len(mails))
+	})
+	if rep := got.lead()[1]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+s || rep.env.Content != "done" {
+		t.Fatalf("sibling child mail = %+v", rep)
+	}
 	h.asleep(s)
 	clk.advance(3 * day)
-	eventually(t, "the sibling expired", func() bool { return retainedExpired(h, s) })
-	time.Sleep(200 * time.Millisecond)
+	wstestutil.Wait(t, "the sibling expired", func() (bool, string) {
+		expired := retainedExpired(h, s)
+		return expired, fmt.Sprintf("expired=%v", expired)
+	})
+	aConv := h.runner.conv(a)
+	if aConv == nil {
+		t.Fatal("expected resident loop for ancestor a")
+	}
+	wstestutil.Wait(t, "prior expiry attempt settled before explicit heartbeat", func() (bool, string) {
+		var expiring bool
+		if !aConv.do(func() {
+			aConv.mu.Lock()
+			expiring = aConv.expiring
+			aConv.mu.Unlock()
+		}) {
+			return false, "ancestor loop exited"
+		}
+		return !expiring, fmt.Sprintf("expiring=%v", expiring)
+	})
+	if !aConv.do(aConv.heartbeat) {
+		t.Fatal("heartbeat failed on ancestor a")
+	}
+	wstestutil.Wait(t, "ancestor expiry decision settled", func() (bool, string) {
+		var expiring bool
+		if !aConv.do(func() {
+			aConv.mu.Lock()
+			expiring = aConv.expiring
+			aConv.mu.Unlock()
+		}) {
+			return false, "ancestor loop exited"
+		}
+		return !expiring, fmt.Sprintf("expiring=%v", expiring)
+	})
 	if gone(h, a) || gone(h, b) || h.state(a).Status == StatusClosed || h.state(b).Status == StatusClosed {
 		t.Fatal("a waiting child with an awake descendant was deleted")
 	}
@@ -177,9 +315,11 @@ func TestDaemonStartDeletesAnExpiredSubtreeWithoutALoop(t *testing.T) {
 	// Status turns idle before the settle's record write, which stamps
 	// LastActiveAt with the current time; wait for that write, or it
 	// overwrites the refresh below.
-	eventually(t, "the young child's turn settled", func() bool {
+	wstestutil.Wait(t, "the young child's turn settled", func() (bool, string) {
 		rec := h.record(young)
-		return h.state(young).Status == StatusIdle && rec.LastTurn != nil && !rec.TurnOpen
+		st := h.state(young)
+		return st.Status == StatusIdle && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && !rec.TurnOpen,
+			fmt.Sprintf("status=%s open=%v lastTurn=%+v", st.Status, rec.TurnOpen, rec.LastTurn)
 	})
 	h.runner.conv(young).update(func(rec *Record) { rec.LastActiveAt = clk.Now().Add(2 * day).UTC().Format(time.RFC3339) })
 	h.runner.Close()
@@ -593,6 +733,99 @@ func TestChildWaitingExpiryRetriesAfterFailedClose(t *testing.T) {
 		if child.State != AgentClosed {
 			t.Fatalf("retried expired child still active: %+v", child)
 		}
+	}
+}
+
+func TestExpiryIncarnationAbortsOnSettledCountOrMarkChange(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		atClose  bool
+		bumpMark bool
+	}{
+		{name: "cascade settled count"},
+		{name: "cascade last turn mark", bumpMark: true},
+		{name: "close settled count", atClose: true},
+		{name: "close last turn mark", atClose: true, bumpMark: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clk := newTestClock()
+			var ranOnce atomic.Bool
+			var h *harness
+			var rootID, childID string
+			mutate := func() {
+				c := h.runner.conv(childID)
+				if c == nil {
+					t.Errorf("missing resident conv for %s", childID)
+					return
+				}
+				c.do(func() {
+					c.mu.Lock()
+					if tc.bumpMark {
+						c.rec.LastTurn = turnStamp(lastTurnMark(c.rec)+1, TurnDone)
+					} else {
+						c.settled.n++
+					}
+					c.mu.Unlock()
+				})
+			}
+			h, _ = agentHarness(t, func(o *Options) {
+				o.Now = clk.Now
+				o.ChildWaitingDays = 2
+				o.heartbeat = time.Hour
+				if tc.atClose {
+					o.beforeExpiryNodeClose = func(id string) {
+						if id == childID && ranOnce.CompareAndSwap(false, true) {
+							mutate()
+						}
+					}
+				} else {
+					o.beforeExpiryCascade = func(id string) {
+						if id == rootID && ranOnce.CompareAndSwap(false, true) {
+							mutate()
+						}
+					}
+				}
+			})
+			a, b := settledPair(t, h)
+			rootID, childID = a, b
+			wantMark := lastTurnMark(h.record(b))
+			if tc.bumpMark {
+				wantMark++
+			}
+			if h.runner.expire(a) {
+				t.Fatal("expire retired subtree despite incarnation change")
+			}
+			if !ranOnce.Load() {
+				t.Fatal("expected expiry hook to run")
+			}
+			if gone(h, a) || gone(h, b) {
+				t.Fatalf("aborted expiry deleted subtree: gone(%s)=%v gone(%s)=%v", a, gone(h, a), b, gone(h, b))
+			}
+			if stA, stB := h.state(a), h.state(b); stA.Status != StatusIdle || stB.Status != StatusIdle {
+				t.Fatalf("aborted expiry changed status: a=%+v b=%+v", stA, stB)
+			}
+			for _, id := range []string{a, b} {
+				c := h.runner.conv(id)
+				var expiring bool
+				if c == nil || !c.do(func() {
+					c.mu.Lock()
+					expiring = c.expiring
+					c.mu.Unlock()
+				}) || expiring {
+					t.Fatalf("%s left expiring=%v after aborted expiry", id, expiring)
+				}
+			}
+			bConv := h.runner.conv(b)
+			bRec := bConv.record()
+			if bRec.LastTurn == nil || bRec.LastTurn.Result.Status != TurnDone || bRec.LastTurn.Mark != wantMark {
+				t.Fatalf("child LastTurn = %+v, want status=%q mark=%d", bRec.LastTurn, TurnDone, wantMark)
+			}
+			// A fresh expiry attempt with the updated incarnation succeeds.
+			if !h.runner.expire(a) || !retainedExpired(h, a) || !retainedExpired(h, b) {
+				t.Fatalf("fresh expire after incarnation update did not retire %s/%s", a, b)
+			}
+		})
 	}
 }
 
