@@ -339,6 +339,8 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			in.TierBundle = meta.TierBundle
 			in.Model, in.Effort = meta.Model, meta.Effort
 			in.HarnessInstructions = meta.HarnessInstructions
+			in.CredentialStale = meta.CredentialStale
+			in.AuthRefreshQueued = meta.AuthRefreshQueued
 			in.Compacting = meta.Compacting
 		}
 	}
@@ -500,6 +502,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	if r.coldID == replyID {
 		view.Adapter, view.Hosted, view.CanEditSettings, view.WhiteboardCapable = false, false, false, false
 		view.Live, view.ProcessRunning, view.HandedOff, view.Compacting = false, false, false, false
+		view.CredentialStale, view.AuthRefreshQueued = false, false
 	}
 	projectHUDIdentity(view.Tree.HUD.Roots, recordHost)
 	r.planUsage.projectContextUsage(view.Band.Context, replyID, r.clock().UnixMilli())
@@ -561,6 +564,12 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 			fmt.Fprintf(h, "hi\x00%s\x00%s\x00%s\x01", hi.State, strings.Join(hi.Stale, ","), hi.AppliedModel)
 		} else {
 			io.WriteString(h, "hi\x00none\x01")
+		}
+		if found && meta.CredentialStale {
+			io.WriteString(h, "cred_stale\x01")
+		}
+		if found && meta.AuthRefreshQueued {
+			io.WriteString(h, "auth_queued\x01")
 		}
 		// The head reads the runner's compaction state even before the
 		// snapshot shows the phase.

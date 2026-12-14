@@ -223,6 +223,8 @@ type AgentSessionMeta struct {
 	LastActiveAt        string
 	TierBundle          string
 	HarnessInstructions *AgentHarnessInstructionsStatus
+	CredentialStale     bool
+	AuthRefreshQueued   bool
 }
 
 // AgentSessionMetaHost is an optional AgentHost that exposes in-memory
