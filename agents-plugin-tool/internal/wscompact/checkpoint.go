@@ -14,9 +14,13 @@ const (
 	// DialogBytes bounds the recent-dialog excerpt appended to a checkpoint.
 	DialogBytes = 16 << 10
 	// RereadBytes bounds the total inlined worktree text files in a checkpoint.
+	//
+	// Deprecated: callers migrate to FormatRereadIndex; removed with the last caller.
 	RereadBytes = 40 << 10
 	// FallbackRereadBytes bounds total inlined worktree files synthesized
 	// automatically when a worker rotates without submitting a manual summary.
+	//
+	// Deprecated: callers migrate to FormatRereadIndex; removed with the last caller.
 	FallbackRereadBytes = 24 << 10
 	// FailedToolsBytes bounds the total emitted body bytes of <failed-tools>.
 	FailedToolsBytes = ToolFailureReserveBytes
@@ -24,7 +28,23 @@ const (
 	FailedToolOutputBytes = 4 << 10
 	// FailedToolEntries bounds how many failed results <failed-tools> lists.
 	FailedToolEntries = 8
+	// RereadIndexEntries bounds the <rereads> path index.
+	RereadIndexEntries = 32
+	// RereadLineScanBytes bounds one referenced file's line-count scan.
+	RereadLineScanBytes = 4 << 20
 )
+
+// rereadIndexHeading heads the <rereads> path index. ParseCheckpointSummary
+// recognizes it, so renderer and parser share this one constant.
+const rereadIndexHeading = "## Files to re-read yourself (contents not inlined)"
+
+// LineCount is one referenced file's line count for the <rereads> index.
+// Capped marks a scan that stopped at its byte cap before EOF: the file has
+// more than Lines lines.
+type LineCount struct {
+	Lines  int
+	Capped bool
+}
 
 // CompactionState describes current scheduler state supplied by the owner at
 // the quiescent boundary. Entries are text pointers to durable records.
@@ -47,9 +67,15 @@ type CheckpointInput struct {
 	LatestInstruction   string
 	State               CompactionState
 	OmitChildren        bool
-	Prose               []string
-	Rereads             string
-	Dialog              string
+	// LiveStateOnly is set by compaction rotations (wsagent and Werk): render
+	// only in-flight children and running exec jobs, never the finished-children
+	// section, and omit <children> / <exec-jobs> entirely when they would be
+	// empty. Restart and recovery callers leave it false and keep the (none)
+	// boilerplate unchanged.
+	LiveStateOnly bool
+	Prose         []string
+	Rereads       string
+	Dialog        string
 	// FailedTools is current-window evidence for non-self-authored checkpoints.
 	// Explicit lead compactions and Werk pass nil; only failed results render.
 	FailedTools []ToolEvidence
@@ -68,7 +94,7 @@ func WorkerConvergenceDirective(rotation, limit int) string {
 	if rotation <= 0 || limit <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("Worker rotation %d of %d. Converge on the assigned outcome: finish the current work and verification, then report concrete results and remaining blockers. Build on the retained findings and dialog. Do not restart exploration or re-read files already inspected unless a specific gap requires it. Synthesize and return your answer before the rotation cap; if completion is blocked, report retained findings, gaps, and the exact next step to your parent.", rotation, limit)
+	return fmt.Sprintf("Worker rotation %d of %d. Converge on the assigned outcome: finish the current work and verification, then report concrete results and remaining blockers. Build on the carried-forward summary and retained findings. Do not restart exploration or re-read files already inspected unless a specific gap requires it. Synthesize and return your answer before the rotation cap; if completion is blocked, report retained findings, gaps, and the exact next step to your parent.", rotation, limit)
 }
 
 // TicketRefRE extracts a ticket path or stem reference from text or tool args.
@@ -120,6 +146,8 @@ func BoundedText(text string, limit int) string {
 
 // FormatRereads formats the requested reread files within RereadBytes,
 // inlining the smallest readable files first and deferring the rest.
+//
+// Deprecated: callers migrate to FormatRereadIndex; removed with the last caller.
 func FormatRereads(paths []string, files map[string]string, secrets ...string) string {
 	return FormatRereadsWithBudget(paths, files, RereadBytes, secrets...)
 }
@@ -127,6 +155,8 @@ func FormatRereads(paths []string, files map[string]string, secrets ...string) s
 // FormatRereadsWithBudget formats requested reread files within budget bytes
 // (clamped to RereadBytes), inlining the smallest readable files first and
 // deferring the rest.
+//
+// Deprecated: callers migrate to FormatRereadIndex; removed with the last caller.
 func FormatRereadsWithBudget(paths []string, files map[string]string, budget int, secrets ...string) string {
 	if len(paths) == 0 {
 		return ""
@@ -196,6 +226,54 @@ func FormatRereadsWithBudget(paths []string, files map[string]string, budget int
 	}
 	out.WriteString("</rereads>\n")
 	return out.String()
+}
+
+// FormatRereadIndex renders the <rereads> block as a path + line-count index:
+// one entry per unique requested path present in counts (absent paths were
+// unreadable, denied, or not text), in request order, at most
+// RereadIndexEntries entries. It never inlines file contents and returns ""
+// when no path remains.
+func FormatRereadIndex(paths []string, counts map[string]LineCount, secrets ...string) string {
+	if len(paths) == 0 || len(counts) == 0 {
+		return ""
+	}
+	var lines strings.Builder
+	seen := make(map[string]bool, len(paths))
+	listed, more := 0, 0
+	for _, name := range paths {
+		if seen[name] || strings.ContainsAny(name, "\r\n") {
+			continue
+		}
+		seen[name] = true
+		count, ok := counts[name]
+		if !ok {
+			continue
+		}
+		if listed >= RereadIndexEntries {
+			more++
+			continue
+		}
+		listed++
+		fmt.Fprintf(&lines, "- %s (%s)\n", EscapeFramingCloseTags(Scrub(name, secrets...)), lineCountLabel(count))
+	}
+	if listed == 0 {
+		return ""
+	}
+	if more > 0 {
+		fmt.Fprintf(&lines, "- (+%d more paths)\n", more)
+	}
+	return "\n<rereads>\n" + rereadIndexHeading + "\n" + lines.String() + "</rereads>\n"
+}
+
+func lineCountLabel(count LineCount) string {
+	switch {
+	case count.Capped:
+		return fmt.Sprintf(">%d lines", count.Lines)
+	case count.Lines == 1:
+		return "1 line"
+	default:
+		return fmt.Sprintf("%d lines", count.Lines)
+	}
 }
 
 // BuildCheckpoint assembles the harness-agnostic compaction checkpoint with
@@ -287,15 +365,29 @@ func BuildCheckpoint(in CheckpointInput) string {
 		fmt.Fprintf(&out, "\n<omitted-range>\n%s\n</omitted-range>\n", EscapeFramingCloseTags(Scrub(notice, in.Secrets...)))
 	}
 
-	if !in.OmitChildren {
-		out.WriteString("\n<children>")
-		writeCompactSection(&out, "Child agents in flight", in.State.ChildrenInFlight, in.Secrets)
-		writeCompactSection(&out, "Child agents finished since the previous compaction", in.State.ChildrenFinished, in.Secrets)
-		out.WriteString("</children>\n")
+	if in.LiveStateOnly {
+		// Compaction rotations carry live state only; empty blocks are omitted.
+		if !in.OmitChildren && len(in.State.ChildrenInFlight) > 0 {
+			out.WriteString("\n<children>")
+			writeCompactSection(&out, "Child agents in flight", in.State.ChildrenInFlight, in.Secrets)
+			out.WriteString("</children>\n")
+		}
+		if len(in.State.ExecJobs) > 0 {
+			out.WriteString("\n<exec-jobs>")
+			writeCompactSection(&out, "Exec jobs", in.State.ExecJobs, in.Secrets)
+			out.WriteString("</exec-jobs>\n")
+		}
+	} else {
+		if !in.OmitChildren {
+			out.WriteString("\n<children>")
+			writeCompactSection(&out, "Child agents in flight", in.State.ChildrenInFlight, in.Secrets)
+			writeCompactSection(&out, "Child agents finished since the previous compaction", in.State.ChildrenFinished, in.Secrets)
+			out.WriteString("</children>\n")
+		}
+		out.WriteString("\n<exec-jobs>")
+		writeCompactSection(&out, "Exec jobs", in.State.ExecJobs, in.Secrets)
+		out.WriteString("</exec-jobs>\n")
 	}
-	out.WriteString("\n<exec-jobs>")
-	writeCompactSection(&out, "Exec jobs", in.State.ExecJobs, in.Secrets)
-	out.WriteString("</exec-jobs>\n")
 	if rereads := strings.TrimSpace(in.Rereads); rereads != "" {
 		out.WriteString("\n")
 		out.WriteString(rereads)

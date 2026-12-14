@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -328,24 +329,58 @@ func ParseCheckpointSummary(xml string) *LeadSummary {
 		parseCheckpointProseBlock(block, out.Prose)
 	}
 
-	// Restrict reread extraction to after </exec-jobs> when present (matching
-	// BuildCheckpoint layout) so file paths inside dialog or prose cannot spoof
-	// <rereads>.
-	rereadSearch := xml
-	if afterExec := strings.Index(rereadSearch, "</exec-jobs>"); afterExec >= 0 {
-		rereadSearch = rereadSearch[afterExec+len("</exec-jobs>"):]
-	}
-	if start := strings.Index(rereadSearch, "<rereads>"); start >= 0 {
-		rest := rereadSearch[start+len("<rereads>"):]
-		if end := strings.Index(rest, "</rereads>"); end >= 0 {
-			out.Paths = parseCheckpointRereadsBlock(rest[:end])
-		}
+	if block, ok := structuralRereadsBlock(xml); ok {
+		out.Paths = parseCheckpointRereadsBlock(block)
 	}
 
 	if out.Empty() {
 		return nil
 	}
 	return out
+}
+
+// structuralRereadsBlock returns the body of the checkpoint's own <rereads>
+// block. BuildCheckpoint escapes every framing close tag in untrusted text, so
+// the last </rereads> is structural. Its opener is the last <rereads> ahead of
+// it that directly follows (whitespace aside) an unescaped framing close tag
+// other than </file> or </rereads>: every structural section rendered before
+// <rereads> ends with such a tag, while an opener quoted in prose, the task,
+// the hint, or a legacy inlined file body follows other text.
+func structuralRereadsBlock(xml string) (string, bool) {
+	end := strings.LastIndex(xml, "</rereads>")
+	if end < 0 {
+		return "", false
+	}
+	head := xml[:end]
+	for limit := len(head); ; {
+		start := strings.LastIndex(head[:limit], "<rereads>")
+		if start < 0 {
+			return "", false
+		}
+		if followsSectionClose(head[:start]) {
+			return head[start+len("<rereads>"):], true
+		}
+		limit = start
+	}
+}
+
+// followsSectionClose reports whether prefix, trailing whitespace trimmed, ends
+// with an unescaped framing close tag that can precede <rereads>.
+func followsSectionClose(prefix string) bool {
+	prefix = strings.TrimRight(prefix, " \t\r\n")
+	// Framing close tags are short; bound the suffix match to the tail.
+	if len(prefix) > 128 {
+		prefix = prefix[len(prefix)-128:]
+	}
+	m := framingCloseSuffixRE.FindStringSubmatch(prefix)
+	if m == nil {
+		return false
+	}
+	switch strings.ToLower(m[1]) {
+	case "file", "rereads":
+		return false
+	}
+	return true
 }
 
 // checkpointSummaryBlock returns the body of the structural summary element.
@@ -481,8 +516,22 @@ func parseCheckpointProseBlock(block string, prose []string) {
 	flush()
 }
 
+var (
+	// framingCloseSuffixRE matches a framing close tag ending the text.
+	framingCloseSuffixRE = regexp.MustCompile(`(?:` + framingCloseTagRE.String() + `)\z`)
+	// rereadIndexSuffixRE matches the line-count suffix of one index entry.
+	rereadIndexSuffixRE = regexp.MustCompile(` \((?:1 line|>?[0-9]+ lines)\)$`)
+	// rereadIndexMoreRE matches the index's trailing overflow line.
+	rereadIndexMoreRE = regexp.MustCompile(`^\(\+[0-9]+ more paths\)$`)
+)
+
 func parseCheckpointRereadsBlock(block string) []string {
 	block = strings.ReplaceAll(block, "\r\n", "\n")
+	// FormatRereadIndex emits its heading first and alone; legacy headings are
+	// not searched inside an index block.
+	if index, ok := strings.CutPrefix(strings.TrimLeft(block, " \t\n"), rereadIndexHeading+"\n"); ok {
+		return parseRereadIndex(index)
+	}
 	var rawPaths []string
 
 	// Split inlined vs deferred subsections.
@@ -537,6 +586,23 @@ func parseCheckpointRereadsBlock(block string) []string {
 		if p, ok := strings.CutPrefix(line, "- "); ok {
 			rawPaths = append(rawPaths, strings.TrimSpace(p))
 		}
+	}
+	return sanitizeRereadPaths(rawPaths)
+}
+
+// parseRereadIndex extracts bare paths from "- <path> (<N> lines)" entries,
+// stripping only the final line-count suffix and skipping the overflow line.
+func parseRereadIndex(section string) []string {
+	var rawPaths []string
+	for _, line := range strings.Split(section, "\n") {
+		p, ok := strings.CutPrefix(line, "- ")
+		if !ok || rereadIndexMoreRE.MatchString(p) {
+			continue
+		}
+		if loc := rereadIndexSuffixRE.FindStringIndex(p); loc != nil {
+			p = p[:loc[0]]
+		}
+		rawPaths = append(rawPaths, strings.TrimSpace(p))
 	}
 	return sanitizeRereadPaths(rawPaths)
 }
@@ -621,7 +687,7 @@ func LeadSummarySchema() map[string]any {
 	properties := map[string]any{
 		"reread": map[string]any{
 			"type": "array", "maxItems": maxRereads, "items": map[string]any{"type": "string"},
-			"description": "Worktree text files to inline. Single-shot on delta compactions; kept on zero-delta reuse unless set ([] clears).",
+			"description": "Worktree text files the resumed session should re-read itself; the checkpoint lists each path with its line count, never its contents. Single-shot on delta compactions; kept on zero-delta reuse unless set ([] clears).",
 		},
 	}
 	for _, field := range ProseFields() {
@@ -629,7 +695,7 @@ func LeadSummarySchema() map[string]any {
 	}
 	return map[string]any{
 		"type": "object", "properties": properties, "additionalProperties": false,
-		"description": "Self-compaction summary: omit/null keeps prior carried fields, \"\" clears a field, non-empty updates it; reread paths.",
+		"description": "Self-compaction summary: omit/null keeps prior carried fields, \"\" clears a field, non-empty updates it; reread lists files to re-read.",
 	}
 }
 

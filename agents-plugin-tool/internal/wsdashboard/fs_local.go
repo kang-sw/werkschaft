@@ -1,13 +1,21 @@
 package wsdashboard
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
+
+// lineCountChunk is the fixed read size of CountWorktreeTextLines.
+const lineCountChunk = 32 << 10
 
 // homePath is expanded only by local request handlers, never while rendering
 // shared markup (which LAN viewers receive too).
@@ -116,6 +124,122 @@ func ReadWorktreeTextFiles(root string, paths []string, maxBytes int64) map[stri
 		}
 	}
 	return out
+}
+
+// CountWorktreeTextLines counts lines of text files under one worktree for
+// the compaction <rereads> index. Each unique path opens through the same
+// containment and fresh deny set as ReadWorktreeTextFiles and streams in fixed
+// chunks up to maxScanBytes (non-positive selects
+// wscompact.RereadLineScanBytes); a file longer than that is reported Capped
+// with the newlines scanned so far. Denied, unreadable, or non-text paths (a
+// NUL byte or invalid UTF-8 in the scanned bytes) are absent from the result.
+func CountWorktreeTextLines(root string, paths []string, maxScanBytes int64) map[string]wscompact.LineCount {
+	out := make(map[string]wscompact.LineCount)
+	if len(paths) == 0 {
+		return out
+	}
+	if maxScanBytes <= 0 {
+		maxScanBytes = wscompact.RereadLineScanBytes
+	}
+	deny := newDenySet()
+	// One buffer per call: room for a carried partial rune plus one chunk.
+	buf := make([]byte, utf8.UTFMax-1+lineCountChunk)
+	seen := make(map[string]bool)
+	for _, path := range paths {
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		file, _, _, ok := deny.openLocal(root, path)
+		if !ok {
+			continue
+		}
+		count, ok := countTextLines(file, buf, maxScanBytes)
+		_ = file.Close()
+		if ok {
+			out[path] = count
+		}
+	}
+	return out
+}
+
+// countTextLines streams r in chunks of len(buf)-(utf8.UTFMax-1) bytes,
+// validating UTF-8 across chunk boundaries. It reports false for a NUL byte,
+// invalid UTF-8, a rune left incomplete at EOF, or a read error.
+func countTextLines(r io.Reader, buf []byte, maxScanBytes int64) (wscompact.LineCount, bool) {
+	const carryMax = utf8.UTFMax - 1
+	var (
+		newlines int
+		scanned  int64
+		carry    int
+		last     byte
+	)
+	for scanned < maxScanBytes {
+		want := min(int64(len(buf)-carryMax), maxScanBytes-scanned)
+		n, err := r.Read(buf[carry : carry+int(want)])
+		if n > 0 {
+			chunk := buf[carry : carry+n]
+			if bytes.IndexByte(chunk, 0) >= 0 {
+				return wscompact.LineCount{}, false
+			}
+			newlines += bytes.Count(chunk, []byte{'\n'})
+			scanned += int64(n)
+			last = chunk[n-1]
+			data := buf[:carry+n]
+			cut := incompleteRuneTail(data)
+			if !utf8.Valid(data[:cut]) {
+				return wscompact.LineCount{}, false
+			}
+			carry = copy(buf, data[cut:])
+		}
+		if errors.Is(err, io.EOF) {
+			return finishLineCount(newlines, scanned, last, carry)
+		}
+		if err != nil {
+			return wscompact.LineCount{}, false
+		}
+	}
+	// The cap was reached; a one-byte probe tells EOF from more content.
+	var probe [1]byte
+	for {
+		n, err := r.Read(probe[:])
+		if n > 0 {
+			// A rune cut by the cap is not invalid.
+			return wscompact.LineCount{Lines: newlines, Capped: true}, true
+		}
+		if errors.Is(err, io.EOF) {
+			return finishLineCount(newlines, scanned, last, carry)
+		}
+		if err != nil {
+			return wscompact.LineCount{}, false
+		}
+	}
+}
+
+// finishLineCount completes a scan that reached EOF.
+func finishLineCount(newlines int, scanned int64, last byte, carry int) (wscompact.LineCount, bool) {
+	if carry > 0 {
+		return wscompact.LineCount{}, false
+	}
+	if scanned > 0 && last != '\n' {
+		newlines++
+	}
+	return wscompact.LineCount{Lines: newlines}, true
+}
+
+// incompleteRuneTail returns where a trailing, possibly incomplete rune of
+// data starts, or len(data) when data ends on a complete rune or on bytes that
+// cannot start one (left for utf8.Valid to reject).
+func incompleteRuneTail(data []byte) int {
+	for i := len(data) - 1; i >= 0 && i >= len(data)-(utf8.UTFMax-1); i-- {
+		if utf8.RuneStart(data[i]) {
+			if !utf8.FullRune(data[i:]) {
+				return i
+			}
+			return len(data)
+		}
+	}
+	return len(data)
 }
 
 // ownRootFile prevents local symlink escapes from gaining an in-root HTML
