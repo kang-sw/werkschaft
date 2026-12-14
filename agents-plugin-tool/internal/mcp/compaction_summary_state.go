@@ -7,7 +7,7 @@ import (
 
 // These are derived daemon snapshots of agenda/todos, never a second store.
 // Only hosted conversations prime entries; normal reads do not grow the cache.
-type compactionSnapshotKey struct{ sessions, key string }
+type compactionSnapshotKey struct{ root, key string }
 type compactionSnapshot struct {
 	agenda map[string]json.RawMessage
 	todos  []todoItem
@@ -23,11 +23,21 @@ var compactionSnapshots = struct {
 // startup. A holder replacement reuses it; successful state mutations keep it
 // current across the daemon's independent sessionStore instances.
 func (a *AgentKeyStore) PrimeCompactionSummaryState(key string) {
-	d, err := a.store.dirs()
-	if err != nil {
+	if a == nil || a.store == nil {
 		return
 	}
-	k := compactionSnapshotKey{d.sessions, key}
+	d, err := a.store.dirs()
+	if err != nil || d.sessions == "" {
+		return
+	}
+	root := d.cacheRoot()
+	if root == "" {
+		return
+	}
+	if prev, _ := a.compactionSnapshotRoot.Load().(string); prev != root {
+		a.compactionSnapshotRoot.Store(root)
+	}
+	k := compactionSnapshotKey{root, key}
 	compactionSnapshots.Lock()
 	_, exists := compactionSnapshots.entries[k]
 	if !exists {
@@ -42,10 +52,16 @@ func (a *AgentKeyStore) PrimeCompactionSummaryState(key string) {
 // CompactionSummaryState formats only already-loaded memory. In particular it
 // cannot use dirs(), readState(), or the hosted first-turn renderer here.
 func (a *AgentKeyStore) CompactionSummaryState(key string) string {
-	sessions, _ := a.store.sessionsMade.Load().(string)
+	if a == nil {
+		return ""
+	}
+	root, _ := a.compactionSnapshotRoot.Load().(string)
+	if root == "" {
+		return ""
+	}
 	compactionSnapshots.RLock()
 	defer compactionSnapshots.RUnlock()
-	state := compactionSnapshots.entries[compactionSnapshotKey{sessions, key}]
+	state := compactionSnapshots.entries[compactionSnapshotKey{root, key}]
 	if state == nil {
 		return ""
 	}
@@ -60,13 +76,23 @@ func (a *AgentKeyStore) CompactionSummaryState(key string) string {
 // loaded before a newer mutation acquired the record lock. Successful writers
 // update their written parts before releasing that lock, preserving write order.
 func (s *sessionStore) cacheCompactionSummary(d sessionDirs, key string, record sessionRecord, read, write recordPart) {
+	if d.sessions == "" {
+		return
+	}
+	root := d.cacheRoot()
+	if root == "" {
+		return
+	}
 	compactionSnapshots.Lock()
 	defer compactionSnapshots.Unlock()
-	state := compactionSnapshots.entries[compactionSnapshotKey{d.sessions, key}]
+	state := compactionSnapshots.entries[compactionSnapshotKey{root, key}]
 	if state == nil {
 		return
 	}
 	update := ((read &^ state.loaded) | write) & (partAgenda | partTodos)
+	if update == 0 {
+		return
+	}
 	if update&partAgenda != 0 {
 		state.agenda = make(map[string]json.RawMessage, len(record.Agenda))
 		for name, value := range record.Agenda {
