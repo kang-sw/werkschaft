@@ -178,6 +178,9 @@ test("theme config maps dark and light --wb-* palettes and compact layout", t =>
   assert.equal(dark.range.category.includes(d.phThink), false, "dark fill tone stays out of the categorical range");
   assert.equal(dark.legend.orient, undefined);
   assert.equal(dark.axis.labelFontSize, 11);
+  assert.equal(dark.axis.labelOverlap, true);
+  assert.equal(dark.rule.color, d.mutedFg, "rules never fall back to Vega-Lite's black");
+  assert.equal(dark.tick.color, d.primary);
 
   doc.documentElement.setAttribute("data-theme", "light");
   const light = buildVegaThemeConfig(doc.doc, true) as Record<string, any>;

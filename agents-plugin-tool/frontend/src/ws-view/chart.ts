@@ -250,13 +250,18 @@ export function buildVegaThemeConfig(doc: Document, compact: boolean): JsonObjec
       domainColor: line, tickColor: line, gridColor: line,
       labelColor: p.mutedFg, titleColor: p.fg, labelFont: font, titleFont: font,
       labelFontSize: compact ? 10 : 11, titleFontSize: compact ? 10.5 : 11.5, titleFontWeight: 600,
-      labelLimit: compact ? 80 : 180
+      labelLimit: compact ? 80 : 180,
+      // Cull colliding tick labels (dense temporal axes) instead of overprinting.
+      labelOverlap: true
     },
     legend,
     header: { labelColor: p.mutedFg, titleColor: p.fg, labelFont: font, titleFont: font },
     title: { color: p.fg, subtitleColor: p.mutedFg, font, subtitleFont: font, fontSize: compact ? 12 : 13, anchor: "start" },
     range: { category },
     mark: { color: p.primary },
+    // Vega-Lite's own rule/tick defaults are black, unreadable on dark cards.
+    rule: { color: p.mutedFg },
+    tick: { color: p.primary },
     text: { color: p.fg }
   };
 }
