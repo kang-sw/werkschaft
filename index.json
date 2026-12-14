@@ -601,7 +601,17 @@
       "registered_at": "2026-12-14T21:49:40Z"
     },
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
-      "registered_at": "2026-12-14T21:49:20Z"
+      "registered_at": "2026-12-14T21:49:20Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/0.56",
+        "phase": "active",
+        "touched_at": "2026-12-14T22:07:09Z",
+        "impl": {
+          "branch": "impl/track/0.56/ankle-draw-hut"
+        }
+      }
     }
   }
 }
