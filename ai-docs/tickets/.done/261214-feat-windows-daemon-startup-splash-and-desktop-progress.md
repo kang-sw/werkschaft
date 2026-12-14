@@ -3,6 +3,7 @@ title: "Windows 데몬 부팅 네이티브 스플래시(1단계) 및 Electron �
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: a949e23bbfdc8df4
+completed: 2026-12-14
 ---
 
 # Windows Native Daemon Startup Splash (Phase 1) and Electron Desktop Startup Progress
