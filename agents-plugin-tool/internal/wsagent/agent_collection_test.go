@@ -15,7 +15,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
-	"github.com/kang-sw/devenv/internal/wswake"
 )
 
 func collectionItem(prompt string) AgentBatchItem {
@@ -28,28 +27,21 @@ func collectionKey(g *spawnCollection, key string) *collectionMember {
 	return m
 }
 
-func noCollectionWake(t *testing.T, sub *wswake.Sub) {
-	t.Helper()
-	select {
-	case <-sub.Hard():
-		t.Fatal("unexpected mailbox wake")
-	default:
-	}
-}
-
 func TestCollectionSealsBeforeStartingItsTimeout(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	r := NewRunner(Options{Now: func() time.Time { return now }})
 	t.Cleanup(r.Close)
-	sub := wswake.Mailbox.Subscribe()
-	t.Cleanup(sub.Close)
 	g := r.newSpawnCollection(leadParent, CollectionTurnDone, 1)
+	var wakes atomic.Int64
+	g.wakeMailbox = func() { wakes.Add(1) }
 	m := collectionKey(g, "first-key")
 	hold := r.CollectionMail(m.key, leadParent.ReplyID)
 	hold.Enqueued()
 	now = now.Add(2 * time.Second)
-	noCollectionWake(t, sub)
+	if wakes.Load() != 0 {
+		t.Fatalf("unexpected mailbox wake before expiry: %d", wakes.Load())
+	}
 	if !hold.Held() || !g.deadline.IsZero() {
 		t.Fatal("collection timed out or set a deadline during enrollment")
 	}
@@ -61,15 +53,15 @@ func TestCollectionSealsBeforeStartingItsTimeout(t *testing.T) {
 	}
 	g.timer.Stop()
 	g.expire()
-	select {
-	case <-sub.Hard():
-	default:
-		t.Fatal("expiration did not wake the parent")
+	if wakes.Load() != 1 {
+		t.Fatalf("expiration sent %d wakes, want 1", wakes.Load())
 	}
 	if hold.Held() {
 		t.Fatal("expiration failed to release mail")
 	}
-	noCollectionWake(t, sub)
+	if wakes.Load() != 1 {
+		t.Fatalf("unexpected extra mailbox wake after expiry: %d", wakes.Load())
+	}
 	if got := r.CollectionRestoreState(leadParent.ReplyID); got != "" {
 		t.Fatalf("expired collection stayed in workflow state: %s", got)
 	}
@@ -79,9 +71,9 @@ func TestCollectionAnyMailAndExplicitPull(t *testing.T) {
 	t.Parallel()
 	r := NewRunner(Options{})
 	t.Cleanup(r.Close)
-	sub := wswake.Mailbox.Subscribe()
-	t.Cleanup(sub.Close)
 	g := r.newSpawnCollection(leadParent, CollectionAnyMail, 0)
+	var wakes atomic.Int64
+	g.wakeMailbox = func() { wakes.Add(1) }
 	a, b := collectionKey(g, "first"), collectionKey(g, "second")
 	receipt := g.seal()
 	for _, key := range []string{"unrelated", "a-render-minted-second-key"} {
@@ -96,7 +88,9 @@ func TestCollectionAnyMailAndExplicitPull(t *testing.T) {
 	first.Enqueued()
 	second := r.CollectionMail(a.key, leadParent.ReplyID)
 	second.Enqueued()
-	noCollectionWake(t, sub)
+	if wakes.Load() != 0 {
+		t.Fatalf("unexpected mailbox wake: %d", wakes.Load())
+	}
 	first.Removed()
 	second.Removed()
 	state := r.CollectionRestoreState(leadParent.ReplyID)
@@ -107,7 +101,9 @@ func TestCollectionAnyMailAndExplicitPull(t *testing.T) {
 	}
 	b.terminalTurn()
 	b.noReport()
-	noCollectionWake(t, sub)
+	if wakes.Load() != 0 {
+		t.Fatalf("unexpected mailbox wake: %d", wakes.Load())
+	}
 	if first.Held() || second.Held() || r.CollectionMail(b.key, leadParent.ReplyID) != nil {
 		t.Fatal("released member mail was still captured")
 	}
