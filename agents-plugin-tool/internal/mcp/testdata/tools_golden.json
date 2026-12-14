@@ -71,7 +71,7 @@
     "name": "do"
   },
   {
-    "description": "Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint. Save any state needed to resume with agenda.set beforehand.",
+    "description": "Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint.",
     "inputSchema": {
       "properties": {
         "hint": {

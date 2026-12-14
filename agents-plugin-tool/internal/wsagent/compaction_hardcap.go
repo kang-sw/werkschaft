@@ -256,7 +256,7 @@ func (c *conv) escalateHardOverflow() {
 			c.compactHardStepPending = false
 			c.compactHardBoundaries++
 		}
-		trigger = over || c.compactHardBoundaries >= 3
+		trigger = over || c.compactHardBoundaries >= 2
 	case !c.rec.Lead && c.r.lifecycle(c.rec.Backend).NoWorkerCompactionSteer:
 		trigger = over
 	}

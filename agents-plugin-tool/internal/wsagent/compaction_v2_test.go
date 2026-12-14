@@ -366,7 +366,7 @@ func TestWerkWorkerDeliversMidTurnCompactionSteersViaDurableSteerProcess(t *test
 	tok := int64(210_000)
 	c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
 	c.steerCompaction(true)
-	if len(proc.steers) != 1 || !strings.Contains(proc.steers[0].Text, "ws/compact") || !strings.Contains(proc.steers[0].Text, "agenda.set") {
+	if len(proc.steers) != 1 || !strings.Contains(proc.steers[0].Text, "ws/compact") || strings.Contains(proc.steers[0].Text, "agenda.set") || strings.Contains(proc.steers[0].Text, "agenda.clear") {
 		t.Fatalf("Werk soft steer = %+v", proc.steers)
 	}
 	if c.compactWorkerBand != 1 {

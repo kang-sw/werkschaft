@@ -1788,7 +1788,7 @@ func (c *conv) compactionStateInstruction() string {
 		return "Put the state needed to resume in your report."
 	}
 	if c.r != nil && c.compactUnsupported() == "" {
-		return "Save resume state with agenda.set (or agenda.clear) before calling ws/compact."
+		return "Call ws/compact now."
 	}
 	return "Save the state needed to resume in your agenda."
 }
@@ -1856,9 +1856,9 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	action := "Write durable state to your agenda before compacting. No summary prose is requested."
 	switch {
 	case supported && (c.rec.Lead && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()) || c.workerAcceptsCompactionSummary()):
-		action = "Save resume state with agenda.set (or agenda.clear) before calling ws/compact at a safe boundary."
+		action = "Call ws/compact at a safe boundary."
 	case supported:
-		action = "Save resume state with agenda.set (or agenda.clear) before calling ws/compact at a safe boundary. No summary prose is requested."
+		action = "Call ws/compact at a safe boundary. No summary prose is requested."
 	}
 	c.compactNudge = compactionNudge{usage + action, level, standalone}
 }

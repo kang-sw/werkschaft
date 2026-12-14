@@ -398,7 +398,7 @@ func TestHardCapLatchClearedOnFailureAndCancel(t *testing.T) {
 		c.doT(t, func(failf func(string, ...any)) {
 			freshAboveHard(c)
 			c.compactTokens = 310_000 // above the 120% ceiling
-			c.compactHardSteered, c.compactHardBoundaries, c.compactHardHandled = true, 3, true
+			c.compactHardSteered, c.compactHardBoundaries, c.compactHardHandled = true, 2, true
 			c.escalateHardOverflow()
 			if c.compactHardInterrupt || c.compactHardAbort {
 				failf("escalated while compactHardHandled: interrupt=%v abort=%v", c.compactHardInterrupt, c.compactHardAbort)
